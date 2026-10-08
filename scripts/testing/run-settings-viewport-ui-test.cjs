@@ -1,4 +1,5 @@
 'use strict';
+const {guardBrowserClose} = require('./owned-browser-close.cjs');
 // 设置页视口回归：真实生产扩展，验证外层不滚动、长表单底部与窄屏菜单可达。
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,7 +10,7 @@ function arg(name, fallback) {
 const extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-settings-viewport'));
 const {chromium} = require(path.join(arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'), 'playwright'));
-const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(arg('focus-safe-helper', '~/.codex/skills/fluentread-extension-ui-test/scripts/focus-safe-browser.cjs'));
+const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(arg('focus-safe-helper', path.join(__dirname, 'focus-safe-browser.cjs')));
 const assert = (value, message) => { if (!value) throw new Error(message); };
 const timeout = 30000;
 fs.mkdirSync(artifactsDir, {recursive: true});
@@ -17,16 +18,19 @@ fs.mkdirSync(artifactsDir, {recursive: true});
 async function main() {
   const profileDir = fs.mkdtempSync('/private/tmp/fr-settings-viewport-');
   const report = {ok: false, extensionDir, cases: [], screenshots: [], consoleErrors: []};
-  let launched;
+  let launched, primaryError;
+  let launchAttempted = false;
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(extensionDir, 'manifest.json'), 'utf8'));
     report.manifest = {options: manifest.options_page || manifest.options_ui?.page, popup: manifest.action?.default_popup};
+    launchAttempted = true;
     launched = await launchFocusSafePersistentContext({
       chromium, profileDir, timeout, background: true, headless: false,
       browserPath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
       displayTarget: arg('display', 'secondary'), viewport: {width: 1440, height: 900},
       browserArgs: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`, '--no-first-run', '--no-default-browser-check'],
     });
+    guardBrowserClose(launched, profileDir);
     Object.assign(report, {launchMode: launched.launchMode, focusPolicy: launched.focusPolicy, windowPlacement: launched.windowPlacement});
     const context = launched.context;
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', {timeout});
@@ -127,11 +131,33 @@ async function main() {
     assert(report.consoleErrors.length === 0, '浏览器控制台存在异常');
     report.ok = true;
   } catch (error) {
+    primaryError = error;
     report.error = error.stack || String(error);
   } finally {
-    fs.writeFileSync(path.join(artifactsDir, 'report.json'), JSON.stringify(report, null, 2));
-    if (launched) await launched.close();
-    fs.rmSync(profileDir, {recursive: true, force: true});
+    const cleanupErrors = [];
+    const cleanup = async (resource, release) => {
+      try { await release(); } catch (error) {
+        cleanupErrors.push(error);
+        (report.cleanupErrors ||= []).push({resource, error: String(error.stack || error)});
+        report.ok = false;
+        process.exitCode = 1;
+        console.error(`Cleanup failed (${resource}):`, error);
+      }
+    };
+    let browserClosed = false;
+    await cleanup('browser', async () => { if (launched) { await launched.close(); browserClosed = true; } });
+    await cleanup('profile', () => {
+      if (!profileDir) return;
+      if (browserClosed) fs.rmSync(profileDir, {recursive: true, force: true});
+      else if (!launchAttempted) {
+        try { fs.rmdirSync(profileDir); } catch (error) {
+          // 未尝试启动浏览器时，仅移除初始空目录。
+          if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error;
+        }
+      }
+    });
+    await cleanup('report', () => { fs.writeFileSync(path.join(artifactsDir, 'report.json'), JSON.stringify(report, null, 2)); });
+    if (cleanupErrors.length && !primaryError) throw cleanupErrors[0];
   }
   console.log(JSON.stringify({ok: report.ok, cases: report.cases.length, error: report.error, artifactsDir}));
   if (!report.ok) process.exitCode = 1;

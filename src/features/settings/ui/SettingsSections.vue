@@ -645,7 +645,7 @@ import {localizeServiceOptions, useUiI18n} from '@/src/ui/i18n';
 import {applyInterfaceTheme} from '@/src/ui/interfaceAppearance';
 const ConfigManagement = defineAsyncComponent(() => import('./ConfigManagement.vue'));
 const QuickTranslationProfiles = defineAsyncComponent(() => import('./QuickTranslationProfiles.vue'));
-const ContextMenuSettings = defineAsyncComponent(() => import('./ContextMenuSettings.vue'));
+const ContextMenuSettings = import.meta.env.BROWSER === 'userscript' ? undefined : defineAsyncComponent(() => import('./ContextMenuSettings.vue'));
 import {useTranslationShortcutSettings} from './useTranslationShortcutSettings';
 import {
   config as runtimeConfig,

@@ -14,8 +14,7 @@ import {createWritingRuntime} from '@/src/services/writing/runtime';
 import {getModelUsageRepository} from '@/src/platform/storage/modelUsageRepository';
 import {resolveWritingReadiness} from '@/src/core/config/writingReadiness';
 import {getHarnessModelInputKey} from '@/src/services/harness/modelGateway';
-import {services} from '@/src/core/config/catalog';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 
 function resolveWritingSenderUrl(sender: WritingSender): string {
     if (sender.frameId !== 0) {
@@ -105,7 +104,7 @@ export function installWritingBackgroundRuntime(): () => void {
                 model,
                 next.proxy[service] ?? '',
                 providerSummary,
-                service === services.deepseek && isModelThinkingEnabled(next.modelThinking, service, model),
+                resolveModelThinkingPreference(next.modelThinking, service, model),
                 next.on,
                 next.writing.enabled,
                 next.writing.disabledDomains,

@@ -16,7 +16,7 @@ import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
 import {isTranslationServiceDisabled, TRANSLATION_SERVICE_DISABLED_MESSAGE} from '@/src/core/config/serviceAvailability';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference, type ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {createGlossaryRevisionMemoizer} from '@/src/core/glossary';
@@ -352,7 +352,7 @@ function captureTextRequest(options: TranslateOptions, batch = false) {
       ...getTranslationLanguages(options),
       serviceOverride: service,
       modelOverride: model,
-      thinkingOverride: options.thinkingOverride ?? isModelThinkingEnabled(config.modelThinking, service, model),
+      thinkingOverride: options.thinkingOverride ?? resolveModelThinkingPreference(config.modelThinking, service, model),
       enableNativeBatch: options.enableNativeBatch ?? isNativeTranslationBatchEnabled(service, config.nativeBatchTranslationEnabled),
       useCache: options.useCache === undefined ? config.useCache : options.useCache,
       ...(options.discourseContext ? {discourseContext: options.discourseContext.slice(0, 2400)} : {}),
@@ -509,7 +509,7 @@ export async function translateVideoText(origin: string, signal?: AbortSignal, s
     : 20_000;
   const enableNativeBatch = isNativeTranslationBatchEnabled(service, config.nativeBatchTranslationEnabled);
   const model = resolveConfiguredModel(config.model[service], config.customModel[service]);
-  const thinking = isModelThinkingEnabled(config.modelThinking, service, model);
+  const thinking = resolveModelThinkingPreference(config.modelThinking, service, model);
   const languages = getTranslationLanguages({sourceLanguage});
   const useCache = config.useCache;
   const pageContext = await resolvePageContext(undefined, service, model, undefined, signal);
@@ -598,8 +598,8 @@ export interface TranslateOptions {
   queueSession?: TranslationQueueSession;
   /** 为文档等独立入口覆盖当前请求的实际模型，不改写网页翻译配置。 */
   modelOverride?: string;
-  /** 为会话冻结当前模型的 Thinking 状态，不改写持久配置。 */
-  thinkingOverride?: boolean;
+  /** 为会话冻结当前模型的 Thinking 偏好（布尔或档位），不改写持久配置。 */
+  thinkingOverride?: ModelThinkingPreference;
 }
 
 /** 在任何上下文提取、队列等待和重试前固定术语版本与入口选择。 */

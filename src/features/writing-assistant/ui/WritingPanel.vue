@@ -417,8 +417,8 @@ import {useUiI18n} from '@/src/ui/i18n';
 import WritingLanguagePicker from './WritingLanguagePicker.vue';
 import WritingPopover from './WritingPopover.vue';
 import {config as initialConfig, subscribeConfig} from '@/src/services/config/store';
-import {options, services} from '@/src/core/config/catalog';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {options} from '@/src/core/config/catalog';
+import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {resolveWritingReadiness} from '@/src/core/config/writingReadiness';
 import {getTranslationServiceUnavailableMessage} from '@/src/services/translation/capabilities';
 import {
@@ -677,7 +677,7 @@ const referenceOwnerKey = () => JSON.stringify([
   config.value.proxy,
   config.value.token,
   config.value.customOpenAIProviders,
-  service.value === services.deepseek && isModelThinkingEnabled(config.value.modelThinking, service.value, configuredModel.value),
+  resolveModelThinkingPreference(config.value.modelThinking, service.value, configuredModel.value),
 ]);
 let observedReferenceOwnerKey = referenceOwnerKey();
 watch(referenceOwnerKey, value => {

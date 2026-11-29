@@ -614,7 +614,8 @@
       "tests/verifyUserscriptStandaloneBudget.test.ts",
       "tests/wxtConfigHelpers.test.ts",
       "tests/languageDetectionComprehensiveEdgeCases.test.ts",
-      "tests/pdfOutlineMatch.test.ts"
+      "tests/pdfOutlineMatch.test.ts",
+      "tests/modelThinkingOptions.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

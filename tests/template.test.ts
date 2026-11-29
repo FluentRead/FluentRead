@@ -390,6 +390,13 @@ describe('模型级 Thinking 请求集成', () => {
         expect(JSON.parse(commonMsgTemplate({origin: 'hello', current: currentConfigSnapshot()})).reasoning_effort).toBe('low');
         expect(JSON.parse(commonMsgTemplate({origin: 'hello', current: currentConfigSnapshot(), thinkingOverride: false}
         )).reasoning_effort).toBe('none');
+        expect(JSON.parse(commonMsgTemplate({origin: 'hello', current: currentConfigSnapshot(), thinkingOverride: 'xhigh'}
+        )).reasoning_effort).toBe('xhigh');
+        expect(JSON.parse(commonMsgTemplate({origin: 'hello', current: currentConfigSnapshot(), thinkingOverride: 'auto'}
+        ))).not.toHaveProperty('reasoning_effort');
+        // 畸形运行时值回落为默认关闭
+        mockConfig.modelThinking = {openai: {'gpt-5.6-luna': 'invalid' as never}};
+        expect(JSON.parse(commonMsgTemplate({origin: 'hello', current: currentConfigSnapshot()})).reasoning_effort).toBe('none');
     });
 
     it('模型显示后缀被请求层清理时仍使用原始配置键读取偏好', () => {

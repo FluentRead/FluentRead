@@ -79,6 +79,8 @@ describe('background translation fallback handler', () => {
         const brokerMessage = translate.mock.calls[0]?.[0];
         expect(getTranslationGlossaryContext(brokerMessage)).toEqual({context: 'page', pageUrl: undefined});
         expect(brokerMessage).not.toHaveProperty('clientRequestId');
+        await expect(fallback.handle({...candidate, clientRequestId: 'translation-request-2', thinkingOverride: 'xhigh'}, undefined)).resolves.toBe('你好');
+        expect(translate.mock.calls[1]?.[0]).toMatchObject({thinkingOverride: 'xhigh'});
         expect(getTranslationRequestControl(brokerMessage)).toMatchObject({
             signal: expect.any(AbortSignal),
             ownershipKey: expect.stringContaining('translation-request-1'),

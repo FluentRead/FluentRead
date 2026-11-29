@@ -33,6 +33,7 @@ import {
 import type {TranslationProviderConfigSnapshot, TranslationProviderRequestContext} from '@/src/services/translation/types';
 import {normalizeOpenAICompatibleUsage} from '../usage';
 import {normalizeTranslationMaxRetries} from '@/src/core/config/scheduling';
+import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {DEFAULT_AI_REQUEST_TIMEOUT_MS, normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 
 export const AI_SDK_REQUEST_TIMEOUT_MS = DEFAULT_AI_REQUEST_TIMEOUT_MS;
@@ -46,7 +47,7 @@ export interface AiSdkTranslationRequest extends TranslationProviderRequestConte
   summarySystemPrompt?: string;
   serviceOverride?: string;
   modelOverride?: string;
-  thinkingOverride?: boolean;
+  thinkingOverride?: ModelThinkingPreference;
   targetLanguage?: string;
   requestTimeoutMs?: number;
   abortSignal?: AbortSignal;

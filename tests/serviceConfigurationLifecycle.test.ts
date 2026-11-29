@@ -928,9 +928,35 @@ describe('actual service connection form fields',()=>{
     const h=await mountServiceClient('custom:fixture');try{
       h.source.customProvider={id:'custom:fixture',name:'Fixture',endpoint:'https://fixture.example.test',models:['model-a']};h.source.config.model['custom:fixture']='model-a';h.source.compute={...h.source.compute,showAI:true,showModel:true,showCustomOpenAI:true,showCustomBody:true};await settle();
       await updateClientField(h,'自定义服务名称','Renamed');await updateClientField(h,'自定义服务接口地址','https://renamed.example.test/v1');expect(h.emitted.provider.mock.calls).toEqual([[{name:'Renamed'}],[{endpoint:'https://renamed.example.test/v1'}]]);
-      const thinking=clientField(h,'当前模型是否启用 Thinking').props['onUpdate:modelValue'] as (value:boolean)=>void;thinking(true);await settle();expect(h.emitted.thinking).toHaveBeenLastCalledWith(true);h.source.config.model['custom:fixture']='model-b';await settle();thinking(false);expect(h.emitted.thinking).toHaveBeenCalledOnce();
+      const thinking=clientField(h,'modelThinking.ariaLabel').props['onUpdate:modelValue'] as (value:string)=>void;thinking('high');await settle();expect(h.emitted.thinking).toHaveBeenLastCalledWith('high');h.source.config.model['custom:fixture']='model-b';await settle();thinking('off');expect(h.emitted.thinking).toHaveBeenCalledOnce();
       await updateClientField(h,'自定义请求头','{"x-fixture":"yes"}');await updateClientField(h,'自定义请求体','{"temperature":0.2}');expect(h.source.config.customHeaders['custom:fixture']).toBe('{"x-fixture":"yes"}');expect(h.source.config.customBody['custom:fixture']).toBe('{"temperature":0.2}');
       await updateClientField(h,'自定义请求体','[]');expect(h.allNodes().some(node=>String(node.value).includes('请输入合法的 JSON 对象'))).toBe(true);
+    }finally{await h.finish()}
+  })
+  it('adapts Thinking selector options and disabled state across OpenAI, DeepSeek Chat/Responses and unsupported models',async()=>{
+    const optionValues=(h:Awaited<ReturnType<typeof mountServiceClient>>)=>clientField(h,'modelThinking.ariaLabel').children.filter(node=>node.tag==='el-option').map(node=>node.props.value);
+    const h=await mountServiceClient('openai');try{
+      h.source.compute={...h.source.compute,showAI:true,showModel:true};
+      h.source.config.model.openai='gpt-6-luna';await settle();
+      expect(optionValues(h)).toEqual(['auto','off','low','medium','high','xhigh']);
+      expect(clientField(h,'modelThinking.ariaLabel').props['model-value']).toBe('off');
+      expect(clientField(h,'modelThinking.ariaLabel').props.disabled).toBe(false);
+      await updateClientField(h,'modelThinking.ariaLabel','xhigh');
+      expect(h.emitted.thinking).toHaveBeenLastCalledWith('xhigh');
+      // 不可关闭模型（gpt-6.1-sol）隐藏 off，默认显示最低档 low
+      h.source.config.model.openai='gpt-6.1-sol';await settle();
+      expect(optionValues(h)).toEqual(['auto','low','medium','high','xhigh']);
+      expect(clientField(h,'modelThinking.ariaLabel').props['model-value']).toBe('low');
+      // 不支持 Thinking 的模型（gpt-4.1）禁用选择器
+      h.source.config.model.openai='gpt-4.1';await settle();
+      expect(clientField(h,'modelThinking.ariaLabel').props.disabled).toBe(true);
+      expect(optionValues(h)).toEqual([]);
+      // DeepSeek Chat 仅展示 auto/off/on，切换 Responses 后展开 low/high/max
+      h.source.service='deepseek';h.source.config.model.deepseek='deepseek-flash';h.source.config.deepseekApiType='chat';await settle();
+      expect(optionValues(h)).toEqual(['auto','off','on']);
+      h.source.config.deepseekApiType='responses';await settle();
+      expect(optionValues(h)).toEqual(['auto','off','low','high','max']);
+      expect(h.clientErrors).toEqual([]);
     }finally{await h.finish()}
   })
 })

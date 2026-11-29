@@ -1,0 +1,286 @@
+/**
+ * @file src/features/input-translation/content/tooltip.css
+ * 文件职责：定义输入框翻译封闭 Shadow Root 状态提示条的独立样式，通过 ?inline 导入并供 userscript 构建自动压缩。
+ * 主要内容：提供明/暗/自动主题变量与 color-scheme: dark 适配、高对比度语义状态色、键盘焦点 :focus-visible 轮廓、加载旋转器与减弱动效回退、降级预览卡片底栏排版以及触控设备最小点击目标尺寸。
+ * 模块边界：仅作用于 input-tooltip 封闭 Shadow DOM 内部，不依赖宿主页 CSS 变量，也不修改宿主页面布局或滚动状态。
+ */
+
+:host {
+    all: initial !important;
+    display: block !important;
+    position: relative !important;
+    width: 0 !important;
+    height: 0 !important;
+    overflow: visible !important;
+}
+
+html,
+body {
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+}
+
+.fluent-input-tooltip {
+    --fr-tip-bg: rgba(255, 255, 255, 0.96);
+    --fr-tip-fg: #0f172a;
+    --fr-tip-muted: #475569;
+    --fr-tip-border: rgba(15, 23, 42, 0.12);
+    --fr-tip-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+    --fr-tip-btn-bg: rgba(15, 23, 42, 0.06);
+    --fr-tip-btn-hover: rgba(15, 23, 42, 0.12);
+    --fr-tip-accent: #2563eb;
+    --fr-tip-focus: #d93867;
+    --fr-tip-preview-bg: rgba(15, 23, 42, 0.04);
+    color-scheme: light;
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    opacity: 0;
+    transform: translateY(4px);
+    box-sizing: border-box;
+    background: var(--fr-tip-bg);
+    color: var(--fr-tip-fg);
+    padding: 8px 12px;
+    border: 1px solid var(--fr-tip-border);
+    border-radius: 10px;
+    font: 500 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    white-space: normal;
+    max-width: min(360px, calc(100vw - 24px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    z-index: 2147483647;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    backdrop-filter: blur(12px);
+    box-shadow: var(--fr-tip-shadow);
+}
+
+.fluent-input-tooltip[data-theme="dark"] {
+    --fr-tip-bg: rgba(30, 32, 40, 0.95);
+    --fr-tip-fg: #f8fafc;
+    --fr-tip-muted: #cbd5e1;
+    --fr-tip-border: rgba(148, 163, 184, 0.24);
+    --fr-tip-shadow: 0 12px 32px rgba(2, 6, 23, 0.5);
+    --fr-tip-btn-bg: rgba(255, 255, 255, 0.12);
+    --fr-tip-btn-hover: rgba(255, 255, 255, 0.2);
+    --fr-tip-focus: #f67da2;
+    --fr-tip-preview-bg: rgba(255, 255, 255, 0.06);
+    color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+    .fluent-input-tooltip[data-theme="auto"] {
+        --fr-tip-bg: rgba(30, 32, 40, 0.95);
+        --fr-tip-fg: #f8fafc;
+        --fr-tip-muted: #cbd5e1;
+        --fr-tip-border: rgba(148, 163, 184, 0.24);
+        --fr-tip-shadow: 0 12px 32px rgba(2, 6, 23, 0.5);
+        --fr-tip-btn-bg: rgba(255, 255, 255, 0.12);
+        --fr-tip-btn-hover: rgba(255, 255, 255, 0.2);
+        --fr-tip-focus: #f67da2;
+        --fr-tip-preview-bg: rgba(255, 255, 255, 0.06);
+        color-scheme: dark;
+    }
+}
+
+.fluent-input-tooltip.has-actions {
+    pointer-events: auto;
+}
+
+.fluent-input-tooltip.show {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.fluent-input-tooltip.hide {
+    opacity: 0;
+    transform: translateY(-4px);
+}
+
+.fluent-input-tooltip.translating {
+    --fr-tip-accent: #2563eb;
+}
+
+.fluent-input-tooltip.success {
+    --fr-tip-accent: #16a34a;
+}
+
+.fluent-input-tooltip.info {
+    --fr-tip-accent: #64748b;
+}
+
+.fluent-input-tooltip.error {
+    --fr-tip-accent: #dc2626;
+}
+
+.fluent-input-tooltip[data-theme="dark"].translating {
+    --fr-tip-accent: #60a5fa;
+}
+
+.fluent-input-tooltip[data-theme="dark"].success {
+    --fr-tip-accent: #4ade80;
+}
+
+.fluent-input-tooltip[data-theme="dark"].info {
+    --fr-tip-accent: #94a3b8;
+}
+
+.fluent-input-tooltip[data-theme="dark"].error {
+    --fr-tip-accent: #f87171;
+}
+
+@media (prefers-color-scheme: dark) {
+    .fluent-input-tooltip[data-theme="auto"].translating {
+        --fr-tip-accent: #60a5fa;
+    }
+
+    .fluent-input-tooltip[data-theme="auto"].success {
+        --fr-tip-accent: #4ade80;
+    }
+
+    .fluent-input-tooltip[data-theme="auto"].info {
+        --fr-tip-accent: #94a3b8;
+    }
+
+    .fluent-input-tooltip[data-theme="auto"].error {
+        --fr-tip-accent: #f87171;
+    }
+}
+
+.fluent-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.fluent-input-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    color: var(--fr-tip-accent);
+}
+
+.fluent-input-spinner {
+    width: 12px;
+    height: 12px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    box-sizing: border-box;
+    animation: fr-tip-spin 0.75s linear infinite;
+}
+
+@keyframes fr-tip-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.fluent-input-message {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.fluent-input-detail {
+    color: var(--fr-tip-muted);
+    font-weight: 400;
+}
+
+.fluent-input-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    margin-left: 4px;
+}
+
+.fluent-input-tooltip.has-preview .fluent-input-actions {
+    display: flex;
+    justify-content: flex-end;
+    width: 100%;
+    margin-left: 0;
+}
+
+.fluent-input-btn {
+    padding: 3px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--fr-tip-btn-bg);
+    color: inherit;
+    font: inherit;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s ease;
+}
+
+.fluent-input-btn:hover {
+    background: var(--fr-tip-btn-hover);
+}
+
+.fluent-input-btn:focus-visible {
+    background: var(--fr-tip-btn-hover);
+    outline: 2px solid var(--fr-tip-focus);
+    outline-offset: 2px;
+}
+
+.fluent-input-tooltip textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 64px;
+    max-height: 180px;
+    padding: 6px 8px;
+    border: 1px solid var(--fr-tip-border);
+    border-radius: 6px;
+    background: var(--fr-tip-preview-bg);
+    color: inherit;
+    font: inherit;
+    line-height: 1.55;
+    resize: vertical;
+}
+
+.fluent-input-tooltip textarea:focus-visible {
+    outline: 2px solid var(--fr-tip-focus);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .fluent-input-tooltip,
+    .fluent-input-btn {
+        transition: none !important;
+    }
+
+    .fluent-input-spinner {
+        animation: none !important;
+        border-right-color: currentColor;
+        opacity: 0.75;
+    }
+}
+
+@media (any-pointer: coarse) {
+    .fluent-input-tooltip.has-actions {
+        font-size: 14px;
+    }
+
+    .fluent-input-tooltip button {
+        min-width: 44px;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .fluent-input-tooltip textarea {
+        font-size: 16px;
+    }
+}

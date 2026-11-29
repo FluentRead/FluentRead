@@ -25,7 +25,8 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('contextMenu.notice.') && !key.startsWith('video.learning.') && !key.startsWith('video.learningAppearance.')
         && !key.startsWith('video.readingAnnotation.')
         && !key.startsWith('video.appearance.') && !key.startsWith('video.export') && !key.startsWith('video.ai') && !key.startsWith('video.model') && !key.startsWith('video.localMedia.')
-        && !key.startsWith('writing.hotkey.')
+        && !key.startsWith('writing.')
+        && !key.startsWith('inputWriting.writing.')
         && !key.startsWith('document.xlsx.')
         && (!key.startsWith('video.modeShortcut.') || key === 'video.modeShortcut.title')
         && key !== 'video.nativeFullscreenHint'
@@ -45,7 +46,8 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('document.retainedRevisions.') && !key.startsWith('document.translationProgress.')
         && !key.startsWith('settings.cloud.e2ee.')
         && !key.startsWith('settings.cloud.learning.')
-        && !key.startsWith('settings.cloud.autoSync.'))) as T;
+        && !key.startsWith('settings.cloud.autoSync.')
+        && !key.startsWith('privacy.log.'))) as T;
 }
 export const zhCNMessages = userscriptMessages(extensionChinese);
 

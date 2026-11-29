@@ -922,7 +922,7 @@ describe('userscript browser shim injection', () => {
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
         const subtitleModeShortcutKeys = Object.keys(extension).filter(key => key.startsWith('video.modeShortcut.') && key !== 'video.modeShortcut.title');
-        expect(subtitleModeShortcutKeys).toHaveLength(18);
+        expect(subtitleModeShortcutKeys).toHaveLength(30);
         for (const key of subtitleModeShortcutKeys) {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);
@@ -979,14 +979,21 @@ describe('userscript browser shim injection', () => {
             || key.startsWith('settings.cloud.learning.')
             || key.startsWith('settings.cloud.autoSync.')
             || key.startsWith('video.localMedia.')
-            || key.startsWith('writing.hotkey.')
+            || key.startsWith('writing.')
+            || key.startsWith('inputWriting.writing.')
             || key.startsWith('document.xlsx.'));
         expect(cloudUpgradeKeys.length).toBeGreaterThan(0);
         for (const key of cloudUpgradeKeys) {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
-        const retainedKeys = Object.keys(extension).filter(key => !extensionOnlyUndoKeys.includes(key) && !cloudUpgradeKeys.includes(key) && !key.startsWith('informationHighlight.') && !key.startsWith('dictionary.') && !key.startsWith('scenarioPresets.') && !key.startsWith('commandPalette.')
+        const privacyLogKeys = Object.keys(extension).filter(key => key.startsWith('privacy.log.'));
+        expect(privacyLogKeys.length).toBeGreaterThan(0);
+        for (const key of privacyLogKeys) {
+            expect(extension[key]).toBeTruthy();
+            expect(Object.hasOwn(projected, key)).toBe(false);
+        }
+        const retainedKeys = Object.keys(extension).filter(key => !extensionOnlyUndoKeys.includes(key) && !cloudUpgradeKeys.includes(key) && !privacyLogKeys.includes(key) && !key.startsWith('informationHighlight.') && !key.startsWith('dictionary.') && !key.startsWith('scenarioPresets.') && !key.startsWith('commandPalette.')
             && (!key.startsWith('learning.collection.speech') || key === 'learning.collection.speechFailed')
             && !noticeKeys.includes(key) && !learningKeys.includes(key) && !readingAnnotationKeys.includes(key) && !subtitleAppearanceKeys.includes(key) && !learningAppearanceKeys.includes(key) && !subtitleExportKeys.includes(key) && !videoAsrKeys.includes(key) && !subtitleModeShortcutKeys.includes(key) && !readerRecoveryKeys.includes(key)
             && !diagnosticKeys.includes(key) && !readerDialogKeys.includes(key)
@@ -1673,7 +1680,7 @@ describe('userscript lossless Unicode character data', () => {
         expect(entries).toHaveLength(46);
         // 提取前四组功能词原始字符串的摘要；按导出名排序，不依赖 module namespace 的枚举实现。
         expect(createHash('sha256').update(JSON.stringify(entries)).digest('hex'))
-            .toBe('998dc8f897b31a8b91eaaec8ffe4e563b513fe856a6f91d8d528209d90f15ca1');
+            .toBe('e2a6abd021fc205a54dd453226cd878fc3da518ee6000a4f39eb180b6385e9a1');
         const transformed = createPlugin().transform(readFileSync(wordDataPath, 'utf8'), wordDataPath)!;
         vi.stubGlobal('pako', {ungzip});
         try {

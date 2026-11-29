@@ -108,22 +108,11 @@
   <!-- 输入与写作 -->
   <section v-if="hasVisitedSection('settings-writing')" v-show="props.activeSection === 'settings-writing'" id="settings-writing" class="settings-section">
     <SettingsPanel name="input" :active="props.activePanel">
-      <InputTranslationSettings
-        id="input-translation-settings"
-        :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'input')"
-        :config="config"
-        :service-options="availableServiceOptions"
-        @trigger-change="handleInputBoxTranslationTriggerChange"
-      />
+      <InputTranslationSettings id="input-translation-settings" :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'input')" :config="config" :service-options="availableServiceOptions" @trigger-change="handleInputBoxTranslationTriggerChange" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
     </SettingsPanel>
     <SettingsPanel name="writing" :active="props.activePanel">
-      <SettingsGroup
-        v-if="browserCapabilities.browser === 'userscript' || !WritingSettings"
-        data-userscript-unavailable="writing"
-        :title="t('options.panel.writing')"
-        :description="t('options.userscriptUnavailableDescription')"
-      />
-      <WritingSettings v-else :config="config" />
+      <SettingsGroup v-if="browserCapabilities.browser === 'userscript' || !WritingSettings" data-userscript-unavailable="writing" :title="t('options.panel.writing')" :description="t('options.userscriptUnavailableDescription')" />
+      <WritingSettings v-else :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'writing')" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
     </SettingsPanel>
   </section>
 
@@ -410,7 +399,7 @@
     <section v-if="hasVisitedSection('settings-video')" v-show="props.activeSection === 'settings-video'" id="settings-video" class="settings-section">
       <SettingsPanel name="general" :active="props.activePanel">
         <SettingsGroup>
-          <FeatureEnableCard v-model="config.videoTranslationEnabled" title="视频字幕翻译" :description="t('video.description')" />
+          <FeatureEnableCard :model-value="config.videoTranslationEnabled" title="视频字幕翻译" :description="t('video.description')" @update:model-value="handleVideoTranslationEnabledChange" />
           <template v-if="config.videoTranslationEnabled">
             <p v-if="selectedVideoServiceUnavailableMessage" class="video-service-warning" role="status">{{ selectedVideoServiceLabel }} · {{ selectedVideoServiceUnavailableMessage }}</p>
             <SettingsItem :label="t('video.course.auto')">
@@ -483,7 +472,11 @@
     <!-- 高级与隐私 -->
     <section v-if="hasVisitedSection('settings-advanced')" v-show="props.activeSection === 'settings-advanced'" id="settings-advanced" class="settings-section">
       <SettingsPanel name="privacy" :active="props.activePanel">
-        <PrivacyProtectionSettings id="privacy-protection-settings" :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'privacy')" />
+        <PrivacyProtectionSettings id="privacy-protection-settings" :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'privacy')">
+          <template v-if="PrivacyActivityLog" #activity>
+            <PrivacyActivityLog :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'privacy')" />
+          </template>
+        </PrivacyProtectionSettings>
       </SettingsPanel>
       <SettingsPanel name="requests" :active="props.activePanel">
         <SettingsGroup :title="t('settings.requestLimits.globalTitle')" :description="t('settings.requestLimits.globalHelp')">
@@ -619,6 +612,14 @@ import {
 } from '@/src/core/config/customOpenAI';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId, withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
 import {resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';
+import {resolveReservedClickSelectionHotkey} from '@/src/core/config/clickSelection';
+import {resolveCommandPaletteHotkey} from '@/src/core/config/commandPalette';
+import {resolveParagraphCopyHotkey} from '@/src/core/config/paragraphCopy';
+import {findEnabledQuickTranslationHotkeyConflict, inputBoxTranslationTriggerHotkey, quickTranslationActionKey} from '@/src/core/config/quickTranslation';
+import {resolveSectionTranslationHotkey} from '@/src/core/config/sectionTranslation';
+import {resolveVideoSubtitleModeHotkey} from '@/src/core/config/videoSubtitleShortcut';
+import {resolveWritingHotkey} from '@/src/core/config/writing';
+import {canonicalizeHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {useServiceCatalogActions} from './useServiceCatalogActions';
 import {
   Config,
@@ -674,6 +675,7 @@ const CustomOpenAIProviderDialog = defineAsyncComponent(async () => {
 });
 const TranslationCenter = defineAsyncComponent(() => import('@/src/features/translation-center/public').then(module => module.TranslationCenter));
 const openInputServiceSettings = (service: string) => { setConfigurationService(service); openSettingsSection('settings-services', 'connections'); };
+const openFeatureServiceSettings = () => { openSettingsSection('settings-general', 'feature-services'); };
 const WritingSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./WritingSettings.vue'));
 // 单文件 userscript 没有扩展模型端口，构建期移除不可用组件与下载 UI。
 const InformationHighlightSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./InformationHighlightSettings.vue'));
@@ -738,6 +740,7 @@ const ConfigManagement = defineAsyncComponent(() => import('./ConfigManagement.v
 const QuickTranslationProfiles = defineAsyncComponent(() => import('./QuickTranslationProfiles.vue'));
 const ContextMenuSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./ContextMenuSettings.vue'));
 const PrivacyProtectionSettings = defineAsyncComponent(() => import('./PrivacyProtectionSettings.vue'));
+const PrivacyActivityLog = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./PrivacyActivityLog.vue'));
 import {useTranslationShortcutSettings} from './useTranslationShortcutSettings';
 import {useSettingsActionContext} from '../model/useSettingsActionContext';
 import {useConfigEditor} from '../model/useConfigEditor';
@@ -1187,6 +1190,28 @@ const handlePluginStateChange = (_isEnabled: boolean) => {
   // 总开关只控制当前运行状态，不覆盖各功能的已保存偏好。
   broadcastFeatureState(['toggleFloatingBall', 'updateSelectionTranslatorMode', 'toggleSelectionAreaTranslator']);
 };
+function findVideoSubtitleConflictFeature(c: Config): string {
+  const hotkey = resolveVideoSubtitleModeHotkey(c.videoSubtitleModeHotkey, c.customVideoSubtitleModeHotkey), id = canonicalizeHotkey(hotkey).toLowerCase();
+  const owners: [string, string][] = [
+    [resolveReservedClickSelectionHotkey(c), translateLegacy('两点选取')], [resolveConfiguredHotkey(c.hotkey, c.customHotkey), t('popup.hoverTranslation')],
+    [resolveConfiguredHotkey(c.floatingBallHotkey, c.customFloatingBallHotkey), t('quickTranslation.commonFullPageShortcut')],
+    [c.selectionTranslatorMode === 'disabled' || c.disableSelectionTranslator === true ? '' : resolveConfiguredHotkey(c.selectionTranslatorTrigger, c.customSelectionTranslatorHotkey), t('popup.selectionTranslation')],
+    [c.selectionAreaEnabled ? resolveAreaTranslationHotkey(c.selectionAreaHotkey, c.customSelectionAreaHotkey) : '', t('popup.areaTranslation')],
+    [c.paragraphCopyEnabled ? resolveParagraphCopyHotkey(c.paragraphCopyHotkey, c.customParagraphCopyHotkey) : '', t('paragraphCopy.settings.title')],
+    [c.sectionTranslationHotkeyEnabled ? resolveSectionTranslationHotkey(c.sectionTranslationHotkey, c.customSectionTranslationHotkey) : '', t('sectionTranslation.settings.title')],
+    [c.commandPaletteEnabled ? resolveCommandPaletteHotkey(c.commandPaletteHotkey, c.customCommandPaletteHotkey) : '', t('commandPalette.title')],
+    [c.informationHighlight?.hotkeyEnabled === true ? c.informationHighlight.hotkey ?? '' : '', t('informationHighlight.title')],
+    [inputBoxTranslationTriggerHotkey(c.inputBoxTranslationTrigger, c.customInputBoxTranslationHotkey), translateLegacy('输入框翻译')], [resolveWritingHotkey(c.writing), translateLegacy('写作助手')],
+  ];
+  const owner = owners.find(([taken]) => canonicalizeHotkey(taken).toLowerCase() === id);
+  const profile = owner ? null : findEnabledQuickTranslationHotkeyConflict(c.quickTranslationProfiles ?? [], hotkey);
+  return owner ? owner[1] : profile ? t(`quickTranslation.heading.${quickTranslationActionKey(profile.action)}`) : '';
+}
+function handleVideoTranslationEnabledChange(enabled: boolean): void {
+  const feature = enabled && config.value.videoSubtitleModeHotkeyEnabled ? findVideoSubtitleConflictFeature(config.value) : '';
+  if (feature) {updateConfigAtomically(draft => {draft.videoTranslationEnabled = true; draft.videoSubtitleModeHotkeyEnabled = false;}); ElMessage.warning(t('video.modeShortcut.disabledByConflict', {feature})); return;}
+  config.value.videoTranslationEnabled = enabled;
+}
 
 const hoverDelayContext = useSettingsActionContext(
   () => !disposed && viewActive.value && props.activeSection === 'settings-translation'

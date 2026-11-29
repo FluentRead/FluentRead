@@ -405,6 +405,7 @@ async function generate(config: Config, service: string, model: string, tools: r
             }
         };
         const consumed = await consumeResponse(response, input.signal, raw => {
+            input.onActivity?.();
             if (!object(raw)) throw new Error('阅读服务返回了无效事件');
             if (raw.error || raw.type === 'error') throw providerError(raw);
             if (service === services.claude) {

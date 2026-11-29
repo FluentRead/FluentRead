@@ -12,6 +12,7 @@ import selfHelpText from './self-help/zh-CN.json';
 import {compositeTranslationChineseMessages} from './compositeTranslation';
 import {aiRequestTimeoutChineseMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceChineseMessages} from './dictionaryWorkspace';
+import {videoSubtitleShortcutChineseMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryChineseMessages} from './selectionDictionary';
 import {sectionTranslationRulesChineseMessages} from './sectionTranslationRules';
 import {pdfReadingChineseMessages} from './pdfReading';
@@ -30,6 +31,7 @@ import {localTranslationChineseMessages} from './localTranslation';
 import {personalCorrectionChineseMessages} from './personalCorrections';
 import {task7ChineseMessages} from './task7Features';
 import {toolbarActionChineseMessages} from './toolbarAction';
+import {inputWritingChineseMessages} from './inputWriting';
 
 import countForms from './count-forms.json';
 
@@ -40,6 +42,7 @@ export const zhCNMessages = {
     "toolbar.click.translate": "翻译 / 显示原文",
     "toolbar.openPopup": "打开快捷面板",
     ...toolbarActionChineseMessages,
+    ...inputWritingChineseMessages,
     "settings.backup.includeContext": "包含单词上下文",
     "feedback.serviceHint": "检查所选服务的连接或模型配置后再试。",
     "feedback.retryHint": "稍后重试，原文和当前选区会继续保留。",
@@ -597,6 +600,7 @@ export const zhCNMessages = {
     ...privacyProtectionChineseMessages,
     ...selectionDictionaryChineseMessages,
     ...dictionaryWorkspaceChineseMessages,
+    ...videoSubtitleShortcutChineseMessages,
     ...sectionTranslationRulesChineseMessages,
     "settings.requestLimits.retryIntervals": "重试间隔",
     "settings.requestLimits.apiKeyRecovery": "失败 Key 冷却时间",

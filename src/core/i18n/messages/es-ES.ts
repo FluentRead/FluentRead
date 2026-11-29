@@ -11,6 +11,7 @@ import selfHelpText from './self-help/es-ES.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesSpanishMessages} from './sectionTranslationRulesRomance';
 import {mimoRetirementLegacyText} from './mimoRetirement';
@@ -34,6 +35,7 @@ import {localTranslationSpanishMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {toolbarActionMessages} from './toolbarAction';
+import {inputWritingMessages} from './inputWriting';
 
 import countForms from './count-forms.json';
 
@@ -44,6 +46,7 @@ export const esESMessages = {
     "toolbar.click.translate": "Traducir / Restaurar",
     "toolbar.openPopup": "Abrir panel rápido",
     ...toolbarActionMessages['es-ES'],
+    ...inputWritingMessages['es-ES'],
     "settings.backup.includeContext": "Incluir el contexto del vocabulario",
     "feedback.serviceHint": "Revisa la conexión o el modelo del servicio seleccionado e inténtalo de nuevo.",
     "feedback.retryHint": "Vuelve a intentarlo en un momento. Se conservarán el texto original y la selección.",
@@ -601,6 +604,7 @@ export const esESMessages = {
     ...privacyProtectionMessages["es-ES"],
     ...selectionDictionaryMessages["es-ES"],
     ...dictionaryWorkspaceMessages["es-ES"],
+    ...videoSubtitleShortcutMessages["es-ES"],
     ...sectionTranslationRulesSpanishMessages,
     "settings.requestLimits.retryIntervals": "Intervalos de reintento",
     "settings.requestLimits.apiKeyRecovery": "Enfriamiento de la API key fallida",

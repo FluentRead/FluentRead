@@ -565,7 +565,7 @@ describe('候选语言副本保留真实行内文字边界', () => {
     });
 
     it.each([
-        ['div', 'inline'], ['p', 'inline'], ['span', 'block'], ['span', 'flex'], ['span', 'grid'],
+        ['div', 'block'], ['p', 'block'], ['div', ''], ['p', ''], ['span', 'block'], ['span', 'flex'], ['span', 'grid'],
     ])('完整候选内部空 %s/%s 块保留分行外语', (tag, display) => {
         const {document} = page(`<div>页面的运行状态正常，所有功能可以继续使用。<span>Birds</span><${tag} id="gap"></${tag}><strong>Fly</strong></div>`);
         Object.defineProperty(document.defaultView, 'getComputedStyle', {
@@ -582,7 +582,7 @@ describe('候选语言副本保留真实行内文字边界', () => {
     });
 
     it.each([
-        ['div', 'none'], ['span', 'none'], ['span', 'inline'], ['span', 'inline-block'], ['span', 'contents'],
+        ['div', 'none'], ['div', 'inline'], ['p', 'inline'], ['span', 'none'], ['span', 'inline'], ['span', 'inline-block'], ['span', 'contents'],
     ])('空 %s/%s 元素不打断真实相邻名称', (tag, display) => {
         const {document} = page(`<div>请求状态已经更新，新增<span>Google</span><${tag} id="gap"></${tag}><strong>Meet</strong>翻译服务，可以继续翻译。</div>`);
         Object.defineProperty(document.defaultView, 'getComputedStyle', {

@@ -2,17 +2,29 @@
  * @file src/core/language/chineseText.ts
  *
  * 文件职责：以保守字形与中文词语证据区分简体、繁体、简繁同形和未知的纯汉字正文，供统一语言识别器使用。
- * 主要内容：按原顺序构造可逐对审核的简繁冲突表与 Unicode 简繁专属字数据证据，排除简繁混排、罕见扩展字和粤语口语；组合中文操作词、状态词、请求句架及有界的人称情态、条件关联、时态、补语和示例引导句关系，补足短界面及自然中文正文的语境证据，同时保持字形和语言证据分离；导出 classifyChineseHan、hasSimplifiedChineseEvidence 与 hasTraditionalChineseEvidence，并保留日文、韩文排除中文语境所需的字形规则。
+ * 主要内容：惰性构建 BMP 汉字 Uint8Array 位标表与按位或合并的补充平面 Map，单遍码点扫描完成简繁冲突、罕见扩展字、粤语口语字/短语标记及与现代日文常用/旧字体互斥的中简/中繁专属字证据判定，对常见简繁正文在进入任何正则前快速返回；对纯共享字形或需语境佐证的汉字正文组合中文操作词、本地保存短语、状态词、请求处置句架、人称情态与心智动词、条件关联、复句关联、时态、语气助词、否定/重叠疑问、补语、「越…越」「很…」「在…里/裡 + 操作」「先…再…」和有界示例引导句，同时保持字形和语言证据分离；导出 classifyChineseHan、hasSimplifiedChineseEvidence 与 hasTraditionalChineseEvidence，并保留日文、韩文排除中文语境所需的保守字形反证规则。
  * 模块边界：本文件属于 core 纯文本算法，只接受调用方已排除其他文字的汉字正文；不处理语言标签、不转换原文、不猜测地区或方言，不读取配置、页面、浏览器、网络或翻译服务。ChineseScript 仅作类型依赖，配置与纯标签消费者无需加载字符表和本模块。
  */
 
 import type {ChineseScript} from './chinese';
 import {simplifiedOnlyCharacters, traditionalOnlyCharacters, simplifiedChineseEvidenceCharacters} from './chineseVariants';
 
+const BMP_HAN_START = 0x3400;
+const BMP_HAN_END = 0x9FFF;
+
+const BIT_HANS = 1;
+const BIT_HANT = 2;
+const BIT_VARIANT = 4;
+const BIT_HANS_CN = 8;
+const BIT_HANT_PURE = 16;
+const BIT_HANT_VETO = 32;
+const BIT_CANTONESE = 64;
+const BIT_UNKNOWN_HAN = 128;
+
 // 用可逐对审核的常见字形构造冲突表，包含与日文共享的語、書、測等字。
 // 不收录后/後、干/乾、台/臺、里/裡等简体一侧在繁体中仍有独立含义的对应，
 // 也不把你、佛、玩等共享字视作简体证据；本表只用于检测，不承担简繁转换。
-const scriptPairs = `
+const scriptPairsSource = `
 这這 们們 语語 译譯 设設 为為 说說 从從 对對 还還 样樣 书書 门門 车車 东東
 发發 发髮 见見 长長 电電 现現 间間 题題 让讓 气氣 实實 图圖 网網 边邊 变變
 进進 选選 级級 应應 标標 经經 简簡 汉漢 龙龍 马馬 鱼魚 鸟鳥 刘劉 吴吳 赵趙
@@ -41,74 +53,131 @@ const scriptPairs = `
 阴陰 阵陣 际際 陆陸 险險 随隨 隐隱 难難 雾霧 静靜 页頁 顺順 顾顧 预預 领領
 频頻 额額 颜顏 风風 飞飛 饭飯 饮飲 馆館 骑騎 骗騙 鸡雞 鸣鳴 鸭鴨 麦麥 齐齊
 齿齒 龟龜 与與 两兩 猫貓 数數 确確 来來
-`.trim().split(/\s+/u);
-const simplifiedScriptPattern = new RegExp(`[${scriptPairs.map((pair) => pair[0]).join('')}${simplifiedOnlyCharacters}]`, 'u');
-// 「于」自身在繁体中也有合法用途，不能当作简体证据；「於」可单向证明繁体字形。
-const traditionalAlternativeCharacters = '於';
-const traditionalScriptPattern = new RegExp(`[${scriptPairs.map((pair) => pair[1]).join('')}${traditionalAlternativeCharacters}${traditionalOnlyCharacters}]`, 'u');
+`;
 
-// 常用 CJK 统一汉字不再依赖几百字的白名单。罕见扩展、兼容字与迭代符号仍保持未知，
-// 避免把「々」或未经检测的罕见字当成共享字；补充平面中有明确变体依据的字可以检查冲突。
-const commonHanPattern = /[\u3400-\u4DBF\u4E00-\u9FFF]/u;
-const variantCharacters = new Set(`${simplifiedOnlyCharacters}${traditionalOnlyCharacters}`);
+// 「于/里/你/它」在繁体中仍有合法用途，不能当作简体证据；「於/裡/妳/牠」可单向证明繁体字形。
+const traditionalAlternativeCharacters = '於裡妳牠';
+// 中文专用简体字（去重 chineseVariants.ts 已含证据字）：严格与现代日文常用/人名用汉字互斥，日文和韩文正文不会使用。
+const simplifiedChineseOnlyCharacters = '这为从对还样电气实图网边选应标刘吴听广欢丽亲众伤时关业动构归档虽办开过运远达头爱离种积稳笔类联胜补风难两确阳阴际隐权术杀报执备复够岁师带帮录怀愿戏泪洁润灵齐龟义乐仅价优兴养势单历压启园圣块妇孙宁币异弃惊挡营迁适递逻穷';
+// 保守的繁体中文反证字形，用于假名并存时否决纯日文，避免命中日文人名用旧字体（如「註釈」「脳裡」「渡邊」「慶應」）。
+const traditionalVetoEvidenceCharacters = '這們譯與說從對樣發氣點實圖變條經體廣歡專嚴舉眾寫續檔麼嗎妳牠';
+// 纯汉字语境下的繁体中文证据：对应日文新字体不同的旧字体及台港专属繁体字，与现代日文常用汉字、日韩常见旧字及简体字严格互斥。
+const traditionalPureEvidenceCharacters = `${traditionalVetoEvidenceCharacters}廳兒臺麵處將轉關舊覺覽讓讀聽觀權樂樓歸滿濟灣營獨獻畫盡縣聲藝藥號裝證豐輕辭醫釋鐵險隨隱雙雜靈顯驗黨齊齒龜萬兩傳價劃勸區單圍圓團壓壞壘壯壽夠奧獎寶屆屬巖帶廢彌彈當徑懷戀恆惱惡慘戰戲戶擇擔據擴挾攝數斷晝曉曆榮櫻棧檢橫歐歷殘毆殼澤淨淺濱淚澀溫滯瀧潛濕燒燈爐獸狹獵疊禮稱穩竊肅繪繼總綠緣繩縱纖膽腦臟艷莖莊蟲螢蠻觸賣贊踐遞遲遙鄉釀礦錢鑄閱騷驅驛髮鬥雞鹽麥黃齡`;
+// 方言不是书写体系。含常见粤语口语标记或粤语高频短语时不能据繁体字形推断普通话。
+const cantoneseMarkerCharacters = '嘅咗哋佢冇嚟喺啲嘢唔咁乜嗰咩噉睇';
+const cantonesePhrasePattern = /係咪|點解|邊度|幾時|食飯|返屋企|睇戲/u;
+
 const hanPattern = /\p{Script=Han}/u;
+// 「起来/下来」等词语只作为中文语境证据；排除日文「出来高」「陛下来日」「部下来社」「以下来年」等复合词。
+const simplifiedDirectionalPattern = /(?<![陛殿部目以])[起下]来(?![日社年週月訪場客店院校賓歴期春夏秋冬世迎])/u;
 
-// 中文专用简体字：人工短表与 Unicode 数据中“有中国来源、无日本来源”的简体字，日文和韩文正文不会使用。
-const simplifiedChineseOnlyCharacters = `这们语译设为说从对还样书门车东发见长电现间题让气实图网边变进选级应标经简汉龙刘吴赵陈张听读广欢专严丽举买亲众伤伦${simplifiedChineseEvidenceCharacters}`;
-const simplifiedChineseOnlyPattern = new RegExp(`[${simplifiedChineseOnlyCharacters}]`, 'u');
-// 「起来」等词语只作为中文语境证据；「出来る」「出来高」是常见日文，不能借「出来」确认中文。
-const simplifiedChineseEvidencePattern = new RegExp(`[${simplifiedChineseOnlyCharacters}]|[起下]来`, 'u');
-// 繁体中文常用字形，现代日文使用新字体（説、実、図、体），因此可排除日文；韩文汉字仍可能使用这些字形。
-const traditionalChineseEvidencePattern = /[這們譯與說從對樣發氣點實圖邊變條應經體廣歡專嚴舉眾寫續]/u;
-// 方言不是书写体系。含常见粤语口语标记时不能据繁体字形推断普通话。
-const cantoneseMarkerPattern = /[嘅咗哋佢冇嚟喺啲嘢唔咁乜嗰咩噉]/u;
+interface HanTables {
+    bmp: Uint8Array;
+    astral: Map<number, number>;
+}
+
+let cachedHanTables: HanTables | undefined;
+
+function markCharacters(tables: HanTables, characters: string, bit: number): void {
+    for (let offset = 0; offset < characters.length;) {
+        const cp = characters.codePointAt(offset)!;
+        if (cp <= BMP_HAN_END) tables.bmp[cp - BMP_HAN_START]! |= bit;
+        // 未命中时 get 返回 undefined，按位或自动按 0 合并，不丢弃既有补充平面标志。
+        else tables.astral.set(cp, tables.astral.get(cp)! | bit);
+        offset += cp > 0xFFFF ? 2 : 1;
+    }
+}
+
+function getHanTables(): HanTables {
+    if (cachedHanTables) return cachedHanTables;
+    const tables: HanTables = {
+        bmp: new Uint8Array(BMP_HAN_END - BMP_HAN_START + 1),
+        astral: new Map(),
+    };
+    for (const pair of scriptPairsSource.trim().split(/\s+/u)) {
+        tables.bmp[pair.charCodeAt(0) - BMP_HAN_START]! |= BIT_HANS;
+        tables.bmp[pair.charCodeAt(1) - BMP_HAN_START]! |= BIT_HANT;
+    }
+    markCharacters(tables, simplifiedOnlyCharacters, BIT_HANS | BIT_VARIANT);
+    markCharacters(tables, traditionalOnlyCharacters, BIT_HANT | BIT_VARIANT);
+    markCharacters(tables, traditionalAlternativeCharacters, BIT_HANT);
+    markCharacters(tables, simplifiedChineseOnlyCharacters, BIT_HANS_CN);
+    markCharacters(tables, simplifiedChineseEvidenceCharacters, BIT_HANS_CN);
+    markCharacters(tables, traditionalPureEvidenceCharacters, BIT_HANT_PURE);
+    markCharacters(tables, traditionalVetoEvidenceCharacters, BIT_HANT_VETO);
+    markCharacters(tables, cantoneseMarkerCharacters, BIT_CANTONESE);
+    cachedHanTables = tables;
+    return tables;
+}
+
+function scanHanBits(value: string): number {
+    const {bmp, astral} = getHanTables();
+    let bits = 0;
+    for (let offset = 0; offset < value.length;) {
+        const cp = value.codePointAt(offset)!;
+        const step = cp > 0xFFFF ? 2 : 1;
+        if (cp >= BMP_HAN_START && cp <= BMP_HAN_END) bits |= bmp[cp - BMP_HAN_START]!;
+        else if (cp >= 0x2E80) {
+            const flag = cp > 0xFFFF ? (astral.get(cp) ?? 0) : 0;
+            bits |= flag;
+            if (!(flag & BIT_VARIANT) && hanPattern.test(value.slice(offset, offset + step))) bits |= BIT_UNKNOWN_HAN;
+        }
+        offset += step;
+    }
+    return bits;
+}
+
 // 中文词语同样能确认语境，不能只在所有汉字均为中性字形时才使用：
-// 如「清单允许清空，且不再连带拒掉无关偏好的保存」没有命中上方单字短表。
-// 登录/登入、用户、邮箱、頁面、儲存及瀏覽器等中文词语也可确认短界面文本，
-// 单独的「設定」「修復」与日文共享，不能提供这种证据；仍须检查字形冲突与混合正文。
+// 如「清单允许清空，且不再连带拒掉无关偏好的保存」或「登出」「您的更改已保存」；排除日文「不再生」「不再現」。
 // 「趨勢」与日文共用，只有简体「趋势」可作这里的中文证据；不能把任意纯 Han 或页面 lang 当作证据。
-const sharedChineseEvidencePattern = /新增|不再|允[许許]|[你您]好|[谢謝]{2}|登[录錄入]|用[户戶]|[邮郵]箱|[关關]注|趋势|[条條]款|[隐隱]私|[浏瀏][览覽]器|[页頁]面|[储儲]存/u;
+const sharedChineseEvidencePattern = /新增|不再(?![生現现])|允[许許]|[你您]好|[谢謝]{2}|登[录錄入]|用[户戶]|[邮郵]箱|[关關]注|趋势|[条條]款|[隐隱]私|[浏瀏][览覽]器|[页頁]面|[储儲]存/u;
 
 // 「保存」「設定」「更新」「複製」本身也可能是日文，不能直接当成中文证据。
-// 使用中文的操作词及“请 + 动作”“已/正在 + 状态”等组合；这里只确认语言，简繁仍由字形冲突表决定。
+// 使用中文的操作词及“请 + 动作”“已/正在 + 状态”“保存/下载到本地”等组合；这里只确认语言，简繁仍由字形冲突表决定。
 // 不收录品牌、产品或模型名称，未知技术名称也不能凭本表获得中文归属。
-const chineseInterfaceEvidencePattern = /确定|[上下]一步|登出|安[装裝]|启用|啟用|[上下][载載]|密[码碼]|[讯訊]息|[选選][单單]|(?:已(?:经|經)?|尚未|正在)(?:完成|保存|更新|[复複][制製]|安[装裝]|[连連]接|[启啟]用|[关關][闭閉])|[请請](?:稍候|重[试試]|[选選][择擇]|使用|[开開][启啟]|[设設](?:置|定)|安[装裝]|[启啟]用|[关關][闭閉])|您的/u;
+const chineseInterfaceEvidencePattern = /确定|[上下]一步|登出|安[装裝]|启用|啟用|[上下][载載]|密[码碼]|[讯訊]息|[选選][单單]|錯誤|系統會|不會|都會|將會|連線|(?:已(?:经|經)?|尚未|正在)(?:完成|保存|更新|[复複][制製]|安[装裝]|[连連]接|[启啟]用|[关關][闭閉])|[请請](?:稍候|重[试試]|[选選][择擇]|使用|[开開][启啟]|[设設](?:置|定)|安[装裝]|[启啟]用|[关關][闭閉])|您的|(?:保存|下载|下載|导出|導出|同步|复制|複製)到本地/u;
 
-// 语法标记必须与主语、谓语或另一关联词组合。变量区只接受至多 24 个连续汉字，
-// 不跨完整句子寻找关系；固定上限使长文扫描有界，单个「我」「了」「先」不能确认中文。
-const chinesePronounPredicatePattern = /(?:[我你他她您它](?:[们們])?|大家)(?:也|都|[还還]|就)?(?:可以|不能|不要|需要|希望|想要|打算|[应應][该該]|[想先再把])\p{Script=Han}{2,24}/u;
-const chineseRequestDisposalPattern = /[请請](?:把|[将將]|先|再|不要)\p{Script=Han}{2,24}/u;
-const chineseAspectPredicatePattern = /(?:已[经經]|[还還][没沒])\p{Script=Han}{2,24}/u;
-const chineseConditionalPattern = /(?:如果|要是|只要)\p{Script=Han}{1,24}(?:[，,]\p{Script=Han}{0,8})?(?:就|才|可以)\p{Script=Han}{1,24}/u;
-// 「被害」「被請求者」可属日文；被动式额外要求施事也有人称证据，并以「所」连接谓语。
-const chinesePassiveAgentPattern = /(?:[我你他她您它](?:[们們])?|大家)被(?:[我你他她您它](?:[们們])?|大家)(?:的\p{Script=Han}{1,8})?所\p{Script=Han}{1,8}/u;
-// 完成体须有人称和基本动作，不能因日文「作業完了」「使用完了」中的「了」便确认中文。
-// 「出来/出來」亦见于日文「出来高」等词，泛化补语只接纳前有谓语的「起来/起來」。
-const chineseCompletedActionPattern = /(?:[我你他她您它](?:[们們])?|大家)(?:都|也)?(?:看|吃|喝|走|睡|拿|放|收|做|交|借|忘|找|用|到|等|算|[听聽读讀买買卖賣])\p{Script=Han}{0,8}了/u;
-const chineseDirectionalComplementPattern = /\p{Script=Han}{1,12}起[来來]/u;
-// 「以下」「基本」「一個」也见于日文，只有完整的中文系词与量词关系提供证据；
-// 宾语必须完整落在 1–24 个连续汉字内，不跨行、标点或外语拼出句架。
-const chineseExampleIntroductionPattern = /(?:下面|以下)是一[个個]\p{Script=Han}{1,24}(?!\p{Script=Han})/u;
+// 语法标记必须与主语、谓语或另一关联词组合。变量区只接受有界连续汉字，不跨完整句子寻找关系；
+// 所有新增普通话句式均排除日文高频同形词（如「写真撮影完了」「真相了解」「把握/把手」「別動隊/別動作/別再生/別急行」「項目別再検討」「提起来年」）。
+const H = '\\p{Script=Han}';
+const P = '(?:[我你他她您它](?:[们們])?|大家)';
+const CHINESE_GRAMMAR_PATTERNS: readonly RegExp[] = [
+    `${P}(?:也|都|[还還]|就)?(?:可以|不能|不要|需要|希望|想要|打算|[应應][该該]|[想先再把])${H}{2,24}`,
+    `[请請](?:把|[将將]|先|再|不要)[ \\t]{0,8}${H}{2,24}`,
+    `(?:已[经經]|[还還][没沒])[ \\t]{0,8}${H}{1,24}`,
+    `(?:如果|要是|只要|若是)${H}{1,24}(?:[，,]${H}{0,8})?(?:就|才|可以|不妨)${H}{1,24}`,
+    // 「被害」「被請求者」可属日文；被动式额外要求施事也有人称证据，并以「所」连接谓语。
+    `${P}被${P}(?:的${H}{1,8})?所${H}{1,8}`,
+    // 完成体须有人称和基本动作，不能因日文「作業完了」「使用完了」中的「了」便确认中文。
+    `${P}(?:都|也)?(?:看|吃|喝|走|睡|拿|放|收|做|交|借|忘|找|用|到|等|算|[听聽读讀买買卖賣])${H}{0,8}了`,
+    // 「出来/出來」亦见于日文「出来高」等词，泛化补语只接纳前有谓语且不接日文「来日/来年」的「起来/起來」。
+    `${H}{1,12}起[来來](?![日社年週月訪場客店院校賓歴期春夏秋冬世迎])`,
+    // 「以下」「基本」「一個」也见于日文，只有完整的中文系词与量词关系提供证据；宾语上限 24 字。
+    `(?:下面|以下)是一[个個]${H}{1,24}(?!${H})`,
+    // 普通话句末语气词（前有两字汉字，避免误伤「吶喊」等词中出现，定长量词避免长串回溯）。
+    `${H}{2}[吗嗎呢吧啊啦呀哦喔啥嘛呐吶](?:[^${H}]|$)`,
+    // 普通话疑问/情态短语、程度感叹（排除日文「完了/終了/写真/了解/了承」）、动词正反问、「V一V」及「越…越」「很…」。
+    `(?:可不可以|有没有|有沒有|是不是|能不能|要不要|会不会|會不會|怎么|怎麼|什么|什麼|为什么|為什麼|为啥|為啥|一[会會][儿兒]|越${H}{1,4}越|很${H}|(?:太|(?<![写寫])真)${H}{1,4}(?<![完終终滿満修])了(?![解承知])|([好行对對去来來大小多少高低慢累贵貴难難怕懂想敢管算值错錯吃喝看听聽买買卖賣找等走做给給问問说說写寫读讀留拿放收开关開關回带帶帮幫换換改冷热熱远遠近早晚忙饿餓困疼痛美烦煩急稳穩准準像够夠配怪真假亮暗熟顺順灵靈爽])不\\1|([看听聽说說问問想试試等走坐找查算聊谈談读讀写寫洗歇尝嘗笑猜帮幫换換改调調测測练練玩逛动動选選])一\\2)`,
+    // 非人称「把」处置句（排除日文「把握/把持/把手」）、祈使否定「别/別」（排除日文「〜別」「別動隊/別動作/別再生/別急行」）及人称心智动词。
+    `(?:不要把${H}{1,12}|把(?![握持手])[ \\t]{0,4}${H}{1,12}(?:放|留|收|拿|带|帶|给|給|做|改|存|关|關|打|装|裝|送|写|寫|交|传|傳)|(?:^|[^${H}]|[我你他她您它们們家请請就也还還都可])[别別](?:忘了|[动動](?![隊队機机作向])|急(?!行)|怕|管(?![轄辖理])|[说說]|再(?![検檢討讨確确認认計计利生現现])|去|[乱亂])|${P}(?:只是|一直|不想|[记記]得|[觉覺]得|知道|以[为為])${H}{1,20})`,
+    // 有界普通话复句关联结构及「在…里/裡 + 操作」「先 + 动作…再…」。
+    `(?:[虽雖]然${H}{1,24}[，,]${H}{0,8}但|因[为為]${H}{1,24}[，,]${H}{0,8}所以|(?:不[仅僅]|不但)${H}{1,24}[，,]${H}{0,8}(?:而且|[还還])|既然${H}{1,24}[，,]${H}{0,8}就|(?:不管|[无無][论論])${H}{1,24}[，,]${H}{0,8}都|一直${H}{1,24}[，,]直到|先${H}{1,12}[，,]${H}{0,8}再${H}{1,12}|先(?:拉取|把|将|將|从|從|用|在|检查|檢查|确认|確認|备份|備份|清理|停止|关闭|關閉|启动|啟動|打开|打開|安装|安裝|更新|下载|下載)${H}{1,10}再${H}|在[^\\n。！？]{1,24}[里裡](?:修改|查看|配置|设置|設置|添加|删除|刪除|找到|打开|打開|保存|编辑|編輯|输入|輸入|选择|選擇|启用|啟用|关闭|關閉))`,
+].map((source) => new RegExp(source, 'u'));
 
 function hasChineseGrammarEvidence(value: string): boolean {
-    return chinesePronounPredicatePattern.test(value)
-        || chineseRequestDisposalPattern.test(value)
-        || chineseAspectPredicatePattern.test(value)
-        || chineseConditionalPattern.test(value)
-        || chinesePassiveAgentPattern.test(value)
-        || chineseCompletedActionPattern.test(value)
-        || chineseDirectionalComplementPattern.test(value)
-        || chineseExampleIntroductionPattern.test(value);
+    return CHINESE_GRAMMAR_PATTERNS.some((pattern) => pattern.test(value));
 }
 
 export function hasSimplifiedChineseEvidence(value: string): boolean {
-    return simplifiedChineseOnlyPattern.test(value)
-        || chineseInterfaceEvidencePattern.test(value) && simplifiedScriptPattern.test(value);
+    const bits = scanHanBits(value);
+    return Boolean(bits & BIT_HANS_CN)
+        || Boolean(bits & BIT_HANS) && chineseInterfaceEvidencePattern.test(value);
 }
 
 export function hasTraditionalChineseEvidence(value: string): boolean {
-    return traditionalChineseEvidencePattern.test(value)
-        || chineseInterfaceEvidencePattern.test(value) && traditionalScriptPattern.test(value);
+    const bits = scanHanBits(value);
+    return Boolean(bits & BIT_HANT_VETO)
+        || Boolean(bits & BIT_HANT) && chineseInterfaceEvidencePattern.test(value);
 }
 
 /**
@@ -116,19 +185,17 @@ export function hasTraditionalChineseEvidence(value: string): boolean {
  * 假名、谚文及其他文字；这里不会把「日本国立大学」这类只含共享汉字的文本当成中文。
  */
 export function classifyChineseHan(value: string): ChineseScript | 'shared' | undefined {
-    if (cantoneseMarkerPattern.test(value)) return undefined;
-    if ([...value].some((character) => hanPattern.test(character)
-        && !commonHanPattern.test(character) && !variantCharacters.has(character))) {
-        return undefined;
-    }
-    const hasHans = simplifiedScriptPattern.test(value);
-    const hasHant = traditionalScriptPattern.test(value);
-    const hasPhraseEvidence = sharedChineseEvidencePattern.test(value) || chineseInterfaceEvidencePattern.test(value)
-        || hasChineseGrammarEvidence(value);
-    if (!hasHans && !hasHant) return hasPhraseEvidence ? 'shared' : undefined;
+    const bits = scanHanBits(value);
+    if ((bits & (BIT_CANTONESE | BIT_UNKNOWN_HAN)) || cantonesePhrasePattern.test(value)) return undefined;
+    const hasHans = Boolean(bits & BIT_HANS);
+    const hasHant = Boolean(bits & BIT_HANT);
     if (hasHans && hasHant) return undefined;
-    const hasChineseEvidence = hasPhraseEvidence
-        || (hasHans ? simplifiedChineseEvidencePattern : traditionalChineseEvidencePattern).test(value);
-    if (!hasChineseEvidence) return undefined;
-    return hasHans ? 'Hans' : 'Hant';
+    if (hasHans && (bits & BIT_HANS_CN)) return 'Hans';
+    if (hasHant && (bits & BIT_HANT_PURE)) return 'Hant';
+    if (hasHans && simplifiedDirectionalPattern.test(value)) return 'Hans';
+    const hasEvidence = sharedChineseEvidencePattern.test(value)
+        || chineseInterfaceEvidencePattern.test(value)
+        || hasChineseGrammarEvidence(value);
+    if (!hasHans && !hasHant) return hasEvidence ? 'shared' : undefined;
+    return hasEvidence ? (hasHans ? 'Hans' : 'Hant') : undefined;
 }

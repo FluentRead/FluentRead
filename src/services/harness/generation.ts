@@ -85,6 +85,7 @@ function createChatGPTPlanGenerator(
                     const next = await reader.read();
                     if (next.done) {done = true; break;}
                     const part = next.value;
+                    input.onActivity?.();
                     if (part.type === 'text-delta') {
                         text += part.delta;
                         input.onText?.(text);

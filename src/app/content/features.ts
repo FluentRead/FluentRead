@@ -26,6 +26,8 @@ export {
     toggleFloatingBallTranslation,
     unmountFloatingBall,
 } from '@/src/features/floating-ball/public';
+export {getActiveVideoSubtitleModeController} from '@/src/features/video-subtitle/content/activeModeController';
+export {videoSubtitleModeLabelKey} from '@/src/features/video-subtitle/content/modeShortcut';
 export {
     createInputTranslationContentFeature,
     inputBoxTranslationConfigKey,

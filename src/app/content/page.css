@@ -271,43 +271,25 @@
     animation: fluent-read-input-box-error 0.5s ease-out;
 }
 
-/* 翻译提示弹窗样式 - 柔和低调设计 */
-.fluent-input-tooltip {
-    position: fixed;
-    background: rgba(0, 0, 0, 0.75);
-    color: white;
-    padding: 8px 12px;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 400;
-    z-index: 10000;
-    pointer-events: none;
-    transition: all 0.2s ease;
-    backdrop-filter: blur(8px);
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15);
-    transform: translateY(3px);
-}
+@media (prefers-reduced-motion: reduce) {
+    .fluent-input-translating,
+    .fluent-input-success,
+    .fluent-input-error {
+        animation: none;
+        transition: none;
+    }
 
-.fluent-input-tooltip.show {
-    opacity: 1;
-    transform: translateY(0);
-}
+    .fluent-input-translating {
+        box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+    }
 
-.fluent-input-tooltip.hide {
-    opacity: 0;
-    transform: translateY(-5px);
-}
+    .fluent-input-success {
+        box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.35);
+    }
 
-.fluent-input-tooltip.translating {
-    background: rgba(59, 130, 246, 0.85);
-}
-
-.fluent-input-tooltip.success {
-    background: rgba(34, 197, 94, 0.85);
-}
-
-.fluent-input-tooltip.error {
-    background: rgba(239, 68, 68, 0.85);
+    .fluent-input-error {
+        box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35);
+    }
 }
 
 /* 显式换行的源文与译文占用同一行内盒子，避免块级译文与宿主 br 叠加出空白行。

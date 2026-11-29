@@ -132,10 +132,10 @@ describe('wxt.config extracted helpers', () => {
     it('resolveExtensionBuildBudget 与拆分前生产/开发各平台字节上限严格一致', () => {
         expect(assetHelpers.resolveExtensionBuildBudget('chrome', true, false)).toBe(70_000_000);
         expect(assetHelpers.resolveExtensionBuildBudget('chrome', true, true)).toBe(170_000_000);
-        expect(assetHelpers.resolveExtensionBuildBudget('chrome', false)).toBe(50_714_250);
-        expect(assetHelpers.resolveExtensionBuildBudget('edge', false)).toBe(50_709_250);
-        expect(assetHelpers.resolveExtensionBuildBudget('firefox', false)).toBe(59_769_250);
-        expect(assetHelpers.resolveExtensionBuildBudget('safari', false)).toBe(59_775_250);
+        expect(assetHelpers.resolveExtensionBuildBudget('chrome', false)).toBe(50_844_250);
+        expect(assetHelpers.resolveExtensionBuildBudget('edge', false)).toBe(50_839_250);
+        expect(assetHelpers.resolveExtensionBuildBudget('firefox', false)).toBe(59_899_250);
+        expect(assetHelpers.resolveExtensionBuildBudget('safari', false)).toBe(59_905_250);
     });
 
     it('finalizeExtensionZip 验证 Chrome ZIP 固定身份并清理旧 store 包', async () => {

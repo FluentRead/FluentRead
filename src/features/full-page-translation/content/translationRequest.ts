@@ -1,13 +1,15 @@
 /**
  * @file src/features/full-page-translation/content/translationRequest.ts
  * 文件职责：为单次全文翻译会话编排文本槽翻译主入口，协调公式保护、语言预检、篇章语境、合批队列与会话请求复用。
- * 主要内容：对外统一导出配置快照捕获、调用身份、行内代码整句试探、请求缓存清理与 translateTextSlots 入口；在调用时保护三美元公式源码并按语言预检结果回填跳过槽，交由合批队列或单候选执行模块完成翻译。
+ * 主要内容：对外统一导出配置快照捕获、调用身份、行内代码整句试探、补充语言预检（shouldSkipTranslationWithEvidence）、请求缓存清理与 translateTextSlots 入口；在调用时保护三美元公式源码，先按本地纯识别过滤同目标槽并仅对本地未知且最佳猜测匹配目标/排除语言的槽触发补充语言证据预检与回填，再交由合批队列或单候选执行模块完成翻译。
  * 模块边界：本文件不发现候选、不持有 DOM 翻译状态也不渲染译文；快照与缓存归 requestCache，行内代码试探归 inlineCodeProbe，单候选执行归 slotExecution，跨候选合批归 batchQueue。
  */
 import {preparePageDiscourseContext} from '@/src/services/translation/context/pageDiscourse';
 import {invalidatePageTranslationSnapshotCache} from '@/src/services/translation/context/browser';
 import {servicesType} from '@/src/core/config/catalog';
+import {isLanguageCodeMatch} from '@/src/core/language/codes';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {identifyTextLanguage} from '@/src/core/language/identify';
 import {getSupplementalLanguageCandidate} from '@/src/core/language/supplement';
 import {shouldSkipTranslationWithEvidence} from '@/src/services/translation/languagePreflight';
 import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
@@ -15,6 +17,7 @@ import {
     createTranslationQueueSession,
     type TranslationQueueSession,
 } from '@/src/services/translation/queue';
+import {getPageSourceTitle} from './pageTitleSource';
 import {copyFullPageTranslationConfigSnapshot, type FullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
 import {
     captureFullPageTranslationConfig,
@@ -45,6 +48,7 @@ export {
     createSnapshotTranslateOptions,
     getFullPageTranslationCandidateConcurrency,
     getTranslationInvocationIdentity,
+    shouldSkipTranslationWithEvidence,
     tryTranslateInlineCodeSentence,
     waitForCaller,
     type FullPageTranslationCacheEntry,
@@ -86,7 +90,7 @@ async function translateTextSlotsInternal(
     // 缓存身份、微任务合批、协议回退与跳过槽回填都必须使用同一次调用的值。
     origins = Array.from(origins);
     snapshot = copyFullPageTranslationConfigSnapshot(snapshot);
-    const requestContext = document.title;
+    const requestContext = getPageSourceTitle();
     // Codeforces 在 MathJax 排版前使用 $$$...$$$。公式源码留在本地，
     // 只把两侧正文交给现有槽请求；回填不依赖模型保留占位符，也不改宿主 DOM。
     // 仅处理完整的三美元定界符，不把普通价格或未闭合片段猜成公式。
@@ -123,7 +127,16 @@ async function translateTextSlotsInternal(
     if (translatedIndexes.length === 0) return [...origins];
     // 内部槽包必须绕过 client 检测，因此补充证据只检查组包前的原文。
     // 空槽沿用既有协议，由供应商回传占位，不把它当作语言证据。
-    const supplementalIndexes = translatedIndexes.filter(index => getSupplementalLanguageCandidate(origins[index] ?? '') !== undefined);
+    const configuredLanguages = snapshot.excludedLanguages?.length
+        ? [snapshot.targetLanguage, ...snapshot.excludedLanguages]
+        : [snapshot.targetLanguage];
+    const supplementalIndexes = translatedIndexes.filter(index => {
+        const origin = origins[index] ?? '';
+        const local = identifyTextLanguage(origin);
+        return local.status === 'unknown'
+            && configuredLanguages.some(language => isLanguageCodeMatch(local.bestGuess, language))
+            && getSupplementalLanguageCandidate(origin) !== undefined;
+    });
     if (supplementalIndexes.length > 0) {
         const keepOriginal = await Promise.all(supplementalIndexes.map(index =>
             shouldSkipTranslationWithEvidence(origins[index]!, snapshot.targetLanguage, snapshot.excludedLanguages, signal)));

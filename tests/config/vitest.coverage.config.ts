@@ -1240,6 +1240,7 @@ export default defineConfig({
                 'src/features/video-subtitle/frameProtocol.ts',
                 'src/core/i18n/messages/toolbarAction.ts',
                 'src/features/document-translation/core/pdfOutlineMatch.ts',
+                'src/core/i18n/messages/documentLanding.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

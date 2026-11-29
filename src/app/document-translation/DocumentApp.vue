@@ -3,7 +3,7 @@
  协作入口：向已绑定标签页的弹窗公开 PDF 协作开关，回到阅读视图后复验文件身份，拒绝旧文件与卸载后的请求。
  PDF 批注：原文重排与标准 PDF 注释由阅读器呈现；本组合根把批注变更归入当前文件修订，沿用历史保存、冲突检测和隐私窗口边界，不另建存储。
  服务启用：关闭的服务不进入候选，保留独立选择并提示重新启用，翻译动作沿现有可用性检查阻止发送。
- 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，提供按已提交段落计算的实时数字与进度条、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
+ 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
  主要内容：相同译文保留原文且不重复展示；文档打开后以紧凑工具栏承载返回首页、文件名、状态、阅读方式、页码缩放、翻译服务与目标语言、翻译与下载，窄窗口用翻译设置弹窗，移动端侧栏采用抽屉覆盖层保留正文高度；富文本（HTML/Markdown/纯文本/ePub）提供共享阅读外观栏（双栏/上下对照、五套阅读配色、字体切换）与基于 data-segment-id 的原位增量补丁、滚动目录高亮追踪，ePub 惰性加载嵌套目录、章节内嵌图片与净化样式表并提供上下章导航与内部链接跳转；CSV/TSV 提供二维电子表格网格（固定表头/行号、列翻译开关、数值对齐与按行分页）与单元格列表双视图；DOCX 渲染行内粗斜下划线/删除线/代码/超链接、H1-H6 标题层级、列表缩进、不拆表分页与暗色页面；JSON 提供命名空间侧栏目录、占位符高亮分组表格与可折叠语法树；字幕修复 LRC 单时间戳显示、支持 LRC 歌曲元信息、时长与说话人/样式徽章、安全富文本行内样式、叠排/表格双视图与长字幕时间轴目录；阅读与校订器支持双向段落跳转；批量提交译文与懒刷新本地历史减少重排与 IndexedDB 开销；导入、OCR、导出与 PDF 资源均具独立取消所有权与卸载清理。
  OCR 续译：逐页保存识别检查点，暂停或失败后只补剩余扫描页；空结果保留重试入口且不计为全文完成。混合 PDF 按原页和块身份迁移已有译文与人工确认；新增段落继续翻译，明确确认重译后才清空校订。PDF 提取文字含异常控制字符时只提示核对原文，不改写原文或译文；扫描页数字脚标未确认时提供定位原页的核对入口，切换文件后不执行迟到定位。
  原文校订：扫描段落对照原图逐行修改，只使改变的译文失效，旧原文和译文进入既有修订列表；显式重新识别当前页跳过 OCR 缓存，保留唯一同框人工校订与未改页，取消或切换任务拒绝迟到提交。
@@ -27,6 +27,21 @@
         </span>
       </div>
       <div class="header-actions">
+        <button
+          v-if="hydrated"
+          class="landing-preset-button"
+          type="button"
+          :aria-label="t('document.landing.presetAria')"
+          :title="landingPresetTooltip"
+          data-testid="landing-preset-button"
+          @click="openLandingSettings"
+        >
+          <i class="landing-preset-dot" :class="`is-${landingPresetStatus}`" aria-hidden="true" />
+          <span class="landing-preset-service" data-i18n-ignore>{{ landingServiceDisplay }}</span>
+          <span class="landing-preset-sep" aria-hidden="true">·</span>
+          <span class="landing-preset-langs" data-i18n-ignore>{{ landingLanguageDisplay }}</span>
+          <span class="landing-preset-action">{{ t('document.landing.presetAction') }}</span>
+        </button>
         <button class="header-settings" type="button" aria-label="打开翻译设置" @click="openSettings"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 3-1 3-3 1-2 3 2 2-1 3 3 2 2-1 2 3h3l1-3 3-1 2-3-2-2 1-3-3-2-2 1-2-3H9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="11.5" cy="11" r="3" stroke="currentColor" stroke-width="1.4"/></svg><span>设置</span></button>
       </div>
     </header>
@@ -80,65 +95,138 @@
       <div class="document-content">
       <section v-if="!parsedDocument && restoring" class="restoring-section" role="status" aria-live="polite"><i class="spinner dark-spinner" aria-hidden="true" /></section>
       <section v-else-if="!parsedDocument" class="landing-section">
-        <div class="landing-copy">
-          <h1>文档换一种语言，阅读依然流畅</h1>
-          <p>论文、电子书、工作资料与字幕，从打开文件到双语阅读。</p>
+        <div v-if="hydrated && config.on && credentialWarning" class="landing-credential-banner" role="alert" data-testid="landing-credential-warning">
+          <span>{{ credentialWarning }}</span>
+          <div class="landing-credential-actions">
+            <button type="button" class="ghost-button" @click="openLandingSettings">{{ t('document.landing.presetSwitchService') }}</button>
+            <button type="button" class="landing-credential-link" @click="openSettings">去配置</button>
+          </div>
         </div>
 
-        <div
-          class="file-drop-zone"
-          :class="{ dragging: isDragging }"
-          role="button"
-          tabindex="0"
-          :aria-busy="openingFile"
-          aria-label="文档拖放区域"
-          @click="handleDropZoneClick"
-          @keydown.enter.prevent="openFilePicker"
-          @keydown.space.prevent="openFilePicker"
-          @dragover.prevent="isDragging = true"
-          @dragleave.prevent="isDragging = false"
-          @drop.prevent="handleDrop"
-        >
-          <div class="upload-symbol" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><path d="M28 7H13a3 3 0 0 0-3 3v28a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3V17L28 7Z" stroke="currentColor" stroke-width="2"/><path d="M28 7v10h10M24 33V22m-5 5 5-5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-          <h2>{{ openingFile || downloadingPdf ? '正在整理文档' : '把文件拖到这里' }}</h2>
-          <p class="upload-description">{{ openingFile || downloadingPdf ? importProgress || '解析完成后，即可确认语言并开始翻译' : t('document.batch.pickMany') }}</p>
-          <button v-show="!openingFile && !downloadingPdf" class="open-file-button" type="button" :disabled="queueBusy" @click.stop="openFilePicker">
-            {{ openingFile ? '正在解析文件…' : '选择文件' }}
-          </button>
-          <!-- 导入中用进度条代替按钮；取消是次要操作，只留一个文字链接。 -->
-          <div v-if="openingFile || downloadingPdf" class="import-progress" :class="{indeterminate: !importRatio}" role="progressbar" :aria-valuenow="Math.round(importRatio * 100)" aria-valuemin="0" aria-valuemax="100"><i :style="{width: `${Math.max(4, importRatio * 100)}%`}" /></div>
-          <button v-if="openingFile || downloadingPdf" class="import-cancel" type="button" @click.stop="cancelImport">{{ t('document.pdfReading.cancelImport') }}</button>
-          <small>{{ t('document.fileLimitNote', {size: maxFileSizeLabel}) }}</small>
-        </div>
+        <div class="landing-workbench">
+          <div class="landing-import-card">
+            <div class="landing-copy">
+              <h1>{{ t('document.landing.title') }}</h1>
+              <p>{{ t('document.landing.subtitle') }}</p>
+            </div>
 
-        <form class="online-pdf-form" @submit.prevent="openOnlinePdf">
-          <label for="online-pdf-url">{{ t('document.pdfReading.onlineLabel') }}</label>
-          <div><input id="online-pdf-url" v-model="onlinePdfUrl" type="url" inputmode="url" required placeholder="https://arxiv.org/pdf/1706.03762" :disabled="queueBusy" /><button class="ghost-button" type="submit" :disabled="queueBusy">{{ t('document.pdfReading.openOnline') }}</button></div>
-          <small>{{ t('document.pdfReading.onlineHint') }}</small>
-        </form>
-        <section v-if="historyLoading || historyError || historyEntries.length" class="document-history" aria-label="最近翻译" :aria-busy="historyLoading">
-          <header><h2>最近翻译</h2><button v-if="historyEntries.length" type="button" :disabled="queueBusy || historyMutationPending" @click="clearHistory">清空记录</button></header>
-          <p v-if="historyLoading">{{ t('document.historyLoading') }}</p>
-          <p v-if="historyError" class="notice warning" role="alert" data-testid="document-history-list-error">{{ t(historyError) }} <button type="button" :disabled="historyLoading || historyMutationPending" @click="refreshHistory">{{ t('document.historyRetry') }}</button></p>
-          <ul>
-            <li v-for="entry in historyEntries" :key="entry.id">
-              <button class="history-open" type="button" :disabled="queueBusy" @click="openHistory(entry)">
-                <b>{{ historyFormat(entry) }}</b>
-                <span><strong data-i18n-ignore :title="entry.name">{{ entry.name }}</strong><small>{{ historyStatus(entry) }}</small></span>
+            <div
+              class="file-drop-zone"
+              :class="{ dragging: isDragging }"
+              role="button"
+              tabindex="0"
+              :aria-busy="openingFile"
+              aria-label="文档拖放区域"
+              @click="handleDropZoneClick"
+              @keydown.enter.prevent="openFilePicker"
+              @keydown.space.prevent="openFilePicker"
+              @dragover.prevent="isDragging = true"
+              @dragleave.prevent="isDragging = false"
+              @drop.prevent="handleDrop"
+            >
+              <div class="upload-symbol" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><path d="M28 7H13a3 3 0 0 0-3 3v28a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3V17L28 7Z" stroke="currentColor" stroke-width="2"/><path d="M28 7v10h10M24 33V22m-5 5 5-5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+              <h2>{{ openingFile || downloadingPdf ? '正在整理文档' : '把文件拖到这里' }}</h2>
+              <p class="upload-description">{{ openingFile || downloadingPdf ? importProgress || '解析完成后，即可确认语言并开始翻译' : t('document.landing.dropHint') }}</p>
+              <button v-show="!openingFile && !downloadingPdf" class="open-file-button" type="button" :disabled="queueBusy" @click.stop="openFilePicker">
+                {{ openingFile ? '正在解析文件…' : '选择文件' }}
               </button>
-              <button class="history-remove" type="button" :disabled="queueBusy || historyMutationPending" :aria-label="`移除记录 ${entry.name}`" title="移除记录" @click="removeHistory(entry)">×</button>
-            </li>
-          </ul>
-        </section>
-        <div class="format-list" aria-label="支持的文件格式">
-          <span v-for="item in formatCards" :key="item.code" class="format-card"><b :class="item.tone">{{ item.code }}</b>{{ item.label }}</span>
+              <!-- 导入中用进度条代替按钮；取消是次要操作，只留一个文字链接。 -->
+              <div v-if="openingFile || downloadingPdf" class="import-progress" :class="{indeterminate: !importRatio}" role="progressbar" :aria-valuenow="Math.round(importRatio * 100)" aria-valuemin="0" aria-valuemax="100"><i :style="{width: `${Math.max(4, importRatio * 100)}%`}" /></div>
+              <button v-if="openingFile || downloadingPdf" class="import-cancel" type="button" @click.stop="cancelImport">{{ t('document.pdfReading.cancelImport') }}</button>
+              <small>{{ t('document.landing.sizeLimit', {size: maxFileSizeLabel}) }}</small>
+            </div>
+
+            <div class="online-pdf-divider" aria-hidden="true"><span>{{ t('document.landing.onlineDivider') }}</span></div>
+            <form class="online-pdf-form" @submit.prevent="openOnlinePdf">
+              <label class="visually-hidden" for="online-pdf-url">{{ t('document.pdfReading.onlineLabel') }}</label>
+              <div>
+                <input id="online-pdf-url" v-model="onlinePdfUrl" type="url" inputmode="url" required placeholder="https://arxiv.org/pdf/1706.03762" :disabled="queueBusy" />
+                <button class="ghost-button" type="submit" :disabled="queueBusy">{{ t('document.pdfReading.openOnline') }}</button>
+              </div>
+            </form>
+
+            <p v-if="importError || errorMessage" class="notice error landing-error" role="alert">{{ importError || errorMessage }}</p>
+
+            <div class="landing-capabilities">
+              <div class="format-strip">
+                <span class="format-strip-label">{{ t('document.landing.formatsLabel') }}</span>
+                <div class="format-list" aria-label="支持的文件格式">
+                  <span v-for="item in formatCards" :key="item.code" class="format-card" :title="`${item.code} · ${translateLegacy(item.label)}`"><b :class="item.tone">{{ item.code }}</b></span>
+                </div>
+              </div>
+              <div class="landing-privacy-row">
+                <UiIcon name="shield" :size="14" />
+                <p class="local-processing-note">{{ t('document.localProcessingNote') }}</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="landing-library-column">
+            <section class="document-history" aria-label="最近翻译" :aria-busy="historyLoading">
+              <header>
+                <div class="history-heading">
+                  <h2>最近翻译</h2>
+                  <span v-if="historyEntries.length" class="history-count">{{ historyEntries.length }}</span>
+                </div>
+                <button v-if="historyEntries.length" type="button" :disabled="queueBusy || historyMutationPending" @click="clearHistory">清空记录</button>
+              </header>
+              <div v-if="historyEntries.length > 4" class="history-search">
+                <UiIcon name="search" :size="14" />
+                <input
+                  v-model="historyQuery"
+                  type="search"
+                  :placeholder="t('document.landing.historySearchPlaceholder')"
+                  :aria-label="t('document.landing.historySearchPlaceholder')"
+                  data-testid="landing-history-search"
+                />
+                <button v-if="historyQuery" type="button" class="history-search-clear" :aria-label="t('document.landing.historySearchClear')" @click="historyQuery = ''"><UiIcon name="close" :size="12" /></button>
+              </div>
+              <p v-if="historyLoading" class="history-state-note">{{ t('document.historyLoading') }}</p>
+              <p v-if="historyError" class="notice warning" role="alert" data-testid="document-history-list-error">{{ t(historyError) }} <button type="button" :disabled="historyLoading || historyMutationPending" @click="refreshHistory">{{ t('document.historyRetry') }}</button></p>
+              <div v-if="!historyLoading && !historyError && !historyEntries.length" class="history-empty">
+                <div class="history-empty-icon" aria-hidden="true"><UiIcon name="history" :size="18" /></div>
+                <strong>{{ t('document.landing.historyEmptyTitle') }}</strong>
+                <p>{{ t('document.landing.historyEmptyHint') }}</p>
+                <ul class="landing-workflow-pills" aria-hidden="true">
+                  <li>{{ t('document.landing.workflowBilingual') }}</li>
+                  <li>{{ t('document.landing.workflowProofread') }}</li>
+                  <li>{{ t('document.landing.workflowExport') }}</li>
+                </ul>
+              </div>
+              <div v-else-if="historyEntries.length && !visibleHistoryItems.length" class="history-filter-empty">
+                <p>{{ t('document.landing.historyNoMatch') }}</p>
+                <button class="ghost-button" type="button" @click="historyQuery = ''">{{ t('document.landing.historySearchClear') }}</button>
+              </div>
+              <ul v-else-if="visibleHistoryItems.length" class="history-list">
+                <li v-for="item in visibleHistoryItems" :key="item.entry.id">
+                  <button class="history-open" type="button" :disabled="queueBusy" @click="openHistory(item.entry)">
+                    <b :class="item.formatTone">{{ item.formatLabel }}</b>
+                    <span class="history-meta">
+                      <span class="history-title-row">
+                        <strong data-i18n-ignore :title="item.entry.name">{{ item.entry.name }}</strong>
+                        <em v-if="item.progressBadge" class="history-progress-badge" :class="`is-${item.progress.tone}`">{{ item.progressBadge }}</em>
+                      </span>
+                      <i class="history-progress-track" :class="`is-${item.progress.tone}`" aria-hidden="true"><u :style="{width: `${item.progress.percent}%`}" /></i>
+                      <small data-i18n-ignore>{{ item.detailLine }}</small>
+                    </span>
+                  </button>
+                  <button class="history-remove" type="button" :disabled="queueBusy || historyMutationPending" :aria-label="`移除记录 ${item.entry.name}`" title="移除记录" @click="removeHistory(item.entry)">×</button>
+                </li>
+              </ul>
+            </section>
+
+            <details class="document-samples">
+              <summary>
+                <span class="samples-summary-title">没有文件？先用范例试试</span>
+                <span class="samples-summary-meta">{{ t('document.landing.samplesBadge') }}<UiIcon name="chevron-down" :size="14" /></span>
+              </summary>
+              <div class="samples-body">
+                <p>导入后确认设置，再开始翻译。范例也可以校订和下载。</p>
+                <div class="sample-buttons"><button v-for="sample in DOCUMENT_QUICK_SAMPLES" :key="sample.name" type="button" :disabled="queueBusy" @click="loadSample(sample)"><strong>{{ sample.label }}<span aria-hidden="true"> ↗</span></strong><small>{{ sample.description }}</small></button></div>
+              </div>
+            </details>
+          </div>
         </div>
-        <p class="local-processing-note">{{ t('document.localProcessingNote') }}</p>
-        <details class="document-samples"><summary>没有文件？先用范例试试</summary>
-          <div><p>导入后确认设置，再开始翻译。范例也可以校订和下载。</p></div>
-          <div class="sample-buttons"><button v-for="sample in DOCUMENT_QUICK_SAMPLES" :key="sample.name" type="button" :disabled="queueBusy" @click="loadSample(sample)"><strong>{{ sample.label }}<span aria-hidden="true"> ↗</span></strong><small>{{ sample.description }}</small></button></div>
-        </details>
-        <p v-if="importError || errorMessage" class="notice error" role="alert">{{ importError || errorMessage }}</p>
       </section>
 
       <section v-else class="workspace-section">
@@ -572,10 +660,10 @@
       </div>
     </main>
 
-    <dialog ref="documentSettingsDialog" class="document-dialog document-settings-dialog" aria-labelledby="document-settings-heading" @close="clearGlossaryReview">
+    <dialog ref="documentSettingsDialog" class="document-dialog document-settings-dialog" aria-labelledby="document-settings-heading" @close="handleSettingsDialogClose">
       <h2 id="document-settings-heading" ref="documentSettingsHeading" tabindex="-1">{{ glossaryReviewOpen ? glossaryCopy.title : translateLegacy('翻译设置') }}</h2>
-        <!-- 弹窗外壳先挂载；导入后再创建下拉控件，确保 Teleport 目标已存在。 -->
-        <section v-if="parsedDocument && !glossaryReviewOpen" class="translation-setup" aria-label="翻译设置">
+        <!-- 弹窗外壳先挂载；打开文档或主动展开首页设置后再创建下拉控件，兼顾首屏性能与 Teleport 目标存在性。 -->
+        <section v-if="(parsedDocument || landingSettingsOpen) && !glossaryReviewOpen" class="translation-setup" aria-label="翻译设置">
         <div class="control-panel">
           <label class="language-control">
             <span>源语言</span>
@@ -593,7 +681,7 @@
           <label class="service-control">
             <span>翻译服务</span>
             <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-settings-dialog" v-model="config.documentService" :empty-values="[null, undefined]" :disabled="queueBusy" aria-label="文档翻译服务" filterable>
-              <ElOption :label="t('featureServices.followDefault')" value="" />
+              <ElOption :label="followDefaultLabel" value="" />
               <ElOption v-if="config.documentService && documentServiceUnavailableMessage" :value="config.documentService" disabled :label="unavailableDocumentServiceLabel" />
               <ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
             </ElSelect>
@@ -605,8 +693,8 @@
             </ElSelect>
           </label>
         </div>
-        <label class="document-batch-translation"><input v-model="documentBatchTranslation" type="checkbox" :disabled="queueBusy" /><span><strong>{{ t('document.batchTranslation.label') }}</strong><small>{{ t('document.batchTranslation.hint') }}</small></span></label>
-        <div class="document-context-choice">
+        <label v-if="parsedDocument" class="document-batch-translation"><input v-model="documentBatchTranslation" type="checkbox" :disabled="queueBusy" /><span><strong>{{ t('document.batchTranslation.label') }}</strong><small>{{ t('document.batchTranslation.hint') }}</small></span></label>
+        <div v-if="parsedDocument" class="document-context-choice">
           <label class="document-ai-context-toggle" data-testid="document-ai-context-toggle"><input v-model="documentAIContextPreference" type="checkbox" :disabled="queueBusy || !documentAIContextSupported" /><span><strong>{{ t('document.requestEvidence.contextToggle') }}</strong><small>{{ documentAIContextSupported ? t('document.requestEvidence.contextHint') : t('document.requestEvidence.contextUnavailable') }}</small></span></label>
           <button v-if="documentAIContextOverride !== null" class="document-context-inherit" type="button" :disabled="queueBusy" @click="documentAIContextOverride = null; requestEvidence = null">{{ t('document.requestEvidence.inheritGlobal') }}</button>
         </div>
@@ -627,13 +715,13 @@
           </template>
         </GlossaryLibrarySelect>
         <button v-if="canExtractGlossary" ref="glossaryReviewButton" type="button" class="ghost-button document-glossary-extract" :disabled="queueBusy" @click="extractGlossaryCandidates">{{ glossaryCopy.extract }}</button>
-        <div v-if="isPdfDocument" class="pdf-source-actions">
+        <div v-if="parsedDocument && isPdfDocument" class="pdf-source-actions">
           <button v-if="canEditPdfSource" type="button" class="ghost-button" :disabled="queueBusy" @click="openSourceEditor()">{{ t('document.sourceEdit.open') }}</button>
           <button type="button" class="ghost-button" :disabled="queueBusy || !hydrated || !config.on" @click="rerecognizePdfPage">{{ t('document.sourceEdit.rerecognize', {page: pdfPage}) }}</button>
           <p class="setup-privacy">{{ t('document.sourceEdit.rerecognizeHint') }}</p>
         </div>
         <p v-if="credentialWarning" class="notice warning" role="alert">{{ credentialWarning }} <button type="button" @click="openSettings">去配置</button></p>
-        <p v-if="settingsChanged" class="notice warning">设置已更改。现有译文和下载内容仍使用之前的结果，按新设置翻译会从头开始。</p>
+        <p v-if="parsedDocument && settingsChanged" class="notice warning">设置已更改。现有译文和下载内容仍使用之前的结果，按新设置翻译会从头开始。</p>
         <p class="setup-privacy">文件在本地解析，文字发送至所选服务。</p>
         </section>
       <template v-if="glossaryReviewOpen">
@@ -674,8 +762,9 @@
       </template>
       <template v-else>
         <p v-if="configSaveError" class="notice error" role="alert">{{ configSaveError }}</p>
-        <div class="document-settings-footer"><button class="sidebar-change-file" type="button" :aria-label="documentQueue.length > 1 ? t('document.batch.clear') : translateLegacy('打开新文件')" :disabled="queueBusy" @click="changeDocument">{{ documentQueue.length > 1 ? t('document.batch.clear') : translateLegacy('更换文件') }}</button><button class="settings-link" type="button" @click="openSettings">服务连接设置 ↗</button></div>
-        <div class="dialog-actions"><button class="ghost-button" type="button" autofocus @click="documentSettingsDialog?.close()">返回文档</button><button class="translate-document-button" type="button" :disabled="!config.on || !hydrated || queueBusy || Boolean(credentialWarning) || !parsedDocument" @click="translateFromSettings">{{ translationActionLabel }}</button></div>
+        <div class="document-settings-footer"><button v-if="parsedDocument" class="sidebar-change-file" type="button" :aria-label="documentQueue.length > 1 ? t('document.batch.clear') : translateLegacy('打开新文件')" :disabled="queueBusy" @click="changeDocument">{{ documentQueue.length > 1 ? t('document.batch.clear') : translateLegacy('更换文件') }}</button><button class="settings-link" type="button" @click="openSettings">服务连接设置 ↗</button></div>
+        <div v-if="parsedDocument" class="dialog-actions"><button class="ghost-button" type="button" autofocus @click="documentSettingsDialog?.close()">返回文档</button><button class="translate-document-button" type="button" :disabled="!config.on || !hydrated || queueBusy || Boolean(credentialWarning) || !parsedDocument" @click="translateFromSettings">{{ translationActionLabel }}</button></div>
+        <div v-else class="dialog-actions"><button class="translate-document-button" type="button" autofocus @click="documentSettingsDialog?.close()">{{ t('document.landing.settingsDone') }}</button></div>
       </template>
     </dialog>
     <dialog ref="confirmDialog" class="document-dialog" aria-labelledby="confirm-document-heading" @close="clearConfirmation">
@@ -791,6 +880,11 @@ import {
   DOCUMENT_MAX_BYTES,
   PDF_MAX_BYTES,
   DOCUMENT_QUICK_SAMPLES,
+  computeHistoryProgress,
+  extractDocumentSourceHost,
+  filterDocumentHistory,
+  formatDocumentFileSize,
+  getDocumentFormatTone,
   createDocumentDownload,
   asArrayBufferBytes,
   createPdfPageRecognizer,
@@ -1265,6 +1359,8 @@ const historyCommitter = createDocumentHistoryCommitter<DocumentQueueItem>(async
   return true;
 });
 const historyEntries = ref<DocumentHistorySummary[]>([]);
+const historyQuery = ref('');
+const landingSettingsOpen = ref(false);
 const historyLoading = ref(true);
 const historyError = ref('');
 const historyMutationPending = ref(false);
@@ -1414,6 +1510,7 @@ async function refreshHistory(): Promise<void> {
   historyLoading.value = false;
   if (result.status === 'unavailable') {historyError.value = 'document.historyListUnavailable';return;}
   historyEntries.value = result.entries;
+  if (result.entries.length <= 4) historyQuery.value = '';
   historyError.value = '';
 }
 function persistHistory(): void {
@@ -1488,8 +1585,20 @@ function historyFormat(entry: DocumentHistorySummary): string {
 }
 function historyStatus(entry: DocumentHistorySummary): string {
   const date = new Date(entry.updatedAt).toLocaleDateString(language.value, {month: 'short', day: 'numeric'});
-  return `${entry.pendingOcrPages ? t('document.pdfReading.scanned') : !entry.completed ? translateLegacy('尚未翻译') : entry.completed >= entry.total ? translateLegacy('翻译完成') : `${entry.completed} / ${entry.total}`} · ${date}`;
+  const status = entry.pendingOcrPages ? t('document.pdfReading.scanned') : !entry.completed ? translateLegacy('尚未翻译') : entry.completed >= entry.total ? translateLegacy('翻译完成') : `${entry.completed} / ${entry.total}`;
+  return [status, formatDocumentFileSize(entry.size), extractDocumentSourceHost(entry.sourceUrl), date].filter(Boolean).join(' · ');
 }
+const visibleHistoryItems = computed(() => filterDocumentHistory(historyEntries.value, historyEntries.value.length > 4 ? historyQuery.value : '').map(entry => {
+  const progress = computeHistoryProgress(entry);
+  return {
+    entry,
+    formatLabel: historyFormat(entry),
+    formatTone: getDocumentFormatTone(entry.format),
+    progress,
+    progressBadge: progress.tone === 'ocr' ? 'OCR' : progress.tone === 'complete' ? '100%' : progress.tone === 'progress' ? `${progress.percent}%` : '',
+    detailLine: historyStatus(entry),
+  };
+}));
 
 const importWorkflow = createDocumentImportWorkflow({
   parseFile: (file, options) => parseDocumentFile(file, options), fetchPdf: (url, options) => fetchOnlinePdf(url, options),
@@ -1643,6 +1752,30 @@ const translationSettingsSummary = computed(() => {
   const label = (items: typeof options.from, value: string) => items.find(item => item.value === value)?.label || value;
   const service = serviceOptions.value.find(item => item.value === effectiveDocumentService.value)?.label || effectiveDocumentService.value;
   return `${translateLegacy(label(options.from, config.from))} → ${translateLegacy(label(options.to, config.to))} · ${service}`;
+});
+const landingPresetStatus = computed<'ready' | 'warning' | 'paused'>(() =>
+  !config.on ? 'paused' : credentialWarning.value ? 'warning' : 'ready',
+);
+const landingServiceDisplay = computed(() => {
+  const service = serviceOptions.value.find(item => item.value === effectiveDocumentService.value)?.label
+    || unavailableDocumentServiceLabel.value
+    || effectiveDocumentService.value;
+  return documentUsesModel.value && selectedDocumentModel.value ? `${service} · ${selectedDocumentModel.value}` : service;
+});
+const landingLanguageDisplay = computed(() => {
+  const fromOpt = options.from.find(item => item.value === config.from);
+  const toOpt = options.to.find(item => item.value === config.to);
+  const fromLabel = fromOpt ? translateLegacy(fromOpt.label) : config.from;
+  const toLabel = toOpt ? translateLegacy(toOpt.label) : config.to;
+  return `${fromLabel} → ${toLabel}`;
+});
+const landingPresetTooltip = computed(() => {
+  const statusKey = landingPresetStatus.value === 'paused'
+    ? 'document.landing.presetPaused'
+    : landingPresetStatus.value === 'warning'
+      ? 'document.landing.presetNeedsSetup'
+      : 'document.landing.presetReady';
+  return `${t(statusKey)} · ${landingServiceDisplay.value} · ${landingLanguageDisplay.value}`;
 });
 type OriginalDocumentDownloadSource = {fileName: string; blob: File} | {fileName: string; bytes: Uint8Array; mimeType: string};
 const originalDownloadSource = computed<OriginalDocumentDownloadSource | null>(() => {
@@ -2911,6 +3044,16 @@ function changeDocument(): void {
 
 function openDocumentSettings(): void {
   if (parsedDocument.value) documentSettingsDialog.value?.showModal();
+}
+
+function openLandingSettings(): void {
+  landingSettingsOpen.value = true;
+  documentSettingsDialog.value?.showModal();
+}
+
+function handleSettingsDialogClose(): void {
+  landingSettingsOpen.value = false;
+  clearGlossaryReview();
 }
 
 function translateFromSettings(): void {

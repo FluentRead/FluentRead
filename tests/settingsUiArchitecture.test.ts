@@ -139,7 +139,7 @@ describe('options UI composition architecture', () => {
       expect(sections).toContain(`const ${component} = defineAsyncComponent(`)
     }
     for (const component of [
-      'WritingSettings', 'ImageOcrSettings', 'MangaSettings', 'VideoLocalModelSettings',
+      'WritingSettings', 'MangaSettings', 'VideoLocalModelSettings',
       'VideoSubtitleAppearanceSettings', 'ModelUsageDashboard', 'TranslationStatsDashboard', 'AreaTranslationSettings',
     ]) {
       expect(sections).toContain(`const ${component} = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(`)
@@ -363,14 +363,16 @@ describe('options UI composition architecture', () => {
     expect(themeSkinStyles).not.toContain('.settings-card')
     expect(interfaceAppearance).toContain('dataset.interfaceSkinKind = skin.kind')
     expect(interfaceAppearance).toContain("style.setProperty('--interface-popup-width'")
-    expect(settingsSections).toContain('<ImageOcrSettings v-if="viewActive && props.activeSection === \'settings-image-translation\'" compact embedded :active="config.imageTranslationOcrEngine === \'tesseract\'" v-model:source-language="config.from" />')
+    expect(settingsSections).not.toContain('<ImageOcrSettings')
     expect(source('src/features/image-translation/ui/MangaSettings.vue')).toContain('data-settings-anchor="resources"')
+    expect(source('src/features/image-translation/ui/MangaSettings.vue')).toContain('status="PaddleOCR"')
+    expect(source('src/features/image-translation/ui/MangaSettings.vue')).not.toContain('Tesseract')
     expect(settingsSections).toContain("v-if=\"hasVisitedSection('settings-image-translation')\"")
     expect(settingsSections).toContain('<AreaTranslationSettings')
     expect(settingsSections).toContain('id="settings-area-translation"')
     const areaSettings = source('src/features/settings/ui/AreaTranslationSettings.vue')
     const sharedOcrSettings = source('src/features/image-translation/ui/ImageOcrSettings.vue')
-    expect(areaSettings).toContain('<ImageOcrSettings v-if="hotkeyEditorActive" id-prefix="area" v-model:source-language="props.config.from" />')
+    expect(areaSettings).not.toContain('ImageOcrSettings')
     // 圈选快捷键在圈选设置内选择或录制，冲突提示读取共享的解析与占用规则。
     expect(areaSettings).toContain(':model-value="props.config.selectionAreaHotkey"')
     expect(areaSettings).toContain('v-for="item in AREA_TRANSLATION_HOTKEY_OPTIONS"')
@@ -551,7 +553,7 @@ describe('options UI composition architecture', () => {
     expect(imageUiPublic).toContain("from './ImageOcrSettings.vue'")
     expect(imageUiPublic).toContain("from './MangaSettings.vue'")
     expect(settingsSections).toContain("import('@/src/features/image-translation/ui/public')")
-    expect(source('src/features/settings/ui/AreaTranslationSettings.vue')).toContain("from '@/src/features/image-translation/ui/public'")
+    expect(source('src/features/settings/ui/AreaTranslationSettings.vue')).not.toContain("from '@/src/features/image-translation/ui/public'")
     expect(imageSettings).toContain('当前浏览器暂不支持图片翻译与 OCR')
     expect(imageSettings).toContain("type: 'fluentReadImageOcrDownload'")
     expect(imageSettings).toContain('<style scoped src="./image-ocr-settings.css"></style>')

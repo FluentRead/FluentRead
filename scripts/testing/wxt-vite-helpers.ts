@@ -51,7 +51,6 @@ const NON_CONTENT_SCRIPT_PLUGIN_NAMES = new Set([
     'fluentread-fontkit-slim',
     'fluentread-ai-sdk-gateway-stub',
     'wllama-static-extension-worker',
-    'fluent-read-tesseract-sdk-initialization',
     'fluentread-pinned-pdfjs-bidi',
     'fluentread-dictionary-script-runtime',
     'fluentread-deeplx-runtime-fetch',
@@ -77,7 +76,6 @@ const ROLLDOWN_TRANSFORM_FILTERS: Readonly<Record<string, RolldownTransformFilte
     'fluentread-defuddle-entity-decoder': {id: /(?:^|[\\/])defuddle[\\/]dist[\\/]index\.js$/},
     'fluentread-deferred-franc-models': {id: /(?:^|[\\/])franc-min[\\/]index\.js$/},
     'wllama-static-extension-worker': {id: /@wllama[\\/]wllama[\\/]esm[\\/]index\.js$/},
-    'fluent-read-tesseract-sdk-initialization': {id: /tesseract\.js[\\/]src[\\/]createWorker\.js(?:\?.*)?$/},
 };
 
 /**

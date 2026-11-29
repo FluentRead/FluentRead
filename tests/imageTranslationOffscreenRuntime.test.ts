@@ -125,7 +125,7 @@ function opaqueAlphaPixels(width:number,height:number,alpha=255) {
 function ordinaryFitFixture(configure?:(canvas:ReturnType<typeof createCanvasStub>)=>void,lineOptions:Partial<ImageTextRegion>={},text='FIT') {
     const pixels=opaqueAlphaPixels(200,80);pixels.set([17,53,191,96],(30*200+62)*4);
     ordinaryAlphaCanvas(200,80,pixels,configure);
-    mocks.recognize.mockResolvedValueOnce([{text:'ORIGINAL',bbox:{x0:20,y0:20,x1:180,y1:50},fontSize:30,...lineOptions}]);
+    mocks.mangaRecognize.mockResolvedValueOnce([{text:'ORIGINAL',bbox:{x0:20,y0:20,x1:180,y1:50},fontSize:30,...lineOptions}]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:[text]}:undefined));
 }
 
@@ -140,6 +140,7 @@ beforeEach(() => {
     nullContext = false;
     runtime.lastError = undefined;
     mocks.recognize.mockResolvedValue(lines);
+    mocks.mangaRecognize.mockResolvedValue(lines);
     mocks.inpaint.mockImplementation((pixels, _width, _height, _lines, inPlace) => inPlace ? pixels : new Uint8ClampedArray(pixels));
     mocks.background.mockReturnValue('rgb(240,240,240)');
     sendMessage.mockImplementation((message, callback) => {
@@ -222,7 +223,7 @@ it.each([false,true])('倾斜原字在清字前核对并传到对应绘制入口
     if(manga){
         mocks.mangaRecognize.mockResolvedValueOnce([source]);mocks.repair.mockImplementationOnce(async pixels=>pixels);
         const actual=await vi.importActual<typeof import('@/src/features/image-translation/services/mangaRendering')>('@/src/features/image-translation/services/mangaRendering');mocks.sampleManga.mockImplementationOnce(actual.sampleMangaBackgrounds);
-    }else mocks.recognize.mockResolvedValueOnce([source]);
+    }else mocks.mangaRecognize.mockResolvedValueOnce([source]);
     const result=await translateImageInOffscreen('oriented-source','en','Page',undefined,'oriented-source',manga);
     const geometry=manga?mocks.mangaDraw.mock.calls[0][6][0].sourceTypography:mocks.draw.mock.calls[0][13];
     expect(geometry.sourceText).toBe('SOURCE');expect(geometry.radians).toBeCloseTo(-Math.PI/36,2);expect(geometry.owner.bbox).toEqual(source.bbox);
@@ -329,7 +330,7 @@ it.each(['gradient','flat'])('普通图%s源色沿用旧绘字框和清字框，
     const width=240,height=120,pixels=new Uint8ClampedArray(width*height*4),source={text:'SOURCE',bbox:{x0:40,y0:40,x1:160,y1:64},...(kind==='gradient'?{textAlign:'right' as const}:{})};
     for(let y=0;y<height;y++)for(let x=0;x<width;x++)pixels.set(kind==='gradient'?[30+x*.2,40+y*.1,70,255]:[20,30,50,255],(y*width+x)*4);
     for(let y=45;y<60;y++)for(let x=50;x<100;x++)pixels.set([245,245,250,255],(y*width+x)*4);
-    ordinaryAlphaCanvas(width,height,pixels);mocks.recognize.mockResolvedValueOnce([source]);
+    ordinaryAlphaCanvas(width,height,pixels);mocks.mangaRecognize.mockResolvedValueOnce([source]);
     const result=await translateImageInOffscreen('gradient-style','en','Page');expect(result.image).toBeTruthy();
     const observedSize=(50/(6*50-2)*100+15/90*100)/2;
     expect(drawArguments()).toEqual(['你好',38,36,124,32,kind==='gradient'?'rgb(240,240,240)':'rgb(20,30,50)',observedSize,kind==='gradient'?'right':'left',undefined,'rgb(245,245,250)',kind==='gradient'?'#111827':undefined,{x0:50,y0:45,x1:100,y1:60}]);
@@ -404,7 +405,7 @@ it.each(['clear','art','retained','retained-physical','far-retained','fits','wra
         return {width:reference?250:mode==='wrap'?300:96,actualBoundingBoxLeft:0,actualBoundingBoxRight:reference?250:mode==='wrap'?300:96,
             actualBoundingBoxAscent:reference?50:mode==='fits'?20:40,actualBoundingBoxDescent:reference?0:mode==='fits'?4:8};
     }));
-    mocks.recognize.mockResolvedValueOnce(rows);
+    mocks.mangaRecognize.mockResolvedValueOnce(rows);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:message.texts.map((text:string)=>text==='SOURCE'?target:text)}:undefined));
     const result=await translateImageInOffscreen('source-style','en','Page');expect(result.image).toBeTruthy();
     expect(mocks.draw).toHaveBeenCalledOnce();
@@ -420,7 +421,7 @@ it.each(['flat','gradient'] as const)('竖排原色沿用居中和原有绘字�
     const ink=background==='gradient'?[245,245,250,255]:[25,48,75,255];
     for(let y=35;y<80;y++)for(let x=45;x<60;x++)pixels.set(ink,(y*width+x)*4);
     const source={text:'風',bbox:{x0:40,y0:20,x1:64,y1:100},vertical:true as const},before=pixels.slice();
-    ordinaryAlphaCanvas(width,height,pixels);mocks.recognize.mockResolvedValueOnce([source]);
+    ordinaryAlphaCanvas(width,height,pixels);mocks.mangaRecognize.mockResolvedValueOnce([source]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['风']}:undefined));
     const result=await translateImageInOffscreen('vertical-source-style','ja','Page');
     expect(result.image).toBeTruthy();expect(mocks.draw).toHaveBeenCalledOnce();
@@ -434,7 +435,7 @@ it.each(['flat','gradient'])('竖排%s源色保持居中和原清字范围，不
     const width=240,height=160,pixels=new Uint8ClampedArray(width*height*4),source={text:'天地玄黄',vertical:true as const,fontSize:24,bbox:{x0:80,y0:30,x1:110,y1:120}};
     for(let y=0;y<height;y++)for(let x=0;x<width;x++)pixels.set(kind==='gradient'?[30+x*.2,40+y*.1,70,255]:[20,30,50,255],(y*width+x)*4);
     for(let y=38;y<112;y++)for(let x=86;x<102;x++)pixels.set([245,245,250,255],(y*width+x)*4);
-    ordinaryAlphaCanvas(width,height,pixels);mocks.recognize.mockResolvedValueOnce([source]);
+    ordinaryAlphaCanvas(width,height,pixels);mocks.mangaRecognize.mockResolvedValueOnce([source]);
     const result=await translateImageInOffscreen('vertical-style','ja','Page');expect(result.image).toBeTruthy();
     expect(mocks.draw.mock.calls[0][7]).toBe(Infinity);expect(mocks.draw.mock.calls[0][8]).toBe('center');expect(mocks.draw.mock.calls[0][10]).toBe('rgb(245,245,250)');
     expect(mocks.draw.mock.calls[0][11]).toBe(kind==='gradient'?'#111827':undefined);expect(mocks.inpaint.mock.calls[0][3][0].bbox).toEqual(source.bbox);
@@ -445,7 +446,7 @@ it.each([128,255])('普通图外周alpha=%s时保护原孔RGBA与明确matte，�
     const holes=[{x0:24,y0:15,x1:26,y1:20,rgba:[17,53,191,0]},{x0:38,y0:20,x1:40,y1:24,rgba:[255,250,230,96]}];
     for(const hole of holes)for(let y=hole.y0;y<hole.y1;y++)for(let x=hole.x0;x<hole.x1;x++)pixels.set(hole.rgba,(y*width+x)*4);
     const before=pixels.slice(),line={text:'ORIGINAL',bbox:{x0:8,y0:10,x1:56,y1:30},fontSize:20},translation='完整翻译不得裁掉';
-    ordinaryAlphaCanvas(width,height,pixels);mocks.recognize.mockResolvedValueOnce([line]);
+    ordinaryAlphaCanvas(width,height,pixels);mocks.mangaRecognize.mockResolvedValueOnce([line]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:[translation]}:undefined));
     const actual=await vi.importActual<typeof import('@/src/features/image-translation/services/inpainting')>('@/src/features/image-translation/services/inpainting');
     mocks.inpaint.mockImplementation(actual.inpaintTextRegions);
@@ -464,7 +465,7 @@ it.each([128,255])('普通图外周alpha=%s时保护原孔RGBA与明确matte，�
 
 it('普通opaque图沿用原修补和原绘字坐标，不因alpha保护增加裁剪或改译文',async()=>{
     const pixels=opaqueAlphaPixels(64,48),line={text:'ORIGINAL',bbox:{x0:8,y0:10,x1:56,y1:30},fontSize:20};
-    ordinaryAlphaCanvas(64,48,pixels);mocks.recognize.mockResolvedValueOnce([line]);
+    ordinaryAlphaCanvas(64,48,pixels);mocks.mangaRecognize.mockResolvedValueOnce([line]);
     await translateImageInOffscreen('ordinary-opaque','en','Page');
     expect(drawArguments()).toEqual(['你好',6,6,52,28,'rgb(240,240,240)',24,'left']);
     const {pixels: backdrop, width, height, remaining} = mocks.draw.mock.calls[0][14];
@@ -479,7 +480,7 @@ it.each([
     {name:'图下合并框但源框在图内',options:{bbox:{x0:12,y0:100,x1:40,y1:120},sourceBoxes:[{x0:12,y0:12,x1:40,y1:30}]}},
 ])('普通图$name不发布擦除后无法完整绘字的结果',async({options})=>{
     ordinaryAlphaCanvas(64,48,opaqueAlphaPixels(64,48));
-    mocks.recognize.mockResolvedValueOnce([{text:'ORIGINAL',fontSize:20,bbox:{x0:12,y0:12,x1:40,y1:30},...options}]);
+    mocks.mangaRecognize.mockResolvedValueOnce([{text:'ORIGINAL',fontSize:20,bbox:{x0:12,y0:12,x1:40,y1:30},...options}]);
     const result=await translateImageInOffscreen('invalid-write-footprint','en','Page');
     expect(result).toMatchObject({image:'',imageUnchanged:true,lines:[{sourceText:'ORIGINAL',text:'你好',renderSkipped:true}]});
     expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();expect(mocks.encode).not.toHaveBeenCalled();
@@ -496,7 +497,7 @@ it('普通图无字号元数据时透明完整预检沿用原框高度，不引�
 it('普通图完全被已确认透明孔覆盖时原子保留原图和完整译文，不编码部分译图',async()=>{
     const pixels=opaqueAlphaPixels(64,48),line={text:'ORIGINAL',bbox:{x0:8,y0:10,x1:56,y1:30},fontSize:10};
     for(let y=8;y<32;y++)for(let x=6;x<58;x++)pixels.set([0,0,0,0],(y*64+x)*4);
-    ordinaryAlphaCanvas(64,48,pixels);mocks.recognize.mockResolvedValueOnce([line]);
+    ordinaryAlphaCanvas(64,48,pixels);mocks.mangaRecognize.mockResolvedValueOnce([line]);
     const actual=await vi.importActual<typeof import('@/src/features/image-translation/services/inpainting')>('@/src/features/image-translation/services/inpainting');
     mocks.inpaint.mockImplementation(actual.inpaintTextRegions);
     const result=await translateImageInOffscreen('ordinary-no-space','en','Page');
@@ -509,7 +510,7 @@ it('普通图后续区域共用alpha布局预算，整页预检失败时不启�
     const width=64,height=150,pixels=opaqueAlphaPixels(width,height);
     const rows=[{text:'FIRST',bbox:{x0:8,y0:10,x1:56,y1:30},fontSize:20},{text:'SECOND',bbox:{x0:8,y0:60,x1:56,y1:80},fontSize:20},{text:'KEEP',bbox:{x0:8,y0:110,x1:56,y1:130},fontSize:20}];
     pixels.set([0,0,0,0],(20*width+28)*4);pixels.set([17,53,191,96],(70*width+28)*4);
-    ordinaryAlphaCanvas(width,height,pixels);mocks.recognize.mockResolvedValueOnce(rows);
+    ordinaryAlphaCanvas(width,height,pixels);mocks.mangaRecognize.mockResolvedValueOnce(rows);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['完整第一段','完整第二段','KEEP']}:undefined));
     const imported=await import('@/src/features/image-translation/services/mangaAlphaProtection');
     const actual=await vi.importActual<typeof imported>('@/src/features/image-translation/services/mangaAlphaProtection');
@@ -527,11 +528,11 @@ it('普通图后续区域共用alpha布局预算，整页预检失败时不启�
 
 it('普通图alpha规划超预算仍保留完整文本，取消在保护修补后仍优先于文本回退',async()=>{
     const line={text:'ORIGINAL',bbox:{x0:8,y0:10,x1:56,y1:30},fontSize:20};
-    ordinaryAlphaCanvas(64,48,opaqueAlphaPixels(64,48));mocks.recognize.mockResolvedValueOnce([{...line,sourceBoxes:Array(8193).fill(line.bbox)}]);
+    ordinaryAlphaCanvas(64,48,opaqueAlphaPixels(64,48));mocks.mangaRecognize.mockResolvedValueOnce([{...line,sourceBoxes:Array(8193).fill(line.bbox)}]);
     await expect(translateImageInOffscreen('ordinary-plan-budget','en','Page')).resolves.toMatchObject({image:'',imageUnchanged:true,lines:[{sourceText:'ORIGINAL',text:'你好',renderSkipped:true}]});
     expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.encode).not.toHaveBeenCalled();expect(canvases.every(c=>c.width===0&&c.height===0)).toBe(true);
     const pixels=opaqueAlphaPixels(64,48),offset=(20*64+28)*4,controller=new AbortController();pixels.set([17,53,191,96],offset);
-    ordinaryAlphaCanvas(64,48,pixels);mocks.recognize.mockResolvedValueOnce([line]);
+    ordinaryAlphaCanvas(64,48,pixels);mocks.mangaRecognize.mockResolvedValueOnce([line]);
     const actual=await vi.importActual<typeof import('@/src/features/image-translation/services/inpainting')>('@/src/features/image-translation/services/inpainting');
     mocks.inpaint.mockImplementation((data,w,h,lines,inPlace,protection)=>{const result=actual.inpaintTextRegions(data,w,h,lines,inPlace,protection);controller.abort();return result;});
     await expect(translateImageInOffscreen('ordinary-alpha-cancel','en','Page',controller.signal)).rejects.toThrow('已取消');
@@ -553,7 +554,7 @@ it.each([
 
 it('alpha只校验孔确实改变的行，prepared复用后未受影响行仍用原绘字参数',async()=>{
     const pixels=opaqueAlphaPixels(200,150);pixels.set([17,53,191,96],(30*200+62)*4);ordinaryAlphaCanvas(200,150,pixels);
-    mocks.recognize.mockResolvedValueOnce([{text:'FIRST',bbox:{x0:20,y0:20,x1:180,y1:50},fontSize:30},{text:'SECOND',bbox:{x0:20,y0:100,x1:180,y1:130},fontSize:30}]);
+    mocks.mangaRecognize.mockResolvedValueOnce([{text:'FIRST',bbox:{x0:20,y0:20,x1:180,y1:50},fontSize:30},{text:'SECOND',bbox:{x0:20,y0:100,x1:180,y1:130},fontSize:30}]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['AB','CD']}:undefined));
     const rendering=await import('@/src/features/image-translation/services/rendering');
     const original=await vi.importActual<typeof rendering>('@/src/features/image-translation/services/rendering');
@@ -571,7 +572,7 @@ it('面积更大的400×6细带不能只凭完整metadata放行，实际字形�
         const native=canvas.context.measureText.getMockImplementation()!;
         canvas.context.measureText.mockImplementation(text=>({...native(text),actualBoundingBoxAscent:6,actualBoundingBoxDescent:6}));
     });
-    mocks.recognize.mockResolvedValueOnce([{text:'ORIGINAL',bbox:{x0:10,y0:10,x1:410,y1:50},fontSize:20}]);
+    mocks.mangaRecognize.mockResolvedValueOnce([{text:'ORIGINAL',bbox:{x0:10,y0:10,x1:410,y1:50},fontSize:20}]);
     const rendering=await import('@/src/features/image-translation/services/rendering'),original=await vi.importActual<typeof rendering>('@/src/features/image-translation/services/rendering');
     const layout=vi.spyOn(rendering,'layoutImageTranslationText').mockImplementation(original.layoutImageTranslationText);
     const result=await translateImageInOffscreen('alpha-thin-strip','en','Page');
@@ -633,13 +634,14 @@ describe('Offscreen 图片完整操作生命周期', () => {
         expect(canvases).toHaveLength(1);expect(canvases.every(canvas=>canvas.width===0&&canvas.height===0)).toBe(true);
         expect(images).toHaveLength(1);expect(images[0].src).toBe('');
     });
-    it.each(['ru-RU', 'ko', 'ar', 'he'])('漫画 %s 采用已有 Tesseract，清字、排版和局部结果仍使用漫画链路', async sourceLanguage => {
+    it.each(['ru-RU', 'ko', 'ar', 'he'])('漫画 %s 统一采用 PaddleOCR，清字、排版和局部结果使用漫画链路', async sourceLanguage => {
         if (sourceLanguage === 'ko') imageOptions.push({naturalWidth: 0, naturalHeight: 0});
         const controller = new AbortController();
+        mocks.mangaRecognize.mockResolvedValueOnce([{...lines[0], fontSize: 10, sourceBoxes: [lines[0].bbox]}]);
         mocks.repair.mockImplementationOnce(async pixels => pixels);
         const result = await translateImageInOffscreen('manga', sourceLanguage, 'Page', controller.signal, 'language-manga', true, 'paddle');
-        expect(mocks.recognize).toHaveBeenCalledWith('manga', sourceLanguage, controller.signal, expect.objectContaining({decodedImage: images[0]}));
-        expect(mocks.mangaRecognize).not.toHaveBeenCalled();expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();
+        expect(mocks.mangaRecognize).toHaveBeenCalledWith('manga', sourceLanguage, 32, 16, controller.signal, expect.any(Function), images[0], 'manga');
+        expect(mocks.recognize).not.toHaveBeenCalled();expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();
         expect(mocks.repair).toHaveBeenCalledOnce();expect(mocks.mangaDraw).toHaveBeenCalledOnce();
         expect(mocks.repair.mock.calls[0][3][0]).toMatchObject({fontSize: 10, sourceBoxes: [lines[0].bbox]});
         expect(result.image).toBe('');expect(result.mangaPatches).toMatchObject({width: 32, height: 16});
@@ -662,11 +664,11 @@ describe('Offscreen 图片完整操作生命周期', () => {
         expect(result.lines[0].sourceText).toBe('Hello');expect(mocks.repair).not.toHaveBeenCalled();
     });
 
-    it.each(['ru-RU','ko-KR','ar','he'])('单图语言模型 %s 在实际识别入口使用轻量引擎',async sourceLanguage=>{
+    it.each(['ru-RU','ko-KR','ar','he'])('单图语言模型 %s 在实际识别入口统一使用 PaddleOCR',async sourceLanguage=>{
         mocks.mangaRecognize.mockResolvedValue(lines);
         const result=await translateImageInOffscreen('image',sourceLanguage,'Page',undefined,'single-localized',false,'paddle');
-        expect(mocks.recognize).toHaveBeenCalledExactlyOnceWith('image',sourceLanguage,undefined,expect.objectContaining({decodedImage:images[0]}));
-        expect(mocks.mangaRecognize).not.toHaveBeenCalled();
+        expect(mocks.mangaRecognize).toHaveBeenCalledExactlyOnceWith('image',sourceLanguage,32,16,undefined,expect.any(Function),images[0],'image');
+        expect(mocks.recognize).not.toHaveBeenCalled();
         expect(result.image).toBe('data:image/png;base64,translated');
     });
 
@@ -754,14 +756,14 @@ describe('Offscreen 图片完整操作生命周期', () => {
         expect(sendMessage).toHaveBeenCalledTimes(calls + (withSignal ? 0 : 1));
     });
     it.each([false, true])('OCR 百分比只在请求仍有效时发出，带取消信号=%s', async withSignal => {
-        const controller = new AbortController(); let notify!: (percent: number) => void;
-        mocks.recognize.mockImplementationOnce(async (_image, _source, _signal, options) => {
-            notify = options.onProgress; notify(37); return lines;
+        const controller = new AbortController(); let notify!: (stage: string, percent?: number) => void;
+        mocks.mangaRecognize.mockImplementationOnce(async (_image, _source, _w, _h, _signal, progress) => {
+            notify = progress; notify('recognizing', 37); return lines;
         });
         await translateImageInOffscreen('image','en','Page',withSignal ? controller.signal : undefined,'progress');
         expect(sendMessage).toHaveBeenCalledWith({type:'fluentReadImageProgress',requestId:'progress',stage:'recognizing',progress:37},expect.any(Function));
         if (withSignal) {
-            const calls = sendMessage.mock.calls.length; controller.abort(); notify(98);
+            const calls = sendMessage.mock.calls.length; controller.abort(); notify('recognizing', 98);
             expect(sendMessage).toHaveBeenCalledTimes(calls);
         }
     });
@@ -769,10 +771,14 @@ describe('Offscreen 图片完整操作生命周期', () => {
     it('预检和渲染复用同一次解码，阶段通知、完整译文与原尺寸一致并释放资源', async () => {
         const controller = new AbortController();
         const remove = vi.spyOn(controller.signal, 'removeEventListener');
+        mocks.mangaRecognize.mockImplementationOnce(async (_image, _source, _w, _h, _signal, progress) => {
+            progress('recognizing');
+            return lines;
+        });
         const result = await translateImageInOffscreen('original-image', 'en', 'Page', controller.signal, 'image-1');
         expect(result).toEqual({image: 'data:image/png;base64,translated', lines: [{...lines[0], text: '你好', sourceText: 'Hello', backgroundColor: 'transparent'}]});
         expect(images).toHaveLength(1);
-        expect(mocks.recognize).toHaveBeenCalledWith('original-image', 'en', controller.signal, {decodedImage:images[0], includeMangaNumericConfidence:true, onProgress:expect.any(Function)});
+        expect(mocks.mangaRecognize).toHaveBeenCalledWith('original-image', 'en', 32, 16, controller.signal, expect.any(Function), images[0], 'image');
         expect(canvases[0].context.drawImage).toHaveBeenCalledWith(images[0], 0, 0, 32, 16);
         expect(mocks.background).toHaveBeenCalledOnce();
         expect(sendMessage.mock.calls.filter(([message]) => message.type === 'fluentReadImageProgress').map(([message]) => message.stage))
@@ -788,7 +794,7 @@ describe('Offscreen 图片完整操作生命周期', () => {
     it.each([[4097, 4096], [8193, 1]])('超预算 %i×%i 图片在 OCR 和翻译前失败', async (width, height) => {
         imageOptions.push({width, height});
         await expect(translateImageInOffscreen('oversized', 'en', 'Page', undefined, 'large')).rejects.toThrow('图片过大');
-        expect(mocks.recognize).not.toHaveBeenCalled();
+        expect(mocks.mangaRecognize).not.toHaveBeenCalled();
         expect(sendMessage).not.toHaveBeenCalled();
         expect(canvases).toHaveLength(0);
         expect(images[0].src).toBe('');
@@ -796,7 +802,7 @@ describe('Offscreen 图片完整操作生命周期', () => {
 
     it('竖排区域只留最小边距，普通横排不按段落总高外扩 (#654)', async () => {
         imageOptions.push({width: 900, height: 700});
-        mocks.recognize.mockResolvedValueOnce([
+        mocks.mangaRecognize.mockResolvedValueOnce([
             {text: '第三話', bbox: {x0: 60, y0: 50, x1: 320, y1: 90}},
             {text: '今日は本当に楽しかったね。', bbox: {x0: 598, y0: 101, x1: 762, y1: 290}, vertical: true},
         ]);
@@ -861,9 +867,9 @@ describe('Offscreen 图片完整操作生命周期', () => {
 
     it('允许预算边界图像继续 OCR，natural 尺寸不可用时使用已解码尺寸', async () => {
         imageOptions.push({width: 4096, height: 4096});
-        mocks.recognize.mockRejectedValueOnce(new Error('OCR reached'));
+        mocks.mangaRecognize.mockRejectedValueOnce(new Error('OCR reached'));
         await expect(translateImageInOffscreen('boundary', 'en', '')).rejects.toThrow('OCR reached');
-        expect(mocks.recognize).toHaveBeenCalledOnce();
+        expect(mocks.mangaRecognize).toHaveBeenCalledOnce();
         imageOptions.push({naturalWidth: 0, naturalHeight: 0});
         await expect(translateImageInOffscreen('fallback-size', 'en', '')).resolves.toHaveProperty('image');
     });
@@ -872,7 +878,7 @@ describe('Offscreen 图片完整操作生命周期', () => {
         imageOptions.push({width, height});
         await expect(translateImageInOffscreen('invalid', 'en', '')).rejects.toThrow('图片尺寸无效');
         expect(images[0].src).toBe('');
-        expect(mocks.recognize).not.toHaveBeenCalled();
+        expect(mocks.mangaRecognize).not.toHaveBeenCalled();
     });
 
     it('已取消请求不开始解码，解码中取消会清理监听并忽略迟到事件', async () => {
@@ -894,7 +900,7 @@ describe('Offscreen 图片完整操作生命周期', () => {
         expect(images[0].src).toBe('');
         expect(images[0].onload).toBeNull();
         expect(images[0].onerror).toBeNull();
-        expect(mocks.recognize).not.toHaveBeenCalled();
+        expect(mocks.mangaRecognize).not.toHaveBeenCalled();
     });
 
     it('解码没有事件时按预算超时，清除计时器并终止图片加载', async () => {
@@ -924,13 +930,10 @@ describe('Offscreen 图片完整操作生命周期', () => {
     });
 
     it.each(['tesseract','paddle'] as const)('普通图片 %s 真正空识别时保留原图，不翻译、修补、绘制或分配 Canvas，且释放源图', async engine => {
-        const recognize=engine==='paddle'?mocks.mangaRecognize:mocks.recognize;
-        recognize.mockResolvedValueOnce([]);
+        mocks.mangaRecognize.mockResolvedValueOnce([]);
         await expect(translateImageInOffscreen('empty', 'en', '',undefined,undefined,false,engine)).resolves.toEqual({image:'',imageUnchanged:true,lines:[]});
-        expect(recognize).toHaveBeenCalledOnce();
-        if(engine==='paddle') {
-            expect(recognize.mock.calls[0][7]).toBe('image');expect(mocks.recognize).not.toHaveBeenCalled();
-        } else expect(mocks.mangaRecognize).not.toHaveBeenCalled();
+        expect(mocks.mangaRecognize).toHaveBeenCalledOnce();
+        expect(mocks.mangaRecognize.mock.calls[0][7]).toBe('image');expect(mocks.recognize).not.toHaveBeenCalled();
         expect(sendMessage).not.toHaveBeenCalled();
         expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.repair).not.toHaveBeenCalled();
         expect(mocks.draw).not.toHaveBeenCalled();expect(mocks.mangaDraw).not.toHaveBeenCalled();expect(mocks.encode).not.toHaveBeenCalled();
@@ -975,7 +978,7 @@ describe('Offscreen 图片完整操作生命周期', () => {
 
     it('OCR 返回时已取消，不再发送翻译请求', async () => {
         const controller = new AbortController();
-        mocks.recognize.mockImplementation(async () => {controller.abort(); return lines;});
+        mocks.mangaRecognize.mockImplementation(async () => {controller.abort(); return lines;});
         await expect(translateImageInOffscreen('image', 'en', '', controller.signal)).rejects.toMatchObject({name: 'AbortError'});
         expect(sendMessage).not.toHaveBeenCalled();
         expect(images[0].src).toBe('');
@@ -1147,7 +1150,7 @@ describe('Offscreen 图片文本 RPC 预算', () => {
     it.each([false, true])('普通图片只发送可信同栏标签位置，跨栏=%s', async crossColumn => {
         const texts = ['Look at the notary stamp.', 'CHECK THE SEAL', 'Compare the stamp.'];
         imageOptions.push({width: 640, height: 260});
-        mocks.recognize.mockResolvedValueOnce(texts.map((text, index) => {
+        mocks.mangaRecognize.mockResolvedValueOnce(texts.map((text, index) => {
             const left = index === 1 && crossColumn ? 360 : 44;
             return {text, bbox: {x0: left, x1: left + 260, y0: 32 + 66 * index, y1: 62 + 66 * index}};
         }));
@@ -1204,18 +1207,18 @@ describe('Offscreen 图片文本 RPC 预算', () => {
 });
 
 describe('漫画数字证据：保留源文且不发送或重绘独立数字',()=>{
-    const numeric={text:'12:34',bbox:{x0:3,y0:7,x1:27,y1:13},numericConfidence:96};
+    const numeric={text:'12:34',bbox:{x0:3,y0:7,x1:27,y1:13},fontSize:6,sourceBoxes:[{x0:3,y0:7,x1:27,y1:13}]};
     it.each(['ru','ko'])('纯数字 %s 返回阅读行和空 patches，不访问翻译服务或画布',async language=>{
-        mocks.recognize.mockResolvedValueOnce([numeric]);
+        mocks.mangaRecognize.mockResolvedValueOnce([numeric]);
         const result=await translateImageInOffscreen('numbers',language,'Page',undefined,'numbers-only',true,'paddle');
-        expect(mocks.recognize).toHaveBeenCalledWith('numbers',language,undefined,expect.objectContaining({includeMangaNumericConfidence:true}));
+        expect(mocks.mangaRecognize).toHaveBeenCalledWith('numbers',language,32,16,undefined,expect.any(Function),images[0],'manga');
         expect(result).toEqual({image:'',mangaPatches:{width:32,height:16,patches:[]},lines:[{text:'12:34',sourceText:'12:34',bbox:numeric.bbox,fontSize:6,sourceBoxes:[numeric.bbox],backgroundColor:'transparent'}]});
         expect(sendMessage.mock.calls.some(([m])=>m.type==='fluentReadImageTranslateTexts')).toBe(false);
         expect(mocks.repair).not.toHaveBeenCalled();expect(mocks.mangaDraw).not.toHaveBeenCalled();expect(canvases).toHaveLength(0);
     });
     it('数字与正文相邻时独立保留，provider 和清字只接收文字行，返回顺序对应原行',async()=>{
-        const label={text:'안녕',bbox:{x0:3,y0:1,x1:24,y1:5}};
-        mocks.recognize.mockResolvedValueOnce([label,numeric]);mocks.repair.mockImplementationOnce(async pixels=>pixels);
+        const label={text:'안녕',bbox:{x0:3,y0:1,x1:24,y1:5},fontSize:4,sourceBoxes:[{x0:3,y0:1,x1:24,y1:5}]};
+        mocks.mangaRecognize.mockResolvedValueOnce([label,numeric]);mocks.repair.mockImplementationOnce(async pixels=>pixels);
         const result=await translateImageInOffscreen('mixed','ko','Page',undefined,'numeric-mixed',true,'paddle');
         expect(sendMessage.mock.calls.filter(([m])=>m.type==='fluentReadImageTranslateTexts')[0][0].texts).toEqual(['안녕']);
         expect(result.lines.map(line=>[line.sourceText,line.text])).toEqual([['안녕','你好'],['12:34','12:34']]);
@@ -1225,15 +1228,15 @@ describe('漫画数字证据：保留源文且不发送或重绘独立数字',()
         expect(mocks.mangaDraw).not.toHaveBeenCalled();
     });
     it('数字在文字之前仍按原顺序返回，多个数字均不送 provider',async()=>{
-        const first={...numeric,text:'09:15',bbox:{x0:3,y0:0,x1:15,y1:3}};
-        const label={text:'안녕',bbox:{x0:3,y0:5,x1:24,y1:8}};
-        mocks.recognize.mockResolvedValueOnce([first,label,numeric]);mocks.repair.mockImplementationOnce(async pixels=>pixels);
+        const first={...numeric,text:'09:15',bbox:{x0:3,y0:0,x1:15,y1:3},fontSize:3,sourceBoxes:[{x0:3,y0:0,x1:15,y1:3}]};
+        const label={text:'안녕',bbox:{x0:3,y0:5,x1:24,y1:8},fontSize:3,sourceBoxes:[{x0:3,y0:5,x1:24,y1:8}]};
+        mocks.mangaRecognize.mockResolvedValueOnce([first,label,numeric]);mocks.repair.mockImplementationOnce(async pixels=>pixels);
         const result=await translateImageInOffscreen('ordered','ko','Page',undefined,'numeric-order',true,'paddle');
         expect(sendMessage.mock.calls.filter(([m])=>m.type==='fluentReadImageTranslateTexts')[0][0].texts).toEqual(['안녕']);
         expect(result.lines.map(line=>line.sourceText)).toEqual(['09:15','안녕','12:34']);
     });
     it('取消后不返回数字阅读结果，也不启动网络和修补',async()=>{
-        const controller=new AbortController();mocks.recognize.mockImplementationOnce(async()=>{controller.abort();return [numeric];});
+        const controller=new AbortController();mocks.mangaRecognize.mockImplementationOnce(async()=>{controller.abort();return [numeric];});
         await expect(translateImageInOffscreen('cancel-numbers','ko','Page',controller.signal,'cancel-numbers',true,'paddle')).rejects.toThrow('已取消');
         expect(sendMessage.mock.calls.some(([m])=>m.type==='fluentReadImageTranslateTexts')).toBe(false);expect(mocks.repair).not.toHaveBeenCalled();
     });
@@ -1244,8 +1247,7 @@ describe('漫画数字保护的绘制边界',()=>{
     it.each(['ru','ja'])('%s 的相邻修补框与数字相交时只返回可读译文',async language=>{
         const text={text:language==='ru'?'Привет':'こんにちは',bbox:{x0:2,y0:2,x1:11,y1:6},fontSize:4,sourceBoxes:[{x0:2,y0:2,x1:11,y1:6}]};
         const number={text:'12:34',bbox:{x0:12,y0:2,x1:27,y1:6},fontSize:4,sourceBoxes:[{x0:12,y0:2,x1:27,y1:6}]};
-        if(language==='ru') mocks.recognize.mockResolvedValueOnce([{...text},{...number,numericConfidence:97}]);
-        else mocks.mangaRecognize.mockResolvedValueOnce([text,number]);
+        mocks.mangaRecognize.mockResolvedValueOnce([text,number]);
         const result=await translateImageInOffscreen('collision',language,'Page',undefined,'collision',true);
         expect(result.lines.map(line=>line.sourceText)).toEqual(expect.arrayContaining([text.text,number.text]));
         expect(result.lines.find(line=>line.sourceText===text.text)).toMatchObject({text:'你好',renderSkipped:true});
@@ -1255,9 +1257,9 @@ describe('漫画数字保护的绘制边界',()=>{
     });
     it('间距足够时只绘制非数字区域',async()=>{
         imageOptions.push({width:100,height:80});
-        const text={text:'안녕',bbox:{x0:2,y0:2,x1:25,y1:10}};
-        const number={text:'12:34',bbox:{x0:50,y0:40,x1:80,y1:50},numericConfidence:98};
-        mocks.recognize.mockResolvedValueOnce([text,number]);mocks.repair.mockImplementationOnce(async pixels=>pixels);
+        const text={text:'안녕',bbox:{x0:2,y0:2,x1:25,y1:10},fontSize:8,sourceBoxes:[{x0:2,y0:2,x1:25,y1:10}]};
+        const number={text:'12:34',bbox:{x0:50,y0:40,x1:80,y1:50},fontSize:10,sourceBoxes:[{x0:50,y0:40,x1:80,y1:50}]};
+        mocks.mangaRecognize.mockResolvedValueOnce([text,number]);mocks.repair.mockImplementationOnce(async pixels=>pixels);
         const result=await translateImageInOffscreen('separate','ko','Page',undefined,'separate',true);
         expect(mocks.repair.mock.calls[0][3]).toHaveLength(1);
         expect(mocks.mangaDraw.mock.calls[0][4][0].text).toBe('你好');
@@ -1268,10 +1270,10 @@ describe('漫画数字保护的绘制边界',()=>{
 
 it('相邻数字与远处正文同时存在时，模拟修补像素只触及远处正文',async()=>{
     ordinaryAlphaCanvas(100,80,new Uint8ClampedArray(100*80*4));
-    const close={text:'Привет',bbox:{x0:2,y0:2,x1:19,y1:10}};
-    const numeric={text:'12:34',bbox:{x0:20,y0:2,x1:40,y1:10},numericConfidence:98};
-    const distant={text:'Пока',bbox:{x0:4,y0:50,x1:35,y1:60}};
-    mocks.recognize.mockResolvedValueOnce([close,numeric,distant]);
+    const close={text:'Привет',bbox:{x0:2,y0:2,x1:19,y1:10},fontSize:8,sourceBoxes:[{x0:2,y0:2,x1:19,y1:10}]};
+    const numeric={text:'12:34',bbox:{x0:20,y0:2,x1:40,y1:10},fontSize:8,sourceBoxes:[{x0:20,y0:2,x1:40,y1:10}]};
+    const distant={text:'Пока',bbox:{x0:4,y0:50,x1:35,y1:60},fontSize:10,sourceBoxes:[{x0:4,y0:50,x1:35,y1:60}]};
+    mocks.mangaRecognize.mockResolvedValueOnce([close,numeric,distant]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['你好','再见']}:undefined));
     let raster:Uint8ClampedArray|undefined;
     mocks.repair.mockImplementationOnce(async(pixels,width,height,regions)=>{
@@ -1290,7 +1292,6 @@ it('相邻数字与远处正文同时存在时，模拟修补像素只触及远�
 
 
 describe('漫画与普通图片数值保护',()=>{
-    const box={x0:50,y0:40,x1:80,y1:50};
     it('密集数值重复框不提前耗尽预算，远处真实修补仍不触及数字像素',async()=>{
         const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
         const numbers=Array.from({length:600},(_,i)=>({text:'90%',confidence:.99,
@@ -1326,17 +1327,6 @@ describe('漫画与普通图片数值保护',()=>{
         expect(result.mangaPatches?.patches).toEqual([]);
         expect(mocks.repair).not.toHaveBeenCalled();expect(mocks.mangaDraw).not.toHaveBeenCalled();
     });
-    it.each(['12/31/2026','31/12/2026','2026年10月28日','10:30 AM','USD 10','+¥100','١٢','١٢:٣٠','۱۲','۱۲:۳۰','02/29/2024','29/02/2024','2024年2月29日','12:30 PM','EUR 1.234,56','−¥100','90%','９０％','3.14','3,14','1,000','1,000,000','1 000','90 %','1,234.50','€1.234,56','1.234,50 €','3,14%','38,5°C','−20','1/2','38°C'])('单图从 Tesseract 原始单词结果提取 %s 并保护原值',async text=>{
-        const {normalizeOcrLineViews}=await import('@/src/features/image-translation/core');
-        const raw=[{paragraphs:[{lines:[{text,bbox:box,confidence:99,words:[{text,bbox:box,confidence:99}]}]}]}];
-        const recognized=normalizeOcrLineViews(raw).manga;
-        expect(recognized).toMatchObject([{text,bbox:box,numericConfidence:99}]);
-        imageOptions.push({width:100,height:80});mocks.recognize.mockResolvedValueOnce(recognized);
-        const result=await translateImageInOffscreen('numbers','ja','Page',undefined,'image-raw',false,'tesseract');
-        expect(result.lines.map(line=>line.text)).toEqual([text]);expect(result).toMatchObject({image:'',imageUnchanged:true});
-        expect(sendMessage.mock.calls.some(([m])=>m.type==='fluentReadImageTranslateTexts')).toBe(false);
-        expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();
-    });
     it.each(['12/31/2026','31/12/2026','2026年10月28日','10:30 AM','USD 10','+¥100','١٢','١٢:٣٠','۱۲','۱۲:۳۰','02/29/2024','29/02/2024','2024年2月29日','12:30 PM','EUR 1.234,56','−¥100','42','08:45','$19.99','90%','９０％','3.14','3,14','1,000','1,000,000','1 000','90 %','1,234.50','€1.234,56','1.234,50 €','3,14%','38,5°C','−20','1/2','38°C'])('单图 Paddle 数值 %s 只读原文，不发翻译和画布',async text=>{
         const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
         const recognized=collectMangaRegions({results:[{text,confidence:.99,box:{x:50,y:40,width:30,height:10}}]},'ja',100,80,'image');
@@ -1346,45 +1336,6 @@ describe('漫画与普通图片数值保护',()=>{
         expect(result).toMatchObject({image:'',imageUnchanged:true});
         expect(sendMessage.mock.calls.some(([m])=>m.type==='fluentReadImageTranslateTexts')).toBe(false);
         expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();expect(canvases).toHaveLength(0);
-    });
-    it.each(['12/31/2026','31/12/2026','2026年10月28日','10:30 AM','USD 10','+¥100','١٢','١٢:٣٠','۱۲','۱۲:۳۰','02/29/2024','29/02/2024','2024年2月29日','12:30 PM','EUR 1.234,56','−¥100','1','７','42','08:45','$19.99','90%','９０％','3.14','3,14','1,000','1,000,000','1 000','90 %','1,234.50','€1.234,56','1.234,50 €','3,14%','38,5°C','−20','1/2','38°C'])('单图 Tesseract 数值 %s 只读原文，不发翻译和画布',async text=>{
-        imageOptions.push({width:100,height:80});mocks.recognize.mockResolvedValueOnce([{text,bbox:box,numericConfidence:99}]);
-        const result=await translateImageInOffscreen('numbers','ja','Page',undefined,'image-tesseract',false,'tesseract');
-        expect(result.lines.map(line=>[line.sourceText,line.text])).toEqual([[text,text]]);
-        expect(result).toMatchObject({image:'',imageUnchanged:true});
-        expect(sendMessage.mock.calls.some(([m])=>m.type==='fluentReadImageTranslateTexts')).toBe(false);
-        expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();expect(canvases).toHaveLength(0);
-    });
-    it.each([['12:30 PM',['12',':','30','PM']],['31/12/2026',['31','/','12','/','2026']],['2026年10月28日',['2026','年','10','月','28','日']]])('Tesseract 多词 %s 在漫画和普通图中保留原行且不发送翻译',async(text,parts)=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');let x=2;
-        const words=parts.map(part=>{const bbox={x0:x,y0:2,x1:x+8,y1:12};x+=9;return {text:part,bbox,confidence:99};});
-        const raw=[{paragraphs:[{lines:[{text,bbox:{x0:2,y0:2,x1:x-1,y1:12},confidence:99,words}]}]}];
-        const parsed=normalizeOcrLineViews(raw).manga;const recognized=[...parsed,...collectRawNumericGuards(raw,parsed)];
-        expect(recognized.filter(line=>!line.guardOnly)).toMatchObject([{text,numericConfidence:99}]);
-        for(const manga of [false,true]){
-            imageOptions.push({width:100,height:80});mocks.recognize.mockResolvedValueOnce(recognized);
-            const result=await translateImageInOffscreen('numbers','ko','Page',undefined,`split-${manga}`,manga,'tesseract');
-            expect(result.lines.map(line=>[line.sourceText,line.text])).toEqual([[text,text]]);
-            expect(result.lines[0].numericUncertain).toBeUndefined();
-        }
-        expect(sendMessage.mock.calls.some(([m])=>m.type==='fluentReadImageTranslateTexts')).toBe(false);
-        expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.mangaDraw).not.toHaveBeenCalled();
-    });
-    it.each(['90  %','90\t%','90　%','1  000','1\t000'])('空白形态 %s 保留精确原文且不与邻近正文合段送翻',async text=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        for(const split of [false,true]){
-            const parts=text.includes('%')?['90','%']:['1','000'];let x=20;
-            const words=split?parts.map(part=>{const bbox={x0:x,y0:2,x1:x+8,y1:12};x+=9;return {text:part,bbox,confidence:99};}):[];
-            const number={text,bbox:{x0:20,y0:2,x1:38,y1:12},confidence:99,words},close={text:'SALE',bbox:{x0:2,y0:2,x1:19,y1:12},confidence:99};
-            const away={text:'Away',bbox:{x0:4,y0:50,x1:35,y1:60},confidence:99},blocks=[{paragraphs:[{lines:[number,close,away]}]}];
-            const parsed=normalizeOcrLineViews(blocks).manga,guards=collectRawNumericGuards(blocks,parsed);
-            imageOptions.push({width:100,height:80});mocks.recognize.mockResolvedValueOnce([...parsed,...guards]);
-            sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['近','远']}:undefined));
-            const result=await translateImageInOffscreen('spaces','en','Page',undefined,`spaces-${split}`,false,'tesseract');
-            expect(result.lines.find(line=>line.sourceText===text)?.text).toBe(text);
-            const calls=sendMessage.mock.calls.filter(([message])=>message.type==='fluentReadImageTranslateTexts');
-            expect(calls.at(-1)![0].texts).toEqual(['SALE','Away']);
-        }
     });
     it.each(['90  %','90\t%','90　%','1  000','1\t000'])('Paddle 普通图片完整保留 %s，正文仍按原规则规范空白',async text=>{
         const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
@@ -1398,14 +1349,12 @@ describe('漫画与普通图片数值保护',()=>{
         expect(result.lines.find(line=>line.sourceText===text)?.text).toBe(text);
         expect(sendMessage.mock.calls.filter(([message])=>message.type==='fluentReadImageTranslateTexts')[0][0].texts).toEqual(['Hello world']);
     });
-    it.each(['paddle','tesseract'] as const)('漫画 %s 保留数值内部空白且不把其送翻',async engine=>{
+    it.each(['paddle','tesseract'] as const)('漫画 %s 统一通过 PaddleOCR 保留数值内部空白且不把其送翻',async engine=>{
         const text='90\t%',bbox={x0:20,y0:2,x1:38,y1:12},close={text:'Hello',bbox:{x0:2,y0:2,x1:19,y1:12}},away={text:'Away',bbox:{x0:4,y0:50,x1:35,y1:60}};
-        const lines=[{text,bbox,numericConfidence:99},close,away];imageOptions.push({width:100,height:80});
-        if(engine==='paddle'){
-            const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
-            const items=lines.map(line=>({text:line.text,confidence:.99,box:{x:line.bbox.x0,y:line.bbox.y0,width:line.bbox.x1-line.bbox.x0,height:line.bbox.y1-line.bbox.y0}}));
-            mocks.mangaRecognize.mockResolvedValueOnce(collectMangaRegions({results:items},'ja',100,80,'manga'));
-        } else mocks.recognize.mockResolvedValueOnce(lines);
+        const rows=[{text,bbox},close,away];imageOptions.push({width:100,height:80});
+        const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
+        const items=rows.map(line=>({text:line.text,confidence:.99,box:{x:line.bbox.x0,y:line.bbox.y0,width:line.bbox.x1-line.bbox.x0,height:line.bbox.y1-line.bbox.y0}}));
+        mocks.mangaRecognize.mockResolvedValueOnce(collectMangaRegions({results:items},'ja',100,80,'manga'));
         mocks.repair.mockImplementationOnce(async pixels=>pixels);
         sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['近','远']}:undefined));
         const result=await translateImageInOffscreen('spaces',engine==='paddle'?'ja':'ko','Page',undefined,`spaces-manga-${engine}`,true,engine);
@@ -1417,12 +1366,9 @@ describe('漫画与普通图片数值保护',()=>{
         const numeric={text:'90%',bbox:{x0:20,y0:2,x1:40,y1:10}};
         const distant={text:'Away',bbox:{x0:4,y0:50,x1:35,y1:60}};
         imageOptions.push({width:100,height:80});
-        if(engine==='tesseract')mocks.recognize.mockResolvedValueOnce([close,{...numeric,numericConfidence:99},distant]);
-        else {
-            const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
-            const items=[close,numeric,distant].map(({text,bbox})=>({text,confidence:.99,box:{x:bbox.x0,y:bbox.y0,width:bbox.x1-bbox.x0,height:bbox.y1-bbox.y0}}));
-            mocks.mangaRecognize.mockResolvedValueOnce(collectMangaRegions({results:items},'en',100,80,'image'));
-        }
+        const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
+        const items=[close,numeric,distant].map(({text,bbox})=>({text,confidence:.99,box:{x:bbox.x0,y:bbox.y0,width:bbox.x1-bbox.x0,height:bbox.y1-bbox.y0}}));
+        mocks.mangaRecognize.mockResolvedValueOnce(collectMangaRegions({results:items},'en',100,80,'image'));
         sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['近','远']}:undefined));
         const actual=await vi.importActual<typeof import('@/src/features/image-translation/services/inpainting')>('@/src/features/image-translation/services/inpainting');
         let pixels:Uint8ClampedArray<ArrayBuffer>|undefined;let original:Uint8ClampedArray|undefined;
@@ -1448,182 +1394,19 @@ describe('漫画与普通图片数值保护',()=>{
 });
 
 
-describe('Tesseract 数值重叠提示',()=>{
-    it.each([false,true])('真实解析的重叠、同值和相离证据在漫画模式 %s 中保持正确提示',async manga=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        const high={text:'90%',bbox:{x0:10,y0:10,x1:110,y1:30},confidence:99,words:[]};
-        for(const scenario of ['conflict','same','disjoint'] as const) for(const reverse of [false,true]){
-            const low={text:scenario==='same'?'90%':'70%',bbox:{x0:scenario==='disjoint'?110:90,y0:10,x1:190,y1:30},confidence:20,words:[]};
-            const raw=[{paragraphs:[{lines:reverse?[low,high]:[high,low]}]}];
-            const parsed=normalizeOcrLineViews(raw).manga,guards=collectRawNumericGuards(raw,parsed);
-            imageOptions.push({width:240,height:80});mocks.recognize.mockResolvedValueOnce([...parsed,...guards]);
-            const result=await translateImageInOffscreen('overlap',manga?'ko':'en','Page',undefined,`overlap-${manga}-${scenario}-${reverse}`,manga,'tesseract');
-            expect(result.lines.map(line=>line.sourceText)).toEqual(['90%']);
-            expect(result.lines[0].numericUncertain).toBe(scenario==='conflict'?true:undefined);
-        }
-        expect(sendMessage.mock.calls.some(([message])=>message.type==='fluentReadImageTranslateTexts')).toBe(false);
-    });
-    it.each([false,true])('同值可信结果覆盖原始证据仍提示其他部分相交的可信数值，漫画模式 %s',async manga=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        const high={text:'90%',bbox:{x0:10,y0:10,x1:110,y1:30},confidence:99,words:[]};
-        const other={text:'80%',bbox:{x0:90,y0:10,x1:190,y1:30},confidence:99,words:[]};
-        const low={...high,confidence:20};
-        for(const rawLines of [[high,other],[other,high],[high,other,low],[low,other,high]]){
-            const raw=[{paragraphs:[{lines:rawLines}]}];
-            const parsed=normalizeOcrLineViews(raw).manga,guards=collectRawNumericGuards(raw,parsed);
-            imageOptions.push({width:240,height:80});mocks.recognize.mockResolvedValueOnce([...parsed,...guards]);
-            const result=await translateImageInOffscreen('overlap',manga?'ko':'en','Page',undefined,'covered',manga,'tesseract');
-            expect(result.lines.map(line=>line.sourceText).sort()).toEqual(rawLines.includes(low)?['80%']:['80%','90%']);
-            expect(result.lines.every(line=>line.numericUncertain)).toBe(true);
-            expect(result.lines.every(line=>!('numericGuardText' in line))).toBe(true);
-        }
-    });
-    it.each([false,true])('真实 OCR 数值只忽略百分号前空白，漫画模式 %s',async manga=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        for(const [highText,lowText,uncertain] of [
-            ['90%','90 %',false],['90％','90   ％',false],['90%','80 %',true],
-            ['$1000','$1 000',true],
-        ] as const) for(const reverse of [false,true]) {
-            const high={text:highText,bbox:{x0:10,y0:10,x1:110,y1:30},confidence:99,words:[]};
-            const low={text:lowText,bbox:{x0:90,y0:10,x1:190,y1:30},confidence:20,words:[]};
-            const raw=[{paragraphs:[{lines:reverse?[low,high]:[high,low]}]}];
-            const parsed=normalizeOcrLineViews(raw).manga,guards=collectRawNumericGuards(raw,parsed);
-            imageOptions.push({width:240,height:80});mocks.recognize.mockResolvedValueOnce([...parsed,...guards]);
-            const result=await translateImageInOffscreen('percent',manga?'ko':'en','Page',undefined,'percent',manga,'tesseract');
-            expect(result.lines.map(line=>line.sourceText)).toEqual([highText]);
-            expect(result.lines[0].numericUncertain).toBe(uncertain?true:undefined);
-        }
-    });
-    it.each([false,true])('同框可信百分号空白差异在真实归一化后不丢失且不误报，漫画模式 %s',async manga=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        for(const [first,second] of [['90%','90 %'],['90％','90   ％']] as const) for(const reverse of [false,true]) {
-            const bbox={x0:10,y0:10,x1:110,y1:30};
-            const items=[first,second].map(text=>({text,bbox,confidence:99,words:[]}));
-            const raw=[{paragraphs:[{lines:reverse?items.reverse():items}]}];
-            const parsed=normalizeOcrLineViews(raw).manga,guards=collectRawNumericGuards(raw,parsed);
-            imageOptions.push({width:240,height:80});mocks.recognize.mockResolvedValueOnce([...parsed,...guards]);
-            const result=await translateImageInOffscreen('percent-same-box',manga?'ko':'en','Page',undefined,'percent-same-box',manga,'tesseract');
-            expect(result.lines).toHaveLength(1);
-            expect(result.lines[0].numericUncertain).toBeUndefined();
-            expect(result.lines[0].sourceText).toBe(reverse?second:first);
-        }
-    });
-    it.each([false,true])('原始同框冲突保护证据在真实识别流程提示相交数值，漫画模式 %s',async manga=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        const box={x0:90,y0:10,x1:190,y1:30};
-        const raw=[{paragraphs:[{lines:[
-            {text:'90%',bbox:{x0:10,y0:10,x1:110,y1:30},confidence:99,words:[]},
-            {text:'70%',bbox:box,confidence:20,words:[]},
-            {text:'80%',bbox:box,confidence:20,words:[]},
-        ]}]}];
-        const parsed=normalizeOcrLineViews(raw).manga,guards=collectRawNumericGuards(raw,parsed);
-        expect(guards).toContainEqual(expect.objectContaining({bbox:box,numericGuardConflict:true}));
-        imageOptions.push({width:240,height:80});mocks.recognize.mockResolvedValueOnce([...parsed,...guards]);
-        const result=await translateImageInOffscreen('conflict-guard',manga?'ko':'en','Page',undefined,'conflict-guard',manga,'tesseract');
-        expect(result.lines).toHaveLength(1);
-        expect(result.lines[0]).toMatchObject({sourceText:'90%',numericUncertain:true});
-    });
-    it('原始保护框比较超过预算时保守提示未验证数值',async()=>{
-        const numbers=Array.from({length:1001},(_,i)=>({text:'90%',bbox:{x0:i,y0:0,x1:i+1,y1:1},numericConfidence:99}));
-        const {collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        const raw=Array.from({length:1000},(_,i)=>({text:'90%',bbox:{x0:i,y0:10,x1:i+1,y1:11},confidence:20,words:[]}));
-        const guards=collectRawNumericGuards([{paragraphs:[{lines:raw}]}]);
-        imageOptions.push({width:1200,height:20});mocks.recognize.mockResolvedValueOnce([...numbers,...guards]);
-        const result=await translateImageInOffscreen('guard-budget','en','Page',undefined,'guard-budget',false,'tesseract');
-        expect(result.lines).toHaveLength(1001);
-        expect(result.lines.every(line=>line.numericUncertain)).toBe(true);
-    });
-    it.each([1413,1414])('数字和保护框比较预算边界：%s 个数字',async count=>{
-        const numbers=Array.from({length:count},(_,i)=>({text:'90%',bbox:{x0:i,y0:0,x1:i+1,y1:1},numericConfidence:99}));
-        const guards=[{text:'',bbox:{x0:0,y0:10,x1:1,y1:11},guardOnly:true,numericGuardText:'90%'}];
-        imageOptions.push({width:1600,height:20});mocks.recognize.mockResolvedValueOnce([...numbers,...guards]);
-        const result=await translateImageInOffscreen('budget','en','Page',undefined,'budget',false,'tesseract');
-        expect(result.lines).toHaveLength(count);
-        expect(result.lines.every(line=>line.numericUncertain === (count===1414?true:undefined))).toBe(true);
-    });
-});
-
 describe('低置信数值物理保护',()=>{
-    it.each([false,true])('低置信多词原行仅作物理保护，%s 漫画模式不阅读和送翻残片',async manga=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');let x=20;
-        const words=['12',':','30','PM'].map(text=>{const bbox={x0:x,y0:2,x1:x+5,y1:10};x+=6;return {text,bbox,confidence:89};});
-        const raw=[{text:'12:30 PM',bbox:{x0:20,y0:2,x1:x-1,y1:10},confidence:89,words},
-            {text:'Close',bbox:{x0:2,y0:2,x1:19,y1:10},confidence:99},
-            {text:'Away',bbox:{x0:4,y0:50,x1:35,y1:60},confidence:99}];
-        const blocks=[{paragraphs:[{lines:raw}]}],parsed=normalizeOcrLineViews(blocks).manga,guards=collectRawNumericGuards(blocks,parsed);
-        expect(parsed.map(line=>line.text)).toEqual(['Close','Away']);expect(guards).toContainEqual(expect.objectContaining({text:'',bbox:raw[0].bbox,guardOnly:true}));
-        imageOptions.push({width:100,height:80});mocks.recognize.mockResolvedValueOnce([...parsed,...guards]);
-        if(manga)mocks.repair.mockImplementationOnce(async pixels=>pixels);
-        sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['近','远']}:undefined));
-        const result=await translateImageInOffscreen('low-split',manga?'ko':'en','Page',undefined,`low-split-${manga}`,manga,'tesseract');
-        expect(sendMessage.mock.calls.filter(([m])=>m.type==='fluentReadImageTranslateTexts')[0][0].texts).toEqual(['Close','Away']);
-        expect(result.lines.map(line=>line.sourceText)).toEqual(['Close','Away']);expect(result.lines[0]).toMatchObject({renderSkipped:true});
-    });
-    it.each(['low-split','conflicting-values'] as const)('同一原框 %s 不进入阅读或翻译，远处正文仍正常翻译',async kind=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');let x=20;
-        const words=['12',':','30','PM'].map(text=>{const bbox={x0:x,y0:2,x1:x+5,y1:10};x+=6;return {text,bbox,confidence:kind==='low-split'?89:99};});
-        const bbox={x0:20,y0:2,x1:x-1,y1:10},first={text:'12:30 PM',bbox,confidence:99,words:[]},
-            second={text:kind==='low-split'?'12:30 PM':'12:31 PM',bbox,confidence:kind==='low-split'?89:99,words};
-        if(kind==='conflicting-values')second.words[2].text='31';
-        const away={text:'Away',bbox:{x0:4,y0:50,x1:35,y1:60},confidence:99};
-        const raw=[{paragraphs:[{lines:[first,second,away]}]}],parsed=normalizeOcrLineViews(raw).manga,guards=collectRawNumericGuards(raw,parsed);
-        imageOptions.push({width:100,height:80});mocks.recognize.mockResolvedValueOnce([...parsed,...guards]);
-        sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['远']}:undefined));
-        const result=await translateImageInOffscreen('duplicate-values','en','Page',undefined,`same-box-${kind}`,false,'tesseract');
-        expect(sendMessage.mock.calls.filter(([m])=>m.type==='fluentReadImageTranslateTexts')[0][0].texts).toEqual(['Away']);
-        expect(result.lines.map(line=>line.sourceText)).toEqual(['Away']);
-    });
-    it.each(['same','different'] as const)('超宽原框内 %s 数值的位置无法确认时整图报错，中间正文不被擦除',async kind=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        const bbox={x0:0,y0:2,x1:100,y1:12},left={text:'90%',bbox,confidence:99,words:[{text:'90%',bbox:{x0:0,y0:2,x1:10,y1:12},confidence:99}]};
-        const value=kind==='same'?'90%':'80%',right={text:value,bbox,confidence:99,words:[{text:value,bbox:{x0:90,y0:2,x1:100,y1:12},confidence:99}]};
-        const center={text:'HELLO',bbox:{x0:40,y0:2,x1:60,y1:12},confidence:99};
-        for(const lines of [[left,right,center],[right,left,center]]){
-            const raw=[{paragraphs:[{lines}]}];imageOptions.push({width:100,height:80});
-            mocks.recognize.mockImplementationOnce(async()=>{const parsed=normalizeOcrLineViews(raw).manga;return [...parsed,...collectRawNumericGuards(raw,parsed)];});
-            await expect(translateImageInOffscreen('wide-source','en','Page',undefined,`wide-${kind}`,false,'tesseract')).rejects.toThrow('保护位置无效');
-        }
-        expect(sendMessage.mock.calls.some(([message])=>message.type==='fluentReadImageTranslateTexts')).toBe(false);
-        expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();
-    });
-    it('Tesseract 混排行低分数值词被过滤时，保留物理框并阻止邻近文字擦图',async()=>{
-        const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-        const label={x0:2,y0:2,x1:19,y1:10},number={x0:20,y0:2,x1:40,y1:10};
-        const raw=[{text:'SALE 90%',bbox:{x0:2,y0:2,x1:40,y1:10},confidence:99,
-            words:[{text:'SALE',bbox:label,confidence:99},{text:'90%',bbox:number,confidence:20}]},
-            {text:'Away',bbox:{x0:4,y0:50,x1:35,y1:60},confidence:99}];
-        const blocks=[{paragraphs:[{lines:raw}]}],parsed=normalizeOcrLineViews(blocks).manga;
-        const recognized=[...parsed,...collectRawNumericGuards(blocks,parsed)];
-        expect(recognized.filter(line=>line.guardOnly)).toEqual([expect.objectContaining({text:'',bbox:number,guardOnly:true})]);
-        imageOptions.push({width:100,height:80});mocks.recognize.mockResolvedValueOnce(recognized);
-        sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['促销','远']}:undefined));
-        const result=await translateImageInOffscreen('mixed-word','en','Page',undefined,'mixed-word',false,'tesseract');
-        expect(sendMessage.mock.calls.filter(([m])=>m.type==='fluentReadImageTranslateTexts')[0][0].texts).toEqual(['SALE','Away']);
-        expect(result.lines.map(line=>line.sourceText)).toEqual(['SALE','Away']);
-        expect(result.lines[0]).toMatchObject({text:'促销',renderSkipped:true});expect(result.lines[1]).not.toHaveProperty('renderSkipped');
-        expect(mocks.inpaint.mock.calls[0][3]).toHaveLength(1);expect(mocks.inpaint.mock.calls[0][3][0].text).toBe('远');
-    });
-    it.each(['paddle-manga-low','paddle-manga-missing','paddle-image-low','paddle-image-missing','paddle-image-single','tesseract-manga-low','tesseract-manga-missing','tesseract-image-below-threshold'] as const)('%s 仅保护疑似数值，保留远处译文且不向服务发送数字',async scenario=>{
-        const manga=scenario.includes('manga'),engine=scenario.startsWith('paddle')?'paddle':'tesseract';
-        const sourceLanguage=engine==='tesseract'&&manga?'ko':'en';
-        const close={text:sourceLanguage==='ko'?'안녕':'Close',bbox:{x0:2,y0:2,x1:19,y1:10}};
+    it.each(['paddle-manga-low','paddle-manga-missing','paddle-image-low','paddle-image-missing','paddle-image-single'] as const)('%s 仅保护疑似数值，保留远处译文且不向服务发送数字',async scenario=>{
+        const manga=scenario.includes('manga');
+        const sourceLanguage='en';
+        const close={text:'Close',bbox:{x0:2,y0:2,x1:19,y1:10}};
         const number={text:scenario.endsWith('single')?'1':'90%',bbox:{x0:20,y0:2,x1:40,y1:10}};
-        const distant={text:sourceLanguage==='ko'?'다음':'Away',bbox:{x0:4,y0:50,x1:35,y1:60}};
+        const distant={text:'Away',bbox:{x0:4,y0:50,x1:35,y1:60}};
         imageOptions.push({width:100,height:80});
-        if(engine==='paddle'){
-            const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
-            const items=[close,number,distant].map(({text,bbox},i)=>({text,confidence:i===1?(scenario.endsWith('missing')?undefined!:scenario.endsWith('single')?.99:.89):.99,box:{x:bbox.x0,y:bbox.y0,width:bbox.x1-bbox.x0,height:bbox.y1-bbox.y0}}));
-            const recognized=collectMangaRegions({results:items},sourceLanguage,100,80,manga?'manga':'image');
-            expect(recognized.filter(line=>!line.guardOnly).map(line=>line.text)).toEqual([close.text,distant.text]);
-            expect(recognized.some(line=>line.guardOnly)).toBe(true);mocks.mangaRecognize.mockResolvedValueOnce(recognized);
-        }else {
-            const {normalizeOcrLineViews,collectRawNumericGuards}=await import('@/src/features/image-translation/core');
-            const numberConfidence=scenario.endsWith('missing')?undefined:scenario.endsWith('threshold')?20:89;
-            const raw=[close,number,distant].map(({text,bbox},i)=>({text,bbox,confidence:i===1?numberConfidence:99,words:[{text,bbox,confidence:i===1?numberConfidence:99}]}));
-            const blocks=[{paragraphs:[{lines:raw}]}];
-            const recognized=[...normalizeOcrLineViews(blocks).manga,...collectRawNumericGuards(blocks)];
-            mocks.recognize.mockResolvedValueOnce(recognized);
-        }
+        const {collectMangaRegions}=await import('@/src/features/image-translation/services/mangaBubbles');
+        const items=[close,number,distant].map(({text,bbox},i)=>({text,confidence:i===1?(scenario.endsWith('missing')?undefined!:scenario.endsWith('single')?.99:.89):.99,box:{x:bbox.x0,y:bbox.y0,width:bbox.x1-bbox.x0,height:bbox.y1-bbox.y0}}));
+        const recognized=collectMangaRegions({results:items},sourceLanguage,100,80,manga?'manga':'image');
+        expect(recognized.filter(line=>!line.guardOnly).map(line=>line.text)).toEqual([close.text,distant.text]);
+        expect(recognized.some(line=>line.guardOnly)).toBe(true);mocks.mangaRecognize.mockResolvedValueOnce(recognized);
         sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['近','远']}:undefined));
         let pixels:Uint8ClampedArray<ArrayBuffer>|undefined;let original:Uint8ClampedArray|undefined;
         vi.stubGlobal('document',{createElement:vi.fn(()=>{
@@ -1643,7 +1426,7 @@ describe('低置信数值物理保护',()=>{
             const actual=await vi.importActual<typeof import('@/src/features/image-translation/services/inpainting')>('@/src/features/image-translation/services/inpainting');
             mocks.inpaint.mockImplementation(actual.inpaintTextRegions);
         }
-        const result=await translateImageInOffscreen('mixed',sourceLanguage,'Page',undefined,'numeric-negative',manga,engine);
+        const result=await translateImageInOffscreen('mixed',sourceLanguage,'Page',undefined,'numeric-negative',manga,'paddle');
         expect(result.lines.map(line=>line.sourceText)).toEqual([close.text,distant.text]);
         expect(result.lines[0]).toMatchObject({renderSkipped:true});
         expect(sendMessage.mock.calls.filter(([m])=>m.type==='fluentReadImageTranslateTexts')[0][0].texts).toEqual([close.text,distant.text]);
@@ -1676,10 +1459,11 @@ describe('低置信数值物理保护',()=>{
         expect(sendMessage.mock.calls.some(([m])=>m.type==='fluentReadImageTranslateTexts')).toBe(false);
         expect(mocks.repair).not.toHaveBeenCalled();expect(mocks.mangaDraw).not.toHaveBeenCalled();
     });
-    it('完全位于原图外的疑似框不阻止正文翻译',async()=>{
+    it('完全位于原图外的疑似框与重复保护框均正确去重，不阻止正文翻译',async()=>{
         const label={text:'Hello',bbox:{x0:2,y0:2,x1:10,y1:8},fontSize:6};
         const outside={text:'',bbox:{x0:200,y0:200,x1:210,y1:210},guardOnly:true};
-        imageOptions.push({width:100,height:80});mocks.mangaRecognize.mockResolvedValueOnce([label,outside]);
+        const dupGuard={text:'',bbox:{x0:60,y0:50,x1:70,y1:60},guardOnly:true};
+        imageOptions.push({width:100,height:80});mocks.mangaRecognize.mockResolvedValueOnce([label,outside,dupGuard,{...dupGuard}]);
         mocks.repair.mockImplementationOnce(async pixels=>pixels);
         const result=await translateImageInOffscreen('outside-guard','en','Page',undefined,'outside-guard',true,'paddle');
         expect(result.lines).toHaveLength(1);expect(result.lines[0]).not.toHaveProperty('renderSkipped');
@@ -1784,9 +1568,9 @@ it('翻译服务缺少相邻行结果时保留回退原文',async()=>{
 
 it('通用 OCR 在对角相邻时保留未变俄文及可读译文',async()=>{
     imageOptions.push({width:100,height:80});
-    const close={text:'Привет',bbox:{x0:2,y0:2,x1:22,y1:22}};
-    const original={text:'БРЕНД',bbox:{x0:25,y0:25,x1:45,y1:45}};
-    mocks.recognize.mockResolvedValueOnce([close,original]);
+    const close={text:'Привет',bbox:{x0:2,y0:2,x1:22,y1:22},fontSize:20,sourceBoxes:[{x0:2,y0:2,x1:22,y1:22}]};
+    const original={text:'БРЕНД',bbox:{x0:25,y0:25,x1:45,y1:45},fontSize:20,sourceBoxes:[{x0:25,y0:25,x1:45,y1:45}]};
+    mocks.mangaRecognize.mockResolvedValueOnce([close,original]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['你好','БРЕНД']}:undefined));
     const result=await translateImageInOffscreen('tesseract-original','ru','Page',undefined,'tesseract-original',true);
     expect(result.lines.find(line=>line.sourceText==='Привет')).toMatchObject({text:'你好',renderSkipped:true});
@@ -1918,8 +1702,7 @@ it.each(['tesseract','paddle'] as const)('普通图片 %s 修补与译文框不�
     const near={text:'Hello',bbox:{x0:4,y0:12,x1:19,y1:20}};
     const brand={text:'KEEP',bbox:{x0:20,y0:12,x1:40,y1:20}};
     const far={text:'Goodbye',bbox:{x0:4,y0:50,x1:35,y1:60}};
-    if(engine==='paddle')mocks.mangaRecognize.mockResolvedValueOnce([near,brand,far]);
-    else mocks.recognize.mockResolvedValueOnce([near,brand,far]);
+    mocks.mangaRecognize.mockResolvedValueOnce([near,brand,far]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['你好','KEEP','再见']}:undefined));
     const actual=await vi.importActual<typeof import('@/src/features/image-translation/services/inpainting')>('@/src/features/image-translation/services/inpainting');
     let pixels:Uint8ClampedArray|undefined;
@@ -1939,7 +1722,7 @@ it('普通图片译文字形扩展框与保留原文相交时也保留原图',as
     imageOptions.push({width:100,height:80});
     const near={text:'Hello',bbox:{x0:4,y0:10,x1:25,y1:30}};
     const brand={text:'KEEP',bbox:{x0:4,y0:35,x1:25,y1:43}};
-    mocks.recognize.mockResolvedValueOnce([near,brand]);
+    mocks.mangaRecognize.mockResolvedValueOnce([near,brand]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['你好','KEEP']}:undefined));
     const result=await translateImageInOffscreen('draw-conflict','en','Page');
     expect(result.lines.find(line=>line.sourceText==='Hello')).toMatchObject({text:'你好',renderSkipped:true});
@@ -1951,7 +1734,7 @@ it('普通图片按自身修补边距传播保护，缺译原文不受后续译�
     const box=(x0:number,x1:number)=>({x0,y0:12,x1,y1:20});
     const first={text:'FIRST',bbox:box(2,10)},second={text:'SECOND',bbox:box(13,24)};
     const kept={text:'KEEP',bbox:box(27,40)},far={text:'FAR',bbox:{x0:4,y0:50,x1:35,y1:60}};
-    mocks.recognize.mockResolvedValueOnce([first,second,kept,far]);
+    mocks.mangaRecognize.mockResolvedValueOnce([first,second,kept,far]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['一','二','','远']}:undefined));
     const result=await translateImageInOffscreen('single-chain','en','Page');
     expect(result.lines.map(line=>[line.sourceText,line.renderSkipped===true])).toEqual([['FIRST',true],['SECOND',true],['KEEP',false],['FAR',false]]);
@@ -1962,7 +1745,7 @@ it('普通图片合段的后续物理源框与保留原文相邻时不清除该�
     imageOptions.push({width:100,height:80});
     const first={text:'Hello',bbox:{x0:4,y0:10,x1:19,y1:18}},second={text:'world',bbox:{x0:4,y0:20,x1:19,y1:28}};
     const kept={text:'KEEP',bbox:{x0:20,y0:20,x1:40,y1:28}};
-    mocks.recognize.mockResolvedValueOnce([first,second,kept]);
+    mocks.mangaRecognize.mockResolvedValueOnce([first,second,kept]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['你好世界','KEEP']}:undefined));
     const result=await translateImageInOffscreen('paragraph-source','en','Page');
     const line=result.lines.find(item=>item.sourceText==='Hello world') as ImageTextRegion & {renderSkipped?:true};
@@ -1974,7 +1757,7 @@ it('普通图片真实合段的物理源框清字边距大于绘制框时仍保�
     imageOptions.push({width:120,height:130});
     const first={text:'Hello',bbox:{x0:4,y0:10,x1:19,y1:50}},second={text:'world',bbox:{x0:4,y0:52,x1:19,y1:92}};
     const kept={text:'KEEP',bbox:{x0:24,y0:52,x1:40,y1:92}};
-    mocks.recognize.mockResolvedValueOnce([first,second,kept]);
+    mocks.mangaRecognize.mockResolvedValueOnce([first,second,kept]);
     sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['你好世界','KEEP']}:undefined));
     const result=await translateImageInOffscreen('paragraph-mask-margin','en','Page');
     const line=result.lines.find(item=>item.sourceText==='Hello world') as ImageTextRegion & {renderSkipped?:true};
@@ -2035,15 +1818,10 @@ it('普通图片保留框超出预算时仍提供译文但不绘制任何区域'
 it.each(['tesseract','paddle'] as const)('普通图片 %s 只有隐藏数字证据时仍报无文字而不返回空的原图保留结果',async engine=>{
     imageOptions.push({width:100,height:80});
     const guard={text:'',guardOnly:true as const,numericGuardText:'90%',bbox:{x0:10,y0:10,x1:30,y1:20}};
-    if(engine==='paddle')mocks.mangaRecognize.mockResolvedValueOnce([guard]);else mocks.recognize.mockResolvedValueOnce([guard]);
+    mocks.mangaRecognize.mockResolvedValueOnce([guard]);
     await expect(translateImageInOffscreen('guards-only','en','Page',undefined,'guards-only',false,engine)).rejects.toThrow('没有识别到图片文字');
     expect(sendMessage.mock.calls.some(([message])=>message.type==='fluentReadImageTranslateTexts')).toBe(false);
     expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();expect(canvases).toHaveLength(0);
-});
-it('普通图片只有低置信数字时仍保留无文字闸门',async()=>{
-    imageOptions.push({width:100,height:80});mocks.recognize.mockResolvedValueOnce([{text:'90%',numericConfidence:20,bbox:{x0:10,y0:10,x1:30,y1:20}}]);
-    await expect(translateImageInOffscreen('uncertain-only','en','Page')).rejects.toThrow('没有识别到图片文字');
-    expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();
 });
 it.each([false,true])('退化候选几何不能擦写保留原文，漫画=%s',async manga=>{
     imageOptions.push({width:100,height:80});

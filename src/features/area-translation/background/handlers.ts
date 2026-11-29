@@ -60,7 +60,7 @@ export interface AreaTranslationBackgroundDependencies<TResult extends object> {
     readonly waitForCapture?: (milliseconds: number) => Promise<void>;
     readonly getDefaultSourceLanguage: () => string;
     readonly assertCaptureOwner?: (windowId: number, tabId: unknown) => Promise<void>;
-    readonly assertLanguagesDownloaded: (sourceLanguage: string) => Promise<void>;
+    readonly assertLanguagesDownloaded?: (sourceLanguage: string) => Promise<void>;
     readonly getVisionRoute?: () => {mode: 'ocr' | 'vision'; fallback?: 'unsupported' | 'unknown'};
     readonly prepareVisionRoute?: () => (options: ImageOperationOptions) => Promise<{mode: 'ocr' | 'vision'; fallback?: 'unsupported' | 'unknown'}>;
     readonly translateAreaVision?: (
@@ -206,7 +206,6 @@ export function createAreaTranslationBackgroundHandlers<TResult extends object>(
                     if (resolveVisionRoute) await dependencies.sendProgress?.(context, {type: IMAGE_PROGRESS_MESSAGE_TYPE, requestId: options.requestId, stage: 'recognizing'});
                     const route = resolveVisionRoute ? await resolveVisionRoute(options) : visionRoute;
                     if (route.mode === 'vision' && !translateVision && !dependencies.translateAreaVision) throw new Error('视觉圈选翻译不可用');
-                    if (route.mode === 'ocr') await dependencies.assertLanguagesDownloaded(sourceLanguage);
                     if (options.signal.aborted) throw areaAbortError();
                     if (!resolveVisionRoute) await dependencies.sendProgress?.(context, {type: IMAGE_PROGRESS_MESSAGE_TYPE, requestId: options.requestId, stage: 'recognizing'});
                     const recognized = route.mode === 'vision'

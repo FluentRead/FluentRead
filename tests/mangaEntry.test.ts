@@ -147,38 +147,32 @@ describe('独立漫画入口所有权和配置端口', () => {
         mocks.status.mock.calls.at(-1)![0]({available:true,active:false,pending:false,errors:0});expect(openMangaReading(event)).toBe(false);expect(openReading).not.toHaveBeenCalled();
     });
     it.each([
-        ['https://mangalib.me/ru/1--title/read/v22/c129?p=2', 'ru', 'rus'],
-        ['https://mangahub.ru/read/123?page=2', 'ru', 'rus'],
-        ['https://comic.naver.com/webtoon/detail?titleId=855297&no=1', 'ko', 'kor'],
-    ])('自动源语言的正文 %s 提示并检查 %s 资源，路由和手动语言正常同步', async (href, source, pack) => {
+        ['https://mangalib.me/ru/1--title/read/v22/c129?p=2', 'ru'],
+        ['https://mangahub.ru/read/123?page=2', 'ru'],
+        ['https://comic.naver.com/webtoon/detail?titleId=855297&no=1', 'ko'],
+    ])('自动源语言的正文 %s 统一检查本地 PaddleOCR 模型状态，路由和手动语言正常同步', async (href, source) => {
         location.href=href;await mountMangaEntry({} as never);
         expect(props().settings.sourceLanguage).toBe(source);expect(mocks.config.from).toBe('auto');
-        mocks.send.mockResolvedValueOnce({success:true,ready:false,inpaintingReady:true}).mockResolvedValueOnce({success:true,languages:[pack,'eng']});
+        mocks.send.mockResolvedValueOnce({success:true,ready:true,inpaintingReady:true});
         expect(await props().inspectResources()).toBe(true);
-        expect(mocks.send).toHaveBeenLastCalledWith({type:'fluentReadImageOcrStatus'});
+        expect(mocks.send).toHaveBeenLastCalledWith({type:'fluentReadMangaModelStatus'});
         mocks.config.from='en';mocks.subscribe.mock.calls[0][0]();expect(props().settings.sourceLanguage).toBe('en');
-        mocks.send.mockResolvedValueOnce({success:true,ready:true,inpaintingReady:true});expect(await props().inspectResources()).toBe(true);
+        mocks.send.mockResolvedValueOnce({success:true,ready:false,inpaintingReady:true});expect(await props().inspectResources()).toBe(false);
         expect(mocks.send).toHaveBeenLastCalledWith({type:'fluentReadMangaModelStatus'});
         mocks.config.from='auto';location.href='https://mangaplus.shueisha.co.jp/viewer/1024050';document.dispatchEvent(new Event('fluentread-route-change'));
         expect(props().settings.sourceLanguage).toBe('auto');expect(mocks.persist).not.toHaveBeenCalled();
     });
-    it.each([['ru', 'rus'], ['ko-KR', 'kor']])('漫画源语言 %s 检查已有语言包与清字模型，不要求无关的专用字表', async (source, language) => {
+    it.each(['ru', 'ko-KR', 'ar', 'he'])('漫画源语言 %s 仅检查统一 PaddleOCR 识别与清字模型，不查询 Tesseract 语言包', async source => {
         mocks.config.from = source;await mountMangaEntry({} as never);
-        const inspect = async (languages: unknown, inpaintingReady = true) => {
-            mocks.send.mockResolvedValueOnce({success: true, ready: false, inpaintingReady})
-                .mockResolvedValueOnce({success: true, languages});
-            return props().inspectResources();
-        };
-        expect(await inspect([language, 'eng'])).toBe(true);
-        expect(await inspect([language])).toBe(false);
-        expect(await inspect(['eng'])).toBe(false);
-        expect(await inspect([language, 'eng'], false)).toBe(false);
-        expect(await inspect({language, eng: true})).toBe(false);
-        mocks.send.mockResolvedValueOnce({success: true, inpaintingReady: true}).mockResolvedValueOnce({success: false, error: 'language status failed'});
-        await expect(props().inspectResources()).rejects.toThrow('language status failed');
-        mocks.send.mockResolvedValueOnce({success: true, inpaintingReady: true}).mockResolvedValueOnce(undefined);
-        await expect(props().inspectResources()).rejects.toThrow('阅读资源状态读取失败');
-        expect(mocks.send.mock.calls.every(([message]) => ['fluentReadMangaModelStatus', 'fluentReadImageOcrStatus'].includes(message.type))).toBe(true);
+        mocks.send.mockResolvedValueOnce({success: true, ready: true, inpaintingReady: true});
+        expect(await props().inspectResources()).toBe(true);
+        mocks.send.mockResolvedValueOnce({success: true, ready: false, inpaintingReady: true});
+        expect(await props().inspectResources()).toBe(false);
+        mocks.send.mockResolvedValueOnce({success: true, ready: true, inpaintingReady: false});
+        expect(await props().inspectResources()).toBe(false);
+        mocks.send.mockResolvedValueOnce({success: false, error: 'model status failed'});
+        await expect(props().inspectResources()).rejects.toThrow('model status failed');
+        expect(mocks.send.mock.calls.every(([message]) => message.type === 'fluentReadMangaModelStatus')).toBe(true);
     });
     it('圈选端口只在启用漫画且确实检测到画布/分片时调用，不触发连续翻译', async () => {
         const startAreaTranslation=vi.fn().mockResolvedValue(true);

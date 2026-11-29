@@ -28,6 +28,10 @@ describe('低干扰悬浮 UI', () => {
     expect(floatingBall).toContain('prefers-reduced-motion: reduce');
     expect(floatingBall).toContain('outline: 2px solid var(--fr-accent)');
     expect(floatingBall).toContain('.floating-ball-manga .translation-indicator.is-counter');
+    expect(floatingBall).toContain('.floating-ball-expanded :is(.floating-ball-main, .floating-ball-manga)::after');
+    expect(floatingBall).toContain('.fr-floating-ball .floating-ball-manga::before');
+    expect(floatingBall).toContain('.fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga .translation-indicator.is-counter');
+    expect(floatingBall).toContain('.floating-ball-manga.has-counter .manga-progress');
     expect(floatingBall).toContain('mangaProgressSummary');
     expect(floatingBall).toContain('mangaActionLabel');
     expect(floatingBall).toContain("t('已翻译')");

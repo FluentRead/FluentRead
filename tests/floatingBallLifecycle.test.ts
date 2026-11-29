@@ -581,6 +581,55 @@ describe('FloatingBall actual SFC lifecycle', () => {
     expect(port.translate).not.toHaveBeenCalled();
   });
 
+  it.each(['left', 'right'] as const)('keeps manga button and tools horizontally aligned with the main ball across %s tuck/expand transitions without idle bounce', async side => {
+    const port = mountBall({
+      position: side,
+      onHide: vi.fn(),
+      manga: {available: true, active: true, pending: true, errors: 0, completed: 0, pageCount: 4},
+      onMangaReading: vi.fn(),
+    });
+    const manga = () => port.ball().querySelector<HTMLElement>('.floating-ball-manga')!;
+    const above = () => port.ball().querySelector<HTMLElement>('[data-stack="above"]')!;
+    const below = () => port.ball().querySelector<HTMLElement>('[data-stack="below"]')!;
+    await flush();
+    // 收起半藏状态下漫画按钮和工具栈与主按钮保持同一纵轴，不出现横向偏移/脱节。
+    expect(port.style('--fr-manga-x')).toBe(0);
+    expect(above().style.left).toBe('1px');
+    expect(below().style.left).toBe('1px');
+    expect(manga().classList.contains('has-counter')).toBe(true);
+
+    // 展开与收起过程中工具栈水平偏移保持恒定，不发生首帧跳动。
+    const enterAt = (clientX: number, clientY: number) =>
+      port.ball().dispatchEvent(port.event('pointerenter', {pointerType: 'mouse', clientX, clientY}));
+    const moveAt = (clientX: number, clientY: number) =>
+      port.ball().dispatchEvent(port.event('pointermove', {pointerType: 'mouse', clientX, clientY}));
+    const leaveAt = (clientX: number, clientY: number) =>
+      port.ball().dispatchEvent(port.event('pointerleave', {pointerType: 'mouse', clientX, clientY}));
+    enterAt(990, 420);
+    await flush();
+    expect(port.ball().classList.contains('floating-ball-expanded')).toBe(true);
+    expect(port.style('--fr-manga-x')).toBe(0);
+    expect(above().style.left).toBe('1px');
+    expect(below().style.left).toBe('1px');
+
+    // 2.5s 闲置自动收起后，指针静止在原位时因回缩触发的 pointerleave/pointerenter/pointermove 不得反弹重开。
+    vi.advanceTimersByTime(2500);
+    await flush();
+    expect(port.ball().classList.contains('floating-ball-expanded')).toBe(false);
+    expect(above().style.left).toBe('1px');
+    expect(below().style.left).toBe('1px');
+    leaveAt(990, 420);
+    enterAt(990, 420);
+    moveAt(991, 420);
+    await flush();
+    expect(port.ball().classList.contains('floating-ball-expanded')).toBe(false);
+
+    // 指针真实移动离开静止区后立即正常展开。
+    moveAt(980, 420);
+    await flush();
+    expect(port.ball().classList.contains('floating-ball-expanded')).toBe(true);
+  });
+
   it('routes the settings tool and keeps an unchanged external position from interrupting a drag', async () => {
     const port = mountBall({position: 'right', verticalPosition: .5});
     port.over();

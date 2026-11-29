@@ -1513,14 +1513,14 @@ function setButtonState(
     const phaseChanged = state.phase !== phase;
     state.phase = phase;
     const mangaActions = state.manga === true && phase === 'translated' && Boolean(state.translatedImage);
+    const nonMangaWarning = state.manga !== true && (state.lines.some(line => line.renderSkipped)
+        || (!state.translatedImage && state.lines.length > 0));
     state.controls.update(phase, message, {
         prepare: false, animations: config.animations, progress, showPercent, quiet: state.manga === true,
         mangaActions,
         mangaOriginalShown: mangaActions && state.mangaOriginalShown === true,
-        warning: phase === 'translated' && (state.layoutFallback || state.lines.some(line => line.renderSkipped)
-            || (!state.translatedImage && state.lines.length > 0)),
-        warningAction: phase === 'translated' && (state.layoutFallback || state.lines.some(line => line.renderSkipped)
-            || (state.manga !== true && !state.translatedImage && state.lines.length > 0)),
+        warning: phase === 'translated' && (state.layoutFallback || nonMangaWarning),
+        warningAction: phase === 'translated' && (state.layoutFallback || nonMangaWarning),
         queued: phase === 'loading' && Boolean(state.queuedTranslation),
         retainedReading: state.manga !== true && state.retryWhenSegmentationReady === true,
         modelSettings: phase === 'error' && Boolean(state.localFailure),

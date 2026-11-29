@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/content/mangaCanvas.ts
  * 文件职责：把可读正文画布、背景图片和长图分段快照接入既有漫画识别与局部译图合成，保留宿主正文及翻页交互。
- * 主要内容：自动布局以小尺寸指纹提示重绘，显式操作先隐藏旧译层并以完整 PNG 摘要验证来源；update 支持传入本帧已算身份并在内部先批量读取布局再统一写回样式，避免布局抖动与重复采样；翻译超过 150ms 显示封闭 Shadow DOM 深色磨砂加载胶囊，完成页支持 150ms 轻柔渐显、深浅通用的未绘制药丸徽章以及无损原图速览 setPeekOriginal；失败恢复控件支持按扩展主题同步深浅样式；任务复用独立快照编码，合成后复核完整来源再发布；原生画布仅在译层真正显示时借用透明度与过渡样式隐藏下层原字，撤层时归还并保留宿主后续改写；背景等载体可异步准备自身绘制层资源，发布前复核任务归属，暂停时隐藏复用、取消或淘汰时销毁；会话端口串行调度，失败时复用图片的紧凑恢复控件并通过原会话重试，取消、来源变化和关闭释放控件且不伪造成功；缓存只保留有界压缩图块。最后捕获之后的无事件重绘不作逐帧一致性承诺。
+ * 主要内容：自动布局以小尺寸指纹提示重绘，显式操作先隐藏旧译层并以完整 PNG 摘要验证来源；update 支持传入本帧已算身份并在内部先批量读取布局再统一写回样式，避免布局抖动与重复采样；翻译超过 150ms 显示封闭 Shadow DOM 深色磨砂加载胶囊，完成页支持 150ms 轻柔渐显以及无损原图速览 setPeekOriginal，不在漫画画面上悬浮“未绘制/已识别”角标（未绘制译文保留在漫画文字面板查看）；失败恢复控件支持按扩展主题同步深浅样式；任务复用独立快照编码，合成后复核完整来源再发布；原生画布仅在译层真正显示时借用透明度与过渡样式隐藏下层原字，撤层时归还并保留宿主后续改写；背景等载体可异步准备自身绘制层资源，发布前复核任务归属，暂停时隐藏复用、取消或淘汰时销毁；会话端口串行调度，失败时复用图片的紧凑恢复控件并通过原会话重试，取消、来源变化和关闭释放控件且不伪造成功；缓存只保留有界压缩图块。最后捕获之后的无事件重绘不作逐帧一致性承诺。
  * 模块边界：只读取公开 DOM 画布或注入的已展示正文快照，不访问站点接口、不读取受污染像素、不更改原画布像素；本模块仅为原生画布借用透明度，背景资源与样式归还由载体端口负责，不隐藏背景元素或共享长图宿主；识别和翻译由注入的现有图片客户端完成。
  * 分段核心：纯坐标 viewport 同时参与译层、阅读及压缩缓存身份；新任务复制冻结一次，识别请求和最终裁切使用同一快照，等待期间范围漂移则撤回迟到结果，不增加布局读取。
  */
@@ -27,10 +27,6 @@ const MANGA_CANVAS_CSS = IMAGE_CONTROLS_CSS
     + '.fr-manga-loading-bar{height:2px;width:100%;border-radius:9999px;background:rgba(248,250,252,.16);overflow:hidden;}'
     + '.fr-manga-loading-bar>span{display:block;height:100%;width:45%;border-radius:inherit;background:linear-gradient(90deg,#ef4776,#f46590);animation:fr-manga-bar 1.1s ease-in-out infinite;}'
     + '@keyframes fr-manga-bar{0%{transform:translateX(-100%);}100%{transform:translateX(260%);}}'
-    + '.fr-manga-render-warning{position:fixed;overflow:hidden;padding:3px 9px;border:1px solid rgba(255,255,255,.16);border-radius:9999px;background:rgba(15,23,42,.82);backdrop-filter:blur(8px);box-shadow:0 2px 8px rgba(15,23,42,.22);color:#f8fafc;font:500 11px/1.35 system-ui,-apple-system,sans-serif;white-space:nowrap;}'
-    + '.fr-manga-render-warning[hidden]{display:none!important;}'
-    + 'button.fr-manga-render-warning{cursor:pointer;}'
-    + 'button.fr-manga-render-warning:hover{background:rgba(15,23,42,.92);}'
     + '@media (prefers-reduced-motion: reduce){.fr-manga-surface{transition:none;animation:none;}.fr-manga-loading,.fr-manga-loading-spinner,.fr-manga-loading-bar>span{animation:none;}}';
 
 interface CanvasState {
@@ -41,9 +37,6 @@ interface CanvasState {
     failed: boolean;
     showing: boolean;
     recovery: ReturnType<typeof createImageControls> | null;
-    renderSkipped?: boolean;
-    noPaint?: boolean;
-    warning?: HTMLElement;
     loading?: HTMLElement;
     loadingTimer?: ReturnType<typeof setTimeout>;
     validationPending: boolean;
@@ -281,7 +274,6 @@ export function createMangaCanvas<T extends object = HTMLCanvasElement>(ports: {
         state.presentation?.dispose();
         state.controller?.abort();
         state.recovery?.dispose();
-        state.warning?.remove();
         if(state.readingKey!==undefined)ports.readingSnapshots?.remove(state.readingKey);
         releaseSurface(state.surface);
         states.delete(canvas);
@@ -302,7 +294,7 @@ export function createMangaCanvas<T extends object = HTMLCanvasElement>(ports: {
             const leaseBroken = !!state.sourceLease && (element.style.getPropertyValue('opacity') !== '0' || element.style.getPropertyPriority('opacity') !== 'important'
                 || element.getAttribute('class') !== state.sourceLease.classAttribute
                 || state.sourceLease.ownedTransition.some(saved => !matchesStyleProperty(element.style, saved)));
-            if (!leaseBroken && !surface && !state.presentation && !state.recovery && !state.warning && !state.loading) continue;
+            if (!leaseBroken && !surface && !state.presentation && !state.recovery && !state.loading) continue;
             const rect = ports.source ? ports.source.bounds(canvas) : element.getBoundingClientRect();
             let left = Math.max(0, rect.left), right = Math.min(window.innerWidth, rect.right);
             let top = Math.max(0, rect.top), bottom = Math.min(window.innerHeight, rect.bottom);
@@ -354,10 +346,6 @@ export function createMangaCanvas<T extends object = HTMLCanvasElement>(ports: {
                 if (!overlayVisible) state.presentation.hide();
                 else if (!state.presentation.show()) {state.presentation.hide();state.showing = false;}
             }
-            if (state.warning) {
-                state.warning.hidden = !overlayVisible;
-                state.warning.style.cssText = `position:fixed;pointer-events:${state.renderSkipped ? 'auto' : 'none'};left:${left + 4}px;top:${top + 4}px;max-width:${Math.max(0, Math.min(200, right - left - 8))}px;max-height:${Math.max(0,bottom - top - 8)}px;`;
-            }
             if (state.loading) {
                 state.loading.hidden = !loadingVisible;
                 state.loading.style.cssText = `left:${left + 8}px;top:${top + 8}px;max-width:${Math.max(0, Math.min(220, right - left - 16))}px;max-height:${Math.max(0, bottom - top - 16)}px;`;
@@ -392,24 +380,6 @@ export function createMangaCanvas<T extends object = HTMLCanvasElement>(ports: {
             state.surface.dataset.reveal = 'true';
             ensureRoot().append(state.surface);
         }
-        if ((state.renderSkipped || state.noPaint) && !state.warning) {
-            const warning = document.createElement(state.renderSkipped ? 'button' : 'div');
-            if (state.renderSkipped) (warning as HTMLButtonElement).type = 'button';
-            if (!state.renderSkipped) warning.setAttribute('role','status');
-            warning.className='fr-manga-render-warning';
-            const message = state.renderSkipped ? '部分译文未绘制，请查看漫画文字' : '已识别文字，原图未改动';
-            const shortMessage = state.renderSkipped ? '未绘制' : '已识别';
-            warning.textContent = ports.recovery?.translateUi?.(shortMessage) ?? shortMessage;
-            warning.title = ports.recovery?.translateUi?.(message) ?? message;
-            warning.setAttribute('aria-label', warning.title);
-            if (state.renderSkipped) {
-                warning.addEventListener('click', event => {event.stopPropagation();if(event.isTrusted)ports.openReading?.(event as MouseEvent);});
-                for (const type of ['pointerdown','keydown','keyup','touchstart','touchmove','touchend','touchcancel'])
-                    warning.addEventListener(type, event => event.stopPropagation());
-            }
-            state.warning=warning;
-        }
-        if (state.warning) ensureRoot().append(state.warning);
         update();
     }
 
@@ -455,7 +425,7 @@ export function createMangaCanvas<T extends object = HTMLCanvasElement>(ports: {
         if (disposed || ports.source) return;
         revisions.set(canvas, (revisions.get(canvas) ?? 0) + 1);
         const state = states.get(canvas);
-        if (state) {clearLoading(state);restoreSource(canvas, state);state.controller?.abort();state.validationPending = true;state.showing = false;state.surface?.remove();state.recovery?.dispose();state.recovery = null;state.warning?.remove();state.warning = undefined;}
+        if (state) {clearLoading(state);restoreSource(canvas, state);state.controller?.abort();state.validationPending = true;state.showing = false;state.surface?.remove();state.recovery?.dispose();state.recovery = null;}
     }
 
     function captureNative(canvas: T, target: HTMLCanvasElement): void {
@@ -475,12 +445,12 @@ export function createMangaCanvas<T extends object = HTMLCanvasElement>(ports: {
         if (!owner || !ports.enabled() || !anchor(canvas).isConnected) return;
         const previous = states.get(canvas);
         const retained = !ports.source && previous?.completed && !previous.failed ? previous : undefined;
-        if (retained) {untrack(retained);restoreSource(canvas, retained);retained.surface?.remove();retained.warning?.remove();}
+        if (retained) {untrack(retained);restoreSource(canvas, retained);retained.surface?.remove();}
         else release(canvas);
         const controller = new AbortController();
         const revision = revisions.get(canvas) ?? 0;
         const state: CanvasState = {identity: owner, controller, surface: retained?.surface ?? null, completed: false, failed: false, showing: true, recovery: null, validationPending: !ports.source,
-            readingKey:retained?.readingKey,readingFailure:retained?.readingFailure,renderSkipped:retained?.renderSkipped,noPaint:retained?.noPaint};
+            readingKey:retained?.readingKey,readingFailure:retained?.readingFailure};
         states.set(canvas, state);
         scheduleLoading(canvas, state);
         const original = document.createElement('canvas');
@@ -520,8 +490,6 @@ export function createMangaCanvas<T extends object = HTMLCanvasElement>(ports: {
                 }
                 if (ports.source && ports.cacheEnabled()) retainedInLightCache=lightCache.put(key, page);
             }
-            state.renderSkipped = page.lines.some(line => line.renderSkipped === true);
-            state.noPaint = !state.renderSkipped && page.lines.length > 0 && page.patches.length === 0;
             surface = page.patches.length ? await composeMangaPage(original, page, controller.signal) : null;
             if (!current()) return;
             if (!ports.source) {
@@ -654,11 +622,11 @@ export function createMangaCanvas<T extends object = HTMLCanvasElement>(ports: {
             update();
         },
         readingVersion(canvas:T):object|undefined {const state=states.get(canvas);return state?.completed?state:undefined;},
-        refreshLanguage() {states.forEach(state => {state.recovery?.refreshLanguage();const loadingText=state.loading?.querySelector('.fr-manga-loading-text');if(loadingText)loadingText.textContent=ports.recovery?.translateUi?.('翻译中…')??'翻译中…';if(state.warning){const message=state.renderSkipped?'部分译文未绘制，请查看漫画文字':'已识别文字，原图未改动',shortMessage=state.renderSkipped?'未绘制':'已识别';state.warning.textContent=ports.recovery?.translateUi?.(shortMessage)??shortMessage;state.warning.title=ports.recovery?.translateUi?.(message)??message;state.warning.setAttribute('aria-label',state.warning.title);}});},
+        refreshLanguage() {states.forEach(state => {state.recovery?.refreshLanguage();const loadingText=state.loading?.querySelector('.fr-manga-loading-text');if(loadingText)loadingText.textContent=ports.recovery?.translateUi?.('翻译中…')??'翻译中…';});},
         failed: (canvas: T) => states.get(canvas)?.failed === true,
         restore(canvas: T) {
             const state = states.get(canvas);
-            if (state) {clearLoading(state);if(state.readingKey!==undefined)ports.readingSnapshots?.remove(state.readingKey);state.readingKey=undefined;restoreSource(canvas, state);state.presentation?.hide();state.controller?.abort();state.showing = false;state.surface?.remove();state.recovery?.dispose();state.recovery = null;state.warning?.remove();state.warning = undefined;}
+            if (state) {clearLoading(state);if(state.readingKey!==undefined)ports.readingSnapshots?.remove(state.readingKey);state.readingKey=undefined;restoreSource(canvas, state);state.presentation?.hide();state.controller?.abort();state.showing = false;state.surface?.remove();state.recovery?.dispose();state.recovery = null;}
         },
         resetCache: clear,
         dispose() {disposed = true;peekingOriginal = false;clear();if (sample) sample.width = sample.height = 0;host?.remove();host = null;root = null;},

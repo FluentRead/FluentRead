@@ -43,7 +43,8 @@ vi.mock('@/src/features/vocabulary/ui/ReencounterPanel.vue', () => ({default: {n
 vi.mock('@/src/features/vocabulary/content/scanner', () => ({installReencounterScanner: ports.installScanner}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, requestConfigPatch: ports.patch, subscribeConfig: ports.subscribe}));
 vi.mock('@/src/features/writing-assistant/public', () => ({mountWritingAssistant: ports.mountWriting,
-    unmountWritingAssistant: ports.unmountWriting, isWritingAssistantMounted: () => ports.writingMounted}));
+    unmountWritingAssistant: ports.unmountWriting, isWritingAssistantMounted: () => ports.writingMounted,
+    isWritingAssistantActiveOnGenericPage: () => ports.writingMounted}));
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language: ports.language, setLanguage: ports.setLanguage})}));
 vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceSkin: ports.appearance, applyInterfaceFont: ports.appearance, applyInterfaceTheme: ports.appearance}));
 

@@ -11,6 +11,7 @@ import selfHelpText from './self-help/fr-FR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesFrenchMessages} from './sectionTranslationRulesRomance';
 import {mimoRetirementLegacyText} from './mimoRetirement';
@@ -34,6 +35,7 @@ import {localTranslationFrenchMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {toolbarActionMessages} from './toolbarAction';
+import {inputWritingMessages} from './inputWriting';
 
 import countForms from './count-forms.json';
 
@@ -44,6 +46,7 @@ export const frFRMessages = {
     "toolbar.click.translate": "Traduire / Restaurer",
     "toolbar.openPopup": "Ouvrir le panneau rapide",
     ...toolbarActionMessages['fr-FR'],
+    ...inputWritingMessages['fr-FR'],
     "settings.backup.includeContext": "Inclure le contexte du vocabulaire",
     "feedback.serviceHint": "Vérifiez la connexion ou le modèle du service choisi, puis réessayez.",
     "feedback.retryHint": "Réessayez dans un instant. Le texte source et votre sélection restent disponibles.",
@@ -601,6 +604,7 @@ export const frFRMessages = {
     ...privacyProtectionMessages["fr-FR"],
     ...selectionDictionaryMessages["fr-FR"],
     ...dictionaryWorkspaceMessages["fr-FR"],
+    ...videoSubtitleShortcutMessages["fr-FR"],
     ...sectionTranslationRulesFrenchMessages,
     "settings.requestLimits.retryIntervals": "Délais de nouvelle tentative",
     "settings.requestLimits.apiKeyRecovery": "Refroidissement de la clé en échec",

@@ -233,7 +233,7 @@
       "tests": [
         "tests/promptEditorLifecycle.test.ts"
       ],
-      "scenario": "真实输入提示编辑与上下文归属"
+      "scenario": "FeatureEnableCard 开关记忆、触发方式与跨功能快捷键冲突校验、分段输出方式、单层高级设置及复合 AI 提示词编辑归属"
     },
     "src/features/settings/ui/InterfaceSettings.vue": {
       "kind": "behavior",
@@ -390,7 +390,7 @@
       "tests": [
         "tests/promptEditorLifecycle.test.ts"
       ],
-      "scenario": "真实写作设置模板、持久化与编辑保护"
+      "scenario": "正交写作偏好（篇幅/语气/默认要求）、快捷键录制与冲突校验、服务就绪跳转、单层高级设置与禁用站点恢复"
     },
     "src/features/settings/ui/components/PopupPreview.vue": {
       "kind": "behavior",
@@ -581,19 +581,13 @@
       ],
       "scenario": "实际复习请求、换词与迟到结果"
     },
-    "src/features/writing-assistant/ui/WritingEntrySettings.vue": {
-      "kind": "behavior",
-      "tests": [
-        "tests/writingSiteExpansion.test.ts"
-      ],
-      "scenario": "真实SFC渲染关闭范围选项、快捷键提示、键盘焦点循环、保存中状态、失败提示与取消/保存/打开设置事件"
-    },
     "src/features/writing-assistant/ui/WritingPanel.vue": {
       "kind": "behavior",
       "tests": [
-        "tests/implementationAudit49B.test.ts"
+        "tests/implementationAudit49B.test.ts",
+        "tests/readingWritingUiBehavior.test.ts"
       ],
-      "scenario": "实际写作面板消费初始草稿并接收真实流协议结果"
+      "scenario": "紧凑命令栏按需起草、一键快捷精修、内联语言下拉、按需对照译文、选区/替换/追加写回与真实流协议恢复"
     },
     "src/ui/components/DownloadProgress.vue": {
       "kind": "behavior",

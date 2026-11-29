@@ -1,17 +1,19 @@
 /**
  * @file src/features/input-translation/background/handler.ts
  * 文件职责：定义输入框快捷翻译的后台消息处理器，在调用共享翻译 broker 前校验原文和目标语言，并统一返回成功译文结构。
- * 主要内容：包含 inputBoxTranslation 消息常量、请求/响应与依赖接口、非空字符串、可选请求标识和有界超时解析，按发送者注册可取消请求，在配置水合和共享翻译 broker 调用期间响应取消，并冻结本地服务配置与超时快照；可信属于本次目标的普通文本直接保留原文。
+ * 主要内容：包含 inputBoxTranslation 消息常量、请求/响应与依赖接口、非空字符串、可选请求标识和有界超时解析，按发送者注册可取消请求，在配置水合和共享翻译 broker 调用期间响应取消，冻结本地服务配置与超时快照（准确支持含 AI 成员的组合服务提示词与 AI 超时预算），并原样保留用户换行且保证同语言早退检测与请求原文一致。
  * 模块边界：此文件不监听键盘、不修改输入框也不绑定具体 provider；content feature 负责触发和提交，翻译实现与请求注册表由 composition root 注入，统一路由负责错误响应。网页消息只能携带纯文本、目标语言、取消标识和不超出配置的请求预算，服务、模型、提示词与凭据均从后台配置读取。
  */
 import {servicesType, resolveConfiguredModel} from '@/src/core/config/catalog';
+import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
 import {Config} from '@/src/core/config/model';
 import {MAX_AI_REQUEST_TIMEOUT_MS, normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
+import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
-import {unwrapWrappedParagraphs} from '@/src/core/translation/wrappedParagraphs';
 import {
     DEFAULT_INPUT_BOX_TRANSLATION_SYSTEM_PROMPT,
     completeInputBoxTranslationPrompt,
+    isInputBoxTranslationAIService,
     normalizeInputBoxTranslationModel,
     normalizeInputBoxTranslationPrompt,
     normalizeInputBoxTranslationService,
@@ -129,8 +131,8 @@ async function waitForReady(ready: Promise<unknown>, signal?: AbortSignal): Prom
 
 /**
  * 从本地配置按独立选择或网页默认建立输入框翻译 provider snapshot。
- * 只有通用提示词型 AI 服务接收输入框 prompt；机器翻译和原生 MT 模型沿用原配置，
- * 从而不会把无效的提示词或模型设置误传给不支持它们的 provider。
+ * 通用提示词型 AI 服务及组合中启用的该类 AI 成员接收输入框 prompt；机器翻译和原生 MT 模型沿用原配置，
+ * 原文完整保留用户换行，不再改写段落断行。
  */
 export function createInputBoxTranslationRequest(
     current: Config,
@@ -146,25 +148,43 @@ export function createInputBoxTranslationRequest(
     const model = normalizeInputBoxTranslationModel(current.inputBoxTranslationModel);
     const configuredModel = resolveConfiguredModel(current.model[service], current.customModel[service]);
     const effectiveModel = model || configuredModel;
-    const promptEnabled = supportsInputBoxTranslationPrompt(service, effectiveModel);
-    const snapshotSource = {
-        ...current,
-        ...(promptEnabled ? {
+    const promptServices: string[] = [];
+    if (isCompositeTranslationProviderId(service)) {
+        const compositeProvider = getCompositeTranslationProvider(current.compositeTranslationProviders, service);
+        for (const member of compositeProvider?.services ?? []) {
+            if (isTranslationServiceDisabled(current.disabledTranslationServices, member)) continue;
+            const memberModel = resolveConfiguredModel(current.model[member], current.customModel[member]);
+            if (supportsInputBoxTranslationPrompt(member, memberModel)) {
+                promptServices.push(member);
+            }
+        }
+    } else if (supportsInputBoxTranslationPrompt(service, effectiveModel)) {
+        promptServices.push(service);
+    }
+    const systemPrompt = normalizeInputBoxTranslationPrompt(current.inputBoxTranslationSystemPrompt).trim()
+        || DEFAULT_INPUT_BOX_TRANSLATION_SYSTEM_PROMPT;
+    const userPrompt = completeInputBoxTranslationPrompt(current.inputBoxTranslationPrompt);
+    const snapshotSource = promptServices.length > 0
+        ? {
+            ...current,
             system_role: {
                 ...current.system_role,
-                [service]: normalizeInputBoxTranslationPrompt(current.inputBoxTranslationSystemPrompt)
-                    .trim() || DEFAULT_INPUT_BOX_TRANSLATION_SYSTEM_PROMPT,
+                ...Object.fromEntries(promptServices.map(target => [target, systemPrompt])),
             },
             user_role: {
                 ...current.user_role,
-                [service]: completeInputBoxTranslationPrompt(current.inputBoxTranslationPrompt),
+                ...Object.fromEntries(promptServices.map(target => [target, userPrompt])),
             },
-        } : {}),
-    };
+        }
+        : current;
     const snapshot = createTranslationProviderConfigSnapshot(snapshotSource);
-    const configuredTimeoutMs = servicesType.isAI(service) ? normalizeAiRequestTimeoutMs(snapshot.aiRequestTimeoutMs) : 45_000;
+    const configuredTimeoutMs = isInputBoxTranslationAIService(
+        service,
+        current.compositeTranslationProviders,
+        current.disabledTranslationServices,
+    ) ? normalizeAiRequestTimeoutMs(snapshot.aiRequestTimeoutMs) : 45_000;
     return attachTranslationProviderConfig({
-        origin: unwrapWrappedParagraphs(text),
+        origin: text,
         sourceLanguage: 'auto',
         targetLanguage,
         enableAIContext: false,
@@ -196,7 +216,7 @@ export function createInputBoxTranslationHandler(
                 const request = createInputBoxTranslationRequest(dependencies.getConfig(), text, targetLanguage, requestTimeoutMs);
                 attachTranslationGlossaryContext(request, privacyContext);
                 if (control) attachTranslationRequestControl(request, control);
-                if (shouldSkipTranslationForTarget(text, targetLanguage)) {
+                if (shouldSkipTranslationForTarget(request.origin, targetLanguage)) {
                     throwIfAborted(signal);
                     return {success: true, translatedText: text};
                 }

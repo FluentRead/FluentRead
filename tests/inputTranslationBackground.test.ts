@@ -89,16 +89,23 @@ describe('输入框翻译后台配置绑定', () => {
         expect(translate.mock.calls[0][0].origin).toBe(text);
     });
 
-    it('输入框翻译请求自动展开手动折行的多行段落', () => {
+    it('输入框翻译请求原样保留用户换行，且同语言跳过检测与请求原文保持完全一致', async () => {
         const config = new Config();
-        const wrapped = [
-            'The opaque rect that we report to the compositor is derived from the',
-            'opaque rectangle of the render node, shrunk to whole surface pixels.',
+        const multiline = [
+            'Hi team,',
+            'Please check the address below:',
+            '123 Market St',
+            'San Francisco, CA',
         ].join('\n');
-        const request = createInputBoxTranslationRequest(config, wrapped, 'zh-Hans');
-        expect(request.origin).toBe(
-            'The opaque rect that we report to the compositor is derived from the opaque rectangle of the render node, shrunk to whole surface pixels.',
-        );
+        const request = createInputBoxTranslationRequest(config, multiline, 'zh-Hans');
+        expect(request.origin).toBe(multiline);
+
+        const translate = vi.fn(async (_message: TranslationSingleRequestMessage) => '译文');
+        const handler = createInputBoxTranslationHandler({ready: Promise.resolve(), getConfig: () => config, translate});
+        const chineseLines = '你好团队：\n请查看下面的地址：\n北京市海淀区中关村大街1号';
+        await expect(handler.handle({type: 'inputBoxTranslation', text: chineseLines, targetLang: 'zh-Hans'}))
+            .resolves.toEqual({success: true, translatedText: chineseLines});
+        expect(translate).not.toHaveBeenCalled();
     });
 
     it('水合完成后才读取配置，期间网页修改消息不会更换已解析的目标', async () => {
@@ -131,30 +138,52 @@ describe('输入框翻译后台配置绑定', () => {
         expect(createInputBoxTranslationRequest(config, 'hello', 'zh').serviceOverride).toBe(services.microsoft);
     });
 
-    it('独立组合不会被规范化退回网页默认，成员模型及提示词仍沿用各自配置', () => {
+    it('独立组合准确解析 AI 超时与提示词支持，仅对启用的通用 AI 成员注入输入框提示词', () => {
         const config = new Config();
         config.service = services.google;
         config.inputBoxTranslationService = 'composite:input';
-        config.compositeTranslationProviders = [{id: 'composite:input', name: '输入组合', strategy: 'smart', services: ['microsoft', 'deepseek'], timeoutMs: 12_000}];
+        config.compositeTranslationProviders = [
+            {id: 'composite:input', name: '输入组合', strategy: 'smart', services: ['microsoft', 'deepseek', 'tongyi'], timeoutMs: 12_000},
+            {id: 'composite:mt-only', name: '纯机器组合', strategy: 'sequential', services: ['google', 'microsoft'], timeoutMs: 12_000},
+        ];
         config.model.deepseek = 'member-model';
+        config.model.tongyi = 'qwen-mt-plus';
         config.user_role.deepseek = 'Member translation prompt';
-        config.inputBoxTranslationPrompt = 'Input override is only for individually selected AI';
+        config.user_role.tongyi = 'Tongyi native MT prompt';
+        config.inputBoxTranslationPrompt = 'Keep tone concise';
         config.aiRequestTimeoutMs = 600_000;
         const request = createInputBoxTranslationRequest(config, 'hello', 'zh-Hans');
         expect(request.serviceOverride).toBe('composite:input');
         expect(request.modelOverride).toBeUndefined();
-        expect(request.requestTimeoutMs).toBe(45_000);
-        expect(createInputBoxTranslationRequest(config, 'hello', 'zh-Hans', 600_000).requestTimeoutMs).toBe(45_000);
+        expect(request.requestTimeoutMs).toBe(600_000);
         expect(createInputBoxTranslationRequest(config, 'hello', 'zh-Hans', 1_500).requestTimeoutMs).toBe(1_500);
         const snapshot = getTranslationProviderConfig(request, config as never);
         expect(snapshot.model.deepseek).toBe('member-model');
-        expect(snapshot.user_role.deepseek).toBe('Member translation prompt');
+        expect(snapshot.user_role.deepseek).toContain('Keep tone concise');
+        expect(snapshot.user_role.deepseek).toContain('{{origin}}');
+        expect(snapshot.user_role.tongyi).toBe('Tongyi native MT prompt');
         config.compositeTranslationProviders[0].services.reverse();
         config.aiRequestTimeoutMs = 10_000;
         config.compositeTranslationProviders[0].timeoutMs = 45_000;
-        expect(snapshot.compositeTranslationProviders?.[0].services).toEqual(['microsoft', 'deepseek']);
+        expect(snapshot.compositeTranslationProviders?.[0].services).toEqual(['microsoft', 'deepseek', 'tongyi']);
         expect(snapshot.compositeTranslationProviders?.[0].timeoutMs).toBe(12_000);
         expect(snapshot.aiRequestTimeoutMs).toBe(600_000);
+
+        // 禁用 AI 成员或选择纯机器组合时，超时回到机器翻译上限（45s）且不覆写提示词
+        config.disabledTranslationServices = ['deepseek', 'tongyi'];
+        const disabledAiReq = createInputBoxTranslationRequest(config, 'hello', 'zh-Hans');
+        expect(disabledAiReq.requestTimeoutMs).toBe(45_000);
+        expect(getTranslationProviderConfig(disabledAiReq, config as never).user_role.deepseek).toBe('Member translation prompt');
+
+        config.disabledTranslationServices = [];
+        config.inputBoxTranslationService = 'composite:mt-only';
+        expect(createInputBoxTranslationRequest(config, 'hello', 'zh-Hans').requestTimeoutMs).toBe(45_000);
+
+        // 组合 ID 存在但 provider 列表为空时安全回退
+        const orphan = new Config();
+        orphan.service = 'composite:missing';
+        orphan.compositeTranslationProviders = [];
+        expect(createInputBoxTranslationRequest(orphan, 'hello', 'zh-Hans').requestTimeoutMs).toBe(45_000);
     });
 
     it('冻结独立 AI service/model/prompt，并忽略网页消息中的伪造字段', async () => {

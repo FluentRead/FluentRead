@@ -27,6 +27,7 @@ export interface CommandPaletteActionPorts {
     readonly isFullPageActive: () => boolean;
     readonly toggleFullPage: () => CommandPaletteActionResult;
     readonly switchDisplayMode: () => CommandPaletteActionResult;
+    readonly switchVideoSubtitleMode?: () => CommandPaletteActionResult;
     readonly startSectionTranslation: () => CommandPaletteActionResult;
     readonly startAreaTranslation: () => CommandPaletteActionResult;
     readonly openSidepanel: () => CommandPaletteActionResult;
@@ -36,16 +37,22 @@ export interface CommandPaletteActionPorts {
     readonly toggleFloatingBall: () => CommandPaletteActionResult;
     readonly toggleSmartHighlight: () => CommandPaletteActionResult;
     readonly isSmartHighlightActive: () => boolean;
+    readonly openWritingAssistant?: () => CommandPaletteActionResult;
+    readonly canOpenWritingAssistant?: () => boolean;
     readonly toggleWritingAssistant: () => CommandPaletteActionResult;
     readonly canAreaTranslate: () => boolean;
     readonly canOpenSidepanel: () => boolean;
     readonly canOpenDocument: () => boolean;
     readonly canSmartHighlight: () => boolean;
+    readonly canSwitchVideoSubtitleMode?: () => boolean;
+    readonly getVideoSubtitleModeLabel?: () => string | undefined;
     readonly shortcuts?: () => Partial<{
         readonly fullPage: string;
         readonly section: string;
         readonly area: string;
         readonly smartHighlight: string;
+        readonly videoSubtitleMode: string;
+        readonly writingHotkey: string;
     }>;
 }
 
@@ -117,6 +124,8 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
             return ports.toggleFullPage();
         case 'switch-display-mode':
             return ports.switchDisplayMode();
+        case 'switch-video-subtitle-mode':
+            return ports.switchVideoSubtitleMode?.();
         case 'start-section-translation':
             return ports.startSectionTranslation();
         case 'start-area-translation':
@@ -129,6 +138,8 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
             return ports.openLearningCenter();
         case 'open-settings':
             return ports.openSettings();
+        case 'open-writing-assistant':
+            return ports.openWritingAssistant?.();
         case 'toggle-floating-ball':
             return ports.toggleFloatingBall();
         case 'toggle-smart-highlight':
@@ -183,6 +194,9 @@ export async function openCommandPalette(): Promise<void> {
         canOpenSidepanel: ports.canOpenSidepanel(),
         canOpenDocument: ports.canOpenDocument(),
         canSmartHighlight: ports.canSmartHighlight(),
+        canSwitchVideoSubtitleMode: ports.canSwitchVideoSubtitleMode?.() === true,
+        videoSubtitleModeLabel: ports.getVideoSubtitleModeLabel?.(),
+        canOpenWritingAssistant: ports.openWritingAssistant ? (ports.canOpenWritingAssistant?.() ?? true) : undefined,
         shortcuts: ports.shortcuts?.(),
     });
     palette.open({

@@ -395,7 +395,7 @@
       "tests/downloadProgressTransport.test.ts",
       "tests/ocrModelDownload.test.ts",
       "tests/writingCore.test.ts",
-      "tests/writingPreview.test.ts",
+      "tests/hotkeyConflicts.test.ts",
       "tests/writingEntryPlacement.test.ts",
       "tests/writingReference.test.ts",
       "tests/writingEditors.test.ts",
@@ -593,6 +593,7 @@
       "tests/videoCourseCaptions.test.ts",
       "tests/imageFlatTextRepair.test.ts",
       "tests/privacyProtection.test.ts",
+      "tests/privacyActivityRepository.test.ts",
       "tests/sharedVideoModelDirectory.test.ts",
       "tests/htmlMedia.test.ts",
       "tests/subtitleExport.test.ts",
@@ -611,7 +612,8 @@
       "tests/syncRegistries.test.ts",
       "tests/uiI18nBarrelDecoupling.test.ts",
       "tests/verifyUserscriptStandaloneBudget.test.ts",
-      "tests/wxtConfigHelpers.test.ts"
+      "tests/wxtConfigHelpers.test.ts",
+      "tests/languageDetectionComprehensiveEdgeCases.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

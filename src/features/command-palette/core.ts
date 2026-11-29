@@ -10,12 +10,14 @@ export type CommandPaletteCategory = 'recent' | 'translate' | 'workspace' | 'tog
 export type CommandPaletteActionId =
     | 'toggle-full-page'
     | 'switch-display-mode'
+    | 'switch-video-subtitle-mode'
     | 'start-section-translation'
     | 'start-area-translation'
     | 'open-sidepanel'
     | 'open-document-translation'
     | 'open-learning-center'
     | 'open-settings'
+    | 'open-writing-assistant'
     | 'toggle-floating-ball'
     | 'toggle-smart-highlight'
     | 'toggle-writing-assistant';
@@ -58,11 +60,16 @@ export interface CommandCatalogContext {
     readonly canOpenSidepanel: boolean;
     readonly canOpenDocument: boolean;
     readonly canSmartHighlight: boolean;
+    readonly canSwitchVideoSubtitleMode?: boolean;
+    readonly videoSubtitleModeLabel?: string;
+    readonly canOpenWritingAssistant?: boolean;
     readonly shortcuts?: Partial<{
         readonly fullPage: string;
         readonly section: string;
         readonly area: string;
         readonly smartHighlight: string;
+        readonly videoSubtitleMode: string;
+        readonly writingHotkey: string;
     }>;
 }
 
@@ -258,6 +265,16 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             badge: isBilingual ? t('commandPalette.status.bilingual') : t('commandPalette.status.translationOnly'),
         },
         {
+            id: 'switch-video-subtitle-mode',
+            category: 'translate',
+            title: t('commandPalette.action.switchVideoSubtitleMode.title'),
+            description: t('commandPalette.action.switchVideoSubtitleMode.description'),
+            keywords: ['视频字幕', '原始字幕', '仅原文', '双语字幕', '关闭字幕', 'video subtitle', 'original captions', 'bilingual', 'listening', 'zimu'],
+            shortcut: context.shortcuts?.videoSubtitleMode,
+            badge: context.videoSubtitleModeLabel,
+            available: context.canSwitchVideoSubtitleMode === true,
+        },
+        {
             id: 'start-section-translation',
             category: 'translate',
             title: t('commandPalette.action.sectionTranslation'),
@@ -304,6 +321,15 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             description: t('commandPalette.action.openSettingsDesc'),
             keywords: ['完整设置', '设置中心', '偏好设置', 'shezhi', 'settings', 'options', 'preferences', 'config'],
         },
+        ...(context.canOpenWritingAssistant !== undefined ? [{
+            id: 'open-writing-assistant' as const,
+            category: 'workspace' as const,
+            title: t('inputWriting.writing.commandOpen'),
+            description: t('inputWriting.writing.commandOpenDesc'),
+            keywords: ['打开写作助手', '写作助手', '写回复', '润色', '起草', 'xiezuozhushou', 'dakaixiezuo', 'writing', 'assistant', 'compose', 'draft', 'reply', 'polish'],
+            shortcut: context.shortcuts?.writingHotkey,
+            available: context.canOpenWritingAssistant,
+        }] : []),
         {
             id: 'toggle-floating-ball',
             category: 'toggle',

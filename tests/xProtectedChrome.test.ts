@@ -258,7 +258,7 @@ describe('X 用户名、@handle、元数据与关键界面保护 (xProtectedChro
         expect(wrapped.shouldStayOriginal!(doc.getElementById('avatar-name')!, {url: X_URL})).toBe(true);
     });
 
-    it('纯 @提及、多 @提及与 @提及加表情/数字/链接在文本有效性与语言识别中一律跳过', () => {
+    it('纯 @提及、多 @提及与 @提及加表情/数字/链接在候选有效性中一律跳过，且语言识别保持 unknown 不误放行非链接片段', () => {
         for (const text of [
             '@geoqiao',
             '@geoqiao @magpie_router',
@@ -270,11 +270,9 @@ describe('X 用户名、@handle、元数据与关键界面保护 (xProtectedChro
             '@alice@mastodon.social @bob.eth',
         ]) {
             expect(isMeaningfulTranslationText(text), text).toBe(false);
-            if (!text.includes('https://')) {
-                expect(identifyTextLanguage(text).status, text).toBe('empty');
-                expect(shouldSkipTranslationForTarget(text, 'zh-Hans'), text).toBe(true);
-                expect(shouldSkipTranslationForTarget(text, 'en'), text).toBe(true);
-            }
+            expect(identifyTextLanguage(text).status, text).toBe('unknown');
+            expect(shouldSkipTranslationForTarget(text, 'zh-Hans'), text).toBe(false);
+            expect(shouldSkipTranslationForTarget(text, 'en'), text).toBe(false);
         }
         // 带有真实外语或中文正文时仍保持可判定
         expect(isMeaningfulTranslationText('@geoqiao Thanks!')).toBe(true);

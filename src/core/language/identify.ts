@@ -95,7 +95,6 @@ const ALL_CAPS_PROSE_VETO = new Set(
 const PROSE_IMPERATIVE_VETO = new Set(
     'run fast work well save changes big sale submit close reset password stay safe good morning call help eat lunch go home sleep buy fresh apples account delete cancel money today try learn watch confirm continue sign login logout follow reply share send join happy great nice awesome tomorrow yesterday evening night weekend friends family everyone bye miss love hope wish need want'.split(' '),
 );
-const MENTION_ONLY_TOKEN = /(?:^|(?<=[\s,，;；/·•|(（[【]))@[A-Za-z0-9_-]+(?:[.@][A-Za-z0-9_-]+)*(?=$|[\s,，.。!！?？;；:：/·•|)）\]】])/gu;
 const SHORT_FOREIGN_GREETINGS = new Set('bonjour merci beaucoup hallo welt guardar cambios'.split(' '));
 const NON_ENGLISH_LATIN_LEXICONS = Object.entries(FUNCTION_WORDS.Latin)
     .filter(([lang]) => lang !== 'en')
@@ -888,11 +887,7 @@ function identifyUncached(value: string): LanguageIdentification {
     if (!/\p{L}/u.test(value)) return EMPTY;
     const detectionCopy = createLanguageDetectionCopy(value);
     const words = segmentScriptWords(detectionCopy.text);
-    if (words.length === 0) {
-        // 仅包含 @提及 与表情/标点/数字（无自然语言正文）时视作无需翻译的 empty，保留 URL/哈希/路径的 unknown 契约。
-        if (value.includes('@') && !/\p{L}/u.test(value.replace(MENTION_ONLY_TOKEN, ' '))) return EMPTY;
-        return UNKNOWN;
-    }
+    if (words.length === 0) return UNKNOWN;
 
     const cjkCounts = {Han: 0, Kana: 0, Hangul: 0};
     let hasLatin = false;

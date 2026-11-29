@@ -412,9 +412,9 @@ describe('语言识别与结果校验的完整分支覆盖边界', () => {
             expect(shouldSkipTranslationForTarget(text, 'zh-Hans', ['zh-Hans']), text).toBe(true);
             expect(shouldSkipTranslationForTarget(text, 'en', ['en']), text).toBe(false);
         }
-        // 纯 @ 提及跳过任何目标语言；含真实英文命令短语的混合中文仍保留翻译
-        expect(shouldSkipTranslationForTarget('@geoqiao @magpie_router', 'zh-Hans')).toBe(true);
-        expect(shouldSkipTranslationForTarget('@geoqiao @magpie_router 👍', 'en')).toBe(true);
+        // 纯 @ 提及在语言识别层保持 unknown（由候选层 isMeaningfulTranslationText 与站点规则跳过）；含真实英文命令短语的混合中文仍保留翻译
+        expect(identifyTextLanguage('@geoqiao @magpie_router').status).toBe('unknown');
+        expect(identifyTextLanguage('@geoqiao @magpie_router 👍').status).toBe('unknown');
         expect(shouldSkipTranslationForTarget('这个页面上显示了 Save Changes 提示请用户确认保存。', 'zh-Hans')).toBe(false);
         expect(shouldSkipTranslationForTarget('这个页面上显示了 close window 提示请用户确认关闭。', 'zh-Hans')).toBe(false);
         expect(shouldSkipTranslationForTarget('这是一段完整的中文正文说明。\n好 Google', 'zh-Hans')).toBe(false);

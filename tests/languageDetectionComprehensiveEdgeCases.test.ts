@@ -392,4 +392,32 @@ describe('语言识别与结果校验的完整分支覆盖边界', () => {
         )).toBe(false);
         expect(createLanguageDetectionCopy('Error 500 Failed').text).toContain('Error 500 Failed');
     });
+
+    it('真实 X/Twitter 中文推文（含 @ 提及、双词英文概念与短中文回复）绝不误译为中文', () => {
+        for (const text of [
+            '@geoqiao 谢谢整理！确实，human driven 怎么界定最终还是 Google 说了算，我们没法保证。',
+            '鉴于 Antigravity 那么爱封号，即使用 ACP 也会被封，magpie 只好退而求其次，做了一个只切换 Antigravity 账号、不做任何反代的功能。\n\nagy 和 Antigravity 应用一起切；默认手动切，也可以打开额度用完时自动切。v0.1.5006 起可用。',
+            '这个问题本质上还是 prompt engineering 和 human driven 的区别。',
+            '目前看 open source 生态已经非常成熟了，大家都在用。',
+            '感觉现在很多工具都在卷 agentic coding 和 local first 体验。',
+            '我刚试了下 deep research 和 code review 效果很好。',
+            '请问下 rate limit 和 context window 一般怎么配？',
+            '哈哈，这个 side project 做得太精致了。',
+            '@geoqiao 好的',
+            '@geoqiao 哈哈',
+            '@geoqiao 不错',
+            '@geoqiao 收到',
+            '@geoqiao 辛苦了',
+        ]) {
+            expect(shouldSkipTranslationForTarget(text, 'zh-Hans', ['zh-Hans']), text).toBe(true);
+            expect(shouldSkipTranslationForTarget(text, 'en', ['en']), text).toBe(false);
+        }
+        // 纯 @ 提及跳过任何目标语言；含真实英文命令短语的混合中文仍保留翻译
+        expect(shouldSkipTranslationForTarget('@geoqiao @magpie_router', 'zh-Hans')).toBe(true);
+        expect(shouldSkipTranslationForTarget('@geoqiao @magpie_router 👍', 'en')).toBe(true);
+        expect(shouldSkipTranslationForTarget('这个页面上显示了 Save Changes 提示请用户确认保存。', 'zh-Hans')).toBe(false);
+        expect(shouldSkipTranslationForTarget('这个页面上显示了 close window 提示请用户确认关闭。', 'zh-Hans')).toBe(false);
+        expect(shouldSkipTranslationForTarget('这是一段完整的中文正文说明。\n好 Google', 'zh-Hans')).toBe(false);
+        expect(shouldSkipTranslationForTarget('这个测试覆盖了 Gemini pro 版本的功能说明。', 'zh-Hans')).toBe(true);
+    });
 });

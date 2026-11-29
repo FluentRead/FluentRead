@@ -443,6 +443,36 @@
     ]
   },
   {
+    "id": "x-protected-chrome",
+    "name": "X 用户名与关键界面保护",
+    "allScopes": true,
+    "match": {
+      "hosts": [
+        "*.x.com",
+        "*.twitter.com"
+      ]
+    },
+    "priority": 415,
+    "mode": "augment",
+    "protect": [
+      "time",
+      "[role=\"progressbar\"]",
+      "[data-testid=\"app-bar-back\"]",
+      "article span:has(~ span > a.x-link[href^=\"/\"]:not([href^=\"//\"]) > span.text-secondary) > a.x-link[href^=\"/\"]:not([href^=\"//\"]) > div.font-bold:not([dir=\"auto\"] *)"
+    ],
+    "exclude": [
+      "[data-testid=\"tweetTextarea_0\"]",
+      "[data-testid=\"DMComposerTextInput\"]",
+      "[data-testid=\"SearchBox_Search_Input\"]",
+      "[data-testid=\"User-Name\"]",
+      "[data-testid=\"UserName\"]",
+      "[data-testid=\"tweet-translate-button\"]",
+      "article div:has(> [data-engagement-action=\"reply\"]):has(> [data-engagement-action=\"retweet\"]):has(> [data-engagement-action=\"like\"])",
+      "article div:has(> span > svg[data-icon=\"icon-grok-logo\"]) > button",
+      "article div:has(> video) > [data-slot=\"xds-context-menu-trigger\"] span:has(> span > .x-avatar > img[alt^=\"@\"]) > div > span > div.text-white.line-clamp-1:not([dir=\"auto\"]):not([dir=\"auto\"] *)"
+    ]
+  },
+  {
     "id": "reddit",
     "name": "Reddit",
     "match": {

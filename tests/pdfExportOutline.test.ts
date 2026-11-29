@@ -180,4 +180,35 @@ describe('downloaded PDF chapter outlines', () => {
         const items = (await readOutline(await output.save())).items;
         expect(items).toEqual([{title: 'Part One', page: 1, x: 0, y: 800, children: [{title: 'Native section', page: 1, x: 0, y: 800, children: []}]}]);
     });
+
+    it('matches unnumbered native bookmarks against numbered page headings and strips duplicated prefixes in exported translations', async () => {
+        const {source, document, pages} = await fixture();
+        pages[0].blocks.push(
+            {...pages[0].blocks[0], segmentIndex: -1},
+            {...pages[0].blocks[0], segmentIndex: 3},
+        );
+        document.segments = [...document.segments, {id: 3, source: 'x'.repeat(141)}];
+        const root = source.context.obj({Type: 'Outlines'}), rootRef = source.context.register(root);
+        const first = source.context.obj({Title: PDFHexString.fromText('Introduction'), Parent: rootRef, Dest: [source.getPage(0).ref, name('Fit')]}), firstRef = source.context.register(first);
+        const child = source.context.obj({Title: PDFHexString.fromText('Details'), Parent: firstRef, Dest: [source.getPage(0).ref, name('Fit')]}), childRef = source.context.register(child);
+        const second = source.context.obj({Title: PDFHexString.fromText('Conclusion'), Parent: rootRef, Dest: [source.getPage(1).ref, name('Fit')]}), secondRef = source.context.register(second);
+        root.set(name('First'), firstRef); root.set(name('Last'), secondRef); root.set(name('Count'), PDFNumber.of(3));
+        first.set(name('First'), childRef); first.set(name('Last'), childRef); first.set(name('Count'), PDFNumber.of(1)); first.set(name('Next'), secondRef);
+        source.catalog.set(name('Outlines'), rootRef);
+        const output = await PDFDocument.create(), outline = createPdfExportOutline(source, output, document, ['1 引言', '1.1 细节', '2 结论']);
+        outline.layoutPage(pages[0], output.addPage([600, 800]));
+        outline.layoutPage(pages[1], output.addPage([600, 800]));
+        outline.write();
+        expect((await readOutline(await output.save())).items).toEqual([
+            {title: '引言', page: 1, x: 40, y: 750, children: [{title: '细节', page: 1, x: 40, y: 650, children: []}]},
+            {title: '结论', page: 2, x: 40, y: 750, children: []},
+        ]);
+        // 当文档缺少二进制页块元数据时仍安全保留原生书签标题而不报错。
+        const noBinaryOutput = await PDFDocument.create();
+        const noBinaryOutline = createPdfExportOutline(source, noBinaryOutput, {...document, binary: undefined}, ['1 引言', '1.1 细节', '2 结论']);
+        noBinaryOutline.layoutPage(pages[0], noBinaryOutput.addPage([600, 800]));
+        noBinaryOutline.layoutPage(pages[1], noBinaryOutput.addPage([600, 800]));
+        noBinaryOutline.write();
+        expect((await readOutline(await noBinaryOutput.save())).items.map(item => item.title)).toEqual(['Introduction', 'Conclusion']);
+    });
 });

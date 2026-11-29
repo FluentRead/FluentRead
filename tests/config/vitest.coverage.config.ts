@@ -1239,6 +1239,7 @@ export default defineConfig({
                 'src/features/video-subtitle/content/youtubeEmbedUrl.ts',
                 'src/features/video-subtitle/frameProtocol.ts',
                 'src/core/i18n/messages/toolbarAction.ts',
+                'src/features/document-translation/core/pdfOutlineMatch.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

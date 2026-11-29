@@ -691,12 +691,13 @@ describe('PDF reader actual PDF.js resource adapter', () => {
     });
 });
 
-function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings['mode'], translations: readonly string[] = [], options: {presentation?: 'readable' | 'layout'; translating?: boolean; outlineTarget?: HTMLElement; information?: {preferences: typeof DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES; scoreLocal: (text: string, signal: AbortSignal) => Promise<any>; available: boolean}} = {}) {
+function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings['mode'], translations: readonly string[] = [], options: {presentation?: 'readable' | 'layout'; translating?: boolean; outlineTarget?: HTMLElement; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; information?: {preferences: typeof DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES; scoreLocal: (text: string, signal: AbortSignal) => Promise<any>; available: boolean}} = {}) {
     const currentDocument = ref(value); const currentMode = ref(mode); const currentTranslations = ref(translations);
     // 不传 presentation 时使用组件默认的原版排版。
     const currentPresentation = ref<'readable' | 'layout' | undefined>(options.presentation); const presentations: string[] = [];
     const currentTranslating = ref(options.translating ?? false); const pageChanges: number[] = []; const sourceEdits: Array<number | undefined> = [];
     const currentInformation = ref(options.information);
+    const currentOutlineTranslationKey = ref(options.outlineTranslationKey ?? '');
     const renderer = createRenderer<any, any>({
         querySelector: selector => document.querySelector(selector),
         createElement: tag => document.createElement(tag), createText: value => document.createTextNode(value), createComment: value => document.createComment(value),
@@ -713,12 +714,13 @@ function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings
     });
     const root = document.createElement('div'); document.body.append(root);
     mountedApp = renderer.createApp({setup: () => () => h(PdfReader, {document: currentDocument.value, translations: currentTranslations.value, mode: currentMode.value, presentation: currentPresentation.value, translating: currentTranslating.value, outlineTarget: options.outlineTarget ?? null,
+        translateOutlineTitles: options.translateOutlineTitles, outlineTranslationKey: currentOutlineTranslationKey.value,
         'onUpdate:presentation': (value: 'readable' | 'layout') => {presentations.push(value); currentPresentation.value = value;}, onPageChange: (page: number) => {pageChanges.push(page);}, onSourceEdit: (segmentIndex?: number) => {sourceEdits.push(segmentIndex);}, sourceUrl: 'https://arxiv.org/pdf/1706.03762', informationHighlight: currentInformation.value})});
     mountedApp.mount(root);
     const state = mountedApp._instance.subTree.component.setupState;
     const viewport = root.querySelector('[data-pdf-scroll]') as HTMLElement;
     Object.defineProperties(viewport, {clientWidth: {value: 920, writable: true}, clientHeight: {value: 600, writable: true}});
-    return {root, viewport, state, currentDocument, currentMode, currentTranslations, currentPresentation, currentTranslating, presentations, pageChanges, sourceEdits, currentInformation};
+    return {root, viewport, state, currentDocument, currentMode, currentTranslations, currentPresentation, currentTranslating, currentOutlineTranslationKey, presentations, pageChanges, sourceEdits, currentInformation};
 }
 async function componentFlush(): Promise<void> {for (let index = 0; index < 12; index += 1) {await nextTick(); await Promise.resolve();}}
 const click = (element: Element | null | undefined): void => {element!.dispatchEvent(new document.defaultView!.Event('click'));};
@@ -2321,6 +2323,69 @@ describe('PDF reader performance, blank-viewport fixes and UX upgrades', () => {
         expect(items.map(item => item.querySelector('span')!.textContent)).toEqual(['1 概览', '1.1 细节', '2 结论']);
         expect(items.map(item => item.style.getPropertyValue('paddingLeft'))).toEqual(['12px', '26px', '12px']);
         expect(items.map(item => item.querySelector('small')!.textContent)).toEqual(['1', '2', '3']);
+    });
+
+    it('translates unnumbered native PDF bookmarks matched to numbered headings and translates unmatched bookmarks via fallback', async () => {
+        const doc = model(3);
+        doc.segments = [
+            {id: 0, source: '1 Introduction'},
+            {id: 1, source: '3.2.1 Scaled Dot-Product Attention'},
+            {id: 2, source: '3.3 Position- wise Feed- Forward Networks'},
+        ];
+        if (doc.binary?.kind === 'pdf') {
+            doc.binary.pages[0].blocks[0].kind = 'heading';
+            doc.binary.pages[1].blocks[0].kind = 'heading';
+            doc.binary.pages[2].blocks[0].kind = 'heading';
+        }
+        ports.getDocument.mockReturnValueOnce({
+            promise: Promise.resolve({
+                getPage: vi.fn(async () => pdfPage),
+                getOutline: vi.fn(async () => [
+                    {title: 'Introduction', dest: [0]},
+                    {title: 'Scaled Dot-Product Attention', dest: [1]},
+                    {title: 'Position-wise Feed-Forward Networks', dest: [2]},
+                    {title: 'Supplementary Cover', dest: [0]},
+                ]),
+            }),
+            destroy,
+        });
+        const translateOutlineTitles = vi.fn(async (titles: readonly string[]) =>
+            titles.map(title => title === 'Supplementary Cover' ? '补充封面' : title));
+        const {root, currentOutlineTranslationKey} = mountReader(
+            doc,
+            'bilingual',
+            ['1 引言', '3.2.1 缩放点积注意力', '3.3 逐位置前馈网络'],
+            {translateOutlineTitles, outlineTranslationKey: 'doc-1|zh-CN'},
+        );
+        await componentFlush(); flushFrames(); await componentFlush();
+        click(root.querySelector('.pdf-outline-toggle')); await componentFlush(); flushFrames(); await componentFlush();
+        await vi.waitFor(() => {
+            const texts = [...root.querySelectorAll<HTMLElement>('.pdf-outline-item span')].map(node => node.textContent);
+            expect(texts).toEqual(['引言', '缩放点积注意力', '逐位置前馈网络', '补充封面']);
+        });
+        expect(translateOutlineTitles).toHaveBeenCalledTimes(1);
+        expect(translateOutlineTitles).toHaveBeenCalledWith(['Supplementary Cover'], expect.any(AbortSignal));
+
+        // 切换到原文显示原书签标题，切回译文复用已有译文且不重复请求。
+        const [sourceButton, translatedButton] = [...root.querySelectorAll('.pdf-outline-language button')];
+        click(sourceButton); await componentFlush();
+        expect([...root.querySelectorAll<HTMLElement>('.pdf-outline-item span')].map(node => node.textContent)).toEqual([
+            'Introduction', 'Scaled Dot-Product Attention', 'Position-wise Feed-Forward Networks', 'Supplementary Cover',
+        ]);
+        click(translatedButton); await componentFlush();
+        expect([...root.querySelectorAll<HTMLElement>('.pdf-outline-item span')].map(node => node.textContent)).toEqual([
+            '引言', '缩放点积注意力', '逐位置前馈网络', '补充封面',
+        ]);
+        expect(translateOutlineTitles).toHaveBeenCalledTimes(1);
+
+        // 语言或服务配置键变化后，兜底书签重新翻译。
+        translateOutlineTitles.mockResolvedValueOnce(['補足カバー']);
+        currentOutlineTranslationKey.value = 'doc-1|ja';
+        await componentFlush();
+        await vi.waitFor(() => {
+            expect([...root.querySelectorAll<HTMLElement>('.pdf-outline-item span')].at(-1)?.textContent).toBe('補足カバー');
+        });
+        expect(translateOutlineTitles).toHaveBeenCalledTimes(2);
     });
 
     it('supports reflow jumpToPosition to exact paragraphs, reflow search highlight and optional 2-column split bilingual layout', async () => {

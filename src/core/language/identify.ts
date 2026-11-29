@@ -93,7 +93,7 @@ const ALL_CAPS_PROSE_VETO = new Set(
 );
 // 日常英文祈使/状态/问候短语动词与名词，阻止在无结构多词 TitleCase 或双词小写片段中混充品牌/技术术语。
 const PROSE_IMPERATIVE_VETO = new Set(
-    'run fast work well save changes big sale submit form close window reset password stay safe good morning call help eat lunch go home sleep buy fresh apples account delete cancel money today'.split(' '),
+    'run fast work well save changes big sale submit close reset password stay safe good morning call help eat lunch go home sleep buy fresh apples account delete cancel money today try learn watch confirm continue sign login logout follow reply share send join happy great nice awesome tomorrow yesterday evening night weekend friends family everyone bye miss love hope wish need want'.split(' '),
 );
 const SHORT_FOREIGN_GREETINGS = new Set('bonjour merci beaucoup hallo welt guardar cambios'.split(' '));
 const NON_ENGLISH_LATIN_LEXICONS = Object.entries(FUNCTION_WORDS.Latin)
@@ -498,7 +498,9 @@ function analyzeEmbeddedLatin(
                     }
                     const allowRetry = lower === 'retry' && word.text === 'retry' && isConfirmedCjk && (run.length >= 2 || hasTechContext);
                     const allowConsoleError = lower === 'error' && word.text === 'error' && technicalRole;
-                    if (FOREIGN_PROSE_MARKERS.has(lower) && !allowRetry && !allowConsoleError) {
+                    const allowOpenSource = lower === 'open' && word.text === 'open' && isConfirmedCjk
+                        && position + 1 < run.length && run[position + 1]!.text === 'source';
+                    if (FOREIGN_PROSE_MARKERS.has(lower) && !allowRetry && !allowConsoleError && !allowOpenSource) {
                         proseViolation = true;
                         break;
                     }
@@ -653,7 +655,10 @@ function analyzeEmbeddedLatin(
                     const anchoredHead = (isTechnicalAbbreviation(run[0]!.text)
                         || isMixedCaseName(run[0]!.text) || isAcronymWord(run[0]!.text))
                         && LOWER_TERM_PATTERN.test(run[1]!.text);
-                    const lowercasePair = (hasTechContext || midGap.includes('-'))
+                    const strongCjkEmbeddedPair = (nativeBefore && nativeAfter)
+                        || (clauseBefore && nativeAfter)
+                        || (nativeBefore && clauseAfter);
+                    const lowercasePair = (hasTechContext || midGap.includes('-') || strongCjkEmbeddedPair)
                         && LOWER_TERM_PATTERN.test(run[0]!.text) && LOWER_TERM_PATTERN.test(run[1]!.text);
                     if ((isSpaceOrHyphen || isTechSlash) && (anchoredHead || lowercasePair)
                         && ((nativeBefore && nativeAfter)

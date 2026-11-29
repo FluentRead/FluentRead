@@ -985,6 +985,7 @@ export default defineConfig({
                 'src/core/site-adaptation/literalLabel.ts',
                 'src/core/site-adaptation/bbcCreditCaption.ts',
                 'src/core/site-adaptation/xGifLabel.ts',
+                'src/core/site-adaptation/xProtectedChrome.ts',
                 'src/core/site-adaptation/xVideoMutationRescan.ts',
                 'src/core/site-adaptation/facebookPublicPostDialogLabel.ts',
                 'src/core/site-adaptation/facebookPublicPostReplySummary.ts',

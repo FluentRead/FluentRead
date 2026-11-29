@@ -60,7 +60,7 @@ import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from 
 import {services} from '@/src/core/config/catalog';
 import {isTranslationServiceDisabled, TRANSLATION_SERVICE_DISABLED_MESSAGE} from '@/src/core/config/serviceAvailability';
 import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {supportsVisionTransport} from '@/src/core/config/vision';
 import {PrivacyProtectionError} from '@/src/core/privacy/policy';
 import {measureTranslationText} from '@/src/services/translation-stats/measure';
@@ -363,7 +363,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             acceptUnchangedResult: isUnchangedTranslationResultAllowed(message),
             subtitleContextEnabled: Boolean(subtitleContext),
             compositeMember,
-            thinking: message.thinkingOverride ?? isModelThinkingEnabled(
+            thinking: message.thinkingOverride ?? resolveModelThinkingPreference(
                 current.modelThinking,
                 selectedService,
                 getSelectedModel(current, selectedService, message.modelOverride),

@@ -15,6 +15,7 @@ import type {
     TranslationRequestMessageBase,
 } from '@/src/services/translation/types';
 import {TRANSLATION_CANCEL_MESSAGE_TYPE} from '@/src/services/translation/types';
+import {isModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {isValidInlineCodeSource} from '@/src/core/translation/inlineCodeMarkers';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 
@@ -193,8 +194,8 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
     if (candidate.enableNativeBatch !== undefined && typeof candidate.enableNativeBatch !== 'boolean') {
         throw new TypeError('翻译请求字段 enableNativeBatch 必须是布尔值');
     }
-    if (candidate.thinkingOverride !== undefined && typeof candidate.thinkingOverride !== 'boolean') {
-        throw new TypeError('翻译请求字段 thinkingOverride 必须是布尔值');
+    if (candidate.thinkingOverride !== undefined && !isModelThinkingPreference(candidate.thinkingOverride)) {
+        throw new TypeError('翻译请求字段 thinkingOverride 必须是合法的 Thinking 偏好');
     }
     if (candidate.glossaryRevision !== undefined
         && !/^glossary-v1:(?:disabled|[a-f0-9]{64})$/u.test(candidate.glossaryRevision as string)) {
@@ -227,7 +228,7 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
     if (import.meta.env.BROWSER !== 'userscript' && candidate.documentBatch === true) base.documentBatch = true;
     if (typeof candidate.validateTranslationSlots === 'boolean') base.validateTranslationSlots = candidate.validateTranslationSlots;
     if (typeof candidate.validateInlineCodeTranslation === 'boolean') base.validateInlineCodeTranslation = candidate.validateInlineCodeTranslation;
-    if (typeof candidate.thinkingOverride === 'boolean') base.thinkingOverride = candidate.thinkingOverride;
+    if (isModelThinkingPreference(candidate.thinkingOverride)) base.thinkingOverride = candidate.thinkingOverride;
     if (typeof candidate.requestTimeoutMs === 'number') base.requestTimeoutMs = candidate.requestTimeoutMs;
     if (candidate.glossaryIds === null) base.glossaryIds = null;
     else if (Array.isArray(candidate.glossaryIds)) base.glossaryIds = Object.freeze([...candidate.glossaryIds]);

@@ -33,6 +33,7 @@ export interface VideoSubtitleStyleTokens {
   fallbackControlsClass: string;
   playerHostClass: string;
   playerActiveAttribute: string;
+  fallbackVisibleAttribute: string;
   translationMenuId: string;
 }
 
@@ -64,7 +65,7 @@ export function buildVideoSubtitleStyleText(tokens: VideoSubtitleStyleTokens): s
     playerStatusAttribute,
     fallbackControlsClass,
     playerHostClass,
-    playerActiveAttribute,
+    fallbackVisibleAttribute,
     translationMenuId,
   } = tokens;
   return `#${aiCaptionContainerId} {
@@ -344,23 +345,28 @@ position: absolute !important;
 right: 8px !important;
 bottom: 8px !important;
 z-index: 2147483646 !important;
-display: none !important;
+display: flex !important;
 align-items: center !important;
 min-height: 32px !important;
 border-radius: 6px !important;
 background: rgba(0, 0, 0, .22) !important;
+opacity: 0 !important;
+visibility: hidden !important;
+pointer-events: none !important;
+transition: opacity .18s ease, visibility .18s ease !important;
 }
-.${playerHostClass}[${playerActiveAttribute}="true"] .${fallbackControlsClass},
-.${playerHostClass}:fullscreen .${fallbackControlsClass},
-.${playerHostClass}[data-fluent-read-video-fullscreen="true"] .${fallbackControlsClass} {
-display: flex !important;
+.${playerHostClass}[${fallbackVisibleAttribute}="true"] .${fallbackControlsClass},
+.${fallbackControlsClass}:focus-within {
+opacity: 1 !important;
+visibility: visible !important;
+pointer-events: auto !important;
 }
 .fluent-read-html-media-host[hidden] {
 display: none !important;
 }
 .fluent-read-html-media-host > .fluent-read-video-controls {
 top: 4px !important; bottom: auto !important; right: 4px !important;
-display: flex !important; pointer-events: auto !important;
+display: flex !important; opacity: 1 !important; visibility: visible !important; pointer-events: auto !important;
 }
 .fluent-read-html-media-host > #${translationMenuId} { pointer-events: auto !important; }
 #${translationMenuId}, #fluent-read-video-learning-panel {
@@ -1383,6 +1389,7 @@ background: var(--fr-video-menu-brand-soft) !important;
 }
 @keyframes fluent-read-video-download-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
+.${fallbackControlsClass},
 #${translationMenuId} .fluent-read-video-menu-download[aria-busy="true"]::before,
 #${translationMenuId} .fluent-read-video-menu-ai .fluent-read-video-menu-progress { animation: none !important; transition: none !important; }
 }

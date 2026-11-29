@@ -12,7 +12,13 @@ vi.mock('@wxt-dev/storage', () => ({storage: {getItem: vi.fn(), setItem: vi.fn()
 vi.mock('@/src/platform/storage/configStorageRuntime', () => ({configStorage: {getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), watch: vi.fn(() => () => undefined)}}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: vi.fn(), getURL: vi.fn(() => 'icon.png')}}}));
 
-import {createVideoPlayerBinding} from '@/src/features/video-subtitle/content/videoPlayerBinding';
+import {
+  createVideoPlayerBinding,
+  FALLBACK_CORNER_DWELL_MS,
+  FALLBACK_HIDE_GRACE_MS,
+  FALLBACK_TOUCH_HIDE_MS,
+  isPointInFallbackCorner,
+} from '@/src/features/video-subtitle/content/videoPlayerBinding';
 import type {VideoPlayerLocator, VideoPlayerTarget} from '@/src/features/video-subtitle/content/videoPlayerLocator';
 import {createVideoPlayerMenu, syncVideoPlayerMenuLayout} from '@/src/features/video-subtitle/content/playerMenu';
 
@@ -1964,4 +1970,180 @@ it('tracks webkitFullscreenElement and webkitfullscreenchange for safe viewport 
   binding.syncMenuHost();
   expect(host.parentElement).toBe(f.player);
   binding.destroy();
+});
+
+describe('fallback bottom-right corner dwell and anti-flicker visibility', () => {
+  function pointerEvent(view: {Event: typeof Event}, type: string, init: {clientX?: number; clientY?: number; pointerType?: string} = {}) {
+    const event = new view.Event(type, {bubbles: true});
+    if (init.clientX !== undefined) Object.defineProperty(event, 'clientX', {value: init.clientX});
+    if (init.clientY !== undefined) Object.defineProperty(event, 'clientY', {value: init.clientY});
+    if (init.pointerType !== undefined) Object.defineProperty(event, 'pointerType', {value: init.pointerType});
+    return event;
+  }
+
+  function createFallbackFixture() {
+    const f = createFixture('<div class="player"><video></video></div><div class="sibling-overlay"></div>');
+    Object.defineProperty(f.player, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({left: 100, top: 50, width: 400, height: 700, right: 500, bottom: 750, x: 100, y: 50, toJSON: () => ({})}),
+    });
+    return f;
+  }
+
+  it('evaluates bottom-right corner hotspot bounds cleanly', () => {
+    const rect = {left: 100, top: 50, right: 500, bottom: 750, width: 400, height: 700};
+    expect(isPointInFallbackCorner({left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0}, 0, 0)).toBe(false);
+    expect(isPointInFallbackCorner(rect, 99, 740)).toBe(false);
+    expect(isPointInFallbackCorner(rect, 300, 400)).toBe(false);
+    expect(isPointInFallbackCorner(rect, 480, 730)).toBe(true);
+    expect(isPointInFallbackCorner(rect, 388, 634)).toBe(true);
+    expect(isPointInFallbackCorner(rect, 387, 634)).toBe(false);
+  });
+
+  it('keeps fallback hidden on normal hover, focus, fullscreen and brief pass-through, revealing only after corner dwell without flicker', () => {
+    vi.useFakeTimers();
+    try {
+      const f = createFallbackFixture();
+      const overlay = f.document.querySelector<HTMLElement>('.sibling-overlay')!;
+      const button = f.document.createElement('button');
+      const menu = f.document.createElement('div');
+      menu.hidden = true;
+      const binding = createVideoPlayerBinding({
+        document: f.document,
+        locator: f.locator,
+        getState: () => ({enabled: true}),
+        createButton: () => button,
+        createMenu: () => menu,
+      });
+
+      // 一般悬浮、点击播放或全屏均不得常驻显示右下角 fallback 图标。
+      f.video.dispatchEvent(new f.window.Event('pointerover', {bubbles: true}));
+      f.setTarget({...f.target, fullscreen: true, interacting: true});
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      // 短暂划过右下角（未满停留时长）后离开，不得弹出。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 480, clientY: 730, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS - 50);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 250, clientY: 300, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      // 在右下角区域持续停留（即使经过兄弟遮罩或轻微移动指针）满停留时长后显现。
+      overlay.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 485, clientY: 735, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(200);
+      overlay.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 470, clientY: 720, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS - 200);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+
+      // 离开后在缓冲期内回移不抖动隐藏；真正离开超过缓冲期再平滑隐藏。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 200, clientY: 200, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_HIDE_GRACE_MS - 50);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 480, clientY: 730, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_HIDE_GRACE_MS);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+
+      // 指针停在按钮元素上（即便事件不含角落坐标）保持可见。
+      button.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 0, clientY: 0, pointerType: 'mouse'}));
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+
+      // 真正移出角落并超过缓冲期后隐藏。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 200, clientY: 200, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_HIDE_GRACE_MS);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      // 菜单打开期间保持可见（即使之前已经排队了隐藏计时器或触屏点按菜单），关闭后在角落外自动收起。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 480, clientY: 730, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS);
+      button.dispatchEvent(pointerEvent(f.window, 'pointerdown', {clientX: 480, clientY: 730, pointerType: 'mouse'}));
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 200, clientY: 200, pointerType: 'mouse'}));
+      menu.hidden = false;
+      binding.sync();
+      vi.advanceTimersByTime(FALLBACK_HIDE_GRACE_MS);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+      menu.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 0, clientY: 0, pointerType: 'mouse'}));
+      menu.dispatchEvent(pointerEvent(f.window, 'pointerdown', {clientX: 0, clientY: 0, pointerType: 'touch'}));
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 200, clientY: 200, pointerType: 'mouse'}));
+      menu.hidden = true;
+      binding.sync();
+      vi.advanceTimersByTime(FALLBACK_HIDE_GRACE_MS);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      binding.destroy();
+      expect(f.player.hasAttribute('data-fluent-read-fallback-visible')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('mounts fallback on corner dwell even when sibling overlay prevented player pointerover, handles touch, blur, mouseleave and native upgrade', () => {
+    vi.useFakeTimers();
+    try {
+      const f = createFallbackFixture();
+      const overlay = f.document.querySelector<HTMLElement>('.sibling-overlay')!;
+      const button = f.document.createElement('button');
+      const binding = createVideoPlayerBinding({
+        document: f.document,
+        locator: f.locator,
+        getState: () => ({enabled: true}),
+        createButton: () => button,
+      });
+
+      // 未触碰 player 本身，仅通过兄弟遮罩上的角落停留也能按需挂载并显示 fallback。
+      expect(button.isConnected).toBe(false);
+      overlay.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 490, clientY: 740, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS);
+      expect(button.isConnected).toBe(true);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+
+      // 窗口失焦或鼠标离开文档后按缓冲期收起。
+      f.document.dispatchEvent(new f.window.Event('mouseleave'));
+      vi.advanceTimersByTime(FALLBACK_HIDE_GRACE_MS);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      // 鼠标点击角落外可取消停留计时并在显示后安排隐藏；无坐标或 touch move 忽略。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 490, clientY: 740, pointerType: 'touch'}));
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {pointerType: 'mouse'}));
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 490, clientY: 740, pointerType: 'mouse'}));
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointerdown', {clientX: 200, clientY: 200, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      // 触屏点按右下角立即显现并在空闲超时后收起；点按角落外不显现。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointerdown', {clientX: 200, clientY: 200, pointerType: 'touch'}));
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointerdown', {clientX: 490, clientY: 740, pointerType: 'touch'}));
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+      // 再次点击角落外（鼠标）在显示态触发隐藏缓冲。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointerdown', {clientX: 200, clientY: 200, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_TOUCH_HIDE_MS);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      // 触屏在未挂载时点按右下角也能挂载并显现，随后升级到原生控制栏后清除 fallback 状态。
+      f.setTarget({...f.target, key: 'video:touch-fresh', interacting: false});
+      expect(button.isConnected).toBe(false);
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointerdown', {clientX: 490, clientY: 740, pointerType: 'pen'}));
+      expect(button.isConnected).toBe(true);
+      expect(f.player.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+
+      const native = f.document.createElement('div');
+      native.className = 'ytp-right-controls';
+      native.append(f.document.createElement('button'), f.document.createElement('button'));
+      f.player.appendChild(native);
+      binding.sync();
+      expect(f.player.hasAttribute('data-fluent-read-fallback-visible')).toBe(false);
+
+      // 原生控制栏就绪后 pointermove 与 mouseleave 不再驱动 fallback 计时器。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 490, clientY: 740, pointerType: 'mouse'}));
+      f.window.dispatchEvent(new f.window.Event('blur'));
+      vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS);
+      expect(f.player.hasAttribute('data-fluent-read-fallback-visible')).toBe(false);
+
+      binding.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

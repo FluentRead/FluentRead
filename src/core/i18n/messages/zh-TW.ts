@@ -11,6 +11,7 @@ import selfHelpText from './self-help/zh-TW.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesTraditionalChineseMessages} from './sectionTranslationRules';
@@ -616,6 +617,7 @@ export const zhTWMessages = {
     ...privacyProtectionTraditionalChineseMessages,
     ...selectionDictionaryMessages['zh-TW'],
     ...dictionaryWorkspaceMessages['zh-TW'],
+    ...modelThinkingMessages['zh-TW'],
     ...videoSubtitleShortcutMessages['zh-TW'],
     ...sectionTranslationRulesTraditionalChineseMessages,
     "settings.requestLimits.retryIntervals": "重試間隔",

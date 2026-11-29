@@ -6,7 +6,7 @@
  */
 import type {Config} from '@/src/core/config/model';
 import {resolveConfiguredModel} from '@/src/core/config/catalog';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {buildGlossaryRevision} from '@/src/core/glossary';
 
 function hoverConfigIdentity(source: Config): string {
@@ -15,12 +15,12 @@ function hoverConfigIdentity(source: Config): string {
     const quickHoverServices = source.quickTranslationProfiles.filter(profile => profile.enabled && profile.action === 'hover').map(profile => {
         const service = profile.service || source.service;
         const model = profile.model || resolveConfiguredModel(source.model[service], source.customModel[service]);
-        return [service, model, isModelThinkingEnabled(source.modelThinking, service, model), source.nativeBatchTranslationEnabled[service]];
+        return [service, model, resolveModelThinkingPreference(source.modelThinking, service, model), source.nativeBatchTranslationEnabled[service]];
     });
     return JSON.stringify([
         source.on, source.hotkey, source.customHotkey, source.mouseHoverTranslationDelay, source.quickTranslationProfiles, quickHoverServices,
         source.translationScope, source.minTranslationTextLength, source.sidebarTranslationEnabled, source.excludedTags,
-        service, model, isModelThinkingEnabled(source.modelThinking, service, model),
+        service, model, resolveModelThinkingPreference(source.modelThinking, service, model),
         source.from, source.to, source.excludedLanguages, source.useCache,
         source.enableAIContext, source.nativeBatchTranslationEnabled[service],
         buildGlossaryRevision(source.glossaryLibraries, source.glossaryEnabled),

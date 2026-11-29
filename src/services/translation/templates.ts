@@ -17,8 +17,10 @@ import {migrateModelIdentifier} from '@/src/core/config/model';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderConfigSnapshot} from './types';
 import {COMPACT_BATCH_PROMPT} from './compactBatch';
 import {
+    getModelThinkingPreference,
     hasModelThinkingPreference,
-    isModelThinkingEnabled,
+    isModelThinkingPreference,
+    type ModelThinkingPreference,
 } from '@/src/core/config/modelThinking';
 import {applyModelThinkingPreference, type ModelThinkingProtocol} from './modelThinking';
 import {getTranslationGlossaryTerms} from './requestSnapshot';
@@ -38,7 +40,7 @@ export interface TranslationTemplateRequest {
     serviceOverride?: string;
     targetLanguage?: string;
     modelOverride?: string;
-    thinkingOverride?: boolean;
+    thinkingOverride?: ModelThinkingPreference;
     imageInput?: string;
     sourceLanguage?: string;
 }
@@ -68,7 +70,7 @@ function finalizeVisionPayload(
     service: string,
     model: string,
     protocol: ModelThinkingProtocol,
-    thinkingOverride?: boolean,
+    thinkingOverride?: ModelThinkingPreference,
 ): Record<string, unknown> {
     // 自定义 body 不能替换图片、冻结模型或识别提示词；vision 请求只保留模板允许的协议字段。
     return withThinkingPreference(payload, current, service, model, protocol, thinkingOverride);
@@ -174,11 +176,11 @@ function currentModelThinking(
     current: TranslationProviderConfigSnapshot,
     service: string,
     model: string,
-    thinkingOverride?: boolean,
-): boolean {
-    if (typeof thinkingOverride === 'boolean') return thinkingOverride;
+    thinkingOverride?: ModelThinkingPreference,
+): ModelThinkingPreference {
+    if (isModelThinkingPreference(thinkingOverride)) return thinkingOverride;
     if (hasModelThinkingPreference(current.modelThinking, service, model)) {
-        return isModelThinkingEnabled(current.modelThinking, service, model);
+        return getModelThinkingPreference(current.modelThinking, service, model) ?? false;
     }
     // 只为尚未经过 normalizeConfig 的旧 DeepSeek 直调保留兼容兜底；新配置
     // 会把旧服务级值迁移到 modelThinking，显式 false 也能覆盖旧 enabled。
@@ -191,14 +193,14 @@ function withThinkingPreference(
     service: string,
     model: string,
     protocol: ModelThinkingProtocol,
-    thinkingOverride?: boolean,
+    thinkingOverride?: ModelThinkingPreference,
     preferenceModel = model,
 ): Record<string, unknown> {
     return applyModelThinkingPreference(payload, {
         protocol,
         service,
         model,
-        enabled: currentModelThinking(current, service, preferenceModel, thinkingOverride),
+        preference: currentModelThinking(current, service, preferenceModel, thinkingOverride),
     }).payload;
 }
 
@@ -208,7 +210,7 @@ function finalizeThinkingPayload(
     service: string,
     model: string,
     protocol: ModelThinkingProtocol,
-    thinkingOverride?: boolean,
+    thinkingOverride?: ModelThinkingPreference,
     preferenceModel = model,
 ): Record<string, unknown> {
     const customBody = currentCustomBody(current, service);
@@ -241,7 +243,7 @@ function finalizeTemplatePayload(
     service: string,
     model: string,
     protocol: ModelThinkingProtocol,
-    thinkingOverride: boolean | undefined,
+    thinkingOverride: ModelThinkingPreference | undefined,
     preferenceModel = model,
 ): Record<string, unknown> {
     const {current, imageInput} = request;

@@ -457,6 +457,17 @@ describe('C-P1-4, C-P1-5, C-P1-6, C-P1-8 & C-P2-3: 性能游标、用量保留�
                 check(captured, enabled);
             }
         }
+        // 档位变化同样刷新输入指纹，并在请求体中发出对应档位
+        const effortConfig = new Config();
+        effortConfig.modelThinking[services.openai] = {'gpt-6-luna': 'low'};
+        const lowKey = getHarnessModelInputKey(effortConfig, services.openai, 'gpt-6-luna');
+        effortConfig.modelThinking[services.openai] = {'gpt-6-luna': 'xhigh'};
+        expect(getHarnessModelInputKey(effortConfig, services.openai, 'gpt-6-luna')).not.toBe(lowKey);
+        setRuntimeFetch(async (_url, init) => {
+            expect(JSON.parse(String(init?.body)).reasoning_effort).toBe('xhigh');
+            return sse([{choices: [{delta: {content: 'ok'}, finish_reason: 'stop'}]}]);
+        });
+        await createHarnessStreamExecutor(effortConfig, services.openai, 'gpt-6-luna', [])(input());
         // customBody 覆盖优先于默认 modelThinking
         const config = new Config();
         config.customBody[services.tongyi] = JSON.stringify({enable_thinking: true});

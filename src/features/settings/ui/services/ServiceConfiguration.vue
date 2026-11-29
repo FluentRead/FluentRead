@@ -350,15 +350,27 @@
           <div v-if="compute.showModel" class="connection-field" data-testid="model-thinking-control">
             <div class="connection-field-label">
               <strong>{{ t('settings.services.reasoning') }}</strong>
-              <FieldHelp :content="t('settings.organization.thinkingHelp')" />
+              <FieldHelp :content="t('modelThinking.help')" />
             </div>
             <div class="connection-field-control model-thinking-setting">
-              <el-switch
-                :model-value="selectedModelThinking"
-                :disabled="!effectiveModelLabel"
-                aria-label="当前模型是否启用 Thinking"
+              <el-select
+                :model-value="modelThinkingView.selectedValue"
+                :disabled="!effectiveModelLabel || !modelThinkingView.editable"
+                :placeholder="t('modelThinking.option.unsupported')"
+                :aria-label="t('modelThinking.ariaLabel')"
+                data-testid="model-thinking-select"
                 :onUpdate:modelValue="fieldActions.modelThinking"
-              />
+              >
+                <el-option
+                  v-for="option in modelThinkingView.options"
+                  :key="option.value"
+                  :label="t(option.labelKey)"
+                  :value="option.value"
+                />
+              </el-select>
+              <small v-if="modelThinkingView.note" class="model-thinking-note" data-testid="model-thinking-note">
+                {{ t(modelThinkingView.note.key, modelThinkingView.note.params) }}
+              </small>
             </div>
           </div>
 
@@ -482,6 +494,8 @@ import {
   MAX_CUSTOM_OPENAI_PROVIDER_NAME_LENGTH,
   type CustomOpenAIProvider,
 } from '@/src/core/config/customOpenAI'
+import { isModelThinkingPreference, type ModelThinkingPreference } from '@/src/core/config/modelThinking'
+import { resolveModelThinkingControlView } from './modelThinkingOptions'
 import { isValidCustomBody } from '@/src/core/config/customBody'
 import { resolveTranslationRequestModel } from '@/src/core/config/requestModel'
 import { getServiceRequestLimitPreference } from '@/src/core/config/requestLimits'
@@ -536,7 +550,7 @@ import {useSettingsActionContext} from '../../model/useSettingsActionContext'
 const props = withDefaults(defineProps<{
   config: Config
   service: string
-  selectedModelThinking: boolean
+  selectedModelThinking: ModelThinkingPreference
   compute: Record<string, any>
   options: typeof optionConfig
   isValidAzureEndpoint: (endpoint: string) => boolean
@@ -546,7 +560,7 @@ const props = withDefaults(defineProps<{
 }>(), {active: true})
 
 const emit = defineEmits<{
-  'update:model-thinking': [value: boolean]
+  'update:model-thinking': [value: ModelThinkingPreference]
   'update:custom-provider': [patch: Partial<Pick<CustomOpenAIProvider, 'name' | 'endpoint'>>]
   'delete:custom-provider': []
   'remove:service': [service: string]
@@ -644,7 +658,7 @@ const fieldActions = computed(() => {
     customName: own((value: string) => updateCustomProvider('name', String(value))), customEndpoint: own((value: string) => updateCustomProvider('endpoint', String(value))),
     firstApiKey: own((value: string) => updateApiKey(0, String(value))), requireApiKey: own((value: boolean) => {compute.value.requireApiKey = value}),
     rotateApiKeys: own(() => setApiKeyRotationEnabled(true)), useFirstApiKey: own(() => setApiKeyRotationEnabled(false)), apiKeyRequirement: own(setApiKeyRequirement),
-    modelThinking: own((value: unknown) => emit('update:model-thinking', Boolean(value))), tab: own((value: string | number) => {activeSettingsTab.value = String(value)}),
+    modelThinking: own((value: unknown) => {if (isModelThinkingPreference(value)) emit('update:model-thinking', value)}), tab: own((value: string | number) => {activeSettingsTab.value = String(value)}),
   }
 })
 
@@ -659,6 +673,12 @@ const effectiveModelLabel = computed(() => resolveConfiguredModel(
   config.value.model[service.value],
   config.value.customModel[service.value],
 ))
+const modelThinkingView = computed(() => resolveModelThinkingControlView({
+  service: service.value,
+  model: effectiveModelLabel.value,
+  deepseekApiType: config.value.deepseekApiType,
+  preference: props.selectedModelThinking,
+}))
 // 请求体可覆盖实际模型；当前模型限额的标签、读取和保存都必须指向该真实身份。
 const requestLimitModel = computed(() => resolveTranslationRequestModel(config.value, service.value))
 

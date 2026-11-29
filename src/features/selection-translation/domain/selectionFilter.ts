@@ -1,7 +1,7 @@
 /**
  * @file src/features/selection-translation/domain/selectionFilter.ts
  *
- * 文件职责：提供划词选区的文本归一化、上下文摘要、公式与行内代码分段提取，以及跨 Shadow 边界的受保护控件/编辑区过滤判定。
+ * 文件职责：提供划词选区的文本归一化、上下文摘要、公式与行内代码分段提取，以及跨 Shadow 边界的受保护控件/编辑区过滤判定（正文跨行内 code.notranslate / code[translate="no"] 时放行并由分段提取原样冻结）。
  * 主要内容：导出 normalizeSelectionText、summarizeSelectionContext、readSelectionParts、readSelectionText、translateSelectionParts、isSelectionExcludedTagName、getEditableSelectionRoot 与 shouldIgnoreSelection。
  * 模块边界：复用了 core/translation/dom 的安全边界判定，不注册页面监听器或发消息，也不渲染任何浮层 UI。
  */
@@ -382,6 +382,38 @@ function isTextlessSelectionDecoration(element: Element): boolean {
         && !element.textContent?.trim();
 }
 
+/** 正文跨过行内 <code class="notranslate"> / <code translate="no"> 时，readSelectionParts 会冻结代码片段不发翻译，
+ * 因此不应拒绝整段正文选区；纯代码选区、代码块、data-notranslate 及交互/编辑/外层排除边界仍严格拒绝。 */
+function hasProseOutsideInlineCode(range: Range, unselectedEnd: Node | null): boolean {
+    if (elementFromSelectionNode(range.commonAncestorContainer)?.closest('pre, code')) return false;
+    for (const node of selectionRangeNodes(range, unselectedEnd)) {
+        if (node.nodeType !== 3) continue;
+        const parent = elementFromSelectionNode(node);
+        if (parent?.closest(`${selectionSemanticSelector}, script, style, .MathJax_Preview`)) continue;
+        const text = node.textContent!;
+        const start = node === range.startContainer ? range.startOffset : 0;
+        const end = node === range.endContainer ? range.endOffset : text.length;
+        if (/\p{L}/u.test(text.slice(start, end))) return true;
+    }
+    return false;
+}
+
+function isInlineSelectionCodePart(
+    element: Element,
+    editableRoot: Element | null,
+    hasProse: () => boolean,
+): boolean {
+    const code = element.closest('code');
+    if (!code || code.closest('pre')) return false;
+    for (let current: Element | null = element; current; current = current === code ? null : getComposedParent(current)) {
+        if (isIntrinsicallyExcludedSelectionElement(current, editableRoot)
+            || isSelectionNonMarkerExcluded(current, editableRoot)
+            || current.matches('[data-notranslate="true"]')) return false;
+    }
+    if (isSelectionExcludedElement(getComposedParent(code), editableRoot)) return false;
+    return hasProse();
+}
+
 /**
  * 划词翻译处理用户主动选中的正文与代码文字，不处理交互控件；显式启用编辑区时只放行
  * 完整位于同一宿主内的选区。检查两端与实时 DOM 中相交且具有可见几何的排除元素，跳过空装饰图标。
@@ -389,12 +421,14 @@ function isTextlessSelectionDecoration(element: Element): boolean {
 export function shouldIgnoreSelection(range: Range, allowEditableSelection = false): boolean {
     const editableRoot = allowEditableSelection ? getSharedEditableSelectionRoot(range) : null;
     const unselectedEnd = firstUnselectedSelectionEnd(range);
+    let proseOutsideCode: boolean | undefined;
+    const hasProse = () => proseOutsideCode ??= hasProseOutsideInlineCode(range, unselectedEnd);
     const boundaries = [
         elementFromSelectionNode(range.startContainer),
         elementFromSelectionNode(unselectedEnd ? unselectedEnd.parentNode : range.endContainer),
     ];
     if (boundaries.some(element => isSelectionExcludedElement(element, editableRoot) &&
-        !(element && isInlineSelectionFormulaPart(element)))) return true;
+        !(element && (isInlineSelectionFormulaPart(element) || isInlineSelectionCodePart(element, editableRoot, hasProse))))) return true;
 
     try {
         for (const element of selectionExcludedDescendants(range, unselectedEnd)) {
@@ -404,7 +438,7 @@ export function shouldIgnoreSelection(range: Range, allowEditableSelection = fal
                         || isAllowedEditableSelectionMarker(element, editableRoot)) &&
                     !isSelectionNonMarkerExcluded(element, editableRoot)) continue;
                 if (!isSelectionExcludedElement(element, editableRoot)) continue;
-                if (isInlineSelectionFormulaPart(element)) continue;
+                if (isInlineSelectionFormulaPart(element) || isInlineSelectionCodePart(element, editableRoot, hasProse)) continue;
                 if (isTextlessSelectionDecoration(element)) continue;
                 if (range.intersectsNode(element) && hasNonZeroClientRect(element)) return true;
             } catch {

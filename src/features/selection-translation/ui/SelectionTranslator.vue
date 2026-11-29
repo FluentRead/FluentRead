@@ -2861,11 +2861,23 @@ function handleContextMenu(event: MouseEvent): void {
   suppressSelectionRead();
 }
 
-/** 浏览器菜单原文只用于核对本次已审核的选区，空白差异不改变内容身份。 */
+/** 浏览器菜单原文只用于核对本次已审核的选区，空白差异与跨块边界序列化差异不改变内容身份。 */
 function matchesContextMenuText(current: SelectionSnapshot, selectionText?: string): boolean {
   if (selectionText === undefined) return true;
   const normalize = (text: string) => text.replace(/\s+/gu, ' ').trim();
-  return Boolean(selectionText.trim()) && normalize(current.nativeText) === normalize(selectionText);
+  const normalizedSelection = normalize(selectionText);
+  if (!normalizedSelection) return false;
+  if (normalize(current.nativeText) === normalizedSelection
+    || normalize(current.text) === normalizedSelection
+    || normalize(current.rangeText) === normalizedSelection) return true;
+  // Shadow DOM getComposedRanges 等路径在 Selection.toString() 为空时只能回退到 Range.toString()，
+  // 跨块元素会缺少段落空白；仅在跨节点选区且非空白字符完全一致时视为同一选区。
+  if (current.range.startContainer !== current.range.endContainer
+    && current.nativeText === current.rangeText) {
+    const compact = (text: string) => text.replace(/\s+/gu, '');
+    return compact(current.rangeText) === compact(selectionText);
+  }
+  return false;
 }
 
 function recoverContextMenuSelection(selectionText?: string): SelectionSnapshot | null {
@@ -3435,7 +3447,8 @@ function handleWindowBlur(): void {
   selectionShortcutHeld = false;
   pendingSelectionShortcutUntil = 0;
   if (!showTooltip.value && !isTouchSelectionActive()
-    && (import.meta.env.BROWSER === 'userscript' || !contextMenuSelection && !contextMenuSourceRejected)) hideAll();
+    && (import.meta.env.BROWSER === 'userscript'
+      || !contextMenuSelection && !pendingContextMenuSelection && !contextMenuSourceRejected)) hideAll();
 }
 
 function handlePageVisibility(): void {

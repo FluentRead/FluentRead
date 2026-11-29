@@ -439,9 +439,14 @@ describe('document batch page lifecycle', () => {
     state.documentSettingsDialog = {showModal: vi.fn(), close: vi.fn()};
     state.openDocumentSettings();
     expect(state.documentSettingsDialog.showModal).not.toHaveBeenCalled();
+    state.openLandingSettings();
+    expect(state.landingSettingsOpen).toBe(true);
+    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledOnce();
+    state.handleSettingsDialogClose();
+    expect(state.landingSettingsOpen).toBe(false);
     await state.loadFiles([file('a.txt')]);
     state.openDocumentSettings();
-    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledOnce();
+    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledTimes(2);
     state.editSegment(0, '第一份校订');
     await state.loadFiles([file('b.txt')]);
     // 新添加的文件成为当前文档，并展开侧栏的文件页；切回第一份时校订仍在。

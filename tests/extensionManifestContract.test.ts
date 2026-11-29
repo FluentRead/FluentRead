@@ -158,6 +158,8 @@ describe('frame UI CSS artifact contract', () => {
 
     function fixture(version: 2 | 3 = 3): FrameFixture {
         const ui = ['content', 'neteaseMailFrame'];
+        const esmEntries = ['content', 'supportedFrame', 'neteaseMailFrame', 'videoSubtitleFrame']
+            .map(name => `content-scripts/chunks/${name}.esm.js`);
         const script = (name: string) => `/* WXT Shadow Root Reset */ async function a(){const z=q.runtime.getURL("/${cssFile(name)}");try{return await (await fetch(z)).text()}catch(e){console.warn(\`Failed to load styles @ \${z}\`,e);return ""}}`;
         return {
             manifest: {
@@ -168,13 +170,25 @@ describe('frame UI CSS artifact contract', () => {
                         match_about_blank: true, run_at: 'document_end'},
                     {matches: [...sharedMatches], js: [jsFile('supportedFrame')], all_frames: true, run_at: 'document_end'},
                 ],
-                web_accessible_resources: version === 2 ? [...ui.map(cssFile), cssFile('supportedFrame')] : [...ui.map(name => ({
-                    resources: [cssFile(name)], matches: name === 'content' ? ['<all_urls>'] : [...neteaseMatches], use_dynamic_url: false,
-                })), {resources: [cssFile('supportedFrame')], matches: ['https://courses.edx.org/*'], use_dynamic_url: false}],
+                web_accessible_resources: version === 2
+                    ? [...ui.map(cssFile), 'content-scripts/chunks/*.js', cssFile('supportedFrame')]
+                    : [
+                        ...ui.map(name => ({
+                            resources: [cssFile(name)], matches: name === 'content' ? ['<all_urls>'] : [...neteaseMatches], use_dynamic_url: false,
+                        })),
+                        {resources: ['content-scripts/chunks/*.js'], matches: ['<all_urls>'], use_dynamic_url: false},
+                        {resources: [cssFile('supportedFrame')], matches: ['https://courses.edx.org/*'], use_dynamic_url: false},
+                    ],
             },
-            files: [...ui.flatMap(name => [jsFile(name), cssFile(name)]), jsFile('supportedFrame'), cssFile('supportedFrame')],
-            scripts: {...Object.fromEntries(ui.map(name => [jsFile(name), script(name)])),
-                [jsFile('supportedFrame')]: '(()=>{browser.runtime.getURL("icon/32.png");browser.runtime.getURL("content-scripts/supportedFrame.css");})();'},
+            files: [...ui.flatMap(name => [jsFile(name), cssFile(name)]), jsFile('supportedFrame'), cssFile('supportedFrame'), ...esmEntries],
+            scripts: {
+                ...Object.fromEntries(ui.map(name => [jsFile(name), script(name)])),
+                [jsFile('supportedFrame')]: '(()=>{void import(browser.runtime.getURL("content-scripts/chunks/supportedFrame.esm.js"));})();',
+                'content-scripts/chunks/content.esm.js': 'export async function __fluentReadBoot(){}',
+                'content-scripts/chunks/neteaseMailFrame.esm.js': 'export async function __fluentReadBoot(){}',
+                'content-scripts/chunks/videoSubtitleFrame.esm.js': 'export async function __fluentReadBoot(){}',
+                'content-scripts/chunks/supportedFrame.esm.js': 'export async function __fluentReadBoot(){browser.runtime.getURL("icon/32.png");browser.runtime.getURL("content-scripts/supportedFrame.css");}',
+            },
         };
     }
 
@@ -243,10 +257,10 @@ describe('frame UI CSS artifact contract', () => {
     it('MV2 精确路径不能被缺失、重复、对象或通配符资源替代', async () => {
         const {verifyFrameUiStyles} = await verifier();
         for (const rules of [
-            [cssFile('content')],
-            [cssFile('content'), cssFile('neteaseMailFrame'), cssFile('neteaseMailFrame')],
-            [cssFile('content'), {resources: [cssFile('neteaseMailFrame')]}],
-            [cssFile('content'), 'content-scripts/netease*.css'],
+            [cssFile('content'), 'content-scripts/chunks/*.js'],
+            [cssFile('content'), cssFile('neteaseMailFrame'), cssFile('neteaseMailFrame'), 'content-scripts/chunks/*.js'],
+            [cssFile('content'), {resources: [cssFile('neteaseMailFrame')]}, 'content-scripts/chunks/*.js'],
+            [cssFile('content'), 'content-scripts/netease*.css', 'content-scripts/chunks/*.js'],
         ]) {
             const {manifest, files, scripts} = fixture(2);
             manifest.web_accessible_resources = rules;
@@ -256,16 +270,18 @@ describe('frame UI CSS artifact contract', () => {
 
     it('supported frame 只保留 edX 消费的样式，拒绝缺失资源、过宽的 WAR 或通用 Shadow CSS 加载器', async () => {
         const {verifyFrameUiStyles} = await verifier();
+        const supportedEsm = 'content-scripts/chunks/supportedFrame.esm.js';
         const edits: ((value: FrameFixture) => void)[] = [
             value => {value.files.splice(value.files.indexOf(cssFile('supportedFrame')), 1);},
             value => {value.manifest.web_accessible_resources.pop();},
             value => {value.manifest.web_accessible_resources[value.manifest.web_accessible_resources.length - 1] = {resources: [cssFile('supportedFrame')], matches: [...sharedMatches], use_dynamic_url: false};},
             value => {value.manifest.web_accessible_resources.push({resources: [cssFile('supportedFrame')], matches: [...sharedMatches]});},
             value => {value.manifest.web_accessible_resources.push({resources: ['content-scripts/supported*.css'], matches: [...sharedMatches]});},
-            value => {value.scripts[jsFile('supportedFrame')] = '(()=>{browser.runtime.getURL("icon/32.png");})();';},
-            value => {value.scripts[jsFile('supportedFrame')] += ';q.runtime.getURL("/content-scripts/other.css")';},
+            value => {value.scripts[supportedEsm] = 'export async function __fluentReadBoot(){browser.runtime.getURL("icon/32.png");}';},
+            value => {value.scripts[supportedEsm] += ';q.runtime.getURL("/content-scripts/other.css")';},
+            value => {value.scripts[jsFile('supportedFrame')] += ';globalThis.__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__="x";';},
             ...['WXT Shadow Root Reset', 'wxt-shadow-root-document-styles', 'Failed to load styles @'].map(marker =>
-                (value: FrameFixture) => {value.scripts[jsFile('supportedFrame')] += JSON.stringify(marker);}),
+                (value: FrameFixture) => {value.scripts[supportedEsm] += JSON.stringify(marker);}),
             value => {delete value.scripts[jsFile('supportedFrame')];},
         ];
         for (const edit of edits) {
@@ -275,6 +291,26 @@ describe('frame UI CSS artifact contract', () => {
         const value = fixture(2);
         value.manifest.web_accessible_resources.push(cssFile('supportedFrame'));
         expect(() => verifyFrameUiStyles(value.manifest, value.files, value.scripts, 'Firefox')).toThrow(/共用子 frame/u);
+    });
+
+    it('共享内容脚本 chunks 必须声明稳定 WAR、保留 4 个 ESM 入口且不得包含 :html:wxt:', async () => {
+        const {verifySharedContentScriptChunks} = await verifier();
+        const edits: ((value: FrameFixture) => void)[] = [
+            value => {value.manifest.web_accessible_resources.splice(2, 1);},
+            value => {
+                const rule = value.manifest.web_accessible_resources[2];
+                if (typeof rule !== 'string') rule.use_dynamic_url = true;
+            },
+            value => {value.files.splice(value.files.indexOf('content-scripts/chunks/videoSubtitleFrame.esm.js'), 1);},
+            value => {value.scripts['content-scripts/chunks/content.esm.js'] += 'const bad = "ext:html:wxt:content-script-started";';},
+        ];
+        for (const edit of edits) {
+            const value = fixture(3); edit(value);
+            expect(() => verifySharedContentScriptChunks(value.manifest, value.files, value.scripts, 'Chrome')).toThrow();
+        }
+        const mv2Missing = fixture(2);
+        mv2Missing.manifest.web_accessible_resources = mv2Missing.manifest.web_accessible_resources.filter(r => r !== 'content-scripts/chunks/*.js');
+        expect(() => verifySharedContentScriptChunks(mv2Missing.manifest, mv2Missing.files, mv2Missing.scripts, 'Firefox')).toThrow(/content-scripts\/chunks\/\*\.js/u);
     });
 
     it('保留旧入口范围门禁并拒绝 UI CSS 自动注入与来源回退', async () => {
@@ -323,6 +359,11 @@ describe('Safari unsigned delivery contract', () => {
     function writeDomRuntime(directory: string) {
         writeFileSync(resolve(directory, 'offscreen.html'), domPage);
         writeFileSync(resolve(directory, 'dom-runtime.js'), 'sharedDomRuntime();');
+        mkdirSync(resolve(directory, 'content-scripts/chunks'), {recursive: true});
+        writeFileSync(resolve(directory, 'content-scripts/chunks/content.esm.js'), 'export async function __fluentReadBoot(){}');
+        writeFileSync(resolve(directory, 'content-scripts/chunks/supportedFrame.esm.js'), 'export async function __fluentReadBoot(){browser.runtime.getURL("content-scripts/supportedFrame.css");}');
+        writeFileSync(resolve(directory, 'content-scripts/chunks/neteaseMailFrame.esm.js'), 'export async function __fluentReadBoot(){}');
+        writeFileSync(resolve(directory, 'content-scripts/chunks/videoSubtitleFrame.esm.js'), 'export async function __fluentReadBoot(){}');
     }
 
     type SafariTargetIdentity = {
@@ -558,6 +599,7 @@ describe('Safari unsigned delivery contract', () => {
             {...manifest, browser_specific_settings: {safari: {strict_min_version: '15.0'}}},
             {...manifest, key: 'chromium-id'},
             {...manifest, content_scripts: []},
+            {...manifest, web_accessible_resources: ['popup.html']},
             {...manifest, browser_action: undefined},
         ]) expect(() => verifySafariManifest(invalid)).toThrow();
         expect(readFileSync(resolve(PROJECT_ROOT, 'entrypoints/background.ts'), 'utf8')).toContain('safari: false');
@@ -721,7 +763,18 @@ describe('Safari unsigned delivery contract', () => {
             writeFileSync(resolve(directory, 'content.js'), 'sharedContent();');
             writeDomRuntime(directory);
             const verified = await verifySafariBuild(directory);
-            expect(verified).toEqual(expect.objectContaining({extension: directory, version: '0.0.38', checkedReferences: 6, artifactCount: 7}));
+            expect(verified).toEqual(expect.objectContaining({extension: directory, version: '0.0.38', checkedReferences: 10, artifactCount: 11}));
+            writeFileSync(resolve(directory, 'content-scripts/chunks/content.esm.js'), 'const stripped=true;');
+            await expect(verifySafariBuild(directory)).rejects.toThrow('__fluentReadBoot');
+            writeFileSync(resolve(directory, 'content-scripts/chunks/content.esm.js'), 'export async function __fluentReadBoot(){return ":html:wxt:content-script-started";}');
+            await expect(verifySafariBuild(directory)).rejects.toThrow(':html:wxt:');
+            writeDomRuntime(directory);
+            writeFileSync(resolve(directory, 'content-scripts/chunks/supportedFrame.esm.js'), 'export async function __fluentReadBoot(){}');
+            await expect(verifySafariBuild(directory)).rejects.toThrow('supportedFrame.css');
+            writeDomRuntime(directory);
+            rmSync(resolve(directory, 'content-scripts/chunks/videoSubtitleFrame.esm.js'));
+            await expect(verifySafariBuild(directory)).rejects.toThrow('ENOENT');
+            writeDomRuntime(directory);
             writeFileSync(resolve(directory, 'content.js'), 'changedSharedContent();');
             const changed = await verifySafariBuild(directory);
             expect(changed.manifestSha256).toBe(verified.manifestSha256);

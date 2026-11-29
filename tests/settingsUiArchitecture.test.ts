@@ -121,9 +121,9 @@ describe('options UI composition architecture', () => {
     // awaits the selected resources and rechecks them before mounting. Detailed
     // timing, exit and hydration behavior is exercised in popupBootstrap.test.ts.
     expect(optionsEntry).toMatch(/const language = config\.uiLanguage,\s*font = config\.interfaceFont/u)
-    expect(optionsEntry).toContain('language === preparedLanguage ? undefined : ensureUiLanguageBundle(language)')
+    expect(optionsEntry).toContain('language === preparedLanguage ? undefined : prepareUiLanguageBundleForBoot(language)')
     expect(optionsEntry).toContain('font === preparedFont ? undefined : prepareInterfaceFont(font)')
-    expect(optionsEntry).toMatch(/await Promise\.all\(\[[\s\S]*?ensureUiLanguageBundle\(language\)[\s\S]*?prepareInterfaceFont\(font\)[\s\S]*?\]\)/u)
+    expect(optionsEntry).toMatch(/await Promise\.all\(\[[\s\S]*?prepareUiLanguageBundleForBoot\(language\)[\s\S]*?prepareInterfaceFont\(font\)[\s\S]*?\]\)/u)
     expect(optionsEntry).toMatch(/\} while \(preparedLanguage !== config\.uiLanguage \|\| preparedFont !== config\.interfaceFont\)[\s\S]*?app\.mount\(selector\)/u)
     expect(optionsEntry).not.toContain('element-plus/dist/index.css')
     expect(sections).toContain('const visitedSections = ref(new Set<string>())')

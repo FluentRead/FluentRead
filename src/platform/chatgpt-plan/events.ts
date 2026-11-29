@@ -79,6 +79,11 @@ function parseFrame(frame: string): EventRecord | undefined {
     return event;
 }
 
+function isFailureEvent(event: EventRecord, result: EventRecord | undefined): boolean {
+    return event.type === 'error' || event.type === 'response.failed' || event.type === 'response.incomplete'
+        || result?.status === 'failed' || result?.status === 'incomplete';
+}
+
 /**
  * 按帧发布实时事件；即使已有 text delta，也必须收到 response.completed 才算成功。
  * 迭代器停止、取消或终止异常都会取消 reader，释放本机助手的上游流。
@@ -104,6 +109,7 @@ export async function* streamChatGPTPlanEvents(response: Response, signal?: Abor
     const onAbort = () => { void reader.cancel().catch(() => undefined); };
     signal?.addEventListener('abort', onAbort, {once: true});
     let buffer = '';
+    const boundaryPattern = /\r?\n\r?\n|\r\r/gu;
     try {
         while (true) {
             abortIfNeeded(signal);
@@ -113,15 +119,16 @@ export async function* streamChatGPTPlanEvents(response: Response, signal?: Abor
             try { text = chunk.done ? decoder.decode() : decoder.decode(chunk.value, {stream: true}); }
             catch { throw new ChatGPTPlanResponseError('ChatGPT 返回了无效的 UTF-8 事件流。'); }
             buffer += text;
+            let cursor = 0;
+            boundaryPattern.lastIndex = 0;
             let boundary: RegExpExecArray | null;
-            while ((boundary = /\r?\n\r?\n|\r\r/u.exec(buffer))) {
-                if (boundary.index > 8_000_000) throw new ChatGPTPlanResponseError('ChatGPT 返回的单个流事件过大，已停止读取。');
-                const event = parseFrame(buffer.slice(0, boundary.index));
-                buffer = buffer.slice(boundary.index + boundary[0].length);
+            while ((boundary = boundaryPattern.exec(buffer))) {
+                if (boundary.index - cursor > 8_000_000) throw new ChatGPTPlanResponseError('ChatGPT 返回的单个流事件过大，已停止读取。');
+                const event = parseFrame(buffer.slice(cursor, boundary.index));
+                cursor = boundary.index + boundary[0].length;
                 if (!event) continue;
                 const result = record(event.response);
-                if (event.type === 'error' || event.type === 'response.failed' || event.type === 'response.incomplete'
-                    || result?.status === 'failed' || result?.status === 'incomplete') throw responseError(event);
+                if (isFailureEvent(event, result)) throw responseError(event);
                 if (event.type === 'response.completed') {
                     if (!result || result.status !== 'completed' || !Array.isArray(result.output)) {
                         throw new ChatGPTPlanResponseError('ChatGPT 完成事件缺少完整响应，部分响应不会作为译文提交。');
@@ -135,9 +142,17 @@ export async function* streamChatGPTPlanEvents(response: Response, signal?: Abor
                 }
                 yield event;
             }
+            if (cursor > 0) buffer = buffer.slice(cursor);
             // 单个事件有界，避免畸形无限行让扩展持续保留无用响应；完整输出仍可跨事件传输。
             if (buffer.length > 8_000_000) throw new ChatGPTPlanResponseError('ChatGPT 返回的单个流事件过大，已停止读取。');
-            if (chunk.done) throw new ChatGPTPlanResponseError('ChatGPT 响应流提前中断，部分响应不会作为译文提交；请重试。', 'response', true);
+            if (chunk.done) {
+                if (buffer.trim()) {
+                    let event: EventRecord | undefined;
+                    try { event = parseFrame(buffer); } catch { event = undefined; }
+                    if (event && isFailureEvent(event, record(event.response))) throw responseError(event);
+                }
+                throw new ChatGPTPlanResponseError('ChatGPT 响应流提前中断，部分响应不会作为译文提交；请重试。', 'response', true);
+            }
         }
     } finally {
         signal?.removeEventListener('abort', onAbort);

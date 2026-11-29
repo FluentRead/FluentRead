@@ -16,7 +16,7 @@ const ports = vi.hoisted(() => ({config: {} as Record<string, unknown>, listener
 vi.mock('@/src/app/content/htmlMediaFrame', () => ({startHtmlMediaFrameApp: ports.htmlFrame}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(),
     subscribeConfig: (fn: (next: Record<string, unknown>) => void) => {ports.listeners.add(fn);return () => ports.listeners.delete(fn);}}));
-vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.language}));
+vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.language, prepareUiLanguageBundleForBoot: ports.language}));
 vi.mock('@/src/features/video-subtitle/content/htmlMedia', async () => {
     const actual = await vi.importActual<typeof import('@/src/features/video-subtitle/content/htmlMedia')>('@/src/features/video-subtitle/content/htmlMedia');
     return {

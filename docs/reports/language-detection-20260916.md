@@ -87,17 +87,17 @@
 
 生产 Chrome MV3 产物，临时 Edge profile，`launchMode=macos-background-cdp`，`focusPolicy=launchservices-no-foreground`，`windowPlacement.mode=background-visible-no-focus`，`browserFrontmost=false`，控制台错误 0。页面与译文来自本地回环夹具，只证明扩展判断链、DOM 状态和请求计数，**不代表真实翻译服务质量**；未进行 Firefox 实机和真实供应商验证。
 
-- 新增 `--multilingual-same-target`：de/pt/it/fr/en/ru/ja/ko/zh-Hans 各自的同目标段落和标题在悬浮、全文中零请求、零译文节点；相邻外语悬浮 `[1,0,1,0]`、全文 `[1,0,1]`；GitHub `li > a` 提交链接 href 不变；宿主 `lang="en"`；全文会话中把同目标段落改写为外语后重新请求；恢复后原文不变。同一页面从德文目标切到英文目标后德文正文被请求、英文保留；以简体为目标并排除德文时德文零请求。[报告](./language-detection-20260916/browser-report.json)
-- 既有中文模式复跑：英文↔简繁、简繁互译的悬浮与全文 8 组 `[1,0,1]`，15 条同语言评论零请求，动态重识别通过。[摘要](./language-detection-20260916/browser-chinese-summary.json)
-- 既有排除语言模式复跑：5 个页面用例与设置界面检查通过。[摘要](./language-detection-20260916/browser-excluded-summary.json)
+- 新增 `--multilingual-same-target`：de/pt/it/fr/en/ru/ja/ko/zh-Hans 各自的同目标段落和标题在悬浮、全文中零请求、零译文节点；相邻外语悬浮 `[1,0,1,0]`、全文 `[1,0,1]`；GitHub `li > a` 提交链接 href 不变；宿主 `lang="en"`；全文会话中把同目标段落改写为外语后重新请求；恢复后原文不变。同一页面从德文目标切到英文目标后德文正文被请求、英文保留；以简体为目标并排除德文时德文零请求。报告（`./language-detection-20260916/browser-report.json`，已归档至 Git 历史）
+- 既有中文模式复跑：英文↔简繁、简繁互译的悬浮与全文 8 组 `[1,0,1]`，15 条同语言评论零请求，动态重识别通过。摘要（`./language-detection-20260916/browser-chinese-summary.json`，已归档至 Git 历史）
+- 既有排除语言模式复跑：5 个页面用例与设置界面检查通过。摘要（`./language-detection-20260916/browser-excluded-summary.json`，已归档至 Git 历史）
 
-![简体中文目标：同目标段落与提交链接保留，外语与动态改写段落翻译](./language-detection-20260916/multilingual-zh-Hans.png)
+（图片已归档至 Git 历史：简体中文目标：同目标段落与提交链接保留，外语与动态改写段落翻译，原路径 `./language-detection-20260916/multilingual-zh-Hans.png`）
 
-![日文目标：GPT-6 Sol 日文正文保留](./language-detection-20260916/multilingual-ja.png)
+（图片已归档至 Git 历史：日文目标：GPT-6 Sol 日文正文保留，原路径 `./language-detection-20260916/multilingual-ja.png`）
 
 ## 识别器评估
 
-同一套语料：校准语料 217 条（阈值依据）、留出语料 94 条（首次测量发现加泰罗尼亚语、南非荷兰语误跳，据此加入相近语言反证，此后不再是完全独立样本）、第二份留出语料 61 条（规则确定后编写，只测量）。每个文本对 52 个目录目标逐一判断。数字只代表这些由项目编写的文本，不是通用准确率。[完整数据](./language-detection-20260916/detector-report.json)
+同一套语料：校准语料 217 条（阈值依据）、留出语料 94 条（首次测量发现加泰罗尼亚语、南非荷兰语误跳，据此加入相近语言反证，此后不再是完全独立样本）、第二份留出语料 61 条（规则确定后编写，只测量）。每个文本对 52 个目录目标逐一判断。数字只代表这些由项目编写的文本，不是通用准确率。完整数据（`./language-detection-20260916/detector-report.json`，已归档至 Git 历史）
 
 | 候选（实测） | 校准：同目标跳过 / 误跳 | 留出 | 第二份留出 | 单次判断中位 / p95 |
 | --- | --- | --- | --- | --- |

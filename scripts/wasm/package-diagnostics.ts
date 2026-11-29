@@ -124,3 +124,13 @@ export function packageWasmDiagnostics(root: string, sourcePath: string, fileNam
     fs.writeFileSync(output, instrumentWasmDiagnostics(source, runtime, adapter));
     return output;
 }
+
+/** 为经 `-sDYNAMIC_EXECUTION=0` 编译且已通过 CSP 校验的自定义最小化 ONNX `.mjs` 胶水注入 stderr 诊断分级适配器。 */
+export function packageOverrideOnnxDiagnostics(root: string, sourcePath: string, fileName: string): string {
+    const adapter = fs.readFileSync(path.resolve(root, 'scripts/wasm/diagnostics.js'), 'utf8');
+    const original = fs.readFileSync(sourcePath, 'utf8');
+    const output = path.resolve(root, '.wxt/packaged-wasm', `override-${fileName}`);
+    fs.mkdirSync(path.dirname(output), {recursive: true});
+    fs.writeFileSync(output, instrumentWasmDiagnostics(original, 'onnx', adapter));
+    return output;
+}

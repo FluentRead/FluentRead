@@ -26,6 +26,9 @@ export const SHARED_CONTENT_SCRIPT_NAMES: ReadonlySet<string> = new Set([
 const SHADOW_UI_CONTENT_SCRIPT_NAMES = new Set(['content', 'neteaseMailFrame']);
 const VIRTUAL_ISOLATED_CS_PREFIX = '\0virtual:wxt-content-script-isolated-world-entrypoint?';
 const WXT_SHADOW_ROOT_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]content-script-ui[\\/]shadow-root\.mjs$/u;
+const WXT_CUSTOM_EVENTS_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]internal[\\/]custom-events\.mjs$/u;
+const WXT_CONTENT_SCRIPT_CONTEXT_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]content-script-context\.mjs$/u;
+const WXT_LOCATION_WATCHER_MODULE = /[\\/]wxt[\\/]dist[\\/]utils[\\/]internal[\\/]location-watcher\.mjs$/u;
 const SUBFRAME_CATALOG_HOSTS: Readonly<Record<string, readonly string[]>> = {
     neteaseMailFrame: ['mail.163.com', 'mail.126.com', 'mail.yeah.net'],
     supportedFrame: ['hf.space', 'disqus.com', 'www.kaggleusercontent.com', 'mail.qq.com', 'courses.edx.org'],
@@ -47,6 +50,7 @@ function isAllBridgesOrWorklet(entrypoints: readonly {name?: string}[]): boolean
 const NON_CONTENT_SCRIPT_PLUGIN_NAMES = new Set([
     'fluentread-shared-onnx',
     'fluentread-kokoro-transformers',
+    'fluentread-transformers-v3-slim',
     'fluentread-kokoro-phonemizer',
     'fluentread-fontkit-slim',
     'fluentread-ai-sdk-gateway-stub',
@@ -417,16 +421,15 @@ function normalizeModulePath(value: string): string {
 
 function buildClassicContentScriptLoader(name: string, esmEntryPath: string, isProduction: boolean): string {
     const esmLiteral = JSON.stringify(esmEntryPath);
-    const loadEsm = `void import(r.getURL(${esmLiteral})).catch(e=>{if(r.id)throw e;});`;
+    const guardRuntime = 'let r,id;try{r=(typeof browser!=="undefined"?browser:chrome)?.runtime;id=r?.id;}catch{}if(!id)return;';
+    const loadEsm = `let u;try{u=r.getURL(${esmLiteral});}catch{return;}void import(u).then(m=>{if(typeof m?.__fluentReadBoot!=="function")throw new Error("Missing __fluentReadBoot");return m.__fluentReadBoot();}).catch(e=>{try{if(!r?.id||globalThis.location?.origin==="null")return;}catch{return;}throw e;});`;
     if (SHADOW_UI_CONTENT_SCRIPT_NAMES.has(name)) {
         const cssLiteral = JSON.stringify(`/content-scripts/${name}.css`);
         const warnFn = isProduction ? '()=>{}' : 'console.warn.bind(console)';
-        return `(()=>{const r=(typeof browser!=="undefined"?browser:chrome)?.runtime;if(!r?.id)return;const w=${warnFn};(globalThis.__FLUENTREAD_CONTENT_UI_CSS__??={})[${JSON.stringify(name)}]={reset:"/* WXT Shadow Root Reset */ :host{all:initial !important;}",loadCss:async()=>{const u=r.getURL(${cssLiteral});try{return await(await fetch(u)).text()}catch(e){w(\`Failed to load styles @ \${u}\`,e);return""}}};${loadEsm}})();\n`;
+        const loadCssFn = `async()=>{let u="";try{if(!r?.id)return"";u=r.getURL(${cssLiteral});const res=await fetch(u);if(!res.ok)throw new Error(\`HTTP \${res.status}\`);return await res.text();}catch(e){let a=false;try{a=Boolean(r?.id);}catch{}if(a)w(\`Failed to load styles @ \${u}\`,e);return"";}}`;
+        return `(()=>{${guardRuntime}const w=${warnFn};(globalThis.__FLUENTREAD_CONTENT_UI_CSS__??={})[${JSON.stringify(name)}]={reset:"/* WXT Shadow Root Reset */ :host{all:initial !important;}",loadCss:${loadCssFn}};${loadEsm}})();\n`;
     }
-    if (name === 'supportedFrame') {
-        return `(()=>{const r=(typeof browser!=="undefined"?browser:chrome)?.runtime;if(!r?.id)return;globalThis.__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__=r.getURL("content-scripts/supportedFrame.css");${loadEsm}})();\n`;
-    }
-    return `(()=>{const r=(typeof browser!=="undefined"?browser:chrome)?.runtime;if(!r?.id)return;${loadEsm}})();\n`;
+    return `(()=>{${guardRuntime}${loadEsm}})();\n`;
 }
 
 function collectReachableChunkCss(
@@ -471,6 +474,17 @@ export function sharedContentScriptBuildPlugin(
     const resetLine = 'if (!options.inheritStyles) css.push(`/* WXT Shadow Root Reset */ :host{all:initial !important;}`);';
     const loadCallLine = 'const entryCss = await loadCss();';
     const loadDeclPattern = /async function loadCss\(\)\s*\{\s*const url = browser\.runtime\.getURL\(`\/content-scripts\/\$\{import\.meta\.env\.ENTRYPOINT\}\.css`\);/u;
+    const virtualIifeStart = 'const result = (async () => {';
+    const virtualInitPlugins = 'initPlugins();';
+    const virtualIifeEnd = '})();';
+    const virtualDefaultExport = 'export { result as default };';
+    const customEventSuper = 'super(WxtLocationChangeEvent.EVENT_NAME, {});';
+    const customEventCtor = 'constructor(newUrl, oldUrl) {';
+    const uniqueEventDeclPattern = /function getUniqueEventName\(eventName\)\s*\{\s*return `\$\{browser\?\.runtime\?\.id\}:\$\{import\.meta\.env\.ENTRYPOINT\}:\$\{eventName\}`;\s*\}/u;
+    const ctxAddListenerCall = 'type.startsWith("wxt:") ? getUniqueEventName(type) : type';
+    const ctxStopOldPattern = /stopOldScripts\(\)\s*\{\s*document\.dispatchEvent\(new CustomEvent\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE,([\s\S]*?)type:\s*ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE,/u;
+    const ctxListenNewerPattern = /listenForNewerScripts\(\)\s*\{\s*const cb = \(event\) => \{([\s\S]*?)document\.addEventListener\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE, cb\);\s*this\.onInvalidated\(\(\) => document\.removeEventListener\(ContentScriptContext\.SCRIPT_STARTED_MESSAGE_TYPE, cb\)\);\s*\}/u;
+    const locationWatcherEvent = 'new WxtLocationChangeEvent(newUrl, lastUrl)';
 
     return {
         name: 'fluentread-shared-content-scripts',
@@ -480,13 +494,64 @@ export function sharedContentScriptBuildPlugin(
                 if (id.startsWith(VIRTUAL_ISOLATED_CS_PREFIX)) {
                     const inputPath = normalizeModulePath(id.slice(VIRTUAL_ISOLATED_CS_PREFIX.length));
                     const entryName = inputPathToName.get(inputPath);
-                    if (!entryName || !code.includes('import.meta.env.ENTRYPOINT')) return null;
+                    if (!entryName) return null;
+                    if (!code.includes('import.meta.env.ENTRYPOINT')
+                        || !code.includes(virtualIifeStart)
+                        || !code.includes(virtualInitPlugins)
+                        || !code.includes(virtualIifeEnd)
+                        || !code.includes(virtualDefaultExport)) {
+                        throw new Error('WXT content-script-isolated-world-entrypoint.mjs 结构已变化，无法安全生成可重入启动入口');
+                    }
+                    const transformed = code
+                        .replaceAll('import.meta.env.ENTRYPOINT', JSON.stringify(entryName))
+                        .replace(virtualIifeStart, 'let __frPluginsInitialized = false;\nexport async function __fluentReadBoot() {')
+                        .replace(virtualInitPlugins, 'if (!__frPluginsInitialized) { __frPluginsInitialized = true; initPlugins(); }')
+                        .replace(virtualIifeEnd, '}')
+                        .replace(virtualDefaultExport, 'export default __fluentReadBoot;');
+                    return {code: transformed, map: null};
+                }
+                const cleanId = id.split('?', 1)[0] ?? id;
+                if (WXT_CUSTOM_EVENTS_MODULE.test(cleanId)) {
+                    if (!code.includes(customEventCtor) || !code.includes(customEventSuper) || !uniqueEventDeclPattern.test(code)) {
+                        throw new Error('WXT custom-events.mjs 结构已变化，无法安全修复共享内容脚本事件命名空间');
+                    }
+                    const transformed = code
+                        .replace(customEventCtor, 'constructor(newUrl, oldUrl, contentScriptName) {')
+                        .replace(
+                            customEventSuper,
+                            'super(contentScriptName ? getUniqueEventName("wxt:locationchange", contentScriptName) : WxtLocationChangeEvent.EVENT_NAME, {});',
+                        )
+                        .replace(
+                            uniqueEventDeclPattern,
+                            'function getUniqueEventName(eventName, contentScriptName = "content") {\n\treturn `${browser?.runtime?.id}:${contentScriptName}:${eventName}`;\n}',
+                        );
+                    return {code: transformed, map: null};
+                }
+                if (WXT_CONTENT_SCRIPT_CONTEXT_MODULE.test(cleanId)) {
+                    if (!code.includes(ctxAddListenerCall) || !ctxStopOldPattern.test(code) || !ctxListenNewerPattern.test(code)) {
+                        throw new Error('WXT content-script-context.mjs 结构已变化，无法安全修复共享内容脚本上下文事件命名空间');
+                    }
+                    const transformed = code
+                        .replace(ctxAddListenerCall, 'type.startsWith("wxt:") ? getUniqueEventName(type, this.contentScriptName) : type')
+                        .replace(
+                            ctxStopOldPattern,
+                            'stopOldScripts() {\n\t\tconst __frStartedType = getUniqueEventName("wxt:content-script-started", this.contentScriptName);\n\t\tdocument.dispatchEvent(new CustomEvent(__frStartedType,$1type: __frStartedType,',
+                        )
+                        .replace(
+                            ctxListenNewerPattern,
+                            'listenForNewerScripts() {\n\t\tconst __frStartedType = getUniqueEventName("wxt:content-script-started", this.contentScriptName);\n\t\tconst cb = (event) => {$1document.addEventListener(__frStartedType, cb);\n\t\tthis.onInvalidated(() => document.removeEventListener(__frStartedType, cb));\n\t}',
+                        );
+                    return {code: transformed, map: null};
+                }
+                if (WXT_LOCATION_WATCHER_MODULE.test(cleanId)) {
+                    if (!code.includes(locationWatcherEvent)) {
+                        throw new Error('WXT location-watcher.mjs 结构已变化，无法安全透传共享内容脚本名称');
+                    }
                     return {
-                        code: code.replaceAll('import.meta.env.ENTRYPOINT', JSON.stringify(entryName)),
+                        code: code.replaceAll(locationWatcherEvent, 'new WxtLocationChangeEvent(newUrl, lastUrl, ctx.contentScriptName)'),
                         map: null,
                     };
                 }
-                const cleanId = id.split('?', 1)[0] ?? id;
                 if (!WXT_SHADOW_ROOT_MODULE.test(cleanId)) return null;
                 if (!code.includes(resetLine) || !code.includes(loadCallLine) || !loadDeclPattern.test(code)) {
                     throw new Error('WXT shadow-root.mjs 结构已变化，无法安全适配共享内容脚本样式加载器');
@@ -570,7 +635,8 @@ export function configureSharedContentScriptBuild(
     if (!isSharedContentScriptGroup(entrypoints)) return;
     const build = config.build ??= {};
     build.modulePreload = false;
-    const applyOutput = (container: {output?: unknown}): void => {
+    const applyOutput = (container: {output?: unknown; preserveEntrySignatures?: unknown}): void => {
+        container.preserveEntrySignatures = 'exports-only';
         const output = container.output ??= {};
         for (const target of (Array.isArray(output) ? output : [output]) as Record<string, unknown>[]) {
             target.entryFileNames = 'content-scripts/chunks/[name].esm.js';

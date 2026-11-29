@@ -848,15 +848,11 @@ describe('deep slim Layer 1 + Layer 2 edge branches and contracts', () => {
         });
         await expect(badRemoteLoader('fr-FR')).resolves.toBe(false);
 
-        // Invalid merged bundle from custom loadRemoteBase hits post-merge guard.
-        const ruDelta: DeltaUiLanguageBundle = {...koDelta, language: 'ru-RU'};
-        const badMergedLoader = createUiLanguageBundleLoader({
-            resolveUrl: p => `chrome-extension://id/${p}`,
-            fetch: async () => ({ok: true, status: 200, json: async () => ruDelta}),
-            warn,
-            loadRemoteBase: async () => ({messages: {x: 123 as unknown as string}, legacyText: {}, legacyPatterns: {early: [], late: []}}),
-        });
-        await expect(badMergedLoader('ru-RU')).resolves.toBe(false);
+        // Reject overly deep nested message catalogs in both validation and flattening.
+        let deepCatalog: Record<string, unknown> = {leaf: 'ok'};
+        for (let depth = 0; depth < 17; depth += 1) deepCatalog = {nested: deepCatalog};
+        expect(isNestedMessageCatalog(deepCatalog)).toBe(false);
+        expect(() => flattenMessageCatalog(deepCatalog as never)).toThrow(RangeError);
     });
 
     it('covers all subframeDomain URL parsing, IP/DNS validation, display resolution, and matcher cache branches', () => {

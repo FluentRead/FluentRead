@@ -394,4 +394,4 @@ async function createWorkerMangaInpainter(signal?:AbortSignal, progress?:(percen
     return {run:(patch,runSignal,onPreparing)=>mangaInferenceClient.request({type:'inpaint',patch},runSignal,(stage,percent)=>onPreparing?.(percent,stage==='initializing')),release:()=>mangaInferenceClient.release('inpaint')};
 }
 
-export const mangaInpaintingRuntime=createMangaInpaintingRuntime(createWorkerMangaInpainter);
+export const mangaInpaintingRuntime=/* @__PURE__ */ createMangaInpaintingRuntime(createWorkerMangaInpainter);

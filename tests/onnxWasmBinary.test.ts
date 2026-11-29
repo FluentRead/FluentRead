@@ -54,7 +54,7 @@ describe('compressed ONNX WASM loader', () => {
         expect(whisper).toContain("device: 'webgpu'");
         expect(whisper).toContain('withCompressedWasmBinary(wasm');
         const tts = workers[2]!;
-        expect(tts).toMatch(/paceLocalInitialization\(\(\) => wasm\s*\? withCompressedWasmBinary\(wasm,/u);
+        expect(tts).toMatch(/paceLocalInitialization\(\(\) => wasm && wasmUrl\.split\(\/\[\?#\]\/, 1\)\[0\]!\.endsWith\('\.gz'\)\s*\? withCompressedWasmBinary\(wasm,/u);
         expect(tts).not.toContain("device === 'wasm' && wasm");
 
         const wxt = source('wxt.config.ts');

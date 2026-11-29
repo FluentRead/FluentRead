@@ -6,7 +6,7 @@ const ports = vi.hoisted(() => ({config: {on: true, videoTranslationEnabled: tru
 }));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(),
     subscribeConfig: (callback: () => void) => {ports.listeners.add(callback); return () => ports.listeners.delete(callback);}}));
-vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.language}));
+vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.language, prepareUiLanguageBundleForBoot: ports.language}));
 vi.mock('@/src/features/video-subtitle/content/htmlMedia', async () => {
     const actual = await vi.importActual<typeof import('@/src/features/video-subtitle/content/htmlMedia')>('@/src/features/video-subtitle/content/htmlMedia');
     return {

@@ -11,7 +11,7 @@ import 'element-plus/es/components/base/style/css';
 import '@/src/ui/styles/interface-skins.css';
 import {config, configReady, getConfigHydrationStatus} from '@/src/services/config/store';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
-import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
+import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
 import {prepareInterfaceFont} from '@/src/ui/interfaceAppearance';
 import {translate} from '@/src/core/i18n';
 
@@ -34,7 +34,7 @@ export async function mountTranslationSidepanel(selector: string): Promise<void>
         do {
             const language = config.uiLanguage, font = config.interfaceFont;
             await Promise.all([
-                language === preparedLanguage ? undefined : ensureUiLanguageBundle(language),
+                language === preparedLanguage ? undefined : prepareUiLanguageBundleForBoot(language),
                 font === preparedFont ? undefined : prepareInterfaceFont(font),
             ]);
             if (exited) return;

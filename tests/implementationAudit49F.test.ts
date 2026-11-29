@@ -969,7 +969,7 @@ describe('49F real Vue partial construction disposal and retry', () => {
         vi.doUnmock('@/src/ui/i18n');
         vi.useFakeTimers();
         const bundle = deferred<boolean>();
-        vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: () => bundle.promise}));
+        vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: () => bundle.promise, prepareUiLanguageBundleForBoot: () => bundle.promise}));
         const callbacks: Array<(config: any) => void> = [];
         const subscribed = new Set<unknown>();
         const stops: Mock<() => void>[] = [];
@@ -1600,7 +1600,7 @@ describe('49F owned settings i18n client admission', () => {
     async function ownedStyleClient(initialStyle?: number) {
         vi.doUnmock('@/src/ui/i18n');
         const bundleGates = new Map<string, ReturnType<typeof deferred<boolean>>>();
-        vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: (language: string) => bundleGates.get(language)?.promise ?? Promise.resolve(true)}));
+        vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: (language: string) => bundleGates.get(language)?.promise ?? Promise.resolve(true), prepareUiLanguageBundleForBoot: (language: string) => bundleGates.get(language)?.promise ?? Promise.resolve(true)}));
         const Vue = await import('vue');
         const {Config} = await import('@/src/core/config/model');
         const appearance = await import('@/src/core/config/translationAppearance');

@@ -1,83 +1,216 @@
 <!--
  * @file src/features/writing-assistant/ui/WritingPopover.vue
- * 文件职责：将写作卡片与入口菜单定位在当前回复操作旁，保持与宿主编辑器的空间关系。
- * 主要内容：每次打开只选择一次展开方向，空间不足时限制在视口内；观察隔离入口的位置与宿主布局变化，过滤卡片自身反馈并合并重定位。
- * 模块边界：只管理布局和观察器生命周期，不读取正文、不保存偏好，也不触发模型请求。
+ * 文件职责：将写作面板安全定位在宿主入口或编辑框附近，并优先使用原生 Top-Layer 浮层避免被页面层级遮挡。
+ * 主要内容：基于 visualViewport 与 clientWidth 精确计算定位与宽度（不使用 100vw），随滚动空间动态上下翻转；仅在展开期间挂载滚动、视口变化和尺寸观察器，彻底移除整页 body MutationObserver；初始测量采用 opacity:0 并在定位完成后发出 positioned 事件，确保输入框可靠获得焦点。
+ * 模块边界：只管理浮层定位、Top-Layer 切换与观察器生命周期，不读取正文、不保存偏好，也不触发模型请求。
  -->
 <template>
-  <div v-show="active" ref="popover" class="writing-popover" :style="{left: `${left}px`, top: `${top}px`, width: `min(${width ?? 600}px, calc(100vw - 24px))`, visibility: positioned ? 'visible' : 'hidden'}"><slot /></div>
+  <div
+    v-show="active"
+    ref="popover"
+    class="writing-popover"
+    :popover="topLayerSupported ? 'manual' : undefined"
+    :style="{
+      left: `${left}px`,
+      top: `${top}px`,
+      width: `${popoverWidth}px`,
+      opacity: positioned ? '1' : '0',
+      pointerEvents: positioned ? 'auto' : 'none',
+    }"
+  >
+    <slot />
+  </div>
 </template>
 <script setup lang="ts">
-import {nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {nextTick, onBeforeUnmount, ref, watch} from 'vue';
+
 const props = defineProps<{active: boolean; anchor?: HTMLElement; width?: number}>();
+const emit = defineEmits<{positioned: []}>();
+
+const MARGIN = 12;
+const GAP = 8;
+
 const popover = ref<HTMLElement>();
-const left = ref(12); const top = ref(12); const positioned = ref(false);
+const left = ref(MARGIN);
+const top = ref(MARGIN);
+const popoverWidth = ref(props.width ?? 520);
+const positioned = ref(false);
+
+const topLayerSupported = typeof (HTMLElement.prototype as HTMLElement & {showPopover?: unknown}).showPopover === 'function'
+  && typeof (HTMLElement.prototype as HTMLElement & {hidePopover?: unknown}).hidePopover === 'function';
+
 let direction: 'above' | 'below' | undefined;
-let frame = 0; let observer: ResizeObserver | undefined;
-let anchorObserver: ResizeObserver | undefined; let layoutObserver: MutationObserver | undefined;
-let positionObserver: MutationObserver | undefined;
+let frame = 0;
 let disposed = false;
-const anchorAncestors = new Set<Element>();
-const abort = new AbortController();
+let activeAbort: AbortController | undefined;
+let resizeObserver: ResizeObserver | undefined;
+let anchorStyleObserver: MutationObserver | undefined;
+
+function supportsNativePopover(element: HTMLElement | undefined): element is HTMLElement & {showPopover(): void; hidePopover(): void} {
+  return Boolean(element
+    && typeof (element as HTMLElement & {showPopover?: unknown}).showPopover === 'function'
+    && typeof (element as HTMLElement & {hidePopover?: unknown}).hidePopover === 'function');
+}
+
+function isPopoverOpen(element: HTMLElement): boolean {
+  try {
+    return typeof element.matches === 'function' && element.matches(':popover-open');
+  } catch {
+    return false;
+  }
+}
+
+function syncTopLayer(open: boolean) {
+  const element = popover.value;
+  if (!supportsNativePopover(element)) return;
+  try {
+    if (open) {
+      if (!isPopoverOpen(element)) element.showPopover();
+    } else {
+      element.hidePopover();
+    }
+  } catch {
+    /* 宿主环境不支持或节点已脱离文档时平滑回退固定定位。 */
+  }
+}
+
+function viewportMetrics() {
+  const viewport = window.visualViewport;
+  const x = viewport?.offsetLeft ?? 0;
+  const y = viewport?.offsetTop ?? 0;
+  const width = viewport?.width ?? (document.documentElement?.clientWidth || window.innerWidth);
+  const height = viewport?.height ?? (document.documentElement?.clientHeight || window.innerHeight);
+  return {x, y, width, height};
+}
+
 function place() {
   frame = 0;
-  if (!props.active || !props.anchor?.isConnected || !popover.value) return;
-  const anchor = props.anchor.getBoundingClientRect(); const box = popover.value.getBoundingClientRect();
-  const viewport = window.visualViewport;
-  const x = viewport?.offsetLeft ?? 0; const y = viewport?.offsetTop ?? 0;
-  const width = viewport?.width ?? window.innerWidth; const height = viewport?.height ?? window.innerHeight;
-  const above = anchor.top - box.height - 8; const below = anchor.bottom + 8;
-  direction ??= above >= y + 12 || below + box.height > y + height - 12 ? 'above' : 'below';
-  left.value = Math.max(x + 12, Math.min(anchor.right - box.width, x + width - box.width - 12));
-  top.value = Math.max(y + 12, Math.min(direction === 'above' ? above : below, y + height - box.height - 12));
+  const {x, y, width, height} = viewportMetrics();
+  const maxWidth = Math.max(240, Math.floor(width - MARGIN * 2));
+  popoverWidth.value = Math.min(props.width ?? 520, maxWidth);
+
+  const box = popover.value!.getBoundingClientRect();
+  const boxWidth = box.width || popoverWidth.value;
+  const boxHeight = box.height || 0;
+  const minTop = y + MARGIN;
+  const maxBottom = y + height - MARGIN;
+  const maxLeft = Math.max(x + MARGIN, x + width - boxWidth - MARGIN);
+  const maxTop = Math.max(minTop, maxBottom - boxHeight);
+
+  if (!props.anchor?.isConnected) {
+    left.value = Math.round(Math.max(x + MARGIN, Math.min(x + (width - boxWidth) / 2, maxLeft)));
+    top.value = Math.round(Math.max(minTop, Math.min(y + (height - boxHeight) / 3, maxTop)));
+  } else {
+    const anchorRect = props.anchor.getBoundingClientRect();
+    const above = anchorRect.top - boxHeight - GAP;
+    const below = anchorRect.bottom + GAP;
+    const fitsAbove = above >= minTop;
+    const fitsBelow = below + boxHeight <= maxBottom;
+    const spaceAbove = anchorRect.top - minTop;
+    const spaceBelow = maxBottom - anchorRect.bottom;
+
+    if (!direction) {
+      direction = fitsAbove || (!fitsBelow && spaceAbove >= spaceBelow) ? 'above' : 'below';
+    } else if (direction === 'above' && !fitsAbove && fitsBelow) {
+      direction = 'below';
+    } else if (direction === 'below' && !fitsBelow && fitsAbove) {
+      direction = 'above';
+    } else if (!fitsAbove && !fitsBelow) {
+      direction = spaceAbove >= spaceBelow ? 'above' : 'below';
+    }
+
+    left.value = Math.round(Math.max(x + MARGIN, Math.min(anchorRect.right - boxWidth, maxLeft)));
+    top.value = Math.round(Math.max(minTop, Math.min(direction === 'above' ? above : below, maxTop)));
+  }
+
+  const wasPositioned = positioned.value;
   positioned.value = true;
+  if (!wasPositioned) emit('positioned');
 }
-function schedule() { if (!frame) frame = requestAnimationFrame(place); }
-function refreshAnchorAncestors() {
-  const next = new Set<Element>();
+
+function schedule() {
+  if (!disposed && props.active && !frame) frame = requestAnimationFrame(place);
+}
+
+function onScroll(event: Event) {
+  const path = event.composedPath();
+  if (path.some(node => node === popover.value || (node instanceof HTMLElement && node.id === 'fluent-read-writing-assistant'))) return;
+  schedule();
+}
+
+function detachTracking() {
+  activeAbort?.abort();
+  activeAbort = undefined;
+  resizeObserver?.disconnect();
+  resizeObserver = undefined;
+  anchorStyleObserver?.disconnect();
+  anchorStyleObserver = undefined;
+  if (frame) {
+    cancelAnimationFrame(frame);
+    frame = 0;
+  }
+}
+
+function attachTracking() {
+  detachTracking();
+  activeAbort = new AbortController();
+  const {signal} = activeAbort;
+  resizeObserver = new ResizeObserver(schedule);
+  resizeObserver.observe(popover.value!);
   if (props.anchor?.isConnected) {
-    for (let element: Element | null = props.anchor; element; element = element.parentElement) next.add(element);
+    resizeObserver.observe(props.anchor);
+    anchorStyleObserver = new MutationObserver(schedule);
+    anchorStyleObserver.observe(props.anchor, {attributes: true, attributeFilter: ['style']});
   }
-  for (const element of anchorAncestors) if (!next.has(element)) { anchorObserver!.unobserve(element); anchorAncestors.delete(element); }
-  for (const element of next) if (!anchorAncestors.has(element)) { anchorObserver!.observe(element); anchorAncestors.add(element); }
+  document.addEventListener('scroll', onScroll, {capture: true, passive: true, signal});
+  window.addEventListener('resize', schedule, {passive: true, signal});
+  window.visualViewport?.addEventListener('resize', schedule, {passive: true, signal});
+  window.visualViewport?.addEventListener('scroll', schedule, {passive: true, signal});
 }
-function isOwnUi(node: Node): boolean {
-  const element = node.nodeType === 1 ? node as Element : node.parentElement;
-  return Boolean(element && (element.closest('[data-fluent-read-ui]') || popover.value?.contains(element)));
-}
-function changesHostLayout(record: MutationRecord): boolean {
-  if (record.type === 'childList') {
-    const nodes = [...record.addedNodes, ...record.removedNodes];
-    // Surface 重新挂载同一入口也需跟随；卡片内部内容和定位 style 不触发宿主布局观察。
-    if (props.anchor && nodes.some(node => node === props.anchor || node.contains(props.anchor!))) return true;
-    return !isOwnUi(record.target) && nodes.some(node => !isOwnUi(node));
-  }
-  return !isOwnUi(record.target);
-}
-function trackHostLayout() {
-  layoutObserver?.disconnect(); anchorObserver?.disconnect(); positionObserver?.disconnect(); anchorAncestors.clear();
-  if (!props.active || !props.anchor) return;
-  anchorObserver ??= new ResizeObserver(schedule);
-  // 入口位于独立 Shadow DOM，网页的 subtree 观察看不到入口的定位更新。
-  positionObserver ??= new MutationObserver(schedule);
-  positionObserver.observe(props.anchor, {attributes: true, attributeFilter: ['style']});
-  layoutObserver ??= new MutationObserver(records => {
-    if (!records.some(changesHostLayout)) return;
-    refreshAnchorAncestors(); schedule();
-  });
-  refreshAnchorAncestors();
-  layoutObserver.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-hidden']});
-}
-watch(() => [props.active, props.anchor], async () => { positioned.value = false; direction = undefined; await nextTick(); if (disposed) return; trackHostLayout(); schedule(); }, {immediate: true});
-onMounted(() => {
-  observer = new ResizeObserver(schedule); observer.observe(popover.value!);
-  document.addEventListener('scroll', event => { if (event.composedPath().some(node => node instanceof HTMLElement && node.id === 'fluent-read-writing-assistant')) return; schedule(); }, {capture: true, passive: true, signal: abort.signal});
-  window.addEventListener('resize', schedule, {passive: true, signal: abort.signal});
-  window.visualViewport?.addEventListener('resize', schedule, {passive: true, signal: abort.signal});
-  window.visualViewport?.addEventListener('scroll', schedule, {passive: true, signal: abort.signal});
+
+watch(
+  () => [props.active, props.anchor, props.width] as const,
+  async () => {
+    positioned.value = false;
+    direction = undefined;
+    if (!props.active) {
+      detachTracking();
+      syncTopLayer(false);
+      return;
+    }
+    await nextTick();
+    if (disposed || !props.active) return;
+    syncTopLayer(true);
+    attachTracking();
+    schedule();
+  },
+  {immediate: true},
+);
+
+onBeforeUnmount(() => {
+  disposed = true;
+  detachTracking();
+  syncTopLayer(false);
 });
-onBeforeUnmount(() => { disposed = true; abort.abort(); observer?.disconnect(); anchorObserver?.disconnect(); positionObserver?.disconnect(); layoutObserver?.disconnect(); anchorAncestors.clear(); cancelAnimationFrame(frame); });
 </script>
 <style scoped>
-.writing-popover{position:fixed;z-index:2147483646;max-height:calc(100dvh - 24px);box-sizing:border-box;}
+.writing-popover {
+  position: fixed;
+  z-index: 2147483646;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  inset: auto;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  transition: opacity 0.1s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .writing-popover {
+    transition: none;
+  }
+}
 </style>

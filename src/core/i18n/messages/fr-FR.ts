@@ -35,6 +35,7 @@ import {localTranslationFrenchMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {toolbarActionMessages} from './toolbarAction';
+import {inputWritingMessages} from './inputWriting';
 
 import countForms from './count-forms.json';
 
@@ -45,6 +46,7 @@ export const frFRMessages = {
     "toolbar.click.translate": "Traduire / Restaurer",
     "toolbar.openPopup": "Ouvrir le panneau rapide",
     ...toolbarActionMessages['fr-FR'],
+    ...inputWritingMessages['fr-FR'],
     "settings.backup.includeContext": "Inclure le contexte du vocabulaire",
     "feedback.serviceHint": "Vérifiez la connexion ou le modèle du service choisi, puis réessayez.",
     "feedback.retryHint": "Réessayez dans un instant. Le texte source et votre sélection restent disponibles.",

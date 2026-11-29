@@ -393,7 +393,7 @@
       "tests/downloadProgressTransport.test.ts",
       "tests/ocrModelDownload.test.ts",
       "tests/writingCore.test.ts",
-      "tests/writingPreview.test.ts",
+      "tests/hotkeyConflicts.test.ts",
       "tests/writingEntryPlacement.test.ts",
       "tests/writingReference.test.ts",
       "tests/writingEditors.test.ts",

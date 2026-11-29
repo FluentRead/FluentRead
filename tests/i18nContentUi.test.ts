@@ -83,26 +83,26 @@ describe('content UI localization boundaries', () => {
         const passthrough = {setup: (_: unknown, {slots}: {slots: Vue.Slots}) => () => Vue.h('section', slots.default?.())};
         const empty = {render: () => null};
         const mounted = ui.mount('src/features/settings/ui/WritingSettings.vue', {config}, {
-            'element-plus': {ElMessage: {warning: vi.fn()}},
+            'element-plus': {ElMessage: {warning: vi.fn(), success: vi.fn()}},
+            '@element-plus/icons-vue': {Edit: empty},
             '@/src/core/config/catalog': catalog, '@/src/core/config/harness': harness, '@/src/core/config/customOpenAI': customOpenAI,
             '@/src/core/config/writing': writing,
-            '@/src/core/hotkey': {canonicalizeHotkey: () => '', parseHotkey: () => ({isValid: false, modifiers: []}), resolveConfiguredHotkey: () => ''},
-            '@/src/core/config/areaTranslation': {resolveAreaTranslationHotkey: () => ''},
-            '@/src/core/config/clickSelection': {resolveReservedClickSelectionHotkey: () => ''},
-            '@/src/core/config/paragraphCopy': {resolveParagraphCopyHotkey: () => ''},
-            '@/src/core/config/sectionTranslation': {resolveSectionTranslationHotkey: () => ''},
-            '@/src/core/config/videoSubtitleShortcut': {resolveVideoSubtitleModeHotkey: () => ''},
-            '@/src/core/config/commandPalette': {resolveCommandPaletteHotkey: () => ''},
-            '@/src/core/config/quickTranslation': {findEnabledQuickTranslationHotkeyConflict: () => undefined, inputBoxTranslationTriggerHotkey: () => '', quickTranslationActionKey: () => 'hover'},
+            '@/src/core/hotkey': {canonicalizeHotkey: () => '', parseHotkey: () => ({isValid: false, modifiers: [], displayName: ''})},
+            '@/src/core/config/hotkeyConflicts': {findHotkeyConflict: () => null},
             '@/src/core/config/serviceAvailability': {markDisabledTranslationServices},
-            '@/src/core/config/writingReadiness': {resolveWritingReadiness: () => ({supported: true, message: '', issue: ''})},
+            '@/src/core/config/writingReadiness': {resolveWritingReadiness: () => ({supported: true, message: '', issue: null, ready: true, service: config.service, model: 'test'})},
             '@/src/services/translation/capabilities': {filterAvailableTranslationServices: (items: unknown[]) => items, getTranslationServiceUnavailableMessage: () => ''},
-            '@/src/features/writing-assistant/ui/public': {WritingChoices: empty},
             '@/src/ui/components/FeatureEnableCard.vue': {default: empty},
-            './components/SettingsGroup.vue': {default: passthrough}, './components/SettingsItem.vue': {default: passthrough},
-            './components/WritingStylePreview.vue': {default: empty},
+            '@/src/ui/components/CustomHotkeyInput.vue': {default: empty},
+            './components/SettingsGroup.vue': {default: passthrough},
+            './components/SettingsItem.vue': {default: passthrough},
+            './components/SettingsDisclosure.vue': {default: passthrough},
+            './components/SegmentedControl.vue': {default: empty},
+            './useHotkeyDraft': {useHotkeyDraft: () => ({showCustomHotkeyDialog: Vue.ref(false), openCustomHotkeyDialog: vi.fn(), closeCustomHotkeyDialog: vi.fn(), commitHotkeyDraft: vi.fn()})},
+            '../model/useSettingsActionContext': {useSettingsActionContext: () => ({guard: (fn: unknown) => fn, isCurrent: () => true})},
         }, {
             'el-button': passthrough,
+            'el-icon': passthrough,
             'el-input': empty,
             'el-select': {props: ['modelValue'], setup: (_: unknown, {slots}: {slots: Vue.Slots}) => () => Vue.h('div', slots.default?.())},
             'el-option': {props: ['value', 'label'], setup: (props: Record<string, unknown>) => () => Vue.h('span', {'data-option-value': props.value}, String(props.label ?? ''))},
@@ -113,12 +113,12 @@ describe('content UI localization boundaries', () => {
             const target = writing.WRITING_LANGUAGES.find(item => item.value === writing.resolveWritingLanguage('target', config.to))!;
             expect(languageSelect.querySelector('[data-option-value="target"]')?.textContent).toBe(translate('writing.experience.inheritTargetLanguage', language, {language: catalog.getMultilingualTargetLanguageLabel(target.value, target.label, language)}));
             config.service = 'custom:i18n'; await tick();
-            const modelSelect = mounted.host.querySelector(`[aria-label="${translateLegacyText('写作模型', language)}"]`)!;
+            const modelSelect = mounted.host.querySelector(`[aria-label="${translate('inputWriting.writing.modelLabel', language)}"]`)!;
             expect(modelSelect.hasAttribute('data-i18n-ignore')).toBe(true);
             expect(modelSelect.querySelector(`[data-option-value="${customName}"]`)?.textContent).toBe(customName);
             for (const option of mounted.host.querySelectorAll('[data-option-value]')) expect(option.hasAttribute('data-i18n-ignore')).toBe(true);
             const referenceSelect = mounted.host.querySelectorAll('.writing-default-language')[1];
-            expect(referenceSelect.querySelector('[data-option-value="ui"]')?.textContent).toBe(translate('writing.interfaceLanguage', language));
+            expect(referenceSelect.querySelector('[data-option-value="ui"]')?.textContent).toBe(translate('inputWriting.writing.referenceUi', language));
             expect(referenceSelect.querySelector('[data-option-value="en"]')?.textContent).toBe(catalog.getMultilingualTargetLanguageLabel('en', 'English', language));
         }
     });

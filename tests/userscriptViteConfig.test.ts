@@ -979,7 +979,8 @@ describe('userscript browser shim injection', () => {
             || key.startsWith('settings.cloud.learning.')
             || key.startsWith('settings.cloud.autoSync.')
             || key.startsWith('video.localMedia.')
-            || key.startsWith('writing.hotkey.')
+            || key.startsWith('writing.')
+            || key.startsWith('inputWriting.writing.')
             || key.startsWith('document.xlsx.'));
         expect(cloudUpgradeKeys.length).toBeGreaterThan(0);
         for (const key of cloudUpgradeKeys) {

@@ -1789,10 +1789,13 @@ describe('video player menu composition', () => {
       karaokeTextAttribute: 'm', karaokeFillProperty: 'n', normalizedCaptionActiveClass: 'o', displayOriginalOnlyClass: 'p',
       displayHiddenClass: 'q', nativeCaptionHiddenClass: 'r', normalizedCaptionClass: 's', nativeCueHiddenClass: 't',
       translationButtonId: 'u', playerProgressAttribute: 'v', translationActiveClass: 'w', playerStatusAttribute: 'x',
-      fallbackControlsClass: 'y', playerHostClass: 'z', playerActiveAttribute: 'aa', translationMenuId: 'ab',
+      fallbackControlsClass: 'y', playerHostClass: 'z', playerActiveAttribute: 'aa', fallbackVisibleAttribute: 'fb', translationMenuId: 'ab',
     });
     expect(css).toContain('#ab[data-platform="x"]:not([data-presentation="viewport"])');
     expect(css).toContain('width: min(224px, calc(100% - 12px))');
     expect(css).toContain('.fluent-read-video-menu-tools-toggle');
+    expect(css).toContain('.z[fb="true"] .y');
+    expect(css).not.toContain('.z[aa="true"] .y');
+    expect(css).not.toContain('.z:fullscreen .y');
   });
 });

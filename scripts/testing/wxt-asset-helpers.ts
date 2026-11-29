@@ -153,6 +153,8 @@ export function resolveExtensionBuildBudget(
         100_000, // popupSkinStudioBudget
         isChromium ? 650_000 : 1_100_000, // roadmapVideoDocWritingSyncOnboardingZhTwBudget
         15_000, // localTranslationMirrorAndUiBudget
+        115_000, // inputWritingOptPostMergeBudget (PR #1484 ed7a28c1a)
+        15_000, // languageDetectionAndSkipOverhaulBudget (#1464)
     ];
 
     return featureAdjustments.reduce((total, delta) => total + delta, baseBudget);

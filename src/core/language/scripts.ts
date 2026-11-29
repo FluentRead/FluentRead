@@ -2,7 +2,7 @@
  * @file src/core/language/scripts.ts
  *
  * 文件职责：把识别副本切分为按书写体系归属的字母词段，并给出文字层面的直接语言证据。
- * 主要内容：用 Unicode Script 属性统计 Latin、Cyrillic、Greek、Hebrew、Arabic、印度诸文字、Thai、Hangul、假名与汉字等词段，把长音符并入假名、组合符号并入所在词段；定义只由单一目录语言使用的文字（希腊文、希伯来文、泰文、孟加拉文等）及其少数民族/古典变体反证（意第绪连字、阿萨姆字母、多调希腊文）。可核对的公开符号包括 segmentScriptWords、ScriptWord、WritingScript、SCRIPT_UNIQUE_LANGUAGES、hasScriptUniqueVeto。
+ * 主要内容：按 UTF-16 码点顺序扫描文本，对高频 ASCII 拉丁、常用汉字、假名、谚文与西里尔字母走数值快路径，其余码点回退到 Unicode Script 属性统计 Greek、Hebrew、Arabic、印度诸文字、Thai 等词段，每词结束时单次切片避免逐字符拼接，把长音符并入假名、组合符号与零宽连接符并入所在词段；定义只由单一目录语言使用的文字（希腊文、希伯来文、泰文、孟加拉文等）及其少数民族/古典变体反证（意第绪连字、阿萨姆字母、多调希腊文）。可核对的公开符号包括 segmentScriptWords、ScriptWord、WritingScript、SCRIPT_UNIQUE_LANGUAGES、hasScriptUniqueVeto。
  * 模块边界：本文件属于 core 纯算法，只做字符分类，不调用统计检测、不决定中日韩文本语言、不访问配置或浏览器。
  */
 
@@ -50,16 +50,21 @@ const SCRIPT_PATTERNS: ReadonlyArray<readonly [WritingScript, RegExp]> = [
     ['Ethiopic', /\p{Script=Ethiopic}/u],
 ];
 
-// 字母、所在文字的组合符号，以及 Arabic/Indic 文本中必需的零宽连接符。
-const WORD_CHARACTER_PATTERN = /[\p{L}\p{M}‌‍]/u;
 const LETTER_PATTERN = /[\p{L}\p{M}]/u;
+const COMBINING_MARK_PATTERN = /\p{M}/u;
 
-function scriptOf(character: string): WritingScript | undefined {
+function scriptOfCodePoint(cp: number, value: string, offset: number): WritingScript | undefined {
+    if (cp < 0x80) return (cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A) ? 'Latin' : undefined;
+    if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF)) return 'Han';
+    if ((cp >= 0x3041 && cp <= 0x3096) || (cp >= 0x30A1 && cp <= 0x30FA) || cp === 0x30FC || cp === 0xFF70) return 'Kana';
+    if (cp >= 0xAC00 && cp <= 0xD7A3) return 'Hangul';
+    if (cp >= 0x0400 && cp <= 0x045F) return 'Cyrillic';
+    const character = value.slice(offset, offset + (cp > 0xFFFF ? 2 : 1));
     if (!LETTER_PATTERN.test(character)) return undefined;
     for (const [script, pattern] of SCRIPT_PATTERNS) {
         if (pattern.test(character)) return script;
     }
-    return /\p{M}/u.test(character) ? undefined : 'Other';
+    return COMBINING_MARK_PATTERN.test(character) ? undefined : 'Other';
 }
 
 /**
@@ -69,39 +74,48 @@ function scriptOf(character: string): WritingScript | undefined {
 export function segmentScriptWords(value: string): ScriptWord[] {
     const words: ScriptWord[] = [];
     let current: ScriptWord | undefined;
-    let offset = 0;
-    const characters = [...value];
-    characters.forEach((character, index) => {
-        const start = offset;
-        offset += character.length;
-        const script = scriptOf(character);
-        const apostropheInsideLatin = current?.script === 'Latin' && /['’]/u.test(character)
-            && scriptOf(characters[index + 1] ?? '') === 'Latin';
-        if (apostropheInsideLatin) {
-            current!.text += character;
-            current!.end = offset;
-            return;
-        }
+    const length = value.length;
+    for (let offset = 0; offset < length;) {
+        const cp = value.codePointAt(offset)!;
+        const end = offset + (cp > 0xFFFF ? 2 : 1);
+        const script = scriptOfCodePoint(cp, value, offset);
         if (!script) {
-            // 组合符号和零宽连接符归入前一个词；其他分隔符结束当前词。
-            if (current && WORD_CHARACTER_PATTERN.test(character)) {
-                current.text += character;
-                current.end = offset;
-                if (/\p{M}/u.test(character)) current.letters += 1;
-                return;
+            if (current) {
+                if (current.script === 'Latin' && (cp === 0x27 || cp === 0x2019) && end < length
+                    && scriptOfCodePoint(value.codePointAt(end)!, value, end) === 'Latin') {
+                    current.end = end;
+                    offset = end;
+                    continue;
+                }
+                // 零宽连接符和继承型组合符号归入前一个词；组合符号计入字母数，其他分隔符结束当前词。
+                if (cp >= 0x200C && cp <= 0x200D) {
+                    current.end = end;
+                    offset = end;
+                    continue;
+                }
+                if (cp >= 0x0300 && COMBINING_MARK_PATTERN.test(value.slice(offset, end))) {
+                    current.end = end;
+                    current.letters += 1;
+                    offset = end;
+                    continue;
+                }
+                current.text = value.slice(current.start, current.end);
+                current = undefined;
             }
-            current = undefined;
-            return;
+            offset = end;
+            continue;
         }
         if (current && current.script === script) {
-            current.text += character;
             current.letters += 1;
-            current.end = offset;
-            return;
+            current.end = end;
+        } else {
+            if (current) current.text = value.slice(current.start, current.end);
+            current = {script, text: '', letters: 1, start: offset, end};
+            words.push(current);
         }
-        current = {script, text: character, letters: 1, start, end: offset};
-        words.push(current);
-    });
+        offset = end;
+    }
+    if (current) current.text = value.slice(current.start, current.end);
     return words;
 }
 

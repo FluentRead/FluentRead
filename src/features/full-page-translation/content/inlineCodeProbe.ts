@@ -1,7 +1,7 @@
 /**
  * @file src/features/full-page-translation/content/inlineCodeProbe.ts
  * 文件职责：封装含受保护行内代码句子的整句试探翻译逻辑，校验字节预算、标记一致性、源语稳定性与术语保护边界。
- * 主要内容：在不读取 DOM 与页面上下文的前提下校验代码占位符序列，确认术语与语言识别不受标记干扰后发起单次校验翻译，遇内容结构不兼容错误安全回退为逐槽翻译。
+ * 主要内容：在不读取 DOM 与页面上下文的前提下校验代码占位符序列，确认术语与语言识别不受标记干扰后发起单次校验翻译，命中目标或排除语言跳过时通知调用方避免回退逐槽，遇内容结构不兼容错误安全回退为逐槽翻译。
  * 模块边界：仅提供无 DOM 副作用的整句试探函数，不持有会话槽缓存或修改网页节点；调用方负责骨架编码与解码校验。
  */
 import {config} from '@/src/services/config/store';
@@ -35,6 +35,7 @@ export async function tryTranslateInlineCodeSentence(
     signal?: AbortSignal,
     queueSession?: TranslationQueueSession,
     isCurrent?: () => boolean,
+    onLanguageSkipped?: () => void,
 ): Promise<string[] | null> {
     throwIfAborted(signal);
     snapshot = copyFullPageTranslationConfigSnapshot(snapshot);
@@ -77,9 +78,11 @@ export async function tryTranslateInlineCodeSentence(
         if (entries.length > 64) return true;
         return entries.some(entry => protectGlossaryText(source, [entry]).tokens.length > 0);
     };
-    if (glossaryRequiresProtection() || shouldSkipTranslationForTarget(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages)) return null;
-    if (await shouldSkipTranslationWithEvidence(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages, signal)) {
+    if (glossaryRequiresProtection()) return null;
+    if (shouldSkipTranslationForTarget(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages)
+        || await shouldSkipTranslationWithEvidence(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages, signal)) {
         throwIfAborted(signal);
+        onLanguageSkipped?.();
         return null;
     }
     throwIfAborted(signal);

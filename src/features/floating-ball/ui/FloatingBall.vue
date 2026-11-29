@@ -1,7 +1,7 @@
 <!--
  * @file src/features/floating-ball/ui/FloatingBall.vue
  * 文件职责：呈现可拖动的网页悬浮球，协调翻译状态、漫画入口与实时进度遥测、快捷面板与隐藏选项的交互。
- * 主要内容：以品牌按钮为固定停靠锚点，辅助工具沿其纵向中线展开并避让视口上下边缘；同一按钮支持原生点击、焦点和指针拖动，拖动预览按帧更新变换；漫画阅读页按钮展示实时页数/错误计数微徽标（如 3/12、!2）与包含已翻译、已预译和错误数的本地化悬浮提示及无障碍标签。
+ * 主要内容：以品牌按钮为固定停靠锚点，漫画按钮与辅助工具沿其纵向中线同步展开/半隐停靠并避让视口上下边缘，衔接悬停热区并抑制闲置自动收起后的静止反弹抖动；同一按钮支持原生点击、焦点和指针拖动，拖动预览按帧更新变换；漫画阅读页按钮展示不遮挡图标的实时页数/错误计数微徽标（如 3/12、!2）、紧凑角标加载指示以及本地化悬浮提示与无障碍标签。
  * 模块边界：组件只拥有局部布局和交互；content/runtime 负责执行动作、订阅翻译状态与持久化位置，core/config 负责外观配置归一化。
  -->
 <template>
@@ -49,7 +49,7 @@
     <button
       v-if="manga?.available"
       class="floating-ball-manga"
-      :class="{'manga-active': manga.active}"
+      :class="{'manga-active': manga.active, 'has-counter': mangaIndicatorText.length > 1}"
       type="button"
       :aria-label="mangaActionLabel"
       :aria-pressed="manga.active"
@@ -340,9 +340,10 @@ const dock = computed(() => {
   // 桌面悬停模式的 0 / 正边距组合在闲置时半藏；相同边距保持原地。
   const tucked = !touchSized.value && toolsDisplay === 'hover' && defaultMargin === 0 && popoutMargin > 0;
   const restX = dockX(tucked ? -size / 2 : clamp(defaultMargin, min, max));
-  const x = toolsDisplay === 'hover' && isMenuExpanded.value && !touchExpanded.value ? dockX(clamp(popoutMargin, min, max)) : restX;
+  const expandedX = toolsDisplay === 'hover' && !touchExpanded.value ? dockX(clamp(popoutMargin, min, max)) : restX;
+  const x = toolsDisplay === 'hover' && isMenuExpanded.value && !touchExpanded.value ? expandedX : restX;
   const y = bounds.top + resolveFloatingBallCenterY(verticalPosition.value, bounds.height, size) - size / 2;
-  return {x, y, restX, tucked};
+  return {x, y, restX, expandedX, tucked};
 });
 
 type Tool = 'translate' | 'reading' | 'settings' | 'hide';
@@ -350,13 +351,15 @@ type StackSide = 'above' | 'below';
 
 const toolLayout = computed(() => {
   const bounds = viewport.value;
-  const {x, y} = dock.value;
+  const {x, y, expandedX} = dock.value;
   const size = ballSize.value;
   const rowHeight = toolSize.value;
-  const left = clamp(x + (size - rowHeight) / 2, bounds.left, bounds.right - rowHeight);
+  // 以展开停靠位计算工具栏水平偏移，避免收起过渡首帧横向跳动并与主按钮错位。
+  const toolOffsetX = clamp(expandedX + (size - rowHeight) / 2, bounds.left, bounds.right - rowHeight) - expandedX;
+  const left = x + toolOffsetX;
   const spaceAbove = y - bounds.top;
   const spaceBelow = bounds.bottom - y - size;
-  // 漫画入口收起时也可点，展开后保留原来的纵向位置。
+  // 漫画入口与主按钮保持同一纵轴，收起和展开过渡过程不再横向脱节。
   const mangaBelow = spaceBelow >= size + TOOL_GAP || spaceBelow > spaceAbove;
   const mangaTop = clamp(mangaBelow ? y + size + TOOL_GAP : y - size - TOOL_GAP, bounds.top, bounds.bottom - size);
   const clusterTop = props.manga?.available ? Math.min(y, mangaTop) : y;
@@ -391,7 +394,7 @@ const toolLayout = computed(() => {
     return [{
       side, tools, left, top, height,
       scrollable: height < fullHeight,
-      style: {left: `${left - x}px`, top: `${top - y}px`, maxHeight: `${height}px`},
+      style: {left: `${toolOffsetX}px`, top: `${top - y}px`, maxHeight: `${height}px`},
     }];
   });
   return {stacks, mangaTop, top: Math.min(clusterTop, ...stacks.map(stack => stack.top)),
@@ -400,7 +403,6 @@ const toolLayout = computed(() => {
 
 const rootStyle = computed<CSSProperties>(() => {
   const {x, y, restX, tucked} = dock.value;
-  const bounds = viewport.value;
   const size = ballSize.value;
   const {mangaTop} = toolLayout.value;
   const collapsedRatio = clamp(presentation.value.collapsedOpacity, 20, 100) / 100;
@@ -415,7 +417,7 @@ const rootStyle = computed<CSSProperties>(() => {
     '--fr-tool-size': `${toolSize.value}px`,
     '--fr-tool-gap': `${TOOL_GAP}px`,
     '--fr-manga-y': `${mangaTop - y}px`,
-    '--fr-manga-x': `${clamp(x, bounds.left, bounds.right - size) - x}px`,
+    '--fr-manga-x': '0px',
     '--fr-ball-hit-left': `${Math.max(0, x - restX)}px`,
     '--fr-ball-hit-right': `${Math.max(0, restX - x)}px`,
     '--fr-ball-collapsed-opacity': String(restOpacity),
@@ -456,6 +458,20 @@ const hidePanelStyle = computed<CSSProperties>(() => {
 let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 let mangaIdleTimer: ReturnType<typeof setTimeout> | undefined;
 let lastMangaActivity = 0;
+let idleCollapsedAt = -Infinity;
+let lastMousePoint: {x: number; y: number} | null = null;
+
+function isStationaryReentry(event: PointerEvent): boolean {
+  if (performance.now() - idleCollapsedAt >= 500 || !lastMousePoint) return false;
+  if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return false;
+  return Math.hypot(event.clientX - lastMousePoint.x, event.clientY - lastMousePoint.y) <= 2;
+}
+
+function recordMousePoint(event: PointerEvent) {
+  if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+    lastMousePoint = {x: event.clientX, y: event.clientY};
+  }
+}
 
 function clearHoverTimer() {
   clearTimeout(hoverTimer);
@@ -481,6 +497,9 @@ function expandBall() {
 
 function handlePointerEnter(event: PointerEvent) {
   if (event.pointerType !== 'mouse') return;
+  if (!hoverExpanded.value && isStationaryReentry(event)) return;
+  idleCollapsedAt = -Infinity;
+  recordMousePoint(event);
   clearHoverTimer();
   if (!hoverExpanded.value) expandBall();
   else markMangaActivity();
@@ -488,6 +507,7 @@ function handlePointerEnter(event: PointerEvent) {
 
 function handlePointerLeave(event: PointerEvent) {
   if (event.pointerType !== 'mouse') return;
+  if (!isStationaryReentry(event)) idleCollapsedAt = -Infinity;
   clearHoverTimer();
   if (!hoverExpanded.value) return;
   // 给鼠标跨过按钮和工具栏之间的小间距留一点时间。
@@ -522,6 +542,7 @@ function markMangaActivity() {
       return;
     }
     clearHoverTimer();
+    idleCollapsedAt = performance.now();
     hoverExpanded.value = false;
     touchExpanded.value = false;
   };
@@ -530,6 +551,9 @@ function markMangaActivity() {
 
 function keepMangaToolsVisible(event: PointerEvent) {
   if (!props.manga?.available || event.pointerType !== 'mouse' || isDragging.value) return;
+  if (!hoverExpanded.value && isStationaryReentry(event)) return;
+  idleCollapsedAt = -Infinity;
+  recordMousePoint(event);
   if (!hoverExpanded.value) expandBall();
   else markMangaActivity();
 }
@@ -937,16 +961,17 @@ watch(() => presentation.value.toolsDisplay, () => {
   background: var(--fr-active);
 }
 
-.fr-floating-ball.floating-ball-expanded :is(.floating-ball-main, .floating-ball-manga, .floating-ball-tool)::before,
-.fr-floating-ball :is(.floating-ball-main, .floating-ball-manga):focus-visible::before,
+.fr-floating-ball .floating-ball-manga::before,
+.fr-floating-ball.floating-ball-expanded :is(.floating-ball-main, .floating-ball-tool)::before,
+.fr-floating-ball .floating-ball-main:focus-visible::before,
 .fr-floating-ball.dragging .floating-ball-main::before {
   opacity: 1;
 }
 
-/* 衔接主按钮的收起与展开位置；工具栏外的空白区域仍可操作网页。 */
-.floating-ball-expanded .floating-ball-main::after {
+/* 衔接主按钮、漫画入口与工具栏的收起/展开位置及按钮间距，避免悬停移入或跨间距时触发抖动。 */
+.floating-ball-expanded :is(.floating-ball-main, .floating-ball-manga)::after {
   position: absolute;
-  inset: 0 calc(-1 * var(--fr-ball-hit-right)) 0 calc(-1 * var(--fr-ball-hit-left));
+  inset: calc(-0.5 * var(--fr-tool-gap)) calc(-1 * var(--fr-ball-hit-right)) calc(-0.5 * var(--fr-tool-gap)) calc(-1 * var(--fr-ball-hit-left));
   content: '';
 }
 
@@ -965,7 +990,34 @@ watch(() => presentation.value.toolsDisplay, () => {
   left: var(--fr-manga-x);
 }
 
-.floating-ball-manga svg { width: 18px; height: 18px; }
+.floating-ball-manga svg {
+  width: 18px;
+  height: 18px;
+  filter: grayscale(var(--fr-ball-collapsed-grayscale));
+  transition: filter 140ms ease, transform 140ms ease, width 140ms ease, height 140ms ease;
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga::before {
+  inset: 4px;
+  border-radius: 6px;
+}
+
+.floating-ball-manga.has-counter svg {
+  width: 14px;
+  height: 14px;
+  transform: translateY(-2.5px);
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga.has-counter svg {
+  width: 15px;
+  height: 15px;
+  transform: none;
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga svg {
+  width: 15px;
+  height: 15px;
+}
 
 .fr-floating-ball.floating-ball-expanded :is(.floating-ball-main, .floating-ball-manga),
 .fr-floating-ball:not(.is-touch-capable) :is(.floating-ball-main, .floating-ball-manga):hover,
@@ -977,7 +1029,11 @@ watch(() => presentation.value.toolsDisplay, () => {
 .fr-floating-ball.floating-ball-expanded .floating-ball-mascot,
 .fr-floating-ball:not(.is-touch-capable) .floating-ball-main:hover .floating-ball-mascot,
 .fr-floating-ball .floating-ball-main:focus-visible .floating-ball-mascot,
-.fr-floating-ball.dragging .floating-ball-mascot {
+.fr-floating-ball.dragging .floating-ball-mascot,
+.fr-floating-ball.floating-ball-expanded .floating-ball-manga svg,
+.fr-floating-ball:not(.is-touch-capable) .floating-ball-manga:hover svg,
+.fr-floating-ball .floating-ball-manga:focus-visible svg,
+.floating-ball-manga.manga-active svg {
   filter: none;
 }
 
@@ -1001,7 +1057,15 @@ watch(() => presentation.value.toolsDisplay, () => {
 .floating-ball-expanded .floating-ball-tools {
   opacity: 1;
   visibility: visible;
+  pointer-events: auto;
   transition-delay: 0s;
+}
+
+.floating-ball-expanded .floating-ball-tools:not(.is-scrollable)::after {
+  position: absolute;
+  z-index: -1;
+  inset: calc(-0.5 * var(--fr-tool-gap)) calc(-1 * var(--fr-ball-hit-right)) calc(-0.5 * var(--fr-tool-gap)) calc(-1 * var(--fr-ball-hit-left));
+  content: '';
 }
 
 .floating-ball-tool {
@@ -1018,6 +1082,7 @@ watch(() => presentation.value.toolsDisplay, () => {
 
 .floating-ball-tool svg { width: 17px; height: 17px; }
 .is-touch-capable :is(.floating-ball-tool, .floating-ball-manga) svg { width: 20px; height: 20px; }
+.is-touch-capable .floating-ball-manga.has-counter svg { width: 18px; height: 18px; transform: translateY(-4px); }
 
 .translation-indicator {
   position: absolute;
@@ -1043,24 +1108,83 @@ watch(() => presentation.value.toolsDisplay, () => {
 
 .translation-indicator[data-status="error"] { background: #b45309; }
 .translation-indicator[data-status="translating"] { background: var(--fr-accent); color: var(--fr-surface); }
-.floating-ball-manga .translation-indicator.is-counter {
+.fr-floating-ball .floating-ball-manga .translation-indicator.is-counter {
+  left: 50%;
+  right: auto;
+  bottom: -2px;
+  transform: translateX(-50%);
   width: auto;
-  min-width: 14px;
+  min-width: 16px;
+  height: 12px;
   padding: 0 3px;
+  box-sizing: border-box;
   border-radius: 999px;
   font-size: 8px;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga .translation-indicator.is-counter {
+  bottom: 4px;
+  transform: none;
+  width: 7px;
+  min-width: 7px;
+  height: 7px;
+  padding: 0;
+  font-size: 0;
+  color: transparent;
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded) .floating-ball-manga .translation-indicator.is-counter[data-status="translating"] {
+  opacity: 0;
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded)[data-position="right"] .floating-ball-manga .translation-indicator.is-counter {
+  left: 4px;
+  right: auto;
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded)[data-position="left"] .floating-ball-manga .translation-indicator.is-counter {
+  left: auto;
+  right: 4px;
 }
 
 .manga-progress {
   position: absolute;
   inset: 2px;
-  border: 2px solid var(--fr-border);
+  border: 1.5px solid var(--fr-border);
   border-top-color: var(--fr-accent);
   border-radius: 50%;
   pointer-events: none;
   animation: fr-manga-spin 1.2s linear infinite;
+}
+
+.floating-ball-manga.has-counter .manga-progress,
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded) .manga-progress {
+  inset: auto;
+  top: 2px;
+  right: 2px;
+  left: auto;
+  width: 7px;
+  height: 7px;
+  box-sizing: border-box;
+  border-width: 1.5px;
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded) .manga-progress {
+  top: 4px;
+  right: 4px;
+}
+
+.fr-floating-ball[data-position="right"] .floating-ball-manga.has-counter .manga-progress {
+  left: 2px;
+  right: auto;
+}
+
+.fr-floating-ball.is-tucked:not(.floating-ball-expanded)[data-position="right"] .manga-progress {
+  left: 4px;
+  right: auto;
 }
 
 @keyframes fr-manga-spin { to { transform: rotate(360deg); } }

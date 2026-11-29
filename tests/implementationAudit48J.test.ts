@@ -280,6 +280,8 @@ describe('audit48 J public lifecycle races and remaining real template actions',
    const stopPropagation=vi.fn();ctx.event(selector,key,{stopPropagation});expect(stopPropagation).toHaveBeenCalledOnce();
   }
   expect(ctx.doc.querySelector('#host')?.textContent).toBe('Original host <script>literal</script>');expect(ctx.doc.querySelector('[data-theme="coral"]')?.getAttribute('aria-pressed')).toBe('true');
+  ctx.event('.fr-card-icon-btn');await settle();expect(ctx.doc.querySelector('.fr-card-icon-btn')?.getAttribute('aria-expanded')).toBe('true');
+  ctx.event('.fr-card-icon-btn');await settle();expect(ctx.doc.querySelector('.fr-card-icon-btn')?.getAttribute('aria-expanded')).toBe('false');
  });
  it('edits source/translation literally and reports generic encoding errors',async()=>{
   const ctx=await client();await ctx.studio.open(ctx.source);await ctx.paint();

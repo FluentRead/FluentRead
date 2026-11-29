@@ -138,6 +138,10 @@ describe('2. auto 源语下的整图语言固定', () => {
         await textHandler.handle({type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, texts: slicingResultTable});
         expect(translateTexts.mock.calls[0]![0]).toMatchObject({sourceLanguage: 'en'});
 
+        translateTexts.mockClear();
+        await textHandler.handle({type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, texts: [...slicingResultTable, 'with']});
+        expect(translateTexts.mock.calls[0]![0]).toMatchObject({sourceLanguage: 'en'});
+
         const nonEnglishGuardrails = [
             ['Einstellungen', 'Drucken', 'Schicht', 'Automatisch', 'Abbrechen'],
             ['Paramètres', 'Séquence', 'Annuler'],

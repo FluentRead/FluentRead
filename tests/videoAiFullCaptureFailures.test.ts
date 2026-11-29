@@ -1593,10 +1593,10 @@ describe('完整 AI 字幕的有界窗口生产', () => {
   }
 
   it.each([
-    ['tiny', 10_000, 8_800, 137, 87_244_800],
-    ['base', 14_000, 12_800, 94, 83_942_400],
-    ['small', 14_000, 12_800, 94, 83_942_400],
-  ] as const)('%s 的 20 分钟全部窗口顺序和 PCM 不变，同时最多只保留两个窗副本', async (model, windowMs, stepMs, expectedCount, legacyCopiedBytes) => {
+    ['tiny', 10_000, 10_000, 137, 87_244_800],
+    ['base', 12_000, 26_000, 49, 80_486_400],
+    ['small', 12_000, 26_000, 49, 80_486_400],
+  ] as const)('%s 的 20 分钟全部窗口顺序和 PCM 不变，同时最多只保留两个窗副本', async (model, firstWindowMs, steadyWindowMs, expectedCount, expectedCopiedBytes) => {
     vi.useFakeTimers();
     installCustomAudioWindow();
     const source = speechAudio(1_200_000);
@@ -1637,7 +1637,7 @@ describe('完整 AI 字幕的有界窗口生产', () => {
     await tick(30);
     expect(windows).toHaveLength(1);
     expect(copies).toHaveBeenCalledTimes(2);
-    expect(peakCopiedBytes).toBe(windowMs * 16 * 4 * 2);
+    expect(peakCopiedBytes).toBe((firstWindowMs + steadyWindowMs) * 16 * 4);
     expect(onComplete).not.toHaveBeenCalled();
     resolveFirst();
     await tick(30);
@@ -1646,14 +1646,17 @@ describe('完整 AI 字幕的有界窗口生产', () => {
     expect(onError).not.toHaveBeenCalled();
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(windows).toHaveLength(expectedCount);
-    expect(windows.reduce((sum, window) => sum + window.bytes, 0)).toBe(legacyCopiedBytes);
+    expect(windows.reduce((sum, window) => sum + window.bytes, 0)).toBe(expectedCopiedBytes);
+    const firstStepMs = firstWindowMs - 1_200;
+    const steadyStepMs = steadyWindowMs - 1_200;
     for (const [index, window] of windows.entries()) {
-      const startMs = index * stepMs;
-      const endMs = Math.min(startMs + windowMs, 1_200_000);
+      const startMs = index === 0 ? 0 : firstStepMs + (index - 1) * steadyStepMs;
+      const lengthMs = index === 0 ? firstWindowMs : steadyWindowMs;
+      const endMs = Math.min(startMs + lengthMs, 1_200_000);
       expect(window).toMatchObject({startMs, durationMs: endMs - startMs, sequence: index + 1,
         sha: pcmSha(source.subarray(startMs * 16, endMs * 16))});
     }
-    expect(peakCopiedBytes).toBe(windowMs * 16 * 4 * 2);
+    expect(peakCopiedBytes).toBe(steadyWindowMs * 16 * 4 * 2);
     expect(controller.getProgress()).toMatchObject({capturedMs: 1_200_000, transcribedMs: 1_200_000,
       windowIndex: expectedCount, windowCount: expectedCount, progress: 1});
     controller.destroy();

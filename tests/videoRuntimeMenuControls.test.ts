@@ -514,4 +514,85 @@ describe('createVideoRuntimeMenuControls 完整分支与边界', () => {
         expect(controller.isActive()).toBe(false);
         expect(controller.switchMode()).toBeNull();
     });
+
+    it('X 站点不渲染完整句学习入口并拦截 open-sentence-learning，普通 HTML 媒体页保持可用', async () => {
+        for (const url of ['https://x.com/user/status/123456', 'https://twitter.com/user/status/123456']) {
+            const {window, document, player} = installDom(url);
+            const ports = createPorts({
+                isMediaSubtitlePage: () => true,
+                canReadVideo: () => false,
+            });
+            const controls = createVideoRuntimeMenuControls(ports);
+            const button = controls.createPlayerButton();
+            const menu = controls.createPlayerMenu(player);
+            player.appendChild(button);
+            menu.hidden = false;
+            controls.renderPlayerUiState();
+
+            expect(menu.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+            expect(menu.dataset.platform).toBe('x');
+            const settingsButton = menu.querySelector<HTMLButtonElement>('[data-action="open-settings"]')!;
+            expect(settingsButton.title).toContain('·');
+            expect(settingsButton.getAttribute('aria-label')).toBe(settingsButton.title);
+            // 再次渲染不变时不重复改写 title/aria-label
+            controls.renderPlayerUiState();
+            // 标题栏字幕选项图标支持一键打开并再次点击收起
+            const toolsToggle = menu.querySelector<HTMLButtonElement>('[data-action="open-subtitle-tools"]')!;
+            toolsToggle.dispatchEvent(makeClickEvent(window));
+            expect(menu.dataset.panel).toBe('tools');
+            toolsToggle.dispatchEvent(makeClickEvent(window));
+            expect(menu.dataset.panel).toBe('watch');
+
+            // 即使节点被外部注入到菜单中，X 上点击 open-sentence-learning 也不应触发学习或改动配置
+            const injected = document.createElement('button');
+            injected.type = 'button';
+            injected.dataset.action = 'open-sentence-learning';
+            menu.appendChild(injected);
+            injected.dispatchEvent(makeClickEvent(window));
+            await Promise.resolve();
+            expect(ports.openSentenceLearning).not.toHaveBeenCalled();
+            expect(ports.persistVideoConfig).not.toHaveBeenCalled();
+            expect(menu.hidden).toBe(false);
+            vi.unstubAllGlobals();
+        }
+
+        const {player: htmlPlayer} = installDom('https://podcast.example/video.html');
+        let htmlAiPhase: ReturnType<VideoRuntimeMenuPorts['getAiState']>['phase'] = 'transcribing';
+        const htmlPorts = createPorts({
+            isMediaSubtitlePage: () => true,
+            getAiState: () => ({
+                fullActive: true,
+                phase: htmlAiPhase,
+                progress: {
+                    phase: htmlAiPhase,
+                    progress: 0.4,
+                    capturedMs: 2000,
+                    durationMs: 5000,
+                    transcribedMs: 1000,
+                    windowIndex: 1,
+                    windowCount: 2,
+                    captureMode: 'fast-decode',
+                },
+                error: '',
+                provider: normalizeConfig({}).videoTranscriptionProvider,
+                model: 'tiny',
+                cuesLength: 0,
+                isRestored: false,
+                isRestoring: false,
+                finishPlaybackCapture: vi.fn(() => false),
+            }),
+        });
+        const htmlControls = createVideoRuntimeMenuControls(htmlPorts);
+        const htmlMenu = htmlControls.createPlayerMenu(htmlPlayer);
+        htmlMenu.hidden = false;
+        htmlControls.renderPlayerUiState();
+        const htmlLearningBtn = htmlMenu.querySelector<HTMLButtonElement>('[data-action="open-sentence-learning"]')!;
+        expect(htmlLearningBtn).not.toBeNull();
+        expect(htmlLearningBtn.disabled).toBe(true);
+        expect(htmlLearningBtn.title).toBe('正在生成字幕');
+
+        htmlAiPhase = 'ready';
+        htmlControls.renderPlayerUiState();
+        expect(htmlLearningBtn.disabled).toBe(false);
+    });
 });

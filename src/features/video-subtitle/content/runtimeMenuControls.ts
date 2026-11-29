@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/runtimeMenuControls.ts
  * 文件职责：封装视频字幕播放器入口按钮与弹出菜单的创建、渲染同步、交互分发、快捷键响应与焦点恢复逻辑。
- * 主要内容：统一管理菜单展开/收起、字幕显示模式与双语顺序切换、校时偏移调整、AI 识别/模型选择/字幕下载入口转发，以及文档点击与 Escape 逐层关闭事件处理。
+ * 主要内容：统一管理菜单展开/收起、字幕显示模式与双语顺序切换、校时偏移调整、AI 识别/模型选择/字幕下载入口转发，X 站点启用特化超紧凑图标布局并省略/拦截完整句学习入口，支持标题栏选项图标一键开关子页，以及文档点击与 Escape 逐层关闭事件处理。
  * 模块边界：仅操作视频字幕按钮与菜单 DOM 并通过注入端口回调运行时状态，不直接持有字幕时间轴、音频采集或翻译请求队列。
  */
 import browser from 'webextension-polyfill';
@@ -220,6 +220,12 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
         const service = menu.querySelector<HTMLElement>('[data-service-label]');
         const serviceLabel = localizeVideoUiText(getVideoServiceLabel(config.videoService || config.service), language);
         if (service && service.textContent !== serviceLabel) service.textContent = serviceLabel;
+        if (menu.dataset.platform === 'x') {
+            const settingsButton = menu.querySelector<HTMLElement>('[data-action="open-settings"]')!;
+            const settingsTitle = `${videoUi('video.openSettings')} · ${serviceLabel}`;
+            if (settingsButton.title !== settingsTitle) settingsButton.title = settingsTitle;
+            if (settingsButton.getAttribute('aria-label') !== settingsTitle) settingsButton.setAttribute('aria-label', settingsTitle);
+        }
         ports.reading.syncMenu(menu, enabled, selectedMode);
         const ai = ports.getAiState();
         const learningButton = menu.querySelector<HTMLButtonElement>('[data-action="open-sentence-learning"]');
@@ -313,7 +319,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
         }
 
         if (target.dataset.action === 'open-subtitle-tools' || target.dataset.action === 'close-subtitle-tools') {
-            const open = target.dataset.action === 'open-subtitle-tools';
+            const open = target.dataset.action === 'open-subtitle-tools' && menu.dataset.panel !== 'tools';
             setVideoMenuToolsOpen(menu, open);
             const destination = menu.querySelector<HTMLButtonElement>(open ? '[data-action="close-subtitle-tools"]' : '[data-action="open-subtitle-tools"]');
             if (destination && !destination.hidden) destination.focus();
@@ -335,6 +341,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
             return;
         }
         if (target.dataset.action === 'open-sentence-learning') {
+            if (isXVideoPage()) return;
             if (!ports.canReadVideo()) selectMenuMode('bilingual');
             ports.ensureNativeCaptions();
             ports.ensurePretranslationTrack();
@@ -410,7 +417,11 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
 
     const createPlayerMenu = (player: HTMLElement): HTMLElement => {
         const language = getVideoUiLanguage(config.uiLanguage);
-        const menu = createVideoPlayerMenu(language, ports.isMediaSubtitlePage());
+        const xPage = isXVideoPage();
+        const menu = createVideoPlayerMenu(language, ports.isMediaSubtitlePage(), {
+            allowSentenceLearning: !xPage,
+            ...(xPage ? {platform: 'x'} : {}),
+        });
         renderedMenuTextLocale = '';
         player.appendChild(menu);
         bindMenuClick(menu);

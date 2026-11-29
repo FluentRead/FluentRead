@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/videoSubtitleStyles.ts
  * 文件职责：集中维护视频双语字幕覆盖层、播放器控制按钮、交互菜单及 Shadow Root 复用的完整 CSS 样式表生成逻辑。
- * 主要内容：基于外部传入的 DOM 标识与状态类名令牌生成样式文本，覆盖逐字卡拉 OK、双语顺序切换、高对比度与移动端安全区。
+ * 主要内容：基于外部传入的 DOM 标识与状态类名令牌生成样式文本，覆盖逐字卡拉 OK、双语顺序切换、X 小框信息流视频专属超紧凑图标菜单、高对比度与移动端安全区。
  * 模块边界：纯字符串构建模块，不直接访问 DOM、window 或配置状态，也不反向依赖 ui.ts，避免产生循环引用。
  */
 
@@ -1288,7 +1288,99 @@ white-space: normal !important;
 font-size: 13px !important;
 }
 #${translationMenuId}[data-view="model-prompt"] .fluent-read-video-menu-back,
-#${translationMenuId}[data-view="export-prompt"] .fluent-read-video-menu-back { display: none !important; }
+#${translationMenuId}[data-view="export-prompt"] .fluent-read-video-menu-back,
+#${translationMenuId}[data-view="model-prompt"] .fluent-read-video-menu-tools-toggle,
+#${translationMenuId}[data-view="export-prompt"] .fluent-read-video-menu-tools-toggle { display: none !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) {
+right: 6px !important;
+bottom: 36px !important;
+width: min(224px, calc(100% - 12px)) !important;
+max-width: calc(100% - 12px) !important;
+max-height: calc(100% - 42px) !important;
+padding: 5px !important;
+border-radius: 10px !important;
+border-color: rgba(255, 255, 255, .12) !important;
+background: rgba(20, 20, 24, .92) !important;
+backdrop-filter: blur(12px) !important;
+box-shadow: 0 8px 24px rgba(0, 0, 0, .42) !important;
+font-size: 11px !important;
+line-height: 1.35 !important;
+scroll-padding-top: 28px !important;
+}
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-title {
+top: -5px !important;
+min-height: 22px !important;
+margin-bottom: 4px !important;
+padding: 0 0 0 2px !important;
+gap: 2px !important;
+background: rgba(20, 20, 24, .96) !important;
+}
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-brand {
+flex: 0 1 auto !important;
+min-width: 0 !important;
+overflow: hidden !important;
+text-overflow: ellipsis !important;
+white-space: nowrap !important;
+font-size: 11px !important;
+font-weight: 600 !important;
+}
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-service { display: none !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-settings,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-reading-toggle,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-download-toggle,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-tools-toggle,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-close,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-back {
+flex: 0 0 22px !important;
+width: 22px !important;
+height: 22px !important;
+min-width: 22px !important;
+min-height: 22px !important;
+padding: 0 !important;
+border: 0 !important;
+border-radius: 6px !important;
+}
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-reading-toggle .fluent-read-video-menu-icon { width: 15px !important; height: 15px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-tools-toggle { color: var(--fr-video-menu-muted) !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-tools-toggle:hover { color: var(--fr-video-menu-text) !important; background: var(--fr-video-menu-control) !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-tools-toggle[aria-expanded="true"] { color: var(--fr-video-menu-brand-text) !important; background: var(--fr-video-menu-brand-soft) !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-icon-more { stroke-width: 2.6 !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-main,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-body,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-watch,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-tools { gap: 4px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-mode-group,
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-order-controls { padding: 2px !important; border-radius: 7px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-mode { min-height: 26px !important; padding: 0 3px !important; font-size: 10.5px !important; border-radius: 5px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-source {
+gap: 2px 6px !important;
+padding: 2px 4px !important;
+font-size: 10.5px !important;
+line-height: 1.35 !important;
+}
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-source-status { grid-column: auto !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-source-hint { grid-column: 1 / -1 !important; font-size: 10px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-source .fluent-read-video-menu-secondary { min-height: 20px !important; font-size: 10.5px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-ai { min-height: 28px !important; padding: 0 7px !important; border-radius: 7px !important; gap: 5px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-ai .fluent-read-video-menu-label { font-size: 11px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-ai .fluent-read-video-menu-value { font-size: 10px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-ai[data-error="true"] { padding: 5px 7px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-ai[data-error="true"] .fluent-read-video-menu-value { padding-left: 19px !important; line-height: 1.3 !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-row { min-height: 24px !important; gap: 6px !important; padding-left: 2px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-model { min-height: 26px !important; padding: 2px !important; font-size: 11px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-order-setting .fluent-read-video-menu-row { flex-direction: column !important; align-items: stretch !important; gap: 3px !important; padding-left: 2px !important; }
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) .fluent-read-video-menu-order-controls { width: 100% !important; }
+#${translationMenuId}[data-platform="x"][data-presentation="viewport"] .fluent-read-video-menu-tools-toggle {
+flex: 0 0 44px !important;
+width: 44px !important;
+height: 44px !important;
+padding: 3px !important;
+color: var(--fr-video-menu-muted) !important;
+}
+#${translationMenuId}[data-platform="x"][data-presentation="viewport"] .fluent-read-video-menu-tools-toggle[aria-expanded="true"] {
+color: var(--fr-video-menu-brand-text) !important;
+background: var(--fr-video-menu-brand-soft) !important;
+}
 @keyframes fluent-read-video-download-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
 #${translationMenuId} .fluent-read-video-menu-download[aria-busy="true"]::before,
@@ -1298,7 +1390,8 @@ font-size: 13px !important;
 #${translationMenuId} .fluent-read-video-menu-mode[aria-checked="true"],
 #${translationMenuId} .fluent-read-video-model-option[aria-checked="true"],
 #${translationMenuId} .fluent-read-video-menu-reading-toggle[aria-checked="true"],
-#${translationMenuId} .fluent-read-video-menu-download-toggle[aria-expanded="true"] {
+#${translationMenuId} .fluent-read-video-menu-download-toggle[aria-expanded="true"],
+#${translationMenuId} .fluent-read-video-menu-tools-toggle[aria-expanded="true"] {
 border: 2px solid Highlight !important;
 }
 #${translationMenuId} .fluent-read-video-model-option-radio {

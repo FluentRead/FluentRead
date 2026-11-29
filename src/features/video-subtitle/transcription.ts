@@ -179,6 +179,11 @@ export function resampleToWhisperAudio(
   if (!Number.isFinite(sourceSampleRate) || sourceSampleRate <= 0 || sourceSampleRate === targetSampleRate) {
     if (channelCount === 1 && channels[0].length === sourceLength) return channels[0].slice();
     const mono = new Float32Array(sourceLength);
+    if (channelCount === 2 && channels[0].length === sourceLength && channels[1].length === sourceLength) {
+      const left = channels[0], right = channels[1];
+      for (let index = 0; index < sourceLength; index += 1) mono[index] = (left[index] + right[index]) * 0.5;
+      return mono;
+    }
     for (let index = 0; index < sourceLength; index += 1) {
       let sample = 0;
       for (const channel of channels) sample += channel[index] || 0;

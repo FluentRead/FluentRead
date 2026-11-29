@@ -836,6 +836,41 @@ describe('public mounted player menu entry semantics', () => {
     f.changeConfig({videoTranslationEnabled: false});await settle();expect(created[0].node.isConnected).toBe(false);
   });
 
+  it('omits sentence learning UI and blocks opening the learning panel on X while keeping captions working', async () => {
+    for (const hostUrl of ['https://x.com/example/status/100', 'https://twitter.com/example/status/101']) {
+      const f = fixture('An X native caption sentence.', 'x');
+      defineBrowserPort(f.window, 'location', {configurable: true, value: new URL(hostUrl)});
+      const dispose = f.start();
+      await vi.advanceTimersByTimeAsync(80);
+
+      expect(f.displayed()).toMatchObject({
+        source: 'An X native caption sentence.',
+        translated: translation('An X native caption sentence.'),
+        kind: 'native',
+      });
+      const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+      expect(menu).not.toBeNull();
+      expect(menu.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+      expect(f.document.getElementById('fluent-read-video-learning-panel')).toBeNull();
+      const stylesText = Array.from(f.document.querySelectorAll('style')).map(node => node.textContent || '').join('\n');
+      expect(stylesText).not.toContain('.fr-video-learning-header');
+
+      // 即使菜单内出现 open-sentence-learning 节点，X 上也不能打开完整句学习面板
+      menu.hidden = false;
+      const injected = f.document.createElement('button');
+      injected.type = 'button';
+      injected.dataset.action = 'open-sentence-learning';
+      menu.appendChild(injected);
+      clickMenu(f, '[data-action="open-sentence-learning"]');
+      await vi.dynamicImportSettled();
+      await settle();
+      expect(f.document.getElementById('fluent-read-video-learning-panel')).toBeNull();
+      expect(menu.hidden).toBe(false);
+
+      dispose();
+    }
+  });
+
   it('opens the actual sentence learning SFC with the current timeline, enables native captions, and closes through its control', async () => {
     // Vue 开发构建的 devtools 等待属于框架；显式提供端口，便于严格检查 feature 计时器清理。
     vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', {emit: vi.fn()});
@@ -2298,6 +2333,88 @@ describe('standard HTML media through the public subtitle mount', () => {
     expect(f.document.querySelector('.fluent-read-html-media-host')).toBeNull();
     expect(ports.subscribers.size).toBe(1);
     expect(ports.watchProgress).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it('preserves X timeline media metadata across video switches and SPA routes and matches sidecar captions via sibling thumbnail', async () => {
+    const f = fixture(undefined, 'x');
+    const mp4First = 'https://video.twimg.com/ext_tw_video/701/pu/vid/first.mp4';
+    const mp4Second = 'https://video.twimg.com/ext_tw_video/702/pu/vid/second.mp4';
+    const article = f.document.createElement('article');
+    const link = f.document.createElement('a');
+    link.setAttribute('href', 'https://x.com/cerebras/status/186079999999/video/1');
+    const siblingImg = f.document.createElement('img');
+    siblingImg.setAttribute('src', 'https://pbs.twimg.com/ext_tw_video_thumb/702/pu/img/thumb.jpg');
+    const extraVideo = f.document.createElement('video');
+    Object.defineProperties(extraVideo, {paused: {value: true}, ended: {value: false}, readyState: {value: 0}});
+    f.player.parentElement!.insertBefore(article, f.player);
+    article.append(link, f.player);
+    f.document.body.append(extraVideo);
+
+    f.video.src = 'blob:https://x.com/first';
+    f.video.poster = 'https://pbs.twimg.com/ext_tw_video_thumb/701/pu/img/first.jpg';
+    f.video.currentTime = 0.2;
+    Object.defineProperty(f.video, 'duration', {configurable: true, value: 1});
+    class DecodeContext {
+      state = 'running';
+      async close() { this.state = 'closed'; }
+      async decodeAudioData() {
+        return {duration: 1, numberOfChannels: 1, sampleRate: 16_000, getChannelData: () => new Float32Array(16_000).fill(0.08)};
+      }
+    }
+    vi.stubGlobal('AudioContext', DecodeContext);
+    defineBrowserPort(f.window, 'AudioContext', {configurable: true, value: DecodeContext});
+    ports.fetch.mockImplementation(async () => new Response(audioInit));
+    ports.send.mockImplementation(async (message: {type: string}) => {
+      if (message.type === 'fluentReadGetLocalVideoModelState') return {success: true, models: ['tiny']};
+      if (message.type === 'fluentReadTranscribeLocalVideoAudio') return {
+        success: true, text: 'Retained timeline audio.', segments: [{startMs: 0, endMs: 1000, text: 'Retained timeline audio.'}],
+      };
+      return {success: true, hit: false};
+    });
+
+    const dispose = f.start();
+    // 信息流多视频场景下先由用户悬停选中当前视频。
+    f.video.dispatchEvent(new f.window.Event('pointerover', {bubbles: true}));
+    await settle();
+    // 模拟在 /home 捕获到的时间线 GraphQL 视频元数据（pageHref 与当前帖子路径不同但同源）。
+    const mediaEvent = new f.window.Event('message');
+    Object.defineProperties(mediaEvent, {
+      source: {value: f.window},
+      origin: {value: f.window.location.origin},
+      data: {value: {
+        source: 'fluent-read',
+        type: 'fluent-read-x-video-media-resources',
+        pageHref: 'https://x.com/home',
+        responseText: JSON.stringify([
+          {url: mp4First, bitrate: 256_000, tweetId: '186070000001'},
+          {url: mp4Second, bitrate: 256_000, tweetId: '186079999999'},
+        ]),
+      }},
+    });
+    f.window.dispatchEvent(mediaEvent);
+
+    // 切换到第二个无 poster 的时间线视频（仅靠兄弟 img + 帖子链接识别身份），验证元数据未被清空。
+    f.video.src = 'blob:https://x.com/second';
+    f.video.poster = '';
+    f.player.appendChild(siblingImg);
+    f.emitVideo('loadedmetadata');
+    await settle();
+
+    // 即使页面存在多个 <video> 且无 video.poster，兄弟 img 媒体 ID 仍能让原生 sidecar 字幕正确命中。
+    f.emitCue('sidecar', 'Sibling thumbnail matched caption.', 0, 20, '702');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f.displayed().source).toBe('Sibling thumbnail matched caption.');
+
+    // 点击生成 AI 字幕仍能命中切换前捕获的 mp4Second，不会出现“暂时无法生成 AI 字幕”。
+    const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    expect(menu.dataset.platform).toBe('x');
+    menu.hidden = false;
+    clickMenu(f, '[data-action="open-subtitle-tools"]');
+    clickMenu(f, '[data-action="toggle-ai-subtitle"]');
+    await settle();
+    expect(ports.fetch).toHaveBeenCalledWith(mp4Second, expect.anything());
+    expect(f.displayed().source).toBe('Retained timeline audio.');
     dispose();
   });
 });

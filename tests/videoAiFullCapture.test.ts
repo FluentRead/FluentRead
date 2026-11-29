@@ -1746,4 +1746,90 @@ describe('HTML live and long-media playback capture', () => {
     expect(f.controller.start()).toBe(false); expect(f.error.mock.calls[0]![0].message).toContain('1 倍速');
     expect(f.source.playbackRate).toBe(2); f.controller.destroy();
   });
+
+  it('falls back to read-only playback capture on X MSE blob when fast audio is unavailable and rejects non-1x rate', async () => {
+    const source = new FullFakeVideo();
+    source.currentSrc = 'blob:https://x.com/mse-video';
+    source.src = 'blob:https://x.com/mse-video';
+    source.duration = 45;
+    const capturedTrack = new FullFakeTrack();
+    source.captureStream = () => new FullFakeMediaStream([capturedTrack]) as unknown as MediaStream;
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    const transcribe = vi.fn(async (_chunk: VideoAiAudioChunk) => ({text: 'Fallback speech.', segments: [{startMs: 0, endMs: 1_500, text: 'Fallback speech.'}]}));
+    const complete = vi.fn(async () => undefined);
+    const error = vi.fn();
+    const controller = new VideoAiFullCaptureController({
+      getVideo: () => source as unknown as HTMLVideoElement,
+      getAudio: async () => null,
+      fallbackToPlayback: media => /^blob:/i.test(media.currentSrc || media.src),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError: error,
+      onStateChange: vi.fn(),
+    });
+    expect(controller.start()).toBe(true);
+    for (let n = 0; n < 8; n += 1) await Promise.resolve();
+    expect(controller.getProgress().captureMode).toBe('playback');
+    FullFakeContext.instances.at(-1)!.processor.emit(new Float32Array(5 * 16_000).fill(0.05));
+    controller.finishPlaybackCapture();
+    await vi.waitFor(() => expect(controller.getPhase()).toBe('ready'));
+    expect(complete).toHaveBeenCalledOnce();
+    expect(error).not.toHaveBeenCalled();
+    controller.destroy();
+
+    // 回退到只读播放采集时若用户开了倍速，给出明确错误提示且不篡改倍速。
+    source.playbackRate = 1.5;
+    const fastError = vi.fn();
+    const fastRateController = new VideoAiFullCaptureController({
+      getVideo: () => source as unknown as HTMLVideoElement,
+      getAudio: async () => null,
+      fallbackToPlayback: () => true,
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: vi.fn(async () => undefined),
+      onError: fastError,
+      onStateChange: vi.fn(),
+    });
+    expect(fastRateController.start()).toBe(true);
+    await vi.waitFor(() => expect(fastError).toHaveBeenCalledOnce());
+    expect(fastError.mock.calls[0]![0].message).toContain('1 倍速');
+    expect(source.playbackRate).toBe(1.5);
+    fastRateController.destroy();
+  });
+
+  it('skips ambient background noise windows without calling Whisper while still transcribing speech windows', async () => {
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    // 26 秒音频：前 12 秒含极稀疏微弱底噪脉冲（active=true，但 rms/peak/activeFrameRatio 低于环境底噪门），后段含清晰人声。
+    const audio = new Float32Array(26_000 * 16);
+    audio.fill(0.002, 0, 320);
+    audio.fill(0.08, 13_000 * 16, 25_000 * 16);
+    const source = new FullFakeVideo();
+    source.currentSrc = 'blob:https://x.com/ambient';
+    source.src = 'blob:https://x.com/ambient';
+    source.duration = 26;
+    const transcribe = vi.fn(async (_chunk: VideoAiAudioChunk) => ({text: 'Clear speech after silence.', segments: [{startMs: 2_200, endMs: 12_000, text: 'Clear speech after silence.'}]}));
+    const complete = vi.fn(async () => undefined);
+    const controller = new VideoAiFullCaptureController({
+      getVideo: () => source as unknown as HTMLVideoElement,
+      getAudio: async () => audio,
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError: vi.fn(),
+      onStateChange: vi.fn(),
+    });
+    expect(controller.start()).toBe(true);
+    await vi.waitFor(() => expect(controller.getPhase()).toBe('ready'));
+    // 首窗（0..12s）被环境底噪过滤直接跳过，只对第 2 窗调用 Whisper。
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(transcribe.mock.calls[0]![0].startMs).toBe(10_800);
+    expect(complete).toHaveBeenCalledOnce();
+    controller.destroy();
+  });
 });

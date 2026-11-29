@@ -316,6 +316,40 @@ describe('issue #704 inline code in prose selections', () => {
     it.each([
         '<code translate="no">command</code>',
         '<code class="notranslate">command</code>',
+        '<code class="notranslate"><span>command</span></code>',
+    ])('issue #1487 allows prose crossing inline code with notranslate marker and freezes code verbatim: %s', html => {
+        const {paragraph, range} = fixture('Read ' + html + ' now.');
+        expect(shouldIgnoreSelection(range)).toBe(false);
+        expect(readSelectionParts(range, 'Read command now.')).toEqual([
+            {kind: 'text', text: 'Read '}, {kind: 'code', text: 'command'}, {kind: 'text', text: ' now.'},
+        ]);
+        // 选区终点落在行内 <code class="notranslate"> 内部且起点在正文时同样放行。
+        const codeText = paragraph.querySelector('span')?.firstChild ?? paragraph.querySelector('code')!.firstChild!;
+        const partialEndRange = mockRange(paragraph.firstChild, codeText, {
+            commonAncestor: paragraph, intersectingNodes: [...paragraph.querySelectorAll('*')],
+        });
+        expect(shouldIgnoreSelection(partialEndRange)).toBe(false);
+        // 仅选中 <code class="notranslate"> 内部且无正文时仍保持排除，避免违背禁译语义。
+        const codeOnlyRange = mockRange(codeText, codeText, {commonAncestor: codeText});
+        expect(shouldIgnoreSelection(codeOnlyRange)).toBe(true);
+    });
+
+    it('issue #1487 rejects punctuation-only wrapper around inline notranslate code without prose letters', () => {
+        const {range} = fixture('(<code class="notranslate">https://hypothes.is</code>)');
+        expect(shouldIgnoreSelection(range)).toBe(true);
+    });
+
+    it('issue #1487 keeps outer notranslate ancestor excluded even when selection ends inside inline code', () => {
+        const {paragraph} = fixture('Read <span translate="no"><code>command</code></span>');
+        const codeText = paragraph.querySelector('code')!.firstChild!;
+        const range = mockRange(paragraph.firstChild, codeText, {
+            commonAncestor: paragraph, intersectingNodes: [...paragraph.querySelectorAll('*')],
+        });
+        expect(shouldIgnoreSelection(range)).toBe(true);
+    });
+
+    it.each([
+        '<code data-notranslate="true">command</code>',
         '<code contenteditable="">command</code>',
         '<code><span contenteditable="true">command</span></code>',
         '<code role="button">command</code>',

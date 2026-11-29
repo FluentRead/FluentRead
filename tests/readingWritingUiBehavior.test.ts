@@ -693,6 +693,116 @@ describe('writing language picker and panel controls',()=>{
     expect(raceUi.host.querySelector('.writing-menu')).toBeTruthy();
     raceUi.unmount();
   });
+
+  it('hides context pill when context is empty, clears context in one click, shows selection/reply starters, replays prompt on regenerate, and supports Cmd/Ctrl+Enter insert',async()=>{
+    const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,400,80,32);
+
+    // 1) Draft-only without context: context pill is hidden; selection hint is visible before generation
+    const draftOnlyUi=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:20,
+      initialDraft:'Selected snippet',
+      initialContext:'',
+      hasSelection:true,
+    });
+    const draftOnlyPopover=draftOnlyUi.host.querySelector('.writing-popover') as HTMLElement;
+    draftOnlyPopover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+    expect(draftOnlyUi.host.querySelector('.writing-context-pill')).toBeNull();
+    expect(draftOnlyUi.host.querySelector('.writing-selection-hint')?.textContent).toContain('inputWriting.writing.selectionReady');
+    draftOnlyUi.unmount();
+
+    // 2) Context-only empty editor: offers reply, brief reply, and formal reply starters; 1-click Clear empties context; custom prompt regenerate replays original prompt; Cmd/Ctrl+Enter inserts
+    const applyDraft=vi.fn();
+    const ui=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:21,
+      initialDraft:'',
+      initialContext:'PR diff discussion context',
+      initialIntent:'reply',
+      applyDraft,
+    });
+    const popover=ui.host.querySelector('.writing-popover') as HTMLElement;
+    popover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+
+    expect(ui.host.querySelector('[data-chip-id="reply"]')).toBeTruthy();
+    expect(ui.host.querySelector('[data-chip-id="reply-short"]')).toBeTruthy();
+    expect(ui.host.querySelector('[data-chip-id="reply-formal"]')).toBeTruthy();
+    const composer=ui.host.querySelector('.writing-composer textarea') as HTMLTextAreaElement;
+    expect(composer.getAttribute('placeholder')).toBe('inputWriting.writing.panelPlaceholder');
+
+    // Open context drawer -> shows count and 1-click Clear button
+    await click(ui.host.querySelector('.writing-context-pill')!);
+    expect(ui.host.querySelector('.writing-context-count')?.textContent).toBe(String('PR diff discussion context'.length));
+    await click(ui.host.querySelector('.writing-context-clear')!);
+    expect(ui.host.querySelector('.writing-context-editor')).toBeNull();
+    expect(ui.host.querySelector('.writing-context-pill')).toBeNull();
+
+    // Submit custom instruction -> complete -> placeholder switches to refine -> regenerate replays original instruction!
+    await input(composer,'Thank the author and ask for unit tests');
+    await key(composer,'Enter');
+    expect(ports.streams).toHaveLength(1);
+    expect(ports.streams[0].request).toEqual(expect.objectContaining({
+      intent:'reply',
+      instruction:'Thank the author and ask for unit tests',
+      draft:'',
+    }));
+    sendStreamResult(0,{success:true,text:'Thanks for the PR! Please add tests.',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(composer.getAttribute('placeholder')).toBe('inputWriting.writing.panelRefinePlaceholder');
+
+    await click(ui.host.querySelector('[title="inputWriting.writing.regenerate"]')!);
+    expect(ports.streams).toHaveLength(2);
+    expect(ports.streams[1].request).toEqual(expect.objectContaining({
+      intent:'reply',
+      instruction:'Thank the author and ask for unit tests',
+      draft:'',
+    }));
+    sendStreamResult(1,{success:true,text:'Great PR! Could you include unit tests?',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+
+    // Disabled bilingual menu item explains how to enable it via title
+    await click(ui.host.querySelector('.writing-insert-toggle')!);
+    const bilingualBtn=button(ui.host,'inputWriting.writing.insertBilingual');
+    expect(bilingualBtn.disabled).toBe(true);
+    expect(bilingualBtn.getAttribute('title')).toBe('inputWriting.writing.insertBilingualHint');
+    await key(ui.host.querySelector('.writing-panel')!,'Escape');
+
+    // Cmd/Ctrl+Enter quick-inserts when composer is empty
+    const panelEl=ui.host.querySelector('.writing-panel')!;
+    const quickInsert=new win.Event('keydown',{bubbles:true,cancelable:true});
+    Object.assign(quickInsert,{key:'Enter',ctrlKey:true});
+    panelEl.dispatchEvent(quickInsert);
+    await flush();
+    expect(quickInsert.defaultPrevented).toBe(true);
+    expect(applyDraft).toHaveBeenCalledWith('Great PR! Could you include unit tests?','replace');
+    ui.unmount();
+
+    // Copy-only mode Cmd/Ctrl+Enter copies instead of calling applyDraft
+    const writeText=vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator',{clipboard:{writeText}});
+    const copyUi=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:22,
+      initialDraft:'Hello',
+    });
+    const copyPopover=copyUi.host.querySelector('.writing-popover') as HTMLElement;
+    copyPopover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+    await click(copyUi.host.querySelector('[data-chip-id="polish"]')!);
+    sendStreamResult(2,{success:true,text:'Hello there!',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    const copyQuick=new win.Event('keydown',{bubbles:true,cancelable:true});
+    Object.assign(copyQuick,{key:'Enter',metaKey:true});
+    copyUi.host.querySelector('.writing-panel')!.dispatchEvent(copyQuick);
+    await flush();
+    expect(writeText).toHaveBeenCalledWith('Hello there!');
+    copyUi.unmount();
+  });
 });
 
 describe('reading source evidence and progress',()=>{

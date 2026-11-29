@@ -1,7 +1,7 @@
 <!--
  * @file src/features/writing-assistant/ui/WritingPanel.vue
  * 文件职责：以紧凑命令栏形式承载页内 AI 写作体验，支持按需起草、选区定向改写、单会话快捷精修、流式预览、按需对照译文与多种安全写回方式。
- * 主要内容：打开后仅在浮层完成定位后聚焦输入框，绝不自动消耗额度；按上下文与草稿状态展示一键快捷动作与单会话精修标签（高亮当前会话语气且不修改全局持久化偏好）；头部支持窄宽容器响应隐藏次要信息、内联可搜索可翻转语言下拉、上下文审阅切换与轻量网站隐藏/设置菜单；流式渲染按 requestAnimationFrame 节流并展示脉冲状态与双行骨架占位，支持分层 Escape、Tab 焦点循环、IME 防误触、结构化错误码识别、复制 1.5s 状态反馈、选区优先主写回以及写回失败时一键复制兜底。
+ * 主要内容：打开后仅在浮层完成定位后聚焦输入框，绝不自动消耗额度；头部清晰区分状态型上下文审阅标签（仅存在上下文或展开时显示，支持一键清空）与下拉式输出语言选择器，按上下文、选区与草稿状态展示一键快捷动作与单会话精修标签（高亮当前会话语气且不修改全局持久化偏好）；草稿预览与插入操作收束于同一卡片容器内并展示快捷键提示，支持 ⌘/Ctrl+Enter 快速插入、真正复现当版请求的重新生成、流式 rAF 节流与双行骨架占位、分层 Escape、Tab 焦点循环、IME 防误触、结构化错误码识别、复制 1.5s 状态反馈、选区优先主写回以及写回失败时一键复制兜底。
  * 模块边界：不直接读写宿主页面 DOM 或触发页面提交，编辑器快照与异步写回由宿主传入；后台负责模型请求与凭据校验，ReadingAnswer 仅经公开出口引入。
  -->
 <template>
@@ -17,11 +17,25 @@
       @keydown="handlePanelKeydown"
     >
       <header class="writing-header">
-        <img :src="icon" alt="" class="writing-mark" />
-        <h2 class="writing-brand">{{ t('inputWriting.writing.panelTitle') }}</h2>
-        <span v-if="supported && serviceLabel" class="writing-provider" :title="displayModel">{{ serviceLabel }}</span>
+        <div class="writing-header-brand">
+          <img :src="icon" alt="" class="writing-mark" />
+          <h2 class="writing-brand">{{ t('inputWriting.writing.panelTitle') }}</h2>
+          <span v-if="supported && serviceLabel" class="writing-provider" :title="displayModel">{{ serviceLabel }}</span>
+        </div>
 
         <div class="writing-header-actions">
+          <button
+            v-if="(context.trim() || contextOpen) && readiness.ready"
+            type="button"
+            class="writing-context-pill"
+            :class="{'is-active': contextOpen}"
+            :aria-pressed="contextOpen"
+            @click="toggleContext"
+          >
+            <span class="writing-context-dot" aria-hidden="true" />
+            <span>{{ contextOpen ? t('inputWriting.writing.panelContextHide') : t('inputWriting.writing.panelContextReady') }}</span>
+          </button>
+
           <div v-if="readiness.ready" ref="langWrap" class="writing-dropdown-wrap" @focusout="closeLangOnBlur">
             <button
               ref="langTrigger"
@@ -46,16 +60,7 @@
             />
           </div>
 
-          <button
-            v-if="(context || draft) && readiness.ready"
-            type="button"
-            class="writing-pill-btn writing-context-pill"
-            :class="{'is-active': contextOpen}"
-            :aria-pressed="contextOpen"
-            @click="toggleContext"
-          >
-            {{ contextOpen ? t('inputWriting.writing.panelContextHide') : t('inputWriting.writing.panelContextReady') }}
-          </button>
+          <span v-if="readiness.ready" class="writing-header-divider" aria-hidden="true" />
 
           <div ref="moreWrap" class="writing-dropdown-wrap" @focusout="closeMoreOnBlur">
             <button
@@ -119,6 +124,20 @@
 
       <template v-else>
         <div v-if="contextOpen" class="writing-context-drawer">
+          <div class="writing-context-head">
+            <span class="writing-context-title">
+              {{ t('inputWriting.writing.contextDrawerTitle') }}
+              <span v-if="context.trim()" class="writing-context-count">{{ context.trim().length }}</span>
+            </span>
+            <button
+              v-if="context.trim()"
+              type="button"
+              class="writing-context-clear"
+              @click="clearContext"
+            >
+              {{ t('inputWriting.writing.contextClear') }}
+            </button>
+          </div>
           <textarea
             v-model="context"
             class="writing-context-editor"
@@ -130,6 +149,9 @@
 
         <p v-if="truncated" class="writing-banner" role="status">
           {{ t('inputWriting.writing.panelDraftTruncated') }}
+        </p>
+        <p v-else-if="hasSelection && !hasDraft && !busy && readiness.ready" class="writing-selection-hint" role="status">
+          {{ t('inputWriting.writing.selectionReady') }}
         </p>
 
         <div v-if="hasDraft || busy" class="writing-stage">
@@ -174,6 +196,8 @@
                 v-if="hasDraft && !busy"
                 type="button"
                 class="writing-icon-btn sm"
+                :class="{'is-active': editing}"
+                :aria-pressed="editing"
                 :aria-label="editing ? t('inputWriting.writing.preview') : t('inputWriting.writing.edit')"
                 :title="editing ? t('inputWriting.writing.preview') : t('inputWriting.writing.edit')"
                 @click="editing = !editing"
@@ -249,6 +273,69 @@
               <p v-else-if="referenceState.status === 'too-long'">{{ t('writing.referenceTooLong') }}</p>
             </section>
           </div>
+
+          <div class="writing-footer-bar">
+            <p v-if="hasDraft && !busy && !applyDraft" class="writing-copy-hint">
+              {{ t('inputWriting.writing.copyHintRichEditor') }}
+            </p>
+            <span v-else-if="hasDraft && !busy && currentVersion?.incomplete" class="writing-copy-hint">
+              {{ t('inputWriting.writing.stoppedKept') }}
+            </span>
+            <span v-else-if="hasDraft && !busy" class="writing-shortcut-hint">
+              {{ t('inputWriting.writing.insertShortcutHint', {shortcut: insertShortcutLabel}) }}
+            </span>
+            <span v-else class="writing-footer-spacer" />
+
+            <button v-if="busy" type="button" class="writing-btn" @click="stop">
+              <VideoPause class="writing-btn-icon" />
+              <span>{{ t('inputWriting.writing.stop') }}</span>
+            </button>
+
+            <div v-else-if="hasDraft" ref="insertWrap" class="writing-insert-group" @focusout="closeInsertOnBlur">
+              <button
+                type="button"
+                class="writing-btn primary"
+                :disabled="!result.trim() || applying"
+                @click="applyDraft ? apply(primaryInsertMode) : copy()"
+              >
+                {{ primaryInsertLabel }}
+              </button>
+              <button
+                v-if="applyDraft || canUseBilingual"
+                ref="insertToggleBtn"
+                type="button"
+                class="writing-btn primary writing-insert-toggle"
+                :disabled="!result.trim() || applying"
+                :aria-label="t('inputWriting.writing.insertAppend')"
+                aria-haspopup="menu"
+                :aria-expanded="insertOptionsOpen"
+                @click="toggleInsertOptions"
+                @keydown.down.stop.prevent="toggleInsertOptions(true)"
+              >
+                <ArrowDown />
+              </button>
+              <div v-if="insertOptionsOpen" class="writing-menu writing-insert-menu" role="menu" @keydown="handleInsertKeydown">
+                <button v-if="applyDraft && !richMediaProtected" type="button" role="menuitem" @click="apply('replace')">
+                  {{ draft.trim() ? t('inputWriting.writing.insertReplace') : t('inputWriting.writing.insertDraft') }}
+                </button>
+                <button v-if="applyDraft" type="button" role="menuitem" @click="apply('append')">
+                  {{ t('inputWriting.writing.insertAppend') }}
+                </button>
+                <button v-if="applyDraft && hasSelection && !richMediaProtected" type="button" role="menuitem" @click="apply('replace-selection')">
+                  {{ t('inputWriting.writing.insertSelection') }}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  :disabled="!canUseBilingual"
+                  :title="!canUseBilingual ? t('inputWriting.writing.insertBilingualHint') : undefined"
+                  @click="applyDraft ? apply(richMediaProtected ? 'append' : 'replace', true) : copy(true)"
+                >
+                  {{ t('inputWriting.writing.insertBilingual') }}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div v-if="!busy && !editing && readiness.ready" class="writing-chips" role="group">
@@ -265,65 +352,6 @@
           </button>
         </div>
 
-        <div v-if="hasDraft || busy" class="writing-footer-bar">
-          <p v-if="hasDraft && !busy && !applyDraft" class="writing-copy-hint">
-            {{ t('inputWriting.writing.copyHintRichEditor') }}
-          </p>
-          <span v-else-if="hasDraft && !busy && currentVersion?.incomplete" class="writing-copy-hint">
-            {{ t('inputWriting.writing.stoppedKept') }}
-          </span>
-          <span v-else class="writing-footer-spacer" />
-
-          <button v-if="busy" type="button" class="writing-btn" @click="stop">
-            <VideoPause class="writing-btn-icon" />
-            <span>{{ t('inputWriting.writing.stop') }}</span>
-          </button>
-
-          <div v-else-if="hasDraft" ref="insertWrap" class="writing-insert-group" @focusout="closeInsertOnBlur">
-            <button
-              type="button"
-              class="writing-btn primary"
-              :disabled="!result.trim() || applying"
-              @click="applyDraft ? apply(primaryInsertMode) : copy()"
-            >
-              {{ primaryInsertLabel }}
-            </button>
-            <button
-              v-if="applyDraft || canUseBilingual"
-              ref="insertToggleBtn"
-              type="button"
-              class="writing-btn primary writing-insert-toggle"
-              :disabled="!result.trim() || applying"
-              :aria-label="t('inputWriting.writing.insertAppend')"
-              aria-haspopup="menu"
-              :aria-expanded="insertOptionsOpen"
-              @click="toggleInsertOptions"
-              @keydown.down.stop.prevent="toggleInsertOptions(true)"
-            >
-              <ArrowDown />
-            </button>
-            <div v-if="insertOptionsOpen" class="writing-menu writing-insert-menu" role="menu" @keydown="handleInsertKeydown">
-              <button v-if="applyDraft && !richMediaProtected" type="button" role="menuitem" @click="apply('replace')">
-                {{ draft.trim() ? t('inputWriting.writing.insertReplace') : t('inputWriting.writing.insertDraft') }}
-              </button>
-              <button v-if="applyDraft" type="button" role="menuitem" @click="apply('append')">
-                {{ t('inputWriting.writing.insertAppend') }}
-              </button>
-              <button v-if="applyDraft && hasSelection && !richMediaProtected" type="button" role="menuitem" @click="apply('replace-selection')">
-                {{ t('inputWriting.writing.insertSelection') }}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                :disabled="!canUseBilingual"
-                @click="applyDraft ? apply(richMediaProtected ? 'append' : 'replace', true) : copy(true)"
-              >
-                {{ t('inputWriting.writing.insertBilingual') }}
-              </button>
-            </div>
-          </div>
-        </div>
-
         <form class="writing-composer" @submit.prevent="submitComposer">
           <textarea
             ref="instructionInput"
@@ -336,7 +364,7 @@
             data-1p-ignore="true"
             data-lpignore="true"
             :aria-label="t('inputWriting.writing.panelPlaceholder')"
-            :placeholder="t('inputWriting.writing.panelPlaceholder')"
+            :placeholder="hasDraft ? t('inputWriting.writing.panelRefinePlaceholder') : t('inputWriting.writing.panelPlaceholder')"
             @input="resizeComposer"
             @keydown="handleComposerKeydown"
           />
@@ -505,12 +533,15 @@ interface DraftVersion {
   language: string;
   label: string;
   incomplete: boolean;
+  sourceRequest?: WritingRequest;
 }
 const versions = ref<DraftVersion[]>([]);
 const versionIndex = ref(0);
 let currentSession: number | undefined | null = null;
 const hasDraft = computed(() => versions.value.length > 0);
 const currentVersion = computed(() => versions.value[versionIndex.value]);
+const isMacPlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+const insertShortcutLabel = isMacPlatform ? '⌘↵' : 'Ctrl+↵';
 
 const requestedLanguage = ref('');
 const resultLanguage = ref('');
@@ -519,6 +550,7 @@ const requestedService = ref('');
 const resultService = ref('');
 const resultModel = ref('');
 let pendingVersionLabel = '';
+let pendingSourceRequest: WritingRequest | undefined;
 
 const readiness = computed(() => resolveWritingReadiness(
   config.value,
@@ -604,6 +636,12 @@ const activeChips = computed<ActionChip[]>(() => {
     const chips: ActionChip[] = [];
     if (context.value.trim()) {
       chips.push({id: 'reply', label: t('inputWriting.writing.actionReply'), intent: 'reply'});
+      if (!draft.value.trim()) {
+        chips.push(
+          {id: 'reply-short', label: t('inputWriting.writing.actionReplyShort'), intent: 'reply', length: 'short'},
+          {id: 'reply-formal', label: t('inputWriting.writing.actionReplyFormal'), intent: 'reply', tone: 'professional'},
+        );
+      }
     } else {
       chips.push({id: 'draft', label: t('inputWriting.writing.actionDraft'), intent: 'draft'});
     }
@@ -770,16 +808,17 @@ function stop() {
   if (busy.value) {
     const partial = (pending.value || bufferedPending).trim();
     if (partial) {
-      saveVersion(partial, requestedService.value, actualModel.value, pendingVersionLabel, true);
+      saveVersion(partial, requestedService.value, actualModel.value, pendingVersionLabel, true, pendingSourceRequest);
     }
     notice.value = t('inputWriting.writing.stoppedKept');
   }
+  pendingSourceRequest = undefined;
   bufferedPending = '';
   pending.value = '';
   busy.value = false;
 }
 
-function saveVersion(text: string, svc: string, model: string, label = '', incomplete = false) {
+function saveVersion(text: string, svc: string, model: string, label = '', incomplete = false, sourceRequest?: WritingRequest) {
   if (versions.value.length) versions.value[versionIndex.value].text = result.value;
   const last = versions.value.at(-1);
   if (
@@ -789,7 +828,7 @@ function saveVersion(text: string, svc: string, model: string, label = '', incom
     || last.language !== requestedLanguage.value
     || last.incomplete !== incomplete
   ) {
-    versions.value.push({text, service: svc, model, language: requestedLanguage.value, label, incomplete});
+    versions.value.push({text, service: svc, model, language: requestedLanguage.value, label, incomplete, sourceRequest});
   }
   if (versions.value.length > 5) versions.value.shift();
   versionIndex.value = versions.value.length - 1;
@@ -841,6 +880,11 @@ function selectSessionLanguage(value: string) {
 
 function toggleContext() {
   contextOpen.value = !contextOpen.value;
+}
+
+function clearContext() {
+  context.value = '';
+  contextOpen.value = false;
 }
 
 function toggleReference() {
@@ -933,6 +977,12 @@ function handleComposerKeydown(event: KeyboardEvent) {
 function handlePanelKeydown(event: KeyboardEvent) {
   event.stopPropagation();
   if (event.isComposing || event.keyCode === 229) return;
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && hasDraft.value && !busy.value && result.value.trim() && !instruction.value.trim()) {
+    event.preventDefault();
+    if (props.applyDraft) void apply(primaryInsertMode.value);
+    else void copy();
+    return;
+  }
   if (event.key === 'Escape') {
     event.preventDefault();
     if (languagePickerOpen.value) {
@@ -1015,7 +1065,25 @@ function runChip(chip: ActionChip) {
   });
 }
 
+function canRunWriting(): boolean {
+  return !busy.value && props.active && config.value.on && config.value.writing.enabled && readiness.value.ready;
+}
+
 function regenerate() {
+  const version = currentVersion.value;
+  if (version && !version.incomplete && !instruction.value.trim() && version.sourceRequest) {
+    if (!canRunWriting()) return;
+    run(
+      {
+        ...version.sourceRequest,
+        context: context.value,
+        language: resolveWritingLanguage(sessionLanguage.value, config.value.to),
+      },
+      false,
+      t('inputWriting.writing.regenerate'),
+    );
+    return;
+  }
   generate({label: t('inputWriting.writing.regenerate')});
 }
 
@@ -1026,7 +1094,7 @@ function generate(optionsArg: {
   lengthOverride?: WritingLength;
   label?: string;
 } = {}) {
-  if (busy.value || !props.active || !config.value.on || !config.value.writing.enabled || !readiness.value.ready) return;
+  if (!canRunWriting()) return;
   const question = optionsArg.preferenceOnly ? '' : instruction.value;
   const hasExisting = Boolean(result.value.trim());
   const source = hasExisting ? result.value : draft.value;
@@ -1055,7 +1123,7 @@ function generate(optionsArg: {
 
 function retry() {
   const attempt = lastAttempt.value;
-  if (!attempt || busy.value || !props.active || !config.value.on || !config.value.writing.enabled || !readiness.value.ready) return;
+  if (!attempt || !canRunWriting()) return;
   run(
     {
       ...attempt.request,
@@ -1085,6 +1153,7 @@ function run(request: WritingRequest, clearInstruction: boolean, label: string) 
 
   const owner = ++generation;
   const snapshot: WritingRequest = {...request, requestId: `writing-${crypto.randomUUID()}`};
+  pendingSourceRequest = snapshot;
   lastAttempt.value = {request: snapshot, clearInstruction, previousResult: result.value, label};
   requestedLanguage.value = snapshot.language;
   requestedService.value = service.value;
@@ -1117,12 +1186,13 @@ function run(request: WritingRequest, clearInstruction: boolean, label: string) 
         cancel = undefined;
         pending.value = '';
         bufferedPending = '';
+        pendingSourceRequest = undefined;
 
         if (!value.success && !result.value.trim() && partial) {
-          saveVersion(partial, requestedService.value, actualModel.value, label, true);
+          saveVersion(partial, requestedService.value, actualModel.value, label, true, snapshot);
         }
         if (value.success && value.text.trim()) {
-          saveVersion(value.text, value.service, value.model, label);
+          saveVersion(value.text, value.service, value.model, label, false, snapshot);
           if (clearInstruction && instruction.value === snapshot.instruction) {
             instruction.value = '';
             void nextTick(resizeComposer);
@@ -1327,6 +1397,7 @@ defineExpose({openHeaderMenu});
 .writing-panel {
   --w-bg: #ffffff;
   --w-soft: #f6f7fa;
+  --w-stage-bg: #fafbfd;
   --w-hover: #eef1f6;
   --w-ink: #1f2937;
   --w-muted: #5b6577;
@@ -1335,6 +1406,10 @@ defineExpose({openHeaderMenu});
   --w-brand-hover: #c42d5a;
   --w-brand-accent: #d93867;
   --w-brand-soft: #fdf0f4;
+  --w-context-bg: #eef8f2;
+  --w-context-hover: #e2f3e9;
+  --w-context-ink: #17663e;
+  --w-context-dot: #1f9d5a;
   --w-danger: #c43d32;
   --w-success: #1a7f4b;
   --w-popover-bg: #ffffff;
@@ -1349,7 +1424,7 @@ defineExpose({openHeaderMenu});
   position: relative;
   width: 100%;
   height: auto;
-  max-height: min(460px, 64dvh);
+  max-height: min(490px, 68dvh);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -1357,7 +1432,7 @@ defineExpose({openHeaderMenu});
   color: var(--w-ink);
   border: 1px solid var(--w-line);
   border-radius: 14px;
-  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
   font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   text-align: left;
   color-scheme: light;
@@ -1365,23 +1440,28 @@ defineExpose({openHeaderMenu});
   outline: none;
 }
 .writing-panel.is-dark {
-  --w-bg: #1e2028;
-  --w-soft: #272a34;
-  --w-hover: #313543;
+  --w-bg: #1c1f26;
+  --w-soft: #252933;
+  --w-stage-bg: #222630;
+  --w-hover: #2f3442;
   --w-ink: #eef1f7;
-  --w-muted: #a3abb9;
-  --w-line: #363a47;
+  --w-muted: #9da6b8;
+  --w-line: #343947;
   --w-brand: #d93867;
   --w-brand-hover: #e54776;
   --w-brand-accent: #f67da2;
-  --w-brand-soft: #3a232e;
+  --w-brand-soft: #3a222d;
+  --w-context-bg: #1b2f26;
+  --w-context-hover: #213a2e;
+  --w-context-ink: #72d6a0;
+  --w-context-dot: #3cc67d;
   --w-danger: #f28379;
   --w-success: #4cc38a;
-  --w-popover-bg: #252833;
+  --w-popover-bg: #252933;
   --w-popover-border: #43495a;
   --w-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
   color-scheme: dark;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5);
 }
 .writing-panel.is-dark :deep(.fr-reading-markdown) {
   --fr-answer-soft: var(--w-soft);
@@ -1414,10 +1494,17 @@ defineExpose({openHeaderMenu});
 .writing-header {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 8px;
   flex-shrink: 0;
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--w-line);
+}
+.writing-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 .writing-mark {
   width: 18px;
@@ -1436,15 +1523,20 @@ defineExpose({openHeaderMenu});
   white-space: nowrap;
 }
 .writing-provider {
-  max-width: 96px;
+  max-width: 92px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--w-soft);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
   color: var(--w-muted);
   flex-shrink: 0;
 }
-@container (max-width: 440px) {
+@container (max-width: 450px) {
   .writing-provider {
     display: none;
   }
@@ -1452,9 +1544,15 @@ defineExpose({openHeaderMenu});
 .writing-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   margin-left: auto;
   min-width: 0;
+  flex-shrink: 0;
+}
+.writing-header-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--w-line);
   flex-shrink: 0;
 }
 .writing-dropdown-wrap {
@@ -1464,18 +1562,61 @@ defineExpose({openHeaderMenu});
   min-width: 0;
 }
 
+.writing-context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  min-width: 0;
+  max-width: 132px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--w-context-bg);
+  color: var(--w-context-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.writing-context-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.writing-context-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--w-context-dot);
+  flex-shrink: 0;
+}
+.writing-context-pill:hover {
+  background: var(--w-context-hover);
+}
+.writing-context-pill.is-active {
+  background: var(--w-brand-soft);
+  border-color: var(--w-brand-accent);
+  color: var(--w-brand-accent);
+}
+.writing-context-pill.is-active .writing-context-dot {
+  background: var(--w-brand-accent);
+}
+
 .writing-pill-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   height: 26px;
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 9px;
   border: 1px solid var(--w-line);
-  border-radius: 999px;
-  background: var(--w-soft);
+  border-radius: 7px;
+  background: var(--w-bg);
   color: var(--w-ink);
   font-size: 12px;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   max-width: 140px;
@@ -1487,7 +1628,7 @@ defineExpose({openHeaderMenu});
   white-space: nowrap;
 }
 .writing-pill-btn:hover:not(:disabled) {
-  background: var(--w-hover);
+  background: var(--w-soft);
   border-color: var(--w-brand-accent);
 }
 .writing-pill-btn.is-active {
@@ -1498,6 +1639,7 @@ defineExpose({openHeaderMenu});
 .writing-caret {
   width: 11px;
   height: 11px;
+  color: var(--w-muted);
   flex-shrink: 0;
   transition: transform 0.14s ease;
 }
@@ -1530,6 +1672,10 @@ defineExpose({openHeaderMenu});
 .writing-icon-btn:hover:not(:disabled) {
   background: var(--w-hover);
   color: var(--w-ink);
+}
+.writing-icon-btn.is-active {
+  background: var(--w-brand-soft);
+  color: var(--w-brand-accent);
 }
 .writing-icon-btn .is-success {
   color: var(--w-success);
@@ -1582,19 +1728,60 @@ defineExpose({openHeaderMenu});
 }
 
 .writing-context-drawer {
-  padding: 8px 12px 0;
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--w-line);
+  border-radius: 9px;
+  background: var(--w-soft);
   flex-shrink: 0;
+}
+.writing-context-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.writing-context-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--w-muted);
+}
+.writing-context-count {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--w-hover);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.writing-context-clear {
+  border: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--w-muted);
+  font-size: 11.5px;
+  line-height: 1.2;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.writing-context-clear:hover {
+  background: var(--w-hover);
+  color: var(--w-danger);
 }
 .writing-context-editor {
   display: block;
   width: 100%;
   resize: vertical;
-  max-height: min(120px, 22dvh);
+  max-height: min(116px, 20dvh);
   scrollbar-width: thin;
-  padding: 8px 10px;
+  padding: 7px 9px;
   border: 1px solid var(--w-line);
-  border-radius: 8px;
-  background: var(--w-soft);
+  border-radius: 7px;
+  background: var(--w-bg);
   color: var(--w-ink);
   font-size: 12px;
   line-height: 1.55;
@@ -1607,15 +1794,24 @@ defineExpose({openHeaderMenu});
   outline: none;
 }
 
-.writing-banner {
+.writing-banner,
+.writing-selection-hint {
   margin: 8px 12px 0;
   padding: 6px 10px;
   border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+.writing-banner {
   background: var(--w-soft);
   border: 1px solid var(--w-line);
-  font-size: 12px;
   color: var(--w-muted);
-  flex-shrink: 0;
+}
+.writing-selection-hint {
+  background: var(--w-brand-soft);
+  border: 1px solid color-mix(in srgb, var(--w-brand-accent) 26%, transparent);
+  color: var(--w-brand-accent);
 }
 
 .writing-stage {
@@ -1623,8 +1819,11 @@ defineExpose({openHeaderMenu});
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  padding: 6px 12px 0;
-  overflow: hidden;
+  margin: 10px 12px 0;
+  border: 1px solid var(--w-line);
+  border-radius: 10px;
+  background: var(--w-stage-bg);
+  overflow: visible;
 }
 .writing-stage-bar {
   display: flex;
@@ -1632,7 +1831,8 @@ defineExpose({openHeaderMenu});
   justify-content: space-between;
   gap: 8px;
   flex-shrink: 0;
-  margin-bottom: 6px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--w-line);
 }
 .writing-versions {
   display: flex;
@@ -1645,7 +1845,9 @@ defineExpose({openHeaderMenu});
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--w-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1666,34 +1868,36 @@ defineExpose({openHeaderMenu});
   gap: 3px;
   flex-shrink: 0;
 }
+.writing-ref-toggle {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
 
 .writing-preview,
 .writing-output-editor {
   display: block;
   width: 100%;
   flex: 1 1 auto;
-  min-height: 68px;
-  max-height: 220px;
+  min-height: 72px;
+  max-height: 215px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding: 2px 4px 6px 0;
+  padding: 10px 12px;
   font-size: 13px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 .writing-output-editor {
   resize: none;
-  border: 1px solid var(--w-line);
-  border-radius: 8px;
-  background: var(--w-soft);
-  padding: 8px 10px;
+  border: 0;
+  border-radius: 0;
+  background: var(--w-bg);
   outline: none;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 .writing-output-editor:focus-visible {
-  border-color: var(--w-brand-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--w-brand-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--w-brand-accent) 45%, transparent);
   outline: none;
 }
 .writing-preview :deep(.fr-reading-markdown) {
@@ -1704,7 +1908,7 @@ defineExpose({openHeaderMenu});
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 6px 0;
+  padding: 4px 0;
 }
 .writing-skeleton span {
   display: block;
@@ -1725,12 +1929,12 @@ defineExpose({openHeaderMenu});
   margin-top: 10px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: var(--w-soft);
+  background: var(--w-bg);
   border: 1px solid var(--w-line);
 }
 .writing-translation h4 {
   margin: 0 0 4px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--w-muted);
 }
@@ -1740,11 +1944,36 @@ defineExpose({openHeaderMenu});
   color: var(--w-muted);
 }
 
+.writing-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px 7px 12px;
+  border-top: 1px solid var(--w-line);
+  background: var(--w-bg);
+  border-radius: 0 0 9px 9px;
+  flex-shrink: 0;
+}
+.writing-copy-hint,
+.writing-shortcut-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--w-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.writing-footer-spacer {
+  flex: 1;
+}
+
 .writing-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 8px 12px 2px;
+  padding: 9px 12px 0;
   flex-shrink: 0;
 }
 .writing-chip {
@@ -1752,7 +1981,7 @@ defineExpose({openHeaderMenu});
   padding: 0 10px;
   border: 1px solid var(--w-line);
   border-radius: 999px;
-  background: var(--w-soft);
+  background: var(--w-bg);
   color: var(--w-ink);
   font-size: 12px;
   line-height: 1;
@@ -1769,36 +1998,15 @@ defineExpose({openHeaderMenu});
   font-weight: 600;
 }
 
-.writing-footer-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px 2px;
-  flex-shrink: 0;
-}
-.writing-copy-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--w-muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.writing-footer-spacer {
-  flex: 1;
-}
-
 .writing-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 30px;
+  height: 29px;
   padding: 0 12px;
   border: 1px solid var(--w-line);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--w-soft);
   color: var(--w-ink);
   font-size: 12.5px;
@@ -1831,7 +2039,7 @@ defineExpose({openHeaderMenu});
   flex-shrink: 0;
 }
 .writing-insert-group > .writing-btn:first-child:not(:last-child) {
-  border-radius: 8px 0 0 8px;
+  border-radius: 7px 0 0 7px;
   border-right: 0;
 }
 .writing-insert-group > .writing-btn:focus-visible {
@@ -1841,11 +2049,11 @@ defineExpose({openHeaderMenu});
 .writing-btn.primary.writing-insert-toggle {
   width: 26px;
   padding: 0;
-  border-radius: 0 8px 8px 0;
-  border-left: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 0 7px 7px 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.32);
 }
 .writing-btn.primary.writing-insert-toggle:hover:not(:disabled) {
-  border-left-color: rgba(255, 255, 255, 0.35);
+  border-left-color: rgba(255, 255, 255, 0.32);
 }
 .writing-insert-toggle svg {
   width: 12px;
@@ -1866,11 +2074,12 @@ defineExpose({openHeaderMenu});
   border-radius: 10px;
   background: var(--w-soft);
   flex-shrink: 0;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
 }
 .writing-composer:focus-within {
+  background: var(--w-bg);
   border-color: var(--w-brand-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--w-brand-accent) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--w-brand-accent) 16%, transparent);
 }
 .writing-composer textarea {
   flex: 1;
@@ -1920,7 +2129,7 @@ defineExpose({openHeaderMenu});
 
 .writing-error,
 .writing-notice {
-  margin: 0 12px 9px;
+  margin: 0 12px 10px;
   font-size: 12px;
   line-height: 1.45;
   display: flex;
@@ -1969,6 +2178,8 @@ defineExpose({openHeaderMenu});
   .writing-skeleton span {
     animation: none;
   }
+  .writing-context-pill,
+  .writing-context-clear,
   .writing-pill-btn,
   .writing-caret,
   .writing-icon-btn,

@@ -1,9 +1,9 @@
 /**
  * @file src/services/translation/broker/cachedExecution.ts
  * 文件职责：封装翻译 broker 的页面摘要复用、单条与批量翻译持久缓存读写、在途 pending 去重及共享超时恢复逻辑。
- * 主要内容：提供 createBrokerCachedExecution 工厂，统筹短参考直通与页面摘要缓存、单条/批量缓存命中与上下文泄漏复核、AI 多段整包重算及批内去重回填落库。
+ * 主要内容：提供 createBrokerCachedExecution 工厂，统筹短参考直通与跨请求引用计数共享的页面摘要在途去重及缓存、单条/批量缓存命中与上下文泄漏复核、AI 多段整包重算及批内去重回填落库。
  * 模块边界：仅负责缓存与在途合并执行层，底层传输调度归 providerTransport，上下文/回显恢复归 recoveryPipeline，高层请求校验与组合路由留在 broker.ts。
- * 摘要共享：同一页面摘要跨取消归属共用一次调用，最后一个可取消等待者离开才中止。
+ * 摘要共享：同一页面摘要跨取消归属引用计数共享，任一等待者取消或超时不影响同批其他段落，仅当全部活跃等待者离开才中止并释放 pending。
  */
 import type {
     TranslationBatchRequestMessage,
@@ -30,11 +30,12 @@ import {
     isCacheableResult,
     isCacheableSingleResult,
     runWithinDeadline,
+    throwIfRequestAborted,
     usesImageTextContext,
     type PageSummaryResult,
     type TranslationRequestExecution,
 } from './protocol';
-import type {createBrokerCacheStore} from './cacheStore';
+import type {createBrokerCacheStore, PendingPageSummary} from './cacheStore';
 import type {createBrokerProviderTransport} from './providerTransport';
 import type {createBrokerRecoveryPipeline} from './recoveryPipeline';
 
@@ -55,32 +56,6 @@ export interface BrokerCachedExecutionDependencies {
 export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependencies) {
     const {deps, now, warn, identity, cacheStore, providerTransport, recoveryPipeline} = ctx;
     const {isAIContextEnabled, buildCacheKey} = identity;
-
-    type SharedPageSummary = {controller: AbortController; waiters: number; release: () => void};
-    const sharedPageSummaryWaiters = new WeakMap<Promise<PageSummaryResult>, SharedPageSummary>();
-
-    async function waitForSharedPageSummary(
-        request: Promise<PageSummaryResult>,
-        entry: SharedPageSummary,
-        signal: AbortSignal | undefined,
-        requestDeadline: number,
-    ): Promise<PageSummaryResult> {
-        // 不可取消的等待者永久计数，保证共享调用不会被其他请求的取消中止。
-        entry.waiters += 1;
-        if (!signal) return runWithinDeadline(() => request, requestDeadline, now);
-        const leave = () => {
-            entry.waiters -= 1;
-            if (entry.waiters > 0) return;
-            entry.release();
-            entry.controller.abort();
-        };
-        signal.addEventListener('abort', leave, {once: true});
-        try {
-            return await runWithinDeadline(() => request, requestDeadline, now, signal);
-        } finally {
-            signal.removeEventListener('abort', leave);
-        }
-    }
 
     async function addPageSummary(
         execution: TranslationRequestExecution,
@@ -103,25 +78,35 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
         }
 
         const summaryTimeoutMs = normalizeDeadlineTimeoutMs(requestTimeoutMs as number);
-        // 摘要跨取消归属共享：各请求只登记等待，最后一个可取消等待者离开时才中止共享调用。
-        const pendingKey = `${buildPendingRequestKey(key, summaryTimeoutMs, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${cacheStore.pendingIdentitySuffix({...execution, ownershipKey: undefined}, modelOverride)}`;
+        // 摘要跨取消归属引用计数共享：任一等待者取消或超时都释放自身计数，最后一个活跃等待者离开才中止底层摘要。
+        const pendingKey = `${buildPendingRequestKey(key, summaryTimeoutMs, requestGeneration)}:cache:${useCache ? 'on' : 'off'}${cacheStore.pendingIdentitySuffix(execution, modelOverride, false)}`;
         const existing = cacheStore.pendingPageSummaries.get(pendingKey);
-        if (existing) return waitForSharedPageSummary(existing, sharedPageSummaryWaiters.get(existing)!, execution.abortSignal, requestDeadline);
+        if (existing) return existing.join(requestDeadline, execution.abortSignal);
 
-        const controller = new AbortController();
-        const abortSignal = execution.abortSignal;
-        execution = {...execution, ownershipKey: undefined, abortSignal: controller.signal};
-        const request = (async () => {
+        const sharedController = new AbortController();
+        const sharedExecution: TranslationRequestExecution = {
+            ...execution,
+            ownershipKey: undefined,
+            abortSignal: sharedController.signal,
+        };
+        let activeWaiters = 0;
+        let settled = false;
+        let sharedPromise: Promise<PageSummaryResult> | null = null;
+        let entry!: PendingPageSummary;
+
+        const detachPending = () => {
+            if (cacheStore.pendingPageSummaries.get(pendingKey) === entry) {
+                cacheStore.pendingPageSummaries.delete(pendingKey);
+            }
+        };
+
+        const runSharedSummary = async (): Promise<PageSummaryResult> => {
             const fallback: PageSummaryResult = {context: pageContext, summarized: false};
             try {
                 // 步骤 1：先读持久缓存，覆盖 MV3 service worker 重启后的重复摘要。
                 if (useCache) {
-                    const persisted = await runWithinDeadline(
-                        () => cacheStore.readCacheWithPendingValue(requestGeneration, key),
-                        requestDeadline,
-                        now,
-                        execution.abortSignal,
-                    );
+                    const persisted = await cacheStore.readCacheWithPendingValue(requestGeneration, key);
+                    throwIfRequestAborted(sharedController.signal);
                     if (persisted !== null) {
                         const cachedSummary: PageSummaryResult = {context: persisted, summarized: true};
                         if (requestGeneration === cacheStore.getCacheGeneration()) cacheStore.cachePageSummary(key, cachedSummary);
@@ -130,10 +115,8 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                 }
 
                 // 步骤 2：缓存未命中时生成短摘要，失败时回退到原始上下文。
-                const remainingTotalMs = getRemainingDeadlineMs(requestDeadline, now);
-                const providerTimeoutMs = Math.min(summaryTimeoutMs, remainingTotalMs);
                 const result = await providerTransport.callProviderWithinDeadline(
-                    execution,
+                    sharedExecution,
                     attachTranslationProviderConfig({
                         origin: '',
                         context: '',
@@ -145,7 +128,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                         targetLanguage: execution.targetLanguage,
                         modelOverride,
                         thinkingOverride: execution.thinking,
-                        requestTimeoutMs: providerTimeoutMs,
+                        requestTimeoutMs: summaryTimeoutMs,
                     }, execution.config),
                 );
                 const summary = typeof result === 'string' ? result.trim().slice(0, PAGE_SUMMARY_LIMIT) : '';
@@ -156,7 +139,7 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                 if (useCache && summarized.summarized) await cacheStore.persistCacheWrite(requestGeneration, key, summarized.context);
                 return summarized;
             } catch (error) {
-                if (execution.abortSignal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+                if (sharedController.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
                     throw error;
                 }
                 if (error instanceof PrivacyProtectionError) throw error;
@@ -168,13 +151,45 @@ export function createBrokerCachedExecution(ctx: BrokerCachedExecutionDependenci
                     cacheStore.cachePageSummary(key, fallback);
                 }
                 return fallback;
+            } finally {
+                settled = true;
+                detachPending();
             }
-        })();
+        };
 
-        // 共享调用被中止后立即让出 pending 位，后续请求重新发起摘要而不是加入已中止的调用。
-        const entry = {controller, waiters: 0, release: () => { cacheStore.pendingPageSummaries.delete(pendingKey); }};
-        sharedPageSummaryWaiters.set(request, entry);
-        return waitForSharedPageSummary(cacheStore.trackPending(cacheStore.pendingPageSummaries, pendingKey, request), entry, abortSignal, requestDeadline);
+        entry = {
+            async join(callerDeadline: number, callerSignal?: AbortSignal): Promise<PageSummaryResult> {
+                throwIfRequestAborted(callerSignal);
+                let released = false;
+                const release = () => {
+                    if (released) return;
+                    released = true;
+                    callerSignal?.removeEventListener('abort', release);
+                    activeWaiters -= 1;
+                    if (!settled && activeWaiters === 0) {
+                        settled = true;
+                        detachPending();
+                        sharedController.abort();
+                    }
+                };
+                activeWaiters += 1;
+                callerSignal?.addEventListener('abort', release, {once: true});
+                try {
+                    return await runWithinDeadline(() => {
+                        if (!sharedPromise) {
+                            cacheStore.pendingPageSummaries.set(pendingKey, entry);
+                            sharedPromise = runSharedSummary();
+                            void sharedPromise.catch(() => undefined);
+                        }
+                        return sharedPromise;
+                    }, callerDeadline, now, callerSignal);
+                } finally {
+                    release();
+                }
+            },
+        };
+
+        return entry.join(requestDeadline, execution.abortSignal);
     }
 
     async function translateSingleWithCache(

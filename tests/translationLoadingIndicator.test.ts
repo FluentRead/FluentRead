@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
 import {describe, expect, it} from 'vitest'
 import {parseHTML} from 'linkedom'
 import {
@@ -5,6 +7,7 @@ import {
   shouldAnimateTranslationLoading,
 } from '@/src/ui/translationLoadingIndicator'
 import {applyTranslationLoadingStyleChoice, getTranslationLoadingStyleChoice, normalizeTranslationLoadingStyle, translationLoadingStyleChoices, translationLoadingStyleOptions} from '@/src/core/config/translationLoadingStyle'
+import {translationLoadingStylesChineseMessages, translationLoadingStylesMessages} from '@/src/core/i18n/messages/translationLoadingStyles'
 
 type FakeShadowRoot = {
   adoptedStyleSheets: unknown
@@ -97,6 +100,25 @@ describe('段落翻译加载指示器', () => {
       expect(indicator.style.getPropertyValue('width')).toBe('16px')
       expect(indicator.style.getPropertyValue('animation')).toBe('none')
       expect(indicator.shadowRoot).toBeNull()
+    }
+  })
+
+  it('每种注册样式都在隔离样式表中有对应规则，且新增趣味样式八语文案完整', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/ui/styles/translation-loading-indicator.css'), 'utf8')
+    expect(translationLoadingStyleOptions).toHaveLength(23)
+    for (const option of translationLoadingStyleOptions) {
+      expect(css, option.value).toContain(`:host([data-fr-loading-style="${option.value}"])`)
+    }
+    expect(css).toContain(':host([data-fr-motion="static"]) .fr-loading-visual::before')
+    expect(css).toContain('.fr-loading-visual::before')
+
+    const chineseKeys = Object.keys(translationLoadingStylesChineseMessages).sort()
+    expect(chineseKeys).toHaveLength(16)
+    for (const [locale, catalog] of Object.entries(translationLoadingStylesMessages)) {
+      expect(Object.keys(catalog).sort(), locale).toEqual(chineseKeys)
+      for (const value of Object.values(catalog)) {
+        expect(value.trim(), locale).not.toBe('')
+      }
     }
   })
 

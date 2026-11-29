@@ -1125,7 +1125,11 @@ describe('段落翻译加载样式配置', () => {
     it('默认使用柔和圆环，并保留所有已注册选择', () => {
         expect(new Config().translationLoadingStyle).toBe('ring');
         expect(normalizeConfig({}).translationLoadingStyle).toBe('ring');
-        for (const style of ['minimal', 'ring', 'dots', 'orbit', 'sparkle', 'pulse', 'wave', 'sweep', 'hourglass', 'comet', 'flip', 'bounce', 'typing', 'scan', 'signal'] as const) {
+        for (const style of [
+            'minimal', 'ring', 'dots', 'orbit', 'sparkle', 'pulse', 'wave', 'sweep',
+            'hourglass', 'comet', 'flip', 'bounce', 'typing', 'scan', 'signal',
+            'star', 'rainbow', 'prism', 'windmill', 'sakura', 'heart', 'candy', 'aurora',
+        ] as const) {
             expect(normalizeConfig({translationLoadingStyle: style}).translationLoadingStyle).toBe(style);
         }
     });

@@ -36,6 +36,7 @@ import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
+import {translationLoadingStylesMessages} from './translationLoadingStyles';
 
 import countForms from './count-forms.json';
 
@@ -47,6 +48,7 @@ export const koKRMessages = {
     "toolbar.openPopup": "빠른 패널 열기",
     ...toolbarActionMessages['ko-KR'],
     ...inputWritingMessages['ko-KR'],
+    ...translationLoadingStylesMessages['ko-KR'],
     "settings.backup.includeContext": "단어 문맥 포함",
     "feedback.serviceHint": "선택한 서비스의 연결 또는 모델 설정을 확인한 후 다시 시도하세요.",
     "feedback.retryHint": "잠시 후 다시 시도하세요. 원문과 현재 선택 영역은 유지됩니다.",

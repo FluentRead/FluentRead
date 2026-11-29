@@ -345,10 +345,11 @@
       "scenario": "真实清理按钮、迟到确认与缓存统计"
     },
     "src/features/settings/ui/TranslationLoadingStyleSettings.vue": {
-      "kind": "frozen-debt",
-      "sourceSha256": "ff05a903b360f2509b1d19ec5daca0c89fa1d0cd5fab1c4c200b5911dd299253",
-      "reason": "用一个样式选择器控制界面动画，让用户在“界面风格”页面比较预设或选择末尾“无”关闭动态效果。 当前尚未登记可确认的自动组件行为消费者；不把父组件mock或源码契约算作该组件行为证明。",
-      "exitCriteria": "修改此文件前，以真实SFC执行对应事件/异步/取消场景并登记消费者，或纳入正式逐文件严格覆盖；不得刷新冻结hash延续豁免。"
+      "kind": "behavior",
+      "tests": [
+        "tests/sharedUiComponentsLifecycle.test.ts"
+      ],
+      "scenario": "真实单选组渲染全部加载样式与末尾无、切换动静状态并保留上次样式"
     },
     "src/features/settings/ui/TranslationStyleSettings.vue": {
       "kind": "behavior",

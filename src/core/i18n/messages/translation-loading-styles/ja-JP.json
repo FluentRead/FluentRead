@@ -1,0 +1,18 @@
+{
+  "settings.advanced.translationLoadingStyle.star.label": "きらめく星",
+  "settings.advanced.translationLoadingStyle.star.description": "金色の五芒星が小さな光と揺れながら輝き、待ち時間を楽しく彩ります。",
+  "settings.advanced.translationLoadingStyle.rainbow.label": "虹のアーチ",
+  "settings.advanced.translationLoadingStyle.rainbow.description": "4色の虹のアーチが内側から順に広がり、軽やかで彩り豊かに動きます。",
+  "settings.advanced.translationLoadingStyle.prism.label": "虹色リング",
+  "settings.advanced.translationLoadingStyle.prism.description": "七色のスペクトルリングが滑らかに回転し、中央のプリズム光がきらめきます。",
+  "settings.advanced.translationLoadingStyle.windmill.label": "カラフル風車",
+  "settings.advanced.translationLoadingStyle.windmill.description": "4枚のカラフルな羽根がそよ風に回されるように軽快に回転します。",
+  "settings.advanced.translationLoadingStyle.sakura.label": "桜の回転",
+  "settings.advanced.translationLoadingStyle.sakura.description": "5枚の花びらと金色のしべを持つ桜が、軽やかにくるりと回ります。",
+  "settings.advanced.translationLoadingStyle.heart.label": "ハートビート",
+  "settings.advanced.translationLoadingStyle.heart.description": "ローズピンクのハートが鼓動のリズムで弾み、柔らかな光の輪が広がります。",
+  "settings.advanced.translationLoadingStyle.candy.label": "キャンディドット",
+  "settings.advanced.translationLoadingStyle.candy.description": "ツヤのあるキャンディカラーの3粒が順番に弾み、ポップな彩りを添えます。",
+  "settings.advanced.translationLoadingStyle.aurora.label": "オーロラのゆらぎ",
+  "settings.advanced.translationLoadingStyle.aurora.description": "青緑から紫へ溶け合うオーロラが光の粒を包んで幻想的に巡ります。"
+}

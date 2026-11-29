@@ -661,6 +661,7 @@ export default defineConfig({
                 'src/core/config/requestModel.ts',
                 'src/core/config/selectionTts.ts',
                 'src/core/config/translationLoadingStyle.ts',
+                'src/core/i18n/messages/translationLoadingStyles.ts',
                 'src/core/config/translationAppearance.ts',
                 'src/core/config/sensitiveKeys.ts',
                 'src/core/config/transfer.ts',

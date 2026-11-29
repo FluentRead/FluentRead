@@ -32,7 +32,7 @@ Watch videos (YouTube, X, Bilibili standard/multi-P/Bangumi, Netflix, Amazon Pri
 | **Netflix** | Detects player containers and timed-text captions, toggles native visibility cleanly, and mounts an isolated display-mode control when the player bar is present |
 | **Amazon Prime Video** | Supports `primevideo.com` and `/gp/video/` or `/detail/` pages on major Amazon domains with a safe control-bar switcher |
 | **TED / Vimeo** | TED supports native captions, HTML5 `<track>` cues, and active transcript cues; Vimeo supports `vimeo.com` and `player.vimeo.com` native captions and `<track>` cues |
-| **X (Twitter)** | Translates native captions; supports on-device Whisper or local Qwen3 ASR when captions are missing |
+| **X (Twitter)** | Ultra-compact icon-driven menu synced with X's native control bar for small timeline players; translates native captions and supports on-device Whisper or local Qwen3 ASR (with read-only playback capture fallback; sentence study is not enabled on X) |
 | **Udemy / Udemy Business** | Prefers instructor original-language tracks; auto-starts by default and re-binds cleanly across lectures |
 | **edX / Coursera** | Supports HTML5 players with readable subtitle tracks, including sentence study and export (embedded YouTube players excluded) |
 | **Disney+** | Translates readable caption tracks subject to account, region, and player restrictions |
@@ -112,7 +112,7 @@ Enable **Word-by-word highlight** in appearance settings to light up words along
 
 ### Full-sentence study
 
-Once full captions load on YouTube, X, Bilibili, Udemy, edX, Coursera, or HTML media, click **Start sentence study** in the menu:
+Once full captions load on YouTube, Bilibili, Udemy, edX, Coursera, or HTML media, click **Start sentence study** in the menu:
 
 - **Shortcuts:** `← / →` switch sentences, `R` loops the source segment, `Q` toggles pause-at-end (yields in inputs and open menus).
 - **On-demand AI & editing:** Click **Explain** to call your selection AI provider; click **Edit** to refine translation or notes.

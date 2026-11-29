@@ -127,6 +127,9 @@ describe('video transcription public normalization branches', () => {
       .toEqual([0.5]);
     expect(Array.from(resampleToWhisperAudio([new Float32Array([1, 0]), new Float32Array([0, 1])], 8, 8)))
       .toEqual([0.5, 0.5]);
+    // 2 声道长度不等时回退到通用混音分支，确保不会丢样本
+    expect(Array.from(resampleToWhisperAudio([new Float32Array([1, 0.5]), new Float32Array([0.5])], 16_000, 16_000)))
+      .toEqual([0.75, 0.25]);
     expect(resampleToWhisperAudio([], 16_000)).toEqual(new Float32Array());
   });
 });

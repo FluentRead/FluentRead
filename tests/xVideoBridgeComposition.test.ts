@@ -28,7 +28,10 @@ it('bridges only approved X resources, strips metadata secrets, and restores hos
         await page.fetch('https://example.com/i/api/graphql/hash/TweetDetail');
         await new Promise(resolve=>setTimeout(resolve,0));expect(postMessage).toHaveBeenCalledTimes(1);
         dom.dispatchEvent(new Event(YOUTUBE_BRIDGE_REPLAY_EVENT));expect(postMessage).toHaveBeenCalledTimes(2);
-        location.href='https://x.com/example/status/456';dom.dispatchEvent(new Event(YOUTUBE_BRIDGE_REPLAY_EVENT));expect(postMessage).toHaveBeenCalledTimes(2);
+        // X 同源 SPA 路由切换仍保留已捕获的公开媒体元数据回放，切到非 X 站点则拒绝回放。
+        location.href='https://x.com/example/status/456';dom.dispatchEvent(new Event(YOUTUBE_BRIDGE_REPLAY_EVENT));expect(postMessage).toHaveBeenCalledTimes(3);
+        location.href='https://example.com/other';dom.dispatchEvent(new Event(YOUTUBE_BRIDGE_REPLAY_EVENT));expect(postMessage).toHaveBeenCalledTimes(3);
+        location.href=pageHref;
         dom.dispatchEvent(new Event(YOUTUBE_BRIDGE_DISPOSE_EVENT));expect(page.fetch).toBe(fetch);expect(PageXhr.prototype.open).toBe(open);expect(PageXhr.prototype.send).toBe(send);
         dom.dispatchEvent(new Event(YOUTUBE_BRIDGE_ENABLE_EVENT));expect(page.fetch).not.toBe(fetch);
     } finally {dispose();dom.dispatchEvent(new Event(YOUTUBE_BRIDGE_DISPOSE_EVENT));}
@@ -55,7 +58,7 @@ it('decodes bounded XHR subtitle buffers and leaves oversized fetch bodies untou
     } finally {dispose();}
 });
 
-it('does not publish a late X response after SPA navigation or bridge disposal', async () => {
+it('publishes late same-origin X responses across SPA navigation but blocks cross-origin or disposed responses', async () => {
     const releases:Array<(value:Response)=>void>=[],postMessage=vi.fn();
     const fetch=vi.fn((_url:string)=>new Promise<Response>(resolve=>{releases.push(resolve);}));
     const page=Object.assign(new EventTarget(),{fetch,postMessage});const dom=new EventTarget();
@@ -64,10 +67,15 @@ it('does not publish a late X response after SPA navigation or bridge disposal',
     vi.stubGlobal('window',page);vi.stubGlobal('document',dom);vi.stubGlobal('location',location);vi.stubGlobal('XMLHttpRequest',PageXhr);
     const dispose=startXVideoBridgeApp();
     try {
-        const first=page.fetch(metadataUrl);location.href='https://x.com/example/status/456';
         const response=()=>new Response(JSON.stringify({video_info:{variants:[{url:variantUrl,content_type:'video/mp4'}]}}));
-        releases[0](response());await first;
-        const second=page.fetch(metadataUrl);dispose();releases[1](response());await second;
+        const sameOrigin=page.fetch(metadataUrl);location.href='https://x.com/example/status/456';
+        releases[0](response());await sameOrigin;
+        await vi.waitFor(()=>expect(postMessage).toHaveBeenCalledTimes(1));
+        postMessage.mockClear();
+        const crossOrigin=page.fetch(metadataUrl);location.href='https://example.com/leave';
+        releases[1](response());await crossOrigin;
+        location.href=pageHref;
+        const disposed=page.fetch(metadataUrl);dispose();releases[2](response());await disposed;
         await new Promise(resolve=>setTimeout(resolve,0));expect(postMessage).not.toHaveBeenCalled();
     } finally {dispose();}
     expect(page.fetch).toBe(fetch);

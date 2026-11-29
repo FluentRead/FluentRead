@@ -1,12 +1,13 @@
 /**
  * @file src/features/video-subtitle/content/videoPlayerBinding.ts
  * 文件职责：把字幕入口和菜单绑定到定位器选中的视频播放器，并在信息流、全屏及原生控件重挂载时保持稳定。
- * 主要内容：以画中画和全屏控件为锚点维护入口顺序，移动 YouTube 仅在已验证同视频容器中认领外部底部右控制组和交互；触屏或窄视口菜单使用安全可见视口宿主，桌面菜单按媒体坐标校准，整块迁移保留节点与既有焦点；在已认领的局部播放器范围清理自身入口副本，管理 fallback、进度徽标和禁用清理。
+ * 主要内容：以画中画、全屏与多语言设置控件为锚点维护入口顺序，移动 YouTube 仅在已验证同视频容器中认领外部底部右控制组和交互；X 站点（含信息流外层包装节点）始终等待真实原生控制栏挂载，绝不在原生控制栏出现前弹出右下角独立 fallback 图标；触屏或窄视口菜单使用安全可见视口宿主，桌面菜单按媒体坐标校准，整块迁移保留节点与既有焦点；在已认领的局部播放器范围清理自身入口副本，管理 fallback、进度徽标和禁用清理。
  * 模块边界：只管理 FluentRead 播放器节点的挂载位置与事件；公开菜单宿主校准供既有布局帧调用，不重扫播放器或重建入口；按钮行为、菜单内容和字幕业务由调用方注入。
  */
 
 import {htmlMediaForPlayer, playerOwnsMedia} from './htmlMedia';
 import {
+  isXHostPage,
   markVideoUi,
   VIDEO_FALLBACK_CONTROLS_CLASS,
   VIDEO_PLAYER_ACTIVE_ATTRIBUTE,
@@ -47,14 +48,24 @@ const FULLSCREEN_CONTROL_SELECTOR = [
   '.ytp-fullscreen-button', '[data-testid*="fullscreen" i]',
   '[aria-label*="Full screen" i]', '[aria-label*="Fullscreen" i]',
   '[aria-label*="全屏"]', '[aria-label*="全螢幕"]',
+  '[aria-label*="フルスクリーン"]', '[aria-label*="전체 화면"]',
+  '[aria-label*="Pantalla completa" i]', '[aria-label*="Plein écran" i]', '[aria-label*="Vollbild" i]',
   '[title*="Full screen" i]', '[title*="Fullscreen" i]', '[title*="全屏"]', '[title*="全螢幕"]',
+  '[title*="フルスクリーン"]', '[title*="전체 화면"]',
 ].join(', ');
 const PICTURE_IN_PICTURE_CONTROL_SELECTOR = [
   '[data-testid*="pictureInPicture" i]', '[data-testid*="pipButton" i]',
   '[aria-label*="Picture in picture" i]', '[aria-label*="Picture-in-picture" i]',
   '[aria-label*="画中画"]', '[aria-label*="子母畫面"]',
-  '[title*="Picture in picture" i]', '[title*="Picture-in-picture" i]', '[title*="画中画"]',
+  '[aria-label*="ピクチャー"]', '[aria-label*="화면 속 화면"]',
+  '[title*="Picture in picture" i]', '[title*="Picture-in-picture" i]', '[title*="画中画"]', '[title*="子母畫面"]',
 ].join(', ');
+
+function isXPlayer(player: HTMLElement, view: Window): boolean {
+  return player.getAttribute('data-testid') === 'videoPlayer'
+    || Boolean(player.querySelector('[data-testid="videoPlayer"]'))
+    || isXHostPage(view.location);
+}
 
 function isConnected(element: Element | null): element is Element {
   return Boolean(element && element.isConnected !== false);
@@ -353,8 +364,9 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     ownedScope = nextOwnedScope;
     removeClonedButtons(ownedScope, button);
     const preferred = nativeControls(next.player, scope);
-    // X 的控制栏在悬浮后才挂载。等待真实控制栏，避免右下角 fallback 首帧闪现后跳到进度左侧。
-    if (!preferred && next.player.getAttribute('data-testid') === 'videoPlayer') {
+    // X 的控制栏在悬浮后才挂载；信息流外层包装节点也可能不含 data-testid="videoPlayer"。
+    // 始终等待真实原生控制栏，不在 X 视频右下角创建独立 fallback 图标，避免控制栏未显示时抢先弹出。
+    if (!preferred && isXPlayer(next.player, view)) {
       // 原生控制栏的生命周期不代表用户结束菜单操作；保留已打开的菜单及焦点。
       if (menu && (menu.parentElement === next.player || menu.parentElement === menuHost) && !menu.hidden) {
         syncOwnedMenuHost(next, scope);

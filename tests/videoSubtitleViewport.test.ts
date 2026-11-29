@@ -792,12 +792,17 @@ describe('X video subtitle viewport', () => {
     Object.defineProperty(panel, 'scrollHeight', {get: () => Number.parseFloat(panel.style.getPropertyValue('--fluent-read-video-subtitle-font-size')) * lines + 16});
     const container = document.createElement('div'); document.body.appendChild(container);
     syncTranslationOverlayPosition(container);
-    const requested = 16 * 5;
+    const requested = 12 * 5;
     expect(Number.parseFloat(panel.style.getPropertyValue('--fluent-read-video-subtitle-font-size'))).toBeLessThan(requested);
     expect(panel.scrollHeight).toBeLessThanOrEqual(Number.parseFloat(panel.style.getPropertyValue('max-height')));
     lines = 2; overlay.textContent = 'Short'; syncTranslationOverlayPosition(container);
     expect(panel.style.getPropertyValue('--fluent-read-video-subtitle-font-size')).toBe(`${requested}px`);
     expect(config.videoSubtitleAppearance.fontScale).toBe(500);
+    // 全屏 X 视频恢复常规 16px 基线字号。
+    Object.defineProperty(document, 'fullscreenElement', {configurable: true, value: layer.parentElement});
+    config.videoSubtitleAppearance = {...DEFAULT_VIDEO_SUBTITLE_APPEARANCE};
+    syncTranslationOverlayPosition(container);
+    expect(panel.style.getPropertyValue('--fluent-read-video-subtitle-font-size')).toBe('16px');
   });
 
   it('相同快照下重复定位跳过重排与样式写入，滚动窗口原生片段只测一次且兼容 Safari webkitFullscreenElement', () => {

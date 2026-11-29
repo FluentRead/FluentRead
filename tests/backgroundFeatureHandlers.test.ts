@@ -446,7 +446,8 @@ describe('后台 feature handlers', () => {
             image: 'data:image/png;base64,AA==',
             selection,
         }, {})).resolves.toEqual({success: true, image: 'data:image/png;base64,BB==', lines: []});
-        expect(events).toEqual(['assert:auto', 'translate:auto:']);
+        expect(events).toEqual(['translate:auto:']);
+        expect(assertLanguagesDownloaded).not.toHaveBeenCalled();
         expect(translateArea).toHaveBeenCalledWith(
             'data:image/png;base64,AA==',
             'auto',
@@ -513,7 +514,7 @@ describe('后台 feature handlers', () => {
             selection: {left: 0, top: 0, width: 20, height: 20, viewportWidth: 100, viewportHeight: 100},
             requestId: 'area-separate', timeoutMs: 5_000, title: 'Page',
         }, context);
-        expect(events).toEqual(['snapshot', 'languages', 'recognizing', 'ocr', 'translating']);
+        expect(events).toEqual(['snapshot', 'recognizing', 'ocr', 'translating']);
         expect(prepareTextTranslation).toHaveBeenCalledWith('en', 'Page', context);
         expect(translateText).toHaveBeenCalledWith(recognized, expect.objectContaining({requestId: 'area-separate'}));
         expect(result).toEqual({success: true, ...recognized, sourceText: 'Hello', translatedText: '你好'});
@@ -554,16 +555,16 @@ describe('后台 feature handlers', () => {
         await Promise.resolve();
     });
 
-    it('区域翻译在语言包等待期间取消后不会进入 Offscreen', async () => {
-        let releaseLanguages!: () => void;
-        const assertLanguagesDownloaded = vi.fn(() => new Promise<void>(resolve => {
-            releaseLanguages = resolve;
+    it('区域翻译在路由等待期间取消后不会进入 Offscreen', async () => {
+        let releaseRoute!: () => void;
+        const prepareVisionRoute = vi.fn(() => () => new Promise<{mode: 'ocr'}>(resolve => {
+            releaseRoute = () => resolve({mode: 'ocr'});
         }));
         const translateArea = vi.fn(async () => ({image: 'translated', lines: []}));
         const [, translateHandler, cancelHandler] = createAreaTranslationBackgroundHandlers({
             captureVisibleTab: vi.fn(async () => 'unused'),
             getDefaultSourceLanguage: () => 'auto',
-            assertLanguagesDownloaded,
+            prepareVisionRoute,
             translateArea,
         });
         const pending = translateHandler.handle({
@@ -573,11 +574,11 @@ describe('后台 feature handlers', () => {
             requestId: 'area-language-wait',
             timeoutMs: 5_000,
         }, {});
-        await vi.waitFor(() => expect(assertLanguagesDownloaded).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(releaseRoute).toBeDefined());
 
         await cancelHandler.handle({type: AREA_CANCEL_MESSAGE_TYPE, requestId: 'area-language-wait'}, {});
         await expect(pending).rejects.toMatchObject({name: 'AbortError'});
-        releaseLanguages();
+        releaseRoute();
         await Promise.resolve();
         await Promise.resolve();
         expect(translateArea).not.toHaveBeenCalled();
@@ -861,11 +862,15 @@ describe('后台 feature handlers', () => {
         } finally {vi.useRealTimers();}
     });
 
-    it('整图翻译在语言包等待期间取消后不进入 Offscreen', async () => {
-        const languageWaits: Array<() => void> = [];
+    it('整图翻译在途取消会中止信号并跳过 Tesseract 语言包预检', async () => {
+        let resolveTranslate!: (value: unknown) => void;
+        let signal!: AbortSignal;
         const dependencies = {
-            assertLanguagesDownloaded: vi.fn(() => new Promise<void>(resolve => languageWaits.push(resolve))),
-            translateImage: vi.fn(async () => ({image: 'translated', lines: []})),
+            assertLanguagesDownloaded: vi.fn(async () => undefined),
+            translateImage: vi.fn((_image: string, _lang: string, _title: string, options: {signal: AbortSignal}) => {
+                signal = options.signal;
+                return new Promise(resolve => {resolveTranslate = resolve;});
+            }),
             fetchImage: vi.fn(async () => 'data:image/png;base64,remote'),
             translateTexts: vi.fn(async () => []),
             getTranslationService: vi.fn(() => 'microsoft'),
@@ -882,16 +887,16 @@ describe('后台 feature handlers', () => {
             requestId: 'translate-language-wait',
             timeoutMs: 5_000,
         });
-        await vi.waitFor(() => expect(languageWaits).toHaveLength(1));
+        await vi.waitFor(() => expect(dependencies.translateImage).toHaveBeenCalledOnce());
+        expect(dependencies.assertLanguagesDownloaded).not.toHaveBeenCalled();
         await find(IMAGE_CANCEL_MESSAGE_TYPE).handle({
             type: IMAGE_CANCEL_MESSAGE_TYPE,
             requestId: 'translate-language-wait',
         });
+        expect(signal.aborted).toBe(true);
         await expect(translated).rejects.toMatchObject({name: 'AbortError'});
-        languageWaits.shift()?.();
+        resolveTranslate({image: 'translated', lines: []});
         await Promise.resolve();
-        await Promise.resolve();
-        expect(dependencies.translateImage).not.toHaveBeenCalled();
     });
 
     it('Offscreen 文字翻译取消会中止同所有权的 broker 请求并忽略迟到结果', async () => {
@@ -1295,7 +1300,7 @@ describe('圈选视觉识别路由', () => {
         });
         await expect(handler.handle({type: AREA_TRANSLATE_CAPTURE_MESSAGE_TYPE, image: 'data:image/png,x', selection}, {}))
             .resolves.toMatchObject({recognitionFallback: fallback, recognitionMethod: 'ocr'});
-        expect(languages).toHaveBeenCalledOnce(); expect(ocr).toHaveBeenCalledOnce();
+        expect(languages).not.toHaveBeenCalled(); expect(ocr).toHaveBeenCalledOnce();
     });
 
     it('vision 分支只调用 prepareVision，vision 失败不触发 OCR', async () => {

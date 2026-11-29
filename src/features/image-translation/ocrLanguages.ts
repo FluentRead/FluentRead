@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/ocrLanguages.ts
- * 文件职责：定义图片 OCR 支持的语言包目录、推荐组合和持久化键，并把用户源语言映射为 Tesseract 实际需要加载的语言代码。
- * 主要内容：维护源语言元数据、推荐简繁中英日集合、按需下载与竖排模型展开。单图与漫画明确选择标准模型字表之外的俄语、韩语、阿拉伯语或希伯来语时使用对应的 Tesseract 包。
+ * 文件职责：定义图片 OCR 支持的语言目录、推荐组合和持久化键，统一将单图与漫画识别路由至 PaddleOCR，并对内置词典暂未覆盖的语系给出明确守卫。
+ * 主要内容：维护源语言元数据、历史语言包目录与规范化规则，保留旧版本语言代码展开以支持清理遗留缓存；提供本地 PaddleOCR 不支持语系（韩语/俄语/阿拉伯语/希伯来语）的识别判断与中文引导错误，避免静默产出乱码。
  * 模块边界：此文件只描述受支持语言与规范化规则，不下载资源或访问 storage；下载由后台 Offscreen OCR runtime 执行，状态持久化由 ocrLanguageRepository 和设置组件协调。
  */
 import {getChineseScript} from '@/src/core/language/chinese';
@@ -97,9 +97,30 @@ const IMAGE_OCR_VERTICAL_MODELS: Readonly<Partial<Record<ImageOcrLanguageCode, s
 const MANGA_TESSERACT_PACKS = new Map<string, MangaTesseractPack>([
     ['ko', 'kor'], ['ru', 'rus'], ['ar', 'ara'], ['he', 'heb'], ['iw', 'heb'],
 ]);
+const UNSUPPORTED_LOCAL_OCR_LANGUAGES = new Map<string, string>([
+    ['ko', '韩语'],
+    ['ru', '俄语'],
+    ['ar', '阿拉伯语'],
+    ['he', '希伯来语'],
+    ['iw', '希伯来语'],
+]);
 const OCR_PACK_BY_SOURCE = new Map<string, ImageOcrLanguageCode>([
     ...MANGA_TESSERACT_PACKS, ['en', 'eng'], ['ja', 'jpn'], ['es', 'spa'], ['fr', 'fra'],
 ]);
+
+/** 判断显式指定的源语言是否超出内置 PaddleOCR 词典范围（当前支持中/日/英及拉丁语系与 auto）。 */
+export function getUnsupportedLocalOcrLanguageLabel(sourceLanguage: string): string | undefined {
+    const primary = sourceLanguage.trim().replace(/_/gu, '-').toLowerCase().split('-')[0];
+    return UNSUPPORTED_LOCAL_OCR_LANGUAGES.get(primary);
+}
+
+/** 显式选择韩语/俄语/阿拉伯语/希伯来语时立即拒绝本地 PaddleOCR，引导用户切换 AI 视觉识图翻译。 */
+export function assertLocalOcrLanguageSupported(sourceLanguage: string): void {
+    const label = getUnsupportedLocalOcrLanguageLabel(sourceLanguage);
+    if (label) {
+        throw new Error(`当前本地 PaddleOCR 暂不支持${label}文字识别，请切换为 AI 视觉识图翻译`);
+    }
+}
 
 /** 把语言包展开为 Tesseract 实际加载的模型；竖排模型紧跟其横排模型，主语言顺序不变。 */
 export function getImageOcrModelLanguages(languages: readonly ImageOcrLanguageCode[]): string[] {
@@ -120,19 +141,18 @@ export function getRequiredImageOcrLanguages(sourceLanguage: string): ImageOcrLa
     return [...IMAGE_OCR_RECOMMENDED_LANGUAGES];
 }
 
-/** 源语言明确指定标准字表之外的文字时，返回识别与下载提示共用的主语言包。 */
-export function getMangaTesseractPack(sourceLanguage: string): MangaTesseractPack | undefined {
-    const language = sourceLanguage.trim().replace(/_/gu, '-').toLowerCase().split('-')[0];
-    return MANGA_TESSERACT_PACKS.get(language);
+/** 所有源语言已统一由 PaddleOCR 识别，不再回退独立 Tesseract 语言包。 */
+export function getMangaTesseractPack(_sourceLanguage: string): undefined {
+    return undefined;
 }
 
-export function getMangaOcrEngine(sourceLanguage: string): 'paddle' | 'tesseract' {
-    return getMangaTesseractPack(sourceLanguage) ? 'tesseract' : 'paddle';
+export function getMangaOcrEngine(_sourceLanguage: string): 'paddle' {
+    return 'paddle';
 }
 
-/** 单图标准识别使用同一字表，明确选择字表外的受支持语言时沿用轻量语言包。 */
-export function getImageOcrEngine(sourceLanguage: string, preferred: 'paddle' | 'tesseract' = 'tesseract'): 'paddle' | 'tesseract' {
-    return preferred === 'paddle' ? getMangaOcrEngine(sourceLanguage) : preferred;
+/** 单图、漫画与圈选已统一使用内置共享 ONNX 的 PaddleOCR 引擎。 */
+export function getImageOcrEngine(_sourceLanguage: string, _preferred?: 'paddle' | 'tesseract'): 'paddle' {
+    return 'paddle';
 }
 
 export function normalizeImageOcrLanguageCodes(value: unknown): ImageOcrLanguageCode[] {

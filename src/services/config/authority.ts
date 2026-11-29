@@ -11,6 +11,7 @@ import {CONFIG_HISTORY_STORAGE_KEY} from './historyRuntime';
 import { synchronizeLegacyTokenPatch, prepareConfigPatchFromSnapshot, prepareConfigSaveSnapshot } from '@/src/core/config/mutations';
 import { CONFIG_STORAGE_KEY, type SaveConfigOptions, type StoredConfigChangeOptions } from './protocol';
 import { Config, normalizeConfig } from '@/src/core/config/model';
+import { cloneConfigValue } from '@/src/core/config/model/clone';
 import { prepareConfigForExport as prepareCompleteConfigSnapshot } from '@/src/core/config/transfer';
 import { LOCAL_CREDENTIALS_STORAGE_KEY, SESSION_CREDENTIALS_STORAGE_KEY, credentialsEqual, extractConfigCredentials, hasCredentialData, hasCredentialFields, mergeConfigCredentials, parseStoredCredentials, sanitizeConfigCredentials, sanitizeConfigHistoryCredentials, type ConfigCredentials } from '@/src/core/config/credentials';
 import { toPublicConfig, toRestorableConfig } from './history';
@@ -28,6 +29,15 @@ export interface ConfigAuthorityDependencies {
     trustedContext: boolean;
     client(): ConfigMutationClient;
     history(): ConfigHistoryRuntime;
+}
+
+function cloneNormalizedConfig(source: Config): Config {
+    const cloned = Object.create(Config.prototype) as Config;
+    const raw = cloneConfigValue(source) as Record<string, unknown>;
+    for (const key of Object.keys(raw)) {
+        Object.defineProperty(cloned, key, Object.getOwnPropertyDescriptor(raw, key)!);
+    }
+    return cloned;
 }
 
 export function createConfigAuthority(dependencies: ConfigAuthorityDependencies) {
@@ -136,7 +146,7 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
 
     function notifyListeners(nextConfig: Config): void {
         if (listeners.size === 0) return;
-        const snapshot = normalizeConfig(nextConfig);
+        const snapshot = cloneNormalizedConfig(nextConfig);
         // UI/副作用订阅失败不能被 initializeConfig 误判为迁移失败，也不能阻止落盘。
         listeners.forEach((listener) => notifyListener(listener, snapshot));
     }
@@ -150,7 +160,7 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
         value: unknown,
         revision = persistedConfigRevision,
     ): Config {
-        const normalized = normalizeConfig(value);
+        const normalized = value instanceof Config ? cloneNormalizedConfig(value) : normalizeConfig(value);
         // revision 来自已校验的存储/响应；本地递增在写入前另行检查溢出。
         if (!lastKnownCommittedConfig || revision >= lastKnownCommittedConfigRevision) {
             lastKnownCommittedConfig = normalized;
@@ -582,7 +592,7 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
 
     function subscribeConfig(listener: ConfigListener): () => void {
         listeners.add(listener);
-        if (initialized) notifyListener(listener, normalizeConfig(config));
+        if (initialized) notifyListener(listener, cloneNormalizedConfig(config));
         return () => listeners.delete(listener);
     }
 
@@ -627,7 +637,8 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
             const nextCount = config.count + normalizedDelta;
             if (!Number.isSafeInteger(nextCount)) throw new RangeError('翻译计数超过安全整数范围');
             const beforeSerialized = serializeConfig(config);
-            const nextConfig = normalizeConfig({...config, count: nextCount});
+            const nextConfig = cloneNormalizedConfig(config);
+            nextConfig.count = nextCount;
             const nextOperation = normalizedOperationId
                 ? {id: normalizedOperationId, delta: normalizedDelta, count: nextConfig.count}
                 : undefined;
@@ -681,7 +692,8 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
         if (options.recordHistory) await dependencies.history().ready;
 
         // 普通设置、导入与恢复都无权回滚统计；计数只能经专用增量协议修改。
-        const normalized = normalizeConfig({...normalizeConfig(synchronizeLegacyTokenPatch(value)), count: config.count});
+        const normalized = normalizeConfig(synchronizeLegacyTokenPatch(value));
+        normalized.count = config.count;
         const serialized = serializeConfig(normalized);
         if (serializeConfig(config) !== serialized) applyConfig(normalized);
         await persistNormalizedConfig(normalized, serialized);

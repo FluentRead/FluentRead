@@ -77,6 +77,7 @@ export interface OffscreenClient {
 }
 
 const DEFAULT_PREPARATION_TIMEOUT_MS = 10_000;
+const DEFAULT_READY_RETRY_ATTEMPTS = 12;
 const DEFAULT_READY_RETRY_BASE_MS = 25;
 const DEFAULT_READY_RETRY_MAX_MS = 400;
 // 大模型下载可以显式申请十分钟加三十秒收尾；默认准备及其他请求的较短预算保持独立。
@@ -127,7 +128,7 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
         documentReady = false;
         documentEpoch += 1;
     };
-    const readyRetryAttempts = Math.max(1, Math.floor(dependencies.readyRetryAttempts ?? 40));
+    const readyRetryAttempts = Math.max(1, Math.floor(dependencies.readyRetryAttempts ?? DEFAULT_READY_RETRY_ATTEMPTS));
     const customReadyRetryDelay = dependencies.readyRetryDelay;
     const preparationTimeoutMs = normalizeTimeoutMs(
         dependencies.preparationTimeoutMs,
@@ -242,14 +243,16 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
         onCancel,
     );
 
+    const readyBackoffMs = (attempt: number): number => Math.min(
+        DEFAULT_READY_RETRY_MAX_MS,
+        DEFAULT_READY_RETRY_BASE_MS * (2 ** Math.min(attempt, 4)),
+    );
+
     const waitForReadyBackoff = (attempt: number, deadlineAt: number, signal: AbortSignal): Promise<void> => {
         if (customReadyRetryDelay) {
             return runWithinDeadline(customReadyRetryDelay, deadlineAt, 'Offscreen 文档准备超时', signal);
         }
-        const backoffMs = Math.min(
-            DEFAULT_READY_RETRY_MAX_MS,
-            DEFAULT_READY_RETRY_BASE_MS * (2 ** Math.min(attempt, 4)),
-        );
+        const backoffMs = readyBackoffMs(attempt);
         let delayTimer: ReturnType<typeof setTimeout> | undefined;
         return runWithinDeadline(
             () => new Promise<void>((resolve) => {
@@ -287,6 +290,10 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
                 lastError = error;
             }
             if (attempt + 1 < readyRetryAttempts) {
+                if (!customReadyRetryDelay && isMissingReceiverError(lastError)
+                    && Date.now() + readyBackoffMs(attempt) >= deadlineAt) {
+                    throw lastError;
+                }
                 await waitForReadyBackoff(attempt, deadlineAt, signal);
             }
         }

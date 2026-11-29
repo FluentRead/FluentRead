@@ -4,7 +4,7 @@
  * 主要内容：只检查原行首个小号近圆字形，要求其悬在正文基线上方，绑定同位置的规范化正文，并由其他条目的相同对齐和尺寸支持；有界裁剪必须具有实心中心、留白角部和合理墨迹比例，才输出独立圆点与正文行供既有 PDF 列表逻辑使用；歧义和超出复核预算的候选携带核对框。逐项检查取消，结果原子返回且不改写输入。
  * 模块边界：不解码图片、不创建 Canvas 或 Worker、不猜测普通字母含义；原像素由 OCR 运行时提供，原页坐标回映和段落排版仍由现有流程负责。
  */
-import type {Bbox, Block} from 'tesseract.js';
+import type {DocumentOcrBbox as Bbox, DocumentOcrBlock as Block} from './documentOcrScripts';
 import type {OcrLine} from '@/src/features/image-translation/core';
 
 export interface DocumentBulletPixels {width: number; height: number; data: Uint8ClampedArray}

@@ -3,8 +3,8 @@
  * 文件职责：实现网页图片翻译的独立悬浮/右键入口、可信目标快照、异步请求所有权和单图及漫画连续模式的原图/译图切换，保持宿主图片与响应式图片资源不变。
  * 页面外观：译图跟随源图的形状裁切与像素缩放规则，支持平滑渐显与减弱动态效果偏好，宿主动态改变外观时更新现有位图，不重新识别或翻译。
  * 原图样式：临时借用透明度与过渡属性。宿主行内样式没有改动时归还原始 style 文本，改变后只归还扩展仍持有的声明。
- * 主要内容：普通图片全部译文不可安全绘制时保留宿主原图，并在文字面板提供译文；仅缺可选分割资源的回退在用户再次操作时轻查状态，导入就绪才重入，取消与迟到回复保持同一图片所有权，任一模式关闭后复验准入并归还原图；单图失败提供模型与服务导航，译图操作条随指针隐藏并保留键盘入口；漫画阅读页支持双路并发流水与跨图片/画布/背景/分段的无损按住对照原图 setMangaPeekOriginal（暂停、停用或卸载自动复位），已完成漫画图片在悬停或键盘聚焦时显现轻柔单页原图/译图切换与重新翻译微胶囊，并在关闭普通图片开关的漫画页上保留右键单图翻译；指针局部检查仅在本次调用内复用同图几何与样式读取，第二个重叠命中立即停止，下一帧重新定位；单图识别方式纳入缓存身份，切换后不复用旧结果；在封闭 Shadow DOM 中挂载原生译图，跟随图片盒模型与祖先裁切；合并布局更新，默认 12 张可配置的快速缓存和 100 页/16 MiB 二进制局部结果，靠近视口时直接预合成画布，无文字页只保留轻量完成标记；返页不复用已经取消的预合成，旧任务结束不能删除新任务；漫画状态以订阅快照发送并隔离同步异常，避免订阅变化重复递送或阻断请求和卸载；图片重载、独立服务及模型变化使结果失效；组合按所选成员的安全连接摘要建立响应式依赖，成员变更撤销旧任务与缓存，漫画返页复用结果不等待其他页推理；预合成不得撤下当前译图，单页反馈展示真实阶段与进度，漫画错误恢复跟随图片可见边缘，换图、取消与卸载时释放资源。
- * 模块边界：本运行时在读取预算内异步编码页面允许访问的 Canvas，污染画布先走网页 CORS，再按剩余预算授权后台读取当前任务图片；漫画语言包恢复由会话队列管理并按当前引擎准备；共用 PNG 编码器处理取消/迟到结果，识别、文本翻译、图像修复与语言包管理位于 background/services，控件交互由 controls 模块提供。
+ * 主要内容：普通图片全部译文不可安全绘制时保留宿主原图，并在文字面板提供译文；仅缺可选分割资源的回退在用户再次操作时轻查状态，导入就绪才重入，取消与迟到回复保持同一图片所有权，任一模式关闭后复验准入并归还原图；单图失败提供模型与服务导航，译图操作条随指针隐藏并保留键盘入口；漫画阅读页支持双路并发流水与跨图片/画布/背景/分段的无损按住对照原图 setMangaPeekOriginal（暂停、停用或卸载自动复位），已完成漫画图片在悬停或键盘聚焦时显现轻柔单页原图/译图切换与重新翻译微胶囊，并在关闭普通图片开关的漫画页上保留右键单图翻译；指针局部检查仅在本次调用内复用同图几何与样式读取，第二个重叠命中立即停止，下一帧重新定位；单图与漫画统一复用 PaddleOCR ONNX 识别链路；在封闭 Shadow DOM 中挂载原生译图，跟随图片盒模型与祖先裁切；合并布局更新，默认 12 张可配置的快速缓存和 100 页/16 MiB 二进制局部结果，靠近视口时直接预合成画布，无文字页只保留轻量完成标记；返页不复用已经取消的预合成，旧任务结束不能删除新任务；漫画状态以订阅快照发送并隔离同步异常，避免订阅变化重复递送或阻断请求和卸载；图片重载、独立服务及模型变化使结果失效；组合按所选成员的安全连接摘要建立响应式依赖，成员变更撤销旧任务与缓存，漫画返页复用结果不等待其他页推理；预合成不得撤下当前译图，单页反馈展示真实阶段与进度，漫画错误恢复跟随图片可见边缘，换图、取消与卸载时释放资源。
+ * 模块边界：本运行时在读取预算内异步编码页面允许访问的 Canvas，污染画布先走网页 CORS，再按剩余预算授权后台读取当前任务图片；共用 PNG 编码器处理取消/迟到结果，识别、文本翻译、图像修复与本地模型管理位于 background/services，控件交互由 controls 模块提供。
  * 分段旁置：仅分段载体提供已冻结的核心像素视窗，并随原漫画请求透传供完整补绘准入；普通图片与无视窗宿主不增加请求字段或读取布局。
  * 大图查看器：可信点击后预解码已有译图，待查看器开场动画结束再接管；透明手势层不打断接管，同图高清切换及查看器节点替换复用该结果。
  * 滚动呈现：普通译图复用宿主定位容器；旋转、缩放和透视图片先确认共用裁切链，再以相邻的等尺寸原生盒子继承祖先变换，复制自身变换及参考盒，不把外接矩形当作原图；失败布局按几何身份去重，样式变化后可重试，固定层管理操作条和常规回退。
@@ -29,7 +29,6 @@ import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {renderWithUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {
     fetchImageInExtension,
-    prepareImageOcrLanguages,
     translateImageInExtension,
 } from '@/src/features/image-translation/services/client';
 import type { OcrLine } from '@/src/features/image-translation/core';
@@ -52,7 +51,6 @@ import {composeMangaPage} from './mangaCompositor';
 import {createMangaCanvas} from './mangaCanvas';
 import {createMangaBackground} from './mangaBackground';
 import {createMangaImageSegments, type MangaImageSegment} from './mangaImageSegments';
-import {getImageOcrEngine,getMangaOcrEngine} from '../ocrLanguages';
 
 let mangaReadingOpener: ((event: MouseEvent) => boolean) | undefined;
 /** 漫画入口注册可信点击动作；卸载时只撤销自己的注册。 */
@@ -95,7 +93,6 @@ interface ImageTranslationState {
     mangaQueuedRetry?: boolean;
     image: HTMLImageElement;
     presentation: ImagePresentation;
-    needsPreparation: boolean;
     localFailure?: ImageLocalFailure;
     errorDetails?: string;
     overlay: HTMLDivElement;
@@ -395,20 +392,16 @@ async function translateMangaImage(image: HTMLImageElement): Promise<void | 'def
     state.mangaOriginalShown = false;
     if (state.mangaQueuedRetry && !state.abortController) {state.mangaQueuedRetry = false; state.phase = 'idle';}
     setStateHovered(state, pointerImage === image);
-    // 语言包重试也由会话串行调度；排队期间若识别方式改变，不能下载旧方式的资源。
-    const prepare = state.needsPreparation && getMangaOcrEngine(mangaSourceLanguage()) === 'tesseract';
-    await translateImage(state, prepare);
+    await translateImage(state);
 }
 
 /** 漫画中的显式单页操作也由会话排队，重试进度、错误和暂停保持同一所有权。 */
-function requestImageTranslation(state: ImageTranslationState, prepareLanguages = false): void {
+function requestImageTranslation(state: ImageTranslationState): void {
     if (state.manga && mangaReader?.status().active) {
         if (document.hidden || mangaReader.retry(state.image)) return;
     }
     if (state.mangaQueuedRetry && !state.abortController) {state.mangaQueuedRetry = false; state.phase = 'idle';}
-    // 暂停会话后的右键单页或非会话页仍可单独翻译；切换到 Paddle 后不下载 Tesseract 语言包。
-    const prepare = prepareLanguages && (!state.manga || getMangaOcrEngine(mangaSourceLanguage()) === 'tesseract');
-    void translateImage(state, prepare);
+    void translateImage(state);
 }
 
 /** 同步交接已完成的漫画结果；不能因其他页在推理而让用户等待或重新识别。 */
@@ -470,7 +463,6 @@ function configurationIdentity(manga = false): string {
         config.serviceRegion?.[service],
         document.title,
         manga,
-        getImageOcrEngine(sourceLanguage, manga ? 'paddle' : config.imageTranslationOcrEngine),
     ]);
 }
 
@@ -484,7 +476,6 @@ function readTranslationConfigurationFingerprint(source = config): string {
         customModel,
         getCompositeTranslationConfigFingerprint(source, service),
         source.from,
-        source.imageTranslationOcrEngine,
         source.to,
         source.useCache,
         source.system_role?.[service],
@@ -525,7 +516,6 @@ function watchTranslationConfiguration(): () => void {
             invalidateTranslationTask(state);
             state.abortController = null;
             state.waitingForImage = false;
-            state.needsPreparation = false;
             setButtonState(state, 'error', '翻译设置已更改，请重试');
         }
         mangaReader?.schedule();
@@ -737,7 +727,6 @@ function invalidateSource(state: ImageTranslationState): void {
     state.mangaOriginalShown = false;
     state.mangaQueuedRetry = false;
     state.controls.setLines([]);
-    state.needsPreparation = false;
     setButtonState(state, 'idle', '翻译图片');
     scheduleIdleStateRemoval(state);
 }
@@ -1225,13 +1214,13 @@ function createState(image: HTMLImageElement, hoverEntry = false): ImageTranslat
         onPrepare: () => {
             const state = states.get(image);
             if (!state) return;
-            requestImageTranslation(state, true);
+            requestImageTranslation(state);
         },
     });
     overlay.append(controls.feedback, controls.element);
     ensureImageOverlayRoot().append(overlay, controls.reader);
     const state: ImageTranslationState = {
-        image, presentation: resolveImagePresentation(image), needsPreparation: false, overlay, controls, phase: 'idle', abortController: null, hovered: true, hoverEntry,
+        image, presentation: resolveImagePresentation(image), overlay, controls, phase: 'idle', abortController: null, hovered: true, hoverEntry,
         hoverTimer: null, resizeObserver: null, imageLoadHandler: null,
         sourceIdentity: sourceIdentity(image), waitingForImage: false,
         lines: [], translatedImage: null, imageUnchanged: false, resultIdentity: null, sourceStyleLease: null,
@@ -1525,7 +1514,7 @@ function setButtonState(
     state.phase = phase;
     const mangaActions = state.manga === true && phase === 'translated' && Boolean(state.translatedImage);
     state.controls.update(phase, message, {
-        prepare: phase === 'error' && state.needsPreparation, animations: config.animations, progress, showPercent, quiet: state.manga === true,
+        prepare: false, animations: config.animations, progress, showPercent, quiet: state.manga === true,
         mangaActions,
         mangaOriginalShown: mangaActions && state.mangaOriginalShown === true,
         warning: phase === 'translated' && (state.layoutFallback || state.lines.some(line => line.renderSkipped)
@@ -1535,7 +1524,7 @@ function setButtonState(
         queued: phase === 'loading' && Boolean(state.queuedTranslation),
         retainedReading: state.manga !== true && state.retryWhenSegmentationReady === true,
         modelSettings: phase === 'error' && Boolean(state.localFailure),
-        serviceSettings: phase === 'error' && !state.needsPreparation, errorDetails: state.errorDetails,
+        serviceSettings: phase === 'error', errorDetails: state.errorDetails,
     });
     // 状态改变本身未必触发下一帧布局；仅阶段切换时布置边角/居中提示，进度百分比不重复测量图片。
     if (phaseChanged && (phase === 'loading' || phase === 'error')) updateOverlayPosition(state);
@@ -1642,7 +1631,6 @@ function restoreImageTranslation(state: ImageTranslationState): void {
     releaseSurface(state);
     state.lines = [];
     state.controls.setLines([]);
-    state.needsPreparation = false;
     setButtonState(state, 'idle', resultCache.has(state.image) ? '查看译图' : '翻译图片');
     updateOverlayPosition(state);
     scheduleIdleStateRemoval(state);
@@ -1663,7 +1651,7 @@ function invalidateTranslationTask(state: ImageTranslationState): void {
     state.queuedTranslation = undefined;
 }
 
-function translateImage(state: ImageTranslationState, prepareLanguages = false): Promise<void> {
+function translateImage(state: ImageTranslationState): Promise<void> {
     if (state.queuedTranslation) return state.queuedTranslation.promise;
     const manga = state.manga === true, source = sourceIdentity(state.image), identity = configurationIdentity(manga);
     const previous = state.translationTask;
@@ -1685,7 +1673,7 @@ function translateImage(state: ImageTranslationState, prepareLanguages = false):
                 }
                 state.queuedTranslation = undefined;
                 setButtonState(state, 'idle', '翻译图片');
-                return translateImage(state, prepareLanguages);
+                return translateImage(state);
             };
             queued.promise = previous.promise.then(start, start);
             state.queuedTranslation = queued;
@@ -1699,7 +1687,7 @@ function translateImage(state: ImageTranslationState, prepareLanguages = false):
     const task = {promise, invalidated: false, manga, source: sourceIdentity(state.image), identity: configurationIdentity(manga)};
     state.translationTask = task;
     imageInFlight.set(state.image, task);
-    void performImageTranslation(state, prepareLanguages).finally(() => {
+    void performImageTranslation(state).finally(() => {
         if (state.translationTask === task) state.translationTask = undefined;
         if (imageInFlight.get(state.image) === task) imageInFlight.delete(state.image);
     }).then(resolve, reject);
@@ -1715,17 +1703,15 @@ async function probeOptionalSegmentationReady(signal: AbortSignal): Promise<bool
     return response.segmentationReady;
 }
 
-async function performImageTranslation(state: ImageTranslationState, prepareLanguages = false): Promise<void> {
-    // 识别方式改变后，不继续下载旧方式的语言包；新方式在用户的翻译任务内准备自己的资源。
-    if (!state.manga && getImageOcrEngine(config.from, config.imageTranslationOcrEngine) === 'paddle') prepareLanguages = false;
+async function performImageTranslation(state: ImageTranslationState): Promise<void> {
     if (state.phase === 'loading' || !state.image.isConnected || !imageTranslationAllowed(state.manga === true)) return;
     state.hoverEntry = false;
     if (sourceIdentity(state.image) !== state.sourceIdentity || !presentationMatchesSource(state.image, state.presentation)) invalidateSource(state);
     clearHoverTimer(state);
     const identity = configurationIdentity(state.manga);
-    const currentReusable = !prepareLanguages && state.resultIdentity === identity && (state.translatedImage || state.manga || state.imageUnchanged);
+    const currentReusable = state.resultIdentity === identity && (state.translatedImage || state.manga || state.imageUnchanged);
     const cached = resultCache.get(state.image);
-    const cachedReusable = !prepareLanguages && config.useCache && cached?.sourceIdentity === state.sourceIdentity && cached.configurationIdentity === identity;
+    const cachedReusable = config.useCache && cached?.sourceIdentity === state.sourceIdentity && cached.configurationIdentity === identity;
     const retained = currentReusable ? state : cachedReusable ? cached : undefined;
     let retryWithResource = false;
     if (!state.manga && retained?.retryWhenSegmentationReady) {
@@ -1769,7 +1755,7 @@ async function performImageTranslation(state: ImageTranslationState, prepareLang
         showTranslatedImage(state);
         return;
     }
-    if (!prepareLanguages && state.manga && lightResult(state.image)) {
+    if (state.manga && lightResult(state.image)) {
         setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, imageLoadingProgress('rendering'), 'rendering', false);
         await warmMangaPage(state.image);
         return;
@@ -1778,13 +1764,10 @@ async function performImageTranslation(state: ImageTranslationState, prepareLang
     state.imageUnchanged = false;
     state.retryWhenSegmentationReady = undefined;
     const sourceLanguage = state.manga ? mangaSourceLanguage() : config.from;
-    if (state.manga && getMangaOcrEngine(sourceLanguage) === 'tesseract' && config.imageTranslationMangaDownloadConfirmed) prepareLanguages = true;
-    state.needsPreparation = false;
     state.localFailure = undefined;
     state.errorDetails = undefined;
     const controller = new AbortController();
     state.abortController = controller;
-    let preparingLanguages = prepareLanguages;
     let loadingProgress = imageLoadingProgress();
     let preparingRevealed = false;
     let preparingProgress: number | undefined;
@@ -1798,20 +1781,8 @@ async function performImageTranslation(state: ImageTranslationState, prepareLang
         preparingProgress = undefined;
     };
     controller.signal.addEventListener('abort', clearPreparingReveal, {once: true});
-    setButtonState(state, 'loading', prepareLanguages ? IMAGE_PREPARING_MESSAGE : IMAGE_LOADING_MESSAGE,
-        prepareLanguages ? undefined : loadingProgress, prepareLanguages ? 'preparing' : undefined, prepareLanguages);
+    setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, undefined, false);
     try {
-        if (prepareLanguages) {
-            await prepareImageOcrLanguages(sourceLanguage, controller.signal, (percent) => {
-                if (requestIsCurrent(state, controller)) {
-                    setButtonState(state, 'loading', IMAGE_PREPARING_MESSAGE, percent, 'preparing', true);
-                }
-            });
-            preparingLanguages = false;
-            if (!requestIsCurrent(state, controller)) return;
-            if (configurationIdentity(state.manga) !== identity) throw new Error('翻译设置已更改，请重试');
-            setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, undefined, false);
-        }
         state.waitingForImage = !state.image.complete;
         await withTimeout(waitForImageReady(state.image, controller.signal), IMAGE_READ_TIMEOUT_MS, '图片加载超时', controller.signal);
         state.waitingForImage = false;
@@ -1887,13 +1858,9 @@ async function performImageTranslation(state: ImageTranslationState, prepareLang
         if (!requestIsCurrent(state, controller)) return;
         controller.abort();
         const message = error instanceof Error ? error.message : String(error);
-        const missingLanguages = !state.manga && (/^图片文字识别需要先下载.+语言包/u.test(message) || message === '请先下载语言包');
-        state.needsPreparation = missingLanguages || preparingLanguages;
         state.localFailure = imageTranslationFailureCode(error);
         state.errorDetails = state.localFailure ? message : undefined;
-        setButtonState(state, 'error', state.localFailure ? imageLocalFailureMessage(state.localFailure) : missingLanguages
-            ? '首次使用需准备识别语言包，下载后自动继续'
-            : `图片翻译失败：${message}`);
+        setButtonState(state, 'error', state.localFailure ? imageLocalFailureMessage(state.localFailure) : `图片翻译失败：${message}`);
         scheduleIdleStateRemoval(state);
     } finally {
         clearPreparingReveal();
@@ -2343,21 +2310,11 @@ export function mountImageTranslator(): void {
     mounted = true;
     const readingSnapshots = createMangaReadingSnapshots();
     stopConfigurationWatch = watchTranslationConfiguration();
-    const translateSnapshot = async (image: string, signal: AbortSignal,mangaViewport?:ImageViewport) => {
+    const translateSnapshot = (image: string, signal: AbortSignal, mangaViewport?: ImageViewport) => {
         const identity = configurationIdentity(true);
         const sourceLanguage = mangaSourceLanguage();
-        if (getMangaOcrEngine(sourceLanguage) === 'tesseract' && config.imageTranslationMangaDownloadConfirmed) {
-            publishMangaStatus({...mangaStatus, stage: 'preparing'});
-            await prepareImageOcrLanguages(sourceLanguage, signal, (progress) => {
-                if (signal.aborted || identity !== configurationIdentity(true) || !mangaStatus.active) return;
-                publishMangaStatus({...mangaStatus, stage: 'preparing', progress});
-            });
-        }
-        if (signal.aborted || identity !== configurationIdentity(true) || !mangaStatus.active) {
-            throw Object.assign(new Error('漫画识别请求已取消'), {name: 'AbortError'});
-        }
         return translateImageInExtension(image, sourceLanguage, document.title, {manga: true, signal, timeoutMs: 300_000,
-            ...(mangaViewport!==undefined?{mangaViewport}:{}),
+            ...(mangaViewport !== undefined ? {mangaViewport} : {}),
             onProgress: (stage, progress) => {
                 if (signal.aborted || identity !== configurationIdentity(true) || !mangaStatus.active) return;
                 publishMangaStatus({...mangaStatus, stage, progress});

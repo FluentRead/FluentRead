@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import type {Block, Line, Word} from 'tesseract.js';
+import type {DocumentOcrBlock as Block, DocumentOcrLine as Line, DocumentOcrWord as Word} from '@/src/features/image-translation/services/documentOcrScripts';
 import {normalizeOcrLines} from '@/src/features/image-translation/core';
 import {retainDocumentOcrNumbers} from '@/src/features/image-translation/services/documentOcrNumbers';
 import lowScoreNumber from './fixtures/pdf-scanned-low-score-number.json';

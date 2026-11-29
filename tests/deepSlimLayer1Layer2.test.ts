@@ -848,15 +848,11 @@ describe('deep slim Layer 1 + Layer 2 edge branches and contracts', () => {
         });
         await expect(badRemoteLoader('fr-FR')).resolves.toBe(false);
 
-        // Invalid merged bundle from custom loadRemoteBase hits post-merge guard.
-        const ruDelta: DeltaUiLanguageBundle = {...koDelta, language: 'ru-RU'};
-        const badMergedLoader = createUiLanguageBundleLoader({
-            resolveUrl: p => `chrome-extension://id/${p}`,
-            fetch: async () => ({ok: true, status: 200, json: async () => ruDelta}),
-            warn,
-            loadRemoteBase: async () => ({messages: {x: 123 as unknown as string}, legacyText: {}, legacyPatterns: {early: [], late: []}}),
-        });
-        await expect(badMergedLoader('ru-RU')).resolves.toBe(false);
+        // Reject overly deep nested message catalogs in both validation and flattening.
+        let deepCatalog: Record<string, unknown> = {leaf: 'ok'};
+        for (let depth = 0; depth < 17; depth += 1) deepCatalog = {nested: deepCatalog};
+        expect(isNestedMessageCatalog(deepCatalog)).toBe(false);
+        expect(() => flattenMessageCatalog(deepCatalog as never)).toThrow(RangeError);
     });
 
     it('covers all subframeDomain URL parsing, IP/DNS validation, display resolution, and matcher cache branches', () => {
@@ -1259,5 +1255,55 @@ describe('deep slim Layer 1 + Layer 2 edge branches and contracts', () => {
         const multiCfg: {plugins?: unknown[]} = {plugins: []};
         extendSubframeSiteCatalogBuildConfig([{type: 'content-script', name: 'content'}], multiCfg);
         expect(multiCfg.plugins).toHaveLength(0);
+    });
+
+    it('lazy-loads writing assistant on demand and cancels late mounts on unmount or invalid context', async () => {
+        vi.resetModules();
+        let mounted = false;
+        const mountWritingAssistant = vi.fn(async () => { mounted = true; });
+        const unmountWritingAssistant = vi.fn(() => { mounted = false; });
+        const isWritingAssistantMounted = vi.fn(() => mounted);
+        vi.doMock('webextension-polyfill', () => ({default: {extension: {inIncognitoContext: false}, runtime: {}}}));
+        vi.doMock('@/src/app/content/personalCorrections', () => ({mountPersonalCorrectionContent: vi.fn(), unmountPersonalCorrectionContent: vi.fn()}));
+        vi.doMock('@/src/features/vocabulary/material/content/public', () => ({mountMaterialContent: vi.fn()}));
+        vi.doMock('@/src/features/vocabulary/content/public', () => ({mountVocabularyReencounter: vi.fn(), unmountVocabularyReencounter: vi.fn()}));
+        vi.doMock('@/src/features/share-card/public', () => ({mountShareCard: vi.fn(), unmountShareCard: vi.fn(), isShareCardMounted: () => false}));
+        vi.doMock('@/src/features/writing-assistant/public', () => ({
+            mountWritingAssistant,
+            unmountWritingAssistant,
+            isWritingAssistantMounted,
+        }));
+        try {
+            const learning = await import('@/src/app/content/learningFeatures');
+            expect(learning.isLazyWritingAssistantMounted()).toBe(false);
+            learning.unmountLazyWritingAssistant();
+            expect(unmountWritingAssistant).not.toHaveBeenCalled();
+
+            // Cancel while the initial dynamic import is in flight via unmount.
+            const liveCtx = {isInvalid: false} as never;
+            const pending = learning.mountLazyWritingAssistant(liveCtx);
+            learning.unmountLazyWritingAssistant();
+            await pending;
+            expect(mountWritingAssistant).not.toHaveBeenCalled();
+
+            // Skip mounting when context is invalid even after the module is already cached.
+            await learning.mountLazyWritingAssistant({isInvalid: true} as never);
+            expect(mountWritingAssistant).not.toHaveBeenCalled();
+
+            // Normal mount and unmount reuse the cached module cleanly.
+            await learning.mountLazyWritingAssistant(liveCtx);
+            expect(mountWritingAssistant).toHaveBeenCalledOnce();
+            expect(learning.isLazyWritingAssistantMounted()).toBe(true);
+            learning.unmountLazyWritingAssistant();
+            expect(unmountWritingAssistant).toHaveBeenCalledOnce();
+            expect(learning.isLazyWritingAssistantMounted()).toBe(false);
+        } finally {
+            vi.doUnmock('webextension-polyfill');
+            vi.doUnmock('@/src/app/content/personalCorrections');
+            vi.doUnmock('@/src/features/vocabulary/material/content/public');
+            vi.doUnmock('@/src/features/vocabulary/content/public');
+            vi.doUnmock('@/src/features/share-card/public');
+            vi.doUnmock('@/src/features/writing-assistant/public');
+        }
     });
 });

@@ -127,8 +127,9 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
         },
     }) as unknown as Promise<Translator>;
     const wasm = env.backends.onnx.wasm;
-    const instance = await paceLocalInitialization(() => wasm
-        ? withCompressedWasmBinary(wasm, resolveOnnxWasmAssetPaths(extensionUrl).wasm, create)
+    const wasmUrl = resolveOnnxWasmAssetPaths(extensionUrl).wasm;
+    const instance = await paceLocalInitialization(() => wasm && wasmUrl.split(/[?#]/, 1)[0]!.endsWith('.gz')
+        ? withCompressedWasmBinary(wasm, wasmUrl, create)
         : create());
     translators.set(repository, instance);
     backend = 'wasm';

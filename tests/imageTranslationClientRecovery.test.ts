@@ -64,7 +64,7 @@ describe('图片翻译客户端断线恢复', () => {
         const sent=offscreenSend.mock.calls[0][0],args=(draw.mock.calls as unknown[][])[0];
         expect(sent.requestId).toBe('viewport-wire');expect(args.slice(0,3)).toEqual(['data:image/png,x','en','Page']);
         expect(args[3]).toBeInstanceOf(AbortSignal);expect((args[3] as AbortSignal).aborted).toBe(false);
-        expect(args.slice(4)).toEqual(['viewport-wire',true,'tesseract',...(mangaViewport===undefined?[]:[mangaViewport])]);
+        expect(args.slice(4)).toEqual(['viewport-wire',true,'paddle',...(mangaViewport===undefined?[]:[mangaViewport])]);
         expect(args).toHaveLength(mangaViewport===undefined?7:8);
         expect(Object.hasOwn(sent,'mangaViewport')).toBe(mangaViewport!==undefined);
         expect(Object.hasOwn(sendMessage.mock.calls[0][0],'mangaViewport')).toBe(mangaViewport!==undefined);

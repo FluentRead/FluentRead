@@ -4,7 +4,6 @@
  * 主要内容：每个端口只接收一个有界请求，按文档与用途（main/reference）独立隔离替换关系避免对照译文取消主草稿生成；向运行时传入流活跃回调以覆盖思考增量，空闲超时（35s）略高于底层运行时（30s）使真实停滞先记录 timeout 用量，并设总上限超时（120s）。
  * 模块边界：不读密钥或浏览器全局；由应用层注入配置就绪、资格和生成函数。
  */
-import {z} from 'zod';
 import {isProtocolInputObject} from '@/src/core/messaging/validation';
 import {
     WRITING_ACTIONS,
@@ -27,33 +26,47 @@ export interface WritingPort {
     onDisconnect: {addListener(fn: () => void): void; removeListener(fn: () => void): void};
     postMessage(message: WritingStreamMessage): void;
 }
-
 const IDLE_TIMEOUT_MS = 35000;
 const HARD_TIMEOUT_MS = 120000;
 
-// Keep the transport's UTF-16 limits when Zod counts Unicode code points.
-const boundedText = (limit: number) => z.string().refine(value => value.length <= limit);
-
-const requestSchema = z.strictObject({
-    type: z.literal('fluentReadWriting'),
-    action: z.literal('run'),
-    requestId: z.string().regex(/^[\w.:-]{1,128}$/u),
-    purpose: z.enum(['main', 'reference']).optional(),
-    intent: z.string().refine(value => WRITING_ACTIONS.some(item => item.id === value)),
-    instruction: boundedText(2000),
-    draft: boundedText(12000),
-    context: boundedText(12000),
-    language: boundedText(32).refine(isWritingLanguage).transform(normalizeWritingLanguage),
-    tone: z.string().refine(value => WRITING_TONES.some(item => item.value === value)).transform(value => normalizeWritingTone(value)),
-    length: z.string().refine(value => WRITING_LENGTHS.some(item => item.value === value)).prefault('auto').transform(normalizeWritingLength),
-    customPrompt: boundedText(WRITING_CUSTOM_PROMPT_MAX_LENGTH).regex(/^[^\u0000-\u001f\u007f]*$/u).optional().transform(value => value ? normalizeWritingCustomPrompt(value) : undefined),
-    site: z.enum(WRITING_SITES).optional(),
-});
+const REQUEST_KEYS = new Set([
+    'type', 'action', 'requestId', 'purpose', 'intent', 'instruction', 'draft', 'context',
+    'language', 'tone', 'length', 'customPrompt', 'site',
+]);
+const REQUEST_ID_PATTERN = /^[\w.:-]{1,128}$/u;
+const CONTROL_CHAR_FREE_PATTERN = /^[^\u0000-\u001f\u007f]*$/u;
+// Keep the transport's UTF-16 code-unit limits without pulling a schema compiler into background.
+const isBoundedText = (value: unknown, limit: number): value is string => typeof value === 'string' && value.length <= limit;
 
 export const parseWritingRequest = (value: unknown): WritingRequest | null => {
     if (!isProtocolInputObject(value)) return null;
-    const parsed = requestSchema.safeParse(value);
-    return parsed.success ? parsed.data as WritingRequest : null;
+    for (const key in value) if (!REQUEST_KEYS.has(key)) return null;
+    if (value.type !== 'fluentReadWriting' || value.action !== 'run') return null;
+    if (typeof value.requestId !== 'string' || !REQUEST_ID_PATTERN.test(value.requestId)) return null;
+    if (value.purpose !== undefined && value.purpose !== 'main' && value.purpose !== 'reference') return null;
+    if (typeof value.intent !== 'string' || !WRITING_ACTIONS.some(item => item.id === value.intent)) return null;
+    if (!isBoundedText(value.instruction, 2000) || !isBoundedText(value.draft, 12000) || !isBoundedText(value.context, 12000)) return null;
+    if (!isBoundedText(value.language, 32) || !isWritingLanguage(value.language)) return null;
+    if (typeof value.tone !== 'string' || !WRITING_TONES.some(item => item.value === value.tone)) return null;
+    const rawLength = value.length === undefined ? 'auto' : value.length;
+    if (typeof rawLength !== 'string' || !WRITING_LENGTHS.some(item => item.value === rawLength)) return null;
+    let customPrompt: string | undefined;
+    if (value.customPrompt !== undefined) {
+        if (!isBoundedText(value.customPrompt, WRITING_CUSTOM_PROMPT_MAX_LENGTH) || !CONTROL_CHAR_FREE_PATTERN.test(value.customPrompt)) return null;
+        customPrompt = value.customPrompt ? normalizeWritingCustomPrompt(value.customPrompt) : undefined;
+    }
+    if (value.site !== undefined && (typeof value.site !== 'string' || !WRITING_SITES.some(item => item === value.site))) return null;
+    return {
+        type: 'fluentReadWriting', action: 'run', requestId: value.requestId,
+        ...(value.purpose !== undefined ? {purpose: value.purpose} : {}),
+        intent: value.intent as WritingRequest['intent'],
+        instruction: value.instruction, draft: value.draft, context: value.context,
+        language: normalizeWritingLanguage(value.language),
+        tone: normalizeWritingTone(value.tone),
+        length: normalizeWritingLength(rawLength),
+        ...(customPrompt !== undefined ? {customPrompt} : {}),
+        ...(value.site !== undefined ? {site: value.site as WritingRequest['site']} : {}),
+    };
 };
 
 export function createWritingHandler(deps: {

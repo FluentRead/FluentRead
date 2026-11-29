@@ -5,10 +5,16 @@ const mocks = vi.hoisted(() => ({
     ready: Promise.resolve(), subscribe: vi.fn(), createHandler: vi.fn(), createRuntime: vi.fn(), createConversation: vi.fn(), createSessions: vi.fn(), createMemories: vi.fn(), createRecall: vi.fn(), recall: vi.fn(), memories: vi.fn(), memoryRepository: {}, attachPort: vi.fn(),
     handler: {handle: vi.fn(), cancelAll: vi.fn(), cancelDisallowed: vi.fn(), cancelTab: vi.fn()},
     runtime: {run: vi.fn()}, conversation: {run: vi.fn()}, sessions: vi.fn(), repository: {prune: vi.fn(), recoverInterrupted: vi.fn()},
-    removed: vi.fn(), updated: vi.fn(), record: vi.fn(), generation: vi.fn(() => 9), connect: vi.fn(), alarmListener: vi.fn(), createAlarm: vi.fn(),
+    removed: vi.fn(), updated: vi.fn(), record: vi.fn(), generation: vi.fn(() => 9), connect: vi.fn(), alarmListener: vi.fn(), getAlarm: vi.fn(), createAlarm: vi.fn(),
+    alarms: undefined as {onAlarm?: {addListener: ReturnType<typeof vi.fn>}; get?: ReturnType<typeof vi.fn>; create?: ReturnType<typeof vi.fn>} | undefined,
     extension: {inIncognitoContext: false as boolean | undefined},
 }));
-vi.mock('webextension-polyfill', () => ({default: {runtime: {id: 'extension', getURL: (path: string) => `chrome-extension://extension/${path}`, onConnect: {addListener: mocks.connect}}, extension: mocks.extension, alarms: {onAlarm: {addListener: mocks.alarmListener}, create: mocks.createAlarm}, tabs: {onRemoved: {addListener: mocks.removed}, onUpdated: {addListener: mocks.updated}}}}));
+vi.mock('webextension-polyfill', () => ({default: {
+    runtime: {id: 'extension', getURL: (path: string) => `chrome-extension://extension/${path}`, onConnect: {addListener: mocks.connect}},
+    extension: mocks.extension,
+    get alarms() { return mocks.alarms; },
+    tabs: {onRemoved: {addListener: mocks.removed}, onUpdated: {addListener: mocks.updated}},
+}}));
 vi.mock('@/src/services/config/store', () => ({config: mocks.config, configReady: mocks.ready, subscribeConfig: mocks.subscribe}));
 vi.mock('@/src/features/reading-assistant/background', () => ({createReadingAssistantHandler: mocks.createHandler}));
 vi.mock('@/src/services/harness/runtime', () => ({createHarnessRuntime: mocks.createRuntime}));
@@ -32,7 +38,9 @@ describe('Harness background composition', () => {
         mocks.createHandler.mockReturnValue(mocks.handler); mocks.createRuntime.mockReturnValue(mocks.runtime);
         mocks.createConversation.mockReturnValue(mocks.conversation); mocks.createSessions.mockReturnValue(mocks.sessions);
         mocks.createMemories.mockReturnValue(mocks.memories); mocks.createRecall.mockReturnValue(mocks.recall);
-        mocks.record.mockResolvedValue(1); mocks.repository.prune.mockResolvedValue(0); mocks.repository.recoverInterrupted.mockResolvedValue(undefined); mocks.createAlarm.mockResolvedValue(undefined);
+        mocks.record.mockResolvedValue(1); mocks.repository.prune.mockResolvedValue(0); mocks.repository.recoverInterrupted.mockResolvedValue(undefined);
+        mocks.getAlarm.mockResolvedValue(undefined); mocks.createAlarm.mockResolvedValue(undefined);
+        mocks.alarms = {onAlarm: {addListener: mocks.alarmListener}, get: mocks.getAlarm, create: mocks.createAlarm};
     });
     it('binds configuration, owner eligibility, navigation, ports and generation-scoped usage', async () => {
         const cancelWriting = vi.fn();
@@ -118,5 +126,22 @@ describe('Harness background composition', () => {
         changed({...unused, harness: {...unused.harness, service: 'openai', model: 'reader'}});
         expect(mocks.handler.cancelAll).toHaveBeenCalledOnce();
         expect(mocks.handler.cancelDisallowed).toHaveBeenCalledTimes(2);
+    });
+    it('reuses existing cleanup alarm across SW wake-ups and guards missing alarms APIs', async () => {
+        mocks.getAlarm.mockResolvedValueOnce({name: 'fluentReadHarnessSessionCleanup'});
+        installHarnessBackgroundRuntime(); await tick();
+        expect(mocks.getAlarm).toHaveBeenCalledWith('fluentReadHarnessSessionCleanup');
+        expect(mocks.createAlarm).not.toHaveBeenCalled();
+
+        mocks.getAlarm.mockRejectedValueOnce(new Error('alarms get failed'));
+        installHarnessBackgroundRuntime(); await tick();
+        expect(mocks.createAlarm).not.toHaveBeenCalled();
+
+        mocks.alarms = {onAlarm: {addListener: mocks.alarmListener}};
+        installHarnessBackgroundRuntime(); await tick();
+        expect(mocks.createAlarm).not.toHaveBeenCalled();
+
+        mocks.alarms = undefined;
+        expect(() => installHarnessBackgroundRuntime()).not.toThrow();
     });
 });

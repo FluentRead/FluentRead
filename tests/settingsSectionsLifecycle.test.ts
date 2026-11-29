@@ -1507,12 +1507,12 @@ describe('设置父模板分区字段与编辑确认',()=>{
         expect(f.state.config.videoTranslationEnabled).toBe(true);
         expect(f.state.config.videoSubtitleModeHotkeyEnabled).toBe(false);
     });
-    it('图片/圈选开关分别广播，OCR源语言回写不改变网页目标语言',async()=>{
+    it('图片/圈选开关分别广播，不改变网页目标语言',async()=>{
         const f=await settingsUiFixture('settings-image-translation',{on:true,disableImageTranslator:false,selectionAreaEnabled:false,to:'en'});f.query.mockResolvedValue([{id:8}]);
         const manga=await f.port('manga:');expect(manga.attrs['image-enabled']).toBe(true);
         await f.emit('manga:','update:imageEnabled',false);expect(f.state.config.disableImageTranslator).toBe(true);expect(f.send).toHaveBeenLastCalledWith(8,{type:'toggleImageTranslator',isEnabled:false});
         await f.emit('area:','update:enabled',true);expect(f.state.config.selectionAreaEnabled).toBe(true);expect(f.send).toHaveBeenLastCalledWith(8,{type:'toggleSelectionAreaTranslator',isEnabled:true});
-        await f.emit('ocr:','update:sourceLanguage','ja');expect(f.state.config.from).toBe('ja');expect(f.state.config.to).toBe('en');
+        expect(f.state.config.to).toBe('en');
     });
     it('圈选真实父模板拒绝占用已启用点选的组合，解除后才保存并广播',async()=>{
         const f=await settingsUiFixture('settings-image-translation',{on:true,selectionTranslatorMode:'bilingual',disableSelectionTranslator:false,

@@ -46,10 +46,6 @@
     </SettingsItem>
     </div>
   </SettingsGroup>
-  <details v-if="props.showOcr !== false" class="area-ocr-details" :open="!prefersVision">
-    <summary>{{ t('area.settings.ocrDetails') }}</summary>
-    <ImageOcrSettings v-if="hotkeyEditorActive" id-prefix="area" v-model:source-language="props.config.from" />
-  </details>
   <el-dialog v-model="promptEditorOpen" :title="t('area.settings.visionPrompt')" width="min(640px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <p class="area-prompt-description">{{ t('area.settings.visionPromptDescription') }}</p>
     <el-input :model-value="props.config.areaVisionPrompt" data-testid="area-vision-prompt" type="textarea" :rows="8" :aria-label="t('area.settings.visionPrompt')" @update:model-value="updateVisionPrompt" />
@@ -96,7 +92,6 @@ import {
 } from '@/src/core/config/quickTranslation';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {getTranslationServiceUnavailableMessage} from '@/src/services/translation/capabilities';
-import {ImageOcrSettings} from '@/src/features/image-translation/ui/public';
 import {useVisionProbeStatus} from './services/useVisionProbeStatus';
 import {useUiI18n} from '@/src/ui/i18n';
 import {useHotkeyDraft} from './useHotkeyDraft';

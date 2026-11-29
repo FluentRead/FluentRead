@@ -1,10 +1,9 @@
 /**
  * @file src/services/writing/runtime.ts
- * 文件职责：直接通过 AI SDK 流式生成写作草稿、润色、扩写或对照译文，并记录模型用量与结构化错误码。
- * 主要内容：轻量冻结配置快照避免全量深拷贝；去重输出语言约束为单条权威指令，按站点生成精简场景提示，支持正交篇幅、语气、默认写作要求与扩写动作；翻译任务彻底隔离上下文与偏好以防提示词泄露；直接执行单轮 streamText 去除工具调用开销，内置流式空闲超时与上限超时保护并分类返回结构化错误码。
+ * 文件职责：直接通过原生共享模型网关流式生成写作草稿、润色、扩写或对照译文，并记录模型用量与结构化错误码。
+ * 主要内容：轻量冻结配置快照避免全量深拷贝；去重输出语言约束为单条权威指令，按站点生成精简场景提示，支持正交篇幅、语气、默认写作要求与扩写动作；翻译任务彻底隔离上下文与偏好以防提示词泄露；直接执行单轮原生流式生成去除工具调用开销，内置流式空闲超时与上限超时保护并分类返回结构化错误码。
  * 模块边界：只在后台运行，不复用网页翻译提示词，不读取网页 DOM、不读写存储或执行外部发送操作。
  */
-import {streamText} from 'ai';
 import type {Config} from '@/src/core/config/model';
 import {resolveWritingReadiness} from '@/src/core/config/writingReadiness';
 import {getTranslationServiceUnavailableMessage} from '@/src/services/translation/capabilities';
@@ -19,7 +18,7 @@ import {
     type WritingSiteId,
     type WritingTone,
 } from '@/src/core/config/writing';
-import {createHarnessLanguageModel, normalizeHarnessModelError} from '@/src/services/harness/modelGateway';
+import {createHarnessGenerator, normalizeHarnessModelError} from '@/src/services/harness/generation';
 import {createHarnessUsageEvent} from '@/src/services/harness/usage';
 import type {ModelUsageEvent} from '@/src/services/model-usage/types';
 import type {WritingErrorCode, WritingProgress, WritingRequest, WritingResponse} from '@/src/features/writing-assistant/types';
@@ -159,8 +158,9 @@ export function createWritingRuntime(getConfig: () => Config, record?: (event: M
 
         const startedAt = Date.now();
         let timedOut = false;
+        let generationStarted = false;
         const stepAbort = new AbortController();
-        const onParentAbort = () => stepAbort.abort();
+        const onParentAbort = () => stepAbort.abort(signal.reason);
         signal.addEventListener('abort', onParentAbort, {once: true});
         let idleTimer: ReturnType<typeof setTimeout> | undefined;
         let hardTimer: ReturnType<typeof setTimeout> | undefined;
@@ -168,57 +168,61 @@ export function createWritingRuntime(getConfig: () => Config, record?: (event: M
             clearTimeout(idleTimer); idleTimer = undefined;
             clearTimeout(hardTimer); hardTimer = undefined;
         };
+        const abortForTimeout = () => {
+            timedOut = true;
+            stepAbort.abort(Object.assign(new Error('生成超时，请重试'), {kind: 'timeout'}));
+        };
         const resetIdleTimer = () => {
             clearTimeout(idleTimer);
-            idleTimer = setTimeout(() => { timedOut = true; stepAbort.abort(); }, IDLE_STREAM_TIMEOUT_MS);
+            idleTimer = setTimeout(abortForTimeout, IDLE_STREAM_TIMEOUT_MS);
         };
 
         try {
-            const model = createHarnessLanguageModel(current, service, modelId);
+            let actualModel = modelId;
+            const generate = createHarnessGenerator(current, service, modelId, [], save, {
+                maxOutputTokens: request.intent === 'translate' ? 6000 : 3000,
+                purpose: 'writing',
+                allowedTools: [],
+                validateStep: step => {
+                    if (!step.text.trim()) throw new Error('模型没有返回正文，请重试');
+                    if (request.intent === 'translate' && ['length', 'max_tokens', 'MAX_TOKENS'].includes(step.finishReason)) {
+                        throw new Error('对照译文未完整生成，请重试');
+                    }
+                    actualModel = step.actualModel || modelId;
+                },
+            });
             progress({kind: 'model', service, model: modelId});
             if (signal.aborted) {
                 save(createHarnessUsageEvent({service, model: modelId, startedAt, durationMs: Date.now() - startedAt, outcome: 'cancelled'}));
                 return {success: false, error: '已停止生成', errorCode: 'aborted', cancelled: true};
             }
-            hardTimer = setTimeout(() => { timedOut = true; stepAbort.abort(); }, HARD_STREAM_TIMEOUT_MS);
+            hardTimer = setTimeout(abortForTimeout, HARD_STREAM_TIMEOUT_MS);
             resetIdleTimer();
 
-            const result = streamText({
-                model,
-                instructions: system,
+            generationStarted = true;
+            const generated = await generate({
+                system,
                 messages: [{role: 'user', content: user}],
-                abortSignal: stepAbort.signal,
-                maxRetries: 0,
-                maxOutputTokens: request.intent === 'translate' ? 6000 : 3000,
-                onError: () => {},
-            });
-
-            let text = '';
-            for await (const part of result.stream) {
-                if (stepAbort.signal.aborted) break;
-                resetIdleTimer();
-                onActivity?.();
-                if (part.type === 'error') throw part.error;
-                if (part.type === 'text-delta') {
-                    text += part.text;
+                tools: [],
+                signal: stepAbort.signal,
+                onActivity: () => {
+                    if (stepAbort.signal.aborted) return;
+                    resetIdleTimer();
+                    onActivity?.();
+                },
+                onText: text => {
+                    if (stepAbort.signal.aborted) return;
                     progress({kind: 'text', text});
-                }
-            }
+                },
+            });
             if (signal.aborted) throw new Error('已停止生成');
             if (timedOut) throw Object.assign(new Error('生成超时，请重试'), {kind: 'timeout'});
-            if (!text.trim()) throw new Error('模型没有返回正文，请重试');
-            if (request.intent === 'translate' && await result.finishReason === 'length') {
-                throw new Error('对照译文未完整生成，请重试');
-            }
-            const [usage, {response}] = await Promise.all([result.usage, result.finalStep]);
-            if (signal.aborted) throw new Error('已停止生成');
-            if (timedOut) throw Object.assign(new Error('生成超时，请重试'), {kind: 'timeout'});
-            const actualModel = response.modelId || modelId;
-            save(createHarnessUsageEvent({service, model: modelId, actualModel, startedAt, durationMs: Date.now() - startedAt, usage, outcome: 'success'}));
-            return {success: true, text, service, model: actualModel};
+            return {success: true, text: generated.text, service, model: actualModel};
         } catch (error) {
             const outcome = signal.aborted ? 'cancelled' : timedOut ? 'timeout' : 'error';
-            save(createHarnessUsageEvent({service, model: modelId, startedAt, durationMs: Date.now() - startedAt, outcome}));
+            if (!generationStarted) {
+                save(createHarnessUsageEvent({service, model: modelId, startedAt, durationMs: Date.now() - startedAt, outcome}));
+            }
             if (signal.aborted) {
                 return {success: false, error: '已停止生成', errorCode: 'aborted', cancelled: true};
             }

@@ -18,7 +18,7 @@ import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {writingHotkeyDisplayName} from '@/src/core/config/writing';
 import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {requestConfigPatch} from '@/src/services/config/store';
-import {openWritingAssistantForActiveEditor} from '@/src/features/writing-assistant/public';
+import {openLazyWritingAssistantForActiveEditor} from './learningFeatures';
 import type {ContentFeatureDefinition} from './featureRegistry';
 import type {InformationHighlightContentRuntime} from './informationHighlight';
 import {
@@ -80,7 +80,7 @@ export function createCommandPaletteContentFeature(
             openDocumentTranslation: () => sendNavigationMessage({type: 'openDocumentWorkspace'}),
             openLearningCenter: () => sendNavigationMessage({type: 'openOptionsPage', section: 'settings-vocabulary'}),
             openSettings: () => sendNavigationMessage({type: 'openOptionsPage'}),
-            openWritingAssistant: () => openWritingAssistantForActiveEditor(ctx),
+            openWritingAssistant: () => openLazyWritingAssistantForActiveEditor(ctx),
             canOpenWritingAssistant: () => capabilities.browser !== 'userscript' && config.on !== false && config.writing?.enabled === true,
             toggleFloatingBall: async () => {
                 await requestConfigPatch({disableFloatingBall: config.disableFloatingBall !== true}, sendConfigMessage);

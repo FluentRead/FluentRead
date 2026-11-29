@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
 const ports = vi.hoisted(() => ({
-    config: {from: 'en'},
+    config: {from: 'en', imageTranslationInferenceBackend: 'auto' as 'auto' | 'cpu'},
     handlers: vi.fn((options: any) => options),
     ownership: vi.fn((getTab: (id: number) => Promise<unknown>) => getTab),
     resolveRoute: vi.fn(() => 'vision-route'),
@@ -32,7 +32,7 @@ vi.mock('@/src/features/image-translation/background/offscreenAdapter', () => ({
 
 import {createAreaTranslationRuntime} from '@/src/app/background/areaRuntime';
 
-afterEach(() => {vi.unstubAllGlobals(); vi.clearAllMocks(); ports.config.from = 'en';});
+afterEach(() => {vi.unstubAllGlobals(); vi.clearAllMocks(); ports.config.from = 'en'; ports.config.imageTranslationInferenceBackend = 'auto';});
 
 describe('圈选翻译后台组合入口', () => {
     it('捕获使用请求窗口和标签所有权，并传递真实语言及识别端口', async () => {
@@ -45,7 +45,14 @@ describe('圈选翻译后台组合入口', () => {
         expect(capture).toHaveBeenCalledWith(4, {format: 'png'});
         expect(await handlers.assertCaptureOwner(7)).toEqual({id: 7, windowId: 4, active: true});
         expect(handlers.assertLanguagesDownloaded).toBe(assertLanguagesDownloaded);
-        expect(handlers.translateArea).toBe(ports.translateArea);
+        const selection = {left: 0, top: 0, width: 20, height: 20, viewportWidth: 100, viewportHeight: 100};
+        const options = {requestId: 'area-1', signal: new AbortController().signal, timeoutMs: 5_000};
+        ports.translateArea.mockResolvedValueOnce({image: 'crop', lines: []});
+        await handlers.translateArea('data:image/png,a', 'en', 'Title', selection, options);
+        expect(ports.translateArea).toHaveBeenLastCalledWith('data:image/png,a', 'en', 'Title', selection, {...options, inferenceBackend: 'auto'});
+        ports.config.imageTranslationInferenceBackend = 'cpu';
+        await handlers.translateArea('data:image/png,a', 'en', 'Title', selection, options);
+        expect(ports.translateArea).toHaveBeenLastCalledWith('data:image/png,a', 'en', 'Title', selection, {...options, inferenceBackend: 'cpu'});
         expect(handlers.sendProgress).toBe(ports.progress);
         expect(handlers.getDefaultSourceLanguage()).toBe('en');
         ports.config.from = 'fr';

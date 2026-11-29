@@ -41,8 +41,7 @@ vi.mock('node:worker_threads', async () => {
     }};
 });
 
-const names = ['fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm', 'fluent-read-ai/wllama.wasm',
-    'fluent-read-ocr/core/tesseract-core-simd-lstm.wasm'];
+const names = ['fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm', 'fluent-read-ai/wllama.wasm'];
 const root = process.cwd(), date = new Date('2001-02-03T04:05:06Z');
 const source = (index: number) => Buffer.from((`WASM fixture ${index}: reusable lossless byte sequence.\0`).repeat(2000));
 let directory: string, zipPath: string, cache: string;
@@ -95,15 +94,15 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         await fixture(); const packageDirectory = resolve(directory, 'node_modules/@gfx/zopfli');
         await fs.mkdir(packageDirectory, {recursive: true}); await fs.writeFile(resolve(packageDirectory, 'package.json'), JSON.stringify({version: '1.0.15'}));
         await expect(compactExtensionZip(zipPath, directory)).resolves.toMatchObject({savedBytes: expect.any(Number)});
-        expect(await fs.readdir(resolve(directory, '.wxt/zip-wasm-deflate/sha256-zopfli-1.0.15-deflate-iterations-1'))).toHaveLength(3);
+        expect(await fs.readdir(resolve(directory, '.wxt/zip-wasm-deflate/sha256-zopfli-1.0.15-deflate-iterations-1'))).toHaveLength(2);
         released();
     });
     it('仅重压固定 WASM，所有文件、元数据和非目标本地记录不变，并复用校验缓存', async () => {
         const original = await fixture();
         const result = await compact(), output = await fs.readFile(zipPath);
         expect(result.savedBytes).toBeGreaterThan(0); expect(output.length).toBe(result.afterBytes);
-        expect(result.entries).toHaveLength(3); expect(result.entries.every(entry => !entry.cacheHit)).toBe(true);
-        expect(control.instances).toHaveLength(3); released();
+        expect(result.entries).toHaveLength(2); expect(result.entries.every(entry => !entry.cacheHit)).toBe(true);
+        expect(control.instances).toHaveLength(2); released();
         const before = await JSZip.loadAsync(original, {checkCRC32: true}), after = await JSZip.loadAsync(output, {checkCRC32: true});
         expect(Object.keys(after.files)).toEqual(Object.keys(before.files));
         for (const name of Object.keys(before.files)) {
@@ -121,7 +120,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         expect((await fs.stat(zipPath)).mode & 0o777).toBe(0o640);
         await fs.writeFile(zipPath, original);
         const cached = await compact();
-        expect(cached.entries.every(entry => entry.cacheHit)).toBe(true); expect(control.instances).toHaveLength(3);
+        expect(cached.entries.every(entry => entry.cacheHit)).toBe(true); expect(control.instances).toHaveLength(2);
         expect(await fs.readFile(zipPath)).toEqual(output);
     });
     it('压缩结果更大时保留原始 ZIP 字节，不因为重打包而变大', async () => {
@@ -150,7 +149,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         if (mode === 'different-source') {const compressed = deflateRawSync(Buffer.from('different bytes')); damaged = Buffer.concat([createHash('sha256').update(compressed).digest(), compressed]);}
         await fs.writeFile(file, damaged);
         await expect(compact()).rejects.toThrow(mode === 'different-source' ? '解压字节' : '缓存校验');
-        expect(await fs.readFile(zipPath)).toEqual(original); expect(control.instances).toHaveLength(3);
+        expect(await fs.readFile(zipPath)).toEqual(original); expect(control.instances).toHaveLength(2);
     });
     it.each(['invalid-stream', 'different-source'] as const)('worker 的错误压缩结果不能进入缓存或 ZIP（%s）', async mode => {
         const original = await fixture(); control.start = worker => worker.emit('message', mode === 'invalid-stream' ? Buffer.from('invalid') : deflateRawSync(Buffer.from('different')));
@@ -235,7 +234,6 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         const asyncifyNames = [
             'fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm',
             'fluent-read-ai/wllama.wasm',
-            'fluent-read-ocr/core/tesseract-core-simd-lstm.wasm',
         ];
         asyncifyNames.forEach((name, index) => asyncifyZip.file(name, source(index), {date, createFolders: false, compression: 'DEFLATE'}));
         asyncifyZip.file('a.txt', 'unchanged', {date, createFolders: false, compression: 'DEFLATE'});
@@ -286,8 +284,8 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
             'duplicate-content.js',
             'i18n/en-US.json',
         ]);
-        // duplicate-content.js 复用 content.js 同摘要在途任务，只启动 5 个 worker。
-        expect(control.instances).toHaveLength(5);
+        // duplicate-content.js 复用 content.js 同摘要在途任务，只启动 4 个 worker。
+        expect(control.instances).toHaveLength(4);
         expect(result.entries.find(e => e.name === 'duplicate-content.js')?.cacheHit).toBe(true);
         expect(result.savedBytes).toBeGreaterThan(0);
         released();
@@ -307,7 +305,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         await fs.writeFile(zipPath, original);
         const cached = await compact({concurrency: 2});
         expect(cached.entries.every(entry => entry.cacheHit)).toBe(true);
-        expect(control.instances).toHaveLength(5);
+        expect(control.instances).toHaveLength(4);
         expect(await fs.readFile(zipPath)).toEqual(output);
     });
 });

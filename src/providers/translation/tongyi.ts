@@ -12,7 +12,8 @@ import {method, tongyiTokenPlanUrl, urls} from "@/src/core/config/constants";
 import {tongyiMsgTemplate} from '@/src/services/translation/templates';
 import {appendOptionalBearer} from './auth';
 import {createHttpStatusError, createImageInputHttpError, readJsonResponse} from '@/src/platform/http/errors';
-import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
+import {abortErrorFromSignal, cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
+import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {
     requireTranslationProviderConfig,
     observeTranslationHttpResponse,
@@ -39,7 +40,7 @@ async function tongyi(message: TranslationProviderRequest<string>) {
     const officialUrl = configuredModel === currentModelIds.tongyiTokenPlan
         ? tongyiTokenPlanUrl
         : urls[services.tongyi];
-    const url: string = current.proxy[service] || officialUrl;
+    const url: string = current.proxy[service]?.trim() || officialUrl;
 
     const body = tongyiMsgTemplate({
         origin: message.origin,
@@ -55,6 +56,10 @@ async function tongyi(message: TranslationProviderRequest<string>) {
         sourceLanguage: message.sourceLanguage,
         imageInput: getTranslationImageInput(message),
     });
+    // broker 数值是扣除排队/摘要后的预算；直接 provider 调用才使用冻结配置默认值。
+    const timeoutMs = typeof message.requestTimeoutMs === 'number' && Number.isFinite(message.requestTimeoutMs)
+        ? Math.max(1, Math.floor(message.requestTimeoutMs)) : normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs);
+    const abortContext = createRuntimeAbortContext(timeoutMs, message.abortSignal);
     const startedAt = Date.now();
     let attemptReported = false;
     try {
@@ -62,7 +67,7 @@ async function tongyi(message: TranslationProviderRequest<string>) {
             method: method.POST,
             headers: headers,
             body,
-            signal: message.abortSignal,
+            signal: abortContext.signal,
         });
         observeTranslationHttpResponse(message, resp);
         if (!resp.ok) {
@@ -72,8 +77,8 @@ async function tongyi(message: TranslationProviderRequest<string>) {
             cancelUnreadResponseBody(resp);
             throw error;
         }
-        const result = await readJsonResponse<any>(resp, '通义千问返回的不是有效 JSON', message.abortSignal);
-        if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
+        const result = await readJsonResponse<any>(resp, '通义千问返回的不是有效 JSON', abortContext.signal);
+        if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal);
         const actualModel = typeof result?.model === 'string' && result.model.trim()
             ? result.model
             : configuredModel;
@@ -106,10 +111,15 @@ async function tongyi(message: TranslationProviderRequest<string>) {
         attemptReported = true;
         return translatedText;
     } catch (error) {
+        const failure = abortContext.didTimeout()
+            ? Object.assign(new Error('当前翻译服务请求超时，请稍后重试。'), {name: 'TimeoutError', kind: 'timeout', retryable: true})
+            : error;
         if (!attemptReported) {
-            reportTranslationModelUsageFailure(message, error, startedAt, configuredModel);
+            reportTranslationModelUsageFailure(message, failure, startedAt, configuredModel);
         }
-        throw error;
+        throw failure;
+    } finally {
+        abortContext.cleanup();
     }
 }
 

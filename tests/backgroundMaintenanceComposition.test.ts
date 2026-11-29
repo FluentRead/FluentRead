@@ -104,4 +104,12 @@ describe('background maintenance composition', () => {
         expect(ports.capture).not.toHaveBeenCalled();
         f.fire(TRANSLATION_CACHE_CLEANUP_ALARM);await vi.waitFor(() => expect(ports.cleanup).toHaveBeenCalledTimes(2));
     });
+    it('guards missing browser.alarms and incomplete browser.scripting APIs without throwing', () => {
+        vi.stubGlobal('browser', {scripting: {getRegisteredContentScripts: vi.fn()}});
+        expect(() => installBackgroundMaintenance()).not.toThrow();
+        expect(ports.cleanup).not.toHaveBeenCalled();
+        vi.stubGlobal('browser', {alarms: {}, scripting: {unregisterContentScripts: vi.fn()}});
+        expect(() => installBackgroundMaintenance()).not.toThrow();
+        expect(ports.cleanup).not.toHaveBeenCalled();
+    });
 });

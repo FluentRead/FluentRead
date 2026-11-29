@@ -58,8 +58,16 @@ export function installHarnessBackgroundRuntime(cancelWriting?: () => void): Bac
     browser.runtime.onConnect.addListener(port => attachReadingStreamPort(port, handler));
     const prune = () => { if (!browser.extension.inIncognitoContext) void harnessSessionRepository.prune().catch(() => undefined); };
     prune();
-    browser.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'fluentReadHarnessSessionCleanup') prune(); });
-    void Promise.resolve(browser.alarms.create('fluentReadHarnessSessionCleanup', {periodInMinutes: 60})).catch(() => undefined);
+    const alarms = browser.alarms;
+    if (alarms?.onAlarm) {
+        alarms.onAlarm.addListener(alarm => { if (alarm.name === 'fluentReadHarnessSessionCleanup') prune(); });
+        void Promise.resolve().then(async () => {
+            const existing = typeof alarms.get === 'function' ? await alarms.get('fluentReadHarnessSessionCleanup') : undefined;
+            if (!existing && typeof alarms.create === 'function') {
+                await alarms.create('fluentReadHarnessSessionCleanup', {periodInMinutes: 60});
+            }
+        }).catch(() => undefined);
+    }
     const configurationKey = (next: Config) => {
         const {service, model} = resolveHarnessModel(next);
         return JSON.stringify([next.on, next.to, next.uiLanguage,

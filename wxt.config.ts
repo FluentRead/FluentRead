@@ -9,6 +9,7 @@ import {kokoroPhonemizerBuildPlugin} from './scripts/wasm/kokoro-phonemizer-buil
 import {kokoroTransformersBuildPlugin} from './scripts/wasm/kokoro-transformers-build';
 import {resolveOverrideOnnxWasmPair} from './scripts/wasm/minimal-wasm-manifest';
 import {transformersV3SlimBuildPlugin} from './scripts/wasm/transformers-v3-slim-build';
+import {workerPreloadBuildPlugin} from './scripts/wasm/worker-preload-build';
 import {prepareStrippedWasmFile} from './scripts/wasm/wasm-section-strip';
 import {packageOverrideOnnxDiagnostics, packageWasmDiagnostics} from './scripts/wasm/package-diagnostics';
 import {compactExtensionZip} from './scripts/wasm/compact-extension-zip';
@@ -265,9 +266,10 @@ export default defineConfig({
             attachRolldownTransformFilters(viteConfig as {plugins?: unknown[]});
             configureSharedContentScriptBuild(entrypoints, viteConfig);
             configureExtensionUiChunks(entrypoints, viteConfig);
-            // Vite 的动态导入预加载帮助器访问 document；模块 Worker 只能使用原生 import。
+            // Vite 的动态导入预加载帮助器访问 document/window；模块 Worker 只能使用原生 import 并禁用 preload-helper。
             if (entrypoints.every(entrypoint => entrypoint.type === 'unlisted-script')) {
                 viteConfig.build = {...viteConfig.build, modulePreload: false};
+                viteConfig.plugins = [workerPreloadBuildPlugin(), ...(viteConfig.plugins ?? [])];
             }
         },
         'build:publicAssets': (wxt, files) => {

@@ -320,6 +320,7 @@ export default defineConfig({
                 'userscript/francDataPlugin.ts',
                 'scripts/testing/franc-runtime-build.ts',
                 'scripts/testing/fontkit-slim-build.ts',
+                'scripts/testing/check-repo-bloat.ts',
                 'scripts/wasm/compact-extension-zip.ts',
                 'scripts/wasm/minimal-wasm-manifest.ts',
                 'scripts/wasm/transformers-v3-slim-build.ts',

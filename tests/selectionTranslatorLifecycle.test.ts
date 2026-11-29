@@ -3481,6 +3481,138 @@ describe('context menu selection ownership', () => {
         expect(fixture.state.selectedText).toBe(text);
         expect(fixture.translateText).toHaveBeenCalledOnce();
     });
+
+    it('issue #1487 preserves pending right-click capture across blur before contextmenu and translates prose crossing inline code.notranslate', async () => {
+        const fixture = mountSelection();
+        const doc = fixture.document as unknown as Document;
+        fixture.config.selectionTranslatorTrigger = 'icon';
+        fixture.config.selectionTranslatorDelay = 0;
+        fixture.state.selectionConfigVersion += 1;
+        await Vue.nextTick();
+
+        const p = doc.createElement('p');
+        p.innerHTML = 'Toggle the <code class="notranslate">https://hypothes.is</code> script.';
+        doc.body.appendChild(p);
+        p.querySelectorAll('*').forEach(element => {
+            element.getClientRects = () => [{left: 80, right: 200, top: 180, bottom: 204, width: 120, height: 24}] as unknown as DOMRectList;
+        });
+        const startNode = p.firstChild!;
+        const endNode = p.lastChild!;
+        const fullText = 'Toggle the https://hypothes.is script.';
+        const rect = {left: 40, right: 320, top: 180, bottom: 204, width: 280, height: 24};
+        const liveRange = Vue.markRaw({
+            startContainer: startNode,
+            startOffset: 0,
+            endContainer: endNode,
+            endOffset: endNode.textContent!.length,
+            commonAncestorContainer: p,
+            collapsed: false,
+            intersectsNode: () => true,
+            getClientRects: () => [rect],
+            getBoundingClientRect: () => rect,
+            cloneRange: () => liveRange,
+            cloneContents: () => {
+                const template = doc.createElement('template');
+                template.innerHTML = p.innerHTML;
+                return template.content.cloneNode(true);
+            },
+            toString: () => fullText,
+        });
+        const readySelection: Record<string, unknown> = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: startNode,
+            anchorOffset: 0,
+            getRangeAt: () => liveRange,
+            toString: () => fullText,
+            containsNode: () => false,
+        };
+        let activeSelection: Record<string, unknown> | null = null;
+        Object.assign(fixture.window, {getSelection: () => activeSelection});
+        fixture.translateTextBatch.mockResolvedValue(['切换', '脚本。']);
+
+        // 1. 划词悬浮图标应正常出现（拖选开始时无旧选区，松开前形成新选区）
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', target: p});
+        activeSelection = readySelection;
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', target: p});
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(true);
+
+        // 2. 右键 pointerdown 后即使 blur 且原生选区折叠，contextmenu 与菜单触发仍可复用预捕获快照并保留行内代码原文
+        fixture.state.handlePointerDown({isTrusted: true, button: 2, pointerType: 'mouse', target: p});
+        activeSelection = null;
+        fixture.state.handleWindowBlur();
+        fixture.state.handleContextMenu({isTrusted: true, target: p});
+        expect(fixture.state.contextMenuSelection).not.toBeNull();
+        expect(fixture.contextMenuHandler(fullText)).toBe(true);
+        expect(fixture.state.showTooltip).toBe(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Vue.nextTick();
+        expect(fixture.translateTextBatch).toHaveBeenCalledWith(['Toggle the', 'script.'], expect.any(String), expect.anything());
+        expect(fixture.state.translationResult).toBe('切换 https://hypothes.is 脚本。');
+    });
+
+    it('issue #1487 matches browser contextMenu selectionText across block boundaries when Shadow DOM range fallback omits paragraph whitespace', async () => {
+        const fixture = mountSelection();
+        const doc = fixture.document as unknown as Document;
+        const host = doc.createElement('multi-para-shadow');
+        const shadow = host.attachShadow({mode: 'open'});
+        const p1 = doc.createElement('p');
+        const p2 = doc.createElement('p');
+        p1.textContent = 'First paragraph.';
+        p2.textContent = 'Second paragraph.';
+        shadow.append(p1, p2);
+        doc.body.appendChild(host);
+        const startNode = p1.firstChild!;
+        const endNode = p2.firstChild!;
+        const rect = {left: 40, right: 320, top: 180, bottom: 228, width: 280, height: 48};
+        const rangeText = 'First paragraph.Second paragraph.';
+        Object.assign(doc, {
+            createRange: () => {
+                let start: Node = startNode;
+                let startOffset = 0;
+                let end: Node = endNode;
+                let endOffset = endNode.textContent!.length;
+                const built = Vue.markRaw({
+                    get startContainer() {return start;},
+                    get startOffset() {return startOffset;},
+                    get endContainer() {return end;},
+                    get endOffset() {return endOffset;},
+                    get commonAncestorContainer() {return shadow;},
+                    get collapsed() {return false;},
+                    setStart(node: Node, offset: number) {start = node; startOffset = offset;},
+                    setEnd(node: Node, offset: number) {end = node; endOffset = offset;},
+                    intersectsNode: () => false,
+                    getClientRects: () => [rect],
+                    getBoundingClientRect: () => rect,
+                    cloneRange: () => built,
+                    toString: () => rangeText,
+                });
+                return built;
+            },
+        });
+        Object.assign(fixture.window, {
+            getSelection: () => ({
+                rangeCount: 0,
+                isCollapsed: true,
+                toString: () => '',
+                getComposedRanges: ({shadowRoots}: {shadowRoots: ShadowRoot[]}) => shadowRoots.includes(shadow)
+                    ? [{startContainer: startNode, startOffset: 0, endContainer: endNode, endOffset: endNode.textContent!.length, collapsed: false}]
+                    : [],
+            }),
+        });
+
+        fixture.state.handleContextMenu({
+            isTrusted: true,
+            target: host,
+            composedPath: () => [p1, shadow, host, doc.body, doc],
+        });
+        expect(fixture.state.contextMenuSelection).not.toBeNull();
+        expect(fixture.contextMenuHandler('First paragraph. Second paragraph.')).toBe(true);
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+    });
 });
 
 describe('selection card on an extension PDF page', () => {

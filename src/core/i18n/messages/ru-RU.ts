@@ -11,6 +11,7 @@ import selfHelpText from './self-help/ru-RU.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
 import {sectionTranslationRulesRussianMessages} from './sectionTranslationRulesRussian';
@@ -608,6 +609,7 @@ export const ruRUMessages = {
     ...privacyProtectionMessages["ru-RU"],
     ...selectionDictionaryMessages["ru-RU"],
     ...dictionaryWorkspaceMessages["ru-RU"],
+    ...modelThinkingMessages["ru-RU"],
     ...videoSubtitleShortcutMessages["ru-RU"],
     ...sectionTranslationRulesRussianMessages,
     "settings.requestLimits.retryIntervals": "Интервалы повторов",

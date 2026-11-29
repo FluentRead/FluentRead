@@ -12,6 +12,7 @@ import selfHelpText from './self-help/zh-CN.json';
 import {compositeTranslationChineseMessages} from './compositeTranslation';
 import {aiRequestTimeoutChineseMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceChineseMessages} from './dictionaryWorkspace';
+import {modelThinkingChineseMessages} from './modelThinking';
 import {videoSubtitleShortcutChineseMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryChineseMessages} from './selectionDictionary';
 import {sectionTranslationRulesChineseMessages} from './sectionTranslationRules';
@@ -604,6 +605,7 @@ export const zhCNMessages = {
     ...privacyProtectionChineseMessages,
     ...selectionDictionaryChineseMessages,
     ...dictionaryWorkspaceChineseMessages,
+    ...modelThinkingChineseMessages,
     ...videoSubtitleShortcutChineseMessages,
     ...sectionTranslationRulesChineseMessages,
     "settings.requestLimits.retryIntervals": "重试间隔",

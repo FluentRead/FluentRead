@@ -14,7 +14,7 @@ import {normalizeMaxConcurrentTranslations} from '@/src/core/config/scheduling';
 import {normalizeAiMultiSegmentMaxCharacters, normalizeAiMultiSegmentMaxSegments} from '@/src/core/config/aiMultiSegment';
 import {normalizeExcludedLanguages} from '@/src/core/config/pageTranslation';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {createGlossaryRevisionMemoizer} from '@/src/core/glossary';
 import type {TranslateOptions} from '@/src/services/translation/client';
 import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
@@ -124,7 +124,7 @@ export function captureFullPageTranslationConfig(
         compositeConnectionFingerprint: getCompositeTranslationConfigFingerprint(config, service),
         compositeAIContext: hasCompositeTranslationAIContext(config, service),
         model,
-        thinking: isModelThinkingEnabled(config.modelThinking, service, model),
+        thinking: resolveModelThinkingPreference(config.modelThinking, service, model),
         sourceLanguage: config.from,
         targetLanguage: overrides.targetLanguage?.trim() || config.to,
         excludedLanguages: Object.freeze(normalizeExcludedLanguages(config.excludedLanguages)),

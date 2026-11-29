@@ -32,7 +32,7 @@ import {
     removeCompositeTranslationProvider,
     type CompositeTranslationProvider,
 } from '@/src/core/config/compositeTranslation';
-import {withModelThinkingPreference} from '@/src/core/config/modelThinking';
+import {withModelThinkingPreference, type ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {normalizeConfig, type Config} from '@/src/core/config/model';
 import {removeConfiguredModel} from '@/src/core/config/modelEditing';
 import {normalizeDisabledTranslationServices} from '@/src/core/config/serviceAvailability';
@@ -329,7 +329,7 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
         });
     }
 
-    function updateSelectedConfigurationModelThinking(enabled: boolean): void {
+    function updateSelectedConfigurationModelThinking(preference: ModelThinkingPreference): void {
         const service = selectedConfigurationService.value;
         const model = selectedConfigurationModel.value;
         if (!model) return;
@@ -337,7 +337,7 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
             config.value.modelThinking,
             service,
             model,
-            enabled,
+            preference,
         );
     }
 

@@ -8,7 +8,7 @@ import {hmacSha256Base64Url} from '@/src/shared/crypto/lightCrypto';
 import type {Config} from '@/src/core/config/model';
 import {currentModelIds, services} from '@/src/core/config/catalog';
 import {tongyiTokenPlanUrl, urls} from '@/src/core/config/constants';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {applyModelThinkingPreference, type ModelThinkingProtocol} from '@/src/services/translation/modelThinking';
 import {parseChatCompletionsEndpoint, resolveOpenAICompatibleEndpoint, type ResolvedOpenAICompatibleEndpoint} from '@/src/providers/translation/ai-sdk/endpoints';
 import {buildOpenAIApiEndpoint} from '@/src/providers/translation/responses-api';
@@ -77,7 +77,7 @@ export function applyHarnessThinking(
     protocol,
     service,
     model,
-    enabled: isModelThinkingEnabled(config.modelThinking, service, model),
+    preference: resolveModelThinkingPreference(config.modelThinking, service, model),
   }).payload;
 }
 
@@ -127,7 +127,7 @@ export function getHarnessModelInputKey(config: Config, service: string, model: 
     headers ? Object.entries(headers).sort(([a], [b]) => a.localeCompare(b)) : null,
     rotating ? keys : [keys[0] ?? ''], rotating, rotating ? normalizeApiKeyRecoveryMs(config.apiKeyRecoveryMs) : null,
     isApiKeyRequired(service, {...config, model: {...config.model, [service]: requestedModel}}) && !config.token[service]?.trim(),
-    isModelThinkingEnabled(config.modelThinking, service, requestedModel),
+    resolveModelThinkingPreference(config.modelThinking, service, requestedModel),
   ]));
 }
 

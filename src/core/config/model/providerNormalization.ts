@@ -29,7 +29,7 @@ import {
     type CustomOpenAIProvider,
 } from '../customOpenAI';
 import {normalizeDictionaryWorkspace} from '../dictionaryWorkspace';
-import type {ModelThinkingMapping} from '../modelThinking';
+import type {ModelThinkingMapping, ModelThinkingPreference} from '../modelThinking';
 import {
     API_KEY_REQUIREMENT_KEY_PREFIX,
     createApiKeyRequirementKey,
@@ -337,7 +337,7 @@ export function hasConfiguredAiPlatformService(source: Partial<Config>, service:
 }
 
 function migrateModelThinkingIdentifiers(normalized: Config): ModelThinkingMapping {
-    const migrated: Array<[string, Record<string, boolean>]> = [];
+    const migrated: Array<[string, Record<string, ModelThinkingPreference>]> = [];
     for (const [service, modelStates] of Object.entries(normalized.modelThinking)) {
         const customModels = new Set(hasOwn(normalized.customModels, service) ? normalized.customModels[service] : []);
         const currentId = (model: string) => {
@@ -352,10 +352,10 @@ function migrateModelThinkingIdentifiers(normalized: Config): ModelThinkingMappi
             .filter(([model]) => currentId(model) === model);
         const legacyEntries = Object.entries(modelStates)
             .filter(([model]) => currentId(model) !== model);
-        const migratedModels = new Map<string, boolean>();
-        for (const [model, enabled] of [...currentEntries, ...legacyEntries]) {
+        const migratedModels = new Map<string, ModelThinkingPreference>();
+        for (const [model, preference] of [...currentEntries, ...legacyEntries]) {
             const currentModel = currentId(model);
-            if (!migratedModels.has(currentModel)) migratedModels.set(currentModel, enabled);
+            if (!migratedModels.has(currentModel)) migratedModels.set(currentModel, preference);
         }
         migrated.push([service, Object.fromEntries(migratedModels)]);
     }

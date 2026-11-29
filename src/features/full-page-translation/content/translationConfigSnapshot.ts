@@ -5,6 +5,7 @@
  * 模块边界：只定义类型并复制传入数据，不读取全局配置、不调用 provider、不管理会话或 DOM；请求和正文回退链路共享同一复制规则。
  */
 import {normalizeAiMultiSegmentMaxCharacters, normalizeAiMultiSegmentMaxSegments} from '@/src/core/config/aiMultiSegment';
+import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 
 export interface FullPageTranslationConfigSnapshot {
     glossaryRevision?: string;
@@ -15,7 +16,7 @@ export interface FullPageTranslationConfigSnapshot {
     /** 冻结组合是否至少有一名通用提示词 AI 成员，用于准备其可消费的篇章上下文。 */
     compositeAIContext?: boolean;
     model: string;
-    thinking: boolean;
+    thinking: ModelThinkingPreference;
     sourceLanguage: string;
     targetLanguage: string;
     excludedLanguages?: readonly string[];

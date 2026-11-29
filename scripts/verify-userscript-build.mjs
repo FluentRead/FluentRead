@@ -172,7 +172,8 @@ const artifactBytes = Buffer.byteLength(source);
 // 自动语言识别与同目标跳过框架全面优化（#1464/#1337 统一内嵌 Latin 分类、多行/Twitter 内联 div 与 Twemoji DOM 边界、汉字单趟查表与普通话/日韩防误判、26 语种功能词对称补全与正字法感知统计、近亲语补充预检防误放行、全链路性能优化无新增依赖）合入最新 main ed7a28c1a 后实测 2,293,392 字节，相对基线 2,270,577 字节净增 22,815 字节（1.0048%）；按既有 1 KB 步长最小增加 23 KB 至 2,294,100，余 708 字节；保留全部协议、资源、排除项和 VM 断言。
 // 视频 fallback 字幕图标右下角停留显现与防抖状态机（独立 data-fluent-read-fallback-visible 属性、500ms 停留显现、320ms 离开缓冲、触屏点按显现与 YouTube 原生字幕隐藏类自愈，无新增依赖）基于 main 56e230750 实测 2,294,918 字节，相对原预算 2,294,100 超出 818 字节；按既有 1 KB 步长最小增加 1 KB 至 2,295,100，余 182 字节；保留全部协议、资源、排除项和 VM 断言。
 // 模型深度思考推理档位与能力矩阵适配（#1498：按“服务 + 模型”记忆 auto/off/on/minimal/low/medium/high/xhigh/max，覆盖 OpenAI/Azure/Claude/Gemini/DeepSeek/智谱/阶跃/通义/Kimi/豆包/OpenRouter 及通用兼容网关显式档位透传，含 8 语言 model-thinking 词条，无新增依赖）基于 main b7a13a41d 实测 2,311,284 字节，相对原基线 2,294,918 字节净增 16,366 字节（0.7131%）；按既有 1 KB 步长最小增加 17 KB 至 2,312,100，余 816 字节；保留全部协议、资源、排除项和 VM 断言。
-const MAX_USERSCRIPT_BYTES = 2_312_100;
+// X / Twitter 专项适配与防误译优化（跨正文与全节点范围保护左右侧栏非简介挂件、作者显示名/@handle/状态时间与浏览量/原生 Grok 翻译栏，跳过纯 @ 提及与中文内嵌小写品牌词，保留标签页前导未读数前缀，无新增依赖）基于 main d19798f6f 实测 2,317,604 字节，相对原基线 2,311,284 字节净增 6,320 字节（0.2734%）；按既有 1 KB 步长最小增加 6 KB 至 2,318,100，余 496 字节；保留全部协议、资源、排除项和 VM 断言。
+const MAX_USERSCRIPT_BYTES = 2_318_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);

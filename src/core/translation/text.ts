@@ -51,6 +51,8 @@ export function isIdentifierLikeText(value: string): boolean {
 
 // 非全局匹配确认第二个字母后即可结束，不为长正文分配全部字母的结果数组。
 const meaningfulLetters = /\p{L}.*?\p{L}/u;
+// 社交平台纯提及（含多 @handle、Mastodon 联邦句柄、u/user）、URL、邮箱与纯数字编号本身不可译。
+const nonTranslatableSocialTokens = /(?:https?:\/\/\S+|(?:^|(?<=[\s,，;；/·•|(（[【]))(?:@[\p{L}\p{N}_-]+(?:[.@][\p{L}\p{N}_-]+)*|u\/[\p{L}\p{N}_-]+|#[0-9]+)(?=$|[\s,，.。!！?？;；:：/·•|)）\]】]))/gu;
 
 // 阈值由应用层在读取配置后注入；core 自身不访问存储，默认与历史行为一致。
 let minimumTranslationTextLength = DEFAULT_MIN_TRANSLATION_TEXT_LENGTH;
@@ -66,6 +68,11 @@ export function isMeaningfulTranslationText(value: string): boolean {
     // 先过滤肯定不合阈值的短碎片，避免对其重复执行标识符和时间数值识别。
     if (!text || text.length < minimumTranslationTextLength) return false;
     if (matchesIdentifierPatterns(text) || isNonTranslatableLiveData(text)) return false;
+    if (text.includes('@') || text.includes('://') || text.includes('u/') || text.includes('#')) {
+        const remaining = normalizeTranslationText(text.replace(nonTranslatableSocialTokens, ' '));
+        if (!remaining || matchesIdentifierPatterns(remaining) || isNonTranslatableLiveData(remaining)) return false;
+        return meaningfulLetters.test(remaining);
+    }
     return meaningfulLetters.test(text);
 }
 

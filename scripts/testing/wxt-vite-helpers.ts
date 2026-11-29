@@ -47,6 +47,7 @@ function isAllBridgesOrWorklet(entrypoints: readonly {name?: string}[]): boolean
 const NON_CONTENT_SCRIPT_PLUGIN_NAMES = new Set([
     'fluentread-shared-onnx',
     'fluentread-kokoro-transformers',
+    'fluentread-transformers-v3-slim',
     'fluentread-kokoro-phonemizer',
     'fluentread-fontkit-slim',
     'fluentread-ai-sdk-gateway-stub',

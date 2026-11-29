@@ -14,6 +14,8 @@ import {resolve} from 'node:path';
 import {createExtensionMetadataLocaleFiles} from '../../src/core/i18n/bundles';
 import {createExtensionUiLanguageBundleFiles} from '../i18n/extensionLanguageBundles';
 import {parseStandardZip, readStandardZipEntry, type StandardZipLayout} from '../wasm/compact-extension-zip';
+import {resolveOverrideWllamaWasmPath} from '../wasm/minimal-wasm-manifest';
+import {prepareStrippedWasmFile} from '../wasm/wasm-section-strip';
 import {dictionaryScriptAssets} from './dictionary-script-build';
 import {hypothesisAssets} from './hypothesis-assets';
 import {PDFJS_DECODER_FILES} from './pdfjs-assets.mjs';
@@ -195,16 +197,23 @@ export function collectStaticExtensionPublicAssets(projectRoot: string): Extensi
             absoluteSrc: resolve(projectRoot, 'node_modules', source),
             relativeDest: `third-party-notices/${destination}`,
         })),
-        ...PDFJS_DECODER_FILES.map((file) => ({
-            absoluteSrc: resolve(projectRoot, 'node_modules/pdfjs-dist/wasm', file),
-            relativeDest: `pdfjs/wasm/${file}`,
-        })),
+        ...PDFJS_DECODER_FILES.map((file) => {
+            const rawPath = resolve(projectRoot, 'node_modules/pdfjs-dist/wasm', file);
+            return {
+                absoluteSrc: file.endsWith('.wasm') ? prepareStrippedWasmFile(projectRoot, rawPath, `pdfjs-${file}`) : rawPath,
+                relativeDest: `pdfjs/wasm/${file}`,
+            };
+        }),
         {
             absoluteSrc: resolve(fs.realpathSync(resolve(projectRoot, 'node_modules/ppu-paddle-ocr')), '../ppu-ocv/LICENSE'),
             relativeDest: 'third-party-notices/ppu-ocv-MIT.txt',
         },
         {
-            absoluteSrc: resolve(projectRoot, 'node_modules/@wllama/wllama/esm/wasm/wllama.wasm'),
+            absoluteSrc: prepareStrippedWasmFile(
+                projectRoot,
+                resolveOverrideWllamaWasmPath() ?? resolve(projectRoot, 'node_modules/@wllama/wllama/esm/wasm/wllama.wasm'),
+                'wllama.wasm',
+            ),
             relativeDest: 'fluent-read-ai/wllama.wasm',
         },
     ];

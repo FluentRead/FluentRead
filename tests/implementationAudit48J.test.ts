@@ -282,6 +282,10 @@ describe('audit48 J public lifecycle races and remaining real template actions',
   expect(ctx.doc.querySelector('#host')?.textContent).toBe('Original host <script>literal</script>');expect(ctx.doc.querySelector('[data-theme="coral"]')?.getAttribute('aria-pressed')).toBe('true');
   ctx.event('.fr-card-icon-btn');await settle();expect(ctx.doc.querySelector('.fr-card-icon-btn')?.getAttribute('aria-expanded')).toBe('true');
   ctx.event('.fr-card-icon-btn');await settle();expect(ctx.doc.querySelector('.fr-card-icon-btn')?.getAttribute('aria-expanded')).toBe('false');
+  ctx.input('textarea','',1);await settle();expect(ctx.doc.querySelector('.fr-card-live-translation')?.getAttribute('data-value')).toBe('  ');
+  ports.config.theme='dark';await settle();expect(ctx.doc.querySelector('.fr-card-root')?.className).toContain('fr-card-root--dark');
+  vi.stubGlobal('window',{matchMedia:()=>({matches:true})});ports.config.theme='auto';await settle();expect(ctx.doc.querySelector('.fr-card-root')?.className).toContain('fr-card-root--dark');
+  vi.stubGlobal('window',{matchMedia:()=>({matches:false})});ports.config.theme='light';await settle();ports.config.theme='auto';await settle();expect(ctx.doc.querySelector('.fr-card-root')?.className).not.toContain('fr-card-root--dark');
  });
  it('edits source/translation literally and reports generic encoding errors',async()=>{
   const ctx=await client();await ctx.studio.open(ctx.source);await ctx.paint();

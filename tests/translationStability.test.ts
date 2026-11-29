@@ -1804,5 +1804,7 @@ describe('仅译文 flex/grid 标签的候选范围复验', () => {
         (document as any).createRange = () => ({setStart() { throw new Error('detached'); }, setEnd() {}, toString: () => ''});
         expect(extractCandidateSourceText({element: owner, kind: 'content', visualRange} as any, core, undefined)).toBe('');
         (document as any).createRange = createRangeOrig;
+        expect(extractCandidateSourceText({element: owner, kind: 'content', manualChunk: true} as any, core, undefined)).toBe('Hello visual range');
+        expect(extractCandidateSourceText({element: owner, kind: 'content'} as any, core, undefined)).toBe('Hello visual range');
     });
 });

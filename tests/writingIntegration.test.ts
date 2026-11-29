@@ -269,7 +269,8 @@ describe('Writing mounting, programmatic open, generic release, and command cata
     try {
       const paletteRuntime = await import('@/src/features/command-palette/content/runtime');
       const {createCommandPaletteContentFeature} = await import('@/src/app/content/commandPaletteFeature');
-      const {createLearningContentFeatures} = await import('@/src/app/content/learningFeatures');
+      const {createLearningContentFeatures, openLazyWritingAssistantForActiveEditor} = await import('@/src/app/content/learningFeatures');
+      await expect(openLazyWritingAssistantForActiveEditor({isInvalid: true} as any)).resolves.toBe(false);
 
       let capturedPayload: any = null;
       const fakePaletteUi = {

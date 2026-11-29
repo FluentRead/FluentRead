@@ -475,11 +475,13 @@ describe('Writing editor native action ownership', () => {
             <footer><button data-testid="create-issue-button" type="button">Create</button></footer>
           </div>
           <fieldset><textarea aria-labelledby="comment-composer-heading"></textarea></fieldset>
+          <fieldset><textarea aria-labelledby="comment-composer-heading"></textarea><button data-testid="comment-composer-submit-button" type="button">Fieldset Comment</button></fieldset>
         </main>`);
         createDoc.querySelectorAll<HTMLElement>('input, textarea, button').forEach(el => { el.getClientRects = () => [{}] as never; });
-        const [createEditor, emptyFieldsetEditor] = findReplyEditors(createDoc, 'github');
+        const [createEditor, emptyFieldsetEditor, fieldsetWithButtonEditor] = findReplyEditors(createDoc, 'github');
         expect(findReplyActionAnchor(createEditor, 'github')?.textContent).toBe('Create');
         expect(findReplyActionAnchor(emptyFieldsetEditor, 'github')).toBeNull();
+        expect(findReplyActionAnchor(fieldsetWithButtonEditor, 'github')?.textContent).toBe('Fieldset Comment');
         expect(collectReplyContext(createDoc, 'github', createEditor, 'https://github.com/o/r/issues/new'))
             .toBe('当前项目：o/r\n帖子类型：新建 Issue\n帖子标题：Support React Issues');
 

@@ -345,10 +345,22 @@ function editablePage(onPaste: (element: HTMLElement, selection: any) => void) {
   const page = parseHTML('<html><body><div contenteditable="true">Original</div><p>Outside</p></body></html>');
   const element = page.document.querySelector('div')! as unknown as HTMLElement;
   element.focus = () => undefined;
-  const range = {startContainer: element, endContainer: element, selectNodeContents() {}, toString: () => element.textContent ?? ''};
-  const selection: any = {rangeCount: 0, getRangeAt: () => range, toString: () => range.toString(), removeAllRanges() {this.rangeCount = 0;}, addRange() {this.rangeCount = 1; page.document.dispatchEvent(new page.window.Event('selectionchange'));}};
+  const makeRange = () => {
+    let collapsed = false;
+    return {
+      startContainer: element,
+      startOffset: 0,
+      endContainer: element,
+      endOffset: 1,
+      selectNodeContents() { collapsed = false; },
+      setEnd(_node: Node, offset: number) { collapsed = offset === 0; },
+      toString: () => collapsed ? '' : (element.textContent ?? ''),
+    };
+  };
+  let activeRange = makeRange();
+  const selection: any = {rangeCount: 0, getRangeAt: () => activeRange, toString: () => activeRange.toString(), removeAllRanges() {this.rangeCount = 0;}, addRange(next?: any) {if (next) activeRange = next; this.rangeCount = 1; page.document.dispatchEvent(new page.window.Event('selectionchange'));}};
   page.document.getSelection = () => selection;
-  page.document.createRange = () => range as never;
+  page.document.createRange = () => makeRange() as never;
   const exec = vi.fn((_command: string, _ui: boolean, text: string) => {element.textContent = text; return true;}); page.document.execCommand = exec;
   class Transfer {setData() {}}
   Object.assign(page.window, {DataTransfer: Transfer, ClipboardEvent: class extends page.window.Event {constructor(type: string, options: EventInit) {super(type, options);}}});

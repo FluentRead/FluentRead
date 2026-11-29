@@ -4,7 +4,7 @@
  * 主要内容：4MiB 分块、Range 续传、多来源回退、流式 SHA-256 校验及离线 Response 重建；连接与读取独立响应取消和超时，每次等待结束释放取消监听，拒绝迟到来源回写；就绪只认完整校验收据，退役资源可按调用者明确指定的缓存名定向删除。
  * 模块边界：不认识 feature、模型算法或页面正文，不清空其他模型缓存，不执行远程代码。
  */
-import {sha256} from '@noble/hashes/sha256';
+import {sha256} from '@noble/hashes/sha2';
 import {huggingFaceDownloadOrigins} from '@/src/platform/http/modelDownloads';
 import {cancelResponseReader, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 export interface ModelArtifact {url: string; size: number; sha256: string}

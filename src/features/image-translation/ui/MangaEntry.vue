@@ -1,7 +1,7 @@
 <!--
  * @file src/features/image-translation/ui/MangaEntry.vue
  * 文件职责：提供安静的漫画入口、实时进度遥测、一键重试失败页、按住对照原图按钮以及按需资源首次下载说明。
- * 主要内容：普通悬浮球不可见时在视口左右侧停靠可按住拖动并贴边持久化的连贯悬浮操作坞，内置主入口（含进度计数徽标、准备阶段下载百分比、底部进度细条与上下文提示）、失败页一键重试按钮、按住对照原图按钮及次级文字面板入口，活跃/处理期间保持按钮可见；页面完成或结束等待时自动刷新已打开且处于等待中的文字面板；唯一文字面板与入口共享打开状态与主题；弹窗配有柔和遮罩层并遵循显式深浅主题，按源语言说明资源，圈选页使用区域入口，路由、语言、服务或会话变化关闭旧阅读内容并释放对照原图态。
+ * 主要内容：普通悬浮球不可见时在视口左右侧停靠可按住拖动并贴边持久化的连贯悬浮操作坞，内置主入口（含进度计数徽标、准备阶段下载百分比、底部进度细条与上下文提示）、失败页一键重试按钮、按住对照原图按钮及次级文字面板入口，活跃/处理期间保持按钮可见；页面完成或结束等待时自动刷新已打开且处于等待中的文字面板；唯一文字面板与入口共享打开状态与主题；弹窗配有柔和遮罩层并遵循显式深浅主题，统一说明本地识别与文字清除资源，圈选页使用区域入口，路由、语言、服务或会话变化关闭旧阅读内容并释放对照原图态。
  * 模块边界：不自动展开阅读面板，不下载资源、不扫描图片；单页进度属于图片运行时，所有动作通过注入端口和可信事件执行，界面只属于 closed Shadow UI。
  -->
 <template>
@@ -45,7 +45,6 @@
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
 import {useUiI18n} from '@/src/ui/i18n';
 import type {MangaTranslationStatus} from '../content/mangaSession';
-import {getMangaTesseractPack} from '../ocrLanguages';
 import MangaReadingPanel from './MangaReadingPanel.vue';
 import type {MangaReadingList, MangaReadingResult} from '../content/mangaReadingCoordinator';
 const props = defineProps<{
@@ -99,16 +98,7 @@ const progressPill = computed(() => {
   }
   return '';
 });
-const tesseractResourceDescriptions = {
-  rus: '需要准备俄语和英语识别资源，约 16 MB。复杂画面另需约 197 MB 的文字清除资源，已下载资源可重复使用。',
-  kor: '需要准备韩语和英语识别资源，约 13 MB。复杂画面另需约 197 MB 的文字清除资源，已下载资源可重复使用。',
-  ara: '需要准备阿拉伯语和英语识别资源，约 4.6 MB。复杂画面另需约 197 MB 的文字清除资源，已下载资源可重复使用。',
-  heb: '需要准备希伯来语和英语识别资源，约 3.5 MB。复杂画面另需约 197 MB 的文字清除资源，已下载资源可重复使用。',
-} satisfies Record<NonNullable<ReturnType<typeof getMangaTesseractPack>>, string>;
-const resourceDescription = computed(() => {
-  const pack = getMangaTesseractPack(props.settings.sourceLanguage ?? 'auto');
-  return t(pack ? tesseractResourceDescriptions[pack] : '需要下载约 30 MB 的文字识别资源，复杂画面另需约 197 MB 的文字清除资源。下载一次后可重复使用。');
-});
+const resourceDescription = computed(() => t('需要下载约 30 MB 的文字识别资源，复杂画面另需约 197 MB 的文字清除资源。下载一次后可重复使用。'));
 const actionLabel = computed(() => t(props.status.areaFallback ? '圈选漫画翻译' : props.status.active ? '暂停并显示原图' : '开启连续翻译'));
 const buttonTitle = computed(() => {
   const message = busy.value ? t('正在检查阅读资源') : props.status.pending ? t(props.status.message || '正在处理当前漫画页') : props.status.errors ? t('部分页面未完成') : '';

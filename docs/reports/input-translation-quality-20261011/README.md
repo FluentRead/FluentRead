@@ -32,21 +32,21 @@
 
 | 检查 | 初始结果 | 证据 |
 | --- | --- | --- |
-| 输入交互 | 29/29；6 次实际 AbortSignal 终止；连续 5 次快捷键仅 1 个请求 | [浏览器报告](./input-browser-report.json) |
-| 真实编辑器 | Quill、ProseMirror、Lexical、Slate、Draft.js 5/5；译文与恢复均核对模型和 DOM | [编辑器报告](./real-editors-report.json) |
-| Slate 即时返回与缓存 | 连续 5/5；4 次供应商请求、1 次实际缓存命中；最后一轮零请求 | [连续轮次](./real-editors-report.json) |
-| 提示文字对比度 | 蓝 6.19:1、绿 6.49:1、红 6.13:1；状态、按钮和只读译文均达到 4.5:1 检查阈值 | [实际计算样式](./input-browser-report.json) |
-| 定向覆盖率 | 4 个业务模块的四项指标均为 100% | [覆盖率摘要](./coverage-summary.json) |
-| 类型与构建 | compile、Chrome MV3、Firefox MV2、userscript 全部通过 | [构建指纹与基线](./verification.json) |
-| 产物守门 | Chrome/Firefox manifest 检查与完整 userscript verifier 通过 | [Manifest](./extension-manifests.json)、[指纹](./verification.json) |
-| 测试归类审计 | 638 个测试文件、10,444 个用例条目；审计通过 | [审计摘要](./verification.json) |
-| 文档与组件预览 | 构建与校验通过；81 页、4,328 条链接；28 个 stories | [检查记录](./verification.json) |
+| 输入交互 | 29/29；6 次实际 AbortSignal 终止；连续 5 次快捷键仅 1 个请求 | 浏览器报告（`./input-browser-report.json`，已归档至 Git 历史） |
+| 真实编辑器 | Quill、ProseMirror、Lexical、Slate、Draft.js 5/5；译文与恢复均核对模型和 DOM | 编辑器报告（`./real-editors-report.json`，已归档至 Git 历史） |
+| Slate 即时返回与缓存 | 连续 5/5；4 次供应商请求、1 次实际缓存命中；最后一轮零请求 | 连续轮次（`./real-editors-report.json`，已归档至 Git 历史） |
+| 提示文字对比度 | 蓝 6.19:1、绿 6.49:1、红 6.13:1；状态、按钮和只读译文均达到 4.5:1 检查阈值 | 实际计算样式（`./input-browser-report.json`，已归档至 Git 历史） |
+| 定向覆盖率 | 4 个业务模块的四项指标均为 100% | 覆盖率摘要（`./coverage-summary.json`，已归档至 Git 历史） |
+| 类型与构建 | compile、Chrome MV3、Firefox MV2、userscript 全部通过 | 构建指纹与基线（`./verification.json`，已归档至 Git 历史） |
+| 产物守门 | Chrome/Firefox manifest 检查与完整 userscript verifier 通过 | Manifest（`./extension-manifests.json`，已归档至 Git 历史）、指纹（`./verification.json`，已归档至 Git 历史） |
+| 测试归类审计 | 638 个测试文件、10,444 个用例条目；审计通过 | 审计摘要（`./verification.json`，已归档至 Git 历史） |
+| 文档与组件预览 | 构建与校验通过；81 页、4,328 条链接；28 个 stories | 检查记录（`./verification.json`，已归档至 Git 历史） |
 
-对比度使用浏览器实际 computed style，将半透明背景按最差白色背底合成后计算。窄屏截图：[翻译中与取消](./loading-390.png)、[手动复制译文](./manual-preview-390.png)。原文格式与恢复截图：[双语原文结构](./bilingual-rich-formatting.png)、[五种编辑器恢复原文](./editors-restored.png)。
+对比度使用浏览器实际 computed style，将半透明背景按最差白色背底合成后计算。窄屏截图：翻译中与取消（`./loading-390.png`，已归档至 Git 历史）、手动复制译文（`./manual-preview-390.png`，已归档至 Git 历史）。原文格式与恢复截图：双语原文结构（`./bilingual-rich-formatting.png`，已归档至 Git 历史）、五种编辑器恢复原文（`./editors-restored.png`，已归档至 Git 历史）。
 
 真实编辑器版本固定为 Quill 2.0.3、ProseMirror state 1.4.3 / view 1.38.1、Lexical 0.28.0、Slate / slate-react 0.112.0、Draft.js 0.11.7。
 
-userscript 使用相同锁文件与依赖独立重建基线：1,985,367 → 1,994,005 字节，增加 8,638 字节（0.4351%）。体积预算按实测增量向上取千字节，从 1,986,000 调整为 1,995,000，最终余量 995 字节；协议、依赖固定提交、执行隔离、兼容性与功能排除检查全部保留。基线与候选 SHA256、锁文件指纹保存在 [verification.json](./verification.json)。
+userscript 使用相同锁文件与依赖独立重建基线：1,985,367 → 1,994,005 字节，增加 8,638 字节（0.4351%）。体积预算按实测增量向上取千字节，从 1,986,000 调整为 1,995,000，最终余量 995 字节；协议、依赖固定提交、执行隔离、兼容性与功能排除检查全部保留。基线与候选 SHA256、锁文件指纹保存在 `./verification.json`（已归档至 Git 历史）。
 
 定向覆盖率可复现命令：
 
@@ -97,18 +97,18 @@ node scripts/run-rich-text-input-editors-test.cjs \
 
 合并前将最新 main 的 982f09df 整合为 2e4d34fbc。两个独立审核覆盖输入请求生命周期、后台取消、富文本标准事件提交、焦点与选区保护；整合复核未发现阻塞问题。七个业务源码文件的 SHA256 与初始验证完全一致，相对最新 main 的业务补丁也与初始补丁相同。原覆盖率证据因此对应同一业务实现；本节重新验证更新后的运行时与构建产物，后续证据提交只修改报告。
 
-19 个相关测试文件的 1,388 个用例全部通过，含输入前后台、编辑宿主、热键/UI/配置/userscript 协议与四个架构测试文件。最新主线已修正初始 providerBoundaries 静态断言，本轮该文件 6/6 通过，当前无这项测试失败。实际命令和结果见 [定向测试日志](./pr-integration/related-tests.txt)。
+19 个相关测试文件的 1,388 个用例全部通过，含输入前后台、编辑宿主、热键/UI/配置/userscript 协议与四个架构测试文件。最新主线已修正初始 providerBoundaries 静态断言，本轮该文件 6/6 通过，当前无这项测试失败。实际命令和结果见 定向测试日志（`./pr-integration/related-tests.txt`，已归档至 Git 历史）。
 
 | 检查 | 整合后结果 | 证据 |
 | --- | --- | --- |
-| 生产包输入交互 | 29/29；6 次实际取消；5 次快捷键仅 1 个请求 | [输入浏览器报告](./pr-integration/input-browser-report.json) |
-| 真实编辑器 DOM 与模型 | Quill、ProseMirror、Lexical、Slate、Draft.js 5/5，核对翻译及恢复 | [编辑器报告](./pr-integration/real-editors-report.json) |
-| Slate 连续即时返回与缓存 | 5/5；4 次供应商请求、1 次缓存命中，第五轮零请求 | [连续轮次](./pr-integration/real-editors-report.json) |
-| 浏览器错误与焦点 | 两个 runner 均 exit 0，无页面错误，browserFrontmost=false，前台前后均为 ChatGPT | [浏览器记录](./pr-integration/verification.json) |
-| 类型与产物 | compile、Chrome、Firefox、userscript 构建及完整产物守门通过 | [指纹与检查记录](./pr-integration/verification.json)、[Manifest](./pr-integration/extension-manifests.json) |
-| 文档及测试归类 | 文档/Storybook 构建和校验通过；640 文件、10,568 条用例归类审计通过 | [检查记录](./pr-integration/verification.json) |
+| 生产包输入交互 | 29/29；6 次实际取消；5 次快捷键仅 1 个请求 | 输入浏览器报告（`./pr-integration/input-browser-report.json`，已归档至 Git 历史） |
+| 真实编辑器 DOM 与模型 | Quill、ProseMirror、Lexical、Slate、Draft.js 5/5，核对翻译及恢复 | 编辑器报告（`./pr-integration/real-editors-report.json`，已归档至 Git 历史） |
+| Slate 连续即时返回与缓存 | 5/5；4 次供应商请求、1 次缓存命中，第五轮零请求 | 连续轮次（`./pr-integration/real-editors-report.json`，已归档至 Git 历史） |
+| 浏览器错误与焦点 | 两个 runner 均 exit 0，无页面错误，browserFrontmost=false，前台前后均为 ChatGPT | 浏览器记录（`./pr-integration/verification.json`，已归档至 Git 历史） |
+| 类型与产物 | compile、Chrome、Firefox、userscript 构建及完整产物守门通过 | 指纹与检查记录（`./pr-integration/verification.json`，已归档至 Git 历史）、Manifest（`./pr-integration/extension-manifests.json`，已归档至 Git 历史） |
+| 文档及测试归类 | 文档/Storybook 构建和校验通过；640 文件、10,568 条用例归类审计通过 | 检查记录（`./pr-integration/verification.json`，已归档至 Git 历史） |
 
-同锁独立重建最新 main 与候选 userscript：1,997,714 → 2,006,364 字节，增量 8,650 字节（0.4330%）。预算从 1,998,000 最小增加 9 KB 至 2,007,000，余量 636 字节。锁文件、基线与候选 SHA256 见 [整合指纹](./pr-integration/verification.json)，所有原有协议、执行隔离、固定依赖和功能排除断言保留。
+同锁独立重建最新 main 与候选 userscript：1,997,714 → 2,006,364 字节，增量 8,650 字节（0.4330%）。预算从 1,998,000 最小增加 9 KB 至 2,007,000，余量 636 字节。锁文件、基线与候选 SHA256 见 整合指纹（`./pr-integration/verification.json`，已归档至 Git 历史），所有原有协议、执行隔离、固定依赖和功能排除断言保留。
 
 浏览器使用固定的整合生产构建副本，供应商仍为确定性本地夹具；Firefox/userscript 验证限于构建与产物。本节证据不表示外部供应商或 GitHub 托管 CI 通过。
 
@@ -118,7 +118,7 @@ PR 创建后的合并门禁发现 main 已合入右键菜单与通知优化 #933
 
 相关回归增加 contentMessageRuntime 与 userscriptViteConfig，21 文件、1,518 个用例全部通过。类型检查、Chrome/Firefox/userscript 构建、完整 userscript verifier、manifest 检查、文档和 Storybook 构建校验均通过。测试归类审计为 640 文件、10,630 条用例。
 
-最终固定生产包的隔离 Edge 复验：输入交互 29/29、五种真实编辑器翻译及恢复 DOM/模型 5/5、Slate 连续操作及缓存 5/5。两脚本均 exit 0，无页面错误或前台抢占；连续五次快捷键仅一个请求，观察到六次实际请求取消。最终证据：[输入报告](./pr-integration-933/input-browser-report.json)、[编辑器报告](./pr-integration-933/real-editors-report.json)、[测试日志](./pr-integration-933/related-tests.txt)、[构建与审核记录](./pr-integration-933/verification.json)。
+最终固定生产包的隔离 Edge 复验：输入交互 29/29、五种真实编辑器翻译及恢复 DOM/模型 5/5、Slate 连续操作及缓存 5/5。两脚本均 exit 0，无页面错误或前台抢占；连续五次快捷键仅一个请求，观察到六次实际请求取消。最终证据：输入报告（`./pr-integration-933/input-browser-report.json`，已归档至 Git 历史）、编辑器报告（`./pr-integration-933/real-editors-report.json`，已归档至 Git 历史）、测试日志（`./pr-integration-933/related-tests.txt`，已归档至 Git 历史）、构建与审核记录（`./pr-integration-933/verification.json`，已归档至 Git 历史）。
 
 同锁独立 main 为 2,001,158 字节，输入候选为 2,009,853 字节，增加 8,695 字节（0.4345%）。利用主线余量后，将 2,002,000 预算最小增加 8 KB 至 2,010,000，剩余 147 字节。所有基线、源码、产物和锁文件指纹保存在最终记录；前两节原始证据继续保留。
 

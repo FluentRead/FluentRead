@@ -65,11 +65,11 @@ Firefox 运行时、真实画中画窗口、真实翻译提供商及真实解释
 
 生产产物先运行 `pnpm build`。专项通过 `scripts/run-video-sentence-learning-test.cjs`，显式传入 `--extension-dir .output/chrome-mv3`、`--playwright-root <Codex 工作区依赖的 Node 包目录>`、`--focus-safe-helper scripts/testing/focus-safe-browser.cjs`、`--platforms youtube,x` 和独立 `--artifacts-dir`。依赖路径由工作区依赖工具解析，未固化带日期的运行时目录。
 
-- [最终受控专项 JSON](evidence/fixture-browser.json)：74 项断言、共享菜单样式、引用样式、pageerror、焦点和清理结果。
-- [原站精简 JSON](evidence/live-platform-probes.json)：仅 URL/标题、媒体与轨元数据、caption HTTP status/bytes、失败、焦点和清理；不含正文评论、完整 HTML、签名查询或浏览器 profile。
-- [补充原站精简 JSON](evidence/live-supplemental-probes.json)：两例限定补验，明确区分首批诊断未完成、平台播放器错误、真实空 body 与第二批完整清理；不推断服务端成因。
-- [视频菜单入口](evidence/youtube-video-menu.png)、[YouTube 原句/译文阅读态](evidence/youtube-learning.png)、[X 完整讲解阅读态](evidence/x-learning-explanation.png) 与 [390px × 260px 小播放器](evidence/x-learning-compact.png)：学习卡均已完成编辑并显示已收藏，目视检查过共享样式、层次和固定操作区。
-- [收藏后的学习中心](evidence/video-learning-library.png)：现有专项实际保存的第二句及 3000–5500 ms 原始片段来源，没有为截图另造学习数据。
+- 最终受控专项 JSON（`evidence/fixture-browser.json`，已归档至 Git 历史）：74 项断言、共享菜单样式、引用样式、pageerror、焦点和清理结果。
+- 原站精简 JSON（`evidence/live-platform-probes.json`，已归档至 Git 历史）：仅 URL/标题、媒体与轨元数据、caption HTTP status/bytes、失败、焦点和清理；不含正文评论、完整 HTML、签名查询或浏览器 profile。
+- 补充原站精简 JSON（`evidence/live-supplemental-probes.json`，已归档至 Git 历史）：两例限定补验，明确区分首批诊断未完成、平台播放器错误、真实空 body 与第二批完整清理；不推断服务端成因。
+- 视频菜单入口（`evidence/youtube-video-menu.png`，已归档至 Git 历史）、YouTube 原句/译文阅读态（`evidence/youtube-learning.png`，已归档至 Git 历史）、X 完整讲解阅读态（`evidence/x-learning-explanation.png`，已归档至 Git 历史） 与 390px × 260px 小播放器（`evidence/x-learning-compact.png`，已归档至 Git 历史）：学习卡均已完成编辑并显示已收藏，目视检查过共享样式、层次和固定操作区。
+- 收藏后的学习中心（`evidence/video-learning-library.png`，已归档至 Git 历史）：现有专项实际保存的第二句及 3000–5500 ms 原始片段来源，没有为截图另造学习数据。
 
 本轮全屏、完整讲解及来源场景额外截图保留在 `/private/tmp/fluentread-video-sentence-learning-brand-final-20261011`。390px 小屏的完整原句、标题、重播与收藏操作仍可见，正文自然滚动；精选图未用编辑态冒充默认阅读态。源语言配置为 `auto`，收藏 sourceLanguage 仍与英语原轨 `en` 一致。
 

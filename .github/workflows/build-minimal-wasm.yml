@@ -1,0 +1,273 @@
+name: Build Minimal WASM Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Minimal WASM build target
+        type: choice
+        default: all
+        required: true
+        options:
+          - all
+          - onnx-jspi
+          - onnx-asyncify
+          - wllama
+      extract_ops_from_models:
+        description: Download pinned ONNX models and regenerate ort-minimal-ops.config via create_reduced_build_config.py before building
+        type: boolean
+        default: false
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-minimal-wasm-${{ github.ref }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+env:
+  PINNED_EMSDK_VERSION: "4.0.20"
+  PINNED_BINARYEN_TAG: "version_123"
+  PINNED_ORT_COMMIT: "b7804b056c"
+  PINNED_WLLAMA_TAG: "v3.6.1"
+
+jobs:
+  build-onnx:
+    if: inputs.target == 'all' || inputs.target == 'onnx-jspi' || inputs.target == 'onnx-asyncify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - jspi
+          - asyncify
+    steps:
+      - name: Skip unselected ONNX variant
+        id: guard
+        env:
+          INPUT_TARGET: ${{ inputs.target }}
+          MATRIX_VARIANT: ${{ matrix.variant }}
+        run: |
+          if [[ "${INPUT_TARGET}" == "all" || "${INPUT_TARGET}" == "onnx-${MATRIX_VARIANT}" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.guard.outputs.run == 'true'
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        if: steps.guard.outputs.run == 'true'
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        if: steps.guard.outputs.run == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install locked dependencies for stock baseline comparison
+        if: steps.guard.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install system build dependencies
+        if: steps.guard.outputs.run == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build python3 python3-pip curl git
+
+      - name: Install pinned Emscripten SDK (${{ env.PINNED_EMSDK_VERSION }})
+        if: steps.guard.outputs.run == 'true'
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "${RUNNER_TEMP}/emsdk"
+          "${RUNNER_TEMP}/emsdk/emsdk" install "${PINNED_EMSDK_VERSION}"
+          "${RUNNER_TEMP}/emsdk/emsdk" activate "${PINNED_EMSDK_VERSION}"
+          echo "${RUNNER_TEMP}/emsdk" >> "$GITHUB_PATH"
+          echo "${RUNNER_TEMP}/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+          echo "${RUNNER_TEMP}/emsdk/upstream/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Binaryen (${{ env.PINNED_BINARYEN_TAG }})
+        if: steps.guard.outputs.run == 'true'
+        run: |
+          archive="binaryen-${PINNED_BINARYEN_TAG}-x86_64-linux.tar.gz"
+          curl --fail --location --retry 3 --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}/${archive}"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/binaryen-${PINNED_BINARYEN_TAG}/bin" >> "$GITHUB_PATH"
+          wasm-opt --version
+
+      - name: Optionally download pinned ONNX models for exact operator extraction
+        if: steps.guard.outputs.run == 'true' && inputs.extract_ops_from_models == true
+        run: |
+          mkdir -p "${RUNNER_TEMP}/onnx-models"
+          pip3 install --break-system-packages onnx flatbuffers
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/PP-OCRv6_small_det.onnx" \
+            "https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/detection/PP-OCRv6_small_det.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/PP-OCRv6_small_rec.onnx" \
+            "https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/recognition/PP-OCRv6_small_rec.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/lama-manga-dynamic.onnx" \
+            "https://huggingface.co/ogkalu/lama-manga-onnx-dynamic/resolve/ee4ed4a8447b6730fc41d34f90876b6c48af925a/lama-manga-dynamic.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/opus-mt-en-zh-encoder.onnx" \
+            "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/encoder_model_quantized.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/opus-mt-en-zh-decoder.onnx" \
+            "https://huggingface.co/Xenova/opus-mt-en-zh/resolve/046f55aec303cdee3e0318604406d4df20f1e8ea/onnx/decoder_model_merged_quantized.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/kokoro-v1.1.onnx" \
+            "https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX/resolve/6cc0f0d2ebe369a68b0df87c2b65c1af8c0ac3e3/onnx/model.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-encoder-q4.onnx" \
+            "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/encoder_model_q4.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q4.onnx" \
+            "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/decoder_model_merged_q4.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-encoder-q8.onnx" \
+            "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/encoder_model_quantized.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/whisper-tiny-decoder-q8.onnx" \
+            "https://huggingface.co/onnx-community/whisper-tiny/resolve/master/onnx/decoder_model_merged_quantized.onnx"
+          curl --fail --location --retry 3 -o "${RUNNER_TEMP}/onnx-models/qwen2.5-0.5b-q4f16.onnx" \
+            "https://huggingface.co/onnx-community/Qwen2.5-0.5B/resolve/bae5ceaee026f0d0592858b2bd27645a06f19c42/onnx/model_q4f16.onnx"
+
+      - name: Build minimal ONNX Runtime WASM (${{ matrix.variant }})
+        if: steps.guard.outputs.run == 'true'
+        env:
+          MATRIX_VARIANT: ${{ matrix.variant }}
+          EXTRACT_OPS: ${{ inputs.extract_ops_from_models }}
+        run: |
+          extra_args=()
+          if [[ "${EXTRACT_OPS}" == "true" ]]; then
+            extra_args+=(--extract-models-dir "${RUNNER_TEMP}/onnx-models")
+          fi
+          bash scripts/wasm/build-minimal-ort-wasm.sh \
+            --variant "${MATRIX_VARIANT}" \
+            --output-dir ".wxt/minimal-wasm/onnx-${MATRIX_VARIANT}" \
+            --work-dir "${RUNNER_TEMP}/ort-build-${MATRIX_VARIANT}" \
+            "${extra_args[@]}"
+
+      - name: Verify built ONNX WASM and publish summary
+        if: steps.guard.outputs.run == 'true'
+        env:
+          MATRIX_VARIANT: ${{ matrix.variant }}
+        run: |
+          report_path=".wxt/minimal-wasm/onnx-${MATRIX_VARIANT}/verify-report.json"
+          node scripts/wasm/verify-minimal-wasm.mjs \
+            --target "onnx-${MATRIX_VARIANT}" \
+            --strict \
+            --json \
+            ".wxt/minimal-wasm/onnx-${MATRIX_VARIANT}/ort-wasm-simd-threaded.${MATRIX_VARIANT}.wasm" \
+            > "${report_path}"
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const cmp = r.stockComparison;
+            const lines = [
+              `### Minimal WASM Summary: \`${r.target}\``,
+              "",
+              "| Metric | Stock | Minimal | Delta |",
+              "| --- | ---: | ---: | ---: |",
+              `| Raw bytes | ${cmp ? cmp.stockRawBytes.toLocaleString("en-US") : "N/A"} | ${r.rawBytes.toLocaleString("en-US")} | ${cmp ? `${cmp.rawDeltaBytes.toLocaleString("en-US")} (${cmp.rawDeltaPercent}%)` : "N/A"} |`,
+              `| DEFLATE-9 bytes | ${cmp ? cmp.stockDeflate9Bytes.toLocaleString("en-US") : "N/A"} | ${r.deflate9Bytes.toLocaleString("en-US")} | ${cmp ? `${cmp.deflate9DeltaBytes.toLocaleString("en-US")} (${cmp.deflate9DeltaPercent}%)` : "N/A"} |`,
+              "",
+              `- SHA-256: \`${r.sha256}\``,
+              `- Exports: ${r.exportCount}, Debug sections: ${r.debugSections.length}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n\n");
+          ' "${report_path}"
+
+      - name: Upload minimal ONNX WASM artifact (${{ matrix.variant }})
+        if: steps.guard.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimal-wasm-onnx-${{ matrix.variant }}
+          path: .wxt/minimal-wasm/onnx-${{ matrix.variant }}/**
+          if-no-files-found: error
+          retention-days: 30
+
+  build-wllama:
+    if: inputs.target == 'all' || inputs.target == 'wllama'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install locked dependencies for stock baseline comparison
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build python3 curl git
+
+      - name: Install pinned Emscripten SDK (${{ env.PINNED_EMSDK_VERSION }})
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "${RUNNER_TEMP}/emsdk"
+          "${RUNNER_TEMP}/emsdk/emsdk" install "${PINNED_EMSDK_VERSION}"
+          "${RUNNER_TEMP}/emsdk/emsdk" activate "${PINNED_EMSDK_VERSION}"
+          echo "${RUNNER_TEMP}/emsdk" >> "$GITHUB_PATH"
+          echo "${RUNNER_TEMP}/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+          echo "${RUNNER_TEMP}/emsdk/upstream/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Binaryen (${{ env.PINNED_BINARYEN_TAG }})
+        run: |
+          archive="binaryen-${PINNED_BINARYEN_TAG}-x86_64-linux.tar.gz"
+          curl --fail --location --retry 3 --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/WebAssembly/binaryen/releases/download/${PINNED_BINARYEN_TAG}/${archive}"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/binaryen-${PINNED_BINARYEN_TAG}/bin" >> "$GITHUB_PATH"
+          wasm-opt --version
+
+      - name: Build minimal wllama WASM
+        run: |
+          bash scripts/wasm/build-minimal-wllama-wasm.sh \
+            --output-dir ".wxt/minimal-wasm/wllama" \
+            --work-dir "${RUNNER_TEMP}/wllama-build"
+
+      - name: Verify built wllama WASM and publish summary
+        run: |
+          report_path=".wxt/minimal-wasm/wllama/verify-report.json"
+          node scripts/wasm/verify-minimal-wasm.mjs \
+            --target wllama \
+            --strict \
+            --json \
+            ".wxt/minimal-wasm/wllama/wllama.wasm" \
+            > "${report_path}"
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const cmp = r.stockComparison;
+            const lines = [
+              "### Minimal WASM Summary: `wllama`",
+              "",
+              "| Metric | Stock | Minimal | Delta |",
+              "| --- | ---: | ---: | ---: |",
+              `| Raw bytes | ${cmp ? cmp.stockRawBytes.toLocaleString("en-US") : "N/A"} | ${r.rawBytes.toLocaleString("en-US")} | ${cmp ? `${cmp.rawDeltaBytes.toLocaleString("en-US")} (${cmp.rawDeltaPercent}%)` : "N/A"} |`,
+              `| DEFLATE-9 bytes | ${cmp ? cmp.stockDeflate9Bytes.toLocaleString("en-US") : "N/A"} | ${r.deflate9Bytes.toLocaleString("en-US")} | ${cmp ? `${cmp.deflate9DeltaBytes.toLocaleString("en-US")} (${cmp.deflate9DeltaPercent}%)` : "N/A"} |`,
+              "",
+              `- SHA-256: \`${r.sha256}\``,
+              `- Exports: ${r.exportCount}, Debug sections: ${r.debugSections.length}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n\n");
+          ' "${report_path}"
+
+      - name: Upload minimal wllama WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimal-wasm-wllama
+          path: .wxt/minimal-wasm/wllama/**
+          if-no-files-found: error
+          retention-days: 30

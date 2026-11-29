@@ -165,7 +165,7 @@ function assertArt(pixels:Uint8ClampedArray){
 }
 beforeEach(()=>{
     vi.clearAllMocks();source=scene();translations=['FULL TEXT'];canvases=[];images=[];encoded=[];fills=[];action=undefined;metrics='complete';glyphSupport=new Set<number>();
-    mocks.recognize.mockResolvedValue([{...originalLine}]);mocks.mangaRecognize.mockResolvedValue([]);
+    mocks.recognize.mockResolvedValue([]);mocks.mangaRecognize.mockResolvedValue([{...originalLine}]);
     mocks.encode.mockImplementation(async(canvas:PixelCanvas,signal?:AbortSignal)=>{
         action?.('encode',canvas);if(signal?.aborted)throw new DOMException('cancelled','AbortError');
         encoded.push(new Pixels(canvas.pixels));return 'data:image/png;base64,alpha-final';
@@ -204,7 +204,7 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
     it.each(['mixed-perimeter','touch-page-edge'] as const)('不确定%s且写足迹含透明像素时原子保留原图与完整阅读文字',async mode=>{
         // Repair [8,8,120,68] also reads context [7,7,121,69]; this is its true outside ring.
         if(mode==='mixed-perimeter')fill(source.pixels,source.width,{x0:6,y0:6,x1:7,y1:7},[232,219,191,254]);
-        else mocks.recognize.mockResolvedValue([{...originalLine,bbox:{x0:0,y0:12,x1:116,y1:64},sourceBoxes:[{x0:0,y0:12,x1:116,y1:64}]}]);
+        else mocks.mangaRecognize.mockResolvedValue([{...originalLine,bbox:{x0:0,y0:12,x1:116,y1:64},sourceBoxes:[{x0:0,y0:12,x1:116,y1:64}]}]);
         const result=await translate();
         expect(result).toMatchObject({image:'',imageUnchanged:true,lines:[{sourceText:'SOURCE',text:'FULL TEXT',renderSkipped:true}]});
         expect(encoded).toHaveLength(0);expect(fills).toHaveLength(0);released();
@@ -220,7 +220,7 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
         const first={text:'FIRST',fontSize:12,bbox:{x0:12,y0:12,x1:78,y1:56},sourceBoxes:[{x0:12,y0:12,x1:78,y1:56}]};
         const second={text:'SECOND',fontSize:12,bbox:{x0:54,y0:30,x1:116,y1:64},sourceBoxes:[{x0:54,y0:30,x1:116,y1:64}]};
         source=scene(255,false);fill(source.pixels,source.width,{x0:62,y0:46,x1:65,y1:50},[17,53,191,32]);
-        translations=['ONE','TWO'];mocks.recognize.mockResolvedValue([first,second]);
+        translations=['ONE','TWO'];mocks.mangaRecognize.mockResolvedValue([first,second]);
         const result=await translate();expect(result.lines.map(l=>l.text)).toEqual(['ONE','TWO']);expect(result.image).toBeTruthy();
         for(let y=46;y<50;y++)for(let x=62;x<65;x++)expect(at(encoded[0],source.width,x,y)).toEqual([17,53,191,32]);
         completeGlyphs('ONE TWO');assertArt(encoded[0]);released();
@@ -236,7 +236,7 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
         // For the padding pair the write envelope is [10,23,118,41]. Its top
         // outer ring differs only in the negative control; the repair ring is internal.
         if(mode==='draw-y-padding-unknown')fill(source.pixels,source.width,{x0:10,y0:22,x1:11,y1:23},[232,219,191,254]);
-        mocks.recognize.mockResolvedValue([line]);
+        mocks.mangaRecognize.mockResolvedValue([line]);
         const result=await translate();
         if(mode==='draw-y-padding-unknown'){
             expect(result).toMatchObject({image:'',imageUnchanged:true,lines:[{text:'FULL TEXT',renderSkipped:true}]});
@@ -266,7 +266,7 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
     });
     it('保留原文与候选重叠时不为保护孔而擦除原文，也不丢弃译文阅读结果',async()=>{
         const retained={text:'KEEP',fontSize:16,bbox:{x0:40,y0:30,x1:76,y1:50},sourceBoxes:[{x0:40,y0:30,x1:76,y1:50}]};
-        translations=['FULL TEXT','KEEP'];mocks.recognize.mockResolvedValue([{...originalLine},retained]);
+        translations=['FULL TEXT','KEEP'];mocks.mangaRecognize.mockResolvedValue([{...originalLine},retained]);
         const result=await translate();expect(result.image).toBe('');expect(result.imageUnchanged).toBe(true);
         expect(result.lines.map(l=>({text:l.text,skipped:l.renderSkipped}))).toEqual([{text:'FULL TEXT',skipped:true},{text:'KEEP',skipped:undefined}]);
         expect(encoded).toHaveLength(0);expect(fills).toHaveLength(0);released();
@@ -303,7 +303,7 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
         const ink={x0:40,y0:30,x1:44,y1:34};
         fill(source.pixels,source.width,ink,[11,23,31,255]);
         fill(source.pixels,source.width,hole,[17,53,191,32]);
-        mocks.recognize.mockResolvedValue([{...originalLine,fontSize:40,bbox:{x0:12,y0:30,x1:116,y1:34},sourceBoxes:[{x0:12,y0:30,x1:116,y1:34}]}]);
+        mocks.mangaRecognize.mockResolvedValue([{...originalLine,fontSize:40,bbox:{x0:12,y0:30,x1:116,y1:34},sourceBoxes:[{x0:12,y0:30,x1:116,y1:34}]}]);
         expect((await translate()).image).toBeTruthy();completeGlyphs();
         expect(glyphSupport.has(35*source.width+21)).toBe(false);
         expect(at(encoded[0],source.width,21,35)).toEqual(Array.from(bg));
@@ -324,7 +324,7 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
         fill(source.pixels,source.width,{x0:29,y0:20,x1:33,y1:31},background);
         const ink={x0:40,y0:40,x1:44,y1:50};fill(source.pixels,source.width,ink,[11,23,31,255]);
         fill(source.pixels,source.width,{x0:120,y0:50,x1:121,y1:51},[17,53,191,32]);
-        mocks.recognize.mockResolvedValue([{text:'SOURCE',fontSize:10,bbox:{x0:12,y0:30,x1:116,y1:70},sourceBoxes:[{x0:12,y0:30,x1:116,y1:70}]}]);
+        mocks.mangaRecognize.mockResolvedValue([{text:'SOURCE',fontSize:10,bbox:{x0:12,y0:30,x1:116,y1:70},sourceBoxes:[{x0:12,y0:30,x1:116,y1:70}]}]);
         // Repair ends at x120; drawing ends at x118. The hole is outside both writes,
         // but x119's eight-neighbor diffusion reads it. Source geometry is fixed here.
         expect((await translate()).image).toBeTruthy();completeGlyphs();
@@ -339,7 +339,7 @@ describe('普通译图真实修补与绘制保留原始 alpha 证据',()=>{
         const hole:Rgba=[17,53,191,0];
         for(const r of [{x0:30,y0:36,x1:98,y1:37},{x0:30,y0:49,x1:98,y1:50},{x0:30,y0:37,x1:31,y1:49},{x0:97,y0:37,x1:98,y1:49}])fill(source.pixels,source.width,r,hole);
         fill(source.pixels,source.width,{x0:60,y0:40,x1:64,y1:46},[11,23,31,255]);
-        mocks.recognize.mockResolvedValue([{text:'SOURCE',fontSize:80,bbox:{x0:12,y0:30,x1:116,y1:54},sourceBoxes:[{x0:12,y0:30,x1:116,y1:54}]}]);
+        mocks.mangaRecognize.mockResolvedValue([{text:'SOURCE',fontSize:80,bbox:{x0:12,y0:30,x1:116,y1:54},sourceBoxes:[{x0:12,y0:30,x1:116,y1:54}]}]);
         const repair=vi.spyOn(imageInpainting,'inpaintTextRegions'),before=new Pixels(source.pixels);
         const result=await translate();
         // The upper clear drawing rectangle is large enough for a whole line. This

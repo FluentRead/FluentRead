@@ -35,7 +35,7 @@
 
 完成审计补齐了此前视频字幕面板中材料端口被空回调替代的直接行为证据：成功收藏和问答保留原视频来源、原句、时间、采集时间与代次及权威记录 ID；换句后的迟到收藏仍归原句，关闭后的迟到结果、问答停止、失败、缺 ID 和无痕环境不产生错误关联。该补验只改测试，不改变生产源码或已核验的构建产物。
 
-最终源码的类型检查、Chrome/Firefox production 构建、userscript 构建与 verifier、manifest 检查及文档构建通过；userscript 的五份内容寻址语言资源已重新生成并保留旧资源。随后 CI 日志发现语言文件名更新后仍指向不包含新文件的旧提交；固定引用已改为首次包含新资源的 `50e59c08290b47af8ea0d91c9d8403a8841c304f`，没有放宽精确文件名或字节比对。userscript 已重新构建和校验；五个固定提交的 GitHub 原始资源均 HTTP 200，完整字节、内容哈希与本地一致，见[远程资源核对](./learning-materials-20261015/userscript-resource-verification.json)。这次仅改 userscript 构建引用与对应测试，不改变已验收的扩展 UI 和恢复逻辑。远程 CI 状态以 PR 当前提交的检查记录为准，本文不把失败或被新提交取消的 CI 当作通过。
+最终源码的类型检查、Chrome/Firefox production 构建、userscript 构建与 verifier、manifest 检查及文档构建通过；userscript 的五份内容寻址语言资源已重新生成并保留旧资源。随后 CI 日志发现语言文件名更新后仍指向不包含新文件的旧提交；固定引用已改为首次包含新资源的 `50e59c08290b47af8ea0d91c9d8403a8841c304f`，没有放宽精确文件名或字节比对。userscript 已重新构建和校验；五个固定提交的 GitHub 原始资源均 HTTP 200，完整字节、内容哈希与本地一致，见远程资源核对（`./learning-materials-20261015/userscript-resource-verification.json`，已归档至 Git 历史）。这次仅改 userscript 构建引用与对应测试，不改变已验收的扩展 UI 和恢复逻辑。远程 CI 状态以 PR 当前提交的检查记录为准，本文不把失败或被新提交取消的 CI 当作通过。
 
 ## 首轮验证范围与结果（后续修复前）
 
@@ -51,7 +51,7 @@
 | 类型及产物 | `pnpm compile`、Chrome/Firefox production 构建、userscript 构建与 verifier、manifest verifier、测试审计、文档构建 |
 | 生产 Edge | 16 个材料操作场景通过；临时 profile，第二屏可见但不抢前台；页面 console/error 为 0，清理确认成功 |
 
-覆盖率汇总与源码摘要的统一归档入口为 [verification.json](./learning-materials-20261015/verification.json)，生产逐项归档入口为 [browser-report.json](./learning-materials-20261015/browser-report.json)。归档保留首轮与后续专项的范围，当前十六模块覆盖率及最终源码、构建产物摘要另行记录。另有 [文档按钮尺寸与中心遮挡检查](./learning-materials-20261015/document-control-verification.json)，记录桌面及 390px 的真实边界和点击命中。
+覆盖率汇总与源码摘要的统一归档入口为 `./learning-materials-20261015/verification.json`（已归档至 Git 历史），生产逐项归档入口为 `./learning-materials-20261015/browser-report.json`（已归档至 Git 历史）。归档保留首轮与后续专项的范围，当前十六模块覆盖率及最终源码、构建产物摘要另行记录。另有 文档按钮尺寸与中心遮挡检查（`./learning-materials-20261015/document-control-verification.json`，已归档至 Git 历史），记录桌面及 390px 的真实边界和点击命中。
 
 生产验收运行真实扩展后台、内容脚本、Vue 界面、IndexedDB、文件解析和播放器。生成的素材包括本地 HTTP 文章、12 秒 MP4、三页 PDF、90 段 DOCX 和双章节 EPUB。验证以下连续操作：
 
@@ -67,17 +67,17 @@
 
 人工逐张检查截图，关注原文与继续阅读主次、主题信息、深色对比、窄屏溢出、文档工具栏和恢复提示。代表截图：
 
-- [材料详情](./learning-materials-20261015/material-detail-desktop.png)
-- [390px 深色](./learning-materials-20261015/material-detail-dark-390.png)
-- [PDF 续读](./learning-materials-20261015/document-resumed-page-2.png)
-- [DOCX 续读](./learning-materials-20261015/material-docx-resumed-page-2.png)
-- [EPUB 续读](./learning-materials-20261015/material-epub-resumed-chapter-2.png)
+- 材料详情（`./learning-materials-20261015/material-detail-desktop.png`，已归档至 Git 历史）
+- 390px 深色（`./learning-materials-20261015/material-detail-dark-390.png`，已归档至 Git 历史）
+- PDF 续读（`./learning-materials-20261015/document-resumed-page-2.png`，已归档至 Git 历史）
+- DOCX 续读（`./learning-materials-20261015/material-docx-resumed-page-2.png`，已归档至 Git 历史）
+- EPUB 续读（`./learning-materials-20261015/material-epub-resumed-chapter-2.png`，已归档至 Git 历史）
 
 验收修复了异步 PDF 阅读器尚未加载时提前消费恢复请求的问题：保留待恢复材料，等公开阅读器引用就绪后再定位，并以文档身份与调用代次约束晚到回调。代码复核发现的默认开关门控、焦点恢复、归档笔记编辑和跨页归档刷新问题也已修复并专项复验。
 
 ## 后续来源范围的生产复验
 
-注册及组合根调整后，单独运行 `--sources-only true` 完成十一项。该次运行使用实际生产扩展、隔离 Edge、第二屏可见且不抢前台；`consoleErrors` 为空，`cleanupConfirmed` 为 true。[十一项来源复验报告及截图](./learning-materials-20261015/source-followup/report.json)保留原始证据路径 `/private/tmp/fluentread-material-registration-production/report.json`，完整命令与输出在 `/private/tmp/fluentread-material-registration-production.log`。
+注册及组合根调整后，单独运行 `--sources-only true` 完成十一项。该次运行使用实际生产扩展、隔离 Edge、第二屏可见且不抢前台；`consoleErrors` 为空，`cleanupConfirmed` 为 true。十一项来源复验报告及截图（`./learning-materials-20261015/source-followup/report.json`，已归档至 Git 历史）保留原始证据路径 `/private/tmp/fluentread-material-registration-production/report.json`，完整命令与输出在 `/private/tmp/fluentread-material-registration-production.log`。
 
 十一项包含管理菜单键盘操作、规范地址去重、主题与独立草稿、文章定位、刷新位置跟踪、视频时间、失效片段提示、390px 深色界面、归档恢复、私密备份，以及权威学习记录的读取和独立清空。此范围不运行 PDF、DOCX、EPUB 的文档恢复用例。先前完整十六项与文档专选五项是后续修改前的独立记录，不能与这十一项合计为同一版本的生产验收。
 
@@ -89,7 +89,7 @@
 
 六张原始截图已复核。英文文档按钮在 390px 下为 x=8、y=86、宽 123.53125、高 30 CSS px，中心命中按钮；无横向溢出。第二屏隔离 Edge 未进入前台，页面 console/error 为 0，临时 profile 清理成功。此专项没有重复运行之前的 PDF/DOCX/EPUB 完整恢复矩阵。
 
-[四项报告](./learning-materials-20261015/localization/report.json) · [英文材料详情](./learning-materials-20261015/localization/material-detail-en.png) · [390px 详情](./learning-materials-20261015/localization/material-detail-en-390.png) · [英文恢复提示](./learning-materials-20261015/localization/article-recovery-notice-en.png) · [英文文档窄屏](./learning-materials-20261015/localization/document-material-en-390.png)
+四项报告（`./learning-materials-20261015/localization/report.json`，已归档至 Git 历史） · 英文材料详情（`./learning-materials-20261015/localization/material-detail-en.png`，已归档至 Git 历史） · 390px 详情（`./learning-materials-20261015/localization/material-detail-en-390.png`，已归档至 Git 历史） · 英文恢复提示（`./learning-materials-20261015/localization/article-recovery-notice-en.png`，已归档至 Git 历史） · 英文文档窄屏（`./learning-materials-20261015/localization/document-material-en-390.png`，已归档至 Git 历史）
 
 ## 重跑
 

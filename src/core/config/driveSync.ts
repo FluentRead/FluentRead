@@ -1,8 +1,8 @@
 /**
  * @file src/core/config/driveSync.ts
  * 文件职责：定义默认排除敏感信息的云同步范围、兼容完整快照和不泄露凭据的差异预览。
- * 主要内容：投影普通设置、读取 v1 完整与 v2 普通快照，兼容枚举列表去重与退役条目迁移，保留凭据明确删除语义、执行三方字段合并，并将请求体、
- * 地址、请求头、密钥和未知字段统一隐藏，普通设置包含经严格结构校验的网站规则、不带统计或凭据的公开组合配置和按服务保存的原生翻译合批偏好；旧备份缺失的网站规则保留本机值，数组整体合并。
+ * 主要内容：投影普通设置、读取 v1 完整（兼容缺少新增凭据字段的旧版快照）与 v2 普通快照，自动剥离已退役配置键并迁移标量枚举（如 imageTranslationOcrEngine: tesseract -> paddle），保留凭据明确删除语义、执行三方字段合并，并将请求体、
+ * 地址、请求头、密钥和未知字段统一隐藏，普通设置包含经严格结构白名单校验的网站规则、不带统计或凭据的公开组合配置和按服务保存的原生翻译合批偏好；旧备份缺失的网站规则保留本机值，数组整体合并。
  * 模块边界：只处理纯数据；不拥有口令、加密、存储、浏览器消息或 Google API。
  */
 import {options, servicesType} from './catalog';
@@ -13,6 +13,7 @@ import {isCompositeTranslationProviderId, isConfiguredCompositeTranslationProvid
 import {isConfigImportValid, prepareConfigForExport} from './transfer';
 import {configDiffFieldLabel} from './diff';
 import {hasLearningBundleContent, validateLearningSyncBundle, type LearningSyncBundle} from './learningSync';
+import {parseSiteRulePack} from '@/src/core/site-adaptation/schema';
 export class DriveConfigError extends Error {}
 
 export type DriveSyncConfig = Record<string, unknown>;
@@ -76,6 +77,63 @@ export function toDriveSyncConfig(value: unknown): DriveSyncConfig {
 
 export interface DriveSyncSnapshot {config: DriveSyncConfig; includesSensitive: boolean; learning?: LearningSyncBundle}
 
+const RETIRED_DRIVE_SYNC_KEYS = new Set<string>([
+    'translationStatus',
+    'xGrokAutoTranslateEnabled',
+    'freeTranslationWeights',
+    'persistCredentials',
+    'robot_id',
+]);
+
+const LEGACY_V1_REQUIRED_CREDENTIAL_FIELDS = [
+    'token',
+    'extra',
+    'ak',
+    'sk',
+    'appid',
+    'key',
+    'youdaoAppKey',
+    'youdaoAppSecret',
+    'tencentSecretId',
+    'tencentSecretKey',
+] as const;
+
+function isValidDriveSiteAdaptation(value: unknown): boolean {
+    if (!record(value)) return false;
+    for (const key of Object.keys(value)) {
+        if (key !== 'enabled' && key !== 'disabledRuleIds' && key !== 'custom') return false;
+    }
+    if (value.enabled !== undefined && typeof value.enabled !== 'boolean') return false;
+    if (value.disabledRuleIds !== undefined) {
+        if (!Array.isArray(value.disabledRuleIds) || !value.disabledRuleIds.every(item => typeof item === 'string')) return false;
+    }
+    if (value.custom !== undefined && !parseSiteRulePack(value.custom).ok) return false;
+    return true;
+}
+
+function projectDriveSettingValue(key: string, value: unknown, normalized: DriveSyncConfig): unknown {
+    if (key === 'siteAdaptation') return structuredClone(normalized.siteAdaptation);
+    if (key === 'imageTranslationOcrEngine' && value === 'tesseract') return normalized.imageTranslationOcrEngine;
+    return structuredClone(value);
+}
+
+function expectedProjectedV2Config(rawConfig: DriveSyncConfig, projected: DriveSyncConfig): DriveSyncConfig {
+    const expected: DriveSyncConfig = {};
+    for (const [key, entry] of Object.entries(rawConfig)) {
+        if (RETIRED_DRIVE_SYNC_KEYS.has(key) && !containsExcludedSettings(entry)) continue;
+        if (key === 'siteAdaptation' && Object.hasOwn(projected, 'siteAdaptation')) {
+            expected[key] = projected.siteAdaptation;
+            continue;
+        }
+        if (key === 'imageTranslationOcrEngine' && entry === 'tesseract') {
+            expected[key] = projected.imageTranslationOcrEngine;
+            continue;
+        }
+        expected[key] = entry;
+    }
+    return expected;
+}
+
 /** v2 普通快照不经过完整配置补默认值，避免把未备份连接解释为明确删除。 */
 export function parseDriveSyncSnapshot(value: unknown): DriveSyncSnapshot {
     const learning = record(value) && value.learning !== undefined ? validateLearningSyncBundle(value.learning) : undefined;
@@ -86,7 +144,8 @@ export function parseDriveSyncSnapshot(value: unknown): DriveSyncSnapshot {
         && typeof value.config.to === 'string' && value.config.to.trim()) {
         validateTree(value.config);
         const config = projectDriveSyncConfig(value.config);
-        if (!driveValuesEqual(config, value.config)) throw new DriveConfigError('普通云备份包含不属于此范围的字段，请重新生成备份。');
+        const expected = expectedProjectedV2Config(value.config, config);
+        if (!driveValuesEqual(config, expected)) throw new DriveConfigError('普通云备份包含不属于此范围的字段，请重新生成备份。');
         return {config, includesSensitive: false, ...(learning ? {learning} : {})};
     }
     return {config: parseCompleteDriveSyncPayload(value), includesSensitive: true, ...(learning ? {learning} : {})};
@@ -100,7 +159,7 @@ export function parseDriveSyncPayload(value: unknown): DriveSyncConfig {
 function parseCompleteDriveSyncPayload(value: unknown): DriveSyncConfig {
     if (!record(value) || value.format !== 'fluentread-complete-config' || value.version !== 1
         || !isConfigImportValid(value.config)
-        || !CONFIG_CREDENTIAL_FIELDS.every(field => field === 'privacyProtectionSecretTerms' || Object.hasOwn(value.config as object, field))) {
+        || !LEGACY_V1_REQUIRED_CREDENTIAL_FIELDS.every(field => Object.hasOwn(value.config as object, field))) {
         throw new DriveConfigError('云端文件不包含完整的配置和凭据快照');
     }
     const config = value.config;
@@ -269,12 +328,13 @@ export function projectDriveSyncConfig(config: DriveSyncConfig, includeSensitive
     const normalized = toDriveSyncConfig(config);
     return Object.fromEntries(Object.entries(config).filter(([key, value]) => KNOWN_SETTINGS.has(key)
         && !CONNECTION_FIELDS.has(key) && !PRIVATE_FIELDS.has(key)
-        // 网站规则的 custom 是规则包，content.key 是诊断标签；必须完全符合归一化后的
-        // 严格规则结构才能备份，不能把这两个字段名的例外放宽到其他配置中的凭据。
-        && (key === 'siteAdaptation' ? driveValuesEqual(value, normalized[key]) : !containsExcludedSettings(value))
-        && (!(value && typeof value === 'object') || SETTINGS_SCHEMA[key] !== null && typeof SETTINGS_SCHEMA[key] === 'object')
-        && !hasUnknownStructure(value, normalized[key]))
-        .map(([key, value]) => [key, structuredClone(value)]));
+        // 网站规则的 custom 是规则包，content.key 是诊断标签；按结构白名单校验后返回归一化结果，
+        // 既兼容旧备份缺省字段，又不能把这两个字段名的例外放宽到其他配置中的凭据。
+        && (key === 'siteAdaptation'
+            ? isValidDriveSiteAdaptation(value)
+            : !containsExcludedSettings(value) && !hasUnknownStructure(value, normalized[key]))
+        && (!(value && typeof value === 'object') || SETTINGS_SCHEMA[key] !== null && typeof SETTINGS_SCHEMA[key] === 'object'))
+        .map(([key, value]) => [key, projectDriveSettingValue(key, value, normalized)]));
 }
 
 /** 普通范围替换可备份设置；旧备份缺失的网站/局部区域规则及本机完整连接、未知字段和私密偏好保留。 */

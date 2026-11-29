@@ -5,7 +5,7 @@
  * 模块边界：裁剪识别由可控回调提供；实际引擎与图像缩放结果另有浏览器证据。
  */
 import {describe,expect,it,vi} from 'vitest';
-import type {Block,Line} from 'tesseract.js';
+import type {DocumentOcrBlock as Block, DocumentOcrLine as Line} from '@/src/features/image-translation/services/documentOcrScripts';
 import {normalizeOcrLines} from '@/src/features/image-translation/core';
 import {recoverDocumentOcrCjk} from '@/src/features/image-translation/services/documentOcrCjk';
 import fixture from './fixtures/pdf-scanned-cjk-ocr.json';

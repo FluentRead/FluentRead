@@ -156,31 +156,32 @@ export function createChatGPTPlanHarnessModel(model: string, respond = requestCh
             const iterator = streamChatGPTPlanEvents(response, controller.signal);
             let hasText = false;
             let deltas = '';
+            let closed = false;
             const stream = new ReadableStream<StreamPart>({
-                async start(controller) {
-                    controller.enqueue({type: 'stream-start', warnings: []});
+                async start(streamController) {
+                    streamController.enqueue({type: 'stream-start', warnings: []});
                     try {
                         for await (const event of iterator) {
                             if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
-                                if (!hasText) {hasText = true; controller.enqueue({type: 'text-start', id: 'text'});}
+                                if (!hasText) {hasText = true; streamController.enqueue({type: 'text-start', id: 'text'});}
                                 deltas += event.delta;
-                                controller.enqueue({type: 'text-delta', id: 'text', delta: event.delta});
+                                streamController.enqueue({type: 'text-delta', id: 'text', delta: event.delta});
                             }
                             if (event.type === 'response.completed') {
                                 const result = readChatGPTPlanHarnessResult(record(event.response));
                                 const text = result.content.filter(part => part.type === 'text').map(part => part.text).join('');
                                 if (deltas && text !== deltas) throw new ChatGPTPlanError('invalid_response');
-                                if (!hasText && text) {hasText = true; controller.enqueue({type: 'text-start', id: 'text'}); controller.enqueue({type: 'text-delta', id: 'text', delta: text});}
-                                if (hasText) controller.enqueue({type: 'text-end', id: 'text'});
-                                for (const part of result.content) if (part.type === 'tool-call') controller.enqueue(part);
-                                controller.enqueue({type: 'finish', usage: result.usage, finishReason: result.finishReason});
+                                if (!hasText && text) {hasText = true; streamController.enqueue({type: 'text-start', id: 'text'}); streamController.enqueue({type: 'text-delta', id: 'text', delta: text});}
+                                if (hasText) streamController.enqueue({type: 'text-end', id: 'text'});
+                                for (const part of result.content) if (part.type === 'tool-call') streamController.enqueue(part);
+                                streamController.enqueue({type: 'finish', usage: result.usage, finishReason: result.finishReason});
                             }
                         }
-                        controller.close();
-                    } catch (error) {controller.error(error);}
+                        if (!closed) {closed = true; streamController.close();}
+                    } catch (error) {if (!closed) {closed = true; streamController.error(error);}}
                     finally {cleanup();}
                 },
-                async cancel() {controller.abort(); cleanup(); await iterator.return(undefined);},
+                async cancel() {closed = true; controller.abort(); cleanup(); await iterator.return(undefined);},
             });
             return {stream};
         },

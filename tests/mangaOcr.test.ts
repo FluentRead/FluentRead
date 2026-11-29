@@ -1573,9 +1573,15 @@ describe('漫画本地神经 OCR 会话',()=>{
         expect(await mangaOcrRuntime.recognize(image,'en',200,200,controller.signal,progress,undefined,'image')).toHaveLength(1);
         expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image,profile:'image',imageDetectionEvidence:true},controller.signal,progress);
         expect(mocks.encode).not.toHaveBeenCalled();expect(document.createElement).not.toHaveBeenCalled();
+        // 圈选与扫描文档显式跳过单图检测与段落间距侧车，减少传输与像素扫描开销。
+        expect(await mangaOcrRuntime.recognize(image,'en',200,200,controller.signal,progress,undefined,'image',{skipImageEvidence:true})).toHaveLength(1);
+        expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image,profile:'image'},controller.signal,progress);
         expect(await mangaOcrRuntime.recognize('default manga','en',200,200)).toHaveLength(1);
         expect(mocks.workerRequest).toHaveBeenLastCalledWith({type:'recognize',image:'default manga',profile:'manga',mangaParagraphGapEvidence:true},undefined,undefined);
         expect(mocks.workerPrepare).toHaveBeenCalledOnce();
+        // 显式指定内置 PaddleOCR 不支持的语系时立即拒绝，不触发推理请求。
+        await expect(mangaOcrRuntime.recognize('unsupported','ko',200,200))
+            .rejects.toThrow('当前本地 PaddleOCR 暂不支持韩语文字识别，请切换为 AI 视觉识图翻译');
     });
 
     it.each(['context','drawing','encoding'])('默认 Worker 的 SVG 栅格化失败不发送推理，释放画布并保留原错误和图片：%s',async failureStage=>{

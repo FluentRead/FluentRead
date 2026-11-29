@@ -56,11 +56,11 @@ Lingvanex 官网直接调用 `backenster.com`，其[官方 API 文档](https://d
 
 新适配器的 statements / branches / functions / lines 均为 100%，包括固定端点、临时网页参数、语言映射、Unicode 分块、文本槽、换行空白、业务错误、Retry-After 与取消。确定性测试验证六家节点同时处理六个不同段落、乱序完成仍保序，以及取消后六家均停止且不领取下一段。
 
-生产扩展在线测试对四个新增节点分别检查，并用真实 Control 手势得到翻译节点计数 `[1, 0, 1]`，相邻段落保持原状，无重复译文。[在线报告](./official-free-nodes-live-20261006/report.json)、[截图](./official-free-nodes-live-20261006/live-translate-restore-retranslate.png)。
+生产扩展在线测试对四个新增节点分别检查，并用真实 Control 手势得到翻译节点计数 `[1, 0, 1]`，相邻段落保持原状，无重复译文。在线报告（`./official-free-nodes-live-20261006/report.json`，已归档至 Git 历史）、截图（`./official-free-nodes-live-20261006/live-translate-restore-retranslate.png`，已归档至 Git 历史）。
 
-设置专项验证 15 个官方候选、逐家连接结果/耗时、重测、开关/优先顺序和邮箱持久化，以及 1440/1024/820/390 像素和中英文布局；未出现横向溢出或页面异常。[设置报告](./official-free-nodes-ui-20261006/report.json)、[桌面截图](./official-free-nodes-ui-20261006/checks-1440.png)、[英文窄屏](./official-free-nodes-ui-20261006/english-390.png)。设置截图使用受控响应演示成功与失败，不能用其中的失败状态判断真实供应商可用性。
+设置专项验证 15 个官方候选、逐家连接结果/耗时、重测、开关/优先顺序和邮箱持久化，以及 1440/1024/820/390 像素和中英文布局；未出现横向溢出或页面异常。设置报告（`./official-free-nodes-ui-20261006/report.json`，已归档至 Git 历史）、桌面截图（`./official-free-nodes-ui-20261006/checks-1440.png`，已归档至 Git 历史）、英文窄屏（`./official-free-nodes-ui-20261006/english-390.png`，已归档至 Git 历史）。设置截图使用受控响应演示成功与失败，不能用其中的失败状态判断真实供应商可用性。
 
-另用生产扩展的受控 HTTP 测试验证慢请求竞争取消、顺序模式等待和失败不重复整个免费池；[调度报告](./official-free-nodes-routing-20261006/report.json)。其中计时只反映受控场景。
+另用生产扩展的受控 HTTP 测试验证慢请求竞争取消、顺序模式等待和失败不重复整个免费池；调度报告（`./official-free-nodes-routing-20261006/report.json`，已归档至 Git 历史）。其中计时只反映受控场景。
 
 三项浏览器专项均使用 production Chrome MV3 构建、独立临时 Edge profile、`launchMode: macos-background-cdp`、`focusPolicy: launchservices-no-foreground`；窗口完整位于第二块显示器且 `browserFrontmost: false`。测试后关闭本次实例，没有操作用户日常浏览器。
 

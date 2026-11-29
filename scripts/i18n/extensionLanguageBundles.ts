@@ -13,6 +13,7 @@ import {
     createDeltaUiLanguageBundle,
     expandCompactUiLanguageBundle,
     isRemoteDeltaUiLanguage,
+    mergeDeltaUiLanguageBundle,
     REMOTE_LANGUAGE_BASE_ASSETS,
     type CompactLegacyTextCodec,
     type CompactUiLanguageBundle,
@@ -339,12 +340,14 @@ export function createExtensionUiLanguageBundleFiles(root: string): Array<{relat
         }
         const baseline = JSON.parse(baselineRaw.toString('utf8')) as UiLanguageBundle;
         const delta = createDeltaUiLanguageBundle(language, full, baseline);
+        const nestedDelta = {
+            ...delta,
+            messages: nestMessageCatalog(delta.messages as MessageCatalog),
+        };
+        assertExactBundleEquality(language, full, mergeDeltaUiLanguageBundle(baseline, nestedDelta));
         return {
             relativeDest,
-            contents: JSON.stringify({
-                ...delta,
-                messages: nestMessageCatalog(delta.messages as MessageCatalog),
-            }),
+            contents: JSON.stringify(nestedDelta),
         };
     });
 }

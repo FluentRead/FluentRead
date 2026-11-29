@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-import type {Block, Line} from 'tesseract.js';
+import type {DocumentOcrBlock as Block, DocumentOcrLine as Line} from '@/src/features/image-translation/services/documentOcrScripts';
 import {normalizeOcrLines, type OcrLine} from '@/src/features/image-translation/core';
 import {isDocumentBulletPixels, recoverDocumentOcrBullets, type DocumentBulletPixels} from '@/src/features/image-translation/services/documentOcrBullets';
 import {recognizePdfDocument} from '@/src/features/document-translation/services/pdfOcr';

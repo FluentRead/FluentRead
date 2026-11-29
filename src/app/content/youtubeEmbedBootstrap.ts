@@ -17,6 +17,7 @@ import {installContentPageLifecycle, waitForContentDocument} from './pageLifecyc
 
 const MAX_INJECT_RETRIES = 2;
 const RETRY_DELAY_MS = 250;
+const STARTUP_VERIFY_DELAY_MS = 1500;
 
 function isVideoSubtitleFrameStarted(): boolean {
     return (window as unknown as Record<string, unknown>)[VIDEO_SUBTITLE_FRAME_STARTED_KEY] === true;
@@ -45,6 +46,7 @@ export async function startYoutubeEmbedBootstrap(ctx: ContentScriptContext): Pro
     let inFlight: Promise<void> | undefined;
     let stopWatcher: (() => void) | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let verifyTimer: ReturnType<typeof setTimeout> | undefined;
     let retriesUsed = 0;
     let lifecycle: {isSuspended(): boolean} | undefined;
     const lifetime = new AbortController();
@@ -52,6 +54,10 @@ export async function startYoutubeEmbedBootstrap(ctx: ContentScriptContext): Pro
         if (retryTimer !== undefined) {
             clearTimeout(retryTimer);
             retryTimer = undefined;
+        }
+        if (verifyTimer !== undefined) {
+            clearTimeout(verifyTimer);
+            verifyTimer = undefined;
         }
     };
     const stopMediaWatcher = () => {
@@ -80,16 +86,34 @@ export async function startYoutubeEmbedBootstrap(ctx: ContentScriptContext): Pro
             void requestInjection();
         }, RETRY_DELAY_MS);
     };
+    const scheduleStartupVerification = () => {
+        stopMediaWatcher();
+        if (retriesUsed >= MAX_INJECT_RETRIES) {
+            injected = true;
+            cleanup();
+            return;
+        }
+        verifyTimer = setTimeout(() => {
+            verifyTimer = undefined;
+            if (markStartedAndCleanup() || disposed || ctx.isInvalid) return;
+            retriesUsed += 1;
+            void requestInjection();
+        }, STARTUP_VERIFY_DELAY_MS);
+    };
     const requestInjection = (): Promise<void> => {
         if (markStartedAndCleanup()) return Promise.resolve();
-        if (disposed || injected || ctx.isInvalid) return Promise.resolve();
+        if (disposed || injected || ctx.isInvalid || verifyTimer !== undefined) return Promise.resolve();
         if (inFlight) return inFlight;
         clearRetryTimer();
         inFlight = sendInjectRequest()
             .then((response) => {
-                if (response?.injected || isVideoSubtitleFrameStarted()) {
+                if (isVideoSubtitleFrameStarted()) {
                     injected = true;
                     cleanup();
+                    return;
+                }
+                if (response?.injected) {
+                    scheduleStartupVerification();
                     return;
                 }
                 if (!disposed && !ctx.isInvalid) {

@@ -245,4 +245,4 @@ export function createMangaInferenceClient(createWorker: () => Worker) {
     };
 }
 
-export const mangaInferenceClient = createMangaInferenceClient(() => new Worker(mangaExtensionUrl('mangaInferenceWorker.js'), {type: 'module'}));
+export const mangaInferenceClient = /* @__PURE__ */ createMangaInferenceClient(() => new Worker(mangaExtensionUrl('mangaInferenceWorker.js'), {type: 'module'}));

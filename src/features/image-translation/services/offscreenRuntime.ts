@@ -60,12 +60,11 @@ import {
     planMangaAlphaProtection,
     planMaskAlphaProtection,
 } from './mangaAlphaProtection';
-import {groupMangaOcrLines, type MangaRegion} from './mangaRegions';
-import {numericEvidenceKey, numericProtection} from './mangaNumeric';
+import type {MangaRegion} from './mangaRegions';
+import {numericProtection} from './mangaNumeric';
 import {mangaInpaintingRuntime} from './mangaInpainting';
 import {encodeImageCanvas} from './imageEncoding';
 import {mangaMaskBoxes, mangaMaskBoxIntersects, createMangaMaskFontResolver, mangaPatchRects} from '../mangaPatchResult';
-import {getImageOcrEngine} from '../ocrLanguages';
 import {
     checkImageCancellation,
     cropAreaInOffscreen,
@@ -661,7 +660,7 @@ export async function translateImageInOffscreen(
     signal?: AbortSignal,
     requestId?: string,
     manga = false,
-    ocrEngine: 'tesseract' | 'paddle' = 'tesseract',
+    _ocrEngine: 'tesseract' | 'paddle' = 'paddle',
     mangaViewport?: ImageViewport,
     inferenceBackend?: 'auto' | 'cpu',
 ): Promise<OffscreenImageTranslationResult> {
@@ -670,69 +669,34 @@ export async function translateImageInOffscreen(
     const source = await loadImage(image, signal);
     try {
         throwIfImageOperationAborted(signal);
-        const usePaddle = getImageOcrEngine(sourceLanguage, manga ? 'paddle' : ocrEngine) === 'paddle';
-        if (!usePaddle) reportProgress(requestId, 'recognizing');
-        const recognized = usePaddle ? await mangaOcrRuntime.recognize(image, sourceLanguage, source.naturalWidth || source.width,
-            source.naturalHeight || source.height, signal,
-            (stage, percent) => { if (!signal?.aborted) reportProgress(requestId, stage, percent); }, source, manga ? 'manga' : 'image') : await recognizeImage(image, sourceLanguage, signal, {
-            decodedImage: source,
-            includeMangaNumericConfidence: true,
-            onProgress: percent => { if (!signal?.aborted) reportProgress(requestId, 'recognizing', percent); },
-        });
-        throwIfImageOperationAborted(signal);
-        const guards: ImageTextRegion[] = [], guardKeys = new Map<string, {text?: string; conflict?: true; bbox: OcrLine['bbox']}>();
         const width = source.naturalWidth || source.width, height = source.naturalHeight || source.height;
+        const recognized = await mangaOcrRuntime.recognize(
+            image, sourceLanguage, width, height, signal,
+            (stage, percent) => { if (!signal?.aborted) reportProgress(requestId, stage, percent); },
+            source, manga ? 'manga' : 'image',
+        );
+        throwIfImageOperationAborted(signal);
+        const guards: ImageTextRegion[] = [], guardKeys = new Set<string>();
         const detectionSupport = manga ? undefined : getImageDetectionEvidence(recognized, image, width, height);
         const eligible = recognized.filter(line => {
-            const numericConfidence = 'numericConfidence' in line ? line.numericConfidence : undefined;
-            const suspected = line.guardOnly || (!usePaddle && numericProtection(line.text)
-                && !(typeof numericConfidence === 'number' && Number.isFinite(numericConfidence) && numericConfidence >= 90 && numericConfidence <= 100));
-            if (!suspected) return true;
+            if (!line.guardOnly) return true;
             const b = line.bbox;
             if (!b || ![b.x0, b.y0, b.x1, b.y1].every(Number.isFinite) || b.x1 <= b.x0 || b.y1 <= b.y0)
                 throw new Error('图片数字保护位置无效，已保留原图');
             const bbox = {x0: Math.max(0, b.x0), y0: Math.max(0, b.y0), x1: Math.min(width, b.x1), y1: Math.min(height, b.y1)};
             if (bbox.x1 <= bbox.x0 || bbox.y1 <= bbox.y0) return false;
             const key = [bbox.x0, bbox.y0, bbox.x1, bbox.y1].join(',');
-            const evidence = 'numericGuardText' in line ? line.numericGuardText : line.text || undefined;
-            const text = evidence === undefined ? undefined : numericEvidenceKey(evidence);
-            const conflict = 'numericGuardConflict' in line && line.numericGuardConflict === true;
-            const previous = guardKeys.get(key);
-            if (previous) { if (conflict || previous.text !== text) previous.conflict = true; return false; }
+            if (guardKeys.has(key)) return false;
             if (guards.length >= 4096) throw new Error('图片数字保护区域过于复杂，已保留原图');
-            guardKeys.set(key, {bbox, text, ...(conflict ? {conflict: true as const} : {})});
+            guardKeys.add(key);
             guards.push({text: '', bbox, guardOnly: true});
             return false;
         });
-        const readable: ImageTextRegion[] = manga ? usePaddle ? eligible : groupMangaOcrLines(eligible, sourceLanguage, width, height)
-            : groupImageParagraphs(eligible.map(line => numericProtection(line.text) ? {...line, sourceBoxes: [line.bbox]} : line),
-                usePaddle ? getImageParagraphGapEvidence(recognized, image, width, height) : undefined);
-        if (!usePaddle) {
-            // 原始数值证据仅用于本地提示，不进入阅读结果或翻译请求。
-            const numbers = readable.filter(line => numericProtection(line.text)).map(line => ({line, key: numericEvidenceKey(line.text)}));
-            let comparisons = 0, exhausted = false;
-            for (const guard of guardKeys.values()) {
-                const guardKey = guard.text;
-                for (const number of numbers) {
-                    const {line, key} = number;
-                    if (++comparisons > 1_000_000) { exhausted = true; break; }
-                    const a = guard.bbox, b = line.bbox;
-                    if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
-                        && (guard.conflict || guardKey !== key))
-                        line.numericUncertain = true;
-                }
-                if (exhausted) break;
-            }
-            // 原始同值框可能已被可信结果覆盖而省略，但其他可信结果仍可能与其冲突。
-            for (let i = 0; !exhausted && i < numbers.length; i++) for (let j = i + 1; j < numbers.length; j++) {
-                if (++comparisons > 1_000_000) { exhausted = true; break; }
-                const left = numbers[i], right = numbers[j], a = left.line.bbox, b = right.line.bbox;
-                if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
-                    && left.key !== right.key)
-                    left.line.numericUncertain = right.line.numericUncertain = true;
-            }
-            if (exhausted) numbers.forEach(({line}) => line.numericUncertain = true);
-        }
+        const readable: ImageTextRegion[] = manga ? eligible
+            : groupImageParagraphs(
+                eligible.map(line => numericProtection(line.text) ? {...line, sourceBoxes: [line.bbox]} : line),
+                getImageParagraphGapEvidence(recognized, image, width, height),
+            );
         if (readable.length === 0) {
             if (manga) return {image, lines: []};
             if (recognized.length === 0) return {image: '', imageUnchanged: true, lines: []};
@@ -768,7 +732,9 @@ export async function translateAreaInOffscreen(
     selection: AreaTranslationSelection,
     signal?: AbortSignal,
     _requestId?: string,
+    inferenceBackend?: 'auto' | 'cpu',
 ): Promise<AreaRecognitionResult> {
+    if (inferenceBackend !== undefined) mangaInferenceClient.setBackend(inferenceBackend);
     const croppedImage = await cropImage(image, selection, signal);
     throwIfImageOperationAborted(signal);
     const lines = await recognizeImage(croppedImage, sourceLanguage, signal, {profile: 'area'});

@@ -127,10 +127,11 @@ import SettingsItem from '@/src/features/settings/ui/components/SettingsItem.vue
 import TranslationColorField from '@/src/features/settings/ui/components/TranslationColorField.vue';
 import TranslationStylePreview from '@/src/features/settings/ui/components/TranslationStylePreview.vue';
 import SentenceHighlightStyleSettings from '@/src/features/settings/ui/SentenceHighlightStyleSettings.vue';
+import TranslationLoadingStyleSettings from '@/src/features/settings/ui/TranslationLoadingStyleSettings.vue';
 import SegmentedControl from '@/src/features/settings/ui/components/SegmentedControl.vue';
 import {usePopupLayoutReorder} from '@/src/features/settings/ui/usePopupLayoutReorder';
 import {interfaceSkinOptions} from '@/src/core/config/interfaceAppearance';
-import {translationLoadingStyleOptions, type TranslationLoadingStyle} from '@/src/core/config/translationLoadingStyle';
+import {translationLoadingStyleChoices, translationLoadingStyleOptions, type TranslationLoadingStyle} from '@/src/core/config/translationLoadingStyle';
 import brandPaths from '@/src/ui/assets/serviceBrandPaths.json';
 import {provide, shallowRef, type Ref} from 'vue';
 import {localeContextKey, useLocale, useGlobalConfig, useGlobalComponentSettings} from 'element-plus';
@@ -663,6 +664,30 @@ describe('shared UI actual client SFC lifecycle', () => {
     const indicator = container.firstElementChild!;
     mounted.props.loadingStyle = 'dots';mounted.props.animated = false;mounted.unmount();await settle();
     expect(container.childElementCount).toBe(0);expect(indicator.isConnected).toBe(false);expect(mounted.root.childElementCount).toBe(0);
+  });
+  it('renders all 24 loading style choices in TranslationLoadingStyleSettings and toggles animated and static states through real radio inputs', async () => {
+    const config = reactive({animations: true, translationLoadingStyle: 'ring' as TranslationLoadingStyle});
+    const mounted = await mount(TranslationLoadingStyleSettings, {config});
+    const radios = [...mounted.root.querySelectorAll<HTMLInputElement>('input[type="radio"][name="translation-loading-style"]')];
+    expect(radios.map(radio => radio.value)).toEqual(translationLoadingStyleChoices.map(choice => choice.value));
+    expect(mounted.root.querySelectorAll('.fluent-read-loading')).toHaveLength(translationLoadingStyleOptions.length);
+    expect(mounted.root.querySelector('[data-loading-style-choice="none"] .fluent-read-loading')).toBeNull();
+    const choose = async (value: string) => {
+      const target = radios.find(radio => radio.value === value)!;
+      target.checked = true;
+      event(target, 'change');
+      await settle();
+    };
+    await choose('rainbow');
+    expect(config).toMatchObject({animations: true, translationLoadingStyle: 'rainbow'});
+    expect(mounted.root.querySelector('[data-loading-style-choice="rainbow"]')?.classList.contains('selected')).toBe(true);
+    await choose('none');
+    expect(config).toMatchObject({animations: false, translationLoadingStyle: 'rainbow'});
+    expect([...mounted.root.querySelectorAll('.fluent-read-loading')].every(node => node.getAttribute('data-fr-motion') === 'static')).toBe(true);
+    await choose('star');
+    expect(config).toMatchObject({animations: true, translationLoadingStyle: 'star'});
+    expect([...mounted.root.querySelectorAll('.fluent-read-loading')].every(node => node.getAttribute('data-fr-motion') === 'animated')).toBe(true);
+    mounted.unmount();
   });
   it('keeps preview sentence focus, pointer pairing, block order and dynamic appearance within the preview', async () => {
     const outside = dom.document.createElement('p');outside.textContent = 'Original host text';dom.document.body.append(outside);const update = vi.fn();

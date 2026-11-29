@@ -1,0 +1,18 @@
+{
+  "settings.advanced.translationLoadingStyle.star.label": "Étoile dorée",
+  "settings.advanced.translationLoadingStyle.star.description": "Une étoile dorée à cinq branches scintille avec de petites étincelles pour égayer l’attente.",
+  "settings.advanced.translationLoadingStyle.rainbow.label": "Arc-en-ciel",
+  "settings.advanced.translationLoadingStyle.rainbow.description": "Quatre arcs colorés s’épanouissent en cascade avec un rebond joyeux.",
+  "settings.advanced.translationLoadingStyle.prism.label": "Anneau arc-en-ciel",
+  "settings.advanced.translationLoadingStyle.prism.description": "Un anneau aux couleurs du spectre tourne avec fluidité autour d’un éclat prismatique.",
+  "settings.advanced.translationLoadingStyle.windmill.label": "Moulinet coloré",
+  "settings.advanced.translationLoadingStyle.windmill.description": "Quatre pales colorées tournent joyeusement comme un petit moulin à vent.",
+  "settings.advanced.translationLoadingStyle.sakura.label": "Fleur de cerisier",
+  "settings.advanced.translationLoadingStyle.sakura.description": "Une fleur de cerisier rose à cinq pétales tournoie doucement autour d’un cœur doré.",
+  "settings.advanced.translationLoadingStyle.heart.label": "Battement de cœur",
+  "settings.advanced.translationLoadingStyle.heart.description": "Un cœur rose vif bat à double temps en diffusant un halo lumineux tout en douceur.",
+  "settings.advanced.translationLoadingStyle.candy.label": "Pastilles bonbon",
+  "settings.advanced.translationLoadingStyle.candy.description": "Trois billes colorées façon bonbon rebondissent tour à tour avec une touche espiègle.",
+  "settings.advanced.translationLoadingStyle.aurora.label": "Lueur boréale",
+  "settings.advanced.translationLoadingStyle.aurora.description": "Une aurore turquoise et violette tourbillonne doucement autour d’un cœur lumineux."
+}

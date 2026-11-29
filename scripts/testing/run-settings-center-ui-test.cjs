@@ -154,9 +154,18 @@ const expectedLoadingStyles = [
   ['typing', '打字光标'],
   ['scan', '扫描线'],
   ['signal', '信号柱'],
+  ['star', '闪耀星星'],
+  ['rainbow', '彩虹桥'],
+  ['prism', '彩虹光环'],
+  ['windmill', '彩色风车'],
+  ['sakura', '樱花旋转'],
+  ['heart', '心动节拍'],
+  ['candy', '糖果彩豆'],
+  ['aurora', '极光流转'],
   ['none', '无'],
 ];
 const expectedAnimatedLoadingStyles = expectedLoadingStyles.filter(([value]) => value !== 'none');
+const lastAnimatedLoadingStyle = expectedAnimatedLoadingStyles.at(-1)[0];
 const configDatabaseName = 'FluentReadConfiguration';
 const expectedEncryptedRecordKeys = [
   'local:config',
@@ -1816,7 +1825,7 @@ async function main() {
         || (item.value === 'none'
           ? item.previewCount !== 0 || item.previewStyle !== null || item.staticBadge !== '静态反馈'
           : item.previewCount !== 1 || item.previewStyle !== item.value || item.staticBadge !== null))) {
-      throw new Error(`16 项动画样式、原生单选或真实预览契约异常：${JSON.stringify(loadingStyleContract)}`);
+      throw new Error(`${expectedLoadingStyles.length} 项动画样式、原生单选或真实预览契约异常：${JSON.stringify(loadingStyleContract)}`);
     }
     const readLoadingStyleConfig = () => page.evaluate(async () => {
       const response = await chrome.runtime.sendMessage({type: 'configStorageRead', key: 'local:config'});
@@ -1873,7 +1882,7 @@ async function main() {
           || metrics.some(item => item.motion !== motion || item.width !== 16 || item.height !== 16 || !item.closedShadowRoot
             || item.widthPriority !== 'important' || item.heightPriority !== 'important' || item.animationPriority !== 'important'
             || item.hostAnimation !== 'none' || item.hostTransform !== 'none')) {
-          throw new Error(`15 个段落加载预览未保持宿主 CSS 隔离或 ${motion} 状态：${JSON.stringify(metrics)}`);
+          throw new Error(`${expectedAnimatedLoadingStyles.length} 个段落加载预览未保持宿主 CSS 隔离或 ${motion} 状态：${JSON.stringify(metrics)}`);
         }
         return metrics;
       } finally {
@@ -1898,18 +1907,18 @@ async function main() {
     await waitForLoadingStyleUi('ring');
     if (!await ringRadio.evaluate(radio => radio === document.activeElement)) throw new Error('原生动画单选方向键没有恢复圆环焦点');
     for (const [value] of expectedAnimatedLoadingStyles) await chooseLoadingStyle(value);
-    const storedLoadingStyle = await waitForLoadingStyleConfig(true, 'signal');
+    const storedLoadingStyle = await waitForLoadingStyleConfig(true, lastAnimatedLoadingStyle);
     const loadingPreviewMetrics = await readLoadingPreviewMetrics('animated');
     report.screenshots.push(await screenshot(page, 'settings-interface-loading-styles-animated.png'));
 
     await chooseLoadingStyle('none');
-    const disabledLoadingStyle = await waitForLoadingStyleConfig(false, 'signal');
+    const disabledLoadingStyle = await waitForLoadingStyleConfig(false, lastAnimatedLoadingStyle);
     const staticLoadingPreviewMetrics = await readLoadingPreviewMetrics('static');
     report.screenshots.push(await screenshot(page, 'settings-interface-loading-styles-static.png'));
     await page.reload({waitUntil: 'domcontentloaded', timeout});
     await selectSettingsSection(page, 'settings-interface', 'motion');
     await waitForLoadingStyleUi('none');
-    const reloadedDisabledLoadingStyle = await waitForLoadingStyleConfig(false, 'signal');
+    const reloadedDisabledLoadingStyle = await waitForLoadingStyleConfig(false, lastAnimatedLoadingStyle);
     const restoredStyleCases = [];
     for (const [value] of expectedAnimatedLoadingStyles) {
       await chooseLoadingStyle('none');

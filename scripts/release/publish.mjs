@@ -91,7 +91,14 @@ function executeGh(args, {env, maxBuffer = 16 * 1024 * 1024} = {}) {
     shell: false, timeout: 180_000, maxBuffer});
 }
 
-export function publishRelease(options, {runGh = executeGh, env = process.env} = {}) {
+const DEFAULT_CONSISTENCY_DELAYS_MS = [500, 1000, 2000, 4000];
+
+function defaultSleepMs(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function publishRelease(options, {runGh = executeGh, env = process.env, sleepMs = defaultSleepMs, consistencyDelaysMs = DEFAULT_CONSISTENCY_DELAYS_MS} = {}) {
   // 所有本地输入必须先验证完，不能在清单损坏时提前查询或改写远端。
   const prepared = validatePreparedRelease({...options, env});
   const base = `repos/${prepared.repository}/releases`;
@@ -168,6 +175,19 @@ export function publishRelease(options, {runGh = executeGh, env = process.env} =
     requireValue(result.status === 0, `gh ${args[0]} ${args[1]} failed; release remains unmodified or draft`);
   }
 
+  function waitForRelease(predicate) {
+    let found = findRelease();
+    for (const delay of consistencyDelaysMs) {
+      if (predicate(found)) return found;
+      // 仅对写操作后的最终一致性延迟重试（例如刚创建尚未进入读副本，或刚公开仍短暂显示草稿）；
+      // 若已读到不属于本次流水线的发行记录，立即交给 assertOwned 拒绝，不做无效等待。
+      if (found && !found.body?.includes(prepared.marker)) return found;
+      sleepMs(delay);
+      found = findRelease();
+    }
+    return found;
+  }
+
   let release = findRelease();
   if (release) {
     assertOwned(release);
@@ -183,18 +203,18 @@ export function publishRelease(options, {runGh = executeGh, env = process.env} =
       mutation(['release', 'create', prepared.tag, '--repo', prepared.repository, '--draft', '--verify-tag', '--generate-notes',
         '--target', prepared.sourceCommit, '--title', prepared.tag, '--notes-file', notes]);
     } finally {rmSync(temporary, {recursive: true, force: true});}
-    release = findRelease();
+    release = waitForRelease(found => Boolean(found));
     assertOwned(release);
     requireValue(release.draft, 'New release must remain a draft until all assets are verified');
   }
   const missing = verifyAssets(release, {complete: false});
   for (const asset of missing) mutation(['release', 'upload', prepared.tag, asset.absolute, '--repo', prepared.repository]);
-  release = findRelease();
+  release = waitForRelease(found => Boolean(found));
   assertOwned(release);
   verifyAssets(release, {complete: true});
   if (!release.draft) return {status: 'already-published', tag: prepared.tag};
   mutation(['release', 'edit', prepared.tag, '--repo', prepared.repository, '--draft=false']);
-  release = findRelease();
+  release = waitForRelease(found => Boolean(found && found.draft === false));
   assertOwned(release);
   requireValue(release.draft === false, 'GitHub has not confirmed the release is published');
   return {status: 'published', tag: prepared.tag, assets: prepared.assets.length};

@@ -38,6 +38,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
+import {documentLandingMessages} from './documentLanding';
 
 import countForms from './count-forms.json';
 
@@ -50,6 +51,7 @@ export const frFRMessages = {
     ...toolbarActionMessages['fr-FR'],
     ...inputWritingMessages['fr-FR'],
     ...translationLoadingStylesMessages['fr-FR'],
+    ...documentLandingMessages['fr-FR'],
     "settings.backup.includeContext": "Inclure le contexte du vocabulaire",
     "feedback.serviceHint": "Vérifiez la connexion ou le modèle du service choisi, puis réessayez.",
     "feedback.retryHint": "Réessayez dans un instant. Le texte source et votre sélection restent disponibles.",

@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/ui/presentation.ts
  * 文件职责：提供文档翻译界面使用的纯展示派生规则，把 ParsedDocument 转换成空状态提示、格式特定的文本标签与安全字幕富文本片段。
- * 主要内容：相同译文保留原文且不重复展示；包含小型本地范例、有界导出预览、格式判断、DOCX 部件名称映射、按二进制结构生成可本地化的位置索引、阅读器文本清理、译文占位符判断，以及将 VTT 说话人标签与 SRT/VTT/ASS 粗斜体下划线样式解析为安全结构化文本节点的 parseSubtitleRichText。
+ * 主要内容：相同译文保留原文且不重复展示；包含小型本地范例、首页文件大小/来源域名/历史进度/筛选与格式色调纯函数、有界导出预览、格式判断、DOCX 部件名称映射、按二进制结构生成可本地化的位置索引、阅读器文本清理、译文占位符判断，以及将 VTT 说话人标签与 SRT/VTT/ASS 粗斜体下划线样式解析为安全结构化文本节点的 parseSubtitleRichText。
  * 模块边界：本文件不创建 DOM、不解析文件也不调用翻译；它只消费 core 模型并返回 UI 可直接使用的值，实际预览 HTML 归 core/preview，PDF 位图和导出分别归 pdfPreview 与 binary。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
@@ -210,4 +210,91 @@ export function parseSubtitleRichText(
     }
 
     return speaker ? {speaker, runs: rawRuns} : {runs: rawRuns};
+}
+
+export type DocumentHistoryTone = 'complete' | 'progress' | 'ocr' | 'idle';
+
+export interface DocumentHistoryProgress {
+    percent: number;
+    tone: DocumentHistoryTone;
+}
+
+/** 将文档原始字节数格式化为紧凑的 KB / MB 字符串，0 或非法值返回空串以隐藏无意义占位。 */
+export function formatDocumentFileSize(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '';
+    const kilobytes = bytes / 1024;
+    if (kilobytes < 1024) return `${Math.max(1, Math.round(kilobytes))} KB`;
+    const megabytes = kilobytes / 1024;
+    return `${megabytes >= 10 ? Math.round(megabytes) : megabytes.toFixed(1)} MB`;
+}
+
+/** 从在线 PDF 来源链接提取简洁主机名，过滤 www. 前缀；非法或缺失链接返回空串。 */
+export function extractDocumentSourceHost(sourceUrl?: string): string {
+    if (!sourceUrl) return '';
+    try {
+        const host = new URL(sourceUrl).hostname.replace(/^www\./iu, '');
+        return host;
+    } catch {
+        return '';
+    }
+}
+
+/** 计算首页历史卡片的进度条比例与语义状态，避免混合扫描版 PDF 提前显示 100%。 */
+export function computeHistoryProgress(entry: {
+    completed: number;
+    total: number;
+    pendingOcrPages?: number;
+}): DocumentHistoryProgress {
+    const ratio = entry.total > 0 ? Math.max(0, Math.min(1, entry.completed / entry.total)) : 0;
+    if (entry.pendingOcrPages) {
+        return {percent: entry.completed > 0 ? Math.min(99, Math.max(4, Math.round(ratio * 100))) : 0, tone: 'ocr'};
+    }
+    if (entry.total > 0 && entry.completed >= entry.total) {
+        return {percent: 100, tone: 'complete'};
+    }
+    if (entry.completed > 0 && entry.total > 0) {
+        return {percent: Math.min(99, Math.max(4, Math.round(ratio * 100))), tone: 'progress'};
+    }
+    return {percent: 0, tone: 'idle'};
+}
+
+/** 按文件名、格式代号或来源域名做大小写无关的本地即时筛选。 */
+export function filterDocumentHistory<T extends {name: string; format: string; sourceUrl?: string}>(
+    entries: readonly T[],
+    query: string,
+): T[] {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) return [...entries];
+    return entries.filter((entry) => {
+        const formatAlias = entry.format === 'markdown' ? 'md markdown' : entry.format.toLowerCase();
+        const host = extractDocumentSourceHost(entry.sourceUrl).toLowerCase();
+        return entry.name.toLowerCase().includes(normalized)
+            || formatAlias.includes(normalized)
+            || (Boolean(host) && host.includes(normalized));
+    });
+}
+
+const FORMAT_TONE_MAP: Readonly<Record<string, 'coral' | 'teal' | 'slate' | 'sand' | 'violet'>> = {
+    pdf: 'coral',
+    pptx: 'coral',
+    html: 'coral',
+    epub: 'teal',
+    xlsx: 'teal',
+    json: 'teal',
+    csv: 'teal',
+    tsv: 'teal',
+    docx: 'slate',
+    txt: 'slate',
+    markdown: 'sand',
+    md: 'sand',
+    tex: 'sand',
+    srt: 'violet',
+    vtt: 'violet',
+    ass: 'violet',
+    lrc: 'violet',
+};
+
+/** 为首页历史记录与格式标签提供克制的分类色相，未知格式统一回退中性石板色。 */
+export function getDocumentFormatTone(format: string): 'coral' | 'teal' | 'slate' | 'sand' | 'violet' {
+    return FORMAT_TONE_MAP[format.toLowerCase()] ?? 'slate';
 }

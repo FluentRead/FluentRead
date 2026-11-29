@@ -228,3 +228,73 @@ test('draft discovery paginates and refuses ambiguous drafts or unreadable draft
     } finally {f.cleanup();}
   }
 });
+
+test('retries bounded read-after-write lag after draft creation and publication without retrying foreign releases', () => {
+  const f = fixture();
+  const github = fakeGitHub(f);
+  const sleeps = [];
+  let hideNewDraftReads = 2;
+  let staleDraftAfterPublish = 1;
+  let created = false;
+  let published = false;
+  const response = (body, status = 200) => ({status: status === 200 ? 0 : 1,
+    stdout: `HTTP/2.0 ${status} Fixture\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(body)}`, stderr: ''});
+  const runGh = (args, options) => {
+    if (args[0] === 'release' && args[1] === 'create') {
+      const res = github.runGh(args, options);
+      created = true;
+      return res;
+    }
+    if (args[0] === 'release' && args[1] === 'edit') {
+      const res = github.runGh(args, options);
+      published = true;
+      return res;
+    }
+    if (args[0] === 'api' && args.includes('--include')) {
+      const endpoint = args.at(-1);
+      if (created && !published && hideNewDraftReads > 0 && /\/releases\?per_page=100&page=1$/u.test(endpoint)) {
+        hideNewDraftReads -= 1;
+        return response([]);
+      }
+      if (published && staleDraftAfterPublish > 0) {
+        if (endpoint.includes('/tags/')) return response({message: 'not found'}, 404);
+        if (/\/releases\?per_page=100&page=1$/u.test(endpoint)) {
+          staleDraftAfterPublish -= 1;
+          return response([{...github.release, draft: true}]);
+        }
+      }
+    }
+    return github.runGh(args, options);
+  };
+  try {
+    const result = publishRelease(f.options, {
+      runGh,
+      env,
+      sleepMs: ms => sleeps.push(ms),
+      consistencyDelaysMs: [10, 20, 30],
+    });
+    assert.deepEqual(result, {status: 'published', tag: 'v1.2.3', assets: 4});
+    assert.deepEqual(sleeps, [10, 20, 10]);
+  } finally {f.cleanup();}
+
+  // Foreign release visible right after create must fail immediately with zero backoff retries.
+  const f2 = fixture();
+  const github2 = fakeGitHub(f2);
+  const foreignSleeps = [];
+  const runGhForeign = (args, options) => {
+    const res = github2.runGh(args, options);
+    if (args[0] === 'release' && args[1] === 'create') {
+      github2.release.body = 'unrelated release body without marker';
+    }
+    return res;
+  };
+  try {
+    assert.throws(() => publishRelease(f2.options, {
+      runGh: runGhForeign,
+      env,
+      sleepMs: ms => foreignSleeps.push(ms),
+      consistencyDelaysMs: [10, 20],
+    }), /does not belong/);
+    assert.deepEqual(foreignSleeps, []);
+  } finally {f2.cleanup();}
+});

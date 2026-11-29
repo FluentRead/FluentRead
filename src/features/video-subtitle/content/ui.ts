@@ -2,7 +2,7 @@
  * @file src/features/video-subtitle/content/ui.ts
  *
  * 文件职责：封装视频字幕 content UI 的界面语言转换、可访问名称刷新、受守卫的字幕层/外观样式同步及桌面/触屏安全视口菜单样式，并以播放器级样式持续隐藏由 FluentRead 接管的 YouTube 原生字幕。
- * 主要内容：提供视频菜单本地化、局部外观变量与快照缓存、显式读音开关与示例说明、紧凑下载折叠入口与格式化导出下拉样式、独立纯文本读音行及按语言命名；双语顺序用原文与译文双行示意并标记暂未生效的偏好，字幕按偏好交换原译文顺序并使用 dir="auto" 适配 RTL，读音始终紧跟原文并计入字幕布局，防止缩成不可读小字；菜单仅管理自身交互，不参与字幕的宽度与水平居中计算；保留逐字高亮、校时与就地模型选择控件，支持 Safari 全屏与单次安全区扣减、CSS containment、GPU 合成进度条、高对比强制配色与状态指示；仅过滤 YouTube 滚动窗口实际裁切的旧行并复用每批几何测量，按实际画面及同视频可见底控约束字幕几何、换行与大字号完整高度，并封装字幕清理、媒体时钟读取、样式及字幕下载。
+ * 主要内容：提供视频菜单本地化、局部外观变量与快照缓存、显式读音开关与示例说明、紧凑下载折叠入口与格式化导出下拉样式、独立纯文本读音行及按语言命名；双语顺序用原文与译文双行示意并标记暂未生效的偏好，字幕按偏好交换原译文顺序并使用 dir="auto" 适配 RTL，读音始终紧跟原文并计入字幕布局，防止缩成不可读小字；菜单仅管理自身交互，不参与字幕的宽度与水平居中计算；保留逐字高亮、校时与就地模型选择控件，提供 X 多语言原生控件选择器与非全屏小框紧凑字号比例，支持 Safari 全屏与单次安全区扣减、CSS containment、GPU 合成进度条、高对比强制配色与状态指示；仅过滤 YouTube 滚动窗口实际裁切的旧行并复用每批几何测量，按实际画面及同视频可见底控约束字幕几何、换行与大字号完整高度，并封装字幕清理、媒体时钟读取、样式及字幕下载。
  * 模块边界：只读取界面配置并操作视频 feature 拥有的节点、样式和下载链接，不发起翻译或识别请求；任务生命周期由 runtime 管理。
  * 课程菜单：样式工厂可在课程 Shadow Root 内复用同一份品牌色、图标、分段按钮和正文密度，避免各平台维护不同外观。
  */
@@ -143,14 +143,32 @@ export const VIDEO_PLAYER_STATUS_ATTRIBUTE = 'data-fluent-read-video-status';
 export const VIDEO_X_SETTINGS_CONTROL_SELECTOR = [
   '[data-testid="videoPlayer"] button[aria-label*="Settings" i]',
   '[data-testid="videoPlayer"] button[aria-label*="设置"]',
+  '[data-testid="videoPlayer"] button[aria-label*="設定"]',
+  '[data-testid="videoPlayer"] button[aria-label*="설정"]',
+  '[data-testid="videoPlayer"] button[aria-label*="Configuración" i]',
+  '[data-testid="videoPlayer"] button[aria-label*="Paramètres" i]',
+  '[data-testid="videoPlayer"] button[aria-label*="Einstellungen" i]',
+  '[data-testid="videoPlayer"] button[aria-label*="Настройки" i]',
   '[data-testid="videoPlayer"] button[title*="Settings" i]',
+  '[data-testid="videoPlayer"] button[title*="设置"]',
+  '[data-testid="videoPlayer"] button[title*="設定"]',
   '[data-testid="videoPlayer"] [data-testid*="settings" i]',
   '[data-testid="videoPlayer"] [data-testid*="setting" i]',
   'button[aria-label*="Settings" i]',
   'button[aria-label*="设置"]',
+  'button[aria-label*="設定"]',
+  'button[aria-label*="설정"]',
+  'button[aria-label*="Configuración" i]',
+  'button[aria-label*="Paramètres" i]',
+  'button[aria-label*="Einstellungen" i]',
+  'button[aria-label*="Настройки" i]',
   'button[title*="Settings" i]',
+  'button[title*="设置"]',
+  'button[title*="設定"]',
   '[role="button"][aria-label*="Settings" i]',
   '[role="button"][aria-label*="设置"]',
+  '[role="button"][aria-label*="設定"]',
+  '[role="button"][aria-label*="설정"]',
 ].join(', ');
 export const VIDEO_TRANSLATION_ACTIVE_CLASS = 'fluent-read-video-subtitle-active';
 export const VIDEO_DISPLAY_TRANSLATION_ONLY_CLASS = 'fluent-read-video-display-translation-only';
@@ -860,7 +878,9 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
     appliedAppearanceKeys.set(panel, cachedAppearance.key);
   }
   const availableWidth = Math.max(0, Math.min(playerWidth - 24, playerWidth * appearance.maxWidth / 100));
-  const baseFontSize = Math.min(Math.max(playerWidth * .022, 16), 30);
+  const baseFontSize = xPage && !fullscreen
+    ? Math.min(Math.max(playerWidth * .028, 12), 26)
+    : Math.min(Math.max(playerWidth * .022, 16), 30);
   const fontScale = appearance.fontScale / 100;
   setStyleIfChanged(panel, '--fluent-read-video-subtitle-font-size', `${baseFontSize * fontScale}px`);
 

@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {parseHTML} from 'linkedom';
 import {XHlsAudioReader} from '@/src/features/video-subtitle/content/hlsAudioRuntime';
 import {audioInit, videoInit} from './fixtures/hlsAudio';
 
@@ -273,5 +274,72 @@ describe('X 首页音轨恢复', () => {
 
     vi.stubGlobal('webkitAudioContext', undefined);
     expect(await reader.read(video, signal)).toBeNull();
+  });
+
+  it('resolves custom-thumbnail timeline videos via unique tweetId mapping and DOM thumbnail/permalink lookup', async () => {
+    const {reader, signal, fetcher} = fixture([]);
+    const mp4 = (id: string) => `https://video.twimg.com/ext_tw_video/${id}/pu/vid/sample.mp4`;
+    reader.rememberMedia(mp4('111'), 256_000, '186071111111');
+    reader.rememberMedia(mp4('222'), 256_000, '186072222222');
+    // 多视频推文映射到多个 mediaId 时保持保守拒绝，避免错配音轨。
+    reader.rememberMedia(mp4('333'), 256_000, '186073333333');
+    reader.rememberMedia(mp4('334'), 256_000, '186073333333');
+    fetcher.mockImplementation(async () => new Response(audioInit));
+
+    // 1. 通过 identity.statusUrl 中的 tweetId 精准定位自定义封面视频（无 poster）
+    const noPoster = {currentSrc: 'blob:x', src: '', poster: '', duration: 1} as HTMLVideoElement;
+    expect(await reader.read(noPoster, signal, {statusUrl: 'https://x.com/cerebras/status/186071111111'})).toHaveLength(16_000);
+    expect(fetcher.mock.calls[0][0]).toBe(mp4('111'));
+    expect(await reader.read(noPoster, signal, {tweetId: '186073333333'})).toBeNull();
+
+    // 2. 通过 DOM article permalink 自动提取 tweetId，同时支持无 poster 属性的 video
+    const domArticle = parseHTML('<!doctype html><body><article><a href="/about">about</a><a href="/cerebras/status/186072222222">post</a><div><video></video></div></article></body>');
+    const articleVideo = domArticle.document.querySelector('video')!;
+    Object.defineProperties(articleVideo, {currentSrc: {value: 'blob:x'}, src: {value: ''}, poster: {value: ''}, duration: {value: 1}});
+    fetcher.mockClear();
+    expect(await reader.read(articleVideo, signal)).toHaveLength(16_000);
+    expect(fetcher.mock.calls[0][0]).toBe(mp4('222'));
+
+    // 3. 通过兄弟 img 缩略图与内联 background-image 定位媒体 ID（忽略多视频容器）
+    const domImg = parseHTML('<!doctype html><body><div class="box"><img src="https://pbs.twimg.com/media/custom.jpg"><img src="https://pbs.twimg.com/ext_tw_video_thumb/111/pu/img/a.jpg"><video></video></div></body>');
+    const imgVideo = domImg.document.querySelector('video')!;
+    Object.defineProperties(imgVideo, {currentSrc: {value: 'blob:x'}, src: {value: ''}, poster: {value: ''}, duration: {value: 1}});
+    fetcher.mockClear();
+    expect(await reader.read(imgVideo, signal)).toHaveLength(16_000);
+    expect(fetcher.mock.calls[0][0]).toBe(mp4('111'));
+
+    const domBg = parseHTML('<!doctype html><body><div class="box"><div style="background: none"></div><div style="background-image: url(https://pbs.twimg.com/amplify_video_thumb/222/img/b.jpg)"></div><video></video></div></body>');
+    const bgVideo = domBg.document.querySelector('video')!;
+    Object.defineProperties(bgVideo, {currentSrc: {value: 'blob:x'}, src: {value: ''}, poster: {value: ''}, duration: {value: 1}});
+    fetcher.mockClear();
+    expect(await reader.read(bgVideo, signal)).toHaveLength(16_000);
+    expect(fetcher.mock.calls[0][0]).toBe(mp4('222'));
+
+    const multiVideoDom = parseHTML('<!doctype html><body><article><a href="/no-status">x</a><div class="box"><img src="https://pbs.twimg.com/ext_tw_video_thumb/111/pu/img/a.jpg"><video id="a"></video><video id="b"></video></div></article></body>');
+    const multiVideo = multiVideoDom.document.querySelector<HTMLVideoElement>('#a')!;
+    Object.defineProperties(multiVideo, {currentSrc: {value: 'blob:x'}, src: {value: ''}, poster: {value: ''}, duration: {value: 1}});
+    expect(await reader.read(multiVideo, signal)).toBeNull();
+  });
+
+  it('allows proportional audio/video duration drift on longer videos and bounds expanded LRU caches', async () => {
+    const {reader, video, signal, fetcher} = fixture([]);
+    Object.defineProperty(video, 'duration', {configurable: true, value: 60});
+    const longManifest = '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:62,\naudio.m4s\n#EXT-X-ENDLIST';
+    reader.remember(media('111'), longManifest);
+    const decode = vi.spyOn(FakeContext.prototype, 'decodeAudioData').mockResolvedValueOnce({
+      duration: 59.5, numberOfChannels: 1, sampleRate: 16_000, getChannelData: () => new Float32Array(16_000).fill(.04),
+    });
+    try {
+      expect(await reader.read(video, signal)).toHaveLength(16_000);
+    } finally { decode.mockRestore(); }
+
+    // 超过 LRU 上限时安全淘汰最早记录且不崩溃。
+    for (let i = 0; i < 260; i += 1) {
+      reader.rememberMedia(`https://video.twimg.com/ext_tw_video/${1000 + i}/pu/vid/v.mp4`, 128_000, String(100000 + i));
+    }
+    for (let i = 0; i < 50; i += 1) {
+      reader.remember(`https://video.twimg.com/ext_tw_video/${2000 + i}/pu/pl/a.m3u8`, manifest);
+    }
+    expect(fetcher).toHaveBeenCalled();
   });
 });

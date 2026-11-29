@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/video-ai/fullCapture.ts
  * 文件职责：执行完整视频 AI 字幕的独立音频读取、分窗识别和最终 cue 整理。
- * 主要内容：普通 HTML 流媒体可只读采集原播放音轨，优先由 AudioWorklet 在渲染线程采集 PCM（不可用或加载受阻时自动回退到 ScriptProcessorNode），在 playback 模式下以更短首窗（4.5 秒）与 8 秒稳态窗降低首条字幕延迟并在 Firefox mozCaptureStream 路径并行直通音频输出防止静音，以原始时间轴发布字幕，跳转或倍速变化作废请求、积压超过一分钟时停止，结束的片段不冒充整片缓存；支持 HLS PCM 注入、限额流式媒体读取、独立 30 秒分块存储以逐步释放已消费缓冲与可取消的 16 kHz 原生解码（兼容采样率回退及 subarray 安全切片）、可取消元数据等待的隐藏扫描副本、有界串行 Whisper 窗口、完整模式字幕整理和取消清理；解码返回先复核会话再读取 PCM，解码上下文的关闭握手不阻塞识别完成或扫描回退。
+ * 主要内容：普通 HTML 流媒体及缺失快速音轨源的 X MSE 媒体可只读采集原播放音轨，优先由 AudioWorklet 在渲染线程采集 PCM（不可用或加载受阻时自动回退到 ScriptProcessorNode），在 playback 模式下以更短首窗（4.5 秒）与 8 秒稳态窗降低首条字幕延迟并在 Firefox mozCaptureStream 路径并行直通音频输出防止静音，以原始时间轴发布字幕，跳转或倍速变化作废请求、积压超过一分钟时停止，结束的片段不冒充整片缓存；支持 HLS PCM 注入、限额流式媒体读取、独立 30 秒分块存储以逐步释放已消费缓冲与零拷贝 16 kHz 原生解码（兼容采样率回退）、快速解码模式对 base/small 启用 12 秒首窗 + 26 秒稳态自适应窗并跳过环境底噪静音窗以显著减少 Whisper 编码次数、可取消元数据等待的隐藏扫描副本、有界串行 Whisper 窗口、完整模式字幕整理和取消清理；解码返回先复核会话再读取 PCM，解码上下文的关闭握手不阻塞识别完成或扫描回退。
  * 模块边界：不得接管用户可见 video 的播放状态；页面源隔离由调用方通过选项注入。
  */
 import {
@@ -10,6 +10,7 @@ import {
   resampleToWhisperAudio,
 } from '@/src/features/video-subtitle/transcription';
 import {
+  isVideoAiAmbientSilence,
   measureVideoAiSpeechActivity,
   VIDEO_AI_SAMPLE_RATE,
   VideoAiStreamingResampler,
@@ -91,6 +92,8 @@ export interface VideoAiFullCaptureOptions {
   getIsolatedVideo?: (sourceVideo: HTMLMediaElement, sessionId: number) => Promise<HTMLMediaElement | null>;
   /** 不可复制的 HTML 流或长媒体只采集用户正在播放的音轨；不改变原媒体状态。 */
   capturePlayback?: (media: HTMLMediaElement) => boolean;
+  /** 快速音轨读取未命中后（例如桥接晚于页面 GraphQL 加载的 X MSE 视频），可安全回退到只读播放采集。 */
+  fallbackToPlayback?: (media: HTMLMediaElement) => boolean;
   /** 由扩展组合层提供的静态 AudioWorklet 地址；旧调用方可保留兼容采集器。 */
   pcmWorkletUrl?: string;
   getModel: () => unknown;
@@ -123,6 +126,10 @@ interface FullAudioWindow {
 const AUDIO_PROCESSOR_BUFFER_SIZE = 4_096;
 const FULL_TINY_WINDOW_MS = 10_000;
 const FULL_BASE_WINDOW_MS = 14_000;
+// Whisper 编码器始终按 30 秒满窗口计算；fast-decode 已有完整 PCM，base/small 用 12 秒首窗保证首字响应，
+// 后续使用 26 秒稳态窗将编码/IPC 轮次几乎减半。tiny 的 max_new_tokens 受限，继续保持 10 秒窗口。
+const FULL_FAST_BASE_FIRST_WINDOW_MS = 12_000;
+const FULL_FAST_BASE_STEADY_WINDOW_MS = 26_000;
 const PLAYBACK_FIRST_WINDOW_MS = 4_500;
 const PLAYBACK_STEADY_WINDOW_MS = 8_000;
 const FULL_WINDOW_OVERLAP_MS = 1_200;
@@ -466,7 +473,7 @@ export class VideoAiFullCaptureController {
       // captureStream，不改变它原本的时间轴和兼容性。
       this.options.onSessionStart?.(session);
       if (!this.isCurrentSession(session) || signal.aborted) return;
-      const playback = this.progress.captureMode === 'playback';
+      let playback = this.progress.captureMode === 'playback';
       const customAudio = !playback && this.options.getAudio
         ? await this.options.getAudio(video, signal)
         : null;
@@ -495,6 +502,13 @@ export class VideoAiFullCaptureController {
         });
         await this.finishCapture(session);
         return;
+      }
+
+      if (!playback && AudioContextClass && captureStreamFactory && this.options.fallbackToPlayback?.(video)) {
+        if (video.playbackRate !== 1) throw new Error('实时本地字幕需要 1 倍速播放，请调整倍速后重试');
+        playback = true;
+        this.expectedDurationMs = 0;
+        this.setProgress({captureMode: 'playback', durationMs: 0});
       }
 
       // 完整模式使用独立扫描副本；失败向用户显示重试入口，不能接管可见 video。
@@ -746,9 +760,7 @@ export class VideoAiFullCaptureController {
       // 浏览器不支持 16 kHz 时自动回退默认采样率并由下方重采样统一转换。
       decodeContext = createAudioContext(AudioContextClass, {sampleRate: VIDEO_AI_SAMPLE_RATE});
       const decoded = await Promise.race([
-        decodeContext.decodeAudioData(
-          encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength),
-        ),
+        decodeContext.decodeAudioData(encoded.buffer),
         interrupted,
       ]);
       // decode 与取消可在同一 turn 竞争；成功分支已赢得 race 也不代表会话仍有效。
@@ -1013,7 +1025,11 @@ export class VideoAiFullCaptureController {
     if (this.progress.captureMode === 'playback') {
       return this.fullWindowSequence === 0 ? PLAYBACK_FIRST_WINDOW_MS : PLAYBACK_STEADY_WINDOW_MS;
     }
-    return getWindowLengthMs(this.options.getModel());
+    const model = normalizeVideoLocalTranscriptionModel(this.options.getModel());
+    if (this.progress.captureMode === 'fast-decode' && model !== 'tiny') {
+      return this.fullWindowSequence === 0 ? FULL_FAST_BASE_FIRST_WINDOW_MS : FULL_FAST_BASE_STEADY_WINDOW_MS;
+    }
+    return getWindowLengthMs(model);
   }
 
   /** 音频继续扫描时也只启动一个 producer，不按整片时长扩张 Promise 链。 */
@@ -1126,7 +1142,7 @@ export class VideoAiFullCaptureController {
         sessionId: session,
       };
       let result: VideoAiTranscriptionResult = { text: '', segments: [] };
-      if (measureVideoAiSpeechActivity(window.pcm).active) {
+      if (!isVideoAiAmbientSilence(measureVideoAiSpeechActivity(window.pcm))) {
         result = await this.options.transcribe(chunk);
         if (result.skipped) throw new Error('本地视频 AI 完整识别请求被跳过，请重试');
       }

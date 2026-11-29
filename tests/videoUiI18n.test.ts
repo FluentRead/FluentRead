@@ -30,6 +30,7 @@ import {
 } from '@/src/features/video-subtitle/content/playerMenu';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import {refreshVideoUiAccessibility, refreshVideoUiText, clearRenderedVideoTranslation, deactivateNormalizedVideoCaption, readVideoPlaybackTimeMs} from '@/src/features/video-subtitle/content/ui';
+import {buildVideoSubtitleStyleText} from '@/src/features/video-subtitle/content/videoSubtitleStyles';
 import {VIDEO_LOCAL_TRANSCRIPTION_MODELS} from '@/src/features/video-subtitle/transcription';
 import {confirmVideoSubtitleExport} from '@/src/features/video-subtitle/content/exportPrompt';
 
@@ -1509,6 +1510,9 @@ describe('video player menu composition', () => {
     expect(() => renderVideoSourceStatus(menu, {enabled: true, source: 'none', cueCount: 0,
       checking: false, generating: false, translationFailed: false, canRegenerate: false}, 'zh-CN')).not.toThrow();
     const xMenu = createVideoPlayerMenu('zh-CN', true);
+    xMenu.querySelector('[data-action="toggle-ai-subtitle"]')!.remove();
+    expect(() => renderVideoSourceStatus(xMenu, {enabled: true, source: 'none', cueCount: 0,
+      checking: false, generating: false, translationFailed: false, canRegenerate: false}, 'zh-CN')).not.toThrow();
     xMenu.querySelector('.fluent-read-video-menu-tools')!.remove();
     expect(() => setVideoMenuToolsOpen(xMenu, true)).not.toThrow();
   });
@@ -1689,5 +1693,106 @@ describe('video player menu composition', () => {
     handleVideoMenuNavigation({key: 'ArrowRight', target: cancel, currentTarget: aiMenu, isTrusted: true,
       stopPropagation: vi.fn(), preventDefault: vi.fn()} as unknown as KeyboardEvent);
     expect(confirmFocus).toHaveBeenCalledOnce();
+  });
+
+  it('omits the sentence learning entry when allowSentenceLearning is false in both compact and full menus', () => {
+    const {document, HTMLElement} = parseHTML('<!doctype html><body></body>');
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('HTMLElement', HTMLElement);
+
+    const compactNoLearning = createVideoPlayerMenu('zh-CN', true, {allowSentenceLearning: false});
+    expect(compactNoLearning.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+    expect(compactNoLearning.querySelector('.fluent-read-video-menu-learning')).toBeNull();
+    expect(compactNoLearning.querySelector('[data-action="open-subtitle-tools"]')).not.toBeNull();
+    expect(compactNoLearning.querySelector('[data-mode="bilingual"]')).not.toBeNull();
+
+    const fullNoLearning = createVideoPlayerMenu('en-US', false, {allowSentenceLearning: false});
+    expect(fullNoLearning.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+    expect(fullNoLearning.querySelector('.fluent-read-video-menu-learning')).toBeNull();
+    expect(fullNoLearning.querySelector('[data-timing-row]')).not.toBeNull();
+    expect(fullNoLearning.querySelector('[data-native-fullscreen-hint]')).not.toBeNull();
+
+    const compactDefault = createVideoPlayerMenu('zh-CN', true);
+    expect(compactDefault.querySelector('[data-action="open-sentence-learning"]')).not.toBeNull();
+  });
+
+  it('uses an ultra-compact icon-driven layout on X without redundant prose and routes bilingual order into tools', () => {
+    const {document, HTMLElement} = parseHTML('<!doctype html><body></body>');
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('HTMLElement', HTMLElement);
+
+    const menu = createVideoPlayerMenu('zh-CN', true, {allowSentenceLearning: false, platform: 'x'});
+    expect(menu.dataset.platform).toBe('x');
+    expect(menu.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+    const toolsToggle = menu.querySelector<HTMLButtonElement>('[data-action="open-subtitle-tools"]')!;
+    expect(toolsToggle.closest('.fluent-read-video-menu-title')).not.toBeNull();
+    expect(toolsToggle.classList.contains('fluent-read-video-menu-tools-toggle')).toBe(true);
+    expect(toolsToggle.getAttribute('aria-label')).toBe('字幕选项');
+    expect(menu.querySelector('.fluent-read-video-menu-watch .fluent-read-video-menu-order-setting')).toBeNull();
+    expect(menu.querySelector('.fluent-read-video-menu-tools .fluent-read-video-menu-order-setting')).not.toBeNull();
+
+    const sourceGroup = menu.querySelector<HTMLElement>('.fluent-read-video-menu-source')!;
+    const sourceHint = menu.querySelector<HTMLElement>('[data-source-hint]')!;
+    const baseState = {
+      enabled: true,
+      source: 'none' as const,
+      cueCount: 0,
+      checking: false,
+      generating: false,
+      translationFailed: false,
+      canRegenerate: false,
+      canChooseModel: false,
+    };
+
+    // 空闲无字幕时隐藏多余提示语和状态块，只留模式与 AI 识别按钮；标题栏选项按钮因双语顺序常驻工具页仍可用。
+    renderVideoSourceStatus(menu, baseState, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(true);
+    expect(sourceHint.hidden).toBe(true);
+    expect(sourceHint.textContent).toBe('');
+    expect(toolsToggle.hidden).toBe(false);
+
+    // 关闭状态不重复展示“字幕已关闭”，同时收起工具按钮。
+    renderVideoSourceStatus(menu, {...baseState, enabled: false}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(true);
+    expect(toolsToggle.hidden).toBe(true);
+
+    // 正在生成 AI 字幕时不重复展示“正在生成字幕”，但若当前存在翻译失败仍需显示错误与重试。
+    renderVideoSourceStatus(menu, {...baseState, generating: true}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(true);
+    renderVideoSourceStatus(menu, {...baseState, generating: true, translationFailed: true}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(false);
+
+    // 缓存检查中、已加载字幕、或翻译失败时显示精简状态。
+    renderVideoSourceStatus(menu, {...baseState, checking: true}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(false);
+    renderVideoSourceStatus(menu, {...baseState, source: 'native', cueCount: 18}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(false);
+    expect(sourceHint.hidden).toBe(true);
+    renderVideoSourceStatus(menu, {...baseState, source: 'ai', cueCount: 6, translationFailed: true}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(false);
+    expect(sourceHint.hidden).toBe(false);
+    expect(sourceHint.textContent).toBe('这句翻译失败');
+
+    // 模型确认视图下键盘导航跳过标题栏中的工具切换图标。
+    menu.hidden = false;
+    renderVideoModelPrompt(menu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: ['tiny'], recommended: 'base', selected: 'tiny'}, 'zh-CN');
+    const closeBtn = menu.querySelector<HTMLButtonElement>('[data-action="close-menu"]')!;
+    const toolsFocus = vi.spyOn(toolsToggle, 'focus');
+    handleVideoMenuNavigation({key: 'ArrowUp', target: closeBtn, currentTarget: menu, isTrusted: true,
+      stopPropagation: vi.fn(), preventDefault: vi.fn()} as unknown as KeyboardEvent);
+    expect(toolsFocus).not.toHaveBeenCalled();
+
+    const css = buildVideoSubtitleStyleText({
+      aiCaptionContainerId: 'a', captionSegmentClass: 'b', translationLayerId: 'c', subtitleScrollHostId: 'd',
+      subtitlePanelId: 'e', subtitlePanelActiveClass: 'f', translationOverlayId: 'g', normalizedCaptionOverlayId: 'h',
+      readingOverlayId: 'i', displayTranslationOnlyClass: 'j', karaokeUnitClass: 'k', karaokeStateAttribute: 'l',
+      karaokeTextAttribute: 'm', karaokeFillProperty: 'n', normalizedCaptionActiveClass: 'o', displayOriginalOnlyClass: 'p',
+      displayHiddenClass: 'q', nativeCaptionHiddenClass: 'r', normalizedCaptionClass: 's', nativeCueHiddenClass: 't',
+      translationButtonId: 'u', playerProgressAttribute: 'v', translationActiveClass: 'w', playerStatusAttribute: 'x',
+      fallbackControlsClass: 'y', playerHostClass: 'z', playerActiveAttribute: 'aa', translationMenuId: 'ab',
+    });
+    expect(css).toContain('#ab[data-platform="x"]:not([data-presentation="viewport"])');
+    expect(css).toContain('width: min(224px, calc(100% - 12px))');
+    expect(css).toContain('.fluent-read-video-menu-tools-toggle');
   });
 });

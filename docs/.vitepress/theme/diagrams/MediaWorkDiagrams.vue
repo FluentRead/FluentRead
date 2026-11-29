@@ -68,7 +68,7 @@ const imageSteps = computed(() => [
 const videoPlatforms = computed(() => [
   { name: 'YouTube', native: true, aiAsr: false, study: true, exportable: true },
   { name: t('哔哩哔哩 (普通/分P)', 'Bilibili (Standard/Multi-P)'), native: true, aiAsr: true, study: true, exportable: true },
-  { name: 'X (Twitter)', native: true, aiAsr: true, study: true, exportable: true },
+  { name: 'X (Twitter)', native: true, aiAsr: true, study: false, exportable: true },
   { name: 'Udemy / edX / Coursera', native: true, aiAsr: false, study: true, exportable: true },
   { name: 'Google Meet / Teams / Zoom', native: true, aiAsr: false, study: false, exportable: false },
   { name: t('普通网页 HTML 音视频', 'Standard HTML audio/video'), native: true, aiAsr: true, study: true, exportable: true },

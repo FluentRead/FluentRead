@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/runtime.ts
- * 文件职责：装配 HTML 音视频、站点视频及会议字幕运行时，并协调 YouTube/X 原生字幕、FluentRead 原文与双语显示层、目标语言人工轨、逐条翻译、校时、菜单、完整句学习与下载；挂载后接收 YouTube 桥回放的早到时间轴；菜单关闭字幕时保留播放器入口，设置中心关闭功能时移除入口；独立管理 YouTube 播放器的原生字幕隐藏所有权，切句不释放，离开或关闭功能时恢复。
- * 主要内容：挂载原句学习与共享读音会话的独立本地读音控制器，预取后续句读音，原文变化立即作废旧读音，字幕隐藏或关闭取消请求；读音开关复用既有配置与菜单并保持仅译文模式语义，说明与下载可独立展开，Escape 逐层关闭且菜单关闭重置临时展开状态；双语顺序复用现有外观配置即时保存与重排，不重发翻译；翻译失败与限流冷却状态通过菜单与入口状态指示提供一键重试，原始轨拉取采用有界指数退避，seek 抢占取消过期在途预取，后台不可见时暂停 1Hz 轮询并在缺失 rVFC 时平滑回退 rAF；跨浏览器统一标准/WebKit 全屏与画中画原生轨同步。
+ * 文件职责：装配 HTML 音视频、站点视频及会议字幕运行时，并协调 YouTube/X 原生字幕、FluentRead 原文与双语显示层、目标语言人工轨、逐条翻译、校时、菜单、非 X 站点的完整句学习与下载；挂载后接收 YouTube 桥回放的早到时间轴；菜单关闭字幕时保留播放器入口，设置中心关闭功能时移除入口；独立管理 YouTube 播放器的原生字幕隐藏所有权，切句不释放，离开或关闭功能时恢复。
+ * 主要内容：挂载原句学习与共享读音会话的独立本地读音控制器，预取后续句读音，原文变化立即作废旧读音，字幕隐藏或关闭取消请求；读音开关复用既有配置与菜单并保持仅译文模式语义，说明与下载可独立展开，Escape 逐层关闭且菜单关闭重置临时展开状态；双语顺序复用现有外观配置即时保存与重排，不重发翻译；X 信息流跨视频切换保留同站公开媒体 LRU 候选并在原生字幕匹配中计入已识别缩略图与媒体 ID，快速音轨缺失时允许 MSE 媒体安全回退到只读播放采集，AI 字幕发布后立即触发预翻译；翻译失败与限流冷却状态通过菜单与入口状态指示提供一键重试，原始轨拉取采用有界指数退避，seek 抢占取消过期在途预取，后台不可见时暂停 1Hz 轮询并在缺失 rVFC 时平滑回退 rAF；跨浏览器统一标准/WebKit 全屏与画中画原生轨同步。
  * 模块边界：本文件只在 content 页面编排，同视频底控的局部显隐订阅与字幕布局共用帧调度，帧内只校准已展开的菜单；关闭时保留入口状态，打开时一次同步内容、宿主和焦点；完整 AI 字幕缓存请求与提交身份由 subtitleSession 拥有，requestSession 将完整采集映射为后台单流的唯一请求代际；采集资源仍归 fullCapture，不拦截 fetch/XHR 也不实现翻译 provider，翻译经统一 service client。
  */
 import {createHtmlMediaHost, mountWhenHtmlMediaPresent} from './htmlMedia';
@@ -80,7 +80,7 @@ import {
 import {validateYoutubeTimedTextMessage} from './youtubeTimedTextMessage';
 import {YOUTUBE_BRIDGE_REPLAY_EVENT} from './youtubeTimedTextBridgeCore';
 import {getVideoPretranslationWindowMs} from './serviceProfile';
-import {parseXVideoBridgeMessage} from './xVideoSubtitleData';
+import {isSameXVideoPage, parseXVideoBridgeMessage, X_VIDEO_MEDIA_RESOURCES_MESSAGE} from './xVideoSubtitleData';
 import {
   normalizeVideoLocalTranscriptionModel,
   normalizeVideoAiRecognitionMetadata,
@@ -184,7 +184,7 @@ function mountVideoSubtitleRuntime(): () => void {
   if (!isSupportedVideoPage() && !isXHostPage()) return () => undefined;
 
   const style = installVideoSubtitleStyle();
-  style.textContent += sentenceLearningStyles;
+  if (!isXVideoPage()) style.textContent += sentenceLearningStyles;
   let destroyed = false;
   let generation = 0;
   let lastSource = '';
@@ -232,7 +232,7 @@ function mountVideoSubtitleRuntime(): () => void {
     load: async () => (await import('../ui/VideoSentenceLearning.vue')).default,
     mount: (view, host, props) => {const app = createApp({render: () => h(view, props)}); app.mount(host); return () => app.unmount();},
     readTarget: () => {const target = playerLocator.getTarget(); return target?.video === observedVideo ? target : null;},
-    canOpen: () => !destroyed && canReadVideo() && (!isAiFullActive() || aiFullPhase === 'ready' || aiFullProgress.captureMode === 'playback'),
+    canOpen: () => !destroyed && !isXVideoPage() && canReadVideo() && (!isAiFullActive() || aiFullPhase === 'ready' || aiFullProgress.captureMode === 'playback'),
     readProps: ({video}, onClose) => shallowReactive<MutableVideoSentenceLearningProps>({...getVideoLearningSource(video, window.location, document), video, cues: reading.sourceContext.getCues(),
       sourceLanguage: reading.sourceContext.getLanguage() || config.from, targetLanguage: config.to, onClose, readingSession: reading.session,
       translate: (text, signal) => isVideoSubtitleInTargetLanguage(text, config.to)
@@ -612,14 +612,15 @@ function mountVideoSubtitleRuntime(): () => void {
 
   const handleXSubtitleResourceMessage = (event: MessageEvent) => {
     if (event.source !== window || event.origin !== window.location.origin || !isXVideoPage()) return;
+    const isMediaMessage = (event.data as {type?: unknown} | null)?.type === X_VIDEO_MEDIA_RESOURCES_MESSAGE;
     const data = parseXVideoBridgeMessage(event.data, {
-      matchesPage: href => getVideoPageKey(href) === videoPageKey,
-      mediaSource: `${observedMediaSource} ${(observedVideo as HTMLVideoElement | null)?.poster || ''}`,
+      matchesPage: href => isMediaMessage ? isSameXVideoPage(href, window.location.href) : getVideoPageKey(href) === videoPageKey,
+      mediaSource: `${observedMediaSource} ${(observedVideo as HTMLVideoElement | null)?.poster || ''} ${observedMediaIdentity?.poster || ''} ${observedMediaIdentity?.mediaId || ''}`,
       videoCount: () => document.querySelectorAll('video').length,
     });
     if (!data) return;
     if (data.kind === 'media') {
-      for (const variant of data.variants) hlsAudio.rememberMedia(variant.url, variant.bitrate);
+      for (const variant of data.variants) hlsAudio.rememberMedia(variant.url, variant.bitrate, variant.tweetId);
       return;
     }
     // 音轨读取器按媒体 ID 选择候选；MSE 使用海报的媒体 ID 关联，避免混入推荐视频。
@@ -741,7 +742,7 @@ function mountVideoSubtitleRuntime(): () => void {
       regenerateAiRequested = false;
       stopFullAiSubtitleGeneration();
       xSubtitleLoader.reset();
-      hlsAudio.reset();
+      // 保留同页 X 时间线捕获到的公开媒体/清单 LRU 缓存，避免在信息流视频间切换时丢失其余视频的音轨候选。
       xSubtitleCues = [];
       aiCues = [];
       capturedSubtitleTracks.clear();
@@ -819,7 +820,7 @@ function mountVideoSubtitleRuntime(): () => void {
     aiCaptureError = '';
     syncXVideoCaptionSource();
     scheduleUpdate();
-    schedulePretranslation();
+    schedulePretranslation(true);
     updatePlayerUiState();
   };
 
@@ -844,6 +845,7 @@ function mountVideoSubtitleRuntime(): () => void {
     getVideo: () => observedVideo,
     capturePlayback: media => isHtmlMediaPage() && (Boolean(media.srcObject) || /^blob:/i.test(media.currentSrc || media.src)
       || /\.m3u8(?:[?#]|$)/i.test(media.currentSrc || media.src) || !Number.isFinite(media.duration) || media.duration > 1200),
+    fallbackToPlayback: media => isXVideoPage() && (Boolean(media.srcObject) || /^blob:/i.test(media.currentSrc || media.src)),
     getModel: activeRecognitionModel,
     isSupported: () => !destroyed && isMediaSubtitlePage(),
     transcribe: transcribeAiAudioChunk,

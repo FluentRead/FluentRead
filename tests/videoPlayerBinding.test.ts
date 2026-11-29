@@ -1542,6 +1542,52 @@ describe('X controls delayed mounting', () => {
     binding.destroy();
     expect(controls.querySelectorAll('button')).toHaveLength(2);
   });
+
+  it('never creates a corner fallback on X timeline wrappers or x.com hosts before native controls mount, and recognizes localized controls', () => {
+    // 场景 1：信息流外层包装不含 data-testid="videoPlayer"，仅内部包裹 videoPlayer
+    const wrapped = createFixture('<article><div class="player"><a href="/cerebras/status/1/video/1"></a><div data-testid="videoPlayer"><video></video></div></div></article>');
+    const wrappedCreateButton = vi.fn(() => wrapped.document.createElement('button'));
+    const wrappedBinding = createVideoPlayerBinding({
+      document: wrapped.document,
+      locator: wrapped.locator,
+      getState: () => ({enabled: true}),
+      createButton: wrappedCreateButton,
+    });
+    wrapped.player.dispatchEvent(new wrapped.window.Event('pointerover', {bubbles: true}));
+    expect(wrappedCreateButton).not.toHaveBeenCalled();
+    expect(wrapped.player.querySelector('.fluent-read-video-controls')).toBeNull();
+    const jpControls = wrapped.document.createElement('div');
+    jpControls.innerHTML = '<button aria-label="設定"></button><button aria-label="フルスクリーン"></button>';
+    wrapped.player.querySelector('[data-testid="videoPlayer"]')!.appendChild(jpControls);
+    wrappedBinding.sync();
+    expect(wrappedCreateButton).toHaveBeenCalledTimes(1);
+    expect(jpControls.children[1]).toBe(wrappedCreateButton.mock.results[0].value);
+    jpControls.remove();
+    wrappedBinding.sync();
+    expect(wrapped.player.querySelector('.fluent-read-video-controls')).toBeNull();
+    wrappedBinding.destroy();
+
+    // 场景 2：x.com 域名下无 data-testid="videoPlayer" 的播放器同样等待原生控制栏
+    const hostX = createFixture('<div class="player"><video></video></div>');
+    Object.defineProperty(hostX.window, 'location', {configurable: true, value: new URL('https://x.com/home')});
+    const hostCreateButton = vi.fn(() => hostX.document.createElement('button'));
+    const hostBinding = createVideoPlayerBinding({
+      document: hostX.document,
+      locator: hostX.locator,
+      getState: () => ({enabled: true}),
+      createButton: hostCreateButton,
+    });
+    hostX.player.dispatchEvent(new hostX.window.Event('pointerover', {bubbles: true}));
+    expect(hostCreateButton).not.toHaveBeenCalled();
+    expect(hostX.player.querySelector('.fluent-read-video-controls')).toBeNull();
+    const koControls = hostX.document.createElement('div');
+    koControls.innerHTML = '<button aria-label="설정"></button><button aria-label="전체 화면"></button>';
+    hostX.player.appendChild(koControls);
+    hostBinding.sync();
+    expect(hostCreateButton).toHaveBeenCalledTimes(1);
+    expect(koControls.children[1]).toBe(hostCreateButton.mock.results[0].value);
+    hostBinding.destroy();
+  });
 });
 
 it('controls observer ignores unrelated and owned mutations and rebinds host controls', () => {

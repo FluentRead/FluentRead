@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/hlsAudio.ts
  * 文件职责：从 X 播放器已请求的 HLS 清单读取完整音轨，避免按视频时长实时扫描。
- * 主要内容：优先音频 rendition、保留同清单内的备用变体，先校验 fMP4 初始化段中的音频轨，再按原顺序并发读取媒体段（单段 8 秒超时并对 429/5xx 及网络瞬时故障在剩余总预算内有界抖动重试，失败自动归还已计字节）；响应头拒绝即释放未读流，读取取消不依赖底层清理完成，并严格限制大小与取消范围。
+ * 主要内容：优先音频 rendition、保留同清单内的备用变体，先校验 fMP4 初始化段中的音频轨，再按原顺序高并发读取媒体段（最多 6 路并发，单段 8 秒超时并对 429/5xx 及网络瞬时故障在剩余总预算内有界抖动重试，失败自动归还已计字节）；响应头拒绝即释放未读流，读取取消不依赖底层清理完成，并严格限制大小与取消范围。
  * 模块边界：不解密媒体、不访问页面凭据、不操作播放器；fetch 由调用方注入，解码由独立浏览器音频适配器执行。
  */
 import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
@@ -159,7 +159,7 @@ export async function readXHlsAudio(
     initialManifest: string,
     signal: AbortSignal,
     fetchResource: (url: string, options: {signal: AbortSignal; credentials: 'omit'}) => Promise<Response>,
-): Promise<{bytes: Uint8Array; durationMs: number} | null> {
+): Promise<{bytes: Uint8Array<ArrayBuffer>; durationMs: number} | null> {
     const scope = new AbortController();
     const abortScope = () => scope.abort();
     const unlinkScope = linkAbortSignal(signal, scope);
@@ -186,7 +186,7 @@ export async function readXHlsAudio(
             requestScope.abort();
         }
     };
-    const readManifest = async (manifestUrl: string, text: string, depth: number): Promise<{bytes: Uint8Array; durationMs: number} | null> => {
+    const readManifest = async (manifestUrl: string, text: string, depth: number): Promise<{bytes: Uint8Array<ArrayBuffer>; durationMs: number} | null> => {
         if (scope.signal.aborted || depth > 3 || visited.has(manifestUrl) || attempts >= 12) return null;
         visited.add(manifestUrl);
         attempts += 1;
@@ -272,7 +272,8 @@ export async function readXHlsAudio(
                     results[next] = await readSegment(segments[next]);
                 }
             };
-            try { await Promise.all([worker(), worker(), worker()]); }
+            const workerCount = Math.min(6, Math.max(1, segments.length - 1));
+            try { await Promise.all(Array.from({length: workerCount}, worker)); }
             catch (error) { mediaScope.abort(); throw error; }
             if (mediaScope.signal.aborted) return null;
             const bytes = new Uint8Array(total);

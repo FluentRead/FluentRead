@@ -196,10 +196,10 @@ export function encodeVideoAiPcm16Base64(audio: Float32Array): string {
     view.setInt16(index * 2, value, true);
   }
 
-  let binary = '';
-  const chunkSize = 4_096;
+  const parts: string[] = [];
+  const chunkSize = 8_192;
   for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+    parts.push(String.fromCharCode(...bytes.subarray(index, index + chunkSize)));
   }
-  return btoa(binary);
+  return btoa(parts.join(''));
 }

@@ -66,12 +66,12 @@ Vite 内置的 CommonJS 26 默认自动判断条件 require；同一 CryptoJS �
 ## 发版步骤
 
 1. 在正常 PR 中更新根 `package.json.version`，按需更新独立组件版本，合入 `main`。
-2. 获取最新 `main`，核对提交，然后创建并推送对应标签。例如版本已更新至 `0.0.41` 时：
+2. 获取最新 `main`，核对提交，然后创建并推送对应标签。例如版本已更新至 `0.0.43` 时：
 
 ```sh
 git fetch origin
-git tag -a v0.0.41 origin/main -m 'FluentRead 0.0.41'
-git push origin refs/tags/v0.0.41
+git tag -a v0.0.43 origin/main -m 'FluentRead 0.0.43'
+git push origin refs/tags/v0.0.43
 ```
 
 3. 在 Actions 查看 `Release packages`。测试及所有构建成功后，流程先创建草稿并上传全部附件，再发布完整 Release；途中失败保留草稿，不提前公开残缺版本。
@@ -89,7 +89,7 @@ git push origin refs/tags/v0.0.41
 
 ```sh
 node --test --test-concurrency=1 tests/release*.test.mjs
-node scripts/release/manifest.mjs --check --tag v0.0.41
+node scripts/release/manifest.mjs --check --tag v0.0.43
 ```
 
 打包器只收集已构建且通过相应验证的产物，例如 `node scripts/release/bundle.mjs --target chrome`；不会自动构建或发布。临时目录统一为 `reports/release/`，已加入 Git 忽略并从 Firefox 源码 ZIP 排除，避免本地再次打包时夹带旧安装包。

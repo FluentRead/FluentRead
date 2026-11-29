@@ -5,7 +5,7 @@
  * 模块边界：样式只对应 PopupApp 的 DOM 和受控第三方组件，不决定配置值、能力可用性或消息行为；跨页面 token 在 src/ui/styles，Options/文档页各自维护页面样式。
  * 极矮视口：服务选择的返回、搜索、清除与关闭复用原节点并排，隐藏装饰留白而不缩小操作区，输入状态与整页遮罩保持；触屏语言选择使用独立 portal 标记，46px 控件与 16px 输入避免继续沿用桌面紧凑尺寸，列表随可见高度收缩并给关闭入口让位。
  * 品牌触屏：coarse 指针或已确认的 Firefox Android Popup 为官网链接提供居中的 46px 命中区，内部图标保持 32px，桌面链接仍随 32px 图标紧凑排布，不使用外扩重叠区域。
- * 快捷层级：悬停和划词标题与开关共用一行并保留独立关闭按钮，说明只承载实际作用范围；圈选快捷键集中在示意中，服务摘要不保留数量徽标的空间。
+ * 快捷层级：悬停和划词标题与开关共用一行并保留独立关闭按钮，说明只承载实际作用范围；圈选快捷键集中在示意中，服务摘要右侧叠放已分配服务图标（最多 4 个槽位，超出以 +N 计数徽标表示）。
  * 顶部入口：赞赏与侧边栏使用紧凑图标及悬停提示，侧边栏不再占用翻译卡片的独立行，触屏仍保留命中面积。
  */
 @import "../../ui/styles/feedback.css";
@@ -698,9 +698,10 @@ footer button { font-weight: 500; color: var(--muted); }
 .provider-summary-model { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.4; }
 .provider-summary:hover, .provider-summary[aria-expanded="true"] { color: var(--brand-strong); border-color: color-mix(in srgb, var(--brand) 42%, var(--line)); background: var(--brand-soft); }
 .provider-summary:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
-.provider-summary-icons { display: flex; flex: none; align-items: center; padding-left: 6px; }
-.provider-avatar { display: grid; place-items: center; width: 29px; height: 29px; margin-left: -6px; border: 2px solid var(--surface); border-radius: 50%; background: var(--surface-soft); }
-.provider-avatar :is(.service-icon) { width: 23px; height: 23px; border-radius: 50%; }
+.provider-summary-icons { display: flex; flex: none; align-items: center; padding-left: 7px; }
+.provider-avatar { display: grid; place-items: center; width: 28px; height: 28px; margin-left: -7px; border: 2px solid var(--surface); border-radius: 50%; overflow: hidden; background: var(--surface-soft); }
+.provider-avatar :is(.service-icon, .service-brand-icon) { width: 100%; height: 100%; border-radius: 50%; }
+.provider-overflow { font-size: 10px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .provider-summary-chevron { margin-left: 7px; font-size: 19px; color: var(--muted); }
 .drawer-heading { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
 .drawer-heading-copy { flex: 1; min-width: 0; }

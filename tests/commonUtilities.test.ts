@@ -102,15 +102,17 @@ describe('语义化公共工具', () => {
         expect(shouldSkipTranslationForTarget(value, target)).toBe(expected);
     });
 
-    it('未知目标或不足以统计判定的文本会 fail-open', () => {
+    it('未知目标或不足以统计判定的短文本会 fail-open，完整短句仍应识别并跳过', () => {
         const longEnglish = 'This is a deliberately long English paragraph with enough alphabetic characters for reliable language detection.';
         const shortEnglish = 'This ordinary English sentence stays below threshold.';
+        const ambiguousShort = 'Short note.';
 
         expect(shouldSkipTranslationForTarget(longEnglish, 'und')).toBe(false);
         expect(shouldSkipTranslationForTarget(longEnglish, 'unknown')).toBe(false);
         expect(detectlang(shortEnglish)).toBe('en');
         expect(shortEnglish.match(/\p{L}/gu)?.length).toBeLessThan(50);
-        expect(shouldSkipTranslationForTarget(shortEnglish, 'en')).toBe(false);
+        expect(shouldSkipTranslationForTarget(shortEnglish, 'en')).toBe(true);
+        expect(shouldSkipTranslationForTarget(ambiguousShort, 'en')).toBe(false);
     });
 
     it('只对至少五十个字母且统计语言匹配的长文本跳过', () => {

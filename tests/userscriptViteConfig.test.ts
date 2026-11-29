@@ -1680,7 +1680,7 @@ describe('userscript lossless Unicode character data', () => {
         expect(entries).toHaveLength(46);
         // 提取前四组功能词原始字符串的摘要；按导出名排序，不依赖 module namespace 的枚举实现。
         expect(createHash('sha256').update(JSON.stringify(entries)).digest('hex'))
-            .toBe('998dc8f897b31a8b91eaaec8ffe4e563b513fe856a6f91d8d528209d90f15ca1');
+            .toBe('e2a6abd021fc205a54dd453226cd878fc3da518ee6000a4f39eb180b6385e9a1');
         const transformed = createPlugin().transform(readFileSync(wordDataPath, 'utf8'), wordDataPath)!;
         vi.stubGlobal('pako', {ungzip});
         try {

@@ -2,7 +2,7 @@
  * @file src/core/language/codes.ts
  *
  * 文件职责：统一解析与比较 FluentRead 使用的语言标签，让配置目标语言、排除语言、检测器结果和旧别名落到同一套规范代码上。
- * 主要内容：按 BCP 47 结构解析主语言、扩展语言、脚本、地区、变体与扩展段，完整校验扩展/私有段和重复子标签，兼容下划线、大小写和旧式 zh-CHS/zh-CHT；把 ISO 639-2/B、ISO 639-3 个体语言码、宏语言成员及已废弃代码映射为两字母或保留的三字母代码；中文按脚本或地区确定简繁，配置中的裸 zh 沿用简体默认值，检测器给出的裸 zh/cmn 保持书写体系未知；非默认脚本（如 sr-Latn）保留在规范代码中。可核对的公开符号包括 parseLanguageTag、normalizeLanguageCode、normalizeDetectedLanguageCode、isLanguageCodeMatch、resolveChineseScriptFromSubtags。
+ * 主要内容：按 BCP 47 结构解析主语言、扩展语言、脚本、地区、变体与扩展段，仅在遇到变体或扩展段时惰性分配集合，完整校验扩展/私有段和重复子标签，兼容下划线、大小写和旧式 zh-CHS/zh-CHT；把 ISO 639-2/B、ISO 639-3 个体语言码、宏语言成员及已废弃代码映射为两字母或保留的三字母代码；中文按脚本或地区确定简繁，配置中的裸 zh 沿用简体默认值，检测器给出的裸 zh/cmn 保持书写体系未知；非默认脚本（如 sr-Latn）保留在规范代码中；对长度不超过 64 的字符串规范化结果做有界记忆化（上限 256）。可核对的公开符号包括 parseLanguageTag、normalizeLanguageCode、normalizeDetectedLanguageCode、isLanguageCodeMatch、resolveChineseScriptFromSubtags。
  * 模块边界：本文件属于 core 纯算法，只处理语言标签字符串，不识别文本语言、不读取配置或浏览器语言，也不负责供应商专属语言码映射；非法、未知与 auto/und 类值一律返回空代码，由调用方按“无法确认”处理。
  */
 
@@ -93,8 +93,8 @@ export function parseLanguageTag(value: unknown): ParsedLanguageTag | undefined 
     const chinese = (LANGUAGE_ALIASES[tag.language] ?? tag.language) === 'zh';
 
     let variantsStarted = false;
-    const variants = new Set<string>();
-    const extensions = new Set<string>();
+    let variants: Set<string> | undefined;
+    let extensions: Set<string> | undefined;
     for (; index < subtags.length; index += 1) {
         const subtag = subtags[index]!;
         const lower = subtag.toLowerCase();
@@ -102,8 +102,8 @@ export function parseLanguageTag(value: unknown): ParsedLanguageTag | undefined 
         // 扩展与私有段不影响阅读语言，但必须校验整段，不能把 en-u 或 en-x- 当成可信 en。
         // RFC 5646 §2.1/§2.2.6：扩展至少一段 2–8 位；x 后至少一段 1–8 位且消费余下全部内容。
         if (/^[a-z\d]$/iu.test(subtag)) {
-            if (extensions.has(lower)) return undefined;
-            extensions.add(lower);
+            if (extensions?.has(lower)) return undefined;
+            (extensions ??= new Set()).add(lower);
             const privateUse = lower === 'x';
             const start = ++index;
             while (index < subtags.length && (privateUse || !/^[a-z\d]$/iu.test(subtags[index]!))) {
@@ -129,8 +129,8 @@ export function parseLanguageTag(value: unknown): ParsedLanguageTag | undefined 
             continue;
         }
         if (/^(?:[a-z\d]{5,8}|\d[a-z\d]{3})$/iu.test(subtag)) {
-            if (variants.has(lower)) return undefined;
-            variants.add(lower);
+            if (variants?.has(lower)) return undefined;
+            (variants ??= new Set()).add(lower);
             variantsStarted = true;
             continue;
         }
@@ -165,19 +165,41 @@ function normalizeParsedTag(tag: ParsedLanguageTag, bareChineseDefault: ChineseS
     return language;
 }
 
+const NORMALIZE_CACHE_LIMIT = 256;
+const NORMALIZE_CACHE_MAX_LENGTH = 64;
+const configuredCodeCache = new Map<string, string>();
+const detectedCodeCache = new Map<string, string>();
+
+function normalizeCached(
+    cache: Map<string, string>,
+    value: unknown,
+    bareChineseDefault: ChineseScriptSubtag | undefined,
+): string {
+    const cacheable = typeof value === 'string' && value.length <= NORMALIZE_CACHE_MAX_LENGTH;
+    if (cacheable) {
+        const cached = cache.get(value);
+        if (cached !== undefined) return cached;
+    }
+    const tag = parseLanguageTag(value);
+    const normalized = tag ? normalizeParsedTag(tag, bareChineseDefault) : '';
+    if (cacheable) {
+        if (cache.size >= NORMALIZE_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+        cache.set(value, normalized);
+    }
+    return normalized;
+}
+
 /**
  * 规范化配置中的目标语言、排除语言或服务返回的语言标签。
  * 裸 zh 沿用历史简体默认值；返回空字符串表示非法、未知或 auto 类取值，不能参与匹配。
  */
 export function normalizeLanguageCode(value: unknown): string {
-    const tag = parseLanguageTag(value);
-    return tag ? normalizeParsedTag(tag, 'Hans') : '';
+    return normalizeCached(configuredCodeCache, value, 'Hans');
 }
 
 /** 规范化检测器输出：裸 zh/cmn 只能证明是中文，书写体系保持未知的 zh。 */
 export function normalizeDetectedLanguageCode(value: unknown): string {
-    const tag = parseLanguageTag(value);
-    return tag ? normalizeParsedTag(tag, undefined) : '';
+    return normalizeCached(detectedCodeCache, value, undefined);
 }
 
 /**

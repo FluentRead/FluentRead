@@ -1,7 +1,7 @@
 /**
  * @file src/features/full-page-translation/content/liveTextTranslation.ts
  * 文件职责：按候选类型、展示模式和识别范围选择文本槽请求，保留异步提交所需的来源与译文快照。
- * 主要内容：合并当前范围的网站禁译覆盖，精确相同译文和有同目标语言证据的排版回显保留原文且不重复展示；冻结整个请求与回退链路的配置，为正文双语构造文本快照，对可无损拍平的多槽候选重建整段原文并整块请求、整段译文回填首个槽位，为交互控件和仅译文模式构造带前后缀的实时 Text 槽结果，为按钮型 input 构造属性替换结果，统一传递取消、重试、范围与会话参数。
+ * 主要内容：合并当前范围的网站禁译覆盖，精确相同译文和有同目标或排除语言证据的排版回显保留原文且不重复展示；冻结整个请求与回退链路的配置，为正文双语构造文本快照，对可无损拍平的多槽候选重建整段原文并整块请求、整段译文回填首个槽位，对含行内代码或其他无法拍平的多槽候选在逐槽回退前完成整段语言预检跳过，为交互控件和仅译文模式构造带前后缀的实时 Text 槽结果，为按钮型 input 构造属性替换结果，统一传递取消、重试、范围与会话参数。
  * 模块边界：本文件不管理 DOM 状态、不决定候选、不监听 mutation；runtime 负责 generation 校验和最终渲染。
  */
 import {
@@ -15,16 +15,17 @@ import {
     normalizeTranslationText,
 } from '@/src/core/translation/public';
 import type {InlineCodePacket, TranslationScope, TranslationTextProtectionOptions} from '@/src/core/translation/public';
+import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {extractTranslationText} from '@/src/core/translation/text';
 import {hasDistinctTargetTranslation as hasDistinctTranslation} from '@/src/core/translation/targetResult';
 import {isClearlyWrongLanguageResponse, isUnchangedTranslationResponse} from '@/src/core/translation/resultValidation';
 import type {TranslationQueueSession} from '@/src/services/translation/queue';
 import {copyFullPageTranslationConfigSnapshot} from './translationConfigSnapshot';
 import {isPersonalCorrectionEnabled, lookupPersonalCorrection, type PersonalCorrectionSnapshot} from './personalCorrections';
-import {
-    translateTextSlots,
-    tryTranslateInlineCodeSentence,
-    type FullPageTranslationConfigSnapshot,
-    type FullPageTranslationSessionCache,
+import * as translationRequest from './translationRequest';
+import type {
+    FullPageTranslationConfigSnapshot,
+    FullPageTranslationSessionCache,
 } from './translationRequest';
 
 export interface LiveTextTranslationResult {
@@ -78,12 +79,12 @@ async function translateSnapshotAsWholeBlock(
     forceFailedRequest = false,
 ): Promise<string[] | null> {
     if (!source) return null;
-    const [translation = ''] = await translateTextSlots(
+    const [translation = ''] = await translationRequest.translateTextSlots(
         [source], snapshot, signal, queueSession, fullPageSession, forceFailedRequest,
         ...(snapshot.enableAIContext || (fullPageSession && snapshot.enableAIMultiSegment) ? [node] : []),
     );
     if (!normalizeTranslationText(translation)) return null;
-    if (!hasDistinctTranslation(source, translation, snapshot.targetLanguage)) return [...origins];
+    if (!hasDistinctTranslation(source, translation, snapshot.targetLanguage, snapshot.excludedLanguages)) return [...origins];
     return origins.map((_, index) => index === 0 ? translation : '');
 }
 
@@ -101,7 +102,7 @@ export async function translateControlValue(
     forceFailedRequest = false,
 ): Promise<ControlValueTranslationResult> {
     const source = node.getAttribute(attribute) ?? '';
-    const translations = await translateTextSlots(
+    const translations = await translationRequest.translateTextSlots(
         [source], snapshot, signal, queueSession, fullPageSession, forceFailedRequest,
         ...(snapshot.enableAIContext || (fullPageSession && snapshot.enableAIMultiSegment) ? [node] : []),
     );
@@ -110,7 +111,7 @@ export async function translateControlValue(
         kind: 'control-value',
         attribute,
         complete: translations.length === 1,
-        changed: hasDistinctTranslation(source, text, snapshot.targetLanguage),
+        changed: hasDistinctTranslation(source, text, snapshot.targetLanguage, snapshot.excludedLanguages),
         sources: [source],
         translations,
         text,
@@ -147,7 +148,7 @@ export async function translateLiveText(
     const origins = parts.map((part) => part.source);
     const preserveNewlines = preservesSourceNewlines(node);
     const requestOrigins = origins.map((origin) => normalizeParagraphTranslationSource(origin, preserveNewlines));
-    const translations = await translateTextSlots(
+    const translations = await translationRequest.translateTextSlots(
         requestOrigins,
         snapshot,
         signal,
@@ -157,7 +158,7 @@ export async function translateLiveText(
         ...(snapshot.enableAIContext || (fullPageSession && snapshot.enableAIMultiSegment) ? [node] : []),
     );
     const changed = translations.some((translation, index) =>
-        hasDistinctTranslation(requestOrigins[index]!, translation, snapshot.targetLanguage),
+        hasDistinctTranslation(requestOrigins[index]!, translation, snapshot.targetLanguage, snapshot.excludedLanguages),
     );
 
     return {
@@ -196,7 +197,8 @@ export async function createTranslationRequest(
     scope?: TranslationScope,
     getIgnoredArtifact?: () => Element | undefined,
 ): Promise<TranslationResult> {
-    protectionOptions = getCurrentTranslationCore(scope).textOptions(protectionOptions);
+    const core = getCurrentTranslationCore(scope);
+    protectionOptions = core.textOptions(protectionOptions);
     snapshot = copyFullPageTranslationConfigSnapshot(snapshot);
     const controlValueAttribute = getTranslatableControlValueAttribute(node);
     if (controlValueAttribute) {
@@ -207,7 +209,7 @@ export async function createTranslationRequest(
         return translateLiveText(node, snapshot, signal, queueSession, fullPageSession,
             protectionOptions, forceFailedRequest, scope);
     }
-    const parts = collectLiveTranslationTextSlots(node, getCurrentTranslationCore(scope).shouldStayOriginal,
+    const parts = collectLiveTranslationTextSlots(node, core.shouldStayOriginal,
         undefined, protectionOptions);
     const origins = parts.map((part) => part.source);
     if (origins.length === 0) return {kind: 'snapshot', sources: [], translations: []};
@@ -216,7 +218,6 @@ export async function createTranslationRequest(
     let source: string | null = null;
     let inlineCodePacket: InlineCodePacket | null = null;
     if (origins.length > 1 || (import.meta.env.BROWSER !== 'userscript' && isPersonalCorrectionEnabled())) {
-        const core = getCurrentTranslationCore(scope);
         const skeleton = createTranslationSourceSnapshot(node, core.shouldStayOriginal, undefined,
             protectionOptions, core.shouldOmitFromTranslation);
         source = skeleton.slots.length === origins.length && skeleton.slots.every((slot, index) => slot.source === origins[index])
@@ -240,17 +241,28 @@ export async function createTranslationRequest(
         if (wholeBlock) return finish(wholeBlock);
     }
     if (inlineCodePacket) {
-        const translated = await tryTranslateInlineCodeSentence(inlineCodePacket.source,
-            inlineCodePacket.decode, snapshot, signal, queueSession, inlineCodePacket.isCurrent);
+        let languageSkipped = false;
+        const translated = await translationRequest.tryTranslateInlineCodeSentence(inlineCodePacket.source,
+            inlineCodePacket.decode, snapshot, signal, queueSession, inlineCodePacket.isCurrent,
+            () => { languageSkipped = true; });
         if (!inlineCodePacket.isCurrent()) return {kind: 'snapshot', sources: origins, translations: [], staleInlineCode: true};
+        if (languageSkipped) return finish(origins);
         if (translated?.length === origins.length &&
             !isUnchangedTranslationResponse(origins.join(' '), translated.join(' ')) &&
             !isClearlyWrongLanguageResponse(origins.join(' '), translated.join(' '), snapshot.targetLanguage) &&
-            translated.some((text, index) => hasDistinctTranslation(origins[index]!, text, snapshot.targetLanguage))) {
+            translated.some((text, index) => hasDistinctTranslation(origins[index]!, text, snapshot.targetLanguage, snapshot.excludedLanguages))) {
             return {kind: 'snapshot', sources: origins, translations: translated, inlineCodePacket};
         }
+    } else if (parts.length > 1 && !source) {
+        const detectionText = extractTranslationText(node, core.shouldStayOriginal, undefined,
+            {...protectionOptions, includeInlineCodeForLanguage: true});
+        if (shouldSkipTranslationForTarget(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages)
+            || ('shouldSkipTranslationWithEvidence' in translationRequest
+                && await translationRequest.shouldSkipTranslationWithEvidence(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages, signal))) {
+            return finish(origins);
+        }
     }
-    const translations = await translateTextSlots(requestOrigins, snapshot, signal, queueSession,
+    const translations = await translationRequest.translateTextSlots(requestOrigins, snapshot, signal, queueSession,
         fullPageSession, forceFailedRequest,
         ...(snapshot.enableAIContext || (fullPageSession && snapshot.enableAIMultiSegment) ? [node] : []));
     return finish(translations);

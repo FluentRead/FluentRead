@@ -108,22 +108,11 @@
   <!-- 输入与写作 -->
   <section v-if="hasVisitedSection('settings-writing')" v-show="props.activeSection === 'settings-writing'" id="settings-writing" class="settings-section">
     <SettingsPanel name="input" :active="props.activePanel">
-      <InputTranslationSettings
-        id="input-translation-settings"
-        :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'input')"
-        :config="config"
-        :service-options="availableServiceOptions"
-        @trigger-change="handleInputBoxTranslationTriggerChange"
-      />
+      <InputTranslationSettings id="input-translation-settings" :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'input')" :config="config" :service-options="availableServiceOptions" @trigger-change="handleInputBoxTranslationTriggerChange" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
     </SettingsPanel>
     <SettingsPanel name="writing" :active="props.activePanel">
-      <SettingsGroup
-        v-if="browserCapabilities.browser === 'userscript' || !WritingSettings"
-        data-userscript-unavailable="writing"
-        :title="t('options.panel.writing')"
-        :description="t('options.userscriptUnavailableDescription')"
-      />
-      <WritingSettings v-else :config="config" />
+      <SettingsGroup v-if="browserCapabilities.browser === 'userscript' || !WritingSettings" data-userscript-unavailable="writing" :title="t('options.panel.writing')" :description="t('options.userscriptUnavailableDescription')" />
+      <WritingSettings v-else :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'writing')" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
     </SettingsPanel>
   </section>
 
@@ -687,6 +676,7 @@ const CustomOpenAIProviderDialog = defineAsyncComponent(async () => {
 });
 const TranslationCenter = defineAsyncComponent(() => import('@/src/features/translation-center/public').then(module => module.TranslationCenter));
 const openInputServiceSettings = (service: string) => { setConfigurationService(service); openSettingsSection('settings-services', 'connections'); };
+const openFeatureServiceSettings = () => { openSettingsSection('settings-general', 'feature-services'); };
 const WritingSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./WritingSettings.vue'));
 // 单文件 userscript 没有扩展模型端口，构建期移除不可用组件与下载 UI。
 const InformationHighlightSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./InformationHighlightSettings.vue'));

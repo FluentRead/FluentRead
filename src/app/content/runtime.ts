@@ -57,7 +57,7 @@ import {consumeArxivPaperReading, mountPaperReading, waitForPaperReadingDom} fro
 import {translate} from '@/src/core/i18n';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import {isWritingAssistantMounted, mountWritingAssistant, unmountWritingAssistant} from '@/src/features/writing-assistant/public';
-import {mountWritingShortcut} from '@/src/features/writing-assistant/shortcutRuntime';
+import {mountWritingShortcut} from '@/src/features/writing-assistant/public';
 export async function startContentApp(ctx: ContentScriptContext,
     capabilities: BrowserCapabilities = browserCapabilities): Promise<void> {
     if (isRawXmlContentDocument(document) || ctx.isInvalid) return;

@@ -37,6 +37,8 @@ export interface CommandPaletteActionPorts {
     readonly toggleFloatingBall: () => CommandPaletteActionResult;
     readonly toggleSmartHighlight: () => CommandPaletteActionResult;
     readonly isSmartHighlightActive: () => boolean;
+    readonly openWritingAssistant?: () => CommandPaletteActionResult;
+    readonly canOpenWritingAssistant?: () => boolean;
     readonly toggleWritingAssistant: () => CommandPaletteActionResult;
     readonly canAreaTranslate: () => boolean;
     readonly canOpenSidepanel: () => boolean;
@@ -50,6 +52,7 @@ export interface CommandPaletteActionPorts {
         readonly area: string;
         readonly smartHighlight: string;
         readonly videoSubtitleMode: string;
+        readonly writingHotkey: string;
     }>;
 }
 
@@ -135,6 +138,8 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
             return ports.openLearningCenter();
         case 'open-settings':
             return ports.openSettings();
+        case 'open-writing-assistant':
+            return ports.openWritingAssistant?.();
         case 'toggle-floating-ball':
             return ports.toggleFloatingBall();
         case 'toggle-smart-highlight':
@@ -191,6 +196,7 @@ export async function openCommandPalette(): Promise<void> {
         canSmartHighlight: ports.canSmartHighlight(),
         canSwitchVideoSubtitleMode: ports.canSwitchVideoSubtitleMode?.() === true,
         videoSubtitleModeLabel: ports.getVideoSubtitleModeLabel?.(),
+        canOpenWritingAssistant: ports.openWritingAssistant ? (ports.canOpenWritingAssistant?.() ?? true) : undefined,
         shortcuts: ports.shortcuts?.(),
     });
     palette.open({

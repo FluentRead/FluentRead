@@ -351,7 +351,7 @@ describe('material stage Port bridge',()=>{
     const run=vi.fn(async()=>({success:true as const,text:'write',service:'s',model:'m'}));
     const writer=createWritingHandler({extensionId:'fixture',optionsUrl:'chrome-extension://fixture/options.html',ready:Promise.resolve(),eligibility:()=>undefined,run});
     expect(bridge.attach(writing)).toBe(false);writer.connect(writing);
-    writing.emit({type:'fluentReadWriting',action:'run',requestId:'write-1',intent:'draft',instruction:'Write',draft:'',context:'',language:'en',tone:'natural',history:[]});
+    writing.emit({type:'fluentReadWriting',action:'run',requestId:'write-1',intent:'draft',instruction:'Write',draft:'',context:'',language:'en',tone:'auto'});
     await vi.waitFor(()=>expect(writing.output).toContainEqual(expect.objectContaining({type:'result',requestId:'write-1',response:expect.objectContaining({success:true,text:'write'})})));
     expect(run).toHaveBeenCalledOnce();writing.disconnect();expect(bridge.activePorts).toBe(1);port.disconnect();
   });

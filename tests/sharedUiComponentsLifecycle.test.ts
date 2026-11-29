@@ -127,13 +127,11 @@ import SettingsItem from '@/src/features/settings/ui/components/SettingsItem.vue
 import TranslationColorField from '@/src/features/settings/ui/components/TranslationColorField.vue';
 import TranslationStylePreview from '@/src/features/settings/ui/components/TranslationStylePreview.vue';
 import SentenceHighlightStyleSettings from '@/src/features/settings/ui/SentenceHighlightStyleSettings.vue';
-import WritingStylePreview from '@/src/features/settings/ui/components/WritingStylePreview.vue';
 import SegmentedControl from '@/src/features/settings/ui/components/SegmentedControl.vue';
 import {usePopupLayoutReorder} from '@/src/features/settings/ui/usePopupLayoutReorder';
 import {interfaceSkinOptions} from '@/src/core/config/interfaceAppearance';
 import {translationLoadingStyleOptions, type TranslationLoadingStyle} from '@/src/core/config/translationLoadingStyle';
 import brandPaths from '@/src/ui/assets/serviceBrandPaths.json';
-import {writingPreviewParagraphs} from '@/src/core/config/writingPreview';
 import {provide, shallowRef, type Ref} from 'vue';
 import {localeContextKey, useLocale, useGlobalConfig, useGlobalComponentSettings} from 'element-plus';
 import type {Language, TranslatePair} from 'element-plus/es/locale';
@@ -209,9 +207,9 @@ beforeEach(() => {dom.document.body.replaceChildren(); dom.frames.clear(); ports
 afterEach(async () => {for (const app of apps) app.unmount(); apps.clear(); await settle(); dom.frames.clear(); vi.restoreAllMocks();});
 
 describe('shared UI actual client SFC lifecycle', () => {
-  it('loads all seventeen actual SFC client render functions without any server render replacement', () => {
+  it('loads all sixteen actual SFC client render functions without any server render replacement', () => {
     for (const component of [UiSelect, GlossaryLibrarySelect, ServiceIcon, TranslationLoadingPreview, UiIcon, FeatureEnableCard, FieldHelp,
-      InterfaceSkinPreview, PopupLayoutPreview, PopupLayoutPreviewItem, SettingsGroup, SettingsDisclosure, SettingsItem, TranslationColorField, TranslationStylePreview, WritingStylePreview, SegmentedControl]) {
+      InterfaceSkinPreview, PopupLayoutPreview, PopupLayoutPreviewItem, SettingsGroup, SettingsDisclosure, SettingsItem, TranslationColorField, TranslationStylePreview, SegmentedControl]) {
       expect((component as any).render).toBeTypeOf('function');expect((component as any).ssrRender).toBeUndefined();
     }
   });
@@ -913,12 +911,6 @@ describe('shared UI actual client SFC lifecycle', () => {
     sidebarPreview.available = false;
     const unsupported = await mount(InterfaceSkinPreview, {skin: skin(), previewLabel: 'Preview'});
     expect(unsupported.root.querySelectorAll('.preview-header-actions > span')).toHaveLength(2);
-  });
-  it('updates writing examples and all custom fallback notes using the actual pure preview module', async () => {
-    const mounted = await mount(WritingStylePreview, {length: 'short', style: 'auto', tone: 'natural', role: 'auto', animated: false});
-    for (const length of ['short', 'standard', 'detailed']) {mounted.props.length = length;await settle();expect([...mounted.root.querySelectorAll('.preview-body p')].map(item => item.textContent)).toEqual(writingPreviewParagraphs({length: length as any, style: 'auto', tone: 'natural', role: 'auto'}).map(item => item.text));expect(dom.frames.size).toBe(0);}
-    for (const [tone, role, note] of [['custom', 'auto', '自定义语气会'], ['natural', 'custom', '自定义角色会'], ['custom', 'custom', '自定义语气和角色会']]) {mounted.props.tone = tone;mounted.props.role = role;await settle();expect(mounted.root.textContent).toContain(note);}
-    mounted.props.referenceLabel = 'English';mounted.props.animated = true;await settle();expect(mounted.root.textContent).toContain('English');ports.locale.value = 'localized:';await settle();expect(mounted.root.querySelector('.preview-scenario')!.textContent).toContain('localized:');
   });
 });
 

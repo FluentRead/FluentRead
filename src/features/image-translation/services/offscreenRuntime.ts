@@ -732,7 +732,9 @@ export async function translateAreaInOffscreen(
     selection: AreaTranslationSelection,
     signal?: AbortSignal,
     _requestId?: string,
+    inferenceBackend?: 'auto' | 'cpu',
 ): Promise<AreaRecognitionResult> {
+    if (inferenceBackend !== undefined) mangaInferenceClient.setBackend(inferenceBackend);
     const croppedImage = await cropImage(image, selection, signal);
     throwIfImageOperationAborted(signal);
     const lines = await recognizeImage(croppedImage, sourceLanguage, signal, {profile: 'area'});

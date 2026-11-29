@@ -1,7 +1,7 @@
 /**
  * @file src/services/harness/modelGateway.ts
  * 文件职责：为阅读与写作共享 Harness 提供轻量原生 HTTP/SSE 模型网关与配置身份。
- * 主要内容：复用模型配置、Key 轮转与可见正文规则，在 OpenAI 兼容、Claude、Gemini 与 B站匿名入口上完成流式文本、推理签名、只读工具调用与用量统计；统一拒绝已关闭或未适配服务并对错误凭据脱敏。
+ * 主要内容：复用模型配置、Key 轮转与可见正文规则，在 OpenAI 兼容、Claude、Gemini 与 B站匿名入口上完成流式 SSE 与非流式 JSON 降级、推理签名、只读工具调用、有界错误读取与用量统计；统一拒绝已关闭或未适配服务并对错误凭据脱敏。
  * 模块边界：不引入第三方 AI SDK 运行时、不管理会话或提示词，不直接调用全局 fetch；ChatGPT 套餐分支由 generation.ts 单独装配，保证脚本产物不携带扩展专用桥接。
  */
 import type {Config} from '@/src/core/config/model';
@@ -15,13 +15,13 @@ import {isTranslationServiceDisabled, TRANSLATION_SERVICE_DISABLED_MESSAGE} from
 import type {HarnessGenerate, HarnessGenerateInput, HarnessGenerateResult, HarnessToolCall, HarnessToolDefinition} from '@/src/core/harness/loop';
 import type {HarnessMessage} from '@/src/core/harness/surface';
 import type {ModelUsageEvent} from '@/src/services/model-usage/types';
-import {runtimeFetch, cancelUnreadResponseBody} from '@/src/platform/http/runtime';
+import {runtimeFetch, cancelUnreadResponseBody, cancelResponseReader} from '@/src/platform/http/runtime';
 import {runWithApiKeyRotation, withServiceApiKey, redactApiKeyError} from '@/src/services/translation/apiKeyRotation';
 import {normalizeAiSdkError} from '@/src/providers/translation/ai-sdk/errors';
 import {normalizeLlmTransportError, LlmTransportError} from '@/src/providers/translation/ai-sdk/transport-errors';
 import {resolveOfficialMimoModel} from '@/src/providers/translation/ai-sdk/endpoints';
 import {normalizeOpenAICompatibleUsage, normalizeClaudeUsage, normalizeGeminiUsage} from '@/src/providers/translation/usage';
-import {endpointFor, zhipuBearer, serviceHeaders, transformBody, snapshotHarnessConfig, normalizeHarnessTransportError} from './modelConfig';
+import {endpointFor, zhipuBearer, serviceHeaders, transformBody, applyHarnessThinking, snapshotHarnessConfig, normalizeHarnessTransportError} from './modelConfig';
 import {createBilibiliVisibleStream} from './visibleStream';
 import {createHarnessUsageEvent} from './usage';
 import {READ_CONTEXT_INPUT_SCHEMA} from './readContext';
@@ -52,6 +52,12 @@ const parts = (message: HarnessMessage): RecordValue[] => typeof message.content
 const text = (message: HarnessMessage) => parts(message).filter(part => part.type === 'text').map(part => part.text).join('');
 const output = (part: RecordValue) => part.output?.value ?? '';
 const MAX_STREAM_BYTES = 4 * 1024 * 1024;
+const MAX_ERROR_BODY_BYTES = 32_768;
+const ERROR_BODY_TIMEOUT_MS = 1_000;
+const JSON_CONTENT_TYPE = /\bapplication\/(?:[\w.+-]+\+)?json\b/iu;
+const parseJson = (body: string, errorMessage: string): unknown => {
+    try {return JSON.parse(body);} catch {throw new Error(errorMessage);}
+};
 const scalar = (value: unknown): string => {
     if (value == null) return '';
     if (typeof value !== 'string') throw new Error('阅读服务返回了无效字符串字段');
@@ -85,7 +91,7 @@ function claudeMessages(input: HarnessGenerateInput): RecordValue[] {
     for (const message of input.messages) {
         const role = message.role === 'assistant' ? 'assistant' : 'user';
         const content = parts(message).flatMap<RecordValue>(part => {
-            if (part.type === 'text') return [{type: 'text', text: part.text}];
+            if (part.type === 'text') return part.text ? [{type: 'text', text: part.text}] : [];
             if (part.type === 'tool-call') return [{type: 'tool_use', id: part.toolCallId, name: part.toolName, input: part.input}];
             if (part.type === 'tool-result') return [{type: 'tool_result', tool_use_id: part.toolCallId, content: output(part)}];
             if (part.type === 'reasoning') {
@@ -95,6 +101,7 @@ function claudeMessages(input: HarnessGenerateInput): RecordValue[] {
             }
             return [];
         });
+        if (!content.length) continue;
         const previous = messages.at(-1);
         if (previous?.role === role) previous.content.push(...content);
         else messages.push({role, content});
@@ -132,15 +139,25 @@ function prepare(config: Config, service: string, model: string, tools: readonly
         if (key) headers.set('x-api-key', key);
         headers.set('anthropic-version', '2023-06-01'); headers.set('anthropic-dangerous-direct-browser-access', 'true');
         return {url: config.proxy[service]?.trim() || 'https://api.anthropic.com/v1/messages', headers,
-            body: {model, stream: true, max_tokens: maxOutputTokens, system: [{type: 'text', text: input.system}], messages: claudeMessages(input),
-                ...(tools.length ? {tools: tools.map(tool => ({name: tool.name, description: tool.description, input_schema: toolSchema(tool), eager_input_streaming: true})), tool_choice: {type: 'auto'}} : {})}};
+            body: applyHarnessThinking(service, config, model, {
+                model, stream: true, max_tokens: maxOutputTokens,
+                ...(input.system.trim() ? {system: [{type: 'text', text: input.system}]} : {}),
+                messages: claudeMessages(input),
+                ...(tools.length ? {tools: tools.map(tool => ({name: tool.name, description: tool.description, input_schema: toolSchema(tool)})), tool_choice: {type: 'auto'}} : {}),
+            })};
     }
     if (service === services.gemini) {
-        if (key) headers.set('x-goog-api-key', key);
-        // 与共享 gateway 一致：显式代理是完整 endpoint，不追加路径或 query。
-        return {url: config.proxy[service]?.trim() || `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, headers,
-            body: {...geminiMessages(input, model), generationConfig: {maxOutputTokens},
-                ...(tools.length ? {tools: [{functionDeclarations: tools.map(tool => ({name: tool.name, description: tool.description, parametersJsonSchema: toolSchema(tool)}))}], toolConfig: {functionCallingConfig: {mode: 'AUTO'}}} : {})}};
+        const rawProxy = config.proxy[service]?.trim() || '';
+        if (key && !rawProxy.includes('{key}')) headers.set('x-goog-api-key', key);
+        // 与共享 Gemini 代理契约一致：展开 {model}/{key} 占位符，不含占位符的代理原样保留。
+        const url = rawProxy
+            ? rawProxy.replace(/\{model\}/gu, () => encodeURIComponent(model)).replace(/\{key\}/gu, () => encodeURIComponent(key))
+            : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+        return {url, headers,
+            body: applyHarnessThinking(service, config, model, {
+                ...geminiMessages(input, model), generationConfig: {maxOutputTokens},
+                ...(tools.length ? {tools: [{functionDeclarations: tools.map(tool => ({name: tool.name, description: tool.description, parametersJsonSchema: toolSchema(tool)}))}], toolConfig: {functionCallingConfig: {mode: 'AUTO'}}} : {}),
+            })};
     }
     if (service === services.bilibili) return {
         url: `https://${BILIBILI_FREE_TRANSLATION_DOMAIN}/v1/chat/completions`, headers,
@@ -159,47 +176,113 @@ function prepare(config: Config, service: string, model: string, tools: readonly
     }, endpoint.endpoint)};
 }
 
-/** SSE 的 CR/LF 和多行 data 均按事件边界组装；读取上限与 abort 清理不依赖 provider 配合。 */
-async function consumeEvents(response: Response, signal: AbortSignal, receive: (value: unknown) => void): Promise<void> {
+/** 有界读取非 2xx 响应正文（<= 32 KiB 且 <= 1000 ms），超时、超限或取消时立即释放底层流。 */
+async function readBoundedErrorBody(response: Response, signal: AbortSignal): Promise<string> {
+    if (!response.body || signal.aborted) {cancelUnreadResponseBody(response); return '';}
+    const reader = response.body.getReader();
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onStop!: () => void;
+    const stop = new Promise<'stop'>(resolve => {
+        onStop = () => resolve('stop');
+        timer = setTimeout(onStop, ERROR_BODY_TIMEOUT_MS);
+        signal.addEventListener('abort', onStop, {once: true});
+    });
+    const readLoop = (async (): Promise<string> => {
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        try {
+            for (;;) {
+                const part = await reader.read();
+                if (part.done) {done = true; break;}
+                const remaining = MAX_ERROR_BODY_BYTES - size;
+                if (part.value.byteLength >= remaining) {
+                    chunks.push(part.value.subarray(0, remaining));
+                    size = MAX_ERROR_BODY_BYTES;
+                    break;
+                }
+                chunks.push(part.value);
+                size += part.value.byteLength;
+            }
+        } catch {return '';}
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {bytes.set(chunk, offset); offset += chunk.byteLength;}
+        return new TextDecoder().decode(bytes);
+    })();
+    try {
+        const result = await Promise.race([readLoop, stop]);
+        return result === 'stop' ? '' : result;
+    } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onStop);
+        if (done) reader.releaseLock();
+        else cancelResponseReader(reader);
+    }
+}
+
+type ConsumedResponse = {mode: 'sse'; sawDone: boolean} | {mode: 'json'; payload: unknown};
+
+/** SSE 的 CR/LF 和多行 data 均按事件边界用游标单次切片组装；同时支持 application/json 及无 SSE 帧时的 JSON 降级。 */
+async function consumeResponse(response: Response, signal: AbortSignal, receive: (value: unknown) => void): Promise<ConsumedResponse> {
     if (!response.body) throw new Error('阅读服务返回了空响应');
+    const isJsonContent = JSON_CONTENT_TYPE.test(response.headers.get('content-type') || '');
     const reader = response.body.getReader(), decoder = new TextDecoder();
-    let buffered = '', data: string[] = [], size = 0;
+    const lineBreak = /\r\n|\r|\n/gu;
+    let buffered = '', data: string[] = [], fallbackLines: string[] = [], size = 0, done = false, sawData = false, sawDone = false;
     const abort = () => {void reader.cancel().catch(() => undefined);};
     signal.addEventListener('abort', abort, {once: true});
     const dispatch = () => {
         const body = data.join('\n'); data = [];
-        if (!body || body === '[DONE]') return;
-        let value: unknown; try {value = JSON.parse(body);} catch {throw new Error('阅读服务返回了无效的流式数据');}
+        if (!body) return;
+        if (body.trim() === '[DONE]') {sawDone = true; return;}
         // 读后检查至此只有同步解析；receive/onText 才能由外部回调同步取消。
-        receive(value);
+        receive(parseJson(body, '阅读服务返回了无效的流式数据'));
         if (signal.aborted) throw new DOMException('Reading cancelled', 'AbortError');
     };
     const line = (value: string) => {
         if (value === '') {dispatch(); return;}
-        if (value.startsWith('data:')) data.push(value.slice(5).replace(/^ /u, ''));
+        if (value.startsWith('data:')) {
+            if (!sawData) {sawData = true; fallbackLines = [];}
+            data.push(value.slice(5).replace(/^ /u, ''));
+        } else if (!sawData) {
+            fallbackLines.push(value);
+        }
     };
     try {
         for (;;) {
             if (signal.aborted) throw new DOMException('Reading cancelled', 'AbortError');
             const chunk = await reader.read();
             if (signal.aborted) throw new DOMException('Reading cancelled', 'AbortError');
-            if (chunk.done) {buffered += decoder.decode(); break;}
+            if (chunk.done) {done = true; buffered += decoder.decode(); break;}
             size += chunk.value.byteLength; if (size > MAX_STREAM_BYTES) throw new Error('阅读服务响应过大');
             buffered += decoder.decode(chunk.value, {stream: true});
-            for (;;) {
-                const match = /\r\n|\r|\n/u.exec(buffered); if (!match) break;
-                // CR 可能位于两个网络块的交界，等待后续字节再消费 CRLF。
-                if (match[0] === '\r' && match.index === buffered.length - 1) break;
-                line(buffered.slice(0, match.index)); buffered = buffered.slice(match.index + match[0].length);
+            if (!isJsonContent) {
+                let cursor = 0;
+                lineBreak.lastIndex = 0;
+                for (;;) {
+                    const match = lineBreak.exec(buffered); if (!match) break;
+                    // CR 可能位于两个网络块的交界，等待后续字节再消费 CRLF。
+                    if (match[0] === '\r' && match.index === buffered.length - 1) break;
+                    line(buffered.slice(cursor, match.index));
+                    cursor = match.index + match[0].length;
+                }
+                if (cursor > 0) buffered = buffered.slice(cursor);
             }
         }
+        if (isJsonContent) return {mode: 'json', payload: parseJson(buffered, '阅读服务返回了无效的 JSON 响应')};
         if (buffered) line(buffered.replace(/\r$/u, ''));
         dispatch();
+        if (!sawData) {
+            const raw = fallbackLines.join('\n').trim();
+            if (raw.startsWith('{')) return {mode: 'json', payload: parseJson(raw, '阅读服务返回了无效的 JSON 响应')};
+        }
+        return {mode: 'sse', sawDone};
     } finally {
         signal.removeEventListener('abort', abort);
-        // 远端取消握手可能永久挂起；先交还锁，调用方不等待其完成。
-        void reader.cancel().catch(() => undefined);
-        reader.releaseLock();
+        // 远端取消握手可能永久挂起；未读尽时通过 cancelResponseReader 立即取消并释放锁。
+        if (done) reader.releaseLock();
+        else cancelResponseReader(reader);
     }
 }
 
@@ -215,15 +298,21 @@ async function generate(config: Config, service: string, model: string, tools: r
     const maxOutputTokens = options.maxOutputTokens ?? 1200;
     const prepared = prepare(config, service, model, tools, input, maxOutputTokens);
     const startedAt = Date.now();
-    const secrets = [...getServiceApiKeys(config, service), ...Object.values(parseCustomHeaders(config.customHeaders[service]) ?? {})];
+    const rawSecrets = [...getServiceApiKeys(config, service), ...Object.values(parseCustomHeaders(config.customHeaders[service]) ?? {})];
+    const secrets = rawSecrets.flatMap(value => {
+        const encoded = encodeURIComponent(value);
+        return encoded === value ? [value] : [value, encoded];
+    });
+    let measuredUsage: ReturnType<typeof normalizeOpenAICompatibleUsage> | undefined;
     try {
         const response = await runtimeFetch(prepared.url, {method: 'POST', headers: prepared.headers, body: JSON.stringify(prepared.body),
             signal: input.signal, redirect: 'error', ...(service === services.bilibili ? {credentials: 'omit' as const} : {})});
         if (!response.ok) {
-            cancelUnreadResponseBody(response);
+            const responseBody = await readBoundedErrorBody(response, input.signal);
             throw normalizeLlmTransportError(service, new Error(response.statusText), secrets, input.signal.aborted, {
-                message: response.statusText, statusCode: response.status, responseHeaders: Object.fromEntries(response.headers.entries()),
-                isRetryable: response.status === 429 || response.status >= 500,
+                message: response.statusText, statusCode: response.status, responseBody,
+                responseHeaders: Object.fromEntries(response.headers.entries()),
+                isRetryable: response.status === 408 || response.status === 409 || response.status === 429 || response.status >= 500,
             });
         }
         connected?.();
@@ -232,99 +321,182 @@ async function generate(config: Config, service: string, model: string, tools: r
         const claudeBlocks = new Map<number, RecordValue>();
         let geminiText: RecordValue | undefined, geminiReasoning: RecordValue | undefined, geminiCall: PendingCall | undefined;
         const bili = service === services.bilibili ? createBilibiliVisibleStream() : undefined;
+        const providerError = (raw: RecordValue) => {
+            const normalized = normalizeLlmTransportError(service, new Error('阅读服务返回错误，请重试'), secrets, input.signal.aborted, {
+                message: '阅读服务返回错误，请重试', data: raw,
+                responseHeaders: Object.fromEntries(response.headers.entries()), isRetryable: false,
+            });
+            if (!normalized.message.includes('阅读服务返回错误')) normalized.message = `阅读服务返回错误：${normalized.message}`;
+            return normalized;
+        };
         const append = (value: unknown) => {
             if (value == null) return; if (typeof value !== 'string') throw new Error('阅读服务返回了无效正文');
             const next = bili ? bili.append(value) : visible + value; if (next !== visible) {visible = next; input.onText?.(visible);}
+        };
+        const appendOpenAIReasoning = (source: RecordValue) => {
+            if (typeof source.reasoning_content === 'string' && source.reasoning_content) reasoning += source.reasoning_content;
+            else if (typeof source.reasoning === 'string') reasoning += source.reasoning;
         };
         const pending = (index: unknown) => {
             if (!Number.isSafeInteger(index) || (index as number) < 0 || (index as number) > 16) throw new Error('阅读服务返回了无效工具编号');
             let call = calls.get(index as number); if (!call) {call = {id: '', name: '', input: ''}; calls.set(index as number, call);} return call;
         };
-        await consumeEvents(response, input.signal, raw => {
+        const applyOpenAIToolCall = (part: unknown) => {
+            if (!object(part)) throw new Error('阅读服务返回了无效工具调用');
+            const incomingId = part.id;
+            const incomingName = part.function?.name;
+            if (incomingId != null && typeof incomingId !== 'string') throw new Error('阅读服务工具标识冲突');
+            if (incomingName != null && typeof incomingName !== 'string') throw new Error('阅读服务工具名称冲突');
+            const id = incomingId || '';
+            const name = incomingName || '';
+            const call = pending(part.index ?? (calls.size > 0 && !id && !name ? calls.size - 1 : calls.size));
+            if (id) {if (call.id && call.id !== id) throw new Error('阅读服务工具标识冲突'); call.id = id;}
+            if (name) {if (call.name && call.name !== name) throw new Error('阅读服务工具名称冲突'); call.name = name;}
+            if (part.function?.arguments != null) {
+                if (typeof part.function.arguments !== 'string') throw new Error('阅读服务工具参数无效');
+                call.input += part.function.arguments;
+            }
+            call.signature ||= part.extra_content?.google?.thought_signature;
+        };
+        const handleGeminiPayload = (raw: RecordValue) => {
+            actualModel = scalar(raw.modelVersion) || actualModel; usage = raw.usageMetadata || usage;
+            const candidates = array(raw.candidates);
+            if (!candidates.length && raw.promptFeedback?.blockReason) {
+                throw new Error(`Gemini 拦截了本次请求（${scalar(raw.promptFeedback.blockReason)}）`);
+            }
+            const candidate = candidates[0]; finish = scalar(candidate?.finishReason) || finish;
+            for (const part of array(candidate?.content?.parts)) {
+                if (!object(part)) throw new Error('阅读服务返回了无效正文块');
+                if (part.functionCall) {
+                    const fn = part.functionCall;
+                    if (!object(fn)) throw new Error('阅读服务工具调用无效');
+                    if (fn.partialArgs != null || fn.willContinue === true) {
+                        if (fn.name != null) {geminiCall = pending(calls.size); geminiCall.id = fn.id || crypto.randomUUID(); geminiCall.name = fn.name; geminiCall.value = {};}
+                        if (!geminiCall || fn.partialArgs != null && !Array.isArray(fn.partialArgs)) throw new Error('阅读服务流式工具参数无效');
+                        for (const arg of fn.partialArgs ?? []) {
+                            // 只允许白名单内的扁平字符串参数，拒绝额外/嵌套路径，避免把 JSONPath 当可执行赋值。
+                            const allowedPaths = PARTIAL_ARG_PATHS[geminiCall.name];
+                            const field = object(arg) && typeof arg.jsonPath === 'string' ? allowedPaths?.[arg.jsonPath] : undefined;
+                            if (!field || typeof arg.stringValue !== 'string') throw new Error(`${geminiCall.name} 工具参数无效`);
+                            const value = geminiCall.value as Record<string, string>; value[field] = (value[field] || '') + arg.stringValue;
+                        }
+                        geminiCall.signature ||= part.thoughtSignature;
+                        if (fn.willContinue !== true && fn.partialArgs.every((arg: RecordValue) => arg.willContinue !== true)) geminiCall = undefined;
+                    } else if (fn.name == null && fn.args == null && geminiCall) {geminiCall = undefined;}
+                    else {
+                        const call = pending(calls.size); call.id = fn.id || crypto.randomUUID(); call.name = fn.name; call.signature = part.thoughtSignature;
+                        if (typeof fn.args === 'string') call.input = fn.args; else call.value = fn.args;
+                    }
+                } else if (part.text !== undefined) {
+                    if (typeof part.text !== 'string') throw new Error('阅读服务返回了无效正文');
+                    let target: RecordValue | undefined;
+                    if (!part.text) target = part.thought === true ? geminiReasoning : geminiText;
+                    else if (part.thought === true) {
+                        geminiText = undefined;
+                        if (!geminiReasoning) {geminiReasoning = {type: 'reasoning', text: ''}; assistant.push(geminiReasoning);}
+                        target = geminiReasoning; target.text += part.text;
+                    } else {
+                        geminiReasoning = undefined; append(part.text);
+                        if (!geminiText) {geminiText = {type: 'text', text: ''}; assistant.push(geminiText);}
+                        target = geminiText; target.text += part.text;
+                    }
+                    if (target && part.thoughtSignature) target.providerOptions = {google: {thoughtSignature: part.thoughtSignature}};
+                }
+            }
+        };
+        const consumed = await consumeResponse(response, input.signal, raw => {
             if (!object(raw)) throw new Error('阅读服务返回了无效事件');
-            if (raw.error || raw.type === 'error') throw new Error('阅读服务返回错误，请重试');
+            if (raw.error || raw.type === 'error') throw providerError(raw);
             if (service === services.claude) {
-                if (!['message_start', 'message_delta', 'message_stop', 'content_block_start', 'content_block_delta', 'content_block_stop', 'ping'].includes(scalar(raw.type))) throw new Error('阅读服务返回了未知事件');
                 if (raw.type === 'message_start') {actualModel = scalar(raw.message?.model) || model; usage = raw.message?.usage;}
                 else if (raw.type === 'content_block_start') {
                     const part = raw.content_block;
                     if (part?.type === 'tool_use') {const call = pending(raw.index); call.id = part.id; call.name = part.name; call.value = part.input; call.part = {}; assistant.push(call.part);}
                     else if (part?.type === 'text' || part?.type === 'thinking' || part?.type === 'redacted_thinking') {
-                        const block: RecordValue = {type: part.type === 'text' ? 'text' : 'reasoning', text: '',
+                        const initial = part.type === 'text' ? scalar(part.text) : part.type === 'thinking' ? scalar(part.thinking) : '';
+                        const block: RecordValue = {type: part.type === 'text' ? 'text' : 'reasoning', text: initial,
                             ...(part.type === 'redacted_thinking' ? {providerOptions: {anthropic: {redactedData: part.data}}} : {})};
+                        if (part.type === 'text' && initial) append(initial);
                         claudeBlocks.set(raw.index, block); assistant.push(block);
                     }
                 } else if (raw.type === 'content_block_delta') {
                     if (raw.delta?.type === 'text_delta' || raw.delta?.type === 'thinking_delta' || raw.delta?.type === 'signature_delta') {
                         const block = claudeBlocks.get(raw.index); if (!block) throw new Error('阅读服务返回了未知正文块');
-                        if (raw.delta.type === 'signature_delta') block.providerOptions = {anthropic: {signature: raw.delta.signature}};
-                        else {
+                        if (raw.delta.type === 'signature_delta') {
+                            const prev = block.providerOptions?.anthropic?.signature ?? '';
+                            block.providerOptions = {anthropic: {signature: prev + scalar(raw.delta.signature)}};
+                        } else {
                             const delta = raw.delta.type === 'text_delta' ? raw.delta.text : raw.delta.thinking;
                             if (typeof delta !== 'string') throw new Error('阅读服务返回了无效正文');
                             block.text += delta; if (raw.delta.type === 'text_delta') append(delta);
                         }
-                    } else if (raw.delta?.type === 'input_json_delta') pending(raw.index).input += raw.delta.partial_json;
-                } else if (raw.type === 'message_delta') {finish = scalar(raw.delta?.stop_reason) || finish; usage = {...usage, ...raw.usage};}
-            } else if (service === services.gemini) {
-                actualModel = scalar(raw.modelVersion) || actualModel; usage = raw.usageMetadata || usage;
-                const candidate = array(raw.candidates)[0]; finish = scalar(candidate?.finishReason) || finish;
-                for (const part of array(candidate?.content?.parts)) {
-                    if (!object(part)) throw new Error('阅读服务返回了无效正文块');
-                    if (part.functionCall) {
-                        const fn = part.functionCall;
-                        if (!object(fn)) throw new Error('阅读服务工具调用无效');
-                        if (fn.partialArgs != null || fn.willContinue === true) {
-                            if (fn.name != null) {geminiCall = pending(calls.size); geminiCall.id = fn.id || crypto.randomUUID(); geminiCall.name = fn.name; geminiCall.value = {};}
-                            if (!geminiCall || fn.partialArgs != null && !Array.isArray(fn.partialArgs)) throw new Error('阅读服务流式工具参数无效');
-                            for (const arg of fn.partialArgs ?? []) {
-                                // 只允许白名单内的扁平字符串参数，拒绝额外/嵌套路径，避免把 JSONPath 当可执行赋值。
-                                const allowedPaths = PARTIAL_ARG_PATHS[geminiCall.name];
-                                const field = object(arg) && typeof arg.jsonPath === 'string' ? allowedPaths?.[arg.jsonPath] : undefined;
-                                if (!field || typeof arg.stringValue !== 'string') throw new Error(`${geminiCall.name} 工具参数无效`);
-                                const value = geminiCall.value as Record<string, string>; value[field] = (value[field] || '') + arg.stringValue;
-                            }
-                            geminiCall.signature ||= part.thoughtSignature;
-                            if (fn.willContinue !== true && fn.partialArgs.every((arg: RecordValue) => arg.willContinue !== true)) geminiCall = undefined;
-                        } else if (fn.name == null && fn.args == null && geminiCall) {geminiCall = undefined;}
-                        else {
-                            const call = pending(calls.size); call.id = fn.id || crypto.randomUUID(); call.name = fn.name; call.signature = part.thoughtSignature;
-                            if (typeof fn.args === 'string') call.input = fn.args; else call.value = fn.args;
-                        }
-                    } else if (part.text !== undefined) {
-                        if (typeof part.text !== 'string') throw new Error('阅读服务返回了无效正文');
-                        let target: RecordValue | undefined;
-                        if (!part.text) target = geminiText;
-                        else if (part.thought === true) {
-                            geminiText = undefined;
-                            if (!geminiReasoning) {geminiReasoning = {type: 'reasoning', text: ''}; assistant.push(geminiReasoning);}
-                            target = geminiReasoning; target.text += part.text;
-                        } else {
-                            geminiReasoning = undefined; append(part.text);
-                            if (!geminiText) {geminiText = {type: 'text', text: ''}; assistant.push(geminiText);}
-                            target = geminiText; target.text += part.text;
-                        }
-                        if (target && part.thoughtSignature) target.providerOptions = {google: {thoughtSignature: part.thoughtSignature}};
+                    } else if (raw.delta?.type === 'input_json_delta') {
+                        if (typeof raw.delta.partial_json !== 'string') throw new Error('阅读服务工具参数无效');
+                        pending(raw.index).input += raw.delta.partial_json;
+                    }
+                } else if (raw.type === 'message_delta') {
+                    finish = scalar(raw.delta?.stop_reason) || finish;
+                    if (object(raw.usage)) {
+                        const merged: RecordValue = {...usage};
+                        for (const [key, value] of Object.entries(raw.usage)) if (value != null) merged[key] = value;
+                        usage = merged;
                     }
                 }
+            } else if (service === services.gemini) {
+                handleGeminiPayload(raw);
             } else {
-                if (!Array.isArray(raw.choices)) throw new Error('阅读服务返回了无效 choices');
                 actualModel = scalar(raw.model) || actualModel; usage = raw.usage || usage;
-                const choice = raw.choices[0]; finish = scalar(choice?.finish_reason) || finish;
-                const delta = choice?.delta;
-                if (delta) {
-                    if (!object(delta)) throw new Error('阅读服务返回了无效 delta');
-                    append(delta.content); reasoning += scalar(delta.reasoning_content ?? delta.reasoning);
-                    for (const part of array(delta.tool_calls)) {
-                        if (!object(part)) throw new Error('阅读服务返回了无效工具调用');
-                        const call = pending(part.index ?? calls.size);
-                        if (part.id != null) {if (typeof part.id !== 'string' || call.id && call.id !== part.id) throw new Error('阅读服务工具标识冲突'); call.id = part.id;}
-                        if (part.function?.name != null) {if (typeof part.function.name !== 'string' || call.name && call.name !== part.function.name) throw new Error('阅读服务工具名称冲突'); call.name = part.function.name;}
-                        if (part.function?.arguments != null) {if (typeof part.function.arguments !== 'string') throw new Error('阅读服务工具参数无效'); call.input += part.function.arguments;}
-                        call.signature ||= part.extra_content?.google?.thought_signature;
+                if (raw.choices != null) {
+                    if (!Array.isArray(raw.choices)) throw new Error('阅读服务返回了无效 choices');
+                    const choice = raw.choices[0]; finish = scalar(choice?.finish_reason) || finish;
+                    const delta = choice?.delta;
+                    if (delta) {
+                        if (!object(delta)) throw new Error('阅读服务返回了无效 delta');
+                        append(delta.content); appendOpenAIReasoning(delta);
+                        for (const part of array(delta.tool_calls)) applyOpenAIToolCall(part);
                     }
                 }
             }
         });
+        if (consumed.mode === 'json') {
+            const payload = consumed.payload;
+            if (!object(payload)) throw new Error('阅读服务返回了无效事件');
+            if (payload.error || payload.type === 'error') throw providerError(payload);
+            if (service === services.claude) {
+                actualModel = scalar(payload.model) || model; usage = payload.usage;
+                for (const part of array(payload.content)) {
+                    if (!object(part)) throw new Error('阅读服务返回了无效正文块');
+                    if (part.type === 'text') {
+                        if (typeof part.text !== 'string') throw new Error('阅读服务返回了无效正文');
+                        if (part.text) {append(part.text); assistant.push({type: 'text', text: part.text});}
+                    } else if (part.type === 'thinking') {
+                        if (typeof part.thinking !== 'string') throw new Error('阅读服务返回了无效正文');
+                        assistant.push({type: 'reasoning', text: part.thinking,
+                            ...(typeof part.signature === 'string' && part.signature ? {providerOptions: {anthropic: {signature: part.signature}}} : {})});
+                    } else if (part.type === 'redacted_thinking') {
+                        assistant.push({type: 'reasoning', text: '', providerOptions: {anthropic: {redactedData: part.data}}});
+                    } else if (part.type === 'tool_use') {
+                        const call = pending(calls.size); call.id = part.id; call.name = part.name; call.value = part.input; call.part = {}; assistant.push(call.part);
+                    }
+                }
+                finish = scalar(payload.stop_reason) || (calls.size ? 'tool_use' : visible ? 'end_turn' : '');
+            } else if (service === services.gemini) {
+                handleGeminiPayload(payload);
+            } else {
+                if (!Array.isArray(payload.choices)) throw new Error('阅读服务返回了无效 choices');
+                actualModel = scalar(payload.model) || actualModel; usage = payload.usage || usage;
+                const choice = payload.choices[0]; finish = scalar(choice?.finish_reason) || finish;
+                const message = choice?.message;
+                if (message) {
+                    if (!object(message)) throw new Error('阅读服务返回了无效 delta');
+                    append(message.content); appendOpenAIReasoning(message);
+                    for (const part of array(message.tool_calls)) applyOpenAIToolCall(part);
+                }
+                if (!finish && !bili && (visible || calls.size)) finish = calls.size ? 'tool_calls' : 'stop';
+            }
+        } else if (!finish && !bili && service !== services.claude && service !== services.gemini && consumed.sawDone && (visible || calls.size)) {
+            finish = calls.size ? 'tool_calls' : 'stop';
+        }
         if (!finish) throw new Error('阅读服务响应未完成，请重试');
         if (bili) {
             if (finish === 'length') throw new Error('B站讲解已截断，请缩短选文后重试');
@@ -346,17 +518,19 @@ async function generate(config: Config, service: string, model: string, tools: r
             if (visible) assistant.unshift({type: 'text', text: visible});
             if (reasoning && !bili) assistant.unshift({type: 'reasoning', text: reasoning});
         }
+        measuredUsage = service === services.claude ? normalizeClaudeUsage(usage, actualModel)
+            : service === services.gemini ? normalizeGeminiUsage(usage, actualModel) : normalizeOpenAICompatibleUsage(usage, actualModel);
         options.validateStep?.({text: visible, toolCalls, actualModel, finishReason: finish});
-        if (captureUsage) {
-            const normalized = service === services.claude ? normalizeClaudeUsage(usage, actualModel)
-                : service === services.gemini ? normalizeGeminiUsage(usage, actualModel) : normalizeOpenAICompatibleUsage(usage, actualModel);
-            captureUsage({serviceId: service, configuredModel: model, startedAt, durationMs: Date.now() - startedAt,
-                purpose, outcome: 'success', ...normalized});
-        }
+        captureUsage?.({serviceId: service, configuredModel: model, startedAt, durationMs: Date.now() - startedAt,
+            purpose, outcome: 'success', ...measuredUsage});
         return {text: visible, assistant: {role: 'assistant', content: assistant}, toolCalls};
     } catch (error) {
-        captureUsage?.({...createHarnessUsageEvent({service, model, startedAt, durationMs: Date.now() - startedAt,
-            outcome: input.signal.aborted ? input.signal.reason instanceof Error && /超时/u.test(input.signal.reason.message) ? 'timeout' : 'cancelled' : 'error'}), purpose});
+        const outcome = input.signal.aborted
+            ? input.signal.reason instanceof Error && /超时/u.test(input.signal.reason.message) ? 'timeout' : 'cancelled'
+            : 'error';
+        captureUsage?.(measuredUsage
+            ? {serviceId: service, configuredModel: model, startedAt, durationMs: Date.now() - startedAt, purpose, outcome, ...measuredUsage}
+            : {...createHarnessUsageEvent({service, model, startedAt, durationMs: Date.now() - startedAt, outcome}), purpose});
         throw error;
     }
 }
@@ -381,22 +555,19 @@ export function createHarnessStreamExecutor(
         try {
             if (service === services.bilibili) return await generate(frozen, service, model, tools, input, options, capture);
             const keys = getServiceApiKeys(frozen, service);
-            const run = async (selected: Config): Promise<{value: HarnessGenerateResult} | {error: Error}> => {
-                let connected = false;
-                try {return {value: await generate(selected, service, model, tools, input, options, capture, () => {connected = true;})};}
+            let connected = false;
+            const run = async (selected: Config): Promise<HarnessGenerateResult> => {
+                connected = false;
+                try {return await generate(selected, service, model, tools, input, options, capture, () => {connected = true;});}
                 catch (error) {
-                    const normalized = normalizeHarnessTransportError(error, service, '', frozen.customHeaders[service],
+                    throw normalizeHarnessTransportError(error, service, '', frozen.customHeaders[service],
                         (provider, failure, headers) => failure instanceof LlmTransportError
                             ? redactApiKeyError(failure, [...keys, ...headers]) : normalizeLlmTransportError(provider, failure, [...keys, ...headers], input.signal.aborted));
-                    // 建连失败可换 Key，已经收到响应后不重放已开始的生成。
-                    if (connected) return {error: normalized};
-                    throw normalized;
                 }
             };
-            const result = await (keys.length < 2 ? run(withServiceApiKey(frozen, service, keys[0] ?? ''))
-                : runWithApiKeyRotation(frozen, service, run, {signal: input.signal, model}));
-            if ('error' in result) throw result.error;
-            return result.value;
+            // 建连失败可换 Key，已经收到响应后不重放已开始的生成，且不再把失败记成成功。
+            return await (keys.length < 2 ? run(withServiceApiKey(frozen, service, keys[0] ?? ''))
+                : runWithApiKeyRotation(frozen, service, run, {signal: input.signal, model, shouldRotate: () => !connected}));
         } finally {
             if (event) {try {recordUsage?.({...event, startedAt, durationMs: Date.now() - startedAt});} catch { /* 保持一次生成一条统计，失败回调不影响正文。 */ }}
         }

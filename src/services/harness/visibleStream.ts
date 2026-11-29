@@ -40,6 +40,10 @@ export function createBilibiliVisibleStream() {
             return visible;
         },
         finish(): string {
+            if (!depth && !malformed && pending === '<') {
+                visible += pending;
+                pending = '';
+            }
             if (depth || pending || malformed || !visible.trim()) throw new Error('B站没有返回完整有效的讲解，请重试');
             return visible.trim();
         },

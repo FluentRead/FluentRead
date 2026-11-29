@@ -80,7 +80,7 @@ describe('Google Drive 完整快照和安全合并', () => {
     it('拒绝不完整快照、恶意原型字段和复杂树', () => {
         const fixture = complete();
         for (const invalid of [null, [], {}, {format: 'fluentread-complete-config', version: 2, config: fixture}, {format: 'fluentread-complete-config', version: 1, config: {}}, {format: 'fluentread-complete-config', version: 1, config: {...fixture, token: undefined, on: null}}]) expect(() => parseDriveSyncPayload(invalid)).toThrow();
-        for (const field of CONFIG_CREDENTIAL_FIELDS.filter(field => field !== 'privacyProtectionSecretTerms')) {const missing = {...fixture}; delete missing[field]; expect(() => parseDriveSyncPayload(driveSyncPayload(missing))).toThrow('完整');}
+        for (const field of ['token', 'extra', 'ak', 'sk', 'appid', 'key', 'youdaoAppKey', 'youdaoAppSecret', 'tencentSecretId', 'tencentSecretKey'] as const) {const missing = {...fixture}; delete missing[field]; expect(() => parseDriveSyncPayload(driveSyncPayload(missing))).toThrow('完整');}
         const malicious = JSON.parse('{"future":{"__proto__":{"polluted":true}}}');
         expect(() => toDriveSyncConfig({...fixture, ...malicious})).toThrow('无效字段');
         let deep: unknown = 1;

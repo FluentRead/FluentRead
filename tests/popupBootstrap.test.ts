@@ -31,7 +31,7 @@ vi.mock('../src/app/options/OptionsApp.vue', () => ({default: {kind: 'options'}}
 vi.mock('../src/ui/components/UiSelect.vue', () => ({default: {kind: 'ui-select'}}));
 vi.mock('../src/services/config/store', () => ({config: ports.config, get configReady() {return ports.ready;}, getConfigHydrationStatus: () => ports.hydration, subscribeConfig: ports.subscribe}));
 vi.mock('../src/ui/i18n', () => ({createUiI18nPlugin: ports.plugin}));
-vi.mock('../src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureBundle}));
+vi.mock('../src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureBundle, prepareUiLanguageBundleForBoot: ports.ensureBundle}));
 vi.mock('../src/ui/interfaceAppearance', () => ({prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, persistPopupStartupAppearance: ports.persistStartupAppearance}));
 function deferred() {let resolve!: () => void, reject!: (error: Error) => void; const promise = new Promise<void>((yes, no) => {resolve = yes;reject = no;}); return {promise, resolve, reject};}
 function pageTransition(type: 'pagehide' | 'pageshow', persisted: boolean) {

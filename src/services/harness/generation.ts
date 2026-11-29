@@ -8,6 +8,7 @@ import type {Config} from '@/src/core/config/model';
 import {services} from '@/src/core/config/catalog';
 import {isTranslationServiceDisabled, TRANSLATION_SERVICE_DISABLED_MESSAGE} from '@/src/core/config/serviceAvailability';
 import {getTranslationServiceUnavailableMessage} from '@/src/services/translation/capabilities';
+import {cancelResponseReader} from '@/src/platform/http/runtime';
 import type {HarnessMessage} from '@/src/core/harness/surface';
 import type {HarnessGenerate, HarnessGenerateResult, HarnessToolCall, HarnessToolDefinition} from '@/src/core/harness/loop';
 import type {ModelUsageEvent} from '@/src/services/model-usage/types';
@@ -78,10 +79,11 @@ function createChatGPTPlanGenerator(
                 abortSignal: input.signal,
             });
             const reader = stream.getReader();
+            let done = false;
             try {
                 for (;;) {
                     const next = await reader.read();
-                    if (next.done) break;
+                    if (next.done) {done = true; break;}
                     const part = next.value;
                     if (part.type === 'text-delta') {
                         text += part.delta;
@@ -97,7 +99,8 @@ function createChatGPTPlanGenerator(
                     }
                 }
             } finally {
-                reader.releaseLock();
+                if (done) reader.releaseLock();
+                else cancelResponseReader(reader);
             }
             if (text) assistantParts.unshift({type: 'text', text});
             options.validateStep?.({text, toolCalls, actualModel: planModel.modelId, finishReason});

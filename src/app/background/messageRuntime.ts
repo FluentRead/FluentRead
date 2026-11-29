@@ -51,11 +51,17 @@ import {createDocumentNavigationHandlers} from './documentNavigation';
 import {buildGlossaryRevision} from '@/src/core/glossary';
 import type {BackgroundRuntimeContext, BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
 export type {BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
+function safeSubRuntime<T>(name: string, fn: () => T, fallback: T): T {
+    try { return fn(); } catch (error) { console.error(`[FluentRead] 后台消息子运行时 ${name} 初始化失败:`, error); return fallback; }
+}
 export function installBackgroundMessageRuntime(options: BackgroundMessageRuntimeOptions): void {
-    installMaterialRuntimes(configReady);
-    const cancelWriting = installWritingBackgroundRuntime();
+    safeSubRuntime('material', () => installMaterialRuntimes(configReady), undefined);
+    const cancelWriting = safeSubRuntime('writing', () => installWritingBackgroundRuntime(), () => undefined);
     const capabilities = options.capabilities ?? browserCapabilities;
-    const tabBroadcast = installBrowserTabBroadcastRuntime(capabilities.browser);
+    const tabBroadcast = safeSubRuntime('tabBroadcast', () => {
+        const tabBroadcast = installBrowserTabBroadcastRuntime(capabilities.browser);
+        return tabBroadcast;
+    }, {registerContentReceiver: async () => undefined, queryTabs: async () => [], sendTabMessage: async () => undefined, broadcastTabMessage: async () => undefined, removeTab: async () => undefined});
     const translationRequestRegistry = createTranslationRequestRegistry();
     const imageOcrLanguageRepository = createImageOcrLanguageRepository(createConfigImageOcrLanguageStorage());
     const selectionPageZoom = createSelectionPageZoomBrowserPort(browser.tabs);
@@ -65,13 +71,16 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         getSourceLanguage: () => config.from,
         getGlossaryRevision: () => buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled),
     });
+    const harnessHandler = safeSubRuntime<BackgroundMessageHandler<BackgroundRuntimeContext> | null>(
+        'harness', () => installHarnessBackgroundRuntime(cancelWriting), null,
+    );
     const handlers: Array<BackgroundMessageHandler<BackgroundRuntimeContext>> = [
         createDictionaryRuntimeHandler(),
         ...createDocumentNavigationHandlers(),
         ...createPersonalCorrectionRuntimeHandlers<BackgroundRuntimeContext>(tabBroadcast),
         createChatGPTPlanHandler(),
         createTranslationCancelHandler(translationRequestRegistry),
-        installHarnessBackgroundRuntime(cancelWriting),
+        ...(harnessHandler ? [harnessHandler] : []),
         ...createQqMailFrameBackgroundHandlers({sendTabMessage: (tabId, message, options) => browser.tabs.sendMessage(tabId, message, options)}),
         ...createEmbeddedFrameBackgroundHandlers({sendTabMessage: (tabId, message, options) => browser.tabs.sendMessage(tabId, message, options)}),
         ...createNeteaseMailFrameBackgroundHandlers({sendTabMessage: (tabId, message, options) => browser.tabs.sendMessage(tabId, message, options)}),
@@ -138,12 +147,14 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         }),
     );
     const listener = createBackgroundRuntimeMessageListener(router, (sender) => ({sender}) as BackgroundRuntimeContext);
-    browser.runtime.onMessage.addListener(listener);
+    browser.runtime?.onMessage?.addListener(listener);
     if (capabilities.browser === 'safari') {
-        const removePageListener = installExtensionPageMessageListener(window as unknown as ExtensionPageMessageTarget, listener);
-        window.addEventListener('pagehide', removePageListener, {once: true});
+        safeSubRuntime('safariPageMessage', () => {
+            const removePageListener = installExtensionPageMessageListener(window as unknown as ExtensionPageMessageTarget, listener);
+            window.addEventListener('pagehide', removePageListener, {once: true});
+        }, undefined);
     }
-    selectionPageZoom.installZoomChangeListener();
-    browser.tabs.onRemoved.addListener((tabId: number) => releaseVideoSubtitleOwnerForTab(Number(tabId)));
-    installBrowserConfigStorageBroadcast(tabBroadcast);
+    safeSubRuntime('pageZoom', () => selectionPageZoom.installZoomChangeListener(), undefined);
+    safeSubRuntime('videoSubtitleTabCleanup', () => browser.tabs?.onRemoved?.addListener((tabId: number) => releaseVideoSubtitleOwnerForTab(Number(tabId))), undefined);
+    safeSubRuntime('configStorageBroadcast', () => installBrowserConfigStorageBroadcast(tabBroadcast), undefined);
 }

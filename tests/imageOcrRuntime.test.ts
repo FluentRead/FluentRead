@@ -1,11 +1,13 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {NumericEvidenceOcrLine} from '@/src/features/image-translation/core';
 import {
+    assertLocalOcrLanguageSupported,
     getImageOcrEngine,
     getImageOcrModelLanguages,
     getMangaOcrEngine,
     getMangaTesseractPack,
     getRequiredImageOcrLanguages,
+    getUnsupportedLocalOcrLanguageLabel,
     normalizeImageOcrLanguageCodes,
 } from '@/src/features/image-translation/ocrLanguages';
 import {createSharedOcrTasks} from '@/src/features/image-translation/services/sharedOcrTasks';
@@ -127,6 +129,27 @@ describe('ocrLanguages 统一 PaddleOCR 引擎路由', () => {
         expect(getRequiredImageOcrLanguages('auto')).toEqual(['chi_sim', 'chi_tra', 'eng', 'jpn']);
         expect(normalizeImageOcrLanguageCodes('not-array')).toEqual([]);
         expect(normalizeImageOcrLanguageCodes(['eng', 'invalid', 123, 'jpn', 'eng'])).toEqual(['eng', 'jpn']);
+
+        // 显式指定内置 PaddleOCR 暂未覆盖的语系时给出中文引导提示；受支持语系全部放行。
+        for (const [lang, expectedLabel] of [
+            ['ko', '韩语'],
+            ['ko-KR', '韩语'],
+            ['ru', '俄语'],
+            ['ru_RU', '俄语'],
+            ['ar', '阿拉伯语'],
+            ['ar-SA', '阿拉伯语'],
+            ['he', '希伯来语'],
+            ['he-IL', '希伯来语'],
+            ['iw', '希伯来语'],
+        ] as const) {
+            expect(getUnsupportedLocalOcrLanguageLabel(lang)).toBe(expectedLabel);
+            expect(() => assertLocalOcrLanguageSupported(lang))
+                .toThrow(`当前本地 PaddleOCR 暂不支持${expectedLabel}文字识别，请切换为 AI 视觉识图翻译`);
+        }
+        for (const supported of ['auto', 'zh', 'zh-Hans', 'zh-Hant', 'en', 'en-US', 'ja', 'ja-JP', 'fr', 'de', 'es']) {
+            expect(getUnsupportedLocalOcrLanguageLabel(supported)).toBeUndefined();
+            expect(() => assertLocalOcrLanguageSupported(supported)).not.toThrow();
+        }
     });
 });
 
@@ -384,6 +407,28 @@ describe('基于共享 ONNX PaddleOCR 的统一 OCR 运行时', () => {
 
         await recognizeImage('cached-before-dispose', 'en');
         expect(mocks.mangaRecognize).toHaveBeenCalledTimes(2);
+    });
+
+    it('显式选择韩语/俄语/阿拉伯语/希伯来语时在解码和推理前直接抛出明确引导错误', async () => {
+        for (const [lang, label] of [['ko', '韩语'], ['ru', '俄语'], ['ar', '阿拉伯语'], ['he', '希伯来语']] as const) {
+            await expect(recognizeImage('data:image/png;base64,img', lang))
+                .rejects.toThrow(`当前本地 PaddleOCR 暂不支持${label}文字识别，请切换为 AI 视觉识图翻译`);
+        }
+        expect(createdImages).toHaveLength(0);
+        expect(mocks.mangaRecognize).not.toHaveBeenCalled();
+    });
+
+    it('area 与 document 识别默认跳过图片检测与段落间距侧车，单图及显式关闭时保留侧车', async () => {
+        await recognizeImage('area-img', 'en', undefined, {profile: 'area'});
+        expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
+            'area-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'image', {skipImageEvidence: true},
+        );
+        await recognizeImage('doc-img', 'en', undefined, {profile: 'document'});
+        expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
+            'doc-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'image', {skipImageEvidence: true},
+        );
+        await recognizeImage('area-with-evidence', 'en', undefined, {profile: 'area', skipImageEvidence: false});
+        expect(mocks.mangaRecognize.mock.calls.at(-1)).toHaveLength(8);
     });
 });
 

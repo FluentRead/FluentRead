@@ -583,28 +583,36 @@ describe('原始数值证据的有界保护',()=>{
 });
 
 describe('图片 OCR 有界尺寸和可信文本', () => {
-    it('漫画按明确源语言覆盖专用字表缺口，区域代码共用语言包规则，自动模式不猜网站语言', () => {
+    it('统一使用 PaddleOCR 引擎，对明确选择且本地暂不支持的文字给出受控拒绝，自动模式不猜网站语言', async () => {
+        const {assertLocalOcrLanguageSupported} = await import('@/src/features/image-translation/ocrLanguages');
         for (const source of ['ru', ' RU-ru ', 'ru_RU']) {
-            expect(getMangaOcrEngine(source)).toBe('tesseract');
+            expect(getMangaOcrEngine(source)).toBe('paddle');
             expect(getRequiredImageOcrLanguages(source)).toEqual(['rus', 'eng']);
+            expect(() => assertLocalOcrLanguageSupported(source)).toThrow(/俄语/u);
         }
         for (const source of ['ko', ' KO-kr ', 'ko_KR']) {
-            expect(getMangaOcrEngine(source)).toBe('tesseract');
+            expect(getMangaOcrEngine(source)).toBe('paddle');
             expect(getRequiredImageOcrLanguages(source)).toEqual(['kor', 'eng']);
+            expect(() => assertLocalOcrLanguageSupported(source)).toThrow(/韩语/u);
         }
-        for (const source of ['auto', '', 'en', 'ja', 'zh-Hans', 'es', 'fr', 'uk', 'russian', 'korean']) expect(getMangaOcrEngine(source)).toBe('paddle');
+        for (const source of ['auto', '', 'en', 'ja', 'zh-Hans', 'es', 'fr', 'uk', 'russian', 'korean']) {
+            expect(getMangaOcrEngine(source)).toBe('paddle');
+            expect(() => assertLocalOcrLanguageSupported(source)).not.toThrow();
+        }
     });
     it.each([
-        ['ar', 'ara', 'العربية', ['ar', ' ar_SA ']],
-        ['he', 'heb', 'עברית', ['he', 'HE-IL', ' iw_IL ']],
-    ] as const)('在源语言列表中提供 %s，并只在明确选择后要求该语言包', (language, pack, label, aliases) => {
+        ['ar', 'ara', 'العربية', ['ar', ' ar_SA '], /阿拉伯语/u],
+        ['he', 'heb', 'עברית', ['he', 'HE-IL', ' iw_IL '], /希伯来语/u],
+    ] as const)('在源语言列表中提供 %s，本地统一为 PaddleOCR 并在明确选择后提示切换 AI 视觉', async (language, pack, label, aliases, unsupportedPattern) => {
+        const {assertLocalOcrLanguageSupported} = await import('@/src/features/image-translation/ocrLanguages');
         expect(IMAGE_OCR_SOURCE_LANGUAGES).toContainEqual({value: language, label});
         expect(IMAGE_OCR_LANGUAGE_PACKS).toContainEqual(expect.objectContaining({code: pack, label, recommended: false}));
         expect(normalizeImageOcrLanguageCodes([pack, 'eng', pack])).toEqual([pack, 'eng']);
         expect(getRequiredImageOcrLanguages('auto')).not.toContain(pack);
         for (const source of aliases) {
             expect(getRequiredImageOcrLanguages(source)).toEqual([pack, 'eng']);
-            expect(getMangaOcrEngine(source)).toBe('tesseract');
+            expect(getMangaOcrEngine(source)).toBe('paddle');
+            expect(() => assertLocalOcrLanguageSupported(source)).toThrow(unsupportedPattern);
         }
     });
     it('普通图片保留原始尺寸，大图同时受像素总数和最长边约束', () => {

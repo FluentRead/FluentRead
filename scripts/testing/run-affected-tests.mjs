@@ -171,6 +171,10 @@ export function selectAffected({
         && changed.some(file => file.startsWith('src/core/language/') || file === 'scripts/run-site-translation-test.cjs')) {
         implicitContractTests.push('tests/siteTranslationHarness.test.ts');
     }
+    if (scopedSet.has('tests/processRegression.test.ts')
+        && changed.some(file => /^tests\/.*\.test\.mjs$/u.test(file))) {
+        implicitContractTests.push('tests/processRegression.test.ts');
+    }
     const testFiles = [...new Set([...alwaysRunArchitecture, ...affectedScopedTests, ...implicitContractTests])].sort();
     const coverageFiles = coveragePaths.filter(file => (changed.includes(file) || coverageAdded.includes(file)) && Object.hasOwn(files, file));
     for (const file of coverageFiles) {

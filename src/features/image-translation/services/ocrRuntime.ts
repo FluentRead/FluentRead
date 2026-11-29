@@ -6,7 +6,7 @@
  * 模块边界：不直接引入 Tesseract.js 或访问扩展 storage，不翻译识别文本也不绘制图片；底层推理队列与会话生命周期归 mangaOcr，历史缓存清理归 ocrModelCache。
  */
 import type {NumericEvidenceOcrLine, OcrLine} from '@/src/features/image-translation/core';
-import {getImageOcrModelLanguages, type ImageOcrLanguageCode} from '@/src/features/image-translation/ocrLanguages';
+import {assertLocalOcrLanguageSupported, getImageOcrModelLanguages, type ImageOcrLanguageCode} from '@/src/features/image-translation/ocrLanguages';
 import type {DownloadProgress} from '@/src/core/download/progress';
 import {mangaOcrRuntime} from './mangaOcr';
 import {loadMangaOcrAssets, MANGA_OCR_MODEL_BYTES} from './mangaOcrAssets';
@@ -24,6 +24,7 @@ export type OcrRecognitionOptions = {
     onProgress?: (percent: number) => void;
     decodedImage?: HTMLImageElement;
     includeMangaNumericConfidence?: boolean;
+    skipImageEvidence?: boolean;
 };
 
 type RecognitionViews = {ordinary: OcrLine[]; manga: NumericEvidenceOcrLine[]};
@@ -96,7 +97,9 @@ export async function recognizeImage(
     options: OcrRecognitionOptions = {},
 ): Promise<NumericEvidenceOcrLine[]> {
     if (signal?.aborted) throw abortRecognition();
+    assertLocalOcrLanguageSupported(sourceLanguage);
     const profile = options.profile ?? 'image';
+    const skipImageEvidence = options.skipImageEvidence ?? profile !== 'image';
     const layoutSuffix = profile === 'document' ? `:${options.documentLayout ?? 'auto'}` : '';
     const cacheKey = `${profile}${layoutSuffix}\0${sourceLanguage}\0${image}`;
     const cached = options.useCache === false ? undefined : completedRecognitionCache.get(cacheKey);
@@ -128,6 +131,7 @@ export async function recognizeImage(
                 },
                 source,
                 'image',
+                ...(skipImageEvidence ? [{skipImageEvidence: true}] : []),
             );
             if (taskSignal.aborted) throw abortRecognition();
             const ordinary = regions.filter(line => !line.guardOnly);

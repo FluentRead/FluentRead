@@ -7,7 +7,11 @@ import {resolveBrowserCapabilities} from './src/platform/browser/capabilities';
 import {sharedOnnxBuildPlugin, sharedOnnxDist} from './scripts/wasm/manga-onnx-build';
 import {kokoroPhonemizerBuildPlugin} from './scripts/wasm/kokoro-phonemizer-build';
 import {kokoroTransformersBuildPlugin} from './scripts/wasm/kokoro-transformers-build';
-import {packageWasmDiagnostics} from './scripts/wasm/package-diagnostics';
+import {resolveOverrideOnnxWasmPair} from './scripts/wasm/minimal-wasm-manifest';
+import {transformersV3SlimBuildPlugin} from './scripts/wasm/transformers-v3-slim-build';
+import {workerPreloadBuildPlugin} from './scripts/wasm/worker-preload-build';
+import {prepareStrippedWasmFile} from './scripts/wasm/wasm-section-strip';
+import {packageOverrideOnnxDiagnostics, packageWasmDiagnostics} from './scripts/wasm/package-diagnostics';
 import {compactExtensionZip} from './scripts/wasm/compact-extension-zip';
 import {createDeepLXRuntimeBuildPlugin} from './scripts/testing/deeplx-runtime-build';
 import {defuddleEntityBuildPlugin} from './scripts/testing/defuddle-entity-build';
@@ -144,6 +148,7 @@ function getBuildStaticSetup() {
                 francRuntimeBuildPlugin(),
                 sharedOnnxBuildPlugin(),
                 kokoroTransformersBuildPlugin(),
+                transformersV3SlimBuildPlugin(),
                 kokoroPhonemizerBuildPlugin(),
                 aiSdkGatewayStubBuildPlugin(),
                 wllamaExtensionWorker(),
@@ -261,21 +266,28 @@ export default defineConfig({
             attachRolldownTransformFilters(viteConfig as {plugins?: unknown[]});
             configureSharedContentScriptBuild(entrypoints, viteConfig);
             configureExtensionUiChunks(entrypoints, viteConfig);
-            // Vite 的动态导入预加载帮助器访问 document；模块 Worker 只能使用原生 import。
+            // Vite 的动态导入预加载帮助器访问 document/window；模块 Worker 只能使用原生 import 并禁用 preload-helper。
             if (entrypoints.every(entrypoint => entrypoint.type === 'unlisted-script')) {
                 viteConfig.build = {...viteConfig.build, modulePreload: false};
+                viteConfig.plugins = [workerPreloadBuildPlugin(), ...(viteConfig.plugins ?? [])];
             }
         },
         'build:publicAssets': (wxt, files) => {
             files.push(...createSafariBackgroundPage(wxt.config));
             files.push(...collectStaticExtensionPublicAssets(__dirname));
-            // JS 和 WASM 来自同一锁定版本；模型数据继续按需下载，执行代码只用包内资源。
-            const ortDist = sharedOnnxDist();
+            // JS 和 WASM 来自同一锁定版本（或通过 FLUENTREAD_MINIMAL_ORT_WASM_DIR 指定的同 ABI 最小化构建）；模型数据继续按需下载，执行代码只用包内资源。
             const onnxVariant = resolveOnnxWasmVariant(wxt.config.browser);
             const onnxMjs = `ort-wasm-simd-threaded.${onnxVariant}.mjs`;
             const onnxWasm = `ort-wasm-simd-threaded.${onnxVariant}.wasm`;
-            files.push({absoluteSrc: packageWasmDiagnostics(__dirname, resolve(ortDist, onnxMjs), onnxMjs, 'onnx'), relativeDest: `fluent-read-ai/${onnxMjs}`});
-            files.push({absoluteSrc: resolve(ortDist, onnxWasm), relativeDest: `fluent-read-ai/${onnxWasm}`});
+            const onnxOverride = resolveOverrideOnnxWasmPair(onnxVariant);
+            if (onnxOverride) {
+                files.push({absoluteSrc: packageOverrideOnnxDiagnostics(__dirname, onnxOverride.mjsPath, onnxMjs), relativeDest: `fluent-read-ai/${onnxMjs}`});
+                files.push({absoluteSrc: prepareStrippedWasmFile(__dirname, onnxOverride.wasmPath, onnxWasm), relativeDest: `fluent-read-ai/${onnxWasm}`});
+            } else {
+                const ortDist = sharedOnnxDist();
+                files.push({absoluteSrc: packageWasmDiagnostics(__dirname, resolve(ortDist, onnxMjs), onnxMjs, 'onnx'), relativeDest: `fluent-read-ai/${onnxMjs}`});
+                files.push({absoluteSrc: prepareStrippedWasmFile(__dirname, resolve(ortDist, onnxWasm), onnxWasm), relativeDest: `fluent-read-ai/${onnxWasm}`});
+            }
         },
     },
 });

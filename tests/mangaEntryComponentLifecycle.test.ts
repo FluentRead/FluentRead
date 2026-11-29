@@ -119,6 +119,8 @@ describe('actual manga entry resource consent and lifecycle', () => {
     props.readManga=vi.fn();props.status.active=true;await tick();panel.launcher.matches=()=>false;panel.readingLauncher.matches=()=>true;
     panel.reveal();vi.advanceTimersByTime(3000);expect(panel.expanded).toBe(true);expect(vi.getTimerCount()).toBe(0);
     panel.readingLauncher.matches=()=>false;panel.retract({relatedTarget:panel.readingLauncher});expect(panel.expanded).toBe(true);
+    const svgChild = node('svg'); panel.dock.contains = (target: unknown) => target === svgChild;
+    panel.retract({relatedTarget: svgChild}); expect(panel.expanded).toBe(true);
     props.readingOpen=true;panel.retract();await tick();expect(panel.readingLauncher.props.class).toContain('is-expanded');
   });
   it('enables the reading control after a touch pointer, while mouse leaves it unchanged',async()=>{

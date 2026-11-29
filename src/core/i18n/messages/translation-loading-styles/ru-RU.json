@@ -1,0 +1,18 @@
+{
+  "settings.advanced.translationLoadingStyle.star.label": "Золотая звезда",
+  "settings.advanced.translationLoadingStyle.star.description": "Золотая пятиконечная звезда мягко покачивается и искрится, делая ожидание приятнее.",
+  "settings.advanced.translationLoadingStyle.rainbow.label": "Радужная дуга",
+  "settings.advanced.translationLoadingStyle.rainbow.description": "Четыре цветные дуги радуги поочерёдно раскрываются наружу в лёгком ритме.",
+  "settings.advanced.translationLoadingStyle.prism.label": "Радужное кольцо",
+  "settings.advanced.translationLoadingStyle.prism.description": "Спектральное радужное кольцо плавно вращается вокруг мерцающей призматической искры.",
+  "settings.advanced.translationLoadingStyle.windmill.label": "Цветная вертушка",
+  "settings.advanced.translationLoadingStyle.windmill.description": "Четыре ярких лопасти бодро крутятся, словно маленькая вертушка на ветру.",
+  "settings.advanced.translationLoadingStyle.sakura.label": "Цветок сакуры",
+  "settings.advanced.translationLoadingStyle.sakura.description": "Пятилепестковый розовый цветок сакуры плавно кружится вокруг золотой сердцевины.",
+  "settings.advanced.translationLoadingStyle.heart.label": "Биение сердца",
+  "settings.advanced.translationLoadingStyle.heart.description": "Розовое сердце бьётся в живом двойном ритме, расходясь мягким сияющим ореолом.",
+  "settings.advanced.translationLoadingStyle.candy.label": "Конфетные бусины",
+  "settings.advanced.translationLoadingStyle.candy.description": "Три глянцевые цветные бусины по очереди подпрыгивают, добавляя игривых красок.",
+  "settings.advanced.translationLoadingStyle.aurora.label": "Сияние авроры",
+  "settings.advanced.translationLoadingStyle.aurora.description": "Бирюзово-фиолетовое сияние плавно кружится вокруг светящегося ядра."
+}

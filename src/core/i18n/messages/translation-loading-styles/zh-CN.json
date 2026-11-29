@@ -1,0 +1,18 @@
+{
+  "settings.advanced.translationLoadingStyle.star.label": "闪耀星星",
+  "settings.advanced.translationLoadingStyle.star.description": "金色五角星伴随微光轻晃闪烁，为等待增添明快星意",
+  "settings.advanced.translationLoadingStyle.rainbow.label": "彩虹桥",
+  "settings.advanced.translationLoadingStyle.rainbow.description": "四色彩虹弧线由内而外依次舒展，轻快又充满色彩",
+  "settings.advanced.translationLoadingStyle.prism.label": "彩虹光环",
+  "settings.advanced.translationLoadingStyle.prism.description": "七彩光谱圆环流转旋转，中心棱光随之微闪",
+  "settings.advanced.translationLoadingStyle.windmill.label": "彩色风车",
+  "settings.advanced.translationLoadingStyle.windmill.description": "四片彩色风叶轻快旋转，像微风吹过的小玩具",
+  "settings.advanced.translationLoadingStyle.sakura.label": "樱花旋转",
+  "settings.advanced.translationLoadingStyle.sakura.description": "五瓣樱花携金色花蕊缓缓旋动，轻盈柔和",
+  "settings.advanced.translationLoadingStyle.heart.label": "心动节拍",
+  "settings.advanced.translationLoadingStyle.heart.description": "玫红爱心按心跳节奏轻跃，伴随柔和光圈扩散",
+  "settings.advanced.translationLoadingStyle.candy.label": "糖果彩豆",
+  "settings.advanced.translationLoadingStyle.candy.description": "三颗糖果色小圆豆依次弹跳，色彩俏皮活泼",
+  "settings.advanced.translationLoadingStyle.aurora.label": "极光流转",
+  "settings.advanced.translationLoadingStyle.aurora.description": "青蓝与紫罗兰极光环绕星芒旋转，梦幻静谧"
+}

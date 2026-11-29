@@ -420,6 +420,9 @@ describe('audit 49 E real Vue client model settings', () => {
             [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '清除已下载资源')!.click(); await settle();
             [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '确认清除')!.click(); await settle();
         };
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '清除已下载资源')!.click(); await settle();
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '取消')!.click(); await settle();
+        expect([...container.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent === '确认清除')).toBe(false);
         await clickRemoveAndConfirm(); expect(ports.message).toHaveBeenCalledWith({type: 'fluentReadMangaModelRemove'});
         ports.message.mockResolvedValueOnce({success:false,error:'Failed to load https://hf-mirror.com/controlled-model.onnx'});
         await clickRemoveAndConfirm(); expect(container.querySelector('[role="alert"]')!.textContent).toBe('漫画识别模型清除失败');

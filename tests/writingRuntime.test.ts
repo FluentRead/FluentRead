@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   useReal: false,
+  customGenerate: null as null | ((input: {system: string; messages: unknown[]; signal: AbortSignal; onText?: (text: string) => void; onActivity?: () => void}) => Promise<any>),
   stream: vi.fn(),
   model: vi.fn((_config: any, _service: string, _model: string) => ({})),
   normalize: vi.fn((error: unknown, _service?: string, _apiKey?: string, _customHeaders?: string) => error instanceof Error ? error : new Error(String(error))),
@@ -15,6 +16,7 @@ vi.mock('@/src/services/harness/generation', async actual => {
     normalizeHarnessModelError: (...args: Parameters<typeof real.normalizeHarnessModelError>) => mocks.useReal ? real.normalizeHarnessModelError(...args) : mocks.normalize(...args),
     createHarnessGenerator: (config: any, service: string, modelId: string, tools: readonly any[], recordUsage?: (event: any) => void, options?: any) => {
       if (mocks.useReal) return real.createHarnessGenerator(config, service, modelId, tools, recordUsage, options);
+      if (mocks.customGenerate) return mocks.customGenerate;
       mocks.model(config, service, modelId);
       const toolMap = tools.length ? Object.fromEntries(tools.map(t => [t.name, t])) : undefined;
       return async (input: {system: string; messages: unknown[]; signal: AbortSignal; onText?: (text: string) => void; onActivity?: () => void}) => {
@@ -105,12 +107,14 @@ function stream(parts: any[] = [{type: 'text-delta', text: 'Draft'}], actual = '
 
 beforeEach(() => {
   mocks.useReal = false;
+  mocks.customGenerate = null;
   mocks.stream.mockReset().mockImplementation(() => stream());
   mocks.model.mockClear();
   mocks.normalize.mockClear();
 });
 afterEach(() => {
   mocks.useReal = false;
+  mocks.customGenerate = null;
   setRuntimeFetch();
   vi.useRealTimers();
 });
@@ -405,5 +409,29 @@ describe('Writing model runtime', () => {
     expect(bodies[0].tools).toBeUndefined();
     expect(onActivity).toHaveBeenCalledTimes(2);
     expect(record).toHaveBeenCalledOnce();
+  });
+
+  it('ignores late onActivity/onText callbacks after abort and rejects if generator resolves after abort or timeout', async () => {
+    const abortCtrl = controller();
+    const progress = vi.fn();
+    const onActivity = vi.fn();
+    mocks.customGenerate = async (input) => {
+      abortCtrl.abort();
+      input.onActivity?.();
+      input.onText?.('late');
+      return {assistant: {role: 'assistant', content: []}, text: 'late', toolCalls: []};
+    };
+    await expect(createWritingRuntime(config)(request, abortCtrl.signal, progress, onActivity))
+      .resolves.toMatchObject({success: false, cancelled: true, errorCode: 'aborted'});
+    expect(onActivity).not.toHaveBeenCalled();
+    expect(progress).not.toHaveBeenCalledWith({kind: 'text', text: 'late'});
+
+    vi.useFakeTimers();
+    let resolveGen!: (value: any) => void;
+    mocks.customGenerate = () => new Promise(resolve => { resolveGen = resolve; });
+    const pending = createWritingRuntime(config)(request, controller().signal, vi.fn());
+    await vi.advanceTimersByTimeAsync(30001);
+    resolveGen({assistant: {role: 'assistant', content: []}, text: 'too late', toolCalls: []});
+    await expect(pending).resolves.toMatchObject({success: false, errorCode: 'timeout'});
   });
 });

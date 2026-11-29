@@ -5909,7 +5909,7 @@ describe('LearnOpenGL protected native slot contract', () => {
 // Hover positive cases require an unambiguous source for their Chinese-output assertion.
 // Full coverage keeps every original natural-language candidate and its owner obligations.
 describe('hover source choice for the original Chinese-output flow', () => {
-  const mixedTitle = 'fix(translation): 修复 flex/grid 标签在仅译文模式下反复重译';
+  const mixedTitle = 'fix(translation): prevent 仅译文 mode from re-translating flex/grid labels';
   const selector = '[data-testid="listitem-title-link"]';
 
   function hoverPage(page: Parameters<Parameters<typeof withCompletionFixture>[0]>[0]['page']) {

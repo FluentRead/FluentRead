@@ -1229,4 +1229,98 @@ describe('Offscreen platform client', () => {
         await expect(failing).resolves.toMatchObject({message: '无法创建 Offscreen 文档：Offscreen 文档准备超时'});
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('rebuilds a zombie offscreen document automatically under default timeout and retry settings', async () => {
+        vi.useFakeTimers();
+        let runtimeError: {message?: string} | undefined;
+        let rebuilt = false;
+        const closeDocument = vi.fn(async () => undefined);
+        const createDocument = vi.fn(async () => { rebuilt = true; });
+        const runtime: OffscreenRuntimeApi = {
+            get lastError() { return runtimeError; },
+            getContexts: vi.fn(async () => [{}]),
+            sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                const type = (message as {type?: unknown})?.type;
+                if (!rebuilt) {
+                    runtimeError = {message: 'Could not establish connection. Receiving end does not exist.'};
+                    callback(undefined);
+                    runtimeError = undefined;
+                    return;
+                }
+                if (type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    callback({success: true, ready: true});
+                    return;
+                }
+                callback({success: true, healed: true});
+            }),
+        };
+        // 使用全部默认参数（不覆写 readyRetryAttempts / readyRetryDelay / preparationTimeoutMs）。
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({closeDocument, createDocument}),
+        });
+
+        const pending = client.send<{success: boolean; healed: boolean}>({type: 'PING'});
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(pending).resolves.toEqual({success: true, healed: true});
+        expect(closeDocument).toHaveBeenCalledOnce();
+        expect(createDocument).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('propagates missing-receiver error on backoff timeout to trigger rebuild and honors AbortError during backoff', async () => {
+        vi.useFakeTimers();
+        let runtimeError: {message?: string} | undefined;
+        let rebuilt = false;
+        const closeDocument = vi.fn(async () => undefined);
+        const createDocument = vi.fn(async () => { rebuilt = true; });
+        const runtime: OffscreenRuntimeApi = {
+            get lastError() { return runtimeError; },
+            getContexts: vi.fn(async () => [{}]),
+            sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                if (!rebuilt) {
+                    runtimeError = {message: 'Could not establish connection. Receiving end does not exist.'};
+                    callback(undefined);
+                    runtimeError = undefined;
+                    return;
+                }
+                if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    callback({success: true, ready: true});
+                    return;
+                }
+                callback({success: true, ok: true});
+            }),
+        };
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({closeDocument, createDocument}),
+            readyRetryAttempts: 40,
+            preparationTimeoutMs: 60,
+        });
+
+        const pending = client.send<{success: boolean; ok: boolean}>({type: 'PING'}, {timeoutMs: 2_000});
+        await vi.advanceTimersByTimeAsync(60);
+        await expect(pending).resolves.toEqual({success: true, ok: true});
+        expect(closeDocument).toHaveBeenCalledOnce();
+        expect(createDocument).toHaveBeenCalledOnce();
+
+        // 退避等待期间被主动取消时直接返回 AbortError，不得触发文档重建。
+        rebuilt = false;
+        const abortController = new AbortController();
+        const abortClose = vi.fn(async () => undefined);
+        const abortCreate = vi.fn(async () => undefined);
+        const abortClient = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({closeDocument: abortClose, createDocument: abortCreate}),
+            readyRetryAttempts: 10,
+            preparationTimeoutMs: 5_000,
+        });
+        const aborted = abortClient.ensureDocument({signal: abortController.signal}).catch((error) => error);
+        await Promise.resolve();
+        await Promise.resolve();
+        abortController.abort();
+        await expect(aborted).resolves.toMatchObject({name: 'AbortError'});
+        expect(abortClose).not.toHaveBeenCalled();
+        expect(abortCreate).not.toHaveBeenCalled();
+    });
 });

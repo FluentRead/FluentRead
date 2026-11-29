@@ -22,20 +22,20 @@
 
 下面三张图把新预设放在五种网页配色上（浅色、GitHub 深色、纯黑、米色阅读站、深蓝论坛），由共享样式表直接渲染：
 
-![文字与线条](./sites-reading.png)
+（图片已归档至 Git 历史：文字与线条，原路径 `./sites-reading.png`）
 
-![线条、标记、卡片与趣味](./sites-marks-cards.png)
+（图片已归档至 Git 历史：线条、标记、卡片与趣味，原路径 `./sites-marks-cards.png`）
 
-![趣味](./sites-fun.png)
+（图片已归档至 Git 历史：趣味，原路径 `./sites-fun.png`）
 
-设置页：[趣味分类](./settings-fun.png) · [深色网页预览](./settings-dark-page.png) · [390px 深色界面](./settings-390-dark-ui.png)
+设置页：趣味分类（`./settings-fun.png`，已归档至 Git 历史） · 深色网页预览（`./settings-dark-page.png`，已归档至 Git 历史） · 390px 深色界面（`./settings-390-dark-ui.png`，已归档至 Git 历史）
 
 ## 验证
 
 - 类型检查、测试分类审计和架构分组（1584 项）通过。
 - 单元与功能分组剩余的 27 项失败与同依赖的 `f3f6016e8` 完全相同，均与本次改动无关（图片翻译运行时、实现审计脚本、本地模型下载等）。
 - Chrome、Firefox、userscript 构建与 userscript verifier 通过，文档构建通过。
-- `scripts/testing/run-translation-style-ui-test.cjs` 在临时 Edge profile 的后台窗口通过：五个分类共 49 张卡片逐个选择、预览与持久化，外观微调、保存样式，浅色与深色网页预览，1024/820/390px 布局，以及本地确定性页面上的实时生效。前台应用前后一致，控制台错误为零。详见[浏览器报告](./report.json)。该脚本原有一处“深色网页”定位同时命中逐句高亮预览，已限定到译文样式分组。
+- `scripts/testing/run-translation-style-ui-test.cjs` 在临时 Edge profile 的后台窗口通过：五个分类共 49 张卡片逐个选择、预览与持久化，外观微调、保存样式，浅色与深色网页预览，1024/820/390px 布局，以及本地确定性页面上的实时生效。前台应用前后一致，控制台错误为零。详见浏览器报告（`./report.json`，已归档至 Git 历史）。该脚本原有一处“深色网页”定位同时命中逐句高亮预览，已限定到译文样式分组。
 - 五种网页配色的对比图由无头 Edge 直接加载 `translation-display.css` 生成，未经过真实站点；不宣称真实移动设备或 Safari 验证。
 
 ## 油猴脚本体积

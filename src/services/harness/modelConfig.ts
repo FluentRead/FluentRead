@@ -9,7 +9,9 @@ import type {Config} from '@/src/core/config/model';
 import {currentModelIds, services} from '@/src/core/config/catalog';
 import {tongyiTokenPlanUrl, urls} from '@/src/core/config/constants';
 import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {applyModelThinkingPreference, type ModelThinkingProtocol} from '@/src/services/translation/modelThinking';
 import {parseChatCompletionsEndpoint, resolveOpenAICompatibleEndpoint, type ResolvedOpenAICompatibleEndpoint} from '@/src/providers/translation/ai-sdk/endpoints';
+import {buildOpenAIApiEndpoint} from '@/src/providers/translation/responses-api';
 import {normalizeLlmTransportError} from '@/src/providers/translation/ai-sdk/transport-errors';
 import {isHarnessService} from '@/src/core/config/harness';
 import {BILIBILI_FREE_TRANSLATION_DOMAIN, BILIBILI_FREE_TRANSLATION_MODEL} from '@/src/core/config/freeTranslation';
@@ -38,7 +40,8 @@ export function endpointFor(config: Config, service: string, model: string): Res
     if (config.deepseekApiType === 'responses') {
       throw new Error('DeepSeek Responses 配置不能用于阅读助手，请改用 Chat Completion 或自定义接口');
     }
-    return parseChatCompletionsEndpoint(config.proxy[service]?.trim() || urls[service], `${service} 阅读助手接口地址`);
+    const raw = config.proxy[service]?.trim();
+    return parseChatCompletionsEndpoint(raw ? buildOpenAIApiEndpoint(raw, 'chat') : urls[service], `${service} 阅读助手接口地址`);
   }
   if (service === services.tongyi) {
     return parseChatCompletionsEndpoint(config.proxy[service]?.trim() || (model === currentModelIds.tongyiTokenPlan ? tongyiTokenPlanUrl : urls[service]), `${service} 阅读助手接口地址`);
@@ -59,6 +62,25 @@ export function serviceHeaders(service: string, apiKey: string): Record<string, 
   return Object.keys(headers).length ? headers : undefined;
 }
 
+export function applyHarnessThinking(
+  service: string,
+  config: Config,
+  model: string,
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  const protocol: ModelThinkingProtocol = service === services.deepseek ? 'deepseek-chat'
+    : service === services.tongyi ? 'tongyi-chat'
+    : service === services.claude ? 'claude-messages'
+    : service === services.gemini ? 'gemini-generate-content'
+    : 'openai-chat';
+  return applyModelThinkingPreference(body, {
+    protocol,
+    service,
+    model,
+    enabled: isModelThinkingEnabled(config.modelThinking, service, model),
+  }).payload;
+}
+
 export function transformBody(service: string, config: Config, model: string, body: Record<string, unknown>, endpoint: string): Record<string, unknown> {
   const custom = parseCustomBody(config.customBody[service]);
   if (!custom) throw new Error('自定义请求体必须是有效的 JSON 对象');
@@ -71,16 +93,14 @@ export function transformBody(service: string, config: Config, model: string, bo
   for (const key of ['max_tokens', 'max_completion_tokens']) {
     if (parameters[key] == null) delete parameters[key];
   }
-  const defaults = service === services.deepseek
-    ? {...body, thinking: {type: isModelThinkingEnabled(config.modelThinking, service, model) ? 'enabled' : 'disabled'}}
-    : body;
+  const defaults = applyHarnessThinking(service, config, model, body);
   return normalizeChatCompletionRequest(endpoint, {...defaults, ...parameters}, service);
 }
 
 /** 将 provider 错误归一为不泄露 API Key 的用户可见错误。 */
 export function sanitizeHarnessModelMessage(message: string): string {
   return message.replace(
-    /([?&](?:api[_-]?key|token|secret|access[_-]?token|authorization)=)[^&\s]+/giu,
+    /([?&](?:api[_-]?key|key|token|secret|access[_-]?token|authorization)=)[^&\s]+/giu,
     '$1[已隐藏]',
   );
 }
@@ -107,7 +127,7 @@ export function getHarnessModelInputKey(config: Config, service: string, model: 
     headers ? Object.entries(headers).sort(([a], [b]) => a.localeCompare(b)) : null,
     rotating ? keys : [keys[0] ?? ''], rotating, rotating ? normalizeApiKeyRecoveryMs(config.apiKeyRecoveryMs) : null,
     isApiKeyRequired(service, {...config, model: {...config.model, [service]: requestedModel}}) && !config.token[service]?.trim(),
-    service === services.deepseek && isModelThinkingEnabled(config.modelThinking, service, requestedModel),
+    isModelThinkingEnabled(config.modelThinking, service, requestedModel),
   ]));
 }
 

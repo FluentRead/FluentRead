@@ -16,7 +16,8 @@ import {
 import {stripTranslationReasoning as contentPostHandler} from '@/src/core/translation/prompts';
 import { appendOptionalBearer } from './auth';
 import {createHttpStatusError, createImageInputHttpError, readJsonResponse} from '@/src/platform/http/errors';
-import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
+import {abortErrorFromSignal, cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
+import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {
     requireTranslationProviderConfig,
     observeTranslationHttpResponse,
@@ -26,7 +27,7 @@ import {
 } from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest, type TranslationProviderConfigSnapshot} from '@/src/services/translation/types';
 import {normalizeDeepSeekResponsesUsage, normalizeOpenAICompatibleUsage} from './usage';
-import {buildOpenAIApiEndpoint, readResponsesApiText} from './responses-api';
+import {buildOpenAIApiEndpoint, isIncompleteResponsesApiPayload, readResponsesApiText} from './responses-api';
 
 // 官方已支持 Chat Completion 和 Responses；保留用户所选协议，auto 继续使用 Chat。
 function useResponsesApi(current: TranslationProviderConfigSnapshot) {
@@ -42,7 +43,7 @@ async function deepseek(message: TranslationProviderRequest<string>) {
     const headers = new Headers({'Content-Type': 'application/json'});
     appendOptionalBearer(headers, current.token[service]);
 
-    const endpoint = current.proxy[service] || urls[service];
+    const endpoint = current.proxy[service]?.trim() || urls[service];
     const isResponses = useResponsesApi(current);
     const url = buildDeepSeekEndpoint(endpoint, isResponses);
     const configuredModel = getCurrentModel({serviceOverride: service, modelOverride: message.modelOverride, current});
@@ -75,6 +76,10 @@ async function deepseek(message: TranslationProviderRequest<string>) {
             thinkingOverride: message.thinkingOverride,
             imageInput,
         });
+    // broker 数值是扣除排队/摘要后的预算；直接 provider 调用才使用冻结配置默认值。
+    const timeoutMs = typeof message.requestTimeoutMs === 'number' && Number.isFinite(message.requestTimeoutMs)
+        ? Math.max(1, Math.floor(message.requestTimeoutMs)) : normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs);
+    const abortContext = createRuntimeAbortContext(timeoutMs, message.abortSignal);
     const startedAt = Date.now();
     let attemptReported = false;
     try {
@@ -82,7 +87,7 @@ async function deepseek(message: TranslationProviderRequest<string>) {
             method: method.POST,
             headers,
             body,
-            signal: message.abortSignal,
+            signal: abortContext.signal,
         });
         observeTranslationHttpResponse(message, resp);
         if (!resp.ok) {
@@ -93,24 +98,13 @@ async function deepseek(message: TranslationProviderRequest<string>) {
             throw error;
         }
 
-        const result = await readJsonResponse<any>(resp, 'DeepSeek 返回的不是有效 JSON', message.abortSignal);
-        if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
+        const result = await readJsonResponse<any>(resp, 'DeepSeek 返回的不是有效 JSON', abortContext.signal);
+        if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal);
         const actualModel = typeof result?.model === 'string' && result.model.trim()
             ? result.model
             : configuredModel;
         // 兼容省略 status 的旧代理；显式非完成状态或错误不能作为部分译文成功返回。
-        const incompleteResponse = isResponses && (
-            result?.error != null
-            || result?.incomplete_details != null
-            || (result?.status !== undefined && result.status !== 'completed')
-            || (Array.isArray(result?.output) && result.output.some((item: any) =>
-                // 已完成的服务端搜索可随最终译文返回；客户端工具调用和未知输出仍不可当作译文。
-                (item?.type !== 'message' && item?.type !== 'reasoning'
-                    && !(item?.type === 'web_search_call' && item?.status === 'completed'))
-                || (item?.status !== undefined && item.status !== 'completed')
-                || (item?.type === 'message' && Array.isArray(item.content)
-                    && item.content.some((part: any) => part?.type === 'refusal'))))
-        );
+        const incompleteResponse = isResponses && isIncompleteResponsesApiPayload(result);
         if (incompleteResponse) {
             const error = Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
                 kind: 'response', retryable: false, statusCode: resp.status,
@@ -156,10 +150,15 @@ async function deepseek(message: TranslationProviderRequest<string>) {
         attemptReported = true;
         return translatedText;
     } catch (error) {
+        const failure = abortContext.didTimeout()
+            ? Object.assign(new Error('当前翻译服务请求超时，请稍后重试。'), {name: 'TimeoutError', kind: 'timeout', retryable: true})
+            : error;
         if (!attemptReported) {
-            reportTranslationModelUsageFailure(message, error, startedAt, configuredModel);
+            reportTranslationModelUsageFailure(message, failure, startedAt, configuredModel);
         }
-        throw error;
+        throw failure;
+    } finally {
+        abortContext.cleanup();
     }
 }
 

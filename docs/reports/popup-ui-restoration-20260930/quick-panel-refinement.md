@@ -17,7 +17,7 @@
 
 类型检查，Chrome MV3、Firefox MV2、Userscript 生产构建及 Userscript verifier 通过。Firefox 构建不代表 Firefox 实机。测试目录登记为 411 文件、5317 用例，检查通过；不是执行全量回归。
 
-实际日志：[263 项测试](./quick-panel-review/tests.txt)、[类型检查](./quick-panel-review/compile.txt)、[Chrome](./quick-panel-review/chrome.txt)、[Firefox](./quick-panel-review/firefox.txt)、[Userscript 构建](./quick-panel-review/userscript.txt)、[产物验证](./quick-panel-review/userscript-verify.txt)、[i18n 与模拟语言加载](./quick-panel-review/i18n.txt)、[目录登记](./quick-panel-review/audit.txt)、[文档构建](./quick-panel-review/docs.txt)。日志仅清除终端颜色转义与行尾空白，截图不编辑。
+实际日志：263 项测试（`./quick-panel-review/tests.txt`，已归档至 Git 历史）、类型检查（`./quick-panel-review/compile.txt`，已归档至 Git 历史）、Chrome（`./quick-panel-review/chrome.txt`，已归档至 Git 历史）、Firefox（`./quick-panel-review/firefox.txt`，已归档至 Git 历史）、Userscript 构建（`./quick-panel-review/userscript.txt`，已归档至 Git 历史）、产物验证（`./quick-panel-review/userscript-verify.txt`，已归档至 Git 历史）、i18n 与模拟语言加载（`./quick-panel-review/i18n.txt`，已归档至 Git 历史）、目录登记（`./quick-panel-review/audit.txt`，已归档至 Git 历史）、文档构建（`./quick-panel-review/docs.txt`，已归档至 Git 历史）。日志仅清除终端颜色转义与行尾空白，截图不编辑。
 
 i18n 契约 **48/52 通过**，仍是原先四个基线失败：旧快捷入口提示、图片/OCR 导航 15 个既有本地化项、旧邮件反馈登记、其余过期人工校正文案。随本次去掉的五条旧卡片文案同步移除对应人工校正登记，没有增加缺项；恢复圈选示意还减少一条过期登记。保留错误日志，不跳过测试。
 
@@ -31,7 +31,7 @@ i18n 契约 **48/52 通过**，仍是原先四个基线失败：旧快捷入口�
 
 29 张已生成截图全部逐张查看，证明上述操作示意、开关、颜色和布局确实来自生产扩展。快照为最后预留滚动槽之前的布局，不能替代最后样式复核。原始结果和截图位于本目录 `quick-panel-review/`。
 
-可阅览：[自动检测主屏](./quick-panel-review/density-popup-auto.png)、[悬停开关及示意](./quick-panel-review/density-hover-light.png)、[划词主要选项](./quick-panel-review/density-selection-light.png)、[图片及圈选示意](./quick-panel-review/density-image-light.png)、[较多悬停方案](./quick-panel-review/density-hover-profiles.png)。未通过的完整浏览器报告见 [partial-browser-report.json](./quick-panel-review/partial-browser-report.json)，后两轮停止记录见 [focus-stop-6](./quick-panel-review/focus-stop-6.json)、[focus-stop-7](./quick-panel-review/focus-stop-7.json)。
+可阅览：自动检测主屏（`./quick-panel-review/density-popup-auto.png`，已归档至 Git 历史）、悬停开关及示意（`./quick-panel-review/density-hover-light.png`，已归档至 Git 历史）、划词主要选项（`./quick-panel-review/density-selection-light.png`，已归档至 Git 历史）、图片及圈选示意（`./quick-panel-review/density-image-light.png`，已归档至 Git 历史）、较多悬停方案（`./quick-panel-review/density-hover-profiles.png`，已归档至 Git 历史）。未通过的完整浏览器报告见 `./quick-panel-review/partial-browser-report.json`（已归档至 Git 历史），后两轮停止记录见 focus-stop-6（`./quick-panel-review/focus-stop-6.json`，已归档至 Git 历史）、focus-stop-7（`./quick-panel-review/focus-stop-7.json`，已归档至 Git 历史）。
 
 仍待完成：划词总开关关闭/重开恢复、两个图片开关独立快速保存、自定义圈选键帽、三个“更多设置”的完整导航矩阵，以及最后滚动槽样式。相关单元测试已通过，但不将其等同于浏览器证据。已请求用户是否允许一次临时前台验证，未获准前不再启动浏览器。
 
@@ -47,7 +47,7 @@ i18n 契约 **48/52 通过**，仍是原先四个基线失败：旧快捷入口�
 
 Edge 后台焦点问题没有绕过。替代 Chrome 的前几轮检查失败，分别暴露旧命令行加载失效、未载入目标 worker、混用旧加载参数导致页面被拦截、测试 active-tab 夹具只支持 callback，以及自定义快捷键种子未采用配置的规范 `Ctrl` 写法。失败记录保留于 `merge-validation/`，不能称这些失败轮次为通过。修正测试加载与夹具，不改变产品查询或快捷键归一化规则。
 
-最终生产产物 `.output/chrome-mv3` 使用独立临时 Chrome 154 profile，通过 `Extensions.loadUnpacked` 返回的准确 ID 载入并核对清单，运行 `--density-only` 专项。结果 [report.json](./merge-validation/report.json) 为 **ok=true**：
+最终生产产物 `.output/chrome-mv3` 使用独立临时 Chrome 154 profile，通过 `Extensions.loadUnpacked` 返回的准确 ID 载入并核对清单，运行 `--density-only` 专项。结果 `./merge-validation/report.json`（已归档至 Git 历史） 为 **ok=true**：
 
 - 六种主屏及各自三个快捷面板全部通过：浅色、深色、简洁、紧凑、海盐、英文；宽度仍为 320/310/300px，主屏高度 437/428/390px，英文默认 497.875px，无横向溢出或 footer 裁切。
 - 默认三个快捷面板滚动体为 268/268、316/316、326/326，常用中文内容无滚动。八个额外悬停方案为 360/458，允许内部滚动 98px，并验证所有按钮通过键盘聚焦进入可见范围。
@@ -57,8 +57,8 @@ Edge 后台焦点问题没有绕过。替代 Chrome 的前几轮检查失败，�
 - `quickClose=true`、`latestWriteWins=true`，四组持久化断言通过；本专项没有执行完整跨页配置同步矩阵，`crossPageSync=false` 不能理解成同步失败或通过证明。
 - 页面及 worker 控制台错误 **0**。`launchMode=macos-background-cdp`、`focusPolicy=launchservices-no-foreground`、`windowPlacement.mode=background-visible-no-focus`、`browserFrontmost=false`，61 次前台采样无违规；实例及临时 profile 由脚本清理。
 
-最终 **33 张截图已全部逐张查看**，未编辑图片。主要画面：[窄版自动检测主屏](./merge-validation/density-popup-auto.png)、[悬停开关与示意](./merge-validation/density-hover-light.png)、[划词关键偏好](./merge-validation/density-selection-light.png)、[图片与圈选示意](./merge-validation/density-image-light.png)、[多方案滚动与关闭按钮](./merge-validation/density-hover-profiles.png)、[自定义圈选示意](./merge-validation/density-image-custom-hotkey.png)。
+最终 **33 张截图已全部逐张查看**，未编辑图片。主要画面：窄版自动检测主屏（`./merge-validation/density-popup-auto.png`，已归档至 Git 历史）、悬停开关与示意（`./merge-validation/density-hover-light.png`，已归档至 Git 历史）、划词关键偏好（`./merge-validation/density-selection-light.png`，已归档至 Git 历史）、图片与圈选示意（`./merge-validation/density-image-light.png`，已归档至 Git 历史）、多方案滚动与关闭按钮（`./merge-validation/density-hover-profiles.png`，已归档至 Git 历史）、自定义圈选示意（`./merge-validation/density-image-custom-hotkey.png`，已归档至 Git 历史）。
 
-最后 8px 样式改动后再次执行七个相关测试文件，**263/263 通过**；类型检查、Chrome MV3、Firefox MV2 生产构建及文档构建通过。日志：[针对性测试](./merge-validation/tests.txt)、[类型检查](./merge-validation/compile.txt)、[Chrome](./merge-validation/chrome.txt)、[Firefox](./merge-validation/firefox.txt)、[浏览器专项](./merge-validation/browser.txt)、[文档](./merge-validation/docs.txt)。前述 Userscript 构建、模拟语言加载、目录登记及四个既有 i18n 基线失败的边界不变；没有运行全量回归、Firefox 实机、真实外部翻译服务或商店发布验收。
+最后 8px 样式改动后再次执行七个相关测试文件，**263/263 通过**；类型检查、Chrome MV3、Firefox MV2 生产构建及文档构建通过。日志：针对性测试（`./merge-validation/tests.txt`，已归档至 Git 历史）、类型检查（`./merge-validation/compile.txt`，已归档至 Git 历史）、Chrome（`./merge-validation/chrome.txt`，已归档至 Git 历史）、Firefox（`./merge-validation/firefox.txt`，已归档至 Git 历史）、浏览器专项（`./merge-validation/browser.txt`，已归档至 Git 历史）、文档（`./merge-validation/docs.txt`，已归档至 Git 历史）。前述 Userscript 构建、模拟语言加载、目录登记及四个既有 i18n 基线失败的边界不变；没有运行全量回归、Firefox 实机、真实外部翻译服务或商店发布验收。
 
-资源提交 `782c629f6586fe43ed58e58add794eac630afaca` 已上传并保留在分支历史。五个固定提交的真实 jsDelivr 语言 URL 均下载成功、逐字节匹配本地文件；资源文件与当前产品提交一致。文件名、固定 URL 前缀与 SHA-256 见 [cdn-resources.json](./merge-validation/cdn-resources.json)。这不代表浏览器已安装产物更新，也没有修改发布版本。
+资源提交 `782c629f6586fe43ed58e58add794eac630afaca` 已上传并保留在分支历史。五个固定提交的真实 jsDelivr 语言 URL 均下载成功、逐字节匹配本地文件；资源文件与当前产品提交一致。文件名、固定 URL 前缀与 SHA-256 见 `./merge-validation/cdn-resources.json`（已归档至 Git 历史）。这不代表浏览器已安装产物更新，也没有修改发布版本。

@@ -6,7 +6,7 @@
  */
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
-import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
+import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
 import {isExtensionDisabledOnSite} from '@/src/features/site-rules/domain';
 import {isExcludedHtmlMediaHost, isExcludedHtmlMediaUrl, mountWhenHtmlMediaPresent} from '@/src/features/video-subtitle/content/htmlMedia';
 import {getCaptionPlatform} from '@/src/features/video-subtitle/content/platforms';
@@ -48,7 +48,7 @@ export async function startHtmlMediaFrameApp(ctx: ContentScriptContext): Promise
     try {
         await configReady;
         if (disposed || ctx.isInvalid) {cleanup(); return;}
-        await ensureUiLanguageBundle(config.uiLanguage);
+        await prepareUiLanguageBundleForBoot(config.uiLanguage);
         if (disposed || ctx.isInvalid) {cleanup(); return;}
         if (document.readyState === 'loading' && !await waitForContentDocument(document, lifetime.signal)) {cleanup(); return;}
         if (disposed || ctx.isInvalid) {cleanup(); return;}

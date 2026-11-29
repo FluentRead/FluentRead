@@ -64,7 +64,7 @@ flowchart TD
 | 40 个组合混合正文错误跳过 | 0 | 40 | 40 |
 | 30 个引用/大写外语反例错误跳过 | 0 | 30 | 30 |
 
-这些是自编语料上的决策结果，不是各库一般准确率。混合正文需要检测器外围的保护。ELD 原包 `isReliable()` 的第二候选分数读取还存在可复核实现疑点，评测保留原包行为；完整方法、包散列、预测与本机延迟见 [ELD 评测 JSON](./target-language-quality-20261011/eld-report.json)。
+这些是自编语料上的决策结果，不是各库一般准确率。混合正文需要检测器外围的保护。ELD 原包 `isReliable()` 的第二候选分数读取还存在可复核实现疑点，评测保留原包行为；完整方法、包散列、预测与本机延迟见 ELD 评测 JSON（`./target-language-quality-20261011/eld-report.json`，已归档至 Git 历史）。
 
 暂不增加“轻量/重型”开关。若后续候选在真实失败样本和独立留出集上带来可重复收益，再以按需下载、Worker、失败回退和能力检测接入增强模式。
 
@@ -75,7 +75,7 @@ node scripts/testing/run-resource-safe.mjs -- node scripts/testing/benchmark-eld
   --eld-dir <解包后的package目录> --eld-tar <eld-2.1.0.tgz> --out <隔离证据目录/report.json>
 ```
 
-脚本不安装依赖，也不改变项目 lockfile。两次最终执行的语料、包和源码散列、全部决策及浏览器 bundle 字节一致，见 [复现校验](./target-language-quality-20261011/eld-reproducibility.json)。耗时和初始化内存仅为本机 Node 观测。
+脚本不安装依赖，也不改变项目 lockfile。两次最终执行的语料、包和源码散列、全部决策及浏览器 bundle 字节一致，见 复现校验（`./target-language-quality-20261011/eld-reproducibility.json`，已归档至 Git 历史）。耗时和初始化内存仅为本机 Node 观测。
 
 ## PR #935 合并前复核
 
@@ -92,17 +92,17 @@ node scripts/testing/run-resource-safe.mjs -- node scripts/testing/benchmark-eld
 
 新增发行说明语料覆盖全部 52 个目录目标，含自然段落、短标题、技术混排、代码/链接/版本外壳、Unicode 空白、相近语种和混合负例。每段同时对全部目标及排除语言检查；不以当前目标提示识别器，不要求有歧义的短标题强制归属。
 
-四份自编语料共 579 条，对目录目标共作 29,484 次非空文本决策，统一证据链未错误跳过标注中的外语；空文本另行核对。新的 52 个自然正文跳过 45 个（86.54%），其结构标记外壳保持同一门槛。余下 `id/ms/da/hr/sr/sl/lt` 七段仍是未知，见 [逐段诊断](./target-language-quality-20261011/native-body-diagnostics.json)；这不是 52 种语言均达到完整召回的声明。
+四份自编语料共 579 条，对目录目标共作 29,484 次非空文本决策，统一证据链未错误跳过标注中的外语；空文本另行核对。新的 52 个自然正文跳过 45 个（86.54%），其结构标记外壳保持同一门槛。余下 `id/ms/da/hr/sr/sl/lt` 七段仍是未知，见 逐段诊断（`./target-language-quality-20261011/native-body-diagnostics.json`，已归档至 Git 历史）；这不是 52 种语言均达到完整召回的声明。
 
-最终合入主线输入框取消和悬浮会话更新后，显式选取 49 个直接受影响的测试文件，5,162 条测试全部通过，没有运行全仓库回归。8 个识别、词库数据、DOM 提取与回显核心模块的 statements / branches / functions / lines 均为 100%，见 [源码散列与验证清单](./target-language-quality-20261011/verification.json) 和 [合并前复核记录](./target-language-quality-20261011/pr935-review.json)。初始 `fe7005dd9` 的两个相关测试文件已有 9 条失败：6 条缺少已有 `enableNativeBatch` 快照字段，3 条序列化损坏包夹具误用了原生批量服务；本次修正测试夹具，未改变已有批量协议。
+最终合入主线输入框取消和悬浮会话更新后，显式选取 49 个直接受影响的测试文件，5,162 条测试全部通过，没有运行全仓库回归。8 个识别、词库数据、DOM 提取与回显核心模块的 statements / branches / functions / lines 均为 100%，见 源码散列与验证清单（`./target-language-quality-20261011/verification.json`，已归档至 Git 历史） 和 合并前复核记录（`./target-language-quality-20261011/pr935-review.json`，已归档至 Git 历史）。初始 `fe7005dd9` 的两个相关测试文件已有 9 条失败：6 条缺少已有 `enableNativeBatch` 快照字段，3 条序列化损坏包夹具误用了原生批量服务；本次修正测试夹具，未改变已有批量协议。
 
 Chrome、Firefox 与油猴生产构建、类型检查、扩展清单、油猴产物验证、测试归属审计均通过。用相同 Node、lockfile 和依赖独立重建 `e047f8bd0`：油猴从 2,013,029 增至 2,024,302 字节，增加 11,273 字节（0.5600%）；基线此次重建超原预算 29 字节如实记录，最终预算相对主线最小增加 12 KB，余量 698 字节，见 [精确产物比较](./target-language-quality-20261011/userscript-size.json)。
 
-生产 Chrome 扩展在临时 Edge profile、第二屏幕后台 CDP 中使用真实快捷键测试。最终源码复测真实 GitHub Releases 的 8 个中文段落悬浮与全文抽查均零请求，英文正常翻译，恢复与链接保持原样；10 段本地原文分别以普通与 `code/strong` 拆分 DOM 验证，均通过零请求、恢复、再次翻译、动态文本及切到英文目标后的重新翻译，见 [最终发行页浏览器报告](./target-language-quality-20261011/browser-release-review.json)。GitHub 自身 `/_global-navigation/payloads.json` 返回一次 404，URL 独立记录为站点资源错误，扩展控制台异常为零。拆分 DOM 的截图显示中文保留、相邻英文显示译文：
+生产 Chrome 扩展在临时 Edge profile、第二屏幕后台 CDP 中使用真实快捷键测试。最终源码复测真实 GitHub Releases 的 8 个中文段落悬浮与全文抽查均零请求，英文正常翻译，恢复与链接保持原样；10 段本地原文分别以普通与 `code/strong` 拆分 DOM 验证，均通过零请求、恢复、再次翻译、动态文本及切到英文目标后的重新翻译，见 最终发行页浏览器报告（`./target-language-quality-20261011/browser-release-review.json`，已归档至 Git 历史）。GitHub 自身 `/_global-navigation/payloads.json` 返回一次 404，URL 独立记录为站点资源错误，扩展控制台异常为零。拆分 DOM 的截图显示中文保留、相邻英文显示译文：
 
-![目标为中文，技术名称所在中文段落保留，相邻英文段落正常翻译](./target-language-quality-20261011/browser-release-split.png)
+（图片已归档至 Git 历史：目标为中文，技术名称所在中文段落保留，相邻英文段落正常翻译，原路径 `./target-language-quality-20261011/browser-release-split.png`）
 
-最终生产扩展的德、葡、意、法、英、俄、日、韩、简中 9 种目标功能检查均通过：同目标悬浮零请求、标题保留、相邻外语悬浮 `[1,0,1,0]` 和全文 `[1,0,1]`、动态重识别及恢复。最终批次在目标切换通过后、排除语言检查前检测到测试 Edge 成为前台，焦点保护立即中止并关闭浏览器，因此 [最终批次报告](./target-language-quality-20261011/browser-multilingual-review.json) 的整体状态保留为失败。用新临时 profile 与同一后台保护机制，只重跑德语及剩余目标切换/排除语言检查，[最终独立复测报告](./target-language-quality-20261011/browser-multilingual-de-review.json) 整体通过，第二屏幕正常窗口且测试 Edge 未成为前台；没有切换到前台测试或绕过保护。先前初始提交的浏览器报告亦保留，最终交付依据带 `review` 的报告与源码散列。
+最终生产扩展的德、葡、意、法、英、俄、日、韩、简中 9 种目标功能检查均通过：同目标悬浮零请求、标题保留、相邻外语悬浮 `[1,0,1,0]` 和全文 `[1,0,1]`、动态重识别及恢复。最终批次在目标切换通过后、排除语言检查前检测到测试 Edge 成为前台，焦点保护立即中止并关闭浏览器，因此 最终批次报告（`./target-language-quality-20261011/browser-multilingual-review.json`，已归档至 Git 历史） 的整体状态保留为失败。用新临时 profile 与同一后台保护机制，只重跑德语及剩余目标切换/排除语言检查，最终独立复测报告（`./target-language-quality-20261011/browser-multilingual-de-review.json`，已归档至 Git 历史） 整体通过，第二屏幕正常窗口且测试 Edge 未成为前台；没有切换到前台测试或绕过保护。先前初始提交的浏览器报告亦保留，最终交付依据带 `review` 的报告与源码散列。
 
 回环翻译端点只证明判断、请求计数和 DOM 状态，不证明供应商翻译质量。Firefox 本次验证构建与清单，未进行 Firefox 浏览器运行时测试。
 

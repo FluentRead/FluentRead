@@ -47,6 +47,7 @@
       "tests/backgroundVisionProbe.test.ts",
       "tests/requestHeaderRuntime.test.ts",
       "tests/extensionSizeBudget.test.ts",
+      "tests/repoBloatGuard.test.ts",
       "tests/chatgptPlanBridgeClient.test.ts",
       "tests/testConfiguration.test.ts"
     ],
@@ -429,6 +430,10 @@
       "tests/minimalWasmPipeline.test.ts",
       "tests/transformersV3SlimBuild.test.ts",
       "tests/wasmSectionStrip.test.ts",
+      "tests/upgradeLifecycleResilience.test.ts",
+      "tests/upgradeMigrationCompat.test.ts",
+      "tests/gatewayUpgradeCompat.test.ts",
+      "tests/workerResilienceAndCompat.test.ts",
       "tests/lightCrypto.test.ts",
       "tests/wasmDiagnostics.test.ts",
       "tests/onnxWebGpu.test.ts",

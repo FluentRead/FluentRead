@@ -4,8 +4,9 @@
  * 主要内容：
  * - 严格锁定上游 `@huggingface/transformers@3.8.1` 版本与关键源码文件，避免静默漂移；
  * - 仅将非 `@uzen/kokoro-js` 导入的 `@huggingface/transformers` 重定向到精简虚拟入口，保持与 `kokoroTransformersBuildPlugin`（v4.2.0）完全隔离；
- * - 从上游 `src/models.js`、`src/pipelines.js`、`src/tokenizers.js` 按唯一锚点确定性裁剪出 3 个 Worker 实际可达的架构（Marian、M2M100/NLLB、Whisper、Qwen2/Qwen3/Llama/Gemma/Gemma2/Gemma3/SmolLM3）、两条流水线（`translation`、`automatic-speech-recognition`）及对应分词器与处理器，剔除 200+ 个视觉/多模态模型、60+ 个图像/视频/音频处理器、`RawImage` 与 `@huggingface/jinja` 模板引擎。
- * 模块边界：纯构建期 Vite/Rolldown 插件，不修改 `node_modules`，不改变运行时推理语义或 `onnxruntime-web` 共享解析。
+ * - 从上游 `src/models.js`、`src/pipelines.js`、`src/tokenizers.js` 按唯一锚点确定性裁剪出 3 个 Worker 实际可达的架构（Marian、M2M100/NLLB、Whisper、Qwen2/Qwen3/Llama/Gemma/Gemma2/Gemma3/SmolLM3）、两条流水线（`translation`、`automatic-speech-recognition`）及对应分词器与处理器，剔除 200+ 个视觉/多模态模型、60+ 个图像/视频/音频处理器、`RawImage` 与 `@huggingface/jinja` 模板引擎；
+ * - 按唯一锚点修复上游 `src/backends/onnx.js` 中 `webInferenceChain` 单次推理失败后永久毒化队列的缺陷。
+ * 模块边界：纯构建期 Vite/Rolldown 插件，不修改 `node_modules`，不改变正常推理语义或 `onnxruntime-web` 共享解析。
  */
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
@@ -30,6 +31,7 @@ const REQUIRED_SOURCE_FILES = [
     'models.js',
     'pipelines.js',
     'tokenizers.js',
+    'backends/onnx.js',
     'utils/tensor.js',
     'generation/stopping_criteria.js',
     'models/auto/processing_auto.js',
@@ -382,6 +384,32 @@ export function pruneTransformersV3TokenizersSource(rawSource: string): string {
     ].join('\n');
 }
 
+/** 修复 `src/backends/onnx.js` 中 `webInferenceChain` 单次推理失败后永久毒化后续调用的问题。 */
+export function patchTransformersV3OnnxBackendSource(rawSource: string): string {
+    const source = normalizeNewlines(rawSource);
+    const target = [
+        'export async function runInferenceSession(session, ortFeed) {',
+        '    const run = () => session.run(ortFeed);',
+        '    const output = await (IS_WEB_ENV',
+        '        ? (webInferenceChain = webInferenceChain.then(run))',
+        '        : run()',
+        '    );',
+        '    return output;',
+        '}',
+    ].join('\n');
+    const replacement = [
+        'export async function runInferenceSession(session, ortFeed) {',
+        '    const run = () => session.run(ortFeed);',
+        '    if (!IS_WEB_ENV) return await run();',
+        '    const next = webInferenceChain.then(run, run);',
+        '    webInferenceChain = next.catch(() => {});',
+        '    return await next;',
+        '}',
+    ].join('\n');
+    const idx = findUniqueIndex(source, target, 'backends/onnx.js runInferenceSession');
+    return `${source.slice(0, idx)}${replacement}${source.slice(idx + target.length)}`;
+}
+
 function buildSlimEntryCode(realSrcDir: string): string {
     const srcImport = (rel: string): string => JSON.stringify(normalizePath(resolve(realSrcDir, rel)));
     return [
@@ -455,6 +483,7 @@ export function transformersV3SlimBuildPlugin(projectRoot = PROJECT_ROOT): Plugi
     let cachedModels: string | undefined;
     let cachedPipelines: string | undefined;
     let cachedTokenizers: string | undefined;
+    let cachedOnnxBackend: string | undefined;
 
     const getPrunedModels = (): string => (
         cachedModels ??= pruneTransformersV3ModelsSource(fs.readFileSync(resolve(realSrcDir, 'models.js'), 'utf8'))
@@ -464,6 +493,9 @@ export function transformersV3SlimBuildPlugin(projectRoot = PROJECT_ROOT): Plugi
     );
     const getPrunedTokenizers = (): string => (
         cachedTokenizers ??= pruneTransformersV3TokenizersSource(fs.readFileSync(resolve(realSrcDir, 'tokenizers.js'), 'utf8'))
+    );
+    const getPatchedOnnxBackend = (): string => (
+        cachedOnnxBackend ??= patchTransformersV3OnnxBackendSource(fs.readFileSync(resolve(realSrcDir, 'backends/onnx.js'), 'utf8'))
     );
 
     const matchSrcRelative = (filePath: string | undefined): string | null => {
@@ -517,6 +549,7 @@ export function transformersV3SlimBuildPlugin(projectRoot = PROJECT_ROOT): Plugi
             if (rel === 'models.js') return getPrunedModels();
             if (rel === 'pipelines.js') return getPrunedPipelines();
             if (rel === 'tokenizers.js') return getPrunedTokenizers();
+            if (rel === 'backends/onnx.js') return getPatchedOnnxBackend();
             return null;
         },
     };

@@ -40,7 +40,7 @@ CPU profile 仍显示视口补偿的 `elementFromPoint` 命中测试和 GitHub �
 
 所有发出的宿主探针点击均被处理；各次恢复无残留译文，缓存重译没有新增供应商请求。最终产物每阶段检查 4,889 个仍连接的代码单元，原文变化数为 0。测试模拟的是宿主独立按钮，不等价于检查了 GitHub 每个原生控件；行内审查评论由 DOM 回归用例覆盖。
 
-原始测量：[基线](./compare-before.json)、[修复后](./compare-after.json)。仓库副本仅保留性能及必要环境字段，省略本地绝对路径、桌面位置、前台应用、进程信息和页面正文快照。启动方式为 `macos-background-cdp` / `launchservices-no-foreground`，第二屏正常可见窗口，`browserFrontmost=false`。CPU profile 和完整 HTML 仅作为本地诊断产物。
+原始测量：基线（`./compare-before.json`，已归档至 Git 历史）、修复后（`./compare-after.json`，已归档至 Git 历史）。仓库副本仅保留性能及必要环境字段，省略本地绝对路径、桌面位置、前台应用、进程信息和页面正文快照。启动方式为 `macos-background-cdp` / `launchservices-no-foreground`，第二屏正常可见窗口，`browserFrontmost=false`。CPU profile 和完整 HTML 仅作为本地诊断产物。
 
 ## 其他功能入口审查
 
@@ -68,9 +68,9 @@ CPU profile 仍显示视口补偿的 `elementFromPoint` 命中测试和 GitHub �
 - 24 个不同的针对性测试文件、1,687 项通过（其中 665 项为源码文件头检查），重复执行的文件只计一次。覆盖候选、代码行保护、动态 DOM、控件、取消与重挂、延迟 loading、恢复/重译、状态释放、请求队列、生命周期和 Popup。
 - `dom.ts`、`liveTextRender.ts`、`loadingIndicator.ts` 的 statements / branches / functions / lines 均为 100%；该严格覆盖率运行含 9 个文件、465 项。没有将整个 runtime 的覆盖率算成 100%。
 - TypeScript/Vue 类型检查、测试审计、Chrome/Firefox 生产构建、manifest 校验、userscript 构建与 verifier 通过。依赖来自已有本机安装及临时依赖链接，未修改锁文件，不是全新安装验证。
-- 最终 Chrome 生产包完成 1,500 个英文段落的翻译 → 滚动 → 恢复 → 重译 → 恢复，4 倍 CPU 降速。首译 41.22 秒，重译 46.53 秒，两者长任务均为 0；首译、滚动、重译分别完成 94、12、122 次宿主按钮点击。恢复仍有一个 249ms 任务，未宣称恢复无阻塞。中文段落始终保持原样，供应商未收到该中文段落。见[最终长文数据](./final-stress.json)。
-- 最终包再次验证真实中文 README 和 Issues 页面，两个页面都完成翻译、恢复和重译；截图所示中文段落的 `innerHTML` 不变且零供应商请求，英文内容仍生成译文，脚本异常为 0。见[最终 GitHub 数据](./final-github.json)。
-- Popup 最终包 7 次打开首帧中位数 62.2ms，确认后台 worker 停止后首次首帧 197ms；语言搜索、键盘选择、Escape、关闭时零选项 DOM、跨页面同步、界面语言往返和重开持久化通过，控制台错误为 0。此处没有 Popup 改动，不用不同轮次的波动声称进一步加速。见[最终 Popup 数据](./final-popup.json)。
+- 最终 Chrome 生产包完成 1,500 个英文段落的翻译 → 滚动 → 恢复 → 重译 → 恢复，4 倍 CPU 降速。首译 41.22 秒，重译 46.53 秒，两者长任务均为 0；首译、滚动、重译分别完成 94、12、122 次宿主按钮点击。恢复仍有一个 249ms 任务，未宣称恢复无阻塞。中文段落始终保持原样，供应商未收到该中文段落。见最终长文数据（`./final-stress.json`，已归档至 Git 历史）。
+- 最终包再次验证真实中文 README 和 Issues 页面，两个页面都完成翻译、恢复和重译；截图所示中文段落的 `innerHTML` 不变且零供应商请求，英文内容仍生成译文，脚本异常为 0。见最终 GitHub 数据（`./final-github.json`，已归档至 Git 历史）。
+- Popup 最终包 7 次打开首帧中位数 62.2ms，确认后台 worker 停止后首次首帧 197ms；语言搜索、键盘选择、Escape、关闭时零选项 DOM、跨页面同步、界面语言往返和重开持久化通过，控制台错误为 0。此处没有 Popup 改动，不用不同轮次的波动声称进一步加速。见最终 Popup 数据（`./final-popup.json`，已归档至 Git 历史）。
 
 没有执行全量回归。浏览器验证使用本地固定翻译响应，不能证明真实供应商时延、翻译质量或账号额度。Firefox/userscript 仅通过构建与产物验证，未做运行时性能测量；本次不会更新用户已经安装的扩展。
 

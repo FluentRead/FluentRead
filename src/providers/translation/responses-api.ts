@@ -2,7 +2,7 @@
  * @file src/providers/translation/responses-api.ts
  *
  * 文件职责：集中处理 OpenAI Responses 协议的共用细节，让 DeepSeek、火山方舟等多家兼容端点复用同一套路由改写与输出文本读取规则。
- * 主要内容：buildOpenAIApiEndpoint 在 chat/completions 与 responses 之间互换路径并保留查询与 hash，readResponsesApiText 优先读取 output_text，其次按 output[].content[].output_text 拼接助手文本。 可核对的公开符号包括 OpenAIApiRoute、buildOpenAIApiEndpoint、readResponsesApiText。
+ * 主要内容：buildOpenAIApiEndpoint 在 chat/completions 与 responses 之间互换路径并保留查询与 hash，isIncompleteResponsesApiPayload 统一拦截 Responses 错误、截断、未完成状态和不支持输出项，readResponsesApiText 优先读取 output_text，其次按 output[].content[].output_text 拼接助手文本。 可核对的公开符号包括 OpenAIApiRoute、buildOpenAIApiEndpoint、isIncompleteResponsesApiPayload、readResponsesApiText。
  * 模块边界：本文件位于 provider 适配层，只把统一翻译请求转换为外部或浏览器服务协议；不管理页面 DOM、UI 生命周期或配置持久化，缓存、去重和超时总预算由 translation broker 统一协调。
  */
 
@@ -32,6 +32,29 @@ export function buildOpenAIApiEndpoint(endpoint: string, route: OpenAIApiRoute):
             .replace(/\/+$/u, '');
         return `${path}/${targetPath}${match?.[2] || ''}${match?.[3] || ''}`;
     }
+}
+
+/**
+ * 判断 Responses API 返回体是否包含错误、截断、未完成状态或不支持的工具/拒绝项；
+ * 兼容省略 status 的旧代理，显式非完成状态或错误一律拒绝。
+ */
+export function isIncompleteResponsesApiPayload(result: unknown): boolean {
+    const payload = result as {
+        error?: unknown;
+        incomplete_details?: unknown;
+        status?: unknown;
+        output?: unknown;
+    } | null | undefined;
+    return payload?.error != null
+        || payload?.incomplete_details != null
+        || (payload?.status !== undefined && payload.status !== 'completed')
+        || (Array.isArray(payload?.output) && payload.output.some((item: any) =>
+            // 已完成的服务端搜索可随最终译文返回；客户端工具调用和未知输出仍不可当作译文。
+            (item?.type !== 'message' && item?.type !== 'reasoning'
+                && !(item?.type === 'web_search_call' && item?.status === 'completed'))
+            || (item?.status !== undefined && item.status !== 'completed')
+            || (item?.type === 'message' && Array.isArray(item.content)
+                && item.content.some((part: any) => part?.type === 'refusal'))));
 }
 
 /**

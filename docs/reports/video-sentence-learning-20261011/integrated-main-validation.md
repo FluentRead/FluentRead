@@ -1,6 +1,6 @@
 # 最新 main 整合后的浏览器复验
 
-2026-10-11。合并提交 `8954f647286499b50924b38e2e9b42176808b48a` 整合 `origin/main` 的 `43f66b01` 后，以重新构建的 Chrome 生产扩展 `.output/chrome-mv3` 复跑现有默认专项：十个场景、80 项功能与操作断言全部通过，进程退出码 0。Chrome 构建日志为 `/private/tmp/video-learning-merge-chrome.log`，成功完成于 39.7 秒。精简结果与产物绑定见 [整合浏览器 JSON](./evidence/integrated-main-browser.json)。
+2026-10-11。合并提交 `8954f647286499b50924b38e2e9b42176808b48a` 整合 `origin/main` 的 `43f66b01` 后，以重新构建的 Chrome 生产扩展 `.output/chrome-mv3` 复跑现有默认专项：十个场景、80 项功能与操作断言全部通过，进程退出码 0。Chrome 构建日志为 `/private/tmp/video-learning-merge-chrome.log`，成功完成于 39.7 秒。精简结果与产物绑定见 整合浏览器 JSON（`./evidence/integrated-main-browser.json`，已归档至 Git 历史）。
 
 本轮没有新增测试场景、原站探测或性能测量。真实本地 MP4 的解码、播放时钟、seek、暂停和 fullscreen 使用实际浏览器媒体能力；字幕、翻译及讲解供应使用受控夹具。此前原站返回空字幕 body 的边界与独立性能对照保持原记录，本轮结果不扩张这些结论。
 
@@ -29,7 +29,7 @@
 
 隔离 Edge 通过 Launch Services 在第二屏正常窗口后台启动，`launchMode=macos-background-cdp`、`focusPolicy=launchservices-no-foreground`。窗口模式为 `background-visible-no-focus`，`browserFrontmost=false`；原生观察器记录 browser activations 为 0。受控页面与最终报告的 pageerror 均为 0，browser、profile、焦点观察器清理成功。日常浏览器与用户页面没有接入。
 
-两平台菜单与学习卡的实际 computed appearance 和 [优化后功能证据](./performance/functional-browser.json) 完全一致，390×260 小播放器原句及固定控件检查通过。因此保留 [普通阅读态](./performance/youtube-learning-after.png) 与 [小播放器](./performance/x-compact-after.png) 的已有截图，没有覆盖历史图库或新增仓库图片。当前批原始截图仍随报告保存在 `/private/tmp/fluentread-video-sentence-learning-merge-20261011/retry`。
+两平台菜单与学习卡的实际 computed appearance 和 优化后功能证据（`./performance/functional-browser.json`，已归档至 Git 历史） 完全一致，390×260 小播放器原句及固定控件检查通过。因此保留 普通阅读态（`./performance/youtube-learning-after.png`，已归档至 Git 历史） 与 小播放器（`./performance/x-compact-after.png`，已归档至 Git 历史） 的已有截图，没有覆盖历史图库或新增仓库图片。当前批原始截图仍随报告保存在 `/private/tmp/fluentread-video-sentence-learning-merge-20261011/retry`。
 
 ## 首批未完成与有界收尾
 

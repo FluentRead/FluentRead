@@ -45,7 +45,7 @@ FluentRead 使用增量发现、8ms 扫描预算、逐代取消、宿主节点�
 - 旧嵌套列表的 5 个独立内容单元验证 `5→0→5`，外层和嵌套译文均为 0。
 - 仅译文原文槽专项验证 `6→0→6`，按钮与 input 控件专项验证 `9→0→9`；原有模式与交互保持正确。
 
-浏览器翻译服务使用明确的本地确定性微软响应。真实 Issue 证明的是实时站点 DOM、生产扩展与操作链路，不是联网翻译质量、认证供应商、Firefox 实机或商店版本验收。原始与最终集成证据分别保留在 `/private/tmp/fluentread-task-list-*`、`/private/tmp/fluentread-core-integrated-*`；精简计数、产物摘要和覆盖率见 [verification.json](./verification.json)。
+浏览器翻译服务使用明确的本地确定性微软响应。真实 Issue 证明的是实时站点 DOM、生产扩展与操作链路，不是联网翻译质量、认证供应商、Firefox 实机或商店版本验收。原始与最终集成证据分别保留在 `/private/tmp/fluentread-task-list-*`、`/private/tmp/fluentread-core-integrated-*`；精简计数、产物摘要和覆盖率见 `./verification.json`（已归档至 Git 历史）。
 
 旧版截图来自此前已有的旧产物，不声称是 `af88e8d7` 的重新构建。另将该提交的真实站点规则与同一份 hydration DOM 比较，旧规则产生 8 个组级候选、0 个任务行候选，修复后为 0 个组级候选、37 个任务行候选。
 
@@ -63,8 +63,8 @@ node scripts/testing/run-resource-safe.mjs -- node scripts/testing/run-github-ta
 
 新浏览器专项已注册到正式全量回归计划，但本轮只运行与改动直接相关的子集。
 
-![旧产物整组翻译并暴露隐藏说明的合成夹具](./task-list-before.png)
+（图片已归档至 Git 历史：旧产物整组翻译并暴露隐藏说明的合成夹具，原路径 `./task-list-before.png`）
 
-![修复后每项独立显示的合成夹具](./task-list-fixed.png)
+（图片已归档至 Git 历史：修复后每项独立显示的合成夹具，原路径 `./task-list-fixed.png`）
 
-![390px 视口的逐项换行](./task-list-narrow.png)
+（图片已归档至 Git 历史：390px 视口的逐项换行，原路径 `./task-list-narrow.png`）

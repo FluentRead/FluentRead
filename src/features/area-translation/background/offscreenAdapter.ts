@@ -55,6 +55,7 @@ export function createAreaTranslationOffscreenAdapter(client: OffscreenClient = 
                 title,
                 selection,
                 ...(options ? {requestId: options.requestId} : {}),
+                ...(options?.inferenceBackend ? {inferenceBackend: options.inferenceBackend} : {}),
             } as const;
             const response = options
                 ? await client.send<AreaOffscreenResponse>(message, {

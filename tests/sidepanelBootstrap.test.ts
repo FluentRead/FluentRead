@@ -12,7 +12,7 @@ vi.mock('element-plus/es/components/base/style/css', () => ({}));
 vi.mock('@/src/app/sidepanel/SidepanelApp.vue', () => ({default: {kind: 'sidepanel'}}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, get configReady() {return ports.ready;}, getConfigHydrationStatus: () => ports.hydration}));
 vi.mock('@/src/ui/i18n', () => ({createUiI18nPlugin: (...args: unknown[]) => ports.plugin(...args)}));
-vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: (...args: unknown[]) => ports.bundle(...args)}));
+vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: (...args: unknown[]) => ports.bundle(...args), prepareUiLanguageBundleForBoot: (...args: unknown[]) => ports.bundle(...args)}));
 vi.mock('@/src/ui/interfaceAppearance', () => ({prepareInterfaceFont: (...args: unknown[]) => ports.font(...args)}));
 const gate = () => {let resolve!: () => void;const promise = new Promise<void>(yes => {resolve = yes;});return {promise, resolve};};
 let reload: ReturnType<typeof vi.fn>;

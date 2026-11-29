@@ -10,7 +10,7 @@ import browser from 'webextension-polyfill';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {createUiI18nPlugin} from '@/src/ui/i18n'
 import {config, configReady, getConfigHydrationStatus} from '@/src/services/config/store'
-import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles'
+import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles'
 import {applyInterfaceSkin, applyInterfaceTheme, persistPopupStartupAppearance, prepareInterfaceFont} from '@/src/ui/interfaceAppearance'
 
 /** Popup 的唯一组装入口：配置就绪后才创建界面，避免默认布局先绘制。 */
@@ -136,7 +136,7 @@ export async function mountPreparedPopupApp(selector: string): Promise<void> {
       const language = config.uiLanguage, font = config.interfaceFont;
       const [root] = await Promise.all([
         onboarding ? import('./PopupOnboarding.vue') : import('./PopupApp.vue'),
-        onboarding || language === preparedLanguage ? undefined : ensureUiLanguageBundle(language),
+        onboarding || language === preparedLanguage ? undefined : prepareUiLanguageBundleForBoot(language),
         font === preparedFont ? undefined : prepareInterfaceFont(font),
       ]);
       if (exited) return;

@@ -107,6 +107,16 @@ describe('area translation Offscreen adapter', () => {
                 requestId: 'area-1',
             },
         });
+
+        send.mockResolvedValueOnce({success: true, image: 'translated-area-cpu', lines: []});
+        await expect(adapter.translateArea('data:image/png,area', 'en', 'Page', selection, {
+            requestId: 'area-cpu', signal: controller.signal, timeoutMs: 5_000, inferenceBackend: 'cpu',
+        })).resolves.toEqual({image: 'translated-area-cpu', lines: []});
+        expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+            type: 'FLUENT_READ_AREA_TRANSLATE_OFFSCREEN',
+            requestId: 'area-cpu',
+            inferenceBackend: 'cpu',
+        }), expect.any(Object));
     });
 });
 

@@ -12,7 +12,7 @@ import {createShadowRootUi} from 'wxt/utils/content-script-ui/shadow-root';
 import {constants} from '@/src/core/config/constants';
 import {createSiteRuleMatcher} from '@/src/features/site-rules/domain';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
-import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
+import {ensureUiLanguageBundle, prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
 import {cancelAllTranslations} from '@/src/services/translation/client';
 import {resetPageTranslationContextCache} from '@/src/services/translation/context';
 import {clearLegacyPageTranslationCache} from '@/src/services/translation/legacyPageCache';
@@ -22,18 +22,14 @@ import {createContentFeatureRegistry, type ContentFeatureRegistry} from './featu
 import {createContentHotkeyRuntime} from './hotkeyRuntime';
 import {createContentRuntimeMessageHandler, type ContentRuntimeMessageHandler} from './messageRuntime';
 import {
-    autoTranslateEnglishPage,
-    cancelPendingHoverTranslation,
-    createInputTranslationContentFeature,
-    handleTranslation,
-    inputBoxTranslationConfigKey,
-    isFullPageTranslationActive, noteBilingualHostGesture,
+    autoTranslateEnglishPage, cancelPendingHoverTranslation, createInputTranslationContentFeature, handleTranslation,
+    inputBoxTranslationConfigKey, isFullPageTranslationActive, noteBilingualHostGesture,
     mountHoverTranslationContentFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
-    mountVideoSubtitleTranslation,
-    isSupportedVideoPage,
-    translateSelectionFromRange,
-    restoreOriginalContent, resetFullPageTranslationRouteState, createPageTranslationDisplayModeSync,
+    translateSelectionFromRange, restoreOriginalContent, resetFullPageTranslationRouteState, createPageTranslationDisplayModeSync,
 } from './features';
+import {isYouTubeEmbedPage, YOUTUBE_HOST_PATTERN} from '@/src/features/video-subtitle/content/youtubeEmbedUrl';
+import {getCaptionPlatform} from '@/src/features/video-subtitle/content/platforms';
+import {isExcludedHtmlMediaHost, mountWhenHtmlMediaPresent} from '@/src/features/video-subtitle/content/htmlMedia';
 import {mountConfiguredQuickTranslation} from './quickTranslationRuntime';
 import {installPageStyles} from './pageStyles';
 import {installNeteaseMailTopFrameBridge, installQqMailTopFrameBridge} from './qqMailFrameRuntime';
@@ -69,10 +65,10 @@ export async function startContentApp(ctx: ContentScriptContext,
         resume: () => { void pageAvailability?.reconcile(); },
         dispose: () => cleanup(),
     }, ctx, document, capabilities.browser !== 'userscript');
-    // 非中文界面资源是扩展内本地文件，挂载前取得可避免非响应式浮层先以中文回退渲染；中文同步命中。
+    // 启动期仅同步等待本地/已缓存语言包，未命中的远程增量语言包转入后台拉取，避免离线或镜像受阻时阻塞页面挂载。
     await configReady;
     if (ctx.isInvalid || cleanedUp) { cleanup(); return; }
-    await ensureUiLanguageBundle(config.uiLanguage);
+    await prepareUiLanguageBundleForBoot(config.uiLanguage);
     if (ctx.isInvalid || cleanedUp || (document.readyState === 'loading' && !await waitForContentDocument(document, pageEventController.signal))) { cleanup(); return; }
     const paperDom = import.meta.env.BROWSER === 'userscript' ? undefined
         : waitForPaperReadingDom(document, window.location.href, pageEventController.signal);
@@ -100,20 +96,12 @@ export async function startContentApp(ctx: ContentScriptContext,
     });
     const hotkeys = createContentHotkeyRuntime(() => currentPageSiteDisabled);
     const inputTranslationFeature = createInputTranslationContentFeature({
-        context: ctx,
-        config,
-        document,
-        isSiteDisabled: () => currentPageSiteDisabled,
-        readConfigGeneration: () => inputBoxConfigGeneration,
-        sendMessage: (message) => browser.runtime.sendMessage(message),
-        createUi: createShadowRootUi,
-        logger: console,
+        context: ctx, config, document, isSiteDisabled: () => currentPageSiteDisabled,
+        readConfigGeneration: () => inputBoxConfigGeneration, sendMessage: (message) => browser.runtime.sendMessage(message),
+        createUi: createShadowRootUi, logger: console,
     });
     const reportSiteDisabledState = async (): Promise<void> => {
-        try { await browser.runtime.sendMessage({
-            type: 'siteExtensionDisabledState',
-            isDisabled: currentPageSiteDisabled,
-        }); } catch { /* 站点状态广播不能阻断失效后的页面清理。 */ }
+        try { await browser.runtime.sendMessage({type: 'siteExtensionDisabledState', isDisabled: currentPageSiteDisabled}); } catch { /* 站点状态广播不能阻断失效后的页面清理。 */ }
     };
     const isPageRuntimeEnabled = (): boolean => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled && config.on !== false;
     const mailFullPageToggle = import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript'
@@ -157,23 +145,14 @@ export async function startContentApp(ctx: ContentScriptContext,
             }
         }
         optionalContentFeatures = createOptionalContentFeatureRuntime({
-            activationSignal: activationController.signal,
-            config,
-            isSiteDisabled: () => currentPageSiteDisabled,
-            inputTranslationFeature,
-            mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
+            activationSignal: activationController.signal, config, isSiteDisabled: () => currentPageSiteDisabled,
+            inputTranslationFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
         });
         optionalContentFeatures.sync();
         const resetHoverKeyboardGesture = mountHoverTranslationContentFeature({
             config, subscribeConfig: createHoverTranslationConfigSubscription(config, subscribeConfig, cancelPendingHoverTranslation),
-            constants,
-            document,
-            window,
-            navigator,
-            isSiteDisabled: () => currentPageSiteDisabled,
-            getCenterPoint,
-            handleTranslation, noteBilingualHostGesture,
-            cancelPendingHoverTranslation,
+            constants, document, window, navigator, isSiteDisabled: () => currentPageSiteDisabled,
+            getCenterPoint, handleTranslation, noteBilingualHostGesture, cancelPendingHoverTranslation,
             ...hotkeys.selectionShortcutPorts,
         }, activationController.signal);
         const resetFullPageKeyboardGesture = hotkeys.installFloatingBallHotkey(activationController.signal);
@@ -184,29 +163,44 @@ export async function startContentApp(ctx: ContentScriptContext,
             ...createLearningContentFeatures(ctx, config, capabilities),
             ...createReaderContentFeatures(ctx, config),
             ...(import.meta.env.BROWSER === 'userscript' ? [] : [informationHighlight!.feature, createCommandPaletteContentFeature(ctx, config, capabilities, informationHighlight)]),
-        ], {capabilities,
-            onError: (featureId, phase, error) => {
-                console.error(`[FluentRead] 内容功能 ${featureId} ${phase} 失败:`, error);
-            },
-        });
-        await activePageFeatureRegistry.mountEnabled({
-            ctx,
-            signal: activationController.signal,
-            isCurrent: isActivationCurrent,
-        });
+        ], {capabilities, onError: (featureId, phase, error) => { console.error(`[FluentRead] 内容功能 ${featureId} ${phase} 失败:`, error); }});
+        await activePageFeatureRegistry.mountEnabled({ctx, signal: activationController.signal, isCurrent: isActivationCurrent});
+    };
+    const isDedicatedVideoPage = (loc: Pick<Location, 'hostname' | 'pathname'>): boolean => {
+        const host = loc?.hostname ?? '', path = loc?.pathname ?? '';
+        return Boolean(host) && (isYouTubeEmbedPage({hostname: host, pathname: path})
+            || (/(^|\.)youtube\.com$/i.test(host) && (path === '/watch' || path.startsWith('/shorts/') || /^\/live\/[\w-]{11}\/?$/u.test(path)))
+            || /(^|\.)x\.com$|(^|\.)twitter\.com$/i.test(host) || getCaptionPlatform({hostname: host, pathname: path}) !== null);
+    };
+    const isGenericHtmlMediaPage = (loc: Pick<Location, 'hostname' | 'pathname'>): boolean => {
+        const host = loc?.hostname ?? '';
+        return Boolean(host) && !YOUTUBE_HOST_PATTERN.test(host) && !/(^|\.)x\.com$|(^|\.)twitter\.com$/i.test(host) && !isExcludedHtmlMediaHost(host);
+    };
+    const mountLazyVideoSubtitle = (): (() => void) => {
+        if (import.meta.env.BROWSER === 'userscript') return () => undefined;
+        const loadAndMount = (): (() => void) => {
+            let active = true, dispose: (() => void) | undefined;
+            void import('@/src/features/video-subtitle/public').then(mod => { if (active && isPageRuntimeEnabled()) dispose = mod.mountVideoSubtitleTranslation(); })
+                .catch(error => { if (active) console.warn('[FluentRead] 视频字幕运行时加载失败', error); });
+            return () => { active = false; dispose?.(); };
+        };
+        if (isDedicatedVideoPage(window.location)) return loadAndMount();
+        if (!document.defaultView || !document.documentElement || typeof MutationObserver !== 'function') return () => undefined;
+        let stopMedia: (() => void) | undefined;
+        const sync = () => {
+            if (isPageRuntimeEnabled() && config.videoTranslationEnabled) stopMedia ??= mountWhenHtmlMediaPresent(loadAndMount, document);
+            else { const previous = stopMedia; stopMedia = undefined; previous?.(); }
+        };
+        const unsubscribe = subscribeConfig(sync); sync();
+        return () => { unsubscribe(); const previous = stopMedia; stopMedia = undefined; previous?.(); };
     };
     pageAvailability = createContentPageAvailabilityRuntime({
-        isEnabled: isPageRuntimeEnabled,
-        isPageFeaturesActive: () => featureController !== null,
-        isVideoPage: isSupportedVideoPage,
+        isEnabled: isPageRuntimeEnabled, isPageFeaturesActive: () => featureController !== null,
+        isVideoPage: () => import.meta.env.BROWSER !== 'userscript' && (isDedicatedVideoPage(window.location) || isGenericHtmlMediaPage(window.location)),
         shouldAutomaticallyTranslate: () => siteRules.shouldAutoTranslate(window.location.href),
-        getPageIdentity: () => window.location.href,
-        isFullPageTranslationActive,
+        getPageIdentity: () => window.location.href, isFullPageTranslationActive,
         setMainWorldBridgesEnabled: (enabled) => setMainWorldBridgesEnabled(document, enabled),
-        activatePageFeatures,
-        disposePageFeatures,
-        mountVideoSubtitle: mountVideoSubtitleTranslation,
-        autoTranslate: autoTranslateEnglishPage,
+        activatePageFeatures, disposePageFeatures, mountVideoSubtitle: mountLazyVideoSubtitle, autoTranslate: autoTranslateEnglishPage,
     });
     const applySiteDisabledState = async (disabled: boolean): Promise<void> => {
         if (cleanedUp) return;

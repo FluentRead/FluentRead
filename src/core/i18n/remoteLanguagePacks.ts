@@ -120,21 +120,26 @@ function isPatternOrderPhase(value: unknown): boolean {
     return value === undefined || (Array.isArray(value) && value.every(Number.isSafeInteger));
 }
 
-export function isNestedMessageCatalog(value: unknown): value is NestedMessageCatalog {
-    if (!isPlainRecord(value)) return false;
-    return Object.values(value).every(child => typeof child === 'string' || isNestedMessageCatalog(child));
+const MAX_MESSAGE_CATALOG_DEPTH = 16;
+
+export function isNestedMessageCatalog(value: unknown, depth = 0): value is NestedMessageCatalog {
+    if (depth > MAX_MESSAGE_CATALOG_DEPTH || !isPlainRecord(value)) return false;
+    return Object.values(value).every(child => typeof child === 'string' || isNestedMessageCatalog(child, depth + 1));
 }
 
 export function flattenMessageCatalog(catalog: NestedMessageCatalog): Record<string, string> {
     const flat: Record<string, string> = {};
-    const visit = (node: NestedMessageCatalog, prefix: string): void => {
+    const visit = (node: NestedMessageCatalog, prefix: string, depth: number): void => {
+        if (depth > MAX_MESSAGE_CATALOG_DEPTH) {
+            throw new RangeError(`Message catalog nesting exceeds maximum depth (${MAX_MESSAGE_CATALOG_DEPTH})`);
+        }
         for (const [segment, value] of Object.entries(node)) {
             const key = prefix ? (segment ? `${prefix}.${segment}` : prefix) : segment;
             if (typeof value === 'string') flat[key] = value;
-            else visit(value, key);
+            else visit(value, key, depth + 1);
         }
     };
-    visit(catalog, '');
+    visit(catalog, '', 0);
     return flat;
 }
 

@@ -33,6 +33,10 @@ interface PendingCacheValue {
     readonly value: string;
 }
 
+export interface PendingPageSummary {
+    join(requestDeadline: number, signal?: AbortSignal): Promise<PageSummaryResult>;
+}
+
 const PAGE_SUMMARY_CACHE_SIZE = 8;
 
 type IdentityPolicy = ReturnType<typeof createTranslationIdentityPolicy>;
@@ -51,7 +55,7 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
     const pendingTranslations = new Map<string, Promise<string>>();
     const pendingBatches = new Map<string, Promise<string[]>>();
     const pageSummaryCache = new Map<string, PageSummaryResult>();
-    const pendingPageSummaries = new Map<string, Promise<PageSummaryResult>>();
+    const pendingPageSummaries = new Map<string, PendingPageSummary>();
     const pendingCacheWrites = new Map<Promise<unknown>, number>();
     const pendingCacheValues = new Map<string, PendingCacheValue>();
     const quotaDigestCache = new WeakMap<TranslationProviderConfigSnapshot, Map<string, string>>();
@@ -105,8 +109,12 @@ export function createBrokerCacheStore(options: BrokerCacheStoreOptions) {
         return digest;
     }
 
-    function pendingIdentitySuffix(execution: TranslationRequestExecution, modelOverride?: string): string {
-        const ownershipKey = execution.ownershipKey;
+    function pendingIdentitySuffix(
+        execution: TranslationRequestExecution,
+        modelOverride?: string,
+        includeOwnership = true,
+    ): string {
+        const ownershipKey = includeOwnership ? execution.ownershipKey : undefined;
         const {config: current, service} = execution;
         const sdk = deps.serviceTypes.isAiSdk(service) && !(service === services.doubao
             && isDoubaoSeedTranslationModel(currentConfiguredModel(current, service, modelOverride)));

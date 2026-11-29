@@ -9,7 +9,7 @@ import {lstat, readFile, readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import JSZip from 'jszip';
-import {verifyFrameUiStyles, verifyLocalizedExtensionMetadata} from '../testing/verify-extension-manifests.mjs';
+import {verifyFrameUiStyles, verifyLocalizedExtensionMetadata, verifySharedContentScriptChunks} from '../testing/verify-extension-manifests.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const marker = '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:edge:mv3__';
@@ -53,6 +53,13 @@ export function verifyEdgeManifest(manifest, expectedVersion) {
   assert(!manifest.browser_specific_settings?.gecko && !manifest.browser_specific_settings?.safari,
     'Edge 清单不得包含 Firefox 或 Safari 身份字段');
   assert(validRelativePath(manifest.background?.service_worker), 'Edge MV3 必须声明包内后台 service_worker');
+  if (manifest.web_accessible_resources !== undefined) {
+    assert(Array.isArray(manifest.web_accessible_resources), 'Edge MV3 web_accessible_resources 必须为数组');
+    const chunkRules = manifest.web_accessible_resources.filter(rule => typeof rule === 'object' && rule !== null
+      && Array.isArray(rule.resources) && rule.resources.includes('content-scripts/chunks/*.js'));
+    assert(chunkRules.length >= 1 && chunkRules.every(rule => rule.use_dynamic_url !== true),
+      'Edge MV3 必须在 web_accessible_resources 中稳定公开 content-scripts/chunks/*.js 且不得设 use_dynamic_url: true');
+  }
   return manifest;
 }
 
@@ -100,6 +107,7 @@ export async function verifyEdgeBuild({directory = path.join(root, '.output/edge
   const locales = await verifyLocalizedExtensionMetadata(directory, manifest);
   const scripts = Object.fromEntries(await Promise.all(files.filter(file => file.startsWith('content-scripts/') && file.endsWith('.js'))
     .map(async file => [file, await readFile(path.join(directory, file), 'utf8')])));
+  verifySharedContentScriptChunks(manifest, files, scripts, 'Edge');
   verifyFrameUiStyles(manifest, files, scripts, 'Edge');
   assert((await lstat(archive)).isFile(), 'Edge ZIP 必须是普通文件，不能为符号链接');
   const result = await verifyEdgeArchive(await readFile(archive), directory, manifest);

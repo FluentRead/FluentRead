@@ -83,6 +83,10 @@ export function createPdfPageRecognizer(sourceLanguage: string): (input: PdfPage
         const rendered = await renderPdfPageImage(bytes, pageNumber, width, signal);
         const {recognizeImageText} = await import('@/src/features/image-translation/ocr');
         signal?.throwIfAborted();
+        if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
+            const {mangaInferenceClient} = await import('@/src/features/image-translation/services/mangaInferenceClient');
+            mangaInferenceClient.setBackend(config.imageTranslationInferenceBackend);
+        }
         const lines = await recognizeImageText(rendered.image, sourceLanguage, signal, {profile: 'document', ...(useCache === false ? {useCache: false} : {})});
         const scaleX = width / rendered.width, scaleY = height / rendered.height;
         const toPage = <T extends {x: number; y: number; width: number; height: number}>(box: T): T => ({...box,

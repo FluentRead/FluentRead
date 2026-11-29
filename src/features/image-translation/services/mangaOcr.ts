@@ -15,6 +15,7 @@
  * 模块边界：不访问宿主 DOM、不翻译文本、不处理译图；统一承担漫画、普通图片、圈选区域及扫描文档的本地 PaddleOCR ONNX 识别。
  */
 import {localWasmThreads, paceLocalInference} from '@/src/shared/onnx/resources';
+import {assertLocalOcrLanguageSupported} from '../ocrLanguages';
 import {mangaInferenceClient, mangaExtensionUrl, type MangaInferenceProgress} from './mangaInferenceClient';
 import {probeWebGpu} from '@/src/shared/onnx/webgpu';
 import {protectMangaSession} from './mangaSessionFallback';
@@ -204,9 +205,9 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
         return result;
     }
     return {
-        recognize(image: string, language: string, width: number, height: number, signal?: AbortSignal, progress?: Progress, decodedImage?: HTMLImageElement, profile: 'manga' | 'image' = 'manga'): Promise<MangaRegion[]> {
+        recognize(image: string, language: string, width: number, height: number, signal?: AbortSignal, progress?: Progress, decodedImage?: HTMLImageElement, profile: 'manga' | 'image' = 'manga', options?: {skipImageEvidence?: boolean}): Promise<MangaRegion[]> {
             const result = withMangaModelAdmission(() => queue(async () => {
-                assertMangaOcrActive(signal); clearIdle();
+                assertMangaOcrActive(signal); assertLocalOcrLanguageSupported(language); clearIdle();
                 try {
                     return await (async () => {
                         if (!service) {
@@ -214,13 +215,14 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
                             service = await create(signal, progress);
                         }
                         assertMangaOcrActive(signal); progress?.('recognizing');
+                        const includeImageEvidence=profile==='image'&&options?.skipImageEvidence!==true;
                         const response = await service.recognize(image, {flatten: true, noCache: true, strategy: 'per-box',signal, decodedImage, progress, profile,
-                            ...(profile==='image'?{imageDetectionEvidence:true as const}:{mangaParagraphGapEvidence:true as const})});
+                            ...(includeImageEvidence?{imageDetectionEvidence:true as const}:profile==='manga'?{mangaParagraphGapEvidence:true as const}:{})});
                         assertMangaOcrActive(signal);
                         const regions=collectMangaRegions(response, language, width, height, profile,profile==='manga'?image:undefined);
                         if(profile==='manga')bindMangaBubblePlacements(regions,image,width,height);
-                        if(profile==='image'&&response.imageDetectionFrames)bindImageDetectionEvidence(regions,image,width,height,response.imageDetectionFrames);
-                        if(profile==='image')bindImageParagraphGapEvidence(regions,image,width,height);
+                        if(includeImageEvidence&&response.imageDetectionFrames)bindImageDetectionEvidence(regions,image,width,height,response.imageDetectionFrames);
+                        if(includeImageEvidence)bindImageParagraphGapEvidence(regions,image,width,height);
                         return regions;
                     })().catch(async error => {
                         // 滚动取消只丢弃本页结果；端口仍可复用，由 Worker owner 看守原生推理收尾。
@@ -957,7 +959,7 @@ async function createWorkerMangaOcr(signal?: AbortSignal, progress?: Progress): 
     };
 }
 
-export const mangaOcrRuntime = createMangaOcrRuntime(createWorkerMangaOcr);
+export const mangaOcrRuntime = /* @__PURE__ */ createMangaOcrRuntime(createWorkerMangaOcr);
 
 /** 设置清理和页面销毁共用模型会话生命周期。 */
 export function removeMangaModels():Promise<void>{

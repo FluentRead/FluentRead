@@ -4,7 +4,7 @@
  * 主要内容：覆盖 Safari/Firefox/Chrome 清单片段、ONNX 变体、非字符转义、Chrome ZIP 校验、体积预算精确值与所有 wxt.config.ts 重导出标识。
  * 模块边界：纯构建配置辅助模块单测，不启动完整 WXT/Vite 扩展打包流程。
  */
-import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import JSZip from 'jszip';
@@ -104,11 +104,15 @@ describe('wxt.config extracted helpers', () => {
         expect(safari.optional_permissions!.length).toBeGreaterThan(0);
 
         const chromeResources = manifestHelpers.createExtensionWebAccessibleResources({browser: 'chrome'}) as Array<{resources: string[]; matches: string[]; use_dynamic_url?: boolean}>;
+        const edgeResources = manifestHelpers.createExtensionWebAccessibleResources({browser: 'edge'}) as Array<{resources: string[]; matches: string[]; use_dynamic_url?: boolean}>;
         const safariResources = manifestHelpers.createExtensionWebAccessibleResources({browser: 'safari'}) as Array<{resources: string[]; matches: string[]; use_dynamic_url?: boolean}>;
+        const firefoxResources = manifestHelpers.createExtensionWebAccessibleResources({browser: 'firefox'}) as Array<{resources: string[]; matches: string[]; use_dynamic_url?: boolean}>;
         expect(chromeResources[2]!.use_dynamic_url).toBe(true);
         expect(safariResources[2]!.use_dynamic_url).toBeUndefined();
-        expect(chromeResources[3]).toEqual({resources: ['content-scripts/chunks/*.js'], matches: ['<all_urls>']});
+        expect(chromeResources[3]).toEqual({resources: ['content-scripts/chunks/*.js'], matches: ['<all_urls>'], use_dynamic_url: false});
+        expect(edgeResources[3]).toEqual({resources: ['content-scripts/chunks/*.js'], matches: ['<all_urls>'], use_dynamic_url: false});
         expect(safariResources[3]).toEqual({resources: ['content-scripts/chunks/*.js'], matches: ['<all_urls>']});
+        expect(firefoxResources[3]).toEqual({resources: ['content-scripts/chunks/*.js'], matches: ['<all_urls>']});
     });
 
     it('escapeExtensionNoncharacters 仅转义 chunk 中的 U+FFFE 与 U+FFFF', () => {
@@ -293,6 +297,10 @@ describe('wxt.config extracted helpers', () => {
 
         viteHelpers.configureSharedContentScriptBuild(entries, viteCfg as never);
         expect(viteCfg.build!.modulePreload).toBe(false);
+        expect((viteCfg.build!.rolldownOptions as {preserveEntrySignatures?: unknown}).preserveEntrySignatures)
+            .toBe('exports-only');
+        expect((viteCfg.build!.rollupOptions as {preserveEntrySignatures?: unknown}).preserveEntrySignatures)
+            .toBe('exports-only');
         expect((viteCfg.build!.rolldownOptions as {output: Record<string, unknown>}).output.entryFileNames)
             .toBe('content-scripts/chunks/[name].esm.js');
         expect((viteCfg.build!.rolldownOptions as {output: Record<string, unknown>}).output.chunkFileNames)
@@ -300,12 +308,69 @@ describe('wxt.config extracted helpers', () => {
         expect(viteCfg.plugins).toHaveLength(1);
 
         const plugin = viteHelpers.sharedContentScriptBuildPlugin(entries, true);
+        const virtualEntrySource = readFileSync(
+            join(process.cwd(), 'node_modules/wxt/dist/virtual/content-script-isolated-world-entrypoint.mjs'),
+            'utf8',
+        );
         const virtualTransformed = plugin.transform.handler(
-            'new ContentScriptContext(import.meta.env.ENTRYPOINT, options);',
+            virtualEntrySource,
             '\0virtual:wxt-content-script-isolated-world-entrypoint?/repo/entrypoints/neteaseMailFrame.ts',
         );
-        expect(virtualTransformed?.code).toBe('new ContentScriptContext("neteaseMailFrame", options);');
+        expect(virtualTransformed?.code).toContain('export async function __fluentReadBoot()');
+        expect(virtualTransformed?.code).toContain('new ContentScriptContext("neteaseMailFrame", options)');
+        expect(virtualTransformed?.code).toContain('if (!__frPluginsInitialized)');
+        expect(virtualTransformed?.code).toContain('export default __fluentReadBoot;');
+        expect(virtualTransformed?.code).not.toContain('import.meta.env.ENTRYPOINT');
+        expect(() => plugin.transform.handler(
+            'changed upstream virtual entry',
+            '\0virtual:wxt-content-script-isolated-world-entrypoint?/repo/entrypoints/neteaseMailFrame.ts',
+        )).toThrow(/content-script-isolated-world-entrypoint\.mjs/u);
         expect(plugin.transform.handler('plain', '/repo/src/app/content/runtime.ts')).toBeNull();
+
+        const customEventsSource = readFileSync(
+            join(process.cwd(), 'node_modules/wxt/dist/utils/internal/custom-events.mjs'),
+            'utf8',
+        );
+        const transformedCustomEvents = plugin.transform.handler(
+            customEventsSource,
+            '/repo/node_modules/wxt/dist/utils/internal/custom-events.mjs',
+        );
+        expect(transformedCustomEvents?.code).not.toContain('import.meta.env.ENTRYPOINT');
+        expect(transformedCustomEvents?.code).toContain('function getUniqueEventName(eventName, contentScriptName = "content")');
+        expect(transformedCustomEvents?.code).toContain('constructor(newUrl, oldUrl, contentScriptName)');
+        expect(() => plugin.transform.handler(
+            'changed upstream',
+            '/repo/node_modules/wxt/dist/utils/internal/custom-events.mjs',
+        )).toThrow(/custom-events\.mjs/u);
+
+        const contextSource = readFileSync(
+            join(process.cwd(), 'node_modules/wxt/dist/utils/content-script-context.mjs'),
+            'utf8',
+        );
+        const transformedContext = plugin.transform.handler(
+            contextSource,
+            '/repo/node_modules/wxt/dist/utils/content-script-context.mjs',
+        );
+        expect(transformedContext?.code).toContain('getUniqueEventName(type, this.contentScriptName)');
+        expect(transformedContext?.code).toContain('getUniqueEventName("wxt:content-script-started", this.contentScriptName)');
+        expect(() => plugin.transform.handler(
+            'changed upstream',
+            '/repo/node_modules/wxt/dist/utils/content-script-context.mjs',
+        )).toThrow(/content-script-context\.mjs/u);
+
+        const locationWatcherSource = readFileSync(
+            join(process.cwd(), 'node_modules/wxt/dist/utils/internal/location-watcher.mjs'),
+            'utf8',
+        );
+        const transformedWatcher = plugin.transform.handler(
+            locationWatcherSource,
+            '/repo/node_modules/wxt/dist/utils/internal/location-watcher.mjs',
+        );
+        expect(transformedWatcher?.code).toContain('new WxtLocationChangeEvent(newUrl, lastUrl, ctx.contentScriptName)');
+        expect(() => plugin.transform.handler(
+            'changed upstream',
+            '/repo/node_modules/wxt/dist/utils/internal/location-watcher.mjs',
+        )).toThrow(/location-watcher\.mjs/u);
 
         const shadowRootSource = [
             'async function createShadowRootUi(ctx, options) {',
@@ -395,10 +460,15 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/content.js']).toContain('/content-scripts/content.css');
         expect(emittedByName['content-scripts/content.js']).toContain('WXT Shadow Root Reset');
         expect(emittedByName['content-scripts/content.js']).toContain('content-scripts/chunks/content.esm.js');
+        expect(emittedByName['content-scripts/content.js']).toContain('__fluentReadBoot');
+        expect(emittedByName['content-scripts/content.js']).toContain('res.ok');
+        expect(emittedByName['content-scripts/content.js']).toContain('origin==="null"');
         expect(emittedByName['content-scripts/neteaseMailFrame.js']).toContain('/content-scripts/neteaseMailFrame.css');
-        expect(emittedByName['content-scripts/supportedFrame.js']).toContain('content-scripts/supportedFrame.css');
+        expect(emittedByName['content-scripts/supportedFrame.js']).not.toContain('__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__');
         expect(emittedByName['content-scripts/supportedFrame.js']).not.toContain('WXT Shadow Root Reset');
+        expect(emittedByName['content-scripts/supportedFrame.js']).toContain('content-scripts/chunks/supportedFrame.esm.js');
         expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('content-scripts/chunks/videoSubtitleFrame.esm.js');
+        expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('__fluentReadBoot');
         expect(Object.keys(bundle).filter((name) => name.startsWith('assets/cs-'))).toEqual([]);
 
         expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {}))

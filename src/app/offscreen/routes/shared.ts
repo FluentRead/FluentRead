@@ -66,6 +66,7 @@ export interface OffscreenMessageDependencies {
         selection: AreaTranslationSelection,
         signal: AbortSignal,
         requestId: string,
+        inferenceBackend?: 'auto' | 'cpu',
     ) => Promise<unknown>;
     readonly cropArea?: (
         image: string,

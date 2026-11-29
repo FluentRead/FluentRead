@@ -7,7 +7,7 @@
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import browser from 'webextension-polyfill';
 import {config, configReady, subscribeConfig, requestConfigPatch} from '@/src/services/config/store';
-import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
+import {ensureUiLanguageBundle, prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import {translateLegacyText} from '@/src/core/i18n';
 import {translateVideoText} from '@/src/services/translation/client';
@@ -48,7 +48,7 @@ export async function startCourseCaptionFrameApp(ctx: ContentScriptContext): Pro
     };
     await configReady;
     if (disposed || ctx.isInvalid) { cleanup(); return; }
-    await ensureUiLanguageBundle(config.uiLanguage);
+    await prepareUiLanguageBundleForBoot(config.uiLanguage);
     if (disposed || ctx.isInvalid) { cleanup(); return; }
     unsubscribe = subscribeConfig(() => {
         reconcile();

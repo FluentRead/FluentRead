@@ -16,6 +16,7 @@ import {build as viteBuild, type Plugin} from 'vite';
 import {kokoroTransformersBuildPlugin} from '../scripts/wasm/kokoro-transformers-build';
 import {
     EXPECTED_TRANSFORMERS_V3_VERSION,
+    patchTransformersV3OnnxBackendSource,
     pruneTransformersV3ModelsSource,
     pruneTransformersV3PipelinesSource,
     pruneTransformersV3TokenizersSource,
@@ -74,6 +75,7 @@ describe('transformers v3 slim build plugin', () => {
 
         expect(() => pruneTransformersV3PipelinesSource('export const x = 1;')).toThrow(/Missing or ambiguous @huggingface\/transformers@3\.8\.1 anchor/u);
         expect(() => pruneTransformersV3TokenizersSource('export const x = 1;')).toThrow(/Missing or ambiguous @huggingface\/transformers@3\.8\.1 anchor/u);
+        expect(() => patchTransformersV3OnnxBackendSource('export async function runInferenceSession() {}')).toThrow(/Missing or ambiguous @huggingface\/transformers@3\.8\.1 anchor: backends\/onnx\.js runInferenceSession/u);
     });
 
     it('仅拦截非 Kokoro 导入的 @huggingface/transformers 并为 3.8.1/src 提供完整桩与确定性裁剪', () => {
@@ -160,8 +162,63 @@ describe('transformers v3 slim build plugin', () => {
         expect(tokenizers1).toContain('Qwen2Tokenizer');
         expect(tokenizers1).not.toContain('class BertTokenizer');
 
+        const onnxBackend1 = load(resolve(realSrcDir, 'backends/onnx.js'));
+        const onnxBackend2 = load(resolve(realSrcDir, 'backends/onnx.js'));
+        expect(onnxBackend1).toBeTruthy();
+        expect(onnxBackend2).toBe(onnxBackend1);
+        expect(onnxBackend1).toContain('const next = webInferenceChain.then(run, run);');
+        expect(onnxBackend1).toContain('webInferenceChain = next.catch(() => {});');
+
         expect(load(resolve(realSrcDir, 'env.js'))).toBeNull();
         expect(load('\0unrelated-virtual-id')).toBeNull();
+    });
+
+    it('修复后的 backends/onnx.js 在单次推理失败后不毒化 webInferenceChain 且保持串行执行', async () => {
+        const {realSrcDir} = resolveTransformersV3Src();
+        const patched = patchTransformersV3OnnxBackendSource(
+            fs.readFileSync(resolve(realSrcDir, 'backends/onnx.js'), 'utf8'),
+        );
+        const fnStart = patched.indexOf('export async function runInferenceSession(');
+        const fnEnd = patched.indexOf('\n\n/**\n * Check if an object is an ONNX tensor.');
+        expect(fnStart).toBeGreaterThan(0);
+        expect(fnEnd).toBeGreaterThan(fnStart);
+        const fnSource = patched.slice(fnStart, fnEnd).replace('export ', '');
+        const buildRunner = (isWebEnv: boolean) => new Function(
+            'IS_WEB_ENV',
+            `let webInferenceChain = Promise.resolve();\n${fnSource}\nreturn runInferenceSession;`,
+        )(isWebEnv) as (session: {run(feed: unknown): Promise<unknown>}, feed: unknown) => Promise<unknown>;
+
+        // Web/Worker 环境：首次推理失败后，后续推理仍能正常执行且保持 FIFO 串行。
+        const webRun = buildRunner(true);
+        const order: string[] = [];
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((resolveGate) => { releaseFirst = resolveGate; });
+        const failingSession = {
+            run: async () => {
+                order.push('fail-start');
+                await firstGate;
+                order.push('fail-end');
+                throw new Error('transient ORT error');
+            },
+        };
+        const healthySession = {
+            run: async (feed: unknown) => {
+                order.push(`ok:${String(feed)}`);
+                return {ok: feed};
+            },
+        };
+        const p1 = webRun(failingSession, 'f1');
+        const p2 = webRun(healthySession, 'f2');
+        const p3 = webRun(healthySession, 'f3');
+        releaseFirst();
+        await expect(p1).rejects.toThrow('transient ORT error');
+        await expect(p2).resolves.toEqual({ok: 'f2'});
+        await expect(p3).resolves.toEqual({ok: 'f3'});
+        expect(order).toEqual(['fail-start', 'fail-end', 'ok:f2', 'ok:f3']);
+
+        // 非 Web 环境直接执行 session.run。
+        const nodeRun = buildRunner(false);
+        await expect(nodeRun(healthySession, 'direct')).resolves.toEqual({ok: 'direct'});
     });
 
     it('在真实 Vite/Rolldown 构建中大幅瘦身共享 transformers chunk 并保留全部 3 个 Worker 所需导出与运行时契约', async () => {

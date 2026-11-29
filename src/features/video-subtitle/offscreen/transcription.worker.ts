@@ -153,6 +153,17 @@ function disableWebGpu(reason: unknown): void {
   console.warn('[FluentRead] 本地视频 Worker 已禁用 WebGPU，当前生命周期改用 WASM', reason);
 }
 
+function initializeOnnxPipeline<T>(createPipeline: () => Promise<T>, skipRest = false): Promise<T> {
+  const wasm = env.backends.onnx.wasm;
+  const wasmUrl = resolveOnnxWasmAssetPaths(extensionUrl).wasm;
+  return paceLocalInitialization(
+    () => wasm && wasmUrl.split(/[?#]/, 1)[0]!.endsWith('.gz')
+      ? withCompressedWasmBinary(wasm, wasmUrl, createPipeline)
+      : createPipeline(),
+    skipRest ? {skipRest: true} : undefined,
+  );
+}
+
 async function createWasmTranscriber(modelId: string, model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): Promise<LocalTranscriber> {
   const create = async (dtype: 'q4' | 'q8') => {
     const createPipeline = () => pipeline('automatic-speech-recognition', modelId, {
@@ -170,10 +181,7 @@ async function createWasmTranscriber(modelId: string, model: ReturnType<typeof n
       dtype: model === 'small' ? {encoder_model: 'fp32', decoder_model_merged: dtype} : dtype,
       revision: VIDEO_AI_MODEL_REVISION,
     }) as unknown as Promise<LocalTranscriber>;
-    const wasm = env.backends.onnx.wasm;
-    const transcriber = await paceLocalInitialization(() => wasm
-      ? withCompressedWasmBinary(wasm, resolveOnnxWasmAssetPaths(extensionUrl).wasm, createPipeline)
-      : createPipeline());
+    const transcriber = await initializeOnnxPipeline(createPipeline);
     transcriberDtype = dtype;
     transcriberEncoderDtype = model === 'small' ? 'fp32' : dtype;
     return transcriber;
@@ -215,10 +223,7 @@ async function createLocalTranscriber(
         dtype: model === 'small' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q4',
         revision: VIDEO_AI_MODEL_REVISION,
       }) as unknown as Promise<LocalTranscriber>;
-      const wasm = env.backends.onnx.wasm;
-      gpuTranscriber = await paceLocalInitialization(() => wasm
-        ? withCompressedWasmBinary(wasm, resolveOnnxWasmAssetPaths(extensionUrl).wasm, createPipeline)
-        : createPipeline(), {skipRest: true});
+      gpuTranscriber = await initializeOnnxPipeline(createPipeline, true);
       transcriberBackend = 'webgpu';
       transcriberDtype = 'q4';
       transcriberEncoderDtype = model === 'small' ? 'fp32' : 'q4';

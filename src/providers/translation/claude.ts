@@ -39,7 +39,7 @@ async function claude(message: TranslationProviderRequest<string>) {
     headers.append('anthropic-version', '2023-06-01');
     headers.append('anthropic-dangerous-direct-browser-access', 'true');
 
-    const url = current.proxy[service] || urls[services.claude];
+    const url = current.proxy[service]?.trim() || urls[services.claude];
 
     const body = claudeMsgTemplate({
         origin: message.origin,

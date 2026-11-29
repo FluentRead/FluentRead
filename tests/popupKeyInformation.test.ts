@@ -368,7 +368,7 @@ describe('Popup 首页关键信息', () => {
       subscribeConfig: (listener: (value: Config) => void) => {listeners.add(listener);return () => listeners.delete(listener);},
       requestConfigPatch: patches}));
     vi.doMock('webextension-polyfill', () => ({default: {runtime: {sendMessage: vi.fn()}}}));
-    vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: async () => true}));
+    vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: async () => true, prepareUiLanguageBundleForBoot: async () => true}));
     try {
       const {createUiI18nPlugin} = await vi.importActual<typeof import('@/src/ui/i18n')>('@/src/ui/i18n');
       await mount(createUiI18nPlugin({documentRoot: document.body}));

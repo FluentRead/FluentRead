@@ -264,6 +264,8 @@
           :animated="config.animations"
           :controls-target="readerControls"
           :outline-target="outlineHost"
+          :translate-outline-titles="translatePdfOutlineTitles"
+          :outline-translation-key="pdfOutlineTranslationKey"
           :source-url="documentQueue.find(item => item.id === activeDocumentId)?.sourceUrl"
           @page-change="pdfPage = $event"
           @material-position-change="queueMaterialPositionCapture"
@@ -946,6 +948,7 @@ const previewMode = ref<'source' | DocumentRenderMode>('bilingual');
 const pdfPresentation = ref<PdfReadingPresentation>('layout');
 const readerControls = ref<HTMLElement | null>(null);
 const outlineHost = ref<HTMLElement | null>(null);
+const pdfOutlineRevision = ref(0);
 // 窄屏初次打开时先留出正文空间；只读取一次宽度，之后保留用户选择。多文件或导入失败仍自动展开文件页。
 const sidebarOpen = ref(!window.matchMedia('(max-width: 760px)').matches);
 // 专注阅读隐藏本页的全部控件，并尽量让浏览器进入全屏；退出全屏或按 Esc 即恢复。
@@ -1818,6 +1821,21 @@ function compatibleTranslationSettings(previous: string, current: string): boole
     && (before.service !== after.service || before.compositeConnection === after.compositeConnection);
 }
 const settingsChanged = computed(() => Boolean(taskFingerprint.value && !compatibleTranslationSettings(taskFingerprint.value, currentFingerprint.value)));
+const pdfOutlineTranslationKey = computed(() => `${activeDocumentId.value ?? ''}|${taskFingerprint.value || currentFingerprint.value}|${pdfOutlineRevision.value}`);
+async function translatePdfOutlineTitles(titles: readonly string[], signal: AbortSignal): Promise<readonly string[]> {
+  const document = parsedDocument.value;
+  if (!config.on || !document || !titles.length || credentialWarning.value || settingsChanged.value) return [];
+  return translateDocumentSegments(titles.map((source, id) => ({id, source})), {
+    fileName: document.fileName,
+    signal,
+    ...(bypassCache.value ? {useCache: false} : {}),
+    sourceLanguage: config.from,
+    targetLanguage: config.to,
+    serviceOverride: effectiveDocumentService.value,
+    modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
+    batchTranslation: documentBatchTranslation.value,
+  });
+}
 const glossaryCopy = computed(() => getDocumentGlossaryCopy(language.value));
 const glossaryDestinations = computed(() => documentGlossaryDestinations(config));
 const glossaryScope = computed(() => {
@@ -3133,6 +3151,7 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
     }
     settledTranslations.value = [...translatedSegments.value];
     bypassCache.value = true;
+    pdfOutlineRevision.value += 1;
     editRevision.value += 1;
     scheduleHistorySave();
   }

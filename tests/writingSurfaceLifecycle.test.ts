@@ -155,8 +155,10 @@ describe('写作入口真实组件生命周期', () => {
         const buttons = host.shadowRoot!.querySelectorAll('button');
         expect(buttons).toHaveLength(1);
         expect(host.getAttribute('data-compact')).toBeNull();
+        expect(host.getAttribute('data-site')).toBe('github');
         const css = host.shadowRoot!.querySelector('style')!.textContent!;
         expect(css).toContain(':host([data-theme=dark]){color-scheme:dark}');
+        expect(css).toContain(':host([data-site="github"]) button{height:32px;padding:0 12px;border-radius:6px');
         expect(css).toContain(':host([data-theme=dark]) button:hover');
         expect(css).toContain('button[aria-expanded="true"]');
         expect(css).toContain(':host([data-theme=dark]) button:focus-visible');
@@ -327,7 +329,7 @@ describe('写作入口真实组件生命周期', () => {
             subtree: true,
             childList: true,
             attributes: true,
-            attributeFilter: ['hidden', 'inert', 'aria-hidden'],
+            attributeFilter: ['hidden', 'inert', 'aria-hidden', 'disabled', 'aria-disabled'],
         });
 
         const previous = entries()[0];
@@ -346,6 +348,31 @@ describe('写作入口真实组件生命周期', () => {
         await vi.advanceTimersByTimeAsync(200);
         await settle();
         expect(entries()).toHaveLength(0);
+
+        // Hydration settle timer automatically recovers GitHub entry after refresh when CSS finishes painting without DOM mutations
+        body.innerHTML = '<main><form><textarea name="comment[body]">Refreshed</textarea><div class="actions"><button type="button" name="comment_and_close">Close pull request</button><button type="submit">Comment</button></div></form></main>';
+        const delayedTextarea = body.querySelector<HTMLTextAreaElement>('textarea')!;
+        let layoutReady = false;
+        delayedTextarea.getBoundingClientRect = () => (layoutReady
+            ? {x: 0, y: 0, width: 400, height: 100, left: 0, top: 0, right: 400, bottom: 100, toJSON: () => ({})}
+            : {x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0, toJSON: () => ({})});
+        await vi.advanceTimersByTimeAsync(200);
+        await settle();
+        expect(entries()).toHaveLength(0);
+        // Layout becomes ready with zero DOM mutations -> bounded 250ms hydration settle timer mounts entry at leftmost
+        layoutReady = true;
+        await vi.advanceTimersByTimeAsync(260);
+        await settle();
+        expect(entries()).toHaveLength(1);
+        expect([...body.querySelector('.actions')!.children].map(node => node.textContent)).toEqual(['', 'Close pull request', 'Comment']);
+
+        // Turbo / load readiness events immediately mount newly hydrated editors
+        body.innerHTML = '';
+        dom.window.dispatchEvent(new dom.window.Event('load'));
+        expect(entries()).toHaveLength(0);
+        body.innerHTML = markup;
+        dom.document.dispatchEvent(new dom.window.Event('turbo:load'));
+        expect(entries()).toHaveLength(1);
 
         body.innerHTML = markup;
         await settle();

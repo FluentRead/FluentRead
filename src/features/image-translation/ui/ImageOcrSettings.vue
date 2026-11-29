@@ -88,7 +88,7 @@ import DownloadProgress from '@/src/ui/components/DownloadProgress.vue';
 import {ocrLanguageDownloadId, type DownloadProgress as DownloadProgressValue} from '@/src/core/download/progress';
 import {watchDownloadProgress} from '@/src/platform/storage/downloadProgress';
 import {
-  IMAGE_OCR_LANGUAGE_PACKS, IMAGE_OCR_SOURCE_LANGUAGES, IMAGE_OCR_LANGUAGE_STATE_KEY, getImageOcrEngine, getRequiredImageOcrLanguages,
+  IMAGE_OCR_LANGUAGE_PACKS, IMAGE_OCR_SOURCE_LANGUAGES, IMAGE_OCR_LANGUAGE_STATE_KEY, getRequiredImageOcrLanguages,
   normalizeImageOcrLanguageCodes, type ImageOcrLanguageCode, type ImageOcrDownloadState, type ImageOcrStatusResponse,
 } from '../ocrLanguages';
 
@@ -114,7 +114,7 @@ const requiredReady = computed(() => initialized.value && requiredCodes.value.ev
 const requiredBusy = computed(() => requiredCodes.value.some(isBusy));
 const hasActiveTasks = computed(() => IMAGE_OCR_LANGUAGE_PACKS.some(pack => isBusy(pack.code)));
 const hasPackErrors = computed(() => Object.values(states.value).some(state => state?.phase === 'error') || Object.values(actionErrors.value).some(Boolean));
-const activeEngine = computed(() => getImageOcrEngine(props.sourceLanguage, props.active ? 'tesseract' : 'paddle') === 'tesseract');
+const activeEngine = computed(() => props.active);
 const engineExpanded = ref(activeEngine.value);
 const languagesExpanded = ref(false);
 watch(activeEngine, active => {engineExpanded.value = active || hasActiveTasks.value || statusError.value || hasPackErrors.value;});

@@ -90,6 +90,7 @@ export function configureStableContentUiResources(
         'icon/32.png', 'icon/48.png', 'icon/128.png',
         'content-scripts/content.css',
         'content-scripts/neteaseMailFrame.css',
+        'content-scripts/chunks/*.js',
     ]);
     const courseStylesheet = 'content-scripts/supportedFrame.css';
     const courseOrigin = 'https://courses.edx.org/*';
@@ -181,6 +182,14 @@ export function createExtensionWebAccessibleResources(
             resources: ['icon/32.png', 'icon/48.png', 'icon/128.png', `${UI_LANGUAGE_BUNDLE_DIRECTORY}/*.json`],
             matches: ['<all_urls>'],
             ...(env.browser === 'safari' ? {} : {use_dynamic_url: true}),
+        },
+        {
+            // 内容脚本隔离世界通过原生 import() 加载共享 ESM 运行时与按需分块；
+            // 必须保持稳定地址（Chrome/Edge MV3 显式声明 use_dynamic_url: false），否则动态 UUID 违反内容脚本 script-src 'self'。
+            // 仅限定 content-scripts/chunks/*.js，不暴露扩展页面（popup/options/offscreen/sidepanel）的 chunks/*.js。
+            resources: ['content-scripts/chunks/*.js'],
+            matches: ['<all_urls>'],
+            ...(env.browser === 'chrome' || env.browser === 'edge' ? {use_dynamic_url: false} : {}),
         },
     ];
 }

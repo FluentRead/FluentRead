@@ -42,12 +42,21 @@ vi.mock('@huggingface/transformers', () => ({...workerMocks,
 const wasmMocks = vi.hoisted(() => ({
     assertOnnxWasmRuntimeSupported: vi.fn(),
     configureOnnxWasmBackend: vi.fn(),
-    withCompressedWasmBinary: (_backend: unknown, _url: string, initialize: () => Promise<unknown>) => initialize(),
+    withCompressedWasmBinary: vi.fn((_backend: unknown, _url: string, initialize: () => Promise<unknown>) => initialize()),
+    resolveWasmPaths: vi.fn(),
 }));
 
 vi.mock('@/src/shared/onnx/wasmBinary', async () => {
     const actual = await vi.importActual<typeof import('@/src/shared/onnx/wasmBinary')>('@/src/shared/onnx/wasmBinary');
-    return {...actual, ...wasmMocks};
+    return {
+        ...actual,
+        assertOnnxWasmRuntimeSupported: wasmMocks.assertOnnxWasmRuntimeSupported,
+        configureOnnxWasmBackend: wasmMocks.configureOnnxWasmBackend,
+        withCompressedWasmBinary: wasmMocks.withCompressedWasmBinary,
+        resolveOnnxWasmAssetPaths: (...args: Parameters<typeof actual.resolveOnnxWasmAssetPaths>) => (
+            wasmMocks.resolveWasmPaths.getMockImplementation() ? wasmMocks.resolveWasmPaths(...args) : actual.resolveOnnxWasmAssetPaths(...args)
+        ),
+    };
 });
 const webGpuMocks = vi.hoisted(() => ({
     probeWebGpu: vi.fn(async () => ({available: false, info: ''})),
@@ -1172,5 +1181,30 @@ describe('视频 AI Worker timestamp parser', () => {
     });
     it('对非法音频时长和非字符串文本返回空结果', () => {
         expect(parseWhisperChunkTimestamps([{timestamp: [0, 1], text: 123}], Number.NaN)).toEqual([]);
+    });
+
+    it('原始 .wasm 跳过 withCompressedWasmBinary 以启用流式编译，仅 .gz 资源才调用解压注入', async () => {
+        wasmMocks.withCompressedWasmBinary.mockClear();
+        wasmMocks.resolveWasmPaths.mockReset();
+        const rawScope = await loadProtocolWorker(vi.fn());
+        try {
+            rawScope.onmessage({data: {requestId: 1, type: 'prepare', model: 'tiny'}});
+            await waitForWorkerMessages(rawScope, 1);
+            expect(rawScope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({requestId: 1, success: true}));
+            expect(wasmMocks.withCompressedWasmBinary).not.toHaveBeenCalled();
+
+            wasmMocks.resolveWasmPaths.mockImplementation(() => ({
+                mjs: 'chrome-extension://test/fluent-read-ai/ort-wasm.mjs',
+                wasm: 'chrome-extension://test/fluent-read-ai/ort-wasm.wasm.gz',
+            }));
+            const gzScope = await loadProtocolWorker(vi.fn());
+            gzScope.onmessage({data: {requestId: 2, type: 'prepare', model: 'tiny'}});
+            await waitForWorkerMessages(gzScope, 1);
+            expect(gzScope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({requestId: 2, success: true}));
+            expect(wasmMocks.withCompressedWasmBinary).toHaveBeenCalledOnce();
+        } finally {
+            wasmMocks.resolveWasmPaths.mockReset();
+            vi.unstubAllGlobals();
+        }
     });
 });

@@ -1,8 +1,73 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-const mocks = vi.hoisted(() => ({stream: vi.fn(), model: vi.fn((_config: any, _service: string, _model: string) => ({})), normalize: vi.fn((error: unknown) => error instanceof Error ? error : new Error(String(error)))}));
-vi.mock('ai', () => ({streamText: mocks.stream}));
-vi.mock('@/src/services/harness/modelGateway', () => ({createHarnessLanguageModel: mocks.model, normalizeHarnessModelError: mocks.normalize}));
+
+const mocks = vi.hoisted(() => ({
+  useReal: false,
+  stream: vi.fn(),
+  model: vi.fn((_config: any, _service: string, _model: string) => ({})),
+  normalize: vi.fn((error: unknown, _service?: string, _apiKey?: string, _customHeaders?: string) => error instanceof Error ? error : new Error(String(error))),
+}));
+
+vi.mock('@/src/services/harness/generation', async actual => {
+  const real = await actual<typeof import('@/src/services/harness/generation')>();
+  const {createHarnessUsageEvent} = await import('@/src/services/harness/usage');
+  return {
+    ...real,
+    normalizeHarnessModelError: (...args: Parameters<typeof real.normalizeHarnessModelError>) => mocks.useReal ? real.normalizeHarnessModelError(...args) : mocks.normalize(...args),
+    createHarnessGenerator: (config: any, service: string, modelId: string, tools: readonly any[], recordUsage?: (event: any) => void, options?: any) => {
+      if (mocks.useReal) return real.createHarnessGenerator(config, service, modelId, tools, recordUsage, options);
+      mocks.model(config, service, modelId);
+      const toolMap = tools.length ? Object.fromEntries(tools.map(t => [t.name, t])) : undefined;
+      return async (input: {system: string; messages: unknown[]; signal: AbortSignal; onText?: (text: string) => void; onActivity?: () => void}) => {
+        const startedAt = Date.now();
+        const purpose = options?.purpose ?? 'reading';
+        try {
+          const result = await mocks.stream({
+            instructions: input.system,
+            messages: input.messages,
+            ...(toolMap ? {tools: toolMap} : {}),
+            abortSignal: input.signal,
+            maxRetries: 0,
+            maxOutputTokens: options?.maxOutputTokens,
+          });
+          let text = '';
+          for await (const part of result.stream) {
+            if (input.signal.aborted) break;
+            input.onActivity?.();
+            if (part.type === 'error') throw part.error;
+            if (part.type === 'text-delta') {
+              text += part.text;
+              input.onText?.(text);
+            }
+          }
+          if (input.signal.aborted) throw input.signal.reason ?? new Error('已停止生成');
+          const finishReason = await (result.finishReason ?? Promise.resolve('stop'));
+          const [usage, {response}] = await Promise.all([result.usage, result.finalStep]);
+          if (input.signal.aborted) throw input.signal.reason ?? new Error('已停止生成');
+          options?.validateStep?.({text, toolCalls: [], actualModel: response.modelId, finishReason});
+          recordUsage?.({...createHarnessUsageEvent({service, model: modelId, actualModel: response.modelId || modelId, startedAt, durationMs: Date.now() - startedAt, usage, outcome: 'success'}), purpose});
+          return {assistant: {role: 'assistant', content: [{type: 'text', text}]}, text, toolCalls: []};
+        } catch (error) {
+          recordUsage?.({
+            ...createHarnessUsageEvent({
+              service,
+              model: modelId,
+              startedAt,
+              durationMs: Date.now() - startedAt,
+              outcome: input.signal.aborted
+                ? (input.signal.reason instanceof Error && /超时/u.test(input.signal.reason.message) ? 'timeout' : 'cancelled')
+                : 'error',
+            }),
+            purpose,
+          });
+          throw error;
+        }
+      };
+    },
+  };
+});
+
 import {Config} from '@/src/core/config/model';
+import {setRuntimeFetch} from '@/src/platform/http/runtime';
 import {WRITING_ACTIONS, WRITING_LENGTHS, WRITING_SITES, WRITING_TONES} from '@/src/core/config/writing';
 import {options, services} from '@/src/core/config/catalog';
 import {createWritingRuntime} from '@/src/services/writing/runtime';
@@ -39,11 +104,16 @@ function stream(parts: any[] = [{type: 'text-delta', text: 'Draft'}], actual = '
 }
 
 beforeEach(() => {
+  mocks.useReal = false;
   mocks.stream.mockReset().mockImplementation(() => stream());
   mocks.model.mockClear();
   mocks.normalize.mockClear();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  mocks.useReal = false;
+  setRuntimeFetch();
+  vi.useRealTimers();
+});
 
 describe('Writing model runtime', () => {
   it('rejects disabled and unavailable services before model creation or streaming with structured errorCode', async () => {
@@ -124,7 +194,7 @@ describe('Writing model runtime', () => {
     }
   });
 
-  it.each(WRITING_ACTIONS)('runs direct streamText for $id without tool schema overhead', async ({id}) => {
+  it.each(WRITING_ACTIONS)('runs direct native streaming for $id without tool schema overhead', async ({id}) => {
     const current = config();
     const progress = vi.fn();
     const record = vi.fn();
@@ -138,9 +208,6 @@ describe('Writing model runtime', () => {
     expect(record.mock.calls[0][0]).toMatchObject({purpose: 'writing', totalTokens: 15});
     expect(progress).toHaveBeenCalledWith({kind: 'model', service: 'openai', model: 'writer'});
     expect(progress).toHaveBeenCalledWith({kind: 'text', text: 'Draft'});
-    // streamText must suppress console.error leakage via onError no-op
-    expect(typeof input.onError).toBe('function');
-    expect(() => input.onError(new Error('provider'))).not.toThrow();
   });
 
   it('invokes onActivity on reasoning-delta and other stream parts to keep background idle timer alive', async () => {
@@ -315,31 +382,28 @@ describe('Writing model runtime', () => {
     expect(await createWritingRuntime(() => c)(request, controller().signal, vi.fn())).toMatchObject({success: false, errorCode: 'unknown'});
   });
 
-  it('round-trips real AI SDK streamText directly into a final draft', async () => {
-    const sdk = await vi.importActual<typeof import('ai')>('ai');
-    const {MockLanguageModelV3} = await import('ai/test');
-    const usage = {inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0}, outputTokens: {total: 5, text: 5, reasoning: 0}};
-    const model = new MockLanguageModelV3({
-      doStream: async () => ({
-        stream: new ReadableStream({
-          start(ctrl) {
-            ctrl.enqueue({type: 'stream-start', warnings: []});
-            ctrl.enqueue({type: 'response-metadata', modelId: 'sdk-writer'});
-            ctrl.enqueue({type: 'text-start', id: 'text'});
-            ctrl.enqueue({type: 'text-delta', id: 'text', delta: 'A complete reply.'});
-            ctrl.enqueue({type: 'text-end', id: 'text'});
-            ctrl.enqueue({type: 'finish', finishReason: {unified: 'stop', raw: undefined}, usage});
-            ctrl.close();
-          },
-        }),
-      }),
+  it('round-trips real native SSE streaming directly into a final draft and invokes onActivity on reasoning', async () => {
+    mocks.useReal = true;
+    const sse = (chunks: unknown[]) => new Response(
+      chunks.map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n',
+      {headers: {'content-type': 'text/event-stream'}},
+    );
+    const usage = {prompt_tokens: 10, completion_tokens: 5, total_tokens: 15};
+    const bodies: any[] = [];
+    setRuntimeFetch(async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return sse([
+        {model: 'sdk-writer', choices: [{delta: {reasoning_content: 'thinking...'}}]},
+        {model: 'sdk-writer', choices: [{delta: {content: 'A complete reply.'}, finish_reason: 'stop'}], usage},
+      ]);
     });
-    mocks.model.mockReturnValueOnce(model);
-    mocks.stream.mockImplementation(sdk.streamText);
     const record = vi.fn();
-    const result = await createWritingRuntime(config, record)(request, controller().signal, vi.fn());
+    const onActivity = vi.fn();
+    const result = await createWritingRuntime(config, record)(request, controller().signal, vi.fn(), onActivity);
     expect(result).toEqual({success: true, text: 'A complete reply.', service: 'openai', model: 'sdk-writer'});
-    expect(model.doStreamCalls).toHaveLength(1);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].tools).toBeUndefined();
+    expect(onActivity).toHaveBeenCalledTimes(2);
     expect(record).toHaveBeenCalledOnce();
   });
 });

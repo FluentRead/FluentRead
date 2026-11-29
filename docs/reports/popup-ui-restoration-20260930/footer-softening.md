@@ -4,16 +4,16 @@
 
 默认浅色实测：描边透明，文字 `rgb(115,124,143)`，背景 `rgb(247,248,251)`；弹窗仍为 340×437px。
 
-生产扩展的 `--footer-only` 专项通过，7 张实际截图逐张复核，页面/后台控制台错误为 0；没有重复服务选择或翻译矩阵。类型检查、Chrome 和 Firefox 生产构建及文档构建通过。原始专项记录见 [footer-report.json](./footer-report.json)。
+生产扩展的 `--footer-only` 专项通过，7 张实际截图逐张复核，页面/后台控制台错误为 0；没有重复服务选择或翻译矩阵。类型检查、Chrome 和 Firefox 生产构建及文档构建通过。原始专项记录见 `./footer-report.json`（已归档至 Git 历史）。
 
 | 截图 | 复核 |
 | --- | --- |
-| [默认浅色](./footer-popup-light.png) | 无红框，浅灰胶囊，文字可辨认 |
-| [深色](./footer-popup-dark.png) | 深灰底、浅灰文字，无粉色描边 |
-| [简洁](./footer-popup-minimal.png) | 保留简洁皮肤的形状，入口低强调 |
-| [紧凑](./footer-popup-compact.png) | 保留紧凑尺寸，无红框 |
-| [海盐](./footer-popup-ocean.png) | 使用对应皮肤的淡色背景，无强调色描边 |
-| [悬停](./footer-popup-hover.png) | 轻微加深文字及底色，未重新出现红框 |
-| [设置预览](./footer-layout-preview.png) | 预览中的开源胶囊同样淡化 |
+| 默认浅色（`./footer-popup-light.png`，已归档至 Git 历史） | 无红框，浅灰胶囊，文字可辨认 |
+| 深色（`./footer-popup-dark.png`，已归档至 Git 历史） | 深灰底、浅灰文字，无粉色描边 |
+| 简洁（`./footer-popup-minimal.png`，已归档至 Git 历史） | 保留简洁皮肤的形状，入口低强调 |
+| 紧凑（`./footer-popup-compact.png`，已归档至 Git 历史） | 保留紧凑尺寸，无红框 |
+| 海盐（`./footer-popup-ocean.png`，已归档至 Git 历史） | 使用对应皮肤的淡色背景，无强调色描边 |
+| 悬停（`./footer-popup-hover.png`，已归档至 Git 历史） | 轻微加深文字及底色，未重新出现红框 |
+| 设置预览（`./footer-layout-preview.png`，已归档至 Git 历史） | 预览中的开源胶囊同样淡化 |
 
 改动保存在原任务 worktree，未上传或合并。本目录其他 31 张截图为先前验收快照，开源入口的最新效果以这 7 张为准。

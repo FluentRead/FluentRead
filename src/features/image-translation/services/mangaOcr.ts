@@ -12,9 +12,10 @@
  * 检测核心：借用同次原概率与未加留白组件，将完全没有0.3响应的候选绑定到原SDK Box；保留原检测和识别批次，原数字证据先进入保护，再在识别重试结束后排除弱结果。反向重检的新候选仍按其自身检测旁证核对，不改弱边缘修补侧车；页内有界观察，取消和失败清除引用。
  * 弱连接复核：仅原像素视图记录大框内的完整紧凑核心，原整页、瓦片、气泡及既有重试全部结束后，独立复核有限双裁图；两次高置信文字一致且实际墨迹完整才替换低置信父框或补充漏行。复用原会话和原像素，不重跑检测、不改变原批次或复识别预算，其他原文和数值始终作为障碍。
  * 旋转标签：同一原像素检测框提供深色窄带候选；逐页最多复核两个紧凑亮字区域，双向识别共用预处理像素预算，原图方向与字框同时通过才替换粗框。
- * 模块边界：不访问宿主 DOM、不翻译文本、不处理译图；仅漫画及显式选择 PaddleOCR 的单张图片使用本模型；通用识别与圈选继续由 Tesseract 负责。
+ * 模块边界：不访问宿主 DOM、不翻译文本、不处理译图；统一承担漫画、普通图片、圈选区域及扫描文档的本地 PaddleOCR ONNX 识别。
  */
 import {localWasmThreads, paceLocalInference} from '@/src/shared/onnx/resources';
+import {assertLocalOcrLanguageSupported} from '../ocrLanguages';
 import {mangaInferenceClient, mangaExtensionUrl, type MangaInferenceProgress} from './mangaInferenceClient';
 import {probeWebGpu} from '@/src/shared/onnx/webgpu';
 import {protectMangaSession} from './mangaSessionFallback';
@@ -204,9 +205,9 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
         return result;
     }
     return {
-        recognize(image: string, language: string, width: number, height: number, signal?: AbortSignal, progress?: Progress, decodedImage?: HTMLImageElement, profile: 'manga' | 'image' = 'manga'): Promise<MangaRegion[]> {
+        recognize(image: string, language: string, width: number, height: number, signal?: AbortSignal, progress?: Progress, decodedImage?: HTMLImageElement, profile: 'manga' | 'image' = 'manga', options?: {skipImageEvidence?: boolean}): Promise<MangaRegion[]> {
             const result = withMangaModelAdmission(() => queue(async () => {
-                assertMangaOcrActive(signal); clearIdle();
+                assertMangaOcrActive(signal); assertLocalOcrLanguageSupported(language); clearIdle();
                 try {
                     return await (async () => {
                         if (!service) {
@@ -214,13 +215,14 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
                             service = await create(signal, progress);
                         }
                         assertMangaOcrActive(signal); progress?.('recognizing');
+                        const includeImageEvidence=profile==='image'&&options?.skipImageEvidence!==true;
                         const response = await service.recognize(image, {flatten: true, noCache: true, strategy: 'per-box',signal, decodedImage, progress, profile,
-                            ...(profile==='image'?{imageDetectionEvidence:true as const}:{mangaParagraphGapEvidence:true as const})});
+                            ...(includeImageEvidence?{imageDetectionEvidence:true as const}:profile==='manga'?{mangaParagraphGapEvidence:true as const}:{})});
                         assertMangaOcrActive(signal);
                         const regions=collectMangaRegions(response, language, width, height, profile,profile==='manga'?image:undefined);
                         if(profile==='manga')bindMangaBubblePlacements(regions,image,width,height);
-                        if(profile==='image'&&response.imageDetectionFrames)bindImageDetectionEvidence(regions,image,width,height,response.imageDetectionFrames);
-                        if(profile==='image')bindImageParagraphGapEvidence(regions,image,width,height);
+                        if(includeImageEvidence&&response.imageDetectionFrames)bindImageDetectionEvidence(regions,image,width,height,response.imageDetectionFrames);
+                        if(includeImageEvidence)bindImageParagraphGapEvidence(regions,image,width,height);
                         return regions;
                     })().catch(async error => {
                         // 滚动取消只丢弃本页结果；端口仍可复用，由 Worker owner 看守原生推理收尾。
@@ -957,7 +959,7 @@ async function createWorkerMangaOcr(signal?: AbortSignal, progress?: Progress): 
     };
 }
 
-export const mangaOcrRuntime = createMangaOcrRuntime(createWorkerMangaOcr);
+export const mangaOcrRuntime = /* @__PURE__ */ createMangaOcrRuntime(createWorkerMangaOcr);
 
 /** 设置清理和页面销毁共用模型会话生命周期。 */
 export function removeMangaModels():Promise<void>{

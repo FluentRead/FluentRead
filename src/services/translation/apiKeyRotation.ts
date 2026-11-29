@@ -27,6 +27,8 @@ export interface ApiKeyRequestOptions {
     readonly model?: string;
     /** 单项检测绕过冷却，只测试指定原始行；不会切换成其他 Key。 */
     readonly keyIndex?: number;
+    /** 返回 false 时仍记录本次失败并释放租约，但不切换重试其他 Key（如流建连后的中断）。 */
+    readonly shouldRotate?: (error: unknown) => boolean;
 }
 
 /** 同一后台的翻译、阅读/写作和主动检测共用；只存摘要，不持久化健康状态。 */
@@ -190,7 +192,7 @@ export async function runWithApiKeyRotation<T extends KeyConfig, R>(
                 failure === 'cooldown' ? serializeTranslationError(error).retryAfterMs : undefined);
             cancelled(options.signal);
             lastError = error;
-            if (failure === 'none') throw redactApiKeyError(error, keys);
+            if (failure === 'none' || options.shouldRotate?.(error) === false) throw redactApiKeyError(error, keys);
         }
     }
     throw redactApiKeyError(lastError, keys);

@@ -2,22 +2,20 @@
  * @file src/features/image-translation/background/handlers.ts
  * 图片与漫画的后端偏好仅从后台当前配置读取，并随已有可取消任务发送。
  * 文件职责：定义跨域图片读取、整图翻译、文本批译、阶段进度、取消和语言包下载后台消息，并编排各项后台 handler 的入口分发。
- * 主要内容：组合任务取消登记表、OCR 语言包串行下载/移除队列及文本翻译流水线；按设置选择单图 OCR，标准字表之外的受支持源语走按需语言包，其他漫画走 PaddleOCR；将结构化错误与阶段进度转发给对应标签页。
- * 模块边界：可选漫画可见范围保留原值交给最终绘制端校验，不把异常空值降为缺省；本文件只负责协议入口与用例编排，不直接运行 Tesseract、Canvas、网络 fetch 或 Offscreen；参数校验归 operationRegistry，文本批译流水线归 imageTextTranslator。
+ * 主要内容：组合任务取消登记表、OCR 语言包串行下载/移除队列及文本翻译流水线；单图与漫画统一走 PaddleOCR ONNX 识别链路并透传推理后端配置；将结构化错误与阶段进度转发给对应标签页。
+ * 模块边界：可选漫画可见范围保留原值交给最终绘制端校验，不把异常空值降为缺省；本文件只负责协议入口与用例编排，不直接运行 OCR、Canvas、网络 fetch 或 Offscreen；参数校验归 operationRegistry，文本批译流水线归 imageTextTranslator。
  */
 import {normalizeRemoteImageUrl} from '../services/remoteImage';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {imageTranslationFailureCode, imageTranslationFailureResponse} from '../failure';
 import {IMAGE_PROGRESS_MESSAGE_TYPE, isImageTranslationStage, normalizeImageProgress, type ImageTranslationStage} from '../progress';
-import {
-    getImageOcrEngine,
-    type ImageOcrLanguageCode,
-    type ImageOcrDownloadState,
+import type {
+    ImageOcrLanguageCode,
+    ImageOcrDownloadState,
 } from '@/src/features/image-translation/ocrLanguages';
 import {
     IMAGE_OPERATION_TIMEOUT_MS,
     createImageOperationRegistry,
-    imageAbortError,
     parseDataImage,
     parseObjectResult,
     parseOcrLanguages,
@@ -99,7 +97,7 @@ export interface ImageTranslationBackgroundDependencies extends ImageTextTransla
     readonly getImageInferenceBackend?: () => 'auto' | 'cpu';
     readonly getMangaModelStatus?: () => Promise<{ready: boolean; bytes: number; inpaintingReady: boolean; segmentationReady?: boolean}>;
     readonly removeMangaModels?: () => Promise<void>;
-    readonly assertLanguagesDownloaded: (sourceLanguage: string) => Promise<void>;
+    readonly assertLanguagesDownloaded?: (sourceLanguage: string) => Promise<void>;
     readonly translateImage: (
         image: string,
         sourceLanguage: string,
@@ -209,9 +207,6 @@ export function createImageTranslationBackgroundHandlers(
                 try {
                     const result = parseObjectResult(
                         await operationRegistry.run(message, async (options) => {
-                            const paddle = getImageOcrEngine(sourceLanguage, message.manga ? 'paddle' : dependencies.getImageOcrEngine?.()) === 'paddle';
-                            if (!paddle) await dependencies.assertLanguagesDownloaded(sourceLanguage);
-                            if (options.signal.aborted) throw imageAbortError(false);
                             const progressOwner = {context};
                             progressOwners.set(options.requestId, progressOwner);
                             const clearProgressOwner = () => {
@@ -219,7 +214,9 @@ export function createImageTranslationBackgroundHandlers(
                             };
                             options.signal.addEventListener('abort', clearProgressOwner, {once: true});
                             try {
-                                const scopedOptions = message.manga ? {...options, manga: true as const} : paddle ? {...options, ocrEngine: 'paddle' as const} : options;
+                                const scopedOptions = message.manga
+                                    ? {...options, manga: true as const, ocrEngine: 'paddle' as const}
+                                    : {...options, ocrEngine: 'paddle' as const};
                                 const inferenceBackend = dependencies.getImageInferenceBackend?.();
                                 return await dependencies.translateImage(image, sourceLanguage, title,
                                     {...scopedOptions, ...(inferenceBackend ? {inferenceBackend} : {}),

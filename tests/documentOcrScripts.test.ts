@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-import type {Bbox, Block, Line, Symbol as OcrSymbol, Word} from 'tesseract.js';
+import type {DocumentOcrBbox as Bbox, DocumentOcrBlock as Block, DocumentOcrLine as Line, DocumentOcrSymbol as OcrSymbol, DocumentOcrWord as Word} from '@/src/features/image-translation/services/documentOcrScripts';
 import letterScript from './fixtures/pdf-scanned-letter-script.json';
 import {recoverDocumentOcrScripts} from '@/src/features/image-translation/services/documentOcrScripts';
 
@@ -151,9 +151,9 @@ describe('document OCR script recovery', () => {
     it.each([
         (row: Line) => {row.rowAttributes = undefined!;},
         (row: Line) => {row.baseline = undefined!;},
-        (row: Line) => {row.rowAttributes.rowHeight = NaN;},
-        (row: Line) => {row.rowAttributes.rowHeight = -1;},
-        (row: Line) => {row.baseline.y1 = 60;},
+        (row: Line) => {row.rowAttributes!.rowHeight = NaN;},
+        (row: Line) => {row.rowAttributes!.rowHeight = -1;},
+        (row: Line) => {row.baseline!.y1 = 60;},
         (row: Line) => {row.bbox.x1 = NaN;},
         (row: Line) => {row.words = [];},
         (row: Line) => {row.text = 'missing';},

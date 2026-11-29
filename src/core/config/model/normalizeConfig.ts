@@ -37,7 +37,7 @@ export function normalizeConfig(value: unknown): Config {
     // Vue 的响应式对象是 Proxy。Chrome 的 runtime 通道有时会替调用方
     // 做隐式转换，但 Firefox 会严格按 structured clone 处理并直接抛出
     // DataCloneError，所以配置边界必须先落成纯对象。
-    const source = value && typeof value === 'object'
+    const source = value && typeof value === 'object' && !Array.isArray(value)
         ? cloneConfigValue(value) as Partial<Config>
         : {};
     // 导入对象的所有键都是普通数据；避免 __proto__ setter 改写配置实例的原型。

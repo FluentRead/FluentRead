@@ -42,6 +42,7 @@ export const STYLE_LABELS = labelsFor(options.styles);
 export const THEME_LABELS = labelsFor(options.theme);
 export const UI_LANGUAGE_LABELS = new Map<unknown, string>([
     ['zh-CN', '中文'],
+    ['zh-TW', '繁體中文'],
     ['en-US', 'English'],
     ['ja-JP', '日本語'],
     ['ko-KR', '한국어'],

@@ -62,10 +62,11 @@ vi.mock('@/src/services/config/store', () => ({
 }));
 vi.mock('@/src/platform/i18n/uiLanguageBundles', async importOriginal => {
     const actual = await importOriginal<typeof import('@/src/platform/i18n/uiLanguageBundles')>();
-    return {...actual, ensureUiLanguageBundle: (language: unknown) => {
+    const run = (language: unknown) => {
         mocks.ensureLanguageBundle(language);
         return mocks.languageBundleWait ?? actual.ensureUiLanguageBundle(language);
-    }};
+    };
+    return {...actual, ensureUiLanguageBundle: run, prepareUiLanguageBundleForBoot: run};
 });
 vi.mock('wxt/utils/content-script-ui/shadow-root', () => ({createShadowRootUi: mocks.createUi}));
 vi.mock('@/src/app/content/features', async () => {

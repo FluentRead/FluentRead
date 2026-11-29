@@ -61,21 +61,21 @@
 
 正常观看首页：
 
-![字幕已就绪](./ready.png)
+（图片已归档至 Git 历史：字幕已就绪，原路径 `./ready.png`）
 
 翻译失败只突出一次重试：
 
-![翻译失败](./translation-failed.png)
+（图片已归档至 Git 历史：翻译失败，原路径 `./translation-failed.png`）
 
 无字幕时提供明确的生成入口：
 
-![无字幕](./no-subtitles.png)
+（图片已归档至 Git 历史：无字幕，原路径 `./no-subtitles.png`）
 
 次级选项保留校时、三种导出和重新识别：
 
-![字幕选项](./subtitle-options.png)
+（图片已归档至 Git 历史：字幕选项，原路径 `./subtitle-options.png`）
 
 公开 X 主视频中的实际大小：
 
-![公开 X 页面菜单](./x-live-menu.png)
+（图片已归档至 Git 历史：公开 X 页面菜单，原路径 `./x-live-menu.png`）
 

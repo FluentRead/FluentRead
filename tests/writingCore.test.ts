@@ -274,6 +274,8 @@ describe('Writing config and bounded protocol', () => {
     expect(parseWritingRequest({...request, customPrompt: 'a'.repeat(WRITING_CUSTOM_PROMPT_MAX_LENGTH)})).not.toBeNull();
     expect(parseWritingRequest(Object.assign(new Date(), request))).toBeNull();
     for (const patch of [
+      {type: 'other'},
+      {action: 'cancel'},
       {intent: 'send'},
       {intent: 'chat'},
       {intent: 'summarize'},

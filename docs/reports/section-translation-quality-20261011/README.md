@@ -14,7 +14,7 @@
 
 ## 本机受控性能样本
 
-独立导出基线 `fe7005dd9`，使用相同锁定依赖、生产 Chrome MV3 产物、隔离 Edge、相同 180 段／2,160 个行内节点与固定延迟的 Google 响应夹具。主对照见 [基线报告](./baseline-browser-performance.json)，最终性能样本见 [性能与布局报告](./browser-performance-layout-attempt.json)。探针从扩大到整个区域前开始，覆盖预览、确认和完成过程；首请求用 60 毫秒轮询观察，时间是观察上界。
+独立导出基线 `fe7005dd9`，使用相同锁定依赖、生产 Chrome MV3 产物、隔离 Edge、相同 180 段／2,160 个行内节点与固定延迟的 Google 响应夹具。主对照见 基线报告（`./baseline-browser-performance.json`，已归档至 Git 历史），最终性能样本见 性能与布局报告（`./browser-performance-layout-attempt.json`，已归档至 Git 历史）。探针从扩大到整个区域前开始，覆盖预览、确认和完成过程；首请求用 60 毫秒轮询观察，时间是观察上界。
 
 | 指标 | 基线 | 候选 |
 | --- | ---: | ---: |
@@ -29,36 +29,36 @@
 
 两边都完成 180 个请求、保留 2,160 个原始行内节点、未翻译相邻区域；预览与锁定均不发请求。Google 仍遵循共享调度，并非把供应商并发提高到区域在途上限 4。此次变化主要改善主线程响应与首段出现速度，不把夹具耗时当作线上服务性能。
 
-这是单次本机对照；后台构建、缓存和系统负载会影响计时。辅助的 [基线阶段样本](./baseline-phase-sample.json) 记录到 confirmed-region 阶段 592 ms 长任务，展示样本波动，未替换主对照。同步边界仍包括已有 owner 索引枚举、最终排序、单候选 DOM 读取和精确恢复，分片预算不能保证任何复杂宿主页面的单步操作都低于 8 ms。
+这是单次本机对照；后台构建、缓存和系统负载会影响计时。辅助的 基线阶段样本（`./baseline-phase-sample.json`，已归档至 Git 历史） 记录到 confirmed-region 阶段 592 ms 长任务，展示样本波动，未替换主对照。同步边界仍包括已有 owner 索引枚举、最终排序、单候选 DOM 读取和精确恢复，分片预算不能保证任何复杂宿主页面的单步操作都低于 8 ms。
 
 ## 验证与重现
 
-完整清单、构建与浏览器范围见 [验证清单](./validation.json)。区域及入口生命周期 244 项、共享状态通知 105 项、油猴配置 23 项及架构 907 项均通过，共 1,279 项定向断言。四个区域模块的 [覆盖率](./coverage-summary.json) 在 statements／branches／functions／lines 均为 100%，没有降低阈值或新增忽略；该数字不包括整个共享 `state.ts`。共享状态通知的真实 DOM 测试验证恢复后旧 synthetic 来源仍可辨识；独立复审的扫描期恢复用例验证旧计划不重译，操作结束后订阅完全释放。架构测试中 894 项为中文源文件头断言，不能当作 894 个翻译场景；未运行全量回归。
+完整清单、构建与浏览器范围见 验证清单（`./validation.json`，已归档至 Git 历史）。区域及入口生命周期 244 项、共享状态通知 105 项、油猴配置 23 项及架构 907 项均通过，共 1,279 项定向断言。四个区域模块的 覆盖率（`./coverage-summary.json`，已归档至 Git 历史） 在 statements／branches／functions／lines 均为 100%，没有降低阈值或新增忽略；该数字不包括整个共享 `state.ts`。共享状态通知的真实 DOM 测试验证恢复后旧 synthetic 来源仍可辨识；独立复审的扫描期恢复用例验证旧计划不重译，操作结束后订阅完全释放。架构测试中 894 项为中文源文件头断言，不能当作 894 个翻译场景；未运行全量回归。
 
 浏览器 runner 的默认 core 范围保持不变；`--case-set quality` 增加 layout、nested-scroll、replacement、boundary、shadow、retry、cancel、performance、narrow 九组，`--quality-cases` 可只执行指定组。通过 `--project-root` 对独立基线执行相同生产构建新鲜度校验，没有绕过该校验。
 
 首轮性能与布局通过后，嵌套滚动夹具因 `height:120px` 加上下 8px padding，实际高度为 136px，固定滚动 120px 后指针仍在 alpha 段落内，错误地期待 beta。报告保留该失败；修正为实际 `offsetHeight` 后只继续剩余组，没有重复测性能以挑选更好的数值。
 
-第二轮动态与边界场景通过后，部分失败夹具把原生 Google 合批中的两个来源作为整批网络异常拒绝，却错误期待只失败一段；一般网络异常还触发端点冷却。该 [尝试报告](./browser-dynamic-boundary-attempt.json) 保留。最终部分失败场景单独关闭 Google 原生合批、并发设为 1，使用请求级 HTTP 400 受控失败，验证失败来源重试、成功来源保留。此场景不能当作原生批请求部分失败的协议验证。只继续剩余场景，失败归因与最终范围在验证清单中分别记录。
+第二轮动态与边界场景通过后，部分失败夹具把原生 Google 合批中的两个来源作为整批网络异常拒绝，却错误期待只失败一段；一般网络异常还触发端点冷却。该 尝试报告（`./browser-dynamic-boundary-attempt.json`，已归档至 Git 历史） 保留。最终部分失败场景单独关闭 Google 原生合批、并发设为 1，使用请求级 HTTP 400 受控失败，验证失败来源重试、成功来源保留。此场景不能当作原生批请求部分失败的协议验证。只继续剩余场景，失败归因与最终范围在验证清单中分别记录。
 
-部分成功时的实际区域反馈是“翻译剩余 1 段”，测试原先错误期待“翻译此区域”；[断言修正前报告](./browser-retry-label-attempt.json) 保留。修正为剩余段落的准确反馈后，[最后三组](./browser-retry-cancel-narrow.json) 通过：仅再次请求失败源 1 次、保留成功译文；36 段处理中恢复，只有 2 次请求已经派发，迟到结果不重挂，之后可再次完整翻译；390px [浅色](./quality-06-narrow-light.png)／[深色](./quality-06-narrow-dark.png) 的扩大、缩小、重选、确认和关闭控件均可见，调整、重选与 Esc 均不发请求。各质量组通过证据分布于报告中，不能把存在失败的尝试报告描述为整次成功。
+部分成功时的实际区域反馈是“翻译剩余 1 段”，测试原先错误期待“翻译此区域”；断言修正前报告（`./browser-retry-label-attempt.json`，已归档至 Git 历史） 保留。修正为剩余段落的准确反馈后，最后三组（`./browser-retry-cancel-narrow.json`，已归档至 Git 历史） 通过：仅再次请求失败源 1 次、保留成功译文；36 段处理中恢复，只有 2 次请求已经派发，迟到结果不重挂，之后可再次完整翻译；390px 浅色（`./quality-06-narrow-light.png`，已归档至 Git 历史）／深色（`./quality-06-narrow-dark.png`，已归档至 Git 历史） 的扩大、缩小、重选、确认和关闭控件均可见，调整、重选与 Esc 均不发请求。各质量组通过证据分布于报告中，不能把存在失败的尝试报告描述为整次成功。
 
 隔离浏览器使用临时 profile、第二屏正常可见后台窗口、`macos-background-cdp` 与 `launchservices-no-foreground`；原生 macOS 激活事件监视覆盖运行和关闭阶段，报告记录浏览器激活次数与 profile 清理。没有连接用户日常 profile、调用前台聚焦或系统鼠标操作。
 
-一次 retry 等待期间，焦点保护检测到当前 CDP 浏览器进程进入前台并停止运行，临时 profile 已删除，见 [中断报告](./browser-focus-interrupted-attempt.json)。用户确认没有点测试窗口；当时 finally 在保存事件前断言失败，未落盘历史 PID 和事件时间线，因此无法确认触发原因。runner 已修复先保存监控摘要再断言，并增加仅留本机的逐动作／原生事件 JSONL；该私有诊断文件不提交。之后受控三组复测的浏览器原生激活数为 0，不能用它抹去之前的中断，也不宣称对所有环境绝对保证不抢焦点。
+一次 retry 等待期间，焦点保护检测到当前 CDP 浏览器进程进入前台并停止运行，临时 profile 已删除，见 中断报告（`./browser-focus-interrupted-attempt.json`，已归档至 Git 历史）。用户确认没有点测试窗口；当时 finally 在保存事件前断言失败，未落盘历史 PID 和事件时间线，因此无法确认触发原因。runner 已修复先保存监控摘要再断言，并增加仅留本机的逐动作／原生事件 JSONL；该私有诊断文件不提交。之后受控三组复测的浏览器原生激活数为 0，不能用它抹去之前的中断，也不宣称对所有环境绝对保证不抢焦点。
 
-[核心与 GitHub 报告](./browser-core-github.json) 的 19 项验证通过，包括既有键盘、快捷键、方案切换、恢复和关闭交互。真实 GitHub README 区域内生成 27 个译文，区域外为 0，共 27 次夹具请求，见 [页面截图](./github-readme-translated.png)。该次未捕获页面异常为 0，控制台保留 1 条资源 HTTP 404；当时未捕获资源 URL，无法精确归因。
+核心与 GitHub 报告（`./browser-core-github.json`，已归档至 Git 历史） 的 19 项验证通过，包括既有键盘、快捷键、方案切换、恢复和关闭交互。真实 GitHub README 区域内生成 27 个译文，区域外为 0，共 27 次夹具请求，见 页面截图（`./github-readme-translated.png`，已归档至 Git 历史）。该次未捕获页面异常为 0，控制台保留 1 条资源 HTTP 404；当时未捕获资源 URL，无法精确归因。
 
 真实 GitHub 页面交互仍使用受控 Google 响应，不能证明线上翻译质量、鉴权或网络可靠性。Firefox 与油猴仅完成构建和静态验证；浏览器运行证据限定于本次 Edge 环境、所列页面与夹具。`console.error` 与未捕获页面异常分别记录，故意失败的请求日志不算“控制台零错误”。
 
 ## 油猴体积
 
-[体积记录](./userscript-size.json)：同依赖独立基线 1,985,411 字节，候选 1,990,633 字节，增加 5,222 字节（0.2630%）。原预算 1,986,000 字节，按 1 KB 步长最小增加 5 KB 至 1,991,000；所有协议、资源固定提交、重复注入与执行边界断言继续保留，见 [verifier](./userscript-verifier.txt)。
+[体积记录](./userscript-size.json)：同依赖独立基线 1,985,411 字节，候选 1,990,633 字节，增加 5,222 字节（0.2630%）。原预算 1,986,000 字节，按 1 KB 步长最小增加 5 KB 至 1,991,000；所有协议、资源固定提交、重复注入与执行边界断言继续保留，见 verifier（`./userscript-verifier.txt`，已归档至 Git 历史）。
 
 ## 最新主线合入验证
 
-获得合并授权后，将主线 `b14baf4b2`（全文运行时优化与样式预设）合入任务分支，产品源码冻结在 `65ac50ebc`。五个区域／共享状态文件与原始验证的 SHA256 均一致；新增 [集成清单](./pr-integration/verification.json) 保留源码树、产物哈希及实际执行范围，原始报告继续作为当时的基线快照。
+获得合并授权后，将主线 `b14baf4b2`（全文运行时优化与样式预设）合入任务分支，产品源码冻结在 `65ac50ebc`。五个区域／共享状态文件与原始验证的 SHA256 均一致；新增 集成清单（`./pr-integration/verification.json`，已归档至 Git 历史） 保留源码树、产物哈希及实际执行范围，原始报告继续作为当时的基线快照。
 
-集成定向测试 20 个文件、1,680 项断言通过，其中 895 项为源文件头断言；类型检查、Chrome／Firefox／油猴构建、manifest、userscript verifier 与测试归类审计通过。[核心浏览器](./pr-integration/browser-core.json) 的本地 18 项及 [边界、Shadow DOM、重试、取消](./pr-integration/browser-quality.json) 四组通过，合计 22 个不同用例描述。两轮产物新鲜度校验通过，未捕获异常、控制台错误及测试浏览器原生激活均为 0，观察器关闭且临时 profile 删除。见 [区域译文](./pr-integration/readme-translated.png) 与 [部分失败恢复](./pr-integration/partial-failure-recovered.png) 截图。
+集成定向测试 20 个文件、1,680 项断言通过，其中 895 项为源文件头断言；类型检查、Chrome／Firefox／油猴构建、manifest、userscript verifier 与测试归类审计通过。核心浏览器（`./pr-integration/browser-core.json`，已归档至 Git 历史） 的本地 18 项及 边界、Shadow DOM、重试、取消（`./pr-integration/browser-quality.json`，已归档至 Git 历史） 四组通过，合计 22 个不同用例描述。两轮产物新鲜度校验通过，未捕获异常、控制台错误及测试浏览器原生激活均为 0，观察器关闭且临时 profile 删除。见 区域译文（`./pr-integration/readme-translated.png`，已归档至 Git 历史） 与 部分失败恢复（`./pr-integration/partial-failure-recovered.png`，已归档至 Git 历史） 截图。
 
 只复测主线改动直接影响的共享恢复与区域交互，没有重复性能测量、远端 GitHub 或全部质量组。最终油猴体积为 1,993,179 字节，保留最新主线的 1,994,000 字节预算；原始分支的预算增量记录保留历史含义。这些后续通过证据不改变前述焦点中断、资源 404 及运行环境边界。

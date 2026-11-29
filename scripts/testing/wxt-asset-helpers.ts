@@ -6,7 +6,7 @@
  * - 提供 `isFastZipEnabled` 判断是否通过 `FLUENTREAD_ZIP_FAST=1` 启用本地快速打包模式；
  * - 提供 `escapeExtensionNoncharacters` 插件在 chunk 写出前将 U+FFFE/U+FFFF 转为 ASCII 转义；
  * - 提供 `resolveExtensionBuildBudget` 按浏览器与开发/生产模式计算精确磁盘体积预算；
- * - 提供 `collectStaticExtensionPublicAssets` 收集第三方许可、语言包、PDF.js/wllama/Tesseract 静态资产。
+ * - 提供 `collectStaticExtensionPublicAssets` 收集第三方许可、语言包与 PDF.js/wllama 静态资产。
  * 模块边界：纯构建期产物校验与静态资产清单模块，不负责 ONNX WASM 变体拼接或浏览器运行时逻辑。
  */
 import fs from 'node:fs';
@@ -14,7 +14,8 @@ import {resolve} from 'node:path';
 import {createExtensionMetadataLocaleFiles} from '../../src/core/i18n/bundles';
 import {createExtensionUiLanguageBundleFiles} from '../i18n/extensionLanguageBundles';
 import {parseStandardZip, readStandardZipEntry, type StandardZipLayout} from '../wasm/compact-extension-zip';
-import {packageTesseractWasm, packageTesseractWorker, resolveTesseractSources} from '../wasm/package-diagnostics';
+import {resolveOverrideWllamaWasmPath} from '../wasm/minimal-wasm-manifest';
+import {prepareStrippedWasmFile} from '../wasm/wasm-section-strip';
 import {dictionaryScriptAssets} from './dictionary-script-build';
 import {hypothesisAssets} from './hypothesis-assets';
 import {PDFJS_DECODER_FILES} from './pdfjs-assets.mjs';
@@ -111,10 +112,11 @@ export function resolveExtensionBuildBudget(
         + (isChromium ? 2_000 : 0) // connectedColorRecognitionBudget
         + 105_500; // imageFontBudget
 
-    // MR 1（前两层瘦身）与 MR 2（JSPI 原生栈切换变体）收紧门槛锁住瘦身成果；其余各项保持按功能独立记账。
+    // MR 1（前两层瘦身）、MR 2（JSPI 原生栈切换变体）与 OCR 统一至 PaddleOCR 收紧门槛锁住瘦身成果；其余各项保持按功能独立记账。
     const featureAdjustments = [
         -9_000_000, // deepSlimLayer1Layer2Savings
         resolveOnnxWasmVariant(browser) === 'jspi' ? -9_000_000 : 0, // deepSlimLayer3WasmSavings
+        -3_000_000, // ocrUnifyPaddleSavings
         isChromium ? 171_000 : 26_000, // courseCaptionBudget
         isChromium ? 1_988_000 : 1_956_000, // youtubeEmbedBudget
         18_000, // aiPlatformDefaultRemovalBudget
@@ -197,29 +199,26 @@ export function collectStaticExtensionPublicAssets(projectRoot: string): Extensi
             absoluteSrc: resolve(projectRoot, 'node_modules', source),
             relativeDest: `third-party-notices/${destination}`,
         })),
-        ...PDFJS_DECODER_FILES.map((file) => ({
-            absoluteSrc: resolve(projectRoot, 'node_modules/pdfjs-dist/wasm', file),
-            relativeDest: `pdfjs/wasm/${file}`,
-        })),
+        ...PDFJS_DECODER_FILES.map((file) => {
+            const rawPath = resolve(projectRoot, 'node_modules/pdfjs-dist/wasm', file);
+            return {
+                absoluteSrc: file.endsWith('.wasm') ? prepareStrippedWasmFile(projectRoot, rawPath, `pdfjs-${file}`) : rawPath,
+                relativeDest: `pdfjs/wasm/${file}`,
+            };
+        }),
         {
             absoluteSrc: resolve(fs.realpathSync(resolve(projectRoot, 'node_modules/ppu-paddle-ocr')), '../ppu-ocv/LICENSE'),
             relativeDest: 'third-party-notices/ppu-ocv-MIT.txt',
         },
         {
-            absoluteSrc: resolve(projectRoot, 'node_modules/@wllama/wllama/esm/wasm/wllama.wasm'),
+            absoluteSrc: prepareStrippedWasmFile(
+                projectRoot,
+                resolveOverrideWllamaWasmPath() ?? resolve(projectRoot, 'node_modules/@wllama/wllama/esm/wasm/wllama.wasm'),
+                'wllama.wasm',
+            ),
             relativeDest: 'fluent-read-ai/wllama.wasm',
         },
     ];
-
-    const ocrSources = resolveTesseractSources(projectRoot);
-    const packagedOcr = packageTesseractWasm(projectRoot, ocrSources.glue);
-    files.push(
-        {absoluteSrc: packagedOcr.glue, relativeDest: 'fluent-read-ocr/core/tesseract-core-simd-lstm.wasm.js'},
-        {absoluteSrc: packagedOcr.wasm, relativeDest: 'fluent-read-ocr/core/tesseract-core-simd-lstm.wasm'},
-        {absoluteSrc: packageTesseractWorker(projectRoot, ocrSources.worker), relativeDest: 'fluent-read-ocr/worker/worker.min.js'},
-        {absoluteSrc: resolve(projectRoot, 'node_modules/tesseract.js/dist/worker.min.js.LICENSE.txt'), relativeDest: 'fluent-read-ocr/worker/worker.min.js.LICENSE.txt'},
-        {absoluteSrc: resolve(projectRoot, 'node_modules/tesseract.js/LICENSE.md'), relativeDest: 'fluent-read-ocr/LICENSE.md'},
-    );
 
     return files;
 }

@@ -4,7 +4,7 @@
  * 主要内容：逐行验证原文与词出现位置，再检查数字词与全部字形的文字、坐标和分数；只将具有完整字形证据的原词交给既有规范化器保留，不更改字形、符号或原始置信度。所有低分数字候选均附带核对框；缺少字形、对应关系不成立或分数不足时只保留提醒，不猜测文本。
  * 模块边界：仅消费当前文档 OCR 的结构化结果，不读取图片、不创建 Worker、不影响图片/漫画擦除策略；原始识别对象不可变，核对和缓存策略由 OCR 运行时及文档 feature 承接。
  */
-import type {Bbox, Block, Line} from 'tesseract.js';
+import type {DocumentOcrBbox as Bbox, DocumentOcrBlock as Block, DocumentOcrLine as Line} from './documentOcrScripts';
 import {normalizeOcrLines, type OcrLine} from '@/src/features/image-translation/core';
 
 const validBox = (box: Bbox | undefined): box is Bbox => Boolean(box

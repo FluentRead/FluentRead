@@ -216,7 +216,7 @@ export function createInputBoxTranslationHandler(
                 const request = createInputBoxTranslationRequest(dependencies.getConfig(), text, targetLanguage, requestTimeoutMs);
                 attachTranslationGlossaryContext(request, privacyContext);
                 if (control) attachTranslationRequestControl(request, control);
-                if (shouldSkipTranslationForTarget(text, targetLanguage)) {
+                if (shouldSkipTranslationForTarget(request.origin, targetLanguage)) {
                     throwIfAborted(signal);
                     return {success: true, translatedText: text};
                 }

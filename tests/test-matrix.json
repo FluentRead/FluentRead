@@ -601,7 +601,8 @@
       "tests/syncRegistries.test.ts",
       "tests/uiI18nBarrelDecoupling.test.ts",
       "tests/verifyUserscriptStandaloneBudget.test.ts",
-      "tests/wxtConfigHelpers.test.ts"
+      "tests/wxtConfigHelpers.test.ts",
+      "tests/languageDetectionComprehensiveEdgeCases.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

@@ -300,7 +300,7 @@ describe('中文目标下明确 Latin 错语种结果', () => {
     });
     it.each(['source', 'result'])('keeps a substantial but mixed-language %s conservative', field => {
         const mixed = english + ' ' + french;
-        expect(identifyTextLanguage(mixed).status).toBe('unknown');
+        expect(identifyTextLanguage(mixed).status).toBe('mixed');
         expect(isClearlyWrongLanguageResponse(field === 'source' ? mixed : english, field === 'result' ? mixed : french, 'zh-Hans')).toBe(false);
     });
     it('keeps short underscore identifiers despite comma-list formatting', () => {

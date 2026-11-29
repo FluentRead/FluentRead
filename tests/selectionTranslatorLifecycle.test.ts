@@ -923,7 +923,8 @@ describe('selection card language configuration and quick header switch', () => 
         fixture.config.harness = {...fixture.config.harness, enabled: true};
         fixture.state.selectionConfigVersion += 1;
         await Vue.nextTick();
-        const text = '我使用 markedit 的 file explorer 打开文件列表，希望以 tab 方式打开。';
+        // 使用法语原句（既非默认目标 zh-Hans 也非切换目标 en），避免因同目标中文自动跳过而阻塞语言切换验证。
+        const text = 'J’utilise l’extension file explorer dans markedit pour ouvrir la liste des fichiers dans des onglets.';
         let resolveChinese!: (value: string) => void;
         fixture.translateText.mockImplementationOnce(() => new Promise<string>(resolve => {resolveChinese = resolve;}));
         fixture.translateText.mockResolvedValueOnce('I use the file explorer extension in markedit to open the file list in tabs.');

@@ -392,7 +392,8 @@
       {
         "css": [
           "[data-testid=\"UserDescription\"]",
-          "aside section > div > div > div > div.items-center.justify-between + div.line-clamp-4:not([role])"
+          "aside section > div > div > div > div.items-center.justify-between + div.line-clamp-4:not([role])",
+          "aside section div.items-center.justify-between + div[dir=\"auto\"].line-clamp-3:not([role])"
         ],
         "key": "x-user-description",
         "resolve": "closest"
@@ -440,6 +441,57 @@
       "article div[dir=\"auto\"] button",
       "article div[dir=\"auto\"] [role=\"button\"]",
       "article div[dir=\"auto\"] + button.text-brand"
+    ]
+  },
+  {
+    "id": "x-protected-chrome",
+    "name": "X 侧边栏、用户名与关键界面保护",
+    "allScopes": true,
+    "match": {
+      "hosts": [
+        "*.x.com",
+        "*.twitter.com"
+      ]
+    },
+    "priority": 415,
+    "mode": "augment",
+    "protect": [
+      "time",
+      "[role=\"progressbar\"]",
+      "[data-testid=\"app-bar-back\"]",
+      "article span:has(~ span > a[href^=\"/\"]:not([href^=\"//\"]) > span.text-secondary) > a[href^=\"/\"]:not([href^=\"//\"]) > div.font-bold:not([dir=\"auto\"] *)"
+    ],
+    "exclude": [
+      "header[role=\"banner\"]",
+      "[data-rail-overflow]",
+      "div:has(> [data-rail-overflow])",
+      "nav",
+      "[data-testid=\"BottomBar\"]",
+      "[data-slot=\"xds-dock\"]",
+      "[data-top-chrome]",
+      "main > aside",
+      "[role=\"status\"][aria-label]",
+      "[data-testid=\"tweetTextarea_0\"]",
+      "[data-testid=\"DMComposerTextInput\"]",
+      "[data-testid=\"SearchBox_Search_Input\"]",
+      "form[role=\"search\"]",
+      "[role=\"search\"]",
+      "[data-testid=\"User-Name\"]",
+      "[data-testid=\"UserName\"]",
+      "[data-testid=\"socialContext\"]",
+      "[data-testid=\"trend\"]",
+      "[data-testid=\"tweet-translate-button\"]",
+      "[data-testid=\"reply\"]",
+      "[data-testid=\"retweet\"]",
+      "[data-testid=\"like\"]",
+      "[data-testid=\"bookmark\"]",
+      "article div:has(> [data-engagement-action=\"reply\"]):has(> [data-engagement-action=\"retweet\"]):has(> [data-engagement-action=\"like\"])",
+      "article [data-slot=\"xds-menu-trigger\"]",
+      "article div:has(> span > svg[data-icon=\"icon-logo-grok\"])",
+      "article div:has(> span > svg[data-icon=\"icon-grok-logo\"])",
+      "article div:has(> svg[data-icon=\"icon-logo-grok\"])",
+      "article div:has(> svg[data-icon=\"icon-grok-logo\"])",
+      "article div:has(> video) > [data-slot=\"xds-context-menu-trigger\"] span:has(> span > .x-avatar > img[alt^=\"@\"]) > div > span > div.text-white.line-clamp-1:not([dir=\"auto\"]):not([dir=\"auto\"] *)"
     ]
   },
   {

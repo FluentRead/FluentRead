@@ -4,7 +4,12 @@ import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
 import {parseDocument, type BinaryDocumentData, type DocumentFormat, type ParsedDocument} from '@/src/features/document-translation/core/document';
 import {
+    computeHistoryProgress,
+    extractDocumentSourceHost,
+    filterDocumentHistory,
+    formatDocumentFileSize,
     formatDocumentReaderText,
+    getDocumentFormatTone,
     hasDocumentPlaceholder,
     DOCUMENT_QUICK_SAMPLES,
     getDocumentExportPreview,
@@ -15,6 +20,7 @@ import {
     isSubtitleDocumentFormat,
     parseSubtitleRichText,
 } from '@/src/features/document-translation/ui/presentation';
+import {documentLandingChineseMessages, documentLandingMessages} from '@/src/core/i18n/messages/documentLanding';
 
 function parsed(format: DocumentFormat, binary?: BinaryDocumentData): ParsedDocument {
     return {
@@ -165,5 +171,63 @@ describe('document translation presentation', () => {
         expect(parseSubtitleRichText('srt', '<b>A</b><b>B</b>')).toEqual({
             runs: [{text: 'AB', bold: true}],
         });
+    });
+
+    it('计算首页文件大小、来源域名、进度状态、历史筛选与格式色调', () => {
+        expect(formatDocumentFileSize(0)).toBe('');
+        expect(formatDocumentFileSize(-12)).toBe('');
+        expect(formatDocumentFileSize(Number.NaN)).toBe('');
+        expect(formatDocumentFileSize(400)).toBe('1 KB');
+        expect(formatDocumentFileSize(512 * 1024)).toBe('512 KB');
+        expect(formatDocumentFileSize(2.25 * 1024 * 1024)).toBe('2.3 MB');
+        expect(formatDocumentFileSize(14.6 * 1024 * 1024)).toBe('15 MB');
+
+        expect(extractDocumentSourceHost()).toBe('');
+        expect(extractDocumentSourceHost('not a url')).toBe('');
+        expect(extractDocumentSourceHost('https://www.arxiv.org/pdf/1706.03762')).toBe('arxiv.org');
+        expect(extractDocumentSourceHost('https://docs.example.edu/paper.pdf')).toBe('docs.example.edu');
+
+        expect(computeHistoryProgress({completed: 0, total: 0})).toEqual({percent: 0, tone: 'idle'});
+        expect(computeHistoryProgress({completed: 0, total: 10})).toEqual({percent: 0, tone: 'idle'});
+        expect(computeHistoryProgress({completed: 1, total: 200})).toEqual({percent: 4, tone: 'progress'});
+        expect(computeHistoryProgress({completed: 199, total: 200})).toEqual({percent: 99, tone: 'progress'});
+        expect(computeHistoryProgress({completed: 10, total: 10})).toEqual({percent: 100, tone: 'complete'});
+        expect(computeHistoryProgress({completed: 0, total: 10, pendingOcrPages: 2})).toEqual({percent: 0, tone: 'ocr'});
+        expect(computeHistoryProgress({completed: 10, total: 10, pendingOcrPages: 1})).toEqual({percent: 99, tone: 'ocr'});
+
+        const items = [
+            {name: 'attention.pdf', format: 'pdf', sourceUrl: 'https://arxiv.org/pdf/1706.03762'},
+            {name: 'guide.md', format: 'markdown'},
+            {name: 'notes.txt', format: 'txt', sourceUrl: 'invalid-url'},
+        ];
+        expect(filterDocumentHistory(items, '  ')).toEqual(items);
+        expect(filterDocumentHistory(items, 'ARXIV').map(item => item.name)).toEqual(['attention.pdf']);
+        expect(filterDocumentHistory(items, 'md').map(item => item.name)).toEqual(['guide.md']);
+        expect(filterDocumentHistory(items, 'notes').map(item => item.name)).toEqual(['notes.txt']);
+        expect(filterDocumentHistory(items, 'nonexistent')).toEqual([]);
+
+        expect(getDocumentFormatTone('PDF')).toBe('coral');
+        expect(getDocumentFormatTone('epub')).toBe('teal');
+        expect(getDocumentFormatTone('docx')).toBe('slate');
+        expect(getDocumentFormatTone('markdown')).toBe('sand');
+        expect(getDocumentFormatTone('srt')).toBe('violet');
+        expect(getDocumentFormatTone('unknown')).toBe('slate');
+    });
+
+    it('文档首页八语文案键与占位符完全对齐且无中文回漏', () => {
+        const expectedKeys = Object.keys(documentLandingChineseMessages).sort();
+        expect(expectedKeys.length).toBeGreaterThan(15);
+        for (const [locale, catalog] of Object.entries(documentLandingMessages)) {
+            expect(Object.keys(catalog).sort(), locale).toEqual(expectedKeys);
+            for (const key of expectedKeys) {
+                expect(catalog[key].trim(), `${locale} ${key}`).not.toBe('');
+                const placeholders = [...catalog[key].matchAll(/\{(\w+)\}/gu)].map(match => match[1]).sort();
+                const basePlaceholders = [...documentLandingChineseMessages[key as keyof typeof documentLandingChineseMessages].matchAll(/\{(\w+)\}/gu)].map(match => match[1]).sort();
+                expect(placeholders, `${locale} ${key}`).toEqual(basePlaceholders);
+                if (locale !== 'zh-CN' && locale !== 'zh-TW' && locale !== 'ja-JP') {
+                    expect(catalog[key], `${locale} ${key}`).not.toMatch(/[\u3400-\u9fff]/u);
+                }
+            }
+        }
     });
 });

@@ -38,6 +38,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
+import {documentLandingMessages} from './documentLanding';
 
 import countForms from './count-forms.json';
 
@@ -50,6 +51,7 @@ export const ruRUMessages = {
     ...toolbarActionMessages['ru-RU'],
     ...inputWritingMessages['ru-RU'],
     ...translationLoadingStylesMessages['ru-RU'],
+    ...documentLandingMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение или модель выбранного сервиса и повторите попытку.",
     "feedback.retryHint": "Повторите попытку чуть позже. Исходный текст и выделенная область сохранятся.",

@@ -369,4 +369,25 @@ describe('affected behavior test execution', () => {
         expect(behaviorFailure.total.statements.covered).toBeGreaterThan(0);
         expect(behaviorFailure.total.branches.pct).toBeLessThan(100);
     }, 60_000);
+    it('includes implicit cross-file contract tests for UI copy scans and CJS language harness', () => {
+        const input = {
+            ...files(),
+            'src/ui/Panel.vue': '<template>ok</template>',
+            'src/core/language/identify.ts': 'export const detect = () => "en";',
+            'tests/i18n.test.ts': '',
+            'tests/siteTranslationHarness.test.ts': '',
+        };
+        const extendedMatrix = {
+            groups: {
+                ...matrix.groups,
+                unit: [...matrix.groups.unit, 'tests/i18n.test.ts', 'tests/siteTranslationHarness.test.ts'],
+            },
+        };
+        const uiPlan = selectAffected({files: input, changed: ['src/ui/Panel.vue'], matrix: extendedMatrix, coveragePaths: []});
+        expect(uiPlan.testFiles).toContain('tests/i18n.test.ts');
+        expect(uiPlan.testFiles).not.toContain('tests/siteTranslationHarness.test.ts');
+        const langPlan = selectAffected({files: input, changed: ['src/core/language/identify.ts'], matrix: extendedMatrix, coveragePaths: []});
+        expect(langPlan.testFiles).toContain('tests/i18n.test.ts');
+        expect(langPlan.testFiles).toContain('tests/siteTranslationHarness.test.ts');
+    });
 });

@@ -438,6 +438,16 @@ describe('audit 49 E real Vue client model settings', () => {
         expect(container.querySelector('[role="alert"]')!.textContent).toContain('请选择配套的漫画模型文件');
         expect(ports.message).toHaveBeenCalledTimes(2);expect(input.value).toBe('');
     });
+    it('covers manga-only, inpainting-only, and unknown-total download states in MangaModelSettings', async () => {
+        vi.useFakeTimers();
+        ports.message.mockResolvedValue({success: true, ready: false, inpaintingReady: false, bytes: 0, download: {phase: 'downloading', loaded: 5 * 1048576, total: 0}});
+        const mangaOnly = await mount(MangaModelSettings, {imageRecognition: false, showInpainting: true, mangaRecognition: true});
+        expect(mangaOnly.container.querySelector('header')!.textContent).toContain('用于漫画翻译');
+        expect(mangaOnly.container.querySelector('.manga-model-progress')!.textContent).toContain('5 MB');
+        const inpaintingOnly = await mount(MangaModelSettings, {imageRecognition: false, showInpainting: false, mangaRecognition: false});
+        expect(inpaintingOnly.container.querySelector('header')!.textContent).toContain('背景文字清除');
+        expect(inpaintingOnly.container.querySelector('header')!.textContent).toContain('约 197 MB');
+    });
     it('does not subscribe or send OCR requests when the capability is unavailable', async () => {
         ports.imageOcr = false; const {container} = await mount(ImageOcrSettings);
         expect(container.textContent).toContain('当前浏览器暂不支持'); expect(ports.message).not.toHaveBeenCalled(); expect(ports.watch).not.toHaveBeenCalled();

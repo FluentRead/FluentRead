@@ -159,7 +159,19 @@ export function selectAffected({
     const globalInputs = changed.filter(file => GLOBAL_TEST_INPUTS.has(file) && !inertGlobalInputs.includes(file));
     if (coverageRuntimeChanged) globalInputs.push(COVERAGE_CONFIG);
     const affectedScopedTests = globalInputs.length ? scopedTests : scopedTests.filter(file => affected.has(file));
-    const testFiles = [...new Set([...alwaysRunArchitecture, ...affectedScopedTests])].sort();
+    // 隐式跨文件契约测试：i18n.test.ts 全文扫描 src/ 校验遗留词条未被删空；
+    // siteTranslationHarness.test.ts 通过 CJS 字符串编译语言策略，静态导入图无法建立边。
+    const implicitContractTests = [];
+    const scopedSet = new Set(scopedTests);
+    if (scopedSet.has('tests/i18n.test.ts')
+        && changed.some(file => /^src\/.*\.(?:ts|tsx|vue)$/u.test(file) && !file.startsWith('src/core/i18n/messages/'))) {
+        implicitContractTests.push('tests/i18n.test.ts');
+    }
+    if (scopedSet.has('tests/siteTranslationHarness.test.ts')
+        && changed.some(file => file.startsWith('src/core/language/') || file === 'scripts/run-site-translation-test.cjs')) {
+        implicitContractTests.push('tests/siteTranslationHarness.test.ts');
+    }
+    const testFiles = [...new Set([...alwaysRunArchitecture, ...affectedScopedTests, ...implicitContractTests])].sort();
     const coverageFiles = coveragePaths.filter(file => (changed.includes(file) || coverageAdded.includes(file)) && Object.hasOwn(files, file));
     for (const file of coverageFiles) {
         const reachable = collectAffectedClosure(reverse, [file]);

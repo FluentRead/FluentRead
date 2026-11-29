@@ -30,7 +30,7 @@
 .model-vision-setting { gap: 6px; }
 .field-help-line { margin: 0; }
 .field-help-line + .field-help-line { margin-top: 6px; }
-.model-thinking-setting { justify-content: center; align-items: flex-start; min-height: 38px; }
+.model-thinking-setting { justify-content: center; align-items: flex-start; gap: 6px; min-height: 38px; }
 /* 开关自带 4px 的点击留白：向外抵消，让可见轨道与其他控件左对齐，并保持与输入框相同的行高。 */
 .model-thinking-setting :deep(.el-switch) { flex: none; margin: -3px 0 -3px -4px; }
 .service-settings-tabs { margin-top: 18px; min-width: 0; --el-color-primary: var(--brand-strong); }

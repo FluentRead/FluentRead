@@ -364,11 +364,11 @@ function frozenBooleanMap(value: Record<string, boolean> | undefined): Readonly<
     return Object.freeze({...value});
 }
 
-function frozenNestedBooleanMap(
-    value: Record<string, Record<string, boolean>> | undefined,
-): Readonly<Record<string, Readonly<Record<string, boolean>>>> {
+function frozenModelThinkingMap(
+    value: TranslationConfigSource['modelThinking'],
+): Readonly<Record<string, Readonly<Record<string, import('@/src/core/config/modelThinking').ModelThinkingPreference>>>> {
     return Object.freeze(Object.fromEntries(
-        Object.entries(value || {}).map(([service, models]) => [service, frozenBooleanMap(models)]),
+        Object.entries(value || {}).map(([service, models]) => [service, Object.freeze({...models})]),
     ));
 }
 
@@ -450,7 +450,7 @@ export function createTranslationProviderConfigSnapshot(
         })} : {}),
         model: frozenStringMap(source.model),
         customModel: frozenStringMap(source.customModel),
-        modelThinking: frozenNestedBooleanMap(source.modelThinking),
+        modelThinking: frozenModelThinkingMap(source.modelThinking),
         customOpenAIProviders: frozenCustomOpenAIProviders(source.customOpenAIProviders),
         compositeTranslationProviders: frozenCompositeTranslationProviders(source.compositeTranslationProviders),
         proxy: frozenStringMap(source.proxy),

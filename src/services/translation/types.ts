@@ -9,7 +9,7 @@
 import type {CustomOpenAIProvider} from '@/src/core/config/customOpenAI';
 import type {CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import type {DeepLApiPlan} from '@/src/core/config/deepl';
-import type {ModelThinkingMapping} from '@/src/core/config/modelThinking';
+import type {ModelThinkingMapping, ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import type {GlossaryLibrary} from '@/src/core/glossary';
 import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
 import type {TranslationRequestStatsEvent} from '@/src/services/translation-stats/types';
@@ -136,8 +136,8 @@ export interface TranslationRequestMessageBase {
     serviceOverride?: string;
     /** 文档、翻译中心等独立入口指定的实际模型；普通网页请求不设置。 */
     modelOverride?: string;
-    /** 当前请求冻结的模型级 Thinking 状态；缺省时由后台配置快照解析。 */
-    thinkingOverride?: boolean;
+    /** 当前请求冻结的模型级 Thinking 偏好（布尔或档位）；缺省时由后台配置快照解析。 */
+    thinkingOverride?: ModelThinkingPreference;
     /** 翻译中心仅对当前请求使用的语言，不改变全局设置。 */
     sourceLanguage?: string;
     targetLanguage?: string;

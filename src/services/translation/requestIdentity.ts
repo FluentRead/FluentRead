@@ -5,6 +5,7 @@
  * 主要内容：维护单条、文本槽、原生批次与 AI 多段的身份维度，按实际消费的端点、合批偏好、图片原样成功策略、术语、文档保护、提示词、上下文泄漏门禁和自动识别样本隔离缓存；仅含 emoji 的正文增加字素恢复策略，摘要沿用独立身份；通过注入端口复用既有模型和端点解析。
  * 模块边界：不读取全局配置、不发起 provider 请求、不操作缓存仓库或在途去重，也不持有取消、调度或统计状态；broker 使用本模块生成结果身份，传输和 pending 生命周期仍由 broker 负责。
  */
+import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import type {TranslationBrokerDependencies, TranslationProviderConfigSnapshot} from './types';
 import {getTranslationGlossaryTerms} from './requestSnapshot';
 import {getGlossaryProtectionEntries} from './glossaryProtection';
@@ -26,7 +27,7 @@ export interface TranslationRequestIdentityContext {
     readonly targetLanguage: string;
     readonly enableAIContext: boolean;
     readonly nativeBatchEnabled: boolean;
-    readonly thinking: boolean;
+    readonly thinking: ModelThinkingPreference;
     /** 仅受信图片入口允许有效原样结果；普通请求缺省仍拒绝外语回显。 */
     readonly acceptUnchangedResult?: boolean;
 }

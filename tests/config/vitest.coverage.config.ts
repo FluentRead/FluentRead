@@ -1241,6 +1241,8 @@ export default defineConfig({
                 'src/core/i18n/messages/toolbarAction.ts',
                 'src/features/document-translation/core/pdfOutlineMatch.ts',
                 'src/core/i18n/messages/documentLanding.ts',
+                'src/core/i18n/messages/modelThinking.ts',
+                'src/features/settings/ui/services/modelThinkingOptions.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -7,6 +7,7 @@
  */
 
 import {services} from '@/src/core/config/catalog';
+import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {stripTranslationReasoning} from '@/src/core/translation/prompts';
 import {commonMsgTemplate} from '@/src/services/translation/templates';
@@ -28,7 +29,7 @@ import {readResponsesApiText} from './responses-api';
 type ChatGPTPlanRequest = TranslationProviderRequest<string | string[]> & {
     summaryPrompt?: string;
     summarySystemPrompt?: string;
-    thinkingOverride?: boolean;
+    thinkingOverride?: ModelThinkingPreference;
 };
 
 /** 共用模板保留用户提示词与页面/术语上下文，但套餐协议不接受任意附加字段。 */

@@ -18,7 +18,7 @@ afterEach(async () => {
 })
 
 // 直接导入实际客户端 SFC，覆盖率归因到生产源码；只替换浏览器、配置、展示与异步模块边界。
-async function mountLearning(initialTab?: string, options: {listGate?: Tab; browser?: string; parentGate?: Promise<void>; parentVisibility?: boolean; configReady?: Promise<void>} = {}) {
+async function mountLearning(initialTab?: string, options: {listGate?: Tab; browser?: string; parentGate?: Promise<void>; parentVisibility?: boolean; configReady?: Promise<void>; useMaterialLoader?: boolean} = {}) {
   const {window, document} = parseHTML('<html><body></body></html>')
   for (const key of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGElement', 'Event'])
     vi.stubGlobal(key, key === 'window' ? window : window[key as keyof typeof window])
@@ -87,7 +87,9 @@ async function mountLearning(initialTab?: string, options: {listGate?: Tab; brow
   vi.doMock('../src/ui/i18n', () => i18n)
   vi.doMock('../src/services/config/store', () => store)
   vi.doMock('../src/platform/browser/capabilities', () => ({browserCapabilities: {browser: options.browser ?? 'chrome'}}))
-  vi.doMock('../src/features/vocabulary/ui/public', () => ({VocabularyBook: saved, MaterialWorkspace: material}))
+  vi.doMock('../src/features/vocabulary/ui/public', () => options.useMaterialLoader
+    ? {VocabularyBook: saved, MaterialWorkspace: material, loadMaterialWorkspace: async () => material}
+    : {VocabularyBook: saved, MaterialWorkspace: material})
   vi.doMock('../src/features/reading-assistant/public', () => client)
   vi.doMock('element-plus/es/components/message-box/style/css', () => ({}))
   const confirm = vi.fn(async (): Promise<void> => undefined)
@@ -476,5 +478,11 @@ describe('LearningCenter saved visibility forwarding without an outer getter',()
     h.shown.value=false;await h.settle();expect(getter?.()).toBe(false)
     h.shown.value=true;await h.settle();expect(getter?.()).toBe(true);expect(h.savedVisibility).toHaveLength(1)
     expect(h.warnings).toEqual([]);expect(h.clientErrors).toEqual([])
+  })
+  it('loads MaterialWorkspace through loadMaterialWorkspace when provided', async () => {
+    const h = await mountLearning('materials', {useMaterialLoader: true});
+    await h.settle();
+    expect(h.host.querySelector('.material-display-port')).not.toBeNull();
+    expect(h.warnings).toEqual([]);expect(h.clientErrors).toEqual([]);
   })
 })

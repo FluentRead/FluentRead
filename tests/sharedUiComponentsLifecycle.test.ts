@@ -597,6 +597,8 @@ describe('shared UI actual client SFC lifecycle', () => {
     for (const value of ['default', 'emoji', 'ocean', 'minimal', 'compact', 'contrast']) {
       const chosen = skin(value);if (!chosen) continue;mounted.props.skin = chosen;await settle();expect(mounted.root.querySelector('section')!.getAttribute('data-preview-skin')).toBe(value);
     }
+    mounted.props.appDark = true;await settle();expect(mounted.root.querySelector('section')!.getAttribute('data-popup-theme')).toBe('dark');
+    mounted.props.appDark = false;mounted.props.skin = {...mounted.props.skin, toneMode: 'dark'};await settle();expect(mounted.root.querySelector('section')!.getAttribute('data-popup-theme')).toBe('dark');
     mounted.props.moduleItems = initial.moduleItems.map(item => ({...item, visible: item.id !== 'translation'}));await settle();expect(mounted.root.querySelector('[data-preview-popup-module="translation"] [data-preview-popup-module="siteRule"]')).toBeNull();
   });
   it('uses the actual drag controller with nested stop propagation, drop coordinates and scoped cleanup', async () => {

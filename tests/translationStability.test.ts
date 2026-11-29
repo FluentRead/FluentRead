@@ -5,6 +5,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {
     canKeepTranslationAttempt,
+    extractCandidateSourceText,
     getCurrentTranslationStateSourceSnapshot,
     getCurrentTranslationStateTextNodes,
     createCurrentTranslationStateSourceSnapshotBatch,
@@ -1788,5 +1789,20 @@ describe('仅译文 flex/grid 标签的候选范围复验', () => {
             if (descriptor) Object.defineProperty(window, 'getComputedStyle', descriptor);
             else Reflect.deleteProperty(window, 'getComputedStyle');
         }
+    });
+
+    it('extractCandidateSourceText 覆盖 visualRange 缓存、Range 读取与异常回退', () => {
+        const {document} = parseHTML('<html><body><p id="v">Hello visual range</p></body></html>');
+        const owner = document.querySelector<HTMLElement>('#v')!;
+        const textNode = owner.firstChild as Text;
+        const core = getCurrentTranslationCore('content');
+        const visualRange = {startContainer: textNode, startOffset: 0, endContainer: textNode, endOffset: 5};
+        expect(extractCandidateSourceText({element: owner, kind: 'content', visualRange, visualSourceText: 'Cached'} as any, core, undefined)).toBe('Cached');
+        const createRangeOrig = document.createRange;
+        (document as any).createRange = () => ({setStart() {}, setEnd() {}, toString: () => 'Hello'});
+        expect(extractCandidateSourceText({element: owner, kind: 'content', visualRange} as any, core, undefined)).toBe('Hello');
+        (document as any).createRange = () => ({setStart() { throw new Error('detached'); }, setEnd() {}, toString: () => ''});
+        expect(extractCandidateSourceText({element: owner, kind: 'content', visualRange} as any, core, undefined)).toBe('');
+        (document as any).createRange = createRangeOrig;
     });
 });

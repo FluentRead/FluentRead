@@ -139,7 +139,7 @@ describe('2. auto 源语下的整图语言固定', () => {
         expect(translateTexts.mock.calls[0]![0]).toMatchObject({sourceLanguage: 'en'});
 
         translateTexts.mockClear();
-        await textHandler.handle({type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, texts: [...slicingResultTable, 'with']});
+        await textHandler.handle({type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, texts: [...slicingResultTable, 'with', 'von']});
         expect(translateTexts.mock.calls[0]![0]).toMatchObject({sourceLanguage: 'en'});
 
         const nonEnglishGuardrails = [

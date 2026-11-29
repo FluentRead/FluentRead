@@ -63,7 +63,8 @@ vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceFont() {}, applyIn
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', areaTranslation: true, imageTranslation: true}}));
 vi.mock('@element-plus/icons-vue', () => ({Setting: {render: () => null}}));
 vi.mock('element-plus/es/components/tooltip/index', () => ({ElTooltip: {inheritAttrs: false,
-  setup(_: unknown, {slots, expose}: any) {expose({onClose() {}, hide() {}});return () => slots.default?.();}}}));
+  setup(_: unknown, {slots, expose}: any) {expose({onClose() {}, hide() {}});return () => [slots.default?.(),
+    slots.content ? runtime.h('span', {'data-tooltip-content': 'true', hidden: true}, slots.content()) : null];}}}));
 vi.mock('@/src/app/popup/PopupDrawer', () => ({__esModule: true, default: {setup(_: unknown, {attrs, slots}: any) {
   return () => attrs.modelValue || attrs['model-value'] ? runtime.h('div', {class: 'drawer-port'}, slots.default?.()) : null;}}}));
 vi.mock('@/src/app/popup/PopupServices.vue', () => ({__esModule: true, default: {emits: ['close'], setup(_: unknown, {emit}: any) {
@@ -327,15 +328,35 @@ describe('Popup 首页关键信息', () => {
     language.value = 'zh-CN';await settle();expect(summary().getAttribute('aria-label')).toContain('配置模型：saved-model');
   });
 
-  it('多个功能服务仍只展示网页默认服务，其余分配保留在完整提示中', async () => {
+  it('多个功能服务在右侧叠放去重图标并保留网页默认服务与完整提示', async () => {
     config.hoverTranslationService = 'deepseek';config.selectionTranslationService = 'google';config.documentService = 'google';
     config.quickTranslationProfiles = [];
     await mount();
-    expect(summary().querySelectorAll('.provider-avatar')).toHaveLength(1);
+    const icons = [...summary().querySelectorAll<HTMLElement>('.provider-avatar > [service]')].map(el => el.getAttribute('service'));
+    expect(icons).toEqual(['openai', 'deepseek', 'google']);
+    expect(summary().querySelectorAll('.provider-avatar')).toHaveLength(3);
     expect(summary().querySelector('.provider-overflow')).toBeNull();
     expect(summary().querySelector('strong')?.textContent).toBe('OpenAI');
     expect(summary().getAttribute('aria-description')).toContain('DeepSeek');
+    const tooltip = document.querySelector('.provider-strip .popup-label-tooltip-copy')?.textContent;
+    expect(tooltip).toContain('网页默认服务 · OpenAI');
+    expect(tooltip).toContain('OpenAI · DeepSeek · 谷歌翻译');
     expect(model()?.textContent).toBe('saved-model');
+  });
+
+  it('已分配服务超过 4 个时展示前 3 个图标加溢出计数，4 个时全部直接展示', async () => {
+    config.hoverTranslationService = 'bilibili';config.selectionTranslationService = 'deepseek';config.areaTranslationService = 'google';
+    config.quickTranslationProfiles = [];
+    await mount();
+    expect([...summary().querySelectorAll<HTMLElement>('.provider-avatar > [service]')].map(el => el.getAttribute('service')))
+      .toEqual(['openai', 'bilibili', 'deepseek', 'google']);
+    expect(summary().querySelector('.provider-overflow')).toBeNull();
+    publish(next => {next.documentService = 'microsoft';});await settle();
+    expect([...summary().querySelectorAll<HTMLElement>('.provider-avatar > [service]')].map(el => el.getAttribute('service')))
+      .toEqual(['openai', 'bilibili', 'deepseek']);
+    expect(summary().querySelector('.provider-overflow')?.textContent).toBe('+2');
+    expect(summary().querySelectorAll('.provider-avatar')).toHaveLength(4);
+    expect(document.querySelector('.provider-strip .popup-label-tooltip-copy')?.textContent).toContain('微软翻译');
   });
 
   it('长自定义名称和模型保留完整文本和完整无障碍信息', async () => {

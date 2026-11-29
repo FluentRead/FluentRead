@@ -19,14 +19,73 @@ describe('writing entry placement', () => {
         expect(host.style.cssText).not.toContain('position: fixed');
     });
 
-    it('places GitHub writing before the native Comment action and outside .BtnGroup split buttons', () => {
+    it('places GitHub writing leftmost in the native Issue/PR action group, outside wrappers and .BtnGroup split buttons', () => {
         const doc = page('<div class="actions"><button>Close issue</button><button id="comment">Comment</button></div>');
         const action = doc.querySelector<HTMLButtonElement>('#comment')!;
         const host = doc.createElement('span');
 
         expect(placeWritingEntry(action, host, 'github')).toBe(true);
-        expect([...action.parentElement!.children].map(node => node.textContent)).toEqual(['Close issue', '', 'Comment']);
+        expect([...action.parentElement!.children].map(node => node.textContent)).toEqual(['', 'Close issue', 'Comment']);
         expect(host.parentElement).toBe(action.parentElement);
+        // Idempotent second placement does not touch DOM
+        const insertSpy = vi.spyOn(action.parentElement!, 'insertBefore');
+        expect(placeWritingEntry(action, host, 'github')).toBe(true);
+        expect(insertSpy).not.toHaveBeenCalled();
+
+        // GitHub React Issue footer: wrapped Close issue split group + Comment button -> places leftmost before Close group
+        const reactDoc = page('<div class="footer"><div class="close-group"><button type="button">Close issue</button><button type="button" aria-label="Other"></button></div><button id="comment" type="button" data-variant="primary">Comment</button></div>');
+        const reactAction = reactDoc.querySelector<HTMLButtonElement>('#comment')!;
+        const reactHost = reactDoc.createElement('span');
+        expect(placeWritingEntry(reactAction, reactHost, 'github')).toBe(true);
+        expect(reactDoc.querySelector('.footer')!.firstElementChild).toBe(reactHost);
+
+        // GitHub classic PR where Comment sits in a single-button wrapper beside Close pull request wrapper
+        const wrappedDoc = page('<form><div class="d-flex"><a href="/docs">Markdown</a><div class="close-wrap"><button name="comment_and_close">Close pull request</button></div><div class="bgColor-muted"><button id="pr-comment" type="submit">Comment</button></div></div></form>');
+        const prComment = wrappedDoc.querySelector<HTMLButtonElement>('#pr-comment')!;
+        const prHost = wrappedDoc.createElement('span');
+        expect(placeWritingEntry(prComment, prHost, 'github')).toBe(true);
+        expect([...wrappedDoc.querySelector('.d-flex')!.children].map(node => node.textContent)).toEqual(['Markdown', '', 'Close pull request', 'Comment']);
+        // Second pass ignores the already-inserted host when scanning grandParent siblings
+        expect(placeWritingEntry(prComment, prHost, 'github')).toBe(true);
+        expect([...wrappedDoc.querySelector('.d-flex')!.children].map(node => node.textContent)).toEqual(['Markdown', '', 'Close pull request', 'Comment']);
+
+        // Single-button wrapper with no sibling actions stays inside its wrapper
+        const soloWrapDoc = page('<form><div class="solo-wrap"><button id="solo-comment" type="submit">Comment</button></div></form>');
+        const soloHost = soloWrapDoc.createElement('span');
+        expect(placeWritingEntry(soloWrapDoc.querySelector('#solo-comment')!, soloHost, 'github')).toBe(true);
+        expect(soloHost.parentElement?.className).toBe('solo-wrap');
+
+        // Late-inserted Close pull request button before an existing host -> re-aligns host to true leftmost
+        const lateDoc = page('<div class="d-flex"><button id="c">Comment</button></div>');
+        const lateComment = lateDoc.querySelector<HTMLButtonElement>('#c')!;
+        const lateHost = lateDoc.createElement('span');
+        lateHost.setAttribute('data-fluent-read-ui', 'writing-entry');
+        expect(placeWritingEntry(lateComment, lateHost, 'github')).toBe(true);
+        const lateClose = lateDoc.createElement('button');
+        lateClose.textContent = 'Close pull request';
+        lateDoc.querySelector('.d-flex')!.prepend(lateClose);
+        expect(placeWritingEntry(lateComment, lateHost, 'github')).toBe(true);
+        expect([...lateDoc.querySelector('.d-flex')!.children].map(node => node.textContent)).toEqual(['', 'Close pull request', 'Comment']);
+
+        // GitHub row-reverse action bar: visual leftmost is DOM-last of the action buttons
+        const reverseDoc = page('<div class="d-flex"><button id="rev-comment">Comment</button><button>Close pull request</button></div>');
+        const reverseRow = reverseDoc.querySelector<HTMLElement>('.d-flex')!;
+        const prevComputedStyle = Object.getOwnPropertyDescriptor(reverseDoc.defaultView!, 'getComputedStyle');
+        Object.defineProperty(reverseDoc.defaultView!, 'getComputedStyle', {
+            configurable: true,
+            value: () => ({flexDirection: 'row-reverse'}),
+        });
+        try {
+            const revHost = reverseDoc.createElement('span');
+            expect(placeWritingEntry(reverseDoc.querySelector('#rev-comment')!, revHost, 'github')).toBe(true);
+            expect([...reverseRow.children].map(node => node.textContent)).toEqual(['Comment', 'Close pull request', '']);
+            // Idempotent in row-reverse mode
+            expect(placeWritingEntry(reverseDoc.querySelector('#rev-comment')!, revHost, 'github')).toBe(true);
+            expect([...reverseRow.children].map(node => node.textContent)).toEqual(['Comment', 'Close pull request', '']);
+        } finally {
+            if (prevComputedStyle) Object.defineProperty(reverseDoc.defaultView!, 'getComputedStyle', prevComputedStyle);
+            else Reflect.deleteProperty(reverseDoc.defaultView!, 'getComputedStyle');
+        }
 
         // GitHub .BtnGroup split-button wrapper (e.g. Create pull request + dropdown arrow): place before .BtnGroup!
         const splitDoc = page('<div class="form-actions"><div class="BtnGroup"><button id="create-pr" type="submit">Create pull request</button><button type="button">▾</button></div></div>');
@@ -80,6 +139,8 @@ describe('writing entry placement', () => {
             const doc = page('<div class="actions"><button id="send">Send</button></div>');
             const action = doc.querySelector<HTMLButtonElement>('#send')!;
             const host = doc.createElement('span');
+            expect(placeWritingEntry(action, host, site)).toBe(true);
+            expect(action.previousElementSibling).toBe(host);
             expect(placeWritingEntry(action, host, site)).toBe(true);
             expect(action.previousElementSibling).toBe(host);
         }

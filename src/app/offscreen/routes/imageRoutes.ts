@@ -115,7 +115,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
                         signal,
                         requestId,
                         message.manga === undefined ? false : requiredBoolean(message.manga, 'manga'),
-                        message.ocrEngine === 'paddle' ? 'paddle' : 'tesseract',
+                        'paddle',
                         ...inferenceOptions,
                     );
                 },
@@ -127,14 +127,27 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
             startImageOperation(
                 message,
                 sendResponse,
-                (signal, requestId) => dependencies.translateArea(
-                    requiredImage(message.image),
-                    requiredSourceLanguage(message.sourceLanguage),
-                    optionalTitle(message.title),
-                    parseSelection(message.selection),
-                    signal,
-                    requestId,
-                ),
+                (signal, requestId) => {
+                    if (message.inferenceBackend !== undefined && message.inferenceBackend !== 'auto' && message.inferenceBackend !== 'cpu') {
+                        throw new Error('图片处理后端无效');
+                    }
+                    const translateArea = dependencies.translateArea as (
+                        image: string,
+                        sourceLanguage: string,
+                        title: string,
+                        selection: ReturnType<typeof parseSelection>,
+                        signal: AbortSignal,
+                        requestId: string,
+                        inferenceBackend?: 'auto' | 'cpu',
+                    ) => Promise<unknown>;
+                    const image = requiredImage(message.image);
+                    const sourceLanguage = requiredSourceLanguage(message.sourceLanguage);
+                    const title = optionalTitle(message.title);
+                    const selection = parseSelection(message.selection);
+                    return message.inferenceBackend === undefined
+                        ? translateArea(image, sourceLanguage, title, selection, signal, requestId)
+                        : translateArea(image, sourceLanguage, title, selection, signal, requestId, message.inferenceBackend);
+                },
                 (result) => ({...resultRecord(result, '区域翻译'), success: true}),
             );
             return true;

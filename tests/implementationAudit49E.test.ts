@@ -544,9 +544,9 @@ describe('audit 49 E real Vue client model settings', () => {
         const select = async (label: string, value: string) => {container.querySelector<HTMLButtonElement>(`[aria-label="${label}"] [data-option-value="${value}"]`)!.click(); await settle();};
         container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="网页图片翻译"]')!.click(); await settle(); expect(imageChanged).toHaveBeenCalledWith(true);
         props.imageEnabled = true; await settle();
-        await select('图片识别方式', 'tesseract');
+        expect(container.querySelector('[aria-label="图片识别方式"]')).toBeNull();
         await select('本地处理后端', 'cpu');
-        expect(props.settings).toMatchObject({imageTranslationOcrEngine: 'tesseract', imageTranslationInferenceBackend: 'cpu'});
+        expect(props.settings).toMatchObject({imageTranslationInferenceBackend: 'cpu'});
         for (const label of ['image.hover', '漫画连续翻译', '独立漫画按钮']) {container.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!.click(); await settle();}
         await select('提前翻译后续页面', '5'); await select('快速缓存图片数量', '24');
         expect(props.settings).toMatchObject({imageTranslationHoverEnabled: !initialHover, imageTranslationMangaEnabled: true, imageTranslationMangaPrefetchPages: 5, imageTranslationMangaCachePages: 24});
@@ -557,62 +557,27 @@ describe('audit 49 E real Vue client model settings', () => {
         search.value = 'no such fixture catalog site'; search.dispatchEvent(new Event('input', {bubbles: true})); await settle(); expect(container.textContent).toContain('没有匹配的网站');
         props.available = false; (props.settings as Config).useCache = false; await settle(); expect(container.querySelector('[data-settings-anchor="resources"]')).toBeNull();
     });
-    it('shows the recognition model used by the selected image and manga language', async () => {
+    it('shows the unified PaddleOCR model manager across languages and toggles inpainting with manga mode', async () => {
         vi.useFakeTimers();
         const settings = reactive(new Config());
         settings.from = 'en';
-        settings.imageTranslationOcrEngine = 'paddle';
         settings.imageTranslationMangaEnabled = true;
         const {container} = await mount(MangaSettings, {settings, imageEnabled: true, available: true});
         const manager = () => container.querySelector('[data-testid="manga-model-manager"]')!;
-        expect(manager().querySelector('header')!.textContent).toContain('PaddleOCR · 用于图片与漫画');
-        for (const source of ['ru', 'ko', 'ar', 'he']) {
+        expect(container.querySelector('[data-settings-anchor="resources"]')!.textContent).toContain('PaddleOCR');
+        expect(container.textContent).not.toContain('Tesseract');
+        for (const source of ['en', 'ru', 'ko', 'ar', 'he']) {
             settings.from = source;
             await settle();
-            expect(manager().querySelector('h2')!.textContent).toBe('背景文字清除');
-            expect(manager().textContent).toContain('需要时下载');
-            expect(manager().textContent).toContain('下载与管理');
-            expect(manager().textContent).not.toMatch(/PaddleOCR|图片文字识别|首次翻译时自动准备资源/u);
+            expect(manager().querySelector('header')!.textContent).toContain('PaddleOCR · 用于图片与漫画');
+            expect(manager().textContent).toContain('图片文字识别');
+            expect(manager().textContent).toContain('背景文字清除');
         }
-        expect(settings.imageTranslationOcrEngine).toBe('paddle');
-        settings.from = 'en';
-        settings.imageTranslationOcrEngine = 'tesseract';
-        await settle();
-        expect(manager().querySelector('header')!.textContent).toContain('PaddleOCR · 用于漫画翻译');
         settings.imageTranslationMangaEnabled = false;
         await settle();
-        expect(manager()).toBeNull();
-        settings.imageTranslationOcrEngine = 'paddle';
-        await settle();
         expect(manager().querySelector('header')!.textContent).toContain('PaddleOCR · 用于图片翻译');
+        expect(manager().textContent).toContain('图片文字识别');
         expect(manager().textContent).not.toContain('背景文字清除');
-    });
-    it('places active image language packs first without remounting the resource controls', async () => {
-        vi.useFakeTimers();
-        const settings = reactive(new Config());
-        settings.from = 'en';
-        settings.imageTranslationOcrEngine = 'paddle';
-        settings.imageTranslationMangaEnabled = true;
-        const {container} = await mount({
-            render: () => h(MangaSettings, {settings, imageEnabled: true, available: true}, {
-                resources: () => h('section', {'data-testid': 'fixture-language-packs'}, [h('input')]),
-            }),
-        });
-        const resources = container.querySelector('.manga-resource-body')!;
-        const manager = resources.querySelector('[data-testid="manga-model-manager"]')!;
-        const packs = resources.querySelector('[data-testid="fixture-language-packs"]')!;
-        expect(resources.firstElementChild).toBe(manager);
-        expect(resources.lastElementChild).toBe(packs);
-        packs.querySelector('input')!.value = 'fixture';
-        settings.from = 'ar';
-        await settle();
-        expect(resources.firstElementChild).toBe(packs);
-        expect(resources.lastElementChild).toBe(manager);
-        expect(resources.querySelector<HTMLInputElement>('[data-testid="fixture-language-packs"] input')!.value).toBe('fixture');
-        settings.from = 'en';
-        await settle();
-        expect(resources.firstElementChild).toBe(manager);
-        expect(resources.lastElementChild).toBe(packs);
     });
     it('rejects invalid manga URLs, selectors and a full rule list through the actual form', async () => {
         vi.useFakeTimers(); const settings = new Config(); settings.imageTranslationMangaSites = [];

@@ -1,7 +1,7 @@
 <!--
  * @file src/features/image-translation/ui/MangaSettings.vue
- * 文件职责：以分层方式组织网页图片翻译、漫画连续翻译、圈选区域及按需展开的识别资源与支持网站列表。
- * 主要内容：关闭网页图片或漫画开关时收起下属配置；移除重复的全局语言/翻译服务选择、重复右键开关与静态装饰预览，识别后端、本地模型、OCR 语言包与漫画网站目录收进默认折叠的进阶分组，自定义漫画网站规则提供常用图片选择器一键点选预设。
+ * 文件职责：以分层方式组织网页图片翻译、漫画连续翻译、圈选区域及按需展开的 PaddleOCR 本地识别资源与支持网站列表。
+ * 主要内容：关闭网页图片或漫画开关时收起下属配置；统一使用本地 PaddleOCR ONNX 识别模型，将识别后端、本地模型管理与漫画网站目录收进默认折叠的进阶分组，自定义漫画网站规则提供常用图片选择器一键点选预设。
  * 模块边界：编辑父级配置副本，由既有设置持久化负责保存；不调用漫画翻译、不扫描其他网站、不访问会员或章节接口。
  -->
 <template>
@@ -9,12 +9,6 @@
     <SettingsGroup class="image-recognition-settings" data-testid="image-recognition-settings" data-settings-anchor="image" :data-settings-anchor-label="t('网页图片翻译')">
       <FeatureEnableCard :model-value="imageEnabled" :disabled="!available" :title="t('网页图片翻译')" :description="t('悬停图片或右键翻译，随时对照原图。')" @update:model-value="emit('update:imageEnabled', $event)" />
       <template v-if="imageEnabled">
-        <SettingsItem :label="t('图片识别方式')" :description="t(imageOcrEngine === 'paddle' ? '适合普通图片、截图和漫画文字。首次使用下载约 30 MB，与漫画共用。' : '适合截图、图表与清晰排版文字，按原文语言准备语言包。')">
-          <UiSelect v-model="imageOcrEngine" :disabled="!available" :aria-label="t('图片识别方式')">
-            <el-option value="paddle" :label="t('PaddleOCR（标准模型）')" :disabled="!paddleSupportsSource" />
-            <el-option value="tesseract" :label="t('Tesseract（轻量模型）')" />
-          </UiSelect>
-        </SettingsItem>
         <SettingsItem :label="t('image.hover')" :description="t('鼠标停在图片上时显示翻译入口')" :disabled="!available">
           <el-switch v-model="settings.imageTranslationHoverEnabled" :disabled="!available" :aria-label="t('image.hover')" />
         </SettingsItem>
@@ -43,7 +37,7 @@
 
     <slot />
 
-    <SettingsDisclosure v-if="available" :title="message('settings.image.resourcesTitle')" :status="imageOcrEngine === 'paddle' ? 'PaddleOCR' : 'Tesseract'" data-settings-anchor="resources" :data-settings-anchor-label="t('识别资源')">
+    <SettingsDisclosure v-if="available" :title="message('settings.image.resourcesTitle')" status="PaddleOCR" data-settings-anchor="resources" :data-settings-anchor-label="t('识别资源')">
       <SettingsItem :label="t('本地处理后端')" :description="t('浏览器卡顿时可选 CPU（WASM），下次处理生效')">
         <UiSelect v-model="settings.imageTranslationInferenceBackend" :disabled="!available" :aria-label="t('本地处理后端')">
           <el-option value="auto" :label="t('自动')" />
@@ -51,12 +45,7 @@
         </UiSelect>
       </SettingsItem>
       <div class="manga-resource-body">
-        <template v-for="resource in resourceOrder" :key="resource">
-          <slot v-if="resource === 'language-packs'" name="resources" />
-          <MangaModelSettings v-else-if="settings.imageTranslationMangaEnabled || imageOcrEngine === 'paddle'"
-                              embedded :image-recognition="imageOcrEngine === 'paddle'" :manga-recognition="paddleSupportsSource"
-                              :show-inpainting="settings.imageTranslationMangaEnabled" />
-        </template>
+        <MangaModelSettings embedded :show-inpainting="settings.imageTranslationMangaEnabled" />
       </div>
     </SettingsDisclosure>
 
@@ -96,20 +85,11 @@ import UiSelect from '@/src/ui/components/UiSelect.vue';
 import {SettingsGroup, SettingsDisclosure, SettingsItem} from '@/src/features/settings/public';
 import FeatureEnableCard from '@/src/ui/components/FeatureEnableCard.vue';
 import MangaModelSettings from './MangaModelSettings.vue';
-import {getImageOcrEngine, getMangaOcrEngine} from '../ocrLanguages';
 
 const props = defineProps<{settings: Config; imageEnabled: boolean; available: boolean}>();
 const emit = defineEmits<{'update:imageEnabled': [enabled: boolean]}>();
 const {t: message, translateLegacy} = useUiI18n();
 const t = (source: string) => /^(image|area)\./.test(source) ? message(source) : translateLegacy(source);
-const paddleSupportsSource = computed(() => getMangaOcrEngine(props.settings.from) === 'paddle');
-const imageOcrEngine = computed({
-  get: () => getImageOcrEngine(props.settings.from, props.settings.imageTranslationOcrEngine),
-  set: engine => {props.settings.imageTranslationOcrEngine = engine;},
-});
-const resourceOrder = computed(() => imageOcrEngine.value === 'paddle'
-  ? ['local-models', 'language-packs']
-  : ['language-packs', 'local-models']);
 const url = ref(''), selector = ref('main img, article img'), error = ref('');
 const selectorPresets = ['main img', 'article img', 'canvas'] as const;
 const siteSearch = ref('');
@@ -138,7 +118,6 @@ function addSite() {
 .manga-settings { display: grid; width: min(100%, 1080px); margin-inline: auto; gap: 20px; }
 .manga-settings :deep(.settings-group), .manga-settings :deep(.settings-disclosure) { margin-bottom: 0; }
 .manga-resource-body { padding: 16px 20px 20px; border-top: 1px solid var(--line); }
-.manga-resource-body > :deep(:is(.image-ocr-section, .manga-model-settings):not(:first-child)) { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .manga-sites { padding: 16px 20px 20px; }
 .manga-sites p { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin: 0 0 10px; }
 .manga-sites label { display: grid; gap: 6px; font-size: 12.5px; color: var(--ink); }

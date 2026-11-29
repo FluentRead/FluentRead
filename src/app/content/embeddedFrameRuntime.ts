@@ -7,7 +7,7 @@
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {installContentPageLifecycle} from './pageLifecycle';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
-import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
+import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';
 import {addRuntimeMessageListener} from '@/src/platform/browser/runtimeMessages';
 import {constants} from '@/src/core/config/constants';
 import {isExtensionDisabledOnSite} from '@/src/features/site-rules/domain';
@@ -88,7 +88,7 @@ export async function startEmbeddedFrameApp(ctx: ContentScriptContext): Promise<
     }, ctx, document);
     await configReady;
     if (ctx.isInvalid || disposed) { cleanup(); return; }
-    await ensureUiLanguageBundle(config.uiLanguage);
+    await prepareUiLanguageBundleForBoot(config.uiLanguage);
     const officialSiteRules = officialSiteRuleUpdatesEnabled ? await readOfficialSiteRuleRelease() : null;
     if (ctx.isInvalid || disposed) { cleanup(); return; }
 

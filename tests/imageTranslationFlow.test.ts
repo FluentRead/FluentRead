@@ -41,21 +41,17 @@ it('同栏标签随筛选后的数组重新定位，缺少真实相邻位置时�
     expect(getImageLabelSlots(translateTexts.mock.calls[2][0])).toBeUndefined();
 });
 
-it.each(['ru-RU','ko-KR','ar-SA','he-IL'])('单图语言模型 %s 在后台先确认语言包，再使用轻量识别',async sourceLanguage=>{
-    const assertLanguagesDownloaded=vi.fn()
-        .mockRejectedValueOnce(new Error('图片文字识别需要先下载对应语言包'))
-        .mockResolvedValueOnce(undefined);
+it.each(['ru-RU','ko-KR','ar-SA','he-IL'])('单图语言 %s 统一走 PaddleOCR，不触发 Tesseract 语言包预检',async sourceLanguage=>{
+    const assertLanguagesDownloaded=vi.fn(async()=>{});
     const translateImage=vi.fn(async (..._args:unknown[])=>({image:'data:image/png,fixture',lines:[]}));
     const current=setup({getImageOcrEngine:()=> 'paddle',assertLanguagesDownloaded,translateImage});
     const type=IMAGE_TRANSLATE_MESSAGE_TYPE;
     const request={type,sourceLanguage,image:'data:image/png;base64,fixture'};
-    await expect(current.handler(type).handle(request)).rejects.toThrow('需要先下载对应语言包');
-    expect(translateImage).not.toHaveBeenCalled();
     await expect(current.handler(type).handle(request)).resolves.toMatchObject({success:true});
-    expect(assertLanguagesDownloaded.mock.calls).toEqual([[sourceLanguage],[sourceLanguage]]);
+    expect(assertLanguagesDownloaded).not.toHaveBeenCalled();
     const options=translateImage.mock.calls[0]?.[3];
-    expect(options).toBeDefined();
-    expect(options).not.toHaveProperty('ocrEngine');
+    expect(options).toMatchObject({ocrEngine:'paddle'});
+    expect(options).not.toHaveProperty('manga');
 });
 
 it.each(['mask','block','damaged'] as const)('图片编号说明与真实broker隐私边界兼容：%s',async mode=>{
@@ -304,7 +300,7 @@ describe('图片失败恢复和控件可见性', () => {
         expect(dependencies.translateImage).toHaveBeenCalledOnce();
         const options=(dependencies.translateImage.mock.calls as unknown[][])[0][3] as Record<string,unknown>;
         expect(options).toMatchObject({requestId:'viewport-handler',timeoutMs:5000,signal:expect.any(AbortSignal)});
-        expect(options).not.toHaveProperty('manga');expect(options).not.toHaveProperty('ocrEngine');
+        expect(options).not.toHaveProperty('manga');expect(options.ocrEngine).toBe('paddle');
         expect(Object.hasOwn(options,'mangaViewport')).toBe(mangaViewport!==undefined);expect(options.mangaViewport).toEqual(mangaViewport);
     });
     it('模型入口定位到本地服务编辑区，拒绝无效服务与错误分区', async () => {
@@ -421,17 +417,13 @@ it.each([
 });
 
 describe('图片翻译流程优化',()=>{
-    it.each(['ru', 'ko-KR', 'ar-SA', 'iw'])('漫画 %s 先核对语言包，继续携带漫画模式且不采用单图引擎设置', async sourceLanguage => {
+    it.each(['ru', 'ko-KR', 'ar-SA', 'iw'])('漫画 %s 统一走 PaddleOCR 并携带漫画模式，不触发 Tesseract 语言包预检', async sourceLanguage => {
         const {handler, dependencies} = setup({getImageOcrEngine: () => 'paddle'});
         const message = {type: IMAGE_TRANSLATE_MESSAGE_TYPE, image: 'data:image/png,x', sourceLanguage, manga: true};
         await handler(IMAGE_TRANSLATE_MESSAGE_TYPE).handle(message);
-        expect(dependencies.assertLanguagesDownloaded).toHaveBeenCalledWith(sourceLanguage);
-        expect(dependencies.translateImage).toHaveBeenCalledWith(message.image, sourceLanguage, '', expect.objectContaining({manga: true}));
-        dependencies.translateImage.mockClear();
-        dependencies.assertLanguagesDownloaded.mockRejectedValueOnce(new Error('missing language'));
-        await expect(handler(IMAGE_TRANSLATE_MESSAGE_TYPE).handle(message)).rejects.toThrow('missing language');
-        expect(dependencies.translateImage).not.toHaveBeenCalled();
+        expect(dependencies.assertLanguagesDownloaded).not.toHaveBeenCalled();
         expect(dependencies.downloadLanguages).not.toHaveBeenCalled();
+        expect(dependencies.translateImage).toHaveBeenCalledWith(message.image, sourceLanguage, '', expect.objectContaining({manga: true, ocrEngine: 'paddle'}));
     });
     it('专用漫画路径跳过 Tesseract 包预检，模型管理沿用后台消息',async()=>{
         const getMangaModelStatus=vi.fn(async()=>({ready:true,bytes:123,inpaintingReady:false})),removeMangaModels=vi.fn(async()=>{});

@@ -3,7 +3,8 @@ import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 
 const mocks = vi.hoisted(() => ({pipeline: vi.fn(), threads: vi.fn(), forceSingleThread: vi.fn(), dispose: vi.fn(),
     env: {backends: {onnx: {}}} as any, artifacts: vi.fn(), matchArtifact: vi.fn(), artifactBlob: vi.fn(),
-    supportsHunyuan: vi.fn(), supportsOpus: vi.fn(), engine: vi.fn(), configureWasm: vi.fn(), compressedWasm: vi.fn()}));
+    supportsHunyuan: vi.fn(), supportsOpus: vi.fn(), engine: vi.fn(), configureWasm: vi.fn(), compressedWasm: vi.fn(),
+    resolveWasmPaths: vi.fn()}));
 vi.mock('@huggingface/transformers', () => ({env: mocks.env, pipeline: mocks.pipeline,
     InterruptableStoppingCriteria: class {interrupted = false; interrupt() {this.interrupted = true;}}}));
 vi.mock('@wllama/wllama/esm/index.js', () => ({Wllama: function(...args: unknown[]) {return mocks.engine(...args);}}));
@@ -17,6 +18,9 @@ vi.mock('@/src/shared/onnx/wasmBinary', async () => {
         ...actual,
         configureOnnxWasmBackend: mocks.configureWasm,
         withCompressedWasmBinary: mocks.compressedWasm,
+        resolveOnnxWasmAssetPaths: (...args: Parameters<typeof actual.resolveOnnxWasmAssetPaths>) => (
+            mocks.resolveWasmPaths.getMockImplementation() ? mocks.resolveWasmPaths(...args) : actual.resolveOnnxWasmAssetPaths(...args)
+        ),
     };
 });
 
@@ -119,11 +123,23 @@ describe('actual local translation Worker message boundary', () => {
         mocks.artifacts.mockReturnValue([{repo: 'Xenova/opus-mt-en-zh', revision: 'pinned'}]);
         expect(await reply(scope, {...command, requestId: 1})).toMatchObject({success: true, result: '你好'});
         expect(await reply(scope, {...command, requestId: 2})).toMatchObject({success: true, result: '你好'});
-        expect(mocks.pipeline).toHaveBeenCalledOnce();expect(mocks.compressedWasm).toHaveBeenCalledOnce();
+        // 原始 .wasm 直接走 wasmPaths 流式编译，不再额外注入 JS wasmBinary 缓冲。
+        expect(mocks.pipeline).toHaveBeenCalledOnce();expect(mocks.compressedWasm).not.toHaveBeenCalled();
         expect(mocks.pipeline).toHaveBeenCalledWith('translation', 'Xenova/opus-mt-en-zh', expect.objectContaining({
             revision: 'pinned', local_files_only: true,
             session_options: expect.objectContaining({enableCpuMemArena: true, enableMemPattern: false, executionMode: 'sequential'}),
         }));
+
+        // 兼容旧版 .gz 压缩资源时仍通过 withCompressedWasmBinary 解压注入。
+        vi.resetModules();
+        mocks.resolveWasmPaths.mockImplementation(() => ({
+            mjs: 'chrome-extension://test/fluent-read-ai/ort-wasm.mjs',
+            wasm: 'chrome-extension://test/fluent-read-ai/ort-wasm.wasm.gz',
+        }));
+        mocks.env.backends.onnx.wasm = {};
+        const gzScope = await start();
+        expect(await reply(gzScope, {...command, requestId: 9})).toMatchObject({success: true, result: '你好'});
+        expect(mocks.compressedWasm).toHaveBeenCalledOnce();
     });
 
     it('can retry the opposite OPUS direction after the previous model fails to dispose', async () => {

@@ -17,7 +17,6 @@ const ONNX_WASM_CANDIDATES = [
 ] as const;
 const FIXED_WASM_FILES = [
     'fluent-read-ai/wllama.wasm',
-    'fluent-read-ocr/core/tesseract-core-simd-lstm.wasm',
 ] as const;
 
 function resolveTargetWasmFiles(entries: readonly {name: string}[]): readonly string[] {
@@ -30,7 +29,7 @@ function resolveTargetWasmFiles(entries: readonly {name: string}[]): readonly st
 }
 const COMPRESSOR_VERSION = '1.0.15';
 const CACHE_FORMAT = `sha256-zopfli-${COMPRESSOR_VERSION}-deflate-iterations-1`;
-/** 除三个固定 WASM 外，所有原始体积不少于 100 KiB 的 DEFLATE 条目也纳入无损 Zopfli 重压。 */
+/** 除两个固定 WASM 外，所有原始体积不少于 100 KiB 的 DEFLATE 条目也纳入无损 Zopfli 重压。 */
 export const MIN_COMPACT_ENTRY_BYTES = 100 * 1024;
 const DEFAULT_COMPACT_CONCURRENCY = 4;
 

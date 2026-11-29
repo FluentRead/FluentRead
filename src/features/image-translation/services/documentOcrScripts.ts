@@ -5,7 +5,41 @@
  * 未知字母脚标：低分单字母变量后、连续小号上移的商标与引号组合可能是误读的字母脚标；仅保留原读数并提示核对，不把它猜成数字或字母。普通引号、独立商标和可信词不扩大识别范围。
  * 模块边界：不加载图片、不创建 Canvas/Worker、不猜测符号内容，也不修改输入的识别对象；裁剪与实际 OCR 由现有 OCR 运行时注入，文档坐标及提醒由文档 feature 处理。
  */
-import type {Bbox, Block, Line, Symbol as OcrSymbol, Word} from 'tesseract.js';
+export interface DocumentOcrBbox {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+}
+export interface DocumentOcrSymbol {
+    text: string;
+    confidence: number;
+    bbox: DocumentOcrBbox;
+}
+export interface DocumentOcrWord {
+    text: string;
+    confidence: number;
+    bbox: DocumentOcrBbox;
+    symbols: DocumentOcrSymbol[];
+}
+export interface DocumentOcrLine {
+    text: string;
+    bbox: DocumentOcrBbox;
+    baseline?: DocumentOcrBbox | null;
+    rowAttributes?: {rowHeight: number; ascenders?: number; descenders?: number};
+    words: DocumentOcrWord[];
+}
+export interface DocumentOcrParagraph {
+    lines: DocumentOcrLine[];
+}
+export interface DocumentOcrBlock {
+    paragraphs: DocumentOcrParagraph[];
+}
+type Bbox = DocumentOcrBbox;
+type Block = DocumentOcrBlock;
+type Line = DocumentOcrLine;
+type OcrSymbol = DocumentOcrSymbol;
+type Word = DocumentOcrWord;
 
 export interface DocumentScriptRead {text: string; confidence: number}
 export type DocumentScriptRecognizer = (box: Bbox, scale: 2 | 4) => Promise<DocumentScriptRead>;

@@ -138,6 +138,7 @@ export const VIDEO_RIGHT_CONTROLS_SELECTOR = '.ytp-right-controls';
 export const VIDEO_FALLBACK_CONTROLS_CLASS = 'fluent-read-video-controls';
 export const VIDEO_PLAYER_HOST_CLASS = 'fluent-read-video-player-host';
 export const VIDEO_PLAYER_ACTIVE_ATTRIBUTE = 'data-fluent-read-video-active';
+export const VIDEO_FALLBACK_VISIBLE_ATTRIBUTE = 'data-fluent-read-fallback-visible';
 export const VIDEO_PLAYER_PROGRESS_ATTRIBUTE = 'data-fluent-read-video-progress';
 export const VIDEO_PLAYER_STATUS_ATTRIBUTE = 'data-fluent-read-video-status';
 export const VIDEO_X_SETTINGS_CONTROL_SELECTOR = [
@@ -1007,6 +1008,7 @@ export function createVideoSubtitleStyle(ownerDocument: Document = document): HT
     fallbackControlsClass: VIDEO_FALLBACK_CONTROLS_CLASS,
     playerHostClass: VIDEO_PLAYER_HOST_CLASS,
     playerActiveAttribute: VIDEO_PLAYER_ACTIVE_ATTRIBUTE,
+    fallbackVisibleAttribute: VIDEO_FALLBACK_VISIBLE_ATTRIBUTE,
     translationMenuId: VIDEO_TRANSLATION_MENU_ID,
   });
   return style;

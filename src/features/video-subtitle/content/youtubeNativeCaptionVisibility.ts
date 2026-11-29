@@ -10,7 +10,12 @@ export function createYoutubeNativeCaptionVisibility() {
   let player: HTMLElement | null = null;
 
   const sync = (nextPlayer: HTMLElement | null): void => {
-    if (player === nextPlayer) return;
+    if (player === nextPlayer) {
+      if (player && !player.classList.contains(VIDEO_NATIVE_CAPTION_HIDDEN_CLASS)) {
+        player.classList.add(VIDEO_NATIVE_CAPTION_HIDDEN_CLASS);
+      }
+      return;
+    }
     player?.classList.remove(VIDEO_NATIVE_CAPTION_HIDDEN_CLASS);
     player = nextPlayer;
     player?.classList.add(VIDEO_NATIVE_CAPTION_HIDDEN_CLASS);

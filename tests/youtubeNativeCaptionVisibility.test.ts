@@ -29,6 +29,13 @@ describe('YouTube 原生字幕隐藏状态', () => {
     expect(first.classList.add).toHaveBeenCalledTimes(1);
     expect(first.classList.contains(VIDEO_NATIVE_CAPTION_HIDDEN_CLASS)).toBe(true);
 
+    // 宿主改写 className 移除隐藏类时，同播放器同步应立即补回。
+    first.classList.remove(VIDEO_NATIVE_CAPTION_HIDDEN_CLASS);
+    visibility.sync(first.player);
+    expect(first.classList.add).toHaveBeenCalledTimes(2);
+    expect(first.classList.contains(VIDEO_NATIVE_CAPTION_HIDDEN_CLASS)).toBe(true);
+    first.classList.remove.mockClear();
+
     visibility.sync(second.player);
     expect(first.classList.remove).toHaveBeenCalledTimes(1);
     expect(first.classList.contains(VIDEO_NATIVE_CAPTION_HIDDEN_CLASS)).toBe(false);

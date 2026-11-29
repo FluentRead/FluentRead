@@ -1,7 +1,7 @@
 /**
  * @file src/core/language/supplement.ts
  * 文件职责：为本地未知正文定义可补充语言证据的资格与采纳规则，防止平台检测掩盖混合语言、字形转换和技术原子。
- * 主要内容：仅接受最多一千零二十四字符的完整、单一统计文字长正文及其本地最佳猜测；按完整规范文本在内存复用一百二十八项资格结果，含未入选文本；排除引语但保留词内撇号，逐子句和重叠词窗检查其他语言反证；平台须明确可靠、全部非零占比均属于同一个规范语言且合计为百分之百，才可补充这一猜测。
+ * 主要内容：仅接受最多一千零二十四字符的完整、单一统计文字长正文及其本地最佳猜测；按完整规范文本在内存复用一百二十八项资格结果，含未入选文本；排除引语但保留词内撇号，直接复用已有切词按子句边界和重叠词窗检查其他语言反证，并优先使用功能词快速领先检查减少重复统计调用；对高度互通近亲语组在无功能词领先时拦截统计分差过近或功能词无优势的猜测；平台须明确可靠、全部非零占比均属于同一个规范语言且合计为百分之百，才可补充这一猜测。
  * 模块边界：本文件是纯算法，不访问浏览器、页面语言、配置、计时器或网络；不改变原文、手动源语言和目标语言，也不把平台占比解释为识别概率。
  */
 
@@ -9,7 +9,7 @@ import {normalizeDetectedLanguageCode} from './codes';
 import {identifyTextLanguage, normalizeLanguageEvidenceText} from './identify';
 import {STATISTICAL_SCRIPT_LANGUAGES, type StatisticalScript} from './lexicon';
 import {segmentScriptWords} from './scripts';
-import {assessStatisticalLanguage} from './statistical';
+import {assessStatisticalLanguage, findFastFunctionWordLeader} from './statistical';
 import {createLanguageDetectionCopy} from './technicalTokens';
 
 const MIN_WORDS = 12;
@@ -19,6 +19,24 @@ const CANDIDATE_CACHE_LIMIT = 128;
 const candidateCache = new Map<string, string | undefined>();
 const WINDOW_WORDS = 8;
 const WINDOW_STEP = 4;
+const SCORE_EPSILON = 1e-9;
+const CLOSE_SIBLING_MAX_GAP = 0.15;
+const CLOSE_SIBLINGS: ReadonlyMap<string, readonly string[]> = (() => {
+    const groups = [
+        ['hr', 'bs', 'sr-Latn'],
+        ['id', 'ms'],
+        ['sr', 'mk', 'bg'],
+        ['da', 'nb', 'nn'],
+        ['cs', 'sk'],
+        ['nl', 'af'],
+        ['es', 'pt', 'gl', 'ca'],
+    ];
+    const map = new Map<string, readonly string[]>();
+    for (const group of groups) {
+        for (const lang of group) map.set(lang, group.filter(other => other !== lang));
+    }
+    return map;
+})();
 const SCRIPTS = new Set(['Latin', 'Cyrillic', 'Arabic', 'Devanagari']);
 const CLAUSE_BOUNDARY = /[.!?;:。！？；：\n\u061F\u061B\u06D4\u0964\u0965]/u;
 // 成对引语可能包含需要翻译的短外语；don't、don’t 等词内撇号不构成引语。
@@ -60,15 +78,37 @@ function evaluateSupplementalCandidate(value: string): string | undefined {
         const evidence = assessment.language ?? assessment.functionWordLeader;
         return evidence !== undefined && evidence !== language;
     };
+    const sliceConflicts = (slice: readonly string[]): boolean => {
+        const fast = findFastFunctionWordLeader(statisticalScript, slice);
+        if (fast.leader !== undefined) return fast.leader !== language;
+        return conflicts(assessStatisticalLanguage(statisticalScript, slice));
+    };
+    const wordTexts = words.map(word => word.text);
     // 不把已被正字法或功能词反证否决的猜测重新提升为可信。
-    const whole = assessStatisticalLanguage(statisticalScript, words.map(word => word.text));
+    const whole = assessStatisticalLanguage(statisticalScript, wordTexts);
     if (whole.reason === 'orthography' || conflicts(whole)) return undefined;
-    for (const clause of copy.text.split(CLAUSE_BOUNDARY)) {
-        if (conflicts(assessStatisticalLanguage(statisticalScript, segmentScriptWords(clause).map(word => word.text)))) return undefined;
+    // 高度互通的近亲语组在缺少本语功能词领先时，不放行统计接近或功能词持平/落后的猜测给平台兜底。
+    const siblings = CLOSE_SIBLINGS.get(language);
+    if (siblings && whole.functionWordLeader !== language) {
+        const topScore = whole.candidates[0]!.score;
+        const candidateScore = whole.functionWordScores[language]!;
+        if (siblings.some(sibling => whole.functionWordScores[sibling]! + SCORE_EPSILON >= candidateScore)
+            || whole.candidates.some(item => topScore - item.score <= CLOSE_SIBLING_MAX_GAP && siblings.includes(item.language))) {
+            return undefined;
+        }
+    }
+    // 直接沿用已有切词偏移划分子句，避免对每个子句重复执行 segmentScriptWords。
+    let clauseStart = 0;
+    for (let index = 1; index <= words.length; index += 1) {
+        if (index < words.length && !CLAUSE_BOUNDARY.test(copy.text.slice(words[index - 1]!.end, words[index]!.start))) {
+            continue;
+        }
+        if (sliceConflicts(wordTexts.slice(clauseStart, index))) return undefined;
+        clauseStart = index;
     }
     // 同一长句里的外语也有否决机会，不依赖网页是否用了句号或正确语言标签。
-    for (let start = 0; start < words.length; start += WINDOW_STEP) {
-        if (conflicts(assessStatisticalLanguage(statisticalScript, words.slice(start, start + WINDOW_WORDS).map(word => word.text)))) return undefined;
+    for (let start = 0; start < wordTexts.length; start += WINDOW_STEP) {
+        if (sliceConflicts(wordTexts.slice(start, start + WINDOW_WORDS))) return undefined;
     }
     return language;
 }

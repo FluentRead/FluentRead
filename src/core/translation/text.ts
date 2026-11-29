@@ -2,7 +2,7 @@
  * @file src/core/translation/text.ts
  *
  * 文件职责：提取和校验候选中的可读文本，拒绝标识符、独立时间与数值（含拆分行内节点的展示）、空白、扩展译文及脚本、表单或敏感区域的节点；已准备的 man 手册 PRE 只允许受信且仍为自然语言的说明段提供来源。
- * 主要内容：提供文本规范化、仅确认至少两个 Unicode 字母的 meaningful 判定与共享的 identifier 模式判定、元素与文本节点保护检查、嵌套 tooltip 来源隔离、WeakMap 状态缓存和受预算约束的深度扫描；语言预检副本保留真实行内邻接，在换行、语义块和保护省略处保留边界，不改动翻译槽。 可核对的公开符号包括 normalizeTranslationText、isIdentifierLikeText、isMeaningfulTranslationText、setMinimumTranslationTextLength、isTranslationTextNodeProtected、TranslationTextProtectionCache、createTranslationTextProtectionCache、isTranslationTextElementProtected、hasMeaningfulTranslationTextInNodes。
+ * 主要内容：提供文本规范化、仅确认至少两个 Unicode 字母的 meaningful 判定与共享的 identifier 模式判定、元素与文本节点保护检查、嵌套 tooltip 来源隔离、WeakMap 状态缓存和受预算约束的深度扫描；语言预检副本保留真实行内邻接，优先按计算后的 CSS display 识别块边界、跳过行内空元素、折叠普通 white-space 软换行，并在同块内受保护行内文本处用 U+FFFD 阻断串词而不切断句子，不改动翻译槽。 可核对的公开符号包括 normalizeTranslationText、isIdentifierLikeText、isMeaningfulTranslationText、setMinimumTranslationTextLength、isTranslationTextNodeProtected、TranslationTextProtectionCache、createTranslationTextProtectionCache、isTranslationTextElementProtected、hasMeaningfulTranslationTextInNodes。
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期；文本语言与同目标跳过统一由 src/core/language 判断。
  */
 
@@ -18,7 +18,7 @@ import type {TranslationTextProtectionOptions} from './dom';
 import {isUnpreparedManpageText} from './manpage';
 import {isNonTranslatableLiveData} from './liveData';
 import {isAcronymWord, isMixedCaseName, isNameVariantWord, isTechnicalAbbreviation} from '@/src/core/language/technicalTokens';
-import {FUNCTION_WORDS} from '@/src/core/language/lexicon';
+import {isLatinFunctionWord} from '@/src/core/language/lexicon';
 import {
     DEFAULT_MIN_TRANSLATION_TEXT_LENGTH,
     normalizeMinTranslationTextLength,
@@ -89,18 +89,27 @@ export function isTranslationTextNodeProtected(
 }
 
 const languageContextBlockTags = /^(?:address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|pre|section|table|tbody|td|tfoot|th|thead|tr|ul)$/u;
+const languageContextInlineDisplay = /^(?:none$|contents$|inline|ruby)/u;
 
-/** 只供识别副本区分相邻行内文字和不同语义块；不反向依赖候选 layout 模块。 */
-function languageContextBlockOwner(element: Element, cache: WeakMap<Element, Element | null>): Element | null {
+function readComputedStyle(element: Element): CSSStyleDeclaration | undefined {
+    try {
+        return element.ownerDocument.defaultView?.getComputedStyle(element);
+    } catch {
+        // 无布局能力的文档仍沿语义标签寻找边界。
+        return undefined;
+    }
+}
+
+/** 只供识别副本区分相邻行内文字和不同语义块；优先遵守真实 CSS display，不反向依赖候选 layout 模块。 */
+function languageContextBlockOwner(element: Element | null, cache: WeakMap<Element, Element | null>): Element | null {
     const chain: Element[] = [];
     let current: Element | null = element;
     while (current && !cache.has(current) && chain.length < maxComposedAncestorDepth) {
-        if (languageContextBlockTags.test(getElementTagName(current))) break;
-        try {
-            const display = current.ownerDocument.defaultView?.getComputedStyle(current).display;
-            if (display && display !== 'none' && display !== 'contents' && !/^(?:inline|ruby)/u.test(display)) break;
-        } catch {
-            // 无布局能力的文档仍沿语义标签寻找边界。
+        const display = readComputedStyle(current)?.display;
+        if (display) {
+            if (!languageContextInlineDisplay.test(display)) break;
+        } else if (languageContextBlockTags.test(getElementTagName(current))) {
+            break;
         }
         chain.push(current);
         current = getComposedParent(current);
@@ -135,11 +144,12 @@ function inlineCodeLanguageContext(element: Element): InlineCodeLanguageContext 
     const value = element.textContent!.trim();
     if (value.length > 64) return 'neutral';
     const words = value.split(/[ \t/→-]+/u);
-    const hasFunctionWord = (word: string): boolean => Object.values(FUNCTION_WORDS.Latin).some(functionWords => functionWords.has(word.toLowerCase()));
+    const hasFunctionWord = (word: string): boolean => isLatinFunctionWord(word.toLowerCase());
     const named = words.length <= 3 && words.every((word, index) => {
+        const technical = isTechnicalAbbreviation(word);
         const variant = index > 0 && isNameVariantWord(word) && (isAcronymWord(words[0]!) || isMixedCaseName(words[0]!));
-        return (variant || !hasFunctionWord(word))
-            && (isTechnicalAbbreviation(word) || isMixedCaseName(word) || isAcronymWord(word) || /^[A-Z][a-z]{1,23}$/u.test(word));
+        return ((technical && isAcronymWord(word)) || variant || !hasFunctionWord(word))
+            && (technical || isMixedCaseName(word) || isAcronymWord(word) || /^[A-Z][a-z]{1,23}$/u.test(word));
     });
     if (named) return 'name';
     if (!words.some(hasFunctionWord) && (/^[a-z][\w$]{0,23}$/u.test(value)
@@ -189,16 +199,33 @@ function collectReadableText(
                 return;
             }
         }
-        parts.push(node.nodeValue ?? '');
+        let value = node.nodeValue ?? '';
+        if (/[\r\n]/u.test(value)) {
+            const whiteSpace = readComputedStyle(node.parentElement!)?.whiteSpace;
+            if (whiteSpace && !/^(?:pre|break-spaces)/u.test(whiteSpace)) value = value.replace(/\r\n?|\n/gu, ' ');
+        }
+        parts.push(value);
+    };
+    const appendProtectedBoundary = (node: Text): void => {
+        const block = languageContextBlockOwner(node.parentElement, blockOwners);
+        if (previousBlock !== undefined && block !== previousBlock) {
+            parts.push('\n');
+            previousBlock = block;
+        } else {
+            // 同块内受保护行内文本用 U+FFFD 阻断串词，不借换行切断句子。
+            parts.push('\uFFFD');
+        }
     };
     // 每个文本节点都要复核完整祖先链；长文章中相邻文本共享祖先，逐节点重算会随正文规模二次增长。
     const appendElementBoundary = (element: Element): void => {
-        // 空块也会分开可见行；隐藏或保护的空元素没有可读布局，不制造新边界。
+        // 空块也会分开可见行；隐藏、保护或行内空元素（如 img）没有可读块边界。
         if (isTranslationTextElementProtected(element, shouldStayOriginal, protectionCache, protectionOptions, ignoredExtensionElement)) return;
-        if (getElementTagName(element) === 'br') {
+        const tag = getElementTagName(element);
+        if (tag === 'br') {
             parts.push('\n');
             return;
         }
+        if (tag === 'img') return;
         const block = languageContextBlockOwner(element, blockOwners);
         if (previousBlock !== undefined && previousBlock !== block) parts.push('\n');
         previousBlock = block;
@@ -217,7 +244,7 @@ function collectReadableText(
             )) {
                 append(textNode, root);
             } else if (languageContext) {
-                parts.push('\n');
+                appendProtectedBoundary(textNode);
             }
             continue;
         }
@@ -259,7 +286,7 @@ function collectReadableText(
             )) {
                 append(textNode, root);
             } else if (languageContext) {
-                parts.push('\n');
+                appendProtectedBoundary(textNode);
             }
             current = walker.nextNode();
         }

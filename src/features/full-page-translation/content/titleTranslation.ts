@@ -57,7 +57,7 @@ async function translateCurrentTitle(active: TitleTranslationState): Promise<voi
     // 会话已结束，或源标题在请求期间又变了：这份结果已经过期。
     if (state !== active || active.generation !== generation || document.title !== source) return;
     const normalized = translated.trim();
-    if (!hasDistinctTranslation(source, normalized, active.snapshot.targetLanguage)) return;
+    if (!hasDistinctTranslation(source, normalized, active.snapshot.targetLanguage, active.snapshot.excludedLanguages)) return;
     // 先记录再写入：观察者稍后收到变更记录时，必须能识别出这是自身写入。
     active.appliedTitle = normalized;
     document.title = normalized;

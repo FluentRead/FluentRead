@@ -1,7 +1,7 @@
 /**
  * @file src/app/content/commandPaletteFeature.ts
- * 文件职责：为内容脚本组合根构建全局命令面板的注册表定义与动作桥接端口，将面板命令映射到既有全文翻译、局部翻译、圈选、页面导航和开关动作。
- * 主要内容：实现 createCommandPaletteContentFeature，集中装配快捷键展示、配置补丁提交、后台页面打开请求和当前页智能高亮切换，让命令面板 feature 不直接依赖其他业务 feature 的内部实现。
+ * 文件职责：为内容脚本组合根构建全局命令面板的注册表定义与动作桥接端口，将面板命令映射到既有全文翻译、局部翻译、圈选、页面导航、写作助手呼出和开关动作。
+ * 主要内容：实现 createCommandPaletteContentFeature，集中装配快捷键展示（含写作助手呼出快捷键）、配置补丁提交、写作助手程序化打开、后台页面打开请求和当前页智能高亮切换，让命令面板 feature 不直接依赖其他业务 feature 的内部实现。
  * 模块边界：本文件属于 app/content 组合层，只通过各 feature 的 public 契约与 config store 组装动作，不实现 UI 渲染或搜索算法。
  */
 import browser from 'webextension-polyfill';
@@ -15,8 +15,10 @@ import {
     videoSubtitleModeHotkeyDisplayName,
 } from '@/src/core/config/videoSubtitleShortcut';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
+import {writingHotkeyDisplayName} from '@/src/core/config/writing';
 import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {requestConfigPatch} from '@/src/services/config/store';
+import {openWritingAssistantForActiveEditor} from '@/src/features/writing-assistant/public';
 import type {ContentFeatureDefinition} from './featureRegistry';
 import type {InformationHighlightContentRuntime} from './informationHighlight';
 import {
@@ -78,6 +80,8 @@ export function createCommandPaletteContentFeature(
             openDocumentTranslation: () => sendNavigationMessage({type: 'openDocumentWorkspace'}),
             openLearningCenter: () => sendNavigationMessage({type: 'openOptionsPage', section: 'settings-vocabulary'}),
             openSettings: () => sendNavigationMessage({type: 'openOptionsPage'}),
+            openWritingAssistant: () => openWritingAssistantForActiveEditor(ctx),
+            canOpenWritingAssistant: () => capabilities.browser !== 'userscript' && config.on !== false && config.writing?.enabled === true,
             toggleFloatingBall: async () => {
                 await requestConfigPatch({disableFloatingBall: config.disableFloatingBall !== true}, sendConfigMessage);
             },
@@ -115,6 +119,9 @@ export function createCommandPaletteContentFeature(
                     : undefined,
                 videoSubtitleMode: resolveReservedVideoSubtitleModeHotkey(config)
                     ? videoSubtitleModeHotkeyDisplayName(config.videoSubtitleModeHotkey, config.customVideoSubtitleModeHotkey)
+                    : undefined,
+                writingHotkey: config.writing?.enabled
+                    ? (writingHotkeyDisplayName(config.writing.writingHotkey) || undefined)
                     : undefined,
             }),
         }),

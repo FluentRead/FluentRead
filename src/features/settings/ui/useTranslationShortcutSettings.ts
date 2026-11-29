@@ -1,24 +1,26 @@
 /**
  * @file src/features/settings/ui/useTranslationShortcutSettings.ts
- * 文件职责：协调全文、悬浮和划词的快捷键设置草稿、额外快捷方案、点选保留键冲突与录制弹窗生命周期。
- * 主要内容：共用三种快捷键的延迟调度和显示解析；每个草稿保留所属配置及原模式，重复选择只保留一个计时器，换分区、配置替换和作用域卸载及时关闭并恢复仍归本次编辑所有的临时模式，确认时重新校验冲突。
- * 模块边界：只编排 Vue 状态与提示，不保存配置、不注册网页手势、不执行翻译；持久化仍由 SettingsSections 的统一链路负责，按键解析归 core/hotkey。
+ * 文件职责：协调全文、悬浮、划词与输入框的快捷键设置草稿、统一冲突校验与录制弹窗生命周期。
+ * 主要内容：共用三种快捷键的延迟调度和显示解析，并通过 core/config/hotkeyConflicts 共享全功能快捷键占用真相源；每个草稿保留所属配置及原模式，重复选择只保留一个计时器，换分区、配置替换和作用域卸载及时关闭并恢复仍归本次编辑所有的临时模式，确认时重新校验冲突。
+ * 模块边界：只编排 Vue 状态与提示，不保存配置、不注册网页手势、不执行翻译；持久化仍由 SettingsSections 的统一链路负责，按键解析与冲突规则归 core 层。
  */
 import {onScopeDispose, ref, watch, type Ref} from 'vue';
 import {ElMessage} from 'element-plus';
 import type {Config} from '@/src/core/config/model';
-import {resolveReservedClickSelectionHotkey} from '@/src/core/config/clickSelection';
-import {resolveReservedVideoSubtitleModeHotkey} from '@/src/core/config/videoSubtitleShortcut';
-import {resolveWritingHotkey} from '@/src/core/config/writing';
-import {resolveCommandPaletteHotkey} from '@/src/core/config/commandPalette';
-import {findEnabledQuickTranslationHotkeyConflict, quickTranslationActionKey, inputBoxTranslationTriggerHotkey} from '@/src/core/config/quickTranslation';
-import {canonicalizeHotkey, parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
+import {findHotkeyConflict, type HotkeyFeatureId} from '@/src/core/config/hotkeyConflicts';
+import {inputBoxTranslationTriggerHotkey} from '@/src/core/config/quickTranslation';
+import {parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {useUiI18n} from '@/src/ui/i18n';
 
 const selectionShortcutTriggers = new Set(['Control', 'Alt', 'Shift', 'custom']);
 type DialogShortcutKind = 'page' | 'hover' | 'selection';
 type ShortcutKind = DialogShortcutKind | 'input';
 const kinds: readonly DialogShortcutKind[] = ['page', 'hover', 'selection'];
+const DIALOG_FEATURE_IDS: Record<DialogShortcutKind, HotkeyFeatureId> = {
+    page: 'fullPage',
+    hover: 'hover',
+    selection: 'selection',
+};
 
 export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (kind: ShortcutKind) => boolean = () => true,
     isApplyingExternalConfig: () => boolean = () => false) {
@@ -39,40 +41,13 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
     let disposed = false;
     const available = (kind: ShortcutKind): boolean => !disposed && isActive(kind);
 
-    function quickTranslationConflictMessage(hotkey: string, excludeInputBox = false): string {
-        const canonical = canonicalizeHotkey(hotkey).toLowerCase();
-        const reserved = resolveReservedClickSelectionHotkey(config.value);
-        if (reserved && canonical === reserved.toLowerCase()) {
-            return t('quickTranslation.legacyConflictEdit', {feature: translateLegacy('两点选取')});
+    function quickTranslationConflictMessage(hotkey: string, excludeFeature: HotkeyFeatureId = 'area'): string {
+        const conflict = findHotkeyConflict(config.value, hotkey, excludeFeature);
+        if (!conflict) return '';
+        if (conflict.featureId === 'quickProfile') {
+            return t('quickTranslation.conflictProfile', {group: t(`quickTranslation.heading.${conflict.profileActionKey}`)});
         }
-        const conflict = findEnabledQuickTranslationHotkeyConflict(config.value.quickTranslationProfiles, hotkey);
-        if (conflict) {
-            return t('quickTranslation.conflictProfile', {group: t(`quickTranslation.heading.${quickTranslationActionKey(conflict.action)}`)});
-        }
-        const reservedInput = excludeInputBox
-            ? ''
-            : inputBoxTranslationTriggerHotkey(
-                config.value.inputBoxTranslationTrigger,
-                config.value.customInputBoxTranslationHotkey,
-            );
-        if (reservedInput && canonical === canonicalizeHotkey(reservedInput).toLowerCase()) {
-            return t('quickTranslation.legacyConflictEdit', {feature: translateLegacy('输入框翻译')});
-        }
-        const reservedVideoSubtitle = resolveReservedVideoSubtitleModeHotkey(config.value);
-        if (reservedVideoSubtitle && canonical === canonicalizeHotkey(reservedVideoSubtitle).toLowerCase()) {
-            return t('quickTranslation.legacyConflictEdit', {feature: t('video.modeShortcut.title')});
-        }
-        const reservedWriting = resolveWritingHotkey(config.value.writing);
-        if (reservedWriting && canonical === canonicalizeHotkey(reservedWriting).toLowerCase()) {
-            return t('quickTranslation.legacyConflictEdit', {feature: translateLegacy('写作助手')});
-        }
-        const reservedCommandPalette = config.value.commandPaletteEnabled
-            ? resolveCommandPaletteHotkey(config.value.commandPaletteHotkey, config.value.customCommandPaletteHotkey)
-            : '';
-        if (reservedCommandPalette && canonical === canonicalizeHotkey(reservedCommandPalette).toLowerCase()) {
-            return t('quickTranslation.legacyConflictEdit', {feature: t('commandPalette.title')});
-        }
-        return '';
+        return t('quickTranslation.legacyConflictEdit', {feature: t(conflict.labelKey)});
     }
     function clearTimer(kind: DialogShortcutKind): void {
         if (timers[kind] !== null) clearTimeout(timers[kind]!);
@@ -108,7 +83,7 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
         const hotkey = kind === 'selection'
             ? (value === 'custom' ? config.value[draft.custom] : '')
             : resolveConfiguredHotkey(value, config.value[draft.custom]);
-        const conflict = quickTranslationConflictMessage(hotkey);
+        const conflict = quickTranslationConflictMessage(hotkey, DIALOG_FEATURE_IDS[kind]);
         if (conflict) {ElMessage.warning(conflict); return;}
         if (value !== 'custom' || config.value[draft.custom]) {
             closeDraft(kind, false);
@@ -139,7 +114,7 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
         return parsed.isValid ? parsed.displayName : value;
     }
     function confirm(kind: DialogShortcutKind, hotkey: string): void {
-        if (!available(kind) || owners[kind]?.config !== config.value || quickTranslationConflictMessage(hotkey)) return;
+        if (!available(kind) || owners[kind]?.config !== config.value || quickTranslationConflictMessage(hotkey, DIALOG_FEATURE_IDS[kind])) return;
         config.value[drafts[kind].custom] = hotkey === 'none' ? '' : hotkey;
         setMode(kind, hotkey === 'none' ? (kind === 'selection' ? 'icon' : 'none') : 'custom');
         closeDraft(kind, false);
@@ -172,13 +147,13 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
         if (!available('input')) return;
         const hotkey = inputBoxTranslationTriggerHotkey(value, config.value.customInputBoxTranslationHotkey);
         if (value === 'custom' && !hotkey) return;
-        const conflictMessage = hotkey ? quickTranslationConflictMessage(hotkey, true) : '';
+        const conflictMessage = hotkey ? quickTranslationConflictMessage(hotkey, 'inputBox') : '';
         if (conflictMessage) {ElMessage.warning(conflictMessage); return;}
         config.value.inputBoxTranslationTrigger = value;
     }
-    const validateCustomFullPageHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey);
-    const validateCustomMouseHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey);
-    const validateCustomSelectionHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey);
+    const validateCustomFullPageHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey, 'fullPage');
+    const validateCustomMouseHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey, 'hover');
+    const validateCustomSelectionHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey, 'selection');
     const handleHotkeyChange = (value: string) => changeMode('page', value);
     const handleMouseHotkeyChange = (value: string) => changeMode('hover', value);
     const handleSelectionTriggerChange = (value: string) => changeMode('selection', value);

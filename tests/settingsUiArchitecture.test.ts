@@ -466,7 +466,7 @@ describe('options UI composition architecture', () => {
     expect(quickTranslationProfiles).not.toContain(':disabled="!profile.service"')
     expect(quickTranslationProfiles).toContain(":placeholder=\"t('quickTranslation.followDefault', {value: languageLabel(config.to)})\"")
     expect(quickTranslationProfiles).toContain('const {language, t, translateLegacy} = useUiI18n()')
-    expect(translationShortcutSettings).toContain("t('quickTranslation.conflictProfile', {group: t(`quickTranslation.heading.${quickTranslationActionKey(conflict.action)}`)})")
+    expect(translationShortcutSettings).toContain("t('quickTranslation.conflictProfile', {group: t(`quickTranslation.heading.${conflict.profileActionKey}`)})")
     expect(customHotkeyInput).toContain("if (event.key === 'Escape')")
     expect(customHotkeyInput.indexOf("if (event.key === 'Escape')"))
       .toBeLessThan(customHotkeyInput.indexOf('if (!isRecording.value) return;'))
@@ -1241,6 +1241,7 @@ describe('options UI composition architecture', () => {
       'src/features/settings/ui/FloatingBallSettings.vue',
       'src/features/settings/ui/ParagraphHandlingSettings.vue',
       'src/features/settings/ui/HarnessSettings.vue',
+      'src/features/settings/ui/InputTranslationSettings.vue',
     ]
 
     expect(field).toContain('<el-input-number v-bind="$attrs" :controls="false" />')
@@ -1292,9 +1293,10 @@ describe('options UI composition architecture', () => {
 
   it('keeps writing preferences and reading answers separate from runtime panels', () => {
     const writingSettings = source('src/features/settings/ui/WritingSettings.vue')
-    expect(writingSettings).toContain("@/src/features/writing-assistant/ui/public")
-    expect(writingSettings).not.toContain("@/src/features/writing-assistant/public")
-    expect(sourceBody('src/features/writing-assistant/ui/public.ts').trim()).toBe("export {default as WritingChoices} from './WritingChoices.vue';")
+    expect(writingSettings).not.toContain("@/src/features/writing-assistant/")
+    expect(writingSettings).not.toContain('WritingStylePreview')
+    expect(writingSettings).not.toContain('WritingChoices')
+    expect(writingSettings).toContain('<SegmentedControl')
 
     const readingPublic = sourceBody('src/features/reading-assistant/public.ts')
     expect(readingPublic).not.toContain('.vue')
@@ -1321,7 +1323,22 @@ describe('options UI composition architecture', () => {
 
     expect(manga).not.toContain('class="manga-setting-fields"')
     expect(writing).not.toContain('class="writing-service-grid"')
-    expect(writing).toContain('<SettingsItem label="输出语言">')
+    expect(writing).toContain(":label=\"t('inputWriting.writing.outputLanguage')\"")
+    expect(writing).toContain(':deep(.settings-group-body > * + .settings-item)')
+    expect(writing).toContain('background: var(--fr-warning-soft);')
+    expect(writing).toContain('font-family: var(--fr-font-mono);')
+    expect(writing).toContain('.writing-segmented.segmented-control')
+    expect(writing).toContain('grid-auto-columns: auto;')
+    expect(writing).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));')
+    const input = source('src/features/settings/ui/InputTranslationSettings.vue')
+    expect(input).toContain(':deep(.settings-group-body > * + .settings-item)')
+    expect(input).toContain('background: var(--fr-warning-soft);')
+    expect(input).toContain('font-family: var(--fr-font-mono);')
+    expect(input).toContain('flex: 0 0 auto;')
+    expect(input).not.toContain('flex: 1 1 160px;')
+    expect(input).toContain(':deep(.prompt-template-field:hover)')
+    expect(input).toContain('color: var(--fr-warning);')
+    expect(source('src/features/settings/ui/components/SegmentedControl.vue')).toContain('padding: 4px 7px;')
     expect(speech).not.toContain(' stacked')
     expect(floatingBall).toContain('class="floating-ball-advanced"')
   })

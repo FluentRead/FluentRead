@@ -168,7 +168,8 @@ const artifactBytes = Buffer.byteLength(source);
 // 新增翻译隐私防护 *** 脱敏展示格式与设置页交互优化（扩展专属折叠记录面板与 privacy.log.* 词条已在油猴构建期裁剪，0 字节进入脚本），合入最新 main 267e38a4b 后实测 2,226,781 字节，相对基线 267e38a4b（2,222,709 字节）净增 4,072 字节（0.1832%），无新增依赖；利用原余量后按既有 1 KB 步长最小增加 4 KB 至 2,227,100，余 319 字节；保留全部协议、资源、排除项和 VM 断言。
 // 优化视频原始字幕与字幕显示模式快捷键共享底座（PageNotice 全屏 Top Layer 适配、hotkey Process/AltGr/4-bit 位掩码、editingTarget 非文本输入与开放 ShadowRoot 放行、videoSubtitleShortcut 新增听力练习/显示开关动作与单键防护、ParagraphCopySettings 冲突解锁及 userscript 初始化禁用态热键清理，不含视频运行时与新依赖），合入最新 main ee9f2d0d9 后实测 2,228,827 字节，相对基线 2,226,781 字节净增 2,046 字节（0.0919%）；利用原余量后按既有 1 KB 步长最小增加 2 KB 至 2,229,100，余 273 字节；保留全部协议、资源、排除项和 VM 断言。
 // 性能与缺陷修复（AI 摘要跨归属共享、源标题上下文保护、快捷键输入态防护、悬浮球/划词/路由/安全区缓存与术语修订复用）合入最新 main 8197e1ec4 后实测 2,230,690 字节，相对基线 2,228,827 字节净增 1,863 字节（0.0836%），超出原预算 1,590 字节；按既有 1 KB 步长最小增加 2 KB 至 2,231,100，余 410 字节；保留全部协议、资源、排除项和 VM 断言。
-const MAX_USERSCRIPT_BYTES = 2_231_100;
+// 重构输入与写作子系统（输入框翻译 Gmail/Outlook 签名边界与多段落 contenteditable 真实浏览器修复、Markdown/OTP/Monaco 防护、同源 iframe 与光标锚定独立压缩样式提示条、8 语言 inputWriting 词条；写作助手运行时与 writing.*/inputWriting.writing.* 词条均已在油猴构建期裁剪，无新增依赖）合入最新 main 7b8dd239c 后实测 2,270,577 字节，相对基线 2,230,690 字节净增 39,887 字节（1.7881%），超出原预算 39,477 字节；按既有 1 KB 步长最小增加 40 KB 至 2,271,100，余 523 字节；保留全部协议、资源、排除项和 VM 断言。
+const MAX_USERSCRIPT_BYTES = 2_271_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);

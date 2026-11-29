@@ -82,6 +82,10 @@ export const settingsSearchTargets: readonly SettingsSearchTarget[] = [
     id: 'input-translation', sectionId: 'settings-writing', targetId: 'input-translation-settings',
     label: '输入框翻译', description: '输入与写作', searchTerms: '输入框、连按、空格、替换、追加、提示词',
   },
+  {
+    id: 'writing-assistant', sectionId: 'settings-writing', targetId: 'writing-assistant-settings',
+    label: '写作助手', description: '输入与写作', searchTerms: '写作助手、起草、润色、回复、草稿、语言、篇幅、语气、默认写作要求、快捷键、对照译文、邮件、Gmail、GitHub',
+  },
 ]
 
 const STATIC_NAVIGATION_GROUPS = [
@@ -302,7 +306,7 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
   ],
   'settings-writing': [
     {id: 'input', labelKey: 'options.panel.input', searchTerms: '输入框 连按 空格 替换 追加 提示词', targetIds: ['input-translation-settings']},
-    {id: 'writing', labelKey: 'options.panel.writing', searchTerms: '写作助手 起草 润色 回复 草稿 语气 篇幅 角色', targetIds: ['writing-assistant-settings']},
+    {id: 'writing', labelKey: 'options.panel.writing', searchTerms: '写作助手 起草 润色 回复 草稿 语气 篇幅 快捷键', targetIds: ['writing-assistant-settings']},
   ],
   'settings-interface': [
     {id: 'translation', labelKey: 'options.panel.translation', searchTerms: '译文 样式 颜色 字号 双语上下顺序 原文在上 译文在上', targetIds: ['translation-appearance-panel']},

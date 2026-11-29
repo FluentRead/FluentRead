@@ -210,7 +210,8 @@ function reveal() {
 function pointerReveal(event: PointerEvent) {if (event.pointerType === 'mouse') reveal();}
 function noteTouch(event: PointerEvent) {if (event.pointerType === 'touch') touchCapable.value = true;}
 function retract(event?: MouseEvent | FocusEvent) {
-  if (event?.relatedTarget && [dock.value, launcher.value, retryLauncher.value, peekLauncher.value, readingLauncher.value].includes(event.relatedTarget as never)) return;
+  const related = event?.relatedTarget as Node | null | undefined;
+  if (related && ([dock.value, launcher.value, retryLauncher.value, peekLauncher.value, readingLauncher.value].includes(related as never) || dock.value?.contains?.(related))) return;
   clearIdle();if (!hasVisibleFocus()) expanded.value = false;
 }
 function beginPeek() {

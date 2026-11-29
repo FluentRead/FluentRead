@@ -688,6 +688,7 @@
 .fr-manga-dock.is-expanded { pointer-events: auto; }
 
 .fr-manga-dock.is-dragging {
+  padding: 0;
   pointer-events: auto;
   user-select: none;
 }

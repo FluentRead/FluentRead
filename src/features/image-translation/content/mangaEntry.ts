@@ -16,7 +16,6 @@ import {resolveMangaSite, resolveMangaSourceLanguage} from '@/src/core/config/ma
 import MangaEntry from '../ui/MangaEntry.vue';
 import {subscribeMangaTranslation, toggleMangaTranslation, retryFailedMangaTranslation, getMangaReadingCandidates, readMangaReadingCandidate, observeMangaReadingCandidate, registerMangaReadingOverlayHost, registerMangaReadingOpener} from './runtime';
 import type {MangaTranslationStatus} from './mangaSession';
-import {getMangaOcrEngine, getRequiredImageOcrLanguages, normalizeImageOcrLanguageCodes, type ImageOcrStatusResponse} from '../ocrLanguages';
 
 export interface MangaEntryPorts {
     startAreaTranslation?: () => boolean | Promise<boolean>;
@@ -97,15 +96,8 @@ export function mountMangaEntry(ctx: ContentScriptContext, ports: MangaEntryPort
             toggle: () => {if (config.on && config.imageTranslationMangaEnabled) toggleMangaTranslation();},
             retryFailed: () => (config.on && config.imageTranslationMangaEnabled ? retryFailedMangaTranslation() : 0),
             inspectResources: async () => {
-                const sourceLanguage = resolveMangaSourceLanguage(location.href, config.from, config.imageTranslationMangaSites);
                 const result = await browser.runtime.sendMessage({type: 'fluentReadMangaModelStatus'}) as {success?: boolean; ready?: boolean; inpaintingReady?: boolean; error?: string};
                 if (!result?.success) throw new Error(result?.error || '阅读资源状态读取失败，请重试');
-                if (getMangaOcrEngine(sourceLanguage) === 'tesseract') {
-                    const status = await browser.runtime.sendMessage({type: 'fluentReadImageOcrStatus'}) as ImageOcrStatusResponse;
-                    if (!status?.success) throw new Error(status?.error || '阅读资源状态读取失败，请重试');
-                    const downloaded = new Set(normalizeImageOcrLanguageCodes(status.languages));
-                    return result.inpaintingReady === true && getRequiredImageOcrLanguages(sourceLanguage).every(language => downloaded.has(language));
-                }
                 return result.ready === true && result.inpaintingReady === true;
             },
             persist: (patch: Record<string, unknown>) => requestConfigPatch(patch, message => browser.runtime.sendMessage(message)),

@@ -218,7 +218,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     settings.imageTranslationMangaEnabled = true; settings.imageTranslationHoverEnabled = true; settings.imageTranslationContextMenuEnabled = true;
     settings.imageTranslationMangaCachePages = 12;
-    settings.imageTranslationOcrEngine = 'tesseract';
+    settings.imageTranslationOcrEngine = 'paddle';
     settings.imageTranslationMangaDownloadConfirmed = false;
     settings.imageTranslationMangaSites = [];
     settings.from = 'auto';
@@ -1269,15 +1269,14 @@ describe('图片翻译前台交互与生命周期', () => {
         expect(client.translate).toHaveBeenCalledTimes(3);
     });
 
-    it('切换单图识别方式使旧译图缓存失效，PaddleOCR 结果保留普通图片控件', async () => {
-        const env = setup(); env.hover(); env.click(); await flush(); env.click();
-        settings.imageTranslationOcrEngine = 'paddle'; env.click(); await flush();
-        expect(client.translate).toHaveBeenCalledTimes(2);
+    it('单图统一走 PaddleOCR 结果保留普通图片控件，切换源语言使旧译图缓存失效', async () => {
+        const env = setup(); env.hover(); env.click(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(1);
         expect(client.translate.mock.calls.at(-1)?.[3]).not.toHaveProperty('manga');
         expect(env.button().dataset.phase).toBe('translated');
         expect(env.button().closest<HTMLElement>('.fr-image-controls')?.hidden).toBe(false);
-        env.click();settings.imageTranslationOcrEngine = 'tesseract';env.click();await flush();
-        expect(client.translate).toHaveBeenCalledTimes(3);
+        env.click(); settings.from = 'ja'; env.click(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(2);
     });
 
     it('同 URL 重新加载与目标语言变更都使已恢复的缓存失效' , async () => {
@@ -1466,27 +1465,17 @@ describe('图片翻译前台交互与生命周期', () => {
         expect(env.roots[0].querySelector('.fr-image-controls')).not.toBeNull();
     });
 
-    it.each(['ru-RU','ko-KR','ar','he'])('单图语言模型 %s 缺包时点准备并继续当前图片',async sourceLanguage=>{
+    it.each(['ru-RU','ko-KR','ar','he'])('单图语言 %s 统一直接走 PaddleOCR，不触发 Tesseract 语言包准备',async sourceLanguage=>{
         settings.from=sourceLanguage;
-        settings.imageTranslationOcrEngine='paddle';
-        client.translate.mockRejectedValueOnce(new Error('图片文字识别需要先下载对应语言包'));
         const env=setup();env.hover();env.click();await flush();
-        const prepare=env.roots[0].querySelector('.fr-image-prepare') as HTMLButtonElement;
-        expect(prepare.hidden).toBe(false);
         expect(client.prepare).not.toHaveBeenCalled();
-        env.dispatch(prepare,'click');await flush();
-        expect(client.prepare).toHaveBeenCalledExactlyOnceWith(sourceLanguage,expect.any(AbortSignal),expect.any(Function));
-        expect(client.translate.mock.calls.map(call=>call[1])).toEqual([sourceLanguage,sourceLanguage]);
+        expect(client.translate.mock.calls.map(call=>call[1])).toEqual([sourceLanguage]);
         expect(env.button().dataset.phase).toBe('translated');
     });
 
-    it('语言包准备从当前图片原地继续，常规翻译保持稳定简短文案并平滑推进进度条', async () => {
-        client.translate.mockRejectedValueOnce(new Error('请先下载语言包'));
+    it('常规翻译保持稳定简短文案并平滑推进进度条', async () => {
         const env = setup(); env.hover(); env.click(); await flush();
-        const prepare = Array.from(env.roots[0].querySelectorAll('button')).find(button => button.textContent === '下载语言包并翻译')!;
-        expect(prepare.hidden).toBe(false);
-        expect(env.roots[0].querySelector('[role="status"]')!.textContent).toBe('首次使用需准备识别语言包，下载后自动继续');
-        env.dispatch(prepare, 'click'); await flush(); expect(client.prepare).toHaveBeenCalledWith('auto', expect.any(AbortSignal), expect.any(Function));
+        expect(client.prepare).not.toHaveBeenCalled();
         expect(env.button().dataset.phase).toBe('translated');
         env.click(); settings.useCache = false; const pending = deferred<typeof result>(); client.translate.mockReturnValueOnce(pending.promise);
         env.click(); await flush();
@@ -1532,40 +1521,36 @@ describe('图片翻译前台交互与生命周期', () => {
         pending.resolve(result); await flush();
     });
 
-    it('准备语言包期间操作条显示真实下载百分比，完成后迟到的进度不再改写图片状态', async () => {
-        client.translate.mockRejectedValueOnce(new Error('请先下载语言包'));
+    it('准备模型期间操作条显示真实下载百分比，完成后迟到的进度不再改写图片状态', async () => {
+        const wait = deferred<typeof result>(); client.translate.mockReturnValueOnce(wait.promise);
         const env = setup(); env.hover(); env.click(); await flush();
-        const prepare = env.roots[0].querySelector('.fr-image-prepare') as HTMLButtonElement;
-        const wait = deferred<void>(); client.prepare.mockReturnValueOnce(wait.promise);
-        env.dispatch(prepare, 'click'); await flush();
         const status = () => env.roots[0].querySelector('[role="status"]')!.textContent;
-        expect(status()).toBe('首次准备中…');
-        const report = client.prepare.mock.calls.at(-1)![2] as (percent: number) => void;
-        report(43);
+        const report = client.translate.mock.calls.at(-1)![3].onProgress as (stage: string, percent?: number) => void;
+        report('preparing', 43);
+        vi.advanceTimersByTime(450);
         expect(status()).toBe('首次准备中… 43%');
-        report(80);
+        report('preparing', 80);
         expect(status()).toBe('首次准备中… 80%');
-        wait.resolve(); await flush();
+        wait.resolve(result); await flush();
         expect(env.button().dataset.phase).toBe('translated');
-        report(99);
+        report('preparing', 99);
         expect(env.button().dataset.phase).toBe('translated');
+        expect(client.prepare).not.toHaveBeenCalled();
     });
 
-    it('下载失败可再次准备，下载成功后的翻译失败直接重试而不重复下载', async () => {
-        client.translate.mockRejectedValueOnce(new Error('请先下载语言包'));
+    it('单图识别或翻译失败后直接通过重试按钮恢复，不触发语言包准备', async () => {
+        client.translate.mockRejectedValueOnce(new Error('下载中断')).mockRejectedValueOnce(new Error('翻译服务暂不可用'));
         const env = setup(); env.hover(); env.click(); await flush();
         const prepare = env.roots[0].querySelector('.fr-image-prepare') as HTMLButtonElement;
-        client.prepare.mockRejectedValueOnce(new Error('下载中断'));
-        env.dispatch(prepare, 'click'); await flush();
-        expect(prepare.hidden).toBe(false);
-        expect(env.roots[0].querySelector('[role="status"]')!.textContent).toContain('下载中断');
-        client.translate.mockRejectedValueOnce(new Error('翻译服务暂不可用'));
-        env.dispatch(prepare, 'click'); await flush();
         expect(prepare.hidden).toBe(true);
         expect(env.button().textContent).toBe('重试');
-        const preparations = client.prepare.mock.calls.length;
+        expect(env.roots[0].querySelector('[role="status"]')!.textContent).toContain('下载中断');
         env.click(); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(preparations);
+        expect(prepare.hidden).toBe(true);
+        expect(env.button().textContent).toBe('重试');
+        expect(env.roots[0].querySelector('[role="status"]')!.textContent).toContain('翻译服务暂不可用');
+        env.click(); await flush();
+        expect(client.prepare).not.toHaveBeenCalled();
         expect(env.button().dataset.phase).toBe('translated');
     });
 
@@ -1900,15 +1885,14 @@ describe('X 透明 img 与可见背景层的图片翻译', () => {
         env.hover(); env.click(); await flush(); background.style.backgroundImage = 'url("https://example.test/replaced.png")';
         request.resolve(result); await flush(); expect(env.bitmap()).toBeNull(); expect(background.style.opacity).toBeUndefined();
     });
-    it('仅右键且缺模型时留下可见准备提示，下载完成继续翻译', async () => {
+    it('仅右键且识别失败时留下可见恢复提示，重试后继续翻译', async () => {
         const env = setup(); const background = env.addBackground(); settings.imageTranslationHoverEnabled = false;
-        client.translate.mockRejectedValueOnce(new Error('图片文字识别需要先下载简体中文、繁体中文、英语语言包'));
+        client.translate.mockRejectedValueOnce(new Error('本地识别模型下载中断'));
         env.dispatch(background, 'contextmenu', true, {clientX: 100, clientY: 100}); expect(toggleContextMenuImage(env.image.src)).toBe(true);
         await flush(); env.dispatch(background, 'pointerout'); vi.advanceTimersByTime(1000);
         expect((env.roots[0].querySelector('.fr-image-feedback') as HTMLElement).hidden).toBe(false);
-        expect(env.button().textContent).toBe('关闭');
-        const download = Array.from(env.roots[0].querySelectorAll('button')).find(b => b.textContent === '下载语言包并翻译')!;
-        env.dispatch(download, 'click'); await flush(); expect(client.prepare).toHaveBeenCalledOnce(); expect(env.bitmap()).toBeTruthy();
+        expect(env.button().textContent).toBe('重试');
+        env.click(); await flush(); expect(client.prepare).not.toHaveBeenCalled(); expect(env.bitmap()).toBeTruthy();
     });
 });
 
@@ -2399,10 +2383,13 @@ describe('视频预览不自动显示图片翻译', () => {
         const stop = subscribeMangaTranslation(status => statuses.push(status));
         settings.from = 'ko'; settings.imageTranslationMangaDownloadConfirmed = true;
         const packet = {...result, image: '', mangaPatches: {width: 400, height: 200, patches: [{x: 0, y: 0, width: 10, height: 20, image: 'data:image/png;base64,AQID'}]}};
-        client.prepare.mockImplementation(async (_source, _signal, progress) => {progress(20);});
-        client.translate.mockImplementation(async (_image, _source, _title, options) => {options.onProgress('recognizing', 50); return packet;});
+        client.translate.mockImplementation(async (_image, _source, _title, options) => {
+            options.onProgress('preparing', 20);
+            options.onProgress('recognizing', 50);
+            return packet;
+        });
         expect(toggleMangaTranslation()).toBe(true); await flush(); env.runFrames(); await flush();
-        expect(client.prepare).toHaveBeenCalledWith('ko', expect.any(AbortSignal), expect.any(Function));
+        expect(client.prepare).not.toHaveBeenCalled();
         expect(client.translate).toHaveBeenCalledWith(expect.any(String), 'ko', 'Image fixture', expect.objectContaining({manga: true, timeoutMs: 300_000}));
         expect(statuses).toContainEqual(expect.objectContaining({stage: 'preparing', progress: 20}));
         expect(statuses).toContainEqual(expect.objectContaining({stage: 'recognizing', progress: 50}));
@@ -2420,17 +2407,17 @@ describe('视频预览不自动显示图片翻译', () => {
         expect(surface.style.display).toBe('none');
         stop(); unmountImageTranslator(); expect(surface).toMatchObject({width: 0, height: 0});
     });
-    it('漫画画布在语言包准备期间暂停后拒绝迟到进度和翻译启动', async () => {
-        const env = canvasChapter(), prepared = deferred<void>(), statuses: MangaTranslationStatus[] = [];
+    it('漫画画布在准备进度期间暂停后拒绝迟到进度和结果绘制', async () => {
+        const env = canvasChapter(), pending = deferred<typeof result>(), statuses: MangaTranslationStatus[] = [];
         const stop = subscribeMangaTranslation(status => statuses.push(status));
         settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockReturnValue(prepared.promise);
-        toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); expect(client.prepare).toHaveBeenCalledOnce();
-        const signal = client.prepare.mock.calls[0][1] as AbortSignal, progress = client.prepare.mock.calls[0][2];
+        client.translate.mockReturnValue(pending.promise);
+        toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); expect(client.translate).toHaveBeenCalledOnce();
+        const {signal, onProgress} = client.translate.mock.calls[0][3] as {signal: AbortSignal; onProgress: (stage: string, progress?: number) => void};
         toggleMangaTranslation(); await flush(); const count = statuses.length;
-        expect(signal.aborted).toBe(true); progress(99); prepared.resolve(); await flush();
+        expect(signal.aborted).toBe(true); onProgress('preparing', 99); pending.resolve(result); await flush();
         expect(statuses.slice(count).every(status => !status.active && status.progress !== 99)).toBe(true);
-        expect(client.translate).not.toHaveBeenCalled();
+        expect(client.prepare).not.toHaveBeenCalled();
         expect(env.page).toMatchObject({width: 400, height: 200}); stop();
     });
     it('完整入口探测同源背景漫画并在快照识别后复用页面缓存', async () => {
@@ -2494,18 +2481,18 @@ describe('视频预览不自动显示图片翻译', () => {
         ['https://mangalib.me/ru/1--title/read/v22/c129?p=2','ru','<div data-reader-mode="vertical"><main data-reader-info-visible="true"><div><div data-page="2" data-target></div></div></main></div>'],
         ['https://mangahub.ru/read/123?page=2','ru','<reader-viewer><reader-scan class="reader-viewer-scan" data-target></reader-scan></reader-viewer>'],
         ['https://comic.naver.com/webtoon/detail?titleId=855297&no=1','ko','<div id="sectionContWide" data-target></div>'],
-    ])('自动漫画路径 %s 在下载确认后使用 %s，缓存复用并尊重手动源语言', async (href,source,markup) => {
+    ])('自动漫画路径 %s 统一走 PaddleOCR 并使用 %s，缓存复用并尊重手动源语言', async (href,source,markup) => {
         const env=readerPage();Object.assign(env.windowObject,{location:{href}});env.parent.innerHTML=markup;
         env.parent.querySelector('[data-target]')!.appendChild(env.image);env.image.className='reader-viewer-img';env.image.id='content_image_0';
         settings.from='auto';settings.imageTranslationMangaDownloadConfirmed=true;settings.imageTranslationOcrEngine='paddle';
         toggleMangaTranslation();await flush(); env.runFrames(); await flush();
-        expect(client.prepare).toHaveBeenCalledWith(source,expect.any(AbortSignal),expect.any(Function));
+        expect(client.prepare).not.toHaveBeenCalled();
         expect(client.translate).toHaveBeenCalledWith(expect.any(String),source,expect.any(String),expect.objectContaining({manga:true}));
         expect(settings.from).toBe('auto');expect(env.bitmap()).not.toBeNull();
         toggleMangaTranslation();await flush();expect(env.bitmap()).toBeNull();toggleMangaTranslation();await flush();
-        expect(client.translate).toHaveBeenCalledOnce();expect(client.prepare).toHaveBeenCalledOnce();
+        expect(client.translate).toHaveBeenCalledOnce();expect(client.prepare).not.toHaveBeenCalled();
         settings.from='en';await flush();env.runFrames();await flush();
-        expect(client.translate.mock.calls.at(-1)?.[1]).toBe('en');expect(client.prepare).toHaveBeenCalledOnce();
+        expect(client.translate.mock.calls.at(-1)?.[1]).toBe('en');expect(client.prepare).not.toHaveBeenCalled();
     });
     it('已知俄语漫画页的普通图片翻译仍遵循全局自动源语言', async () => {
         const env=readerPage();Object.assign(env.windowObject,{location:{href:'https://mangalib.me/ru/1--title/read/v22/c129'}});
@@ -2520,7 +2507,7 @@ describe('视频预览不自动显示图片翻译', () => {
         settings.imageTranslationMangaSites=[{hostname:'mangalib.me',pathPrefix:'/ru/1--title/read/v22/c129',selector:'.zao-image'}];
         await flush();env.runFrames();await flush();
         expect(client.translate).toHaveBeenCalledTimes(2);expect(client.translate.mock.calls.at(-1)?.[1]).toBe('auto');
-        expect(settings.from).toBe('auto');expect(client.prepare).toHaveBeenCalledOnce();
+        expect(settings.from).toBe('auto');expect(client.prepare).not.toHaveBeenCalled();
     });
     it('自动韩语漫画的长图分段快照共用有效语言，原图尺寸保留', async () => {
         vi.stubGlobal('DOMRect',class {constructor(public x:number,public y:number,public width:number,public height:number){}get left(){return this.x;}get top(){return this.y;}get right(){return this.x+this.width;}get bottom(){return this.y+this.height;}});
@@ -2530,7 +2517,7 @@ describe('视频预览不自动显示图片翻译', () => {
         env.setRect({left:20,top:40,width:400,height:6000,right:420,bottom:6040});
         settings.from='auto';settings.imageTranslationMangaDownloadConfirmed=true;settings.imageTranslationMangaPrefetchPages=0;
         client.translate.mockResolvedValue({...result,lines:[]});toggleMangaTranslation();await flush(); env.runFrames(); await flush();
-        expect(client.prepare).toHaveBeenCalledWith('ko',expect.any(AbortSignal),expect.any(Function));
+        expect(client.prepare).not.toHaveBeenCalled();
         expect(client.translate).toHaveBeenCalledWith(expect.any(String),'ko',expect.any(String),expect.objectContaining({manga:true,mangaViewport:{x:0,y:0,width:400,height:2048}}));
         expect(settings.from).toBe('auto');expect(env.image.naturalHeight).toBe(6000);
         Object.assign(document,{elementFromPoint:()=>env.image});env.runFrames();await flush();
@@ -2540,185 +2527,182 @@ describe('视频预览不自动显示图片翻译', () => {
         expect(await readMangaReadingCandidate(candidates.items[0].token,new AbortController().signal)).toEqual({status:'empty'});
         unmountImageTranslator();expect(env.image.style.opacity).not.toBe('0');
     });
-    it.each(['ru', 'ko-KR', 'ar', 'he'])('漫画 %s 已确认后准备语言包，暂停再开复用译图，单图引擎不影响准备', async source => {
+    it.each(['ru', 'ko-KR', 'ar', 'he'])('漫画 %s 统一走 PaddleOCR，暂停再开复用译图且不准备 Tesseract 语言包', async source => {
         const env = readerPage();settings.from = source;settings.imageTranslationOcrEngine = 'paddle';settings.imageTranslationMangaDownloadConfirmed = true;
         toggleMangaTranslation();await flush(); env.runFrames(); await flush();
-        expect(client.prepare).toHaveBeenCalledWith(source, expect.any(AbortSignal), expect.any(Function));
-        expect(client.prepare.mock.invocationCallOrder[0]).toBeLessThan(client.translate.mock.invocationCallOrder[0]);
+        expect(client.prepare).not.toHaveBeenCalled();
         expect(client.translate).toHaveBeenCalledWith(expect.any(String), source, expect.any(String), expect.objectContaining({manga: true}));
         expect(env.bitmap()).not.toBeNull();toggleMangaTranslation();await flush();expect(env.bitmap()).toBeNull();
         toggleMangaTranslation();await flush();expect(env.bitmap()).not.toBeNull();
-        expect(client.prepare).toHaveBeenCalledOnce();expect(client.translate).toHaveBeenCalledOnce();
+        expect(client.prepare).not.toHaveBeenCalled();expect(client.translate).toHaveBeenCalledOnce();
     });
-    it('漫画配置变化后的刷新帧前不准备语言包，帧后按当前配置开始', async () => {
+    it('漫画配置变化后的刷新帧前不发起旧请求，帧后按当前配置开始', async () => {
         const env=readerPage();settings.from='ru';settings.imageTranslationMangaDownloadConfirmed=true;
         expect(toggleMangaTranslation()).toBe(true);await flush();
         expect(client.prepare).not.toHaveBeenCalled();expect(client.translate).not.toHaveBeenCalled();
         env.runFrames();await flush();
-        expect(client.prepare).toHaveBeenCalledWith('ru',expect.any(AbortSignal),expect.any(Function));
-        expect(client.translate).toHaveBeenCalledOnce();
+        expect(client.prepare).not.toHaveBeenCalled();
+        expect(client.translate).toHaveBeenCalledWith(expect.any(String),'ru',expect.any(String),expect.objectContaining({manga:true}));
     });
-    it('漫画未确认下载时不自动准备俄语包，失败保留原图与重试能力', async () => {
-        const env = readerPage();settings.from = 'ru';client.translate.mockRejectedValueOnce(new Error('请先下载语言包'));
+    it('漫画识别失败保留原图与重试能力，重新开启会话可恢复', async () => {
+        const env = readerPage();settings.from = 'ru';client.translate.mockRejectedValueOnce(new Error('模型加载失败'));
         const listener = vi.fn(), stop = subscribeMangaTranslation(listener);
         toggleMangaTranslation();await flush(); env.runFrames(); await flush();expect(client.prepare).not.toHaveBeenCalled();
         expect(env.bitmap()).toBeNull();expect(env.image.style.opacity).not.toBe('0');
         expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({errors: 1}));
-        settings.imageTranslationMangaDownloadConfirmed = true;
         toggleMangaTranslation();await flush();toggleMangaTranslation();await flush();
-        expect(client.prepare).toHaveBeenCalledWith('ru', expect.any(AbortSignal), expect.any(Function));expect(env.bitmap()).not.toBeNull();stop();
+        expect(client.prepare).not.toHaveBeenCalled();expect(client.translate).toHaveBeenCalledTimes(2);expect(env.bitmap()).not.toBeNull();stop();
     });
-    it.each(['pause', 'language', 'unmount'])('准备漫画语言包期间 %s 后不发起旧识别、不改原图', async action => {
+    it.each(['pause', 'language', 'unmount'])('漫画识别在途 %s 后不写入旧结果、不改原图', async action => {
         const env = readerPage();settings.from = 'ko';settings.imageTranslationMangaDownloadConfirmed = true;
-        const wait = deferred<void>();client.prepare.mockReturnValueOnce(wait.promise);
-        toggleMangaTranslation();await flush(); env.runFrames(); await flush();expect(client.prepare).toHaveBeenCalledOnce();expect(client.translate).not.toHaveBeenCalled();
-        const signal = client.prepare.mock.calls[0][1] as AbortSignal;
+        const wait = deferred<typeof result>();client.translate.mockReturnValueOnce(wait.promise);
+        toggleMangaTranslation();await flush(); env.runFrames(); await flush();expect(client.translate).toHaveBeenCalledOnce();
+        const signal = client.translate.mock.calls[0][3].signal as AbortSignal;
         if (action === 'pause') toggleMangaTranslation();
-        if (action === 'language') settings.from = 'ru';
+        if (action === 'language') {client.translate.mockReturnValueOnce(deferred<typeof result>().promise); settings.from = 'ru';}
         if (action === 'unmount') unmountImageTranslator();
-        await flush();wait.resolve();await flush();
-        expect(client.translate).not.toHaveBeenCalled();expect(env.bitmap()).toBeNull();expect(env.image.style.opacity).not.toBe('0');
-        if (action !== 'language') expect(signal.aborted).toBe(true);
+        await flush();wait.resolve(result);await flush();
+        expect(client.prepare).not.toHaveBeenCalled();expect(env.bitmap()).toBeNull();expect(env.image.style.opacity).not.toBe('0');
+        expect(signal.aborted).toBe(true);
     });
-    it('漫画语言包下载失败后通过会话重试，失败与成功同步更新页面状态', async () => {
+    it('漫画识别失败后通过会话重试，失败与成功同步更新页面状态', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
         const statuses: MangaTranslationStatus[] = [], stop = subscribeMangaTranslation(status => statuses.push(status));
-        client.prepare.mockRejectedValueOnce(new Error('download failed')).mockRejectedValueOnce(new Error('retry failed'));
+        client.translate.mockRejectedValueOnce(new Error('first failed')).mockRejectedValueOnce(new Error('retry failed'));
         toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
         expect(statuses.at(-1)).toMatchObject({active: true, errors: 1, completed: 0, pending: false});
-        const prepare = env.roots.at(-1)!.querySelector('.fr-image-prepare') as HTMLButtonElement;
-        expect(prepare.hidden).toBe(false); env.dispatch(prepare, 'click'); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2); expect(client.translate).not.toHaveBeenCalled();
+        const retry = env.roots.at(-1)!.querySelector('.fluent-read-image-translation-button') as HTMLButtonElement;
+        expect(retry.hidden).toBe(false); env.dispatch(retry, 'click'); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(2);
         expect(statuses.at(-1)).toMatchObject({active: true, errors: 1, completed: 0, pending: false});
-        expect(prepare.hidden).toBe(false); env.dispatch(prepare, 'click'); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(3); expect(client.translate).toHaveBeenCalledOnce();
+        expect(retry.hidden).toBe(false); env.dispatch(retry, 'click'); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3); expect(client.prepare).not.toHaveBeenCalled();
         expect(env.bitmap()).not.toBeNull();
         expect(statuses.at(-1)).toMatchObject({active: true, errors: 0, completed: 1, pending: false});
         stop();
     });
-    it('漫画准备重试等待并发槽位空闲后排队执行', async () => {
+    it('漫画失败重试等待并发槽位空闲后排队执行', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
         const second = addSecondHoverImage(env, () => env.image.getBoundingClientRect()); second.className = 'zao-image';
         const third = addSecondHoverImage(env, () => env.image.getBoundingClientRect()); third.className = 'zao-image';
-        const waitingSecond = deferred<void>(), waitingThird = deferred<void>();
-        client.prepare.mockRejectedValueOnce(new Error('download failed')).mockReturnValueOnce(waitingSecond.promise).mockReturnValueOnce(waitingThird.promise);
+        const waitingSecond = deferred<typeof result>(), waitingThird = deferred<typeof result>();
+        client.translate.mockRejectedValueOnce(new Error('first failed')).mockReturnValueOnce(waitingSecond.promise).mockReturnValueOnce(waitingThird.promise);
         const statuses: MangaTranslationStatus[] = [], stop = subscribeMangaTranslation(status => statuses.push(status));
-        toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(3);
+        toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3);
         expect(statuses.at(-1)).toMatchObject({active: true, errors: 1, pending: true});
-        const prepare = Array.from(env.roots.at(-1)!.querySelectorAll('.fr-image-prepare')).find(button => !(button as HTMLButtonElement).hidden) as HTMLButtonElement;
-        expect(prepare).toBeTruthy(); env.dispatch(prepare, 'click'); await flush();
-        env.dispatch(prepare, 'click'); env.dispatch(prepare, 'click'); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(3); expect(client.translate).not.toHaveBeenCalled();
-        waitingSecond.resolve(); waitingThird.resolve(); await flush(); await flush(); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(4); expect(client.translate).toHaveBeenCalledTimes(3);
+        const retry = Array.from(env.roots.at(-1)!.querySelectorAll('.fluent-read-image-translation-button')).find(button => (button as HTMLButtonElement).dataset.phase === 'error') as HTMLButtonElement;
+        expect(retry).toBeTruthy(); env.dispatch(retry, 'click'); await flush();
+        env.dispatch(retry, 'click'); env.dispatch(retry, 'click'); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3);
+        waitingSecond.resolve(result); waitingThird.resolve(result); await flush(); await flush(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(4); expect(client.prepare).not.toHaveBeenCalled();
         expect(statuses.at(-1)).toMatchObject({active: true, errors: 0, completed: 3, pending: false});
         stop();
     });
-    it('漫画准备重试排队后暂停不会启动旧页', async () => {
+    it('漫画失败重试排队后暂停不会启动旧页', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
         const second = addSecondHoverImage(env, () => env.image.getBoundingClientRect()); second.className = 'zao-image';
         const third = addSecondHoverImage(env, () => env.image.getBoundingClientRect()); third.className = 'zao-image';
-        const waitingSecond = deferred<void>(), waitingThird = deferred<void>();
-        client.prepare.mockRejectedValueOnce(new Error('download failed')).mockReturnValueOnce(waitingSecond.promise).mockReturnValueOnce(waitingThird.promise);
+        const waitingSecond = deferred<typeof result>(), waitingThird = deferred<typeof result>();
+        client.translate.mockRejectedValueOnce(new Error('first failed')).mockReturnValueOnce(waitingSecond.promise).mockReturnValueOnce(waitingThird.promise);
         toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
-        const signal = client.prepare.mock.calls[1][1] as AbortSignal;
-        const prepare = Array.from(env.roots.at(-1)!.querySelectorAll('.fr-image-prepare')).find(button => !(button as HTMLButtonElement).hidden) as HTMLButtonElement;
-        env.dispatch(prepare, 'click'); await flush(); expect(client.prepare).toHaveBeenCalledTimes(3);
-        toggleMangaTranslation(); expect(signal.aborted).toBe(true); waitingSecond.resolve(); waitingThird.resolve(); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(3); expect(client.translate).not.toHaveBeenCalled();
+        const signal = client.translate.mock.calls[1][3].signal as AbortSignal;
+        const retry = Array.from(env.roots.at(-1)!.querySelectorAll('.fluent-read-image-translation-button')).find(button => (button as HTMLButtonElement).dataset.phase === 'error') as HTMLButtonElement;
+        env.dispatch(retry, 'click'); await flush(); expect(client.translate).toHaveBeenCalledTimes(3);
+        toggleMangaTranslation(); expect(signal.aborted).toBe(true); waitingSecond.resolve(result); waitingThird.resolve(result); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3); expect(client.prepare).not.toHaveBeenCalled();
     });
 
-    it('漫画准备重试排队后切换语言，不再下载旧语言包', async () => {
+    it('漫画失败重试排队后切换语言，使用新语言开始处理', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
         const second = addSecondHoverImage(env, () => env.image.getBoundingClientRect()); second.className = 'zao-image';
         const third = addSecondHoverImage(env, () => env.image.getBoundingClientRect()); third.className = 'zao-image';
-        const waitingSecond = deferred<void>(), waitingThird = deferred<void>();
-        client.prepare.mockRejectedValueOnce(new Error('download failed')).mockReturnValueOnce(waitingSecond.promise).mockReturnValueOnce(waitingThird.promise);
+        const waitingSecond = deferred<typeof result>(), waitingThird = deferred<typeof result>();
+        client.translate.mockRejectedValueOnce(new Error('first failed')).mockReturnValueOnce(waitingSecond.promise).mockReturnValueOnce(waitingThird.promise);
         toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
-        const prepare = Array.from(env.roots.at(-1)!.querySelectorAll('.fr-image-prepare')).find(button => !(button as HTMLButtonElement).hidden) as HTMLButtonElement;
-        env.dispatch(prepare, 'click'); await flush(); expect(client.prepare).toHaveBeenCalledTimes(3);
-        const signal = client.prepare.mock.calls[1][1] as AbortSignal;
+        const retry = Array.from(env.roots.at(-1)!.querySelectorAll('.fluent-read-image-translation-button')).find(button => (button as HTMLButtonElement).dataset.phase === 'error') as HTMLButtonElement;
+        env.dispatch(retry, 'click'); await flush(); expect(client.translate).toHaveBeenCalledTimes(3);
+        const signal = client.translate.mock.calls[1][3].signal as AbortSignal;
         settings.from = 'en'; await flush(); env.runFrames(); await flush();
-        waitingSecond.resolve(); waitingThird.resolve(); await flush(); await flush();
-        expect(signal.aborted).toBe(true); expect(client.prepare).toHaveBeenCalledTimes(3);
-        expect(client.translate).toHaveBeenCalled();
-        expect(client.translate.mock.calls.every(call => call[1] === 'en')).toBe(true);
+        waitingSecond.resolve(result); waitingThird.resolve(result); await flush(); await flush();
+        expect(signal.aborted).toBe(true); expect(client.prepare).not.toHaveBeenCalled();
+        expect(client.translate.mock.calls.slice(3).length).toBeGreaterThan(0);
+        expect(client.translate.mock.calls.slice(3).every(call => call[1] === 'en')).toBe(true);
     });
-    it('漫画页面隐藏时拒绝准备重试，恢复可见后仍可重试', async () => {
+    it('漫画页面隐藏时拒绝失败重试，恢复可见后仍可重试', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('download failed')); toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
-        const prepare = env.roots.at(-1)!.querySelector('.fr-image-prepare') as HTMLButtonElement;
+        client.translate.mockRejectedValueOnce(new Error('first failed')); toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
+        const retry = env.roots.at(-1)!.querySelector('.fluent-read-image-translation-button') as HTMLButtonElement;
         Object.defineProperty(document, 'hidden', {configurable: true, value: true});
-        env.dispatch(prepare, 'click'); await flush(); expect(client.prepare).toHaveBeenCalledTimes(1);
-        expect(prepare.hidden).toBe(false);
+        env.dispatch(retry, 'click'); await flush(); expect(client.translate).toHaveBeenCalledTimes(1);
+        expect(retry.hidden).toBe(false);
         Object.defineProperty(document, 'hidden', {configurable: true, value: false});
-        env.dispatch(prepare, 'click'); await flush(); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2); expect(client.translate).toHaveBeenCalledOnce();
+        env.dispatch(retry, 'click'); await flush(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(2); expect(client.prepare).not.toHaveBeenCalled();
         expect(env.bitmap()).not.toBeNull();
     });
-    it('卸载后失效的漫画准备按钮不再发起请求', async () => {
+    it('卸载后失效的漫画重试按钮不再发起请求', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('download failed')); toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
-        const prepare = env.roots.at(-1)!.querySelector('.fr-image-prepare') as HTMLButtonElement;
-        unmountImageTranslator(); env.dispatch(prepare, 'click'); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(1); expect(client.translate).not.toHaveBeenCalled();
+        client.translate.mockRejectedValueOnce(new Error('first failed')); toggleMangaTranslation(); await flush(); env.runFrames(); await flush();
+        const retry = env.roots.at(-1)!.querySelector('.fluent-read-image-translation-button') as HTMLButtonElement;
+        unmountImageTranslator(); env.dispatch(retry, 'click'); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(1); expect(client.prepare).not.toHaveBeenCalled();
     });
-    it('漫画暂停后右键单页准备失败，下载按钮仍可恢复翻译', async () => {
+    it('漫画暂停后右键单页失败，重试按钮仍可恢复翻译', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('first download failed')).mockRejectedValueOnce(new Error('second download failed'));
+        client.translate.mockRejectedValueOnce(new Error('first failed')).mockRejectedValueOnce(new Error('second failed'));
         const statuses: MangaTranslationStatus[] = [], stop = subscribeMangaTranslation(status => statuses.push(status));
-        toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); expect(client.prepare).toHaveBeenCalledTimes(1);
+        toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); expect(client.translate).toHaveBeenCalledTimes(1);
         toggleMangaTranslation(); expect(statuses.at(-1)).toMatchObject({active: false});
         env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage(env.image.src)).toBe(true); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2); expect(client.translate).not.toHaveBeenCalled();
-        const prepare = env.roots.at(-1)!.querySelector('.fr-image-prepare') as HTMLButtonElement;
-        expect(prepare.hidden).toBe(false); env.dispatch(prepare, 'click'); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(3); expect(client.translate).toHaveBeenCalledOnce();
+        expect(client.translate).toHaveBeenCalledTimes(2);
+        const retry = env.roots.at(-1)!.querySelector('.fluent-read-image-translation-button') as HTMLButtonElement;
+        expect(retry.hidden).toBe(false); env.dispatch(retry, 'click'); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3); expect(client.prepare).not.toHaveBeenCalled();
         expect(env.bitmap()).not.toBeNull(); expect(statuses.at(-1)).toMatchObject({active: false});
         stop();
     });
-    it('漫画暂停后右键准备失败，再切换识别语言时不下载旧语言包', async () => {
+    it('漫画暂停后右键失败，再切换识别语言时按新语言重新翻译', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('first download failed')).mockRejectedValueOnce(new Error('second download failed'));
+        client.translate.mockRejectedValueOnce(new Error('first failed')).mockRejectedValueOnce(new Error('second failed'));
         toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); toggleMangaTranslation();
         env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage(env.image.src)).toBe(true); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2); expect(client.translate).not.toHaveBeenCalled();
-        const prepare = env.roots.at(-1)!.querySelector('.fr-image-prepare') as HTMLButtonElement;
-        expect(prepare.hidden).toBe(false); settings.from = 'en'; await flush();
-        env.dispatch(prepare, 'click'); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2); expect(client.translate).toHaveBeenCalledOnce();
-        expect(client.translate.mock.calls[0][1]).toBe('en'); expect(env.bitmap()).not.toBeNull();
+        expect(client.translate).toHaveBeenCalledTimes(2);
+        const retry = env.roots.at(-1)!.querySelector('.fluent-read-image-translation-button') as HTMLButtonElement;
+        expect(retry.hidden).toBe(false); settings.from = 'en'; await flush();
+        env.dispatch(retry, 'click'); await flush();
+        expect(client.prepare).not.toHaveBeenCalled(); expect(client.translate).toHaveBeenCalledTimes(3);
+        expect(client.translate.mock.calls[2][1]).toBe('en'); expect(env.bitmap()).not.toBeNull();
     });
-    it.each(['success', 'failure'] as const)('暂停后右键准备在途重开漫画会话，%s 与会话状态同步', async outcome => {
+    it.each(['success', 'failure'] as const)('暂停后右键任务在途重开漫画会话，%s 与会话状态同步', async outcome => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('first download failed'));
+        client.translate.mockRejectedValueOnce(new Error('first failed'));
         const statuses: MangaTranslationStatus[] = [], stop = subscribeMangaTranslation(status => statuses.push(status));
         toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); toggleMangaTranslation();
-        const pending = deferred<void>(); client.prepare.mockReturnValueOnce(pending.promise);
+        const pending = deferred<typeof result>(); client.translate.mockReturnValueOnce(pending.promise);
         env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage(env.image.src)).toBe(true); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2); expect(client.translate).not.toHaveBeenCalled();
+        expect(client.translate).toHaveBeenCalledTimes(2);
         toggleMangaTranslation(); await flush();
         expect(statuses.at(-1)).toMatchObject({active: true, pending: true, errors: 0, completed: 0});
-        expect(client.prepare).toHaveBeenCalledTimes(2);
-        if (outcome === 'success') pending.resolve(); else pending.reject(new Error('second download failed'));
+        expect(client.translate).toHaveBeenCalledTimes(2);
+        if (outcome === 'success') pending.resolve(result); else pending.reject(new Error('second failed'));
         await flush(); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2);
-        expect(client.translate).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
+        expect(client.translate).toHaveBeenCalledTimes(2); expect(client.prepare).not.toHaveBeenCalled();
         expect(statuses.at(-1)).toMatchObject({active: true, pending: false, errors: outcome === 'success' ? 0 : 1, completed: outcome === 'success' ? 1 : 0});
         if (outcome === 'success') expect(env.bitmap()).not.toBeNull();
-        else expect((env.roots.at(-1)!.querySelector('.fr-image-prepare') as HTMLButtonElement).hidden).toBe(false);
+        else expect((env.roots.at(-1)!.querySelector('.fluent-read-image-translation-button') as HTMLButtonElement).hidden).toBe(false);
         stop();
     });
     async function queuedPausedManga() {
         const env = readerPage();settings.from = 'ru';settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('first download failed'));
+        client.translate.mockRejectedValueOnce(new Error('first failed'));
         toggleMangaTranslation();await flush(); env.runFrames(); await flush();toggleMangaTranslation();
-        const old = deferred<void>();client.prepare.mockReturnValueOnce(old.promise);
+        const old = deferred<typeof result>();client.translate.mockReturnValueOnce(old.promise);
         env.dispatch(env.image, 'contextmenu');expect(toggleContextMenuImage(env.image.src)).toBe(true);await flush();
         toggleMangaTranslation();await flush();toggleMangaTranslation();
         env.dispatch(env.image, 'contextmenu');expect(toggleContextMenuImage(env.image.src)).toBe(true);await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2);
+        expect(client.translate).toHaveBeenCalledTimes(2);
         const feedback = env.roots.at(-1)!.querySelector('.fr-image-feedback') as HTMLElement;
         return {env, old, feedback};
     }
@@ -2727,29 +2711,28 @@ describe('视频预览不自动显示图片翻译', () => {
         expect(feedback.hidden).toBe(false);
         expect(feedback.textContent).toMatch(/等待|排队/);
         expect(Array.from(feedback.querySelectorAll('button')).some(button => !button.hidden && /取消/.test(button.textContent || ''))).toBe(true);
-        old.resolve();await flush();await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(3);expect(client.translate).toHaveBeenCalledOnce();
+        old.resolve(result);await flush();await flush();
+        expect(client.prepare).not.toHaveBeenCalled();expect(client.translate).toHaveBeenCalledTimes(3);
     });
     it.each(['resolve', 'reject'] as const)('取消暂停单页排队，旧任务迟到 %s 不启动待处理任务', async late => {
         const {env, old, feedback} = await queuedPausedManga();
         const cancel = Array.from(feedback.querySelectorAll('button')).find(button => !button.hidden && /取消/.test(button.textContent || ''));
         expect(cancel).toBeTruthy();env.dispatch(cancel!, 'click');await flush();
         expect(feedback.hidden).toBe(true);
-        if (late === 'resolve') old.resolve();else old.reject(new Error('late failure'));
+        if (late === 'resolve') old.resolve(result);else old.reject(new Error('late failure'));
         await flush();await flush();env.runFrames();await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2);expect(client.translate).not.toHaveBeenCalled();
-        expect(env.bitmap()).toBeNull();
+        expect(client.translate).toHaveBeenCalledTimes(2);expect(env.bitmap()).toBeNull();
     });
     it.each(['resolve', 'reject'] as const)('取消排队后再次右键，旧任务迟到 %s 只启动新等待一次', async late => {
         const {env, old, feedback} = await queuedPausedManga();
         const cancel = Array.from(feedback.querySelectorAll('button')).find(button => !button.hidden && /取消/.test(button.textContent || ''));
         expect(cancel).toBeTruthy();env.dispatch(cancel!, 'click');await flush();
-        const next = deferred<void>();client.prepare.mockReturnValueOnce(next.promise);
+        const next = deferred<typeof result>();client.translate.mockReturnValueOnce(next.promise);
         env.dispatch(env.image, 'contextmenu');expect(toggleContextMenuImage(env.image.src)).toBe(true);await flush();
         expect(feedback.hidden).toBe(false);expect(feedback.textContent).toMatch(/等待|排队/);
-        if (late === 'resolve') old.resolve();else old.reject(new Error('late failure'));
-        await flush();await flush();expect(client.prepare).toHaveBeenCalledTimes(3);expect(client.translate).not.toHaveBeenCalled();
-        next.resolve();await flush();await flush();expect(client.translate).toHaveBeenCalledOnce();expect(env.bitmap()).not.toBeNull();
+        if (late === 'resolve') old.resolve(result);else old.reject(new Error('late failure'));
+        await flush();await flush();expect(client.translate).toHaveBeenCalledTimes(3);expect(env.bitmap()).toBeNull();
+        next.resolve(result);await flush();await flush();expect(client.translate).toHaveBeenCalledTimes(3);expect(env.bitmap()).not.toBeNull();
     });
     it.each([['source', 'resolve'], ['source', 'reject'], ['config', 'resolve'], ['config', 'reject'], ['unmount', 'resolve'], ['unmount', 'reject']] as const)(
         '暂停单页排队期间 %s，旧任务迟到 %s 不启动待处理任务', async (change, late) => {
@@ -2758,78 +2741,77 @@ describe('视频预览不自动显示图片翻译', () => {
             if (change === 'config') settings.from = 'en';
             if (change === 'unmount') unmountImageTranslator();
             await flush();
-            if (late === 'resolve') old.resolve();else old.reject(new Error('late failure'));
+            if (late === 'resolve') old.resolve(result);else old.reject(new Error('late failure'));
             await flush();await flush();env.runFrames();await flush();
-            expect(client.prepare).toHaveBeenCalledTimes(2);expect(client.translate).not.toHaveBeenCalled();
-            expect(env.bitmap()).toBeNull();
+            expect(client.translate).toHaveBeenCalledTimes(2);expect(env.bitmap()).toBeNull();
         });
     it.each(['resolve', 'reject'] as const)('暂停单页排队后来源先变化而布局帧未运行，旧任务迟到 %s 也清除等待提示', async late => {
         const {env, old, feedback} = await queuedPausedManga();
         expect(feedback.hidden).toBe(false);env.image.src = 'https://example.test/changed-before-layout.png';
-        if (late === 'resolve') old.resolve();else old.reject(new Error('late failure'));
+        if (late === 'resolve') old.resolve(result);else old.reject(new Error('late failure'));
         await flush();await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2);expect(client.translate).not.toHaveBeenCalled();
+        expect(client.translate).toHaveBeenCalledTimes(2);
         expect(feedback.hidden).toBe(true);expect(env.bitmap()).toBeNull();
     });
     it.each(['resolve', 'reject'] as const)('暂停单页排队后重开漫画，旧任务迟到 %s 只启动会话拥有的任务', async late => {
         const {env, old, feedback} = await queuedPausedManga();
-        const next = deferred<void>();client.prepare.mockReturnValueOnce(next.promise);
+        const next = deferred<typeof result>();client.translate.mockReturnValueOnce(next.promise);
         const statuses: MangaTranslationStatus[] = [], stop = subscribeMangaTranslation(status => statuses.push(status));
         toggleMangaTranslation();await flush();expect(statuses.at(-1)).toMatchObject({active: true, pending: true});
-        expect(client.prepare).toHaveBeenCalledTimes(2);
-        if (late === 'resolve') old.resolve();else old.reject(new Error('late failure'));
+        expect(client.translate).toHaveBeenCalledTimes(2);
+        if (late === 'resolve') old.resolve(result);else old.reject(new Error('late failure'));
         await flush();await flush();env.runFrames();await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(3);expect(client.translate).not.toHaveBeenCalled();
+        expect(client.translate).toHaveBeenCalledTimes(3);expect(env.bitmap()).toBeNull();
         expect(statuses.at(-1)).toMatchObject({active: true, pending: true});
         expect(feedback.textContent).not.toMatch(/排队/);
-        next.resolve();await flush();await flush();expect(client.translate).toHaveBeenCalledOnce();
+        next.resolve(result);await flush();await flush();expect(client.translate).toHaveBeenCalledTimes(3);
         expect(env.bitmap()).not.toBeNull();stop();
     });
-    it('接管右键准备后暂停取消，旧任务迟到不清除新的单页任务', async () => {
+    it('接管右键任务后暂停取消，旧任务迟到不清除新的单页任务', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('first download failed'));
+        client.translate.mockRejectedValueOnce(new Error('first failed'));
         const statuses: MangaTranslationStatus[] = [], stop = subscribeMangaTranslation(status => statuses.push(status));
         toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); toggleMangaTranslation();
-        const old = deferred<void>(), current = deferred<void>();
+        const old = deferred<typeof result>(), current = deferred<typeof result>();
         let inFlight = 0, maximum = 0;
-        const track = (promise: Promise<void>) => {inFlight++; maximum = Math.max(maximum, inFlight);return promise.finally(() => {inFlight--;});};
-        client.prepare.mockImplementationOnce(() => track(old.promise)).mockImplementationOnce(() => track(current.promise));
+        const track = (promise: Promise<typeof result>) => {inFlight++; maximum = Math.max(maximum, inFlight);return promise.finally(() => {inFlight--;});};
+        client.translate.mockImplementationOnce(() => track(old.promise)).mockImplementationOnce(() => track(current.promise));
         env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage(env.image.src)).toBe(true); await flush();
-        const oldSignal = client.prepare.mock.calls[1][1] as AbortSignal;
+        const oldSignal = client.translate.mock.calls[1][3].signal as AbortSignal;
         toggleMangaTranslation(); await flush(); expect(statuses.at(-1)).toMatchObject({active: true, pending: true});
         toggleMangaTranslation(); expect(oldSignal.aborted).toBe(true);
         env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage(env.image.src)).toBe(true); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2); expect(inFlight).toBe(1);
-        old.resolve(); await flush(); await flush(); expect(client.translate).not.toHaveBeenCalled();
-        expect(client.prepare).toHaveBeenCalledTimes(3); expect(maximum).toBe(1);
+        expect(client.translate).toHaveBeenCalledTimes(2); expect(inFlight).toBe(1);
+        old.resolve(result); await flush(); await flush(); expect(env.bitmap()).toBeNull();
+        expect(client.translate).toHaveBeenCalledTimes(3); expect(maximum).toBe(1);
         toggleMangaTranslation(); await flush();
         expect(statuses.at(-1)).toMatchObject({active: true, pending: true, errors: 0, completed: 0});
-        expect(client.prepare).toHaveBeenCalledTimes(3);
-        current.resolve(); await flush(); await flush();
-        expect(client.translate).toHaveBeenCalledOnce(); expect(env.bitmap()).not.toBeNull();
+        expect(client.translate).toHaveBeenCalledTimes(3);
+        current.resolve(result); await flush(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3); expect(env.bitmap()).not.toBeNull();
         expect(statuses.at(-1)).toMatchObject({active: true, pending: false, errors: 0, completed: 1});
         stop();
     });
-    it('接管的准备忽略取消时，暂停重开须等待旧请求结束再启动新任务', async () => {
+    it('接管的任务忽略取消时，暂停重开须等待旧请求结束再启动新任务', async () => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('first download failed'));
+        client.translate.mockRejectedValueOnce(new Error('first failed'));
         const statuses: MangaTranslationStatus[] = [], stop = subscribeMangaTranslation(status => statuses.push(status));
         toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); toggleMangaTranslation();
-        const old = deferred<void>(), next = deferred<void>();
+        const old = deferred<typeof result>(), next = deferred<typeof result>();
         let inFlight = 0, maximum = 0;
-        const track = (promise: Promise<void>) => {inFlight++; maximum = Math.max(maximum, inFlight);return promise.finally(() => {inFlight--;});};
-        client.prepare.mockImplementationOnce(() => track(old.promise)).mockImplementationOnce(() => track(next.promise));
+        const track = (promise: Promise<typeof result>) => {inFlight++; maximum = Math.max(maximum, inFlight);return promise.finally(() => {inFlight--;});};
+        client.translate.mockImplementationOnce(() => track(old.promise)).mockImplementationOnce(() => track(next.promise));
         env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage(env.image.src)).toBe(true); await flush();
-        const signal = client.prepare.mock.calls[1][1] as AbortSignal;
+        const signal = client.translate.mock.calls[1][3].signal as AbortSignal;
         toggleMangaTranslation(); await flush(); expect(statuses.at(-1)).toMatchObject({active: true, pending: true});
         toggleMangaTranslation(); expect(signal.aborted).toBe(true); toggleMangaTranslation(); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2); expect(inFlight).toBe(1);
+        expect(client.translate).toHaveBeenCalledTimes(2); expect(inFlight).toBe(1);
         expect(statuses.at(-1)).toMatchObject({active: true, pending: true, errors: 0, completed: 0});
-        old.resolve(); await flush(); await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(3); expect(maximum).toBe(1);
-        expect(client.translate).not.toHaveBeenCalled();
-        next.resolve(); await flush(); await flush();
-        expect(client.translate).toHaveBeenCalledOnce(); expect(env.bitmap()).not.toBeNull();
+        old.resolve(result); await flush(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3); expect(maximum).toBe(1);
+        expect(env.bitmap()).toBeNull();
+        next.resolve(result); await flush(); await flush();
+        expect(client.translate).toHaveBeenCalledTimes(3); expect(env.bitmap()).not.toBeNull();
         expect(statuses.at(-1)).toMatchObject({active: true, pending: false, errors: 0, completed: 1});
         stop();
     });
@@ -2944,38 +2926,37 @@ describe('视频预览不自动显示图片翻译', () => {
         expect(statuses.at(-1)).toMatchObject({active: true, pending: false, errors: 0, completed: 1});
         stop();
     });
-    it.each([['source', 'resolve'], ['source', 'reject'], ['language', 'resolve'], ['language', 'reject']] as const)('接管的准备在途时改变 %s，旧请求迟到 %s 不覆盖新页面', async (change, late) => {
+    it.each([['source', 'resolve'], ['source', 'reject'], ['language', 'resolve'], ['language', 'reject']] as const)('接管的任务在途时改变 %s，旧请求迟到 %s 不覆盖新页面', async (change, late) => {
         const env = readerPage(); settings.from = 'ru'; settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('first download failed'));
+        client.translate.mockRejectedValueOnce(new Error('first failed'));
         const statuses: MangaTranslationStatus[] = [], stop = subscribeMangaTranslation(status => statuses.push(status));
         toggleMangaTranslation(); await flush(); env.runFrames(); await flush(); toggleMangaTranslation();
-        const pending = deferred<void>(); client.prepare.mockReturnValueOnce(pending.promise);
+        const pending = deferred<typeof result>(); client.translate.mockReturnValueOnce(pending.promise);
         env.dispatch(env.image, 'contextmenu'); expect(toggleContextMenuImage(env.image.src)).toBe(true); await flush();
-        const oldSignal = client.prepare.mock.calls[1][1] as AbortSignal;
+        const oldSignal = client.translate.mock.calls[1][3].signal as AbortSignal;
         toggleMangaTranslation(); await flush(); expect(statuses.at(-1)).toMatchObject({active: true, pending: true});
         if (change === 'source') {env.image.src = 'https://example.test/new-page.png'; env.notify(); env.runFrames();}
         else settings.from = 'en';
         await flush(); expect(oldSignal.aborted).toBe(true);
-        expect(client.translate).not.toHaveBeenCalled();
-        if (late === 'resolve') pending.resolve(); else pending.reject(new Error('old preparation failed'));
+        if (late === 'resolve') pending.resolve(result); else pending.reject(new Error('old request failed'));
         await flush(); env.runFrames(); await flush();
+        expect(client.prepare).not.toHaveBeenCalled();
         if (change === 'language') {
-            expect(client.prepare).toHaveBeenCalledTimes(2);
-            expect(client.translate).toHaveBeenCalledOnce(); expect(client.translate.mock.calls[0][1]).toBe('en');
+            expect(client.translate).toHaveBeenCalledTimes(3); expect(client.translate.mock.calls[2][1]).toBe('en');
         } else {
             expect(env.image.src).toBe('https://example.test/new-page.png');
-            expect(client.prepare).toHaveBeenCalledTimes(3); expect(client.translate).toHaveBeenCalledOnce();
+            expect(client.translate).toHaveBeenCalledTimes(3);
         }
         expect(env.bitmap()).not.toBeNull();
         expect(statuses.at(-1)).toMatchObject({active: true, pending: false, errors: 0, completed: 1});
         stop();
     });
-    it('漫画语言包准备失败后暂停再开可以重试，已确认状态不丢失', async () => {
+    it('漫画识别失败后暂停再开可以重试，已确认状态不丢失', async () => {
         const env = readerPage();settings.from = 'ru';settings.imageTranslationMangaDownloadConfirmed = true;
-        client.prepare.mockRejectedValueOnce(new Error('download failed'));
-        toggleMangaTranslation();await flush(); env.runFrames(); await flush();expect(client.translate).not.toHaveBeenCalled();expect(env.bitmap()).toBeNull();
+        client.translate.mockRejectedValueOnce(new Error('download failed'));
+        toggleMangaTranslation();await flush(); env.runFrames(); await flush();expect(env.bitmap()).toBeNull();
         toggleMangaTranslation();await flush();toggleMangaTranslation();await flush();
-        expect(client.prepare).toHaveBeenCalledTimes(2);expect(env.bitmap()).not.toBeNull();
+        expect(client.prepare).not.toHaveBeenCalled();expect(client.translate).toHaveBeenCalledTimes(2);expect(env.bitmap()).not.toBeNull();
     });
 
     it('漫画右键恢复只卸下显示层，缓存画布保留；来源失效时才释放旧画布', async () => {

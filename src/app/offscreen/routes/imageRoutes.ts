@@ -115,7 +115,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
                         signal,
                         requestId,
                         message.manga === undefined ? false : requiredBoolean(message.manga, 'manga'),
-                        message.ocrEngine === 'paddle' ? 'paddle' : 'tesseract',
+                        'paddle',
                         ...inferenceOptions,
                     );
                 },

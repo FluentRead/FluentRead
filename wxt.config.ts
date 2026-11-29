@@ -8,7 +8,6 @@ import {sharedOnnxBuildPlugin, sharedOnnxDist} from './scripts/wasm/manga-onnx-b
 import {kokoroPhonemizerBuildPlugin} from './scripts/wasm/kokoro-phonemizer-build';
 import {kokoroTransformersBuildPlugin} from './scripts/wasm/kokoro-transformers-build';
 import {packageWasmDiagnostics} from './scripts/wasm/package-diagnostics';
-import {tesseractSdkBuildPlugin} from './scripts/wasm/tesseract-sdk-build';
 import {compactExtensionZip} from './scripts/wasm/compact-extension-zip';
 import {createDeepLXRuntimeBuildPlugin} from './scripts/testing/deeplx-runtime-build';
 import {defuddleEntityBuildPlugin} from './scripts/testing/defuddle-entity-build';
@@ -148,7 +147,6 @@ function getBuildStaticSetup() {
                 kokoroPhonemizerBuildPlugin(),
                 aiSdkGatewayStubBuildPlugin(),
                 wllamaExtensionWorker(),
-                tesseractSdkBuildPlugin(),
                 escapeExtensionNoncharacters(),
             ],
         };

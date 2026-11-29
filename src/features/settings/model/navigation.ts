@@ -139,7 +139,7 @@ const STATIC_NAVIGATION_GROUPS = [
         id: 'settings-image-translation', icon: '图', label: '图片与漫画', description: '网页图片、漫画连续翻译与圈选', group: '翻译与交互',
         heading: '图片与漫画', summary: '管理网页单图、漫画连续阅读和圈选区域的识别与翻译',
         kicker: '翻译与交互', title: '图片与漫画', detail: '按需开启图片、漫画连续翻译和圈选翻译，按需管理本地识别资源',
-        searchDescription: '漫画、漫画翻译、MANGA Plus、连续翻译、图片翻译、圈选翻译、区域翻译、截图、识图、视觉、OCR、PaddleOCR、Tesseract、语言包、支持网站',
+        searchDescription: '漫画、漫画翻译、MANGA Plus、连续翻译、图片翻译、圈选翻译、区域翻译、截图、识图、视觉、OCR、PaddleOCR、本地模型、支持网站',
       },
       {
         id: 'settings-video', icon: 'CC', label: '视频字幕', description: 'YouTube/X 边看边译与外观', group: '翻译与交互',

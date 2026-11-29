@@ -419,7 +419,7 @@ describe('popup feature visibility', () => {
         expect(areaSettings).toContain('props.config.areaTranslationService');
         expect(areaSettings).toContain('props.config.areaTranslationMode');
         expect(areaSettings).toContain('servicesType.isUseAIContext');
-        expect(areaSettings).toContain('v-if="props.showOcr !== false"');
+        expect(areaSettings).not.toContain('ImageOcrSettings');
         expect(ocrSettings).toContain('`${props.idPrefix}-ocr-pack-title`');
     });
 

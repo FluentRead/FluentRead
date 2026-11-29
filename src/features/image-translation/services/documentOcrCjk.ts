@@ -4,7 +4,7 @@
  * 主要内容：只对能逐词对应原始行的横排汉字上下文执行两种缩小倍率复核；两次高分读数相同、长度相同且变化仅落在原低分汉字位置时接受。数字、标点和高分文字不得改变。无法确认或超过有界预算时保留可对应的原读数与核对框，原始 OCR 数据始终不变。
  * 模块边界：不解码图片、不创建 Worker、不保存历史；像素裁剪、取消、缓存和行指标由 OCR 运行时负责，图片及漫画模式不调用此模块。
  */
-import type {Bbox, Block, Line, Word} from 'tesseract.js';
+import type {DocumentOcrBbox as Bbox, DocumentOcrBlock as Block, DocumentOcrLine as Line, DocumentOcrWord as Word} from './documentOcrScripts';
 import type {OcrLine} from '@/src/features/image-translation/core';
 
 export type DocumentCjkReader = (box: Bbox, scale: .5 | .75) => Promise<{text: string; confidence: number}>;

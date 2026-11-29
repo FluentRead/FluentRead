@@ -187,6 +187,7 @@ import {PDF_READING_THEMES as THEME_CHOICES, pdfReadingThemeColors, pdfReadingTh
 import {DEFAULT_TRANSLATION_LOADING_STYLE, type TranslationLoadingStyle} from '@/src/core/config/translationLoadingStyle';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {findPdfContinuations} from '@/src/features/document-translation/core/pdfContinuations';
+import {matchPdfOutlineCandidate, resolvePdfOutlineTranslation} from '../core/pdfOutlineMatch';
 import type {ParsedDocument, PdfDocumentBlock, PdfDocumentPage} from '@/src/features/document-translation/core/document';
 import {fitPdfBlockText, pdfOverlayBlocks, type PdfBlockFit, type PdfOverlayBlock} from '@/src/features/document-translation/core/pdfBlockFit';
 import {buildPdfReadingPlan, type PdfReadingPlan, type PdfReadingPresentation, type PdfReadingRegionEntry, type PdfReadingTextEntry} from '@/src/features/document-translation/core/pdfReadingPlan';
@@ -204,7 +205,7 @@ import {installDocumentZoomGestures, type DocumentZoomPoint} from './documentZoo
 import {captureVisiblePdfMaterialLocation, createPdfMaterialNavigation, resolvePdfMaterialSelection, waitPdfMaterialFrame, type PdfMaterialLocation} from './pdfMaterialNavigation';
 
 const annotationControls = ref<{markSelection(range: Range, kind: 'highlight' | 'underline'): boolean}>();
-const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; informationHighlight?: {preferences: InformationHighlightPreferences; scoreLocal(text: string, signal: AbortSignal, modelId?: InformationHighlightModelId): Promise<InformationHighlightResult>; available: boolean}}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true});
+const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; scoreLocal(text: string, signal: AbortSignal, modelId?: InformationHighlightModelId): Promise<InformationHighlightResult>; available: boolean}}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: ''});
 const emit = defineEmits<{ 'update:presentation': [value: PdfReadingPresentation]; 'update:annotations': [value: PdfAnnotation[]]; 'page-change': [page: number]; 'material-position-change': []; 'source-edit': [segmentIndex?: number] }>();
 const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 const PRESENTATIONS: PdfReadingPresentation[] = ['layout', 'readable'];
@@ -618,15 +619,24 @@ const outlineOpen = ref(false);
 const outlineLanguage = ref<'source' | 'translated'>('translated');
 const activeOutlineId = ref('');
 const nativeOutline = shallowRef<NativeOutlineEntry[]>([]);
+const fallbackOutlineTranslations = shallowRef<ReadonlyMap<string, string>>(new Map());
 let outlineLease: ReturnType<typeof acquirePdfDocument> | undefined;
 let outlineGeneration = 0;
+let outlineTranslationController: AbortController | undefined;
+let outlineTranslationKeyUsed = '';
+let attemptedOutlineTitles = new Set<string>();
 
-function normalizeOutlineTitle(value: string): string {
-  return value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
-}
 function releaseOutlineLease(): void {
   outlineLease?.release();
   outlineLease = undefined;
+}
+function resetOutlineTranslations(): void {
+  const controller = outlineTranslationController;
+  outlineTranslationController = undefined;
+  controller?.abort();
+  outlineTranslationKeyUsed = '';
+  attemptedOutlineTitles = new Set();
+  if (fallbackOutlineTranslations.value.size) fallbackOutlineTranslations.value = new Map();
 }
 async function loadNativeOutline(): Promise<void> {
   releaseOutlineLease();
@@ -690,25 +700,77 @@ const heuristicOutline = computed<OutlineItem[]>(() => pages.value.flatMap((page
 })));
 const outline = computed<OutlineItem[]>(() => {
   if (!nativeOutline.value.length) return heuristicOutline.value;
+  const pageCandidates = new Map<number, Array<{block: PdfDocumentBlock; segmentIndex: number; source: string; isHeading: boolean; y: number}>>();
   return nativeOutline.value.map(entry => {
-    const page = pages.value[entry.pageIndex];
-    const normalized = normalizeOutlineTitle(entry.source);
-    let matched: PdfDocumentBlock | undefined;
-    if (page && normalized) {
-      for (const block of page.blocks) {
-        if (block.segmentIndex < 0) continue;
-        const text = props.document.segments[block.segmentIndex]?.source;
-        if (!text || normalizeOutlineTitle(text) !== normalized) continue;
-        if (block.kind === 'heading') {matched = block; break;}
-        matched ??= block;
-      }
+    let candidates = pageCandidates.get(entry.pageIndex);
+    if (!candidates) {
+      const page = pages.value[entry.pageIndex];
+      candidates = page ? page.blocks.flatMap(block => {
+        if (block.segmentIndex < 0) return [];
+        const text = props.document.segments[block.segmentIndex]?.source?.trim();
+        return text ? [{block, segmentIndex: block.segmentIndex, source: text, isHeading: block.kind === 'heading', y: block.y}] : [];
+      }) : [];
+      pageCandidates.set(entry.pageIndex, candidates);
     }
+    const matched = matchPdfOutlineCandidate(entry.source, candidates, {targetY: entry.y > 0 ? entry.y : undefined})?.block;
     return {...entry, y: entry.y || matched?.y || 0, segmentIndex: matched?.segmentIndex ?? -1};
   });
 });
+const hasTranslatedSegment = computed(() => props.translations.some((value, index) => {
+  const source = props.document.segments[index]?.source;
+  return Boolean(source && hasDistinctTranslation(source, value));
+}));
+function syncFallbackOutlineTranslations(): void {
+  if (closed || !mounted || outlineLanguage.value !== 'translated' || props.translating || !props.translateOutlineTitles || !hasTranslatedSegment.value) return;
+  const key = props.outlineTranslationKey ?? '';
+  if (key !== outlineTranslationKeyUsed) {
+    resetOutlineTranslations();
+    outlineTranslationKeyUsed = key;
+  }
+  if (outlineTranslationController) return;
+  const missing: string[] = [];
+  const queued = new Set<string>();
+  for (const item of outline.value) {
+    if (item.segmentIndex >= 0 || !item.source.trim() || attemptedOutlineTitles.has(item.source) || queued.has(item.source)) continue;
+    queued.add(item.source);
+    missing.push(item.source);
+  }
+  if (!missing.length) return;
+  for (const source of missing) attemptedOutlineTitles.add(source);
+  const controller = new AbortController();
+  outlineTranslationController = controller;
+  const runKey = outlineTranslationKeyUsed;
+  const runGeneration = outlineGeneration;
+  void Promise.resolve(props.translateOutlineTitles(missing, controller.signal)).then(results => {
+    if (closed || outlineTranslationController !== controller || runKey !== outlineTranslationKeyUsed || runGeneration !== outlineGeneration) return;
+    const next = new Map(fallbackOutlineTranslations.value);
+    let changed = false;
+    missing.forEach((source, index) => {
+      const translated = results[index]?.trim();
+      if (translated && hasDistinctTranslation(source, translated)) {
+        next.set(source, translated);
+        changed = true;
+      }
+    });
+    if (changed) fallbackOutlineTranslations.value = next;
+  }).catch(() => {
+    // 兜底目录翻译失败或取消时静默保留原书签标题，不干扰正文阅读。
+  }).finally(() => {
+    if (outlineTranslationController === controller) {
+      outlineTranslationController = undefined;
+      syncFallbackOutlineTranslations();
+    }
+  });
+}
 const outlineItems = computed(() => (outline.value.length ? outline.value : pages.value.map((page, pageIndex) => ({id: `pdf-page-${page.pageNumber}`, pageIndex, y: 0, level: 1, source: t('document.pdfReading.pageNumber', {page: page.pageNumber}), segmentIndex: -1}))).map(item => {
-  const value = props.translations[item.segmentIndex];
-  return {...item, title: outlineLanguage.value === 'translated' && hasDistinctTranslation(item.source, value) ? value! : item.source};
+  if (outlineLanguage.value !== 'translated') return {...item, title: item.source};
+  if (item.segmentIndex >= 0) {
+    const segmentSource = props.document.segments[item.segmentIndex]?.source ?? item.source;
+    const translated = resolvePdfOutlineTranslation(item.source, segmentSource, props.translations[item.segmentIndex]);
+    return {...item, title: translated ?? item.source};
+  }
+  const fallback = fallbackOutlineTranslations.value.get(item.source);
+  return {...item, title: hasDistinctTranslation(item.source, fallback) ? fallback! : item.source};
 }));
 const outlineByPosition = computed(() => outlineItems.value.map((item, order) => {
   const layout = layouts.value[item.pageIndex];
@@ -1416,6 +1478,7 @@ function createScheduler(): void {
   pendingZoomAnchor = undefined; zoomPoint = undefined;
   scheduler?.dispose();
   releaseOutlineLease();
+  resetOutlineTranslations();
   outlineGeneration += 1;
   nativeOutline.value = [];
   states.value = new Map();
@@ -1454,6 +1517,11 @@ watch(() => props.document, (document, previous) => {
 // 原版缩放保留文字节点与 Range；重排阅读或切换视图时再重新扫描正文。
 watch([() => readable.value ? zoom.value : undefined, presentation, () => props.mode], () => informationController?.refresh(), {flush: 'pre'});
 watch([presentation, () => props.mode, outlineOpen], () => {highlight.value = undefined; if (mounted) scheduleViewport();}, {flush: 'post'});
+watch(() => props.outlineTranslationKey, () => {
+  resetOutlineTranslations();
+  syncFallbackOutlineTranslations();
+}, {flush: 'post'});
+watch([outline, outlineLanguage, () => props.translating, hasTranslatedSegment, () => props.translateOutlineTitles], syncFallbackOutlineTranslations, {flush: 'post'});
 watch([overlayPages, states], sampleBlockColors, {flush: 'post'});
 // 在 DOM 更新前记录可见段落；新译文或换行只移动其前后的内容，不能把同页阅读点按比例移走。
 watch([readingPlans, zoom, presentation, viewportWidth, textScale, textFont, lineSpacing, paragraphSpacing, reflowBilingualLayout, () => props.mode], () => {
@@ -1535,6 +1603,7 @@ onBeforeUnmount(() => {
   closed = true;
   outlineGeneration += 1;
   releaseOutlineLease();
+  resetOutlineTranslations();
   fullPassageDialog.value?.close();
   disposeZoomGestures?.();
   clearTimeout(rasterTimer); rasterTimer = undefined; pendingZoomAnchor = undefined;

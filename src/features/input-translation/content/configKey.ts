@@ -1,8 +1,8 @@
 /**
  * @file src/features/input-translation/content/configKey.ts
  *
- * 文件职责：定义网页输入框翻译的配置/依赖契约、连接指纹计算、启用判定、安全写回以及带超时的后台翻译请求封装。
- * 主要内容：导出 InputTranslationContentConfig、InputTranslationContentDependencies、InputTranslationContentFeature、inputBoxTranslationConfigKey、isInputBoxTranslationEnabled、setInputBoxText、INPUT_TRANSLATION_TIMEOUT_MS 与 translateInputBox。
+ * 文件职责：定义网页输入框翻译的配置/依赖契约、连接指纹计算、启用判定、保留原生撤销栈的安全写回以及带超时的后台翻译请求封装。
+ * 主要内容：导出 InputTranslationContentConfig、InputTranslationContentDependencies、InputTranslationContentFeature、inputBoxTranslationConfigKey、isInputBoxTranslationEnabled、setInputBoxText、INPUT_TRANSLATION_TIMEOUT_MS 与 translateInputBox；原生表单控件优先经 execCommand('insertText') 写入以保留浏览器原生撤销栈，失败时回退原生 value setter + InputEvent('input')（支持局部选区与单行空格双语拼接且不派发多余 change 事件）。
  * 模块边界：无 UI/监听器副作用，不持有输入框翻译会话状态，供 content/index.ts 与相关测试复用。
  */
 
@@ -10,21 +10,27 @@ import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import type {ShadowRootContentScriptUi} from 'wxt/utils/content-script-ui/shadow-root';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {services as translationServices, servicesType} from '@/src/core/config/catalog';
-import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compositeTranslation';
+import {getCompositeTranslationConfigFingerprint, type CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import {
+    DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL,
+    isInputBoxTranslationAIService,
+    isInputBoxTranslationConfiguredEnabled,
     normalizeCustomInputBoxTranslationHotkey,
     normalizeInputBoxTranslationOutputMode,
     type InputBoxTranslationOutputMode,
 } from '@/src/core/config/inputTranslation';
 import {parseApiKeyRequirementKey} from '@/src/core/config/validation';
 import {replaceEditableText} from './editableHost';
-import {isFormControl, isInputElement} from './inputBox';
+import {getDeepActiveElement, isFormControl, isInputElement, type InputBoxSelection} from './inputBox';
 
 export interface InputTranslationContentConfig {
     on?: boolean;
     uiLanguage?: string;
+    theme?: string;
     service?: string;
     aiRequestTimeoutMs?: number;
+    compositeTranslationProviders?: readonly CompositeTranslationProvider[];
+    disabledTranslationServices?: readonly string[];
     inputBoxTranslationTrigger: string;
     customInputBoxTranslationHotkey?: string;
     inputBoxTranslationTarget: string;
@@ -80,7 +86,15 @@ function inputBoxTranslationConnectionKey(value: InputTranslationContentConfig):
     const source = value as unknown as Record<string, unknown>;
     const service = value.inputBoxTranslationService || value.service || translationServices.freeTranslation;
     const compositeFingerprint = getCompositeTranslationConfigFingerprint(value, service);
-    if (compositeFingerprint) return compositeFingerprint;
+    if (compositeFingerprint) {
+        return isInputBoxTranslationAIService(
+            service,
+            value.compositeTranslationProviders,
+            value.disabledTranslationServices,
+        )
+            ? `${compositeFingerprint}:aiTimeout:${normalizeAiRequestTimeoutMs(value.aiRequestTimeoutMs)}`
+            : compositeFingerprint;
+    }
     const serviceValue = (key: string): unknown => {
         const candidate = source[key];
         if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
@@ -150,7 +164,7 @@ export function inputBoxTranslationConfigKey(value: InputTranslationContentConfi
         value.inputBoxTranslationTrigger,
         value.inputBoxTranslationTarget,
         normalizeInputBoxTranslationOutputMode(value.inputBoxTranslationOutputMode),
-        value.inputBoxTranslationInterval ?? 1000,
+        value.inputBoxTranslationInterval ?? DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL,
         value.inputBoxTranslationService || value.service || translationServices.freeTranslation,
         value.inputBoxTranslationModel ?? '',
         value.inputBoxTranslationPrompt ?? '',
@@ -171,14 +185,29 @@ export function isInputBoxTranslationEnabled(
 ): boolean {
     return !isSiteDisabled
         && config.on !== false
-        && config.inputBoxTranslationTrigger !== 'disabled'
-        && (config.inputBoxTranslationTrigger !== 'custom'
-            || Boolean(normalizeCustomInputBoxTranslationHotkey(config.customInputBoxTranslationHotkey)));
+        && isInputBoxTranslationConfiguredEnabled(
+            config.inputBoxTranslationTrigger,
+            config.customInputBoxTranslationHotkey,
+        );
+}
+
+/** 格式化表单控件的写回文本：单行 input 将换行归一为单空格，双语模式单行用空格、多行用换行拼接。 */
+export function formatFormControlOutput(
+    source: string,
+    translated: string,
+    outputMode: InputBoxTranslationOutputMode,
+    isSingleLineInput: boolean,
+): string {
+    const normalized = isSingleLineInput ? translated.replace(/[\r\n]+/g, ' ') : translated;
+    if (outputMode === 'replace') return normalized;
+    const separator = isSingleLineInput ? ' ' : '\n';
+    return outputMode === 'append' ? `${source}${separator}${normalized}` : `${normalized}${separator}${source}`;
 }
 
 /**
  * 把文本写回输入目标，返回是否已写入。
- * 原生控件同步写入；编辑宿主经 editableHost.ts 的原生编辑路径异步写入，isCurrent 在真正写入前再次校验请求所有权。
+ * 已聚焦的原生控件优先尝试 execCommand('insertText') 以保留浏览器原生撤销栈，失焦控件直接走非聚焦的原生 value setter + InputEvent('input')
+ * 以避免抢夺用户当前焦点；支持局部选区写回且不派发多余 change 事件；编辑宿主经 editableHost.ts 的原生编辑路径异步写入。
  */
 export async function setInputBoxText(
     element: HTMLElement,
@@ -186,6 +215,7 @@ export async function setInputBoxText(
     isCurrent: () => boolean = () => true,
     outputMode: InputBoxTranslationOutputMode = 'replace',
     signal?: AbortSignal,
+    selectionRange?: InputBoxSelection,
 ): Promise<boolean> {
     // 写回本身也是安全边界：异步期间页面可能把普通输入框改成 password 或只读，
     // 直接调用者也不能绕过资格判定。
@@ -193,18 +223,53 @@ export async function setInputBoxText(
 
     if (isFormControl(element)) {
         if (!isCurrent()) return false;
+        const currentValue = element.value;
+        const isSingleLineInput = element.tagName.toLowerCase() === 'input';
+        const start = selectionRange ? Math.max(0, Math.min(selectionRange.start, currentValue.length)) : 0;
+        const end = selectionRange ? Math.max(start, Math.min(selectionRange.end, currentValue.length)) : currentValue.length;
+        const targetText = currentValue.slice(start, end);
+        const replacement = formatFormControlOutput(targetText, text, outputMode, isSingleLineInput);
+        const expectedValue = `${currentValue.slice(0, start)}${replacement}${currentValue.slice(end)}`;
+        const caretAfter = start + replacement.length;
+
+        const ownerDoc = element.ownerDocument;
+        const isFocused = Boolean(ownerDoc && getDeepActiveElement(ownerDoc) === element);
+        if (isFocused
+            && typeof ownerDoc!.execCommand === 'function'
+            && typeof element.setSelectionRange === 'function') {
+            try {
+                element.setSelectionRange(start, end);
+                if (ownerDoc!.execCommand('insertText', false, replacement) && element.value === expectedValue) {
+                    element.setSelectionRange(caretAfter, caretAfter);
+                    return true;
+                }
+            } catch {
+                // 受限环境上 execCommand 异常时回退到受控 setter 路径。
+            }
+        }
+
         // React/Vue 等受控输入框通过自身 tracker 观察原生 setter；直接赋值可能被宿主回滚。
         const valueSetter = Object.getOwnPropertyDescriptor(
             Object.getPrototypeOf(element),
             'value',
         )?.set;
-        const value = outputMode === 'append' ? `${element.value}\n${text}`
-            : outputMode === 'prepend' ? `${text}\n${element.value}` : text;
-        if (outputMode !== 'replace' && element.tagName.toLowerCase() === 'input') return false;
-        if (valueSetter) valueSetter.call(element, value);
-        else element.value = value;
-        element.dispatchEvent(new Event('input', {bubbles: true}));
-        element.dispatchEvent(new Event('change', {bubbles: true}));
+        if (valueSetter) valueSetter.call(element, expectedValue);
+        else element.value = expectedValue;
+        // 仅在控件未归属他处焦点时更新选区，避免 Safari 等浏览器因 setSelectionRange 抢回焦点。
+        if ((!ownerDoc || isFocused) && typeof element.setSelectionRange === 'function') {
+            try {
+                element.setSelectionRange(caretAfter, caretAfter);
+            } catch { /* 非支持选区的模拟或特殊输入控件跳过光标定位。 */ }
+        }
+        const InputEventCtor = ownerDoc?.defaultView?.InputEvent;
+        const inputEvent = typeof InputEventCtor === 'function'
+            ? new InputEventCtor('input', {
+                bubbles: true,
+                inputType: 'insertReplacementText',
+                data: replacement,
+            })
+            : new Event('input', {bubbles: true});
+        element.dispatchEvent(inputEvent);
         return true;
     }
 

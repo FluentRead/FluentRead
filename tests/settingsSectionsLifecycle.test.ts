@@ -129,6 +129,7 @@ function configureSectionPorts(data: Record<string, any>, {template = false, req
             feature: '@/src/ui/components/FeatureEnableCard.vue',
             hotkey: '@/src/ui/components/CustomHotkeyInput.vue',
             assignment: '@/src/features/settings/ui/FeatureServiceSettings.vue',
+            input: '@/src/features/settings/ui/InputTranslationSettings.vue',
             writing: '@/src/features/settings/ui/WritingSettings.vue',
             selection: '@/src/features/settings/ui/SelectionSettings.vue',
             adaptation: '@/src/features/settings/ui/SiteAdaptationSettings.vue',
@@ -1554,5 +1555,29 @@ describe('设置父模板分区字段与编辑确认',()=>{
         for(const [value,expected]of [[row.stepInput,row.rounded],[-500,0],[3000,2000],[undefined,row.default]] as const){
             f.numericPorts.get(row.label)!.change(value);await settle();expect(f.state.config[row.key]).toBe(expected);
         }
+    });
+    it('输入与写作分区传递面板活跃状态，并连通服务配置与按功能服务分配跳转', async () => {
+        const f = await settingsUiFixture('settings-writing', {service: 'microsoft'}), navigate = vi.fn();
+        f.props.onNavigateSection = navigate;await settle();
+        const inputPort = await f.port('input:'), writingPort = await f.port('writing:');
+        expect(inputPort.attrs.active).toBe(true);expect(writingPort.attrs.active).toBe(true);
+        expect(Array.isArray(writingPort.attrs['service-options'])).toBe(true);
+        expect(writingPort.attrs['service-options']).toEqual(inputPort.attrs['service-options']);
+        f.props.activePanel = 'input';await settle();
+        expect((await f.port('input:')).attrs.active).toBe(true);
+        expect((await f.port('writing:')).attrs.active).toBe(false);
+        f.props.activePanel = 'writing';await settle();
+        expect((await f.port('input:')).attrs.active).toBe(false);
+        expect((await f.port('writing:')).attrs.active).toBe(true);
+        await f.emit('input:', 'configure-service', 'openai');
+        expect(f.state.selectedConfigurationService).toBe('openai');
+        expect(navigate).toHaveBeenLastCalledWith('settings-services', 'connections');
+        await f.emit('input:', 'manage-service');
+        expect(navigate).toHaveBeenLastCalledWith('settings-general', 'feature-services');
+        await f.emit('writing:', 'configure-service', 'deepseek');
+        expect(f.state.selectedConfigurationService).toBe('deepseek');
+        expect(navigate).toHaveBeenLastCalledWith('settings-services', 'connections');
+        await f.emit('writing:', 'manage-service');
+        expect(navigate).toHaveBeenLastCalledWith('settings-general', 'feature-services');
     });
 });

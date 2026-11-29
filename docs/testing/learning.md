@@ -113,37 +113,11 @@ node scripts/testing/run-resource-safe.mjs -- node scripts/run-harness-reading-t
 
 ## 写作助手回复场景
 
-`tests/writingCore`、`writingEditors`、`writingBackground`、`writingRuntime`、`writingIntegration` 覆盖默认开启及旧配置迁移、目标语言解析、长度/风格/语气/角色边界、网页范围（包括 GitHub 新建 Issue）、有界请求、来源校验、取消与超时、冻结模型、用量、当前编辑器的会话范围、编辑器快照和原生输入事件。编辑器检查包含只有原帖时的首条回复与新建 Issue 表单；上下文检查包含项目身份、Issue/PR 标题、原帖与最近回复预算，以及 PR 行内线程和 Gmail 会话隔离。`tests/writingMarkdown.test.ts` 检查纯文本投影中的段落、列表、代码缩进、表格、链接地址、转义与不执行 HTML 的边界。对应可执行模块按四维 100% 覆盖率要求验收；`tests/i18n.test.ts` 的全量界面扫描检查写作卡片与设置中的静态文案，配置选项标签另核对六种外语译文。
+`tests/writingCore`、`writingEditors`、`writingBackground`、`writingRuntime`、`writingIntegration`、`writingSiteExpansion`、`writingSurfaceLifecycle` 与 `readingWritingUiBehavior` 覆盖默认开启及旧配置迁移（旧 `style`/`tone`/`role` 无损收敛为正交 `length`/`tone`/`customPrompt`）、目标语言解析、正交篇幅/语气/自定义要求边界、一等站点与后缀匹配（Gmail、GitHub Issues/PR/Discussions/Compare/Commit、Outlook 含 `outlook.cloud.microsoft`、X、Reddit、LinkedIn、Slack、Discord、Notion、YouTube、Linear、GitLab、ChatGPT、Claude、WhatsApp、Telegram、Jira/Confluence、飞书/Lark）、通用网页快捷键呼出、Shadow DOM 穿透、邮件签名/引用边界保护、有界请求、来源校验、主草稿/对照双通道隔离取消、空闲流超时（含慢思考保活）与用量统计。`tests/writingMarkdown.test.ts` 检查纯文本投影中的段落、引用块、删除线、嵌套列表、代码缩进、表格、嵌套方括号链接与不执行 HTML 的边界。对应可执行模块按四维 100% 覆盖率要求验收；`tests/i18n.test.ts` 与 `tests/hotkeyConflicts.test.ts` 校验 8 语言模块化文案（`src/core/i18n/messages/inputWriting.ts`）与全功能快捷键冲突检测。
 
-写作卡片顶部独立设置「回复语言」与「对照语言」。对照默认跟随界面语言，可选择具体语言或关闭；回复与对照相同时切换为单语展示：隐藏对照标题及区域，恢复普通写作说明，保留语言入口且不重复请求。对照显示在正文下方，仅供阅读，复制和插入仍只使用回复正文。`tests/writingReference.test.ts` 检查独立流的取消、迟到结果隔离、编辑与版本快照、会话及服务失效、五份完整结果缓存、失败重试和超长正文不截断。对照使用忠实翻译指令，不受写作篇幅、风格和角色要求影响。
+写作卡片采用自适应紧凑命令栏布局，打开后先定位再聚焦输入框、绝不自动发起模型请求消耗额度。顶部提供内联可搜索且支持键盘导航的会话输出语言下拉（仅影响本次会话，不覆盖全局设置）、上下文审阅抽屉与轻量更多菜单（在此网站隐藏入口 / 深链直达写作设置）。内置上下文一键快捷动作（起草回复/帮我起草/润色优化/续写/翻译）与单会话精修芯片（更简洁/更详细/更专业/更友好/续写）；支持选区限定改写（`replace-selection`）、替换、追加、双语插入与异步受管富文本合成粘贴。对照译文默认关闭（可于设置页开启或在页内面板按需一键切换），`tests/writingReference.test.ts` 检查独立流取消、迟到结果隔离、版本快照、凭据变更安全恢复和超长正文不截断；忠实翻译请求完全剥离上下文与偏好字段。
 
-`--suite bilingual` 验证英语回复/中文对照、中文回复/西班牙语对照、偏好持久化、关闭重开、编辑/版本切换、单独重试和只复制插入正文；也验证中文现稿切到英语、西班牙语时发送忠实翻译任务，以及历史稿语言不同于已保存偏好时仍转换当前稿。所有起草、改写及翻译请求都明确要求只输出所选回复语言，草稿、中文修改要求和角色偏好的语言不能覆盖该选择。模拟模型验证请求及界面链路，不代表真实模型遵循语言要求的质量评测。`--suite i18n` 验证七种界面语言与用户内容边界。对照关闭时仍可单独执行原有写作流程套件。
+设置页「输入与写作」与输入框翻译采用对称卡片结构（`FeatureEnableCard` 总开关 + 带直达跳转按钮的就绪横幅 + 输出语言/快捷键/篇幅/语气/默认写作要求 + 单层 `SettingsDisclosure` 高级设置），已彻底移除旧版静态拼接范例预览（`WritingStylePreview`）、24 键重叠芯片墙与 350px 入口设置弹窗。
 
-`--suite harness` 验证构建后的写作工具循环：实际后台读取本轮参考内容、查询 IndexedDB 中主动保存的学习记忆，再生成最终回复；清空记忆会取消在途生成并保留上一稿，重试读取空记忆，关闭记忆开关后不提供查询工具。它同时检查切换语言只做忠实翻译、不调用工具，以及原编辑框未被写入、未触发发送。该套件使用本机模拟模型，不证明线上模型的写作质量。
-
-运行时测试还核对开发者/维护者反馈回复的「感谢 → 具体问题 → 未来排查或协助意愿」规则，以及自动和其他角色不因引用内容而取得维护者身份。此项验证实际传给模型的提示词与数据隔离，不代表外部模型一定生成符合要求的回复。
-
-```bash
-node scripts/testing/run-writing-assistant-test.cjs \
-  --extension-dir .output/chrome-mv3 \
-  --playwright-root <path> \
-  --focus-safe-helper <path> \
-  --artifacts-dir /private/tmp/fluentread-writing-browser
-```
-
-默认 `--suite all` 执行完整流程，也可用逗号组合多个专项。`--suite presentation` 可独立验证设置与连接跳转、持久化、站点范围、深色及窄屏；`--suite settings` 验证默认回复偏好、稳定的自定义输入和设置/卡片同步；`--suite context` 验证项目与标题上下文、语言、风格确认及 Markdown 输出。报告会标明套件范围，不将短套件结果当作完整生命周期验证。若防打扰保护中止运行，保留已完成用例与错误，不能将该轮标记为全部通过。
-
-该回归加载生产扩展，使用不抢焦点的临时 Edge 和 Gmail、GitHub Issue/PR 页面夹具。当前流程的验收范围包括：
-
-- 默认自动显示入口；设置只有一个功能总开关，另提供默认回复偏好与服务模型配置；网页入口和卡片使用品牌图标、设置侧栏使用普通图标、Popup 无写作入口。
-- 已有草稿自动完善、有讨论自动起草、无参考内容时填写要点；默认目标语言、简短长度和自然语气；具体语言切换和偏好持久化。
-- 卡片「回答风格」集中呈现长度、风格、语气和角色；选择选项不请求 AI，取消不变，应用只请求一次。设置页直接显示四组可点选标签与独立语言入口，点选自动保存；设置页范例在简短、标准、详细下逐项切换风格、语气和角色均更新正文，简短也保留角色句；自定义空值显示默认范例说明。设置页与卡片偏好同步，设置调整只影响后续生成，不重写当前版本；自定义语气与角色的有效性、长度限制及设置页空值回退。
-- Markdown 默认预览与原文编辑切换，手工修改用于后续改写；生成、风格、语言与参考内容在固定区域内切换，深浅主题与窄屏保持可用。
-- 参考内容包含项目、帖子标题、原帖和当前相关讨论；原草稿只读，参考修改确认后重新起草，取消不影响后续请求；跨编辑器、邮件窗口和评审线程隔离。
-- 失败或停止保留已有草稿；版本切换与关闭重开恢复本页结果；GitHub 保留 Markdown，Gmail 插入及复制可读纯文本与链接地址；插入后回到原回复框，复杂格式提供复制操作。
-- 草稿变化保护、编辑器重挂载、路由取消、配置变更、锚点定位，以及不自动发送邮件或评论。
-
-以上是验收范围，不能视为新版浏览器验证已经通过。以本次实际执行报告记录的用例、窗口位置、前台状态和截图为准。正文与流式模型均为合成测试数据，不登录真实 Gmail/GitHub，不发送邮件或评论；夹具结果不能作为真实账号页面或外部 AI 服务质量的证明，旧版入口菜单、快捷键和写作网站名单的测试结果也不能代替新版流程验证。
-
-仅调整回答风格布局与关于页时，使用 `node scripts/testing/run-settings-preview-about-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <path> --focus-safe-helper <path> --artifacts-dir /private/tmp/fluentread-settings-preview-about`。该专项在独立后台 Edge 中检查桌面左侧预览、右侧设置，1024/820/390px 的预览在上、设置在下及无横向溢出；验证实时预览、关于页已移除核心体验介绍且品牌区铺满、开源项目和问题反馈下方跨两列微信交流按钮和联系二维码弹窗、赞赏码在当前页弹窗放大、关闭按钮/遮罩/Escape 关闭与焦点返回、窄屏浅深色和七种界面语言。可用 `--suite about` 或 `--suite writing` 限定本次相关范围；关于页专项还检查 1440/1024/820/390px 的浅深色布局。它不请求模型、不打开外部赞赏服务，也不代表 Firefox 实机验证。
+真实浏览器验证加载生产产物 `.output/chrome-mv3`，使用隔离临时 profile 与不抢焦点的 CDP 后台模式，覆盖桌面 1440px 与移动端 390px 浅深色排版、配置持久化、快捷呼出/重复快捷键收起、通用页自动卸载与原编辑器焦点/选区归还，以及零 FluentRead 运行时控制台错误/告警。以上为验收范围，实测结果以对应报告与截图为准。
 

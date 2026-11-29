@@ -1,103 +1,193 @@
 /**
  * @file src/app/background/writingRuntime.ts
  * 文件职责：将写作后台接入已有配置、模型用量与浏览器生命周期。
- * 主要内容：装配端口、服务和只读学习记忆，顶层页面使用浏览器提供的同源标签地址识别页内导航后的写作场景，子框架保留自身地址；按可信发送者隔离隐私窗口，配置变更、网站停用、标签关闭或导航时取消生成。
+ * 主要内容：装配流式端口与生成运行时；顶层页面在 tab.url 缺失时安全回退 sender.url，有 tab.url 时校验同源路由；仅在页面开始加载或 origin+pathname 实际变化时取消标签任务，忽略 Gmail/GitHub 查询参数或哈希变更；直接比对写作相关字段替代全量配置归一化与哈希计算，并在卸载时完整注销全部四类监听器。
  * 模块边界：只负责组合，不读取网页，不实现提示词和编辑器写回。
  */
-import {normalizeConfig, type Config} from '@/src/core/config/model';
+import type {Config} from '@/src/core/config/model';
 import {isWritingEligibleUrl} from '@/src/core/config/writing';
 import browser from 'webextension-polyfill';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
 import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 import {createWritingHandler, type WritingSender} from '@/src/features/writing-assistant/background';
 import {createWritingRuntime} from '@/src/services/writing/runtime';
-import {createLearningMemoryRecall} from '@/src/services/harness/memoryRecall';
-import {learningMemoryRepository} from '@/src/platform/storage/learningMemoryRepository';
 import {getModelUsageRepository} from '@/src/platform/storage/modelUsageRepository';
 import {resolveWritingReadiness} from '@/src/core/config/writingReadiness';
 import {getHarnessModelInputKey} from '@/src/services/harness/modelGateway';
-import {toPublicConfig} from '@/src/services/config/history';
 import {services} from '@/src/core/config/catalog';
 import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
-import {sha256Hex} from '@/src/shared/function/sha256';
 
 function resolveWritingSenderUrl(sender: WritingSender): string {
     if (sender.frameId !== 0) {
         if (sender.tab?.url && !isWritingEligibleUrl(sender.tab.url)) return '';
         return sender.url || '';
     }
+    if (sender.tab?.url === undefined) return sender.url || '';
     try {
         // MessageSender.url 可能仍是内容脚本初次注入时的地址，标签地址才反映 GitHub 页内导航后的当前路由。
-        const page = new URL(sender.tab?.url || '');
+        const page = new URL(sender.tab.url);
         return page.origin === new URL(sender.url || '').origin ? page.href : '';
     } catch { return ''; }
 }
 
+function routeKey(url: string): string {
+    try {
+        const parsed = new URL(url);
+        return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+        return url;
+    }
+}
+
 export function installWritingBackgroundRuntime(): () => void {
+    const tabRoutes = new Map<number, string>();
     const handler = createWritingHandler({
-        extensionId: browser.runtime.id, optionsUrl: browser.runtime.getURL('options.html'), ready: configReady,
+        extensionId: browser.runtime.id,
+        optionsUrl: browser.runtime.getURL('options.html'),
+        ready: configReady,
         eligibility: sender => {
             const resolvedUrl = resolveWritingSenderUrl(sender);
             if (!isWritingEligibleUrl(resolvedUrl)) return '写作助手仅支持常规网页（HTTP/HTTPS）';
             if (!config.on || !config.writing.enabled) return '写作助手已停用';
             const domains = [...config.disabledExtensionDomains, ...config.writing.disabledDomains];
-            if (isExtensionDisabledOnSite(sender.url!, domains) || isExtensionDisabledOnSite(sender.tab?.url || '', domains)) return '当前网站已禁用写作助手';
+            if (isExtensionDisabledOnSite(sender.url!, domains) || isExtensionDisabledOnSite(sender.tab?.url || '', domains)) {
+                return '当前网站已禁用写作助手';
+            }
             return undefined;
         },
-        run: (request, signal, progress, sender) => {
+        run: (request, signal, progress, _sender, onActivity) => {
             const generation = getModelUsageRepository().captureGeneration();
             return createWritingRuntime(() => config, event => {
                 void getModelUsageRepository().recordMany([event], generation).catch(() => undefined);
-            }, {recall: createLearningMemoryRecall(learningMemoryRepository)})(request, signal, progress, Boolean(sender.tab?.incognito || browser.extension.inIncognitoContext));
+            })(request, signal, progress, onActivity);
         },
     });
-    browser.runtime.onConnect.addListener(port => handler.connect(port));
+
+    const onConnect = (port: browser.Runtime.Port) => {
+        const tabId = port.sender?.tab?.id;
+        if (typeof tabId === 'number') {
+            const currentUrl = port.sender?.tab?.url ?? port.sender?.url;
+            if (currentUrl) tabRoutes.set(tabId, routeKey(currentUrl));
+        }
+        handler.connect(port);
+    };
+
     const configurationKeys = (next: Config) => {
         const {service, model} = resolveWritingReadiness(next, false);
         const modelKey = getHarnessModelInputKey(next, service, model);
+        const activeProvider = next.customOpenAIProviders.find(item => item.id === service);
+        const providerSummary = activeProvider
+            ? [activeProvider.id, activeProvider.endpoint, activeProvider.models]
+            : null;
         return {
-            general: JSON.stringify([next.on, next.to, next.harness.memoryEnabled,
-                {...next.writing, service: undefined, model: undefined, referenceLanguage: undefined, writingHotkey: undefined}, next.disabledExtensionDomains, modelKey]),
-            // 忠实翻译使用请求内冻结的语言和草稿，不读取风格、记忆或全局目标等无关偏好。
-            translation: JSON.stringify([next.on, next.writing.enabled, next.writing.disabledDomains, next.disabledExtensionDomains, modelKey]),
-            // 面板会观察全部代理和自定义服务；摘要只用于本地检测，不能传给内容页。
-            publicInputs: sha256Hex(JSON.stringify([service, model, next.proxy, next.customOpenAIProviders,
+            general: JSON.stringify([
+                next.on,
+                next.to,
+                next.writing.enabled,
+                next.writing.language,
+                next.writing.length,
+                next.writing.tone,
+                next.writing.customPrompt,
+                next.writing.disabledDomains,
+                next.disabledExtensionDomains,
+                modelKey,
+            ]),
+            // 忠实翻译使用请求内冻结的语言和草稿，不读取语气、篇幅、默认要求或全局目标等无关偏好。
+            translation: JSON.stringify([
+                next.on,
+                next.writing.enabled,
+                next.writing.disabledDomains,
+                next.disabledExtensionDomains,
+                modelKey,
+            ]),
+            publicInputs: JSON.stringify([
+                service,
+                model,
+                next.proxy[service] ?? '',
+                providerSummary,
                 service === services.deepseek && isModelThinkingEnabled(next.modelThinking, service, model),
-                next.on, next.writing.enabled, next.writing.disabledDomains, next.disabledExtensionDomains])),
+                next.on,
+                next.writing.enabled,
+                next.writing.disabledDomains,
+                next.disabledExtensionDomains,
+            ]),
+            publicSnapshot: JSON.stringify([
+                next.on,
+                next.to,
+                next.service,
+                next.model,
+                next.customModel,
+                next.proxy,
+                next.modelThinking,
+                next.writing,
+                next.disabledExtensionDomains,
+                next.customOpenAIProviders.map(item => [item.id, item.endpoint, item.models]),
+            ]),
             target: next.to,
         };
     };
-    const publicTranslationKey = (next: Config) => {
-        const publicConfig = normalizeConfig(toPublicConfig(next));
-        const {service, model} = resolveWritingReadiness(publicConfig, false);
-        return JSON.stringify([publicConfig.on, publicConfig.writing.enabled, publicConfig.writing.disabledDomains,
-            publicConfig.disabledExtensionDomains, getHarnessModelInputKey(publicConfig, service, model),
-            service, model, publicConfig.proxy, publicConfig.token, publicConfig.customOpenAIProviders,
-            service === services.deepseek && isModelThinkingEnabled(publicConfig.modelThinking, service, model)]);
-    };
+
     let previous = configurationKeys(config);
-    let previousPublic = publicTranslationKey(config);
     let revision = 0;
-    subscribeConfig(next => {
+    const unsubscribeConfig = subscribeConfig(next => {
         const current = configurationKeys(next);
         const prior = previous;
         previous = current;
         const ownerChanged = current.publicInputs !== prior.publicInputs;
+        const snapshotChanged = current.publicSnapshot !== prior.publicSnapshot;
         const changed = current.general !== prior.general;
-        if (!changed && !ownerChanged) return;
+        if (!changed) {
+            if (snapshotChanged) revision++;
+            return;
+        }
         const owner = ++revision;
-        const publicTranslation = publicTranslationKey(next);
-        const priorPublic = previousPublic;
-        previousPublic = publicTranslation;
-        if (changed) {
-            if (current.translation !== prior.translation) handler.cancelAll(undefined,
-                publicTranslation === priorPublic ? () => owner === revision
-                    && configurationKeys(config).translation === current.translation
-                    && publicTranslationKey(config) === publicTranslation : undefined);
-            else handler.cancelAll(request => request.intent !== 'translate' || (request.language === 'target' && current.target !== prior.target));
+        if (current.translation !== prior.translation) {
+            handler.cancelAll(
+                undefined,
+                !ownerChanged
+                    ? () => {
+                        const latest = configurationKeys(config);
+                        return owner === revision
+                            && latest.translation === current.translation
+                            && latest.publicInputs === current.publicInputs;
+                    }
+                    : undefined,
+            );
+        } else {
+            handler.cancelAll(request => request.intent !== 'translate' || (request.language === 'target' && current.target !== prior.target));
         }
     });
-    browser.tabs.onRemoved.addListener(tabId => handler.cancelTab(tabId));
-    browser.tabs.onUpdated.addListener((tabId, change) => { if (change.status === 'loading' || change.url) handler.cancelTab(tabId); });
-    return () => handler.cancelAll();
+
+    const onTabRemoved = (tabId: number) => {
+        tabRoutes.delete(tabId);
+        handler.cancelTab(tabId);
+    };
+    const onTabUpdated = (tabId: number, change: browser.Tabs.OnUpdatedChangeInfoType) => {
+        if (change.status === 'loading') {
+            if (change.url) tabRoutes.set(tabId, routeKey(change.url));
+            handler.cancelTab(tabId);
+            return;
+        }
+        if (change.url) {
+            const nextRoute = routeKey(change.url);
+            const prevRoute = tabRoutes.get(tabId);
+            tabRoutes.set(tabId, nextRoute);
+            if (prevRoute === undefined || prevRoute !== nextRoute) {
+                handler.cancelTab(tabId);
+            }
+        }
+    };
+
+    browser.runtime.onConnect.addListener(onConnect);
+    browser.tabs.onRemoved.addListener(onTabRemoved);
+    browser.tabs.onUpdated.addListener(onTabUpdated);
+
+    return () => {
+        browser.runtime.onConnect.removeListener(onConnect);
+        browser.tabs.onRemoved.removeListener(onTabRemoved);
+        browser.tabs.onUpdated.removeListener(onTabUpdated);
+        unsubscribeConfig();
+        tabRoutes.clear();
+        handler.cancelAll();
+    };
 }

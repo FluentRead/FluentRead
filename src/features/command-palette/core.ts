@@ -17,6 +17,7 @@ export type CommandPaletteActionId =
     | 'open-document-translation'
     | 'open-learning-center'
     | 'open-settings'
+    | 'open-writing-assistant'
     | 'toggle-floating-ball'
     | 'toggle-smart-highlight'
     | 'toggle-writing-assistant';
@@ -61,12 +62,14 @@ export interface CommandCatalogContext {
     readonly canSmartHighlight: boolean;
     readonly canSwitchVideoSubtitleMode?: boolean;
     readonly videoSubtitleModeLabel?: string;
+    readonly canOpenWritingAssistant?: boolean;
     readonly shortcuts?: Partial<{
         readonly fullPage: string;
         readonly section: string;
         readonly area: string;
         readonly smartHighlight: string;
         readonly videoSubtitleMode: string;
+        readonly writingHotkey: string;
     }>;
 }
 
@@ -318,6 +321,15 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             description: t('commandPalette.action.openSettingsDesc'),
             keywords: ['完整设置', '设置中心', '偏好设置', 'shezhi', 'settings', 'options', 'preferences', 'config'],
         },
+        ...(context.canOpenWritingAssistant !== undefined ? [{
+            id: 'open-writing-assistant' as const,
+            category: 'workspace' as const,
+            title: t('inputWriting.writing.commandOpen'),
+            description: t('inputWriting.writing.commandOpenDesc'),
+            keywords: ['打开写作助手', '写作助手', '写回复', '润色', '起草', 'xiezuozhushou', 'dakaixiezuo', 'writing', 'assistant', 'compose', 'draft', 'reply', 'polish'],
+            shortcut: context.shortcuts?.writingHotkey,
+            available: context.canOpenWritingAssistant,
+        }] : []),
         {
             id: 'toggle-floating-ball',
             category: 'toggle',

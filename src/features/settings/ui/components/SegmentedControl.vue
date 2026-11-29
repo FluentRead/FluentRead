@@ -129,7 +129,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
 }
 
 .segmented-control.compact { padding: 3px; border-radius: var(--fr-control-radius, 8px); }
-.segmented-control.compact button { min-height: 30px; padding: 4px 12px; border-radius: var(--fr-radius-xs, 6px); font-size: var(--fr-text-sm, 12px); font-weight: 500; }
+.segmented-control.compact button { min-height: 30px; padding: 4px 7px; border-radius: var(--fr-radius-xs, 6px); font-size: var(--fr-text-sm, 12px); font-weight: 500; }
 
 .segmented-control button:hover:not(:disabled) { color: var(--ink); }
 .segmented-control button.active {

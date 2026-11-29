@@ -47,6 +47,9 @@ vi.mock('@/src/features/writing-assistant/public', () => ({
     mountWritingAssistant: () => {mocks.writingMounted = true; mocks.mountWriting();},
     unmountWritingAssistant: () => {mocks.writingMounted = false; mocks.unmountWriting();},
     isWritingAssistantMounted: () => mocks.writingMounted,
+    isWritingAssistantActiveOnGenericPage: () => mocks.writingMounted,
+    openWritingAssistantForActiveEditor: vi.fn(async () => false),
+    mountWritingShortcut: vi.fn(() => () => undefined),
 }));
 // 本测试只验证组合层生命周期，个人校订的 Vue UI 与页面端口由其专项覆盖。
 vi.mock('@/src/app/content/personalCorrections', () => ({

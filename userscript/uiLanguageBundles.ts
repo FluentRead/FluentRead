@@ -123,6 +123,8 @@ export const ensureUiLanguageBundle: EnsureUiLanguageBundle = (value) => {
     return request;
 };
 
+export const prepareUiLanguageBundleForBoot: EnsureUiLanguageBundle = ensureUiLanguageBundle;
+
 export const renderWithUiLanguageBundle: typeof RenderWithUiLanguageBundle = (language, render) => {
     render();
     if (hasUiLanguageBundle(normalizeUiLanguage(language))) return;

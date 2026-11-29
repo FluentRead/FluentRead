@@ -51,7 +51,7 @@ import '@/src/features/settings/ui/settings-page.css'
 import {createUiI18nPlugin} from '@/src/ui/i18n'
 import '@/src/ui/styles/interface-skins.css'
 import {config, configReady, getConfigHydrationStatus, subscribeConfig} from '@/src/services/config/store'
-import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles'
+import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles'
 
 const ELEMENT_COMPONENTS: Component[] = [
   ElButton,
@@ -127,7 +127,7 @@ export async function mountOptionsApp(selector: string): Promise<void> {
     do {
       const language = config.uiLanguage, font = config.interfaceFont
       await Promise.all([
-        language === preparedLanguage ? undefined : ensureUiLanguageBundle(language),
+        language === preparedLanguage ? undefined : prepareUiLanguageBundleForBoot(language),
         font === preparedFont ? undefined : prepareInterfaceFont(font),
       ])
       if (exited) return

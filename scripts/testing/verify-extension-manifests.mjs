@@ -187,11 +187,18 @@ function verifySharedFrameEntrypoint(manifest, files, browser) {
         `${browser} 网易邮箱必须继续匹配 about:blank 正文子 frame`);
 }
 
-const FRAME_SCRIPT_FILES = ['content', 'neteaseMailFrame', 'supportedFrame'].map(name => `content-scripts/${name}.js`);
+const SHARED_CONTENT_SCRIPT_ESM_ENTRIES = [
+    'content-scripts/chunks/content.esm.js',
+    'content-scripts/chunks/supportedFrame.esm.js',
+    'content-scripts/chunks/neteaseMailFrame.esm.js',
+    'content-scripts/chunks/videoSubtitleFrame.esm.js',
+];
+const SHARED_CONTENT_SCRIPT_WAR_PATTERN = 'content-scripts/chunks/*.js';
 const NETEASE_FRAME_MATCHES = ['https://*.mail.126.com/*', 'https://*.mail.163.com/*', 'https://*.mail.yeah.net/*'];
 
-async function readFrameScripts(directory) {
-    return Object.fromEntries(await Promise.all(FRAME_SCRIPT_FILES.map(async file =>
+async function readFrameScripts(directory, files) {
+    const scriptFiles = files.filter(file => /^content-scripts\/(?:chunks\/)?[^/]+\.js$/u.test(file));
+    return Object.fromEntries(await Promise.all(scriptFiles.map(async file =>
         [file, await readFile(path.join(directory, file), 'utf8')])));
 }
 
@@ -201,9 +208,43 @@ function resourcePatternMatches(pattern, resource) {
     return new RegExp(`^${escaped}$`, 'u').test(resource);
 }
 
+/** 校验共享 ESM 内容脚本分块：4 个 ESM 入口完整、WAR 稳定公开且不存在 :html:wxt: 命名空间泄漏。 */
+export function verifySharedContentScriptChunks(manifest, files, scripts, browser) {
+    const resources = manifest.web_accessible_resources;
+    assert(Array.isArray(resources), `${browser} 缺少共享内容脚本 chunks 的 web_accessible_resources 声明`);
+    if (manifest.manifest_version === 3) {
+        const chunkRules = resources.filter(rule => typeof rule === 'object' && rule !== null
+            && Array.isArray(rule.resources) && rule.resources.includes(SHARED_CONTENT_SCRIPT_WAR_PATTERN));
+        assert(chunkRules.length >= 1, `${browser} MV3 web_accessible_resources 缺少 ${SHARED_CONTENT_SCRIPT_WAR_PATTERN}`);
+        assert(chunkRules.every(rule => rule.use_dynamic_url !== true),
+            `${browser} MV3 ${SHARED_CONTENT_SCRIPT_WAR_PATTERN} 不得启用 use_dynamic_url: true`);
+        assert(chunkRules.some(rule => Array.isArray(rule.matches) && rule.matches.includes('<all_urls>')),
+            `${browser} MV3 ${SHARED_CONTENT_SCRIPT_WAR_PATTERN} 必须匹配 <all_urls>`);
+    } else {
+        const flatResources = resources.flatMap(rule => typeof rule === 'string'
+            ? [rule]
+            : Array.isArray(rule?.resources) ? rule.resources : []);
+        assert(flatResources.includes(SHARED_CONTENT_SCRIPT_WAR_PATTERN),
+            `${browser} MV2 web_accessible_resources 缺少 ${SHARED_CONTENT_SCRIPT_WAR_PATTERN}`);
+    }
+    for (const esmEntry of SHARED_CONTENT_SCRIPT_ESM_ENTRIES) {
+        assert(files.includes(esmEntry), `${browser} 缺少共享内容脚本 ESM 入口：${esmEntry}`);
+        const entrySource = scripts[esmEntry];
+        assert(typeof entrySource === 'string' && /(?:export\s*\{[^}]*\b__fluentReadBoot\b[^}]*\}|export\s+(?:async\s+)?function\s+__fluentReadBoot\b)/u.test(entrySource),
+            `${browser} 共享内容脚本 ESM 入口缺少 __fluentReadBoot 导出（可能被 preserveEntrySignatures=false 摇树删除）：${esmEntry}`);
+    }
+    const chunkFiles = files.filter(file => /^content-scripts\/chunks\/[^/]+\.js$/u.test(file));
+    for (const chunkFile of chunkFiles) {
+        const source = scripts[chunkFile];
+        assert(typeof source === 'string', `${browser} 缺少共享内容脚本 chunk 源码：${chunkFile}`);
+        assert(!source.includes(':html:wxt:'), `${browser} 共享内容脚本 chunk 残留错误事件命名空间 :html:wxt:（${chunkFile}）`);
+    }
+}
+
 /** 校验实际入口的 Shadow UI CSS 依赖；无 UI 的共用 frame 不应生成或公开多余样式。 */
 export function verifyFrameUiStyles(manifest, files, scripts, browser) {
     verifySharedFrameEntrypoint(manifest, files, browser);
+    verifySharedContentScriptChunks(manifest, files, scripts, browser);
     const entries = manifest.content_scripts ?? [];
     const resources = manifest.web_accessible_resources;
     assert(Array.isArray(resources), `${browser} 缺少 UI CSS 可访问资源声明`);
@@ -253,15 +294,20 @@ export function verifyFrameUiStyles(manifest, files, scripts, browser) {
     const supported = entries.find(entry => entry.js?.includes('content-scripts/supportedFrame.js'));
     assert(!supported.css?.length && supported.match_origin_as_fallback !== true,
         `${browser} 共用子 frame 不应自动注入 CSS 或扩大来源匹配`);
-    const source = scripts['content-scripts/supportedFrame.js'];
-    assert(typeof source === 'string' && files.includes(supportedCss)
-        && /\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u.test(source),
+    const loaderSource = scripts['content-scripts/supportedFrame.js'];
+    const esmSource = scripts['content-scripts/chunks/supportedFrame.esm.js'];
+    assert(typeof loaderSource === 'string' && !loaderSource.includes('__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__'),
+        `${browser} 共用子 frame 加载器缺失或残留只写全局 __FLUENTREAD_SUPPORTED_FRAME_CSS_URL__`);
+    assert(typeof esmSource === 'string' && files.includes(supportedCss)
+        && /\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u.test(esmSource),
         `${browser} 共用子 frame 缺少 edX 学习面板样式或实际加载地址`);
-    const cssLiterals = [...source.matchAll(/(["'`])(\/?content-scripts\/[^"'`\s]+\.css)\1/gu)]
+    const combinedSupportedSource = `${loaderSource}\n${esmSource}`;
+    const cssLiterals = [...combinedSupportedSource.matchAll(/(["'`])(\/?content-scripts\/[^"'`\s]+\.css)\1/gu)]
         .map(match => match[2].replace(/^\//u, ''));
     assert(cssLiterals.every(url => url === supportedCss)
-        && !source.includes('WXT Shadow Root Reset') && !source.includes('wxt-shadow-root-document-styles')
-        && !source.includes('Failed to load styles @'), `${browser} 共用子 frame 保留了未消费的 UI CSS 加载路径`);
+        && !combinedSupportedSource.includes('WXT Shadow Root Reset')
+        && !combinedSupportedSource.includes('wxt-shadow-root-document-styles')
+        && !combinedSupportedSource.includes('Failed to load styles @'), `${browser} 共用子 frame 保留了未消费的 UI CSS 加载路径`);
     const [edxRule, ...duplicateRules] = cssRules(supportedCss);
     if (manifest.manifest_version === 3) {
         assert(edxRule && typeof edxRule === 'object' && !duplicateRules.length && edxRule.resources.includes(supportedCss)
@@ -329,8 +375,8 @@ async function main() {
     const [chromeBackground, firefoxBackground, chromeFrameScripts, firefoxFrameScripts] = await Promise.all([
         readBackgroundBundle(chromeDir, chromeManifest),
         readBackgroundBundle(firefoxDir, firefoxManifest),
-        readFrameScripts(chromeDir),
-        readFrameScripts(firefoxDir),
+        readFrameScripts(chromeDir, chromeFiles),
+        readFrameScripts(firefoxDir, firefoxFiles),
     ]);
     const [chromeMetadataLocales, firefoxMetadataLocales] = await Promise.all([
         verifyLocalizedExtensionMetadata(chromeDir, chromeManifest),

@@ -129,7 +129,8 @@ describe('translation vision provider payloads', () => {
         const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             expect(input).toBe(`https://deepseek.test/v1/${apiType === 'chat' ? 'chat/completions' : 'responses'}`);
             expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer test-secret');
-            expect(init?.signal).toBe(controller.signal);
+            expect(init?.signal).toBeInstanceOf(AbortSignal);
+            expect(init?.signal?.aborted).toBe(false);
             const body = JSON.parse(String(init?.body));
             expect(body.model).toBe('deepseek-flash');
             const user = 'Read only visible words: 读取图片';

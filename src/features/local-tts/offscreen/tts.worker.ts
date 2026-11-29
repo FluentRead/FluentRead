@@ -37,6 +37,12 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+function isLocalCacheError(error: unknown): boolean {
+    if (errorMessage(error).includes('本地 TTS 缓存')) return true;
+    const cause = typeof error === 'object' && error !== null ? (error as {cause?: unknown}).cause : undefined;
+    return cause !== undefined && errorMessage(cause).includes('本地 TTS 缓存');
+}
+
 function retryWithCpuError(error: unknown): Error & {retryWithCpu: true} {
     const wrapped = error instanceof Error ? error : new Error(errorMessage(error));
     return Object.assign(wrapped, {retryWithCpu: true as const});
@@ -133,8 +139,9 @@ async function createModel(device: LocalTtsDevice): Promise<KokoroTTS> {
         voicePath: LOCAL_TTS_VOICE_PATH,
     });
     const wasm = kokoroTransformersEnv.backends.onnx.wasm;
-    return paceLocalInitialization(() => wasm
-        ? withCompressedWasmBinary(wasm, resolveOnnxWasmAssetPaths(extensionUrl).wasm, create)
+    const wasmUrl = resolveOnnxWasmAssetPaths(extensionUrl).wasm;
+    return paceLocalInitialization(() => wasm && wasmUrl.split(/[?#]/, 1)[0]!.endsWith('.gz')
+        ? withCompressedWasmBinary(wasm, wasmUrl, create)
         : create());
 }
 
@@ -172,7 +179,7 @@ async function getModel(): Promise<KokoroTTS> {
     try {
         return await loadModel(preferred);
     } catch (error) {
-        if (preferred !== 'webgpu' && localWasmThreads() === 1) throw error;
+        if (isLocalCacheError(error) || (preferred !== 'webgpu' && localWasmThreads() === 1)) throw error;
         // GPU 初始化可能已污染当前 ORT runtime；外层必须重建 Worker 后再尝试 CPU。
         gpuUnavailable = true;
         throw retryWithCpuError(error);
@@ -296,7 +303,7 @@ async function synthesize(request: WorkerRequest): Promise<{audio: ArrayBuffer; 
     try {
         return await synthesizeWithModel(model, text, voice, speed);
     } catch (error) {
-        if (backend !== 'webgpu') throw error;
+        if (backend !== 'webgpu' || isLocalCacheError(error)) throw error;
         // 局部 chunks 只存在于上一次调用的栈中；释放 GPU session 后从整段文本重试一次。
         gpuUnavailable = true;
         await disposeModel();

@@ -12,6 +12,9 @@ describe('配置差异预览', () => {
         expect(group(buildConfigDiff({toolbarClickAction: 'popup'}, {toolbarClickAction: 'translate'}), 'general')?.changes).toEqual([
             {key: 'toolbarClickAction', label: '工具栏图标点击行为', before: '打开快捷面板', after: '翻译/显示原文'},
         ]);
+        expect(group(buildConfigDiff({uiLanguage: 'zh-CN'}, {uiLanguage: 'zh-TW'}), 'general')?.changes).toEqual([
+            {key: 'uiLanguage', label: '界面语言', before: '中文', after: '繁體中文'},
+        ]);
     });
     it('用可读选项展示侧边栏范围', () => {
         const result = buildConfigDiff({translationSidepanelScope: 'tab'}, {translationSidepanelScope: 'window'});

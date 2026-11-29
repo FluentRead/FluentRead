@@ -111,6 +111,62 @@ export const translationLoadingStyleOptions = [
     labelKey: 'settings.advanced.translationLoadingStyle.signal.label',
     descriptionKey: 'settings.advanced.translationLoadingStyle.signal.description',
   },
+  {
+    value: 'star',
+    label: '闪耀星星',
+    description: '金色五角星伴随微光轻晃闪烁，为等待增添明快星意',
+    labelKey: 'settings.advanced.translationLoadingStyle.star.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.star.description',
+  },
+  {
+    value: 'rainbow',
+    label: '彩虹桥',
+    description: '四色彩虹弧线由内而外依次舒展，轻快又充满色彩',
+    labelKey: 'settings.advanced.translationLoadingStyle.rainbow.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.rainbow.description',
+  },
+  {
+    value: 'prism',
+    label: '彩虹光环',
+    description: '七彩光谱圆环流转旋转，中心棱光随之微闪',
+    labelKey: 'settings.advanced.translationLoadingStyle.prism.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.prism.description',
+  },
+  {
+    value: 'windmill',
+    label: '彩色风车',
+    description: '四片彩色风叶轻快旋转，像微风吹过的小玩具',
+    labelKey: 'settings.advanced.translationLoadingStyle.windmill.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.windmill.description',
+  },
+  {
+    value: 'sakura',
+    label: '樱花旋转',
+    description: '五瓣樱花携金色花蕊缓缓旋动，轻盈柔和',
+    labelKey: 'settings.advanced.translationLoadingStyle.sakura.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.sakura.description',
+  },
+  {
+    value: 'heart',
+    label: '心动节拍',
+    description: '玫红爱心按心跳节奏轻跃，伴随柔和光圈扩散',
+    labelKey: 'settings.advanced.translationLoadingStyle.heart.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.heart.description',
+  },
+  {
+    value: 'candy',
+    label: '糖果彩豆',
+    description: '三颗糖果色小圆豆依次弹跳，色彩俏皮活泼',
+    labelKey: 'settings.advanced.translationLoadingStyle.candy.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.candy.description',
+  },
+  {
+    value: 'aurora',
+    label: '极光流转',
+    description: '青蓝与紫罗兰极光环绕星芒旋转，梦幻静谧',
+    labelKey: 'settings.advanced.translationLoadingStyle.aurora.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.aurora.description',
+  },
 ] as const
 
 export type TranslationLoadingStyle = typeof translationLoadingStyleOptions[number]['value']

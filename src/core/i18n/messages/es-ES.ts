@@ -36,6 +36,7 @@ import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
+import {translationLoadingStylesMessages} from './translationLoadingStyles';
 
 import countForms from './count-forms.json';
 
@@ -47,6 +48,7 @@ export const esESMessages = {
     "toolbar.openPopup": "Abrir panel rápido",
     ...toolbarActionMessages['es-ES'],
     ...inputWritingMessages['es-ES'],
+    ...translationLoadingStylesMessages['es-ES'],
     "settings.backup.includeContext": "Incluir el contexto del vocabulario",
     "feedback.serviceHint": "Revisa la conexión o el modelo del servicio seleccionado e inténtalo de nuevo.",
     "feedback.retryHint": "Vuelve a intentarlo en un momento. Se conservarán el texto original y la selección.",

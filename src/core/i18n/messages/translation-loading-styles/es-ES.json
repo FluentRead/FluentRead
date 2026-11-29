@@ -1,0 +1,18 @@
+{
+  "settings.advanced.translationLoadingStyle.star.label": "Estrella dorada",
+  "settings.advanced.translationLoadingStyle.star.description": "Una estrella dorada de cinco puntas centellea con pequeñas chispas para alegrar la espera.",
+  "settings.advanced.translationLoadingStyle.rainbow.label": "Arcoíris",
+  "settings.advanced.translationLoadingStyle.rainbow.description": "Cuatro arcos de colores florecen en secuencia hacia afuera con un ritmo alegre.",
+  "settings.advanced.translationLoadingStyle.prism.label": "Anillo arcoíris",
+  "settings.advanced.translationLoadingStyle.prism.description": "Un anillo multicolor gira con fluidez alrededor de un destello prismático central.",
+  "settings.advanced.translationLoadingStyle.windmill.label": "Molinete de colores",
+  "settings.advanced.translationLoadingStyle.windmill.description": "Cuatro aspas coloridas giran con soltura como un pequeño molinete al viento.",
+  "settings.advanced.translationLoadingStyle.sakura.label": "Flor de cerezo",
+  "settings.advanced.translationLoadingStyle.sakura.description": "Una flor de cerezo rosa de cinco pétalos gira suavemente alrededor de un centro dorado.",
+  "settings.advanced.translationLoadingStyle.heart.label": "Latido",
+  "settings.advanced.translationLoadingStyle.heart.description": "Un corazón rosa late en un doble pulso vivo acompañado de un suave halo luminoso.",
+  "settings.advanced.translationLoadingStyle.candy.label": "Caramelos saltarines",
+  "settings.advanced.translationLoadingStyle.candy.description": "Tres bolitas brillantes de colores pastel rebotan por turno con un toque divertido.",
+  "settings.advanced.translationLoadingStyle.aurora.label": "Brillo boreal",
+  "settings.advanced.translationLoadingStyle.aurora.description": "Una aurora turquesa y violeta gira suavemente alrededor de un núcleo luminoso."
+}

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 界面设置中的 15 种翻译加载动画及末尾“无”、逐句高亮关闭选项的真实浏览器专项。
+ * 界面设置中的 23 种翻译加载动画及末尾“无”、逐句高亮关闭选项的真实浏览器专项。
  *
  * 本脚本只在测试页的 document_start 阶段临时包装 attachShadow，保存 closed
  * ShadowRoot 的页内句柄；产品代码仍使用 mode: closed。动画断言同时读取
@@ -47,7 +47,7 @@ fs.mkdirSync(artifactsDir, {recursive: true});
 const {chromium} = require(path.join(playwrightRoot, 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(focusHelper);
 
-const EXPECTED_STYLE_COUNT = 15;
+const EXPECTED_STYLE_COUNT = 23;
 const STYLE_MARKER_RULE = '.fr-loading-visual { outline: 0.123px solid rgb(1, 2, 3); }';
 
 function sleep(milliseconds) {
@@ -185,7 +185,7 @@ async function readProbe(page) {
 
 function assertPreviewCount(state, phase) {
   if (!state || state.totalClosedRoots !== EXPECTED_STYLE_COUNT || state.previews.length !== EXPECTED_STYLE_COUNT) {
-    throw new Error(`${phase} 没有唯一的 15 个 closed ShadowRoot 预览：${JSON.stringify({
+    throw new Error(`${phase} 没有唯一的 ${EXPECTED_STYLE_COUNT} 个 closed ShadowRoot 预览：${JSON.stringify({
       totalClosedRoots: state?.totalClosedRoots,
       previewCount: state?.previews?.length,
       attachShadowCalls: state?.attachShadowCalls,
@@ -193,7 +193,7 @@ function assertPreviewCount(state, phase) {
   }
   const styles = state.previews.map(item => item.style);
   if (new Set(styles).size !== EXPECTED_STYLE_COUNT || styles.some(value => !value)) {
-    throw new Error(`${phase} 15 种预览样式标识不唯一：${JSON.stringify(styles)}`);
+    throw new Error(`${phase} ${EXPECTED_STYLE_COUNT} 种预览样式标识不唯一：${JSON.stringify(styles)}`);
   }
 }
 
@@ -255,8 +255,8 @@ async function selectInterfacePage(page, timeoutMs) {
   const picker = section.locator('.loading-style-picker');
   await picker.waitFor({state: 'visible', timeout: timeoutMs});
   await picker.scrollIntoViewIfNeeded();
-  await page.waitForFunction(() => document.querySelectorAll('.loading-style-picker .fluent-read-loading').length === 15,
-    undefined, {timeout: timeoutMs});
+  await page.waitForFunction(expected => document.querySelectorAll('.loading-style-picker .fluent-read-loading').length === expected,
+    EXPECTED_STYLE_COUNT, {timeout: timeoutMs});
   return {section, picker};
 }
 
@@ -270,7 +270,7 @@ async function sharedStylesheetEvidence(page, context, extensionOrigin, optionsP
     throw new Error(`首个 Document 没有使用单一 adoptedStyleSheet：${JSON.stringify({firstSheetCount, firstStyleCount})}`);
   }
   const sameWithinDocument = firstSheets.every(sheet => sheet === firstSheets[0]);
-  if (!sameWithinDocument) throw new Error('15 个预览没有共享同一个 Document CSSStyleSheet');
+  if (!sameWithinDocument) throw new Error(`${EXPECTED_STYLE_COUNT} 个预览没有共享同一个 Document CSSStyleSheet`);
 
   const secondPage = await newPageWithoutForeground(context, timeoutMs);
   try {
@@ -382,14 +382,19 @@ async function main() {
     report.focusPolicy = launched.focusPolicy;
     report.windowPlacement = launched.windowPlacement;
     const context = launched.context;
+    let loadedExtensionId = null;
     if (browserPath.includes('Google Chrome')) {
       const session = await context.browser().newBrowserCDPSession();
-      await session.send('Extensions.loadUnpacked', {path: extensionDir});
+      const loaded = await session.send('Extensions.loadUnpacked', {path: extensionDir});
+      loadedExtensionId = loaded?.id || null;
       await session.detach();
     }
-    const worker = context.serviceWorkers().find(candidate => candidate.url().startsWith('chrome-extension://'))
-      || await context.waitForEvent('serviceworker', {timeout, predicate: candidate => candidate.url().startsWith('chrome-extension://')});
-    const extensionOrigin = `chrome-extension://${new URL(worker.url()).host}`;
+    const isTargetWorker = candidate => loadedExtensionId
+      ? candidate.url().startsWith(`chrome-extension://${loadedExtensionId}/`)
+      : candidate.url().startsWith('chrome-extension://');
+    const worker = context.serviceWorkers().find(isTargetWorker)
+      || await context.waitForEvent('serviceworker', {timeout, predicate: isTargetWorker});
+    const extensionOrigin = `chrome-extension://${loadedExtensionId || new URL(worker.url()).host}`;
     page = await newPageWithoutForeground(context, timeout);
     attachDiagnostics(page, report.consoleErrors);
     await installClosedRootProbe(page);
@@ -400,7 +405,7 @@ async function main() {
     await page.goto(pageUrl.toString(), {waitUntil: 'domcontentloaded', timeout});
     let {section, picker} = await selectInterfacePage(page, timeout);
     const choices = await picker.locator('input[type="radio"]').evaluateAll(inputs => inputs.map(input => ({value: input.value, disabled: input.disabled})));
-    if (choices.length !== 16 || choices.at(-1).value !== 'none' || choices.some(item => item.disabled)) throw new Error('动画选择器必须有 16 项，最后为可操作的“无”');
+    if (choices.length !== EXPECTED_STYLE_COUNT + 1 || choices.at(-1).value !== 'none' || choices.some(item => item.disabled)) throw new Error(`动画选择器必须有 ${EXPECTED_STYLE_COUNT + 1} 项，最后为可操作的“无”`);
     if (await section.locator('[data-settings-panel="motion"] .el-switch').count()) throw new Error('动画样式仍有冗余开关');
     report.choices = choices;
     const motionPanel = section.locator('[data-settings-panel="motion"]');

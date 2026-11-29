@@ -99,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       FLUENTREAD_TEST_MAX_WORKERS: 2
       FLUENTREAD_TEST_CONCURRENCY: 1
@@ -130,7 +130,7 @@ jobs:
         run: >
           pnpm exec vitest run
           --config tests/config/vitest.coverage.config.ts
-          --shard=${{ matrix.shard }}/4
+          --shard=${{ matrix.shard }}/6
           --coverage.reportsDirectory=coverage/shard-${{ matrix.shard }}
           --coverage.reporter=json
           --coverage.thresholds.statements=0
@@ -163,7 +163,7 @@ jobs:
           pattern: release-coverage-shard-*
           path: coverage/shards/
       - name: Merge sharded coverage and enforce 100% global thresholds
-        run: node scripts/testing/merge-coverage-shards.mjs --shards-dir coverage/shards --expected-shards 4 --out coverage/merged --enforce-100
+        run: node scripts/testing/merge-coverage-shards.mjs --shards-dir coverage/shards --expected-shards 6 --out coverage/merged --enforce-100
 
   build:
     needs: plan

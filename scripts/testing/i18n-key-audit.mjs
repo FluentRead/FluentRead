@@ -121,11 +121,14 @@ export function collectUiMessageReferences(root) {
     const references = [], dynamic = [];
     function scan(file) {
         const relative = path.relative(root, file), source = fs.readFileSync(file, 'utf8');
+        // 仅追踪来自 src/core/i18n 的 translate 或 src/ui/i18n 的 useUiI18n 具名导入；不含这两个标识符的源码不可能产生受控绑定。
+        if (!source.includes('translate') && !source.includes('useUiI18n')) return;
         const descriptor = file.endsWith('.vue') ? parse(source, {filename: file}).descriptor : undefined;
         const scripts = descriptor ? [descriptor.script, descriptor.scriptSetup].filter(Boolean).map(block => block.content) : [source];
         const rootScope = scope(undefined, true), scopes = new WeakMap(), declarations = new WeakMap();
         const asts = scripts.map(script => ts.createSourceFile(file + '.ts', script, ts.ScriptTarget.Latest, true));
         asts.forEach(ast => bindScopes(ast, rootScope, scopes, declarations));
+        let hasTrackedImport = false;
         for (const ast of asts) for (const item of ast.statements) {
             if (!ts.isImportDeclaration(item) || !ts.isStringLiteral(item.moduleSpecifier) || item.importClause?.isTypeOnly) continue;
             const specifier = item.moduleSpecifier.text;
@@ -140,10 +143,11 @@ export function collectUiMessageReferences(root) {
                 if (imported.isTypeOnly) continue;
                 const name = imported.propertyName?.text ?? imported.name.text;
                 const binding = declarations.get(item).get(imported.name.text);
-                if (core && name === 'translate') binding.paramsIndex = 2;
-                if (ui && name === 'useUiI18n') binding.factory = true;
+                if (core && name === 'translate') {binding.paramsIndex = 2; hasTrackedImport = true;}
+                if (ui && name === 'useUiI18n') {binding.factory = true; hasTrackedImport = true;}
             }
         }
+        if (!hasTrackedImport) return;
         function bind(node) {
             const initializer = ts.isVariableDeclaration(node) && unwrap(node.initializer);
             if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name)

@@ -236,7 +236,7 @@ jobs:
           overwrite: true
 
   assemble:
-    if: always() && needs.plan.result == 'success' && needs.quality.result == 'success' && needs.build.result == 'success' && (needs.quality-coverage-gate.result == 'success' || needs.quality-coverage-gate.result == 'skipped')
+    if: always() && needs.plan.result == 'success' && needs.quality.result == 'success' && needs.build.result == 'success' && (needs.quality-coverage-gate.result == 'success' || (github.event_name == 'pull_request' && needs.quality-coverage-gate.result == 'skipped'))
     needs: [plan, quality, quality-coverage-gate, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -268,7 +268,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [plan, assemble]
+    needs: [plan, quality, quality-coverage-gate, assemble]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Only this job can write; build steps never receive a publishing token.

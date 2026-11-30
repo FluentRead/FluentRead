@@ -615,7 +615,8 @@
       "tests/wxtConfigHelpers.test.ts",
       "tests/languageDetectionComprehensiveEdgeCases.test.ts",
       "tests/pdfOutlineMatch.test.ts",
-      "tests/modelThinkingOptions.test.ts"
+      "tests/modelThinkingOptions.test.ts",
+      "tests/xProtectedChrome.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

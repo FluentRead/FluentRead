@@ -42,6 +42,10 @@ describe('Issue #1464 与中文社媒/多行/DOM 边缘场景', () => {
         '实测 Apple\'s 新芯片在本地推理场景下功耗控制很稳',
         '1. Gemini 降价了\n2. Claude 涨价了\n3. 建议再观望几天再决定订阅方案',
         '今日话题 #OpenSource 社区讨论非常热烈，大家都在关注 $NVDA 最新财报表现',
+        '什么样的行为会让你被 gemini（以及谷歌）封号？我是真心在用 gemini，所以不会去那边问',
+        '如果大家都在用 cursor（或者 antigravity）写项目，迁移成本其实比想象低很多',
+        '确实，human driven 怎么界定最终还是 Google 说了算，我们没法保证。',
+        '这个工具主打 open source 路线，社区讨论非常活跃。',
     ])('中文社媒与混合品牌帖文在简体目标及排除列表下均跳过：%s', text => {
         assertSkipsSameAndExcluded(text, 'zh-Hans', 'en');
     });
@@ -252,6 +256,7 @@ describe('红队对抗：零误跳过安全边界与线性性能保障', () => {
         ['zh-Hans', '这个应用程序最近一直 run fast 并且总是 work well。'],
         ['zh-Hans', '这个页面提醒用户 save changes 然后再退出当前系统。'],
         ['zh-Hans', '每天下班后直接 go home 并且好好 sleep well。'],
+        ['zh-Hans', '我想先去 sleep，明天早上还要早起赶车。'],
         ['zh-Hans', '这个短语的意思是 big sale，常见于商场促销广告。'],
         ['zh-Hans', '中文技术文档通常将这个概念译作 fallback 来处理异常。'],
         ['zh-Hans', '请将这段中文翻译成 save changes 以便测试接口。'],

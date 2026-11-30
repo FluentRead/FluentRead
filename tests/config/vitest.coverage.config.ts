@@ -1243,6 +1243,7 @@ export default defineConfig({
                 'src/core/i18n/messages/documentLanding.ts',
                 'src/core/i18n/messages/modelThinking.ts',
                 'src/features/settings/ui/services/modelThinkingOptions.ts',
+                'src/core/site-adaptation/xProtectedChrome.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -16,6 +16,14 @@ import {registerPageTitleTranslationView} from './pageTitleSource';
 
 /** SPA 的一次路由切换常连续改写标题；合并抖动，只翻译稳定下来的那一次。 */
 const TITLE_SETTLE_DELAY_MS = 150;
+/** 保留社交与消息类标签页前导未读数（如 `(9) `、`[12+] `），避免译成全角括号导致宿主重复拼接 `(9) （9）`。 */
+const LEADING_UNREAD_BADGE_PATTERN = /^(\(\d+\+?\)|\[\d+\+?\])(\s+)/u;
+
+function splitLeadingUnreadBadge(title: string): {prefix: string; body: string} {
+    const match = LEADING_UNREAD_BADGE_PATTERN.exec(title);
+    if (!match) return {prefix: '', body: title};
+    return {prefix: match[0], body: title.slice(match[0].length)};
+}
 
 interface TitleTranslationState {
     snapshot: FullPageTranslationConfigSnapshot;
@@ -39,14 +47,15 @@ let state: TitleTranslationState | null = null;
 async function translateCurrentTitle(active: TitleTranslationState): Promise<void> {
     const source = active.originalTitle;
     const generation = active.generation;
-    if (!source.trim()) return;
+    const {prefix, body} = splitLeadingUnreadBadge(source);
+    if (!body.trim()) return;
     // 与正文一致：已是目标语言或命中会话排除列表的标题不再发请求。
-    if (shouldSkipTranslationForTarget(source, active.snapshot.targetLanguage, active.snapshot.excludedLanguages)) return;
+    if (shouldSkipTranslationForTarget(body, active.snapshot.targetLanguage, active.snapshot.excludedLanguages)) return;
 
     let translated: string;
     try {
         // 标题自身即为上下文；不默认取 document.title，否则再次翻译会把译文当作上下文喂回去。
-        translated = await translateText(source, source, createSnapshotTranslateOptions(active.snapshot, {
+        translated = await translateText(body, body, createSnapshotTranslateOptions(active.snapshot, {
             signal: active.controller.signal,
         }));
     } catch {
@@ -57,10 +66,11 @@ async function translateCurrentTitle(active: TitleTranslationState): Promise<voi
     // 会话已结束，或源标题在请求期间又变了：这份结果已经过期。
     if (state !== active || active.generation !== generation || document.title !== source) return;
     const normalized = translated.trim();
-    if (!hasDistinctTranslation(source, normalized, active.snapshot.targetLanguage, active.snapshot.excludedLanguages)) return;
+    if (!hasDistinctTranslation(body, normalized, active.snapshot.targetLanguage, active.snapshot.excludedLanguages)) return;
+    const finalTitle = prefix + normalized;
     // 先记录再写入：观察者稍后收到变更记录时，必须能识别出这是自身写入。
-    active.appliedTitle = normalized;
-    document.title = normalized;
+    active.appliedTitle = finalTitle;
+    document.title = finalTitle;
 }
 
 function scheduleTranslate(active: TitleTranslationState): void {

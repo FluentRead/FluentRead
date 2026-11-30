@@ -1,5 +1,6 @@
+import './helpers/vueDomFixture';
 import {readFileSync} from 'node:fs';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
 import {compileStyle, parse} from 'vue/compiler-sfc';
 import {parseHTML} from 'linkedom';
 import * as vue from 'vue';
@@ -12,9 +13,9 @@ const source = readFileSync(filename, 'utf8');
 const {descriptor} = parse(source, {filename});
 import TranslationCenter from '@/src/features/translation-center/ui/TranslationCenter.vue';
 let state: Record<string, any>, config: Config;
-let requestPatch: ReturnType<typeof vi.fn>, translateText: ReturnType<typeof vi.fn>, copy: ReturnType<typeof vi.fn>;
+let requestPatch: Mock, translateText: Mock, copy: Mock;
 let subscription: (next: Config) => void;
-let emit: ReturnType<typeof vi.fn>, unmount: (() => void) | undefined, host: HTMLElement;
+let emit: Mock, unmount: (() => void) | undefined, host: HTMLElement;
 let configReady: Promise<void>;
 vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: vi.fn()}}}));
 vi.mock('@/src/services/config/store', () => ({
@@ -32,7 +33,7 @@ vi.mock('element-plus', () => ({ElOption: {props: ['value', 'label'], setup: (pr
 vi.mock('@/src/ui/components/UiSelect.vue', () => ({default: {props: ['modelValue'], emits: ['update:modelValue', 'change', 'visible-change'], setup: (props: any, context: any) => () => vue.h('select', {
   value: props.modelValue, onFocus: () => context.emit('visible-change', true), onBlur: () => context.emit('visible-change', false),
   onChange: (event: Event) => {const value = (event.target as HTMLSelectElement).value; context.emit('update:modelValue', value); context.emit('change', value);},
-}, context.slots.default?.())}}));
+}, [context.slots.label?.(), context.slots.default?.()])}}));
 vi.mock('@/src/ui/components/UiIcon.vue', () => ({default: {render: () => null}}));
 vi.mock('@/src/ui/components/ServiceIcon.vue', () => ({default: {render: () => null}}));
 const deferred = () => {let resolve!: (text: string) => void; const promise = new Promise<string>(done => {resolve = done;}); return {promise, resolve};};
@@ -40,11 +41,13 @@ const close = () => {unmount?.(); unmount = undefined;};
 beforeEach(async () => {
   config = new Config(); emit = vi.fn();
   requestPatch = vi.fn().mockResolvedValue(undefined); translateText = vi.fn().mockResolvedValue('translated'); copy = vi.fn().mockResolvedValue(undefined);
-  const {document} = parseHTML('<html><body></body></html>'); document.body.style.userSelect = 'text';
+  const {document, window} = parseHTML('<html><body></body></html>'); document.body.style.userSelect = 'text';
   Object.assign(document, {elementFromPoint: vi.fn()});
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('navigator', {platform: 'MacIntel', clipboard: {writeText: copy}});
   vi.stubGlobal('document', document);
+  vi.stubGlobal('Document', window.Document);
+  vi.stubGlobal('ShadowRoot', window.ShadowRoot);
   configReady = Promise.resolve();
   await mountCenter();
 });
@@ -57,7 +60,9 @@ async function mountCenter(surface: 'settings' | 'sidebar' = 'settings'): Promis
     parentNode: node => node.parentNode, nextSibling: node => node.nextSibling,
     insert: (node, parent, anchor) => parent.insertBefore(node, anchor || null), remove: node => node.remove(),
     patchProp: (node, key, previous, value) => {
-      if (key.startsWith('on')) {if (key.includes(':')) return; const event = key.slice(2).replace(/(?:Once|Passive|Capture)+$/, '').toLowerCase(); if (previous) node.removeEventListener(event, previous); if (value) node.addEventListener(event, value);}
+      if (key.startsWith('on')) {if (key.includes(':')) return; const event = key.slice(2).replace(/(?:Once|Passive|Capture)+$/, '').toLowerCase();
+        for (const listener of Array.isArray(previous) ? previous : previous ? [previous] : []) node.removeEventListener(event, listener);
+        for (const listener of Array.isArray(value) ? value : value ? [value] : []) node.addEventListener(event, listener);}
       else if (key === 'style') Object.assign(node.style, value || {});
       else if (key === 'value') {if (node.tagName === 'SELECT') for (const option of node.querySelectorAll('option')) option.toggleAttribute('selected', option.value === value); else node.value = value;}
       else if (value == null || (value === false && !key.startsWith('aria-'))) node.removeAttribute(key);
@@ -73,6 +78,45 @@ async function mountCenter(surface: 'settings' | 'sidebar' = 'settings'): Promis
 afterEach(() => {close(); vi.unstubAllGlobals(); vi.useRealTimers();});
 
 describe('translation center product workflow', () => {
+  it('expires save and copy acknowledgements while pending language choices survive incoming configuration', async () => {
+    vi.useFakeTimers();
+    const pending = deferred(); requestPatch.mockReturnValueOnce(pending.promise);
+    state.sourceLanguage = 'en'; state.targetLanguage = 'ja'; state.persistTranslationCenterConfig('source', 'target');
+    subscription(config);
+    expect(state.sourceLanguage).toBe('en'); expect(state.targetLanguage).toBe('ja');
+    pending.resolve(''); await vue.nextTick(); await vue.nextTick();
+    expect(state.saveState).toBe('saved');
+    await state.copyText('reviewed', 'google'); expect(state.copiedService).toBe('google');
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(state.saveState).toBe('idle'); expect(state.copiedService).toBe(''); expect(state.feedback).toBe('');
+  });
+  it('dismisses the service picker with Escape and bounds Alt arrow card moves at either end', async () => {
+    const key = (target: EventTarget, value: string) => {const event = new document.defaultView!.Event('keydown', {bubbles: true, cancelable: true}); Object.assign(event, {key: value, altKey: true}); target.dispatchEvent(event);};
+    await state.toggleServicePicker(); await vue.nextTick(); key(host.querySelector('[role="dialog"]')!, 'Escape');
+    await vue.nextTick(); expect(state.servicePickerOpen).toBe(false);
+    const initial = state.cards.map((card: any) => card.service);
+    key(host.querySelector('.drag-handle')!, 'ArrowUp'); await vue.nextTick(); expect(state.cards.map((card: any) => card.service)).toEqual(initial);
+    key(host.querySelector('.drag-handle')!, 'ArrowDown'); await vue.nextTick(); expect(state.cards.map((card: any) => card.service)).toEqual([...initial].reverse());
+    key(host.querySelectorAll('.drag-handle')[1], 'ArrowUp'); await vue.nextTick(); expect(state.cards.map((card: any) => card.service)).toEqual(initial);
+    state.swapLanguages(); expect(state.sourceLanguage).toBe('auto');
+  });
+  it('preserves a failed language edit across storage sync and ignores a clipboard rejection after close', async () => {
+    requestPatch.mockRejectedValueOnce(new Error('offline'));
+    state.sourceLanguage = 'en'; state.targetLanguage = 'ja'; state.persistTranslationCenterConfig('source', 'target');
+    await vue.nextTick(); await vue.nextTick(); subscription(config);
+    expect(state.sourceLanguage).toBe('en'); expect(state.targetLanguage).toBe('ja'); expect(state.saveState).toBe('error');
+    let reject!: (cause: Error) => void; copy.mockReturnValueOnce(new Promise((_resolve, fail) => {reject = fail;}));
+    const pending = state.copyText('reviewed', 'google'), feedback = state.feedback;
+    const staleSubscription = subscription; close(); staleSubscription(config); reject(new Error('window closed')); await pending;
+    expect(state.feedback).toBe(feedback);
+  });
+  it('keeps acknowledgement state for an outstanding save when another field has no changes', async () => {
+    const pending = deferred(); requestPatch.mockReturnValueOnce(pending.promise);
+    config.translationCenterServices = state.cards.map((card: any) => card.service);
+    state.setLayout('grid'); state.persistTranslationCenterConfig('services');
+    expect(requestPatch).toHaveBeenCalledOnce(); expect(state.saveState).toBe('idle');
+    pending.resolve(''); await vue.nextTick(); await vue.nextTick(); expect(state.saveState).toBe('saved');
+  });
   it('uses a compact single column in the sidebar without changing saved comparison layout', async () => {
     close();config.translationCenterLayout = 'grid';config.translationCenterServices = ['google'];await mountCenter('sidebar');
     expect(host.querySelector('.is-sidebar')).not.toBeNull();expect(host.querySelector('.results-layout-control')).toBeNull();
@@ -521,5 +565,27 @@ describe('translation center product workflow', () => {
     state.copyAllResults(); expect(copy.mock.lastCall?.[0].match(/Original/g)).toHaveLength(state.cards.length);
     state.sourceText = 'A newer source';
     expect(state.successfulCards).toEqual([]);
+  });
+
+  it('翻译中心送翻前自动展开手动折行的多行段落，同时保持编辑器原文不变', async () => {
+    const wrapped = [
+      'The opaque rect that we report to the compositor is derived from the',
+      'opaque rectangle of the render node, shrunk to whole surface pixels.',
+      '',
+      'Keep the edges that cannot be proven opaque out of the region in',
+      '`gdk_surface_set_opaque_rect()`, using the exact buffer to surface',
+      'ratio.',
+    ].join('\n');
+    state.sourceText = wrapped;
+    translateText.mockResolvedValue('译文段落');
+    state.runTranslation();
+    await vi.waitFor(() => expect(state.cards.every((card: any) => card.status === 'success')).toBe(true));
+    expect(translateText).toHaveBeenCalledWith(
+      'The opaque rect that we report to the compositor is derived from the opaque rectangle of the render node, shrunk to whole surface pixels.\n\nKeep the edges that cannot be proven opaque out of the region in `gdk_surface_set_opaque_rect()`, using the exact buffer to surface ratio.',
+      'FluentRead 翻译中心',
+      expect.any(Object),
+    );
+    expect(state.sourceText).toBe(wrapped);
+    expect(state.staleCount).toBe(0);
   });
 });

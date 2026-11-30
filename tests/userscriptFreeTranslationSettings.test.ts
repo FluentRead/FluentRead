@@ -1,3 +1,4 @@
+import './helpers/vueDomFixture';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -445,12 +446,12 @@ describe('compact userscript real settings controls', () => {
         const providers=[{id:'custom:reader',name:'Reader',endpoint:'https://reader.example.test/v1',models:['reader-a','reader-b']},{id:'custom:other',name:'Other',endpoint:'https://other.example.test/v1',models:['other-a']}];
         const h=await mountCompactSettings({service:'custom:reader',customOpenAIProviders:providers});
         await editSetting('自定义接口地址','https://changed.example.test/v1');await editSetting('API Key / Token','fixture-token');await editSetting('代理地址（可选）','https://proxy.example.test/v1');
-        await h.change('模型','reader-b');await editSetting('当前模型需要 API Key',false);await editSetting('当前模型 Thinking（仅在已适配接口生效，默认关闭）',true);await editSetting('AI 网页上下文',true);
+        await h.change('模型','reader-b');await editSetting('当前模型需要 API Key',false);await h.change('modelThinking.ariaLabel','high');await editSetting('AI 网页上下文',true);
         await editSetting('自定义请求体（JSON）','{"temperature":0.2}');await editSetting('System 提示词','Reader system');await editSetting('User 提示词','Reader {{origin}}');
         await h.change('段落加载样式','none');await pressSetting('保存设置');
         const saved=h.saved.mock.calls[0][0];expect(saved.customOpenAIProviders).toEqual([{...providers[0],endpoint:'https://changed.example.test/v1'},providers[1]]);
         expect(saved.model['custom:reader']).toBe('reader-b');expect(saved.token['custom:reader']).toBe('fixture-token');expect(saved.proxy['custom:reader']).toBe('https://proxy.example.test/v1');
-        expect(saved.modelThinking['custom:reader']?.['reader-b']).toBe(true);expect(saved.enableAIContext).toBe(true);
+        expect(saved.modelThinking['custom:reader']?.['reader-b']).toBe('high');expect(saved.enableAIContext).toBe(true);
         expect(saved.customBody['custom:reader']).toBe('{"temperature":0.2}');expect(saved.system_role['custom:reader']).toBe('Reader system');expect(saved.user_role['custom:reader']).toBe('Reader {{origin}}');
         expect(h.errors).toEqual([]);
     });

@@ -12,7 +12,9 @@ An open-source browser extension for bilingual translation.
 
 </div>
 
-FluentRead displays translations alongside the original webpage and provides selection translation, AI reading assistance, image and document translation, and bilingual video subtitles. Its reading card provides contextual explanations and follow-up questions.
+FluentRead is an open-source, privacy-first reading, translation, and language-learning workspace for the web. It displays translations alongside original webpages and brings together local offline AI models, PaddleOCR + LaMa manga & image translation, 17-format document translation with scanned PDF OCR, video & meeting subtitles with local Whisper/Qwen3 ASR, offline dictionaries with AnkiConnect & re-encounter review, a writing assistant, and a keyboard-first global command palette.
+
+We began developing FluentRead in January 2024. Since then, FluentRead has remained open source and free to use.
 
 <div align="center">
 
@@ -24,62 +26,59 @@ For a closer look, [watch the full official introduction (4+ minutes, in Chinese
 
 </div>
 
-[![FluentRead bilingual webpage translation](./docs/public/screenshots/en/translation.webp)](./docs/public/screenshots/en/translation.webp)
+<table align="center"><tr><td>
+<a href="./docs/public/screenshots/en/translation.webp"><img src="./docs/public/screenshots/en/translation.webp" alt="FluentRead bilingual webpage translation" width="600" /></a>
+</td></tr></table>
 
 ## Features
 
 | Feature | Description |
 | --- | --- |
-| Webpage translation | Bilingual page translation, hover and selection translation, original-text restoration, and automatic translation rules. |
-| AI reading card | Meaning, sentence analysis, usage explanations, and practice, with paragraph context and follow-up questions. |
-| Learning center | Save words, phrases, and sentences with their original context for study and review. |
-| Image and area translation | Recognize text in webpage images or selected screen areas and display translations that can be copied. |
-| Document translation | Read PDF, ePub, DOCX, and other supported formats in two languages, edit translations, and export files. |
-| Video subtitles | Bilingual subtitles on YouTube and X; supported X videos can also use local AI transcription. |
-| Services and settings | Free translation services, DeepL, AI providers, and local Ollama models, with glossaries, translation styles, shortcuts, and menu layout settings. |
+| Webpage translation & Smart Highlighting | Full-page bilingual or translation-only reading, hover/selection/section translation, original-text restoration, per-site rules, and surprisal-based smart highlighting. |
+| Global Command Palette & Scenario Onboarding | Press `Alt+K` (customizable) from any page to search and run actions with Chinese/English/Pinyin matching, or jump-start with 5 scenario presets (Academic, Developer, Language Learning, Media & Manga, Cross-border Work). |
+| Local offline AI & translation engines | Free engines, DeepL, OpenAI/Claude/Gemini/DeepSeek, local Ollama / LM Studio, and on-device browser translation, with glossaries, custom prompts, translation styles, and 8 UI languages (`简体中文`, `繁體中文`, English, 日本語, 한국어, Français, Русский, Español). |
+| Manga, image & area translation | PaddleOCR text detection and LaMa background inpainting for seamless continuous manga reading, webpage image translation, and area screenshot translation. |
+| 17-format document translation | Translate PDF (including scanned PDF OCR), ePub, DOCX, PPTX, Markdown, HTML, TXT, SRT/VTT/ASS subtitles, and more — with side-by-side bilingual reading, inline revision editing, and export. |
+| Video & meeting subtitles + local ASR | Bilingual subtitles for YouTube, X, Bilibili, and online meetings, with local Whisper and Qwen3-ASR offline transcription when native captions are unavailable. |
+| AI reading card & learning loop | Contextual meaning, sentence analysis, and follow-up Q&A; built-in offline dictionaries, vocabulary book, AnkiConnect sync, and "Re-encounter" passive review when saved words reappear on the web. |
+| Writing assistant & privacy protection | Input-box translation and polishing directly inside web editors, paired with automatic redaction of sensitive data before cloud translation requests. |
+| E2EE cloud sync & ecosystem | End-to-end encrypted configuration backup via Google Drive and WebDAV; available across Chrome, Edge, Firefox, Safari, Userscript, and companion [integrations](./integrations/) for Obsidian, Zotero, and Thunderbird. |
 
 See the [user guide](https://read.thinkstu.com/en/guide/) for instructions and supported formats. AI explanations require a configured AI service. Third-party pricing and availability depend on the provider.
 
 ## Installation
 
-[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Userscript](https://greasyfork.org/en/scripts/482986)
+[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](./docs/maintainers/releases.md#本地打包) · [Userscript](https://greasyfork.org/en/scripts/482986) · [Integrations (Obsidian / Zotero / Thunderbird)](./integrations/)
 
 1. Install the extension and refresh the webpage.
-2. Open FluentRead and select a target language. The source language defaults to automatic detection and can also be selected manually.
-3. Choose “Translate page.” Enable selection translation and other tools in settings as needed.
+2. Open FluentRead, pick your interface language (8 languages including Simplified & Traditional Chinese), and optionally apply a scenario preset (Academic, Developer, Language Learning, Media & Manga, or Cross-border Work).
+3. Click “Translate page” or press `Alt+K` anytime to open the Global Command Palette.
 
 Store updates may arrive at different times. The userscript provides core webpage translation features. See the [installation guide](https://read.thinkstu.com/en/guide/getting-started) for browser and feature availability.
 
 ## Sponsorship
 
-The project is currently funded mainly out of pocket, with tens of thousands of US dollars spent each month on API tokens for open-source development. We believe FluentRead can make the world a little better.
+The project is currently funded mainly out of pocket, with a few hundred US dollars spent each month on maintenance. We believe FluentRead can make the world a little better.
 
-<a href="mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship"><img src="./docs/public/support/sponsor-placeholder-en.svg" width="480" height="128" alt="Your brand here — become a FluentRead sponsor" /></a>
+Thank you to [**bilibili Index-Translate**](https://index-translate.bilibili.com/) for becoming FluentRead’s first sponsor.
 
-[Email us](mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship) · [Add on WeChat](https://read.thinkstu.com/support/wechat-contact.jpg)
+[Become a sponsor](https://read.thinkstu.com/en/guide/support#sponsorship) · [Email us](mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship) · [Add on WeChat](https://read.thinkstu.com/support/wechat-contact.jpg)
 
 ## Local development
 
-Requirements: Node.js 20 or later and pnpm 9.
-
-Node.js 22.12 or later in the 22.x line is recommended, matching CI; `.nvmrc` selects Node 22. Check both `node --version` and `pnpm exec node --version` after switching. Older Node 20 releases can emit an experimental JSON-module warning from WXT's spinner dependency; using Node 22 avoids it without suppressing warnings. Type-check and userscript compression caches are described in [testing](./docs/testing.md#编译与构建缓存).
+Use the Node.js version in `.nvmrc` to match CI. Run pnpm through Corepack to use the version pinned in `package.json` even when your shell has an older global pnpm.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm dev
+nvm install
+corepack pnpm install --frozen-lockfile
 ```
 
-Use `pnpm build` to build the Chrome extension and `pnpm zip` to generate one `-chrome.zip`, preserving its public key, fixed extension ID, and Google OAuth configuration. Use the same ZIP for manual installation and preparation for an update to the existing Chrome Web Store item. Packaging removes the obsolete `-chrome-store.zip` for the same version. See [extension identity and packages](./docs/maintainers/extension-identity-and-packages.md) for details.
+- `corepack pnpm dev` starts local development.
+- `corepack pnpm zip` builds and packages the Chrome extension.
 
-Use `pnpm build:firefox` to build the Firefox extension, `pnpm zip:firefox` to generate its installation and review-source ZIPs, and `pnpm zip:edge` to generate the separate Microsoft Edge Add-ons ZIP without the Chrome `key`. The review-source ZIP includes the extension build inputs; website assets, test evidence, and other distribution targets are omitted. Use `pnpm compile` for type checking and `pnpm docs:build` to build the website. See [architecture](./docs/architecture.md) and [testing](./docs/testing.md) for project conventions.
+[Extension code](./src/) · [Integrations](./integrations/) · [Documentation source](./docs/) · [Component previews](./docs/development/storybook/) · [Tests](./tests/)
 
-For Mozilla reviewers, the Firefox build uses Node.js 20 or later, pnpm 9 (the exact pnpm version is pinned in `packageManager`), and the checked-in `pnpm-lock.yaml`. From the source ZIP root, run `pnpm install --frozen-lockfile` followed by `pnpm build:firefox`; the generated extension is in `.output/firefox-mv2`. No private credentials or `.env` file are needed. The build keeps the upstream vendor files intact and applies source-hash-checked adaptations in `scripts/testing/extension-csp-build.ts`, `scripts/testing/defuddle-entity-build.ts`, and `scripts/wasm/package-diagnostics.ts`. Those transformations are part of the submitted sources and run on every build.
-
-The AMO warning remediation build was checked on macOS ARM64 with Node.js 20.11.1 and pnpm 9.12.1; there are no OS-specific native compilation steps for the extension. Vendored OCR sources and licenses are listed in `public/fluent-read-ocr/NOTICE.md`. The other patched packages and exact versions come from `package.json` and `pnpm-lock.yaml`: Tesseract.js/regenerator-runtime, JSZip, PDF.js, fontkit, lodash-es, ONNX Runtime Web, and Defuddle. Their original files remain available through the official npm packages. The CSP adaptations replace global-object fallbacks with `globalThis`, reject unused string timer callbacks, keep PDF.js on its interpreter, and replace the ONNX Emscripten invoker with a static closure. Defuddle's entity-decoding call is adapted to the shared `entities` text decoder; its original package is not modified. WASM binaries are unchanged.
-
-Before AMO submission, install Mozilla's validator separately, for example `npm install --prefix /tmp/fluentread-amo-tools --ignore-scripts --no-audit --no-fund addons-linter@10.15.0`, then run `pnpm lint:firefox:amo --linter /tmp/fluentread-amo-tools/node_modules/.bin/addons-linter --report /tmp/fluentread-amo-report.json`. The command checks the built Firefox directory by default; pass the installation ZIP as the first argument to check that exact upload. It preserves the complete report and fails on errors or validator failure. Warnings remain visible for review. Successful local validation does not confirm AMO signing or approval.
-
-Run `pnpm storybook` to explore the real Vue components and interface themes locally. See the [design system guide](./docs/en/guide/design-system.md). Use `pnpm docs:build:site` to build the documentation with the component explorer.
+[Other browsers](./docs/maintainers/releases.md#本地打包) · [Firefox source review](./scripts/amo/README.md)
 
 ## Contributing
 
@@ -127,3 +126,9 @@ Thank you to everyone who has contributed to FluentRead, including the many we c
 FluentRead is released under [GPL-3.0](./LICENSE). See [third-party notices](./public/third-party-notices/) for component attribution and licenses.
 
 Settings and learning records stay local by default; cloud translation uses your selected provider. Optional cloud configuration backup supports Google Drive and [WebDAV](https://read.thinkstu.com/en/guide/webdav), including service credentials while excluding wordbooks, conversations, and usage statistics. See the [privacy policy](https://read.thinkstu.com/en/guide/privacy) for permissions, encryption, and deletion details.
+
+## Star History
+
+<table align="center"><tr><td>
+<a href="https://star-history.com/#FluentRead/FluentRead&amp;Date"><img src="https://api.star-history.com/svg?repos=FluentRead/FluentRead&amp;type=Date" alt="FluentRead Star History chart" width="600" /></a>
+</td></tr></table>

@@ -30,7 +30,7 @@ const mocks = vi.hoisted(() => ({
     pageFontEnabled: false, pageFontReset: vi.fn(), pageFontDispose: vi.fn(),
     mountWriting: vi.fn(), unmountWriting: vi.fn(), writingMounted: false,
     floatingBallAllowed: true, shareCardMounted: false, mountShareCard: vi.fn(), mountReencounter: vi.fn(), unmountReencounter: vi.fn(),
-    mountMaterial: vi.fn(), unmountMaterial: vi.fn(),
+    mountMaterial: vi.fn(), unmountMaterial: vi.fn(), commandPaletteMounted: false,
 }));
 vi.mock('webextension-polyfill', () => ({default: {
     get extension() {return (globalThis as any).browser?.extension;},
@@ -47,6 +47,9 @@ vi.mock('@/src/features/writing-assistant/public', () => ({
     mountWritingAssistant: () => {mocks.writingMounted = true; mocks.mountWriting();},
     unmountWritingAssistant: () => {mocks.writingMounted = false; mocks.unmountWriting();},
     isWritingAssistantMounted: () => mocks.writingMounted,
+    isWritingAssistantActiveOnGenericPage: () => mocks.writingMounted,
+    openWritingAssistantForActiveEditor: vi.fn(async () => false),
+    mountWritingShortcut: vi.fn(() => () => undefined),
 }));
 // 本测试只验证组合层生命周期，个人校订的 Vue UI 与页面端口由其专项覆盖。
 vi.mock('@/src/app/content/personalCorrections', () => ({
@@ -59,10 +62,11 @@ vi.mock('@/src/services/config/store', () => ({
 }));
 vi.mock('@/src/platform/i18n/uiLanguageBundles', async importOriginal => {
     const actual = await importOriginal<typeof import('@/src/platform/i18n/uiLanguageBundles')>();
-    return {...actual, ensureUiLanguageBundle: (language: unknown) => {
+    const run = (language: unknown) => {
         mocks.ensureLanguageBundle(language);
         return mocks.languageBundleWait ?? actual.ensureUiLanguageBundle(language);
-    }};
+    };
+    return {...actual, ensureUiLanguageBundle: run, prepareUiLanguageBundleForBoot: run};
 });
 vi.mock('wxt/utils/content-script-ui/shadow-root', () => ({createShadowRootUi: mocks.createUi}));
 vi.mock('@/src/app/content/features', async () => {
@@ -73,14 +77,18 @@ vi.mock('@/src/app/content/features', async () => {
         'autoTranslateEnglishPage', 'cancelPendingHoverTranslation', 'handleTranslation', 'noteBilingualHostGesture',
         'inputBoxTranslationConfigKey', 'isAreaTranslatorMounted', 'isFullPageTranslationActive',
         'mountAreaTranslator', 'startAreaTranslationFromContextMenu', 'mountFloatingBall', 'mountImageTranslator', 'mountSelectionTranslator',
-        'isImageTranslatorNeeded', 'isMangaReaderPage', 'mountMangaEntry', 'unmountMangaEntry',
+        'isImageTranslatorNeeded', 'isImageTranslatorMounted', 'isMangaReaderPage', 'mountMangaEntry', 'setMangaPeekOriginal', 'unmountMangaEntry',
         'mountTranslationProgressPanel', 'mountVideoSubtitleTranslation', 'isSupportedVideoPage',
         'mountParagraphCopyContentFeature', 'mountSectionTranslationContentFeature',
+        'mountCommandPalette', 'unmountCommandPalette', 'isCommandPaletteMounted',
         'readVisibleTranslationRoot',
         'unmountAreaTranslator', 'unmountFloatingBall',
-        'unmountImageTranslator', 'unmountSelectionTranslator', 'unmountTranslationProgressPanel',
+        'unmountImageTranslator', 'unmountSelectionTranslator', 'unmountTranslationProgressPanel', 'translateSelectionFromRange',
     ].map(name => [name, vi.fn()])),
     mountParagraphCopyContentFeature: mocks.mountParagraphCopyContentFeature,
+    mountCommandPalette: () => { mocks.commandPaletteMounted = true; },
+    unmountCommandPalette: () => { mocks.commandPaletteMounted = false; },
+    isCommandPaletteMounted: () => mocks.commandPaletteMounted,
     isFloatingBallAllowedOnPage: () => mocks.floatingBallAllowed,
     createPageTranslationDisplayModeSync: (_initial: unknown, apply: (next: any) => void) => apply,
     restoreOriginalContent: mocks.restoreOriginal,
@@ -166,6 +174,11 @@ function createLoadingDocument(): {document: Document; setBody: () => void} {
 }
 
 describe('content document 基础 DOM 就绪边界', () => {
+    it('uses document readiness events when MutationObserver is unavailable', async () => {
+        const {document,setBody}=createLoadingDocument();vi.stubGlobal('MutationObserver',undefined);
+        const ready=waitForContentDocument(document,new AbortController().signal);setBody();document.dispatchEvent(new Event('DOMContentLoaded'));
+        await expect(ready).resolves.toBe(true);
+    });
     afterEach(() => {
         FakeMutationObserver.instance = null;
         vi.unstubAllGlobals();
@@ -901,13 +914,15 @@ describe('content composition root 冷启动与暂停恢复', () => {
         for (const [mount, unmount, id] of rows) {vi.mocked(mount).mockImplementation((() => {hosts.add(id);}) as never);vi.mocked(unmount).mockImplementation(() => {hosts.delete(id);});}
         let areaMounted = false;vi.mocked(features.mountAreaTranslator).mockImplementation((() => {areaMounted = true;}) as never);
         vi.mocked(features.unmountAreaTranslator).mockImplementation(() => {areaMounted = false;});vi.mocked(features.isAreaTranslatorMounted).mockImplementation(() => areaMounted);
+        let imageMounted = false;vi.mocked(features.mountImageTranslator).mockImplementation((() => {imageMounted = true;}) as never);
+        vi.mocked(features.unmountImageTranslator).mockImplementation(() => {imageMounted = false;});vi.mocked(features.isImageTranslatorMounted).mockImplementation(() => imageMounted);
         vi.mocked(features.isImageTranslatorNeeded).mockReturnValue(true);vi.mocked(features.isMangaReaderPage).mockReturnValue(true);
         Object.assign(mocks.config, {disableFloatingBall: false, disableSelectionTranslator: false, disableImageTranslator: false, selectionAreaEnabled: true, translationProgressPanelEnabled: true, imageTranslationMangaEnabled: true});
         const failure = new Error('Selection surface temporarily unavailable');vi.mocked(features.mountSelectionTranslator).mockImplementationOnce(() => {throw failure;});
         const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
         const {startContentApp} = await import('@/src/app/content/runtime');const starting = startContentApp(context as never, resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3}));ready();await starting;
         expect(diagnostic).toHaveBeenCalledWith('[FluentRead] 内容功能 selection-translator mount 失败:', failure);
-        expect(features.mountFloatingBall).toHaveBeenCalledOnce();expect(features.mountAreaTranslator).toHaveBeenCalledOnce();expect(features.mountImageTranslator).toHaveBeenCalledOnce();expect(features.mountMangaEntry).toHaveBeenCalledWith(context, {startAreaTranslation: features.startAreaTranslationFromContextMenu});expect(features.mountTranslationProgressPanel).toHaveBeenCalledOnce();
+        expect(features.mountFloatingBall).toHaveBeenCalledOnce();expect(features.mountAreaTranslator).toHaveBeenCalledOnce();expect(features.mountImageTranslator).toHaveBeenCalledOnce();expect(features.mountMangaEntry).toHaveBeenCalledWith(context, {startAreaTranslation: features.startAreaTranslationFromContextMenu, onPeekOriginal: features.setMangaPeekOriginal});expect(features.mountTranslationProgressPanel).toHaveBeenCalledOnce();
         mocks.subscribeConfig.mock.calls[0][0](mocks.config);await vi.waitFor(() => expect(hosts.has('fluent-read-selection-translator-container')).toBe(true));
         expect(features.mountFloatingBall).toHaveBeenCalledOnce();expect(features.mountImageTranslator).toHaveBeenCalledOnce();
         Object.assign(mocks.config, {disableFloatingBall: true, disableSelectionTranslator: true, selectionAreaEnabled: false, translationProgressPanelEnabled: false, imageTranslationMangaEnabled: false});

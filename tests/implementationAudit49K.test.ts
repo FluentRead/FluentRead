@@ -1,4 +1,5 @@
-import {describe, expect, it, vi, afterEach, afterAll} from 'vitest';
+import {describe, expect, it, vi, afterEach} from 'vitest';
+import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import {readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync} from 'node:fs';
 import {resolve, join, dirname} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -9,7 +10,6 @@ import {createContext, runInContext, type Context} from 'node:vm';
 import {spawn, spawnSync} from 'node:child_process';
 import {EventEmitter} from 'node:events';
 import {createConnection} from 'node:net';
-import {File} from 'node:buffer';
 
 // 同一完整用例文件直接加载原生产模块；基线只切换源码根目录，不复制业务函数。
 const root = process.cwd();
@@ -18,8 +18,11 @@ const producer = await import(pathToFileURL(resolve(sourceRoot, 'scripts/wasm/pa
 const bridge = await import(pathToFileURL(resolve(sourceRoot, 'scripts/agent-bridge/bridge.mjs')).href);
 const require = createRequire(import.meta.url);
 const helpers = require(resolve(sourceRoot, 'scripts/testing/local-model-browser-helpers.cjs'));
-const coreSource = resolve(root, 'public/fluent-read-ocr/core/tesseract-core-simd-lstm.wasm.js');
-const workerSource = resolve(root, 'public/fluent-read-ocr/worker/worker.min.js');
+const ocrSources = typeof producer.resolveTesseractSources === 'function'
+    ? producer.resolveTesseractSources(sourceRoot)
+    : {glue: resolve(sourceRoot, 'public/fluent-read-ocr/core/tesseract-core-simd-lstm.wasm.js'),
+        worker: resolve(sourceRoot, 'public/fluent-read-ocr/worker/worker.min.js'), wasm: undefined};
+const {glue: coreSource, worker: workerSource} = ocrSources;
 const temporary: string[] = [];
 function fixtureRoot() {
     const directory = mkdtempSync(join(tmpdir(), 'fluentread-audit49k-'));
@@ -36,7 +39,7 @@ async function actualCore() {
     const artifacts = producer.packageTesseractWasm(fixtureRoot(), coreSource);
     const realm = createContext({URL, self: {location: {href: 'https://fixture.invalid/fluent-read-ocr/worker/worker.min.js'}},
         WebAssembly, Uint8Array, ArrayBuffer, atob, btoa, setTimeout, clearTimeout,
-        console: {debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn()}});
+        console: {log: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn()}});
     runInContext(readFileSync(artifacts.glue, 'utf8'), realm, {filename: artifacts.glue, timeout: 5_000});
     const module = await realm.TesseractCore({wasmBinary: new Uint8Array(readFileSync(artifacts.wasm)), print: vi.fn(), printErr: vi.fn()});
     return {module, artifacts};
@@ -104,9 +107,10 @@ describe('audit49K actual derived OCR consumer entries', () => {
     it('preserves the decoded WASM SHA and both raw vendor resources', async () => {
         const before = [coreSource, workerSource].map(file => createHash('sha256').update(readFileSync(file)).digest('hex'));
         const {module, artifacts} = await actualCore();
-        const original = producer.splitTesseractWasm(readFileSync(coreSource, 'utf8')).wasm;
+        const original = ocrSources.wasm ? readFileSync(ocrSources.wasm)
+            : Buffer.from(readFileSync(coreSource, 'utf8').match(/data:application\/octet-stream;base64,([A-Za-z0-9+/]+=*)/)![1], 'base64');
         expect(createHash('sha256').update(readFileSync(artifacts.wasm)).digest('hex')).toBe(createHash('sha256').update(original).digest('hex'));
-        expect(WebAssembly.validate(original)).toBe(true);
+        expect(WebAssembly.validate(asArrayBufferBytes(original))).toBe(true);
         workerArtifact();
         expect([coreSource, workerSource].map(file => createHash('sha256').update(readFileSync(file)).digest('hex'))).toEqual(before);
         module.FS.writeFile('/utf8', '中文🙂'); expect(module.FS.readFile('/utf8', {encoding: 'utf8'})).toBe('中文🙂');
@@ -240,115 +244,12 @@ send('failure');setTimeout(()=>{send('retry');setTimeout(()=>console.log(JSON.st
     });
 });
 
-describe('audit49K product OCR public entry consumes SDK job rejection', () => {
-    it('rejects recognizeImage once with the original reason, avoids an escaping message error and reuses its worker for retry', async () => {
-        const actualSdkProducer = await import(pathToFileURL(resolve(root, 'scripts/wasm/tesseract-sdk-build.ts')).href);
-        const plugin = actualSdkProducer.tesseractSdkBuildPlugin();
-        const productFile = resolve(root, 'src/features/image-translation/services/ocrRuntime.ts');
-        // Explicit private baseline override only; ordinary repository runs consume the current production file.
-        const productSource = process.env.FLUENTREAD_AUDIT49K_OCR_SOURCE_FILE || productFile;
-        const built = await esbuild.build({absWorkingDir: root, entryPoints: [productFile], bundle: true, alias: {'@': root},
-            platform: 'browser', format: 'iife', globalName: 'ActualProductOcr', write: false, logLevel: 'silent',
-            plugins: [{name: 'actual-product-and-sdk-source-ports', setup(build: any) {
-                build.onLoad({filter: /tesseract\.js\/src\/createWorker\.js$/}, async (args: any) => ({
-                    contents: (await plugin.transform.call({}, readFileSync(args.path, 'utf8'), args.path)).code, loader: 'js',
-                }));
-                build.onLoad({filter: /\/services\/ocrRuntime\.ts$/}, () => ({contents: readFileSync(productSource, 'utf8'), loader: 'ts', resolveDir: dirname(productFile)}));
-            }}]});
-        const instances: any[] = [], escapedMessageErrors: string[] = [], sent: any[] = [];
-        let failed = false;
-        const reason = 'controlled product recognition failure';
-        const line = {text: 'retried text', confidence: 91, bbox: {x0: 1, y0: 2, x1: 40, y1: 20}};
-        class WorkerPort {
-            onmessage?: (event: any) => void;
-            terminated = false;
-            terminateCalls = 0;
-            constructor() {instances.push(this);}
-            postMessage(packet: any) {
-                sent.push(packet);
-                queueMicrotask(() => {
-                    if (this.terminated) return;
-                    const reject = packet.action === 'recognize' && !failed;
-                    if (reject) failed = true;
-                    const data = reject ? reason : packet.action === 'recognize' ? {blocks: [{paragraphs: [{lines: [line]}]}]} : {};
-                    // This is the external message-event boundary, not a replacement SDK handler.
-                    // An exception here would escape the browser Worker.onmessage callback independently of its rejected job Promise.
-                    try {
-                        if (packet.action === 'recognize') this.onmessage?.({data: {...packet, status: 'progress', data: {status: 'recognizing text', progress: 0.5}}});
-                        this.onmessage?.({data: {...packet, status: reject ? 'reject' : 'resolve', data}});
-                    } catch (error) {escapedMessageErrors.push(String(error));}
-                });
-            }
-            terminate() {this.terminateCalls++; this.terminated = true;}
-        }
-        const canvases: any[] = [];
-        const createElement = vi.fn((tag: string) => {
-            expect(tag).toBe('canvas');
-            const canvas: any = {width: 0, height: 0};
-            const pixels = {
-                drawImage: vi.fn(),
-                getImageData: vi.fn((x: number, y: number, width: number, height: number) => {
-                    expect([x, y, width, height]).toEqual([0, 0, 80, 40]);
-                    // 本夹具是独占、不透明的完整 RGBA 图；实际生产 alpha 检查继续执行。
-                    return {data: new Uint8ClampedArray(width * height * 4).fill(255), width, height};
-                }),
-                putImageData: vi.fn(() => {throw new Error('Opaque fixture must not rewrite pixels');}),
-            };
-            canvas.getContext = vi.fn(() => pixels);
-            canvas.toBlob = vi.fn(() => {throw new Error('Original opaque PNG must not be re-encoded');});
-            canvas.pixels = pixels;
-            canvases.push(canvas);
-            return canvas;
-        });
-        const context = createContext({Worker: WorkerPort, Blob, File, URL, Uint8Array, ArrayBuffer, AbortController, TextEncoder, TextDecoder, atob, btoa,
-            console: {log: vi.fn(), warn: vi.fn(), error: vi.fn()}, setTimeout, clearTimeout,
-            chrome: {runtime: {getURL: (path: string) => `chrome-extension://controlled${path}`}},
-            document: {createElement}, window: {location: {href: 'chrome-extension://controlled/offscreen.html'}}});
-        context.self = context;
-        runInContext(built.outputFiles[0].text, context, {filename: 'actual-product-ocr-and-browser-sdk.js', timeout: 5000});
-        const product = context.ActualProductOcr;
-        if (typeof product?.recognizeImage !== 'function') throw new Error('ACTUAL_PRODUCT_OCR_PUBLIC_ENTRY_NOT_LOADED');
-        const borrowedImage = {naturalWidth: 80, naturalHeight: 40, src: 'borrowed-image'};
-        const image = 'data:image/png;base64,AQID', progress: number[] = [];
-        try {
-            await product.downloadImageOcrLanguages(['eng']);
-            expect(sent.map(packet => packet.action)).toEqual(['load', 'loadLanguage', 'initialize']);
-            let rejectionCount = 0, caughtReason: unknown;
-            const first = product.recognizeImage(image, 'en', undefined, {decodedImage: borrowedImage, onProgress: (value: number) => progress.push(value)});
-            void first.then(undefined, (error: unknown) => {rejectionCount++; caughtReason = error;});
-            await expect(first).rejects.toBe(reason);
-            const retry = await product.recognizeImage(image, 'en', undefined, {decodedImage: borrowedImage, onProgress: (value: number) => progress.push(value)});
-            expect(retry).toEqual([{text: 'retried text', bbox: line.bbox}]);
-            expect(instances).toHaveLength(1); expect(instances[0].terminateCalls).toBe(0);
-            expect(sent.filter(packet => packet.action === 'recognize')).toHaveLength(2);
-            expect(sent.filter(packet => packet.action === 'setParameters')).toHaveLength(1);
-            expect(progress).toEqual([50, 50]); expect(borrowedImage.src).toBe('borrowed-image');
-            expect(canvases).toHaveLength(2);
-            for (const canvas of canvases) {
-                expect(canvas.getContext).toHaveBeenCalledWith('2d', {willReadFrequently: true});
-                expect(canvas.pixels.drawImage).toHaveBeenCalledWith(borrowedImage, 0, 0, 80, 40);
-                expect(canvas.pixels.getImageData).toHaveBeenCalledOnce();
-                expect(canvas.pixels.putImageData).not.toHaveBeenCalled();
-                expect(canvas.toBlob).not.toHaveBeenCalled();
-                expect([canvas.width, canvas.height]).toEqual([0, 0]);
-            }
-            expect(rejectionCount).toBe(1); expect(caughtReason).toBe(reason);
-            const observationDirectory = process.env.FLUENTREAD_AUDIT49K_OBSERVATION_DIR;
-            if (observationDirectory) {
-                if (!existsSync(observationDirectory) || !require('node:fs').statSync(observationDirectory).isDirectory()) throw new Error('OCR observation directory must already exist');
-                const sourceSha = createHash('sha256').update(readFileSync(productSource)).digest('hex');
-                writeFileSync(join(observationDirectory, `sdk-post-startup-product-observation-${sourceSha}-${process.pid}.json`), JSON.stringify({
-                    publicEntry: 'actual recognizeImage/downloadImageOcrLanguages with actual ocrWorkerRuntime/sharedOcrTasks/browser SDK',
-                    productSource, productSourceSha256: sourceSha, sdkProducerSha256: createHash('sha256').update(readFileSync(resolve(root, 'scripts/wasm/tesseract-sdk-build.ts'))).digest('hex'),
-                    rawSdkSourceSha256: createHash('sha256').update(readFileSync(sdkSourceFile)).digest('hex'),
-                    rejectionCount, caughtReason, escapedMessageErrors, retry, progress,
-                    workerInstances: instances.length, terminateCallsBeforeFixtureCleanup: instances[0].terminateCalls,
-                    sent: sent.map(packet => ({action: packet.action, jobId: packet.jobId})),
-                    boundary: 'Actual product/SDK code, controlled external Worker message dispatch; escaping callback exceptions are captured at that external port. No native browser or OCR text quality claim.',
-                }, null, 2) + '\n');
-            }
-            expect(escapedMessageErrors).toEqual([]);
-        } finally {for (const worker of instances) if (!worker.terminated) worker.terminate();}
+describe('audit49K unified PaddleOCR runtime omits tesseract.js build hook', () => {
+    it('keeps ocrRuntime free of tesseract.js and removes the legacy tesseract-sdk-build producer', () => {
+        const productSource = readFileSync(resolve(root, 'src/features/image-translation/services/ocrRuntime.ts'), 'utf8');
+        expect(productSource).not.toContain('tesseract.js');
+        expect(productSource).toContain('mangaOcrRuntime');
+        expect(existsSync(resolve(root, 'scripts/wasm/tesseract-sdk-build.ts'))).toBe(false);
     });
 });
 
@@ -698,166 +599,5 @@ describe('audit49K complete interactive local-model CLI ownership', () => {
         await done;
         expect(session.close).toHaveBeenCalledTimes(1); expect(exitCode).toBe(1);
         expect(logged.at(-1)![0]).toBe(stage === 'operation' ? operationFailure : reportFailure);
-    });
-});
-
-const sdkProducerFile = resolve(sourceRoot, 'scripts/wasm/tesseract-sdk-build.ts');
-const sdkProducer = existsSync(sdkProducerFile) ? await import(pathToFileURL(sdkProducerFile).href) : undefined;
-const deliveredProducer = await import(pathToFileURL(resolve(root, 'scripts/wasm/package-diagnostics.ts')).href);
-const sdkSourceFile = require.resolve('tesseract.js/src/createWorker.js');
-const esbuild = createRequire(require.resolve('vite'))('esbuild');
-let sdkBundle: Promise<string> | undefined;
-afterAll(() => esbuild.stop());
-function browserSdkBundle(): Promise<string> {
-    return sdkBundle ||= (async () => {
-        const actualPlugin = sdkProducer?.tesseractSdkBuildPlugin();
-        const built = await esbuild.build({absWorkingDir: root, entryPoints: ['node_modules/tesseract.js/src/index.js'], bundle: true,
-            platform: 'browser', format: 'iife', globalName: 'ActualTesseract', write: false, logLevel: 'silent',
-            plugins: actualPlugin ? [{name: 'actual-sdk-build-transform-port', setup(build: any) {
-                build.onLoad({filter: /tesseract\.js\/src\/createWorker\.js$/}, async (args: any) => ({
-                    contents: (await actualPlugin.transform.call({}, readFileSync(args.path, 'utf8'), args.path)).code, loader: 'js',
-                }));
-            }}] : []});
-        return built.outputFiles[0].text;
-    })();
-}
-async function sdkRealm(WorkerPort: unknown) {
-    const context = createContext({Worker: WorkerPort, Blob, File, URL, Uint8Array, ArrayBuffer, TextEncoder, TextDecoder, atob, btoa,
-        console: {log: vi.fn(), warn: vi.fn(), error: vi.fn()}, setTimeout, clearTimeout, document: {}, window: {location: {href: 'https://controlled.invalid/'}}});
-    context.self = context;
-    runInContext(await browserSdkBundle(), context, {filename: 'actual-browser-tesseract-sdk.js', timeout: 5000});
-    if (typeof context.ActualTesseract?.createWorker !== 'function') throw new Error('SDK_BROWSER_PUBLIC_ENTRY_NOT_LOADED');
-    return context.ActualTesseract;
-}
-const sdkOptions = {workerPath: 'https://controlled.invalid/worker.min.js', corePath: 'https://controlled.invalid/core',
-    workerBlobURL: false, langPath: 'https://controlled.invalid/lang', cacheMethod: 'none', gzip: false};
-async function nativeSdkFixture(stage: 'loadLanguage' | 'initialize', cleanupThrows: boolean) {
-    // SDK-only comparison: both versions consume the SAME final worker/core producers and exact native WASM.
-    // Baseline has no SDK transform, so esbuild uses the original installed public SDK, with current dependencies.
-    const artifacts = deliveredProducer.packageTesseractWasm(fixtureRoot(), coreSource);
-    const actualWorker = deliveredProducer.packageTesseractWorker(fixtureRoot(), workerSource);
-    const instances: any[] = [], errors: string[] = [];
-    class WorkerPort {
-        onmessage?: (event: any) => void;
-        receive!: (event: any) => void;
-        terminated = false;
-        terminateCalls = 0;
-        timers = new Set<ReturnType<typeof setTimeout>>();
-        constructor() {
-            instances.push(this);
-            const owned = this;
-            const realm = createContext({URL, WebAssembly, Uint8Array, ArrayBuffer, TextEncoder, TextDecoder, atob, btoa,
-                WorkerGlobalScope: function () {}, console: {log: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn()},
-                setTimeout: (fn: () => void, ms: number) => {const timer = setTimeout(() => {owned.timers.delete(timer); if (!owned.terminated) fn();}, ms); owned.timers.add(timer); return timer;},
-                clearTimeout: (timer: ReturnType<typeof setTimeout>) => {clearTimeout(timer); owned.timers.delete(timer);},
-                setInterval: (fn: () => void, ms: number) => {const timer = setInterval(() => {if (!owned.terminated) fn();}, ms); owned.timers.add(timer); return timer;},
-                clearInterval: (timer: ReturnType<typeof setTimeout>) => {clearInterval(timer); owned.timers.delete(timer);},
-                fetch: async (url: string) => String(url).endsWith('.wasm')
-                    ? new Response(readFileSync(artifacts.wasm), {headers: {'Content-Type': 'application/wasm'}})
-                    : stage === 'initialize' ? new Response(new Uint8Array([1, 2, 3, 4])) : new Response('controlled missing language', {status: 404}),
-                addEventListener: (type: string, fn: (event: any) => void) => {if (type === 'message') this.receive = fn;},
-                postMessage: (packet: unknown) => queueMicrotask(() => {if (!owned.terminated) try {owned.onmessage?.({data: packet});} catch (error) {errors.push(String(error));}}),
-                importScripts: () => runInContext(readFileSync(artifacts.glue, 'utf8'), realm, {filename: artifacts.glue, timeout: 5000}),
-            });
-            realm.self = realm; realm.location = {href: 'https://controlled.invalid/fluent-read-ocr/worker/worker.min.js'};
-            runInContext(readFileSync(actualWorker, 'utf8'), realm, {filename: actualWorker, timeout: 5000});
-            if (!this.receive) throw new Error('ACTUAL_DERIVED_WORKER_ENTRY_NOT_LOADED');
-        }
-        postMessage(packet: unknown) {queueMicrotask(() => {if (!this.terminated) this.receive({data: packet});});}
-        terminate() {
-            this.terminateCalls++; this.terminated = true;
-            for (const timer of this.timers) {clearTimeout(timer); clearInterval(timer);} this.timers.clear();
-            if (cleanupThrows) throw new Error('synthetic Worker terminate failure');
-        }
-    }
-    return {sdk: await sdkRealm(WorkerPort), instances, errors, dispose() {for (const worker of instances) if (!worker.terminated) try {worker.terminate();} catch {}}};
-}
-function packetSdkFixture(handler?: (error: unknown) => void, workerError = false) {
-    const instances: any[] = [], errors: string[] = [], sent: any[] = [];
-    class WorkerPort {
-        onmessage?: (event: any) => void;
-        onerror?: (event: any) => void;
-        terminated = false;
-        terminateCalls = 0;
-        constructor() {instances.push(this); if (workerError) queueMicrotask(() => this.onerror?.({message: 'controlled startup Worker error'}));}
-        postMessage(packet: any) {
-            sent.push(packet);
-            queueMicrotask(() => {
-                if (this.terminated) return;
-                const failed = packet.action === 'recognize' && packet.payload.options.controlledFailure;
-                const data = failed ? 'controlled job failure' : packet.action === 'recognize' ? {text: 'controlled native port result'} : {};
-                try {this.onmessage?.({data: {...packet, status: failed ? 'reject' : 'resolve', data}});} catch (error) {errors.push(String(error));}
-            });
-        }
-        terminate() {this.terminateCalls++; this.terminated = true;}
-    }
-    return {WorkerPort, instances, errors, sent, handler};
-}
-describe('audit49K actual browser SDK build producer and public createWorker', () => {
-    it.each([['loadLanguage', false], ['initialize', false], ['initialize', true]] as const)
-    ('rejects actual native %s startup failure and terminates its owned Worker (cleanup failure %s)', async (stage, cleanupThrows) => {
-        const fixture = await nativeSdkFixture(stage, cleanupThrows);
-        let outcome = 'pending', reason = '';
-        const created = fixture.sdk.createWorker('eng', 1, sdkOptions);
-        void created.then(() => {outcome = 'resolve';}, (error: unknown) => {outcome = 'reject'; reason = String(error);});
-        try {
-            const deadline = Date.now() + 2000;
-            while (Date.now() < deadline && outcome === 'pending' && !fixture.errors.length) await new Promise(yes => setTimeout(yes, 10));
-            expect(fixture.instances).toHaveLength(1);
-            expect(outcome).toBe('reject');
-            expect(reason).toContain(stage === 'initialize' ? 'initialization failed' : 'Network error while fetching');
-            expect(fixture.errors).toEqual([]); expect(fixture.instances[0].terminateCalls).toBe(1);
-        } finally {fixture.dispose();}
-    });
-    it('rejects a startup Worker error and releases that unique Worker', async () => {
-        const fixture = packetSdkFixture(undefined, true), sdk = await sdkRealm(fixture.WorkerPort);
-        try {
-            await expect(sdk.createWorker('eng', 1, sdkOptions)).rejects.toBe('controlled startup Worker error');
-            expect(fixture.instances[0].terminateCalls).toBe(1);
-        } finally {for (const worker of fixture.instances) if (!worker.terminated) worker.terminate();}
-    });
-    it('preserves startup, parameters, recognize, reinitialize, legacy guards and idempotent terminate', async () => {
-        const fixture = packetSdkFixture(), sdk = await sdkRealm(fixture.WorkerPort);
-        const worker = await sdk.createWorker('eng', 1, sdkOptions);
-        try {
-            expect(fixture.sent.map(packet => packet.action)).toEqual(['load', 'loadLanguage', 'initialize']);
-            await worker.setParameters({tessedit_char_whitelist: 'ABC'}, 'settings-job');
-            expect(fixture.sent.at(-1)).toMatchObject({action: 'setParameters', jobId: 'settings-job', payload: {params: {tessedit_char_whitelist: 'ABC'}}});
-            const image = new Uint8Array([1, 2, 3]);
-            expect(await worker.recognize(image, {}, {text: true}, 'recognize-job')).toMatchObject({jobId: 'recognize-job', data: {text: 'controlled native port result'}});
-            expect(Array.from(fixture.sent.at(-1).payload.image)).toEqual([1, 2, 3]);
-            await worker.reinitialize('eng', 1, {someConfig: 1}, 'reuse-job');
-            expect(fixture.sent.at(-1)).toMatchObject({action: 'initialize', jobId: 'reuse-job', payload: {langs: 'eng', oem: 1, config: {someConfig: 1}}});
-            const before = fixture.sent.length;
-            await worker.reinitialize('eng+fra', 1, {}, 'new-language-job');
-            expect(fixture.sent.slice(before).map(packet => packet.action)).toEqual(['loadLanguage', 'initialize']);
-            expect(() => worker.reinitialize('eng', 0)).toThrow('Legacy model requested');
-            await expect(worker.detect(image)).rejects.toThrow('requires Legacy model');
-            await worker.terminate(); await worker.terminate(); expect(fixture.instances[0].terminateCalls).toBe(1);
-        } finally {await worker.terminate();}
-    });
-    it.each([false, true])('preserves a post-startup job rejection and following independent recognition (error handler %s)', async hasHandler => {
-        const observed: unknown[] = [], fixture = packetSdkFixture(), sdk = await sdkRealm(fixture.WorkerPort);
-        const worker = await sdk.createWorker('eng', 1, {...sdkOptions, ...(hasHandler ? {errorHandler: (error: unknown) => observed.push(error)} : {})});
-        try {
-            await expect(worker.recognize(new Uint8Array([1]), {controlledFailure: true}, {text: true})).rejects.toBe('controlled job failure');
-            expect(observed).toEqual(hasHandler ? ['controlled job failure'] : []);
-            expect(fixture.errors).toEqual(hasHandler ? [] : ['Error: controlled job failure']);
-            expect(fixture.instances[0].terminateCalls).toBe(0);
-            expect(await worker.recognize(new Uint8Array([1]), {}, {text: true})).toMatchObject({data: {text: 'controlled native port result'}});
-        } finally {await worker.terminate();}
-    });
-    it('guards the exact source/version and leaves other modules untouched', () => {
-        expect(typeof sdkProducer?.tesseractSdkBuildPlugin).toBe('function');
-        const actualPlugin = sdkProducer!.tesseractSdkBuildPlugin();
-        expect(actualPlugin.transform.call({}, 'unrelated authored module', resolve(root, 'src/unrelated.ts'))).toBeUndefined();
-        expect(() => actualPlugin.transform.call({}, readFileSync(sdkSourceFile, 'utf8') + '\n// unexpected source', sdkSourceFile)).toThrow('Unsupported');
-        const directory = fixtureRoot(), input = join(directory, 'tesseract.js/src/createWorker.js');
-        mkdirSync(dirname(input), {recursive: true}); writeFileSync(join(dirname(input), '../package.json'), '{"version":"6.0.2"}');
-        expect(() => actualPlugin.transform.call({}, readFileSync(sdkSourceFile, 'utf8'), input)).toThrow('Unsupported');
-    });
-    it.each(['?commonjs-proxy', '?commonjs-entry', ''])('leaves a virtual SDK module untouched (%s)', suffix => {
-        const actualPlugin = sdkProducer!.tesseractSdkBuildPlugin();
-        expect(actualPlugin.transform.call({}, 'export default controlledProxy;', `\0${sdkSourceFile}${suffix}`)).toBeUndefined();
     });
 });

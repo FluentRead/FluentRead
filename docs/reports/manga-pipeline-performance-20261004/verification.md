@@ -80,7 +80,7 @@ CPU 兼容专项使用实际 Edge 131，缺少运行时所需 `GPUDevice.adapter
 
 | 目录 | 结果 | 有效结果返页测量 |
 | --- | --- | --- |
-| `delivery-final-gpu` | 两张相同原图各三轮；真实 GPU 提交、模型推理、编码及译图显示 | 性能见[摘要 JSON](./summary.json) |
+| `delivery-final-gpu` | 两张相同原图各三轮；真实 GPU 提交、模型推理、编码及译图显示 | 性能见摘要 JSON（`./summary.json`，已归档至 Git 历史） |
 | `delivery-prefetch-verified` | 7 项：当前加后三张、第五/六张不处理、准备页显示、暂停与设置保存 | 不把已准备页当首次处理测量 |
 | `delivery-cpu-scroll-verified` | 实际旧 Edge CPU 路径 9 项；无下载与 CPU 厂商告警噪声 | 10 次，0.9–16.5 毫秒 |
 | `delivery-mangaplus-verified` | 实际 MANGA Plus / Google 5 项；往返没有新增识别 | 8 次，4.7–22.7 毫秒 |

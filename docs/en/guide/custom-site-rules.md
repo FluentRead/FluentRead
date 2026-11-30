@@ -6,6 +6,8 @@ For precise areas, open **Settings → Tools & learning → Website rules → Co
 
 <GuideVisual kind="rules" en />
 
+<DocDiagram kind="site-rules-priority" en />
+
 ## Start with an existing rule
 
 1. Export a rule backup, then search by website name, domain, or rule ID.
@@ -28,6 +30,10 @@ Enter a complete HTTP(S) URL in Effective preview to see site preferences, match
 4. If needed, disable the custom rule or restore your backup.
 
 With all-node recognition, only rules that declare support for that scope apply. The advanced field is `allScopes`.
+
+## Official rule updates
+
+Builds that support signed updates periodically check for official rules. Open **Site rules → Content rules** to see the release number or select **Check for rule updates**. Reopen a webpage to use the latest verified release. Custom rules and disabled entries still apply. Offline, the extension uses the last verified release or the rules bundled with a fresh installation.
 
 ## Import and backup
 

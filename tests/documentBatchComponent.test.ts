@@ -7,6 +7,7 @@ import ts from 'typescript';
 import * as vue from 'vue';
 import {Config} from '@/src/core/config/model';
 import * as compositeTranslation from '@/src/core/config/compositeTranslation';
+import * as serviceAvailability from '@/src/core/config/serviceAvailability';
 import * as catalog from '@/src/core/config/catalog';
 import * as documentCore from '@/src/features/document-translation/core/document';
 import * as presentation from '@/src/features/document-translation/ui/presentation';
@@ -15,7 +16,9 @@ import * as richPreviewSync from '@/src/features/document-translation/ui/richPre
 import * as pdfOcr from '@/src/features/document-translation/services/pdfOcr';
 import * as documentTasks from '@/src/features/document-translation/ui/useDocumentTasks';
 import * as downloadCopy from '@/src/app/document-translation/downloadCopy';
+import * as glossaryCopy from '@/src/app/document-translation/glossaryCopy';
 import * as materialResume from '@/src/app/document-translation/materialResume';
+import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
 import {createDocumentImportWorkflow} from '@/src/features/document-translation/services/importWorkflow';
 import {createDocumentRecognitionWorkflow} from '@/src/features/document-translation/services/recognitionWorkflow';
@@ -24,6 +27,7 @@ import {generateDocumentArchive} from '@/src/features/document-translation/servi
 import {createDocumentHistoryCommitter} from '@/src/features/document-translation/services/historyCommitter';
 import {TranslationRequestError, serializeTranslationError} from '@/src/services/translation/errors';
 import * as materialPorts from '@/src/features/vocabulary/material/public';
+import * as glossary from '@/src/core/glossary';
 
 const materialTransport = vi.hoisted(() => ({sendMessage: vi.fn()}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: materialTransport.sendMessage}, extension: {inIncognitoContext: false}}}));
@@ -56,20 +60,20 @@ beforeEach(async () => {
     document: {createElement: () => ({click: vi.fn()})}});
   parseFile = vi.fn(async (input: File) => documentCore.parseDocument(input.name, await input.text()));
   translate = vi.fn(async (segments, options) => {
-    for (const segment of segments) if (!options.initialTranslations[segment.id]) {
+    for (const segment of segments) if ((!options.segmentIds || options.segmentIds.has(segment.id)) && !options.initialTranslations[segment.id]) {
       options.onSegment({id: segment.id, translation: `translated ${segment.source}`});
     }
   });
   download = vi.fn(async (document, translations, mode) => ({data: documentCore.renderDocument(document, translations, mode),
     fileName: documentCore.createDocumentDownloadName(document.fileName, mode), mimeType: 'text/plain'}));
   persist = vi.fn().mockResolvedValue(undefined);
-  const api = {...materialPorts, ...catalog, ...compositeTranslation, ...documentCore, ...presentation, ...preview, ...richPreviewSync, ...pdfOcr, ...documentTasks, useConfigEditor, createPdfPageRecognizer: () => async () => [], hasDistinctTranslation, Config, TranslationRequestError, serializeTranslationError, createDocumentImportWorkflow, createDocumentRecognitionWorkflow, createDocumentExportWorkflow,
+  const api = {...materialPorts, ...catalog, ...compositeTranslation, ...serviceAvailability, ...documentCore, ...presentation, ...preview, ...richPreviewSync, ...pdfOcr, ...documentTasks, ...glossary, useConfigEditor, createPdfPageRecognizer: () => async () => [], hasDistinctTranslation, Config, TranslationRequestError, serializeTranslationError, createDocumentImportWorkflow, createDocumentRecognitionWorkflow, createDocumentExportWorkflow,
     documentRetryBackoff: {maxWaitMs: 0}, createDocumentHistoryCommitter,
     createDocumentHistory: () => ({list: async () => [], listChecked: async () => ({status: 'ok', entries: []}), load: async () => null, loadChecked: async () => ({status: 'ok', record: null}), save: async () => false, saveChecked: async () => ({status: 'unavailable'}), remove: async () => false, removeChecked: async () => ({status: 'unavailable'}), clear: async () => false}), documentHistoryId: async () => '',
-    parseDocumentFile: parseFile, translateDocumentSegments: translate, createDocumentDownload: download, generateDocumentArchive,
+    parseDocumentFile: parseFile, translateDocumentSegments: translate, createDocumentDownload: download, generateDocumentArchive, asArrayBufferBytes,
     buildGlossaryRevision: () => '', runtimeConfig: new Config(), configReady: Promise.resolve(),
     subscribeConfig: () => () => {}, requestConfigPatch: persist,
-    getMissingCredentialMessage: () => '', getTranslationServiceUnavailableMessage: () => '',
+    getMissingCredentialMessage: () => '', getTranslationServiceUnavailableMessage: () => '', supportsTranslationGlossary: () => false,
     getCustomOpenAIProvider: () => undefined, filterAvailableTranslationServices: (items: unknown) => items,
     withCustomOpenAIServiceOptions: (items: unknown) => items,
     useUiI18n: () => ({language: vue.ref('zh-CN'), t: (key: string) => key, translateLegacy: (text: string) => text}),
@@ -79,6 +83,7 @@ beforeEach(async () => {
     if (id === 'vue') return {...vue, onMounted: () => {}, onUnmounted: (fn: () => void) => unload.push(fn)};
     if (id === './index' || id === '@/src/app/document-translation' || id === '@/src/core/translation/result') return api;
     if (id === './downloadCopy') return downloadCopy;
+    if (id === './glossaryCopy') return glossaryCopy;
     if (id === './materialResume') return materialResume;
     if (id === 'webextension-polyfill') return {runtime: {sendMessage: materialTransport.sendMessage}, extension: {inIncognitoContext: false}};
     if (id.startsWith('element-plus') || id.endsWith('.css') || id.endsWith('.vue')) return {};
@@ -96,6 +101,27 @@ afterEach(() => {
 });
 
 describe('document batch page lifecycle', () => {
+  it('updates spreadsheet progress and exports against the current column selection while keeping other edits', async () => {
+    await state.loadFiles([file('labels.csv', 'Name,Description\nPrivate label,Visible description')]);
+    state.updateDelimitedColumns([1]);
+    expect(state.activeSegments.map((segment: {id: number}) => segment.id)).toEqual([1, 3]);
+    await state.startTranslation();
+    expect(translate.mock.calls[0][1].segmentIds).toEqual(new Set([1, 3]));
+    state.editSegment(3, '人工修订');
+    state.updateDelimitedColumns([0]);
+    expect(state.progress).toBe(0);
+    await state.startTranslation();
+    state.editSegment(0, '另一列的修订');
+    state.updateDelimitedColumns([1]);
+    expect(state.progress).toBe(100);
+    expect(state.hasTranslation).toBe(true);
+    await state.downloadDocument();
+    expect(download.mock.calls[0][1]).toEqual(['', 'translated Description', '', '人工修订']);
+    await state.startTranslation(true);
+    expect(translate.mock.calls[2][1].initialTranslations[0]).toBe('另一列的修订');
+    expect(state.translatedSegments[0]).toBe('另一列的修订');
+  });
+
   it('saves a material only after a document has a persisted file identity through the public material port', async () => {
     await state.loadFiles([file('material.txt', 'An original paragraph stays with its document.')]);
     await state.saveDocumentMaterial();
@@ -413,9 +439,14 @@ describe('document batch page lifecycle', () => {
     state.documentSettingsDialog = {showModal: vi.fn(), close: vi.fn()};
     state.openDocumentSettings();
     expect(state.documentSettingsDialog.showModal).not.toHaveBeenCalled();
+    state.openLandingSettings();
+    expect(state.landingSettingsOpen).toBe(true);
+    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledOnce();
+    state.handleSettingsDialogClose();
+    expect(state.landingSettingsOpen).toBe(false);
     await state.loadFiles([file('a.txt')]);
     state.openDocumentSettings();
-    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledOnce();
+    expect(state.documentSettingsDialog.showModal).toHaveBeenCalledTimes(2);
     state.editSegment(0, '第一份校订');
     await state.loadFiles([file('b.txt')]);
     // 新添加的文件成为当前文档，并展开侧栏的文件页；切回第一份时校订仍在。

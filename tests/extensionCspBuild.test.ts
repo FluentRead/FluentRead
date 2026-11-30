@@ -2,6 +2,7 @@ import {describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
 import {createContext, runInContext} from 'node:vm';
 import {extensionCspBuildPlugin, patchExtensionVendorSource, type ExtensionVendorSource} from '../scripts/testing/extension-csp-build';
 import {defuddleEntityBuildPlugin, patchDefuddleEntitySource, replaceDefuddleEntityDecoder} from '../scripts/testing/defuddle-entity-build';
@@ -19,6 +20,8 @@ const sources: Record<ExtensionVendorSource, string> = {
     'fontkit': path.join(path.dirname(require.resolve('@pdf-lib/fontkit')), 'fontkit.es.js'),
     'lodash-root': createRequire(require.resolve('element-plus')).resolve('lodash-es/_root.js'),
     'onnx-asyncify': path.join(path.dirname(transformersRequire.resolve('onnxruntime-web/webgpu')), 'ort-wasm-simd-threaded.asyncify.mjs'),
+    'onnx-jspi': path.join(path.dirname(transformersRequire.resolve('onnxruntime-web/webgpu')), 'ort-wasm-simd-threaded.jspi.mjs'),
+    'zod-v4-schemas': path.join(path.dirname(require.resolve('zod/v4/core')), 'schemas.js'),
 };
 const original = (kind: ExtensionVendorSource) => fs.readFileSync(sources[kind], 'utf8');
 const patched = (kind: ExtensionVendorSource) => patchExtensionVendorSource(kind, original(kind));
@@ -77,7 +80,7 @@ describe('extension dependency CSP packaging', () => {
             pako: createRequire(require.resolve('@pdf-lib/fontkit'))('pako')});
         runInContext(patched('fontkit').replace("import pako from 'pako';", '')
             .replace('export default fontkit;', 'globalThis.fixtureFontkit=fontkit;'), context);
-        const font = context.fixtureFontkit.create(new Uint8Array(fs.readFileSync(new URL('../public/pdfjs/standard_fonts/LiberationSans-Regular.ttf', import.meta.url))));
+        const font = context.fixtureFontkit.create(new Uint8Array(fs.readFileSync(new URL('../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf', import.meta.url))));
         const run = font.layout('Firefox 142');
         expect(run.glyphs.length).toBe(11);
         const subset = font.createSubset();
@@ -91,12 +94,13 @@ describe('extension dependency CSP packaging', () => {
         expect(bytes.byteLength).toBeLessThan(font.stream.buffer.length);
     });
 
-    it('PDF 主模块和 Worker 都固定走解释执行，不保留 JIT 或动态 require', () => {
-        expect(patched('pdfjs-main')).toContain('function isEvalSupported() { return false; }');
+    it('PDF Worker 对文档 PostScript 固定走解释执行，图片解码保留本地预编译 WASM', () => {
+        expect(patched('pdfjs-main')).not.toContain("Function('return this')");
         const worker = patched('pdfjs-worker');
-        expect(worker).toContain('function isEvalSupported(){return!1}');
-        expect(worker).toContain('new PostScriptEvaluator(o)');
-        expect(worker).not.toContain('new Function');
+        expect(worker).not.toContain('Failed to compile PostScript function to wasm');
+        expect(worker).toContain(':PSStackBasedInterpreter.build(r,t,n)}(s,a,r,!0),i,o)');
+        expect(worker).toContain('openjpeg.wasm');
+        expect(worker).toContain('jbig2.wasm');
     });
 
     it('regenerator 和 lodash 保留现代浏览器全局且无需编译字符串', () => {
@@ -116,17 +120,20 @@ describe('extension dependency CSP packaging', () => {
         expect(transform('wrapper', '\0/vendor/jszip/dist/jszip.min.js')).toBeUndefined();
         expect(transform('wrapper', `${sources.jszip}?commonjs-proxy`)).toBeUndefined();
         expect(transform(original('jszip'), sources.jszip)?.code).toBe(patched('jszip'));
+        const zodSchemas = transform(original('zod-v4-schemas'), sources['zod-v4-schemas'])?.code;
+        expect(zodSchemas).toContain('const jit = false;');
         const emitFile = vi.fn(() => 'fixture');
         const load = plugin.load as (this: unknown, id: string) => string | undefined;
         expect(load.call({emitFile}, sources['pdfjs-worker'])).toBeUndefined();
         expect(load.call({emitFile}, `${sources['pdfjs-worker']}?url`)).toBe('export default import.meta.ROLLUP_FILE_URL_fixture;');
-        expect(emitFile).toHaveBeenCalledWith({type: 'asset', name: 'pdf.worker.min.mjs', source: patched('pdfjs-worker'), needsCodeReference: true});
+        expect(emitFile).toHaveBeenCalledWith({type: 'asset', fileName: 'assets/pdf.worker.min.mjs', source: patched('pdfjs-worker')});
     });
 
     it('摇树删除未使用的 PDF Worker，实际引用时保留 CSP 安全的资源', async () => {
-        const {rollup} = createRequire(require.resolve('vite'))('rollup');
+        const rolldownPath = createRequire(require.resolve('vite')).resolve('rolldown');
+        const {rolldown} = await import(/* @vite-ignore */ pathToFileURL(rolldownPath).href);
         const build = async (used: boolean) => {
-            const bundle = await rollup({
+            const bundle = await rolldown({
                 input: 'fixture-entry',
                 plugins: [{
                     name: 'fixture',
@@ -154,23 +161,63 @@ describe('extension dependency CSP packaging', () => {
     });
 });
 
-describe('ONNX static Emscripten invoker', () => {
+describe.each([
+    {
+        variant: 'onnx-asyncify' as const,
+        startMarker: 'function Pb(',
+        endMarker: 'function Rb(',
+        entry: 'Pb',
+        voidField: 'ee',
+        toWireField: 'Sc',
+        fromWireField: 'Rc',
+        lookupTypes: 'Jg',
+        lookupName: 'Mg',
+        wrapResult: 'Kg',
+        registerInvoker: 'Ig',
+    },
+    {
+        variant: 'onnx-jspi' as const,
+        startMarker: 'function Db(',
+        endMarker: 'function Fb(',
+        entry: 'Db',
+        voidField: 'J',
+        toWireField: 'l',
+        fromWireField: 'j',
+        lookupTypes: 'Ge',
+        lookupName: 'Je',
+        wrapResult: 'He',
+        registerInvoker: 'Fe',
+    },
+])('ONNX static Emscripten invoker ($variant)', spec => {
     const setup = (kind: number, target: unknown, returnVoid = false, argumentCount = 2) => {
         const reads: number[] = [];
-        const returnType = {name: 'result', ee: returnVoid, Sc: vi.fn(function (this: unknown, destructors: unknown, value: unknown) {
-            expect(this).toBe(returnType);
-            return {value, destructors};
-        })};
-        const types = [returnType, ...[0, 1].slice(0, argumentCount).map(index => ({name: `arg${index}`, Rc(pointer: number) {
-            reads.push(pointer);
-            return pointer === 100 ? 7 : 9;
-        }}))];
-        const Kg = vi.fn((convert, reference, value) => convert(reference, value));
-        const context = sandbox({Jg: () => types, R: () => target, Mg: () => 'method', Kg, Ig: (fn: unknown) => fn});
-        const source = patched('onnx-asyncify');
-        const start = source.indexOf('function Pb('), end = source.indexOf('function Rb(', start);
-        runInContext(`${source.slice(start, end)};globalThis.fixture=Pb(3,0,${kind});`, context);
-        return {invoke: context.fixture, reads, Kg, returnType};
+        const returnType: Record<string, unknown> = {
+            name: 'result',
+            [spec.voidField]: returnVoid,
+            [spec.toWireField]: vi.fn(function (this: unknown, destructors: unknown, value: unknown) {
+                expect(this).toBe(returnType);
+                return {value, destructors};
+            }),
+        };
+        const types = [returnType, ...[0, 1].slice(0, argumentCount).map(index => ({
+            name: `arg${index}`,
+            [spec.fromWireField](pointer: number) {
+                reads.push(pointer);
+                return pointer === 100 ? 7 : 9;
+            },
+        }))];
+        const wrapResult = vi.fn((convert, reference, value) => convert(reference, value));
+        const context = sandbox({
+            [spec.lookupTypes]: () => types,
+            R: () => target,
+            [spec.lookupName]: () => 'method',
+            [spec.wrapResult]: wrapResult,
+            [spec.registerInvoker]: (fn: unknown) => fn,
+        });
+        const source = patched(spec.variant);
+        const start = source.indexOf(spec.startMarker), end = source.indexOf(spec.endMarker, start);
+        runInContext(`${source.slice(start, end)};globalThis.fixture=${spec.entry}(3,0,${kind});`, context);
+        return {invoke: context.fixture, reads, Kg: wrapResult, returnType};
     };
 
     it('普通函数保留参数偏移、原 JIT 的 this 和返回转换', () => {

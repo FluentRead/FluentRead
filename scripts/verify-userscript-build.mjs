@@ -2,7 +2,7 @@
  * @file scripts/verify-userscript-build.mjs
  * 文件职责：校验 userscript 产物的元信息、资源协议、体积与兼容性运行边界。
  * 主要内容：静态断言及隔离 VM 兼容层检查；体积预算按已测量的共享功能增量调整。
- * 模块边界：只读取构建产物，不安装脚本、不访问外部页面或修改运行配置。
+ * 模块边界：只读取构建产物和本地包版本，不安装脚本、不访问外部页面或修改运行配置。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +11,11 @@ import vm from 'node:vm';
 
 const root = process.cwd();
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const vueVersion = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/vue/package.json'), 'utf8')).version;
+const elementPlusVersion = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/element-plus/package.json'), 'utf8')).version;
+const vueRequire = `// @require      https://cdn.jsdelivr.net/npm/vue@${vueVersion}/dist/vue.global.prod.js`;
+const vueBridgeRequire = '// @require      https://cdn.jsdelivr.net/gh/FluentRead/FluentRead@184a3d74f61b9d2a8d47080787f7e0180b98414d/userscript/vueElementPlusBridge.v1.js';
+const elementPlusRequire = `// @require      https://cdn.jsdelivr.net/npm/element-plus@${elementPlusVersion}/dist/index.full.min.js`;
 const artifactPath = path.join(root, '.output/userscript/fluent-read.user.js');
 const source = fs.readFileSync(artifactPath, 'utf8');
 const artifactBytes = Buffer.byteLength(source);
@@ -143,7 +148,32 @@ const artifactBytes = Buffer.byteLength(source);
 // 利用原余量后按既有 1 KB 步长最小增加 2 KB，余 930 字节；全部协议、资源及 VM 断言保留。
 // 构建对照与散列见 docs/reports/reading-consistency-20261023/userscript-size.json。
 // 发布审计整合已进一步缩小产物，继续使用审计开始时的原上限，不沿用上游增加的 2 KB 余量。
-const MAX_USERSCRIPT_BYTES = 2_125_100;
+// 合入最新 main 9f1da7d98（#1445/#1447/#1448/#1449）与设置中心 4 组 17 分区重构、视频字幕改版及 7 语种 i18n 文案差分
+// （不含新依赖或扩展专属组件）后精简脚本实测 2,162,283 字节，超出 main 上限 2,125,100 字节 37,183 字节；
+// 按既有 1 KB 步长最小增加 38 KB 至 2,163,100，余 817 字节；保留全部协议、资源、排除项和 VM 断言。
+// 在 db6d05720（#1446）基础上合入多源 TTS 退避熔断、47 音色配置、语速控制、七语本地化与播控 UI 优化（后台与本地 Kokoro 不进入油猴产物），
+// 按既有 1 KB 步长最小增加 25 KB 至 2,188,100；保留全部协议、资源、排除项和 VM 断言。
+// 合入 PR #1458（12 套 Popup 皮肤及 skinStudio 七语词条）后实测 2,199,535 字节，超出 11,435 字节；
+// 按既有 1 KB 步长最小增加 13 KB 至 2,201,100；保留全部协议、资源、排除项和 VM 断言。
+// 修复 #1424 中文输入法下等号/短横线三连触发（Process/229 过程键、单符号组合提交与全角符号兼容）后实测 2,202,987 字节，
+// 相对基线 37c5afb5b（2,199,535 字节）净增 3,452 字节；利用原余量后按既有 1 KB 步长最小增加 2 KB 至 2,203,100，余 113 字节；保留全部协议、资源、排除项和 VM 断言。
+// 更新主流翻译模型目录与退休迁移，并补齐智谱代理/多 Key JWT 缓存/紧凑批处理、Claude 动态 max_tokens、豆包/混元 429 调度上报与批量修复并发后实测 2,204,493 字节，
+// 相对基线 a21aa294b（2,202,987 字节）净增 1,506 字节（0.0684%）；利用原余量后按既有 1 KB 步长最小增加 2 KB 至 2,205,100，余 607 字节；保留全部协议、资源、排除项和 VM 断言。
+// 全链路缺陷修复、性能优化与模块化拆分（config/engine/full-page/input/section/selection/broker）后实测 2,209,216 字节，
+// 相对基线 f5bd3ef53（2,204,493 字节）净增 4,723 字节（0.2142%），无新增依赖；利用原余量后按既有 1 KB 步长最小增加 5 KB 至 2,210,100，余 884 字节；保留全部协议、资源、排除项和 VM 断言。
+// 合入路线图任务 2/3/4/5/7（流媒体/本地音视频配置、PPTX/XLSX/LaTeX 文档偏好、写作助手全局快捷键、云同步 E2EE 与学习资产偏好、场景预设/命令面板/zh-TW 元数据，扩展专属运行时不进入脚本）后实测 2,215,621 字节，
+// 相对主线 d1c50afad（2,209,216 字节）净增 6,405 字节（0.2899%）；利用原余量后按既有 1 KB 步长最小增加 6 KB 至 2,216,100，余 479 字节；保留全部协议、资源、排除项和 VM 断言。
+// 合入最新 main 0bd213561（PR #1468 ShareCardStudio 导出按钮防抖布局修复）后实测 2,216,325 字节，相对 3063e6f1f（2,215,621 字节）增加 704 字节（本构建优化 PR 自身对油猴净增 0 字节），超出原预算 225 字节；按既有 1 KB 步长最小增加 1 KB 至 2,217,100，余 775 字节；保留全部协议、资源、排除项和 VM 断言。
+// 新增第 4 套 Popup 专属皮肤系列「极简与视界」（素净极简、落日熔金、建筑蓝图、星穹漫游：皮肤令牌、微缩展台、品牌图标外缘挂件与 8 语言本地化）后实测 2,222,709 字节，相对基线 0fa492f33（2,216,325 字节）净增 6,384 字节（0.2880%）；利用原余量后按既有 1 KB 步长最小增加 6 KB 至 2,223,100，余 391 字节；保留全部协议、资源、排除项和 VM 断言。
+// 新增翻译隐私防护 *** 脱敏展示格式与设置页交互优化（扩展专属折叠记录面板与 privacy.log.* 词条已在油猴构建期裁剪，0 字节进入脚本），合入最新 main 267e38a4b 后实测 2,226,781 字节，相对基线 267e38a4b（2,222,709 字节）净增 4,072 字节（0.1832%），无新增依赖；利用原余量后按既有 1 KB 步长最小增加 4 KB 至 2,227,100，余 319 字节；保留全部协议、资源、排除项和 VM 断言。
+// 优化视频原始字幕与字幕显示模式快捷键共享底座（PageNotice 全屏 Top Layer 适配、hotkey Process/AltGr/4-bit 位掩码、editingTarget 非文本输入与开放 ShadowRoot 放行、videoSubtitleShortcut 新增听力练习/显示开关动作与单键防护、ParagraphCopySettings 冲突解锁及 userscript 初始化禁用态热键清理，不含视频运行时与新依赖），合入最新 main ee9f2d0d9 后实测 2,228,827 字节，相对基线 2,226,781 字节净增 2,046 字节（0.0919%）；利用原余量后按既有 1 KB 步长最小增加 2 KB 至 2,229,100，余 273 字节；保留全部协议、资源、排除项和 VM 断言。
+// 性能与缺陷修复（AI 摘要跨归属共享、源标题上下文保护、快捷键输入态防护、悬浮球/划词/路由/安全区缓存与术语修订复用）合入最新 main 8197e1ec4 后实测 2,230,690 字节，相对基线 2,228,827 字节净增 1,863 字节（0.0836%），超出原预算 1,590 字节；按既有 1 KB 步长最小增加 2 KB 至 2,231,100，余 410 字节；保留全部协议、资源、排除项和 VM 断言。
+// 重构输入与写作子系统（输入框翻译 Gmail/Outlook 签名边界与多段落 contenteditable 真实浏览器修复、Markdown/OTP/Monaco 防护、同源 iframe 与光标锚定独立压缩样式提示条、8 语言 inputWriting 词条；写作助手运行时与 writing.*/inputWriting.writing.* 词条均已在油猴构建期裁剪，无新增依赖）合入最新 main 7b8dd239c 后实测 2,270,577 字节，相对基线 2,230,690 字节净增 39,887 字节（1.7881%），超出原预算 39,477 字节；按既有 1 KB 步长最小增加 40 KB 至 2,271,100，余 523 字节；保留全部协议、资源、排除项和 VM 断言。
+// 自动语言识别与同目标跳过框架全面优化（#1464/#1337 统一内嵌 Latin 分类、多行/Twitter 内联 div 与 Twemoji DOM 边界、汉字单趟查表与普通话/日韩防误判、26 语种功能词对称补全与正字法感知统计、近亲语补充预检防误放行、全链路性能优化无新增依赖）合入最新 main ed7a28c1a 后实测 2,293,392 字节，相对基线 2,270,577 字节净增 22,815 字节（1.0048%）；按既有 1 KB 步长最小增加 23 KB 至 2,294,100，余 708 字节；保留全部协议、资源、排除项和 VM 断言。
+// 视频 fallback 字幕图标右下角停留显现与防抖状态机（独立 data-fluent-read-fallback-visible 属性、500ms 停留显现、320ms 离开缓冲、触屏点按显现与 YouTube 原生字幕隐藏类自愈，无新增依赖）基于 main 56e230750 实测 2,294,918 字节，相对原预算 2,294,100 超出 818 字节；按既有 1 KB 步长最小增加 1 KB 至 2,295,100，余 182 字节；保留全部协议、资源、排除项和 VM 断言。
+// 模型深度思考推理档位与能力矩阵适配（#1498：按“服务 + 模型”记忆 auto/off/on/minimal/low/medium/high/xhigh/max，覆盖 OpenAI/Azure/Claude/Gemini/DeepSeek/智谱/阶跃/通义/Kimi/豆包/OpenRouter 及通用兼容网关显式档位透传，含 8 语言 model-thinking 词条，无新增依赖）基于 main b7a13a41d 实测 2,311,284 字节，相对原基线 2,294,918 字节净增 16,366 字节（0.7131%）；按既有 1 KB 步长最小增加 17 KB 至 2,312,100，余 816 字节；保留全部协议、资源、排除项和 VM 断言。
+// X / Twitter 专项适配与防误译优化（跨正文与全节点范围保护左右侧栏非简介挂件、作者显示名/@handle/状态时间与浏览量/原生 Grok 翻译栏，跳过纯 @ 提及与中文内嵌小写品牌词，保留标签页前导未读数前缀，无新增依赖）基于 main d19798f6f 实测 2,317,604 字节，相对原基线 2,311,284 字节净增 6,320 字节（0.2734%）；按既有 1 KB 步长最小增加 6 KB 至 2,318,100，余 496 字节；保留全部协议、资源、排除项和 VM 断言。
+const MAX_USERSCRIPT_BYTES = 2_318_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);
@@ -164,12 +194,12 @@ const assertions = [
   [source.includes('// @grant        GM.xmlHttpRequest'), 'Safari GM request grant is required'],
   [source.includes('// @inject-into  content'), 'Safari GM APIs require content-world injection'],
   [source.includes('// @connect      *'), 'provider requests require @connect'],
-  [source.includes('// @require      https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js'), 'pinned Vue @require is missing'],
-  [source.includes('// @require      https://cdn.jsdelivr.net/gh/FluentRead/FluentRead@184a3d74f61b9d2a8d47080787f7e0180b98414d/userscript/vueElementPlusBridge.v1.js'), 'pinned Vue / Element Plus UMD bridge @require is missing'],
+  [source.includes(vueRequire), 'pinned Vue @require is missing'],
+  [source.includes(vueBridgeRequire), 'pinned Vue / Element Plus UMD bridge @require is missing'],
   [!source.includes('FluentRead/FluentRead@main/userscript/'), 'userscript resources must use an immutable commit'],
-  [source.indexOf('vue.global.prod.js') < source.indexOf('vueElementPlusBridge.v1.js')
-    && source.indexOf('vueElementPlusBridge.v1.js') < source.indexOf('element-plus@2.9.3/dist/index.full.min.js'), 'Vue bridge must load between Vue and Element Plus'],
-  [source.includes('// @require      https://cdn.jsdelivr.net/npm/element-plus@2.9.3/dist/index.full.min.js'), 'pinned Element Plus @require is missing'],
+  [source.includes(elementPlusRequire), 'pinned Element Plus @require is missing'],
+  [source.indexOf(vueRequire) < source.indexOf(vueBridgeRequire)
+    && source.indexOf(vueBridgeRequire) < source.indexOf(elementPlusRequire), 'Vue bridge must load between Vue and Element Plus'],
   [source.includes('// @require      https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako_inflate.min.js'), 'pako fallback @require is missing'],
   [source.includes('globalThis.__fluentReadUserscriptCssCompressed='), 'userscript CSS must be compressed'],
   [source.includes('__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:userscript:mv2__'), 'userscript browser capability marker is missing'],
@@ -185,6 +215,7 @@ const assertions = [
   [source.length > 10_000, 'artifact is unexpectedly small'],
   [!source.includes('fluent-read-area-translator-container'), 'area translator must be excluded from userscript'],
   [!source.includes('fluent-read-image-translation-root'), 'image translator must be excluded from userscript'],
+  [!source.includes('data-fr-slot'), 'extension-only image context protocol must be excluded from userscript'],
   [!source.includes('fluent-read-video-subtitle-style'), 'video subtitle runtime must be excluded from userscript'],
   [!source.includes('onnx-community/Qwen3-0.6B-ONNX') && !source.includes('onnx-community/Qwen2.5-0.5B'), 'highlight model artifacts must be excluded from userscript while retaining preference compatibility'],
   [!source.includes('90ad34e62bb47572a06e0235696076976d59e9fcf5ab173d9a44689ba01b7d52') && !source.includes('8a04114ba59cc42b47d804d35d1d5c61d746ae4634f41f796768c6e302d39b9e'), 'highlight artifact manifests must be removed when only model preferences are used'],

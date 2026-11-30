@@ -16,6 +16,7 @@ import * as customOpenAI from '@/src/core/config/customOpenAI';
 import * as writing from '@/src/core/config/writing';
 import type {ReencounterState} from '@/src/features/vocabulary/content/reencounterState';
 import type {ReadingRequest, ReadingResponse} from '@/src/features/reading-assistant/types';
+import {markDisabledTranslationServices} from '@/src/core/config/serviceAvailability';
 
 registerAllUiLanguageBundles();
 const apps: Vue.App[] = [];
@@ -47,11 +48,12 @@ function fixture(language: UiLanguage) {
     });
     function mount(file: string, props: Record<string, unknown>, extra: Record<string, unknown>, components: Record<string, Vue.Component> = {}) {
         const compiled = compileVueInlineFixture(resolve(process.cwd(), file), {id: 'i18n-content-boundary'});
+        // 夹具以 ESM 模块形状提供导入，保留 TypeScript 6 CommonJS emit 的默认导出语义。
         const ports = {'vue': Vue, '@/src/ui/i18n': {useUiI18n: () => i18n}, ...extra};
         const module = {exports: {}} as {exports: {default?: Vue.Component}};
         new Function('require', 'module', 'exports', compiled.code)((id: string) => {
             if (!Object.hasOwn(ports, id)) throw new Error(`Unconfigured UI fixture dependency: ${id}`);
-            return ports[id as keyof typeof ports];
+            return {__esModule: true, ...ports[id as keyof typeof ports]};
         }, module, module.exports);
         const host = document.createElement('div'); document.body.append(host);
         const reactiveProps = Vue.shallowReactive(props);
@@ -81,37 +83,42 @@ describe('content UI localization boundaries', () => {
         const passthrough = {setup: (_: unknown, {slots}: {slots: Vue.Slots}) => () => Vue.h('section', slots.default?.())};
         const empty = {render: () => null};
         const mounted = ui.mount('src/features/settings/ui/WritingSettings.vue', {config}, {
+            'element-plus': {ElMessage: {warning: vi.fn(), success: vi.fn()}},
+            '@element-plus/icons-vue': {Edit: empty},
             '@/src/core/config/catalog': catalog, '@/src/core/config/harness': harness, '@/src/core/config/customOpenAI': customOpenAI,
             '@/src/core/config/writing': writing,
-            '@/src/core/config/writingReadiness': {resolveWritingReadiness: () => ({supported: true, message: '', issue: ''})},
+            '@/src/core/hotkey': {canonicalizeHotkey: () => '', parseHotkey: () => ({isValid: false, modifiers: [], displayName: ''})},
+            '@/src/core/config/hotkeyConflicts': {findHotkeyConflict: () => null},
+            '@/src/core/config/serviceAvailability': {markDisabledTranslationServices},
+            '@/src/core/config/writingReadiness': {resolveWritingReadiness: () => ({supported: true, message: '', issue: null, ready: true, service: config.service, model: 'test'})},
             '@/src/services/translation/capabilities': {filterAvailableTranslationServices: (items: unknown[]) => items, getTranslationServiceUnavailableMessage: () => ''},
-            '@/src/features/writing-assistant/ui/public': {WritingChoices: empty},
             '@/src/ui/components/FeatureEnableCard.vue': {default: empty},
-            './components/SettingsGroup.vue': {default: passthrough}, './components/SettingsItem.vue': {default: passthrough},
-            './components/WritingStylePreview.vue': {default: empty},
+            '@/src/ui/components/CustomHotkeyInput.vue': {default: empty},
+            './components/SettingsGroup.vue': {default: passthrough},
+            './components/SettingsItem.vue': {default: passthrough},
+            './components/SettingsDisclosure.vue': {default: passthrough},
+            './components/SegmentedControl.vue': {default: empty},
+            './useHotkeyDraft': {useHotkeyDraft: () => ({showCustomHotkeyDialog: Vue.ref(false), openCustomHotkeyDialog: vi.fn(), closeCustomHotkeyDialog: vi.fn(), commitHotkeyDraft: vi.fn()})},
+            '../model/useSettingsActionContext': {useSettingsActionContext: () => ({guard: (fn: unknown) => fn, isCurrent: () => true})},
         }, {
+            'el-button': passthrough,
+            'el-icon': passthrough,
             'el-input': empty,
             'el-select': {props: ['modelValue'], setup: (_: unknown, {slots}: {slots: Vue.Slots}) => () => Vue.h('div', slots.default?.())},
             'el-option': {props: ['value', 'label'], setup: (props: Record<string, unknown>) => () => Vue.h('span', {'data-option-value': props.value}, String(props.label ?? ''))},
         });
         for (const {value: language} of UI_LANGUAGE_OPTIONS) {
             ui.locale.value = language; config.service = defaultId; await tick();
-            const serviceSelect = mounted.host.querySelector(`[aria-label="${translateLegacyText('写作服务', language)}"]`)!;
-            const builtin = catalog.options.services.find(item => item.value === defaultId)!;
-            expect(serviceSelect.querySelector('[data-option-value=""]')?.textContent).toBe(translate('writing.experience.inheritService', language, {service: translateLegacyText(builtin.label, language)}));
-            expect(serviceSelect.querySelector('[data-option-value="custom:i18n"]')?.textContent).toBe(customName);
             const languageSelect = mounted.host.querySelector('.writing-default-language[data-i18n-ignore]')!;
             const target = writing.WRITING_LANGUAGES.find(item => item.value === writing.resolveWritingLanguage('target', config.to))!;
             expect(languageSelect.querySelector('[data-option-value="target"]')?.textContent).toBe(translate('writing.experience.inheritTargetLanguage', language, {language: catalog.getMultilingualTargetLanguageLabel(target.value, target.label, language)}));
             config.service = 'custom:i18n'; await tick();
-            expect(serviceSelect.querySelector('[data-option-value=""]')?.textContent).toBe(translate('writing.experience.inheritService', language, {service: customName}));
-            expect(serviceSelect.getAttribute('aria-label')).toBe(translateLegacyText('写作服务', language));
-            const modelSelect = mounted.host.querySelector(`[aria-label="${translateLegacyText('写作模型', language)}"]`)!;
+            const modelSelect = mounted.host.querySelector(`[aria-label="${translate('inputWriting.writing.modelLabel', language)}"]`)!;
             expect(modelSelect.hasAttribute('data-i18n-ignore')).toBe(true);
             expect(modelSelect.querySelector(`[data-option-value="${customName}"]`)?.textContent).toBe(customName);
             for (const option of mounted.host.querySelectorAll('[data-option-value]')) expect(option.hasAttribute('data-i18n-ignore')).toBe(true);
             const referenceSelect = mounted.host.querySelectorAll('.writing-default-language')[1];
-            expect(referenceSelect.querySelector('[data-option-value="ui"]')?.textContent).toBe(translate('writing.interfaceLanguage', language));
+            expect(referenceSelect.querySelector('[data-option-value="ui"]')?.textContent).toBe(translate('inputWriting.writing.referenceUi', language));
             expect(referenceSelect.querySelector('[data-option-value="en"]')?.textContent).toBe(catalog.getMultilingualTargetLanguageLabel('en', 'English', language));
         }
     });

@@ -84,6 +84,17 @@ function expectTargetVisible(el: Element) {const box=geometry(el);expect(box.top
 
 
 describe('Popup 服务选择实际缓存模板', () => {
+  it('关闭的服务不能在功能面板重新选用，原独立选择保留并可在启用后恢复', async () => {
+    const config = runtime.reactive(new Config()); config.disabledTranslationServices = ['deepseek']; config.hoverTranslationService = 'deepseek';
+    await mountPopup(config); const before = JSON.stringify(config); await open('default'); await search('deepseek');
+    expect(option('deepseek')).toBeNull(); expect(JSON.stringify(config)).toBe(before);
+    pickerBack()(); await settle();
+    expect(row('hover')?.querySelector('.assignment-warning')?.getAttribute('aria-label')).toBe('settings.services.library.serviceDisabledMessage');
+    await open('hover'); expect(option('deepseek').hasAttribute('disabled')).toBe(true);
+    const stale = eventOf(option('deepseek')); stale(); await settle(); expect(JSON.stringify(config)).toBe(before);
+    config.disabledTranslationServices = []; await settle();
+    expect(option('deepseek').hasAttribute('disabled')).toBe(false);
+  })
   it('实际选择视图同步清掉抽屉旧滚动，返回后默认行可见且不滚动宿主',async()=>{
     await mountPopup();const scroller=attachOwnedScroller();scroller.scrollTop=840;const source=row('default') as HTMLElement;source.focus();eventOf(source)()
     expect(scroller.scrollTop).toBe(0);await settle();expectTargetVisible(document.querySelector('input')!);expect(focus).toHaveBeenLastCalledWith({preventScroll:true})
@@ -208,8 +219,8 @@ describe('Popup 服务选择实际缓存模板', () => {
   it('更多服务默认收起，搜索跨目录且旧控制不能改新面板', async () => {
     await mountPopup(undefined,{serviceOptions:[...services,{value:'ollama',label:'Ollama'}]});await open('input');const oldMore=eventOf(document.querySelector('.service-picker-more')!), oldType=eventOf(document.querySelector('input')!,'onInput');expect(option('ollama')).toBeNull();oldMore();await settle();expect(option('ollama')).not.toBeNull();eventOf(document.querySelector('.service-picker-more')!)();await settle();expect(option('ollama')).toBeNull();await search('Ollama');expect(option('ollama')).not.toBeNull();const clear=eventOf(document.querySelector('.service-picker-search button')!);clear();await settle();expect((document.querySelector('input') as HTMLInputElement).value).toBe('');expect(option('ollama')).toBeNull();pickerBack()();await settle();await open('reading');oldMore();oldType({target:document.querySelector('input')});await settle();expect(document.querySelector('[data-service-picker]')?.getAttribute('data-service-picker')).toBe('reading');expect((document.querySelector('input') as HTMLInputElement).value).toBe('');expect(option('ollama')).toBeNull()
   })
-  it('当前 ArrowDown 和列表方向键导航只访问可用条目，Escape 返回概览', async () => {
-    await mountPopup();await open('input');const prevent=vi.fn(), stop=vi.fn(), input=document.querySelector('input')!;eventOf(input,'onKeydown')({key:'ArrowDown',preventDefault:prevent});expect(focused).toBe(option(''));const list=document.querySelector('[role="listbox"]')!, nav=eventOf(list,'onKeydown');nav({key:'End',target:option(''),preventDefault:prevent});expect(focused).toBe(option('microsoft'));nav({key:'ArrowDown',target:option('microsoft'),preventDefault:prevent});expect(focused).toBe(option(''));nav({key:'Home',target:option('microsoft'),preventDefault:prevent});expect(focused).toBe(option(''));nav({key:'ArrowUp',target:option(''),preventDefault:prevent});expect(focused).toBe(option('microsoft'));nav({key:'x',target:option(''),preventDefault:prevent});expect(prevent).toHaveBeenCalledTimes(5);eventOf(document.querySelector('.popup-service-panel')!,'onKeydown')({key:'Escape',stopPropagation:stop});await settle();expect(stop).toHaveBeenCalledOnce();expect(document.querySelector('[data-service-picker]')).toBeNull()
+  it('当前 ArrowDown 和列表方向键导航只访问可用条目', async () => {
+    await mountPopup();await open('input');const prevent=vi.fn(), input=document.querySelector('input')!;eventOf(input,'onKeydown')({key:'ArrowDown',preventDefault:prevent});expect(focused).toBe(option(''));const list=document.querySelector('[role="listbox"]')!, nav=eventOf(list,'onKeydown');nav({key:'End',target:option(''),preventDefault:prevent});expect(focused).toBe(option('microsoft'));nav({key:'ArrowDown',target:option('microsoft'),preventDefault:prevent});expect(focused).toBe(option(''));nav({key:'Home',target:option('microsoft'),preventDefault:prevent});expect(focused).toBe(option(''));nav({key:'ArrowUp',target:option(''),preventDefault:prevent});expect(focused).toBe(option('microsoft'));nav({key:'x',target:option(''),preventDefault:prevent});expect(prevent).toHaveBeenCalledTimes(5)
   })
   it('返回后只恢复所属行，用户主动移走焦点或重开面板时旧任务不抢焦点', async () => {
     await mountPopup();await open('input');expect(focused).toBe(document.querySelector('input'));pickerBack()();await settle();expect(focused).toBe(row('input'));eventOf(row('input'))();const outside=document.createElement('button');document.body.append(outside);focused=outside;focus.mockClear();await settle();expect(focus).not.toHaveBeenCalled();expect(focused).toBe(outside);pickerBack()();await settle();expect(focused).toBe(outside)

@@ -1,5 +1,41 @@
 [
   {
+    "id": "inco-blog",
+    "name": "Inco 博客文章摘要",
+    "match": {
+      "hosts": ["inco.ai"],
+      "paths": ["/blog/*"],
+      "excludePaths": ["/blog/"]
+    },
+    "mode": "augment",
+    "content": [
+      {
+        "css": ["main#content > .post-page > header.post-head > p.post-dek"],
+        "resolve": "closest"
+      }
+    ],
+    "protect": ["code", "pre", "input", "textarea"]
+  },
+  {
+    "id": "llamaperf-mac",
+    "name": "Llamaperf Mac 基准测试",
+    "match": {
+      "hosts": ["llamaperf.com"],
+      "paths": ["/mac/*"]
+    },
+    "mode": "augment",
+    "content": [
+      {
+        "css": [
+          "#main-content > div > header:has(> h1) > p",
+          "#main-content > div > header:has(> h1) > div > p"
+        ],
+        "resolve": "closest"
+      }
+    ],
+    "protect": ["code", "pre", "input", "textarea"]
+  },
+  {
     "id": "englio-article",
     "name": "Englio 英语分级阅读",
     "match": {
@@ -16,6 +52,22 @@
     ],
     "protect": ["code", "pre", "input", "textarea"],
     "exclude": ["nav"]
+  },
+  {
+    "id": "jetbrains-idea-whatsnew",
+    "name": "JetBrains IntelliJ IDEA 更新说明",
+    "match": {
+      "hosts": ["www.jetbrains.com"],
+      "paths": ["/idea/whatsnew", "/idea/whatsnew/*"]
+    },
+    "mode": "augment",
+    "content": [
+      {
+        "css": ["main.whatsnew-page-content article.whatsnew-feature-block > header > .whatsnew-feature-block__content p"],
+        "resolve": "closest"
+      }
+    ],
+    "protect": ["code", "pre", "input", "textarea"]
   },
   {
     "id": "dart",
@@ -3155,6 +3207,13 @@
     "content": [
       {
         "css": [
+          ".ltx_authors .ltx_note_frontmatter.ltx_thanks_contribution .ltx_note_content"
+        ],
+        "resolve": "closest",
+        "atomic": true
+      },
+      {
+        "css": [
           "h1.title",
           "blockquote.abstract",
           ".ltx_para > p",
@@ -3162,6 +3221,23 @@
         ],
         "atomic": false
       }
+    ],
+    "exclude": [
+      "#announcement-banner.ds-announcement",
+      "#infobox.infobox",
+      ".arxiv-html-header",
+      ".ltx_page_navbar",
+      ".ltx_authors > :not(.ltx_creator)",
+      ".ltx_authors > .ltx_creator > :not(.ltx_note_frontmatter.ltx_thanks_contribution)",
+      ".ltx_authors .ltx_thanks_contribution > :not(.ltx_note_outer)",
+      ".ltx_authors .ltx_thanks_contribution .ltx_note_outer > :not(.ltx_note_content)",
+      ".ltx_bibliography"
+    ],
+    "protect": [
+      ".ltx_cite"
+    ],
+    "omit": [
+      ".ltx_authors .ltx_thanks_contribution .ltx_note_content :is(.ltx_note_mark, .ltx_note_type)"
     ]
   },
   {
@@ -3266,10 +3342,22 @@
       {
         "css": [
           ".abstract p",
-          "article p"
+          "article p",
+          ".front-matter h1",
+          ".main-article-body :is(h2, h3, h4, p, figcaption)"
         ],
         "atomic": false
       }
+    ],
+    "exclude": [
+      ".usa-banner",
+      ".pmc-header",
+      ".pmc-sidenav__container",
+      ".front-matter .ameta > :not(hgroup, h1)",
+      ".main-article-body .ref-list"
+    ],
+    "protect": [
+      ".main-article-body sup > a[href^=\"#\"][aria-describedby]"
     ]
   },
   {
@@ -4688,11 +4776,15 @@
       ]
     },
     "profile": "product",
+    "forceTranslate": ["div[id^='game_comments_react_'][id*='_Game-Comments_']"],
     "content": [
       {
         "css": [
           ".formatted_description p",
-          ".formatted_description li"
+          ".formatted_description li",
+          ".post_body",
+          ".post_body p",
+          ".post_body li"
         ],
         "atomic": false
       }
@@ -5325,10 +5417,17 @@
     "match": {
       "hosts": [
         "www.google.com",
+        "google.com",
         "www.google.co.uk",
         "www.google.co.jp",
         "www.google.de",
-        "www.google.com.hk"
+        "www.google.com.hk",
+        "www.google.com.tw",
+        "www.google.com.sg",
+        "www.google.ca",
+        "www.google.com.au",
+        "www.google.fr",
+        "www.google.co.kr"
       ],
       "paths": [
         "/search"
@@ -5354,10 +5453,25 @@
       {
         "css": [
           "#search h3",
-          "#search .VwiC3b"
+          "#search .VwiC3b",
+          "#m-x-content :is(h2, h3, h4, h5, h6, [role=\"heading\"], p, li, [role=\"listitem\"], blockquote, dt, dd, th, td, figcaption, div)",
+          "[data-attrid=\"VisualDigestGeneratedDescription\"]",
+          "[data-attrid=\"VisualDigestGeneratedDescription\"] :is(h2, h3, h4, h5, h6, [role=\"heading\"], p, li, [role=\"listitem\"], blockquote, dt, dd, th, td, figcaption, div)",
+          "[data-attrid=\"AIOverview\"]",
+          "[data-attrid=\"AIOverview\"] :is(h2, h3, h4, h5, h6, [role=\"heading\"], p, li, [role=\"listitem\"], blockquote, dt, dd, th, td, figcaption, div)",
+          "[data-mcpr] :is(h2, h3, h4, h5, h6, [role=\"heading\"], p, li, [role=\"listitem\"], blockquote, dt, dd, th, td, figcaption, div)",
+          "[data-tr-rsts] :is(h2, h3, h4, h5, h6, [role=\"heading\"], p, li, [role=\"listitem\"], blockquote, dt, dd, th, td, figcaption, div)",
+          "[data-subtree=\"aimp\"]",
+          ":is([data-subtree=\"aimc\"], [data-subtree=\"aimp\"], [data-subtree=\"aimfl\"]) :is(h2, h3, h4, h5, h6, [role=\"heading\"], p, li, [role=\"listitem\"], blockquote, dt, dd, th, td, figcaption, div)"
         ],
         "atomic": false
       }
+    ],
+    "exclude": [
+      "[role=\"button\"]",
+      "[data-container-id=\"rhs-col\"]",
+      "[data-attrid=\"VisualDigestWebResult\"]",
+      "[data-attrid=\"VisualDigestVideoResult\"]"
     ]
   },
   {
@@ -6247,6 +6361,41 @@
     "watchIgnore": [
       "[role=\"article\"][aria-posinset=\"1\"] [data-ad-rendering-role=\"profile_name\"]:not([data-ad-preview=\"message\"] *)",
       "[role=\"article\"][aria-label] span:has(+ div > span[dir=\"auto\"][lang]):not(span[dir=\"auto\"][lang] *):not([data-ad-preview=\"message\"] *)"
+    ]
+  },
+  {
+    "id": "paulgraham-essays",
+    "name": "Paul Graham 文章",
+    "match": {
+      "hosts": [
+        "paulgraham.com",
+        "www.paulgraham.com"
+      ]
+    },
+    "mode": "augment",
+    "content": [
+      {
+        "css": [
+          "td > font:has(> br)"
+        ],
+        "key": "paulgraham-essay-lines",
+        "resolve": "closest",
+        "atomic": true,
+        "splitOnBr": true
+      }
+    ],
+    "protect": [
+      "pre",
+      "code",
+      "kbd",
+      "samp",
+      "input",
+      "textarea",
+      "button",
+      "select"
+    ],
+    "exclude": [
+      "nav"
     ]
   }
 ]

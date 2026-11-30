@@ -28,22 +28,18 @@ function bindings(names: string[], globals: Record<string, unknown> = {}): Recor
 }
 
 describe('settings center CLI production contracts', () => {
-    it('keeps six continuous panel names and both ordering contracts aligned with the actual InterfaceSettings template', () => {
+    it('keeps five continuous panel names and both ordering contracts aligned with the actual InterfaceSettings template', () => {
         const panelOrder = productionInterfacePanelNames();
         const contract = bindings(['expectedInterfaceGroups']);
-        expect(panelOrder).toHaveLength(6);
-        expect(new Set(panelOrder).size).toBe(6);
-        expect(panelOrder.indexOf('video-learning')).toBe(panelOrder.indexOf('layout') + 1);
-        expect(panelOrder.indexOf('font')).toBe(panelOrder.indexOf('video-learning') + 1);
-        // The real source moved sentence-learning appearance after layout; the
-        // seven group headings retain their exact membership and adjacency.
-        expect(contract.expectedInterfaceGroups).toHaveLength(7);
-        expect(new Set(contract.expectedInterfaceGroups).size).toBe(7);
+        expect(panelOrder).toHaveLength(5);
+        expect(new Set(panelOrder).size).toBe(5);
+        expect(panelOrder).toEqual(['translation', 'skin', 'motion', 'layout', 'font']);
+        expect(contract.expectedInterfaceGroups).toHaveLength(5);
+        expect(new Set(contract.expectedInterfaceGroups).size).toBe(5);
         const layout = productionChineseCopy('settings.interface.popupLayout.label');
-        const learning = productionChineseCopy('video.learningAppearance.title');
         const font = productionChineseCopy('settings.interface.font.label');
-        expect(contract.expectedInterfaceGroups.indexOf(learning)).toBe(contract.expectedInterfaceGroups.indexOf(layout) + 1);
-        expect(contract.expectedInterfaceGroups.indexOf(font)).toBe(contract.expectedInterfaceGroups.indexOf(learning) + 1);
+        expect(contract.expectedInterfaceGroups).toContain(layout);
+        expect(contract.expectedInterfaceGroups.at(-1)).toBe(font);
         expect(bindings(['expectedInterfacePanelOrder']).expectedInterfacePanelOrder).toEqual(panelOrder);
     });
 
@@ -90,6 +86,11 @@ function navigationPage(mobileVisible: boolean, initiallyCollapsed = false, pane
     let activeSection = '';
     let collapsed = initiallyCollapsed;
     const {document} = parseHTML('<!doctype html><html><body><nav class="settings-page-tabs"></nav></body></html>');
+    const layout = document.createElement('div');
+    layout.innerHTML = '<select class="mobile-settings-navigation"></select><nav aria-label="设置分类"><button class="nav-group-toggle"></button></nav>';
+    document.body.append(layout);
+    const layoutNodes = [...layout.querySelectorAll('select, button')];
+    layoutNodes.forEach((node, index) => {Object.assign(node, {getClientRects: () => (index === 0 ? mobileVisible : !mobileVisible) ? [{}] : []});});
     const continuousPanels = productionInterfacePanelNames().map(id => {
         const panel = document.createElement('section');
         panel.dataset.settingsAnchor = id;
@@ -98,6 +99,7 @@ function navigationPage(mobileVisible: boolean, initiallyCollapsed = false, pane
     });
     const page = {
         locator(selector: string): any {
+            if (selector === '.settings-app > .sidebar') return {waitFor: async (options: unknown) => {expect(options).toEqual({state: 'visible', timeout: 30000}); actions.push('shell-visible');}};
             if (selector === 'select.mobile-settings-navigation') return {
                 isVisible: async () => mobileVisible,
                 selectOption: async (id: string) => {activeSection = id; actions.push(`mobile:${id}`);},
@@ -134,7 +136,15 @@ function navigationPage(mobileVisible: boolean, initiallyCollapsed = false, pane
                 },
             };
         },
-        waitForFunction: async (predicate: (id: string) => boolean, id: string, options: {timeout: number}) => {
+        waitForFunction: async (predicate: (id?: string) => boolean, id?: string, options?: {timeout: number}) => {
+            if (id === undefined) {
+                expect(predicate()).toBe(true);
+                const saved = layoutNodes.map(node => node.getClientRects);
+                layoutNodes.forEach(node => {Object.assign(node, {getClientRects: () => []});});
+                expect(predicate()).toBe(false);
+                layoutNodes.forEach((node, index) => {Object.assign(node, {getClientRects: saved[index]});});
+                actions.push('layout-ready'); return;
+            }
             expect(options).toEqual({timeout: 30000});
             expect(actions.at(-1)).toBe(`panel:${id}`);
             const button = document.querySelector('.settings-page-tabs button')!;
@@ -157,7 +167,7 @@ describe('settings center CLI navigation interactions', () => {
         const fixture = navigationPage(mobile);
         const {selectSettingsSection} = bindings(['settingsNavigationSelector', 'selectSettingsSection'], {document: fixture.document});
         await selectSettingsSection(fixture.page, 'settings-translation-stats', 'usage');
-        expect(fixture.actions).toEqual([`${mobile ? 'mobile' : 'sidebar'}:settings-translation-stats`, 'active:settings-translation-stats', 'panel:usage', 'panel-active:usage']);
+        expect(fixture.actions).toEqual(['shell-visible', 'layout-ready', `${mobile ? 'mobile' : 'sidebar'}:settings-translation-stats`, 'active:settings-translation-stats', 'panel:usage', 'panel-active:usage']);
         expect(SETTINGS_TABBED_SECTION_IDS.has('settings-translation-stats')).toBe(true);
     });
 
@@ -165,17 +175,17 @@ describe('settings center CLI navigation interactions', () => {
         const fixture = navigationPage(mobile, false, 'anchor');
         const {selectSettingsSection} = bindings(['settingsNavigationSelector', 'selectSettingsSection'], {document: fixture.document});
         await selectSettingsSection(fixture.page, 'settings-interface', 'motion');
-        expect(fixture.actions).toEqual([`${mobile ? 'mobile' : 'sidebar'}:settings-interface`, 'active:settings-interface', 'panel:motion', 'panel-active:motion']);
+        expect(fixture.actions).toEqual(['shell-visible', 'layout-ready', `${mobile ? 'mobile' : 'sidebar'}:settings-interface`, 'active:settings-interface', 'panel:motion', 'panel-active:motion']);
         expect(SETTINGS_TABBED_SECTION_IDS.has('settings-interface')).toBe(false);
         expect(fixture.continuousPanels.map(panel => panel.dataset.settingsAnchor)).toEqual(bindings(['expectedInterfacePanelOrder']).expectedInterfacePanelOrder);
         expect(fixture.continuousPanels.every(panel => !panel.hidden)).toBe(true);
     });
 
     it('reopens a collapsed group before clicking its section', async () => {
-        const {selectSettingsSection} = bindings(['settingsNavigationSelector', 'selectSettingsSection']);
         const fixture = navigationPage(false, true);
+        const {selectSettingsSection} = bindings(['settingsNavigationSelector', 'selectSettingsSection'], {document: fixture.document});
         await selectSettingsSection(fixture.page, 'settings-selection');
-        expect(fixture.actions).toEqual(['expand-group', 'sidebar:settings-selection', 'active:settings-selection']);
+        expect(fixture.actions).toEqual(['shell-visible', 'layout-ready', 'expand-group', 'sidebar:settings-selection', 'active:settings-selection']);
     });
 
     it('requires a visible, in-bounds mobile selection matching the active canonical section', () => {
@@ -296,30 +306,29 @@ describe('settings center CLI remaining current UI contracts', () => {
         expect(matrix?.getText(ast)).toContain('layoutMetrics.featureCount !== expectedExpandedQuickFeatureCount');
     });
 
-    it('uses the flat palette surface and the declared action background for every light/dark skin', () => {
+    it('uses the popup-only craft surface and declared action background for every light/dark skin', () => {
         const {matchesPalettePopupSurfaces} = bindings(['parseHexColor', 'parseCssColor', 'matchesPalettePopupSurfaces']);
-        const palette = cssDeclarations('src/ui/styles/interface-skins/palette.css', ':root[data-interface-skin-kind="palette"][data-interface-skin] .popup-shell');
-        const button = cssDeclarations('src/ui/styles/interface-skins/palette.css', ':root[data-interface-skin-kind="palette"][data-interface-skin] .translate-button');
-        expect(palette.background).toBe('var(--skin-page)');
-        expect(button.background).toBe('var(--skin-action-background, var(--brand))');
-        for (const skin of interfaceSkinOptions.filter(skin => skin.kind === 'palette')) {
-            for (const theme of ['', '.dark']) {
-                const file = `src/ui/styles/interface-skins/${skin.value}.css`;
-                const light = cssDeclarations(file, `:root[data-interface-skin="${skin.value}"]`);
-                // Dark declarations override the still-matching light rule; some skins
-                // intentionally inherit the action fill or share one light/dark rule.
-                const tokens = theme ? {...light, ...cssDeclarations(file, `:root${theme}[data-interface-skin="${skin.value}"]`)} : light;
-                const declared = tokens['--skin-action-background'];
-                expect(declared, `${skin.value}${theme} action background`).toMatch(/^#[\da-f]{3,6}$/i);
+        const baseFile = 'src/ui/styles/interface-skins/popup-skins-base.css';
+        const themesFile = 'src/ui/styles/interface-skins/popup-skins-themes.css';
+        const shell = cssDeclarations(baseFile, ':root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .popup-shell');
+        const button = cssDeclarations(baseFile, ':root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .translate-button');
+        expect(shell.background).toBe('var(--skin-page-bg, var(--skin-page))');
+        expect(button.background).toBe('var(--skin-action-bg, var(--skin-brand))');
+        for (const skin of interfaceSkinOptions.filter(skin => skin.kind === 'craft')) {
+            const selectors = skin.toneMode === 'dark'
+                ? [`:root[data-popup-root][data-interface-skin="${skin.value}"]`]
+                : [`:root[data-popup-root]:not(.dark)[data-interface-skin="${skin.value}"]`, `:root.dark[data-popup-root][data-interface-skin="${skin.value}"]`];
+            for (const selector of selectors) {
+                const tokens = cssDeclarations(themesFile, selector);
+                const declared = tokens['--skin-action-bg'];
+                expect(declared, `${skin.value} (${selector}) action background`).toMatch(/^(#[\da-f]{6}|linear-gradient\()/i);
+                const solid = declared.match(/#[\da-f]{6}/i)?.[0] ?? '';
                 expect(matchesPalettePopupSurfaces({
-                    actionContrast: 4.5, declaredActionBackground: declared, translateButtonBackground: declared,
+                    actionContrast: 4.5, declaredActionBackground: solid, translateButtonBackground: solid,
                     translateButtonBackgroundImage: 'none', shellBackgroundImage: 'none',
                 })).toBe(true);
             }
         }
-        const shuimo = cssDeclarations('src/ui/styles/interface-skins/shuimo.css', ':root[data-interface-skin="shuimo"]');
-        expect(shuimo['--skin-action-background']).not.toBe(shuimo['--brand']);
-        expect(source).toContain("declaredActionBackground: rootStyle.getPropertyValue('--skin-action-background').trim()");
     });
 
     it.each([
@@ -368,7 +377,7 @@ describe('settings center CLI remaining current UI contracts', () => {
 
     it('keeps the complete custom-service name visible, wrapping and within its card', () => {
         const {matchesWrappedServiceLabel} = bindings(['matchesWrappedServiceLabel']);
-        const css = cssDeclarations('src/features/settings/ui/services/ServiceCatalogItem.vue', '.library-copy strong');
+        const css = cssDeclarations('src/features/settings/ui/services/ServiceCatalogItem.vue', '.library-name strong');
         expect(css['white-space']).toBe('normal');
         expect(css['overflow-wrap']).toBe('anywhere');
         const metrics = {

@@ -1,6 +1,8 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 vi.mock('webextension-polyfill', () => ({default: {}}));
+// 共享入口的 edX 专用 Vue 面板由 videoCourseFrame 和课程字幕用例验证。
+vi.mock('@/src/app/content/courseCaptionFrame', () => ({startCourseCaptionFrameApp: vi.fn()}));
 
 const mocks = vi.hoisted(() => ({
     config: {on: true, disabledExtensionDomains: [], bilingualSentenceHighlightEnabled: false,
@@ -1124,9 +1126,9 @@ describe('expired-frame language initialization', () => {
         const fetch = vi.fn(async () => response);
         vi.stubGlobal('fetch', fetch);
         const language = await import('@/src/platform/i18n/uiLanguageBundles');
-        const ensure = vi.spyOn(language, 'ensureUiLanguageBundle');
+        const ensure = vi.spyOn(language, 'prepareUiLanguageBundleForBoot');
         const definition = kind === 'netease' ? await loadNeteaseEntry() : (await import('../entrypoints/supportedFrame.content')).default;
-        return {...globals, fetch, json, response, ensure, ensureLanguage: language.ensureUiLanguageBundle, start: definition.main};
+        return {...globals, fetch, json, response, ensure, ensureLanguage: language.prepareUiLanguageBundleForBoot, start: definition.main};
     }
     const flush = async () => {for (let tick = 0; tick < 12; tick++) await Promise.resolve();};
     afterEach(() => {vi.restoreAllMocks();vi.unstubAllGlobals();});

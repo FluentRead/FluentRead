@@ -26,6 +26,7 @@ import {browserCapabilities, type BrowserCapabilities} from '@/src/platform/brow
 import {rejectUnsupportedContentFeature} from './featureRegistry';
 import {handleInformationHighlightMessage, type InformationHighlightMessageState} from './informationHighlight';
 import {handlePageTranslationFontMessage, type PageTranslationFontMessageState} from './pageTranslationFontMessage';
+
 export interface ContentRuntimeMessageState extends InformationHighlightMessageState, PageTranslationFontMessageState {
     updateSiteDisabled(disabled: boolean): Promise<void>;
     reconcileUserscriptPage?(): Promise<boolean>;

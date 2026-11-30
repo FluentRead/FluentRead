@@ -1,5 +1,5 @@
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-const mocks = vi.hoisted(() => ({env: {backends: {onnx: {wasm: {}}}} as any, config: vi.fn(), tokenizer: vi.fn(), model: vi.fn(), match: vi.fn(), store: vi.fn(), tensors: [] as Array<{dispose: ReturnType<typeof vi.fn>}>}));
+import {afterEach, beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
+const mocks = vi.hoisted(() => ({env: {backends: {onnx: {wasm: {}}}} as any, config: vi.fn(), tokenizer: vi.fn(), model: vi.fn(), match: vi.fn(), store: vi.fn(), tensors: [] as Array<{dispose: Mock}>}));
 vi.mock('@huggingface/transformers', () => ({env: mocks.env, AutoConfig: {from_pretrained: mocks.config}, AutoTokenizer: {from_pretrained: mocks.tokenizer}, AutoModelForCausalLM: {from_pretrained: mocks.model}, Tensor: class {
     dispose = vi.fn(); constructor(public type: string, public data: ArrayLike<number>, public dims: number[]) {mocks.tensors.push(this);}
 }}));
@@ -11,9 +11,10 @@ import * as modelCatalog from '@/src/core/config/informationHighlightModel';
 
 const flush = async () => {for (let i = 0; i < 40; i++) await Promise.resolve(); await new Promise(resolve => setTimeout(resolve,0)); for (let i = 0; i < 10; i++) await Promise.resolve();};
 describe('static model worker uses prepared files and serial cooperative cancellation', () => {
-    let listener: (event: {data: InformationHighlightWorkerRequest}) => void, post: ReturnType<typeof vi.fn>, model: ReturnType<typeof vi.fn>;
+    let listener: (event: {data: InformationHighlightWorkerRequest}) => void, post: Mock, model: Mock;
     beforeEach(() => {
         vi.clearAllMocks(); mocks.tensors.length = 0;
+        vi.stubGlobal('WebAssembly', {...WebAssembly, Suspending: function () {}, promising: function () {}});
         mocks.env.backends.onnx.wasm = {};
         const tensor = (dims: number[], data: number[]) => {const value = {dims, type: 'float32', data, dispose: vi.fn()}; mocks.tensors.push(value); return value;};
         model = vi.fn(async ({input_ids, attention_mask}) => ({logits: tensor([1,input_ids.dims[1],2], Array(input_ids.dims[1] * 2).fill(0)), 'present.0.key': tensor([1,1,attention_mask.dims[1],1], [0])}));
@@ -94,5 +95,17 @@ describe('static model worker uses prepared files and serial cooperative cancell
         send({type: 'cancel', requestId: 1}); loaded(model); await flush(); expect(post).toHaveBeenLastCalledWith(expect.objectContaining({success: false, initialized: true})); expect(model).not.toHaveBeenCalled();
         send({type: 'score', requestId: 2, text: 'a'}); await flush(); expect(post).toHaveBeenLastCalledWith(expect.objectContaining({success: true})); expect(mocks.model).toHaveBeenCalledOnce(); expect(model).toHaveBeenCalledOnce();
         send({type: 'score', requestId: 3, text: 'a'}); await flush(); expect(model).toHaveBeenCalledOnce();
+    });
+    it('fails fast with ONNX_WASM_JSPI_UNSUPPORTED when WebAssembly JSPI is missing', async () => {
+        vi.stubGlobal('WebAssembly', {});
+        startInformationHighlightWorker();
+        send({type: 'score', requestId: 9, text: 'a'}); await flush();
+        expect(post).toHaveBeenLastCalledWith(expect.objectContaining({
+            requestId: 9,
+            success: false,
+            initialized: false,
+            error: 'ONNX_WASM_JSPI_UNSUPPORTED',
+        }));
+        expect(mocks.model).not.toHaveBeenCalled();
     });
 });

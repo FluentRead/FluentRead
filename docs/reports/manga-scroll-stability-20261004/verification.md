@@ -1,6 +1,6 @@
 # 漫画滚动修复验证记录
 
-对应[漫画滚动稳定性与返页性能报告](../../maintainers/manga-scroll-stability-20261004)。初始验证基线为主分支 `6b110414` 加 PR #779 的已测试 head `85efb8688b334641b12abbc05f30a7adaba77faa`；交付前再整合主分支 `b03c75bb`。三个漫画运行时文件哈希保持一致；仅在隔离 worktree 修改，未修改参考项目。
+对应漫画滚动稳定性与返页性能报告（`../../maintainers/manga-scroll-stability-20261004`，已归档至 Git 历史）。初始验证基线为主分支 `6b110414` 加 PR #779 的已测试 head `85efb8688b334641b12abbc05f30a7adaba77faa`；交付前再整合主分支 `b03c75bb`。三个漫画运行时文件哈希保持一致；仅在隔离 worktree 修改，未修改参考项目。
 
 ## 针对性测试与构建
 

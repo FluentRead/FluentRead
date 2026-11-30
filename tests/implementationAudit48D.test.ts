@@ -87,6 +87,7 @@ async function startWorker(stream: () => AsyncGenerator<unknown>) {
 }
 beforeEach(() => {
  vi.resetModules(); external.fromPretrained.mockReset(); external.env.useBrowserCache = true; external.env.backends.onnx.wasm=undefined; WorkerPort.instances = [];
+ vi.stubGlobal('WebAssembly', {...WebAssembly, Suspending: function () {}, promising: function () {}});
  vi.stubGlobal('navigator', {language: 'en-US'});
  vi.stubGlobal('fetch',vi.fn(async () => {throw new Error('controlled fixture: external fetch unavailable');}));
 });
@@ -341,7 +342,7 @@ describe('audit48D unchanged production adapter consumers', () => {
 describe('audit48D retained public contracts', () => {
  it('prepares and reports cached files without inference and removes only after successful completion', async () => {
   const {api}=await owner(); vi.stubGlobal('fetch',vi.fn(async () => {throw new Error('unexpected network');}));
-  await expect(api.prepareLocalTtsModel(true)).resolves.toMatchObject({model:LOCAL_TTS_MODEL_ID,warm:false});
+  await expect(api.prepareLocalTtsModel(false)).resolves.toMatchObject({model:LOCAL_TTS_MODEL_ID,warm:false});
   await expect(api.getLocalTtsModelStatus()).resolves.toMatchObject({models:[{downloaded:true}]});
   expect(WorkerPort.instances).toHaveLength(0);
   await api.removeLocalTtsModel(); await expect(api.getLocalTtsModelStatus()).resolves.toMatchObject({models:[{downloaded:false}]});
@@ -618,8 +619,9 @@ describe('audit48D Worker controlled model ports', () => {
   external.env.backends.onnx.wasm={};const getURL=vi.fn(path => 'chrome-extension://fixture/'+path);vi.stubGlobal('chrome',{runtime:{getURL}});
   const s=await startWorker(async function*(){yield {audio:{audio:new Float32Array([0.5]),sampling_rate:24000}};});
   await expect(s.send({requestId:1,type:'prepare'})).resolves.toMatchObject({success:true,backend:'wasm'});
-  expect(fetchPort).toHaveBeenCalledOnce();expect(fetchPort.mock.calls[0][0]).toBe('chrome-extension://fixture/fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm');
-  expect(external.env.backends.onnx.wasm).toMatchObject({numThreads:1,proxy:false,wasmBinary:undefined,wasmPaths:{mjs:'chrome-extension://fixture/fluent-read-ai/ort-wasm-simd-threaded.asyncify.mjs',wasm:'chrome-extension://fixture/fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm'}});
+  expect(fetchPort).not.toHaveBeenCalled();
+  expect(external.env.backends.onnx.wasm).toMatchObject({numThreads:1,proxy:false,wasmPaths:{mjs:'chrome-extension://fixture/fluent-read-ai/ort-wasm-simd-threaded.jspi.mjs',wasm:'chrome-extension://fixture/fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm'}});
+  expect((external.env.backends.onnx.wasm as {wasmBinary?: unknown}).wasmBinary).toBeUndefined();
   await s.send({requestId:2,type:'dispose'});
  });
  it('reads fixed model and voice caches for string URL and Request inputs and forwards only packaged requests', async () => {

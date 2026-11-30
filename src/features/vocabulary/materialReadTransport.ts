@@ -164,7 +164,7 @@ export async function sendMaterialRead(port:MaterialReadPort, source:AsyncIterab
           const candidate=await pipe.guard(Promise.race([pending,new Promise<typeof flushNow>(resolve=>{timer=setTimeout(()=>resolve(flushNow),Math.max(0,flushDelay-(performance.now()-bufferedAt)));})]));
           if(candidate===flushNow) {await flush();next=await pipe.guard(pending);}
           else next=candidate;
-        } finally {if(timer!==undefined)clearTimeout(timer);}
+        } finally {clearTimeout(timer);}
       } else next=await pipe.guard(pending);
       if(next.done)break;
       if(!(next.value instanceof Uint8Array)||next.value.length===0)throw Error('Invalid material read bytes');
@@ -197,11 +197,6 @@ export function startMaterialRead(port:MaterialReadPort, onChunk:(chunk:Uint8Arr
   // A listener may synchronously report a disconnected port during registration.
   pipe.assertOpen();
   return {result:receiveMaterialReadFromChannel(pipe,onChunk,hash),assertOpen:()=>pipe.assertOpen()};
-}
-
-/** Deliver verified frames one at a time. Treat data as complete only after this resolves. */
-export async function receiveMaterialRead(port:MaterialReadPort, onChunk:(chunk:Uint8Array, signal:AbortSignal)=>void|Promise<void>, options:MaterialReadOptions={}):Promise<void> {
-  return startMaterialRead(port,onChunk,options).result;
 }
 
 async function receiveMaterialReadFromChannel(pipe:ReturnType<typeof channel>, onChunk:(chunk:Uint8Array, signal:AbortSignal)=>void|Promise<void>, hash:ReturnType<typeof sha256.create>):Promise<void> {

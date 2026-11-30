@@ -7,20 +7,16 @@
 
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {isLanguageCodeMatch} from '@/src/core/language/codes';
+import {identifyTextLanguage} from '@/src/core/language/identify';
 import {acceptSupplementalLanguage, getSupplementalLanguageCandidate} from '@/src/core/language/supplement';
 import {detectBrowserLanguage} from '@/src/platform/browser/languageDetection';
+import {createTranslationAbortError as aborted} from './errors';
 
 type Detector = (text: string) => Promise<unknown> | undefined;
 const TIMEOUT_MS = 120;
 const CACHE_TTL_MS = 60_000;
 const CACHE_LIMIT = 128;
 const MAX_ACTIVE = 2;
-
-function aborted(): Error {
-    const error = new Error('翻译已取消');
-    error.name = 'AbortError';
-    return error;
-}
 
 /** 单个调用退出等待，不取消同文的其他订阅者；底层 i18n API 本身没有 abort 接口。 */
 function subscribe(work: Promise<string | undefined>, signal?: AbortSignal): Promise<string | undefined> {
@@ -80,13 +76,18 @@ export function createLanguagePreflight(detector: Detector) {
 
     return async (text: string, target: string, excluded: readonly string[] = [], signal?: AbortSignal): Promise<boolean> => {
         if (signal?.aborted) throw aborted();
-        const languages = [target, ...excluded];
         if (shouldSkipTranslationForTarget(text, target, excluded)) return true;
+        const local = identifyTextLanguage(text);
+        const languages = [target, ...excluded];
+        const matchesConfigured = (detected: string | undefined): boolean =>
+            languages.some(language => isLanguageCodeMatch(detected, language));
+        // 本地非未知或最佳猜测与目标/排除语言不匹配时直接放行，避免逐窗补充统计。
+        if (local.status !== 'unknown' || !matchesConfigured(local.bestGuess)) return false;
         const candidate = getSupplementalLanguageCandidate(text);
-        if (!candidate || !languages.some(language => isLanguageCodeMatch(candidate, language))) return false;
+        if (!candidate) return false;
         const evidence = await subscribe(lookup(text, candidate), signal);
         if (signal?.aborted) throw aborted();
-        return evidence !== undefined && languages.some(language => isLanguageCodeMatch(evidence, language));
+        return evidence !== undefined;
     };
 }
 

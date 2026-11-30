@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
     } as Record<string, string>,
     customModel: {mock: '', 'mock-ai': '', chromeTranslator: ''} as Record<string, string>,
     service: 'mock',
+    disabledTranslationServices: [] as string[],
     from: 'en',
     to: 'zh-CN',
     useCache: true,
@@ -72,7 +73,7 @@ import {
   createTranslationRequestRegistry,
   type TranslationRequestContext,
 } from '@/src/app/background/handlers/translation';
-import {clearTranslationQueue} from '@/src/services/translation/queue';
+import {cancelTranslationQueueSession, clearTranslationQueue, createTranslationQueueSession} from '@/src/services/translation/queue';
 import {getTranslationRequestControl} from '@/src/services/translation/requestSnapshot';
 
 const originalDocument = globalThis.document;
@@ -111,6 +112,27 @@ function enableContextGate(): void {
 }
 
 describe('translation API request lifecycle performance', () => {
+  it.each(['single', 'batch'] as const)('freezes and bounds subtitle context for %s without changing the document scope', async kind => {
+    mocks.config.service = 'mock-ai'; mocks.config.enableAIContext = true;
+    const context = deferred<string>(); mocks.getPageTranslationContext.mockReturnValue(context.promise);
+    mocks.sendMessage.mockResolvedValue(kind === 'single' ? '有效译文' : ['有效译文']);
+    const options = {subtitleContext: 'a'.repeat(1500), glossaryContext: 'document' as const, maxRetries: 0};
+    const pending = kind === 'single' ? translateText('Source', 'Document', options) : translateTextBatch(['Source'], 'Document', options);
+    await flushMicrotasks(); options.subtitleContext = 'changed after awaiting'; context.resolve('page context'); await pending;
+    expect(mocks.sendMessage).toHaveBeenCalledWith(expect.objectContaining({subtitleContext: 'a'.repeat(1200), glossaryContext: 'document'}));
+  });
+  it.each(['single', 'batch', 'video'] as const)('rejects disabled %s requests before context, credentials, transport and accounting, then allows re-enable', async kind => {
+    mocks.config.disabledTranslationServices = ['mock'];
+    const run = () => kind === 'batch' ? translateTextBatch(['Source'], 'Page')
+      : kind === 'video' ? translateVideoText('Source') : translateText('Source', 'Page');
+    await expect(run()).rejects.toMatchObject({kind: 'bad-request', retryable: false, code: 'TRANSLATION_SERVICE_DISABLED'});
+    expect(mocks.sendMessage).not.toHaveBeenCalled(); expect(mocks.getPageTranslationContext).not.toHaveBeenCalled();
+    expect(mocks.getMissingCredentialMessage).not.toHaveBeenCalled(); expect(mocks.persistCountIncrement).not.toHaveBeenCalled();
+    mocks.config.disabledTranslationServices = [];
+    mocks.sendMessage.mockResolvedValue(kind === 'batch' ? ['有效译文'] : '有效译文');
+    await expect(run()).resolves.toEqual(kind === 'batch' ? ['有效译文'] : '有效译文');
+    expect(mocks.sendMessage).toHaveBeenCalledOnce();
+  });
   beforeEach(() => {
     vi.useFakeTimers();
     mocks.sendMessage.mockReset();
@@ -128,6 +150,7 @@ describe('translation API request lifecycle performance', () => {
     mocks.config.enableAIContext = false;
     mocks.config.nativeBatchTranslationEnabled = {};
     mocks.config.service = 'mock';
+    mocks.config.disabledTranslationServices = [];
     mocks.config.videoService = 'mock';
     mocks.config.compositeTranslationProviders = [];
     mocks.config.aiRequestTimeoutMs = undefined;
@@ -164,6 +187,40 @@ describe('translation API request lifecycle performance', () => {
     if (batch) await translateTextBatch(['Chrome budget source'], 'Page', {maxRetries: 0});
     else await translateText('Chrome budget source', 'Page', {maxRetries: 0});
     expect(mocks.sendMessage.mock.calls[0][0]).toMatchObject({requestTimeoutMs: expected - 1_000});
+  });
+
+  it.each([false, true])('本地模型批量标记 %s 使用 120 秒默认预算，显式覆盖优先', async batch => {
+    expect(getTranslationTimeout('localTranslation', undefined, batch)).toBe(120_000);
+    expect(getTranslationTimeout('localTranslation', 2_000, batch)).toBe(2_000);
+    mocks.config.service = 'localTranslation';
+    mocks.sendMessage.mockResolvedValue(batch ? ['本地译文'] : '本地译文');
+    if (batch) await translateTextBatch(['Local model budget source'], 'Page', {maxRetries: 0});
+    else await translateText('Local model budget source', 'Page', {maxRetries: 0});
+    expect(mocks.sendMessage.mock.calls[0][0]).toMatchObject({requestTimeoutMs: 119_000});
+  });
+
+  it.each([false, true])('本地模型批量标记 %s 无 signal 超时时也会向后台发送取消消息', async batch => {
+    mocks.config.service = 'localTranslation';
+    const pendingTransport = deferred<string | string[]>();
+    mocks.sendMessage.mockImplementation((message: {type?: string}) => {
+      if (message.type === 'fluentReadTranslationCancel') return Promise.resolve({success: true});
+      return pendingTransport.promise;
+    });
+    const request = (batch
+      ? translateTextBatch(['Local timeout source'], 'Page', {maxRetries: 0, timeout: 5_000})
+      : translateText('Local timeout source', 'Page', {maxRetries: 0, timeout: 5_000})
+    ).catch(error => error);
+    await flushMicrotasks();
+    const sent = mocks.sendMessage.mock.calls[0]?.[0] as {clientRequestId?: string};
+    expect(sent?.clientRequestId).toEqual(expect.any(String));
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(request).resolves.toMatchObject({message: '翻译请求超时'});
+    expect(mocks.sendMessage).toHaveBeenCalledWith({
+      type: 'fluentReadTranslationCancel',
+      clientRequestId: sent.clientRequestId,
+    });
+    pendingTransport.resolve(batch ? ['迟到译文'] : '迟到译文');
   });
 
   it.each([10_000, 600_000].flatMap(timeout => [false, true].map(batch => ({timeout, batch}))))
@@ -429,11 +486,11 @@ describe('translation API request lifecycle performance', () => {
       serviceOverride: service,
       sourceLanguage: 'auto',
       sourceLanguageDetectionText: 'Bonjour',
-      requestTimeoutMs: service === 'chromeTranslator' ? 299_000 : 44_000,
+      requestTimeoutMs: service === 'chromeTranslator' ? 299_000 : 119_000,
     });
     expect(chromeExplicit).not.toHaveProperty('sourceLanguageDetectionText');
     expect(cloudAuto).not.toHaveProperty('sourceLanguageDetectionText');
-    expect(chromeExplicit).toMatchObject({requestTimeoutMs: service === 'chromeTranslator' ? 299_000 : 44_000});
+    expect(chromeExplicit).toMatchObject({requestTimeoutMs: service === 'chromeTranslator' ? 299_000 : 119_000});
     expect(cloudAuto).toMatchObject({requestTimeoutMs: 44_000});
   });
 
@@ -647,6 +704,76 @@ describe('translation API request lifecycle performance', () => {
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     await expect(request).resolves.toBe('Retry-After 后的译文');
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['single', 'batch', 'video'] as const)('%s 退避释放客户端并发槽，并从原始预算扣除等待', async kind => {
+    mocks.config.maxConcurrentTranslations = 1;
+    const result = kind === 'batch' ? ['恢复译文'] : '恢复译文';
+    mocks.sendMessage.mockResolvedValueOnce({
+      marker: 'fluentread-translation-error-v1', message: '暂时限流',
+      kind: 'rate-limit', statusCode: 429, retryable: true, retryAfterMs: 5_000,
+    }).mockResolvedValueOnce('其他服务译文').mockResolvedValueOnce(result);
+    const request = kind === 'single' ? translateText('Cooling source', 'Page')
+      : kind === 'batch' ? translateTextBatch(['Cooling source'], 'Page') : translateVideoText('Cooling source');
+    await flushMicrotasks(30);
+    await expect(translateText('Healthy source', 'Page', {serviceOverride: 'other'})).resolves.toBe('其他服务译文');
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(request).resolves.toEqual(result);
+    expect(mocks.sendMessage.mock.calls[2][0].requestTimeoutMs)
+      .toBe(mocks.sendMessage.mock.calls[0][0].requestTimeoutMs - 5_000);
+  });
+
+  it.each(['signal', 'session', 'clear'] as const)('%s cancels a sleeping retry immediately', async mode => {
+    const controller = new AbortController();
+    const session = mode === 'session' ? createTranslationQueueSession() : undefined;
+    mocks.sendMessage.mockRejectedValueOnce(new Error('temporary failure'));
+    const request = translateText('Cooling source', 'Page', {
+      ...(mode === 'signal' ? {signal: controller.signal} : {}), queueSession: session,
+    }).catch(error => error);
+    await flushMicrotasks(30);
+    expect(mocks.sendMessage).toHaveBeenCalledOnce();
+    if (session) cancelTranslationQueueSession(session);
+    else if (mode === 'signal') controller.abort();
+    else clearTranslationQueue();
+    await expect(request).resolves.toMatchObject({name: mode === 'signal' ? 'AbortError' : 'TranslationQueueCancelledError'});
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.sendMessage).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('returns the original structured rate-limit error immediately when waiting would exceed the budget', async () => {
+    mocks.sendMessage.mockResolvedValue({
+      marker: 'fluentread-translation-error-v1', message: '暂时限流',
+      kind: 'rate-limit', statusCode: 429, retryable: true, retryAfterMs: 30_000,
+    });
+    await expect(translateText('Cooling source', 'Page', {timeout: 5_000}))
+      .rejects.toMatchObject({kind: 'rate-limit', retryAfterMs: 30_000});
+    expect(mocks.sendMessage).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['timer', 'clock jump'])('expires a retry waiting on concurrency after the original deadline (%s)', async mode => {
+    mocks.config.maxConcurrentTranslations = 1;
+    const busy = deferred<string>();
+    const failure = new Error('temporary failure');
+    mocks.sendMessage.mockRejectedValueOnce(failure).mockReturnValueOnce(busy.promise);
+    const retry = translateText('Cooling source', 'Page', {timeout: 5_000}).catch(error => error);
+    await flushMicrotasks(30);
+    const other = translateText('Other source', 'Page', {timeout: 8_000});
+    if (mode === 'timer') {
+      await vi.advanceTimersByTimeAsync(3_000);
+      await expect(retry).resolves.toBe(failure);
+    } else {
+      await vi.advanceTimersByTimeAsync(1_000);
+      vi.setSystemTime(Date.now() + 2_001);
+    }
+    busy.resolve('其他译文');
+    await expect(retry).resolves.toBe(failure);
+    await expect(other).resolves.toBe('其他译文');
     expect(mocks.sendMessage).toHaveBeenCalledTimes(2);
   });
 
@@ -1320,12 +1447,15 @@ describe('translation API request lifecycle performance', () => {
     remove.mockRestore();
   });
 
-  it('运行时同步取消即使取消通知抛错也只结束本调用，迟到结果结算后下一请求才启动', async () => {
+  it.each(['sync', 'async'] as const)('运行时同步取消，即使取消通知 %s 失败也只结束本调用，迟到结果结算后下一请求才启动', async failure => {
     mocks.config.maxConcurrentTranslations = 1;
     const controller = new AbortController();
     const transport = deferred<string>();
     mocks.sendMessage.mockImplementation(message => {
-      if (message.type) throw new Error('Extension context invalidated');
+      if (message.type) {
+        if (failure === 'sync') throw new Error('Extension context invalidated');
+        return Promise.reject(new Error('Extension context invalidated'));
+      }
       if (message.origin === 'Synchronous source') {
         controller.abort();
         return transport.promise;

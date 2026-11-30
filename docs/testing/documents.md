@@ -2,6 +2,16 @@
 
 [返回测试入口](../testing.md)。按本次改动选择下面的专项；这些条目不要求每次全部运行。
 
+[文档翻译样例](../../tests/fixtures/document-translation/)包含 PDF、ePub、DOCX 和字幕文件，可以下载后导入扩展。
+
+## 字幕文件上下文（issue #1182）
+
+`documentTranslationApi`、`documentTranslationExamplesApi` 验证 SRT/VTT/ASS 邻句与当前 cue 身份、1200 字符预算、长 cue、断续批次、重复台词、普通 AI 文档去重、组合 AI 和专用 MT 模型边界；导出后重解析，cue 数量、时间戳及原结构保持一致。
+
+`backgroundTranslationHandler`、`translateApiPerformance`、`translationBroker`、`template` 验证字符串与长度协议、冻结的请求、单条与合批缓存隔离、摘要关闭时的参考与回显恢复、无上下文重试移除字幕字段，以及各 AI 消息模板的槽位约束。新纯模块 `src/core/translation/subtitleContext.ts` 纳入四项 100% 覆盖率。
+
+真实浏览器使用隔离 Edge、受控 OpenAI 兼容响应，上传字幕文件后验证翻译、重译与下载，检查实际请求中的参考、缓存及导出时间轴。范围为导入的字幕文件；网页视频和会议实时字幕不属于此链路。受控结果验证协议，不能据此声称真实模型措辞质量或跨浏览器接受度。
+
 ## 论文版式回归
 
 `tests/pdfPaperLayouts.test.ts` 用 pdf-lib 按真实字体度量现场生成典型论文版式，再走真实的 PDF.js 解析与版面分析，逐项断言送翻片段的文字与顺序。目前覆盖：
@@ -23,15 +33,29 @@ pnpm exec vitest run tests/pdfPaperLayouts.test.ts tests/pdfLayoutAnalysis.test.
 FLUENTREAD_PDF_CORPUS=/path/to/papers pnpm exec vitest run tests/pdfPaperLayouts.test.ts
 ```
 
+## PDF 可搜索导出
+
+`tests/pdfTextExport.test.ts` 解析实际生成的 PDF，检查原版文字层、溢出续页、完整尾文及标准页标签。光栅回退的 Unicode 回归还覆盖四种页面旋转、组合表情连接符、变体字符和搜索文字的行宽；格式字符与相邻字符共用 CID，并保留原先每码点的 advance，不能以拆散组合表情换取可复制文字。
+
+隔离浏览器文档流程按页标签逐一核对原版页与紧随的续页；受限表格单元格的完整校订须同时保留在所属页批注及可复制的续页正文中。静态原文块使用来源块身份，不冒充送翻片段。
+
 ## 扫描版 PDF 识别
+
+`tests/pdfLayoutAnalysis.test.ts` 重放真实 OCR 的稀疏长行距句尾，验证未结束正文只在左对齐、同字号和小写短续行共同成立时合段，并保留新段、列表与标题边界。
 
 `tests/pdfOcr.test.ts` 覆盖“识别结果 → 版面段落 → 片段编号”，`tests/documentPageRecognizer.test.ts` 覆盖页面识别器的坐标换算。真实浏览器里的整条流程是文档翻译脚本的一个单独套件，它会现场生成一份“一页文字 + 两页扫描 + 三页旋转扫描（90、180、270 度）图像”的 PDF，核对打开时不发请求、开始翻译后先识别扫描页再翻译、文字页照常翻译、三句印刷文字都被认出、译文块落在扫描页内：
 
 ```bash
-node scripts/run-document-translation-test.cjs --suite scanned --playwright-root <playwright>/node_modules --artifacts-dir <目录>
+node scripts/run-document-translation-test.cjs --suite scanned --playwright-root <playwright>/node_modules --runtime-diagnostics-helper <浏览器测试技能>/scripts/runtime-diagnostics.cjs --artifacts-dir <目录>
 ```
 
 这个套件需要联网下载一次英文识别语言包，所以不包含在默认的 `full` 套件里。
+
+扫描专项还包含一页自拟的 10 pt 双栏论文正文、8 pt 脚注、数字与小号字母上标；后者误读为商标/引号组合时必须在原图上标出核对区域，不猜测其字母内容。真实 OCR 后核对完整段落、先左栏后右栏、脚注后置及逐页检查点不改变当前阅读页；随后导出双语 PDF，核对所有源页与译文文字层，并刷新页面验证历史恢复不重复翻译。`recognized-layout.json` 保存识别版面，扩展页与后台的完整诊断另存。翻译使用本机确定性中文响应，不能据此推断在线供应商翻译质量。`tests/fixtures/pdf-scanned-paper-ocr.json` 是同一自拟页面的锁定 Tesseract 原始记录，用于重放“跨栏引擎行被分栏后仍需保留行基线/字号”的回归。
+
+`pdfOcr`、`documentWorkflows`、`documentAppLifecycle` 与 `documentHistory` 定向测试覆盖逐页检查点、暂停/失败后续识别、空页重试、历史空结果恢复和已有校订的身份迁移。`pdfReaderLifecycle` 验证同源识别更新保留画布与阅读位置；这些测试不代表模糊扫描、手写或所有论文版式的识别准确率。
+
+中文扫描专项使用 `--suite scanned-cjk`（其余参数同上）。现场生成 300 dpi、JPEG 压缩 150 dpi、低对比度 100 dpi 和倾斜 0.7° 的自拟论文页，以真实 OCR 核对标题、双栏段落、表格数字、低分文字核对位置及修正后汉字的实际鼠标选择。保存原图、ground truth、原始引擎结果、识别版面与运行时诊断；识别阶段不发翻译请求；随后使用本机确定性英文响应，检查文本单元格获得译文且未越界，并验证双语导出保留四张原图和表格译文文字层。100 dpi 不要求正文逐字正确；无边框表格另断言四行四列、表题位于双栏正文之后、逐行数字顺序与单元格范围；100 dpi 表头仍可能误读，布局验证不代表文字逐字正确。
 
 ## PDF 在线与本地划词
 

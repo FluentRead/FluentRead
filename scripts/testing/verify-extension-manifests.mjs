@@ -7,9 +7,10 @@ import process from 'node:process';
 import {isDeepStrictEqual} from 'node:util';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createHash, createPublicKey} from 'node:crypto';
+import {PDFJS_DECODER_FILES} from './pdfjs-assets.mjs';
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
-// Node 20 CLI 不直接导入 TypeScript；与公开身份常量的对应关系由 manifest 合约测试校验。
+// 发布校验 CLI 不直接导入 TypeScript；与公开身份常量的对应关系由 manifest 合约测试校验。
 const GOOGLE_DRIVE_DEFAULT_CLIENT_ID = '474699705334-7fua4hnkq1nmfu92cof0kdnmqsk5kth8.apps.googleusercontent.com';
 const GOOGLE_DRIVE_EXTENSION_ID = 'djnlaiohfaaifbibleebjggkghlmcpcj';
 const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
@@ -86,24 +87,31 @@ function assert(condition, message) {
     if (!condition) throw new Error(message);
 }
 
-/** 校验真实产物中的七语安装说明，防止占位符未接线、语言缺失或静态描述漂移。 */
+/** 校验真实产物中的七语安装说明和工具栏提示，检查 manifest 引用和文案。 */
 export async function verifyLocalizedExtensionMetadata(directory, manifest) {
     assert(manifest.name === '__MSG_extensionName__' && manifest.description === '__MSG_extensionDescription__',
         '扩展名称和说明必须通过浏览器本地化 metadata 解析');
     assert(manifest.default_locale === 'en', '扩展安装 metadata 必须提供英文默认语言');
+    const action = manifest.manifest_version === 2 ? manifest.browser_action : manifest.action;
+    assert(action?.default_title === '__MSG_extensionToolbarTitle__', '工具栏提示必须通过浏览器本地化 metadata 解析');
     const descriptions = JSON.parse(await readFile(path.join(PROJECT_ROOT, 'src/core/i18n/messages/product-descriptions.json'), 'utf8'));
+    const toolbarDescriptions = JSON.parse(await readFile(path.join(PROJECT_ROOT, 'src/core/i18n/messages/toolbar-descriptions.json'), 'utf8'));
     const locales = Object.entries(descriptions).map(([language, description]) => ({
-        locale: language === 'zh-CN' ? 'zh_CN' : language.split('-')[0], description,
+        locale: language === 'zh-CN' ? 'zh_CN' : language === 'zh-TW' ? 'zh_TW' : language.split('-')[0],
+        description,
+        toolbarDescription: toolbarDescriptions[language],
     }));
     const actualLocales = (await readdir(path.join(directory, '_locales'), {withFileTypes: true}))
         .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
     assert(isDeepStrictEqual(actualLocales, locales.map(({locale}) => locale).sort()), '扩展安装 metadata 的语言集合与源目录不一致');
-    for (const {locale, description} of locales) {
+    for (const {locale, description, toolbarDescription} of locales) {
         const messages = JSON.parse(await readFile(path.join(directory, '_locales', locale, 'messages.json'), 'utf8'));
         const name = messages.extensionName?.message;
         assert(typeof name === 'string' && name.trim().length > 0, `${locale} 缺少本地化扩展名称`);
         assert(messages.extensionDescription?.message === description && description.trim().length > 0
             && description.length <= 132 && !/[\r\n]/u.test(description), `${locale} 扩展说明缺失、漂移或超过 132 字符`);
+        assert(typeof toolbarDescription === 'string' && toolbarDescription.trim().length > 0 && !/[\r\n]/u.test(toolbarDescription)
+            && messages.extensionToolbarTitle?.message === `${name} · ${toolbarDescription}`, `${locale} 工具栏提示缺失、漂移或包含换行`);
     }
     return actualLocales;
 }
@@ -161,6 +169,7 @@ function verifySharedFrameEntrypoint(manifest, files, browser) {
     const shared = entries.filter(entry => entry.js?.includes('content-scripts/supportedFrame.js'));
     const expectedMatches = [
         'https://*.hf.space/*',
+        'https://courses.edx.org/*',
         'https://disqus.com/embed/comments/*',
         'https://mail.qq.com/cgi-bin/readmail*',
         'https://www.kaggleusercontent.com/kf/*/__results__.html*',
@@ -178,11 +187,18 @@ function verifySharedFrameEntrypoint(manifest, files, browser) {
         `${browser} 网易邮箱必须继续匹配 about:blank 正文子 frame`);
 }
 
-const FRAME_SCRIPT_FILES = ['content', 'neteaseMailFrame', 'supportedFrame'].map(name => `content-scripts/${name}.js`);
+const SHARED_CONTENT_SCRIPT_ESM_ENTRIES = [
+    'content-scripts/chunks/content.esm.js',
+    'content-scripts/chunks/supportedFrame.esm.js',
+    'content-scripts/chunks/neteaseMailFrame.esm.js',
+    'content-scripts/chunks/videoSubtitleFrame.esm.js',
+];
+const SHARED_CONTENT_SCRIPT_WAR_PATTERN = 'content-scripts/chunks/*.js';
 const NETEASE_FRAME_MATCHES = ['https://*.mail.126.com/*', 'https://*.mail.163.com/*', 'https://*.mail.yeah.net/*'];
 
-async function readFrameScripts(directory) {
-    return Object.fromEntries(await Promise.all(FRAME_SCRIPT_FILES.map(async file =>
+async function readFrameScripts(directory, files) {
+    const scriptFiles = files.filter(file => /^content-scripts\/(?:chunks\/)?[^/]+\.js$/u.test(file));
+    return Object.fromEntries(await Promise.all(scriptFiles.map(async file =>
         [file, await readFile(path.join(directory, file), 'utf8')])));
 }
 
@@ -192,9 +208,43 @@ function resourcePatternMatches(pattern, resource) {
     return new RegExp(`^${escaped}$`, 'u').test(resource);
 }
 
+/** 校验共享 ESM 内容脚本分块：4 个 ESM 入口完整、WAR 稳定公开且不存在 :html:wxt: 命名空间泄漏。 */
+export function verifySharedContentScriptChunks(manifest, files, scripts, browser) {
+    const resources = manifest.web_accessible_resources;
+    assert(Array.isArray(resources), `${browser} 缺少共享内容脚本 chunks 的 web_accessible_resources 声明`);
+    if (manifest.manifest_version === 3) {
+        const chunkRules = resources.filter(rule => typeof rule === 'object' && rule !== null
+            && Array.isArray(rule.resources) && rule.resources.includes(SHARED_CONTENT_SCRIPT_WAR_PATTERN));
+        assert(chunkRules.length >= 1, `${browser} MV3 web_accessible_resources 缺少 ${SHARED_CONTENT_SCRIPT_WAR_PATTERN}`);
+        assert(chunkRules.every(rule => rule.use_dynamic_url !== true),
+            `${browser} MV3 ${SHARED_CONTENT_SCRIPT_WAR_PATTERN} 不得启用 use_dynamic_url: true`);
+        assert(chunkRules.some(rule => Array.isArray(rule.matches) && rule.matches.includes('<all_urls>')),
+            `${browser} MV3 ${SHARED_CONTENT_SCRIPT_WAR_PATTERN} 必须匹配 <all_urls>`);
+    } else {
+        const flatResources = resources.flatMap(rule => typeof rule === 'string'
+            ? [rule]
+            : Array.isArray(rule?.resources) ? rule.resources : []);
+        assert(flatResources.includes(SHARED_CONTENT_SCRIPT_WAR_PATTERN),
+            `${browser} MV2 web_accessible_resources 缺少 ${SHARED_CONTENT_SCRIPT_WAR_PATTERN}`);
+    }
+    for (const esmEntry of SHARED_CONTENT_SCRIPT_ESM_ENTRIES) {
+        assert(files.includes(esmEntry), `${browser} 缺少共享内容脚本 ESM 入口：${esmEntry}`);
+        const entrySource = scripts[esmEntry];
+        assert(typeof entrySource === 'string' && /(?:export\s*\{[^}]*\b__fluentReadBoot\b[^}]*\}|export\s+(?:async\s+)?function\s+__fluentReadBoot\b)/u.test(entrySource),
+            `${browser} 共享内容脚本 ESM 入口缺少 __fluentReadBoot 导出（可能被 preserveEntrySignatures=false 摇树删除）：${esmEntry}`);
+    }
+    const chunkFiles = files.filter(file => /^content-scripts\/chunks\/[^/]+\.js$/u.test(file));
+    for (const chunkFile of chunkFiles) {
+        const source = scripts[chunkFile];
+        assert(typeof source === 'string', `${browser} 缺少共享内容脚本 chunk 源码：${chunkFile}`);
+        assert(!source.includes(':html:wxt:'), `${browser} 共享内容脚本 chunk 残留错误事件命名空间 :html:wxt:（${chunkFile}）`);
+    }
+}
+
 /** 校验实际入口的 Shadow UI CSS 依赖；无 UI 的共用 frame 不应生成或公开多余样式。 */
 export function verifyFrameUiStyles(manifest, files, scripts, browser) {
     verifySharedFrameEntrypoint(manifest, files, browser);
+    verifySharedContentScriptChunks(manifest, files, scripts, browser);
     const entries = manifest.content_scripts ?? [];
     const resources = manifest.web_accessible_resources;
     assert(Array.isArray(resources), `${browser} 缺少 UI CSS 可访问资源声明`);
@@ -244,12 +294,28 @@ export function verifyFrameUiStyles(manifest, files, scripts, browser) {
     const supported = entries.find(entry => entry.js?.includes('content-scripts/supportedFrame.js'));
     assert(!supported.css?.length && supported.match_origin_as_fallback !== true,
         `${browser} 共用子 frame 不应自动注入 CSS 或扩大来源匹配`);
-    assert(!files.includes(supportedCss) && cssRules(supportedCss).length === 0,
-        `${browser} 共用子 frame 保留了无消费的 UI CSS 文件或资源声明`);
-    const source = scripts['content-scripts/supportedFrame.js'];
-    assert(typeof source === 'string' && !/["'`]\/?content-scripts\/[^"'`\s]+\.css["'`]/u.test(source)
-        && !source.includes('WXT Shadow Root Reset') && !source.includes('wxt-shadow-root-document-styles')
-        && !source.includes('Failed to load styles @'), `${browser} 共用子 frame 仍引入 Shadow UI CSS 加载路径`);
+    const loaderSource = scripts['content-scripts/supportedFrame.js'];
+    const esmSource = scripts['content-scripts/chunks/supportedFrame.esm.js'];
+    assert(typeof loaderSource === 'string' && !loaderSource.includes('__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__'),
+        `${browser} 共用子 frame 加载器缺失或残留只写全局 __FLUENTREAD_SUPPORTED_FRAME_CSS_URL__`);
+    assert(typeof esmSource === 'string' && files.includes(supportedCss)
+        && /\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u.test(esmSource),
+        `${browser} 共用子 frame 缺少 edX 学习面板样式或实际加载地址`);
+    const combinedSupportedSource = `${loaderSource}\n${esmSource}`;
+    const cssLiterals = [...combinedSupportedSource.matchAll(/(["'`])(\/?content-scripts\/[^"'`\s]+\.css)\1/gu)]
+        .map(match => match[2].replace(/^\//u, ''));
+    assert(cssLiterals.every(url => url === supportedCss)
+        && !combinedSupportedSource.includes('WXT Shadow Root Reset')
+        && !combinedSupportedSource.includes('wxt-shadow-root-document-styles')
+        && !combinedSupportedSource.includes('Failed to load styles @'), `${browser} 共用子 frame 保留了未消费的 UI CSS 加载路径`);
+    const [edxRule, ...duplicateRules] = cssRules(supportedCss);
+    if (manifest.manifest_version === 3) {
+        assert(edxRule && typeof edxRule === 'object' && !duplicateRules.length && edxRule.resources.includes(supportedCss)
+            && isDeepStrictEqual(edxRule.matches, ['https://courses.edx.org/*']) && !edxRule.extension_ids?.length
+            && edxRule.use_dynamic_url === false, `${browser} 共用子 frame 的 edX 样式资源范围变化`);
+    } else {
+        assert(edxRule === supportedCss && !duplicateRules.length, `${browser} 共用子 frame 的 edX 样式需要精确路径`);
+    }
 }
 
 export function findUnexpectedCurrentVersionArchives(outputFiles, version, expectedArchives) {
@@ -268,8 +334,8 @@ export function findUnexpectedCurrentVersionArchives(outputFiles, version, expec
 export function verifyTranslationSidepanelManifest(manifest, files, browser) {
     assert(files.includes('sidepanel.html'), `${browser} 缺少原生翻译面板页面`);
     if (browser === 'Chrome') {
-        assert(manifest.side_panel?.default_path === 'sidepanel.html' && !manifest.sidebar_action,
-            'Chrome 翻译面板清单无效');
+        assert(!manifest.side_panel && !manifest.sidebar_action,
+            'Chrome 翻译面板清单不得注册全局默认面板');
         assert(countPermission(manifest, 'sidePanel') === 1, 'Chrome 必须且只能声明一次 sidePanel 权限');
     } else {
         assert(manifest.sidebar_action?.default_panel === 'sidepanel.html' && manifest.sidebar_action.open_at_install === false && !manifest.side_panel,
@@ -309,8 +375,8 @@ async function main() {
     const [chromeBackground, firefoxBackground, chromeFrameScripts, firefoxFrameScripts] = await Promise.all([
         readBackgroundBundle(chromeDir, chromeManifest),
         readBackgroundBundle(firefoxDir, firefoxManifest),
-        readFrameScripts(chromeDir),
-        readFrameScripts(firefoxDir),
+        readFrameScripts(chromeDir, chromeFiles),
+        readFrameScripts(firefoxDir, firefoxFiles),
     ]);
     const [chromeMetadataLocales, firefoxMetadataLocales] = await Promise.all([
         verifyLocalizedExtensionMetadata(chromeDir, chromeManifest),
@@ -318,11 +384,21 @@ async function main() {
     ]);
 
     assert(chromeManifest.manifest_version === 3, 'Chrome 产物必须是 Manifest V3');
+    assert(chromeManifest.minimum_chrome_version === '137', 'Chrome MV3 必须声明 minimum_chrome_version 为 137 以匹配 ONNX JSPI 变体');
     assert(countPermission(chromeManifest, 'offscreen') === 1, 'Chrome MV3 必须且只能声明一次 offscreen 权限');
     assert(chromeArtifacts.includes('offscreen.html'), 'Chrome MV3 缺少 offscreen.html');
     assert(firefoxManifest.manifest_version === 2, 'Firefox 默认产物必须是 Manifest V2');
+    assert(!Object.hasOwn(firefoxManifest, 'minimum_chrome_version'), 'Firefox 清单不得包含 Chromium minimum_chrome_version');
     assert(countPermission(firefoxManifest, 'offscreen') === 0, 'Firefox 不得声明 Chrome-only offscreen 权限');
     assert(firefoxArtifacts.includes('offscreen.html'), 'Firefox 缺少后台 iframe 使用的共享 DOM 页面');
+    assert(chromeFiles.includes('fluent-read-ai/ort-wasm-simd-threaded.jspi.mjs')
+        && chromeFiles.includes('fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm')
+        && !chromeFiles.includes('fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm'),
+    'Chrome 产物必须仅打包 ONNX JSPI 变体');
+    assert(firefoxFiles.includes('fluent-read-ai/ort-wasm-simd-threaded.asyncify.mjs')
+        && firefoxFiles.includes('fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm')
+        && !firefoxFiles.includes('fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm'),
+    'Firefox 产物必须仅打包 ONNX Asyncify 变体以兼容 ESR 140~152 及 Thunderbird');
     verifyTranslationSidepanelManifest(chromeManifest, chromeFiles, 'Chrome');
     verifyTranslationSidepanelManifest(firefoxManifest, firefoxFiles, 'Firefox');
     assert(!chromeManifest.browser_specific_settings?.gecko, 'Chrome manifest 不得包含 Firefox Gecko metadata');
@@ -335,14 +411,13 @@ async function main() {
         && requiredData.length === expectedData.length
         && expectedData.every((permission) => requiredData.includes(permission)),
     'Firefox manifest 的数据传输分类必须完整且不得声明 none');
+    for (const file of PDFJS_DECODER_FILES.map(name => `pdfjs/wasm/${name}`)) {
+        assert(chromeFiles.includes(file) && firefoxFiles.includes(file), `扩展缺少本地 PDF.js 解码资源：${file}`);
+    }
     const chromeOcrAssets = chromeFiles.filter((file) => file.startsWith('fluent-read-ocr/'));
     const firefoxOcrAssets = firefoxFiles.filter((file) => file.startsWith('fluent-read-ocr/'));
-    assert(chromeOcrAssets.some((file) => file.includes('/core/'))
-        && chromeOcrAssets.some((file) => file.includes('/worker/')),
-    'Chrome 产物必须保留本地 OCR core 与 worker');
-    assert(firefoxOcrAssets.some((file) => file.includes('/core/'))
-        && firefoxOcrAssets.some((file) => file.includes('/worker/')),
-    'Firefox 必须打包与 Chrome 共用的 OCR core 与 worker');
+    assert(chromeOcrAssets.length === 0, 'Chrome 产物不得残留已移除的 fluent-read-ocr/ 资产');
+    assert(firefoxOcrAssets.length === 0, 'Firefox 产物不得残留已移除的 fluent-read-ocr/ 资产');
     const chromeBuildMarker = '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:chrome:mv3__';
     const firefoxBuildMarker = '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:firefox:mv2__';
     assert(chromeJavaScript.includes(chromeBuildMarker), 'Chrome 产物缺少 chrome/MV3 runtime capability 构建标记');
@@ -383,15 +458,27 @@ async function main() {
         const [extensionArchive, sourceArchive] = await Promise.all(
             firefoxArchives.map((archive) => listArchiveArtifacts(path.join(outputDir, archive))),
         );
+        for (const file of ['.nvmrc', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'wxt.config.ts',
+            'src/app/background/runtime.ts', 'scripts/wasm/package-diagnostics.ts', 'scripts/patches/ppu-paddle-ocr@6.6.0.patch']) {
+            assert(sourceArchive.includes(file), `Firefox 审核源码包缺少 ${file}`);
+        }
+        assert(!sourceArchive.some(file => /(?:^|\/)\.env(?:$|\.)|^(?:node_modules|coverage)\//u.test(file)),
+            'Firefox 审核源码包包含本地环境文件或生成目录');
+        for (const file of PDFJS_DECODER_FILES) {
+            assert(extensionArchive.includes(`pdfjs/wasm/${file}`), `Firefox 扩展包缺少本地 PDF.js 解码资源：${file}`);
+        }
+        assert(extensionArchive.includes('fluent-read-ai/ort-wasm-simd-threaded.asyncify.mjs')
+            && extensionArchive.includes('fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm')
+            && !extensionArchive.includes('fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm'),
+        'Firefox 扩展包必须保留 ONNX Asyncify 变体且不包含 JSPI 变体');
         firefoxArchiveOcrAssets = [
             ...extensionArchive.filter((file) => file.startsWith('fluent-read-ocr/')),
             ...sourceArchive.filter((file) => file.startsWith('public/fluent-read-ocr/')),
         ];
         assert(extensionArchive.includes('offscreen.html')
-            && firefoxArchiveOcrAssets.some(file => file.startsWith('fluent-read-ocr/core/'))
-            && firefoxArchiveOcrAssets.some(file => file.startsWith('fluent-read-ocr/worker/'))
-            && sourceArchive.some(file => file.startsWith('public/fluent-read-ocr/core/')),
-        'Firefox 扩展包与源码包必须保留共享 DOM 页面和 OCR 资源');
+            && firefoxArchiveOcrAssets.length === 0
+            && ['package.json', 'pnpm-lock.yaml', 'scripts/wasm/package-diagnostics.ts'].every(file => sourceArchive.includes(file)),
+        'Firefox 扩展包与源码包必须保留共享 DOM 页面及可复现构建输入，且不得残留 fluent-read-ocr/ 资产');
     }
 
     console.log(JSON.stringify({
@@ -399,7 +486,7 @@ async function main() {
         chrome: {
             manifestVersion: 3,
             offscreenPermission: true,
-            sidepanel: chromeManifest.side_panel.default_path,
+            sidepanel: 'sidepanel.html',
             runtimeCapabilityMarker: chromeBuildMarker,
             metadataLocales: chromeMetadataLocales,
             artifacts: chromeArtifacts,

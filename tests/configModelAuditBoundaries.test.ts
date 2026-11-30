@@ -390,7 +390,7 @@ describe('configmodelAudit 配置、目录和真实消费者边界', () => {
             areaTranslationMode: 'ai', areaTranslationService: 'openai', areaRecognitionMode: 'ocr', selectionAreaEnabled: false,
             videoLocalModel: 'small', videoSourceLanguage: 'auto', videoSubtitleVisible: true, videoSubtitleDisplayMode: 'bilingual', videoService: 'deeplx',
             vocabularyReencounterEnabled: false, imageTranslationMangaEnabled: true, imageTranslationMangaPromptEnabled: true,
-            imageTranslationOcrEngine: 'tesseract', hoverShortcutBeforeDisable: 'Alt'});
+            imageTranslationOcrEngine: 'paddle', hoverShortcutBeforeDisable: 'Alt'});
         expect(model.normalizeConfig(normalized)).toEqual(normalized);
         expect(model.normalizeConfig({videoService: 'deeplx'}).videoService).toBe('');
     });

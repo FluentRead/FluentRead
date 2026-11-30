@@ -8,13 +8,13 @@ Google、微软、DeepL、Azure Translator 和 Google Cloud 各自在服务设�
 
 ## 验证范围
 
-[验证清单](./validation.json) 记录 2,283 项定向测试：运行链路 930、真实 Vue 模板及文案 82、配置差异／导入导出／Drive 130、配置与架构边界 1,118、油猴构建配置 23。其中 894 项是文件头断言，不能都计作翻译场景；未运行全量回归。新纯配置模块的四维覆盖率为 100%，见 [coverage.json](./coverage.json)。类型检查、Chrome MV3、Firefox MV2、油猴生产构建、manifest、油猴 verifier、测试分类审计及文档构建通过。
+验证清单（`./validation.json`，已归档至 Git 历史） 记录 2,283 项定向测试：运行链路 930、真实 Vue 模板及文案 82、配置差异／导入导出／Drive 130、配置与架构边界 1,118、油猴构建配置 23。其中 894 项是文件头断言，不能都计作翻译场景；未运行全量回归。新纯配置模块的四维覆盖率为 100%，见 `./coverage.json`（已归档至 Git 历史）。类型检查、Chrome MV3、Firefox MV2、油猴生产构建、manifest、油猴 verifier、测试分类审计及文档构建通过。
 
-生产扩展的 [浏览器报告](./browser-report.json) 共 26 项通过：15 项三云协议合成响应、五服务停用后的逐条请求、1 项真实设置持久化／B 站标记、开启与关闭时的两组全文切换、2 项免费服务真实对照及 1 项微软实体保真或拒收。Google／微软停用检查和免费对照使用真实免费端点；三云及全文页面译文使用合成响应。
+生产扩展的 浏览器报告（`./browser-report.json`，已归档至 Git 历史） 共 26 项通过：15 项三云协议合成响应、五服务停用后的逐条请求、1 项真实设置持久化／B 站标记、开启与关闭时的两组全文切换、2 项免费服务真实对照及 1 项微软实体保真或拒收。Google／微软停用检查和免费对照使用真实免费端点；三云及全文页面译文使用合成响应。
 
 五个开关逐一验证默认开启、互不影响、点击可见控件后立即关闭、后台保存成功、另一设置页可见控件同步、重开保持关闭；Azure 连续修改验证最后值胜出。浏览服务配置未改变默认服务，不支持的服务没有此开关。页面及清理错误均为空。
 
-全文两种模式都执行真实 content 快捷键，译文计数为 `6 → 0 → 6`，逐段核对来源、数字、多行、字面 HTML、实体和重复原文，无重复嵌套。所有九张截图已人工复核；例如 [停用后重开的开关](./native-batch-azure-disabled-reopened.png)、[B 站免费标记](./bilibili-free-label.png)、[开启后的全文译文](./native-full-page-1-translated.png)、[停用后的全文译文](./native-full-page-disabled-1-translated.png)。
+全文两种模式都执行真实 content 快捷键，译文计数为 `6 → 0 → 6`，逐段核对来源、数字、多行、字面 HTML、实体和重复原文，无重复嵌套。所有九张截图已人工复核；例如 停用后重开的开关（`./native-batch-azure-disabled-reopened.png`，已归档至 Git 历史）、B 站免费标记（`./bilibili-free-label.png`，已归档至 Git 历史）、开启后的全文译文（`./native-full-page-1-translated.png`，已归档至 Git 历史）、停用后的全文译文（`./native-full-page-disabled-1-translated.png`，已归档至 Git 历史）。
 
 隔离 Edge 131.0.2903.147 使用临时 profile、生产 Chrome MV3 产物及第二屏正常可见后台窗口，`launchMode=macos-background-cdp`、`focusPolicy=launchservices-no-foreground`、`browserFrontmost=false`。未读取日常 profile 或用户密钥。
 

@@ -22,15 +22,23 @@ vi.mock('@/src/app/translation/runtime', () => ({cleanupTranslationCache: vi.fn(
 vi.mock('@/src/app/translation/visionProbeRuntime', () => ({modelVisionProbe: {resolve: vi.fn()}}));
 vi.mock('@/src/platform/storage/modelUsageRepository', () => ({getModelUsageRepository: () => ({})}));
 vi.mock('@/src/features/vocabulary/repository', () => ({vocabularyBook: {pruneUndo: async () => undefined}}));
-vi.mock('ai', () => ({streamText: (...args: unknown[]) => state.model(...args), tool: (definition: unknown) => definition}));
-vi.mock('@/src/services/harness/modelGateway', async original => ({
-    ...await original<typeof import('@/src/services/harness/modelGateway')>(), createHarnessLanguageModel: () => ({}),
-}));
 vi.mock('@/src/services/harness/generation', async original => {
     const native = await original<typeof import('@/src/services/harness/generation')>();
     const lightweight = await import('@/userscript/readingGeneration');
-    return {...native, createHarnessGenerator: (...args: Parameters<typeof native.createHarnessGenerator>) =>
-        (state.lightweight ? lightweight.createHarnessGenerator : native.createHarnessGenerator)(...args)};
+    return {
+        ...native,
+        createHarnessGenerator: (...args: Parameters<typeof native.createHarnessGenerator>) => {
+            if (state.lightweight) return lightweight.createHarnessGenerator(args[0], args[1], args[2], args[3], args[4]);
+            return async (input: {system: string; messages: readonly unknown[]; signal: AbortSignal; onText?: (text: string) => void}) => {
+                const res = await state.model({instructions: input.system, messages: input.messages, abortSignal: input.signal});
+                let text = '';
+                for await (const part of res.stream) {
+                    if (part.type === 'text-delta') { text += part.text; input.onText?.(text); }
+                }
+                return {assistant: {role: 'assistant' as const, content: [{type: 'text', text}]}, text, toolCalls: []};
+            };
+        },
+    };
 });
 vi.mock('webextension-polyfill', async () => ({default: (await import('@/userscript/browser')).default}));
 
@@ -47,8 +55,8 @@ let serial = 0;
 const source = 'Practice helps every day.';
 const request = (overrides: Partial<ReadingRequest> = {}): ReadingRequest => ({type: 'fluentReadHarness', action: 'run', requestId: `request-${++serial}`, intent: 'grammar', question: '', selection: {text: source, context: source, sentence: source}, ...overrides});
 function generated(text = '练习有助于每天进步。', hold?: Promise<void>) {
-    return {fullStream: (async function* () {yield {type: 'text-delta', id: 'answer', text};if (hold) await hold;})(),
-        response: Promise.resolve({messages: [], modelId: 'controlled-reader'}), usage: Promise.resolve({}), finishReason: Promise.resolve('stop')};
+    return {stream: (async function* () {yield {type: 'text-delta', id: 'answer', text};if (hold) await hold;})(),
+        finalStep: Promise.resolve({response: {modelId: 'controlled-reader'}}), responseMessages: Promise.resolve([]), usage: Promise.resolve({}), finishReason: Promise.resolve('stop')};
 }
 function begin(input = request()) {
     const progress = vi.fn<(value: ReadingProgress) => void>(), result = vi.fn<(value: ReadingResponse) => void>(), error = vi.fn();
@@ -74,6 +82,23 @@ beforeEach(() => {
 afterEach(async () => {resetPlatformMessageHandler();await Promise.resolve();expect(state.listeners.size).toBe(0);vi.unstubAllGlobals();});
 
 describe.each([['compact', createPlatformMessageHandler], ['full', createFullPlatformMessageHandler]] as const)('%s userscript public reading', (_name, createHandler) => {
+    it('ignores a pageshow callback already queued before the reading owner was disposed',async()=>{
+        const listener=vi.spyOn(page,'addEventListener'),handler=createHandler(vi.fn());setPlatformMessageHandler(handler);
+        await completed(begin());const callback=listener.mock.calls.find(([name])=>name==='pageshow')![1] as (event:Event)=>void;
+        expect(typeof callback).toBe('function');const count=state.model.mock.calls.length;handler.dispose();callback(event('pageshow',true));
+        await Promise.resolve();expect(state.model).toHaveBeenCalledTimes(count);await expect(handler(request())).resolves.toBe(UNHANDLED_RUNTIME_MESSAGE);
+    });
+    it('keeps manual reading available when best-effort history pruning rejects', async () => {
+        const storage=await import('@/userscript/readingStorage'),original=storage.createUserscriptReadingStorage;
+        const prune=vi.fn(async()=>{throw new Error('history maintenance unavailable');});
+        const create=vi.spyOn(storage,'createUserscriptReadingStorage').mockImplementation(options=>{
+            const actual=original(options);return {...actual,sessions:{...actual.sessions,prune}};
+        });
+        try {
+            setPlatformMessageHandler(createHandler(vi.fn()));await completed(begin());expect(prune).toHaveBeenCalledOnce();
+            expect((await listHarnessSessions()).sessions).toHaveLength(1);
+        } finally {create.mockRestore();}
+    });
     it('streams through the actual client and persists/restores only through GM', async () => {
         setPlatformMessageHandler(createHandler(vi.fn()));const run = begin();const response = await completed(run);
         expect(run.progress.mock.calls.some(([value]) => value.kind === 'text' && value.text.includes('练习'))).toBe(true);
@@ -227,7 +252,7 @@ it('rejects an explicit null context-tool argument at the actual shared executio
     setRuntimeFetch(fetcher);
     try {
         setPlatformMessageHandler(createPlatformMessageHandler(vi.fn()));const run=begin();await vi.waitFor(()=>expect(run.result).toHaveBeenCalledOnce());
-        expect(run.result.mock.calls[0][0]).toMatchObject({success:false,error:'理解请求未完成，请重试'});
+        expect(run.result.mock.calls[0][0]).toMatchObject({success:false,error:'阅读助手工具调用次数已达上限'});
         expect(fetcher).toHaveBeenCalledOnce();expect(run.error).not.toHaveBeenCalled();expect(state.model).not.toHaveBeenCalled();
     } finally {setRuntimeFetch();}
 });

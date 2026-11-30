@@ -4,6 +4,10 @@ Set consistent translations for names, products, and technical terms in machine 
 
 <GuideVisual kind="glossary" en />
 
+## Common terms on web pages
+
+Web and plain-text translation preserve the original spelling of common technical terms such as `API`, `SDK`, `JSON`, `HTML`, and `ChatGPT` by default. Standalone labels stay in the original text, and terms in sentences carry over into the translation. Matching is case-sensitive across websites and treats names such as `myAPI` as separate identifiers. When glossaries are enabled, matching custom entries take precedence.
+
 ## Add your first term
 
 1. Open **Tools & learning → Glossaries** and choose **Add entry**. A glossary is created if needed.
@@ -17,6 +21,12 @@ The catalog includes **AI and machine learning, software development, finance an
 To keep a particular word untranslated, add it as an entry and leave its translation blank. For example, enter `FluentRead` as the source with no translation, then enable the master switch. Surrounding text is still translated. Set case sensitivity or a website scope when needed.
 
 Glossary settings save automatically; entry edits require **Save**. Switching glossaries keeps drafts within the current page, but save them before closing it.
+
+## Find glossary candidates in a document
+
+Open an English paper with a text layer in the document workspace, or open a saved webpage article from document history. In the document's translation settings, select **Find glossary candidates**. The workspace looks for defined English abbreviations, their full forms and recurring proper names locally. It sends the candidate terms to your current translation service for suggestions and shows the original sentence alongside each suggestion.
+
+Select the entries you want, edit the suggested translations and choose a compatible glossary or create one for the language pair. Confirm to save the terms and retranslate the paragraphs where glossary matches changed. Each new translation replaces the existing translation and its edits only after the request succeeds. If you pause, use **Resume glossary retranslation** in the current workspace.
 
 ## Set the scope
 

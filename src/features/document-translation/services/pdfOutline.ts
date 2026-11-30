@@ -5,8 +5,8 @@
  * 模块边界：只操作调用方拥有的 pdf-lib 文档和导出几何，不读取文件、网络或浏览器状态，不复制原 PDF 的外部动作；由二进制导出器按需加载。
  */
 import {PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString, type PDFDocument, type PDFPage} from 'pdf-lib';
-import {hasDistinctTranslation} from '@/src/core/translation/result';
 import type {ParsedDocument, PdfDocumentPage} from '../core/document';
+import {matchPdfOutlineCandidate, resolvePdfOutlineTranslation} from '../core/pdfOutlineMatch';
 
 interface OutlineEntry {title: string; level: number; pageNumber: number; segmentIndex?: number}
 interface Destination {page: PDFPage; x: number; y: number}
@@ -87,15 +87,20 @@ function headingOutline(document: ParsedDocument): OutlineEntry[] {
 
 export function createPdfExportOutline(source: PDFDocument | undefined, output: PDFDocument, document: ParsedDocument, translations: readonly string[]) {
     const headings = headingOutline(document), native = source ? sourceOutline(source) : [];
-    const headingSegments = new Map<string, number | undefined>();
-    const headingKey = (entry: OutlineEntry) => JSON.stringify([entry.pageNumber, entry.title.trim()]);
-    for (const heading of headings) {
-        const key = headingKey(heading);
-        headingSegments.set(key, headingSegments.has(key) ? undefined : heading.segmentIndex);
+    const pageCandidates = new Map<number, Array<{segmentIndex: number; source: string; isHeading: boolean; y: number}>>();
+    if (native.length && document.binary?.kind === 'pdf') {
+        for (const page of document.binary.pages) {
+            pageCandidates.set(page.pageNumber, page.blocks.flatMap(block => {
+                if (block.segmentIndex < 0) return [];
+                const segmentSource = document.segments[block.segmentIndex]?.source.trim();
+                if (!segmentSource || segmentSource.length > 140) return [];
+                return [{segmentIndex: block.segmentIndex, source: segmentSource, isHeading: block.kind === 'heading', y: block.y}];
+            }));
+        }
     }
     const entries = native.length ? native.map(entry => {
-        const segmentIndex = headingSegments.get(headingKey(entry));
-        return segmentIndex === undefined ? entry : {...entry, segmentIndex};
+        const matched = matchPdfOutlineCandidate(entry.title, pageCandidates.get(entry.pageNumber) ?? [], {rejectAmbiguous: true});
+        return matched ? {...entry, segmentIndex: matched.segmentIndex} : entry;
     }) : headings;
     const pageDestinations = new Map<number, Destination>();
     const segmentDestinations = new Map<number, Destination>();
@@ -129,7 +134,8 @@ export function createPdfExportOutline(source: PDFDocument | undefined, output: 
                 while (parents.at(-1)!.level >= entry.level) finish();
                 const parent = parents.at(-1)!;
                 const translation = entry.segmentIndex === undefined ? undefined : translations[entry.segmentIndex];
-                const title = hasDistinctTranslation(entry.title, translation) ? translation! : entry.title;
+                const segmentSource = entry.segmentIndex === undefined ? entry.title : document.segments[entry.segmentIndex].source;
+                const title = resolvePdfOutlineTranslation(entry.title, segmentSource, translation) ?? entry.title;
                 const dict = output.context.obj({Title: PDFHexString.fromText(title), Parent: parent.ref,
                     Dest: [target.page.ref, name('XYZ'), Math.max(0, Math.min(target.page.getWidth(), target.x)), Math.max(0, Math.min(target.page.getHeight(), target.y)), null]});
                 const ref = output.context.register(dict);

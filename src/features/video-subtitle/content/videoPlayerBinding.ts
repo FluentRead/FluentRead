@@ -1,13 +1,16 @@
 /**
  * @file src/features/video-subtitle/content/videoPlayerBinding.ts
  * 文件职责：把字幕入口和菜单绑定到定位器选中的视频播放器，并在信息流、全屏及原生控件重挂载时保持稳定。
- * 主要内容：以画中画和全屏控件为锚点维护入口顺序，移动 YouTube 仅在已验证同视频容器中认领外部底部右控制组和交互；触屏或窄视口菜单使用安全可见视口宿主，桌面菜单按媒体坐标校准，整块迁移保留节点与既有焦点；在已认领的局部播放器范围清理自身入口副本，管理 fallback、进度徽标和禁用清理。
+ * 主要内容：以画中画、全屏与多语言设置控件为锚点维护入口顺序，移动 YouTube 仅在已验证同视频容器中认领外部底部右控制组和交互；X 站点（含信息流外层包装节点）始终等待真实原生控制栏挂载，绝不在原生控制栏出现前弹出右下角独立 fallback 图标；独立 fallback 入口默认隐藏，仅在指针于播放器右下角区域持续停留后平滑显现，并带离开缓冲与菜单/焦点锁定，避免常驻遮挡与边界抖动；触屏或窄视口菜单使用安全可见视口宿主，桌面菜单按媒体坐标校准，整块迁移保留节点与既有焦点；在已认领的局部播放器范围清理自身入口副本，管理 fallback、进度徽标和禁用清理。
  * 模块边界：只管理 FluentRead 播放器节点的挂载位置与事件；公开菜单宿主校准供既有布局帧调用，不重扫播放器或重建入口；按钮行为、菜单内容和字幕业务由调用方注入。
  */
 
+import {htmlMediaForPlayer, playerOwnsMedia} from './htmlMedia';
 import {
+  isXHostPage,
   markVideoUi,
   VIDEO_FALLBACK_CONTROLS_CLASS,
+  VIDEO_FALLBACK_VISIBLE_ATTRIBUTE,
   VIDEO_PLAYER_ACTIVE_ATTRIBUTE,
   VIDEO_PLAYER_HOST_CLASS,
   VIDEO_PLAYER_PROGRESS_ATTRIBUTE,
@@ -16,6 +19,7 @@ import {
 } from './ui';
 import type {VideoPlayerLocator, VideoPlayerTarget} from './videoPlayerLocator';
 import {getYoutubeSubtitleControlsScope} from './youtubeControlsScope';
+import {getFullscreenElement, onFullscreenChange} from '@/src/platform/dom/fullscreen';
 import {getSafeVisualViewportRect, getVisualViewportRect, type VisualViewportRect} from '@/src/platform/dom/visualViewport';
 
 export interface VideoPlayerBindingState {
@@ -41,18 +45,44 @@ export interface VideoPlayerBinding {
 }
 
 const VIDEO_PLAYER_FULLSCREEN_ATTRIBUTE = 'data-fluent-read-video-fullscreen';
+export const FALLBACK_CORNER_DWELL_MS = 500;
+export const FALLBACK_HIDE_GRACE_MS = 320;
+export const FALLBACK_TOUCH_HIDE_MS = 3000;
+
+/** 仅在指针停留在播放器右下角热区时触发独立 fallback 图标，避免观影时常驻或误触闪现。 */
+export function isPointInFallbackCorner(
+  rect: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>,
+  clientX: number,
+  clientY: number,
+): boolean {
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return false;
+  const zoneWidth = Math.min(136, Math.max(84, rect.width * 0.28));
+  const zoneHeight = Math.min(116, Math.max(72, rect.height * 0.24));
+  return clientX >= rect.right - zoneWidth && clientY >= rect.bottom - zoneHeight;
+}
 const FULLSCREEN_CONTROL_SELECTOR = [
   '.ytp-fullscreen-button', '[data-testid*="fullscreen" i]',
   '[aria-label*="Full screen" i]', '[aria-label*="Fullscreen" i]',
   '[aria-label*="全屏"]', '[aria-label*="全螢幕"]',
+  '[aria-label*="フルスクリーン"]', '[aria-label*="전체 화면"]',
+  '[aria-label*="Pantalla completa" i]', '[aria-label*="Plein écran" i]', '[aria-label*="Vollbild" i]',
   '[title*="Full screen" i]', '[title*="Fullscreen" i]', '[title*="全屏"]', '[title*="全螢幕"]',
+  '[title*="フルスクリーン"]', '[title*="전체 화면"]',
 ].join(', ');
 const PICTURE_IN_PICTURE_CONTROL_SELECTOR = [
   '[data-testid*="pictureInPicture" i]', '[data-testid*="pipButton" i]',
   '[aria-label*="Picture in picture" i]', '[aria-label*="Picture-in-picture" i]',
   '[aria-label*="画中画"]', '[aria-label*="子母畫面"]',
-  '[title*="Picture in picture" i]', '[title*="Picture-in-picture" i]', '[title*="画中画"]',
+  '[aria-label*="ピクチャー"]', '[aria-label*="화면 속 화면"]',
+  '[title*="Picture in picture" i]', '[title*="Picture-in-picture" i]', '[title*="画中画"]', '[title*="子母畫面"]',
 ].join(', ');
+
+function isXPlayer(player: HTMLElement, view: Window): boolean {
+  return player.getAttribute('data-testid') === 'videoPlayer'
+    || Boolean(player.querySelector('[data-testid="videoPlayer"]'))
+    || isXHostPage(view.location);
+}
 
 function isConnected(element: Element | null): element is Element {
   return Boolean(element && element.isConnected !== false);
@@ -132,6 +162,10 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
   let ownedScope: HTMLElement | null = null;
   let before: Element | null = null;
   let fallback: HTMLElement | null = null;
+  let fallbackRevealed = false;
+  let pointerInCorner = false;
+  let fallbackDwellTimer: ReturnType<typeof setTimeout> | undefined;
+  let fallbackHideTimer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
   let cleaningNodes = false;
   const coarsePointer = view.matchMedia?.('(pointer: coarse)');
@@ -142,16 +176,17 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
   const invalidateViewport = () => {safeViewport = undefined;};
   const readSafeViewport = (): VisualViewportRect => {
     const viewport = getVisualViewportRect(view);
+    const fullscreen = getFullscreenElement(document);
     const key = [viewport.left, viewport.top, viewport.width, viewport.height].join(':');
-    if (!safeViewport || key !== viewportKey || viewportFullscreen !== document.fullscreenElement) {
+    if (!safeViewport || key !== viewportKey || viewportFullscreen !== fullscreen) {
       safeViewport = getSafeVisualViewportRect(view);
       viewportKey = key;
-      viewportFullscreen = document.fullscreenElement;
+      viewportFullscreen = fullscreen;
     }
     return safeViewport;
   };
   const viewportPresentation = () => Boolean(coarsePointer?.matches) || readSafeViewport().width <= 600;
-  const viewportRoot = (): Element => document.fullscreenElement || document.documentElement || document.body;
+  const viewportRoot = (): Element => getFullscreenElement(document) || document.documentElement || document.body;
   const menuHostParent = (scope: HTMLElement): Element => viewportPresentation() ? viewportRoot() : scope;
   // 属性随 DOM 深复制而保留；只识别本实例入口的副本，不按公共 id 删除其他实例或页面节点。
   const buttonOwner = `${Date.now()}-${Math.random()}`;
@@ -215,10 +250,63 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     }
   };
 
+  const clearDwellTimer = () => {
+    if (fallbackDwellTimer === undefined) return;
+    clearTimeout(fallbackDwellTimer);
+    fallbackDwellTimer = undefined;
+  };
+
+  const clearHideTimer = () => {
+    if (fallbackHideTimer === undefined) return;
+    clearTimeout(fallbackHideTimer);
+    fallbackHideTimer = undefined;
+  };
+
+  const resetFallbackVisibility = (player?: HTMLElement | null) => {
+    clearDwellTimer();
+    clearHideTimer();
+    fallbackRevealed = false;
+    pointerInCorner = false;
+    player?.removeAttribute(VIDEO_FALLBACK_VISIBLE_ATTRIBUTE);
+  };
+
+  const isFallbackPinned = (): boolean =>
+    Boolean(menu && !menu.hidden) || Boolean(fallback && playerIsFocused(fallback, document));
+
+  const syncFallbackVisibilityAttr = (player: HTMLElement) => {
+    const nextValue = String(Boolean(fallback && host === fallback && (fallbackRevealed || isFallbackPinned())));
+    if (player.getAttribute(VIDEO_FALLBACK_VISIBLE_ATTRIBUTE) !== nextValue) {
+      player.setAttribute(VIDEO_FALLBACK_VISIBLE_ATTRIBUTE, nextValue);
+    }
+  };
+
+  const scheduleFallbackHide = (delay = FALLBACK_HIDE_GRACE_MS) => {
+    if (fallbackHideTimer !== undefined) return;
+    fallbackHideTimer = setTimeout(() => {
+      fallbackHideTimer = undefined;
+      if (isFallbackPinned()) return;
+      fallbackRevealed = false;
+      syncFallbackVisibilityAttr(target!.player);
+    }, delay);
+  };
+
+  const revealFallback = (selected: VideoPlayerTarget) => {
+    fallbackRevealed = true;
+    if (!fallback || host !== fallback) sync();
+    else syncFallbackVisibilityAttr(selected.player);
+  };
+
+  const isFallbackEligible = (next: VideoPlayerTarget): boolean =>
+    !htmlMediaForPlayer(next.player) && !isXPlayer(next.player, view) && (!host || host === fallback);
+
+  const isEventInFallbackUi = (node: EventTarget | null): boolean =>
+    node instanceof Node && (Boolean(fallback?.contains(node)) || Boolean(menu && !menu.hidden && menu.contains(node)));
+
   const removePlayerMark = (player: HTMLElement | null) => {
     if (!player) return;
     player.classList.remove(VIDEO_PLAYER_HOST_CLASS);
     player.removeAttribute(VIDEO_PLAYER_ACTIVE_ATTRIBUTE);
+    player.removeAttribute(VIDEO_FALLBACK_VISIBLE_ATTRIBUTE);
     player.removeAttribute(VIDEO_PLAYER_FULLSCREEN_ATTRIBUTE);
     if (positionedPlayers.has(player)) {
       const previous = previousPositions.get(player)!;
@@ -250,7 +338,7 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
   const controlsScope = (next: VideoPlayerTarget): HTMLElement => {
     try {
       const scope = getYoutubeSubtitleControlsScope(next.player, next.video);
-      const fullscreen = document.fullscreenElement;
+      const fullscreen = getFullscreenElement(document);
       // HTML 全屏可能只带入 movie_player；兄弟控制层不在全屏子树时不得继续持有外部入口。
       return fullscreen && !fullscreen.contains(scope) ? next.player : scope;
     } catch {
@@ -259,7 +347,7 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     }
   };
   const isInteractive = (next: VideoPlayerTarget): boolean =>
-    next.fullscreen || activePlayers.has(next.player) || playerIsHovered(controlsScope(next)) || playerIsFocused(controlsScope(next), document)
+    Boolean(htmlMediaForPlayer(next.player)) || next.fullscreen || next.interacting || activePlayers.has(next.player) || playerIsHovered(controlsScope(next)) || playerIsFocused(controlsScope(next), document)
     || Boolean(menu && !menu.hidden && playerIsFocused(menu, document));
 
   const moveWithFocus = (node: HTMLElement, parent: Element) => {
@@ -272,18 +360,16 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     }
   };
 
-  const menuRenderParent = (next: VideoPlayerTarget, scope: HTMLElement): HTMLElement => {
-    const viewport = viewportPresentation();
-    if (menu) {
-      if (viewport) menu.dataset.presentation = 'viewport';
-      else delete menu.dataset.presentation;
-    }
+  const menuRenderParent = (next: VideoPlayerTarget, scope: HTMLElement, ownedMenu: HTMLElement): HTMLElement => {
+    const viewport = Boolean(htmlMediaForPlayer(next.player)) || viewportPresentation();
+    if (viewport) ownedMenu.dataset.presentation = 'viewport';
+    else delete ownedMenu.dataset.presentation;
     if (!viewport && scope === next.player) return next.player;
     const playerRect = next.player.getBoundingClientRect();
     let rect: {left: number; top: number; width: number; height: number} = playerRect;
     let width = next.player.clientWidth || playerRect.width, height = next.player.clientHeight || playerRect.height;
     if (viewport) {
-      const safe = readSafeViewport(), fullscreen = document.fullscreenElement?.getBoundingClientRect();
+      const safe = readSafeViewport(), fullscreen = getFullscreenElement(document)?.getBoundingClientRect();
       const left = fullscreen ? Math.max(safe.left, fullscreen.left) : safe.left;
       const top = fullscreen ? Math.max(safe.top, fullscreen.top) : safe.top;
       const right = fullscreen ? Math.min(safe.right, fullscreen.right) : safe.right;
@@ -321,7 +407,7 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
 
   const syncOwnedMenuHost = (next: VideoPlayerTarget, scope: HTMLElement) => {
     if (menu) {
-      const parent = menuRenderParent(next, scope);
+      const parent = menuRenderParent(next, scope, menu);
       moveWithFocus(menu, parent);
       if (parent === menuHost) {
         if (!menuPointer) menuPointer = {node: menu, value: menu.style.getPropertyValue('pointer-events'), priority: menu.style.getPropertyPriority('pointer-events')};
@@ -352,8 +438,9 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     ownedScope = nextOwnedScope;
     removeClonedButtons(ownedScope, button);
     const preferred = nativeControls(next.player, scope);
-    // X 的控制栏在悬浮后才挂载。等待真实控制栏，避免右下角 fallback 首帧闪现后跳到进度左侧。
-    if (!preferred && next.player.getAttribute('data-testid') === 'videoPlayer') {
+    // X 的控制栏在悬浮后才挂载；信息流外层包装节点也可能不含 data-testid="videoPlayer"。
+    // 始终等待真实原生控制栏，不在 X 视频右下角创建独立 fallback 图标，避免控制栏未显示时抢先弹出。
+    if (!preferred && isXPlayer(next.player, view)) {
       // 原生控制栏的生命周期不代表用户结束菜单操作；保留已打开的菜单及焦点。
       if (menu && (menu.parentElement === next.player || menu.parentElement === menuHost) && !menu.hidden) {
         syncOwnedMenuHost(next, scope);
@@ -374,7 +461,7 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
 
     if (!host) {
       if (preferred) host = preferred;
-      else if (isInteractive(next) || (menuHost && menu && !menu.hidden)) host = ensureFallback(next.player);
+      else if (isInteractive(next) || fallbackRevealed || (menuHost && menu && !menu.hidden)) host = ensureFallback(next.player);
       else {
         cleanNodes();
         return;
@@ -410,6 +497,12 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     next.player.classList.add(VIDEO_PLAYER_HOST_CLASS);
     next.player.setAttribute(VIDEO_PLAYER_ACTIVE_ATTRIBUTE, String(isInteractive(next)));
     next.player.setAttribute(VIDEO_PLAYER_FULLSCREEN_ATTRIBUTE, String(next.fullscreen));
+    if (fallback && host === fallback) {
+      if (fallbackRevealed && !pointerInCorner && !isFallbackPinned()) scheduleFallbackHide();
+      syncFallbackVisibilityAttr(next.player);
+    } else {
+      resetFallbackVisibility(next.player);
+    }
   };
 
   const sync = () => {
@@ -417,10 +510,12 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     const state = options.getState();
     const next = state.enabled ? options.locator.sync() : null;
     if (next?.key !== target?.key || next?.player !== target?.player) {
+      resetFallbackVisibility(target?.player || null);
       removePlayerMark(target?.player || null);
       cleanNodes();
       target = next;
     } else if (target && (!isConnected(target.video) || !isConnected(target.player))) {
+      resetFallbackVisibility(target.player);
       removePlayerMark(target.player);
       cleanNodes();
       target = null;
@@ -447,6 +542,55 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
   };
 
   const onPointerOver = (event: Event) => markInteraction(event, true);
+  const onPointerMove = (event: Event) => {
+    const selected = target;
+    if (!selected || !isFallbackEligible(selected)) return;
+    const pointer = event as PointerEvent;
+    if (pointer.pointerType === 'touch' || typeof pointer.clientX !== 'number' || typeof pointer.clientY !== 'number') return;
+    const inCorner = isPointInFallbackCorner(selected.player.getBoundingClientRect(), pointer.clientX, pointer.clientY)
+      || (fallbackRevealed && isEventInFallbackUi(event.target));
+    pointerInCorner = inCorner;
+    if (inCorner) {
+      clearHideTimer();
+      if (!fallbackRevealed && fallbackDwellTimer === undefined) {
+        fallbackDwellTimer = setTimeout(() => {
+          fallbackDwellTimer = undefined;
+          revealFallback(target!);
+        }, FALLBACK_CORNER_DWELL_MS);
+      }
+      return;
+    }
+    clearDwellTimer();
+    if (fallbackRevealed && !isFallbackPinned()) scheduleFallbackHide();
+  };
+  const onPointerDown = (event: Event) => {
+    markInteraction(event, true);
+    const selected = target;
+    if (!selected || !isFallbackEligible(selected)) return;
+    const pointer = event as PointerEvent;
+    const hasCoords = typeof pointer.clientX === 'number' && typeof pointer.clientY === 'number';
+    const inCorner = isEventInFallbackUi(event.target)
+      || (hasCoords && isPointInFallbackCorner(selected.player.getBoundingClientRect(), pointer.clientX, pointer.clientY));
+    if (pointer.pointerType === 'touch' || pointer.pointerType === 'pen') {
+      if (inCorner) {
+        clearDwellTimer();
+        clearHideTimer();
+        revealFallback(selected);
+        if (!isFallbackPinned()) scheduleFallbackHide(FALLBACK_TOUCH_HIDE_MS);
+      }
+      return;
+    }
+    if (!inCorner) {
+      pointerInCorner = false;
+      clearDwellTimer();
+      if (fallbackRevealed && !isFallbackPinned()) scheduleFallbackHide();
+    }
+  };
+  const onPointerLeaveViewport = () => {
+    pointerInCorner = false;
+    clearDwellTimer();
+    if (fallbackRevealed && !isFallbackPinned()) scheduleFallbackHide();
+  };
   const onPointerOut = (event: Event) => {
     const related = (event as MouseEvent).relatedTarget;
     if (related && target && containsInteraction(target, related as Node)) return;
@@ -460,20 +604,24 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
   };
 
   document.addEventListener('pointerover', onPointerOver, true);
-  document.addEventListener('pointerdown', onPointerOver, true);
+  document.addEventListener('pointermove', onPointerMove, {capture: true, passive: true});
+  document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('pointerout', onPointerOut, true);
+  document.addEventListener('mouseleave', onPointerLeaveViewport);
   document.addEventListener('focusin', onFocusIn, true);
   document.addEventListener('focusout', onFocusOut, true);
+  view.addEventListener?.('blur', onPointerLeaveViewport);
   // 安全区探针只在视口/全屏变化后重测；既有布局帧负责实际同步，不新增轮询或重扫定位器。
   view.addEventListener?.('resize', invalidateViewport);
   view.addEventListener?.('orientationchange', invalidateViewport);
   view.addEventListener?.('pageshow', invalidateViewport);
   subscribedViewport?.addEventListener('resize', invalidateViewport);
   subscribedViewport?.addEventListener('scroll', invalidateViewport);
-  document.addEventListener('fullscreenchange', invalidateViewport);
+  const stopFullscreen = onFullscreenChange(document, invalidateViewport);
   const unsubscribe = options.locator.subscribe((next) => {
     if (destroyed) return;
     if (next?.interacting) activePlayers.add(next.player);
+    else if (next) activePlayers.delete(next.player);
     sync();
   });
   const controlsObserver = typeof MutationObserver !== 'undefined' ? new MutationObserver(records => {
@@ -520,7 +668,7 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     sync,
     syncMenuHost() {
       // 帧通知只操作仍存活的同媒体菜单；不调用 locator、按钮工厂或完整绑定同步。
-      if (destroyed || !target || !menu?.isConnected || !target.player.isConnected || !target.player.contains(target.video)) return;
+      if (destroyed || !target || !menu?.isConnected || !target.player.isConnected || !playerOwnsMedia(target.player, target.video)) return;
       syncOwnedMenuHost(target, controlsScope(target));
     },
     getTarget: () => target,
@@ -530,16 +678,20 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
       unsubscribe();
       controlsObserver?.disconnect();
       document.removeEventListener('pointerover', onPointerOver, true);
-      document.removeEventListener('pointerdown', onPointerOver, true);
+      document.removeEventListener('pointermove', onPointerMove, true);
+      document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('pointerout', onPointerOut, true);
+      document.removeEventListener('mouseleave', onPointerLeaveViewport);
       document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('focusout', onFocusOut, true);
+      view.removeEventListener?.('blur', onPointerLeaveViewport);
       view.removeEventListener?.('resize', invalidateViewport);
       view.removeEventListener?.('orientationchange', invalidateViewport);
       view.removeEventListener?.('pageshow', invalidateViewport);
       subscribedViewport?.removeEventListener('resize', invalidateViewport);
       subscribedViewport?.removeEventListener('scroll', invalidateViewport);
-      document.removeEventListener('fullscreenchange', invalidateViewport);
+      stopFullscreen();
+      resetFallbackVisibility(target?.player || null);
       removePlayerMark(target?.player || null);
       cleanNodes();
       target = null;

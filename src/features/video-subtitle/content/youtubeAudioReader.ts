@@ -4,6 +4,7 @@
  * 主要内容：拒绝重定向/分段/错误类型与字节数，限制调用等待、输入字节和已解码结果尺寸，校验解码时长、通道及有限采样值，取消/导航丢弃迟到结果并请求关闭资源；浏览器解码内部的分配与执行不可硬限或保证取消。
  * 模块边界：不接触可见 video、不回退到 MediaSource/捕获播放、不记录签名地址；任何底层异常统一为不含 URL 的安全错误。
  */
+import {cancelUnreadResponseBody, createRuntimeAbortContext} from '@/src/platform/http/runtime';
 import {readBoundedMediaResponse} from './hlsAudio';
 import {isYoutubeDirectAudioUrl, YOUTUBE_AUDIO_MAX_BYTES, YOUTUBE_AUDIO_MAX_SECONDS, type YoutubeDirectAudio} from './youtubeAudio';
 import {resampleToWhisperAudio} from '../transcription';
@@ -12,22 +13,11 @@ export const YOUTUBE_AUDIO_CLOSE_WARNING = '[FluentRead] YouTube 音频解码资
 export const YOUTUBE_AUDIO_READ_ERROR = 'YouTube 直达音轨不可读取或不完整，请刷新后重试；不会接管播放器';
 
 export async function readYoutubeDirectAudio(track: YoutubeDirectAudio, signal: AbortSignal, isCurrent: () => boolean): Promise<Float32Array> {
-    const scope = new AbortController();
+    const scope = createRuntimeAbortContext(30_000, signal);
     let context: AudioContext | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const abort = () => scope.abort();
-    signal.addEventListener('abort', abort, {once: true});
-    // 关闭握手不阻塞结果；单次 scope 的 abort 只调用一次。仅输出固定诊断，不转发异常中的媒体 URL。
     const reportCloseFailure = () => console.warn(YOUTUBE_AUDIO_CLOSE_WARNING);
-    const close = () => {
-        if (context && context.state !== 'closed') {
-            try { void context.close().catch(reportCloseFailure); }
-            catch { reportCloseFailure(); }
-        }
-    };
-    scope.signal.addEventListener('abort', close, {once: true});
     const check = () => {
-        if (signal.aborted || scope.signal.aborted || !isCurrent()) throw new Error(YOUTUBE_AUDIO_READ_ERROR);
+        if (scope.signal.aborted || !isCurrent()) throw new Error(YOUTUBE_AUDIO_READ_ERROR);
     };
     let rejectCancelled: (() => void) | undefined;
     try {
@@ -37,23 +27,22 @@ export async function readYoutubeDirectAudio(track: YoutubeDirectAudio, signal: 
         const cancelled = new Promise<never>((_, reject) => {
             rejectCancelled = () => reject(new Error(YOUTUBE_AUDIO_READ_ERROR));
             scope.signal.addEventListener('abort', rejectCancelled, {once: true});
-            timer = setTimeout(abort, 30_000);
         });
         const read = async () => {
-            const response = await fetch(track.url, {signal: scope.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store'});
+            const response = await fetch(track.url, {signal: scope.signal, mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store'});
             try { check(); }
-            catch (error) { void response.body?.cancel().catch(() => undefined); throw error; }
+            catch (error) { cancelUnreadResponseBody(response); throw error; }
             if (response.status !== 200 || response.redirected || response.headers.has('content-range')
                 || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== track.mime
                 || Number(response.headers.get('content-length')) !== track.bytes) {
-                void response.body?.cancel().catch(() => undefined);
+                cancelUnreadResponseBody(response);
                 throw new Error(YOUTUBE_AUDIO_READ_ERROR);
             }
             const bytes = await readBoundedMediaResponse(response, track.bytes, scope.signal);
             check();
             if (bytes.length !== track.bytes) throw new Error(YOUTUBE_AUDIO_READ_ERROR);
             context = new AudioContext({sampleRate: 16_000});
-            const decoded = await context.decodeAudioData(bytes.buffer as ArrayBuffer);
+            const decoded = await context.decodeAudioData(bytes.buffer);
             check();
             if (![1, 2].includes(decoded.numberOfChannels) || !Number.isFinite(decoded.duration)
                 || Math.abs(decoded.duration - track.duration) > .25
@@ -66,12 +55,15 @@ export async function readYoutubeDirectAudio(track: YoutubeDirectAudio, signal: 
                 || Math.abs(pcm.length / 16000 - track.duration) > .25) throw new Error(YOUTUBE_AUDIO_READ_ERROR);
             return pcm;
         };
-        return await Promise.race([read(), cancelled]).catch(() => { throw new Error(YOUTUBE_AUDIO_READ_ERROR); });
+        return await Promise.race([read(), cancelled]);
+    } catch {
+        throw new Error(YOUTUBE_AUDIO_READ_ERROR);
     } finally {
-        if (timer !== undefined) clearTimeout(timer);
         if (rejectCancelled) scope.signal.removeEventListener('abort', rejectCancelled);
-        signal.removeEventListener('abort', abort);
-        scope.abort();
-        scope.signal.removeEventListener('abort', close);
+        scope.cleanup();
+        if (context && context.state !== 'closed') {
+            try { void context.close().catch(reportCloseFailure); }
+            catch { reportCloseFailure(); }
+        }
     }
 }

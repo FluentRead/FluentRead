@@ -1,7 +1,8 @@
 /**
  * @file src/features/document-translation/ui/pdfReader.ts
+ * 重排边界：原文、双语与译文统一使用计划中的原图区域；裁剪后释放整页栅格且不创建隐藏文字层，正文由响应式 HTML 提供。
  * 文件职责：为 PDF 阅读器提供有界页面调度和浏览器原页渲染，使用锁定版本的 PDF.js TextLayer 让文字选择与原版面一致。
- * 主要内容：按可见页优先维护五页窗口与两项并发；离屏、缩放和卸载取消迟到任务；重排裁剪使用界面当前的原图区域，仅区域标识或几何变化使缓存失效，普通译文更新不重绘；译文页只复制一次原页像素，译文文字由阅读器叠加；直接绘制 Canvas 而不编码 PNG，单页总像素与边长有上限；共享 PDF 加载租约，失败可重试且资源只释放一次。
+ * 主要内容：按可见页优先维护五页窗口与两项并发，同源 OCR 检查点更新模型并复用底图；原版阅读的页面键与模式和缩放解耦，切换原文、双语与译文时复用已就绪的原页画布和文字层并按需复制或释放译文画布，可见页需要更高分辨率时在总像素预算内准备新画布并替换，像素预算紧张时优先保障未渲染页并回收低优先级预取或补绘；重排模式用结构指纹替代整页 JSON 序列化，原图区域变更才重裁剪；共享 PDF 加载租约，离屏和卸载释放资源，失败可重试。
  * 模块边界：调度器只调用注入的渲染端口；浏览器渲染端口依赖 PDF.js 和文档预览资源，不发起翻译请求、不修改原始文件或负责入口挂载。
  */
 import type {PDFPageProxy, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -15,6 +16,8 @@ export const PDF_READER_MAX_RESIDENT_PAGES = 5;
 export const PDF_READER_MAX_PAGE_PIXELS = 8_000_000;
 export const PDF_READER_MAX_CANVAS_EDGE = 8192;
 export const PDF_READER_RENDER_CONCURRENCY = 2;
+/** 只补绘实际分辨率有明显提升的页面，微小捏合及达到像素上限后沿用旧图。 */
+const MIN_RASTER_INCREASE = 1.1;
 let pdfJsModule: Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')>;
 
 export interface PdfReaderSettings {
@@ -23,13 +26,15 @@ export interface PdfReaderSettings {
     presentation?: PdfReadingPresentation;
     /** 与界面同页计划一致的裁剪范围；显式空数组表示当前没有原图区域，未提供才使用兼容源计划。 */
     regionEntries?: readonly PdfReadingRegionEntry[];
-    /** 缩放、阅读方式或原图区域变化才使该页失效；普通译文更新不触发重绘。 */
+    /** 原版页面的底图可以在当前页进入视口后按需补足清晰度。 */
+    refine?: boolean;
+    /** 同一原版页面的缩放独立于缓存身份；阅读方式和重排裁剪变化仍使结果失效。 */
     key: string;
 }
 
 export interface PdfReaderRenderedPage {
     sourceCanvas?: HTMLCanvasElement;
-    sourceText?: HTMLElement;
+    sourceText?: {element: HTMLElement; dispose: () => void};
     translatedCanvas?: HTMLCanvasElement;
     regions?: ReadonlyMap<string, HTMLCanvasElement>;
     dispose: () => void;
@@ -37,11 +42,11 @@ export interface PdfReaderRenderedPage {
 
 export type PdfReaderPageState =
     | {status: 'loading'}
-    | {status: 'ready'; output: PdfReaderRenderedPage}
+    | {status: 'ready'; output: PdfReaderRenderedPage; refreshError?: string}
     | {status: 'error'; message: string};
 
 export interface PdfReaderRenderPort {
-    render: (page: PdfDocumentPage, settings: PdfReaderSettings, signal: AbortSignal) => Promise<PdfReaderRenderedPage>;
+    render: (page: PdfDocumentPage, settings: PdfReaderSettings, signal: AbortSignal, rasterRefresh?: {pixelBudget: number; keepSourceText: boolean}) => Promise<PdfReaderRenderedPage>;
     dispose: () => void;
 }
 
@@ -63,26 +68,58 @@ export function pdfReaderPageWindow(pageCount: number, currentIndex: number, vis
 export function pdfReaderCanvasSize(width: number, height: number, _devicePixelRatio: number, canvasCount = 1, pixelBudget = PDF_READER_MAX_PAGE_PIXELS): {width: number; height: number; outputScale: number} {
     if (!Number.isFinite(pixelBudget) || pixelBudget < 1) throw new RangeError('PDF 页面像素预算不足');
     const pixelLimit = Math.floor(pixelBudget);
+    const pixelsPerCanvas = pixelLimit / Math.max(1, canvasCount);
     const safeWidth = Math.max(1, Number.isFinite(width) ? width : 1);
     const safeHeight = Math.max(1, Number.isFinite(height) ? height : 1);
     const outputScale = Math.min(
         // 至少按 2 倍超采样：1 倍屏上细小的论文字形经缩小后更锐利，窗口报告的像素比偏低时也不会发虚。
         2,
-        Math.sqrt(pixelLimit / Math.max(1, canvasCount) / safeWidth / safeHeight),
+        Math.sqrt(pixelsPerCanvas / safeWidth / safeHeight),
         PDF_READER_MAX_CANVAS_EDGE / Math.max(safeWidth, safeHeight),
-        pixelLimit / Math.max(safeWidth, safeHeight),
+        pixelsPerCanvas / Math.max(safeWidth, safeHeight),
     );
     return {width: Math.max(1, Math.floor(safeWidth * outputScale)), height: Math.max(1, Math.floor(safeHeight * outputScale)), outputScale};
 }
 
-/** 原图区域身份和坐标变更才重裁剪；键不含译文、角色或片段关联，区域插入顺序变化也不重绘原像素。 */
+const blockKeyCache = new WeakMap<readonly unknown[], {length: number; value: string}>();
+const preservedKeyCache = new WeakMap<readonly unknown[], {length: number; value: string}>();
+
+function blocksFingerprint(blocks: readonly PdfDocumentPage['blocks'][number][]): string {
+    const cached = blockKeyCache.get(blocks);
+    if (cached && cached.length === blocks.length) return cached.value;
+    let value = String(blocks.length);
+    for (const block of blocks) {
+        value += `|${block.segmentIndex},${block.x},${block.y},${block.width},${block.height},${block.kind ?? ''},${block.preserveSource ? 1 : 0}`;
+    }
+    blockKeyCache.set(blocks, {length: blocks.length, value});
+    return value;
+}
+
+function preservedFingerprint(regions: PdfDocumentPage['preservedRegions']): string {
+    if (!regions?.length) return '';
+    const cached = preservedKeyCache.get(regions);
+    if (cached && cached.length === regions.length) return cached.value;
+    let value = String(regions.length);
+    for (const region of regions) {
+        value += `|${region.id},${region.kind},${region.x},${region.y},${region.width},${region.height}`;
+    }
+    preservedKeyCache.set(regions, {length: regions.length, value});
+    return value;
+}
+
+/** 原图区域身份和坐标变更才重裁剪；键不含译文、角色或片段关联，原版模式与展示模式解耦以复用已就绪的原页画布与文字层。 */
 export function pdfReaderPageKey(page: PdfDocumentPage, scale: number, mode: PdfReaderMode, presentation?: PdfReadingPresentation, regionEntries?: readonly PdfReadingRegionEntry[]): string {
     if (presentation === 'readable') {
-        const regions = regionEntries?.map(entry => ({id: entry.id, rect: [entry.sourceRect.x, entry.sourceRect.y, entry.sourceRect.width, entry.sourceRect.height]}))
-            .sort((left, right) => left.id.localeCompare(right.id));
-        return JSON.stringify([scale, mode, presentation, page.blocks, (page as PdfDocumentPage & {preservedRegions?: unknown}).preservedRegions, ...(regions === undefined ? [] : [regions])]);
+        let regionsKey = '';
+        if (regionEntries !== undefined) {
+            regionsKey = `\x1e${regionEntries
+                .map(entry => `${entry.id}:${entry.sourceRect.x},${entry.sourceRect.y},${entry.sourceRect.width},${entry.sourceRect.height}`)
+                .sort()
+                .join('|')}`;
+        }
+        return `readable:${scale}:${mode}:${blocksFingerprint(page.blocks)}:${preservedFingerprint(page.preservedRegions)}${regionsKey}`;
     }
-    return JSON.stringify([scale, mode]);
+    return 'layout';
 }
 
 /** 原坐标裁剪映射到实际展示旋转，不改变原画布或源文件。 */
@@ -129,7 +166,7 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
             lease?.release();
             lease = undefined;
         },
-        render: async (model, settings, signal) => {
+        render: async (model, settings, signal, rasterRefresh) => {
             if (disposed) throw new DOMException('PDF 阅读器已关闭', 'AbortError');
             signal.throwIfAborted();
             const shared = resource();
@@ -142,25 +179,22 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
             let page: PDFPageProxy | undefined;
             let canvas: HTMLCanvasElement | undefined;
             let translatedCanvas: HTMLCanvasElement | undefined;
-            let text: HTMLElement | undefined;
-            let textLayer: TextLayer | undefined;
             const regions = new Map<string, HTMLCanvasElement>();
             let renderTask: ReturnType<PDFPageProxy['render']> | undefined;
             let released = false;
             let completed = false;
-            const dispose = () => {
+            const result: PdfReaderRenderedPage = {dispose};
+            function dispose() {
                 if (released) return;
                 released = true;
                 renderTask?.cancel();
-                textLayer?.cancel();
-                text?.replaceChildren();
-                text?.remove();
-                for (const entry of [canvas, translatedCanvas, ...regions.values()]) {
+                result.sourceText?.dispose();
+                for (const entry of new Set([canvas, translatedCanvas, result.sourceCanvas, result.translatedCanvas, ...regions.values()])) {
                     if (!entry) continue;
                     entry.width = entry.height = 0;
                     entry.remove();
                 }
-            };
+            }
             controller.signal.addEventListener('abort', dispose, {once: true});
             try {
                 const pdf = await abortable(shared.promise, controller.signal);
@@ -170,39 +204,44 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                 controller.signal.throwIfAborted();
                 const viewport = page.getViewport({scale: settings.scale});
                 const readable = settings.presentation === 'readable';
-                const showSource = settings.mode !== 'translated';
-                const regionEntries = readable && settings.mode !== 'source'
+                const showSource = !readable && settings.mode !== 'translated';
+                const regionEntries = readable
                     ? settings.regionEntries ?? buildPdfReadingPlan(document, model, []).entries.filter(entry => entry.kind === 'region') : [];
                 const regionArea = regionEntries.reduce((sum, entry) => sum + entry.sourceRect.width * entry.sourceRect.height * settings.scale ** 2, 0);
                 const canvasCount = readable ? 1 + regionArea / Math.max(1, viewport.width * viewport.height) : settings.mode === 'bilingual' ? 2 : 1;
                 // 每个原图至少占一个像素；先预留，防止超细区域的向上取整累积突破上限。
-                const size = pdfReaderCanvasSize(viewport.width, viewport.height, window.devicePixelRatio, canvasCount, PDF_READER_MAX_PAGE_PIXELS - regionEntries.length);
+                const pixelBudget = rasterRefresh?.pixelBudget ?? PDF_READER_MAX_PAGE_PIXELS;
+                const size = pdfReaderCanvasSize(viewport.width, viewport.height, window.devicePixelRatio, canvasCount, pixelBudget - regionEntries.length);
                 canvas = globalThis.document.createElement('canvas');
                 canvas.width = size.width;
                 canvas.height = size.height;
-                canvas.style.width = `${viewport.width}px`;
-                canvas.style.height = `${viewport.height}px`;
+                canvas.style.width = `${model.width}px`;
+                canvas.style.height = `${model.height}px`;
                 canvas.setAttribute('aria-hidden', 'true');
                 canvas.setAttribute('data-pdf-resource', 'source');
                 // 仅译文原版排版直接从此画布逐段取色；其他源画布无需牺牲绘制加速。
                 const context = canvas.getContext('2d', {alpha: false, ...(!readable && !showSource ? {willReadFrequently: true} : {})});
                 if (!context) throw new Error('浏览器 Canvas 初始化失败');
-                renderTask = page.render({canvasContext: context, viewport, transform: [size.outputScale, 0, 0, size.outputScale, 0, 0], background: '#ffffff'});
+                renderTask = page.render({canvas: null, canvasContext: context, viewport, transform: [size.outputScale, 0, 0, size.outputScale, 0, 0], background: '#ffffff'});
                 const work = [abortable(renderTask.promise, controller.signal)];
-                if (showSource) {
-                    text = globalThis.document.createElement('div');
+                if (showSource && !rasterRefresh?.keepSourceText) {
+                    const textViewport = settings.scale === 1 ? viewport : page.getViewport({scale: 1});
+                    const text = globalThis.document.createElement('div');
+                    let textLayer: TextLayer | undefined;
+                    result.sourceText = {element: text, dispose: () => {textLayer?.cancel(); text.replaceChildren(); text.remove();}};
                     text.className = 'fluentread-pdf-text-layer';
                     text.setAttribute('data-fluentread-pdf-text', '');
                     text.setAttribute('data-pdf-page-number', String(model.pageNumber));
-                    text.style.setProperty('--scale-factor', String(viewport.scale));
-                    textLayer = new module.TextLayer({textContentSource: page.streamTextContent(), container: text, viewport});
-                    work.push(abortable(textLayer.render(), controller.signal));
+                    text.style.setProperty('--total-scale-factor', String(textViewport.scale * textViewport.userUnit));
+                    const layer = textLayer = new module.TextLayer({textContentSource: page.streamTextContent(), container: text, viewport: textViewport});
+                    work.push(abortable(layer.render(), controller.signal).then(() => {
+                        text.setAttribute('data-fluentread-pdf-page-text', layer.textContentItemsStr.join(' '));
+                    }));
                 }
                 await Promise.all(work);
                 controller.signal.throwIfAborted();
-                if (text && textLayer) text.setAttribute('data-fluentread-pdf-page-text', textLayer.textContentItemsStr.join(' '));
                 if (readable) {
-                    let remainingPixels = PDF_READER_MAX_PAGE_PIXELS - canvas.width * canvas.height;
+                    let remainingPixels = pixelBudget - canvas.width * canvas.height;
                     for (const [index, entry] of regionEntries.entries()) {
                         controller.signal.throwIfAborted();
                         const rect = pdfReaderDisplayRect(entry.sourceRect, model);
@@ -234,7 +273,7 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                         crop.setAttribute('data-pdf-region-id', entry.id);
                         crop.setAttribute('data-pdf-source-rect', JSON.stringify(entry.sourceRect));
                     }
-                    if (!showSource) canvas.width = canvas.height = 0;
+                    canvas.width = canvas.height = 0;
                 } else if (settings.mode !== 'source') {
                     // 译文页以原页像素为底：图表、公式和尚未翻译的段落保持原样，译文段落由阅读器的文字层覆盖。
                     if (showSource) {
@@ -252,7 +291,10 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
                 }
                 controller.signal.throwIfAborted();
                 completed = true;
-                return {sourceCanvas: showSource ? canvas : undefined, sourceText: text, translatedCanvas, ...(readable ? {regions} : {}), dispose};
+                result.sourceCanvas = showSource ? canvas : undefined;
+                result.translatedCanvas = translatedCanvas;
+                if (readable) result.regions = regions;
+                return result;
             } finally {
                 controller.signal.removeEventListener('abort', dispose);
                 signal.removeEventListener('abort', abort);
@@ -265,8 +307,31 @@ export function createPdfReaderRenderPort(document: ParsedDocument): PdfReaderRe
     };
 }
 
+function releaseCanvas(canvas?: HTMLCanvasElement): void {
+    if (!canvas) return;
+    canvas.width = canvas.height = 0;
+    canvas.remove();
+}
+
+function cloneSourceToTranslated(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement | undefined {
+    const copy = globalThis.document.createElement('canvas');
+    copy.width = sourceCanvas.width;
+    copy.height = sourceCanvas.height;
+    copy.style.width = sourceCanvas.style.width;
+    copy.style.height = sourceCanvas.style.height;
+    copy.setAttribute('aria-hidden', 'true');
+    copy.setAttribute('data-pdf-resource', 'translation');
+    const context = copy.getContext('2d', {alpha: false, willReadFrequently: true});
+    if (!context) {copy.width = copy.height = 0; return undefined;}
+    context.drawImage(sourceCanvas, 0, 0);
+    return copy;
+}
+
 interface ReaderEntry {
-    settings: PdfReaderSettings;
+    key: string;
+    mode: PdfReaderMode;
+    clonedTranslatedCanvas?: HTMLCanvasElement;
+    failedScale?: number;
     controller?: AbortController;
     state: PdfReaderPageState;
 }
@@ -274,23 +339,34 @@ interface ReaderEntry {
 /** 任务拥有自己的代次；取消后即使端口晚到成功，也只能释放结果，不能占有当前页面。 */
 export class PdfReaderScheduler {
     private readonly entries = new Map<number, ReaderEntry>();
-    private wanted: number[] = [];
-    private settings!: (index: number) => PdfReaderSettings;
+    private wanted = new Map<number, PdfReaderSettings>();
     private running = 0;
+    private reservedPixels = 0;
     private disposed = false;
 
     constructor(
-        private readonly pages: readonly PdfDocumentPage[],
+        private pages: readonly PdfDocumentPage[],
         private readonly port: PdfReaderRenderPort,
         private readonly onChange: (pageNumber: number, state?: PdfReaderPageState) => void,
     ) {}
 
-    update(priorityIndexes: readonly number[], settings: (index: number) => PdfReaderSettings): void {
+    update(priorityIndexes: readonly number[], settings: (index: number) => PdfReaderSettings, pages = this.pages): void {
         if (this.disposed) return;
-        this.wanted = [...new Set(priorityIndexes)].filter(index => this.pages[index]).slice(0, PDF_READER_MAX_RESIDENT_PAGES);
-        this.settings = settings;
+        // 同一源文件的 OCR 检查点只更新页面模型；相同页的底图不因段落编号变化重绘。
         for (const [index, entry] of this.entries) {
-            if (!this.wanted.includes(index) || entry.settings.key !== settings(index).key) this.evict(index, entry);
+            const previous = this.pages[index], next = pages[index];
+            if (!next || previous.pageNumber !== next.pageNumber || previous.width !== next.width || previous.height !== next.height) this.evict(index, entry);
+        }
+        this.pages = pages;
+        this.wanted = new Map([...new Set(priorityIndexes)].filter(index => this.pages[index]).slice(0, PDF_READER_MAX_RESIDENT_PAGES).map(index => [index, settings(index)]));
+        // 第一遍先淘汰离窗或键已失效的条目以释放像素预算，再对留存页执行模式适配。
+        for (const [index, entry] of this.entries) {
+            const wanted = this.wanted.get(index);
+            if (!wanted || wanted.key !== entry.key) this.evict(index, entry);
+        }
+        for (const [index, entry] of this.entries) {
+            const wanted = this.wanted.get(index)!;
+            if (entry.mode !== wanted.mode) this.adaptMode(index, entry, wanted);
         }
         this.pump();
     }
@@ -298,13 +374,18 @@ export class PdfReaderScheduler {
     retry(index: number): void {
         const entry = this.entries.get(index);
         if (entry?.state.status === 'error') this.evict(index, entry);
+        else if (entry?.state.status === 'ready' && entry.state.refreshError !== undefined) {
+            entry.failedScale = undefined;
+            entry.state = {status: 'ready', output: entry.state.output};
+            this.onChange(this.pages[index].pageNumber, entry.state);
+        }
         this.pump();
     }
 
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
-        this.wanted = [];
+        this.wanted.clear();
         for (const [index, entry] of this.entries) this.evict(index, entry);
         this.port.dispose();
     }
@@ -312,31 +393,154 @@ export class PdfReaderScheduler {
     private evict(index: number, entry: ReaderEntry): void {
         this.entries.delete(index);
         entry.controller?.abort();
+        releaseCanvas(entry.clonedTranslatedCanvas);
+        entry.clonedTranslatedCanvas = undefined;
         if (entry.state.status === 'ready') entry.state.output.dispose();
         this.onChange(this.pages[index].pageNumber);
     }
 
+    /** 切换原文、双语与译文时优先复用已就绪的原页画布和文字层，仅按需复制或释放译文画布。 */
+    private adaptMode(index: number, entry: ReaderEntry, settings: PdfReaderSettings): void {
+        if (entry.state.status !== 'ready') {this.evict(index, entry); return;}
+        if (entry.controller) {entry.controller.abort(); entry.controller = undefined;}
+        const output = entry.state.output;
+        if (settings.mode === 'source') {
+            if (!output.sourceCanvas || !output.sourceText) {this.evict(index, entry); return;}
+            releaseCanvas(output.translatedCanvas);
+            output.translatedCanvas = undefined;
+            entry.clonedTranslatedCanvas = undefined;
+            entry.mode = 'source';
+            // 从双画布降回单画布后清空之前的缩放失败状态，允许在更宽裕预算下重试清晰度补绘。
+            entry.failedScale = undefined;
+            entry.state = {status: 'ready', output};
+            this.onChange(this.pages[index].pageNumber, entry.state);
+            return;
+        }
+        if (settings.mode === 'bilingual' && (!output.sourceCanvas || !output.sourceText)) {this.evict(index, entry); return;}
+        if (!output.translatedCanvas) {
+            const source = output.sourceCanvas;
+            const pixels = source ? source.width * source.height : 0;
+            if (!source || pixels <= 0 || pixels * 2 > PDF_READER_MAX_PAGE_PIXELS || this.availablePixels() < pixels) {
+                this.evict(index, entry);
+                return;
+            }
+            const copied = cloneSourceToTranslated(source);
+            if (!copied) {this.evict(index, entry); return;}
+            output.translatedCanvas = copied;
+            entry.clonedTranslatedCanvas = copied;
+        }
+        entry.mode = settings.mode;
+        this.onChange(this.pages[index].pageNumber, entry.state);
+    }
+
+    private availablePixels(): number {
+        // 待替换的旧画布也计入预算。异步绘制先预留额度，释放或提交后再处理排队的页。
+        let available = PDF_READER_MAX_PAGE_PIXELS * PDF_READER_MAX_RESIDENT_PAGES - this.reservedPixels;
+        for (const entry of this.entries.values()) {
+            if (entry.state.status !== 'ready') continue;
+            const {sourceCanvas, translatedCanvas, regions} = entry.state.output;
+            for (const canvas of [sourceCanvas, translatedCanvas, ...(regions?.values() ?? [])]) {
+                if (canvas) available -= canvas.width * canvas.height;
+            }
+        }
+        return Math.min(PDF_READER_MAX_PAGE_PIXELS, available);
+    }
+
+    private minPixelsFor(settings: PdfReaderSettings): number {
+        return settings.presentation === 'readable' ? (settings.regionEntries?.length ?? 0) + 1 : settings.mode === 'bilingual' ? 2 : 1;
+    }
+
+    private reclaimForUnrendered(neededIndex: number, minBudget: number, evicted: Set<number>): number {
+        let budget = this.availablePixels();
+        if (budget >= PDF_READER_MAX_PAGE_PIXELS) return budget;
+        // 像素不足时先中止低优先级的在途清晰度补绘。
+        for (const entry of this.entries.values()) {
+            if (entry.state.status === 'ready' && entry.controller) {
+                entry.controller.abort();
+                entry.controller = undefined;
+            }
+        }
+        if (budget >= minBudget) return budget;
+        // 若仍为零预算，淘汰优先级更低的非可见预取页，避免新进入视口的页面长期空白。
+        const priority = [...this.wanted.keys()];
+        const neededRank = priority.indexOf(neededIndex);
+        for (let i = priority.length - 1; i > neededRank && budget < minBudget; i -= 1) {
+            const candidateIndex = priority[i];
+            const candidate = this.entries.get(candidateIndex);
+            if (candidate && !this.wanted.get(candidateIndex)?.refine) {
+                evicted.add(candidateIndex);
+                this.evict(candidateIndex, candidate);
+                budget = this.availablePixels();
+            }
+        }
+        return budget;
+    }
+
     private pump(): void {
         if (this.disposed) return;
-        for (const index of this.wanted) {
-            if (this.running >= PDF_READER_RENDER_CONCURRENCY) break;
-            if (this.entries.has(index)) continue;
-            const controller = new AbortController();
-            const entry: ReaderEntry = {settings: this.settings(index), controller, state: {status: 'loading'}};
-            this.entries.set(index, entry);
-            this.running += 1;
-            this.onChange(this.pages[index].pageNumber, entry.state);
-            void this.port.render(this.pages[index], entry.settings, controller.signal).then(output => {
-                if (this.disposed || controller.signal.aborted || this.entries.get(index) !== entry) {output.dispose(); return;}
-                entry.state = {status: 'ready', output};
-                entry.controller = undefined;
-                this.onChange(this.pages[index].pageNumber, entry.state);
-            }, error => {
-                if (this.disposed || controller.signal.aborted || this.entries.get(index) !== entry) return;
-                entry.state = {status: 'error', message: error instanceof Error ? error.message : String(error)};
-                entry.controller = undefined;
-                this.onChange(this.pages[index].pageNumber, entry.state);
-            }).finally(() => {this.running -= 1; this.pump();});
+        const evicted = new Set<number>();
+        // 优先启动尚未渲染的页面，避免清晰度补绘抢占并发槽位或像素预算导致空白页。
+        for (const [index, settings] of this.wanted) {
+            if (this.running >= PDF_READER_RENDER_CONCURRENCY) return;
+            if (this.entries.has(index) || evicted.has(index)) continue;
+            const minBudget = this.minPixelsFor(settings);
+            const budget = this.reclaimForUnrendered(index, minBudget, evicted);
+            if (budget < minBudget) continue;
+            this.start(index, settings, budget);
         }
+        for (const [index, settings] of this.wanted) {
+            if (this.running >= PDF_READER_RENDER_CONCURRENCY) break;
+            const entry = this.entries.get(index);
+            if (!entry || entry.controller || entry.state.status !== 'ready' || !settings.refine || entry.failedScale === settings.scale) continue;
+            const page = this.pages[index];
+            const budget = this.availablePixels();
+            const previous = entry.state.output;
+            const canvas = previous.sourceCanvas ?? previous.translatedCanvas;
+            const canvasCount = settings.mode === 'bilingual' ? 2 : 1;
+            if (!canvas || budget < canvasCount) continue;
+            const size = pdfReaderCanvasSize(page.width * settings.scale, page.height * settings.scale, 1, canvasCount, budget);
+            if (size.width * size.height < canvas.width * canvas.height * MIN_RASTER_INCREASE ** 2) continue;
+            this.start(index, settings, budget, entry, previous);
+        }
+    }
+
+    private start(index: number, settings: PdfReaderSettings, budget: number, existing?: ReaderEntry, previous?: PdfReaderRenderedPage): void {
+        const page = this.pages[index];
+        const entry: ReaderEntry = existing ?? {key: settings.key, mode: settings.mode, state: {status: 'loading'}};
+        const controller = new AbortController();
+        entry.controller = controller;
+        this.entries.set(index, entry);
+        this.running += 1;
+        this.reservedPixels += budget;
+        if (!previous) this.onChange(page.pageNumber, entry.state);
+        const rasterRefresh = previous || budget < PDF_READER_MAX_PAGE_PIXELS
+            ? {pixelBudget: budget, keepSourceText: Boolean(previous?.sourceText)}
+            : undefined;
+        const current = () => !this.disposed && !controller.signal.aborted && this.entries.get(index) === entry;
+        void this.port.render(page, settings, controller.signal, rasterRefresh).then(output => {
+            if (!current()) {output.dispose(); return;}
+            if (previous && !output.sourceText) {
+                output.sourceText = previous.sourceText;
+                previous.sourceText = undefined;
+            }
+            releaseCanvas(entry.clonedTranslatedCanvas);
+            entry.clonedTranslatedCanvas = undefined;
+            previous?.dispose();
+            entry.state = {status: 'ready', output};
+            entry.controller = undefined;
+            entry.failedScale = undefined;
+            this.onChange(page.pageNumber, entry.state);
+        }, error => {
+            if (!current()) return;
+            const message = error instanceof Error ? error.message : String(error);
+            entry.state = previous ? {status: 'ready', output: previous, refreshError: message} : {status: 'error', message};
+            entry.controller = undefined;
+            entry.failedScale = settings.scale;
+            this.onChange(page.pageNumber, entry.state);
+        }).finally(() => {
+            this.running -= 1;
+            this.reservedPixels -= budget;
+            this.pump();
+        });
     }
 }

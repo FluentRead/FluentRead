@@ -10,19 +10,17 @@
       <div><h2>{{ t('learning.memory') }}</h2><p>{{ t('learning.memoryDescription') }}</p></div>
       <button v-if="!editor" type="button" class="fr-memory-button fr-memory-primary" :disabled="loading || mutating || memories.length >= 200" @click="createMemory">{{ t('learning.memoryAdd') }}</button>
     </header>
-    <details class="fr-memory-options" @keydown.esc.stop.prevent="($event.currentTarget as HTMLDetailsElement).open = false">
-      <summary>{{ t('learning.memorySettings') }}</summary>
+    <div class="fr-memory-options" role="note">
       <p>{{ enabled ? t('learning.memoryEnabled') : t('learning.memoryDisabled') }}</p>
-      <p>{{ t('learning.memoryRetention') }}</p>
-      <button type="button" class="fr-memory-link" @click="emit('navigate', 'settings-selection')">{{ t('learning.memorySettingsOpen') }}</button>
-    </details>
+      <button type="button" class="fr-memory-settings-link" @click="emit('navigate', 'settings-selection')">{{ t('learning.memorySettingsOpen') }}<UiIcon name="arrow-right" :size="13" /></button>
+    </div>
     <p v-if="error" class="fr-memory-feedback is-error" role="alert">{{ error }} <button v-if="!mutating && !editor" type="button" class="fr-memory-link" @click="loadMemories">{{ translateLegacy('重试') }}</button></p>
     <p v-if="feedback" class="fr-memory-feedback" role="status">{{ feedback }}</p>
 
     <form v-if="editor" class="fr-memory-editor" @submit.prevent="saveMemory">
       <h3>{{ editor.id ? t('learning.memoryEdit') : t('learning.memoryAdd') }}</h3>
       <label class="fr-memory-field"><span>{{ t('learning.memoryKind') }}</span>
-        <UiSelect v-model="editor.kind" :disabled="mutating" :aria-label="t('learning.memoryKind')"><ElOption v-for="kind in kinds" :key="kind.value" :value="kind.value" :label="translateControlLabel(kind.label)" /></UiSelect>
+        <UiSelect v-model="editor.kind" :disabled="mutating" :aria-label="t('learning.memoryKind')"><ElOption v-for="kind in kinds" :key="kind.value" :value="kind.value" :label="translateLegacy(kind.label)" /></UiSelect>
       </label>
       <label class="fr-memory-field"><span>{{ t('learning.memoryContent') }}</span>
         <textarea v-model="editor.content" rows="7" maxlength="2000" required :disabled="mutating" :aria-label="t('learning.memoryContent')" :placeholder="t('learning.memoryPlaceholder')" data-i18n-ignore />
@@ -60,9 +58,8 @@
 </template>
 <script setup lang="ts">
 import UiSelect from '@/src/ui/components/UiSelect.vue';
+import UiIcon from '@/src/ui/components/UiIcon.vue';
 import {ElOption} from 'element-plus';
-import {useUiI18n as useControlI18n} from '@/src/ui/i18n';
-const {translateLegacy: translateControlLabel} = useControlI18n();
 
 import {computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch} from 'vue'
 import {clearLearningMemories, deleteLearningMemory, listLearningMemories, saveLearningMemory, type LearningMemory} from '@/src/features/reading-assistant/public'
@@ -198,23 +195,29 @@ onBeforeUnmount(() => { active = false; invalidateClearConfirmation(); generatio
 <style scoped>
 .fr-learning-memory { color:var(--ink); }
 .fr-memory-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; }
-.fr-memory-heading h2 { margin:0 0 6px; font-size:14px; line-height:1.5; }
-.fr-memory-heading p, .fr-memory-retention { margin:0; color:var(--muted); font-size:11px; line-height:1.7; }
+.fr-memory-heading h2 { margin:0 0 4px; font-size:15px; font-weight:600; line-height:1.45; }
+.fr-memory-heading p { margin:0; color:var(--muted); font-size:12px; line-height:1.65; }
 .fr-learning-memory button { font:inherit; font-size:12px; cursor:pointer; }
 .fr-learning-memory button:disabled { opacity:.5; cursor:default; }
-.fr-learning-memory button:focus-visible, .fr-learning-memory input:focus-visible, .fr-learning-memory select:focus-visible, .fr-learning-memory textarea:focus-visible { outline:2px solid var(--brand-strong); outline-offset:2px; }
-.fr-memory-button { flex-shrink:0; border:1px solid var(--line); border-radius:8px; padding:8px 12px; color:var(--ink); background:var(--surface); }
-.fr-memory-primary { color:var(--brand-strong); border-color:color-mix(in srgb,var(--brand-strong) 35%,var(--line)); background:color-mix(in srgb,var(--brand-strong) 7%,var(--surface)); }
+.fr-learning-memory button:focus-visible, .fr-learning-memory input:focus-visible, .fr-learning-memory select:focus-visible, .fr-learning-memory textarea:focus-visible { outline:var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset:2px; }
+.fr-memory-button { flex-shrink:0; min-height:36px; border:1px solid var(--line); border-radius:var(--fr-radius-sm, 8px); padding:0 14px; color:var(--ink); background:var(--surface); font-weight:500; transition:border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
+.fr-memory-button:hover:not(:disabled) { border-color:var(--fr-color-line-strong, var(--line)); background:var(--surface-soft); }
+.fr-memory-primary { color:var(--brand-strong); border-color:var(--fr-color-brand-border, color-mix(in srgb,var(--brand-strong) 35%,var(--line))); background:var(--brand-soft); font-weight:600; }
+.fr-memory-primary:hover:not(:disabled) { border-color:var(--brand); background:var(--brand-soft); }
+.fr-memory-options { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 14px; margin-top:14px; padding:10px 14px; border:1px solid var(--line); border-radius:var(--fr-radius-md, 10px); background:var(--surface-soft); }
+.fr-memory-options p { margin:0; color:var(--muted); font-size:12px; line-height:1.55; }
+.fr-memory-settings-link { display:inline-flex; align-items:center; gap:4px; flex:none; padding:4px 8px; border:0; border-radius:var(--fr-radius-xs, 6px); background:transparent; color:var(--brand-strong); font-weight:500; transition:background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
+.fr-memory-settings-link:hover { background:var(--brand-soft); }
 .fr-memory-link { border:0; padding:3px 0; background:transparent; color:var(--muted); }
 .fr-memory-link:hover { color:var(--brand-strong); }
-.fr-memory-heading .fr-memory-link { margin-left:5px; color:var(--brand-strong); font-size:11px; }
+.fr-memory-heading .fr-memory-link { margin-left:5px; color:var(--brand-strong); font-size:12px; }
 .fr-memory-toolbar { display:flex; align-items:center; gap:12px; margin:16px 0 12px; }
-.fr-memory-toolbar input { width:100%; min-width:0; flex:1; border:1px solid var(--line); border-radius:8px; padding:9px 11px; color:var(--ink); background:var(--surface); font:inherit; font-size:12px; }
-.fr-memory-toolbar > span { flex-shrink:0; color:var(--muted); font-size:11px; }
+.fr-memory-toolbar input { width:100%; min-width:0; flex:1; border:1px solid var(--line); border-radius:var(--fr-radius-sm, 8px); padding:9px 11px; color:var(--ink); background:var(--surface); font:inherit; font-size:12px; }
+.fr-memory-toolbar > span { flex-shrink:0; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .fr-memory-list { display:grid; gap:10px; }
-.fr-memory-item { min-width:0; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
-.fr-memory-item header { display:flex; gap:12px; align-items:center; justify-content:space-between; color:var(--muted); font-size:11px; }
-.fr-memory-item header small { flex-shrink:0; font-size:10px; }
+.fr-memory-item { min-width:0; padding:16px; border:1px solid var(--line); border-radius:var(--fr-card-radius, 12px); background:var(--surface); box-shadow:var(--fr-card-shadow); }
+.fr-memory-item header { display:flex; gap:12px; align-items:center; justify-content:space-between; color:var(--muted); font-size:12px; }
+.fr-memory-item header small { flex-shrink:0; font-size:11px; font-variant-numeric:tabular-nums; }
 .fr-memory-item > p,.fr-memory-content p,.fr-memory-preview { margin:10px 0; font-size:13px; line-height:1.75; white-space:pre-wrap; overflow-wrap:anywhere; }
 .fr-memory-content > summary { display:block; margin:0; padding:0; border:0; border-radius:0; background:transparent; color:var(--ink); font:inherit; font-weight:400; list-style:none; cursor:pointer; }
 .fr-memory-content > summary::-webkit-details-marker { display:none; }
@@ -225,25 +228,22 @@ onBeforeUnmount(() => { active = false; invalidateClearConfirmation(); generatio
 .fr-memory-collapse,.fr-memory-content[open] .fr-memory-preview,.fr-memory-content[open] .fr-memory-expand { display:none; }
 .fr-memory-content[open] .fr-memory-collapse { display:inline; }
 .fr-memory-item footer { display:flex; justify-content:space-between; gap:12px; }
-.fr-memory-editor { margin-top:16px; padding:18px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
-.fr-memory-editor h3 { margin:0 0 16px; font-size:14px; }
+.fr-memory-editor { margin-top:16px; padding:20px; border:1px solid var(--line); border-radius:var(--fr-card-radius, 12px); background:var(--surface); box-shadow:var(--fr-card-shadow); }
+.fr-memory-editor h3 { margin:0 0 16px; font-size:15px; font-weight:600; }
 .fr-memory-field { display:flex; flex-direction:column; gap:7px; margin-bottom:14px; }
 .fr-memory-field > span { color:var(--muted); font-size:12px; }
-.fr-memory-field select, .fr-memory-field textarea { width:100%; box-sizing:border-box; padding:10px; border:1px solid var(--line); border-radius:8px; color:var(--ink); background:var(--surface-soft); font:inherit; font-size:13px; line-height:1.7; }
+.fr-memory-field select, .fr-memory-field textarea { width:100%; box-sizing:border-box; padding:10px; border:1px solid var(--line); border-radius:var(--fr-radius-sm, 8px); color:var(--ink); background:var(--surface-soft); font:inherit; font-size:13px; line-height:1.7; }
 .fr-memory-field select { max-width:260px; }
 .fr-memory-field textarea { resize:vertical; min-height:140px; max-height:420px; }
-.fr-memory-counter { display:block; margin-top:-6px; text-align:right; color:var(--muted); font-size:10px; }
+.fr-memory-counter { display:block; margin-top:-6px; text-align:right; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
 .fr-memory-editor-actions { display:flex; align-items:center; gap:8px; margin-top:16px; }
-.fr-memory-empty { padding:40px 14px; margin-top:16px; border:1px solid var(--line); border-radius:12px; text-align:center; background:var(--surface); }
-.fr-memory-empty strong { font-size:13px; }
-.fr-memory-empty p { margin:8px auto 0; max-width:420px; color:var(--muted); font-size:12px; line-height:1.7; }
+.fr-memory-empty { display:grid; min-height:220px; place-items:center; align-content:center; gap:8px; padding:40px 24px; margin-top:16px; border:1px solid var(--line); border-radius:var(--fr-card-radius, 12px); text-align:center; background:var(--surface); box-shadow:var(--fr-card-shadow); }
+.fr-memory-empty strong { font-size:15px; font-weight:600; color:var(--ink); }
+.fr-memory-empty p { margin:0; max-width:440px; color:var(--muted); font-size:12px; line-height:1.65; }
 .fr-memory-feedback { margin:14px 0; color:var(--muted); font-size:12px; line-height:1.6; }
 .fr-memory-feedback.is-error { color:var(--fr-danger); }
 .fr-memory-bottom { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:14px; }
 .fr-memory-bottom small { color:var(--muted); font-size:11px; }
-.fr-learning-memory > details.fr-memory-options[class] > summary { width:fit-content; min-height:0; margin:8px 0 0; padding:0; border:0; border-radius:0; color:var(--muted); background:transparent; font:inherit; font-size:11px; font-weight:400; cursor:pointer; }
-.fr-learning-memory > details.fr-memory-options[class] > summary::after { display:none; content:none; }
-.fr-memory-options p { margin:8px 0; color:var(--muted); font-size:11px; line-height:1.7; }
 @media (max-width:480px) {
   .fr-memory-heading { align-items:flex-start; }
   .fr-memory-heading > div { min-width:0; }

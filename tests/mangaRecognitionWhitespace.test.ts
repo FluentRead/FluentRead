@@ -127,6 +127,37 @@ describe('彩色文字与抗锯齿边缘的受限空格投影',()=>{
         const {original,result}=finish(controller,boxes);
         expect(result[0].text).toBe('AB12 CD');expect(result[0].box).toBe(boxes[0]);expect(original[0].text).toBe('AB12CD');expect(pixels).toEqual(copy);
     });
+    it.each([
+        {source:'OUTDOOR ACCESS',thirdFrame:15,expected:'OUTDOOR ACCESS'},
+        {source:'INFIELD ACCESS',thirdFrame:16,expected:'IN FIELD ACCESS'},
+    ])('紧裁彩字用已确认词界校验额外空格，允许一个离散帧的偏差：$expected',({source,thirdFrame,expected})=>{
+        const width=640,time=80,physical={width:320,height:24};
+        const {controller}=start({boxes:[physical]});
+        const pixels=new Uint8ClampedArray(width*48*4),background=[248,244,235,255],ink=[82,40,21,255];
+        for(let offset=0;offset<pixels.length;offset+=4)pixels.set(background,offset);
+        const strokes=[[5,42],[49,90],[112,122],[143,178],[185,220],[227,278],
+            [286,340],[360,411],[418,456],[463,504],[511,549],[556,594],[601,636]];
+        for(const [index,[left,right]] of strokes.entries()){
+            for(let y=index===2?0:12;y<36;y++)for(let x=left;x<right;x++)pixels.set(ink,(y*width+x)*4);
+        }
+        borrowed(controller,0,pixels,width);
+        const data=new Float32Array(time*C);
+        for(let t=0;t<time;t++)data[t*C]=.9;
+        for(const [index,letter] of Array.from(source.replace(' ','')).entries()){
+            const frame=[2,8,thirdFrame,20,26,33,39,48,54,60,66,72,77][index];
+            data[frame*C+letter.charCodeAt(0)]=.99;
+        }
+        data[12*C+C-1]=.04;
+        data[16*C+C-1]=.06;
+        const input={};
+        controller.bindInput(input,{readIndices:[0],resizedWidths:[width],paddedWidth:width,height:48});
+        controller.observeOutput(input,{dims:[1,time,C],data});
+        const original=[{text:source,box:physical,confidence:.99}];
+        const result=controller.applyToSdkResults(original);
+        expect(result[0].text).toBe(expected);
+        expect(result[0].box).toBe(physical);
+        expect(original[0].text).toBe(source);
+    });
     it.each(['busy-border','bright-ink','interior-alpha'] as const)('彩色边缘占比过高、文字过亮或内部透明像素时不读CTC：%s',mode=>{
         const {controller,boxes}=start();borrowed(controller,0,chromaticImage(120,mode));
         expect(finish(controller,boxes,noRead()).result[0].text).toBe('AB12CD');
@@ -349,4 +380,37 @@ describe('共享页累计工作量不因run结束退款',()=>{
         const boxes=[box(),box(),box()],{controller}=start({boxes});borrowed(controller,0);borrowed(controller,1);borrowed(controller,2);const r=finish(controller,boxes,output(800,3));expect(r.result.map(x=>x.text)).toEqual(['AB12 CD','AB12 CD','AB12CD']);
     });
     it('constants冻结且完全无Canvas、模型或会话端口',()=>{expect(Object.isFrozen(LIMIT)).toBe(true);expect(Object.keys(create()).sort()).toEqual(['applyToSdkResults','beginPage','beginRun','bindInput','endPage','endRun','observeBorrowedRead','observeOutput']);});
+    it('非恒色裁图的共享直方图按一次扫描筛除超4096色、半透明、并列主色与零预算状态',()=>{
+        // 超过 4096 色直接一次扫描早退，不读 logits
+        const busy=chromaticImage(120,'busy-border');
+        busy.set([200,20,40,255],0);
+        for(let i=1;i<4101;i++)busy.set([i&255,(i>>8)&255,30,255],i*4);
+        {const {controller,boxes}=start();borrowed(controller,0,busy);expect(finish(controller,boxes,noRead()).result[0].text).toBe('AB12CD');}
+        // 半透明像素在紧裁路径早退
+        const translucent=chromaticImage(120,'busy-border');
+        translucent.set([200,20,40,255],0);
+        translucent[(20*120+40)*4+3]=128;
+        {const {controller,boxes}=start();borrowed(controller,0,translucent);expect(finish(controller,boxes,noRead()).result[0].text).toBe('AB12CD');}
+        // 精确并列暗色与精确并列浅中性主色均保守跳过
+        const tiedDark=new Uint8ClampedArray(120*48*4);
+        for(let i=0;i<120*48;i++)tiedDark.set(i<2800?[10,10,10,255]:i<5600?[20,20,20,255]:[200,20,40,255],i*4);
+        {const {controller,boxes}=start();borrowed(controller,0,tiedDark);expect(finish(controller,boxes,noRead()).result[0].text).toBe('AB12CD');}
+        const tiedLight=new Uint8ClampedArray(120*48*4);
+        for(let i=0;i<120*48;i++)tiedLight.set(i<2800?[240,240,240,255]:i<5600?[245,245,245,255]:[90,30,170,255],i*4);
+        {const {controller,boxes}=start();borrowed(controller,0,tiedLight);expect(finish(controller,boxes,noRead()).result[0].text).toBe('AB12CD');}
+        // 浅有色底但无显著宽隙时 clippedTintedGap 返回 undefined
+        const tintedNoGap=new Uint8ClampedArray(120*48*4);
+        for(let i=0;i<120*48;i++)tintedNoGap.set([250,240,200,255],i*4);
+        for(let y=0;y<48;y++)for(let x=0;x<12;x++)tintedNoGap.set([30,30,30,255],(y*120+x)*4);
+        {const {controller,boxes}=start();borrowed(controller,0,tintedNoGap);expect(finish(controller,boxes,noRead()).result[0].text).toBe('AB12CD');}
+        // 暗色预算耗尽且边界无浅色/中色/浅彩资格时，不扫描直方图直接返回
+        const controller=create();controller.beginPage();
+        const darkFail=new Uint8ClampedArray(160*48*4);
+        for(let i=0;i<160*48;i++)darkFail.set([10,10,10,255],i*4);
+        for(let x=0;x<160;x++){darkFail.set([90,30,170,255],x*4);darkFail.set([90,30,170,255],(47*160+x)*4);}
+        darkFail.set([200,20,40,255],0);
+        for(let i=0;i<20;i++){next(controller,160);borrowed(controller,0,darkFail,160);controller.endRun();}
+        const last=next(controller,160);borrowed(controller,0,darkFail,160);
+        expect(finish(controller,last,noRead()).result[0].text).toBe('AB12CD');
+    });
 });

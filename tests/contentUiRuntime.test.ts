@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   openMangaReading: vi.fn(),
   config: {
     on: true,
+    theme: 'auto',
     disableFloatingBall: false,
     floatingBallPosition: '' as '' | 'left' | 'right',
     floatingBallVerticalPosition: null as number | null,
@@ -21,6 +22,8 @@ const mocks = vi.hoisted(() => ({
     floatingBallCompact: false,
     floatingBallSettingsEntryVisible: true,
     floatingBallCollapsedOpacity: 52,
+    floatingBallDefaultMargin: 0,
+    floatingBallPopoutMargin: 20,
     floatingBallDisabledDomains: [] as string[],
     translationProgressPanelEnabled: true,
   },
@@ -123,6 +126,8 @@ beforeEach(() => {
     floatingBallCompact: false,
     floatingBallSettingsEntryVisible: true,
     floatingBallCollapsedOpacity: 52,
+    floatingBallDefaultMargin: 0,
+    floatingBallPopoutMargin: 20,
     floatingBallDisabledDomains: [],
     translationProgressPanelEnabled: true,
   });
@@ -181,6 +186,77 @@ describe('悬浮球 content runtime', () => {
     expect(runtime.toggleFloatingBallTranslation()).toBe(false);
   });
 
+  it('本次隐藏要求可信点击，卸载入口后同一文档无法重新挂载', async () => {
+    const mounted = ui();
+    mocks.createVueShadowUi.mockResolvedValue(mounted);
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    await runtime.mountFloatingBall({} as never);
+    const {onHide} = mocks.createVueShadowUi.mock.calls[0][1].props;
+    await onHide('page', {isTrusted: false});
+    expect(mounted.remove).not.toHaveBeenCalled();
+    await onHide('page', {isTrusted: true});
+    expect(mounted.remove).toHaveBeenCalledOnce();
+    expect(runtime.isFloatingBallAllowedOnPage()).toBe(false);
+    expect(runtime.mountFloatingBall()).toBeNull();
+    expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
+    expect(mocks.requestConfigPatch).not.toHaveBeenCalled();
+    expect(mocks.restoreOriginalContent).not.toHaveBeenCalled();
+  });
+
+  it('网站和全局隐藏通过各自的配置字段保存，并保留已有网站', async () => {
+    vi.stubGlobal('location', {href: 'https://docs.example.com/article'});
+    mocks.config.floatingBallDisabledDomains = ['other.net'];
+    mocks.createVueShadowUi.mockResolvedValue(ui());
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    await runtime.mountFloatingBall({} as never);
+    const {onHide, canHideOnSite} = mocks.createVueShadowUi.mock.calls[0][1].props;
+    expect(canHideOnSite).toBe(true);
+    await onHide('site', {isTrusted: true});
+    expect(mocks.requestConfigPatch).toHaveBeenLastCalledWith(
+      {floatingBallDisabledDomains: ['other.net', 'example.com']}, expect.any(Function),
+    );
+    expect(runtime.isFloatingBallAllowedOnPage()).toBe(false);
+    await onHide('global', {isTrusted: true});
+    expect(mocks.requestConfigPatch).toHaveBeenLastCalledWith({disableFloatingBall: true}, expect.any(Function));
+    expect(mocks.config.on).toBe(true);
+    runtime.unmountFloatingBall();
+  });
+
+  it('没有可保存的站点时不提供网站隐藏，也不写入规则', async () => {
+    vi.stubGlobal('location', {href: 'file:///reading.html'});
+    mocks.createVueShadowUi.mockResolvedValue(ui());
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    await runtime.mountFloatingBall({} as never);
+    const {onHide, canHideOnSite} = mocks.createVueShadowUi.mock.calls[0][1].props;
+    expect(canHideOnSite).toBe(false);
+    await onHide('site', {isTrusted: true});
+    expect(mocks.requestConfigPatch).not.toHaveBeenCalled();
+    runtime.unmountFloatingBall();
+  });
+
+  it.each([false, true])('隐藏设置保存失败后保留入口并仅在有效页面提示，失效=%s', async invalid => {
+    const mounted = ui();
+    const context = {isInvalid: false};
+    const error = new Error('save unavailable');
+    mocks.createVueShadowUi.mockResolvedValue(mounted);
+    mocks.requestConfigPatch.mockRejectedValueOnce(error);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    try {
+      await runtime.mountFloatingBall(context as never);
+      context.isInvalid = invalid;
+      const {onHide} = mocks.createVueShadowUi.mock.calls[0][1].props;
+      await onHide('global', {isTrusted: true});
+      expect(consoleError).toHaveBeenCalledExactlyOnceWith('[FluentRead] 保存悬浮球隐藏设置失败', error);
+      expect(mounted.remove).not.toHaveBeenCalled();
+      if (invalid) expect(mocks.showPageNotice).not.toHaveBeenCalled();
+      else expect(mocks.showPageNotice).toHaveBeenCalledExactlyOnceWith('无法保存悬浮球隐藏设置，请重试。', 'error');
+    } finally {
+      runtime.unmountFloatingBall();
+      consoleError.mockRestore();
+    }
+  });
+
   it('通过关闭 Shadow DOM 组装交互，卸载只清理入口并保留全文会话', async () => {
     const toggleTranslation = vi.fn();
     const setTranslationState = vi.fn();
@@ -206,12 +282,15 @@ describe('悬浮球 content runtime', () => {
       initialTranslationStatus: 'idle',
     }));
     expect(options.props.presentation).toEqual({
+      theme: 'auto',
       toolsDisplay: 'hover',
       hoverDelay: 0,
       clickAction: 'translate',
       compact: false,
       settingsEntryVisible: true,
       collapsedOpacity: 52,
+      defaultMargin: 0,
+      popoutMargin: 20,
     });
     expect(runtime.mountFloatingBall()).toBeNull();
     expect(mocks.subscribeFullPageTranslationProgress).toHaveBeenCalledOnce();
@@ -320,21 +399,27 @@ describe('悬浮球 content runtime', () => {
     const listener = mocks.subscribeConfig.mock.calls[0][0];
 
     listener({
+      theme: 'dark',
       floatingBallToolsDisplay: 'always',
       floatingBallHoverDelay: 500,
       floatingBallClickAction: 'none',
       floatingBallCompact: true,
       floatingBallSettingsEntryVisible: false,
       floatingBallCollapsedOpacity: 20,
+      floatingBallDefaultMargin: -18,
+      floatingBallPopoutMargin: 30,
     });
 
     expect(presentation).toEqual({
+      theme: 'dark',
       toolsDisplay: 'always',
       hoverDelay: 500,
       clickAction: 'none',
       compact: true,
       settingsEntryVisible: false,
       collapsedOpacity: 20,
+      defaultMargin: -18,
+      popoutMargin: 30,
     });
     expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
 
@@ -412,12 +497,22 @@ describe('悬浮球 content runtime', () => {
     mocks.createVueShadowUi.mockResolvedValueOnce(ui({toggleTranslation: vi.fn()}));
     const runtime = await import('@/src/features/floating-ball/content/runtime');
     await runtime.mountFloatingBall({} as never);
-    mocks.createVueShadowUi.mock.calls[0][1].props.onSettingsClick({isTrusted: true, currentTarget: document.createElement('button')});
+    const {onSettingsClick, onHide, onPositionChanged, presentation} = mocks.createVueShadowUi.mock.calls[0][1].props;
+    onSettingsClick({isTrusted: true, currentTarget: document.createElement('button')});
     await Promise.resolve();
     expect(mocks.sendMessage).toHaveBeenCalledWith({type: 'openOptionsPage'});
+    await onHide('global', {isTrusted: true});
+    expect(mocks.requestConfigPatch).not.toHaveBeenCalled();
+    onPositionChanged('left', 0.4);
+    expect(mocks.requestConfigPatch).toHaveBeenCalledWith(
+      {floatingBallPosition: 'left', floatingBallVerticalPosition: 0.4}, expect.any(Function),
+    );
+    mocks.subscribeConfig.mock.calls[0][0]({...mocks.config, floatingBallCompact: true});
+    expect(presentation.compact).toBe(true);
+    expect(mocks.createAnchoredPopup).not.toHaveBeenCalled();
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     mocks.sendMessage.mockRejectedValueOnce(new Error('settings unavailable'));
-    mocks.createVueShadowUi.mock.calls[0][1].props.onSettingsClick({isTrusted: true});
+    onSettingsClick({isTrusted: true});
     await Promise.resolve();
     expect(consoleError).toHaveBeenCalledWith('[FluentRead] 打开设置页失败', expect.any(Error)); consoleError.mockRestore();
     runtime.unmountFloatingBall();
@@ -445,7 +540,9 @@ describe('悬浮球 content runtime', () => {
     mocks.createVueShadowUi.mockResolvedValueOnce(ui({toggleTranslation: vi.fn(), setPopupOpen}));
     const runtime = await import('@/src/features/floating-ball/content/runtime');
     await runtime.mountFloatingBall({} as never);
-    const click = mocks.createVueShadowUi.mock.calls[0][1].props.onSettingsClick;
+    const {onSettingsClick: click, onHideMenuOpen} = mocks.createVueShadowUi.mock.calls[0][1].props;
+    onHideMenuOpen();
+    expect(mocks.closePopup).not.toHaveBeenCalled();
     const button = document.createElement('button');
     click({isTrusted: false, currentTarget: button});
     expect(mocks.createAnchoredPopup).not.toHaveBeenCalled();
@@ -462,9 +559,31 @@ describe('悬浮球 content runtime', () => {
     expect(mocks.sendMessage).toHaveBeenLastCalledWith({type: 'requestFloatingPopup'});
     ports.onOpenChange(true);
     expect(setPopupOpen).toHaveBeenCalledWith(true);
+    onHideMenuOpen();
+    expect(mocks.closePopup).toHaveBeenCalledOnce();
     runtime.unmountFloatingBall();
     expect(mocks.closePopup).toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it.each([
+    {label: 'theme', patch: {theme: 'dark'}, closeCount: 0},
+    {label: 'settings entry', patch: {floatingBallSettingsEntryVisible: false}, closeCount: 1},
+    {label: 'resting margin', patch: {floatingBallDefaultMargin: 8}, closeCount: 1},
+    {label: 'expanded margin', patch: {floatingBallPopoutMargin: 28}, closeCount: 1},
+  ])('keeps the quick panel tied to its anchor on $label changes', async ({patch, closeCount}) => {
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    mocks.createVueShadowUi.mockResolvedValue(ui());
+    await runtime.mountFloatingBall({} as never);
+
+    const {onSettingsClick} = mocks.createVueShadowUi.mock.calls[0][1].props;
+    const button = document.createElement('button');
+    onSettingsClick({isTrusted: true, currentTarget: button});
+    expect(mocks.togglePopup).toHaveBeenCalledWith(button);
+
+    const update = mocks.subscribeConfig.mock.calls[0][0];
+    update({...mocks.config, ...patch});
+    expect(mocks.closePopup).toHaveBeenCalledTimes(closeCount);
   });
 
   it('隔离设置、保存和挂载失败，并允许重试', async () => {
@@ -564,6 +683,32 @@ describe('悬浮球 content runtime', () => {
     second.resolve(live);await newer!;expect(runtime.toggleFloatingBallTranslation()).toBe(true);runtime.unmountFloatingBall();
   });
 
+  it('keeps the newer presentation when a superseded creation fails synchronously', async () => {
+    const live = ui({toggleTranslation: vi.fn()});
+    const runtime = await import('@/src/features/floating-ball/content/runtime');
+    const context = {} as never;
+    const error = new Error('superseded creation failed');
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let current: ReturnType<typeof runtime.mountFloatingBall>;
+    mocks.createVueShadowUi.mockImplementationOnce(() => {
+      runtime.unmountFloatingBall();
+      current = runtime.mountFloatingBall(context);
+      throw error;
+    }).mockResolvedValueOnce(live);
+    try {
+      await expect(runtime.mountFloatingBall(context)).resolves.toBeNull();
+      await current!;
+      expect(consoleError).toHaveBeenCalledExactlyOnceWith('[FluentRead] 悬浮球挂载失败', error);
+      const {presentation} = mocks.createVueShadowUi.mock.calls[1][1].props;
+      mocks.subscribeConfig.mock.calls[0][0]({...mocks.config, floatingBallCompact: true});
+      expect(presentation.compact).toBe(true);
+      expect(live.remove).not.toHaveBeenCalled();
+    } finally {
+      runtime.unmountFloatingBall();
+      consoleError.mockRestore();
+    }
+  });
+
   it('bounds synchronously reentered creation and resumes the latest intent when a slot frees', async () => {
     const first=pendingUi(),second=pendingUi(),third=pendingUi();
     const runtime=await import('@/src/features/floating-ball/content/runtime');const ctx={} as never;
@@ -601,13 +746,15 @@ describe('悬浮球 content runtime', () => {
     const runtime=await import('@/src/features/floating-ball/content/runtime');
     const ctx={} as never;
     for(let i=0;i<100;i++) {mocks.config.disableFloatingBall=false;runtime.mountFloatingBall(ctx);mocks.config.disableFloatingBall=true;runtime.unmountFloatingBall();}
-    mocks.showPageNotice.mockClear();mocks.config.disableFloatingBall=false;runtime.mountFloatingBall(ctx);runtime.mountFloatingBall(ctx);
+    mocks.showPageNotice.mockClear();mocks.config.disableFloatingBall=false;const waiting=runtime.mountFloatingBall(ctx);expect(runtime.mountFloatingBall(ctx)).toBe(waiting);
     expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);
     expect(mocks.showPageNotice).toHaveBeenCalledOnce();
     expect(mocks.showPageNotice).toHaveBeenCalledWith(expect.stringContaining('刷新'), 'error', expect.objectContaining({key:'floating-ball-mount-wait'}));
     const staleFirst=ui(),staleSecond=ui(),live=ui({toggleTranslation:vi.fn()});
     first.resolve(staleFirst);await vi.waitFor(()=>expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(3));
     third.resolve(live);await vi.waitFor(()=>expect(runtime.toggleFloatingBallTranslation()).toBe(true));
+    // 被限流的调用等到重试完成才结算，registry 不会把它记为挂载失败。
+    await expect(waiting).resolves.not.toBeNull();
     expect(mocks.dismissPageNotice).toHaveBeenCalledWith('floating-ball-mount-wait');
     second.resolve(staleSecond);await vi.waitFor(()=>expect(staleSecond.remove).toHaveBeenCalledOnce());
     expect(staleFirst.remove).toHaveBeenCalledOnce();expect(live.remove).not.toHaveBeenCalled();runtime.unmountFloatingBall();
@@ -636,7 +783,8 @@ describe('悬浮球 content runtime', () => {
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     const runtime=await import('@/src/features/floating-ball/content/runtime');const ctx={} as never;
     runtime.mountFloatingBall(ctx);runtime.unmountFloatingBall();runtime.mountFloatingBall(ctx);runtime.unmountFloatingBall();
-    runtime.mountFloatingBall(ctx);mocks.config.disableFloatingBall=true;runtime.unmountFloatingBall();
+    const waiting=runtime.mountFloatingBall(ctx);mocks.config.disableFloatingBall=true;runtime.unmountFloatingBall();
+    await expect(waiting).resolves.toBeNull();
     const old=ui();first.resolve(old);await vi.waitFor(()=>expect(old.remove).toHaveBeenCalledOnce());
     expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);second.resolve(ui());await second.promise;
   });
@@ -880,6 +1028,25 @@ describe('全文翻译进度面板 content runtime', () => {
     expect(mocks.dismissPageNotice).toHaveBeenCalledWith('translation-progress-mount-wait');
   });
 
+  it('coalesces repeated blocked mount requests and suppresses a hidden notice after disabling the panel', async () => {
+    const first = pendingUi(), second = pendingUi();
+    mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'});
+    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
+    runtime.mountTranslationProgressPanel({} as never);runtime.unmountTranslationProgressPanel();
+    runtime.mountTranslationProgressPanel();runtime.unmountTranslationProgressPanel();
+    mocks.showPageNotice.mockClear();
+    expect(runtime.mountTranslationProgressPanel()).toBeNull();
+    expect(runtime.mountTranslationProgressPanel()).toBeNull();
+    expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);
+    mocks.config.translationProgressPanelEnabled = false;
+    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'});
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(mocks.showPageNotice).not.toHaveBeenCalled();
+    runtime.unmountTranslationProgressPanel();
+    first.resolve(ui());second.resolve(ui());await Promise.all([first.promise, second.promise]);
+  });
+
   it('defers the recovery notice until the page is visible and removes it on disable', async () => {
     const first = pendingUi(), second = pendingUi();
     mocks.createVueShadowUi.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
@@ -976,6 +1143,21 @@ describe('全文翻译进度面板 content runtime', () => {
     expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
     runtime.unmountTranslationProgressPanel();
     expect(mountedUi.remove).toHaveBeenCalledOnce();
+  });
+
+  it('阴影宿主从页面脱离后重新挂载，不滞留在失效单例', async () => {
+    const detachedHost = {isConnected: false};
+    const detachedUi = {remove: vi.fn(), shadowHost: detachedHost, mounted: {}};
+    const liveUi = {remove: vi.fn(), shadowHost: {isConnected: true}, mounted: {}};
+    mocks.createVueShadowUi.mockResolvedValueOnce(detachedUi).mockResolvedValueOnce(liveUi);
+    const runtime = await import('@/src/features/full-page-translation/content/progressPanel');
+
+    await runtime.mountTranslationProgressPanel({isInvalid: false} as never);
+    await runtime.mountTranslationProgressPanel();
+    expect(detachedUi.remove).toHaveBeenCalledOnce();
+    expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);
+    runtime.unmountTranslationProgressPanel();
+    expect(liveUi.remove).toHaveBeenCalledOnce();
   });
 });
 

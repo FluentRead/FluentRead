@@ -18,7 +18,7 @@ afterEach(async () => {
 })
 
 // 直接导入实际客户端 SFC，覆盖率归因到生产源码；只替换浏览器、配置、展示与异步模块边界。
-async function mountLearning(initialTab?: string, options: {listGate?: Tab; browser?: string; parentGate?: Promise<void>; parentVisibility?: boolean} = {}) {
+async function mountLearning(initialTab?: string, options: {listGate?: Tab; browser?: string; parentGate?: Promise<void>; parentVisibility?: boolean; configReady?: Promise<void>; useMaterialLoader?: boolean} = {}) {
   const {window, document} = parseHTML('<html><body></body></html>')
   for (const key of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGElement', 'Event'])
     vi.stubGlobal(key, key === 'window' ? window : window[key as keyof typeof window])
@@ -63,7 +63,7 @@ async function mountLearning(initialTab?: string, options: {listGate?: Tab; brow
   vi.doMock('webextension-polyfill', () => ({default: {runtime: {sendMessage: send}}}))
   const {normalizeConfig} = await import('../src/core/config/model')
   const config = normalizeConfig({harness: {memoryEnabled: true}})
-  const store = {config, configReady: Promise.resolve(), subscribeConfig: (listener: (value: typeof config) => void) => {
+  const store = {config, configReady: options.configReady ?? Promise.resolve(), subscribeConfig: (listener: (value: typeof config) => void) => {
     configListeners.add(listener);return () => configListeners.delete(listener)
   }}
   const client = await import('../src/features/reading-assistant/client')
@@ -87,7 +87,9 @@ async function mountLearning(initialTab?: string, options: {listGate?: Tab; brow
   vi.doMock('../src/ui/i18n', () => i18n)
   vi.doMock('../src/services/config/store', () => store)
   vi.doMock('../src/platform/browser/capabilities', () => ({browserCapabilities: {browser: options.browser ?? 'chrome'}}))
-  vi.doMock('../src/features/vocabulary/ui/public', () => ({VocabularyBook: saved, MaterialWorkspace: material}))
+  vi.doMock('../src/features/vocabulary/ui/public', () => options.useMaterialLoader
+    ? {VocabularyBook: saved, MaterialWorkspace: material, loadMaterialWorkspace: async () => material}
+    : {VocabularyBook: saved, MaterialWorkspace: material})
   vi.doMock('../src/features/reading-assistant/public', () => client)
   vi.doMock('element-plus/es/components/message-box/style/css', () => ({}))
   const confirm = vi.fn(async (): Promise<void> => undefined)
@@ -156,6 +158,12 @@ async function mountLearning(initialTab?: string, options: {listGate?: Tab; brow
 }
 
 describe('LearningCenter actual client pane loading and lifetime', () => {
+  it.each(['fulfilled','rejected'] as const)('ignores %s configuration readiness after the learning view unmounts', async outcome => {
+    const ready=deferred<void>(),f=await mountLearning('saved',{configReady:ready.promise});
+    f.stop();f.config.harness.memoryEnabled=false;
+    if(outcome==='fulfilled')ready.resolve();else ready.reject(new Error('configuration owner closed'));
+    await f.settle();expect(f.configListeners.size).toBe(0);expect(f.clientErrors).toEqual([]);expect(f.host.textContent).toBe('');
+  })
   it.each(['history','memory'] as const)('propagates live navigation ownership to %s clear confirmation', async tab => {
     const h=await mountLearning(tab);await h.resolvePanel(tab)
     const clear=tab==='history'?'.harness-history-toolbar .harness-text-button':'.fr-memory-bottom button'
@@ -322,16 +330,14 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     h.stop();expect(h.configListeners.size).toBe(0)
   })
 
-  it('forwards material and note settings navigation and closes storage disclosure with Escape', async () => {
+  it('forwards material and note settings navigation and displays concise local storage status', async () => {
     const h = await mountLearning('materials')
     h.host.querySelector<HTMLButtonElement>('.material-display-port button')!.click()
     h.host.querySelector<HTMLButtonElement>('.material-display-port button:last-child')!.click();await h.settle();await h.resolvePanel('memory')
     h.host.querySelector<HTMLButtonElement>('.fr-memory-options button')!.click()
     expect(h.navigations).toEqual(['settings-data', 'settings-selection'])
-    for (const selector of ['.fr-learning-storage', '.fr-memory-options']) {
-      const details = h.host.querySelector<HTMLDetailsElement>(selector)!;details.open = true
-      h.key(details, 'Escape');await h.settle();expect(details.open).toBe(false)
-    }
+    expect(h.host.querySelector('.fr-learning-local-note')!.textContent).toContain('learning.localStorage')
+    expect(h.host.querySelector('.fr-learning-local-note')!.textContent).toContain('learning.retention')
   })
 
   it('filters, edits, cancels and deletes existing notes through their actual controls', async () => {
@@ -470,5 +476,11 @@ describe('LearningCenter saved visibility forwarding without an outer getter',()
     h.shown.value=false;await h.settle();expect(getter?.()).toBe(false)
     h.shown.value=true;await h.settle();expect(getter?.()).toBe(true);expect(h.savedVisibility).toHaveLength(1)
     expect(h.warnings).toEqual([]);expect(h.clientErrors).toEqual([])
+  })
+  it('loads MaterialWorkspace through loadMaterialWorkspace when provided', async () => {
+    const h = await mountLearning('materials', {useMaterialLoader: true});
+    await h.settle();
+    expect(h.host.querySelector('.material-display-port')).not.toBeNull();
+    expect(h.warnings).toEqual([]);expect(h.clientErrors).toEqual([]);
   })
 })

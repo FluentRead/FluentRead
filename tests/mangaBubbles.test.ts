@@ -1,7 +1,7 @@
 import {describe,expect,it} from 'vitest';
 import {findMangaBubbles,findMangaBubbleLayout,assignMangaLayoutBubbles,collectMangaRegions} from '@/src/features/image-translation/services/mangaBubbles';
 import {bindImageParagraphGapEvidence,getImageParagraphGapEvidence,produceImageParagraphGapProofs} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
-import {createMangaViewWordBoundaryBudget} from '@/src/features/image-translation/services/mangaViewWordBoundary';
+import {createMangaViewWordBoundaryBudget,getMangaViewWordBoundaryGeometrySource} from '@/src/features/image-translation/services/mangaViewWordBoundary';
 import {normalizeMangaSourceText} from '@/src/features/image-translation/services/mangaRegions';
 const image=(w:number,h:number)=>new Uint8ClampedArray(w*h*4);
 function rect(p:Uint8ClampedArray,w:number,x:number,y:number,width:number,height:number,color=[255,255,255,255]){for(let yy=y;yy<y+height;yy++)for(let xx=x;xx<x+width;xx++)p.set(color,(yy*w+xx)*4);}
@@ -14,7 +14,7 @@ describe('实际普通图片物理行的段落证明采用',()=>{
         rect(pixels,width,0,0,width,height,[24,44,68,255]);
         const first=text('First complete line',40,40,90,14),second=text('Second complete line',40,74,90,14);
         for(const item of [first,second])for(let x=item.box.x+4;x<item.box.x+item.box.width-4;x+=8)
-            rect(pixels,width,x,item.box.y+3,3,8,[240,245,250,255]);
+            rect(pixels,width,x,item.box.y+2,3,10,[240,245,250,255]);
         return{width,height,pixels,first,second};
     }
     it('全页端点被实际局部行替代后不能按相近位置转授续行',()=>{
@@ -38,7 +38,7 @@ describe('实际普通图片物理行的段落证明采用',()=>{
         }
     });
     it('漫画只按同帧静区证明合并整页远距物理行，并保留每个真实修补框',()=>{
-        const f=fixture(),separate=text('Separate caption',145,130,45,12),page={results:[f.first,f.second,separate]},before=structuredClone(page.results);
+        const f=fixture(),separate=text('Separate',145,130,45,12),continuation=text('caption',145,145,45,12),page={results:[f.first,f.second,separate,continuation]},before=structuredClone(page.results);
         const proofs=produceImageParagraphGapProofs(page,f.width,f.height,f.pixels);
         expect(proofs).toHaveLength(1);
         expect(collectMangaRegions({...page,imageParagraphGapProofs:proofs},'en',f.width,f.height,'manga')).toHaveLength(3);
@@ -47,13 +47,13 @@ describe('实际普通图片物理行的段落证明采用',()=>{
         expect(regions[0]).toMatchObject({text:'First complete line Second complete line',sourceBoxes:[
             {x0:40,y0:40,x1:130,y1:54},{x0:40,y0:74,x1:130,y1:88},
         ]});
-        expect(regions[1]).toMatchObject({text:'Separate caption',sourceBoxes:[{x0:145,y0:130,x1:190,y1:142}]});
+        expect(regions[1]).toMatchObject({text:'Separate caption',sourceBoxes:[{x0:145,y0:130,x1:190,y1:142},{x0:145,y0:145,x1:190,y1:157}]});
         const invalid=proofs.map(proof=>({...proof,previousSnapshot:{...proof.previousSnapshot,text:'stale source'}}));
         const unchanged=collectMangaRegions({...page,imageParagraphGapProofs:invalid},'en',f.width,f.height,'manga','same-source-image');
         expect(unchanged).toHaveLength(3);expect(unchanged.map(region=>region.text)).toEqual(['First complete line','Second complete line','Separate caption']);
         expect(page.results).toEqual(before);
     });
-    it('词界选择产生的新物理行保留原文，却不继承原始端点的间距许可',()=>{
+    it('已验证词界只在原局部对象和同一物理框仍有效时衔接段落',()=>{
         const width=200,height=200,pixels=image(width,height);rect(pixels,width,0,0,width,height);
         const first=text('AB CD',40,40,33,18),local={...first,text:'ABCD',box:{...first.box}},second=text('Next line',40,80,33,18);
         let x=42;for(const gap of [2,9,2,0]){rect(pixels,width,x,43,4,12,[20,20,20,255]);x+=4+gap;}
@@ -68,7 +68,11 @@ describe('实际普通图片物理行的段落证明采用',()=>{
         const adopted=collectMangaRegions({...page,imageParagraphGapProofs:gaps,wordBoundaryProofs:[words]},'en',width,height,'image');
         expect(adopted.map(region=>region.text)).toEqual(['AB CD','Next line']);
         bindImageParagraphGapEvidence(adopted,'same',width,height);
-        expect(getImageParagraphGapEvidence(adopted,'same',width,height)).toBeUndefined();
+        expect(getImageParagraphGapEvidence(adopted,'same',width,height)?.successor(adopted[0])).toBe(adopted[1]);
+        expect(getMangaViewWordBoundaryGeometrySource(adopted[0])).toBe(local);
+        expect(getMangaViewWordBoundaryGeometrySource({...adopted[0]})).toBeUndefined();
+        first.text='changed';expect(getMangaViewWordBoundaryGeometrySource(adopted[0])).toBeUndefined();
+        first.text='AB CD';local.text='changed';expect(getMangaViewWordBoundaryGeometrySource(adopted[0])).toBeUndefined();
     });
 });
 
@@ -76,7 +80,7 @@ describe('漫画间隙证明端点映射的安全回退',()=>{
     function fixture(){
         const width=200,height=200,pixels=image(width,height);rect(pixels,width,0,0,width,height,[24,44,68,255]);
         const first=text('First complete line',40,40,90,14),second=text('Second complete line',40,74,90,14);
-        for(const item of [first,second])for(let x=item.box.x+4;x<item.box.x+item.box.width-4;x+=8)rect(pixels,width,x,item.box.y+3,3,8,[240,245,250,255]);
+        for(const item of [first,second])for(let x=item.box.x+4;x<item.box.x+item.box.width-4;x+=8)rect(pixels,width,x,item.box.y+2,3,10,[240,245,250,255]);
         return{width,height,pixels,first,second};
     }
     it('foreign proof endpoints without a matching physical source region are ignored',()=>{
@@ -214,6 +218,42 @@ describe('漫画局部气泡识别边界',()=>{
         expect(assignMangaLayoutBubbles(p,width,height,[box(70,70,20,20)],[item])).toEqual([]);
         for(const [w,h] of [[0,1],[8193,1],[4097,4097],[100,100]])expect(assignMangaLayoutBubbles(image(1,1),w,h,[bbox],[item])).toEqual([]);
     });
+    it('大气泡内接框上方的唯一注音随物理正文归属，保留原索引、字高与逐框擦除范围',()=>{
+        // 固定原图 multisize-margin-callouts 的实际 Paddle 框，注音中心高于保守内接框。
+        const width=1200,height=1400,p=image(width,height).fill(255),owner=box(250,276,601,279);
+        const items=[text('光を向けて育てる',499,192,43,367),text('ひかり',542,186,23,60),
+            text('小さな芽を見よう',659,191,40,366),text('め',703,322,23,27)];
+        const snapshot=structuredClone(items),pixels=p.slice();
+        const assigned=assignMangaLayoutBubbles(p,width,height,[owner],items);
+        expect(assigned).toEqual([{bbox:owner,members:[0,1,2,3]}]);
+        const [body]=collectMangaRegions({results:items,layoutBubbles:assigned},'ja',width,height);
+        expect(body.text).toBe('小さな芽を見よう光を向けて育てる');
+        expect(body.ruby?.map(value=>[value.text,value.fontSize])).toEqual([['め',27],['ひかり',23]]);
+        expect(body.sourceBoxes).toEqual([box(659,191,40,366),box(703,322,23,27),box(499,192,43,367),box(542,186,23,60)]);
+        expect(items).toEqual(snapshot);expect(p).toEqual(pixels);
+    });
+    it('注音不能从已有气泡、独立白卡或不可靠浅底借走，也不猜测多重归属',()=>{
+        const width=300,height=300,base=box(60,100,180,180),main=text('風の音を聞いて',100,20,40,250),ruby=text('かぜ',145,22,20,40);
+        const cases=[
+            {owners:[base,box(140,15,30,55)],items:[main,ruby],expected:[[0],[1]]},
+            {owners:[base,{...base}],items:[main,ruby],expected:[[0],[0]]},
+            {owners:[{...base,exclusions:[box(140,15,30,55)]}],items:[main,ruby],expected:[[0]]},
+            {owners:[base],items:[main,{...ruby,confidence:.3}],expected:[[0]]},
+            {owners:[base],items:[main,{...ruby,text:'LABEL'}],expected:[[0]]},
+            {owners:[base],items:[main,{...ruby,box:{...ruby.box,x:180}}],expected:[[0]]},
+            {owners:[base],items:[main,ruby,text('12',142,30,2,10)],expected:[[0]]},
+            {owners:[base],items:[main,ruby,{...main,text:'花の音'}],expected:[[0,2]]},
+            {owners:[box(200,100,90,180)],items:[main,ruby],expected:[]},
+        ];
+        for(const test of cases){
+            const p=image(width,height).fill(255);
+            expect(assignMangaLayoutBubbles(p,width,height,test.owners,test.items).map(value=>value.members),JSON.stringify(test)).toEqual(test.expected);
+        }
+        const dark=image(width,height).fill(255);rect(dark,width,145,22,20,40,[0,0,0,255]);
+        expect(assignMangaLayoutBubbles(dark,width,height,[base],[main,ruby]).map(value=>value.members)).toEqual([[0]]);
+        const crowded=[main,ruby,...Array.from({length:4095},()=>text('LABEL',250,10,20,10))];
+        expect(assignMangaLayoutBubbles(image(width,height).fill(255),width,height,[base],crowded).map(value=>value.members)).toEqual([[0]]);
+    });
     it('小于局部识别最小边的独立黑边白卡也不归属外层对白，不发送排除元数据',()=>{
         const width=500,height=500,p=image(width,height);
         for(let y=40;y<370;y++)for(let x=50;x<300;x++)if(((x-175)/125)**2+((y-205)/165)**2<1)p.set([255,255,255,255],(y*width+x)*4);
@@ -226,8 +266,8 @@ describe('漫画局部气泡识别边界',()=>{
         expect(assigned).toEqual([{bbox:box(67,124,217,163),members:[1]}]);
         expect(Object.keys(assigned[0].bbox)).toEqual(['x0','y0','x1','y1']);
         const result=collectMangaRegions({results:items,layoutBubbles:assigned},'ja',width,height);
-        expect(result.map(region=>region.text)).toEqual(['本文の列','外の注釈']);
-        expect(result.flatMap(region=>region.sourceBoxes)).toEqual([box(130,150,20,80),box(199,170,20,60)]);
+        expect(result.map(region=>region.text)).toEqual(['外の注釈','本文の列']);
+        expect(result.flatMap(region=>region.sourceBoxes)).toEqual([box(199,170,20,60),box(130,150,20,80)]);
         expect(items).toEqual(originalItems);expect(p.every((value,index)=>value===originalPixels[index])).toBe(true);
     });
     it('封闭浅色面板中的独立白色岛被记录为原图排除区域',()=>{
@@ -435,8 +475,8 @@ describe('漫画局部气泡识别边界',()=>{
             {bbox:box(260,60,150,100),results:[neighbor]},
         ]};
         const result=collectMangaRegions(page,'en',500,400);
-        expect(result.map(line=>line.text)).toEqual(['Another speaker','First complete line Last recovered line']);
-        expect(result[1].sourceBoxes).toEqual([{x0:70,y0:80,x1:220,y1:92},{x0:70,y0:97,x1:220,y1:109}]);
+        expect(result.map(line=>line.text)).toEqual(['First complete line Last recovered line','Another speaker']);
+        expect(result[0].sourceBoxes).toEqual([{x0:70,y0:80,x1:220,y1:92},{x0:70,y0:97,x1:220,y1:109}]);
         expect(collectMangaRegions(page,'en',500,400,'image').map(line=>line.text)).toEqual(['First complete line','Another speaker','Last recovered line']);
     });
     it('独立气泡中略宽行距的英文保持整句，原始修补框不扩张，整页仍不跨框合并',()=>{
@@ -457,7 +497,7 @@ describe('漫画局部气泡识别边界',()=>{
         const page={results:[text('Noise',150,200),text('short',150,240),text('row',150,254),text('Reliable caption',200,290),text('second line',200,306),text('Below',25,90),text('Left',0,30),text('Right',90,30)],
             bubbles:[{bbox:box(10,10),results:[text('Hello',20,20)]},{bbox:box(200,10),results:[text('Again',210,20)]},{bbox:box(10,110),results:[]}]};
         const regions=collectMangaRegions(page,'en',400,400);
-        expect(regions.map(r=>r.text)).toEqual(['Again','Hello Left','Right','Below','Noise','short row','Reliable caption second line']);
+        expect(regions.map(r=>r.text)).toEqual(['Hello Left','Again','Right','Below','Noise','short row','Reliable caption second line']);
         expect(collectMangaRegions({results:[],bubbles:[{bbox:box(10,10),results:[]}]},'en',400,400)).toEqual([]);
     });
     it('局部 OCR 为空或低置信度时保留全页原文，局部漏行与可靠局部行合成同一句', () => {

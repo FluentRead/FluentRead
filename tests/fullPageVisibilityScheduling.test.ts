@@ -53,6 +53,7 @@ const runtime = vi.hoisted(() => ({
     nativeBatchEnabled: false,
     cancelQueue: vi.fn(),
     retryCallbacks: [] as Array<() => void>,
+    showTranslationRetryWait: vi.fn(),
     config: {
         on: true,
         personalCorrectionsEnabled: false,
@@ -155,6 +156,7 @@ vi.mock('@/src/features/full-page-translation/ui/translationIndicators', () => (
         runtime.retryCallbacks.push(onRetry);
         return node.ownerDocument.createElement("span");
     },
+    showTranslationRetryWait: runtime.showTranslationRetryWait,
 }));
 // 标题走 <head> 的独立通路，与正文候选调度无关；本文件按请求顺序核对正文译文，
 // 放行标题翻译会多出一次 translateText 调用并打乱这里的请求计账。
@@ -257,6 +259,7 @@ vi.mock("@/src/core/translation/public", async (importOriginal) => {
     return {
         // 属性型按钮标签的安全边界由 core 唯一定义，测试替身不复制其判定规则。
         getTranslatableControlValueAttribute: actual.getTranslatableControlValueAttribute,
+        normalizeParagraphTranslationSource: actual.normalizeParagraphTranslationSource,
         normalizeTranslationText: actual.normalizeTranslationText,
         createCurrentTranslationResolverBatch: () => (start: Node, scope = 'content') => runtime.realCore
             ? runtime.realCore.resolve(start) : resolveCandidate(scope)(start),
@@ -285,13 +288,13 @@ vi.mock("@/src/core/translation/public", async (importOriginal) => {
             snapshot.slots.length > 1
                 ? snapshot.slots.map(({source}) => source).join("").replace(/\s+/gu, " ").trim()
                 : null,
-        evaluateHardGuard: (element: Element) => ({prune: isProtected(element)}),
         getComposedParent: (element: Element) => element.parentElement ??
             ((element.getRootNode?.() as {host?: Element})?.host ?? null),
         isProtectedDescendantElement: (element: Element) => element.matches(protectedSelector),
         isTranslationTextElementProtected: (element: Element) => isProtected(element),
         getCurrentTranslationCore: (scope = "content") => runtime.realCore ?? ({
             adapters: runtime.adapters,
+            textOptions: (options?: import('@/src/core/translation/public').TranslationTextProtectionOptions) => options,
             shouldStayOriginal: (element: Element) => (scope !== "all" && Boolean(element.closest("[data-content-excluded]"))) || runtime.adapters.some(adapter =>
                 adapter.shouldStayOriginal?.(element, {url: new URL('https://example.com')})),
             shouldIgnoreMutation: runtime.ignoreMutation,
@@ -565,6 +568,7 @@ describe("全文翻译可见性锚点", () => {
         runtime.nativeBatchEnabled = false;
         runtime.cancelQueue.mockReset();
         runtime.retryCallbacks = [];
+        runtime.showTranslationRetryWait.mockClear();
         runtime.config.on = true;
         runtime.config.personalCorrectionsEnabled = false;
         runtime.config.service = "microsoft";
@@ -640,6 +644,7 @@ describe("全文翻译可见性锚点", () => {
         const shadow = host.attachShadow({mode: 'open'});
         const inner = document.createElement('span'); shadow.append(inner);
         setLayoutBox(candidate, 0, 0); setLayoutBox(host, 0, 0);
+        Object.defineProperty(candidate, 'getClientRects', {configurable: true, value: () => [{width: 0, height: 20}, {width: 10, height: 0}]});
         setLayoutBox(light, 100, 20); setLayoutBox(inner, 80, 20);
         Object.defineProperty(broken, 'getClientRects', {configurable: true, value: () => {throw new Error('stale layout');}});
         expect(resolveFullPageVisibilityAnchor(candidate)).toBe(inner);
@@ -921,14 +926,25 @@ describe("全文翻译可见性锚点", () => {
             expect(owner.textContent).toBe('First public paragraph to translate.');
             expect(document.querySelector('[data-fr-translation-owned]')).toBeNull();
         });
-        it.each(['google', 'explicit'])('%s keeps the frozen bilingual request when global mode changes', async kind => {
+        it('explicit bilingual override keeps the frozen bilingual request when global mode changes', async () => {
             const {owner} = displayFixture();
-            if (kind === 'google') runtime.config.service = 'google';
-            autoTranslateEnglishPage(kind === 'explicit' ? {displayMode: 'bilingual'} : {});
+            autoTranslateEnglishPage({displayMode: 'bilingual'});
             await finishScheduledWork();
             runtime.config.display = 0; syncPageTranslationDisplayMode(0); await finishScheduledWork();
             expect(getTranslationState(owner)?.mode).toBe('bilingual');
             expect(owner.querySelector('.fluent-read-bilingual-content')).not.toBeNull();
+            expect(runtime.requests).toHaveBeenCalledTimes(1);
+        });
+        it('Google Translate switches between bilingual and translation-only when global mode changes without re-requesting', async () => {
+            const {owner} = displayFixture();
+            runtime.config.service = 'google';
+            autoTranslateEnglishPage({});
+            await finishScheduledWork();
+            expect(getTranslationState(owner)?.mode).toBe('bilingual');
+            runtime.config.display = 0; syncPageTranslationDisplayMode(0); await finishScheduledWork();
+            expect(getTranslationState(owner)?.mode).toBe('single');
+            expect(owner.querySelector('.fluent-read-single-slot')).not.toBeNull();
+            expect(owner.querySelector('.fluent-read-bilingual-content')).toBeNull();
             expect(runtime.requests).toHaveBeenCalledTimes(1);
         });
     });
@@ -2169,7 +2185,7 @@ describe("全文翻译可见性锚点", () => {
         top.open = true;
         top.innerHTML = '<p>Read this nested announcement first.</p>';
         const matches = top.matches.bind(top);
-        top.matches = selector => selector === ':modal' ? top.open : matches(selector);
+        vi.spyOn(top, 'matches').mockImplementation(selector => selector === ':modal' ? top.open : matches(selector));
         Object.defineProperty(top, 'getBoundingClientRect', {value: () => ({left: 200, top: 100,
             right: 800, bottom: 300, width: 600, height: 200})});
         notice.append(top);
@@ -2546,7 +2562,7 @@ describe("全文翻译可见性锚点", () => {
         const pending = deferred<string[]>();
         runtime.requests.mockImplementation(() => pending.promise);
         const attempts: Array<{cancel: ReturnType<typeof vi.fn>}> = [];
-        const spy = vi.spyOn(hoverRemountRecovery, 'trackXHoverRemount').mockImplementation((candidate, _x, _y, _current, onCancel) => {
+        const spy = vi.spyOn(hoverRemountRecovery, 'trackHoverRemount').mockImplementation((candidate, _x, _y, _current, onCancel) => {
             const cancel = vi.fn(() => onCancel?.());
             attempts.push({cancel});
             return {cancel, ownsOwner: element => element === candidate.element || (candidate.element === first && element === replacement),
@@ -2597,7 +2613,7 @@ describe("全文翻译可见性锚点", () => {
             .mockResolvedValueOnce(previous as never)
             .mockReturnValueOnce(pending.promise)
             .mockResolvedValue((action === 'changed' ? updated : action === 'context-only' ? previous : {}) as never);
-        const track = vi.spyOn(hoverRemountRecovery, 'trackXHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
+        const track = vi.spyOn(hoverRemountRecovery, 'trackHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
             cancel: () => onCancel?.(), ownsOwner: element => element === old || element === replacement, waitForReplacement: async () => true,
             finish: stale => stale ? replacementCandidate : null,
         }));
@@ -2636,7 +2652,7 @@ describe("全文翻译可见性锚点", () => {
             const cancelFrame = vi.fn();
             replaceGlobal('requestAnimationFrame', () => 37);
             replaceGlobal('cancelAnimationFrame', cancelFrame);
-            const track = vi.spyOn(hoverRemountRecovery, 'trackXHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
+            const track = vi.spyOn(hoverRemountRecovery, 'trackHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
                 cancel: () => onCancel?.(), ownsOwner: element => element === old || element === replacement, waitForReplacement: async () => true, finish,
             }));
             try {
@@ -2696,7 +2712,7 @@ describe("全文翻译可见性锚点", () => {
             const guard = vi.spyOn(personalCorrectionRuntime, 'personalCorrectionIsCurrent')
                 .mockImplementationOnce(() => pendingCheck.promise).mockResolvedValue(true);
             const finish = vi.fn((stale: boolean) => stale ? replacementCandidate : null);
-            const track = vi.spyOn(hoverRemountRecovery, 'trackXHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
+            const track = vi.spyOn(hoverRemountRecovery, 'trackHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
                 cancel: () => onCancel?.(), ownsOwner: element => element === old || element === replacement,
                 waitForReplacement: async () => true, finish,
             }));
@@ -2736,7 +2752,7 @@ describe("全文翻译可见性锚点", () => {
         runtime.pointCandidate = candidate; runtime.candidates = [candidate];
         const pending = deferred<string[]>(); runtime.requests.mockImplementationOnce(() => pending.promise);
         const finish = vi.fn(() => null);
-        const track = vi.spyOn(hoverRemountRecovery, 'trackXHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
+        const track = vi.spyOn(hoverRemountRecovery, 'trackHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
             cancel: () => onCancel?.(), ownsOwner: element => element === old, waitForReplacement: async () => true, finish,
         }));
         try {
@@ -2764,7 +2780,7 @@ describe("全文翻译可见性锚点", () => {
         const waitForReplacement = vi.fn(() => waiting.promise);
         const finish = vi.fn((stale: boolean) => stale ? replacementCandidate : null);
         const cancel = vi.fn(() => waiting.resolve(false));
-        const track = vi.spyOn(hoverRemountRecovery, 'trackXHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
+        const track = vi.spyOn(hoverRemountRecovery, 'trackHoverRemount').mockImplementation((_candidate, _x, _y, _current, onCancel) => ({
             cancel: () => {cancel(); onCancel?.();}, ownsOwner: element => element === old || element === replacement,
             waitForReplacement, finish,
         }));
@@ -3138,7 +3154,9 @@ describe("全文翻译可见性锚点", () => {
         runtime.realCore = new TranslationCandidateCore({url: new URL('https://bsky.app/profile/bsky.app'),
             adapters: composeSiteAdapters(builtinSiteRulePack, normalizeSiteAdaptationSettings(undefined))});
         const pending = deferred<string[]>(); runtime.requests.mockReturnValueOnce(pending.promise);
-        autoTranslateEnglishPage(); await vi.advanceTimersByTimeAsync(51); await waitForRequestCount(1);
+        autoTranslateEnglishPage();
+        // 来源准备可能跨多个调度切片，先确认请求已发出再变更结构。
+        await vi.waitFor(() => expect(runtime.requests).toHaveBeenCalledOnce(), {timeout: 1_000, interval: 10});
         const state = getTranslationState(label)!;
         expect(state.phase).toBe('loading');
         const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); link.insertBefore(icon, link.firstChild);
@@ -4513,6 +4531,18 @@ describe("全文翻译可见性锚点", () => {
             expect(runtime.requestOptions.every(options => options.enableNativeBatch === false && options.aiMultiSegment !== true)).toBe(true);
         },
     );
+
+    it('打开 AI 多段时，B站正文仍交给独立适配器处理', async () => {
+        const snapshot = translationSnapshot({service: 'bilibili', enableAIMultiSegment: true});
+        const session = {active: true, translationSlotCache: new Map()};
+        await expect(Promise.all([
+            translateTextSlots(['First\n\nSecond'], snapshot, undefined, undefined, session),
+            translateTextSlots(['Next'], snapshot, undefined, undefined, session),
+        ])).resolves.toEqual([['译:First\n\nSecond'], ['译:Next']]);
+        expect(runtime.requests.mock.calls.map(([texts]) => texts)).toEqual([['First\n\nSecond'], ['Next']]);
+        expect(runtime.requestOptions.every(options => options.serviceOverride === 'bilibili' && options.aiMultiSegment !== true)).toBe(true);
+    });
+
     it('网页原生偏好按服务捕获且不改变既有会话的冻结快照', () => {
         runtime.config.nativeBatchTranslationEnabled = {microsoft: false};
         const first = captureFullPageTranslationConfig();
@@ -4579,6 +4609,10 @@ describe("全文翻译可见性锚点", () => {
         {service: 'ai', enabled: true, model: 'mt-only', configured: 1, expected: 1},
         {service: 'microsoft', enabled: true, model: '', configured: 1, expected: 1},
         {service: 'composite:fixture', enabled: true, model: '', configured: 1, expected: 1},
+        {service: 'localTranslation', enabled: false, model: '', configured: 1, expected: 1},
+        {service: 'localTranslation', enabled: false, model: '', configured: 2, expected: 2},
+        {service: 'localTranslation', enabled: false, model: '', configured: 6, expected: 2},
+        {service: 'localTranslation', enabled: false, model: '', configured: 0, expected: 2},
     ])('候选准备容量仅为可用 AI 多段保留一批 %j', ({service, enabled, model, configured, expected}) => {
         expect(getFullPageTranslationCandidateConcurrency(translationSnapshot({service, model, enableAIMultiSegment: enabled}), configured))
             .toBe(expected);
@@ -5572,7 +5606,7 @@ describe("全文翻译可见性锚点", () => {
         expect(runtime.requests).toHaveBeenCalledWith(['Removed before execution']);
     });
 
-    it('AI 多段共享请求在全部候选取消后终止底层批次', async () => {
+    it.each([false, true])('AI 多段共享请求在全部候选取消后终止底层批次，复用信号=%s', async sharedCallerSignal => {
         const session = {active: true, translationSlotCache: new Map()};
         const enabled = translationSnapshot({
             service: 'ai',
@@ -5582,19 +5616,23 @@ describe("全文翻译可见性锚点", () => {
         const provider = deferred<string[]>();
         runtime.requests.mockImplementation(() => provider.promise);
         const firstController = new AbortController();
-        const secondController = new AbortController();
+        const secondController = sharedCallerSignal ? firstController : new AbortController();
         const first = translateTextSlots(['First'], enabled, firstController.signal, undefined, session);
         const second = translateTextSlots(['Second'], enabled, secondController.signal, undefined, session);
         await vi.advanceTimersByTimeAsync(40);
         const sharedSignal = runtime.requestOptions[0]?.signal as AbortSignal;
+        const sharedAborted = vi.fn();
+        sharedSignal.addEventListener('abort', sharedAborted);
 
         firstController.abort();
+        expect(sharedSignal.aborted).toBe(sharedCallerSignal);
         secondController.abort();
         await Promise.all([
             expect(first).rejects.toMatchObject({name: 'AbortError'}),
             expect(second).rejects.toMatchObject({name: 'AbortError'}),
         ]);
         expect(sharedSignal.aborted).toBe(true);
+        expect(sharedAborted).toHaveBeenCalledOnce();
         expect(runtime.cancelQueue).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({name: 'AbortError'}));
 
         const providerAbort = new Error('provider aborted');
@@ -5642,6 +5680,26 @@ describe("全文翻译可见性锚点", () => {
         ]));
     });
 
+    it('AI 多段逐槽回退立即发布先完成的候选，不等待较慢的邻段', async () => {
+        const session = {active: true, translationSlotCache: new Map()};
+        const snapshot = translationSnapshot({service: 'ai', enableAIMultiSegment: true});
+        const slow = deferred<string[]>();
+        const onReady = vi.fn();
+        runtime.requests.mockRejectedValueOnce({kind: 'response', code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID'});
+        runtime.requests.mockReturnValueOnce(slow.promise);
+        const first = translateTextSlots(['Slow'], snapshot, undefined, undefined, session);
+        const second = translateTextSlots(['Ready'], snapshot, undefined, undefined, session).then(onReady);
+        try {
+            await vi.advanceTimersByTimeAsync(32);
+            expect(runtime.requests.mock.calls.map(([texts]) => texts)).toEqual([['Slow', 'Ready'], ['Slow'], ['Ready']]);
+            expect(onReady).toHaveBeenCalledExactlyOnceWith(['译:Ready']);
+        } finally {
+            slow.resolve(['慢译文']);
+            await Promise.all([first, second]);
+        }
+        await expect(first).resolves.toEqual(['慢译文']);
+    });
+
     it('AI 多段协议回退隔离已取消候选并分别发布成功与失败结果', async () => {
         const session = {active: true, translationSlotCache: new Map()};
         const enabled = translationSnapshot({
@@ -5670,25 +5728,15 @@ describe("全文翻译可见性锚点", () => {
             if (origins[0] === 'Broken') throw new Error('fallback slot failed');
             return origins.map((origin) => `译:${origin}`);
         });
-        const nativeAllSettled = Promise.allSettled.bind(Promise);
-        const allSettledSpy = vi.spyOn(Promise, 'allSettled').mockImplementation(async (values) => [
-            ...await nativeAllSettled(values),
-            {status: 'fulfilled', value: []},
-        ] as never);
+        const cancelled = translateTextSlots(['Cancelled'], enabled, stagedSignal, undefined, session);
+        const broken = translateTextSlots(['Broken'], enabled, undefined, undefined, session);
+        const healthy = translateTextSlots(['Healthy'], enabled, undefined, undefined, session);
+        await expect(collectAIRequest(broken)).rejects.toThrow('fallback slot failed');
+        await expect(collectAIRequest(healthy)).resolves.toEqual(['译:Healthy']);
+        expect(runtime.requests).toHaveBeenCalledTimes(3);
 
-        try {
-            const cancelled = translateTextSlots(['Cancelled'], enabled, stagedSignal, undefined, session);
-            const broken = translateTextSlots(['Broken'], enabled, undefined, undefined, session);
-            const healthy = translateTextSlots(['Healthy'], enabled, undefined, undefined, session);
-            await expect(collectAIRequest(broken)).rejects.toThrow('fallback slot failed');
-            await expect(collectAIRequest(healthy)).resolves.toEqual(['译:Healthy']);
-            expect(runtime.requests).toHaveBeenCalledTimes(3);
-
-            abortListener?.();
-            await expect(collectAIRequest(cancelled)).rejects.toMatchObject({name: 'AbortError'});
-        } finally {
-            allSettledSpy.mockRestore();
-        }
+        abortListener?.();
+        await expect(collectAIRequest(cancelled)).rejects.toMatchObject({name: 'AbortError'});
     });
 
     it('逐槽回退在兄弟失败和调用方取消时终止整个队列', async () => {
@@ -10400,7 +10448,18 @@ describe("全文翻译可见性锚点", () => {
         expect(getFullPageTranslationDiagnostic()?.code).toBe(kind);
         expect(JSON.stringify(getFullPageTranslationDiagnostic())).not.toContain('private');
         runtime.requests.mockImplementation(async origins => origins.map(origin => `译:${origin}`));
-        expect(runtime.retryCallbacks).toHaveLength(1); runtime.retryCallbacks[0]!(); await finishScheduledWork();
+        expect(runtime.retryCallbacks).toHaveLength(1);
+        if (kind === 'rate-limit') {
+            const requestCount = runtime.requests.mock.calls.length;
+            expect(runFullPageFailureAction(getFullPageTranslationProgress().sessionId, 'retry')).toBe(0);
+            expect(runtime.showTranslationRetryWait).toHaveBeenCalledWith(expect.objectContaining({
+                code: 'rate-limit', retryAfterMs: expect.any(Number),
+            }));
+            runtime.retryCallbacks[0]!();
+            expect(runtime.requests).toHaveBeenCalledTimes(requestCount);
+            await vi.advanceTimersByTimeAsync(1000);
+        }
+        runtime.retryCallbacks[0]!(); await finishScheduledWork();
         expect(getFullPageTranslationDiagnostic()).toBeUndefined();
         expect(getTranslationToolbarStatus()).toBe('translated');
     });

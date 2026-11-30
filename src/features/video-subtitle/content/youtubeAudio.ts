@@ -68,7 +68,7 @@ export function selectYoutubeDirectAudio(response: unknown, videoId: string): Yo
     if (!/^[\w-]{11}$/.test(videoId) || details.videoId !== videoId || details.isLiveContent !== false
         || details.isLive === true || record(root.playabilityStatus).status !== 'OK'
         || !Number.isFinite(duration) || duration <= 0 || duration > YOUTUBE_AUDIO_MAX_SECONDS
-        || !Array.isArray(streaming.adaptiveFormats)) return null;
+        || streaming.licenseInfos !== undefined || !Array.isArray(streaming.adaptiveFormats)) return null;
     const candidates: YoutubeDirectAudio[] = [];
     for (const value of selectAudioTrackFormats(streaming.adaptiveFormats)) {
         const format = record(value);
@@ -76,7 +76,7 @@ export function selectYoutubeDirectAudio(response: unknown, videoId: string): Yo
             : format.mimeType === 'audio/webm; codecs="opus"' ? 'audio/webm' : '';
         const bytes = positiveNumber(format.contentLength), audioDuration = positiveNumber(format.approxDurationMs) / 1000;
         if (!isYoutubeDirectAudioUrl(format.url) || !mime || format.signatureCipher !== undefined || format.cipher !== undefined
-            || format.type !== undefined || format.targetDurationSec !== undefined
+            || format.drmFamilies !== undefined || format.drmTrackType !== undefined || format.type !== undefined || format.targetDurationSec !== undefined
             || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > YOUTUBE_AUDIO_MAX_BYTES
             || !Number.isFinite(audioDuration) || audioDuration <= 0 || audioDuration > YOUTUBE_AUDIO_MAX_SECONDS
             || Math.abs(audioDuration - duration) > 1) continue;

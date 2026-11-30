@@ -25,7 +25,7 @@ const evidence = (file: string, data: Uint8Array) => {
     if (directory) {mkdirSync(directory, {recursive: true}); writeFileSync(join(directory, file), data);}
 };
 async function readOutline(bytes: Uint8Array) {
-    const task = getDocument({data: bytes.slice(), isEvalSupported: false});
+    const task = getDocument({data: bytes.slice()});
     try {
         const pdf = await task.promise;
         const read = async (items: NonNullable<Awaited<ReturnType<typeof pdf.getOutline>>>): Promise<any[]> => Promise.all(items.map(async item => {
@@ -38,6 +38,18 @@ async function readOutline(bytes: Uint8Array) {
 }
 
 describe('downloaded PDF chapter outlines', () => {
+    it('ignores unnamed destination keys and blank chapter titles, bounding native hierarchy at 64 levels', async () => {
+        const {source, document, pages} = await fixture(), destination = [source.getPage(0).ref, name('Fit')];
+        let child = source.context.obj({Title: PDFString.of('Outside depth limit'), Dest: destination});
+        for (let depth = 67; depth >= 1; depth--) child = source.context.obj({Title: PDFString.of(depth === 1 ? '  ' : `Level ${depth}`), Dest: destination, First: child});
+        source.catalog.set(name('Outlines'), source.context.obj({First: child}));
+        source.catalog.set(name('Names'), source.context.obj({Dests: {Names: [PDFNumber.of(7), destination, PDFString.of('valid'), destination]}}));
+        const output = await PDFDocument.create(), outline = createPdfExportOutline(source, output, document, []);
+        outline.layoutPage(pages[0], output.addPage([600, 800])); outline.write();
+        const flatten = (items: Array<{title: string; children: any[]}>): string[] => items.flatMap(item => [item.title, ...flatten(item.children)]);
+        const titles = flatten((await readOutline(await output.save())).items);
+        expect(titles).toHaveLength(63); expect(titles[0]).toBe('Level 2'); expect(titles.at(-1)).toBe('Level 64');
+    });
     it('retains fully translated raster export when optional source-bookmark extraction encounters encryption', async () => {
         const {document} = await fixture();
         const load = vi.spyOn(PDFDocument, 'load').mockRejectedValueOnce(new EncryptedPDFError());
@@ -167,5 +179,36 @@ describe('downloaded PDF chapter outlines', () => {
         outline.layoutPage(pages[1], output.addPage([600, 800])); outline.write();
         const items = (await readOutline(await output.save())).items;
         expect(items).toEqual([{title: 'Part One', page: 1, x: 0, y: 800, children: [{title: 'Native section', page: 1, x: 0, y: 800, children: []}]}]);
+    });
+
+    it('matches unnumbered native bookmarks against numbered page headings and strips duplicated prefixes in exported translations', async () => {
+        const {source, document, pages} = await fixture();
+        pages[0].blocks.push(
+            {...pages[0].blocks[0], segmentIndex: -1},
+            {...pages[0].blocks[0], segmentIndex: 3},
+        );
+        document.segments = [...document.segments, {id: 3, source: 'x'.repeat(141)}];
+        const root = source.context.obj({Type: 'Outlines'}), rootRef = source.context.register(root);
+        const first = source.context.obj({Title: PDFHexString.fromText('Introduction'), Parent: rootRef, Dest: [source.getPage(0).ref, name('Fit')]}), firstRef = source.context.register(first);
+        const child = source.context.obj({Title: PDFHexString.fromText('Details'), Parent: firstRef, Dest: [source.getPage(0).ref, name('Fit')]}), childRef = source.context.register(child);
+        const second = source.context.obj({Title: PDFHexString.fromText('Conclusion'), Parent: rootRef, Dest: [source.getPage(1).ref, name('Fit')]}), secondRef = source.context.register(second);
+        root.set(name('First'), firstRef); root.set(name('Last'), secondRef); root.set(name('Count'), PDFNumber.of(3));
+        first.set(name('First'), childRef); first.set(name('Last'), childRef); first.set(name('Count'), PDFNumber.of(1)); first.set(name('Next'), secondRef);
+        source.catalog.set(name('Outlines'), rootRef);
+        const output = await PDFDocument.create(), outline = createPdfExportOutline(source, output, document, ['1 引言', '1.1 细节', '2 结论']);
+        outline.layoutPage(pages[0], output.addPage([600, 800]));
+        outline.layoutPage(pages[1], output.addPage([600, 800]));
+        outline.write();
+        expect((await readOutline(await output.save())).items).toEqual([
+            {title: '引言', page: 1, x: 40, y: 750, children: [{title: '细节', page: 1, x: 40, y: 650, children: []}]},
+            {title: '结论', page: 2, x: 40, y: 750, children: []},
+        ]);
+        // 当文档缺少二进制页块元数据时仍安全保留原生书签标题而不报错。
+        const noBinaryOutput = await PDFDocument.create();
+        const noBinaryOutline = createPdfExportOutline(source, noBinaryOutput, {...document, binary: undefined}, ['1 引言', '1.1 细节', '2 结论']);
+        noBinaryOutline.layoutPage(pages[0], noBinaryOutput.addPage([600, 800]));
+        noBinaryOutline.layoutPage(pages[1], noBinaryOutput.addPage([600, 800]));
+        noBinaryOutline.write();
+        expect((await readOutline(await noBinaryOutput.save())).items.map(item => item.title)).toEqual(['Introduction', 'Conclusion']);
     });
 });

@@ -6,20 +6,27 @@
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {MangaInferenceMessage, MangaInferenceProgress, MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
+import type {ImageTextSegmentationSource} from '@/src/features/image-translation/services/imageTextSegmentation';
 
 const mocks = vi.hoisted(() => {
     const create = vi.fn();
     return {
         createOcr: vi.fn(), createPainter: vi.fn(), create, session: {create},
         initialization: vi.fn(),loadSeg:vi.fn(),inputs:[] as Array<{type:string;data:Float32Array;dims:number[];dispose:ReturnType<typeof vi.fn>}>,
+        downloadListener: undefined as ((state?: {phase:'downloading'|'verifying'|'error'|'paused';file:string;loaded:number;total:number;source:string}) => void) | undefined,
         realInitialization: undefined as typeof import('@/src/shared/onnx/resources')['paceLocalInitialization'] | undefined,
     };
 });
+class MockMangaModelAssetError extends Error { override name = 'MangaModelAssetError'; }
 vi.mock('onnxruntime-web/webgpu', () => ({InferenceSession: mocks.session,env:{wasm:{}},Tensor:class {
     type:string;data:Float32Array;dims:number[];dispose=vi.fn();
     constructor(type:string,data:Float32Array,dims:number[]){this.type=type;this.data=data;this.dims=dims;mocks.inputs.push(this);}
 }}));
-vi.mock('@/src/features/image-translation/services/mangaOcrAssets',()=>({loadMangaTextSegmentationAsset:mocks.loadSeg}));
+vi.mock('@/src/features/image-translation/services/mangaOcrAssets',()=>({
+    loadMangaTextSegmentationAsset:mocks.loadSeg,
+    MangaModelAssetError:MockMangaModelAssetError,
+    subscribeMangaDownloadState:(listener: typeof mocks.downloadListener)=>{mocks.downloadListener=listener;return ()=>{mocks.downloadListener=undefined;};},
+}));
 vi.mock('@/src/shared/onnx/resources', async importOriginal => {
     const resources = await importOriginal<typeof import('@/src/shared/onnx/resources')>();
     mocks.realInitialization = resources.paceLocalInitialization;
@@ -61,6 +68,7 @@ beforeEach(async () => {
     painter = {run: vi.fn().mockResolvedValue(new Float32Array([0.25])), release: vi.fn().mockResolvedValue(undefined)};
     mocks.createOcr.mockReset().mockResolvedValue(ocr);
     mocks.createPainter.mockReset().mockResolvedValue(painter);
+    vi.stubGlobal('WebAssembly', {...WebAssembly, Suspending: function () {}, promising: function () {}});
     scope = {postMessage: vi.fn()};
     vi.stubGlobal('self', scope);
     vi.stubGlobal('navigator', {hardwareConcurrency: 8, gpu: {requestAdapter: vi.fn()}});
@@ -72,18 +80,35 @@ beforeEach(async () => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('漫画推理 Worker 消息处理器', () => {
+    it('仅在会话成功创建后报告该次配置的执行后端，不暴露图片和模型内容', async () => {
+        mocks.createOcr.mockImplementationOnce(async () => {
+            await mocks.session.create('det.onnx', {executionProviders: ['webgpu', {name: 'wasm'}, 'unknown']});
+            await mocks.session.create('rec.onnx', {});
+            return ocr;
+        });
+        await send({requestId: 99, type: 'prepare-ocr'});
+        expect(scope.postMessage).toHaveBeenCalledWith({requestId: 99, executionProviders: ['webgpu', 'wasm']}, []);
+        expect(scope.postMessage.mock.calls.filter(([message]) => message.executionProviders)).toHaveLength(1);
+        mocks.create.mockRejectedValueOnce(new Error('session failed'));
+        mocks.createPainter.mockImplementationOnce(async () => {
+            await mocks.session.create('lama.onnx', {executionProviders: ['wasm']}); return painter;
+        });
+        const failed = await send({requestId: 100, type: 'prepare-inpaint'});
+        expect(failed).toMatchObject({success: false, error: 'session failed'});
+        expect(scope.postMessage.mock.calls.filter(([message]) => message.executionProviders)).toHaveLength(1);
+    });
     it('普通图片可请求真实检测侧车，仅转移owned bit bytes，不把模型Float32概率张量转移',async()=>{
         const bits=new Uint8Array([1,2]),originalProbability=new Float32Array([.9,.1]);
         ocr.recognize.mockResolvedValue({results:[],imageDetectionFrames:[{pageWidth:4,pageHeight:4,x:0,y:0,width:4,height:4,bits}]});
-        const result=await send({requestId:44,type:'recognize',image:'image',imageDetectionEvidence:true});
-        expect(ocr.recognize).toHaveBeenCalledWith('image',{flatten:true,noCache:true,strategy:'per-box',imageDetectionEvidence:true});
+        const result=await send({requestId:44,type:'recognize',image:'image',profile:'image',imageDetectionEvidence:true});
+        expect(ocr.recognize).toHaveBeenCalledWith('image',{flatten:true,noCache:true,strategy:'per-box',signal:expect.any(AbortSignal),profile:'image',imageDetectionEvidence:true});
         const [,transfer]=scope.postMessage.mock.calls.find(([message])=>message===result)!;
         expect(transfer).toEqual([bits.buffer]);expect(transfer).not.toContain(originalProbability.buffer);
     });
     it('漫画可请求像素段落证据且不生成检测帧传输',async()=>{
         ocr.recognize.mockResolvedValue({results:[],imageParagraphGapProofs:[]});
         const result=await send({requestId:47,type:'recognize',image:'manga',mangaParagraphGapEvidence:true});
-        expect(ocr.recognize).toHaveBeenCalledWith('manga',{flatten:true,noCache:true,strategy:'per-box',mangaParagraphGapEvidence:true});
+        expect(ocr.recognize).toHaveBeenCalledWith('manga',{flatten:true,noCache:true,strategy:'per-box',signal:expect.any(AbortSignal),mangaParagraphGapEvidence:true});
         expect(result).toMatchObject({requestId:47,success:true,result:{results:[],imageParagraphGapProofs:[]}});
         expect(scope.postMessage.mock.calls.find(([message])=>message===result)![1]).toEqual([]);
     });
@@ -92,7 +117,7 @@ describe('漫画推理 Worker 消息处理器', () => {
         const geometry={pageWidth:1,pageHeight:1,x:0,y:0,width:1,height:1};
         ocr.recognize.mockResolvedValue({results:[],imageDetectionFrames:[{...geometry,bits},{...geometry,bits},{...geometry,bits:shared}]});
         const result=await send({requestId:45,type:'recognize',image:'image'});
-        expect(ocr.recognize).toHaveBeenCalledWith('image',{flatten:true,noCache:true,strategy:'per-box'});
+        expect(ocr.recognize).toHaveBeenCalledWith('image',{flatten:true,noCache:true,strategy:'per-box',signal:expect.any(AbortSignal)});
         expect(scope.postMessage.mock.calls.find(([message])=>message===result)![1]).toEqual([bits.buffer]);
     });
     it('不同侧车view共享同一ArrayBuffer时保留各自内容与边界，并且只转移底层buffer一次',async()=>{
@@ -130,11 +155,11 @@ describe('漫画推理 Worker 消息处理器', () => {
             [{requestId: 1, stage: 'preparing', percent: 0}, []],
             [{requestId: 1, stage: 'initializing', percent: undefined}, []],
         ]);
-        expect(mocks.createOcr).toHaveBeenCalledWith(undefined, expect.any(Function));
+        expect(mocks.createOcr).toHaveBeenCalledWith(undefined, expect.any(Function), expect.any(Function));
         const page = {results: [{text: 'hello', score: 0.9, box: {x: 0, y: 0, width: 10, height: 10}}]};
         ocr.recognize.mockResolvedValue(page);
         await send({requestId: 2, type: 'recognize', image: 'data:image/png;base64,AA=='});
-        expect(ocr.recognize.mock.calls).toEqual([['data:image/png;base64,AA==', {flatten: true, noCache: true, strategy: 'per-box'}]]);
+        expect(ocr.recognize.mock.calls).toEqual([['data:image/png;base64,AA==', {flatten: true, noCache: true, strategy: 'per-box', signal: expect.any(AbortSignal)}]]);
         expect(scope.postMessage).toHaveBeenCalledWith({requestId: 2, stage: 'recognizing', percent: undefined}, []);
         expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 2, success: true, result: page}, []);
         await send({requestId: 3, type: 'prepare-ocr'});
@@ -158,7 +183,7 @@ describe('漫画推理 Worker 消息处理器', () => {
         const output = new Float32Array([0.5, 0.25, 0]);
         painter.run.mockResolvedValue(output);
         await send({requestId: 7, type: 'inpaint', patch});
-        expect(painter.run.mock.calls).toEqual([[patch]]);
+        expect(painter.run.mock.calls).toEqual([[patch, expect.any(AbortSignal)]]);
         expect(scope.postMessage.mock.calls.slice(0, 3)).toEqual([
             [{requestId: 7, stage: 'preparing', percent: 0}, []],
             [{requestId: 7, stage: 'initializing', percent: 90}, []],
@@ -455,6 +480,7 @@ async function prepareSeg(session=segSession()){
     mocks.loadSeg.mockResolvedValue(new ArrayBuffer(3));mocks.create.mockResolvedValue(session);
     expect(await send({type:'prepare-seg',requestId:100})).toMatchObject({success:true,result:true});return session;
 }
+const segSource=():ImageTextSegmentationSource=>({width:1,height:1,pixels:new Uint8ClampedArray([191,63,31,255])});
 
 describe('可选缓存 CTD Worker 端口',()=>{
     it('缺失只报告 false，不创建会话或读取输入；缓存异常归为不可重试协议错误',async()=>{
@@ -465,16 +491,19 @@ describe('可选缓存 CTD Worker 端口',()=>{
         expect(await send({type:'prepare-seg',requestId:102})).toMatchObject({errorKind:'protocol',error:'hash mismatch'});
         expect(await send({type:'prepare-seg',requestId:103})).toMatchObject({errorKind:'protocol',error:'cache unavailable'});
     });
-    it('固定模型仅懒创建一次，RGB输入原buffer，seg用float32乘法截断并转移owned bytes，所有张量均释放',async()=>{
+    it('固定模型仅懒创建一次，Worker从RGBA构造RGB张量，seg量化后转移owned bytes并释放所有张量',async()=>{
         const session=await prepareSeg(),output=segOutput();
         output.seg.data.set([0,1,.5,127.999/255,128/255,254.999/255]);session.run.mockResolvedValue(output);
-        const source=new Float32Array(3*1024*1024);source[0]=.75;
-        const result=await send({type:'segment',requestId:101,tensor:source});
+        const source=segSource(),before=source.pixels.slice();
+        const result=await send({type:'segment',requestId:101,source});
         const seg=result!.result as Uint8Array;
         expect(Array.from(seg.subarray(0,6))).toEqual([0,255,127,127,128,254]);
         expect(seg).toHaveLength(1024*1024);expect(seg.buffer).not.toBe(output.seg.data.buffer);
         expect(session.run).toHaveBeenCalledWith({images:mocks.inputs[0]});
-        expect(mocks.inputs[0].data).toBe(source);expect(mocks.inputs[0].data[0]).toBe(.75);
+        expect(source.pixels).toEqual(before);expect(mocks.inputs[0].data).toHaveLength(3*1024*1024);
+        expect(mocks.inputs[0].data[0]).toBe(Math.fround(191/255));
+        expect(mocks.inputs[0].data[1024*1024]).toBe(Math.fround(63/255));
+        expect(mocks.inputs[0].data[2*1024*1024]).toBe(Math.fround(31/255));
         expect(mocks.inputs[0].type).toBe('float32');expect(mocks.inputs[0].dims).toEqual([1,3,1024,1024]);
         for(const value of [...Object.values(output),...mocks.inputs])expect(value.dispose).toHaveBeenCalledOnce();
         expect(scope.postMessage.mock.calls.find(([message])=>message===result)![1]).toEqual([seg.buffer]);
@@ -505,14 +534,14 @@ describe('可选缓存 CTD Worker 端口',()=>{
         expect(await send({type:'prepare-seg',requestId:100})).toMatchObject({success:false,errorKind:'protocol'});
         expect(session.release).toHaveBeenCalledOnce();expect(session.run).not.toHaveBeenCalled();
     });
-    it.each(['absent','short','offset','shared','nan','negative','over'] as const)('%s输入不可推理，保持会话可重试',async fault=>{
-        const session=await prepareSeg();let input:Float32Array|undefined=new Float32Array(3*1024*1024);
-        if(fault==='absent')input=undefined;
-        if(fault==='short')input=new Float32Array(1);
-        if(fault==='offset')input=new Float32Array(new ArrayBuffer((3*1024*1024+1)*4),4);
-        if(fault==='shared')input=new Float32Array(new SharedArrayBuffer(3*1024*1024*4));
-        if(fault==='nan')input![0]=NaN;if(fault==='negative')input![0]=-.01;if(fault==='over')input![0]=1.01;
-        expect(await send({type:'segment',requestId:101,tensor:input})).toMatchObject({success:false,errorKind:'protocol'});
+    it.each(['absent','short','offset','shared','nan','negative','over'] as const)('%s原图不可推理，保持会话可重试',async fault=>{
+        const session=await prepareSeg();let source:ImageTextSegmentationSource|undefined=segSource();
+        if(fault==='short')source.pixels=new Uint8ClampedArray(1);
+        if(fault==='offset')source.pixels=new Uint8ClampedArray(new ArrayBuffer(5),1);
+        if(fault==='shared')source.pixels=new Uint8ClampedArray(new SharedArrayBuffer(4));
+        if(fault==='nan')source.width=NaN;if(fault==='negative')source.height=-1;if(fault==='over')source.width=8193;
+        if(fault==='absent')source=undefined;
+        expect(await send({type:'segment',requestId:101,source})).toMatchObject({success:false,errorKind:'protocol'});
         expect(session.run).not.toHaveBeenCalled();expect(mocks.inputs).toHaveLength(0);
     });
     it.each(['missing','extra','dtype','shape','data','length','nan','negative','over'] as const)('%s输出保留失败且释放unused blk/det和输入',async fault=>{
@@ -524,27 +553,228 @@ describe('可选缓存 CTD Worker 端口',()=>{
         if(fault==='length')outputs.seg.data=new Float32Array(2);
         if(fault==='nan')outputs.seg.data[0]=NaN;if(fault==='negative')outputs.seg.data[0]=-.1;if(fault==='over')outputs.seg.data[0]=1.1;
         session.run.mockResolvedValue(outputs);
-        expect(await send({type:'segment',requestId:101,tensor:new Float32Array(3*1024*1024)})).toMatchObject({success:false,errorKind:'protocol'});
+        expect(await send({type:'segment',requestId:101,source:segSource()})).toMatchObject({success:false,errorKind:'protocol'});
         expect(mocks.inputs[0].dispose).toHaveBeenCalledOnce();
         for(const value of Object.values(outputs))expect(value.dispose).toHaveBeenCalledOnce();
         if(fault==='missing')expect(originals[1].dispose).not.toHaveBeenCalled(); // ORT 未返回的对象不是 worker 所有。
     });
     it('run首因不被dispose故障覆盖，其他输出仍释放；成功后的清理故障也不可发布',async()=>{
-        const session=await prepareSeg(),source=new Float32Array(3*1024*1024);
+        const session=await prepareSeg(),source=segSource();
         session.run.mockRejectedValueOnce(new Error('native run'));
-        expect(await send({type:'segment',requestId:101,tensor:source})).toMatchObject({errorKind:'execution',error:'native run'});
+        expect(await send({type:'segment',requestId:101,source})).toMatchObject({errorKind:'execution',error:'native run'});
         expect(mocks.inputs[0].dispose).toHaveBeenCalledOnce();
         const output=segOutput();output.seg.data[0]=NaN;output.blk.dispose.mockImplementationOnce(()=>{throw new Error('dispose secondary');});session.run.mockResolvedValueOnce(output);
-        expect(await send({type:'segment',requestId:102,tensor:source})).toMatchObject({errorKind:'protocol',error:'图片分割概率无效'});
+        expect(await send({type:'segment',requestId:102,source})).toMatchObject({errorKind:'protocol',error:'图片分割概率无效'});
         expect(output.det.dispose).toHaveBeenCalledOnce();
         const valid=segOutput();valid.blk.dispose.mockImplementationOnce(()=>{throw new Error('dispose primary');});session.run.mockResolvedValueOnce(valid);
-        expect(await send({type:'segment',requestId:103,tensor:source})).toMatchObject({errorKind:'execution',error:'dispose primary'});expect(valid.det.dispose).toHaveBeenCalledOnce();
+        expect(await send({type:'segment',requestId:103,source})).toMatchObject({errorKind:'execution',error:'dispose primary'});expect(valid.det.dispose).toHaveBeenCalledOnce();
     });
 });
 
 it('缺失元数据必须协议拒绝；清理多故障也保留首个undefined并释放其余张量',async()=>{
-    const unknown=segSession();Object.assign(unknown,{inputMetadata:undefined});mocks.loadSeg.mockResolvedValue(new ArrayBuffer(1));mocks.create.mockResolvedValueOnce(unknown);
+    const unknown=segSession();unknown.release.mockRejectedValueOnce(new Error('release secondary'));Object.assign(unknown,{inputMetadata:undefined});mocks.loadSeg.mockResolvedValue(new ArrayBuffer(1));mocks.create.mockResolvedValueOnce(unknown);
     expect(await send({type:'prepare-seg',requestId:99})).toMatchObject({errorKind:'protocol'});expect(unknown.release).toHaveBeenCalledOnce();
     const session=await prepareSeg(),output=segOutput();output.blk.dispose.mockImplementationOnce(()=>{throw undefined;});output.seg.dispose.mockImplementationOnce(()=>{throw new Error('secondary');});session.run.mockResolvedValue(output);
-    expect(await send({type:'segment',requestId:101,tensor:new Float32Array(3*1024*1024)})).toMatchObject({errorKind:'execution',error:'undefined'});expect(output.det.dispose).toHaveBeenCalledOnce();
+    expect(await send({type:'segment',requestId:101,source:segSource()})).toMatchObject({errorKind:'execution',error:'undefined'});expect(output.det.dispose).toHaveBeenCalledOnce();
+});
+
+describe('Worker 协作取消消息协议', () => {
+    it('cancel 消息立即中止在途 recognize 与 inpaint 并回报 aborted，保留已加载会话', async () => {
+        const recPending = deferred<{results: []}>();
+        let recSignal: AbortSignal | undefined;
+        ocr.recognize.mockImplementationOnce((_img: string, options: {signal: AbortSignal}) => {
+            recSignal = options.signal;
+            options.signal.addEventListener('abort', () => recPending.reject(new DOMException('已取消', 'AbortError')), {once: true});
+            return recPending.promise;
+        });
+        await send({requestId: 201, type: 'recognize', image: 'page'});
+        expect(recSignal?.aborted).toBe(false);
+        scope.onmessage!({data: {type: 'cancel', requestId: 201, cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        await flush();
+        expect(recSignal?.aborted).toBe(true);
+        expect(terminal().find(m => m.requestId === 201)).toMatchObject({requestId: 201, success: false, aborted: true});
+        // 取消未知 requestId 安全忽略，不影响后续任务。
+        scope.onmessage!({data: {type: 'cancel', requestId: 9999, cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        const inpaintPending = deferred<Float32Array>();
+        painter.run.mockImplementationOnce((_patch: unknown, signal: AbortSignal) => {
+            signal.addEventListener('abort', () => inpaintPending.reject(new DOMException('已取消', 'AbortError')), {once: true});
+            return inpaintPending.promise;
+        });
+        await send({requestId: 202, type: 'inpaint', patch: {image: new Float32Array(3), mask: new Float32Array(1), width: 1, height: 1}});
+        scope.onmessage!({data: {type: 'cancel', requestId: 202, cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        await flush();
+        expect(terminal().find(m => m.requestId === 202)).toMatchObject({requestId: 202, success: false, aborted: true});
+        // 协作取消后同一模型会话仍可直接服务下一请求，不重新创建。
+        expect(await send({requestId: 203, type: 'recognize', image: 'next'})).toMatchObject({requestId: 203, success: true});
+        expect(mocks.createOcr).toHaveBeenCalledOnce();
+    });
+
+    it('排队期间收到 cancel 跳过识别、修补与分割执行，算子执行中取消也释放全部张量且不发布结果', async () => {
+        const blocker = deferred<{results: []}>();
+        ocr.recognize.mockReturnValueOnce(blocker.promise);
+        await send({requestId: 301, type: 'recognize', image: 'busy'});
+        scope.onmessage!({data: {requestId: 302, type: 'recognize', image: 'queued', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 303, type: 'inpaint', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 304, type: 'segment', source: segSource(), cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 302, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 303, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 304, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        // 模拟 301 在完成后但尚未发送前被取消，不转移已废弃结果。
+        scope.onmessage!({data: {requestId: 301, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        blocker.resolve({results: []});
+        await flush();
+        for (const id of [301, 302, 303, 304]) {
+            expect(terminal().find(m => m.requestId === id)).toMatchObject({requestId: id, success: false, aborted: true});
+        }
+        expect(ocr.recognize).toHaveBeenCalledOnce();
+        expect(painter.run).not.toHaveBeenCalled();
+
+        // CTD segment 在 session.run 返回前取消，应释放所有输出与输入张量并回报 aborted。
+        const session = await prepareSeg();
+        const segRun = deferred<ReturnType<typeof segOutput>>();
+        const output = segOutput();
+        session.run.mockReturnValueOnce(segRun.promise);
+        await send({requestId: 305, type: 'segment', source: segSource()});
+        scope.onmessage!({data: {requestId: 305, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        segRun.resolve(output);
+        await flush();
+        expect(terminal().find(m => m.requestId === 305)).toMatchObject({requestId: 305, success: false, aborted: true, errorKind: 'execution'});
+        for (const value of Object.values(output)) expect(value.dispose).toHaveBeenCalledOnce();
+
+        // 若取消期间发生非 AbortError 的真实故障，仍报告 aborted 为 undefined 以便客户端重建。
+        const crashPending = deferred<{results: []}>();
+        ocr.recognize.mockReturnValueOnce(crashPending.promise);
+        await send({requestId: 306, type: 'recognize', image: 'crash'});
+        scope.onmessage!({data: {requestId: 306, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        crashPending.reject(new Error('GPU device lost'));
+        await flush();
+        expect(terminal().find(m => m.requestId === 306)).toEqual({requestId: 306, success: false, error: 'GPU device lost'});
+    });
+
+    it('排队取消在懒加载模型前即刻退出，创建中取消与 pace 等待取消不进入推理，回退损毁自动清理并可重建', async () => {
+        // 1. 尚未加载任何模型时，排队期间取消 recognize / inpaint / segment 不应触发任何模型创建。
+        const gate = deferred<typeof ocr>();
+        mocks.createOcr.mockReturnValueOnce(gate.promise);
+        await send({requestId: 401, type: 'prepare-ocr'});
+        scope.onmessage!({data: {requestId: 402, type: 'recognize', image: 'q', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 403, type: 'inpaint', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        scope.onmessage!({data: {requestId: 404, type: 'segment', source: segSource(), cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        for (const id of [402, 403, 404]) {
+            scope.onmessage!({data: {requestId: id, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        }
+        gate.resolve(ocr);
+        await flush();
+        expect(mocks.createOcr).toHaveBeenCalledOnce();
+        expect(mocks.createPainter).not.toHaveBeenCalled();
+        expect(mocks.loadSeg).not.toHaveBeenCalled();
+        for (const id of [402, 403, 404]) {
+            expect(terminal().find(m => m.requestId === id)).toMatchObject({requestId: id, success: false, aborted: true});
+        }
+
+        // 2. 创建期间收到 cancel 跳过推理（覆盖 post-create 中止检查）。
+        await send({requestId: 405, type: 'dispose-ocr'});
+        const slowOcr = deferred<typeof ocr>(), slowPainter = deferred<typeof painter>(), slowSeg = deferred<ArrayBuffer>();
+        mocks.createOcr.mockReturnValueOnce(slowOcr.promise);
+        await send({requestId: 406, type: 'recognize', image: 'mid-create'});
+        scope.onmessage!({data: {requestId: 406, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        slowOcr.resolve(ocr); await flush();
+        expect(terminal().find(m => m.requestId === 406)).toMatchObject({success: false, aborted: true});
+        expect(ocr.recognize).not.toHaveBeenCalled();
+
+        mocks.createPainter.mockReturnValueOnce(slowPainter.promise);
+        await send({requestId: 407, type: 'inpaint'});
+        scope.onmessage!({data: {requestId: 407, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        slowPainter.resolve(painter); await flush();
+        expect(terminal().find(m => m.requestId === 407)).toMatchObject({success: false, aborted: true});
+        expect(painter.run).not.toHaveBeenCalled();
+
+        mocks.loadSeg.mockReturnValueOnce(slowSeg.promise);
+        const segSess = segSession();
+        mocks.create.mockResolvedValueOnce(segSess);
+        await send({requestId: 408, type: 'segment', source: segSource()});
+        scope.onmessage!({data: {requestId: 408, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        slowSeg.resolve(new ArrayBuffer(3)); await flush();
+        expect(terminal().find(m => m.requestId === 408)).toMatchObject({success: false, aborted: true, errorKind: 'execution'});
+        expect(segSess.run).not.toHaveBeenCalled();
+
+        // 3. segment 在 paceLocalInference 排队期间取消，不调用 session.run 且释放输入张量。
+        const resources = await import('@/src/shared/onnx/resources');
+        const paceBlocker = deferred<void>();
+        const hold = resources.paceLocalInference(() => paceBlocker.promise);
+        const inputsBefore = mocks.inputs.length;
+        await send({requestId: 409, type: 'segment', source: segSource()});
+        scope.onmessage!({data: {requestId: 409, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        paceBlocker.resolve(); await hold; await flush();
+        expect(segSess.run).not.toHaveBeenCalled();
+        expect(mocks.inputs[inputsBefore].dispose).toHaveBeenCalledOnce();
+        expect(terminal().find(m => m.requestId === 409)).toMatchObject({success: false, aborted: true, errorKind: 'execution'});
+
+        // 4. OCR 与 inpaint 回退中途损毁时通过 onBroken 清理对应端口，下一请求自动重建（即使 destroy/release 抛错）。
+        await send({requestId: 410, type: 'dispose-ocr'});
+        await send({requestId: 411, type: 'dispose-inpaint'});
+        let triggerOcrBroken!: () => void, triggerPainterBroken!: () => void;
+        const ocrCallsBefore = mocks.createOcr.mock.calls.length;
+        const recPending = deferred<{results: []}>();
+        mocks.createOcr.mockImplementationOnce(async (_s, _p, onBroken: () => void) => {
+            triggerOcrBroken = onBroken;
+            return ocr;
+        });
+        ocr.recognize.mockImplementationOnce((_img: string, options: {signal: AbortSignal}) => {
+            options.signal.addEventListener('abort', () => {
+                triggerOcrBroken();
+                recPending.reject(new DOMException('已取消', 'AbortError'));
+            }, {once: true});
+            return recPending.promise;
+        });
+        ocr.destroy.mockRejectedValueOnce(new Error('broken destroy'));
+        await send({requestId: 413, type: 'recognize', image: 'mid-fallback-abort'});
+        scope.onmessage!({data: {requestId: 413, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        await flush();
+        expect(terminal().find(m => m.requestId === 413)).toMatchObject({success: false, aborted: true});
+        // ocr 已被清空，下一请求重新调用 createOcr。
+        expect(await send({requestId: 414, type: 'recognize', image: 'fresh'})).toMatchObject({success: true});
+        expect(mocks.createOcr.mock.calls.length).toBe(ocrCallsBefore + 2);
+
+        const paintPending = deferred<Float32Array>();
+        const painterCallsBefore = mocks.createPainter.mock.calls.length;
+        mocks.createPainter.mockImplementationOnce(async (_s, _p, onBroken: () => void) => {
+            triggerPainterBroken = onBroken;
+            return painter;
+        });
+        painter.run.mockImplementationOnce((_patch: unknown, signal: AbortSignal) => {
+            signal.addEventListener('abort', () => {
+                triggerPainterBroken();
+                paintPending.reject(new DOMException('已取消', 'AbortError'));
+            }, {once: true});
+            return paintPending.promise;
+        });
+        painter.release.mockRejectedValueOnce(new Error('broken release'));
+        await send({requestId: 415, type: 'inpaint'});
+        scope.onmessage!({data: {requestId: 415, type: 'cancel', cpu: false}} as MessageEvent<MangaInferenceMessage>);
+        await flush();
+        expect(terminal().find(m => m.requestId === 415)).toMatchObject({success: false, aborted: true});
+        expect(await send({requestId: 416, type: 'inpaint'})).toMatchObject({success: true});
+        expect(mocks.createPainter.mock.calls.length).toBe(painterCallsBefore + 2);
+    });
+
+    it('转发 Worker 内下载状态并在资源或存储配额错误时标记 errorKind 为 asset', async () => {
+        // 尚无当前请求时忽略空闲下载事件。
+        const snap = {phase: 'downloading' as const, file: 'lama-manga-dynamic.onnx', loaded: 100, total: 1000, source: 'huggingface.co'};
+        mocks.downloadListener?.(snap);
+        expect(scope.postMessage).not.toHaveBeenCalled();
+
+        mocks.createPainter.mockImplementationOnce(async () => {
+            mocks.downloadListener?.(snap);
+            mocks.downloadListener?.(undefined);
+            throw new MockMangaModelAssetError('模型下载未完成');
+        });
+        const assetFail = await send({requestId: 501, type: 'prepare-inpaint'});
+        expect(scope.postMessage).toHaveBeenCalledWith({requestId: 501, download: snap}, []);
+        expect(scope.postMessage).toHaveBeenCalledWith({requestId: 501, download: null}, []);
+        expect(assetFail).toEqual({requestId: 501, success: false, error: '模型下载未完成', errorKind: 'asset'});
+
+        mocks.createOcr.mockRejectedValueOnce(new DOMException('存储空间不足', 'QuotaExceededError'));
+        const quotaFail = await send({requestId: 502, type: 'prepare-ocr'});
+        expect(quotaFail).toEqual({requestId: 502, success: false, error: '存储空间不足', errorKind: 'asset'});
+    });
 });

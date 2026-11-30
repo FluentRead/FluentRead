@@ -40,17 +40,33 @@ vi.mock('@huggingface/transformers', () => ({...workerMocks,
     },
 }));
 const wasmMocks = vi.hoisted(() => ({
+    assertOnnxWasmRuntimeSupported: vi.fn(),
     configureOnnxWasmBackend: vi.fn(),
-    withCompressedWasmBinary: (_backend: unknown, _url: string, initialize: () => Promise<unknown>) => initialize(),
+    withCompressedWasmBinary: vi.fn((_backend: unknown, _url: string, initialize: () => Promise<unknown>) => initialize()),
+    resolveWasmPaths: vi.fn(),
 }));
 
-vi.mock('@/src/shared/onnx/wasmBinary', () => wasmMocks);
+vi.mock('@/src/shared/onnx/wasmBinary', async () => {
+    const actual = await vi.importActual<typeof import('@/src/shared/onnx/wasmBinary')>('@/src/shared/onnx/wasmBinary');
+    return {
+        ...actual,
+        assertOnnxWasmRuntimeSupported: wasmMocks.assertOnnxWasmRuntimeSupported,
+        configureOnnxWasmBackend: wasmMocks.configureOnnxWasmBackend,
+        withCompressedWasmBinary: wasmMocks.withCompressedWasmBinary,
+        resolveOnnxWasmAssetPaths: (...args: Parameters<typeof actual.resolveOnnxWasmAssetPaths>) => (
+            wasmMocks.resolveWasmPaths.getMockImplementation() ? wasmMocks.resolveWasmPaths(...args) : actual.resolveOnnxWasmAssetPaths(...args)
+        ),
+    };
+});
 const webGpuMocks = vi.hoisted(() => ({
     probeWebGpu: vi.fn(async () => ({available: false, info: ''})),
 }));
 
 vi.mock('@/src/shared/onnx/webgpu', () => webGpuMocks);
-const modelCacheMocks = vi.hoisted(() => ({cacheVideoAiQ8ModelFiles: vi.fn(async () => undefined)}));
+const modelCacheMocks = vi.hoisted(() => ({
+    cacheVideoAiQ8ModelFiles: vi.fn(async () => undefined),
+    createVideoAiModelCache: vi.fn(async (): Promise<any> => ({cache: {}, localCache: {}})),
+}));
 vi.mock('@/src/features/video-subtitle/offscreen/modelCache', () => ({
     VIDEO_AI_MODEL_REMOTE_HOST: 'https://modelscope.cn',
     VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE: 'models/{model}/resolve/{revision}/',
@@ -85,6 +101,33 @@ async function loadProtocolWorker(transcriber: any, backend: 'webgpu' | 'wasm' =
 }
 
 describe('视频 AI Worker timestamp parser', () => {
+    it('语言检测在部分语言 token 为非有限值时保留有效候选并归一化置信度', () => {
+        expect(chooseWhisperSourceLanguage({data: new Float32Array([1, NaN, Infinity]), dims: [1, 1, 3]},
+            {isMultilingual: true, langToId: {'<|en|>': 0, '<|ja|>': 1, '<|ko|>': 2}}))
+            .toEqual({language: 'en', confidence: 1});
+    });
+    it('continues its single-consumer queue after a detached response port rejects both replies for a task', async () => {
+        const scope=await loadProtocolWorker(vi.fn());
+        try {
+            scope.postMessage.mockImplementationOnce(()=>{throw new Error('success channel closed');}).mockImplementationOnce(()=>{throw new Error('error channel closed');});
+            scope.onmessage({data:{requestId:1,type:'prepare',model:'tiny'}});
+            await waitForWorkerMessages(scope,2);expect(scope.postMessage).toHaveBeenCalledTimes(2);
+            scope.onmessage({data:{requestId:2,type:'prepare',model:'tiny'}});
+            await waitForWorkerMessages(scope,3);expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({requestId:2,success:true}));
+            expect(workerMocks.pipeline).toHaveBeenCalledOnce();
+        } finally {vi.unstubAllGlobals();}
+    });
+    it('gives Transformers the shared cache while disabling duplicate browser and filesystem writes', async () => {
+        const cache = {match: vi.fn(), put: vi.fn()};
+        modelCacheMocks.createVideoAiModelCache.mockResolvedValueOnce({cache, localCache: {}, sharedCache: cache});
+        const scope = await loadProtocolWorker(vi.fn());
+        try {
+            scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'tiny'}});
+            await waitForWorkerMessages(scope, 1);
+            expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, model: 'tiny'}));
+            expect(workerMocks.env).toMatchObject({useCustomCache: true, customCache: cache, useBrowserCache: false, useFSCache: false});
+        } finally {vi.unstubAllGlobals();}
+    });
     it('rejects a malformed correlated command before loading a model and still accepts a later valid preparation', async () => {
         const scope = await loadProtocolWorker(vi.fn());
         try {
@@ -219,6 +262,14 @@ describe('视频 AI Worker timestamp parser', () => {
             scope.onmessage({data: {requestId: 1, type: 'prepare'}});
             await waitForWorkerMessages(scope, 1);
             expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 1, success: false, error: 'CPU initialization failed', retryWithCpu: true});
+        } finally {vi.unstubAllGlobals();}
+
+        const singleScope = await loadProtocolWorker(vi.fn());
+        workerMocks.pipeline.mockRejectedValue('Single-thread raw error');
+        try {
+            singleScope.onmessage({data: {requestId: 1, type: 'prepare'}});
+            await waitForWorkerMessages(singleScope, 1);
+            expect(singleScope.postMessage).toHaveBeenLastCalledWith({requestId: 1, success: false, error: 'Single-thread raw error'});
         } finally {vi.unstubAllGlobals();}
     });
 
@@ -499,8 +550,8 @@ describe('视频 AI Worker timestamp parser', () => {
         expect(wasmMocks.configureOnnxWasmBackend).toHaveBeenCalledWith(
             workerMocks.env.backends.onnx.wasm,
             expect.objectContaining({
-                mjs: expect.stringContaining('ort-wasm-simd-threaded.asyncify.mjs'),
-                wasm: expect.stringContaining('ort-wasm-simd-threaded.asyncify.wasm'),
+                mjs: expect.stringContaining('ort-wasm-simd-threaded.jspi.mjs'),
+                wasm: expect.stringContaining('ort-wasm-simd-threaded.jspi.wasm'),
             }),
         );
         const send = (requestId: number, languageSessionKey: string) => scope.onmessage?.({data: {
@@ -583,11 +634,11 @@ describe('视频 AI Worker timestamp parser', () => {
             const processed = await transcriber.processor(_audio);
             expect(processed.input_features.disposed).toBe(false);
             if (outcome === 'decoder-failure') throw new Error('decoder failure');
-            await new Promise(resolve => setTimeout(resolve, 3));
+            await new Promise(resolve => setTimeout(resolve, 5));
             return {text: 'A new sentence.', chunks: [{timestamp: [0, 1], text: 'A new sentence.'}]};
         });
         transcriber.processor = vi.fn(async () => {
-            await new Promise(resolve => setTimeout(resolve, 3));
+            await new Promise(resolve => setTimeout(resolve, 5));
             const feature = new workerMocks.Tensor('float32', new Float32Array([0]), [1, 80, 3000]);
             const disposal = vi.spyOn(feature, 'dispose');
             if (outcome === 'feature-cleanup-failure') disposal.mockImplementation(() => {
@@ -651,7 +702,7 @@ describe('视频 AI Worker timestamp parser', () => {
         }
     });
 
-    it('auto 异常重复重试建立新的特征租约，首窗张量已释放且第二窗不跨用', async () => {
+    it('auto 异常重复重试复用已检出语种而不重复检测语言，首窗张量在重试前已释放', async () => {
         vi.resetModules();
         const scope = createWorkerScope();
         vi.stubGlobal('self', scope);
@@ -659,13 +710,17 @@ describe('视频 AI Worker timestamp parser', () => {
         webGpuMocks.probeWebGpu.mockResolvedValue({available: false, info: ''});
         const features: any[] = [], encoders: any[] = [];
         const transcriber: any = vi.fn(async (audio, options) => {
-            const processed = await transcriber.processor(audio);
-            expect(processed.input_features).toBe(features.at(-1));
-            expect(processed.input_features.disposed).toBe(false);
-            expect(options.encoder_outputs).toBe(encoders.at(-1));
-            if (features.length === 1) return {text: 'Repeated phrase. '.repeat(10), chunks: []};
+            if (transcriber.mock.calls.length === 1) {
+                const processed = await transcriber.processor(audio);
+                expect(processed.input_features).toBe(features[0]);
+                expect(processed.input_features.disposed).toBe(false);
+                expect(options.encoder_outputs).toBe(encoders[0]);
+                return {text: 'Repeated phrase. '.repeat(10), chunks: []};
+            }
             expect(features[0].disposed).toBe(true);
             expect(encoders[0].disposed).toBe(true);
+            expect(options).toMatchObject({language: 'en', no_repeat_ngram_size: 4, repetition_penalty: 1.15});
+            expect(options.encoder_outputs).toBeUndefined();
             return {text: 'A recovered original sentence.', chunks: []};
         });
         transcriber.processor = vi.fn(async () => {
@@ -692,13 +747,41 @@ describe('视频 AI Worker timestamp parser', () => {
             (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
             scope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'base', sourceLanguage: 'auto', audio: new Float32Array(16_000).fill(.04)}});
             await waitForWorkerMessages(scope, 1);
-            expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, text: 'A recovered original sentence.'}));
-            expect(originalProcessor).toHaveBeenCalledTimes(2);
+            expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+                success: true,
+                text: 'A recovered original sentence.',
+                detectedLanguage: 'en',
+                encoderReuse: true,
+            }));
+            expect(originalProcessor).toHaveBeenCalledTimes(1);
+            expect(transcriber.model).toHaveBeenCalledTimes(1);
+            expect(transcriber.model._prepare_encoder_decoder_kwargs_for_generation).toHaveBeenCalledTimes(1);
             expect(transcriber).toHaveBeenCalledTimes(2);
             expect(transcriber.processor).toBe(originalProcessor);
-            expect(features).toHaveLength(2);
-            expect(features.every(tensor => tensor.disposed && tensor.dispose.mock.calls.length === 1)).toBe(true);
-            expect(encoders.every(tensor => tensor.disposed)).toBe(true);
+            expect(features).toHaveLength(1);
+            expect(features[0].disposed).toBe(true);
+            expect(features[0].dispose).toHaveBeenCalledOnce();
+            expect(encoders).toHaveLength(1);
+            expect(encoders[0].disposed).toBe(true);
+        } finally {vi.unstubAllGlobals();}
+    });
+
+    it('多线程 WASM 下异常重复和配置错误不触发 retryWithCpu，真实推理故障才请求单线程重试', async () => {
+        const repeated = '全套 不' + '吻'.repeat(50);
+        const transcriber: any = vi.fn(async () => ({text: repeated, chunks: []}));
+        const scope = await loadProtocolWorker(transcriber);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 4});
+        vi.stubGlobal('crossOriginIsolated', true);
+        try {
+            scope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'tiny', sourceLanguage: 'zh', audio: new Float32Array(64_000).fill(0.04)}});
+            await waitForWorkerMessages(scope, 1);
+            expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: false, error: expect.stringContaining('异常重复')}));
+            expect(scope.postMessage.mock.calls.at(-1)?.[0]).not.toHaveProperty('retryWithCpu');
+
+            transcriber.mockRejectedValueOnce(new Error('WASM pthread runtime failed'));
+            scope.onmessage({data: {requestId: 2, type: 'transcribe', model: 'tiny', sourceLanguage: 'zh', audio: new Float32Array(64_000).fill(0.04)}});
+            await waitForWorkerMessages(scope, 2);
+            expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 2, success: false, error: 'WASM pthread runtime failed', retryWithCpu: true});
         } finally {vi.unstubAllGlobals();}
     });
 
@@ -1098,5 +1181,30 @@ describe('视频 AI Worker timestamp parser', () => {
     });
     it('对非法音频时长和非字符串文本返回空结果', () => {
         expect(parseWhisperChunkTimestamps([{timestamp: [0, 1], text: 123}], Number.NaN)).toEqual([]);
+    });
+
+    it('原始 .wasm 跳过 withCompressedWasmBinary 以启用流式编译，仅 .gz 资源才调用解压注入', async () => {
+        wasmMocks.withCompressedWasmBinary.mockClear();
+        wasmMocks.resolveWasmPaths.mockReset();
+        const rawScope = await loadProtocolWorker(vi.fn());
+        try {
+            rawScope.onmessage({data: {requestId: 1, type: 'prepare', model: 'tiny'}});
+            await waitForWorkerMessages(rawScope, 1);
+            expect(rawScope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({requestId: 1, success: true}));
+            expect(wasmMocks.withCompressedWasmBinary).not.toHaveBeenCalled();
+
+            wasmMocks.resolveWasmPaths.mockImplementation(() => ({
+                mjs: 'chrome-extension://test/fluent-read-ai/ort-wasm.mjs',
+                wasm: 'chrome-extension://test/fluent-read-ai/ort-wasm.wasm.gz',
+            }));
+            const gzScope = await loadProtocolWorker(vi.fn());
+            gzScope.onmessage({data: {requestId: 2, type: 'prepare', model: 'tiny'}});
+            await waitForWorkerMessages(gzScope, 1);
+            expect(gzScope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({requestId: 2, success: true}));
+            expect(wasmMocks.withCompressedWasmBinary).toHaveBeenCalledOnce();
+        } finally {
+            wasmMocks.resolveWasmPaths.mockReset();
+            vi.unstubAllGlobals();
+        }
     });
 });

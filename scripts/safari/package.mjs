@@ -30,6 +30,7 @@ export function verifySafariManifest(manifest) {
         && Object.keys(manifest.background).every(key => key === 'persistent' || key === 'page'),
     'Safari 产物必须使用独立显式 UTF-8 后台页，不能使用自动 scripts 或 service_worker');
     assert(manifest.browser_specific_settings?.safari?.strict_min_version === '26.0', 'Safari 最低版本必须为 26.0');
+    assert(!Object.hasOwn(manifest, 'minimum_chrome_version'), 'Safari 清单不能包含 Chromium minimum_chrome_version');
     assert(!manifest.browser_specific_settings?.gecko && !manifest.oauth2 && !manifest.key, 'Safari 清单不能包含 Firefox/Chrome 身份字段');
     const permissions = manifest.permissions ?? [];
     for (const permission of ['storage', 'alarms', 'declarativeNetRequestWithHostAccess', '<all_urls>']) {
@@ -45,6 +46,9 @@ export function verifySafariManifest(manifest) {
         && optional.every(permission => optionalProviderOrigins.includes(permission)),
     'Safari optional_permissions 必须与免费服务目录的精确域集合一致，不能缺少、重复或扩大授权范围');
     assert(manifest.content_scripts?.length > 0, 'Safari 产物缺少网页内容脚本');
+    const warResources = (manifest.web_accessible_resources ?? []).flatMap(rule =>
+        typeof rule === 'string' ? [rule] : Array.isArray(rule?.resources) ? rule.resources : []);
+    assert(warResources.includes('content-scripts/chunks/*.js'), 'Safari 清单必须在 web_accessible_resources 中公开 content-scripts/chunks/*.js');
     assert(manifest.browser_action?.default_popup, 'Safari 产物缺少扩展菜单入口');
     return manifest;
 }
@@ -99,17 +103,45 @@ export async function verifySafariBuild(directory) {
     assert(/^<!doctype html>\s*<html>\s*<head>\s*<meta charset="utf-8">\s*<\/head>\s*<body>\s*<script src="\.\/background\.js"><\/script>\s*<\/body>\s*<\/html>\s*$/u.test(page),
         'Safari 后台页必须仅加载包内 ./background.js，不能包含额外脚本或节点');
     const scripts = ['background.js'];
+    const domPage = utf8.decode(await readFile(await artifactPath(absolute, 'offscreen.html')));
+    const domScripts = [...domPage.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gu)];
+    assert(domScripts.length === 1 && /\btype="module"/u.test(domScripts[0][1]) && !domScripts[0][2].trim(),
+        'Safari DOM 页面必须仅加载一个包内模块脚本');
+    const domSource = /\bsrc="([^"]+)"/u.exec(domScripts[0][1]);
+    assert(domSource, 'Safari DOM 页面缺少模块脚本引用');
+    const sharedEsmEntries = [
+        'content-scripts/chunks/content.esm.js',
+        'content-scripts/chunks/supportedFrame.esm.js',
+        'content-scripts/chunks/neteaseMailFrame.esm.js',
+        'content-scripts/chunks/videoSubtitleFrame.esm.js',
+    ];
     const references = [
         manifest.background.page,
         ...scripts,
+        'offscreen.html',
+        domSource[1].replace(/^\//u, ''),
         manifest.browser_action.default_popup,
         ...(manifest.options_ui?.page === undefined ? [] : [manifest.options_ui.page]),
         ...manifest.content_scripts.flatMap(entry => [...(entry.js ?? []), ...(entry.css ?? [])]),
+        ...sharedEsmEntries,
     ];
     for (const file of references) await readFile(await artifactPath(absolute, file));
+    const chunksDir = path.join(absolute, 'content-scripts', 'chunks');
+    for (const esmEntry of sharedEsmEntries) {
+        const entrySource = utf8.decode(await readFile(await artifactPath(absolute, esmEntry)));
+        assert(/(?:export\s*\{[^}]*\b__fluentReadBoot\b[^}]*\}|export\s+(?:async\s+)?function\s+__fluentReadBoot\b)/u.test(entrySource),
+            `Safari 共享内容脚本 ESM 入口缺少 __fluentReadBoot 导出：${esmEntry}`);
+    }
+    for (const entry of await readdir(chunksDir, {withFileTypes: true})) {
+        if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+        const source = utf8.decode(await readFile(await artifactPath(absolute, `content-scripts/chunks/${entry.name}`)));
+        assert(!source.includes(':html:wxt:'), `Safari 共享内容脚本 chunk 残留错误事件命名空间 :html:wxt:（content-scripts/chunks/${entry.name}）`);
+    }
+    const supportedEsm = utf8.decode(await readFile(await artifactPath(absolute, 'content-scripts/chunks/supportedFrame.esm.js')));
+    assert(/\.getURL\s*\(\s*(["'`])\/?content-scripts\/supportedFrame\.css\1\s*\)/u.test(supportedEsm),
+        'Safari 共用子 frame ESM 入口缺少 supportedFrame.css 加载引用');
     const background = utf8.decode(await readFile(await artifactPath(absolute, scripts[0])));
     assert(background.includes('__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:safari:mv2__'), '后台缺少 Safari/MV2 能力标记，请勿复制 Chrome 或 Firefox 产物');
-    assert(!existsSync(path.join(absolute, 'offscreen.html')), 'Safari 产物不能包含 Chromium/Firefox 专用 Offscreen 页面');
     return {
         extension: absolute,
         version: manifest.version,

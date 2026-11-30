@@ -109,6 +109,32 @@ describe('划词翻译挂载生命周期', () => {
         }
     });
 
+    it('host 挂在 html 下时替换 body 也会复核来源，仅新增节点不复核', async () => {
+        const {document, window} = parseHTML('<html><body><p>Original article</p></body></html>');
+        const host = document.createElement('fluent-read-selection-translator-ui');
+        document.documentElement.appendChild(host);
+        vi.stubGlobal('MutationObserver', window.MutationObserver);
+        const revalidateSource = vi.fn();
+        const instance = {revalidateSource, translateExplicitRange: vi.fn(() => true)};
+        mocks.createVueShadowUi.mockResolvedValueOnce({...ui(instance), shadowHost: host});
+        mocks.createModalDialogHostController.mockReturnValue({placeForRange: vi.fn(), dispose: vi.fn()});
+        const runtime = await import('@/src/features/selection-translation/content/runtime');
+        try {
+            expect(await runtime.mountSelectionTranslator({} as never)).toBe(instance);
+            expect(runtime.translateSelectionFromRange({} as Range)).toBe(true);
+            document.documentElement.appendChild(document.createElement('div'));
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(revalidateSource).not.toHaveBeenCalled();
+            const replacement = document.createElement('body');
+            document.body.replaceWith(replacement);
+            await vi.waitFor(() => expect(revalidateSource).toHaveBeenCalledOnce());
+            expect(host.parentNode).toBe(document.documentElement);
+        } finally {
+            runtime.unmountSelectionTranslator();
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('持续删除只自动恢复两次，新选区允许恢复，禁用或上下文失效后停止恢复', async () => {
         const {document, window} = parseHTML('<html><body><p>Selected text</p></body></html>');
         const host = document.createElement('fluent-read-selection-translator-ui');
@@ -370,6 +396,32 @@ describe('划词翻译挂载生命周期', () => {
 });
 
 describe('圈选翻译按需挂载生命周期', () => {
+    it('shares an unfinished UI mount across simultaneous context menu activations', async () => {
+        const pending = pendingUi(), beginSelection = vi.fn(() => true);
+        const mountedUi = ui({beginSelection});
+        mocks.createVueShadowUi.mockReturnValueOnce(pending.promise);
+        const runtime = await import('@/src/features/area-translation/public');
+        const {startAreaTranslationFromContextMenu} = await import('@/src/features/area-translation/content/contextMenuBridge');
+        runtime.mountAreaTranslator({} as never);
+        const first = startAreaTranslationFromContextMenu(), second = startAreaTranslationFromContextMenu();
+        expect(mocks.createVueShadowUi).toHaveBeenCalledOnce();
+        pending.resolve(mountedUi);
+        await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+        expect(beginSelection).toHaveBeenCalledTimes(2);
+        runtime.unmountAreaTranslator();
+        expect(mountedUi.remove).toHaveBeenCalledOnce();
+    });
+    it('reports a rejected lazy mount once and permits a later shortcut to retry', async () => {
+        const failure=new Error('shadow UI creation failed'),error=vi.spyOn(console,'error').mockImplementation(()=>undefined);
+        const beginSelection=vi.fn(()=>true);mocks.createVueShadowUi.mockRejectedValueOnce(failure).mockResolvedValueOnce(ui({beginSelection}));
+        const listen=vi.spyOn(document,'addEventListener'),runtime=await import('@/src/features/area-translation/public');
+        try {
+            runtime.mountAreaTranslator({} as never);const key=listen.mock.calls.find(([type])=>type==='keydown')![1] as (event:KeyboardEvent)=>void;
+            mocks.shouldStartAreaTranslationFromHotkey.mockReturnValue(true);const event={preventDefault:vi.fn()} as unknown as KeyboardEvent;
+            key(event);await vi.waitFor(()=>expect(error).toHaveBeenCalledWith('[FluentRead] 圈选翻译挂载失败',failure));
+            key(event);await vi.waitFor(()=>expect(beginSelection).toHaveBeenCalledOnce());expect(mocks.createVueShadowUi).toHaveBeenCalledTimes(2);
+        } finally {runtime.unmountAreaTranslator();error.mockRestore();listen.mockRestore();}
+    });
     it('可信快捷键由入口启动覆盖层，未匹配手势不创建 UI', async () => {
         const beginSelection = vi.fn().mockReturnValue(true);
         mocks.createVueShadowUi.mockResolvedValue(ui({beginSelection}));

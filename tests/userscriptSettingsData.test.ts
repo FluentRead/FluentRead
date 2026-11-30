@@ -5,16 +5,16 @@ import {inflateWithPako} from '@/userscript/pakoBundled';
 import {decodeUserscriptData} from '@/userscript/dataEncoding';
 import {gzipUserscriptBuildData} from '@/userscript/buildGzip';
 import ts from 'typescript';
-import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {createUserscriptSettingsDataPlugin} from '@/userscript/settingsDataPlugin';
 
 const root = process.cwd();
 const tables = [
     ['src/core/harness/promptLocales.ts', 'HARNESS_TRANSLATED_PROMPTS'],
-    ['src/core/config/catalog.ts', 'localizedTargetLanguageLabels'],
+    ['src/core/config/catalog/targetLanguageLabels.ts', 'localizedTargetLanguageLabels'],
     ['src/core/config/translationAppearance.ts', 'TRANSLATION_STYLE_PRESETS'],
-    ['src/core/config/catalog.ts', 'multilingualTargetLanguageLabels'],
-    ['src/core/config/catalog.ts', 'englishTargetLanguageLabels'],
+    ['src/core/config/catalog/targetLanguageLabels.ts', 'multilingualTargetLanguageLabels'],
+    ['src/core/config/catalog/targetLanguageLabels.ts', 'englishTargetLanguageLabels'],
     ['src/core/config/interfaceAppearance.ts', 'interfaceSkinOptions'],
     ['src/core/config/interfaceAppearance.ts', 'interfaceFontOptions'],
     ['src/core/config/interfaceAppearance.ts', 'popupModuleOptions'],
@@ -30,7 +30,6 @@ const tables = [
     ['src/features/image-translation/ocrLanguages.ts', 'IMAGE_OCR_LANGUAGE_PACKS'],
     ['src/core/config/selectionPreview.ts', 'learningPreviewAnswers'],
     ['src/ui/translationLoadingIndicator.ts', 'HOST_IMPORTANT_STYLES'],
-    ['src/features/settings/model/navigation.ts', 'STATIC_NAVIGATION_GROUPS'],
 ] as const;
 
 function transform(code: string, id = resolve(root, tables[0][0]), enabled = true, fullOptions = true) {
@@ -83,20 +82,17 @@ describe('standalone static settings data representation', () => {
             .replace(/import \{decodeUserscriptData as __fluentreadDecodeSettingsData\} from '@\/userscript\/dataEncoding';\n/u, '')).toBe(source);
     });
 
-    describe.each([
+    it.each([
         ['ordinary', '0', '0', false],
         ['standalone', '1', '0', true],
         ['greasy-fork', '0', '1', false],
         ['standalone-and-greasy', '1', '1', false],
-    ] as const)('actual %s Vite configuration', (_label, standalone, greasy, enabled) => {
-        let plugin: {transform?: unknown; resolveId?: unknown; load?: unknown};
-        let run: (code: string, id: string) => {code: string} | null;
-        // Configuration loading is bounded setup; assertions retain the default test budget.
-        beforeAll(async () => {
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy);
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
-            vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
+    ] as const)('preserves full language labels through the actual %s Vite configuration', async (_label, standalone, greasy, enabled) => {
+        vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', standalone);
+        vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', greasy);
+        vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL', 'https://fixture.invalid/vendor.js');
+        vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL', 'https://fixture.invalid/data.js');
+        try {
             vi.resetModules();
             // This case checks real settings-plugin registration and complete label data.
             // Unrelated large UI-message worker compression has its own real-worker suite.
@@ -107,16 +103,9 @@ describe('standalone static settings data representation', () => {
             });
             const {default: configuration} = await import('@/userscript/vite.config');
             const config = configuration as {plugins: Array<{name?: string; transform?: unknown; resolveId?: unknown; load?: unknown}>};
-            plugin = config.plugins.find(item => item.name === 'standalone-settings-data')!;
-            run = plugin.transform as typeof run;
-        });
-        afterAll(() => {
-            vi.doUnmock('@/userscript/buildGzip');
-            vi.unstubAllEnvs();
-            vi.resetModules();
-        });
-        it('preserves full language labels and grouped runtime tables', async () => {
-            const path = resolve(root, 'src/core/config/catalog.ts');
+            const plugin = config.plugins.find(item => item.name === 'standalone-settings-data')!;
+            const run = plugin.transform as (code: string, id: string) => {code: string} | null;
+            const path = resolve(root, 'src/core/config/catalog/targetLanguageLabels.ts');
             const original = readFileSync(path, 'utf8');
             const result = run(original, path);
             if (!enabled) expect(result).toBeNull();
@@ -136,7 +125,11 @@ describe('standalone static settings data representation', () => {
                         .toBe(JSON.stringify(value(initializer(original, name))));
                 }
             }
-        });
+        } finally {
+            vi.doUnmock('@/userscript/buildGzip');
+            vi.unstubAllEnvs();
+            vi.resetModules();
+        }
     });
 
     it('keeps the standard build style table in Base85 with identical gzip bytes and values', () => {
@@ -155,7 +148,7 @@ describe('standalone static settings data representation', () => {
         const path = resolve(root, tables[0][0]);
         const generated = transform(readFileSync(path, 'utf8'), path)!.code;
         const decoded = value(initializer(generated, tables[0][1])) as Record<string, Record<string, string>>;
-        expect(Object.keys(decoded)).toEqual(['en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES']);
+        expect(Object.keys(decoded)).toEqual(['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES']);
         for (const prompts of Object.values(decoded)) {
             expect(Object.keys(prompts)).toEqual(['system', 'meaning', 'grammar', 'usage', 'practice']);
             expect(prompts.system).toContain('{{to}}');

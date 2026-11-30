@@ -1,96 +1,88 @@
 /**
  * @file src/app/background/messageRuntime.ts
  * 文件职责：构建并安装后台消息总运行时，把配置、翻译、OCR、TTS、生词本、扩展面板导航和标签页状态等公开 handler 连接到 browser.runtime。
- * 主要内容：向图片与划词处理注入设置、语言仓库和能力门控，绑定事务页面及术语版本；为配置、缓存、词书、个人校订注入共享网页通知端口，Safari 从可信配置读取登记接收者；装配翻译、TTS、下载等类型化 router 与生命周期。
+ * 主要内容：向图片与划词处理注入设置、语言仓库和能力门控，图片邻文由已启用的 AI 上下文开关及当前模型的提示词能力决定，绑定事务页面及术语版本；Safari 为后台 iframe 注册同源接收端，并从可信配置读取网页通知接收者；装配翻译、TTS、下载及文档导航等类型化 router 与生命周期。
  * 模块边界：本文件是 composition root，只决定依赖装配和监听生命周期，不实现各 feature 的业务算法、provider 协议或存储事务；具体实现均来自 features、services、providers 与 platform。
  */
 import {getFreeTranslationWeightSnapshot, createProviderTestRuntimeHandlers} from './providerRuntime';
 import {createPersonalCorrectionRuntimeHandlers} from './personalCorrectionRuntime';
 import {createChatGPTPlanHandler} from './chatgptPlanRuntime';
 import {config, configReady} from '@/src/services/config/store';
-import {lookupWord} from '@/src/features/selection-translation/services/wordDictionary';
+import {lookupSelectionDictionary, createDictionaryRuntimeHandler} from './dictionaryRuntime';
 import {createSelectionPageZoomBrowserPort, createSelectionPageZoomHandler} from '@/src/features/selection-translation/background/pageZoomHandler';
-import {synthesizeEdgeTts} from '@/src/features/selection-translation/services/edgeTts';
+import {createSelectionTtsRuntimeHandlers} from './selectionTtsRuntime';
 import {vocabularyBook} from '@/src/features/vocabulary/repository';
-import {createBrowserMaterialHandler, type MaterialBackgroundContext} from './handlers/vocabulary';
 import {clearTranslationCache, getTranslationCacheStats, translateWithCache} from '@/src/app/translation/runtime';
 import {serializeTranslationError} from '@/src/services/translation/errors';
 import {createBackgroundMessageRouter, createBackgroundRuntimeMessageListener, type BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
-import {type AreaTranslationBackgroundContext} from './handlers/areaTranslation';
 import {createAreaTranslationRuntime} from './areaRuntime';
 import {createTranslationCacheHandlers, createTranslationCacheInvalidationBroadcaster} from './handlers/translationCache';
-import {type ConfigPersistenceContext} from './handlers/configPersistence';
 import {
     createFullPageTranslationStateHandlers, createQqMailFrameBackgroundHandlers,
-    type FullPageBackgroundContext, type QQMailFrameBackgroundContext,
 } from './handlers/fullPageTranslationState';
-import {createNeteaseMailFrameBackgroundHandlers, type NeteaseMailFrameBackgroundContext} from '@/src/features/full-page-translation/background/neteaseMailFrameHandlers';
-import {createImageOcrLanguageRepository, createImageTranslationBackgroundHandlers} from './handlers/imageTranslation';
+import {createNeteaseMailFrameBackgroundHandlers} from '@/src/features/full-page-translation/background/neteaseMailFrameHandlers';
+import {createImageOcrLanguageRepository} from './handlers/imageTranslation';
+import {createImageTranslationRuntime} from './imageTranslationRuntime';
 import {createInputBoxTranslationHandler} from './handlers/inputTranslation';
 import {createLocalInsightsHandlers} from './localInsightsHandlers';
+import {createPrivacyActivityHandler} from './handlers/privacyActivity';
+import {getPrivacyActivityRepository} from '@/src/platform/storage/privacyActivityRepository';
 import {createFreeTranslationWeightsHandler} from './handlers/freeTranslationWeights';
-import {createPopupNavigationHandlers, type PopupContext} from './popupNavigation';
+import {createPopupNavigationHandlers} from './popupNavigation';
 import {createDownloadProgressHandler, createDownloadProgressQueryHandler} from './handlers/downloadProgress';
+import {createUiLanguageBaseHandler} from './handlers/uiLanguageBase';
+import {createBrowserVideoSubtitleFrameExecutor, createVideoSubtitleFrameHandler} from './handlers/videoSubtitleFrame';
 import {createTranslationCancelHandler, createTranslationRequestFallback, createTranslationRequestRegistry} from './handlers/translation';
-import {createSelectionTtsBackgroundHandlers, type SelectionTtsContext} from './handlers/selectionTts';
 import {createSelectionWordLookupHandler} from './handlers/selectionWordLookup';
-import {isBrowserTabId, type TabTranslationStateStore} from './tabTranslationState';
-import {createBrowserVocabularyBookChangedBroadcaster, createBrowserVocabularyUndoOptions, createVocabularyBackgroundHandlers, type VocabularyBackgroundContext} from './handlers/vocabulary';
-import {browserCapabilities, type BrowserCapabilities} from '@/src/platform/browser/capabilities';
-import {supportsTranslationBatch} from '@/src/services/translation/capabilities';
-import {imageTranslationOffscreenAdapter, imageTranslationProgressTransport, imageTranslationSourceTransport} from '@/src/features/image-translation/background/offscreenAdapter';
-import {selectionTtsOffscreenAdapter} from '@/src/features/selection-translation/background/offscreenAdapter';
-import {createCapabilityGatedBackgroundHandlers, createCapabilityGatedSelectionTtsTransport} from './capabilityRegistry';
+import {isBrowserTabId} from './tabTranslationState';
+import {createBrowserMaterialHandler, createBrowserVocabularyBookChangedBroadcaster, createBrowserVocabularyUndoOptions, createVocabularyBackgroundHandlers} from './handlers/vocabulary';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
+import {installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
+import {createCapabilityGatedBackgroundHandlers} from './capabilityRegistry';
 import {createConfigBackgroundHandlers} from './configMessageHandlers';
 import {createConfigImageOcrLanguageStorage, installBrowserConfigStorageBroadcast, installBrowserTabBroadcastRuntime} from './configStorageRuntime';
 import {releaseVideoSubtitleOwnerForTab} from '@/src/features/video-subtitle/background/handlers';
 import {createVideoSubtitleBackgroundRuntime} from '@/src/features/video-subtitle/background/runtime';
 import {createLocalModelMessageHandlers} from './localModelMessageRuntime';
-import {localTtsOffscreenAdapter} from '@/src/features/local-tts/background/offscreenAdapter';
-import {createSelectionTtsSynthesizer} from '@/src/features/selection-translation/background/selectionTtsSynthesis';
 import {installWritingBackgroundRuntime} from './writingRuntime';
 import {installHarnessBackgroundRuntime} from './harnessRuntime';
 import {installMaterialRuntimes} from './materialRuntimes';
 import {createImageGlossaryContext} from './imageGlossaryContext';
-import {createEmbeddedFrameBackgroundHandlers, type EmbeddedFrameBackgroundContext} from '@/src/features/full-page-translation/background/embeddedFrameHandlers';
-import {createNativePdfSelectionHandler} from './nativePdfSelection';
+import {createEmbeddedFrameBackgroundHandlers} from '@/src/features/full-page-translation/background/embeddedFrameHandlers';
+import {createDocumentNavigationHandlers} from './documentNavigation';
 import {buildGlossaryRevision} from '@/src/core/glossary';
-type BackgroundRuntimeContext = QQMailFrameBackgroundContext & NeteaseMailFrameBackgroundContext
-    & EmbeddedFrameBackgroundContext & ConfigPersistenceContext & VocabularyBackgroundContext & SelectionTtsContext
-    & FullPageBackgroundContext & AreaTranslationBackgroundContext & PopupContext & MaterialBackgroundContext;
-export interface BackgroundMessageRuntimeOptions {
-    tabTranslationStates: TabTranslationStateStore;
-    onFullPageStateChanged(tabId: number): void;
-    capabilities?: BrowserCapabilities;
+import type {BackgroundRuntimeContext, BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
+export type {BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
+function safeSubRuntime<T>(name: string, fn: () => T, fallback: T): T {
+    try { return fn(); } catch (error) { console.error(`[FluentRead] 后台消息子运行时 ${name} 初始化失败:`, error); return fallback; }
 }
 export function installBackgroundMessageRuntime(options: BackgroundMessageRuntimeOptions): void {
-    installMaterialRuntimes(configReady);
-    const cancelWriting = installWritingBackgroundRuntime();
+    safeSubRuntime('material', () => installMaterialRuntimes(configReady), undefined);
+    const cancelWriting = safeSubRuntime('writing', () => installWritingBackgroundRuntime(), () => undefined);
     const capabilities = options.capabilities ?? browserCapabilities;
-    const tabBroadcast = installBrowserTabBroadcastRuntime(capabilities.browser);
+    const tabBroadcast = safeSubRuntime('tabBroadcast', () => {
+        const tabBroadcast = installBrowserTabBroadcastRuntime(capabilities.browser);
+        return tabBroadcast;
+    }, {registerContentReceiver: async () => undefined, queryTabs: async () => [], sendTabMessage: async () => undefined, broadcastTabMessage: async () => undefined, removeTab: async () => undefined});
     const translationRequestRegistry = createTranslationRequestRegistry();
     const imageOcrLanguageRepository = createImageOcrLanguageRepository(createConfigImageOcrLanguageStorage());
-    const selectionTtsTransport = createCapabilityGatedSelectionTtsTransport(capabilities, selectionTtsOffscreenAdapter);
     const selectionPageZoom = createSelectionPageZoomBrowserPort(browser.tabs);
-    const selectionTtsSynthesizer = createSelectionTtsSynthesizer({
-        getMode: () => config.selectionTtsMode,
-        getLocalVoice: () => config.selectionTtsLocalVoice,
-        getOnlineVoices: () => config.selectionTtsVoices,
-        synthesizeOnline: synthesizeEdgeTts,
-        synthesizeLocal: (text, language, voice, signal) => localTtsOffscreenAdapter.synthesize(text, language, voice, signal),
-    });
     const imageGlossaryContext = createImageGlossaryContext<BackgroundRuntimeContext>({
         ready: configReady,
         offscreenUrl: browser.runtime.getURL('/offscreen.html'),
         getSourceLanguage: () => config.from,
         getGlossaryRevision: () => buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled),
     });
+    const harnessHandler = safeSubRuntime<BackgroundMessageHandler<BackgroundRuntimeContext> | null>(
+        'harness', () => installHarnessBackgroundRuntime(cancelWriting), null,
+    );
     const handlers: Array<BackgroundMessageHandler<BackgroundRuntimeContext>> = [
-        createNativePdfSelectionHandler(),
+        createDictionaryRuntimeHandler(),
+        ...createDocumentNavigationHandlers(),
         ...createPersonalCorrectionRuntimeHandlers<BackgroundRuntimeContext>(tabBroadcast),
         createChatGPTPlanHandler(),
         createTranslationCancelHandler(translationRequestRegistry),
-        installHarnessBackgroundRuntime(cancelWriting),
+        ...(harnessHandler ? [harnessHandler] : []),
         ...createQqMailFrameBackgroundHandlers({sendTabMessage: (tabId, message, options) => browser.tabs.sendMessage(tabId, message, options)}),
         ...createEmbeddedFrameBackgroundHandlers({sendTabMessage: (tabId, message, options) => browser.tabs.sendMessage(tabId, message, options)}),
         ...createNeteaseMailFrameBackgroundHandlers({sendTabMessage: (tabId, message, options) => browser.tabs.sendMessage(tabId, message, options)}),
@@ -99,6 +91,10 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             warn: (message, error) => console.warn(message, error),
         })),
         ...createLocalInsightsHandlers<BackgroundRuntimeContext>((url) => url.startsWith(browser.runtime.getURL('/options.html'))),
+        createPrivacyActivityHandler(
+            getPrivacyActivityRepository(),
+            (url) => url.startsWith(browser.runtime.getURL('/options.html')),
+        ),
         createFreeTranslationWeightsHandler({
             ready: configReady,
             getSnapshot: getFreeTranslationWeightSnapshot,
@@ -119,7 +115,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             onStateChanged: options.onFullPageStateChanged,
         }),
         createSelectionWordLookupHandler({
-            lookupWord: (word) => lookupWord(word, config.selectionDictionarySource),
+            lookupWord: lookupSelectionDictionary,
             getDefaultTargetLanguage: () => config.to,
             translate: (request) => translateWithCache({...request, serviceOverride: config.selectionTranslationService || config.service}),
             warn: (message, error) => console.warn(message, error),
@@ -127,30 +123,9 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         createSelectionPageZoomHandler(selectionPageZoom.getZoom),
         ...imageGlossaryContext.wrap(createCapabilityGatedBackgroundHandlers<BackgroundRuntimeContext>(capabilities, {
             areaTranslation: () => createAreaTranslationRuntime(imageOcrLanguageRepository.assertDownloaded),
-            imageTranslation: () => createImageTranslationBackgroundHandlers({
-                assertLanguagesDownloaded: imageOcrLanguageRepository.assertDownloaded, getDownloadedLanguages: imageOcrLanguageRepository.getDownloaded,
-                ...imageTranslationOffscreenAdapter, ...imageTranslationSourceTransport,
-                translateTexts: translateWithCache,
-                getTranslationService: () => config.imageTranslationService || config.service, getGlossaryConfig: () => config,
-                getImageOcrEngine: () => config.imageTranslationOcrEngine,
-                supportsBatchTranslation: supportsTranslationBatch,
-                markLanguagesDownloaded: imageOcrLanguageRepository.markDownloaded,
-                markLanguagesRemoved: imageOcrLanguageRepository.markRemoved,
-                ...imageTranslationProgressTransport,
-            }),
+            imageTranslation: () => createImageTranslationRuntime(imageOcrLanguageRepository),
         })),
-        ...createSelectionTtsBackgroundHandlers({
-            playbackStateSender: {runtimeId: browser.runtime.id, url: browser.runtime.getURL('/offscreen.html')},
-            getPreferredVoices: () => config.selectionTtsVoices,
-            synthesize: selectionTtsSynthesizer,
-            fetchPageAudio: selectionTtsOffscreenAdapter.fetchPageAudio,
-            playWithOffscreen: selectionTtsTransport.play,
-            stopWithOffscreen: selectionTtsTransport.stop,
-            seekWithOffscreen: selectionTtsOffscreenAdapter.seek,
-            offscreenPlaybackEnabled: capabilities.selectionTtsExtensionPlayback,
-            sendTabMessage: (tabId, message, options) => browser.tabs.sendMessage(tabId, message, options),
-            warn: (message, error) => console.warn(message, error),
-        }),
+        ...createSelectionTtsRuntimeHandlers(capabilities),
         createBrowserMaterialHandler({ready: configReady, config, vocabularyBook}),
         ...createVocabularyBackgroundHandlers({
             configReady, vocabularyBook,
@@ -162,8 +137,13 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             logOperationFailure: (error) => console.error('[FluentRead] vocabulary book operation failed:', error),
         }),
         ...createVideoSubtitleBackgroundRuntime(),
+        createVideoSubtitleFrameHandler({
+            runtimeId: browser.runtime.id,
+            isTabId: isBrowserTabId,
+            executeScript: createBrowserVideoSubtitleFrameExecutor(browser as unknown as Parameters<typeof createBrowserVideoSubtitleFrameExecutor>[0]),
+        }),
         ...createLocalModelMessageHandlers<BackgroundRuntimeContext>(),
-        createDownloadProgressHandler({runtimeId: browser.runtime.id, offscreenUrl: browser.runtime.getURL('/offscreen.html'), storage: browser.storage.local}), createDownloadProgressQueryHandler({runtimeId: browser.runtime.id, storage: browser.storage.local}),
+        createDownloadProgressHandler({runtimeId: browser.runtime.id, offscreenUrl: browser.runtime.getURL('/offscreen.html'), storage: browser.storage.local}), createDownloadProgressQueryHandler({runtimeId: browser.runtime.id, storage: browser.storage.local}), createUiLanguageBaseHandler({runtimeId: browser.runtime.id}),
     ];
     const router = createBackgroundMessageRouter(handlers,
         createTranslationRequestFallback({
@@ -172,8 +152,15 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             requestRegistry: translationRequestRegistry,
         }),
     );
-    browser.runtime.onMessage.addListener(createBackgroundRuntimeMessageListener(router, (sender) => ({sender}) as BackgroundRuntimeContext));
-    selectionPageZoom.installZoomChangeListener();
-    browser.tabs.onRemoved.addListener((tabId: number) => releaseVideoSubtitleOwnerForTab(Number(tabId)));
-    installBrowserConfigStorageBroadcast(tabBroadcast);
+    const listener = createBackgroundRuntimeMessageListener(router, (sender) => ({sender}) as BackgroundRuntimeContext);
+    browser.runtime?.onMessage?.addListener(listener);
+    if (capabilities.browser === 'safari') {
+        safeSubRuntime('safariPageMessage', () => {
+            const removePageListener = installExtensionPageMessageListener(window as unknown as ExtensionPageMessageTarget, listener);
+            window.addEventListener('pagehide', removePageListener, {once: true});
+        }, undefined);
+    }
+    safeSubRuntime('pageZoom', () => selectionPageZoom.installZoomChangeListener(), undefined);
+    safeSubRuntime('videoSubtitleTabCleanup', () => browser.tabs?.onRemoved?.addListener((tabId: number) => releaseVideoSubtitleOwnerForTab(Number(tabId))), undefined);
+    safeSubRuntime('configStorageBroadcast', () => installBrowserConfigStorageBroadcast(tabBroadcast), undefined);
 }

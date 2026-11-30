@@ -1,3 +1,4 @@
+import './helpers/vueDomFixture';
 /**
  * @file tests/readingWritingUiBehavior.test.ts
  * 文件职责：运行阅读与写作小组件的真实 Vue 客户端模板、输入和键盘行为。
@@ -7,10 +8,9 @@
 import {parseHTML} from 'linkedom';
 import {createRenderer, h, nextTick, shallowReactive, markRaw, type App, type Component} from 'vue';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import WritingChoices from '@/src/features/writing-assistant/ui/WritingChoices.vue';
 import WritingLanguagePicker from '@/src/features/writing-assistant/ui/WritingLanguagePicker.vue';
 import WritingPopover from '@/src/features/writing-assistant/ui/WritingPopover.vue';
-import WritingStyleEditor from '@/src/features/writing-assistant/ui/WritingStyleEditor.vue';
+import WritingPanel from '@/src/features/writing-assistant/ui/WritingPanel.vue';
 import SpeechFollowText from '@/src/features/selection-translation/ui/SpeechFollowText.vue';
 import SentenceAnalysis from '@/src/features/reading-assistant/ui/SentenceAnalysis.vue';
 import ReadingEvidence from '@/src/features/reading-assistant/ui/ReadingEvidence.vue';
@@ -19,12 +19,95 @@ import {buildReadingEvidence} from '@/src/core/harness/evidence';
 import SavedExplanation from '@/src/features/vocabulary/ui/SavedExplanation.vue';
 import CollectionEntry from '@/src/features/vocabulary/ui/CollectionEntry.vue';
 import type {VocabularyEntry} from '@/src/features/vocabulary/learningModel';
-import {normalizeWritingPreferences} from '@/src/core/config/writing';
 import {describePartOfSpeech} from '@/src/core/language/partOfSpeech';
+import type {WritingRequest, WritingResponse, WritingStreamMessage} from '@/src/features/writing-assistant/types';
 
-const ports = vi.hoisted(() => ({send: vi.fn()}));
-vi.mock('webextension-polyfill', () => ({default:{runtime:{sendMessage:ports.send}}}));
-vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({t:(key:string) => key, translateLegacy:(text:string) => text})}));
+const ports = vi.hoisted(() => ({
+  send: vi.fn(),
+  patch: vi.fn(),
+  streams: [] as Array<{
+    request: WritingRequest;
+    onMessage: Set<(msg: WritingStreamMessage) => void>;
+    onDisconnect: Set<() => void>;
+    disconnected: boolean;
+  }>,
+  config: {
+    on: true,
+    theme: 'light',
+    service: 'openai',
+    to: 'en',
+    model: {openai: 'gpt-4o-mini'},
+    customModel: {},
+    token: {openai: 'sk-test'},
+    proxy: {},
+    disabledTranslationServices: [],
+    customOpenAIProviders: [],
+    modelThinking: {},
+    writing: {
+      enabled: true,
+      disabledDomains: [],
+      service: '',
+      model: '',
+      language: 'target',
+      referenceLanguage: 'off',
+      length: 'auto',
+      tone: 'auto',
+      customPrompt: 'Keep it crisp.',
+      writingHotkey: 'Alt+Shift+W',
+    },
+  } as any,
+  subscribers: new Set<(next: any) => void>(),
+}));
+
+vi.mock('webextension-polyfill', () => ({
+  default: {
+    runtime: {
+      getURL: (path: string) => `chrome-extension://test${path}`,
+      sendMessage: ports.send,
+      connect: () => {
+        const entry = {
+          request: null as unknown as WritingRequest,
+          onMessage: new Set<(msg: WritingStreamMessage) => void>(),
+          onDisconnect: new Set<() => void>(),
+          disconnected: false,
+        };
+        return {
+          onMessage: {
+            addListener: (fn: any) => entry.onMessage.add(fn),
+            removeListener: (fn: any) => entry.onMessage.delete(fn),
+          },
+          onDisconnect: {
+            addListener: (fn: any) => entry.onDisconnect.add(fn),
+            removeListener: (fn: any) => entry.onDisconnect.delete(fn),
+          },
+          postMessage: (request: WritingRequest) => {
+            entry.request = request;
+            ports.streams.push(entry);
+          },
+          disconnect: () => { entry.disconnected = true; },
+        };
+      },
+    },
+  },
+}));
+vi.mock('@/src/services/config/store', () => ({
+  config: ports.config,
+  requestConfigPatch: ports.patch,
+  subscribeConfig: (listener: (next: any) => void) => {
+    ports.subscribers.add(listener);
+    return () => ports.subscribers.delete(listener);
+  },
+}));
+vi.mock('@/src/ui/i18n', async () => {
+  const {ref: vueRef} = await import('vue');
+  return {
+    useUiI18n: () => ({
+      t: (key: string) => key,
+      translateLegacy: (text: string) => text,
+      language: vueRef('zh-CN'),
+    }),
+  };
+});
 let doc: Document, win: any;
 const apps = new Set<App>();
 const frames = new Map<number, FrameRequestCallback>();
@@ -50,7 +133,35 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame',(id:number)=>frames.delete(id));
   vi.stubGlobal('ResizeObserver',ResizePort); vi.stubGlobal('MutationObserver',MutationPort);
   vi.stubGlobal('innerWidth',1000); vi.stubGlobal('innerHeight',800); vi.stubGlobal('visualViewport',undefined);
-  ports.send.mockReset(); ResizePort.all=[]; MutationPort.all=[]; frames.clear(); frameId=0;
+  ports.send.mockReset().mockResolvedValue(undefined);
+  ports.patch.mockReset().mockResolvedValue(undefined);
+  ports.streams.length = 0;
+  Object.assign(ports.config, {
+    on: true,
+    theme: 'light',
+    service: 'openai',
+    to: 'en',
+    model: {openai: 'gpt-4o-mini'},
+    customModel: {},
+    token: {openai: 'sk-test'},
+    proxy: {},
+    disabledTranslationServices: [],
+    customOpenAIProviders: [],
+    modelThinking: {},
+    writing: {
+      enabled: true,
+      disabledDomains: [],
+      service: '',
+      model: '',
+      language: 'target',
+      referenceLanguage: 'off',
+      length: 'auto',
+      tone: 'auto',
+      customPrompt: 'Keep it crisp.',
+      writingHotkey: 'Alt+Shift+W',
+    },
+  });
+  ResizePort.all=[]; MutationPort.all=[]; frames.clear(); frameId=0;
 });
 afterEach(async()=>{apps.forEach(app=>app.unmount()); apps.clear(); await flush(); frames.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();});
 function mount(component:Component, initial:Record<string,any>, wrapperClass='') {
@@ -79,36 +190,618 @@ async function input(node:Element,value:string){(node as HTMLInputElement).value
 async function key(node:Element,value:string){const event=new win.Event('keydown',{bubbles:true,cancelable:true});Object.assign(event,{key:value});node.dispatchEvent(event);await flush();return event;}
 const deferred=<T,>()=>{let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};};
 
-describe('writing choice and language controls',()=>{
-  it('retains roving keyboard selection, wrapping and explicit clicks without a configured match',async()=>{
-    const update=vi.fn();const ui=mount(WritingChoices,{modelValue:'missing',label:'Preference',options:[{value:'a',label:'A'},{value:'b',label:'B'},{value:'c',label:'C'}],'onUpdate:modelValue':update});
-    const a=button(ui.host,'A');expect(a.getAttribute('tabindex')).toBe('0');
-    for(const [pressed,expected] of [['ArrowLeft','c'],['ArrowUp','c'],['ArrowRight','b'],['ArrowDown','b'],['Home','a'],['End','c']]){await key(a,pressed);expect(update).toHaveBeenLastCalledWith(expected);}
-    const calls=update.mock.calls.length;expect((await key(a,'Enter')).defaultPrevented).toBe(false);expect(update).toHaveBeenCalledTimes(calls);
-    await click(button(ui.host,'B'));expect(update).toHaveBeenLastCalledWith('b');ui.props.modelValue='b';await flush();expect(button(ui.host,'B').getAttribute('aria-checked')).toBe('true');
-    ui.props.disabled=true;await flush();expect([...ui.host.querySelectorAll('button')].every(node=>node.hasAttribute('disabled'))).toBe(true);
+function sendStreamProgress(index: number, text: string) {
+  const entry = ports.streams[index];
+  expect(entry).toBeTruthy();
+  for (const fn of entry.onMessage) fn({requestId: entry.request.requestId, type: 'progress', progress: {kind: 'text', text}});
+}
+
+function sendStreamResult(index: number, response: WritingResponse) {
+  const entry = ports.streams[index];
+  expect(entry).toBeTruthy();
+  for (const fn of entry.onMessage) fn({requestId: entry.request.requestId, type: 'result', response});
+}
+
+describe('writing language picker and panel controls',()=>{
+  it('auto-focuses search, filters languages, supports Arrow/Home/End/Enter/Escape keyboard nav and guards IME',async()=>{
+    const select=vi.fn(),cancel=vi.fn();
+    const focus=vi.spyOn(win.HTMLElement.prototype,'focus');
+    const ui=mount(WritingLanguagePicker,{modelValue:'target',targetLabel:'Inherited Mandarin',onSelect:select,onCancel:cancel});
+    await flush();
+    const search=ui.host.querySelector('input')!;
+    expect(focus.mock.contexts).toContain(search);
+
+    await input(search,'Inherited');
+    expect(ui.host.querySelectorAll('[role="option"]')).toHaveLength(1);
+    await click(ui.host.querySelector('[role="option"]')!);
+    expect(select).toHaveBeenCalledWith('target');
+
+    await input(search,'not-a-language');
+    expect(ui.host.querySelectorAll('[role="option"]')).toHaveLength(0);
+    // ArrowDown on empty filtered list is a safe no-op
+    await key(search,'ArrowDown');
+
+    await input(search,'');
+    const allOptions=[...ui.host.querySelectorAll('[role="option"]')];
+    expect(allOptions.length).toBeGreaterThan(2);
+    expect(allOptions[0].getAttribute('data-active')).toBe('true');
+
+    // Non-navigation key is ignored cleanly
+    await key(search,'a');
+    await key(search,'ArrowDown');
+    expect(ui.host.querySelectorAll('[role="option"]')[1].getAttribute('data-active')).toBe('true');
+    await key(search,'End');
+    const lastIdx=ui.host.querySelectorAll('[role="option"]').length-1;
+    expect(ui.host.querySelectorAll('[role="option"]')[lastIdx].getAttribute('data-active')).toBe('true');
+    await key(search,'ArrowDown');
+    expect(ui.host.querySelectorAll('[role="option"]')[0].getAttribute('data-active')).toBe('true');
+    await key(search,'ArrowUp');
+    expect(ui.host.querySelectorAll('[role="option"]')[lastIdx].getAttribute('data-active')).toBe('true');
+    await key(search,'Home');
+    expect(ui.host.querySelectorAll('[role="option"]')[0].getAttribute('data-active')).toBe('true');
+
+    // IME Enter is ignored
+    const imeEvent=new win.Event('keydown',{bubbles:true,cancelable:true});
+    Object.assign(imeEvent,{key:'Enter',isComposing:true,keyCode:229});
+    search.dispatchEvent(imeEvent);await flush();
+    expect(select).toHaveBeenCalledTimes(1);
+
+    // Regular Enter selects active option
+    await key(search,'ArrowDown');
+    await key(search,'Enter');
+    expect(select).toHaveBeenCalledTimes(2);
+
+    // Escape cancels dropdown
+    await key(search,'Escape');
+    expect(cancel).toHaveBeenCalledOnce();
+
+    // Mouse hover syncs active option & reference mode/disabled/unmatched state work
+    const secondOpt=ui.host.querySelectorAll('[role="option"]')[1] as HTMLElement;
+    secondOpt.dispatchEvent(new win.Event('mouseenter',{bubbles:true}));await flush();
+    expect(secondOpt.getAttribute('data-active')).toBe('true');
+    ui.props.reference=true;ui.props.modelValue='missing';await flush();
+    await input(search,'off');
+    expect(ui.host.querySelectorAll('[role="option"]').length).toBeGreaterThanOrEqual(1);
+    await input(search,'');
+    ui.props.modelValue='ui';await flush();
+    expect(ui.host.querySelector('[aria-selected="true"]')?.textContent).toContain('Inherited Mandarin');
+    ui.props.disabled=true;await flush();
+    expect(ui.host.querySelector('[role="option"]')?.hasAttribute('disabled')).toBe(true);
+    await key(search,'Enter');
+    expect(select).toHaveBeenCalledTimes(2);
+
+    // Auto flip-up when near bottom of viewport + left-align when near left edge + explicit flipUp prop
+    ui.host.getBoundingClientRect=()=>rect(10,600,120,28);
+    ui.props.flipUp=undefined;await flush();
+    const bottomUi=mount(WritingLanguagePicker,{modelValue:'target',targetLabel:'Mandarin'});
+    bottomUi.host.getBoundingClientRect=()=>rect(10,650,120,28);
+    const flipHost=doc.createElement('div');
+    flipHost.getBoundingClientRect=()=>rect(10,650,120,28);
+    const dropdown=ui.host.querySelector('.writing-language-dropdown')!;
+    ui.props.flipUp=true;await flush();
+    expect(dropdown.classList.contains('is-flip-up')).toBe(true);
+    expect(dropdown.classList.contains('is-align-left')).toBe(true);
+    ui.props.flipUp=false;await flush();
+    expect(dropdown.classList.contains('is-flip-up')).toBe(false);
+    // Test visualViewport height/width/offsets + resize/scroll listeners + null guards
+    const vp=new win.EventTarget();Object.assign(vp,{offsetLeft:0,offsetTop:0,width:700,height:700});
+    Object.defineProperty(win,'visualViewport',{configurable:true,value:vp});
+    const autoFlipUi=mount(WritingLanguagePicker,{modelValue:'target',targetLabel:'Mandarin'});
+    autoFlipUi.host.getBoundingClientRect=()=>rect(300,520,120,28);
+    win.dispatchEvent(new win.Event('resize'));await flush();
+    expect(autoFlipUi.host.querySelector('.writing-language-dropdown')?.classList.contains('is-flip-up')).toBe(true);
+    expect(autoFlipUi.host.querySelector('.writing-language-dropdown')?.classList.contains('is-align-left')).toBe(false);
+    // On narrow 340px viewport with button near right edge, spaceRight < spaceLeft -> stays right-aligned (no right overflow)
+    Object.assign(vp,{width:340});
+    autoFlipUi.host.getBoundingClientRect=()=>rect(200,100,40,28);
+    vp.dispatchEvent(new win.Event('scroll'));await flush();
+    expect(autoFlipUi.host.querySelector('.writing-language-dropdown')?.classList.contains('is-align-left')).toBe(false);
+    // ArrowDown followed immediately by empty search covers scrollActiveIntoView null-active guard
+    const autoSearch=autoFlipUi.host.querySelector('input')!;
+    const downEv=new win.Event('keydown',{bubbles:true,cancelable:true});Object.assign(downEv,{key:'ArrowDown'});
+    autoSearch.dispatchEvent(downEv);
+    (autoSearch as HTMLInputElement).value='no-match-xyz';autoSearch.dispatchEvent(new win.Event('input',{bubbles:true}));
+    await flush();
+    // Detaching dropdown before resize covers updatePlacement missing-parent guard
+    const detachedDropdown=autoFlipUi.host.querySelector('.writing-language-dropdown')!;
+    detachedDropdown.remove();
+    win.dispatchEvent(new win.Event('resize'));await flush();
+    bottomUi.unmount();autoFlipUi.unmount();
   });
-  it('filters reply and reference languages including inherited labels and empty search results',async()=>{
-    const select=vi.fn(),cancel=vi.fn();const ui=mount(WritingLanguagePicker,{modelValue:'target',targetLabel:'Inherited Mandarin',onSelect:select,onCancel:cancel});
-    await input(ui.host.querySelector('input')!,'Inherited');expect(ui.host.querySelectorAll('[role="option"]')).toHaveLength(1);
-    await click(ui.host.querySelector('[role="option"]')!);expect(select).toHaveBeenCalledWith('target');
-    await input(ui.host.querySelector('input')!,'not-a-language');expect(ui.host.textContent).toContain('没有匹配的语言');
-    ui.props.reference=true;ui.props.modelValue='ui';await input(ui.host.querySelector('input')!,'');
-    expect(ui.host.textContent).toContain('writing.referenceDescription');expect(ui.host.querySelector('[aria-selected="true"]')?.textContent).toContain('Inherited Mandarin');
-    await click(button(ui.host,'返回草稿'));expect(cancel).toHaveBeenCalledOnce();ui.props.disabled=true;await flush();expect(ui.host.querySelector('[role="option"]')?.hasAttribute('disabled')).toBe(true);
+
+  it('never auto-burns tokens on open, focuses composer only after @positioned, and runs session-only quick chips without mutating global config',async()=>{
+    const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,400,80,32);
+    const applyDraft=vi.fn();
+    const focus=vi.spyOn(win.HTMLElement.prototype,'focus');
+    const ui=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:1,
+      initialDraft:'Original draft text',
+      initialContext:'Thread discussion context',
+      initialIntent:'polish',
+      site:'github',
+      hasSelection:true,
+      truncated:true,
+      dark:true,
+      applyDraft,
+    });
+    const popover=ui.host.querySelector('.writing-popover') as HTMLElement;
+    popover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();
+
+    // Zero LLM calls on open!
+    expect(ports.streams).toHaveLength(0);
+    const composer=ui.host.querySelector('.writing-composer textarea') as HTMLTextAreaElement;
+    // Composer is NOT focused before popover emits @positioned
+    expect(focus.mock.contexts).not.toContain(composer);
+
+    // Flush positioning frame -> emits @positioned -> focuses composer
+    flushFrames();await flush();
+    expect(focus.mock.contexts).toContain(composer);
+
+    // Dark mode applies both .is-dark and .fr-dark-theme (for ReadingAnswer dark tokens)
+    const panelEl=ui.host.querySelector('.writing-panel')!;
+    expect(panelEl.classList.contains('is-dark')).toBe(true);
+    expect(panelEl.classList.contains('fr-dark-theme')).toBe(true);
+    // Truncated notice shown
+    expect(ui.host.textContent).toContain('inputWriting.writing.panelDraftTruncated');
+
+    // Pre-draft contextual chips present
+    expect(ui.host.querySelector('[data-chip-id="reply"]')).toBeTruthy();
+    expect(ui.host.querySelector('[data-chip-id="polish"]')).toBeTruthy();
+    expect(ui.host.querySelector('[data-chip-id="continue"]')).toBeTruthy();
+    expect(ui.host.querySelector('[data-chip-id="translate"]')).toBeTruthy();
+
+    // Click 1-click chip -> shows skeleton shimmer before first token (no duplicate streaming label inside preview)
+    await click(ui.host.querySelector('[data-chip-id="polish"]')!);
+    expect(ui.host.querySelector('.writing-skeleton')).toBeTruthy();
+    expect(ports.streams).toHaveLength(1);
+    expect(ports.streams[0].request).toEqual(expect.objectContaining({
+      purpose:'main',
+      intent:'polish',
+      site:'github',
+      customPrompt:'Keep it crisp.',
+    }));
+
+    // rAF-throttled streaming progress
+    sendStreamProgress(0,'Polished ');
+    sendStreamProgress(0,'Polished version 1');
+    flushFrames();await flush();
+    expect(ui.host.querySelector('.writing-preview')?.textContent).toContain('Polished version 1');
+
+    // Complete stream -> NO automatic 2nd LLM call because referenceLanguage defaults to 'off'
+    sendStreamResult(0,{success:true,text:'Polished version 1',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(ports.streams).toHaveLength(1);
+    expect(ui.host.querySelector('.writing-version-label')?.textContent).toContain('1/1 · inputWriting.writing.actionPolish');
+
+    // Post-draft refinement chip (session-only! NEVER calls requestConfigPatch or mutates global config)
+    const beforeTone=ports.config.writing.tone;
+    const beforeLength=ports.config.writing.length;
+    await click(ui.host.querySelector('[data-chip-id="formal"]')!);
+    expect(ports.streams).toHaveLength(2);
+    expect(ports.streams[1].request.tone).toBe('professional');
+    expect(ports.patch).not.toHaveBeenCalled();
+    expect(ports.config.writing.tone).toBe(beforeTone);
+    expect(ports.config.writing.length).toBe(beforeLength);
+    sendStreamResult(1,{success:true,text:'Formal polished reply',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(ui.host.querySelector('.writing-version-label')?.textContent).toContain('2/2 · inputWriting.writing.actionFormal');
+    expect(ui.host.querySelector('[data-chip-id="formal"]')?.classList.contains('is-active')).toBe(true);
+
+    // On-demand reference translation toggle fires purpose:'reference' ONLY when clicked
+    await click(ui.host.querySelector('.writing-ref-toggle')!);
+    expect(ports.streams).toHaveLength(3);
+    expect(ports.streams[2].request).toEqual(expect.objectContaining({purpose:'reference',intent:'translate',language:'zh-Hans'}));
+    sendStreamResult(2,{success:true,text:'正式润色回复',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(ui.host.querySelector('[data-writing-reference]')?.textContent).toContain('正式润色回复');
+
+    // When hasSelection is true, primary button action is replace-selection; menu covers replace, append, bilingual
+    await click(button(ui.host,'inputWriting.writing.insertSelection'));
+    expect(applyDraft).toHaveBeenLastCalledWith('Formal polished reply','replace-selection');
+    await click(ui.host.querySelector('.writing-insert-toggle')!);
+    await click(button(ui.host,'inputWriting.writing.insertReplace'));
+    expect(applyDraft).toHaveBeenLastCalledWith('Formal polished reply','replace');
+    await click(ui.host.querySelector('.writing-insert-toggle')!);
+    await click(button(ui.host,'inputWriting.writing.insertAppend'));
+    expect(applyDraft).toHaveBeenLastCalledWith('Formal polished reply','append');
+    await click(ui.host.querySelector('.writing-insert-toggle')!);
+    await click(button(ui.host,'inputWriting.writing.insertBilingual'));
+    expect(applyDraft).toHaveBeenLastCalledWith('Formal polished reply\n\n正式润色回复','replace');
+
+    // Inline language picker changes session language WITHOUT mutating global config
+    await click(ui.host.querySelector('.writing-lang-pill')!);
+    expect(ui.host.querySelector('.writing-language-dropdown')).toBeTruthy();
+    const langSearch=ui.host.querySelector('.writing-language-dropdown input')!;
+    await input(langSearch,'ja');
+    await key(langSearch,'Enter');
+    expect(ports.patch).not.toHaveBeenCalled();
+    expect(ports.config.writing.language).toBe('target');
+    expect(ports.streams).toHaveLength(4);
+    expect(ports.streams[3].request).toEqual(expect.objectContaining({intent:'translate',language:'ja'}));
   });
-  it('keeps style edits local until apply and requires nonempty custom tone and role',async()=>{
-    const apply=vi.fn(),cancel=vi.fn();const {length,style,tone,role}=normalizeWritingPreferences({});const original={length,style,tone,role};const ui=mount(WritingStyleEditor,{modelValue:original,actionLabel:'Save and rewrite',onApply:apply,onCancel:cancel});
-    await click(button(ui.host,'应用'));expect(apply).toHaveBeenCalledWith(expect.objectContaining({tone:original.tone,role:original.role}));
-    await click(ui.host.querySelector('section:nth-child(1) button:last-child')!);await click(ui.host.querySelector('section:nth-child(2) button:last-child')!);
-    const customs=[...ui.host.querySelectorAll('button')].filter(node=>node.textContent==='自定义');await click(customs[0]);await click(customs[1]);
-    expect(button(ui.host,'Save and rewrite').hasAttribute('disabled')).toBe(true);
-    await input(ui.host.querySelector('[aria-label="自定义语气"]')!,' Patient ');await input(ui.host.querySelector('[aria-label="自定义角色"]')!,' Maintainer ');
-    expect(original.tone).toBe(normalizeWritingPreferences({}).tone);await click(button(ui.host,'Save and rewrite'));expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({tone:'Patient',role:'Maintainer'}));
-    await click(button(ui.host,'取消'));await click(button(ui.host,'返回草稿'));expect(cancel).toHaveBeenCalledTimes(2);
-    ui.props.saving=true;await flush();expect(button(ui.host,'正在保存…').hasAttribute('disabled')).toBe(true);
-    const custom=mount(WritingStyleEditor,{modelValue:{...original,tone:'Patient',role:'Maintainer'},actionLabel:'Apply custom'});
-    expect((custom.host.querySelector('[aria-label="自定义语气"]') as HTMLInputElement).value).toBe('Patient');
+
+  it('handles Enter vs Shift+Enter, IME guard, layered Escape, Tab focus trap, copy fallback, header menu and structured error auto-clear',async()=>{
+    const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,400,80,32);
+    const close=vi.fn(),hideOnSite=vi.fn();
+    const ui=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:2,
+      initialDraft:'',
+      initialContext:'',
+      initialIntent:'draft',
+      onClose:close,
+      onHideOnSite:hideOnSite,
+    });
+    const popover=ui.host.querySelector('.writing-popover') as HTMLElement;
+    popover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+
+    // Without context, pre-draft chip is actionDraft:
+    // Clicking when composer is empty focuses composer without firing an empty invalid-request!
+    const draftChip=ui.host.querySelector('[data-chip-id="draft"]')!;
+    expect(draftChip).toBeTruthy();
+    const composer=ui.host.querySelector('.writing-composer textarea') as HTMLTextAreaElement;
+    const composerFocus=vi.spyOn(composer,'focus');
+    await click(draftChip);
+    expect(ports.streams).toHaveLength(0);
+    expect(composerFocus).toHaveBeenCalledWith({preventScroll:true});
+
+    // Clicking actionDraft AFTER typing an instruction submits that instruction (not empty!)
+    await input(composer,'Write a welcome note');
+    await click(draftChip);
+    expect(ports.streams).toHaveLength(1);
+    expect(ports.streams[0].request).toEqual(expect.objectContaining({
+      intent:'draft',
+      instruction:'Write a welcome note',
+    }));
+
+    // Shift+Enter and IME Enter do NOT submit
+    await input(composer,'Another note');
+    const shiftEnter=new win.Event('keydown',{bubbles:true,cancelable:true});
+    Object.assign(shiftEnter,{key:'Enter',shiftKey:true});
+    composer.dispatchEvent(shiftEnter);await flush();
+    expect(ports.streams).toHaveLength(1);
+
+    const imeEnter=new win.Event('keydown',{bubbles:true,cancelable:true});
+    Object.assign(imeEnter,{key:'Enter',isComposing:true,keyCode:229});
+    composer.dispatchEvent(imeEnter);await flush();
+    expect(ports.streams).toHaveLength(1);
+
+    // Layered Escape: language picker / header menu -> stop stream (keeping partial text!) -> close panel
+    await click(ui.host.querySelector('.writing-more-trigger')!);
+    expect(ui.host.querySelector('.writing-menu')).toBeTruthy();
+    await key(ui.host.querySelector('.writing-panel')!,'Escape');
+    expect(ui.host.querySelector('.writing-menu')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+
+    // Stream partial text then Escape stops stream & keeps partial text
+    sendStreamProgress(0,'Partial streamed text');
+    flushFrames();await flush();
+    await key(ui.host.querySelector('.writing-panel')!,'Escape');
+    expect(ports.streams[0].disconnected).toBe(true);
+    expect(ui.host.querySelector('.writing-preview')?.textContent).toContain('Partial streamed text');
+    expect(close).not.toHaveBeenCalled();
+
+    // Copy-only mode (no applyDraft) shows honest copyHintRichEditor + execCommand fallback
+    expect(ui.host.textContent).toContain('inputWriting.writing.copyHintRichEditor');
+    const execCopy=vi.fn(()=>true);
+    Object.defineProperty(doc,'execCommand',{configurable:true,value:execCopy});
+    vi.stubGlobal('navigator',{clipboard:{writeText:vi.fn().mockRejectedValue(new Error('denied'))}});
+    await click(button(ui.host,'inputWriting.writing.copyToPaste'));
+    expect(execCopy).toHaveBeenCalledWith('copy');
+    expect(ui.host.textContent).toContain('inputWriting.writing.copied');
+
+    // Header menu triggers hideOnSite and deep-linked openSettings
+    await click(ui.host.querySelector('.writing-more-trigger')!);
+    await click(button(ui.host,'inputWriting.writing.hideOnSite'));
+    expect(hideOnSite).toHaveBeenCalledOnce();
+    await click(ui.host.querySelector('.writing-more-trigger')!);
+    await click(button(ui.host,'inputWriting.writing.openSettings'));
+    expect(ports.send).toHaveBeenCalledWith({
+      type:'openOptionsPage',
+      section:'settings-writing',
+      target:'writing-assistant-settings',
+    });
+
+    // Structured credential error displays settings button and auto-clears immediately when config updates
+    await click(ui.host.querySelector('[data-chip-id="shorten"]')!);
+    sendStreamResult(1,{success:false,error:'Missing API key',errorCode:'credential'});
+    await flush();
+    expect(ui.host.querySelector('.writing-error')?.textContent).toContain('inputWriting.writing.openSettings');
+    for(const listener of ports.subscribers) listener({...ports.config,token:{openai:'sk-updated'}});
+    await flush();
+    expect(ui.host.querySelector('.writing-error')).toBeNull();
+
+    // Tab focus trap wraps focus inside dialog
+    const focus=vi.spyOn(win.HTMLElement.prototype,'focus');
+    const panelEl=ui.host.querySelector('.writing-panel')!;
+    const tabEvent=await key(panelEl,'Tab');
+    expect(tabEvent.defaultPrevented).toBe(true);
+    expect(focus).toHaveBeenCalled();
+
+    // Final Escape closes panel
+    await key(panelEl,'Escape');
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('covers setup card, context drawer, version navigation, edit toggle, regenerate, retry, menu keyboard nav and error handling',async()=>{
+    const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,400,80,32);
+
+    // Setup card when service is unsupported
+    ports.config.service='unsupported-service';
+    const focus=vi.spyOn(win.HTMLElement.prototype,'focus');
+    const setupUi=mount(WritingPanel,{active:true,anchor,sessionKey:10});
+    const setupPopover=setupUi.host.querySelector('.writing-popover') as HTMLElement;
+    setupPopover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+    expect(setupUi.host.querySelector('.writing-setup')).toBeTruthy();
+    expect(focus.mock.contexts).toContain(setupUi.host.querySelector('.writing-setup .primary'));
+    ports.send.mockRejectedValueOnce(new Error('options unavailable'));
+    await click(setupUi.host.querySelector('.writing-setup .primary')!);
+    setupUi.unmount();
+
+    // Ready panel with context, versions, edit mode, regenerate, retry and async applyDraft fallback
+    ports.config.service='openai';
+    const applyDraft=vi.fn(async ()=>'Editor changed');
+    const writeText=vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator',{clipboard:{writeText}});
+    const ui=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:11,
+      initialDraft:'Initial draft',
+      initialContext:'Some discussion context',
+      initialIntent:'reply',
+      plainTextOutput:true,
+      applyDraft,
+    });
+    const popover=ui.host.querySelector('.writing-popover') as HTMLElement;
+    popover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+
+    // Context drawer toggle adds .is-active + Escape closes it
+    await click(ui.host.querySelector('.writing-context-pill')!);
+    expect(ui.host.querySelector('.writing-context-pill')?.classList.contains('is-active')).toBe(true);
+    expect(ui.host.querySelector('.writing-context-editor')).toBeTruthy();
+    await key(ui.host.querySelector('.writing-panel')!,'Escape');
+    expect(ui.host.querySelector('.writing-context-editor')).toBeNull();
+
+    // Generate v1 & v2 then switch versions + toggle edit mode
+    await click(ui.host.querySelector('[data-chip-id="reply"]')!);
+    sendStreamResult(0,{success:true,text:'**First** draft',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    await click(ui.host.querySelector('[title="inputWriting.writing.regenerate"]')!);
+    sendStreamResult(1,{success:true,text:'Second draft',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(ui.host.querySelector('.writing-version-label')?.textContent).toContain('2/2');
+
+    // Switch back to v1 and forward to v2 with distinct aria-labels
+    const versionBtns=ui.host.querySelectorAll('.writing-versions button');
+    expect(versionBtns[0].getAttribute('aria-label')).toBe('上一版');
+    expect(versionBtns[1].getAttribute('aria-label')).toBe('下一版');
+    await click(versionBtns[0]);
+    expect(ui.host.querySelector('.writing-version-label')?.textContent).toContain('1/2');
+    await click(versionBtns[1]);
+    expect(ui.host.querySelector('.writing-version-label')?.textContent).toContain('2/2');
+
+    // Edit mode toggle and Escape exits edit mode
+    await click(ui.host.querySelector('[title="inputWriting.writing.edit"]')!);
+    const editor=ui.host.querySelector('.writing-output-editor') as HTMLTextAreaElement;
+    expect(editor).toBeTruthy();
+    await input(editor,'Edited second draft');
+    await key(ui.host.querySelector('.writing-panel')!,'Escape');
+    expect(ui.host.querySelector('.writing-output-editor')).toBeNull();
+    expect(ui.host.querySelector('.writing-preview')?.textContent).toContain('Edited second draft');
+
+    // Clipboard writeText success + plainTextOutput strip
+    await click(ui.host.querySelector('[title="inputWriting.writing.copy"]')!);
+    expect(writeText).toHaveBeenCalledWith('Edited second draft');
+
+    // Async apply failure surfaces error with 1-click Copy button that copies & clears error; also covers double-click guard & close clearing notice
+    const pendingApply=deferred<string>();
+    applyDraft.mockImplementationOnce(()=>pendingApply.promise);
+    const insertBtn=button(ui.host,'inputWriting.writing.insertReplace');
+    insertBtn.dispatchEvent(new win.Event('click',{bubbles:true}));
+    await flush();
+    expect(insertBtn.hasAttribute('disabled')).toBe(true);
+    // Second click while applying is ignored
+    insertBtn.dispatchEvent(new win.Event('click',{bubbles:true}));
+    expect(applyDraft).toHaveBeenCalledTimes(1);
+    pendingApply.resolve('Editor changed');
+    await flush();
+    expect(ui.host.querySelector('.writing-error')?.textContent).toContain('Editor changed');
+    const errorCopyBtn=ui.host.querySelector('.writing-error .writing-link-btn')!;
+    expect(errorCopyBtn.textContent).toBe('inputWriting.writing.copy');
+    await click(errorCopyBtn);
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(ui.host.querySelector('.writing-error')).toBeNull();
+    // Closing panel within 1.5s clears copied notice so reopening never shows stale feedback
+    expect(ui.host.querySelector('.writing-notice')?.textContent).toContain('inputWriting.writing.copied');
+    ui.props.active=false;await flush();
+    ui.props.active=true;await flush();
+    expect(ui.host.querySelector('.writing-notice')).toBeNull();
+
+    // richMediaProtected mode defaults to safe append, hides replace/replace-selection, and error-bar Copy preserves bilingual text
+    const protectedApply=vi.fn(async ()=>'Managed paste failed');
+    const protectedUi=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:13,
+      initialDraft:'Draft with link',
+      hasSelection:true,
+      richMediaProtected:true,
+      applyDraft:protectedApply,
+    });
+    const protectedPopover=protectedUi.host.querySelector('.writing-popover') as HTMLElement;
+    protectedPopover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+    await click(protectedUi.host.querySelector('[data-chip-id="polish"]')!);
+    sendStreamResult(ports.streams.length-1,{success:true,text:'Safe appended text',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(button(protectedUi.host,'inputWriting.writing.insertAppend')).toBeTruthy();
+    await click(protectedUi.host.querySelector('.writing-ref-toggle')!);
+    sendStreamResult(ports.streams.length-1,{success:true,text:'安全追加译文',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    await click(protectedUi.host.querySelector('.writing-insert-toggle')!);
+    expect([...protectedUi.host.querySelectorAll('.writing-insert-menu button')].map(b=>b.textContent)).toEqual([
+      'inputWriting.writing.insertAppend',
+      'inputWriting.writing.insertBilingual',
+    ]);
+    await click(button(protectedUi.host,'inputWriting.writing.insertBilingual'));
+    expect(protectedApply).toHaveBeenCalledWith('Safe appended text\n\n安全追加译文','append');
+    await click(protectedUi.host.querySelector('.writing-error .writing-link-btn')!);
+    expect(writeText).toHaveBeenLastCalledWith('Safe appended text\n\n安全追加译文');
+    protectedUi.unmount();
+
+    // Network error + Retry
+    const beforeNetworkStreams=ports.streams.length;
+    await click(ui.host.querySelector('[data-chip-id="expand"]')!);
+    sendStreamResult(beforeNetworkStreams,{success:false,error:'Network failed',errorCode:'network'});
+    await flush();
+    expect(ui.host.querySelector('.writing-error')?.textContent).toContain('Network failed');
+    await click(button(ui.host,'inputWriting.input.tooltipRetry'));
+    expect(ports.streams).toHaveLength(beforeNetworkStreams+2);
+    sendStreamResult(beforeNetworkStreams+1,{success:false,error:'Stopped',cancelled:true});
+    await flush();
+    expect(ui.host.querySelector('.writing-notice')?.textContent).toContain('Stopped');
+
+    // Header menu ArrowDown/ArrowUp/Escape keyboard nav and Tab bubbles to panel trap
+    await click(ui.host.querySelector('.writing-more-trigger')!);
+    const menu=ui.host.querySelector('.writing-menu')!;
+    await key(menu,'ArrowDown');
+    await key(menu,'ArrowUp');
+    const menuTab=await key(menu,'Tab');
+    expect(menuTab.defaultPrevented).toBe(true);
+    await key(menu,'Escape');
+    expect(ui.host.querySelector('.writing-menu')).toBeNull();
+
+    // Opening header menu before @positioned fires does NOT get focus stolen by composer
+    const raceUi=mount(WritingPanel,{active:true,anchor,sessionKey:12,initialDraft:'Race check'});
+    const racePopover=raceUi.host.querySelector('.writing-popover') as HTMLElement;
+    racePopover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();
+    await click(raceUi.host.querySelector('.writing-more-trigger')!);
+    expect(raceUi.host.querySelector('.writing-menu')).toBeTruthy();
+    const raceComposer=raceUi.host.querySelector('.writing-composer textarea') as HTMLTextAreaElement;
+    focus.mockClear();
+    flushFrames();await flush();
+    expect(focus.mock.contexts).not.toContain(raceComposer);
+    expect(raceUi.host.querySelector('.writing-menu')).toBeTruthy();
+    raceUi.unmount();
+  });
+
+  it('hides context pill when context is empty, clears context in one click, shows selection/reply starters, replays prompt on regenerate, and supports Cmd/Ctrl+Enter insert',async()=>{
+    const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,400,80,32);
+
+    // 1) Draft-only without context: context pill is hidden; selection hint is visible before generation
+    const draftOnlyUi=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:20,
+      initialDraft:'Selected snippet',
+      initialContext:'',
+      hasSelection:true,
+    });
+    const draftOnlyPopover=draftOnlyUi.host.querySelector('.writing-popover') as HTMLElement;
+    draftOnlyPopover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+    expect(draftOnlyUi.host.querySelector('.writing-context-pill')).toBeNull();
+    expect(draftOnlyUi.host.querySelector('.writing-selection-hint')?.textContent).toContain('inputWriting.writing.selectionReady');
+    draftOnlyUi.unmount();
+
+    // 2) Context-only empty editor: offers reply, brief reply, and formal reply starters; 1-click Clear empties context; custom prompt regenerate replays original prompt; Cmd/Ctrl+Enter inserts
+    const applyDraft=vi.fn();
+    const ui=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:21,
+      initialDraft:'',
+      initialContext:'PR diff discussion context',
+      initialIntent:'reply',
+      applyDraft,
+    });
+    const popover=ui.host.querySelector('.writing-popover') as HTMLElement;
+    popover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+
+    expect(ui.host.querySelector('[data-chip-id="reply"]')).toBeTruthy();
+    expect(ui.host.querySelector('[data-chip-id="reply-short"]')).toBeTruthy();
+    expect(ui.host.querySelector('[data-chip-id="reply-formal"]')).toBeTruthy();
+    const composer=ui.host.querySelector('.writing-composer textarea') as HTMLTextAreaElement;
+    expect(composer.getAttribute('placeholder')).toBe('inputWriting.writing.panelPlaceholder');
+
+    // Open context drawer -> shows count and 1-click Clear button
+    await click(ui.host.querySelector('.writing-context-pill')!);
+    expect(ui.host.querySelector('.writing-context-count')?.textContent).toBe(String('PR diff discussion context'.length));
+    await click(ui.host.querySelector('.writing-context-clear')!);
+    expect(ui.host.querySelector('.writing-context-editor')).toBeNull();
+    expect(ui.host.querySelector('.writing-context-pill')).toBeNull();
+
+    // Submit custom instruction -> complete -> placeholder switches to refine -> regenerate replays original instruction!
+    await input(composer,'Thank the author and ask for unit tests');
+    await key(composer,'Enter');
+    expect(ports.streams).toHaveLength(1);
+    expect(ports.streams[0].request).toEqual(expect.objectContaining({
+      intent:'reply',
+      instruction:'Thank the author and ask for unit tests',
+      draft:'',
+    }));
+    sendStreamResult(0,{success:true,text:'Thanks for the PR! Please add tests.',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(composer.getAttribute('placeholder')).toBe('inputWriting.writing.panelRefinePlaceholder');
+
+    await click(ui.host.querySelector('[title="inputWriting.writing.regenerate"]')!);
+    expect(ports.streams).toHaveLength(2);
+    expect(ports.streams[1].request).toEqual(expect.objectContaining({
+      intent:'reply',
+      instruction:'Thank the author and ask for unit tests',
+      draft:'',
+    }));
+    sendStreamResult(1,{success:true,text:'Great PR! Could you include unit tests?',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+
+    // Disabled bilingual menu item explains how to enable it via title
+    await click(ui.host.querySelector('.writing-insert-toggle')!);
+    const bilingualBtn=button(ui.host,'inputWriting.writing.insertBilingual');
+    expect(bilingualBtn.disabled).toBe(true);
+    expect(bilingualBtn.getAttribute('title')).toBe('inputWriting.writing.insertBilingualHint');
+    await key(ui.host.querySelector('.writing-panel')!,'Escape');
+
+    // Cmd/Ctrl+Enter quick-inserts when composer is empty
+    const panelEl=ui.host.querySelector('.writing-panel')!;
+    const quickInsert=new win.Event('keydown',{bubbles:true,cancelable:true});
+    Object.assign(quickInsert,{key:'Enter',ctrlKey:true});
+    panelEl.dispatchEvent(quickInsert);
+    await flush();
+    expect(quickInsert.defaultPrevented).toBe(true);
+    expect(applyDraft).toHaveBeenCalledWith('Great PR! Could you include unit tests?','replace');
+    ui.unmount();
+
+    // Copy-only mode Cmd/Ctrl+Enter copies instead of calling applyDraft
+    const writeText=vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator',{clipboard:{writeText}});
+    const copyUi=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:22,
+      initialDraft:'Hello',
+    });
+    const copyPopover=copyUi.host.querySelector('.writing-popover') as HTMLElement;
+    copyPopover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+    await click(copyUi.host.querySelector('[data-chip-id="polish"]')!);
+    sendStreamResult(2,{success:true,text:'Hello there!',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    const copyQuick=new win.Event('keydown',{bubbles:true,cancelable:true});
+    Object.assign(copyQuick,{key:'Enter',metaKey:true});
+    copyUi.host.querySelector('.writing-panel')!.dispatchEvent(copyQuick);
+    await flush();
+    expect(writeText).toHaveBeenCalledWith('Hello there!');
+    copyUi.unmount();
   });
 });
 
@@ -200,6 +893,8 @@ describe('saved explanation',()=>{
     await click(button(ui.host,'编辑解释'));
     const editor=ui.host.querySelector('textarea')!;
     expect(menu.open).toBe(false);expect(focus.mock.contexts).toContain(editor);
+    const pageShortcut=vi.fn();ui.host.addEventListener('keydown',pageShortcut);
+    await key(editor,'Enter');expect(pageShortcut).not.toHaveBeenCalled();expect(ports.send).not.toHaveBeenCalled();
     await input(editor,'Discarded draft');await click(button(ui.host,'取消'));
     expect(ui.host.querySelector('textarea')).toBeNull();expect(ui.host.querySelector('.entry-note')?.textContent).toBe('Original');expect(ports.send).not.toHaveBeenCalled();
     await click(button(ui.host,'编辑解释'));expect((ui.host.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Original');
@@ -249,13 +944,38 @@ it('keeps sentence detail visible inside the result viewport and preserves alrea
   detail.getBoundingClientRect=()=>rect(0,20,100,50);await click(ui.host.querySelector('button')!);expect(ui.host.scrollTop).toBe(68);
 });
 
-it('positions the real writing popover, coalesces observations and releases resources on close/unmount',async()=>{
+it('positions the real writing popover with opacity:0, emits @positioned, coalesces observations and attaches observers only while active',async()=>{
   const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,300,80,32);
-  const ui=mount(WritingPopover,{active:true,anchor});const popover=ui.host.querySelector('.writing-popover') as HTMLElement;popover.getBoundingClientRect=()=>rect(0,0,200,100);
-  await flush();flushFrames();await flush();expect(popover.style.top).toBe('192px');expect(popover.style.visibility).toBe('visible');
+  const onPositioned=vi.fn();
+  // Starts inactive -> zero ResizeObserver or MutationObserver attached
+  const ui=mount(WritingPopover,{active:false,anchor,onPositioned});
+  await flush();
+  expect(ResizePort.all).toHaveLength(0);
+  expect(MutationPort.all).toHaveLength(0);
+
+  // Activate -> opacity starts 0 (not visibility:hidden), emits @positioned once placed
+  ui.props.active=true;await flush();
+  const popover=ui.host.querySelector('.writing-popover') as HTMLElement;popover.getBoundingClientRect=()=>rect(0,0,200,100);
+  expect(popover.style.opacity).toBe('0');
+  expect(popover.getAttribute('style')).not.toContain('100vw');
+  expect(popover.getAttribute('style')).not.toContain('visibility');
+  expect(onPositioned).not.toHaveBeenCalled();
+
+  flushFrames();await flush();
+  expect(popover.style.top).toBe('192px');
+  expect(popover.style.opacity).toBe('1');
+  expect(onPositioned).toHaveBeenCalledOnce();
+  // Never observes document.body with MutationObserver!
+  expect(MutationPort.all.every(obs=>obs.observe.mock.calls.every(([target])=>target!==doc.body))).toBe(true);
+
   ResizePort.all[0].callback([],{} as ResizeObserver);ResizePort.all[0].callback([],{} as ResizeObserver);expect(frames.size).toBe(1);flushFrames();
-  ui.props.active=false;await flush();flushFrames();await flush();expect(MutationPort.all.every(observer=>observer.disconnect.mock.calls.length>0)).toBe(true);
-  ui.props.active=true;await flush();ui.unmount();await flush();expect(frames.size).toBe(0);expect(ResizePort.all.every(observer=>observer.disconnect.mock.calls.length>0)).toBe(true);
+  ui.props.active=false;await flush();flushFrames();await flush();
+  expect(ResizePort.all.every(observer=>observer.disconnect.mock.calls.length>0)).toBe(true);
+  expect(MutationPort.all.every(observer=>observer.disconnect.mock.calls.length>0)).toBe(true);
+
+  ui.props.active=true;await flush();ui.unmount();await flush();
+  expect(frames.size).toBe(0);
+  expect(ResizePort.all.every(observer=>observer.disconnect.mock.calls.length>0)).toBe(true);
 });
 
 it('resets initially editable explanation drafts for each entry without losing a current pending save',async()=>{
@@ -268,39 +988,88 @@ it('resets initially editable explanation drafts for each entry without losing a
   ui.unmount();gate.reject(new Error('Unmounted'));await flush();
 });
 
-it('tracks host layout changes while ignoring its own positioning and card updates',async()=>{
-  const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,50,80,32);
-  const ui=mount(WritingPopover,{active:true,anchor,width:400});const popover=ui.host.querySelector('.writing-popover') as HTMLElement;popover.getBoundingClientRect=()=>rect(0,0,200,100);
-  await flush();flushFrames();await flush();expect(popover.style.top).toBe('90px');
-  const [position,layout]=MutationPort.all;
-  const record=(target:Node,type='attributes',addedNodes:Node[]=[],removedNodes:Node[]=[])=>({target,type,addedNodes,removedNodes} as unknown as MutationRecord);
-  const emit=(records:MutationRecord[])=>layout.callback(records,{} as MutationObserver);
-  emit([record(popover)]);expect(frames.size).toBe(0);
-  emit([record(popover,'childList',[doc.createTextNode('Own content')])]);expect(frames.size).toBe(0);
-  const own=doc.createElement('div');own.setAttribute('data-fluent-read-ui','');doc.body.append(own);
-  emit([record(doc.body,'childList',[own])]);expect(frames.size).toBe(0);
-  emit([record(doc.body,'childList',[],[])]);expect(frames.size).toBe(0);
-  emit([record(doc.body,'childList',[doc.createElement('article')])]);expect(frames.size).toBe(1);flushFrames();
-  emit([record(doc.body,'childList',[],[doc.createTextNode('Detached text')])]);expect(frames.size).toBe(1);flushFrames();
-  const oldParent=anchor.parentElement!;const other=doc.createElement('section');doc.body.append(other);other.append(anchor);
-  emit([record(doc.body,'childList',[other])]);expect(frames.size).toBe(1);expect(ResizePort.all[1].unobserve).toHaveBeenCalledWith(oldParent);flushFrames();
-  emit([record(other,'childList',[anchor])]);expect(frames.size).toBe(1);flushFrames();
-  const text=doc.createTextNode('Changed host');other.append(text);emit([record(text,'characterData')]);expect(frames.size).toBe(1);flushFrames();
-  position.callback([],{} as MutationObserver);expect(frames.size).toBe(1);flushFrames();
+it('flips dynamically between above and below on scroll and uses native Top-Layer popover when supported',async()=>{
+  const showPopover=vi.fn();const hidePopover=vi.fn();
+  const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);
+  let anchorTop=300;
+  anchor.getBoundingClientRect=()=>rect(100,anchorTop,80,32);
+
+  const ui=mount(WritingPopover,{active:true,anchor,width:400});
+  const popover=ui.host.querySelector('.writing-popover') as HTMLElement;
+  popover.getBoundingClientRect=()=>rect(0,0,200,100);
+  Object.assign(popover,{showPopover,hidePopover});
+  await flush();flushFrames();await flush();
+  // Initially placed above anchor (300 - 100 - 8 = 192)
+  expect(popover.style.top).toBe('192px');
+
+  // Scroll moves anchor near top -> dynamically flips to below (40 + 32 + 8 = 80)
+  anchorTop=40;
+  doc.querySelector('main')!.dispatchEvent(new win.Event('scroll',{bubbles:true}));
+  expect(frames.size).toBe(1);flushFrames();await flush();
+  expect(popover.style.top).toBe('80px');
+
+  // Scroll inside writing assistant host is ignored
   const writing=doc.createElement('div');writing.id='fluent-read-writing-assistant';doc.body.append(writing);
-  writing.dispatchEvent(new win.Event('scroll',{bubbles:true}));expect(frames.size).toBe(0);
-  other.dispatchEvent(new win.Event('scroll',{bubbles:true}));expect(frames.size).toBe(1);flushFrames();
-  win.dispatchEvent(new win.Event('resize'));expect(frames.size).toBe(1);flushFrames();
-  anchor.remove();emit([record(other,'childList',[],[anchor])]);flushFrames();expect(ResizePort.all[1].unobserve).toHaveBeenCalledWith(anchor);
-  ui.props.anchor=undefined;emit([record(doc.body)]);await flush();flushFrames();
+  writing.dispatchEvent(new win.Event('scroll',{bubbles:true}));
+  expect(frames.size).toBe(0);
+
+  // Scroll moves anchor near bottom -> dynamically flips back to above (740 - 100 - 8 = 632)
+  anchorTop=740;
+  win.dispatchEvent(new win.Event('resize'));
+  expect(frames.size).toBe(1);flushFrames();await flush();
+  expect(popover.style.top).toBe('632px');
+
+  // Deactivating calls hidePopover and reactivating skips showPopover if already open, else calls showPopover
+  expect(showPopover).toHaveBeenCalledOnce();
+  ui.props.active=false;await flush();
+  expect(hidePopover).toHaveBeenCalledOnce();
+  ui.props.active=true;await flush();
+  expect(showPopover).toHaveBeenCalledTimes(2);
+  (popover as any).matches=()=>true;
+  ui.props.anchor=anchor;ui.props.width=420;await flush();
+  expect(showPopover).toHaveBeenCalledTimes(2);
+
+  // When neither above nor below fits (tight viewport), picks side with more clearance; zero box falls back to popoverWidth
+  const tight=new win.EventTarget();Object.assign(tight,{offsetLeft:0,offsetTop:0,width:400,height:140});
+  Object.defineProperty(win,'visualViewport',{configurable:true,value:tight});
+  anchorTop=60;
+  popover.getBoundingClientRect=()=>rect(0,0,0,0);
+  win.dispatchEvent(new win.Event('resize'));flushFrames();await flush();
+  popover.getBoundingClientRect=()=>rect(0,0,200,120);
+  win.dispatchEvent(new win.Event('resize'));flushFrames();await flush();
+  expect(popover.style.opacity).toBe('1');
+
+  // Also verify native Top-Layer attribute binding when HTMLElement.prototype exposes showPopover/hidePopover
+  const protoShow=vi.fn(),protoHide=vi.fn();
+  Object.defineProperty(win.HTMLElement.prototype,'showPopover',{configurable:true,value:protoShow});
+  Object.defineProperty(win.HTMLElement.prototype,'hidePopover',{configurable:true,value:protoHide});
+  const topLayerUi=mount(WritingPopover,{active:true,anchor});
+  await flush();
+  expect(topLayerUi.host.querySelector('.writing-popover')?.getAttribute('popover')).toBe('manual');
+  expect(protoShow).toHaveBeenCalledOnce();
+  topLayerUi.unmount();await flush();
+  expect(protoHide).toHaveBeenCalledOnce();
+  Reflect.deleteProperty(win.HTMLElement.prototype,'showPopover');
+  Reflect.deleteProperty(win.HTMLElement.prototype,'hidePopover');
 });
 
-it('clamps popovers to the visual viewport and handles anchors that become available after mounting',async()=>{
+it('clamps popovers to the visual viewport without 100vw and centers safely when anchor is missing',async()=>{
   const viewport=new win.EventTarget();Object.assign(viewport,{offsetLeft:20,offsetTop:30,width:300,height:200});Object.defineProperty(win,'visualViewport',{configurable:true,value:viewport});
-  const ui=mount(WritingPopover,{active:true});await flush();flushFrames();expect(ui.host.querySelector('.writing-popover')?.getAttribute('style')).toContain('hidden');
+  const onPositioned=vi.fn();
+  const ui=mount(WritingPopover,{active:true,onPositioned});
+  const popover=ui.host.querySelector('.writing-popover') as HTMLElement;popover.getBoundingClientRect=()=>rect(0,0,200,120);
+  await flush();flushFrames();await flush();
+  // Missing anchor falls back to centered viewport coordinates and emits @positioned (never stuck at opacity:0!)
+  expect(popover.style.opacity).toBe('1');
+  expect(popover.style.left).toBe('70px');
+  expect(popover.style.top).toBe('57px');
+  expect(onPositioned).toHaveBeenCalledOnce();
+
   const anchor=doc.createElement('button');doc.body.append(anchor);anchor.getBoundingClientRect=()=>rect(400,50,20,20);
-  const popover=ui.host.querySelector('.writing-popover') as HTMLElement;popover.getBoundingClientRect=()=>rect(0,0,200,200);ui.props.anchor=anchor;await flush();flushFrames();await flush();
+  popover.getBoundingClientRect=()=>rect(0,0,200,200);
+  ui.props.anchor=anchor;await flush();flushFrames();await flush();
   expect(popover.style.top).toBe('42px');expect(popover.style.left).toBe('108px');
+  expect(popover.style.width).toBe('276px');
   viewport.dispatchEvent(new win.Event('resize'));viewport.dispatchEvent(new win.Event('scroll'));expect(frames.size).toBe(1);flushFrames();
   const immediate=mount(WritingPopover,{active:true,anchor});immediate.unmount();await flush();
 });

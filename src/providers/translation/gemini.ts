@@ -1,5 +1,6 @@
 /**
  * @file src/providers/translation/gemini.ts
+ * 字幕参考：将后台规范化的相邻 cue 标记交给共用提示模板，供应商协议与返回结构保持原契约。
  *
  * 文件职责：适配 Google Gemini generateContent 协议，支持官方 endpoint、代理、自定义模型与 API Key 头部差异。
  * 主要内容：从配置快照选取模型和 URL，使用 geminiMsgTemplate 构造 contents，把调用方取消与显式剩余预算或 AI 配置默认截止合并后通过 runtimeFetch 请求，校验并拼接 candidates 的最终文本、忽略思考块，再旁路归一 usageMetadata。 可核对的公开符号包括 default:gemini。
@@ -15,11 +16,12 @@ import {abortErrorFromSignal, cancelUnreadResponseBody, createRuntimeAbortContex
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {
     requireTranslationProviderConfig,
+    observeTranslationHttpResponse,
     reportTranslationModelUsage,
     reportTranslationModelUsageFailure,
     getTranslationImageInput,
 } from '@/src/services/translation/requestSnapshot';
-import type {TranslationProviderRequest} from '@/src/services/translation/types';
+import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
 import {normalizeGeminiUsage} from './usage';
 
 
@@ -49,6 +51,7 @@ async function gemini(message: TranslationProviderRequest<string>) {
     const body = geminiMsgTemplate({
         origin: message.origin,
         context: message.pageContext,
+        subtitleContext: message.subtitleContext,
         prompt: message.summaryPrompt,
         systemPrompt: message.summarySystemPrompt,
         serviceOverride: service,
@@ -71,6 +74,7 @@ async function gemini(message: TranslationProviderRequest<string>) {
             body,
             signal: abortContext.signal,
         });
+        observeTranslationHttpResponse(message, resp);
         if (!resp.ok) {
             reportTranslationModelUsageFailure(message, undefined, startedAt, model, resp.status);
             attemptReported = true;
@@ -83,7 +87,22 @@ async function gemini(message: TranslationProviderRequest<string>) {
         const actualModel = typeof result?.modelVersion === 'string' && result.modelVersion.trim()
             ? result.modelVersion
             : model;
-        const parts = result?.candidates?.[0]?.content?.parts;
+        const candidate = result?.candidates?.[0];
+        if (current[TRANSLATION_COMPACT_BATCH] === true && candidate?.finishReason === 'MAX_TOKENS') {
+            const error = Object.assign(new Error('批量翻译返回格式异常'), {
+                kind: 'response', retryable: false, code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID', statusCode: resp.status,
+            });
+            attemptReported = true;
+            reportTranslationModelUsage(message, {
+                ...normalizeGeminiUsage(result?.usageMetadata, actualModel),
+                startedAt,
+                durationMs: Math.max(0, Date.now() - startedAt),
+                outcome: 'error',
+                statusCode: resp.status,
+            });
+            throw error;
+        }
+        const parts = candidate?.content?.parts;
         const translatedText = Array.isArray(parts)
             ? parts.filter((part: unknown): part is {text: string} => Boolean(
                 part && typeof part === 'object' && typeof (part as {text?: unknown}).text === 'string'

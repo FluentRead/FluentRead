@@ -16,7 +16,7 @@ vi.mock('webextension-polyfill', () => ({
     default: { runtime: { sendMessage: vi.fn() } },
 }));
 import {
-    getVideoSubtitleDownloadErrorMessage, isYouTubeVideoPage, isXHostPage, isXVideoPage, isSupportedVideoPage,
+    getVideoSubtitleDownloadErrorMessage, isYouTubeVideoPage, isYouTubeEmbedPage, isHtmlMediaPage, isXHostPage, isXVideoPage, isSupportedVideoPage,
     normalizeVideoSubtitleDisplayMode, readVisibleCaptionText, VIDEO_CAPTION_SEGMENT_SELECTOR,
 } from '@/src/features/video-subtitle/content/ui';
 import {getVideoServiceLabel, getVideoPretranslationWindowMs} from '@/src/features/video-subtitle/content/serviceProfile';
@@ -53,7 +53,10 @@ describe('YouTube 视频字幕识别', () => {
         expect(reading.getAttribute('lang')).toBe('ja-Latn'); expect(reading.getAttribute('aria-label')).toBe('日语罗马音');
         expect(source.textContent).toBe('今日はいい天気です。'); expect(translation.textContent).toBe('今天天气真好。');
         expect(readVisibleCaptionText(native)).toBe('今日はいい天気です。');
+        const setAttrSpy = vi.spyOn(reading, 'setAttribute');
         expect(renderVideoReadingAnnotation(player, '<b>kyō</b> wa ii tenki desu.', 'ja')).toBe(false);
+        expect(setAttrSpy).not.toHaveBeenCalled();
+        setAttrSpy.mockRestore();
         clearRenderedVideoTranslation(document); expect(reading.textContent).toBe(''); expect(source.textContent).toBe('今日はいい天気です。');
     });
 
@@ -76,6 +79,51 @@ describe('YouTube 视频字幕识别', () => {
         expect(readVisibleCaptionText(rollup)).toContain('Outside below.');
     });
 
+    it.each([
+        ['强调', ['Very', 'very'], 'Very very'],
+        ['对话', ['No', 'no'], 'No no'],
+        ['歌词', ['Bye', 'bye'], 'Bye bye'],
+        ['逐词短语', ['Sea', 'otters', 'Sea', 'otters'], 'Sea otters Sea otters'],
+        ['大小写不同的整句', ['Hey! It works.', 'hey!  it WORKS.'], 'Hey! It works. hey! it WORKS.'],
+    ] as const)('合法重复：同一可见行中的%s不因片段边界丢失', (_name, parts, expected) => {
+        const {document} = parseHTML('<div id="captions"><span class="caption-visual-line"></span></div>');
+        const line = document.querySelector('.caption-visual-line')!;
+        for (const text of parts) {
+            const segment = document.createElement('span'); segment.className = 'ytp-caption-segment'; segment.textContent = text;
+            line.appendChild(segment);
+        }
+        expect(readVisibleCaptionText(document.getElementById('captions'))).toBe(expected);
+    });
+
+    it('合法重复：滚动窗口仅排除被裁切的同文旧行，仍保留同时可见的重复行', () => {
+        const {document} = parseHTML('<div id="captions" class="ytp-caption-window-rollup"><span class="caption-visual-line"><span class="ytp-caption-segment">A full sentence.</span></span><span class="caption-visual-line"><span class="ytp-caption-segment">A full sentence.</span></span></div>');
+        const container = document.getElementById('captions')!;
+        const [previous, current] = Array.from(container.querySelectorAll('.ytp-caption-segment'));
+        container.getBoundingClientRect = () => ({top: 100, bottom: 130, height: 30} as DOMRect);
+        previous.getBoundingClientRect = () => ({top: 70, bottom: 100, height: 30} as DOMRect);
+        current.getBoundingClientRect = () => ({top: 100, bottom: 130, height: 30} as DOMRect);
+        expect(readVisibleCaptionText(container)).toBe('A full sentence.');
+        previous.getBoundingClientRect = () => ({top: 90, bottom: 120, height: 30} as DOMRect);
+        expect(readVisibleCaptionText(container)).toBe('A full sentence. A full sentence.');
+    });
+
+    it('合法重复：fallback片段和动态重分段保留同一份完整原文', () => {
+        const {document} = parseHTML('<div id="captions"><span class="captions-text">No</span><span class="captions-text">no</span></div>');
+        const container = document.getElementById('captions')!;
+        expect(readVisibleCaptionText(container)).toBe('No no');
+        container.innerHTML = '<span class="ytp-caption-segment">No no</span>';
+        expect(readVisibleCaptionText(container)).toBe('No no');
+        container.innerHTML = '<span class="ytp-caption-segment">No</span><span class="ytp-caption-segment">no</span>';
+        expect(readVisibleCaptionText(container)).toBe('No no');
+    });
+
+    it('不同句保持拼接且单行内部的合法重复不被折叠', () => {
+        const mixed = parseHTML('<div id="captions"><span class="ytp-caption-segment">They open the shell.</span><span class="ytp-caption-segment">Sea otters have strong teeth.</span></div>');
+        expect(readVisibleCaptionText(mixed.document.getElementById('captions'))).toBe('They open the shell. Sea otters have strong teeth.');
+        const single = parseHTML('<div id="captions"><span class="ytp-caption-segment">Bye bye! Bye bye!</span></div>');
+        expect(readVisibleCaptionText(single.document.getElementById('captions'))).toBe('Bye bye! Bye bye!');
+    });
+
     it('只读取当前播放器内的字幕，忽略页面上残留的其他字幕容器', () => {
         const {document} = parseHTML('<html><body><div class="ytp-caption-window-container"><span class="ytp-caption-segment">Old player</span></div><div id="movie_player"><div id="ytp-caption-window-container"></div></div></body></html>');
         vi.stubGlobal('document', document);
@@ -87,6 +135,18 @@ describe('YouTube 视频字幕识别', () => {
     it('只把 YouTube 视频页识别为视频字幕目标', () => {
         expect(isYouTubeVideoPage({ hostname: 'www.youtube.com', pathname: '/watch' })).toBe(true);
         expect(isYouTubeVideoPage({ hostname: 'youtube-nocookie.com', pathname: '/embed/abc123' })).toBe(false);
+        expect(isYouTubeVideoPage({ hostname: 'www.youtube-nocookie.com', pathname: '/embed/abcdefghijk' })).toBe(true);
+        expect(isYouTubeVideoPage({ hostname: 'youtube-nocookie.com', pathname: '/embed/abcdefghijk/' })).toBe(true);
+        expect(isYouTubeVideoPage({ hostname: 'www.youtube-nocookie.com', pathname: '/watch' })).toBe(false);
+        expect(isYouTubeVideoPage({ hostname: 'www.youtube-nocookie.com', pathname: '/live/abcdefghijk' })).toBe(false);
+        expect(isYouTubeEmbedPage({ hostname: 'www.youtube-nocookie.com', pathname: '/embed/abcdefghijk' })).toBe(true);
+        expect(isYouTubeEmbedPage({ hostname: 'youtube-nocookie.com.evil.test', pathname: '/embed/abcdefghijk' })).toBe(false);
+        expect(isHtmlMediaPage({ hostname: 'www.youtube-nocookie.com', pathname: '/embed/abcdefghijk' })).toBe(false);
+        expect(isYouTubeVideoPage({ hostname: 'www.youtube.com', pathname: '/live/abcdefghijk' })).toBe(true);
+        expect(isYouTubeVideoPage({ hostname: 'www.youtube.com', pathname: '/live/abcdefghijk/' })).toBe(true);
+        expect(isYouTubeVideoPage({ hostname: 'www.youtube.com', pathname: '/live/short' })).toBe(false);
+        expect(isYouTubeVideoPage({ hostname: 'www.youtube.com', pathname: '/live/abcdefghijk/more' })).toBe(false);
+        expect(isHtmlMediaPage({ hostname: 'www.youtube.com', pathname: '/live/abcdefghijk' })).toBe(false);
         expect(isYouTubeVideoPage({ hostname: 'www.youtube.com', pathname: '/shorts/abc123' })).toBe(true);
         expect(isYouTubeVideoPage({ hostname: 'www.youtube.com', pathname: '/shorts' })).toBe(false);
         expect(isYouTubeVideoPage({ hostname: 'www.youtube.com', pathname: '/results' })).toBe(false);
@@ -101,6 +161,12 @@ describe('YouTube 视频字幕识别', () => {
         expect(isXHostPage({ hostname: 'twitter.com' })).toBe(true);
         expect(isXHostPage({ hostname: 'example.com' })).toBe(false);
         expect(isSupportedVideoPage({ hostname: 'x.com', pathname: '/cerebras/status/2089870131291943228' })).toBe(true);
+        expect(isSupportedVideoPage({ hostname: 'www.douyin.com', pathname: '/jingxuan/search/demo' })).toBe(false);
+        expect(isSupportedVideoPage({ hostname: 'www.kuaishou.com', pathname: '/short-video/123' })).toBe(false);
+        expect(isSupportedVideoPage({ hostname: 'www.xiaohongshu.com', pathname: '/explore/123' })).toBe(false);
+        expect(isSupportedVideoPage({ hostname: 'live.bilibili.com', pathname: '/123' })).toBe(false);
+        expect(isSupportedVideoPage({ hostname: 'www.bilibili.com', pathname: '/video/BV1xx411c7mD' })).toBe(true);
+        expect(isSupportedVideoPage({ hostname: 'podcast.example', pathname: '/episode' })).toBe(true);
     });
 
     it('X 覆盖链接在 isolate 播放器外时提升到当前 post 的最近共同祖先', () => {
@@ -273,11 +339,11 @@ describe('YouTube 视频字幕识别', () => {
         first.getBoundingClientRect = firstRect;
         second.getBoundingClientRect = secondRect;
         expect(getVisibleCaptionSegments(container)).toEqual([first]);
-        expect(rollupRect).toHaveBeenCalledTimes(2);
+        expect(rollupRect).toHaveBeenCalledOnce();
         expect(firstRect).toHaveBeenCalledOnce(); expect(secondRect).toHaveBeenCalledOnce();
         windowTop = 140;
         expect(getVisibleCaptionSegments(container)).toEqual([second]);
-        expect(rollupRect).toHaveBeenCalledTimes(4);
+        expect(rollupRect).toHaveBeenCalledTimes(2);
         expect(firstRect).toHaveBeenCalledTimes(2); expect(secondRect).toHaveBeenCalledTimes(2);
     });
 
@@ -381,6 +447,22 @@ describe('YouTube timedtext MAIN bridge 消息边界', () => {
         url: 'https://www.youtube.com/api/timedtext?v=current-video&lang=en',
         responseText,
     };
+
+    it('内嵌播放器只接收同主机与完整路径ID的字幕，查询参数不能冒领其他视频', () => {
+        const valid = new URL('https://www.youtube.com/embed/abcdefghijk?v=other-video');
+        vi.stubGlobal('window', {location: valid});
+        expect(isYouTubeEmbedPage()).toBe(true);
+        expect(isYouTubeVideoPage(valid)).toBe(true);
+        expect(validateYoutubeTimedTextMessage({...payload, url: 'https://www.youtube.com/api/timedtext?v=abcdefghijk&lang=en'}, valid.href)?.cues).toHaveLength(1);
+        expect(validateYoutubeTimedTextMessage({...payload, url: 'https://www.youtube.com/api/timedtext?v=other-video&lang=en'}, valid.href)).toBeNull();
+        for (const href of ['https://youtube.com.evil.test/embed/abcdefghijk', 'https://youtube.com/embed/short-id',
+            'https://youtube.com/embed/abcdefghijk/more', 'https://youtube.com/embed/abcdefghijkl']) {
+            const invalid = new URL(href);
+            expect(isYouTubeEmbedPage(invalid)).toBe(false);
+            expect(validateYoutubeTimedTextMessage(payload, href)).toBeNull();
+        }
+        expect(isYouTubeEmbedPage(new URL('https://m.youtube.com/embed/aB_cD-eF123/'))).toBe(true);
+    });
 
     it('只接收绑定到当前 watch/shorts videoId 的真实 timedtext URL', () => {
         expect(validateYoutubeTimedTextMessage(

@@ -5,7 +5,10 @@ vi.mock('@/src/shared/onnx/resources', async original => ({
     withLocalInferenceBudget: budgetMocks.run,
 }));
 import {createLocalInferenceBudget} from '@/src/shared/onnx/resources';
-import {removeLocalVideoTranscriptionModel, cancelLocalVideoTranscription, prepareLocalVideoTranscriptionModel, transcribeLocalVideoAudio} from '@/src/features/video-subtitle/offscreen/transcription';
+import * as modelCache from '@/src/features/video-subtitle/offscreen/modelCache';
+import {disposeLocalVideoTranscriber, removeLocalVideoTranscriptionModel, cancelLocalVideoTranscription, prepareLocalVideoTranscriptionModel, transcribeLocalVideoAudio} from '@/src/features/video-subtitle/offscreen/transcription';
+import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
+import {moveVideoAiModelToSharedDirectory, getVideoAiModelFileUrl, VIDEO_AI_Q4_MODEL_FILES} from '@/src/features/video-subtitle/offscreen/modelCache';
 
 class FakeWorker {
     static instances: FakeWorker[] = [];
@@ -25,12 +28,35 @@ class FakeWorker {
     fail(message = 'worker failed'): void { this.onerror?.({message} as ErrorEvent); }
 }
 
+it.each(['tiny', 'base'] as const)('serializes shared migration with inference and releases the loaded %s worker only when needed', async loaded => {
+    const f = sharedDirectoryFixture(); f.setStored(f.handle); installWorker();
+    const moveLocalVideoTranscriptionModelToShared = (model: unknown) => moveVideoAiModelToSharedDirectory(model, undefined, removeLocalVideoTranscriptionModel);
+    const local = new Map(VIDEO_AI_Q4_MODEL_FILES.map(file => [getVideoAiModelFileUrl('tiny', file), 'local bytes']));
+    vi.stubGlobal('caches', {open: async () => ({
+        keys: async () => [...local.keys()].map(url => new Request(url)),
+        match: async (url: string) => local.has(url) ? new Response(local.get(url)) : undefined,
+        delete: async (request: Request) => local.delete(request.url),
+    })});
+    const pending = transcribeLocalVideoAudio({streamId: 'shared-migration', audioPcm16Base64: 'AAAAAA==', model: loaded});
+    await drain();
+    await expect(moveLocalVideoTranscriptionModelToShared('tiny')).rejects.toThrow('正在使用');
+    const worker = FakeWorker.instances.at(-1)!;
+    worker.reply({requestId: (worker as any).lastMessage.requestId, success: true, model: loaded, text: 'ready', segments: []});
+    await pending;
+    const migrating = moveLocalVideoTranscriptionModelToShared('tiny');
+    await migrating;
+    expect(local.size).toBe(0); expect(worker.terminated).toBe(loaded === 'tiny');
+    await expect(moveLocalVideoTranscriptionModelToShared('tiny')).rejects.toThrow('不完整');
+    await cancelLocalVideoTranscription('shared-migration');
+});
+
 beforeEach(() => {
     // 保留真实预算的排队和释放语义，用单槽位模拟其他本地推理占满共享预算。
     budgetMocks.run.mockReset().mockImplementation(createLocalInferenceBudget(1));
 });
 
 afterEach(() => {
+    disposeLocalVideoTranscriber();
     vi.unstubAllGlobals();
     vi.clearAllTimers();
     vi.useRealTimers();
@@ -62,11 +88,25 @@ function completeWorker(worker: FakeWorker, model: 'tiny' | 'base' | 'small' = '
 }
 
 describe('video AI offscreen queue', () => {
+    it('keeps completion from discarding a queued warm preparation, then cancels only that queued stream', async () => {
+        vi.useFakeTimers();installWorker();const download=deferred();
+        const cache=vi.spyOn(modelCache,'cacheVideoAiQ4ModelFiles').mockReturnValueOnce(download.promise);
+        try {
+            const storing=prepareLocalVideoTranscriptionModel('tiny');await drain();
+            const other=prepareLocalVideoTranscriptionModel('small',{keepWarm:true,streamId:'queued-other'});
+            const pending=prepareLocalVideoTranscriptionModel('base',{keepWarm:true,streamId:'queued-target'}),failed=expect(pending).rejects.toThrow('已取消');
+            await cancelLocalVideoTranscription('queued-target','complete');await drain();expect(FakeWorker.instances).toHaveLength(0);
+            await cancelLocalVideoTranscription('queued-target');await failed;
+            download.resolve();await storing;await drain();const worker=FakeWorker.instances[0];
+            expect(worker.messages[0]).toMatchObject({type:'prepare',model:'small'});completeWorker(worker,'small');await other;
+            await cancelLocalVideoTranscription('queued-other');expect(vi.getTimerCount()).toBe(0);
+        } finally {download.resolve();cache.mockRestore();}
+    });
     it.each([[0, 'cancel-before-resolve'], [16, 'cancel-before-resolve'], [0, 'resolve-then-cancel'], [16, 'resolve-then-cancel']] as const)('rejects a cancelled legacy decode with %i samples / %s without reading channels or settling a restarted stream', async (sampleCount, order) => {
         vi.useFakeTimers(); installWorker();
         let finishDecode!: (value: {numberOfChannels: number; sampleRate: number; getChannelData(): Float32Array}) => void;
         const decoded = new Promise<{numberOfChannels: number; sampleRate: number; getChannelData(): Float32Array}>(resolve => {finishDecode = resolve;});
-        const close = vi.fn(async () => undefined), decodeAudioData = vi.fn(() => decoded);
+        const close = vi.fn(async () => {if(sampleCount===16)throw new Error('native decoder already closed');}), decodeAudioData = vi.fn(() => decoded);
         vi.stubGlobal('window', {location: {href: 'chrome-extension://test/offscreen.html'}, setTimeout, clearTimeout,
             AudioContext: class {state = 'running'; close = close; decodeAudioData = decodeAudioData;}});
         const streamId = 'cancelled-legacy-decoder';
@@ -184,16 +224,16 @@ describe('video AI offscreen queue', () => {
         await expect(pending).resolves.toMatchObject({model: 'small'});
         await cancelLocalVideoTranscription('small-long-first');
     });
-    it('Small remains bounded to one 90-second primary and one remaining CPU retry', async () => {
+    it('Small remains bounded to one 117-second primary and one remaining CPU retry', async () => {
         vi.useFakeTimers();installWorker();
         const pending = transcribeLocalVideoAudio({streamId: 'small-total-budget', audioPcm16Base64: audio, model: 'small'});
-        const checked = expect(pending).rejects.toThrow('超过 90 秒');
+        const checked = expect(pending).rejects.toThrow('超过 63 秒');
         await drain();
-        await vi.advanceTimersByTimeAsync(90_000);
+        await vi.advanceTimersByTimeAsync(117_000);
         expect(FakeWorker.instances).toHaveLength(2);
         expect(FakeWorker.instances[0].terminated).toBe(true);
         expect(FakeWorker.instances[1].messages[0].device).toBe('wasm');
-        await vi.advanceTimersByTimeAsync(90_000);
+        await vi.advanceTimersByTimeAsync(63_000);
         await checked;
         expect(FakeWorker.instances[1].terminated).toBe(true);
         await cancelLocalVideoTranscription('small-total-budget');
@@ -295,7 +335,7 @@ describe('video AI offscreen queue', () => {
         installWorker();
         const pending = transcribeLocalVideoAudio({streamId: 'timeout-fallback', audioPcm16Base64: audio, model: 'tiny'});
         await tick();
-        vi.advanceTimersByTime(16_001);
+        vi.advanceTimersByTime(20_801);
         await tick();
         expect(FakeWorker.instances).toHaveLength(2);
         const replacement = FakeWorker.instances[1];
@@ -303,6 +343,43 @@ describe('video AI offscreen queue', () => {
         replacement.reply({requestId: (replacement as any).lastMessage.requestId, success: true, text: 'cpu-timeout', segments: [], model: 'tiny'});
         await expect(pending).resolves.toMatchObject({text: 'cpu-timeout'});
         await cancelLocalVideoTranscription('timeout-fallback');
+    });
+
+    it('sticks to wasm with full timeout and zero retryAudio copy after GPU fallback until explicit dispose', async () => {
+        vi.useFakeTimers();
+        installWorker();
+        const first = transcribeLocalVideoAudio({streamId: 'sticky-wasm', audioPcm16Base64: audio, model: 'tiny'});
+        await tick();
+        FakeWorker.instances[0].fail('GPU crashed');
+        await tick();
+        const fallback = FakeWorker.instances[1];
+        expect(fallback.messages[0].device).toBe('wasm');
+        completeWorker(fallback);
+        await expect(first).resolves.toMatchObject({text: 'budget result'});
+
+        const sliceSpy = vi.spyOn(Float32Array.prototype, 'slice');
+        const second = transcribeLocalVideoAudio({streamId: 'sticky-wasm', audioPcm16Base64: audio, model: 'tiny'});
+        await tick();
+        expect(sliceSpy).not.toHaveBeenCalled();
+        expect(fallback.messages.at(-1).device).toBe('wasm');
+        // Sticky WASM receives the full 32s timeout rather than halving.
+        await vi.advanceTimersByTimeAsync(25_000);
+        expect(fallback.terminated).toBe(false);
+        const failed = expect(second).rejects.toThrow('超过 32 秒');
+        await vi.advanceTimersByTimeAsync(7_000);
+        await failed;
+        expect(fallback.terminated).toBe(true);
+        expect(FakeWorker.instances).toHaveLength(2);
+        sliceSpy.mockRestore();
+
+        // Explicit dispose resets preferredDevice back to auto.
+        disposeLocalVideoTranscriber();
+        const third = transcribeLocalVideoAudio({streamId: 'after-dispose', audioPcm16Base64: audio, model: 'tiny'});
+        await tick();
+        expect(FakeWorker.instances.at(-1)!.messages[0].device).toBeUndefined();
+        completeWorker(FakeWorker.instances.at(-1)!);
+        await expect(third).resolves.toMatchObject({text: 'budget result'});
+        await cancelLocalVideoTranscription('after-dispose');
     });
 
     it.each([undefined, 'GPU inference failed'])('retries explicit GPU fallback messages on a fresh worker (%s)', async (error) => {
@@ -501,8 +578,7 @@ describe('video AI shared inference budget and worker generation', () => {
         expect(FakeWorker.instances).toHaveLength(2);
         const replacement = FakeWorker.instances[1];
         expect(replacement.messages).toHaveLength(1);
-        expect(replacement.messages[0]).toMatchObject({type: 'transcribe', model: 'base', languageSessionKey: 'new-after-retry'});
-        expect(replacement.messages[0].device).toBeUndefined();
+        expect(replacement.messages[0]).toMatchObject({type: 'transcribe', model: 'base', languageSessionKey: 'new-after-retry', device: 'wasm'});
         expect(budgetMocks.run).toHaveBeenCalledTimes(4);
         completeWorker(replacement, 'base');await expect(fresh).resolves.toMatchObject({model: 'base'});
         await cancelLocalVideoTranscription('new-after-retry');
@@ -539,6 +615,15 @@ describe('模型预热的有界首音频租期', () => {
         await drain();
         return worker;
     }
+    it.each(['pcm','legacy'])('a %s worker response resolved immediately before cancellation cannot renew the cancelled stream lease',async kind=>{
+        vi.useFakeTimers();installWorker();const worker=await warm('same-turn-cancel'),pcm=Buffer.from(new Int16Array(16_000).fill(1310).buffer).toString('base64');
+        (window as any).AudioContext=class {state='running';async close(){this.state='closed';}async decodeAudioData(){return {numberOfChannels:1,sampleRate:16000,getChannelData:()=>new Float32Array(16000).fill(.04)};}};
+        try {
+            const first=transcribeLocalVideoAudio({streamId:'same-turn-cancel',model:'tiny',...(kind==='pcm'?{audioPcm16Base64:pcm}:{audioBase64:'AAAAAA=='})}).catch(error=>error);await vi.waitFor(()=>expect(worker.messages.at(-1)?.type).toBe('transcribe'));completeWorker(worker);
+            await cancelLocalVideoTranscription('same-turn-cancel');await first;expect(worker.terminated).toBe(true);
+            const next=await warm('new-owner');expect(next).not.toBe(worker);expect(next.terminated).toBe(false);
+        } finally {await cancelLocalVideoTranscription('same-turn-cancel');await cancelLocalVideoTranscription('new-owner');}
+    });
 
     it('等音频40秒仍复用已准备的Worker，首窗完成后恢复120秒空闲释放', async () => {
         vi.useFakeTimers();installWorker();

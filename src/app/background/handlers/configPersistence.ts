@@ -3,10 +3,13 @@
  * 文件职责：在后台可信边界接收整份配置替换、字段补丁或补丁批次，规范化客户端身份与序号，并协调串行持久化和响应。
  * 主要内容：声明 persistConfig replace/patch 与 persistConfigBatch 协议及依赖，完整校验批次后逐条复用单次保存，屏蔽同客户端过期序号，共享同序号在途结果并允许失败后重试，最后返回实际提交 revision。
  * 模块边界：这里只处理跨上下文消息和保存编排，不定义 Config 字段、不直接操作 browser.storage，也不负责历史裁剪；校验、凭据拆分和存储事务由注入的配置服务承担。
+ * 容量：按客户端的序号基线只保留最近若干个，且不淘汰仍有在途保存的客户端。
  */
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 
 export const CONFIG_PERSIST_MESSAGE_TYPE = 'persistConfig' as const;
+/** 每次页面加载都会生成新 clientId；只保留最近的序号基线，避免长寿后台无限增长。 */
+export const CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT = 512;
 export const CONFIG_PERSIST_BATCH_MESSAGE_TYPE = 'persistConfigBatch' as const;
 export type ConfigPersistenceMode = 'replace' | 'patch';
 
@@ -51,7 +54,7 @@ export function createConfigMutationCoordinator(): ConfigMutationCoordinator {
     let queue: Promise<unknown> = Promise.resolve();
     return {
         run<T>(mutation: () => Promise<T>): Promise<T> {
-            const result = queue.catch(() => undefined).then(mutation);
+            const result = queue.then(mutation);
             queue = result.then(() => undefined, () => undefined);
             return result;
         },
@@ -241,6 +244,17 @@ export function createConfigPersistenceHandler<TConfig>(
     const localCoordinator = createConfigMutationCoordinator();
     const runMutation = dependencies.runMutation || localCoordinator.run;
 
+    function recordClientSequence(map: Map<string, number>, clientId: string, sequence: number): void {
+        map.delete(clientId);
+        map.set(clientId, sequence);
+        if (map.size <= CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT) return;
+        for (const existingClientId of map.keys()) {
+            if (existingClientId === clientId || activeSequenceByClient.has(existingClientId)) continue;
+            map.delete(existingClientId);
+            if (map.size <= CONFIG_PERSIST_CLIENT_SEQUENCE_LIMIT) break;
+        }
+    }
+
     return {
         type: CONFIG_PERSIST_MESSAGE_TYPE,
         async handle(message, context) {
@@ -260,13 +274,11 @@ export function createConfigPersistenceHandler<TConfig>(
                     return {success: true, revision: await active.result};
                 }
                 if (request.sequence > latestSequence) {
-                    latestSequenceByClient.set(request.clientId, request.sequence);
+                    recordClientSequence(latestSequenceByClient, request.clientId, request.sequence);
                 }
             }
 
-            const persist = persistQueue
-                .catch(() => undefined)
-                .then(() => runMutation(async () => {
+            const persist = persistQueue.then(() => runMutation(async () => {
                     // 步骤 1：队列轮到当前请求时再判断它是否仍是该 client 的最新序列。
                     if (request.sequence && latestSequenceByClient.get(request.clientId) !== request.sequence) {
                         return dependencies.getCurrentRevision?.() ?? 0;
@@ -301,7 +313,7 @@ export function createConfigPersistenceHandler<TConfig>(
                         );
                     await dependencies.saveConfig(prepared, {recordHistory: true});
                     if (request.sequence) {
-                        committedSequenceByClient.set(request.clientId, Math.max(
+                        recordClientSequence(committedSequenceByClient, request.clientId, Math.max(
                             committedSequenceByClient.get(request.clientId) || 0,
                             request.sequence,
                         ));

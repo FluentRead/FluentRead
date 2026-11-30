@@ -187,6 +187,40 @@ describe('full page site attribute boundary lifecycle', () => {
         globals.clear();
     });
 
+    it.each(['resolve', 'reject'] as const)('issue #1251 discards a late %s after forceTranslate loses its selector, then allows a new translation after permission returns', async outcome => {
+        document.body.innerHTML = `<main><div id="comments" translate="no" data-ready="yes"><p id="owner">${source}<code>KEEP_CODE_PRIVATE</code></p></div></main>`;
+        const shell = document.querySelector<HTMLElement>('#comments')!;
+        const owner = document.querySelector<HTMLElement>('#owner')!;
+        const originalHTML = document.body.innerHTML;
+        Object.defineProperty(owner, 'getClientRects', {configurable: true, value: () => [{width: 600, height: 60}]});
+        fixture.core = new TranslationCandidateCore({url: new URL('https://example.com/comments'), adapters: compileSiteRulePack({version: 1, rules: [{
+            id: 'comments', name: 'Comments', match: {hosts: ['example.com']},
+            forceTranslate: ['#comments[data-ready="yes"]'], mode: 'focus', content: [{css: ['#owner']}],
+        }]})});
+        const pending = deferred<string[]>(); fixture.requests.mockReturnValueOnce(pending.promise);
+        autoTranslateEnglishPage(); await vi.advanceTimersByTimeAsync(60);
+        const state = getTranslationState(owner)!;
+        expect(state.phase).toBe('loading');
+        expect(fixture.requests.mock.calls[0]![0]).toEqual([source]);
+        const observer = FixtureMutationObserver.instances.at(-1)!;
+        observer.emit([epochAttribute(shell, 'data-ready', 'no')]);
+        await vi.advanceTimersByTimeAsync(100);
+        if (outcome === 'resolve') pending.resolve(['迟到的译文不能提交。']);
+        else pending.reject(new Error('Controlled provider rejection after permission loss'));
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(owner.querySelector('.fluent-read-bilingual-content,.fluent-read-retry-wrapper')).toBeNull();
+        expect(getTranslationState(owner)).toBeUndefined();
+        expect(state.controller.signal.aborted).toBe(true);
+        restoreOriginalContent();
+        shell.setAttribute('data-ready', 'yes');
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(owner.querySelector('.fluent-read-bilingual-content')).not.toBeNull();
+        expect(shell.getAttribute('translate')).toBe('no');
+        restoreOriginalContent();
+        expect(document.body.innerHTML).toBe(originalHTML);
+    });
+
     it.each(['div', 'span'] as const)('HN %s opening survives actual source-move records before the deferred full-page spinner', async tag => {
         document.body.innerHTML = `<${tag} class="commtext c00" id="comment">The lede is being missed imo.<p>First independent paragraph.</p><p>Second independent paragraph.</p><p>Third independent paragraph.</p><p>Fourth independent paragraph.</p></${tag}>`;
         fixture.core = createTranslationCore({url: new URL('https://news.ycombinator.com/item?id=44800746')});
@@ -516,6 +550,35 @@ describe('full page site attribute boundary lifecycle', () => {
             expect(owner.textContent).toBe(nextSource);
         } finally { inspect.mockRestore(); nextSourceReads.mockRestore(); fixture.config.display = 1; }
     });
+
+    it('preserves translated owners when unrelated data-* or aria-* attributes mutate on an ancestor under :has broad observation', async () => {
+        fixture.config.display = 1;
+        const {owners} = epochFixture(
+            `<main id="host"><i data-epoch-flag data-ready="yes"></i><i data-epoch-flag></i><i data-epoch-flag></i>`
+            + `<p id="owner-0">${source}</p><p id="owner-1">Second translated paragraph under the same ancestor container.</p></main>`,
+            ['main:has([data-ready="yes"]) > p'],
+        );
+        const host = document.querySelector<HTMLElement>('#host')!;
+        const previous = await settleEpochOwners(owners);
+        const providerCalls = fixture.requests.mock.calls.length;
+        const observer = FixtureMutationObserver.instances.at(-1)!;
+        observer.emit([
+            epochAttribute(host, 'data-catalyst', ''),
+            epochAttribute(host, 'aria-expanded', 'true'),
+        ]);
+        for (let index = 0; index < owners.length; index += 1) {
+            expect(getTranslationState(owners[index]!)).toBe(previous[index]);
+            expect(previous[index]!.controller.signal.aborted).toBe(false);
+            expect(owners[index]!.querySelectorAll('.fluent-read-bilingual-content')).toHaveLength(1);
+        }
+        expect(fixture.requests).toHaveBeenCalledTimes(providerCalls);
+        // Real scope loss on the ancestor still restores all translated owners immediately.
+        observer.emit([epochAttribute(document.querySelector('[data-ready]')!, 'data-ready', 'no')]);
+        for (const owner of owners) {
+            expect(getTranslationState(owner)).toBeUndefined();
+            expect(owner.querySelector('.fluent-read-bilingual-content')).toBeNull();
+        }
+    });
 });
 
 describe('属性检查点排时与硬门禁的 ports 契约', () => {
@@ -670,5 +733,27 @@ describe('属性检查点排时与硬门禁的 ports 契约', () => {
         expect(ports.refreshSkeleton).not.toHaveBeenCalled();
         expect(ports.restart).toHaveBeenCalledTimes(1);
         expect(ports.restart).toHaveBeenCalledWith(owner);
+    });
+
+    it('全属性观察下祖先无关展示属性保留来源与范围均稳定的普通 owner，但核心标记和合成段仍即时重启', () => {
+        const {root, owner, state, ports, batch} = batchFixture();
+        // 普通 owner 在祖先发生 data-catalyst / aria-expanded 变更时保持稳定，不触发重启。
+        batch.process(root, root, root, 'data-catalyst', true);
+        expect(ports.restoreOutsideScope).toHaveBeenCalledWith(owner);
+        expect(ports.sourceIsCurrent).toHaveBeenCalledWith(owner, state);
+        expect(ports.restart).not.toHaveBeenCalled();
+
+        // 核心受关注属性（如 data-fr-translation-segment）、null 属性、合成段与工件变更仍立即重启。
+        batch.process(root, owner, owner, 'data-fr-translation-segment', true);
+        expect(ports.restart).toHaveBeenCalledTimes(1);
+        batch.process(root, owner, owner, null, true);
+        expect(ports.restart).toHaveBeenCalledTimes(2);
+        state.syntheticSegment = true;
+        batch.process(root, root, root, 'data-catalyst', true);
+        expect(ports.restart).toHaveBeenCalledTimes(3);
+        state.syntheticSegment = false;
+        vi.mocked(ports.isArtifact).mockReturnValue(true);
+        batch.process(root, owner, owner, 'data-catalyst', true);
+        expect(ports.restart).toHaveBeenCalledTimes(4);
     });
 });

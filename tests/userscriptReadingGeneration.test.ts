@@ -98,8 +98,9 @@ it.each([
     transport.mockResolvedValue(new Response(`data: ${payload}\n\n`));await expect(createHarnessGenerator(config(), 'openai', 'reader', tools)(input())).rejects.toThrow();
 });
 
-it('releases a stalled body reader promptly on cancellation and never publishes a late answer', async () => {
-    const cancel = vi.fn();const body = new ReadableStream<Uint8Array>({cancel});transport.mockResolvedValue(new Response(body));
+it.each([false, true])('releases a stalled body reader and blocks late answers when the cancellation handshake rejects: %s', async rejectCancel => {
+    const cancel = vi.fn(async () => {if (rejectCancel) throw new Error('remote cancellation failed');});
+    const body = new ReadableStream<Uint8Array>({cancel});transport.mockResolvedValue(new Response(body));
     const controller = new AbortController(), request = {...input(), signal: controller.signal};const pending = createHarnessGenerator(config(), 'openai', 'reader', [])(request);
     await vi.waitFor(() => expect(body.locked).toBe(true));controller.abort();await expect(pending).rejects.toThrow();expect(cancel).toHaveBeenCalledOnce();expect(body.locked).toBe(false);expect(request.onText).not.toHaveBeenCalled();
 });
@@ -220,6 +221,41 @@ it('keeps signed Claude thinking and merges parallel tool results exactly like t
     expect(bodies[1].messages).toEqual(bodies[0].messages);expect(bodies[1].messages.at(-1).content).toHaveLength(2);
 });
 
+it('omits empty Claude proxy credentials and ignores unsupported streamed metadata', async () => {
+    const value = config('claude');
+    value.token.claude = '';
+    value.proxy.claude = 'https://claude.fixture.test/messages';
+    const [start, ...answer] = claude();
+    transport.mockResolvedValue(events([start,
+        {type: 'content_block_start', index: 1, content_block: {type: 'server_tool_use', name: 'web_search'}},
+        {type: 'content_block_delta', index: 1, delta: {type: 'citations_delta', citation: {type: 'char_location'}}},
+        {type: 'content_block_stop', index: 1}, ...answer]));
+    const result = await createHarnessGenerator(value, 'claude', 'reader', [])(input());
+    const [url, init] = transport.mock.calls[0];
+    expect(url).toBe(value.proxy.claude);
+    expect(new Headers(init?.headers).has('x-api-key')).toBe(false);
+    expect(result).toEqual({text: 'Visible answer', assistant: {role: 'assistant', content: [{type: 'text', text: 'Visible answer'}]}, toolCalls: []});
+});
+
+it('omits empty Gemini proxy credentials and combines only adjacent text and thought fragments', async () => {
+    const value = config('gemini');
+    value.token.gemini = '';
+    value.proxy.gemini = 'https://gemini.fixture.test/generate';
+    transport.mockResolvedValue(events([{candidates: [{content: {parts: [
+        {text: 'Hidden ', thought: true}, {text: 'reasoning', thought: true},
+        {inlineData: {mimeType: 'image/png', data: 'AA=='}},
+        {text: 'Visible '}, {text: 'answer'},
+    ]}, finishReason: 'STOP'}]}]));
+    const request = input();
+    const result = await createHarnessGenerator(value, 'gemini', 'reader', [])(request);
+    const [url, init] = transport.mock.calls[0];
+    expect(url).toBe(value.proxy.gemini);
+    expect(new Headers(init?.headers).has('x-goog-api-key')).toBe(false);
+    expect(result.assistant.content).toEqual([{type: 'reasoning', text: 'Hidden reasoning'}, {type: 'text', text: 'Visible answer'}]);
+    expect(result.text).toBe('Visible answer');
+    expect(request.onText).toHaveBeenLastCalledWith('Visible answer');
+});
+
 it.each([
     ['openai', {choices: [{delta: {content: 'text'}, finish_reason: {bad: true}}]}],
     ['openai', {choices: [{delta: 'not an object', finish_reason: 'stop'}]}],
@@ -316,6 +352,31 @@ it.each(['azureOpenai', 'zhipu', 'custom:reader', 'claude', 'gemini'] as const)(
     for (const header of ['api-key','x-api-key','x-goog-api-key','x-reader']) expect(observed[1].headers.get(header)).toBe(observed[0].headers.get(header));
     if (service==='zhipu') expect(observed[1].headers.get('authorization')).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/u);
     expect(before()).toBe(saved);
+});
+
+it.each([
+    ['https://reader.openai.azure.com', 'gpt-6.1-terra', 'max_completion_tokens'],
+    ['https://reader.openai.azure.com/openai/deployments/gpt-5-mini/chat/completions?api-version=2025-04-01-preview', 'gpt-5-mini', 'max_completion_tokens'],
+    ['https://reader.openai.azure.com/openai/deployments/gpt-5-mini/chat/completions?api-version=2025-04-01-preview', 'reader', 'max_completion_tokens'],
+    ['https://reader.openai.azure.com/openai/deployments/reader/chat/completions?api-version=2024-02-15-preview', 'gpt-5-mini', 'max_tokens'],
+    ['https://reader.openai.azure.com/openai/deployments/reader/chat/completions?api-version=2024-02-15-preview', 'reader', 'max_tokens'],
+] as const)('uses the expected Azure AI explanation budget at %s for %s', async (endpoint, model, budgetKey) => {
+    const value = config('azureOpenai');
+    value.azureOpenaiEndpoint = endpoint;
+    for (const factory of [nativeGenerator, createHarnessGenerator]) {
+        transport.mockReset().mockImplementation(async (_url, init) => {
+            const body = JSON.parse(String(init?.body));
+            const otherBudgetKey = budgetKey === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens';
+            if (body[budgetKey] !== 1200 || otherBudgetKey in body) {
+                return new Response(JSON.stringify({error: {message: `Expected ${budgetKey}, received ${otherBudgetKey}`}}), {
+                    status: 400, headers: {'content-type': 'application/json'},
+                });
+            }
+            return events([openai('Explanation')]);
+        });
+        await expect(factory(value, 'azureOpenai', model, [])(input())).resolves.toMatchObject({text: 'Explanation'});
+        expect(transport).toHaveBeenCalledOnce();
+    }
 });
 
 it('allows keyless local OpenAI endpoints and rejects malformed custom headers before network activity', async () => {

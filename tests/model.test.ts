@@ -18,6 +18,7 @@ import {
     normalizeFloatingBallClickAction,
     normalizeFloatingBallCollapsedOpacity,
     normalizeFloatingBallHoverDelay,
+    normalizeFloatingBallMargin,
     normalizeFloatingBallToolsDisplay,
 } from '@/src/core/config/model';
 import { getMimoEndpoint, MIMO_ENDPOINTS, MINIMAX_ENDPOINTS, tongyiTokenPlanUrl, urls } from '@/src/core/config/constants';
@@ -107,10 +108,12 @@ describe('AI 模型编号列表', () => {
         expect(models.get(services.claude)).toContain('claude-sonnet-5');
         expect(models.get(services.claude)?.at(-1)).toBe(customModelString);
         expect(models.get(services.tongyi)?.at(0)).toBe('qwen3.8-flash');
-        expect(models.get(services.tongyi)).toContain('qwen3.7-max');
-        expect(models.get(services.tongyi)).toContain('qwen3.7-flash');
+        expect(models.get(services.tongyi)).toContain('qwen3.8-max');
+        expect(models.get(services.tongyi)).toContain('qwen-mt-flash');
         expect(models.get(services.zhipu)?.at(0)).toBe('glm-4.5-flash');
+        expect(models.get(services.zhipu)).toContain('glm-5.3-flash');
         expect(models.get(services.zhipu)).toContain('glm-5.2');
+        expect(servicesType.isUseProxy(services.zhipu)).toBe(true);
         expect(models.get(services.infini)).toContain('glm-5.2');
         expect(models.get(services.infini)).not.toContain('glm-5.3');
         expect(models.get(services.moonshot)).toContain('kimi-k2.7-code');
@@ -118,15 +121,22 @@ describe('AI 模型编号列表', () => {
             'deepseek-v4.1-flash', 'kimi-k3', 'qwen3.6-35b', customModelString,
         ]);
         expect(defaultModelIds[services.cloudgpu]).toBe('deepseek-v4.1-flash');
+        expect(models.get(services.cheapaimodel)).toEqual([
+            'deepseek-v4-1-flash', 'glm-5.3-flash', 'glm-5.3', customModelString,
+        ]);
+        expect(defaultModelIds[services.cheapaimodel]).toBe('deepseek-v4-1-flash');
         expect(models.get(services.yiyan)).toContain('ernie-5.1');
-        expect(models.get(services.minimax)).toContain('MiniMax-M2.7');
-        expect(models.get(services.minimax)).toContain('MiniMax-M3');
-        expect(models.get(services.minimax)).toContain('MiniMax-M3.1-flash');
+        expect(models.get(services.yiyan)).not.toContain('ernie-speed-128k');
+        expect(models.get(services.minimax)).toEqual(['MiniMax-M3.1-flash', 'MiniMax-M3', customModelString]);
         expect(models.get(services.mimo)).toEqual([
             'mimo-v2.6-flash', 'mimo-v2.6-pro', customModelString,
         ]);
+        expect(models.get(services.jieyue)).toContain('step-3.7-flash');
         expect(models.get(services.jieyue)).toContain('step-3.5-flash');
-        expect(models.get(services.huanYuan)).toContain('hy3');
+        expect(models.get(services.jieyue)).not.toContain('step-2-mini');
+        expect(models.get(services.huanYuan)).toEqual(['hy4-flash', 'hy4', 'hy3', customModelString]);
+        expect(defaultModelIds[services.huanYuan]).toBe('hy4-flash');
+        expect(models.get(services.grok)).toContain('grok-4.7');
         expect(models.get(services.grok)).toContain('grok-4.5');
         expect(models.get(services.groq)).not.toContain('whisper-large-v3');
         expect(models.get(services.openrouter)?.at(-1)).toBe(customModelString);
@@ -177,6 +187,8 @@ describe('AI 模型编号列表', () => {
             services.perplexity,
             services.runcrate,
             services.cloudgpu,
+            services.cheaperinference,
+            services.cheapaimodel,
             services.ollama,
             services.custom,
         ]);
@@ -196,6 +208,8 @@ describe('AI 模型编号列表', () => {
             services.perplexity,
             services.runcrate,
             services.cloudgpu,
+            services.cheaperinference,
+            services.cheapaimodel,
             services.ollama,
             services.custom,
         ]);
@@ -215,7 +229,7 @@ describe('AI 模型编号列表', () => {
             [services.siliconCloud]: ['deepseek-ai/DeepSeek-V4.1-Flash', 'Qwen/Qwen3.8-27B'],
             [services.groq]: ['qwen/qwen3.8-27b'],
             [services.openrouter]: ['qwen/qwen3.8-flash', 'google/gemini-4-argon', 'openai/gpt-6-luna', 'openai/gpt-6.1-sol', 'anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'stepfun/step-3.7-flash'],
-            [services.mistral]: ['mistral-large-4'],
+            [services.mistral]: ['mistral-large-4', 'zai-glm-5-3', 'zai-glm-5-3-flash', 'deepseek-v4-1-flash-1017'],
             [services.togetherai]: ['Qwen/Qwen3.8-27B'],
             [services.deepinfra]: ['Qwen/Qwen3.8-27B'],
             [services.ollama]: ['qwen3.8:27b', 'qwen3.8-flash-next:125b-a6b-q4_K_M', 'qwen3.8-flash-next:125b-mlx'],
@@ -316,8 +330,12 @@ describe('AI 模型编号列表', () => {
             [services.deepseek]: 'deepseek-flash',
             [services.infini]: 'deepseek-v4-flash',
             [services.tongyi]: 'qwen3.8-flash',
-            [services.claude]: 'claude-haiku-4-5',
-            [services.jieyue]: 'step-2-mini',
+            [services.claude]: 'claude-haiku-5-5',
+            [services.jieyue]: 'step-3.7-flash',
+            [services.minimax]: 'MiniMax-M3.1-flash',
+            [services.doubao]: 'doubao-seed-2-1-lite-260915',
+            [services.siliconCloud]: 'deepseek-ai/DeepSeek-V4.1-Flash',
+            [services.yiyan]: 'ernie-5.1',
             [services.openrouter]: 'google/gemini-3.5-flash-lite',
         };
         for (const config of [new Config(), normalizeConfig({}), normalizeConfig({model: {}, documentModel: {}})]) {
@@ -351,7 +369,7 @@ describe('AI 模型编号列表', () => {
             model: {
                 [services.openai]: 'gpt-5.6-luna',
                 [services.gemini]: 'gemini-3.6-flash',
-                [services.tongyi]: 'qwen3.6-flash',
+                [services.tongyi]: 'qwen3.8-max',
                 [services.deepseek]: 'deepseek-v4-flash',
             },
             documentModel: {
@@ -1107,7 +1125,11 @@ describe('段落翻译加载样式配置', () => {
     it('默认使用柔和圆环，并保留所有已注册选择', () => {
         expect(new Config().translationLoadingStyle).toBe('ring');
         expect(normalizeConfig({}).translationLoadingStyle).toBe('ring');
-        for (const style of ['minimal', 'ring', 'dots', 'orbit', 'sparkle', 'pulse', 'wave', 'sweep', 'hourglass', 'comet', 'flip', 'bounce', 'typing', 'scan', 'signal'] as const) {
+        for (const style of [
+            'minimal', 'ring', 'dots', 'orbit', 'sparkle', 'pulse', 'wave', 'sweep',
+            'hourglass', 'comet', 'flip', 'bounce', 'typing', 'scan', 'signal',
+            'star', 'rainbow', 'prism', 'windmill', 'sakura', 'heart', 'candy', 'aurora',
+        ] as const) {
             expect(normalizeConfig({translationLoadingStyle: style}).translationLoadingStyle).toBe(style);
         }
     });
@@ -1131,12 +1153,12 @@ describe('双语逐句高亮配置', () => {
                 .toMatchObject({bilingualSentenceHighlightEnabled: true, bilingualSentenceHighlightStyle: 'rose'});
         }
     });
-    it('默认关闭，并只接受显式布尔值开启', () => {
-        expect(new Config().bilingualSentenceHighlightEnabled).toBe(false);
-        expect(normalizeConfig({}).bilingualSentenceHighlightEnabled).toBe(false);
+    it('默认开启，显式关闭优先，非法值回到默认', () => {
+        expect(new Config().bilingualSentenceHighlightEnabled).toBe(true);
+        expect(normalizeConfig({}).bilingualSentenceHighlightEnabled).toBe(true);
         expect(normalizeConfig({bilingualSentenceHighlightEnabled: true}).bilingualSentenceHighlightEnabled).toBe(true);
         expect(normalizeConfig({bilingualSentenceHighlightEnabled: false}).bilingualSentenceHighlightEnabled).toBe(false);
-        expect(normalizeConfig({bilingualSentenceHighlightEnabled: 'true'}).bilingualSentenceHighlightEnabled).toBe(false);
+        expect(normalizeConfig({bilingualSentenceHighlightEnabled: 'true'}).bilingualSentenceHighlightEnabled).toBe(true);
     });
 });
 
@@ -1172,6 +1194,23 @@ describe('鼠标悬浮翻译延迟配置', () => {
 });
 
 describe('悬浮球进阶外观配置', () => {
+    it('defaults and round-trips independent signed margins without changing the display mode', () => {
+        expect(new Config()).toMatchObject({floatingBallDefaultMargin: 0, floatingBallPopoutMargin: 20});
+        expect(normalizeConfig({floatingBallToolsDisplay: 'hover'}))
+            .toMatchObject({floatingBallDefaultMargin: 0, floatingBallPopoutMargin: 20, floatingBallToolsDisplay: 'hover'});
+        const saved = JSON.parse(JSON.stringify(normalizeConfig({floatingBallDefaultMargin: -18, floatingBallPopoutMargin: -18})));
+        expect(normalizeConfig(saved)).toMatchObject({floatingBallDefaultMargin: -18, floatingBallPopoutMargin: -18});
+        expect(normalizeFloatingBallMargin(18.6)).toBe(19);
+        expect(normalizeFloatingBallMargin(' -20.4 ')).toBe(-20);
+        expect(normalizeFloatingBallMargin(-999)).toBe(-200);
+        expect(normalizeFloatingBallMargin(999)).toBe(200);
+        for (const value of [null, false, '', '  ', 'bad', undefined, Number.NaN, Infinity, -Infinity, {}, []]) {
+            expect(normalizeFloatingBallMargin(value)).toBe(0);
+            expect(normalizeFloatingBallMargin(value, 20)).toBe(20);
+            expect(normalizeConfig({floatingBallDefaultMargin: value, floatingBallPopoutMargin: value}))
+                .toMatchObject({floatingBallDefaultMargin: 0, floatingBallPopoutMargin: 20});
+        }
+    });
     it('默认关闭悬浮球，开启后悬停展开；点击翻译、标准尺寸与设置入口保持可用', () => {
         const defaults = new Config();
         expect(defaults.disableFloatingBall).toBe(true);
@@ -1325,8 +1364,8 @@ describe('旧模型编号兼容迁移', () => {
         ['claude-3-5-sonnet-20241022', 'claude-sonnet-5'],
         ['claude-3-opus', 'claude-opus-5'],
         ['claude-3-opus-20240229', 'claude-opus-5'],
-        ['claude-3-5-haiku', 'claude-haiku-4-5'],
-        ['claude-3-5-haiku-20241022', 'claude-haiku-4-5'],
+        ['claude-3-5-haiku', 'claude-haiku-5-5'],
+        ['claude-3-5-haiku-20241022', 'claude-haiku-5-5'],
     ])('将 Claude 旧模型 %s 迁移到当前同系列模型', (legacyModel, currentModel) => {
         const normalized = normalizeConfig({model: {[services.claude]: legacyModel}});
         expect(normalized.model[services.claude]).toBe(currentModel);
@@ -1403,13 +1442,34 @@ describe('旧模型编号兼容迁移', () => {
 
         expect(normalized.model).toMatchObject({
             [services.yiyan]: 'ernie-5.1',
-            [services.minimax]: 'MiniMax-M2.7',
-            [services.jieyue]: 'step-3.5-flash',
-            [services.huanYuan]: 'hy3',
+            [services.minimax]: 'MiniMax-M3',
+            [services.jieyue]: 'step-3.7-flash',
+            [services.huanYuan]: 'hy4',
             [services.infini]: 'glm-5.2',
         });
         expect(normalized.documentModel[services.minimax]).toBe('MiniMax-M3.1-flash');
         expect(normalized.modelThinking[services.minimax]).toEqual({'MiniMax-M3.1-flash': true});
+
+        const retired = normalizeConfig({
+            model: {
+                [services.yiyan]: 'ernie-speed-128k',
+                [services.minimax]: 'MiniMax-M2.7-highspeed',
+                [services.jieyue]: 'step-2-mini',
+            },
+            documentModel: {
+                [services.minimax]: 'MiniMax-M2.5',
+                [services.jieyue]: 'step-2',
+            },
+        });
+        expect(retired.model).toMatchObject({
+            [services.yiyan]: 'ernie-5.1',
+            [services.minimax]: 'MiniMax-M3.1-flash',
+            [services.jieyue]: 'step-3.7-flash',
+        });
+        expect(retired.documentModel).toMatchObject({
+            [services.minimax]: 'MiniMax-M3.1-flash',
+            [services.jieyue]: 'step-3.7-flash',
+        });
     });
 
     it('把内置兼容服务的部署别名收敛为可收藏模型，同时保留动态自定义接口的直接模型', () => {
@@ -1724,7 +1784,7 @@ describe('OpenAI 兼容服务端点', () => {
         expect(MINIMAX_ENDPOINTS.payg.cn).toBe('https://api.minimaxi.com/v1/chat/completions');
         expect(MINIMAX_ENDPOINTS['token-plan'].global).toBe('https://api.minimax.io/v1/chat/completions');
         expect(urls[services.infini]).toBe('https://cloud.infini-ai.com/maas/v1/chat/completions');
-        expect(urls[services.huanYuan]).toBe('https://api.hunyuan.cloud.tencent.com/v1/chat/completions');
+        expect(urls[services.huanYuan]).toBe('https://tokenhub-intl.tencentmaas.com/v1/chat/completions');
         expect(tongyiTokenPlanUrl).toBe('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions');
     });
 

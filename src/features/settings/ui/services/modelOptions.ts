@@ -9,7 +9,7 @@
 import {computed, type Ref} from 'vue';
 import {customModelString, models, resolveConfiguredModel} from '@/src/core/config/catalog';
 import type {Config} from '@/src/core/config/model';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {getCustomOpenAIProvider} from '@/src/core/config/customOpenAI';
 
 export interface ConfigurationModelOption {
@@ -27,7 +27,7 @@ export function useServiceModelOptions(config: Ref<Config>, service: Readonly<Re
         config.value.model[service.value],
         config.value.customModel[service.value],
     ));
-    const selectedModelThinking = computed(() => isModelThinkingEnabled(
+    const selectedModelThinking = computed(() => resolveModelThinkingPreference(
         config.value.modelThinking,
         service.value,
         selectedModel.value,

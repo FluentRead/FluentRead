@@ -7,8 +7,8 @@
 @import '../../ui/styles/tokens.css';
 
 /* Edge 原生侧栏可自动反转页面颜色；only 让浅色与深色都遵守扩展自己的主题。 */
-:root { color-scheme: only light; font-family: Inter, "SF Pro Display", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; font-synthesis: none; color: var(--ink); background: var(--surface-soft); --el-color-primary: var(--brand); }
-:root.dark { color-scheme: only dark; --brand: #ff6f9a; --brand-strong: #ff8aab; --brand-soft: #ef477629; --ink: #f4f5f8; --muted: #b7bdc9; --line: #363a45; --surface: #252830; --surface-soft: #20232a; }
+:root { color-scheme: only light; font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); font-synthesis: none; color: var(--ink); background: var(--fr-color-canvas); --el-color-primary: var(--brand); }
+:root.dark { color-scheme: only dark; background: var(--fr-color-canvas); }
 :root { --el-text-color-primary: var(--ink); --el-text-color-regular: var(--ink); --el-text-color-placeholder: var(--muted); --el-bg-color: var(--surface); --el-bg-color-overlay: var(--surface); --el-fill-color-blank: var(--surface); --el-fill-color-light: var(--surface-soft); --el-border-color: var(--line); --el-border-color-light: var(--line); }
 * { box-sizing: border-box; }
 html, body, #app { width: 100%; height: 100%; min-width: 0; margin: 0; }
@@ -35,7 +35,7 @@ button { color: inherit; }
 .sidepanel-shell .translation-center.is-sidebar .translation-input-footer { padding-top: 6px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-input-footer .sidebar-keyboard-hint { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .sidepanel-shell .translation-center.is-sidebar .translate-primary-button, .sidepanel-shell .translation-center.is-sidebar .translate-stop-button { min-height: 32px; padding: 6px 10px; }
-.sidepanel-shell .translation-center.is-sidebar .results-heading { align-items: center; gap: 8px; margin: 0 0 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.sidepanel-shell .translation-center.is-sidebar .results-heading { align-items: center; gap: 8px; margin: 0 0 8px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-center-service-picker { flex: 1; min-width: 0; }
 .sidepanel-shell .translation-center.is-sidebar .sidebar-copy-button { order: 1; flex: none; white-space: nowrap; }
 .sidepanel-shell .translation-center.is-sidebar .add-service-button { max-width: 100%; min-width: 0; min-height: 28px; padding: 3px 0; border: 0; color: var(--muted); }
@@ -44,15 +44,15 @@ button { color: inherit; }
 .sidepanel-shell .translation-center.is-sidebar .service-picker-count { flex: none; padding: 0 5px; border-radius: 4px; background: var(--surface-soft); font-size: 11px; }
 .sidepanel-shell .translation-center.is-sidebar .results-controls { justify-content: flex-end; padding: 0 0 8px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-list { flex: none; overflow: visible; padding: 0; gap: 8px; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-card { border: 0; border-radius: 0; background: transparent; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-card + .translation-result-card { padding-top: 8px; border-top: 1px solid var(--line); }
+.sidepanel-shell .translation-center.is-sidebar .translation-result-card { padding: 8px 10px; background: var(--surface-soft); }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-card-header { padding: 0; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-service-name { flex: 1; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-service-name > div { display: flex; align-items: baseline; gap: 6px; width: 100%; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-service-name strong { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-service-name small { min-width: 0; max-width: none; flex: 1; margin-top: 0; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-placeholder { min-height: 64px; padding: 12px; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-content { padding: 4px 0 0; }
+.sidepanel-shell .translation-center.is-sidebar .translation-result-placeholder { min-height: 52px; margin: 0; padding: 4px 0 0; }
+.sidepanel-shell .translation-center.is-sidebar .translation-result-content,
+.sidepanel-shell .translation-center.is-sidebar .translation-result-error { padding: 4px 0 0; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-content p { margin-bottom: 6px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-content footer { overflow-wrap: anywhere; }
 .sidepanel-shell .translation-center.is-sidebar .card-connection-footer { padding: 6px 12px 8px; }

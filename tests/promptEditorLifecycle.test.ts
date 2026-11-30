@@ -7,6 +7,12 @@
 import {parseHTML} from 'linkedom'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {Config} from '@/src/core/config/model'
+import {
+  DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL,
+  INPUT_BOX_TRANSLATION_INTERVAL_STEP,
+  MAX_INPUT_BOX_TRANSLATION_PROMPT_LENGTH,
+} from '@/src/core/config/inputTranslation'
+import {WRITING_CUSTOM_PROMPT_MAX_LENGTH} from '@/src/core/config/writing'
 import {createApiKeyRequirementKey} from '@/src/core/config/validation'
 import {BILIBILI_FREE_TRANSLATION_MODEL} from '@/src/core/config/freeTranslation'
 
@@ -22,25 +28,31 @@ const updates = vi.fn(), focus = vi.fn(), selectionRange = vi.fn()
 const promptPath = 'src/features/settings/ui/services/PromptTemplateEditor.vue', inputPath = 'src/features/settings/ui/InputTranslationSettings.vue'
 const harnessPath = 'src/features/settings/ui/HarnessSettings.vue'
 const writingPath = 'src/features/settings/ui/WritingSettings.vue'
+const message = vi.hoisted(() => Object.assign(vi.fn(), {warning: vi.fn(), success: vi.fn()}))
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language: runtime.ref('zh-CN'), t: (key: string) => key, translateLegacy: (text: string) => text})}))
 vi.mock('@/src/features/reading-assistant/public', () => ({ReadingAnswer: {render: () => runtime.h('div')}}))
-vi.mock('element-plus', () => ({ElPopover: {setup(_: unknown, {attrs, slots}: any) {const instance = runtime.getCurrentInstance()!;return () => runtime.h('div', {...attrs, 'data-timing-port-key': instance.vnode.key}, [slots.reference?.(), slots.default?.()])}}}))
-vi.mock('@element-plus/icons-vue', () => ({ArrowDown: {}, WarningFilled: {}}))
+vi.mock('element-plus', () => ({
+  ElMessage: message,
+}))
+vi.mock('@element-plus/icons-vue', () => ({ArrowDown: {}, Edit: {}, WarningFilled: {}}))
+vi.mock('@/src/ui/components/CustomHotkeyInput.vue', () => ({__esModule: true, default: {setup(_: unknown, {attrs}: any) {
+  return () => runtime.h('div', {...attrs, 'data-testid': 'input-custom-hotkey-dialog'})
+}}}))
 vi.mock('@/src/features/settings/ui/components/SettingsGroup.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
+vi.mock('@/src/features/settings/ui/components/SettingsDisclosure.vue', () => ({default: {setup(_: unknown, {attrs, slots}: any) {return () => runtime.h('details', attrs, [slots.default?.()])}}}))
 vi.mock('@/src/features/settings/ui/components/SettingsItem.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.description?.(), slots.default?.()])}}}))
 vi.mock('@/src/features/settings/ui/components/FieldHelp.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
 vi.mock('@/src/ui/components/ServiceIcon.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
 vi.mock('@/src/ui/components/FeatureEnableCard.vue', () => ({default: {props: ['modelValue'], emits: ['update:modelValue'], setup(props: any, {emit}: any) {
   return () => runtime.h('input', {type: 'checkbox', 'data-feature-toggle': '', checked: props.modelValue, onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).checked)})
 }}}))
-vi.mock('@/src/features/settings/ui/components/WritingStylePreview.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
 vi.mock('@/src/features/settings/ui/HarnessPromptSettings.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
 vi.mock('@/src/features/settings/ui/components/SettingsPreviewLayout.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.preview?.(), slots.default?.()])}}}))
 vi.mock('@/src/features/settings/ui/components/SettingsNumberInput.vue', () => ({default: {props: ['modelValue'], emits: ['update:modelValue'], setup(props: any, {attrs, emit}: any) {
-  return () => runtime.h('input', {...attrs, value: props.modelValue, onInput: (event: Event) => emit('update:modelValue', Number((event.target as HTMLInputElement).value))})
+  return () => runtime.h('input', {...attrs, value: props.modelValue, 'onUpdate:modelValue': (val: number | undefined) => emit('update:modelValue', val), onInput: (event: Event) => emit('update:modelValue', Number((event.target as HTMLInputElement).value))})
 }}}))
-vi.mock('@/src/features/settings/ui/components/SegmentedControl.vue', () => ({default: {props: ['modelValue', 'options', 'label'], emits: ['update:modelValue'], setup(props: any, {emit}: any) {
-  return () => runtime.h('div', {'data-segmented': props.label}, props.options.map((item: {value: string; label: string}) => runtime.h('button', {'data-value': item.value, 'aria-pressed': props.modelValue === item.value, onClick: () => emit('update:modelValue', item.value)}, item.label)))
+vi.mock('@/src/features/settings/ui/components/SegmentedControl.vue', () => ({default: {props: ['modelValue', 'options', 'label'], emits: ['update:modelValue'], setup(props: any, {attrs, emit}: any) {
+  return () => runtime.h('div', {...attrs, 'data-segmented': props.label, 'onUpdate:modelValue': (val: string) => emit('update:modelValue', val)}, props.options.map((item: {value: string; label: string}) => runtime.h('button', {'data-value': item.value, 'aria-pressed': props.modelValue === item.value, onClick: () => emit('update:modelValue', item.value)}, item.label)))
 }}}))
 async function settle() {await runtime.nextTick();await Promise.resolve();await runtime.nextTick()}
 beforeEach(async () => {
@@ -70,6 +82,7 @@ async function mount(path: typeof promptPath | typeof inputPath | typeof harness
   const control = {setup(_props: unknown, {attrs, slots}: any) {return () => runtime.h('div', null, [runtime.h('input', attrs), slots.default?.()])}}
   app.component('el-input-number', control);app.component('el-select', control);app.component('el-option', {render: () => null})
   app.component('el-input', control);app.component('el-switch', control)
+  app.component('el-button', {setup(_props: unknown, {attrs, slots}: any) {return () => runtime.h('button', attrs, slots.default?.())}})
   app.component('el-icon', {render: () => null})
   app.provide(runtime.ssrContextKey, {modules: new Set<string>()});app.config.warnHandler = () => {};app.mount(document.getElementById('app')!);await settle()
 }
@@ -91,60 +104,126 @@ function invalidate(reason: string) {
 }
 function profile() {const config = runtime.reactive(new Config());config.service = 'openai';config.inputBoxTranslationService = 'openai';config.model.openai = 'model-a';config.customModels.openai = ['model-a', 'model-b'];config.inputBoxTranslationTrigger = 'triple_space';return config}
 const services = [{value: 'openai', label: 'OpenAI'}, {value: 'microsoft', label: 'Microsoft'}, {value: 'custom:input', label: 'Custom'}, {value: 'blocked', label: 'Blocked', disabled: true}]
-async function mountInput(config = profile(), values: Record<string, unknown> = {}) {await mount(inputPath, {config, serviceOptions: services, ...values}, {'onTrigger-change': updates})}
+const configureService = vi.fn(), manageService = vi.fn()
+async function mountInput(config = profile(), values: Record<string, unknown> = {}) {
+  await mount(inputPath, {config, serviceOptions: services, ...values}, {
+    'onTrigger-change': updates,
+    'onConfigure-service': configureService,
+    'onManage-service': manageService,
+  })
+}
 
 describe('写作和阅读偏好的真实模板工作流', () => {
-  function chooseWriting(label: string, text: string) {
-    const group = document.querySelector(`[role="radiogroup"][aria-label="${label}"]`)!;
-    const button = [...group.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === text)!;
-    expect(button).toBeTruthy();button.click();
-  }
-
-  it('恢复单个网站、切换独立服务和语言，并通过真实风格选项保存自定义偏好', async () => {
-    const config = profile();config.writing.enabled = false;config.writing.disabledDomains = ['one.test', 'two.test'];
+  it('恢复网站、切换语言与正交篇幅语气、编辑默认写作要求并验证快捷键草稿与就绪跳转', async () => {
+    const config = profile();config.writing.enabled = false;config.writing.disabledDomains = ['one.test', 'two.test', 'three.test'];
     config.customOpenAIProviders = [{id: 'custom:writing', name: 'Writing service', endpoint: 'http://localhost:11434/v1', models: ['writer-a', 'writer-b']}];
-    const navigate = vi.fn();await mount(writingPath, {config}, {'onConfigure-service': navigate});
+    const onConfigure = vi.fn(), onManage = vi.fn();
+    await mount(writingPath, {config, serviceOptions: [...services, {value: 'composite:from-parent', label: '父级传入组合'}]}, {'onConfigure-service': onConfigure, 'onManage-service': onManage});
     const enable = document.querySelector<HTMLInputElement>('[data-feature-toggle]')!;
     enable.checked = true;enable.dispatchEvent(new win.Event('change'));await settle();expect(config.writing.enabled).toBe(true);
+
+    // 单个恢复与全部恢复
     document.querySelector<HTMLButtonElement>('[data-writing-disabled-site="one.test"] button')!.click();await settle();
-    expect(config.writing.disabledDomains).toEqual(['two.test']);
-    config.writing.model = 'old-model';
-    const service = document.querySelector('[aria-label="写作服务"]')!;
-    eventOf(service, 'onUpdate:modelValue')('custom:writing');eventOf(service, 'onChange')();await settle();
+    expect(config.writing.disabledDomains).toEqual(['two.test', 'three.test']);
+    control('writing-restore-all-sites').dispatchEvent(new win.Event('click'));await settle();
+    expect(config.writing.disabledDomains).toEqual([]);
+
+    // 就绪提示跳转：缺少凭据跳 configure-service，非 AI 服务跳 manage-service
+    config.token.openai = '';await settle();
+    control('writing-readiness-action').dispatchEvent(new win.Event('click'));await settle();
+    expect(onConfigure).toHaveBeenCalledWith('openai');
+    config.writing.service = '';config.service = 'microsoft';await settle();
+    control('writing-readiness-action').dispatchEvent(new win.Event('click'));await settle();
+    expect(onManage).toHaveBeenCalledOnce();
+    control('writing-manage-service').dispatchEvent(new win.Event('click'));await settle();
+    expect(onManage).toHaveBeenCalledTimes(2);
+
+    // 切换写作服务、模型校验（拒绝自定义哨兵、包含 customModels 与截断）、友好服务名展示、输出语言与对照语言
+    config.compositeTranslationProviders = [{id: 'composite:1', name: '组合主力', services: ['openai', 'microsoft'], strategy: 'sequential', timeoutMs: 12000}];
+    config.service = 'composite:from-parent';config.writing.service = '';await settle();
+    expect(document.querySelector('.writing-service-name')?.textContent).toBe('父级传入组合');
+    config.service = 'composite:1';await settle();
+    expect(document.querySelector('.writing-service-name')?.textContent).toBe('组合主力');
+    config.service = 'openai';config.customModels.openai = ['custom-writer-1'];await settle();
+    expect(state.modelOptions).toContain('custom-writer-1');
+    config.writing.service = 'custom:writing';config.writing.model = '';await settle();
     expect(config.writing.model).toBe('');expect(config.service).toBe('openai');
-    eventOf(document.querySelector('[aria-label="写作模型"]')!, 'onUpdate:modelValue')('writer-b');
-    eventOf(document.querySelector('[aria-label="输出语言"]')!, 'onUpdate:modelValue')('en');
-    eventOf(document.querySelector('[aria-label="writing.referenceLanguage"]')!, 'onUpdate:modelValue')('ja');await settle();
+    const modelInput = document.querySelector('[aria-label="inputWriting.writing.modelLabel"]')!;
+    eventOf(modelInput, 'onUpdate:modelValue')('自定义模型');await settle();
+    expect(config.writing.model).toBe('');
+    eventOf(modelInput, 'onUpdate:modelValue')('  writer-b  ');await settle();
+    expect(config.writing.model).toBe('writer-b');
+    eventOf(modelInput, 'onUpdate:modelValue')('m'.repeat(160));await settle();
+    expect(config.writing.model).toBe('m'.repeat(128));
+    eventOf(modelInput, 'onUpdate:modelValue')('writer-b');
+    eventOf(document.querySelector('[aria-label="inputWriting.writing.outputLanguage"]')!, 'onUpdate:modelValue')('en');
+    eventOf(document.querySelector('[aria-label="inputWriting.writing.referenceLanguageLabel"]')!, 'onUpdate:modelValue')('ja');await settle();
     expect(config.writing).toMatchObject({service: 'custom:writing', model: 'writer-b', language: 'en', referenceLanguage: 'ja'});
-    document.querySelector<HTMLButtonElement>('.writing-model-label button')!.click();expect(navigate).toHaveBeenCalledOnce();
-    for (const label of ['长度', '风格']) {
-      const group = document.querySelector(`[role="radiogroup"][aria-label="${label}"]`)!;
-      const next = [...group.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-checked') !== 'true')!;
-      next.click();await settle();expect(next.getAttribute('aria-checked')).toBe('true');
-    }
-    const {WRITING_TONE_MAX_LENGTH, WRITING_ROLE_MAX_LENGTH} = await import('@/src/core/config/writing');
-    for (const [label, field, inputLabel, limit, fallback] of [['语气', 'tone', '自定义语气', WRITING_TONE_MAX_LENGTH, 'natural'], ['您的角色', 'role', '自定义角色', WRITING_ROLE_MAX_LENGTH, 'auto']] as const) {
-      chooseWriting(label, '自定义');await settle();
-      const input = document.querySelector(`[aria-label="${inputLabel}"]`)!;
-      const update = eventOf(input, 'onUpdate:modelValue');
-      update('patient\n' + 'x'.repeat(limit));await settle();
-      expect(config.writing[field]).toBe(('patient ' + 'x'.repeat(limit)).slice(0, limit));
-      update('patient\n' + 'x'.repeat(limit));await settle();
-      update(' \u0000 ');await settle();expect(config.writing[field]).toBe(fallback);
-      const preset = [...document.querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${label}"] button`)].find(button => button.textContent !== '自定义')!;
-      preset.click();await settle();expect(preset.getAttribute('aria-checked')).toBe('true');
-      config.writing[field] = `External ${field}`;await settle();
-      expect(document.querySelector<HTMLInputElement>(`[aria-label="${inputLabel}"]`)!.value).toBe(`External ${field}`);
-    }
+
+    // 正交默认篇幅与默认语气（SegmentedControl）
+    document.querySelector<HTMLButtonElement>('[data-testid="writing-length"] [data-value="short"]')!.click();await settle();
+    expect(config.writing.length).toBe('short');
+    document.querySelector<HTMLButtonElement>('[data-testid="writing-tone"] [data-value="direct"]')!.click();await settle();
+    expect(config.writing.tone).toBe('direct');
+
+    // 默认写作要求（清理控制字符、上限 300 字、外部同步）
+    const promptInput = control('writing-custom-prompt');
+    const updatePrompt = eventOf(promptInput, 'onUpdate:modelValue');
+    updatePrompt('concise\n' + 'x'.repeat(WRITING_CUSTOM_PROMPT_MAX_LENGTH));await settle();
+    expect(config.writing.customPrompt).toBe(('concise ' + 'x'.repeat(WRITING_CUSTOM_PROMPT_MAX_LENGTH)).slice(0, WRITING_CUSTOM_PROMPT_MAX_LENGTH));
+    updatePrompt(' \u0000 ');await settle();expect(config.writing.customPrompt).toBe('');
+    config.writing.customPrompt = 'External rule';await settle();
+    expect((promptInput as HTMLInputElement).value).toBe('External rule');
+
+    // 写作快捷键录制、统一冲突校验（含视频字幕模式）、关闭、恢复默认与草稿生命周期保护
+    config.floatingBallHotkey = 'Alt+T';
+    config.videoSubtitleModeHotkeyEnabled = true;
+    config.videoSubtitleModeHotkey = 'Alt+M';
+    config.quickTranslationProfiles = [{id: 'q1', enabled: true, action: 'hover', hotkey: 'Alt+F8', service: '', model: '', targetLanguage: '', displayMode: 'inherit', fullPageMode: 'inherit'}];
+    expect(state.findWritingHotkeyConflict('w')).toBe('writing.hotkey.requireModifier');
+    expect(state.findWritingHotkeyConflict('Meta+W')).toBe('writing.hotkey.requireModifier');
+    expect(state.findWritingHotkeyConflict('Alt+T')).toBe('inputWriting.conflicts.inUse');
+    expect(state.findWritingHotkeyConflict('Alt+M')).toBe('inputWriting.conflicts.inUse');
+    expect(state.findWritingHotkeyConflict('Alt+F8')).toBe('inputWriting.conflicts.inUse');
+    expect(state.findWritingHotkeyConflict('none')).toBe('');
+    expect(state.findWritingHotkeyConflict('Ctrl+Shift+U')).toBe('');
+
+    document.querySelector<HTMLButtonElement>('[data-testid="writing-hotkey-button"]')!.click();await settle();
+    expect(state.showCustomHotkeyDialog).toBe(true);
+    state.handleWritingHotkeyConfirm('Alt+T');expect(config.writing.writingHotkey).toBe('Alt+Shift+W');
+    state.handleWritingHotkeyConfirm('Ctrl+Shift+U');await settle();
+    expect(config.writing.writingHotkey).toBe('Ctrl+Shift+U');expect(state.showCustomHotkeyDialog).toBe(false);
+    expect(message.success).toHaveBeenLastCalledWith('inputWriting.writing.hotkeySaved');
+
+    // KeepAlive 停用后自动关闭弹窗，滞后确认不能写入配置
+    document.querySelector<HTMLButtonElement>('[data-testid="writing-hotkey-button"]')!.click();await settle();
+    expect(state.showCustomHotkeyDialog).toBe(true);
+    shown.value = false;await settle();
+    expect(state.showCustomHotkeyDialog).toBe(false);
+    state.handleWritingHotkeyConfirm('Ctrl+Shift+P');expect(config.writing.writingHotkey).toBe('Ctrl+Shift+U');
+    shown.value = true;await settle();
+
+    // 恢复默认与关闭快捷键
+    document.querySelector<HTMLButtonElement>('[data-testid="writing-hotkey-reset"]')!.click();await settle();
+    expect(config.writing.writingHotkey).toBe('Alt+Shift+W');
+    document.querySelector<HTMLButtonElement>('[data-testid="writing-hotkey-clear"]')!.click();await settle();
+    expect(config.writing.writingHotkey).toBe('');
+    expect(message.success).toHaveBeenLastCalledWith('inputWriting.writing.hotkeyCleared');
+
+    // 禁用后另一功能占用原快捷键，重新启用写作助手时警告并清空冲突快捷键，避免双功能争抢。
+    config.writing.enabled = false;config.writing.writingHotkey = 'Alt+T';await settle();
+    message.warning.mockClear();
+    enable.checked = true;enable.dispatchEvent(new win.Event('change'));await settle();
+    expect(message.warning).toHaveBeenCalledOnce();
+    expect(config.writing.enabled).toBe(true);
+    expect(config.writing.writingHotkey).toBe('');
   });
 
-  it('阅读预览、默认偏好、上下文范围和学习中心入口通过实际控件更新', async () => {
+  it('默认偏好、上下文范围和学习中心入口通过实际控件更新', async () => {
     const config = profile();config.harness.enabled = false;const navigate = vi.fn();
     await mount(harnessPath, {config}, {onNavigate: navigate});
     const enable = document.querySelector<HTMLInputElement>('[data-feature-toggle]')!;
-    enable.checked = true;enable.dispatchEvent(new win.Event('change'));expect(config.harness.enabled).toBe(true);
-    const preview = [...document.querySelectorAll<HTMLButtonElement>('.harness-preview-tabs button')].find(button => button.getAttribute('aria-pressed') !== 'true')!;
-    preview.click();await settle();expect(preview.getAttribute('aria-pressed')).toBe('true');
+    enable.checked = true;enable.dispatchEvent(new win.Event('change'));await settle();expect(config.harness.enabled).toBe(true);
     for (const [label, value, field] of [['解释深度', 'detailed', 'explanationDepth'], ['学习程度', 'advanced', 'learningLevel'], ['上下文范围', 'selection', 'contextMode']] as const) {
       document.querySelector<HTMLButtonElement>(`[data-segmented="${label}"] [data-value="${value}"]`)!.click();await settle();
       expect(config.harness[field]).toBe(value);
@@ -155,77 +234,64 @@ describe('写作和阅读偏好的真实模板工作流', () => {
     maximum.value = '1600';maximum.dispatchEvent(new win.Event('input'));expect(config.harness.maxContextChars).toBe(1600);
     eventOf(document.querySelector('[aria-label="settings.memoryEnabled"]')!, 'onUpdate:modelValue')(true);
     expect(config.harness.memoryEnabled).toBe(true);
-    document.querySelector<HTMLButtonElement>('.harness-memory-footer button')!.click();expect(navigate).toHaveBeenCalledWith('settings-vocabulary');
   });
 });
 
 describe('学习讲解服务设置的实际组件切换', () => {
   it('ChatGPT空静态目录仍显示全局和讲解直存slug，选择与服务切回不写自定义哨兵', async () => {
-    const config = runtime.reactive(new Config());config.service = 'chatgptPlan';config.model.chatgptPlan = 'account-default';config.harness.model = 'account-reading'
+    const config = runtime.reactive(new Config());config.harness.enabled = true;config.service = 'chatgptPlan';config.model.chatgptPlan = 'account-default';config.harness.model = 'account-reading'
     await mount(harnessPath, {config});expect(state.modelOptions).toEqual(['account-default', 'account-reading'])
     eventOf(document.querySelector('[aria-label="学习讲解模型"]')!, 'onUpdate:modelValue')('account-default')
     expect(config.harness.model).toBe('account-default');expect(config.customModel.chatgptPlan).toBeUndefined()
-    const service = document.querySelector('[aria-label="学习讲解服务"]')!
-    eventOf(service, 'onUpdate:modelValue')('openai');eventOf(service, 'onChange')();await settle()
-    eventOf(service, 'onUpdate:modelValue')('chatgptPlan');eventOf(service, 'onChange')();await settle()
+    config.harness.service = 'openai';await settle()
+    config.harness.service = 'chatgptPlan';await settle()
     expect(state.modelOptions).toEqual(['account-default']);expect(state.effectiveModel.model).toBe('account-default');expect(config.model.chatgptPlan).toBe('account-default')
   })
   it('ChatGPT写作选择器保留已保存专项slug和全局slug，显式模型选择保持直接保存', async () => {
     const config = runtime.reactive(new Config());config.writing.service = 'chatgptPlan';config.writing.model = 'account-writing';config.model.chatgptPlan = 'account-default'
     await mount(writingPath, {config});expect(state.modelOptions).toEqual(['account-default', 'account-writing'])
-    const selector = document.querySelector('[aria-label="写作模型"]')!
+    const selector = document.querySelector('[aria-label="inputWriting.writing.modelLabel"]')!
     eventOf(selector, 'onUpdate:modelValue')('account-default');await settle()
     expect(config.writing.model).toBe('account-default');expect(config.model.chatgptPlan).toBe('account-default');expect(config.customModel.chatgptPlan).toBeUndefined()
     config.writing.service = 'openai';await settle();config.writing.service = 'chatgptPlan';await settle()
     expect(state.modelOptions).toEqual(['account-default']);expect(config.writing.model).toBe('account-default')
   })
-  it('选择免费B站后显示固定模型与免密钥说明，保留默认关闭并可切回普通模型编辑', async () => {
-    const config = runtime.reactive(new Config()); config.service = 'openai'; config.model.openai = 'reader'
+  it('选择免费B站后显示固定模型，保留开关状态并可切回普通模型编辑', async () => {
+    const config = runtime.reactive(new Config()); config.harness.enabled = true; config.service = 'openai'; config.model.openai = 'reader'
     await mount(harnessPath, {config})
     expect(document.querySelector('.harness-fixed-model')).toBeNull()
-    const selector = document.querySelector('[aria-label="学习讲解服务"]')!
-    eventOf(selector, 'onUpdate:modelValue')('bilibili'); eventOf(selector, 'onChange')(); await settle()
-    expect(config.harness.enabled).toBe(false); expect(config.harness.service).toBe('bilibili')
+    config.harness.service = 'bilibili'; await settle()
     expect(document.querySelector('.harness-fixed-model')?.textContent).toBe(BILIBILI_FREE_TRANSLATION_MODEL)
-    expect(document.querySelector('.harness-free-hint')?.textContent).toContain('无需 API Key')
     expect(document.querySelector('[aria-label="学习讲解模型"]')?.tagName).toBe('DIV')
-    expect(state.serviceOptions.find((item: any) => item.value === 'bilibili').label).toContain('免费')
-    eventOf(selector, 'onUpdate:modelValue')('openai'); eventOf(selector, 'onChange')(); await settle()
-    expect(document.querySelector('.harness-fixed-model')).toBeNull(); expect(document.querySelector('.harness-free-hint')).toBeNull()
+    config.harness.service = 'openai'; await settle()
+    expect(document.querySelector('.harness-fixed-model')).toBeNull()
     eventOf(document.querySelector('[aria-label="学习讲解模型"]')!, 'onUpdate:modelValue')('custom-reader')
     expect(config.harness.model).toBe('custom-reader')
   })
-  it('跟随默认B站时同样显示固定模型，切换为不支持的机器服务后提示配置', async () => {
-    const config = runtime.reactive(new Config()); config.service = 'bilibili'; config.harness.model = 'unused'
+  it('跟随默认B站时同样显示固定模型，切换为不支持的机器服务后提示在通用设置调整', async () => {
+    const config = runtime.reactive(new Config()); config.harness.enabled = true; config.service = 'bilibili'; config.harness.model = 'unused'
     await mount(harnessPath, {config})
     expect(document.querySelector('.harness-fixed-model')?.textContent).toBe(BILIBILI_FREE_TRANSLATION_MODEL)
     expect(document.querySelector('#harness-service-hint')).toBeNull()
     config.service = 'microsoft'; await settle()
     expect(document.querySelector('.harness-fixed-model')).toBeNull()
-    expect(document.querySelector('#harness-service-hint')?.textContent).toContain('不能回答学习问题')
+    expect(document.querySelector('#harness-service-hint')?.textContent).toContain('settings.harness.unsupportedService')
   })
-  it('B站只预览基础动作并临时显示默认回退，禁用动作保留偏好且切回AI恢复', async () => {
-    const config = runtime.reactive(new Config()); config.service = 'openai'; config.harness.defaultAction = 'grammar'
+  it('B站只保留基础动作并临时显示默认回退，禁用动作保留偏好且切回AI恢复', async () => {
+    const config = runtime.reactive(new Config()); config.harness.enabled = true; config.service = 'openai'; config.harness.defaultAction = 'grammar'
     const storedActions = [...config.harness.actions]
     await mount(harnessPath, {config})
-    expect(state.previewAction).toBe('grammar')
-    const selector = document.querySelector('[aria-label="学习讲解服务"]')!
-    eventOf(selector, 'onUpdate:modelValue')('bilibili'); eventOf(selector, 'onChange')(); await settle()
+    config.harness.service = 'bilibili'; await settle()
     expect(state.visibleActions.map((action: any) => action.id)).toEqual(['meaning', 'usage'])
-    expect(state.previewAction).toBe('meaning')
     expect((document.querySelector('[aria-label="默认动作"]') as HTMLInputElement).value).toBe('meaning')
-    expect(document.querySelector('.harness-default-hint')?.textContent).toContain('恢复原默认动作')
     const inputs = [...document.querySelectorAll('.harness-actions input')]
     expect(inputs[1].hasAttribute('disabled')).toBe(true); expect(inputs[3].hasAttribute('disabled')).toBe(true)
     eventOf(inputs[1], 'onChange')(); state.toggleAction('practice')
     eventOf(document.querySelector('[aria-label="默认动作"]')!, 'onUpdate:modelValue')('grammar')
     expect(config.harness.actions).toEqual(storedActions); expect(config.harness.defaultAction).toBe('grammar')
-    expect(document.querySelector('.harness-free-hint')?.textContent).toContain('完整语法、练习和追问可切换 AI 服务')
-    eventOf(selector, 'onUpdate:modelValue')('openai'); eventOf(selector, 'onChange')(); await settle()
+    config.harness.service = 'openai'; await settle()
     expect(state.visibleActions.map((action: any) => action.id)).toEqual(['meaning', 'grammar', 'usage', 'practice'])
-    expect(state.previewAction).toBe('grammar')
     expect((document.querySelector('[aria-label="默认动作"]') as HTMLInputElement).value).toBe('grammar')
-    expect(document.querySelector('.harness-default-hint')).toBeNull()
     expect(document.querySelectorAll('.harness-actions input')[1].hasAttribute('disabled')).toBe(false)
     expect(config.harness.actions).toEqual(storedActions); expect(config.harness.defaultAction).toBe('grammar')
   })
@@ -278,54 +344,82 @@ describe('提示词实际 DOM 的输入与焦点归属', () => {
 })
 
 describe('输入框设置实际组件与缓存事件归属', () => {
-  it('through the current DOM edits both prompts, restores defaults, and resets the triple-key interval',async()=>{
-    const config=profile();await mountInput(config);
-    const popover=document.querySelector('[data-timing-port-key]')!;eventOf(popover,'onUpdate:visible')(true);await settle();expect(state.timingOpen).toBe(true);
-    eventOf(control('input-translation-interval'),'onUpdate:modelValue')(700);await settle();expect(config.inputBoxTranslationInterval).toBe(700);
-    control('input-translation-interval-reset').dispatchEvent(new win.Event('click'));await settle();expect(config.inputBoxTranslationInterval).toBe(1000);expect(control('input-translation-interval-reset').hasAttribute('disabled')).toBe(true);
-    control('input-translation-prompt-toggle').dispatchEvent(new win.Event('click'));await settle();let fields=document.querySelectorAll('textarea');
-    input('Use plain wording.',false,fields[0]);input('Translate {{origin}} into {{to}}.',false,fields[1]);await settle();expect(config.inputBoxTranslationSystemPrompt).toBe('Use plain wording.');expect(config.inputBoxTranslationPrompt).toBe('Translate {{origin}} into {{to}}.');
-    const resetButtons=document.querySelectorAll('.input-translation-prompt-section > button');expect(resetButtons).toHaveLength(2);resetButtons.forEach(button=>button.dispatchEvent(new win.Event('click')));await settle();expect(config.inputBoxTranslationSystemPrompt).toBe('');expect(config.inputBoxTranslationPrompt).toBe('');
-    control('input-translation-user-default').dispatchEvent(new win.Event('click'));await settle();expect(config.inputBoxTranslationPrompt).toBe(state.defaultUserPrompt);expect(config.inputBoxTranslationSystemPrompt).toBe('');
-    control('input-translation-system-default').dispatchEvent(new win.Event('click'));await settle();expect(config.inputBoxTranslationSystemPrompt).toBe(state.defaultSystemPrompt);expect(config.model.openai).toBe('model-a');
+  it('通过总开关记住并恢复触发方式，编辑提示词、输出方式、连按间隔并触发服务跳转', async () => {
+    const config = profile();config.inputBoxTranslationTrigger = 'triple_equal';await mountInput(config);
+    const enable = document.querySelector<HTMLInputElement>('[data-feature-toggle]')!;
+    enable.checked = false;enable.dispatchEvent(new win.Event('change'));await settle();
+    expect(updates).toHaveBeenLastCalledWith('disabled');
+    config.inputBoxTranslationTrigger = 'disabled';await settle();
+    enable.checked = true;enable.dispatchEvent(new win.Event('change'));await settle();
+    expect(updates).toHaveBeenLastCalledWith('triple_equal');
+    config.inputBoxTranslationTrigger = 'triple_equal';await settle();
+
+    // 服务配置与功能服务跳转
+    control('input-translation-configure-service').dispatchEvent(new win.Event('click'));
+    expect(configureService).toHaveBeenCalledWith('openai');
+    control('input-translation-manage-service').dispatchEvent(new win.Event('click'));
+    expect(manageService).toHaveBeenCalledOnce();
+
+    // 输出方式（SegmentedControl）与单层高级折叠内的连按间隔及提示词
+    document.querySelector<HTMLButtonElement>('[data-testid="input-translation-output-mode"] [data-value="prepend"]')!.click();await settle();
+    expect(config.inputBoxTranslationOutputMode).toBe('prepend');
+    expect(control('input-translation-interval').getAttribute('step')).toBe(String(INPUT_BOX_TRANSLATION_INTERVAL_STEP));
+    eventOf(control('input-translation-interval'), 'onUpdate:modelValue')(700);await settle();expect(config.inputBoxTranslationInterval).toBe(700);
+    control('input-translation-interval-reset').dispatchEvent(new win.Event('click'));await settle();
+    expect(config.inputBoxTranslationInterval).toBe(DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL);
+    expect(control('input-translation-interval-reset').hasAttribute('disabled')).toBe(true);
+
+    const fields = document.querySelectorAll('textarea');
+    input('Use plain wording.', false, fields[0]);input('Translate {{origin}} into {{to}}.', false, fields[1]);await settle();
+    expect(config.inputBoxTranslationSystemPrompt).toBe('Use plain wording.');expect(config.inputBoxTranslationPrompt).toBe('Translate {{origin}} into {{to}}.');
+    const resetButtons = document.querySelectorAll('.input-translation-prompt-section > button');expect(resetButtons).toHaveLength(2);
+    resetButtons.forEach(button => button.dispatchEvent(new win.Event('click')));await settle();
+    expect(config.inputBoxTranslationSystemPrompt).toBe('');expect(config.inputBoxTranslationPrompt).toBe('');
+    control('input-translation-user-default').dispatchEvent(new win.Event('click'));await settle();
+    expect(config.inputBoxTranslationPrompt).toBe(state.defaultUserPrompt);expect(config.inputBoxTranslationSystemPrompt).toBe('');
+    control('input-translation-system-default').dispatchEvent(new win.Event('click'));await settle();
+    expect(config.inputBoxTranslationSystemPrompt).toBe(state.defaultSystemPrompt);expect(config.model.openai).toBe('model-a');
   })
-  it.each(['hidden', 'cached', 'unmount', 'config'])('%s之后旧目标、输出、服务与间隔事件不能修改配置', async reason => {
+  it.each(['hidden', 'cached', 'unmount', 'config'])('%s之后旧目标、输出与间隔事件不能修改配置', async reason => {
     await mountInput();const target = eventOf(control('input-translation-target'), 'onUpdate:modelValue'), output = eventOf(control('input-translation-output-mode'), 'onUpdate:modelValue')
-    const service = eventOf(control('input-translation-service'), 'onUpdate:modelValue'), interval = eventOf(control('input-translation-interval'), 'onUpdate:modelValue');invalidate(reason);await settle();const before = JSON.stringify(props.config)
-    target('en');output('append');service('microsoft');interval(500);expect(JSON.stringify(props.config)).toBe(before)
+    const interval = eventOf(control('input-translation-interval'), 'onUpdate:modelValue');invalidate(reason);await settle();const before = JSON.stringify(props.config)
+    target('en');output('append');interval(500);expect(JSON.stringify(props.config)).toBe(before)
   })
-  it('拒绝未知或停用服务、非法选项与缺失模型，正常选择只改独立配置', async () => {
+  it('拒绝非法选项与缺失模型，正常选择只改独立配置', async () => {
     await mountInput();const config = props.config, original = JSON.stringify(config)
     eventOf(control('input-translation-target'), 'onUpdate:modelValue')('missing');eventOf(control('input-translation-output-mode'), 'onUpdate:modelValue')('unknown')
-    const choose = eventOf(control('input-translation-service'), 'onUpdate:modelValue');choose('blocked');choose('missing');eventOf(control('input-translation-model'), 'onUpdate:modelValue')('not-listed');expect(JSON.stringify(config)).toBe(original)
+    eventOf(control('input-translation-model'), 'onUpdate:modelValue')('not-listed');expect(JSON.stringify(config)).toBe(original)
     eventOf(control('input-translation-model'), 'onUpdate:modelValue')('model-b');expect(config.inputBoxTranslationModel).toBe('model-b');expect(config.model.openai).toBe('model-a')
   })
-  it('服务切换清除独立模型并拒绝旧模型事件，保留独立提示词与原默认服务', async () => {
+  it('服务切换清除旧模型事件归属，保留独立提示词与原默认服务', async () => {
     const config = profile();config.inputBoxTranslationModel = 'model-b';config.inputBoxTranslationPrompt = 'saved {{origin}}';config.customOpenAIProviders = [{id: 'custom:input', name: 'Custom', endpoint: 'http://localhost:11434/v1', models: ['model-a', 'model-b']}]
-    await mountInput(config);const old = eventOf(control('input-translation-model'), 'onUpdate:modelValue');eventOf(control('input-translation-service'), 'onUpdate:modelValue')('custom:input');await settle();old('model-b')
+    await mountInput(config);const old = eventOf(control('input-translation-model'), 'onUpdate:modelValue');config.inputBoxTranslationService = 'custom:input';config.inputBoxTranslationModel = '';await settle();old('model-b')
     expect(config.inputBoxTranslationModel).toBe('');expect(config.inputBoxTranslationService).toBe('custom:input');expect(config.inputBoxTranslationPrompt).toBe('saved {{origin}}');expect(config.service).toBe('openai')
     eventOf(control('input-translation-model'), 'onUpdate:modelValue')('model-b');expect(config.inputBoxTranslationModel).toBe('model-b')
   })
-  it('当前模型变化或离开设置时清理面板，旧提示词 DOM 和恢复按钮不改当前配置', async () => {
-    await mountInput();eventOf(control('input-translation-prompt-toggle'), 'onClick')();await settle();const old = textarea(), change = eventOf(old, 'onInput'), reset = eventOf(control('input-translation-system-default'), 'onClick')
-    eventOf(control('input-translation-model'), 'onUpdate:modelValue')('model-b');await settle();const before = props.config.inputBoxTranslationSystemPrompt;old.value = 'late';change({currentTarget: old});reset();expect(props.config.inputBoxTranslationSystemPrompt).toBe(before)
-    props.active = false;await settle();expect(state.promptsExpanded).toBe(false);state.resetSystemPrompt();state.resetUserPrompt();expect(props.config.inputBoxTranslationSystemPrompt).toBe(before)
-  })
-  it('收起并重新打开提示词面板后旧默认按钮不能借用新编辑会话', async () => {
-    await mountInput();eventOf(control('input-translation-prompt-toggle'), 'onClick')();await settle()
-    const old = eventOf(control('input-translation-system-default'), 'onClick')
-    eventOf(control('input-translation-prompt-toggle'), 'onClick')();await settle()
-    eventOf(control('input-translation-prompt-toggle'), 'onClick')();await settle();old();expect(props.config.inputBoxTranslationSystemPrompt).toBe('')
-    eventOf(control('input-translation-system-default'), 'onClick')();expect(props.config.inputBoxTranslationSystemPrompt).toBe(state.defaultSystemPrompt)
+  it('当前模型变化或离开设置时使旧提示词回调失效，旧 DOM 和恢复按钮不改当前配置', async () => {
+    await mountInput();const old = textarea(), change = eventOf(old, 'onInput'), reset = eventOf(control('input-translation-system-default'), 'onClick')
+    eventOf(control('input-translation-model'), 'onUpdate:modelValue')('model-b');await settle();const before = props.config.inputBoxTranslationSystemPrompt
+    old.value = 'late';change({currentTarget: old});reset();expect(props.config.inputBoxTranslationSystemPrompt).toBe(before)
+    props.active = false;await settle();state.resetSystemPrompt();state.resetUserPrompt();expect(props.config.inputBoxTranslationSystemPrompt).toBe(before)
   })
   it('配置替换发生在实际子编辑器组合期间，旧组合尾事件不写到新配置', async () => {
-    await mountInput();eventOf(control('input-translation-prompt-toggle'), 'onClick')();await settle();const old = textarea(), end = eventOf(old, 'onCompositionend'), change = eventOf(old, 'onInput');startComposition();input('ni', true)
+    await mountInput();const old = textarea(), end = eventOf(old, 'onCompositionend'), change = eventOf(old, 'onInput');startComposition();input('ni', true)
     props.config = profile();await settle();old.value = '迟到';end({currentTarget: old});change({currentTarget: old});expect(props.config.inputBoxTranslationSystemPrompt).toBe('')
   })
-  it('提示词长度复验保留原文，默认值/重置/合法变量仍正常写入', async () => {
-    await mountInput();state.systemPrompt = 'old';state.userPrompt = 'old';state.systemPrompt = 'x'.repeat(8193);state.userPrompt = 'x'.repeat(8193);expect(props.config.inputBoxTranslationSystemPrompt).toBe('old');expect(props.config.inputBoxTranslationPrompt).toBe('old')
-    state.resetSystemPrompt();state.resetUserPrompt();expect(props.config.inputBoxTranslationPrompt).toBe('');eventOf(control('input-translation-prompt-toggle'), 'onClick')();await settle()
+  it('提示词长度复验保留原文，默认值/重置/合法变量仍正常写入，组合服务含 AI 成员时支持编辑提示词', async () => {
+    await mountInput();state.systemPrompt = 'old';state.userPrompt = 'old';state.systemPrompt = 'x'.repeat(MAX_INPUT_BOX_TRANSLATION_PROMPT_LENGTH + 1);state.userPrompt = 'x'.repeat(MAX_INPUT_BOX_TRANSLATION_PROMPT_LENGTH + 1);expect(props.config.inputBoxTranslationSystemPrompt).toBe('old');expect(props.config.inputBoxTranslationPrompt).toBe('old')
+    state.resetSystemPrompt();state.resetUserPrompt();expect(props.config.inputBoxTranslationPrompt).toBe('')
     eventOf(control('input-translation-system-default'), 'onClick')();expect(props.config.inputBoxTranslationSystemPrompt).toBe(state.defaultSystemPrompt)
+    // 组合服务包含启用的 AI 成员时允许编辑自定义提示词；仅含机器翻译成员时隐藏
+    props.config.compositeTranslationProviders = [
+      {id: 'composite:ai', name: 'AI 组合', services: ['openai', 'microsoft'], strategy: 'sequential', timeoutMs: 12000},
+      {id: 'composite:mt', name: '机器组合', services: ['google', 'microsoft'], strategy: 'sequential', timeoutMs: 12000},
+    ]
+    props.config.inputBoxTranslationService = 'composite:ai';await settle()
+    expect(state.showPrompt).toBe(true)
+    props.config.inputBoxTranslationService = 'composite:mt';await settle()
+    expect(state.showPrompt).toBe(false)
   })
   it('凭据提示按独立模型解析免 Key 开关，不读取其他配置与模型的枚举字段', async () => {
     const config = profile();let unrelated = 0, models = 0
@@ -338,7 +432,58 @@ describe('输入框设置实际组件与缓存事件归属', () => {
   it('跟随默认服务变化后旧模型不写，旧 Ctrl+Enter 与间隔默认值兼容', async () => {
     const config = profile();config.inputBoxTranslationService = '';await mountInput(config);const old = eventOf(control('input-translation-model'), 'onUpdate:modelValue');config.service = 'microsoft';await settle();old('model-b');expect(config.inputBoxTranslationModel).toBe('');expect(state.showPrompt).toBe(false)
     config.inputBoxTranslationTrigger = 'ctrl_enter';await settle();expect(state.triggerOptions.some((item: {value: string}) => item.value === 'ctrl_enter')).toBe(true)
-    eventOf(control('input-translation-trigger'), 'onChange')('ctrl_enter');expect(updates).toHaveBeenCalledWith('ctrl_enter');state.setIntervalValue(700);expect(config.inputBoxTranslationInterval).toBe(1000)
-    config.inputBoxTranslationTrigger = 'triple_space';await settle();state.setIntervalValue(700);expect(config.inputBoxTranslationInterval).toBe(700);state.resetInterval();expect(config.inputBoxTranslationInterval).toBe(1000)
+    eventOf(control('input-translation-trigger'), 'onChange')('ctrl_enter');expect(updates).toHaveBeenCalledWith('ctrl_enter');state.setIntervalValue(700);expect(config.inputBoxTranslationInterval).toBe(DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL)
+    config.inputBoxTranslationTrigger = 'triple_space';await settle();state.setIntervalValue(700);expect(config.inputBoxTranslationInterval).toBe(700);state.resetInterval();expect(config.inputBoxTranslationInterval).toBe(DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL)
+  })
+  it('输入框自定义快捷键支持录制、全功能统一冲突校验（含视频字幕）、编辑、清除与切回保护', async () => {
+    const config = profile();config.floatingBallHotkey = 'Alt+T';config.selectionAreaEnabled = true;config.selectionAreaHotkey = 'Shift+Z'
+    config.paragraphCopyEnabled = true;config.paragraphCopyHotkey = 'Alt+C';config.sectionTranslationHotkeyEnabled = true;config.sectionTranslationHotkey = 'Alt+R'
+    config.informationHighlight.hotkeyEnabled = true;config.informationHighlight.hotkey = 'Alt+H'
+    config.videoSubtitleModeHotkeyEnabled = true;config.videoSubtitleModeHotkey = 'Alt+M'
+    config.quickTranslationProfiles = [{id: 'q1', enabled: true, action: 'hover', hotkey: 'F8', service: '', model: '', targetLanguage: '', displayMode: 'inherit', fullPageMode: 'inherit'}]
+    await mountInput(config)
+
+    // 尚未保存自定义键时选择 custom 打开录制弹窗，不提前改写触发方式
+    eventOf(control('input-translation-trigger'), 'onChange')('custom');await settle()
+    expect(updates).not.toHaveBeenCalled();expect(config.inputBoxTranslationTrigger).toBe('triple_space')
+    expect(state.showCustomHotkeyDialog).toBe(true)
+
+    // 校验裸键和与其他功能的冲突（全部走统一冲突源）
+    expect(state.findHotkeyConflict('Space')).toBe('inputTranslation.hotkeyRequireModifier')
+    expect(state.findHotkeyConflict('Alt+T')).toBe('inputWriting.conflicts.inUse')
+    expect(state.findHotkeyConflict('Shift+Z')).toBe('inputWriting.conflicts.inUse')
+    expect(state.findHotkeyConflict('Alt+C')).toBe('inputWriting.conflicts.inUse')
+    expect(state.findHotkeyConflict('Alt+R')).toBe('inputWriting.conflicts.inUse')
+    expect(state.findHotkeyConflict('Alt+H')).toBe('inputWriting.conflicts.inUse')
+    expect(state.findHotkeyConflict('Alt+M')).toBe('inputWriting.conflicts.inUse')
+    expect(state.findHotkeyConflict('F8')).toBe('inputWriting.conflicts.inUse')
+    expect(state.findHotkeyConflict('none')).toBe('')
+    expect(state.findHotkeyConflict('Alt+Enter')).toBe('')
+
+    // 冲突值不提交，合法值提交并展示自定义键编辑行
+    state.handleCustomHotkeyConfirm('Alt+T');expect(config.customInputBoxTranslationHotkey).toBe('')
+    state.handleCustomHotkeyConfirm('Alt+Enter');await settle()
+    expect(config.inputBoxTranslationTrigger).toBe('custom');expect(config.customInputBoxTranslationHotkey).toBe('Alt+Enter')
+    expect(state.showCustomHotkeyDialog).toBe(false)
+    expect(control('input-translation-custom-hotkey').textContent).toMatch(/(Alt|Option)\+Enter/u)
+
+    // 点击编辑按钮可重新录制、取消保留原值、清除会回退上次非自定义触发而非关闭整张卡片
+    control('input-translation-hotkey-edit').dispatchEvent(new win.Event('click'));await settle()
+    expect(state.showCustomHotkeyDialog).toBe(true)
+    state.handleCustomHotkeyCancel();await settle()
+    expect(state.showCustomHotkeyDialog).toBe(false);expect(config.customInputBoxTranslationHotkey).toBe('Alt+Enter')
+
+    control('input-translation-hotkey-edit').dispatchEvent(new win.Event('click'));await settle()
+    state.handleCustomHotkeyConfirm('none');await settle()
+    expect(config.inputBoxTranslationTrigger).toBe('triple_space');expect(config.customInputBoxTranslationHotkey).toBe('')
+
+    // 切回已有自定义键时若已被其他功能占用，警告并自动打开录制弹窗避免死锁；不冲突时发出 trigger-change
+    config.customInputBoxTranslationHotkey = 'Alt+T';await settle()
+    eventOf(control('input-translation-trigger'), 'onChange')('custom');await settle()
+    expect(updates).not.toHaveBeenCalled();expect(message.warning).toHaveBeenCalled();expect(state.showCustomHotkeyDialog).toBe(true)
+    state.handleCustomHotkeyCancel();await settle()
+    config.customInputBoxTranslationHotkey = 'F9';await settle()
+    eventOf(control('input-translation-trigger'), 'onChange')('custom')
+    expect(updates).toHaveBeenCalledWith('custom')
   })
 })

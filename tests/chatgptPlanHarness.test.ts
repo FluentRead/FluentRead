@@ -15,6 +15,14 @@ const collect = async (stream: ReadableStream<unknown>) => {
 };
 
 describe('ChatGPT 套餐 Harness 协议', () => {
+    it('keeps only the user-facing answer when completed output also contains reasoning metadata', () => {
+        const generated = readChatGPTPlanHarnessResult(result([
+            {type:'reasoning',summary:[{type:'summary_text',text:'private reasoning summary'}]},
+            textItem('visible answer'),
+        ]));
+        expect(generated.content).toEqual([{type:'text',text:'visible answer'}]);
+        expect(generated.finishReason.unified).toBe('stop');
+    });
     it('保留系统、文本多轮、函数调用与工具结果，仅使用本地namespace', () => {
         const payload = buildChatGPTPlanHarnessPayload('account-model', options([
             {role: 'system', content: '系统一'}, {role: 'system', content: '系统二'},
@@ -136,6 +144,33 @@ describe('ChatGPT 套餐 Harness 协议', () => {
         await reader.cancel();
         expect(cancel).toHaveBeenCalledTimes(1);
         expect(respond.mock.calls[0][1]?.aborted).toBe(true);
+    });
+
+    it('取消后上游正常结束或抛错时不再重复调用已关闭的 stream controller', async () => {
+        // 场景1：cancel 期间上游同步结束，迭代正常退出 -> closed 守卫 close()
+        const cleanModel = createChatGPTPlanHarnessModel('m', async () => new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode(event('response.output_text.delta', {delta: 'A'})));
+            },
+            cancel() { /* 正常取消让 reader.read() 结束 */ },
+        }), {headers: {'Content-Type': 'text/event-stream'}}));
+        const cleanReader = (await cleanModel.doStream(options())).stream.getReader();
+        await cleanReader.read();
+        await cleanReader.cancel();
+
+        // 场景2：cancel 期间上游主动抛错 -> closed 守卫 error()
+        let upstreamController!: ReadableStreamDefaultController<Uint8Array>;
+        const errorModel = createChatGPTPlanHarnessModel('m', async (_payload, signal) => new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+                upstreamController = controller;
+                signal?.addEventListener('abort', () => {
+                    try {upstreamController.error(new Error('late transport error'));} catch { /* stream already cancelled */ }
+                }, {once: true});
+            },
+        }), {headers: {'Content-Type': 'text/event-stream'}}));
+        const errReader = (await errorModel.doStream(options())).stream.getReader();
+        await errReader.read();
+        await errReader.cancel();
     });
 
     it('调用方abort与传输启动失败被保留，监听在失败后释放', async () => {

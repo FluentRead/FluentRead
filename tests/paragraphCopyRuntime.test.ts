@@ -117,7 +117,7 @@ function mount(options: {hit?: unknown; clipboardFails?: boolean; withoutClipboa
         execCommand,
         selection,
         focus: (element) => {focused = element;},
-        pointerTo: (x, y) => emit('pointermove', {clientX: x, clientY: y}),
+        pointerTo: (x, y) => emit('pointermove', {isTrusted: true, clientX: x, clientY: y}),
         keydown: async (event = {}) => {
             emit('keydown', {
                 isTrusted: true,
@@ -171,6 +171,11 @@ describe('段落复制快捷键手势', () => {
         expect(page.execCommand).not.toHaveBeenCalled();
         expect(page.document.querySelector('textarea')).toBeNull();
         expect(harness.notices).toEqual([{message: '复制失败，请选中文字后手动复制', tone: 'error'}]);
+    });
+    it('候选读取中已卸载的旧复制请求即使抛错也不再显示提示', async () => {
+        const page=mount();page.pointerTo(5,5);
+        harness.resolveCandidate.mockImplementationOnce(()=>{controller.abort();throw new Error('page disposed');});
+        await page.keydown();expect(page.clipboard.writeText).not.toHaveBeenCalled();expect(harness.notices).toEqual([]);
     });
     it('读取候选异常时报告失败；指针移动本身不扫描 DOM', async () => {
         const page = mount();

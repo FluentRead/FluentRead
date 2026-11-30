@@ -1,20 +1,26 @@
 /**
  * @file src/features/settings/ui/useTranslationShortcutSettings.ts
- * 文件职责：协调全文、悬浮和划词的快捷键设置草稿、额外快捷方案、点选保留键冲突与录制弹窗生命周期。
- * 主要内容：共用三种快捷键的延迟调度和显示解析；每个草稿保留所属配置及原模式，重复选择只保留一个计时器，换分区、配置替换和作用域卸载及时关闭并恢复仍归本次编辑所有的临时模式，确认时重新校验冲突。
- * 模块边界：只编排 Vue 状态与提示，不保存配置、不注册网页手势、不执行翻译；持久化仍由 SettingsSections 的统一链路负责，按键解析归 core/hotkey。
+ * 文件职责：协调全文、悬浮、划词与输入框的快捷键设置草稿、统一冲突校验与录制弹窗生命周期。
+ * 主要内容：共用三种快捷键的延迟调度和显示解析，并通过 core/config/hotkeyConflicts 共享全功能快捷键占用真相源；每个草稿保留所属配置及原模式，重复选择只保留一个计时器，换分区、配置替换和作用域卸载及时关闭并恢复仍归本次编辑所有的临时模式，确认时重新校验冲突。
+ * 模块边界：只编排 Vue 状态与提示，不保存配置、不注册网页手势、不执行翻译；持久化仍由 SettingsSections 的统一链路负责，按键解析与冲突规则归 core 层。
  */
 import {onScopeDispose, ref, watch, type Ref} from 'vue';
 import {ElMessage} from 'element-plus';
 import type {Config} from '@/src/core/config/model';
-import {resolveReservedClickSelectionHotkey} from '@/src/core/config/clickSelection';
-import {findEnabledQuickTranslationHotkeyConflict, quickTranslationActionKey, inputBoxTranslationTriggerHotkey} from '@/src/core/config/quickTranslation';
-import {canonicalizeHotkey, parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
+import {findHotkeyConflict, type HotkeyFeatureId} from '@/src/core/config/hotkeyConflicts';
+import {inputBoxTranslationTriggerHotkey} from '@/src/core/config/quickTranslation';
+import {parseHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
 import {useUiI18n} from '@/src/ui/i18n';
 
 const selectionShortcutTriggers = new Set(['Control', 'Alt', 'Shift', 'custom']);
-type ShortcutKind = 'page' | 'hover' | 'selection';
-const kinds: readonly ShortcutKind[] = ['page', 'hover', 'selection'];
+type DialogShortcutKind = 'page' | 'hover' | 'selection';
+type ShortcutKind = DialogShortcutKind | 'input';
+const kinds: readonly DialogShortcutKind[] = ['page', 'hover', 'selection'];
+const DIALOG_FEATURE_IDS: Record<DialogShortcutKind, HotkeyFeatureId> = {
+    page: 'fullPage',
+    hover: 'hover',
+    selection: 'selection',
+};
 
 export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (kind: ShortcutKind) => boolean = () => true,
     isApplyingExternalConfig: () => boolean = () => false) {
@@ -30,29 +36,28 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
         hover: {mode: 'hotkey', custom: 'customHotkey', fallback: 'Control', visible: showCustomMouseHotkeyDialog, previous: previousMouseHotkey},
         selection: {mode: 'selectionTranslatorTrigger', custom: 'customSelectionTranslatorHotkey', fallback: 'icon', visible: showCustomSelectionHotkeyDialog, previous: previousSelectionTrigger},
     } as const;
-    const owners: Record<ShortcutKind, {config: Config; mode: string; custom: string} | null> = {page: null, hover: null, selection: null};
-    const timers: Record<ShortcutKind, ReturnType<typeof setTimeout> | null> = {page: null, hover: null, selection: null};
+    const owners: Record<DialogShortcutKind, {config: Config; mode: string; custom: string} | null> = {page: null, hover: null, selection: null};
+    const timers: Record<DialogShortcutKind, ReturnType<typeof setTimeout> | null> = {page: null, hover: null, selection: null};
     let disposed = false;
     const available = (kind: ShortcutKind): boolean => !disposed && isActive(kind);
 
-    function quickTranslationConflictMessage(hotkey: string): string {
-        const reserved = resolveReservedClickSelectionHotkey(config.value);
-        if (reserved && canonicalizeHotkey(hotkey).toLowerCase() === reserved.toLowerCase()) {
-            return t('quickTranslation.legacyConflictEdit', {feature: translateLegacy('两点选取')});
-        }
-        const conflict = findEnabledQuickTranslationHotkeyConflict(config.value.quickTranslationProfiles, hotkey);
+    function quickTranslationConflictMessage(hotkey: string, excludeFeature: HotkeyFeatureId = 'area'): string {
+        const conflict = findHotkeyConflict(config.value, hotkey, excludeFeature);
         if (!conflict) return '';
-        return t('quickTranslation.conflictProfile', {group: t(`quickTranslation.heading.${quickTranslationActionKey(conflict.action)}`)});
+        if (conflict.featureId === 'quickProfile') {
+            return t('quickTranslation.conflictProfile', {group: t(`quickTranslation.heading.${conflict.profileActionKey}`)});
+        }
+        return t('quickTranslation.legacyConflictEdit', {feature: t(conflict.labelKey)});
     }
-    function clearTimer(kind: ShortcutKind): void {
+    function clearTimer(kind: DialogShortcutKind): void {
         if (timers[kind] !== null) clearTimeout(timers[kind]!);
         timers[kind] = null;
     }
-    function setMode(kind: ShortcutKind, value: string): void {
+    function setMode(kind: DialogShortcutKind, value: string): void {
         config.value[drafts[kind].mode] = value;
         if (kind === 'selection') config.value.selectionTranslatorHotkey = selectionShortcutTriggers.has(value) ? value : 'none';
     }
-    function closeDraft(kind: ShortcutKind, restore: boolean): void {
+    function closeDraft(kind: DialogShortcutKind, restore: boolean): void {
         const draft = drafts[kind], owner = owners[kind], previous = draft.previous.value;
         clearTimer(kind);
         draft.visible.value = false;
@@ -62,7 +67,7 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
         if (restore && owner?.config === config.value && previous !== null
             && config.value[draft.mode] === 'custom' && !config.value[draft.custom]) setMode(kind, previous);
     }
-    function openDialog(kind: ShortcutKind): void {
+    function openDialog(kind: DialogShortcutKind): void {
         if (!available(kind)) return;
         clearTimer(kind);
         const draft = drafts[kind];
@@ -72,13 +77,13 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
         }
         draft.visible.value = true;
     }
-    function changeMode(kind: ShortcutKind, value: string): void {
+    function changeMode(kind: DialogShortcutKind, value: string): void {
         if (!available(kind)) return;
         const draft = drafts[kind];
         const hotkey = kind === 'selection'
             ? (value === 'custom' ? config.value[draft.custom] : '')
             : resolveConfiguredHotkey(value, config.value[draft.custom]);
-        const conflict = quickTranslationConflictMessage(hotkey);
+        const conflict = quickTranslationConflictMessage(hotkey, DIALOG_FEATURE_IDS[kind]);
         if (conflict) {ElMessage.warning(conflict); return;}
         if (value !== 'custom' || config.value[draft.custom]) {
             closeDraft(kind, false);
@@ -101,15 +106,15 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
                 && config.value[draft.mode] === owner.mode && !config.value[draft.custom]) openDialog(kind);
         }, 100);
     }
-    function displayName(kind: ShortcutKind): string {
+    function displayName(kind: DialogShortcutKind): string {
         const value = config.value[drafts[kind].custom];
         if (!value) return '';
         if (value === 'none') return translateLegacy('已禁用');
         const parsed = parseHotkey(value);
         return parsed.isValid ? parsed.displayName : value;
     }
-    function confirm(kind: ShortcutKind, hotkey: string): void {
-        if (!available(kind) || owners[kind]?.config !== config.value || quickTranslationConflictMessage(hotkey)) return;
+    function confirm(kind: DialogShortcutKind, hotkey: string): void {
+        if (!available(kind) || owners[kind]?.config !== config.value || quickTranslationConflictMessage(hotkey, DIALOG_FEATURE_IDS[kind])) return;
         config.value[drafts[kind].custom] = hotkey === 'none' ? '' : hotkey;
         setMode(kind, hotkey === 'none' ? (kind === 'selection' ? 'icon' : 'none') : 'custom');
         closeDraft(kind, false);
@@ -139,15 +144,16 @@ export function useTranslationShortcutSettings(config: Ref<Config>, isActive: (k
     onScopeDispose(() => {disposed = true; for (const kind of kinds) closeDraft(kind, true);});
 
     function handleInputBoxTranslationTriggerChange(value: string): void {
-        if (!available('page')) return;
-        const hotkey = inputBoxTranslationTriggerHotkey(value);
-        const conflictMessage = hotkey ? quickTranslationConflictMessage(hotkey) : '';
+        if (!available('input')) return;
+        const hotkey = inputBoxTranslationTriggerHotkey(value, config.value.customInputBoxTranslationHotkey);
+        if (value === 'custom' && !hotkey) return;
+        const conflictMessage = hotkey ? quickTranslationConflictMessage(hotkey, 'inputBox') : '';
         if (conflictMessage) {ElMessage.warning(conflictMessage); return;}
         config.value.inputBoxTranslationTrigger = value;
     }
-    const validateCustomFullPageHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey);
-    const validateCustomMouseHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey);
-    const validateCustomSelectionHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey);
+    const validateCustomFullPageHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey, 'fullPage');
+    const validateCustomMouseHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey, 'hover');
+    const validateCustomSelectionHotkey = (hotkey: string) => quickTranslationConflictMessage(hotkey, 'selection');
     const handleHotkeyChange = (value: string) => changeMode('page', value);
     const handleMouseHotkeyChange = (value: string) => changeMode('hover', value);
     const handleSelectionTriggerChange = (value: string) => changeMode('selection', value);

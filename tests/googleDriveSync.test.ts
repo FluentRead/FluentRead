@@ -38,6 +38,20 @@ async function synced() {
     return f;
 }
 describe('Google Drive 同步事务', () => {
+    it('retains the original upload failure when authentication cleanup also rejects', async () => {
+        const f=fixture(),preview=await f.service.prepare(password);
+        vi.mocked(f.ports.api.write).mockRejectedValueOnce(new Error('upload transport unavailable'));
+        vi.mocked(f.ports.auth.disconnect).mockRejectedValueOnce(new Error('auth cache unavailable'));
+        await expect(f.service.commit(preview.id,password,'upload',{})).rejects.toThrow('upload transport unavailable');
+        expect(f.state).toMatchObject({connected:false,cleanupPending:true});expect((f.state as DriveSyncState).prepared).toBeUndefined();
+        expect(f.ports.apply).not.toHaveBeenCalled();
+    });
+    it('still attempts authentication cleanup when reading local sync state fails', async () => {
+        const f=fixture();vi.mocked(f.ports.readState).mockRejectedValueOnce(new Error('sync state unavailable'));
+        vi.mocked(f.ports.auth.disconnect).mockRejectedValueOnce(new Error('auth cache unavailable'));
+        await expect(f.service.cancel()).rejects.toThrow('auth cache unavailable');
+        expect(f.ports.auth.disconnect).toHaveBeenCalledOnce();expect(f.ports.writeState).not.toHaveBeenCalled();
+    });
     it('恢复缺失网站规则的旧普通备份时保留本机规则，云端文件不被重写', async () => {
         const f = fixture();
         f.local = config({...f.local, siteAdaptation: {...new Config().siteAdaptation, disabledRuleIds: ['reddit']}});
@@ -753,7 +767,7 @@ describe('Google pending authorization ownership', () => {
         const f=fixture();let release!: (value:{token:string})=>void;
         const identity={getAuthToken:vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;})).mockResolvedValue({token:'fresh-token',grantedScopes:[...GOOGLE_DRIVE_SCOPES]}),removeCachedAuthToken:vi.fn(async()=>undefined),clearAllCachedAuthTokens:vi.fn(async()=>undefined)};
         const network=vi.fn(async()=>new Response(JSON.stringify({user:{permissionId:'new-account'}})));
-        f.ports.auth=createDriveAuth({identity,fetch:network,userAgent:()=> 'Chrome/142.0',runtime:{id:'fixture',getManifest:()=>({oauth2:{client_id:'fixture-custom',scopes:[...GOOGLE_DRIVE_SCOPES]}})}});
+        f.ports.auth=createDriveAuth({identity,fetch:network,userAgent:()=> 'Chrome/142.0',userAgentData:()=>({brands:[{brand:'Google Chrome'}],mobile:false}),runtime:{id:'fixture',getManifest:()=>({oauth2:{client_id:'fixture-custom',scopes:[...GOOGLE_DRIVE_SCOPES]}})}});
         const service=createGoogleDriveSync(f.ports);
         const old=service.prepare(password,7,'old').catch(error=>error);
         await vi.waitFor(()=>expect(release).toBeTypeOf('function'));

@@ -2,6 +2,7 @@
  * @file src/features/settings/ui/settings-sections.css
  * 文件职责：定义 SettingsSections 各业务分区的专属样式，覆盖通用设置、网站规则、视频、连接配置和能力禁用提示。
  * 主要内容：包含通用页默认服务与配置按钮的自适应排列、设置行、服务窗口加载反馈、endpoint 提示、深色主题与响应式调整；译文样式预览已移至界面风格页，并直接复用网页的 translation-display.css。
+ * 课程字幕：三个独立开关在同一设置行自然排列，颜色和密度复用主题变量，窄屏保持站点名称与其开关成组。
  * 模块边界：该样式表只描述设置分区的视觉，不应改变配置行为或宿主网页；Options 页面骨架由 settings-page.css 管理，图片 OCR 等独立组件保留自己的 scoped CSS。
  */
 
@@ -16,13 +17,18 @@
   min-width: 0;
 }
 
+.general-settings-section :deep(.settings-item:has(.general-service-control)) {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 440px);
+}
+
 .general-settings-section .general-service-control {
   flex-wrap: wrap;
   gap: 8px;
+  max-width: 440px;
 }
 
 .general-settings-section .general-service-control :deep(.el-select) {
-  flex: 1 1 180px;
+  flex: 1 1 200px;
   width: auto;
 }
 
@@ -80,92 +86,36 @@
 .fluentread-service-option > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .fluentread-service-option :deep(.service-brand-icon) { flex: none; box-shadow: none; }
 
-.settings-subgroup-heading {
-  padding: 16px 16px 10px;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.settings-subgroup-heading h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.settings-subgroup-heading p {
-  margin: 3px 0 0;
-  color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.55;
-}
-
-:deep(.settings-navigation-link),
-.settings-inline-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  color: var(--brand-strong);
-  background: transparent;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-:deep(.settings-navigation-link) { padding: 6px 0; }
-:deep(.settings-heading-link) { margin-left: auto; min-height: 32px; flex-shrink: 0; }
-:deep(.settings-navigation-link:hover),
-.settings-inline-link:hover { color: var(--brand); text-decoration: underline; text-underline-offset: 3px; }
-:deep(.settings-navigation-link:focus-visible),
-.settings-inline-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; border-radius: 4px; }
-:deep(.settings-navigation-link .el-icon) { font-size: 14px; }
-.settings-inline-link { padding: 0; font-size: inherit; font-weight: 700; }
-
 @media (max-width: 480px) {
+  .general-settings-section :deep(.settings-item:has(.general-service-control)) { grid-template-columns: minmax(0, 1fr); }
+  .general-settings-section .general-service-control,
   .service-default-control { max-width: none; }
 }
-
-.capability-warning { margin: 6px 0 0; color: var(--fr-warning); font-size: 11px; line-height: 1.5; }
-.settings-switch { --el-switch-on-color: #ef4776; --el-switch-off-color: #cfd5df; }
-
-.feature-help {
-  width: min(100%, 1080px);
-  margin: -6px auto 22px;
-  padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  color: var(--muted);
-  background: var(--surface-soft);
-  font-size: 10.5px;
-}
-.feature-help summary { padding: 11px 0; color: var(--ink); cursor: pointer; font-weight: 700; }
-.feature-help p { margin: 0; padding: 0 0 12px; line-height: 1.6; }
 
 .disabled-section {
   margin: 18px 12px 8px;
   padding: 28px;
-  border: 1px dashed #d8dce6;
-  border-radius: 16px;
-  color: #677084;
-  background: #f8f9fb;
+  border: 1px dashed var(--line);
+  border-radius: var(--fr-card-radius, 12px);
+  color: var(--muted);
+  background: var(--surface-soft);
   text-align: center;
 }
 
 .disabled-section strong {
-  color: #263044;
-  font-size: 15px;
+  color: var(--ink);
+  font-size: var(--fr-text-lg, 15px);
 }
 
 .disabled-section p {
   margin: 7px 0 0;
-  font-size: 11px;
+  font-size: var(--fr-text-sm, 12px);
 }
 
 .service-connection-section {
   margin-top: 22px;
   padding-top: 22px;
-  border-top: 1px solid #e8eaf0;
+  border-top: 1px solid var(--line);
 }
 
 .subsection-heading {
@@ -182,22 +132,22 @@
 }
 
 .subsection-heading span {
-  color: #dc315f;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .08em;
+  color: var(--brand-strong);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 600;
+  letter-spacing: .06em;
 }
 
 .subsection-heading strong {
   margin-top: 4px;
-  color: #172033;
-  font-size: 17px;
+  color: var(--ink);
+  font-size: var(--fr-text-xl, 18px);
 }
 
 .subsection-heading p {
   margin: 0;
-  color: #7c8495;
-  font-size: 10px;
+  color: var(--muted);
+  font-size: var(--fr-text-sm, 12px);
 }
 
 .data-section {
@@ -215,9 +165,28 @@
 
 /* 请求限制的三项数值由独立组件渲染，补上它与后续设置行之间的分隔线。 */
 .request-limit-fields + .settings-item { border-top: 1px solid var(--line); }
+
+.video-course-auto-sites { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; }
+.video-course-auto-site { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--ink); font-size: 12px; }
+@media (max-width: 700px) {
+  .video-course-auto-sites { width: 100%; justify-content: flex-start; gap: 4px 20px; }
+}
 .request-retry-settings { border-top: 1px solid var(--line); }
 .request-retry-settings > summary { padding: 14px 20px; color: var(--ink); font-size: 13px; cursor: pointer; }
 .request-retry-settings[open] > summary { border-bottom: 1px solid var(--line); }
+
+.settings-inline-disclosure { border-top: 1px solid var(--line); }
+.settings-inline-disclosure > summary {
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+  padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px) !important;
+  border: 0 !important; border-radius: 0 !important;
+  color: var(--ink); font-size: 13px; font-weight: 550; cursor: pointer;
+}
+.settings-inline-disclosure > summary small { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 450; }
+.settings-inline-disclosure[open] > summary { margin-bottom: 0 !important; border-bottom: 1px solid var(--line) !important; }
+.settings-inline-disclosure > :deep(.settings-item + .settings-item) { border-top: 1px solid var(--line); }
+.video-service-warning { margin: 0; padding: 10px 20px; border-top: 1px solid var(--line); color: var(--fr-warning); font-size: 12px; line-height: 1.5; }
+.video-local-group { border: 0 !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
 .task-scheduler-group :deep(.settings-group-body) {
   padding: 12px;
   background: transparent;
@@ -315,9 +284,9 @@
   gap: 10px;
   min-width: 0;
   padding: 11px 13px;
-  border: 1px solid rgba(239, 71, 118, .18);
-  border-radius: 13px;
-  background: linear-gradient(135deg, var(--brand-soft), var(--surface));
+  border: 1px solid color-mix(in srgb, var(--brand) 22%, var(--line));
+  border-radius: var(--fr-radius-md, 10px);
+  background: var(--brand-soft);
 }
 
 .scheduler-effect-label {

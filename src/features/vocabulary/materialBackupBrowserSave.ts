@@ -4,6 +4,7 @@
  * 主要内容：复用 OPFS、跨页面锁和完成标记；有下载 API 时确认终态后清理，anchor 回退则交给用户确认后清理；不确定时保留源文件并允许取回。
  * 模块边界：不触发备份读取、不修改材料，不保证页面卸载后下载继续；权限或平台不可用时由调用方选择回退方式。
  */
+import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import browser from 'webextension-polyfill';
 import {createMaterialBackupOpfsTarget, materialBackupTemporaryFileTime, materialBackupTemporaryFileName, MaterialBackupDownloadNotStartedError, type MaterialBackupOpfsPlatform, type MaterialBackupOpfsDownload, type MaterialBackupDownloadTerminal} from './materialBackupOpfsSave';
 import type {MaterialBackupSaveTarget, MaterialBackupWritable} from './materialBackupSave';
@@ -80,7 +81,7 @@ export async function startObservedMaterialDownload(api:MaterialBrowserDownloads
             const entries=await Promise.race([
                 api.search({id}),
                 new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('下载状态查询超时')),30000);}),
-            ]).finally(()=>{if(deadline!==undefined)clearTimeout(deadline);});if(settled)return;
+            ]).finally(()=>{clearTimeout(deadline);});if(settled)return;
             const item=entries.find(entry=>entry.id===id);
             if(!item){finish('erased');return;}
             if(item.state==='complete'||item.state==='interrupted'){finish(item.state);return;}
@@ -132,7 +133,7 @@ function createMaterialBrowserOpfsStorage(env:MaterialBrowserBackupStorageEnviro
                 catch(cleanupError){throw Object.assign(new Error('创建备份时未能清理新建的空临时文件，请在临时文件列表检查。'),{name:'MaterialBackupInitializationCleanupError',cause:error,cleanupError});}
                 throw error;
             }
-            const target:MaterialBackupWritable & {file():Promise<Blob>}={write:chunk=>writer.write(chunk),close:()=>writer.close(),abort:reason=>writer.abort(reason),file:()=>file.getFile()};
+            const target:MaterialBackupWritable & {file():Promise<Blob>}={write:chunk=>writer.write(asArrayBufferBytes(chunk)),close:()=>writer.close(),abort:reason=>writer.abort(reason),file:()=>file.getFile()};
             return target;
         },
         async markReady(name,file){
@@ -193,7 +194,8 @@ export async function createMaterialBrowserFallbackTarget(filename:string,env:Ma
             if(finished||pending)throw new Error('材料备份写入状态无效');
             if(!writable)throw new Error('不能改写临时备份');
             const task=writable.write(chunk);pending=task;
-            try{await task;}finally{if(pending===task)pending=undefined;}
+            // write 在 pending 非空时拒绝重入，只有当前 finally 释放。
+            try{await task;}finally{pending=undefined;}
         },
         async commit(signal){
             if(finished||pending)throw new Error('材料备份提交状态无效');
@@ -202,8 +204,12 @@ export async function createMaterialBrowserFallbackTarget(filename:string,env:Ma
                 if(signal.aborted)throw new DOMException('材料导出已取消','AbortError');
                 if(writable)await writable.close();open=false;
                 if(signal.aborted)throw new DOMException('材料导出已取消','AbortError');
-                const file=recoveredFile??await writable!.file();
-                if(!recovered)await platform.markReady(name,file);
+                // 显式区分复用与磁盘读取，保留恢复路径的原始文件，也让 async 分支可准确计数。
+                let file=recoveredFile;
+                if(file===undefined){file=await writable!.file();}
+                if(!recovered){
+                    await platform.markReady(name,file);
+                }
                 if(signal.aborted)throw new DOMException('材料导出已取消','AbortError');
                 handedOff=true;
                 await handoff(file,release,signal);

@@ -4,13 +4,14 @@
  * 主要内容：规范化端点、请求头、Chat Completions 自定义生成参数与输出上限、思考开关和智谱签名，计算模型输入指纹，并对供应商错误中的凭据与网址参数脱敏。
  * 模块边界：只处理配置与错误值，不初始化 AI SDK、不发送网络请求；具体传输和密钥轮换由各运行环境的生成适配器负责。
  */
-import hmacSha256 from 'crypto-js/hmac-sha256';
-import base64 from 'crypto-js/enc-base64';
+import {hmacSha256Base64Url} from '@/src/shared/crypto/lightCrypto';
 import type {Config} from '@/src/core/config/model';
 import {currentModelIds, services} from '@/src/core/config/catalog';
 import {tongyiTokenPlanUrl, urls} from '@/src/core/config/constants';
-import {isModelThinkingEnabled} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
+import {applyModelThinkingPreference, type ModelThinkingProtocol} from '@/src/services/translation/modelThinking';
 import {parseChatCompletionsEndpoint, resolveOpenAICompatibleEndpoint, type ResolvedOpenAICompatibleEndpoint} from '@/src/providers/translation/ai-sdk/endpoints';
+import {buildOpenAIApiEndpoint} from '@/src/providers/translation/responses-api';
 import {normalizeLlmTransportError} from '@/src/providers/translation/ai-sdk/transport-errors';
 import {isHarnessService} from '@/src/core/config/harness';
 import {BILIBILI_FREE_TRANSLATION_DOMAIN, BILIBILI_FREE_TRANSLATION_MODEL} from '@/src/core/config/freeTranslation';
@@ -30,8 +31,7 @@ export function zhipuBearer(apiKey: string): string {
   const encode = (value: string) => btoa(value).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/gu, '');
   const header = encode(JSON.stringify({alg: 'HS256', sign_type: 'SIGN', typ: 'JWT'}));
   const payload = encode(JSON.stringify({api_key: key, exp: Math.floor(Date.now() / 1000) + 86_400, timestamp: Math.floor(Date.now() / 1000)}));
-  const signature = hmacSha256(`${header}.${payload}`, secret).toString(base64)
-    .replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/gu, '');
+  const signature = hmacSha256Base64Url(`${header}.${payload}`, secret);
   return `${header}.${payload}.${signature}`;
 }
 
@@ -40,7 +40,8 @@ export function endpointFor(config: Config, service: string, model: string): Res
     if (config.deepseekApiType === 'responses') {
       throw new Error('DeepSeek Responses 配置不能用于阅读助手，请改用 Chat Completion 或自定义接口');
     }
-    return parseChatCompletionsEndpoint(config.proxy[service]?.trim() || urls[service], `${service} 阅读助手接口地址`);
+    const raw = config.proxy[service]?.trim();
+    return parseChatCompletionsEndpoint(raw ? buildOpenAIApiEndpoint(raw, 'chat') : urls[service], `${service} 阅读助手接口地址`);
   }
   if (service === services.tongyi) {
     return parseChatCompletionsEndpoint(config.proxy[service]?.trim() || (model === currentModelIds.tongyiTokenPlan ? tongyiTokenPlanUrl : urls[service]), `${service} 阅读助手接口地址`);
@@ -55,10 +56,29 @@ export function serviceHeaders(service: string, apiKey: string): Record<string, 
   const headers: Record<string, string> = {};
   if (service === services.azureOpenai && apiKey) headers['api-key'] = apiKey;
   if (service === services.openrouter) {
-    headers['HTTP-Referer'] = 'https://fluent.thinkstu.com';
+    headers['HTTP-Referer'] = 'https://read.thinkstu.com';
     headers['X-Title'] = 'FluentRead Harness';
   }
   return Object.keys(headers).length ? headers : undefined;
+}
+
+export function applyHarnessThinking(
+  service: string,
+  config: Config,
+  model: string,
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  const protocol: ModelThinkingProtocol = service === services.deepseek ? 'deepseek-chat'
+    : service === services.tongyi ? 'tongyi-chat'
+    : service === services.claude ? 'claude-messages'
+    : service === services.gemini ? 'gemini-generate-content'
+    : 'openai-chat';
+  return applyModelThinkingPreference(body, {
+    protocol,
+    service,
+    model,
+    preference: resolveModelThinkingPreference(config.modelThinking, service, model),
+  }).payload;
 }
 
 export function transformBody(service: string, config: Config, model: string, body: Record<string, unknown>, endpoint: string): Record<string, unknown> {
@@ -73,16 +93,14 @@ export function transformBody(service: string, config: Config, model: string, bo
   for (const key of ['max_tokens', 'max_completion_tokens']) {
     if (parameters[key] == null) delete parameters[key];
   }
-  const defaults = service === services.deepseek
-    ? {...body, thinking: {type: isModelThinkingEnabled(config.modelThinking, service, model) ? 'enabled' : 'disabled'}}
-    : body;
-  return normalizeChatCompletionRequest(endpoint, {...defaults, ...parameters});
+  const defaults = applyHarnessThinking(service, config, model, body);
+  return normalizeChatCompletionRequest(endpoint, {...defaults, ...parameters}, service);
 }
 
 /** 将 provider 错误归一为不泄露 API Key 的用户可见错误。 */
 export function sanitizeHarnessModelMessage(message: string): string {
   return message.replace(
-    /([?&](?:api[_-]?key|token|secret|access[_-]?token|authorization)=)[^&\s]+/giu,
+    /([?&](?:api[_-]?key|key|token|secret|access[_-]?token|authorization)=)[^&\s]+/giu,
     '$1[已隐藏]',
   );
 }
@@ -109,7 +127,7 @@ export function getHarnessModelInputKey(config: Config, service: string, model: 
     headers ? Object.entries(headers).sort(([a], [b]) => a.localeCompare(b)) : null,
     rotating ? keys : [keys[0] ?? ''], rotating, rotating ? normalizeApiKeyRecoveryMs(config.apiKeyRecoveryMs) : null,
     isApiKeyRequired(service, {...config, model: {...config.model, [service]: requestedModel}}) && !config.token[service]?.trim(),
-    service === services.deepseek && isModelThinkingEnabled(config.modelThinking, service, requestedModel),
+    resolveModelThinkingPreference(config.modelThinking, service, requestedModel),
   ]));
 }
 

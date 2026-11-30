@@ -1,3 +1,4 @@
+import {getFixtureRootNode} from './helpers/vueDomFixture';
 /**
  * @file tests/serviceEditorLifecycle.test.ts
  * 文件职责：验证实际设置子组件的写入边界与延迟焦点生命周期。
@@ -41,7 +42,7 @@ async function mount(name: string, values: Record<string, unknown>, listeners: R
   function remove(node: Node) {const siblings = node.parent?.children;if (siblings) {const index = siblings.indexOf(node);if (index >= 0) siblings.splice(index, 1)}node.parent = undefined}
   function insert(node: Node, parent: Node, anchor?: Node | null) {remove(node);const siblings = parent.children ||= [];const at = anchor ? siblings.indexOf(anchor) : -1;siblings.splice(at < 0 ? siblings.length : at, 0, node);node.parent = parent}
   const renderer = runtime.createRenderer<Node, Node>({patchProp: (node, key, _previous, value) => {node.props[key] = value}, insert,
-    remove, createElement: tag => {const node = {tag, tagName: tag.toUpperCase(), value: '', props: {}, focus, addEventListener: () => {}, removeEventListener: () => {}};nodes.push(node);return node}, createText: () => ({props: {}}), createComment: () => ({props: {}}), setText: () => {},
+    remove, createElement: tag => {const node = {tag, tagName: tag.toUpperCase(), value: '', props: {}, focus, getRootNode: getFixtureRootNode<Node>, addEventListener: () => {}, removeEventListener: () => {}};nodes.push(node);return node}, createText: () => ({props: {}}), createComment: () => ({props: {}}), setText: () => {},
     setElementText: () => {}, parentNode: node => node.parent || null, nextSibling: node => {const siblings = node.parent?.children || [];return siblings[siblings.indexOf(node) + 1] || null}, querySelector: () => null,
     setScopeId: () => {}, cloneNode: () => ({props: {}}), insertStaticContent: (_html, parent, anchor) => {const first = {props: {}}, last = {props: {}};insert(first, parent, anchor);insert(last, parent, anchor);return [first, last]}})
   const source = runtime.shallowReactive({active: true, context: {}, contextKey: 'service-a', ...values})
@@ -66,6 +67,13 @@ const picker = {options: [{value: 'fixed'}, {value: 'custom', removable: true}],
 function fillProvider() {Object.assign(state.draft, {name: 'Local', endpoint: 'http://localhost:11434/v1', apiKey: 'synthetic', model: 'local-model'})}
 
 describe('服务子编辑器的写入与焦点归属', () => {
+  it('组合成员选择不能加入关闭服务，已有关闭成员仍保留在草稿中', async () => {
+    const draft = runtime.reactive({name: 'Group', strategy: 'sequential', services: ['google', 'microsoft'], timeoutMs: 12000});
+    await mount('CompositeTranslationFields', {draft, members: [{value: 'google', label: 'Google', disabled: true}, {value: 'microsoft', label: 'Microsoft'}, {value: 'closed', label: 'Closed', disabled: true}], errors: {}}, {onUpdate: emitted});
+    expect(state.availableMembers).toEqual([]);
+    state.actions.selectMember({currentTarget: {value: 'closed'}}); await settle();
+    expect(emitted).not.toHaveBeenCalled(); expect(draft.services).toEqual(['google', 'microsoft']);
+  })
   it('唯一创建窗口默认接口，组合校验至少两个成员且旧提交不跨重开', async () => {
     const interfaceSubmit = vi.fn()
     await mount('CustomOpenAIProviderDialog', {config: runtime.reactive(new Config()), modelValue: true}, {onSubmit: interfaceSubmit, 'onSubmit:composite': emitted})
@@ -107,6 +115,32 @@ describe('服务子编辑器的写入与焦点归属', () => {
     fillProvider();state.actions.type('composite');state.actions.composite({services: ['google', 'microsoft'], strategy: 'smart', timeoutMs: 5000})
     const old = state.actions;change(reason);await settle();old.submit();old.composite({services: ['google', 'microsoft']})
     expect(emitted).not.toHaveBeenCalled();expect(state.draft.apiKey).toBe('');expect(state.compositeDraft.services).toEqual([])
+  })
+  it('恢复候选变化时旧选项不能提交，仍可选择当前候选恢复一次', async () => {
+    const google = {value: 'google', label: 'Google'}, microsoft = {value: 'microsoft', label: 'Microsoft'}
+    const nodes = await mount('CustomOpenAIProviderDialog', {modelValue: true, restoreServices: [google, microsoft]}, {'onSubmit:restore': emitted})
+    nodes.find(node => node.props['data-testid'] === 'custom-service-type-restore')!.props.onClick()
+    await settle()
+    const {window} = parseHTML('<html><body><input type="radio" value="google"></body></html>')
+    const input = window.document.querySelector('input')!
+    vi.stubGlobal('HTMLInputElement', window.HTMLInputElement)
+    input.checked = true
+    const radioEvent = {target: input, currentTarget: input}
+    const selectGoogle = nodes.find(node => node.props['data-service-restore'] === 'google')!.props.onChange
+    selectGoogle(radioEvent)
+    await settle()
+    const submit = () => nodes.find(node => node.tag === 'form')!.props.onSubmit({preventDefault: vi.fn()})
+    props.restoreServices = [microsoft]
+    await settle()
+    selectGoogle(radioEvent);submit()
+    expect(emitted).not.toHaveBeenCalled()
+    expect(state.ownedOpen).toBe(true)
+    input.value = 'microsoft'
+    nodes.find(node => node.props['data-service-restore'] === 'microsoft')!.props.onChange(radioEvent)
+    submit();submit()
+    expect(emitted).toHaveBeenCalledOnce()
+    expect(emitted).toHaveBeenCalledWith('microsoft')
+    expect(state.ownedOpen).toBe(false)
   })
   it('组合成员添加拒绝嵌套，重排与移除使用服务身份且旧事件不能跨列表改动', async () => {
     const draft = runtime.reactive({name: 'Daily', strategy: 'sequential', services: ['google', 'microsoft'], timeoutMs: 12000})

@@ -1,3 +1,4 @@
+import './helpers/vueDomFixture';
 /**
  * @file tests/videoSubtitleAppearanceSettingsLifecycle.test.ts
  * 文件职责：执行字幕外观设置的真实客户端 SFC、共享布局与控件事件，验证设置草稿和实时预览的一致性。
@@ -29,6 +30,7 @@ const dom = await vi.hoisted(async () => {
 import * as Vue from 'vue';
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import * as appearanceModule from '@/src/core/config/videoSubtitleAppearance';
+import * as shortcutModule from '@/src/core/config/videoSubtitleShortcut';
 import * as shadowSelectModule from '@/src/ui/shadowSelectOutside';
 import {translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
@@ -37,7 +39,8 @@ registerAllUiLanguageBundles();
 const locale = Vue.ref<UiLanguage>('zh-CN');
 const capabilities = {extensionDom: true};
 const i18nPort = {useUiI18n: () => ({
-    t: (key: string) => translate(key, locale.value),
+    language: locale,
+    t: (key: string, params?: Record<string, string | number>) => translate(key, locale.value, params),
     translateLegacy: (value: string) => translateLegacyText(value, locale.value),
 })};
 // Vendor ports expose the same public model events through native DOM controls.
@@ -66,6 +69,7 @@ function loadClient(relative: string, components = new Map<string, Vue.Component
         vue: Vue,
         'element-plus': {ElSelect, ElOption, ElColorPicker, ElTooltip, ClickOutside: {}},
         '@/src/core/config/videoSubtitleAppearance': appearanceModule,
+        '@/src/core/config/videoSubtitleShortcut': shortcutModule,
         '@/src/platform/browser/capabilities': {browserCapabilities: capabilities},
         '@/src/ui/shadowSelectOutside': shadowSelectModule,
         '@/src/ui/i18n': i18nPort,
@@ -77,7 +81,7 @@ function loadClient(relative: string, components = new Map<string, Vue.Component
     new Function('require', 'exports', 'module', compiled.code)((id: string) => {
         if (id.endsWith('.vue')) {
             const path = id.startsWith('@/') ? id.slice(2) : resolve(dirname(filename), id);
-            return {default: loadClient(path, components)};
+            return {__esModule: true, default: loadClient(path, components)};
         }
         if (!(id in dependencies)) throw new Error(`Unexpected subtitle settings dependency: ${id}`);
         return dependencies[id];
@@ -116,11 +120,12 @@ async function check(selector: string, checked: boolean): Promise<void> {
 async function click(selector: string): Promise<void> {event(control(selector), 'click'); await settle();}
 const autoSelector = '.subtitle-auto-bottom-toggle input[type="checkbox"]';
 const offsetSelector = 'input[aria-label="字幕底部偏移"]';
+const topOffsetSelector = 'input[aria-label="字幕顶部偏移"]';
 const previewSelector = '[data-video-subtitle-preview]';
 const readingSelector = '[data-video-subtitle-reading-annotation]';
 const readingPreviewSelector = '[data-video-subtitle-reading-preview]';
 const sceneSelector = '[data-video-subtitle-preview-scene]';
-const offsetText = () => control(offsetSelector).closest('label')!.querySelector('b')!.textContent;
+const offsetText = (selector = offsetSelector) => control(selector).closest('label')!.querySelector('b')!.textContent;
 
 beforeEach(() => {locale.value = 'zh-CN'; capabilities.extensionDom = true; dom.document.body.replaceChildren();});
 afterEach(() => {app?.unmount(); app = undefined; dom.document.body.replaceChildren();});
@@ -227,17 +232,28 @@ describe('视频字幕外观设置实际客户端模板', () => {
         expect(control<HTMLInputElement>(offsetSelector).value).toBe('17');
     });
 
-    it('通过实际位置控件切换顶部和中部时隐藏自动贴底，回到底部恢复保存状态', async () => {
+    it('通过实际位置控件切换顶部和中部时隐藏自动贴底并更新偏移标签与可用状态，回到底部恢复保存状态', async () => {
         await mount();
-        for (const position of ['top', 'center']) {
-            await change('select[aria-label="字幕位置"]', position);
-            expect(props.config.videoSubtitleAppearance.position).toBe(position);
-            expect(control<HTMLElement>(sceneSelector).dataset.position).toBe(position);
-            expect(root.querySelector(autoSelector)).toBeNull();
-            expect(offsetText()).toBe('10%');
-            expect(props.config.videoSubtitleAppearance.autoBottom).toBe(true);
-        }
+        await change('select[aria-label="字幕位置"]', 'top');
+        expect(props.config.videoSubtitleAppearance.position).toBe('top');
+        expect(control<HTMLElement>(sceneSelector).dataset.position).toBe('top');
+        expect(root.querySelector(autoSelector)).toBeNull();
+        expect(control<HTMLInputElement>(topOffsetSelector).disabled).toBe(false);
+        expect(control(topOffsetSelector).closest('label')!.querySelector('span')!.textContent).toContain('顶部偏移');
+        expect(offsetText(topOffsetSelector)).toBe('10%');
+        expect(props.config.videoSubtitleAppearance.autoBottom).toBe(true);
+        locale.value = 'en-US'; await settle();
+        expect(control<HTMLInputElement>('input[aria-label="Subtitle top offset"]').closest('label')!.querySelector('span')!.textContent).toContain('Top offset');
+        locale.value = 'zh-CN'; await settle();
+        await change('select[aria-label="字幕位置"]', 'center');
+        expect(props.config.videoSubtitleAppearance.position).toBe('center');
+        expect(control<HTMLElement>(sceneSelector).dataset.position).toBe('center');
+        expect(root.querySelector(autoSelector)).toBeNull();
+        expect(control<HTMLInputElement>(offsetSelector).disabled).toBe(true);
+        expect(offsetText()).toBe('10%');
+        expect(props.config.videoSubtitleAppearance.autoBottom).toBe(true);
         await change('select[aria-label="字幕位置"]', 'bottom');
+        expect(control<HTMLInputElement>(offsetSelector).disabled).toBe(false);
         expect(control<HTMLInputElement>(autoSelector).checked).toBe(true);
         expect(offsetText()).toBe('自动');
     });
@@ -264,10 +280,12 @@ describe('视频字幕外观设置实际客户端模板', () => {
         }
     });
 
-    it('自定义字号提交归一化范围和整数，字号滑块也通过实际事件更新输入框与预览', async () => {
+    it('自定义字号提交归一化范围和整数，字号滑块与数值框拥有独立无障碍标签并同步预览', async () => {
         await mount();
+        expect(control('input[type="range"][aria-label="字幕字号"]').getAttribute('aria-label'))
+            .not.toBe(control('input[type="number"][aria-label="字幕字号数值"]').getAttribute('aria-label'));
         for (const [input, expected] of [['900', 500], ['39', 80], ['153.6', 154], ['', 100]] as const) {
-            await change('input[type="number"][aria-label="字幕字号"]', input);
+            await change('input[type="number"][aria-label="字幕字号数值"]', input);
             expect(props.config.videoSubtitleAppearance.fontScale).toBe(expected);
             expect(control<HTMLInputElement>('input[type="number"]').value).toBe(String(expected));
             expect(control<HTMLElement>(previewSelector).style.getPropertyValue('--fluent-read-video-subtitle-font-scale')).toBe(`${expected}%`);
@@ -472,5 +490,22 @@ describe('视频字幕外观设置实际客户端模板', () => {
         expect(props.config.videoSubtitleAppearance).toMatchObject({autoBottom: true, bottomOffset: 22, fontScale: 320, readingAnnotation: false});
         expect(previous.videoSubtitleAppearance).toEqual(appearanceModule.DEFAULT_VIDEO_SUBTITLE_APPEARANCE);
         expect(control<HTMLElement>(previewSelector).style.getPropertyValue('--fluent-read-video-subtitle-font-scale')).toBe('320%');
+    });
+
+    it('字幕显示模式下方实时展示模式切换快捷键开启/关闭状态提示', async () => {
+        await mount(normalizeConfig({
+            videoTranslationEnabled: true,
+            videoSubtitleModeHotkeyEnabled: false,
+            videoSubtitleModeHotkey: 'Alt+M',
+            videoSubtitleModeHotkeyAction: 'listening-cycle',
+        }));
+        const hint = '[data-video-subtitle-mode-shortcut-hint]';
+        expect(control(hint).textContent).toBe(translate('video.modeShortcut.appearanceDisabledHint', 'zh-CN'));
+
+        props.config.videoSubtitleModeHotkeyEnabled = true;
+        await settle();
+        expect(control(hint).textContent).toContain(
+            translate('video.modeShortcut.action.listening-cycle', 'zh-CN'),
+        );
     });
 });

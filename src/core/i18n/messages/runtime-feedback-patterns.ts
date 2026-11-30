@@ -7,6 +7,8 @@
  */
 import type {LocalizedLegacyPattern} from '../types';
 
+const zhTWTemplates: Readonly<Record<string, string>> = {"^原生转写服务返回HTTP (\\d+)$": "原生轉寫服務返回HTTP {1}", "^豆包网页翻译访客初始化失败: (\\d+)$": "豆包網頁翻譯訪客初始化失敗: {1}", "^豆包网页翻译请求失败: (\\d+)$": "豆包網頁翻譯請求失敗: {1}", "^豆包网页翻译访客初始化失败（错误码 (\\d+)）$": "豆包網頁翻譯訪客初始化失敗（錯誤碼 {1}）", "^豆包网页翻译请求失败（错误码 (\\d+)）$": "豆包網頁翻譯請求失敗（錯誤碼 {1}）", "^翻译失败[：:]\\s*(.+)$": "翻譯失敗[：:] {1}", "^浏览器内置翻译失败：(.+)$": "瀏覽器內置翻譯失敗：{1}", "^浏览器内置翻译的 (.+) → (.+) 语言包尚未准备。请在「浏览器内置翻译」中点击「准备语言包」后重试。$": "瀏覽器內置翻譯的 {1} → {2} 語言套件尚未準備。請在「瀏覽器內置翻譯」中點擊「準備語言套件」後重試。", "^浏览器内置翻译当前不可用（(.+) → (.+)）。请在翻译服务设置中检查语言包或选择其他服务。$": "瀏覽器內置翻譯當前不可用（{1} → {2}）。請在翻譯服務設定中檢查語言套件或選擇其他服務。", "^当前翻译服务的 API Key 无效、已过期或没有模型访问权限（HTTP (\\d+)）。请检查服务配置。$": "當前翻譯服務的 API Key 無效、已過期或沒有模型存取權限（HTTP {1}）。請檢查服務設定。", "^当前翻译服务暂时不可用（HTTP (\\d+)），请稍后重试。$": "當前翻譯服務暫時不可用（HTTP {1}），請稍後重試。", "^当前翻译服务拒绝了请求（HTTP (\\d+)）：(.+)$": "當前翻譯服務拒絕了請求（HTTP {1}）：{2}", "^当前翻译服务拒绝了请求（HTTP (\\d+)）$": "當前翻譯服務拒絕了請求（HTTP {1}）", "^大模型请求配置无效：(.+)$": "大模型請求設定無效：{1}", "^未找到翻译服务接口: (.+)$": "未找到翻譯服務接口: {1}", "^未找到翻译服务适配器: (.+)$": "未找到翻譯服務適配器: {1}", "^DeepL 暂不支持此语言（(.+)），请选择其他翻译服务$": "DeepL 暫不支援此語言（{1}），請選擇其他翻譯服務", "^请求超时（(\\d+(?:\\.\\d+)?) 秒）$": "請求逾時（{1} 秒）", "^备用站点 (\\d+): (.+)$": "備用站點 {1}: {2}", "^DeepLX 所有备用站点均失败：(.+)$": "DeepLX 所有備用站點均失敗：{1}", "^(主网页 RPC|备用网页 RPC): (.+)$": "{1}: {2}", "^谷歌翻译所有匿名接口均失败：(.+)$": "谷歌翻譯所有匿名接口均失敗：{1}", "^微软翻译返回数量异常: 期望 (\\d+) 条，实际 (\\d+) 条$": "微軟翻譯返回數量異常: 期望 {1} 條，實際 {2} 條", "^微软翻译第 (\\d+) 条结果缺少译文$": "微軟翻譯第 {1} 條結果缺少譯文", "^有道翻译API错误: (.+)$": "有道翻譯API錯誤: {1}", "^免费翻译服务均不可用：(.+)$": "免費翻譯服務均不可用：{1}", "^没有可用的 API key，请在 (\\d+) ms 后重试$": "沒有可用的 API key，請在 {1} ms 後重試", "^所有 API Key 暂时不可用，约 (\\d+) 分钟后自动恢复尝试，也可以逐项检查。$": "所有 API Key 暫時不可用，約 {1} 分鐘後自動還原嘗試，也可以逐項檢查。", "^自定义接口 (\\d+)$": "自訂接口 {1}", "^阅读助手尚未适配这个服务: (.+)$": "閱讀助手尚未適配這個服務: {1}", "^配置已更新（当前 revision (\\d+)），请同步后重试$": "設定已更新（當前 revision {1}），請同步後重試", "^配置字段已更新，请同步后重试：(.+)$": "設定字段已更新，請同步後重試：{1}", "^自动备份 v(\\d+) 不存在$": "自動備份 v{1} 不存在", "^配置历史 v(\\d+) 不存在$": "設定歷史 v{1} 不存在", "^长文本（(\\d+) 字符）$": "長文本（{1} 字元）", "^已配置（(\\d+) 字符）$": "已設定（{1} 字元）", "^文本请求体（(\\d+) 字符，内容已摘要）$": "文本要求本文（{1} 字元，內容已摘要）", "^自定义服务 (.+)$": "自訂服務 {1}", "^指定 (\\d+) 套词库$": "指定 {1} 套詞庫", "^第 (\\d+) 行引号格式错误。$": "第 {1} 行引號格式錯誤。", "^第 (\\d+) 行列数与表头不一致。$": "第 {1} 行列數與表頭不一致。", "^第 (\\d+) 行“区分大小写”须为 true 或 false。$": "第 {1} 行“區分大小寫”須為 true 或 false。", "^第 (\\d+) 行语言代码无效：(.+)。$": "第 {1} 行語言程式碼無效：{2}。", "^导入的术语库 \\((.+)\\)$": "匯入的術語庫 ({1})", "^已按语言分成 (\\d+) 个术语库，请分别确认适用语言。$": "已按語言分成 {1} 個術語庫，請分別確認適用語言。", "^最多导入 (\\d+) 个术语库，请拆分文件。$": "最多匯入 {1} 個術語庫，請拆分檔案。", "^第 (\\d+) 个术语库缺少条目数组。$": "第 {1} 個術語庫缺少條目數組。", "^第 (\\d+) 个术语库超过 (\\d+) 条，请拆分词表。$": "第 {1} 個術語庫超過 {2} 條，請拆分詞表。", "^第 (\\d+) 个术语库名称将截短至 (\\d+) 字。$": "第 {1} 個術語庫名稱將截短至 {2} 字。", "^第 (\\d+) 个术语库的网站规则无效，请使用 example\\.com 或 \\*\\.example\\.com。$": "第 {1} 個術語庫的網站規則無效，請使用 example.com 或 .example.com。", "^每个术语库最多 (\\d+) 条网站规则。$": "每個術語庫最多 {1} 條網站規則。", "^第 (\\d+) 个术语库的语言代码无效。$": "第 {1} 個術語庫的語言程式碼無效。", "^术语库 (\\d+) 的第 (\\d+) 条需要非空原文及文本译文。$": "術語庫 {1} 的第 {2} 條需要非空原文及文本譯文。", "^术语库 (\\d+) 的第 (\\d+) 条大小写选项需要布尔值。$": "術語庫 {1} 的第 {2} 條大小寫選項需要布爾值。", "^术语库 (\\d+) 的第 (\\d+) 条超过 (\\d+) 字。$": "術語庫 {1} 的第 {2} 條超過 {3} 字。", "^一次最多导入 (\\d+) 条术语。$": "一次最多匯入 {1} 條術語。", "^应为 1–(\\d+) 字符的非空文本$": "應為 1–{1} 字元的非空文本", "^应包含 1–(\\d+) 个条目$": "應包含 1–{1} 個條目", "^应包含 1–(\\d+) 个内容规则$": "應包含 1–{1} 個內容規則", "^应为不超过 (\\d+) 项的对象$": "應為不超過 {1} 項的對象", "^应为不超过 (\\d+) 项的数组$": "應為不超過 {1} 項的數組", "^JSON 文件格式无效：(.+)$": "JSON 檔案格式無效：{1}", "^第 (\\d+) 章$": "第 {1} 章", "^(PDF|ePub|DOCX|PPTX|XLSX) 解析失败：(.+)$": "{1} 解析失敗：{2}", "^第 (\\d+) 段文档翻译失败：(.+)$": "第 {1} 段文件翻譯失敗：{2}", "^PDF 第 (\\d+) 页不存在$": "PDF 第 {1} 頁不存在", "^图片文字批量翻译失败：(.+)$": "圖片文字批量翻譯失敗：{1}", "^图片第 (\\d+) 段文字翻译失败：(.+)$": "圖片第 {1} 段文字翻譯失敗：{2}", "^图片文字识别需要先下载(.+)语言包，请前往设置 > 图片翻译下载$": "圖片文字辨識需要先下載{1}語言套件，請前往設定 > 圖片翻譯下載", "^图片服务器返回 (\\d+)$": "圖片伺服器返回 {1}", "^本地翻译 Worker 超过 (\\d+(?:\\.\\d+)?) 秒，已终止以保护浏览器性能$": "本機翻譯 Worker 超過 {1} 秒，已終止以保護瀏覽器效能", "^本地 TTS 模型文件下载失败（(\\d+)）：(.+)$": "本機 TTS 模型檔案下載失敗（{1}）：{2}", "^本地 TTS 模型文件下载超过 (\\d+(?:\\.\\d+)?) 秒$": "本機 TTS 模型檔案下載超過 {1} 秒", "^本地 TTS 模型文件下载失败：([^：]+)：(.+)$": "本機 TTS 模型檔案下載失敗：{1}：{2}", "^本地 TTS Worker 超过 (\\d+(?:\\.\\d+)?) 秒，已终止以保护浏览器性能$": "本機 TTS Worker 超過 {1} 秒，已終止以保護瀏覽器效能", "^本地 TTS 缓存缺少模型文件：(.+)$": "本機 TTS 快取缺少模型檔案：{1}", "^本地 TTS 暂不支持语言：(.+)$": "本機 TTS 暫不支援語言：{1}", "^本地模型暂不支持语言：(.+)$": "本機模型暫不支援語言：{1}", "^本地 TTS 和在线 TTS 均失败：(.+)；(.+)$": "本機 TTS 和線上 TTS 均失敗：{1}；{2}", "^在线 TTS 和本地 TTS 均失败：(.+)；(.+)$": "線上 TTS 和本機 TTS 均失敗：{1}；{2}", "^在线 TTS 失败；(.+)$": "線上 TTS 失敗；{1}", "^Edge TTS 音色均不可用（(.+)）$": "Edge TTS 音色均不可用（{1}）", "^([A-Za-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]+Neural): (.+)$": "{1}: {2}", "^字幕轨道请求失败（(\\d+)）$": "字幕軌道請求失敗（{1}）", "^字幕译文为空：(.+)$": "字幕譯文為空：{1}", "^模型文件下载失败（(\\d+)）：(.+)$": "模型檔案下載失敗（{1}）：{2}", "^模型文件下载超过 (\\d+(?:\\.\\d+)?) 秒：(.+)$": "模型檔案下載超過 {1} 秒：{2}", "^本地视频 AI Worker 超过 (\\d+(?:\\.\\d+)?) 秒，已终止以保护浏览器性能$": "本機影片 AI Worker 超過 {1} 秒，已終止以保護瀏覽器效能", "^音频解码超过 (\\d+(?:\\.\\d+)?) 秒$": "音訊解碼超過 {1} 秒", "^音频解码失败：(.+)$": "音訊解碼失敗：{1}", "^本地视频 AI 推理超过 (\\d+(?:\\.\\d+)?) 秒$": "本機影片 AI 推理超過 {1} 秒", "^最多保存 (\\d+) 条学习笔记，请先删除不需要的内容$": "最多儲存 {1} 條學習筆記，請先刪除不需要的內容", "^学习笔记不能超过 (\\d+) 个字符$": "學習筆記不能超過 {1} 個字元", "^模型用量导入文件最多包含 (\\d+) 条事件$": "模型用量匯入檔案最多包含 {1} 條事件", "^模型用量导入事件 (\\d+) 必须是对象$": "模型用量匯入事件 {1} 必須是對象", "^模型用量导入事件 (\\d+) 缺少稳定 id$": "模型用量匯入事件 {1} 缺少穩定 id", "^模型用量导入事件 (\\d+) 版本不受支持$": "模型用量匯入事件 {1} 版本不受支援", "^模型用量单次最多导出 (\\d+) 条事件$": "模型用量單次最多匯出 {1} 條事件"};
+
 function pattern(
     source: string,
     localizedCaptures: readonly number[],
@@ -20,11 +22,13 @@ function pattern(
     return {
         pattern: source,
         localizedCaptures,
-        messages: {'en-US': enUS, 'ja-JP': jaJP, 'ko-KR': koKR, 'fr-FR': frFR, 'ru-RU': ruRU, 'es-ES': esES},
+        messages: {'zh-TW': zhTWTemplates[source]!, 'en-US': enUS, 'ja-JP': jaJP, 'ko-KR': koKR, 'fr-FR': frFR, 'ru-RU': ruRU, 'es-ES': esES},
     };
 }
 
 export const runtimeFeedbackPatterns: readonly LocalizedLegacyPattern[] = [
+    pattern("^原生转写服务返回HTTP (\\d+)$", [],
+        "The local transcription service returned HTTP {1}.", "ローカル文字起こしサービスが HTTP {1} を返しました。", "로컬 전사 서비스가 HTTP {1}을 반환했습니다.", "Le service de transcription locale a renvoyé HTTP {1}.", "Локальный сервис транскрипции вернул HTTP {1}.", "El servicio de transcripción local devolvió HTTP {1}."),
     // 翻译链路与服务商。
     pattern("^豆包网页翻译访客初始化失败: (\\d+)$", [],
         'Doubao Web Translation could not initialize an anonymous guest: {1}', 'Doubao ウェブ翻訳の匿名ゲストを初期化できませんでした：{1}', 'Doubao 웹 번역의 익명 방문자를 초기화하지 못했습니다: {1}', 'La traduction web Doubao n’a pas pu initialiser un visiteur anonyme : {1}', 'Веб-перевод Doubao не смог инициализировать анонимного гостя: {1}', 'La traducción web de Doubao no pudo inicializar un visitante anónimo: {1}'),
@@ -36,29 +40,27 @@ export const runtimeFeedbackPatterns: readonly LocalizedLegacyPattern[] = [
         'The Doubao Web Translation request failed (error code {1})', 'Doubao ウェブ翻訳のリクエストに失敗しました（エラーコード {1}）', 'Doubao 웹 번역 요청에 실패했습니다(오류 코드 {1})', 'La requête de traduction web Doubao a échoué (code d’erreur {1})', 'Запрос веб-перевода Doubao не выполнен (код ошибки {1})', 'La solicitud de traducción web de Doubao falló (código de error {1})'),
     pattern("^翻译失败[：:]\\s*(.+)$", [1],
         'Translation failed: {1}', '翻訳に失敗しました：{1}', '번역 실패: {1}', 'Échec de la traduction : {1}', 'Не удалось перевести: {1}', 'No se pudo traducir: {1}'),
-    pattern("^Chrome Translation API 不可用：(.+)$", [1],
-        'Chrome Translation API is unavailable: {1}', 'Chrome Translation API を利用できません：{1}', 'Chrome Translation API를 사용할 수 없습니다: {1}', 'L’API Chrome Translation est indisponible : {1}', 'Chrome Translation API недоступен: {1}', 'La API Chrome Translation no está disponible: {1}'),
-    pattern("^Chrome 本地翻译模型需要用户激活，已记录 (.+) → (.+) 待准备请求。请在设置中点击“准备 Chrome 本地翻译”(.*)$", [],
-        'Chrome’s local translation model needs to be activated by you. The {1} → {2} request was saved; click “Prepare Chrome local translation” in settings{3}',
-        'Chrome のローカル翻訳モデルはユーザー操作による有効化が必要です。{1} → {2} のリクエストを記録しました。設定で「Chrome ローカル翻訳を準備」をクリックしてください{3}',
-        'Chrome 로컬 번역 모델은 사용자가 직접 활성화해야 합니다. {1} → {2} 요청을 기록했습니다. 설정에서 “Chrome 로컬 번역 준비”를 클릭하세요{3}',
-        'Le modèle de traduction locale de Chrome doit être activé par vous. La demande {1} → {2} a été enregistrée ; cliquez sur « Préparer la traduction locale de Chrome » dans les réglages{3}',
-        'Локальную модель перевода Chrome нужно активировать вручную. Запрос {1} → {2} сохранён; нажмите «Подготовить локальный перевод Chrome» в настройках{3}',
-        'Debes activar el modelo de traducción local de Chrome. Se guardó la solicitud {1} → {2}; haz clic en «Preparar la traducción local de Chrome» en los ajustes{3}'),
-    pattern("^Chrome 无法在自动识别源语言时激活本地模型（目标语言 (.+)）。请在设置中选择网页实际源语言并点击“准备 Chrome 本地翻译”后重试。$", [],
-        'Chrome cannot activate a local model while the source language is detected automatically (target language {1}). Choose the page’s actual source language in settings, click “Prepare Chrome local translation”, and try again.',
-        '翻訳元言語が自動判別のままでは Chrome のローカルモデルを有効化できません（翻訳先言語 {1}）。設定でページの実際の翻訳元言語を選び、「Chrome ローカル翻訳を準備」をクリックしてから再試行してください。',
-        '원본 언어가 자동 감지일 때는 Chrome 로컬 모델을 활성화할 수 없습니다(대상 언어 {1}). 설정에서 페이지의 실제 원본 언어를 선택하고 “Chrome 로컬 번역 준비”를 클릭한 뒤 다시 시도하세요.',
-        'Chrome ne peut pas activer un modèle local lorsque la langue source est détectée automatiquement (langue cible {1}). Choisissez la langue source réelle de la page dans les réglages, cliquez sur « Préparer la traduction locale de Chrome », puis réessayez.',
-        'Chrome не может активировать локальную модель при автоопределении исходного языка (язык перевода {1}). Выберите в настройках фактический язык страницы, нажмите «Подготовить локальный перевод Chrome» и повторите попытку.',
-        'Chrome no puede activar un modelo local mientras el idioma de origen se detecta automáticamente (idioma de destino {1}). Elige en los ajustes el idioma real de la página, haz clic en «Preparar la traducción local de Chrome» y vuelve a intentarlo.'),
-    pattern("^Chrome 本地翻译当前不可用（(.+) -> (.+)）。这可能由设备、浏览器策略或模型下载环境导致，请检查 Chrome 更新、网络和管理策略。$", [],
-        'Chrome local translation is currently unavailable ({1} -> {2}). This may be caused by the device, browser policy, or model download environment. Check Chrome updates, the network, and managed policies.',
-        'Chrome のローカル翻訳は現在利用できません（{1} -> {2}）。デバイス、ブラウザーポリシー、モデルのダウンロード環境が原因の可能性があります。Chrome の更新、ネットワーク、管理ポリシーを確認してください。',
-        'Chrome 로컬 번역을 현재 사용할 수 없습니다({1} -> {2}). 기기, 브라우저 정책 또는 모델 다운로드 환경 때문일 수 있습니다. Chrome 업데이트, 네트워크, 관리 정책을 확인하세요.',
-        'La traduction locale de Chrome est indisponible pour le moment ({1} -> {2}). L’appareil, les règles du navigateur ou l’environnement de téléchargement du modèle peuvent en être la cause. Vérifiez les mises à jour de Chrome, le réseau et les règles d’administration.',
-        'Локальный перевод Chrome сейчас недоступен ({1} -> {2}). Причиной может быть устройство, политика браузера или среда загрузки модели. Проверьте обновления Chrome, сеть и политики администратора.',
-        'La traducción local de Chrome no está disponible ahora ({1} -> {2}). Puede deberse al dispositivo, a las políticas del navegador o al entorno de descarga del modelo. Revisa las actualizaciones de Chrome, la red y las políticas administradas.'),
+    pattern("^浏览器内置翻译失败：(.+)$", [1],
+        "Built-in browser translation failed: {1}",
+        "ブラウザー内蔵翻訳に失敗しました：{1}",
+        "브라우저 내장 번역 실패: {1}",
+        "Échec de la traduction intégrée au navigateur : {1}",
+        "Сбой встроенного перевода браузера: {1}",
+        "Falló la traducción integrada del navegador: {1}"),
+    pattern("^浏览器内置翻译的 (.+) → (.+) 语言包尚未准备。请在「浏览器内置翻译」中点击「准备语言包」后重试。$", [],
+        "The {1} → {2} language pack needs preparation. Open “Built-in browser translation”, click “Prepare language pack”, and try again.",
+        "{1} → {2} の言語パックは準備が必要です。「ブラウザー内蔵翻訳」で「言語パックを準備」を押してから再試行してください。",
+        "{1} → {2} 언어 팩을 준비해야 합니다. ‘브라우저 내장 번역’에서 ‘언어 팩 준비’를 누른 뒤 다시 시도하세요.",
+        "Le pack {1} → {2} doit être préparé. Dans « Traduction intégrée au navigateur », cliquez sur « Préparer le pack de langue », puis réessayez.",
+        "Нужно подготовить языковой пакет {1} → {2}. Во «Встроенном переводе браузера» нажмите «Подготовить языковой пакет» и повторите попытку.",
+        "Hay que preparar el paquete {1} → {2}. En «Traducción integrada del navegador», pulsa «Preparar el paquete de idioma» y vuelve a intentarlo."),
+    pattern("^浏览器内置翻译当前不可用（(.+) → (.+)）。请在翻译服务设置中检查语言包或选择其他服务。$", [],
+        "Built-in browser translation is unavailable for {1} → {2}. Check the language pack in translation service settings or choose another service.",
+        "{1} → {2} の内蔵翻訳を利用できません。翻訳サービス設定で言語パックを確認するか、別のサービスを選んでください。",
+        "{1} → {2} 내장 번역을 사용할 수 없습니다. 번역 서비스 설정에서 언어 팩을 확인하거나 다른 서비스를 선택하세요.",
+        "La traduction intégrée est indisponible pour {1} → {2}. Vérifiez le pack dans les réglages des services de traduction ou choisissez un autre service.",
+        "Встроенный перевод {1} → {2} недоступен. Проверьте языковой пакет в настройках сервисов перевода или выберите другой сервис.",
+        "La traducción integrada no está disponible para {1} → {2}. Comprueba el paquete de idioma en los ajustes o elige otro servicio."),
     pattern("^当前翻译服务的 API Key 无效、已过期或没有模型访问权限（HTTP (\\d+)）。请检查服务配置。$", [],
         'The current translation service’s API key is invalid, expired, or lacks model access (HTTP {1}). Check the service settings.',
         '現在の翻訳サービスの API キーが無効、期限切れ、またはモデルへのアクセス権がありません（HTTP {1}）。サービス設定を確認してください。',
@@ -180,7 +182,7 @@ export const runtimeFeedbackPatterns: readonly LocalizedLegacyPattern[] = [
         'Invalid JSON file format: {1}', 'JSON ファイルの形式が無効です：{1}', 'JSON 파일 형식이 올바르지 않습니다: {1}', 'Format de fichier JSON non valide : {1}', 'Некорректный формат файла JSON: {1}', 'Formato de archivo JSON no válido: {1}'),
     pattern("^第 (\\d+) 章$", [],
         'Chapter {1}', '第 {1} 章', '{1}장', 'Chapitre {1}', 'Глава {1}', 'Capítulo {1}'),
-    pattern("^(PDF|ePub|DOCX) 解析失败：(.+)$", [],
+    pattern("^(PDF|ePub|DOCX|PPTX|XLSX) 解析失败：(.+)$", [],
         'Could not parse the {1} file: {2}', '{1} ファイルを解析できませんでした：{2}', '{1} 파일을 분석하지 못했습니다: {2}', 'Impossible d’analyser le fichier {1} : {2}', 'Не удалось разобрать файл {1}: {2}', 'No se pudo analizar el archivo {1}: {2}'),
     pattern("^第 (\\d+) 段文档翻译失败：(.+)$", [2],
         'Could not translate document segment {1}: {2}', '文書の {1} 番目のセグメントを翻訳できませんでした：{2}', '문서 {1}번째 구간을 번역하지 못했습니다: {2}', 'Impossible de traduire le segment {1} du document : {2}', 'Не удалось перевести фрагмент документа {1}: {2}', 'No se pudo traducir el segmento {1} del documento: {2}'),

@@ -2,11 +2,12 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {sha256} from '@noble/hashes/sha256';
 import {
   MODEL_CHUNK_SIZE, artifactComplete, artifactDownloadedBytes, artifactUrl,
-  downloadTranslationArtifact, invalidateTranslationArtifactReceipt, removeTranslationArtifact, translationArtifactBlob,
+  downloadTranslationArtifact, invalidateTranslationArtifactReceipt, removeTranslationArtifact,
+  resetTranslationDownloadOriginMemory, translationArtifactBlob, translationArtifactDownloadUrls,
   getTranslationArtifacts, type TranslationArtifact,
   matchTranslationArtifact,
 } from '@/src/features/local-translation/offscreen/artifactStore';
-import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
+import {LOCAL_TRANSLATION_MODELS, LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {createLocalTranslationDownloadManager} from '@/src/features/local-translation/offscreen/downloads';
 
 function fileFor(bytes: Uint8Array): TranslationArtifact {
@@ -25,12 +26,32 @@ const cache = {
 beforeEach(() => {
   entries.clear();
   vi.clearAllMocks();
+  resetTranslationDownloadOriginMemory();
   vi.stubGlobal('caches', {open: vi.fn(async () => cache)});
   vi.stubGlobal('navigator', {language: 'en-US'});
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('verified resumable model downloads', () => {
+  it('retries the next origin after fetch fails before producing a response',async()=>{
+    const bytes=new Uint8Array([9]),file=fileFor(bytes),fetcher=vi.fn().mockRejectedValueOnce(Error('temporary network failure')).mockResolvedValueOnce(new Response(bytes));
+    vi.stubGlobal('fetch',fetcher);await downloadTranslationArtifact(file,new AbortController().signal,()=>undefined);
+    expect(fetcher).toHaveBeenCalledTimes(2);expect(await artifactComplete(file)).toBe(true);
+  });
+  it('assembles partial network chunks before writing and verifying the complete model chunk',async()=>{
+    const bytes=new Uint8Array([1,2,3,4,5]),file=fileFor(bytes),progress=vi.fn();
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(new ReadableStream<Uint8Array>({start(controller){controller.enqueue(bytes.subarray(0,2));controller.enqueue(bytes.subarray(2));controller.close();}}))));
+    await downloadTranslationArtifact(file,new AbortController().signal,progress);
+    expect(await artifactComplete(file)).toBe(true);expect(new Uint8Array(await (await translationArtifactBlob(file)).arrayBuffer())).toEqual(bytes);
+    expect(progress).toHaveBeenCalledWith(2,false);expect(progress).toHaveBeenCalledWith(5,true);
+  });
+  it('releases rejected response bodies before a reader was acquired and successfully retries the next origin',async()=>{
+    const bytes=new Uint8Array([9]),file=fileFor(bytes),cancel=vi.fn(async()=>undefined);
+    const body={getReader(){throw Error('reader unavailable');},cancel};
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:true,status:200,body}).mockResolvedValueOnce(new Response(bytes)));
+    await downloadTranslationArtifact(file,new AbortController().signal,()=>undefined);
+    expect(cancel).toHaveBeenCalledOnce();expect(await artifactComplete(file)).toBe(true);
+  });
   it.each(['http', 'range', 'overflow'])('releases a rejected %s response before falling back even when cancel never settles', async stage => {
     const bytes = new Uint8Array([7]);
     const file = fileFor(bytes);
@@ -262,10 +283,147 @@ describe('verified resumable model downloads', () => {
   });
 
   it('pins the real lightweight and Hunyuan artifacts with content hashes', () => {
+    const nonLegacy = LOCAL_TRANSLATION_MODELS.filter((model) => !model.legacy);
+    expect(nonLegacy.map((model) => model.value)).toEqual([
+      LOCAL_TRANSLATION_MODEL_IDS.opusZhEn,
+      LOCAL_TRANSLATION_MODEL_IDS.hunyuan3,
+      LOCAL_TRANSLATION_MODEL_IDS.opusJaEn,
+      LOCAL_TRANSLATION_MODEL_IDS.opusFrEn,
+      LOCAL_TRANSLATION_MODEL_IDS.opusDeEn,
+      LOCAL_TRANSLATION_MODEL_IDS.opusEsEn,
+      LOCAL_TRANSLATION_MODEL_IDS.opusRuEn,
+      LOCAL_TRANSLATION_MODEL_IDS.hunyuan,
+    ]);
+    for (const model of nonLegacy) {
+      const files = getTranslationArtifacts(model.value);
+      expect(files.length).toBeGreaterThan(0);
+      expect(files.every((file) => /^[a-f0-9]{40}$/u.test(file.revision) && /^[a-f0-9]{64}$/u.test(file.sha256) && file.size > 0)).toBe(true);
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      expect(model.downloadSizeMb).toBe(Math.round(totalBytes / 1_000_000));
+    }
     const light = getTranslationArtifacts(LOCAL_TRANSLATION_MODEL_IDS.opusZhEn);
     const hy = getTranslationArtifacts(LOCAL_TRANSLATION_MODEL_IDS.hunyuan);
     expect(light.reduce((sum, file) => sum + file.size, 0)).toBe(238991573);
     expect(hy[0]).toMatchObject({repo: 'tencent/Hy-MT2-1.8B-GGUF', path: 'Hy-MT2-1.8B-Q4_K_M.gguf', size: 1133080448});
-    expect([...light, ...hy].every((file) => /^[a-f0-9]{40}$/u.test(file.revision) && /^[a-f0-9]{64}$/u.test(file.sha256))).toBe(true);
+  });
+
+  it('cancels fulfilled sibling unread response bodies when a cache.match batch partially rejects', async () => {
+    const file: TranslationArtifact = {repo: 'test/batch', revision: 'pinned', path: 'weights.bin', size: MODEL_CHUNK_SIZE * 3, sha256: '0'.repeat(64)};
+    const url = artifactUrl(file);
+    for (let index = 0; index < 3; index++) {
+      entries.set(`${url}?fluent-read-part=${index}`, new Response('', {headers: {'Content-Length': String(MODEL_CHUNK_SIZE)}}));
+    }
+    const cancel = vi.fn(async () => undefined);
+    const body = new ReadableStream<Uint8Array>({cancel});
+    const matched = new Response(body, {headers: {'Content-Length': String(MODEL_CHUNK_SIZE)}});
+    cache.match
+      .mockResolvedValueOnce(matched)
+      .mockRejectedValueOnce(new Error('first batch read failure'))
+      .mockRejectedValueOnce(new Error('second batch read failure'));
+    await expect(artifactDownloadedBytes(file)).rejects.toThrow('first batch read failure');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('counts downloaded bytes via keys first, batches validation across >16 chunks, and handles races or mismatches', async () => {
+    const file: TranslationArtifact = {repo: 'test/large', revision: 'pinned', path: 'model.bin', size: MODEL_CHUNK_SIZE * 17 + 123, sha256: '0'.repeat(64)};
+    expect(await artifactDownloadedBytes(file)).toBe(0);
+    expect(cache.match).not.toHaveBeenCalled();
+
+    const url = artifactUrl(file);
+    for (let index = 0; index < 18; index++) {
+      const size = index < 17 ? MODEL_CHUNK_SIZE : 123;
+      entries.set(`${url}?fluent-read-part=${index}`, new Response('', {headers: {'Content-Length': String(size)}}));
+    }
+    expect(await artifactDownloadedBytes(file)).toBe(file.size);
+
+    entries.set(`${url}?fluent-read-part=2`, new Response('', {headers: {'Content-Length': '99'}}));
+    expect(await artifactDownloadedBytes(file)).toBe(MODEL_CHUNK_SIZE * 2);
+
+    cache.match.mockResolvedValueOnce(undefined);
+    expect(await artifactDownloadedBytes(file)).toBe(0);
+  });
+
+  it('reconstructs multi-chunk blobs in exact index order and verifies streaming downloads without re-reading parts', async () => {
+    const bytes = new Uint8Array(MODEL_CHUNK_SIZE + 5);
+    bytes.fill(1, 0, MODEL_CHUNK_SIZE);
+    bytes.set([10, 20, 30, 40, 50], MODEL_CHUNK_SIZE);
+    const file = fileFor(bytes);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
+    cache.match.mockClear();
+    await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
+    expect(cache.match.mock.calls.some(([key]) => String(key).includes('fluent-read-part='))).toBe(false);
+    const reconstructed = new Uint8Array(await (await translationArtifactBlob(file)).arrayBuffer());
+    expect(reconstructed.length).toBe(bytes.length);
+    expect(reconstructed[0]).toBe(1);
+    expect(Array.from(reconstructed.subarray(MODEL_CHUNK_SIZE))).toEqual([10, 20, 30, 40, 50]);
+  });
+
+  it('fails disk verification if a chunk vanishes before reading during pre-downloaded verification', async () => {
+    const bytes = new Uint8Array([4, 5, 6]);
+    const file = fileFor(bytes);
+    entries.set(`${artifactUrl(file)}?fluent-read-part=0`, new Response(bytes, {headers: {'Content-Length': String(bytes.length)}}));
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('should not fetch'); }));
+    await expect(downloadTranslationArtifact(file, new AbortController().signal, (_bytes, verifying) => {
+      if (verifying) entries.delete(`${artifactUrl(file)}?fluent-read-part=0`);
+    })).rejects.toThrow();
+    expect(await artifactComplete(file)).toBe(false);
+  });
+
+  it('orders ModelScope, custom HTTPS mirrors, and remembers working origins while demoting failed sources', async () => {
+    const hunyuanFile: TranslationArtifact = {
+      repo: 'tencent/Hy-MT3-1.8B-GGUF',
+      revision: 'rev1',
+      path: 'Hy-MT3-1.8B-Q4_K_M.gguf',
+      size: 3,
+      sha256: fileFor(new Uint8Array([1, 2, 3])).sha256,
+    };
+    expect(translationArtifactDownloadUrls(hunyuanFile, {preference: 'official'})).toEqual([
+      'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/rev1/Hy-MT3-1.8B-Q4_K_M.gguf',
+      'https://hf-mirror.com/tencent/Hy-MT3-1.8B-GGUF/resolve/rev1/Hy-MT3-1.8B-Q4_K_M.gguf',
+      'https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF/resolve/master/Hy-MT3-1.8B-Q4_K_M.gguf',
+    ]);
+    expect(translationArtifactDownloadUrls(hunyuanFile, {preference: 'mirror'})).toEqual([
+      'https://hf-mirror.com/tencent/Hy-MT3-1.8B-GGUF/resolve/rev1/Hy-MT3-1.8B-Q4_K_M.gguf',
+      'https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF/resolve/master/Hy-MT3-1.8B-Q4_K_M.gguf',
+      'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/rev1/Hy-MT3-1.8B-Q4_K_M.gguf',
+    ]);
+    expect(translationArtifactDownloadUrls(hunyuanFile, {
+      preference: 'mirror',
+      mirrorUrl: 'https://proxy.example.com/hf/',
+    })[0]).toBe('https://proxy.example.com/hf/tencent/Hy-MT3-1.8B-GGUF/resolve/rev1/Hy-MT3-1.8B-Q4_K_M.gguf');
+    expect(translationArtifactDownloadUrls(hunyuanFile, {
+      preference: 'mirror',
+      mirrorUrl: 'https://hf-mirror.com/',
+    })).toHaveLength(3);
+
+    const bytesA = new Uint8Array([1, 2, 3]);
+    const fileA = fileFor(bytesA);
+    const bytesB = new Uint8Array([4, 5, 6]);
+    const fileB = {...fileFor(bytesB), path: 'weights-2.bin'};
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response('<html>blocked</html>', {status: 200, headers: {'Content-Type': 'text/html'}}))
+      .mockResolvedValueOnce(new Response(bytesA, {status: 200, headers: {'Content-Length': String(bytesA.length)}}))
+      .mockResolvedValueOnce(new Response(bytesB, {status: 200, headers: {'Content-Length': String(bytesB.length)}}));
+    vi.stubGlobal('fetch', fetcher);
+
+    await downloadTranslationArtifact(fileA, new AbortController().signal, () => undefined);
+    await downloadTranslationArtifact(fileB, new AbortController().signal, () => undefined);
+    expect(fetcher.mock.calls.map(([input]) => new URL(String(input)).origin)).toEqual([
+      'https://huggingface.co',
+      'https://hf-mirror.com',
+      'https://hf-mirror.com',
+    ]);
+  });
+
+  it('rejects mismatched uncompressed Content-Length immediately before streaming and falls back', async () => {
+    const bytes = new Uint8Array([9, 8, 7]);
+    const file = fileFor(bytes);
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(new Uint8Array([9]), {status: 200, headers: {'Content-Length': '999'}}))
+      .mockResolvedValueOnce(new Response(bytes, {status: 200, headers: {'Content-Encoding': 'gzip', 'Content-Length': '999'}}));
+    vi.stubGlobal('fetch', fetcher);
+    await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(await artifactComplete(file)).toBe(true);
   });
 });

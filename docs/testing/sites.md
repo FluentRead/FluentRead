@@ -2,6 +2,26 @@
 
 [返回测试入口](../testing.md)。按本次改动选择下面的专项；这些条目不要求每次全部运行。
 
+## X 长帖、Twitch 聊天和 Google AI 概览
+
+```sh
+node scripts/run-site-adaptation-test.cjs \
+  --cases x-post-expand-control,twitch-live-chat,google-search \
+  --full-only --skip-settings-ui --extension-dir .output/chrome-mv3 \
+  --playwright-root <捆绑 Node 包目录> \
+  --focus-safe-helper <网页翻译技能目录>/scripts/focus-safe-browser.cjs \
+  --runtime-diagnostics-helper <浏览器测试技能的 runtime-diagnostics.cjs 路径> \
+  --artifacts-dir <本次证据目录>
+```
+
+生产构建在隔离 Edge 中运行。夹具验证 X 展开按钮保持原文字节点、Twitch 滚到新聊天仍能翻译，以及 Google 概览展开和站内跳转后的正文识别。三个用例都检查原站控件、译文唯一性、精确还原和再次翻译。报告记录内容脚本和扩展后台的诊断。网页和翻译响应均为夹具，登录后的真实页面需另行验收。
+
+## Inco 博客文章摘要
+
+Inco 把文章摘要放在页眉里的 `p.post-dek`。内置 `inco-blog` 规则将博客文章模板里的这个段落纳入正文范围，供全文和悬浮翻译共用。
+
+生产 Chrome 构建后，用 `scripts/run-site-translation-matrix.cjs --cases inco-blog-splash --mode both --controlled-provider` 验证摘要、标题和首段正文的翻译、恢复和再次翻译。提供网络许可、focus-safe helper、runtime-diagnostics helper 和证据目录，检查摘要的完整来源以及导航、日期、链接和代码块的保留。
+
 ## man7 Linux 手册正文
 
 man7 的 Linux 手册将自然语言正文、参数说明、终端会话和源码混放在 `pre` 中。翻译时按手册段落建立可恢复的正文边界，保留原来的换行、缩进和行内链接；命令会话与程序源码继续保持原文。此能力限定于经过结构核验的 man7 Linux 手册，普通网页代码块和 RFC 的格式化文本仍遵守原有保护策略。
@@ -270,3 +290,10 @@ node scripts/testing/run-codeforces-translation-test.cjs \
 专项创建临时 Edge profile 与第二屏后台可见窗口，先检查 Kagi 原生展开/收起以确认页面水合，再验证正文/全部节点范围的双语标题、普通按钮原位替换、上下排版、点击与 Enter/空格、动态插入、仅译文闭合 Shadow 文本、恢复重译、Control 悬浮切换和真实分类切换。DOM、截图和报告写入证据目录；结束后关闭本次浏览器并删除临时 profile。翻译使用确定性微软响应，仅证明真实站点 DOM 与生产扩展的兼容性，不代表在线供应商质量或 Firefox 实机验收。
 
 
+
+
+## 网站禁译标记的精确覆盖（issue #1251）
+
+`siteAdaptationCore.test.ts` 验证 `forceTranslate` 的字段校验、模板展开、导出边界、范围、停用与同 ID 覆盖，以及三个禁译标记只在匹配元素自身被覆盖。嵌套禁译、代码、隐藏节点、编辑器和用户排除仍受保护。`translationState.test.ts` 用真实 MutationObserver 验证自定义属性与普通 class 失去匹配后恢复原文并取消旧状态。
+
+网站夹具 `itch-games` 的 `comments-no-translate` 变体模拟 issue 提供的嵌套 React 评论外壳，运行悬浮与全文的翻译、恢复、重复触发、新增评论、等价重建和保护区变化，并检查实际供应商请求及精确恢复。用 `scripts/run-site-adaptation-test.cjs --cases itch-games --skip-settings-ui` 限定范围；测试供应商应返回目标语言正文，旧的英文回显假译文会被目标语言检查拒绝。按浏览器共同契约额外采集内容脚本隔离世界与后台诊断。夹具和本地供应商结果不能代替实站或在线服务验收。

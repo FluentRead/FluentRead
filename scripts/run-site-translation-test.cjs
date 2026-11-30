@@ -8,7 +8,7 @@
 
 const {guardBrowserClose, getGuardedBrowserPid} = require('./testing/owned-browser-close.cjs');
 const {createSiteFocusGuard} = require('./testing/site-focus-guard.cjs');
-const {installControlledProvider} = require('./site-translation/controlled-provider.cjs');
+const {installControlledProvider, buildSourceLanguagePolicy} = require('./site-translation/controlled-provider.cjs');
 const {interactionHrefsEquivalent} = require('./site-translation/interaction-url.cjs');
 const {runStabilityProbes, runNativeCommentToggle} = require('./site-translation/stability-probes.cjs');
 const {FACEBOOK_PUBLIC_POST_SELECTORS, prepareFacebookPublicPost, isVerifiedFacebookPublicPostPreparation} =
@@ -370,7 +370,9 @@ async function releaseFacebookReadingDialog(page) {
 
 // Predicate and failure details share exactly the same eligibility decisions.
 function readCoverageReadinessInPage({coverageRules, excludedSelector, protectedSelector,
-  nonDialogExcludedSelector, readingPostDialog, technicalWords, diagnostics = false}) {
+  nonDialogExcludedSelector, readingPostDialog, technicalWords, sourceLanguagePolicySource, diagnostics = false}) {
+  // 只编译当前 checkout 的纯语言规则；不执行网站提供的脚本或改写原文。
+  const policy = new Function(sourceLanguagePolicySource)();
   // 只浅复制 Document 壳；在无窗口文档中 import，避免只读探针重新请求来源图片。
   const snapshotDocument = document.cloneNode(false);
   const excludedAncestor = node => {
@@ -391,7 +393,7 @@ function readCoverageReadinessInPage({coverageRules, excludedSelector, protected
       (/^[A-Z][A-Z0-9_-]{3,15}$/u.test(token) && !/[AEIOU]/u.test(token)))) return false;
     const letters = text.match(/[A-Za-z]/gu)?.length || 0;
     const cjk = text.match(/[\u3400-\u9fff]/gu)?.length || 0;
-    return letters >= 2 && letters >= cjk;
+    return letters >= 2 && letters >= cjk && !policy.shouldSkipTranslationForTarget(text, 'zh-Hans', []);
   };
   const sourceText = node => {
     const clone = snapshotDocument.importNode(node, true);
@@ -442,7 +444,7 @@ function readCoverageReadinessInPage({coverageRules, excludedSelector, protected
 
 async function waitForCoverageReady(page, rules, timeout) {
   const argument = {coverageRules: rules, ...coverageEligibilityContext(page),
-    technicalWords: [...SINGLE_TOKEN_TECHNICAL_WORDS]};
+    technicalWords: [...SINGLE_TOKEN_TECHNICAL_WORDS], sourceLanguagePolicySource: buildSourceLanguagePolicy()};
   try {
     await page.waitForFunction(readCoverageReadinessInPage, argument, {timeout});
   } catch (error) {
@@ -457,7 +459,8 @@ async function waitForCoverageReady(page, rules, timeout) {
 
 async function installCoverageTracker(page, rules) {
   await page.evaluate(({coverageRules, trackerKey, excludedSelector, protectedSelector,
-    nonDialogExcludedSelector, nonDialogProtectedSelector, readingPostDialog, technicalWords}) => {
+    nonDialogExcludedSelector, nonDialogProtectedSelector, readingPostDialog, technicalWords, sourceLanguagePolicySource}) => {
+    const policy = new Function(sourceLanguagePolicySource)();
     window[trackerKey]?.stop?.();
     const snapshotDocument = document.cloneNode(false);
     const ownedSelector = [
@@ -487,7 +490,7 @@ async function installCoverageTracker(page, rules) {
         (/^[A-Z][A-Z0-9_-]{3,15}$/u.test(token) && !/[AEIOU]/u.test(token)))) return false;
       const letters = text.match(/[A-Za-z]/gu)?.length || 0;
       const cjk = text.match(/[\u3400-\u9fff]/gu)?.length || 0;
-      return letters >= 2 && letters >= cjk;
+      return letters >= 2 && letters >= cjk && !policy.shouldSkipTranslationForTarget(text, 'zh-Hans', []);
     };
     const metrics = {
       canonicalSnapshotCalls: 0,
@@ -1092,6 +1095,7 @@ async function installCoverageTracker(page, rules) {
     trackerKey: COVERAGE_TRACKER_KEY,
     ...coverageEligibilityContext(page),
     technicalWords: [...SINGLE_TOKEN_TECHNICAL_WORDS],
+    sourceLanguagePolicySource: buildSourceLanguagePolicy(),
   });
 }
 
@@ -1687,7 +1691,7 @@ async function waitForStableTarget(page, selector, timeout) {
 
 // Read-only preconditions for one native dismiss action. Accessibility attributes are never rewritten.
 function readDismissiblePromotionStateInPage({dialogSelector, buttonSelector, contentSelector, expectedUrl,
-  afterDismissal = false, waitForButton = false, diagnostics = false}) {
+  afterDismissal = false, allowEmptyFragment = false, waitForButton = false, diagnostics = false}) {
   const paint = node => {
     if (!node) return {painted: false, reasons: ['missing']};
     const reasons = [], rect = node.getBoundingClientRect();
@@ -1708,6 +1712,8 @@ function readDismissiblePromotionStateInPage({dialogSelector, buttonSelector, co
   const blockers = [...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]')]
     .filter(node => paint(node).painted);
   const button = buttons[0], content = contents[0];
+  const dismissLink = button?.matches('a[href="#"][data-action="dismiss"][aria-label="close"]:not([target],[download],[ping])') &&
+    !document.querySelector('base[target]') && new URL('#', document.baseURI || expectedUrl).href === `${expectedUrl}#`;
   const contentHidden = !!content?.closest('[hidden],[inert],[aria-hidden="true"]');
   const ariaHiddenAncestor = button?.closest('[aria-hidden="true"]');
   const inertAncestor = button?.closest('[inert]');
@@ -1716,7 +1722,8 @@ function readDismissiblePromotionStateInPage({dialogSelector, buttonSelector, co
   const inactiveKnownPromotionAncestor = !!ariaHiddenAncestor && !!content && !inertAncestor && dialogs.length === 1 &&
     ariaHiddenAncestor !== dialogs[0] && ariaHiddenAncestor.contains(dialogs[0]) && !ariaHiddenAncestor.contains(content);
   const formAttributes = ['form', 'formaction', 'formmethod', 'formenctype', 'formtarget', 'formnovalidate'];
-  const state = {urlUnchanged: location.href === expectedUrl, path: location.pathname,
+  const state = {urlUnchanged: location.href === expectedUrl || (allowEmptyFragment && location.href === `${expectedUrl}#`),
+    path: location.pathname,
     dialogCount: dialogs.length, visibleDialogCount: visibleDialogs.length, blockingDialogCount: blockers.length,
     unrecognizedBlockingDialogs: blockers.filter(node => !visibleDialogs.includes(node)).map(node => ({tag: node.localName,
       role: node.getAttribute('role'), ariaModal: node.getAttribute('aria-modal')})),
@@ -1749,7 +1756,7 @@ function readDismissiblePromotionStateInPage({dialogSelector, buttonSelector, co
         dialogs[0].getAttribute('aria-modal') !== 'true') reject('promotion dialog is not unique and modal');
     if (state.content.insideDialog) reject('configured content is inside the promotion');
     if (afterDismissal) return false;
-    if (buttons.length !== 1 || !state.button.insideDialog || button.localName !== 'button' || state.button.disabled ||
+    if (buttons.length !== 1 || !state.button.insideDialog || (button.localName !== 'button' && !dismissLink) || state.button.disabled ||
         (state.button.inaccessibleAncestor && !inactiveKnownPromotionAncestor)) reject('dismiss button is not unique, native and actionable inside the promotion');
     const type = state.button.typeAttribute;
     // Native LinkedIn's close button omits type. It is safe only without any associated/ancestor form.
@@ -1759,7 +1766,7 @@ function readDismissiblePromotionStateInPage({dialogSelector, buttonSelector, co
       if (waitForButton) return false;
       reject('known promotion dismiss button is not yet active and painted');
     }
-    return {action: 'dismiss', publicContentCount: contents.length};
+    return {action: 'dismiss', dismissLink, publicContentCount: contents.length};
   }
   if (contentHidden) {
     if (afterDismissal) return false;
@@ -1781,16 +1788,22 @@ async function prepareDismissiblePromotion(page, config, expectedUrl, timeout) {
     }
     const before = await page.evaluate(readDismissiblePromotionStateInPage, argument);
     if (before.action === 'none') return {status: 'not-present', nativeClicks: 0, ...normalized, url: expectedUrl};
-    if (Date.now() >= deadline) throw new Error('native preparation deadline exceeded before click');
+    if (Date.now() >= deadline) throw new Error('native preparation deadline exceeded before dismissal');
     assertPageFocusAllowed(page);
-    await page.locator(normalized.buttonSelector).click({timeout: remaining()});
-    if (page.url() !== expectedUrl) throw new Error('URL changed after click');
+    const dismissal = page.locator(normalized.buttonSelector);
+    // 站点的浮动导航有时覆盖关闭链接，使用它原生支持的键盘激活。
+    if (before.dismissLink) await dismissal.press('Enter', {timeout: remaining()});
+    else await dismissal.click({timeout: remaining()});
+    const staysOnPage = () => page.url() === expectedUrl || (before.dismissLink && page.url() === `${expectedUrl}#`);
+    if (!staysOnPage()) throw new Error('URL changed after dismissal');
+    const afterArgument = {...argument, afterDismissal: true, allowEmptyFragment: before.dismissLink};
     const ready = await page.waitForFunction(readDismissiblePromotionStateInPage,
-      {...argument, afterDismissal: true}, {timeout: remaining(), polling: 100});
+      afterArgument, {timeout: remaining(), polling: 100});
     await ready?.dispose?.();
-    const after = await page.evaluate(readDismissiblePromotionStateInPage, {...argument, afterDismissal: true});
-    if (!after || after.action !== 'none' || page.url() !== expectedUrl) throw new Error('public content did not become readable');
-    return {status: 'dismissed', nativeClicks: 1, ...normalized, url: expectedUrl};
+    const after = await page.evaluate(readDismissiblePromotionStateInPage, afterArgument);
+    if (!after || after.action !== 'none' || !staysOnPage()) throw new Error('public content did not become readable');
+    return {status: 'dismissed', nativeClicks: 1, ...(before.dismissLink ? {nativeActivation: 'keyboard-enter'} : {}),
+      ...normalized, url: page.url()};
   } catch (error) {
     assertPageFocusAllowed(page);
     let details;
@@ -2763,6 +2776,28 @@ async function waitForHoverPointer(page, targetConfig, timeout, prepareClickText
     preparation: {text: prepareClickText || '', clicked: prepared}})}`);
 }
 
+async function leaveEditingFocusForHover(page, targetConfig) {
+  for (let step = 0; step <= 8; step += 1) {
+    const editing = await page.evaluate(() => {
+      let active = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      return Boolean(active?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]'));
+    });
+    if (editing !== true) return step;
+    if (step === 8) throw new Error('悬浮测试准备失败：原生 Tab 导航后焦点仍在编辑区');
+    assertPageFocusAllowed(page);
+    if (step === 0 && targetConfig) {
+      const point = await page.evaluate(findHoverTextPointInPage, targetConfig);
+      const passiveText = point && await page.evaluate(({x, y}) => {
+        const hit = document.elementFromPoint(x, y);
+        return Boolean(hit && !hit.closest('a,button,input,textarea,select,[role="button"],[role="link"],[contenteditable]:not([contenteditable="false"])'));
+      }, point);
+      if (passiveText === true) {assertPageFocusAllowed(page); await page.mouse.click(point.x, point.y); continue;}
+    }
+    await page.keyboard.press('Tab');
+  }
+}
+
 async function toggleHover(page, target, targetConfig, expectedCount, timeout, attempt, prepareClickText) {
   const {selector, index} = targetConfig;
   assertPageFocusAllowed(page); await target.scrollIntoViewIfNeeded();
@@ -2790,6 +2825,8 @@ async function toggleHover(page, target, targetConfig, expectedCount, timeout, a
   });
   // 还原译文会改变布局，宿主也可能继续滚动或播放入场动画。固定等待后取外框
   // 坐标会落到空白容器；按键前等待真实原文行稳定并保持命中，按键只发送一次。
+  // 有些站点自动聚焦搜索框。先可信点击可命中的非交互正文或原生 Tab 导航，保留产品的输入保护。
+  await leaveEditingFocusForHover(page, targetConfig);
   const point = await waitForHoverPointer(page, targetConfig, timeout, prepareClickText);
   const {x, y} = point;
   assertPageFocusAllowed(page); await page.keyboard.down('Control');
@@ -3711,8 +3748,14 @@ async function main() {
       reportProgress(`页面预滚动已完成：${args.prepareScrollSelector}`);
     }
     if (args.prepareDismissiblePromotion) {
-      // 实站可能在早期准备后才激活推广；正常预滚动后有界等候，再检查唯一安全关闭动作。
-      await page.waitForTimeout(Math.min(2000, args.timeout));
+      const {dialogSelector, waitForDialogMs} = args.prepareDismissiblePromotion;
+      if (waitForDialogMs) {
+        // 有些可选弹窗由异步脚本在页面准备后挂载。
+        await page.locator(dialogSelector).first().waitFor({state: 'visible', timeout: Math.min(waitForDialogMs, args.timeout)})
+          .catch(error => {if (error.name !== 'TimeoutError') throw error;});
+      } else {
+        await page.waitForTimeout(Math.min(2000, args.timeout));
+      }
       runtimeDiagnostics.setPhase(`${args.case}/${args.mode}/dismissible-promotion`);
       promotionPreparation = {status: 'started', ...args.prepareDismissiblePromotion};
       promotionPreparation = await prepareDismissiblePromotion(page, args.prepareDismissiblePromotion, args.url, args.timeout);
@@ -4155,6 +4198,7 @@ module.exports = {
   beginCoverageCompletionPass,
   verifyCoverageUnchanged,
   isNaturalLanguageText,
+  leaveEditingFocusForHover,
   newestFile,
   reconcileForbiddenContractState,
   findHoverTextPointInPage,

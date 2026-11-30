@@ -1,13 +1,14 @@
 /**
  * @file src/core/site-adaptation/compiler.ts
  * 文件职责：将网站适配 JSON 编译为既有候选引擎使用的适配器，并组合内置与用户规则。
- * 主要内容：展开单层模板、匹配域名和路径并执行自定义整条覆盖；内置 Mastodon 发现应用外壳正文，man7 授予手册准备能力，BBC 保护纯署名图注，Facebook 核验帖子控件，X 保护 GIF 播放器标签；用户覆盖与停用会撤销内置能力。
+ * 主要内容：编译精确元素禁译覆盖及其动态属性依赖，展开单层模板、匹配域名和路径并执行自定义整条覆盖；内置 Mastodon 发现应用外壳正文，man7 授予手册准备能力，BBC 保护纯署名图注，Facebook 核验帖子控件，X 保护 GIF 播放器标签以及跨正文与全节点范围的侧边栏/用户名/@handle/时间戳/浏览量；用户覆盖与停用会撤销内置能力。
  * 模块边界：仅匹配 URL 与声明内容边界，不注入脚本或样式，不监听页面生命周期。
  */
 
 import {isLiteralLabel, isLiteralToken} from './literalLabel';
 import {withBbcCreditCaptionProtection} from './bbcCreditCaption';
 import {withXGifLabelProtection} from './xGifLabel';
+import {withXProtectedChrome} from './xProtectedChrome';
 import {withFacebookPublicPostDialogLabelProtection} from './facebookPublicPostDialogLabel';
 import {withFacebookPublicPostReplySummaryProtection} from './facebookPublicPostReplySummary';
 import {withFacebookPublicPostControlsProtection} from './facebookPublicPostControls';
@@ -23,7 +24,7 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
     const selectors = [
         ...(recipe.content ?? []).flatMap((content) => content.css),
         ...(recipe.protect ?? []), ...(recipe.exclude ?? []), ...(recipe.watchIgnore ?? []),
-        ...(recipe.omit ?? []), ...(recipe.literalLabels ?? []), ...(recipe.literalTokens ?? []),
+        ...(recipe.forceTranslate ?? []), ...(recipe.omit ?? []), ...(recipe.literalLabels ?? []), ...(recipe.literalTokens ?? []),
     ];
     const structuralPseudos = new Set(['is', 'where', 'not', 'nth-child', 'nth-last-child',
         'nth-of-type', 'nth-last-of-type', 'first-child', 'last-child', 'only-child',
@@ -82,7 +83,7 @@ function resolveRecipe(pack: SiteRulePack, rule: SiteRule): SiteRecipe {
     const content = unique([...(rule.content ?? []), ...(profile?.content ?? [])],
         (item: SiteContentRule) => JSON.stringify([item.css, item.resolve ?? 'self', item.atomic ?? true, item.splitOnBr ?? false, item.key ?? '']));
     const result: SiteRecipe = {mode: rule.mode ?? profile?.mode ?? 'augment', content};
-    for (const key of ['protect', 'exclude', 'watchIgnore', 'omit', 'literalLabels', 'literalTokens'] as const) {
+    for (const key of ['protect', 'exclude', 'watchIgnore', 'forceTranslate', 'omit', 'literalLabels', 'literalTokens'] as const) {
         result[key] = [...new Set([...(profile?.[key] ?? []), ...(rule[key] ?? [])])];
     }
     return result;
@@ -94,7 +95,7 @@ export function resolveSiteRule(pack: SiteRulePack, rule: SiteRule): SiteRule {
     const recipe = resolveRecipe(pack, rule);
     const resolved: SiteRule = {...standalone, mode: recipe.mode};
     // JSON 的可选列表应省略空值，展开后的规则也能通过相同解析边界。
-    for (const key of ['content', 'protect', 'exclude', 'watchIgnore', 'omit', 'literalLabels', 'literalTokens'] as const) {
+    for (const key of ['content', 'protect', 'exclude', 'watchIgnore', 'forceTranslate', 'omit', 'literalLabels', 'literalTokens'] as const) {
         if (recipe[key]!.length) Object.assign(resolved, {[key]: recipe[key]});
         else delete resolved[key];
     }
@@ -128,9 +129,9 @@ function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter
             selector: content.css, match: content.resolve, atomic: content.atomic, splitOnBr: content.splitOnBr,
             reason: content.key ?? `${rule.id}:content`,
         })),
-        prune: [{selector: [...recipe.exclude!, ...recipe.omit!], reason: `${rule.id}:exclude`}],
+        prune: [{selector: [...new Set([...recipe.exclude!, ...recipe.omit!])], reason: `${rule.id}:exclude`}],
         // 排除区域也必须进入文本保护，避免祖先候选的快照包含被裁剪子树。
-        keepOriginal: [{selector: [...recipe.protect!, ...recipe.exclude!, ...recipe.omit!], reason: `${rule.id}:protect`}],
+        keepOriginal: [{selector: [...new Set([...recipe.protect!, ...recipe.exclude!, ...recipe.omit!])], reason: `${rule.id}:protect`}],
         omitFromTranslation: [{selector: recipe.omit!, reason: `${rule.id}:omit`}],
         mutationExclude: [{selector: recipe.watchIgnore!, reason: `${rule.id}:watch-ignore`}],
     });
@@ -140,6 +141,7 @@ function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter
     return {
         ...adapter,
         allScopes: rule.allScopes,
+        forceTranslate: recipe.forceTranslate,
         get observedAttributes(): string[] | null {
             if (observedAttributes === undefined) observedAttributes = getSiteRuleObservedAttributes(recipe);
             return observedAttributes;
@@ -171,7 +173,7 @@ export function compileSiteRulePack(pack: SiteRulePack): TranslationSiteAdapter[
     return pack.rules.map((rule) => compileRule(pack, rule));
 }
 
-/** 公开页实测结构的窄例外；不赋予 JSON 规则取消任意 no-translate 保护的能力。 */
+/** 公开页实测结构的窄例外；通用规则只通过 forceTranslate 显式覆盖指定元素的禁译标记。 */
 function* discoverMastodonApplicationShellTargets(root: Node, {url}: AdapterContext): Iterable<Element> {
     if (url.hostname !== 'mastodon.social' || !/^\/@[^/]+(?:\/\d+)?\/?$/u.test(url.pathname)) return;
     const document = root.nodeType === 9 ? root as Document : root.ownerDocument;
@@ -208,6 +210,8 @@ export function composeSiteAdapters(builtinPack: SiteRulePack, settings: SiteAda
     if (bbc) adapters.set('bbc-news', withBbcCreditCaptionProtection(bbc));
     const x = adapters.get('x');
     if (x) adapters.set('x', withXGifLabelProtection(x));
+    const xChrome = adapters.get('x-protected-chrome');
+    if (xChrome) adapters.set('x-protected-chrome', withXProtectedChrome(xChrome));
     const facebook = adapters.get('facebook-public-post');
     if (facebook) adapters.set('facebook-public-post', withFacebookPublicPostControlsProtection(
         withFacebookPublicPostReplySummaryProtection(withFacebookPublicPostDialogLabelProtection(facebook))));

@@ -21,6 +21,26 @@ const source = readFileSync(resolve(languageDir, fileName), 'utf8');
 const resourceCommit = '70d3d901033a579e32a5bf5e6af14555f0d140bb';
 
 describe('embedded language columns', () => {
+    it('keeps the unavailable menu layout title and preview labels without native sidebar or editing copy', () => {
+        for (const language of Object.keys(extensionBundles) as Array<keyof typeof extensionBundles>) {
+            const original = extensionBundles[language].messages;
+            const projected = currentUserscriptLanguageBundle(language).messages;
+            for (const key of ['settings.interface.popupLayout.label', 'settings.interface.popupLayout.modules.translation.label']) {
+                expect(projected[key]).toBe(original[key]);
+            }
+            expect(projected['sidepanel.scope.label']).toBeUndefined();
+            expect(projected['settings.interface.popupLayout.handleAria']).toBeUndefined();
+        }
+    });
+    it('omits the extension popup support description while keeping support labels used in settings', () => {
+        for (const language of Object.keys(extensionBundles) as Array<keyof typeof extensionBundles>) {
+            const original = extensionBundles[language].messages;
+            const projected = currentUserscriptLanguageBundle(language).messages;
+            expect(original['popup.donationDescription']).toBeTruthy();
+            expect(projected).not.toHaveProperty('popup.donationDescription');
+            expect(projected['popup.donationTitle']).toBe(original['popup.donationTitle']);
+        }
+    });
     it('omits unavailable local video ASR labels while retaining extension dictionaries', () => {
         expect(zhCNMessages).not.toHaveProperty('video.aiLocalHint');
         for (const language of Object.keys(extensionBundles) as Array<keyof typeof extensionBundles>) {
@@ -194,15 +214,36 @@ describe('standalone default message provider', () => {
 });
 
 describe('userscript remote UI language data', () => {
-    it('keeps native manga filter labels in extension locales without adding them to userscript bundles', () => {
-        const nativeLabels=['未绘制译文','查看全文','复制全文'];
-        for(const language of Object.keys(extensionBundles) as (keyof typeof extensionBundles)[]){
-            const original=extensionBundles[language],projected=currentUserscriptLanguageBundle(language);
-            for(const source of nativeLabels){expect(original.legacyText[source]).toBeTruthy();expect(projected.legacyText).not.toHaveProperty(source);}
-            for(const source of ['复制全部','原文对照','漫画文字'])expect(projected.legacyText[source]).toBe(original.legacyText[source]);
-            for(const source of nativeLabels)expect(original.legacyText[source]).toBeTruthy();
+    it('keeps document workbench copy in the extension and shared editing copy in the userscript', () => {
+        const documentCopy = [
+            '文档换一种语言，阅读依然流畅',
+            '文件在本地解析，文字发送至所选服务。',
+            '重新翻译会替换现有译文和人工校订。你也可以返回并先下载当前结果。',
+        ];
+        for (const source of documentCopy) {
+            expect(extensionBundles['en-US'].legacyText[source]).toBeTruthy();
+            expect(UI_LANGUAGE_BUNDLES['en-US'].legacyText).not.toHaveProperty(source);
         }
-        for(const source of nativeLabels)expect(UI_LANGUAGE_BUNDLES['en-US'].legacyText).not.toHaveProperty(source);
+        expect(UI_LANGUAGE_BUNDLES['en-US'].legacyText['校订译文']).toBe(extensionBundles['en-US'].legacyText['校订译文']);
+    });
+    it('keeps native manga filters and model preparation in extension locales', () => {
+        const nativeLabels = [
+            '未绘制译文', '查看全文', '复制全文', '识别阿拉伯语图片文字', '识别希伯来语图片文字',
+            '需要准备阿拉伯语和英语识别资源，约 4.6 MB。复杂画面另需约 197 MB 的文字清除资源，已下载资源可重复使用。',
+            '需要准备希伯来语和英语识别资源，约 3.5 MB。复杂画面另需约 197 MB 的文字清除资源，已下载资源可重复使用。',
+        ];
+        for (const language of Object.keys(extensionBundles) as (keyof typeof extensionBundles)[]) {
+            const original = extensionBundles[language];
+            const projected = currentUserscriptLanguageBundle(language);
+            for (const source of nativeLabels) {
+                expect(original.legacyText[source]).toBeTruthy();
+                expect(Object.hasOwn(projected.legacyText, source)).toBe(false);
+            }
+            for (const source of ['复制全部', '原文对照', '漫画文字']) {
+                expect(projected.legacyText[source]).toBe(original.legacyText[source]);
+            }
+        }
+        for (const source of nativeLabels) expect(Object.hasOwn(UI_LANGUAGE_BUNDLES['en-US'].legacyText, source)).toBe(false);
     });
     it('keeps native sidebar messages in extension locales and omits them from every userscript locale', () => {
         expect(extensionChinese['sidepanel.title']).toBeTruthy();
@@ -215,6 +256,24 @@ describe('userscript remote UI language data', () => {
             expect(Object.keys(projected.messages).some(key => key.startsWith('sidepanel.'))).toBe(false);
             expect(projected.messages['translationCenter.manage']).toBe(original.messages['translationCenter.manage']);
             expect(original.messages['sidepanel.title']).toBeTruthy();
+        }
+    });
+    it('omits browser language pack preparation copy from userscript bundles', () => {
+        const prefix = 'settings.services.chromePreparation.';
+        expect(extensionChinese[`${prefix}action`]).toBeTruthy();
+        expect(Object.keys(zhCNMessages).some(key => key.startsWith(prefix))).toBe(false);
+        for (const language of Object.keys(extensionBundles) as (keyof typeof extensionBundles)[]) {
+            expect(extensionBundles[language].messages[`${prefix}action`]).toBeTruthy();
+            expect(Object.keys(currentUserscriptLanguageBundle(language).messages).some(key => key.startsWith(prefix))).toBe(false);
+        }
+    });
+    it('omits extension-only local translation model management copy from userscript bundles', () => {
+        const prefix = 'settings.localTranslation.';
+        expect(extensionChinese[`${prefix}hunyuan3`]).toBeTruthy();
+        expect(Object.keys(zhCNMessages).some(key => key.startsWith(prefix))).toBe(false);
+        for (const language of Object.keys(extensionBundles) as (keyof typeof extensionBundles)[]) {
+            expect(extensionBundles[language].messages[`${prefix}hunyuan3`]).toBeTruthy();
+            expect(Object.keys(currentUserscriptLanguageBundle(language).messages).some(key => key.startsWith(prefix))).toBe(false);
         }
     });
     it('keeps the complete settings notice aligned with the shared locale source', () => {
@@ -341,7 +400,7 @@ describe('userscript remote UI language data', () => {
         vi.resetModules();
         try {
             const {default: standalone, createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const {transformWithEsbuild} = await import('vite');
+            const {transformWithEsbuild} = await import('vite-userscript');
             const provider = await import('@/userscript/defaultMessageData');
             const encoding = await import('@/userscript/dataEncoding');
             expect(provider.readDefaultMessageKeys()).toBeUndefined();
@@ -646,6 +705,19 @@ describe('userscript remote UI language data', () => {
         } finally {register.mockRestore();}
     });
 
+    it('registers a verified remote language for this page even when GM refuses its offline cache write', async () => {
+        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__', {});
+        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__', {'fr-FR': fileName});
+        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_RESOURCE_COMMIT__', resourceCommit);
+        const setValue=vi.fn(async()=>{throw new Error('GM quota exceeded');});
+        const xmlHttpRequest=vi.fn(async()=>({status:200,statusText:'OK',responseText:source}));
+        globalThis.GM={async getValue(){return null;},setValue,xmlHttpRequest};
+        const loader=await import('@/userscript/uiLanguageBundles'),core=await import('@/src/core/i18n');
+        await expect(loader.ensureUiLanguageBundle('fr-FR')).resolves.toBe(true);
+        expect(core.hasUiLanguageBundle('fr-FR')).toBe(true);expect(setValue).toHaveBeenCalledOnce();expect(xmlHttpRequest).toHaveBeenCalledOnce();
+        await expect(loader.ensureUiLanguageBundle('fr-FR')).resolves.toBe(true);expect(xmlHttpRequest).toHaveBeenCalledOnce();
+    });
+
     it('shares concurrent loads and rerenders once after availability, while unsupported languages render once', async () => {
         let resolveCache!: (value: unknown) => void;
         globalThis.GM = {async getValue() {return new Promise(resolve => {resolveCache = resolve;});}, xmlHttpRequest() {throw new Error('unexpected request');}};
@@ -667,6 +739,18 @@ describe('userscript remote UI language data', () => {
         await expect(loader.ensureUiLanguageBundle('ko-KR')).resolves.toBe(false);
         expect(unsupported).toHaveBeenCalledTimes(1);
     });
+    it('shares the local language update decode across two different language loads', async () => {
+        const languages=['fr-FR','ja-JP'] as const;
+        const resources=Object.fromEntries(languages.map(language=>[language,`${language}.fixture.json`]));
+        const getValue=vi.fn(async(key:string)=>UI_LANGUAGE_BUNDLES[key.includes('ja-JP')?'ja-JP':'fr-FR']);
+        globalThis.GM={getValue,xmlHttpRequest(){throw Error('unexpected network request');}};
+        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__',{});
+        vi.stubGlobal('__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__',resources);
+        const loader=await import('@/userscript/uiLanguageBundles'),core=await import('@/src/core/i18n');
+        expect(await Promise.all(languages.map(language=>loader.ensureUiLanguageBundle(language)))).toEqual([true,true]);
+        expect(getValue).toHaveBeenCalledTimes(2);
+        for(const language of languages)expect(core.translate('learning.panelLoadError',language)).toBe(currentUserscriptLanguageBundle(language).messages['learning.panelLoadError']);
+    });
 
     it.each(['http', 'invalid-resource', 'invalid-compressed'] as const)('rejects %s resources without registering them', async kind => {
         vi.stubGlobal('__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__', kind === 'invalid-compressed'
@@ -687,4 +771,46 @@ describe('userscript remote UI language data', () => {
         } finally {warn.mockRestore();}
     });
 
+});
+
+describe('userscript excludes unreachable native ASR translations', () => {
+    it.each(['en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const)('preserves extension and shared config labels for %s', language => {
+        const extension = extensionBundles[language];
+        const original = JSON.stringify(extension);
+        const current = currentUserscriptLanguageBundle(language);
+        const excluded = [
+        "识别方式",
+        "本机服务地址",
+        "使用本机已启动的 vLLM 接口（仅限 127.0.0.1 / [::1]，模型固定为 Qwen/Qwen3-ASR-1.7B）；开始识别时才发送音频，不自动回退 Whisper。",
+        "请在设置中切换识别方式",
+        "字幕配置尚未安全加载，请稍后重试",
+        "原生转写模型与请求不一致",
+        "识别配置已改变，请重新请求 AI 字幕",
+        "本机转写选择、地址或语言已改变，请重新请求 AI 字幕",
+        "本机转写仍在进行，请等待当前音频窗口完成",
+        "原生转写需要 PCM16 音频",
+        "原生模型由本机服务管理，不通过浏览器下载",
+        "原生转写地址必须是本机回环地址，不接受凭据、远程地址或额外路径",
+        "原生转写需要不超过30秒的16kHz单声道PCM16数据",
+        "原生转写PCM16数据无效",
+        "原生转写响应为空",
+        "原生转写响应超过大小限制",
+        "原生转写源语言必须是ISO 639-1代码或auto",
+        "原生转写响应缺少text字符串",
+        "原生转写超时",
+        "识别设置已更改，请重新请求 AI 字幕"
+];
+        for (const text of excluded) {
+            expect(extension.legacyText[text], text).toBeTruthy();
+            expect(Object.hasOwn(current.legacyText, text)).toBe(false);
+        }
+        for (const text of ['语音识别方式', '本机语音识别地址', '浏览器内 Whisper', '本机 Qwen3 ASR']) {
+            expect(current.legacyText[text]).toBe(extension.legacyText[text]);
+            expect(current.legacyText[text]).toBeTruthy();
+        }
+        const pattern = "^原生转写服务返回HTTP (\\d+)$";
+        expect([...extension.legacyPatterns.early, ...extension.legacyPatterns.late].some(([source]) => source === pattern)).toBe(true);
+        expect([...current.legacyPatterns.early, ...current.legacyPatterns.late].some(([source]) => source === pattern)).toBe(false);
+        expect(JSON.stringify(extension)).toBe(original);
+    });
 });

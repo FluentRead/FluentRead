@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/hlsAudioRuntime.ts
  * 文件职责：将当前 X 视频的 HLS 音轨或完整 MP4 接入浏览器音频解码，为完整字幕提供 16 kHz PCM。
- * 主要内容：按已确认的媒体身份选择候选，优先音频主清单并恢复元数据中的低码率 MP4，对发现、读取、解码失败进行有界重试，校验音轨时长并解码为单声道 PCM。
+ * 主要内容：按媒体 ID、兄弟缩略图与推文 ID 唯一映射精准选择当前视频候选，扩容有界 LRU 缓存避免信息流淘汰，提高清单恢复并发并以零拷贝缓冲和按比例时长容差兼容 AudioContext/webkitAudioContext 与默认采样率回退，解码为单声道 PCM。
  * 模块边界：不修改用户 video 的播放状态；解码资源仅属于本次读取，页面切换或取消后必须释放。
  */
 import {hasMp4AudioTrack, isXMediaUrl, readBoundedMediaResponse, readXHlsAudio} from './hlsAudio';
@@ -9,24 +9,95 @@ import {isXVideoMediaVariantUrl} from './xVideoSubtitleData';
 import {resampleToWhisperAudio} from '../transcription';
 import {buildVideoAiSubtitleVideoKey, type VideoAiSubtitleCacheSource} from '../transcriptionCache';
 
+type AudioContextConstructor = new (contextOptions?: AudioContextOptions) => AudioContext;
+
+const TWEET_ID_PATTERN = /^\d{5,24}$/;
+const X_MEDIA_ID_PATTERN = /(?:ext_tw_video|amplify_video|tweet_video)(?:_thumb)?\/(\d+)/;
+const MAX_MANIFEST_CACHE = 48;
+const MAX_MEDIA_CACHE = 256;
+
+function extractXMediaId(url: string): string | undefined {
+    return url.match(X_MEDIA_ID_PATTERN)?.[1];
+}
+
+function extractTweetId(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    if (TWEET_ID_PATTERN.test(value)) return value;
+    return value.match(/\/status\/(\d{5,24})(?:\/|$)/)?.[1];
+}
+
+function resolveDomThumbnailMediaId(video: HTMLMediaElement): string | undefined {
+    let scope = video.parentElement;
+    for (let depth = 0; scope && depth < 6; depth += 1, scope = scope.parentElement) {
+        const videos = scope.querySelectorAll('video');
+        if (videos.length !== 1 || videos[0] !== video) break;
+        for (const image of scope.querySelectorAll<HTMLImageElement>('img[src]')) {
+            const id = extractXMediaId(image.src);
+            if (id) return id;
+        }
+        for (const node of scope.querySelectorAll<HTMLElement>('[style*="background"]')) {
+            const id = extractXMediaId(node.getAttribute('style')!);
+            if (id) return id;
+        }
+    }
+    return undefined;
+}
+
+function resolveDomTweetId(video: HTMLMediaElement): string | undefined {
+    const post = typeof video.closest === 'function' ? video.closest('article') : null;
+    if (!post) return undefined;
+    for (const link of post.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+        const id = extractTweetId(link.getAttribute('href')!);
+        if (id) return id;
+    }
+    return undefined;
+}
+
+function withinDurationTolerance(expectedMs: number, actualMs: number): boolean {
+    const toleranceMs = Math.min(3_500, Math.max(1_000, expectedMs * 0.06));
+    return Math.abs(actualMs - expectedMs) <= toleranceMs;
+}
+
+function createDecodeAudioContext(): AudioContext | null {
+    const AudioContextCtor = globalThis.AudioContext
+        || (globalThis as typeof globalThis & {webkitAudioContext?: AudioContextConstructor}).webkitAudioContext;
+    if (!AudioContextCtor) return null;
+    try {
+        return new AudioContextCtor({sampleRate: 16_000});
+    } catch {
+        return new AudioContextCtor();
+    }
+}
+
 export class XHlsAudioReader {
     private readonly manifests = new Map<string, string>();
     private readonly media = new Map<string, number>();
+    private readonly tweetMedia = new Map<string, Set<string>>();
 
-    rememberMedia(url: string, bitrate?: unknown): void {
+    rememberMedia(url: string, bitrate?: unknown, tweetId?: unknown): void {
         if (!isXVideoMediaVariantUrl(url)) return;
         this.media.set(url, typeof bitrate === 'number' && Number.isFinite(bitrate) && bitrate > 0 ? bitrate : Infinity);
-        if (this.media.size > 96) this.media.delete(this.media.keys().next().value!);
+        if (this.media.size > MAX_MEDIA_CACHE) this.media.delete(this.media.keys().next().value!);
+        if (typeof tweetId === 'string' && TWEET_ID_PATTERN.test(tweetId)) {
+            const id = extractXMediaId(url)!;
+            let group = this.tweetMedia.get(tweetId);
+            if (!group) {
+                group = new Set<string>();
+                this.tweetMedia.set(tweetId, group);
+                if (this.tweetMedia.size > MAX_MEDIA_CACHE) this.tweetMedia.delete(this.tweetMedia.keys().next().value!);
+            }
+            group.add(id);
+        }
     }
 
     remember(url: string, text: string): void {
         if (!isXMediaUrl(url) || !/\.m3u8(?:\?|$)/i.test(url)
             || text.length > 1_000_000 || !text.trim().startsWith('#EXTM3U')) return;
         this.manifests.set(url, text);
-        if (this.manifests.size > 16) this.manifests.delete(this.manifests.keys().next().value!);
+        if (this.manifests.size > MAX_MANIFEST_CACHE) this.manifests.delete(this.manifests.keys().next().value!);
     }
 
-    reset(): void { this.manifests.clear(); this.media.clear(); }
+    reset(): void { this.manifests.clear(); this.media.clear(); this.tweetMedia.clear(); }
 
     private async recoverManifest(urls: string[], signal: AbortSignal): Promise<void> {
         if (urls.every(url => this.manifests.has(url))) return;
@@ -46,11 +117,12 @@ export class XHlsAudioReader {
                         if (scope.signal.aborted) return;
                         this.remember(url, new TextDecoder().decode(bytes));
                     } catch {
-                        // 两路发现让一个旧 URL 卡住时，其他当前媒体清单仍有机会恢复。
+                        // 并行发现让一个旧 URL 卡住时，其他当前媒体清单仍有机会恢复。
                     }
                 }
             };
-            await Promise.all([worker(), worker()]);
+            const workers = Math.min(3, pending.length);
+            await Promise.all(Array.from({length: workers}, worker));
         } finally {
             clearTimeout(timer);
             signal.removeEventListener('abort', abort);
@@ -58,11 +130,17 @@ export class XHlsAudioReader {
         }
     }
 
-    async read(video: HTMLVideoElement, signal: AbortSignal, identity?: VideoAiSubtitleCacheSource): Promise<Float32Array | null> {
-        const mediaId = (url: string) => url.match(/(?:ext_tw_video|amplify_video|tweet_video)(?:_thumb)?\/(\d+)/)?.[1];
+    async read(video: HTMLMediaElement, signal: AbortSignal, identity?: VideoAiSubtitleCacheSource): Promise<Float32Array | null> {
         const identityKey = identity ? buildVideoAiSubtitleVideoKey(identity) : null;
-        const sourceId = mediaId(video.currentSrc || video.src) || mediaId(video.poster)
-            || (identityKey?.startsWith('media:') ? identityKey.slice('media:'.length) : undefined);
+        const tweetId = extractTweetId(identity?.tweetId) || extractTweetId(identity?.statusUrl)
+            || extractTweetId(identity?.tweetUrl) || resolveDomTweetId(video);
+        const mappedTweetIds = tweetId ? this.tweetMedia.get(tweetId) : undefined;
+        const tweetMediaId = mappedTweetIds?.size === 1 ? mappedTweetIds.values().next().value : undefined;
+        const sourceId = extractXMediaId(video.currentSrc || video.src)
+            || extractXMediaId((video as HTMLVideoElement).poster || '')
+            || (identityKey?.startsWith('media:') ? identityKey.slice('media:'.length) : undefined)
+            || resolveDomThumbnailMediaId(video)
+            || tweetMediaId;
         // 首页并行预加载多个视频，MSE 地址不能复制。页面桥只捕获 Fetch/XHR
         // 文本响应，浏览器直接加载或 arraybuffer 清单需要从资源时序补读。
         // 有媒体 ID 时只读取这一组；没有 ID 时仍要求唯一候选，避免识别其他帖子。
@@ -74,14 +152,14 @@ export class XHlsAudioReader {
             video.currentSrc || video.src,
             ...performance.getEntriesByType('resource').map(entry => entry.name),
         ])].filter(url => isXMediaUrl(url) && /\.(?:m3u8|mp4)(?:\?|$)/i.test(url)
-            && (!sourceId || mediaId(url) === sourceId));
-        const groups = new Set(urls.map(url => mediaId(url) || new URL(url).pathname.split('/').slice(0, -1).join('/')));
+            && (!sourceId || extractXMediaId(url) === sourceId));
+        const groups = new Set(urls.map(url => extractXMediaId(url) || new URL(url).pathname.split('/').slice(0, -1).join('/')));
         if (groups.size !== 1 || signal.aborted) return null;
         await this.recoverManifest(urls.filter(url => /\.m3u8(?:\?|$)/i.test(url)), signal);
         // MSE 只暴露 blob 地址；在唯一媒体组明确时使用已捕获清单，拒绝猜测多个推荐视频。
         const priority = (text: string) => /#EXT-X-MEDIA:.*TYPE=AUDIO/.test(text) ? 0 : /#EXT-X-STREAM-INF:/.test(text) ? 1 : 2;
         const hlsCandidates: [string, string | null][] = [...this.manifests].reverse()
-            .filter(([url]) => !sourceId || mediaId(url) === sourceId).sort((a, b) => priority(a[1]!) - priority(b[1]!));
+            .filter(([url]) => !sourceId || extractXMediaId(url) === sourceId).sort((a, b) => priority(a[1]!) - priority(b[1]!));
         const mp4Candidates: [string, string | null][] = urls.filter(url => /\.mp4(?:\?|$)/i.test(url))
             .sort((a, b) => (this.media.get(a) ?? Infinity) - (this.media.get(b) ?? Infinity))
             .slice(0, 3).map(url => [url, null]);
@@ -90,7 +168,7 @@ export class XHlsAudioReader {
         const firstHls = hlsCandidates.shift();
         const firstMp4 = mp4Candidates.shift();
         const candidates = [...(firstHls ? [firstHls] : []), ...(firstMp4 ? [firstMp4] : []), ...hlsCandidates, ...mp4Candidates].slice(0, 6);
-        const ids = new Set(candidates.map(([url]) => mediaId(url) || new URL(url).pathname.split('/').slice(0, -1).join('/')));
+        const ids = new Set(candidates.map(([url]) => extractXMediaId(url) || new URL(url).pathname.split('/').slice(0, -1).join('/')));
         if (ids.size !== 1 || signal.aborted) return null;
         // 主清单提供音频 rendition；不能因为高清纯视频子清单更新更晚就优先选择它。
         // 同类清单保留新版本优先，读取或解码失败后继续尝试同媒体的其他清单。
@@ -113,10 +191,11 @@ export class XHlsAudioReader {
                     const result = text !== null ? await readXHlsAudio(url, text, scope.signal, fetch)
                         : await this.readMp4(url, video.duration, scope.signal);
                     if (!result || signal.aborted || scope.signal.aborted) continue;
-                    if (Number.isFinite(video.duration) && Math.abs(result.durationMs - video.duration * 1000) > 1000) continue;
-                    context = new AudioContext({sampleRate: 16_000});
+                    if (Number.isFinite(video.duration) && !withinDurationTolerance(video.duration * 1000, result.durationMs)) continue;
+                    context = createDecodeAudioContext();
+                    if (!context) return null;
                     const decoded = await Promise.race([
-                        context.decodeAudioData(result.bytes.buffer as ArrayBuffer),
+                        context.decodeAudioData(result.bytes.buffer),
                         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('音轨解码超时')), 10_000); }),
                         new Promise<never>((_, reject) => {
                             cancelDecode = () => reject(new Error('音轨解码已取消'));
@@ -124,7 +203,7 @@ export class XHlsAudioReader {
                         }),
                     ]);
                     if (signal.aborted || scope.signal.aborted) return null;
-                    if (decoded.numberOfChannels === 0 || Math.abs(decoded.duration * 1000 - result.durationMs) > 1000) continue;
+                    if (decoded.numberOfChannels === 0 || !withinDurationTolerance(result.durationMs, decoded.duration * 1000)) continue;
                     const channels = Array.from({length: decoded.numberOfChannels}, (_, index) => decoded.getChannelData(index));
                     const pcm = resampleToWhisperAudio(channels, decoded.sampleRate, 16_000);
                     if (pcm.length > 0) return pcm;
@@ -153,7 +232,7 @@ export class XHlsAudioReader {
         }
     }
 
-    private async readMp4(url: string, duration: number, signal: AbortSignal): Promise<{bytes: Uint8Array; durationMs: number} | null> {
+    private async readMp4(url: string, duration: number, signal: AbortSignal): Promise<{bytes: Uint8Array<ArrayBuffer>; durationMs: number} | null> {
         if (signal.aborted || !Number.isFinite(duration) || duration <= 0 || duration > 20 * 60) return null;
         const scope = new AbortController();
         const abort = () => scope.abort();

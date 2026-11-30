@@ -66,12 +66,17 @@ function encodedDataBytes(source: string, decoder = 'decodeUserscriptData'): Uin
 }
 
 // Observe the existing production decoder inside real consumer builds, retaining its complete implementation.
-function observeDataDecoder(): import('vite').Plugin {
+function observeDataDecoder(): import('vite-userscript').Plugin {
     return {name: 'observe-userscript-data-decoder', enforce: 'pre', transform(code, id) {
         if (id !== resolve(process.cwd(), 'userscript/dataEncoding.ts')) return null;
-        const declaration = 'export function decodeUserscriptData(value: string): Uint8Array {';
-        expect(code.split(declaration)).toHaveLength(2);
-        return code.replace(declaration, declaration + '\n globalThis.__observeUserscriptDataDecode(value);');
+        const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true);
+        const declarations = source.statements.filter(ts.isFunctionDeclaration)
+            .filter(declaration => declaration.name?.text === 'decodeUserscriptData' && declaration.body);
+        expect(declarations).toHaveLength(1);
+        const [decoder] = declarations;
+        const position = decoder.body!.getStart(source) + 1;
+        const input = decoder.parameters[0].name.getText(source);
+        return code.slice(0, position) + `\n globalThis.__observeUserscriptDataDecode(${input});` + code.slice(position);
     }};
 }
 
@@ -90,8 +95,8 @@ async function bundledCommonjsOwner(entry: string, files: Record<string, string>
             mkdirSync(resolve(file, '..'), {recursive: true});
             writeFileSync(file, source);
         }
-        const {build} = await import('vite');
-        const configured = (userscriptConfig as import('vite').UserConfig).build!;
+        const {build} = await import('vite-userscript');
+        const configured = (userscriptConfig as unknown as import('vite-userscript').UserConfig).build!;
         const result = await build({root: process.cwd(), configFile: false, publicDir: false, logLevel: 'silent',
             build: {...configured, write: false, outDir: resolve(fixture, 'unused-output'),
                 lib: {entry: entryPath, name: 'CommonjsOwnerFixture', formats: ['iife']},
@@ -523,7 +528,7 @@ describe('userscript bundled library notices', () => {
         } finally {vi.unstubAllEnvs();vi.resetModules();}
     }, 30_000);
 
-    it('standalone shares the icon notice only when the complete identical terms follow', async () => {
+    it('standalone shares icon and DeepLX terms only when the complete identical terms follow', async () => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-icons-shared-mit-'));
         vi.stubEnv('FLUENTREAD_USERSCRIPT_STANDALONE', '1');
         vi.stubEnv('FLUENTREAD_USERSCRIPT_GREASYFORK_SOURCE', '0');
@@ -549,6 +554,18 @@ describe('userscript bundled library notices', () => {
             expect(wrapped).toContain('Copyright (c) Second owner');
             expect(standaloneWrap('entry', 'bootstrap')).toContain(iconLicense);
             expect(standaloneWrap('entry', 'bootstrap', 'Shared MIT permission and warranty terms for the references above:')).toContain(iconLicense);
+
+            const transport = readFileSync(resolve(process.cwd(), 'src/platform/http/deeplxRuntime.ts'), 'utf8');
+            const inline = transport.slice(transport.indexOf('/*! @license'), transport.indexOf('\n\nimport'));
+            const entry = `PRECEDING_CODE;${inline}FOLLOWING_CODE;`;
+            const withTransport = standaloneWrap(entry, 'BOOTSTRAP_SENTINEL', notices);
+            expect(withTransport).toContain('PRECEDING_CODE;\nFOLLOWING_CODE;');
+            expect(normalize(withTransport.replaceAll('[Shared MIT terms below]', terms))).toContain(normalize(inline));
+            expect(withTransport.indexOf('@deeplx/core')).toBeLessThan(withTransport.indexOf(terms));
+            expect(withTransport.split(terms)).toHaveLength(2);
+            expect(standaloneWrap(entry, 'bootstrap')).toContain(entry);
+            const alteredEntry = entry.replace('FITNESS FOR A PARTICULAR PURPOSE', 'FITNESS FOR A SPECIFIC PURPOSE');
+            expect(standaloneWrap(alteredEntry, 'bootstrap', notices)).toContain(alteredEntry);
         } finally {vi.unstubAllEnvs();vi.resetModules();rmSync(fixture, {recursive: true, force: true});}
     }, 30_000);
 
@@ -650,12 +667,12 @@ describe('userscript inline CSS compression', () => {
     const plugin = createUserscriptInlineCssCompressionPlugin(root);
     const transform = (code: string, moduleId = id) => Reflect.apply((plugin.transform as {handler: Function}).handler, {}, [code, moduleId]);
 
-    it('standalone uses the existing compact codec without changing decoded CSS', () => {
+    it('standalone uses the existing compact codec without changing decoded CSS', async () => {
         const css = '.sample::after{content:"中文 🦦";margin:1px}\n'.repeat(100);
         const code = `export default ${JSON.stringify(css)};`;
         const standard = transform(code);
         const compactPlugin = createUserscriptInlineCssCompressionPlugin(root, true, true);
-        const compact = Reflect.apply((compactPlugin.transform as {handler: Function}).handler, {}, [code, id]) as {code:string};
+        const compact = await Reflect.apply((compactPlugin.transform as {handler: Function}).handler, {}, [code, id]) as {code:string};
         expect(standard.code).toContain('~85:');
         expect(compact.code).toContain('~91:');
         const [before] = encodedDataBytes(standard.code), [after] = encodedDataBytes(compact.code);
@@ -664,7 +681,7 @@ describe('userscript inline CSS compression', () => {
         expect(gunzipSync(after).toString('utf8')).toBe(css);
     });
 
-    it('restores each inline CSS resource observed at userscript startup without changing decoded bytes', () => {
+    it('restores each inline CSS resource observed at userscript startup without changing decoded bytes', async () => {
         const files = [
             'src/features/page-notice/content/notice.css', 'src/ui/styles/translation-loading-indicator.css',
             'src/features/section-translation/content/reminder.css', 'src/features/section-translation/content/picker.css',
@@ -674,12 +691,32 @@ describe('userscript inline CSS compression', () => {
         for (const file of files) {
             const css = readFileSync(resolve(root, file), 'utf8'), source = `export default ${JSON.stringify(css)};`, cssId = `${resolve(root, file)}?inline`;
             const standard = transform(source, cssId) as {code:string}|null;
-            const encoded = Reflect.apply((compact.transform as {handler: Function}).handler, {}, [source, cssId]) as {code:string}|null;
+            const encoded = await Reflect.apply((compact.transform as {handler: Function}).handler, {}, [source, cssId]) as {code:string}|null;
             if (!standard || !encoded) {expect(encoded).toBe(standard); continue;}
             const [before] = encodedDataBytes(standard.code), [after] = encodedDataBytes(encoded.code);
             expect(after.length, file).toBeLessThanOrEqual(before.length);
             expect(gunzipSync(after), file).toEqual(gunzipSync(before));
             expect(gunzipSync(after).toString('utf8'), file).toBe(css);
+        }
+    });
+
+    it('retains the compact baseline when the standalone CSS candidate is larger', async () => {
+        vi.resetModules();
+        const gzip = await import('@/userscript/buildGzip');
+        const candidate = vi.spyOn(gzip, 'gzipLargeStandaloneUserscriptData')
+            .mockImplementation(async input => gzipSync(input, {level: 0}));
+        try {
+            const {createUserscriptInlineCssCompressionPlugin: create} = await import('@/userscript/inlineCssPlugin');
+            const css = '.sample{color:var(--theme)}\n'.repeat(180);
+            const code = `export default ${JSON.stringify(css)};`;
+            const compact = create(root, true, true);
+            const result = await Reflect.apply((compact.transform as {handler: Function}).handler, {}, [code, id]) as {code: string};
+            const [bytes] = encodedDataBytes(result.code);
+            expect(candidate).toHaveBeenCalledOnce();
+            expect(Buffer.from(bytes)).toEqual(gzipUserscriptBuildData(Buffer.from(css), undefined, true));
+        } finally {
+            candidate.mockRestore();
+            vi.resetModules();
         }
     });
 
@@ -737,7 +774,7 @@ describe('authoritative site catalogs with an external pinned data asset', () =>
         try {
             vi.resetModules();
             const {createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const {transformWithEsbuild} = await import('vite');
+            const {transformWithEsbuild} = await import('vite-userscript');
             const plugin = createPlugin();
             const resolveId = typeof plugin.resolveId === 'function' ? plugin.resolveId : plugin.resolveId!.handler;
             const load = typeof plugin.load === 'function' ? plugin.load : plugin.load!.handler;
@@ -796,7 +833,7 @@ describe('userscript browser shim injection', () => {
             }
         }
     });
-    it.each(Object.keys(pinnedLanguageFiles) as Array<keyof typeof extensionBundles>)('keeps the published %s resource while deriving every current supported override', language => {
+    it.each(Object.keys(pinnedLanguageFiles) as Array<keyof typeof UI_LANGUAGE_BUNDLES>)('keeps the published %s resource while deriving every current supported override', language => {
         const original = extensionBundles[language], baseline = UI_LANGUAGE_BUNDLES[language];
         const before = JSON.stringify(baseline), originalBefore = JSON.stringify(original);
         const current = currentUserscriptLanguageBundle(language), update = createUserscriptLanguageUpdate(current, baseline);
@@ -805,7 +842,8 @@ describe('userscript browser shim injection', () => {
         for (const [source, value] of Object.entries(current.legacyText)) expect(mergedLegacy[source]).toBe(value);
         const materialSources = new Set(Object.keys(learningMaterialLegacyText[language as keyof typeof learningMaterialLegacyText]));
         for (const source of materialSources) expect(current.legacyText).not.toHaveProperty(source);
-        const materialPatterns = learningMaterialPatterns.map(({pattern}) => pattern);
+        // Native ASR is extension-only, like learning-material operations; all other patterns retain exact order.
+        const materialPatterns = [...learningMaterialPatterns.map(({pattern}) => pattern), '^原生转写服务返回HTTP (\\d+)$'];
         for (const phase of ['early', 'late'] as const) {
             expect(current.legacyPatterns[phase]).toEqual(original.legacyPatterns[phase].filter(([source]) => !materialPatterns.includes(source)));
         }
@@ -868,7 +906,12 @@ describe('userscript browser shim injection', () => {
         }
         const subtitleAppearanceKeys = Object.keys(extension).filter(key => key.startsWith('video.appearance.'));
         expect(subtitleAppearanceKeys).toHaveLength(8);
-        for (const key of subtitleAppearanceKeys) {
+        const learningAppearanceKeys = Object.keys(extension).filter(key => key.startsWith('video.learningAppearance.'));
+        expect(learningAppearanceKeys).toHaveLength(19);
+        const subtitleExportKeys = Object.keys(extension).filter(key => key.startsWith('video.export'));
+        expect(subtitleExportKeys).toHaveLength(11);
+        expect(subtitleExportKeys).toContain('video.exportFormat');
+        for (const key of [...subtitleAppearanceKeys, ...learningAppearanceKeys, ...subtitleExportKeys]) {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
@@ -878,7 +921,14 @@ describe('userscript browser shim injection', () => {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
-        for (const key of ['popup.compact.translate', 'popup.compact.restore', 'popup.displayMode.bilingual', 'popup.displayMode.translationOnly', 'popup.displayMode.googleBilingualOnly']) {
+        const subtitleModeShortcutKeys = Object.keys(extension).filter(key => key.startsWith('video.modeShortcut.') && key !== 'video.modeShortcut.title');
+        expect(subtitleModeShortcutKeys).toHaveLength(30);
+        for (const key of subtitleModeShortcutKeys) {
+            expect(extension[key]).toBeTruthy();
+            expect(Object.hasOwn(projected, key)).toBe(false);
+        }
+        expect(projected['video.modeShortcut.title']).toBe(extension['video.modeShortcut.title']);
+        for (const key of ['popup.compact.translate', 'popup.compact.restore', 'popup.displayMode.bilingual', 'popup.displayMode.translationOnly']) {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
@@ -889,7 +939,16 @@ describe('userscript browser shim injection', () => {
         const readerDialogKeys = ['waitingTranslation', 'crossPageContext', 'fullPassage', 'closePassage'].map(name => `document.pdfReading.${name}`);
         const safariPermissionKeys = Object.keys(extension).filter(key => key.startsWith('safari.freePool.'));
         expect(safariPermissionKeys).toHaveLength(8);
-        const sidepanelKeys = ['title', 'openCenter', 'keyboardHint', 'openError', 'settingsError', 'startupError'].map(name => `sidepanel.${name}`);
+        const browserPreparationKeys = Object.keys(extension).filter(key => key.startsWith('settings.services.chromePreparation.'));
+        expect(browserPreparationKeys).toContain('settings.services.chromePreparation.action');
+        const localTranslationKeys = Object.keys(extension).filter(key => key.startsWith('settings.localTranslation.'));
+        expect(localTranslationKeys).toContain('settings.localTranslation.hunyuan3');
+        const sidepanelKeys = ['title', 'openCenter', 'keyboardHint', 'openError', 'settingsError', 'startupError',
+            'scope.label', 'scope.tab', 'scope.window', 'scope.description'].map(name => `sidepanel.${name}`);
+        const toolbarKeys = ['click.label', 'click.description', 'click.popup', 'click.translate', 'openPopup', 'title.default', 'title.translate'].map(name => `toolbar.${name}`);
+        expect(Object.keys(extension).filter(key => key.startsWith('toolbar.')).sort()).toEqual([...toolbarKeys].sort());
+        const popupLayoutEditingKeys = Object.keys(extension).filter(key => key.startsWith('settings.interface.popupLayout.')
+            && key !== 'settings.interface.popupLayout.label' && !key.startsWith('settings.interface.popupLayout.modules.'));
         const popupOnlyKeys = Object.keys(extension).filter(key => key.startsWith('popup.aiContext.status.') || key.startsWith('popup.aiContext.description.')
             || key.startsWith('popup.quickSettings.') || key.startsWith('popup.quickTranslation.'));
         const pageFontKeys = Object.keys(extension).filter(key => key.startsWith('popup.pageFont.'));
@@ -897,11 +956,13 @@ describe('userscript browser shim injection', () => {
             'hint', 'loading', 'unavailable', 'readError', 'changeError', 'retry'].map(name => `popup.pageFont.${name}`);
         expect([...pageFontKeys].sort()).toEqual([...expectedPageFontKeys].sort());
         expect(Object.keys(projected).filter(key => key.startsWith('popup.pageFont.'))).toEqual([]);
-        for (const key of [...diagnosticKeys, ...readerDialogKeys, ...safariPermissionKeys, ...sidepanelKeys, ...pageFontKeys, ...popupOnlyKeys]) {
+        for (const key of [...diagnosticKeys, ...readerDialogKeys, ...safariPermissionKeys, ...browserPreparationKeys, ...localTranslationKeys,
+            ...sidepanelKeys, ...toolbarKeys, ...popupLayoutEditingKeys, ...pageFontKeys, ...popupOnlyKeys]) {
             expect(extension[key]).toBeTruthy();
             expect(Object.hasOwn(projected, key)).toBe(false);
         }
         expect(Object.hasOwn(projected, 'popup.donationButton')).toBe(false);
+        expect(Object.hasOwn(projected, 'popup.donationDescription')).toBe(false);
         expect(projected['popup.aiContext.how']).toBeTruthy();
         expect(projected['popup.aiContext.settingsTitle']).toBeTruthy();
         expect(extension['document.config.loadFailed']).toBeTruthy();
@@ -914,13 +975,34 @@ describe('userscript browser shim injection', () => {
         }
         const extensionOnlyUndoKeys = ['learning.collection.undoExtensionNotice'];
         for (const key of extensionOnlyUndoKeys) expect(Object.hasOwn(projected,key)).toBe(false);
-        const retainedKeys = Object.keys(extension).filter(key => !extensionOnlyUndoKeys.includes(key) && !key.startsWith('informationHighlight.')
+        const cloudUpgradeKeys = Object.keys(extension).filter(key => key.startsWith('settings.cloud.e2ee.')
+            || key.startsWith('settings.cloud.learning.')
+            || key.startsWith('settings.cloud.autoSync.')
+            || key.startsWith('video.localMedia.')
+            || key.startsWith('writing.')
+            || key.startsWith('inputWriting.writing.')
+            || key.startsWith('document.xlsx.'));
+        expect(cloudUpgradeKeys.length).toBeGreaterThan(0);
+        for (const key of cloudUpgradeKeys) {
+            expect(extension[key]).toBeTruthy();
+            expect(Object.hasOwn(projected, key)).toBe(false);
+        }
+        const privacyLogKeys = Object.keys(extension).filter(key => key.startsWith('privacy.log.'));
+        expect(privacyLogKeys.length).toBeGreaterThan(0);
+        for (const key of privacyLogKeys) {
+            expect(extension[key]).toBeTruthy();
+            expect(Object.hasOwn(projected, key)).toBe(false);
+        }
+        const retainedKeys = Object.keys(extension).filter(key => !extensionOnlyUndoKeys.includes(key) && !cloudUpgradeKeys.includes(key) && !privacyLogKeys.includes(key) && !key.startsWith('informationHighlight.') && !key.startsWith('dictionary.') && !key.startsWith('scenarioPresets.') && !key.startsWith('commandPalette.')
             && (!key.startsWith('learning.collection.speech') || key === 'learning.collection.speechFailed')
-            && !noticeKeys.includes(key) && !learningKeys.includes(key) && !readingAnnotationKeys.includes(key) && !subtitleAppearanceKeys.includes(key) && !videoAsrKeys.includes(key) && !readerRecoveryKeys.includes(key)
+            && !noticeKeys.includes(key) && !learningKeys.includes(key) && !readingAnnotationKeys.includes(key) && !subtitleAppearanceKeys.includes(key) && !learningAppearanceKeys.includes(key) && !subtitleExportKeys.includes(key) && !videoAsrKeys.includes(key) && !subtitleModeShortcutKeys.includes(key) && !readerRecoveryKeys.includes(key)
             && !diagnosticKeys.includes(key) && !readerDialogKeys.includes(key)
             && key !== 'video.nativeFullscreenHint'
-            && !safariPermissionKeys.includes(key) && !sidepanelKeys.includes(key) && !pageFontKeys.includes(key) && !popupOnlyKeys.includes(key)
-            && key !== 'popup.donationButton' && key !== 'popup.compact.translate' && key !== 'popup.compact.restore' && !key.startsWith('popup.displayMode.'));
+            && !browserPreparationKeys.includes(key)
+            && !localTranslationKeys.includes(key)
+            && !safariPermissionKeys.includes(key) && !sidepanelKeys.includes(key) && !toolbarKeys.includes(key) && !pageFontKeys.includes(key) && !popupOnlyKeys.includes(key)
+            && !popupLayoutEditingKeys.includes(key)
+            && key !== 'popup.donationButton' && key !== 'popup.donationDescription' && key !== 'popup.compact.translate' && key !== 'popup.compact.restore' && !key.startsWith('popup.displayMode.'));
         expect(Object.keys(projected)).toHaveLength(retainedKeys.length);
         for (const key of retainedKeys) expect(projected[key]).toBe(extension[key]);
         expect(projected['contextMenu.translateSelection']).toBeTruthy();
@@ -957,6 +1039,26 @@ describe('userscript browser shim injection', () => {
             '@/src/features/vocabulary/ui/public/nested', '@/src/features/vocabulary/ui/VocabularyBook.vue']) {
             expect(boundary.test(path)).toBe(false);
         }
+    });
+    it('builds extension dictionary UI imports as inert userscript components without loading workers', async () => {
+        const {build} = await import('vite-userscript');
+        const entry = '\0dictionary-ui-boundary';
+        const result = await build({root: process.cwd(), configFile: false, publicDir: false, logLevel: 'silent',
+            resolve: {alias: userscriptAliases},
+            plugins: [{name: 'dictionary-ui-boundary-fixture', resolveId: id => id === entry ? id : null,
+                load: id => id === entry ? `import settings from './DictionaryWorkspaceSettings.vue'; import tools from './DictionaryCardTools.vue'; export default [settings.render(), tools.render()];` : null}],
+            build: {write: false, minify: false, target: 'es2018', rollupOptions: {input: entry, preserveEntrySignatures: 'strict', output: {format: 'cjs'}}}});
+        const [output] = Array.isArray(result) ? result : [result];
+        if (!('output' in output)) throw new Error('Expected a dictionary UI boundary build output');
+        const chunk = output.output.find(item => item.type === 'chunk');
+        if (!chunk || chunk.type !== 'chunk') throw new Error('Expected a dictionary UI boundary build chunk');
+        const runtime = {exports: {}};
+        runInNewContext(chunk.code, {module: runtime, exports: runtime.exports});
+        expect(runtime.exports).toEqual([null, null]);
+        const ids = Object.keys(chunk.modules);
+        expect(ids.some(id => id.endsWith('/userscript/dictionaryUi.ts'))).toBe(true);
+        expect(ids.some(id => /Dictionary(?:WorkspaceSettings|CardTools)\.vue|importWorker/u.test(id))).toBe(false);
+        expect(Object.keys(userscriptMessages(extensionChinese)).some(key => key.startsWith('dictionary.'))).toBe(false);
     });
     it('pins each remote language file to a commit containing exactly its built contents', () => {
         const defines = (userscriptConfig as {define: Record<string, string>}).define;
@@ -1053,7 +1155,7 @@ describe('userscript browser shim injection', () => {
                 file === resourcePath ? staleSource : nativeRead(file, options)) as typeof readFileSync);
             vi.resetModules();
             const {createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const {transformWithEsbuild} = await import('vite');
+            const {transformWithEsbuild} = await import('vite-userscript');
             const plugin = createPlugin();
             const resolveId = typeof plugin.resolveId === 'function' ? plugin.resolveId : plugin.resolveId!.handler;
             const load = typeof plugin.load === 'function' ? plugin.load : plugin.load!.handler;
@@ -1142,7 +1244,7 @@ describe('userscript browser shim injection', () => {
             const defines = (standalone as {define: Record<string, string>}).define;
             const plugin = createPlugin() as unknown as {resolveId: (source: string, importer: string) => string; load: (id: string) => Promise<string>};
             const source = await plugin.load(plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts')));
-            const {transformWithEsbuild} = await import('vite');
+            const {transformWithEsbuild} = await import('vite-userscript');
             const provider = await import('@/userscript/defaultMessageData');
             const compiled = await transformWithEsbuild(source, 'standalone-chinese.js', {format: 'cjs', target: 'es2018'});
             const realm = {module: {exports: {} as {zhCNMessages: Record<string, string>}}, require: (id: string) => {
@@ -1188,7 +1290,7 @@ describe('userscript browser shim injection', () => {
         try {
             vi.resetModules();
             const {default: standalone, createUserscriptCatalogCompressionPlugin: createPlugin} = await import('@/userscript/vite.config');
-            const config = standalone as import('vite').UserConfig;
+            const config = standalone as unknown as import('vite-userscript').UserConfig;
             const entry = resolve(fixture, 'entry.mjs');
             writeFileSync(entry, [
                 'import {ensureUiLanguageBundle} from "@/userscript/uiLanguageBundles";',
@@ -1196,9 +1298,9 @@ describe('userscript browser shim injection', () => {
                 'import {translate,translateLegacyText,hasUiLanguageBundle} from "@/src/core/i18n";',
                 'globalThis.languageOwner={ensureUiLanguageBundle,readDefaultMessageKeys,translate,translateLegacyText,hasUiLanguageBundle};',
             ].join('\n'));
-            const {build} = await import('vite');
+            const {build} = await import('vite-userscript');
             const result = await build({root: process.cwd(), configFile: false, publicDir: false, logLevel: 'silent',
-                plugins: [createPlugin()], resolve: config.resolve, define: config.define,
+                plugins: [createPlugin() as unknown as import('vite-userscript').Plugin], resolve: config.resolve, define: config.define,
                 build: {...config.build, write: false, outDir: resolve(fixture, 'unused-output'),
                     lib: {entry, name: 'LanguageOwner', formats: ['iife']},
                     rollupOptions: {output: {inlineDynamicImports: true}}}});
@@ -1314,7 +1416,7 @@ describe('userscript browser shim injection', () => {
             const encoded = encodedDataBytes(moduleSource!)[0];
             const original = JSON.parse(readFileSync(resolve(process.cwd(), `src/core/site-adaptation/catalog/${name}.json`), 'utf8'));
             expect(JSON.parse(gunzipSync(encoded).toString('utf8'))).toEqual(original);
-            const {transformWithEsbuild} = await import('vite');
+            const {transformWithEsbuild} = await import('vite-userscript');
             const compiled = await transformWithEsbuild(moduleSource!, 'offline-catalog.js', {format: 'cjs', target: 'es2018'});
             const inflate = vi.fn(inflateBundledFrancData), decode = vi.fn(decodeUserscriptData);
             const realm = {module: {exports: {} as {default: unknown}}, require: (id: string) => {
@@ -1384,7 +1486,7 @@ describe('userscript browser shim injection', () => {
 
     it('移除 userscript 不可达的字幕外观组件后才排除其专用读音文案', async () => {
         const {parse, compileScript} = await import('vue/compiler-sfc');
-        const {transformWithEsbuild} = await import('vite');
+        const {transformWithEsbuild} = await import('vite-userscript');
         const filename = resolve(process.cwd(), 'src/features/settings/ui/SettingsSections.vue');
         const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename});
         const source = compileScript(descriptor, {id: 'userscript-video-appearance-boundary'}).content;
@@ -1578,7 +1680,7 @@ describe('userscript lossless Unicode character data', () => {
         expect(entries).toHaveLength(46);
         // 提取前四组功能词原始字符串的摘要；按导出名排序，不依赖 module namespace 的枚举实现。
         expect(createHash('sha256').update(JSON.stringify(entries)).digest('hex'))
-            .toBe('998dc8f897b31a8b91eaaec8ffe4e563b513fe856a6f91d8d528209d90f15ca1');
+            .toBe('e2a6abd021fc205a54dd453226cd878fc3da518ee6000a4f39eb180b6385e9a1');
         const transformed = createPlugin().transform(readFileSync(wordDataPath, 'utf8'), wordDataPath)!;
         vi.stubGlobal('pako', {ungzip});
         try {
@@ -1954,7 +2056,7 @@ describe('standalone locked public and private suffix pure-data encoding', () =>
                 mkdirSync(resolve(packageRoot, 'dist/es6/src/data'), {recursive: true});
                 mkdirSync(resolve(fixture, 'userscript'), {recursive: true});
                 writeFileSync(resolve(fixture, 'package.json'), '{}');
-                writeFileSync(resolve(packageRoot, 'package.json'), JSON.stringify({name: 'tldts', version: '7.4.10'}));
+                writeFileSync(resolve(packageRoot, 'package.json'), JSON.stringify({name: 'tldts', version: '7.4.19'}));
                 writeFileSync(fixturePath, original);
                 const worker = mode === 'failure' ? "throw new Error('controlled worker failure');" : mode === 'corrupt'
                     ? "require('node:worker_threads').parentPort.postMessage(new Uint8Array([1, 2]));"
@@ -2074,8 +2176,8 @@ describe('standalone locked public and private suffix pure-data encoding', () =>
     }, 30_000);
 
     it.each([
-        ['new-version', {name: 'tldts', version: '7.4.11'}],
-        ['wrong-package', {name: 'tldts-icann', version: '7.4.10'}],
+        ['previous-version', {name: 'tldts', version: '7.4.10'}],
+        ['wrong-package', {name: 'tldts-icann', version: '7.4.19'}],
         ['missing-version', {name: 'tldts'}],
     ])('fails closed for %s before resolving or transforming its data module', (_label, manifest) => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-suffix-data-owner-'));
@@ -2084,7 +2186,7 @@ describe('standalone locked public and private suffix pure-data encoding', () =>
             const packageRoot = resolve(fixture, 'node_modules/tldts');
             mkdirSync(packageRoot, {recursive: true});
             writeFileSync(resolve(packageRoot, 'package.json'), JSON.stringify({...manifest, main: 'index.js'}));
-            expect(() => createPlugin(true, fixture)).toThrow('requires locked tldts 7.4.10');
+            expect(() => createPlugin(true, fixture)).toThrow('requires locked tldts 7.4.19');
         } finally {
             rmSync(fixture, {recursive: true, force: true});
         }
@@ -2110,7 +2212,7 @@ describe('standalone locked public and private suffix pure-data encoding', () =>
             const plugin = plugins.find(item => item.name === 'bundle-userscript-css')!;
             const entry = {type: 'chunk', isEntry: true, code: 'var suffixOwnerFixture = 1;', moduleIds: [dataPath]};
             await Reflect.apply(plugin.generateBundle!.handler, {}, [{}, {'entry.js': entry}]);
-            expect(entry.code).toContain('tldts 7.4.10 — MIT');
+            expect(entry.code).toContain('tldts 7.4.19 — MIT');
             expect(entry.code).toContain(originalLicense.trim());
             expect(entry.moduleIds).toEqual([dataPath]);
             expect(readFileSync(resolve(packageRoot, 'LICENSE'), 'utf8')).toBe(originalLicense);
@@ -2206,7 +2308,7 @@ describe('standalone About images at explicit use boundaries', () => {
     async function loadAccessors(decoder = vi.fn(inflateBundledFrancData), standalone = false) {
         const plugin = createUserscriptAboutImagesCompressionPlugin(root, true, standalone) as unknown as {load(id: string): string | Promise<string>};
         const source = await plugin.load(helperId);
-        const {transformWithEsbuild} = await import('vite');
+        const {transformWithEsbuild} = await import('vite-userscript');
         const compiled = await transformWithEsbuild(source, 'about-images-owner.js', {format: 'cjs', target: 'es2018'});
         const module = {exports: {} as {getSupportImageUrl(normal: string): string; getContactImageUrl(): string}};
         const decode = vi.fn(decodeUserscriptData);
@@ -2357,12 +2459,12 @@ describe('standalone About images at explicit use boundaries', () => {
         try {
             vi.resetModules();
             const {default: configuration} = await import('@/userscript/vite.config');
-            const config = configuration as import('vite').UserConfig;
-            const plugin = (config.plugins as import('vite').Plugin[]).find(item => item.name === 'compress-standalone-about-images');
+            const config = configuration as unknown as import('vite-userscript').UserConfig;
+            const plugin = (config.plugins as import('vite-userscript').Plugin[]).find(item => item.name === 'compress-standalone-about-images');
             expect(plugin).toBeDefined();
             const entryPath = resolve(fixture, 'entry.mjs');
             writeFileSync(entryPath, 'import {getSupportImageUrl,getContactImageUrl} from "@/src/app/options/aboutImages"; globalThis.aboutImagesOwner={getSupportImageUrl,getContactImageUrl};');
-            const {build} = await import('vite');
+            const {build} = await import('vite-userscript');
             const result = await build({root, configFile: false, publicDir: false, logLevel: 'silent',
                 plugins: [plugin!], resolve: config.resolve,
                 build: {...config.build, write: false, outDir: resolve(fixture, 'unused-output'),
@@ -2394,7 +2496,7 @@ describe('standalone About images at explicit use boundaries', () => {
             }
             api.getSupportImageUrl('other-normal-url');api.getContactImageUrl();
             expect(decode).not.toHaveBeenCalled();
-            const bootstrapPlugin = (config.plugins as import('vite').Plugin[]).find(item => item.name === 'bundle-userscript-css') as unknown as {
+            const bootstrapPlugin = (config.plugins as import('vite-userscript').Plugin[]).find(item => item.name === 'bundle-userscript-css') as unknown as {
                 generateBundle: {handler: Function};
             };
             await Reflect.apply(bootstrapPlugin.generateBundle.handler, {emitFile: vi.fn()}, [{}, {'entry.js': chunk}]);
@@ -2434,7 +2536,7 @@ describe('standalone service brand paths at actual icon use', () => {
         return result.source;
     }
     async function loadAccessors(decoder = vi.fn(inflateBundledFrancData), source = positiveSource()) {
-        const {transformWithEsbuild} = await import('vite');
+        const {transformWithEsbuild} = await import('vite-userscript');
         const compiled = await transformWithEsbuild(source, 'service-brands-owner.js', {format: 'cjs', target: 'es2018'});
         const module = {exports: {} as BrandApi};
         const decode = vi.fn(decodeUserscriptData), parse = vi.fn(JSON.parse), hostData = {controlledHostData: true};
@@ -2597,12 +2699,12 @@ describe('standalone service brand paths at actual icon use', () => {
         try {
             vi.resetModules();
             const {default: configuration} = await import('@/userscript/vite.config');
-            const config = configuration as import('vite').UserConfig;
-            const plugin = (config.plugins as import('vite').Plugin[]).find(item => item.name === 'compress-standalone-service-brand-icons');
+            const config = configuration as unknown as import('vite-userscript').UserConfig;
+            const plugin = (config.plugins as import('vite-userscript').Plugin[]).find(item => item.name === 'compress-standalone-service-brand-icons');
             expect(plugin).toBeDefined();
             const entryPath = resolve(fixture, 'entry.mjs');
             writeFileSync(entryPath, 'import {getServiceBrandIcon} from "@/src/ui/assets/serviceBrandIcons"; globalThis.serviceBrandOwner={getServiceBrandIcon};');
-            const {build} = await import('vite');
+            const {build} = await import('vite-userscript');
             const result = await build({root, configFile: false, publicDir: false, logLevel: 'silent', plugins: [plugin!, observeDataDecoder()], resolve: config.resolve,
                 build: {...config.build, write: false, outDir: resolve(fixture, 'unused-output'),
                     lib: {entry: entryPath, name: 'ServiceBrandOwner', formats: ['iife']}, rollupOptions: {output: {inlineDynamicImports: true}}}});
@@ -2681,10 +2783,10 @@ describe('standalone OpenAI transport build boundary', () => {
                 + `import {marker} from ${JSON.stringify(resolve(fixture, 'openai-compatible.ts'))};`
                 + `import rawOwner from ${JSON.stringify(`${owner}.ts?raw`)};`
                 + 'globalThis.vendorBoundaryFixture={model:createOpenAICompatible({name:"vendor-control",baseURL:"https://fixture.invalid/v1"})("vendor-control-model"),marker,rawOwner};';
-            const {build} = await import('vite');
-            const config = userscriptConfig as import('vite').UserConfig;
+            const {build} = await import('vite-userscript');
+            const config = userscriptConfig as unknown as import('vite-userscript').UserConfig;
             const result = await build({root, configFile: false, publicDir: false, logLevel: 'silent',
-                plugins: [createStandaloneOpenAITransportPlugin(), {name: 'controlled-vendor-consumer',
+                plugins: [createStandaloneOpenAITransportPlugin() as unknown as import('vite-userscript').Plugin, {name: 'controlled-vendor-consumer',
                     resolveId(id) { return id === entryPath ? id : null; }, load(id) { return id === entryPath ? entrySource : null; }}],
                 resolve: config.resolve, define: config.define,
                 build: {...config.build, write: false, outDir: resolve(fixture, 'unused-output'),
@@ -2727,8 +2829,8 @@ describe('standalone OpenAI transport build boundary', () => {
         try {
             vi.resetModules();
             const {default: configuration} = await import('@/userscript/vite.config');
-            const config = configuration as import('vite').UserConfig;
-            const plugin = (config.plugins as import('vite').Plugin[]).find(item => item.name === 'standalone-openai-transport');
+            const config = configuration as unknown as import('vite-userscript').UserConfig;
+            const plugin = (config.plugins as import('vite-userscript').Plugin[]).find(item => item.name === 'standalone-openai-transport');
             expect(Boolean(plugin)).toBe(lightweight);
             const callerSources = new Map(callers.map(id => {
                 const match = readFileSync(id, 'utf8').match(/import\s*\{translateWithOpenAICompatibleAiSdk\}\s*from\s*['"]([^'"]+)['"]/u);
@@ -2740,13 +2842,13 @@ describe('standalone OpenAI transport build boundary', () => {
             writeFileSync(entryPath, imports.map((source, i) => `import {translateWithOpenAICompatibleAiSdk as run${i}} from ${JSON.stringify(source)};`).join('\n')
                 + `\nglobalThis.openAIOwnerFixture=[${imports.map((_, i) => `run${i}`).join(',')}];`);
             const loadedCallers = new Set<string>();
-            const boundary: import('vite').Plugin = {name: 'controlled-openai-consumer', enforce: 'pre', load(id) {
+            const boundary: import('vite-userscript').Plugin = {name: 'controlled-openai-consumer', enforce: 'pre', load(id) {
                 if (callerSources.has(id)) { loadedCallers.add(id); return callerSources.get(id); }
                 // 共享编排另有独立合同测试；这里保留真实 execution.run 的可达性，且不替换任何 SDK 模块。
                 if (id === transport) return 'export function translateOpenAICompatible(call, execution) { return execution.run(call); } export const AI_SDK_MAX_RETRIES=2, AI_SDK_REQUEST_TIMEOUT_MS=120000;';
                 return null;
             }};
-            const {build} = await import('vite');
+            const {build} = await import('vite-userscript');
             const result = await build({root, configFile: false, publicDir: false, logLevel: 'silent',
                 plugins: [...(plugin ? [plugin] : []), boundary], resolve: config.resolve, define: config.define,
                 build: {...config.build, write: false, outDir: resolve(fixture, 'unused-output'),
@@ -2761,19 +2863,14 @@ describe('standalone OpenAI transport build boundary', () => {
             expect(chunk.moduleIds).toContain(transport);
             expect(chunk.moduleIds.includes(standaloneOwner)).toBe(lightweight);
             expect(chunk.moduleIds.includes(`${owner}.ts`)).toBe(!lightweight);
-            expect(chunk.moduleIds.includes(http)).toBe(lightweight);
-            const externalSDK = !lightweight && standalone === '0' && greasy === '1';
-            expect(chunk.imports.slice().sort()).toEqual(externalSDK ? ['@ai-sdk/openai-compatible', 'ai'] : []);
-            expect(chunk.moduleIds.some(id => /\/node_modules\/ai\/dist\//u.test(id))).toBe(!lightweight && !externalSDK);
-            expect(chunk.moduleIds.some(id => /\/node_modules\/@ai-sdk\/openai-compatible\/dist\//u.test(id))).toBe(!lightweight && !externalSDK);
-            if (lightweight) expect(chunk.moduleIds.filter(id => /\/node_modules\/(?:@ai-sdk\/|ai\/|zod\/)/u.test(id))).toEqual([]);
+            expect(chunk.moduleIds.includes(http)).toBe(true);
+            expect(chunk.imports).toEqual([]);
+            expect(chunk.moduleIds.filter(id => /\/node_modules\/(?:@ai-sdk\/|ai\/|zod\/)/u.test(id))).toEqual([]);
             const realm = {openAIOwnerFixture: undefined as Array<(call: unknown) => Promise<string>> | undefined,
                 window: {}, URL, URLSearchParams, Headers, Request, Response, AbortController, AbortSignal, TextDecoder, TextEncoder,
                 ReadableStream, WritableStream, TransformStream, fetch: forbiddenFetch,
                 Uint8Array, ArrayBuffer, Error, TypeError, DOMException, structuredClone, performance,
-                crypto: globalThis.crypto, setTimeout, clearTimeout, console,
-                // Greasy 的外部出口也使用安装的真实 SDK，只把固定 @require 的加载位置替换为内存对象。
-                FluentReadUserscriptVendor: externalSDK ? {ai: await import('ai'), openAICompatible: await import('@ai-sdk/openai-compatible')} : undefined};
+                crypto: globalThis.crypto, setTimeout, clearTimeout, console};
             runInNewContext(chunk.code, realm, {timeout: 5_000});
             const runs = realm.openAIOwnerFixture!;
             expect(runs).toHaveLength(imports.length);
@@ -2813,7 +2910,7 @@ describe('userscript appearance registry data owner', () => {
     const fixture=(skin='[{value:"skin"}]',font='[{value:"font"}]')=>`export const interfaceSkinOptions=${skin};export const interfaceFontOptions=${font};export const popupModuleOptions=[{value:"module"}];export const popupQuickFeatureOptions=[{value:"feature"}];`;
     function transformed(code=actualSource){const result=plugin().transform(code,id);expect(result).not.toBeNull();return result!.code;}
     async function execute(source:string){
-        const {transformWithEsbuild}=await import('vite');
+        const {transformWithEsbuild}=await import('vite-userscript');
         const compiled=await transformWithEsbuild(source,'appearance-owner.ts',{format:'cjs',target:'es2018'});
         const module={exports:{} as typeof originalAppearance},decode=vi.fn(inflateBundledFrancData),unrelated={unchanged:true};
         const realm={module,exports:module.exports,Uint8Array,atob,unrelated,require:(name:string)=>{
@@ -2832,7 +2929,7 @@ describe('userscript appearance registry data owner', () => {
         expect(ordered(api.interfaceFontOptions)).toEqual(ordered(originalAppearance.interfaceFontOptions));
         expect(ordered(api.popupModuleOptions)).toEqual(ordered(originalAppearance.popupModuleOptions));
         expect(ordered(api.popupQuickFeatureOptions)).toEqual(ordered(originalAppearance.popupQuickFeatureOptions));
-        expect(api.interfaceSkinOptions).toHaveLength(14);expect(api.interfaceFontOptions).toHaveLength(10);
+        expect(api.interfaceSkinOptions).toHaveLength(16);expect(api.interfaceFontOptions).toHaveLength(10);
         for(const skin of api.interfaceSkinOptions){expect(api.getInterfaceSkinOption(skin.value)).toBe(skin);expect(api.normalizeInterfaceSkin(skin.value)).toBe(skin.value);expect(api.interfaceSkinUsesContentHeight(skin.value)).toBe(originalAppearance.interfaceSkinUsesContentHeight(skin.value));}
         for(const font of api.interfaceFontOptions){expect(api.getInterfaceFontOption(font.value)).toBe(font);expect(api.normalizeInterfaceFont(font.value)).toBe(font.value);}
         for(const value of ['cheese','ocean','matcha','sakura','emoji','midnight','paper','aurora','arcade','sunset','unknown',null,1]){
@@ -2884,10 +2981,10 @@ describe('userscript appearance registry data owner', () => {
         vi.stubEnv('FLUENTREAD_USERSCRIPT_VENDOR_URL','https://fixture.invalid/vendor.js');vi.stubEnv('FLUENTREAD_USERSCRIPT_DATA_URL','https://fixture.invalid/data.js');
         const directory=mkdtempSync(resolve(tmpdir(),'fluentread-appearance-owner-'));
         try{
-            vi.resetModules();const {default:configuration}=await import('@/userscript/vite.config');const config=configuration as import('vite').UserConfig;
-            const selected=(config.plugins as import('vite').Plugin[]).find(item=>item.name==='standalone-settings-data');expect(selected).toBeDefined();
+            vi.resetModules();const {default:configuration}=await import('@/userscript/vite.config');const config=configuration as unknown as import('vite-userscript').UserConfig;
+            const selected=(config.plugins as import('vite-userscript').Plugin[]).find(item=>item.name==='standalone-settings-data');expect(selected).toBeDefined();
             const entry=resolve(directory,'entry.ts');writeFileSync(entry,'import * as appearance from "@/src/core/config/interfaceAppearance";globalThis.appearanceOwner=appearance;');
-            const {build}=await import('vite');const result=await build({root,configFile:false,publicDir:false,logLevel:'silent',plugins:[selected!,observeDataDecoder()],resolve:config.resolve,
+            const {build}=await import('vite-userscript');const result=await build({root,configFile:false,publicDir:false,logLevel:'silent',plugins:[selected!,observeDataDecoder()],resolve:config.resolve,
                 build:{...config.build,write:false,outDir:resolve(directory,'unused'),lib:{entry,name:'AppearanceOwner',formats:['iife']},rollupOptions:{output:{inlineDynamicImports:true}}}});
             const results=Array.isArray(result)?result:[result];if(results.length!==1||!('output' in results[0])||results[0].output.length!==1||results[0].output[0].type!=='chunk')throw Error('Expected one real appearance consumer chunk');
             const chunk=results[0].output[0];expect(chunk.imports).toEqual([]);expect(chunk.dynamicImports).toEqual([]);
@@ -2902,7 +2999,9 @@ describe('userscript appearance registry data owner', () => {
 describe('standalone immutable glossary and UI catalogs', () => {
     const targets = [
         ['src/core/glossary/builtins.ts', ['BUILTIN_GLOSSARIES']],
-        ['src/core/config/catalog.ts', ['localizedTargetLanguageLabels', 'multilingualTargetLanguageLabels', 'englishTargetLanguageLabels', 'currentModelIds', 'cloudCredentialLabels']],
+        ['src/core/config/catalog/targetLanguageLabels.ts', ['localizedTargetLanguageLabels', 'multilingualTargetLanguageLabels', 'englishTargetLanguageLabels']],
+        ['src/core/config/catalog/models.ts', ['currentModelIds']],
+        ['src/core/config/catalog/services.ts', ['cloudCredentialLabels']],
         ['src/core/config/featureServices.ts', ['featureServiceDefinitions']],
         ['src/core/config/videoSubtitleAppearance.ts', ['VIDEO_SUBTITLE_SKINS']],
         ['src/features/settings/model/chromeTranslationPreparation.ts', ['TEST_SAMPLES']],
@@ -2925,7 +3024,7 @@ describe('standalone immutable glossary and UI catalogs', () => {
         };
         expect(transform(false, true)).toBeNull();expect(transform(true, false)).toBeNull();
         const transformed = transform(true, true)!.code;
-        const {transformWithEsbuild} = await import('vite');
+        const {transformWithEsbuild} = await import('vite-userscript');
         async function readCatalog(source: string) {
             const ast = ts.createSourceFile(id, source, ts.ScriptTarget.Latest, true);
             const dataStatements = ast.statements.filter(statement => ts.isVariableStatement(statement) && statement.declarationList.declarations.some(declaration => (names as readonly string[]).includes(declaration.name.getText(ast)))).map(statement => statement.getText(ast)).join('\n');
@@ -2958,7 +3057,7 @@ describe('standalone shared AI timeout locale data', () => {
     const fixture = (chinese = '{message:"中文"}', table = '{"zh-CN":aiRequestTimeoutChineseMessages,"en-US":{message:"English"}}') =>
         `export const aiRequestTimeoutChineseMessages=${chinese};export const aiRequestTimeoutMessages=${table};`;
     it('restores every real locale with the same shared Chinese export identity and key order', async () => {
-        const {transformWithEsbuild} = await import('vite');
+        const {transformWithEsbuild} = await import('vite-userscript');
         const compiled = await transformWithEsbuild(transform(original).code, 'shared-timeout-catalog.ts', {format: 'cjs', target: 'es2018'});
         const module = {exports: {} as typeof import('@/src/core/i18n/messages/aiRequestTimeout')}, decode = vi.fn(inflateBundledFrancData);
         runInNewContext(compiled.code, {module, exports: module.exports, Uint8Array, atob, require: (name: string) => {

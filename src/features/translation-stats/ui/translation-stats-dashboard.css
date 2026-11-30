@@ -55,8 +55,8 @@
 .stats-page-size > span {
   padding-left: 2px;
   color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 750;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .stats-select-shell {
@@ -65,17 +65,17 @@
   gap: 8px;
   width: 220px;
   max-width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 4px 0 12px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--fr-radius-md, 10px);
   background: var(--surface);
 }
 
 .stats-select-shell:focus-within { border-color: var(--brand); }
 
 .stats-select-shell :deep(.fluentread-select .el-select__wrapper) {
-  min-height: 40px;
+  min-height: 38px;
   padding-left: 0;
   border: 0;
   background: transparent;
@@ -87,27 +87,27 @@
   grid-template-columns: repeat(3, minmax(60px, 1fr));
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--fr-radius-md, 10px);
   background: var(--surface-soft);
 }
 
 .stats-range button {
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--fr-radius-sm, 8px);
   color: var(--muted);
   background: transparent;
-  font-size: 11.5px;
-  font-weight: 750;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
-  transition: color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  transition: color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
 }
 
 .stats-range button.active {
   color: var(--brand-strong);
   background: var(--surface);
-  box-shadow: 0 2px 7px rgba(31, 40, 61, .08);
+  box-shadow: var(--fr-shadow-xs);
 }
 
 .stats-actions {
@@ -120,14 +120,14 @@
   min-height: 40px;
   padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--fr-radius-sm, 8px);
   color: var(--ink);
   background: var(--surface);
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+  transition: border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
 }
 
 .stats-button:hover:not(:disabled) {
@@ -166,7 +166,7 @@
   min-height: 20px;
   margin: 0 2px 14px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .stats-notice,
@@ -177,8 +177,8 @@
   gap: 8px;
   margin: 0 0 14px;
   padding: 9px 12px;
-  border-radius: 11px;
-  font-size: 11px;
+  border-radius: var(--fr-radius-sm, 8px);
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -191,9 +191,9 @@
   min-width: 0;
   padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--fr-card-radius, 12px);
   background: var(--surface);
-  box-shadow: 0 7px 22px rgba(31, 40, 61, .035);
+  box-shadow: var(--fr-card-shadow);
 }
 
 .stats-card strong,
@@ -203,8 +203,8 @@
 .stats-card-label {
   display: block;
   color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .stats-card-header {
@@ -221,13 +221,13 @@
   margin: 0;
   flex: none;
   font-size: 14px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .stats-card-header small {
   display: block;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .stats-section-title {
@@ -244,14 +244,16 @@
   justify-items: center;
   gap: 8px;
   padding: 44px 20px;
-  border: 1px dashed var(--line);
-  border-radius: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--fr-card-radius, 12px);
+  background: var(--surface);
+  box-shadow: var(--fr-card-shadow);
   color: var(--muted);
   text-align: center;
 }
 
-.stats-state strong { color: var(--ink); font-size: 14px; }
-.stats-state p { max-width: 420px; margin: 0; font-size: 11.5px; line-height: 1.6; }
+.stats-state strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+.stats-state p { max-width: 440px; margin: 0; font-size: 12px; line-height: 1.65; }
 .stats-state-empty { margin-top: 14px; }
 
 .stats-empty-icon {

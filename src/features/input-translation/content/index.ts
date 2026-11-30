@@ -1,21 +1,43 @@
 /**
  * @file src/features/input-translation/content/index.ts
- * 文件职责：实现网页输入框翻译 feature 的可注入生命周期，根据配置识别三连触发符、冻结请求所有权、调用后台并把译文安全提交回原控件或富文本编辑器。
- * 主要内容：相同译文保留原文且不重复展示；定义配置、依赖和 feature 契约，提供启用判断、配置键与替换/双语输出顺序写回，原生控件用原生 setter 与 input/change 事件写回，编辑宿主按光标文本度量推进三连序列并经 editableHost.ts 的原生编辑路径保留原文、清理触发符并写回；
- * 以请求 ID 复用共享 broker 取消，冻结实际服务的 AI 超时预算并给消息应答保留余量；提示与翻译并行启动，用 closed Shadow tooltip 提供取消、重试与恢复原文，首次同步定位、后续视口事件按帧合并并清理临时资源，防止失焦、编辑或配置变化后的迟到提交。
- * 模块边界：本文件拥有内容页事件与临时 UI，不直接调用 provider 或全局 browser API；sendMessage、Shadow UI、站点禁用和 generation 均由 composition root 注入，输入纯算法来自 inputBox.ts，编辑宿主度量与写回来自 editableHost.ts。
+ * 文件职责：实现网页输入框翻译 feature 的可注入生命周期，协调三连触发符（含中文输入法下的过程键、全角符号提交以及空行缩进/代码块护栏）与快捷键识别、局部选区翻译、冻结请求所有权、调用后台并把译文安全提交回原控件或富文本编辑器。
+ * 主要内容：转发 configKey 的契约与写回工具，通过 tooltipUi 复用单一 closed Shadow 状态提示并附带本地化目标语言标签，维护按元素隔离的动画类/计时器、按 (targetLanguage, outputMode) 索引的双语去重表、编辑代次、三连击与中文 IME 状态机、分类错误文案映射以及安全取消/恢复原文事务（富文本双语优先局部区间移除以保留格式）。
+ * 模块边界：本文件拥有内容页事件与请求编排，不直接调用 provider 或全局 browser API；配置键与底层写回由 configKey.ts 负责，Shadow 提示渲染由 tooltipUi.ts 负责，输入纯算法与上下文护栏来自 inputBox.ts，编辑宿主度量与写回来自 editableHost.ts。
  */
+
+import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
+import {services as translationServices} from '@/src/core/config/catalog';
+import {getMultilingualTargetLanguageLabel} from '@/src/core/config/catalog/targetLanguageLabels';
+import {
+    isInputBoxTranslationAIService,
+    matchesCustomInputBoxTranslationHotkey,
+    normalizeInputBoxTranslationOutputMode,
+    type InputBoxTranslationOutputMode,
+} from '@/src/core/config/inputTranslation';
+import {normalizeUiLanguage} from '@/src/core/i18n';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {TRANSLATION_CANCEL_MESSAGE_TYPE} from '@/src/services/translation/types';
-import type { ContentScriptContext } from 'wxt/utils/content-script-context';
-import type { ShadowRootContentScriptUi } from 'wxt/utils/content-script-ui/shadow-root';
-import {services as translationServices, servicesType} from '@/src/core/config/catalog';
-import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
-import {parseApiKeyRequirementKey} from '@/src/core/config/validation';
-import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compositeTranslation';
-import {normalizeUiLanguage, translateLegacyText} from '@/src/core/i18n';
-import {clampToVisualViewport, getSafeVisualViewportRect} from '@/src/platform/dom/visualViewport';
-import {normalizeInputBoxTranslationOutputMode, type InputBoxTranslationOutputMode} from '@/src/core/config/inputTranslation';
+import {
+    INPUT_MACHINE_PROVIDER_TIMEOUT_MS,
+    INPUT_TRANSLATION_RESPONSE_GRACE_MS,
+    INPUT_TRANSLATION_TIMEOUT_MS,
+    formatFormControlOutput,
+    inputBoxTranslationConfigKey,
+    isInputBoxTranslationEnabled,
+    setInputBoxText,
+    translateInputBox,
+    type InputTranslationContentConfig,
+    type InputTranslationContentDependencies,
+    type InputTranslationContentFeature,
+} from './configKey';
+import {
+    insertIntoEditableCaretState,
+    isSameEditableCaretState,
+    readEditableCaretState,
+    readEditablePrefixBeforeCaret,
+    replaceEditableText,
+    type EditableCaretState,
+} from './editableHost';
 import {
     canCommitInputBoxTranslation,
     getDeepActiveElement,
@@ -24,330 +46,153 @@ import {
     getInputBoxValueAfterInsertion,
     getInputBoxValueSnapshot,
     isFormControl,
+    isImeProcessedKeyEvent,
     isInputElement,
     matchesInputBoxTrigger,
+    matchInsertedControlTriggerSymbol,
+    matchInsertedEditableTriggerSymbol,
     normalizeInputBoxTranslationInterval,
     removeInsertedTriggerSymbols,
+    resolveInputBoxTriggerSymbol,
+    resolveInputTarget,
+    shouldAllowTripleTriggerContext,
     type InputBoxSelection,
     type InputBoxTrigger,
 } from './inputBox';
-import {
-    insertIntoEditableCaretState,
-    isSameEditableCaretState,
-    readEditableCaretState,
-    replaceEditableText,
-    type EditableCaretState,
-} from './editableHost';
+import {createInputTranslationTooltipController} from './tooltipUi';
 
-export interface InputTranslationContentConfig {
-    on?: boolean;
-    uiLanguage?: string;
-    service?: string;
-    aiRequestTimeoutMs?: number;
-    inputBoxTranslationTrigger: string;
-    inputBoxTranslationTarget: string;
-    inputBoxTranslationOutputMode?: string;
-    inputBoxTranslationInterval?: number;
-    inputBoxTranslationService?: string;
-    inputBoxTranslationModel?: string;
-    inputBoxTranslationPrompt?: string;
-    inputBoxTranslationSystemPrompt?: string;
-    animations?: boolean;
-}
+export {
+    INPUT_TRANSLATION_TIMEOUT_MS,
+    inputBoxTranslationConfigKey,
+    isInputBoxTranslationEnabled,
+    setInputBoxText,
+    type InputTranslationContentConfig,
+    type InputTranslationContentDependencies,
+    type InputTranslationContentFeature,
+};
 
-export interface InputTranslationContentDependencies {
-    context: ContentScriptContext;
-    config: InputTranslationContentConfig;
-    isSiteDisabled: () => boolean;
-    readConfigGeneration: () => number;
-    sendMessage: (message: unknown) => Promise<unknown>;
-    document: Document;
-    createUi: <T extends HTMLElement>(
-        context: ContentScriptContext,
-        options: {
-            name: string;
-            position: 'overlay';
-            alignment: 'top-left';
-            zIndex: number;
-            mode: 'closed';
-            inheritStyles: false;
-            css: string;
-            onMount: (container: HTMLElement) => T;
-        },
-    ) => Promise<ShadowRootContentScriptUi<T>>;
-    logger: Pick<Console, 'error'>;
-}
-
-export interface InputTranslationContentFeature {
-    mount: (signal: AbortSignal) => void;
-    invalidate: () => void;
-}
-
-function hashConfigValue(value: unknown): string {
-    const serialized = JSON.stringify(value)!;
-    let hash = 2166136261;
-    for (let index = 0; index < serialized.length; index += 1) {
-        hash ^= serialized.charCodeAt(index);
-        hash = Math.imul(hash, 16777619);
-    }
-    return (hash >>> 0).toString(16);
-}
-
-/** 仅提取输入翻译实际服务（独立或继承）会读取的连接/模型配置，避免无关网页翻译设置作废请求。 */
-function inputBoxTranslationConnectionKey(value: InputTranslationContentConfig): string {
-    const source = value as unknown as Record<string, unknown>;
-    const service = value.inputBoxTranslationService || value.service || translationServices.freeTranslation;
-    const compositeFingerprint = getCompositeTranslationConfigFingerprint(value, service);
-    if (compositeFingerprint) return compositeFingerprint;
-    const serviceValue = (key: string): unknown => {
-        const candidate = source[key];
-        if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
-            return (candidate as Record<string, unknown>)[service];
-        }
-        return candidate;
-    };
-    const customProvider = Array.isArray(source.customOpenAIProviders)
-        ? source.customOpenAIProviders.find((item) => (
-            item && typeof item === 'object' && (item as {id?: unknown}).id === service
-        ))
-        : undefined;
-    const selectedRequireApiKey = Object.fromEntries(
-        Object.entries((source.requireApiKey && typeof source.requireApiKey === 'object')
-            ? source.requireApiKey as Record<string, unknown>
-            : {}).filter(([key]) => key === service
-                || key.startsWith(`${service}:`)
-                || parseApiKeyRequirementKey(key)?.[0] === service),
-    );
-    const selected = {
-        service,
-        aiRequestTimeoutMs: servicesType.isAI(service) ? normalizeAiRequestTimeoutMs(value.aiRequestTimeoutMs) : undefined,
-        model: serviceValue('model'),
-        customModel: serviceValue('customModel'),
-        serviceRegion: serviceValue('serviceRegion'),
-        modelThinking: serviceValue('modelThinking'),
-        requireApiKey: Object.keys(selectedRequireApiKey).length ? selectedRequireApiKey : undefined,
-        proxy: serviceValue('proxy'),
-        token: serviceValue('token'),
-        apiKeys: serviceValue('apiKeys'),
-        apiKeyRotationEnabled: serviceValue('apiKeyRotationEnabled'),
-        secret: serviceValue('secret'),
-        customHeaders: serviceValue('customHeaders'),
-        customBody: serviceValue('customBody'),
-        customProvider,
-        endpoint: service === translationServices.custom ? source.custom : undefined,
-        newApiUrl: service === translationServices.newapi ? source.newApiUrl : undefined,
-        azureOpenaiEndpoint: service === translationServices.azureOpenai ? source.azureOpenaiEndpoint : undefined,
-        deeplx: service === translationServices.deeplx ? source.deeplx : undefined,
-        myMemoryEmail: service === translationServices.myMemory ? source.myMemoryEmail : undefined,
-        youdaoCredentials: service === translationServices.youdao
-            ? [source.youdaoAppKey, source.youdaoAppSecret]
-            : undefined,
-        tencentCredentials: [
-            translationServices.tencent,
-            translationServices.huanYuan,
-            translationServices.huanYuanTranslation,
-        ].includes(service)
-            ? [source.tencentSecretId, source.tencentSecretKey]
-            : undefined,
-        deeplPlan: service === translationServices.deepL ? source.deeplApiPlan : undefined,
-        freeTranslationOrder: service === translationServices.freeTranslation ? source.freeTranslationOrder : undefined,
-        freeTranslationMode: service === translationServices.freeTranslation ? source.freeTranslationMode : undefined,
-        minimaxPlan: service === translationServices.minimax ? source.minimaxBillingPlan : undefined,
-        minimaxRegion: service === translationServices.minimax ? source.minimaxRegion : undefined,
-        mimoPlan: service === translationServices.mimo ? source.mimoBillingPlan : undefined,
-        mimoRegion: service === translationServices.mimo ? source.mimoRegion : undefined,
-        deepseekApiType: service === translationServices.deepseek ? source.deepseekApiType : undefined,
-    };
-    const hasSelectedValue = Object.entries(selected).some(([key, item]) => key !== 'service' && item !== undefined);
-    return hasSelectedValue ? hashConfigValue(selected) : '';
-}
-
-export function inputBoxTranslationConfigKey(value: InputTranslationContentConfig): string {
-    const key = [
-        value.on,
-        value.inputBoxTranslationTrigger,
-        value.inputBoxTranslationTarget,
-        normalizeInputBoxTranslationOutputMode(value.inputBoxTranslationOutputMode),
-        value.inputBoxTranslationInterval ?? 1000,
-        value.inputBoxTranslationService || value.service || translationServices.freeTranslation,
-        value.inputBoxTranslationModel ?? '',
-        value.inputBoxTranslationPrompt ?? '',
-        value.inputBoxTranslationSystemPrompt ?? '',
-    ];
-    const connectionKey = inputBoxTranslationConnectionKey(value);
-    if (connectionKey) key.push(connectionKey);
-    return JSON.stringify(key);
-}
-
-export function isInputBoxTranslationEnabled(
-    config: Pick<InputTranslationContentConfig, 'on' | 'inputBoxTranslationTrigger'>,
-    isSiteDisabled = false,
-): boolean {
-    return !isSiteDisabled
-        && config.on !== false
-        && config.inputBoxTranslationTrigger !== 'disabled';
-}
-
-/**
- * 把文本写回输入目标，返回是否已写入。
- * 原生控件同步写入；编辑宿主经 editableHost.ts 的原生编辑路径异步写入，isCurrent 在真正写入前再次校验请求所有权。
- */
-export async function setInputBoxText(
-    element: HTMLElement,
-    text: string,
-    isCurrent: () => boolean = () => true,
-    outputMode: InputBoxTranslationOutputMode = 'replace',
-    signal?: AbortSignal,
-): Promise<boolean> {
-    // 写回本身也是安全边界：异步期间页面可能把普通输入框改成 password 或只读，
-    // 直接调用者也不能绕过资格判定。
-    if (!isInputElement(element)) return false;
-
-    if (isFormControl(element)) {
-        if (!isCurrent()) return false;
-        // React/Vue 等受控输入框通过自身 tracker 观察原生 setter；直接赋值可能被宿主回滚。
-        const valueSetter = Object.getOwnPropertyDescriptor(
-            Object.getPrototypeOf(element),
-            'value',
-        )?.set;
-        const value = outputMode === 'append' ? `${element.value}\n${text}`
-            : outputMode === 'prepend' ? `${text}\n${element.value}` : text;
-        if (outputMode !== 'replace' && element.tagName.toLowerCase() === 'input') return false;
-        if (valueSetter) valueSetter.call(element, value);
-        else element.value = value;
-        element.dispatchEvent(new Event('input', { bubbles: true }));
-        element.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
-    }
-
-    // 富文本编辑器由自身模型渲染 DOM；直接改写 innerText 会被回滚或删除链接、mention 等结构。
-    const value = outputMode === 'append' ? `\n${text}` : outputMode === 'prepend' ? `${text}\n` : text;
-    const selectionMode = outputMode === 'append' ? 'end' : outputMode === 'prepend' ? 'start' : 'all';
-    return await replaceEditableText(element, value, isCurrent, selectionMode, '', signal) === 'replaced';
-}
-
-function getTooltipIcon(type: 'translating' | 'success' | 'error'): string {
-    const icons = {
-        translating: '•',
-        success: '✓',
-        error: '!',
-    };
-    return icons[type];
-}
-
-/** 包含后台唤醒与配置水合的页面等待上限，避免消息故障让编辑器永久停留在翻译中。 */
-export const INPUT_TRANSLATION_TIMEOUT_MS = 60_000;
-const INPUT_MACHINE_PROVIDER_TIMEOUT_MS = 45_000;
-const INPUT_TRANSLATION_RESPONSE_GRACE_MS = 1_000;
 let featureSequence = 0;
 
-async function translateInputBox(
-    sendMessage: (message: unknown) => Promise<unknown>,
-    text: string,
-    targetLang: string,
-    clientRequestId: string,
-    signal: AbortSignal,
-    cancelRemote: () => void,
-    requestTimeoutMs: number,
-    responseTimeoutMs: number,
-): Promise<string> {
-    const result = await new Promise<unknown>((resolve, reject) => {
-        let timer: ReturnType<typeof setTimeout>;
-        const cleanup = () => {
-            clearTimeout(timer);
-            signal.removeEventListener('abort', abort);
-        };
-        const abort = () => { cleanup(); reject(new DOMException('输入框翻译已取消', 'AbortError')); };
-        if (signal.aborted) { abort(); return; }
-        signal.addEventListener('abort', abort, {once: true});
-        timer = setTimeout(() => {
-            cleanup();
-            cancelRemote();
-            reject(new DOMException('输入框翻译等待超时', 'TimeoutError'));
-        }, responseTimeoutMs);
-        Promise.resolve().then(() => {
-            if (signal.aborted) throw new DOMException('输入框翻译已取消', 'AbortError');
-            return sendMessage({type: 'inputBoxTranslation', text, targetLang, clientRequestId, requestTimeoutMs});
-        }).then(resolve, reject).finally(cleanup);
-    }) as { success?: boolean; translatedText?: string; error?: string } | undefined;
+interface BilingualOutputEntry {
+    text: string;
+    targetLanguage: string;
+    outputMode: InputBoxTranslationOutputMode;
+}
 
-    if (result?.success === true && typeof result.translatedText === 'string' && result.translatedText.trim()) {
-        return result.translatedText;
+/** 计算富文本编辑宿主中位于首个触发键之前的文本前缀，优先通过 DOM Range 克隆保留块级与 <br> 换行。 */
+function resolveEditablePrefixBeforeTrigger(
+    element: HTMLElement,
+    sourceText: string,
+    caret: EditableCaretState,
+): string {
+    const domPrefix = readEditablePrefixBeforeCaret(element);
+    if (domPrefix !== null) return domPrefix;
+    const caretPrefix = caret.text.slice(0, caret.caret);
+    if (caret.caret < caret.text.length) return caretPrefix;
+    // Chromium 块级元素的 innerText 常带单个末尾换行；非空行末尾触发时不把它误判为新空行。
+    return sourceText.endsWith('\n') && !sourceText.endsWith('\n\n') && !caretPrefix.endsWith('\n')
+        ? sourceText.slice(0, -1)
+        : sourceText;
+}
+
+/** 将后台/网络/超时/凭据/限流等错误映射为明确且可操作的国际化文案键。 */
+export function classifyInputTranslationErrorKey(error: unknown): string {
+    if (error && typeof error === 'object' && (error as {name?: unknown}).name === 'TimeoutError') {
+        return 'inputWriting.input.errorTimeout';
     }
-    throw new Error(result?.error || '翻译失败');
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    const lower = message.toLowerCase();
+    if (/timeout|timed out|etimedout|超时/u.test(lower)) {
+        return 'inputWriting.input.errorTimeout';
+    }
+    if (/api[\s_-]?key|token|unauthorized|forbidden|401|403|secret|credential|密钥|未配置|鉴权|认证/u.test(lower)) {
+        return 'inputWriting.input.errorCredential';
+    }
+    if (/rate[\s_-]?limit|too many requests|429|quota|限流|频率|过于频繁/u.test(lower)) {
+        return 'inputWriting.input.errorRateLimit';
+    }
+    if (/network|failed to fetch|net::|econnrefused|enotfound|offline|dns|网络/u.test(lower)) {
+        return 'inputWriting.input.errorNetwork';
+    }
+    return 'inputWriting.input.errorGeneric';
 }
 
 export function createInputTranslationContentFeature(
     deps: InputTranslationContentDependencies,
 ): InputTranslationContentFeature {
     const rootDocument = deps.document;
-    const createUi = deps.createUi;
     const logger = deps.logger;
-    let inputTooltipUi: ShadowRootContentScriptUi<HTMLElement> | null = null;
-    let inputTooltipOwnerRequestId: number | null = null;
-    let tooltipRevision = 0;
-    let removeTooltipPositionListeners: (() => void) | null = null;
     let activeInputTranslationRequestId = 0;
     let activeInputTranslationElement: HTMLElement | null = null;
     let activeRequestController: AbortController | null = null;
     let activeRequestSnapshot: string | null = null;
+    let sessionDirty = false;
     // 取消 ID 由 sender scope 隔离；时间、实例序号与 nonce 保持唯一，普通 HTTP 页面也能创建 feature。
     const requestPrefix = `input:${Date.now().toString(36)}:${++featureSequence}:${Math.random().toString(36).slice(2)}`;
     let internalWriteElement: HTMLElement | null = null;
     let internalWriteToken: symbol | null = null;
     const editGenerations = new WeakMap<HTMLElement, number>();
     const observedInputValues = new WeakMap<HTMLElement, string>();
-    const bilingualOutputs = new WeakMap<HTMLElement, string>();
+    let bilingualOutputs = new WeakMap<HTMLElement, BilingualOutputEntry>();
     const visualTimers = new Set<ReturnType<typeof setTimeout>>();
-    const fadingUis = new Set<ShadowRootContentScriptUi<HTMLElement>>();
+    const elementAnimationTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+
     const later = (callback: () => void, delay: number): void => {
         const timer = setTimeout(() => { visualTimers.delete(timer); callback(); }, delay);
         visualTimers.add(timer);
     };
 
-    const isEnabled = () => isInputBoxTranslationEnabled(deps.config, deps.isSiteDisabled());
-    const dismissTooltipLater = (requestId: number): void => {
-        // UI 创建的异步等待可能跨越取消；迟到 continuation 不再注册计时器。
-        if (requestId === activeInputTranslationRequestId) later(() => removeExistingTooltip(requestId), 8000);
-    };
-
-    const removeExistingTooltip = (ownerRequestId?: number, immediately = false): void => {
-        if (ownerRequestId !== undefined && inputTooltipOwnerRequestId !== ownerRequestId) return;
-        tooltipRevision += 1;
-        removeTooltipPositionListeners?.();
-        removeTooltipPositionListeners = null;
-
-        const ui = inputTooltipUi;
-        const existing = ui?.mounted;
-        inputTooltipUi = null;
-        inputTooltipOwnerRequestId = null;
-        if (!ui) return;
-
-        if (immediately || !existing || !deps.config.animations) {
-            ui.remove();
-            return;
+    const clearElementAnimation = (element: HTMLElement): void => {
+        const timer = elementAnimationTimers.get(element);
+        if (timer !== undefined) {
+            clearTimeout(timer);
+            elementAnimationTimers.delete(element);
         }
-
-        existing.classList.add('hide');
-        fadingUis.add(ui);
-        later(() => { fadingUis.delete(ui); ui.remove(); }, 300);
+        element.classList.remove('fluent-input-translating', 'fluent-input-success', 'fluent-input-error');
     };
 
-    const invalidate = (): void => {
+    const clearAllElementAnimations = (): void => {
+        const elements = [...elementAnimationTimers.entries()];
+        elementAnimationTimers.clear();
+        for (const [element, timer] of elements) {
+            clearTimeout(timer);
+            element.classList.remove('fluent-input-translating', 'fluent-input-success', 'fluent-input-error');
+        }
+    };
+
+    const isEnabled = () => isInputBoxTranslationEnabled(deps.config, deps.isSiteDisabled());
+    const tooltip = createInputTranslationTooltipController({
+        deps,
+        later,
+        isEnabled,
+        getActiveRequestId: () => activeInputTranslationRequestId,
+        onTooltipDetached: () => {
+            if (activeRequestController === null) activeInputTranslationElement = null;
+        },
+    });
+
+    /** 仅终止当前请求、定时器和提示条，保留双语输出去重缓存供三连触发和后续重复触发复用。 */
+    const cancelActiveSession = (): void => {
         // abort 的同步监听会释放活动宿主，先冻结引用以完整移除成功/错误样式。
         const element = activeInputTranslationElement;
+        sessionDirty = false;
         activeRequestController?.abort();
         visualTimers.forEach(clearTimeout);
         visualTimers.clear();
-        fadingUis.forEach(ui => ui.remove());
-        fadingUis.clear();
+        clearAllElementAnimations();
+        tooltip.clearFading();
         activeRequestController = null;
         activeRequestSnapshot = null;
         activeInputTranslationRequestId += 1;
-        element?.classList.remove('fluent-input-translating');
-        element?.classList.remove('fluent-input-success', 'fluent-input-error');
+        element?.classList.remove('fluent-input-translating', 'fluent-input-success', 'fluent-input-error');
         activeInputTranslationElement = null;
-        removeExistingTooltip(undefined, true);
+        tooltip.remove(undefined, true);
+    };
+
+    const invalidate = (): void => {
+        bilingualOutputs = new WeakMap();
+        if (!sessionDirty) return;
+        cancelActiveSession();
     };
 
     const readEditGeneration = (element: HTMLElement): number => editGenerations.get(element) || 0;
@@ -356,23 +201,22 @@ export function createInputTranslationContentFeature(
     };
 
     /** 写回期间把宿主事件标记为扩展自身编辑，避免把自己的 input 当作用户编辑而取消请求。 */
-    const writeOwnedText = async (
+    const withOwnedWrite = async <T>(
         element: HTMLElement,
-        text: string,
-        isCurrent: () => boolean,
-        outputMode: InputBoxTranslationOutputMode = 'replace',
-    ): Promise<boolean> => {
+        operation: (signal: AbortSignal) => Promise<T>,
+    ): Promise<T> => {
         const token = Symbol('input-write');
         internalWriteToken = token;
         internalWriteElement = element;
         const ownsController = activeRequestController === null;
         const controller = activeRequestController || new AbortController();
         if (ownsController) {
+            sessionDirty = true;
             activeRequestController = controller;
             activeInputTranslationElement = element;
         }
         try {
-            return await setInputBoxText(element, text, isCurrent, outputMode, controller.signal);
+            return await operation(controller.signal);
         } finally {
             if (ownsController && activeRequestController === controller) activeRequestController = null;
             if (internalWriteToken === token) {
@@ -382,227 +226,32 @@ export function createInputTranslationContentFeature(
         }
     };
 
+    const writeOwnedText = async (
+        element: HTMLElement,
+        text: string,
+        isCurrent: () => boolean,
+        outputMode: InputBoxTranslationOutputMode = 'replace',
+        selectionRange?: InputBoxSelection,
+    ): Promise<boolean> => withOwnedWrite(
+        element,
+        (writeSignal) => setInputBoxText(element, text, isCurrent, outputMode, writeSignal, selectionRange),
+    );
+
     const addInputBoxAnimation = (
         element: HTMLElement,
         animationType: 'translating' | 'success' | 'error',
     ): void => {
         if (!deps.config.animations) return;
 
-        element.classList.remove('fluent-input-translating', 'fluent-input-success', 'fluent-input-error');
+        clearElementAnimation(element);
         element.classList.add(`fluent-input-${animationType}`);
 
         if (animationType !== 'translating') {
-            later(() => {
+            const timer = setTimeout(() => {
+                elementAnimationTimers.delete(element);
                 element.classList.remove(`fluent-input-${animationType}`);
             }, animationType === 'success' ? 1000 : 600);
-        }
-    };
-
-    const createTranslationTooltip = async (
-        element: HTMLElement,
-        message: string,
-        type: 'translating' | 'success' | 'error',
-        requestId: number,
-        signal: AbortSignal,
-        restore?: {label: string; onRestore: () => Promise<void>},
-        previewText?: string,
-    ): Promise<HTMLElement | null> => {
-        removeExistingTooltip();
-        inputTooltipOwnerRequestId = requestId;
-        const revision = tooltipRevision;
-
-        const ui = await createUi<HTMLElement>(deps.context, {
-            name: 'fluent-read-input-tooltip-ui',
-            position: 'overlay',
-            alignment: 'top-left',
-            zIndex: 2_147_483_647,
-            mode: 'closed',
-            inheritStyles: false,
-            css: `
-    :host {
-        all: initial !important;
-        display: block !important;
-        position: relative !important;
-        width: 0 !important;
-        height: 0 !important;
-        overflow: visible !important;
-    }
-    html, body {
-        width: 0 !important;
-        height: 0 !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        overflow: visible !important;
-    }
-    .fluent-input-tooltip {
-        position: fixed;
-        opacity: 0;
-        transform: translateY(3px);
-        box-sizing: border-box;
-        background: rgba(17, 24, 39, 0.88);
-        color: #fff;
-        padding: 8px 12px;
-        border: 0;
-        border-radius: 8px;
-        font: 500 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        white-space: normal;
-        max-width: min(360px, calc(100vw - 24px));
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        overflow-wrap: anywhere;
-        z-index: 2147483647;
-        pointer-events: ${restore || previewText ? 'auto' : 'none'};
-        transition: opacity 0.2s ease, transform 0.2s ease;
-        backdrop-filter: blur(8px);
-        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.2);
-    }
-    .fluent-input-tooltip.show { opacity: 1; transform: translateY(0); }
-    .fluent-input-tooltip.hide { opacity: 0; transform: translateY(-5px); }
-    .fluent-input-tooltip.translating { background: rgba(29, 78, 216, 0.96); }
-    .fluent-input-tooltip.success { background: rgba(22, 101, 52, 0.96); }
-    .fluent-input-tooltip.error { background: rgba(185, 28, 28, 0.96); }
-    .fluent-input-tooltip textarea { font: inherit; }
-    @media (any-pointer: coarse) {
-        .fluent-input-tooltip.has-actions { font-size: 14px; }
-        .fluent-input-tooltip button { min-width: 44px; min-height: 44px; touch-action: manipulation; }
-        .fluent-input-tooltip textarea { font-size: 16px; }
-    }
-            `,
-            onMount(container) {
-                const tooltip = rootDocument.createElement('div');
-                tooltip.className = `fluent-input-tooltip ${type}${restore ? ' has-actions' : ''}`;
-                tooltip.id = 'fluent-input-translation-tooltip';
-                tooltip.setAttribute('role', 'status');
-                tooltip.setAttribute('aria-live', 'polite');
-                tooltip.textContent = `${getTooltipIcon(type)} ${translateLegacyText(
-                    message,
-                    normalizeUiLanguage(deps.config.uiLanguage),
-                )}`;
-                tooltip.style.transform = 'translateY(3px)';
-                tooltip.style.opacity = deps.config.animations ? '0' : '1';
-                container.appendChild(tooltip);
-                if (restore) {
-                    const restoreButton = rootDocument.createElement('button');
-                    restoreButton.type = 'button';
-                    restoreButton.textContent = translateLegacyText(
-                        restore.label,
-                        normalizeUiLanguage(deps.config.uiLanguage),
-                    );
-                    restoreButton.style.cssText = 'margin-left:8px;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-decoration:underline;cursor:pointer;';
-                    restoreButton.addEventListener?.('mousedown', (event: Event) => event.preventDefault());
-                    restoreButton.addEventListener?.('click', (event: Event) => {
-                        if (!(event as Event & {isTrusted?: boolean}).isTrusted) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        const reportFailure = (error: unknown) => {
-                            if (!signal.aborted) logger.error('输入框翻译操作失败:', error);
-                        };
-                        void restore.onRestore().catch(reportFailure);
-                    });
-                    tooltip.appendChild(restoreButton);
-                }
-                if (previewText) {
-                    tooltip.style.width = '320px';
-                    const preview = rootDocument.createElement('textarea');
-                    preview.readOnly = true;
-                    preview.value = previewText;
-                    preview.setAttribute('aria-label', translateLegacyText('译文', normalizeUiLanguage(deps.config.uiLanguage)));
-                    preview.style.cssText = 'display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:5em;margin-top:8px;padding:6px;border:1px solid rgba(255,255,255,.4);border-radius:4px;background:transparent;color:inherit;resize:vertical;';
-                    tooltip.appendChild(preview);
-                }
-                return tooltip;
-            },
-        });
-
-        if (
-            signal.aborted
-            || requestId !== activeInputTranslationRequestId
-            || revision !== tooltipRevision
-            || inputTooltipOwnerRequestId !== requestId
-            || !isEnabled()
-        ) {
-            ui.remove();
-            return null;
-        }
-
-        inputTooltipUi = ui;
-        ui.shadowHost.id = 'fluent-input-translation-tooltip-host';
-        ui.shadowHost.setAttribute('data-fluent-read-ui', 'input-tooltip');
-        ui.mount();
-
-        const tooltip = ui.mounted!;
-        const position = () => {
-            const view = rootDocument.defaultView;
-            const rect = element.getBoundingClientRect();
-            const viewport = view ? getSafeVisualViewportRect(view)
-                : {left: 0, top: 0, right: 1024, bottom: 768, width: 1024, height: 768};
-            // 高度不足84时先回收留白；可用高度至少44时仍给完整44按钮留出内容空间。
-            // 长状态文案与预览继续只滚动自己的提示，不推动宿主页或编辑器。
-            const verticalGap = Math.max(0, Math.min(12, (viewport.height - 60) / 2));
-            const paddingBlock = Math.max(0, Math.min(8, (viewport.height - 44) / 2));
-            tooltip.style.paddingBlock = `${paddingBlock}px`;
-            tooltip.style.maxWidth = `${Math.max(1, Math.min(360, viewport.width - 24))}px`;
-            tooltip.style.maxHeight = `${Math.max(1, viewport.height - verticalGap * 2)}px`;
-            const bounds = tooltip.getBoundingClientRect();
-            const width = bounds.width || 120;
-            const height = bounds.height || 44;
-            const point = {
-                left: rect.left + (rect.width - width) / 2,
-                top: rect.bottom + height + verticalGap <= viewport.bottom
-                    ? rect.bottom + verticalGap : (rect.top || 0) - height - verticalGap,
-            };
-            const placement = clampToVisualViewport(point, {width, height}, viewport);
-            // 通用夹边的gap同时影响两轴；横向仍保留原12px，仅纵向使用回收后的留白。
-            const verticalPlacement = clampToVisualViewport(point, {width, height}, viewport, verticalGap);
-            tooltip.style.left = `${placement.left}px`;
-            tooltip.style.top = `${verticalPlacement.top}px`;
-        };
-        position();
-        const view = rootDocument.defaultView;
-        let positionFrame: number | undefined;
-        let positionActive = true;
-        const schedulePosition = () => {
-            if (!positionActive || positionFrame !== undefined) return;
-            // 小型 DOM 适配器可不提供绘制时钟；真实页面把同帧多种视口事件合并成一次几何读取。
-            if (typeof view?.requestAnimationFrame !== 'function') { position(); return; }
-            positionFrame = view.requestAnimationFrame(() => {
-                positionFrame = undefined;
-                if (positionActive && inputTooltipUi === ui) position();
-            });
-        };
-        view?.addEventListener?.('scroll', schedulePosition, {capture: true, passive: true});
-        view?.addEventListener?.('resize', schedulePosition, {passive: true});
-        const visualViewport = view?.visualViewport;
-        visualViewport?.addEventListener('resize', schedulePosition);
-        visualViewport?.addEventListener('scroll', schedulePosition, {passive: true});
-        removeTooltipPositionListeners = () => {
-            positionActive = false;
-            if (positionFrame !== undefined) view?.cancelAnimationFrame(positionFrame);
-            positionFrame = undefined;
-            view?.removeEventListener?.('scroll', schedulePosition, true);
-            view?.removeEventListener?.('resize', schedulePosition);
-            visualViewport?.removeEventListener('resize', schedulePosition);
-            visualViewport?.removeEventListener('scroll', schedulePosition);
-        };
-        if (!deps.config.animations) {
-            tooltip.style.opacity = '1';
-            tooltip.style.transform = 'translateY(0)';
-        } else {
-            // 动画由 show/hide 类控制，清除初始行内值，避免行内 opacity:0 永久压住成功提示。
-            tooltip.style.opacity = '';
-            tooltip.style.transform = '';
-            later(() => tooltip.classList.add('show'), 10);
-        }
-
-        return tooltip;
-    };
-
-    // 提示 UI 故障不能阻断翻译或造成未处理拒绝；临时节点仍由请求与状态 revision 共同拥有。
-    const showTooltip: typeof createTranslationTooltip = async (...args) => {
-        try { return await createTranslationTooltip(...args); }
-        catch (error) {
-            if (!args[4].aborted) logger.error('输入框翻译提示创建失败:', error);
-            return null;
+            elementAnimationTimers.set(element, timer);
         }
     };
 
@@ -611,13 +260,43 @@ export function createInputTranslationContentFeature(
         signal: AbortSignal,
         sourceTextOverride?: string,
     ): Promise<void> => {
-        const originalText = sourceTextOverride ?? getInputBoxText(element);
+        let selectionRange: InputBoxSelection | undefined;
+        let originalText: string;
+        if (sourceTextOverride !== undefined) {
+            originalText = sourceTextOverride;
+        } else if (isFormControl(element)) {
+            const sel = getInputBoxSelection(element);
+            const selected = sel && sel.end > sel.start ? element.value.slice(sel.start, sel.end) : '';
+            if (sel && sel.end > sel.start && selected.trim()) {
+                selectionRange = sel;
+                originalText = selected;
+            } else {
+                originalText = element.value;
+            }
+        } else {
+            originalText = getInputBoxText(element);
+        }
+
         const outputMode = normalizeInputBoxTranslationOutputMode(deps.config.inputBoxTranslationOutputMode);
         const bilingual = outputMode !== 'replace';
-        if (bilingual && bilingualOutputs.get(element) === originalText) return;
+        const targetLanguage = deps.config.inputBoxTranslationTarget;
+        const targetLanguageDetail = getMultilingualTargetLanguageLabel(
+            targetLanguage,
+            targetLanguage,
+            normalizeUiLanguage(deps.config.uiLanguage),
+        ).split(' / ')[0];
+        const previousBilingual = bilingualOutputs.get(element);
+        if (bilingual
+            && !selectionRange
+            && previousBilingual
+            && previousBilingual.text === originalText
+            && previousBilingual.targetLanguage === targetLanguage
+            && previousBilingual.outputMode === outputMode) return;
         if (activeRequestController && activeInputTranslationElement === element
             && activeRequestSnapshot === getInputBoxValueSnapshot(element)) return;
-        invalidate();
+
+        cancelActiveSession();
+        sessionDirty = true;
         const requestId = activeInputTranslationRequestId;
         const requestController = new AbortController();
         activeRequestController = requestController;
@@ -629,16 +308,19 @@ export function createInputTranslationContentFeature(
         const clientRequestId = `${requestPrefix}:${requestId}`;
         const editGeneration = readEditGeneration(element);
         observedInputValues.set(element, inputSnapshot);
-        const targetLanguage = deps.config.inputBoxTranslationTarget;
         const service = deps.config.inputBoxTranslationService || deps.config.service || translationServices.freeTranslation;
-        const isAI = servicesType.isAI(service);
+        const isAI = isInputBoxTranslationAIService(
+            service,
+            deps.config.compositeTranslationProviders,
+            deps.config.disabledTranslationServices,
+        );
         const requestTimeoutMs = isAI ? normalizeAiRequestTimeoutMs(deps.config.aiRequestTimeoutMs) : INPUT_MACHINE_PROVIDER_TIMEOUT_MS;
         const responseTimeoutMs = isAI ? requestTimeoutMs + INPUT_TRANSLATION_RESPONSE_GRACE_MS : INPUT_TRANSLATION_TIMEOUT_MS;
 
         const isCurrentAndUnchanged = () => requestId === activeInputTranslationRequestId
             && isInputElement(element)
             && element.isConnected !== false
-            && (isFormControl(element) || getDeepActiveElement(rootDocument) === element)
+            && (isFormControl(element) || resolveInputTarget(getDeepActiveElement(rootDocument)) === element)
             && canCommitInputBoxTranslation({
                 signal: {aborted: signal.aborted || requestSignal.aborted} as AbortSignal,
                 expectedValue: inputSnapshot,
@@ -652,9 +334,9 @@ export function createInputTranslationContentFeature(
             });
         const clearOwnedVisuals = () => {
             if (requestId !== activeInputTranslationRequestId) return;
-            element.classList.remove('fluent-input-translating');
-            if (activeInputTranslationElement === element) activeInputTranslationElement = null;
-            removeExistingTooltip(requestId);
+            clearElementAnimation(element);
+            activeInputTranslationElement = null;
+            tooltip.remove(requestId);
         };
         const handleAbort = () => clearOwnedVisuals();
         const cancelRemote = () => {
@@ -663,43 +345,39 @@ export function createInputTranslationContentFeature(
             } catch { /* 卸载期间取消通知只能尽力发送，页面仍立即释放请求。 */ }
         };
         requestSignal.addEventListener('abort', cancelRemote, {once: true});
-        signal.addEventListener('abort', handleAbort, { once: true });
-        requestSignal.addEventListener('abort', handleAbort, { once: true });
+        signal.addEventListener('abort', handleAbort, {once: true});
+        requestSignal.addEventListener('abort', handleAbort, {once: true});
 
         try {
-            // 步骤 1：固定输入快照和配置 generation；任何用户编辑、关闭或站点禁用都会阻止写回。
-            if (!isCurrentAndUnchanged() || !originalText) return;
-            if (!originalText.trim()) return;
-            if (bilingual && element.tagName.toLowerCase() === 'input') {
-                await showTooltip(element, '双语追加需要支持换行的输入框', 'error', requestId, requestSignal);
-                dismissTooltipLater(requestId);
+            // 步骤 1：固定输入快照和配置 generation；空内容给出温和提示且不发请求。
+            if (!isCurrentAndUnchanged()) return;
+            if (!originalText.trim()) {
+                await tooltip.show(element, 'inputWriting.input.tooltipEmpty', 'info', requestId, requestSignal);
+                tooltip.dismissLater(requestId, 3500);
                 return;
             }
 
             // 步骤 2：只让当前请求拥有输入框动画和 tooltip，旧请求不能清理新提示。
-            removeExistingTooltip();
             addInputBoxAnimation(element, 'translating');
-            void showTooltip(element, '翻译中', 'translating', requestId, requestSignal, {
-                label: '取消',
-                onRestore: async () => { if (requestId === activeInputTranslationRequestId) invalidate(); },
-            });
+            void tooltip.show(element, 'inputWriting.input.tooltipTranslating', 'translating', requestId, requestSignal, {
+                labelKey: 'inputWriting.input.tooltipCancel',
+                action: 'cancel',
+                onAction: async () => { if (requestId === activeInputTranslationRequestId) invalidate(); },
+            }, undefined, targetLanguageDetail);
 
             // 步骤 3：请求与提示并行启动；取消向共享 broker 传递，落地前再次校验快照。
-            const translatedText = await translateInputBox(deps.sendMessage, originalText, targetLanguage, clientRequestId,
-                requestSignal, cancelRemote, requestTimeoutMs, responseTimeoutMs);
+            const translatedText = await translateInputBox(
+                deps.sendMessage, originalText, targetLanguage, clientRequestId,
+                requestSignal, cancelRemote, requestTimeoutMs, responseTimeoutMs,
+            );
             if (!isCurrentAndUnchanged()) {
                 clearOwnedVisuals();
                 return;
             }
 
             if (hasDistinctTranslation(originalText, translatedText)) {
-                // 步骤 4：编辑宿主写回需要等待编辑器同步选区，期间继续由当前请求持有提示和动画。
-                // 原生控件一次写入原文和译文；富文本只在首尾插入，保留原文 DOM 与格式。
-                const output = isFormControl(element) && bilingual
-                    ? outputMode === 'prepend' ? `${translatedText}\n${originalText}` : `${originalText}\n${translatedText}`
-                    : translatedText;
-                const written = await writeOwnedText(element, output, isCurrentAndUnchanged, isFormControl(element) ? 'replace' : outputMode);
-                // 自身写入会改变快照；只检验请求/配置所有权，避免宿主同步事件作废请求后继续显示旧成功。
+                // 步骤 4：原生控件支持局部选区与单行空格双语拼接；富文本在首尾插入保留原文 DOM 与格式。
+                const written = await writeOwnedText(element, translatedText, isCurrentAndUnchanged, outputMode, selectionRange);
                 if (requestId !== activeInputTranslationRequestId
                     || deps.readConfigGeneration() !== configGeneration || !isEnabled() || deps.isSiteDisabled()
                     || !isInputElement(element) || element.isConnected === false
@@ -707,21 +385,35 @@ export function createInputTranslationContentFeature(
                     clearOwnedVisuals();
                     return;
                 }
-                element.classList.remove('fluent-input-translating');
-                removeExistingTooltip(requestId);
+                clearElementAnimation(element);
                 if (!written) {
                     addInputBoxAnimation(element, 'error');
-                    // 宿主拒绝自动写入时保留可选择复制的译文，避免强行写 DOM 或丢弃结果。
-                    await showTooltip(element, '无法把译文写入当前编辑器', 'error', requestId, requestSignal, {
-                        label: '关闭',
-                        onRestore: async () => removeExistingTooltip(requestId),
+                    // 宿主拒绝自动写入时保留可一键复制的译文预览区，避免强行写 DOM 或丢弃结果。
+                    await tooltip.show(element, 'inputWriting.input.tooltipPreviewTitle', 'error', requestId, requestSignal, {
+                        labelKey: 'inputWriting.input.tooltipClose',
+                        action: 'close',
+                        onAction: async () => tooltip.remove(requestId),
                     }, translatedText);
                     return;
                 }
                 const translatedSnapshot = getInputBoxValueSnapshot(element);
-                if (bilingual) bilingualOutputs.set(element, getInputBoxText(element));
+                if (bilingual && !selectionRange) {
+                    bilingualOutputs.set(element, {text: getInputBoxText(element), targetLanguage, outputMode});
+                }
                 observedInputValues.set(element, translatedSnapshot);
                 const translatedEditGeneration = readEditGeneration(element);
+                const restoreSelectionRange: InputBoxSelection | undefined = selectionRange
+                    ? {
+                        start: selectionRange.start,
+                        end: selectionRange.start + formatFormControlOutput(
+                            originalText,
+                            translatedText,
+                            outputMode,
+                            element.tagName.toLowerCase() === 'input',
+                        ).length,
+                    }
+                    : undefined;
+                const insertedEditableText = outputMode === 'append' ? `\n${translatedText}` : `${translatedText}\n`;
                 const canRestore = () => !signal.aborted
                     && !requestSignal.aborted
                     && requestId === activeInputTranslationRequestId
@@ -733,41 +425,58 @@ export function createInputTranslationContentFeature(
                     && isEnabled()
                     && !deps.isSiteDisabled();
                 addInputBoxAnimation(element, 'success');
-                await showTooltip(element, '翻译成功', 'success', requestId, requestSignal, {
-                    label: '恢复原文',
-                    onRestore: async () => {
+                await tooltip.show(element, 'inputWriting.input.tooltipTranslated', 'success', requestId, requestSignal, {
+                    labelKey: 'inputWriting.input.tooltipRestore',
+                    action: 'restore',
+                    onAction: async () => {
                         // 选区同步或宿主提交等待中重复点击，只保留一次恢复写入。
                         if (activeRequestController) return;
                         if (!canRestore()) return;
-                        if (!await writeOwnedText(element, originalText, canRestore)) return;
+                        let restored = false;
+                        if (!isFormControl(element) && bilingual) {
+                            const partialResult = await withOwnedWrite(element, (writeSignal) => replaceEditableText(
+                                element,
+                                '',
+                                canRestore,
+                                outputMode === 'prepend' ? 'prefix' : 'suffix',
+                                insertedEditableText,
+                                writeSignal,
+                            ));
+                            if (partialResult === 'replaced') restored = true;
+                            else if (partialResult === 'unsupported') {
+                                restored = await writeOwnedText(element, originalText, canRestore);
+                            }
+                        } else {
+                            restored = await writeOwnedText(element, originalText, canRestore, 'replace', restoreSelectionRange);
+                        }
+                        if (!restored) return;
                         bilingualOutputs.delete(element);
                         observedInputValues.set(element, getInputBoxValueSnapshot(element));
-                        removeExistingTooltip(requestId);
+                        tooltip.remove(requestId);
                     },
-                });
+                }, undefined, targetLanguageDetail);
             } else {
-                element.classList.remove('fluent-input-translating');
-                removeExistingTooltip(requestId);
-                addInputBoxAnimation(element, 'error');
-                await showTooltip(element, '内容无需翻译', 'error', requestId, requestSignal);
+                clearElementAnimation(element);
+                await tooltip.show(element, 'inputWriting.input.tooltipNoChange', 'info', requestId, requestSignal);
             }
-            dismissTooltipLater(requestId);
+            tooltip.dismissLater(requestId);
         } catch (translationError) {
             if (!isCurrentAndUnchanged()) {
                 clearOwnedVisuals();
                 return;
             }
-            element.classList.remove('fluent-input-translating');
+            clearElementAnimation(element);
             addInputBoxAnimation(element, 'error');
-            removeExistingTooltip(requestId);
-            await showTooltip(element, '翻译失败，请重试', 'error', requestId, requestSignal, {
-                label: '重试',
-                onRestore: async () => {
-                    if (isCurrentAndUnchanged()) await handleInputBoxTranslation(element, signal, originalText);
+            const errorKey = classifyInputTranslationErrorKey(translationError);
+            await tooltip.show(element, errorKey, 'error', requestId, requestSignal, {
+                labelKey: 'inputWriting.input.tooltipRetry',
+                action: 'retry',
+                onAction: async () => {
+                    if (isCurrentAndUnchanged()) await handleInputBoxTranslation(element, signal, sourceTextOverride);
                 },
             });
             logger.error('输入框翻译失败:', translationError);
-            dismissTooltipLater(requestId);
+            tooltip.dismissLater(requestId);
         } finally {
             signal.removeEventListener('abort', handleAbort);
             requestSignal.removeEventListener('abort', handleAbort);
@@ -787,6 +496,7 @@ export function createInputTranslationContentFeature(
         type TriggerSequence = {
             element: HTMLElement;
             trigger: InputBoxTrigger;
+            insertedSymbols: string;
         } & ({
             kind: 'control';
             insertedStart: number;
@@ -795,30 +505,68 @@ export function createInputTranslationContentFeature(
         } | {
             kind: 'editable';
             sourceText: string;
+            prefixBeforeTrigger: string;
             expectedCaret: EditableCaretState;
         });
+        // 中文输入法空闲时按 = / - 常触发 Process(229)，keydown 阶段既无法阻止默认插入也未知最终全/半角符号；
+        // 改为记录按键前快照，待 input 或 compositionend 确认恰好插入单个触发符后再推进序列。
+        type PendingImeTrigger = {
+            element: HTMLElement;
+            trigger: InputBoxTrigger;
+            sawComposition: boolean;
+        } & ({
+            kind: 'control';
+            beforeValue: string;
+            beforeSelection: InputBoxSelection;
+        } | {
+            kind: 'editable';
+            sourceText: string;
+            prefixBeforeTrigger: string;
+            beforeCaret: EditableCaretState;
+        });
         let triggerSequence: TriggerSequence | null = null;
+        let pendingImeTrigger: PendingImeTrigger | null = null;
+        let composingElement: HTMLElement | null = null;
 
         const resetKeyPresses = () => {
             keyPressCount = 0;
             triggerSequence = null;
+            pendingImeTrigger = null;
             if (keyPressTimer) {
                 clearTimeout(keyPressTimer);
                 keyPressTimer = null;
             }
         };
 
+        const clearInputSequence = () => {
+            composingElement = null;
+            resetKeyPresses();
+        };
+
+        const scheduleKeyPressReset = () => {
+            if (keyPressTimer) clearTimeout(keyPressTimer);
+            keyPressTimer = setTimeout(
+                resetKeyPresses,
+                normalizeInputBoxTranslationInterval(deps.config.inputBoxTranslationInterval),
+            );
+        };
+
         const activeEventElement = (event: Event): HTMLElement | null => {
             const composedPath = event.composedPath?.();
-            const pathInput = composedPath?.find((item): item is HTMLElement =>
-                typeof (item as Element)?.tagName === 'string' && isInputElement(item as Element));
-            if (pathInput) return pathInput;
-            const target = event.target;
-            if (target && typeof (target as Element).tagName === 'string' && isInputElement(target as Element)) {
-                return target as HTMLElement;
+            if (composedPath) {
+                for (const item of composedPath) {
+                    if (typeof (item as Element)?.tagName === 'string') {
+                        const resolved = resolveInputTarget(item as Element);
+                        if (resolved) return resolved;
+                    }
+                }
             }
-            const active = getDeepActiveElement(rootDocument);
-            return isInputElement(active) ? active : null;
+            const target = event.target;
+            if (target && typeof (target as Element).tagName === 'string') {
+                const resolved = resolveInputTarget(target as Element);
+                if (resolved) return resolved;
+            }
+            return resolveInputTarget(getDeepActiveElement(rootDocument));
         };
 
         const selectionMatches = (element: HTMLElement, expected: InputBoxSelection): boolean => {
@@ -833,37 +581,262 @@ export function createInputTranslationContentFeature(
                 && selectionMatches(sequence.element, sequence.expectedSelection)
             : isSameEditableCaretState(readEditableCaretState(sequence.element), sequence.expectedCaret));
 
-        const handleMutation = (event: Event) => {
-            if (!activeInputTranslationElement && !triggerSequence) return;
+        const pendingImeStillValid = (pending: PendingImeTrigger): boolean => {
+            if (pending.sawComposition) return true;
+            if (pending.kind === 'control') {
+                const currentValue = getInputBoxValueSnapshot(pending.element);
+                return (currentValue === pending.beforeValue && selectionMatches(pending.element, pending.beforeSelection))
+                    || matchInsertedControlTriggerSymbol(
+                        pending.beforeValue,
+                        pending.beforeSelection,
+                        currentValue,
+                        getInputBoxSelection(pending.element),
+                        pending.trigger,
+                    ) !== null;
+            }
+            const currentCaret = readEditableCaretState(pending.element);
+            return isSameEditableCaretState(currentCaret, pending.beforeCaret)
+                || matchInsertedEditableTriggerSymbol(pending.beforeCaret, currentCaret, pending.trigger) !== null;
+        };
+
+        const triggerTripleTranslation = async (
+            element: HTMLElement,
+            sourceText: string,
+            insertedSymbols: string,
+        ): Promise<void> => {
+            resetKeyPresses();
+            if (signal.aborted || !isInputElement(element) || element.isConnected === false) return;
+            cancelActiveSession();
+            const generation = deps.readConfigGeneration();
+            const cleanupRequestId = activeInputTranslationRequestId;
+            if (isFormControl(element)) {
+                const cleaned = await writeOwnedText(element, sourceText, () => !signal.aborted
+                    && cleanupRequestId === activeInputTranslationRequestId
+                    && generation === deps.readConfigGeneration()
+                    && isEnabled()
+                    && !deps.isSiteDisabled());
+                if (!cleaned
+                    || cleanupRequestId !== activeInputTranslationRequestId
+                    || generation !== deps.readConfigGeneration()
+                    || !isEnabled()) return;
+                await handleInputBoxTranslation(element, signal, sourceText);
+                return;
+            }
+            const snapshot = getInputBoxValueSnapshot(element);
+            const editGeneration = readEditGeneration(element);
+            const cleanupController = new AbortController();
+            sessionDirty = true;
+            activeRequestController = cleanupController;
+            activeInputTranslationElement = element;
+            const token = Symbol('trigger-cleanup');
+            internalWriteToken = token;
+            internalWriteElement = element;
+            const cleanupSymbol = insertedSymbols.length === 2 && insertedSymbols[0] === insertedSymbols[1]
+                ? insertedSymbols[0]
+                : insertedSymbols;
+            try {
+                const cleaned = await replaceEditableText(element, '', () => !signal.aborted && !cleanupController.signal.aborted
+                    && cleanupRequestId === activeInputTranslationRequestId
+                    && resolveInputTarget(getDeepActiveElement(rootDocument)) === element
+                    && isEnabled() && !deps.isSiteDisabled() && isInputElement(element) && element.isConnected !== false
+                    && readEditGeneration(element) === editGeneration
+                    && deps.readConfigGeneration() === generation
+                    && getInputBoxValueSnapshot(element) === snapshot, 'trigger', cleanupSymbol, cleanupController.signal);
+                if (cleaned !== 'replaced') return;
+            } finally {
+                if (internalWriteToken === token) {
+                    internalWriteElement = null;
+                    internalWriteToken = null;
+                }
+                if (activeRequestController === cleanupController) {
+                    activeRequestController = null;
+                    activeInputTranslationElement = null;
+                }
+            }
+            if (cleanupRequestId !== activeInputTranslationRequestId
+                || generation !== deps.readConfigGeneration() || !isEnabled()) return;
+            await handleInputBoxTranslation(element, signal, sourceText);
+        };
+
+        type PendingImeConsumeResult =
+            | {status: 'none' | 'advanced'}
+            | {status: 'triggered'; element: HTMLElement; sourceText: string; insertedSymbols: string};
+
+        const consumePendingImeTriggerSync = (
+            pending: PendingImeTrigger,
+            fromCompositionEnd = false,
+        ): PendingImeConsumeResult => {
+            const element = pending.element;
+            if (deps.isSiteDisabled() || !isEnabled()) {
+                resetKeyPresses();
+                return {status: 'none'};
+            }
+            const matchedSymbol = pending.kind === 'control'
+                ? matchInsertedControlTriggerSymbol(
+                    pending.beforeValue,
+                    pending.beforeSelection,
+                    getInputBoxValueSnapshot(element),
+                    getInputBoxSelection(element),
+                    pending.trigger,
+                )
+                : matchInsertedEditableTriggerSymbol(
+                    pending.beforeCaret,
+                    readEditableCaretState(element),
+                    pending.trigger,
+                );
+            if (!matchedSymbol) {
+                // Firefox 等浏览器可能在 compositionend 后才派发 insertFromComposition input；
+                // 若内容尚未落地则保留 pending 等待紧随的 input，否则说明 IME 未插入触发符。
+                if (fromCompositionEnd && (pending.kind === 'control'
+                    ? getInputBoxValueSnapshot(element) === pending.beforeValue
+                        && selectionMatches(element, pending.beforeSelection)
+                    : isSameEditableCaretState(readEditableCaretState(element), pending.beforeCaret))) {
+                    pending.sawComposition = false;
+                    return {status: 'none'};
+                }
+                resetKeyPresses();
+                return {status: 'none'};
+            }
+
+            pendingImeTrigger = null;
+            const currentSnapshot = getInputBoxValueSnapshot(element);
+            observedInputValues.set(element, currentSnapshot);
+
+            let sourceText: string;
+            let insertedSymbols: string;
+            let prefixBeforeTrigger: string;
+            if (pending.kind === 'control') {
+                const currentSelection = getInputBoxSelection(element)!;
+                if (triggerSequence?.kind === 'control') {
+                    keyPressCount += 1;
+                    triggerSequence.insertedSymbols += matchedSymbol;
+                    triggerSequence.expectedValue = currentSnapshot;
+                    triggerSequence.expectedSelection = currentSelection;
+                    insertedSymbols = triggerSequence.insertedSymbols;
+                    sourceText = removeInsertedTriggerSymbols(
+                        currentSnapshot,
+                        pending.trigger,
+                        triggerSequence.insertedStart,
+                        insertedSymbols.length,
+                    );
+                    prefixBeforeTrigger = sourceText.slice(0, triggerSequence.insertedStart);
+                } else {
+                    keyPressCount = 1;
+                    insertedSymbols = matchedSymbol;
+                    triggerSequence = {
+                        kind: 'control',
+                        element,
+                        trigger: pending.trigger,
+                        insertedStart: pending.beforeSelection.start,
+                        insertedSymbols,
+                        expectedValue: currentSnapshot,
+                        expectedSelection: currentSelection,
+                    };
+                    sourceText = pending.beforeValue;
+                    prefixBeforeTrigger = sourceText.slice(0, pending.beforeSelection.start);
+                }
+            } else {
+                const currentCaret = readEditableCaretState(element)!;
+                if (triggerSequence?.kind === 'editable') {
+                    keyPressCount += 1;
+                    triggerSequence.insertedSymbols += matchedSymbol;
+                    triggerSequence.expectedCaret = currentCaret;
+                    insertedSymbols = triggerSequence.insertedSymbols;
+                    sourceText = triggerSequence.sourceText;
+                    prefixBeforeTrigger = triggerSequence.prefixBeforeTrigger;
+                } else {
+                    keyPressCount = 1;
+                    insertedSymbols = matchedSymbol;
+                    triggerSequence = {
+                        kind: 'editable',
+                        element,
+                        trigger: pending.trigger,
+                        insertedSymbols,
+                        sourceText: pending.sourceText,
+                        prefixBeforeTrigger: pending.prefixBeforeTrigger,
+                        expectedCaret: currentCaret,
+                    };
+                    sourceText = pending.sourceText;
+                    prefixBeforeTrigger = pending.prefixBeforeTrigger;
+                }
+            }
+
+            if (keyPressCount === 3) {
+                if (!shouldAllowTripleTriggerContext(sourceText, prefixBeforeTrigger)) {
+                    resetKeyPresses();
+                    return {status: 'none'};
+                }
+                return {status: 'triggered', element, sourceText, insertedSymbols};
+            }
+            scheduleKeyPressReset();
+            return {status: 'advanced'};
+        };
+
+        const handleMutation = (event: Event): Promise<void> | void => {
+            if (!activeInputTranslationElement && !triggerSequence && !pendingImeTrigger) return;
             const element = activeEventElement(event);
             if (!element || !isInputElement(element)) return;
-            if (element !== activeInputTranslationElement && element !== triggerSequence?.element) return;
+            if (element !== activeInputTranslationElement
+                && element !== triggerSequence?.element
+                && element !== pendingImeTrigger?.element) return;
             const currentValue = getInputBoxValueSnapshot(element);
             const valueChanged = observedInputValues.get(element) !== currentValue;
             if (valueChanged) {
-                recordEdit(element);
+                // 扩展自身写回引发的中间 DOM 变更不计入用户编辑代次，确保多步编辑器宽限期可顺利落稳。
+                if (internalWriteElement !== element) recordEdit(element);
                 observedInputValues.set(element, currentValue);
             }
             if (valueChanged
                 && internalWriteElement !== element
                 && activeInputTranslationElement === element) {
-                if (activeRequestController) invalidate();
-                else removeExistingTooltip();
+                if (activeRequestController) cancelActiveSession();
+                else tooltip.remove();
+            }
+            if (pendingImeTrigger?.element === element) {
+                if (pendingImeTrigger.sawComposition) return;
+                const outcome = consumePendingImeTriggerSync(pendingImeTrigger);
+                if (outcome.status === 'triggered') {
+                    return triggerTripleTranslation(outcome.element, outcome.sourceText, outcome.insertedSymbols);
+                }
+                return;
             }
             if (!triggerSequence || triggerSequence.element !== element) return;
             if (!sequenceStillMatches(triggerSequence)) resetKeyPresses();
         };
 
         const handleSelectionChange = () => {
+            if (pendingImeTrigger) {
+                if (!pendingImeStillValid(pendingImeTrigger)) resetKeyPresses();
+                return;
+            }
             if (triggerSequence && !sequenceStillMatches(triggerSequence)) resetKeyPresses();
         };
 
         const handleCompositionStart = (event: Event) => {
             const activeRequestElement = activeInputTranslationElement;
-            resetKeyPresses();
+            const element = activeEventElement(event);
+            if (pendingImeTrigger && element && pendingImeTrigger.element === element) {
+                pendingImeTrigger.sawComposition = true;
+            } else {
+                composingElement = element;
+                resetKeyPresses();
+            }
             handleMutation(event);
-            if (activeRequestElement
-                && activeRequestController) invalidate();
+            // 仅当用户在当前正在翻译的输入框中开始 IME 组字时才取消，不打断其它输入框的在途翻译。
+            if (activeRequestElement && activeRequestController && element === activeRequestElement) cancelActiveSession();
+        };
+
+        const handleCompositionEnd = (event: Event): Promise<void> | void => {
+            composingElement = null;
+            const element = activeEventElement(event);
+            if (pendingImeTrigger && element && pendingImeTrigger.element === element) {
+                const outcome = consumePendingImeTriggerSync(pendingImeTrigger, true);
+                if (outcome.status === 'triggered') {
+                    return triggerTripleTranslation(outcome.element, outcome.sourceText, outcome.insertedSymbols);
+                }
+                return;
+            }
+            resetKeyPresses();
         };
 
         const handleClipboardEdit = (event: Event) => {
@@ -871,12 +844,57 @@ export function createInputTranslationContentFeature(
                 && activeEventElement(event) === internalWriteElement) invalidate();
         };
 
-        /** 推进原生控件的三连序列，返回清理本次插入符号后的原文；选区不可用时返回 null。 */
+        const armPendingImeTrigger = (element: HTMLElement, trigger: InputBoxTrigger): void => {
+            if (triggerSequence && (triggerSequence.element !== element
+                || triggerSequence.trigger !== trigger
+                || !sequenceStillMatches(triggerSequence))) {
+                resetKeyPresses();
+            }
+            if (isFormControl(element)) {
+                const beforeSelection = getInputBoxSelection(element);
+                if (!beforeSelection) {
+                    resetKeyPresses();
+                    return;
+                }
+                pendingImeTrigger = {
+                    kind: 'control',
+                    element,
+                    trigger,
+                    sawComposition: false,
+                    beforeValue: getInputBoxValueSnapshot(element),
+                    beforeSelection,
+                };
+            } else {
+                const beforeCaret = readEditableCaretState(element);
+                if (!beforeCaret) {
+                    resetKeyPresses();
+                    return;
+                }
+                const sourceText = triggerSequence?.kind === 'editable'
+                    ? triggerSequence.sourceText
+                    : getInputBoxText(element);
+                const prefixBeforeTrigger = triggerSequence?.kind === 'editable'
+                    ? triggerSequence.prefixBeforeTrigger
+                    : resolveEditablePrefixBeforeTrigger(element, sourceText, beforeCaret);
+                pendingImeTrigger = {
+                    kind: 'editable',
+                    element,
+                    trigger,
+                    sawComposition: false,
+                    sourceText,
+                    prefixBeforeTrigger,
+                    beforeCaret,
+                };
+            }
+            scheduleKeyPressReset();
+        };
+
+        /** 推进原生控件的三连序列，返回清理本次插入符号后的原文、首键前文本与已插入符号串；选区不可用时返回 null。 */
         const advanceControlSequence = (
             element: HTMLInputElement | HTMLTextAreaElement,
             trigger: InputBoxTrigger,
             symbol: string,
-        ): string | null => {
+        ): {sourceText: string; insertedSymbols: string; prefixBeforeTrigger: string} | null => {
             const currentValue = getInputBoxValueSnapshot(element);
             const currentSelection = getInputBoxSelection(element);
             if (!currentSelection) return null;
@@ -885,10 +903,22 @@ export function createInputTranslationContentFeature(
                 && triggerSequence.element === element
                 && triggerSequence.trigger === trigger
                 && sequenceStillMatches(triggerSequence)) {
+                const insertedSymbols = triggerSequence.insertedSymbols;
                 keyPressCount += 1;
+                triggerSequence.insertedSymbols += symbol;
                 triggerSequence.expectedValue = afterInsertion.value;
                 triggerSequence.expectedSelection = afterInsertion.selection;
-                return removeInsertedTriggerSymbols(currentValue, trigger, triggerSequence.insertedStart, 2);
+                const sourceText = removeInsertedTriggerSymbols(
+                    currentValue,
+                    trigger,
+                    triggerSequence.insertedStart,
+                    insertedSymbols.length,
+                );
+                return {
+                    sourceText,
+                    insertedSymbols,
+                    prefixBeforeTrigger: sourceText.slice(0, triggerSequence.insertedStart),
+                };
             }
             keyPressCount = 1;
             triggerSequence = {
@@ -896,18 +926,23 @@ export function createInputTranslationContentFeature(
                 element,
                 trigger,
                 insertedStart: currentSelection.start,
+                insertedSymbols: symbol,
                 expectedValue: afterInsertion.value,
                 expectedSelection: afterInsertion.selection,
             };
-            return currentValue;
+            return {
+                sourceText: currentValue,
+                insertedSymbols: '',
+                prefixBeforeTrigger: currentValue.slice(0, currentSelection.start),
+            };
         };
 
-        /** 推进编辑宿主的三连序列，返回第一次插入前冻结的可见原文；光标不可用时返回 null。 */
+        /** 推进编辑宿主的三连序列，返回第一次插入前冻结的可见原文、首键前文本与已插入符号串；光标不可用时返回 null。 */
         const advanceEditableSequence = (
             element: HTMLElement,
             trigger: InputBoxTrigger,
             symbol: string,
-        ): string | null => {
+        ): {sourceText: string; insertedSymbols: string; prefixBeforeTrigger: string} | null => {
             const caret = readEditableCaretState(element);
             if (!caret) return null;
             const expectedCaret = insertIntoEditableCaretState(caret, symbol);
@@ -915,16 +950,31 @@ export function createInputTranslationContentFeature(
                 && triggerSequence.element === element
                 && triggerSequence.trigger === trigger
                 && isSameEditableCaretState(caret, triggerSequence.expectedCaret)) {
+                const insertedSymbols = triggerSequence.insertedSymbols;
                 keyPressCount += 1;
+                triggerSequence.insertedSymbols += symbol;
                 triggerSequence.expectedCaret = expectedCaret;
-                return triggerSequence.sourceText;
+                return {
+                    sourceText: triggerSequence.sourceText,
+                    insertedSymbols,
+                    prefixBeforeTrigger: triggerSequence.prefixBeforeTrigger,
+                };
             }
             keyPressCount = 1;
             // 块级换行只能从渲染后的可见文本读取，而插入后的触发符无法精确映射回 innerText，
-            // 因此在第一次插入前冻结原文。
+            // 因此在第一次插入前冻结原文与光标前文本前缀。
             const sourceText = getInputBoxText(element);
-            triggerSequence = {kind: 'editable', element, trigger, sourceText, expectedCaret};
-            return sourceText;
+            const prefixBeforeTrigger = resolveEditablePrefixBeforeTrigger(element, sourceText, caret);
+            triggerSequence = {
+                kind: 'editable',
+                element,
+                trigger,
+                insertedSymbols: symbol,
+                sourceText,
+                prefixBeforeTrigger,
+                expectedCaret,
+            };
+            return {sourceText, insertedSymbols: '', prefixBeforeTrigger};
         };
 
         const handleKeyDown = async (event: KeyboardEvent) => {
@@ -934,138 +984,157 @@ export function createInputTranslationContentFeature(
                 resetKeyPresses();
                 return;
             }
+            const triggerType = deps.config.inputBoxTranslationTrigger;
+            const isDirectTrigger = triggerType === 'custom'
+                ? matchesCustomInputBoxTranslationHotkey(event, deps.config.customInputBoxTranslationHotkey)
+                : triggerType === 'ctrl_enter'
+                    && Boolean(event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key === 'Enter');
             // 编辑器同步模型选区时可能临时选中全文；先取消并同步还原旧光标，
             // 再把用户的新按键交给宿主，避免默认输入直接覆盖整篇草稿。
             if (internalWriteElement === activeInputTranslationElement && activeRequestController
                 && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)
-                && !(deps.config.inputBoxTranslationTrigger === 'ctrl_enter' && event.ctrlKey && event.key === 'Enter')
-                && event.key !== 'Escape') invalidate();
-            if (event.key === 'Escape') {
-                if (activeRequestController && getDeepActiveElement(rootDocument) === activeInputTranslationElement) {
+                && !isDirectTrigger
+                && event.key !== 'Escape') cancelActiveSession();
+            if (event.key === 'Escape' && !isDirectTrigger) {
+                const rawActive = getDeepActiveElement(rootDocument);
+                const resolvedActive = resolveInputTarget(rawActive);
+                const isOwnInput = resolvedActive === activeInputTranslationElement;
+                if (activeRequestController && isOwnInput) {
                     event.preventDefault();
                     event.stopPropagation();
-                    invalidate();
-                }
-                resetKeyPresses();
-                return;
-            }
-            // IME 的选词/确认和长按属于宿主编辑会话；不能吞键或把此前的三连计数
-            // 带到组合输入结束后。229 兼容部分浏览器的首尾组合事件。
-            if (event.isComposing || event.keyCode === 229 || event.repeat
-                || event.altKey || event.metaKey || event.shiftKey) {
-                resetKeyPresses();
-                return;
-            }
-
-            const activeElement = getDeepActiveElement(rootDocument);
-            if (!isInputElement(activeElement)) {
-                resetKeyPresses();
-                return;
-            }
-
-            const triggerType = deps.config.inputBoxTranslationTrigger;
-            // 步骤 1：保留 Ctrl+Enter 兼容触发；三连击把 Ctrl 视为中断修饰键。
-            // 已消费的触发键不再传给页面，避免聊天和评论编辑器把 Ctrl+Enter 当作发送。
-            if (triggerType === 'ctrl_enter') {
-                if (event.ctrlKey && event.key === 'Enter') {
+                    cancelActiveSession();
+                } else if (tooltip.isVisible() && (isOwnInput || rawActive === tooltip.getHost() || !resolvedActive)) {
                     event.preventDefault();
                     event.stopPropagation();
-                    await handleInputBoxTranslation(activeElement, signal);
+                    tooltip.remove(undefined, true);
                 }
+                resetKeyPresses();
                 return;
             }
 
-            if (triggerType === 'triple_space' || triggerType === 'triple_equal' || triggerType === 'triple_dash') {
-                if (event.ctrlKey || !matchesInputBoxTrigger(event, triggerType as InputBoxTrigger)) {
-                    resetKeyPresses();
-                    return;
-                }
-
+            // 热路径预过滤：在调用 resolveInputTarget（含 getComputedStyle 敏感输入检测）之前先剔除非触发键。
+            const isTripleTrigger = triggerType === 'triple_space'
+                || triggerType === 'triple_equal'
+                || triggerType === 'triple_dash';
+            if (!isDirectTrigger) {
+                if (!isTripleTrigger) return;
                 const trigger = triggerType as InputBoxTrigger;
-                const symbol = trigger === 'triple_space' ? ' ' : trigger === 'triple_equal' ? '=' : '-';
-                // 步骤 2：按控件类型推进连续序列；无法可靠读取选区或光标时保留宿主输入。
-                const sourceText = isFormControl(activeElement)
-                    ? advanceControlSequence(activeElement, trigger, symbol)
-                    : advanceEditableSequence(activeElement, trigger, symbol);
-                if (sourceText === null) {
+                const isOpaqueImeKey = (event.key === 'Process' || event.key === 'Unidentified') && !event.code;
+                const matchesTriggerKey = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+                    && (matchesInputBoxTrigger(event, trigger) || isOpaqueImeKey);
+                if (!matchesTriggerKey) {
+                    if (pendingImeTrigger?.sawComposition) composingElement = pendingImeTrigger.element;
+                    if (keyPressCount > 0 || triggerSequence || pendingImeTrigger) resetKeyPresses();
+                    return;
+                }
+            }
+
+            const rawActive = getDeepActiveElement(rootDocument);
+            // 快速通道：仅跳过非可编辑且非 designMode 的文档根节点，不误伤 <body contenteditable="true"> 或同源 iframe designMode。
+            if (!rawActive
+                || ((rawActive.tagName === 'BODY' || rawActive.tagName === 'HTML')
+                    && !(rawActive as HTMLElement).isContentEditable
+                    && rawActive.getAttribute('contenteditable') === null
+                    && (rawActive.ownerDocument ?? rootDocument).designMode?.toLowerCase() !== 'on')) {
+                resetKeyPresses();
+                return;
+            }
+            const activeElement = resolveInputTarget(rawActive);
+            // IME 选词/翻页中的组合会话和长按属于宿主编辑会话；不能吞键或把此前的三连计数
+            // 带到组合输入结束后。
+            if (event.isComposing || (composingElement !== null && composingElement === activeElement) || event.repeat) {
+                resetKeyPresses();
+                return;
+            }
+
+            if (!activeElement) {
+                resetKeyPresses();
+                return;
+            }
+
+            const imeProcessed = isImeProcessedKeyEvent(event);
+            if (isDirectTrigger) {
+                if (imeProcessed) {
                     resetKeyPresses();
                     return;
                 }
+                event.preventDefault();
+                event.stopPropagation();
+                await handleInputBoxTranslation(activeElement, signal);
+                return;
+            }
 
-                // 步骤 3：第三次按键先阻止触发符号继续进入页面，再启动异步翻译。
-                if (keyPressCount === 3) {
-                    event.preventDefault();
-                    event.stopPropagation();
+            const trigger = triggerType as InputBoxTrigger;
+            if (pendingImeTrigger) {
+                if (pendingImeTrigger.sawComposition) {
+                    composingElement = pendingImeTrigger.element;
                     resetKeyPresses();
-                    invalidate();
-                    const generation = deps.readConfigGeneration();
-                    const cleanupRequestId = activeInputTranslationRequestId;
-                    if (isFormControl(activeElement)) {
-                        await writeOwnedText(activeElement, sourceText, () => true);
-                        if (cleanupRequestId !== activeInputTranslationRequestId
-                            || generation !== deps.readConfigGeneration() || !isEnabled()) return;
-                        await handleInputBoxTranslation(activeElement, signal, sourceText);
+                    return;
+                }
+                if (pendingImeTrigger.element === activeElement) {
+                    // 同步消费已落地的上一次 IME 触发符，避免任何 await 延迟导致第三次按键 preventDefault 失效。
+                    const outcome = consumePendingImeTriggerSync(pendingImeTrigger);
+                    if (outcome.status === 'triggered') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        await triggerTripleTranslation(outcome.element, outcome.sourceText, outcome.insertedSymbols);
                         return;
                     }
-                    const snapshot = getInputBoxValueSnapshot(activeElement);
-                    const editGeneration = readEditGeneration(activeElement);
-                    const cleanupController = new AbortController();
-                    activeRequestController = cleanupController;
-                    activeInputTranslationElement = activeElement;
-                    const token = Symbol('trigger-cleanup');
-                    internalWriteToken = token;
-                    internalWriteElement = activeElement;
-                    try {
-                        const cleaned = await replaceEditableText(activeElement, '', () => !signal.aborted && !cleanupController.signal.aborted
-                            && cleanupRequestId === activeInputTranslationRequestId
-                            && getDeepActiveElement(rootDocument) === activeElement
-                            && isEnabled() && !deps.isSiteDisabled() && isInputElement(activeElement) && activeElement.isConnected !== false
-                            && readEditGeneration(activeElement) === editGeneration
-                            && deps.readConfigGeneration() === generation
-                            && getInputBoxValueSnapshot(activeElement) === snapshot, 'trigger', symbol, cleanupController.signal);
-                        if (cleaned !== 'replaced') return;
-                    } finally {
-                        if (internalWriteToken === token) {
-                            internalWriteElement = null;
-                            internalWriteToken = null;
-                        }
-                        if (activeRequestController === cleanupController) activeRequestController = null;
-                    }
-                    if (cleanupRequestId !== activeInputTranslationRequestId
-                        || generation !== deps.readConfigGeneration() || !isEnabled()) return;
-                    await handleInputBoxTranslation(activeElement, signal, sourceText);
+                } else {
+                    resetKeyPresses();
+                }
+            }
+            if (imeProcessed) {
+                armPendingImeTrigger(activeElement, trigger);
+                return;
+            }
+
+            const symbol = resolveInputBoxTriggerSymbol(event, trigger);
+            // 步骤 2：按控件类型推进连续序列；无法可靠读取选区或光标时保留宿主输入。
+            const step = isFormControl(activeElement)
+                ? advanceControlSequence(activeElement, trigger, symbol)
+                : advanceEditableSequence(activeElement, trigger, symbol);
+            if (step === null) {
+                resetKeyPresses();
+                return;
+            }
+
+            // 步骤 3：仅在有效正文上下文中同步阻止第三个触发符进入页面，避免吞掉空行缩进、分隔符或代码块内的输入。
+            if (keyPressCount === 3) {
+                if (!shouldAllowTripleTriggerContext(step.sourceText, step.prefixBeforeTrigger)) {
+                    resetKeyPresses();
                     return;
                 }
-
-                if (keyPressTimer) clearTimeout(keyPressTimer);
-                keyPressTimer = setTimeout(
-                    resetKeyPresses,
-                    normalizeInputBoxTranslationInterval(deps.config.inputBoxTranslationInterval),
-                );
+                event.preventDefault();
+                event.stopPropagation();
+                await triggerTripleTranslation(activeElement, step.sourceText, step.insertedSymbols);
+                return;
             }
+
+            scheduleKeyPressReset();
         };
 
-        rootDocument.addEventListener('keydown', handleKeyDown, { capture: true, signal });
-        rootDocument.addEventListener('input', handleMutation, { capture: true, signal });
-        rootDocument.addEventListener('change', handleMutation, { capture: true, signal });
-        rootDocument.addEventListener('compositionstart', handleCompositionStart, { capture: true, signal });
-        rootDocument.addEventListener('paste', handleClipboardEdit, { capture: true, signal });
-        rootDocument.addEventListener('cut', handleClipboardEdit, { capture: true, signal });
-        rootDocument.addEventListener('compositionend', resetKeyPresses, { capture: true, signal });
-        rootDocument.addEventListener('focusin', resetKeyPresses, { capture: true, signal });
+        rootDocument.addEventListener('keydown', handleKeyDown, {capture: true, signal});
+        rootDocument.addEventListener('input', handleMutation, {capture: true, signal});
+        rootDocument.addEventListener('change', handleMutation, {capture: true, signal});
+        rootDocument.addEventListener('compositionstart', handleCompositionStart, {capture: true, signal});
+        rootDocument.addEventListener('paste', handleClipboardEdit, {capture: true, signal});
+        rootDocument.addEventListener('cut', handleClipboardEdit, {capture: true, signal});
+        rootDocument.addEventListener('compositionend', handleCompositionEnd, {capture: true, signal});
+        rootDocument.addEventListener('focusin', clearInputSequence, {capture: true, signal});
         rootDocument.addEventListener('focusout', (event: FocusEvent) => {
-            resetKeyPresses();
+            clearInputSequence();
             // 仅富文本需要聚焦并改选区；离开编辑器后取消，避免迟到结果夺回用户焦点。
             if (activeRequestController && activeInputTranslationElement
                 && !isFormControl(activeInputTranslationElement)
                 && activeEventElement(event) === activeInputTranslationElement) invalidate();
-        }, { capture: true, signal });
-        rootDocument.addEventListener('selectionchange', handleSelectionChange, { capture: true, signal });
+        }, {capture: true, signal});
+        rootDocument.addEventListener('selectionchange', handleSelectionChange, {capture: true, signal});
         signal.addEventListener('abort', () => {
-            resetKeyPresses();
+            clearInputSequence();
             invalidate();
-        }, { once: true });
+        }, {once: true});
     };
 
-    return { mount, invalidate };
+    return {mount, invalidate};
 }

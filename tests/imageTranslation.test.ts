@@ -3,6 +3,36 @@ import { getOcrLanguages, normalizeOcrLines, selectChangedTranslations } from '@
 import { imageMaskBoxIntersects, inpaintTextRegions } from '@/src/features/image-translation/services/inpainting';
 import { getImageOcrModelLanguages, IMAGE_OCR_LANGUAGE_PACKS, IMAGE_OCR_RECOMMENDED_LANGUAGES, normalizeImageOcrLanguageCodes } from '@/src/features/image-translation/ocrLanguages';
 import { getImageTextBackgroundColor, getImageTextColor } from '@/src/features/image-translation/services/rendering';
+import {getAlignedImageLabelSlots} from '@/src/features/image-translation/labelContext';
+import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
+
+it('短标签只能借原图中连续同栏的独立横排行', () => {
+    const create = () => ['Look at the notary stamp.', 'CHECK THE SEAL', 'Compare the stamp.'].map((text, index) => ({
+        line: {text, bbox: {x0: 44, x1: 320, y0: 32 + index * 66, y1: 61 + index * 66}} as ImageTextRegion,
+        index,
+    }));
+    expect(getAlignedImageLabelSlots(create())).toEqual([1]);
+    const controls = [
+        (rows: ReturnType<typeof create>) => {rows[1].line.text = 'AN ACCOUNT NUMBER THAT IS TOO LONG TO FIT IN THE SHORT LABEL WINDOW';},
+        (rows: ReturnType<typeof create>) => {rows[1].line.text = 'LABEL 103';},
+        (rows: ReturnType<typeof create>) => {rows[0].index = -1;},
+        (rows: ReturnType<typeof create>) => {rows[2].index = 3;},
+        (rows: ReturnType<typeof create>) => {rows[0].line.vertical = true;},
+        (rows: ReturnType<typeof create>) => {rows[1].line.quarterTurn = 1;},
+        (rows: ReturnType<typeof create>) => {rows[2].line.sourceBoxes = [rows[1].line.bbox, rows[2].line.bbox];},
+        (rows: ReturnType<typeof create>) => {rows[1].line.bbox.x0 += 300;},
+        (rows: ReturnType<typeof create>) => {rows[1].line.bbox.y1 = Infinity;},
+        (rows: ReturnType<typeof create>) => {rows[1].line.bbox.y1 = NaN;},
+        (rows: ReturnType<typeof create>) => {rows[1].line.bbox.y1 = rows[1].line.bbox.y0;},
+        (rows: ReturnType<typeof create>) => {rows[2].line.bbox.y0 += 100; rows[2].line.bbox.y1 += 100;},
+        (rows: ReturnType<typeof create>) => {rows[2].line.bbox.y0 -= 48; rows[2].line.bbox.y1 -= 48;},
+    ];
+    for (const change of controls) {
+        const rows = create();
+        change(rows);
+        expect(getAlignedImageLabelSlots(rows)).toEqual([]);
+    }
+});
 
 it.each([
     [{x0:0,y0:0,x1:5,y1:5},{x0:6,y0:0,x1:8,y1:4},true],
@@ -91,8 +121,10 @@ describe('图片翻译 OCR 工具', () => {
             ]}]},
         ]}];
         expect(normalizeOcrLines(blocks)).toEqual([
-            {text: 'お前はもう死んでいる。覚悟しろ', bbox: box(104, 111, 258, 296), vertical: true},
-            {text: '今日は楽しい', bbox: box(689, 401, 762, 520), vertical: true},
+            {text: 'お前はもう死んでいる。覚悟しろ', bbox: box(104, 111, 258, 296), vertical: true,
+                sourceBoxes: [box(215,113,258,279),box(162,111,207,296),box(104,111,155,268)]},
+            {text: '今日は楽しい', bbox: box(689, 401, 762, 520), vertical: true,
+                sourceBoxes: [box(733,401,762,435),box(734,462,761,520),box(689,401,716,500)]},
             {text: '第三話', bbox: box(61, 58, 137, 82)},
         ]);
         // 单独一列同样标记为竖排，只有 word 数据缺失时回退整行文本。
@@ -114,7 +146,8 @@ describe('图片翻译 OCR 工具', () => {
             baseline: {x0: position * 100, x1: position * 100, y0: 0, y1: 100}}));
         const input = [{paragraphs: [{lines: columns}]}];
         const before = structuredClone(input);
-        expect(normalizeOcrLines(input)).toEqual([{text: 'B C D E F A', bbox: {x0: 0, y0: 0, x1: 560, y1: 100}, vertical: true}]);
+        expect(normalizeOcrLines(input)).toEqual([{text: 'B C D E F A', bbox: {x0: 0, y0: 0, x1: 560, y1: 100}, vertical: true,
+            sourceBoxes: [5,4,3,2,1,0].map(position=>({x0:position*100,x1:position*100+60,y0:0,y1:100}))}]);
         expect(input).toEqual(before);
     });
 
@@ -227,7 +260,7 @@ describe('图片翻译 OCR 工具', () => {
         pixels[2] = 16;
 
         expect(getImageTextBackgroundColor(pixels, 3, 3, {x0: 1, y0: 1, x1: 2, y1: 2}))
-            .toBe('rgb(240,240,240)');
+            .toBe('rgb(245,245,245)');
         expect(getImageTextBackgroundColor(new Uint8ClampedArray(), 0, 0, {x0: 0, y0: 0, x1: 0, y1: 0}))
             .toBe('rgb(255,255,255)');
         expect(getImageTextColor('rgb(240,240,240)')).toBe('#111827');

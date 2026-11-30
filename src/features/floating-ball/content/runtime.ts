@@ -1,14 +1,15 @@
 /**
  * @file src/features/floating-ball/content/runtime.ts
  * 文件职责：协调悬浮球组件在网页中的创建、恢复位置、显隐、全屏避让、高级外观同步、权威翻译状态同步和卸载，并向组件注入全文翻译、漫画连续翻译切换与打开扩展快捷面板的动作。
- * 主要内容：维护单例 Shadow UI 与迟到挂载 requestId；管理站点、全屏、配置及全文/漫画状态订阅，并将可信文字入口转发到漫画已有面板；拖动坐标作为同一补丁保存，卸载释放订阅但不恢复全文会话。
+ * 主要内容：维护单例 Shadow UI 与迟到挂载 requestId；本次隐藏只作用于当前文档，网站和全局隐藏复用现有配置；拖动坐标作为同一补丁保存，卸载释放订阅但不恢复全文会话。
  * 模块边界：运行时只拥有挂载和桥接职责，不实现拖拽视觉、外观归一化或全文翻译算法；FloatingBall.vue 负责交互，core/config 负责字段归一化，full-page feature 提供翻译动作，配置持久化通过 services/config 完成。
+ * 限流挂载：超出并发创建上限时返回等待重试结果的 Promise，不再以 null 让 registry 误报失败。
  */
 import FloatingBall from '@/src/features/floating-ball/ui/FloatingBall.vue';
-import type {FloatingBallPresentation} from '@/src/features/floating-ball/types';
+import type {FloatingBallHideScope, FloatingBallPresentation} from '@/src/features/floating-ball/types';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import type {Config} from '@/src/core/config/model';
-import {isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
+import {getSiteBaseDomain, isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
 import {reactive} from 'vue';
 import {subscribeMangaTranslation, openMangaEntry, openMangaReading, subscribeMangaReading, type MangaTranslationStatus} from '@/src/features/image-translation/public';
 import browser from 'webextension-polyfill';
@@ -38,9 +39,12 @@ interface FloatingBallExposed {
 
 let floatingBallInstance: FloatingBallExposed | null = null;
 let floatingBallUi: ShadowRootContentScriptUi<VueShadowMount> | null = null;
+let hiddenForDocument = false;
 let mountingPromise: Promise<FloatingBallExposed | null> | null = null;
 let mountRequestId = 0;
 let unfinishedMounts = 0;
+/** 被限流的挂载等待下一次重试结果，避免 registry 把有意延后的挂载误报为失败。 */
+let deferredMount: {promise: Promise<FloatingBallExposed | null>; resolve(value: Promise<FloatingBallExposed | null> | null): void} | null = null;
 let retryMountWhenAvailable = false;
 let contentScriptContext: ContentScriptContext | null = null;
 let unsubscribeFullPageTranslationProgress: (() => void) | null = null;
@@ -76,7 +80,7 @@ function announceMountWait(): void {
     const reveal = () => {
       if (!active || document.visibilityState === 'hidden') return;
       detachMountWaitVisibility();
-      if (config.on !== false && !config.disableFloatingBall && !floatingBallUi) show();
+      if (config.on !== false && !config.disableFloatingBall && !floatingBallUi && isFloatingBallAllowedOnPage()) show();
     };
     document.addEventListener('visibilitychange', reveal);
     removeMountWaitVisibility = () => {active = false; document.removeEventListener('visibilitychange', reveal);};
@@ -84,21 +88,28 @@ function announceMountWait(): void {
 
 function finishMountAttempt(): void {
     unfinishedMounts -= 1;
+    const waiting = deferredMount;
+    deferredMount = null;
+    let retry: Promise<FloatingBallExposed | null> | null | undefined = null;
     if (retryMountWhenAvailable && unfinishedMounts < 2 && config.on !== false) {
       retryMountWhenAvailable = false;
-      void mountFloatingBall();
+      retry = mountFloatingBall();
     }
+    waiting?.resolve(retry ?? null);
 }
 
 /** 把实时配置折叠为组件需要的展示契约；字段语义与归一化都由 core/config 保证。 */
 function readPresentation(source: Config): FloatingBallPresentation {
     return {
+        theme: source.theme,
         toolsDisplay: source.floatingBallToolsDisplay,
         hoverDelay: source.floatingBallHoverDelay,
         clickAction: source.floatingBallClickAction,
         compact: source.floatingBallCompact === true,
         settingsEntryVisible: source.floatingBallSettingsEntryVisible !== false,
         collapsedOpacity: source.floatingBallCollapsedOpacity,
+        defaultMargin: source.floatingBallDefaultMargin,
+        popoutMargin: source.floatingBallPopoutMargin,
     };
 }
 
@@ -107,9 +118,32 @@ function currentPageHref(): string {
     return typeof location === 'undefined' ? '' : location.href;
 }
 
-/** 悬浮球禁用网站只隐藏入口，扩展其余能力和快捷键仍然可用。 */
+/** 当前文档的临时隐藏与网站规则只影响悬浮球，其他翻译入口仍然可用。 */
 export function isFloatingBallAllowedOnPage(href: string = currentPageHref()): boolean {
-    return !isFloatingBallDisabledOnSite(href, config.floatingBallDisabledDomains);
+    return !hiddenForDocument && !isFloatingBallDisabledOnSite(href, config.floatingBallDisabledDomains);
+}
+
+async function hideFloatingBall(scope: FloatingBallHideScope, event: MouseEvent): Promise<void> {
+    if (!event.isTrusted) return;
+    if (scope === 'page') {
+        hiddenForDocument = true;
+        unmountFloatingBall();
+        return;
+    }
+    if (import.meta.env.BROWSER === 'userscript') return;
+
+    const domain = scope === 'site' ? getSiteBaseDomain(currentPageHref()) : null;
+    if (scope === 'site' && !domain) return;
+    const patch = domain ? {floatingBallDisabledDomains: [...config.floatingBallDisabledDomains, domain]}
+        : {disableFloatingBall: true};
+    try {
+        await requestConfigPatch(patch, browser.runtime.sendMessage.bind(browser.runtime));
+    } catch (error) {
+        console.error('[FluentRead] 保存悬浮球隐藏设置失败', error);
+        if (!contentScriptContext?.isInvalid) {
+            showPageNotice(translate('floatingBall.hide.saveFailed', normalizeUiLanguage(config.uiLanguage)), 'error');
+        }
+    }
 }
 
 function openPopup(event: MouseEvent): void {
@@ -175,7 +209,12 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
     if (shouldNotify) {
       try {announceMountWait();} catch (error) {console.error('[FluentRead] 悬浮球恢复提示失败', error);}
     }
-    return null;
+    if (!deferredMount) {
+      let resolve!: (value: Promise<FloatingBallExposed | null> | null) => void;
+      const promise = new Promise<FloatingBallExposed | null>(settle => { resolve = settle; });
+      deferredMount = {promise, resolve};
+    }
+    return deferredMount.promise;
   }
   retryMountWhenAvailable = false;
 
@@ -192,7 +231,9 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
   const stopManga = () => {if (!mangaStopped) {mangaStopped = true; unsubscribeManga();}};
   unsubscribeMangaTranslation = stopManga;
   const mangaReadingState = reactive({open:false});
-  const stopReading = subscribeMangaReading(open => {mangaReadingState.open = open;});
+  const unsubscribeReading = subscribeMangaReading(open => {mangaReadingState.open = open;});
+  let readingStopped = false;
+  const stopReading = () => {if (!readingStopped) {readingStopped = true; unsubscribeReading();}};
   unsubscribeMangaReading = stopReading;
 
   unfinishedMounts += 1;
@@ -214,6 +255,11 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
       onMangaToggle: (event: MouseEvent) => { if (event.isTrusted) openMangaEntry(); },
       onMangaReading: (event: MouseEvent) => {if(event.isTrusted)openMangaReading(event);},
       onSettingsClick: (event: MouseEvent) => openPopup(event),
+      ...(import.meta.env.BROWSER === 'userscript' ? {} : {
+        canHideOnSite: getSiteBaseDomain(currentPageHref()) !== null,
+        onHideMenuOpen: () => anchoredPopup?.close(),
+      }),
+      onHide: hideFloatingBall,
       // 两个坐标字段必须一起提交，避免连续拖动或跨页面保存时只留下其中一个。
       onPositionChanged: (newPosition: 'left' | 'right', verticalPosition: number) => {
         if (import.meta.env.BROWSER !== 'userscript') anchoredPopup?.close();
@@ -238,6 +284,8 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
   });} catch (error) {
     stopManga();
     if (unsubscribeMangaTranslation === stopManga) unsubscribeMangaTranslation = null;
+    stopReading();
+    if (unsubscribeMangaReading === stopReading) unsubscribeMangaReading = null;
     if (floatingBallPresentation === presentation) floatingBallPresentation = null;
     console.error('[FluentRead] 悬浮球挂载失败', error);
     finishMountAttempt();
@@ -259,13 +307,19 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
       : [config.floatingBallPosition, config.floatingBallVerticalPosition, config.floatingBallCompact];
     unsubscribePresentationConfig = subscribeConfig((nextConfig) => {
       if (floatingBallPresentation !== presentation) return;
-      Object.assign(presentation, readPresentation(nextConfig));
+      const nextPresentation = readPresentation(nextConfig);
       if (import.meta.env.BROWSER !== 'userscript') {
-        if (!nextConfig.floatingBallSettingsEntryVisible || nextConfig.floatingBallToolsDisplay === 'hidden') anchoredPopup?.close();
         const nextPosition = [nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition, nextConfig.floatingBallCompact];
-        if (nextPosition.some((value, index) => value !== previousPosition[index])) anchoredPopup?.close();
+        const anchorChanged = nextPosition.some((value, index) => value !== previousPosition[index])
+          || nextPresentation.clickAction !== presentation.clickAction
+          || nextPresentation.toolsDisplay !== presentation.toolsDisplay
+          || nextPresentation.settingsEntryVisible !== presentation.settingsEntryVisible
+          || nextPresentation.defaultMargin !== presentation.defaultMargin
+          || nextPresentation.popoutMargin !== presentation.popoutMargin;
+        if (anchorChanged) anchoredPopup?.close();
         previousPosition = nextPosition;
       }
+      Object.assign(presentation, nextPresentation);
       floatingBallInstance?.setPosition?.(nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition);
     });
     floatingBallInstance = (ui.mounted?.instance as FloatingBallExposed | null | undefined) ?? null;
@@ -315,6 +369,8 @@ export function unmountFloatingBall() {
   mountRequestId++;
   mountingPromise = null;
   retryMountWhenAvailable = false;
+  deferredMount?.resolve(null);
+  deferredMount = null;
   clearMountWaitNotice();
   if (import.meta.env.BROWSER !== 'userscript') {
     anchoredPopup?.close();

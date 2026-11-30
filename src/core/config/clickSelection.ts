@@ -8,6 +8,9 @@ import {canonicalizeHotkey, matchesHotkey, parseHotkey, resolveConfiguredHotkey}
 import {resolveAreaTranslationHotkey} from './areaTranslation';
 import {resolveParagraphCopyHotkey} from './paragraphCopy';
 import {resolveSectionTranslationHotkey} from './sectionTranslation';
+import {resolveReservedVideoSubtitleModeHotkey} from './videoSubtitleShortcut';
+import {resolveWritingHotkey} from './writing';
+import {resolveCommandPaletteHotkey} from './commandPalette';
 import {findEnabledQuickTranslationHotkeyConflict, inputBoxTranslationTriggerHotkey, type QuickTranslationProfile} from './quickTranslation';
 
 export const DEFAULT_CLICK_SELECTION_HOTKEY = 'Alt+Shift+S';
@@ -33,9 +36,18 @@ interface ClickSelectionConfig {
     sectionTranslationHotkeyEnabled?: boolean;
     sectionTranslationHotkey?: string;
     customSectionTranslationHotkey?: string;
+    videoTranslationEnabled?: boolean;
+    videoSubtitleModeHotkeyEnabled?: boolean;
+    videoSubtitleModeHotkey?: string;
+    customVideoSubtitleModeHotkey?: string;
+    commandPaletteEnabled?: boolean;
+    commandPaletteHotkey?: string;
+    customCommandPaletteHotkey?: string;
     inputBoxTranslationTrigger?: string;
+    customInputBoxTranslationHotkey?: string;
     quickTranslationProfiles?: readonly QuickTranslationProfile[];
     informationHighlight?: {hotkeyEnabled?: boolean; hotkey?: string};
+    writing?: {enabled?: boolean; writingHotkey?: string};
 }
 
 /** 不接受单键或仅修饰键，避免正常输入或临时按住 Control 时进入点选模式。 */
@@ -68,8 +80,11 @@ export function findClickSelectionHotkeyConflict(config: ClickSelectionConfig, h
         {hotkey: config.selectionAreaEnabled ? resolveAreaTranslationHotkey(config.selectionAreaHotkey, config.customSelectionAreaHotkey) : '', feature: '圈选翻译'},
         {hotkey: config.paragraphCopyEnabled ? resolveParagraphCopyHotkey(config.paragraphCopyHotkey, config.customParagraphCopyHotkey) : '', feature: '段落复制'},
         {hotkey: config.sectionTranslationHotkeyEnabled ? resolveSectionTranslationHotkey(config.sectionTranslationHotkey, config.customSectionTranslationHotkey) : '', feature: '局部翻译'},
-        {hotkey: inputBoxTranslationTriggerHotkey(config.inputBoxTranslationTrigger), feature: '输入框翻译'},
+        {hotkey: resolveReservedVideoSubtitleModeHotkey(config), feature: '视频字幕显示模式切换'},
+        {hotkey: config.commandPaletteEnabled ? resolveCommandPaletteHotkey(config.commandPaletteHotkey, config.customCommandPaletteHotkey) : '', feature: '全局命令面板'},
+        {hotkey: inputBoxTranslationTriggerHotkey(config.inputBoxTranslationTrigger, config.customInputBoxTranslationHotkey), feature: '输入框翻译'},
         {hotkey: config.informationHighlight?.hotkeyEnabled === true ? config.informationHighlight.hotkey ?? '' : '', feature: '智能高亮'},
+        {hotkey: resolveWritingHotkey(config.writing), feature: '写作助手'},
     ];
     const owner = owners.find(item => canonicalizeHotkey(item.hotkey).toLowerCase() === identity);
     if (owner) return owner.feature;

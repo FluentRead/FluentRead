@@ -1,4 +1,5 @@
 import {afterAll, afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import './helpers/vueDomFixture';
 await vi.hoisted(async () => {
     const {parseHTML} = await import('linkedom');
     const {window, document} = parseHTML('<html><body></body></html>');
@@ -164,6 +165,7 @@ describe('audit 49 E actual translation and cache entries', () => {
         expect(deleted.tasks.find(t => t.model === ids.opusZhEn)).toMatchObject({phase: 'idle', downloadedBytes: 0});
     });
     it('keeps a model paused when cancellation occurs during the final cached artifact lookup', async () => {
+        vi.stubGlobal('WebAssembly', {...WebAssembly, Suspending: function () {}, promising: function () {}});
         const terminal = deferred<void>(); let terminalWrites = 0;
         const manager = createLocalTranslationDownloadManager({onChange: async snapshot => {
             const phase = snapshot.tasks.find(t => t.model === ids.opusZhEn)?.phase;
@@ -270,6 +272,22 @@ describe('audit 49 E actual translation and cache entries', () => {
 });
 
 describe('audit 49 E real Vue client model settings', () => {
+    it('运行信息按模型状态显示阶段、会话后端和自动回退，旧状态不出现空面板', async () => {
+        vi.useFakeTimers();
+        let inference: Record<string, unknown> | undefined;
+        ports.message.mockImplementation(async () => ({success: true, ready: true, inpaintingReady: true, bytes: 30, ...(inference ? {inference} : {})}));
+        const {container} = await mount(MangaModelSettings);
+        expect(container.querySelector('.manga-inference-diagnostics')).toBeNull();
+        const labels = {idle: '等待中', preparing: '正在准备…', initializing: '正在初始化本地模型…', recognizing: '正在处理图片', completed: '已完成', canceled: '已取消', error: '失败'};
+        for (const [stage, label] of Object.entries(labels)) {
+            inference = {preference: 'auto', stage, executionProviders: stage === 'idle' ? [] : ['wasm'], cpuFallback: stage === 'error'};
+            await vi.advanceTimersByTimeAsync(1500); await settle();
+            const details = container.querySelector<HTMLDetailsElement>('.manga-inference-diagnostics')!;
+            expect(details.open).toBe(false); expect(details.textContent).toContain(label);
+            expect(details.textContent).toContain(stage === 'idle' ? '—' : 'wasm');
+            expect(details.textContent!.includes('已自动回退 CPU（WASM）')).toBe(stage === 'error');
+        }
+    });
     it('keeps optional segmentation within management and independent from the main OCR readiness', async () => {
         vi.useFakeTimers();const first=deferred<unknown>();ports.message.mockReturnValueOnce(first.promise);
         const {container,props}=await mount(MangaModelSettings,{imageRecognition:true,showInpainting:false});
@@ -286,7 +304,7 @@ describe('audit 49 E real Vue client model settings', () => {
         await vi.advanceTimersByTimeAsync(1500);await settle();
         expect(optional().querySelector('.ready')!.textContent).toBe('已就绪');
         expect(container.querySelector('.manga-resource-list')!.textContent).toContain('未下载');
-        props.imageRecognition=false;await settle();expect(optional()).toBeNull();
+        props.imageRecognition=false;props.showInpainting=true;await settle();expect(optional()).toBeNull();
         expect(container.querySelector('header small')!.textContent).toContain('用于漫画翻译');
     });
     it('persists the optional offline import through the real file control and restores its status after remount',async()=>{
@@ -311,11 +329,26 @@ describe('audit 49 E real Vue client model settings', () => {
         expect(second.container.querySelector('[data-testid="manga-optional-segmentation"] .ready')!.textContent).toBe('已就绪');
         second.app.unmount();apps.delete(second.app);await settle();expect(vi.getTimerCount()).toBe(0);
     });
-    it('does not restart model polling when the pending status completes after unmount',async()=>{
+    it.each(['resolve','reject'] as const)('does not restart model polling when the pending status %s after unmount',async outcome=>{
         vi.useFakeTimers();const pending=deferred<unknown>();ports.message.mockReturnValueOnce(pending.promise);
         const {app}=await mount(MangaModelSettings);app.unmount();apps.delete(app);
-        pending.resolve({success:true,ready:true,inpaintingReady:true,segmentationReady:true,bytes:100});await settle();
+        if(outcome==='resolve')pending.resolve({success:true,ready:true,inpaintingReady:true,segmentationReady:true,bytes:100});
+        else pending.reject(new Error('status failed after unmount'));
+        await settle();
         expect(vi.getTimerCount()).toBe(0);expect(ports.message).toHaveBeenCalledOnce();
+    });
+    it('finishes a failed file import and status refresh after unmount without keeping a picker or poller alive',async()=>{
+        vi.useFakeTimers();const pending=deferred<void>();
+        const {container,app}=await mount(MangaModelSettings);
+        const input=container.querySelector<HTMLInputElement>('input[type="file"]')!;
+        Object.defineProperty(input,'files',{configurable:true,value:[{name:MANGA_TEXT_SEGMENTATION_ASSET.file,size:MANGA_TEXT_SEGMENTATION_ASSET.bytes,
+            arrayBuffer:async()=>{await pending.promise;throw new Error('file became unavailable');}}]});
+        input.dispatchEvent(new Event('change'));await settle();
+        app.unmount();apps.delete(app);
+        ports.message.mockRejectedValueOnce(new Error('status failed after import'));
+        pending.resolve();await settle();
+        expect(ports.message).toHaveBeenCalledTimes(2);expect(vi.getTimerCount()).toBe(0);
+        expect(container.childNodes).toHaveLength(0);
     });
     it('pauses hidden model polling and renders verifying, paused and failed download snapshots',async()=>{
         vi.useFakeTimers();(document as any).visibilityState='hidden';
@@ -339,9 +372,10 @@ describe('audit 49 E real Vue client model settings', () => {
         }
         ports.message.mockResolvedValue({success:true,ready:true,inpaintingReady:true,bytes:1});await vi.advanceTimersByTimeAsync(1500);await settle();
         expect(container.querySelector('[role="alert"]')).toBeNull();
-        const remove=[...container.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='清除已下载资源')!;
         for(const response of [undefined,{success:false}]){
-            ports.message.mockResolvedValueOnce(response);remove.click();await settle();
+            [...container.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='清除已下载资源')!.click();await settle();
+            ports.message.mockResolvedValueOnce(response);
+            [...container.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='确认清除')!.click();await settle();
             expect(container.querySelector('[role="alert"]')!.textContent).toBe('漫画识别模型清除失败');
         }
     });
@@ -382,10 +416,16 @@ describe('audit 49 E real Vue client model settings', () => {
         expect(container.querySelector('[role="alert"]')!.textContent).toContain('状态读取失败');
         ports.message.mockResolvedValue({success: true, ready: true, inpaintingReady: true, bytes: 1024, source: 'official'});
         await vi.advanceTimersByTimeAsync(1500); await settle(); expect(container.querySelector('[role="alert"]')).toBeNull();
-        const remove = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '清除已下载资源')!;
-        remove.click(); await settle(); expect(ports.message).toHaveBeenCalledWith({type: 'fluentReadMangaModelRemove'});
+        const clickRemoveAndConfirm = async () => {
+            [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '清除已下载资源')!.click(); await settle();
+            [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '确认清除')!.click(); await settle();
+        };
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '清除已下载资源')!.click(); await settle();
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '取消')!.click(); await settle();
+        expect([...container.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent === '确认清除')).toBe(false);
+        await clickRemoveAndConfirm(); expect(ports.message).toHaveBeenCalledWith({type: 'fluentReadMangaModelRemove'});
         ports.message.mockResolvedValueOnce({success:false,error:'Failed to load https://hf-mirror.com/controlled-model.onnx'});
-        remove.click();await settle();expect(container.querySelector('[role="alert"]')!.textContent).toBe('漫画识别模型清除失败');
+        await clickRemoveAndConfirm(); expect(container.querySelector('[role="alert"]')!.textContent).toBe('漫画识别模型清除失败');
         expect(container.textContent).not.toContain('hf-mirror');
     });
     it('keeps offline import usable and renders the actionable file validation failure', async () => {
@@ -397,6 +437,16 @@ describe('audit 49 E real Vue client model settings', () => {
         Object.defineProperty(input,'files',{configurable:true,value:[{name:'unexpected.onnx',size:1}]});input.dispatchEvent(new Event('change'));await settle();
         expect(container.querySelector('[role="alert"]')!.textContent).toContain('请选择配套的漫画模型文件');
         expect(ports.message).toHaveBeenCalledTimes(2);expect(input.value).toBe('');
+    });
+    it('covers manga-only, inpainting-only, and unknown-total download states in MangaModelSettings', async () => {
+        vi.useFakeTimers();
+        ports.message.mockResolvedValue({success: true, ready: false, inpaintingReady: false, bytes: 0, download: {phase: 'downloading', loaded: 5 * 1048576, total: 0}});
+        const mangaOnly = await mount(MangaModelSettings, {imageRecognition: false, showInpainting: true, mangaRecognition: true});
+        expect(mangaOnly.container.querySelector('header')!.textContent).toContain('用于漫画翻译');
+        expect(mangaOnly.container.querySelector('.manga-model-progress')!.textContent).toContain('5 MB');
+        const inpaintingOnly = await mount(MangaModelSettings, {imageRecognition: false, showInpainting: false, mangaRecognition: false});
+        expect(inpaintingOnly.container.querySelector('header')!.textContent).toContain('背景文字清除');
+        expect(inpaintingOnly.container.querySelector('header')!.textContent).toContain('约 197 MB');
     });
     it('does not subscribe or send OCR requests when the capability is unavailable', async () => {
         ports.imageOcr = false; const {container} = await mount(ImageOcrSettings);
@@ -501,24 +551,18 @@ describe('audit 49 E real Vue client model settings', () => {
     });
     it('updates actual image and manga controls in the parent configuration and filters the site catalog', async () => {
         vi.useFakeTimers(); const settings = new Config(); settings.imageTranslationMangaEnabled = false; settings.useCache = true;
-        const initialHover = settings.imageTranslationHoverEnabled, initialContextMenu = settings.imageTranslationContextMenuEnabled;
+        const initialHover = settings.imageTranslationHoverEnabled;
         const imageChanged = vi.fn();
-        const {container, props} = await mount(MangaSettings, {settings, imageEnabled: false, available: true, serviceOptions: [{value: 'fixture', label: 'Fixture service'}], 'onUpdate:imageEnabled': imageChanged});
-        for (const preview of container.querySelectorAll<HTMLElement>('.image-example')) {
-            const buttons = preview.querySelectorAll<HTMLButtonElement>('.image-example-tabs button');
-            buttons[0].click(); await settle(); expect(buttons[0].getAttribute('aria-pressed')).toBe('true');
-            expect(preview.textContent).toContain(preview.querySelector('.image-example-comic') ? 'Let’s explore a bigger world!' : 'Read. Discover a new perspective.');
-            buttons[1].click(); await settle(); expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
-            expect(preview.textContent).toContain(preview.querySelector('.image-example-comic') ? '一起去看看更大的世界吧！' : '阅读，发现新的视角');
-        }
+        const {container, props} = await mount(MangaSettings, {settings, imageEnabled: false, available: true, 'onUpdate:imageEnabled': imageChanged});
         const select = async (label: string, value: string) => {container.querySelector<HTMLButtonElement>(`[aria-label="${label}"] [data-option-value="${value}"]`)!.click(); await settle();};
-        await select('area.settings.sourceLanguage', 'en'); await select('漫画目标语言', 'ja'); await select('漫画翻译服务', 'fixture'); await select('图片识别方式', 'tesseract');
-        expect(props.settings).toMatchObject({from: 'en', to: 'ja', imageTranslationService: 'fixture', imageTranslationOcrEngine: 'tesseract'});
         container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="网页图片翻译"]')!.click(); await settle(); expect(imageChanged).toHaveBeenCalledWith(true);
         props.imageEnabled = true; await settle();
-        for (const label of ['image.hover', 'image.context', '漫画连续翻译', '独立漫画按钮']) {container.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!.click(); await settle();}
+        expect(container.querySelector('[aria-label="图片识别方式"]')).toBeNull();
+        await select('本地处理后端', 'cpu');
+        expect(props.settings).toMatchObject({imageTranslationInferenceBackend: 'cpu'});
+        for (const label of ['image.hover', '漫画连续翻译', '独立漫画按钮']) {container.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!.click(); await settle();}
         await select('提前翻译后续页面', '5'); await select('快速缓存图片数量', '24');
-        expect(props.settings).toMatchObject({imageTranslationHoverEnabled: !initialHover, imageTranslationContextMenuEnabled: !initialContextMenu, imageTranslationMangaEnabled: true, imageTranslationMangaPrefetchPages: 5, imageTranslationMangaCachePages: 24});
+        expect(props.settings).toMatchObject({imageTranslationHoverEnabled: !initialHover, imageTranslationMangaEnabled: true, imageTranslationMangaPrefetchPages: 5, imageTranslationMangaCachePages: 24});
         const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
         search.value = '  PiXiV  '; search.dispatchEvent(new Event('input', {bubbles: true})); await settle();
         expect(container.querySelectorAll('.manga-site')).toHaveLength(3);
@@ -526,9 +570,31 @@ describe('audit 49 E real Vue client model settings', () => {
         search.value = 'no such fixture catalog site'; search.dispatchEvent(new Event('input', {bubbles: true})); await settle(); expect(container.textContent).toContain('没有匹配的网站');
         props.available = false; (props.settings as Config).useCache = false; await settle(); expect(container.querySelector('[data-settings-anchor="resources"]')).toBeNull();
     });
+    it('shows the unified PaddleOCR model manager across languages and toggles inpainting with manga mode', async () => {
+        vi.useFakeTimers();
+        const settings = reactive(new Config());
+        settings.from = 'en';
+        settings.imageTranslationMangaEnabled = true;
+        const {container} = await mount(MangaSettings, {settings, imageEnabled: true, available: true});
+        const manager = () => container.querySelector('[data-testid="manga-model-manager"]')!;
+        expect(container.querySelector('[data-settings-anchor="resources"]')!.textContent).toContain('PaddleOCR');
+        expect(container.textContent).not.toContain('Tesseract');
+        for (const source of ['en', 'ru', 'ko', 'ar', 'he']) {
+            settings.from = source;
+            await settle();
+            expect(manager().querySelector('header')!.textContent).toContain('PaddleOCR · 用于图片与漫画');
+            expect(manager().textContent).toContain('图片文字识别');
+            expect(manager().textContent).toContain('背景文字清除');
+        }
+        settings.imageTranslationMangaEnabled = false;
+        await settle();
+        expect(manager().querySelector('header')!.textContent).toContain('PaddleOCR · 用于图片翻译');
+        expect(manager().textContent).toContain('图片文字识别');
+        expect(manager().textContent).not.toContain('背景文字清除');
+    });
     it('rejects invalid manga URLs, selectors and a full rule list through the actual form', async () => {
         vi.useFakeTimers(); const settings = new Config(); settings.imageTranslationMangaSites = [];
-        const {container, props} = await mount(MangaSettings, {settings, imageEnabled: false, available: true, serviceOptions: []});
+        const {container, props} = await mount(MangaSettings, {settings, imageEnabled: false, available: true});
         const submit = async (url: string, css: string) => {
             const address = container.querySelector<HTMLInputElement>('form input[type="url"]')!, selector = container.querySelector<HTMLInputElement>('form input[aria-label="漫画图片选择器"]')!;
             address.value = url; address.dispatchEvent(new Event('input', {bubbles: true})); selector.value = css; selector.dispatchEvent(new Event('input', {bubbles: true}));
@@ -542,7 +608,7 @@ describe('audit 49 E real Vue client model settings', () => {
     });
     it('adds and deletes validated manga rules via the actual rendered form and parent configuration', async () => {
         const settings = new Config(); settings.imageTranslationMangaSites = [];
-        const {container, props} = await mount(MangaSettings, {settings, imageEnabled: false, available: true, serviceOptions: []});
+        const {container, props} = await mount(MangaSettings, {settings, imageEnabled: false, available: true});
         const address = container.querySelector<HTMLInputElement>('form input[aria-label="阅读页或阅读路径"]')!, selector = container.querySelector<HTMLInputElement>('form input[aria-label="漫画图片选择器"]')!;
         address.value = 'https://fixture.example/chapter/'; address.dispatchEvent(new Event('input', {bubbles: true}));
         selector.value = 'main img'; selector.dispatchEvent(new Event('input', {bubbles: true}));

@@ -167,7 +167,7 @@ const fixtureContracts: Array<{name: string; assert: (markdown: string) => void}
         expect(markdown).toMatch(/^> - A supporting note item/mu);
     }},
     {name: 'generated-footnote', assert: (markdown) => {
-        expect(markdown).toContain('supporting note [^1]');
+        expect(markdown).toMatch(/supporting note ?\[\^1\] that identifies/u);
         expect(markdown).toMatch(/^\[\^1\]: The first supporting footnote/mu);
         expect(markdown).not.toContain('footnote-backref');
     }},
@@ -212,7 +212,7 @@ describe('Defuddle page snapshot adapter', () => {
         installFilteredTreeWalker(document as unknown as Document);
         if (fallback === 'html') Object.defineProperty(document, 'body', {value: null});
         const node = document.querySelector('p')!;
-        node.matches = () => {throw new Error('controlled selector port failure');};
+        vi.spyOn(node, 'matches').mockImplementation(() => {throw new Error('controlled selector port failure');});
         Object.defineProperty(globalThis, 'document', {value: document, configurable: true});
         Object.defineProperty(globalThis, 'location', {value: {href: `https://example.com/bounded-${fallback}`}, configurable: true});
         expect(await getPageTranslationContext()).toContain('Fallback article');
@@ -383,6 +383,14 @@ describe('Defuddle page snapshot adapter', () => {
             else expect(context).not.toContain('Visible fallback');
             expect(document.documentElement.outerHTML).toBe(before);expect(warn).toHaveBeenCalled();
         } finally {vi.restoreAllMocks();}
+    });
+
+    it('an empty readable-parser result falls back to cleaned text without changing the page', async () => {
+        const {liveDocument}=installFixturePage('mixed-language-and-sanitizer');
+        const before=liveDocument.documentElement.outerHTML;parse.mockReturnValueOnce({content:''});
+        const context=await getPageTranslationContext();
+        expect(context).toContain('English phrases');expect(context).not.toContain('SYNTHETIC-SECRET');
+        expect(parse).toHaveBeenCalledOnce();expect(liveDocument.documentElement.outerHTML).toBe(before);
     });
 
     it('parser failure uses the sanitized snapshot and a later extraction retries parsing', async () => {

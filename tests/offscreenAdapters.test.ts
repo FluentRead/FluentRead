@@ -37,6 +37,16 @@ describe('area translation Offscreen adapter', () => {
     const adapter = createAreaTranslationOffscreenAdapter(client);
     const selection = {left: 1, top: 2, width: 3, height: 4, viewportWidth: 100, viewportHeight: 80};
 
+    it.each([undefined, null, {}])('rejects crop results with non-array OCR lines (%j)', async lines => {
+        send.mockResolvedValueOnce({success: true, image: 'crop', lines});
+        await expect(adapter.cropArea('image', selection)).rejects.toThrow('圈选裁剪失败');
+    });
+    it('returns a valid crop through the legacy call without operation options', async () => {
+        send.mockResolvedValueOnce({success: true, image: 'crop', lines: []});
+        await expect(adapter.cropArea('image', selection)).resolves.toEqual({image: 'crop', lines: []});
+        expect(send).toHaveBeenCalledWith({type: 'FLUENT_READ_AREA_CROP_OFFSCREEN', image: 'image', selection});
+    });
+
     it('sends crop-only request and preserves metadata fields', async () => {
         send.mockResolvedValueOnce({success: true, image: 'crop', lines: [], recognitionMethod: 'vision'});
         await expect(adapter.cropArea('data:image/png,area', selection, {requestId: 'crop-1', signal: new AbortController().signal, timeoutMs: 5000}))
@@ -97,11 +107,33 @@ describe('area translation Offscreen adapter', () => {
                 requestId: 'area-1',
             },
         });
+
+        send.mockResolvedValueOnce({success: true, image: 'translated-area-cpu', lines: []});
+        await expect(adapter.translateArea('data:image/png,area', 'en', 'Page', selection, {
+            requestId: 'area-cpu', signal: controller.signal, timeoutMs: 5_000, inferenceBackend: 'cpu',
+        })).resolves.toEqual({image: 'translated-area-cpu', lines: []});
+        expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+            type: 'FLUENT_READ_AREA_TRANSLATE_OFFSCREEN',
+            requestId: 'area-cpu',
+            inferenceBackend: 'cpu',
+        }), expect.any(Object));
     });
 });
 
 describe('image translation Offscreen adapter', () => {
     const adapter = createImageTranslationOffscreenAdapter(client);
+    it.each(['auto', 'cpu'] as const)('透传后台指定的 %s 偏好并保留取消协议', async inferenceBackend => {
+        const signal = new AbortController().signal;
+        send.mockResolvedValueOnce({success: true, image: 'translated', lines: []});
+        await adapter.translateImage('data:image/png,x', 'en', '', {inferenceBackend, requestId: 'cpu', signal, timeoutMs: 5000});
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({inferenceBackend, requestId: 'cpu'}),
+            {signal, timeoutMs: 5000, cancelMessage: {type: OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE, requestId: 'cpu'}});
+    });
+    it('模型状态透传仅含阶段和会话提供程序的诊断快照', async () => {
+        const inference = {preference: 'cpu', cpuFallback: false, stage: 'recognizing', executionProviders: ['wasm']};
+        send.mockResolvedValueOnce({success: true, ready: true, bytes: 123, inpaintingReady: true, inference});
+        expect(await adapter.getMangaModelStatus()).toMatchObject({inference});
+    });
     it.each([undefined,{x:4,y:5,width:90,height:40},null,0,false])('viewport随既有RPC原样发送，取消和超时选项不增加请求 %#',async mangaViewport=>{
         send.mockResolvedValueOnce({success:true,image:'translated',lines:[]});const signal=new AbortController().signal;
         await adapter.translateImage('data:image/png,x','en','Page',{manga:true,requestId:'viewport-adapter',signal,timeoutMs:5000,mangaViewport:mangaViewport as never});
@@ -109,11 +141,14 @@ describe('image translation Offscreen adapter', () => {
         expect(Object.hasOwn(message,'mangaViewport')).toBe(mangaViewport!==undefined);expect(message.mangaViewport).toEqual(mangaViewport);
         expect(options).toEqual({signal,timeoutMs:5000,cancelMessage:{type:OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE,requestId:'viewport-adapter'}});
     });
-    it('validates the missing-segmentation retry marker only on an ordinary skipped unchanged result',async()=>{
+    it('accepts the missing-segmentation retry marker on a retained original or a temporary PNG with reading text',async()=>{
         const lines=[{text:'你好',sourceText:'Hello',renderSkipped:true}];
         const response={success:true,image:'',imageUnchanged:true,retryWhenSegmentationReady:true,lines};
         send.mockResolvedValueOnce(response);
         await expect(adapter.translateImage('source','en','Page')).resolves.toEqual({image:'',imageUnchanged:true,retryWhenSegmentationReady:true,lines});
+        const interim={image:'data:image/png;base64,AA==',retryWhenSegmentationReady:true,lines:[{text:'你好',sourceText:'Hello'}]};
+        send.mockResolvedValueOnce({success:true,...interim});
+        await expect(adapter.translateImage('source','en','Page')).resolves.toEqual(interim);
         for(const invalid of [
             {...response,retryWhenSegmentationReady:false},{...response,retryWhenSegmentationReady:'true'},
             {...response,image:'encoded',imageUnchanged:undefined},{...response,lines:undefined},{...response,lines:[]},{...response,lines:[null,'bad',{}, {renderSkipped:'true'}]},
@@ -295,7 +330,7 @@ describe('selection TTS Offscreen adapter', () => {
             audio: new Uint8Array([1, 2, 3]).buffer,
             contentType: 'audio/ogg',
         });
-        expect(transport).toHaveBeenCalledWith('https://example.test/audio', {signal: controller.signal});
+        expect(transport).toHaveBeenCalledWith('https://example.test/audio', expect.objectContaining({signal: expect.any(AbortSignal)}));
     });
 
     it.each([

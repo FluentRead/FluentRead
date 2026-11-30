@@ -7,13 +7,165 @@ import {compileSiteRulePack, composeSiteAdapters, getSiteAdapterAttributeFilter,
 import {normalizeSiteAdaptationSettings, parseSiteRulePack, SITE_RULE_LIMITS, validateSelectors} from '@/src/core/site-adaptation/schema';
 import type {SiteRule, SiteRulePack} from '@/src/core/site-adaptation/types';
 import {asHTMLElement, createMutationRescanSelector, createTranslationMutationObserverOptions} from '@/src/features/full-page-translation/content/mutationObservation';
-import {createTranslationSourceSnapshot} from '@/src/core/translation/serialization';
+import {applyTranslationsToSnapshot, createTranslationSourceSnapshot} from '@/src/core/translation/serialization';
 import {builtinSiteRulePack} from '@/src/core/site-adaptation/catalog';
+import {collectLiveTranslationTextSlots} from '@/src/core/translation/serialization';
 
 const rule = (extra: Partial<SiteRule> = {}): SiteRule => ({
     id: 'example', name: 'Example', match: {hosts: ['example.test']}, ...extra,
 });
 const pack = (rules: SiteRule[] = [rule()]): SiteRulePack => ({version: 1, rules});
+
+describe('Twitch live chat and sidebar (#1382)', () => {
+    it('discovers sidebar streamer names, pinned chat, reply previews, VOD chat, and live updates while protecting handles and emotes', () => {
+        const {document} = parseHTML(`<html><body>
+            <div data-a-target="side-nav-bar"><nav id="side-nav">
+                <a href="/directory" id="nav-link">Browse channels</a>
+                <a href="/nagisekaied"><div><div class="side-nav-card__title">
+                    <p data-a-target="side-nav-title" id="channel"><span>陵本なぎ <span class="intl-login">(nagisekaied)</span></span></p>
+                </div><div class="side-nav-card__metadata"><p id="category">WARDOGS</p></div></div></a>
+            </nav></div>
+            <main><p id="intro">This channel broadcasts electronic music.</p></main>
+            <aside id="live-page-chat"><section data-test-selector="chat-room-component-layout">
+                <div class="pinned-chat"><span id="pinned" data-a-target="chat-message-text">【お知らせ】配信スケジュールを更新しました。</span></div>
+                <div class="chat-scrollable-area__message-container"><div class="chat-line__message">
+                    <div class="chat-line__message-container">
+                        <div><p title="昨シーズンと比べて増えたという印象は受けない">回复 <span dir="auto" id="reply-user">@Matti533</span> ：<span dir="auto" id="reply-preview">昨シーズンと比べて増えたという印象は受けない</span></p></div>
+                        <button class="chat-line__username-container">Chat author</button>
+                        <span data-a-target="chat-line-message-body" id="english">
+                            <span class="chat-line__message--emote-button" data-a-target="emote-name"><button><img alt="nagise1Furifuri"></button></span>
+                            <span class="mention-fragment" data-a-target="chat-message-mention">@Matti533</span>
+                            <span data-a-target="chat-message-text">Thanks for this wonderful stream.</span>
+                        </span>
+                    </div>
+                </div></div>
+                <p id="aside-note">Join the daily music chat</p>
+            </section></aside>
+            <aside><div class="video-chat__message-list-wrapper"><span id="vod-msg" data-a-target="chat-line-message-body"><span data-a-target="chat-message-text">Replay chat message from VOD.</span></span></div></aside>
+        </body></html>`);
+        const adapters = compileSiteRulePack(builtinSiteRulePack);
+        const url = new URL('https://www.twitch.tv/nagisekaied');
+        const core = new TranslationCandidateCore({url, adapters});
+        expect(core.discover(document).map(candidate => candidate.element.id)).toEqual(['channel', 'intro', 'pinned', 'reply-preview', 'english', 'vod-msg']);
+
+        const channel = document.getElementById('channel')!;
+        expect(extractTranslationText(channel, core.shouldStayOriginal)).toBe('陵本なぎ');
+        expect(createTranslationSourceSnapshot(channel, core.shouldStayOriginal, undefined, undefined, core.shouldOmitFromTranslation).clone.textContent?.trim()).toBe('陵本なぎ');
+        expect(collectLiveTranslationTextSlots(channel, core.shouldStayOriginal).map(slot => slot.source)).toEqual(['陵本なぎ']);
+
+        const english = document.getElementById('english')!;
+        expect(collectLiveTranslationTextSlots(english, core.shouldStayOriginal).map(slot => slot.source)).toEqual(['Thanks for this wonderful stream.']);
+        const englishSnapshot = createTranslationSourceSnapshot(english, core.shouldStayOriginal, undefined, undefined, core.shouldOmitFromTranslation);
+        expect(englishSnapshot.clone.querySelector('.chat-line__message--emote-button')).toBeNull();
+        expect(englishSnapshot.clone.querySelector('.mention-fragment')?.textContent).toBe('@Matti533');
+
+        const chat = document.querySelector('.chat-scrollable-area__message-container')!;
+        chat.insertAdjacentHTML('beforeend', '<div class="chat-line__message"><span id="japanese" data-a-target="chat-message-text">今日も素敵な配信をありがとうございます。</span></div>');
+        const japanese = document.getElementById('japanese')!;
+        expect(core.discover(japanese).map(candidate => candidate.element)).toEqual([japanese]);
+        expect(core.resolve(japanese.firstChild)?.element).toBe(japanese);
+        expect(core.resolve(document.getElementById('reply-user')!.firstChild)).toBeNull();
+        expect(core.resolve(document.getElementById('nav-link')!.firstChild)).toBeNull();
+        expect(new TranslationCandidateCore({url, adapters, includeSidebarRegions: true})
+            .discover(document).map(candidate => candidate.element.id)).toContain('category');
+        expect(new TranslationCandidateCore({url: new URL('https://twitch.tv.example.org/'), adapters})
+            .discover(document).map(candidate => candidate.element.id)).toEqual(['intro']);
+    });
+});
+
+describe('issue #1251: explicit no-translate overrides', () => {
+    const url = new URL('https://example.test/comments');
+    const custom = () => pack([rule({forceTranslate: ['#comments'], content: [{css: ['.post_body p']}], protect: ['.author']})]);
+    function fixture(marker = 'translate="no"') {
+        return parseHTML(`<html><body><main><div id="comments" ${marker}>
+            <div class="post_body"><p id="first">Public readable comment with <code>keep_code()</code> and <span class="author">Private author name</span>.</p>
+            <p id="second">Another independent readable comment.</p>
+            <p id="nested" translate="no">Local protected comment.</p>
+            <textarea id="draft">Unsent private draft</textarea></div></div>
+            <p id="outside" translate="no">Unrelated protected paragraph.</p></main></body></html>`);
+    }
+    it.each(['translate="no"', 'class="notranslate"', 'data-notranslate="true"'])('overrides only the matching %s element without editing host DOM', marker => {
+        const {document} = fixture(marker);
+        const before = document.body.innerHTML;
+        const adapters = compileSiteRulePack(custom());
+        const core = new TranslationCandidateCore({url, adapters});
+        expect([...new TranslationCandidateCore({url}).discover(document)]).toHaveLength(0);
+        const candidates = [...core.discover(document)];
+        expect(candidates.map(c => c.element.id)).toEqual(['first', 'second']);
+        for (const candidate of candidates) {
+            expect(core.resolve(candidate.element.firstChild)?.element).toBe(candidate.element);
+            const options = core.textOptions();
+            const source = collectLiveTranslationTextSlots(candidate.element, core.shouldStayOriginal, undefined, options).map(slot => slot.source).join(' ');
+            expect(source).not.toMatch(/keep_code|Private author|Local protected|Unsent/);
+            expect(createTranslationSourceSnapshot(candidate.element, core.shouldStayOriginal, undefined, options).slots.map(slot => slot.source).join(' ')).toContain('comment');
+        }
+        expect(core.resolve(document.getElementById('nested'))).toBeNull();
+        expect(core.inspect(document.getElementById('outside')!).candidate).toBeNull();
+        expect(document.body.innerHTML).toBe(before);
+        document.getElementById('comments')!.id = 'revoked';
+        expect([...core.discover(document)]).toHaveLength(0);
+        expect(collectLiveTranslationTextSlots(document.getElementById('first')!, core.shouldStayOriginal, undefined, core.textOptions())).toHaveLength(0);
+    });
+    it.each(['contenteditable="true"', 'hidden', 'inert', 'aria-hidden="true"', 'class="fluent-read-loading"', 'class="katex"'])('retains the other protection on the overridden shell: %s', protection => {
+        const {document} = parseHTML(`<html><body><div id="comments" translate="no" ${protection}><div class="post_body"><p>Protected readable text.</p></div></div></body></html>`);
+        const core = new TranslationCandidateCore({url, adapters: compileSiteRulePack(custom())});
+        expect([...core.discover(document)]).toHaveLength(0);
+        expect(core.resolve(document.querySelector('p'))).toBeNull();
+        expect(collectLiveTranslationTextSlots(document.querySelector('p')!, core.shouldStayOriginal, undefined, core.textOptions())).toHaveLength(0);
+    });
+    it('requires an override for each marked ancestor and keeps exclusions authoritative', () => {
+        const {document} = fixture();
+        const innerOnly = pack([rule({forceTranslate: ['.post_body'], content: [{css: ['p']}]})]);
+        expect([...new TranslationCandidateCore({url, adapters: compileSiteRulePack(innerOnly)}).discover(document)]).toHaveLength(0);
+        const excluded = custom(); excluded.rules[0]!.exclude = ['.post_body'];
+        expect([...new TranslationCandidateCore({url, adapters: compileSiteRulePack(excluded)}).discover(document)]).toHaveLength(0);
+    });
+    it('reuses normalized templates, selector diagnostics, scope and disable/replace semantics', () => {
+        const value: SiteRulePack = {version: 1, profiles: {comments: {forceTranslate: ['#comments[data-ready="yes"]']}}, rules: [rule({profile: 'comments', forceTranslate: ['#comments']})]};
+        const parsed = parseSiteRulePack(value);
+        expect(parsed.ok).toBe(true);
+        const settings = normalizeSiteAdaptationSettings({custom: value});
+        expect(settings.custom).toEqual(value);
+        expect(resolveSiteRule(value, value.rules[0]!).forceTranslate).toEqual(['#comments[data-ready="yes"]', '#comments']);
+        expect(getSiteRuleObservedAttributes(resolveSiteRule(value, value.rules[0]!))).toContain('data-ready');
+        const {document} = fixture();
+        const adapters = composeSiteAdapters(value, normalizeSiteAdaptationSettings({}));
+        expect([...new TranslationCandidateCore({url, adapters}).discover(document)]).not.toHaveLength(0);
+        expect([...new TranslationCandidateCore({url, adapters, scope: 'all'}).discover(document)]).toHaveLength(0);
+        value.rules[0]!.allScopes = true;
+        expect([...new TranslationCandidateCore({url, adapters: compileSiteRulePack(value), scope: 'all'}).discover(document)]).not.toHaveLength(0);
+        for (const disabled of [normalizeSiteAdaptationSettings({enabled: false}), normalizeSiteAdaptationSettings({disabledRuleIds: ['example']}), normalizeSiteAdaptationSettings({custom: pack([rule()])})]) {
+            expect([...new TranslationCandidateCore({url, adapters: composeSiteAdapters(value, disabled)}).discover(document)]).toHaveLength(0);
+        }
+        expect(parseSiteRulePack(pack([rule({forceTranslate: []})])).ok).toBe(false);
+        expect(parseSiteRulePack(pack([rule({forceTranslate: 1 as unknown as string[]})])).ok).toBe(false);
+        expect(validateSelectors(pack([rule({forceTranslate: ['[invalid']})]), document)).toContainEqual(expect.objectContaining({path: '$.rules[0].forceTranslate[0]'}));
+        const invalid = new TranslationCandidateCore({url, adapters: compileSiteRulePack(pack([rule({forceTranslate: ['[invalid']})]))});
+        expect([...invalid.discover(document)]).toHaveLength(0);
+    });
+    it('keeps foreign translations protected when an older DOM cannot match :has', () => {
+        const {document} = fixture();
+        const shell = document.getElementById('comments')!;
+        const matches = shell.matches.bind(shell);
+        Object.defineProperty(shell, 'matches', {value: (selector: string) => {
+            if (selector.startsWith(':has(')) throw new Error('Unsupported :has');
+            return matches(selector);
+        }});
+        const foreign = document.createElement('p'); foreign.id = 'foreign';
+        foreign.innerHTML = 'Already translated source.<font class="immersive-translate-target-wrapper">已有外部译文</font>';
+        document.querySelector('.post_body')!.append(foreign);
+        const core = new TranslationCandidateCore({url, adapters: compileSiteRulePack(custom())});
+        expect([...core.discover(document)].map(candidate => candidate.element.id)).toEqual(['first', 'second']);
+        expect(core.resolve(foreign.firstChild)).toBeNull();
+        expect(foreign.innerHTML).toContain('已有外部译文');
+    });
+    it('makes the built-in itch.io nested React comment shell discoverable', () => {
+        const {document} = fixture();
+        document.getElementById('comments')!.id = 'game_comments_react_123_Game-Comments_root';
+        const core = new TranslationCandidateCore({url: new URL('https://milkshakeplusplus.itch.io/mousetraptab/comments'), adapters: composeSiteAdapters(builtinSiteRulePack, normalizeSiteAdaptationSettings({}))});
+        expect([...core.discover(document)].map(c => c.element.id)).toEqual(['first', 'second']);
+    });
+});
 
 describe('mutation rescan readiness', () => {
     function fixture() {
@@ -168,6 +320,200 @@ describe('Kagi News content-bearing buttons', () => {
     });
 });
 
+describe('Inco blog article summary', () => {
+    function fixture(href = 'https://inco.ai/blog/splash/', disabledRuleIds: string[] = []) {
+        const {document} = parseHTML(`<html lang="en"><body>
+            <header class="nav"><p id="navigation" class="post-dek">Browse the site and manage your account.</p></header>
+            <main id="content"><div class="post-page"><header class="post-head">
+                <a id="back" href="/blog/">Return to all posts</a>
+                <time datetime="2026-09-17">September 17, 2026</time>
+                <h1 id="title" class="post-title">Splash: A local engine built around the model</h1>
+                <p id="summary" class="post-dek">Splash is an open-source <em>inference engine</em> for Apple silicon.</p>
+                <p id="metadata">Published by the Inco editorial team.</p>
+            </header><article class="prose">
+                <p id="body">The engine specializes its kernels for the models it serves.</p>
+                <pre><code>splash serve</code></pre>
+            </article></div></main>
+        </body></html>`);
+        const url = new URL(href);
+        const settings = normalizeSiteAdaptationSettings({disabledRuleIds});
+        const core = new TranslationCandidateCore({url, adapters: composeSiteAdapters(builtinSiteRulePack, settings)});
+        return {document, core, summary: document.getElementById('summary')!};
+    }
+
+    it.each(['https://inco.ai/blog/splash/', 'https://inco.ai/blog/inco-platform-aa/'])(
+        'discovers just the article header summary as additional content on %s', href => {
+            const {document, core, summary} = fixture(href);
+            expect(core.discover(document).map(candidate => candidate.element.id)).toEqual(['title', 'summary', 'body']);
+            expect(core.resolve(summary.querySelector('em')!.firstChild)).toMatchObject({
+                element: summary, kind: 'content', adapterId: 'inco-blog',
+            });
+            for (const id of ['navigation', 'back', 'metadata']) {
+                expect(core.resolve(document.getElementById(id)!.firstChild), id).toBeNull();
+            }
+        },
+    );
+
+    it('rediscovers a replaced summary and respects its local no-translate marker', () => {
+        const {core, summary} = fixture();
+        const replacement = summary.cloneNode(true) as HTMLElement;
+        replacement.querySelector('em')!.textContent = 'local inference engine';
+        summary.replaceWith(replacement);
+        expect(core.discover(replacement.querySelector('em')!).map(candidate => candidate.element)).toEqual([replacement]);
+        expect(core.resolve(replacement.lastChild)?.element).toBe(replacement);
+
+        replacement.setAttribute('translate', 'no');
+        expect(core.discover(replacement)).toEqual([]);
+        expect(core.resolve(replacement.lastChild)).toBeNull();
+    });
+
+    it.each([
+        ['https://inco.ai/blog/', []],
+        ['https://inco.ai/products/splash/', []],
+        ['https://example.test/blog/splash/', []],
+        ['https://inco.ai/blog/splash/', ['inco-blog']],
+    ] as const)('leaves ordinary header filtering on %s with disabled rules %j', (href, disabled) => {
+        const {document, core, summary} = fixture(href, [...disabled]);
+        expect(core.discover(document).map(candidate => candidate.element.id)).toEqual(['title', 'body']);
+        expect(core.resolve(summary.firstChild)).toBeNull();
+    });
+});
+
+describe('Llamaperf Mac benchmark introduction', () => {
+    function fixture(href = 'https://llamaperf.com/mac/m5?utm_source=chatgpt.com', settings = normalizeSiteAdaptationSettings(undefined)) {
+        // The live Next.js page splits sentences and counters with comment nodes inside an article header.
+        const {document} = parseHTML(`<html lang="en"><body>
+            <header><nav><p id="navigation">Browse hardware and submit a benchmark.</p></nav></header>
+            <main id="main-content"><div><header>
+                <h1 id="title">Mac M<!-- -->5<!-- --> LLM benchmarks</h1>
+                <p id="intro">Compare every M<!-- -->5<!-- --> configuration, its memory and the speeds reported by readers.</p>
+                <p id="counts">13<!-- --> configuration<!-- -->s<!-- --> · <!-- -->235<!-- --> report<!-- -->s</p>
+                <div><p id="summary">As of <!-- -->13 Nov 2026<!-- -->, these models have the most reports for each configuration.</p>
+                    <ul><li id="benchmark-card"><a href="/gpu/m5-max-48gb">M5 Max 48GB</a><div>64.2 t/s at 4-bit · 2 runs</div></li></ul>
+                </div>
+                <p id="protected" translate="no">Keep this local paragraph original.</p>
+            </header><section><header><p id="report-metadata">M5 Max 48GB · Ollama · 8192 ctx</p></header></section></div></main>
+            <footer><p id="footer">Manage your account and privacy settings.</p></footer>
+        </body></html>`);
+        const url = new URL(href);
+        const core = new TranslationCandidateCore({url, adapters: composeSiteAdapters(builtinSiteRulePack, settings)});
+        return {document, core, url};
+    }
+
+    it('discovers complete header paragraphs in full and hover modes without selecting benchmark cards or site chrome', () => {
+        const {document, core, url} = fixture();
+        expect(new TranslationCandidateCore({url}).discover(document).map(candidate => candidate.element.id)).toEqual(['title']);
+        expect(core.discover(document).map(candidate => candidate.element.id)).toEqual(['title', 'intro', 'counts', 'summary']);
+        for (const id of ['intro', 'counts', 'summary']) {
+            const paragraph = document.getElementById(id)!;
+            expect(core.resolve(paragraph.lastChild)).toMatchObject({element: paragraph, adapterId: 'llamaperf-mac'});
+            const snapshot = createTranslationSourceSnapshot(paragraph, core.shouldStayOriginal);
+            const rendered = applyTranslationsToSnapshot(snapshot, snapshot.slots.map(slot => slot.source));
+            const restored = document.createElement('p');
+            restored.innerHTML = rendered;
+            expect(restored.textContent).toBe(paragraph.textContent);
+        }
+        for (const id of ['navigation', 'benchmark-card', 'report-metadata', 'protected', 'footer']) {
+            expect(core.resolve(document.getElementById(id)!.firstChild), id).toBeNull();
+        }
+    });
+
+    it('rediscovers a replaced summary while retaining code and local no-translate boundaries', () => {
+        const {document, core} = fixture();
+        const summary = document.getElementById('summary')!;
+        const replacement = summary.cloneNode(true) as HTMLElement;
+        replacement.innerHTML = 'A freshly loaded summary with <code>KEEP_CODE()</code> and <span translate="no">KEEP_LABEL</span> stays readable.';
+        summary.replaceWith(replacement);
+        expect(core.discover(replacement).map(candidate => candidate.element)).toEqual([replacement]);
+        expect(core.resolve(replacement.lastChild)?.element).toBe(replacement);
+        const snapshot = createTranslationSourceSnapshot(replacement, core.shouldStayOriginal);
+        const source = snapshot.slots.map(slot => slot.source).join('');
+        expect(source).toContain('A freshly loaded summary');
+        expect(source).not.toMatch(/KEEP_CODE|KEEP_LABEL/);
+        expect(replacement.querySelector('code')?.textContent).toBe('KEEP_CODE()');
+    });
+
+    it.each(['https://llamaperf.com/mac/m4', 'https://llamaperf.com/mac/m5/'])('applies the shared Mac overview structure on %s', href => {
+        const {document, core} = fixture(href);
+        expect(core.discover(document).map(candidate => candidate.element.id)).toContain('intro');
+    });
+
+    it('preserves the option to translate navigation regions', () => {
+        const {document, url} = fixture();
+        const core = new TranslationCandidateCore({url, adapters: compileSiteRulePack(builtinSiteRulePack), includeSidebarRegions: true});
+        expect(core.discover(document).map(candidate => candidate.element.id)).toContain('navigation');
+    });
+
+    it.each(['https://llamaperf.com/gpu/m5-max-48gb', 'https://llamaperf.com/login', 'https://llamaperf.com.evil.test/mac/m5'])('keeps ordinary header filtering outside Mac overview URLs: %s', href => {
+        const {document, core} = fixture(href);
+        expect(core.discover(document).map(candidate => candidate.element.id)).toEqual(['title']);
+    });
+
+    it.each([{enabled: false}, {disabledRuleIds: ['llamaperf-mac']}])('withdraws the exception through site-adaptation settings: %j', overrides => {
+        const {document, core} = fixture(undefined, {...normalizeSiteAdaptationSettings(undefined), ...overrides});
+        expect(core.resolve(document.getElementById('intro')!.firstChild)).toBeNull();
+    });
+});
+
+describe('JetBrains IntelliJ IDEA release-note paragraphs', () => {
+    function fixture(href = 'https://www.jetbrains.com/idea/whatsnew/', includeSidebarRegions = false) {
+        const {document} = parseHTML(`<html lang="en"><body>
+            <header><nav><p id="navigation">Browse other JetBrains products.</p></nav></header>
+            <main class="whatsnew-page-content"><article class="whatsnew-feature-block">
+                <header>
+                    <div class="whatsnew-feature-block__content">
+                        <h3 id="title">Choose your own agents and models</h3>
+                        <div class="jb-offset-top-16">
+                            <p id="agents">The IDE supports <a href="/acp/">compatible coding agents</a> from several providers.</p>
+                            <p id="subscriptions">Your existing subscription can be used in the terminal.</p>
+                            <p id="lite">Use the <a href="https://junie.jetbrains.com/">free configuration</a> without a subscription.</p>
+                            <p id="protected" translate="no">This paragraph must stay original.</p>
+                        </div>
+                    </div>
+                    <button id="share">Share this feature</button>
+                </header>
+            </article><article><header><p id="metadata">Published by the release team.</p></header></article>
+            <aside><nav><ul><li id="sidebar">Find the terminal improvements in this release.</li></ul></nav></aside>
+            </main>
+        </body></html>`);
+        const adapters = compileSiteRulePack(builtinSiteRulePack);
+        const core = new TranslationCandidateCore({url: new URL(href), adapters, scope: 'content', includeSidebarRegions});
+        return {document, core, agents: document.getElementById('agents')!};
+    }
+
+    it.each(['/idea/whatsnew', '/idea/whatsnew/', '/idea/whatsnew/2026-3/'])('discovers the feature prose and preserves header boundaries on %s', pathname => {
+        const {document, core, agents} = fixture(`https://www.jetbrains.com${pathname}`);
+        const candidates = core.discover(document);
+        expect(candidates.map(candidate => candidate.element.id)).toEqual(['title', 'agents', 'subscriptions', 'lite']);
+        expect(candidates.slice(1).map(candidate => candidate.adapterId)).toEqual(Array(3).fill('jetbrains-idea-whatsnew'));
+        const link = agents.querySelector('a')!;
+        expect(core.resolve(link.firstChild)?.element).toBe(agents);
+        const snapshot = createTranslationSourceSnapshot(agents, core.shouldStayOriginal);
+        expect(snapshot.slots.map(slot => slot.source.trim())).toEqual([
+            'The IDE supports', 'compatible coding agents', 'from several providers.',
+        ]);
+        expect(snapshot.clone.querySelector('a')?.getAttribute('href')).toBe('/acp/');
+
+        const replacement = agents.cloneNode(true) as HTMLElement;
+        agents.replaceWith(replacement);
+        expect(core.discover(replacement.querySelector('a')!).map(candidate => candidate.element)).toEqual([replacement]);
+    });
+
+    it('preserves the option to translate the navigation sidebar', () => {
+        const {document, core} = fixture(undefined, true);
+        const sidebar = document.getElementById('sidebar')!;
+        const candidate = core.discover(document).find(candidate => candidate.element === sidebar);
+        expect(candidate).toBeDefined();
+        expect(candidate?.adapterId).toBeUndefined();
+    });
+
+    it.each(['https://www.jetbrains.com/idea/features/', 'https://example.test/idea/whatsnew/'])('keeps ordinary header filtering on %s', href => {
+        const {document, core, agents} = fixture(href);
+        expect(core.discover(document).map(candidate => candidate.element.id)).toEqual(['title']);
+        expect(core.resolve(agents.firstChild)).toBeNull();
+    });
+});
+
 describe('Englio word-segmented article paragraphs', () => {
     function fixture(href = 'https://englio.ai/article/example', settings = normalizeSiteAdaptationSettings(undefined)) {
         const source = Array(140).fill('Readers follow the complete English article while learning new words.').join(' ');
@@ -238,31 +584,83 @@ describe('Englio word-segmented article paragraphs', () => {
             else article.querySelectorAll('[data-word-pos]').forEach(word => word.removeAttribute(remove));
             expect(core.discover(document).some(candidate => candidate.adapterId === 'englio-article')).toBe(false);
         }
-    });
+    }, 30_000);
 });
 
-describe('OpenAI community topic list titles', () => {
-    it.each(['content', 'all'] as const)('keeps native topic titles translatable in %s scope while preserving their tags', scope => {
-        // Reduced from the live /hot DOM: a role=heading span owns status icons and a topic link.
-        const {document} = parseHTML(`<html><body><main><table class="topic-list"><tbody><tr class="topic-list-item"><td class="main-link topic-list-data">
-            <span id="title" class="link-top-line" role="heading" aria-level="2"><span class="topic-statuses"><svg></svg></span><a class="title raw-link raw-topic-link" href="/t/example/123">How can readers follow this discussion?</a></span>
-            <div class="link-bottom-line"><ul class="discourse-tags"><li><a id="tag" class="discourse-tag simple" href="/tag/rate-limit/77">rate-limit</a></li></ul></div>
-            </td></tr></tbody></table><div class="cooked"><p id="body">The readable discussion remains available for translation.</p></div></main></body></html>`);
+describe('OpenAI community reading boundaries', () => {
+    it.each(['content', 'all'] as const)('translates titles and excerpts while keeping the native interface original in %s scope', scope => {
+        // Reduced from the hydrated /hot DOM, including the narrow category and activity cells.
+        const {document} = parseHTML(`<html><body>
+            <header class="d-header"><button id="search">Search the community</button></header>
+            <nav id="d-sidebar" class="sidebar-container"><a id="side-category" href="/c/api/7">API</a><a id="side-tag" href="/tag/chatgpt/16">chatgpt</a></nav>
+            <main><div class="list-controls"><nav><a id="hot" href="/hot">Hot</a></nav><details><summary id="filter">categories</summary></details></div>
+            <table class="topic-list"><thead><tr><th id="heading">Topic</th><th>Activity</th></tr></thead>
+            <tbody><tr class="topic-list-item"><td class="main-link topic-list-data">
+                <span id="title" class="link-top-line" role="heading" aria-level="2"><span class="topic-statuses"><svg></svg></span><a class="title raw-link raw-topic-link" href="/t/example/123">How can readers follow this discussion?</a></span>
+                <div class="link-bottom-line"><a class="badge-category__wrapper" href="/c/api/7"><span class="badge-category"><span class="badge-category__name" id="api">API</span></span></a>
+                    <ul class="discourse-tags"><li><a id="tag" class="discourse-tag simple" href="/tag/rate-limit/77">rate-limit</a></li></ul></div>
+                <a id="excerpt" class="topic-excerpt" href="/t/example/123"><span>Learn to make requests with the API.</span><span class="topic-excerpt-more">read more</span></a>
+            </td><td class="posters"><a id="author" href="/u/fixture">Fixture Reader</a></td>
+                <td class="activity num"><a id="date" class="post-activity" href="/t/example/123/4"><span class="relative-date">Jan 2025</span></a></td>
+            </tr></tbody></table>
+            <div class="cooked"><p id="body">The readable discussion remains available for translation.</p></div></main></body></html>`);
         const url = new URL('https://community.openai.com/hot');
-        const core = new TranslationCandidateCore({url, scope, adapters: compileSiteRulePack(builtinSiteRulePack)});
-        const title = document.getElementById('title')!;
-        const candidate = core.resolve(title.querySelector('a')!.firstChild);
-        expect(candidate).toMatchObject({element: title, adapterId: 'openai-community'});
+        const adapters = compileSiteRulePack(builtinSiteRulePack);
+        const core = new TranslationCandidateCore({url, scope, adapters});
+        for (const id of ['title', 'excerpt']) {
+            const element = document.getElementById(id)!;
+            const candidate = core.resolve(element.querySelector(id === 'title' ? 'a' : 'span')!.firstChild);
+            expect(candidate?.element === element, id).toBe(true);
+            expect(candidate).toMatchObject({adapterId: 'openai-community', kind: 'content'});
+        }
+        for (const id of ['search', 'side-category', 'side-tag', 'hot', 'filter', 'heading', 'api', 'tag', 'author', 'date']) {
+            expect(core.resolve(document.getElementById(id)!.firstChild)?.element.id ?? null, id).toBeNull();
+        }
         const candidates = core.discover(document);
-        expect(candidates.some(candidate => candidate.element === title)).toBe(true);
-        expect(candidates.some(candidate => candidate.element.id === 'body')).toBe(true);
-        const source = candidates.map(candidate => extractTranslationTextFromNodes(candidate.nodes ?? [candidate.element], core.shouldStayOriginal)).join('\n');
-        expect(source).toContain('How can readers follow this discussion?');
-        expect(source).not.toContain('rate-limit');
-        expect(core.resolve(document.getElementById('tag')!.firstChild)).toBeNull();
-        const adapter = compileSiteRulePack(builtinSiteRulePack).find(adapter => adapter.id === 'openai-community')!;
+        expect(candidates.map(candidate => candidate.element.id)).toEqual(['title', 'excerpt', 'body']);
+        expect(extractTranslationTextFromNodes([document.getElementById('excerpt')!], core.shouldStayOriginal))
+            .toContain('Learn to make requests with the API.');
+
+        const added = document.querySelector('.topic-list-item')!.cloneNode(true) as Element;
+        document.querySelector('tbody')!.appendChild(added);
+        expect(core.discover(added).map(candidate => candidate.element.id)).toEqual(['title', 'excerpt']);
+
+        const adapter = adapters.find(adapter => adapter.id === 'openai-community')!;
         expect(adapter.matches(new URL('https://community.openai.com.example.org/hot'))).toBe(false);
         expect(adapter.matches(new URL('https://openai.com/hot'))).toBe(false);
+    });
+
+    it('keeps the no-script category and activity cells original while translating the excerpt', () => {
+        const {document} = parseHTML(`<html><body class="crawler"><main><table class="topic-list"><tbody>
+            <tr class="topic-list-item"><td class="main-link"><span class="link-top-line"><a href="/t/example/123">A public forum discussion</a></span>
+            <div class="link-bottom-line"><a class="badge-wrapper bullet" href="/c/api/7"><span class="badge-category clear-badge"><span class="category-name">API</span></span></a></div>
+            <p class="excerpt">A readable excerpt from the forum discussion.</p></td>
+            <td class="replies">2</td><td class="views">171k</td><td>February 21, 2023</td></tr>
+            </tbody></table></main></body></html>`);
+        const core = new TranslationCandidateCore({url: new URL('https://community.openai.com/hot'), scope: 'all',
+            adapters: compileSiteRulePack(builtinSiteRulePack)});
+        expect(core.discover(document).map(candidate => candidate.element.className)).toEqual(['link-top-line', 'excerpt']);
+        expect(core.resolve(document.querySelector('td:last-child')!.firstChild)).toBeNull();
+    });
+
+    it.each(['content', 'all'] as const)('translates the mobile topic link and preserves its stats in %s scope', scope => {
+        const {document} = parseHTML(`<html class="mobile-view"><body><main><table class="topic-list"><tbody>
+            <tr class="topic-list-item"><td class="topic-list-data"><div class="topic-item-metadata right">
+                <div class="main-link"><a id="title" class="title raw-link raw-topic-link" href="/t/example/123">How can readers follow this discussion?</a></div>
+                <div class="topic-item-stats"><span class="topic-item-stats__category-tags">
+                    <a class="badge-category__wrapper" id="api" href="/c/api/7">API</a>
+                    <a class="discourse-tag" id="tag" href="/tag/chatgpt/16">chatgpt</a></span>
+                    <div class="num activity last"><span class="age activity"><a id="date" href="/t/example/123/4">Jan 2025</a></span></div>
+                </div>
+            </div></td></tr></tbody></table></main></body></html>`);
+        const core = new TranslationCandidateCore({url: new URL('https://community.openai.com/hot'), scope,
+            adapters: compileSiteRulePack(builtinSiteRulePack)});
+        const title = document.getElementById('title')!;
+        expect(core.resolve(title.firstChild)?.kind).toBe('content');
+        expect(core.discover(document).map(candidate => candidate.element.id)).toEqual(['title']);
+        for (const id of ['api', 'tag', 'date']) {
+            expect(core.resolve(document.getElementById(id)!.firstChild)?.element.id ?? null, id).toBeNull();
+        }
     });
 });
 

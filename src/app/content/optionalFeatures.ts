@@ -1,14 +1,16 @@
 /**
  * @file src/app/content/optionalFeatures.ts
  * 文件职责：管理内容页按需挂载的输入框翻译、段落复制与局部翻译入口的配置驱动生命周期。
- * 主要内容：为三个低频 feature 创建受 activation signal 所有的子控制器，按总开关、站点禁用和各自配置增删监听器，局部翻译入口只随总开关与站点状态挂载，并在页面销毁时统一释放。
+ * 主要内容：为三个低频 feature 创建受 activation signal 所有的子控制器，统一按总开关（config.on === true）、站点禁用和各自配置增删监听器，复用 isInputBoxTranslationConfiguredEnabled 避免重复启用判定，并在停用与销毁阶段防止对输入框翻译重复 invalidate。
  * 模块边界：这里只编排 content 生命周期，不实现输入触发算法、段落解析、区域选择或配置持久化；具体行为分别属于 input-translation、paragraph-copy、section-translation 与 config store。
  */
 import type {InputTranslationContentFeature} from '@/src/features/input-translation/content';
+import {isInputBoxTranslationConfiguredEnabled} from '@/src/core/config/inputTranslation';
 
 export interface OptionalContentFeatureConfig {
     on?: boolean;
     inputBoxTranslationTrigger?: string;
+    customInputBoxTranslationHotkey?: string;
     paragraphCopyEnabled?: boolean;
 }
 
@@ -35,6 +37,7 @@ export function createOptionalContentFeatureRuntime(
     let inputFeatureController: AbortController | null = null;
     let paragraphCopyFeatureController: AbortController | null = null;
     let sectionTranslationFeatureController: AbortController | null = null;
+    let inputInvalidated = false;
     let disposed = false;
 
     const createChildController = (): AbortController => {
@@ -51,9 +54,12 @@ export function createOptionalContentFeatureRuntime(
         return child;
     };
 
-    const inputFeatureEnabled = (): boolean => dependencies.config.on !== false
+    const inputFeatureEnabled = (): boolean => dependencies.config.on === true
         && !dependencies.isSiteDisabled()
-        && dependencies.config.inputBoxTranslationTrigger !== 'disabled';
+        && isInputBoxTranslationConfiguredEnabled(
+            dependencies.config.inputBoxTranslationTrigger,
+            dependencies.config.customInputBoxTranslationHotkey,
+        );
     const paragraphCopyFeatureEnabled = (): boolean => dependencies.config.on === true
         && !dependencies.isSiteDisabled()
         && dependencies.config.paragraphCopyEnabled === true;
@@ -66,12 +72,14 @@ export function createOptionalContentFeatureRuntime(
             if (!inputFeatureController) {
                 inputFeatureController = createChildController();
                 if (!inputFeatureController.signal.aborted) {
+                    inputInvalidated = false;
                     dependencies.inputTranslationFeature.mount(inputFeatureController.signal);
                 }
             }
         } else if (inputFeatureController) {
             inputFeatureController.abort();
             inputFeatureController = null;
+            inputInvalidated = true;
             dependencies.inputTranslationFeature.invalidate();
         }
 
@@ -115,7 +123,10 @@ export function createOptionalContentFeatureRuntime(
         inputFeatureController = null;
         paragraphCopyFeatureController = null;
         sectionTranslationFeatureController = null;
-        dependencies.inputTranslationFeature.invalidate();
+        if (!inputInvalidated) {
+            inputInvalidated = true;
+            dependencies.inputTranslationFeature.invalidate();
+        }
     };
 
     return {sync, dispose};

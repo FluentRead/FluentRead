@@ -24,9 +24,29 @@ Zotero、Obsidian、油猴版本目前独立维护。根版本标签表示整组
 
 此流程发布 GitHub 下载附件。Chrome Web Store、Edge Add-ons、Firefox AMO、Greasy Fork 和 Apple App Store 的账号认证、审核与分发需要各自接入。Greasy Fork 专用源码要求提交过且一致的固定依赖资源；保持现有保护，本流程发布标准版和 standalone 安装脚本，不自动改写托管资源。Zotero 的 `updates.json` 也不会在此流程中自动启用。
 
+## 本地打包
+
+- Chrome 使用 `pnpm build` 构建，`pnpm zip` 生成安装包。扩展 ID、Google OAuth 和商店更新说明见[扩展身份和安装包](extension-identity-and-packages.md#一个-chrome-zip-如何用于两种场景)。
+- Edge 使用 `pnpm zip:edge` 生成独立的商店包。
+- Firefox 使用 `pnpm build:firefox` 构建，`pnpm zip:firefox` 同时生成安装包和审核源码包。提交 AMO 时使用同一次打包的两个文件。
+
 ## Firefox AMO 告警检查
 
-先运行 `pnpm build:firefox`，再按根目录 README 的命令安装 Mozilla 官方 `addons-linter` 并执行 `pnpm lint:firefox:amo`。校验脚本可指定目录或最终 ZIP，保存完整 JSON，不屏蔽规则；校验错误或校验器失败会使命令失败，警告仍保留在报告中。构建与源码 ZIP 的复现步骤也在 README，源码包应与提交的安装包来自同一次打包。[Mozilla 本地校验说明](https://extensionworkshop.com/documentation/develop/getting-started-with-web-ext/)、[源码提交要求](https://extensionworkshop.com/documentation/publish/source-code-submission/)
+先构建 Firefox 扩展，再单独安装 Mozilla 的校验器并执行检查。
+
+```sh
+pnpm build:firefox
+npm install --prefix /tmp/fluentread-amo-tools --ignore-scripts --no-audit --no-fund addons-linter@10.15.0
+pnpm lint:firefox:amo --linter /tmp/fluentread-amo-tools/node_modules/.bin/addons-linter --report /tmp/fluentread-amo-report.json
+```
+
+脚本默认检查构建目录。核对实际上传内容时，把安装 ZIP 作为 `pnpm lint:firefox:amo` 的第一个参数。脚本保存完整 JSON 报告和告警，出现校验错误或校验器执行失败时返回非零状态。签名和审核由 AMO 完成。[Mozilla 本地校验说明](https://extensionworkshop.com/documentation/develop/getting-started-with-web-ext/) · [源码提交要求](https://extensionworkshop.com/documentation/publish/source-code-submission/)
+
+在干净目录解压本次提交的源码 ZIP，按 [Firefox 审核构建指南](https://github.com/FluentRead/FluentRead/blob/main/scripts/amo/README.md) 构建。该指南随源码 ZIP 提供。固定 Node.js、pnpm 和锁文件版本，并记录完整日志。对照后台实际上传包，逐一比较解压后的文件路径和内容。用提交审核的源码版本复现，版本号、文件数量、ZIP 时间戳和压缩参数无法证明内容一致。[Mozilla 自动构建入口说明](https://discourse.mozilla.org/t/help-our-source-code-review-process-add-a-build-for-amo-script/148822)
+
+Vite 内置的 CommonJS 26 默认自动判断条件 require；同一 CryptoJS 模块被条件和无条件导入时，包装结果可能受构建时序影响。后台构建固定八个 CryptoJS 模块的初始化包装，保留原上传包的执行顺序。升级 CryptoJS、Vite 或改变后台 CommonJS 依赖后，应重新审查包装清单、相关密码学回归和跨目录构建结果；不能只重跑构建直到偶然匹配。[CommonJS 包装选项](https://github.com/rollup/plugins/tree/master/packages/commonjs#strictrequires)
+
+补充待审版本的构建入口或审核文档时，以该版本已上传的源码包为基础；核对生产源码和锁文件没有变化，再重新验证生成内容与原安装包一致。审核说明应给出构建环境、命令、输出目录、实际复现结果，以及本次校验器警告的来源和输入边界；准备好材料后再按授权更新 AMO。
 
 2026-10-27 的告警修复保留了桌面 Firefox 140（含 ESR 140），没有提高最低版本或未经验收声明 Android 支持。内置数据同意功能在桌面 140、Android 142 起提供，因此这组清单会保留 Android 最低版本提示；向审核者说明桌面兼容范围。后续支持 Android 时应先完成设备验证，再明确声明兼容版本。[Mozilla 内置数据同意机制](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/)、[Android 兼容性验证](https://extensionworkshop.com/documentation/develop/developing-extensions-for-firefox-for-android/)
 
@@ -46,12 +66,12 @@ Zotero、Obsidian、油猴版本目前独立维护。根版本标签表示整组
 ## 发版步骤
 
 1. 在正常 PR 中更新根 `package.json.version`，按需更新独立组件版本，合入 `main`。
-2. 获取最新 `main`，核对提交，然后创建并推送对应标签。例如版本已更新至 `0.0.41` 时：
+2. 获取最新 `main`，核对提交，然后创建并推送对应标签。例如版本已更新至 `0.0.44` 时：
 
 ```sh
 git fetch origin
-git tag -a v0.0.41 origin/main -m 'FluentRead 0.0.41'
-git push origin refs/tags/v0.0.41
+git tag -a v0.0.44 origin/main -m 'FluentRead 0.0.44'
+git push origin refs/tags/v0.0.44
 ```
 
 3. 在 Actions 查看 `Release packages`。测试及所有构建成功后，流程先创建草稿并上传全部附件，再发布完整 Release；途中失败保留草稿，不提前公开残缺版本。
@@ -61,15 +81,15 @@ git push origin refs/tags/v0.0.41
 
 ## 演练与维护
 
-在 Actions 手动运行 `Release packages`，会使用所选 ref 的版本做完整测试、构建、汇总，生成保留三天的 `release-packages` 下载附件，**不会创建或发布 Release**。修改此流水线、发布脚本或其测试的 PR，也会执行各端打包演练与发布夹具测试；PR 中不运行完整覆盖率，由现有 `Extension quality` 执行受影响测试门禁。
+在 Actions 手动运行 `Release packages`，或等待每日凌晨 `main` 自动巡检（`cron: '0 19 * * *'`），会使用所选 ref 的版本做完整测试、6 分片并行严格覆盖率汇总（`scripts/testing/merge-coverage-shards.mjs`，未达 100% 时直接输出行级缺口）、构建与汇总，生成保留三天的 `release-packages` 下载附件，**不会创建或发布 Release**。修改此流水线、发布脚本或其测试的 PR，也会执行各端打包演练与发布夹具测试；PR 中不运行完整覆盖率，由现有 `Extension quality` 执行受影响测试门禁。
 
-实际推送标签及手动演练会额外运行全套确定性 Vitest/严格覆盖率，其中已包含 Zotero 和发布夹具测试，避免重复运行。构建包括现有清单、脚本、集成验证及 Edge 包逐文件比较。这些不替代真实浏览器、商店审核或 Apple 原生签名验收。
+实际推送标签、定时巡检及手动演练会通过 6 分片并行运行全套确定性 Vitest 并汇总校验四维 100% 严格覆盖率（含 Zotero 和发布夹具测试）。发布阶段对 GitHub API 写后即读的瞬时最终一致性延迟执行有界指数退避重试，遇到非自有草稿或摘要不符仍立即拒绝。构建包括现有清单、脚本、集成验证及 Edge 包逐文件比较。这些不替代真实浏览器、商店审核或 Apple 原生签名验收。
 
 本地定向验证发布脚本（标签需与当前源码版本一致）：
 
 ```sh
 node --test --test-concurrency=1 tests/release*.test.mjs
-node scripts/release/manifest.mjs --check --tag v0.0.40
+node scripts/release/manifest.mjs --check --tag v0.0.44
 ```
 
 打包器只收集已构建且通过相应验证的产物，例如 `node scripts/release/bundle.mjs --target chrome`；不会自动构建或发布。临时目录统一为 `reports/release/`，已加入 Git 忽略并从 Firefox 源码 ZIP 排除，避免本地再次打包时夹带旧安装包。

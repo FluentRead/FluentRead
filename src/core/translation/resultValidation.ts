@@ -6,8 +6,10 @@
  * 模块边界：仅做保守的纯文本判定；不读取配置或缓存、不请求服务，也不改写原文与译文。
  */
 import {getChineseScript} from '@/src/core/language/chinese';
+import {classifyChineseHan, hasSimplifiedChineseEvidence, hasTraditionalChineseEvidence} from '@/src/core/language/chineseText';
 import {isLanguageCodeMatch} from '@/src/core/language/codes';
 import {identifyTextLanguage} from '@/src/core/language/identify';
+import {segmentScriptWords} from '@/src/core/language/scripts';
 import {createLanguageDetectionCopy} from '@/src/core/language/technicalTokens';
 
 /** 网址、版本、模型编号和纯符号保持原文；旁边有正文的整行仍参与翻译。 */
@@ -73,6 +75,24 @@ function isLatinOperatorLabel(value: string): boolean {
     return /^(?:addition|subtraction|multiplication|division|remainder|(?:logical|bitwise) (?:not|and|or|xor))(?:\s+\(\s*\)?)?$/iu.test(value);
 }
 
+/** 含假名、谚文或其他非拉丁/非汉字正文且无中文证据时，原样回显到中文目标一定属于未翻译。 */
+function hasUntranslatedForeignScriptForChinese(copy: string): boolean {
+    const words = segmentScriptWords(copy);
+    let foreignLetters = 0;
+    let han = '';
+    for (const word of words) {
+        if (word.script === 'Han') {
+            han += word.text;
+        } else if (word.script !== 'Latin' && !(word.script === 'Greek' && word.letters === 1)) {
+            foreignLetters += word.letters;
+        }
+    }
+    if (foreignLetters < 2) return false;
+    if (hasSimplifiedChineseEvidence(han) || hasTraditionalChineseEvidence(han)) return false;
+    return !copy.split(/[^\p{Script=Han}\p{P}\p{Z}\p{N}\s]+/u)
+        .some(passage => classifyChineseHan(passage) !== undefined);
+}
+
 /** 拒绝外语正文及英文标题的原文回显；缩写、代码与部分专名保持保守判定。 */
 export function isLikelyUntranslatedResponse(origin: string, result: string, targetLanguage: string): boolean {
     // 受保护的 inline code 不进入 provider 槽，标签经常以开括号结尾。
@@ -80,19 +100,23 @@ export function isLikelyUntranslatedResponse(origin: string, result: string, tar
     // 不扩大 hasDistinctTranslation 的展示比较，也不把任意品牌当成漏译。
     const source = comparable(origin);
     const translated = comparable(result);
-    if (getChineseScript(targetLanguage) && isLatinOperatorLabel(source) && hasTranslatableText(origin) && (
+    const isChineseTarget = Boolean(getChineseScript(targetLanguage));
+    let cachedDetectionCopy: string | undefined;
+    const detectionCopy = (): string => cachedDetectionCopy ??= createLanguageDetectionCopy(origin).text;
+    if (isChineseTarget && isLatinOperatorLabel(source) && /\p{L}/u.test(detectionCopy()) && (
         source.toLowerCase() === translated.toLowerCase() || /^[\p{P}\p{S}\s]+$/u.test(translated)
     )) return true;
     if (!origin.trim() || (source !== translated && echoComparable(origin) !== echoComparable(result))) return false;
-    if (!hasTranslatableText(origin)) return false;
-    if (getChineseScript(targetLanguage) && isPossiblyProperName(origin)) return false;
+    if (!/\p{L}/u.test(detectionCopy())) return false;
+    if (isChineseTarget && isPossiblyProperName(origin)) return false;
     const identification = identifyTextLanguage(origin);
     if (identification.status === 'identified') {
         return !identification.languages.some(language => isLanguageCodeMatch(language, targetLanguage));
     }
-    return Boolean(getChineseScript(targetLanguage)) && !/[\u3400-\u9fff]/u.test(result) && (
+    if (isChineseTarget && hasUntranslatedForeignScriptForChinese(detectionCopy())) return true;
+    return isChineseTarget && !/[\u3400-\u9fff]/u.test(result) && (
         isLatinKeywordList(origin) || isLatinShortHeading(origin) ||
-        (createLanguageDetectionCopy(origin).text.match(/\b[a-z]{3,}\b/gu) ?? []).length >= 3
+        (detectionCopy().match(/\b[a-z]{3,}\b/gu) ?? []).length >= 3
     );
 }
 
@@ -144,8 +168,11 @@ function residueDetectionCopy(value: string): string {
     return createLanguageDetectionCopy(value.replace(/___FLUENTREAD_(?:(?!___)[a-z0-9_-])+?_(?:0|[1-9]\d*)_(?:BEGIN|END)___/giu, ' ')).text;
 }
 
+const KANA_CHARACTERS = /[\p{Script=Hiragana}\p{Script=Katakana}ーｰ]/gu;
+
 /** 原文归属必须可信，且引文之外仍有大量外语正文；比例不能独立作为错语种依据。 */
 function hasDominantForeignResidue(origin: string, result: string, targetLanguage: string): boolean {
+    if ((result.match(/[\p{Script=Arabic}\p{Script=Latin}]/gu)?.length ?? 0) < 60) return false;
     const translated = residueDetectionCopy(outsideQuotedText(result));
     const han = (translated.match(/\p{Script=Han}/gu) ?? []).length;
     const arabic = (translated.match(/\p{Script=Arabic}/gu) ?? []).length;
@@ -171,10 +198,15 @@ export function isClearlyWrongLanguageResponse(origin: string, result: string, t
     if (!origin.trim() || !result.trim() || !getChineseScript(targetLanguage)) return false;
     if (isClearlyForeignLatinProse(origin, result, targetLanguage)) return true;
     if (hasDominantForeignResidue(origin, result, targetLanguage)) return true;
-    const kanaCount = (result.match(/[\p{Script=Hiragana}\p{Script=Katakana}ーｰ]/gu) ?? []).length;
+    if ((result.match(KANA_CHARACTERS)?.length ?? 0) < 16) return false;
+    const unquoted = outsideQuotedText(result);
+    const kanaCount = (unquoted.match(KANA_CHARACTERS) ?? []).length;
     if (kanaCount < 16) return false;
-    const hanCount = (result.match(/\p{Script=Han}/gu) ?? []).length;
+    const hanCount = (unquoted.match(/\p{Script=Han}/gu) ?? []).length;
     if (kanaCount * 2 < hanCount) return false;
-    const identification = identifyTextLanguage(result);
-    return identification.status === 'identified' && identification.languages.includes('ja');
+    const identification = identifyTextLanguage(unquoted);
+    if (identification.status === 'identified' && identification.languages.includes('ja')) return true;
+    // 夹带英文或个别被简化的汉字时，大量未引用平假名文法词仍明确属于未译日文正文。
+    const hiraganaCount = (unquoted.match(/\p{Script=Hiragana}/gu) ?? []).length;
+    return hiraganaCount >= 12;
 }

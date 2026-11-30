@@ -3,7 +3,7 @@ import {parseHTML} from 'linkedom';
 import {discoverYoutubeDirectAudio, isYoutubeDirectAudioUrl, selectYoutubeDirectAudio, youtubeAudioVideoId} from '@/src/features/video-subtitle/content/youtubeAudio';
 import {readYoutubeDirectAudio, YOUTUBE_AUDIO_READ_ERROR, YOUTUBE_AUDIO_CLOSE_WARNING} from '@/src/features/video-subtitle/content/youtubeAudioReader';
 import * as transcription from '@/src/features/video-subtitle/transcription';
-import {YoutubeAiCaptionSource, isYoutubeAdvertisement} from '@/src/features/video-subtitle/content/youtubeAiCaptionSource';
+import {createYoutubeAiCaptionSource} from '@/src/features/video-subtitle/content/youtubeAiCaptionSource';
 
 const id = 'abcdefghijk', url = 'https://rr1.example.googlevideo.com/videoplayback?fake=test';
 const format = () => ({url, mimeType: 'audio/mp4; codecs="mp4a.40.2"', contentLength: '4', approxDurationMs: '1000'});
@@ -30,7 +30,7 @@ describe('YouTube direct audio eligibility (synthetic metadata, not live accepta
     expect(selectYoutubeDirectAudio({...data, streamingData: {adaptiveFormats: [{...format(), mimeType: 'audio/webm; codecs="opus"'}]}}, id)?.mime).toBe('audio/webm');
   });
   it.each([null, [], 3, {}, {videoDetails: null}, {videoDetails: {videoId: id}},
-    {...response(), playabilityStatus: {}}, {...response(), streamingData: {}},
+    {...response(), playabilityStatus: {}}, {...response(), streamingData: {}}, {...response(), streamingData: {...response().streamingData, licenseInfos: []}},
     ...[undefined, true].map(isLiveContent => ({...response(), videoDetails: {...response().videoDetails, isLiveContent}})),
     {...response(), videoDetails: {...response().videoDetails, isLive: true}},
     ...[0, -1, ' ', 'no', Infinity, '1201'].map(lengthSeconds => ({...response(), videoDetails: {...response().videoDetails, lengthSeconds}})),
@@ -39,7 +39,7 @@ describe('YouTube direct audio eligibility (synthetic metadata, not live accepta
     expect(selectYoutubeDirectAudio(response(), 'XXXXXXXXXXX')).toBeNull();expect(selectYoutubeDirectAudio(response(), '')).toBeNull();
   });
   it.each([null, [], 1, {url: 'bad'}, {mimeType: ''}, {mimeType: 1}, {mimeType: 'video/mp4; codecs="mp4a.40.2"'}, {mimeType: 'audio/ogg'},
-    {signatureCipher: ''}, {cipher: ''}, {type: 'FORMAT_STREAM_TYPE_OTF'}, {targetDurationSec: 1},
+    {drmFamilies: ['protected']}, {drmTrackType: 'protected'}, {signatureCipher: ''}, {cipher: ''}, {type: 'FORMAT_STREAM_TYPE_OTF'}, {targetDurationSec: 1},
     ...[0, -1, 1.5, NaN, Infinity, '33554433', 'bad', null].map(contentLength => ({contentLength})),
     ...[0, -1, Infinity, '1201000', '3000', null].map(approxDurationMs => ({approxDurationMs})),
   ])('rejects unsupported format %#', value => {
@@ -166,21 +166,35 @@ describe('YouTube isolated reader', () => {
 });
 
 describe('YouTube AI source ownership', () => {
-  it('isolates ads, identity, native CC and player mutations, with cue gaps and teardown', () => {
-    const {document} = parseHTML('<div id="one"><video></video><button aria-pressed="true"></button></div><div id="two"></div>');
-    const owner = new YoutubeAiCaptionSource(), player = document.getElementById('one')!;
-    const video = player.querySelector('video')! as HTMLVideoElement;video.currentTime = 1;
-    const state = {video, player, enabled: true, active: true, videoId: id, generationVideoId: id, cues: [{startMs: 0, durationMs: 2000, text: 'local cue'}]};
-    expect(isYoutubeAdvertisement(null)).toBe(false);expect(isYoutubeAdvertisement(undefined)).toBe(false);
-    const container = owner.sync(state)!;expect(container.firstElementChild?.textContent).toBe('local cue');expect(owner.sync(state)).toBe(container);
-    video.currentTime = 3;expect(owner.sync(state)?.firstElementChild?.textContent).toBe('');
-    owner.sync({...state, player: document.getElementById('two')!});expect(player.classList.contains('fluent-read-youtube-ai-source')).toBe(false);
-    for (const patch of [{video: null}, {player: null}, {enabled: false}, {active: false}, {videoId: ''}, {generationVideoId: 'other'}, {cues: []}]) {
-      expect(owner.sync({...state, ...patch})).toBeNull();owner.sync(state);
-    }
-    player.classList.add('ad-showing');expect(owner.sync(state)).toBeNull();player.classList.remove('ad-showing');
-    player.classList.add('ad-interrupting');expect(isYoutubeAdvertisement(player)).toBe(true);player.classList.remove('ad-interrupting');
-    owner.sync(state);owner.clear();owner.clear();expect(document.getElementById('fluent-read-video-ai-caption-container')).toBeNull();
-    expect(player.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');expect(video.currentTime).toBe(3);
+  it('binds a generation to one player and video; rechecks protected media, duration, ads and navigation', async () => {
+    const {document} = parseHTML('<html><head></head><body><div><video></video></div></body></html>');
+    const page = new URL(`https://www.youtube.com/watch?v=${id}`) as unknown as Location;
+    const player = document.querySelector('div')!, video = player.querySelector('video')!;
+    let target: {player: HTMLElement; video: HTMLMediaElement} | null = null;
+    const source = createYoutubeAiCaptionSource(document, page, () => target);
+    const controller = new AbortController();
+    expect(source.ad()).toBe(false); expect(source.available()).toBe(false);
+    expect(source.begin()).toBe(false); source.stop();
+    target = {player, video}; Object.defineProperty(video, 'duration', {configurable: true, value: 1});
+    const script = document.createElement('script'); script.textContent = `ytInitialPlayerResponse = ${JSON.stringify(response())}`;
+    document.head.append(script);
+    await expect(source.read(video, controller.signal)).rejects.toThrow(YOUTUBE_AUDIO_READ_ERROR);
+    expect(source.begin()).toBe(true); expect(source.available()).toBe(true);
+    const anchor = source.container(); expect(source.container()).toBe(anchor);
+    expect(anchor.hidden).toBe(true); expect(player.contains(anchor)).toBe(true);
+    const audio = audioFixture(); expect(await source.read(video, controller.signal)).toHaveLength(16000);
+    expect(audio.fetcher).toHaveBeenCalledOnce();
+    for (const duration of [4, NaN]) {Object.defineProperty(video, 'duration', {configurable: true, value: duration}); expect(source.current()).toBe(false);}
+    Object.defineProperty(video, 'duration', {configurable: true, value: 1});
+    player.classList.add('ad-interrupting'); expect(source.current()).toBe(false); expect(source.available(true)).toBe(false); player.classList.remove('ad-interrupting');
+    Object.defineProperty(video, 'mediaKeys', {configurable: true, value: {}}); expect(source.available(true)).toBe(false); expect(source.current()).toBe(false);
+    Object.defineProperty(video, 'mediaKeys', {configurable: true, value: null});
+    video.remove(); expect(source.current()).toBe(false); expect(source.available(true)).toBe(false); player.append(video);
+    const other = document.createElement('video'); target = {player, video: other}; expect(source.current()).toBe(false); expect(source.available()).toBe(false);
+    await expect(source.read(other, controller.signal)).rejects.toThrow(YOUTUBE_AUDIO_READ_ERROR);
+    target = {player: document.body, video}; expect(source.available()).toBe(true); expect(source.current()).toBe(false);
+    await expect(source.read(video, controller.signal)).rejects.toThrow(YOUTUBE_AUDIO_READ_ERROR);
+    page.href = 'https://www.youtube.com/'; expect(source.available()).toBe(false);
+    target = null; expect(source.current()).toBe(false); source.stop(); expect(anchor.isConnected).toBe(false);
   });
 });

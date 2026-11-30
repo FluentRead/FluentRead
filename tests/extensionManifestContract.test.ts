@@ -13,15 +13,25 @@ import {FREE_PROVIDER_ORIGINS} from '@/src/core/config/freeProviderOrigins';
 import {GOOGLE_DRIVE_DEFAULT_CLIENT_ID, GOOGLE_DRIVE_EXTENSION_ID, GOOGLE_DRIVE_EXTENSION_PUBLIC_KEY, GOOGLE_DRIVE_SCOPES} from '@/src/platform/google-drive/constants';
 import {createDriveAuth, type DriveAuthPorts} from '@/src/platform/google-drive/auth';
 import type {Entrypoint, EntrypointGroup, UserManifest} from 'wxt';
-import {remoteConfigStorageBuildPlugin, createExtensionManifest, extendRemoteConfigBuildConfig, groupModuleWorkers, finalizeExtensionZip, createSafariBackgroundPage, configureSafariBackgroundPage, configureStableContentUiResources, configureExtensionUiChunks} from '@/wxt.config';
+import {remoteConfigStorageBuildPlugin, createExtensionManifest, extendRemoteConfigBuildConfig, subframePageContextBuildPlugin, extendSubframePageContextBuildConfig, pruneEntrypointVitePlugins, attachRolldownTransformFilters, groupModuleWorkers, finalizeExtensionZip, createSafariBackgroundPage, configureSafariBackgroundPage, configureStableContentUiResources, configureExtensionUiChunks} from '@/wxt.config';
 import type {InlineConfig} from 'vite';
 
 const PROJECT_ROOT = resolve(__dirname, '..');
 
 describe('native translation sidepanel artifact contract', () => {
+    it('registers the assignable translation window shortcut and minimum_chrome_version only on supported builds', () => {
+        for (const browser of ['chrome', 'edge', 'firefox'] as const) {
+            const manifest = createExtensionManifest({browser, manifestVersion: browser === 'firefox' ? 2 : 3});
+            expect(manifest.commands?.['open-translation-window']).toEqual({description: 'Open translation window'});
+            expect(manifest.minimum_chrome_version).toBe(browser === 'firefox' ? undefined : '137');
+        }
+        const safari = createExtensionManifest({browser: 'safari', manifestVersion: 2});
+        expect(safari.commands?.['open-translation-window']).toBeUndefined();
+        expect(safari.minimum_chrome_version).toBeUndefined();
+    });
     it.each(['Chrome', 'Firefox'])('%s validates its own final native panel declaration', async browser => {
         const {verifyTranslationSidepanelManifest} = await import(/* @vite-ignore */ pathToFileURL(resolve(PROJECT_ROOT, 'scripts/testing/verify-extension-manifests.mjs')).href);
-        const manifest = browser === 'Chrome' ? {side_panel: {default_path: 'sidepanel.html'}, permissions: ['sidePanel']}
+        const manifest = browser === 'Chrome' ? {permissions: ['sidePanel']}
             : {sidebar_action: {default_panel: 'sidepanel.html', open_at_install: false}, permissions: []};
         expect(() => verifyTranslationSidepanelManifest(manifest, ['sidepanel.html'], browser)).not.toThrow();
         expect(() => verifyTranslationSidepanelManifest(manifest, [], browser)).toThrow('缺少');
@@ -31,9 +41,9 @@ describe('native translation sidepanel artifact contract', () => {
             expect(() => verifyTranslationSidepanelManifest({...manifest, web_accessible_resources}, ['sidepanel.html'], browser)).toThrow('不得向网页公开');
         }
     });
-    it('rejects a missing Chrome declaration and Firefox installation-time opening', async () => {
+    it('rejects a Chrome global default panel and Firefox installation-time opening', async () => {
         const {verifyTranslationSidepanelManifest} = await import(/* @vite-ignore */ pathToFileURL(resolve(PROJECT_ROOT, 'scripts/testing/verify-extension-manifests.mjs')).href);
-        expect(() => verifyTranslationSidepanelManifest({permissions: ['sidePanel']}, ['sidepanel.html'], 'Chrome')).toThrow('清单');
+        expect(() => verifyTranslationSidepanelManifest({permissions: ['sidePanel'], side_panel: {default_path: 'sidepanel.html'}}, ['sidepanel.html'], 'Chrome')).toThrow('全局默认面板');
         expect(() => verifyTranslationSidepanelManifest({sidebar_action: {default_panel: 'sidepanel.html', open_at_install: true}}, ['sidepanel.html'], 'Firefox')).toThrow('安装');
     });
 });
@@ -47,7 +57,7 @@ describe('stable public content UI resources', () => {
         {resources: [...uiFiles.slice(0, 3), 'i18n/*.json'], matches: ['<all_urls>'], use_dynamic_url: true},
         {resources: [uiFiles[3]], matches: ['<all_urls>'], use_dynamic_url: true},
         {resources: [uiFiles[4]], matches: ['https://*.mail.163.com/*'], use_dynamic_url: true},
-        {resources: [uiFiles[5]], matches: ['https://mail.qq.com/*'], use_dynamic_url: true},
+        {resources: [uiFiles[5]], matches: ['https://mail.qq.com/*', 'https://courses.edx.org/*'], use_dynamic_url: true},
         {resources: ['content-scripts/unrelated.css', 'private.js'], extension_ids: ['other-extension'], use_dynamic_url: true},
     ];
 
@@ -60,7 +70,9 @@ describe('stable public content UI resources', () => {
         for (const resource of uiFiles) {
             const rule = rules.find(rule => rule.resources.includes(resource))!;
             expect(rule.use_dynamic_url).toBe(false);
-            expect(rule.matches).toEqual(before.web_accessible_resources.find(rule => rule.resources.includes(resource))!.matches);
+            const stylesScope = resource === uiFiles[5] ? ['https://courses.edx.org/*']
+                : before.web_accessible_resources.find(rule => rule.resources.includes(resource))!.matches;
+            expect(rule.matches).toEqual(stylesScope);
         }
         expect(rules.find(rule => rule.resources.includes('i18n/*.json'))).toEqual({
             resources: ['i18n/*.json'], matches: ['<all_urls>'], use_dynamic_url: true,
@@ -111,6 +123,15 @@ describe('stable public content UI resources', () => {
             [['icon/128.png'], false], [['i18n/*.json'], true],
         ]);
     });
+    it('不把缺少 edX 匹配的共用 frame 样式扩大到 edX 网页', () => {
+        const manifest = {web_accessible_resources: [{
+            resources: [uiFiles[5], 'other.js'], matches: ['https://mail.qq.com/*'], use_dynamic_url: true,
+        }]};
+        configureStableContentUiResources({browser: 'chrome', manifestVersion: 3}, manifest);
+        expect(manifest.web_accessible_resources).toEqual([
+            {resources: ['other.js'], matches: ['https://mail.qq.com/*'], use_dynamic_url: true},
+        ]);
+    });
 });
 
 describe('frame UI CSS artifact contract', () => {
@@ -126,7 +147,7 @@ describe('frame UI CSS artifact contract', () => {
         scripts: Record<string, string>;
     };
     const neteaseMatches = ['https://*.mail.126.com/*', 'https://*.mail.163.com/*', 'https://*.mail.yeah.net/*'];
-    const sharedMatches = ['https://*.hf.space/*', 'https://disqus.com/embed/comments/*',
+    const sharedMatches = ['https://*.hf.space/*', 'https://courses.edx.org/*', 'https://disqus.com/embed/comments/*',
         'https://mail.qq.com/cgi-bin/readmail*', 'https://www.kaggleusercontent.com/kf/*/__results__.html*'];
     const jsFile = (name: string) => `content-scripts/${name}.js`;
     const cssFile = (name: string) => `content-scripts/${name}.css`;
@@ -137,6 +158,8 @@ describe('frame UI CSS artifact contract', () => {
 
     function fixture(version: 2 | 3 = 3): FrameFixture {
         const ui = ['content', 'neteaseMailFrame'];
+        const esmEntries = ['content', 'supportedFrame', 'neteaseMailFrame', 'videoSubtitleFrame']
+            .map(name => `content-scripts/chunks/${name}.esm.js`);
         const script = (name: string) => `/* WXT Shadow Root Reset */ async function a(){const z=q.runtime.getURL("/${cssFile(name)}");try{return await (await fetch(z)).text()}catch(e){console.warn(\`Failed to load styles @ \${z}\`,e);return ""}}`;
         return {
             manifest: {
@@ -147,17 +170,29 @@ describe('frame UI CSS artifact contract', () => {
                         match_about_blank: true, run_at: 'document_end'},
                     {matches: [...sharedMatches], js: [jsFile('supportedFrame')], all_frames: true, run_at: 'document_end'},
                 ],
-                web_accessible_resources: version === 2 ? ui.map(cssFile) : ui.map(name => ({
-                    resources: [cssFile(name)], matches: name === 'content' ? ['<all_urls>'] : [...neteaseMatches], use_dynamic_url: false,
-                })),
+                web_accessible_resources: version === 2
+                    ? [...ui.map(cssFile), 'content-scripts/chunks/*.js', cssFile('supportedFrame')]
+                    : [
+                        ...ui.map(name => ({
+                            resources: [cssFile(name)], matches: name === 'content' ? ['<all_urls>'] : [...neteaseMatches], use_dynamic_url: false,
+                        })),
+                        {resources: ['content-scripts/chunks/*.js'], matches: ['<all_urls>'], use_dynamic_url: false},
+                        {resources: [cssFile('supportedFrame')], matches: ['https://courses.edx.org/*'], use_dynamic_url: false},
+                    ],
             },
-            files: [...ui.flatMap(name => [jsFile(name), cssFile(name)]), jsFile('supportedFrame')],
-            scripts: {...Object.fromEntries(ui.map(name => [jsFile(name), script(name)])),
-                [jsFile('supportedFrame')]: '(()=>{browser.runtime.getURL("icon/32.png");})();'},
+            files: [...ui.flatMap(name => [jsFile(name), cssFile(name)]), jsFile('supportedFrame'), cssFile('supportedFrame'), ...esmEntries],
+            scripts: {
+                ...Object.fromEntries(ui.map(name => [jsFile(name), script(name)])),
+                [jsFile('supportedFrame')]: '(()=>{void import(browser.runtime.getURL("content-scripts/chunks/supportedFrame.esm.js"));})();',
+                'content-scripts/chunks/content.esm.js': 'export async function __fluentReadBoot(){}',
+                'content-scripts/chunks/neteaseMailFrame.esm.js': 'export async function __fluentReadBoot(){}',
+                'content-scripts/chunks/videoSubtitleFrame.esm.js': 'export async function __fluentReadBoot(){}',
+                'content-scripts/chunks/supportedFrame.esm.js': 'export async function __fluentReadBoot(){browser.runtime.getURL("icon/32.png");browser.runtime.getURL("content-scripts/supportedFrame.css");}',
+            },
         };
     }
 
-    it.each([['Chrome', 3], ['Edge', 3], ['Firefox', 2]] as const)('%s MV%s 保留真正消费的 CSS，并允许 supported frame 无 CSS', async (browser, version) => {
+    it.each([['Chrome', 3], ['Edge', 3], ['Firefox', 2]] as const)('%s MV%s 保留顶层、网易邮箱和 edX 按需消费的 CSS', async (browser, version) => {
         const {verifyFrameUiStyles} = await verifier();
         const {manifest, files, scripts} = fixture(version);
         expect(() => verifyFrameUiStyles(manifest, files, scripts, browser)).not.toThrow();
@@ -222,10 +257,10 @@ describe('frame UI CSS artifact contract', () => {
     it('MV2 精确路径不能被缺失、重复、对象或通配符资源替代', async () => {
         const {verifyFrameUiStyles} = await verifier();
         for (const rules of [
-            [cssFile('content')],
-            [cssFile('content'), cssFile('neteaseMailFrame'), cssFile('neteaseMailFrame')],
-            [cssFile('content'), {resources: [cssFile('neteaseMailFrame')]}],
-            [cssFile('content'), 'content-scripts/netease*.css'],
+            [cssFile('content'), 'content-scripts/chunks/*.js'],
+            [cssFile('content'), cssFile('neteaseMailFrame'), cssFile('neteaseMailFrame'), 'content-scripts/chunks/*.js'],
+            [cssFile('content'), {resources: [cssFile('neteaseMailFrame')]}, 'content-scripts/chunks/*.js'],
+            [cssFile('content'), 'content-scripts/netease*.css', 'content-scripts/chunks/*.js'],
         ]) {
             const {manifest, files, scripts} = fixture(2);
             manifest.web_accessible_resources = rules;
@@ -233,16 +268,20 @@ describe('frame UI CSS artifact contract', () => {
         }
     });
 
-    it('supported frame 不得保留 CSS 文件、精确或通配 WAR、Shadow CSS 加载器', async () => {
+    it('supported frame 只保留 edX 消费的样式，拒绝缺失资源、过宽的 WAR 或通用 Shadow CSS 加载器', async () => {
         const {verifyFrameUiStyles} = await verifier();
+        const supportedEsm = 'content-scripts/chunks/supportedFrame.esm.js';
         const edits: ((value: FrameFixture) => void)[] = [
-            value => {value.files.push(cssFile('supportedFrame'));},
+            value => {value.files.splice(value.files.indexOf(cssFile('supportedFrame')), 1);},
+            value => {value.manifest.web_accessible_resources.pop();},
+            value => {value.manifest.web_accessible_resources[value.manifest.web_accessible_resources.length - 1] = {resources: [cssFile('supportedFrame')], matches: [...sharedMatches], use_dynamic_url: false};},
             value => {value.manifest.web_accessible_resources.push({resources: [cssFile('supportedFrame')], matches: [...sharedMatches]});},
             value => {value.manifest.web_accessible_resources.push({resources: ['content-scripts/supported*.css'], matches: [...sharedMatches]});},
-            value => {value.scripts[jsFile('supportedFrame')] += ';q.runtime.getURL("/content-scripts/supportedFrame.css")';},
-            value => {value.scripts[jsFile('supportedFrame')] += ';q.runtime.getURL("/content-scripts/other.css")';},
+            value => {value.scripts[supportedEsm] = 'export async function __fluentReadBoot(){browser.runtime.getURL("icon/32.png");}';},
+            value => {value.scripts[supportedEsm] += ';q.runtime.getURL("/content-scripts/other.css")';},
+            value => {value.scripts[jsFile('supportedFrame')] += ';globalThis.__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__="x";';},
             ...['WXT Shadow Root Reset', 'wxt-shadow-root-document-styles', 'Failed to load styles @'].map(marker =>
-                (value: FrameFixture) => {value.scripts[jsFile('supportedFrame')] += JSON.stringify(marker);}),
+                (value: FrameFixture) => {value.scripts[supportedEsm] += JSON.stringify(marker);}),
             value => {delete value.scripts[jsFile('supportedFrame')];},
         ];
         for (const edit of edits) {
@@ -252,6 +291,26 @@ describe('frame UI CSS artifact contract', () => {
         const value = fixture(2);
         value.manifest.web_accessible_resources.push(cssFile('supportedFrame'));
         expect(() => verifyFrameUiStyles(value.manifest, value.files, value.scripts, 'Firefox')).toThrow(/共用子 frame/u);
+    });
+
+    it('共享内容脚本 chunks 必须声明稳定 WAR、保留 4 个 ESM 入口且不得包含 :html:wxt:', async () => {
+        const {verifySharedContentScriptChunks} = await verifier();
+        const edits: ((value: FrameFixture) => void)[] = [
+            value => {value.manifest.web_accessible_resources.splice(2, 1);},
+            value => {
+                const rule = value.manifest.web_accessible_resources[2];
+                if (typeof rule !== 'string') rule.use_dynamic_url = true;
+            },
+            value => {value.files.splice(value.files.indexOf('content-scripts/chunks/videoSubtitleFrame.esm.js'), 1);},
+            value => {value.scripts['content-scripts/chunks/content.esm.js'] += 'const bad = "ext:html:wxt:content-script-started";';},
+        ];
+        for (const edit of edits) {
+            const value = fixture(3); edit(value);
+            expect(() => verifySharedContentScriptChunks(value.manifest, value.files, value.scripts, 'Chrome')).toThrow();
+        }
+        const mv2Missing = fixture(2);
+        mv2Missing.manifest.web_accessible_resources = mv2Missing.manifest.web_accessible_resources.filter(r => r !== 'content-scripts/chunks/*.js');
+        expect(() => verifySharedContentScriptChunks(mv2Missing.manifest, mv2Missing.files, mv2Missing.scripts, 'Firefox')).toThrow(/content-scripts\/chunks\/\*\.js/u);
     });
 
     it('保留旧入口范围门禁并拒绝 UI CSS 自动注入与来源回退', async () => {
@@ -296,6 +355,16 @@ describe('Safari unsigned delivery contract', () => {
     }
 
     const backgroundPage = () => createSafariBackgroundPage({browser: 'safari', manifestVersion: 2})[0];
+    const domPage = '<!doctype html><html><body><script type="module" src="/dom-runtime.js"></script></body></html>';
+    function writeDomRuntime(directory: string) {
+        writeFileSync(resolve(directory, 'offscreen.html'), domPage);
+        writeFileSync(resolve(directory, 'dom-runtime.js'), 'sharedDomRuntime();');
+        mkdirSync(resolve(directory, 'content-scripts/chunks'), {recursive: true});
+        writeFileSync(resolve(directory, 'content-scripts/chunks/content.esm.js'), 'export async function __fluentReadBoot(){}');
+        writeFileSync(resolve(directory, 'content-scripts/chunks/supportedFrame.esm.js'), 'export async function __fluentReadBoot(){browser.runtime.getURL("content-scripts/supportedFrame.css");}');
+        writeFileSync(resolve(directory, 'content-scripts/chunks/neteaseMailFrame.esm.js'), 'export async function __fluentReadBoot(){}');
+        writeFileSync(resolve(directory, 'content-scripts/chunks/videoSubtitleFrame.esm.js'), 'export async function __fluentReadBoot(){}');
+    }
 
     type SafariTargetIdentity = {
         id: string;
@@ -530,6 +599,7 @@ describe('Safari unsigned delivery contract', () => {
             {...manifest, browser_specific_settings: {safari: {strict_min_version: '15.0'}}},
             {...manifest, key: 'chromium-id'},
             {...manifest, content_scripts: []},
+            {...manifest, web_accessible_resources: ['popup.html']},
             {...manifest, browser_action: undefined},
         ]) expect(() => verifySafariManifest(invalid)).toThrow();
         expect(readFileSync(resolve(PROJECT_ROOT, 'entrypoints/background.ts'), 'utf8')).toContain('safari: false');
@@ -682,7 +752,7 @@ describe('Safari unsigned delivery contract', () => {
         } finally {rmSync(directory, {recursive: true, force: true});}
     });
 
-    it('检查最终文件，拒绝错放的浏览器后台、缺失引用和 Offscreen 容器', async () => {
+    it('检查最终文件，要求 Safari 后台 DOM 页面及其包内模块，拒绝错放的浏览器后台和缺失引用', async () => {
         const {verifySafariBuild} = await safariTools();
         const directory = mkdtempSync(resolve(tmpdir(), 'fluentread-safari-contract-'));
         try {
@@ -691,8 +761,20 @@ describe('Safari unsigned delivery contract', () => {
             writeFileSync(resolve(directory, 'background.js'), '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:safari:mv2__');
             writeFileSync(resolve(directory, 'popup.html'), '<html></html>');
             writeFileSync(resolve(directory, 'content.js'), 'sharedContent();');
+            writeDomRuntime(directory);
             const verified = await verifySafariBuild(directory);
-            expect(verified).toEqual(expect.objectContaining({extension: directory, version: '0.0.38', checkedReferences: 4, artifactCount: 5}));
+            expect(verified).toEqual(expect.objectContaining({extension: directory, version: '0.0.38', checkedReferences: 10, artifactCount: 11}));
+            writeFileSync(resolve(directory, 'content-scripts/chunks/content.esm.js'), 'const stripped=true;');
+            await expect(verifySafariBuild(directory)).rejects.toThrow('__fluentReadBoot');
+            writeFileSync(resolve(directory, 'content-scripts/chunks/content.esm.js'), 'export async function __fluentReadBoot(){return ":html:wxt:content-script-started";}');
+            await expect(verifySafariBuild(directory)).rejects.toThrow(':html:wxt:');
+            writeDomRuntime(directory);
+            writeFileSync(resolve(directory, 'content-scripts/chunks/supportedFrame.esm.js'), 'export async function __fluentReadBoot(){}');
+            await expect(verifySafariBuild(directory)).rejects.toThrow('supportedFrame.css');
+            writeDomRuntime(directory);
+            rmSync(resolve(directory, 'content-scripts/chunks/videoSubtitleFrame.esm.js'));
+            await expect(verifySafariBuild(directory)).rejects.toThrow('ENOENT');
+            writeDomRuntime(directory);
             writeFileSync(resolve(directory, 'content.js'), 'changedSharedContent();');
             const changed = await verifySafariBuild(directory);
             expect(changed.manifestSha256).toBe(verified.manifestSha256);
@@ -700,9 +782,26 @@ describe('Safari unsigned delivery contract', () => {
             writeFileSync(resolve(directory, 'background.js'), '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:chrome:mv3__');
             await expect(verifySafariBuild(directory)).rejects.toThrow('能力标记');
             writeFileSync(resolve(directory, 'background.js'), '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:safari:mv2__');
-            writeFileSync(resolve(directory, 'offscreen.html'), '<html></html>');
-            await expect(verifySafariBuild(directory)).rejects.toThrow('Offscreen');
             rmSync(resolve(directory, 'offscreen.html'));
+            await expect(verifySafariBuild(directory)).rejects.toThrow('ENOENT');
+            writeDomRuntime(directory);
+            rmSync(resolve(directory, 'dom-runtime.js'));
+            await expect(verifySafariBuild(directory)).rejects.toThrow('ENOENT');
+            writeDomRuntime(directory);
+            for (const invalid of [
+                domPage.replace('type="module"', ''),
+                domPage.replace('</script>', 'inlineRuntime();</script>'),
+                domPage.replace('</body>', '<script type="module" src="/dom-runtime.js"></script></body>'),
+                domPage.replace('src="/dom-runtime.js"', ''),
+            ]) {
+                writeFileSync(resolve(directory, 'offscreen.html'), invalid);
+                await expect(verifySafariBuild(directory)).rejects.toThrow('DOM 页面');
+            }
+            for (const source of ['https://example.invalid/dom-runtime.js', '../dom-runtime.js', '//example.invalid/dom-runtime.js']) {
+                writeFileSync(resolve(directory, 'offscreen.html'), domPage.replace('/dom-runtime.js', source));
+                await expect(verifySafariBuild(directory)).rejects.toThrow('包内相对路径');
+            }
+            writeDomRuntime(directory);
             rmSync(resolve(directory, 'content.js'));
             await expect(verifySafariBuild(directory)).rejects.toThrow('ENOENT');
         } finally {rmSync(directory, {recursive: true, force: true});}
@@ -718,6 +817,7 @@ describe('Safari unsigned delivery contract', () => {
             writeFileSync(resolve(directory, 'background.js'), '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:safari:mv2__');
             writeFileSync(resolve(directory, 'popup.html'), '<html></html>');
             writeFileSync(resolve(directory, 'content.js'), 'sharedContent();');
+            writeDomRuntime(directory);
         };
         try {
             reset();
@@ -1028,6 +1128,7 @@ describe('Chrome unified ZIP packaging', () => {
             const runtimeId = verifyChromeOfflineManifest(offline, manifest);
             const ports: DriveAuthPorts = {
                 userAgent: () => 'Chrome/142.0.0.0',
+                userAgentData: () => ({brands: [{brand: 'Google Chrome'}], mobile: false}),
                 identity: {getAuthToken: vi.fn(async () => ({})), removeCachedAuthToken: vi.fn(async () => undefined), clearAllCachedAuthTokens: vi.fn(async () => undefined)},
                 runtime: {id: runtimeId, getManifest: () => offline}, fetch: vi.fn(),
             };
@@ -1137,7 +1238,7 @@ function sourceBody(path: string): string {
 
 describe('TTS worker entrypoint metadata isolation', () => {
     it('WXT 的实际元数据转换移除 TTS 运行时导入，避免在 Node 中装载另一版 ONNX', async () => {
-        const transformUrl = pathToFileURL(resolve(dirname(createRequire(import.meta.url).resolve('wxt')), 'core/utils/transform.mjs')).href;
+        const transformUrl = pathToFileURL(resolve(dirname(createRequire(import.meta.url).resolve('wxt')), 'internal/transform.mjs')).href;
         const {removeMainFunctionCode} = await import(/* @vite-ignore */ transformUrl) as {
             removeMainFunctionCode(source: string): {code: string};
         };
@@ -1201,9 +1302,14 @@ describe('extension manifest capability contract', () => {
         };
         const firefox = {
             manifest_version: 2,
-            name: 'FluentRead',
+            name: '__MSG_extensionName__',
             version: '0.0.35',
             background: {scripts: ['background.js']},
+            browser_action: {default_title: '__MSG_extensionToolbarTitle__', default_popup: 'popup.html'},
+            commands: {
+                'open-translation-window': {description: 'Open translation window'},
+                '_execute_message_display_action': {description: 'Translate current message'},
+            },
             permissions: ['storage', '<all_urls>'],
             browser_specific_settings: {gecko: {
                 id: '{3096bd53-3bda-4556-b076-ebf47442a5c1}',
@@ -1215,6 +1321,11 @@ describe('extension manifest capability contract', () => {
         const mail = createThunderbirdManifest(firefox);
         expect(mail.manifest_version).toBe(2);
         expect(mail.background).toEqual(firefox.background);
+        expect(mail.browser_action).toEqual({default_title: '__MSG_extensionName__', default_popup: 'popup.html'});
+        expect(mail.commands).toEqual({'_execute_message_display_action': firefox.commands._execute_message_display_action});
+        expect(createThunderbirdManifest({...firefox, commands: {
+            'open-translation-window': firefox.commands['open-translation-window'],
+        }}).commands).toBeUndefined();
         expect(mail.content_scripts).toBeUndefined();
         expect(mail.permissions).toContain('messagesModify');
         expect(mail.permissions).not.toContain('contextMenus');
@@ -1275,6 +1386,8 @@ describe('extension manifest capability contract', () => {
             ['chrome', 2, 0],
             ['firefox', 2, 0],
             ['firefox', 3, 0],
+            ['safari', 2, 0],
+            ['safari', 3, 0],
             ['opera', 3, 0],
         ] as const) {
             const permissions = permissionsFor(browser, manifestVersion);
@@ -1292,7 +1405,7 @@ describe('extension manifest capability contract', () => {
     it('keeps the Offscreen page entrypoint target-limited and delegates to the app composition root', () => {
         const html = readFileSync(resolve(PROJECT_ROOT, 'entrypoints/offscreen/index.html'), 'utf8');
         const main = sourceBody('entrypoints/offscreen/main.ts');
-        expect(html).toContain('<meta name="wxt.include" content="[\'chrome\', \'edge\', \'firefox\']">');
+        expect(html).toContain('<meta name="wxt.include" content="[\'chrome\', \'edge\', \'firefox\', \'safari\']">');
         expect(html).toContain('<script type="module" src="./main.ts"></script>');
         expect(html).not.toContain('opera');
         expect(main).toBe(
@@ -1409,25 +1522,28 @@ describe('extension manifest capability contract', () => {
         }
     });
 
-    it('只为扩展页面拆分 Vue 与域名算法，不覆盖显式分包配置', () => {
+    it('只为扩展页面拆分 Vue、域名算法与简体中文目录，不覆盖显式分包配置', () => {
         const config: InlineConfig = {};
         configureExtensionUiChunks([{type: 'popup'}, {type: 'options'}, {type: 'unlisted-page'}, {type: 'sidepanel'}], config);
-        const output = config.build!.rollupOptions!.output!;
+        const output = config.build!.rolldownOptions!.output!;
         expect(Array.isArray(output)).toBe(false);
-        const choose = (output as {manualChunks: (id: string) => string | undefined}).manualChunks;
+        const groups = (output as {codeSplitting: {groups: {name: string; test: RegExp}[]}}).codeSplitting.groups;
+        expect(groups.map(group => group.name)).toEqual(['vue-runtime', 'domain-parser', 'zh-cn-catalog']);
+        const choose = (id: string) => groups.find(group => group.test.test(id))?.name;
         expect(choose('/app/node_modules/vue/dist/vue.runtime.esm-bundler.js')).toBe('vue-runtime');
-        expect(choose('/app/node_modules/.pnpm/@vue+shared@3.5.13/node_modules/@vue/shared/dist/shared.esm-bundler.js')).toBe('vue-runtime');
-        expect(choose('C:\\app\\node_modules\\@vue\\reactivity\\dist\\reactivity.esm-bundler.js')).toBe('vue-runtime');
+        expect(choose('/app/node_modules/.pnpm/@vue+shared@3.5.45/node_modules/@vue/shared/dist/shared.esm-bundler.js')).toBe('vue-runtime');
+        expect(choose(String.raw`C:\app\node_modules\@vue\reactivity\dist\reactivity.esm-bundler.js`)).toBe('vue-runtime');
         expect(choose('/app/node_modules/tldts/dist/es6/src/data/trie.js')).toBe('domain-parser');
         expect(choose('/app/node_modules/tldts-core/dist/es6/index.js')).toBe('domain-parser');
+        expect(choose('/app/src/core/i18n/messages/zh-CN.ts')).toBe('zh-cn-catalog');
+        expect(choose(String.raw`C:\app\src\core\i18n\messages\settings-copy\zh-CN.json`)).toBe('zh-cn-catalog');
         expect(choose('/app/node_modules/vue-router/index.js')).toBeUndefined();
         expect(choose('/app/src/core/i18n/index.ts')).toBeUndefined();
-        const existing = {framework: ['vue']};
-        const explicit: InlineConfig = {build: {rollupOptions: {output: [{manualChunks: existing}, {}]}}};
+        const explicit: InlineConfig = {build: {rolldownOptions: {output: [{codeSplitting: false}, {}]}}};
         configureExtensionUiChunks([{type: 'options'}], explicit);
-        const outputs = explicit.build!.rollupOptions!.output as {manualChunks?: unknown}[];
-        expect(outputs[0].manualChunks).toBe(existing);
-        expect(outputs[1].manualChunks).toBeTypeOf('function');
+        const outputs = explicit.build!.rolldownOptions!.output as {codeSplitting?: unknown}[];
+        expect(outputs[0].codeSplitting).toBe(false);
+        expect(outputs[1].codeSplitting).toEqual({groups});
     });
 
     it('内容脚本、后台、模块 Worker、未知和库模式构建保留原有输出结构', () => {
@@ -1439,6 +1555,130 @@ describe('extension manifest capability contract', () => {
         }
         const library: InlineConfig = {build: {lib: {entry: 'fixture.ts', name: 'fixture'}}};
         configureExtensionUiChunks([{type: 'popup'}], library);
-        expect(library.build!.rollupOptions).toBeUndefined();
+        expect(library.build!.rolldownOptions).toBeUndefined();
+    });
+
+    it('受限子 frame 内容脚本跳过 Defuddle 正文提取器，顶层网页与扩展页保留完整提取器', () => {
+        const plugin = subframePageContextBuildPlugin();
+        expect(plugin.enforce).toBe('pre');
+        const expected = resolve(PROJECT_ROOT, 'src/services/translation/context/subframeReadableExtractor.ts');
+        expect(plugin.resolveId(resolve(PROJECT_ROOT, 'src/services/translation/context/readableExtractor'))).toBe(expected);
+        expect(plugin.resolveId(resolve(PROJECT_ROOT, 'src/services/translation/context/readableExtractor.ts'))).toBe(expected);
+        expect(plugin.resolveId('./readableExtractor', resolve(PROJECT_ROOT, 'src/services/translation/context/browser.ts'))).toBe(expected);
+        expect(plugin.resolveId('./readableExtractor', resolve(PROJECT_ROOT, 'src/services/translation/other.ts'))).toBeNull();
+        expect(plugin.resolveId(resolve(PROJECT_ROOT, 'src/services/translation/context/browser.ts'))).toBeNull();
+
+        for (const name of ['youtubeEmbed', 'videoSubtitleFrame', 'supportedFrame', 'neteaseMailFrame']) {
+            const config: {plugins?: unknown[]} = {plugins: ['existing']};
+            extendSubframePageContextBuildConfig([{type: 'content-script', name}], config);
+            expect(config.plugins).toEqual(['existing', expect.objectContaining({name: 'fluentread-subframe-page-context'})]);
+        }
+        for (const group of [
+            [],
+            [{type: 'content-script', name: 'content'}],
+            [{type: 'content-script', name: 'youtubeEmbed'}, {type: 'content-script', name: 'content'}],
+            [{type: 'popup', name: 'popup'}],
+            [{type: 'background', name: 'background'}],
+        ]) {
+            const config: {plugins?: unknown[]} = {plugins: []};
+            extendSubframePageContextBuildConfig(group, config);
+            expect(config.plugins).toEqual([]);
+        }
+    });
+
+    it('正文提取器与词汇 UI 按需加载入口满足缓存复用、失败重置和子 frame 空实现契约', async () => {
+        const {loadReadablePageExtractor: loadSubframeExtractor} = await import('@/src/services/translation/context/subframeReadableExtractor');
+        await expect(loadSubframeExtractor()).resolves.toBeNull();
+
+        vi.resetModules();
+        vi.doMock('defuddle', () => {
+            throw new Error('transient defuddle load failure');
+        });
+        try {
+            const failingModule = await import('@/src/services/translation/context/readableExtractor');
+            await expect(failingModule.loadReadablePageExtractor()).rejects.toThrow();
+            vi.doUnmock('defuddle');
+            const first = failingModule.loadReadablePageExtractor();
+            const second = failingModule.loadReadablePageExtractor();
+            expect(second).toBe(first);
+            const loaded = await first;
+            expect(typeof loaded?.Defuddle).toBe('function');
+            expect(typeof loaded?.createReadablePageMarkdown).toBe('function');
+        } finally {
+            vi.doUnmock('defuddle');
+        }
+
+        const stubWorkspace = {name: 'StubMaterialWorkspace'};
+        const stubBook = {name: 'StubVocabularyBook'};
+        vi.resetModules();
+        vi.doMock('@/src/features/vocabulary/ui/MaterialWorkspace.vue', () => ({default: stubWorkspace}));
+        vi.doMock('@/src/features/vocabulary/ui/VocabularyBook.vue', () => ({default: stubBook}));
+        try {
+            const vocabUi = await import('@/src/features/vocabulary/ui/public');
+            expect(vocabUi.VocabularyBook).toBe(stubBook);
+            expect(vocabUi.MaterialWorkspace).toBeDefined();
+            await expect(vocabUi.loadMaterialWorkspace()).resolves.toBe(stubWorkspace);
+        } finally {
+            vi.doUnmock('@/src/features/vocabulary/ui/MaterialWorkspace.vue');
+            vi.doUnmock('@/src/features/vocabulary/ui/VocabularyBook.vue');
+        }
+    });
+
+    it('按入口类型裁剪无关 Vite 插件并保留各构建组必需插件', () => {
+        const samplePlugins = [
+            {name: 'vite:vue'},
+            {name: 'fluentread-shared-onnx'},
+            {name: 'fluentread-defuddle-entity-decoder'},
+            {name: 'fluentread-deferred-franc-models'},
+            {name: 'escape-extension-noncharacters'},
+        ];
+        const bridgeConfig: {plugins?: unknown[]} = {plugins: [...samplePlugins]};
+        pruneEntrypointVitePlugins([{type: 'content-script', name: 'youtubeBridge'}], bridgeConfig);
+        expect((bridgeConfig.plugins as {name: string}[]).map(plugin => plugin.name)).toEqual(['escape-extension-noncharacters']);
+
+        const contentConfig: {plugins?: unknown[]} = {plugins: [...samplePlugins]};
+        pruneEntrypointVitePlugins([{type: 'content-script', name: 'content'}], contentConfig);
+        expect((contentConfig.plugins as {name: string}[]).map(plugin => plugin.name)).toEqual([
+            'vite:vue',
+            'fluentread-defuddle-entity-decoder',
+            'fluentread-deferred-franc-models',
+            'escape-extension-noncharacters',
+        ]);
+
+        for (const name of ['youtubeEmbed', 'videoSubtitleFrame']) {
+            const subframeConfig: {plugins?: unknown[]} = {plugins: [...samplePlugins]};
+            pruneEntrypointVitePlugins([{type: 'content-script', name}], subframeConfig);
+            expect((subframeConfig.plugins as {name: string}[]).map(plugin => plugin.name)).toEqual([
+                'vite:vue',
+                'fluentread-deferred-franc-models',
+                'escape-extension-noncharacters',
+            ]);
+        }
+
+        const pageConfig: {plugins?: unknown[]} = {plugins: [...samplePlugins]};
+        pruneEntrypointVitePlugins([{type: 'options', name: 'options'}], pageConfig);
+        expect((pageConfig.plugins as {name: string}[]).map(plugin => plugin.name)).toEqual(samplePlugins.map(plugin => plugin.name));
+    });
+
+    it('为 unimport 与定点构建插件挂接 Rolldown 原生 transform 过滤器而不改写原插件实例', () => {
+        const originalUnimport = {name: 'unimport', transform: () => null};
+        const originalDefuddle = {name: 'fluentread-defuddle-entity-decoder', transform: () => null};
+        const untouched = {name: 'vite:vue', transform: () => null};
+        const config: {plugins?: unknown[]} = {plugins: [[originalUnimport], originalDefuddle, untouched]};
+        attachRolldownTransformFilters(config);
+
+        expect(typeof originalUnimport.transform).toBe('function');
+        const wrappedUnimport = (config.plugins![0] as {transform: {filter: {id: {exclude: RegExp[]}; code: RegExp}; handler: unknown}}[])[0];
+        expect(wrappedUnimport.transform.handler).toBe(originalUnimport.transform);
+        expect(wrappedUnimport.transform.filter.id.exclude.some(rule => rule.test('/app/src/core/i18n/messages/zh-CN.ts'))).toBe(true);
+        expect(wrappedUnimport.transform.filter.id.exclude.some(rule => rule.test('/app/src/app/background/runtime.ts'))).toBe(false);
+        expect(wrappedUnimport.transform.filter.code.test('browser.runtime.sendMessage({})')).toBe(true);
+        expect(wrappedUnimport.transform.filter.code.test('export const plain = 1;')).toBe(false);
+
+        const wrappedDefuddle = config.plugins![1] as {transform: {filter: {id: RegExp}; handler: unknown}};
+        expect(wrappedDefuddle.transform.handler).toBe(originalDefuddle.transform);
+        expect(wrappedDefuddle.transform.filter.id.test('/node_modules/defuddle/dist/index.js')).toBe(true);
+        expect(wrappedDefuddle.transform.filter.id.test('/src/app/content/runtime.ts')).toBe(false);
+        expect(config.plugins![2]).toBe(untouched);
     });
 });

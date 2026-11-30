@@ -3,14 +3,14 @@ import {parseHTML} from 'linkedom';
 import * as vue from 'vue';
 import SidepanelApp from '@/src/app/sidepanel/SidepanelApp.vue';
 
-const ports = vi.hoisted(() => ({config: {theme: 'auto', interfaceSkin: 'default', interfaceFont: 'system'},
+const ports = vi.hoisted(() => ({config: {theme: 'auto', interfaceSkin: 'default', interfaceSkinMode: 'fixed', interfaceFont: 'system'},
     settings: vi.fn(), createTab: vi.fn(), subscribe: vi.fn(), release: vi.fn(), releaseAppearance: vi.fn(),
-    skin: vi.fn(), font: vi.fn(), register: vi.fn(), media: Object.assign(new EventTarget(), {matches: false}),
+    skin: vi.fn(), resolveSkin: vi.fn((skin: unknown, _mode?: unknown) => skin), font: vi.fn(), register: vi.fn(), media: Object.assign(new EventTarget(), {matches: false}),
 }));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {getURL: (path: string) => 'chrome-extension://fixture/' + path, openOptionsPage: ports.settings}, tabs: {create: ports.createTab}}}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, subscribeConfig: (...args: unknown[]) => ports.subscribe(...args)}));
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string) => key, translateLegacy: (text: string) => text})}));
-vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceSkin: ports.skin, applyInterfaceFont: ports.font, registerInterfaceAppearanceRoot: (...args: unknown[]) => ports.register(...args)}));
+vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceSkin: ports.skin, resolveRuntimeInterfaceSkin: ports.resolveSkin, applyInterfaceFont: ports.font, registerInterfaceAppearanceRoot: (...args: unknown[]) => ports.register(...args)}));
 vi.mock('@/src/ui/components/UiIcon.vue', () => ({default: {render: () => null}}));
 vi.mock('@/src/features/translation-center/public', () => ({TranslationCenter: {props: ['surface'], emits: ['configure-service', 'configure-general'],
     setup: (props: {surface: string}, {emit}: any) => () => vue.h('section', {class: 'center-port', 'data-surface': props.surface}, [
@@ -22,7 +22,8 @@ let app: vue.App, host: HTMLElement, subscription: () => void;
 async function click(selector: string) {host.querySelector<HTMLElement>(selector)!.click();await Promise.resolve();await vue.nextTick();}
 beforeEach(() => {
     vi.clearAllMocks();ports.settings.mockReset().mockResolvedValue(undefined);ports.createTab.mockReset().mockResolvedValue(undefined);
-    Object.assign(ports.config, {theme: 'auto', interfaceSkin: 'default', interfaceFont: 'system'});ports.media.matches = false;
+    Object.assign(ports.config, {theme: 'auto', interfaceSkin: 'default', interfaceSkinMode: 'fixed', interfaceFont: 'system'});ports.media.matches = false;
+    ports.resolveSkin.mockReset().mockImplementation((skin: unknown) => skin);
     ports.subscribe.mockImplementation(fn => {subscription = fn;return ports.release;});ports.register.mockReturnValue(ports.releaseAppearance);
     const {document} = parseHTML('<html><body></body></html>');vi.stubGlobal('document', document);
     vi.stubGlobal('window', {matchMedia: () => ports.media});
@@ -49,8 +50,10 @@ describe('translation sidepanel app composition', () => {
     it('syncs theme, skin and font, then releases the exact media and config subscriptions', () => {
         expect(ports.register).toHaveBeenCalledWith(document.documentElement);expect(ports.skin).toHaveBeenCalledWith('default');
         ports.media.matches = true;ports.media.dispatchEvent(new Event('change'));expect(document.documentElement.classList.contains('dark')).toBe(true);
-        ports.config.theme = 'light';ports.config.interfaceSkin = 'qinghua';ports.config.interfaceFont = 'inter';subscription();
-        expect(document.documentElement.classList.contains('dark')).toBe(false);expect(ports.font).toHaveBeenLastCalledWith('inter');expect(ports.skin).toHaveBeenLastCalledWith('qinghua');
+        ports.config.theme = 'light';ports.config.interfaceSkin = 'qinghua';ports.config.interfaceSkinMode = 'random-daily';ports.config.interfaceFont = 'inter';
+        ports.resolveSkin.mockReturnValueOnce('matcha');subscription();
+        expect(document.documentElement.classList.contains('dark')).toBe(false);expect(ports.font).toHaveBeenLastCalledWith('inter');
+        expect(ports.resolveSkin).toHaveBeenLastCalledWith('qinghua', 'random-daily');expect(ports.skin).toHaveBeenLastCalledWith('matcha');
         ports.config.theme = 'dark';subscription();expect(document.documentElement.classList.contains('dark')).toBe(true);
         app.unmount();app = {unmount() {}} as vue.App;
         expect(ports.release).toHaveBeenCalledOnce();expect(ports.releaseAppearance).toHaveBeenCalledOnce();

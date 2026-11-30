@@ -82,15 +82,4 @@ describe('free translation legacy text localization', () => {
       }
     }
   });
-
-  it.each(languages)('%s localizes Doubao web failures with safe HTTP and business codes', language => {
-    const failures = ['豆包网页翻译不支持当前目标语言', '豆包网页翻译仅支持文本输入', '豆包网页翻译访客初始化失败', '豆包网页翻译请求失败', '豆包网页翻译返回的流数据无效', '豆包网页翻译返回的译文不完整', '当前运行环境无法发送豆包匿名访客请求。', '豆包匿名访客请求需要脚本管理器的跨域请求能力。', '豆包网页翻译访客初始化失败: 403', '豆包网页翻译请求失败: 429', '豆包网页翻译访客初始化失败（错误码 1001）', '豆包网页翻译请求失败（错误码 1002）'];
-    for (const failure of failures) {
-      const localized = translateLegacyText(failure, language);
-      expect(localized, `${language}: ${failure}`).not.toBe(failure);
-      if (language !== 'ja-JP') expect(localized).not.toMatch(/[\u3400-\u9fff]/u);
-      const code = failure.match(/\d+/u)?.[0];
-      if (code) expect(localized).toContain(code);
-    }
-  });
 });

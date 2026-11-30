@@ -1,70 +1,177 @@
 <!--
  * @file src/features/area-translation/ui/AreaTranslator.vue
- * 文件职责：提供独立圈选阅读工具，按配置的快捷键（默认 Shift+Z）进入选区模式，松开鼠标后展示可拖动、可核对、可复制的原文与译文卡片。
- * 主要内容：失败提示按语言包、截图、无文字、服务配置和普通失败展示简短原因与单一主恢复动作，其他操作和原始详情默认收起；尚未确认的圈选与文字/局部选择共享指针会话互斥；相同译文保留原文且不重复展示；由可信快捷键或右键命令按需挂载，管理选择、截图、识别、翻译、结果和失败状态；截图后保留阅读卡片，页面滚动或缩放不丢失结果；缺少语言包时一键下载并显示进度条和百分比，随后续接原截图，重试复用同一截图，取消或新选区使旧请求失效。
- * 模块边界：组件只调用圈选客户端，不执行 OCR 或网络请求；截图权限归后台，像素只在封闭 Shadow UI 展示，所有页面监听、异步状态与临时截图在关闭或卸载时清理。
+ * 文件职责：提供独立圈选阅读工具，按配置的快捷键（默认 Shift+Z）进入选区模式，松开鼠标后以统一澄明阅读浮卡展示可拖动、可核对、可复制的译文与按需展开的原文、原图和说明。
+ * 主要内容：选区遮罩支持实时尺寸标签、主题自适应浮标提示及右键/Esc 取消；结果卡片统一单行拖拽顶栏、图标化操作与底部服务信息/按需切换栏（识别原文、选区原图、识别说明），复制采用图标态反馈避免布局跳动；失败态按语言包、截图、无文字、服务配置和普通失败展示单一主操作与同行次级图标按钮，原始错误默认收起；自动定位在下方空间不足时向上翻转并限高，防止挤压或遮挡；尚未确认的圈选与文字/局部选择共享指针会话互斥；由可信快捷键或右键命令按需挂载，所有页面监听、计时器、异步状态与临时截图在关闭或卸载时清理。
+ * 模块边界：组件只调用圈选客户端和共享展示组件，不执行 OCR 或网络请求；截图权限归后台，像素只在封闭 Shadow UI 展示，不读写本地存储。
  -->
 <template>
   <div v-ui-i18n v-show="phase !== 'idle'" class="fr-area-translator-root" :class="{'fr-area-dark': isDarkTheme}" @pointerdown.stop>
     <div v-if="isSelecting" class="fr-area-selecting" aria-label="拖拽选择翻译区域">
-      <div class="fr-area-hint" role="status">拖拽选择区域 · 松开鼠标翻译 · Esc 取消</div>
-      <div v-if="selectionRect" class="fr-area-selection" :style="areaStyle(selectionRect)" aria-hidden="true" />
+      <div class="fr-area-hint" role="status" data-i18n-ignore>
+        <UiIcon name="scan" :size="14" class="fr-area-hint-icon" />
+        <span>{{ hintParts.before }}<kbd v-if="hintParts.key" class="fr-area-kbd">{{ hintParts.key }}</kbd>{{ hintParts.after }}</span>
+      </div>
+      <div v-if="selectionRect" class="fr-area-selection" :style="areaStyle(selectionRect)" aria-hidden="true">
+        <span v-if="selectionRect.width >= 76 && selectionRect.height >= 32" class="fr-area-size-chip" data-i18n-ignore>{{ Math.round(selectionRect.width) }} × {{ Math.round(selectionRect.height) }}</span>
+      </div>
     </div>
-    <section v-else-if="activeRect && !capturePending" ref="panelElement" class="fr-area-panel" :style="panelStyle(activeRect)" :class="{'fr-area-error': phase === 'error'}" role="dialog" :aria-label="translateLegacy('圈选翻译结果')">
+    <section
+      v-else-if="activeRect && !capturePending"
+      ref="panelElement"
+      class="fr-area-panel"
+      :class="{'fr-area-panel--animated': animationsEnabled, 'fr-area-error': phase === 'error'}"
+      :data-placement="panelLayout?.placement"
+      :style="panelLayout?.style"
+      role="dialog"
+      :aria-label="translateLegacy('圈选翻译结果')"
+      @wheel.stop
+    >
       <header class="fr-area-toolbar" @pointerdown="beginPanelDrag" @lostpointercapture="stopPanelDrag">
-        <div class="fr-area-heading">
-          <div class="fr-area-title-row">
-            <strong>圈选翻译</strong>
-            <span v-if="result" class="fr-area-mode" data-i18n-ignore>{{ t(result.recognitionMethod === 'vision' ? 'area.result.vision' : 'area.result.ocr') }}<template v-if="result.mode === 'ai'"> · {{ t('area.result.enhanced') }}</template></span>
-          </div>
-          <div v-if="result" class="fr-area-provider" data-i18n-ignore>
-            <span>{{ isCustomOpenAIProviderId(result.service) ? result.serviceName : translateLegacy(result.serviceName) }}</span>
-            <span v-if="result.model" class="fr-area-model"> · {{ result.model }}</span>
-          </div>
+        <div class="fr-area-brand">
+          <span class="fr-area-brand-badge" aria-hidden="true"><UiIcon name="scan" :size="13" /></span>
+          <strong class="fr-area-title">圈选翻译</strong>
+          <span v-if="result" class="fr-area-mode-chip" :title="modeChipTitle" data-i18n-ignore>{{ t(result.recognitionMethod === 'vision' ? 'area.result.vision' : 'area.result.ocr') }}<template v-if="result.mode === 'ai'"> + AI</template></span>
         </div>
-        <button type="button" aria-label="关闭圈选翻译结果" title="关闭" @click="clearResult"><UiIcon name="close" :size="16" /></button>
+        <div class="fr-area-toolbar-actions">
+          <template v-if="phase === 'translated'">
+            <button class="fr-area-icon-btn" type="button" data-i18n-ignore :title="translateLegacy('重新圈选')" :aria-label="translateLegacy('重新圈选')" @click="beginSelection"><UiIcon name="scan" :size="15" /><span class="fr-sr-only">{{ translateLegacy('重新圈选') }}</span></button>
+            <button class="fr-area-icon-btn" type="button" data-i18n-ignore :title="translateLegacy('重新翻译')" :aria-label="translateLegacy('重新翻译')" @click="retryTranslation"><UiIcon name="refresh" :size="15" /><span class="fr-sr-only">{{ translateLegacy('重新翻译') }}</span></button>
+            <button class="fr-area-icon-btn" type="button" data-i18n-ignore :title="translateLegacy('圈选设置')" :aria-label="translateLegacy('圈选设置')" @click="openSettings"><UiIcon name="sliders" :size="15" /><span class="fr-sr-only">{{ translateLegacy('圈选设置') }}</span></button>
+            <span class="fr-area-toolbar-divider" aria-hidden="true" />
+          </template>
+          <button class="fr-area-icon-btn fr-area-close-btn" type="button" data-i18n-ignore :aria-label="translateLegacy('关闭圈选翻译结果')" :title="translateLegacy('关闭')" @click="clearResult"><UiIcon name="close" :size="15" /></button>
+        </div>
       </header>
+
       <div v-if="phase === 'loading'" class="fr-area-loading" role="status" aria-live="polite">
-        <span class="fr-area-spinner" :class="{'fr-area-static': !animationsEnabled}" aria-hidden="true" />
-        <span>{{ preparingLanguages ? '下载中…' : progressStage === 'translating' ? '正在翻译选区文字…' : '正在识别选区文字…' }}</span>
-        <button type="button" @click="clearResult">取消</button>
+        <div class="fr-area-loading-row">
+          <span class="fr-area-spinner" :class="{'fr-area-static': !animationsEnabled}" aria-hidden="true" />
+          <span class="fr-area-loading-text">{{ preparingLanguages ? '下载中…' : progressStage === 'translating' ? '正在翻译选区文字…' : '正在识别选区文字…' }}</span>
+          <button class="fr-area-ghost-btn" type="button" @click="clearResult">取消</button>
+        </div>
         <DownloadProgress v-if="preparingLanguages" class="fr-area-download" detail="percent" :progress="languagePercent === undefined ? undefined : {loaded: languagePercent, total: 100}" :label="translateLegacy('下载中…')" />
       </div>
+
       <div v-else-if="phase === 'error'" class="fr-area-error-body">
-        <div role="alert" data-i18n-ignore><h3>{{ t(`area.error.${errorRecovery}.title`) }}</h3><p>{{ t(`area.error.${errorRecovery}.hint`) }}</p></div>
-        <div class="fr-area-recovery-actions">
-          <button class="fr-area-primary" type="button" :data-recovery="errorRecovery" @click="recoverTranslation">{{ translateLegacy(errorRecovery === 'languages' ? '下载语言包并重试' : errorRecovery === 'empty' ? '重新圈选' : errorRecovery === 'settings' ? '圈选设置' : '重试') }}</button>
-          <details class="fr-area-more"><summary>{{ t('area.error.more') }}<UiIcon name="chevron-down" :size="14" /></summary><div><button v-if="errorRecovery !== 'empty'" type="button" @click="beginSelection">重新圈选</button><button v-if="errorRecovery !== 'settings'" type="button" @click="openSettings">圈选设置</button><button v-if="errorRecovery === 'empty' || errorRecovery === 'settings' || errorRecovery === 'languages'" type="button" @click="retryTranslation">重试</button></div></details>
+        <div class="fr-area-error-header">
+          <span class="fr-area-error-badge" aria-hidden="true"><UiIcon name="alert-circle" :size="17" /></span>
+          <div class="fr-area-error-copy" role="alert" data-i18n-ignore>
+            <h3>{{ t(`area.error.${errorRecovery}.title`) }}</h3>
+            <p>{{ t(`area.error.${errorRecovery}.hint`) }}</p>
+          </div>
         </div>
-        <details class="fr-area-error-details"><summary>{{ t('area.error.details') }}</summary><p data-i18n-ignore>{{ errorMessage }}</p></details>
+        <div class="fr-area-recovery-actions">
+          <button class="fr-area-primary" type="button" :data-recovery="errorRecovery" @click="recoverTranslation"><UiIcon :name="primaryRecoveryIcon" :size="14" /><span data-i18n-ignore>{{ primaryRecoveryLabel }}</span></button>
+          <div class="fr-area-recovery-secondary">
+            <button v-if="errorRecovery !== 'empty'" class="fr-area-secondary-icon" type="button" title="重新圈选" aria-label="重新圈选" @click="beginSelection"><UiIcon name="scan" :size="15" /><span class="fr-sr-only">重新圈选</span></button>
+            <button v-if="errorRecovery === 'empty' || errorRecovery === 'settings' || errorRecovery === 'languages'" class="fr-area-secondary-icon" type="button" title="重试" aria-label="重试" @click="retryTranslation"><UiIcon name="refresh" :size="15" /><span class="fr-sr-only">重试</span></button>
+            <button v-if="errorRecovery !== 'settings'" class="fr-area-secondary-icon" type="button" title="圈选设置" aria-label="圈选设置" @click="openSettings"><UiIcon name="sliders" :size="15" /><span class="fr-sr-only">圈选设置</span></button>
+          </div>
+        </div>
+        <details class="fr-area-error-details">
+          <summary><UiIcon name="chevron-down" :size="13" class="fr-area-details-chevron" /><span data-i18n-ignore>{{ t('area.error.details') }}</span></summary>
+          <p data-i18n-ignore>{{ errorMessage }}</p>
+        </details>
       </div>
+
       <template v-else-if="result">
         <div class="fr-area-content">
-          <section v-if="hasDistinctTranslation(result.correctedText || result.sourceText, result.translatedText)" class="fr-area-text-block">
-            <div class="fr-area-text-heading"><span>译文</span><button type="button" @click="copyText(result.translatedText)">复制译文</button></div>
+          <section v-if="hasDistinctResult" class="fr-area-hero">
             <p data-i18n-ignore class="fr-area-translation" dir="auto">{{ result.translatedText }}</p>
+            <button
+              class="fr-area-copy-btn"
+              :class="{'is-copied': copiedKind === 'translation'}"
+              data-copy-kind="translation"
+              data-i18n-ignore
+              type="button"
+              :title="copiedKind === 'translation' ? translateLegacy('已复制') : translateLegacy('复制译文')"
+              :aria-label="copiedKind === 'translation' ? translateLegacy('已复制') : translateLegacy('复制译文')"
+              @click="copyText(result.translatedText, 'translation')"
+            ><UiIcon :name="copiedKind === 'translation' ? 'check' : 'copy'" :size="14" /><span class="fr-sr-only">{{ copiedKind === 'translation' ? translateLegacy('已复制') : translateLegacy('复制译文') }}</span></button>
           </section>
-          <details class="fr-area-source" :open="!hasDistinctTranslation(result.correctedText || result.sourceText, result.translatedText)">
-            <summary>识别原文</summary>
-            <button type="button" @click="copyText(result.sourceText)">复制原文</button>
-            <p data-i18n-ignore dir="auto">{{ result.sourceText }}</p>
-          </details>
-          <details v-if="result.correctedText && result.correctedText !== result.sourceText" class="fr-area-source">
-            <summary>AI 校对文</summary>
-            <p class="fr-area-note">AI 根据文字上下文校对，请与识别原文核对。</p>
-            <p data-i18n-ignore dir="auto">{{ result.correctedText }}</p>
-          </details>
-          <details class="fr-area-source"><summary>查看选区原图</summary><img :src="result.image" alt="选区原图" draggable="false" /></details>
-          <p v-if="result.recognitionFallback" class="fr-area-note" role="note" data-i18n-ignore>{{ t(result.recognitionFallback === 'unknown' ? 'area.result.fallbackUnknown' : 'area.result.fallbackUnsupported') }}</p>
-          <p v-if="result.recognitionMethod === 'vision'" class="fr-area-note" role="note" data-i18n-ignore>{{ t('area.result.visionNote') }}</p>
-          <p v-else class="fr-area-note" role="note">{{ result.mode === 'ai' ? 'AI 仅处理识别文字，无法找回图片中的漏字；请核对名称和数字。' : '本地识别可能遗漏模糊、手写或复杂排版的文字，翻译质量也会受影响。' }}</p>
+
+          <section v-if="showSource" class="fr-area-subcard fr-area-source-card">
+            <div class="fr-area-subcard-head">
+              <span class="fr-area-subcard-label">识别原文</span>
+              <button
+                class="fr-area-copy-btn fr-area-copy-btn--sm"
+                :class="{'is-copied': copiedKind === 'source'}"
+                data-copy-kind="source"
+                data-i18n-ignore
+                type="button"
+                :title="copiedKind === 'source' ? translateLegacy('已复制') : translateLegacy('复制原文')"
+                :aria-label="copiedKind === 'source' ? translateLegacy('已复制') : translateLegacy('复制原文')"
+                @click="copyText(result.sourceText, 'source')"
+              ><UiIcon :name="copiedKind === 'source' ? 'check' : 'copy'" :size="13" /><span class="fr-sr-only">{{ copiedKind === 'source' ? translateLegacy('已复制') : translateLegacy('复制原文') }}</span></button>
+            </div>
+            <p data-i18n-ignore class="fr-area-source-text" dir="auto">{{ result.sourceText }}</p>
+            <div v-if="result.correctedText && result.correctedText !== result.sourceText" class="fr-area-corrected">
+              <div class="fr-area-corrected-head">
+                <span class="fr-area-subcard-label">AI 校对文</span>
+                <span class="fr-area-corrected-hint">AI 根据文字上下文校对，请与识别原文核对。</span>
+              </div>
+              <p data-i18n-ignore class="fr-area-source-text" dir="auto">{{ result.correctedText }}</p>
+            </div>
+          </section>
+
+          <section v-if="showImage" class="fr-area-subcard fr-area-image-card">
+            <div class="fr-area-subcard-head">
+              <span class="fr-area-subcard-label">选区原图</span>
+            </div>
+            <div class="fr-area-image-frame">
+              <img :src="result.image" alt="选区原图" draggable="false" />
+            </div>
+          </section>
+
+          <section v-if="showNote" class="fr-area-subcard fr-area-note-card">
+            <p v-if="result.recognitionFallback" class="fr-area-note fr-area-note--warn" role="note" data-i18n-ignore>{{ t(result.recognitionFallback === 'unknown' ? 'area.result.fallbackUnknown' : 'area.result.fallbackUnsupported') }}</p>
+            <p v-if="result.recognitionMethod === 'vision'" class="fr-area-note" role="note" data-i18n-ignore>{{ t('area.result.visionNote') }}</p>
+            <p v-else class="fr-area-note" role="note">{{ result.mode === 'ai' ? 'AI 仅处理识别文字，无法找回图片中的漏字；请核对名称和数字。' : '本地识别可能遗漏模糊、手写或复杂排版的文字，翻译质量也会受影响。' }}</p>
+          </section>
         </div>
-        <footer class="fr-area-actions">
-          <button type="button" @click="beginSelection">重新圈选</button>
-          <button type="button" @click="retryTranslation">重新翻译</button>
-          <button type="button" @click="openSettings">圈选设置</button>
+
+        <footer class="fr-area-footer">
+          <div class="fr-area-provider" :title="providerFullLabel" data-i18n-ignore>
+            <ServiceIcon :service="result.service" :label="providerDisplayName" size="small" />
+            <span class="fr-area-provider-text">{{ providerFullLabel }}</span>
+          </div>
+          <div class="fr-area-toggles" role="group" data-i18n-ignore :aria-label="translateLegacy('圈选翻译结果')">
+            <button
+              class="fr-area-toggle-btn"
+              type="button"
+              data-area-toggle="source"
+              data-i18n-ignore
+              :disabled="!hasDistinctResult"
+              :aria-pressed="showSource"
+              :title="translateLegacy('识别原文')"
+              :aria-label="translateLegacy('识别原文')"
+              @click="toggleSource"
+            ><UiIcon name="file-text" :size="14" /><span class="fr-sr-only">{{ translateLegacy('识别原文') }}</span></button>
+            <button
+              class="fr-area-toggle-btn"
+              type="button"
+              data-area-toggle="image"
+              data-i18n-ignore
+              :aria-pressed="showImage"
+              :title="translateLegacy('查看选区原图')"
+              :aria-label="translateLegacy('查看选区原图')"
+              @click="showImage = !showImage"
+            ><UiIcon name="image" :size="14" /><span class="fr-sr-only">{{ translateLegacy('选区原图') }}</span></button>
+            <button
+              class="fr-area-toggle-btn"
+              :class="{'has-dot': Boolean(result.recognitionFallback)}"
+              type="button"
+              data-area-toggle="note"
+              data-i18n-ignore
+              :aria-pressed="showNote"
+              :title="noteSummaryTitle"
+              :aria-label="noteSummaryTitle"
+              @click="showNote = !showNote"
+            ><UiIcon name="info" :size="14" /><span v-if="result.recognitionFallback" class="fr-area-note-dot" aria-hidden="true" /><span class="fr-sr-only">{{ noteSummaryTitle }}</span></button>
+          </div>
         </footer>
       </template>
+
       <p v-if="feedback" class="fr-area-feedback" role="status" aria-live="polite">{{ feedback }}</p>
     </section>
   </div>
@@ -79,6 +186,7 @@ import { config, subscribeConfig } from '@/src/services/config/store';
 import { isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI';
 import { useUiI18n } from '@/src/ui/i18n';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
+import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import {serializeTranslationError} from '@/src/services/translation/errors';
 import { captureVisibleAreaInExtension, translateCapturedAreaInExtension, type AreaTranslationResult } from '@/src/features/area-translation/services/client';
 import { isUsableAreaRect, normalizeAreaRect, type AreaPoint, type AreaRect, type AreaTranslationSelection } from '@/src/features/area-translation/core';
@@ -86,8 +194,18 @@ import {prepareImageOcrLanguages} from '@/src/features/image-translation/public'
 import DownloadProgress from '@/src/ui/components/DownloadProgress.vue';
 import type { ImageTranslationStage } from '@/src/features/image-translation/protocol';
 
+const PANEL_MARGIN = 12;
+const PANEL_GAP = 10;
+const PANEL_MAX_WIDTH = 440;
+const PANEL_MAX_HEIGHT = 520;
+const PANEL_PREFER_BELOW = 280;
+const PANEL_MIN_SIDE_SPACE = 200;
+const PANEL_MIN_DRAG_HEIGHT = 200;
+const COPY_FEEDBACK_MS = 2200;
+
 const {t, translateLegacy} = useUiI18n();
 type AreaPhase = 'idle' | 'selecting' | 'loading' | 'translated' | 'error';
+type AreaPlacement = 'below' | 'above' | 'clamped';
 const phase = ref<AreaPhase>('idle');
 const selectionRect = ref<AreaRect | null>(null);
 const activeRect = ref<AreaRect | null>(null);
@@ -95,6 +213,13 @@ const panelElement = ref<HTMLElement | null>(null);
 const panelPosition = ref<AreaPoint | null>(null);
 const viewport = ref({width: window.innerWidth, height: window.innerHeight});
 let panelDrag: {pointerId: number; x: number; y: number; left: number; top: number; handle: HTMLElement} | null = null;
+
+const showSource = ref(false);
+const showImage = ref(false);
+const showNote = ref(false);
+const copiedKind = ref<'translation' | 'source' | null>(null);
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
+let suppressNextContextmenu = false;
 
 function stopPanelDrag(): void {
   const drag = panelDrag;
@@ -123,6 +248,62 @@ const errorRecovery = computed(() => {
   const kind = serializeTranslationError(message).kind;
   return kind === 'authentication' || kind === 'bad-request' ? 'settings' : 'retry';
 });
+const primaryRecoveryIcon = computed(() => {
+  if (errorRecovery.value === 'languages') return 'download';
+  if (errorRecovery.value === 'empty') return 'scan';
+  if (errorRecovery.value === 'settings') return 'sliders';
+  return 'refresh';
+});
+const primaryRecoveryLabel = computed(() => translateLegacy(
+  errorRecovery.value === 'languages' ? '下载语言包并重试'
+    : errorRecovery.value === 'empty' ? '重新圈选'
+      : errorRecovery.value === 'settings' ? '圈选设置'
+        : '重试',
+));
+const hasDistinctResult = computed(() => Boolean(
+  result.value && hasDistinctTranslation(result.value.correctedText || result.value.sourceText, result.value.translatedText),
+));
+function toggleSource(): void {
+  if (hasDistinctResult.value) showSource.value = !showSource.value;
+}
+const providerDisplayName = computed(() => {
+  if (!result.value) return '';
+  return isCustomOpenAIProviderId(result.value.service) ? result.value.serviceName : translateLegacy(result.value.serviceName);
+});
+const providerFullLabel = computed(() => {
+  if (!result.value) return '';
+  return result.value.model ? `${providerDisplayName.value} · ${result.value.model}` : providerDisplayName.value;
+});
+const modeChipTitle = computed(() => {
+  if (!result.value) return '';
+  const base = t(result.value.recognitionMethod === 'vision' ? 'area.result.vision' : 'area.result.ocr');
+  return result.value.mode === 'ai' ? `${base} · ${t('area.result.enhanced')}` : base;
+});
+const noteSummaryTitle = computed(() => {
+  const current = result.value;
+  if (!current) return '';
+  const parts: string[] = [];
+  if (current.recognitionFallback) {
+    parts.push(t(current.recognitionFallback === 'unknown' ? 'area.result.fallbackUnknown' : 'area.result.fallbackUnsupported'));
+  }
+  parts.push(
+    current.recognitionMethod === 'vision'
+      ? t('area.result.visionNote')
+      : translateLegacy(
+          current.mode === 'ai'
+            ? 'AI 仅处理识别文字，无法找回图片中的漏字；请核对名称和数字。'
+            : '本地识别可能遗漏模糊、手写或复杂排版的文字，翻译质量也会受影响。',
+        ),
+  );
+  return parts.join(' ');
+});
+const hintParts = computed(() => {
+  const text = translateLegacy('拖拽选择区域 · 松开鼠标翻译 · Esc 取消');
+  const match = /(?:Esc|Échap)/u.exec(text);
+  if (!match) return {before: text, key: '', after: ''};
+  return {before: text.slice(0, match.index), key: match[0], after: text.slice(match.index + match[0].length)};
+});
+
 const preparingLanguages = ref(false);
 // 缺失语言包合并后的下载百分比；收到首个进度前为空，卡片显示不确定进度条。
 const languagePercent = ref<number>();
@@ -147,13 +328,52 @@ let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
 function areaStyle(rect: AreaRect): Record<string, string> {
   return {left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`};
 }
-function panelStyle(rect: AreaRect): Record<string, string> {
-  const width = Math.min(460, Math.max(1, viewport.value.width - 24));
-  const left = Math.max(12, Math.min(panelPosition.value?.x ?? rect.left, viewport.value.width - width - 12));
-  const below = rect.top + rect.height + 10;
-  const top = Math.max(12, Math.min(panelPosition.value?.y ?? (below + 220 < viewport.value.height ? below : rect.top), viewport.value.height - 240));
-  return {left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${Math.max(1, viewport.value.height - top - 12)}px`};
+function computePanelLayout(rect: AreaRect): {placement: AreaPlacement; style: Record<string, string>} {
+  const vw = viewport.value.width;
+  const vh = viewport.value.height;
+  const width = Math.min(PANEL_MAX_WIDTH, Math.max(1, vw - PANEL_MARGIN * 2));
+  const maxLeft = Math.max(PANEL_MARGIN, vw - width - PANEL_MARGIN);
+  const left = Math.max(PANEL_MARGIN, Math.min(panelPosition.value?.x ?? rect.left, maxLeft));
+
+  if (panelPosition.value) {
+    const minVisible = Math.min(PANEL_MIN_DRAG_HEIGHT, Math.max(1, vh - PANEL_MARGIN * 2));
+    const maxTop = Math.max(PANEL_MARGIN, vh - minVisible - PANEL_MARGIN);
+    const top = Math.max(PANEL_MARGIN, Math.min(panelPosition.value.y, maxTop));
+    const maxHeight = Math.min(PANEL_MAX_HEIGHT, Math.max(1, vh - top - PANEL_MARGIN));
+    return {
+      placement: 'clamped',
+      style: {left: `${left}px`, top: `${top}px`, bottom: '', width: `${width}px`, maxHeight: `${maxHeight}px`},
+    };
+  }
+
+  const belowTop = Math.max(PANEL_MARGIN, rect.top + rect.height + PANEL_GAP);
+  const spaceBelow = vh - belowTop - PANEL_MARGIN;
+  const aboveBottom = Math.max(PANEL_MARGIN, vh - (rect.top - PANEL_GAP));
+  const spaceAbove = vh - aboveBottom - PANEL_MARGIN;
+
+  if (spaceBelow >= PANEL_PREFER_BELOW || (spaceBelow >= spaceAbove && spaceBelow >= PANEL_MIN_SIDE_SPACE)) {
+    const maxHeight = Math.min(PANEL_MAX_HEIGHT, Math.max(1, spaceBelow));
+    return {
+      placement: 'below',
+      style: {left: `${left}px`, top: `${belowTop}px`, bottom: '', width: `${width}px`, maxHeight: `${maxHeight}px`},
+    };
+  }
+  if (spaceAbove > spaceBelow && spaceAbove >= PANEL_MIN_SIDE_SPACE) {
+    const maxHeight = Math.min(PANEL_MAX_HEIGHT, Math.max(1, spaceAbove));
+    return {
+      placement: 'above',
+      style: {left: `${left}px`, top: '', bottom: `${aboveBottom}px`, width: `${width}px`, maxHeight: `${maxHeight}px`},
+    };
+  }
+  const preferredHeight = Math.min(360, Math.max(1, vh - PANEL_MARGIN * 2));
+  const top = Math.max(PANEL_MARGIN, Math.min(rect.top, vh - preferredHeight - PANEL_MARGIN));
+  const maxHeight = Math.min(PANEL_MAX_HEIGHT, Math.max(1, vh - top - PANEL_MARGIN));
+  return {
+    placement: 'clamped',
+    style: {left: `${left}px`, top: `${top}px`, bottom: '', width: `${width}px`, maxHeight: `${maxHeight}px`},
+  };
 }
+const panelLayout = computed(() => (activeRect.value ? computePanelLayout(activeRect.value) : null));
 function updateTheme(): void {
   isDarkTheme.value = config.theme === 'dark' || (config.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 }
@@ -162,7 +382,13 @@ function isInsideExtensionUi(target: EventTarget | null): boolean {
   return Boolean(host && target instanceof Node && host.contains(target));
 }
 function isEnabled(): boolean { return config.on !== false && config.selectionAreaEnabled === true; }
+function resetCopyFeedback(): void {
+  clearTimeout(copyTimer);
+  copyTimer = undefined;
+  copiedKind.value = null;
+}
 function clearResult(): void {
+  suppressNextContextmenu = false;
   releasePointerSession?.();
   releasePointerSession = undefined;
   stopPanelDrag();
@@ -180,9 +406,14 @@ function clearResult(): void {
   errorMessage.value = '';
   needsLanguages.value = false;
   preparingLanguages.value = false;
+  showSource.value = false;
+  showImage.value = false;
+  showNote.value = false;
   capturedImage = '';
   capturedSelection = null;
+  resetCopyFeedback();
   clearTimeout(feedbackTimer);
+  feedbackTimer = undefined;
   feedback.value = '';
 }
 function beginSelection(): boolean {
@@ -206,6 +437,14 @@ function pointFromEvent(event: PointerEvent): AreaPoint {
 }
 function handlePointerdown(event: PointerEvent): void {
   if (!event.isTrusted) return;
+  if (isSelecting.value && event.button === 2) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearResult();
+    suppressNextContextmenu = true;
+    return;
+  }
+  suppressNextContextmenu = false;
   if (!isSelecting.value || activePointerId !== null || event.button !== 0 || !isEnabled()) return;
   event.preventDefault();
   event.stopPropagation();
@@ -213,15 +452,34 @@ function handlePointerdown(event: PointerEvent): void {
   startPoint = pointFromEvent(event);
   selectionRect.value = {left: startPoint.x, top: startPoint.y, width: 0, height: 0};
 }
+function handleContextmenu(event: MouseEvent): void {
+  if (!event.isTrusted) return;
+  if (isSelecting.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearResult();
+    return;
+  }
+  if (suppressNextContextmenu) {
+    suppressNextContextmenu = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
 function handlePointermove(event: PointerEvent): void {
   if (!event.isTrusted) return;
   if (panelDrag?.pointerId === event.pointerId) {
     event.preventDefault();
     event.stopPropagation();
-    const width = panelElement.value?.getBoundingClientRect().width ?? 460;
+    const measured = panelElement.value?.getBoundingClientRect();
+    const width = measured?.width || Math.min(PANEL_MAX_WIDTH, Math.max(1, viewport.value.width - PANEL_MARGIN * 2));
+    const height = measured?.height || PANEL_MIN_DRAG_HEIGHT;
+    const maxLeft = Math.max(PANEL_MARGIN, viewport.value.width - width - PANEL_MARGIN);
+    const keepVisible = Math.min(Math.max(height, PANEL_MIN_DRAG_HEIGHT), Math.max(1, viewport.value.height - PANEL_MARGIN * 2));
+    const maxTop = Math.max(PANEL_MARGIN, viewport.value.height - keepVisible - PANEL_MARGIN);
     panelPosition.value = {
-      x: Math.max(12, Math.min(panelDrag.left + event.clientX - panelDrag.x, viewport.value.width - width - 12)),
-      y: Math.max(12, Math.min(panelDrag.top + event.clientY - panelDrag.y, viewport.value.height - 240)),
+      x: Math.max(PANEL_MARGIN, Math.min(panelDrag.left + event.clientX - panelDrag.x, maxLeft)),
+      y: Math.max(PANEL_MARGIN, Math.min(panelDrag.top + event.clientY - panelDrag.y, maxTop)),
     };
     return;
   }
@@ -263,6 +521,10 @@ async function requestTranslation(rect: AreaRect, prepareLanguages = false): Pro
   errorMessage.value = '';
   progressStage.value = 'recognizing';
   result.value = null;
+  resetCopyFeedback();
+  clearTimeout(feedbackTimer);
+  feedbackTimer = undefined;
+  feedback.value = '';
   preparingLanguages.value = prepareLanguages;
   if (!prepareLanguages) requestedSourceLanguage = config.from;
   const sourceLanguage = requestedSourceLanguage;
@@ -305,6 +567,9 @@ async function requestTranslation(rect: AreaRect, prepareLanguages = false): Pro
     });
     if (stale()) return;
     result.value = translated;
+    showSource.value = !hasDistinctTranslation(translated.correctedText || translated.sourceText, translated.translatedText);
+    showImage.value = false;
+    showNote.value = false;
     // 将重试输入替换为同一选区原图；归一化选区维度避免再次截取/编码整屏。
     capturedImage = translated.image;
     capturedSelection = {left: 0, top: 0, width: rect.width, height: rect.height, viewportWidth: rect.width, viewportHeight: rect.height};
@@ -342,13 +607,22 @@ function retryTranslation(): void {
 function showFeedback(message: string): void {
   clearTimeout(feedbackTimer);
   feedback.value = message;
-  feedbackTimer = setTimeout(() => {feedback.value = '';}, 2500);
+  feedbackTimer = setTimeout(() => {
+    feedback.value = '';
+    feedbackTimer = undefined;
+  }, 2500);
 }
-async function copyText(text: string): Promise<void> {
+async function copyText(text: string, kind: 'translation' | 'source' = 'translation'): Promise<void> {
   const requestId = translationRequestId;
   try {
     await navigator.clipboard.writeText(text);
-    if (requestId === translationRequestId) showFeedback('已复制');
+    if (requestId !== translationRequestId) return;
+    clearTimeout(copyTimer);
+    copiedKind.value = kind;
+    copyTimer = setTimeout(() => {
+      copiedKind.value = null;
+      copyTimer = undefined;
+    }, COPY_FEEDBACK_MS);
   } catch {
     if (requestId === translationRequestId) showFeedback('复制失败，请选中文字后手动复制');
   }
@@ -403,6 +677,7 @@ onMounted(() => {
   document.addEventListener('pointermove', handlePointermove, true);
   document.addEventListener('pointerup', handlePointerup, true);
   document.addEventListener('pointercancel', handlePointercancel, true);
+  document.addEventListener('contextmenu', handleContextmenu, true);
   document.addEventListener('visibilitychange', handleVisibilityChange);
   window.addEventListener('scroll', handleViewportChange, true);
   window.addEventListener('resize', handleViewportChange);
@@ -415,6 +690,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointermove', handlePointermove, true);
   document.removeEventListener('pointerup', handlePointerup, true);
   document.removeEventListener('pointercancel', handlePointercancel, true);
+  document.removeEventListener('contextmenu', handleContextmenu, true);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   window.removeEventListener('scroll', handleViewportChange, true);
   window.removeEventListener('resize', handleViewportChange);
@@ -425,64 +701,747 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.fr-area-translator-root { position: fixed; inset: 0; z-index: 2147483647; width: 100vw; height: 100vh; pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #272733; font-size: 13px; line-height: 1.5; }
-.fr-area-selecting { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; background: rgba(20, 20, 30, .08); touch-action: none; }
-.fr-area-hint { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); box-sizing: border-box; border-radius: 12px; background: #292735; color: #fff; padding: 10px 16px; text-align: center; box-shadow: 0 4px 24px #0003; }
-.fr-area-selection { position: fixed; box-sizing: border-box; border: 2px solid #ef4b86; border-radius: 5px; background: rgba(239, 75, 134, .08); box-shadow: 0 0 0 1px #fff9; pointer-events: none; }
-.fr-area-panel { position: fixed; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; border: 1px solid #e4dfe7; border-radius: 14px; background: #fff; box-shadow: 0 12px 40px #241c3833; pointer-events: auto; }
-.fr-area-toolbar { cursor: grab; touch-action: none; user-select: none; display: flex; align-items: center; gap: 10px; flex-shrink: 0; padding: 12px 14px; border-bottom: 1px solid #ece8ef; }
-.fr-area-heading { flex: 1; min-width: 0; }
-.fr-area-title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
-.fr-area-provider { margin-top: 3px; color: #777080; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
-.fr-area-toolbar strong { font-size: 14px; }
-.fr-area-mode { color: #777080; font-size: 11px; }
-.fr-area-translator-root button { font: inherit; padding: 5px 9px; border: 1px solid #e5dce8; border-radius: 7px; background: transparent; color: inherit; cursor: pointer; }
-.fr-area-translator-root button:hover { background: #f7f0f5; }
-.fr-area-translator-root button:focus-visible, .fr-area-translator-root summary:focus-visible { outline: 2px solid #db4781; outline-offset: 2px; }
-.fr-area-toolbar button { margin-left: auto; flex-shrink: 0; align-self: flex-start; border: 0; font-size: 22px; line-height: 22px; padding: 2px 6px; }
-.fr-area-loading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 22px 16px; }
-.fr-area-loading button { margin-left: auto; }
-.fr-area-download { flex: 1 0 100%; --download-progress-track: #efe8ee; --download-progress-fill: #ef4b86; --download-progress-text: #6f6675; }
-.fr-area-dark .fr-area-download { --download-progress-track: #453c49; --download-progress-text: #b9afbd; }
-.fr-area-spinner { width: 16px; height: 16px; flex-shrink: 0; border: 2px solid #e4dbe3; border-top-color: #ef4b86; border-radius: 50%; animation: fr-area-spin .7s linear infinite; }
-@keyframes fr-area-spin { to { transform: rotate(360deg); } }
-.fr-area-static { animation: none; }
-.fr-area-content { overflow: auto; min-height: 0; overscroll-behavior: contain; padding: 14px 16px; }
-.fr-area-text-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #73677a; font-size: 12px; }
-.fr-area-translator-root p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.fr-area-translation { font-size: 15px; line-height: 1.75; user-select: text; }
-.fr-area-source { border-top: 1px solid #ece8ef; margin-top: 14px; padding-top: 11px; }
-.fr-area-source summary { cursor: pointer; color: #73677a; }
-.fr-area-source button { margin-top: 8px; }
-.fr-area-source img { display: block; width: 100%; height: auto; margin-top: 10px; border-radius: 5px; }
-.fr-area-translator-root .fr-area-note { font-size: 11px; color: #817584; margin-top: 14px; }
-.fr-area-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 11px 14px; border-top: 1px solid #ece8ef; flex-shrink: 0; }
-.fr-area-error { border-color: #e2e6f0; box-shadow: 0 8px 28px #1b24391f, 0 2px 6px #1b24390a; }
-.fr-area-error-body { padding: 22px; overflow: auto; color: #1d2535; }
-.fr-area-error-body h3 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.5; }
-.fr-area-error-body [role=alert] > p { margin-top: 9px; color: #788196; font-size: 13px; line-height: 1.7; }
-.fr-area-recovery-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-top: 20px; }
-.fr-area-translator-root .fr-area-primary { min-height: 40px; padding: 9px 16px; border: 0; border-radius: 9px; color: #fff; background: linear-gradient(135deg, #f35482, #e93267); font-size: 13px; font-weight: 600; }
-.fr-area-translator-root .fr-area-primary:hover { background: linear-gradient(135deg, #f35482, #e93267); filter: brightness(1.04); }
-.fr-area-more > summary { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px; color: #788196; font-size: 12px; list-style: none; cursor: pointer; }
-.fr-area-more > summary::-webkit-details-marker { display: none; }
-.fr-area-more[open] > summary .fr-ui-icon { transform: rotate(180deg); }
-.fr-area-more > div { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
-.fr-area-error-details { margin-top: 18px; padding-top: 13px; border-top: 1px solid #e2e6f0; color: #788196; font-size: 11px; }
-.fr-area-error-details > summary { cursor: pointer; }
-.fr-area-error-details > p { max-height: 112px; overflow: auto; font-size: 11px; line-height: 1.7; }
-.fr-area-translator-root .fr-area-feedback { margin: 0; padding: 7px 14px; color: #ab3565; font-size: 12px; flex-shrink: 0; }
-.fr-area-dark { color: #ece5ef; }
-.fr-area-dark .fr-area-panel { border-color: #514653; background: #2b2630; }
-.fr-area-dark .fr-area-toolbar, .fr-area-dark .fr-area-source, .fr-area-dark .fr-area-actions { border-color: #49404c; }
-.fr-area-dark button { border-color: #65556a; }
-.fr-area-dark button:hover { background: #413548; }
-.fr-area-dark .fr-area-provider, .fr-area-dark .fr-area-mode, .fr-area-dark .fr-area-note, .fr-area-dark .fr-area-text-heading, .fr-area-dark summary { color: #c1b1c5; }
-.fr-area-dark .fr-area-feedback { color: #ffa7ca; }
-.fr-area-dark .fr-area-error { border-color: #343b4b; background: #202632; }
-.fr-area-dark .fr-area-error .fr-area-toolbar { border-color: #343b4b; }
-.fr-area-dark .fr-area-error-body { color: #f3f5fa; }
-.fr-area-dark .fr-area-error-body [role=alert] > p, .fr-area-dark .fr-area-more > summary, .fr-area-dark .fr-area-error-details { color: #aab2c3; }
-.fr-area-dark .fr-area-error-details { border-color: #343b4b; }
-@media (prefers-reduced-motion: reduce) { .fr-area-spinner { animation: none; } }
+.fr-area-translator-root,
+.fr-area-translator-root * {
+  box-sizing: border-box;
+}
+
+.fr-area-translator-root {
+  --fr-area-bg: #ffffff;
+  --fr-area-toolbar: #f7f8fb;
+  --fr-area-hover: #eff1f6;
+  --fr-area-line: #e7eaf1;
+  --fr-area-line-strong: #d2d7e2;
+  --fr-area-ink: #172033;
+  --fr-area-source-ink: #475266;
+  --fr-area-muted: #5d6678;
+  --fr-area-brand: #ef4776;
+  --fr-area-brand-strong: #d4235a;
+  --fr-area-brand-soft: #fff0f5;
+  --fr-area-brand-border: rgba(239, 71, 118, .24);
+  --fr-area-brand-gradient: linear-gradient(135deg, #f45686, #e53268);
+  --fr-area-brand-gradient-hover: linear-gradient(135deg, #eb4677, #d6265c);
+  --fr-area-brand-shadow: 0 4px 12px rgba(233, 50, 103, .22);
+  --fr-area-danger: #b42348;
+  --fr-area-danger-soft: #fff0f3;
+  --fr-area-warning: #d97706;
+  --fr-area-shadow: 0 12px 32px rgba(22, 27, 38, .14), 0 2px 8px rgba(22, 27, 38, .06);
+  --fr-area-hint-shadow: 0 8px 24px rgba(22, 27, 38, .12), 0 1px 3px rgba(22, 27, 38, .06);
+  --fr-area-backdrop: rgba(15, 23, 42, .12);
+  --fr-area-ease: cubic-bezier(.23, 1, .32, 1);
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  color: var(--fr-area-ink);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.fr-area-dark {
+  --fr-area-bg: #1c2028;
+  --fr-area-toolbar: #232833;
+  --fr-area-hover: #2b313e;
+  --fr-area-line: #2f3542;
+  --fr-area-line-strong: #434b5c;
+  --fr-area-ink: #f1f3f7;
+  --fr-area-source-ink: #c6cddb;
+  --fr-area-muted: #a5aebf;
+  --fr-area-brand: #f46590;
+  --fr-area-brand-strong: #ff85ab;
+  --fr-area-brand-soft: rgba(244, 101, 144, .16);
+  --fr-area-brand-border: rgba(244, 101, 144, .34);
+  --fr-area-brand-gradient: linear-gradient(135deg, #f35484, #df2e63);
+  --fr-area-brand-gradient-hover: linear-gradient(135deg, #f66591, #e83b6e);
+  --fr-area-brand-shadow: 0 4px 14px rgba(239, 71, 118, .26);
+  --fr-area-danger: #f5a3b8;
+  --fr-area-danger-soft: rgba(244, 101, 144, .16);
+  --fr-area-warning: #f59e0b;
+  --fr-area-shadow: 0 16px 40px rgba(0, 0, 0, .44), 0 3px 10px rgba(0, 0, 0, .24);
+  --fr-area-hint-shadow: 0 10px 28px rgba(0, 0, 0, .38), 0 2px 6px rgba(0, 0, 0, .20);
+  --fr-area-backdrop: rgba(0, 0, 0, .24);
+}
+
+.fr-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.fr-area-selecting {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+  cursor: crosshair;
+  background: var(--fr-area-backdrop);
+  touch-action: none;
+}
+
+.fr-area-hint {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100vw - 24px);
+  padding: 7px 14px;
+  border: 1px solid var(--fr-area-line);
+  border-radius: 9999px;
+  background: var(--fr-area-bg);
+  color: var(--fr-area-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: var(--fr-area-hint-shadow);
+  pointer-events: none;
+}
+
+.fr-area-hint-icon {
+  color: var(--fr-area-brand);
+  flex: none;
+}
+
+.fr-area-kbd {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 1px 5px;
+  border: 1px solid var(--fr-area-line-strong);
+  border-radius: 5px;
+  background: var(--fr-area-toolbar);
+  color: var(--fr-area-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  vertical-align: baseline;
+}
+
+.fr-area-selection {
+  position: fixed;
+  border: 2px solid var(--fr-area-brand);
+  border-radius: 6px;
+  background: rgba(239, 71, 118, .08);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .75);
+  pointer-events: none;
+}
+
+.fr-area-size-chip {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(23, 32, 51, .84);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.fr-area-panel {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--fr-area-line);
+  border-radius: 12px;
+  background: var(--fr-area-bg);
+  color: var(--fr-area-ink);
+  box-shadow: var(--fr-area-shadow);
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.fr-area-panel--animated {
+  animation: fr-area-fade 120ms var(--fr-area-ease) both;
+}
+
+@keyframes fr-area-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.fr-area-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--fr-area-line);
+  background: var(--fr-area-toolbar);
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.fr-area-toolbar:active {
+  cursor: grabbing;
+}
+
+.fr-area-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fr-area-brand-badge {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--fr-area-brand-soft);
+  color: var(--fr-area-brand);
+  flex: none;
+}
+
+.fr-area-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fr-area-ink);
+  white-space: nowrap;
+}
+
+.fr-area-mode-chip {
+  padding: 2px 7px;
+  border-radius: 9999px;
+  border: 1px solid var(--fr-area-line);
+  background: var(--fr-area-bg);
+  color: var(--fr-area-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fr-area-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.fr-area-toolbar-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--fr-area-line);
+  flex: none;
+}
+
+.fr-area-translator-root button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.fr-area-translator-root button:focus-visible,
+.fr-area-translator-root summary:focus-visible {
+  outline: 2px solid var(--fr-area-brand-strong);
+  outline-offset: -2px;
+}
+
+.fr-area-icon-btn,
+.fr-area-copy-btn,
+.fr-area-toggle-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fr-area-muted);
+  transition: background-color 120ms var(--fr-area-ease), color 120ms var(--fr-area-ease), box-shadow 120ms var(--fr-area-ease), transform 120ms var(--fr-area-ease);
+}
+
+.fr-area-icon-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.fr-area-icon-btn:hover,
+.fr-area-copy-btn:hover,
+.fr-area-toggle-btn:not(:disabled):hover {
+  background: var(--fr-area-hover);
+  color: var(--fr-area-ink);
+}
+
+.fr-area-icon-btn:active,
+.fr-area-copy-btn:active,
+.fr-area-toggle-btn:not(:disabled):active {
+  transform: scale(.95);
+}
+
+.fr-area-toggle-btn:disabled {
+  cursor: default;
+  opacity: .72;
+}
+
+.fr-area-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 14px;
+}
+
+.fr-area-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fr-area-loading-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--fr-area-ink);
+}
+
+.fr-area-ghost-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--fr-area-line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fr-area-muted);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color 120ms var(--fr-area-ease), color 120ms var(--fr-area-ease), border-color 120ms var(--fr-area-ease);
+}
+
+.fr-area-ghost-btn:hover {
+  background: var(--fr-area-hover);
+  border-color: var(--fr-area-line-strong);
+  color: var(--fr-area-ink);
+}
+
+.fr-area-download {
+  width: 100%;
+  --download-progress-track: var(--fr-area-line);
+  --download-progress-fill: var(--fr-area-brand);
+  --download-progress-text: var(--fr-area-muted);
+}
+
+.fr-area-spinner {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border: 2px solid var(--fr-area-line-strong);
+  border-top-color: var(--fr-area-brand);
+  border-radius: 50%;
+  animation: fr-area-spin .7s linear infinite;
+}
+
+@keyframes fr-area-spin {
+  to { transform: rotate(360deg); }
+}
+
+.fr-area-static {
+  animation: none;
+}
+
+.fr-area-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 14px 14px 16px;
+}
+
+.fr-area-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fr-area-translation {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.68;
+  color: var(--fr-area-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.fr-area-copy-btn {
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
+}
+
+.fr-area-copy-btn--sm {
+  width: 24px;
+  height: 24px;
+  margin-top: 0;
+}
+
+.fr-area-copy-btn.is-copied {
+  background: var(--fr-area-brand-soft);
+  color: var(--fr-area-brand-strong);
+  box-shadow: inset 0 0 0 1px var(--fr-area-brand-border);
+}
+
+.fr-area-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--fr-area-line);
+  border-radius: 9px;
+  background: var(--fr-area-toolbar);
+}
+
+.fr-area-subcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fr-area-subcard-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fr-area-muted);
+}
+
+.fr-area-source-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.62;
+  color: var(--fr-area-source-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.fr-area-corrected {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--fr-area-line);
+}
+
+.fr-area-corrected-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.fr-area-corrected-hint {
+  font-size: 11px;
+  color: var(--fr-area-muted);
+}
+
+.fr-area-image-frame {
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  border-radius: 7px;
+  background: var(--fr-area-bg);
+  border: 1px solid var(--fr-area-line);
+}
+
+.fr-area-image-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  width: auto;
+  height: auto;
+  border-radius: 5px;
+  object-fit: contain;
+}
+
+.fr-area-note-card {
+  gap: 6px;
+}
+
+.fr-area-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.58;
+  color: var(--fr-area-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fr-area-note--warn {
+  color: var(--fr-area-brand-strong);
+}
+
+.fr-area-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 8px 4px 12px;
+  border-top: 1px solid var(--fr-area-line);
+  background: var(--fr-area-toolbar);
+  flex-shrink: 0;
+}
+
+.fr-area-provider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fr-area-provider :deep(.service-brand-icon--small) {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.fr-area-provider-text {
+  font-size: 11.5px;
+  color: var(--fr-area-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fr-area-toggles {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.fr-area-toggle-btn {
+  width: 26px;
+  height: 26px;
+}
+
+.fr-area-toggle-btn[aria-pressed="true"] {
+  background: var(--fr-area-brand-soft);
+  color: var(--fr-area-brand-strong);
+  box-shadow: inset 0 0 0 1px var(--fr-area-brand-border);
+}
+
+.fr-area-note-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--fr-area-warning);
+  pointer-events: none;
+}
+
+.fr-area-error-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--fr-area-ink);
+}
+
+.fr-area-error-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.fr-area-error-badge {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--fr-area-danger-soft);
+  color: var(--fr-area-brand);
+  flex: none;
+}
+
+.fr-area-error-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.fr-area-error-copy h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--fr-area-ink);
+}
+
+.fr-area-error-copy p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--fr-area-muted);
+}
+
+.fr-area-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fr-area-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fr-area-brand-gradient);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--fr-area-brand-shadow);
+  transition: background 140ms var(--fr-area-ease), transform 120ms var(--fr-area-ease);
+}
+
+.fr-area-primary:hover {
+  background: var(--fr-area-brand-gradient-hover);
+}
+
+.fr-area-primary:active {
+  transform: scale(.98);
+}
+
+.fr-area-recovery-secondary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.fr-area-secondary-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--fr-area-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fr-area-muted);
+  transition: background-color 120ms var(--fr-area-ease), color 120ms var(--fr-area-ease), border-color 120ms var(--fr-area-ease), transform 120ms var(--fr-area-ease);
+}
+
+.fr-area-secondary-icon:hover {
+  background: var(--fr-area-hover);
+  border-color: var(--fr-area-line-strong);
+  color: var(--fr-area-ink);
+}
+
+.fr-area-secondary-icon:active {
+  transform: scale(.96);
+}
+
+.fr-area-error-details {
+  padding-top: 10px;
+  border-top: 1px solid var(--fr-area-line);
+  color: var(--fr-area-muted);
+  font-size: 11.5px;
+}
+
+.fr-area-error-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--fr-area-muted);
+  transition: color 120ms var(--fr-area-ease);
+}
+
+.fr-area-error-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fr-area-error-details > summary:hover {
+  color: var(--fr-area-ink);
+}
+
+.fr-area-details-chevron {
+  transition: transform 160ms var(--fr-area-ease);
+}
+
+.fr-area-error-details[open] > summary .fr-area-details-chevron {
+  transform: rotate(180deg);
+}
+
+.fr-area-error-details > p {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  max-height: 112px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 7px;
+  background: var(--fr-area-toolbar);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.fr-area-feedback {
+  margin: 0;
+  padding: 7px 14px;
+  border-top: 1px solid var(--fr-area-line);
+  background: var(--fr-area-danger-soft);
+  color: var(--fr-area-danger);
+  font-size: 12px;
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fr-area-spinner,
+  .fr-area-panel--animated {
+    animation: none;
+  }
+}
 </style>

@@ -18,6 +18,7 @@ const dom = await vi.hoisted(async () => {
 });
 const external = vi.hoisted(() => ({
     ports: [] as any[], config: {} as any, subscribers: new Set<(value: any) => void>(),
+    configReady: Promise.resolve() as Promise<void>, echoOnSubscribe: false,
     connect: vi.fn(), sendMessage: vi.fn(), savePreferences: vi.fn(), onConnect: new Set<(port: any) => void>(),
     removed: new Set<Function>(), updated: new Set<Function>(), alarms: new Set<Function>(),
     requests: [] as Array<{url: string; headers: Headers; body: any; signal: AbortSignal; settle: () => void; complete: () => void}>,
@@ -28,8 +29,13 @@ vi.mock('webextension-polyfill', () => ({default: {extension: {inIncognitoContex
 }, tabs: {onRemoved: {addListener: (fn: Function) => external.removed.add(fn)}, onUpdated: {addListener: (fn: Function) => external.updated.add(fn)}},
 alarms: {create: async () => undefined, onAlarm: {addListener: (fn: Function) => external.alarms.add(fn)}}}}));
 vi.mock('@/src/services/config/store', () => ({
-    config: external.config, configReady: Promise.resolve(),
-    subscribeConfig: (listener: (value: any) => void) => {external.subscribers.add(listener); return () => external.subscribers.delete(listener);},
+    config: external.config,
+    get configReady() { return external.configReady; },
+    subscribeConfig: (listener: (value: any) => void) => {
+        external.subscribers.add(listener);
+        if (external.echoOnSubscribe) listener({...external.config});
+        return () => external.subscribers.delete(listener);
+    },
     requestConfigPatch: (patch: unknown) => external.savePreferences(patch),
 }));
 vi.mock('@/src/ui/i18n', async () => {
@@ -99,6 +105,7 @@ beforeEach(() => {
     vi.spyOn(dom.document, 'createElement').mockImplementation((name, ...options) => markRaw(createElement(name, ...options)));
     Object.assign(external.config, new Config(), {on: true});
     external.config.service = 'deepseek'; external.config.writing = {...external.config.writing, enabled: true, referenceLanguage: 'off'};
+    external.configReady = Promise.resolve(); external.echoOnSubscribe = false;
     external.ports = []; external.sendMessage.mockReset().mockResolvedValue({success: true});
     external.connect.mockReset().mockImplementation(({name}) => {const port = makePort(name); external.ports.push(port); return port;});
     external.requests = [];
@@ -599,6 +606,42 @@ describe('audit49B real installed background generation ownership', () => {
     it('writing keeps active work through unrelated UI and inactive or overridden profiles', () => proveInactiveProfiles('writing'));
     it('reading keeps active work for equivalent headers and disabled secondary credentials', () => proveEquivalentInputs('reading'));
     it('writing keeps active work for equivalent headers and disabled secondary credentials', () => proveEquivalentInputs('writing'));
+    it.each<BackgroundKind>(['writing', 'reading'])('冷启动 SW 首个 %s 请求等待 configReady 完成水合后正常成功，不被误取消', async kind => {
+        // 模拟 MV3 冷启动：尚未水合时只有默认配置，configReady 挂起，随后存储水合才写入用户配置并同步回放订阅。
+        Object.assign(external.config, new Config());
+        let resolveReady!: () => void;
+        external.configReady = new Promise<void>(resolve => { resolveReady = resolve; });
+        installBackground(kind);
+
+        const port = makePort(kind === 'reading' ? 'fluentReadHarnessStream' : 'fluentReadWritingStream', {
+            id: 'fixture',
+            tab: {id: 92, url: 'https://github.com/fixture/repository/issues/1'},
+            frameId: 0,
+            documentId: `cold-start-${kind}`,
+            url: 'https://github.com/fixture/repository/issues/1',
+        });
+        external.ports.push(port);
+        external.onConnect.forEach(listener => listener(port));
+        port.onMessage.fire(kind === 'reading' ? readingRequest('cold-start-reading') : {...writingRequest, requestId: 'cold-start-writing'});
+        await flush();
+
+        // 水合期间：配置从默认值更新为用户真实配置，并广播给早注册订阅者；随后 configReady 完成且后续 subscribeConfig 同步回放。
+        configureBackground('deepseek');
+        external.config.writing.tone = 'professional';
+        notifyConfiguration();
+        external.echoOnSubscribe = true;
+        resolveReady();
+
+        await untilFixture(() => external.requests.length === 1);
+        const first = external.requests[0];
+        expect(first.signal.aborted).toBe(false);
+        expect(port.postMessage.mock.calls.some(([value]) => value.type === 'result')).toBe(false);
+        first.complete();
+        await untilFixture(() => port.postMessage.mock.calls.some(([value]) => value.type === 'result'));
+        const resultMessage = port.postMessage.mock.calls.find(([value]) => value.type === 'result')![0];
+        expect(resultMessage.response).toMatchObject({success: true, text: 'Finished'});
+        expect(resultMessage.response.cancelled).not.toBe(true);
+    });
 });
 
 function writingDeferred<T=void>() {let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject};}
@@ -647,7 +690,7 @@ describe('audit49B WritingPanel actual drafting workflows',()=>{
     it('私有凭据变化后真实页面端口与后台重新请求当前对照，回执不暴露密钥',async()=>{
         configureBackground();external.config.apiKeys.deepseek=['fixture-secret-first'];
         external.config.writing={...external.config.writing,language:'en',referenceLanguage:'zh-Hans'};
-        installBackground('writing');const backgroundListener=[...external.subscribers][0];const sent: unknown[]=[];
+        installBackground('writing');await flush();const backgroundListener=[...external.subscribers][0];const sent: unknown[]=[];
         external.connect.mockImplementation(({name})=>{
             const client=makePort(name),server=makePort(name,{id:'fixture',tab:{id:92,url:'https://github.com/fixture/repository/issues/1'},frameId:0,documentId:'panel-doc',url:'https://github.com/fixture/repository/issues/1'});
             client.postMessage.mockImplementation(value=>queueMicrotask(()=>server.onMessage.fire(value)));

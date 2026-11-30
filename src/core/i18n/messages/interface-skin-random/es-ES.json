@@ -1,0 +1,20 @@
+{
+  "messages": {
+    "settings.interface.skinRandom.modeLabel": "Modo de tema",
+    "settings.interface.skinRandom.fixed": "Tema fijo",
+    "settings.interface.skinRandom.daily": "Aleatorio diario",
+    "settings.interface.skinRandom.each": "Aleatorio al abrir",
+    "settings.interface.skinRandom.dailyHint": "Cambia de tema cada día sin repetir · Hoy: {skin}",
+    "settings.interface.skinRandom.eachHint": "Elige un tema distinto cada vez que abres la ventana emergente sin repetir seguidos",
+    "settings.interface.skinRandom.rerollPreview": "Probar otra vista previa",
+    "settings.interface.skinRandom.dailyBadge": "Tema de hoy",
+    "settings.interface.skinRandom.eachBadge": "Aleatorio",
+    "settings.interface.skinRandom.modeAppliedAnnouncement": "Modo de tema establecido en: {mode}"
+  },
+  "legacy": {
+    "皮肤切换方式": "Modo de tema",
+    "固定皮肤": "Tema fijo",
+    "每日随机": "Aleatorio diario",
+    "每次随机": "Aleatorio al abrir"
+  }
+}

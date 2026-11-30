@@ -23,6 +23,7 @@ import {
     type TranslationSingleRequestMessage,
 } from './types';
 import {
+    allowPrivacyImageInput,
     attachTranslationImageInput,
     attachTranslationProviderConfig,
     attachTranslationRequestControl,
@@ -33,6 +34,7 @@ import {
     getTranslationImageInput,
     getTranslationProviderConfig,
     getTranslationRequestControl,
+    isPrivacyImageInputAllowed,
     isUnchangedTranslationResultAllowed,
 } from './requestSnapshot';
 import {
@@ -295,7 +297,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             }
             : undefined;
         const imageInput = getTranslationImageInput(message);
-        if (imageInput && current.privacyProtection?.enabled) {
+        if (imageInput && current.privacyProtection?.enabled && !isPrivacyImageInputAllowed(message)) {
             observePrivacy?.({action: 'image-blocked', serviceId: selectedService, hitCount: 1});
             throw new PrivacyProtectionError('PRIVACY_IMAGE_BLOCKED');
         }
@@ -471,7 +473,10 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             } as TranslationRequestMessage,
             current,
         );
-        if (imageInput) attachTranslationImageInput(requestMessage, imageInput);
+        if (imageInput) {
+            attachTranslationImageInput(requestMessage, imageInput);
+            if (isPrivacyImageInputAllowed(message)) allowPrivacyImageInput(requestMessage);
+        }
         // 步骤 5：根据 origin 类型进入单条或批量管线，两者共享缓存身份与 pending 去重。
         if (Array.isArray(requestMessage.origin)) {
             const translated = await translateBatchWithCache(

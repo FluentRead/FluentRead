@@ -1,43 +1,38 @@
 /**
  * @file tests/freeOfficialWebProviders.test.ts
- * 文件职责：验证新增官方匿名服务的请求协议、固定节点边界、错误和取消。
- * 主要内容：覆盖四家服务的语言、分块、空白、槽协议与业务错误，并验证实际免费入口在历史私有凭据存在时仍只发送匿名网页请求。
+ * 文件职责：验证阿里翻译与 Lara 官方匿名服务的请求协议、CSRF 短时缓存、固定节点边界、错误和取消。
+ * 主要内容：覆盖两家服务的语言、分块、空白、槽协议、阿里 CSRF 5 分钟 TTL 缓存与失效单次重试、业务错误及取消边界。
  * 模块边界：使用可替换 HTTP 端口验证协议；真实可用性另由低频在线探测与隔离浏览器报告佐证。
  */
 import {protectedDocumentLongMathParagraph} from './fixtures/documentLongMathParagraph';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {translateOfficialFreeWebText, translateOfficialFreeWebProvider, type OfficialFreeWebProvider} from '@/src/providers/translation/free-official-web';
+import {resetAlibabaCsrfCache, translateOfficialFreeWebText, translateOfficialFreeWebProvider, type OfficialFreeWebProvider} from '@/src/providers/translation/free-official-web';
 import {setRuntimeFetch} from '@/src/platform/http/runtime';
 import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/translation/serialization';
 
-const providers: OfficialFreeWebProvider[] = ['alibabaFree', 'modernMtFree', 'laraFree', 'lingvanexFree'];
+const providers: OfficialFreeWebProvider[] = ['alibabaFree', 'laraFree'];
 const fetchMock = vi.fn<typeof fetch>();
-const authPage = () => new Response('const API_BEARER_TOKEN = "Bearer public-web-token";');
 function response(provider: OfficialFreeWebProvider, translation: unknown = '中文译文'): Response {
-    return Response.json(provider === 'alibabaFree' ? {success: true, data: {translateText: translation}}
-        : provider === 'modernMtFree' ? {status: 200, data: {translation}}
-            : provider === 'laraFree' ? {status: 200, content: {translations: [{translation}]}}
-                : {err: null, result: translation});
+    return Response.json(provider === 'alibabaFree'
+        ? {success: true, data: {translateText: translation}}
+        : {status: 200, content: {translations: [{translation}]}});
 }
-function install(provider: OfficialFreeWebProvider): void {
+function install(provider: OfficialFreeWebProvider, token = 'anonymous-csrf'): void {
     fetchMock.mockImplementation(async input => {
         const url = String(input);
-        if (url.endsWith('/csrftoken')) return Response.json({token: 'anonymous-csrf', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'});
-        if (url === 'https://lingvanex.com/en/translate/') return authPage();
+        if (url.endsWith('/csrftoken')) return Response.json({token, headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'});
         return response(provider);
     });
 }
 const responseStages = [
     ['alibabaFree', 'csrf'], ['alibabaFree', 'translation'],
-    ['modernMtFree', 'translation'], ['laraFree', 'translation'],
-    ['lingvanexFree', 'home'], ['lingvanexFree', 'translation'],
+    ['laraFree', 'translation'],
 ] as const;
 
 function installBeforeResponse(provider: OfficialFreeWebProvider, stage: typeof responseStages[number][1]): void {
     if (provider === 'alibabaFree' && stage === 'translation') {
         fetchMock.mockResolvedValueOnce(Response.json({token: 'anonymous-csrf', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}));
     }
-    if (provider === 'lingvanexFree' && stage === 'translation') fetchMock.mockResolvedValueOnce(authPage());
 }
 
 function streamingResponse(status: number) {
@@ -48,8 +43,8 @@ function streamingResponse(status: number) {
     });
     return {response, body, cancel};
 }
-beforeEach(() => {vi.restoreAllMocks(); fetchMock.mockReset(); setRuntimeFetch(fetchMock);});
-afterEach(() => setRuntimeFetch());
+beforeEach(() => {vi.restoreAllMocks(); vi.useRealTimers(); resetAlibabaCsrfCache(); fetchMock.mockReset(); setRuntimeFetch(fetchMock);});
+afterEach(() => {resetAlibabaCsrfCache(); vi.useRealTimers(); setRuntimeFetch();});
 
 describe('official anonymous web translation providers', () => {
     it.each(responseStages)('%s %s cancels a streaming HTTP failure without waiting for EOF or cleanup', async (provider, stage) => {
@@ -61,7 +56,7 @@ describe('official anonymous web translation providers', () => {
         await new Promise<void>(resolve => setTimeout(resolve, 0));
         expect(cancel).toHaveBeenCalledOnce();
         await expect(pending).resolves.toMatchObject({statusCode: 429, retryAfterMs: 60000});
-        expect(fetchMock).toHaveBeenCalledTimes(stage === 'translation' && (provider === 'alibabaFree' || provider === 'lingvanexFree') ? 2 : 1);
+        expect(fetchMock).toHaveBeenCalledTimes(stage === 'translation' && provider === 'alibabaFree' ? 2 : 1);
     });
 
     it.each(responseStages)('%s %s cancels a late response and preserves owner cancellation if cleanup rejects', async (provider, stage) => {
@@ -80,7 +75,7 @@ describe('official anonymous web translation providers', () => {
         await new Promise<void>(resolve => setTimeout(resolve, 0));
         expect(cancel).toHaveBeenCalledOnce();
         await expect(pending).resolves.toBe(reason);
-        expect(fetchMock).toHaveBeenCalledTimes(stage === 'translation' && (provider === 'alibabaFree' || provider === 'lingvanexFree') ? 2 : 1);
+        expect(fetchMock).toHaveBeenCalledTimes(stage === 'translation' && provider === 'alibabaFree' ? 2 : 1);
     });
 
     it.each(providers)('%s sends every actual mathematical token intact across bounded requests', async provider => {
@@ -88,8 +83,7 @@ describe('official anonymous web translation providers', () => {
         fetchMock.mockImplementation(async (input, init) => {
             const url = String(input);
             if (url.endsWith('/csrftoken')) return Response.json({token: 'anonymous-csrf', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'});
-            if (url === 'https://lingvanex.com/en/translate/') return authPage();
-            const text = provider === 'alibabaFree' ? (init!.body as FormData).get('query') as string : (() => {const body = JSON.parse(String(init?.body)); return body.q ?? body.text;})();
+            const text = provider === 'alibabaFree' ? (init!.body as FormData).get('query') as string : JSON.parse(String(init?.body)).q;
             observed.push(text); return response(provider, text);
         });
         const slots = serializeTranslationSlots([packet.text, 'tail'], 'protected-official');
@@ -103,7 +97,7 @@ describe('official anonymous web translation providers', () => {
         const slots = serializeTranslationSlots([' Hello \r\n World ', '  ', 'Next'], 'official-test');
         const translated = await translateOfficialFreeWebText(provider, slots.payload, 'en', 'zh-Hans');
         expect(parseTranslationSlots(slots, translated)).toEqual([' 中文译文 \r\n 中文译文 ', '  ', '中文译文']);
-        const domains = new Set(['translate.alibaba.com', 'webapi.modernmt.com', 'webapi.laratranslate.com', 'lingvanex.com', 'api-b2b.backenster.com']);
+        const domains = new Set(['translate.alibaba.com', 'webapi.laratranslate.com']);
         for (const [url, init] of fetchMock.mock.calls) {
             expect(domains.has(new URL(String(url)).hostname)).toBe(true);
             expect(init?.credentials).toBe('omit');
@@ -120,21 +114,157 @@ describe('official anonymous web translation providers', () => {
         expect(Object.fromEntries((init.body as FormData).entries())).toEqual({query: 'Hello', srcLang: 'auto', tgtLang: 'zh-tw', domain: 'general', _csrf: 'anonymous-csrf'});
     });
 
-    it('ModernMT 使用官方网页校验且 Lara 拼接完整句子结果', async () => {
-        install('modernMtFree');
-        await translateOfficialFreeWebText('modernMtFree', 'Hello', 'auto', 'zh');
-        expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({q: 'Hello', source: '', target: 'zh-CN', verify: expect.stringMatching(/^[a-f0-9]{32}$/u), ts: expect.any(Number)});
-        fetchMock.mockResolvedValue(Response.json({status: 200, content: {translations: [{translation: '第一句。'}, {translation: '第二句。'}]}}));
-        await expect(translateOfficialFreeWebText('laraFree', 'First. Second.', 'en', 'zh-cn')).resolves.toBe('第一句。第二句。');
+    it('阿里短时缓存 CSRF 并在 5 分钟 TTL 过期后重新拉取', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-11-30T00:00:00Z'));
+        let tokenCount = 0;
+        fetchMock.mockImplementation(async input => {
+            if (String(input).endsWith('/csrftoken')) {
+                tokenCount += 1;
+                return Response.json({token: `csrf-${tokenCount}`, headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'});
+            }
+            return response('alibabaFree');
+        });
+        await expect(translateOfficialFreeWebText('alibabaFree', '😀'.repeat(1001), 'en', 'zh')).resolves.toBe('中文译文中文译文');
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Second', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(tokenCount).toBe(1);
+        vi.advanceTimersByTime(5 * 60_000 - 1);
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Before expiry', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(tokenCount).toBe(1);
+        vi.advanceTimersByTime(1);
+        await expect(translateOfficialFreeWebText('alibabaFree', 'After expiry', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(tokenCount).toBe(2);
     });
 
-    it('Lingvanex 从官网读取本次网页参数，自动识别来源并映射地区代码', async () => {
-        install('lingvanexFree');
-        await translateOfficialFreeWebText('lingvanexFree', 'Hello', 'auto', 'zh-Hant');
-        expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({text: 'Hello', to: 'zh-Hant_TW', platform: 'dp'});
-        expect(fetchMock.mock.calls[1]![1]?.headers).toEqual({'Content-Type': 'application/json', Authorization: 'Bearer public-web-token'});
-        await translateOfficialFreeWebText('lingvanexFree', 'Hello', 'en-US', 'ja');
-        expect(JSON.parse(String(fetchMock.mock.calls[3]![1]?.body))).toMatchObject({from: 'en_GB', to: 'ja_JP'});
+    it.each([
+        {name: 'HTTP 403', reject: () => new Response('forbidden', {status: 403})},
+        {name: 'HTTP 401', reject: () => new Response('unauthorized', {status: 401})},
+        {name: 'CSRF 业务码', reject: () => Response.json({success: false, httpStatusCode: 500, code: 'INVALID_CSRF_TOKEN'})},
+        {name: 'XSRF 业务消息', reject: () => Response.json({success: false, httpStatusCode: 500, message: 'xsrf expired'})},
+    ])('阿里命中缓存后遇到 $name 失效会清缓存并刷新重试一次', async ({reject}) => {
+        let tokenCount = 0;
+        let failOnce = false;
+        fetchMock.mockImplementation(async input => {
+            if (String(input).endsWith('/csrftoken')) {
+                tokenCount += 1;
+                return Response.json({token: `csrf-${tokenCount}`, headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'});
+            }
+            if (failOnce) {
+                failOnce = false;
+                return reject();
+            }
+            return response('alibabaFree');
+        });
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Warmup', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(tokenCount).toBe(1);
+        failOnce = true;
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Retry once', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(tokenCount).toBe(2);
+        const lastPost = fetchMock.mock.calls.at(-1)![1]!;
+        expect(lastPost.headers).toEqual({'X-XSRF-TOKEN_PROPERTY_ITEM': 'csrf-2'});
+    });
+
+    it('阿里新拉取的 CSRF 遇到 403 不原地死循环重试，且非 CSRF 错误不清空缓存', async () => {
+        fetchMock
+            .mockResolvedValueOnce(Response.json({token: 'fresh-bad', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}))
+            .mockResolvedValueOnce(new Response('forbidden', {status: 403}))
+            .mockResolvedValueOnce(Response.json({token: 'fresh-good', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}))
+            .mockResolvedValueOnce(response('alibabaFree'))
+            .mockResolvedValueOnce(new Response('server error', {status: 500}))
+            .mockResolvedValueOnce(response('alibabaFree'));
+        await expect(translateOfficialFreeWebText('alibabaFree', 'First', 'en', 'zh')).rejects.toMatchObject({statusCode: 403});
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Second', 'en', 'zh')).resolves.toBe('中文译文');
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Transient 500', 'en', 'zh')).rejects.toMatchObject({statusCode: 500});
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Still cached', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(fetchMock).toHaveBeenCalledTimes(6);
+    });
+
+    it('阿里并发缓存失效不会误清其他请求已刷新的新 CSRF，且取消后不发起刷新重试', async () => {
+        install('alibabaFree', 'stale-token');
+        await translateOfficialFreeWebText('alibabaFree', 'Warmup', 'en', 'zh');
+        fetchMock.mockReset();
+
+        // 模拟并发：请求 A 拿着旧缓存收到 403 时，缓存已被其他调用替换为新令牌。
+        let releasePost!: (value: Response) => void;
+        fetchMock
+            .mockImplementationOnce(() => new Promise<Response>(resolve => {releasePost = resolve;}))
+            .mockResolvedValueOnce(Response.json({token: 'newer-token', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}))
+            .mockResolvedValueOnce(response('alibabaFree'));
+        const pending = translateOfficialFreeWebText('alibabaFree', 'In flight', 'en', 'zh');
+        resetAlibabaCsrfCache();
+        releasePost(new Response('forbidden', {status: 403}));
+        await expect(pending).resolves.toBe('中文译文');
+
+        // 取消信号生效时遇到 403 不得发起刷新。
+        const controller = new AbortController();
+        fetchMock.mockReset().mockImplementationOnce(async () => {
+            controller.abort();
+            return new Response('forbidden', {status: 403});
+        });
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Cancelled', 'en', 'zh', controller.signal)).rejects.toMatchObject({name: 'AbortError'});
+        expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it('阿里刷新重试仍遇 CSRF 拒绝时清理失效令牌缓存，非对象错误安全传播，重试遇 500 保留新缓存', async () => {
+        // 预热缓存 csrf-1
+        install('alibabaFree', 'csrf-1');
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Warmup', 'en', 'zh')).resolves.toBe('中文译文');
+
+        // 1) 缓存令牌 403 -> 刷新得 csrf-2 -> 重试也 403 -> 必须清空 csrf-2，下次请求重新拉取 csrf-3。
+        fetchMock.mockReset()
+            .mockResolvedValueOnce(new Response('forbidden', {status: 403}))
+            .mockResolvedValueOnce(Response.json({token: 'csrf-2', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}))
+            .mockResolvedValueOnce(new Response('forbidden again', {status: 403}))
+            .mockResolvedValueOnce(Response.json({token: 'csrf-3', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}))
+            .mockResolvedValueOnce(response('alibabaFree'));
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Double 403', 'en', 'zh')).rejects.toMatchObject({statusCode: 403});
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Fresh after clear', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(fetchMock.mock.calls.at(-1)![1]!.headers).toEqual({'X-XSRF-TOKEN_PROPERTY_ITEM': 'csrf-3'});
+
+        // 2) 重试遇 403 前缓存已被其他请求替换时，不误清较新的缓存。
+        let releaseRetry!: (value: Response) => void;
+        fetchMock.mockReset()
+            .mockResolvedValueOnce(new Response('forbidden', {status: 403}))
+            .mockResolvedValueOnce(Response.json({token: 'csrf-4', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}))
+            .mockImplementationOnce(() => new Promise<Response>(resolve => {releaseRetry = resolve;}))
+            .mockResolvedValueOnce(Response.json({token: 'csrf-5', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}))
+            .mockResolvedValueOnce(response('alibabaFree'))
+            .mockResolvedValueOnce(response('alibabaFree'));
+        const pendingRetry = translateOfficialFreeWebText('alibabaFree', 'Concurrent retry', 'en', 'zh');
+        await vi.waitFor(() => expect(releaseRetry).toBeTypeOf('function'));
+        resetAlibabaCsrfCache();
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Concurrent winner', 'en', 'zh')).resolves.toBe('中文译文');
+        releaseRetry(new Response('forbidden stale retry', {status: 403}));
+        await expect(pendingRetry).rejects.toMatchObject({statusCode: 403});
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Reuse csrf-5', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(fetchMock.mock.calls.at(-1)![1]!.headers).toEqual({'X-XSRF-TOKEN_PROPERTY_ITEM': 'csrf-5'});
+
+        // 3) 重试遇 500（非 CSRF 错误）时保留刷新后的新缓存。
+        fetchMock.mockReset()
+            .mockResolvedValueOnce(new Response('forbidden', {status: 403}))
+            .mockResolvedValueOnce(Response.json({token: 'csrf-6', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}))
+            .mockResolvedValueOnce(new Response('server error', {status: 500}))
+            .mockResolvedValueOnce(response('alibabaFree'));
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Retry 500', 'en', 'zh')).rejects.toMatchObject({statusCode: 500});
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Reuse csrf-6', 'en', 'zh')).resolves.toBe('中文译文');
+        expect(fetchMock.mock.calls.at(-1)![1]!.headers).toEqual({'X-XSRF-TOKEN_PROPERTY_ITEM': 'csrf-6'});
+
+        // 4) 非对象 / null 拒绝值由 isCsrfRejection 安全返回 false 并原样抛出。
+        fetchMock.mockReset()
+            .mockRejectedValueOnce(null)
+            .mockRejectedValueOnce('raw string rejection');
+        await expect(translateOfficialFreeWebText('alibabaFree', 'Null reject', 'en', 'zh')).rejects.toBeNull();
+        await expect(translateOfficialFreeWebText('alibabaFree', 'String reject', 'en', 'zh')).rejects.toBe('raw string rejection');
+    });
+
+    it('Lara 拼接完整句子结果并显式保留自动来源与繁体目标语言', async () => {
+        fetchMock.mockResolvedValueOnce(Response.json({status: 200, content: {translations: [{translation: '第一句。'}, {translation: '第二句。'}]}}));
+        await expect(translateOfficialFreeWebText('laraFree', 'First. Second.', 'auto', 'zh-cn')).resolves.toBe('第一句。第二句。');
+        expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({q: 'First. Second.', source: '', target: 'zh-CN'});
+        install('laraFree');
+        await translateOfficialFreeWebText('laraFree', 'Hello', 'en', 'zh-Hant');
+        expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body)).target).toBe('zh-TW');
     });
 
     it.each(providers)('%s 按 Unicode 码点分块并处理普通语言方向', async provider => {
@@ -142,7 +272,7 @@ describe('official anonymous web translation providers', () => {
         await expect(translateOfficialFreeWebText(provider, '😀'.repeat(1001), 'en', 'fr')).resolves.toBe('中文译文中文译文');
         const calls = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
         expect(calls).toHaveLength(2);
-        const texts = calls.map(([, init]) => init?.body instanceof FormData ? init.body.get('query') : JSON.parse(String(init?.body))[provider === 'lingvanexFree' ? 'text' : 'q']);
+        const texts = calls.map(([, init]) => init?.body instanceof FormData ? init.body.get('query') : JSON.parse(String(init?.body)).q);
         expect(texts).toEqual(['😀'.repeat(1000), '😀']);
     });
 
@@ -155,22 +285,11 @@ describe('official anonymous web translation providers', () => {
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('Lingvanex 未映射的语言由免费池换线，不发送错误代码', async () => {
-        await expect(translateOfficialFreeWebText('lingvanexFree', 'Hello', 'en', 'xx')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
-        expect(fetchMock).not.toHaveBeenCalled();
-    });
-
-    it.each(['modernMtFree', 'laraFree'] as const)('%s 显式保留繁体目标语言', async provider => {
-        install(provider);
-        await translateOfficialFreeWebText(provider, 'Hello', 'en', 'zh-Hant');
-        expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body)).target).toBe('zh-TW');
-    });
-
     it.each(providers)('%s 拒绝空译文及 malformed 响应', async provider => {
         for (const value of ['', null, 123, '   ']) {
+            resetAlibabaCsrfCache();
             install(provider);
-            const setup = provider === 'alibabaFree' || provider === 'lingvanexFree';
-            if (setup) fetchMock.mockResolvedValueOnce(provider === 'alibabaFree' ? Response.json({token: 'anonymous-csrf', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}) : authPage());
+            if (provider === 'alibabaFree') fetchMock.mockResolvedValueOnce(Response.json({token: 'anonymous-csrf', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}));
             fetchMock.mockResolvedValueOnce(response(provider, value));
             await expect(translateOfficialFreeWebText(provider, 'Hello', 'en', 'zh')).rejects.toMatchObject({freeFailure: 'unavailable'});
         }
@@ -189,11 +308,12 @@ describe('official anonymous web translation providers', () => {
 
     it.each([400, 401, 402, 429, 456, 503])('业务状态 %s 正确分类且不泄漏正文', async status => {
         for (const provider of providers) {
+            resetAlibabaCsrfCache();
             fetchMock.mockReset(); install(provider);
             if (provider === 'alibabaFree') fetchMock.mockResolvedValueOnce(Response.json({token: 'anonymous-csrf', headerName: 'X-XSRF-TOKEN_PROPERTY_ITEM'}));
-            if (provider === 'lingvanexFree') fetchMock.mockResolvedValueOnce(authPage());
-            fetchMock.mockResolvedValueOnce(Response.json(provider === 'alibabaFree' ? {success: false, httpStatusCode: status, message: 'private text'}
-                : provider === 'lingvanexFree' ? {err: {code: status, message: 'private text'}} : {status, message: 'private text'}));
+            fetchMock.mockResolvedValueOnce(Response.json(provider === 'alibabaFree'
+                ? {success: false, httpStatusCode: status, message: 'private text'}
+                : {status, message: 'private text'}));
             const error = await translateOfficialFreeWebText(provider, 'Hello', 'en', 'zh').catch(error => error);
             expect(error.statusCode).toBe(status);
             expect(error.message).not.toContain('private');
@@ -218,8 +338,8 @@ describe('official anonymous web translation providers', () => {
     });
 
     it('provider 请求边界传递冻结语言与取消信号', async () => {
-        install('modernMtFree'); const controller = new AbortController();
-        await expect(translateOfficialFreeWebProvider('modernMtFree', {origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans', abortSignal: controller.signal})).resolves.toBe('中文译文');
+        install('laraFree'); const controller = new AbortController();
+        await expect(translateOfficialFreeWebProvider('laraFree', {origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans', abortSignal: controller.signal})).resolves.toBe('中文译文');
         expect(fetchMock.mock.calls[0]![1]?.signal).toBe(controller.signal);
     });
 });

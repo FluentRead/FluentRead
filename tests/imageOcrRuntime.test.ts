@@ -430,6 +430,45 @@ describe('基于共享 ONNX PaddleOCR 的统一 OCR 运行时', () => {
         await recognizeImage('area-with-evidence', 'en', undefined, {profile: 'area', skipImageEvidence: false});
         expect(mocks.mangaRecognize.mock.calls.at(-1)).toHaveLength(8);
     });
+
+    it('已知非 SVG 图片尺寸时跳过重复 DOM Image 解码，SVG 与非法 dimensions 仍安全校验', async () => {
+        const result = await recognizeImage('data:image/png;base64,known-size', 'en', undefined, {
+            profile: 'area',
+            dimensions: {width: 320, height: 180},
+        });
+        expect(result).toEqual([sampleLine()]);
+        expect(createdImages).toHaveLength(0);
+        expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
+            'data:image/png;base64,known-size',
+            'en',
+            320,
+            180,
+            expect.any(AbortSignal),
+            expect.any(Function),
+            undefined,
+            'image',
+            {skipImageEvidence: true},
+        );
+
+        // SVG 必须继续解码出 HTMLImageElement 供 Worker 栅格化，即使传入了 dimensions
+        await recognizeImage('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'en', undefined, {
+            profile: 'area',
+            dimensions: {width: 120, height: 60},
+        });
+        expect(createdImages).toHaveLength(1);
+        expect(createdImages[0].src).toBe('');
+
+        // 非法 dimensions 直接报错且不触发解码或推理
+        const callCount = mocks.mangaRecognize.mock.calls.length;
+        for (const bad of [{width: 0, height: 10}, {width: 10, height: Number.NaN}]) {
+            await expect(recognizeImage('data:image/png;base64,bad-dim', 'en', undefined, {
+                profile: 'area',
+                dimensions: bad,
+            })).rejects.toThrow('图片尺寸无效');
+        }
+        expect(createdImages).toHaveLength(1);
+        expect(mocks.mangaRecognize).toHaveBeenCalledTimes(callCount);
+    });
 });
 
 describe('同图在途识别的订阅和取消', () => {

@@ -128,8 +128,11 @@ function addSite() {
 .manga-site { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .manga-site > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .manga-site-badge { flex-shrink: 0; max-width: 45%; font-size: 11.5px; background: var(--brand-soft); color: var(--brand-strong); padding: 3px 8px; border-radius: 6px; text-align: center; }
-.manga-custom-sites-details { margin-top: 14px; }
-.manga-custom-sites-details form { display: grid; gap: 12px; margin-top: 12px; }
+.manga-custom-sites-details { margin-top: 14px; border-top: 1px solid var(--line); }
+.manga-custom-sites-details > summary { min-height: 42px; padding: 10px 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: 13px; font-weight: 600; }
+.manga-custom-sites-details > summary:hover { background: transparent; color: var(--brand-strong); }
+.manga-custom-sites-details[open] > summary { margin-bottom: 6px; }
+.manga-custom-sites-details form { display: grid; gap: 12px; margin-top: 8px; }
 .manga-custom-sites-details button { justify-self: start; font: inherit; cursor: pointer; border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; background: var(--surface); color: var(--ink); font-size: 12px; }
 .manga-selector-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .manga-custom-sites-details button.manga-selector-chip { padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--muted); background: var(--surface-soft, var(--surface)); }

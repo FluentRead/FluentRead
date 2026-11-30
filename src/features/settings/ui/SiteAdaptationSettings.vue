@@ -294,7 +294,7 @@ function downloadPack(pack: SiteRulePack, filename: string) {
 .catalog-filters button { border-color: transparent; background: var(--surface-soft); }
 .catalog-filters button.is-active { border-color: var(--brand-strong); color: var(--brand-strong); }
 .catalog-filters span { margin-left: 5px; color: var(--muted); font-size: 11px; }
-.catalog-list { max-height: 280px; overflow: auto; scrollbar-gutter: stable; margin-top: 16px; }
+.catalog-list { max-height: 360px; overflow: auto; scrollbar-gutter: stable; margin-top: 16px; }
 .catalog-rule { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); padding: 10px 7px 10px 0; }
 .catalog-rule .catalog-name { display: grid; gap: 7px; min-width: 0; text-align: left; border: 0; background: transparent; }
 .catalog-name strong { font-size: 13px; overflow-wrap: anywhere; }
@@ -320,13 +320,18 @@ function downloadPack(pack: SiteRulePack, filename: string) {
 .recognition-modes label.is-active { border-color: var(--brand-strong); background: var(--brand-soft, var(--surface)); }
 .recognition-modes input { margin-top: 4px; accent-color: var(--brand-strong); }
 .form-section-heading { margin-top: 16px !important; }
-.rule-workspace details.backup-tools { margin-top: 0; padding: 18px 24px; }
-.backup-tools > summary { color: var(--ink); }
-.backup-tools > section { padding-top: 18px; }
+.rule-workspace details.backup-tools { margin-top: 0; padding: 0; border-top: 1px solid var(--line); overflow: hidden; }
+.rule-workspace details.backup-tools > summary { min-height: 56px; padding: 16px 20px; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: 14px; font-weight: 600; }
+.rule-workspace details.backup-tools > summary:hover { background: var(--surface-soft); }
+.rule-workspace details.backup-tools > summary:focus-visible { outline-offset: -4px; }
+.rule-workspace details.backup-tools[open] > summary { margin-bottom: 0; border-bottom: 1px solid var(--line); }
+.backup-tools > section { padding: 18px 20px 20px; }
 .rule-detail dl { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; margin: 20px 0; font-size: 12px; line-height: 1.7; }
 .rule-detail dt { color: var(--muted); } .rule-detail dd { margin: 0; overflow-wrap: anywhere; }
-.rule-workspace details { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
-.rule-workspace summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 550; }
+.rule-workspace details:not(.backup-tools) { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 0; }
+.rule-workspace details:not(.backup-tools) > summary { min-height: 42px; padding: 10px 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; color: var(--ink); font-size: 13px; font-weight: 550; }
+.rule-workspace details:not(.backup-tools) > summary:hover { background: transparent; color: var(--brand-strong); }
+.rule-workspace details:not(.backup-tools)[open] > summary { margin-bottom: 8px; }
 .rule-detail pre { max-height: 350px; }
 .content-row { border: 1px solid var(--line); border-radius: 9px; padding: 14px; margin-bottom: 14px; }
 .content-row-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }

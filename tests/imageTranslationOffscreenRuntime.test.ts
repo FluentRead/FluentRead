@@ -1099,13 +1099,39 @@ describe('Offscreen 圈选裁剪生命周期', () => {
         imageOptions.push({width: 40, height: 20, naturalWidth: 0, naturalHeight: 0}, {width: 20, height: 10});
         await expect(translateAreaInOffscreen('screenshot', 'en', '', selection)).resolves.toHaveProperty('image');
         expect(images).toHaveLength(1);
-        expect(mocks.recognize).toHaveBeenCalledWith('data:image/png;base64,translated', 'en', undefined, {profile: 'area'});
+        expect(mocks.recognize).toHaveBeenCalledWith('data:image/png;base64,translated', 'en', undefined, {
+            profile: 'area',
+            dimensions: {width: 20, height: 10},
+        });
         expect(mocks.inpaint).not.toHaveBeenCalled();
         expect(mocks.draw).not.toHaveBeenCalled();
         expect(sendMessage).not.toHaveBeenCalled();
         expect(canvases[0].context.drawImage).toHaveBeenCalledWith(images[0], 0, 0, 20, 10, 0, 0, 20, 10);
         expect(images.every(image => image.src === '')).toBe(true);
         expect(canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
+    });
+
+    it('圈选本地 OCR 经由 assembleAreaOcrLines 去重、同行拼接并重组连续段落', async () => {
+        imageOptions.push({width: 800, height: 400});
+        mocks.recognize.mockResolvedValueOnce([
+            {text: 'First', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}},
+            {text: 'line of text', bbox: {x0: 78, y0: 20, x1: 210, y1: 40}},
+            {text: 'line', bbox: {x0: 78, y0: 20, x1: 120, y1: 40}},
+            {text: 'continues here.', bbox: {x0: 20, y0: 46, x1: 180, y1: 66}},
+            {text: 'Right column', bbox: {x0: 360, y0: 20, x1: 500, y1: 40}},
+        ]);
+        const result = await translateAreaInOffscreen('screenshot', 'en', '', {
+            left: 0, top: 0, width: 600, height: 200, viewportWidth: 800, viewportHeight: 400,
+        }, undefined, undefined, 'cpu');
+        expect(mocks.setBackend).toHaveBeenCalledWith('cpu');
+        expect(mocks.recognize).toHaveBeenCalledWith('data:image/png;base64,translated', 'en', undefined, {
+            profile: 'area',
+            dimensions: {width: 600, height: 200},
+        });
+        expect(result.lines.map(item => item.text)).toEqual([
+            'First line of text continues here.',
+            'Right column',
+        ]);
     });
 
     it('无OCR结果与识别中取消均不返回迟到文本', async () => {

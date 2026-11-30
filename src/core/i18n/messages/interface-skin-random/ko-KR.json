@@ -1,0 +1,20 @@
+{
+  "messages": {
+    "settings.interface.skinRandom.modeLabel": "스킨 전환 방식",
+    "settings.interface.skinRandom.fixed": "고정 스킨",
+    "settings.interface.skinRandom.daily": "매일 랜덤",
+    "settings.interface.skinRandom.each": "열 때마다 랜덤",
+    "settings.interface.skinRandom.dailyHint": "매일 자정마다 중복 없이 다른 스킨으로 전환 · 오늘: {skin}",
+    "settings.interface.skinRandom.eachHint": "팝업을 열 때마다 연속 중복 없이 다른 스킨으로 바뀝니다",
+    "settings.interface.skinRandom.rerollPreview": "다른 스킨 미리보기",
+    "settings.interface.skinRandom.dailyBadge": "오늘의 랜덤",
+    "settings.interface.skinRandom.eachBadge": "열 때마다 랜덤",
+    "settings.interface.skinRandom.modeAppliedAnnouncement": "스킨 전환 방식을 {mode}(으)로 설정했습니다"
+  },
+  "legacy": {
+    "皮肤切换方式": "스킨 전환 방식",
+    "固定皮肤": "고정 스킨",
+    "每日随机": "매일 랜덤",
+    "每次随机": "열 때마다 랜덤"
+  }
+}

@@ -1,7 +1,7 @@
 <!--
  @file src/ui/components/ServiceIcon.vue
  文件职责：为翻译服务和模型选项提供统一品牌图标组件，在没有专用品牌图形时输出统一几何图标。
- 主要内容：根据 service、label、size 与 model props 选择尺寸和色调，读取固定版本 Lobe Icons 的单色路径，豆包网页免费节点复用已有豆包品牌图形，ChatGPT 套餐复用 OpenAI 品牌，为品牌、内置及动态 OpenAI-compatible 服务渲染内联 SVG；路径与 MIT 许可来源见 docs/development/service-icons.md。
+ 主要内容：根据 service、label、size 与 model props 选择尺寸和色调，读取固定版本 Lobe Icons 的单色路径，ChatGPT 套餐复用 OpenAI 品牌，为品牌、内置及动态 OpenAI-compatible 服务渲染内联 SVG；路径与 MIT 许可来源见 docs/development/service-icons.md。
  模块边界：组件只负责装饰性视觉且 aria-hidden，不加载远程商标、不判断服务可用性，也不选择模型；服务目录和能力过滤由 core/catalog 与 services/capabilities 管理。
 -->
 <template>
@@ -28,7 +28,7 @@
     </svg>
     <svg v-else-if="service === 'yandexFree'" viewBox="0 0 24 24" role="img"><path d="M15 4h-3a5 5 0 0 0 0 10h3M15 4v16M12 14l-5 6" /></svg>
     <svg v-else-if="service === 'volcengineFree'" viewBox="0 0 24 24" role="img"><path d="m4 19 7-14 2 7 3-4 4 11H4Z" /></svg>
-    <svg v-else-if="['youdaoFree', 'reversoFree', 'lingvaFree', 'apertiumFree'].includes(service)" viewBox="0 0 24 24" role="img">
+    <svg v-else-if="service === 'youdaoFree'" viewBox="0 0 24 24" role="img">
       <path d="M5 6h14M7 6v3a5 5 0 0 0 10 0V6M12 4v16M8 20h8" />
     </svg>
     <svg v-else-if="service === 'myMemory'" viewBox="0 0 24 24" role="img">
@@ -51,10 +51,6 @@
     </svg>
     <svg v-else-if="service === 'youdao'" viewBox="0 0 24 24" role="img">
       <path d="M5 5h10a3 3 0 0 1 3 3v9h-7l-6 3V5ZM8 9h7M8 12h5" />
-    </svg>
-    <svg v-else-if="service === 'transmart'" viewBox="0 0 24 24" role="img">
-      <path d="M5 11.5c0-3.7 3.1-6.5 7-6.5s7 2.8 7 6.5-3.1 6.5-7 6.5c-1.1 0-2.2-.2-3.1-.7L5 19l1.2-3.1A6.2 6.2 0 0 1 5 11.5Z" />
-      <path d="m12 7.2 1.1 2.2 2.4.4-1.7 1.7.4 2.4-2.2-1.1-2.2 1.1.4-2.4-1.7-1.7 2.4-.4L12 7.2Z" />
     </svg>
     <svg v-else-if="service === 'chromeTranslator'" viewBox="0 0 24 24" role="img">
       <path d="M12 4a8 8 0 0 1 6.9 4H12a4 4 0 0 0 0 8h.2A8 8 0 1 1 12 4Z" />
@@ -102,7 +98,7 @@ const tone = computed(() => {
 })
 
 const brandIcon = computed(() => {
-  const service = props.service === 'doubaoWeb' ? 'doubao' : props.service === 'chatgptPlan' ? 'openai' : props.service
+  const service = props.service === 'chatgptPlan' ? 'openai' : props.service
   return getServiceBrandIcon(service)
 })
 </script>
@@ -172,8 +168,7 @@ const brandIcon = computed(() => {
 
 .service-brand-icon[data-service='xiaoniu'],
 .service-brand-icon[data-service='youdao'],
-.service-brand-icon[data-service='doubao'],
-.service-brand-icon[data-service='doubaoWeb'] {
+.service-brand-icon[data-service='doubao'] {
   color: #e52b62;
   background: #ffeaf0;
 }

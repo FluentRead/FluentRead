@@ -21,7 +21,7 @@ for (let i = 2; i < process.argv.length; i++) {
     if (args[key] === undefined) throw new Error(`Missing --${key}`);
 }
 if (args.help) {
-    console.log('node scripts/quality/run.mjs --live --providers microsoft,google,transmart --out <directory> [--samples id,id] [--configuration explicit|auto] [--repeat 1..3] [--source-root <checkout>] [--baseline report.json] [--resume]');
+    console.log('node scripts/quality/run.mjs --live --providers microsoft,google,volcengineFree --out <directory> [--samples id,id] [--configuration explicit|auto] [--repeat 1..3] [--source-root <checkout>] [--baseline report.json] [--resume]');
     process.exit(0);
 }
 if (!args.live || !args.providers || !args.out) throw new Error('Online evaluation requires --live, explicit --providers and --out');

@@ -3,7 +3,7 @@ import {FREE_TRANSLATION_PROVIDERS} from '@/src/core/config/freeTranslation';
 import {calculateFreeTranslationWeightSnapshot} from '@/src/services/translation/freeWeights';
 
 type FreeProviderId = typeof FREE_TRANSLATION_PROVIDERS[number]['id'];
-const enabledProviderIds: FreeProviderId[] = ['microsoft', 'transmart', 'volcengineFree', 'google', 'youdaoFree', 'icibaFree', 'yandexFree', 'myMemory'];
+const enabledProviderIds: FreeProviderId[] = ['microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'myMemory'];
 const enabledProviderSet = new Set<string>(enabledProviderIds);
 const entry = (providerId: string, snapshot: ReturnType<typeof calculateFreeTranslationWeightSnapshot>) => {
     const result = snapshot.entries.find(item => item.providerId === providerId);
@@ -18,18 +18,18 @@ describe('free translation weight snapshots', () => {
 
         expect(snapshot.total).toBe(100);
         expect(enabled.reduce((sum, item) => sum + item.weight, 0)).toBeCloseTo(100, 10);
-        expect(entry('microsoft', snapshot)).toMatchObject({weight: 21.7, status: 'ready'});
-        expect(entry('reversoFree', snapshot)).toMatchObject({weight: 0, status: 'disabled'});
+        expect(entry('microsoft', snapshot)).toMatchObject({weight: 22.7, status: 'ready'});
+        expect(entry('laraFree', snapshot)).toMatchObject({weight: 0, status: 'disabled'});
         expect(entry('microsoft', snapshot).weight.toString()).toMatch(/^\d+\.\d$/u);
     });
 
     it('ignores retired candidates and their saved health when allocating current providers', () => {
-        const snapshot = calculateFreeTranslationWeightSnapshot(['sogouFree', 'microsoft'], [{
+        const snapshot = calculateFreeTranslationWeightSnapshot(['sogouFree', 'transmart', 'microsoft'], [{
             providerId: 'sogouFree', retryAt: 9_000, failures: 1, category: 'unavailable',
         }], 1_000);
         expect(snapshot.total).toBe(100);
         expect(entry('microsoft', snapshot)).toMatchObject({weight: 100, status: 'ready'});
-        expect(snapshot.entries.some(item => item.providerId === 'sogouFree')).toBe(false);
+        expect(snapshot.entries.some(item => item.providerId === 'sogouFree' || item.providerId === 'transmart')).toBe(false);
     });
 
     it('drops a failed service to zero during its cooldown and renormalizes the rest', () => {
@@ -42,7 +42,7 @@ describe('free translation weight snapshots', () => {
         expect(snapshot.total).toBe(100);
         expect(entry('microsoft', snapshot)).toMatchObject({weight: 0, status: 'cooling', retryAt: now + 1_000});
         expect(enabled.reduce((sum, item) => sum + item.weight, 0)).toBeCloseTo(100, 10);
-        expect(entry('transmart', snapshot).weight).toBeGreaterThan(0);
+        expect(entry('bilibiliFree', snapshot).weight).toBeGreaterThan(0);
     });
 
     it('gives a cooled service a lower recovering weight after the probe window', () => {
@@ -53,8 +53,8 @@ describe('free translation weight snapshots', () => {
         }], now);
 
         expect(entry('microsoft', snapshot)).toMatchObject({status: 'recovering'});
-        expect(entry('microsoft', snapshot).weight).toBeLessThan(20.8);
-        expect(entry('transmart', snapshot).weight).toBeGreaterThan(entry('microsoft', snapshot).weight);
+        expect(entry('microsoft', snapshot).weight).toBeLessThan(22.7);
+        expect(entry('bilibiliFree', snapshot).weight).toBeGreaterThan(entry('microsoft', snapshot).weight);
         expect(snapshot.entries.filter(item => enabledProviderSet.has(item.providerId)).reduce((sum, item) => sum + item.weight, 0)).toBeCloseTo(100, 10);
     });
 

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_INTERFACE_FONT,
+  DEFAULT_INTERFACE_SKIN_MODE,
   DEFAULT_INTERFACE_VISIBILITY,
   DEFAULT_POPUP_MODULE_ORDER,
   DEFAULT_POPUP_QUICK_FEATURE_ORDER,
   DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY,
+  INTERFACE_SKIN_MODES,
   getInterfaceFontOption,
   getInterfaceSkinOption,
   interfaceFontOptions,
@@ -14,6 +16,7 @@ import {
   interfaceVisibilityOptions,
   normalizeInterfaceFont,
   normalizeInterfaceSkin,
+  normalizeInterfaceSkinMode,
   normalizeInterfaceVisibility,
   normalizePopupModuleOrder,
   normalizePopupQuickFeatureOrder,
@@ -31,6 +34,16 @@ describe('Popup 皮肤与栏目配置', () => {
     const config = new Config()
 
     expect(config.interfaceSkin).toBe('default')
+    expect(config.interfaceSkinMode).toBe(DEFAULT_INTERFACE_SKIN_MODE)
+    expect(INTERFACE_SKIN_MODES).toEqual(['fixed', 'random-daily', 'random-each'])
+    expect(normalizeInterfaceSkinMode('fixed')).toBe('fixed')
+    expect(normalizeInterfaceSkinMode('random-daily')).toBe('random-daily')
+    expect(normalizeInterfaceSkinMode('random-each')).toBe('random-each')
+    expect(normalizeInterfaceSkinMode('unknown')).toBe('fixed')
+    expect(normalizeInterfaceSkinMode(null)).toBe('fixed')
+    expect(normalizeConfig({interfaceSkinMode: 'random-daily'}).interfaceSkinMode).toBe('random-daily')
+    expect(normalizeConfig({interfaceSkinMode: 'random-each'}).interfaceSkinMode).toBe('random-each')
+    expect(normalizeConfig({interfaceSkinMode: 'invalid' as any}).interfaceSkinMode).toBe('fixed')
     expect(config.interfaceFont).toBe('system')
     expect(config.interfaceVisibility).toEqual(DEFAULT_INTERFACE_VISIBILITY)
     expect(config.popupModuleOrder).toEqual(DEFAULT_POPUP_MODULE_ORDER)

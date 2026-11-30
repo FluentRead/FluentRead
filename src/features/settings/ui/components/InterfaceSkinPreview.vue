@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/components/InterfaceSkinPreview.vue
-文件职责：在弹窗皮肤展台左侧渲染粘性 1:1 实时 Popup 舞台，提供明暗预览切换、当前应用/悬停预览状态指示、属性标签与无障碍播报。
-主要内容：顶部控制条显示正在预览的皮肤名、状态徽标与紧凑 3 态明暗预览开关（跟随/浅色/深色，专属深色皮肤自动锁定深色并提示）；中央使用随极性自适应的点阵画布居中托起 `.popup-skin-scope` 隔离的 `PopupPreview`，避免皮肤样式外泄至设置页本体；底部展示当前皮肤说明及宽度、明暗适应、风格标签。
+文件职责：在弹窗皮肤展台左侧渲染粘性 1:1 实时 Popup 舞台，提供明暗预览切换、当前应用/随机模式/悬停预览状态指示、属性标签与无障碍播报。
+主要内容：顶部控制条显示正在预览的皮肤名、状态徽标（支持自定义随机模式徽标如今日随机/每次随机）与紧凑 3 态明暗预览开关（跟随/浅色/深色，专属深色皮肤自动锁定深色并提示）；中央使用随极性自适应的点阵画布居中托起 `.popup-skin-scope` 隔离的 `PopupPreview`，避免皮肤样式外泄至设置页本体；底部展示当前皮肤说明及宽度、明暗适应、风格标签。
 模块边界：本组件仅承载展示与预览明暗模式切换事件，不直接读写用户配置、不修改全局主题或连接浏览器存储。
 -->
 <template>
@@ -11,7 +11,7 @@
         <strong id="skin-stage-title">{{ skinLabel }}</strong>
         <span class="skin-stage-status" :class="{ 'is-previewing': previewing }">
           <i aria-hidden="true" />
-          {{ previewing ? t('settings.interface.skinStudio.previewing') : t('settings.interface.skinStudio.applied') }}
+          {{ previewing ? t('settings.interface.skinStudio.previewing') : (statusLabel || t('settings.interface.skinStudio.applied')) }}
         </span>
       </div>
       <div
@@ -113,10 +113,12 @@ const props = withDefaults(defineProps<{
   themeMode?: SkinPreviewThemeMode
   appDark?: boolean
   previewing?: boolean
+  statusLabel?: string
 }>(), {
   themeMode: 'auto',
   appDark: false,
   previewing: false,
+  statusLabel: '',
 })
 
 const emit = defineEmits<{

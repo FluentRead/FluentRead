@@ -1081,7 +1081,7 @@ describe('i18n 全量界面扫描', () => {
           const local = file === 'src/features/settings/ui/VideoLocalModelSettings.vue'
             ? translateSharedVideoModelText(source, locale) : undefined;
           const extension = extensionCopyOwners.has(file) ? extensionLegacyText.get(getUiLanguageBundlePath(locale))?.[source] : undefined;
-          const result = local ?? extension ?? translateLegacyText(source, locale);
+          const result = local ?? translateServiceLabel(source, locale) ?? extension ?? translateLegacyText(source, locale);
           if (/[\u3400-\u9fff]/u.test(result)) missing.push(`${locale} ${file}: ${source}`);
         }
       }

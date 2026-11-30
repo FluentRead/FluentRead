@@ -23,6 +23,7 @@ import {
 import type {TranslationProviderRequest} from '@/src/services/translation/types';
 import type {TranslationRequestLease} from '@/src/services/translation/requestScheduler';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
+import {FREE_TRANSLATION_TOTAL_TIMEOUT_MS} from '@/src/core/config/freeTranslation';
 import {createGoogleRequestGate, googleRequestDeadlineError} from './googleRequestGate';
 import {isNativeBatchResponseError, NativeBatchResponseError} from '@/src/core/translation/nativeBatch';
 import {hasTranslationContent} from '@/src/core/translation/result';
@@ -578,17 +579,26 @@ function enqueueGoogleText(
     });
 }
 
+function normalizeGoogleTimeoutMs(requestTimeoutMs?: number): number {
+    return typeof requestTimeoutMs === 'number' && Number.isFinite(requestTimeoutMs)
+        ? Math.min(FREE_TRANSLATION_TOTAL_TIMEOUT_MS, Math.max(0, requestTimeoutMs)) : GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS;
+}
+
 /** 上层已限定组大小并保留纯空白槽；本入口只复用原端点排序/超时，不共享在途请求或信号。 */
 export function translateGoogleOwnerTexts(
     texts: readonly string[], fromLang: string, toLang: string, signal: AbortSignal, lease?: TranslationRequestLease,
+    requestTimeoutMs?: number,
 ): Promise<string[]> {
-    const transport = executeGoogleTexts([...texts], googleLanguage(fromLang), googleLanguage(toLang), signal);
+    const transport = executeGoogleTexts([...texts], googleLanguage(fromLang), googleLanguage(toLang), signal,
+        Date.now() + normalizeGoogleTimeoutMs(requestTimeoutMs));
     lease?.holdUntil(transport);
     return transport;
 }
 
 export async function translateGoogleTexts(texts: readonly string[], fromLang: string, toLang: string, signal?: AbortSignal,
     requestTimeoutMs?: number, enableNativeBatch = true, lease?: TranslationRequestLease, imageContext: ImageContextInput = false): Promise<string[]> {
+    const timeoutMs = normalizeGoogleTimeoutMs(requestTimeoutMs);
+    if (timeoutMs <= 0 && !signal?.aborted) throw new Error('谷歌翻译请求超时：总请求时间已耗尽');
     texts = [...texts];
     const controller = new AbortController();
     const abortCallbacks = new Set<VoidFunction>();
@@ -599,8 +609,6 @@ export async function translateGoogleTexts(texts: readonly string[], fromLang: s
         return () => { abortCallbacks.delete(callback); };
     };
     const onAbort = () => controller.abort(signal?.reason);
-    const timeoutMs = typeof requestTimeoutMs === 'number' && Number.isFinite(requestTimeoutMs)
-        ? Math.min(GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS, Math.max(0, requestTimeoutMs)) : GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS;
     const deadlineAt = Date.now() + timeoutMs;
     const timer = setTimeout(() => controller.abort(new Error('谷歌翻译请求超时：总请求时间已耗尽')), timeoutMs);
     if (signal?.aborted) onAbort();

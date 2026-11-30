@@ -5,8 +5,8 @@
  * 模块边界：仅被网站规则组件的 scoped 样式导入，不影响宿主页面、不定义全局主题或交互逻辑。
  */
 .rule-workspace { width: 100%; min-width: 0; margin: 0; color: var(--ink); }
-.rule-card { --rule-card-padding: 20px; padding: var(--rule-card-padding); margin-bottom: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-.rule-section-heading { margin: calc(-1 * var(--rule-card-padding)) calc(-1 * var(--rule-card-padding)) 0; padding: 12px var(--rule-card-padding); border-bottom: 1px solid var(--line); border-radius: 13px 13px 0 0; background: var(--surface-soft); }
+.rule-card { --rule-card-padding: 20px; padding: var(--rule-card-padding); margin-bottom: var(--fr-card-gap, 20px); border: var(--fr-card-outline, 1px solid var(--line)); border-radius: var(--fr-card-radius, 12px); background: var(--fr-card-background, var(--surface)); box-shadow: var(--fr-card-shadow); }
+.rule-section-heading { margin: calc(-1 * var(--rule-card-padding)) calc(-1 * var(--rule-card-padding)) 0; padding: 14px var(--rule-card-padding); border-bottom: 1px solid var(--line); border-radius: calc(var(--fr-card-radius, 12px) - 1px) calc(var(--fr-card-radius, 12px) - 1px) 0 0; background: var(--fr-card-heading-background, var(--surface)); }
 .rule-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .rule-toggle-row > span { min-width: 0; overflow-wrap: anywhere; }
 .rule-toggle-row :deep(.el-switch) { flex-shrink: 0; }

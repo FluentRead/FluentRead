@@ -7,12 +7,15 @@
 <template>
   <section class="fr-materials" aria-label="阅读材料" :aria-busy="loading || queryPending || busy || pageLoading || topicLoading">
     <div class="fr-material-toolbar">
+      <div v-if="!totalMaterials" class="fr-material-toolbar-heading">
+        <h2>阅读材料</h2>
+      </div>
       <label v-if="totalMaterials" class="fr-material-search"><UiIcon name="search" :size="16" /><input v-model="query" type="search" aria-label="搜索阅读材料" placeholder="搜索材料、原句或笔记" /></label>
       <input v-if="totalTopics > 100" v-model="topicSearch" type="search" :disabled="loading || busy" aria-label="查找主题" placeholder="查找主题" />
       <select v-if="totalMaterials && (totalTopics || topic)" v-model="topic" :disabled="loading || busy" aria-label="按主题筛选"><option value="">全部主题</option><option v-if="topic && !topics.includes(topic)" :value="topic">{{ topic }}</option><option v-for="item in topics" :key="item" :value="item">{{ item }}</option></select>
       <button v-if="topicNext !== null" type="button" :disabled="topicLoading || busy" @click="showMoreTopics">更多主题</button>
       <details class="fr-material-menu" @keydown.esc.stop.prevent="closeMenu">
-        <summary aria-label="材料管理"><UiIcon name="sliders" :size="16" /></summary>
+        <summary aria-label="材料管理"><UiIcon name="sliders" :size="14" /><span>材料管理</span></summary>
         <div @click="closeMenu"><button type="button" :disabled="loading || busy" @click="reload()">刷新材料</button><button type="button" :disabled="busy" @click="toggleArchive">{{ archived ? '返回阅读材料' : '查看已移除材料' }}</button><button type="button" :disabled="busy || fallbackDownloadPending" @click="exportMaterials">导出材料备份</button><button type="button" :disabled="busy || !!pendingImport" @click="importInput?.click()">恢复材料备份</button><button v-if="canShowTemporaryBackups" type="button" :disabled="busy" @click="openTemporaryBackups">查看材料备份临时文件</button><button type="button" :disabled="busy" @click="confirmClear = true">清空全部材料</button></div>
       </details>
       <input ref="importInput" type="file" accept=".json,application/json" hidden aria-label="恢复材料备份" @change="importMaterials" />
@@ -1058,22 +1061,49 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
   border-radius:8px;
   padding:7px
 }
+.fr-material-toolbar-heading {
+  min-width:0
+}
+.fr-material-toolbar-heading h2 {
+  margin:0;
+  font-size:18px;
+  font-weight:650;
+  line-height:1.5;
+  color:var(--ink)
+}
 .fr-material-menu {
   position:relative;
-  margin-left:auto
+  margin-left:auto;
+  flex:none
 }
 .fr-material-menu>summary {
-  display:flex;
+  display:inline-flex;
   align-items:center;
   justify-content:center;
-  width:34px;
-  height:34px;
+  gap:5px;
+  min-height:34px;
+  padding:0 10px;
+  border:0;
+  border-radius:var(--fr-radius-sm, 8px);
+  color:var(--muted);
+  background:transparent;
+  font-size:12px;
+  font-weight:500;
   cursor:pointer;
   list-style:none;
-  border-radius:8px
+  transition:color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease)
+}
+.fr-material-menu>summary:hover,
+.fr-material-menu[open]>summary {
+  color:var(--brand-strong);
+  background:var(--brand-soft)
 }
 .fr-material-menu>summary::-webkit-details-marker {
   display:none
+}
+.fr-material-menu>summary::after {
+  display:none;
+  content:none
 }
 .fr-material-menu>div {
   position:absolute;
@@ -1085,9 +1115,9 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
   width:175px;
   padding:6px;
   border:1px solid var(--line);
-  border-radius:10px;
+  border-radius:var(--fr-menu-radius, 12px);
   background:var(--surface);
-  box-shadow:0 8px 24px #0002
+  box-shadow:var(--fr-menu-shadow)
 }
 .fr-material-menu button {
   justify-content:flex-start;
@@ -1106,18 +1136,46 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
   color:var(--fr-danger)
 }
 .fr-material-empty {
-  max-width:540px;
-  padding:42px 18px;
-  margin:auto;
+  display:grid;
+  min-height:220px;
+  place-items:center;
+  align-content:center;
+  gap:10px;
+  padding:40px 24px;
+  margin:14px 0 0;
+  border:1px solid var(--line);
+  border-radius:var(--fr-card-radius, 12px);
+  background:var(--surface);
+  box-shadow:var(--fr-card-shadow);
   text-align:center;
   color:var(--muted)
 }
 .fr-material-empty h2 {
-  font-size:17px;
+  margin:0;
+  font-size:15px;
+  font-weight:600;
   color:var(--ink)
 }
 .fr-material-empty p {
-  margin:10px 0 22px
+  max-width:440px;
+  margin:0;
+  font-size:12px;
+  line-height:1.65
+}
+.fr-material-empty button {
+  min-height:36px;
+  margin-top:4px;
+  padding:0 16px;
+  border:1px solid var(--fr-color-brand-border, color-mix(in srgb, var(--brand) 32%, var(--line)));
+  border-radius:var(--fr-radius-sm, 8px);
+  color:var(--brand-strong);
+  background:var(--surface);
+  font-size:12px;
+  font-weight:600
+}
+.fr-material-empty button:hover:not(:disabled) {
+  border-color:var(--brand);
+  background:var(--brand-soft)
 }
 .fr-material-layout {
   display:grid;
@@ -1295,8 +1353,12 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
 }
 .fr-material-turn summary {
   cursor:pointer;
-  list-style:revert;
+  padding:8px 0;
+  border:0;
+  border-radius:0;
+  background:transparent;
   font-size:13px;
+  font-weight:500;
   line-height:1.6
 }
 .fr-material-note-form {
@@ -1343,19 +1405,6 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
 }
 .fr-material-note {
   white-space:pre-wrap
-}
-.fr-materials .fr-material-menu > summary {
-  width:34px;
-  min-height:34px;
-  margin:0;
-  padding:0;
-  border:1px solid var(--line);
-  background:var(--surface);
-  font-weight:400
-}
-.fr-materials .fr-material-menu > summary::after {
-  display:none;
-  content:none
 }
 @media(max-width:850px) {
   .has-selection {

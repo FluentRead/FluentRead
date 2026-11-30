@@ -14,7 +14,7 @@ import type {
     TranslationRequestMessage,
     TranslationRouteObservation,
 } from '../types';
-import {getTranslationImageInput} from '../requestSnapshot';
+import {getTranslationGlossaryContext, getTranslationImageInput} from '../requestSnapshot';
 import {TranslationProviderDeadlineError} from '../requestDeadline';
 import {TranslationRequestSchedulerDeadlineError} from '../requestScheduler';
 import {waitForBoundedPersistence} from '../persistenceBarrier';
@@ -82,7 +82,8 @@ export function createBrokerTelemetry(options: BrokerTelemetryOptions) {
         generation: number,
     ): Promise<void> {
         if (
-            !deps.recordModelUsage
+            execution.privateContext === true
+            || !deps.recordModelUsage
             || !deps.serviceTypes.isAI(execution.service)
             || observations.length === 0
         ) return;
@@ -141,7 +142,8 @@ export function createBrokerTelemetry(options: BrokerTelemetryOptions) {
         result?: string | string[],
         error?: unknown,
     ): void {
-        if (!deps.recordTranslationRequest) return;
+        // 统计与用量可导出，不能借此暴露无痕活动或专用连接/模型标识。
+        if (!deps.recordTranslationRequest || getTranslationGlossaryContext(message)?.privateContext === true) return;
         try {
             const input = measureTranslationText(message.origin);
             const imageInput = getTranslationImageInput(message);

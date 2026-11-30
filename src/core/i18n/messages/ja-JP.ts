@@ -35,6 +35,7 @@ import {localTranslationJapaneseMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {privateTranslationMessages} from './privateTranslation';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -48,6 +49,7 @@ export const jaJPMessages = {
     "toolbar.click.popup": "クイックパネルを開く",
     "toolbar.click.translate": "翻訳 / 原文を表示",
     "toolbar.openPopup": "クイックパネルを開く",
+    ...privateTranslationMessages['ja-JP'],
     ...toolbarActionMessages['ja-JP'],
     ...inputWritingMessages['ja-JP'],
     ...translationLoadingStylesMessages['ja-JP'],

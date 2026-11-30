@@ -224,6 +224,7 @@ export interface TranslationCachePort {
 }
 
 export interface TranslationConfigSnapshot {
+    privateTranslation?: Readonly<import('@/src/core/config/privateTranslation').PrivateTranslationConfig>;
     privacyProtection?: import('@/src/core/privacy/policy').PrivacyProtectionPolicy;
     privacyProtectionSecretTerms?: readonly string[];
     /** 本次请求的界面语言，仅用于本地服务稳定失败文案。 */

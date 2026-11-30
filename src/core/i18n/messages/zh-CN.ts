@@ -31,6 +31,7 @@ import {localTranslationChineseMessages} from './localTranslation';
 
 import {personalCorrectionChineseMessages} from './personalCorrections';
 import {task7ChineseMessages} from './task7Features';
+import {privateTranslationChineseMessages} from './privateTranslation';
 import {toolbarActionChineseMessages} from './toolbarAction';
 import {inputWritingChineseMessages} from './inputWriting';
 import {translationLoadingStylesChineseMessages} from './translationLoadingStyles';
@@ -44,6 +45,7 @@ export const zhCNMessages = {
     "toolbar.click.popup": "打开快捷面板",
     "toolbar.click.translate": "翻译 / 显示原文",
     "toolbar.openPopup": "打开快捷面板",
+    ...privateTranslationChineseMessages,
     ...toolbarActionChineseMessages,
     ...inputWritingChineseMessages,
     ...translationLoadingStylesChineseMessages,

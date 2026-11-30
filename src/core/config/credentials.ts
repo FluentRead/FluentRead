@@ -8,6 +8,7 @@
  */
 
 import type { Config } from './model';
+import {normalizePrivateTranslation, type PrivateTranslationConfig} from './privateTranslation';
 import {normalizePrivacyTerms} from '../privacy/policy';
 import {normalizeNativeAsrBaseUrl} from './nativeAsr';
 import {isSensitiveConfigKey} from './sensitiveKeys';
@@ -22,6 +23,7 @@ export const LOCAL_CREDENTIALS_STORAGE_KEY = 'local:credentials' as const;
 export const CREDENTIALS_SCHEMA_VERSION = 1 as const;
 
 export const CONFIG_CREDENTIAL_FIELDS = [
+    'privateTranslation',
     'privacyProtectionSecretTerms',
     'token',
     'apiKeys',
@@ -42,6 +44,7 @@ export type ConfigCredentialField = typeof CONFIG_CREDENTIAL_FIELDS[number];
 export type PublicConfig = Omit<Config, ConfigCredentialField>;
 
 export interface ConfigCredentials {
+    privateTranslation: PrivateTranslationConfig;
     privacyProtectionSecretTerms: string[];
     schemaVersion: typeof CREDENTIALS_SCHEMA_VERSION;
     token: Record<string, string>;
@@ -117,6 +120,7 @@ export function extractConfigCredentials(value: unknown): ConfigCredentials {
     const source = isRecord(value) ? value : {};
     return {
         schemaVersion: CREDENTIALS_SCHEMA_VERSION,
+        privateTranslation: normalizePrivateTranslation(ownCredentialValue(source, 'privateTranslation')),
         privacyProtectionSecretTerms: normalizePrivacyTerms(ownCredentialValue(source, 'privacyProtectionSecretTerms')),
         token: stringMapping(ownCredentialValue(source, 'token')),
         apiKeys: normalizeApiKeys(ownCredentialValue(source, 'apiKeys')),
@@ -144,7 +148,8 @@ export function hasCredentialFields(value: unknown): boolean {
 }
 
 export function hasCredentialData(value: ConfigCredentials): boolean {
-    return value.privacyProtectionSecretTerms.length > 0 || Object.keys(value.token).length > 0
+    return Boolean(value.privateTranslation.enabled || value.privateTranslation.service || value.privateTranslation.model)
+        || value.privacyProtectionSecretTerms.length > 0 || Object.keys(value.token).length > 0
         || Object.keys(value.apiKeys).length > 0
         || Object.keys(value.secret).length > 0
         || Object.keys(value.customHeaders).length > 0

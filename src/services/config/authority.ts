@@ -377,6 +377,7 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
         const latest = latestCredentials
             ? normalizeConfig(mergeConfigCredentials(latestPublic, latestCredentials))
             : latestPublic;
+        if (trustedCredentialStorageContext && !latestCredentials) latest.privateTranslation = unavailablePrivateRoute();
         if (latestStored) {
             persistedConfigRevision = getStoredConfigRevision(latestStored);
             const operations = parsePersistedCountOperations(latestStored);
@@ -392,6 +393,12 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
         rememberCommittedConfig(latest);
         applyConfig(latest);
         registerCredentialWatch();
+    }
+
+    // 当可信存储读取失败时无法证明专用模式已关闭。只在内存中拒绝私密/未知请求，
+    // 不猜测连接、不写回占位配置，已确认的普通标签页仍可使用原有路由。
+    function unavailablePrivateRoute(): Config['privateTranslation'] {
+        return {enabled: true, service: '', model: ''};
     }
 
     async function initializeConfig(attempt = 0): Promise<void> {
@@ -481,12 +488,17 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
             // 上一版可能在非原子 userscript 写入中留下“session 新、local 旧”的
             // 双副本；旧策略字段仍在时让 session 胜出。完成升级并删除该字段后，
             // local:credentials 才是唯一权威，残留 session 不得回滚新凭据。
-            const activeCredentials = legacyCredentialPolicyPresent && sessionCredentials
+            let activeCredentials = legacyCredentialPolicyPresent && sessionCredentials
                 ? sessionCredentials
                 : localCredentials
                 || sessionCredentials
                 || legacyCredentials
                 || extractConfigCredentials({});
+            // 旧试用版把无痕路由留在公开字段，已存在的旧凭据记录并不表示用户关闭了它。
+            if (parsed && Object.hasOwn(parsed, 'privateTranslation') && legacyCredentials
+                && !(isConfigRecord(localCredentialsValue) && Object.hasOwn(localCredentialsValue, 'privateTranslation'))) {
+                activeCredentials = {...activeCredentials, privateTranslation: legacyCredentials.privateTranslation};
+            }
             if (storedValueRevision !== storageRevision
                 || storedCredentialsRevision !== credentialWatchSequence) {
                 if (attempt === 0) return initializeConfig(1);
@@ -571,6 +583,7 @@ export function createConfigAuthority(dependencies: ConfigAuthorityDependencies)
             // 用户状态回滚到默认值。若连公开配置也无法读取，才使用安全默认配置。
             console.error('[FluentRead] 配置读取或安全迁移失败，保留已读取的公开配置', error);
             const fallback = safePublicConfig ?? new Config();
+            if (trustedCredentialStorageContext) fallback.privateTranslation = unavailablePrivateRoute();
             initialized = true;
             lastPersistedSerialized = safePublicConfig ? serializeConfig(fallback) : '';
             rememberCommittedConfig(fallback);

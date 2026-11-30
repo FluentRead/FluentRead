@@ -36,6 +36,7 @@ import {localTranslationEnglishMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {privateTranslationMessages} from './privateTranslation';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -49,6 +50,7 @@ export const enUSMessages = {
     "toolbar.click.popup": "Open quick panel",
     "toolbar.click.translate": "Translate / Restore",
     "toolbar.openPopup": "Open quick panel",
+    ...privateTranslationMessages['en-US'],
     ...toolbarActionMessages['en-US'],
     ...inputWritingMessages['en-US'],
     ...translationLoadingStylesMessages['en-US'],

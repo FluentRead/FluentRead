@@ -73,7 +73,7 @@ describe('Google Drive 完整快照和安全合并', () => {
     it('保留全部指定凭据及请求体/URL 鉴权，省略本机统计和迁移状态', () => {
         const fixture = complete({customOpenAIProviders: [{id: 'custom:fixture', name: 'Fixture', endpoint: 'https://fixture.invalid/v1', models: ['fixture-model']}], token: {openai: 'fixture-key'}, customHeaders: {'custom:fixture': '{"Authorization":"fixture-header"}'}, customBody: {openai: '{"auth":"fixture-body"}'}, proxy: {openai: 'https://fixture.invalid/?token=fixture-query'}, extra: {oauth: 'fixture-oauth'}, key: 'fixture-scalar', count: 10});
         expect(fixture).toMatchObject({customOpenAIProviders: [{id: 'custom:fixture', name: 'Fixture', endpoint: 'https://fixture.invalid/v1', models: ['fixture-model']}], token: {openai: 'fixture-key'}, customHeaders: {'custom:fixture': '{"Authorization":"fixture-header"}'}, customBody: {openai: '{"auth":"fixture-body"}'}, proxy: {openai: 'https://fixture.invalid/?token=fixture-query'}, extra: {oauth: 'fixture-oauth'}, key: 'fixture-scalar'});
-        for (const field of CONFIG_CREDENTIAL_FIELDS) expect(Object.hasOwn(fixture, field)).toBe(true);
+        for (const field of CONFIG_CREDENTIAL_FIELDS) expect(Object.hasOwn(fixture, field)).toBe(field !== 'privateTranslation');
         for (const field of ['count', 'persistCredentials', 'uiLanguageSetupCompleted', 'videoServiceDefaultMigrated']) expect(fixture).not.toHaveProperty(field);
         expect(parseDriveSyncPayload(driveSyncPayload(fixture))).toEqual(fixture);
     });

@@ -1853,6 +1853,18 @@ describe('统一配置存储', () => {
         expect(storageState.get('local:config')).toEqual(persisted);
     });
 
+    it('迁移旧试用版无痕关联到可信凭据存储，网页不会得到该选择', async () => {
+        const route = {enabled: true, service: 'openai', model: 'migration-only-model'};
+        const store = await loadConfigModule({...storedConfig, privateTranslation: route}, {localCredentials: {token: {}}});
+        await store.configReady;
+        expect(store.config.privateTranslation).toEqual(route);
+        expect(storageState.get('local:config')).not.toHaveProperty('privateTranslation');
+        expect(storageState.get('local:credentials')).toHaveProperty('privateTranslation', route);
+        const content = await loadConfigModule(storageState.get('local:config'), {trusted: false, localCredentials: {privateTranslation: route}});
+        await content.configReady;
+        expect(content.config.privateTranslation).toEqual({enabled: false, service: '', model: ''});
+    });
+
     it('凭据载体读取失败时保留已读取的公开配置并禁止覆盖旧存储', async () => {
         const secret = 'unread-local-credential-secret';
         const persisted = {
@@ -1865,7 +1877,7 @@ describe('统一配置存储', () => {
         const configStore = await loadConfigModule(persisted, {failLocalCredentialRead: true});
 
         await expect(configStore.configReady).resolves.toBeUndefined();
-        expect(configStore.config).toMatchObject({to: 'ja', count: 21});
+        expect(configStore.config).toMatchObject({to: 'ja', count: 21, privateTranslation: {enabled: true, service: '', model: ''}});
         expect(configStore.config.token).toEqual({});
         await expect(configStore.prepareHydratedConfigForExport())
             .rejects.toThrow('配置或凭据安全水合未完成，无法导出完整备份');

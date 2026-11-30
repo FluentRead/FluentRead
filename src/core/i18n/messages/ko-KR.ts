@@ -35,6 +35,7 @@ import {localTranslationKoreanMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {privateTranslationMessages} from './privateTranslation';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -48,6 +49,7 @@ export const koKRMessages = {
     "toolbar.click.popup": "빠른 패널 열기",
     "toolbar.click.translate": "번역 / 원문 보기",
     "toolbar.openPopup": "빠른 패널 열기",
+    ...privateTranslationMessages['ko-KR'],
     ...toolbarActionMessages['ko-KR'],
     ...inputWritingMessages['ko-KR'],
     ...translationLoadingStylesMessages['ko-KR'],

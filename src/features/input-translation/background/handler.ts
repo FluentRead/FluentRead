@@ -26,6 +26,7 @@ import {
     attachTranslationRequestControl,
     createTranslationProviderConfigSnapshot,
 } from '@/src/services/translation/requestSnapshot';
+import {selectPrivateTranslationRoute} from '@/src/services/translation/privateRouting';
 import type {TranslationRequestControl, TranslationSingleRequestMessage} from '@/src/services/translation/types';
 export const INPUT_BOX_TRANSLATION_MESSAGE_TYPE = 'inputBoxTranslation' as const;
 
@@ -139,13 +140,16 @@ export function createInputBoxTranslationRequest(
     text: string,
     targetLanguage: string,
     requestTimeoutMs?: number,
+    privacyContext: ReturnType<typeof translationPrivacyContext> = {},
 ): TranslationSingleRequestMessage {
-    const service = normalizeInputBoxTranslationService(
+    // 提示词必须绑定最终服务，包括从普通机翻切换到无痕 AI 的情况。
+    const route = selectPrivateTranslationRoute(current, privacyContext.privateContext);
+    const service = route?.service || normalizeInputBoxTranslationService(
         current.inputBoxTranslationService,
         current.customOpenAIProviders,
         current.compositeTranslationProviders,
     ) || current.service;
-    const model = normalizeInputBoxTranslationModel(current.inputBoxTranslationModel);
+    const model = route?.model || normalizeInputBoxTranslationModel(current.inputBoxTranslationModel);
     const configuredModel = resolveConfiguredModel(current.model[service], current.customModel[service]);
     const effectiveModel = model || configuredModel;
     const promptServices: string[] = [];
@@ -183,7 +187,7 @@ export function createInputBoxTranslationRequest(
         current.compositeTranslationProviders,
         current.disabledTranslationServices,
     ) ? normalizeAiRequestTimeoutMs(snapshot.aiRequestTimeoutMs) : 45_000;
-    return attachTranslationProviderConfig({
+    return attachTranslationGlossaryContext(attachTranslationProviderConfig({
         origin: text,
         sourceLanguage: 'auto',
         targetLanguage,
@@ -193,7 +197,7 @@ export function createInputBoxTranslationRequest(
         ...(servicesType.isUseModel(service) && model ? {modelOverride: model} : {}),
         useCache: current.useCache,
         requestTimeoutMs: Math.min(configuredTimeoutMs, requestTimeoutMs ?? configuredTimeoutMs),
-    }, snapshot);
+    }, snapshot), privacyContext);
 }
 
 /** 创建输入框翻译 handler；服务、模型、提示词和凭据均由后台配置快照决定。 */
@@ -213,8 +217,7 @@ export function createInputBoxTranslationHandler(
                 const signal = control?.signal;
                 await waitForReady(dependencies.ready, signal);
                 // 步骤 2：服务、模型、提示词和凭据均从配置读取，并在 provider await 前冻结。
-                const request = createInputBoxTranslationRequest(dependencies.getConfig(), text, targetLanguage, requestTimeoutMs);
-                attachTranslationGlossaryContext(request, privacyContext);
+                const request = createInputBoxTranslationRequest(dependencies.getConfig(), text, targetLanguage, requestTimeoutMs, privacyContext);
                 if (control) attachTranslationRequestControl(request, control);
                 if (shouldSkipTranslationForTarget(request.origin, targetLanguage)) {
                     throwIfAborted(signal);

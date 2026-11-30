@@ -1,0 +1,10 @@
+# Private-window translation model
+
+In **Settings → General → Private browsing translation model**, choose OpenAI or a configured custom OpenAI-compatible service, then enter the exact model ID. The switch is off by default. Turning it off preserves your selection. Editing it does not call a provider.
+
+- **Ordinary tabs** keep their usual translation service, model and feature prompts. **Private tabs** use the selected connection’s endpoint, credentials and request limits. Create a separate connection if the private model needs its own credentials.
+- The background uses the browser’s tab metadata, not privacy flags in a message. When the switch is on, a request without a known tab identity fails before contacting either service. Userscripts cannot establish this identity. If private-route storage cannot be read, an ordinary tab can continue but private and unidentified requests cannot guess a route.
+- A disabled or deleted service, missing model or required credentials, nonempty custom request body, or model ID that would be rewritten causes an error. An unavailable private model never retries through the ordinary service. Changes after a request obtains its configuration snapshot affect only subsequent requests.
+- Recognized private requests do not read or write shared translations or page summaries, or record translation statistics/model usage, even when the switch is off. The private-route selection is stored locally with credentials; content scripts, configuration history, local exports and cloud configuration backups do not receive that selection. Restoring a backup preserves the local selection. A separately configured **connection** is still subject to the existing connection-backup options.
+
+This applies to text routed through the shared translator with a trusted sender, including input-box translation. It is not a device-wide privacy switch: independent reading, writing, dictionary, voice and OCR services are outside its scope. Enable private-window permission in the browser and review your provider’s data-retention policy. Sending text to a private model is still sending it to that provider.

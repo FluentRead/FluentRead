@@ -33,6 +33,7 @@ import {translationStatsTraditionalChineseMessages} from './translationStats';
 import {localTranslationTraditionalChineseMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {privateTranslationMessages} from './privateTranslation';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -58,6 +59,7 @@ export const zhTWMessages = {
     "toolbar.click.popup": "開啟快捷面板",
     "toolbar.click.translate": "翻譯 / 顯示原文",
     "toolbar.openPopup": "開啟快捷面板",
+    ...privateTranslationMessages['zh-TW'],
     ...toolbarActionMessages['zh-TW'],
     ...inputWritingMessages['zh-TW'],
     ...translationLoadingStylesMessages['zh-TW'],

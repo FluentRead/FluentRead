@@ -78,6 +78,7 @@
       </SettingsItem>
       <ToolbarClickSetting v-if="ToolbarClickSetting" :config="config" />
     </SettingsGroup>
+    <PrivateTranslationSettings v-if="showPrivateTranslation || config.privateTranslation?.enabled" :config="config" :service-options="availableServiceOptions" :active="viewActive && props.activeSection === 'settings-general'" />
     <FeatureServiceSettings id="feature-services" data-settings-anchor="services" :data-settings-anchor-label="t('featureServices.assignments')" :active="viewActive && props.activeSection === 'settings-general'" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" />
     <ScenarioPresetsSettings v-if="ScenarioPresetsSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
     <CommandPaletteSettings v-if="CommandPaletteSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
@@ -656,6 +657,8 @@ const CustomHotkeyInput = defineAsyncComponent(() => import('@/src/ui/components
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import UiLanguageSelector from '@/src/ui/components/UiLanguageSelector.vue';
 import FeatureServiceSettings from './FeatureServiceSettings.vue';
+const showPrivateTranslation = import.meta.env.BROWSER !== 'userscript';
+const PrivateTranslationSettings = defineAsyncComponent(() => import('./PrivateTranslationSettings.vue'));
 import { hasSavedServiceConfiguration } from '@/src/ui/view-model/serviceLibrary';
 import {getServiceCredentialGuide, getServiceWebsite} from '@/src/ui/view-model/serviceCatalog';
 const ServiceCatalog = defineAsyncComponent(() => import('./services/ServiceCatalog.vue'));

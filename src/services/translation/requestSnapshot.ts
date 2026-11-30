@@ -15,6 +15,7 @@ import {
     TRANSLATION_REQUEST_SCHEDULER,
     TRANSLATION_GLOSSARY_CONTEXT,
     TRANSLATION_IMAGE_INPUT,
+    TRANSLATION_ALLOW_PRIVACY_IMAGE_INPUT,
     type TrustedTranslationGlossaryContext,
     type TranslationModelUsageObserver,
     type TranslationRouteObservation,
@@ -127,6 +128,23 @@ export function getTranslationImageInput(message: unknown): string | undefined {
     return typeof image === 'string' && match !== null && match[2].length % 4 !== 1 && image.length <= MAX_TRANSLATION_IMAGE_INPUT_LENGTH
         ? image
         : undefined;
+}
+
+/** 仅由后台受信入口为用户主动发起的圈选视觉识图与模型识图探测豁免原图隐私拦截。 */
+export function allowPrivacyImageInput<T extends object>(message: T): T {
+    Object.defineProperty(message, TRANSLATION_ALLOW_PRIVACY_IMAGE_INPUT, {
+        value: true,
+        // Symbol 属性不会进入 JSON/runtime 字段；保持可枚举只为后台对象展开时继续携带。
+        enumerable: true,
+        configurable: false,
+        writable: false,
+    });
+    return message;
+}
+
+export function isPrivacyImageInputAllowed(message: unknown): boolean {
+    return Boolean(message && typeof message === 'object'
+        && (message as {[TRANSLATION_ALLOW_PRIVACY_IMAGE_INPUT]?: unknown})[TRANSLATION_ALLOW_PRIVACY_IMAGE_INPUT] === true);
 }
 
 /** 只解释后台的 sender 与平台上下文，未知来源保留未知；不读取 payload 的自报隐私字段。 */

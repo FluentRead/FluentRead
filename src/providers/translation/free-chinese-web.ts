@@ -6,7 +6,7 @@
  */
 import {aesEcbDecryptBase64Utf8, aesEcbEncryptUtf8Base64, md5Hex} from '@/src/shared/crypto/lightCrypto';
 import {translateFreeTextChunks} from './freeTextChunks';
-import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
+import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {detectChineseScript} from '@/src/core/language/detect';
 import {identifyTextLanguage} from '@/src/core/language/identify';
 import {segmentScriptWords} from '@/src/core/language/scripts';
@@ -59,8 +59,11 @@ function hasUnsupportedAutoScript(text: string): boolean {
     );
 }
 
-function ensureLanguage(value: string, target: boolean, text: string): string {
-    const normalized = normalizeChineseLanguageCode(value);
+function normalizeChineseWebLanguage(value: string): string {
+    return value.trim().toLowerCase() === 'auto' ? 'auto' : normalizeLanguageCode(value);
+}
+
+function ensureLanguage(normalized: string, target: boolean, text: string): string {
     if (normalized === 'auto') {
         const script = detectChineseScript(text);
         if (script === 'Hans') return target ? 'en' : 'zh-CHS';
@@ -81,11 +84,13 @@ function ensureLanguage(value: string, target: boolean, text: string): string {
 }
 
 function direction(source: string, target: string, slots: readonly string[]): {from: string; to: string} {
+    const normalizedSource = normalizeChineseWebLanguage(source);
+    const normalizedTarget = normalizeChineseWebLanguage(target);
     // 所有槽在第一次请求之前检查，避免前面的英文槽掩盖后面的明确外语正文。
-    if (source === 'auto') for (const slot of slots) ensureLanguage(source, false, slot);
+    if (normalizedSource === 'auto') for (const slot of slots) ensureLanguage(normalizedSource, false, slot);
     const text = slots.join('\n');
-    const from = ensureLanguage(source, false, text);
-    const to = ensureLanguage(target, true, text);
+    const from = ensureLanguage(normalizedSource, false, text);
+    const to = ensureLanguage(normalizedTarget, true, text);
     if (from === to) throw failure('免费网页翻译不支持相同语言方向', 'request', 400);
     return {from, to};
 }

@@ -520,6 +520,28 @@ describe('配置差异预览', () => {
             after: '黑金典藏',
         });
 
+        expect(configDiffFieldLabel('interfaceSkinMode')).toBe('皮肤切换方式');
+        const skinModeResult = buildConfigDiff(
+            {interfaceSkinMode: 'fixed'},
+            {interfaceSkinMode: 'random-daily'},
+        );
+        expect(group(skinModeResult, 'general')?.changes).toContainEqual({
+            key: 'interfaceSkinMode',
+            label: '皮肤切换方式',
+            before: '固定皮肤',
+            after: '每日随机',
+        });
+        const skinModeEachResult = buildConfigDiff(
+            {interfaceSkinMode: 'random-daily'},
+            {interfaceSkinMode: 'random-each'},
+        );
+        expect(group(skinModeEachResult, 'general')?.changes).toContainEqual({
+            key: 'interfaceSkinMode',
+            label: '皮肤切换方式',
+            before: '每日随机',
+            after: '每次随机',
+        });
+
         const malformed = buildConfigDiff(
             {interfaceVisibility: true},
             {interfaceVisibility: false},

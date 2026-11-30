@@ -7,7 +7,7 @@
  */
 import {selectChangedTranslations, type OcrLine} from '@/src/features/image-translation/core';
 import type {ImageViewport} from '@/src/shared/image/types';
-import type {AreaTranslationSelection, AreaRecognitionResult} from '@/src/features/area-translation/protocol';
+import {assembleAreaOcrLines, type AreaTranslationSelection, type AreaRecognitionResult} from '@/src/features/area-translation/protocol';
 import {getInpaintDirtyRects, imageMaskBoxIntersects, inpaintTextRegions} from './inpainting';
 import {
     proposeImageMattePage,
@@ -68,7 +68,7 @@ import {mangaMaskBoxes, mangaMaskBoxIntersects, createMangaMaskFontResolver, man
 import {
     checkImageCancellation,
     cropAreaInOffscreen,
-    cropImage,
+    cropImageWithDimensions,
     loadImage,
     reportProgress,
     throwIfImageOperationAborted,
@@ -735,10 +735,14 @@ export async function translateAreaInOffscreen(
     inferenceBackend?: 'auto' | 'cpu',
 ): Promise<AreaRecognitionResult> {
     if (inferenceBackend !== undefined) mangaInferenceClient.setBackend(inferenceBackend);
-    const croppedImage = await cropImage(image, selection, signal);
+    const cropped = await cropImageWithDimensions(image, selection, signal);
     throwIfImageOperationAborted(signal);
-    const lines = await recognizeImage(croppedImage, sourceLanguage, signal, {profile: 'area'});
+    const recognized = await recognizeImage(cropped.image, sourceLanguage, signal, {
+        profile: 'area',
+        dimensions: {width: cropped.width, height: cropped.height},
+    });
     throwIfImageOperationAborted(signal);
+    const lines = assembleAreaOcrLines(recognized, sourceLanguage, {groupParagraphs: groupImageParagraphs});
     if (lines.length === 0) throw new Error('没有识别到圈选区域文字');
-    return {image: croppedImage, lines};
+    return {image: cropped.image, lines};
 }

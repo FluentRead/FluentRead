@@ -11,7 +11,13 @@ import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {createUiI18nPlugin} from '@/src/ui/i18n'
 import {config, configReady, getConfigHydrationStatus} from '@/src/services/config/store'
 import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles'
-import {applyInterfaceSkin, applyInterfaceTheme, persistPopupStartupAppearance, prepareInterfaceFont} from '@/src/ui/interfaceAppearance'
+import {
+  applyInterfaceSkin,
+  applyInterfaceTheme,
+  persistPopupStartupAppearance,
+  prepareInterfaceFont,
+  resolveRuntimeInterfaceSkin,
+} from '@/src/ui/interfaceAppearance'
 
 /** Popup 的唯一组装入口：配置就绪后才创建界面，避免默认布局先绘制。 */
 export async function mountPreparedPopupApp(selector: string): Promise<void> {
@@ -112,7 +118,8 @@ export async function mountPreparedPopupApp(selector: string): Promise<void> {
     if (exited) return;
     if (getConfigHydrationStatus() !== 'ready') throw new Error('Popup configuration is not ready');
     const applyPreMountAppearance = () => {
-      applyInterfaceSkin(config.interfaceSkin);
+      const resolvedSkin = resolveRuntimeInterfaceSkin(config.interfaceSkin, config.interfaceSkinMode);
+      applyInterfaceSkin(resolvedSkin);
       if (config.theme === 'dark' || config.theme === 'light') {
         applyInterfaceTheme(config.theme === 'dark');
       } else if (root.dataset.fluentreadStartupTheme === '1') {
@@ -124,7 +131,7 @@ export async function mountPreparedPopupApp(selector: string): Promise<void> {
       }
       delete root.dataset.fluentreadStartupTheme;
       root.style.removeProperty('--popup-startup-bg');
-      persistPopupStartupAppearance(config.interfaceSkin, config.theme);
+      persistPopupStartupAppearance(resolvedSkin, config.theme, config.interfaceSkinMode);
     };
     applyPreMountAppearance();
     let preparedLanguage: typeof config.uiLanguage | undefined;

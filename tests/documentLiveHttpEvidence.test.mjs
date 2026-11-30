@@ -99,10 +99,10 @@ test('序列化多段放在一个 HTTP 文本槽时只标 serializedSingle，不
 });
 
 test('非原生 scalar 中的片段数组不变成多槽 HTTP，未解码加密结果明确 unknown', () => {
-  const req = request('https://transmart.qq.com/api/imt', JSON.stringify({source: {text_list: ['Only one']}}));
+  const req = request('https://translate.yandex.net/api/v1/tr.json/translate?target_lang=zh&text=Only+one', '');
   assert.equal(req.classification, 'scalar'); assert.equal(req.slots.length, 1);
-  assert.deepEqual(decodeResponse(req, {auto_translation: ['第一句', '第二句']}).slots, [{id: '0', text: '第一句第二句'}]);
-  assert.equal(request('https://transmart.qq.com/api/imt', JSON.stringify({source: {text_list: ['First', 'Second']}})).classification, 'unknown');
+  assert.deepEqual(decodeResponse(req, {text: ['第一句', '第二句']}).slots, [{id: '0', text: '第一句第二句'}]);
+  assert.equal(request('https://translate.yandex.net/api/v1/tr.json/translate?target_lang=zh&text=First&text=Second', '').classification, 'unknown');
   const encrypted = request('https://ifanyi.iciba.com/index.php?c=trans&m=fyV2', 'q=Only+one');
   assert.equal(encrypted.classification, 'scalar'); assert.equal(decodeResponse(encrypted, {content: 'ciphertext'}).complete, false);
   const volc = request('https://translate.volcengine.com/crx/translate/v1/', JSON.stringify({text: 'Only one'}));

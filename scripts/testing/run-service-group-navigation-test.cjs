@@ -149,7 +149,7 @@ async function main() {
 
     // 在搜索结果里点击已选中的服务，清空搜索后它所在的分组保持展开。
     await toggle('machine-services').click();
-    await search.fill('免费翻译服务');
+    await search.fill('免费翻译服务组合');
     await catalog.locator('[data-service-value="freeTranslation"]').click();
     await search.fill('');
     await expect('点击已选中的服务会展开其所在分组', state => Object.keys(state.groups).length === sections.length

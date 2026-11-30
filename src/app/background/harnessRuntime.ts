@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/harnessRuntime.ts
  * 文件职责：把阅读卡后台处理器组装到扩展配置、Harness 服务和浏览器标签页生命周期。
- * 主要内容：绑定流式端口、本机三十天会话、长期记忆管理与清理闹钟；使用统一有效模型身份识别配置变化，包含B站匿名服务固定模型；配置停用、记忆变更、网站禁用及标签导航时取消请求，记忆管理同时使在途写作失效。
+ * 主要内容：绑定流式端口、本机三十天会话、长期记忆管理与清理闹钟；使用统一有效模型身份识别配置变化，包含B站匿名服务固定模型；等待 configReady 完成水合后再建立配置基线并订阅变更且忽略注册时的同步初始回声，避免 MV3 冷启动水合误取消首个在途阅读请求；仅在页面开始加载或 origin+pathname 实际变化时取消标签任务，忽略同页查询参数或哈希变更；配置停用、记忆变更、网站禁用时取消请求，记忆管理同时使在途写作失效。
  * 模块边界：这是应用组合根，不实现选区、消息校验、会话或模型协议；对应规则和异步所有权由 reading-assistant/background 及 services/harness 验证。
  */
 import browser from 'webextension-polyfill';
@@ -23,7 +23,23 @@ import type {Config} from '@/src/core/config/model';
 import {resolveHarnessModel} from '@/src/core/config/harness';
 import {getHarnessModelInputKey} from '@/src/services/harness/modelGateway';
 
+function routeKey(url: string): string {
+    try {
+        const parsed = new URL(url);
+        return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+        return url;
+    }
+}
+
 export function installHarnessBackgroundRuntime(cancelWriting?: () => void): BackgroundMessageHandler<{sender?: ReadingSender}> {
+    const tabRoutes = new Map<number, string>();
+    const rememberTabRoute = (sender?: ReadingSender) => {
+        const tab = sender?.tab;
+        if (typeof tab?.id !== 'number') return;
+        const currentUrl = tab.url ?? sender!.url;
+        if (currentUrl) tabRoutes.set(tab.id, routeKey(currentUrl));
+    };
     const runtime = createHarnessRuntime(() => config, () => {
         const generation = getModelUsageRepository().captureGeneration();
         return event => { void getModelUsageRepository().recordMany([event], generation).catch(() => undefined); };
@@ -36,6 +52,7 @@ export function installHarnessBackgroundRuntime(cancelWriting?: () => void): Bac
     };
     const conversation = createHarnessConversationRuntime({runtime, store: harnessSessionRepository, preferences: () => config.harness});
     const ready = Promise.all([configReady, browser.extension.inIncognitoContext ? undefined : harnessSessionRepository.recoverInterrupted().catch(() => undefined)]);
+    void ready.catch(() => undefined);
     const handler = createReadingAssistantHandler({
         extensionId: browser.runtime.id,
         ready,
@@ -55,7 +72,10 @@ export function installHarnessBackgroundRuntime(cancelWriting?: () => void): Bac
             || isExtensionDisabledOnSite(sender.tab?.url || '', config.disabledExtensionDomains) ? '当前网站已禁用扩展' : undefined,
         cancelActive: () => { handler.cancelAll(); cancelWriting?.(); },
     });
-    browser.runtime.onConnect.addListener(port => attachReadingStreamPort(port, handler));
+    browser.runtime.onConnect.addListener(port => {
+        rememberTabRoute(port.sender);
+        attachReadingStreamPort(port, handler);
+    });
     const prune = () => { if (!browser.extension.inIncognitoContext) void harnessSessionRepository.prune().catch(() => undefined); };
     prune();
     const alarms = browser.alarms;
@@ -74,21 +94,45 @@ export function installHarnessBackgroundRuntime(cancelWriting?: () => void): Bac
             {...next.harness, service: undefined, model: undefined, trigger: undefined, customHotkey: undefined, hoverDelay: undefined, defaultAction: undefined},
             getHarnessModelInputKey(next, service, model)]);
     };
-    let preferencesKey = configurationKey(config);
-    subscribeConfig(next => {
-        const nextKey = configurationKey(next);
-        if (nextKey !== preferencesKey) handler.cancelAll();
-        preferencesKey = nextKey;
-        handler.cancelDisallowed();
+    void configReady.then(() => {
+        let preferencesKey = configurationKey(config);
+        let syncing = true;
+        subscribeConfig(next => {
+            const nextKey = configurationKey(next);
+            if (syncing) {
+                preferencesKey = nextKey;
+                return;
+            }
+            if (nextKey !== preferencesKey) handler.cancelAll();
+            preferencesKey = nextKey;
+            handler.cancelDisallowed();
+        });
+        syncing = false;
+    }).catch(() => undefined);
+    browser.tabs.onRemoved.addListener(tabId => {
+        tabRoutes.delete(tabId);
+        handler.cancelTab(tabId);
     });
-    browser.tabs.onRemoved.addListener(tabId => handler.cancelTab(tabId));
     browser.tabs.onUpdated.addListener((tabId, change) => {
-        if (change.status === 'loading' || change.url) handler.cancelTab(tabId);
+        if (change.status === 'loading') {
+            if (change.url) tabRoutes.set(tabId, routeKey(change.url));
+            handler.cancelTab(tabId);
+            return;
+        }
+        if (change.url) {
+            const nextRoute = routeKey(change.url);
+            const prevRoute = tabRoutes.get(tabId);
+            tabRoutes.set(tabId, nextRoute);
+            if (prevRoute === undefined || prevRoute !== nextRoute) {
+                handler.cancelTab(tabId);
+            }
+        }
     });
     return {type: 'fluentReadHarness', handle: (message, context) => {
         const sender = context.sender ?? {};
         if (message && typeof message === 'object' && 'action' in message && typeof message.action === 'string' && message.action.startsWith('sessions-')) return sessions(message, sender);
         if (message && typeof message === 'object' && 'action' in message && typeof message.action === 'string' && message.action.startsWith('memory-')) return memories(message, sender);
+        rememberTabRoute(sender);
         return handler.handle(message, sender);
     }};
 }

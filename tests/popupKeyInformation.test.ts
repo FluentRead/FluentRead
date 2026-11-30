@@ -59,12 +59,12 @@ vi.mock('@/src/services/config/store', () => ({get config() {return config;}, co
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({language, bundleRevision,
   t: (key: string, params?: Parameters<typeof translate>[2]) => translate(key, language.value, params),
   translateLegacy: (text: string) => translateLegacyText(text, language.value)})}));
-vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceFont() {}, applyInterfaceSkin() {}, persistPopupStartupAppearance() {}}));
+vi.mock('@/src/ui/interfaceAppearance', () => ({applyInterfaceFont() {}, applyInterfaceSkin() {}, persistPopupStartupAppearance() {}, resolveRuntimeInterfaceSkin: (skin: unknown) => skin || 'default'}));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {browser: 'chrome', areaTranslation: true, imageTranslation: true}}));
 vi.mock('@element-plus/icons-vue', () => ({Setting: {render: () => null}}));
 vi.mock('element-plus/es/components/tooltip/index', () => ({ElTooltip: {inheritAttrs: false,
-  setup(_: unknown, {slots, expose}: any) {expose({onClose() {}, hide() {}});return () => [slots.default?.(),
-    slots.content ? runtime.h('span', {'data-tooltip-content': 'true', hidden: true}, slots.content()) : null];}}}));
+  setup(_: unknown, {attrs, slots, expose}: any) {expose({onClose() {}, hide() {}});return () => [slots.default?.(),
+    slots.content ? runtime.h('span', {'data-tooltip-content': 'true', 'data-tooltip-disabled': String(Boolean(attrs.disabled)), hidden: true}, slots.content()) : null];}}}));
 vi.mock('@/src/app/popup/PopupDrawer', () => ({__esModule: true, default: {setup(_: unknown, {attrs, slots}: any) {
   return () => attrs.modelValue || attrs['model-value'] ? runtime.h('div', {class: 'drawer-port'}, slots.default?.()) : null;}}}));
 vi.mock('@/src/app/popup/PopupServices.vue', () => ({__esModule: true, default: {emits: ['close'], setup(_: unknown, {emit}: any) {
@@ -437,6 +437,87 @@ describe('Popup 首页关键信息', () => {
     await settle();expect(order()).toEqual(['siteRule', 'translation', 'quickFeatures', 'footer']);
     expect(document.querySelector('[data-popup-module="siteRule"]')?.closest('.hero-card')).toBeNull();
     expect(document.querySelectorAll('[data-testid="page-translation"]')).toHaveLength(1);
+  });
+
+  it('插件关闭、站点禁用或浮层打开时抑制冗余悬停提示，同时保留无障碍名称与站点仅译文说明', async () => {
+    vi.stubGlobal('chrome', {sidePanel: {open: vi.fn(), setOptions: vi.fn(), getOptions: vi.fn()}});
+    await mount();
+    const version = () => document.querySelector<HTMLElement>('[data-testid="popup-version"]')!;
+    const pageButton = () => document.querySelector<HTMLButtonElement>('[data-testid="page-translation"]')!;
+    const sectionButton = () => document.querySelector<HTMLButtonElement>('[data-testid="section-translation"]')!;
+    const displayButton = () => document.querySelector<HTMLButtonElement>('[data-testid="popup-display-mode"]')!;
+    const featureCards = () => [...document.querySelectorAll<HTMLButtonElement>('.feature-card')];
+    const tooltipDisabledOf = (selector: string) => document.querySelector<HTMLElement>(selector)
+      ?.nextElementSibling?.getAttribute('data-tooltip-disabled');
+
+    // Enabled baseline: version has no redundant title; active actions and tooltips are enabled.
+    expect(version().hasAttribute('title')).toBe(false);
+    expect(pageButton().getAttribute('title')).toBe('翻译当前网页 · Alt+T');
+    expect(pageButton().getAttribute('aria-label')).toBe('翻译当前网页');
+    expect(tooltipDisabledOf('[data-testid="section-translation"]')).toBe('false');
+    expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('false');
+    expect(tooltipDisabledOf('[data-testid="page-font-entry"]')).toBe('false');
+    expect(tooltipDisabledOf('.brand-icon-link')).toBe('false');
+    expect(tooltipDisabledOf('[data-testid="sidebar-translation"]')).toBe('false');
+    expect(featureCards().every(card => Boolean(card.getAttribute('title')) && Boolean(card.getAttribute('aria-label')))).toBe(true);
+
+    // Plugin disabled (!config.on): suppress redundant tooltips while keeping aria-label and visible text.
+    publish(next => {next.on = false;});await settle();
+    expect(version().textContent).toContain('插件已关闭');
+    expect(version().hasAttribute('title')).toBe(false);
+    expect(pageButton().hasAttribute('title')).toBe(false);
+    expect(pageButton().getAttribute('aria-label')).toBe('翻译当前网页');
+    expect(tooltipDisabledOf('[data-testid="section-translation"]')).toBe('true');
+    expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('true');
+    expect(tooltipDisabledOf('[data-testid="page-font-entry"]')).toBe('true');
+    expect(featureCards().every(card => !card.hasAttribute('title') && Boolean(card.getAttribute('aria-label')))).toBe(true);
+
+    // Re-enable plugin, disable current site extension: page & section tooltips suppressed, display mode stays enabled.
+    publish(next => {next.on = true;next.disabledExtensionDomains = ['example.test'];});await settle();
+    expect(pageButton().hasAttribute('title')).toBe(false);
+    expect(pageButton().getAttribute('aria-label')).toBe('翻译当前网页');
+    expect(tooltipDisabledOf('[data-testid="section-translation"]')).toBe('true');
+    expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('false');
+    expect(sectionButton().hasAttribute('disabled')).toBe(true);
+
+    // Site-level translation-only rule while plugin is enabled: display-mode button disabled, tooltip stays enabled to explain rule.
+    publish(next => {next.disabledExtensionDomains = [];next.translationOnlyDomains = ['example.test'];});await settle();
+    expect(displayButton().hasAttribute('disabled')).toBe(true);
+    expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('false');
+    expect(pageButton().getAttribute('title')).toBe('翻译当前网页 · Alt+T');
+    expect(tooltipDisabledOf('[data-testid="section-translation"]')).toBe('false');
+
+    // Plugin disabled alongside site translation-only rule: display-mode tooltip suppressed.
+    publish(next => {next.on = false;});await settle();
+    expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('true');
+
+    // Overlay consistency: donation dialog disables header/card tooltips; closing restores them.
+    publish(next => {next.on = true;next.translationOnlyDomains = [];});await settle();
+    document.querySelector<HTMLButtonElement>('.donation-button')!.dispatchEvent(new window.Event('click'));await settle();
+    for (const selector of ['.brand-icon-link', '.donation-button', '[data-testid="sidebar-translation"]',
+      '[data-testid="popup-feature-services"]', '[data-testid="section-translation"]',
+      '[data-testid="page-font-entry"]', '[data-testid="popup-display-mode"]']) {
+      expect(tooltipDisabledOf(selector)).toBe('true');
+    }
+    document.querySelector<HTMLButtonElement>('.donation-close')!.dispatchEvent(new window.Event('click'));await settle();
+    expect(tooltipDisabledOf('.brand-icon-link')).toBe('false');
+    expect(tooltipDisabledOf('[data-testid="sidebar-translation"]')).toBe('false');
+    expect(tooltipDisabledOf('[data-testid="page-font-entry"]')).toBe('false');
+    expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('false');
+
+    // Drawer consistency: opening services drawer disables header/card tooltips too.
+    summary().dispatchEvent(new window.Event('click'));await settle();
+    for (const selector of ['.brand-icon-link', '.donation-button', '[data-testid="sidebar-translation"]',
+      '[data-testid="popup-feature-services"]', '[data-testid="section-translation"]',
+      '[data-testid="page-font-entry"]', '[data-testid="popup-display-mode"]']) {
+      expect(tooltipDisabledOf(selector)).toBe('true');
+    }
+
+    // Sidebar tooltip stays disabled when sidepanel target tab is not ready.
+    app?.unmount();app = undefined;await settle();
+    queryTabs.mockResolvedValue([]);
+    await mount();
+    expect(tooltipDisabledOf('[data-testid="sidebar-translation"]')).toBe('true');
   });
 });
 

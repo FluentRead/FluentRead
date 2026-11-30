@@ -1,0 +1,20 @@
+{
+  "messages": {
+    "settings.interface.skinRandom.modeLabel": "Mode de thème",
+    "settings.interface.skinRandom.fixed": "Thème fixe",
+    "settings.interface.skinRandom.daily": "Aléatoire chaque jour",
+    "settings.interface.skinRandom.each": "Aléatoire à chaque ouverture",
+    "settings.interface.skinRandom.dailyHint": "Change de thème chaque jour sans répétition · Aujourd’hui : {skin}",
+    "settings.interface.skinRandom.eachHint": "Choisit un nouveau thème à chaque ouverture du panneau sans répétition consécutive",
+    "settings.interface.skinRandom.rerollPreview": "Essayer un autre aperçu",
+    "settings.interface.skinRandom.dailyBadge": "Choix du jour",
+    "settings.interface.skinRandom.eachBadge": "Aléatoire",
+    "settings.interface.skinRandom.modeAppliedAnnouncement": "Mode de thème défini sur : {mode}"
+  },
+  "legacy": {
+    "皮肤切换方式": "Mode de thème",
+    "固定皮肤": "Thème fixe",
+    "每日随机": "Aléatoire chaque jour",
+    "每次随机": "Aléatoire à chaque ouverture"
+  }
+}

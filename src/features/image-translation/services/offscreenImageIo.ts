@@ -148,7 +148,17 @@ export async function translateImageTextsInExtension(
     return {translations: response.translations, targetLanguage};
 }
 
-export async function cropImage(dataUrl: string, selection: AreaTranslationSelection, signal?: AbortSignal): Promise<string> {
+export interface CroppedImageResult {
+    image: string;
+    width: number;
+    height: number;
+}
+
+export async function cropImageWithDimensions(
+    dataUrl: string,
+    selection: AreaTranslationSelection,
+    signal?: AbortSignal,
+): Promise<CroppedImageResult> {
     const source = await loadImage(dataUrl, signal);
     let canvas: HTMLCanvasElement | undefined;
     try {
@@ -167,7 +177,7 @@ export async function cropImage(dataUrl: string, selection: AreaTranslationSelec
         source.src = '';
         const image = await encodeImageCanvas(canvas, signal);
         throwIfImageOperationAborted(signal);
-        return image;
+        return {image, width: crop.width, height: crop.height};
     } finally {
         if (canvas) {
             canvas.width = 0;
@@ -175,6 +185,10 @@ export async function cropImage(dataUrl: string, selection: AreaTranslationSelec
         }
         source.src = '';
     }
+}
+
+export async function cropImage(dataUrl: string, selection: AreaTranslationSelection, signal?: AbortSignal): Promise<string> {
+    return (await cropImageWithDimensions(dataUrl, selection, signal)).image;
 }
 
 /** 仅裁剪选区供视觉模型使用；此路径不加载 OCR 语言包，也不执行本地识别。 */

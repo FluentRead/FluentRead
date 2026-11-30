@@ -59,6 +59,11 @@ export function mountAreaTranslator(component: typeof AreaTranslator = AreaTrans
     if (!button) throw new Error(`Missing visible area button: ${text}`);
     dispatch(button, 'click'); await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick();
   };
-  return {...ports, state, document, host, media, dispatch, click, focus: (element: unknown) => {focused = element;},
+  const clickToggle = async (kind: 'source' | 'image' | 'note') => {
+    const button = host.querySelector(`button[data-area-toggle="${kind}"]`);
+    if (!button) throw new Error(`Missing visible area toggle: ${kind}`);
+    dispatch(button, 'click'); await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick();
+  };
+  return {...ports, state, document, host, media, dispatch, click, clickToggle, focus: (element: unknown) => {focused = element;},
     beginSelection: () => (app as any)._instance.exposed.beginSelection(), unmount: () => {app.unmount(); host.remove();}};
 }

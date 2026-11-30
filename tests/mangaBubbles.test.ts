@@ -427,13 +427,16 @@ describe('漫画局部气泡识别边界',()=>{
         const manga=collectMangaRegions({results:page6},'en',1200,1400,'manga').map(region=>region.text);
         expect(manga).toEqual(["HEY, ISN'T THAT GIL, NEXT", "YOU'RE RIGHT! IT'S BEEN A WHILE. LOOKS LIKE HE'S IN A GOOD MOOD...",
             '…IN MOURNING CLOTHES NO LESS','T H A T G I L']);
-        expect(collectMangaRegions({results:page6},'en',1200,1400,'image').map(region=>region.text)).toContain('TH A T GI L');
+        const imageProfile=collectMangaRegions({results:page6},'en',1200,1400,'image').map(region=>region.text);
+        expect(imageProfile).toContain('TH A T GI L');
+        expect(imageProfile).not.toContain('B R I N H T ITS');
+        expect(imageProfile).toContain('T H A T G I L');
 
         const overlappingRealLines=[text('I AM HERE',20,200,100,12),text('WE ARE HERE TODAY',20,200,100,36)];
         expect(collectMangaRegions({results:overlappingRealLines},'en',200,300,'manga').map(region=>region.text))
             .toEqual(['I AM HERE','WE ARE HERE TODAY']);
     });
-    it('字距候选长度或相似度不足以及比较预算耗尽时都保留原文，普通图片不启用漫画过滤',()=>{
+    it('字距候选长度或相似度不足以及比较预算耗尽时都保留原文，普通图片同样过滤重叠字距碎片',()=>{
         const fragment=text('A B C D E F',20,14,120,12),fragmentBubble=box(70,10,20,20);
         const assertRetained=(candidate:any,candidateBubble:ReturnType<typeof box>)=>{
             const page={results:[],bubbles:[{bbox:fragmentBubble,results:[fragment]},{bbox:candidateBubble,results:[candidate]}]};

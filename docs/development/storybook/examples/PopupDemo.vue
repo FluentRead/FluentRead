@@ -36,8 +36,8 @@ const features = [
         <div class="fr-popup-spec-field"><span>目标语言</span><div class="fr-popup-spec-select">简体中文</div></div>
       </div>
       <button type="button" class="fr-popup-spec-provider">
-        <span><small>翻译服务</small><strong>免费翻译服务</strong></span>
-        <ServiceIcon service="freeTranslation" label="免费翻译服务" size="small" />
+        <span><small>翻译服务</small><strong>免费翻译服务组合</strong></span>
+        <ServiceIcon service="freeTranslation" label="免费翻译服务组合" size="small" />
       </button>
       <div class="fr-popup-spec-cta-row">
         <button type="button" class="fr-popup-spec-cta" :class="{ translated }" :aria-pressed="translated" @click="translated = !translated">

@@ -29,7 +29,7 @@ vi.mock('@/src/ui/interfaceAppearance', () => ({
   clearInterfaceFont: (...args: unknown[]) => clear(...args),refreshInterfaceFontAvailability: (...args: unknown[]) => refresh(...args),retryInterfaceFont: (...args: unknown[]) => retry(...args),
 }))
 vi.mock('@/src/features/settings/ui/components/SettingsPanel.vue', () => ({default: {props:['name','active'],setup:(props:any,{slots}:any)=>()=>!props.active||props.active===props.name?runtime.h('section',slots.default?.()):null}}))
-vi.mock('@/src/features/settings/ui/components/SettingsGroup.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
+vi.mock('@/src/features/settings/ui/components/SettingsGroup.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots['heading-extra']?.(), slots.copy?.(), slots.default?.()])}}}))
 vi.mock('@/src/features/settings/ui/components/SettingsItem.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
 vi.mock('@/src/features/settings/ui/components/InterfaceSkinPreview.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
 vi.mock('@/src/features/settings/ui/components/PopupLayoutPreview.vue', () => ({default: {setup(_: unknown, {slots}: any) {return () => runtime.h('div', null, [slots.copy?.(), slots.default?.()])}}}))
@@ -85,7 +85,7 @@ beforeEach(async () => {
   for (const [name,value] of Object.entries({document,window:win,Node:win.Node,Element:win.Element,HTMLElement:win.HTMLElement,Event:win.Event})) vi.stubGlobal(name,value)
   const component = InterfaceSettings as runtime.Component
   const renderer = createTestRenderer()
-  props = runtime.reactive({active: true, config: {interfaceFont: 'inter', interfaceSkin: 'default',
+  props = runtime.reactive({active: true, config: {interfaceFont: 'inter', interfaceSkin: 'default', interfaceSkinMode: 'fixed',
     interfaceVisibility: {popupQuickFeatures: true, popupSiteRule: true, popupFooter: true},
     popupModuleOrder: ['translation', 'siteRule', 'quickFeatures', 'footer'],
     popupQuickFeatureOrder: ['hover', 'selection', 'appearance', 'image', 'document', 'highlight'],
@@ -431,3 +431,191 @@ it('moves layout cards through visible arrow controls and returns to the module 
   await dispatchUi(host.querySelector('[data-dialog-dismiss]')!,'click');expect(host.querySelector('[role="dialog"]')).toBeNull();expect(clear).not.toHaveBeenCalled();
   await dispatchUi(host.querySelector('[data-font="inter"] .interface-font-clear')!,'click');await dispatchUi(host.querySelector('[role="dialog"] button[type="primary"]')!,'click');expect(clear).toHaveBeenCalledOnce();
 });
+
+it('皮肤切换方式支持固定、每日随机与每次随机交互、换一款预览、键盘导航与一键复位', async () => {
+  props.activePanel = 'skin'
+  await settle()
+
+  const modeBtn = (mode: string) => host.querySelector<HTMLButtonElement>(`[data-skin-mode="${mode}"]`)!
+  const modeGroup = host.querySelector<HTMLElement>('.skin-mode-segmented')!
+
+  // 初始为固定皮肤，默认皮肤不显示复位按钮
+  expect(modeBtn('fixed').getAttribute('aria-checked')).toBe('true')
+  expect(host.querySelector('[data-skin-reset]')).toBeNull()
+  expect(host.querySelector('[data-skin-mode-hint]')).toBeNull()
+
+  // 切换到每日随机：无卡片 aria-checked="true"，高亮当日随机卡，显示复位与提示
+  await dispatchUi(modeBtn('random-daily'), 'click')
+  expect(props.config.interfaceSkinMode).toBe('random-daily')
+  expect(modeBtn('random-daily').getAttribute('aria-checked')).toBe('true')
+  expect(host.querySelector('[data-skin-mode-hint="random-daily"]')).not.toBeNull()
+  expect(host.querySelector('[data-skin-reset]')).not.toBeNull()
+  expect(host.querySelectorAll('.interface-skin-option[aria-checked="true"]')).toHaveLength(0)
+  expect(host.querySelectorAll('.interface-skin-option.is-random-current')).toHaveLength(1)
+
+  // 切换到每次随机：显示提示与换一款预览按钮；点击换一款预览只切预览不污染 config.interfaceSkin，并播报 aria-live 公告
+  const savedFixedSkin = props.config.interfaceSkin
+  await dispatchUi(modeBtn('random-each'), 'click')
+  expect(props.config.interfaceSkinMode).toBe('random-each')
+  expect(host.querySelector('[data-skin-mode-hint="random-each"]')).not.toBeNull()
+  const beforeReroll = state.resolvedActiveSkinId
+  await dispatchUi(host.querySelector('[data-skin-reroll]')!, 'click')
+  expect(state.resolvedActiveSkinId).not.toBe(beforeReroll)
+  expect(props.config.interfaceSkin).toBe(savedFixedSkin)
+  const rerolledLabel = interfaceSkinOptions.find(item => item.value === state.resolvedActiveSkinId)!.label
+  expect(state.skinAnnouncement).toBe(`settings.interface.skinStudio.previewing: ${rerolledLabel}`)
+  expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain(rerolledLabel)
+
+  // 随机模式下在皮肤卡片组使用方向键/Home/End 仅移动焦点实时预览，不退出随机模式也不改写固定皮肤；点击/Enter 才提交固定选择
+  const focusSpy = vi.spyOn(win.HTMLElement.prototype, 'focus').mockImplementation(() => {})
+  const skinCards = [...host.querySelectorAll<HTMLButtonElement>('.interface-skin-option')]
+  await dispatchUi(skinCards[0], 'keydown', {key: 'ArrowRight'})
+  expect(props.config.interfaceSkinMode).toBe('random-each')
+  expect(props.config.interfaceSkin).toBe(savedFixedSkin)
+  expect(state.focusedSkinId).toBe(skinCards[1].dataset.skin)
+  expect(focusSpy).toHaveBeenCalled()
+  await dispatchUi(skinCards[1], 'keydown', {key: 'End'})
+  expect(props.config.interfaceSkinMode).toBe('random-each')
+  expect(state.focusedSkinId).toBe(skinCards.at(-1)!.dataset.skin)
+  await dispatchUi(skinCards[1], 'keydown', {key: 'Home'})
+  expect(props.config.interfaceSkinMode).toBe('random-each')
+  expect(state.focusedSkinId).toBe(skinCards[0].dataset.skin)
+
+  // 键盘方向键与 Home/End 在分段控件上切换模式
+  focusSpy.mockClear()
+  await dispatchUi(modeGroup, 'keydown', {key: 'ArrowRight'})
+  expect(props.config.interfaceSkinMode).toBe('fixed')
+  await dispatchUi(modeGroup, 'keydown', {key: 'End'})
+  expect(props.config.interfaceSkinMode).toBe('random-each')
+  await dispatchUi(modeGroup, 'keydown', {key: 'ArrowLeft'})
+  expect(props.config.interfaceSkinMode).toBe('random-daily')
+  await dispatchUi(modeGroup, 'keydown', {key: 'Home'})
+  expect(props.config.interfaceSkinMode).toBe('fixed')
+  await dispatchUi(modeGroup, 'keydown', {key: 'Escape'})
+  expect(props.config.interfaceSkinMode).toBe('fixed')
+  expect(focusSpy).toHaveBeenCalled()
+
+  // 在随机模式下点击具体皮肤卡：选中该皮肤并自动回到固定模式
+  await dispatchUi(modeBtn('random-daily'), 'click')
+  await dispatchUi(host.querySelector('[data-skin="cyber"]')!, 'click')
+  expect(props.config.interfaceSkin).toBe('cyber')
+  expect(props.config.interfaceSkinMode).toBe('fixed')
+  expect(host.querySelector('[data-skin="cyber"]')?.getAttribute('aria-checked')).toBe('true')
+
+  // 随机模式下点击复位按钮同时恢复默认皮肤与固定模式
+  await dispatchUi(modeBtn('random-each'), 'click')
+  await dispatchUi(host.querySelector('[data-skin-reset]')!, 'click')
+  expect(props.config.interfaceSkin).toBe('default')
+  expect(props.config.interfaceSkinMode).toBe('fixed')
+  expect(host.querySelector('[data-skin-reset]')).toBeNull()
+
+  // 失活状态忽略模式切换与重抽
+  props.active = false
+  await settle()
+  state.selectInterfaceSkinMode('random-each')
+  state.rerollEachPreviewSkin()
+  expect(props.config.interfaceSkinMode).toBe('fixed')
+})
+
+it('每日随机皮肤在设置页跨午夜保持打开时随 window focus 与 document visibilitychange 自动刷新并在卸载时移除监听', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date(2026, 10, 30, 23, 59, 0))
+    const winListeners = new Map<string, Set<EventListener>>()
+    const winWithEvents = {
+      addEventListener: vi.fn((type: string, fn: EventListener) => {
+        if (!winListeners.has(type)) winListeners.set(type, new Set())
+        winListeners.get(type)!.add(fn)
+      }),
+      removeEventListener: vi.fn((type: string, fn: EventListener) => {
+        winListeners.get(type)?.delete(fn)
+      }),
+      dispatchEvent: (event: Event) => {
+        for (const fn of winListeners.get(event.type) ?? []) fn(event)
+        return true
+      },
+    }
+    vi.stubGlobal('window', winWithEvents)
+    const winRemove = winWithEvents.removeEventListener
+    const docRemove = vi.spyOn(document, 'removeEventListener')
+    app.unmount()
+    const renderer = createTestRenderer()
+    const freshProps = runtime.reactive({
+      active: true,
+      activePanel: 'skin',
+      config: {
+        ...props.config,
+        interfaceSkinMode: 'random-daily',
+      },
+    })
+    let freshState: Record<string, any> = {}
+    app = renderer.createApp({
+      setup: () => () => runtime.h(InterfaceSettings as runtime.Component, {
+        ...freshProps,
+        ref: (vm: any) => { if (vm) freshState = vm.$.setupState },
+      }),
+    })
+    configure(app)
+    host = mountPoint()
+    app.mount(host)
+    await settle()
+
+    const day1Skin = freshState.dailyRandomSkinId
+    expect(freshState.currentDateKey).toBe('2026-11-30')
+
+    // 跨过午夜到次日，触发 window focus 刷新日期键与每日皮肤
+    vi.setSystemTime(new Date(2026, 11, 1, 0, 5, 0))
+    winWithEvents.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(freshState.currentDateKey).toBe('2026-12-01')
+    expect(freshState.dailyRandomSkinId).not.toBe(day1Skin)
+    const day2Skin = freshState.dailyRandomSkinId
+
+    // 再跨一天，visibilityState='hidden' 不刷新，切回 'visible' 后刷新
+    vi.setSystemTime(new Date(2026, 11, 2, 0, 5, 0))
+    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'hidden'})
+    document.dispatchEvent(new win.Event('visibilitychange'))
+    await settle()
+    expect(freshState.currentDateKey).toBe('2026-12-01')
+
+    Object.defineProperty(document, 'visibilityState', {configurable: true, value: 'visible'})
+    document.dispatchEvent(new win.Event('visibilitychange'))
+    await settle()
+    expect(freshState.currentDateKey).toBe('2026-12-02')
+    expect(freshState.dailyRandomSkinId).not.toBe(day2Skin)
+
+    // 卸载时清理两个监听器
+    app.unmount()
+    expect(winRemove).toHaveBeenCalledWith('focus', expect.any(Function))
+    expect(docRemove).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('InterfaceSkinPreview 在非悬停时优先显示自定义随机状态标签，悬停时显示预览中', async () => {
+  const {default: ActualPreview} = await vi.importActual<{default: runtime.Component}>('@/src/features/settings/ui/components/InterfaceSkinPreview.vue')
+  const previewProps = runtime.reactive({
+    skin: interfaceSkinOptions[0],
+    previewLabel: 'Preview',
+    previewing: false,
+    statusLabel: '今日随机',
+  })
+  const previewRoot = mountPoint()
+  const previewApp = createTestRenderer().createApp({render: () => runtime.h(ActualPreview, previewProps)})
+  previewApp.config.warnHandler = () => {}
+  previewApp.mount(previewRoot)
+  await settle()
+  try {
+    expect(previewRoot.querySelector('.skin-stage-status')?.textContent).toContain('今日随机')
+    previewProps.previewing = true
+    await settle()
+    expect(previewRoot.querySelector('.skin-stage-status')?.textContent).toContain('settings.interface.skinStudio.previewing')
+    previewProps.previewing = false
+    previewProps.statusLabel = ''
+    await settle()
+    expect(previewRoot.querySelector('.skin-stage-status')?.textContent).toContain('settings.interface.skinStudio.applied')
+  } finally {
+    previewApp.unmount()
+  }
+})

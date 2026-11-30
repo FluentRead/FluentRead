@@ -9,18 +9,13 @@
 const RPC = 'MkEWBc';
 const CLASSES = ['nativeMultiSlot', 'scalar', 'serializedSingle', 'unknown'];
 const scalarEndpoints = new Map([
-  ['transmart.qq.com/api/imt', 'transmart'],
   ['translate.yandex.net/api/v1/tr.json/translate', 'yandex'],
   ['translate.volcengine.com/crx/translate/v1/', 'volcengine'],
   ['dict.youdao.com/jsonapi_s', 'youdao'],
   ['ifanyi.iciba.com/index.php', 'iciba'],
   ['api.mymemory.translated.net/get', 'mymemory'],
-  ['api.reverso.net/translate/v1/translation', 'reverso'],
-  ['apertium.org/apy/translate', 'apertium'],
   ['translate.alibaba.com/api/translate/text', 'alibaba'],
-  ['webapi.modernmt.com/translate', 'modernmt'],
   ['webapi.laratranslate.com/translate/segmented', 'lara'],
-  ['api-b2b.backenster.com/b1/api/v3/translate', 'lingvanex'],
 ]);
 const strings = value => Array.isArray(value) && value.length > 0 && value.every(text => typeof text === 'string');
 const unknown = (endpoint = null, reason = 'unrecognized-endpoint') => ({endpoint, classification: 'unknown', slots: [], reason});
@@ -75,13 +70,11 @@ function decodeHttpTranslationRequest({url: rawUrl, method = 'GET', postData = n
   const endpoint = scalarEndpoints.get(key)
     || (url.hostname === 'index-translate.bilibili.com' && url.pathname === '/v1/chat/completions' ? 'bilibili' : null);
   if (!endpoint) return unknown();
-  if (method !== (['yandex', 'mymemory', 'apertium'].includes(endpoint) ? endpoint === 'yandex' ? 'POST' : 'GET' : 'POST')) return unknown(endpoint, 'invalid-method');
+  if (method !== (endpoint === 'mymemory' ? 'GET' : 'POST')) return unknown(endpoint, 'invalid-method');
   let text;
-  if (endpoint === 'transmart') text = strings(body?.source?.text_list) && body.source.text_list.length === 1 ? body.source.text_list[0] : undefined;
-  else if (endpoint === 'reverso') text = body?.input;
-  else if (['volcengine', 'lingvanex'].includes(endpoint)) text = body?.text;
-  else if (['modernmt', 'lara'].includes(endpoint)) text = body?.q;
-  else if (['mymemory', 'apertium'].includes(endpoint)) {const values = url.searchParams.getAll('q'); if (values.length === 1) text = values[0];}
+  if (endpoint === 'volcengine') text = body?.text;
+  else if (endpoint === 'lara') text = body?.q;
+  else if (endpoint === 'mymemory') {const values = url.searchParams.getAll('q'); if (values.length === 1) text = values[0];}
   else if (endpoint === 'yandex') {const values = url.searchParams.getAll('text'); if (values.length === 1) text = values[0];}
   else if (['youdao', 'iciba'].includes(endpoint)) {const values = form.getAll('q'); if (values.length === 1) text = values[0];}
   else if (endpoint === 'alibaba') text = /name="query"\r\n\r\n([\s\S]*?)\r\n--/u.exec(postData || '')?.[1];
@@ -132,16 +125,12 @@ function decodeHttpTranslationResponse(request, value) {
     texts = request.slots.map(slot => byId.get(slot.id));
   } else {
     let text;
-    if (request.endpoint === 'transmart') text = strings(value?.auto_translation) ? value.auto_translation.join('') : undefined;
-    else if (request.endpoint === 'yandex') text = strings(value?.text) ? value.text.join('') : undefined;
+    if (request.endpoint === 'yandex') text = strings(value?.text) ? value.text.join('') : undefined;
     else if (request.endpoint === 'volcengine') text = value?.translation;
     else if (request.endpoint === 'youdao') text = value?.fanyi?.tran;
-    else if (request.endpoint === 'mymemory' || request.endpoint === 'apertium') text = value?.responseData?.translatedText;
-    else if (request.endpoint === 'reverso') text = strings(value?.translation) ? value.translation.join('') : undefined;
+    else if (request.endpoint === 'mymemory') text = value?.responseData?.translatedText;
     else if (request.endpoint === 'alibaba') text = value?.data?.translateText;
-    else if (request.endpoint === 'modernmt') text = value?.data?.translation;
     else if (request.endpoint === 'lara') text = Array.isArray(value?.content?.translations) && value.content.translations.every(item => typeof item?.translation === 'string') ? value.content.translations.map(item => item.translation).join('') : undefined;
-    else if (request.endpoint === 'lingvanex') text = value?.result;
     else if (request.endpoint === 'bilibili') text = value?.choices?.[0]?.finish_reason !== 'length' ? value?.choices?.[0]?.message?.content : undefined;
     // 金山词霸加密正文未由本工具解密，保持 unknown，不猜测完整译文或称其截断。
     else if (request.endpoint === 'iciba') return fail('response-format-not-decoded');

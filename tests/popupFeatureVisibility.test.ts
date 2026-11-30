@@ -69,6 +69,44 @@ describe('popup feature visibility', () => {
         expect(main.children.some(node => node.type === 1 && node.tag === 'kbd')).toBe(false);
         expect(main.children.some(node => node.type === 1 && node.tag === 'span'
             && node.children.some(child => child.type === 5 && child.content.type === 4 && child.content.content === 'pageTranslationButtonLabel'))).toBe(true);
+
+        const hintDisabled = directive(hint, 'bind', 'disabled')!;
+        const tooltipReady = {popupContext: {active: {value: true}}, config: {on: true}, currentSiteExtensionDisabled: false, drawerVisible: false, donationVisible: false};
+        expect(runInNewContext(hintDisabled, tooltipReady)).toBe(false);
+        for (const blocked of [
+            {...tooltipReady, popupContext: {active: {value: false}}},
+            {...tooltipReady, config: {on: false}},
+            {...tooltipReady, currentSiteExtensionDisabled: true},
+            {...tooltipReady, drawerVisible: true},
+            {...tooltipReady, donationVisible: true},
+        ]) expect(runInNewContext(hintDisabled, blocked)).toBe(true);
+
+        const version = elements.find(node => node.props.some(prop => prop.type === 6 && prop.name === 'data-testid' && prop.value?.content === 'popup-version'))!;
+        expect(directive(version, 'bind', 'title')).toBeUndefined();
+        expect(version.props.some(prop => prop.type === 6 && prop.name === 'title')).toBe(false);
+
+        const displayButton = elements.find(node => node.tag === 'button'
+            && node.props.some(prop => prop.type === 6 && prop.name === 'data-testid' && prop.value?.content === 'popup-display-mode'))!;
+        const displayTooltip = elements.find(node => node.tag === 'ElTooltip' && node.children.includes(displayButton))!;
+        const displayDisabled = directive(displayTooltip, 'bind', 'disabled')!;
+        expect(runInNewContext(displayDisabled, tooltipReady)).toBe(false);
+        for (const blocked of [
+            {...tooltipReady, popupContext: {active: {value: false}}},
+            {...tooltipReady, config: {on: false}},
+            {...tooltipReady, drawerVisible: true},
+            {...tooltipReady, donationVisible: true},
+        ]) expect(runInNewContext(displayDisabled, blocked)).toBe(true);
+
+        const featureCard = elements.find(node => node.tag === 'button'
+            && node.props.some(prop => prop.type === 6 && prop.name === 'class' && prop.value?.content === 'feature-card'))!;
+        const featureTitle = directive(featureCard, 'bind', 'title')!;
+        expect(runInNewContext(featureTitle, {config: {on: false}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s})).toBeUndefined();
+        expect(runInNewContext(featureTitle, {config: {on: true}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s})).toBe('A · B');
+
+        const languageSelect = templateElements(source('src/app/popup/PopupLanguageSelect.vue')).find(node => node.tag === 'UiSelect')!;
+        const languageTitle = directive(languageSelect, 'bind', 'title')!;
+        expect(runInNewContext(languageTitle, {context: {active: {value: false}}, selectedLabel: 'English'})).toBeUndefined();
+        expect(runInNewContext(languageTitle, {context: {active: {value: true}}, selectedLabel: 'English'})).toBe('English');
     });
     it('keeps information highlight in settings with no Popup entry, drawer or messaging lifecycle', () => {
         const popup = source('src/app/popup/PopupApp.vue');
@@ -264,7 +302,7 @@ describe('popup feature visibility', () => {
         expect(startup.indexOf('await configReady')).toBeLessThan(startup.indexOf('const app = createApp(App)'));
         expect(popup).toContain('const config = ref(normalizeConfig(runtimeConfig))');
         expect(popup).not.toContain('ref(new Config())');
-        expect(popup.indexOf('applyInterfaceSkin(config.value.interfaceSkin)')).toBeLessThan(popup.indexOf('hydrated.value = true'));
+        expect(popup.indexOf('applyInterfaceSkin(activeInterfaceSkin.value)')).toBeLessThan(popup.indexOf('hydrated.value = true'));
     });
 
     it('keeps full-page floating-ball settings out of the popup', () => {
@@ -611,5 +649,36 @@ describe('popup HTML pre-wakeup', () => {
         });
         expect(invalidRoot.dataset).toEqual({});
         expect(invalidRoot.style.get('--popup-startup-bg')).toBeUndefined();
+
+        const now = new Date();
+        const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const dailyCurrentRoot = createRoot();
+        runInNewContext(source('public/popup-startup.js'), {
+            document: {documentElement: dailyCurrentRoot},
+            localStorage: {getItem: () => JSON.stringify({skin: 'sakura', skinKind: 'craft', width: 322, theme: 'light', bgLight: '#fdf7f8', bgDark: '#1c1518', darkOnly: false, mode: 'random-daily', dailyDate: today})},
+            matchMedia: () => ({matches: false}),
+        });
+        expect(dailyCurrentRoot.dataset).toEqual({interfaceSkin: 'sakura', interfaceSkinKind: 'craft', fluentreadStartupTheme: '1'});
+        expect(dailyCurrentRoot.style.get('--popup-startup-bg')).toBe('#fdf7f8');
+
+        const dailyStaleRoot = createRoot();
+        runInNewContext(source('public/popup-startup.js'), {
+            document: {documentElement: dailyStaleRoot},
+            localStorage: {getItem: () => JSON.stringify({skin: 'sakura', skinKind: 'craft', width: 322, theme: 'dark', bgLight: '#fdf7f8', bgDark: '#1c1518', darkOnly: false, mode: 'random-daily', dailyDate: '2000-01-01'})},
+            matchMedia: () => ({matches: false}),
+        });
+        expect(dailyStaleRoot.dataset).toEqual({fluentreadStartupTheme: '1'});
+        expect(dailyStaleRoot.style.get('--popup-startup-bg')).toBe('#14171c');
+        expect(dailyStaleRoot.classList.has('dark')).toBe(true);
+
+        const randomEachRoot = createRoot();
+        runInNewContext(source('public/popup-startup.js'), {
+            document: {documentElement: randomEachRoot},
+            localStorage: {getItem: () => JSON.stringify({skin: 'cyber', skinKind: 'craft', width: 324, theme: 'light', bgLight: '#111111', bgDark: '#111111', darkOnly: true, mode: 'random-each'})},
+            matchMedia: () => ({matches: true}),
+        });
+        expect(randomEachRoot.dataset).toEqual({fluentreadStartupTheme: '1'});
+        expect(randomEachRoot.style.get('--popup-startup-bg')).toBe('#ffffff');
+        expect(randomEachRoot.classList.has('dark')).toBe(false);
     });
 });

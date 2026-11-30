@@ -58,7 +58,7 @@ function safeSubRuntime<T>(name: string, fn: () => T, fallback: T): T {
 }
 export function installBackgroundMessageRuntime(options: BackgroundMessageRuntimeOptions): void {
     safeSubRuntime('material', () => installMaterialRuntimes(configReady), undefined);
-    const cancelWriting = safeSubRuntime('writing', () => installWritingBackgroundRuntime(), () => undefined);
+    const writingRuntime = safeSubRuntime('writing', () => installWritingBackgroundRuntime(), undefined);
     const capabilities = options.capabilities ?? browserCapabilities;
     const tabBroadcast = safeSubRuntime('tabBroadcast', () => {
         const tabBroadcast = installBrowserTabBroadcastRuntime(capabilities.browser);
@@ -74,7 +74,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         getGlossaryRevision: () => buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled),
     });
     const harnessHandler = safeSubRuntime<BackgroundMessageHandler<BackgroundRuntimeContext> | null>(
-        'harness', () => installHarnessBackgroundRuntime(cancelWriting), null,
+        'harness', () => installHarnessBackgroundRuntime(writingRuntime?.cancelAll), null,
     );
     const handlers: Array<BackgroundMessageHandler<BackgroundRuntimeContext>> = [
         createDictionaryRuntimeHandler(),

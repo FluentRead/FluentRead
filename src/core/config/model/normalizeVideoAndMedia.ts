@@ -33,6 +33,9 @@ export function normalizeVideoAndMediaConfig(normalized: Config, source: Partial
     }
     normalized.videoMeetingAutoEnabled = typeof source.videoMeetingAutoEnabled === 'boolean' ? source.videoMeetingAutoEnabled : true;
     normalized.videoCourseAutoStart = normalizeVideoCourseAutoStart(source.videoCourseAutoStart);
+    normalized.videoSemanticSegmentationEnabled = source.videoSemanticSegmentationEnabled === true;
+    normalized.videoSemanticSegmentationService = typeof source.videoSemanticSegmentationService === 'string' ? source.videoSemanticSegmentationService.trim().slice(0, 128) : '';
+    normalized.videoSemanticSegmentationModel = typeof source.videoSemanticSegmentationModel === 'string' ? source.videoSemanticSegmentationModel.trim().slice(0, 200) : '';
     normalized.videoPreferHumanSubtitles = typeof source.videoPreferHumanSubtitles === 'boolean' ? source.videoPreferHumanSubtitles : true;
     // 缺失或非法选择统一使用质量默认；明确保存的 Tiny/Base/Small 继续保留。
     if (normalized.videoLocalModel !== 'tiny' && normalized.videoLocalModel !== 'base' && normalized.videoLocalModel !== 'small') {

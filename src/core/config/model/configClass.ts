@@ -190,6 +190,9 @@ export class Config {
     documentModel: IMapping; // 文档翻译按服务保存的独立模型选择
     documentCustomModel: IMapping; // 文档翻译按服务保存的独立自定义模型
     videoTranslationEnabled: boolean; // 是否启用视频字幕翻译 Beta
+    videoSemanticSegmentationEnabled = false; // 仅在学习面板手动触发
+    videoSemanticSegmentationService = ''; // 独立选择，不跟随字幕翻译
+    videoSemanticSegmentationModel = '';
     videoMeetingAutoEnabled: boolean; // 自动开启会议平台的本地字幕显示
     videoCourseAutoStart: VideoCourseAutoStart; // 每个课程站点分别决定新视频是否自动翻译
     videoPreferHumanSubtitles: boolean; // 优先使用目标语言人工字幕

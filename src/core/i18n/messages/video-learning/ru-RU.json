@@ -105,5 +105,20 @@
   "video.localMedia.phaseReady": "Создано субтитров: {count}",
   "video.localMedia.errorEmpty": "Выбранный медиафайл пуст. Выберите корректный файл.",
   "video.localMedia.errorTooLarge": "Размер файла превышает лимит 200 МБ. Сожмите или обрежьте файл перед импортом.",
-  "video.localMedia.errorUnsupported": "Неподдерживаемый формат. Выберите MP4, WebM, MP3, M4A, WAV, OGG или FLAC."
+  "video.localMedia.errorUnsupported": "Неподдерживаемый формат. Выберите MP4, WebM, MP3, M4A, WAV, OGG или FLAC.",
+  "video.learning.segment": "Разделить текущий фрагмент с ИИ",
+  "video.learning.segmenting": "Определение смысловых границ…",
+  "video.learning.segmentationFailed": "Разделение с ИИ не удалось. Текущее разделение сохранено. Можно повторить попытку.",
+  "video.learning.segmentationTitle": "Смысловое разделение с ИИ",
+  "video.learning.segmentationDescription": "По умолчанию отключено. Нажатие в учебной панели отправляет только текст текущего фрагмента, без аудио и видео. Недоступно в приватных окнах.",
+  "video.learning.segmentationService": "Сервис ИИ для разделения",
+  "video.learning.segmentationServiceDescription": "Явно выберите настроенный сервис ИИ. Сервис перевода по умолчанию и автоматическая замена не используются.",
+  "video.learning.segmentationServicePlaceholder": "Выбрать сервис ИИ",
+  "video.learning.segmentationModel": "ID модели для разделения",
+  "video.learning.segmentationModelDescription": "Используются существующие учётные данные сервиса. Каждое нажатие выполняет одну попытку; возможна плата за использование.",
+  "video.learning.segmentationModelPlaceholder": "Введите ID модели",
+  "video.learning.cancelSegmentation": "Отменить анализ",
+  "video.learning.segmentationCancelled": "Анализ отменён. Текущее разделение сохранено.",
+  "video.learning.segmentationUpdated": "Границы предложений обновлены.",
+  "video.learning.segmentationTimeout": "Время анализа истекло. Текущее разделение сохранено. Можно повторить попытку."
 }

@@ -2,7 +2,7 @@
  * @file src/features/video-subtitle/ui/VideoSentenceLearning.vue
  * 文件职责：为视频提供可关闭的完整句学习面板，可移出播放器并调整浮动高度。
  * 主要内容：普通 HTML 媒体增加帧节流虚拟字幕列表、点击原词的词典/翻译弹层（含失败重试）及取消归属；以双语阅读卡呈现原句、可选共享或本地读音、译文（含防抖与有界瞬态重试）和按需讲解（重讲失败保留旧讲解、内联重试及 45s 停滞看门狗）；服务与后台错误仅在错误展示边界本地化，字幕、译文与模型正文保留原值；支持 s 重播、f 跟随与面板根部空格启停并跳过滑块快捷键；短高换句只归顶自有整卡滚动区，按配置身份管理自动译文、人工草稿与准确的异步收藏状态。
- * 材料关联：完整句收藏与问答引用归于可靠视频来源与原始时间，关闭、更换句子和隐私状态禁止迟到关联。规则断句沿用原字幕范围，切换共享时间的句子不重复跳转。
+ * 材料关联：完整句收藏与问答引用归于可靠视频来源与原始时间，关闭、更换句子和隐私状态禁止迟到关联。规则断句和用户主动请求的 AI 句界均沿用原字幕范围，切换共享时间的句子不重复跳转。
  * 模块边界：不创建或定位播放器，学习键只接受包含当前视频的显式逻辑播放器及面板自身，菜单让位限定已验证同视频范围；不采集音频或计算掌握状态，翻译沿用注入服务，卸载取消控制、计时器与迟到回写。
  -->
 <template>
@@ -29,6 +29,11 @@
           <strong>{{ wordLookup.word }}</strong><p role="status">{{ wordLookup.text || t('video.learning.wordLoading') }}</p><button v-if="wordLookup.failed" type="button" class="fr-video-learning-text-button" data-learning-action="retry-word" @click="lookupWord(wordLookup.token)">{{ t('video.retryTranslation') }}</button><p v-for="definition in wordLookup.definitions" :key="definition">{{ definition }}</p>
         </div>
         <p v-if="splitSentence" class="fr-video-learning-hint" data-learning-timing-precision>{{ t('video.learning.cueEnvelope') }}</p>
+        <div v-if="semanticEnabled" :aria-busy="semanticBusy">
+          <button type="button" class="fr-video-learning-text-button" data-learning-action="segment" :disabled="semanticBusy" @click="segmentCurrentGroup">{{ t(semanticBusy ? 'video.learning.segmenting' : 'video.learning.segment') }}</button>
+          <button v-if="semanticBusy" type="button" class="fr-video-learning-text-button" data-learning-action="segment-cancel" @click="semantic.stop">{{ t('video.learning.cancelSegmentation') }}</button>
+          <p v-if="semanticFeedback && semanticFeedback.group === sentence.playbackGroupId" class="fr-video-learning-status" role="status">{{ t(semanticFeedback.key) }}</p>
+        </div>
         <p v-if="readingText" class="fr-video-learning-reading" :lang="`${readingLanguage}-Latn`" :aria-label="t(`video.readingAnnotation.${readingLanguage}`)" data-learning-reading>{{ readingText }}</p>
         <div v-if="readingError" class="fr-video-learning-reading-error" role="status" data-learning-reading-error><span>{{ t('video.readingAnnotation.error') }}</span><button type="button" class="fr-video-learning-text-button" data-learning-action="retry-reading" @click="loadReadingAnnotation">{{ t('video.readingAnnotation.retry') }}</button></div>
         <div class="fr-video-learning-follow"><span :class="{'is-pinned': pinned}"><i aria-hidden="true"></i>{{ t(pinned ? 'video.learning.pinned' : 'video.learning.follow') }}</span><button v-if="pinned" type="button" class="fr-video-learning-text-button" data-learning-action="follow" @click="returnToCurrent">{{ t('video.learning.returnCurrent') }}</button></div>
@@ -95,6 +100,7 @@ import {beginMaterialCapture, completeMaterialCapture, type MaterialSelection} f
 import {VOCABULARY_BOOK_MESSAGE, normalizeLearningSourceText, type VocabularyBookResponse, type VocabularyUpsertInput} from '@/src/features/vocabulary/public';
 import type {VideoSubtitleCue} from '../content/youtubeSubtitleData';
 import {buildSemanticLearningTimeline, createSemanticLearningTimeIndex} from '../content/semanticLearningTimeline';
+import {useSemanticRefinement} from './useSemanticRefinement';
 import {getVideoTranslationConfigFingerprint} from '../content/subtitleLogic';
 import {SentencePlaybackController, type SentencePlaybackMode} from '../content/sentencePlayback';
 import {playerOwnsMedia} from '../content/htmlMedia';
@@ -112,7 +118,9 @@ const appearance = ref(normalizeVideoSentenceLearningAppearance(config.videoSent
 const appearanceStyle = computed(() => getVideoSentenceLearningAppearanceCssVars(appearance.value));
 const helpOpen = ref(false);
 const floating = ref(props.platform === 'html');
-const sentences = computed(() => buildSemanticLearningTimeline(props.cues));
+const semantic = useSemanticRefinement(props, (): string | undefined => sentence.value?.playbackGroupId, canTranslate);
+const {enabled: semanticEnabled, busy: semanticBusy, feedback: semanticFeedback} = semantic;
+const sentences = computed(() => buildSemanticLearningTimeline(props.cues, semantic.overrides.value));
 const sentenceTimeIndex = computed(() => createSemanticLearningTimeIndex(sentences.value));
 const index = ref(0);
 const sentence = computed(() => sentences.value[index.value]);
@@ -216,7 +224,12 @@ function cancelTranslationTimer(): void {
   translationRetryTimer = undefined;
 }
 function cancelTranslation(): void { cancelTranslationTimer(); translationAbort?.abort(); translationAbort = undefined; translating.value = false; }
-function cancelPending(): void { closeWordLookup(); generation++; cancelExplanation(); cancelTranslation(); }
+async function segmentCurrentGroup(event: MouseEvent): Promise<void> {
+  if (!event.isTrusted) return;
+  pinned.value = true;
+  await semantic.request();
+}
+function cancelPending(): void { semantic.cancel(); closeWordLookup(); generation++; cancelExplanation(); cancelTranslation(); }
 function canTranslate(): boolean { return active && expanded.value && config.on && config.videoTranslationEnabled && config.videoSubtitleVisible; }
 function isRetryableTranslationError(cause: unknown): boolean {
   if (!(cause instanceof Error)) return false;
@@ -288,6 +301,10 @@ watch(sentences, (next, previous) => {
   const selected = previous?.[index.value];
   const retained = selected ? next.findIndex(item => item.id === selected.id) : -1;
   if (retained >= 0) { index.value = retained; return; }
+  if (selected && semantic.overrides.value.has(selected.playbackGroupId)) {
+    const refined = next.findLastIndex(item => item.playbackGroupId === selected.playbackGroupId && (item.semanticStart ?? 0) <= (selected.semanticStart ?? 0));
+    if (refined >= 0) {controller?.stop(); index.value = refined; return;}
+  }
   controller?.stop(); pinned.value = false; index.value = 0; followPlayback();
 }, {immediate: true});
 watch([() => sentence.value?.id, () => props.sourceLanguage, () => props.targetLanguage], (next, previous) => {
@@ -309,6 +326,7 @@ watch([() => sentence.value?.id, () => props.sourceLanguage, () => props.targetL
   });
 }, {immediate: true});
 watch(expanded, (open) => {
+  if (!open) semantic.cancel();
   if (open) scheduleTranslation();
   else if (translationTimer !== undefined || translationRetryTimer !== undefined) { cancelTranslationTimer(); translating.value = false; }
 });
@@ -483,6 +501,7 @@ const learningConfigFingerprint = () => JSON.stringify([config.on, config.videoT
   getVideoTranslationConfigFingerprint(config), config.harness]);
 let configRevision = learningConfigFingerprint();
 const unsubscribe = subscribeConfig(() => {
+  semantic.syncConfig();
   readingEnabled.value = browserCapabilities.extensionDom && config.videoSubtitleAppearance.readingAnnotation === true && config.on && config.videoTranslationEnabled && config.videoSubtitleVisible;
   const nextAppearance = normalizeVideoSentenceLearningAppearance(config.videoSentenceLearningAppearance);
   if (JSON.stringify(nextAppearance) !== JSON.stringify(appearance.value)) appearance.value = nextAppearance;

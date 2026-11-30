@@ -105,5 +105,20 @@
   "video.localMedia.phaseReady": "{count} 件の字幕を生成しました",
   "video.localMedia.errorEmpty": "選択されたメディアファイルが空です。有効なファイルを選んでください。",
   "video.localMedia.errorTooLarge": "ファイルサイズが 200 MB の上限を超えています。圧縮またはトリミングしてから読み込んでください。",
-  "video.localMedia.errorUnsupported": "未対応の形式です。MP4、WebM、MP3、M4A、WAV、OGG、FLAC のいずれかを選択してください。"
+  "video.localMedia.errorUnsupported": "未対応の形式です。MP4、WebM、MP3、M4A、WAV、OGG、FLAC のいずれかを選択してください。",
+  "video.learning.segment": "現在の文章を AI で分割",
+  "video.learning.segmenting": "意味の区切りを解析中…",
+  "video.learning.segmentationFailed": "AI 分割に失敗しました。現在の分割を保持します。再試行できます。",
+  "video.learning.segmentationTitle": "AI による意味単位の分割",
+  "video.learning.segmentationDescription": "初期状態はオフです。学習パネルでクリックすると現在の文章だけを送信します。音声・動画は送信せず、プライベートウィンドウでは使えません。",
+  "video.learning.segmentationService": "分割用 AI サービス",
+  "video.learning.segmentationServiceDescription": "設定済みの AI サービスを明示的に選びます。翻訳の既定値や自動切り替えは使いません。",
+  "video.learning.segmentationServicePlaceholder": "AI サービスを選択",
+  "video.learning.segmentationModel": "分割用モデル ID",
+  "video.learning.segmentationModelDescription": "このサービスの既存の認証情報を使います。クリックごとに一度だけ試行し、利用料金が発生する場合があります。",
+  "video.learning.segmentationModelPlaceholder": "モデル ID を入力",
+  "video.learning.cancelSegmentation": "解析をキャンセル",
+  "video.learning.segmentationCancelled": "キャンセルしました。現在の分割を保持します。",
+  "video.learning.segmentationUpdated": "文の区切りを更新しました。",
+  "video.learning.segmentationTimeout": "解析がタイムアウトしました。現在の分割を保持します。再試行できます。"
 }

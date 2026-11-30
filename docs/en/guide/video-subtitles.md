@@ -115,6 +115,7 @@ Enable **Word-by-word highlight** in appearance settings to light up words along
 Once full captions load on YouTube, Bilibili, Udemy, edX, Coursera, or HTML media, click **Start sentence study** in the menu:
 
 - **Shortcuts:** `← / →` switch sentences, `R` loops the source segment, `Q` toggles pause-at-end (yields in inputs and open menus).
+- **Optional AI sentence boundaries (extension only):** Local segmentation needs no model. In **Video subtitles → Sentence learning**, turn on AI segmentation and choose its service and model ID. Only clicking the panel action in a regular window sends the current passage’s subtitle text to that service; charges may apply. No media or full transcript is sent. Cancelling or failing keeps the current boundaries; playback timing and exported captions are unchanged.
 - **On-demand AI & editing:** Click **Explain** to call your selection AI provider; click **Edit** to refine translation or notes.
 - **Save with timestamp:** **Save sentence** stores the quote and video timestamp in [Learning Center](/en/guide/vocabulary-book) so you can jump back later.
 

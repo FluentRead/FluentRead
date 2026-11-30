@@ -453,6 +453,9 @@
       </SettingsPanel>
       <SettingsPanel v-if="config.videoTranslationEnabled" name="video-learning" :active="props.activePanel">
         <VideoSentenceLearningAppearanceSettings :config="config" />
+        <SettingsGroup v-if="VideoSemanticSegmentationSettings && browserCapabilities.extensionDom">
+          <VideoSemanticSegmentationSettings :config="config" :services="availableServiceOptions" />
+        </SettingsGroup>
       </SettingsPanel>
       <SettingsPanel v-if="config.videoTranslationEnabled" name="local" :active="props.activePanel">
         <SettingsDisclosure :title="t('settings.video.localAiSummary')" :description="translateLegacy('为没有原生字幕的 X 视频生成字幕')" :status="config.videoTranscriptionProvider === 'native-qwen' ? 'Qwen3 ASR' : 'Whisper'">
@@ -705,6 +708,7 @@ import {
   officialSiteRuleUpdatesEnabled, readOfficialSiteRuleRelease, refreshOfficialSiteRuleRelease,
 } from '@/src/services/site-adaptation/officialClient';
 const MangaSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/image-translation/ui/public').then(module => module.MangaSettings));
+const VideoSemanticSegmentationSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoSemanticSegmentationSettings.vue'));
 const VideoLocalModelSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoLocalModelSettings.vue'));
 const LocalMediaTranscriptionPanel = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/video-subtitle/local-media/public').then(module => module.LocalMediaTranscriptionPanel));
 const ScenarioPresetsSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./ScenarioPresetsSettings.vue'));

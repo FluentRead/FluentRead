@@ -105,5 +105,20 @@
   "video.localMedia.phaseReady": "Generated {count} subtitle cues",
   "video.localMedia.errorEmpty": "The selected media file is empty. Choose a valid file.",
   "video.localMedia.errorTooLarge": "The file exceeds the 200 MB limit. Trim or compress it first.",
-  "video.localMedia.errorUnsupported": "Unsupported format. Choose MP4, WebM, MP3, M4A, WAV, OGG, or FLAC."
+  "video.localMedia.errorUnsupported": "Unsupported format. Choose MP4, WebM, MP3, M4A, WAV, OGG, or FLAC.",
+  "video.learning.segment": "AI segment this passage",
+  "video.learning.segmenting": "Finding semantic boundaries…",
+  "video.learning.segmentationFailed": "AI segmentation failed. Current segmentation is retained. You can retry.",
+  "video.learning.segmentationTitle": "AI semantic segmentation",
+  "video.learning.segmentationDescription": "Off by default. Click in the learning panel to send the current passage text only. No audio or video upload. Unavailable in private windows.",
+  "video.learning.segmentationService": "Segmentation AI service",
+  "video.learning.segmentationServiceDescription": "Select a configured AI service explicitly. No translation default or automatic fallback.",
+  "video.learning.segmentationServicePlaceholder": "Select an AI service",
+  "video.learning.segmentationModel": "Segmentation model ID",
+  "video.learning.segmentationModelDescription": "Uses this service’s existing credentials. Each click makes one attempt and may incur usage charges.",
+  "video.learning.segmentationModelPlaceholder": "Enter a model ID",
+  "video.learning.cancelSegmentation": "Cancel analysis",
+  "video.learning.segmentationCancelled": "Cancelled. Current segmentation is retained.",
+  "video.learning.segmentationUpdated": "Sentence boundaries updated.",
+  "video.learning.segmentationTimeout": "Analysis timed out. Current segmentation is retained. You can retry."
 }

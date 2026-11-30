@@ -9,6 +9,7 @@ import {parseHTML} from 'linkedom';
 import * as vue from 'vue';
 import {Config} from '@/src/core/config/model';
 import {translateLegacyText, type UiLanguage} from '@/src/core/i18n';
+import {SEMANTIC_ALGORITHM_VERSION} from '@/src/features/video-subtitle/semanticBoundaries';
 import {VideoReadingAnnotationSession} from '@/src/features/video-subtitle/content/readingAnnotationSession';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
@@ -1194,5 +1195,87 @@ describe('学习面板韧性、快捷键与共享读音会话', () => {
     expect(callbacks).toHaveLength(1);
     close();
     expect(cancel).toHaveBeenCalledWith(2);
+  });
+});
+
+describe('opt-in passage refinement (offline DOM and transport)', () => {
+  function enable() {
+    config.videoSemanticSegmentationEnabled = true; config.videoSemanticSegmentationService = 'openai'; config.videoSemanticSegmentationModel = 'fixture';
+  }
+  const click = (host: HTMLElement, action: string, trusted: boolean) => {
+    const event = new host.ownerDocument.defaultView!.Event('click');
+    Object.defineProperty(event, 'isTrusted', {value: trusted}); // Only the host-event boundary is simulated.
+    host.querySelector(`[data-learning-action="${action}"]`)!.dispatchEvent(event);
+  };
+  it('requires explicit configuration, a known normal window and a trusted click; sends only the current passage', async () => {
+    props.cues = [{text: first, startMs: 0, durationMs: 1000}, {text: 'one two three four.', startMs: 2000, durationMs: 1000}];
+    const host = await mountRendered();
+    expect(host.querySelector('[data-learning-action="segment"]')).toBeNull();
+    enable(); subscription(); await flush(); await step(1);
+    const {createVideoSemanticHandlers} = await import('@/src/features/video-subtitle/background/semanticSegmentation');
+    const generate = vi.fn().mockResolvedValue({boundaries: ['b8', 'b19']});
+    const handlers = createVideoSemanticHandlers({runtimeId: 'ext', privateContext: () => false, settings: () => ({enabled: true, revision: 'configured'}), generate});
+    sendRuntimeMessage.mockImplementation(message => handlers[0].handle(message, {sender: {id: 'ext', tab: {id: 1, incognito: false}, frameId: 0, documentId: 'doc'}}));
+    click(host, 'segment', false); await flush(); expect(generate).not.toHaveBeenCalled();
+    click(host, 'segment', true); await flush(); await flush();
+    expect(generate).toHaveBeenCalledTimes(1); expect(generate.mock.calls[0][0].text).toBe('one two three four.');
+    expect(state.sentences.map((s: {text: string}) => s.text)).toEqual([first, 'one two', 'three four.']);
+    expect(state.sentence).toMatchObject({text: 'one two', startMs: 2000, endMs: 3000});
+    expect(host.textContent).toContain('video.learning.segmentationUpdated');
+    generate.mockResolvedValueOnce({text: 'rewrite'}); await state.segmentCurrentGroup({isTrusted: true}); await flush();
+    expect(state.sentence.text).toBe('one two'); expect(host.textContent).toContain('video.learning.segmentationFailed');
+    expect(props.cues[1].text).toBe('one two three four.');
+    config.disabledTranslationServices = ['openai']; subscription(); await flush();
+    expect(host.querySelector('[data-learning-action="segment"]')).toBeNull(); expect(state.sentences).toHaveLength(2);
+  });
+  it('preserves the selected source offset on reanalysis, drops a stale source and bounds panel-only results', async () => {
+    enable(); props.cues = [{text: 'one two three four.', startMs: 2000, durationMs: 1000}];
+    const host = await mountRendered();
+    const id = state.sentence.playbackGroupId;
+    const map = state.semantic.overrides.value as Map<string, unknown>;
+    for (let i = 0; i < 100; i++) map.set(`old:${i}`, {});
+    const reply = (boundaries: string[]) => sendRuntimeMessage.mockImplementationOnce(async m => ({success: true, requestId: m.requestId, algorithmVersion: SEMANTIC_ALGORITHM_VERSION, result: {boundaries}}));
+    reply(['b8', 'b19']); await state.segmentCurrentGroup({isTrusted: true}); await flush(); await step(1);
+    expect(state.semantic.overrides.value.has('old:0')).toBe(false); expect(state.semantic.overrides.value.size).toBe(100);
+    reply(['b4', 'b14', 'b19']); await state.segmentCurrentGroup({isTrusted: true}); await flush();
+    expect(state.sentence.text).toBe('two three');
+    props.cues = [{...props.cues[0], text: 'one\ttwo three four.'}]; await flush();
+    expect(state.sentence.id).toBe(id); expect(state.sentences).toHaveLength(1);
+    reply(['b8','b19']); await state.segmentCurrentGroup({isTrusted: true}); await flush();
+    props.cues = [{...props.cues[0], text: 'New track.'}]; await flush(); expect(state.sentence.text).toBe('New track.');
+    props.cues = []; await flush(); await state.segmentCurrentGroup({isTrusted: true}); state.semantic.stop();
+    expect(host.querySelector('[data-learning-action="segment"]')).toBeNull();
+  });
+  it('rejects a late response to an in-place raw edit even if normalized text, cue ranges and group ID still match', async () => {
+    enable(); props.cues = [{text: 'one two three four.', startMs: 2000, durationMs: 1000}];
+    const pending = deferred<unknown>(); sendRuntimeMessage.mockReturnValueOnce(pending.promise);
+    await mount(); const work = state.segmentCurrentGroup({isTrusted: true});
+    props.cues[0].text = 'one\ttwo three four.';
+    pending.resolve({success: true, requestId: sendRuntimeMessage.mock.calls[0][0].requestId, algorithmVersion: SEMANTIC_ALGORITHM_VERSION, result: {boundaries: ['b8','b19']}});
+    await work; expect(state.semantic.overrides.value.size).toBe(0);
+  });
+  it.each([true, undefined])('rejects %s private state without sending material', async value => {
+    enable(); Object.assign(materialTransport.extension, {inIncognitoContext: value}); const host = await mountRendered();
+    expect(host.querySelector('[data-learning-action="segment"]')).toBeNull();
+    await state.segmentCurrentGroup({isTrusted: true}); expect(sendRuntimeMessage).not.toHaveBeenCalled();
+  });
+  it.each(['cancel', 'close', 'collapse', 'source', 'cues', 'config', 'timeout'])('does not apply late results after %s', async mode => {
+    enable(); const pending = deferred<unknown>(); let id = '';
+    sendRuntimeMessage.mockImplementation(message => {if (message.type === 'fluentReadSegmentVideoSemantics') {id = message.requestId; return pending.promise;} return Promise.resolve({success: true});});
+    const host = await mountRendered(); const work = state.segmentCurrentGroup({isTrusted: true}); await flush();
+    await state.segmentCurrentGroup({isTrusted: true});
+    expect(sendRuntimeMessage.mock.calls.filter(([m]) => m.type === 'fluentReadSegmentVideoSemantics')).toHaveLength(1);
+    if (mode === 'cancel') click(host, 'segment-cancel', true);
+    if (mode === 'close') close();
+    if (mode === 'collapse') state.expanded = false;
+    if (mode === 'source') props.sourceUrl += '/next';
+    if (mode === 'cues') props.cues = [...props.cues];
+    if (mode === 'config') {config.videoSemanticSegmentationModel = 'changed'; subscription();}
+    if (mode === 'timeout') await advance(30_000);
+    await flush(); pending.resolve({success: true, requestId: id, algorithmVersion: SEMANTIC_ALGORITHM_VERSION, result: {boundaries: ['b6', 'b15']}}); await work; await flush();
+    expect(sendRuntimeMessage).toHaveBeenCalledWith({type: 'fluentReadCancelVideoSemantics', requestId: id});
+    expect(state.semantic.overrides.value.size).toBe(0); expect(state.semanticBusy).toBe(false);
+    if (mode === 'timeout') expect(host.textContent).toContain('video.learning.segmentationTimeout');
+    if (mode === 'cancel') expect(host.textContent).toContain('video.learning.segmentationCancelled');
   });
 });

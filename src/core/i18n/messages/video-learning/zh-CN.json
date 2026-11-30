@@ -105,5 +105,20 @@
   "video.localMedia.phaseReady": "已生成 {count} 条字幕",
   "video.localMedia.errorEmpty": "所选媒体文件为空，请重新选择有效文件。",
   "video.localMedia.errorTooLarge": "文件超过 200 MB 上限，请先压缩或剪辑后再导入。",
-  "video.localMedia.errorUnsupported": "不支持该文件格式，请选择 MP4、WebM、MP3、M4A、WAV、OGG 或 FLAC。"
+  "video.localMedia.errorUnsupported": "不支持该文件格式，请选择 MP4、WebM、MP3、M4A、WAV、OGG 或 FLAC。",
+  "video.learning.segment": "AI 优化当前片段断句",
+  "video.learning.segmenting": "正在分析语义边界…",
+  "video.learning.segmentationFailed": "AI 断句失败，保留当前断句，可重试。",
+  "video.learning.segmentationTitle": "AI 语义断句",
+  "video.learning.segmentationDescription": "默认关闭。启用后仍需在学习面板主动点击；只发送当前片段文字，不上传音视频，无痕窗口不可用。",
+  "video.learning.segmentationService": "断句 AI 服务",
+  "video.learning.segmentationServiceDescription": "明确选择已配置的 AI 服务，不跟随翻译或自动回退。",
+  "video.learning.segmentationServicePlaceholder": "请选择 AI 服务",
+  "video.learning.segmentationModel": "断句模型编号",
+  "video.learning.segmentationModelDescription": "使用该服务的现有凭据。一次点击只尝试一次请求，可能产生使用费用。",
+  "video.learning.segmentationModelPlaceholder": "输入模型编号",
+  "video.learning.cancelSegmentation": "取消分析",
+  "video.learning.segmentationCancelled": "已取消，保留当前断句。",
+  "video.learning.segmentationUpdated": "断句已更新。",
+  "video.learning.segmentationTimeout": "分析超时，保留当前断句，可重试。"
 }

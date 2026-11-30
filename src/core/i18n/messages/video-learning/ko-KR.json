@@ -105,5 +105,20 @@
   "video.localMedia.phaseReady": "자막 {count}개 생성 완료",
   "video.localMedia.errorEmpty": "선택한 미디어 파일이 비어 있습니다. 유효한 파일을 선택해 주세요.",
   "video.localMedia.errorTooLarge": "파일 크기가 200 MB 제한을 초과했습니다. 압축하거나 자른 뒤 다시 불러오세요.",
-  "video.localMedia.errorUnsupported": "지원하지 않는 형식입니다. MP4, WebM, MP3, M4A, WAV, OGG 또는 FLAC 파일을 선택해 주세요."
+  "video.localMedia.errorUnsupported": "지원하지 않는 형식입니다. MP4, WebM, MP3, M4A, WAV, OGG 또는 FLAC 파일을 선택해 주세요.",
+  "video.learning.segment": "현재 구간을 AI로 문장 분리",
+  "video.learning.segmenting": "의미 경계 분석 중…",
+  "video.learning.segmentationFailed": "AI 문장 분리에 실패했습니다. 현재 문장 분리를 유지합니다. 다시 시도할 수 있습니다.",
+  "video.learning.segmentationTitle": "AI 의미 기반 문장 분리",
+  "video.learning.segmentationDescription": "기본값은 꺼짐입니다. 학습 패널에서 클릭하면 현재 구간의 텍스트만 전송합니다. 음성이나 영상은 업로드하지 않으며 비공개 창에서는 사용할 수 없습니다.",
+  "video.learning.segmentationService": "문장 분리 AI 서비스",
+  "video.learning.segmentationServiceDescription": "설정한 AI 서비스를 직접 선택하세요. 번역 기본값이나 자동 대체 서비스를 사용하지 않습니다.",
+  "video.learning.segmentationServicePlaceholder": "AI 서비스 선택",
+  "video.learning.segmentationModel": "문장 분리 모델 ID",
+  "video.learning.segmentationModelDescription": "이 서비스의 기존 인증 정보를 사용합니다. 클릭할 때마다 한 번만 시도하며 이용 요금이 발생할 수 있습니다.",
+  "video.learning.segmentationModelPlaceholder": "모델 ID 입력",
+  "video.learning.cancelSegmentation": "분석 취소",
+  "video.learning.segmentationCancelled": "취소했습니다. 현재 문장 분리를 유지합니다.",
+  "video.learning.segmentationUpdated": "문장 경계를 업데이트했습니다.",
+  "video.learning.segmentationTimeout": "분석 시간이 초과되었습니다. 현재 문장 분리를 유지합니다. 다시 시도할 수 있습니다."
 }

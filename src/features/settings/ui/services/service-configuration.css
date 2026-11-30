@@ -119,7 +119,9 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--brand); o
 }
 @media (prefers-reduced-motion: reduce) { .advanced-chevron { transition: none; } .is-spinning { animation: none; } }
 .endpoint-token-help { margin-top: 10px; font-size: 12px; color: var(--muted); }
-.endpoint-token-help summary { cursor: pointer; color: var(--brand-strong); }
+.endpoint-token-help > summary { width: fit-content; min-height: 24px; margin: 0; padding: 2px 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; color: var(--brand-strong); font-size: 12px; font-weight: 500; gap: 6px; }
+.endpoint-token-help > summary:hover { background: transparent; text-decoration: underline; }
+.endpoint-token-help[open] > summary { margin-bottom: 6px; }
 /* 详情本身就是主卡片，内部按用途分组，不再嵌套大容器。 */
 .connection-card { padding: 0; border: 0; border-radius: 0; }
 .configuration-group-heading { margin: 0 0 10px; }

@@ -20,7 +20,7 @@ const features = [
         <span class="fr-popup-spec-logo" aria-hidden="true">A中</span>
         <div>
           <strong>流畅阅读</strong>
-          <small>v0.0.43</small>
+          <small>v0.0.44</small>
         </div>
       </div>
       <div class="fr-popup-spec-actions">

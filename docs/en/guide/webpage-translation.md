@@ -20,7 +20,7 @@ Read translations directly below original paragraphs on any webpage, or target a
 - **Per-site translation-only mode:** Enable **Translation only** for specific domains under **Tools & learning → Website rules → Site preferences** while keeping bilingual mode globally (see [Site rules & reading area](/en/config/site-adaptation)).
 - **Quick readable font toggle (Aa):** Click **Aa** at the bottom right of the card to switch translations to your browser’s default font; click again to revert. This preference saves globally and applies immediately.
 - **Scroll-based translation & deduplication:** Visible paragraphs translate as you scroll (including newly expanded comments and dynamically loaded content). Identical passages on the same page share results, and enabling translation cache reuses results across batches and re-translations when parameters match.
-- **Smart skipping & formatting:** Passages already in the target or excluded languages stay untranslated; Simplified/Traditional Chinese still converts when characters differ; `<del>` strikethrough formatting is preserved in bilingual translations.
+- **Smart skipping & formatting:** Passages already in the target or excluded languages stay untranslated. Chinese headings and paragraphs can contain English terms and still be recognized as Chinese. A passage containing a separate English sentence remains eligible for translation. Simplified/Traditional Chinese still converts when characters differ, and bilingual translations preserve `<del>` strikethrough formatting.
 
 <details class="guide-details">
 <summary>See a real webpage translation screenshot</summary>

@@ -164,8 +164,8 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
         name: 'compress-userscript-site-catalog',
         enforce: 'pre',
         resolveId(source, importer) {
-            if (source === './messages/zh-CN'
-                && importer?.split('?')[0] === resolve(root, 'src/core/i18n/index.ts')) return externalChineseMessagesId;
+            if (source === './messages/zh-CN' && importer
+                && normalizePath(importer.split('?')[0]) === normalizePath(resolve(root, 'src/core/i18n/index.ts'))) return externalChineseMessagesId;
             if (!importer || !source.endsWith('.json')) return null;
             const sourcePath = resolve(dirname(importer.split('?')[0]), source);
             // 以 .js 结尾，避免 Vite 的 JSON 插件再次尝试解析虚拟模块源码。

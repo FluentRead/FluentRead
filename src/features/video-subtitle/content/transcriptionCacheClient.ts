@@ -59,7 +59,7 @@ export function getVideoTranscriptionCacheRequest(
   if (!video) return null;
   if (confirmedIdentity) return {source: confirmedIdentity, model, videoSourceLanguage: language};
   const page = new URL(href);
-  const youtubeId = youtubeAudioVideoId(page);
+  const youtubeId = import.meta.env.BROWSER === 'userscript' ? '' : youtubeAudioVideoId(page);
   if (youtubeId) return {source: {directSource: `https://www.youtube.com/embed/${youtubeId}`}, model, videoSourceLanguage: language};
   if (!/(^|\.)(x|twitter)\.com$/i.test(page.hostname)) {
     const stream = video.srcObject;

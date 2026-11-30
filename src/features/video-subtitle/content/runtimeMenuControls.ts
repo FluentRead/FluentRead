@@ -237,8 +237,10 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
         const cues = ports.getPretranslationCues();
         renderVideoSubtitleTiming(menu, ports.getSubtitleOffsetMs(), enabled && visible && cues.length > 0, language);
         const localAudio = browserCapabilities.extensionDom && ports.supportsAiAudio();
-        const optionalAudio = menu.querySelector<HTMLElement>('[data-youtube-audio]');
-        if (optionalAudio) optionalAudio.hidden = !(localAudio || ai.fullActive);
+        if (import.meta.env.BROWSER !== 'userscript') {
+            const optionalAudio = menu.querySelector<HTMLElement>('[data-youtube-audio]');
+            if (optionalAudio) optionalAudio.hidden = !(localAudio || ai.fullActive);
+        }
         renderVideoAiMenu(menu, {
             available: localAudio || ai.fullActive,
             checking: ports.aiModelSetup.checking,
@@ -424,7 +426,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
         const xPage = isXVideoPage();
         const menu = createVideoPlayerMenu(language, ports.isMediaSubtitlePage(), {
             allowSentenceLearning: !xPage,
-            platform: xPage ? 'x' : isYouTubeVideoPage() && browserCapabilities.extensionDom ? 'youtube' : undefined,
+            platform: xPage ? 'x' : import.meta.env.BROWSER !== 'userscript' && isYouTubeVideoPage() && browserCapabilities.extensionDom ? 'youtube' : undefined,
         });
         renderedMenuTextLocale = '';
         player.appendChild(menu);
@@ -445,7 +447,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
             return;
         }
         menu.hidden = false;
-        if (isYouTubeVideoPage() && browserCapabilities.extensionDom) ports.supportsAiAudio(true);
+        if (import.meta.env.BROWSER !== 'userscript' && isYouTubeVideoPage() && browserCapabilities.extensionDom) ports.supportsAiAudio(true);
         ports.getPlayerBinding()?.syncMenuHost();
         renderPlayerUiState();
         syncTranslationOverlayPosition(findCaptionContainer());

@@ -47,7 +47,8 @@ describe('embedded language columns', () => {
             const original = extensionBundles[language].messages;
             const projected = currentUserscriptLanguageBundle(language).messages;
             const keys = Object.keys(original).filter(key => key.startsWith('video.ai') || key.startsWith('video.model'));
-            expect(keys).toHaveLength(40);
+            expect(keys).toHaveLength(42);
+            expect(keys).toEqual(expect.arrayContaining(['video.aiYoutubeDefaultAudioHint', 'video.aiYoutubeAudioUnavailable']));
             for (const key of keys) {expect(original[key]).toBeTruthy(); expect(projected).not.toHaveProperty(key);}
             expect(projected['cancel']).toBe(original['cancel']);
         }

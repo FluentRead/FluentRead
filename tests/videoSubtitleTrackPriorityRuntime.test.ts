@@ -2303,10 +2303,14 @@ describe('public mounted YouTube direct-audio path (offline browser ports, not l
       const f = directFixture();f.setCaption('Native caption.');ports.fetch.mockRejectedValue(new Error(audioUrl));f.start();await settle();
       clickMenu(f, '[data-action="toggle-ai-subtitle"]');await settle();
       expect(warning).toHaveBeenCalledOnce();expect(String(warning.mock.calls[0][1])).not.toContain(audioUrl);
-      expect((warning.mock.calls[0][1] as Error).message).toBe('YouTube 直达音轨不可读取或不完整，请刷新后重试；不会接管播放器');
+      expect((warning.mock.calls[0][1] as Error).message).toBe('video.aiYoutubeAudioUnavailable');
       expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadTranscribeLocalVideoAudio')).toBe(false);
       expect(f.document.querySelectorAll('video')).toHaveLength(1);expect(f.document.getElementById(VIDEO_AI_CAPTION_CONTAINER_ID)).toBeNull();
-      expect(f.document.querySelector('[data-action="toggle-ai-subtitle"]')?.getAttribute('data-error')).toBe('true');f.unchanged();
+      const button = f.document.querySelector<HTMLButtonElement>('[data-action="toggle-ai-subtitle"]')!;
+      expect(button.getAttribute('data-error')).toBe('true');
+      expect(button.title).toMatch(/YouTube/);
+      expect(button.title).not.toContain('video.aiYoutubeAudioUnavailable');
+      f.unchanged();
     } finally {warning.mockRestore();}
   });
   it.each(['navigation', 'ad', 'source-replaced', 'cancel', 'dispose'])('discards late decoded media after %s', async reason => {

@@ -10,7 +10,7 @@ import {isYoutubeDirectAudioUrl, YOUTUBE_AUDIO_MAX_BYTES, YOUTUBE_AUDIO_MAX_SECO
 import {resampleToWhisperAudio} from '../transcription';
 
 export const YOUTUBE_AUDIO_CLOSE_WARNING = '[FluentRead] YouTube 音频解码资源关闭失败';
-export const YOUTUBE_AUDIO_READ_ERROR = 'YouTube 直达音轨不可读取或不完整，请刷新后重试；不会接管播放器';
+export const YOUTUBE_AUDIO_READ_ERROR = 'video.aiYoutubeAudioUnavailable';
 
 export async function readYoutubeDirectAudio(track: YoutubeDirectAudio, signal: AbortSignal, isCurrent: () => boolean): Promise<Float32Array> {
     const scope = createRuntimeAbortContext(30_000, signal);

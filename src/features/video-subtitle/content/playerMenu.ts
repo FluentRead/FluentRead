@@ -568,11 +568,11 @@ export function createVideoPlayerMenu(language: UiLanguage, withLocalGeneration:
     if (learning) body.append(learning);
     body.append(nativeHint);
     menu.appendChild(main);
-    if (options.platform === 'youtube') {
+    if (import.meta.env.BROWSER !== 'userscript' && options.platform === 'youtube') {
         const audio = document.createElement('div');
         audio.dataset.youtubeAudio = 'true';
         audio.hidden = true;
-        const hint = keyedText('p', 'fluent-read-video-menu-source-hint', 'video.youtubeDefaultAudioHint', language);
+        const hint = keyedText('p', 'fluent-read-video-menu-source-hint', 'video.aiYoutubeDefaultAudioHint', language);
         hint.id = 'fluent-read-youtube-audio-hint';
         const group = createAiGroup(language);
         group.querySelector('button')!.setAttribute('aria-describedby', hint.id);
@@ -910,8 +910,11 @@ export function renderVideoAiMenu(menu: HTMLElement, state: VideoAiMenuState, la
         } else if (ready) detail = translateVideoUi('video.aiReady', language);
         else detail = translateVideoUi('video.aiPreparing', language);
     }
-    if (state.error && !downloading && !state.checking) detail = localizeVideoUiText(state.error, language);
-    let title = state.error && !downloading ? localizeVideoUiText(state.error, language) : detail;
+    let title = detail;
+    if (state.error && !downloading) {
+        title = state.error.startsWith('video.') ? translateVideoUi(state.error, language) : localizeVideoUiText(state.error, language);
+        if (!state.checking) detail = title;
+    }
     if (downloading && state.downloadProgress) {
         // 菜单宽度有限：按钮上只写百分比（总量未知时写已下载体积），完整字节数放在悬停提示里。
         percent = downloadProgressPercent(state.downloadProgress);

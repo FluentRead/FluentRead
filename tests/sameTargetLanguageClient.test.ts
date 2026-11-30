@@ -491,4 +491,27 @@ describe('页面标题', () => {
         expect(mocks.sendMessage).toHaveBeenCalledOnce();
         expect(currentTitle).toBe('T:GPT-6 Sol の新しいモデルを発表しました');
     });
+
+    it('保留社交标签页前导未读计数前缀（如 (9) 、[12+] ），避免译成全角括号导致宿主重复拼接', async () => {
+        currentTitle = '(9) Behnam on X: "Crazy how the only thing stopping folks" / X';
+        startFullPageTitleTranslation(snapshot({targetLanguage: 'zh-Hans'}));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(mocks.sendMessage).toHaveBeenCalledOnce();
+        expect(currentTitle).toBe('(9) T:Behnam on X: "Crazy how the only thing stopping folks" / X');
+
+        stopFullPageTitleTranslation();
+        expect(currentTitle).toBe('(9) Behnam on X: "Crazy how the only thing stopping folks" / X');
+
+        // 仅含未读数与空白或正文已是目标语言时不发请求
+        mocks.sendMessage.mockClear();
+        currentTitle = '(9)   ';
+        startFullPageTitleTranslation(snapshot({targetLanguage: 'zh-Hans'}));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+
+        currentTitle = '[12+] 最新消息已经保存到本地';
+        startFullPageTitleTranslation(snapshot({targetLanguage: 'zh-Hans'}));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+    });
 });

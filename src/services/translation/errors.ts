@@ -17,6 +17,8 @@ export type TranslationErrorKind =
   | 'unknown';
 
 export const TRANSLATION_ERROR_MARKER = 'fluentread-translation-error-v1' as const;
+export const BROWSER_TRANSLATION_PREPARATION_REQUIRED = 'browser-translation-preparation-required';
+export const BROWSER_TRANSLATION_UNAVAILABLE = 'browser-translation-unavailable';
 
 export interface SerializedTranslationError {
   marker: typeof TRANSLATION_ERROR_MARKER;
@@ -136,4 +138,10 @@ export function isRetryableTranslationError(error: unknown): boolean {
     ? error.message
     : typeof error === 'string' ? error : '';
   return !message.toLowerCase().includes('extension context invalidated');
+}
+
+export function createTranslationAbortError(message = '翻译已取消'): Error {
+  const error = new Error(message);
+  error.name = 'AbortError';
+  return error;
 }

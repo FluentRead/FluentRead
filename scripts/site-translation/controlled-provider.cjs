@@ -25,24 +25,28 @@ function controlledProviderRuntime(installTransport = false) {
     }
     return prefix + translated + encodeText(text.slice(cursor));
   }
-  function decodeText(text) {
+  function decodeText(text, acceptLiteral = () => false) {
     // 页面可合并多个逐槽响应，所有槽都必须被还原并参与完整原文比较。
     if (typeof text !== 'string' || !text.includes(prefix)) return null;
     const body = text.replaceAll(prefix, '');
     if (!/[\u4e00-\u4eff]/u.test(body)) return null;
     let decoded = '', cursor = 0;
     const decoder = new TextDecoder('utf-8', {fatal: true});
+    const validLiteral = value => {
+      const plain = value.replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/giu, '');
+      return !/\p{L}/u.test(plain) || acceptLiteral(plain);
+    };
     for (const match of body.matchAll(/[\u4e00-\u4eff]+/gu)) {
       const literal = body.slice(cursor, match.index);
-      // DOM 已解码的五种 HTML 字符可保留；普通字词不能冒充编码后的正文。
-      if (/\p{L}/u.test(literal.replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/giu, ''))) return null;
+      // DOM 字符与已核对的原样术语可保留；普通字词必须来自受控译文。
+      if (!validLiteral(literal)) return null;
       try {
         decoded += literal + decoder.decode(Uint8Array.from(match[0], char => char.charCodeAt(0) - 0x4e00));
       } catch {return null;}
       cursor = match.index + match[0].length;
     }
     const literal = body.slice(cursor);
-    if (/\p{L}/u.test(literal.replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/giu, ''))) return null;
+    if (!validLiteral(literal)) return null;
     return decoded + literal;
   }
   if (!installTransport) return {encode, decodeText};
@@ -51,7 +55,8 @@ function controlledProviderRuntime(installTransport = false) {
     return;
   }
   const originalFetch = globalThis.fetch;
-  const state = {protocol, requests: 0, texts: 0, active: 0};
+  // 其他本地夹具复用同一编码器，保留各自的请求记录、延迟与故障注入，而不返回被生产门禁拒绝的原文加前缀。
+  const state = {protocol, requests: 0, texts: 0, active: 0, encode};
   globalThis.__frCompatibilityTransport = state;
   globalThis.fetch = async (input, init) => {
     const address = new URL(typeof input === 'string' || input instanceof URL ? String(input) : input.url);
@@ -72,10 +77,21 @@ function controlledProviderRuntime(installTransport = false) {
 const {encode: encodeControlledTranslation, decodeText: decodeControlledTranslationText} = controlledProviderRuntime();
 
 function isControlledTranslationForSource(output, source, sourceParts = [source]) {
-  const decoded = decodeControlledTranslationText(output);
+  const inputs = [source, sourceParts.join(''), sourceParts.join(' ')];
+  let allowedTerms;
+  const decoded = decodeControlledTranslationText(output, literal => {
+    const {hasOnlyCommonWebTerms, matchCommonWebTerms} = loadOriginalSlotPolicies();
+    // Comment-split numeric Text nodes may sit immediately beside a protected term.
+    // Digits are already legal literals; still require every word to be an actual
+    // source glossary term and compare the entire decoded source below.
+    const words = literal.match(/[\p{L}\p{N}\p{M}_]+/gu);
+    if (!words?.every(word => /^\d+$/u.test(word) || hasOnlyCommonWebTerms(word))) return false;
+    allowedTerms ??= new Set(matchCommonWebTerms(inputs).map(term => term.source));
+    return matchCommonWebTerms(literal).every(term => allowedTerms.has(term.source));
+  });
   if (decoded === null) return false;
   const normalize = text => text.replace(/\s+/gu, ' ').trim();
-  return [source, sourceParts.join(''), sourceParts.join(' ')].some(input => normalize(input) === normalize(decoded));
+  return inputs.some(input => normalize(input) === normalize(decoded));
 }
 
 // 页面证据只投影实际 DOM。保护子树通过原标签/文本/href 与译文骨架配对，
@@ -368,6 +384,17 @@ async function assertSourcePartitions(page, ledger, phase, {restored = false} = 
 }
 
 let originalSlotPolicies;
+let sourceLanguagePolicySource;
+function buildSourceLanguagePolicy() {
+  if (sourceLanguagePolicySource) return sourceLanguagePolicySource;
+  const path = require('node:path'), {createRequire} = require('node:module');
+  const root = path.resolve(__dirname, '../..');
+  const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
+  const built = esbuild.buildSync({stdin: {contents: `export {shouldSkipTranslationForTarget} from './src/core/language/detect';`, resolveDir: root},
+    alias: {'@': root}, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'fluentReadSourceLanguagePolicy', minify: true, logLevel: 'silent'});
+  sourceLanguagePolicySource = `${built.outputFiles[0].text}\nreturn fluentReadSourceLanguagePolicy;`;
+  return sourceLanguagePolicySource;
+}
 function loadOriginalSlotPolicies() {
   if (originalSlotPolicies) return originalSlotPolicies;
   // Use the tested snapshot's actual pure eligibility rules; a second handwritten language
@@ -375,7 +402,12 @@ function loadOriginalSlotPolicies() {
   const path = require('node:path'), {createRequire} = require('node:module');
   const root = path.resolve(__dirname, '../..');
   const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
-  const built = esbuild.buildSync({stdin: {contents: `export {shouldSkipTranslationForTarget} from './src/core/language/detect'; export {isNonTranslatableLiveData} from './src/core/translation/liveData'; export {isIdentifierLikeText} from './src/core/translation/text';`, resolveDir: root}, alias: {'@': root}, bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent'});
+  const built = esbuild.buildSync({stdin: {contents: `
+    export {shouldSkipTranslationForTarget} from './src/core/language/detect';
+    export {isNonTranslatableLiveData} from './src/core/translation/liveData';
+    export {isIdentifierLikeText} from './src/core/translation/text';
+    export {hasOnlyCommonWebTerms, matchCommonWebTerms} from './src/core/glossary/commonWebTerms';
+  `, resolveDir: root}, alias: {'@': root}, bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent'});
   const policyModule = {exports: {}};
   require('node:vm').runInThisContext(`(function(require,module,exports){${built.outputFiles[0].text}\n})`, {filename: 'controlled-source-slot-policy.cjs'})(require, policyModule, policyModule.exports);
   originalSlotPolicies = policyModule.exports;
@@ -476,4 +508,4 @@ async function installControlledProvider(context, createPage, timeout) {
   };
 }
 
-module.exports = {controlledProviderRuntime, installControlledProvider, encodeControlledTranslation, decodeControlledTranslationText, isControlledTranslationForSource, readControlledPageEvidenceInPage, assertControlledPageEvidence, captureSourcePartitions, assertSourcePartitions};
+module.exports = {controlledProviderRuntime, installControlledProvider, encodeControlledTranslation, decodeControlledTranslationText, isControlledTranslationForSource, readControlledPageEvidenceInPage, assertControlledPageEvidence, captureSourcePartitions, assertSourcePartitions, buildSourceLanguagePolicy};

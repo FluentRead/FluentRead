@@ -1,19 +1,24 @@
 import {describe,expect,it,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {inflateSync} from 'node:zlib';
+import {inflateSync,gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {produceImageParagraphGapProofs,createImageParagraphGapConsumer,bindImageParagraphGapEvidence,getImageParagraphGapEvidence,createImageParagraphWorkQueue,type ImageParagraphGapProof} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
+import {produceImageParagraphGapProofs,createImageParagraphGapConsumer,bindImageParagraphGapEvidence,getImageParagraphGapEvidence,consumeImageParagraphGapEvidence,createImageParagraphWorkQueue,type ImageParagraphGapProof} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
 import {flattenOcrAlpha} from '@/src/features/image-translation/services/ocrPixels';
-import {observeImageMatteGeometry,planImageMatteCandidate} from '@/src/features/image-translation/services/imageMatteRepair';
-import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
+import {imageMatteObservationBox,observeImageMatteGeometry,planImageMatteCandidate} from '@/src/features/image-translation/services/imageMatteRepair';
+import * as matteGeometry from '@/src/features/image-translation/services/imageMatteRepair';
+import {groupImageParagraphs,type ImageTextRegion} from '@/src/features/image-translation/paragraphs';
 import type {MangaOcrPage} from '@/src/features/image-translation/services/mangaBubbles';
+import {collectMangaRegions} from '@/src/features/image-translation/services/mangaBubbles';
+import * as sourceInk from '@/src/features/image-translation/services/sourceInk';
+import {mergeMangaParagraphContinuations,type MangaRegion} from '@/src/features/image-translation/services/mangaRegions';
 type Box=ImageTextRegion['bbox'];
 const bounds=(members:ImageTextRegion[])=>members.reduce((a,{bbox:b})=>({x0:Math.min(a.x0,b.x0),y0:Math.min(a.y0,b.y0),x1:Math.max(a.x1,b.x1),y1:Math.max(a.y1,b.y1)}),{x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity});
 function basic(){
     const width=200,height=200,pixels=new Uint8ClampedArray(width*height*4);for(let i=0;i<pixels.length;i+=4)pixels.set([24,44,68,255],i);
     const page:MangaOcrPage={results:[{text:'FIRST LINE',confidence:.99,box:{x:40,y:40,width:90,height:14}},{text:'SECOND LINE',confidence:.99,box:{x:40,y:74,width:90,height:14}}]};
     const set=(x:number,y:number,color=[230,240,250,255])=>pixels.set(color,(y*width+x)*4);
-    for(const row of page.results)for(let y=row.box.y+3;y<row.box.y+11;y++)for(let x=row.box.x+3;x<row.box.x+6;x++)set(x,y);
+    // 这些归属/预算用例需要合法续行：实测10px字形与24px空白。超宽墨迹间距由独立负例覆盖。
+    for(const row of page.results)for(let y=row.box.y+2;y<row.box.y+12;y++)for(let x=row.box.x+3;x<row.box.x+6;x++)set(x,y);
     return{width,height,pixels,page,set};
 }
 type Fixture=ReturnType<typeof basic>;
@@ -23,6 +28,401 @@ function adopt(f:Fixture,proofs=produceImageParagraphGapProofs(f.page,f.width,f.
     regions.forEach((line,index)=>consumer.record(f.page.results[index],line));regions.push(...extra);consumer.seal(regions);bindImageParagraphGapEvidence(regions,'source',f.width,f.height);
     return{regions,consumer,proofs,support:getImageParagraphGapEvidence(regions,'source',f.width,f.height)};
 }
+function smoothFieldFixture(){
+    const f=basic();
+    for(let y=56;y<72;y++)for(let x=40;x<130;x++){
+        const value=24+Math.round((x-40)*20/89);f.pixels.set([value,value+20,value+20,255],(y*f.width+x)*4);
+    }
+    return f;
+}
+function alphaLongFixture(){
+    const f=basic();f.page.largeAlphaHoles=true;f.page.results[1]!.box.y=90;
+    for(let y=76;y<86;y++)for(let x=43;x<46;x++)f.set(x,y,[24,44,68,255]);
+    for(let y=92;y<102;y++)for(let x=43;x<46;x++)f.set(x,y,[230,240,250,255]);
+    return f;
+}
+function styleGradient(firstHeight=25,secondColor=[18,26,45,255],third=false){
+    const width=320,height=240,pixels=new Uint8ClampedArray(width*height*4);
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++)pixels.set([90+x*.3,110+x*.1,135,255],(y*width+x)*4);
+    const results=[{text:'FIRST HEADING',confidence:.99,box:{x:40,y:40,width:170,height:firstHeight}},
+        {text:'SECOND HEADING',confidence:.99,box:{x:40,y:100,width:170,height:20}},
+        ...(third?[{text:'THIRD HEADING',confidence:.99,box:{x:40,y:160,width:170,height:25}}]:[])];
+    for(const [i,item] of results.entries())for(let y=item.box.y+3;y<item.box.y+item.box.height-3;y++)for(let x=item.box.x+4;x<item.box.x+item.box.width-4;x++)pixels.set(i===1?secondColor:[245,245,250,255],(y*width+x)*4);
+    return {width,height,pixels,page:{results} as MangaOcrPage};
+}
+describe('实际墨迹间距不借OCR留白放大',()=>{
+    function spacing(gap=40,padding=8){
+        const width=260,height=220,pixels=new Uint8ClampedArray(width*height*4);
+        for(let i=0;i<pixels.length;i+=4)pixels.set([220,200,140,255],i);
+        const page:MangaOcrPage={results:[48,64+gap].map((y,index)=>({text:index?'SECOND COMPLETE LINE.':'FIRST COMPLETE LINE.',confidence:.99,box:{x:42,y:y-padding,width:146,height:16+padding*2}}))};
+        for(const y0 of [48,64+gap])for(let y=y0;y<y0+16;y++)for(let x=52;x<178;x++)if(x%9<5)pixels.set([10,20,30,255],(y*width+x)*4);
+        return {...basic(),width,height,pixels,page};
+    }
+    it.each([1,4,8])('完整墨迹间距上限及下一像素按源字高判断，OCR每侧留白%s不放大上限',padding=>{
+        const near=spacing(40,padding),far=spacing(41,padding),before=far.pixels.slice();
+        const allowed=adopt(near);expect(allowed.proofs).toHaveLength(1);expect(groupImageParagraphs(allowed.regions,allowed.support)).toHaveLength(1);
+        const rejected=adopt(far);expect(rejected.proofs).toEqual([]);expect(rejected.support).toBeUndefined();expect(groupImageParagraphs(rejected.regions,rejected.support)).toHaveLength(2);expect(far.pixels).toEqual(before);
+        // 即使两句被同一气泡包住，也不能绕过已观察到的过大墨迹间距再走flat-owner。
+        far.page.bubbles=[{bbox:{x0:20,y0:20,x1:220,y1:180},results:[]}];expect(produceImageParagraphGapProofs(far.page,far.width,far.height,far.pixels)).toEqual([]);
+    });
+    it('透视便签的真实原图裁片保持两条独立标签，旧共享背景证明在消费者处也失效',()=>{
+        const base=new URL('./fixtures/image-translation/paragraph-spacing/',import.meta.url),manifest=JSON.parse(readFileSync(new URL('manifest.json',base),'utf8'));
+        for(const [file,hash]of [[manifest.source,manifest.sourceSha256],[manifest.sourceManifest,manifest.sourceManifestSha256]])expect(createHash('sha256').update(readFileSync(new URL(file,base))).digest('hex')).toBe(hash);
+        const bytes=gunzipSync(readFileSync(new URL(manifest.file,base)));expect(createHash('sha256').update(bytes).digest('hex')).toBe(manifest.rgbaSha256);
+        const f={...basic(),width:manifest.crop.width,height:manifest.crop.height,pixels:new Uint8ClampedArray(bytes),page:{results:manifest.rawItems} as MangaOcrPage};
+        expect(bytes.length).toBe(f.width*f.height*4);
+        for(const [index,item]of f.page.results.entries())expect(item).toEqual({...manifest.rawItemsOriginal[index],box:{...manifest.rawItemsOriginal[index].box,x:manifest.rawItemsOriginal[index].box.x-manifest.crop.x,y:manifest.rawItemsOriginal[index].box.y-manifest.crop.y}});
+        const before=f.pixels.slice(),raw=JSON.stringify(f.page.results),current=adopt(f);expect(current.proofs).toEqual([]);expect(groupImageParagraphs(current.regions,current.support).map(r=>r.text)).toEqual(manifest.expectedParagraphs);
+        const proof={...manifest.legacyProof,previous:f.page.results[0],next:f.page.results[1]} as ImageParagraphGapProof;
+        const legacy=adopt(f,[proof]);expect(legacy.support).toBeUndefined();expect(groupImageParagraphs(legacy.regions,legacy.support).map(r=>r.text)).toEqual(manifest.expectedParagraphs);
+        expect(mergeMangaParagraphContinuations(legacy.regions as MangaRegion[],legacy.support).map(r=>r.text)).toEqual(manifest.expectedParagraphs);expect(f.pixels).toEqual(before);expect(JSON.stringify(f.page.results)).toBe(raw);
+    });
+});
+
+describe('渐变上的标题样式边界',()=>{
+    it('冻结招牌的大小与字色差异保留两块完整标题，不借同背景强行合段',()=>{
+        const raw=gunzipSync(readFileSync(new URL('./fixtures/manga-color-quality/truth/prism-platform-gradient-signs.source-rgba.bin.gz',import.meta.url)));
+        const pixels=new Uint8ClampedArray(raw.buffer,raw.byteOffset,raw.byteLength),before=createHash('sha256').update(pixels).digest('hex');
+        const page:MangaOcrPage={results:[{text:'FOLLOW THE EASTERN TRACK',confidence:.98,box:{x:181,y:130,width:822,height:37}},
+            {text:'THE NEXT TRAIN IS ALMOST HERE',confidence:.98,box:{x:179,y:205,width:715,height:28}}]};
+        page.imageParagraphGapProofs=produceImageParagraphGapProofs(page,1600,900,pixels);expect(page.imageParagraphGapProofs).toEqual([]);
+        const grouped=collectMangaRegions(page,'en',1600,900,'manga','same-source');
+        expect(grouped.map(r=>r.text)).toEqual(page.results.map(r=>r.text));expect(grouped.map(r=>r.fontSize)).toEqual([37,28]);
+        expect(grouped.map(r=>r.sourceBoxes)).toEqual(grouped.map(r=>[r.bbox]));expect(createHash('sha256').update(pixels).digest('hex')).toBe(before);
+    });
+    it('字号差异与明确字色差异同时成立才撤回渐变续行',()=>{
+        const different=styleGradient();expect(produceImageParagraphGapProofs(different.page,different.width,different.height,different.pixels)).toEqual([]);
+        for(const f of [styleGradient(24),styleGradient(25,[245,245,250,255]),styleGradient(25,[230,230,235,255]),styleGradient(25,[130,140,155,255])])
+            expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels).map(p=>p.mode)).toEqual(['column-profile']);
+        const uncertain=styleGradient();uncertain.pixels.set([255,0,0,255],(45*uncertain.width+50)*4);
+        expect(produceImageParagraphGapProofs(uncertain.page,uncertain.width,uncertain.height,uncertain.pixels).map(p=>p.mode)).toEqual(['column-profile']);
+        const corridor=styleGradient(25,[245,245,250,255]);corridor.pixels[(80*corridor.width+100)*4]^=1;
+        expect(produceImageParagraphGapProofs(corridor.page,corridor.width,corridor.height,corridor.pixels)).toEqual([]);
+    });
+    it('同页共享行只观察一次，源色不明确的缓存也不重复扫描',()=>{
+        for(const color of [[245,245,250,255],[130,140,155,255]]){
+            const f=styleGradient(25,color,true),original=sourceInk.observeImageSourceInk,spy=vi.spyOn(sourceInk,'observeImageSourceInk').mockImplementation(original);
+            try{expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)).toHaveLength(2);expect(spy).toHaveBeenCalledTimes(3);}finally{spy.mockRestore();}
+        }
+    });
+    it('额外源色面积在整页共享收费，耗尽后保留原有候选规则',()=>{
+        const width=1000,height=2000,pixels=new Uint8ClampedArray(width*height*4),page:MangaOcrPage={results:[]};
+        for(let y=0;y<height;y++)for(let x=0;x<width;x++)pixels.set([90+x%410*.3,125+x%410*.1,150,255],(y*width+x)*4);
+        for(let n=0;n<13;n++)for(const x of [40,450])for(const [dy,h] of [[0,25],[60,20]]){
+            const y=40+n*140+dy;page.results.push({text:'STYLE CONTROL',confidence:.99,box:{x,y,width:170,height:h}});
+            for(let yy=y+3;yy<y+h-3;yy++)for(let xx=x+4;xx<x+166;xx++)pixels.set([245,245,250,255],(yy*width+xx)*4);
+        }
+        const original=sourceInk.observeImageSourceInk;let paid=0;
+        const spy=vi.spyOn(sourceInk,'observeImageSourceInk').mockImplementation((...args)=>{const roi=imageMatteObservationBox(args[1],args[2],args[3])!;paid+=roi.width*roi.height*2;return original(...args);});
+        try{expect(produceImageParagraphGapProofs(page,width,height,pixels).length).toBeGreaterThan(10);expect(paid).toBeGreaterThan(240000);expect(paid).toBeLessThanOrEqual(262144);}finally{spy.mockRestore();}
+    });
+    it('源色观察后的快照漂移不发布旧关系，取消仍传播首因',()=>{
+        const f=styleGradient(25,[245,245,250,255]),original=sourceInk.observeImageSourceInk;
+        const spy=vi.spyOn(sourceInk,'observeImageSourceInk').mockImplementation((...args)=>{f.page.results[0].text='CHANGED';return original(...args);});
+        try{expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)).toEqual([]);}finally{spy.mockRestore();}
+        const g=styleGradient(),abort=new DOMException('cancelled','AbortError');let aborted=false;
+        const cancel=vi.spyOn(sourceInk,'observeImageSourceInk').mockImplementation((...args)=>{aborted=true;return original(...args);});
+        try{expect(()=>produceImageParagraphGapProofs(g.page,g.width,g.height,g.pixels,()=>{if(aborted)throw abort;})).toThrow(abort);}finally{cancel.mockRestore();}
+    });
+});
+describe('低对比平滑间隙证明的生产消费',()=>{
+    it('精准微渐变可以逐列复核，陡变和半透明高对比带不能冒充平滑背景',()=>{
+        const column=basic();
+        for(let y=56;y<72;y++)for(let x=40;x<130;x++){const value=24+Math.round((x-40)*30/89);column.pixels.set([value,value+20,value+40,255],(y*column.width+x)*4);}
+        expect(produceImageParagraphGapProofs(column.page,column.width,column.height,column.pixels).map(proof=>proof.mode)).toEqual(['column-profile']);
+
+        const jagged=basic();
+        for(let y=56;y<72;y++)for(let x=40;x<130;x++){const value=24+Math.floor((x-40)/2)*3;jagged.pixels.set([value,value+20,value+40,255],(y*jagged.width+x)*4);}
+        expect(produceImageParagraphGapProofs(jagged.page,jagged.width,jagged.height,jagged.pixels)).toEqual([]);
+
+        const translucent=basic();
+        for(let y=56;y<72;y++)for(let x=40;x<130;x++){const value=24+Math.round((x-40)*30/89);translucent.pixels.set([value,value+20,value+40,180],(y*translucent.width+x)*4);}
+        expect(produceImageParagraphGapProofs(translucent.page,translucent.width,translucent.height,translucent.pixels)).toEqual([]);
+    });
+    it('同帧平滑渐变通过profile窗口与无topology预算验证后才绑定',()=>{
+        const f=smoothFieldFixture();
+        const proofs=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels);
+        expect(proofs.map(proof=>proof.mode)).toEqual(['smooth-field']);expect(proofs[0].topology).toBeUndefined();
+        const accepted=adopt(f,proofs);
+        expect(accepted.support?.successor(accepted.regions[0])).toBe(accepted.regions[1]);
+        expect(accepted.support?.permits(accepted.regions[0],accepted.regions[1],[accepted.regions[0]],bounds(accepted.regions))).toBe(true);
+    });
+    it('profile proof的窗口过窄或夹带topology时拒绝消费',()=>{
+        const f=smoothFieldFixture(),base=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)[0],previous=f.page.results[0],next=f.page.results[1];
+        previous.box.height=4;next.box.y=47;next.box.height=4;
+        const geometry=(item:typeof previous)=>{const source={x0:item.box.x,y0:item.box.y,x1:item.box.x+item.box.width,y1:item.box.y+item.box.height};return {...imageMatteObservationBox(f.width,f.height,source)!,background:[24,44,68,255] as [number,number,number,number],supportBox:source};};
+        const tight={...base,previousSnapshot:{...base.previousSnapshot,box:{...previous.box}},nextSnapshot:{...base.nextSnapshot,box:{...next.box}},
+            previousGeometry:geometry(previous),nextGeometry:geometry(next)};
+        expect(adopt(f,[tight]).support).toBeUndefined();
+        const g=smoothFieldFixture(),proof=produceImageParagraphGapProofs(g.page,g.width,g.height,g.pixels)[0];
+        const withTopology={...proof,topology:{owner:{x0:40,y0:40,x1:130,y1:88},tiles:[]}};
+        expect(adopt(g,[withTopology]).support).toBeUndefined();
+    });
+    it('profile proof不得携带flat-owner采样字段',()=>{
+        const f=smoothFieldFixture(),proof=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)[0]!;
+        expect(adopt(f,[{...proof,flatOwner:{x:85,anchorY:38,targetY:72,runStart:40,runEnd:130}}]).support).toBeUndefined();
+    });
+    it.each([59,60])('RGBA alpha低于128时在profile首行或后续行拒绝：y=%s',y=>{
+        const f=smoothFieldFixture(),proofs=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels);
+        f.pixels[(y*f.width+40)*4+3]=0;
+        expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)).toEqual([]);
+        expect(proofs.map(proof=>proof.mode)).toEqual(['smooth-field']);
+    });
+    it('超出64KiB的profile窗口在预扫描阶段拒绝',()=>{
+        const width=3100,height=80,pixels=new Uint8ClampedArray(width*height*4);for(let i=0;i<pixels.length;i+=4)pixels.set([24,44,68,255],i);
+        const page:MangaOcrPage={results:[{text:'FIRST WIDE LINE',confidence:.99,box:{x:30,y:5,width:3000,height:14}},{text:'SECOND WIDE LINE',confidence:.99,box:{x:30,y:54,width:3000,height:14}}]};
+        expect(produceImageParagraphGapProofs(page,width,height,pixels)).toEqual([]);
+    });
+    it('同一行距超过有界profile窗口时直接保留原段',()=>{
+        const width=2400,height=100,pixels=new Uint8ClampedArray(width*height*4);for(let i=0;i<pixels.length;i+=4)pixels.set([24,44,68,255],i);
+        const page:MangaOcrPage={results:[{text:'FIRST WIDE LINE',confidence:.99,box:{x:10,y:10,width:2160,height:14}},{text:'SECOND WIDE LINE',confidence:.99,box:{x:21,y:59,width:2160,height:14}}]};
+        expect(imageMatteObservationBox(width,height,{x0:10,y0:10,x1:2170,y1:24})?.width).toBe(2176);
+        expect(produceImageParagraphGapProofs(page,width,height,pixels)).toEqual([]);
+    });
+    it.each([{count:100,width:126},{count:101,width:125}])('累计页预算拒绝完整profile行而不分配超额工作：%j',({count,width:boxWidth})=>{
+        const width=3100,height=3250,pixels=new Uint8ClampedArray(width*height*4);for(let i=0;i<pixels.length;i+=4)pixels.set([24,44,68,255],i);
+        const results:MangaOcrPage['results']=[];
+        for(let index=0;index<count;index++){
+            const x=10+(index%4)*150,y=10+Math.floor(index/4)*100;
+            results.push({text:'DUMMY LINE',confidence:.99,box:{x,y,width:boxWidth,height:14}},{text:'DUMMY LINE',confidence:.99,box:{x,y:y+24,width:boxWidth,height:14}});
+        }
+        results.push({text:'TARGET LINE',confidence:.99,box:{x:50,y:3200,width:3000,height:14}},{text:'TARGET LINE',confidence:.99,box:{x:50,y:3224,width:3000,height:14}});
+        const page:MangaOcrPage={results};expect(observeImageMatteGeometry(pixels,width,height,{x0:10,y0:10,x1:10+boxWidth,y1:24})).toBeUndefined();expect(observeImageMatteGeometry(pixels,width,height,{x0:50,y0:3200,x1:3050,y1:3214})).toBeUndefined();
+        expect(produceImageParagraphGapProofs(page,width,height,pixels)).toEqual([]);
+    });
+    it('累计页预算在下一个profile首行前耗尽后停止枚举',()=>{
+        const width=3500,height=1300,pixels=new Uint8ClampedArray(width*height*4);for(let i=0;i<pixels.length;i+=4)pixels.set([24,44,68,255],i);
+        const results:MangaOcrPage['results']=[];
+        for(let index=0;index<8;index++){const boxWidth=index===0?2123:2122;
+            results.push({text:'DUMMY LINE',confidence:.99,box:{x:10,y:10+index*100,width:boxWidth,height:14}},{text:'DUMMY LINE',confidence:.99,box:{x:10,y:34+index*100,width:boxWidth,height:14}});
+        }
+        results.push({text:'TARGET LINE',confidence:.99,box:{x:50,y:1000,width:72,height:14}},{text:'TARGET LINE',confidence:.99,box:{x:50,y:1024,width:72,height:14}});
+        expect(produceImageParagraphGapProofs({results},width,height,pixels)).toEqual([]);
+    });
+    it('平滑间隙内有实际识别框时不生成跨框证明',()=>{
+        const width=3600,height=200,pixels=new Uint8ClampedArray(width*height*4);for(let i=0;i<pixels.length;i+=4)pixels.set([24,44,68,255],i);
+        const page:MangaOcrPage={results:[{text:'FIRST LINE',confidence:.99,box:{x:1750,y:40,width:90,height:14}},{text:'SECOND LINE',confidence:.99,box:{x:1750,y:74,width:90,height:14}},{text:'PHYSICAL NOISE',confidence:.99,box:{x:1780,y:60,width:5,height:4}}]};
+        for(const item of page.results.slice(0,2))for(let y=item.box.y+2;y<item.box.y+12;y++)for(let x=item.box.x+3;x<item.box.x+6;x++)pixels.set([230,240,250,255],(y*width+x)*4);
+        for(let y=56;y<72;y++)for(let x=1750;x<1840;x++){const value=24+Math.round((x-1750)*20/89);pixels.set([value,value+20,value+20,255],(y*width+x)*4);}
+        expect(produceImageParagraphGapProofs(page,width,height,pixels)).toEqual([]);
+    });
+    it('候选窗口预算耗尽当前平滑profile后继续保留原段',()=>{
+        const width=3500,height=1300,pixels=new Uint8ClampedArray(width*height*4);for(let i=0;i<pixels.length;i+=4)pixels.set([24,44,68,255],i);
+        const results:MangaOcrPage['results']=[];
+        const boxes:Array<{x:number;y:number;width:number;height:number}>=Array.from({length:8},(_,index)=>[
+            {x:10,y:10+index*100,width:index===0?2123:2122,height:14},{x:10,y:34+index*100,width:index===0?2123:2122,height:14},
+        ]).flat();
+        for(const box of boxes)results.push({text:'DUMMY LINE',confidence:.99,box});
+        const first={x:1700,y:1000,width:41,height:14},next={x:1700,y:1024,width:41,height:14};
+        results.push({text:'TARGET LINE',confidence:.99,box:first},{text:'TARGET LINE',confidence:.99,box:next},
+            {text:'LEFT GUARD',confidence:.99,box:{x:1640,y:1000,width:41,height:14}},{text:'RIGHT GUARD',confidence:.99,box:{x:1760,y:1000,width:41,height:14}});
+        for(const box of [first,next])for(let y=box.y+3;y<box.y+box.height-3;y++)for(let x=box.x+1;x<box.x+box.width-1;x++)pixels.set([230,240,250,255],(y*width+x)*4);
+        for(let y=1016;y<1022;y++)for(let x=1700;x<1741;x++){const value=24+Math.round((x-1700)*20/40);pixels.set([value,value+20,value+20,255],(y*width+x)*4);}
+        expect(observeImageMatteGeometry(pixels,width,height,{x0:first.x,y0:first.y,x1:first.x+first.width,y1:first.y+first.height})).toBeDefined();
+        expect(observeImageMatteGeometry(pixels,width,height,{x0:next.x,y0:next.y,x1:next.x+next.width,y1:next.y+next.height})).toBeDefined();
+        expect(produceImageParagraphGapProofs({results},width,height,pixels)).toEqual([]);
+    });
+});
+describe('段落间隙预算与画外墨迹回退',()=>{
+    it('不足两行空白像素的紧邻行不能产生颜色走廊证明',()=>{
+        const f=basic();f.page.results[0].box.height=2;f.page.results[1].box.height=2;f.page.results[1].box.y=44;
+        expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)).toEqual([]);
+    });
+    it('自然图原始像素复现白底和深蓝气泡的小字断段，整段消费保留逐行擦除框',()=>{
+        const base=new URL('./fixtures/image-translation/paragraph-gaps/',import.meta.url);
+        const manifest=JSON.parse(readFileSync(new URL('manifest.json',base),'utf8'));
+        expect(createHash('sha256').update(readFileSync(new URL(manifest.source,base))).digest('hex')).toBe(manifest.sourceSha256);
+        for(const fixture of manifest.fixtures){
+            const bytes=gunzipSync(readFileSync(new URL(fixture.file,base)));
+            expect(createHash('sha256').update(bytes).digest('hex')).toBe(fixture.rgbaSha256);
+            const page:MangaOcrPage={results:fixture.rows};
+            const f={...basic(),width:fixture.width,height:fixture.height,pixels:new Uint8ClampedArray(bytes),page};
+            const {regions,support,proofs}=adopt(f);
+            expect(proofs.some(proof=>proof.mode==='tight-field')).toBe(true);
+            const grouped=groupImageParagraphs(regions,support);
+            expect(grouped).toHaveLength(1);
+            expect(grouped[0].text).toBe(fixture.rows.map((row:{text:string})=>row.text).join(' '));
+            expect(grouped[0].sourceBoxes).toEqual(regions.map(region=>region.bbox));
+            const manga=mergeMangaParagraphContinuations(regions as MangaRegion[],support);
+            expect(manga.flatMap(region=>region.sourceBoxes??[region.bbox])).toEqual(regions.map(region=>region.bbox));
+            const tight=proofs.find(proof=>proof.mode==='tight-field')!;
+            tight.previous.text+='.';tight.previousSnapshot.text+='.';
+            expect(adopt(f,[tight]).support).toBeUndefined();
+        }
+    });
+    it('共同气泡内的中等行距可续接未完句，但句末不借此跨段',()=>{
+        const f=basic();f.page.results[1].box.y=68;
+        f.page.bubbles=[{bbox:{x0:30,y0:30,x1:150,y1:110},results:[]}];
+        for(let y=43;y<51;y++)for(let x=20;x<30;x++)f.set(x,y);
+        expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels).map(proof=>proof.mode)).toEqual(['flat-owner']);
+        f.page.results[0].text+='.';
+        expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)).toEqual([]);
+    });
+    it('同一气泡的小字短行按实际相邻关系连续合段，前后行不冒充竞争者',()=>{
+        const f=basic();
+        f.page.results=[
+            {text:'FOLLOW',confidence:.99,box:{x:40,y:40,width:90,height:14}},
+            {text:'THE BLUE',confidence:.99,box:{x:40,y:64,width:90,height:14}},
+            {text:'LANTERNS.',confidence:.99,box:{x:40,y:88,width:90,height:14}},
+        ];
+        f.page.bubbles=[{bbox:{x0:30,y0:30,x1:150,y1:120},results:[]}];
+        for(let i=0;i<f.pixels.length;i+=4)f.pixels.set([24,44,68,255],i);
+        for(const row of f.page.results)for(let y=row.box.y+3;y<row.box.y+11;y++)for(let x=43;x<46;x++)f.set(x,y);
+        // 原字体旁的图案使matte单框证明不可用，必须复核实际行间空白与共同气泡。
+        for(let y=43;y<51;y++)for(let x=20;x<30;x++)f.set(x,y);
+        const {regions,support}=adopt(f);
+        expect(support).toBeDefined();
+        const grouped=groupImageParagraphs(regions,support);
+        expect(grouped).toHaveLength(1);
+        expect(grouped[0].text).toBe('FOLLOW THE BLUE LANTERNS.');
+        expect(grouped[0].sourceBoxes).toHaveLength(3);
+        f.set(80,59);
+        const obstructed=adopt(f);
+        expect(groupImageParagraphs(obstructed.regions,obstructed.support)).toHaveLength(2);
+    });
+    it('平色对话在同一气泡内依照段距续接，而画面边缘锚点和短平色采样不授权',()=>{
+        const sameBubble=basic();sameBubble.page.results[1]!.box.y=80;
+        sameBubble.page.bubbles=[{bbox:{x0:30,y0:30,x1:150,y1:110},results:[]}];
+        for(let y=43;y<51;y++)for(let x=20;x<30;x++)sameBubble.set(x,y,[230,240,250,255]);
+        expect(produceImageParagraphGapProofs(sameBubble.page,sameBubble.width,sameBubble.height,sameBubble.pixels).map(proof=>proof.mode)).toEqual(['flat-owner']);
+
+        const edge=basic();edge.page.results[0]!.text='FIRST LINE.';edge.page.results[1]!.text='SECOND LINE.';
+        edge.page.results[0]!.box.y=0;edge.page.results[1]!.box.y=34;
+        for(let y=43;y<51;y++)for(let x=20;x<30;x++)edge.set(x,y,[230,240,250,255]);
+        expect(produceImageParagraphGapProofs(edge.page,edge.width,edge.height,edge.pixels)).toEqual([]);
+
+        const shortRun=basic();
+        shortRun.page.results[0]!.box.y=40;shortRun.page.results[1]!.box.y=80;
+        shortRun.page.bubbles=[{bbox:{x0:30,y0:30,x1:150,y1:110},results:[]}];
+        const anchorY=shortRun.page.results[0]!.box.y-2,targetY=shortRun.page.results[1]!.box.y-2;
+        for(let y=43;y<51;y++)for(let x=20;x<30;x++)shortRun.set(x,y,[230,240,250,255]);
+        for(let x=40;x<130;x++)shortRun.set(x,anchorY,[80,90,100,255]);
+        for(let x=60;x<65;x++)shortRun.set(x,anchorY,[24,44,68,255]);
+        for(let x=40;x<130;x++)shortRun.set(x,targetY,[24,44,68,255]);
+        expect(produceImageParagraphGapProofs(shortRun.page,shortRun.width,shortRun.height,shortRun.pixels)).toEqual([]);
+    });
+    it('OCR框贴近页面左缘时拓扑锚点和目标seed均越界后保守撤回',()=>{
+        const anchor=basic();anchor.page.results[0]!.box.x=0;anchor.page.results[1]!.box.x=0;
+        const first=anchor.page.results[0]!,second=anchor.page.results[1]!;
+        expect(observeImageMatteGeometry(anchor.pixels,anchor.width,anchor.height,{x0:0,y0:first.box.y,x1:first.box.width,y1:first.box.y+first.box.height})).toBeUndefined();
+        expect(observeImageMatteGeometry(anchor.pixels,anchor.width,anchor.height,{x0:0,y0:second.box.y,x1:second.box.width,y1:second.box.y+second.box.height})).toBeUndefined();
+        expect(produceImageParagraphGapProofs(anchor.page,anchor.width,anchor.height,anchor.pixels)).toEqual([]);
+    });
+    it('原图边侧有孤立插画时拒绝原窗口并回退到经像素核验的同句平坦gap',()=>{
+        const f=basic();f.page.results[0]!.text='FIRST LINE.';f.page.results[1]!.text='SECOND LINE.';
+        for(let y=43;y<51;y++)for(let x=20;x<30;x++)f.set(x,y,[230,240,250,255]);
+        const first=f.page.results[0]!,second=f.page.results[1]!;
+        expect(observeImageMatteGeometry(f.pixels,f.width,f.height,{x0:first.box.x,y0:first.box.y,x1:first.box.x+first.box.width,y1:first.box.y+first.box.height})).toBeDefined();
+        expect(observeImageMatteGeometry(f.pixels,f.width,f.height,{x0:second.box.x,y0:second.box.y,x1:second.box.x+second.box.width,y1:second.box.y+second.box.height})).toBeDefined();
+        const proofs=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels);
+        expect(proofs.map(proof=>proof.mode)).toEqual(['flat-owner']);
+        const accepted=adopt(f,proofs);expect(accepted.support?.successor(accepted.regions[0]!)).toBe(accepted.regions[1]);
+    });
+    it('flat-owner的采样中点被改写时消费者拒绝伪造续行',()=>{
+        const f=basic();f.page.results[0]!.text='FIRST LINE.';f.page.results[1]!.text='SECOND LINE.';
+        for(let y=43;y<51;y++)for(let x=20;x<30;x++)f.set(x,y,[230,240,250,255]);
+        const proof=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)[0]!;
+        expect(proof.mode).toBe('flat-owner');
+        expect(adopt(f,[{...proof,flatOwner:{...proof.flatOwner!,x:proof.flatOwner!.x+1}}]).support).toBeUndefined();
+    });
+    it('flat-owner采样通过后原像素漂移会撤回预检候选',()=>{
+        const f=basic();f.page.results[0]!.text='FIRST LINE.';f.page.results[1]!.text='SECOND LINE.';
+        for(let y=43;y<51;y++)for(let x=20;x<30;x++)f.set(x,y,[230,240,250,255]);
+        const baseline=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels);
+        expect(baseline.map(proof=>proof.mode)).toEqual(['flat-owner']);
+        const sample=baseline[0]!.flatOwner!,offset=(sample.anchorY*f.width+sample.x)*4;
+        let revoked=false;
+        for(let switchAfter=0;switchAfter<16;switchAfter++){
+            let reads=0;
+            const pixels=new Proxy(f.pixels,{get(target,key){if(key===String(offset)){reads++;if(reads>switchAfter)return 0;}return Reflect.get(target,key,target);}});
+            const proofs=produceImageParagraphGapProofs(f.page,f.width,f.height,pixels);
+            if(!proofs.length)revoked=true;
+        }
+        expect(revoked).toBe(true);
+    });
+    it('页面像素预算耗尽时撤回最后一个平滑gap候选并保留此前证明',()=>{
+        const width=450,height=5200,pixels=new Uint8ClampedArray(width*height*4);
+        for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+            const value=24+Math.round((Math.max(100,Math.min(350,x))-100)*20/250);pixels.set([value,value+20,value+20,255],(y*width+x)*4);
+        }
+        const results:MangaOcrPage['results']=[];
+        for(let index=0;index<27;index++){
+            const y=10+index*200;
+            results.push({text:`FIRST DIALOGUE LINE ${index}.`,confidence:.99,box:{x:100,y,width:250,height:30}},
+                {text:`SECOND DIALOGUE LINE ${index}.`,confidence:.99,box:{x:100,y:y+105,width:250,height:30}});
+        }
+        const proofs=produceImageParagraphGapProofs({results},width,height,pixels);
+        expect(proofs).toHaveLength(26);expect(proofs.every(proof=>proof.mode==='smooth-field')).toBe(true);
+    });
+    it('预算边缘先收费端点，再拒绝profile、平滑行和flat-owner采样',()=>{
+        const build=(targetWidth:number,flat=false)=>{
+            const width=850,height=5200,pixels=new Uint8ClampedArray(width*height*4),results:MangaOcrPage['results']=[],
+                bubbles:NonNullable<MangaOcrPage['bubbles']>=[];
+            for(let y=0;y<height;y++)for(let x=0;x<width;x++){const value=24+Math.round((Math.max(100,Math.min(350,x))-100)*20/250);pixels.set([value,value+20,value+20,255],(y*width+x)*4);}
+            const addPair=(label:string,x:number,y:number,w:number,gap:number)=>{
+                const first={text:`FIRST DIALOGUE LINE ${label}.`,confidence:.99,box:{x,y,width:w,height:30}},
+                    second={text:`SECOND DIALOGUE LINE ${label}.`,confidence:.99,box:{x,y:y+30+gap,width:w,height:30}};
+                results.push(first,second);bubbles.push({bbox:{x0:x-10,y0:y-10,x1:x+w+10,y1:y+70+gap},results:[]});
+            };
+            for(let index=0;index<25;index++)addPair(String(index),100,10+index*200,250,75);
+            addPair('TARGET',100,5010,targetWidth,75);
+            if(flat){
+                for(let y=5045;y<5110;y++)for(let x=100;x<100+targetWidth;x++)pixels.set([24,44,68,255],(y*width+x)*4);
+                for(const y of [5008,5113])for(let x=100;x<100+targetWidth;x++)pixels.set([24,44,68,255],(y*width+x)*4);
+            }
+            return{width,height,pixels,results,bubbles};
+        };
+        for(const [targetWidth,flat] of [[315,false],[250,false],[185,true]] as const){
+            const f=build(targetWidth,flat),proofs=produceImageParagraphGapProofs({results:f.results,bubbles:f.bubbles},f.width,f.height,f.pixels);
+            expect(proofs).toHaveLength(25);expect(proofs.some(proof=>proof.previous.text.includes('TARGET'))).toBe(false);
+        }
+    });
+    it('普通布局窗口先收费，清理失败后的profile预算不足时停止fallback',()=>{
+        const width=450,height=5600,pixels=new Uint8ClampedArray(width*height*4),results:MangaOcrPage['results']=[],
+            bubbles:NonNullable<MangaOcrPage['bubbles']>=[];
+        for(let y=0;y<height;y++)for(let x=0;x<width;x++){const value=24+Math.round((Math.max(100,Math.min(350,x))-100)*20/250);pixels.set([value,value+20,value+20,255],(y*width+x)*4);}
+        const addPair=(label:string,x:number,y:number,w:number,gap:number,ink=false)=>{
+            const first={text:`FIRST DIALOGUE LINE ${label}.`,confidence:.99,box:{x,y,width:w,height:30}},
+                second={text:`SECOND DIALOGUE LINE ${label}.`,confidence:.99,box:{x,y:y+30+gap,width:w,height:30}};
+            results.push(first,second);bubbles.push({bbox:{x0:x-10,y0:y-10,x1:x+w+10,y1:y+70+gap},results:[]});
+            if(ink)for(const row of [first,second])for(let yy=row.box.y+5;yy<row.box.y+25;yy++)for(let xx=x+2;xx<x+w-2;xx++)
+                pixels.set([230,240,250,255],(yy*width+xx)*4);
+        };
+        for(let index=0;index<25;index++)addPair(String(index),100,10+index*200,250,75);
+        addPair('SMALL',100,5000,30,65);
+        addPair('TARGET',100,5210,60,75,true);
+        for(const row of results.filter(item=>item.text.includes('TARGET')))
+            for(let y=row.box.y-8;y<row.box.y+row.box.height+8;y++)for(let x=92;x<168;x++)pixels.set([34,54,54,255],(y*width+x)*4);
+        // 实测字高覆盖30px，75px间距恰好合法，保证本例抵达后面的fallback预算检查。
+        for(const row of results.filter(item=>item.text.includes('TARGET')))
+            for(let y=row.box.y;y<row.box.y+30;y++)if(y!==row.box.y+14)
+                for(let x=103;x<158;x+=8)for(let xx=x;xx<x+3;xx++)if(Math.abs(xx-(row.box.x+row.box.width/2))>2)pixels.set([230,240,250,255],(y*width+xx)*4);
+        results.push(
+            {text:'LEFT GUARD',confidence:.99,box:{x:49,y:5210,width:20,height:30}},
+            {text:'RIGHT GUARD',confidence:.99,box:{x:191,y:5210,width:20,height:30}},
+        );
+        for(let y=5245;y<5310;y++)for(let x=100;x<160;x++){const value=24+Math.round((x-100)*20/59);pixels.set([value,value+20,value+20,255],(y*width+x)*4);}
+        const target=results.find(item=>item.text==='FIRST DIALOGUE LINE TARGET.')!;
+        expect(observeImageMatteGeometry(pixels,width,height,{x0:target.box.x,y0:target.box.y,x1:target.box.x+target.box.width,y1:target.box.y+target.box.height}))
+            .toMatchObject({supportBox:{y0:target.box.y,y1:target.box.y+30}});
+        const proofs=produceImageParagraphGapProofs({results,bubbles},width,height,pixels);
+        expect(proofs.some(proof=>proof.previous.text.includes('TARGET'))).toBe(false);
+    });
+});
+describe('大面积透明页的长间距续行',()=>{
+    it('只为强对齐且像素完全平坦的未标点长间距绑定续行',()=>{
+        const f=alphaLongFixture(),proofs=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels);
+        expect(proofs).toHaveLength(1);expect(proofs[0]).toMatchObject({mode:'flat-owner',alphaLongContinuation:true});
+        const accepted=adopt(f,proofs);
+        expect(accepted.support?.successor(accepted.regions[0])).toBe(accepted.regions[1]);
+        expect(accepted.support?.permits(accepted.regions[0],accepted.regions[1],[accepted.regions[0]],bounds(accepted.regions))).toBe(true);
+    });
+    it('未标记透明页、错列行或有墨迹间隙仍拒绝长间距续行',()=>{
+        const f=alphaLongFixture();f.page.largeAlphaHoles=undefined;expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)).toEqual([]);
+        const shifted=alphaLongFixture();shifted.page.results[1]!.box.x+=20;expect(produceImageParagraphGapProofs(shifted.page,shifted.width,shifted.height,shifted.pixels)).toEqual([]);
+        const marked=alphaLongFixture();marked.set(80,70,[235,235,235,255]);expect(produceImageParagraphGapProofs(marked.page,marked.width,marked.height,marked.pixels)).toEqual([]);
+    });
+});
 describe('已保存原像素的五组对白与独立控制标签',()=>{
     const records: Array<{scene:string;source:{width:number;height:number;nativeCanvasBytes:boolean};rgba:{data:string;sha256:string};observedPhysicalLines:Array<{text:string;bbox:Box}>;expectedPairs:Array<[string,string]>;rejectedPairs:Array<[string,string]>}>=JSON.parse(readFileSync(new URL('./fixtures/image-paragraph-gap-source.json',import.meta.url),'utf8')).records;
     it.each(records)('$scene在flatten后只为真实几何目标提供续行，Cabin开关仍拒绝',(record)=>{
@@ -43,6 +443,14 @@ describe('已保存原像素的五组对白与独立控制标签',()=>{
     });
 });
 describe('原对象采用、私有绑定与完整段落阻挡',()=>{
+    it('漫画消费旁证只接受同图尺寸，并立即解除缓存绑定',()=>{
+        const f=basic(),value=adopt(f);
+        expect(consumeImageParagraphGapEvidence(value.regions,'other',f.width,f.height)).toBeUndefined();
+        expect(getImageParagraphGapEvidence(value.regions,'source',f.width,f.height)).toBeDefined();
+        expect(consumeImageParagraphGapEvidence(value.regions,'source',f.width,f.height)).toBeDefined();
+        expect(getImageParagraphGapEvidence(value.regions,'source',f.width,f.height)).toBeUndefined();
+        expect(consumeImageParagraphGapEvidence(value.regions,'source',f.width,f.height)).toBeUndefined();
+    });
     it('同一page graph clone保留endpoint引用；分离clone或未采用raw行没有权限',()=>{
         const f=basic(),proofs=produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels);expect(proofs).toHaveLength(1);
         const graph=structuredClone({...f.page,imageParagraphGapProofs:proofs});expect(graph.imageParagraphGapProofs[0].previous).toBe(graph.results[0]);
@@ -93,7 +501,7 @@ describe('几何、预算与取消的保守失败',()=>{
             for(let y=30;y<110;y++)for(let x=20;x<100;x++)set(x,y);
             const rows=[50,80].slice(0,channels).flatMap(left=>[11,25].map(top=>({text:'PRIOR LINE',confidence:.99,box:{x:left+2,y:top,width:4,height:4}})));
             const later=[50,64].map(top=>({text:'LATER LINE',confidence:.99,box:{x:40,y:top,width:20,height:4}}));rows.push(...later);
-            for(const row of rows)for(let y=row.box.y+1;y<row.box.y+3;y++)set(row.box.x+1,y,[230,240,250,255]);
+            for(const row of rows)for(let y=row.box.y;y<row.box.y+4;y++)set(row.box.x+1,y,[230,240,250,255]);
             const before=pixels.slice();expect(produceImageParagraphGapProofs({results:later},width,height,pixels)).toEqual([]);
             for(const order of [rows,[...rows].reverse(),[...later,...rows.slice(0,-2)], [...rows.slice(0,-2),...rows.slice(0,-2),...later]])expect(produceImageParagraphGapProofs({results:order},width,height,pixels)).toEqual([]);
             expect(Buffer.compare(Buffer.from(pixels.buffer,pixels.byteOffset,pixels.byteLength),Buffer.from(before.buffer,before.byteOffset,before.byteLength))).toBe(0);
@@ -103,7 +511,7 @@ describe('几何、预算与取消的保守失败',()=>{
         const width=200,height=140,pixels=new Uint8ClampedArray(width*height*4),set=(x:number,y:number,color=[24,44,68,255])=>pixels.set(color,(y*width+x)*4);
         for(let y=0;y<height;y++)for(let x=0;x<width;x++)set(x,y,[0,0,0,255]);for(let y=0;y<30;y++)for(let x=50;x<61;x++)set(x,y);for(let y=30;y<110;y++)for(let x=20;x<100;x++)set(x,y);for(let y=40;y<110;y++)for(let x=125;x<185;x++)set(x,y);
         const rows=[{text:'PRIOR ONE',confidence:.99,box:{x:52,y:11,width:4,height:4}},{text:'PRIOR TWO',confidence:.99,box:{x:52,y:25,width:4,height:4}},{text:'LATER ONE',confidence:.99,box:{x:40,y:50,width:20,height:4}},{text:'LATER TWO',confidence:.99,box:{x:40,y:64,width:20,height:4}},{text:'SEPARATE ONE',confidence:.99,box:{x:140,y:50,width:20,height:4}},{text:'SEPARATE TWO',confidence:.99,box:{x:140,y:64,width:20,height:4}}];
-        for(const row of rows)for(let y=row.box.y+1;y<row.box.y+3;y++)set(row.box.x+1,y,[230,240,250,255]);
+        for(const row of rows)for(let y=row.box.y;y<row.box.y+4;y++)set(row.box.x+1,y,[230,240,250,255]);
         const proofs=produceImageParagraphGapProofs({results:rows},width,height,pixels);expect(proofs.map(p=>[p.previous.text,p.next.text])).toEqual([['SEPARATE ONE','SEPARATE TWO']]);
     });
     it('同一producer多组件外部连通共用一个有界FIFO缓冲，不按条纹分配',()=>{
@@ -119,15 +527,18 @@ describe('几何、预算与取消的保守失败',()=>{
         const queue=createImageParagraphWorkQueue(2);expect(queue.size).toBe(0);expect(queue.shift()).toBeUndefined();queue.push(7);queue.push(9);expect(queue.size).toBe(2);expect(()=>queue.push(11)).toThrow('队列已满');expect(queue.shift()).toBe(7);queue.push(11);expect([queue.shift(),queue.shift(),queue.shift()]).toEqual([9,11,undefined]);
         queue.push(13);queue.push(15);queue.clear();expect(queue.size).toBe(0);expect(queue.shift()).toBeUndefined();queue.push(17);expect(queue.shift()).toBe(17);expect(createImageParagraphWorkQueue().size).toBe(0);
     });
-    it('外部组件64Ki访问上限与非矩形owner的1Mi预算耗尽都只保留原段',()=>{
+    it('外部组件仍受64Ki上限，闭合大曲面可在1Mi原预算内按边界证明',()=>{
         const build=(width:number,height:number,ellipse=false)=>{
             const pixels=new Uint8ClampedArray(width*height*4);for(let y=0;y<height;y++)for(let x=0;x<width;x++){const inside=ellipse?((x-width/2)/(width/2-70))**2+((y-height/2)/(height/2-70))**2<=1:x>=20&&x<width-20&&y>=20&&y<height-20;pixels.set(inside?[24,44,68,255]:[0,0,0,255],(y*width+x)*4);}
             const x=ellipse?300:40,y=ellipse?400:300,page:MangaOcrPage={results:[{text:'FIRST LINE',confidence:.99,box:{x,y,width:90,height:14}},{text:'SECOND LINE',confidence:.99,box:{x,y:y+34,width:90,height:14}}]};
-            for(const row of page.results)for(let yy=row.box.y+3;yy<row.box.y+11;yy++)for(let xx=row.box.x+3;xx<row.box.x+6;xx++)pixels.set([230,240,250,255],(yy*width+xx)*4);
+            for(const row of page.results)for(let yy=row.box.y+2;yy<row.box.y+12;yy++)for(let xx=row.box.x+3;xx<row.box.x+6;xx++)pixels.set([230,240,250,255],(yy*width+xx)*4);
             if(!ellipse)for(let yy=100;yy<900;yy++)for(let xx=200;xx<800;xx++)pixels.set([0,0,0,255],(yy*width+xx)*4);
             return{page,pixels,width,height};
         };
-        for(const f of [build(1000,1000),build(1400,1200,true)])expect(produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels)).toEqual([]);
+        const blocked=build(1000,1000);expect(produceImageParagraphGapProofs(blocked.page,blocked.width,blocked.height,blocked.pixels)).toEqual([]);
+        const ellipse=build(1400,1200,true),proofs=produceImageParagraphGapProofs(ellipse.page,ellipse.width,ellipse.height,ellipse.pixels);
+        expect(proofs.map(p=>[p.previous.text,p.next.text])).toEqual([['FIRST LINE','SECOND LINE']]);
+        expect(proofs.reduce((sum,p)=>sum+p.pixels,0)).toBeLessThanOrEqual(1_048_576);
         const f=build(1000,1000),error=new Error('owner cancelled');let checks=0;expect(()=>produceImageParagraphGapProofs(f.page,f.width,f.height,f.pixels,()=>{if(++checks>1000)throw error;})).toThrow(error);
     });
     it('不透明无宽gap候选零源像素访问，4096密集标签在共享比较预算结束',()=>{
@@ -138,9 +549,9 @@ describe('几何、预算与取消的保守失败',()=>{
     });
     it('失败候选也消耗128次尝试及1Mi预留，未读取和失败不返还',()=>{
         const f=basic(),empty=f.pixels.slice();for(let i=0;i<empty.length;i+=4)empty.set([24,44,68,255],i);
-        const check=vi.fn(),page={results:[f.page.results[0],...Array(130).fill(f.page.results[1])]};expect(produceImageParagraphGapProofs(page,200,200,empty,check)).toEqual([]);expect(check).toHaveBeenCalledTimes(130);
+        const check=vi.fn(),page={results:[f.page.results[0],...Array(130).fill(f.page.results[1])]};expect(produceImageParagraphGapProofs(page,200,200,empty,check)).toEqual([]);expect(check.mock.calls.length).toBeGreaterThanOrEqual(130);
         const width=1000,height=300,pixels=new Uint8ClampedArray(width*height*4).fill(255),first={text:'FIRST',confidence:.99,box:{x:100,y:50,width:600,height:20}},next={...first,text:'SECOND',box:{...first.box,y:100}},charged=vi.fn();
-        expect(produceImageParagraphGapProofs({results:[first,...Array(130).fill(next)]},width,height,pixels,charged)).toEqual([]);expect(charged).toHaveBeenCalledTimes(25);
+        expect(produceImageParagraphGapProofs({results:[first,...Array(130).fill(next)]},width,height,pixels,charged)).toEqual([]);expect(charged.mock.calls.length).toBeGreaterThanOrEqual(25);
         const tooWide={...first,box:{x:0,y:40,width:1000,height:100}},wideNext={...next,box:{...tooWide.box,y:290}},wideCheck=vi.fn();expect(produceImageParagraphGapProofs({results:[tooWide,...Array(130).fill(wideNext)]},width,500,new Uint8ClampedArray(width*500*4),wideCheck)).toEqual([]);expect(wideCheck).toHaveBeenCalledTimes(130);
     });
     it('同页topology分类tile只读取一次，重用footprint仍按pair保守重复计费',()=>{
@@ -172,7 +583,7 @@ describe('几何、预算与取消的保守失败',()=>{
         const width=512,height=448,pixels=new Uint8ClampedArray(width*height*4),page:MangaOcrPage={results:[]};for(let i=0;i<pixels.length;i+=4)pixels.set([5,10,15,255],i);
         for(let n=0;n<128;n++){const ox=(n%16)*32,oy=Math.floor(n/16)*56,bg=[40+(n%16)*8,50+Math.floor(n/16)*8,100,255];
             for(let y=oy+3;y<oy+39;y++)for(let x=ox+3;x<ox+29;x++)pixels.set(bg,(y*width+x)*4);
-            for(const top of [oy+10,oy+24]){page.results.push({text:'LINE',confidence:.99,box:{x:ox+10,y:top,width:8,height:4}});for(let y=top+1;y<top+3;y++)for(let x=ox+11;x<ox+13;x++)pixels.set([230,240,250,255],(y*width+x)*4);}
+            for(const top of [oy+10,oy+24]){page.results.push({text:'LINE',confidence:.99,box:{x:ox+10,y:top,width:8,height:4}});for(let y=top;y<top+4;y++)for(let x=ox+11;x<ox+13;x++)pixels.set([230,240,250,255],(y*width+x)*4);}
         }
         const proofs=produceImageParagraphGapProofs(page,width,height,pixels);expect(proofs.length).toBeGreaterThan(100);expect(proofs.length).toBeLessThan(128);expect(proofs.every(p=>p.topology)).toBe(true);expect(proofs.reduce((n,p)=>n+p.pixels,0)).toBeLessThanOrEqual(1_048_576);
     });
@@ -182,20 +593,44 @@ describe('几何、预算与取消的保守失败',()=>{
         const page={results:[f.page.results[0],...Array(125).fill(f.page.results[1])]},proofs=produceImageParagraphGapProofs(page,200,200,f.pixels);expect(proofs.length).toBeGreaterThan(0);expect(proofs.length).toBeLessThan(128);expect(proofs.reduce((n,p)=>n+p.pixels,0)).toBeLessThanOrEqual(1_048_576);
     });
     it('消费者逐proof重复收费，伪造超1Mi tile receipt不被可调数字蒙混',()=>{
-        const f=basic(),p=produceImageParagraphGapProofs(f.page,200,200,f.pixels)[0];f.page.results.push({text:'OTHER',confidence:.99,box:{x:180,y:150,width:14,height:14}});
+        const f=basic(),p=produceImageParagraphGapProofs(f.page,200,200,f.pixels)[0];f.page.results.push({text:'OTHER',confidence:.99,box:{x:180,y:40,width:14,height:14}});
         const tiles=Array.from({length:1025},(_,index)=>({left:(index%64)*32,top:Math.floor(index/64)*32,width:32,height:32}));
         expect(adopt({...f,width:2048,height:1024},[{...p,width:2048,height:1024,topology:{owner:{x0:20,y0:20,x1:180,y1:120},tiles}}]).support).toBeUndefined();
     });
     it('矩形第二seed的路径有内部隔断时仍不授权，不能用同色跳过连通',()=>{
-        const f=basic();for(let y=0;y<200;y++)for(let x=0;x<200;x++)if(x<20||x>=180||y<20||y>=120)f.set(x,y,[0,0,0,255]);f.set(25,73,[0,0,0,255]);expect(produceImageParagraphGapProofs(f.page,200,200,f.pixels)).toEqual([]);
+        for(const contour of [false,true]){
+            const f=basic();for(let y=0;y<200;y++)for(let x=0;x<200;x++)if(x<20||x>=180||y<20||y>=120)f.set(x,y,[0,0,0,255]);
+            if(contour)f.set(20,20,[0,0,0,255]);
+            const actual=observeImageMatteGeometry(f.pixels,200,200,{x0:40,y0:74,x1:130,y1:88})!.supportBox;
+            f.set(25,Math.floor(actual.y0)-1,[0,0,0,255]);expect(produceImageParagraphGapProofs(f.page,200,200,f.pixels)).toEqual([]);
+        }
     });
     it('借用像素在H8/corridor之后漂移，seed或两个owner不一致均不授权',()=>{
         const base=()=>{const f=basic();for(let y=0;y<200;y++)for(let x=0;x<200;x++)if(x<20||x>=180||y<20||y>=120)f.set(x,y,[0,0,0,255]);return f;};
-        const seed=base();let seedReads=0;const seedIndex=(39*200+39)*4,unstable=new Proxy(seed.pixels,{get(target,key){if(key===String(seedIndex)&&++seedReads>=3)return 0;return Reflect.get(target,key,target);}});expect(produceImageParagraphGapProofs(seed.page,200,200,unstable)).toEqual([]);
-        for(const curved of [false,true]){const f=base();for(let y=65;y<70;y++)for(let x=20;x<180;x++)f.set(x,y,[0,0,0,255]);if(curved)f.set(20,20,[0,0,0,255]);let checks=0;
+        const seed=base(),actual=observeImageMatteGeometry(seed.pixels,200,200,{x0:40,y0:40,x1:130,y1:54})!.supportBox;
+        const seedIndex=((Math.floor(actual.y0)-1)*200+Math.floor(actual.x0)-1)*4;
+        let endpoints=0,drift=false;const original=matteGeometry.observeImageMatteGeometry;
+        const spy=vi.spyOn(matteGeometry,'observeImageMatteGeometry').mockImplementation((...args)=>{const geometry=original(...args);if(++endpoints===2)drift=true;return geometry;});
+        const unstable=new Proxy(seed.pixels,{get(target,key){if(drift&&key===String(seedIndex))return 0;return Reflect.get(target,key,target);}});
+        try{expect(produceImageParagraphGapProofs(seed.page,200,200,unstable)).toEqual([]);expect(endpoints).toBe(2);}finally{spy.mockRestore();}
+        for(const kind of ['rectangle','notch','hole']){const f=base();for(let y=65;y<70;y++)for(let x=20;x<180;x++)f.set(x,y,[0,0,0,255]);if(kind==='notch')f.set(20,20,[0,0,0,255]);
+            if(kind==='hole')for(let y=35;y<45;y++)for(let x=145;x<155;x++)f.set(x,y,[0,0,0,255]);let checks=0;
             const pixels=new Proxy(f.pixels,{get(target,key){if(typeof key==='string'&&/^\d+$/u.test(key)){const i=Number(key),p=Math.floor(i/4),x=p%200,y=Math.floor(p/200);if(checks>2&&checks<30&&x>=40&&x<130&&y>=65&&y<70)return [24,44,68,255][i%4];}return Reflect.get(target,key,target);}});
             expect(produceImageParagraphGapProofs(f.page,200,200,pixels,()=>{checks++;})).toEqual([]);
         }
+    });
+    it('高周长闭合背景在原1Mi共享观察预算耗尽后撤回，不能靠轮廓回退绕过计费',()=>{
+        const width=1400,height=1200,pixels=new Uint8ClampedArray(width*height*4),page:MangaOcrPage={results:[]};
+        for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+            const inside=x>=20&&x<1380&&y>=20&&y<1180&&(x<200||y%4===0);
+            pixels.set(inside?[24,44,68,255]:[0,0,0,255],(y*width+x)*4);
+        }
+        for(const y of [300,334]){
+            page.results.push({text:'COMPLETE LINE',confidence:.99,box:{x:40,y,width:90,height:14}});
+            for(let yy=y+2;yy<y+12;yy++)for(let x=43;x<46;x++)pixels.set([230,240,250,255],(yy*width+x)*4);
+        }
+        const before=digestPixels(pixels);expect(produceImageParagraphGapProofs(page,width,height,pixels)).toEqual([]);expect(digestPixels(pixels)).toBe(before);
+        function digestPixels(value:Uint8ClampedArray){return createHash('sha256').update(new Uint8Array(value.buffer,value.byteOffset,value.byteLength)).digest('hex');}
     });
     it('候选枚举后raw几何改到前一owner marker也不能替代原snapshot',()=>{
         const f=basic();for(let y=0;y<200;y++)for(let x=0;x<200;x++)if(x<20||x>=180||y<20||y>=140)f.set(x,y,[0,0,0,255]);

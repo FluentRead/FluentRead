@@ -158,7 +158,7 @@ describe('Popup 阅读外观入口与操作文案', () => {
 
 
 describe('Reading appearance localized copy', () => {
-  it('provides every rendered label and failure in all seven language catalogs', async () => {
+  it('provides every rendered label and failure in all supported language catalogs', async () => {
     const {registerAllUiLanguageBundles} = await import('./helpers/uiLanguageBundles')
     const {translate} = await import('@/src/core/i18n')
     registerAllUiLanguageBundles()
@@ -166,13 +166,14 @@ describe('Reading appearance localized copy', () => {
     const keys = new Set([...source.matchAll(/popup\.readingAppearance\.[a-zA-Z]+/g)].map(match => match[0]))
     keys.add('popup.readingAppearance.error')
     expect(keys.size).toBe(20)
-    for (const language of ['zh-CN', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
-      const catalog = JSON.parse(readFileSync(resolve(__dirname, '../src/core/i18n/messages/settings-copy', `${language}.json`), 'utf8')).messages
+    const {UI_LANGUAGE_OPTIONS} = await import('@/src/core/i18n/language')
+    for (const {value: language} of UI_LANGUAGE_OPTIONS) {
+      const catalog: Record<string, string> = JSON.parse(readFileSync(resolve(__dirname, '../src/core/i18n/messages/reading-appearance', `${language}.json`), 'utf8'))
       for (const key of keys) {
         expect(catalog[key]?.trim(), `${language}: ${key}`).toBeTruthy()
         expect(translate(key, language)).toBe(catalog[key])
-        if (language !== 'zh-CN') expect(catalog[key]).not.toBe(translate(key, 'zh-CN'))
-        if (language !== 'zh-CN' && language !== 'ja-JP') expect(catalog[key]).not.toMatch(/[\u3400-\u9fff]/u)
+        if (!language.startsWith('zh-')) expect(catalog[key]).not.toBe(translate(key, 'zh-CN'))
+        if (!language.startsWith('zh-') && language !== 'ja-JP') expect(catalog[key]).not.toMatch(/[\u3400-\u9fff]/u)
       }
     }
   })

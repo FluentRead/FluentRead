@@ -1,27 +1,43 @@
 /**
  * @file src/features/image-translation/content/runtime.ts
  * 文件职责：实现网页图片翻译的独立悬浮/右键入口、可信目标快照、异步请求所有权和单图及漫画连续模式的原图/译图切换，保持宿主图片与响应式图片资源不变。
- * 主要内容：普通图片全部译文不可安全绘制时保留宿主原图，并在文字面板提供译文；仅缺可选分割资源的回退在用户再次操作时轻查状态，导入就绪才重入，取消与迟到回复保持同一图片所有权，任一模式关闭后复验准入并归还原图；单图失败提供模型与服务导航，译图操作条随指针隐藏并保留键盘入口；指针局部检查仅在本次调用内复用同图几何与样式读取，第二个重叠命中立即停止，下一帧重新定位；单图识别方式纳入缓存身份，切换后不复用旧结果；在封闭 Shadow DOM 中挂载原生译图，跟随图片盒模型与祖先裁切；合并布局更新，默认 12 张可配置的快速缓存和 100 页/16 MiB 二进制局部结果，靠近视口时直接预合成画布，无文字页只保留轻量完成标记；返页不复用已经取消的预合成，旧任务结束不能删除新任务；漫画状态以订阅快照发送并隔离同步异常，避免订阅变化重复递送或阻断请求和卸载；图片重载、独立服务及模型变化使结果失效；组合按所选成员的安全连接摘要建立响应式依赖，成员变更撤销旧任务与缓存，漫画返页复用结果不等待其他页推理；预合成不得撤下当前译图，单页反馈展示真实阶段与进度，漫画错误恢复跟随图片可见边缘，正常处理与完成隐藏操作条，换图、取消与卸载时释放资源。
- * 模块边界：本运行时在读取预算内异步编码页面允许访问的 Canvas，污染画布先走网页 CORS，再按剩余预算授权后台读取当前任务图片；漫画语言包恢复由会话队列管理并按当前引擎准备；共用 PNG 编码器处理取消/迟到结果，识别、文本翻译、图像修复与语言包管理位于 background/services，控件交互由 controls 模块提供。
+ * 页面外观：译图跟随源图的形状裁切与像素缩放规则，支持平滑渐显与减弱动态效果偏好，宿主动态改变外观时更新现有位图，不重新识别或翻译。
+ * 原图样式：临时借用透明度与过渡属性。宿主行内样式没有改动时归还原始 style 文本，改变后只归还扩展仍持有的声明。
+ * 主要内容：普通图片全部译文不可安全绘制时保留宿主原图，并在文字面板提供译文；仅缺可选分割资源的回退在用户再次操作时轻查状态，导入就绪才重入，取消与迟到回复保持同一图片所有权，任一模式关闭后复验准入并归还原图；单图失败提供模型与服务导航，译图操作条随指针隐藏并保留键盘入口；漫画阅读页支持双路并发流水与跨图片/画布/背景/分段的无损按住对照原图 setMangaPeekOriginal（暂停、停用或卸载自动复位），已完成漫画图片在悬停或键盘聚焦时显现轻柔单页原图/译图切换与重新翻译微胶囊，并在关闭普通图片开关的漫画页上保留右键单图翻译；指针局部检查仅在本次调用内复用同图几何与样式读取，第二个重叠命中立即停止，下一帧重新定位；单图与漫画统一复用 PaddleOCR ONNX 识别链路；在封闭 Shadow DOM 中挂载原生译图，跟随图片盒模型与祖先裁切；合并布局更新，默认 12 张可配置的快速缓存和 100 页/16 MiB 二进制局部结果，靠近视口时直接预合成画布，无文字页只保留轻量完成标记；返页不复用已经取消的预合成，旧任务结束不能删除新任务；漫画状态以订阅快照发送并隔离同步异常，避免订阅变化重复递送或阻断请求和卸载；图片重载、独立服务及模型变化使结果失效；组合按所选成员的安全连接摘要建立响应式依赖，成员变更撤销旧任务与缓存，漫画返页复用结果不等待其他页推理；预合成不得撤下当前译图，单页反馈展示真实阶段与进度，漫画错误恢复跟随图片可见边缘，换图、取消与卸载时释放资源。
+ * 模块边界：本运行时在读取预算内异步编码页面允许访问的 Canvas，污染画布先走网页 CORS，再按剩余预算授权后台读取当前任务图片；共用 PNG 编码器处理取消/迟到结果，识别、文本翻译、图像修复与本地模型管理位于 background/services，控件交互由 controls 模块提供。
+ * 分段旁置：仅分段载体提供已冻结的核心像素视窗，并随原漫画请求透传供完整补绘准入；普通图片与无视窗宿主不增加请求字段或读取布局。
+ * 大图查看器：可信点击后预解码已有译图，待查看器开场动画结束再接管；透明手势层不打断接管，同图高清切换及查看器节点替换复用该结果。
+ * 滚动呈现：普通译图复用宿主定位容器；旋转、缩放和透视图片先确认共用裁切链，再以相邻的等尺寸原生盒子继承祖先变换，复制自身变换及参考盒，不把外接矩形当作原图；失败布局按几何身份去重，样式变化后可重试，固定层管理操作条和常规回退。
+ * 滚动开销：纯滚动帧对离屏图跳过样式和裁切扫描，保留可安全随容器回到视口的译图；样式只在值变化时写入；无需缩放的同源光栅 data:/blob: 图片直接读取原始字节，已撤销 blob 或需走画布读取的不透明漫画页经 32×32 alpha 探测后优先以高质量 JPEG 编码以压缩传输体积与编码耗时；无可预合成轻量缓存时跳过全章几何重测，并暴露 retryFailedMangaTranslation 供入口一键重试失败页。
  */
 import {imageTranslationFailureCode, imageLocalFailureMessage, type ImageLocalFailure} from '../failure';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
-import type {ImageTranslationStage} from '../progress';
+import {
+    IMAGE_LOADING_MESSAGE,
+    IMAGE_PREPARING_MESSAGE,
+    IMAGE_PREPARING_REVEAL_DELAY_MS,
+    IMAGE_QUEUED_MESSAGE,
+    imageLoadingProgress,
+    normalizeImageProgress,
+    type ImageTranslationStage,
+} from '../progress';
 import { config, subscribeConfig } from '@/src/services/config/store';
 import {watch} from 'vue';
 import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compositeTranslation';
 import {normalizeUiLanguage, translateLegacyText} from '@/src/core/i18n';
+import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {renderWithUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {
     fetchImageInExtension,
-    prepareImageOcrLanguages,
     translateImageInExtension,
 } from '@/src/features/image-translation/services/client';
 import type { OcrLine } from '@/src/features/image-translation/core';
-import {fetchPageImageForOcr} from '@/src/features/image-translation/services/remoteImage';
+import type {ImageViewport} from '@/src/shared/image/types';
+import {fetchPageImageForOcr, MAX_REMOTE_IMAGE_BYTES} from '@/src/features/image-translation/services/remoteImage';
 import {encodeImageCanvas} from '@/src/features/image-translation/services/imageEncoding';
 import {withImageSourceAuthorization} from './sourceAuthorization';
-import {resolveImagePresentation, surfaceStyleToBitmap, presentationMatchesSource, isImagePresentationOccluded, type ImagePresentation} from './presentation';
+import {resolveImagePresentation, surfaceStyleToBitmap, presentationMatchesSource, isImagePresentationOccluded, resolveMangaPresentationBounds, canShareImageOverflowClipping, type ImagePresentation} from './presentation';
+import {isNativeModal, isOpenImageViewer, samePreviewImage, samePreviewResource, visibleImageViewers, type PreviewImageSource} from './imagePreview';
 import {createImageControls, IMAGE_CONTROLS_CSS, type ImageControlPhase, type ImageSettingsSection} from './controls';
 import {isImageHoverEligible} from './hoverEligibility';
 import {createMangaReader} from './mangaReader';
@@ -35,7 +51,6 @@ import {composeMangaPage} from './mangaCompositor';
 import {createMangaCanvas} from './mangaCanvas';
 import {createMangaBackground} from './mangaBackground';
 import {createMangaImageSegments, type MangaImageSegment} from './mangaImageSegments';
-import {getMangaOcrEngine} from '../ocrLanguages';
 
 let mangaReadingOpener: ((event: MouseEvent) => boolean) | undefined;
 /** 漫画入口注册可信点击动作；卸载时只撤销自己的注册。 */
@@ -47,6 +62,11 @@ const openMangaReading = (event: MouseEvent) => mangaReadingOpener?.(event) ?? f
 
 const IMAGE_TRANSLATION_OVERLAY = 'fluent-read-image-translation-overlay';
 const IMAGE_TRANSLATION_ROOT = 'fluent-read-image-translation-root';
+const IMAGE_BITMAP_CSS = '.fluent-read-image-translation-bitmap{position:absolute!important;inset:var(--fluent-read-bitmap-inset,0)!important;display:block!important;box-sizing:border-box!important;width:var(--fluent-read-bitmap-width,100%)!important;height:var(--fluent-read-bitmap-height,100%)!important;max-width:none!important;max-height:none!important;pointer-events:none!important;animation:fr-image-bitmap-reveal 150ms cubic-bezier(.23,1,.32,1)}'
+    + '.fluent-read-image-translation-bitmap[data-animations=false]{animation:none!important}'
+    + '@keyframes fr-image-bitmap-reveal{from{opacity:0}}'
+    + '@media (prefers-reduced-motion: reduce){.fluent-read-image-translation-bitmap{animation:none!important}}';
+const imageStyleWrites = new WeakMap<CSSStyleDeclaration, Map<string, [requested: string, serialized: string]>>();
 const MIN_IMAGE_WIDTH = 80;
 const MIN_IMAGE_HEIGHT = 40;
 const IMAGE_READ_TIMEOUT_MS = 15_000;
@@ -55,6 +75,7 @@ const MAX_IMAGE_READ_PIXELS = 16_000_000;
 const MAX_IMAGE_READ_EDGE = 8192;
 const MAX_CACHED_IMAGES = 6;
 const MAX_CACHED_PIXELS = 8_000_000;
+const IMAGE_PREVIEW_TIMEOUT_MS = 2500;
 
 type TranslatedSurface = HTMLImageElement | HTMLCanvasElement;
 
@@ -68,9 +89,10 @@ type ImageControls = ReturnType<typeof createImageControls>;
 
 interface ImageTranslationState {
     manga?: boolean;
+    mangaOriginalShown?: boolean;
+    mangaQueuedRetry?: boolean;
     image: HTMLImageElement;
     presentation: ImagePresentation;
-    needsPreparation: boolean;
     localFailure?: ImageLocalFailure;
     errorDetails?: string;
     overlay: HTMLDivElement;
@@ -86,17 +108,23 @@ interface ImageTranslationState {
     resizeObserver: ResizeObserver | null;
     imageLoadHandler: ((event: Event) => void) | null;
     sourceIdentity: string;
+    sourceSnapshot?: {values: Array<string | number | null>; identity: string};
     waitingForImage: boolean;
     lines: ImageTranslationLine[];
     translatedImage: TranslatedSurface | null;
+    localBitmapHost?: HTMLDivElement | null;
+    localBitmapFailure?: {parent: HTMLElement | null; offsetParent: Element | null; geometry: string};
+    localBitmapGeometry?: string;
+    layoutFallback?: boolean;
     imageUnchanged: boolean;
     retryWhenSegmentationReady?: true;
     resultIdentity: string | null;
     sourceStyleLease: {
         opacity: {value: string; priority: string};
-        transition: Array<{property: string; value: string; priority: string}>;
+        transitionProperty: {value: string; priority: string};
         computedOpacity: string;
-        hadStyleAttribute: boolean;
+        originalStyleAttribute: string | null;
+        ownedStyleAttribute: string | null;
     } | null;
 }
 
@@ -112,6 +140,31 @@ interface CachedImageTranslation {
     invalidate: (event: Event) => void;
 }
 
+interface PendingImagePreview {
+    sourceImage: HTMLImageElement;
+    resource: PreviewImageSource;
+    bitmap?: HTMLImageElement;
+    lines: ImageTranslationLine[];
+    existingViewers: Set<HTMLElement>;
+    viewer?: HTMLElement;
+    revision: number;
+    controller: AbortController;
+    timer: number;
+    openingAnimations: WeakSet<Animation>;
+    loadedImages: WeakSet<HTMLImageElement>;
+    settlingImage?: HTMLImageElement;
+}
+
+interface OpenImagePreview {
+    viewer: HTMLElement;
+    state: ImageTranslationState;
+    resource: PreviewImageSource;
+    bitmap: HTMLImageElement;
+    revision: number;
+    declaredSrc: string;
+    variantLoading: boolean;
+}
+
 let mounted = false;
 let removeListeners: (() => void) | null = null;
 let imageOverlayHost: HTMLDivElement | null = null;
@@ -119,9 +172,13 @@ let imageOverlayContainer: HTMLDivElement | null = null;
 let overlayRecoveryAttempts = 0;
 let layoutObserver: MutationObserver | null = null;
 let positionFrame: number | null = null;
+let layoutRecheckPending = false;
 let configurationRevision = 0;
 let stopConfigurationWatch: (() => void) | null = null;
+let pendingPreview: PendingImagePreview | null = null;
+let imagePreview: OpenImagePreview | null = null;
 const states = new WeakMap<HTMLImageElement, ImageTranslationState>();
+let imageInFlight = new WeakMap<HTMLImageElement, NonNullable<ImageTranslationState['translationTask']>>();
 const activeStates = new Set<ImageTranslationState>();
 // Map 有明确数量/像素上限；缓存监听原图 load，悬浮状态卸载期间同 URL 重载也不能复用旧位图。
 const resultCache = new Map<HTMLImageElement, CachedImageTranslation>();
@@ -151,6 +208,11 @@ function lightResult(image: HTMLImageElement): MangaCompressedPage | undefined {
 }
 function releaseSurface(state: ImageTranslationState): void {
     const surface = state.translatedImage; surface?.remove(); state.translatedImage = null;
+    detachLocalBitmapHost(state);
+    state.localBitmapHost = undefined;
+    state.localBitmapFailure = undefined;
+    state.localBitmapGeometry = undefined;
+    state.layoutFallback = false;
     if (surface?.tagName === 'CANVAS' && resultCache.get(state.image)?.translatedImage !== surface) {
         (surface as HTMLCanvasElement).width = 0; (surface as HTMLCanvasElement).height = 0;
     }
@@ -185,14 +247,17 @@ function warmMangaPage(image: HTMLImageElement): Promise<void> {
             if (states.get(image)?.resultIdentity === identity) {
                 if (surface) {surface.width = 0; surface.height = 0;} return;
             }
-            const current = states.get(image) || createState(image); current.manga = true;
+            const current = states.get(image) || createState(image); current.manga = true; current.mangaOriginalShown = false;
+            setStateHovered(current, pointerImage === image);
             releaseSurface(current);
             current.translatedImage = surface || null; current.imageUnchanged = false; current.lines = page.lines; current.resultIdentity = identity;
             cacheResult(current, identity);
             // 隐藏页只进入快速缓存；真正可见时由同一会话完成显示交接。
             if (current.phase === 'loading') showTranslatedImage(current);
             else removeState(current);
-            mangaReader?.schedule();
+            const reader = mangaReader as {scheduleLayout?: () => void; schedule: () => void} | null;
+            if (reader?.scheduleLayout) reader.scheduleLayout();
+            else reader?.schedule();
         } catch (error) {
             if (!controller.signal.aborted) {
                 forgetLightResult(image);
@@ -226,7 +291,21 @@ export function registerMangaReadingOverlayHost(host:HTMLElement):()=>void {
     const owner={host};mangaReadingOverlay=owner;return ()=>{if(mangaReadingOverlay===owner)mangaReadingOverlay=null;};
 }
 let mangaStatus: MangaTranslationStatus = {available: false, active: false, pending: false, errors: 0};
+let mangaPeekingOriginal = false;
 const mangaListeners = new Set<(status: MangaTranslationStatus) => void>();
+
+/** 按住对照原图时无损临时隐藏全部四种漫画载体的译层，不暂停会话、不取消任务、不驱逐缓存。 */
+export function setMangaPeekOriginal(peeking: boolean): void {
+    const next = mounted && peeking && mangaStatus.active && imageTranslationAllowed(true);
+    if (mangaPeekingOriginal === next) return;
+    mangaPeekingOriginal = next;
+    mangaCanvas?.setPeekOriginal(next);
+    mangaBackground?.setPeekOriginal(next);
+    mangaSegments?.setPeekOriginal(next);
+    for (const state of activeStates) {
+        if (state.manga && state.phase === 'translated') updateOverlayPosition(state);
+    }
+}
 
 function notifyMangaListener(listener: (status: MangaTranslationStatus) => void, status: MangaTranslationStatus): void {
     try {listener({...status});}
@@ -248,15 +327,31 @@ export function toggleMangaTranslation(): boolean {
     return toggled;
 }
 
+/** 一键重试当前漫画会话中的全部失败页面，回到同一受控并发队列。 */
+export function retryFailedMangaTranslation(): number {
+    return mangaReader?.retryFailed() ?? 0;
+}
+
 function publishMangaStatus(status: MangaTranslationStatus): void {
-    if (!status.active || !status.available) clearWarmTasks();
-    mangaStatus = {...status, message: status.pending ? ('message' in status ? status.message : mangaStatus.message) : undefined,
-        progress: status.pending ? ('progress' in status ? status.progress : mangaStatus.progress) : undefined,
-        stage: status.pending ? ('stage' in status ? status.stage : mangaStatus.stage) : undefined};
+    if (!status.active || !status.available) {
+        clearWarmTasks();
+        if (mangaPeekingOriginal) setMangaPeekOriginal(false);
+    }
+    const modeChanged = Boolean(mangaStatus.prefetching) !== Boolean(status.prefetching);
+    mangaStatus = {...status, message: status.pending ? ('message' in status ? status.message : modeChanged ? undefined : mangaStatus.message) : undefined,
+        progress: status.pending ? ('progress' in status ? status.progress : modeChanged ? undefined : mangaStatus.progress) : undefined,
+        stage: status.pending ? ('stage' in status ? status.stage : modeChanged ? undefined : mangaStatus.stage) : undefined};
     const snapshot = mangaStatus;
     for (const listener of Array.from(mangaListeners)) {
         if (mangaListeners.has(listener)) notifyMangaListener(listener, snapshot);
     }
+}
+
+function hasVisibleMangaImageLoading(): boolean {
+    for (const candidate of activeStates) {
+        if (candidate.manga && candidate.phase === 'loading' && candidate.overlay.style.display !== 'none') return true;
+    }
+    return false;
 }
 
 function imageTranslationAllowed(manga: boolean): boolean {
@@ -267,6 +362,7 @@ function imageTranslationAllowed(manga: boolean): boolean {
 function restoreMangaImage(image: HTMLImageElement): void {
     const state = states.get(image);
     if (!state) return;
+    state.mangaOriginalShown = false;
     if (state.phase === 'loading' || state.resultIdentity === null) { restoreImageTranslation(state); return; }
     restoreOriginalImage(state);
     state.translatedImage?.remove();
@@ -277,29 +373,35 @@ function restoreMangaImage(image: HTMLImageElement): void {
 
 async function translateMangaImage(image: HTMLImageElement): Promise<void | 'deferred'> {
     const state = states.get(image) || createState(image);
-    // 不兼容的旧请求须先取消并等待；普通单图的取消回调仍能看到原来的模式。
-    const previous = state.translationTask;
+    // 不兼容的旧请求（含节点重连或换源前尚未结算的同图任务）须先取消并等待；普通单图的取消回调仍能看到原来的模式。
+    const previous = state.translationTask ?? imageInFlight.get(image);
     if (previous && (previous.invalidated || !previous.manga || previous.source !== sourceIdentity(image)
         || previous.identity !== configurationIdentity(true) || !presentationMatchesSource(image, state.presentation))) {
-        if (!previous.invalidated) restoreImageTranslation(state);
+        if (state.translationTask === previous && !previous.invalidated) restoreImageTranslation(state);
         const reader = mangaReader;
-        await previous.promise;
-        // 等待期间 DOM、地址或设置可能已变化；先同步关闸并重新发现，再由会话决定是否开始。
-        if (mangaReader === reader) reader?.deferForRefresh();
+        await previous.promise.catch(() => undefined);
+        // 仅同图同源同配置的漫画暂停重开在旧请求结束后可立即重排队；其余场景先同步关闸并重新发现。
+        const sameMangaResume = previous.manga && states.get(image) === state && image.isConnected
+            && mangaStatus.active && !document.hidden && sourceIdentity(image) === previous.source
+            && configurationIdentity(true) === previous.identity && presentationMatchesSource(image, state.presentation);
+        if (!sameMangaResume && mangaReader === reader) reader?.deferForRefresh();
         return 'deferred';
     }
+    if (!state.manga && state.translatedImage) restoreImageTranslation(state);
     state.manga = true;
-    // 语言包重试也由会话串行调度；排队期间若识别方式改变，不能下载旧方式的资源。
-    const prepare = state.needsPreparation && getMangaOcrEngine(mangaSourceLanguage()) === 'tesseract';
-    await translateImage(state, prepare);
+    state.mangaOriginalShown = false;
+    if (state.mangaQueuedRetry && !state.abortController) {state.mangaQueuedRetry = false; state.phase = 'idle';}
+    setStateHovered(state, pointerImage === image);
+    await translateImage(state);
 }
 
 /** 漫画中的显式单页操作也由会话排队，重试进度、错误和暂停保持同一所有权。 */
-function requestImageTranslation(state: ImageTranslationState, prepareLanguages = false): void {
-    if (state.manga && mangaReader?.status().active) {mangaReader.retry(state.image);return;}
-    // 暂停会话后的右键单页仍可单独准备；切换到 Paddle 后不下载 Tesseract 语言包。
-    const prepare = prepareLanguages && (!state.manga || getMangaOcrEngine(mangaSourceLanguage()) === 'tesseract');
-    void translateImage(state, prepare);
+function requestImageTranslation(state: ImageTranslationState): void {
+    if (state.manga && mangaReader?.status().active) {
+        if (document.hidden || mangaReader.retry(state.image)) return;
+    }
+    if (state.mangaQueuedRetry && !state.abortController) {state.mangaQueuedRetry = false; state.phase = 'idle';}
+    void translateImage(state);
 }
 
 /** 同步交接已完成的漫画结果；不能因其他页在推理而让用户等待或重新识别。 */
@@ -309,12 +411,15 @@ function reuseMangaImage(image: HTMLImageElement): boolean {
     if (state && (sourceIdentity(image)!==state.sourceIdentity || !presentationMatchesSource(image,state.presentation))) return false;
     const identity=configurationIdentity(true);
     if (state && sourceIdentity(image)===state.sourceIdentity && presentationMatchesSource(image,state.presentation) && state.resultIdentity===identity) {
+        state.mangaOriginalShown = false;
+        setStateHovered(state, pointerImage === image);
         showTranslatedImage(state);
         return true;
     }
     const cached=resultCache.get(image);
     if (!config.useCache || !cached || cached.sourceIdentity!==sourceIdentity(image) || cached.configurationIdentity!==identity) return false;
-    const current=state || createState(image);current.manga=true;
+    const current=state || createState(image);current.manga=true;current.mangaOriginalShown=false;
+    setStateHovered(current, pointerImage === image);
     current.resultIdentity=identity;current.translatedImage=cached.translatedImage;current.imageUnchanged=cached.imageUnchanged;current.lines=cached.lines;
     resultCache.delete(image);resultCache.set(image,cached);
     showTranslatedImage(current);
@@ -322,15 +427,23 @@ function reuseMangaImage(image: HTMLImageElement): boolean {
 }
 
 function sourceIdentity(image: HTMLImageElement): string {
-    return JSON.stringify([
+    const values: Array<string | number | null> = [
         image.currentSrc || image.src,
         image.getAttribute('src'), image.getAttribute('srcset'), image.getAttribute('sizes'),
-        Array.from(image.closest('picture')?.querySelectorAll('source') || []).map(source => [
-            source.getAttribute('srcset'), source.getAttribute('sizes'),
-            source.getAttribute('media'), source.getAttribute('type'),
-        ]),
         imageLoadTracker.revision(image),
-    ]);
+    ];
+    const picture = image.closest('picture');
+    if (picture) for (const source of picture.querySelectorAll('source')) {
+        values.push(source.getAttribute('srcset'), source.getAttribute('sizes'), source.getAttribute('media'), source.getAttribute('type'));
+    }
+    const state = states.get(image);
+    const previous = state?.sourceSnapshot;
+    if (previous && previous.values.length === values.length && values.every((value, index) => value === previous.values[index])) {
+        return previous.identity;
+    }
+    const identity = JSON.stringify(values);
+    if (state) state.sourceSnapshot = {values, identity};
+    return identity;
 }
 
 function mangaSourceLanguage(): string {
@@ -347,45 +460,54 @@ function configurationIdentity(manga = false): string {
         config.modelThinking?.[service], config.system_role?.[service], config.user_role?.[service],
         config.enableAIContext,
         config.minimaxBillingPlan, config.minimaxRegion, config.mimoBillingPlan, config.mimoRegion,
+        config.serviceRegion?.[service],
         document.title,
         manga,
-        manga ? getMangaOcrEngine(sourceLanguage) : config.imageTranslationOcrEngine,
+    ]);
+}
+
+function readTranslationConfigurationFingerprint(source = config): string {
+    const service = source.imageTranslationService || source.service;
+    const selectedModel = source.model?.[service];
+    const customModel = source.customModel?.[service];
+    return JSON.stringify([
+        service,
+        selectedModel,
+        customModel,
+        getCompositeTranslationConfigFingerprint(source, service),
+        source.from,
+        source.to,
+        source.useCache,
+        source.system_role?.[service],
+        source.user_role?.[service],
+        source.modelThinking?.[service]?.[selectedModel],
+        source.modelThinking?.[service]?.[customModel],
+        source.customBody?.[service],
+        source.proxy?.[service],
+        source.customOpenAIProviders?.find(provider => provider.id === service)?.endpoint,
+        source.enableAIContext,
+        source.custom,
+        source.newApiUrl,
+        source.deeplx,
+        source.azureOpenaiEndpoint,
+        source.deepseekApiType,
+        source.deepseekThinkingMode,
+        source.minimaxBillingPlan,
+        source.minimaxRegion,
+        source.mimoBillingPlan,
+        source.mimoRegion,
+        source.serviceRegion?.[service],
     ]);
 }
 
 function watchTranslationConfiguration(): () => void {
-    return watch(() => {
-        const service = config.imageTranslationService || config.service;
-        const selectedModel = config.model?.[service];
-        const customModel = config.customModel?.[service];
-        // 组合按成员连接摘要建立依赖；缓存仅保存修订号，不保留原始凭据。
-        void getCompositeTranslationConfigFingerprint(config, service);
-        // 只建立响应式依赖，不序列化、不保留原始参数副本；结果仅保存单调递增修订号。
-        void config.from;
-        void config.imageTranslationOcrEngine;
-        void config.to;
-        void config.useCache;
-        void config.system_role?.[service];
-        void config.user_role?.[service];
-        void config.modelThinking?.[service]?.[selectedModel];
-        void config.modelThinking?.[service]?.[customModel];
-        void config.customBody?.[service];
-        void config.proxy?.[service];
-        void config.customOpenAIProviders?.find(provider => provider.id === service)?.endpoint;
-        void config.enableAIContext;
-        void config.custom;
-        void config.newApiUrl;
-        void config.deeplx;
-        void config.azureOpenaiEndpoint;
-        void config.deepseekApiType;
-        void config.deepseekThinkingMode;
-        void config.minimaxBillingPlan;
-        void config.minimaxRegion;
-        void config.mimoBillingPlan;
-        void config.mimoRegion;
-        // 回调中的 UI 文案/动效读取不能反向成为翻译身份依赖。
-        return {};
-    }, () => {
+    // 生产环境 config 是普通对象（需 subscribeConfig），测试夹具可能使用 Vue reactive 代理（需 watch）；
+    // 两者共用指纹去重回调，确保任一路径变更都能立即失效缓存与在途任务且不重复触发。
+    let lastFingerprint = readTranslationConfigurationFingerprint(config);
+    const handleChange = (source = config) => {
+        const nextFingerprint = readTranslationConfigurationFingerprint(source);
+        if (nextFingerprint === lastFingerprint) return;
+        lastFingerprint = nextFingerprint;
         configurationRevision += 1;
         clearMangaCache();
         for (const state of activeStates) {
@@ -394,11 +516,16 @@ function watchTranslationConfiguration(): () => void {
             invalidateTranslationTask(state);
             state.abortController = null;
             state.waitingForImage = false;
-            state.needsPreparation = false;
             setButtonState(state, 'error', '翻译设置已更改，请重试');
         }
         mangaReader?.schedule();
-    }, {flush: 'sync', immediate: true});
+    };
+    const stopSubscription = subscribeConfig(handleChange);
+    const stopReactiveWatch = watch(() => readTranslationConfigurationFingerprint(config), () => handleChange(config), {flush: 'sync'});
+    return () => {
+        stopSubscription();
+        stopReactiveWatch();
+    };
 }
 
 function deleteCachedResult(image: HTMLImageElement): void {
@@ -450,7 +577,7 @@ function cacheResult(state: ImageTranslationState, identity: string): void {
 
 function ensureImageOverlayRoot(): HTMLDivElement {
     if (imageOverlayContainer && imageOverlayHost) {
-        if (!imageOverlayHost.isConnected) document.documentElement.appendChild(imageOverlayHost);
+        placeImageOverlayRoot();
         return imageOverlayContainer;
     }
     const host = document.createElement('div');
@@ -466,7 +593,7 @@ function ensureImageOverlayRoot(): HTMLDivElement {
     style.textContent = `
       :host { all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483645; }
       .${IMAGE_TRANSLATION_OVERLAY} { position: fixed !important; overflow: hidden !important; pointer-events: none !important; box-sizing: border-box !important; }
-      .fluent-read-image-translation-bitmap { position: absolute !important; inset: 0 !important; display: block !important; box-sizing: border-box !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; pointer-events: none !important; }
+      ${IMAGE_BITMAP_CSS}
       ${IMAGE_CONTROLS_CSS}
     `;
     const container = document.createElement('div');
@@ -475,6 +602,14 @@ function ensureImageOverlayRoot(): HTMLDivElement {
     imageOverlayHost = host;
     imageOverlayContainer = container;
     return container;
+}
+
+function placeImageOverlayRoot(): void {
+    if (!imageOverlayHost) return;
+    const viewer = imagePreview?.viewer;
+    // 原生模态框在浏览器顶层，译图需要与大图处在同一层。
+    const parent = viewer && isNativeModal(viewer) ? viewer : document.documentElement;
+    if (imageOverlayHost.parentElement !== parent) parent.append(imageOverlayHost);
 }
 
 function removeImageOverlayRoot(): void {
@@ -521,7 +656,7 @@ function clearHoverTimer(state: ImageTranslationState): void {
 
 function scheduleIdleStateRemoval(state: ImageTranslationState): void {
     clearHoverTimer(state);
-    if (state.phase !== 'idle' || state.hovered || state.translatedImage) return;
+    if (state.phase !== 'idle' || state.hovered || state.translatedImage || imagePreview?.state === state) return;
     state.hoverTimer = window.setTimeout(() => {
         state.hoverTimer = null;
         if (state.phase === 'idle' && !state.hovered) removeState(state);
@@ -542,18 +677,27 @@ function removeState(state: ImageTranslationState): void {
     state.abortController = null;
     restoreOriginalImage(state);
     state.resizeObserver?.disconnect();
-    if (state.imageLoadHandler) state.image.removeEventListener('load', state.imageLoadHandler);
+    if (state.imageLoadHandler) {
+        state.image.removeEventListener('load', state.imageLoadHandler);
+        state.image.removeEventListener('error', state.imageLoadHandler);
+    }
     state.controls.dispose();
     state.overlay.remove();
     activeStates.delete(state);
+    if (imagePreview?.state === state) {
+        const preview = imagePreview;
+        imagePreview = null;
+        placeImageOverlayRoot();
+        if (mounted && !pendingPreview && !state.image.isConnected && state.phase === 'translated'
+            && state.translatedImage === preview.bitmap && preview.revision === configurationRevision && isOpenImageViewer(preview.viewer)) {
+            beginPendingPreview({sourceImage: state.image, resource: preview.resource, bitmap: preview.bitmap,
+                lines: state.lines, existingViewers: new Set(), viewer: preview.viewer, revision: preview.revision});
+        }
+    }
     syncLayoutObservation();
     if (states.get(state.image) === state) states.delete(state.image);
     if (!state.image.isConnected) {deleteCachedResult(state.image); forgetLightResult(state.image);}
-    const surface = state.translatedImage;
-    state.translatedImage = null;
-    if (surface?.tagName === 'CANVAS' && resultCache.get(state.image)?.translatedImage !== surface) {
-        (surface as HTMLCanvasElement).width = 0; (surface as HTMLCanvasElement).height = 0;
-    }
+    releaseSurface(state);
 }
 
 function setPresentation(state: ImageTranslationState, presentation: ImagePresentation): void {
@@ -580,13 +724,266 @@ function invalidateSource(state: ImageTranslationState): void {
     state.lines = [];
     state.resultIdentity = null;
     state.imageUnchanged = false;
+    state.mangaOriginalShown = false;
+    state.mangaQueuedRetry = false;
     state.controls.setLines([]);
-    state.needsPreparation = false;
     setButtonState(state, 'idle', '翻译图片');
     scheduleIdleStateRemoval(state);
 }
 
-function updateOverlayPosition(state: ImageTranslationState): void {
+function syncImageSource(state: ImageTranslationState): void {
+    const identity = sourceIdentity(state.image);
+    const preview = imagePreview;
+    const image = state.image;
+    const variantLoading = preview?.state === state && preview.variantLoading;
+    if (identity === state.sourceIdentity && !(variantLoading && image.complete)) return;
+    if (preview?.state === state && state.phase === 'translated' && state.translatedImage === preview.bitmap
+        && preview.revision === configurationRevision && state.presentation.kind === 'image'
+        && !image.getAttribute('srcset') && !image.closest('picture')
+        && (image.src !== preview.declaredSrc || preview.variantLoading)) {
+        const hostname = image.ownerDocument.location?.hostname || '';
+        const current = image.currentSrc;
+        const sameDisplayedResource = image.complete ? samePreviewImage(preview.resource, image)
+            : !current || samePreviewResource(preview.resource, current, hostname);
+        if (sameDisplayedResource && samePreviewResource(preview.resource, image.src, hostname)) {
+            // 已知的同一媒体尺寸变体可以保留显示权；重新载入同一 URL 与换图仍走正常失效。
+            preview.declaredSrc = image.src;
+            preview.variantLoading = !image.complete || Boolean(current && current !== image.src);
+            if (state.sourceIdentity !== identity) {
+                state.sourceIdentity = identity;
+                if (state.resultIdentity) cacheResult(state, state.resultIdentity);
+            }
+            return;
+        }
+    }
+    if (variantLoading && preview) preview.variantLoading = false;
+    invalidateSource(state);
+}
+
+function detachLocalBitmapHost(state: ImageTranslationState): void {
+    const host = state.localBitmapHost;
+    if (!host) return;
+    state.resizeObserver?.unobserve(host);
+    host.remove();
+    state.localBitmapHost = null;
+    state.localBitmapGeometry = undefined;
+}
+
+function imageBoxMatches(box: DOMRect, rect: DOMRect): boolean {
+    return Math.abs(box.left - rect.left) <= 0.5 && Math.abs(box.top - rect.top) <= 0.5
+        && Math.abs(box.width - rect.width) <= 0.5 && Math.abs(box.height - rect.height) <= 0.5;
+}
+
+function updateImageStyle(style: CSSStyleDeclaration, property: string, value: string, priority = ''): void {
+    value ??= '';
+    const current = style.getPropertyValue(property) || '', currentPriority = style.getPropertyPriority?.(property) || '';
+    if (current === value && currentPriority === priority) return;
+    const previous = imageStyleWrites.get(style)?.get(property);
+    // 浏览器会折叠 calc 和截断 CSS 小数；不把规范化结果误认为宿主改写，避免
+    // 自有 style mutation 反复安排下一帧。宿主真正改写值或优先级时仍重新应用。
+    if (previous?.[0] === value && previous[1] === current && currentPriority === priority) return;
+    style.setProperty(property, value, priority);
+    let writes = imageStyleWrites.get(style);
+    if (!writes) imageStyleWrites.set(style, writes = new Map());
+    writes.set(property, [value, style.getPropertyValue(property) || '']);
+}
+
+function hasImageLayoutTransform(style: CSSStyleDeclaration): boolean {
+    return [style.transform, style.translate, style.rotate, style.scale, style.perspective].some(value => value && value !== 'none')
+        || Boolean(style.zoom && !['1', 'normal'].includes(style.zoom));
+}
+
+/** 正向二维缩放和平移仍可由现有固定层表示；旋转、镜像、斜切及透视需要原生参考盒。 */
+function needsImageTransformHost(style: CSSStyleDeclaration): boolean {
+    if (style.perspective && style.perspective !== 'none') return true;
+    if (style.rotate && style.rotate !== 'none' && Number.parseFloat(style.rotate.split(/\s+/).at(-1)!) !== 0) return true;
+    if (style.scale && style.scale !== 'none' && style.scale.split(/\s+/).some(value => Number.parseFloat(value) <= 0)) return true;
+    if (!style.transform || style.transform === 'none') return false;
+    const matrix = /^matrix\(([^)]+)\)$/.exec(style.transform)?.[1].split(',').map(Number);
+    return !matrix || matrix.length !== 6 || matrix.some(value => !Number.isFinite(value))
+        || matrix[0] <= 0 || matrix[3] <= 0 || Math.abs(matrix[1]) > 1e-8 || Math.abs(matrix[2]) > 1e-8;
+}
+
+function imageComputedStyleMap(surface: HTMLElement): {get(property: string): unknown} | undefined {
+    return (surface as HTMLElement & {computedStyleMap?: () => {get(property: string): unknown}}).computedStyleMap?.();
+}
+
+function imageBorderWidth(value: string, scale: number, local: boolean): string {
+    const width = (Number.parseFloat(value) || 0) * scale;
+    // CSSOM 会截断已经量化的 zoom 边框小数；千分之一 CSS 像素防止二次向下量化，
+    // 不改变可见边框宽度，零宽边框保持为零。
+    return `${width + (local && width > 0 ? 0.001 : 0)}px`;
+}
+
+/** offsetParent 在不同 zoom 层可能不等于绝对定位包含块；只在失配时校准，最多两轮。 */
+function alignTransformedImageHost(host: HTMLElement, rect: DOMRect): boolean {
+    const style = host.style;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const current = host.getBoundingClientRect();
+        if (imageBoxMatches(current, rect)) return true;
+        const left = Number.parseFloat(style.left), top = Number.parseFloat(style.top);
+        updateImageStyle(style, 'left', `${left + 1}px`, 'important');
+        const x = host.getBoundingClientRect();
+        updateImageStyle(style, 'left', `${left}px`, 'important');
+        updateImageStyle(style, 'top', `${top + 1}px`, 'important');
+        const y = host.getBoundingClientRect();
+        updateImageStyle(style, 'top', `${top}px`, 'important');
+        const a = x.left - current.left, b = y.left - current.left, c = x.top - current.top, d = y.top - current.top;
+        const determinant = a * d - b * c;
+        if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-8) return false;
+        const dx = rect.left - current.left, dy = rect.top - current.top;
+        const nextLeft = left + (d * dx - b * dy) / determinant, nextTop = top + (a * dy - c * dx) / determinant;
+        if (!Number.isFinite(nextLeft) || !Number.isFinite(nextTop)) return false;
+        updateImageStyle(style, 'left', `${nextLeft}px`, 'important');
+        updateImageStyle(style, 'top', `${nextTop}px`, 'important');
+    }
+    return imageBoxMatches(host.getBoundingClientRect(), rect);
+}
+
+function placeLocalBitmap(state: ImageTranslationState, surface: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration,
+                          bitmap: TranslatedSurface, transformed = false): boolean {
+    const parent = surface.parentElement;
+    const offsetParent = surface.offsetParent;
+    // 只复用宿主已建立的定位容器；不修改原图或父容器的定位方式。
+    const eligible = !state.manga && parent && parent.tagName !== 'PICTURE' && offsetParent && (transformed || offsetParent === parent)
+        && style.position !== 'fixed' && style.position !== 'sticky'
+        && (style.position !== 'static' || !style.zIndex || style.zIndex === 'auto')
+        && (!transformed || canShareImageOverflowClipping(surface, offsetParent));
+    if (state.localBitmapHost && (!eligible || state.localBitmapHost.previousElementSibling !== surface)) {
+        detachLocalBitmapHost(state);
+        state.overlay.prepend(bitmap);
+    }
+    if (!eligible) return false;
+    // Chromium 的 resolved transform-origin 会按 border-box 折算百分比，即使实际
+    // transform-box 是 content-box。Typed OM 保留百分比/长度语义，缺失时仍复核实际盒子。
+    const typedStyle = imageComputedStyleMap(surface);
+    const transformOrigin = String(typedStyle?.get('transform-origin') || style.transformOrigin || '');
+    const geometry = JSON.stringify([transformed, style.position, style.zIndex, surface.offsetLeft, surface.offsetTop,
+        style.width, style.height, style.boxSizing, rect.width, rect.height, parent.offsetWidth, parent.offsetHeight,
+        ...['Top', 'Right', 'Bottom', 'Left'].flatMap(side => [style[`padding${side}` as keyof CSSStyleDeclaration], style[`border${side}Width` as keyof CSSStyleDeclaration]]),
+        style.transform, style.translate, style.rotate, style.scale, transformOrigin, style.transformBox, style.zoom]);
+    const failed = state.localBitmapFailure;
+    if (!state.localBitmapHost && failed?.parent === parent && failed.offsetParent === offsetParent && failed.geometry === geometry) return false;
+    state.localBitmapFailure = {parent, offsetParent, geometry};
+    const existing = state.localBitmapHost;
+    const host = existing || document.createElement('div');
+    const hostStyle = host.style;
+    if (!existing) {
+        host.dataset.fluentReadUi = 'image-translation-bitmap';
+        hostStyle.cssText = 'all: initial !important; position: absolute !important; display: block !important; pointer-events: none !important';
+    }
+    if (transformed) {
+        const edges = (axis: 'width' | 'height') => (axis === 'width' ? ['Left', 'Right'] : ['Top', 'Bottom'])
+            .reduce((sum, side) => sum + (Number.parseFloat(style[`padding${side}` as keyof CSSStyleDeclaration] as string) || 0)
+                + (Number.parseFloat(style[`border${side}Width` as keyof CSSStyleDeclaration] as string) || 0), 0);
+        const width = Number.parseFloat(style.width), height = Number.parseFloat(style.height);
+        const boxWidth = Number.isFinite(width) ? width + (style.boxSizing === 'border-box' ? 0 : edges('width')) : surface.offsetWidth;
+        const boxHeight = Number.isFinite(height) ? height + (style.boxSizing === 'border-box' ? 0 : edges('height')) : surface.offsetHeight;
+        if (!existing || state.localBitmapGeometry !== geometry) {
+            updateImageStyle(hostStyle, 'inset', 'auto', 'important');
+            updateImageStyle(hostStyle, 'left', `${surface.offsetLeft}px`, 'important');
+            updateImageStyle(hostStyle, 'top', `${surface.offsetTop}px`, 'important');
+        }
+        updateImageStyle(hostStyle, 'width', `${boxWidth}px`, 'important');
+        updateImageStyle(hostStyle, 'height', `${boxHeight}px`, 'important');
+        updateImageStyle(hostStyle, 'box-sizing', 'border-box', 'important');
+        for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
+            updateImageStyle(hostStyle, `padding-${side.toLowerCase()}`, style[`padding${side}`] || '0px', 'important');
+            const borderWidth = imageBorderWidth(style[`border${side}Width`], 1, true);
+            updateImageStyle(hostStyle, `border-${side.toLowerCase()}`, `${borderWidth} solid transparent`, 'important');
+        }
+        for (const property of ['transform', 'translate', 'rotate', 'scale', 'transform-box', 'backface-visibility', 'zoom']) {
+            updateImageStyle(hostStyle, property, style.getPropertyValue(property), 'important');
+        }
+        updateImageStyle(hostStyle, 'transform-origin', transformOrigin, 'important');
+        // host 的边框和内边距只建立与源图相同的变换参考盒，实际像素由位图绘制一次。
+        updateImageStyle(hostStyle, '--fluent-read-bitmap-inset', `${-(Number.parseFloat(style.borderTopWidth) || 0)}px auto auto ${-(Number.parseFloat(style.borderLeftWidth) || 0)}px`);
+        updateImageStyle(hostStyle, '--fluent-read-bitmap-width', `${boxWidth}px`);
+        updateImageStyle(hostStyle, '--fluent-read-bitmap-height', `${boxHeight}px`);
+    } else {
+        if (existing && hostStyle.getPropertyValue('--fluent-read-bitmap-width')) {
+            detachLocalBitmapHost(state);
+            state.overlay.prepend(bitmap);
+            return false;
+        }
+        updateImageStyle(hostStyle, 'inset', '0', 'important');
+    }
+    // 与原显示面共用层级及相邻绘制顺序，避免落到原图下面的宿主遮片之后。
+    updateImageStyle(hostStyle, 'z-index', style.zIndex || 'auto', 'important');
+    if (!existing) surface.after(host);
+    const aligned = transformed ? alignTransformedImageHost(host, rect) : host.parentElement === parent && host.offsetParent === offsetParent
+        && imageBoxMatches(host.getBoundingClientRect(), rect);
+    if (!aligned || !imageBoxMatches(surface.getBoundingClientRect(), rect)) {
+        if (existing) { detachLocalBitmapHost(state); state.overlay.prepend(bitmap); }
+        else host.remove();
+        return false;
+    }
+    state.localBitmapFailure = undefined;
+    state.localBitmapGeometry = geometry;
+    if (existing) return true;
+    const sheet = document.createElement('style');
+    sheet.textContent = IMAGE_BITMAP_CSS;
+    host.attachShadow({mode: 'closed'}).append(sheet, bitmap);
+    state.localBitmapHost = host;
+    state.resizeObserver?.observe(host);
+    return true;
+}
+
+function hideImageOverlay(state: ImageTranslationState, keepLocal = false): void {
+    updateImageStyle(state.overlay.style, 'display', 'none');
+    if (keepLocal) return;
+    if (state.localBitmapHost && state.translatedImage) updateImageStyle(state.translatedImage.style, 'visibility', 'hidden');
+    restoreOriginalImage(state);
+}
+
+function ignorePreviewInputLayer(viewer: HTMLElement): (element: Element) => boolean {
+    const inspected = new Map<Element, boolean>();
+    return element => {
+        if (element.tagName !== 'DIV' || element.childElementCount || element.textContent?.trim() || !viewer.contains(element)) return false;
+        const known = inspected.get(element);
+        if (known !== undefined) return known;
+        const style = getComputedStyle(element);
+        const emptyContent = (content: string) => !content || content === 'none' || content === 'normal';
+        const noPaint = (style.position === 'absolute' || style.position === 'fixed')
+            && (style.backgroundColor === 'transparent' || style.backgroundColor === 'rgba(0, 0, 0, 0)')
+            && [style.backgroundImage, style.boxShadow, style.filter, style.backdropFilter].every(value => !value || value === 'none')
+            && [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth, style.outlineWidth]
+                .every(value => !Number.parseFloat(value))
+            && emptyContent(style.content)
+            && ['::before', '::after'].every(pseudo => emptyContent(getComputedStyle(element, pseudo).content));
+        inspected.set(element, noPaint);
+        return noPaint;
+    };
+}
+
+function updateBitmapAppearance(bitmap: TranslatedSurface, presentation: ImagePresentation, style: CSSStyleDeclaration,
+                                opacity: number, scaleX = 1, scaleY = 1, local = false): void {
+    const bitmapStyle = bitmap.style;
+    const fitting = presentation.kind === 'background' ? surfaceStyleToBitmap(style)
+        : {objectFit: style.objectFit || 'fill', objectPosition: style.objectPosition || '50% 50%'};
+    updateImageStyle(bitmapStyle, 'object-fit', fitting.objectFit);
+    updateImageStyle(bitmapStyle, 'object-position', fitting.objectPosition);
+    updateImageStyle(bitmapStyle, 'border-radius', style.borderRadius);
+    updateImageStyle(bitmapStyle, 'clip-path', style.clipPath);
+    updateImageStyle(bitmapStyle, 'image-rendering', style.imageRendering);
+    updateImageStyle(bitmapStyle, 'background-color', style.backgroundColor);
+    updateImageStyle(bitmapStyle, 'opacity', String(opacity));
+    updateImageStyle(bitmapStyle, 'filter', style.filter);
+    for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
+        const scale = side === 'Left' || side === 'Right' ? scaleX : scaleY;
+        const property = side.toLowerCase();
+        updateImageStyle(bitmapStyle, `padding-${property}`, `${(Number.parseFloat(style[`padding${side}`]) || 0) * scale}px`);
+        updateImageStyle(bitmapStyle, `border-${property}-width`, imageBorderWidth(style[`border${side}Width`], scale, local));
+        updateImageStyle(bitmapStyle, `border-${property}-style`, style[`border${side}Style`]);
+        updateImageStyle(bitmapStyle, `border-${property}-color`, style[`border${side}Color`]);
+    }
+}
+
+function resolveControlTheme(): 'light' | 'dark' {
+    return config.theme === 'dark' || (config.theme === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+}
+
+function updateOverlayPosition(state: ImageTranslationState, scrollOnly = false): void {
     if (!state.image.isConnected) {
         removeState(state);
         return;
@@ -597,9 +994,24 @@ function updateOverlayPosition(state: ImageTranslationState): void {
         removeImageOverlayRoot();
         return;
     }
+    const previousSurface = state.presentation.element;
+    const scrollRect = scrollOnly && previousSurface.isConnected ? previousSurface.getBoundingClientRect() : null;
+    if (scrollRect && (scrollRect.right <= 0 || scrollRect.bottom <= 0 || scrollRect.left >= window.innerWidth || scrollRect.top >= window.innerHeight)) {
+        // 已在原图容器内的译图由浏览器一起裁切，滚回视口前无需恢复原图或重写样式。
+        const host = state.localBitmapHost;
+        const keepLocal = Boolean(host?.isConnected && host.parentElement === previousSurface.parentElement
+            && state.phase === 'translated' && scrollRect.width >= MIN_IMAGE_WIDTH && scrollRect.height >= MIN_IMAGE_HEIGHT
+            && imageTranslationAllowed(false));
+        hideImageOverlay(state, keepLocal);
+        return;
+    }
     ensureImageOverlayRoot();
-    state.controls.reader.dataset.theme = config.theme === 'dark' || (config.theme === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-    if (sourceIdentity(state.image) !== state.sourceIdentity || !presentationMatchesSource(state.image, state.presentation)) invalidateSource(state);
+    const theme = resolveControlTheme();
+    if (state.controls.reader.dataset.theme !== theme) state.controls.reader.dataset.theme = theme;
+    if (state.controls.element.dataset.theme !== theme) state.controls.element.dataset.theme = theme;
+    if (state.controls.feedback.dataset.theme !== theme) state.controls.feedback.dataset.theme = theme;
+    syncImageSource(state);
+    if (!presentationMatchesSource(state.image, state.presentation)) invalidateSource(state);
     if (state.hoverEntry && state.phase === 'idle' && !isImageHoverEligible(state.image)) {
         removeState(state);
         return;
@@ -612,15 +1024,20 @@ function updateOverlayPosition(state: ImageTranslationState): void {
     if (!state.sourceStyleLease) setPresentation(state, resolveImagePresentation(state.image));
     const surface = state.presentation.element;
     if (!surface.isConnected) { invalidateSource(state); return; }
-    const rect = surface.getBoundingClientRect();
+    const rect = surface === previousSurface && scrollRect ? scrollRect : surface.getBoundingClientRect();
     const style = getComputedStyle(surface);
     let left = Math.max(0, rect.left);
     let top = Math.max(0, rect.top);
     let right = Math.min(window.innerWidth, rect.right);
     let bottom = Math.min(window.innerHeight, rect.bottom);
-    let opacity = Number.parseFloat(state.sourceStyleLease?.computedOpacity || style.opacity || '1');
-    for (let ancestor = surface.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    const sourceOpacity = Number.parseFloat(state.sourceStyleLease?.computedOpacity || style.opacity || '1');
+    let opacity = sourceOpacity;
+    let transformed = !state.manga && hasImageLayoutTransform(style);
+    let requiresTransformHost = !state.manga && needsImageTransformHost(style);
+    for (let ancestor = surface.parentElement; ancestor && right > left && bottom > top; ancestor = ancestor.parentElement) {
         const ancestorStyle = getComputedStyle(ancestor);
+        transformed ||= !state.manga && hasImageLayoutTransform(ancestorStyle);
+        requiresTransformHost ||= !state.manga && needsImageTransformHost(ancestorStyle);
         opacity *= Number.parseFloat(ancestorStyle.opacity || '1');
         // 根节点的 overflow 作用于视口，其 rect 会随整页滚动移走，不能再次作为普通容器裁切。
         // body 在 quirks 模式或根 overflow 为 visible 时也可能把滚动交给视口。
@@ -646,52 +1063,101 @@ function updateOverlayPosition(state: ImageTranslationState): void {
             bottom = Math.min(bottom, clipTop + ancestor.clientHeight * scaleY);
         }
     }
-    const visible = imageTranslationAllowed(state.manga === true)
+    const usable = imageTranslationAllowed(state.manga === true)
         && rect.width >= MIN_IMAGE_WIDTH && rect.height >= MIN_IMAGE_HEIGHT
-        && right > left && bottom > top && style.visibility !== 'hidden'
+        && style.visibility !== 'hidden'
         && style.visibility !== 'collapse' && style.display !== 'none' && opacity > 0;
-    const occluded = visible && isImagePresentationOccluded(surface, {left, top, right, bottom}, imageOverlayHost, state.image);
-    state.overlay.style.display = visible && !occluded ? 'block' : 'none';
+    const visible = usable && right > left && bottom > top;
+    const ignoreForeground = imagePreview?.state === state ? ignorePreviewInputLayer(imagePreview.viewer) : undefined;
+    let occluded = false;
+    let mangaEdgeClipped = false;
+    if (visible) {
+        if (state.manga) {
+            const adjusted = resolveMangaPresentationBounds(surface, {left, top, right, bottom}, imageOverlayHost, state.image);
+            if (adjusted) {
+                mangaEdgeClipped = adjusted.top !== top || adjusted.bottom !== bottom;
+                left = adjusted.left; top = adjusted.top; right = adjusted.right; bottom = adjusted.bottom;
+            }
+            else occluded = true;
+        } else {
+            occluded = isImagePresentationOccluded(surface, {left, top, right, bottom}, imageOverlayHost, state.image, null, ignoreForeground,
+                transformed && style.pointerEvents !== 'none');
+        }
+    }
+    const bitmap = state.phase === 'translated' ? state.translatedImage : null;
     if (!visible || occluded) {
-        // 译层不可见时释放原图，避免移出视口、宿主裁切或布局变化留下空白。
-        restoreOriginalImage(state);
+        // 非滚动帧仍复核离屏局部译图的盒子和样式。真正遮挡或失配时归还原图。
+        // 变换后的外接框角点不一定落在图内。已验证的相邻译图保留原生堆叠和裁切，
+        // 即使操作条因命中测试隐藏，也不会借固定层盖住宿主菜单或丢失图片。
+        const keepLocal = Boolean((!occluded || transformed) && usable && bitmap && (state.localBitmapHost || (transformed && visible))
+            && placeLocalBitmap(state, surface, rect, style, bitmap, transformed));
+        hideImageOverlay(state, keepLocal);
+        if (keepLocal && bitmap) {
+            if (state.layoutFallback) {
+                state.layoutFallback = false;
+                setButtonState(state, 'translated', translatedImageMessage(state));
+            }
+            updateBitmapAppearance(bitmap, state.presentation, style, sourceOpacity, 1, 1, true);
+            updateImageStyle(bitmap.style, 'visibility', 'visible');
+            hideOriginalImage(state);
+        }
         if (occluded) state.controls.hideReader();
         return;
     }
-    state.overlay.style.left = `${rect.left}px`;
-    state.overlay.style.top = `${rect.top}px`;
-    state.overlay.style.width = `${rect.width}px`;
-    state.overlay.style.height = `${rect.height}px`;
-    state.overlay.style.clipPath = `inset(${top - rect.top}px ${rect.right - right}px ${rect.bottom - bottom}px ${left - rect.left}px)`;
-    state.controls.element.style.setProperty('left', `${left - rect.left + 8}px`, 'important');
-    state.controls.element.style.setProperty('bottom', `${rect.bottom - bottom + 8}px`, 'important');
-    const edgeFeedback = (state.manga && (state.phase === 'loading' || state.phase === 'error')) || state.controls.feedback.dataset.warning === 'true';
-    state.controls.feedback.style.left = `${edgeFeedback ? left - rect.left + 8 : (left + right) / 2 - rect.left}px`;
-    state.controls.feedback.style.top = `${edgeFeedback ? top - rect.top + 8 : (top + bottom) / 2 - rect.top}px`;
-    state.controls.feedback.style.maxHeight = `${Math.max(0, bottom - top - 16)}px`;
-    state.controls.feedback.style.maxWidth = `${Math.max(0, right - left - 16)}px`;
-    if (!state.translatedImage || state.phase !== 'translated') return;
-    const bitmap = state.translatedImage;
-    const scaleX = surface.offsetWidth ? rect.width / surface.offsetWidth : 1;
-    const scaleY = surface.offsetHeight ? rect.height / surface.offsetHeight : 1;
-    // 原生 replaced element 负责 object-fit 与完整 object-position 语法；滚动仅移动层，不重复解码或绘制整幅 Canvas。
-    const fitting = state.presentation.kind === 'background' ? surfaceStyleToBitmap(style)
-        : {objectFit: style.objectFit || 'fill', objectPosition: style.objectPosition || '50% 50%'};
-    bitmap.style.objectFit = fitting.objectFit;
-    bitmap.style.objectPosition = fitting.objectPosition;
-    bitmap.style.borderRadius = style.borderRadius;
-    bitmap.style.backgroundColor = style.backgroundColor;
-    bitmap.style.opacity = String(opacity);
-    bitmap.style.filter = style.filter;
-    for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
-        const scale = side === 'Left' || side === 'Right' ? scaleX : scaleY;
-        bitmap.style[`padding${side}`] = `${(Number.parseFloat(style[`padding${side}`]) || 0) * scale}px`;
-        bitmap.style[`border${side}Width`] = `${(Number.parseFloat(style[`border${side}Width`]) || 0) * scale}px`;
-        bitmap.style[`border${side}Style`] = style[`border${side}Style`];
-        bitmap.style[`border${side}Color`] = style[`border${side}Color`];
+    const overlayStyle = state.overlay.style, controlStyle = state.controls.element.style, feedback = state.controls.feedback;
+    const feedbackStyle = feedback.style;
+    updateImageStyle(overlayStyle, 'display', 'block');
+    // 有 transform 的原生模态框会为 fixed 译层建立局部坐标系。
+    const localHost = imageOverlayHost?.parentElement !== document.documentElement ? imageOverlayHost : null;
+    const hostRect = localHost?.getBoundingClientRect();
+    const hostScaleX = (hostRect && localHost?.offsetWidth && hostRect.width / localHost.offsetWidth) || 1;
+    const hostScaleY = (hostRect && localHost?.offsetHeight && hostRect.height / localHost.offsetHeight) || 1;
+    updateImageStyle(overlayStyle, 'left', `${(rect.left - (hostRect?.left ?? 0)) / hostScaleX}px`);
+    updateImageStyle(overlayStyle, 'top', `${(rect.top - (hostRect?.top ?? 0)) / hostScaleY}px`);
+    updateImageStyle(overlayStyle, 'width', `${rect.width / hostScaleX}px`);
+    updateImageStyle(overlayStyle, 'height', `${rect.height / hostScaleY}px`);
+    updateImageStyle(overlayStyle, 'clip-path', `inset(${(top - rect.top) / hostScaleY}px ${(rect.right - right) / hostScaleX}px ${(rect.bottom - bottom) / hostScaleY}px ${(left - rect.left) / hostScaleX}px)`);
+    updateImageStyle(controlStyle, 'left', `${(left - rect.left + 8) / hostScaleX}px`, 'important');
+    updateImageStyle(controlStyle, 'bottom', `${(rect.bottom - bottom + 8) / hostScaleY}px`, 'important');
+    const edgeFeedback = (state.manga && (state.phase === 'loading' || state.phase === 'error')) || feedback.dataset.warning === 'true';
+    updateImageStyle(feedbackStyle, 'left', `${(edgeFeedback ? left - rect.left + 8 : (left + right) / 2 - rect.left) / hostScaleX}px`);
+    updateImageStyle(feedbackStyle, 'top', `${(edgeFeedback ? top - rect.top + 8 : (top + bottom) / 2 - rect.top) / hostScaleY}px`);
+    updateImageStyle(feedbackStyle, 'max-height', `${Math.max(0, bottom - top - 16) / hostScaleY}px`);
+    updateImageStyle(feedbackStyle, 'max-width', `${Math.max(0, right - left - 16) / hostScaleX}px`);
+    if (!bitmap) return;
+    if (state.manga && (mangaPeekingOriginal || state.mangaOriginalShown)) {
+        updateImageStyle(bitmap.style, 'visibility', 'hidden');
+        restoreOriginalImage(state);
+        return;
     }
+    const localBitmap = placeLocalBitmap(state, surface, rect, style, bitmap, transformed);
+    const layoutFallback = requiresTransformHost && !localBitmap;
+    if (Boolean(state.layoutFallback) !== layoutFallback) {
+        state.layoutFallback = layoutFallback;
+        setButtonState(state, 'translated', translatedImageMessage(state));
+    }
+    if (layoutFallback) {
+        // 无法证明变换参考盒一致时保留原图，文字面板仍可阅读完整译文。
+        updateImageStyle(bitmap.style, 'visibility', 'hidden');
+        restoreOriginalImage(state);
+        return;
+    }
+    const scaleX = !localBitmap && surface.offsetWidth ? rect.width / surface.offsetWidth / hostScaleX : 1;
+    const scaleY = !localBitmap && surface.offsetHeight ? rect.height / surface.offsetHeight / hostScaleY : 1;
+    // 原生 replaced element 负责 object-fit 与 object-position。就地挂载时祖先的透明度、缩放与裁切由浏览器应用。
+    updateBitmapAppearance(bitmap, state.presentation, style, localBitmap ? sourceOpacity : opacity, scaleX, scaleY, localBitmap);
+    updateImageStyle(bitmap.style, 'visibility', 'visible');
     // 先挂载并布置已解码的译图，再在同一帧交接显示权；加载和不可见状态不隐藏原图。
-    if (bitmap.isConnected && state.overlay.isConnected) hideOriginalImage(state);
+    if (localHost && !localBitmap) {
+        const rendered = state.overlay.getBoundingClientRect();
+        if (Math.abs(rendered.left - rect.left) > 1 || Math.abs(rendered.top - rect.top) > 1
+            || Math.abs(rendered.width - rect.width) > 1 || Math.abs(rendered.height - rect.height) > 1) {
+            hideImageOverlay(state);
+            return;
+        }
+    }
+    if (!localBitmap && mangaEdgeClipped) restoreOriginalImage(state);
+    else if (bitmap.isConnected && state.overlay.isConnected) hideOriginalImage(state);
 }
 
 async function openImageTranslationSettings(section: ImageSettingsSection): Promise<void> {
@@ -710,8 +1176,28 @@ function createState(image: HTMLImageElement, hoverEntry = false): ImageTranslat
         onAction: () => {
             const state = states.get(image);
             if (!state || !imageTranslationAllowed(state.manga === true)) return;
+            if (state.manga && state.phase === 'translated' && state.translatedImage) {
+                state.mangaOriginalShown = !state.mangaOriginalShown;
+                setButtonState(state, 'translated', translatedImageMessage(state));
+                updateOverlayPosition(state);
+                return;
+            }
             if (state.phase === 'translated' || state.phase === 'loading') restoreImageTranslation(state);
             else requestImageTranslation(state);
+        },
+        onRetranslate: () => {
+            const state = states.get(image);
+            if (!state || !state.manga || !imageTranslationAllowed(true) || (mangaReader?.status().active && document.hidden)) return;
+            state.mangaOriginalShown = false;
+            forgetLightResult(state.image);
+            deleteCachedResult(state.image);
+            state.resultIdentity = null;
+            state.imageUnchanged = false;
+            restoreOriginalImage(state);
+            releaseSurface(state);
+            state.mangaQueuedRetry = true;
+            setButtonState(state, 'loading', IMAGE_QUEUED_MESSAGE, undefined, undefined, false);
+            requestImageTranslation(state);
         },
         onDismiss: () => { const state = states.get(image); if (state) removeState(state); },
         onInspect: () => {
@@ -728,22 +1214,30 @@ function createState(image: HTMLImageElement, hoverEntry = false): ImageTranslat
         onPrepare: () => {
             const state = states.get(image);
             if (!state) return;
-            requestImageTranslation(state, true);
+            requestImageTranslation(state);
         },
     });
     overlay.append(controls.feedback, controls.element);
     ensureImageOverlayRoot().append(overlay, controls.reader);
     const state: ImageTranslationState = {
-        image, presentation: resolveImagePresentation(image), needsPreparation: false, overlay, controls, phase: 'idle', abortController: null, hovered: true, hoverEntry,
+        image, presentation: resolveImagePresentation(image), overlay, controls, phase: 'idle', abortController: null, hovered: true, hoverEntry,
         hoverTimer: null, resizeObserver: null, imageLoadHandler: null,
         sourceIdentity: sourceIdentity(image), waitingForImage: false,
         lines: [], translatedImage: null, imageUnchanged: false, resultIdentity: null, sourceStyleLease: null,
     };
     state.imageLoadHandler = (event: Event) => {
+        if (event.type === 'error') {
+            if (imagePreview?.state === state && imagePreview.variantLoading) {
+                imagePreview.variantLoading = false;
+                invalidateSource(state);
+                scheduleViewportChange();
+            }
+            return;
+        }
         imageLoadTracker.loaded(event);
         // 新源的首次 load 可能晚于 ready 和处理；共享版本只让真正重载或来源变化撤下结果。
         if (state.waitingForImage) state.sourceIdentity = sourceIdentity(image);
-        else if (state.sourceIdentity !== sourceIdentity(image)) invalidateSource(state);
+        else syncImageSource(state);
         scheduleViewportChange();
     };
     state.resizeObserver = typeof ResizeObserver === 'undefined'
@@ -751,14 +1245,15 @@ function createState(image: HTMLImageElement, hoverEntry = false): ImageTranslat
     state.resizeObserver?.observe(image);
     if (state.presentation.element !== image) state.resizeObserver?.observe(state.presentation.element);
     image.addEventListener('load', state.imageLoadHandler);
+    image.addEventListener('error', state.imageLoadHandler);
     states.set(image, state);
     activeStates.add(state);
     syncLayoutObservation();
-    overlay.addEventListener('pointerenter', () => setStateHovered(state, true));
-    overlay.addEventListener('pointerleave', () => setStateHovered(state, false));
-    overlay.addEventListener('focusin', () => setStateHovered(state, true));
-    overlay.addEventListener('focusout', event => {
-        if (!(event.relatedTarget instanceof Node) || !overlay.contains(event.relatedTarget)) {
+    controls.element.addEventListener('pointerenter', () => setStateHovered(state, true));
+    controls.element.addEventListener('pointerleave', () => setStateHovered(state, false));
+    controls.element.addEventListener('focusin', () => setStateHovered(state, true));
+    controls.element.addEventListener('focusout', event => {
+        if (!(event.relatedTarget instanceof Node) || !controls.element.contains(event.relatedTarget)) {
             setStateHovered(state, false);
         }
     });
@@ -807,9 +1302,98 @@ async function readAuthorizedImage(image: HTMLImageElement, options: {readonly s
     }
 }
 
+const FAST_RASTER_DATA_URL = /^data:image\/(?:png|jpeg|jpg|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+const FAST_RASTER_MIME = /^image\/(?:png|jpeg|jpg|webp|avif)$/i;
+const MAX_DIRECT_DATA_URL_LENGTH = Math.ceil(MAX_REMOTE_IMAGE_BYTES * 4 / 3) + 64;
+
+function readBlobAsDataUrl(blob: Blob, deadline: number, signal?: AbortSignal): Promise<string> {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return Promise.reject(new Error('图片读取超时'));
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        let reader: FileReader | undefined;
+        const timeout = setTimeout(() => finish(new Error('图片读取超时')), remaining);
+        const abort = () => finish(createImageAbortError());
+        function finish(error?: Error, result?: string) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            signal?.removeEventListener('abort', abort);
+            if (reader) {
+                reader.onload = null;
+                reader.onerror = null;
+                if (reader.readyState === 1) reader.abort();
+            }
+            if (error) reject(error);
+            else resolve(result!);
+        }
+        signal?.addEventListener('abort', abort, {once: true});
+        if (signal?.aborted) { abort(); return; }
+        try {
+            reader = new FileReader();
+            reader.onload = () => {
+                if (typeof reader!.result !== 'string') finish(new Error('图片数据读取失败'));
+                else finish(undefined, reader!.result);
+            };
+            reader.onerror = () => finish(new Error('图片数据读取失败'));
+            reader.readAsDataURL(blob);
+        } catch (error) { finish(error as Error); }
+    });
+}
+
+/** 在尺寸无需缩小时直接读取同源光栅 blob: 原始字节，跳过主线程 Canvas 绘制与高膨胀 PNG 复编码。 */
+async function tryReadBlobImageData(source: string, deadline: number, signal?: AbortSignal): Promise<string | null> {
+    if (typeof fetch !== 'function' || typeof FileReader !== 'function') return null;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new Error('图片读取超时');
+    const controller = new AbortController();
+    let timedOut = false;
+    const onAbort = () => controller.abort();
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, remaining);
+    signal?.addEventListener('abort', onAbort, {once: true});
+    try {
+        const response = await fetch(source, {signal: controller.signal});
+        if (signal?.aborted) throw createImageAbortError();
+        if (timedOut) throw new Error('图片读取超时');
+        if (!response.ok) return null;
+        const blob = await response.blob();
+        if (signal?.aborted) throw createImageAbortError();
+        if (timedOut) throw new Error('图片读取超时');
+        const mime = blob.type.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+        if (!FAST_RASTER_MIME.test(mime) || blob.size <= 0 || blob.size > MAX_REMOTE_IMAGE_BYTES) return null;
+        return await readBlobAsDataUrl(blob, deadline, signal);
+    } catch (error) {
+        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw createImageAbortError();
+        if (timedOut || (error instanceof Error && error.message === '图片读取超时')) throw new Error('图片读取超时');
+        return null;
+    } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+    }
+}
+
+function isCanvasOpaque(canvas: HTMLCanvasElement): boolean {
+    const probe = document.createElement('canvas');
+    probe.width = 32;
+    probe.height = 32;
+    try {
+        const ctx = probe.getContext('2d', {willReadFrequently: true});
+        if (!ctx) return false;
+        ctx.drawImage(canvas, 0, 0, 32, 32);
+        const {data} = ctx.getImageData(0, 0, 32, 32);
+        for (let i = 3; i < data.length; i += 4) {
+            if (data[i] < 255) return false;
+        }
+        return true;
+    } finally {
+        probe.width = 0;
+        probe.height = 0;
+    }
+}
+
 export async function getImageData(
     image: HTMLImageElement,
-    options: {readonly signal?: AbortSignal; readonly timeoutMs?: number} = {},
+    options: {readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly preferOpaqueJpeg?: boolean} = {},
 ): Promise<string> {
     if (options.signal?.aborted) throw createImageAbortError();
     const budget = typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
@@ -820,6 +1404,16 @@ export async function getImageData(
     if (!originalWidth || !originalHeight) throw new Error('图片尚未加载完成');
     const scale = Math.min(1, MAX_IMAGE_READ_EDGE / Math.max(originalWidth, originalHeight),
         Math.sqrt(MAX_IMAGE_READ_PIXELS / (originalWidth * originalHeight)));
+    if (scale === 1) {
+        const source = image.currentSrc || image.src;
+        if (source.startsWith('data:') && source.length <= MAX_DIRECT_DATA_URL_LENGTH && FAST_RASTER_DATA_URL.test(source)) {
+            return source;
+        }
+        if (source.startsWith('blob:')) {
+            const direct = await tryReadBlobImageData(source, deadline, options.signal);
+            if (direct) return direct;
+        }
+    }
     const width = Math.max(1, Math.floor(originalWidth * scale));
     const height = Math.max(1, Math.floor(originalHeight * scale));
     const canvas = document.createElement('canvas');
@@ -833,10 +1427,12 @@ export async function getImageData(
     }
     try {
         context.drawImage(image, 0, 0, width, height);
+        const encodeFormat = options.preferOpaqueJpeg && isCanvasOpaque(canvas)
+            ? {mimeType: 'image/jpeg' as const, quality: 0.92} : undefined;
         const remaining = deadline - performance.now();
         if (remaining <= 0) throw new Error('图片读取超时');
-        // PNG 编码本身检查画布污染，省去额外像素回读；等待期间仍保留独占画布。
-        return await encodeImageCanvas(canvas, options.signal, {timeoutMs: remaining, message: '图片读取超时'});
+        // 编码本身检查画布污染；漫画不透明页采用高画质 JPEG 显著减小 IPC 载荷并加速主线程编码。
+        return await encodeImageCanvas(canvas, options.signal, {timeoutMs: remaining, message: '图片读取超时', ...encodeFormat});
     } catch (error) {
         if (!(error instanceof Error) || error.name !== 'SecurityError') throw error;
         canvas.width = 0;
@@ -906,23 +1502,38 @@ function loadImage(dataUrl: string, signal: AbortSignal): Promise<HTMLImageEleme
     });
 }
 
-function setButtonState(state: ImageTranslationState, phase: ImageControlPhase, message: string, progress?: number, stage?: ImageTranslationStage): void {
+function setButtonState(
+    state: ImageTranslationState,
+    phase: ImageControlPhase,
+    message: string,
+    progress?: number,
+    stage?: ImageTranslationStage,
+    showPercent?: boolean,
+): void {
     const phaseChanged = state.phase !== phase;
     state.phase = phase;
-    if (state.manga && phase === 'loading') publishMangaStatus({...mangaStatus, message, progress, stage});
+    const mangaActions = state.manga === true && phase === 'translated' && Boolean(state.translatedImage);
+    const nonMangaWarning = state.manga !== true && (state.lines.some(line => line.renderSkipped)
+        || (!state.translatedImage && state.lines.length > 0));
     state.controls.update(phase, message, {
-        prepare: phase === 'error' && state.needsPreparation, animations: config.animations, progress, quiet: state.manga === true,
-        warning: phase === 'translated' && (state.lines.some(line => line.renderSkipped)
-            || (!state.translatedImage && state.lines.length > 0)),
-        warningAction: phase === 'translated' && (state.lines.some(line => line.renderSkipped)
-            || (state.manga !== true && !state.translatedImage && state.lines.length > 0)),
+        prepare: false, animations: config.animations, progress, showPercent, quiet: state.manga === true,
+        mangaActions,
+        mangaOriginalShown: mangaActions && state.mangaOriginalShown === true,
+        warning: phase === 'translated' && (state.layoutFallback || nonMangaWarning),
+        warningAction: phase === 'translated' && (state.layoutFallback || nonMangaWarning),
         queued: phase === 'loading' && Boolean(state.queuedTranslation),
         retainedReading: state.manga !== true && state.retryWhenSegmentationReady === true,
         modelSettings: phase === 'error' && Boolean(state.localFailure),
-        serviceSettings: phase === 'error' && !state.needsPreparation, errorDetails: state.errorDetails,
+        serviceSettings: phase === 'error', errorDetails: state.errorDetails,
     });
-    // 状态改变本身未必触发下一帧布局；仅阶段切换时布置边缘提示，进度百分比不重复测量图片。
-    if (state.manga && phaseChanged && (phase === 'loading' || phase === 'error')) updateOverlayPosition(state);
+    // 状态改变本身未必触发下一帧布局；仅阶段切换时布置边角/居中提示，进度百分比不重复测量图片。
+    if (phaseChanged && (phase === 'loading' || phase === 'error')) updateOverlayPosition(state);
+    if (state.manga && phase === 'loading') {
+        const visible = state.overlay.style.display !== 'none';
+        if (visible || (mangaStatus.prefetching === true && !hasVisibleMangaImageLoading())) {
+            publishMangaStatus({...mangaStatus, message, progress, stage});
+        }
+    }
 }
 
 function ownsHiddenImage(state: ImageTranslationState): boolean {
@@ -934,17 +1545,18 @@ function hideOriginalImage(state: ImageTranslationState): void {
     if (state.sourceStyleLease) return;
     const surface = state.presentation.element;
     const style = surface.style;
-    state.sourceStyleLease = {
+    const lease: NonNullable<ImageTranslationState['sourceStyleLease']> = {
         opacity: {value: style.getPropertyValue('opacity'), priority: style.getPropertyPriority('opacity')},
-        transition: ['transition', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay', 'transition-behavior']
-            .map(property => ({property, value: style.getPropertyValue(property), priority: style.getPropertyPriority(property)}))
-            .filter(property => Boolean(property.value)),
+        transitionProperty: {value: style.getPropertyValue('transition-property'), priority: style.getPropertyPriority('transition-property')},
         computedOpacity: getComputedStyle(surface).opacity || '1',
-        hadStyleAttribute: surface.hasAttribute('style'),
+        originalStyleAttribute: surface.getAttribute('style'),
+        ownedStyleAttribute: null,
     };
-    // 在同一帧关闭过渡并隐藏原图，透明译图的擦除区域不会透出下层原文字。
-    style.setProperty('transition', 'none', 'important');
+    state.sourceStyleLease = lease;
+    // 关闭过渡对象时保留网站的时长、缓动与延迟，隐藏前也不会出现渐变。
+    style.setProperty('transition-property', 'none', 'important');
     style.setProperty('opacity', '0', 'important');
+    lease.ownedStyleAttribute = surface.getAttribute('style');
 }
 
 function restoreOriginalImage(state: ImageTranslationState): void {
@@ -953,8 +1565,9 @@ function restoreOriginalImage(state: ImageTranslationState): void {
     const surface = state.presentation.element;
     const style = surface.style;
     const ownsOpacity = ownsHiddenImage(state);
-    const ownsTransition = style.getPropertyValue('transition') === 'none'
-        && style.getPropertyPriority('transition') === 'important';
+    const ownsTransition = style.getPropertyValue('transition-property') === 'none'
+        && style.getPropertyPriority('transition-property') === 'important';
+    const unchanged = ownsOpacity && ownsTransition && surface.getAttribute('style') === lease.ownedStyleAttribute;
     if (ownsOpacity) {
         if (lease.opacity.value) style.setProperty('opacity', lease.opacity.value, lease.opacity.priority);
         else style.removeProperty('opacity');
@@ -962,31 +1575,52 @@ function restoreOriginalImage(state: ImageTranslationState): void {
         if (ownsTransition) void getComputedStyle(surface).opacity;
     }
     if (ownsTransition) {
-        style.removeProperty('transition');
-        lease.transition.forEach(property => style.setProperty(property.property, property.value, property.priority));
+        const {value, priority} = lease.transitionProperty;
+        if (value) style.setProperty('transition-property', value, priority);
+        else style.removeProperty('transition-property');
     }
-    if (ownsOpacity && ownsTransition && !lease.hadStyleAttribute && style.length === 0) surface.removeAttribute('style');
+    if (unchanged) {
+        if (lease.originalStyleAttribute === null) surface.removeAttribute('style');
+        else surface.setAttribute('style', lease.originalStyleAttribute);
+    }
     state.sourceStyleLease = null;
+}
+
+function translatedImageMessage(state: ImageTranslationState): string {
+    if (state.layoutFallback) return '当前布局无法覆盖，请查看译文';
+    if ((state.manga || state.translatedImage) && state.lines.some(line => line.renderSkipped)) {
+        return state.manga ? '部分译文未绘制，请查看漫画文字' : '部分译文未绘制，请查看图片文字';
+    }
+    if (state.translatedImage) return '已翻译 · 点击恢复原图';
+    return state.lines.length ? '已识别文字，原图未改动' : '未检测到文字，已保留原图';
+}
+
+function setImageReaderLines(state: ImageTranslationState): void {
+    state.controls.setLines(state.lines, {
+        source: normalizeLanguageCode(state.manga ? mangaSourceLanguage() : config.from),
+        target: normalizeLanguageCode(config.to),
+    });
 }
 
 function showTranslatedImage(state: ImageTranslationState): void {
     const image = state.translatedImage;
     if (image) {
         image.className = 'fluent-read-image-translation-bitmap';
+        image.dataset.animations = String(config.animations !== false);
         if (image.tagName === 'IMG') (image as HTMLImageElement).alt = '';
         image.setAttribute('aria-hidden', 'true');
-        state.overlay.prepend(image);
+        if (!state.localBitmapHost) state.overlay.prepend(image);
     }
-    state.controls.setLines(state.lines);
-    setButtonState(state, 'translated', state.lines.some(line => line.renderSkipped)
-        ? state.manga ? '部分译文未绘制，请查看漫画文字' : '部分译文未绘制，请查看图片文字' : !image && state.lines.length
-            ? '已识别文字，原图未改动' : image || state.lines.length ? '已翻译 · 点击恢复原图' : '未检测到文字，已保留原图');
+    setImageReaderLines(state);
+    setButtonState(state, 'translated', translatedImageMessage(state));
     updateOverlayPosition(state);
 }
 
 function restoreImageTranslation(state: ImageTranslationState): void {
     state.resultIdentity = null;
     state.imageUnchanged = false;
+    state.mangaOriginalShown = false;
+    state.mangaQueuedRetry = false;
     state.retryWhenSegmentationReady = undefined;
     warming.get(state.image)?.controller.abort();
     state.abortController?.abort();
@@ -997,7 +1631,6 @@ function restoreImageTranslation(state: ImageTranslationState): void {
     releaseSurface(state);
     state.lines = [];
     state.controls.setLines([]);
-    state.needsPreparation = false;
     setButtonState(state, 'idle', resultCache.has(state.image) ? '查看译图' : '翻译图片');
     updateOverlayPosition(state);
     scheduleIdleStateRemoval(state);
@@ -1018,7 +1651,7 @@ function invalidateTranslationTask(state: ImageTranslationState): void {
     state.queuedTranslation = undefined;
 }
 
-function translateImage(state: ImageTranslationState, prepareLanguages = false): Promise<void> {
+function translateImage(state: ImageTranslationState): Promise<void> {
     if (state.queuedTranslation) return state.queuedTranslation.promise;
     const manga = state.manga === true, source = sourceIdentity(state.image), identity = configurationIdentity(manga);
     const previous = state.translationTask;
@@ -1040,11 +1673,11 @@ function translateImage(state: ImageTranslationState, prepareLanguages = false):
                 }
                 state.queuedTranslation = undefined;
                 setButtonState(state, 'idle', '翻译图片');
-                return translateImage(state, prepareLanguages);
+                return translateImage(state);
             };
             queued.promise = previous.promise.then(start, start);
             state.queuedTranslation = queued;
-            setButtonState(state, 'loading', '等待上一项任务结束…');
+            setButtonState(state, 'loading', IMAGE_QUEUED_MESSAGE);
             return queued.promise;
         }
     }
@@ -1053,8 +1686,12 @@ function translateImage(state: ImageTranslationState, prepareLanguages = false):
     const promise = new Promise<void>((yes, no) => {resolve = yes;reject = no;});
     const task = {promise, invalidated: false, manga, source: sourceIdentity(state.image), identity: configurationIdentity(manga)};
     state.translationTask = task;
-    void performImageTranslation(state, prepareLanguages).then(resolve, reject);
-    return promise.finally(() => {if (state.translationTask === task) state.translationTask = undefined;});
+    imageInFlight.set(state.image, task);
+    void performImageTranslation(state).finally(() => {
+        if (state.translationTask === task) state.translationTask = undefined;
+        if (imageInFlight.get(state.image) === task) imageInFlight.delete(state.image);
+    }).then(resolve, reject);
+    return promise;
 }
 
 /** 仅显式重用缺资源回退时轻查状态，不下载模型；错误保留首因，取消结束本次等待。 */
@@ -1066,29 +1703,31 @@ async function probeOptionalSegmentationReady(signal: AbortSignal): Promise<bool
     return response.segmentationReady;
 }
 
-async function performImageTranslation(state: ImageTranslationState, prepareLanguages = false): Promise<void> {
-    // 识别方式改变后，不继续下载旧方式的语言包；新方式在用户的翻译任务内准备自己的资源。
-    if (!state.manga && config.imageTranslationOcrEngine === 'paddle') prepareLanguages = false;
+async function performImageTranslation(state: ImageTranslationState): Promise<void> {
     if (state.phase === 'loading' || !state.image.isConnected || !imageTranslationAllowed(state.manga === true)) return;
     state.hoverEntry = false;
     if (sourceIdentity(state.image) !== state.sourceIdentity || !presentationMatchesSource(state.image, state.presentation)) invalidateSource(state);
     clearHoverTimer(state);
     const identity = configurationIdentity(state.manga);
-    const currentReusable = !prepareLanguages && state.resultIdentity === identity && (state.translatedImage || state.manga || state.imageUnchanged);
+    const currentReusable = state.resultIdentity === identity && (state.translatedImage || state.manga || state.imageUnchanged);
     const cached = resultCache.get(state.image);
-    const cachedReusable = !prepareLanguages && config.useCache && cached?.sourceIdentity === state.sourceIdentity && cached.configurationIdentity === identity;
+    const cachedReusable = config.useCache && cached?.sourceIdentity === state.sourceIdentity && cached.configurationIdentity === identity;
     const retained = currentReusable ? state : cachedReusable ? cached : undefined;
     let retryWithResource = false;
     if (!state.manga && retained?.retryWhenSegmentationReady) {
         // 恢复原图已清空活动文字，探测失败或等待时仍保留缓存中的完整阅读译文。
         state.lines = retained.lines;
         state.retryWhenSegmentationReady = true;
-        state.controls.setLines(state.lines);
+        setImageReaderLines(state);
         const controller = new AbortController();
         state.abortController = controller;
-        setButtonState(state, 'loading', '正在读取图片…');
+        setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, imageLoadingProgress(), undefined, false);
         try {
-            retryWithResource = await probeOptionalSegmentationReady(controller.signal);
+            retryWithResource = await probeOptionalSegmentationReady(controller.signal).catch(error => {
+                // 临时译图可用时，状态读取异常仍可复用它。原图保留分支继续显示可重试的错误。
+                if (retained.translatedImage) return false;
+                throw error;
+            });
             if (!requestIsCurrent(state, controller)) return;
             if (configurationIdentity(state.manga) !== identity) throw new Error('翻译设置已更改，请重试');
         } catch (error) {
@@ -1116,8 +1755,8 @@ async function performImageTranslation(state: ImageTranslationState, prepareLang
         showTranslatedImage(state);
         return;
     }
-    if (!prepareLanguages && state.manga && lightResult(state.image)) {
-        setButtonState(state, 'loading', '正在生成译图…');
+    if (state.manga && lightResult(state.image)) {
+        setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, imageLoadingProgress('rendering'), 'rendering', false);
         await warmMangaPage(state.image);
         return;
     }
@@ -1125,56 +1764,76 @@ async function performImageTranslation(state: ImageTranslationState, prepareLang
     state.imageUnchanged = false;
     state.retryWhenSegmentationReady = undefined;
     const sourceLanguage = state.manga ? mangaSourceLanguage() : config.from;
-    if (state.manga && getMangaOcrEngine(sourceLanguage) === 'tesseract' && config.imageTranslationMangaDownloadConfirmed) prepareLanguages = true;
-    state.needsPreparation = false;
     state.localFailure = undefined;
     state.errorDetails = undefined;
     const controller = new AbortController();
     state.abortController = controller;
-    let preparingLanguages = prepareLanguages;
-    setButtonState(state, 'loading', prepareLanguages ? '正在准备识别语言包…' : '正在读取图片…');
-    try {
-        if (prepareLanguages) {
-            await prepareImageOcrLanguages(sourceLanguage, controller.signal, (percent) => {
-                if (requestIsCurrent(state, controller)) setButtonState(state, 'loading', '正在准备识别语言包…', percent, 'preparing');
-            });
-            preparingLanguages = false;
-            if (!requestIsCurrent(state, controller)) return;
-            if (configurationIdentity(state.manga) !== identity) throw new Error('翻译设置已更改，请重试');
-            setButtonState(state, 'loading', '正在读取图片…');
+    let loadingProgress = imageLoadingProgress();
+    let preparingRevealed = false;
+    let preparingProgress: number | undefined;
+    let preparingTimer: number | null = null;
+    const clearPreparingReveal = () => {
+        if (preparingTimer !== null) {
+            window.clearTimeout(preparingTimer);
+            preparingTimer = null;
         }
+        preparingRevealed = false;
+        preparingProgress = undefined;
+    };
+    controller.signal.addEventListener('abort', clearPreparingReveal, {once: true});
+    setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, undefined, false);
+    try {
         state.waitingForImage = !state.image.complete;
         await withTimeout(waitForImageReady(state.image, controller.signal), IMAGE_READ_TIMEOUT_MS, '图片加载超时', controller.signal);
         state.waitingForImage = false;
         if (!requestIsCurrent(state, controller)) return;
         const imageData = await withTimeout(
-            getImageData(state.image, {signal: controller.signal, timeoutMs: IMAGE_READ_TIMEOUT_MS}),
+            getImageData(state.image, {signal: controller.signal, timeoutMs: IMAGE_READ_TIMEOUT_MS, preferOpaqueJpeg: state.manga === true}),
             IMAGE_READ_TIMEOUT_MS, '图片读取超时', controller.signal,
         );
         if (!requestIsCurrent(state, controller)) return;
-        setButtonState(state, 'loading', '正在识别并翻译…');
         const result = await translateImageInExtension(imageData, sourceLanguage, document.title, {
             ...(state.manga ? {manga: true} : {}),
             signal: controller.signal,
             timeoutMs: state.manga ? 300_000 : IMAGE_TRANSLATION_TIMEOUT_MS,
             onProgress: (stage, progress) => {
                 if (!requestIsCurrent(state, controller)) return;
-                setButtonState(state, 'loading', stage === 'preparing' ? (state.manga ? '正在准备漫画处理模型…' : '正在准备图片识别模型…') : stage === 'initializing' ? '正在初始化本地模型…' : stage === 'recognizing' ? '正在识别图片文字…'
-                    : stage === 'cleaning' ? '正在清除原文…'
-                    : stage === 'translating' ? '正在翻译文字…' : '正在生成译图…', stage === 'recognizing' || stage === 'preparing' || stage === 'cleaning' ? progress : undefined, stage);
+                if (stage === 'preparing') {
+                    preparingProgress = normalizeImageProgress(progress);
+                    if (preparingRevealed) {
+                        setButtonState(state, 'loading', IMAGE_PREPARING_MESSAGE, preparingProgress, stage, true);
+                        return;
+                    }
+                    if (preparingTimer === null) {
+                        preparingTimer = window.setTimeout(() => {
+                            preparingTimer = null;
+                            if (!requestIsCurrent(state, controller)) return;
+                            preparingRevealed = true;
+                            setButtonState(state, 'loading', IMAGE_PREPARING_MESSAGE, preparingProgress, 'preparing', true);
+                        }, IMAGE_PREPARING_REVEAL_DELAY_MS);
+                    }
+                    loadingProgress = imageLoadingProgress(stage, progress, loadingProgress);
+                    setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, stage, false);
+                    return;
+                }
+                clearPreparingReveal();
+                loadingProgress = imageLoadingProgress(stage, progress, loadingProgress);
+                setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, stage, false);
             },
         });
+        clearPreparingReveal();
         if (!requestIsCurrent(state, controller)) return;
         if (state.manga && result.lines.length === 0 && configurationIdentity(state.manga) === identity) {
             restoreOriginalImage(state);
-            state.translatedImage?.remove();state.translatedImage = null;state.imageUnchanged = false;
+            releaseSurface(state); state.imageUnchanged = false;
             state.resultIdentity = identity;state.lines = [];
             if (config.useCache) saveLightResult(state, {width: 1, height: 1, patches: [], lines: []}, identity);
             cacheResult(state, identity);
             showTranslatedImage(state);
             return;
         }
-        setButtonState(state, 'loading', '正在生成译图…');
+        loadingProgress = imageLoadingProgress('rendering', undefined, loadingProgress);
+        setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, loadingProgress, 'rendering', false);
         const page = state.manga && result.mangaPatches ? compressMangaPage(result.mangaPatches, result.lines) : undefined;
         const translatedImage = page ? (page.patches.length ? await composeMangaPage(state.image, page, controller.signal) : null)
             : result.imageUnchanged ? null : await withTimeout(loadImage(result.image, controller.signal), IMAGE_READ_TIMEOUT_MS, '译图加载超时', controller.signal);
@@ -1199,15 +1858,13 @@ async function performImageTranslation(state: ImageTranslationState, prepareLang
         if (!requestIsCurrent(state, controller)) return;
         controller.abort();
         const message = error instanceof Error ? error.message : String(error);
-        const missingLanguages = !state.manga && (/^图片文字识别需要先下载.+语言包/u.test(message) || message === '请先下载语言包');
-        state.needsPreparation = missingLanguages || preparingLanguages;
         state.localFailure = imageTranslationFailureCode(error);
         state.errorDetails = state.localFailure ? message : undefined;
-        setButtonState(state, 'error', state.localFailure ? imageLocalFailureMessage(state.localFailure) : missingLanguages
-            ? '首次使用需准备识别语言包，下载后自动继续'
-            : `图片翻译失败：${message}`);
+        setButtonState(state, 'error', state.localFailure ? imageLocalFailureMessage(state.localFailure) : `图片翻译失败：${message}`);
         scheduleIdleStateRemoval(state);
     } finally {
+        clearPreparingReveal();
+        controller.signal.removeEventListener('abort', clearPreparingReveal);
         if (state.abortController === controller) {
             state.waitingForImage = false;
             state.abortController = null;
@@ -1237,11 +1894,25 @@ function clearPointerRevealTimer(): void {
 
 type PointerHitEvent = Pick<PointerEvent, 'target' | 'clientX' | 'clientY' | 'isTrusted' | 'pointerType'>;
 
+function pointInVisibleControl(element: HTMLElement, x: number, y: number): boolean {
+    if (element.hidden) return false;
+    const bounds = element.getBoundingClientRect();
+    return bounds.width > 0 && bounds.height > 0
+        && x >= bounds.left - 6 && x <= bounds.right + 6
+        && y >= bounds.top - 6 && y <= bounds.bottom + 6;
+}
+
 function imageAtPointer(event: Pick<MouseEvent, 'target' | 'clientX' | 'clientY'>): HTMLImageElement | null {
     const target = event.target as Element | null;
     if (!target || typeof target.closest !== 'function') return null;
-    // 封闭 Shadow DOM 会把译图指针重定向到 host；按当前图片范围归还所属状态，避免 pointermove 又把操作条隐藏。
+    // 封闭 Shadow DOM 会把译图指针重定向到 host；先命中可见控件再按图片范围归还所属状态，避免 pointermove 把宽操作条隐藏。
     if (target === imageOverlayHost) {
+        if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+            for (const state of activeStates) {
+                if (pointInVisibleControl(state.controls.element, event.clientX, event.clientY)
+                    || pointInVisibleControl(state.controls.reader, event.clientX, event.clientY)) return state.image;
+            }
+        }
         for (const state of activeStates) {
             const rect = state.image.getBoundingClientRect();
             if (event.clientX >= rect.left && event.clientX < rect.right
@@ -1285,11 +1956,64 @@ function imageAtPointer(event: Pick<MouseEvent, 'target' | 'clientX' | 'clientY'
     return null;
 }
 
+/** 仅在指针落入图片可见左下角热区或已在可见控件几何范围内时显示悬浮入口，避免浏览图片主体时弹出干扰。 */
+function pointerInImageCornerZone(image: HTMLImageElement, x: number, y: number, target?: EventTarget | null): boolean {
+    const state = states.get(image);
+    if (state && target instanceof Node && (state.controls.element.contains(target) || state.controls.reader.contains(target))) return true;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
+    if (state && (pointInVisibleControl(state.controls.element, x, y) || pointInVisibleControl(state.controls.reader, x, y))) return true;
+    const rect = image.getBoundingClientRect();
+    const visibleLeft = Math.max(0, rect.left);
+    const visibleTop = Math.max(0, rect.top);
+    const visibleRight = Math.min(window.innerWidth, rect.right);
+    const visibleBottom = Math.min(window.innerHeight, rect.bottom);
+    if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return false;
+    const visibleWidth = visibleRight - visibleLeft;
+    const visibleHeight = visibleBottom - visibleTop;
+    const hotWidth = Math.min(visibleWidth, Math.max(72, Math.min(136, visibleWidth * 0.28)));
+    const hotHeight = Math.min(visibleHeight, Math.max(48, Math.min(84, visibleHeight * 0.28)));
+    return x >= visibleLeft && x <= visibleLeft + hotWidth
+        && y >= visibleBottom - hotHeight && y <= visibleBottom;
+}
+
+function hasInteractiveMangaState(): boolean {
+    if (!imageTranslationAllowed(true)) return false;
+    for (const state of activeStates) {
+        if (state.manga && state.phase === 'translated' && state.translatedImage) return true;
+    }
+    return false;
+}
+
+function mangaContextMenuAllowed(): boolean {
+    return config.on && config.imageTranslationMangaEnabled !== false
+        && (mangaStatus.available || Boolean(resolveMangaSite(window.location?.href || '', config.imageTranslationMangaSites)));
+}
+
+function contextMenuImageAllowed(): boolean {
+    return config.on && config.imageTranslationContextMenuEnabled !== false
+        && (!config.disableImageTranslator || mangaContextMenuAllowed());
+}
+
 function handlePointerOver(event: PointerHitEvent): void {
-    if (!event.isTrusted || event.pointerType === 'touch' || config.imageTranslationHoverEnabled === false) return;
-    const image = imageAtPointer(event);
+    if (!event.isTrusted || event.pointerType === 'touch') return;
+    const ordinaryHover = imageTranslationAllowed(false) && config.imageTranslationHoverEnabled !== false;
+    if (!ordinaryHover && !hasInteractiveMangaState()) return;
+    const rawImage = imageAtPointer(event);
+    const image = rawImage && pointerInImageCornerZone(rawImage, event.clientX, event.clientY, event.target) ? rawImage : null;
     // 在安排计时器之前过滤；明确发起的翻译仍保留进度、取消和恢复入口。
     const existing = image && states.get(image);
+    const mangaActionHover = Boolean(existing?.manga && existing.phase === 'translated' && existing.translatedImage && imageTranslationAllowed(true));
+    if (!ordinaryHover) {
+        clearPointerRevealTimer();
+        const next = mangaActionHover ? image : null;
+        if (pointerImage && pointerImage !== next) hideImageButton(pointerImage);
+        pointerImage = next;
+        if (next && existing) {
+            setStateHovered(existing, true);
+            updateOverlayPosition(existing);
+        }
+        return;
+    }
     if (image && (!existing || existing.phase === 'idle') && !isImageHoverEligible(image)) {
         clearPointerRevealTimer();
         if (pointerImage) hideImageButton(pointerImage);
@@ -1310,18 +2034,16 @@ function handlePointerOver(event: PointerHitEvent): void {
     }
     const source = sourceIdentity(image);
     pointerRevealPoint = {x: event.clientX, y: event.clientY};
-    // 同一张图片停留后再显示；快速扫过不创建 DOM、观察器或请求。
+    // 同一张图片左下角停留后再显示；快速扫过或浏览图片主体时不创建 DOM、观察器或请求。
     pointerRevealTimer = window.setTimeout(() => {
         const pointer = pointerRevealPoint;
         pointerRevealTimer = null;
         pointerRevealPoint = null;
         if (mounted && pointerImage === image && image.isConnected && sourceIdentity(image) === source
             && config.on && !config.disableImageTranslator && config.imageTranslationHoverEnabled !== false) {
-            const rect = image.getBoundingClientRect();
-            const pointerStillInside = !pointer || !Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)
-                || (pointer.x >= rect.left && pointer.x < rect.right && pointer.y >= rect.top && pointer.y < rect.bottom);
+            const pointerStillInCorner = !pointer || pointerInImageCornerZone(image, pointer.x, pointer.y);
             const style = getComputedStyle(image);
-            if (pointerStillInside && style.display !== 'none' && style.visibility !== 'hidden'
+            if (pointerStillInCorner && style.display !== 'none' && style.visibility !== 'hidden'
                 && isImageHoverEligible(image)) showImageButton(image);
         }
     }, 600);
@@ -1343,7 +2065,8 @@ function cancelPointerMoveFrame(): void {
 
 function handlePointerMove(event: PointerEvent): void {
     if (!event.isTrusted || event.pointerType === 'touch') return;
-    if (config.imageTranslationHoverEnabled === false) {
+    const ordinaryHover = imageTranslationAllowed(false) && config.imageTranslationHoverEnabled !== false;
+    if (!ordinaryHover && !hasInteractiveMangaState()) {
         cancelPointerMoveFrame();
         return;
     }
@@ -1365,39 +2088,173 @@ function handlePointerMove(event: PointerEvent): void {
 
 function handleImageContextMenu(event: MouseEvent): void {
     if (!event.isTrusted) return;
-    const image = config.imageTranslationContextMenuEnabled !== false ? imageAtPointer(event) : null;
+    const image = contextMenuImageAllowed() ? imageAtPointer(event) : null;
     contextImage = image ? {image, source: sourceIdentity(image)} : null;
+}
+
+function clearPendingPreview(): void {
+    const pending = pendingPreview;
+    if (!pending) return;
+    pendingPreview = null;
+    window.clearTimeout(pending.timer);
+    pending.controller.abort();
+    syncLayoutObservation();
+}
+
+function beginPendingPreview(input: Omit<PendingImagePreview, 'controller' | 'timer' | 'openingAnimations' | 'loadedImages'>): PendingImagePreview {
+    const pending = pendingPreview = {...input, controller: new AbortController(), openingAnimations: new WeakSet(), loadedImages: new WeakSet(),
+        timer: window.setTimeout(clearPendingPreview, IMAGE_PREVIEW_TIMEOUT_MS)};
+    scheduleOverlayPositionUpdate();
+    return pending;
+}
+
+function handleImagePreviewClick(event: MouseEvent): void {
+    if (!event.isTrusted || event.button !== 0) return;
+    clearPendingPreview();
+    if (!imageTranslationAllowed(false) || event.target === imageOverlayHost
+        || !Array.from(activeStates).some(state => !state.manga && state.phase === 'translated')) return;
+    const image = imageAtPointer(event);
+    const source = image && states.get(image);
+    const bitmap = source?.translatedImage;
+    if (!source || source === imagePreview?.state || source.manga || source.phase !== 'translated'
+        || !(bitmap instanceof HTMLImageElement)
+        || (source.overlay.style.display === 'none' && (!source.localBitmapHost?.isConnected || bitmap.style.visibility !== 'visible'))
+        || source.resultIdentity !== configurationIdentity() || sourceIdentity(source.image) !== source.sourceIdentity) return;
+    const pending = beginPendingPreview({
+        sourceImage: source.image, lines: source.lines,
+        resource: {url: source.image.currentSrc || source.image.src, width: source.image.naturalWidth, height: source.image.naturalHeight},
+        existingViewers: new Set(visibleImageViewers(document)), revision: configurationRevision,
+    });
+    // 点击时准备同一位图。宿主可以重排或重用缩略图节点，查看器仍只匹配点击时冻结的资源。
+    void loadImage(bitmap.src, pending.controller.signal).then(prepared => {
+        if (pending !== pendingPreview) return;
+        pending.bitmap = prepared;
+        scheduleOverlayPositionUpdate();
+    }, () => { if (pending === pendingPreview) clearPendingPreview(); });
+}
+
+function findPreviewTarget(pending: PendingImagePreview): {viewer: HTMLElement; image: HTMLImageElement; surface: HTMLElement; rect: DOMRect} | undefined {
+    let match: {viewer: HTMLElement; image: HTMLImageElement; surface: HTMLElement; rect: DOMRect} | undefined;
+    for (const viewer of pending.viewer ? [pending.viewer] : visibleImageViewers(document)) {
+        if (pending.existingViewers.has(viewer)) continue;
+        for (const image of viewer.querySelectorAll('img')) {
+            if (image === pending.sourceImage || image.closest('[data-fluent-read-ui], [hidden], [aria-hidden="true"]')
+                || !samePreviewImage(pending.resource, image)) continue;
+            const surface = resolveImagePresentation(image).element;
+            const rect = surface.getBoundingClientRect();
+            const style = getComputedStyle(surface);
+            if (rect.width < MIN_IMAGE_WIDTH || rect.height < MIN_IMAGE_HEIGHT
+                || style.visibility === 'hidden' || style.visibility === 'collapse') continue;
+            if (match?.image === image) continue;
+            if (match) return;
+            match = {viewer, image, surface, rect};
+        }
+    }
+    return match;
+}
+
+function previewOpening(pending: PendingImagePreview, surface: HTMLElement): boolean {
+    let waiting = false;
+    for (let element: HTMLElement | null = surface; element; element = element.parentElement) {
+        for (const animation of element.getAnimations?.() || []) {
+            if ((!animation.pending && animation.playState !== 'running')
+                || !Number.isFinite(animation.effect?.getComputedTiming().endTime)) continue;
+            waiting = true;
+            if (pending.openingAnimations.has(animation)) continue;
+            pending.openingAnimations.add(animation);
+            const {controller} = pending;
+            const recheck = () => { if (pendingPreview?.controller === controller) scheduleOverlayPositionUpdate(); };
+            void animation.finished.then(recheck, recheck);
+        }
+    }
+    return waiting;
+}
+
+function inheritPreviewResult(pending: PendingImagePreview, viewer: HTMLElement, image: HTMLImageElement, bitmap: HTMLImageElement): void {
+    const existing = states.get(image);
+    if (existing && (existing.manga || existing.phase !== 'idle')) { clearPendingPreview(); return; }
+    if (imagePreview) removeState(imagePreview.state);
+    const state = existing || createState(image);
+    imagePreview = {viewer, state, resource: pending.resource, bitmap, revision: pending.revision,
+        declaredSrc: image.src, variantLoading: false};
+    clearPendingPreview();
+    clearHoverTimer(state);
+    state.hoverEntry = false;
+    state.resultIdentity = configurationIdentity();
+    state.translatedImage = bitmap;
+    state.lines = pending.lines;
+    cacheResult(state, state.resultIdentity);
+    showTranslatedImage(state);
+}
+
+function updateImagePreview(): void {
+    if (imagePreview) {
+        const {viewer, state} = imagePreview;
+        if (!isOpenImageViewer(viewer) || !viewer.contains(state.image)) removeState(state);
+    }
+    const pending = pendingPreview;
+    if (!pending) return;
+    if (pending.revision !== configurationRevision || !imageTranslationAllowed(false)
+        || (pending.viewer && !isOpenImageViewer(pending.viewer))) { clearPendingPreview(); return; }
+    if (!pending.bitmap) return;
+    const target = findPreviewTarget(pending);
+    if (!target) { pending.settlingImage = undefined; return; }
+    if (previewOpening(pending, target.surface)) return;
+    const {rect, surface, viewer, image} = target;
+    const visible = {left: Math.max(0, rect.left), top: Math.max(0, rect.top),
+        right: Math.min(window.innerWidth, rect.right), bottom: Math.min(window.innerHeight, rect.bottom)};
+    if (visible.right <= visible.left || visible.bottom <= visible.top
+        || isImagePresentationOccluded(surface, visible, imageOverlayHost, image, null, ignorePreviewInputLayer(viewer))) return;
+    if (!pending.loadedImages.has(image) && pending.settlingImage !== image) {
+        // complete 可能先于首次 load 任务。给浏览器一帧结算，避免接管后把首次 load 当成同地址重载。
+        pending.settlingImage = image;
+        scheduleOverlayPositionUpdate();
+        return;
+    }
+    inheritPreviewResult(pending, viewer, image, pending.bitmap);
 }
 
 /** 后台只传递原生菜单动作；目标必须匹配本 document 最近一次可信右键的图片快照。 */
 export function toggleContextMenuImage(srcUrl?: unknown): boolean {
     const target = contextImage;
     contextImage = null;
-    if (!mounted || !config.on || config.disableImageTranslator || config.imageTranslationContextMenuEnabled === false
+    if (!mounted || !contextMenuImageAllowed()
         || !target?.image.isConnected || sourceIdentity(target.image) !== target.source) return false;
     const image = target.image;
     if (typeof srcUrl === 'string' && srcUrl !== image.currentSrc && srcUrl !== image.src) return false;
     const state = states.get(image) || createState(image);
+    if (config.disableImageTranslator) {
+        state.manga = true;
+        setStateHovered(state, pointerImage === image);
+    }
     if (state.phase === 'translated') restoreImageTranslation(state);
     else requestImageTranslation(state);
     return true;
 }
 
-function scheduleOverlayPositionUpdate(): void {
-    if (!mounted || activeStates.size === 0 || positionFrame !== null) return;
+function scheduleOverlayPositionUpdate(scrollOnly = false): void {
+    if (!mounted || (activeStates.size === 0 && !pendingPreview)) return;
+    layoutRecheckPending ||= !scrollOnly;
+    if (positionFrame !== null) return;
     positionFrame = window.requestAnimationFrame(() => {
         positionFrame = null;
-        activeStates.forEach(updateOverlayPosition);
+        const onlyScroll = !layoutRecheckPending;
+        layoutRecheckPending = false;
+        updateImagePreview();
+        for (const state of activeStates) updateOverlayPosition(state, onlyScroll);
     });
 }
 
-function scheduleViewportChange(): void {
+function scheduleViewportLayout(scrollOnly: boolean): void {
     if (pointerRevealTimer !== null) {
         clearPointerRevealTimer();
         pointerImage = null;
     }
-    scheduleOverlayPositionUpdate();
+    scheduleOverlayPositionUpdate(scrollOnly);
 }
+
+const scheduleViewportChange = () => scheduleViewportLayout(false);
+const scheduleViewportScroll = () => scheduleViewportLayout(true);
 
 function handleLayoutMutations(records: MutationRecord[]): void {
     // 资源替换必须在下一次绘制之前撤下旧译图；一般布局变化合并到一帧。
@@ -1419,7 +2276,7 @@ function handleLayoutMutations(records: MutationRecord[]): void {
     if (sourceChanged) {
         activeStates.forEach(state => {
             if (!state.image.isConnected) removeState(state);
-            else if (sourceIdentity(state.image) !== state.sourceIdentity) invalidateSource(state);
+            else syncImageSource(state);
         });
         resultCache.forEach((_cached, image) => {
             if (!image.isConnected) deleteCachedResult(image);
@@ -1431,18 +2288,19 @@ function handleLayoutMutations(records: MutationRecord[]): void {
 
 /** 空闲时不接收整页变更；首个覆盖层出现时恢复观察，最后一个移除时释放。 */
 function syncLayoutObservation(): void {
-    if (!mounted || activeStates.size === 0) {
+    if (!mounted || (activeStates.size === 0 && !pendingPreview)) {
         layoutObserver?.disconnect();
         layoutObserver = null;
         if (positionFrame !== null) window.cancelAnimationFrame(positionFrame);
         positionFrame = null;
+        layoutRecheckPending = false;
         return;
     }
     if (layoutObserver) return;
     layoutObserver = new MutationObserver(handleLayoutMutations);
     layoutObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ['class', 'id', 'data-testid', 'itemprop', 'alt', 'aria-label', 'aria-hidden', 'role', 'href', 'style', 'src', 'srcset', 'sizes', 'media', 'type', 'width', 'height', 'hidden', 'open'],
+        attributeFilter: ['class', 'id', 'data-testid', 'itemprop', 'alt', 'aria-label', 'aria-hidden', 'aria-modal', 'role', 'href', 'style', 'src', 'srcset', 'sizes', 'media', 'type', 'width', 'height', 'hidden', 'open'],
         childList: true, subtree: true,
     });
 }
@@ -1452,20 +2310,11 @@ export function mountImageTranslator(): void {
     mounted = true;
     const readingSnapshots = createMangaReadingSnapshots();
     stopConfigurationWatch = watchTranslationConfiguration();
-    const translateSnapshot = async (image: string, signal: AbortSignal) => {
+    const translateSnapshot = (image: string, signal: AbortSignal, mangaViewport?: ImageViewport) => {
         const identity = configurationIdentity(true);
         const sourceLanguage = mangaSourceLanguage();
-        if (getMangaOcrEngine(sourceLanguage) === 'tesseract' && config.imageTranslationMangaDownloadConfirmed) {
-            publishMangaStatus({...mangaStatus, stage: 'preparing'});
-            await prepareImageOcrLanguages(sourceLanguage, signal, (progress) => {
-                if (signal.aborted || identity !== configurationIdentity(true) || !mangaStatus.active) return;
-                publishMangaStatus({...mangaStatus, stage: 'preparing', progress});
-            });
-        }
-        if (signal.aborted || identity !== configurationIdentity(true) || !mangaStatus.active) {
-            throw Object.assign(new Error('漫画识别请求已取消'), {name: 'AbortError'});
-        }
         return translateImageInExtension(image, sourceLanguage, document.title, {manga: true, signal, timeoutMs: 300_000,
+            ...(mangaViewport !== undefined ? {mangaViewport} : {}),
             onProgress: (stage, progress) => {
                 if (signal.aborted || identity !== configurationIdentity(true) || !mangaStatus.active) return;
                 publishMangaStatus({...mangaStatus, stage, progress});
@@ -1475,6 +2324,7 @@ export function mountImageTranslator(): void {
         retry: (surface: HTMLElement | MangaImageSegment) => mangaReader?.retry(surface) ?? false,
         openSettings: openImageTranslationSettings,
         translateUi: (source: string) => translateLegacyText(source, normalizeUiLanguage(config.uiLanguage)),
+        theme: resolveControlTheme,
     };
     mangaCanvas = createMangaCanvas<HTMLCanvasElement>({
         enabled: () => mounted && imageTranslationAllowed(true),
@@ -1512,12 +2362,14 @@ export function mountImageTranslator(): void {
     });
     mangaReader = createMangaReader({
         enabled: () => config.on && config.imageTranslationMangaEnabled !== false,
+        maxConcurrent: 2,
         siteRules: () => config.imageTranslationMangaSites,
         prefetchPages: () => config.imageTranslationMangaPrefetchPages,
         cachePages: () => config.imageTranslationMangaCachePages,
         identity: image => `${sourceIdentity(image)}:${configurationIdentity(true)}`,
         translate: translateMangaImage,
         reuse: reuseMangaImage,
+        hasWarmable: () => (lightCache.stats().pages > 0 && config.useCache) || warming.size > 0,
         warm: prepareMangaCachedImages,
         resetCache: clearMangaCache,
         restore: restoreMangaImage,
@@ -1559,7 +2411,7 @@ export function mountImageTranslator(): void {
                     if(item!==surface){const x=/^(hidden|clip|auto|scroll)$/.test(style.overflowX),y=/^(hidden|clip|auto|scroll)$/.test(style.overflowY);
                         if(x||y){const clip=item.getBoundingClientRect();if(x){left=Math.max(left,clip.left);right=Math.min(right,clip.right);}if(y){top=Math.max(top,clip.top);bottom=Math.min(bottom,clip.bottom);}}}
                 }
-                return right>left&&bottom>top&&!isImagePresentationOccluded(surface,{left,top,right,bottom},imageOverlayHost,image,mangaReadingOverlay?.host);
+                return right>left&&bottom>top&&resolveMangaPresentationBounds(surface,{left,top,right,bottom},imageOverlayHost,image,mangaReadingOverlay?.host)!==null;
             },
             load: async (source,signal) => {
                 if(signal.aborted)return {status:'cancelled'};
@@ -1592,6 +2444,7 @@ export function mountImageTranslator(): void {
     let currentUiLanguage = config.uiLanguage;
     const stopLanguageWatch = subscribeConfig(next => {
         if (next.imageTranslationMangaCachePages !== currentCachePages) {currentCachePages = next.imageTranslationMangaCachePages; trimFastCache();}
+        if (mangaPeekingOriginal && !imageTranslationAllowed(true)) setMangaPeekOriginal(false);
         mangaReader?.schedule();
         scheduleOverlayPositionUpdate();
         if (next.uiLanguage === currentUiLanguage) return;
@@ -1603,12 +2456,30 @@ export function mountImageTranslator(): void {
             }
         });
     });
+    const handleImageLoad = (event: Event) => {
+        imageLoadTracker.loaded(event);
+        if (pendingPreview && event.target instanceof HTMLImageElement) {
+            pendingPreview.loadedImages.add(event.target);
+            if (pendingPreview.viewer?.contains(event.target)) {
+                // 同一查看器重建节点时，在首次 load 的捕获阶段交接，赶在下一帧前复用已解码译图。
+                imageLoadTracker.markHandled(event);
+                updateImagePreview();
+            }
+            scheduleOverlayPositionUpdate();
+        }
+    };
+    const handlePreviewAnimationEnd = () => {
+        if (pendingPreview || imagePreview) scheduleOverlayPositionUpdate();
+    };
+    document.addEventListener('click', handleImagePreviewClick, true);
     document.addEventListener('contextmenu', handleImageContextMenu, true);
-    document.addEventListener('load', imageLoadTracker.loaded, true);
+    document.addEventListener('load', handleImageLoad, true);
+    document.addEventListener('transitionend', handlePreviewAnimationEnd, true);
+    document.addEventListener('animationend', handlePreviewAnimationEnd, true);
     document.addEventListener('pointermove', handlePointerMove, true);
     document.addEventListener('pointerover', handlePointerOver, true);
     document.addEventListener('pointerout', handlePointerOut, true);
-    window.addEventListener('scroll', scheduleViewportChange, true);
+    window.addEventListener('scroll', scheduleViewportScroll, true);
     window.addEventListener('resize', scheduleViewportChange);
     removeListeners = () => {
         stopHoverWatch();
@@ -1616,12 +2487,16 @@ export function mountImageTranslator(): void {
         stopConfigurationWatch?.();
         stopConfigurationWatch = null;
         cancelPointerMoveFrame();
+        clearPendingPreview();
+        document.removeEventListener('click', handleImagePreviewClick, true);
         document.removeEventListener('contextmenu', handleImageContextMenu, true);
-        document.removeEventListener('load', imageLoadTracker.loaded, true);
+        document.removeEventListener('load', handleImageLoad, true);
+        document.removeEventListener('transitionend', handlePreviewAnimationEnd, true);
+        document.removeEventListener('animationend', handlePreviewAnimationEnd, true);
         document.removeEventListener('pointermove', handlePointerMove, true);
         document.removeEventListener('pointerover', handlePointerOver, true);
         document.removeEventListener('pointerout', handlePointerOut, true);
-        window.removeEventListener('scroll', scheduleViewportChange, true);
+        window.removeEventListener('scroll', scheduleViewportScroll, true);
         window.removeEventListener('resize', scheduleViewportChange);
         layoutObserver?.disconnect();
         layoutObserver = null;
@@ -1630,6 +2505,7 @@ export function mountImageTranslator(): void {
             window.cancelAnimationFrame(positionFrame);
             positionFrame = null;
         }
+        layoutRecheckPending = false;
     };
 }
 
@@ -1643,9 +2519,15 @@ export function observeMangaReadingCandidate(token:object,onInvalid:()=>void):((
     return mangaReader?.observeReadingCandidate(token,onInvalid);
 }
 
+export function isImageTranslatorMounted(): boolean {
+    return mounted;
+}
+
 export function unmountImageTranslator(): void {
     if (!mounted) return;
     mounted = false;
+    mangaPeekingOriginal = false;
+    imageInFlight = new WeakMap();
     mangaReader?.dispose();
     mangaReader = null;
     mangaCanvas?.dispose();

@@ -2,8 +2,8 @@
 /**
  * @file scripts/testing/run-manga-translation-test.cjs
  * 文件职责：在临时 profile 中用可信点击和真实模型验证生产漫画翻译、滚动及缓存行为。
- * 主要内容：固定模型文件经校验后由既有 UI 导入；性能模式测量冷/热推理，质量 manifest 检查真实 OCR 锚点、画面保护与原/译切换。
- * 模块边界：仅替换夹具的文字服务传输；不修改生产 OCR/修补结果，不访问日常浏览器 profile，浏览器启动与页面创建均走不抢焦点 helper。
+ * 主要内容：固定模型文件经校验后由既有 UI 导入；性能模式测量冷/热推理，质量 manifest 检查真实 OCR 锚点、画面保护与原/译切换；可选角色补充绑定原manifest，正文、注音和视觉分区独立验收并保留旧分数；受控阿拉伯语、希伯来语目标可记录实际字形方向，不能据此声称真实供应商翻译准确。
+ * 模块边界：受控模式仅替换夹具的 Google 文字传输，微软翻译路径和未知 Google 请求直接失败，不能回到原 fetch 联网；真实模式逐次记录原文白名单匹配、HTTP状态及耗时，不把测试器拒绝误报为真实服务回退；后台API明确就绪后才操作扩展页，记录启动状态变化，超时仍失败；不修改生产 OCR/修补结果，不访问日常浏览器 profile，浏览器启动与页面创建均走不抢焦点 helper。
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,17 +13,33 @@ const {execFileSync} = require('node:child_process');
 const {ensureImageTranslationModelFiles, defaultImageTranslationModelCacheDirectory, readImageTranslationModelManifest} = require('./image-model-cache.cjs');
 const {getMangaOrtModelCatalog, validateMangaOrtModelFiles} = require('./manga-ort-diagnostics.cjs');
 const {validateQualityFixtureExpectations,evaluateCapturedQualityFixture,evaluateQualityAlphaProbes} = require('./manga-quality-corpus.cjs');
+const {validateQualityRoleManifest,evaluateCapturedQualityRoles}=require('./manga-quality-roles.cjs');
 function arg(name, fallback) {const index = process.argv.indexOf(`--${name}`); return index < 0 ? fallback : process.argv[index + 1];}
 let extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 let diagnosticFixture;
 const artifacts = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-manga-browser'));
 const packages = arg('playwright-root', process.env.PLAYWRIGHT_ROOT);
 const helper = arg('focus-safe-helper', process.env.FLUENTREAD_FOCUS_SAFE_HELPER);
+const diagnosticsHelper=arg('runtime-diagnostics-helper',process.env.FLUENTREAD_RUNTIME_DIAGNOSTICS_HELPER);
+const diagnostics=diagnosticsHelper&&require(path.resolve(diagnosticsHelper)).createRuntimeDiagnostics();
 if (!packages || !helper) throw new Error('Provide --playwright-root and --focus-safe-helper');
 const {chromium} = require(path.join(packages, 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} = require(helper);
 const liveSite = process.argv.includes('--live-site');
 const liveTranslation = process.argv.includes('--live-translation');
+const liveTextAllowlistPath=arg('live-text-allowlist',null);
+const liveTextAllowlist=liveTextAllowlistPath?JSON.parse(fs.readFileSync(path.resolve(liveTextAllowlistPath),'utf8')):null;
+if(liveTextAllowlistPath)assert.ok(liveTranslation&&Array.isArray(liveTextAllowlist)&&liveTextAllowlist.length>0&&liveTextAllowlist.every(text=>typeof text==='string'&&text.trim()),'Live text allowlist requires explicit non-empty strings and live transport');
+const translationMapPath=arg('translation-map',null);
+const translationMap=translationMapPath?JSON.parse(fs.readFileSync(path.resolve(translationMapPath),'utf8')):null;
+if(translationMapPath){
+    assert.ok(!liveTranslation&&translationMap&&typeof translationMap==='object'&&!Array.isArray(translationMap),'Translation maps require deterministic transport');
+    assert.ok(Object.values(translationMap).every(value=>typeof value==='string'&&value.trim()),'Translation map values must be non-empty strings');
+}
+const translationService = arg('translation-service','google');
+const imageTranslationService = arg('image-translation-service',translationService);
+if((translationService!=='google'||imageTranslationService!=='google')&&!liveTranslation)
+    throw new Error('Non-Google translation providers require --live-translation; only Google has a deterministic transport fixture');
 const readerSmoke = process.argv.includes('--reader-smoke');
 const canvasReaderTest = process.argv.includes('--canvas-reader');
 const backgroundReaderTest = process.argv.includes('--background-reader');
@@ -74,8 +90,17 @@ const qualityProfile=arg('quality-profile','manga');
 assert.ok(['manga','image'].includes(qualityProfile),'Quality profile must be manga or image');
 const ordinaryImageQuality=qualityProfile==='image';
 assert.ok(!qualityManifestPath||!explicitPipelineInputs,'Choose either --quality-manifest or --pipeline-inputs');
-const qualityManifest=qualityManifestPath?JSON.parse(fs.readFileSync(path.resolve(qualityManifestPath),'utf8')):null;
+const qualityManifestBytes=qualityManifestPath?fs.readFileSync(path.resolve(qualityManifestPath)):null;
+const qualityManifest=qualityManifestBytes?JSON.parse(qualityManifestBytes.toString('utf8')):null;
 const qualityFixtures=qualityManifest?.fixtures;
+const qualityRolesPath=arg('quality-roles',null);
+let qualityRoles=null,qualityRoleProfile;
+if(qualityRolesPath){
+    assert.ok(qualityManifestBytes,'--quality-roles requires --quality-manifest');
+    const file=path.resolve(qualityRolesPath),stat=fs.statSync(file);assert.ok(stat.isFile()&&stat.size<=65536,'Quality role profile is a bounded regular file');
+    const bytes=fs.readFileSync(file),profile=JSON.parse(bytes.toString('utf8'));qualityRoles=validateQualityRoleManifest(qualityManifestBytes,profile);
+    qualityRoleProfile={path:file,sha256:createHash('sha256').update(bytes).digest('hex'),manifestSha256:profile.manifestSha256};
+}
 if(qualityManifest){
     assert.equal(qualityManifest.version,1,'Use a supported quality manifest version');
     assert.ok(Array.isArray(qualityFixtures)&&qualityFixtures.length>=1&&qualityFixtures.length<=32,'Quality corpus contains 1–32 bounded scenes');
@@ -95,7 +120,7 @@ if(qualityManifest){
 }
 const pipelineInputs=qualityFixtures?.map(fixture=>fixture.input)||explicitPipelineInputs;
 if(qualityManifest)assert.ok(fs.existsSync(path.join(extensionDir,'manifest.json')),'Quality matrix requires an existing built extension manifest before browser launch');
-if(ordinaryImageQuality)assert.ok(qualityManifest&&!liveSite&&!liveTranslation&&!readerSmoke&&!surfaceReaderTest&&!segmentReaderTest
+if(ordinaryImageQuality)assert.ok(qualityManifest&&!liveSite&&(!liveTranslation||liveTextAllowlist)&&!readerSmoke&&!surfaceReaderTest&&!segmentReaderTest
     &&!baseline&&!errorRecoveryTest&&!readAheadTest&&!scrollStabilityTest&&!scrollIntentTest&&!cacheNavigationTest&&!tieredCacheTest&&!pageFeedbackTest&&prefetchPages===0
     &&!offlineModels&&!preloadModels&&!blockedOfficial&&!blockedAll
     &&qualityFixtures.every(fixture=>['en','ja','auto'].includes(fixture.sourceLanguage)),
@@ -114,6 +139,8 @@ const startupExtensionId=arg('extension-id',null);
 if(startupExtensionId)assert.match(startupExtensionId,/^[a-p]{32}$/,'Use a verified unpacked extension ID');
 const traceReader=process.argv.includes('--trace-reader');
 const traceLayout=process.argv.includes('--trace-layout')||Boolean(qualityManifest);
+const assertNoRenderSkips=process.argv.includes('--assert-no-render-skips');
+if(assertNoRenderSkips)assert.ok(liveSite&&readerSmoke&&traceLayout,'--assert-no-render-skips requires a traced live reader smoke');
 const recoveryFixtureUrl=errorRecoverySurface==='canvas'?'https://comic-walker.com/detail/KC_1068_S/episodes/KC_1068_E':
     errorRecoverySurface==='background'?'https://palcy.jp/comics/1068':'https://mangaplus.shueisha.co.jp/viewer/1024050';
 const targetUrl = arg('site-url',errorRecoveryTest?recoveryFixtureUrl:'https://mangaplus.shueisha.co.jp/viewer/1024050');
@@ -152,7 +179,7 @@ const readerSelector=(errorRecoveryTest&&errorRecoverySurface!=='image'?recovery
 const sourceLanguage=arg('source-language',pixiv||surfaceReaderTest?'ja':'en');
 assert.ok(['en','ja','ko','ru','auto'].includes(sourceLanguage),'Use a supported sample source language');
 const targetLanguage=arg('target-language','zh-Hans');
-assert.ok(['zh-Hans','en'].includes(targetLanguage),'Use a bounded sample target language');
+assert.ok(['zh-Hans','en','ar','he'].includes(targetLanguage),'Use a bounded sample target language');
 const canvasContentPixels=process.argv.includes('--canvas-content-pixels');
 if(canvasContentPixels)assert.ok(canvasReaderTest&&liveSite&&explicitCanvasSelector,'Content-world pixel diagnostics require an explicit live public canvas reader');
 const canvasFirstSpreadOnly=process.argv.includes('--canvas-first-spread-only');
@@ -176,8 +203,16 @@ if(readerDismissSelector)assert.ok(imageTurnKey,'Public reader notices are limit
 let profile; let launchAttempted = false;
 fs.mkdirSync(artifacts, {recursive: true});
 const report = {site: liveSite ? 'live MANGA Plus' : 'controlled MANGA Plus reader fixture',
-    translation: liveTranslation ? 'live Google' : 'deterministic Google text transport',
+    translation: liveTranslation ? `live ${translationService}` : 'deterministic Google text transport',
+    imageTranslationService,
     ocr: ordinaryImageQuality ? 'real production PaddleOCR ordinary-image profile' : ['ru','ko'].includes(sourceLanguage) ? 'real production Tesseract with manga cleanup and typesetting' : 'real production PaddleOCR', qualityProfile, cases: [], screenshots: [], errors: [], hostErrors: [], pageErrors: [], consoleErrors: []};
+const javascriptFiles=[];
+function collectJavaScript(directory){
+    for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
+        const file=path.join(directory,entry.name);
+        if(entry.isDirectory())collectJavaScript(file);else if(file.endsWith('.js'))javascriptFiles.push(file);
+    }
+}
 if(errorRecoveryTest){
     report.site=`controlled ${errorRecoverySurface} recovery fixture using production reader discovery`;
     report.errorRecovery={surface:errorRecoverySurface,fixtureUrl:targetUrl,sourceSelector:readerSelector,
@@ -190,6 +225,8 @@ report.prefetchPages=prefetchPages;
 report.sourceLanguage=sourceLanguage;report.readerOpenSelector=readerOpenSelector;report.readerScrollSelector=readerScrollSelector;
 report.targetLanguage=targetLanguage;
 if(qualityManifest)report.qualityManifest={path:path.resolve(qualityManifestPath),version:qualityManifest.version,scenes:qualityFixtures.map(({name,sourceLanguage,scene,expectedAnchors,expectedNoText,forbiddenRegions,protectedProbes})=>({name,sourceLanguage,scene,expectedAnchors,expectedNoText,forbiddenRegions,protectedProbes}))};
+if(qualityRoleProfile)report.qualityRoleProfile=qualityRoleProfile;
+if(translationMapPath)report.controlledTranslationMap={path:path.resolve(translationMapPath),sha256:createHash('sha256').update(fs.readFileSync(path.resolve(translationMapPath))).digest('hex'),entries:Object.keys(translationMap).length,scope:'Fixed source-to-target text for layout inspection; not a measurement of live translation quality. Missing sources fail the run.'};
 if(canvasContentPixels)report.canvasPixelWorld='own production extension content world; ordinary API, no prototype substitution';
 report.readerStartIndex=readerStartIndex;
 report.readerNextSelector=readerNextSelector;
@@ -659,15 +696,55 @@ async function toggle() {
         assert.ok(point.hit&&point.x>=0&&point.x<point.viewport.width&&point.y>=0&&point.y<point.viewport.height,'Ordinary action is visible and hit-testable');
         await page.mouse.click(point.x,point.y);return;
     }
-    const point=await ball(`const b=this.querySelector('.floating-ball-manga');if(!b)return null;const r=b.getBoundingClientRect(),clipped=getComputedStyle(b).clipPath!=='none',left=this.querySelector('.fr-floating-ball').dataset.position==='left';return {x:r.x+r.width*(clipped?(left ? .75 : .25):.5),y:r.y+r.height/2}`);
+    const point=await ball(`const b=this.querySelector('.floating-ball-manga');if(!b)return null;const r=b.getBoundingClientRect(),clipped=getComputedStyle(b).clipPath!=='none',left=this.querySelector('.fr-floating-ball').dataset.position==='left',x0=Math.max(0,r.left),x1=Math.min(innerWidth,r.right);return {x:x0+(x1-x0)*(clipped?(left ? .75 : .25):.5),y:(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2}`);
     assert.ok(point,'Manga button exists');await page.mouse.move(point.x,point.y);
     await wait(async()=>await ball('return this.querySelector(".fr-floating-ball").classList.contains("floating-ball-expanded")'),3000);
     await page.waitForTimeout(500);
-    const expanded=await ball(`const r=this.querySelector('.floating-ball-manga').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}`);
-    await page.mouse.move(expanded.x,expanded.y);await page.waitForTimeout(150);
+    const expanded=await ball(`const b=this.querySelector('.floating-ball-manga'),r=b.getBoundingClientRect(),x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2,y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2,hit=this.elementFromPoint(x,y);return {x,y,hit:hit===b||b.contains(hit),pressed:b.getAttribute('aria-pressed'),rect:{left:r.left,top:r.top,right:r.right,bottom:r.bottom},viewport:{width:innerWidth,height:innerHeight}}`);
+    report.toggleInteractions??=[];report.toggleInteractions.push(expanded);
+    assert.ok(expanded.hit&&expanded.x>=0&&expanded.x<expanded.viewport.width&&expanded.y>=0&&expanded.y<expanded.viewport.height,'Expanded manga action is visible and hit-testable');
     await page.mouse.click(expanded.x,expanded.y);
+    await wait(async()=>await ball(`return this.querySelector('.floating-ball-manga')?.getAttribute('aria-pressed') === ${JSON.stringify(expanded.pressed === 'true' ? 'false' : 'true')}`),3000);
 }
 async function ops() {return worker.evaluate(()=>globalThis.__mangaTest.operations.length);}
+async function setInputFilesUsingLocalPaths(locator,ownerPage,files,browserContext) {
+    try {await locator.setInputFiles(files);return 'playwright';}
+    catch(error) {
+        if(!/Cannot transfer files larger than 50Mb to a browser not co-located with the server/.test(error.message))throw error;
+        // CDP sends only local file paths to this same-host browser; it avoids copying a 200+ MB model through Playwright's remote transport.
+        const session=await browserContext.newCDPSession(ownerPage);
+        try {
+            await session.send('DOM.enable');
+            const {root}=await session.send('DOM.getDocument',{depth:1});
+            const {nodeId}=await session.send('DOM.querySelector',{nodeId:root.nodeId,selector:'input[type="file"]'});
+            assert.ok(nodeId,'Model file input is present in the isolated browser document');
+            await session.send('DOM.setFileInputFiles',{nodeId,files});
+            assert.equal(await locator.evaluate(input=>input.files?.length),files.length,'The browser accepted every local model path');
+            report.modelFileImportTransport='CDP local paths';
+            return 'CDP local paths';
+        } finally {await session.detach();}
+    }
+}
+async function assertLatestLayoutHasNoSkippedTranslations() {
+    if(!assertNoRenderSkips)return;
+    const id=await worker.evaluate(()=>globalThis.__mangaTest.operations.at(-1));
+    const layout=await worker.evaluate(id=>globalThis.__mangaTest.layoutResults?.find(result=>result.requestId===id),id);
+    assert.ok(layout,'The real offscreen response was captured for the visible source page');
+    const skipped=layout.lines.filter(line=>line.renderSkipped).map(line=>line.sourceText);
+    assert.deepEqual(skipped,[],'The manga page has no OCR echo that forces a valid neighboring translation to be skipped');
+    report.renderSkipAssertions??=[];report.renderSkipAssertions.push({requestId:id,sourceLines:layout.lines.length,skipped});
+}
+async function readerScrollState() {
+    return page.evaluate(selector=>{
+        const image=[...document.querySelectorAll(selector)].at(-1),containers=[];
+        for(let element=image?.parentElement;element;element=element.parentElement){
+            if(element.scrollHeight<=element.clientHeight+4)continue;
+            containers.push({tag:element.tagName,id:element.id,className:String(element.className||'').slice(0,120),top:element.scrollTop,scrollHeight:element.scrollHeight,clientHeight:element.clientHeight});
+        }
+        const root=document.scrollingElement;
+        return {windowY:scrollY,windowHeight:innerHeight,documentHeight:root?.scrollHeight||document.documentElement.scrollHeight,containers};
+    },readerSelector);
+}
 async function scrollReaderImage(index) {
     if(readerNextSelector){
         assert.ok(index>=readerCurrentIndex,'Normal page-turn samples move forward through observed body images');
@@ -675,6 +752,31 @@ async function scrollReaderImage(index) {
             await page.locator(readerNextSelector).click({timeout:15000});readerCurrentIndex++;
             await page.locator(readerSelector).nth(readerCurrentIndex).waitFor({state:'visible',timeout:15000});
         }
+    }else{
+        // Infinite-scroll readers may only insert the next body image after the
+        // last currently loaded image reaches the viewport. Discover it with
+        // bounded ordinary wheel gestures before locating the requested index.
+        const images=page.locator(readerSelector),initialCount=await images.count(),steps=[];
+        let count=initialCount,stagnantSteps=0;
+        for(let attempt=0;count<=index&&attempt<Math.min(60,index+12);attempt++){
+            const before=await readerScrollState();
+            const beforeCount=count,last=images.last();
+            if(beforeCount){
+                await last.scrollIntoViewIfNeeded();
+                const box=await last.boundingBox();
+                if(box)await page.mouse.move(box.x+box.width/2,Math.min(before.windowHeight-8,Math.max(8,box.y+box.height*.75)));
+            }else await page.mouse.move(Math.floor(innerWidth/2),Math.floor(before.windowHeight*.75));
+            await page.mouse.wheel(0,Math.max(300,Math.floor(before.windowHeight*.8)));
+            await page.waitForTimeout(400);
+            count=await images.count();
+            const after=await readerScrollState();
+            steps.push({attempt:attempt+1,count,scroll:after});
+            const noProgress=count===beforeCount&&JSON.stringify(after)===JSON.stringify(before);
+            stagnantSteps=noProgress?stagnantSteps+1:0;
+            if(stagnantSteps>=3)break;
+        }
+        (report.readerImageDiscovery??=[]).push({targetIndex:index,initialCount,finalCount:count,steps});
+        if(count<=index)throw new Error(`Unable to reveal body image index ${index}; loaded ${count} matching elements after bounded scroll discovery`);
     }
     const image=page.locator(readerSelector).nth(index);
     const anchor=page.locator(readerScrollSelector||readerSelector).nth(index);
@@ -824,7 +926,7 @@ async function assertQuietReading() {
         return;
     }
     assert.equal(await mangaEntry('return !!this.querySelector(".fr-manga-entry")'),false,'No automatic reader panel');
-    assert.notEqual(await imageUi('return [...this.querySelectorAll(".fr-image-feedback")].some(e=>!e.hidden && (e.dataset.manga!=="true" || e.dataset.phase!=="loading" || !!e.querySelector("button")))'),true,'Only noninteractive per-page manga status may appear');
+    assert.notEqual(await imageUi('return [...this.querySelectorAll(".fr-image-feedback")].some(e=>{if(e.hidden)return false;const warning=e.dataset.phase==="translated"&&e.dataset.warning==="true"&&e.dataset.warningAction==="true";return e.dataset.manga!=="true"&&(e.dataset.phase!=="loading"&&!warning)||[...e.querySelectorAll("button")].some(button=>!button.hidden&&!button.classList.contains("fr-image-warning-button"))})'),true,'Only loading status or the dedicated read-text warning may appear during manga reading');
     assert.notEqual(await imageUi('return [...this.querySelectorAll(".fr-image-controls")].some(e=>!e.hidden && getComputedStyle(e).display!=="none")'),true,'No per-image original, text or cancel controls while reading');
 }
 
@@ -1176,9 +1278,19 @@ async function verifyPipelinePerformance(extensionId) {
         if(${forceCpu})Object.defineProperty(navigator,'gpu',{value:undefined,configurable:true});
         const samples=globalThis.__pipelineSamples={sessions:[],runs:[],encodes:[],reads:[],canvasCalls:{},yields:[],gpuSubmissions:0,adapters:[],userAgent:navigator.userAgent};
         samples.workers=[];
+        samples.ocrViews=[];
         const NativeWorker=globalThis.Worker;
         globalThis.Worker=class extends NativeWorker {
-            constructor(...args){super(...args);this.addEventListener('message',event=>{if(event.data?.diagnostics)globalThis.__pipelineSamples.workers.push(event.data.diagnostics);});}
+            constructor(...args){super(...args);this.addEventListener('message',event=>{
+                if(event.data?.diagnostics)globalThis.__pipelineSamples.workers.push(event.data.diagnostics);
+                const result=event.data?.result;
+                if(${process.argv.includes('--trace-ocr')}&&Array.isArray(result?.results)&&samples.ocrViews.length<32){
+                    const rows=items=>(items??[]).slice(0,4096).map(({text,confidence,box})=>({text,confidence,box}));
+                    samples.ocrViews.push({requestId:event.data.requestId,results:rows(result.results),
+                        bubbles:(result.bubbles??[]).slice(0,24).map(({bbox,results})=>({bbox,results:rows(results)})),
+                        layoutBubbles:result.layoutBubbles,paragraphProofs:result.imageParagraphGapProofs});
+                }
+            });}
         };
         const read=FileReader.prototype.readAsDataURL;
         FileReader.prototype.readAsDataURL=function(blob){const start=Date.now();this.addEventListener('loadend',()=>samples.reads.push({start,end:Date.now(),bytes:blob.size}),{once:true});return read.call(this,blob);};
@@ -1198,7 +1310,8 @@ async function verifyPipelinePerformance(extensionId) {
             const create=ort.InferenceSession.create.bind(ort.InferenceSession);
             if(${gpuDiagnosis} && file.includes('webgpu')) {
                 try {
-                    ort.env.wasm.numThreads=1;ort.env.wasm.proxy=false;ort.env.wasm.wasmPaths={mjs:chrome.runtime.getURL('/fluent-read-ai/ort-wasm-simd-threaded.asyncify.mjs'),wasm:chrome.runtime.getURL('/fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm')};
+                    const wasmVariant = ${JSON.stringify(fs.existsSync(path.join(extensionDir, 'fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm')) ? 'jspi' : 'asyncify')};
+                    ort.env.wasm.numThreads=1;ort.env.wasm.proxy=false;ort.env.wasm.wasmPaths={mjs:chrome.runtime.getURL('/fluent-read-ai/ort-wasm-simd-threaded.'+wasmVariant+'.mjs'),wasm:chrome.runtime.getURL('/fluent-read-ai/ort-wasm-simd-threaded.'+wasmVariant+'.wasm')};
                     const cache=await caches.open('fluent-read-manga-ocr-v1'),keys=await cache.keys();
                     const key=keys.find(key=>key.url.includes('small_det'));
                     const model=await(await cache.match(key)).arrayBuffer();
@@ -1244,7 +1357,7 @@ async function verifyPipelinePerformance(extensionId) {
         else await wait(async()=>!!await ball(`return this.querySelector('.floating-ball-manga')`),30000);
         const before=await ops();const start=Date.now();
         await modelObserver.command('Runtime.evaluate',{expression:'globalThis.__pipelineSamples.workers=[];globalThis.__pipelineSamples.runs=[];globalThis.__pipelineSamples.encodes=[];globalThis.__pipelineSamples.reads=[];globalThis.__pipelineSamples.sessions=[];globalThis.__pipelineSamples.canvasCalls={};globalThis.__pipelineSamples.yields=[];globalThis.__pipelineSamples.gpuSubmissions=0'});
-        const measured=await require('./local-model-browser-helpers.cjs').measureBrowser(launched.context,`manga-round-${round+1}`,artifacts,async()=>{
+        const measured=await require('./local-model-browser-helpers.cjs').measureBrowser(launched.context,`manga-case-${report.pipeline.length+1}-round-${round+1}`,artifacts,async()=>{
             await toggle();
             await wait(async()=>await imageUi(`return !!this.querySelector('.fr-image-feedback:not([hidden]) .fr-image-spinner:not([hidden])')`),10000);
             report.loadingFrames??=[];
@@ -1292,7 +1405,7 @@ async function verifyPipelinePerformance(extensionId) {
             result.expectedSource=fixture.expectedSource;
             assert.ok(layout,'Quality scene captures its actual offscreen OCR layout');result.ocrLines=layout.lines;result.observedNoBitmap=observedNoBitmap;
             // 正锚点、重复次数、负区域与无字页均保留失败，再完成后续场景；不以期望文字代替识别值。
-            Object.assign(result,evaluateCapturedQualityFixture(fixture,layout.lines));
+            Object.assign(result,qualityRoles?evaluateCapturedQualityRoles(qualityRoles.get(fixture.name),layout.lines):evaluateCapturedQualityFixture(fixture,layout.lines));
             if(fixture.expectedNoText) {
                 result.wordlessPage={noTextTransport:texts.length===0,noBitmap:!displayedBitmap,sourcePreserved:JSON.stringify(await page.locator('.zao-image').first().evaluate(image=>({src:image.src,srcset:image.getAttribute('srcset'),sizes:image.getAttribute('sizes'),style:image.getAttribute('style')})))===JSON.stringify(sourceState)};
                 if(!result.wordlessPage.noTextTransport||!result.wordlessPage.noBitmap||!result.wordlessPage.sourcePreserved)result.qualityFailures.push({type:'wordless-page-render',reason:'A wordless source must issue no text transport and remain visible without a translated bitmap',...result.wordlessPage});
@@ -1339,11 +1452,17 @@ async function verifyPipelinePerformance(extensionId) {
         const anchors=report.pipeline.flatMap(result=>result.anchors||[]);
         const failures=report.pipeline.flatMap(result=>(result.qualityFailures||[]).map(failure=>({scene:result.scene,round:result.round,...failure})));
         report.qualitySummary={completedScenes:report.pipeline.length,expectedScenes:qualityFixtures.length*pipelineRounds,anchors:{total:anchors.length,matched:anchors.filter(anchor=>anchor.found).length,failed:anchors.filter(anchor=>!anchor.found).length},negativeRegions:{declared:qualityFixtures.reduce((sum,fixture)=>sum+(fixture.forbiddenRegions?.length||0),0)*pipelineRounds,falsePositives:report.pipeline.reduce((sum,result)=>sum+(result.negativeDetections?.length||0),0)},wordlessPages:report.pipeline.filter(result=>result.wordlessPage).map(result=>({scene:result.scene,...result.wordlessPage})),failures,
-            normalization:'NFKC, uppercase, retain Unicode letters/numbers; count overlapping substring anchors in all captured OCR sourceText including preserved/untranslated lines; exact occurrence counts follow manifest metadata or source-proven unique anchors',
+            normalization:'NFKC, uppercase, retain Unicode letters/numbers; count overlapping substring anchors in all captured OCR sourceText including preserved/untranslated lines'+(qualityRoles?' and actual ruby metadata':'')+'; exact occurrence counts follow manifest metadata or source-proven unique anchors',
             scope:'Exact OCR anchors, source occurrence counts, declared reading order, excess source-character counts and wordless artwork false positives are aggregated independently. Character inventories do not prove absence of omissions or preserve order. Protected pixels, source restoration, cached bitmap and request counts remain immediate structural assertions. No CER or translation-provider quality claim.'};
+        if(qualityRoles){
+            report.qualitySummary.legacyFailures=report.pipeline.flatMap(result=>(result.legacyQuality?.qualityFailures??[]).map(failure=>({scene:result.scene,round:result.round,...failure})));
+            report.qualitySummary.annotations=report.pipeline.flatMap(result=>result.annotationChecks??[]);
+            report.qualitySummary.visualRegions=report.pipeline.flatMap(result=>result.paragraphGroups??[]);
+            report.qualitySummary.semanticSourceGroups=report.pipeline.flatMap(result=>result.semanticSourceGroups??[]);
+        }
     }
     auditPageErrors();assert.deepEqual(report.errors,[]);assert.deepEqual(report.consoleErrors,[]);
-    if(qualityManifest)assert.deepEqual(report.qualitySummary.failures,[],'All exact OCR quality anchors pass after completing every scene');
+    if(qualityManifest)assert.deepEqual(report.qualitySummary.failures,[],'All exact OCR anchors and declared source roles pass after completing every scene');
 }
 
 /** 仅此模式验证停留调度与初始化取消复用；真实模型推理，文字传输受控，不把返显时间当作 OCR 性能。 */
@@ -1734,6 +1853,11 @@ async function verifyReadAhead() {
 (async()=>{
     // 显式可选 CTD 在任何 profile、扩展副本或浏览器创建前验证；缺失/损坏不改缓存、不联网。
     if(preloadTextSeg)await prepareModelFilesForTest();
+    // 先报告可选模型预检结果，再绑定原始构建指纹；缺少构建也进入统一报告和清理路径。
+    collectJavaScript(extensionDir);
+    const javascriptHash=createHash('sha256');
+    for(const file of javascriptFiles.sort())javascriptHash.update(path.relative(extensionDir,file)).update('\0').update(fs.readFileSync(file));
+    report.javascriptAssetsSha256=javascriptHash.digest('hex');
 if (process.argv.includes('--worker-diagnostics')) {
     diagnosticFixture=fs.mkdtempSync('/private/tmp/fluentread-manga-diagnostics-');
     fs.cpSync(extensionDir,diagnosticFixture,{recursive:true});extensionDir=diagnosticFixture;
@@ -1760,6 +1884,8 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
     assert.equal(report.windowPlacement.mode,'background-visible-no-focus');
     assert.equal(report.windowPlacement.browserFrontmost,false);
     const context=launched.context;
+    await diagnostics?.start(context);
+    diagnostics?.setPhase('image quality: model preparation and recognition');
     const system=await context.browser().newBrowserCDPSession();browserPid=(await system.send('SystemInfo.getProcessInfo')).processInfo.find(p=>p.type==='browser').id;if(extensionDebugging){report.extensionLoad=await system.send('Extensions.loadUnpacked',{path:extensionDir});loadedExtensionId=report.extensionLoad.id;}await system.detach();focusGuard();
     report.blockedOfficial=blockedOfficial;report.blockedAllModelSources=blockedAll;report.modelRequests=[];
     context.on('console',message=>{if(message.type()==='error'&&message.text().includes('FluentRead'))report.consoleErrors.push(message.text());});
@@ -1767,16 +1893,30 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
     const ownWorker=w=>w.url().startsWith(loadedExtensionId?`chrome-extension://${loadedExtensionId}/`:'chrome-extension://');
     worker=context.serviceWorkers().find(ownWorker)||await context.waitForEvent('serviceworker',{predicate:ownWorker,timeout:30000});
     const extensionId=new URL(worker.url()).host;
+    report.backgroundApiReadiness=[];
+    // 图片 wait 会读取内容脚本 UI；后台启动阶段尚未创建页面和 CDP，只用有界时钟轮询能力。
+    const backgroundApiDeadline=Date.now()+10000;
+    let backgroundApiReady=false;
+    while(Date.now()<backgroundApiDeadline){
+        const state=await worker.evaluate(function readMangaBackgroundApiState(){return {tabsGet:typeof globalThis.chrome?.tabs?.get==='function',storageGet:typeof globalThis.chrome?.storage?.local?.get==='function',runtimeId:globalThis.chrome?.runtime?.id??null};});
+        const previous=report.backgroundApiReadiness.at(-1);
+        if(!previous||JSON.stringify(previous.state)!==JSON.stringify(state))report.backgroundApiReadiness.push({at:Date.now(),state});
+        if(state.tabsGet&&state.storageGet&&state.runtimeId===extensionId){backgroundApiReady=true;break;}
+        await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    assert.ok(backgroundApiReady,'Extension background APIs did not become ready before the startup deadline');
 
     popup=context.pages()[0];
+    diagnostics?.setExtensionId(extensionId);
+    await diagnostics?.attachPage(popup,'image-quality-extension-ui');
     const options=popup,reopened=popup,modelSettings=popup;
     await gotoVisible(popup,`chrome-extension://${extensionId}/popup.html`);
     await patch({on:true,uiLanguage:'zh-CN',uiLanguageSetupCompleted:true,disableImageTranslator:false,
         imageTranslationMangaEnabled:!ordinaryImageQuality,imageTranslationMangaDownloadConfirmed:true,imageTranslationMangaPromptEnabled:false,imageTranslationHoverEnabled:ordinaryImageQuality,disableFloatingBall:ordinaryImageQuality,
         ...(ordinaryImageQuality?{imageTranslationOcrEngine:'paddle'}:{}),
         imageTranslationMangaPrefetchPages:prefetchPages,
-        service:'google',from:sourceLanguage,to:targetLanguage,useCache:true,enableAIContext:false,animations:false});
-    await worker.evaluate(({live,trace,traceLayout,layoutTraceLimit})=>{
+        service:translationService,imageTranslationService,from:sourceLanguage,to:targetLanguage,useCache:true,enableAIContext:false,animations:false});
+    await worker.evaluate(({live,trace,traceLayout,layoutTraceLimit,translationMap,liveTextAllowlist})=>{
         const original=globalThis.fetch.bind(globalThis);
         const test=globalThis.__mangaTest={operations:[],inputs:[],requests:[],transportRequests:[],cancellations:[],textBatches:[],progress:[],sourceRequests:[]};
         if(traceLayout){
@@ -1785,7 +1925,7 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
             chrome.runtime.sendMessage=function(...args){
                 const message=args[0],observe=response=>{
                     if(message?.type==='FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN'&&Array.isArray(response?.lines)&&test.layoutResults.length<layoutTraceLimit)
-                        test.layoutResults.push({requestId:message.requestId,noBitmap:response.success===true&&(response.imageUnchanged===true||message.manga===true&&(Array.isArray(response.mangaPatches?.patches)&&response.mangaPatches.patches.length===0||response.lines.length===0&&typeof response.image==='string'&&response.image===message.image)),lines:response.lines.map(({text,sourceText,bbox,fontSize,sourceBoxes,vertical,renderSkipped,numericUncertain})=>({text,sourceText,bbox,fontSize,sourceBoxes,vertical,renderSkipped,numericUncertain}))});
+                        test.layoutResults.push({requestId:message.requestId,noBitmap:response.success===true&&(response.imageUnchanged===true||message.manga===true&&(Array.isArray(response.mangaPatches?.patches)&&response.mangaPatches.patches.length===0||response.lines.length===0&&typeof response.image==='string'&&response.image===message.image)),lines:response.lines.map(({text,sourceText,bbox,fontSize,sourceBoxes,vertical,ruby,renderSkipped,numericUncertain})=>({text,sourceText,bbox,fontSize,sourceBoxes,vertical,ruby,renderSkipped,numericUncertain}))});
                     return response;
                 };
                 const last=args.length-1,callback=args[last];
@@ -1813,26 +1953,57 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
         globalThis.fetch=async(input,options)=>{
             const url=String(typeof input==='string'?input:input.url||input);
             const endpoint=new URL(url);
+            if(!live&&endpoint.hostname==='edge.microsoft.com'&&endpoint.pathname.startsWith('/translate/'))
+                throw new Error('Unexpected Microsoft fixture transport');
             const html=endpoint.hostname==='translate-pa.googleapis.com'&&endpoint.pathname==='/v1/translateHtml';
             const list=endpoint.hostname==='translate.googleapis.com'&&endpoint.pathname==='/translate_a/t';
             const rpc=['translate.google.com','translate.google.co.uk'].includes(endpoint.hostname)&&endpoint.pathname==='/_/TranslateWebserverUi/data/batchexecute';
             if(html||list||rpc){
                 const entries=rpc?JSON.parse(new URLSearchParams(options.body).get('f.req'))[0]:null;
                 const texts=html?JSON.parse(options.body)[0][0]:list?new URLSearchParams(options.body).getAll('q'):entries.map(entry=>JSON.parse(entry[1])[0][0]);
-                test.requests.push(...texts);test.transportRequests.push({endpoint:html?'translateHtml':list?'translate_a/t':'batchexecute',items:texts.length,live});
-                if(live)return original(input,options);
+                const attempt={endpoint:html?'translateHtml':list?'translate_a/t':'batchexecute',items:texts.length,live};
+                test.requests.push(...texts);test.transportRequests.push(attempt);
+                if(live){
+                    if(liveTextAllowlist){
+                        const plain=text=>String(text).replace(/^<pre>([\s\S]*)<\/pre>$/u,'$1').replace(/\s+/gu,'');
+                        const allowed=new Set(liveTextAllowlist.map(plain));
+                        attempt.allowlistMatched=texts.every(text=>allowed.has(plain(text)));
+                        if(!attempt.allowlistMatched)throw new Error('Live image translation text is outside the explicit allowlist');
+                    }
+                    const startedAt=Date.now();
+                    try{
+                        const response=await original(input,options);attempt.status=response.status;attempt.durationMs=Date.now()-startedAt;return response;
+                    }catch(error){attempt.errorName=error?.name||'Error';attempt.durationMs=Date.now()-startedAt;throw error;}
+                }
                 if(test.holdNext) {test.holdNext=false;await new Promise(resolve=>{test.releaseHeld=()=>{delete test.releaseHeld;resolve();};});}
                 await new Promise(resolve=>setTimeout(resolve,250));
-                const translations=texts.map(()=> '流畅阅读：看懂每一页漫画');
+                const translations=texts.map(text=>{
+                    if(!translationMap)return '流畅阅读：看懂每一页漫画';
+                    const source=String(text).replace(/^<pre>([\s\S]*)<\/pre>$/u,'$1').trim();
+                    if(!Object.hasOwn(translationMap,source))throw new Error(`Missing controlled image translation: ${source}`);
+                    return translationMap[source];
+                });
                 if(html)return new Response(JSON.stringify([translations.map(text=>`<pre>${text}</pre>`)]),{status:200});
                 if(list)return new Response(JSON.stringify(translations),{status:200});
-                const entry=[null,null,null,null,null,[['流畅阅读：看懂每一页漫画']]];
-                return new Response(JSON.stringify(entries.map(request=>['wrb.fr','MkEWBc',JSON.stringify([null,[[entry]]]),null,null,null,request[3]])),{status:200});
+                return new Response(JSON.stringify(entries.map((request,index)=>['wrb.fr','MkEWBc',JSON.stringify([null,[[[null,null,null,null,null,[[translations[index]]]]]]]),null,null,null,request[3]])),{status:200});
+            }
+            if(endpoint.hostname==='edge.microsoft.com'&&endpoint.pathname==='/translate/translatetext'){
+                const startedAt=Date.now();let payload;
+                try{payload=typeof options?.body==='string'?JSON.parse(options.body):undefined;}catch{}
+                const items=Array.isArray(payload)?payload.length:0;
+                try{
+                    const response=await original(input,options);
+                    test.transportRequests.push({endpoint:'microsoft-translatetext',items,status:response.status,durationMs:Date.now()-startedAt});
+                    return response;
+                }catch(error){
+                    test.transportRequests.push({endpoint:'microsoft-translatetext',items,errorName:error?.name||'Error',durationMs:Date.now()-startedAt});
+                    throw error;
+                }
             }
             if(!live&&/^(?:translate(?:-pa)?\.googleapis\.com|translate\.google\.(?:com|co\.uk))$/.test(endpoint.hostname))throw new Error('Unexpected Google fixture transport');
             return original(input,options);
         };
-    },{live:liveTranslation,trace:traceReader,traceLayout,layoutTraceLimit});
+    },{live:liveTranslation,trace:traceReader,traceLayout,layoutTraceLimit,translationMap,liveTextAllowlist});
     await worker.evaluate(async()=>{await chrome.offscreen.createDocument({url:chrome.runtime.getURL('offscreen.html'),reasons:['DOM_PARSER'],justification:'Verify local manga processing in an isolated test profile'});});
     modelObserver=await observeModelDownloads(extensionId);
     if(scrollIntentTest)await modelObserver.command('Runtime.evaluate',{expression:`(()=>{
@@ -1857,7 +2028,10 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
         const boxes=new WeakMap(),rect=CanvasRenderingContext2D.prototype.rect,draw=CanvasRenderingContext2D.prototype.fillText;
         CanvasRenderingContext2D.prototype.rect=function(x,y,width,height){boxes.set(this,{x,y,width,height});return rect.call(this,x,y,width,height);};
         CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...args){
-            if(this.font.includes('Noto Sans')&&samples.length<1024)samples.push({text,x,y,font:this.font,canvas:{width:this.canvas.width,height:this.canvas.height},box:boxes.get(this)});
+            if(this.font.includes('Noto Sans')&&samples.length<1024){
+                const {a,b,c,d,e,f}=this.getTransform();
+                samples.push({text,x,y,font:this.font,direction:this.direction,textAlign:this.textAlign,textBaseline:this.textBaseline,transform:{a,b,c,d,e,f},fill:this.fillStyle,stroke:this.strokeStyle,lineWidth:this.lineWidth,canvas:{width:this.canvas.width,height:this.canvas.height},box:boxes.get(this)});
+            }
             return draw.call(this,text,x,y,...args);
         };
     })()`});
@@ -1870,6 +2044,7 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
         if(liveSite&&!stack.includes('chrome-extension://')&&/https?:\/\//.test(stack))report.hostErrors.push({message:error.message,stack});
         else report.errors.push(error.message);
     });
+    await diagnostics?.attachPage(page,'image-quality-content');
     await gotoVisible(page,targetUrl,{waitUntil:'domcontentloaded',timeout:60000});
     if(errorRecoveryTest&&errorRecoverySurface!=='image'){
         await page.waitForFunction(()=>!!globalThis.__recoverySurfaceFixture);
@@ -1891,7 +2066,7 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
             if(!preparedModels)await prepareModelFilesForTest();
         }
         const files=preparedModels?.files||readImageTranslationModelManifest().map(asset=>({...asset,path:path.join(preloadModels,asset.filename)}));
-        await importInput.setInputFiles(files.map(file=>file.path));
+        await setInputFilesUsingLocalPaths(importInput,modelSettings,files.map(file=>file.path),context);
         const requiredOcr=files.some(file=>file.kind==='ocr'),requiredInpaint=files.some(file=>file.kind==='inpaint'),requiredSeg=files.some(file=>file.kind==='seg');
         const until=Date.now()+60000;let status;
         while(Date.now()<until){
@@ -2015,6 +2190,7 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
     await wait(async()=>(await ball(`return this.querySelector('.floating-ball-manga').getAttribute('aria-busy')`))==='false');
     assert.equal(await source.evaluate(i=>i.style.opacity),'0','The observed source has its translated bitmap displayed');
     assert.equal(await ball(`return this.querySelector('.floating-ball-manga').getAttribute('aria-pressed')`),'true');
+    await assertLatestLayoutHasNoSkippedTranslations();
     report.pageDurationsMs.push({page:1,ms:Date.now()-started,includesFirstModelPreparation:true});
     await toolScreenshot('active');assert.ok(report.buttonStates.active.badge>=19);
     if(!liveSite){assert.ok((await ops())<=2,'Only the visible page and its canceled preparation/retry run');
@@ -2036,6 +2212,7 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
     await wait(async()=>(await ball(`return this.querySelector('.floating-ball-manga').getAttribute('aria-busy')`))==='false');
     assert.ok((await imageUi(`return this.querySelectorAll('.fluent-read-image-translation-bitmap').length`))>0);
     assert.equal(await second.evaluate(i=>i.style.opacity),'0','The new observed page displays its own translated result');
+    await assertLatestLayoutHasNoSkippedTranslations();
     const afterScroll=await ops();assert.ok(afterScroll>=before);
     report.scrollOperationCounts={before,after:afterScroll,mode:afterScroll>before?'new-operation':'existing-result'};
     report.pageDurationsMs.push({page:2,ms:Date.now()-started,mayIncludeFirstInpaintingPreparation:true});
@@ -2050,6 +2227,7 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
         await wait(async()=>(await ball(`return this.querySelector('.floating-ball-manga').getAttribute('aria-busy')`))==='false');
         assert.ok((await imageUi(`return this.querySelectorAll('.fluent-read-image-translation-bitmap').length`))>0);
         assert.equal(await image.evaluate(i=>i.style.opacity),'0');
+        await assertLatestLayoutHasNoSkippedTranslations();
         (report.additionalScrollOperationCounts??=[]).push({page:index+1,before:previous,after:await ops()});
         report.pageDurationsMs.push({page:index+1,ms:Date.now()-started});
         await screenshot(`${String(index+1).padStart(2,'0')}-dialogue-translated`);report.cases.push(report.currentCase);
@@ -2139,7 +2317,8 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
     report.modelStatusAfter=await popup.evaluate(()=>chrome.runtime.sendMessage({type:'fluentReadMangaModelStatus'}));
     assert.deepEqual(report.modelStatusAfter,{success:true,ready:false,bytes:0,inpaintingReady:false,source:expectedModelSource});
     if(offlineModels){
-        await modelSettings.locator('.manga-model-settings input[type=file]').setInputFiles(['PP-OCRv6_small_det.onnx','PP-OCRv6_small_rec.onnx','ppocrv6_dict.txt','lama-manga-dynamic.onnx'].map(name=>path.join(offlineModels,name)));
+        await setInputFilesUsingLocalPaths(modelSettings.locator('.manga-model-settings input[type=file]'),modelSettings,
+            ['PP-OCRv6_small_det.onnx','PP-OCRv6_small_rec.onnx','ppocrv6_dict.txt','lama-manga-dynamic.onnx'].map(name=>path.join(offlineModels,name)),context);
         await modelSettings.locator('.manga-model-settings small').filter({hasText:'226 MB'}).waitFor({timeout:60000});
         report.offlineStatus=await popup.evaluate(()=>chrome.runtime.sendMessage({type:'fluentReadMangaModelStatus'}));
         assert.equal(report.offlineStatus.ready,true);assert.equal(report.offlineStatus.inpaintingReady,true);
@@ -2189,6 +2368,14 @@ await import('./mangaInferenceWorker.real.js');self.removeEventListener('message
     }
     if(modelObserver && pipelineInputs)report.pipelineLast=(await modelObserver.command('Runtime.evaluate',{expression:'globalThis.__pipelineSamples',returnByValue:true}).catch(()=>({result:{value:null}}))).result.value;
     } catch (error) {report.cleanupErrors.push(`final diagnostics: ${error.message}`);}
+    if(diagnostics&&launched){
+        try{
+            await diagnostics.flush();report.runtimeDiagnostics=diagnostics.snapshot();
+            fs.writeFileSync(path.join(artifacts,'runtime-diagnostics.json'),JSON.stringify(report.runtimeDiagnostics,null,2));
+            if(!report.runtimeDiagnostics.passed){report.status='failed';process.exitCode=1;}
+        }catch(error){report.cleanupErrors.push(`runtime diagnostics: ${error.message}`);}
+        await diagnostics.stop().catch(error=>report.cleanupErrors.push(`runtime diagnostics detach: ${error.message}`));
+    }
     try {modelObserver?.close();} catch (error) {report.observerCleanupError = error.message; report.cleanupErrors.push(`observer close: ${error.message}`);}
     let closed = !launchAttempted;
     if (launched) {

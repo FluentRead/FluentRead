@@ -6,6 +6,7 @@
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {MangaInferenceMessage, MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
+import type {ImageTextSegmentationSource} from '@/src/features/image-translation/services/imageTextSegmentation';
 
 type ClientModule = typeof import('@/src/features/image-translation/services/mangaInferenceClient');
 type Client = ReturnType<ClientModule['createMangaInferenceClient']>;
@@ -60,6 +61,118 @@ afterEach(() => {
     vi.doUnmock('@/src/features/image-translation/services/mangaInpainting');
 });
 
+describe('图片 CPU/WASM 偏好和诊断', () => {
+    it('已到期但迟到的暖机清理回调不能关闭新任务持有的 Worker', async () => {
+        const timer = vi.spyOn(globalThis, 'setTimeout');
+        const {client, workers} = harness(), abort = new AbortController();
+        const canceled = observe(client.prepare('ocr', abort.signal)); await flush(); abort.abort();
+        await canceled; workers[0].emit(); await flush();
+        const idle = timer.mock.calls.find(([, delay]) => delay === 180_000)![0] as () => void;
+        const active = client.request({type: 'recognize'}); await flush(); idle();
+        expect(workers[0].terminate).not.toHaveBeenCalled(); workers[0].emit(); await active;
+    });
+    it('切换后可选分割保持逻辑就绪并重新获得空闲释放期限', async () => {
+        const h = harness(); await prepareText(h);
+        h.client.setBackend('cpu');
+        const recognize = h.client.request({type: 'recognize'}); await flush();
+        expect(h.workers[1].latest.cpu).toBe(true); h.workers[1].emit(); await recognize;
+        const segment = h.client.segmentText(inputText); await flush();
+        h.workers[1].emit({success: true, result: outputText()}); await segment;
+        await vi.advanceTimersByTimeAsync(180_000);
+        expect(h.workers[1].latest.type).toBe('dispose-seg'); h.workers[1].emit(); await flush();
+        // recognize 成功已恢复 ocr 端口，分割空闲释放不会误杀活跃 OCR；释放 ocr 后才终止 Worker。
+        expect(h.workers[1].terminate).not.toHaveBeenCalled();
+        const releaseOcr = h.client.release('ocr'); await flush();
+        h.workers[1].emit(); await releaseOcr;
+        expect(h.workers[1].terminate).toHaveBeenCalledOnce();
+    });
+    it('取消 CPU 准备立即发布取消状态，迟到初始化不恢复页面状态', async () => {
+        const {client, workers} = harness(), abort = new AbortController(); client.setBackend('cpu');
+        const pending = observe(client.prepare('ocr', abort.signal)); await flush(); abort.abort();
+        await expect(pending).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        workers[0].emit({stage: 'initializing'}); expect(client.getDiagnostics().stage).toBe('canceled');
+        workers[0].emit(); await flush(); expect(client.getDiagnostics().stage).toBe('canceled');
+    });
+    it.each(['prepare-ocr', 'prepare-inpaint', 'prepare-seg', 'recognize', 'inpaint'] as const)('%s 首条消息即 CPU，初始化和推理从首次采用 120 秒预算，失败不再重试', async type => {
+        const {client, workers} = harness();
+        client.setBackend('cpu');
+        const pending = observe(client.request({type}));
+        await flush();
+        expect(workers[0].latest.cpu).toBe(true);
+        expect(client.getDiagnostics()).toMatchObject({preference: 'cpu', cpuFallback: false});
+        await vi.advanceTimersByTimeAsync(60_001);
+        expect(workers).toHaveLength(1);
+        for (const stage of ['initializing', 'recognizing'] as const) {
+            workers[0].emit({stage});
+            expect(client.getDiagnostics().stage).toBe(stage);
+            await vi.advanceTimersByTimeAsync(119_999);
+            expect(workers[0].terminate).not.toHaveBeenCalled();
+        }
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(pending).resolves.toMatchObject({status: 'rejected', reason: {message: expect.stringContaining('超时')}});
+        expect(workers).toHaveLength(1);
+        expect(client.getDiagnostics()).toMatchObject({stage: 'error', executionProviders: []});
+    });
+
+    it('切换只在串行请求边界重建，CPU 与自动可往返且旧响应不能覆盖新诊断', async () => {
+        const {client, workers} = harness();
+        expect(client.getDiagnostics()).toEqual({preference: 'auto', cpuFallback: false, stage: 'idle', executionProviders: []});
+        const first = client.prepare('ocr'); await flush();
+        const stale = workers[0].onmessage!;
+        workers[0].emit({executionProviders: ['webgpu', 'wasm']});
+        expect(client.getDiagnostics().executionProviders).toEqual(['webgpu', 'wasm']);
+        const snapshot = client.getDiagnostics(); snapshot.executionProviders.length = 0;
+        expect(client.getDiagnostics().executionProviders).toHaveLength(2);
+        client.setBackend('cpu');
+        const next = client.request({type: 'recognize', image: 'next'});
+        await flush(); expect(workers[0].terminate).not.toHaveBeenCalled();
+        workers[0].emit(); await first; await flush();
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        expect(workers[1].latest.cpu).toBe(true);
+        stale({data: {requestId: 1, executionProviders: ['webgpu'], stage: 'initializing'}} as MessageEvent<MangaInferenceResponse>);
+        workers[1].emit({stage: 'recognizing', executionProviders: ['wasm']});
+        expect(client.getDiagnostics()).toMatchObject({stage: 'recognizing', executionProviders: ['wasm']});
+        workers[1].emit({success: true, result: {results: []}}); await next;
+        expect(client.getDiagnostics().stage).toBe('completed');
+        client.setBackend('auto');
+        const back = client.prepare('inpaint'); await flush();
+        expect(workers[2].latest.cpu).toBe(false); workers[2].emit(); await back;
+        client.dispose(); expect(client.getDiagnostics().stage).toBe('idle');
+    });
+
+    it('CPU 偏好跨释放和重新创建保留，自动回退可诊断，旧请求阶段不泄漏', async () => {
+        const {client, workers} = harness();
+        const first = client.request({type: 'recognize'}); await flush();
+        workers[0].fail('GPU failure'); await flush();
+        expect(client.getDiagnostics().cpuFallback).toBe(true);
+        workers[1].emit({executionProviders: ['wasm']}); workers[1].emit(); await first;
+        client.setBackend('cpu'); client.dispose();
+        const prepare = client.prepare('ocr'); await flush(); workers[2].emit(); await prepare;
+        const release = client.release('ocr'); await flush(); workers[2].emit(); await release;
+        const again = client.prepare('ocr'); await flush();
+        expect(workers[3].latest.cpu).toBe(true); workers[3].emit(); await again;
+        expect(client.getDiagnostics().cpuFallback).toBe(false);
+    });
+
+    it('切换偏好前已取消的排队请求不终止当前端口，也不创建新 Worker', async () => {
+        const {client, workers} = harness();
+        const first = client.prepare('ocr'); await flush();
+        client.setBackend('cpu');
+        const abort = new AbortController(), queued = observe(client.request({type: 'recognize'}, abort.signal));
+        abort.abort(); workers[0].emit(); await first;
+        await expect(queued).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        await flush(); expect(workers).toHaveLength(1); expect(workers[0].terminate).not.toHaveBeenCalled();
+    });
+
+    it('缺少 JSPI 运行时能力时立即返回错误，不重复重建 CPU Worker', async () => {
+        const {client, workers} = harness();
+        const request = client.request({type: 'recognize'}); await flush();
+        workers[0].fail('ONNX_WASM_JSPI_UNSUPPORTED: WebAssembly JSPI is required');
+        await expect(request).rejects.toThrow('ONNX_WASM_JSPI_UNSUPPORTED');
+        expect(workers).toHaveLength(1);
+    });
+});
+
 describe('漫画独立 Worker 客户端', () => {
     it('解析同源资源 URL，并延迟创建模块 Worker', async () => {
         expect(module.mangaExtensionUrl('../worker.js')).toBe('https://extension.test/worker.js');
@@ -98,8 +211,9 @@ describe('漫画独立 Worker 客户端', () => {
         worker.emit();
         await painter;
         const page = {results: []};
-        const recognized = client.request({type: 'recognize', image: 'page'}, undefined, progress);
+        const recognized = client.request({type: 'recognize', image: 'page', profile: 'image'}, undefined, progress);
         await flush();
+        expect(worker.latest).toMatchObject({type: 'recognize', image: 'page', profile: 'image', requestId: 3});
         worker.emit({stage: 'recognizing'});
         worker.emit({success: true, result: page});
         await expect(recognized).resolves.toBe(page);
@@ -286,7 +400,7 @@ describe('漫画独立 Worker 客户端', () => {
         await expect(canceled).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
         const next = client.request<Float32Array>({type: 'inpaint'});
         await vi.advanceTimersByTimeAsync(1_000);
-        expect(workers[0].postMessage).toHaveBeenCalledTimes(3);
+        expect(workers[0].postMessage.mock.calls.map(([message]) => message.type)).toEqual(['prepare-ocr', 'prepare-inpaint', 'recognize', 'cancel']);
         workers[0].emit({stage: 'recognizing', percent: 99});
         workers[0].emit({success: true, result: {results: []}});
         await flush();
@@ -402,7 +516,7 @@ describe('漫画独立 Worker 客户端', () => {
         workers[0].postMessage.mockImplementationOnce(() => {
             controller.abort(); workers[0].emit();
         });
-        const queued = client.request({type: 'recognize', image: 'next'});
+        const queued = client.request({type: 'dispose-inpaint'});
         workers[0].emit();
         await expect(canceled).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
         await queued;
@@ -647,26 +761,22 @@ describe('漫画推理阶段超时契约', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('下载空闲满 120 秒才重建 CPU Worker，CPU 下载空闲也限 120 秒', async () => {
+    it('准备阶段下载空闲满 120 秒抛出资源错误，终止卡住 Worker 且不误判回退 CPU', async () => {
         const {client, workers} = harness();
         const pending = observe(client.prepare('inpaint'));
         await flush();
         workers[0].emit({stage: 'preparing'});
         await vi.advanceTimersByTimeAsync(119_999);
         expect(workers).toHaveLength(1);
+        expect(workers[0].terminate).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
-        expect(workers).toHaveLength(2);
-        expect(workers[1].latest.cpu).toBe(true);
-        workers[1].emit({stage: 'preparing', percent: 50});
-        await vi.advanceTimersByTimeAsync(119_999);
-        expect(workers[1].terminate).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(1);
-        await expect(pending).resolves.toMatchObject({status: 'rejected', reason: {message: expect.stringContaining('超时')}});
-        expect(workers[1].terminate).toHaveBeenCalledOnce();
-        expect(workers).toHaveLength(2);
+        await expect(pending).resolves.toMatchObject({status: 'rejected', reason: {name: 'MangaModelAssetError', message: expect.stringContaining('超时')}});
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        expect(workers).toHaveLength(1);
+        expect(client.getDiagnostics().cpuFallback).toBe(false);
     });
 
-    it('旧请求阶段消息不能重置当前初始化看守期限', async () => {
+    it('旧请求阶段消息不能重置当前初始化看守期限，LaMa GPU 初始化允许 45 秒', async () => {
         const {client, workers} = harness();
         const prepared = client.prepare('ocr');
         await flush();
@@ -676,8 +786,9 @@ describe('漫画推理阶段超时契约', () => {
         const pending = client.prepare('inpaint');
         await flush();
         workers[0].emit({stage: 'initializing'});
-        await vi.advanceTimersByTimeAsync(14_999);
+        await vi.advanceTimersByTimeAsync(44_999);
         workers[0].emit({requestId: oldRequest, stage: 'preparing', percent: 50});
+        expect(workers[0].terminate).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
         expect(workers[0].terminate).toHaveBeenCalledOnce();
         expect(workers).toHaveLength(2);
@@ -748,7 +859,7 @@ describe('漫画推理阶段超时契约', () => {
 async function prepareText(h:ReturnType<typeof harness>,ready=true){
     const pending=h.client.prepareTextSegmentation();await flush();h.workers.at(-1)!.emit({success:true,result:ready});await pending;
 }
-const inputText=()=>new Float32Array(3*1024*1024);
+const inputText=():ImageTextSegmentationSource=>({width:4,height:4,pixels:new Uint8ClampedArray(4*4*4)});
 const outputText=()=>new Uint8Array(1024*1024);
 
 describe('可选离线 CTD 客户端',()=>{
@@ -760,21 +871,26 @@ describe('可选离线 CTD 客户端',()=>{
         await expect(ready).resolves.toBe(false);await expect(h.client.segmentText(factory)).rejects.toThrow('尚未准备');
         expect(factory).not.toHaveBeenCalled();h.client.dispose();expect(vi.getTimerCount()).toBe(0);
     });
-    it('真实transfer使旧buffer detached，CPU一次重试重新调用工厂并转移另一完整buffer',async()=>{
-        const workers:ControlledWorker[]=[],transferred:Float32Array[]=[];
+    it('RGBA消息真实克隆快照而不detach原图，CPU一次重试重新核对归属并获得独立快照',async()=>{
+        const workers:ControlledWorker[]=[],snapshots:ImageTextSegmentationSource[]=[];
         const client=module.createMangaInferenceClient(()=>{
             const worker=new ControlledWorker();workers.push(worker);
             worker.postMessage.mockImplementation((message,transfer)=>{
-                if(transfer){const copy=structuredClone(message,{transfer});transferred.push(copy.tensor!);}
+                expect(transfer).toBeUndefined();
+                const copy=structuredClone(message);
+                if(copy.source)snapshots.push(copy.source);
             });return worker as unknown as Worker;
         });clients.push(client);
         let pending=client.prepareTextSegmentation();await flush();workers[0].emit({success:true,result:true});await pending;
-        const built:Float32Array[]=[],factory=vi.fn(()=>{const data=inputText();data[0]=.25;built.push(data);return data;});
+        const source=inputText();source.pixels[0]=64;const original=source.pixels.slice(),factory=vi.fn(()=>source);
         const result=client.segmentText(factory);await flush();
-        expect(built[0].byteLength).toBe(0);expect(transferred[0][0]).toBe(.25);
+        expect(source.pixels).toEqual(original);expect(snapshots[0].pixels[0]).toBe(64);
+        expect(snapshots[0].pixels.buffer).not.toBe(source.pixels.buffer);
+        snapshots[0].pixels[0]=128;expect(source.pixels[0]).toBe(64);
         workers[0].emit({success:false,error:'GPU native failure',errorKind:'execution'});await flush();
         expect(workers).toHaveLength(2);expect(workers[1].latest.cpu).toBe(true);expect(factory).toHaveBeenCalledTimes(2);
-        expect(built[1].byteLength).toBe(0);expect(transferred[1]).toHaveLength(3*1024*1024);expect(transferred[1][0]).toBe(.25);
+        expect(source.pixels).toEqual(original);expect(snapshots[1].pixels).toEqual(original);
+        expect(snapshots[1].pixels.buffer).not.toBe(snapshots[0].pixels.buffer);
         workers[1].emit({success:true,result:outputText()});await expect(result).resolves.toHaveLength(1024*1024);
         const release=client.release('seg');await flush();expect(workers[1].latest.type).toBe('dispose-seg');workers[1].emit();await release;
         expect(workers[1].terminate).toHaveBeenCalledOnce();expect(vi.getTimerCount()).toBe(0);
@@ -787,18 +903,22 @@ describe('可选离线 CTD 客户端',()=>{
         await expect(result).resolves.toMatchObject({status:'rejected',reason:{name:'MangaSegmentationProtocolError',message:'invalid model SHA'}});
         expect(h.workers).toHaveLength(1);expect(h.workers[0].terminate).toHaveBeenCalledOnce();expect(factory).toHaveBeenCalledTimes(stage==='prepare'?0:1);
     });
-    it('工厂异常保持原对象且不重试，未转移input不终止已有OCR/seg会话',async()=>{
+    it('原图工厂异常保持原对象且不重试，不终止已有OCR/seg会话',async()=>{
         const h=harness();await prepareText(h);const failure=new Error('source owner vanished'),factory=vi.fn(()=>{throw failure;});
         await expect(h.client.segmentText(factory)).rejects.toBe(failure);expect(factory).toHaveBeenCalledOnce();
         expect(h.createWorker).toHaveBeenCalledOnce();expect(h.workers[0].postMessage).toHaveBeenCalledOnce();expect(h.workers[0].terminate).not.toHaveBeenCalled();
     });
-    it.each(['short','offset','shared','nan','negative','over','wrong'] as const)('%s工厂输出早拒，不发Worker或CPU重试',async fault=>{
-        const h=harness();await prepareText(h);let source:Float32Array=inputText();
-        if(fault==='short')source=new Float32Array(1);
-        if(fault==='offset')source=new Float32Array(new ArrayBuffer((3*1024*1024+1)*4),4);
-        if(fault==='shared')source=new Float32Array(new SharedArrayBuffer(source.byteLength));
-        if(fault==='nan')source[0]=NaN;if(fault==='negative')source[0]=-.1;if(fault==='over')source[0]=1.1;
-        if(fault==='wrong')source={} as Float32Array;
+    it.each(['short','offset','shared','nan','negative','over','wrong','hidden','type','fraction','area','absent'] as const)('%s原图早拒，不发Worker或CPU重试',async fault=>{
+        const h=harness();await prepareText(h);let source:ImageTextSegmentationSource=inputText();
+        if(fault==='short')source.pixels=new Uint8ClampedArray(1);
+        if(fault==='offset')source.pixels=new Uint8ClampedArray(new ArrayBuffer(65),1);
+        if(fault==='shared')source.pixels=new Uint8ClampedArray(new SharedArrayBuffer(64));
+        if(fault==='nan')source.width=NaN;if(fault==='negative')source.height=-1;if(fault==='over')source.width=8193;
+        if(fault==='wrong')source={} as ImageTextSegmentationSource;
+        if(fault==='hidden')source.pixels=new Uint8ClampedArray(new ArrayBuffer(65),0,64);
+        if(fault==='type')source.pixels=new Uint8Array(64) as unknown as Uint8ClampedArray;
+        if(fault==='fraction')source.height=4.5;if(fault==='area'){source.width=8192;source.height=8192;}
+        if(fault==='absent')source=undefined as unknown as ImageTextSegmentationSource;
         await expect(h.client.segmentText(()=>source)).rejects.toBeInstanceOf(module.MangaSegmentationProtocolError);
         expect(h.workers[0].postMessage).toHaveBeenCalledOnce();expect(h.createWorker).toHaveBeenCalledOnce();
     });
@@ -892,4 +1012,165 @@ it.each(['pre-aborted','queued-cancel'] as const)('已有分割端口再次prepa
     h.workers[0].emit();await flush();expect(h.workers[0].terminate).not.toHaveBeenCalled();
     const next=h.client.request({type:'recognize',image:'next-ocr'});await flush();h.workers[0].emit({success:true,result:{results:[]}});await next;
     expect(h.createWorker).toHaveBeenCalledOnce();expect(h.workers[0].terminate).not.toHaveBeenCalled();
+});
+
+describe('漫画推理协作取消与端口清理', () => {
+    it('协作取消中止在途识别与修补时不终止温热 Worker，下个请求立即复用', async () => {
+        const {client, workers, createWorker} = harness();
+        const ocr = client.prepare('ocr');
+        await flush(); workers[0].emit(); await ocr;
+        const abort = new AbortController();
+        const canceled = observe(client.request({type: 'recognize', image: 'page-1'}, abort.signal));
+        await flush();
+        const canceledId = workers[0].latest.requestId;
+        abort.abort();
+        await expect(canceled).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        expect(workers[0].latest).toEqual({type: 'cancel', requestId: canceledId, cpu: false});
+        const next = client.request({type: 'recognize', image: 'page-2'});
+        workers[0].emit({requestId: canceledId, success: false, aborted: true, error: '漫画处理已取消'});
+        await flush();
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        expect(workers[0].latest).toMatchObject({type: 'recognize', image: 'page-2'});
+        workers[0].emit({success: true, result: {results: []}});
+        await expect(next).resolves.toEqual({results: []});
+        expect(createWorker).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('取消通知发送失败或 Worker 无响应时仍按 1.5 秒收尾回退硬终止，并清空全部残留端口', async () => {
+        const {client, workers} = harness();
+        for (const kind of ['ocr', 'inpaint'] as const) {
+            const p = client.prepare(kind);
+            await flush(); workers[0].emit(); await p;
+        }
+        const abort = new AbortController();
+        const canceled = observe(client.request({type: 'recognize', image: 'stuck'}, abort.signal));
+        await flush();
+        workers[0].postMessage.mockImplementationOnce(() => { throw new Error('postMessage failed'); });
+        abort.abort();
+        await expect(canceled).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        // 旧 Worker 终止后端口已清空，新准备的单端口释放后应立即终止新 Worker，不再被残留端口锁住。
+        const nextPainter = client.prepare('inpaint');
+        await flush(); workers[1].emit(); await nextPainter;
+        const releasePainter = client.release('inpaint');
+        await flush(); workers[1].emit(); await releasePainter;
+        expect(workers[1].terminate).toHaveBeenCalledOnce();
+    });
+
+    it('真实 Worker 协作取消可立即中止识别与修补，不触发 1.5 秒超时硬终止', async () => {
+        const deferred = <T>() => {
+            let resolve!: (value: T) => void;
+            let reject!: (error: unknown) => void;
+            const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+            return {promise, resolve, reject};
+        };
+        const recognizePending = deferred<{results: []}>();
+        const inpaintPending = deferred<Float32Array>();
+        const recognize = vi.fn((_image: string, options: {signal?: AbortSignal}) => {
+            options.signal?.addEventListener('abort', () => recognizePending.reject(new DOMException('已取消', 'AbortError')), {once: true});
+            return recognizePending.promise;
+        });
+        const run = vi.fn((_patch: unknown, signal?: AbortSignal) => {
+            signal?.addEventListener('abort', () => inpaintPending.reject(new DOMException('已取消', 'AbortError')), {once: true});
+            return inpaintPending.promise;
+        });
+        const ort = {InferenceSession: {create: vi.fn()}};
+        vi.doMock('onnxruntime-web/webgpu', () => ort);
+        vi.doMock('@/src/features/image-translation/services/mangaOcr', () => ({
+            createBrowserMangaOcr: vi.fn(async () => ({recognize, destroy: async () => undefined})),
+        }));
+        vi.doMock('@/src/features/image-translation/services/mangaInpainting', () => ({
+            createBrowserMangaInpainter: vi.fn(async () => ({run, release: async () => undefined})),
+        }));
+        const {startMangaInferenceWorker} = await import('@/src/features/image-translation/services/mangaInference.worker');
+        const workers: ControlledWorker[] = [];
+        const client = module.createMangaInferenceClient(() => {
+            const worker = new ControlledWorker();
+            const scope = {
+                onmessage: undefined as ((event: MessageEvent<MangaInferenceMessage>) => void) | undefined,
+                postMessage: (response: MangaInferenceResponse) => worker.onmessage?.({data: response} as MessageEvent<MangaInferenceResponse>),
+            };
+            const previousScope = globalThis.self;
+            vi.stubGlobal('self', scope);
+            ort.InferenceSession.create = vi.fn();
+            startMangaInferenceWorker();
+            vi.stubGlobal('self', previousScope);
+            worker.postMessage.mockImplementation(message => scope.onmessage!({data: message} as MessageEvent<MangaInferenceMessage>));
+            workers.push(worker);
+            return worker as unknown as Worker;
+        });
+        clients.push(client);
+        const ocrPrepared = client.prepare('ocr'); await flush(); await ocrPrepared;
+        const inpaintPrepared = client.prepare('inpaint'); await flush(); await inpaintPrepared;
+        const abortOcr = new AbortController();
+        const canceledOcr = observe(client.request({type: 'recognize', image: 'page-1'}, abortOcr.signal));
+        await flush();
+        abortOcr.abort();
+        await expect(canceledOcr).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        await flush();
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        const abortInpaint = new AbortController();
+        const canceledInpaint = observe(client.request({
+            type: 'inpaint', patch: {image: new Float32Array(3), mask: new Float32Array(1), width: 1, height: 1},
+        }, abortInpaint.signal));
+        await flush();
+        abortInpaint.abort();
+        await expect(canceledInpaint).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        await flush();
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        expect(workers).toHaveLength(1);
+    });
+
+    it('CPU 回退重建保留其他逻辑端口，释放 ocr 不误杀活跃 inpaint 或重置 cpu 标记', async () => {
+        const {client, workers} = harness();
+        const ocr = client.prepare('ocr'); await flush(); workers[0].emit(); await ocr;
+        const painter = client.prepare('inpaint'); await flush(); workers[0].emit(); await painter;
+        const rec = client.request({type: 'recognize', image: 'page'}); await flush();
+        workers[0].emit({success: false, error: 'GPU device lost'}); await flush();
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        expect(workers[1].latest).toMatchObject({type: 'recognize', cpu: true});
+        workers[1].emit({success: true, result: {results: []}}); await rec;
+        // 仅释放 ocr 后，inpaint 端口仍存活且保持 CPU 后端，不终止 Worker。
+        const relOcr = client.release('ocr'); await flush();
+        expect(workers[1].latest.type).toBe('dispose-ocr');
+        workers[1].emit(); await relOcr;
+        expect(workers[1].terminate).not.toHaveBeenCalled();
+        expect(client.getDiagnostics().cpuFallback).toBe(true);
+        const paint = client.request({type: 'inpaint'}); await flush();
+        expect(workers[1].latest).toMatchObject({type: 'inpaint', cpu: true});
+        workers[1].emit({success: true, result: new Float32Array([0.5])}); await paint;
+        expect(workers).toHaveLength(2);
+        const relPainter = client.release('inpaint'); await flush();
+        workers[1].emit(); await relPainter;
+        expect(workers[1].terminate).toHaveBeenCalledOnce();
+        expect(client.getDiagnostics().cpuFallback).toBe(false);
+    });
+
+    it('资源下载错误保留健康 GPU Worker 与执行后端，且同步维护下载状态快照', async () => {
+        const {client, workers} = harness();
+        expect(client.getDownloadState()).toBeUndefined();
+        const ocr = client.prepare('ocr'); await flush();
+        workers[0].emit({executionProviders: ['webgpu', 'wasm']});
+        workers[0].emit(); await ocr;
+        const snap = {phase: 'downloading' as const, file: 'lama-manga-dynamic.onnx', loaded: 50, total: 100, source: 'huggingface.co'};
+        const firstFail = observe(client.prepare('inpaint')); await flush();
+        workers[0].emit({download: snap});
+        expect(client.getDownloadState()).toEqual(snap);
+        expect(client.getDownloadState()).not.toBe(snap);
+        workers[0].emit({download: null});
+        expect(client.getDownloadState()).toBeUndefined();
+        workers[0].emit({success: false, errorKind: 'asset', error: '网络超时'});
+        await expect(firstFail).resolves.toMatchObject({status: 'rejected', reason: {name: 'MangaModelAssetError', message: '网络超时'}});
+        expect(workers).toHaveLength(1);
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        expect(client.getDiagnostics()).toMatchObject({cpuFallback: false, executionProviders: ['webgpu', 'wasm']});
+        const defaultMsgFail = observe(client.prepare('inpaint')); await flush();
+        workers[0].emit({download: snap});
+        workers[0].emit({success: false, errorKind: 'asset'});
+        await expect(defaultMsgFail).resolves.toMatchObject({status: 'rejected', reason: {name: 'MangaModelAssetError', message: expect.stringContaining('下载未完成')}});
+        client.dispose();
+        expect(client.getDownloadState()).toBeUndefined();
+    });
 });

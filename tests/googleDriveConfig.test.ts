@@ -7,6 +7,17 @@ import {buildDriveSyncDiff, driveSyncPayload as completePayload, driveValuesEqua
 const driveSyncPayload = (config: Record<string, unknown>) => completePayload(config, true);
 function complete(patch: Record<string, unknown> = {}) {return toDriveSyncConfig(normalizeConfig({...new Config(), videoServiceDefaultMigrated: true, ...patch}));}
 describe('Google Drive 完整快照和安全合并', () => {
+    it('previews signed margin units and keeps selected remote values through backup restoration', () => {
+        const local = complete({floatingBallDefaultMargin: 0, floatingBallPopoutMargin: 20});
+        const remote = complete({floatingBallDefaultMargin: -18, floatingBallPopoutMargin: -18});
+        const parsed = parseDriveSyncPayload(completePayload(remote));
+        expect(restoreDriveSyncSettings(local, parsed)).toMatchObject({floatingBallDefaultMargin: -18, floatingBallPopoutMargin: -18});
+        const diff = buildDriveSyncDiff(local, local, remote);
+        expect(diff.changes.find(change => change.label === '悬浮球默认边距')).toMatchObject({local:'0 px',remote:'-18 px'});
+        expect(diff.changes.find(change => change.label === '悬浮球弹出边距')).toMatchObject({local:'20 px',remote:'-18 px'});
+        const merged = resolveDriveSyncDiff(diff, Object.fromEntries(diff.changes.map(change => [change.id,'remote'])));
+        expect(merged).toMatchObject({floatingBallDefaultMargin: -18, floatingBallPopoutMargin: -18});
+    });
     it('浏览器默认译文字体属于普通备份设置，恢复和双向同步保留布尔选择及中文差异名称', () => {
         for (const enabled of [true, false]) {
             const local = complete({browserDefaultTranslationFont: !enabled, translationAppearance: {fontFamily: 'mono'}});
@@ -69,7 +80,7 @@ describe('Google Drive 完整快照和安全合并', () => {
     it('拒绝不完整快照、恶意原型字段和复杂树', () => {
         const fixture = complete();
         for (const invalid of [null, [], {}, {format: 'fluentread-complete-config', version: 2, config: fixture}, {format: 'fluentread-complete-config', version: 1, config: {}}, {format: 'fluentread-complete-config', version: 1, config: {...fixture, token: undefined, on: null}}]) expect(() => parseDriveSyncPayload(invalid)).toThrow();
-        for (const field of CONFIG_CREDENTIAL_FIELDS) {const missing = {...fixture}; delete missing[field]; expect(() => parseDriveSyncPayload(driveSyncPayload(missing))).toThrow('完整');}
+        for (const field of ['token', 'extra', 'ak', 'sk', 'appid', 'key', 'youdaoAppKey', 'youdaoAppSecret', 'tencentSecretId', 'tencentSecretKey'] as const) {const missing = {...fixture}; delete missing[field]; expect(() => parseDriveSyncPayload(driveSyncPayload(missing))).toThrow('完整');}
         const malicious = JSON.parse('{"future":{"__proto__":{"polluted":true}}}');
         expect(() => toDriveSyncConfig({...fixture, ...malicious})).toThrow('无效字段');
         let deep: unknown = 1;
@@ -77,6 +88,15 @@ describe('Google Drive 完整快照和安全合并', () => {
         expect(() => toDriveSyncConfig({...fixture, deep})).toThrow('复杂');
         expect(() => toDriveSyncConfig({...fixture, huge: Array.from({length: 50_001}, () => 0)})).toThrow('复杂');
         expect({}).not.toHaveProperty('polluted');
+    });
+    it('旧完整备份可缺省新增的隐私词，普通备份同步策略但排除自定义敏感词', () => {
+        const fixture = complete({privacyProtection: {enabled: true, mode: 'mask', categories: ['email']}, privacyProtectionSecretTerms: ['内部示例']});
+        const legacy = {...fixture}; delete legacy.privacyProtectionSecretTerms;
+        expect(parseDriveSyncPayload(driveSyncPayload(legacy)).privacyProtectionSecretTerms).toEqual([]);
+        const ordinary = projectDriveSyncConfig(fixture);
+        expect(ordinary.privacyProtection).toEqual(fixture.privacyProtection);
+        expect(JSON.stringify(ordinary)).not.toContain('内部示例');
+        expect(restoreDriveSyncSettings(fixture, ordinary).privacyProtectionSecretTerms).toEqual(['内部示例']);
     });
     it('按共同基线自动选择单边修改，并要求显式解决双方冲突', () => {
         const base = {to: 'en', theme: 'light', future: {a: 1, b: 2}, list: [1, 2]};

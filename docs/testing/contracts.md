@@ -4,7 +4,9 @@
 
 ## 编译与构建缓存
 
-本地开发推荐 Node 22.12 以上的 22.x 版本，与 CI 的 Node 22 保持一致。切换后分别检查 `node --version` 和 `pnpm exec node --version`，避免交互式 shell 与 pnpm 的 PATH 使用不同的 Node。旧 Node 20 下 WXT 的 `ora` → `cli-spinners` 动画依赖会产生 JSON 模块实验性告警；不通过 `--no-warnings` 隐藏它。
+扩展和 Storybook 使用 Vite 8。油猴标准版、独立版与 Greasy Fork 共用固定的 `vite-userscript` 构建器，保留现有脚本体积和功能隔离门禁。文档站的 VitePress 依赖独立解析到 Vite 5。
+
+本地开发与 CI 共用 `.nvmrc` 指定的 Node.js 版本。切换后分别检查 `node --version` 和 `pnpm exec node --version`，确保交互式 shell 与 pnpm 的 PATH 使用同一版本。
 
 `pnpm compile` 继续校验固定语言资源并检查完整的 Vue/TypeScript 项目，增量信息写入各工作树自己的 `.wxt/cache/extension.tsbuildinfo`，不缩小 include 范围或放宽诊断。可以删除这个文件强制重建缓存，或运行 `pnpm exec vue-tsc --noEmit` 单独比较编译器的非增量耗时；类型错误仍须使本次命令失败。其他集成的类型检查不共用此缓存路径。
 
@@ -16,7 +18,7 @@
 
 Vite 构建不再为日志重复计算整份产物的 gzip 大小；扩展与两个用户脚本的实际体积门禁保持原样。扩展页面把 Vue 运行时、域名算法与自有公共配置分别打包，不改变内容脚本、后台 IIFE 或模块 Worker 的输出模式。第三方字体引擎与语音依赖仍可能超过 Vite 的默认 500 kB 提示线；必须保留告警并审查实际依赖，不能据此认定整个构建无告警。
 
-`Extension quality` 在准备 WXT 类型后恢复上述两种缓存；缓存键包含操作系统、Node 22、锁文件、包配置、根类型配置与本次提交。相同配置的后继提交可恢复上一次成功 job 的缓存，类型检查仍按当前文件图及内容失效，压缩缓存仍逐条校验输入，不复用安装包或测试通过状态。
+`Extension quality` 在准备 WXT 类型后恢复上述两种缓存。缓存键包含操作系统、`.nvmrc`、锁文件、包配置、根类型配置与本次提交。相同配置的后继提交可恢复上一次成功 job 的缓存，类型检查仍按当前文件图及内容失效，压缩缓存仍逐条校验输入，不复用安装包或测试通过状态。
 
 比较构建性能时固定源码、Node、锁文件及压缩参数，分别报告首次与缓存命中耗时。资源锁排队时间与实际命令耗时分开记录；通过完整产物摘要比较或必要的浏览器验收验证优化没有丢失资源与功能。
 
@@ -40,6 +42,8 @@ Chrome/Edge MV3 的公开图标和实际消费的两份内容入口样式使用�
 网页兼容维护集与生命周期验收见 [网页翻译稳定性维护](../maintainers/web-stability.md)。该入口显式选择十个独立站点，复用已有正文与保护区契约，并将宿主 DOM 探针、原生站点操作、在线供应商和不同浏览器的证据分开记录。`fullPageVisibilityScheduling` 新增路由观察选项刷新、断连 ShadowRoot 回收/重新插入，以及重连观察器时保留待投递保护区变化；`contentFeatureMounting` 与划词 `--lifecycle-only` 验证入口被移除后的恢复、取消、错误重试、禁用和窄屏键盘操作。
 
 真实站点 runner 与矩阵执行必须显式提供 `--runtime-diagnostics-helper <浏览器翻译测试技能>/scripts/runtime-diagnostics.cjs`，不依赖开发者固定安装路径。`--list` 只读取清单，无需该 helper。一键回归的 `--network --allow-network` 同样接收该参数，也可通过 `FLUENTREAD_RUNTIME_DIAGNOSTICS_HELPER` 指定；普通改动仍应显式用 `--cases` 选择受影响站点。受控供应商只向首次选定的 `chrome-extension://<id>/` worker 注入响应，网站的 HTTP(S) worker 与其它扩展不被注入、不计入供应商证据；选定扩展的 worker 重启、丢失或身份变化仍会失败。
+
+全文就绪与覆盖追踪使用当前 checkout 编译的纯语言规则，可信识别为中文目标的技术标题无需译文 wrapper；混合、未知与明确外语正文继续保留原 owner 的翻译义务，不将本地跳过记为供应商成功。悬浮测试遇到站点自动聚焦输入框时，先可信点击已有 Range/命中证据的非交互正文，或通过有界原生 Tab 导航离开编辑区，再复核原文位置并发送一次快捷键；不改写焦点、禁用输入保护或点击链接来制造通过。
 
 站点默认使用 `fullPageScope: "finite-page"`，要求滚动到稳定底部。无限信息流可显式配置 `"initial-corpus"`：每轮翻译开始时冻结覆盖选择器中当前已载入的全部可读正文，逐个给予可见机会并要求每个 owner 完成，随后验证恢复原文和再次翻译；第二轮以该轮开始时已载入的集合重新取证。此范围禁止 `trackDynamic`，不会追逐无限新增的节点，不宣称抵达信息流底部，也不代表未配置区域、无限滚动或分页加载验收。结果保存 `fullPageScope`、`fullPageBoundary` 以及各轮完整覆盖数量，缺失初始正文仍会失败。
 
@@ -114,11 +118,23 @@ node scripts/verify-userscript-build.mjs  # userscript 元数据与产物边界
 
 ### PR 的扩展质量检查
 
-`.github/workflows/extension-quality.yml` 在面向 `main` 的 PR、主线提交和手动运行时检查扩展。使用锁文件安装与 pnpm 缓存，单个 Vitest worker、一个资源槽和串行构建；同一 PR 的新提交取消旧检查。工作流先执行测试登记审计，再由 `scripts/testing/run-affected-tests.mjs` 将完整架构组与受影响行为测试合并去重，统一执行一次。架构组中已有真实 runtime 消费者；它们在同一覆盖率运行中贡献执行证据，不能按分类标签排除。涉及扩展、共享源码、测试、资源或构建脚本时，继续检查 TypeScript/Vue、Chrome 与 Firefox 构建、生成清单，以及标准和 standalone userscript 的构建、元数据与原有体积门禁。文档内容独立变化仍执行架构门禁，不触发这些扩展构建。
+`.github/workflows/extension-quality.yml` 在面向 `main` 的 PR、主线提交和手动运行时检查扩展。使用锁文件安装与 pnpm 缓存，单个 Vitest worker、一个资源槽和串行构建；同一 PR 的新提交取消旧检查。工作流先执行测试登记审计与手写 `.d.mts` 声明一致性检查（`pnpm verify:declarations`），再由 `scripts/testing/run-affected-tests.mjs` 将全局仓库架构门禁与受影响测试合并去重，统一执行一次。
 
-影响规划以 PR 基线到实际检出提交的 Git diff 为准，跟踪静态 import、使用明确路径的动态 import、barrel、CSS、夹具路径，以及现有组件测试直接读取 SFC 的文件路径；删除和重命名的旧路径同样参与追踪。测试归类复用 `tests/test-matrix.json`，架构组只执行一次。单纯新增测试登记或覆盖率清单保持定向范围；共享依赖、TypeScript/Vitest 执行环境变化则显式扩大到全部受影响行为套件，计划记录扩大原因。改动的严格覆盖模块没有可追踪行为测试时检查失败，不能以空选择通过。
+架构测试分为两级：`tests/architecture/*.test.ts` 属于全仓库不变量门禁（始终运行）；其余位于 `architecture` 分组的领域契约测试（如 `userscriptViteConfig`、`firefoxAmoLint`、后台 handler 与设置契约测试）按同源 AST 依赖图在相关源码改动时精确触发（显式传入 `--all-architecture` 或运行 `pnpm test:architecture` 时仍可全跑）。`vitest.config.ts` 的 `clientVue` 按 `/\.vue$/` 按需编译实际导入的 SFC，避免每次新增组件测试都修改根配置触发全量扩大；单 worker 保持串行，多 worker 时自动开启文件级并行（`fileParallelism: maxWorkers > 1`）。涉及扩展、共享源码、测试、资源或构建脚本时，继续检查 TypeScript/Vue、Chrome 与 Firefox 构建、生成清单，以及标准和 standalone userscript 的构建、元数据与原有体积门禁。文档内容独立变化仍执行全局架构门禁，不触发这些扩展构建。
+
+依赖图与反向传播由独立引擎 `scripts/testing/dependency-graph.mjs` 统一提供（`run-affected-tests`、`test-impact`、`test-for` 共用）：
+
+- **纯类型导入剔除**：TypeScript AST 区分运行时 `import`/`export` 与 `import type`/`export type`；纯类型改动由 `pnpm compile` 校验，不唤醒数百个无关运行时 Vitest 文件。
+- **按符号 barrel 解析**：对纯 re-export barrel（如 `src/core/glossary/index.ts`），具名导入只挂接 barrel 自身与对应导出符号的真实源模块，修改兄弟模块不再通过 barrel 误触发全部消费者；通配导入（`import *` / 副作用导入）继续完整传播。
+- **注册表数据文件隔离**：`tests/test-matrix.json`、`tests/config/vitest.coverage.config.ts`、`tests/architecture/vue-verification-owners.json` 不作为反向星型枢纽桥接无关源码，但其自身改动仍会命中读取它们的契约测试。
+- **上下文感知的非 import 引用**：生产源码与脚本（`src/`、`entrypoints/`、`scripts/`）仅追踪真实模块导入与 `new URL(..., import.meta.url)`；测试与配置文件在跳过断言匹配器（`toContain` 等）与临时目录脚手架（`mkdirSync` 等）的同时，静态折叠顶层 `const` 路径前缀并保留夹具、资源与数据目录回退，消除断言字面量误报。
+- **低 token 执行与日常入口**：`run-affected-tests`、`test-for` 与 `run-test-group` 默认使用 `--reporter=dot` 并在非 TTY 管道自动抑制 Vitest 进度条重绘；日常开发可使用 `pnpm verify:dev`（完整日志写入 `coverage/dev-verify/`，终端只输出高信号摘要）、`pnpm test:for -- <文件或目录>` 与 `pnpm test:impact --hubs`。
+
+`package.json` 按字段分级：只有 `dependencies`、`devDependencies`、`optionalDependencies`、`peerDependencies`、`peerDependenciesMeta`、`workspaces`、`engines`、`packageManager`、`pnpm`、`overrides`、`resolutions`、`type`、`imports`、`exports` 变化才扩大到全部行为测试。仅新增或修改 `scripts`、`version` 与描述性字段不影响用例集合，保持依赖图收敛范围；基线缺失或任一侧 JSON 不可解析时退回全量扩大，不静默缩小验证范围。
 
 模板夹具路径按固定子目录和静态后缀匹配已知 Git 路径，例如 `./fixtures/page-context/${name}.html`；解析器不执行插值，不把 `src/${name}` 等仅含项目根的路径扩大为全源码。删除和重命名的旧路径仍参与匹配。无法确定子目录的动态读取，应在消费者中明确保留目录依赖；新增动态路径应同时检查真正消费者入选和无关目录未入选。
+
+只有以 `./` 或 `../` 开头的字符串才按相对模块路径解析，裸 `.` 与 `..` 不作为路径——源码里出现 `'.'` 这类普通字面量（标点映射表、扩展名拼接）时，若误判为相对路径会解析成所在目录，再由目录回退把整层源码算作依赖，使验证范围无谓扩大到全量。同理，`'/src/'`、`'src/'`、`'docs/'`、`'@/src/'` 这类**前缀声明**（用于 `startsWith` 判断或架构规则文本）不指向具体文件，不计依赖；目录回退只在落到项目根以下的真实子目录（如 `tests/fixtures`）时生效，不回退到 `src`、`docs` 等顶层根。
 
 严格覆盖率只统计此次改动并已纳入显式清单的源码，以及此次新纳入清单的已有源码；生成的临时配置继承真实测试插件与资源设置，并保留 statements/branches/functions/lines 四项 100% 门槛，逐文件检查。测试本身或纯文档变化没有覆盖源码目标时，执行所选行为测试并明确记录覆盖率未执行。计划与 coverage summary 作为 7 天 CI 证据保存；这些结果不代表全项目行为覆盖、真实浏览器、Firefox 实机或在线供应商验证。依赖图选择不能替代新增功能测试与必要的人工浏览器专项。
 
@@ -129,14 +145,38 @@ node scripts/testing/run-affected-tests.mjs --base origin/main --plan-only --rep
 node scripts/testing/run-resource-safe.mjs -- node scripts/testing/run-affected-tests.mjs --base origin/main
 ```
 
+四维门槛失败时，Vitest 只报告文件名与百分比，不指出具体行。用缺口定位器读取同一份 istanbul 产物，可直接得到未执行语句、未调用函数和未走到的分支出口（含 `if` 真假、`||` 左右操作数等语义）及对应源码行：
+
+```bash
+pnpm test:coverage:gaps                        # 默认读 coverage/affected/coverage-final.json
+pnpm test:coverage:gaps --file pdfLayoutAnalysis.ts --max 50
+pnpm test:coverage:gaps --json                  # 供脚本消费；存在缺口时进程退出码为 1
+```
+
+该工具只读分析，不执行测试、不修改源码，也不替代门禁本身；补齐用例后必须重跑受影响测试确认。
+
+需要解释「为什么改一个文件要跑几百个测试」时，用同源依赖图诊断该文件的反向触达范围、第一层放大通道与最长扩散链：
+
+```bash
+pnpm test:impact --explain src/core/translation/localInference.ts
+pnpm test:impact --why tests/implementationAudit49H.test.ts   # 逐条列出依赖来源，目录回退排在最前
+pnpm test:impact                                  # 诊断当前分支相对 origin/main 的每处改动
+```
+
+`--explain` 回答「范围有多大」，`--why` 回答「这条边从哪来」。因为依赖图对字符串是宽松召回（为了不漏掉夹具读取），审查范围是否被误报撑大时应先看 `--why`：`精确命中`是真实 import 或明确路径，`目录回退`才需要人工判断该目录读取是否真实存在。
+
+诊断复用与门禁相同的依赖图算法（含 `@/` 别名、barrel、SFC 与动态 import），结论可直接对照计划结果；它只读运行，不改变选择结果。
+
 没有受影响测试时，入口明确跳过执行，不向 Vitest 传空筛选而误跑全量。缺失 Git 基线、无效覆盖清单、测试失败或子进程终止均使入口失败。源码头审计仅忽略 Finder 的精确 `.DS_Store` 文件名；隐藏源码、相似文件名和未知资产仍遵循原规则。
 
 ### 全项目的验证归属
 
 项目使用两道互补门禁，不能把“构建成功”和“代码行为已经覆盖”混为一谈：
 
-1. `vitest.coverage.config.ts` 中列出的已迁移 TypeScript 业务模块，V8 statements、branches、functions、lines 必须同时达到 100%。
+1. `tests/config/vitest.coverage.config.ts` 中列出的已迁移 TypeScript 业务模块，V8 statements、branches、functions、lines 必须同时达到 100%。
 2. `tests/architecture/verificationOwnership.test.ts` 审计其余 WXT entrypoint、Vue、CSS、HTML、browser runner、userscript 和文档文件，保证每个文件都由编译、双浏览器构建、静态契约、文档构建或隔离浏览器回归负责。
+
+严格覆盖率使用有界 30 秒用例预算：Vitest 5 会在同步用例返回后检查真实截止时间，完整源码图和冻结像素语料在 V8 插桩下实测需要 7–12 秒。普通回归预算、用例显式声明的超时及性能断言保持原值，四维 100% 门槛和完整测试发现范围保持不变。
 
 新增 `src` 可执行 TypeScript 模块默认必须进入第一道门禁。只有纯类型文件、纯 re-export barrel 和列明理由的静态 composition root 可以由第二道门禁负责；Vue 的业务验证归属按下述独立规则检查。禁止使用 `v8 ignore`、扩大 exclude 或无断言执行来制造 100%。
 
@@ -233,7 +273,7 @@ pnpm test:regression:all -- --browser \
 
 修复流程由 Codex 读取总报告与日志，先复现并核对源码，区分环境或语料问题与已确认缺陷，再自动修复已确认的缺陷并运行相关定向测试。修复记录应注明改动、复验范围、剩余失败和未执行项；定向通过后仍需按影响范围补做完整回归。CLI 负责执行和报告，修复代码由 Codex 完成。不得通过删除必要用例或断言、缩小覆盖范围、降低阈值、增加跳过或覆盖率忽略来获得通过。
 
-真实浏览器层必须使用临时 profile、屏幕外正常尺寸窗口和 focus-safe helper；不会连接用户日常 profile，也不会静默退化成抢焦点的普通 Playwright 启动。`--browser` 追加 14 组本地浏览器夹具：首次 popup 高度、划词触发、全文翻译、翻译 DOM 与按钮稳定性、固定高度双语布局、GitHub 间距、嵌套列表和任务列表、视频字幕、文档翻译、设置中心、术语库、隐私边界和 userscript smoke；真实网络站点矩阵还需要单独的网络许可。具体参数以 `node scripts/testing/run-full-regression.mjs --help` 为准。
+真实浏览器层必须使用临时 profile、第二屏可见且不抢焦点的正常尺寸窗口和 focus-safe helper；不会连接用户日常 profile，也不会静默退化成抢焦点的普通 Playwright 启动。`--browser` 追加 14 组本地浏览器夹具：首次 popup 高度、划词触发、全文翻译、翻译 DOM 与按钮稳定性、固定高度双语布局、GitHub 间距、嵌套列表和任务列表、视频字幕、文档翻译、设置中心、术语库、隐私边界和 userscript smoke；真实网络站点矩阵还需要单独的网络许可。具体参数以 `node scripts/testing/run-full-regression.mjs --help` 为准。
 
 CI 或本地报告必须分别说明：确定性回归、隔离浏览器回归、真实网络矩阵是否执行。任何未执行层都不能写成“全量回归已通过”。
 

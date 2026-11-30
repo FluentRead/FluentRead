@@ -7,6 +7,9 @@ const measure = (text: string) => Array.from(text).length * 12;
 const textPlan = (text: string): PdfReadingPlan => ({pageNumber: 1, hasTranslation: true, entries: [{kind: 'text', id: 's0', pageNumber: 1, segmentIndex: 0, role: 'paragraph', source: 'Source', text, translated: true, sourceRect: {x: 0, y: 0, width: 100, height: 20}}]});
 
 describe('PDF fixed-font complete-text pagination', () => {
+    it('does not add an empty line when trailing whitespace alone exceeds the line width', () => {
+        expect(wrapPdfReadingText('word   ', 4, body, text => text.length)).toEqual(['word']);
+    });
     it('keeps title, heading, caption, metadata and body hierarchy readable', () => {
         expect(['title', 'heading', 'caption', 'metadata', 'footer', 'note', 'paragraph'].map(role => pdfReadingFont(role).size)).toEqual([20, 16, 11.5, 11, 11, 11, 12]);
         expect(body.lineHeight).toBe(19.2);
@@ -39,9 +42,16 @@ describe('PDF fixed-font complete-text pagination', () => {
         const blank = textPlan(text);
         expect(wrapPdfReadingText(text, 528, body, measure)).toEqual([]);
         expect(paginatePdfReadingPlan(blank, measure)).toEqual([]);
+        expect(paginatePdfReadingPlan(blank, measure, {compactLastPage: true})).toEqual([]);
         const content = textPlan('正文');
         expect(paginatePdfReadingPlan({...content, entries: [...blank.entries, ...content.entries, ...blank.entries]}, measure))
             .toEqual(paginatePdfReadingPlan(content, measure));
+    });
+    it('preserves paragraph spacing without making pages out of consecutive blank lines', () => {
+        const pages = paginatePdfReadingPlan(textPlan('首段\n\n次段' + '\n'.repeat(90) + '尾段'), measure);
+        expect(pages).toHaveLength(2);
+        expect(pages[0].items).toMatchObject([{text: '首段', y: 42}, {text: '次段', y: 42 + 2 * body.lineHeight}]);
+        expect(pages[1].items).toMatchObject([{text: '尾段', y: 42}]);
     });
     it('bounds repeated Chinese width measurements and handles unavailable segmentation and invalid measurements', () => {
         const measured = vi.fn(measure);
@@ -107,6 +117,7 @@ describe('PDF fixed-font complete-text pagination', () => {
         expect(strips.every(item => item.y + item.height <= 750)).toBe(true);
         const narrow = {...plan, entries: [{kind: 'region' as const, id: 'wide', pageNumber: 1, role: 'table', sourceRect: {x: 0, y: 0, width: 1000, height: 10}, segmentIndexes: []}]};
         expect(paginatePdfReadingPlan(narrow, measure)[0].items[0]).toMatchObject({width: 528, height: 5.28});
+        expect(paginatePdfReadingPlan(narrow, measure, {compactLastPage: true})[0].height).toBe(90);
     });
     it('moves an entire fitting formula to the next page rather than clipping it to the remaining space', () => {
         const prior = textPlan('前文\n'.repeat(31)).entries[0];

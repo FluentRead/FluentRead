@@ -4,7 +4,12 @@ import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
 import {parseDocument, type BinaryDocumentData, type DocumentFormat, type ParsedDocument} from '@/src/features/document-translation/core/document';
 import {
+    computeHistoryProgress,
+    extractDocumentSourceHost,
+    filterDocumentHistory,
+    formatDocumentFileSize,
     formatDocumentReaderText,
+    getDocumentFormatTone,
     hasDocumentPlaceholder,
     DOCUMENT_QUICK_SAMPLES,
     getDocumentExportPreview,
@@ -13,7 +18,9 @@ import {
     getDocumentGeneratedPositionLabels,
     isRichDocumentFormat,
     isSubtitleDocumentFormat,
+    parseSubtitleRichText,
 } from '@/src/features/document-translation/ui/presentation';
+import {documentLandingChineseMessages, documentLandingMessages} from '@/src/core/i18n/messages/documentLanding';
 
 function parsed(format: DocumentFormat, binary?: BinaryDocumentData): ParsedDocument {
     return {
@@ -78,6 +85,9 @@ describe('document translation presentation', () => {
         pdf.segments = [{id: 0, source: 'Original'}, {id: 1, source: 'Pending'}];
         expect(getDocumentExportPreview(pdf, ['译文', ' '], 'translated')).toBe('译文\n\nPending');
         expect(getDocumentExportPreview(pdf, ['译文'], 'bilingual')).toBe('Original\n译文\n\nPending');
+        const word = parsed('docx', {kind: 'docx', bytes: new Uint8Array(), parts: []});
+        word.segments = [{id: 0, source: 'Read the <g1>guide</g1>.', docxInline: true}];
+        expect(getDocumentExportPreview(word, ['阅读<g1>指南</g1>。'], 'bilingual')).toBe('Read the guide.\n阅读指南。');
     });
 
     it('区分格式族和空态提示', () => {
@@ -115,6 +125,109 @@ describe('document translation presentation', () => {
         expect(formatDocumentReaderText('vtt', '今天我们搭一个 &lt;i&gt; 小 &lt;/i&gt; 气象站，温度 &lt; 5 度')).toBe('今天我们搭一个  小  气象站，温度 &lt; 5 度');
         expect(formatDocumentReaderText('epub', ' Read <a href="#n">the note</a> ')).toBe('Read the note');
         expect(formatDocumentReaderText('markdown', '阅读<g1>指南</g1>并运行<g2/>')).toBe('阅读指南并运行');
+        expect(formatDocumentReaderText('docx', 'Read <g1>guide</g1>.', true)).toBe('Read guide.');
         expect([hasDocumentPlaceholder('阅读<g1>指南</g1>'), hasDocumentPlaceholder('运行<g2/>'), hasDocumentPlaceholder('a < g1 > b'), hasDocumentPlaceholder(''), hasDocumentPlaceholder(undefined)]).toEqual([true, true, false, false, false]);
+    });
+
+    it('安全解析字幕的说话人标签与粗斜下划线样式片段', () => {
+        expect(parseSubtitleRichText('vtt', 'Plain line without speaker')).toEqual({
+            runs: [{text: 'Plain line without speaker'}],
+        });
+        expect(parseSubtitleRichText('vtt', '  <v.loud Alice>Hello <b>bold</b> <i>italic</i> <u>under</u></v>  ')).toEqual({
+            speaker: 'Alice',
+            runs: [
+                {text: 'Hello '},
+                {text: 'bold', bold: true},
+                {text: ' '},
+                {text: 'italic', italic: true},
+                {text: ' '},
+                {text: 'under', underline: true},
+            ],
+        });
+        expect(parseSubtitleRichText('vtt', '<v   ><i>Solo</i></v>')).toEqual({
+            runs: [{text: 'Solo', italic: true}],
+        });
+        expect(parseSubtitleRichText('srt', '&lt;i&gt;Hi&lt;/i&gt; <script>alert(1)</script> &lt;font color="red"&gt;safe&lt;/font&gt;')).toEqual({
+            runs: [
+                {text: 'Hi', italic: true},
+                {text: ' alert(1) safe'},
+            ],
+        });
+        expect(parseSubtitleRichText('ass', '{\\b1\\i1}Act\\hOne\\N{\\u1}Sub{\\b0\\i0\\u0} end{\\r} done')).toEqual({
+            runs: [
+                {text: 'Act One\n', bold: true, italic: true},
+                {text: 'Sub', bold: true, italic: true, underline: true},
+                {text: ' end done'},
+            ],
+        });
+        expect(parseSubtitleRichText('ass', '{\\i1\\r}Plain')).toEqual({
+            runs: [{text: 'Plain'}],
+        });
+        // ASS 滤镜/边框/裁切标签不得误判为 \b / \i / \u
+        expect(parseSubtitleRichText('ass', '{\\blur3\\bord2\\be1\\iclip(0,0,10,10)}Clean{\\b1}Bold')).toEqual({
+            runs: [{text: 'Clean'}, {text: 'Bold', bold: true}],
+        });
+        expect(parseSubtitleRichText('srt', '  <b> </b>  ')).toEqual({runs: []});
+        expect(parseSubtitleRichText('srt', '<b>A</b><b>B</b>')).toEqual({
+            runs: [{text: 'AB', bold: true}],
+        });
+    });
+
+    it('计算首页文件大小、来源域名、进度状态、历史筛选与格式色调', () => {
+        expect(formatDocumentFileSize(0)).toBe('');
+        expect(formatDocumentFileSize(-12)).toBe('');
+        expect(formatDocumentFileSize(Number.NaN)).toBe('');
+        expect(formatDocumentFileSize(400)).toBe('1 KB');
+        expect(formatDocumentFileSize(512 * 1024)).toBe('512 KB');
+        expect(formatDocumentFileSize(2.25 * 1024 * 1024)).toBe('2.3 MB');
+        expect(formatDocumentFileSize(14.6 * 1024 * 1024)).toBe('15 MB');
+
+        expect(extractDocumentSourceHost()).toBe('');
+        expect(extractDocumentSourceHost('not a url')).toBe('');
+        expect(extractDocumentSourceHost('https://www.arxiv.org/pdf/1706.03762')).toBe('arxiv.org');
+        expect(extractDocumentSourceHost('https://docs.example.edu/paper.pdf')).toBe('docs.example.edu');
+
+        expect(computeHistoryProgress({completed: 0, total: 0})).toEqual({percent: 0, tone: 'idle'});
+        expect(computeHistoryProgress({completed: 0, total: 10})).toEqual({percent: 0, tone: 'idle'});
+        expect(computeHistoryProgress({completed: 1, total: 200})).toEqual({percent: 4, tone: 'progress'});
+        expect(computeHistoryProgress({completed: 199, total: 200})).toEqual({percent: 99, tone: 'progress'});
+        expect(computeHistoryProgress({completed: 10, total: 10})).toEqual({percent: 100, tone: 'complete'});
+        expect(computeHistoryProgress({completed: 0, total: 10, pendingOcrPages: 2})).toEqual({percent: 0, tone: 'ocr'});
+        expect(computeHistoryProgress({completed: 10, total: 10, pendingOcrPages: 1})).toEqual({percent: 99, tone: 'ocr'});
+
+        const items = [
+            {name: 'attention.pdf', format: 'pdf', sourceUrl: 'https://arxiv.org/pdf/1706.03762'},
+            {name: 'guide.md', format: 'markdown'},
+            {name: 'notes.txt', format: 'txt', sourceUrl: 'invalid-url'},
+        ];
+        expect(filterDocumentHistory(items, '  ')).toEqual(items);
+        expect(filterDocumentHistory(items, 'ARXIV').map(item => item.name)).toEqual(['attention.pdf']);
+        expect(filterDocumentHistory(items, 'md').map(item => item.name)).toEqual(['guide.md']);
+        expect(filterDocumentHistory(items, 'notes').map(item => item.name)).toEqual(['notes.txt']);
+        expect(filterDocumentHistory(items, 'nonexistent')).toEqual([]);
+
+        expect(getDocumentFormatTone('PDF')).toBe('coral');
+        expect(getDocumentFormatTone('epub')).toBe('teal');
+        expect(getDocumentFormatTone('docx')).toBe('slate');
+        expect(getDocumentFormatTone('markdown')).toBe('sand');
+        expect(getDocumentFormatTone('srt')).toBe('violet');
+        expect(getDocumentFormatTone('unknown')).toBe('slate');
+    });
+
+    it('文档首页八语文案键与占位符完全对齐且无中文回漏', () => {
+        const expectedKeys = Object.keys(documentLandingChineseMessages).sort();
+        expect(expectedKeys.length).toBeGreaterThan(15);
+        for (const [locale, catalog] of Object.entries(documentLandingMessages)) {
+            expect(Object.keys(catalog).sort(), locale).toEqual(expectedKeys);
+            for (const key of expectedKeys) {
+                expect(catalog[key].trim(), `${locale} ${key}`).not.toBe('');
+                const placeholders = [...catalog[key].matchAll(/\{(\w+)\}/gu)].map(match => match[1]).sort();
+                const basePlaceholders = [...documentLandingChineseMessages[key as keyof typeof documentLandingChineseMessages].matchAll(/\{(\w+)\}/gu)].map(match => match[1]).sort();
+                expect(placeholders, `${locale} ${key}`).toEqual(basePlaceholders);
+                if (locale !== 'zh-CN' && locale !== 'zh-TW' && locale !== 'ja-JP') {
+                    expect(catalog[key], `${locale} ${key}`).not.toMatch(/[\u3400-\u9fff]/u);
+                }
+            }
+        }
     });
 });

@@ -26,6 +26,7 @@ import {browserCapabilities, type BrowserCapabilities} from '@/src/platform/brow
 import {rejectUnsupportedContentFeature} from './featureRegistry';
 import {handleInformationHighlightMessage, type InformationHighlightMessageState} from './informationHighlight';
 import {handlePageTranslationFontMessage, type PageTranslationFontMessageState} from './pageTranslationFontMessage';
+
 export interface ContentRuntimeMessageState extends InformationHighlightMessageState, PageTranslationFontMessageState {
     updateSiteDisabled(disabled: boolean): Promise<void>;
     readingAppearance?: {handle(payload: Record<string, unknown>): Promise<unknown>};
@@ -80,7 +81,7 @@ export function createContentRuntimeMessageHandler(ctx: ContentScriptContext, st
             sendResponse({status: 'disabled'});
             return true;
         }
-        if (payload.type === 'getReadingAppearanceState' || payload.type === 'setReadingAppearance') {
+        if (import.meta.env.BROWSER !== 'userscript' && (payload.type === 'getReadingAppearanceState' || payload.type === 'setReadingAppearance')) {
             if (!state.readingAppearance || ctx.isInvalid || config.on === false) {
                 sendResponse({status: 'disabled'}); return true;
             }

@@ -5,7 +5,8 @@ import {basename, dirname, resolve} from 'node:path';
 import {runInNewContext} from 'node:vm';
 import vue from '@vitejs/plugin-vue';
 import ts from 'typescript';
-import {defineConfig, normalizePath, transformWithEsbuild, type Plugin} from 'vite';
+import {defineConfig, normalizePath, type Plugin} from 'vite';
+import {transformWithEsbuild} from 'vite-userscript';
 import {createUserscriptMetadata} from './metadata';
 import {createUserscriptCharacterDataCompressionPlugin} from './characterDataPlugin';
 import {createUserscriptFrancDataCompressionPlugin} from './francDataPlugin';
@@ -130,17 +131,20 @@ const unicodeNotice = `/*\n${fs.readFileSync(resolve(root, 'public/third-party-n
 const serviceIconsLicense = fs.readFileSync(resolve(root, 'public/third-party-notices/lobe-icons-MIT.txt'), 'utf8');
 const tinycolorLicense = fs.readFileSync(resolve(root, 'public/third-party-notices/tinycolor-MIT.txt'), 'utf8');
 const serviceIconsNotice = `/*\n${serviceIconsLicense}\n*/`;
+const mitPermissionStart = 'Permission is hereby granted';
+const normalizeNotice = (text: string) => text.replace(/\s+/gu, ' ').trim();
+const mitTermsOffset = tinycolorLicense.indexOf(mitPermissionStart);
+const mitTerms = mitTermsOffset < 0 ? '' : tinycolorLicense.slice(mitTermsOffset).trim();
+const sharedMitMarker = '[Shared MIT terms below]';
+const sharedMitTitle = 'Shared MIT permission and warranty terms for the references above:';
+const sharedMitBlock = `/*\n${sharedMitTitle}\n${mitTerms}\n*/`;
 // 两个库共用完全相同的 MIT 正文；分别保留包/版本、来源、提交与版权，只合并授权和免责正文。
 const sharedMitNotice = bundleLibraries ? '' : (() => {
-    const permissionStart = 'Permission is hereby granted';
-    const iconsStart = serviceIconsLicense.indexOf(permissionStart);
-    const tinycolorStart = tinycolorLicense.indexOf(permissionStart);
-    const normalize = (text: string) => text.replace(/\s+/gu, ' ').trim();
-    if (iconsStart < 0 || tinycolorStart < 0
-        || normalize(serviceIconsLicense.slice(iconsStart)) !== normalize(tinycolorLicense.slice(tinycolorStart))) {
+    const iconsStart = serviceIconsLicense.indexOf(mitPermissionStart);
+    if (iconsStart < 0 || !mitTerms || normalizeNotice(serviceIconsLicense.slice(iconsStart)) !== normalizeNotice(mitTerms)) {
         throw new Error('Bundled MIT notice bodies differ; retain both complete notices');
     }
-    return `/*\n${serviceIconsLicense.slice(0, iconsStart).trimEnd()}\n\n@ctrl/tinycolor 3.6.1 — MIT\n${tinycolorLicense.slice(0, tinycolorStart).trimEnd()}\n\n${serviceIconsLicense.slice(iconsStart).trimEnd()}\n*/`;
+    return `/*\n${serviceIconsLicense.slice(0, iconsStart).trimEnd()}\n\n@ctrl/tinycolor 3.6.1 — MIT\n${tinycolorLicense.slice(0, mitTermsOffset).trimEnd()}\n\n${serviceIconsLicense.slice(iconsStart).trimEnd()}\n*/`;
 })();
 const browserShimPath = resolve(root, 'userscript/browser.ts');
 const projectRoot = `${normalizePath(root)}/`;
@@ -160,8 +164,8 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
         name: 'compress-userscript-site-catalog',
         enforce: 'pre',
         resolveId(source, importer) {
-            if (source === './messages/zh-CN'
-                && importer?.split('?')[0] === resolve(root, 'src/core/i18n/index.ts')) return externalChineseMessagesId;
+            if (source === './messages/zh-CN' && importer
+                && normalizePath(importer.split('?')[0]) === normalizePath(resolve(root, 'src/core/i18n/index.ts'))) return externalChineseMessagesId;
             if (!importer || !source.endsWith('.json')) return null;
             const sourcePath = resolve(dirname(importer.split('?')[0]), source);
             // 以 .js 结尾，避免 Vite 的 JSON 插件再次尝试解析虚拟模块源码。
@@ -262,28 +266,40 @@ export const executionGuardEnd = '/* FluentRead userscript execution guard:end *
 /** 独立版仅在后续存在完整相同的 MIT 正文时共享图标授权；否则保留完整原文。 */
 function serviceIconsNoticeForBundle(thirdPartyNotices: string): string {
     if (!bundleLibraries) return sharedMitNotice;
-    const start = 'Permission is hereby granted';
-    const iconStart = serviceIconsLicense.indexOf(start), canonicalStart = tinycolorLicense.indexOf(start);
-    if (iconStart < 0 || canonicalStart < 0) return serviceIconsNotice;
-    const terms = tinycolorLicense.slice(canonicalStart).trim();
-    const normalize = (text: string) => text.replace(/\s+/gu, ' ').trim();
-    const sharedBlock = `/*\nShared MIT permission and warranty terms for the references above:\n${terms}\n*/`;
-    if (normalize(serviceIconsLicense.slice(iconStart)) !== normalize(terms) || !thirdPartyNotices.includes(sharedBlock)) {
+    const iconStart = serviceIconsLicense.indexOf(mitPermissionStart);
+    if (iconStart < 0 || !mitTerms || !thirdPartyNotices.includes(sharedMitBlock)
+        || normalizeNotice(serviceIconsLicense.slice(iconStart)) !== normalizeNotice(mitTerms)) {
         return serviceIconsNotice;
     }
-    return `/*\n${serviceIconsLicense.slice(0, iconStart).trimEnd()}\n\n[Shared MIT terms below]\n*/`;
+    return `/*\n${serviceIconsLicense.slice(0, iconStart).trimEnd()}\n\n${sharedMitMarker}\n*/`;
+}
+
+/** 只迁移 DeepLX transport 的内联许可，完整相同的正文才能复用独立版已有的授权。 */
+function placeDeepLXRuntimeNotice(entryCode: string, thirdPartyNotices: string): {entryCode: string; thirdPartyNotices: string} {
+    if (!bundleLibraries || !mitTerms || !thirdPartyNotices.includes(sharedMitBlock)) return {entryCode, thirdPartyNotices};
+    const notice = /\/\*! @license\s+MIT License\s+@deeplx\/core\s+[^*]+\*\//u.exec(entryCode)?.[0];
+    const termsStart = notice?.indexOf(mitPermissionStart) ?? -1;
+    if (!notice || termsStart < 0 || normalizeNotice(notice.slice(termsStart, -2)) !== normalizeNotice(mitTerms)) {
+        return {entryCode, thirdPartyNotices};
+    }
+    const attribution = `${notice.slice(0, termsStart).trimEnd()}\n\n${sharedMitMarker}\n*/`;
+    return {
+        entryCode: entryCode.replace(notice, '\n'),
+        thirdPartyNotices: thirdPartyNotices.replace(sharedMitBlock, () => `${attribution}\n${sharedMitBlock}`),
+    };
 }
 
 export function wrapUserscriptEntry(entryCode: string, bootstrapCode: string, thirdPartyNotices = ''): string {
+    const placed = placeDeepLXRuntimeNotice(entryCode, thirdPartyNotices);
     return [
         metadata,
         unicodeNotice,
         serviceIconsNoticeForBundle(thirdPartyNotices),
-        ...(thirdPartyNotices ? [thirdPartyNotices] : []),
+        ...(placed.thirdPartyNotices ? [placed.thirdPartyNotices] : []),
         executionGuardStart,
         'if (!globalThis.__fluentReadUserscriptBootstrapped) {',
         bootstrapCode,
-        entryCode,
+        placed.entryCode,
         '}',
         executionGuardEnd,
     ].join('\n');
@@ -336,12 +352,10 @@ export function bundledLibraryNotices(moduleIds: readonly string[]): string {
     if (!bundleLibraries) return notices;
     // 完整独立版还包含不同版权及内嵌子依赖的同一 MIT 正文。分别共享双引号与单引号的
     // 完整版本，仅允许换行/空白差异；每个版权、来源和前后附加条款保留在原位置。
-    const permissionStart = tinycolorLicense.indexOf('Permission is hereby granted');
-    if (permissionStart < 0) throw new Error('Canonical bundled MIT permission terms are missing');
-    const terms = tinycolorLicense.slice(permissionStart).trim();
+    if (!mitTerms) throw new Error('Canonical bundled MIT permission terms are missing');
     const variants = [
-        {terms, marker: '[Shared MIT terms below]', title: 'Shared MIT permission and warranty terms for the references above:'},
-        {terms: terms.replace(/"/gu, "'"), marker: '[Shared single-quoted MIT terms below]',
+        {terms: mitTerms, marker: sharedMitMarker, title: sharedMitTitle},
+        {terms: mitTerms.replace(/"/gu, "'"), marker: '[Shared single-quoted MIT terms below]',
             title: 'Shared single-quoted MIT permission and warranty terms for the references above:'},
     ];
     for (const variant of variants) {
@@ -476,7 +490,7 @@ export function injectUserscriptBrowserImports(code: string, id: string): string
         && new URLSearchParams(query).get('type') === 'script';
     if (!cleanId.startsWith(projectRoot) || (!isScriptModule && !isVueScriptModule)) return null;
 
-    const injected = findFreeBrowserGlobals(code, cleanId);
+    const injected = findFreeBrowserGlobals(code, isVueScriptModule ? `${cleanId}.ts` : cleanId);
     if (injected.length === 0) return null;
 
     const specifiers = injected.map((name) => name === 'browser' ? 'default as browser' : 'chrome');
@@ -642,6 +656,10 @@ export function createStandaloneOpenAITransportPlugin(): Plugin {
 }
 
 export const userscriptAliases = [
+    // 模板的运行时能力门禁不会阻止 Vite 解析静态依赖；在构建边界排除扩展词典 Worker、可选 ECDICT 缓存下载器和导出 UI。
+    {find: /^\.\/DictionaryWorkspaceSettings\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
+    {find: /^\.\/DictionaryCardTools\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
+    {find: /^\.\/ecdictAsset$/u, replacement: resolve(root, 'userscript/ecdictAsset.ts')},
     ...(bundleLibraries ? [{find: '@/userscript/pakoRuntime', replacement: resolve(root, 'userscript/pakoBundled.ts')}] : []),
     // dexie 官方 ESM 入口把自身注册到跨 realm 共享的 globalThis[Symbol.for('Dexie')]，版本不一致时会在
     // 模块求值阶段直接抛错。脚本管理器（如 Safari 的 Userscripts）把脚本注入页面主 world，与宿主页面共享
@@ -660,6 +678,7 @@ export const userscriptAliases = [
     {find: '@/src/features/image-translation/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
     {find: '@/src/features/video-subtitle/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
     {find: '@/src/features/vocabulary/content/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
+    {find: '@/src/features/command-palette/public', replacement: resolve(root, 'userscript/unsupportedCapabilities.ts')},
     // 仅关闭没有材料后台的附加采集；material/text/public 原文投影仍由真实模块提供。
     {find: /^@\/src\/features\/vocabulary\/material\/public$/u, replacement: resolve(root, 'userscript/materialCapture.ts')},
     // 完整设置保留真实收藏组件；运行时材料门禁之外，构建也不携带未支持的材料 UI/客户端。

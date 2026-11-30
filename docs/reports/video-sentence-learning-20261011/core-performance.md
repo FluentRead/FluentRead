@@ -7,7 +7,7 @@
 
 # 完整句学习核心性能对照
 
-基线提交为 `4791ac7f3c718543615d2f58d7c4ec2fa0707e0c`，候选为执行时工作树中的 `sentenceTimeline.ts` 和 `sentencePlayback.ts`。测量时候选源码尚未提交，因此不能仅凭记录中的候选 `HEAD` 识别被测代码；[原始 JSON](performance/core.json) 保存两个版本逐文件的 SHA-256、字节数、Node/CPU/编译器版本、全部样本与测量参数。
+基线提交为 `4791ac7f3c718543615d2f58d7c4ec2fa0707e0c`，候选为执行时工作树中的 `sentenceTimeline.ts` 和 `sentencePlayback.ts`。测量时候选源码尚未提交，因此不能仅凭记录中的候选 `HEAD` 识别被测代码；原始 JSON（`performance/core.json`，已归档至 Git 历史） 保存两个版本逐文件的 SHA-256、字节数、Node/CPU/编译器版本、全部样本与测量参数。
 
 ## 复跑
 

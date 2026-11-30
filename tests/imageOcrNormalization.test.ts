@@ -11,7 +11,93 @@ import {
     restoreOcrLineCoordinates,
     selectChangedTranslations,
 } from '@/src/features/image-translation/core';
-import {getMangaOcrEngine, getRequiredImageOcrLanguages} from '@/src/features/image-translation/ocrLanguages';
+import {getMangaOcrEngine, getRequiredImageOcrLanguages, IMAGE_OCR_LANGUAGE_PACKS, IMAGE_OCR_SOURCE_LANGUAGES, normalizeImageOcrLanguageCodes} from '@/src/features/image-translation/ocrLanguages';
+import {inpaintTextRegions} from '@/src/features/image-translation/services/inpainting';
+import {groupMangaOcrLines} from '@/src/features/image-translation/services/mangaRegions';
+
+it('坐标回映同时保留物理清字框、扫描文档基线和字号，不丢失任一用途的元数据',()=>{
+    const line={text:'SOURCE',bbox:{x0:20,y0:20,x1:80,y1:40},sourceBoxes:[{x0:20,y0:20,x1:35,y1:40},{x0:55,y0:20,x1:80,y1:40}],baseline:35,fontSize:15,documentReview:true as const};
+    const before=structuredClone(line),result=restoreOcrLineCoordinates([line],200,300,100,100,10);
+    expect(result).toEqual([{text:'SOURCE',bbox:{x0:20,y0:30,x1:140,y1:90},sourceBoxes:[{x0:20,y0:30,x1:50,y1:90},{x0:90,y0:30,x1:140,y1:90}],baseline:75,fontSize:45,documentReview:true}]);
+    expect(line).toEqual(before);expect(result[0].sourceBoxes).not.toBe(line.sourceBoxes);
+});
+
+it('Tesseract竖排合段保留各列清字范围，缩放后不擦除列间图案或放大漫画字号',()=>{
+    const boxes=[{x0:54,y0:20,x1:68,y1:80},{x0:28,y0:20,x1:42,y1:80}];
+    const recognized=normalizeOcrLines([{paragraphs:[{lines:boxes.map((bbox,i)=>({text:i?'左列':'右列',bbox,
+        baseline:{x0:bbox.x0,y0:bbox.y0,x1:bbox.x0,y1:bbox.y1}}))}]}]);
+    expect(recognized).toHaveLength(1);expect(recognized[0].sourceBoxes).toEqual(boxes);
+    const restored=restoreOcrLineCoordinates(recognized,200,200,100,100);
+    const expected=boxes.map(b=>({x0:b.x0*2,y0:b.y0*2,x1:b.x1*2,y1:b.y1*2}));
+    expect(restored[0].sourceBoxes).toEqual(expected);
+    const region=groupImageParagraphs(restored)[0];
+    const manga=groupMangaOcrLines(restored,'ja',200,200)[0];
+    expect(manga.sourceBoxes).toEqual(expected);expect(manga.fontSize).toBe(28);
+    const pixels=new Uint8ClampedArray(200*200*4).fill(255);
+    const artwork=(90*200+96)*4;pixels.set([230,40,80,255],artwork);
+    for(const bbox of expected)for(let y=bbox.y0;y<bbox.y1;y++)for(let x=bbox.x0;x<bbox.x1;x++)pixels.set([0,0,0,255],(y*200+x)*4);
+    const result=inpaintTextRegions(pixels,200,200,[region]);
+    expect([...result.subarray(artwork,artwork+4)]).toEqual([230,40,80,255]);
+    expect([...result.subarray((90*200+65)*4,(90*200+65)*4+4)]).toEqual([255,255,255,255]);
+    for(const sourceBoxes of [[],[{x0:NaN,y0:1,x1:2,y1:2}],[{x0:-5,y0:-5,x1:-1,y1:-1}]]){
+        const bad=[{...restored[0],sourceBoxes}];
+        expect(restoreOcrLineCoordinates(bad,200,200,200,200)).toEqual([]);
+        expect(groupMangaOcrLines(bad,'ja',200,200)).toEqual([]);
+    }
+});
+
+describe('OCR 横排右到左词序',()=>{
+    const box=(x0:number,x1:number)=>({x0,y0:20,x1,y1:44});
+    const word=(text:string,x0:number,x1:number)=>({text,bbox:box(x0,x1),confidence:92});
+    const views=(text:string,words:ReturnType<typeof word>[])=>normalizeOcrLineViews([{
+        paragraphs:[{lines:[{text,bbox:box(10,340),words}]}],
+    }]);
+
+    it.each([
+        ['اتجه نحو اليمين', ['اتجه','نحو','اليمين']],
+        ['פנה ימינה עכשיו', ['פנה','ימינה','עכשיו']],
+    ] as const)('保留识别器给出的 %s 词序与原框', (text,words)=>{
+        const input=words.map((value,index)=>word(value,190-index*60,230-index*60));
+        const snapshot=structuredClone(input);
+        const {ordinary,manga}=views(text,input);
+        expect(ordinary).toEqual([{text,bbox:box(70,230)}]);
+        expect(manga).toHaveLength(1);
+        expect(manga[0]).toMatchObject(ordinary[0]);
+        expect(input).toEqual(snapshot);
+    });
+
+    it('混合英文数字按原顺序保留，跨大片空白的区域仍独立',()=>{
+        const {ordinary}=views('باب A 12 פנה ימינה',[
+            word('باب',300,340),word('A',242,258),word('12',266,282),
+            word('פנה',66,98),word('ימינה',10,57),
+        ]);
+        expect(ordinary).toEqual([
+            {text:'باب A 12',bbox:box(242,340)},
+            {text:'פנה ימינה',bbox:box(10,98)},
+        ]);
+    });
+
+    it.each([
+        ['A12 לכיוון צפון', ['A12', 'לכיוון', 'צפון']],
+        ['A12 إلى اليمين', ['A12', 'إلى', 'اليمين']],
+    ] as const)('包含拉丁编号开头的横排行按识别器核对后的词序恢复 %s', (text, input) => {
+        const words = input.map((value,index)=>word(value,234-index*62,280-index*62));
+        const {ordinary,manga} = views(text, words);
+        expect(ordinary).toEqual([{text, bbox:box(110,280)}]);
+        expect(manga).toHaveLength(1);
+        expect(manga[0]).toMatchObject(ordinary[0]);
+    });
+
+    it('只含拉丁文字的行依照物理顺序，即使识别器词数组顺序相反', () => {
+        const {ordinary} = views('Gate A12', [word('Gate', 178, 224), word('A12', 121, 160)]);
+        expect(ordinary).toEqual([{text:'A12 Gate', bbox:box(121,224)}]);
+    });
+
+    it('识别词组无法与整行核对时继续按位置恢复已有分组',()=>{
+        const {ordinary}=views('باب صحيح', [word('باب',140,180),word('فرعي',75,125)]);
+        expect(ordinary).toEqual([{text:'فرعي باب',bbox:box(75,180)}]);
+    });
+});
 
 describe('普通图片按完整段落翻译', () => {
     const line = (text: string, x0: number, y0: number, width = 200, h = 12): ImageTextRegion =>
@@ -497,16 +583,37 @@ describe('原始数值证据的有界保护',()=>{
 });
 
 describe('图片 OCR 有界尺寸和可信文本', () => {
-    it('漫画按明确源语言覆盖专用字表缺口，区域代码共用语言包规则，自动模式不猜网站语言', () => {
+    it('统一使用 PaddleOCR 引擎，对明确选择且本地暂不支持的文字给出受控拒绝，自动模式不猜网站语言', async () => {
+        const {assertLocalOcrLanguageSupported} = await import('@/src/features/image-translation/ocrLanguages');
         for (const source of ['ru', ' RU-ru ', 'ru_RU']) {
-            expect(getMangaOcrEngine(source)).toBe('tesseract');
+            expect(getMangaOcrEngine(source)).toBe('paddle');
             expect(getRequiredImageOcrLanguages(source)).toEqual(['rus', 'eng']);
+            expect(() => assertLocalOcrLanguageSupported(source)).toThrow(/俄语/u);
         }
         for (const source of ['ko', ' KO-kr ', 'ko_KR']) {
-            expect(getMangaOcrEngine(source)).toBe('tesseract');
+            expect(getMangaOcrEngine(source)).toBe('paddle');
             expect(getRequiredImageOcrLanguages(source)).toEqual(['kor', 'eng']);
+            expect(() => assertLocalOcrLanguageSupported(source)).toThrow(/韩语/u);
         }
-        for (const source of ['auto', '', 'en', 'ja', 'zh-Hans', 'es', 'fr', 'uk', 'russian', 'korean']) expect(getMangaOcrEngine(source)).toBe('paddle');
+        for (const source of ['auto', '', 'en', 'ja', 'zh-Hans', 'es', 'fr', 'uk', 'russian', 'korean']) {
+            expect(getMangaOcrEngine(source)).toBe('paddle');
+            expect(() => assertLocalOcrLanguageSupported(source)).not.toThrow();
+        }
+    });
+    it.each([
+        ['ar', 'ara', 'العربية', ['ar', ' ar_SA '], /阿拉伯语/u],
+        ['he', 'heb', 'עברית', ['he', 'HE-IL', ' iw_IL '], /希伯来语/u],
+    ] as const)('在源语言列表中提供 %s，本地统一为 PaddleOCR 并在明确选择后提示切换 AI 视觉', async (language, pack, label, aliases, unsupportedPattern) => {
+        const {assertLocalOcrLanguageSupported} = await import('@/src/features/image-translation/ocrLanguages');
+        expect(IMAGE_OCR_SOURCE_LANGUAGES).toContainEqual({value: language, label});
+        expect(IMAGE_OCR_LANGUAGE_PACKS).toContainEqual(expect.objectContaining({code: pack, label, recommended: false}));
+        expect(normalizeImageOcrLanguageCodes([pack, 'eng', pack])).toEqual([pack, 'eng']);
+        expect(getRequiredImageOcrLanguages('auto')).not.toContain(pack);
+        for (const source of aliases) {
+            expect(getRequiredImageOcrLanguages(source)).toEqual([pack, 'eng']);
+            expect(getMangaOcrEngine(source)).toBe('paddle');
+            expect(() => assertLocalOcrLanguageSupported(source)).toThrow(unsupportedPattern);
+        }
     });
     it('普通图片保留原始尺寸，大图同时受像素总数和最长边约束', () => {
         expect(getOcrImageSize(320, 180)).toEqual({width: 320, height: 180});
@@ -514,6 +621,10 @@ describe('图片 OCR 有界尺寸和可信文本', () => {
         expect(getOcrImageSize(8000, 1000)).toEqual({width: 4096, height: 512});
         expect(getOcrImageSize(4000, 3000)).toEqual({width: 2828, height: 2121});
         expect(getOcrImageSize(1, 100_000)).toEqual({width: 1, height: 4096});
+        expect(getOcrImageSize(2480, 3508, 'document')).toEqual({width: 2480, height: 3508});
+        const document = getOcrImageSize(8000, 9000, 'document');
+        expect(document.width * document.height).toBeLessThanOrEqual(9_000_000);
+        expect(Math.max(document.width, document.height)).toBeLessThanOrEqual(4096);
     });
 
     it.each([[0, 10], [-1, 10], [10, 0], [10, -1], [Infinity, 10], [10, Infinity], [NaN, 10]])(

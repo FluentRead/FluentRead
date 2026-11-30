@@ -15,6 +15,7 @@ const EXPECTED_PROVIDER_FILES = [
     'ai-sdk/errors.ts',
     'ai-sdk/openai-compatible.ts',
     'ai-sdk/openai-http.ts',
+    'ai-sdk/openai-response-text.ts',
     'ai-sdk/openai-transport.ts',
     'ai-sdk/transport-errors.ts',
     'aliyun-translation.ts',
@@ -48,6 +49,7 @@ const EXPECTED_PROVIDER_FILES = [
     'gemini.ts',
     'google.ts',
     'googleErrorBody.ts',
+    'googleImageContext.ts',
     'googleRequestGate.ts',
     'hunyuan-translation.ts',
     'local-translation.ts',
@@ -247,7 +249,7 @@ describe('translation provider architecture', () => {
         expect(source).not.toMatch(/\bawait\s+fetch\(/u);
         const sdk = readProjectFile('src/providers/translation/ai-sdk/openai-compatible.ts');
         const http = readProjectFile('src/providers/translation/ai-sdk/openai-http.ts');
-        expect(sdk).toContain('fetch: call.fetch');
+        expect(sdk).toContain('standaloneOpenAIExecution');
         expect(http).toContain('await call.fetch(');
         expect(sdk + http).not.toMatch(/\b(?:await\s+fetch|globalThis\.fetch)\(/u);
     });

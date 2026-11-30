@@ -32,6 +32,13 @@ describe('reading appearance configuration', () => {
         expect(restored.readingAppearanceSites).toEqual(config.readingAppearanceSites);
         expect(restored.translationOnlyDomains).toEqual(config.translationOnlyDomains);
     });
+    it('does not add a default site font field to new userscript settings', () => {
+        vi.stubEnv('BROWSER', 'userscript');
+        try {
+            expect(Object.hasOwn(new Config(), 'readingAppearanceSites')).toBe(false);
+            expect(Object.hasOwn(normalizeConfig({}), 'readingAppearanceSites')).toBe(false);
+        } finally {vi.unstubAllEnvs();}
+    });
     it('defaults to no remembered websites and safely normalizes imported preferences', () => {
         expect(new Config().readingAppearanceSites).toEqual({});
         for (const value of [null, 1, [], 'system']) expect(normalizeReadingAppearanceSites(value)).toEqual({});

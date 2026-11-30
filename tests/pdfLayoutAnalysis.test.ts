@@ -3,6 +3,7 @@ import openstaxNarrowFormulaColumns from './fixtures/pdf-openstax-page908-column
 import openstaxEnergyTable from './fixtures/pdf-openstax-page377-table.json';
 import openstaxDensityTable from './fixtures/pdf-openstax-page699-table.json';import openstaxSymbolAtoms from './fixtures/pdf-openstax-page70-symbols.json';
 import openstaxColumnAtoms from './fixtures/pdf-openstax-page105-columns.json';
+import openstaxListCallout from './fixtures/pdf-openstax-page24-callout.json';
 /**
  * @file tests/pdfLayoutAnalysis.test.ts
  * 文件职责：验证 PDF 阅读分析不会把分栏、表格、公式、上下标或插图误当作一个可覆盖的正文框。
@@ -20,6 +21,203 @@ import {protectGlossaryText} from '@/src/core/glossary';
 const atom = (text: string, x: number, baseline: number, width = text.length * 5, fontSize = 10): PdfLayoutAtom => ({text, x, y: baseline - fontSize * .8, width, height: fontSize, baseline, fontSize, fontFamily: 'sans-serif'});
 const analyze = (atoms: PdfLayoutAtom[], graphics: Parameters<typeof analyzePdfPageLayout>[0]['graphics'] = [], width = 612, height = 792) => analyzePdfPageLayout({atoms, graphics, width, height});
 const ops = Object.fromEntries(['save', 'restore', 'transform', 'paintFormXObjectBegin', 'paintFormXObjectEnd', 'paintImageXObject', 'paintInlineImageXObject', 'paintImageMaskXObject', 'constructPath', 'stroke', 'closeStroke', 'fill', 'eoFill', 'fillStroke', 'eoFillStroke', 'closeFillStroke', 'closeEOFillStroke', 'endPath'].map((name, index) => [name, index + 1]));
+
+describe('isolated OCR sentence continuation', () => {
+    const first = () => atom('Correlation does not establish causation; the experiment cannot rule out an unmeasured', 45.60306575231949, 349.47320410490306, 467.551432029044, 9.38489167616876);
+    const tail = () => atom('confounder.', 45.36304961678096, 369.51510832383127, 61.44413069786204, 8.855156773061573);
+    it('retains a measured lower-case tail when sparse OCR rows cannot establish page-wide leading', () => {
+        const result = analyze([first(), tail()]);
+        expect(result.blocks.map(block => block.source)).toEqual([first().text + ' ' + tail().text]);
+        expect(result.blocks[0].lineCount).toBe(2);
+    });
+    it.each(['period', 'colon', 'uppercase', 'width', 'indent', 'gap', 'font', 'short', 'bullet', 'numbered'])('does not extend a paragraph across %s evidence', reason => {
+        const previous = first(), next = tail();
+        if (reason === 'period') previous.text += '.';
+        if (reason === 'colon') previous.text += ':';
+        if (reason === 'uppercase') next.text = 'Confounder.';
+        if (reason === 'width') next.width = previous.width;
+        if (reason === 'indent') next.x += 10;
+        if (reason === 'gap') {next.baseline += 10; next.y += 10;}
+        if (reason === 'font') next.fontSize = 5;
+        if (reason === 'short') previous.width = 100;
+        if (reason === 'bullet') previous.text = '• ' + previous.text;
+        if (reason === 'numbered') next.text = '1. Introduction';
+        expect(analyze([previous, next]).blocks).toHaveLength(2);
+    });
+    it('retains a candidate while reading an intervening peer column without crossing into it', () => {
+        const previous = {...first(), width: 220}, next = tail();
+        const peer = atom('Right column starts here', 330, 360, 220, 9.4);
+        const result = analyze([previous, peer, next]);
+        expect(result.blocks.some(block => block.source === previous.text + ' ' + next.text)).toBe(true);
+        expect(result.blocks.find(block => block.source === peer.text)?.lineCount).toBe(1);
+    });
+});
+
+describe('illustrated text inside a page-sized PDF form', () => {
+    const frame = {x: 30, y: 0, width: 552, height: 792};
+    const wrapper = [{...frame, kind: 'form' as const}, {...frame, x: 30.2, width: 551.8, kind: 'path' as const}];
+
+    it('keeps small text panels distinct from neighboring cards and protected art labels', () => {
+        const graphics = [...wrapper,
+            {kind: 'path' as const, x: 69, y: 103, width: 102, height: 44},
+            {kind: 'path' as const, x: 71, y: 105, width: 102, height: 44},
+            {kind: 'path' as const, x: 171, y: 105, width: 97, height: 44},
+            {kind: 'image' as const, x: 310, y: 76, width: 145, height: 101},
+        ];
+        const text = [
+            atom('A visitor slept', 86, 120, 65, 9),
+            atom('beside the river.', 78, 130, 82, 9),
+            atom('Three lights', 186, 124, 62, 9),
+            atom('were left on.', 186, 130, 61, 9),
+            atom('EAST', 355, 129, 30, 8),
+        ];
+        const result = analyze(text, graphics);
+        expect(result.blocks.filter(block => !block.preserveSource).map(block => block.source)).toEqual([
+            'A visitor slept beside the river.', 'Three lights were left on.',
+        ]);
+        expect(result.blocks.find(block => block.source === 'EAST')).toMatchObject({kind: 'figure-label', preserveSource: true});
+        expect(result.blocks[0]).toMatchObject({panelBounds: {x: 69, y: 103, width: 102, height: 44}});
+        expect(result.blocks[0].lines).toHaveLength(2);
+        expect(result.preservedRegions.every(region => region.height < frame.height)).toBe(true);
+    });
+
+    it('does not let the merged bounds of overlapping figures cover adjacent text', () => {
+        const graphics = [...wrapper,
+            {kind: 'image' as const, x: 100, y: 80, width: 290, height: 180},
+            {kind: 'image' as const, x: 340, y: 230, width: 220, height: 200},
+        ];
+        const result = analyze([atom('Read both rules.', 112, 300, 120), atom('WATER', 420, 300, 42)], graphics);
+        expect(result.blocks.find(block => block.source === 'Read both rules.')).toMatchObject({kind: 'text', preserveSource: false});
+        expect(result.blocks.find(block => block.source === 'WATER')).toMatchObject({kind: 'figure-label', preserveSource: true});
+        expect(result.preservedRegions.some(region => region.kind === 'figure' && region.height === 350)).toBe(true);
+    });
+
+    it('keeps a panel list marker while separating a row of map labels from its caption', () => {
+        const graphics = [...wrapper,
+            {kind: 'path' as const, x: 60, y: 101, width: 130, height: 49},
+            {kind: 'image' as const, x: 300, y: 80, width: 255, height: 165},
+        ];
+        const result = analyze([
+            atom('•', 72, 120, 5), atom('A list item wraps', 81, 120, 79), atom('onto a second line.', 80, 131, 78),
+            atom('oak elm ash pine fir birch yew', 321, 155, 190),
+            atom('This legend shows the names of local trees.', 321, 180, 195),
+        ], graphics);
+        expect(result.blocks.find(block => block.source === 'A list item wraps onto a second line.')).toMatchObject({
+            kind: 'text', listMarker: '•', panelBounds: {x: 60, y: 101, width: 130, height: 49},
+        });
+        expect(result.blocks.find(block => block.source.startsWith('oak elm'))).toMatchObject({kind: 'figure-label', preserveSource: true});
+        expect(result.blocks.find(block => block.source.startsWith('This legend'))).toMatchObject({kind: 'text', preserveSource: false});
+    });
+
+    it.each([
+        ['short labels', [atom('East', 75, 120, 22), atom('West.', 75, 132, 24)]],
+        ['misaligned rows', [atom('Near the river', 75, 120, 55), atom('read the sign.', 130, 132, 59)]],
+        ['discontinuous baselines', [atom('Near the river', 75, 120, 55), atom('read the sign.', 75, 145, 59)]],
+        ['dense glyphs', Array.from({length: 151}, () => atom('North.', 75, 120, 35))],
+    ] as const)('does not classify %s as a small text panel', (_kind, text) => {
+        const result = analyze([...text], [...wrapper, {kind: 'path', x: 60, y: 100, width: 140, height: 60}]);
+        expect(result.blocks.length).toBeGreaterThan(0);
+        expect(result.blocks.every(block => !block.panelBounds)).toBe(true);
+    });
+
+    it('leaves the ordinary analysis in charge when the page has too many candidate backdrops', () => {
+        const text = [atom('Keep the clue', 75, 120, 55), atom('beside its title.', 75, 132, 58)];
+        const backdrop = {kind: 'path' as const, x: 60, y: 100, width: 140, height: 60};
+        const result = analyze(text, [...wrapper, ...Array.from({length: 129}, () => ({...backdrop}))]);
+        expect(result.blocks.every(block => !block.panelBounds)).toBe(true);
+    });
+});
+
+describe('letter-spaced supported section headings', () => {
+    // Smith & Levy (2013), Cognition128 pp302–319, doi:10.1016/j.cognition.2013.02.013, source PDF p1.
+    // Source SHA7c325f95f5b54bc529e9c8793d26651c306841c4d1c6b64303997db47a74df77; source p1 states Creative Commons Attribution License.
+    // The first case retains only three source atoms and all four relevant horizontal paths from the 89-atom/26-shape page; other prose is self-authored.
+    const original: PdfLayoutAtom = {text: 'a b s t r a c t', x: 200.1259, y: 265.0100742, width: 65.24148868999998,
+        height: 8.9663, fontFamily: 'serif', baseline: 270.08500000000004, fontSize: 8.9663};
+    const prose = (extra: Partial<PdfLayoutAtom> = {}): PdfLayoutAtom => ({...atom('This paragraph explains the study and its main result.', 200.0125, 289.7574, 307.3733, 7.1731), ...extra});
+
+    it('recovers the actual Smith-Levy abstract heading without rewriting its spaced source or glyph geometry', () => {
+        const input = [original,
+            {text: 'It is well known that real-time human language processing is highly incremental and con-', x: 200.0125, y: 284.0978241, width: 307.3733474899999, height: 7.1731, fontFamily: 'serif', baseline: 289.7574, fontSize: 7.1731},
+            {text: 'text-driven, and that the strength of a comprehender’s expectation for each word encoun-', x: 200.0125, y: 293.67893377, width: 307.40355095999985, height: 7.1731, fontFamily: 'serif', baseline: 299.33850967, fontSize: 7.1731}];
+        const graphics = [
+            {x: 41.159, y: 250.12925, width: 466.242, height: 0.22674999999998136, kind: 'path' as const},
+            {x: 41.159, y: 279.94919000000004, width: 133.228, height: 0.2268100000000004, kind: 'path' as const},
+            {x: 41.159, y: 334.26122, width: 133.228, height: 0.2267800000000193, kind: 'path' as const},
+            {x: 200.013, y: 279.89252000000005, width: 307.446, height: 0.2834799999999973, kind: 'path' as const},
+        ], before = structuredClone({input, graphics});
+        const result = analyze(input, graphics, 544.252, 742.677);
+        expect(result.blocks.find(block => block.source === original.text)).toMatchObject({kind: 'heading', preserveSource: false, lines: [{runs: [original]}]});
+        expect(result.blocks.flatMap(block => block.lines!.flatMap(line => line.runs!))).toEqual(input);
+        expect(result.preservedRegions.some(region => region.kind === 'table' && region.y < original.baseline && region.y + region.height > original.baseline)).toBe(false);
+        expect({input, graphics}).toEqual(before);
+    });
+
+    it.each(['connected', 'single edge', 'repeated edge', 'disconnected edges', 'outside edges'] as const)('joins unequal-width table rows only with two real connecting column edges: %s', mode => {
+        const graphics = [{kind: 'path' as const, x: 200, y: 100, width: 180, height: 0},
+            ...[160, 180].map(y => ({kind: 'path' as const, x: 50, y, width: 480, height: 0}))];
+        const xs = mode === 'single edge' ? [200] : mode === 'repeated edge' ? [200, 201] : mode === 'outside edges' ? [40, 550] : [200, 380];
+        graphics.push(...xs.map(x => ({kind: 'path' as const, x, y: mode === 'disconnected edges' ? 120 : 100, width: 0, height: mode === 'disconnected edges' ? 40 : 60})));
+        const result = analyze([atom('Merged group header', 210, 114, 160), atom('Lower table left label', 60, 174, 150), atom('Lower table right label', 300, 174, 180)], graphics);
+        expect(result.preservedRegions.find(region => region.kind === 'table')).toMatchObject({x: 50, width: 480, y: mode === 'connected' ? 99 : 159});
+        expect(result.blocks.find(block => block.source === 'Merged group header')?.kind === 'table').toBe(mode === 'connected');
+    });
+
+    it.each([336, 335.9])('preserves the inclusive .7 similar-width boundary without inventing column edges: %s', width => {
+        const graphics = [{kind: 'path' as const, x: 50, y: 100, width, height: 0}, ...[160, 180].map(y => ({kind: 'path' as const, x: 50, y, width: 480, height: 0}))];
+        const result = analyze([atom('Group header', 60, 114, 180), atom('Lower table label', 60, 174, 180)], graphics);
+        expect(result.preservedRegions.find(region => region.kind === 'table')?.y).toBe(width === 336 ? 99 : 159);
+        expect(result.blocks.find(block => block.source === 'Group header')?.kind === 'table').toBe(width === 336);
+    });
+
+    it.each(['A B S T R A C T', 'A b s t r a c t', 'r e f e r e n c e s', 'A C K N O W L E D G M E N T S', 'a c k n o w l e d g e m e n t s', 'A P P E N D I X', 'A P P E N D I X  A'])
+    ('recognizes the supported tracked section name %s while retaining its exact source runs', text => {
+        const title = {...original, text};
+        expect(analyze([title, prose()]).blocks.find(block => block.source === text.replace(/ +/gu, ' '))).toMatchObject({kind: 'heading', preserveSource: false, lines: [{runs: [title]}]});
+    });
+
+    it.each(['a r t i c l e i n f o', 'a b c d e f g h', 'A. B. S. T. R. A. C. T.', 'α β γ δ ε ζ η θ', 'a\u00a0b\u00a0s\u00a0t\u00a0r\u00a0a\u00a0c\u00a0t', 'A '.repeat(42) + 'A'])
+    ('does not promote unsupported letter lists, punctuation, policy metadata or other whitespace: %s', text => {
+        const result = analyze([{...original, text}, prose()]);
+        // Existing line whitespace normalization stays intact; original run text must remain unchanged.
+        expect(result.blocks.find(block => block.source === text.replace(/\s+/gu, ' '))).toMatchObject({kind: 'formula', preserveSource: true, lines: [{runs: [{text}]}]});
+    });
+
+    it.each(['missing', 'far below', 'other column', 'larger font', 'smaller font', 'symbols only', 'short words', 'above title'] as const)
+    ('requires supporting same-column prose rather than %s context', mode => {
+        const body = prose();
+        if (mode === 'far below') body.baseline = body.y = 500;
+        if (mode === 'other column') body.x = 400;
+        if (mode === 'larger font') body.fontSize = 20;
+        if (mode === 'smaller font') body.fontSize = 4;
+        if (mode === 'symbols only') body.text = 'a b c d e f g h';
+        if (mode === 'short words') body.text = 'Short explanation';
+        if (mode === 'above title') {body.baseline = 250; body.y = 240;}
+        expect(analyze([original, ...(mode === 'missing' ? [] : [body])]).blocks.find(block => block.source === original.text))
+            .toMatchObject({kind: 'formula', preserveSource: true});
+    });
+
+    it('keeps letter variables in a protected equation and genuine table cell instead of inferring a section', () => {
+        const title = atom('a b s t r a c t', 200, 100, 65);
+        const body = atom('This paragraph explains the notation in the following study.', 200, 130, 300);
+        expect(analyze([title, atom('x = y + z', 200, 112, 70), body]).blocks.find(block => block.source.includes(title.text)))
+            .toMatchObject({kind: 'formula', preserveSource: true});
+        const graphics = [{kind: 'path' as const, x: 190, y: 85, width: 0, height: 55}, {kind: 'path' as const, x: 550, y: 85, width: 0, height: 55},
+            ...[85, 115, 140].map(y => ({kind: 'path' as const, x: 190, y, width: 360, height: 0}))];
+        expect(analyze([title, body], graphics).blocks.find(block => block.source === title.text)).toMatchObject({kind: 'table', preserveSource: true});
+    });
+
+    it('keeps page furniture and author-grid initials preserved even when their letters spell a section name', () => {
+        const footer = atom('a b s t r a c t', 50, 20, 65);
+        expect(analyze([footer, atom('This paragraph explains the entire ordinary study in detail.', 50, 100, 300)]).blocks.find(block => block.source === footer.text))
+            .toMatchObject({kind: 'footer', preserveSource: true});
+        const initials = atom('A B S T R A C T', 50, 100, 100);
+        const result = analyze([initials, atom('Alice Example', 210, 100, 80), atom('Bob Example', 380, 100, 80),
+            atom('author@example.test', 50, 112, 100), atom('This paragraph explains the complete experimental study in detail.', 50, 130, 400)]);
+        expect(result.blocks.find(block => block.source === initials.text)).toMatchObject({preserveSource: true});
+        expect(result.blocks.find(block => block.source === initials.text)?.kind).not.toBe('heading');
+    });
+});
 
 // 本机公开 PDF 2608.25512v1 第10页，source SHA256 390775dbc9debdcf2ed1b076eed013387ca057630be3cb594617b2b742e48cf0；由实际 PDF.js/pdfTextAtoms 提取，未包含任何机器翻译结果。
 const pageTenMathGeometry = {
@@ -522,6 +720,14 @@ describe('PDF visible graphics geometry', () => {
             {kind: 'image', x: 10, y: 200, width: 100, height: 80},
             {kind: 'path', x: 10, y: 250, width: 30, height: 30},
         ]);
+    });
+    it('uses the PDF.js 6 combined paint operation and ignores clip-only and empty paths', () => {
+        const list = {fnArray: [ops.constructPath, ops.constructPath, ops.constructPath, ops.constructPath, ops.constructPath],
+            argsArray: [[ops.fill, [new Float32Array()], new Float32Array([20, 30, 40, 50])],
+                [ops.endPath, [new Float32Array()], new Float32Array([1, 1, 90, 90])],
+                [ops.stroke, [null], null], null, [[], [], null]]};
+        expect(extractPdfGraphicsShapes(list, ops, {width: 100, height: 100, transform: [1, 0, 0, 1, 0, 0]}))
+            .toEqual([{kind: 'path', x: 20, y: 30, width: 20, height: 20}]);
     });
     it('clips page edges, rejects invalid/outside/empty drawings, and handles absent operands', () => {
         const list = {fnArray: [ops.transform, ops.paintImageXObject, ops.restore, ops.transform, ops.paintImageXObject, ops.restore, ops.constructPath, ops.fill, ops.constructPath, ops.stroke, ops.transform, ops.paintFormXObjectBegin, 999], argsArray: [[20, 0, 0, 20, -10, -10], [], null, [1, 0, 0, 1, 400, 400], [], null, [[], [], [NaN, 0, 1, 1]], null, [[], [], [1, 1, 1, 1]], null, null, null, null]};
@@ -1255,6 +1461,32 @@ describe('PDF layout analysis on real paper typography', () => {
         const small = analyze([atom('Axis', 120, 150, 20, 7), atom('Body text outside the figure stays body text for this page.', 60, 400, 400)], [{kind: 'image', x: 100, y: 100, width: 200, height: 150}]);
         expect(small.preservedRegions.some(region => region.kind === 'figure')).toBe(true);
     });
+    it('keeps actual OpenStax learning-objective headings and sparse framed lists translatable', () => {
+        const result = analyzePdfPageLayout(openstaxListCallout as Parameters<typeof analyzePdfPageLayout>[0]);
+        expect(result.preservedRegions.filter(region => region.kind === 'figure')).toEqual([]);
+        expect(result.blocks.find(block => block.source === '1.2 | Units and Standards')).toMatchObject({kind: 'heading', preserveSource: false});
+        expect(result.blocks.find(block => block.source === 'Learning Objectives')).toMatchObject({kind: 'heading', preserveSource: false});
+        for (const source of ['Describe how SI base units are defined.', 'Describe how derived units are created from base units.', 'Express quantities given in SI units using metric prefixes.']) {
+            expect(result.blocks.find(block => block.source === source)).toMatchObject({kind: 'text', preserveSource: false, listMarker: '•'});
+        }
+    });
+    it('does not absorb numbered section headings with a vertical separator into a following figure', () => {
+        const result = analyze([atom('2.3 | Experimental Setup', 100, 80, 190, 14), atom('Axis', 130, 130, 20, 7),
+            atom('The ordinary body below the illustration establishes the smaller body font.', 60, 400, 420)],
+            [{kind: 'image', x: 100, y: 100, width: 260, height: 150}]);
+        expect(result.blocks.find(block => block.source === '2.3 | Experimental Setup')).toMatchObject({kind: 'heading', preserveSource: false});
+        expect(result.blocks.find(block => block.source === 'Axis')).toMatchObject({kind: 'figure-label', preserveSource: true});
+        expect(result.preservedRegions[0].y).toBe(100);
+    });
+    it.each(['missing heading', 'one bullet', 'small heading'] as const)('keeps sparse diagrams protected when a list container lacks %s evidence', mode => {
+        const fixture = structuredClone(openstaxListCallout);
+        if (mode === 'missing heading') fixture.atoms = fixture.atoms.filter(atom => atom.text !== 'Learning Objectives');
+        if (mode === 'one bullet') fixture.atoms = fixture.atoms.filter(atom => atom.y < 590 || atom.y > 620);
+        if (mode === 'small heading') fixture.atoms.find(atom => atom.text === 'Learning Objectives')!.fontSize = 9.5;
+        const result = analyzePdfPageLayout(fixture as Parameters<typeof analyzePdfPageLayout>[0]);
+        expect(result.preservedRegions.some(region => region.kind === 'figure')).toBe(true);
+        expect(result.blocks.find(block => block.source === '1.2 | Units and Standards')).toMatchObject({kind: 'heading', preserveSource: false});
+    });
     it('reads text that is painted twice in place once, and counts CJK sentences inside figures as prose', () => {
         const doubled = pdfLayoutLines([atom('关系数据库标准语言', 190, 280, 252, 28), atom('SQL', 442, 280, 53, 28), atom('关系数据库标准语言', 190.1, 280, 252, 28), atom('SQL', 442.1, 280, 53, 28), atom('  ', 500, 280, 4, 28), atom('SQL', 600, 280, 53, 28)]);
         expect(doubled.map(line => line.text).join(' ')).toBe('关系数据库标准语言SQL SQL');
@@ -1380,6 +1612,20 @@ describe('PDF layout analysis on real paper typography', () => {
         expect(analyze([atom('Ashish Vaswani, Noam Shazeer, Niki Parmar', 41, 130, 300, 14), atom('Body text sets the page size and is long enough to be a real sentence here.', 41, 300, 420, 8), atom('More body text follows on the next line of the very same body paragraph.', 41, 310, 420, 8)]).blocks[0].kind).toBe('heading');
         // 标题末尾同一基线上的普通字母不是脚注标记。
         expect(analyze([atom('Appendix', 41, 100, 60, 14), atom('B', 105, 100, 8, 9), atom('Body text sets the page size and is long enough to be a real sentence here.', 41, 300, 420, 8), atom('More body text follows on the next line of the very same body paragraph.', 41, 310, 420, 8)]).blocks[0].source).toBe('Appendix B');
+    });
+    it('leaves nearby prose and later affiliation-like section titles available for translation', () => {
+        const intro = 'We compare the baseline with the other group';
+        const section = 'University of Example';
+        const result = analyze([
+            atom('An Experimental Study', 50, 100, 190, 19),
+            atom('Ada Example, Ben Sample', 50, 134, 144, 12),
+            atom(intro, 50, 155, 206),
+            atom('using the same experimental settings on each run.', 50, 168, 210),
+            atom(section, 50, 196, 138, 14),
+            atom('We then consider several ways of measuring the same effect.', 50, 220, 270),
+        ]);
+        expect(result.blocks.find(block => block.source.startsWith(intro))).toMatchObject({kind: 'text', preserveSource: false});
+        expect(result.blocks.find(block => block.source === section)).toMatchObject({kind: 'heading', preserveSource: false});
     });
     it('leaves bullet glyphs on the page, starts a block at every bullet and translates large text inside slide diagrams', () => {
         const slide = analyze([
@@ -1934,6 +2180,53 @@ it('keeps actual p995 three-column index entries separate despite offset baselin
 
 
 describe('open-table and stroke evidence boundaries', () => {
+    it.each([false, true])('binds a root to the nearest eligible radicand with a baseline tie-break (%s)', tied => {
+        const source = [atom('√', 50, 100, 8), atom('a', tied ? 58 : 59, 108, 5), atom('b', 58, 106, 5)];
+        const lines = pdfLayoutLines(source);
+        expect(lines.flatMap(line => line.runs).find(run => run.text === '√')?.baseline).toBe(106);
+        expect(source[0].baseline).toBe(100);
+    });
+
+    it('uses the first aligned table caption and keeps later records outside the open table', () => {
+        const text = [atom('Table 1.1 Measurements', 50, 210, 150), atom('Table 1.2 Later records', 50, 290, 150),
+            ...[140, 160, 180, 250].flatMap((baseline, index) => [atom(String(index + 1), 60, baseline, 10), atom('Recorded observation', 160, baseline, 140)])];
+        const result = analyze(text, [{kind: 'path', x: 50, y: 100, width: 100, height: 20}, {kind: 'path', x: 150, y: 100, width: 200, height: 20},
+            {kind: 'path', x: 50, y: 120, width: 300, height: 0}]);
+        const table = result.preservedRegions.find(region => region.kind === 'table');
+        expect(table).toBeDefined(); expect(table!.y + table!.height).toBeLessThan(202);
+        expect(result.blocks.filter(block => block.y > 230).every(block => block.kind !== 'table')).toBe(true);
+    });
+
+    it('attaches the nearest short label above a figure without expanding to an earlier label', () => {
+        const result = analyze([atom('Earlier label', 150, 275, 60), atom('Nearest label', 150, 285, 60), atom('Ordinary prose is outside the diagram.', 50, 500, 300)],
+            [{kind: 'image', x: 100, y: 300, width: 180, height: 80}]);
+        const figure = result.preservedRegions.find(region => region.kind === 'figure');
+        expect(figure?.y).toBe(277);
+        expect(result.blocks.find(block => block.source === 'Earlier label')?.preserveSource).toBe(false);
+    });
+
+    it('does not extend a table to a lone vertical decoration below its last horizontal rule', () => {
+        const result = analyze([atom('Heading', 60, 120, 70), atom('Value', 160, 120, 40)], [
+            {kind: 'path', x: 50, y: 100, width: 200, height: 0}, {kind: 'path', x: 50, y: 140, width: 200, height: 0},
+            {kind: 'path', x: 50, y: 100, width: 0, height: 90},
+        ]);
+        const table = result.preservedRegions.find(region => region.kind === 'table');
+        expect(table).toBeDefined(); expect(table!.y + table!.height).toBeLessThan(150);
+    });
+
+    it('keeps a continuation with the closest existing text thread rather than a later-created older neighbor', () => {
+        const source = [atom('Alpha', 50, 100, 48, 16), atom('Beta', 98, 112, 48, 16), atom('after', 50, 124, 40, 16), atom('continued', 66, 136, 112, 16)]
+            .map(run => ({...run, y: run.baseline - 10, height: 10}));
+        expect(analyze(source).blocks.map(block => block.source)).toEqual(['Alpha after continued', 'Beta']);
+    });
+
+    it('keeps an isolated stretched delimiter on its own baseline without borrowing a distant text anchor', () => {
+        const delimiter = {...atom('|', 50, 100, 2, 22), layoutFontSize: 10};
+        const lines = pdfLayoutLines([delimiter, atom('unrelated', 300, 300, 80)]);
+        expect(lines).toHaveLength(2);
+        expect(lines.flatMap(line => line.runs).find(run => run.text === '|')).toMatchObject({baseline: 100, fontSize: 22});
+    });
+
     it.each(['single header', 'missing rule', 'misaligned caption', 'only two numerical rows', 'unreadable descriptions'] as const)('does not invent an open table from %s', mode => {
         const atoms = [atom('Table 1.1 Measurements', mode === 'misaligned caption' ? 400 : 50, 210, 150),
             ...[140, 160, 180].flatMap((baseline, index) => [atom(mode === 'only two numerical rows' && index === 2 ? '?' : String(index + 1), 60, baseline, 10),
@@ -2002,9 +2295,22 @@ describe('display-operator baseline ownership beside prose', () => {
         const sourcePath = fileURLToPath(new URL('../src/features/document-translation/core/pdfLayoutAnalysis.ts', import.meta.url));
         const typescriptPath = createRequire(import.meta.url).resolve('typescript');
         const program = `
-const fs = require('node:fs'), crypto = require('node:crypto'), ts = require(${JSON.stringify(typescriptPath)});
-const source = fs.readFileSync(${JSON.stringify(sourcePath)}, 'utf8'), exportsPort = {};
-new Function('exports', ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(exportsPort);
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), ts = require(${JSON.stringify(typescriptPath)});
+const dir = path.dirname(${JSON.stringify(sourcePath)}), cache = new Map();
+function loadLocal(filePath) {
+    if (cache.has(filePath)) return cache.get(filePath);
+    const mod = {};
+    cache.set(filePath, mod);
+    const code = fs.readFileSync(filePath, 'utf8');
+    const js = ts.transpileModule(code, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+    new Function('require', 'exports', js)(id => {
+        if (!id.startsWith('./')) throw new Error('Unexpected import: ' + id);
+        return loadLocal(path.join(dir, id.slice(2) + '.ts'));
+    }, mod);
+    return mod;
+}
+const source = fs.readFileSync(${JSON.stringify(sourcePath)}, 'utf8');
+const exportsPort = loadLocal(${JSON.stringify(sourcePath)});
 console.log('loaded-before-call:' + crypto.createHash('sha256').update(source).digest('hex'));
 const cases = ${JSON.stringify(cases)}, before = JSON.stringify(cases);
 const results = cases.map(atoms => exportsPort.pdfLayoutLines(atoms));

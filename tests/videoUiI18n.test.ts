@@ -22,6 +22,7 @@ import {
   renderVideoSubtitleOrder,
   renderVideoModelPrompt,
   renderVideoSubtitleTiming,
+  renderVideoTranslationStatus,
   setVideoMenuDownloadStatus,
   syncVideoPlayerMenuLayout,
   revealVideoMenuBodyControl,
@@ -29,6 +30,7 @@ import {
 } from '@/src/features/video-subtitle/content/playerMenu';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 import {refreshVideoUiAccessibility, refreshVideoUiText, clearRenderedVideoTranslation, deactivateNormalizedVideoCaption, readVideoPlaybackTimeMs} from '@/src/features/video-subtitle/content/ui';
+import {buildVideoSubtitleStyleText} from '@/src/features/video-subtitle/content/videoSubtitleStyles';
 import {VIDEO_LOCAL_TRANSCRIPTION_MODELS} from '@/src/features/video-subtitle/transcription';
 import {confirmVideoSubtitleExport} from '@/src/features/video-subtitle/content/exportPrompt';
 
@@ -334,18 +336,23 @@ describe('video player menu composition', () => {
     }
   });
 
-  it('keeps help during pointer transfers and retained focus, then closes when both leave', () => {
+  it.each(['document', 'shadow'] as const)('keeps help during pointer transfers and retained %s focus, then closes when both leave', rootKind => {
     vi.useFakeTimers();
     const {document, window} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);
     vi.stubGlobal('Node', window.Node);
     const menu = createVideoPlayerMenu('en-US', false);
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const root = rootKind === 'shadow' ? host.attachShadow({mode: 'open'}) : document;
+    (rootKind === 'shadow' ? root : host).appendChild(menu);
     menu.hidden = false;
     const popover = mockReadingHelpPopover(menu);
     const toggle = menu.querySelector<HTMLButtonElement>('[data-action="toggle-reading-annotation"]')!;
     const help = menu.querySelector<HTMLElement>('[data-reading-help]')!;
     let active: Element | null = null;
-    Object.defineProperty(document, 'activeElement', {configurable: true, get: () => active});
+    // LinkeDOM 的 focus() 不更新 activeElement；只补齐根节点焦点这一浏览器端口。
+    Object.defineProperty(root, 'activeElement', {configurable: true, get: () => active});
+    if (rootKind === 'shadow') Object.defineProperty(document, 'activeElement', {configurable: true, value: host});
     const leave = (element: HTMLElement, relatedTarget?: Node) => {
       const event = new window.Event('pointerleave');
       if (relatedTarget) Object.defineProperty(event, 'relatedTarget', {value: relatedTarget});
@@ -353,6 +360,8 @@ describe('video player menu composition', () => {
     };
     const open = () => toggle.dispatchEvent(new window.Event('pointerenter'));
     open();
+    open();
+    expect(popover.show).toHaveBeenCalledOnce();
     leave(toggle, help);
     leave(menu, help.querySelector('p')!);
     leave(help, toggle);
@@ -362,12 +371,19 @@ describe('video player menu composition', () => {
     leave(toggle, document.body);
     leave(help, document.body);
     menu.dispatchEvent(new window.Event('pointerleave'));
+    vi.advanceTimersByTime(120);
     expect(help.hidden).toBe(false);
     active = null;
     leave(toggle);
     vi.advanceTimersByTime(120);
     expect(help.hidden).toBe(true);
     open();
+    leave(toggle);
+    // 在 120ms 缓冲期内键盘焦点回到按钮时，定时器到期仍保持说明可见。
+    active = toggle;
+    vi.advanceTimersByTime(120);
+    expect(help.hidden).toBe(false);
+    active = null;
     leave(help);
     vi.advanceTimersByTime(120);
     expect(help.hidden).toBe(true);
@@ -384,6 +400,24 @@ describe('video player menu composition', () => {
     expect(help.hidden).toBe(true);
     expect(popover.hide).toHaveBeenCalledTimes(3);
     expect(toggle.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('keeps modes usable when a host omits optional reading and download sections', () => {
+    const {document} = parseHTML('<!doctype html><body><div id="player"></div></body>');
+    vi.stubGlobal('document', document);
+    const menu = createVideoPlayerMenu('en-US', true);
+    const player = document.getElementById('player')!;
+    player.appendChild(menu); menu.hidden = false;
+    Object.defineProperties(player, {clientWidth: {value: 800}, clientHeight: {value: 450}});
+    menu.querySelector('.fluent-read-video-menu-reading')!.remove();
+    const downloadGroup = menu.querySelector('[data-download-group]')!;
+    downloadGroup.replaceWith(...downloadGroup.childNodes);
+    const modes = menu.querySelector('[data-mode="bilingual"]')!;
+    expect(() => setVideoMenuToolsOpen(menu, false)).not.toThrow();
+    expect(() => syncVideoPlayerMenuLayout(menu)).not.toThrow();
+    expect(menu.querySelector('[data-mode="bilingual"]')).toBe(modes);
+    expect(modes.closest('[hidden], [inert]')).toBeNull();
+    expect(closeVideoMenuDisclosure(menu)).toBe(false);
   });
 
   it('opens and closes the top-layer reading help without measuring the player menu', () => {
@@ -805,6 +839,11 @@ describe('video player menu composition', () => {
     expect(model.getAttribute('aria-expanded')).toBe('true');
     renderVideoAiModelSelection(menu, {model: 'base', available: true, disabled: false}, 'en-US');
     expect(model.getAttribute('aria-expanded')).toBe('true');
+    const modelLabel = model.getAttribute('aria-label');
+    const modelText = model.querySelector('.fluent-read-video-menu-label')!.firstChild;
+    refreshVideoUiText(menu, 'en-US');
+    expect(model.getAttribute('aria-label')).toBe(modelLabel);
+    expect(model.querySelector('.fluent-read-video-menu-label')!.firstChild).toBe(modelText);
     renderVideoModelPrompt(menu, null, 'zh-CN');
     expect(model.getAttribute('aria-expanded')).toBe('false');
     renderVideoModelPrompt(menu, {...choice, purpose: 'setup'}, 'zh-CN');
@@ -1023,6 +1062,9 @@ describe('video player menu composition', () => {
     expect(isVideoModelPromptOpen(menu)).toBe(false);
     const youtubeMenu = createVideoPlayerMenu('zh-CN', false);
     expect(() => renderVideoModelPrompt(youtubeMenu, null, 'zh-CN')).not.toThrow();
+    expect(() => renderVideoModelPrompt(youtubeMenu, {
+      options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: [], recommended: 'base', selected: 'base',
+    }, 'zh-CN')).not.toThrow();
     expect(isVideoModelPromptOpen(youtubeMenu)).toBe(false);
     expect(main.hidden).toBe(false);
     expect(prompt.hidden).toBe(true);
@@ -1098,9 +1140,26 @@ describe('video player menu composition', () => {
     size(640, 360, 172);
     syncVideoPlayerMenuLayout(menu);
     expect(menu.dataset.layout).toBe('stack');
+    const measureFeedback = vi.fn(() => {
+      expect(menu.dataset.measuring).toBe('true');
+      return 172;
+    });
+    Object.defineProperty(menu, 'scrollHeight', {configurable: true, get: measureFeedback});
+    setVideoMenuDownloadStatus(menu, '已下载 · 2 条');
+    expect(measureFeedback).toHaveBeenCalledOnce();
+    expect(menu.dataset.measuring).toBeUndefined();
     size(280, 200, 172);
+    menu.dataset.layout = 'wide';
+    const measureContent = vi.fn(() => 172);
+    Object.defineProperty(menu, 'scrollHeight', {configurable: true, get: measureContent});
     syncVideoPlayerMenuLayout(menu);
     expect(menu.dataset.layout).toBe('stack');
+    expect(measureContent).not.toHaveBeenCalled();
+    size(640, 220, 172);
+    const measurePlayer = vi.fn(() => 640);
+    Object.defineProperty(player, 'clientWidth', {configurable: true, get: measurePlayer});
+    renderVideoModelPrompt(menu, null, 'zh-CN');
+    expect(measurePlayer).not.toHaveBeenCalled();
     size(0, 0, 172);
     menu.dataset.layout = 'wide';
     syncVideoPlayerMenuLayout(menu);
@@ -1386,6 +1445,7 @@ describe('video player menu composition', () => {
 
     expect(button.dataset.progress).toBe('determinate');
     expect(button.style.getPropertyValue('--fluent-read-video-ai-progress')).toBe('88%');
+    expect(button.style.getPropertyValue('--fluent-read-video-ai-progress-scale')).toBe('0.88');
 
     renderVideoAiMenu(menu, state({active: true, fullActive: true, phase: 'ready'}), 'zh-CN');
     expect(button.querySelector('.fluent-read-video-menu-label')?.textContent).toBe('关闭 AI 字幕');
@@ -1424,6 +1484,7 @@ describe('video player menu composition', () => {
     renderVideoAiMenu(menu, state({downloading: true, downloadProgress: {loaded: 41_000_000, total: 100_000_000}, error: '旧错误'}), 'zh-CN');
     expect(button.dataset.progress).toBe('determinate');
     expect(button.style.getPropertyValue('--fluent-read-video-ai-progress')).toBe('41%');
+    expect(button.style.getPropertyValue('--fluent-read-video-ai-progress-scale')).toBe('0.41');
     expect(button.querySelector('[data-state]')?.textContent).toBe('41%');
     expect(button.title).toBe('41% · 41 MB / 100 MB');
     expect(button.disabled).toBe(true);
@@ -1449,7 +1510,292 @@ describe('video player menu composition', () => {
     expect(() => renderVideoSourceStatus(menu, {enabled: true, source: 'none', cueCount: 0,
       checking: false, generating: false, translationFailed: false, canRegenerate: false}, 'zh-CN')).not.toThrow();
     const xMenu = createVideoPlayerMenu('zh-CN', true);
+    xMenu.querySelector('[data-action="toggle-ai-subtitle"]')!.remove();
+    expect(() => renderVideoSourceStatus(xMenu, {enabled: true, source: 'none', cueCount: 0,
+      checking: false, generating: false, translationFailed: false, canRegenerate: false}, 'zh-CN')).not.toThrow();
     xMenu.querySelector('.fluent-read-video-menu-tools')!.remove();
     expect(() => setVideoMenuToolsOpen(xMenu, true)).not.toThrow();
+  });
+
+  it('memoizes desktop layout measurement across identical 1Hz sync ticks and invalidates on visibility or locale changes', () => {
+    const {document} = parseHTML('<!doctype html><body><div id="player"></div></body>');
+    vi.stubGlobal('document', document);
+    const player = document.getElementById('player')!;
+    const menu = createVideoPlayerMenu('zh-CN', false);
+    player.appendChild(menu);
+    menu.hidden = false;
+    Object.defineProperties(player, {clientWidth: {configurable: true, value: 640}, clientHeight: {configurable: true, value: 220}});
+    const measure = vi.fn(() => 240);
+    Object.defineProperty(menu, 'scrollHeight', {configurable: true, get: measure});
+    syncVideoPlayerMenuLayout(menu);
+    expect(menu.dataset.layout).toBe('wide');
+    expect(measure).toHaveBeenCalledOnce();
+    // 相同几何与状态下的周期同步直接命中缓存，不再读写 scrollHeight。
+    syncVideoPlayerMenuLayout(menu);
+    syncVideoPlayerMenuLayout(menu);
+    expect(measure).toHaveBeenCalledOnce();
+    // 展开下载或切换语言时缓存失效并重新测量。
+    handleVideoMenuDisclosure(menu, 'toggle-subtitle-downloads');
+    expect(measure).toHaveBeenCalledTimes(2);
+    refreshVideoUiText(menu, 'en-US');
+    syncVideoPlayerMenuLayout(menu);
+    expect(measure).toHaveBeenCalledTimes(3);
+
+    // 高度相关的辅助提示与状态行变化均使桌面布局签名失效并重新测量。
+    renderVideoSubtitleOrder(menu, 'original-first', false, false);
+    syncVideoPlayerMenuLayout(menu);
+    expect(measure).toHaveBeenCalledTimes(4);
+
+    const nativeHint = menu.querySelector<HTMLElement>('[data-native-fullscreen-hint]')!;
+    nativeHint.hidden = false;
+    syncVideoPlayerMenuLayout(menu);
+    expect(measure).toHaveBeenCalledTimes(5);
+
+    const readingStatus = menu.querySelector<HTMLElement>('[data-reading-status]')!;
+    readingStatus.hidden = false;
+    readingStatus.textContent = 'Reading loading';
+    syncVideoPlayerMenuLayout(menu);
+    expect(measure).toHaveBeenCalledTimes(6);
+    readingStatus.textContent = 'Reading failed with longer detail';
+    syncVideoPlayerMenuLayout(menu);
+    expect(measure).toHaveBeenCalledTimes(7);
+
+    menu.querySelector<HTMLElement>('[data-action="retry-reading-annotation"]')!.hidden = false;
+    syncVideoPlayerMenuLayout(menu);
+    expect(measure).toHaveBeenCalledTimes(8);
+
+    menu.querySelector<HTMLElement>('[data-reading-bilingual]')!.hidden = false;
+    syncVideoPlayerMenuLayout(menu);
+    expect(measure).toHaveBeenCalledTimes(9);
+
+    renderVideoTranslationStatus(menu, null, {status: 'error', message: 'First error'}, 'en-US');
+    expect(measure).toHaveBeenCalledTimes(10);
+    renderVideoTranslationStatus(menu, null, {status: 'error', message: 'Longer multiline error message', canRetry: false}, 'en-US');
+    expect(measure).toHaveBeenCalledTimes(11);
+
+    // AI 紧凑菜单的工具页与模型确认页在状态行、按钮与选项变化时同样重测。
+    const aiMenu = createVideoPlayerMenu('en-US', true);
+    player.appendChild(aiMenu);
+    aiMenu.hidden = false;
+    const aiMeasure = vi.fn(() => 240);
+    Object.defineProperty(aiMenu, 'scrollHeight', {configurable: true, get: aiMeasure});
+    setVideoMenuToolsOpen(aiMenu, true);
+    expect(aiMeasure).toHaveBeenCalledTimes(1);
+    renderVideoAiModelSelection(aiMenu, {model: 'base', available: true, disabled: false}, 'en-US');
+    syncVideoPlayerMenuLayout(aiMenu);
+    expect(aiMeasure).toHaveBeenCalledTimes(2);
+    renderVideoSourceStatus(aiMenu, {enabled: true, source: 'cache', cueCount: 5, checking: false, generating: false, translationFailed: false, canRegenerate: true}, 'en-US');
+    syncVideoPlayerMenuLayout(aiMenu);
+    expect(aiMeasure).toHaveBeenCalledTimes(3);
+    renderVideoModelPrompt(aiMenu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: [], recommended: 'base', selected: 'base', purpose: 'setup'}, 'en-US');
+    expect(aiMeasure).toHaveBeenCalledTimes(4);
+    renderVideoModelPrompt(aiMenu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: [], recommended: 'base', selected: 'base', purpose: 'selection'}, 'en-US');
+    expect(aiMeasure).toHaveBeenCalledTimes(5);
+    renderVideoModelPrompt(aiMenu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: ['base'], recommended: 'base', selected: 'base', purpose: 'selection'}, 'en-US');
+    expect(aiMeasure).toHaveBeenCalledTimes(6);
+  });
+
+  it('surfaces non-AI translation error/retrying status with one-click retry and updates player button attribute without redundant writes', () => {
+    const {document} = parseHTML('<!doctype html><body><div id="player"></div></body>');
+    vi.stubGlobal('document', document);
+    const player = document.getElementById('player')!;
+    const menu = createVideoPlayerMenu('zh-CN', false);
+    const button = document.createElement('button');
+    player.appendChild(menu);
+    Object.defineProperties(player, {clientWidth: {value: 640}, clientHeight: {value: 360}});
+    const row = menu.querySelector<HTMLElement>('[data-translation-status]')!;
+    const hint = menu.querySelector<HTMLElement>('[data-translation-status-hint]')!;
+    const retry = row.querySelector<HTMLButtonElement>('[data-action="retry-subtitle-translation"]')!;
+    expect(row.hidden).toBe(true);
+    expect(button.hasAttribute('data-fluent-read-video-status')).toBe(false);
+
+    renderVideoTranslationStatus(menu, button, {status: 'error'}, 'en-US');
+    expect(row.hidden).toBe(false);
+    expect(row.dataset.error).toBe('true');
+    expect(row.dataset.status).toBe('error');
+    expect(hint.textContent).toBe('Translation failed');
+    expect(retry.hidden).toBe(false);
+    expect(button.getAttribute('data-fluent-read-video-status')).toBe('error');
+
+    const setAttrSpy = vi.spyOn(button, 'setAttribute');
+    renderVideoTranslationStatus(menu, button, {status: 'error'}, 'en-US');
+    expect(setAttrSpy).not.toHaveBeenCalled();
+    setAttrSpy.mockRestore();
+
+    renderVideoTranslationStatus(menu, button, {status: 'retrying', canRetry: false}, 'en-US');
+    expect(row.dataset.error).toBe('false');
+    expect(row.dataset.status).toBe('retrying');
+    expect(hint.textContent).toContain('retrying automatically');
+    expect(retry.hidden).toBe(true);
+    expect(button.getAttribute('data-fluent-read-video-status')).toBe('retrying');
+
+    renderVideoTranslationStatus(menu, button, {status: 'retrying', message: '自定义限流提示'}, 'zh-CN');
+    expect(hint.textContent).toBe('自定义限流提示');
+    expect(retry.hidden).toBe(false);
+
+    renderVideoTranslationStatus(menu, button, {status: 'idle'}, 'zh-CN');
+    expect(row.hidden).toBe(true);
+    expect(hint.textContent).toBe('');
+    expect(button.hasAttribute('data-fluent-read-video-status')).toBe(false);
+    // 再次 idle 与缺失按钮/菜单/AI 菜单均安全无异常。
+    renderVideoTranslationStatus(menu, null, {status: 'error'}, 'en-US');
+    expect(row.hidden).toBe(false);
+    renderVideoTranslationStatus(menu, null, {status: 'idle'});
+    expect(row.hidden).toBe(true);
+    renderVideoTranslationStatus(null, button, {status: 'idle'});
+    renderVideoTranslationStatus(createVideoPlayerMenu('zh-CN', true), button, {status: 'error'});
+    expect(button.getAttribute('data-fluent-read-video-status')).toBe('error');
+  });
+
+  it('removes aria-live from AI toggle, styles export format select via CSS class and navigates select/timing/prompt actions', () => {
+    const {document, HTMLElement} = parseHTML('<!doctype html><body></body>');
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('HTMLElement', HTMLElement);
+    const aiMenu = createVideoPlayerMenu('zh-CN', true);
+    expect(aiMenu.querySelector('[data-action="toggle-ai-subtitle"]')?.hasAttribute('aria-live')).toBe(false);
+    const format = aiMenu.querySelector<HTMLSelectElement>('[data-subtitle-format]')!;
+    expect(format.classList.contains('fluent-read-video-menu-format-select')).toBe(true);
+    expect(format.getAttribute('style')).toBeNull();
+    refreshVideoUiText(aiMenu, 'en-US');
+    expect(format.getAttribute('aria-label')).toBe('Subtitle file format');
+
+    // 键盘导航包含导出格式 select，且支持校时与模型确认按钮组的左右方向键切换。
+    const ytMenu = createVideoPlayerMenu('en-US', false);
+    ytMenu.hidden = false;
+    renderVideoSubtitleTiming(ytMenu, 500, true, 'en-US');
+    handleVideoMenuDisclosure(ytMenu, 'toggle-subtitle-downloads');
+    const select = ytMenu.querySelector<HTMLSelectElement>('[data-subtitle-format]')!;
+    const later = ytMenu.querySelector<HTMLButtonElement>('[data-action="subtitle-later"]')!;
+    const earlier = ytMenu.querySelector<HTMLButtonElement>('[data-action="subtitle-earlier"]')!;
+    const selectFocus = vi.spyOn(select, 'focus');
+    const laterFocus = vi.spyOn(later, 'focus');
+    handleVideoMenuNavigation({key: 'ArrowDown', target: later, currentTarget: ytMenu, isTrusted: true,
+      stopPropagation: vi.fn(), preventDefault: vi.fn()} as unknown as KeyboardEvent);
+    expect(selectFocus).toHaveBeenCalledOnce();
+    // 焦点位于原生 select 时，上下/首尾键保留原生选项切换而不劫持默认行为。
+    for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
+      const stopPropagation = vi.fn();
+      const preventDefault = vi.fn();
+      handleVideoMenuNavigation({key, target: select, currentTarget: ytMenu, isTrusted: true,
+        stopPropagation, preventDefault} as unknown as KeyboardEvent);
+      expect(stopPropagation).toHaveBeenCalledOnce();
+      expect(preventDefault).not.toHaveBeenCalled();
+    }
+    handleVideoMenuNavigation({key: 'ArrowRight', target: earlier, currentTarget: ytMenu, isTrusted: true,
+      stopPropagation: vi.fn(), preventDefault: vi.fn()} as unknown as KeyboardEvent);
+    expect(laterFocus).toHaveBeenCalledOnce();
+
+    renderVideoModelPrompt(aiMenu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: [], recommended: 'base', selected: 'base'}, 'en-US');
+    aiMenu.hidden = false;
+    const cancel = aiMenu.querySelector<HTMLButtonElement>('[data-action="model-prompt-cancel"].fluent-read-video-model-prompt-cancel')!;
+    const confirm = aiMenu.querySelector<HTMLButtonElement>('[data-action="model-prompt-confirm"]')!;
+    const confirmFocus = vi.spyOn(confirm, 'focus');
+    handleVideoMenuNavigation({key: 'ArrowRight', target: cancel, currentTarget: aiMenu, isTrusted: true,
+      stopPropagation: vi.fn(), preventDefault: vi.fn()} as unknown as KeyboardEvent);
+    expect(confirmFocus).toHaveBeenCalledOnce();
+  });
+
+  it('omits the sentence learning entry when allowSentenceLearning is false in both compact and full menus', () => {
+    const {document, HTMLElement} = parseHTML('<!doctype html><body></body>');
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('HTMLElement', HTMLElement);
+
+    const compactNoLearning = createVideoPlayerMenu('zh-CN', true, {allowSentenceLearning: false});
+    expect(compactNoLearning.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+    expect(compactNoLearning.querySelector('.fluent-read-video-menu-learning')).toBeNull();
+    expect(compactNoLearning.querySelector('[data-action="open-subtitle-tools"]')).not.toBeNull();
+    expect(compactNoLearning.querySelector('[data-mode="bilingual"]')).not.toBeNull();
+
+    const fullNoLearning = createVideoPlayerMenu('en-US', false, {allowSentenceLearning: false});
+    expect(fullNoLearning.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+    expect(fullNoLearning.querySelector('.fluent-read-video-menu-learning')).toBeNull();
+    expect(fullNoLearning.querySelector('[data-timing-row]')).not.toBeNull();
+    expect(fullNoLearning.querySelector('[data-native-fullscreen-hint]')).not.toBeNull();
+
+    const compactDefault = createVideoPlayerMenu('zh-CN', true);
+    expect(compactDefault.querySelector('[data-action="open-sentence-learning"]')).not.toBeNull();
+  });
+
+  it('uses an ultra-compact icon-driven layout on X without redundant prose and routes bilingual order into tools', () => {
+    const {document, HTMLElement} = parseHTML('<!doctype html><body></body>');
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('HTMLElement', HTMLElement);
+
+    const menu = createVideoPlayerMenu('zh-CN', true, {allowSentenceLearning: false, platform: 'x'});
+    expect(menu.dataset.platform).toBe('x');
+    expect(menu.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+    const toolsToggle = menu.querySelector<HTMLButtonElement>('[data-action="open-subtitle-tools"]')!;
+    expect(toolsToggle.closest('.fluent-read-video-menu-title')).not.toBeNull();
+    expect(toolsToggle.classList.contains('fluent-read-video-menu-tools-toggle')).toBe(true);
+    expect(toolsToggle.getAttribute('aria-label')).toBe('字幕选项');
+    expect(menu.querySelector('.fluent-read-video-menu-watch .fluent-read-video-menu-order-setting')).toBeNull();
+    expect(menu.querySelector('.fluent-read-video-menu-tools .fluent-read-video-menu-order-setting')).not.toBeNull();
+
+    const sourceGroup = menu.querySelector<HTMLElement>('.fluent-read-video-menu-source')!;
+    const sourceHint = menu.querySelector<HTMLElement>('[data-source-hint]')!;
+    const baseState = {
+      enabled: true,
+      source: 'none' as const,
+      cueCount: 0,
+      checking: false,
+      generating: false,
+      translationFailed: false,
+      canRegenerate: false,
+      canChooseModel: false,
+    };
+
+    // 空闲无字幕时隐藏多余提示语和状态块，只留模式与 AI 识别按钮；标题栏选项按钮因双语顺序常驻工具页仍可用。
+    renderVideoSourceStatus(menu, baseState, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(true);
+    expect(sourceHint.hidden).toBe(true);
+    expect(sourceHint.textContent).toBe('');
+    expect(toolsToggle.hidden).toBe(false);
+
+    // 关闭状态不重复展示“字幕已关闭”，同时收起工具按钮。
+    renderVideoSourceStatus(menu, {...baseState, enabled: false}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(true);
+    expect(toolsToggle.hidden).toBe(true);
+
+    // 正在生成 AI 字幕时不重复展示“正在生成字幕”，但若当前存在翻译失败仍需显示错误与重试。
+    renderVideoSourceStatus(menu, {...baseState, generating: true}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(true);
+    renderVideoSourceStatus(menu, {...baseState, generating: true, translationFailed: true}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(false);
+
+    // 缓存检查中、已加载字幕、或翻译失败时显示精简状态。
+    renderVideoSourceStatus(menu, {...baseState, checking: true}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(false);
+    renderVideoSourceStatus(menu, {...baseState, source: 'native', cueCount: 18}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(false);
+    expect(sourceHint.hidden).toBe(true);
+    renderVideoSourceStatus(menu, {...baseState, source: 'ai', cueCount: 6, translationFailed: true}, 'zh-CN');
+    expect(sourceGroup.hidden).toBe(false);
+    expect(sourceHint.hidden).toBe(false);
+    expect(sourceHint.textContent).toBe('这句翻译失败');
+
+    // 模型确认视图下键盘导航跳过标题栏中的工具切换图标。
+    menu.hidden = false;
+    renderVideoModelPrompt(menu, {options: VIDEO_LOCAL_TRANSCRIPTION_MODELS, downloaded: ['tiny'], recommended: 'base', selected: 'tiny'}, 'zh-CN');
+    const closeBtn = menu.querySelector<HTMLButtonElement>('[data-action="close-menu"]')!;
+    const toolsFocus = vi.spyOn(toolsToggle, 'focus');
+    handleVideoMenuNavigation({key: 'ArrowUp', target: closeBtn, currentTarget: menu, isTrusted: true,
+      stopPropagation: vi.fn(), preventDefault: vi.fn()} as unknown as KeyboardEvent);
+    expect(toolsFocus).not.toHaveBeenCalled();
+
+    const css = buildVideoSubtitleStyleText({
+      aiCaptionContainerId: 'a', captionSegmentClass: 'b', translationLayerId: 'c', subtitleScrollHostId: 'd',
+      subtitlePanelId: 'e', subtitlePanelActiveClass: 'f', translationOverlayId: 'g', normalizedCaptionOverlayId: 'h',
+      readingOverlayId: 'i', displayTranslationOnlyClass: 'j', karaokeUnitClass: 'k', karaokeStateAttribute: 'l',
+      karaokeTextAttribute: 'm', karaokeFillProperty: 'n', normalizedCaptionActiveClass: 'o', displayOriginalOnlyClass: 'p',
+      displayHiddenClass: 'q', nativeCaptionHiddenClass: 'r', normalizedCaptionClass: 's', nativeCueHiddenClass: 't',
+      translationButtonId: 'u', playerProgressAttribute: 'v', translationActiveClass: 'w', playerStatusAttribute: 'x',
+      fallbackControlsClass: 'y', playerHostClass: 'z', playerActiveAttribute: 'aa', fallbackVisibleAttribute: 'fb', translationMenuId: 'ab',
+    });
+    expect(css).toContain('#ab[data-platform="x"]:not([data-presentation="viewport"])');
+    expect(css).toContain('width: min(224px, calc(100% - 12px))');
+    expect(css).toContain('.fluent-read-video-menu-tools-toggle');
+    expect(css).toContain('.z[fb="true"] .y');
+    expect(css).not.toContain('.z[aa="true"] .y');
+    expect(css).not.toContain('.z:fullscreen .y');
   });
 });

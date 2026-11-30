@@ -5,6 +5,7 @@
  * 模块边界：本文件是后台组合层，不实现注册筛选、到期算法、快照格式或缓存清理策略；具体行为分别留在相邻纯模块和 services/config。
  */
 import {installTranslationCacheCleanup} from './cacheCleanup';
+import {installOfficialSiteRuleMaintenance} from './officialSiteRuleRuntime';
 import {vocabularyBookDb} from '@/src/features/vocabulary/repository';
 import {VocabularyPersistentUndo} from '@/src/features/vocabulary/background/persistentUndo';
 import {installVocabularyUndoMaintenance} from '@/src/features/vocabulary/background/undoMaintenance';
@@ -21,23 +22,30 @@ import {
     unregisterRetiredContentScripts,
     type RetiredContentScriptsPort,
 } from './retiredContentScripts';
+import {cleanupLegacyTesseractArtifacts} from '@/src/features/image-translation/services/legacyOcrCleanup';
 
 /** 把浏览器 alarm/storage 适配到可独立测试的后台维护任务。 */
 export function installBackgroundMaintenance(): void {
-    installVocabularyUndoMaintenance({alarms: browser.alarms, prune: () => new VocabularyPersistentUndo(vocabularyBookDb).pruneUndo(), warn: message => console.warn(message)});
-    const scripting = (browser as unknown as {scripting?: RetiredContentScriptsPort}).scripting;
-    if (scripting) {
-        void unregisterRetiredContentScripts(scripting).catch((error) => {
+    const alarms = (browser as unknown as {alarms?: {onAlarm?: {addListener?: unknown}}}).alarms;
+    if (alarms?.onAlarm) {
+        installVocabularyUndoMaintenance({alarms: browser.alarms, prune: () => new VocabularyPersistentUndo(vocabularyBookDb).pruneUndo(), warn: message => console.warn(message)});
+        installConfigAutoBackupRuntime({
+            alarms: browser.alarms as unknown as ConfigAutoBackupAlarmApi,
+            ready: configAutoBackupsReady,
+            getSnapshot: getConfigAutoBackupsSnapshot,
+            capture: (options) => captureConfigAutoBackup(options),
+            now: () => Date.now(),
+            warn: (message, error) => console.warn(message, error),
+        });
+        installTranslationCacheCleanup();
+        installOfficialSiteRuleMaintenance();
+    }
+    const scripting = (browser as unknown as {scripting?: Partial<RetiredContentScriptsPort>}).scripting;
+    if (typeof scripting?.getRegisteredContentScripts === 'function'
+        && typeof scripting?.unregisterContentScripts === 'function') {
+        void unregisterRetiredContentScripts(scripting as RetiredContentScriptsPort).catch((error) => {
             console.warn('[FluentRead] 清理退役动态内容脚本失败', error);
         });
     }
-    installConfigAutoBackupRuntime({
-        alarms: browser.alarms as unknown as ConfigAutoBackupAlarmApi,
-        ready: configAutoBackupsReady,
-        getSnapshot: getConfigAutoBackupsSnapshot,
-        capture: (options) => captureConfigAutoBackup(options),
-        now: () => Date.now(),
-        warn: (message, error) => console.warn(message, error),
-    });
-    installTranslationCacheCleanup();
+    void cleanupLegacyTesseractArtifacts();
 }

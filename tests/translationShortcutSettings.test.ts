@@ -38,6 +38,12 @@ beforeEach(() => {vi.useFakeTimers(); vi.clearAllMocks(); vi.stubGlobal('navigat
 afterEach(() => {for (const scope of scopes) scope.stop(); vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals();});
 
 describe('快捷键设置草稿生命周期', () => {
+    it.each(groups)('$name 已排队的旧录制定时器在卸载后不能重新打开弹窗',group=>{
+        const {state,scope,config}=mount(),timer=vi.spyOn(globalThis,'setTimeout');
+        state[group.change]('custom');const callback=timer.mock.calls.find(([,delay])=>delay===100)![0] as ()=>void;timer.mockRestore();
+        scope.stop();const before=JSON.stringify(config.value);callback();
+        expect(state[group.visible].value).toBe(false);expect(JSON.stringify(config.value)).toBe(before);expect(vi.getTimerCount()).toBe(0);
+    });
     it.each(groups)('$name 预设、现有自定义与录制确认均保留点选快捷键', group => {
         const {state, config} = mount();
         Object.assign(config.value, {on: false, selectionTranslatorMode: 'bilingual', disableSelectionTranslator: false,
@@ -53,8 +59,22 @@ describe('快捷键设置草稿生命周期', () => {
         Object.assign(config.value, {selectionTranslatorMode: 'bilingual', disableSelectionTranslator: false,
             selectionClickSelectEnabled: true, selectionClickSelectHotkey: 'Ctrl+Enter'});
         config.value.inputBoxTranslationTrigger = 'none';state.handleInputBoxTranslationTriggerChange('ctrl_enter');
-        expect(config.value.inputBoxTranslationTrigger).toBe('none');expect(state.quickTranslationConflictMessage('Ctrl+Enter')).toContain('两点选取');
+        expect(config.value.inputBoxTranslationTrigger).toBe('none');expect(state.quickTranslationConflictMessage('Ctrl+Enter')).toContain('inputWriting.conflicts.clickSelection');
         config.value.selectionClickSelectEnabled = false;state.handleInputBoxTranslationTriggerChange('ctrl_enter');expect(config.value.inputBoxTranslationTrigger).toBe('ctrl_enter');
+        config.value.inputBoxTranslationTrigger = 'disabled';config.value.customInputBoxTranslationHotkey = '';
+        state.handleInputBoxTranslationTriggerChange('custom');expect(config.value.inputBoxTranslationTrigger).toBe('disabled');
+        config.value.customInputBoxTranslationHotkey = 'Alt+Enter';
+        state.handleInputBoxTranslationTriggerChange('custom');expect(config.value.inputBoxTranslationTrigger).toBe('custom');
+        expect(state.quickTranslationConflictMessage('Alt+Enter')).toContain('inputWriting.conflicts.inputBox');
+        state.handleHotkeyChange('Alt+Enter');expect(config.value.floatingBallHotkey).toBe('Alt+Q');
+        expect(notices.message.warning).toHaveBeenCalled();
+    });
+    it('启用全局命令面板时校验快捷键冲突，停用后释放组合键', () => {
+        const {state, config} = mount();
+        Object.assign(config.value, {commandPaletteEnabled: true, commandPaletteHotkey: 'Alt+K', customCommandPaletteHotkey: ''});
+        expect(state.quickTranslationConflictMessage('Alt+K')).toContain('inputWriting.conflicts.commandPalette');
+        config.value.commandPaletteEnabled = false;
+        expect(state.quickTranslationConflictMessage('Alt+K')).toBe('');
     });
     it.each(groups)('$name 快速改选不会让迟到弹窗重新打开或取消覆盖新选择', async group => {
         const {state, config} = mount();
@@ -143,6 +163,7 @@ it.each(groups)('$name 关闭分区或卸载后的过期确认与打开入口不
 });
 it('三类录制校验和输入框触发检查都读取快捷方案动作，未占用的触发可直接设置', () => {
     const {state, config, active} = mount();
+    config.value.inputBoxTranslationTrigger = 'disabled';
     for (const action of ['hover', 'full-page', 'section'] as const) {
         config.value.quickTranslationProfiles = [{id: 'occupied', enabled: true, action, hotkey: 'Ctrl+Enter', service: '', model: '', targetLanguage: '', displayMode: 'inherit', fullPageMode: 'inherit'}];
         for (const validate of [state.validateCustomFullPageHotkey, state.validateCustomMouseHotkey, state.validateCustomSelectionHotkey]) expect(validate('Ctrl+Enter')).toContain('quickTranslation.conflictProfile');
@@ -616,5 +637,18 @@ describe('已有自定义录制草稿与其它快捷键的外部回写隔离', (
         expect(JSON.stringify(config.value)).toBe(serialized);
         expect(JSON.stringify(external)).toBe(serialized);
         expect(writes).toEqual([]);
+    });
+
+    it('拒绝与已启用写作助手热键冲突的快捷键，并在关闭视频翻译后释放视频字幕热键', () => {
+        const {config, state} = mountWithNormalizedSettingsEcho({
+            videoTranslationEnabled: false,
+            videoSubtitleModeHotkeyEnabled: true,
+            videoSubtitleModeHotkey: 'Alt+M',
+        });
+        config.value.writing = {...config.value.writing, enabled: true, writingHotkey: 'Alt+W'};
+        expect(state.validateCustomFullPageHotkey('Alt+W')).toContain('inputWriting.conflicts.writing');
+        expect(state.validateCustomFullPageHotkey('Alt+M')).toBe('');
+        config.value.videoTranslationEnabled = true;
+        expect(state.validateCustomFullPageHotkey('Alt+M')).not.toBe('');
     });
 });

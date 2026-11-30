@@ -1,4 +1,7 @@
+import './helpers/vueDomFixture';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+const sidebarPreview = vi.hoisted(() => ({available: false}));
+vi.mock('@/src/platform/browser/translationSidepanel', () => ({canOpenTranslationSidepanel: () => sidebarPreview.available}));
 // 实际 runtime-dom 客户端装配。Element Plus 与界面翻译是受控 UI ports；
 // SFC、Vue 生命周期、DOM、核心颜色/高亮/预览与排序模块保持真实。
 const dom = await vi.hoisted(async () => {
@@ -124,13 +127,12 @@ import SettingsItem from '@/src/features/settings/ui/components/SettingsItem.vue
 import TranslationColorField from '@/src/features/settings/ui/components/TranslationColorField.vue';
 import TranslationStylePreview from '@/src/features/settings/ui/components/TranslationStylePreview.vue';
 import SentenceHighlightStyleSettings from '@/src/features/settings/ui/SentenceHighlightStyleSettings.vue';
-import WritingStylePreview from '@/src/features/settings/ui/components/WritingStylePreview.vue';
+import TranslationLoadingStyleSettings from '@/src/features/settings/ui/TranslationLoadingStyleSettings.vue';
 import SegmentedControl from '@/src/features/settings/ui/components/SegmentedControl.vue';
 import {usePopupLayoutReorder} from '@/src/features/settings/ui/usePopupLayoutReorder';
 import {interfaceSkinOptions} from '@/src/core/config/interfaceAppearance';
-import {translationLoadingStyleOptions, type TranslationLoadingStyle} from '@/src/core/config/translationLoadingStyle';
+import {translationLoadingStyleChoices, translationLoadingStyleOptions, type TranslationLoadingStyle} from '@/src/core/config/translationLoadingStyle';
 import brandPaths from '@/src/ui/assets/serviceBrandPaths.json';
-import {writingPreviewParagraphs} from '@/src/core/config/writingPreview';
 import {provide, shallowRef, type Ref} from 'vue';
 import {localeContextKey, useLocale, useGlobalConfig, useGlobalComponentSettings} from 'element-plus';
 import type {Language, TranslatePair} from 'element-plus/es/locale';
@@ -206,9 +208,9 @@ beforeEach(() => {dom.document.body.replaceChildren(); dom.frames.clear(); ports
 afterEach(async () => {for (const app of apps) app.unmount(); apps.clear(); await settle(); dom.frames.clear(); vi.restoreAllMocks();});
 
 describe('shared UI actual client SFC lifecycle', () => {
-  it('loads all seventeen actual SFC client render functions without any server render replacement', () => {
+  it('loads all sixteen actual SFC client render functions without any server render replacement', () => {
     for (const component of [UiSelect, GlossaryLibrarySelect, ServiceIcon, TranslationLoadingPreview, UiIcon, FeatureEnableCard, FieldHelp,
-      InterfaceSkinPreview, PopupLayoutPreview, PopupLayoutPreviewItem, SettingsGroup, SettingsDisclosure, SettingsItem, TranslationColorField, TranslationStylePreview, WritingStylePreview, SegmentedControl]) {
+      InterfaceSkinPreview, PopupLayoutPreview, PopupLayoutPreviewItem, SettingsGroup, SettingsDisclosure, SettingsItem, TranslationColorField, TranslationStylePreview, SegmentedControl]) {
       expect((component as any).render).toBeTypeOf('function');expect((component as any).ssrRender).toBeUndefined();
     }
   });
@@ -514,8 +516,9 @@ describe('shared UI actual client SFC lifecycle', () => {
   });
   it('keeps help Teleports inside a closed shadow root and preserves body teleport on extension pages', async () => {
     const help = await mount(FieldHelp, {content: 'Help'}, {shadow: 'closed'});
-    expect(ports.tooltips[0].props.teleported).toBe(false);expect(help.root.querySelector('[data-tooltip-content-port]')).not.toBeNull();expect(dom.document.body.querySelector('[data-tooltip-content-port]')).toBeNull();help.unmount();
-    const pageHelp = await mount(FieldHelp, {content: 'Page help'});expect(ports.tooltips[1].props.teleported).toBe(true);expect(pageHelp.root.querySelector('[data-tooltip-content-port]')).toBeNull();expect(dom.document.body.querySelector('[data-tooltip-content-port]')).not.toBeNull();
+    expect(ports.tooltips[0].props.teleported).toBe(false);expect(ports.tooltips[0].props.placement).toBe('top');expect(help.root.querySelector('[data-tooltip-content-port]')).not.toBeNull();expect(dom.document.body.querySelector('[data-tooltip-content-port]')).toBeNull();help.unmount();
+    const pageHelp = await mount(FieldHelp, {content: 'Page help', placement: 'bottom-end'});expect(ports.tooltips[1].props.teleported).toBe(true);expect(ports.tooltips[1].props.placement).toBe('bottom-end');expect(pageHelp.root.querySelector('[data-tooltip-content-port]')).toBeNull();expect(dom.document.body.querySelector('[data-tooltip-content-port]')).not.toBeNull();
+    pageHelp.props.placement = 'left';await settle();expect(ports.tooltips[1].props.placement).toBe('left');
     pageHelp.unmount();expect(dom.document.body.querySelector('[data-tooltip-content-port]')).toBeNull();
   });
   it('keeps color menu Teleports inside a closed shadow root and preserves body teleport on extension pages', async () => {
@@ -594,6 +597,8 @@ describe('shared UI actual client SFC lifecycle', () => {
     for (const value of ['default', 'emoji', 'ocean', 'minimal', 'compact', 'contrast']) {
       const chosen = skin(value);if (!chosen) continue;mounted.props.skin = chosen;await settle();expect(mounted.root.querySelector('section')!.getAttribute('data-preview-skin')).toBe(value);
     }
+    mounted.props.appDark = true;await settle();expect(mounted.root.querySelector('section')!.getAttribute('data-popup-theme')).toBe('dark');
+    mounted.props.appDark = false;mounted.props.skin = {...mounted.props.skin, toneMode: 'dark'};await settle();expect(mounted.root.querySelector('section')!.getAttribute('data-popup-theme')).toBe('dark');
     mounted.props.moduleItems = initial.moduleItems.map(item => ({...item, visible: item.id !== 'translation'}));await settle();expect(mounted.root.querySelector('[data-preview-popup-module="translation"] [data-preview-popup-module="siteRule"]')).toBeNull();
   });
   it('uses the actual drag controller with nested stop propagation, drop coordinates and scoped cleanup', async () => {
@@ -662,6 +667,30 @@ describe('shared UI actual client SFC lifecycle', () => {
     mounted.props.loadingStyle = 'dots';mounted.props.animated = false;mounted.unmount();await settle();
     expect(container.childElementCount).toBe(0);expect(indicator.isConnected).toBe(false);expect(mounted.root.childElementCount).toBe(0);
   });
+  it('renders all 24 loading style choices in TranslationLoadingStyleSettings and toggles animated and static states through real radio inputs', async () => {
+    const config = reactive({animations: true, translationLoadingStyle: 'ring' as TranslationLoadingStyle});
+    const mounted = await mount(TranslationLoadingStyleSettings, {config});
+    const radios = [...mounted.root.querySelectorAll<HTMLInputElement>('input[type="radio"][name="translation-loading-style"]')];
+    expect(radios.map(radio => radio.value)).toEqual(translationLoadingStyleChoices.map(choice => choice.value));
+    expect(mounted.root.querySelectorAll('.fluent-read-loading')).toHaveLength(translationLoadingStyleOptions.length);
+    expect(mounted.root.querySelector('[data-loading-style-choice="none"] .fluent-read-loading')).toBeNull();
+    const choose = async (value: string) => {
+      const target = radios.find(radio => radio.value === value)!;
+      target.checked = true;
+      event(target, 'change');
+      await settle();
+    };
+    await choose('rainbow');
+    expect(config).toMatchObject({animations: true, translationLoadingStyle: 'rainbow'});
+    expect(mounted.root.querySelector('[data-loading-style-choice="rainbow"]')?.classList.contains('selected')).toBe(true);
+    await choose('none');
+    expect(config).toMatchObject({animations: false, translationLoadingStyle: 'rainbow'});
+    expect([...mounted.root.querySelectorAll('.fluent-read-loading')].every(node => node.getAttribute('data-fr-motion') === 'static')).toBe(true);
+    await choose('star');
+    expect(config).toMatchObject({animations: true, translationLoadingStyle: 'star'});
+    expect([...mounted.root.querySelectorAll('.fluent-read-loading')].every(node => node.getAttribute('data-fr-motion') === 'animated')).toBe(true);
+    mounted.unmount();
+  });
   it('keeps preview sentence focus, pointer pairing, block order and dynamic appearance within the preview', async () => {
     const outside = dom.document.createElement('p');outside.textContent = 'Original host text';dom.document.body.append(outside);const update = vi.fn();
     const mounted = await mount(TranslationStylePreview, {styleClass: 'sample-style', appearanceStyle: {color: '#ff0000'}, highlightEnabled: true, initialSentence: 1,
@@ -676,13 +705,13 @@ describe('shared UI actual client SFC lifecycle', () => {
     const themes = mounted.root.querySelectorAll('[role="radio"]');event(themes[1], 'click');expect(update).toHaveBeenLastCalledWith('dark');event(themes[0], 'click');expect(update).toHaveBeenLastCalledWith('light');
     expect(outside.textContent).toBe('Original host text');expect(outside.attributes.length).toBe(0);
   });
-  it.each(['preset', 'profile'] as const)('restores unsaved sentence-highlight appearance after None and the remembered %s', async source => {
+  it.each(['preset', 'profile'] as const)('restores unsaved sentence-highlight appearance after toggling off and back on for %s', async source => {
     const media = {matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()};
     Object.defineProperty(dom.window, 'matchMedia', {configurable: true, value: () => media});
     const editedAppearance = {...DEFAULT_SENTENCE_HIGHLIGHT_APPEARANCE, backgroundColor: '#ff0000', lineThickness: 3, customCss: 'text-shadow: 0 0 1px red;'};
     const savedAppearance = {...DEFAULT_SENTENCE_HIGHLIGHT_APPEARANCE, backgroundColor: '#0000ff'};
     const mounted = await mount(SentenceHighlightStyleSettings, {config: {
-      theme: 'light', translationBeforeOriginal: false, bilingualSentenceHighlightEnabled: true,
+      theme: 'light', display: 1, translationBeforeOriginal: false, bilingualSentenceHighlightEnabled: true,
       bilingualSentenceHighlightStyle: 'rose', bilingualSentenceHighlightAppearance: editedAppearance,
       activeSentenceHighlightProfileId: source === 'profile' ? 'saved' : '',
       bilingualSentenceHighlightProfiles: [{id: 'saved', name: 'Saved style', style: 'rose', appearance: savedAppearance}],
@@ -690,23 +719,18 @@ describe('shared UI actual client SFC lifecycle', () => {
     const config = mounted.props.config;
     const rememberedAppearance = config.bilingualSentenceHighlightAppearance;
     const rememberedProfile = config.activeSentenceHighlightProfileId;
-    const none = mounted.root.querySelector('[data-highlight-style="none"]')!;
-    event(none, 'click');await settle();
+    config.bilingualSentenceHighlightEnabled = false;await settle();
     expect(config.bilingualSentenceHighlightEnabled).toBe(false);
     expect(config.bilingualSentenceHighlightAppearance).toBe(rememberedAppearance);
     expect(config.activeSentenceHighlightProfileId).toBe(rememberedProfile);
-    expect(mounted.root.querySelectorAll('.sentence-highlight-option[aria-checked="true"]')).toHaveLength(1);
-    expect(none.getAttribute('aria-checked')).toBe('true');
-    expect(mounted.root.querySelector('[data-bilingual-highlight-enabled]')!.getAttribute('data-bilingual-highlight-enabled')).toBe('false');
-    event(mounted.root.querySelector(source === 'profile' ? '[data-profile-id="saved"]' : '[data-highlight-style="rose"]')!, 'click');await settle();
-    expect(config.bilingualSentenceHighlightEnabled).toBe(true);
+    expect(mounted.root.querySelector('.sentence-highlight-settings')).toBeNull();
+    config.bilingualSentenceHighlightEnabled = true;await settle();
     expect(config.bilingualSentenceHighlightAppearance).toBe(rememberedAppearance);
     expect(config.bilingualSentenceHighlightAppearance).toEqual(editedAppearance);
     expect(config.activeSentenceHighlightProfileId).toBe(rememberedProfile);
-    expect(none.getAttribute('aria-checked')).toBe('false');
     expect(mounted.root.querySelector('[data-bilingual-highlight-enabled]')!.getAttribute('data-bilingual-highlight-enabled')).toBe('true');
-    // 关闭后改选另一个预设仍采用该预设的原貌，不携带前一套自定义颜色。
-    event(none, 'click');await settle();event(mounted.root.querySelector('[data-highlight-style="mint"]')!, 'click');await settle();
+    // 改选另一个预设仍采用该预设的原貌，不携带前一套自定义颜色。
+    event(mounted.root.querySelector('[data-highlight-style="mint"]')!, 'click');await settle();
     expect(config.bilingualSentenceHighlightEnabled).toBe(true);
     expect(config.bilingualSentenceHighlightStyle).toBe('mint');
     expect(config.bilingualSentenceHighlightAppearance).toEqual(DEFAULT_SENTENCE_HIGHLIGHT_APPEARANCE);
@@ -861,13 +885,59 @@ describe('shared UI actual client SFC lifecycle', () => {
   });
   it('projects skin previews and updates their accessible labels and tokens across every registry entry', async () => {
     const mounted = await mount(InterfaceSkinPreview, {skin: skin(), previewLabel: 'Preview'});
-    for (const chosen of interfaceSkinOptions) {mounted.props.skin = chosen;mounted.props.previewLabel = chosen.label;await settle();const section = mounted.root.querySelector('section')!;expect(section.getAttribute('data-preview-skin')).toBe(chosen.value);expect(section.getAttribute('aria-label')).toBe(chosen.label);expect(section.style.getPropertyValue('--interface-popup-width')).toBe(`${chosen.popupWidth}px`);expect(section.querySelector('.preview-popup')!.getAttribute('data-preview-skin')).toBe(chosen.value);expect(mounted.root.querySelectorAll('button,input')).toHaveLength(0);}
+    for (const chosen of interfaceSkinOptions) {mounted.props.skin = chosen;mounted.props.previewLabel = chosen.label;await settle();const section = mounted.root.querySelector('section')!;expect(section.getAttribute('data-preview-skin')).toBe(chosen.value);expect(section.getAttribute('aria-label')).toBe(chosen.label);expect(section.style.getPropertyValue('--interface-popup-width')).toBe(`${chosen.popupWidth}px`);expect(section.querySelector('.preview-popup')!.getAttribute('data-preview-skin')).toBe(chosen.value);expect(section.querySelectorAll('button,input')).toHaveLength(0);expect(mounted.root.querySelectorAll('.skin-stage-theme-switch button[data-preview-theme-btn]')).toHaveLength(3);}
   });
-  it('updates writing examples and all custom fallback notes using the actual pure preview module', async () => {
-    const mounted = await mount(WritingStylePreview, {length: 'short', style: 'auto', tone: 'natural', role: 'auto', animated: false});
-    for (const length of ['short', 'standard', 'detailed']) {mounted.props.length = length;await settle();expect([...mounted.root.querySelectorAll('.preview-body p')].map(item => item.textContent)).toEqual(writingPreviewParagraphs({length: length as any, style: 'auto', tone: 'natural', role: 'auto'}).map(item => item.text));expect(dom.frames.size).toBe(0);}
-    for (const [tone, role, note] of [['custom', 'auto', '自定义语气会'], ['natural', 'custom', '自定义角色会'], ['custom', 'custom', '自定义语气和角色会']]) {mounted.props.tone = tone;mounted.props.role = role;await settle();expect(mounted.root.textContent).toContain(note);}
-    mounted.props.referenceLabel = 'English';mounted.props.animated = true;await settle();expect(mounted.root.textContent).toContain('English');ports.locale.value = 'localized:';await settle();expect(mounted.root.querySelector('.preview-scenario')!.textContent).toContain('localized:');
+  it('handles preview status, theme switching clicks, keyboard navigation, and dark-only skin locking', async () => {
+    const updates: string[] = [];
+    const mounted = await mount(InterfaceSkinPreview, {skin: skin('swiss-minimal'), previewLabel: 'Preview', themeMode: 'auto', appDark: false, previewing: false}, {
+      listeners: {'onUpdate:themeMode': (mode: string) => {updates.push(mode); mounted.props.themeMode = mode;}},
+    });
+    const status = () => mounted.root.querySelector('.skin-stage-status')!;
+    const section = () => mounted.root.querySelector('section')!;
+    const switcher = () => mounted.root.querySelector('.skin-stage-theme-switch')!;
+    const btn = (mode: string) => mounted.root.querySelector<HTMLButtonElement>(`[data-preview-theme-btn="${mode}"]`)!;
+    expect(status().textContent).toContain('settings.interface.skinStudio.applied');
+    expect(section().getAttribute('data-popup-theme')).toBe('light');
+
+    mounted.props.previewing = true; mounted.props.appDark = true; await settle();
+    expect(status().textContent).toContain('settings.interface.skinStudio.previewing');
+    expect(section().getAttribute('data-popup-theme')).toBe('dark');
+
+    event(btn('light'), 'click'); await settle();
+    expect(section().getAttribute('data-popup-theme')).toBe('light');
+    event(btn('dark'), 'click'); await settle();
+    expect(section().getAttribute('data-popup-theme')).toBe('dark');
+    event(btn('auto'), 'click'); await settle();
+    expect(updates).toEqual(['light', 'dark', 'auto']);
+
+    for (const [k, expected] of [['ArrowRight', 'light'], ['ArrowDown', 'dark'], ['ArrowLeft', 'light'], ['ArrowUp', 'auto'], ['End', 'dark'], ['Home', 'auto']] as const) {
+      const pressed = key(switcher(), k); await settle();
+      expect(pressed.defaultPrevented).toBe(true);
+      expect(mounted.props.themeMode).toBe(expected);
+      expect(dom.document.activeElement).toBe(btn(expected));
+    }
+    const ignored = key(switcher(), 'Tab'); expect(ignored.defaultPrevented).toBe(false);
+
+    updates.length = 0;
+    mounted.props.skin = skin('blueprint'); await settle();
+    expect(section().getAttribute('data-popup-theme')).toBe('dark');
+    expect(btn('auto').disabled).toBe(true);
+    expect(btn('light').disabled).toBe(true);
+    for (const mode of ['auto', 'light', 'dark']) {event(btn(mode), 'click');}
+    expect(key(switcher(), 'ArrowRight').defaultPrevented).toBe(false);
+    expect(updates).toEqual([]);
+  });
+  it('previews the compact coffee and sidebar icons in their real order when the browser supports a sidebar', async () => {
+    sidebarPreview.available = true;
+    const supported = await mount(InterfaceSkinPreview, {skin: skin(), previewLabel: 'Preview'});
+    const actions = [...supported.root.querySelectorAll('.preview-header-actions > span')];
+    expect(actions).toHaveLength(3);
+    expect(actions[0].textContent).toBe('');expect(actions[0].querySelector('svg')).not.toBeNull();
+    expect(actions[1].textContent).toBe('');expect(actions[1].querySelector('svg rect')).not.toBeNull();
+    expect(actions[2].textContent).toContain('设置');
+    sidebarPreview.available = false;
+    const unsupported = await mount(InterfaceSkinPreview, {skin: skin(), previewLabel: 'Preview'});
+    expect(unsupported.root.querySelectorAll('.preview-header-actions > span')).toHaveLength(2);
   });
 });
 

@@ -412,8 +412,13 @@ describe('dynamic protection regressions', () => {
         expect((root.querySelector('p') as HTMLElement).style.fontFamily).toBe(READING_APPEARANCE_FONT);
         expect((root.querySelector('span') as HTMLElement).hasAttribute('style')).toBe(false);
         expect(f.observers[0].roots).toContain(root);
-        host.remove(); f.mutate(); controller.dispose();
+        f.mutate();
+        expect(f.observers[0].roots).toContain(root);
+        expect((root.querySelector('p') as HTMLElement).style.fontFamily).toBe(READING_APPEARANCE_FONT);
+        host.remove(); f.mutate();
+        expect(f.observers[0].roots).not.toContain(root);
         expect((root.querySelector('p') as HTMLElement).style.fontFamily).toBeFalsy();
+        controller.dispose();
     });
 
 });

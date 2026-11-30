@@ -54,13 +54,19 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
             names: ['TRANSLATION_STYLE_PRESETS', 'TRANSLATION_STYLE_LEGACY_GROUPS', 'TRANSLATION_STYLE_CATEGORIES'],
         });
         targets.set(normalizePath(resolve(root, 'src/core/harness/promptLocales.ts')), {names: ['HARNESS_TRANSLATED_PROMPTS']});
-        targets.set(normalizePath(resolve(root, 'src/core/config/catalog.ts')), {
-            names: ['localizedTargetLanguageLabels', 'multilingualTargetLanguageLabels', 'englishTargetLanguageLabels', 'currentModelIds', 'cloudCredentialLabels'],
+        targets.set(normalizePath(resolve(root, 'src/core/config/catalog/targetLanguageLabels.ts')), {
+            names: ['localizedTargetLanguageLabels', 'multilingualTargetLanguageLabels', 'englishTargetLanguageLabels'],
         });
+        targets.set(normalizePath(resolve(root, 'src/core/config/catalog/models.ts')), {names: ['currentModelIds']});
+        targets.set(normalizePath(resolve(root, 'src/core/config/catalog/services.ts')), {names: ['cloudCredentialLabels']});
         targets.set(normalizePath(resolve(root, 'src/core/config/featureServices.ts')), {names: ['featureServiceDefinitions']});
         targets.set(normalizePath(resolve(root, 'src/core/glossary/builtins.ts')), {names: ['BUILTIN_GLOSSARIES']});
         targets.set(normalizePath(resolve(root, 'src/core/config/videoSubtitleAppearance.ts')), {names: ['VIDEO_SUBTITLE_SKINS']});
         targets.set(normalizePath(resolve(root, 'src/features/settings/model/chromeTranslationPreparation.ts')), {names: ['TEST_SAMPLES']});
+        targets.set(normalizePath(resolve(root, 'src/core/i18n/messages/privacyProtection.ts')), {
+            names: ['privacyProtectionChineseMessages', 'privacyProtectionEnglishMessages', 'privacyProtectionMessages'],
+            sharedLocale: {table: 'privacyProtectionMessages', key: 'zh-CN', reference: 'privacyProtectionChineseMessages'},
+        });
         targets.set(normalizePath(resolve(root, 'src/core/i18n/messages/aiRequestTimeout.ts')), {
             names: ['aiRequestTimeoutChineseMessages', 'aiRequestTimeoutMessages'],
             sharedLocale: {table: 'aiRequestTimeoutMessages', key: 'zh-CN', reference: 'aiRequestTimeoutChineseMessages'},
@@ -134,13 +140,14 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
         async load(id) {
             if (!groupEnabled || id !== virtualId) return null;
             for (const [path, target] of targets) if (target.names.some(name => groupedNames.has(name))) this.addWatchFile(path);
-            const input = Buffer.from(JSON.stringify(groupValues.map(value => JSON.stringify(value))));
+            // JSON.stringify 会转义值中的换行；每行保存一个值，省去字符串的二次转义。
+            const input = Buffer.from(groupValues.map(value => JSON.stringify(value)).join('\n'));
             const bytes = await gzipLargeStandaloneUserscriptData(input, root);
             const encoded = encodeUserscriptDataCompact(bytes);
             return "import {inflateWithPako} from '@/userscript/pakoRuntime';\n"
                 + "import {decodeUserscriptData} from '@/userscript/dataEncoding';\n"
                 + 'let values;\n'
-                + `export function getSettingsData(index) { values ||= JSON.parse(inflateWithPako(decodeUserscriptData(${JSON.stringify(encoded)}))); return JSON.parse(values[index]); }`;
+                + `export function getSettingsData(index) { values ||= inflateWithPako(decodeUserscriptData(${JSON.stringify(encoded)})).split("\\n"); return JSON.parse(values[index]); }`;
         },
         transform(code, id) {
             const target = targets.get(normalizePath(id.split('?')[0]));

@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/xVideoSubtitleData.ts
  * 文件职责：解析 X 原生 WebVTT/HLS 字幕与时间线中的已公开视频资源，保留字幕与媒体共享的真实时间基准。
- * 主要内容：解析字幕文本、语言 playlist 与 MPEGTS 映射；从有界 video_info 提取同站媒体地址，并验证桥接消息、页面归属和字幕加载条件。
+ * 主要内容：解析字幕文本、语言 playlist 与 MPEGTS 映射；从有界 video_info 提取同站媒体地址并保留推文 ID 关联，扩展时间线/详情/社区等 GraphQL 操作识别与同站 SPA 页面归属判断，并验证桥接消息与字幕加载条件。
  * 模块边界：仅转换传入的文本和 URL，不发起网络请求、不选择播放器、不改变字幕显示时间。
  */
 import type { VideoSubtitleCue } from './youtubeSubtitleData';
@@ -20,10 +20,44 @@ export interface ParsedXSubtitleResource {
 
 const MAX_SUBTITLE_SOURCE_LENGTH = 1_000_000;
 const MAX_RESOURCE_URL_LENGTH = 8_192;
+const MAX_METADATA_DFS_VISITED = 80_000;
+const X_TWEET_ID_PATTERN = /^\d{5,24}$/;
+const X_HOST_PATTERN = /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/i;
+const X_GRAPHQL_VIDEO_METADATA_PATH = /^\/i\/api\/graphql\/[^/]+\/(?:TweetDetail|TweetResultByRestId|TweetResultsByRestIds|HomeTimeline|HomeLatestTimeline|UserTweets|UserTweetsAndReplies|UserMedia|UserHighlightsTweets|Likes|SearchTimeline|Bookmarks|ListLatestTweetsTimeline|ExplorePage|GenericTimelineById|CommunityTweetsTimeline|CommunityMediaTimeline|FocalTweet|ImmersiveMedia|VideoTimeline|TopicLandingPage)$/;
 export const X_VIDEO_MEDIA_RESOURCES_MESSAGE = 'fluent-read-x-video-media-resources';
-export interface XVideoMediaVariant {url: string; bitrate?: number}
+export interface XVideoMediaVariant {url: string; bitrate?: number; tweetId?: string}
 export type ParsedXVideoBridgeMessage = {kind: 'media'; variants: XVideoMediaVariant[]}
   | {kind: 'subtitle'; url: string; responseText: string; loadCaptions: boolean};
+
+/** X 为单页应用，时间线/帖子切换不应丢弃同源公开媒体元数据与回放缓存。 */
+export function isSameXVideoPage(left: string, right: string): boolean {
+  try {
+    const a = new URL(left);
+    const b = new URL(right);
+    return a.protocol === 'https:' && b.protocol === 'https:'
+      && X_HOST_PATTERN.test(a.hostname) && X_HOST_PATTERN.test(b.hostname)
+      && a.origin === b.origin;
+  } catch { return false; }
+}
+
+function extractRecordTweetId(record: Record<string, unknown>, fallback?: string): string | undefined {
+  if (typeof record.expanded_url === 'string') {
+    const match = record.expanded_url.match(/\/status\/(\d{5,24})(?:\/|$)/);
+    if (match) return match[1];
+  }
+  if (typeof record.source_status_id_str === 'string' && X_TWEET_ID_PATTERN.test(record.source_status_id_str)) {
+    return record.source_status_id_str;
+  }
+  if (typeof record.rest_id === 'string' && X_TWEET_ID_PATTERN.test(record.rest_id)
+    && (record.legacy !== undefined || record.__typename === 'Tweet' || record.core !== undefined)) {
+    return record.rest_id;
+  }
+  if (typeof record.id_str === 'string' && X_TWEET_ID_PATTERN.test(record.id_str)
+    && (record.extended_entities !== undefined || record.entities !== undefined || record.full_text !== undefined)) {
+    return record.id_str;
+  }
+  return fallback;
+}
 
 /** 信任边界在浏览器 runtime；这里只验证桥接数据，并通过纯上下文端口判断页面/媒体归属。 */
 export function parseXVideoBridgeMessage(input: unknown, context: {
@@ -43,10 +77,11 @@ export function parseXVideoBridgeMessage(input: unknown, context: {
     const variants: XVideoMediaVariant[] = [];
     for (const value of values) {
       if (!value || typeof value !== 'object') continue;
-      const variant = value as {url?: unknown; bitrate?: unknown};
+      const variant = value as {url?: unknown; bitrate?: unknown; tweetId?: unknown};
       if (!isXVideoMediaVariantUrl(variant.url)) continue;
       const bitrate = typeof variant.bitrate === 'number' && Number.isFinite(variant.bitrate) && variant.bitrate > 0 ? variant.bitrate : undefined;
-      variants.push({url: variant.url, ...(bitrate ? {bitrate} : {})});
+      const tweetId = typeof variant.tweetId === 'string' && X_TWEET_ID_PATTERN.test(variant.tweetId) ? variant.tweetId : undefined;
+      variants.push({url: variant.url, ...(bitrate ? {bitrate} : {}), ...(tweetId ? {tweetId} : {})});
     }
     return {kind: 'media', variants};
   }
@@ -65,9 +100,9 @@ export function isXVideoMetadataUrl(value: string, pageHref: string): boolean {
   try {
     const page = new URL(pageHref);
     const url = new URL(value, pageHref);
-    const isX = (host: string) => host === 'x.com' || host === 'twitter.com' || host === 'www.x.com' || host === 'www.twitter.com';
-    return page.protocol === 'https:' && isX(page.hostname) && url.protocol === 'https:' && isX(url.hostname)
-      && /^\/i\/api\/graphql\/[^/]+\/(?:TweetDetail|TweetResultByRestId|HomeTimeline|HomeLatestTimeline|UserTweets|UserTweetsAndReplies|UserMedia|SearchTimeline|Bookmarks|ListLatestTweetsTimeline)$/.test(url.pathname);
+    return page.protocol === 'https:' && X_HOST_PATTERN.test(page.hostname)
+      && url.protocol === 'https:' && X_HOST_PATTERN.test(url.hostname)
+      && X_GRAPHQL_VIDEO_METADATA_PATH.test(url.pathname);
   } catch { return false; }
 }
 
@@ -81,19 +116,21 @@ export function isXVideoMediaVariantUrl(value: unknown): value is string {
   } catch { return false; }
 }
 
-/** video_info 可在多种 GraphQL 包装下；只输出 URL/码率，不把原 JSON 带出 MAIN world。 */
+/** video_info 可在多种 GraphQL 包装下；只输出 URL/码率/推文 ID，不把原 JSON 带出 MAIN world。 */
 export function parseXVideoMediaVariants(text: unknown): XVideoMediaVariant[] {
   if (typeof text !== 'string' || text.length > 2_000_000) return [];
   let root: unknown;
   try { root = JSON.parse(text); } catch { return []; }
-  const pending: unknown[] = [root];
+  const pending: Array<{node: unknown; tweetId?: string}> = [{node: root}];
   const variants = new Map<string, XVideoMediaVariant>();
   let visited = 0;
-  while (pending.length && visited < 20_000 && variants.size < 96) {
-    const value = pending.pop();
+  while (pending.length && visited < MAX_METADATA_DFS_VISITED && variants.size < 96) {
+    const current = pending.pop()!;
+    const value = current.node;
     visited += 1;
     if (!value || typeof value !== 'object') continue;
     const record = value as Record<string, unknown>;
+    const tweetId = extractRecordTweetId(record, current.tweetId);
     const info = record.video_info;
     if (info && typeof info === 'object' && Array.isArray((info as {variants?: unknown}).variants)) {
       for (const variant of (info as {variants: unknown[]}).variants.slice(0, 12)) {
@@ -102,12 +139,12 @@ export function parseXVideoMediaVariants(text: unknown): XVideoMediaVariant[] {
         const entry = variant as {url?: unknown; content_type?: unknown; bitrate?: unknown};
         if (!isXVideoMediaVariantUrl(entry.url) || !['application/x-mpegURL', 'application/vnd.apple.mpegurl', 'video/mp4'].includes(String(entry.content_type))) continue;
         const bitrate = typeof entry.bitrate === 'number' && Number.isFinite(entry.bitrate) && entry.bitrate > 0 ? entry.bitrate : undefined;
-        variants.set(entry.url, {url: entry.url, ...(bitrate ? {bitrate} : {})});
+        variants.set(entry.url, {url: entry.url, ...(bitrate ? {bitrate} : {}), ...(tweetId ? {tweetId} : {})});
       }
     }
     for (const [key, child] of Object.entries(record)) {
       if (key === 'video_info') continue;
-      if (child && typeof child === 'object' && pending.length < 20_000) pending.push(child);
+      if (child && typeof child === 'object' && pending.length < MAX_METADATA_DFS_VISITED) pending.push({node: child, tweetId});
     }
   }
   return [...variants.values()];

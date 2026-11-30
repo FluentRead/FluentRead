@@ -1,17 +1,19 @@
 <!--
  @file src/app/popup/PopupApp.vue
+ 默认布局：以原有玫红配色和独立卡片组织语言、服务与翻译，各控件使用固定槽位；完整服务名和局部翻译用途可由悬停或聚焦查看。
+ 服务启用：默认服务提示和功能选择同步用户关闭状态，具体候选与旧选择保护由 PopupServices 执行。
  文件职责：实现浏览器 Popup 的主交互界面，连接当前标签页状态、翻译配置、可插拔皮肤、功能抽屉和高频操作，让现场开关与显示操作保持简短，将长期偏好引导到对应设置页，并为从划词抽屉打开的设置保留明确返回原网页的入口。
- 主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的双语/仅译文图标与网站规则同行，两种按钮共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域，内部图标在悬停和键盘聚焦时缓慢单次摇摆并遵循动画偏好，停留后显示可用 Escape 关闭的官网提示；复用真实全文完成状态呈现首次翻译指引和就地自助诊断，配置修复定位当前服务，本地报告由用户预览并手动导出；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并呈现保存忙碌、暂停与失败反馈；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
- 信息层级：服务摘要只保留当前服务与模型；悬停和划词的快捷开关与标题同排，独立快捷方案的作用范围仍明确说明，圈选快捷键只在操作示意中展示。
- 缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待，超时恢复按钮并提示结果未确认，后台确认清除但页面仍同步时展示中性状态；全局暂停不取消清理，旧回复不能覆盖新请求。
- 侧边栏入口：支持的浏览器提供直接粘贴文本翻译的原生面板，点击时同步调用 open 保留用户手势，成功后关闭弹窗；失败保留入口与重试提示，不把原文保存到配置。
+ 主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的双语/仅译文图标与网站规则同行，两种按钮共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域，内部图标在悬停和键盘聚焦时缓慢单次摇摆并遵循动画偏好，停留后显示可用 Escape 关闭的官网提示；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
+ 信息层级：服务摘要左侧保留网页默认服务与配置模型，右侧叠放所有已分配的去重服务图标（最多 4 个槽位，超出以 +N 表示），悬停提示同步列出全部已分配服务；悬停和划词的快捷开关与标题同排，独立快捷方案的作用范围仍明确说明，圈选快捷键只在操作示意中展示。
+ 缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待，超时恢复按钮，后台完成或失败后恢复按钮状态，不在翻译卡片增加提示行；全局暂停不取消清理，旧回复不能覆盖新请求。
+ 顶部入口：赞赏使用带提示的咖啡图标；支持的浏览器在其右侧提供带悬停和键盘提示的侧边栏图标，按配置从当前标签页或窗口打开 Chromium 面板，Firefox 直接使用原生侧栏；保留打开所需的用户手势，成功后关闭弹窗，失败保留重试入口。
  模块边界：组件编排 UI、浏览器导航事件与生命周期；页内面板通过授权来源固定发起网页，页面消息归属由 pageActions 管理，不实现翻译 provider、缓存存储或 content 挂载；公共配置由 services/config 管理；配置草稿复用共享编辑会话，保留 post 合并和关闭补丁交接。
 -->
 <!-- Popup 页面归 app 层所有；WXT 入口只负责调用挂载函数。 -->
 <template>
   <main
     class="popup-shell"
-    :class="{ 'config-loading': !hydrated, 'language-onboarding-shell': showLanguageOnboarding }"
+    :class="{ 'config-loading': !hydrated, 'language-onboarding-shell': showLanguageOnboarding, 'default-skin': config.interfaceSkin === 'default' }"
     :aria-busy="!hydrated"
     :data-config-ready="hydrated ? 'true' : 'false'"
     :data-interface-skin="config.interfaceSkin"
@@ -57,20 +59,32 @@
             :aria-label="t('options.aboutWebsite')"
             :data-animated="config.animations"
           >
-            <img src="/icon/128.png" alt="" />
+            <PopupBrandIcon :skin="config.interfaceSkin" src="/icon/128.png" />
           </a>
         </ElTooltip>
-        <div>
+        <div class="brand-copy">
           <strong>流畅阅读</strong>
-          <small class="brand-version" data-testid="popup-version">v{{ version }}</small>
-          <small v-if="!config.on">{{ t('popup.heroDisabled') }}</small>
+          <small class="brand-version" data-testid="popup-version" :title="!config.on ? t('popup.heroDisabled') : undefined"
+            >v{{ version }}<template v-if="!config.on"> · {{ t('popup.heroDisabled') }}</template></small>
         </div>
       </div>
       <div class="header-actions">
-        <button ref="donationTrigger" class="donation-button" type="button" :title="t('popup.donationTitle')" :aria-label="t('popup.donationTitle')" :onClick="donationActions.open">
-          <Coffee />
-          <span>{{ t('popup.donationButton') }}</span>
-        </button>
+        <ElTooltip :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+          :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
+          <template #content><span class="translation-tool-tooltip-copy">{{ t('popup.donationTitle') }}</span></template>
+          <button ref="donationTrigger" class="donation-button" type="button" :aria-label="t('popup.donationTitle')" :onClick="donationActions.open">
+            <Coffee />
+          </button>
+        </ElTooltip>
+        <ElTooltip v-if="sidepanelAvailable" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+          :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
+          <template #content><span class="translation-tool-tooltip-copy">{{ t('sidepanel.title') }}</span></template>
+          <button class="sidebar-translation-entry" type="button" data-testid="sidebar-translation"
+            :aria-label="t('sidepanel.title')" :aria-busy="sidepanelOpening"
+            :disabled="sidepanelOpening || !sidepanelTargetReady" :onClick="popupActions.sidebar">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M12.5 3.5v13M5.5 8h4M5.5 11h4"/></svg>
+          </button>
+        </ElTooltip>
         <button class="settings-button" type="button" title="完整设置" aria-label="打开完整设置" :onClick="popupActions.settings">
           <Setting />
           <span>设置</span>
@@ -125,64 +139,68 @@
       <div class="language-pair">
         <label>
           <span>源语言</span>
-          <PopupLanguageSelect aria-label="源语言" source v-model="config.from" :disabled="!config.on" />
+          <PopupLanguageSelect aria-label="源语言" source v-model="config.from" :disabled="!config.on" :single-line="config.interfaceSkin === 'default'" />
         </label>
         <span class="arrow">→</span>
         <label>
           <span>目标语言</span>
-          <PopupLanguageSelect aria-label="目标语言" v-model="config.to" :disabled="!config.on" />
+          <PopupLanguageSelect aria-label="目标语言" v-model="config.to" :disabled="!config.on" :single-line="config.interfaceSkin === 'default'" />
         </label>
       </div>
 
-      <button class="provider-summary" type="button" data-testid="popup-feature-services" data-i18n-ignore
-        :aria-label="providerSummaryLabel" :title="providerSummaryTitle" aria-haspopup="dialog"
-        :aria-expanded="drawerVisible && activeDrawer === 'services'" :onClick="popupActions.services">
-        <span class="provider-summary-copy">
-          <span class="provider-summary-heading"><small>{{ t('popup.providers.title') }}</small><strong>{{ providerLabel(config.service) }}</strong></span>
-          <small v-if="providerSummaryModel" class="provider-summary-model" :title="providerSummaryModelLabel">{{ providerSummaryModel }}</small>
-        </span>
-        <span class="provider-summary-icons" aria-hidden="true">
-          <span class="provider-avatar">
-            <ServiceIcon :service="config.service" :label="providerLabel(config.service)" size="small" />
-          </span>
-          <span class="provider-summary-chevron">›</span>
-        </span>
-      </button>
-      <div v-if="credentialWarning" class="credential-warning" role="alert">
-        <span><strong>配置提醒</strong>{{ credentialWarning }}</span>
-        <button type="button" :onClick="popupActions.serviceSettings">去设置</button>
+      <div class="provider-strip" :class="{'needs-credentials': Boolean(credentialWarning)}">
+        <ElTooltip :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="400" :hide-after="0"
+          :persistent="false" :show-arrow="false" :enterable="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible"
+          placement="top" effect="light" popper-class="translation-tool-tooltip">
+          <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ providerSummaryTitle }}</span></template>
+          <button class="provider-summary" type="button" data-testid="popup-feature-services" data-i18n-ignore
+            :aria-label="providerSummaryLabel" :aria-description="providerSummaryHelp" aria-haspopup="dialog"
+            :aria-expanded="drawerVisible && activeDrawer === 'services'" :onClick="popupActions.services">
+            <span class="provider-summary-copy">
+              <span class="provider-summary-heading"><small>{{ t('popup.providers.title') }}</small><strong>{{ providerLabel(config.service) }}</strong></span>
+              <small v-if="providerSummaryModel" class="provider-summary-model">{{ providerSummaryModel }}</small>
+            </span>
+            <span class="provider-summary-icons" aria-hidden="true">
+              <span v-for="service in visibleAssignedProviders" :key="service" class="provider-avatar">
+                <ServiceIcon :service="service" :label="providerLabel(service)" size="small" />
+              </span>
+              <span v-if="overflowProviderCount > 0" class="provider-avatar provider-overflow">+{{ overflowProviderCount }}</span>
+              <span class="provider-summary-chevron">›</span>
+            </span>
+          </button>
+        </ElTooltip>
+        <div v-if="credentialWarning" class="credential-warning" role="alert">
+          <span><strong>配置提醒</strong>{{ credentialWarning }}</span>
+          <button type="button" :title="translateLegacy(credentialWarning)"
+            :aria-label="`${translateLegacy('去设置')} · ${translateLegacy(credentialWarning)}`"
+            :onClick="popupActions.serviceSettings"><span>去设置</span></button>
+        </div>
       </div>
       <p v-if="safariFreePool" class="safari-free-pool-note" data-testid="safari-free-pool" role="status">
         {{ t('safari.freePool.policy') }} · {{ freePoolStatus }}
       </p>
 
-      <div class="translate-action">
+      <div class="translate-action" :class="{'has-section-translation': !isThunderbird && !currentPdfSource, 'is-translated': pageTranslated}">
         <button class="translate-button" :class="{ translated: pageTranslated }" type="button"
-          data-testid="page-translation" :aria-pressed="pageTranslated" :aria-busy="translating"
+          data-testid="page-translation" :aria-pressed="pageTranslated" :aria-busy="translationInProgress"
           :aria-label="pageTranslationLabel" :title="pageTranslationTitle"
           :disabled="!config.on || currentSiteExtensionDisabled || translating || pageState.savingRule || (!pageTranslated && !currentPdfSource && safariFreePool && (freePoolLoading || freePoolBusy))" :onClick="pageButtons.toggle">
-          <span v-if="translating" class="spinner" aria-hidden="true" />
+          <span v-if="translationInProgress" class="spinner" aria-hidden="true" />
           <span class="translate-label">{{ pageTranslationButtonLabel }}</span>
         </button>
-        <button v-if="!isThunderbird && !currentPdfSource" class="section-translate-button" type="button" data-testid="section-translation"
-          :disabled="!config.on || currentSiteExtensionDisabled || translating || pageState.savingRule || (safariFreePool && (freePoolLoading || freePoolBusy))" :aria-label="sectionTranslationLabel" :title="sectionTranslationLabel"
-          :onClick="pageButtons.section">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M10 10l7 2.6-3 1.1-1.1 3z" /></svg>
-          <span>{{ t('popup.sectionTranslation') }}</span>
-        </button>
+        <ElTooltip v-if="!isThunderbird && !currentPdfSource" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="400" :hide-after="0"
+          :persistent="false" :show-arrow="false" :enterable="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible"
+          placement="top" effect="light" popper-class="translation-tool-tooltip">
+          <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ sectionTranslationLabel }}</span></template>
+          <button class="section-translate-button" type="button" data-testid="section-translation"
+            :disabled="!config.on || currentSiteExtensionDisabled || translating || pageState.savingRule || (safariFreePool && (freePoolLoading || freePoolBusy))"
+            :aria-label="sectionTranslationLabel" :onClick="pageButtons.section">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M10 10l7 2.6-3 1.1-1.1 3z" /></svg>
+            <span>{{ t('popup.sectionTranslation') }}</span>
+          </button>
+        </ElTooltip>
+        <DiagnosticNotice v-if="pageDiagnostic" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
       </div>
-
-      <button v-if="sidepanelAvailable" class="sidebar-translation-entry" type="button" data-testid="sidebar-translation"
-        :aria-busy="sidepanelOpening" :disabled="sidepanelOpening || (browserCapabilities.browser !== 'firefox' && pageState.windowId === undefined)" :onClick="popupActions.sidebar">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M12.5 3.5v13M5.5 8h4M5.5 11h4"/></svg>
-        <span>{{ t('sidepanel.title') }}</span><span aria-hidden="true">›</span>
-      </button>
-
-      <template v-if="!pageDiagnostic">
-        <p v-if="pageResultStatus === 'translating'" class="first-use-hint" role="status" data-i18n-ignore>{{ diagnosticUi('first-use-translating') }}</p>
-        <p v-else-if="pageResultStatus === 'translated'" class="first-use-hint" role="status" data-i18n-ignore>{{ diagnosticUi('first-use-ready') }}</p>
-        <p v-else-if="config.count === 0 && config.on && !currentSiteExtensionDisabled && !credentialWarning" class="first-use-hint" data-testid="first-translation-hint" data-i18n-ignore>{{ diagnosticUi('first-use-start') }}</p>
-      </template>
 
       <div class="translation-meta">
         <PopupSiteRule
@@ -192,7 +210,6 @@
         :onSetExtensionDisabled="pageButtons.disabled"
         />
         <div :ref="setPageFontFocusAnchor" class="translation-tools" tabindex="-1">
-          <DiagnosticNotice v-if="pageDiagnostic" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
           <span class="display-mode-slot" :class="{'with-page-font': pageFontEntryVisible}" data-i18n-ignore>
             <ElTooltip v-if="pageFontEntryVisible" :ref="setPageFontTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
               :persistent="false" :show-arrow="false" :disabled="!pageFontContext.active.value || drawerVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip page-font-tooltip">
@@ -239,8 +256,6 @@
         <button class="page-font-retry" type="button" data-testid="page-font-retry" :aria-label="t('popup.pageFont.retryAction')"
           :disabled="pageFontButton.disabled" :onClick="retryPageFont">{{ t('popup.pageFont.retry') }}</button>
       </div>
-
-      <p v-if="notice" class="notice" :class="noticeType" :role="noticeType === 'error' ? 'alert' : 'status'" :aria-live="noticeType === 'error' ? 'assertive' : 'polite'">{{ notice }}</p>
     </section>
 
     <PopupSiteRule
@@ -289,13 +304,14 @@
       data-popup-module="footer"
       :data-popup-module-last="lastVisiblePopupModule === 'footer'"
     >
-      <span class="popup-translation-count" data-i18n-ignore>{{ t('popup.translationCount', {count: config.count}) }}</span>
+      <span class="popup-translation-count" :title="t('popup.translationCount', {count: config.count})" data-i18n-ignore>{{ t('popup.translationCount', {count: config.count}) }}</span>
       <a
         class="opensource-link"
         href="https://github.com/Bistutu/FluentRead"
         target="_blank"
         rel="noreferrer"
         aria-label="在 GitHub 查看流畅阅读开源项目"
+        :title="t('popup.openSourceProject')"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 .3a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.26c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.74.08-.74 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5.99.11-.77.42-1.3.76-1.6-2.67-.3-5.47-1.34-5.47-5.95 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.87.12 3.17.77.84 1.24 1.91 1.24 3.22 0 4.62-2.81 5.65-5.49 5.95.43.37.81 1.1.81 2.22v3.29c0 .32.22.69.83.57A12 12 0 0 0 12 .3" />
@@ -303,7 +319,7 @@
         <span>开源项目</span>
         <span class="external-mark" aria-hidden="true">↗</span>
       </a>
-      <button type="button" :disabled="clearingCache" :onClick="popupActions.cache">{{ clearingCache ? '清理中…' : '清除缓存' }}</button>
+      <button type="button" :disabled="clearingCache" :title="translateLegacy(clearingCache ? '清理中…' : '清除缓存')" :onClick="popupActions.cache">{{ clearingCache ? '清理中…' : '清除缓存' }}</button>
     </footer>
     </template>
 
@@ -315,6 +331,7 @@
       size="auto"
       :with-header="false"
       :append-to-body="true"
+      :close-on-press-escape="false"
       modal-class="popup-drawer-modal"
       class="popup-drawer"
       :class="{ 'popup-quick-drawer': ['hover', 'selection', 'image'].includes(activeDrawer), 'popup-services-drawer': activeDrawer === 'services' }"
@@ -467,7 +484,7 @@
 import {ElTooltip, type TooltipInstance} from 'element-plus/es/components/tooltip/index';
 import PopupLanguageSelect from './PopupLanguageSelect.vue';
 import DiagnosticNotice from '@/src/features/self-help/ui/DiagnosticNotice.vue';
-import {getDiagnosticUiText, diagnoseFailure, normalizeDiagnostic, type Diagnostic, type DiagnosticAction, type DiagnosticUiTextKey} from '@/src/services/diagnostics';
+import {diagnoseFailure, normalizeDiagnostic, type Diagnostic, type DiagnosticAction} from '@/src/services/diagnostics';
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
 
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRefs, watch } from 'vue';
@@ -481,6 +498,7 @@ import {
   subscribeConfig,
 } from '@/src/services/config/store';
 import { Setting } from '@element-plus/icons-vue';
+import PopupBrandIcon from '@/src/ui/components/PopupBrandIcon.vue';
 import {getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 import {normalizeConfig} from '@/src/core/config/model';
 import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
@@ -505,6 +523,7 @@ import {
   withCustomOpenAIServiceOptions,
 } from '@/src/core/config/customOpenAI';
 import {withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
+import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
 import { getMissingCredentialMessage } from '@/src/core/config/validation';
 import {
   interfaceSkinUsesContentHeight,
@@ -520,7 +539,7 @@ import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {waitForSettingsTask} from '@/src/features/settings/model/taskWait';
 import {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';
-import {applyInterfaceFont, applyInterfaceSkin} from '@/src/ui/interfaceAppearance';
+import {applyInterfaceFont, applyInterfaceSkin, persistPopupStartupAppearance} from '@/src/ui/interfaceAppearance';
 import { requestTranslationCacheClear } from './cache';
 import {TranslationCacheRequestTimeoutError} from '@/src/services/translation/cacheRequest';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
@@ -528,6 +547,7 @@ import {popupQuickFeatureIconPaths, popupQuickFeatureIconTones, type PopupQuickF
 import {useUiI18n} from '@/src/ui/i18n';
 import PopupSiteRule from './PopupSiteRule.vue';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
+import {isBrowserTabId} from '@/src/platform/browser/ids';
 import {canOpenTranslationSidepanel, openTranslationSidepanel} from '@/src/platform/browser/translationSidepanel';
 import {readFreePoolAccess, requestFreeProviderAccess, subscribeFreeProviderAccessChanges, type FreePoolAccess} from '@/src/platform/browser/freeProviderPermissions';
 import {FREE_TRANSLATION_PROVIDERS} from '@/src/core/config/freeTranslation';
@@ -565,11 +585,7 @@ const setPageFontFocusAnchor = (element: unknown) => {pageFontFocusAnchor.value 
 const setDisplayModeTooltip = (tooltip: unknown) => {displayModeTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const ElDrawer = defineAsyncComponent(() => import('./PopupDrawer'));
 const UiLanguageOnboarding = defineAsyncComponent(() => import('@/src/ui/components/UiLanguageOnboarding.vue'));
-const {language, bundleRevision, t, translateLegacy} = useUiI18n();
-function diagnosticUi(key: DiagnosticUiTextKey): string {
-  void bundleRevision.value;
-  return getDiagnosticUiText(key, config.value.uiLanguage);
-}
+const {language, t, translateLegacy} = useUiI18n();
 const version = browser.runtime.getManifest().version;
 // composition root 已等待配置服务；首次渲染直接使用完整快照，不能先暴露默认布局。
 const config = ref(normalizeConfig(runtimeConfig));
@@ -577,7 +593,7 @@ const onboardingLanguage = ref<UiLanguage>('zh-CN');
 const drawerVisible = ref(false);
 const drawerMounted = ref(false);
 const drawerSurface = shallowRef<HTMLElement | null>(null);
-const servicesPanel = shallowRef<{revealFocusedSearch: (current: () => boolean) => void} | null>(null);
+const servicesPanel = shallowRef<InstanceType<typeof PopupServices> | null>(null);
 let releaseDrawerViewport: (() => void) | undefined;
 const activeDrawer = ref<DrawerName>('hover');
 const pageState = reactive<PopupPageState>({tabId: null, url: '', domain: '', translated: false, busy: false, savingRule: false});
@@ -593,6 +609,7 @@ const donationCard = shallowRef<HTMLElement | null>(null);
 const donationTrigger = shallowRef<HTMLButtonElement | null>(null);
 const pageDiagnostic = shallowRef<Diagnostic>();
 const pageResultStatus = ref<TranslationToolbarStatus>('idle');
+const translationInProgress = computed(() => translating.value || pageResultStatus.value === 'translating');
 function readPageResult(value: unknown) {
   const response = value as {isTranslated?: unknown; toolbarStatus?: unknown; diagnostic?: unknown} | undefined;
   pageResultStatus.value = normalizeTranslationToolbarStatus(response?.toolbarStatus);
@@ -600,7 +617,7 @@ function readPageResult(value: unknown) {
   if (pageResultStatus.value === 'error' && !pageDiagnostic.value) pageDiagnostic.value = diagnoseFailure(undefined);
 }
 const notice = ref('');
-const noticeType = ref<'success' | 'error' | 'pending'>('success');
+const noticeType = ref<'error'>('error');
 const hydrated = ref(false);
 const showLanguageOnboarding = ref(false);
 let pageExitSaveStarted = false;
@@ -609,7 +626,7 @@ const darkMode = window.matchMedia('(prefers-color-scheme: dark)');
 const drawerSettingsSection: Record<DrawerName, SettingsSection> = {
   readingAppearance: 'settings-interface',
   services: 'settings-services',
-  aiContext: 'settings-general',
+  aiContext: 'settings-translation',
   hover: 'settings-translation',
   selection: 'settings-selection',
   appearance: 'settings-interface',
@@ -666,7 +683,12 @@ const assignedProviders = computed(() => [...new Set([
   ...featureServiceDefinitions.map(feature => getFeatureService(config.value, feature) || config.value.service),
   ...enabledQuickTranslationProfiles(config.value.quickTranslationProfiles).map(profile => profile.service).filter(Boolean),
 ])]);
-const selectedServiceUnavailableMessage = computed(() => getTranslationServiceUnavailableMessage(config.value.service));
+const visibleAssignedProviders = computed(() => assignedProviders.value.length > 4
+  ? assignedProviders.value.slice(0, 3)
+  : assignedProviders.value);
+const overflowProviderCount = computed(() => assignedProviders.value.length - visibleAssignedProviders.value.length);
+const selectedServiceUnavailableMessage = computed(() => isTranslationServiceDisabled(config.value.disabledTranslationServices, config.value.service)
+  ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(config.value.service));
 const selectedCustomOpenAIProvider = computed(() => getCustomOpenAIProvider(
   config.value.customOpenAIProviders,
   config.value.service,
@@ -683,7 +705,15 @@ const providerSummaryModelLabel = computed(() => providerSummaryModel.value
   ? t('featureServices.configuredModel', {model: providerSummaryModel.value}) : '');
 const providerSummaryLabel = computed(() => [t('featureServices.open'), t('featureServices.default'),
   providerLabel(config.value.service), providerSummaryModelLabel.value].filter(Boolean).join(' · '));
-const providerSummaryTitle = computed(() => `${providerSummaryLabel.value}\n${t('featureServices.shortHelp')}\n${assignedProviders.value.map(providerLabel).join(' · ')}`);
+const providerSummaryHelp = computed(() => `${t('featureServices.shortHelp')}\n${assignedProviders.value.map(providerLabel).join(' · ')}`);
+const providerSummaryTitle = computed(() => (assignedProviders.value.length > 1
+  ? [
+      `${t('featureServices.default')} · ${providerLabel(config.value.service)}`,
+      providerSummaryModelLabel.value,
+      assignedProviders.value.map(providerLabel).join(' · '),
+    ]
+  : [providerLabel(config.value.service), providerSummaryModelLabel.value]
+).filter(Boolean).join('\n'));
 const canUseAIContext = computed(() => servicesType.isUseAIContext(
   selectedCustomOpenAIProvider.value ? 'custom' : config.value.service,
   aiContextModel.value,
@@ -961,8 +991,9 @@ const pageActions = createPopupPageActions({state: pageState, config: () => conf
   warning: () => credentialWarning.value || '', getTab: tabSource.getTab,
   persistRule: persistSiteRulePatch,
   openPdf: source => browser.tabs.create({url: createPdfReaderUrl(browser.runtime.getURL('document.html'), source)}),
-  onStatus: readPageResult, onFailure: diagnostic => {pageDiagnostic.value = diagnostic;notice.value = ''},
-  send: (id, message) => browser.tabs.sendMessage(id, message, {frameId: 0}), notice: showNotice, close: closePopupSurface, translate: t, thunderbird: isThunderbird});
+  onStatus: readPageResult, onFailure: diagnostic => {pageDiagnostic.value = diagnostic},
+  send: (id, message) => browser.tabs.sendMessage(id, message, {frameId: 0}),
+  notice: () => {}, close: closePopupSurface, translate: t, thunderbird: isThunderbird});
 async function hydrateCurrentSite() {
   readingActions.invalidate();
   await pageActions.hydrate();
@@ -1042,15 +1073,23 @@ const popupActions = computed(() => {
 });
 const sidepanelAvailable = canOpenTranslationSidepanel();
 const sidepanelOpening = ref(false);
+const sidepanelTargetReady = computed(() => browserCapabilities.browser === 'firefox' || (
+  pageState.tabId !== null && (config.value.translationSidepanelScope === 'tab' || isBrowserTabId(pageState.windowId))
+));
+const sidepanelContext = useSettingsActionContext(() => popupContext.active.value,
+  () => [pageState.tabId, pageState.windowId, config.value.translationSidepanelScope]);
 async function openSidebarTranslation() {
-  if (!popupContext.active.value || sidepanelOpening.value) return;
-  const current = popupContext.capture();
+  if (!sidepanelContext.active.value || sidepanelOpening.value || !sidepanelTargetReady.value) return;
+  const current = sidepanelContext.capture();
   sidepanelOpening.value = true;
   try {
-    // 原生 open 必须发生在点击调用栈内；窗口身份已由现有站点读取准备好。
-    await openTranslationSidepanel(pageState.windowId);
+    await openTranslationSidepanel({
+      scope: config.value.translationSidepanelScope,
+      tabId: pageState.tabId,
+      windowId: pageState.windowId,
+    }, current);
     if (current()) closePopupSurface();
-  } catch {if (current()) showNotice(t('sidepanel.openError'), 'error');}
+  } catch { /* 侧边栏打开失败保留按钮可重试，不在翻译卡片新增提示行。 */ }
   finally {sidepanelOpening.value = false;}
 }
 // 快捷模式属于整个弹窗；服务、显示模式或在途操作变化会淘汰旧按钮回调。
@@ -1058,10 +1097,9 @@ const displayModeContext = useSettingsActionContext(() => popupContext.active.va
   () => [config.value, config.value.on, config.value.service, config.value.display, currentSiteTranslationOnly.value, pageState.url, translating.value, pageState.savingRule]);
 const displayModeButton = computed(() => {
   const current = displayModeContext.capture(), next = config.value.display === 1 ? 0 : 1;
-  const googleOnly = config.value.service === 'google' && next === 0;
-  const disabled = !config.value.on || translating.value || pageState.savingRule || googleOnly || currentSiteTranslationOnly.value;
-  return {disabled, label: currentSiteTranslationOnly.value ? translateLegacy('此网站已设为仅译文，可在网站偏好中修改') : t(googleOnly ? 'popup.displayMode.googleBilingualOnly'
-    : config.value.display === 1 ? 'popup.displayMode.bilingual' : 'popup.displayMode.translationOnly'),
+  const disabled = !config.value.on || translating.value || pageState.savingRule || currentSiteTranslationOnly.value;
+  return {disabled, label: currentSiteTranslationOnly.value ? translateLegacy('此网站已设为仅译文，可在网站偏好中修改')
+    : t(config.value.display === 1 ? 'popup.displayMode.bilingual' : 'popup.displayMode.translationOnly'),
     toggle: () => {if (current() && !disabled) config.value.display = next}};
 });
 const drawerContext = useSettingsActionContext(() => popupContext.active.value && drawerVisible.value,
@@ -1117,10 +1155,11 @@ const drawerSelectionModes = computed(() => {
 });
 const drawerDisplayModes = computed(() => {
   const current = drawerContext.capture();
-  return options.display.map(item => ({...item, disabled: !config.value.on || (config.value.service === 'google' && item.value === 0),
-    choose: () => {if (current() && config.value.on && (config.value.service !== 'google' || item.value !== 0)) config.value.display = item.value}}));
+  return options.display.map(item => ({...item, disabled: !config.value.on,
+    choose: () => {if (current() && config.value.on) config.value.display = item.value}}));
 });
-watch(popupContext.active, enabled => {if (!enabled) {drawerVisible.value = false;donationVisible.value = false;notice.value = '';if (noticeTimer) clearTimeout(noticeTimer)}}, {flush: 'sync'});
+watch(popupContext.active, enabled => {if (!enabled) {drawerVisible.value = false;donationVisible.value = false;clearNotice()}}, {flush: 'sync'});
+watch(drawerVisible, visible => {if (!visible) clearNotice()}, {flush: 'sync'});
 // 只向自己实际 teleport 的遮罩提供内部抽屉定位变量；遮罩仍覆盖整页，键盘视口不参与根 popup 尺寸协商。
 watch([drawerVisible, drawerSurface, popupContext.active], ([visible, surface, active]) => {
   releaseDrawerViewport?.();
@@ -1211,8 +1250,8 @@ const configEditor = useConfigEditor({
 async function persistSiteRulePatch(patch: PopupSiteRulePatch): Promise<void> {
   await persistConfigPatch({...config.value, ...patch});
 }
-watch(() => config.value.theme, theme => applyTheme(theme || 'auto'));
-watch(() => config.value.interfaceSkin, skin => applyInterfaceSkin(skin));
+watch(() => config.value.theme, theme => { applyTheme(theme || 'auto'); persistPopupStartupAppearance(config.value.interfaceSkin, theme); });
+watch(() => config.value.interfaceSkin, skin => { applyInterfaceSkin(skin); persistPopupStartupAppearance(skin, config.value.theme); });
 watch(() => config.value.interfaceFont, font => applyInterfaceFont(font));
 watch(popupUsesContentHeight, applyPopupHeightMode, {immediate: true});
 darkMode.onchange = () => { if (config.value.theme === 'auto') applyTheme('auto'); };
@@ -1238,6 +1277,28 @@ function closeDonation() {
 function handlePopupKeydown(event: KeyboardEvent) {
   if (!popupContext.active.value) return;
   if (event.key === 'Escape') {
+    if (document.querySelector('.fluentread-popup-language-popper[aria-hidden="false"], .el-select__popper[aria-hidden="false"]')) {
+      // 语言下拉菜单打开时先交由菜单收起，并阻止浏览器直接关闭整个 Popup。
+      event.preventDefault();
+      return;
+    }
+    if (donationVisible.value) {
+      event.preventDefault();
+      closeDonation();
+      return;
+    }
+    if (drawerVisible.value) {
+      // 任何子抽屉打开时，Escape 统一返回上级视图或主菜单，并阻止浏览器直接关闭整个 Popup。
+      event.preventDefault();
+      if (activeDrawer.value === 'services') {
+        if (!servicesPanel.value?.backToOverview?.()) drawerActions.value.close();
+      } else if (activeDrawer.value === 'aiContext') {
+        drawerActions.value.services();
+      } else {
+        drawerActions.value.close();
+      }
+      return;
+    }
     brandTooltip.value?.onClose();
     brandTooltip.value?.hide();
     pageFontTooltip.value?.onClose();
@@ -1246,10 +1307,7 @@ function handlePopupKeydown(event: KeyboardEvent) {
     displayModeTooltip.value?.hide();
   }
   if (!donationVisible.value) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    closeDonation();
-  } else if (event.key === 'Tab') {
+  if (event.key === 'Tab') {
     const controls = donationCard.value?.querySelectorAll<HTMLElement>('button, a[href]');
     if (!controls?.length) return;
     const first = controls[0];
@@ -1288,9 +1346,9 @@ async function diagnosticAction(action: DiagnosticAction) {
     try {
     const tab = await tabSource.getTab();
     if (current() && tab?.id === currentTabId.value && (tab.pendingUrl || tab.url || '') === pageState.url) {
-      try {await browser.tabs.reload(tab.id);if (current()) closePopupSurface();} catch {if (current()) showNotice(diagnosticUi('refresh-failed'), 'error');}
+      try {await browser.tabs.reload(tab.id);if (current()) closePopupSurface();} catch { /* 保留诊断卡片可重试，不在翻译卡片新增提示行。 */ }
     }
-    } catch {if (current()) showNotice(diagnosticUi('source-closed'), 'error');}
+    } catch { /* 保留诊断卡片可重试，不在翻译卡片新增提示行。 */ }
     return;
   }
   if (action === 'retry') {pageDiagnostic.value = undefined;await runPageWithFreePoolAccess('retry');}
@@ -1326,7 +1384,7 @@ onUnmounted(() => {
   browser.tabs.onRemoved.removeListener(handleTabRemoved);
   darkMode.onchange = null;
   delete document.documentElement.dataset.popupHeight;
-  if (noticeTimer) clearTimeout(noticeTimer);
+  clearNotice();
 });
 
 function saveOnPageHide() {
@@ -1355,16 +1413,28 @@ function persistOnPageExit() {
     .catch((error) => console.warn('[FluentRead] popup 关闭前交接设置失败', error));
 }
 
-function showNotice(message: string, type: 'success' | 'error' | 'pending' = 'success') {
+function clearNotice() {
+  notice.value = '';
+  if (noticeTimer) {
+    clearTimeout(noticeTimer);
+    noticeTimer = undefined;
+  }
+}
+
+function showNotice(message: string, type: 'error' = 'error') {
   if (!popupContext.active.value) return;
   notice.value = message;
   noticeType.value = type;
   if (noticeTimer) clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => { notice.value = ''; }, type === 'success' ? 2800 : 5000);
+  noticeTimer = setTimeout(() => { notice.value = ''; noticeTimer = undefined; }, 5000);
 }
 
 // 配置订阅是内容功能的唯一状态来源；避免无 revision 的广播晚到后覆盖新快照。
-function openDrawer(name: DrawerName) {if ((name === 'readingAppearance' && (currentSiteExtensionDisabled.value || !!currentPdfSource.value)) || !popupContext.active.value || (!config.value.on && name !== 'services' && name !== 'aiContext')) return;activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;}
+function openDrawer(name: DrawerName) {
+  if (!popupContext.active.value || (!config.value.on && name !== 'services' && name !== 'aiContext')) return;
+  if (name === 'readingAppearance' && (currentSiteExtensionDisabled.value || currentPdfSource.value)) return;
+  clearNotice();activeDrawer.value = name;drawerMounted.value = true;drawerVisible.value = true;
+}
 async function openOptions(section?: SettingsSection, target?: string, service?: string, repairSource = false) {
   if (!popupContext.active.value) return;
   const current = popupContext.capture();
@@ -1381,7 +1451,7 @@ async function openOptions(section?: SettingsSection, target?: string, service?:
     }
     if (current()) closePopupSurface();
   } catch {
-    if (current()) showNotice(translateLegacy('无法打开设置，请从扩展菜单打开设置后重试'), 'error');
+    if (current() && drawerVisible.value) showNotice(translateLegacy('无法打开设置，请从扩展菜单打开设置后重试'), 'error');
   }
 }
 
@@ -1395,7 +1465,7 @@ async function openDocumentTranslation() {
     const readerUrl = browser.runtime.getURL('document.html');
     await browser.tabs.create({ url: source ? createPdfReaderUrl(readerUrl, source) : readerUrl });
     if (current()) closePopupSurface();
-  } catch {if (current()) showNotice(t('translationCenter.requestError'), 'error');}
+  } catch { /* 文档入口失败时保持弹窗打开以便重试，不在翻译卡片新增提示行。 */ }
 }
 
 async function clearCache() {
@@ -1405,15 +1475,10 @@ async function clearCache() {
   cacheController = controller;
   clearingCache.value = true;
   try {
-    const result = await requestTranslationCacheClear((message) => browser.runtime.sendMessage(message), {signal: controller.signal});
-    if (current() && cacheController === controller) {
-      if (result.invalidationPending) showNotice(t('settings.cache.clearedPendingPages'), 'pending');
-      else showNotice('全部翻译缓存已清除');
-    }
+    await requestTranslationCacheClear((message) => browser.runtime.sendMessage(message), {signal: controller.signal});
   } catch (error) {
-    if (current() && cacheController === controller) {
-      if (error instanceof TranslationCacheRequestTimeoutError) showNotice(t('settings.cache.clearUnconfirmed'), 'pending');
-      else {console.error(error);showNotice('缓存清除失败', 'error');}
+    if (current() && cacheController === controller && !(error instanceof TranslationCacheRequestTimeoutError)) {
+      console.error(error);
     }
   } finally {
     if (cacheController === controller) {
@@ -1464,7 +1529,3 @@ function setAreaEnabled(enabled: boolean) {
   config.value.selectionAreaEnabled = enabled;
 }
 </script>
-
-<style scoped>
-.notice.pending { color: var(--muted); }
-</style>

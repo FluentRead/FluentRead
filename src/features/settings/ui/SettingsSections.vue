@@ -1,16 +1,20 @@
 <!--
  * @file src/features/settings/ui/SettingsSections.vue
  * 文件职责：承载 FluentRead Options 页面各业务设置分区，连接运行时配置、服务选择、快捷键、站点规则、翻译中心、OCR、词书以及导入导出和历史恢复。
- * 主要内容：扩展设置入口可通过已校验的 service 查询参数选择服务编辑区，目录浏览不改写默认翻译服务，详情标题栏显式设为默认后复用现有配置补丁持久化并同步其他页面；图片设置优先展示语言、服务与识别选择，资源与入口按需展开；服务能力仅从当前编辑目标派生，翻译设置首先展示带交互示例的阅读辅助，普通页面与网站规则连续展示任务分组并标记顶部导航的滚动定位目标，统计保留按任务切换的视图，集中分配功能服务并将模型用量合并到翻译统计，保留已访问表单实例，术语库按分区及缓存活跃状态同步显示快照，自定义快捷键弹窗按显示状态挂载并在离开所属分区时取消草稿；包含正文/全部节点识别范围，网站适配区域复用来源返回条并隔离配置及范围变化后的迟到操作，划词设置顶部提供不带修复说明的来源返回按钮并按所属配置及分区启停；模板按 activeSection 展示业务分区，通用设置首先展示全局翻译开关，再按基础配置、网页辅助、基本偏好组织控件，网页辅助和主题说明用稳定 key 直接渲染，软件语言控件随分区及缓存活跃状态启停，并保留固定 Language 识别词以便选错语言后恢复，提供当前默认服务的配置入口，将专项服务分配按需展开，并把译文样式与翻译设置跨页入口放入对应分组标题；图片与圈选合并在同页，共享仅在当前分区挂载的 OCR 管理组件；服务连接在主页面的服务目录内编辑，在界面风格页组织译文样式、风格与菜单栏布局，仅在高级选项激活时挂载缓存管理；脚本复用配置编辑会话隔离草稿与权威基线，批量水合时暂停完整草稿扫描，在途与失败编辑保留字段归属，继续同步保存和离页补丁交接，协调网站入口、配置及凭据保存、历史恢复和能力过滤。
+ * 服务目录移除和加回：确认前展示移除影响和默认服务的替代项，正在编辑的服务移除后回到默认详情；自定义服务窗口可加回已移除项，保留原服务配置。两种操作均校验活跃上下文后再持久化。
+ * 主要内容：扩展设置入口可通过已校验的 service 查询参数选择服务编辑区，目录浏览不改写默认翻译服务，目录开关停用服务时自动切换默认服务并阻止新请求；详情标题栏显式设为默认后复用现有配置补丁持久化并同步其他页面；图片设置统一使用本地 PaddleOCR 识别资源并按需展开模型与入口；服务能力仅从当前编辑目标派生，翻译设置首先展示带交互示例的阅读辅助，普通页面与网站规则连续展示任务分组并标记顶部导航的滚动定位目标，统计保留按任务切换的视图，集中分配功能服务并将模型用量合并到翻译统计，保留已访问表单实例，术语库按分区及缓存活跃状态同步显示快照，自定义快捷键弹窗按显示状态挂载并在离开所属分区时取消草稿；包含正文/全部节点识别范围，网站适配区域复用来源返回条并隔离配置及范围变化后的迟到操作，划词设置顶部提供不带修复说明的来源返回按钮并按所属配置及分区启停；模板按 activeSection 展示业务分区，通用设置首先展示全局翻译开关，再按基础配置、网页辅助、基本偏好组织控件，网页辅助和主题说明用稳定 key 直接渲染，软件语言控件随分区及缓存活跃状态启停，并保留固定 Language 识别词以便选错语言后恢复，提供当前默认服务的配置入口，将专项服务分配按需展开，并把译文样式与翻译设置跨页入口放入对应分组标题；图片与圈选合并在同页，共用统一 PaddleOCR 本地识别资源；服务连接在主页面的服务目录内编辑，在界面风格页组织译文样式、风格与菜单栏布局，仅在高级选项激活时挂载缓存管理；脚本复用配置编辑会话隔离草稿与权威基线，批量水合时暂停完整草稿扫描，在途与失败编辑保留字段归属，继续同步保存和离页补丁交接，协调网站入口、配置及凭据保存、历史恢复和能力过滤。
  * 锚点编排：翻译设置保留连续表单，双语逐句阅读辅助与智能高亮各有独立锚点；智能高亮仅在翻译设置分区激活时挂载，定位不隐藏其他分组，既有表单配置保持原归属。新建兼容服务对话框只在首次请求打开时挂载，此后保留实例与关闭动画；加载中或失败时在添加入口旁显示可关闭提示，并停用入口说明气泡以免遮挡反馈，离开后不复活旧提示，草稿仍由原有活跃上下文和关闭流程管理。
  * 两点选取：在划词触发组内按需显示紧凑开关与快捷键编辑，分区活跃状态限制录制归属。
  * 交互延迟归属：悬浮与划词延迟只在所属活跃分区确认后提交，外部同步或离开使旧输入失效，保留原步长、范围及空值恢复规则。
  * 多段预算：全文页使用独立紧凑组件编辑片段与字符上限，每次预算更新由父组件原子交接现有配置队列。
  * 请求数值归属：高级页的 AI 超时、重试次数、密钥恢复与退避等待共用活跃配置身份；分区、缓存状态、配置同步或卸载会同步失效旧控件回调，秒/分钟确认后交接毫秒配置，退避上下限一次提交完整快照。缓存管理表单保留实例和未保存限额，通过 active 传递高级页及缓存面板归属，离开时结束旧等待、返回时刷新统计。
  * 设置同步：Safari 仅保存权威配置，由后台通知实际 content 接收者同步功能；其他浏览器保留合并后的即时标签页广播，卸载后不继续投递。
+ * 通用设置：提供工具栏图标打开面板或一键翻译的选择，脚本与邮件宿主不显示该浏览器选项；脚本构建在编译期排除该设置组件。
+ * 课程字幕：站点自动开启开关合并在同一设置行，保留各自保存状态，复用既有主题和紧凑开关。
  * 模块边界：该组件负责设置 UI 编排但不实现 provider 网络、配置仓库或 feature 运行时；校验与迁移来自 core/config，持久化经 services/config，复杂子界面保持在各自 feature/组件内；ChatGPT 登录模块在公开构建中隐藏，旧默认或深链接只回退编辑目标，不迁移或删除用户数据；脚本入口已拦截的扩展专属分区在构建期不引入其子 UI，原入口提示与数据接口保持。
  -->
 <template>
+  <!-- 通用设置：单一核心配置 + 基本偏好 + 按需展开的功能服务分配 -->
   <section v-if="hasVisitedSection('settings-general')" v-show="props.activeSection === 'settings-general'" id="settings-general" class="settings-section general-settings-section">
     <SettingsGroup class="plugin-master-setting" data-testid="plugin-master-setting">
       <FeatureEnableCard v-model="config.on" :title="t('settings.general.masterTitle')" :description="t('settings.general.masterHelp')" @update:model-value="handlePluginStateChange" />
@@ -20,11 +24,6 @@
       data-testid="translation-display-settings"
       data-settings-anchor="basics" data-settings-anchor-label="基础配置"
     >
-      <template #heading-extra>
-        <button type="button" class="settings-navigation-link settings-heading-link" data-testid="open-translation-style-settings" @click="openSettingsSection('settings-interface')">
-          <span>{{ t('settings.translationStyle.title') }}</span><el-icon aria-hidden="true"><ArrowRight /></el-icon>
-        </button>
-      </template>
       <SettingsItem label="默认网页翻译服务" :description="t('quickTranslation.defaultServiceDescription')">
         <div
           class="service-default-control general-service-control"
@@ -67,91 +66,131 @@
       <strong>{{ defaultTextServiceLabel }}</strong>
       <p>{{ selectedTextServiceUnavailableMessage }}请在上方选择可用服务。</p>
     </div>
+    <SettingsGroup :title="t('settings.general.preferences')" data-settings-anchor="preferences" :data-settings-anchor-label="t('settings.general.preferences')">
+      <SettingsItem data-testid="ui-language-setting" :label="t('settings.general.language')">
+        <template #copy>
+          <strong data-i18n-ignore>{{ t('settings.general.language') }}<span v-if="language !== 'en-US'" lang="en"> / Language</span></strong>
+        </template>
+        <UiLanguageSelector compact :active="viewActive && props.activeSection === 'settings-general'" />
+      </SettingsItem>
+      <SettingsItem :label="t('settings.general.theme')" :description="t('settings.general.themeDescription')">
+        <SegmentedControl v-model="config.theme" :options="options.theme" :label="t('settings.general.theme')" />
+      </SettingsItem>
+      <ToolbarClickSetting v-if="ToolbarClickSetting" :config="config" />
+    </SettingsGroup>
     <FeatureServiceSettings id="feature-services" data-settings-anchor="services" :data-settings-anchor-label="t('featureServices.assignments')" :active="viewActive && props.activeSection === 'settings-general'" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" />
+    <ScenarioPresetsSettings v-if="ScenarioPresetsSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
+    <CommandPaletteSettings v-if="CommandPaletteSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
   </section>
+
+  <!-- 网站规则 -->
   <section v-if="hasVisitedSection('settings-sites')" v-show="props.activeSection === 'settings-sites'" id="settings-sites" class="settings-section site-settings-section">
     <SettingsPanel name="rules">
       <SitePreferencesSettings :settings="config" :save-preferences="persistConfigPatch" />
-</SettingsPanel>
+    </SettingsPanel>
     <SettingsPanel name="adaptation">
       <ServiceRepairReturn :active="viewActive && props.activeSection === 'settings-sites'" :context="siteRepairContext" context-key="settings-sites:adaptation" />
-      <SiteAdaptationSettings :model-value="config.siteAdaptation" :save-settings="saveSiteAdaptationSettings" :inspect-rule-id="siteRuleInspectId" :active="viewActive && props.activeSection === 'settings-sites'" />
-</SettingsPanel>
+      <SiteAdaptationSettings :model-value="config.siteAdaptation" :save-settings="saveSiteAdaptationSettings" :inspect-rule-id="siteRuleInspectId" :active="viewActive && props.activeSection === 'settings-sites'"
+        :official-release="officialSiteRuleRelease" :official-updates-enabled="officialSiteRuleUpdatesEnabled" :checking-official-rules="checkingOfficialSiteRules"
+        @refresh-official="updateOfficialSiteRules(true)" />
+    </SettingsPanel>
     <SettingsPanel name="preview">
-      <SiteRulePreview :settings="config" :adaptation="config.siteAdaptation" :scope="config.translationScope" @inspect-rule="inspectSiteRule" />
+      <SiteRulePreview :settings="config" :adaptation="config.siteAdaptation" :scope="config.translationScope"
+        :official-pack="officialSiteRuleRelease?.pack" @inspect-rule="inspectSiteRule" />
     </SettingsPanel>
   </section>
+
+  <!-- 翻译中心 -->
   <section v-if="hasVisitedSection('settings-translation-center')" v-show="props.activeSection === 'settings-translation-center'" id="settings-translation-center" class="settings-section translation-center-section">
     <TranslationCenter @configure-service="openInputServiceSettings" />
   </section>
+
+  <!-- 输入与写作 -->
   <section v-if="hasVisitedSection('settings-writing')" v-show="props.activeSection === 'settings-writing'" id="settings-writing" class="settings-section">
-    <WritingSettings :config="config" @configure-service="openWritingServiceSettings()" />
+    <SettingsPanel name="input" :active="props.activePanel">
+      <InputTranslationSettings id="input-translation-settings" :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'input')" :config="config" :service-options="availableServiceOptions" @trigger-change="handleInputBoxTranslationTriggerChange" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
+    </SettingsPanel>
+    <SettingsPanel name="writing" :active="props.activePanel">
+      <SettingsGroup v-if="browserCapabilities.browser === 'userscript' || !WritingSettings" data-userscript-unavailable="writing" :title="t('options.panel.writing')" :description="t('options.userscriptUnavailableDescription')" />
+      <WritingSettings v-else :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'writing')" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
+    </SettingsPanel>
   </section>
+
+  <!-- 划词翻译 -->
   <section v-if="hasVisitedSection('settings-selection')" v-show="props.activeSection === 'settings-selection'" id="settings-selection" class="settings-section">
     <ServiceRepairReturn :active="viewActive && props.activeSection === 'settings-selection'" :context="config" context-key="settings-selection" :show-repair-hint="false" />
-    <SelectionSettings :config="config" @navigate="openSettingsSection($event)">
-    <SettingsGroup v-if="config.selectionTranslatorMode !== 'disabled'" title="触发与显示" data-settings-anchor="trigger" data-settings-anchor-label="触发与显示" description="推荐选择“点击图标”，选中文字后点击入口再翻译；选择快捷键或仅右键菜单时不显示浮动入口">
-    <SettingsItem v-if="config.selectionTranslatorMode !== 'disabled'" label="显示内容" description="保留原文对照，或只显示译文">
-      <SegmentedControl v-model="config.selectionTranslatorMode" :options="selectionTranslatorModeOptions.filter(item => item.value !== 'disabled')" label="划词显示内容" />
-    </SettingsItem>
-    <SettingsItem v-if="config.selectionTranslatorMode !== 'disabled'" label="划词触发方式" :help="t('selectionTrigger.modeDescription')">
-      <template #description>
-        <small v-if="config.selectionTranslatorTrigger === 'direct'" class="selection-context-menu-hint">直接弹出会在每次划词后打开译文，容易打断阅读</small>
-        <small v-if="config.selectionTranslatorTrigger === 'contextMenu'" class="selection-context-menu-hint" :class="{ 'is-unavailable': config.contextMenuEnabled === false || config.contextMenuEntries?.translateSelection === false }">
-          {{ t(config.contextMenuEnabled === false || config.contextMenuEntries?.translateSelection === false ? 'selectionTrigger.contextMenuUnavailable' : 'selectionTrigger.contextMenuHint') }}
-        </small>
-      </template>
-      <div class="hotkey-config">
-        <el-select :model-value="config.selectionTranslatorTrigger" aria-label="划词翻译触发方式" placeholder="选择触发方式" @change="handleSelectionTriggerChange">
-          <el-option v-for="item in options.selectionTranslatorTriggers" :key="item.value" :label="item.value === 'contextMenu' ? t('selectionTrigger.contextMenu') : item.label" :value="item.value" />
-        </el-select>
-        <div v-if="config.selectionTranslatorTrigger === 'custom'" class="custom-hotkey-display">
-          <span class="hotkey-text" v-if="config.customSelectionTranslatorHotkey">
-            {{ getCustomSelectionHotkeyDisplayName() }}
-          </span>
-          <span class="hotkey-text placeholder-text" v-else>
-            点击设置自定义快捷键
-          </span>
-          <el-button size="small" type="text" class="edit-button" aria-label="编辑划词翻译快捷键" title="编辑划词翻译快捷键" @click="openCustomSelectionHotkeyDialog">
-            <el-icon><Edit /></el-icon>
-          </el-button>
-        </div>
-      </div>
-    </SettingsItem>
-    <ClickSelectionSettings :config="config" :active="viewActive && props.activeSection === 'settings-selection'" />
-    <SettingsItem v-if="config.selectionTranslatorMode !== 'disabled'" label="继续阅读时自动收起" description="滚动页面或复制原文时自动收起，鼠标移开后隐藏未点击的入口；卡片内的滚动和复制不受影响">
-      <el-switch v-model="config.selectionTranslatorAutoDismiss" class="settings-toggle" aria-label="继续阅读时自动收起" />
-    </SettingsItem>
-    <SettingsItem v-if="config.selectionTranslatorMode !== 'disabled'" label="划词显示延迟" help="从选区稳定后开始计时，再显示图标、小点或翻译面板；快捷键在等待结束后按下会立即显示">
-      <SettingsNumberInput
-        :key="selectionDelayContext.revision.value"
-        :model-value="config.selectionTranslatorDelay"
-        :disabled="!selectionDelayContext.active.value"
-        unit="ms"
-        aria-label="划词翻译显示延迟"
-        :min="SELECTION_TRANSLATOR_DELAY_MIN"
-        :max="SELECTION_TRANSLATOR_DELAY_MAX"
-        :step="SELECTION_TRANSLATOR_DELAY_STEP"
-        :onChange="selectionDelayChange"
-      />
-    </SettingsItem>
-    <SettingsItem
-      v-if="config.selectionTranslatorMode !== 'disabled' && ['en', 'zh-Hans', 'zh-Hant'].includes(config.to)"
-      label="中英双向划词"
-      description="选中中文或英文时，即使与目标语言相同也会显示划词入口，并自动译成另一种语言；卡片内可临时切换语言，默认设置保持不变"
-    >
-      <el-switch v-model="config.selectionTranslatorBidirectional" class="settings-toggle" aria-label="中英双向划词" />
-    </SettingsItem>
-    <SettingsItem v-if="config.selectionTranslatorTrigger === 'hover'" label="悬停等待" description="将鼠标停在划词图标上，等待设定时间后打开译文；移开鼠标则取消">
-      <SettingsNumberInput v-model="config.harness.hoverDelay" unit="ms" :min="200" :max="3000" :step="100" aria-label="悬停等待时间" />
-    </SettingsItem>
-    </SettingsGroup>
-    <template #advanced><LocalTtsSettings :config="config" :active="viewActive && props.activeSection === 'settings-selection'" :context="config" /></template>
+    <SelectionSettings :config="config">
+      <SettingsGroup title="触发与显示" data-settings-anchor="trigger" data-settings-anchor-label="触发与显示">
+        <SettingsItem label="显示内容">
+          <SegmentedControl v-model="config.selectionTranslatorMode" :options="selectionTranslatorModeOptions.filter(item => item.value !== 'disabled')" label="划词显示内容" />
+        </SettingsItem>
+        <SettingsItem label="划词触发方式" :help="t('selectionTrigger.modeDescription')">
+          <template #description>
+            <small v-if="config.selectionTranslatorTrigger === 'direct'" class="selection-context-menu-hint">直接弹出会在每次划词后打开译文，容易打断阅读</small>
+            <small v-if="config.selectionTranslatorTrigger === 'contextMenu'" class="selection-context-menu-hint" :class="{ 'is-unavailable': config.contextMenuEnabled === false || config.contextMenuEntries?.translateSelection === false }">
+              {{ t(config.contextMenuEnabled === false || config.contextMenuEntries?.translateSelection === false ? 'selectionTrigger.contextMenuUnavailable' : 'selectionTrigger.contextMenuHint') }}
+            </small>
+          </template>
+          <div class="hotkey-config">
+            <el-select :model-value="config.selectionTranslatorTrigger" aria-label="划词翻译触发方式" placeholder="选择触发方式" @change="handleSelectionTriggerChange">
+              <el-option v-for="item in options.selectionTranslatorTriggers" :key="item.value" :label="item.value === 'contextMenu' ? t('selectionTrigger.contextMenu') : item.label" :value="item.value" />
+            </el-select>
+            <div v-if="config.selectionTranslatorTrigger === 'custom'" class="custom-hotkey-display">
+              <span class="hotkey-text" v-if="config.customSelectionTranslatorHotkey">
+                {{ getCustomSelectionHotkeyDisplayName() }}
+              </span>
+              <span class="hotkey-text placeholder-text" v-else>
+                点击设置自定义快捷键
+              </span>
+              <el-button size="small" type="text" class="edit-button" aria-label="编辑划词翻译快捷键" title="编辑划词翻译快捷键" @click="openCustomSelectionHotkeyDialog">
+                <el-icon><Edit /></el-icon>
+              </el-button>
+            </div>
+          </div>
+        </SettingsItem>
+        <ClickSelectionSettings :config="config" :active="viewActive && props.activeSection === 'settings-selection'" />
+        <SettingsItem label="继续阅读时自动收起" description="滚动页面或复制原文时自动收起卡片外入口">
+          <el-switch v-model="config.selectionTranslatorAutoDismiss" class="settings-toggle" aria-label="继续阅读时自动收起" />
+        </SettingsItem>
+        <SettingsItem
+          v-if="['en', 'zh-Hans', 'zh-Hant'].includes(config.to)"
+          label="中英双向划词"
+          description="选中中英文时自动互译"
+        >
+          <el-switch v-model="config.selectionTranslatorBidirectional" class="settings-toggle" aria-label="中英双向划词" />
+        </SettingsItem>
+        <details class="settings-inline-disclosure" data-testid="selection-timing-advanced">
+          <summary>
+            <span>{{ t('settings.selection.triggerAdvanced') }}</span>
+            <small>{{ config.selectionTranslatorDelay }} ms</small>
+          </summary>
+          <SettingsItem label="划词显示延迟" help="从选区稳定后开始计时，再显示图标、小点或翻译面板；快捷键在等待结束后按下会立即显示">
+            <SettingsNumberInput
+              :key="selectionDelayContext.revision.value"
+              :model-value="config.selectionTranslatorDelay"
+              :disabled="!selectionDelayContext.active.value"
+              unit="ms"
+              aria-label="划词翻译显示延迟"
+              :min="SELECTION_TRANSLATOR_DELAY_MIN"
+              :max="SELECTION_TRANSLATOR_DELAY_MAX"
+              :step="SELECTION_TRANSLATOR_DELAY_STEP"
+              :onChange="selectionDelayChange"
+            />
+          </SettingsItem>
+          <SettingsItem v-if="config.selectionTranslatorTrigger === 'hover'" label="悬停等待" description="鼠标停在划词图标上达到设定时间后打开译文">
+            <SettingsNumberInput v-model="config.harness.hoverDelay" unit="ms" :min="200" :max="3000" :step="100" aria-label="悬停等待时间" />
+          </SettingsItem>
+        </details>
+      </SettingsGroup>
+      <template #advanced><LocalTtsSettings :config="config" :active="viewActive && props.activeSection === 'settings-selection'" :context="config" /></template>
     </SelectionSettings>
   </section>
+
+  <!-- 术语库 -->
   <section v-if="hasVisitedSection('settings-glossary')" v-show="props.activeSection === 'settings-glossary'" id="settings-glossary" class="settings-section">
     <GlossarySettings :active="viewActive && props.activeSection === 'settings-glossary'" />
   </section>
+
   <div class="settings-main-sections">
     <!-- 翻译服务 -->
     <section v-if="hasVisitedSection('settings-services')" v-show="props.activeSection === 'settings-services'" id="settings-services" class="settings-section">
@@ -163,8 +202,9 @@
         :website="selectedConfigurationWebsite"
         :credential-guide="selectedConfigurationCredentialGuide"
         :selected-model="selectedConfigurationModel"
-        :services="configurationCompute.filteredServices"
+        :services="catalogServiceOptions"
         :favorite-services="config.favoriteServices"
+        :disabled-services="config.disabledTranslationServices"
         :configured-services="configuredServiceIds"
         :model-options="configurationModelOptions"
         :show-model="configurationCompute.showModel"
@@ -174,6 +214,7 @@
         :allow-custom-models="configurationCompute.allowCustomModels"
         @update:service="setConfigurationService"
         @update:default-service="setDefaultConfigurationService"
+        @toggle-availability="requestServiceRemoval"
         @update:model="selectConfigurationModel"
         @add:service="openCustomProviderDialog"
         @add:model="addConfigurationModel"
@@ -206,261 +247,242 @@
       </ServiceCatalog>
       </SettingsPanel>
     </section>
-    <section v-if="hasVisitedSection('settings-image-translation')" v-show="props.activeSection === 'settings-image-translation'" id="settings-image-translation" class="settings-section image-translation-settings">
-      <MangaSettings v-if="props.activeSection === 'settings-image-translation'" v-model:image-enabled="imageTranslationEnabled" :settings="config" :available="browserCapabilities.imageTranslation" :service-options="availableServiceOptions">
-        <div id="settings-area-translation" data-settings-anchor="area" :data-settings-anchor-label="t('area.settings.title')">
-          <AreaTranslationSettings :config="config" :service-options="availableServiceOptions" :enabled="selectionAreaTranslationEnabled" :active="viewActive && props.activeSection === 'settings-image-translation'" :show-ocr="false" compact @update:enabled="selectionAreaTranslationEnabled = $event" />
-        </div>
-      <template #resources><ImageOcrSettings v-if="viewActive && props.activeSection === 'settings-image-translation'" compact embedded :active="config.imageTranslationOcrEngine === 'tesseract'" v-model:source-language="config.from" /></template>
-      </MangaSettings>
-    </section>
-    <section v-if="hasVisitedSection('settings-video')" v-show="props.activeSection === 'settings-video'" id="settings-video" class="settings-section">
-      <SettingsPanel name="general" :active="props.activePanel">
-      <SettingsGroup>
-        <FeatureEnableCard v-model="config.videoTranslationEnabled" title="视频字幕翻译" description="翻译 YouTube、X、Udemy、Disney+ 视频和 Teams、Zoom、Google Meet 网页会议中的字幕，不上传音频或视频内容"  />
-        <SettingsItem label="会议平台自动开启双语字幕" description="在 Teams、Zoom、Google Meet 网页会议中自动开启可用字幕；平台或主持人需允许字幕" :disabled="!config.videoTranslationEnabled">
-          <el-switch v-model="config.videoMeetingAutoEnabled" class="settings-toggle" aria-label="会议平台自动开启双语字幕" :disabled="!config.videoTranslationEnabled" />
-        </SettingsItem>
-        <SettingsItem label="优先使用人工字幕" description="YouTube、Udemy、Disney+ 有目标语言人工字幕时优先使用；不可用时继续翻译原字幕" :disabled="!config.videoTranslationEnabled">
-          <el-switch v-model="config.videoPreferHumanSubtitles" class="settings-toggle" aria-label="优先使用人工字幕" :disabled="!config.videoTranslationEnabled" />
-        </SettingsItem>
-        <SettingsItem label="视频翻译服务" description="默认跟随网页翻译服务，也可单独选择；AI 服务会提前预取字幕" :disabled="!config.videoTranslationEnabled">
-          <el-select v-model="config.videoService" :empty-values="[null, undefined]" aria-label="视频字幕翻译服务" :disabled="!config.videoTranslationEnabled" placeholder="请选择服务" filterable>
-            <el-option :label="t('featureServices.followDefault')" value="" />
-            <el-option v-if="config.videoService && selectedVideoServiceUnavailableMessage" :label="selectedVideoServiceLabel" :value="config.videoService" disabled />
-            <el-option v-for="item in videoServiceOptions" :key="item.value" class="select-left" :label="item.label" :value="item.value" />
-          </el-select>
-          <p v-if="selectedVideoServiceUnavailableMessage" class="capability-warning">{{ selectedVideoServiceUnavailableMessage }}</p>
-        </SettingsItem>
-        <SettingsItem
-          v-if="config.glossaryLibraries.length || config.glossaryEnabled"
-          :label="t('glossary.title')"
-          :description="videoGlossaryDescription"
-          :disabled="!config.videoTranslationEnabled"
-        >
-          <GlossaryLibrarySelect
-            v-model="config.videoGlossaryIds"
-            :libraries="config.glossaryLibraries"
-            :enabled="config.glossaryEnabled"
-            :disabled="!config.videoTranslationEnabled"
-            :show-copy="false"
-          >
-            <template #mode-control="{mode, changeMode}">
-              <el-select
-                :model-value="mode"
-                :aria-label="t('glossary.mode')"
-                :disabled="!config.videoTranslationEnabled"
-                @update:model-value="changeMode"
-              >
-                <el-option value="inherit" :label="t('glossary.inherit')" />
-                <el-option value="none" :label="t('glossary.none')" />
-                <el-option value="selected" :label="t('glossary.choose')" :disabled="!config.glossaryLibraries.length" />
-              </el-select>
-            </template>
-          </GlossaryLibrarySelect>
-        </SettingsItem>
-      </SettingsGroup>
-      </SettingsPanel>
-      <SettingsPanel name="appearance" :active="props.activePanel">
-<VideoSubtitleAppearanceSettings :config="config" />
-</SettingsPanel>
-      <SettingsPanel name="local" :active="props.activePanel">
-<SettingsGroup title="X 本地 AI 字幕" :description="translateLegacy('为没有原生字幕的 X 视频生成字幕')">
-        <SettingsItem label="视频原语言" :description="translateLegacy('自动检测适合大多数视频')" :help="translateLegacy('仅用于 X 没有原生字幕时的本地识别；模型和音频留在当前浏览器，下载后可离线识别')" :disabled="!config.videoTranslationEnabled || !browserCapabilities.extensionDom">
-          <el-select v-model="config.videoSourceLanguage" aria-label="视频原语言" :disabled="!config.videoTranslationEnabled || !browserCapabilities.extensionDom" placeholder="请选择视频原语言">
-            <el-option v-for="item in VIDEO_SOURCE_LANGUAGE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
-        </SettingsItem>
-        <VideoLocalModelSettings :config="config" :active="viewActive && props.activeSection === 'settings-video' && (!props.activePanel || props.activePanel === 'local')" :context="config" />
-      </SettingsGroup>
-</SettingsPanel>
-    </section>
-    <!-- 鼠标悬浮快捷键 -->
-    <section v-if="hasVisitedSection('settings-translation')" v-show="props.activeSection === 'settings-translation'" id="settings-translation" class="settings-section">
-<SettingsPanel name="reading" :active="props.activePanel">
-  <ReadingAssistanceSettings :config="config" @configure-style="openSettingsSection('settings-interface', 'translation-sentence-highlight-style')" />
-</SettingsPanel>
-<SettingsPanel name="information-highlight" :active="props.activePanel">
-  <InformationHighlightSettings v-if="browserCapabilities.browser !== 'userscript' && props.activeSection === 'settings-translation'" :config="config" :active="viewActive && props.activeSection === 'settings-translation'" />
-</SettingsPanel>
-<SettingsPanel name="hover" :active="props.activePanel">
-    <SettingsGroup title="鼠标悬浮翻译" description="按住快捷键并把鼠标移到文本上，等待设定时间后开始翻译">
-    <SettingsItem :label="t('quickTranslation.commonHoverShortcut')">
-      <div class="hotkey-config">
-        <el-select :model-value="config.hotkey" aria-label="鼠标悬浮快捷键" placeholder="请选择快捷键" @change="handleMouseHotkeyChange">
-          <el-option v-for="item in options.keys" :key="item.value" :label="item.label" :value="item.value" :disabled="item.disabled" :class="{ 'select-divider': item.disabled }" />
-        </el-select>
-        <div v-if="config.hotkey === 'custom'" class="custom-hotkey-display">
-          <span class="hotkey-text" v-if="config.customHotkey">
-            {{ getCustomMouseHotkeyDisplayName() }}
-          </span>
-          <span class="hotkey-text placeholder-text" v-else>
-            点击设置自定义快捷键
-          </span>
-          <el-button size="small" type="text" class="edit-button" aria-label="编辑鼠标悬浮快捷键" title="编辑鼠标悬浮快捷键" @click="openCustomMouseHotkeyDialog">
-            <el-icon><Edit /></el-icon>
-          </el-button>
-        </div>
-      </div>
-    </SettingsItem>
-    <SettingsItem label="悬浮翻译延迟" help="按住悬浮快捷键并移动鼠标后，等待设定时间再翻译；增加延迟可减少 Ctrl+C 等组合键的误触，松开快捷键触发的单次翻译不受影响">
-      <SettingsNumberInput
-        :key="hoverDelayContext.revision.value"
-        :model-value="config.mouseHoverTranslationDelay"
-        :disabled="!hoverDelayContext.active.value"
-        unit="ms"
-        aria-label="悬浮翻译延迟"
-        :min="MOUSE_HOVER_TRANSLATION_DELAY_MIN"
-        :max="MOUSE_HOVER_TRANSLATION_DELAY_MAX"
-        :step="MOUSE_HOVER_TRANSLATION_DELAY_STEP"
-        :onChange="hoverDelayChange"
-      />
-    </SettingsItem>
-    <QuickTranslationProfiles :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'hover')" :config="config" action="hover" :profiles="config.quickTranslationProfiles"
-      @update:profiles="config.quickTranslationProfiles = $event" />
-    </SettingsGroup>
-    </SettingsPanel>
-</section>
 
-
-
-    <!-- 高级选项 -->
-    <section v-if="hasVisitedSection('settings-advanced')" v-show="props.activeSection === 'settings-advanced'" id="settings-advanced" class="settings-section">
-      <SettingsPanel name="recognition" :active="props.activePanel">
-<SettingsGroup :title="t('settings.pageRecognition.title')">
-        <SettingsItem :label="t('settings.pageRecognition.allNodes')" :description="t('settings.pageRecognition.description')">
-          <el-switch v-model="config.translationScope" active-value="all" inactive-value="content" class="settings-toggle" :aria-label="t('settings.pageRecognition.allNodes')" />
-        </SettingsItem>
-        <SettingsItem :label="t('settings.pageRecognition.pageTitle')" :description="t('settings.pageRecognition.pageTitleDescription')">
-          <el-switch v-model="config.pageTitleTranslationEnabled" class="settings-toggle" :aria-label="t('settings.pageRecognition.pageTitle')" />
-        </SettingsItem>
-        <SettingsItem :label="t('settings.pageRecognition.sidebar')" :description="t('settings.pageRecognition.sidebarDescription')">
-          <el-switch v-model="config.sidebarTranslationEnabled" class="settings-toggle" :aria-label="t('settings.pageRecognition.sidebar')" />
-        </SettingsItem>
-      </SettingsGroup>
-      <ParagraphHandlingSettings :config="config" />
-</SettingsPanel>
-      <SettingsPanel name="cache" :active="props.activePanel">
-<TranslationCacheSettings :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'cache')" />
-</SettingsPanel>
-    </section>
-
-    <section v-if="hasVisitedSection('settings-general')" v-show="props.activeSection === 'settings-general'" class="settings-section settings-section-continuation">
-      <SettingsGroup :title="t('settings.general.assistance')" data-settings-anchor="assistance" :data-settings-anchor-label="t('settings.general.assistance')">
-        <template #heading-extra>
-          <button
-            type="button"
-            class="settings-navigation-link settings-heading-link"
-            data-testid="open-translation-settings"
-            @click="openSettingsSection('settings-translation')"
-          >
-            <span>{{ t('settings.general.translationSettingsShortcut') }}</span>
-            <el-icon aria-hidden="true"><ArrowRight /></el-icon>
-          </button>
-        </template>
-        <SettingsItem :label="t('popup.aiContext.settingsTitle')" :description="t('popup.aiContext.how')" :help="t('settings.general.aiContextHelp')">
-          <el-switch v-model="config.enableAIContext" class="settings-toggle" :aria-label="t('popup.aiContext.settingsTitle')" />
-        </SettingsItem>
-        <SettingsItem id="floating-ball-toggle" :label="t('settings.general.floatingBall')">
-          <template #description>
-            <small>{{ t('settings.general.floatingBallDescription') }} <button type="button" class="settings-inline-link" data-testid="open-floating-ball-settings" @click="openSettingsSection('settings-translation', 'floating-ball-settings')">{{ t('settings.general.floatingBallSettingsAction') }}</button></small>
-          </template>
-          <el-switch v-model="floatingBallEnabled" class="settings-toggle" :aria-label="t('settings.general.floatingBall')" />
-        </SettingsItem>
-        <SettingsItem :label="t('settings.general.progressPanel')" :description="t('settings.general.progressPanelDescription')">
-          <el-switch v-model="config.translationProgressPanelEnabled" class="settings-toggle" :aria-label="t('settings.general.progressPanel')" @change="handleTranslationProgressPanelChange" />
-        </SettingsItem>
-      </SettingsGroup>
-      <SettingsGroup :title="t('settings.general.preferences')" data-settings-anchor="preferences" :data-settings-anchor-label="t('settings.general.preferences')">
-        <SettingsItem data-testid="ui-language-setting" :label="t('settings.general.language')">
-          <template #copy>
-            <strong data-i18n-ignore>{{ t('settings.general.language') }}<span v-if="language !== 'en-US'" lang="en"> / Language</span></strong>
-          </template>
-          <UiLanguageSelector compact :active="viewActive && props.activeSection === 'settings-general'" />
-        </SettingsItem>
-        <SettingsItem :label="t('settings.general.theme')" :description="t('settings.general.themeDescription')">
-          <SegmentedControl v-model="config.theme" :options="options.theme" :label="t('settings.general.theme')" />
-        </SettingsItem>
-      </SettingsGroup>
-    </section>
-
+    <!-- 外观与界面 -->
     <section v-if="hasVisitedSection('settings-interface')" v-show="props.activeSection === 'settings-interface'" id="settings-interface" class="settings-section">
       <InterfaceSettings :config="config" :active-panel="props.activePanel" :active="viewActive && props.activeSection === 'settings-interface'" />
     </section>
 
-    <section v-if="hasVisitedSection('settings-translation')" v-show="props.activeSection === 'settings-translation'" class="settings-section settings-section-continuation">
-<SettingsPanel name="input" :active="props.activePanel">
-      <InputTranslationSettings
-        :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'input')"
-        :config="config"
-        :service-options="availableServiceOptions"
-        @trigger-change="handleInputBoxTranslationTriggerChange"
-      />
-    </SettingsPanel>
-</section>
-
-    <section v-if="hasVisitedSection('settings-translation')" v-show="props.activeSection === 'settings-translation'" class="settings-section settings-section-continuation">
-<SettingsPanel name="page" :active="props.activePanel">
-      <SettingsGroup title="全文翻译" description="设置启动全文翻译的方式、处理范围和网页内入口">
-        <SettingsItem :label="t('quickTranslation.commonFullPageShortcut')" description="设置快捷键，用于在全文翻译和原文之间切换">
-          <div class="hotkey-config">
-            <el-select :model-value="config.floatingBallHotkey" aria-label="全文翻译快捷键" placeholder="选择快捷键" @change="handleHotkeyChange">
-              <el-option v-for="item in options.floatingBallHotkeys" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-            <div v-if="config.floatingBallHotkey === 'custom'" class="custom-hotkey-display">
-              <span v-if="config.customFloatingBallHotkey" class="hotkey-text">{{ getCustomHotkeyDisplayName() }}</span>
-              <span v-else class="hotkey-text placeholder-text">点击设置自定义快捷键</span>
-              <el-button size="small" type="text" class="edit-button" aria-label="编辑全文翻译快捷键" title="编辑全文翻译快捷键" @click="openCustomHotkeyDialog">
-                <el-icon><Edit /></el-icon>
-              </el-button>
+    <!-- 网页翻译：全文 / 悬浮与局部 / 阅读辅助 / 排除语言 -->
+    <section v-if="hasVisitedSection('settings-translation')" v-show="props.activeSection === 'settings-translation'" id="settings-translation" class="settings-section">
+      <SettingsPanel name="page" id="full-page-settings" :active="props.activePanel">
+        <SettingsGroup title="全文翻译">
+          <SettingsItem :label="t('quickTranslation.commonFullPageShortcut')">
+            <div class="hotkey-config">
+              <el-select :model-value="config.floatingBallHotkey" aria-label="全文翻译快捷键" placeholder="选择快捷键" @change="handleHotkeyChange">
+                <el-option v-for="item in options.floatingBallHotkeys" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+              <div v-if="config.floatingBallHotkey === 'custom'" class="custom-hotkey-display">
+                <span v-if="config.customFloatingBallHotkey" class="hotkey-text">{{ getCustomHotkeyDisplayName() }}</span>
+                <span v-else class="hotkey-text placeholder-text">点击设置自定义快捷键</span>
+                <el-button size="small" type="text" class="edit-button" aria-label="编辑全文翻译快捷键" title="编辑全文翻译快捷键" @click="openCustomHotkeyDialog">
+                  <el-icon><Edit /></el-icon>
+                </el-button>
+              </div>
             </div>
-          </div>
-        </SettingsItem>
-        <AiMultiSegmentSettings :config="config" :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'page')"
-          @update:limits="setAIMultiSegmentLimits" />
-        <SettingsItem label="全文翻译范围" help="“按阅读进度”预翻译可视区域附近的内容；“立即翻译到网页底部”处理已加载的整页及后续新增内容，无需自动滚动，可能增加无限滚动页面的请求量和费用；下次启动全文翻译时生效">
-          <SegmentedControl v-model="config.fullPageTranslationMode" :options="fullPageTranslationModeOptions" label="全文翻译范围" />
-        </SettingsItem>
+          </SettingsItem>
+          <SettingsItem label="全文翻译范围" help="“按阅读进度”预翻译可视区域附近的内容；“立即翻译到网页底部”处理已加载的整页及后续新增内容，可能增加无限滚动页面的请求量和费用；下次启动全文翻译时生效">
+            <SegmentedControl v-model="config.fullPageTranslationMode" :options="fullPageTranslationModeOptions" label="全文翻译范围" />
+          </SettingsItem>
+          <SettingsItem :label="t('popup.aiContext.settingsTitle')" :description="t('popup.aiContext.how')" :help="t('settings.general.aiContextHelp')">
+            <el-switch v-model="config.enableAIContext" class="settings-toggle" :aria-label="t('popup.aiContext.settingsTitle')" />
+          </SettingsItem>
+          <SettingsItem :label="t('settings.general.progressPanel')" :description="t('settings.general.progressPanelDescription')">
+            <el-switch v-model="config.translationProgressPanelEnabled" class="settings-toggle" :aria-label="t('settings.general.progressPanel')" @change="handleTranslationProgressPanelChange" />
+          </SettingsItem>
+          <details id="page-recognition-settings" class="settings-inline-disclosure" data-testid="full-page-strategy-advanced">
+            <summary>
+              <span>{{ t('settings.translation.advancedStrategy') }}</span>
+            </summary>
+            <AiMultiSegmentSettings :config="config" :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'page')"
+              @update:limits="setAIMultiSegmentLimits" />
+            <SettingsItem :label="t('settings.pageRecognition.allNodes')" :description="t('settings.pageRecognition.description')">
+              <el-switch v-model="config.translationScope" active-value="all" inactive-value="content" class="settings-toggle" :aria-label="t('settings.pageRecognition.allNodes')" />
+            </SettingsItem>
+            <SettingsItem :label="t('settings.pageRecognition.pageTitle')" :description="t('settings.pageRecognition.pageTitleDescription')">
+              <el-switch v-model="config.pageTitleTranslationEnabled" class="settings-toggle" :aria-label="t('settings.pageRecognition.pageTitle')" />
+            </SettingsItem>
+            <SettingsItem :label="t('settings.pageRecognition.sidebar')" :description="t('settings.pageRecognition.sidebarDescription')">
+              <el-switch v-model="config.sidebarTranslationEnabled" class="settings-toggle" :aria-label="t('settings.pageRecognition.sidebar')" />
+            </SettingsItem>
+            <ParagraphHandlingSettings :config="config" />
+            <QuickTranslationProfiles :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'page')" :config="config" action="full-page" :profiles="config.quickTranslationProfiles"
+              @update:profiles="config.quickTranslationProfiles = $event" />
+          </details>
+        </SettingsGroup>
+      </SettingsPanel>
 
-        <QuickTranslationProfiles :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'page')" :config="config" action="full-page" :profiles="config.quickTranslationProfiles"
-          @update:profiles="config.quickTranslationProfiles = $event" />
-      </SettingsGroup>
-    </SettingsPanel>
-    <SettingsPanel name="context-menu" id="context-menu-settings" :active="props.activePanel">
-      <SettingsGroup
-        v-if="browserCapabilities.browser === 'userscript'"
-        data-userscript-unavailable="context-menu"
-        :title="t('contextMenuSettings.title')"
-        :description="t('options.userscriptUnavailableDescription')"
-      />
-      <ContextMenuSettings v-else :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'context-menu')" :config="config" />
-    </SettingsPanel>
-</section>
+      <SettingsPanel name="hover" id="hover-translation-settings" :active="props.activePanel">
+        <SettingsGroup title="鼠标悬浮翻译" description="按住快捷键并移到段落上即可翻译">
+          <SettingsItem :label="t('quickTranslation.commonHoverShortcut')">
+            <div class="hotkey-config">
+              <el-select :model-value="config.hotkey" aria-label="鼠标悬浮快捷键" placeholder="请选择快捷键" @change="handleMouseHotkeyChange">
+                <el-option v-for="item in options.keys" :key="item.value" :label="item.label" :value="item.value" :disabled="item.disabled" :class="{ 'select-divider': item.disabled }" />
+              </el-select>
+              <div v-if="config.hotkey === 'custom'" class="custom-hotkey-display">
+                <span class="hotkey-text" v-if="config.customHotkey">
+                  {{ getCustomMouseHotkeyDisplayName() }}
+                </span>
+                <span class="hotkey-text placeholder-text" v-else>
+                  点击设置自定义快捷键
+                </span>
+                <el-button size="small" type="text" class="edit-button" aria-label="编辑鼠标悬浮快捷键" title="编辑鼠标悬浮快捷键" @click="openCustomMouseHotkeyDialog">
+                  <el-icon><Edit /></el-icon>
+                </el-button>
+              </div>
+            </div>
+          </SettingsItem>
+          <details class="settings-inline-disclosure" data-testid="hover-translation-advanced">
+            <summary>
+              <span>{{ t('settings.translation.hoverAdvanced') }}</span>
+              <small>{{ config.mouseHoverTranslationDelay }} ms</small>
+            </summary>
+            <SettingsItem label="悬浮翻译延迟" help="按住悬浮快捷键并移动鼠标后，等待设定时间再翻译；增加延迟可减少 Ctrl+C 等组合键的误触">
+              <SettingsNumberInput
+                :key="hoverDelayContext.revision.value"
+                :model-value="config.mouseHoverTranslationDelay"
+                :disabled="!hoverDelayContext.active.value"
+                unit="ms"
+                aria-label="悬浮翻译延迟"
+                :min="MOUSE_HOVER_TRANSLATION_DELAY_MIN"
+                :max="MOUSE_HOVER_TRANSLATION_DELAY_MAX"
+                :step="MOUSE_HOVER_TRANSLATION_DELAY_STEP"
+                :onChange="hoverDelayChange"
+              />
+            </SettingsItem>
+            <QuickTranslationProfiles :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'hover')" :config="config" action="hover" :profiles="config.quickTranslationProfiles"
+              @update:profiles="config.quickTranslationProfiles = $event" />
+          </details>
+        </SettingsGroup>
+        <div id="section-translation-settings">
+          <SectionTranslationSettings :config="config" :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'hover')" />
+        </div>
+      </SettingsPanel>
 
-    <section v-if="hasVisitedSection('settings-translation')" v-show="props.activeSection === 'settings-translation'" id="floating-ball-settings" class="settings-section settings-section-continuation">
-<SettingsPanel name="floating-ball" :active="props.activePanel">
-      <FloatingBallSettings :config="config" />
-    </SettingsPanel>
-</section>
+      <SettingsPanel name="reading" :active="props.activePanel">
+        <SentenceHighlightStyleSettings :config="config" />
+        <InformationHighlightSettings v-if="browserCapabilities.browser !== 'userscript' && props.activeSection === 'settings-translation'" :config="config" :active="viewActive && props.activeSection === 'settings-translation'" />
+        <SettingsGroup v-if="browserCapabilities.browser !== 'userscript'" id="personal-corrections-settings">
+          <SettingsItem :label="t('settings.personalCorrections.title')" :description="t('settings.personalCorrections.description')" :help="t('settings.personalCorrections.help')">
+            <el-switch v-model="config.personalCorrectionsEnabled" class="settings-toggle" data-testid="personal-corrections-enabled" :aria-label="t('settings.personalCorrections.title')" />
+          </SettingsItem>
+        </SettingsGroup>
+        <div id="paragraph-copy-settings">
+          <ParagraphCopySettings :config="config" :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'reading')" />
+        </div>
+      </SettingsPanel>
 
-    <section v-if="hasVisitedSection('settings-translation')" v-show="props.activeSection === 'settings-translation'" class="settings-section settings-section-continuation">
-<SettingsPanel name="paragraph-copy" id="paragraph-copy-settings" :active="props.activePanel">
-      <ParagraphCopySettings :config="config" :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'paragraph-copy')" />
-    </SettingsPanel>
-    <SettingsPanel name="section-translation" id="section-translation-settings" :active="props.activePanel">
-      <SectionTranslationSettings :config="config" :active="viewActive && props.activeSection === 'settings-translation' && (!props.activePanel || props.activePanel === 'section-translation')" />
-    </SettingsPanel>
-    <SettingsPanel name="excluded-languages" id="excluded-language-settings" :active="props.activePanel">
-      <ExcludedLanguageSettings v-model="config.excludedLanguages" />
-    </SettingsPanel>
-</section>
+      <SettingsPanel name="excluded-languages" id="excluded-language-settings" :active="props.activePanel">
+        <ExcludedLanguageSettings v-model="config.excludedLanguages" />
+      </SettingsPanel>
+      <SettingsPanel name="excluded-tags" id="excluded-tag-settings" :active="props.activePanel">
+        <ExcludedTagSettings v-model="config.excludedTags" />
+      </SettingsPanel>
+    </section>
 
-    <section v-if="hasVisitedSection('settings-advanced')" v-show="props.activeSection === 'settings-advanced'" class="settings-section settings-section-continuation">
+    <!-- 悬浮球与右键 -->
+    <section v-if="hasVisitedSection('settings-interactions')" v-show="props.activeSection === 'settings-interactions'" id="settings-interactions" class="settings-section">
+      <SettingsPanel name="floating-ball" id="floating-ball-settings" :active="props.activePanel">
+        <FloatingBallSettings :config="config" @toggle="broadcastFeatureState(['toggleFloatingBall'])" />
+      </SettingsPanel>
+      <SettingsPanel name="context-menu" id="context-menu-settings" :active="props.activePanel">
+        <SettingsGroup
+          v-if="browserCapabilities.browser === 'userscript'"
+          data-userscript-unavailable="context-menu"
+          :title="t('contextMenuSettings.title')"
+          :description="t('options.userscriptUnavailableDescription')"
+        />
+        <ContextMenuSettings v-else :active="viewActive && props.activeSection === 'settings-interactions' && (!props.activePanel || props.activePanel === 'context-menu')" :config="config" />
+      </SettingsPanel>
+    </section>
+
+    <!-- 图片与漫画 -->
+    <section v-if="hasVisitedSection('settings-image-translation')" v-show="props.activeSection === 'settings-image-translation'" id="settings-image-translation" class="settings-section image-translation-settings">
+      <MangaSettings v-if="props.activeSection === 'settings-image-translation'" v-model:image-enabled="imageTranslationEnabled" :settings="config" :available="browserCapabilities.imageTranslation">
+        <div id="settings-area-translation" data-settings-anchor="area" :data-settings-anchor-label="t('area.settings.title')">
+          <AreaTranslationSettings :config="config" :service-options="availableServiceOptions" :enabled="selectionAreaTranslationEnabled" :active="viewActive && props.activeSection === 'settings-image-translation'" :show-ocr="false" compact @update:enabled="selectionAreaTranslationEnabled = $event" />
+        </div>
+      </MangaSettings>
+    </section>
+
+    <!-- 视频字幕 -->
+    <section v-if="hasVisitedSection('settings-video')" v-show="props.activeSection === 'settings-video'" id="settings-video" class="settings-section">
+      <SettingsPanel name="general" :active="props.activePanel">
+        <SettingsGroup>
+          <FeatureEnableCard :model-value="config.videoTranslationEnabled" title="视频字幕翻译" :description="t('video.description')" @update:model-value="handleVideoTranslationEnabledChange" />
+          <template v-if="config.videoTranslationEnabled">
+            <p v-if="selectedVideoServiceUnavailableMessage" class="video-service-warning" role="status">{{ selectedVideoServiceLabel }} · {{ selectedVideoServiceUnavailableMessage }}</p>
+            <SettingsItem :label="t('video.course.auto')">
+              <div class="video-course-auto-sites" role="group" :aria-label="t('video.course.auto')">
+                <div v-for="site in VIDEO_COURSE_PLATFORMS" :key="site" class="video-course-auto-site">
+                  <span>{{ courseSiteLabels[site] }}</span>
+                  <el-switch v-model="config.videoCourseAutoStart[site]" size="small" class="settings-toggle" :aria-label="`${courseSiteLabels[site]} ${t('video.course.auto')}`" :data-video-course-auto="site" />
+                </div>
+              </div>
+            </SettingsItem>
+            <SettingsItem label="会议平台自动开启双语字幕" description="在 Teams、Zoom、Google Meet 网页会议中自动开启可用字幕">
+              <el-switch v-model="config.videoMeetingAutoEnabled" class="settings-toggle" aria-label="会议平台自动开启双语字幕" />
+            </SettingsItem>
+            <SettingsItem label="优先使用人工字幕" description="YouTube、Udemy、Disney+ 有目标语言人工字幕时优先使用">
+              <el-switch v-model="config.videoPreferHumanSubtitles" class="settings-toggle" aria-label="优先使用人工字幕" />
+            </SettingsItem>
+            <SettingsItem
+              v-if="config.glossaryLibraries.length || config.glossaryEnabled"
+              :label="t('glossary.title')"
+              :description="videoGlossaryDescription"
+            >
+              <GlossaryLibrarySelect
+                v-model="config.videoGlossaryIds"
+                :libraries="config.glossaryLibraries"
+                :enabled="config.glossaryEnabled"
+                :show-copy="false"
+              >
+                <template #mode-control="{mode, changeMode}">
+                  <el-select
+                    :model-value="mode"
+                    :aria-label="t('glossary.mode')"
+                    @update:model-value="changeMode"
+                  >
+                    <el-option value="inherit" :label="t('glossary.inherit')" />
+                    <el-option value="none" :label="t('glossary.none')" />
+                    <el-option value="selected" :label="t('glossary.choose')" :disabled="!config.glossaryLibraries.length" />
+                  </el-select>
+                </template>
+              </GlossaryLibrarySelect>
+            </SettingsItem>
+          </template>
+        </SettingsGroup>
+        <VideoSubtitleShortcutSettings
+          v-if="config.videoTranslationEnabled && VideoSubtitleShortcutSettings"
+          :config="config"
+          :active="viewActive && props.activeSection === 'settings-video' && (!props.activePanel || props.activePanel === 'general')"
+        />
+      </SettingsPanel>
+      <SettingsPanel v-if="config.videoTranslationEnabled" name="appearance" :active="props.activePanel">
+        <VideoSubtitleAppearanceSettings :config="config" />
+      </SettingsPanel>
+      <SettingsPanel v-if="config.videoTranslationEnabled" name="video-learning" :active="props.activePanel">
+        <VideoSentenceLearningAppearanceSettings :config="config" />
+      </SettingsPanel>
+      <SettingsPanel v-if="config.videoTranslationEnabled" name="local" :active="props.activePanel">
+        <SettingsDisclosure :title="t('settings.video.localAiSummary')" :description="translateLegacy('为没有原生字幕的 X 视频生成字幕')" :status="config.videoTranscriptionProvider === 'native-qwen' ? 'Qwen3 ASR' : 'Whisper'">
+          <SettingsGroup class="video-local-group">
+            <SettingsItem label="视频原语言" :help="translateLegacy('仅用于 X 没有原生字幕时的本地识别；模型和音频留在当前浏览器，下载后可离线识别')" :disabled="!browserCapabilities.extensionDom">
+              <el-select v-model="config.videoSourceLanguage" aria-label="视频原语言" :disabled="!browserCapabilities.extensionDom" placeholder="请选择视频原语言">
+                <el-option v-for="item in VIDEO_SOURCE_LANGUAGE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </SettingsItem>
+            <VideoLocalModelSettings :config="config" :active="viewActive && props.activeSection === 'settings-video' && (!props.activePanel || props.activePanel === 'local')" :context="config" />
+            <LocalMediaTranscriptionPanel v-if="LocalMediaTranscriptionPanel" :config="config" :active="viewActive && props.activeSection === 'settings-video' && (!props.activePanel || props.activePanel === 'local')" />
+          </SettingsGroup>
+        </SettingsDisclosure>
+      </SettingsPanel>
+    </section>
+
+    <!-- 高级与隐私 -->
+    <section v-if="hasVisitedSection('settings-advanced')" v-show="props.activeSection === 'settings-advanced'" id="settings-advanced" class="settings-section">
+      <SettingsPanel name="privacy" :active="props.activePanel">
+        <PrivacyProtectionSettings id="privacy-protection-settings" :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'privacy')">
+          <template v-if="PrivacyActivityLog" #activity>
+            <PrivacyActivityLog :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'privacy')" />
+          </template>
+        </PrivacyProtectionSettings>
+      </SettingsPanel>
       <SettingsPanel name="requests" :active="props.activePanel">
-<SettingsGroup :title="t('settings.requestLimits.globalTitle')" :description="t('settings.requestLimits.globalHelp')">
-        <div data-testid="translation-scheduler-settings">
-          <RequestLimitFields :active="viewActive && props.activeSection === 'settings-advanced'" :model-value="config" @update:model-value="Object.assign(config, $event)" />
-          <SettingsItem data-testid="ai-request-timeout-settings" :label="t('settings.requestLimits.aiTimeout')" :description="t('settings.requestLimits.aiTimeoutHelp')">
+        <SettingsGroup :title="t('settings.requestLimits.globalTitle')" :description="t('settings.requestLimits.globalHelp')">
+          <div data-testid="translation-scheduler-settings">
+            <RequestLimitFields :active="viewActive && props.activeSection === 'settings-advanced'" :model-value="config" @update:model-value="Object.assign(config, $event)" />
+            <SettingsItem data-testid="ai-request-timeout-settings" :label="t('settings.requestLimits.aiTimeout')" :description="t('settings.requestLimits.aiTimeoutHelp')">
               <SettingsNumberInput
                 :key="requestSettingsContext.revision.value"
                 :model-value="aiRequestTimeoutSeconds"
@@ -472,40 +494,43 @@
                 :step="1"
                 :onChange="requestSettingsActions.timeout"
               />
-          </SettingsItem>
-          <SettingsItem label="失败后最多重试">
-            <SettingsNumberInput :key="requestSettingsContext.revision.value" :model-value="config.translationMaxRetries" :disabled="!requestSettingsContext.active.value" aria-label="失败后最多重试" :min="0" :max="10" :onChange="requestSettingsActions.retries" />
-          </SettingsItem>
-          <SettingsItem
-            :label="t('settings.requestLimits.apiKeyRecovery')"
-            :description="t('settings.requestLimits.apiKeyRecoveryHelp')"
-          >
-            <div data-testid="api-key-recovery-setting">
-              <SettingsNumberInput
-              :key="requestSettingsContext.revision.value"
-              :disabled="!requestSettingsContext.active.value"
-              :model-value="apiKeyRecoveryMinutes"
-              :unit="t('settings.requestLimits.minutes')"
-              :aria-label="t('settings.requestLimits.apiKeyRecovery')"
-              :min="MIN_API_KEY_RECOVERY_MINUTES"
-              :max="MAX_API_KEY_RECOVERY_MINUTES"
-              :step="1"
-              :onChange="requestSettingsActions.keyRecovery"
-              />
-            </div>
-          </SettingsItem>
-          <details class="request-retry-settings" data-testid="translation-retry-settings">
-            <summary>{{ t('settings.requestLimits.retryIntervals') }}</summary>
-            <SettingsItem :label="t('settings.requestLimits.initialRetryWait')">
-              <SettingsNumberInput :key="requestSettingsContext.revision.value" :disabled="!requestSettingsContext.active.value" :model-value="config.translationBackoffBaseMs" unit="ms" :aria-label="t('settings.requestLimits.initialRetryWait')" :min="MIN_TRANSLATION_BACKOFF_BASE_MS" :max="MAX_TRANSLATION_BACKOFF_BASE_MS" :step="100" :onChange="requestSettingsActions.backoffBase" />
             </SettingsItem>
-            <SettingsItem :label="t('settings.requestLimits.maximumRetryWait')">
-              <SettingsNumberInput :key="requestSettingsContext.revision.value" :disabled="!requestSettingsContext.active.value" :model-value="config.translationBackoffMaxMs" unit="ms" :aria-label="t('settings.requestLimits.maximumRetryWait')" :min="Math.max(MIN_TRANSLATION_BACKOFF_MAX_MS, config.translationBackoffBaseMs)" :max="MAX_TRANSLATION_BACKOFF_MAX_MS" :step="1000" :onChange="requestSettingsActions.backoffMax" />
+            <SettingsItem label="失败后最多重试">
+              <SettingsNumberInput :key="requestSettingsContext.revision.value" :model-value="config.translationMaxRetries" :disabled="!requestSettingsContext.active.value" aria-label="失败后最多重试" :min="0" :max="10" :onChange="requestSettingsActions.retries" />
             </SettingsItem>
-          </details>
-        </div>
-      </SettingsGroup>
-</SettingsPanel>
+            <SettingsItem
+              :label="t('settings.requestLimits.apiKeyRecovery')"
+              :description="t('settings.requestLimits.apiKeyRecoveryHelp')"
+            >
+              <div data-testid="api-key-recovery-setting">
+                <SettingsNumberInput
+                  :key="requestSettingsContext.revision.value"
+                  :disabled="!requestSettingsContext.active.value"
+                  :model-value="apiKeyRecoveryMinutes"
+                  :unit="t('settings.requestLimits.minutes')"
+                  :aria-label="t('settings.requestLimits.apiKeyRecovery')"
+                  :min="MIN_API_KEY_RECOVERY_MINUTES"
+                  :max="MAX_API_KEY_RECOVERY_MINUTES"
+                  :step="1"
+                  :onChange="requestSettingsActions.keyRecovery"
+                />
+              </div>
+            </SettingsItem>
+            <details class="request-retry-settings" data-testid="translation-retry-settings">
+              <summary>{{ t('settings.requestLimits.retryIntervals') }}</summary>
+              <SettingsItem :label="t('settings.requestLimits.initialRetryWait')">
+                <SettingsNumberInput :key="requestSettingsContext.revision.value" :disabled="!requestSettingsContext.active.value" :model-value="config.translationBackoffBaseMs" unit="ms" :aria-label="t('settings.requestLimits.initialRetryWait')" :min="MIN_TRANSLATION_BACKOFF_BASE_MS" :max="MAX_TRANSLATION_BACKOFF_BASE_MS" :step="100" :onChange="requestSettingsActions.backoffBase" />
+              </SettingsItem>
+              <SettingsItem :label="t('settings.requestLimits.maximumRetryWait')">
+                <SettingsNumberInput :key="requestSettingsContext.revision.value" :disabled="!requestSettingsContext.active.value" :model-value="config.translationBackoffMaxMs" unit="ms" :aria-label="t('settings.requestLimits.maximumRetryWait')" :min="Math.max(MIN_TRANSLATION_BACKOFF_MAX_MS, config.translationBackoffBaseMs)" :max="MAX_TRANSLATION_BACKOFF_MAX_MS" :step="1000" :onChange="requestSettingsActions.backoffMax" />
+              </SettingsItem>
+            </details>
+          </div>
+        </SettingsGroup>
+      </SettingsPanel>
+      <SettingsPanel name="cache" :active="props.activePanel">
+        <TranslationCacheSettings :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'cache')" />
+      </SettingsPanel>
     </section>
 
     <div v-if="hasVisitedSection('settings-translation-stats')" v-show="props.activeSection === 'settings-translation-stats'">
@@ -546,39 +571,56 @@
       @confirm="handleCustomSelectionHotkeyConfirm"
       @cancel="handleCustomSelectionHotkeyCancel"
     />
-  <CustomOpenAIProviderDialog v-if="customProviderDialogRequested" :active="viewActive && props.activeSection === 'settings-services'" :config="config" :context="config" v-model="customProviderDialogOpen" @submit="createCustomProvider" @submit:composite="createCompositeProvider" />
+  <CustomOpenAIProviderDialog v-if="customProviderDialogRequested"
+    v-model="customProviderDialogOpen" :active="serviceAvailabilityContext.active.value" :config="config" :context="config"
+    :restore-services="removedServiceOptions"
+    @submit="createCustomProvider" @submit:composite="createCompositeProvider" @submit:restore="restoreService"
+  />
+  <el-dialog v-if="pendingServiceAvailability" :model-value="true" data-service-availability-dialog
+    :title="t('settings.services.library.removeNamedService', {service: pendingServiceAvailability.item.label})"
+    width="min(400px, calc(100vw - 24px))" align-center :show-close="false" :close-on-click-modal="false"
+    :onUpdate:modelValue="serviceAvailabilityActions.update"
+    @keydown.enter.exact="serviceAvailabilityActions.handleEnter">
+    <p>{{ t('settings.services.library.availabilityHelp') }}</p>
+    <p v-if="pendingServiceAvailability.replacement">{{ t('settings.services.library.defaultReplacement', {service: pendingServiceAvailability.replacement.label}) }}</p>
+    <template #footer>
+      <el-button data-service-availability-cancel :onClick="serviceAvailabilityActions.cancel">{{ t('common.cancel') }}</el-button>
+      <el-button data-service-availability-confirm type="danger" :onClick="serviceAvailabilityActions.confirm">{{ t('common.confirm') }}</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script lang="ts" setup>
 import SettingsPanel from './components/SettingsPanel.vue';
+import {VIDEO_COURSE_PLATFORMS} from '@/src/core/config/videoCourse';
+const courseSiteLabels = {bilibili: 'Bilibili', udemy: 'Udemy', edx: 'edX'};
 import ServiceRepairReturn from './services/ServiceRepairReturn.vue';
 import FeatureEnableCard from '@/src/ui/components/FeatureEnableCard.vue';
 
 // Main 处理配置信息
-import { computed, defineAsyncComponent, nextTick, ref, watch, onActivated, onBeforeUnmount, onDeactivated, onUnmounted } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch, onActivated, onBeforeUnmount, onDeactivated, onUnmounted } from 'vue'
 
 import {isValidAzureEndpoint} from '@/src/core/config/azure';
-import { cloudRegionOptions, customModelString, defaultOption, getCloudCredentialLabels, getDefaultCloudRegion, getMultilingualTargetLanguageLabel, options, resolveConfiguredModel, services, servicesType } from '@/src/core/config/catalog';
+import { getMultilingualTargetLanguageLabel, options, resolveConfiguredModel, services } from '@/src/core/config/catalog';
 import GlossaryLibrarySelect from '@/src/ui/components/GlossaryLibrarySelect.vue';
 import {
-  createNextCustomOpenAIProviderId,
   getCustomOpenAIProvider,
   isCustomOpenAIProviderId,
-  LEGACY_CUSTOM_OPENAI_PROVIDER_ID,
   MAX_CUSTOM_OPENAI_MODEL_LENGTH,
   MAX_CUSTOM_OPENAI_MODELS_PER_PROVIDER,
-  normalizeCustomOpenAIModels,
-  normalizeCustomOpenAIProviders,
-  removeCustomOpenAIProvider,
   withCustomOpenAIServiceOptions,
-  type CustomOpenAIProvider,
 } from '@/src/core/config/customOpenAI';
-import {createNextCompositeTranslationProviderId, getCompositeTranslationProvider, isCompositeTranslationProviderId, normalizeCompositeTranslationProviders, removeCompositeTranslationProvider, withCompositeTranslationServiceOptions, type CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
-import {
-  withModelThinkingPreference,
-} from '@/src/core/config/modelThinking';
+import {getCompositeTranslationProvider, isCompositeTranslationProviderId, withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
 import {resolveAreaTranslationHotkey} from '@/src/core/config/areaTranslation';
-import {useServiceModelOptions} from './services/modelOptions';
+import {resolveReservedClickSelectionHotkey} from '@/src/core/config/clickSelection';
+import {resolveCommandPaletteHotkey} from '@/src/core/config/commandPalette';
+import {resolveParagraphCopyHotkey} from '@/src/core/config/paragraphCopy';
+import {findEnabledQuickTranslationHotkeyConflict, inputBoxTranslationTriggerHotkey, quickTranslationActionKey} from '@/src/core/config/quickTranslation';
+import {resolveSectionTranslationHotkey} from '@/src/core/config/sectionTranslation';
+import {resolveVideoSubtitleModeHotkey} from '@/src/core/config/videoSubtitleShortcut';
+import {resolveWritingHotkey} from '@/src/core/config/writing';
+import {canonicalizeHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
+import {useServiceCatalogActions} from './useServiceCatalogActions';
 import {
   Config,
   MOUSE_HOVER_TRANSLATION_DELAY_MAX,
@@ -605,7 +647,7 @@ import {
   normalizeTranslationBackoffBaseMs,
   normalizeTranslationBackoffMaxMs,
 } from '@/src/core/config/model';
-import { ArrowRight, Edit } from '@element-plus/icons-vue'
+import { Edit } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import browser from 'webextension-polyfill';
 import {isBrowserTabId} from '@/src/platform/browser/ids';
@@ -633,7 +675,7 @@ const CustomOpenAIProviderDialog = defineAsyncComponent(async () => {
 });
 const TranslationCenter = defineAsyncComponent(() => import('@/src/features/translation-center/public').then(module => module.TranslationCenter));
 const openInputServiceSettings = (service: string) => { setConfigurationService(service); openSettingsSection('settings-services', 'connections'); };
-const openWritingServiceSettings = () => openInputServiceSettings(config.value.writing.service || config.value.service);
+const openFeatureServiceSettings = () => { openSettingsSection('settings-general', 'feature-services'); };
 const WritingSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./WritingSettings.vue'));
 // 单文件 userscript 没有扩展模型端口，构建期移除不可用组件与下载 UI。
 const InformationHighlightSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./InformationHighlightSettings.vue'));
@@ -641,6 +683,8 @@ const ClickSelectionSettings = defineAsyncComponent(() => import('./ClickSelecti
 const SelectionSettings = defineAsyncComponent(() => import('./SelectionSettings.vue'));
 const GlossarySettings = defineAsyncComponent(() => import('@/src/features/glossary/public').then(module => module.GlossarySettings));
 const FloatingBallSettings = defineAsyncComponent(() => import('./FloatingBallSettings.vue'));
+import ToolbarClickSettingComponent from './components/ToolbarClickSetting.vue';
+const ToolbarClickSetting = import.meta.env.BROWSER === 'userscript' || import.meta.env.BROWSER === 'thunderbird' ? null : ToolbarClickSettingComponent;
 const SiteAdaptationSettings = defineAsyncComponent(() => import('./SiteAdaptationSettings.vue'));
 const SitePreferencesSettings = defineAsyncComponent(() => import('./SitePreferencesSettings.vue'));
 const SiteRulePreview = defineAsyncComponent(() => import('./SiteRulePreview.vue'));
@@ -656,16 +700,20 @@ async function inspectSiteRule(id: string) {
   openSettingsSection('settings-sites', 'adaptation');
 }
 import type {SiteAdaptationSettings as SiteAdaptationConfig} from '@/src/core/site-adaptation/types';
+import type {OfficialSiteRuleRelease} from '@/src/core/site-adaptation/officialRelease';
 import {
-  getApiKeyRequirementKey,
-  getMissingCredentialMessage,
-  isApiKeyRequired,
-} from '@/src/core/config/validation';
-const ImageOcrSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/image-translation/ui/public').then(module => module.ImageOcrSettings));
+  officialSiteRuleUpdatesEnabled, readOfficialSiteRuleRelease, refreshOfficialSiteRuleRelease,
+} from '@/src/services/site-adaptation/officialClient';
 const MangaSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/image-translation/ui/public').then(module => module.MangaSettings));
 const VideoLocalModelSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoLocalModelSettings.vue'));
+const LocalMediaTranscriptionPanel = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/video-subtitle/local-media/public').then(module => module.LocalMediaTranscriptionPanel));
+const ScenarioPresetsSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./ScenarioPresetsSettings.vue'));
+const CommandPaletteSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./CommandPaletteSettings.vue'));
+const VideoSubtitleShortcutSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoSubtitleShortcutSettings.vue'));
 const LocalTtsSettings = defineAsyncComponent(() => import('./LocalTtsSettings.vue'));
 const VideoSubtitleAppearanceSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoSubtitleAppearanceSettings.vue'));
+const VideoSentenceLearningAppearanceSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./VideoSentenceLearningAppearanceSettings.vue'));
+const SentenceHighlightStyleSettings = defineAsyncComponent(() => import('./SentenceHighlightStyleSettings.vue'));
 const ModelUsageDashboard = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/model-usage/public').then(module => module.ModelUsageDashboard));
 const TranslationStatsDashboard = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('@/src/features/translation-stats/public').then(module => module.TranslationStatsDashboard));
 const InterfaceSettings = defineAsyncComponent(() => import('./InterfaceSettings.vue'));
@@ -679,8 +727,9 @@ const TranslationCacheSettings = defineAsyncComponent(() => import('./Translatio
 import AiMultiSegmentSettings from './AiMultiSegmentSettings.vue';
 import type {AiMultiSegmentLimits} from '@/src/core/config/aiMultiSegment';
 import SettingsGroup from './components/SettingsGroup.vue';
+import SettingsDisclosure from './components/SettingsDisclosure.vue';
 import ExcludedLanguageSettings from './ExcludedLanguageSettings.vue';
-import ReadingAssistanceSettings from './ReadingAssistanceSettings.vue';
+import ExcludedTagSettings from './ExcludedTagSettings.vue';
 import SettingsItem from './components/SettingsItem.vue';
 import SettingsNumberInput from './components/SettingsNumberInput.vue';
 import RequestLimitFields from './services/RequestLimitFields.vue';
@@ -690,10 +739,11 @@ import {applyInterfaceTheme} from '@/src/ui/interfaceAppearance';
 const ConfigManagement = defineAsyncComponent(() => import('./ConfigManagement.vue'));
 const QuickTranslationProfiles = defineAsyncComponent(() => import('./QuickTranslationProfiles.vue'));
 const ContextMenuSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./ContextMenuSettings.vue'));
+const PrivacyProtectionSettings = defineAsyncComponent(() => import('./PrivacyProtectionSettings.vue'));
+const PrivacyActivityLog = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./PrivacyActivityLog.vue'));
 import {useTranslationShortcutSettings} from './useTranslationShortcutSettings';
 import {useSettingsActionContext} from '../model/useSettingsActionContext';
 import {useConfigEditor} from '../model/useConfigEditor';
-import {removeConfiguredModel} from '@/src/core/config/modelEditing';
 import {
   config as runtimeConfig,
   configReady,
@@ -706,6 +756,7 @@ import {
   getTranslationServiceUnavailableMessage,
   supportsTranslationGlossary,
 } from '@/src/services/translation/capabilities';
+import {markDisabledTranslationServices} from '@/src/core/config/serviceAvailability';
 import {chatGPTPlanDevelopmentEnabled} from '@/src/platform/chatgpt-plan/buildMode';
 
 const props = withDefaults(defineProps<{
@@ -732,6 +783,23 @@ watch(() => props.activeSection, (section) => {
 const {language, t, translateLegacy} = useUiI18n();
 const viewActive = ref(true);
 let disposed = false;
+const officialSiteRuleRelease = shallowRef<OfficialSiteRuleRelease | null>(null);
+const checkingOfficialSiteRules = ref(false);
+async function updateOfficialSiteRules(refresh = false): Promise<void> {
+  if (!officialSiteRuleUpdatesEnabled || checkingOfficialSiteRules.value || disposed) return;
+  checkingOfficialSiteRules.value = true;
+  try {
+    const release = await (refresh ? refreshOfficialSiteRuleRelease() : readOfficialSiteRuleRelease());
+    if (!disposed && release) officialSiteRuleRelease.value = release;
+  } finally {
+    if (!disposed) checkingOfficialSiteRules.value = false;
+  }
+}
+if (import.meta.env.BROWSER !== 'userscript') {
+  watch(() => viewActive.value && props.activeSection === 'settings-sites', active => {
+    if (active) void updateOfficialSiteRules();
+  }, {immediate: true});
+}
 let navigationRevision = 0;
 let pendingScroll: number | undefined;
 let scrollDestination: string | undefined;
@@ -857,7 +925,11 @@ const {
   validateCustomMouseHotkey,
   validateCustomSelectionHotkey,
 } = useTranslationShortcutSettings(config,
-  kind => viewActive.value && props.activeSection === (kind === 'selection' ? 'settings-selection' : 'settings-translation'),
+  kind => viewActive.value && props.activeSection === (
+    kind === 'selection' ? 'settings-selection'
+      : kind === 'input' ? 'settings-writing'
+        : 'settings-translation'
+  ),
   () => configEditor.applying);
 const customProviderDialogOpen = ref(false);
 const customProviderDialogRequested = ref(false);
@@ -912,23 +984,27 @@ const selectedConfigurationWebsite = computed(() => {
   const endpoint = isCustomOpenAIProviderId(service)
     ? getCustomOpenAIProvider(config.value.customOpenAIProviders, service)?.endpoint
     : service === services.newapi ? config.value.newApiUrl : config.value.custom;
-  return getServiceWebsite(service, {endpoint, minimaxRegion: config.value.minimaxRegion});
+  return getServiceWebsite(service, {endpoint, minimaxRegion: config.value.minimaxRegion, browser: browserCapabilities.browser});
 });
 const selectedConfigurationCredentialGuide = computed(
   () => getServiceCredentialGuide(selectedConfigurationService.value),
 );
 
-// 导入、撤销或恢复可能在当前页面仍打开时删除正在编辑的 profile。
-// 失效的 custom:* 选择应立即回退到新的默认服务，避免渲染孤儿配置字段。
+// 目录移除、导入或撤销都可能使编辑目标失效。回到默认服务，避免渲染已移除的详情。
 watch(
-  () => [configurationService.value, config.value.customOpenAIProviders.map((provider) => provider.id), config.value.compositeTranslationProviders.map((provider) => provider.id)] as const,
-  ([service]) => {
-    if (service && (isCustomOpenAIProviderId(service) && !getCustomOpenAIProvider(config.value.customOpenAIProviders, service)
+  () => [
+    configurationService.value,
+    config.value.disabledTranslationServices.includes(configurationService.value ?? ''),
+    config.value.customOpenAIProviders.map(provider => provider.id),
+    config.value.compositeTranslationProviders.map(provider => provider.id),
+  ] as const,
+  ([service, removed]) => {
+    if (service && (removed || isCustomOpenAIProviderId(service) && !getCustomOpenAIProvider(config.value.customOpenAIProviders, service)
       || isCompositeTranslationProviderId(service) && !getCompositeTranslationProvider(config.value.compositeTranslationProviders, service))) {
       configurationService.value = null;
     }
   },
-  {flush: 'sync'},
+  {immediate: true, flush: 'sync'},
 );
 
 const setConfigurationService = (value: string) => {
@@ -940,26 +1016,56 @@ const serviceOptionsWithCustomProviders = computed(() => localizeServiceOptions(
   [...config.value.customOpenAIProviders, ...config.value.compositeTranslationProviders],
   translateLegacy,
 ));
-const availableServiceOptions = computed(() => filterAvailableTranslationServices(serviceOptionsWithCustomProviders.value));
-// 显式设为默认沿用通用设置的配置补丁链；目录浏览本身只改变编辑目标。
-const setDefaultConfigurationService = (value: string) => {
-  if (!viewActive.value || props.activeSection !== 'settings-services'
-    || (value === services.chatgptPlan && !chatGPTPlanDevelopmentEnabled)
-    || value !== selectedConfigurationService.value
-    || !availableServiceOptions.value.some(item => item.value === value && !item.disabled)) return;
-  config.value.service = value;
-};
-// 目录中的机器 / AI 标记只用于分组，不再作为不可选择的菜单选项。
-const textServiceGroups = computed(() => {
-  const groups: {value: string; label: string; options: typeof availableServiceOptions.value}[] = [];
-  for (const item of availableServiceOptions.value) {
-    if (item.value === 'machine' || item.value === 'ai') {
-      groups.push({value: item.value, label: item.label, options: []});
-    } else {
-      groups.at(-1)?.options.push(item);
-    }
+const platformAvailableServiceOptions = computed(() => filterAvailableTranslationServices(serviceOptionsWithCustomProviders.value));
+const catalogServiceOptions = computed(() => {
+  if (browserCapabilities.browserTranslation || !['chrome', 'edge', 'firefox'].includes(browserCapabilities.browser)) {
+    return platformAvailableServiceOptions.value;
   }
-  return groups.filter(group => group.options.length > 0);
+  // 可浏览服务说明，但不能把当前环境无法运行的服务设为默认。
+  const available = new Set(platformAvailableServiceOptions.value.map(option => option.value));
+  return serviceOptionsWithCustomProviders.value.flatMap(option => option.value === services.chromeTranslator
+    ? [{...option, disabled: true}]
+    : available.has(option.value) ? [option] : []);
+});
+const availableServiceOptions = computed(() => markDisabledTranslationServices(platformAvailableServiceOptions.value, config.value.disabledTranslationServices));
+const {
+  updateConfigAtomically,
+  setDefaultConfigurationService,
+  removedServiceOptions,
+  serviceAvailabilityContext,
+  pendingServiceAvailability,
+  requestServiceRemoval,
+  serviceAvailabilityActions,
+  restoreService,
+  textServiceGroups,
+  selectedConfigurationCustomModelCount,
+  configurationModelOptions,
+  selectedCustomProvider,
+  selectedConfigurationModel,
+  selectedConfigurationModelThinking,
+  openCustomProviderDialog,
+  createCompositeProvider,
+  deleteSelectedCompositeProvider,
+  createCustomProvider,
+  updateSelectedCustomProvider,
+  deleteSelectedCustomProvider,
+  selectConfigurationModel,
+  updateSelectedConfigurationModelThinking,
+  addConfigurationModel,
+  removeConfigurationModel,
+  configurationCompute,
+} = useServiceCatalogActions({
+  config,
+  configurationService,
+  selectedConfigurationService,
+  platformAvailableServiceOptions,
+  availableServiceOptions,
+  viewActive,
+  activeSection: () => props.activeSection,
+  activePanel: () => props.activePanel,
+  isDisposed: () => disposed,
+  customProviderDialogOpen,
+  customProviderDialogRequested,
 });
 const defaultTextServiceLabel = computed(() => (
   serviceOptionsWithCustomProviders.value.find((item: any) => item.value === config.value.service)?.label || config.value.service
@@ -968,18 +1074,22 @@ const selectedVideoServiceLabel = computed(() => {
   const service = config.value.videoService || config.value.service;
   return serviceOptionsWithCustomProviders.value.find(item => item.value === service)?.label || service;
 });
-const configuredServiceIds = computed(() => availableServiceOptions.value
+const configuredServiceIds = computed(() => platformAvailableServiceOptions.value
   .filter(item => !item.disabled && hasSavedServiceConfiguration(item.value, config.value))
   .map(item => item.value));
-const videoServiceOptions = computed(() => availableServiceOptions.value.filter((item: any) => !item.disabled));
 const videoGlossaryDescription = computed(() => {
   if (!config.value.glossaryEnabled) return t('glossary.disabledHint');
   const service = config.value.videoService || config.value.service;
   const model = resolveConfiguredModel(config.value.model[service], config.value.customModel[service]);
   return t(supportsTranslationGlossary(service, model) ? 'glossary.scopeHint' : 'glossary.unsupportedHint');
 });
-const selectedTextServiceUnavailableMessage = computed(() => getTranslationServiceUnavailableMessage(config.value.service));
-const selectedVideoServiceUnavailableMessage = computed(() => getTranslationServiceUnavailableMessage(config.value.videoService || config.value.service));
+const selectedTextServiceUnavailableMessage = computed(() => config.value.disabledTranslationServices.includes(config.value.service)
+  ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(config.value.service));
+const selectedVideoServiceUnavailableMessage = computed(() => {
+  const service = config.value.videoService || config.value.service;
+  return config.value.disabledTranslationServices.includes(service)
+    ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(service);
+});
 const fullPageTranslationModeOptions = [
   {value: 'viewport', label: '按阅读进度'},
   {value: 'all', label: '翻译到页底'},
@@ -990,226 +1100,9 @@ const selectionTranslatorModeOptions = [
   {value: 'translation-only', label: '仅译文'},
 ];
 
-interface CustomProviderDraft {
-  name: string
-  endpoint: string
-  apiKey: string
-  model: string
-}
-
-/**
- * 需要同时改变 profile 与其模型/凭据映射的操作必须只发布一个完整快照。
- * 全局配置监听使用 flush: sync；逐字段修改会让中间态先被 normalize 后回灌，
- * 既产生多条历史，也可能把刚删除的当前模型重新补回列表。
- */
 function setAIMultiSegmentLimits(limits: AiMultiSegmentLimits): void {
   updateConfigAtomically(draft => Object.assign(draft, limits));
 }
-
-function updateConfigAtomically(update: (draft: Config) => void): void {
-  const draft = normalizeConfig(config.value);
-  update(draft);
-  config.value = normalizeConfig(draft);
-}
-
-const {
-  builtInModels: builtInConfigurationModels,
-  customModelCount: selectedConfigurationCustomModelCount,
-  modelOptions: configurationModelOptions,
-  selectedCustomProvider,
-  selectedModel: selectedConfigurationModel,
-  selectedModelThinking: selectedConfigurationModelThinking,
-} = useServiceModelOptions(config, selectedConfigurationService);
-
-function openCustomProviderDialog(): void {
-  if (disposed || !viewActive.value || props.activeSection !== 'settings-services') return;
-  customProviderDialogRequested.value = true;
-  customProviderDialogOpen.value = true;
-}
-
-function createCompositeProvider(draft: Omit<CompositeTranslationProvider, 'id'>): void {
-  if (disposed || !viewActive.value || props.activeSection !== 'settings-services') return;
-  const id = createNextCompositeTranslationProviderId(config.value.compositeTranslationProviders);
-  updateConfigAtomically((next) => {
-    next.compositeTranslationProviders = normalizeCompositeTranslationProviders([
-      ...next.compositeTranslationProviders, {...draft, id},
-    ], next.customOpenAIProviders);
-  });
-  configurationService.value = id;
-  ElMessage({message: '组合翻译已添加', type: 'success', grouping: true, duration: 1800});
-}
-
-function deleteSelectedCompositeProvider(service: string): void {
-  if (disposed || !viewActive.value || props.activeSection !== 'settings-services'
-    || service !== selectedConfigurationService.value
-    || !getCompositeTranslationProvider(config.value.compositeTranslationProviders, service)) return;
-  updateConfigAtomically((next) => {
-    next.compositeTranslationProviders = removeCompositeTranslationProvider(next.compositeTranslationProviders, service);
-    // 归一化负责清理各功能、快捷方案与常用列表中的失效组合选择。
-    if (next.service === service) next.service = defaultOption.service;
-  });
-  configurationService.value = config.value.service;
-  ElMessage({message: '组合翻译已删除', type: 'success', grouping: true, duration: 1800});
-}
-
-function createCustomProvider(draft: CustomProviderDraft): void {
-  if (disposed || !viewActive.value || props.activeSection !== 'settings-services') return;
-  const id = createNextCustomOpenAIProviderId(config.value.customOpenAIProviders);
-  const provider: CustomOpenAIProvider = {
-    id,
-    name: draft.name,
-    endpoint: draft.endpoint,
-    models: [draft.model],
-  };
-  updateConfigAtomically((next) => {
-    next.customOpenAIProviders = normalizeCustomOpenAIProviders([
-      ...next.customOpenAIProviders,
-      provider,
-    ]);
-    next.model[id] = draft.model;
-    next.documentModel[id] = draft.model;
-    next.system_role[id] = defaultOption.system_role;
-    next.user_role[id] = defaultOption.user_role;
-    if (draft.apiKey) next.token[id] = draft.apiKey;
-    next.modelThinking = withModelThinkingPreference(next.modelThinking, id, draft.model, false);
-  });
-  configurationService.value = id;
-  ElMessage({message: '自定义服务已添加', type: 'success', grouping: true, duration: 1800});
-}
-
-function updateSelectedCustomProvider(patch: Partial<Pick<CustomOpenAIProvider, 'name' | 'endpoint'>>): void {
-  const service = selectedConfigurationService.value;
-  config.value.customOpenAIProviders = config.value.customOpenAIProviders.map((provider) => (
-    provider.id === service ? {...provider, ...patch} : provider
-  ));
-}
-
-function deleteSelectedCustomProvider(): void {
-  const service = selectedConfigurationService.value;
-  if (!getCustomOpenAIProvider(config.value.customOpenAIProviders, service)) return;
-  updateConfigAtomically((next) => {
-    next.customOpenAIProviders = removeCustomOpenAIProvider(next.customOpenAIProviders, service);
-    for (const mapping of [
-      next.token,
-      next.model,
-      next.documentModel,
-      next.customModel,
-      next.customModels,
-      next.modelThinking,
-      next.documentCustomModel,
-      next.proxy,
-      next.system_role,
-      next.user_role,
-      next.customBody,
-      next.customHeaders,
-    ]) delete mapping[service];
-    // normalizeConfig 会根据删除后的 profile 列表精确保留仍可达的鉴权键。
-    // 不能用 `${service}:` 做前缀删除：旧 ID `custom` 也是新 ID
-    // `custom:*` 的前缀，会误删其他自定义服务的免 Key 偏好。
-    if (next.service === service) next.service = defaultOption.service;
-    if (next.documentService === service) next.documentService = '';
-    if (next.videoService === service) next.videoService = '';
-    next.translationCenterServices = next.translationCenterServices.filter((item) => item !== service);
-    if (service === LEGACY_CUSTOM_OPENAI_PROVIDER_ID) next.custom = defaultOption.custom;
-  });
-  configurationService.value = config.value.service;
-  ElMessage({message: '自定义服务已删除', type: 'success', grouping: true, duration: 1800});
-}
-
-function selectConfigurationModel(model: string): void {
-  const service = selectedConfigurationService.value;
-  if (selectedCustomProvider.value) {
-    config.value.model[service] = model;
-    return;
-  }
-  if (builtInConfigurationModels.value.includes(model)) {
-    config.value.model[service] = model;
-    return;
-  }
-  updateConfigAtomically((next) => {
-    next.customModel[service] = model;
-    next.model[service] = customModelString;
-  });
-}
-
-function updateSelectedConfigurationModelThinking(enabled: boolean): void {
-  const service = selectedConfigurationService.value;
-  const model = selectedConfigurationModel.value;
-  if (!model) return;
-  config.value.modelThinking = withModelThinkingPreference(
-    config.value.modelThinking,
-    service,
-    model,
-    enabled,
-  );
-}
-
-function addConfigurationModel(model: string): void {
-  const service = selectedConfigurationService.value;
-  const provider = selectedCustomProvider.value;
-  if (provider) {
-    updateConfigAtomically((next) => {
-      next.customOpenAIProviders = normalizeCustomOpenAIProviders(
-        next.customOpenAIProviders.map((item) => item.id === service
-          ? {...item, models: [...item.models, model]}
-          : item),
-      );
-      next.model[service] = model;
-      next.modelThinking = withModelThinkingPreference(next.modelThinking, service, model, false);
-    });
-    return;
-  }
-  updateConfigAtomically((next) => {
-    next.customModels[service] = normalizeCustomOpenAIModels([
-      ...(next.customModels[service] || []),
-      model,
-    ]);
-    next.customModel[service] = model;
-    next.model[service] = customModelString;
-    next.modelThinking = withModelThinkingPreference(next.modelThinking, service, model, false);
-  });
-}
-
-function removeConfigurationModel(model: string): void {
-  updateConfigAtomically(next => removeConfiguredModel(
-    next, selectedConfigurationService.value, model, builtInConfigurationModels.value[0] || '',
-  ));
-}
-
-// 右侧表单只派生当前编辑服务；默认翻译服务仍由 config.service 独立管理。
-const configurationCompute = ref({
-  showAI: computed(() => (selectedConfigurationService.value !== services.chatgptPlan || chatGPTPlanDevelopmentEnabled) && (isCustomOpenAIProviderId(selectedConfigurationService.value) || servicesType.isAI(selectedConfigurationService.value))),
-  showProxy: computed(() => isCustomOpenAIProviderId(selectedConfigurationService.value) || servicesType.isUseProxy(selectedConfigurationService.value)),
-  showModel: computed(() => selectedConfigurationService.value !== services.chatgptPlan && (isCustomOpenAIProviderId(selectedConfigurationService.value) || servicesType.isUseModel(selectedConfigurationService.value))),
-  showCustomBody: computed(() => isCustomOpenAIProviderId(selectedConfigurationService.value) || servicesType.isUseCustomBody(selectedConfigurationService.value)),
-  showToken: computed(() => isCustomOpenAIProviderId(selectedConfigurationService.value) || servicesType.isUseToken(selectedConfigurationService.value)),
-  allowCustomModels: computed(() => selectedConfigurationService.value !== services.localTranslation),
-  requireApiKey: computed({
-    get: () => isApiKeyRequired(selectedConfigurationService.value, config.value),
-    set: (value: boolean) => {
-      config.value.requireApiKey[getApiKeyRequirementKey(selectedConfigurationService.value, config.value)] = value;
-    },
-  }),
-  credentialWarning: computed(() => getMissingCredentialMessage(selectedConfigurationService.value, config.value)),
-  showYoudao: computed(() => servicesType.isYoudao(selectedConfigurationService.value)),
-  showTencent: computed(() => servicesType.isTencent(selectedConfigurationService.value)),
-  // 云服务厂商：主密钥沿用 token[service]，第二段密钥与地域分别来自 secret/serviceRegion。
-  showCloudVendor: computed(() => servicesType.isCloudVendor(selectedConfigurationService.value)),
-  showServiceSecret: computed(() => servicesType.isUseSecret(selectedConfigurationService.value)),
-  showServiceRegion: computed(() => servicesType.isUseRegion(selectedConfigurationService.value)),
-  cloudCredentialLabels: computed(() => getCloudCredentialLabels(selectedConfigurationService.value)),
-  cloudRegionOptions: computed(() => cloudRegionOptions[selectedConfigurationService.value] || []),
-  defaultCloudRegion: computed(() => getDefaultCloudRegion(selectedConfigurationService.value)),
-  showOllamaEndpoint: computed(() => selectedConfigurationService.value === services.ollama),
-  showCustomOpenAI: computed(() => Boolean(getCustomOpenAIProvider(config.value.customOpenAIProviders, selectedConfigurationService.value))),
-  showDeepLX: computed(() => selectedConfigurationService.value === 'deeplx'),
-  showMiniMaxRegion: computed(() => selectedConfigurationService.value === services.minimax),
-  showMiMoRegion: computed(() => selectedConfigurationService.value === services.mimo),
-  filteredServices: availableServiceOptions,
-  showNewAPI: computed(() => servicesType.isNewApi(selectedConfigurationService.value)),
-  showAzureOpenaiEndpoint: computed(() => servicesType.isAzureOpenai(selectedConfigurationService.value)),
-  showDeepseekApiType: computed(() => selectedConfigurationService.value === 'deepseek'),
-});
 
 // 监听主题变化
 watch(() => config.value.theme, (newTheme) => {
@@ -1268,13 +1161,6 @@ function broadcastFeatureState(types: readonly SettingsBroadcastType[]): void {
   });
 }
 
-const floatingBallEnabled = computed({
-  get: () => !config.value.disableFloatingBall,
-  set: (value) => {
-    config.value.disableFloatingBall = !value;
-    broadcastFeatureState(['toggleFloatingBall']);
-  },
-});
 const imageTranslationEnabled = computed({
   get: () => !config.value.disableImageTranslator,
   set: (value) => {
@@ -1299,11 +1185,33 @@ const handleTranslationProgressPanelChange = (_isEnabled: boolean) => {
 watch(() => config.value.selectionTranslatorMode, (newMode) => {
   config.value.disableSelectionTranslator = newMode === 'disabled';
   broadcastFeatureState(['updateSelectionTranslatorMode']);
-});
+}, {flush: 'sync'});
 const handlePluginStateChange = (_isEnabled: boolean) => {
   // 总开关只控制当前运行状态，不覆盖各功能的已保存偏好。
   broadcastFeatureState(['toggleFloatingBall', 'updateSelectionTranslatorMode', 'toggleSelectionAreaTranslator']);
 };
+function findVideoSubtitleConflictFeature(c: Config): string {
+  const hotkey = resolveVideoSubtitleModeHotkey(c.videoSubtitleModeHotkey, c.customVideoSubtitleModeHotkey), id = canonicalizeHotkey(hotkey).toLowerCase();
+  const owners: [string, string][] = [
+    [resolveReservedClickSelectionHotkey(c), translateLegacy('两点选取')], [resolveConfiguredHotkey(c.hotkey, c.customHotkey), t('popup.hoverTranslation')],
+    [resolveConfiguredHotkey(c.floatingBallHotkey, c.customFloatingBallHotkey), t('quickTranslation.commonFullPageShortcut')],
+    [c.selectionTranslatorMode === 'disabled' || c.disableSelectionTranslator === true ? '' : resolveConfiguredHotkey(c.selectionTranslatorTrigger, c.customSelectionTranslatorHotkey), t('popup.selectionTranslation')],
+    [c.selectionAreaEnabled ? resolveAreaTranslationHotkey(c.selectionAreaHotkey, c.customSelectionAreaHotkey) : '', t('popup.areaTranslation')],
+    [c.paragraphCopyEnabled ? resolveParagraphCopyHotkey(c.paragraphCopyHotkey, c.customParagraphCopyHotkey) : '', t('paragraphCopy.settings.title')],
+    [c.sectionTranslationHotkeyEnabled ? resolveSectionTranslationHotkey(c.sectionTranslationHotkey, c.customSectionTranslationHotkey) : '', t('sectionTranslation.settings.title')],
+    [c.commandPaletteEnabled ? resolveCommandPaletteHotkey(c.commandPaletteHotkey, c.customCommandPaletteHotkey) : '', t('commandPalette.title')],
+    [c.informationHighlight?.hotkeyEnabled === true ? c.informationHighlight.hotkey ?? '' : '', t('informationHighlight.title')],
+    [inputBoxTranslationTriggerHotkey(c.inputBoxTranslationTrigger, c.customInputBoxTranslationHotkey), translateLegacy('输入框翻译')], [resolveWritingHotkey(c.writing), translateLegacy('写作助手')],
+  ];
+  const owner = owners.find(([taken]) => canonicalizeHotkey(taken).toLowerCase() === id);
+  const profile = owner ? null : findEnabledQuickTranslationHotkeyConflict(c.quickTranslationProfiles ?? [], hotkey);
+  return owner ? owner[1] : profile ? t(`quickTranslation.heading.${quickTranslationActionKey(profile.action)}`) : '';
+}
+function handleVideoTranslationEnabledChange(enabled: boolean): void {
+  const feature = enabled && config.value.videoSubtitleModeHotkeyEnabled ? findVideoSubtitleConflictFeature(config.value) : '';
+  if (feature) {updateConfigAtomically(draft => {draft.videoTranslationEnabled = true; draft.videoSubtitleModeHotkeyEnabled = false;}); ElMessage.warning(t('video.modeShortcut.disabledByConflict', {feature})); return;}
+  config.value.videoTranslationEnabled = enabled;
+}
 
 const hoverDelayContext = useSettingsActionContext(
   () => !disposed && viewActive.value && props.activeSection === 'settings-translation'

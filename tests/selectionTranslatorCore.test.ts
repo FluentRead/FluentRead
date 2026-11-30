@@ -1,30 +1,39 @@
 import {parseHTML} from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
 import {
+    buildSelectionTargetOptions,
     canUseBundledDictionaryFallback,
     calculateSelectionPopupPosition,
     chooseSelectionRect,
+    collectEventShadowRoots,
+    getSelectionPopupAnchor,
     getSelectionPresentationDelayRemaining,
+    getEditableSelectionRoot,
     isSameLanguage,
     isSelectionExcludedTagName,
     normalizeSelectionText,
     readSelectionText,
     readSelectionParts,
+    resolveActiveSelection,
+    resolveSelectionDirection,
     translateSelectionParts,
     normalizeSpeechLanguage,
     reconcileSelectionPresentation,
     resolveSelectionDictionaryFallback,
     selectionReverseTarget,
+    selectionTargetShortLabel,
     resolveSelectionVocabularyAnswer,
     SelectionRequestTokenGate,
     shouldIgnoreSelection,
     summarizeSelectionContext,
 } from '@/src/features/selection-translation/core';
 import {
-    buildEdgeTtsSsml,
-    edgeTtsVoiceCandidatesForLanguage,
     synthesizeEdgeTts,
 } from '@/src/features/selection-translation/services/edgeTts';
+import {
+    buildEdgeTtsSsml,
+    edgeTtsVoiceCandidatesForLanguage,
+} from '@/src/features/selection-translation/services/edgeTtsPolicy';
 import { matchesConfiguredHotkey, matchesModifierOnlyHotkey, resolveConfiguredHotkey, shouldClaimConfiguredHotkey } from '@/src/core/hotkey';
 import { normalizeSelectionTtsVoiceOrder, selectionTtsVoiceLocale } from '@/src/core/config/selectionTts';
 import {detectlang} from '@/src/core/language/detect';
@@ -38,6 +47,89 @@ describe('中英划词方向', () => {
         expect(selectionReverseTarget('This is an English sentence.', 'zh-Hans', 'auto')).toBeNull();
         expect(selectionReverseTarget('你好，世界！', 'ja', 'auto')).toBeNull();
         expect(selectionReverseTarget('API', 'en', 'auto')).toBeNull();
+    });
+
+    it('生成去重且默认目标置顶的划词目标语言列表和紧凑标签', () => {
+        expect(selectionTargetShortLabel('de')).toBe('Deutsch');
+        expect(selectionTargetShortLabel('zh-Hans')).toBe('简体中文');
+        expect(selectionTargetShortLabel('en')).toBe('English');
+        expect(selectionTargetShortLabel('custom-lang')).toBe('custom-lang');
+        expect(selectionTargetShortLabel('de', '   ')).toBe('de');
+
+        const options = buildSelectionTargetOptions('en', 'de');
+        expect(options[0]).toEqual({value: 'de', label: 'Deutsch / German / 德语', shortLabel: 'Deutsch'});
+        expect(options[1]).toEqual({value: 'en', label: 'English', shortLabel: 'English'});
+        expect(options.filter(item => item.value === 'de')).toHaveLength(1);
+        expect(options.filter(item => item.value === 'en')).toHaveLength(1);
+
+        const custom = buildSelectionTargetOptions('pt-PT', '  ');
+        expect(custom[0]).toEqual({value: 'pt-PT', label: 'pt-PT', shortLabel: 'pt-PT'});
+        expect(buildSelectionTargetOptions('', '')[0]?.value).toBe('zh-Hans');
+    });
+
+    it('在单次目标语言覆盖与配置方向之间正确解析源语言和目标语言', () => {
+        expect(resolveSelectionDirection({
+            text: '我使用 markedit 的 file explorer 打开文件。',
+            configuredFrom: 'auto',
+            configuredTo: 'zh-Hans',
+            bidirectional: false,
+            manuallyRequested: false,
+            targetOverride: 'en',
+        })).toEqual({sourceLanguage: 'auto', targetLanguage: 'en'});
+
+        expect(resolveSelectionDirection({
+            text: 'Hello world',
+            configuredFrom: 'en',
+            configuredTo: 'zh-Hans',
+            bidirectional: false,
+            manuallyRequested: false,
+            targetOverride: 'en',
+        })).toEqual({sourceLanguage: 'auto', targetLanguage: 'en'});
+
+        expect(resolveSelectionDirection({
+            text: 'Hello world',
+            configuredFrom: 'en',
+            configuredTo: 'zh-Hans',
+            bidirectional: false,
+            manuallyRequested: false,
+            targetOverride: 'zh-Hans',
+        })).toEqual({sourceLanguage: 'en', targetLanguage: 'zh-Hans'});
+
+        expect(resolveSelectionDirection({
+            text: '你好，世界！',
+            configuredFrom: 'zh-Hans',
+            configuredTo: 'zh-Hans',
+            bidirectional: false,
+            manuallyRequested: false,
+            targetOverride: 'zh-Hans',
+        })).toEqual({sourceLanguage: 'auto', targetLanguage: 'zh-Hans'});
+
+        expect(resolveSelectionDirection({
+            text: '你好，世界！',
+            configuredFrom: 'auto',
+            configuredTo: 'zh-Hans',
+            bidirectional: true,
+            manuallyRequested: false,
+            targetOverride: '   ',
+        })).toEqual({sourceLanguage: 'zh-Hans', targetLanguage: 'en'});
+
+        expect(resolveSelectionDirection({
+            text: 'Bonjour tout le monde.',
+            configuredFrom: 'fr',
+            configuredTo: 'de',
+            bidirectional: false,
+            manuallyRequested: false,
+            targetOverride: null,
+        })).toEqual({sourceLanguage: 'fr', targetLanguage: 'de'});
+
+        expect(resolveSelectionDirection({
+            text: '你好，世界！',
+            configuredFrom: 'auto',
+            configuredTo: 'zh-Hans',
+            bidirectional: false,
+            manuallyRequested: true,
+            targetOverride: null,
+        })).toEqual({sourceLanguage: 'zh-Hans', targetLanguage: 'en'});
     });
 });
 
@@ -118,8 +210,7 @@ class MockElement {
     }
 
     closest(selector: string): MockElement | null {
-        if (selector.startsWith('math,')) return null;
-        return this.closestMatch ? this : null;
+        return this.closestMatch && selector.includes('.notranslate') ? this : null;
     }
 
     get firstChild(): Node | null { return this.childNodes[0] ?? null; }
@@ -191,7 +282,7 @@ describe('issue #704 inline code in prose selections', () => {
     }
 
     it('allows prose crossing highlighted code and freezes exact code text without host attributes', () => {
-        const {paragraph, range} = fixture('Run <code class="host" onclick="alert(1)"><span> a  &lt;b&gt; </span></code> now.');
+        const {paragraph, range} = fixture('Run <code class="host" onclick="alert(1)"><span> a  &lt;b&gt; </span></code> <em>now.</em>');
         const before = paragraph.outerHTML;
         expect(shouldIgnoreSelection(range)).toBe(false);
         expect(readSelectionParts(range, 'browser text')).toEqual([
@@ -225,6 +316,40 @@ describe('issue #704 inline code in prose selections', () => {
     it.each([
         '<code translate="no">command</code>',
         '<code class="notranslate">command</code>',
+        '<code class="notranslate"><span>command</span></code>',
+    ])('issue #1487 allows prose crossing inline code with notranslate marker and freezes code verbatim: %s', html => {
+        const {paragraph, range} = fixture('Read ' + html + ' now.');
+        expect(shouldIgnoreSelection(range)).toBe(false);
+        expect(readSelectionParts(range, 'Read command now.')).toEqual([
+            {kind: 'text', text: 'Read '}, {kind: 'code', text: 'command'}, {kind: 'text', text: ' now.'},
+        ]);
+        // 选区终点落在行内 <code class="notranslate"> 内部且起点在正文时同样放行。
+        const codeText = paragraph.querySelector('span')?.firstChild ?? paragraph.querySelector('code')!.firstChild!;
+        const partialEndRange = mockRange(paragraph.firstChild, codeText, {
+            commonAncestor: paragraph, intersectingNodes: [...paragraph.querySelectorAll('*')],
+        });
+        expect(shouldIgnoreSelection(partialEndRange)).toBe(false);
+        // 仅选中 <code class="notranslate"> 内部且无正文时仍保持排除，避免违背禁译语义。
+        const codeOnlyRange = mockRange(codeText, codeText, {commonAncestor: codeText});
+        expect(shouldIgnoreSelection(codeOnlyRange)).toBe(true);
+    });
+
+    it('issue #1487 rejects punctuation-only wrapper around inline notranslate code without prose letters', () => {
+        const {range} = fixture('(<code class="notranslate">https://hypothes.is</code>)');
+        expect(shouldIgnoreSelection(range)).toBe(true);
+    });
+
+    it('issue #1487 keeps outer notranslate ancestor excluded even when selection ends inside inline code', () => {
+        const {paragraph} = fixture('Read <span translate="no"><code>command</code></span>');
+        const codeText = paragraph.querySelector('code')!.firstChild!;
+        const range = mockRange(paragraph.firstChild, codeText, {
+            commonAncestor: paragraph, intersectingNodes: [...paragraph.querySelectorAll('*')],
+        });
+        expect(shouldIgnoreSelection(range)).toBe(true);
+    });
+
+    it.each([
+        '<code data-notranslate="true">command</code>',
         '<code contenteditable="">command</code>',
         '<code><span contenteditable="true">command</span></code>',
         '<code role="button">command</code>',
@@ -302,6 +427,74 @@ describe('issue #704 inline code in prose selections', () => {
     });
 });
 
+describe('explicit selections inside editable text', () => {
+    function fixture(html: string) {
+        const {document} = parseHTML('<html><body><main><p></p></main></body></html>');
+        const paragraph = document.querySelector('p')!;
+        paragraph.innerHTML = html;
+        const range = mockRange(paragraph.firstChild, paragraph.lastChild, {
+            commonAncestor: paragraph, intersectingNodes: [...paragraph.querySelectorAll('*')],
+        });
+        return {document, paragraph, range};
+    }
+
+    it('allows a complete range in one local editor only for the normal selection flow', () => {
+        const inside = fixture('<span contenteditable="true">Read this editor text.</span>');
+        expect(shouldIgnoreSelection(inside.range)).toBe(true);
+        expect(shouldIgnoreSelection(inside.range, true)).toBe(false);
+
+        const crossing = fixture('<span contenteditable="true">Editor text.</span> Outside text.');
+        expect(shouldIgnoreSelection(crossing.range, true)).toBe(true);
+    });
+
+    it.each([
+        '<span contenteditable="true" data-fluent-read-ui>Extension text.</span>',
+        '<span contenteditable="true" aria-hidden="true">Hidden text.</span>',
+        '<span contenteditable="true" translate="no">Protected text.</span>',
+        '<textarea>Input text.</textarea>',
+    ])('keeps protected editor content out: %s', html => {
+        expect(shouldIgnoreSelection(fixture(html).range, true)).toBe(true);
+    });
+
+    it('recognizes textbox descendants and retains native controls inside an editor', () => {
+        expect(shouldIgnoreSelection(fixture('<span role="textbox"><i>Editor text.</i></span>').range, true)).toBe(false);
+        const input = fixture('<span contenteditable="true"><button>Protected action</button></span>');
+        input.document.querySelector('button')!.getClientRects = () => [{width: 80, height: 20}] as unknown as DOMRectList;
+        expect(shouldIgnoreSelection(input.range, true)).toBe(true);
+        const crossing = fixture('Before <span role="textbox">Editor text.</span> after.');
+        crossing.document.querySelector('[role="textbox"]')!.getClientRects = () => [{width: 80, height: 20}] as unknown as DOMRectList;
+        expect(shouldIgnoreSelection(crossing.range, true)).toBe(true);
+    });
+
+    it('resolves inherited editability and stops at noneditable and document boundaries', () => {
+        expect(getEditableSelectionRoot(null)).toBeNull();
+        const {document} = fixture('Text');
+        expect(getEditableSelectionRoot(document)).toBeNull();
+        document.body.setAttribute('contenteditable', 'true');
+        expect(getEditableSelectionRoot(document.body)).toBeNull();
+        const parent = document.createElement('section');
+        Object.defineProperty(parent, 'isContentEditable', {value: false});
+        const editor = document.createElement('div');
+        Object.defineProperty(editor, 'isContentEditable', {value: true});
+        parent.append(editor);
+        expect(getEditableSelectionRoot(editor)).toBe(editor);
+        editor.remove();
+        expect(getEditableSelectionRoot(editor)).toBe(editor);
+        editor.setAttribute('contenteditable', 'false');
+        expect(getEditableSelectionRoot(editor)).toBeNull();
+        editor.innerHTML = '<span contenteditable="true">Local editor</span>';
+        expect(getEditableSelectionRoot(editor.firstChild)).toBe(editor.firstChild);
+    });
+
+    it.each(['missing', 'throws'] as const)('checks ancestry when an editor contains method %s', mode => {
+        const value = fixture('<span contenteditable="true"><i>Selected text.</i></span>');
+        Object.defineProperty(value.paragraph.firstChild, 'contains', {value: mode === 'missing' ? undefined
+            : () => {throw new Error('host contains unavailable');}});
+        const text = value.document.querySelector('i')!.firstChild!;
+        expect(shouldIgnoreSelection(mockRange(text, text, {commonAncestor: text}), true)).toBe(false);
+    });
+});
+
 describe('document no-translate shells in explicit selections', () => {
     function fixture(htmlAttributes = '', bodyAttributes = '', content = '<p id="content">Readable response text.</p>') {
         const {document} = parseHTML(`<html ${htmlAttributes}><head></head><body ${bodyAttributes}><div id="root">${content}</div></body></html>`);
@@ -368,6 +561,59 @@ describe('selection range traversal scope and cost', () => {
         return {startContainer: start, startOffset, endContainer: end, endOffset,
             commonAncestorContainer: root ?? common!, intersectsNode: () => true} as unknown as Range;
     }
+
+    function changelogFixture(decoration = '<svg aria-hidden="true" width="16" height="16"><path d="M0 0h16v16H0z"/></svg>') {
+        const {document} = parseHTML(`<html><body><main><h2>Latest from our changelog</h2><ul>
+            <li>${decoration}<div><time>Nov 11, 2026</time><a id="first">First changelog entry.</a></div></li>
+            <li>${decoration}<div><time>Nov 10, 2026</time><a id="last">Second changelog entry.</a></div></li>
+        </ul><a id="all">View changelog</a></main></body></html>`);
+        document.querySelectorAll('*').forEach(element => {
+            element.getClientRects = () => [{width: 16, height: 16}] as unknown as DOMRectList;
+        });
+        const first = document.querySelector('#first')!.firstChild!;
+        const last = document.querySelector('#last')!.firstChild!;
+        return {document, first, last};
+    }
+
+    it.each([false, true])('issue #1317 allows cross-entry and whole-block selections past decorative SVGs (editable=%s)', allowEditable => {
+        const {document, first, last} = changelogFixture();
+        const title = document.querySelector('h2')!.firstChild!;
+        const all = document.querySelector('#all')!.firstChild!;
+        const time = document.querySelector('time')!.firstChild!;
+        for (const [start, end] of [[first, first], [title, title], [time, first], [first, last], [title, all]]) {
+            expect(shouldIgnoreSelection(rangeIn(document, start, 0, end, end.textContent!.length), allowEditable)).toBe(false);
+        }
+    });
+
+    it.each([
+        '<svg width="16" height="16"><path d="M0 0h16v16H0z"/></svg>',
+        '<span aria-hidden="true"><svg><path d="M0 0h16v16H0z"/></svg></span>',
+        '<span aria-hidden="true"> \n </span>',
+    ])('issue #1317 allows textless decoration between selected entries: %s', decoration => {
+        const {document, first, last} = changelogFixture(decoration);
+        expect(shouldIgnoreSelection(rangeIn(document, first, 0, last, last.textContent!.length))).toBe(false);
+    });
+
+    it.each([
+        '<button>Protected action</button>',
+        '<span role="button">Protected action</span>',
+        '<span translate="no">Protected text</span>',
+        '<span class="notranslate">Protected text</span>',
+        '<span data-notranslate="true">Protected text</span>',
+        '<span aria-hidden="true">Protected text</span>',
+        '<svg aria-hidden="true"><text>Protected text</text></svg>',
+        '<span data-fluent-read-ui>Extension text</span>',
+        '<span contenteditable="true">Editor text</span>',
+        '<button aria-hidden="true"></button>',
+        '<svg role="button"></svg>',
+        '<span role="textbox" aria-hidden="true"></span>',
+    ])('issue #1317 still rejects protected content after a decorative icon: %s', protectedHtml => {
+        const {document, first, last} = changelogFixture();
+        const entry = document.querySelectorAll('li')[1];
+        entry.insertAdjacentHTML('afterbegin', protectedHtml);
+        entry.firstElementChild!.getClientRects = () => [{width: 30, height: 20}] as unknown as DOMRectList;
+        expect(shouldIgnoreSelection(rangeIn(document, first, 0, last, last.textContent!.length), true)).toBe(true);
+    });
 
     it('short cross-paragraph selections never query or visit thousands of unselected sibling subtrees', () => {
         const {document} = parseHTML(`<html><body><main><aside id="before">${'<button>Before</button>'.repeat(5000)}</aside><p id="a">Selected first.</p><p id="b">Selected second.</p><aside id="after">${'<button>After</button>'.repeat(5000)}</aside></main></body></html>`);
@@ -447,6 +693,22 @@ describe('selection range traversal scope and cost', () => {
         expect(afterGeometry).not.toHaveBeenCalled();
         expect(shouldIgnoreSelection(rangeIn(document, main, 0, main, 2))).toBe(true);
         expect(shouldIgnoreSelection(rangeIn(document, main, 1, main, 3))).toBe(true);
+    });
+
+    it('accepts a paragraph selection ending at the empty leading edge of an adjacent protected code block', () => {
+        const {document} = parseHTML('<html><body><article><p>Read <code>--version</code> and see the <a>guide</a>.</p>\n<div class="notranslate"><pre><span>Private command</span></pre><button>Copy</button></div></article></body></html>');
+        const start = document.querySelector('p')!.firstChild!;
+        const pre = document.querySelector('pre')!;
+        const command = pre.querySelector('span')!.firstChild!;
+        const protectedBlock = pre.parentElement!;
+        protectedBlock.getClientRects = () => [{width: 100, height: 40}] as unknown as DOMRectList;
+        const geometry = vi.spyOn(protectedBlock, 'getClientRects');
+
+        expect(shouldIgnoreSelection(rangeIn(document, start, 0, pre, 0))).toBe(false);
+        expect(shouldIgnoreSelection(rangeIn(document, start, 0, command, 0))).toBe(false);
+        expect(geometry).not.toHaveBeenCalled();
+        expect(shouldIgnoreSelection(rangeIn(document, start, 0, command, 1))).toBe(true);
+        expect(shouldIgnoreSelection(rangeIn(document, start, 0, protectedBlock, 1))).toBe(true);
     });
 
     it('empty element boundary positions move to the next subtree without leaving the common ancestor', () => {
@@ -552,12 +814,47 @@ describe('selection translator core geometry', () => {
         expect(chooseSelectionRect([])).toBeNull();
     });
 
-    it('keeps the popup above the selection when there is room', () => {
+    it('keeps every selected line clear while aligning to the directional endpoint', () => {
+        expect(getSelectionPopupAnchor([])).toBeNull();
+        expect(getSelectionPopupAnchor([rects[0]])).toEqual(rects[0]);
+        expect(getSelectionPopupAnchor(rects)).toEqual({...rects[1], top: 100, height: 48});
+        expect(getSelectionPopupAnchor(rects, false)).toEqual({...rects[0], bottom: 148, height: 48});
+        const anchor = getSelectionPopupAnchor(rects)!;
+        const card = calculateSelectionPopupPosition(anchor, {width: 360, height: 80}, {width: 1000, height: 500});
+        expect(card.top + 80 <= anchor.top - 10 || card.top >= anchor.bottom + 10).toBe(true);
+    });
+
+    it('prefers below the selection when there is comfortable room and flips above near the bottom edge', () => {
         expect(calculateSelectionPopupPosition({ ...rects[0], top: 300, bottom: 324 }, { width: 360, height: 160 }, { width: 1200, height: 800 })).toEqual({
             left: 80,
-            top: 130,
+            top: 334,
+            placement: 'bottom',
+        });
+        expect(calculateSelectionPopupPosition({ ...rects[0], top: 620, bottom: 644 }, { width: 360, height: 160 }, { width: 1200, height: 800 })).toEqual({
+            left: 80,
+            top: 450,
             placement: 'top',
         });
+    });
+
+    it('locks placement and stickyTop to prevent flip-flop and downward bounce during content updates', () => {
+        const anchor = { top: 560, right: 200, bottom: 584, left: 80, width: 120, height: 24 };
+        const viewport = { width: 1200, height: 800 };
+        // Near bottom (availableBelow=194 < 240 comfort): opens above cleanly
+        const initial = calculateSelectionPopupPosition(anchor, { width: 360, height: 180 }, viewport);
+        expect(initial).toEqual({ left: 80, top: 370, placement: 'top' });
+        // Content grows while locked above: shifts up only enough to keep selected text clear
+        const grown = calculateSelectionPopupPosition(anchor, { width: 360, height: 280 }, viewport, 12, 10, {
+            preferredPlacement: initial.placement,
+            stickyTop: initial.top,
+        });
+        expect(grown).toEqual({ left: 80, top: 270, placement: 'top' });
+        // Content shrinks (e.g., switching tabs or reloading): stays at stickyTop without bouncing downward
+        const shrunk = calculateSelectionPopupPosition(anchor, { width: 360, height: 140 }, viewport, 12, 10, {
+            preferredPlacement: grown.placement,
+            stickyTop: grown.top,
+        });
+        expect(shrunk).toEqual({ left: 80, top: 270, placement: 'top' });
     });
 
     it('flips below and clamps to the viewport near the top edge', () => {
@@ -572,6 +869,39 @@ describe('selection translator core geometry', () => {
         expect(calculateSelectionPopupPosition({top: 120, bottom: 144, left: 20, right: 100, width: 80, height: 24},
             {width: 280, height: 160}, {left: 80, top: 100, width: 320, height: 300}))
             .toEqual({left: 92, top: 154, placement: 'bottom'});
+    });
+
+    it.each([
+        {top: 100, bottom: 125, expected: {top: 135, placement: 'bottom', maxHeight: 123}},
+        {top: 160, bottom: 185, expected: {top: 12, placement: 'top', maxHeight: 138}},
+        {top: 123, bottom: 147, expected: {top: 157, placement: 'bottom', maxHeight: 101}},
+    ])('bounds a tall card beside the selected line: $top–$bottom', ({top, bottom, expected}) => {
+        expect(calculateSelectionPopupPosition({top, bottom, left: 80, right: 180, width: 100, height: bottom - top},
+            {width: 360, height: 520}, {width: 1000, height: 270})).toEqual({left: 80, ...expected});
+    });
+
+    it.each([
+        {top: 500, bottom: 524, placement: 'top'},
+        {top: -100, bottom: -76, placement: 'bottom'},
+    ] as const)('bounds a saved anchor outside the visible viewport: $placement', ({top, bottom, placement}) => {
+        expect(calculateSelectionPopupPosition({top, bottom, left: 80, right: 180, width: 100, height: 24},
+            {width: 360, height: 520}, {width: 1000, height: 300}))
+            .toEqual({left: 80, top: 12, placement, maxHeight: 276});
+    });
+
+    it('keeps visible lines clear across card heights and viewport sizes', () => {
+        for (const viewportHeight of [170, 270, 500, 900]) {
+            for (let top = 12; top <= viewportHeight - 36; top += 17) {
+                const anchor = {top, bottom: top + 24, left: 80, right: 180, width: 100, height: 24};
+                for (const height of [80, 240, 520]) {
+                    const result = calculateSelectionPopupPosition(anchor, {width: 360, height}, {width: 1000, height: viewportHeight});
+                    const displayedHeight = result.maxHeight ?? height;
+                    expect(result.top).toBeGreaterThanOrEqual(12);
+                    expect(result.top + displayedHeight).toBeLessThanOrEqual(viewportHeight - 12);
+                    expect(result.top + displayedHeight <= anchor.top - 10 || result.top >= anchor.bottom + 10).toBe(true);
+                }
+            }
+        }
     });
 
 
@@ -649,6 +979,31 @@ describe('selection translator text and speech language normalization', () => {
 
     it('normalizes browser whitespace without changing words', () => {
         expect(normalizeSelectionText('  hello\u00a0  world\n   again  ')).toBe('hello world\nagain');
+    });
+
+    it('unwraps hard-wrapped markdown and git commit message paragraphs while preserving paragraph breaks', () => {
+        const commit = [
+            'The opaque rect that we report to the compositor is derived from the',
+            'opaque rectangle of the render node, shrunk to whole surface pixels.',
+            'The surface contents are rendered into a buffer that is scaled by the',
+            'ratio between the buffer and the surface, so that ratio is often',
+            'fractional, and the edges of the rect then land within buffer pixels:',
+            'the outermost buffer pixel is only partially covered even though the',
+            'rect claims that it is opaque. A compositor that disables blending for',
+            'the opaque region then shows that partial coverage as a line along the',
+            'window edges.',
+            '',
+            'Keep the edges that cannot be proven opaque out of the region in',
+            '`gdk_surface_set_opaque_rect()`, using the exact buffer to surface',
+            'ratio. Only the misaligned edges are affected, so a window that fills',
+            'its buffer exactly - such as a maximized window - keeps reporting its',
+            'full opaque area, and compositors can still cull windows that it covers.',
+        ].join('\n');
+        expect(normalizeSelectionText(commit)).toBe([
+            'The opaque rect that we report to the compositor is derived from the opaque rectangle of the render node, shrunk to whole surface pixels. The surface contents are rendered into a buffer that is scaled by the ratio between the buffer and the surface, so that ratio is often fractional, and the edges of the rect then land within buffer pixels: the outermost buffer pixel is only partially covered even though the rect claims that it is opaque. A compositor that disables blending for the opaque region then shows that partial coverage as a line along the window edges.',
+            '',
+            'Keep the edges that cannot be proven opaque out of the region in `gdk_surface_set_opaque_rect()`, using the exact buffer to surface ratio. Only the misaligned edges are affected, so a window that fills its buffer exactly - such as a maximized window - keeps reporting its full opaque area, and compositors can still cull windows that it covers.',
+        ].join('\n'));
     });
 
     it('keeps a bounded context centered on the selected word', () => {
@@ -1048,6 +1403,7 @@ describe('selection translator text and speech language normalization', () => {
         expect(edgeTtsVoiceCandidatesForLanguage(normalizeSpeechLanguage(spanish))).toContain('es-ES-TristanMultilingualNeural');
         expect(normalizeSpeechLanguage(undefined, 'fr-FR')).toBe('fr-FR');
         expect(normalizeSpeechLanguage('auto', 'zh-CN')).toBe('zh-CN');
+        expect(normalizeSpeechLanguage('und', 'zh-CN')).toBe('zh-CN');
         expect(normalizeSpeechLanguage('en-GB')).toBe('en-GB');
         expect(normalizeSpeechLanguage('invalid value')).toBe('en-US');
     });
@@ -1162,7 +1518,7 @@ describe('selection translator text and speech language normalization', () => {
             await expect(request).rejects.toMatchObject({name: 'AbortError'});
             const synthesisCalls = fetchMock.mock.calls.filter(([input]) => String(input).includes('.tts.speech.microsoft.com'));
             expect(synthesisCalls).toHaveLength(1);
-            expect(synthesisCalls[0]?.[1]?.signal).toBe(controller.signal);
+            expect(synthesisCalls[0]?.[1]?.signal?.aborted).toBe(true);
         } finally {
             vi.stubGlobal('fetch', originalFetch);
         }
@@ -1212,5 +1568,396 @@ describe('selection translator text and speech language normalization', () => {
         expect(hasCandidate).not.toHaveBeenCalled();
         expect(shouldClaimConfiguredHotkey(control, 'Control', '', hasCandidate)).toBe(true);
         expect(hasCandidate).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('开放 Shadow DOM 选区解析与跨边界过滤', () => {
+    function createShadowFixture(text = 'Shadow post paragraph') {
+        const {document: doc, window: domWindow} = parseHTML('<html><body><div id="wrapper"></div></body></html>');
+        const host = doc.createElement('shreddit-post');
+        const shadow = host.attachShadow({mode: 'open'});
+        const paragraph = doc.createElement('p');
+        paragraph.textContent = text;
+        shadow.appendChild(paragraph);
+        doc.getElementById('wrapper')!.appendChild(host);
+        const textNode = paragraph.firstChild!;
+        const range = {
+            startContainer: textNode,
+            endContainer: textNode,
+            commonAncestorContainer: textNode,
+            startOffset: 0,
+            endOffset: text.length,
+            collapsed: false,
+            toString: () => text,
+            cloneRange: () => range,
+        } as unknown as Range;
+        return {doc, domWindow, host, shadow, paragraph, textNode, range};
+    }
+
+    it('collectEventShadowRoots 只提取当前文档中已连接的页面开放 ShadowRoot 并保持由深到浅去重', () => {
+        const {doc, host, shadow, paragraph} = createShadowFixture();
+        const innerHost = doc.createElement('shreddit-comment');
+        const innerShadow = innerHost.attachShadow({mode: 'open'});
+        shadow.appendChild(innerHost);
+
+        const uiHost = doc.createElement('div');
+        uiHost.id = 'fluent-read-selection-translator-container';
+        const uiShadow = uiHost.attachShadow({mode: 'open'});
+        doc.body.appendChild(uiHost);
+
+        const attrUiHost = doc.createElement('div');
+        attrUiHost.setAttribute('data-fluent-read-ui', 'true');
+        const attrUiShadow = attrUiHost.attachShadow({mode: 'open'});
+        doc.body.appendChild(attrUiHost);
+
+        const detachedHost = doc.createElement('div');
+        const detachedShadow = detachedHost.attachShadow({mode: 'open'});
+
+        const otherDoc = parseHTML('<html><body></body></html>').document;
+        const foreignHost = otherDoc.createElement('div');
+        const foreignShadow = foreignHost.attachShadow({mode: 'open'});
+        otherDoc.body.appendChild(foreignHost);
+
+        const event = {
+            composedPath: () => [
+                paragraph,
+                innerShadow,
+                innerShadow,
+                uiShadow,
+                attrUiShadow,
+                detachedShadow,
+                foreignShadow,
+                shadow,
+                host,
+                doc,
+            ],
+        } as unknown as Event;
+
+        expect(collectEventShadowRoots(null, doc)).toEqual([]);
+        expect(collectEventShadowRoots({composedPath: () => []} as unknown as Event, doc)).toEqual([]);
+        expect(collectEventShadowRoots(event, doc)).toEqual([innerShadow, shadow]);
+        expect(collectEventShadowRoots(event)).toEqual([innerShadow, foreignShadow, shadow]);
+    });
+
+    it('优先读取普通文档选区，并识别正向/反向及扩展自身忽略选区', () => {
+        const {doc} = createShadowFixture();
+        const p = doc.createElement('p');
+        p.textContent = 'Light DOM text';
+        doc.body.appendChild(p);
+        const textNode = p.firstChild!;
+        const range = {
+            startContainer: textNode,
+            endContainer: textNode,
+            startOffset: 0,
+            endOffset: 14,
+            collapsed: false,
+            toString: () => 'Light DOM text',
+        } as unknown as Range;
+        const backwardSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: textNode,
+            anchorOffset: 14,
+            getRangeAt: () => range,
+            toString: () => 'Light DOM text',
+        } as unknown as Selection;
+        const view = {getSelection: () => backwardSelection} as unknown as Window;
+
+        const resolved = resolveActiveSelection(view, doc);
+        expect(resolved?.nativeText).toBe('Light DOM text');
+        expect(resolved?.isForward).toBe(false);
+        expect(resolveActiveSelection(view, doc, {isIgnoredSelection: () => true})).toBeNull();
+
+        const forwardSelection = {...backwardSelection, anchorOffset: 0} as unknown as Selection;
+        const forward = resolveActiveSelection({getSelection: () => forwardSelection} as unknown as Window, doc);
+        expect(forward?.isForward).toBe(true);
+    });
+
+    it('通过 Chromium shadowRoot.getSelection 解析提示、activeElement、重定位边界和文档兜底扫描中的 Shadow DOM 选区', () => {
+        const {doc, host, shadow, textNode, range} = createShadowFixture('Reddit shadow comment');
+        const shadowSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: textNode,
+            anchorOffset: 0,
+            getRangeAt: () => range,
+            toString: () => 'Reddit shadow comment',
+        } as unknown as Selection;
+        Object.assign(shadow, {getSelection: () => shadowSelection});
+        const emptyRootSelection = {
+            rangeCount: 0,
+            isCollapsed: true,
+            anchorNode: null,
+            anchorOffset: 0,
+            focusNode: null,
+            focusOffset: 0,
+            toString: () => '',
+        } as unknown as Selection;
+        const view = {getSelection: () => emptyRootSelection} as unknown as Window;
+
+        // 1. 显式提示路径
+        const fromHint = resolveActiveSelection(view, doc, {shadowRoots: [shadow]});
+        expect(fromHint?.nativeText).toBe('Reddit shadow comment');
+        expect(fromHint?.selection).toBe(shadowSelection);
+        expect(resolveActiveSelection(view, doc, {shadowRoots: [shadow], isIgnoredSelection: () => true})).toBeNull();
+
+        // 2. activeElement 链（嵌套 ShadowRoot，内层优先）
+        const innerHost = doc.createElement('shreddit-inner');
+        const innerShadow = innerHost.attachShadow({mode: 'open'});
+        const innerP = doc.createElement('p');
+        innerP.textContent = 'Nested shadow text';
+        innerShadow.appendChild(innerP);
+        shadow.appendChild(innerHost);
+        const innerRange = {
+            startContainer: innerP.firstChild!,
+            endContainer: innerP.firstChild!,
+            startOffset: 0,
+            endOffset: 18,
+            collapsed: false,
+            toString: () => 'Nested shadow text',
+        } as unknown as Range;
+        const innerSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: innerP.firstChild!,
+            anchorOffset: 0,
+            getRangeAt: () => innerRange,
+            toString: () => 'Nested shadow text',
+        } as unknown as Selection;
+        Object.assign(innerShadow, {getSelection: () => innerSelection});
+        Object.assign(shadow, {getSelection: () => ({rangeCount: 1, isCollapsed: false, getRangeAt: () => range, toString: () => '   '})});
+        Object.defineProperty(doc, 'activeElement', {configurable: true, value: host});
+        Object.defineProperty(shadow, 'activeElement', {configurable: true, value: innerHost});
+        const fromActive = resolveActiveSelection(view, doc);
+        expect(fromActive?.nativeText).toBe('Nested shadow text');
+
+        // 3. 重定位到宿主父节点 childNodes[offset] 的 Selection 边界提示
+        Object.defineProperty(doc, 'activeElement', {configurable: true, value: null});
+        Object.assign(shadow, {getSelection: () => shadowSelection});
+        Object.assign(innerShadow, {getSelection: () => null});
+        const wrapper = doc.getElementById('wrapper')!;
+        const retargetedRange = {
+            startContainer: wrapper,
+            startOffset: 0,
+            endContainer: wrapper,
+            endOffset: 1,
+            collapsed: false,
+            toString: () => '',
+        } as unknown as Range;
+        const retargetedRootSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: wrapper,
+            anchorOffset: 0,
+            focusNode: wrapper,
+            focusOffset: 1,
+            getRangeAt: () => retargetedRange,
+            toString: () => '',
+        } as unknown as Selection;
+        const fromRetarget = resolveActiveSelection({getSelection: () => retargetedRootSelection} as unknown as Window, doc);
+        expect(fromRetarget?.nativeText).toBe('Reddit shadow comment');
+
+        // 4. 仅外层 shadow 在 hints 中且为空时，文档兜底扫描仍会下探外层 shadow 内的嵌套内层 shadow
+        Object.assign(shadow, {getSelection: () => null});
+        Object.assign(innerShadow, {getSelection: () => innerSelection});
+        const fromNestedScan = resolveActiveSelection(view, doc, {shadowRoots: [shadow]});
+        expect(fromNestedScan?.nativeText).toBe('Nested shadow text');
+        expect(resolveActiveSelection(view, doc, {shadowRoots: [shadow], isIgnoredSelection: () => true})).toBeNull();
+    });
+
+    it('通过 W3C getComposedRanges（含 Safari 17 可变参数回退）解析 Shadow DOM 选区并拒绝跨树或无效 StaticRange', () => {
+        const {doc, shadow, textNode} = createShadowFixture('Composed shadow text');
+        const lightP = doc.createElement('p');
+        lightP.textContent = 'Light sibling';
+        doc.body.appendChild(lightP);
+        const otherDoc = parseHTML('<html><body><p>Foreign</p></body></html>').document;
+        const foreignText = otherDoc.querySelector('p')!.firstChild!;
+        const detachedText = doc.createTextNode('Detached');
+
+        const createRange = () => {
+            let start: Node = textNode;
+            let startOffset = 0;
+            let end: Node = textNode;
+            let endOffset = 0;
+            return {
+                get startContainer() {return start;},
+                get startOffset() {return startOffset;},
+                get endContainer() {return end;},
+                get endOffset() {return endOffset;},
+                get collapsed() {return start === end && startOffset === endOffset;},
+                setStart(node: Node, offset: number) {start = node; startOffset = offset;},
+                setEnd(node: Node, offset: number) {end = node; endOffset = offset;},
+                toString() {return (start.textContent ?? '').slice(startOffset, endOffset);},
+            } as unknown as Range;
+        };
+        Object.assign(doc, {createRange});
+
+        const validStaticRange = {
+            startContainer: textNode,
+            startOffset: 0,
+            endContainer: textNode,
+            endOffset: 20,
+            collapsed: false,
+        };
+        const emptyStaticRange = {
+            startContainer: textNode,
+            startOffset: 0,
+            endContainer: textNode,
+            endOffset: 0,
+            collapsed: false,
+        };
+        const crossRootStaticRange = {
+            startContainer: textNode,
+            startOffset: 0,
+            endContainer: lightP.firstChild!,
+            endOffset: 5,
+            collapsed: false,
+        };
+        const foreignStaticRange = {
+            startContainer: foreignText,
+            startOffset: 0,
+            endContainer: foreignText,
+            endOffset: 7,
+            collapsed: false,
+        };
+        const detachedStaticRange = {
+            startContainer: detachedText,
+            startOffset: 0,
+            endContainer: detachedText,
+            endOffset: 8,
+            collapsed: false,
+        };
+
+        // 标准选项对象 + direction: 'backward' + 空 rootSelection.toString 回退到 range.toString
+        const standardSelection = {
+            rangeCount: 0,
+            isCollapsed: true,
+            direction: 'backward',
+            toString: () => '',
+            getComposedRanges: vi.fn(() => [
+                {...validStaticRange, collapsed: true},
+                detachedStaticRange,
+                foreignStaticRange,
+                crossRootStaticRange,
+                emptyStaticRange,
+                validStaticRange,
+            ]),
+        } as unknown as Selection;
+        const standardResult = resolveActiveSelection({getSelection: () => standardSelection} as unknown as Window, doc, {shadowRoots: [shadow]});
+        expect(standardResult?.nativeText).toBe('Composed shadow text');
+        expect(standardResult?.isForward).toBe(false);
+
+        // Safari 17 可变参数回退 + 非空 rootSelection.toString 优先
+        const safari17Selection = {
+            rangeCount: 0,
+            isCollapsed: true,
+            toString: () => 'Composed\nshadow text',
+            getComposedRanges: vi.fn((first: unknown) => {
+                if (first && typeof first === 'object' && 'shadowRoots' in first) throw new TypeError('legacy variadic signature');
+                return [validStaticRange];
+            }),
+        } as unknown as Selection;
+        const safariResult = resolveActiveSelection({getSelection: () => safari17Selection} as unknown as Window, doc, {shadowRoots: [shadow]});
+        expect(safariResult?.nativeText).toBe('Composed\nshadow text');
+        expect(safariResult?.isForward).toBe(true);
+
+        // 两种签名均抛错或返回空时安全返回 null
+        const brokenSelection = {
+            rangeCount: 0,
+            isCollapsed: true,
+            toString: () => '',
+            getComposedRanges: vi.fn(() => {throw new Error('unsupported');}),
+        } as unknown as Selection;
+        expect(resolveActiveSelection({getSelection: () => brokenSelection} as unknown as Window, doc, {shadowRoots: [shadow]})).toBeNull();
+
+        const nullishSelection = {
+            rangeCount: 0,
+            isCollapsed: true,
+            toString: () => '',
+            getComposedRanges: vi.fn(() => undefined as unknown as StaticRange[]),
+        } as unknown as Selection;
+        expect(resolveActiveSelection({getSelection: () => nullishSelection} as unknown as Window, doc, {shadowRoots: [shadow]})).toBeNull();
+
+        const nullishSafari17Selection = {
+            rangeCount: 0,
+            isCollapsed: true,
+            toString: () => '',
+            getComposedRanges: vi.fn((first: unknown) => {
+                if (first && typeof first === 'object' && 'shadowRoots' in first) throw new TypeError('legacy');
+                return undefined as unknown as StaticRange[];
+            }),
+        } as unknown as Selection;
+        expect(resolveActiveSelection({getSelection: () => nullishSafari17Selection} as unknown as Window, doc, {shadowRoots: [shadow]})).toBeNull();
+
+        // 无 createTreeWalker / 无 createRange 的极简文档不会抛错
+        expect(resolveActiveSelection({getSelection: () => null} as unknown as Window, {} as Document)).toBeNull();
+        const docWithoutCreateRange = Object.assign(Object.create(doc), {createRange: undefined}) as Document;
+        Object.assign(doc, {createRange: undefined});
+        expect(resolveActiveSelection({getSelection: () => standardSelection} as unknown as Window, doc, {shadowRoots: [shadow]})).toBeNull();
+        expect(resolveActiveSelection({getSelection: () => standardSelection} as unknown as Window, docWithoutCreateRange)).toBeNull();
+    });
+
+    it('shouldIgnoreSelection 与 getEditableSelectionRoot 跨 Shadow DOM 边界校验宿主保护与直接文本子节点', () => {
+        const {doc, host, shadow, paragraph, textNode} = createShadowFixture('Shadow text');
+        const makeRange = (node: Node) => ({
+            startContainer: node,
+            endContainer: node,
+            commonAncestorContainer: node,
+            startOffset: 0,
+            endOffset: 1,
+            collapsed: false,
+            intersectsNode: () => true,
+        } as unknown as Range);
+
+        // 普通自定义元素宿主（即使 body 有全局 notranslate）放行
+        doc.body.classList.add('notranslate');
+        expect(shouldIgnoreSelection(makeRange(textNode), true)).toBe(false);
+
+        // 宿主外层有局部 .notranslate 或交互控件 button 时仍排除
+        host.setAttribute('aria-hidden', 'true');
+        expect(shouldIgnoreSelection(makeRange(textNode), true)).toBe(true);
+        host.removeAttribute('aria-hidden');
+
+        // ShadowRoot 直接文本子节点与 ShadowRoot 容器本身都能正确解析宿主
+        const directText = doc.createTextNode('Direct shadow text');
+        shadow.appendChild(directText);
+        expect(shouldIgnoreSelection(makeRange(directText), true)).toBe(false);
+        expect(shouldIgnoreSelection(makeRange(shadow), true)).toBe(false);
+
+        const buttonHost = doc.createElement('button');
+        const buttonShadow = buttonHost.attachShadow({mode: 'open'});
+        const buttonDirectText = doc.createTextNode('Button label');
+        buttonShadow.appendChild(buttonDirectText);
+        doc.body.appendChild(buttonHost);
+        expect(shouldIgnoreSelection(makeRange(buttonDirectText), true)).toBe(true);
+        expect(shouldIgnoreSelection(makeRange(buttonShadow), true)).toBe(true);
+
+        // 局部 contenteditable 宿主包含开放 Shadow DOM 子树时，两端共享同一编辑宿主
+        const editor = doc.createElement('div');
+        editor.setAttribute('contenteditable', 'true');
+        const editorHost = doc.createElement('custom-editor-chunk');
+        const editorShadow = editorHost.attachShadow({mode: 'open'});
+        const editorSpan = doc.createElement('span');
+        editorSpan.textContent = 'Editable shadow text';
+        editorShadow.appendChild(editorSpan);
+        editor.appendChild(editorHost);
+        doc.body.appendChild(editor);
+
+        expect(getEditableSelectionRoot(editorSpan.firstChild)).toBe(editor);
+        expect(shouldIgnoreSelection(makeRange(editorSpan.firstChild!), true)).toBe(false);
+        expect(shouldIgnoreSelection(makeRange(editorSpan.firstChild!), false)).toBe(true);
+
+        // Shadow DOM 内的公式在受保护宿主下同样被排除
+        const formula = doc.createElement('math');
+        formula.textContent = 'x + 1';
+        const formulaHost = doc.createElement('button');
+        const formulaShadow = formulaHost.attachShadow({mode: 'open'});
+        formulaShadow.appendChild(formula);
+        doc.body.appendChild(formulaHost);
+        expect(shouldIgnoreSelection(makeRange(formula), true)).toBe(true);
+
+        // 未连接 host 的非元素节点不会崩溃
+        expect(getEditableSelectionRoot({nodeType: 11, host: null} as unknown as Node)).toBeNull();
+        expect(paragraph.isConnected).toBe(true);
     });
 });

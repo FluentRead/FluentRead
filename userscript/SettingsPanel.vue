@@ -120,6 +120,10 @@
           <p class="hint">独立设置输入框的触发方式和翻译偏好。普通文本输入框可用，密码框和富文本编辑器不参与。</p>
           <label><span>触发方式</span><UiSelect v-model="draft.inputBoxTranslationTrigger" :append-to="menuContainer" aria-label="输入框翻译触发方式"><ElOption v-for="item in options.inputBoxTranslationTrigger" :key="item.value" :value="item.value" :label="item.label" /></UiSelect></label>
           <template v-if="draft.inputBoxTranslationTrigger !== 'disabled'">
+            <template v-if="draft.inputBoxTranslationTrigger === 'custom'">
+              <label><span>自定义快捷键</span><input v-model.trim="draft.customInputBoxTranslationHotkey" placeholder="例如 Alt+Enter、Ctrl+Shift+T、F9" /></label>
+              <p class="hint">填写组合键或功能键（如 Alt+Enter、Ctrl+Shift+T、F9）；不支持 CMD 键，留空会关闭输入框翻译。</p>
+            </template>
             <template v-if="draft.inputBoxTranslationTrigger.startsWith('triple_')">
               <label><span>三击间隔（毫秒）</span><input v-model.number="draft.inputBoxTranslationInterval" type="number" min="200" max="2000" step="1" /></label>
               <p class="hint">相邻两次按键最多等待此时长；默认 1000 毫秒。</p>
@@ -155,7 +159,26 @@
 
         <details>
           <summary>高级 AI 请求设置</summary>
-          <label v-if="isAIService && usesModel" class="toggle"><span>当前模型 Thinking（仅在已适配接口生效，默认关闭）</span><input v-model="selectedModelThinking" type="checkbox" :disabled="!selectedServiceModel" aria-label="当前模型是否启用 Thinking" /></label>
+          <template v-if="isAIService && usesModel">
+            <label>
+              <span>{{ t('settings.services.reasoning') }}</span>
+              <UiSelect
+                v-model="selectedModelThinking"
+                :append-to="menuContainer"
+                :disabled="!selectedServiceModel || !modelThinkingView.editable"
+                :placeholder="t('modelThinking.option.unsupported')"
+                :aria-label="t('modelThinking.ariaLabel')"
+              >
+                <ElOption
+                  v-for="item in modelThinkingView.options"
+                  :key="item.value"
+                  :value="item.value"
+                  :label="t(item.labelKey)"
+                />
+              </UiSelect>
+            </label>
+            <p v-if="modelThinkingView.note" class="hint">{{ t(modelThinkingView.note.key, modelThinkingView.note.params) }}</p>
+          </template>
           <label><span>自定义请求体（JSON）</span><textarea v-model="draft.customBody[draft.service]" rows="4" placeholder="可选：合并到请求体顶层" /></label>
           <label><span>System 提示词</span><textarea v-model="draft.system_role[draft.service]" rows="4" /></label>
           <label><span>User 提示词</span><textarea v-model="draft.user_role[draft.service]" rows="5" /></label>
@@ -208,9 +231,11 @@ import {
 } from '@/src/core/config/validation';
 import {isUserscriptServiceSupported, normalizeUserscriptConfig} from './initialize';
 import {
-  isModelThinkingEnabled,
+  isModelThinkingPreference,
+  resolveModelThinkingPreference,
   withModelThinkingPreference,
 } from '@/src/core/config/modelThinking';
+import {resolveModelThinkingControlView} from '@/src/features/settings/ui/services/modelThinkingOptions';
 
 const emit = defineEmits<{close: []}>();
 const versionLabel = `流畅阅读 V${process.env.VUE_APP_VERSION} · Userscript V${process.env.VUE_APP_USERSCRIPT_VERSION}`;
@@ -326,18 +351,25 @@ const selectedServiceModel = computed({
     draft.value.model[service] = customModelString;
   },
 });
-const selectedModelThinking = computed({
-  get: () => isModelThinkingEnabled(
+const modelThinkingView = computed(() => resolveModelThinkingControlView({
+  service: draft.value.service,
+  model: selectedServiceModel.value,
+  deepseekApiType: draft.value.deepseekApiType,
+  preference: resolveModelThinkingPreference(
     draft.value.modelThinking,
     draft.value.service,
     selectedServiceModel.value,
   ),
-  set: (enabled: boolean) => {
+}));
+const selectedModelThinking = computed({
+  get: () => modelThinkingView.value.selectedValue,
+  set: (value: unknown) => {
+    if (!isModelThinkingPreference(value)) return;
     draft.value.modelThinking = withModelThinkingPreference(
       draft.value.modelThinking,
       draft.value.service,
       selectedServiceModel.value,
-      enabled,
+      value,
     );
   },
 });

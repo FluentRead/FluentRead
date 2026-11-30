@@ -1,5 +1,8 @@
 vi.mock('@/src/shared/onnx/resources', async original => ({...await original<any>(), paceLocalInference: mocks.pace}));
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
 const mocks=vi.hoisted(()=>({gpu:vi.fn(),load:vi.fn(),background:vi.fn(),create:vi.fn(),run:vi.fn(),release:vi.fn(),tensor:vi.fn(),tensorDispose:vi.fn(),outputDispose:vi.fn(),workerPrepare:vi.fn(),workerRequest:vi.fn(),workerRelease:vi.fn(),pace:vi.fn((operation:()=>Promise<unknown>)=>operation()),wasm:{numThreads:0,wasmPaths:undefined as unknown,proxy:true}}));
 vi.mock('@/src/features/image-translation/services/mangaOcrAssets',async original=>({...await original<any>(),loadMangaInpaintAsset:mocks.load}));
 vi.mock('@/src/shared/onnx/webgpu',()=>({probeWebGpu:mocks.gpu}));
@@ -11,16 +14,183 @@ import {mangaMaskBoxes} from '@/src/features/image-translation/mangaPatchResult'
 import {planMangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
 import {createOffscreenMessageListener} from '@/src/app/offscreen/messageRouter';
 import {withMangaModelRemoval} from '@/src/features/image-translation/services/mangaOcrAssets';
+import {rotatedSpineFixture} from './helpers/rotatedSpineFixture';
 const region={text:'Hello world',fontSize:20,bbox:{x0:30,y0:30,x1:90,y1:70}};
 const pixels=()=>new Uint8ClampedArray(128*128*4).fill(255);
 const zero=(patch:{width:number;height:number})=>new Float32Array(patch.width*patch.height*3);
 const deferred=<T,>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>{resolve=done;});return {promise,resolve};};
 const tick=async()=>{for(let i=0;i<6;i++)await Promise.resolve();};
-beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();mocks.gpu.mockResolvedValue({available:false,info:''});mocks.load.mockResolvedValue(new ArrayBuffer(1));mocks.background.mockReturnValue({uniform:false,color:'rgb(255,255,255)'});mocks.release.mockResolvedValue(undefined);mocks.create.mockResolvedValue({run:mocks.run,release:mocks.release});mocks.run.mockResolvedValue({inpainted:{data:new Float32Array([0.25]),dispose:mocks.outputDispose}});vi.stubGlobal('chrome',{runtime:{getURL:(p:string)=>'chrome-extension://test'+p}});
+const gradientPixels=()=>{const result=pixels();for(let y=0;y<128;y++)for(let x=0;x<128;x++)result.set([40+x,50+y,80+Math.round((x+y)/2),255],(y*128+x)*4);return result;};
+
+function flatTitleFixture(){
+    const fixture=JSON.parse(readFileSync(new URL('./fixtures/image-translation/flat-title-source.json',import.meta.url),'utf8'));
+    const source=new Uint8ClampedArray(gunzipSync(readFileSync(new URL('./fixtures/image-translation/flat-title-source.rgba.gz',import.meta.url))));
+    const digest=(value:Uint8Array|Uint8ClampedArray)=>createHash('sha256').update(value).digest('hex');
+    expect(digest(readFileSync(new URL('./fixtures/manga-structures/multisize-margin-callouts.png',import.meta.url)))).toBe(fixture.sourcePngSha256);
+    expect(digest(source)).toBe(fixture.rgbaSha256);
+    return {fixture,source};
+}
+it('双页右段的完整贴边字形不应因合段而把已知底色重新交给模型',async()=>{
+    const base=new URL('./fixtures/image-translation/paragraph-boundary/',import.meta.url),manifest=JSON.parse(readFileSync(new URL('manifest.json',base),'utf8'));
+    const source=new Uint8ClampedArray(gunzipSync(readFileSync(new URL(manifest.file,base)))),digest=(data:Uint8Array|Uint8ClampedArray)=>createHash('sha256').update(new Uint8Array(data.buffer,data.byteOffset,data.byteLength)).digest('hex');
+    expect(digest(source)).toBe(manifest.rgbaSha256);
+    const items=manifest.page.results.filter((item:{text:string})=>['THE STORY CONTINUES','ON THE OTHER SIDE'].includes(item.text));
+    expect(items).toHaveLength(2);
+    const sourceBoxes=items.map((item:{box:{x:number;y:number;width:number;height:number}})=>({x0:item.box.x,y0:item.box.y,x1:item.box.x+item.box.width,y1:item.box.y+item.box.height}));
+    const joined={text:'THE STORY CONTINUES ON THE OTHER SIDE',fontSize:25,sourceBoxes,bbox:{x0:903,y0:351,x1:1347,y1:440}};
+    const port={run:vi.fn(async(patch:{width:number;height:number})=>zero(patch)),release:vi.fn()},create=vi.fn(async()=>port),runtime=createMangaInpaintingRuntime(create);
+    try{
+        const output=await runtime.repair(source,manifest.width,manifest.height,[joined],undefined,undefined,undefined,[{uniform:false,color:'rgb(243,237,217)'}]);
+        expect(create).not.toHaveBeenCalled();expect(digest(source)).toBe(manifest.rgbaSha256);
+        const expected=source.slice();
+        for(const box of mangaMaskBoxes(joined,manifest.width,manifest.height))for(let y=box.y0;y<box.y1;y++)for(let x=box.x0;x<box.x1;x++)expected.set([243,237,217,255],(y*manifest.width+x)*4);
+        expect(digest(output)).toBe(digest(expected));
+    }finally{await runtime.dispose();}
+});
+it('紧贴原字的背景采样不能让已完整证明的纯色标题进入模型并产生色带',async()=>{
+    const {fixture,source}=flatTitleFixture();
+    const snapshot=source.slice(),port={run:vi.fn(async(patch:{width:number;height:number})=>zero(patch)),release:vi.fn()},create=vi.fn(async()=>port),runtime=createMangaInpaintingRuntime(create);
+    try{
+        const result=await runtime.repair(source,fixture.width,fixture.height,[fixture.region],undefined,undefined,undefined,[{uniform:false,color:'rgb(238,234,213)'}]);
+        expect(create).not.toHaveBeenCalled();expect(source).toEqual(snapshot);
+        const [mask]=mangaMaskBoxes(fixture.region,fixture.width,fixture.height);
+        for(let y=0;y<fixture.height;y++)for(let x=0;x<fixture.width;x++){
+            const at=(y*fixture.width+x)*4;
+            expect(Array.from(result.slice(at,at+4))).toEqual(x>=mask.x0&&x<mask.x1&&y>=mask.y0&&y<mask.y1?fixture.background:Array.from(snapshot.slice(at,at+4)));
+        }
+    }finally{await runtime.dispose();}
+});
+
+it('纯色字形页不等待其他页面的模型队列，取消仍撤回结果',async()=>{
+    const {fixture,source}=flatTitleFixture(),pending=deferred<Float32Array>(),port={run:vi.fn((_patch:{width:number;height:number})=>pending.promise),release:vi.fn()},runtime=createMangaInpaintingRuntime(async()=>port);
+    const first=runtime.repair(pixels(),128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#fff'}]);
+    await tick();expect(port.run).toHaveBeenCalledOnce();
+    const result=await runtime.repair(source,fixture.width,fixture.height,[fixture.region],undefined,undefined,undefined,[{uniform:false,color:'#fff'}]);
+    expect(Array.from(result.slice((10*fixture.width+10)*4,(10*fixture.width+10)*4+4))).toEqual(fixture.background);
+    const controller=new AbortController();controller.abort();
+    await expect(runtime.repair(source,fixture.width,fixture.height,[fixture.region],controller.signal,undefined,undefined,[{uniform:false,color:'#fff'}])).rejects.toMatchObject({name:'AbortError'});
+    expect(port.run).toHaveBeenCalledOnce();pending.resolve(zero(port.run.mock.calls[0][0]));await first;await runtime.dispose();
+});
+
+it('一个区域的物理行须全部证明，单行混色时整组保留原始模型输入',async()=>{
+    const {fixture,source}=flatTitleFixture(),width=fixture.width*2,height=fixture.height,input=new Uint8ClampedArray(source.length*2);
+    for(let y=0;y<height;y++)for(let copy=0;copy<2;copy++)input.set(source.slice(y*fixture.width*4,(y+1)*fixture.width*4),(y*width+copy*fixture.width)*4);
+    input.set([255,0,0,255],(20*width+fixture.width+200)*4);
+    const a=fixture.region.bbox,b={...a,x0:a.x0+fixture.width,x1:a.x1+fixture.width};
+    const combined={...fixture.region,bbox:{...a,x1:b.x1},sourceBoxes:[a,b]},original=input.slice();
+    const port={run:vi.fn(async patch=>zero(patch)),release:vi.fn()},runtime=createMangaInpaintingRuntime(async()=>port);
+    try{
+        await runtime.repair(input,width,height,[combined],undefined,undefined,undefined,[{uniform:false,color:'#fff'}]);
+        expect(port.run).toHaveBeenCalledOnce();expect(port.run.mock.calls[0][0]).toEqual(createMangaPatch(original,width,height,combined).patch);expect(input).toEqual(original);
+    }finally{await runtime.dispose();}
+});
+
+/** 与按矩形投影的实现独立：逐个输出格检查源面积相交，并核对色彩积分和补齐边界。 */
+function assertPatchFootprints(input:Uint8ClampedArray,width:number,height:number,candidate:Parameters<typeof createMangaPatch>[3],mapping:ReturnType<typeof createMangaPatch>) {
+    const {patch,left,top,sourceWidth,sourceHeight,contentWidth,contentHeight}=mapping,count=patch.width*patch.height;
+    expect(contentWidth).toBeLessThanOrEqual(sourceWidth);expect(contentHeight).toBeLessThanOrEqual(sourceHeight);
+    expect(Math.max(patch.width,patch.height)).toBeLessThanOrEqual(512);
+    expect(patch.width%64).toBe(0);expect(patch.height%64).toBe(0);
+    const boxes=mangaMaskBoxes(candidate,width,height),sum=[0,0,0],original=[0,0,0];
+    let maskErrors=0,paddingErrors=0,identityErrors=0,invalidColors=0;
+    const reflect=(index:number,length:number)=>{while(index<0||index>=length)index=index<0?-index-1:2*length-index-1;return index;};
+    for(let y=0;y<patch.height;y++)for(let x=0;x<patch.width;x++){
+        const cx=reflect(x,contentWidth),cy=reflect(y,contentHeight),index=y*patch.width+x;
+        const x0=left+cx*sourceWidth/contentWidth,x1=left+(cx+1)*sourceWidth/contentWidth;
+        const y0=top+cy*sourceHeight/contentHeight,y1=top+(cy+1)*sourceHeight/contentHeight;
+        const expectedMask=x<contentWidth&&y<contentHeight?Number(boxes.some(box=>x0<box.x1&&box.x0<x1&&y0<box.y1&&box.y0<y1)):0;
+        if(patch.mask[index]!==expectedMask)maskErrors++;
+        for(let channel=0;channel<3;channel++){
+            const value=patch.image[channel*count+index];if(!Number.isFinite(value)||value<0||value>1)invalidColors++;
+            if(x<contentWidth&&y<contentHeight)sum[channel]+=value;
+            if(x>=contentWidth||y>=contentHeight){if(value!==patch.image[channel*count+cy*patch.width+cx])paddingErrors++;}
+            else if(contentWidth===sourceWidth&&contentHeight===sourceHeight)
+                if(Math.round(value*255)!==input[((top+y)*width+left+x)*4+channel])identityErrors++;
+        }
+    }
+    expect({maskErrors,paddingErrors,identityErrors,invalidColors}).toEqual({maskErrors:0,paddingErrors:0,identityErrors:0,invalidColors:0});
+    for(let y=top;y<top+sourceHeight;y++)for(let x=left;x<left+sourceWidth;x++)for(let channel=0;channel<3;channel++)
+        original[channel]+=input[(y*width+x)*4+channel]/255;
+    for(let channel=0;channel<3;channel++)expect(sum[channel]/(contentWidth*contentHeight)).toBeCloseTo(original[channel]/(sourceWidth*sourceHeight),7);
+}
+beforeEach(()=>{vi.useFakeTimers();vi.clearAllMocks();vi.stubGlobal('WebAssembly',{...WebAssembly,Suspending:function(){},promising:function(){}});mocks.gpu.mockResolvedValue({available:false,info:''});mocks.load.mockResolvedValue(new ArrayBuffer(1));mocks.background.mockReturnValue({uniform:false,color:'rgb(255,255,255)'});mocks.release.mockResolvedValue(undefined);mocks.create.mockResolvedValue({run:mocks.run,release:mocks.release});mocks.run.mockResolvedValue({inpainted:{data:new Float32Array([0.25]),dispose:mocks.outputDispose}});vi.stubGlobal('chrome',{runtime:{getURL:(p:string)=>'chrome-extension://test'+p}});
     mocks.workerPrepare.mockReset().mockResolvedValue(undefined);mocks.workerRequest.mockReset().mockImplementation(async({patch})=>zero(patch));mocks.workerRelease.mockReset().mockResolvedValue(undefined);
 });
 afterEach(async()=>{await mangaInpaintingRuntime.dispose().catch(()=>undefined);vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllMocks();});
 describe('漫画局部神经修补',()=>{
+    it('旋转标签恢复精确逐列底色，默认保留源缓冲，显式独占时就地写入并通知绘制方',async()=>{
+        const f=rotatedSpineFixture(),before=f.pixels.slice(),create=vi.fn(),signal=vi.fn();
+        const runtime=createMangaInpaintingRuntime(create);
+        const backgrounds=[{uniform:true,color:'rgb(32,34,49)'}];
+        const copied=await runtime.repair(f.pixels,f.width,f.height,[f.region],undefined,undefined,undefined,backgrounds,{onRotatedLabelRestored:signal});
+        expect(copied).toEqual(f.background);expect(copied).not.toBe(f.pixels);expect(f.pixels).toEqual(before);expect(create).not.toHaveBeenCalled();
+        expect(signal).toHaveBeenCalledExactlyOnceWith(0);expect(backgrounds[0].uniform).toBe(true);
+        signal.mockClear();
+        const owned=f.pixels.slice();
+        const inPlace=await runtime.repair(owned,f.width,f.height,[f.region],undefined,undefined,undefined,backgrounds,{reuseUniformPixels:true,onRotatedLabelRestored:signal});
+        expect(inPlace).toBe(owned);expect(inPlace).toEqual(f.background);expect(signal).toHaveBeenCalledExactlyOnceWith(0);
+        // 增加一个无法核对的静区像素，原近似均匀快路径仍完整可用。
+        f.pixels[f.offset(40,12)]++;
+        signal.mockClear();
+        expect(await runtime.repair(f.pixels,f.width,f.height,[f.region],undefined,undefined,undefined,backgrounds,{reuseUniformPixels:true,onRotatedLabelRestored:signal})).toBe(f.pixels);
+        expect(signal).not.toHaveBeenCalled();expect(create).not.toHaveBeenCalled();
+        await runtime.dispose();
+    });
+    it('混排时只让复杂区域进入模型，旋转标签仍按原像素恢复',async()=>{
+        const f=rotatedSpineFixture(),other={text:'OTHER',fontSize:12,bbox:{x0:68,y0:56,x1:84,y1:68}};
+        for(let y=50;y<76;y++)for(let x=63;x<90;x++)f.pixels.set([(x+y)%2*255,10,40,255],f.offset(x,y));
+        const port={run:vi.fn(async patch=>zero(patch)),release:vi.fn()},restored=vi.fn();
+        const runtime=createMangaInpaintingRuntime(async()=>port);
+        const result=await runtime.repair(f.pixels,f.width,f.height,[f.region,other],undefined,undefined,undefined,
+            [{uniform:true,color:'#1e222f'},{uniform:false,color:'#ffffff'}],{onRotatedLabelRestored:restored});
+        expect(port.run).toHaveBeenCalledOnce();expect(restored).toHaveBeenCalledExactlyOnceWith(0);
+        for(let y=14;y<69;y++){
+            expect(result.subarray(f.offset(29,y),f.offset(56,y))).toEqual(f.background.subarray(f.offset(29,y),f.offset(56,y)));
+        }
+        await runtime.dispose();
+    });
+    it('完整验证的渐变直接恢复原背景，默认不改源缓冲、独占选项就地复用且不初始化模型',async()=>{
+        const clean=gradientPixels(),input=clean.slice();
+        for(let y=35;y<65;y++)for(let x=35;x<85;x++)input.set([0,0,0,255],(y*128+x)*4);
+        const original=input.slice(),create=vi.fn(),preparing=vi.fn(),runtime=createMangaInpaintingRuntime(create);
+        const result=await runtime.repair(input,128,128,[region],undefined,preparing,undefined,[{uniform:false,color:'rgb(128,128,128)'}]);
+        expect(result).not.toBe(input);expect(input).toEqual(original);expect(create).not.toHaveBeenCalled();expect(preparing).not.toHaveBeenCalled();
+        const owned=original.slice();
+        const reused=await runtime.repair(owned,128,128,[region],undefined,preparing,undefined,[{uniform:false,color:'rgb(128,128,128)'}],{reuseUniformPixels:true});
+        expect(reused).toBe(owned);expect(reused).toEqual(result);
+        const boxes=mangaMaskBoxes(region,128,128);let maxError=0,outsideChanges=0;
+        for(let y=0;y<128;y++)for(let x=0;x<128;x++)for(let channel=0;channel<4;channel++){
+            const at=(y*128+x)*4+channel;
+            if(boxes.some(b=>x>=b.x0&&x<b.x1&&y>=b.y0&&y<b.y1))maxError=Math.max(maxError,Math.abs(result[at]-clean[at]));
+            else if(result[at]!==original[at])outsideChanges++;
+        }
+        expect(maxError).toBeLessThanOrEqual(1);expect(outsideChanges).toBe(0);expect(vi.getTimerCount()).toBe(0);await runtime.dispose();
+    });
+    it('另一页模型仍在运行时，渐变页无需排队；与均匀区域混排不新增模型工作',async()=>{
+        const native=deferred<Float32Array>(),port={run:vi.fn((_patch:{width:number;height:number})=>native.promise),release:vi.fn()},create=vi.fn(async()=>port),runtime=createMangaInpaintingRuntime(create);
+        const first=runtime.repair(pixels(),128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#fff'}]);
+        await tick();expect(port.run).toHaveBeenCalledOnce();
+        const empty={...region,sourceBoxes:[]},input=gradientPixels();
+        const fast=await runtime.repair(input,128,128,[region,empty],undefined,undefined,undefined,[{uniform:false,color:'#fff'},{uniform:true,color:'#fff'}]);
+        expect(fast).not.toBe(input);expect(port.run).toHaveBeenCalledOnce();
+        native.resolve(zero(port.run.mock.calls[0][0]));await first;await runtime.dispose();
+    });
+    it('同页渐变与真实纹理分开处理，只有纹理进入模型并保持其原始输入',async()=>{
+        const input=gradientPixels(),first={...region,fontSize:10,bbox:{x0:10,y0:10,x1:40,y1:30}},second={...region,fontSize:10,bbox:{x0:90,y0:80,x1:110,y1:110}};
+        for(let y=76;y<115;y++)for(let x=86;x<115;x++){const value=(x+y)%2*255;input.set([value,value,value,255],(y*128+x)*4);}
+        const original=input.slice(),port={run:vi.fn(async patch=>zero(patch)),release:vi.fn()},runtime=createMangaInpaintingRuntime(async()=>port);
+        const result=await runtime.repair(input,128,128,[first,second],undefined,undefined,undefined,[{uniform:false,color:'#fff'},{uniform:false,color:'#fff'}]);
+        expect(port.run).toHaveBeenCalledOnce();expect(input).toEqual(original);
+        expect(result[(95*128+100)*4]).toBe(0);expect(result[(20*128+20)*4]).toBe(60);
+        await runtime.dispose();
+    });
+    it('未修改的同色区域和没有清字蒙版的补绘不需要模型，已取消的渐变页不发布结果',async()=>{
+        const create=vi.fn(),runtime=createMangaInpaintingRuntime(create),input=gradientPixels();
+        expect(await runtime.repair(input,128,128,[{...region,sourceBoxes:[]}],undefined,undefined,undefined,[{uniform:false,color:'#fff'}])).toEqual(input);
+        const controller=new AbortController();controller.abort();
+        await expect(runtime.repair(input,128,128,[region],controller.signal,undefined,undefined,[{uniform:false,color:'#fff'}])).rejects.toMatchObject({name:'AbortError'});
+        expect(create).not.toHaveBeenCalled();await runtime.dispose();
+    });
     it.each([false,true])('共享全局保护在重叠的未知外周区域仍跳过全部RGBA，写入反序=%s',async reverse=>{
         const input=pixels(),other={...region,bbox:{x0:40,y0:40,x1:100,y1:80}};
         input.set([211,31,171,96],(50*128+50)*4);input.set([0,0,0,0],(50*128+51)*4);
@@ -112,7 +282,7 @@ describe('漫画局部神经修补',()=>{
         vi.stubGlobal('crossOriginIsolated',true);vi.stubGlobal('SharedArrayBuffer',class {});
         const port=await createBrowserMangaInpainter(),patch={image:new Float32Array(3),mask:new Float32Array(1),width:1,height:1};
         expect(mocks.wasm.numThreads).toBe(2);
-        expect(mocks.wasm.wasmPaths).toEqual({mjs:'chrome-extension://test/fluent-read-ai/ort-wasm-simd-threaded.asyncify.mjs',wasm:'chrome-extension://test/fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm'});
+        expect(mocks.wasm.wasmPaths).toEqual({mjs:'chrome-extension://test/fluent-read-ai/ort-wasm-simd-threaded.jspi.mjs',wasm:'chrome-extension://test/fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm'});
         expect(await port.run(patch)).toEqual(new Float32Array([.25]));
         const failure=new Error('paced inference failed');mocks.run.mockRejectedValueOnce(failure);
         await expect(port.run(patch)).rejects.toBe(failure);
@@ -153,7 +323,7 @@ describe('漫画局部神经修补',()=>{
         const edge={...region,fontSize:1,bbox:{x0:0,y0:0,x1:4,y1:4}},edgeMapping=createMangaPatch(pixels(),128,128,edge);
         applyMangaPatch(pixels(),128,edge,edgeMapping,zero(edgeMapping.patch));
     });
-    it('按行段生成的蒙版在上下采样、分数框、重叠框和补丁外框中与源坐标逐像素包含相同',()=>{
+    it('面积蒙版覆盖分数框、重叠框和边界框，补齐前后保持色彩积分与原始网格',()=>{
         for (const [width,height] of [[19,31],[127,139],[613,977],[1200,200]]) {
             const input = new Uint8ClampedArray(width*height*4);
             for (let index=0;index<input.length;index++) input[index]=(index*37+11)%256;
@@ -164,18 +334,8 @@ describe('漫画局部神经修补',()=>{
                 [{x0:-20,y0:-20,x1:2,y1:2},{x0:width+10,y0:0,x1:width+30,y1:height},
                     {x0:0,y0:height+10,x1:width,y1:height+30}, {x0:width/3,y0:height/3,x1:width/2,y1:height/2}]]) {
                 const candidate={...region,fontSize:13.5,bbox:{x0:width/5+.3,y0:height/6+.7,x1:width*.8-.2,y1:height*.9-.4},sourceBoxes};
-                const mapping=createMangaPatch(input,width,height,candidate), {patch,left,top,sourceWidth,sourceHeight}=mapping;
-                const boxes=mangaMaskBoxes(candidate,width,height), count=patch.width*patch.height;
-                const expectedImage=new Float32Array(count*3), expectedMask=new Float32Array(count);
-                for(let y=0;y<patch.height;y++)for(let x=0;x<patch.width;x++){
-                    const sx=left+Math.min(sourceWidth-1,Math.floor(x*sourceWidth/patch.width));
-                    const sy=top+Math.min(sourceHeight-1,Math.floor(y*sourceHeight/patch.height));
-                    const index=y*patch.width+x, source=(sy*width+sx)*4;
-                    for(let channel=0;channel<3;channel++) expectedImage[channel*count+index]=input[source+channel]/255;
-                    expectedMask[index]=Number(boxes.some(box=>sx>=box.x0&&sx<box.x1&&sy>=box.y0&&sy<box.y1));
-                }
-                expect(Buffer.from(patch.image.buffer).equals(Buffer.from(expectedImage.buffer))).toBe(true);
-                expect(Buffer.from(patch.mask.buffer).equals(Buffer.from(expectedMask.buffer))).toBe(true);
+                const mapping=createMangaPatch(input,width,height,candidate);
+                assertPatchFootprints(input,width,height,candidate,mapping);
             }
         }
     });
@@ -187,20 +347,48 @@ describe('漫画局部神经修补',()=>{
         const input=new Uint8ClampedArray(width*height*4);
         for(let y=0;y<height;y++)for(let x=0;x<width;x++) input.set([(x*11+y*3)%256,(x*7+y*13)%256,(x+y*17)%256,alpha],(y*width+x)*4);
         const original=input.slice(),candidate={...region,fontSize:13.5,bbox,sourceBoxes:[sourceBox]};
-        const mapping=createMangaPatch(input,width,height,candidate),{patch,left,top,sourceWidth,sourceHeight}=mapping,count=patch.width*patch.height;
-        const expectedImage=new Float32Array(count*3),expectedMask=new Float32Array(count);
-        const margin=3,box={x0:Math.max(0,Math.floor(sourceBox.x0)-margin),y0:Math.max(0,Math.floor(sourceBox.y0)-margin),x1:Math.min(width,Math.ceil(sourceBox.x1)+margin),y1:Math.min(height,Math.ceil(sourceBox.y1)+margin)};
-        for(let y=0;y<patch.height;y++)for(let x=0;x<patch.width;x++){
-            const sx=left+Math.min(sourceWidth-1,Math.floor(x*sourceWidth/patch.width));
-            const sy=top+Math.min(sourceHeight-1,Math.floor(y*sourceHeight/patch.height));
-            const position=y*patch.width+x,source=(sy*width+sx)*4;
-            for(let channel=0;channel<3;channel++)expectedImage[channel*count+position]=input[source+channel]/255;
-            expectedMask[position]=Number(sx>=box.x0&&sx<box.x1&&sy>=box.y0&&sy<box.y1);
-        }
-        expect(Buffer.from(patch.image.buffer).equals(Buffer.from(expectedImage.buffer))).toBe(true);
-        expect(Buffer.from(patch.mask.buffer).equals(Buffer.from(expectedMask.buffer))).toBe(true);
+        const mapping=createMangaPatch(input,width,height,candidate);
+        assertPatchFootprints(input,width,height,candidate,mapping);
         expect(mapping.alpha).toBe(expectedAlpha);
         expect(input).toEqual(original);
+    });
+    it.each([[137,91],[512,509],[1,7]])('小补丁 %s×%s 使用恒等模型时逐字节还原，补齐不能拉伸或平移纹理', (width,height)=>{
+        const input=new Uint8ClampedArray(width*height*4);
+        for(let y=0;y<height;y++)for(let x=0;x<width;x++)input.set([(x*17+y*31)%256,(x*11+y*3)%256,(x+y*7)%256,255],(y*width+x)*4);
+        const candidate={...region,fontSize:12,bbox:{x0:0,y0:0,x1:width,y1:height}},mapping=createMangaPatch(input,width,height,candidate);
+        expect([mapping.contentWidth,mapping.contentHeight]).toEqual([width,height]);
+        const result=input.slice();applyMangaPatch(result,width,candidate,mapping,mapping.patch.image);
+        expect(result).toEqual(input);
+    });
+    it('二倍缩小一像素棋盘时保持平均颜色，不把交替纹理采成纯黑或纯白',()=>{
+        const width=1024,height=1024,input=new Uint8ClampedArray(width*height*4);
+        for(let y=0;y<height;y++)for(let x=0;x<width;x++){const value=(x+y)%2*255;input.set([value,value,value,255],(y*width+x)*4);}
+        const mapping=createMangaPatch(input,width,height,{...region,bbox:{x0:0,y0:0,x1:width,y1:height}});
+        expect([mapping.contentWidth,mapping.contentHeight]).toEqual([512,512]);
+        expect(mapping.patch.image.every(value=>value===.5)).toBe(true);
+    });
+    it('扩大模型渐变按像素中心连续回填，忽略补齐区错误颜色且不写蒙版以外',()=>{
+        const width=1000,height=160,input=new Uint8ClampedArray(width*height*4).fill(255);
+        const candidate={...region,fontSize:10,bbox:{x0:20,y0:20,x1:980,y1:140}},mapping=createMangaPatch(input,width,height,candidate);
+        const {patch,contentWidth,contentHeight,left,top,sourceWidth,sourceHeight}=mapping,count=patch.width*patch.height;
+        const output=new Float32Array(count*3).fill(1);
+        for(let y=0;y<contentHeight;y++)for(let x=0;x<contentWidth;x++){
+            const index=y*patch.width+x;output[index]=.1+.6*(x+.5)/contentWidth;output[count+index]=.1+.5*(y+.5)/contentHeight;output[count*2+index]=.4;
+        }
+        const result=input.slice();applyMangaPatch(result,width,candidate,mapping,output);
+        const boxes=mangaMaskBoxes(candidate,width,height);
+        let maxError=0,outsideChanges=0,alphaChanges=0;
+        for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+            const at=(y*width+x)*4;
+            if(!boxes.some(b=>x>=b.x0&&x<b.x1&&y>=b.y0&&y<b.y1)){for(let channel=0;channel<4;channel++)if(result[at+channel]!==input[at+channel])outsideChanges++;}
+            else{
+                const expected=[(.1+.6*(x-left+.5)/sourceWidth)*255,(.1+.5*(y-top+.5)/sourceHeight)*255,.4*255];
+                for(let channel=0;channel<3;channel++)maxError=Math.max(maxError,Math.abs(result[at+channel]-expected[channel]));
+                if(result[at+3]!==255)alphaChanges++;
+            }
+        }
+        expect(maxError).toBeLessThanOrEqual(.51);
+        expect({outsideChanges,alphaChanges}).toEqual({outsideChanges:0,alphaChanges:0});
     });
     it('不透明补丁沿用原始行的 RGB，图外和行间画面与 alpha 完全不变',()=>{
         const input=pixels(),result=new Uint8ClampedArray(input),r={...region,sourceBoxes:[{x0:30,y0:30,x1:60,y1:50}]},mapping=createMangaPatch(input,128,128,r);
@@ -407,5 +595,173 @@ describe('漫画局部神经修补',()=>{
         const abort=new AbortController();mocks.create.mockImplementationOnce(async()=>{abort.abort();return {release:mocks.release}});
         await expect(createBrowserMangaInpainter(abort.signal)).rejects.toMatchObject({name:'AbortError'});expect(mocks.release).toHaveBeenCalledOnce();
         const cancelled=new AbortController();cancelled.abort();await expect(createBrowserMangaInpainter(cancelled.signal)).rejects.toMatchObject({name:'AbortError'});expect(mocks.create).toHaveBeenCalledOnce();
+    });
+    it('补丁内侧 2 像素边界按色差门禁保边羽化，跳过透明与保护外周且恒等往返零误差',()=>{
+        const width=80,height=64,input=new Uint8ClampedArray(width*height*4);
+        for(let i=0;i<input.length;i+=4)input.set([200,200,200,255],i);
+        const candidate={text:'seam',fontSize:10,bbox:{x0:20,y0:20,x1:50,y1:40}};
+        const [box]=mangaMaskBoxes(candidate,width,height);
+        const mapping=createMangaPatch(input,width,height,candidate),count=mapping.patch.width*mapping.patch.height;
+        // 恒等往返在非满幅内框上同样保持 0 误差。
+        const identity=input.slice();
+        applyMangaPatch(identity,width,candidate,mapping,mapping.patch.image);
+        expect(identity).toEqual(input);
+        // 温和色差接缝（200 vs 180，差值 20 <= 48）按 dist=1 (0.65/0.35)、dist=2 (0.85/0.15)、dist>=3 (1.0) 平滑羽化。
+        const output=new Float32Array(count*3).fill(180/255);
+        const feathered=input.slice();
+        applyMangaPatch(feathered,width,candidate,mapping,output);
+        expect(feathered[(box.y0*width+box.x0+5)*4]).toBe(Math.round(180*.65+200*.35));
+        expect(feathered[((box.y0+1)*width+box.x0+5)*4]).toBe(Math.round(180*.85+200*.15));
+        expect(feathered[((box.y0+2)*width+box.x0+5)*4]).toBe(180);
+        // 保护外周像素与全透明外周像素不会被羽化采样。
+        const protectedInput=input.slice();
+        protectedInput.set([170,170,170,255],((box.y0-1)*width+box.x0+5)*4);
+        protectedInput.set([170,170,170,0],((box.y0-1)*width+box.x0+6)*4);
+        const hole={x0:box.x0+5,y0:box.y0-1,x1:box.x0+6,y1:box.y0};
+        const rowStarts=new Uint32Array(height+1);
+        for(let y=0;y<=height;y++)rowStarts[y]=y>box.y0-1?1:0;
+        const prot={rectangles:[hole],runs:new Uint16Array([box.y0-1,box.x0+5,box.x0+6]),rowStarts};
+        const protMap=createMangaPatch(protectedInput,width,height,candidate,prot);
+        const protOut=protectedInput.slice();
+        applyMangaPatch(protOut,width,candidate,protMap,output);
+        expect(protOut[(box.y0*width+box.x0+5)*4]).toBe(180);
+        expect(protOut[(box.y0*width+box.x0+6)*4]).toBe(180);
+        // 锐利硬边（200 vs 20，差值 180 > 48）不发生渗色。
+        const sharp=input.slice();
+        applyMangaPatch(sharp,width,candidate,mapping,new Float32Array(count*3).fill(20/255));
+        expect(sharp[(box.y0*width+box.x0+5)*4]).toBe(20);
+    });
+    it('同页透明保护按区域生效：含孔区域走模型，不透明渐变与旋转标签仍走快路径',async()=>{
+        const input=gradientPixels();
+        const alphaRegion={text:'hole',fontSize:10,bbox:{x0:12,y0:12,x1:36,y1:32}};
+        const opaqueRegion={text:'grad',fontSize:10,bbox:{x0:76,y0:76,x1:108,y1:104}};
+        input[(20*128+20)*4+3]=0;
+        const protection=planMangaAlphaProtection(input,128,128,[alphaRegion,opaqueRegion])!;
+        const port={run:vi.fn(async patch=>zero(patch)),release:vi.fn()},runtime=createMangaInpaintingRuntime(async()=>port);
+        try{
+            const result=await runtime.repair(input,128,128,[alphaRegion,opaqueRegion],undefined,undefined,undefined,
+                [{uniform:false,color:'#888'},{uniform:false,color:'#888'}],{protection});
+            expect(port.run).toHaveBeenCalledOnce();
+            expect(result[(20*128+20)*4+3]).toBe(0);
+            expect(result[(90*128+90)*4]).toBe(input[(90*128+90)*4]);
+            // 旋转标签外周碰到透明保护时自动跳过快路径，不覆盖保护孔。
+            const spine=rotatedSpineFixture();
+            spine.pixels[spine.offset(40,30)+3]=0;
+            const spineProt=planMangaAlphaProtection(spine.pixels,spine.width,spine.height,[spine.region])!;
+            const signal=vi.fn();
+            await runtime.repair(spine.pixels,spine.width,spine.height,[spine.region],undefined,undefined,undefined,
+                [{uniform:false,color:'#222'}],{protection:spineProt,onRotatedLabelRestored:signal});
+            expect(signal).not.toHaveBeenCalled();
+            expect(port.run).toHaveBeenCalledTimes(2);
+        }finally{await runtime.dispose();}
+    });
+    it('容忍轻微 JPEG 压缩噪声的近纯色气泡走快速纯色羽化修补，纹理/渐变/透明与无墨迹继续交模型',async()=>{
+        const makeJpegBubble=(width=128,height=128)=>{
+            const buf=new Uint8ClampedArray(width*height*4);
+            for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+                const noise=((x*3+y*5)%7)-3;
+                buf.set([246+noise,244+noise,236+noise,255],(y*width+x)*4);
+            }
+            for(let y=36;y<64;y++)for(let x=38;x<82;x++)if((x+y)%3===0)buf.set([20,20,20,255],(y*width+x)*4);
+            return buf;
+        };
+        const create=vi.fn(async()=>({run:vi.fn(async patch=>zero(patch)),release:vi.fn()}));
+        const runtime=createMangaInpaintingRuntime(create);
+        try{
+            const input=makeJpegBubble(),before=input.slice();
+            const result=await runtime.repair(input,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'rgb(246,244,236)'}]);
+            expect(create).not.toHaveBeenCalled();expect(result).not.toBe(input);expect(input).toEqual(before);
+            const [box]=mangaMaskBoxes(region,128,128);
+            // 框外像素零改动，框内文字已被平滑均值清除。
+            for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+                const o=(y*128+x)*4;
+                if(x<box.x0||x>=box.x1||y<box.y0||y>=box.y1)expect(result.subarray(o,o+4)).toEqual(before.subarray(o,o+4));
+                else {expect(result[o]).toBeGreaterThan(235);expect(result[o+3]).toBe(255);}
+            }
+            // 显式独占时就地复用缓冲。
+            const owned=before.slice();
+            expect(await runtime.repair(owned,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'rgb(246,244,236)'}],{reuseUniformPixels:true})).toBe(owned);
+            // 各类拒绝条件均交回 LaMa：触边、外周透明（边与角）、高方差条纹、对边梯度、内部透明、内部无墨迹。
+            const port={run:vi.fn(async patch=>zero(patch)),release:vi.fn()},modelRuntime=createMangaInpaintingRuntime(async()=>port);
+            try{
+                const edgeCase={...region,bbox:{x0:0,y0:0,x1:40,y1:40}};
+                await modelRuntime.repair(makeJpegBubble(),128,128,[edgeCase],undefined,undefined,undefined,[{uniform:false,color:'#eee'}]);
+                const transTop=makeJpegBubble();transTop[((box.y0-1)*128+box.x0+2)*4+3]=128;
+                await modelRuntime.repair(transTop,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#eee'}]);
+                const transLeft=makeJpegBubble();transLeft[(box.y0*128+box.x0-1)*4+3]=128;
+                await modelRuntime.repair(transLeft,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#eee'}]);
+                const transCorner=makeJpegBubble();transCorner[((box.y0-1)*128+box.x0-1)*4+3]=128;
+                await modelRuntime.repair(transCorner,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#eee'}]);
+                const highVar=makeJpegBubble();
+                for(let x=box.x0-1;x<=box.x1;x++){const v=x%2?252:240;highVar.set([v,v,v,255],((box.y0-1)*128+x)*4);highVar.set([v,v,v,255],(box.y1*128+x)*4);}
+                for(let y=box.y0;y<box.y1;y++){const v=y%2?252:240;highVar.set([v,v,v,255],(y*128+box.x0-1)*4);highVar.set([v,v,v,255],(y*128+box.x1)*4);}
+                await modelRuntime.repair(highVar,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#eee'}]);
+                const tiltedGrad=makeJpegBubble();
+                for(let x=box.x0-1;x<=box.x1;x++){tiltedGrad.set([240,240,240,255],((box.y0-1)*128+x)*4);tiltedGrad.set([250,250,250,255],(box.y1*128+x)*4);}
+                for(let y=box.y0;y<box.y1;y++){tiltedGrad.set([245,245,245,255],(y*128+box.x0-1)*4);tiltedGrad.set([245,245,245,255],(y*128+box.x1)*4);}
+                await modelRuntime.repair(tiltedGrad,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#eee'}]);
+                const transInside=makeJpegBubble();transInside[(45*128+50)*4+3]=128;
+                await modelRuntime.repair(transInside,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#eee'}]);
+                const noInk=new Uint8ClampedArray(128*128*4);
+                for(let y=0;y<128;y++)for(let x=0;x<128;x++){const n=((x+y)%3)-1;noInk.set([246+n,246+n,246+n,255],(y*128+x)*4);}
+                await modelRuntime.repair(noInk,128,128,[region],undefined,undefined,undefined,[{uniform:false,color:'#eee'}]);
+                expect(port.run).toHaveBeenCalledTimes(8);
+            }finally{await modelRuntime.dispose();}
+        }finally{await runtime.dispose();}
+    });
+    it('painter.run 在 paceLocalInference 内先校验取消再调用 session.run，且 GPU 回退失败透传 onBroken',async()=>{
+        const controller=new AbortController(),gate=deferred<void>();
+        mocks.pace.mockImplementationOnce(async operation=>{await gate.promise;return operation();});
+        const port=await createBrowserMangaInpainter(),patch={image:new Float32Array(3),mask:new Float32Array(1),width:1,height:1};
+        const pending=port.run(patch,controller.signal);
+        controller.abort();gate.resolve();
+        await expect(pending).rejects.toMatchObject({name:'AbortError'});
+        expect(mocks.run).not.toHaveBeenCalled();
+        expect(mocks.tensorDispose).toHaveBeenCalledTimes(2);
+        await port.release();
+        // GPU 回退期间 createCpu 失败/中止透传 onBroken，且释放异常不覆盖 AbortError。
+        mocks.gpu.mockResolvedValueOnce({available:true});
+        const gpuSession={run:vi.fn().mockRejectedValueOnce(new Error('GPU lost')),release:vi.fn(async()=>undefined)};
+        const cpuAbort=new AbortController();
+        const cpuSession={run:vi.fn(),release:vi.fn().mockRejectedValueOnce(new Error('cpu release fail'))};
+        mocks.create.mockResolvedValueOnce(gpuSession).mockImplementationOnce(async()=>{cpuAbort.abort();return cpuSession;});
+        const onBroken=vi.fn();
+        const gpuPort=await createBrowserMangaInpainter(undefined,undefined,onBroken);
+        await expect(gpuPort.run(patch,cpuAbort.signal)).rejects.toMatchObject({name:'AbortError'});
+        expect(onBroken).toHaveBeenCalledOnce();
+        expect(cpuSession.release).toHaveBeenCalledOnce();
+        await gpuPort.release();
+        // 初始化创建后中止且 release 拒绝时仍保留 AbortError。
+        const initAbort=new AbortController();
+        const releaseFail=vi.fn().mockRejectedValueOnce(new Error('init release fail'));
+        mocks.create.mockImplementationOnce(async()=>{initAbort.abort();return {release:releaseFail};});
+        await expect(createBrowserMangaInpainter(initAbort.signal)).rejects.toMatchObject({name:'AbortError'});
+        expect(releaseFail).toHaveBeenCalledOnce();
+    });
+    it('并发等待修补模型准备的页面共享实时进度，排队取消立即停止接收进度',async()=>{
+        let progressCallback:((percent?:number,initializing?:boolean)=>void)|undefined;
+        const ready=deferred<{run:(patch:{image:Float32Array;mask:Float32Array;width:number;height:number})=>Promise<Float32Array>;release:()=>Promise<void>}>();
+        const runtime=createMangaInpaintingRuntime((_signal,progress)=>{progressCallback=progress;return ready.promise;});
+        try{
+            const firstProgress=vi.fn(),secondProgress=vi.fn(),abortedProgress=vi.fn();
+            const abort=new AbortController();
+            const first=runtime.repair(pixels(),128,128,[region],undefined,firstProgress,undefined,[{uniform:false,color:'#eee'}]);
+            await tick();
+            progressCallback?.(35,false);
+            const second=runtime.repair(pixels(),128,128,[region],undefined,secondProgress,undefined,[{uniform:false,color:'#eee'}]);
+            const third=runtime.repair(pixels(),128,128,[region],abort.signal,abortedProgress,undefined,[{uniform:false,color:'#eee'}]);
+            expect(secondProgress).toHaveBeenCalledWith(35,false);
+            expect(abortedProgress).toHaveBeenCalledWith(35,false);
+            abort.abort();
+            progressCallback?.(80,false);
+            expect(firstProgress).toHaveBeenCalledWith(80,false);
+            expect(secondProgress).toHaveBeenCalledWith(80,false);
+            expect(abortedProgress).toHaveBeenCalledTimes(1);
+            const run=vi.fn(async(patch:{width:number;height:number})=>zero(patch));
+            ready.resolve({run,release:vi.fn(async()=>{})});
+            await expect(third).rejects.toMatchObject({name:'AbortError'});
+            await Promise.all([first,second]);
+            expect(run).toHaveBeenCalledTimes(2);
+        }finally{await runtime.dispose();}
     });
 });

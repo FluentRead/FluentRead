@@ -13,6 +13,7 @@ const nativeGroups = [
   {name: 'test group selection', files: ['tests/testGroupSelection.test.mjs'], arguments: []},
   {name: 'release packaging and publication', files: [
     'tests/releaseBundle.test.mjs',
+    'tests/releaseCoverageMerge.test.mjs',
     'tests/releaseManifest.test.mjs',
     'tests/releasePublish.test.mjs',
     'tests/releaseEdge.test.mjs',

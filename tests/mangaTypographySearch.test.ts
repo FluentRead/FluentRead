@@ -8,6 +8,29 @@ const ink=(_text:string,size:number)=>({ascent:size*.7,descent:size*.2});
 const empty={lines:[],fontSize:0,lineHeight:0};
 
 describe('共享分词的有界漫画候选搜索',()=>{
+    it('短东亚正文的词分割只做一次，候选搜索复用；全文与token预算在调用分割器之前检查',async()=>{
+        vi.resetModules();const NativeSegmenter=Intl.Segmenter,words=vi.fn();
+        class ObservedSegmenter {
+            private readonly native:Intl.Segmenter;private readonly word:boolean;
+            constructor(locales?:string,options?:Intl.SegmenterOptions){this.native=new NativeSegmenter(locales,options);this.word=options?.granularity==='word';}
+            segment(text:string){if(this.word)words(text);return this.native.segment(text);}
+        }
+        vi.stubGlobal('Intl',new Proxy(Intl,{get:(target,key)=>key==='Segmenter'?ObservedSegmenter:Reflect.get(target,key)}));
+        try{
+            const {createMangaTranslationSearch:factory,layoutMangaTranslationText:layout}=await import('@/src/features/image-translation/services/mangaTypography');
+            const search=factory('流畅阅读：看懂每一页漫画',measure,10,ink);
+            for(const [width,height]of [[60,24],[70,30],[90,40]])search.finish(search.prepare(width,height));
+            expect(words).toHaveBeenCalledOnce();words.mockClear();
+            for(const text of ['甲乙'+'a'.repeat(1023),'甲'.repeat(257),'ASCII words only','甲'])layout(text,10000,100,measure,1);
+            expect(words).not.toHaveBeenCalled();
+            for(const text of ['甲乙'+'a'.repeat(1022),'甲'.repeat(256)]){
+                const result=layout(text,10000,100,measure,1);expect(result.lines.join('')).toBe(text);
+            }
+            expect(words).toHaveBeenCalledTimes(2);
+            const explicit=layout('保持根部\n\n露出水面。',100,100,measure,10);
+            expect(explicit.lines).toEqual(['保持根部','','露出水面。']);
+        }finally{vi.unstubAllGlobals();vi.resetModules();}
+    });
     it('未fit的最大字号只留下数字尺寸，完成后仍与旧十二轮全文排版一致',()=>{
         const search=createMangaTranslationSearch('保留完整译文。Alpha Ågyp',measure,30,ink);
         const candidate=search.prepare(54,24);
@@ -104,6 +127,37 @@ describe('共享分词的有界漫画候选搜索',()=>{
         try {search.finish(state);throw new Error('expected native error');}catch(error){expect(error).toBe(native);}
         const glyph=createMangaTranslationSearch('A',measure,20,()=>{throw native;});
         expect(()=>glyph.prepare(100,100)).toThrow(native);
+    });
+    it('带目标语言与椭圆塑形选项时，候选搜索与直接排版保持完全一致',()=>{
+        for(const [text,w,h,options] of [
+            ['ภาษาไทยไม่มีช่องว่าง',60,80,{language:'th'}],
+            ['aaaa bbb cccc dddd eee fff',110,120,{elliptical:true}],
+            ['aaaaaaaaa bbbbbbbbbb ccccccccc',60,40,{elliptical:true}],
+        ] as const){
+            const expected=layoutMangaTranslationText(text,w,h,measure,10,ink,undefined,options);
+            const search=createMangaTranslationSearch(text,measure,10,ink,options);
+            expect(search.finish(search.prepare(w,h))).toEqual(expected);
+        }
+    });
+    it('finish 在最大字号缓存和椭圆精修缩字后都严格遵守 winningSize 与 allowEqual 剪枝契约',()=>{
+        const unitMeasure=(text:string,size:number)=>Array.from(text).length*size;
+        const maxSearch=createMangaTranslationSearch('aaaaaaaaa bbbbbbbbbb ccccccccc',unitMeasure,10,ink,{elliptical:true});
+        const maxState=maxSearch.prepare(100,120);
+        expect(maxState.maximum).toBeDefined();
+        expect(maxState.maximum!.fontSize).toBeLessThan(10);
+        expect(maxSearch.finish(maxState,maxState.maximum!.fontSize+.01,true)).toBeUndefined();
+        expect(maxSearch.finish(maxState,maxState.maximum!.fontSize,false)).toBeUndefined();
+        expect(maxSearch.finish(maxState,maxState.maximum!.fontSize,true)).toBe(maxState.maximum);
+
+        const search=createMangaTranslationSearch('aaaaaaaaa bbbbbbbbbb ccccccccc',unitMeasure,20,ink,{elliptical:true});
+        const state=search.prepare(100,35);
+        expect(state.maximum).toBeUndefined();
+        const refined=search.finish(state)!;
+        expect(refined.fontSize).toBeGreaterThanOrEqual(9.2);
+        expect(refined.fontSize).toBeLessThan(9.8);
+        expect(search.finish(state,9.8,true)).toBeUndefined();
+        expect(search.finish(state,refined.fontSize,false)).toBeUndefined();
+        expect(search.finish(state,refined.fontSize,true)).toEqual(refined);
     });
 });
 

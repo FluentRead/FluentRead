@@ -1,7 +1,7 @@
 /**
  * @file tests/videoSubtitleTrackPriorityRuntime.test.ts
  * 文件职责：从实际 mountVideoSubtitleTranslation 公共入口验证 X 轨道优先与 YouTube 同轮选择、人工字幕回退及卸载后的异步资格。
- * 主要内容：真实桥消息、video、TextTrack 与配置订阅驱动播放器、轨道 loader、缓存和 DOM；覆盖移动端兄弟底控显隐与字幕布局自动同步、重绑和清理、菜单入口展开语义、两站初始禁用与 Off 清理、媒体事件后不复活、重复外部启用重建、真实模式项保存、同句调用预算、实际服务线路或套餐变化后的缓存失效、时钟漂移、NaN、seek、偏移、人工轨空档与迟到结果。
+ * 主要内容：真实桥消息、video、TextTrack 与配置订阅驱动播放器、轨道 loader、缓存和 DOM；覆盖 YouTube 仅原文使用自有样式并按时间轴显示完整 cue、原生字幕接管、移动端兄弟底控显隐与字幕布局自动同步、重绑和清理、菜单入口展开语义、两站菜单关闭字幕后保留入口与重新挂载恢复、功能总开关移除入口、关闭后的迟到结果与下载清理、重复外部启用重建、真实模式项保存、同句调用预算、实际服务线路或套餐变化后的缓存失效、时钟漂移、NaN、seek、偏移、人工轨空档与迟到结果。
  * 模块边界：linkedom 补齐缺失的浏览器媒体/几何接口并按观察器订阅过滤记录；只 mock 外部端口，命名 selector spy 保留真实实现，不替换业务算法或修改全局数组原型。
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -61,16 +61,21 @@ import {Config} from '@/src/core/config/model';
 import {services} from '@/src/core/config/catalog';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 // 唯一 runtime import：移入 repo 后默认消费真实源码；私有 runner 可 alias 两份完整字节快照做同一测试对照。
-import {mountVideoSubtitleTranslation} from '@/src/features/video-subtitle/public';
 import {
-  VIDEO_AI_CAPTION_CONTAINER_ID, VIDEO_NORMALIZED_CAPTION_OVERLAY_ID,
+  getActiveVideoSubtitleModeController,
+  mountVideoSubtitleTranslation,
+  registerActiveVideoSubtitleModeController,
+  videoSubtitleModeLabelKey,
+} from '@/src/features/video-subtitle/public';
+import {
+  VIDEO_AI_CAPTION_CONTAINER_ID, VIDEO_NATIVE_CUE_HIDDEN_CLASS, VIDEO_NORMALIZED_CAPTION_OVERLAY_ID,
   VIDEO_SUBTITLE_PANEL_ACTIVE_CLASS, VIDEO_SUBTITLE_PANEL_ID,
   VIDEO_TRANSLATION_ACTIVE_CLASS, VIDEO_TRANSLATION_BUTTON_ID, VIDEO_TRANSLATION_LAYER_ID, VIDEO_TRANSLATION_MENU_ID,
   VIDEO_TRANSLATION_OVERLAY_ID, X_SUBTITLE_RESOURCE_MESSAGE,
   markVideoUi,
 } from '@/src/features/video-subtitle/content/ui';
 import {audioInit} from './fixtures/hlsAudio';
-import {YOUTUBE_TIMED_TEXT_MESSAGE} from '@/src/features/video-subtitle/content/youtubeTimedTextBridgeCore';
+import {YOUTUBE_BRIDGE_REPLAY_EVENT, YOUTUBE_TIMED_TEXT_MESSAGE} from '@/src/features/video-subtitle/content/youtubeTimedTextBridgeCore';
 import * as subtitleLogic from '@/src/features/video-subtitle/content/subtitleLogic';
 import {createSubtitleLayoutObserver} from '@/src/features/video-subtitle/content/subtitleLayoutObserver';
 import {VIDEO_SUBTITLE_SCROLL_HOST_ID} from '@/src/features/video-subtitle/content/subtitleControlLayout';
@@ -111,6 +116,7 @@ beforeEach(() => {
   ports.annotate.mockReset().mockImplementation(async (text: string, language: string) => ({text: `Reading: ${text}`, language, scheme: 'fixture'}));
   ports.send.mockReset().mockImplementation(async (message: {type: string}) => {
     if (message.type === 'fluentReadGetVideoAiSubtitleCache') return {success: true, hit: false};
+    if (message.type === 'selectionWordLookup') return {success: true, data: {meanings: [{definitions: [{definition: 'Fixture dictionary definition.'}]}]}};
     if (message.type === 'fluentReadCancelLocalVideoTranscription' || message.type === 'fluentReadSetVideoAiSubtitleCache') return {success: true};
     throw new Error('Unexpected model/runtime boundary: ' + message.type);
   });
@@ -135,19 +141,21 @@ afterEach(async () => {
   }
 });
 
-function fixture(nativeText?: string, platform: 'x' | 'youtube' = 'x') {
+function fixture(nativeText?: string, platform: 'x' | 'youtube' | 'html-audio' | 'html-video' = 'x') {
   const markup = platform === 'youtube'
     ? '<!doctype html><html><head></head><body><div id="movie_player" class="html5-video-player"><video class="html5-main-video"></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="true">Subtitles</button></div><div id="ytp-caption-window-container"><span class="ytp-caption-segment"></span></div></div><p id="host">host original</p></body></html>'
+    : platform.startsWith('html-') ? `<!doctype html><html><head></head><body><section id="html-player"><${platform === 'html-audio' ? 'audio' : 'video'} controls></${platform === 'html-audio' ? 'audio' : 'video'}></section><p id="host">host original</p></body></html>`
     : '<!doctype html><html><head></head><body><div data-testid="videoPlayer"><video></video><div><button aria-label="Play">Play</button><button aria-label="Settings">Settings</button></div></div><p id="host">host original</p></body></html>';
   const {document, window} = parseHTML(markup);
-  const player = document.querySelector<HTMLElement>(platform === 'youtube' ? '#movie_player' : '[data-testid="videoPlayer"]')!;
-  const video = player.querySelector<HTMLVideoElement>('video')!;
+  const player = document.querySelector<HTMLElement>(platform === 'youtube' ? '#movie_player' : platform.startsWith('html-') ? '#html-player' : '[data-testid="videoPlayer"]')!;
+  const video = player.querySelector<HTMLVideoElement>('video, audio')!;
   const bounds = {left: 20, top: 20, width: 640, height: 360, right: 660, bottom: 380, x: 20, y: 20, toJSON: () => ({})};
   // linkedom 无布局引擎；标准媒体属性由 fixture 提供，产品选择/渲染仍使用实际实现。
   defineBrowserPort(window.HTMLElement.prototype, 'getBoundingClientRect', {configurable: true, value: () => bounds});
-  defineBrowserPort(window, 'location', {configurable: true, value: new URL(platform === 'youtube' ? 'https://www.youtube.com/watch?v=cue-proof' : 'https://x.com/example/status/100')});
+  defineBrowserPort(window, 'location', {configurable: true, value: new URL(platform === 'youtube' ? 'https://www.youtube.com/watch?v=cue-proof' : platform.startsWith('html-') ? 'https://podcast.example/episode' : 'https://x.com/example/status/100')});
   defineBrowserPort(window, 'innerWidth', {configurable: true, value: 1280});
   defineBrowserPort(window, 'innerHeight', {configurable: true, value: 900});
+  defineBrowserPort(Object.getPrototypeOf(document.createElement('div').style), 'getPropertyPriority', {configurable: true, value: () => ''});
   const selectValues = new WeakMap<object, string>();
   defineBrowserPort(window.HTMLSelectElement.prototype, 'value', {
     configurable: true, get() { return selectValues.get(this) || ''; },
@@ -170,7 +178,7 @@ function fixture(nativeText?: string, platform: 'x' | 'youtube' = 'x') {
   };
   const native = nativeText ? makeTrack(nativeText) : undefined;
   if (native) tracks.push(native);
-  video.setAttribute('src', platform === 'youtube' ? 'https://www.youtube.com/fixture.mp4' : 'https://video.twimg.com/ext_tw_video/123/pu/vid/fixture.mp4');
+  video.setAttribute('src', platform === 'youtube' ? 'https://www.youtube.com/fixture.mp4' : platform.startsWith('html-') ? 'https://podcast.example/episode.mp3' : 'https://video.twimg.com/ext_tw_video/123/pu/vid/fixture.mp4');
   Object.defineProperties(video, {
     src: {configurable: true, get: () => video.getAttribute('src') || '', set: (value: string) => video.setAttribute('src', value)},
     currentSrc: {configurable: true, get: () => video.src},
@@ -255,6 +263,14 @@ function fixture(nativeText?: string, platform: 'x' | 'youtube' = 'x') {
   });
   const callsFor = (text: string) => ports.translate.mock.calls.filter(([source]) => source === text).length;
   const setCaption = (text: string) => {document.querySelector('.ytp-caption-segment')!.textContent = text;};
+  const setCaptionSegments = (parts: readonly string[]) => {
+    const line = document.createElement('span'); line.className = 'caption-visual-line';
+    for (const text of parts) {
+      const segment = document.createElement('span'); segment.className = 'ytp-caption-segment'; segment.textContent = text;
+      line.appendChild(segment);
+    }
+    document.getElementById('ytp-caption-window-container')!.replaceChildren(line);
+  };
   const emitTimedText = (cues: readonly {startMs: number; durationMs: number; text: string}[], url = 'https://www.youtube.com/api/timedtext?v=cue-proof&lang=en&fmt=json3') => {
     const event = new window.Event('message');
     Object.defineProperties(event, {
@@ -265,7 +281,7 @@ function fixture(nativeText?: string, platform: 'x' | 'youtube' = 'x') {
     });
     window.dispatchEvent(event);
   };
-  return {document, window, player, video, tracks, native, makeTrack, start, emitResource, emitCue, emitVideo, changeTracks, changeConfig, displayed, callsFor, setCaption, emitTimedText, observerRegistrations};
+  return {document, window, player, video, tracks, native, makeTrack, start, emitResource, emitCue, emitVideo, changeTracks, changeConfig, displayed, callsFor, setCaption, setCaptionSegments, emitTimedText, observerRegistrations};
 }
 const settle = () => vi.advanceTimersByTimeAsync(0);
 const nativeSource = 'The native caption remains visible.';
@@ -276,7 +292,8 @@ describe('public mounted reading annotation integration', () => {
     (ports.config as unknown as Config).videoSubtitleAppearance.readingAnnotation = true;
     ports.annotate.mockRejectedValueOnce(new Error('reading worker unavailable'));
     const f = fixture(undefined, 'youtube');f.setCaption('今日も勉強します。');f.start();await settle();
-    const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;menu.hidden = false;
+    const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    dispatchVideoClick(f, f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)!); await settle();
     const retry = menu.querySelector<HTMLButtonElement>('[data-action="retry-reading-annotation"]')!;expect(retry.hidden).toBe(false);
     clickMenu(f, '[data-action="retry-reading-annotation"]');await settle();
     expect(f.document.getElementById('fluent-read-video-subtitle-reading')?.textContent).toBe('Reading: 今日も勉強します。');
@@ -311,20 +328,39 @@ describe('public mounted reading annotation integration', () => {
     await vi.advanceTimersByTimeAsync(1200); expect(ports.annotate).toHaveBeenCalledOnce();
   });
 
-  it('仅原文带读音切回双语时同一cue立即开始翻译，保留原句与缓存读音', async () => {
+  it('仅原文带读音切回双语时同一cue立即开始翻译，保留原句与缓存读音且稳定等待期间读音不闪断', async () => {
     const source = '今日はいい天気です。';
+    const pendingTranslation = deferred<string>();
+    ports.translate.mockReturnValueOnce(pendingTranslation.promise);
     Object.assign(ports.config, {from: 'ja', videoSubtitleDisplayMode: 'original-only', videoPreferHumanSubtitles: false});
     (ports.config as unknown as Config).videoSubtitleAppearance.readingAnnotation = true;
-    const f = fixture(undefined, 'youtube'); f.setCaption(source); f.start(); await vi.advanceTimersByTimeAsync(300);
+    const f = fixture(undefined, 'youtube'); f.setCaption(source); const dispose = f.start(); await vi.advanceTimersByTimeAsync(300);
     const reading = f.document.getElementById('fluent-read-video-subtitle-reading')!;
     expect(f.displayed().source).toBe(source); expect(reading.textContent).toBe('Reading: ' + source);
     expect(ports.translate).not.toHaveBeenCalled(); expect(ports.annotate).toHaveBeenCalledOnce();
-    f.changeConfig({videoSubtitleDisplayMode: 'bilingual'}); await vi.advanceTimersByTimeAsync(300);
+    f.changeConfig({videoSubtitleDisplayMode: 'bilingual'});
+    // 切换瞬间（译文稳定等待期间）：读音节点保持挂载与内容不闪断
+    expect(f.document.getElementById('fluent-read-video-subtitle-reading')).toBe(reading);
+    expect(reading.textContent).toBe('Reading: ' + source);
+    await vi.advanceTimersByTimeAsync(300);
+    pendingTranslation.resolve(translation(source));
+    await vi.advanceTimersByTimeAsync(0);
     expect(ports.translate).toHaveBeenCalledWith(source, expect.any(AbortSignal), undefined);
     expect(f.callsFor(source)).toBe(1); expect(f.displayed()).toMatchObject({source, translated: translation(source), active: true});
     expect(f.document.getElementById('fluent-read-video-subtitle-reading')).toBe(reading);
     expect(reading.textContent).toBe('Reading: ' + source); expect(ports.annotate).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1200); expect(f.callsFor(source)).toBe(1); expect(ports.annotate).toHaveBeenCalledOnce();
+    // 活跃视频模式控制器随挂载注册并在卸载时注销，公共入口导出完整
+    expect(typeof registerActiveVideoSubtitleModeController).toBe('function');
+    expect(videoSubtitleModeLabelKey('bilingual')).toBe('video.modeBilingual');
+    const activeController = getActiveVideoSubtitleModeController();
+    expect(activeController).not.toBeNull();
+    expect(activeController!.getCurrentMode()).toBe('bilingual');
+    expect(activeController!.switchMode()).toBe('original-only');
+    expect(ports.config.videoSubtitleDisplayMode).toBe('original-only');
+    dispose();
+    expect(getActiveVideoSubtitleModeController()).toBeNull();
+    await vi.advanceTimersByTimeAsync(200);
   });
 
   it('换句、仅译文与关闭作废旧读音，恢复原文模式复用当前句结果', async () => {
@@ -542,8 +578,9 @@ describe('public mounted mobile YouTube subtitle control layout', () => {
     expect(menu.hidden).toBe(true); expect(panel.parentElement?.id).toBe(VIDEO_SUBTITLE_SCROLL_HOST_ID); expect(panel.scrollTop).toBe(120);
     expect(f.document.querySelectorAll('#' + VIDEO_SUBTITLE_PANEL_ID)).toHaveLength(1);
     await toggleMenu(); clickMenu(f, '[data-mode="off"]'); await settle();
-    expect(ports.config.videoTranslationEnabled).toBe(false); expect(menu.isConnected).toBe(false);
-    expect(f.scope.querySelector('.fluent-read-video-menu-host')).toBeNull();
+    expect(ports.config.videoTranslationEnabled).toBe(true); expect(ports.config.videoSubtitleVisible).toBe(false);
+    expect(menu.isConnected).toBe(true);
+    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).not.toBeNull();
     expect(f.document.getElementById(VIDEO_SUBTITLE_SCROLL_HOST_ID)).toBeNull(); expect(panel.hasAttribute('tabindex')).toBe(false);
   });
 
@@ -645,13 +682,48 @@ describe('public mounted mobile YouTube subtitle control layout', () => {
   });
 });
 
-function clickMenu(f: ReturnType<typeof fixture>, selector: string) {
+function dispatchVideoClick(f: ReturnType<typeof fixture>, target: Element, trusted = true) {
   const event = new f.window.Event('click', {bubbles: true});
-  Object.defineProperty(event, 'isTrusted', {value: true});
-  f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!.querySelector(selector)!.dispatchEvent(event);
+  Object.defineProperty(event, 'isTrusted', {value: trusted});
+  target.dispatchEvent(event);
+}
+
+function clickMenu(f: ReturnType<typeof fixture>, selector: string) {
+  dispatchVideoClick(f, f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!.querySelector(selector)!);
 }
 
 describe('public mounted player menu entry semantics', () => {
+  it('关闭时延后菜单内容更新，打开时只测量一次菜单高度', async () => {
+    const f = fixture(undefined, 'youtube'); f.start(); await settle();
+    const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    const entry = f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)!;
+    const query = vi.spyOn(menu, 'querySelector');
+    const contentUpdates = () => query.mock.calls.filter(([selector]) => selector === '[data-service-label]').length;
+    const measureHeight = vi.fn(() => 380);
+    defineBrowserPort(menu, 'scrollHeight', {get: measureHeight});
+    defineBrowserPort(f.player, 'clientWidth', {get: () => 640});
+    defineBrowserPort(f.player, 'clientHeight', {get: () => 360});
+
+    f.changeConfig({uiLanguage: 'en-US', videoSubtitleDisplayMode: 'translation-only'});
+    await settle();
+    const hiddenUpdates = contentUpdates();
+    expect(entry.getAttribute('aria-label')).toContain('Enabled');
+    expect(menu.hidden).toBe(true);
+
+    dispatchVideoClick(f, entry);
+    const openingMeasurements = measureHeight.mock.calls.length;
+    const openingUpdates = contentUpdates() - hiddenUpdates;
+    expect(menu.hidden).toBe(false);
+    expect(menu.querySelector('[data-mode][aria-checked="true"]')?.getAttribute('data-mode')).toBe('translation-only');
+    expect(menu.querySelector('[data-action="toggle-reading-annotation"]')?.getAttribute('aria-label')).toBe('Reading annotations');
+
+    dispatchVideoClick(f, entry);
+    expect(menu.hidden).toBe(true);
+    expect(entry.getAttribute('aria-expanded')).toBe('false');
+    expect({hiddenUpdates, openingUpdates, openingMeasurements, closingUpdates: contentUpdates() - hiddenUpdates - openingUpdates})
+      .toEqual({hiddenUpdates: 0, openingUpdates: 1, openingMeasurements: 1, closingUpdates: 0});
+  });
+
   it.each(['youtube', 'x'] as const)('双语顺序从 %s 实际菜单保存并立即重排，保留节点与翻译缓存', async platform => {
     const f = fixture(platform === 'x' ? nativeSource : undefined, platform);
     if (platform === 'youtube') f.setCaption(nativeSource);
@@ -715,10 +787,11 @@ describe('public mounted player menu entry semantics', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:youtube-export');
   });
 
-  it('exports a native X track with explicit missing-translation confirmation and cancels a later export cleanly', async () => {
+  it('exports a native X track with a single bilingual timeline and cancels a later export cleanly', async () => {
     const f = fixture('Current native sentence.');
     Object.defineProperty(f.native!, 'cues', {configurable: true, value: [
       {startTime: 0, endTime: 10, text: 'Current native sentence.'}, {startTime: 40, endTime: 45, text: 'A future native sentence.'},
+      {startTime: 44, endTime: 48, text: 'The following native sentence.'},
     ]});
     const blobs: Blob[] = [];
     defineBrowserPort(URL, 'createObjectURL', {configurable: true, value: (blob: Blob) => {blobs.push(blob);return `blob:download-${blobs.length}`;}});
@@ -730,7 +803,11 @@ describe('public mounted player menu entry semantics', () => {
     expect(menu.querySelector('[data-export-prompt]')).not.toBeNull();expect(f.callsFor('A future native sentence.')).toBe(0);
     clickMenu(f, '[data-export-choice="complete"]');await settle();
     expect(f.callsFor('A future native sentence.')).toBe(1);
-    expect(await blobs[1].text()).toContain('A future native sentence.\n测试译文：A future native sentence.');
+    expect(await blobs[1].text()).toBe([
+      '1\n00:00:00,000 --> 00:00:10,000\nCurrent native sentence.\n测试译文：Current native sentence.\n',
+      '2\n00:00:40,000 --> 00:00:44,000\nA future native sentence.\n测试译文：A future native sentence.\n',
+      '3\n00:00:44,000 --> 00:00:48,000\nThe following native sentence.\n测试译文：The following native sentence.\n',
+    ].join('\n'));
     clickMenu(f, '[data-action="download-translated-subtitles"]');await settle();
     clickMenu(f, '[data-export-choice="cancel"]');await settle();
     expect(blobs).toHaveLength(2);expect(menu.querySelector('[data-download-status]')?.textContent).toContain('取消');
@@ -757,6 +834,41 @@ describe('public mounted player menu entry semantics', () => {
     created[0].track.mode = 'showing';f.changeTracks();
     f.changeConfig({videoSubtitleDisplayMode: 'original-only'});await settle();expect(created[0].track.cues[0].text).toBe('A native fullscreen sentence.');
     f.changeConfig({videoTranslationEnabled: false});await settle();expect(created[0].node.isConnected).toBe(false);
+  });
+
+  it('omits sentence learning UI and blocks opening the learning panel on X while keeping captions working', async () => {
+    for (const hostUrl of ['https://x.com/example/status/100', 'https://twitter.com/example/status/101']) {
+      const f = fixture('An X native caption sentence.', 'x');
+      defineBrowserPort(f.window, 'location', {configurable: true, value: new URL(hostUrl)});
+      const dispose = f.start();
+      await vi.advanceTimersByTimeAsync(80);
+
+      expect(f.displayed()).toMatchObject({
+        source: 'An X native caption sentence.',
+        translated: translation('An X native caption sentence.'),
+        kind: 'native',
+      });
+      const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+      expect(menu).not.toBeNull();
+      expect(menu.querySelector('[data-action="open-sentence-learning"]')).toBeNull();
+      expect(f.document.getElementById('fluent-read-video-learning-panel')).toBeNull();
+      const stylesText = Array.from(f.document.querySelectorAll('style')).map(node => node.textContent || '').join('\n');
+      expect(stylesText).not.toContain('.fr-video-learning-header');
+
+      // 即使菜单内出现 open-sentence-learning 节点，X 上也不能打开完整句学习面板
+      menu.hidden = false;
+      const injected = f.document.createElement('button');
+      injected.type = 'button';
+      injected.dataset.action = 'open-sentence-learning';
+      menu.appendChild(injected);
+      clickMenu(f, '[data-action="open-sentence-learning"]');
+      await vi.dynamicImportSettled();
+      await settle();
+      expect(f.document.getElementById('fluent-read-video-learning-panel')).toBeNull();
+      expect(menu.hidden).toBe(false);
+
+      dispose();
+    }
   });
 
   it('opens the actual sentence learning SFC with the current timeline, enables native captions, and closes through its control', async () => {
@@ -813,9 +925,7 @@ describe('public mounted player menu entry semantics', () => {
     const subtitleSettings = () => ({enabled: ports.config.videoTranslationEnabled,
       visible: ports.config.videoSubtitleVisible, mode: ports.config.videoSubtitleDisplayMode});
     const clickEntry = async (trusted = true, entry = button) => {
-      const event = new f.window.Event('click', {bubbles: true});
-      Object.defineProperty(event, 'isTrusted', {value: trusted});
-      entry.dispatchEvent(event); await settle();
+      dispatchVideoClick(f, entry, trusted); await settle();
     };
     const expectMenuButton = (expanded: boolean, entry = button, currentMenu = menu) => {
       expect(entry.getAttribute('role')).toBe('button');
@@ -829,10 +939,10 @@ describe('public mounted player menu entry semantics', () => {
     expectMenuButton(false);
     expect(button.getAttribute('aria-label')).toContain('已开启');
     expect(button.classList.contains(VIDEO_TRANSLATION_ACTIVE_CLASS)).toBe(true);
-    expect(selectedMode()).toBe('bilingual');
     const initialSettings = subtitleSettings(), initialRequests = ports.translate.mock.calls.length;
     await clickEntry(false); expectMenuButton(false);
     await clickEntry(); expectMenuButton(true);
+    expect(selectedMode()).toBe('bilingual');
     await clickEntry(); expectMenuButton(false);
     expect(subtitleSettings()).toEqual(initialSettings);
     expect(ports.patch).not.toHaveBeenCalled();
@@ -845,47 +955,61 @@ describe('public mounted player menu entry semantics', () => {
     expectMenuButton(false);
     expect(button.getAttribute('aria-label')).toContain('Enabled');
     expect(button.classList.contains(VIDEO_TRANSLATION_ACTIVE_CLASS)).toBe(true);
-    expect(selectedMode()).toBe('bilingual');
     expect(subtitleSettings()).toEqual(initialSettings);
     expect(ports.patch).not.toHaveBeenCalled();
     expect(ports.translate).toHaveBeenCalledTimes(initialRequests);
 
     await clickEntry(); expectMenuButton(true);
+    expect(selectedMode()).toBe('bilingual');
     clickMenu(f, '[data-mode="off"]'); await settle();
     expect(ports.patch).toHaveBeenCalledOnce();
-    expect(ports.patch).toHaveBeenLastCalledWith({videoTranslationEnabled: false});
-    expect(subtitleSettings()).toEqual({...initialSettings, enabled: false});
-    // #1004：Off 关闭视频功能后移除入口和菜单，不从已卸载菜单内重新启用。
-    expect(button.isConnected).toBe(false); expect(menu.isConnected).toBe(false);
-    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();
-    expect(f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)).toBeNull();
+    expect(ports.patch).toHaveBeenLastCalledWith({videoSubtitleVisible: false});
+    expect(subtitleSettings()).toEqual({...initialSettings, visible: false});
+    // 菜单关闭字幕保留入口和当前菜单，设置中心的功能开关才会移除节点。
+    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBe(button);
+    expect(f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)).toBe(menu);
+    expectMenuButton(true);
+    expect(selectedMode()).toBe('off');
+    expect(button.classList.contains(VIDEO_TRANSLATION_ACTIVE_CLASS)).toBe(false);
+    expect(button.getAttribute('aria-label')).toContain('Off');
+    clickMenu(f, '[data-mode="off"]'); await settle();
+    expect(ports.patch).toHaveBeenCalledOnce();
     if (platform === 'youtube') {
       expect(f.document.querySelector('.ytp-subtitles-button')?.getAttribute('aria-pressed')).toBe('true');
     }
     f.changeConfig({uiLanguage: 'zh-CN'}); await settle();
-    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();
-    expect(f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)).toBeNull();
+    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBe(button);
+    expect(f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)).toBe(menu);
+    expect(button.getAttribute('aria-label')).toContain('已关闭');
+    await clickEntry(); expectMenuButton(false);
+    await clickEntry(); expectMenuButton(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(ports.translate).toHaveBeenCalledTimes(initialRequests);
     dispose(); await settle();
 
-    // 禁用时重新挂载仍不创建播放器 UI；外部配置重新启用才创建全新节点。
+    // 关闭字幕后重新挂载仍有入口，并保持关闭状态；从菜单选择双语即可恢复。
     const disposeRemounted = f.start(); await settle();
-    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();
-    expect(f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)).toBeNull();
-    f.changeConfig({videoTranslationEnabled: true, uiLanguage: 'en-US'}); await settle();
+    f.changeConfig({uiLanguage: 'en-US'}); await settle();
     const replacement = f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)!;
     const replacementMenu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
     expect(replacement).not.toBe(button); expect(replacementMenu).not.toBe(menu);
     expect(f.document.querySelectorAll(`#${VIDEO_TRANSLATION_BUTTON_ID}`)).toHaveLength(1);
     expect(f.document.querySelectorAll(`#${VIDEO_TRANSLATION_MENU_ID}`)).toHaveLength(1);
     expectMenuButton(false, replacement, replacementMenu);
+    expect(replacement.getAttribute('aria-label')).toContain('Off');
+    expect(replacement.classList.contains(VIDEO_TRANSLATION_ACTIVE_CLASS)).toBe(false);
+    expect(subtitleSettings()).toEqual({...initialSettings, visible: false});
+    await clickEntry(true, replacement); expectMenuButton(true, replacement, replacementMenu);
+    expect(replacementMenu.querySelector('[data-mode="off"]')?.getAttribute('aria-checked')).toBe('true');
+    clickMenu(f, '[data-mode="bilingual"]'); await settle();
+    expect(ports.patch).toHaveBeenLastCalledWith({videoSubtitleDisplayMode: 'bilingual', videoSubtitleVisible: true});
     expect(replacement.getAttribute('aria-label')).toContain('Enabled');
     expect(replacement.classList.contains(VIDEO_TRANSLATION_ACTIVE_CLASS)).toBe(true);
     expect(subtitleSettings()).toEqual(initialSettings);
     const enabledRequests = ports.translate.mock.calls.length;
-    await clickEntry(true, replacement); expectMenuButton(true, replacement, replacementMenu);
     clickMenu(f, '[data-action="close-menu"]'); await settle();
     expectMenuButton(false, replacement, replacementMenu);
-    expect(ports.patch).toHaveBeenCalledOnce();
+    expect(ports.patch).toHaveBeenCalledTimes(2);
     expect(ports.translate).toHaveBeenCalledTimes(enabledRequests);
     disposeRemounted(); await settle();
     expect(replacement.isConnected).toBe(false); expect(replacementMenu.isConnected).toBe(false);
@@ -901,7 +1025,7 @@ describe('public mounted player menu entry semantics', () => {
     expect(freshButton.getAttribute('aria-label')).toContain('Enabled');
     const remountRequests = ports.translate.mock.calls.length;
     await clickEntry(true, freshButton); expectMenuButton(true, freshButton, freshMenu);
-    expect(ports.patch).toHaveBeenCalledOnce();
+    expect(ports.patch).toHaveBeenCalledTimes(2);
     expect(ports.translate).toHaveBeenCalledTimes(remountRequests);
     disposeEnabledRemount(); await settle();
     expect(freshButton.isConnected).toBe(false); expect(freshMenu.isConnected).toBe(false);
@@ -962,15 +1086,17 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     const contexts: ScanAudioContext[] = [];
     class ScanAudioContext {
       state = 'running';destination = {};source = {connect: vi.fn(), disconnect: vi.fn()};
-      processor = {connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null as null | ((event: any) => void)};
+      processor = {connect: vi.fn(), disconnect: vi.fn(), port: {onmessage: null as null | ((event: any) => void), close: vi.fn()}, onprocessorerror: null};
+      audioWorklet = {addModule: vi.fn(async () => undefined)};
       gain = {gain: {value: 1}, connect: vi.fn(), disconnect: vi.fn()};
       close = vi.fn(async () => {this.state = 'closed';});resume = vi.fn(async () => undefined);
       constructor() {contexts.push(this);}
       createMediaElementSource(video: HTMLVideoElement) {expect(video).toBe(scans[0]);return this.source;}
-      createScriptProcessor() {return this.processor;}
+      createScriptProcessor() {throw new Error('Deprecated audio capture must not be used');}
       createGain() {return this.gain;}
     }
     vi.stubGlobal('AudioContext', ScanAudioContext);defineBrowserPort(f.window, 'AudioContext', {configurable: true, value: ScanAudioContext});
+    vi.stubGlobal('AudioWorkletNode', class {constructor(context: ScanAudioContext) {return context.processor;}});
     ports.fetch.mockRejectedValue(new Error('MSE blob cannot be fetched'));
     f.start();await settle();f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!.hidden = false;
     clickMenu(f, '[data-action="toggle-ai-subtitle"]');await settle();
@@ -982,7 +1108,7 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     expect(contexts).toHaveLength(1);expect(scans[0].pause).not.toHaveBeenCalled();
     if (outcome === 'complete') {
       scans[0].currentTime = 3;
-      contexts[0].processor.onaudioprocess!({inputBuffer: {numberOfChannels: 1, sampleRate: 16000, getChannelData: () => new Float32Array(48000).fill(.1)}});
+      contexts[0].processor.port.onmessage!({data: {sampleRate: 16000, pcm: new Float32Array(48000).fill(.1)}});
       Object.defineProperty(scans[0], 'ended', {configurable: true, value: true});scans[0].dispatchEvent(new f.window.Event('ended'));
       await vi.advanceTimersByTimeAsync(500);
       expect(f.displayed()).toMatchObject({source: text, translated: translation(text), kind: 'ai'});
@@ -994,7 +1120,7 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
       expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadTranscribeLocalVideoAudio')).toBe(false);
       expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadSetVideoAiSubtitleCache')).toBe(false);
     }
-    expect(contexts[0].close).toHaveBeenCalledOnce();expect(contexts[0].processor.onaudioprocess).toBeNull();
+    expect(contexts[0].close).toHaveBeenCalledOnce();expect(contexts[0].processor.port.onmessage).toBeNull();expect(contexts[0].processor.port.close).toHaveBeenCalledOnce();
     expect(scans[0].isConnected).toBe(false);expect(scans[0].pause).toHaveBeenCalledOnce();
     expect(mainPlay).toHaveBeenCalledTimes(2);expect(mainPause).toHaveBeenCalledOnce();
     expect(f.video.playbackRate).toBe(1.5);expect(f.video.volume).toBe(.4);
@@ -1015,6 +1141,40 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     expect(f.callsFor('A visible original caption.')).toBe(1);
     dispose();f.window.dispatchEvent(new f.window.Event('pageshow'));f.document.dispatchEvent(new f.window.Event('visibilitychange'));
     await settle();expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();expect(requestFrame).toHaveBeenCalledTimes(2);
+  });
+
+  it('X frame clock reads the live track without a second sync when the cue changes', async () => {
+    const first = 'First native sentence.';
+    const second = 'Second native sentence.';
+    const f = fixture(first);
+    const firstCue = (f.native!.cues as unknown as VTTCue[])[0];
+    firstCue.endTime = 5;
+    const secondCue = {startTime: 5, endTime: 10, text: second};
+    (f.native!.cues as unknown as typeof secondCue[]).push(secondCue);
+    const readTracks = vi.fn(() => f.tracks);
+    Object.defineProperty(f.video, 'textTracks', {configurable: true, get: readTracks});
+    Object.defineProperty(f.video, 'paused', {configurable: true, writable: true, value: false});
+    let frame: (() => void) | undefined;
+    Object.assign(f.video, {requestVideoFrameCallback: (next: () => void) => {frame = next; return 1;}, cancelVideoFrameCallback: vi.fn()});
+    f.start(); await settle();
+    expect(f.displayed()).toMatchObject({source: first, translated: translation(first)});
+
+    const container = f.document.getElementById(VIDEO_AI_CAPTION_CONTAINER_ID)!;
+    const readSegments = vi.spyOn(container, 'querySelectorAll');
+    readTracks.mockClear();
+    frame!();
+    const unchangedFrame = {trackReads: readTracks.mock.calls.length, segmentQueries: readSegments.mock.calls.length};
+
+    readTracks.mockClear();
+    f.video.currentTime = 6;
+    (f.native!.activeCues as unknown as typeof secondCue[]).splice(0, 1, secondCue);
+    frame!();
+    const newCueFrame = {trackReads: readTracks.mock.calls.length};
+    readSegments.mockRestore();
+    expect({unchangedFrame, newCueFrame})
+      .toEqual({unchangedFrame: {trackReads: 2, segmentQueries: 0}, newCueFrame: {trackReads: 2}});
+    await settle();
+    expect(f.displayed()).toMatchObject({source: second, translated: translation(second)});
   });
   const requestChanges: Array<{label: string; before: Partial<Config>; after: Partial<Config>}> = [
     {label: '免费线路顺序', before: {videoService: services.freeTranslation, freeTranslationOrder: ['microsoft', 'google']}, after: {freeTranslationOrder: ['google', 'microsoft']}},
@@ -1231,7 +1391,7 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     dispose(); await settle(); expect(scanVideos[0].isConnected).toBe(false);
   });
 
-  it.each(['media', 'language', 'off', 'dispose'])('rejects a late downloaded-model status after %s invalidates the request', async change => {
+  it.each(['media', 'language', 'off', 'menu-off', 'dispose'])('rejects a late downloaded-model status after %s invalidates the request', async change => {
     const status = deferred<unknown>();
     ports.send.mockImplementation(async (message: {type: string}) => message.type === 'fluentReadGetLocalVideoModelState'
       ? status.promise : {success: true, hit: false});
@@ -1244,12 +1404,13 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
       f.emitVideo('loadedmetadata');
     } else if (change === 'language') f.changeConfig({videoSourceLanguage: 'zh'});
     else if (change === 'off') f.changeConfig({videoTranslationEnabled: false});
+    else if (change === 'menu-off') clickMenu(f, '[data-mode="off"]');
     else dispose();
     await settle(); status.resolve({success: true, models: ['tiny']}); await settle();
     expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadPrepareLocalVideoModel')).toBe(false);
   });
 
-  it.each(['media', 'off', 'dispose'])('stops pending download progress immediately after %s invalidates the player', async change => {
+  it.each(['media', 'off', 'menu-off', 'dispose'])('stops pending download progress immediately after %s invalidates the player', async change => {
     const prepared = deferred<unknown>();
     ports.send.mockImplementation(async (message: {type: string; keepWarm?: boolean}) => {
       if (message.type === 'fluentReadGetLocalVideoModelState') return {success: true, models: []};
@@ -1267,6 +1428,7 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
       f.video.poster = 'https://pbs.twimg.com/ext_tw_video_thumb/456/pu/img/new.jpg';
       f.emitVideo('loadedmetadata');
     } else if (change === 'off') f.changeConfig({videoTranslationEnabled: false});
+    else if (change === 'menu-off') clickMenu(f, '[data-mode="off"]');
     else dispose();
     await settle(); expect(ports.stopProgress).toHaveBeenCalledOnce();
     prepared.resolve({success: true, models: ['tiny']}); await settle();
@@ -1387,6 +1549,77 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     expect(f.displayed()).toMatchObject({source: 'A different captured sidecar sentence.', translated: translation('A different captured sidecar sentence.'), kind: 'sidecar'});
   });
 
+  it('issue #1415: X video subtitles follow the native CC toggle without leaking sidecar captions or disabling FluentRead', async () => {
+    const f = fixture('Native caption controlled by X CC.');
+    f.native!.mode = 'disabled';
+    const ccButton = f.document.createElement('button');
+    ccButton.setAttribute('aria-label', 'Closed captions');
+    ccButton.setAttribute('aria-pressed', 'false');
+    ccButton.addEventListener('click', () => {
+      const nextOn = ccButton.getAttribute('aria-pressed') !== 'true';
+      ccButton.setAttribute('aria-pressed', String(nextOn));
+      f.native!.mode = nextOn ? 'showing' : 'disabled';
+      f.changeTracks();
+    });
+    f.player.querySelector('div')!.appendChild(ccButton);
+
+    f.start(); await settle();
+    f.emitCue('sidecar-while-off', 'Sidecar caption must stay hidden when CC is off.');
+    await settle();
+
+    expect(f.native!.mode).toBe('disabled');
+    expect(f.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(false);
+    expect(f.displayed()).toMatchObject({active: false, kind: 'none'});
+    expect(ports.translate).not.toHaveBeenCalled();
+
+    // 点击原生 CC 开启字幕：保留 showing 状态以同步原生按钮，同时隐藏原生绘制并显示双语字幕。
+    ccButton.dispatchEvent(new f.window.Event('click', {bubbles: true}));
+    await settle();
+    expect(f.native!.mode).toBe('showing');
+    expect(f.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(true);
+    expect(f.displayed()).toMatchObject({
+      source: 'Native caption controlled by X CC.',
+      translated: translation('Native caption controlled by X CC.'),
+      active: true,
+      kind: 'native',
+    });
+
+    // 即使开启了手动校时，点击原生 CC 关闭字幕后原文和译文都必须立即隐藏，且不回退到 sidecar。
+    f.changeConfig({videoSubtitleOffsetMs: 500});
+    await settle();
+    ccButton.dispatchEvent(new f.window.Event('click', {bubbles: true}));
+    await settle();
+    expect(f.native!.mode).toBe('disabled');
+    expect(f.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(false);
+    expect(f.displayed()).toMatchObject({active: false, kind: 'none'});
+    expect(f.displayed().source || '').toBe('');
+    expect(f.displayed().translated || '').toBe('');
+    expect(ports.config.on).toBe(true);
+    expect(ports.config.videoTranslationEnabled).toBe(true);
+
+    // 控制栏在鼠标移出后卸载且轨道移除时，仍保持 CC 关闭记忆，不让已捕获的 sidecar 重新冒出。
+    const controls = ccButton.parentElement!;
+    controls.remove();
+    f.tracks.splice(0); f.changeTracks();
+    f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({active: false, kind: 'none'});
+    expect(f.callsFor('Sidecar caption must stay hidden when CC is off.')).toBe(0);
+
+    // 重新挂载控制栏并再次点击原生 CC 开启，立即恢复字幕显示。
+    f.player.appendChild(controls);
+    f.tracks.push(f.native!);
+    ccButton.dispatchEvent(new f.window.Event('click', {bubbles: true}));
+    await settle();
+    expect(f.native!.mode).toBe('showing');
+    expect(f.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(true);
+    expect(f.displayed()).toMatchObject({
+      source: 'Native caption controlled by X CC.',
+      translated: translation('Native caption controlled by X CC.'),
+      active: true,
+      kind: 'native',
+    });
+  });
+
   it('RT1: does not translate the same native cue again after sidecar/polling alternation', async () => {
     const f = fixture(nativeSource); f.start(); await settle();
     for (let index = 0; index < 3; index++) {
@@ -1488,12 +1721,13 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     const f = fixture(); const dispose = f.start(); await settle();
     expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadGetVideoAiSubtitleCache')).toBe(true);
     const oldTrack = f.makeTrack('Old mounted native cue.'); f.tracks.push(oldTrack); f.changeTracks(); await settle();
-    expect(oldTrack.mode).toBe('hidden');
+    expect(oldTrack.mode).toBe('showing');
+    expect(f.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(true);
     f.emitResource('dispose-master.m3u8', '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,LANGUAGE="en",URI="dispose-late.vtt"'); await settle();
     expect(ports.fetch).toHaveBeenCalledTimes(1);
     dispose(); await settle();
     expect(translateSignal.aborted).toBe(true); expect(resourceSignal.aborted).toBe(true);
-    expect(oldTrack.mode).toBe('showing'); expect(ports.subscribers.size).toBe(0); expect(vi.getTimerCount()).toBe(0);
+    expect(oldTrack.mode).toBe('showing'); expect(f.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(false); expect(ports.subscribers.size).toBe(0); expect(vi.getTimerCount()).toBe(0);
     for (const id of [VIDEO_AI_CAPTION_CONTAINER_ID, VIDEO_TRANSLATION_LAYER_ID, VIDEO_TRANSLATION_BUTTON_ID, VIDEO_TRANSLATION_MENU_ID]) expect(f.document.getElementById(id)).toBeNull();
     const requests = ports.translate.mock.calls.length;
     f.emitCue('after-dispose', 'No runtime is mounted.'); f.emitVideo('seeked'); oldTrack.dispatchEvent(new f.window.Event('cuechange')); await settle();
@@ -1514,6 +1748,86 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
   });
 });
 
+
+describe('public mounted YouTube 合法重复与滚动字幕', () => {
+  it.each([
+    {source: 'A timed repeated sentence.', parts: ['A timed repeated sentence.', 'A timed repeated sentence.']},
+    {source: 'No no', parts: ['No', 'no']},
+    {source: 'A repeated cue. A repeated cue.', parts: ['A repeated cue.', 'A repeated cue.']},
+  ])('早到时间轴挂载后回放，按当前cue保留完整内容：$source', async ({source, parts}) => {
+    ports.config.videoPreferHumanSubtitles = false;
+    const f = fixture(undefined, 'youtube'); f.video.currentTime = .5; f.setCaptionSegments(parts);
+    const cues = [{startMs: 0, durationMs: 1000, text: source}, {startMs: 1000, durationMs: 1000, text: source}];
+    f.emitTimedText(cues); // 模拟 MAIN world 已发布，而字幕 runtime 尚未挂载。
+    const replay = vi.fn(() => f.emitTimedText(cues));
+    f.document.addEventListener(YOUTUBE_BRIDGE_REPLAY_EVENT, replay);
+    let dispose: (() => void) | undefined;
+    try {
+      dispose = f.start(); await vi.advanceTimersByTimeAsync(400);
+      expect(replay).toHaveBeenCalledTimes(1);
+      expect(f.displayed()).toMatchObject({source, translated: translation(source)});
+      expect(ports.translate.mock.calls.map(([text]) => text)).toEqual([source]);
+      f.video.currentTime = 1.5; f.emitVideo('seeked'); await settle();
+      expect(f.displayed()).toMatchObject({source, translated: translation(source)});
+      expect(replay).toHaveBeenCalledTimes(1);
+    } finally {dispose?.(); f.document.removeEventListener(YOUTUBE_BRIDGE_REPLAY_EVENT, replay);}
+  });
+
+  it.each([
+    ['Very', 'very', 'Very very'], ['No', 'no', 'No no'], ['Bye', 'bye', 'Bye bye'],
+  ])('合法重复：无时间轴的%s/%s完整显示并送翻', async (first, second, source) => {
+    const f = fixture(undefined, 'youtube'); f.setCaptionSegments([first, second]); f.start();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(f.displayed()).toMatchObject({source, translated: translation(source)});
+    expect(ports.translate.mock.calls.map(([text]) => text)).toEqual([source]);
+    // 相同内容在单片段和逐词片段间重建，不改变原文身份或重复调用服务。
+    f.document.getElementById('ytp-caption-window-container')!.innerHTML = '<span class="ytp-caption-segment"></span>';
+    f.setCaption(source); await vi.advanceTimersByTimeAsync(400);
+    f.setCaptionSegments([first, second]); await vi.advanceTimersByTimeAsync(400);
+    expect(f.displayed()).toMatchObject({source, translated: translation(source)});
+    expect(ports.translate.mock.calls.map(([text]) => text)).toEqual([source]);
+  });
+
+  it('合法重复：没有时间轴依据时保留两个可见同文行', async () => {
+    const sentence = 'A complete repeated sentence.', source = `${sentence} ${sentence}`;
+    const f = fixture(undefined, 'youtube');
+    f.document.getElementById('ytp-caption-window-container')!.innerHTML = `<span class="caption-visual-line"><span class="ytp-caption-segment">${sentence}</span></span><span class="caption-visual-line"><span class="ytp-caption-segment">${sentence}</span></span>`;
+    f.start(); await vi.advanceTimersByTimeAsync(400);
+    expect(f.displayed()).toMatchObject({source, translated: translation(source)});
+    expect(ports.translate.mock.calls.map(([text]) => text)).toEqual([source]);
+  });
+
+  it('当前cue使滚动同文行只显示一次，后续重复时段仍可显示', async () => {
+    ports.config.videoPreferHumanSubtitles = false;
+    const source = 'A timed repeated sentence.';
+    const f = fixture(undefined, 'youtube'); f.video.currentTime = .5;
+    f.document.getElementById('ytp-caption-window-container')!.innerHTML = `<span class="caption-visual-line"><span class="ytp-caption-segment">${source}</span></span><span class="caption-visual-line"><span class="ytp-caption-segment">${source}</span></span>`;
+    f.start(); f.emitTimedText([{startMs: 0, durationMs: 1000, text: source}, {startMs: 1000, durationMs: 1000, text: source}]); await settle();
+    expect(f.displayed()).toMatchObject({source, translated: translation(source)});
+    f.video.currentTime = 1.5; f.emitVideo('timeupdate'); await settle();
+    expect(f.displayed()).toMatchObject({source, translated: translation(source)});
+    expect(ports.translate.mock.calls.map(([text]) => text)).toEqual([source]);
+  });
+
+  it('合法重复：当前cue的No no不误选仍重叠的旧No', async () => {
+    ports.config.videoPreferHumanSubtitles = false;
+    const f = fixture(undefined, 'youtube'); f.video.currentTime = 1.5; f.setCaptionSegments(['No', 'no']); f.start();
+    f.emitTimedText([{startMs: 0, durationMs: 3000, text: 'No'}, {startMs: 1000, durationMs: 1000, text: 'No no'}]); await settle();
+    expect(f.displayed()).toMatchObject({source: 'No no', translated: translation('No no')});
+    expect(f.callsFor('No no')).toBe(1);
+  });
+
+  it('合法重复：紧凑原文模式和重新开启翻译保留完整分片台词', async () => {
+    ports.config.videoSubtitleDisplayMode = 'original-only';
+    const f = fixture(undefined, 'youtube'), bounds = f.player.getBoundingClientRect();
+    defineBrowserPort(f.player, 'getBoundingClientRect', {configurable: true, value: () => ({...bounds, width: 560, right: bounds.left + 560})});
+    f.setCaptionSegments(['No', 'no']); f.start(); await vi.advanceTimersByTimeAsync(400);
+    expect(f.displayed()).toMatchObject({source: 'No no', translated: ''}); expect(ports.translate).not.toHaveBeenCalled();
+    f.changeConfig({videoSubtitleDisplayMode: 'bilingual'}); await vi.advanceTimersByTimeAsync(400);
+    expect(f.displayed()).toMatchObject({source: 'No no', translated: translation('No no')});
+    expect(ports.translate.mock.calls.map(([text]) => text)).toEqual(['No no']);
+  });
+});
 
 // YouTube 由真实 timedtext 桥消息与媒体事件驱动；仅同步调用窗口计数，异步结果仍由原有资格校验处理。
 describe('public mounted YouTube timed cue selection and lifecycle', () => {
@@ -1596,6 +1910,32 @@ describe('public mounted YouTube timed cue selection and lifecycle', () => {
 
 
 describe('public mounted video player button follows the video translation switch', () => {
+  it.each(['x', 'youtube'] as const)('%s：菜单关闭字幕后忽略迟到译文，保留入口并可恢复翻译', async platform => {
+    const pending = deferred<string>();
+    ports.translate.mockImplementationOnce(() => pending.promise);
+    const text = 'A sentence waiting for translation.';
+    const f = fixture(platform === 'x' ? text : undefined, platform);
+    f.video.currentTime = .5; f.start();
+    if (platform === 'youtube') {
+      f.emitTimedText([{startMs: 0, durationMs: 3000, text}]); f.setCaption(text);
+    }
+    await settle();
+    expect(ports.translate).toHaveBeenCalled();
+    const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    menu.hidden = false; clickMenu(f, '[data-mode="off"]'); await settle();
+    const requests = ports.translate.mock.calls.length;
+    pending.resolve('A late translation that must stay hidden.');
+    f.emitVideo('timeupdate'); await vi.advanceTimersByTimeAsync(1100);
+    expect(f.displayed().translated || '').toBe('');
+    expect(ports.translate).toHaveBeenCalledTimes(requests);
+    expect(f.document.querySelectorAll('#' + VIDEO_TRANSLATION_BUTTON_ID)).toHaveLength(1);
+    expect(menu.querySelector('[data-mode="off"]')?.getAttribute('aria-checked')).toBe('true');
+    clickMenu(f, '[data-mode="bilingual"]'); await settle();
+    expect(ports.config.videoTranslationEnabled).toBe(true);
+    expect(ports.config.videoSubtitleVisible).toBe(true);
+    expect(f.displayed().translated).toBe(translation(text));
+  });
+
   it.each(['x', 'youtube'] as const)('%s：关闭视频字幕翻译后移除已打开的菜单，重复开启只恢复一份入口', async platform => {
     const f = fixture(undefined, platform); f.start(); await settle();
     expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).not.toBeNull();
@@ -1616,7 +1956,7 @@ describe('public mounted video player button follows the video translation switc
     expect(f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)).not.toBe(oldMenu);
   });
 
-  it.each(['x', 'youtube'] as const)('%s：初始关闭时不挂载入口，菜单关闭后仍保持扩展总开关开启', async platform => {
+  it.each(['x', 'youtube'] as const)('%s：设置关闭时不挂载入口，字幕已关闭时重复选择关闭保持入口和总开关', async platform => {
     ports.config.videoTranslationEnabled = false;
     const f = fixture(undefined, platform); f.start(); await vi.advanceTimersByTimeAsync(1100);
     expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();
@@ -1627,16 +1967,45 @@ describe('public mounted video player button follows the video translation switc
     expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).not.toBeNull();
     f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!.hidden = false;
     clickMenu(f, '[data-mode="off"]'); await settle();
-    expect(ports.config.videoTranslationEnabled).toBe(false);
+    expect(ports.config.videoTranslationEnabled).toBe(true);
+    expect(ports.config.videoSubtitleVisible).toBe(false);
+    expect(ports.patch).not.toHaveBeenCalled();
     expect(ports.config.on).toBe(true);
-    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();
-    expect(f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)).toBeNull();
+    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).not.toBeNull();
+    expect(f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)).not.toBeNull();
     expect(f.document.getElementById('host')?.textContent).toBe('host original');
   });
 });
 
 describe('public mounted YouTube native caption visibility ownership', () => {
   const hiddenClass = 'fluent-read-video-native-caption-hidden';
+
+  it('renders the matched full original cue in FluentRead style on desktop without requesting a translation', async () => {
+    Object.assign(ports.config, {videoSubtitleDisplayMode: 'original-only', videoPreferHumanSubtitles: false});
+    const f = fixture(undefined, 'youtube');
+    const visiblePrefix = 'The full original line is ready';
+    const completeCue = `${visiblePrefix} before the YouTube caption window stops scrolling.`;
+    f.setCaptionSegments([visiblePrefix]);
+    const dispose = f.start();
+    f.emitTimedText([{startMs: 0, durationMs: 5000, text: completeCue}]);
+    await vi.advanceTimersByTimeAsync(80);
+
+    expect(f.displayed()).toMatchObject({source: completeCue, translated: ''});
+    expect(f.player.classList.contains(hiddenClass)).toBe(true);
+    expect(f.document.getElementById('ytp-caption-window-container')?.classList.contains('fluent-read-video-display-original-only')).toBe(true);
+    expect(ports.translate).not.toHaveBeenCalled();
+
+    f.changeConfig({videoSubtitleDisplayMode: 'bilingual'});
+    await vi.advanceTimersByTimeAsync(400);
+    expect(f.displayed()).toMatchObject({source: completeCue, translated: translation(completeCue)});
+    expect(ports.translate).toHaveBeenCalledTimes(1);
+
+    f.changeConfig({videoSubtitleDisplayMode: 'original-only'});
+    await vi.advanceTimersByTimeAsync(80);
+    expect(f.displayed()).toMatchObject({source: completeCue, translated: ''});
+    expect(ports.translate).toHaveBeenCalledTimes(1);
+    dispose();
+  });
 
   it('keeps native captions suppressed across empty, expired and replaced cues, and restores mode/config changes', async () => {
     ports.config.videoPreferHumanSubtitles = false;
@@ -1662,7 +2031,7 @@ describe('public mounted YouTube native caption visibility ownership', () => {
 
     for (const mode of ['original-only', 'translation-only', 'bilingual'] as const) {
       f.changeConfig({videoSubtitleDisplayMode: mode}); await settle();
-      expect(f.player.classList.contains(hiddenClass)).toBe(mode !== 'original-only');
+      expect(f.player.classList.contains(hiddenClass)).toBe(true);
     }
     f.changeConfig({videoSubtitleVisible: false}); await settle();
     expect(f.player.classList.contains(hiddenClass)).toBe(true);
@@ -1759,9 +2128,12 @@ describe('public mounted YouTube nonfinite time and human track fallback', () =>
     expect(ports.translate).not.toHaveBeenCalled();
   });
 
-  it('实际人工目标轨loader命中后进入空档，下一轮仍回退原文cue和缓存译文', async () => {
+  it.each([
+    ['普通原文', 'First source sentence.', ['First source sentence.']],
+    ['合法重复原文', 'No no', ['No', 'no']],
+  ] as const)('实际人工目标轨loader命中%s后进入空档，下一轮仍回退原文cue和缓存译文', async (_name, first, parts) => {
     Object.assign(ports.config, {from: 'en', videoPreferHumanSubtitles: true});
-    const first = 'First source sentence.', second = 'Second source sentence.', human = '第一句人工字幕。';
+    const second = 'Second source sentence.', human = '第一句人工字幕。';
     const f = fixture(undefined, 'youtube'); f.video.currentTime = .5;
     const script = f.document.createElement('script');
     script.textContent = 'var ytInitialPlayerResponse=' + JSON.stringify({videoDetails: {videoId: 'cue-proof'}, captions: {
@@ -1788,7 +2160,7 @@ describe('public mounted YouTube nonfinite time and human track fallback', () =>
       ]));
       throw new Error('Unexpected human fixture timedtext language: ' + language);
     });
-    f.setCaption(first); f.start(); await settle();
+    f.setCaptionSegments(parts); f.start(); await settle();
     expect(f.displayed()).toMatchObject({source: first, translated: human});
     expect(f.callsFor(first)).toBe(0);
     const spy = vi.spyOn(subtitleLogic, 'selectYoutubeCaptionCue');
@@ -1798,7 +2170,7 @@ describe('public mounted YouTube nonfinite time and human track fallback', () =>
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy.mock.calls[0][1]).toBe(first);
       spy.mockClear();
-      f.video.currentTime = 1.5; f.setCaption(second); f.emitVideo('timeupdate');
+      f.video.currentTime = 1.5; f.setCaptionSegments([second]); f.emitVideo('timeupdate');
       missSelections = spy.mock.calls.length;
       expect(spy.mock.calls.every(([, source, time]) => source === second && time === 1500)).toBe(true);
       expect(spy.mock.results.every(result => result.value.cue?.text === second && result.value.stale === false)).toBe(true);
@@ -1845,4 +2217,204 @@ it('原文模式收到大量新命名轨时保留当前轨，恢复双语仍使�
   }
   f.changeConfig({videoSubtitleDisplayMode: 'bilingual'}); f.emitVideo('timeupdate'); await vi.advanceTimersByTimeAsync(300);
   expect(f.displayed()).toMatchObject({source: 'Original active sentence.', translated: translation('Original active sentence.')});
+});
+
+it('双语与仅原文往返保留人工字幕与译文缓存，仅原文同步推进 progressiveCue 并清理过期句', async () => {
+  Object.assign(ports.config, {from: 'en', videoPreferHumanSubtitles: true});
+  const sentence = 'Reusable human track sentence.';
+  const f = fixture(undefined, 'youtube'); f.video.currentTime = .5;
+  const script = f.document.createElement('script');
+  script.textContent = 'var ytInitialPlayerResponse=' + JSON.stringify({videoDetails: {videoId: 'cue-proof'}, captions: {
+    playerCaptionsTracklistRenderer: {captionTracks: [
+      {baseUrl: 'https://www.youtube.com/api/timedtext?v=cue-proof&lang=en', languageCode: 'en', name: {simpleText: 'English'}},
+      {baseUrl: 'https://www.youtube.com/api/timedtext?v=cue-proof&lang=zh-Hans', languageCode: 'zh-Hans', name: {simpleText: '简体中文'}},
+    ]},
+  }}) + ';';
+  f.document.head.appendChild(script);
+  const json3 = (text: string) => JSON.stringify({events: [{tStartMs: 0, dDurationMs: 1000, segs: [{utf8: text}]}]});
+  ports.fetch.mockImplementation(async (input: string) => {
+    const lang = new URL(String(input)).searchParams.get('lang');
+    return new Response(json3(lang === 'zh-Hans' ? '人工译文缓存' : sentence));
+  });
+  f.setCaption(sentence); const dispose = f.start(); await settle();
+  expect(f.displayed()).toMatchObject({source: sentence, translated: '人工译文缓存'});
+  const humanFetches = () => ports.fetch.mock.calls.filter(([u]) => new URL(String(u)).searchParams.get('lang') === 'zh-Hans').length;
+  expect(humanFetches()).toBe(1);
+
+  // 切到仅原文再切回双语：不清空人工轨缓存，不重拉网络
+  f.changeConfig({videoSubtitleDisplayMode: 'original-only'}); await settle();
+  expect(f.displayed()).toMatchObject({source: sentence, translated: ''});
+  f.changeConfig({videoSubtitleDisplayMode: 'bilingual'}); await settle();
+  expect(f.displayed()).toMatchObject({source: sentence, translated: '人工译文缓存'});
+  expect(humanFetches()).toBe(1);
+
+  // 仅原文下播放时间超过 cue 结束点时清理滚动句残留
+  f.changeConfig({videoSubtitleDisplayMode: 'original-only'}); await settle();
+  f.video.currentTime = 2.0; f.emitVideo('timeupdate'); await settle();
+  expect(f.displayed().source).toBe('');
+  dispose();
+});
+
+it('仅译文首句创建字幕层即同步模式类名，且菜单切 off 不强关已打开的完整句学习面板', async () => {
+  Object.assign(ports.config, {videoSubtitleDisplayMode: 'translation-only', videoPreferHumanSubtitles: false});
+  vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', {emit: vi.fn()});
+  const f = fixture('First translation-only sentence.', 'html-video');
+  const dispose = f.start(); await vi.advanceTimersByTimeAsync(80);
+  const layer = f.document.getElementById('fluent-read-video-subtitle-layer')!;
+  expect(layer.classList.contains('fluent-read-video-display-translation-only')).toBe(true);
+
+  f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!.hidden = false;
+  clickMenu(f, '[data-action="open-sentence-learning"]');
+  await vi.dynamicImportSettled(); await settle();
+  expect(f.document.getElementById('fluent-read-video-learning-panel')).not.toBeNull();
+
+  // 仅隐藏浮动字幕（videoSubtitleVisible=false）时保留学习面板；停用视频字幕总功能时才关闭
+  f.changeConfig({videoSubtitleVisible: false}); await settle();
+  expect(f.document.getElementById('fluent-read-video-learning-panel')).not.toBeNull();
+  f.changeConfig({videoTranslationEnabled: false}); await settle();
+  expect(f.document.getElementById('fluent-read-video-learning-panel')).toBeNull();
+  dispose();
+});
+
+
+describe('standard HTML media through the public subtitle mount', () => {
+  it.each(['html-audio', 'html-video'] as const)('reuses native captions, translation and learning for %s without moving the original media', async platform => {
+    const f = fixture('A standard media sentence.', platform);
+    const originalParent = f.video.parentElement;
+    // Vue 开发版 devtools 端口与既有 YouTube 学习夹具保持一致；仍严格断言业务计时器全部释放。
+    vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', {emit: vi.fn()});
+    const dispose = f.start();
+    await vi.advanceTimersByTimeAsync(80);
+    expect(f.displayed()).toMatchObject({source: 'A standard media sentence.', translated: translation('A standard media sentence.'), kind: 'native'});
+    expect(f.video.parentElement).toBe(originalParent);
+    expect(f.document.querySelector('.fluent-read-html-media-host')).not.toBeNull();
+    expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadTranscribeLocalVideoAudio')).toBe(false);
+    const learningButton = f.document.querySelector<HTMLButtonElement>('[data-action="open-sentence-learning"]')!;
+    expect(learningButton.disabled).toBe(false);
+    f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!.hidden = false;
+    f.window.dispatchEvent(new f.window.Event('resize')); await vi.advanceTimersByTimeAsync(20);
+    clickMenu(f, '[data-action="open-sentence-learning"]');
+    await vi.dynamicImportSettled(); await settle();
+    expect(f.document.getElementById('fluent-read-video-learning-panel')).not.toBeNull();
+    f.document.querySelector('.fr-video-learning-word')!.dispatchEvent(new f.window.Event('click', {bubbles: true}));
+    await settle();
+    expect(f.document.querySelector('[data-learning-word-popup]')?.textContent).toContain('A');
+    expect(ports.send.mock.calls.some(([message]) => message.type === 'selectionWordLookup' && message.word === 'A')).toBe(true);
+    f.document.querySelector('[data-learning-action="close-word"]')!.dispatchEvent(new f.window.Event('click', {bubbles: true}));
+    await settle(); expect(f.document.querySelector('[data-learning-word-popup]')).toBeNull();
+    const transcript = f.document.querySelector<HTMLDetailsElement>('.fr-video-learning-transcript')!;
+    transcript.open = true; transcript.dispatchEvent(new f.window.Event('toggle'));
+    await settle(); expect(f.document.querySelectorAll('.fr-video-learning-transcript-scroll button').length).toBe(1);
+    f.document.querySelector('[data-learning-action="close"]')!.dispatchEvent(new f.window.Event('click', {bubbles: true}));
+    await settle();
+    f.changeConfig({videoSubtitleDisplayMode: 'original-only'});
+    await vi.advanceTimersByTimeAsync(32);
+    const calls = ports.translate.mock.calls.length;
+    f.emitVideo('timeupdate'); await vi.advanceTimersByTimeAsync(32);
+    expect(ports.translate).toHaveBeenCalledTimes(calls);
+    dispose();
+    expect(f.native!.mode).toBe('showing');
+    expect(f.document.querySelector('.fluent-read-html-media-host')).toBeNull();
+    expect(f.video.parentElement).toBe(originalParent);
+
+  });
+
+  it('keeps pages without media idle, discovers later audio and releases the runtime after removal', async () => {
+    const f = fixture('Dynamic audio caption.', 'html-audio');
+    f.video.remove();
+    const dispose = f.start();
+    expect(ports.watchProgress).not.toHaveBeenCalled();
+    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();
+    f.player.appendChild(f.video);
+    await vi.advanceTimersByTimeAsync(80);
+    expect(f.displayed().translated).toBe(translation('Dynamic audio caption.'));
+    f.video.remove();
+    await vi.advanceTimersByTimeAsync(80);
+    expect(f.document.querySelector('.fluent-read-html-media-host')).toBeNull();
+    expect(ports.subscribers.size).toBe(1);
+    expect(ports.watchProgress).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it('preserves X timeline media metadata across video switches and SPA routes and matches sidecar captions via sibling thumbnail', async () => {
+    const f = fixture(undefined, 'x');
+    const mp4First = 'https://video.twimg.com/ext_tw_video/701/pu/vid/first.mp4';
+    const mp4Second = 'https://video.twimg.com/ext_tw_video/702/pu/vid/second.mp4';
+    const article = f.document.createElement('article');
+    const link = f.document.createElement('a');
+    link.setAttribute('href', 'https://x.com/cerebras/status/186079999999/video/1');
+    const siblingImg = f.document.createElement('img');
+    siblingImg.setAttribute('src', 'https://pbs.twimg.com/ext_tw_video_thumb/702/pu/img/thumb.jpg');
+    const extraVideo = f.document.createElement('video');
+    Object.defineProperties(extraVideo, {paused: {value: true}, ended: {value: false}, readyState: {value: 0}});
+    f.player.parentElement!.insertBefore(article, f.player);
+    article.append(link, f.player);
+    f.document.body.append(extraVideo);
+
+    f.video.src = 'blob:https://x.com/first';
+    f.video.poster = 'https://pbs.twimg.com/ext_tw_video_thumb/701/pu/img/first.jpg';
+    f.video.currentTime = 0.2;
+    Object.defineProperty(f.video, 'duration', {configurable: true, value: 1});
+    class DecodeContext {
+      state = 'running';
+      async close() { this.state = 'closed'; }
+      async decodeAudioData() {
+        return {duration: 1, numberOfChannels: 1, sampleRate: 16_000, getChannelData: () => new Float32Array(16_000).fill(0.08)};
+      }
+    }
+    vi.stubGlobal('AudioContext', DecodeContext);
+    defineBrowserPort(f.window, 'AudioContext', {configurable: true, value: DecodeContext});
+    ports.fetch.mockImplementation(async () => new Response(audioInit));
+    ports.send.mockImplementation(async (message: {type: string}) => {
+      if (message.type === 'fluentReadGetLocalVideoModelState') return {success: true, models: ['tiny']};
+      if (message.type === 'fluentReadTranscribeLocalVideoAudio') return {
+        success: true, text: 'Retained timeline audio.', segments: [{startMs: 0, endMs: 1000, text: 'Retained timeline audio.'}],
+      };
+      return {success: true, hit: false};
+    });
+
+    const dispose = f.start();
+    // 信息流多视频场景下先由用户悬停选中当前视频。
+    f.video.dispatchEvent(new f.window.Event('pointerover', {bubbles: true}));
+    await settle();
+    // 模拟在 /home 捕获到的时间线 GraphQL 视频元数据（pageHref 与当前帖子路径不同但同源）。
+    const mediaEvent = new f.window.Event('message');
+    Object.defineProperties(mediaEvent, {
+      source: {value: f.window},
+      origin: {value: f.window.location.origin},
+      data: {value: {
+        source: 'fluent-read',
+        type: 'fluent-read-x-video-media-resources',
+        pageHref: 'https://x.com/home',
+        responseText: JSON.stringify([
+          {url: mp4First, bitrate: 256_000, tweetId: '186070000001'},
+          {url: mp4Second, bitrate: 256_000, tweetId: '186079999999'},
+        ]),
+      }},
+    });
+    f.window.dispatchEvent(mediaEvent);
+
+    // 切换到第二个无 poster 的时间线视频（仅靠兄弟 img + 帖子链接识别身份），验证元数据未被清空。
+    f.video.src = 'blob:https://x.com/second';
+    f.video.poster = '';
+    f.player.appendChild(siblingImg);
+    f.emitVideo('loadedmetadata');
+    await settle();
+
+    // 即使页面存在多个 <video> 且无 video.poster，兄弟 img 媒体 ID 仍能让原生 sidecar 字幕正确命中。
+    f.emitCue('sidecar', 'Sibling thumbnail matched caption.', 0, 20, '702');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f.displayed().source).toBe('Sibling thumbnail matched caption.');
+
+    // 点击生成 AI 字幕仍能命中切换前捕获的 mp4Second，不会出现“暂时无法生成 AI 字幕”。
+    const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    expect(menu.dataset.platform).toBe('x');
+    menu.hidden = false;
+    clickMenu(f, '[data-action="open-subtitle-tools"]');
+    clickMenu(f, '[data-action="toggle-ai-subtitle"]');
+    await settle();
+    expect(ports.fetch).toHaveBeenCalledWith(mp4Second, expect.anything());
+    expect(f.displayed().source).toBe('Retained timeline audio.');
+    dispose();
+  });
 });

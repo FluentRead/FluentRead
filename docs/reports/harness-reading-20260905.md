@@ -65,7 +65,7 @@ flowchart TD
     F --> F2["删除单个会话或清空"]
 ```
 
-浏览器截图作为补充证据保留：[阅读卡](harness-reading-20260905/reading-card.png)、[设置页](harness-reading-20260905/settings.png)。阅读卡中的回答来自测试接口。
+浏览器截图作为补充证据保留：阅读卡（`harness-reading-20260905/reading-card.png`，已归档至 Git 历史）、设置页（`harness-reading-20260905/settings.png`，已归档至 Git 历史）。阅读卡中的回答来自测试接口。
 
 ## 内核与开源来源
 
@@ -162,7 +162,7 @@ sequenceDiagram
 - 类型检查、Chrome / Firefox / userscript 构建、扩展清单、userscript verifier 与文档构建通过。
 - 同步后的 Chrome 生产包在隔离 Edge 中通过 22 个 Harness 场景，新增实际点击删除后加载下一页的验证；控制台和 HTTP 错误均为 0，浏览器未抢占前台。
 
-最终证据见 [integration-browser-report.json](harness-reading-20260905/integration-browser-report.json)，截图包括[生成中的正文](harness-reading-20260905/integration-reading-partial.png)、[阅读卡](harness-reading-20260905/integration-reading-panel.png)、[设置页](harness-reading-20260905/integration-settings-1280.png)和[删除后继续分页](harness-reading-20260905/integration-settings-history.png)。模型响应使用本地 SSE fixture，Firefox 交互未执行；下方旧版完整 UI 脚本的不适配断言仍不计为通过。
+最终证据见 `harness-reading-20260905/integration-browser-report.json`（已归档至 Git 历史），截图包括生成中的正文（`harness-reading-20260905/integration-reading-partial.png`，已归档至 Git 历史）、阅读卡（`harness-reading-20260905/integration-reading-panel.png`，已归档至 Git 历史）、设置页（`harness-reading-20260905/integration-settings-1280.png`，已归档至 Git 历史）和删除后继续分页（`harness-reading-20260905/integration-settings-history.png`，已归档至 Git 历史）。模型响应使用本地 SSE fixture，Firefox 交互未执行；下方旧版完整 UI 脚本的不适配断言仍不计为通过。
 
 ## 流式与会话扩展验证记录（同步 main 前）
 
@@ -173,7 +173,7 @@ sequenceDiagram
 - 最终 Chrome 生产包在隔离 Edge 中通过 21 个专项交互场景；模型正文未生成完时已经可见，停止后保留部分回答，关闭后能从“最近”恢复并带历史继续追问。设置页实际验证查看、删除、流式过程中清空后不恢复记录，以及超过 30 天清理。
 - 窄屏、暗色、设置关闭重开、跨页同步、四种学习动作、段落工具、整句扩展和旧划词入口共存均通过。控制台与 HTTP 错误均为 0，浏览器未抢占前台。
 
-完整专项证据见 [streaming-browser-report.json](harness-reading-20260905/streaming-browser-report.json)，其中保留生产包文件摘要和本地测试请求。截图：[生成中的正文](harness-reading-20260905/streaming-partial.png)、[阅读卡](harness-reading-20260905/streaming-card.png)、[设置页](harness-reading-20260905/streaming-settings.png)、[390 像素窄屏](harness-reading-20260905/streaming-settings-390.png)、[暗色](harness-reading-20260905/streaming-settings-dark.png)。
+完整专项证据见 `harness-reading-20260905/streaming-browser-report.json`（已归档至 Git 历史），其中保留生产包文件摘要和本地测试请求。截图：生成中的正文（`harness-reading-20260905/streaming-partial.png`，已归档至 Git 历史）、阅读卡（`harness-reading-20260905/streaming-card.png`，已归档至 Git 历史）、设置页（`harness-reading-20260905/streaming-settings.png`，已归档至 Git 历史）、390 像素窄屏（`harness-reading-20260905/streaming-settings-390.png`，已归档至 Git 历史）、暗色（`harness-reading-20260905/streaming-settings-dark.png`，已归档至 Git 历史）。
 
 模型接口使用分段发送的本地 HTTP SSE fixture，验证真实扩展、SDK、Harness、流式端口与会话仓库的连接，不代表远程模型回答质量。Firefox 仅完成构建与清单验证；浏览器交互通过范围为上述 21 个 Harness 专项场景，未将下述初版记录中的旧版完整 UI 脚本计为通过。
 
@@ -188,6 +188,6 @@ sequenceDiagram
 
 真实浏览器还发现并修复了设置初始化共享嵌套配置的缺陷：旧逻辑会让界面编辑先污染保存基线，从而被误判为“没有变化”。现在初始化独立的编辑副本；验证记录明确证明开关从 true 改为 false、范围从 selection 改为 paragraph 后，存储与重开界面均保持新值。
 
-专项报告见 [reading-browser-report.json](harness-reading-20260905/reading-browser-report.json)。模型接口在浏览器测试中使用本地 HTTP fixture，验证的是实际产品链路，不代表远程模型的回答质量。Firefox 已完成构建与清单验证，未运行其原生浏览器交互测试。
+专项报告见 `harness-reading-20260905/reading-browser-report.json`（已归档至 Git 历史）。模型接口在浏览器测试中使用本地 HTTP fixture，验证的是实际产品链路，不代表远程模型的回答质量。Firefox 已完成构建与清单验证，未运行其原生浏览器交互测试。
 
 另外运行了 UI 技能的 `--suite full` 广泛回归，并在临时脚本中适配当前主线的设置导航、配置恢复确认和首次语言引导。执行已通过配置快速关闭与跨页同步、历史恢复、历史窄屏布局，以及 Popup 基础布局与可访问性检查；随后停在“更多服务默认收起”的旧断言，完整套件未全部通过。旧脚本所要求的撤销／重做按钮在当前产品中不存在，未计为通过。本次没有为满足这些旧界面假设修改产品；因此这里的完整测试通过仅指上述单元测试，浏览器验证通过范围以阅读专项 16 个场景为准。

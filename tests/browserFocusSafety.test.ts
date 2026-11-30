@@ -605,6 +605,7 @@ async function probeFocusSafeCli(
         if (specifier === './testing/owned-browser-close.cjs') return {
             guardBrowserClose: () => {throw new Error('Unexpected browser ownership before launch');},
         };
+        if (specifier === './site-translation/controlled-provider.cjs') return require(resolve(PROJECT_ROOT, 'scripts/site-translation/controlled-provider.cjs'));
         if (specifier === 'playwright') return {
             chromium: {launchPersistentContext: stopAtLaunch('headed')},
             webkit: {launch: stopAtLaunch('webkit')},
@@ -885,8 +886,8 @@ describe('browser regression focus safety', () => {
         expect(missingResponse.end).toHaveBeenCalledWith('Not found');
 
         expect(JSON.parse(buildFixtureMicrosoftResponseBody(['one', '<b>two</b>']))).toEqual([
-            {translations: [{text: '测试译文：one'}]},
-            {translations: [{text: '测试译文：<b>two</b>'}]},
+            {translations: [{text: require(resolve(PROJECT_ROOT, 'scripts/site-translation/controlled-provider.cjs')).encodeControlledTranslation('one', 'microsoft-escaped-text')}]},
+            {translations: [{text: require(resolve(PROJECT_ROOT, 'scripts/site-translation/controlled-provider.cjs')).encodeControlledTranslation('<b>two</b>', 'microsoft-escaped-text')}]},
         ]);
         expect(JSON.parse(buildFixtureMicrosoftResponseBody({text: 'invalid'}))).toEqual([]);
         expect(() => assertNoRuntimeErrors([])).not.toThrow();
@@ -994,7 +995,9 @@ describe('browser regression focus safety', () => {
         expect(source).toContain("name: '自动设置快照'");
         expect(source).toContain("name: '导出备份'");
         expect(source).toContain("name: '从备份恢复'");
-        expect(source).toContain("getByText('是否包含单词上下文？'");
+        expect(source).toContain('.fr-backup-export-option input[type="checkbox"]');
+        expect(source).toContain('if (await contextOption.isChecked()) throw');
+        expect(source).toContain('contextOption.setChecked(includePrivateContext)');
         expect(source).toContain("page.waitForEvent('download'");
         expect(source).toContain("page.waitForEvent('filechooser'");
         expect(source).toContain("getByTestId('restore-source-dialog')");
@@ -1050,7 +1053,7 @@ describe('browser regression focus safety', () => {
 
         const settingsSource = readScript('scripts/testing/run-settings-center-ui-test.cjs');
         expect(settingsSource).toContain(
-            "['基础配置', ['settings-general', 'settings-services', 'settings-translation', 'settings-interface']]",
+            "['基础配置', ['settings-general', 'settings-services', 'settings-interface']]",
         );
         expect(settingsSource).toContain("[data-service-value^=\"custom:\"]");
         for (const staleSelector of ['data-service-subgroup', '.custom-service-group', 'data-service-section-toggle', '.service-item']) {
@@ -3249,12 +3252,12 @@ describe('macOS 前台 native CDP helper 的启动与窗口契约（受控端口
 describe('划词生命周期 CLI 诊断前置', () => {
     it('需要诊断的专项均在启动资源前拒绝缺失采集器，其余模式保留原有参数校验', () => {
         const script = resolve(PROJECT_ROOT, 'scripts/run-selection-trigger-test.cjs');
-        for (const mode of ['--lifecycle-only', '--document-shell-only', '--click-selection-only', '--click-selection-stress-only']) {
+        for (const mode of ['--lifecycle-only', '--document-shell-only', '--click-selection-only', '--click-selection-stress-only', '--context-menu-only', '--editable-selection-only', '--geometry-only', '--zoom-only']) {
             const result = spawnSync(process.execPath, [script, mode], {encoding: 'utf8'});
             expect(result.status).toBe(1);
             expect(result.stderr).toContain('划词专项需要 --runtime-diagnostics');
         }
-        for (const mode of ['--direction-only', '--context-menu-only']) {
+        for (const mode of ['--direction-only']) {
             const result = spawnSync(process.execPath, [script, mode], {encoding: 'utf8'});
             expect(result.status).toBe(1);
             expect(result.stderr).toContain('必须传入 --playwright-root');

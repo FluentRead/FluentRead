@@ -2,6 +2,26 @@
 
 [返回测试入口](../testing.md)。按本次改动选择下面的专项；这些条目不要求每次全部运行。
 
+## X 长帖、Twitch 聊天和 Google AI 概览
+
+```sh
+node scripts/run-site-adaptation-test.cjs \
+  --cases x-post-expand-control,twitch-live-chat,google-search \
+  --full-only --skip-settings-ui --extension-dir .output/chrome-mv3 \
+  --playwright-root <捆绑 Node 包目录> \
+  --focus-safe-helper <网页翻译技能目录>/scripts/focus-safe-browser.cjs \
+  --runtime-diagnostics-helper <浏览器测试技能的 runtime-diagnostics.cjs 路径> \
+  --artifacts-dir <本次证据目录>
+```
+
+生产构建在隔离 Edge 中运行。夹具验证 X 展开按钮保持原文字节点、Twitch 滚到新聊天仍能翻译，以及 Google 概览展开和站内跳转后的正文识别。三个用例都检查原站控件、译文唯一性、精确还原和再次翻译。报告记录内容脚本和扩展后台的诊断。网页和翻译响应均为夹具，登录后的真实页面需另行验收。
+
+## Inco 博客文章摘要
+
+Inco 把文章摘要放在页眉里的 `p.post-dek`。内置 `inco-blog` 规则将博客文章模板里的这个段落纳入正文范围，供全文和悬浮翻译共用。
+
+生产 Chrome 构建后，用 `scripts/run-site-translation-matrix.cjs --cases inco-blog-splash --mode both --controlled-provider` 验证摘要、标题和首段正文的翻译、恢复和再次翻译。提供网络许可、focus-safe helper、runtime-diagnostics helper 和证据目录，检查摘要的完整来源以及导航、日期、链接和代码块的保留。
+
 ## man7 Linux 手册正文
 
 man7 的 Linux 手册将自然语言正文、参数说明、终端会话和源码混放在 `pre` 中。翻译时按手册段落建立可恢复的正文边界，保留原来的换行、缩进和行内链接；命令会话与程序源码继续保持原文。此能力限定于经过结构核验的 man7 Linux 手册，普通网页代码块和 RFC 的格式化文本仍遵守原有保护策略。
@@ -13,6 +33,12 @@ man7 的 Linux 手册将自然语言正文、参数说明、终端会话和源�
 扩展通过受限子 frame 入口翻译 Hugging Face Space 的 `*.hf.space` 应用正文，复用顶层全文会话、恢复原文和子 frame 快捷键；从 Hugging Face 其他页面软导航进入 Space 也会建立会话。后台核验浏览器提供的顶层 URL、子 frame URL 和 frameId，仅允许 Space 标识与应用子域精确配对。当前支持名称由英文字母、数字及单连字符组成的标准 Space 地址；含点、下划线或自定义域名的映射尚未覆盖。
 
 `pnpm test tests/issue146EmbeddedFrames.test.ts tests/supportedFrameEntrypoint.test.ts tests/qqMailFrameRuntime.test.ts tests/qqMailFrameSession.test.ts tests/extensionManifestContract.test.ts` 验证 URL 配对、命令授权、SPA 进入/退出、会话同步与清理。生产 Chrome 构建后运行 `node scripts/testing/run-huggingface-frame-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper scripts/testing/focus-safe-browser.cjs --artifacts-dir <证据目录>`，在第二屏临时 Edge 后台正常窗口验证翻译—恢复—再次翻译、frame 快捷键、动态正文、晚加载 frame、来源拒绝和唯一顶层浮球，并保存 DOM 与截图。网页响应与翻译传输受控；实站、在线供应商和 Firefox 运行证据须单独记录。
+
+## Englio 英语分级阅读
+
+Englio 的 `/article/*` 页面会把整篇英文正文放进一个 `p[data-article-start]`，再用大量 `span[data-word-pos]` 与分隔符实现划词。直接子节点超过通用扫描预算时，内置 `englio-article` 规则将这个带有原生标记的正文段落作为一个完整候选，供悬浮和全文翻译共用；不提高通用扫描上限，也不取消隐藏、可编辑或禁止翻译保护。该规则可通过网站适配设置关闭。
+
+`tests/siteAdaptationCore.test.ts` 中的 `Englio word-segmented article paragraphs` 用例覆盖超宽段落、首尾词命中、完整来源、节点保留、正文替换、保护标记以及域名/路径边界。生产 Chrome 构建后，使用 `scripts/run-site-translation-matrix.cjs --cases englio-article --mode both`，显式提供网络、focus-safe helper 与 runtime-diagnostics helper，验证实站完整正文与标题的翻译—恢复—再次翻译，并保留原生开关、导航和逐词 DOM。添加 `--controlled-provider` 验证确定性来源传输与 DOM 行为；在线翻译服务的可用性与翻译质量单独记录。Chrome/Edge 的结果不代表 Firefox 实机验收。
 
 ## 网站规则与连续导航
 
@@ -227,6 +253,8 @@ issue #1017 的 `reddit-profile.html` 同样依据报告的 DOM 结构独立编�
 
 仅译文将原文搬入自有槽时，必须同时识别原父节点的移除记录与槽内加入记录，避免合成正文段把自身渲染误判为外部变化、撤销译文并重复请求。`translationStability.test.ts` 覆盖 Latest 标签结构、同字不同节点、混合增删、真实原文修改和槽被移除；来源校验仍须保留。
 
+评论计数等数字旁的文本进入仅译文槽后，复验仍须读取本代来源槽，避免把父节点误认为纯数值并反复排队。`translationStability.test.ts` 覆盖计数变化、真实文字修改和槽内新增正文；真实页面验证还需检查翻译、恢复和再次翻译，不以状态提示消失代替译文稳定性检查。
+
 手动验收使用仅译文及 AI 网页语境设置：翻译 GitHub Release 页，待首轮完成后停留至少 30 秒，确认 Latest 不闪烁且翻译次数不再持续增加；再恢复原文、重新翻译，并确认页面新增或修改的正文仍可正常翻译。
 
 ## Firefox 共享 DOM 运行时
@@ -262,3 +290,10 @@ node scripts/testing/run-codeforces-translation-test.cjs \
 专项创建临时 Edge profile 与第二屏后台可见窗口，先检查 Kagi 原生展开/收起以确认页面水合，再验证正文/全部节点范围的双语标题、普通按钮原位替换、上下排版、点击与 Enter/空格、动态插入、仅译文闭合 Shadow 文本、恢复重译、Control 悬浮切换和真实分类切换。DOM、截图和报告写入证据目录；结束后关闭本次浏览器并删除临时 profile。翻译使用确定性微软响应，仅证明真实站点 DOM 与生产扩展的兼容性，不代表在线供应商质量或 Firefox 实机验收。
 
 
+
+
+## 网站禁译标记的精确覆盖（issue #1251）
+
+`siteAdaptationCore.test.ts` 验证 `forceTranslate` 的字段校验、模板展开、导出边界、范围、停用与同 ID 覆盖，以及三个禁译标记只在匹配元素自身被覆盖。嵌套禁译、代码、隐藏节点、编辑器和用户排除仍受保护。`translationState.test.ts` 用真实 MutationObserver 验证自定义属性与普通 class 失去匹配后恢复原文并取消旧状态。
+
+网站夹具 `itch-games` 的 `comments-no-translate` 变体模拟 issue 提供的嵌套 React 评论外壳，运行悬浮与全文的翻译、恢复、重复触发、新增评论、等价重建和保护区变化，并检查实际供应商请求及精确恢复。用 `scripts/run-site-adaptation-test.cjs --cases itch-games --skip-settings-ui` 限定范围；测试供应商应返回目标语言正文，旧的英文回显假译文会被目标语言检查拒绝。按浏览器共同契约额外采集内容脚本隔离世界与后台诊断。夹具和本地供应商结果不能代替实站或在线服务验收。

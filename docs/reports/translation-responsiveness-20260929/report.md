@@ -23,7 +23,7 @@
 
 这些是一次基线和最终产物的受控对照，不是统计学性能保证。未降速的 500 段基线没有重现明显卡顿，因此使用上述压力场景暴露热点。恢复仍会集中引发浏览器布局，CPU profile 中 `getBoundingClientRect` 约占 173ms；本次保留同步恢复和滚动锚点语义，没有宣称大页面恢复已完全无阻塞。
 
-测量数据：[基线](./baseline.json)、[最终产物](./optimized.json)、[真实 GitHub 页面](./github.json)、[Popup](./popup.json)。数值原样保留，仓库副本省略桌面窗口坐标、前台应用名称及进程标识。脚本另外生成 CPU profile 和截图；它们用于诊断，不是供应商响应速度测试。
+测量数据：基线（`./baseline.json`，已归档至 Git 历史）、最终产物（`./optimized.json`，已归档至 Git 历史）、真实 GitHub 页面（`./github.json`，已归档至 Git 历史）、Popup（`./popup.json`，已归档至 Git 历史）。数值原样保留，仓库副本省略桌面窗口坐标、前台应用名称及进程标识。脚本另外生成 CPU profile 和截图；它们用于诊断，不是供应商响应速度测试。
 
 ## 原因与修复
 
@@ -43,7 +43,7 @@
 - 两个页面均完成翻译 → 恢复 → 再次翻译 → 恢复；迟到结果没有重新写入，宿主侧独立按钮探针可通过真实 CDP 点击。探针不是 GitHub 全部原生控件的功能测试。
 - 页面脚本异常为 0。全部测试使用临时 profile、可见第二屏窗口、`macos-background-cdp`、`launchservices-no-foreground`，记录的 `browserFrontmost=false`。
 
-![中文原段落保持原样，英文内容显示固定测试译文](./readme-translated.png)
+（图片已归档至 Git 历史：中文原段落保持原样，英文内容显示固定测试译文，原路径 `./readme-translated.png`）
 
 Popup 另执行 7 次打开，并强制停止后台 worker 后测冷启动：首帧中位数 56.2ms，冷启动首次首帧 209.9ms；语言搜索、键盘选择、Escape、关闭菜单零隐藏选项、跨页面同步、界面语言往返和重开持久化通过。没有复现 Popup 自身的严重卡顿，保留其现有并行初始化和按需挂载设计，未声称本次降低了 Popup 打开耗时。
 

@@ -196,7 +196,7 @@ function assertEnabledVideoSettingsState(state, stored, expectedMode = 'bilingua
 
 function comparableConfigWithoutVideoToggle(value) {
   const comparable = {...value};
-  delete comparable.videoTranslationEnabled;
+  delete comparable.videoSubtitleVisible;
   delete comparable.__fluentConfigRevision;
   return JSON.stringify(comparable);
 }
@@ -204,7 +204,7 @@ function comparableConfigWithoutVideoToggle(value) {
 async function sampleStableVideoToggleState(page, control, expected, durationMs = 6000) {
   // 界面先乐观更新，后台持久化随后完成；稳定窗口从存储值落定后开始计时。
   const persistDeadline = Date.now() + 5000;
-  while ((await readExtensionConfig(control)).videoTranslationEnabled !== expected) {
+  while ((await readExtensionConfig(control)).videoSubtitleVisible !== expected) {
     if (Date.now() > persistDeadline) throw new Error(`字幕翻译开关没有在 5 秒内持久化为 ${expected}`);
     await page.waitForTimeout(100);
   }
@@ -212,16 +212,14 @@ async function sampleStableVideoToggleState(page, control, expected, durationMs 
   const startedAt = Date.now();
   while (Date.now() - startedAt < durationMs) {
     const menuButton = await readPlayerMenuButtonState(page);
-    if (expected) assertPlayerMenuButtonState(menuButton);
-    else if (menuButton.present || menuButton.menuPresent) {
-      throw new Error(`关闭视频后播放器入口或菜单仍存在：${JSON.stringify(menuButton)}`);
-    }
+    assertPlayerMenuButtonState(menuButton);
     const ui = {button: String(menuButton.active), menu: String(menuButton.menuPresent && !menuButton.offSelected), menuButton};
     const stored = await readExtensionConfig(control);
     samples.push({
       elapsedMs: Date.now() - startedAt,
       ...ui,
-      stored: stored.videoTranslationEnabled,
+      stored: stored.videoSubtitleVisible,
+      featureEnabled: stored.videoTranslationEnabled,
       revision: stored.__fluentConfigRevision,
     });
     await page.waitForTimeout(250);
@@ -230,7 +228,7 @@ async function sampleStableVideoToggleState(page, control, expected, durationMs 
   const expectedString = String(expected);
   if (samples.some((sample) => sample.button !== expectedString
     || sample.menu !== expectedString
-    || sample.stored !== expected)) {
+    || sample.stored !== expected || sample.featureEnabled !== true)) {
     throw new Error(`字幕翻译开关在稳定窗口内发生跳变：${JSON.stringify(samples)}`);
   }
   if (new Set(samples.map((sample) => sample.revision)).size !== 1) {
@@ -255,13 +253,14 @@ async function main() {
   const focusSafeHelper = arg('focus-safe-helper', process.env.FLUENTREAD_FOCUS_SAFE_HELPER || path.join(__dirname, 'testing/focus-safe-browser.cjs'));
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-edge-video-fixture-'));
   let browserSession, providerFixtureServer, evidence; let launchAttempted = false; let primaryError;
+  let releaseSlowTimedTextResponse = () => {};
   try {
   assertDedicatedTemporaryProfile(profileDir);
   if (!fs.existsSync(path.join(extensionDir, 'manifest.json'))) throw new Error(`找不到扩展构建：${extensionDir}`);
   fs.mkdirSync(artifactsDir, { recursive: true });
   // 预取窗口覆盖到 20 秒，媒体本身必须足够长，才能用真实 currentTime 验证显示时间。
   const mediaFile = path.join(artifactsDir, 'fixture.mp4');
-  const media = spawnSync(arg('ffmpeg', '/opt/homebrew/bin/ffmpeg'), ['-y', '-f', 'lavfi', '-i', 'color=c=black:s=16x16:r=1',
+  const media = spawnSync(arg('ffmpeg', '/opt/homebrew/bin/ffmpeg'), ['-y', '-f', 'lavfi', '-i', 'color=c=black:s=160x90:r=1',
     '-t', '30', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaFile], {encoding: 'utf8', timeout: 30000, killSignal: 'SIGKILL'});
   if (media.status !== 0) throw new Error(`无法生成视频时间轴夹具：${media.stderr}`);
   const videoFixtureDataUrl = `data:video/mp4;base64,${fs.readFileSync(mediaFile).toString('base64')}`;
@@ -549,7 +548,7 @@ async function main() {
     assertEnabledVideoSettingsState(await readVideoSettingsState(videoSettingsPage), await readExtensionConfig(control));
     // 后续清晰度断言依赖 140% 字号，继续通过原持久化接口写入。
     const videoAppearance = (await readExtensionConfig(control)).videoSubtitleAppearance || {};
-    await persistExtensionConfig(control, {videoSubtitleAppearance: {...videoAppearance, fontScale: 140}});
+    await persistExtensionConfig(control, {videoSubtitleAppearance: {...videoAppearance, fontScale: 140, bilingualOrder: 'translation-first'}});
     await videoSettingsPage.screenshot({path: path.join(artifactsDir, 'video-subtitle-settings.png'), fullPage: true});
     // 结束设置页会话，避免其草稿在播放器真实动作阶段参与保存。
     await videoSettingsPage.close();
@@ -614,7 +613,8 @@ async function main() {
       video.muted = true;
       video.preload = 'auto';
       video.src = videoDataUrl;
-      video.style.cssText = 'position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+      // 字幕层现在按真实视频画面裁切；夹具也须提供与播放器一致的画面几何。
+      video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;pointer-events:none;';
       video.load();
 
       const container = document.createElement('div');
@@ -742,8 +742,8 @@ async function main() {
     });
     const beforeDisableConfig = await readExtensionConfig(control);
     await page.locator('#fluent-read-video-subtitle-menu [data-mode="off"]').press('Enter');
-    await page.waitForFunction(() => !document.querySelector('#fluent-read-video-subtitle-button')
-      && !document.querySelector('#fluent-read-video-subtitle-menu')
+    await page.waitForFunction(() => document.querySelector('#fluent-read-video-subtitle-button')
+      && document.querySelector('#fluent-read-video-subtitle-menu [data-mode="off"]')?.getAttribute('aria-checked') === 'true'
       && !document.querySelector('#fluent-read-video-subtitle')?.textContent?.trim(), null, {timeout: 10000});
     const disabledMenu = await page.evaluate(() => ({
       buttonPresent: Boolean(document.querySelector('#fluent-read-video-subtitle-button')),
@@ -757,31 +757,17 @@ async function main() {
       throw new Error(`关闭字幕翻译产生了额外配置差异：${JSON.stringify({beforeDisableConfig, afterDisableConfig})}`);
     }
     await page.screenshot({path: path.join(artifactsDir, 'video-subtitle-fixture-disabled.png'), fullPage: false});
-    // Off 会销毁入口和菜单；只通过真实设置控件恢复，不能点击旧节点或直接写配置。
-    const reenableSettingsPage = await createPage();
-    let reenabledFromSettings;
-    try {
-      await reenableSettingsPage.goto(`chrome-extension://${extensionId}/options.html#settings-video`, {waitUntil: 'domcontentloaded'});
-      await activatePage(reenableSettingsPage);
-      const toggle = reenableSettingsPage.locator('#settings-video').getByRole('switch', {name: '视频字幕翻译', exact: true});
-      await toggle.waitFor({state: 'visible', timeout: 10000});
-      if (await toggle.getAttribute('aria-checked') !== 'false') throw new Error('设置页未显示视频关闭状态');
-      await toggle.press('Enter');
-      await reenableSettingsPage.waitForFunction(() => document.querySelector('#settings-video .feature-enable-card [role="switch"]')?.getAttribute('aria-checked') === 'true', null, {timeout: 10000});
-      await waitForAsyncCondition(async () => (await readExtensionConfig(control)).videoTranslationEnabled === true,
-        {timeoutMs: 10000, message: '从真实设置页重新启用视频未持久化'});
-      reenabledFromSettings = await readVideoSettingsState(reenableSettingsPage);
-      assertEnabledVideoSettingsState(reenabledFromSettings, await readExtensionConfig(control));
-      await reenableSettingsPage.screenshot({path: path.join(artifactsDir, 'video-subtitle-fixture-settings-reenabled.png'), fullPage: true});
-    } finally {
-      await reenableSettingsPage.close();
-    }
-    await activatePage(page);
-    await page.waitForFunction(() => document.querySelector('#fluent-read-video-subtitle-button')?.classList.contains('fluent-read-video-subtitle-active') === true
-      && document.querySelector('#fluent-read-video-subtitle-menu')?.hidden === true, null, {timeout: 10000});
+    // 关闭字幕后入口仍可操作；关闭并重开菜单，再从真实模式控件恢复。
+    await page.locator('#fluent-read-video-subtitle-menu [data-action="close-menu"]').click();
     assertPlayerMenuButtonState(await readPlayerMenuButtonState(page), false);
     await page.locator('#fluent-read-video-subtitle-button').press('Enter');
-    await page.waitForFunction(() => document.querySelector('#fluent-read-video-subtitle-menu')?.hidden === false, null, {timeout: 10000});
+    await page.locator('#fluent-read-video-subtitle-menu [data-mode="bilingual"]').click();
+    await waitForAsyncCondition(async () => (await readExtensionConfig(control)).videoSubtitleVisible === true,
+      {timeoutMs: 10000, message: '从播放器菜单重新启用字幕未持久化'});
+    const reenabledFromMenu = await readPlayerMenuButtonState(page);
+    await page.screenshot({path: path.join(artifactsDir, 'video-subtitle-fixture-menu-reenabled.png'), fullPage: false});
+    await page.waitForFunction(() => document.querySelector('#fluent-read-video-subtitle-button')?.classList.contains('fluent-read-video-subtitle-active') === true
+      && document.querySelector('#fluent-read-video-subtitle-menu')?.hidden === false, null, {timeout: 10000});
     assertPlayerMenuButtonState(await readPlayerMenuButtonState(page), true);
     const enabledStabilitySamples = await sampleStableVideoToggleState(page, control, true);
     const afterEnableConfig = await readExtensionConfig(control);
@@ -838,9 +824,9 @@ async function main() {
       await page.screenshot({path: path.join(artifactsDir, 'video-menu-only-closed.png'), fullPage: false});
       evidence = {ok: pageErrors.length === 0 && consoleErrors.length === 0 && unexpectedNetworkRequests.length === 0
         && translationRequests === 0 && aiTranslationSources.length === 0,
-        suite, scope: 'Production menu-button semantics, keyboard Off removes entry/menu, real Options switch re-enables, close/reopen and persistence only',
+        suite, scope: 'Production menu-button semantics, keyboard Off keeps entry/menu, player mode re-enables subtitles, close/reopen and persistence only',
         notRun: ['full Options/document cross-context matrix', 'subtitle translation/provider quality', 'download', 'timing/pretranslation/karaoke', 'native mobile/assistive technology'],
-        navigationMode, playerUi, menu, disabledMenu, reenabledFromSettings, menuAccessibility,
+        navigationMode, playerUi, menu, disabledMenu, reenabledFromMenu, menuAccessibility,
         menuButtons: {initial: initialMenuButton, opened: openedMenuButton, closed: closedMenuButton, reopened: reopenedMenuButton, final: finalMenuButton},
         videoToggleStability: {edges: videoToggleEdges, disabledSamples: disabledStabilitySamples.length, enabledSamples: enabledStabilitySamples.length},
         translationRequests, aiTranslationRequests: aiTranslationSources.length, pageErrors, consoleErrors, unexpectedNetworkRequests,
@@ -857,9 +843,10 @@ async function main() {
       { tStartMs: 122000, dDurationMs: 1800, segs: [{ utf8: downloadSources[1] }] },
     ] });
     let slowTimedTextRequests = 0;
+    const slowTimedTextReady = new Promise(resolve => {releaseSlowTimedTextResponse = resolve;});
     await page.route('https://www.youtube.com/api/timedtext**', async (route) => {
       slowTimedTextRequests += 1;
-      await new Promise(resolve => setTimeout(resolve, 2300));
+      await slowTimedTextReady;
       await route.fulfill({ status: 200, contentType: 'application/json', body: downloadTimedTextResponse });
     });
     await page.evaluate(() => {
@@ -888,6 +875,8 @@ async function main() {
       history.replaceState(history.state, '', '/watch?v=fixture-original-slow');
     });
     await page.waitForTimeout(1200);
+    const downloadsDisclosure = page.locator('#fluent-read-video-subtitle-menu [data-action="toggle-subtitle-downloads"]');
+    if (await downloadsDisclosure.getAttribute('aria-expanded') !== 'true') await downloadsDisclosure.click();
 
     let originalDownloadError;
     const originalDownloadPromise = page.waitForEvent('download', { timeout: 15000 }).catch((error) => {
@@ -930,6 +919,7 @@ async function main() {
       state: document.querySelector('#fluent-read-video-subtitle-menu [data-download-status]')?.textContent || '',
       busy: document.querySelector('#fluent-read-video-subtitle-menu [data-action="download-subtitles"]')?.getAttribute('aria-busy') || '',
     }));
+    releaseSlowTimedTextResponse();
     const originalDownload = await originalDownloadPromise;
     if (!originalDownload) {
       const downloadDebug = await page.evaluate(() => {
@@ -1433,7 +1423,7 @@ async function main() {
       const units = Array.from(document.querySelectorAll('#fluent-read-video-subtitle .fluent-read-video-karaoke-unit'));
       const active = units.findIndex(unit => unit.getAttribute('data-fluent-read-karaoke-state') === 'active');
       const fill = active < 0 ? 0 : Number.parseFloat(units[active].style.getPropertyValue('--fluent-read-video-karaoke-fill'));
-      return active < 0 || active > before.activeIndex || fill > before.fill + 5;
+      return active >= 0 && (active > before.activeIndex || fill > before.fill + 5);
     }, karaokeMiddle['fluent-read-video-subtitle'], {timeout: 10000});
     await page.evaluate(() => document.querySelector('video.html5-main-video').pause());
     const karaokePlaying = await readKaraoke();
@@ -1442,7 +1432,14 @@ async function main() {
       video.currentTime = 2.2;
       video.dispatchEvent(new Event('timeupdate'));
     });
-    await page.waitForFunction(() => document.querySelectorAll('#fluent-read-video-subtitle [data-fluent-read-karaoke-state="sung"]').length === 0, null, {timeout: 10000});
+    // seeking 会先撤下旧字幕；空节点不能作为“已复位”的成功状态。
+    await page.waitForFunction((expected) => ['fluent-read-video-subtitle-original', 'fluent-read-video-subtitle'].every(id => {
+      const line = document.getElementById(id);
+      const units = Array.from(line?.querySelectorAll('.fluent-read-video-karaoke-unit') || []);
+      return line?.textContent === expected[id].text && units.length >= 2
+        && units[0].getAttribute('data-fluent-read-karaoke-state') === 'active'
+        && !units.some(unit => unit.getAttribute('data-fluent-read-karaoke-state') === 'sung');
+    }), karaokeDefault, {timeout: 10000});
     const karaokeRewound = await readKaraoke();
     await persistExtensionConfig(control, {videoSubtitleAppearance: {...karaokeAppearance, karaoke: false}});
     await page.waitForFunction(() => !document.querySelector('#fluent-read-video-subtitle-layer .fluent-read-video-karaoke-unit'), null, {timeout: 10000});
@@ -1469,7 +1466,7 @@ async function main() {
       playerUi,
       menu,
       disabledMenu,
-      reenabledFromSettings,
+      reenabledFromMenu,
       popupFeature,
       initialVideoSettingsState,
       videoSettingsDescription,
@@ -1524,6 +1521,7 @@ async function main() {
       throw new Error(`视频字幕浏览器回归未通过：${JSON.stringify({pageErrors, consoleErrors, unexpectedNetworkRequests})}`);
     }
   } catch (error) {primaryError = error; throw error;} finally {
+    releaseSlowTimedTextResponse();
     const cleanupErrors = [];
     let closed = false;
     if (browserSession) {

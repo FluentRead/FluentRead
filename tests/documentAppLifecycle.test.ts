@@ -1,6 +1,9 @@
+import {getFixtureRootNode} from './helpers/vueDomFixture';
 import {afterEach, beforeEach, describe, expect, it, vi, type MockInstance} from 'vitest';
+import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import {readFileSync} from 'node:fs';
 import JSZip from 'jszip';
+import openstaxListCallout from './fixtures/pdf-openstax-page24-callout.json';
 import {createRenderer, h, markRaw, nextTick, ref} from 'vue';
 import {IDBFactory} from 'fake-indexeddb';
 import {parseHTML} from 'linkedom';
@@ -9,12 +12,13 @@ import {getDocumentMimeType, parseDocument, type ParsedDocument, type PdfDocumen
 import * as binaryService from '@/src/features/document-translation/services/binary';
 import {createDocumentHistory, documentHistoryId} from '@/src/features/document-translation/services/history';
 import {acquirePdfDocument} from '@/src/features/document-translation/ui/pdfPreview';
-import {createDocumentDownload as createRuntimeDownload} from '@/src/app/document-translation/runtime';
+import {createDocumentDownload as createRuntimeDownload, translateDocumentSegments as translateWithDefaultService} from '@/src/app/document-translation/runtime';
 import DocumentApp from '@/src/app/document-translation/DocumentApp.vue';
 import {getDocumentDownloadCopy, getDocumentDownloadErrorCopy} from '@/src/app/document-translation/downloadCopy';
+import PdfSourceEditor from '@/src/app/document-translation/PdfSourceEditor.vue';
 import DocumentSegmentEditor from '@/src/app/document-translation/DocumentSegmentEditor.vue';
 
-const ports = vi.hoisted(() => ({privateContext: false, tasks: [] as any[], zoomBindings: [] as any[], renderPending: undefined as any, pagePending: undefined as any, pageProvider: undefined as undefined | ((pageNumber: number, page: any) => Promise<any>), pageCount: 1, fetchPdf: vi.fn(), i18n: vi.fn(), sendMessage: vi.fn(), translate: vi.fn(), batch: vi.fn(), recognize: vi.fn(), createRecognizer: vi.fn(), actualRecognize: undefined as any, actualCreateRecognizer: undefined as any, unsubscribe: vi.fn(), observer: undefined as any, config: undefined as any}));
+const ports = vi.hoisted(() => ({privateContext: false, tasks: [] as any[], zoomBindings: [] as any[], renderPending: undefined as any, pagePending: undefined as any, pageProvider: undefined as undefined | ((pageNumber: number, page: any) => Promise<any>), pageCount: 1, fetchPdf: vi.fn(), sourcePreview: vi.fn(), i18n: vi.fn(), sendMessage: vi.fn(), translate: vi.fn(), batch: vi.fn(), recognize: vi.fn(), createRecognizer: vi.fn(), actualRecognize: undefined as any, actualCreateRecognizer: undefined as any, unsubscribe: vi.fn(), observer: undefined as any, config: undefined as any}));
 vi.mock('@/src/features/document-translation/services/pdfOcr', async () => {
     const actual = await vi.importActual<typeof import('@/src/features/document-translation/services/pdfOcr')>('@/src/features/document-translation/services/pdfOcr');
     ports.actualRecognize = actual.recognizePdfDocument;
@@ -25,6 +29,7 @@ vi.mock('@/src/app/document-translation/runtime', async () => {
     ports.actualCreateRecognizer = actual.createPdfPageRecognizer;
     return {...actual, createPdfPageRecognizer: ports.createRecognizer};
 });
+vi.mock('@/src/features/document-translation/ui/pdfSourcePreview', () => ({createPdfSourcePreview: ports.sourcePreview}));
 vi.mock('@/src/features/document-translation/ui/documentZoom', () => ({installDocumentZoomGestures: (target: HTMLElement, options: unknown) => {
     const dispose = vi.fn(); ports.zoomBindings.push({target, options, dispose}); return dispose;
 }}));
@@ -50,7 +55,8 @@ vi.mock('@/src/ui/components/UiSelect.vue', () => ({default: {
 vi.mock('@/src/ui/components/GlossaryLibrarySelect.vue', () => ({default: {setup: () => () => h('div')}}));
 vi.mock('element-plus/es/components/select/style/css', () => ({}));
 vi.mock('element-plus', () => ({ElOption: {props: ['label', 'value'], setup: (props: any) => () => h('option', {value: props.value}, props.label)}}));
-vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({GlobalWorkerOptions: {}, getDocument: (options: any) => {
+vi.mock('@/src/features/document-translation/ui/pdfScanPreview', () => ({readPdfScanGraphics: async () => [], cropPdfScanRegions: () => []}));
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({GlobalWorkerOptions: {}, OPS: {constructPath: 1, fill: 2}, getDocument: (options: any) => {
     const task = {role: options.disableFontFace ? 'parse' : 'preview', destroy: vi.fn(async () => {}), page: {
         getViewport: ({scale}: {scale: number}) => ({width: 100 * scale, height: 100 * scale, transform: [1, 0, 0, 1, 0, 0]}),
         getTextContent: async () => ({items: [{str: 'Original', transform: [1, 0, 0, 12, 5, 20], width: 50, height: 12, fontName: 'body'}], styles: {}}), cleanup: vi.fn(),
@@ -62,7 +68,7 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({GlobalWorkerOptions: {}, getD
 }}));
 
 type HostNode = EventTarget & {type: string; props: Record<string, any>; children: HostNode[]; parent?: HostNode; text?: string; showModal: () => void; close: () => void; style: Record<string, string>};
-const node = (type: string): HostNode => Object.assign(new EventTarget(), {type, tagName: type.toUpperCase(), props: {}, children: [] as HostNode[], style: {}, showModal: vi.fn(), close: vi.fn(), getAttribute: (_name: string) => undefined});
+const node = (type: string): HostNode => Object.assign(new EventTarget(), {type, tagName: type.toUpperCase(), props: {}, children: [] as HostNode[], style: {}, showModal: vi.fn(), close: vi.fn(), getRootNode: getFixtureRootNode<HostNode>, getAttribute: (_name: string) => undefined});
 const renderer = createRenderer<HostNode, HostNode>({
     createElement: node, createText: value => Object.assign(node('#text'), {text: value}), createComment: value => Object.assign(node('#comment'), {text: value}),
     setText: (element, text) => {element.text = text;}, setElementText: (element, text) => {element.text = text; element.children = [];},
@@ -108,6 +114,7 @@ async function loadMixedPdfWithCorrection(): Promise<ParsedDocument> {
 }
 
 beforeEach(async () => {
+    ports.sourcePreview.mockReset().mockResolvedValue(new Uint8Array([1, 2]));
     ports.privateContext = false;
     ports.tasks = []; ports.zoomBindings = []; ports.renderPending = undefined; ports.pagePending = undefined; ports.pageProvider = undefined; ports.pageCount = 1;
     ports.fetchPdf.mockReset().mockResolvedValue(file('online.pdf')); ports.i18n.mockClear();
@@ -133,6 +140,268 @@ beforeEach(async () => {
 afterEach(async () => {ports.pagePending?.resolve(ports.tasks.find(value => value.role === 'preview')?.page); ports.renderPending?.resolve(); app?.unmount(); await flush(); await vi.dynamicImportSettled(); windowTimers.forEach(timer => clearTimeout(timer)); windowTimers.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();});
 
 describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
+    it('saves confirmed glossary terms and retries only matching paragraphs while retaining previous edits', async () => {
+        state.config.from = 'en';
+        state.config.to = 'zh-Hans';
+        state.config.documentService = 'microsoft';
+        ports.sendMessage.mockImplementation(async (message: {patch?: Partial<Config>}) => {
+            if (message.patch) {
+                Object.assign(ports.config, message.patch);
+                ports.observer(ports.config);
+            }
+        });
+        const selected = 'This article defines retrieval-augmented generation (RAG).';
+        const unrelated = 'This article contains an unrelated passage.';
+        await state.loadFiles([file('glossary.txt', `${selected}\n\n${unrelated}`)]);
+        await state.startTranslation(); await flush();
+        state.editSegment(0, 'Old edit in the matched paragraph.');
+        state.editSegment(1, 'Independent human edit.');
+        await state.extractGlossaryCandidates(); await flush();
+        expect(state.glossaryChoices).toHaveLength(2);
+        expect(state.glossaryChoices.every((choice: {selected: boolean}) => !choice.selected)).toBe(true);
+        expect(state.glossaryChoices.find((choice: {source: string}) => choice.source === 'RAG')).toMatchObject({evidence: selected});
+        const acronym = state.glossaryChoices.find((choice: {source: string}) => choice.source === 'RAG');
+        Object.assign(acronym, {target: '检索增强生成', selected: true});
+        ports.batch.mockClear().mockRejectedValueOnce(Object.assign(new Error('Provider refused this request'), {retryable: false}));
+        await state.applyGlossaryChoices();
+        await vi.waitFor(() => expect(state.runState).toBe('failed')); await flush();
+        expect(ports.config.glossaryLibraries[0].entries).toEqual([expect.objectContaining({source: 'RAG', target: '检索增强生成'})]);
+        expect(state.pendingGlossaryRetranslation.pending).toEqual(new Set([0]));
+        expect(state.translatedSegments).toEqual(['Old edit in the matched paragraph.', 'Independent human edit.']);
+        expect(ports.batch).toHaveBeenLastCalledWith([selected], 'glossary.txt', expect.objectContaining({useCache: false}));
+        ports.batch.mockClear();
+        state.resumeGlossaryRetranslation();
+        await vi.waitFor(() => expect(state.pendingGlossaryRetranslation).toBeNull()); await flush();
+        expect(ports.batch).toHaveBeenCalledExactlyOnceWith([selected], 'glossary.txt', expect.objectContaining({useCache: false}));
+        expect(state.translatedSegments).toEqual([`译 ${selected}`, 'Independent human edit.']);
+        expect(state.settingsChanged).toBe(false);
+    });
+
+    it('respects selected spreadsheet columns when reviewing and reapplying glossary terms', async () => {
+        state.config.from = 'en';
+        state.config.to = 'zh-Hans';
+        state.config.documentService = 'microsoft';
+        ports.sendMessage.mockImplementation(async (message: {patch?: Partial<Config>}) => {
+            if (message.patch) {
+                Object.assign(ports.config, message.patch);
+                ports.observer(ports.config);
+            }
+        });
+        const selected = 'This article defines retrieval-augmented generation (RAG).';
+        const excluded = 'RAG supports the Private Body Pattern (PBP).';
+        await state.loadFiles([file('glossary.csv', `Title,Notes\n${selected},${excluded}\n`)]);
+        await state.startTranslation(); await flush();
+        const excludedId = state.parsedDocument.segments.find((segment: {source: string}) => segment.source === excluded).id;
+        state.editSegment(excludedId, 'Human correction in the other column.');
+        state.updateDelimitedColumns([0]); await flush();
+        await state.extractGlossaryCandidates(); await flush();
+        expect(state.glossaryChoices.map((choice: {source: string}) => choice.source)).toEqual(['retrieval-augmented generation', 'RAG']);
+        const acronym = state.glossaryChoices.find((choice: {source: string}) => choice.source === 'RAG');
+        Object.assign(acronym, {target: '检索增强生成', selected: true});
+        ports.batch.mockClear();
+        await state.applyGlossaryChoices();
+        await vi.waitFor(() => {
+            expect(ports.batch).toHaveBeenCalledExactlyOnceWith([selected], 'glossary.csv', expect.objectContaining({useCache: false}));
+            expect(state.translating).toBe(false);
+        });
+        expect(state.translatedSegments[excludedId]).toBe('Human correction in the other column.');
+        expect(state.pendingGlossaryRetranslation).toBeNull();
+        expect(state.settingsChanged).toBe(true);
+        state.updateDelimitedColumns([1]); await flush();
+        expect(state.pendingGlossaryRetranslation.pending).toEqual(new Set([excludedId]));
+        ports.batch.mockClear();
+        state.resumeGlossaryRetranslation();
+        await vi.waitFor(() => expect(state.settingsChanged).toBe(false));
+        expect(ports.batch).toHaveBeenCalledExactlyOnceWith([excluded], 'glossary.csv', expect.objectContaining({useCache: false}));
+        expect(state.translatedSegments[excludedId]).toBe(`译 ${excluded}`);
+    });
+
+    it('translates a recovered source through the configured default service when no document override is supplied',async()=>{
+        ports.config.service='microsoft';const onSegment=vi.fn();
+        await translateWithDefaultService([{id:0,source:'Recognized source.'}],{fileName:'scanned.pdf',batchTranslation:false,onSegment});
+        expect(onSegment).toHaveBeenCalledWith({id:0,translation:'translated'});
+        expect(ports.translate).toHaveBeenCalledWith('Recognized source.',expect.any(String),expect.objectContaining({serviceOverride:'microsoft'}));
+    });
+    async function loadRecognizedPdf() {
+        await state.loadFiles([file('correct-source.pdf')]);
+        const original = state.parsedDocument;
+        state.parsedDocument = markRaw({...original, binary: {...original.binary, pages: original.binary.pages.map((p: any) => ({...p, scanned: false, ocrRecognized: true, ocrReviewRegions: [{x:p.blocks[0].x,y:p.blocks[0].y,width:1,height:1}]}))}});
+        await flush(); return state.parsedDocument;
+    }
+
+    it('runs the actual source editor events and discards a late preview when the selected region changes',async()=>{
+        const original=await loadRecognizedPdf(),first=original.binary.pages[0].blocks[0];
+        const model={...original,binary:{...original.binary,pages:[{...original.binary.pages[0],blocks:[
+            {...first,sourceCorrection:{source:'Original',lines:first.lines,reviewRegions:[]}},
+            {...first,segmentIndex:-1,source:'123',lines:[{...first.lines[0],text:'123'}]},
+        ]}]}};
+        const pending=deferred<Uint8Array>();ports.sourcePreview.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(new Uint8Array([2]));
+        const apply=vi.fn(),restore=vi.fn(),close=vi.fn(),host=node('root');
+        const child=renderer.createApp(PdfSourceEditor,{document:model,pageNumber:1,blockIndex:0,disabled:false,onApply:apply,onRestore:restore,onClose:close});
+        child.mount(host);const editor=(child as any)._instance.setupState;
+        try {
+            await flush();const signal=ports.sourcePreview.mock.calls.at(-1)![3];
+            editor.lines=['Corrected text'];await flush();expect(walkHost(host).find(n=>n.type==='select')!.props.disabled).toBe(true);
+            walkHost(host).find(n=>n.type==='button'&&hostText(n)==='document.sourceEdit.save')!.props.onClick();expect(apply).toHaveBeenCalledWith(0,['Corrected text']);
+            walkHost(host).find(n=>n.type==='button'&&hostText(n)==='document.sourceEdit.restore')!.props.onClick();expect(restore).toHaveBeenCalledWith(0);
+            editor.lines=['Original'];editor.selected=1;await flush();expect(signal.aborted).toBe(true);expect(editor.lines).toEqual(['123']);
+            const count=createUrl.mock.calls.length;pending.resolve(new Uint8Array([9]));await flush();expect(createUrl.mock.calls).toHaveLength(count);
+            walkHost(host).find(n=>n.type==='button'&&hostText(n)==='document.sourceEdit.cancel')!.props.onClick();expect(close).toHaveBeenCalledOnce();
+        }finally{child.unmount();await flush();}
+        expect(revokeUrl).toHaveBeenCalled();
+    });
+    it('renders source-only retained revisions and offers source correction only on eligible OCR passages',async()=>{
+        const document=await loadRecognizedPdf(),host=node('root'),edit=vi.fn();
+        const current=ref(document), translations=ref<string[]>([]);const revisions=[{source:'Old source correction',translation:'',kind:'source' as const,pageNumber:1,blockNumber:1},{source:'Old raw',translation:'Old translated'}];
+        const child=renderer.createApp({setup:()=>()=>h(DocumentSegmentEditor,{document:current.value,translations:translations.value,retainedRevisions:revisions,disabled:false,'onSource-edit':edit})});child.mount(host);
+        try {
+            await flush();const button=walkHost(host).find(n=>n.type==='button'&&hostText(n)==='document.sourceEdit.open')!;button.props.onClick();expect(edit).toHaveBeenCalledWith(0);
+            translations.value=[document.segments[0].source];await flush();expect(walkHost(host).some(n=>n.type==='textarea')).toBe(false);
+            walkHost(host).find(n=>n.type==='button'&&hostText(n)==='校订译文')!.props.onClick();await flush();expect(walkHost(host).some(n=>n.type==='textarea')).toBe(true);
+            const details=walkHost(host).find(n=>n.type==='details')!;details.props.onToggle({target:{open:true}});await flush();
+            expect(hostText(details)).toContain('document.sourceEdit.sourceRevision');expect(hostText(details)).toContain('document.sourceEdit.location');
+            expect(walkHost(details).filter(n=>n.type==='p'&&n.props.class==='document-translation')).toHaveLength(1);
+            current.value={...document,binary:{...document.binary,pages:[{...document.binary.pages[0],ocrRecognized:false,ocrReviewRegions:undefined}]}};await flush();
+            expect(walkHost(host).some(n=>n.type==='button'&&hostText(n)==='document.sourceEdit.open')).toBe(false);
+        }finally{child.unmount();}
+    });
+    it('opens the line editor, saves and undoes source corrections without losing original bytes or old translations', async () => {
+        const original=await loadRecognizedPdf();state.editSegment(0,'Manual translation');
+        state.openSourceEditor(0);await vi.dynamicImportSettled();await flush();
+        expect(state.sourceEditTarget.document).toBe(original);expect(ports.sourcePreview).toHaveBeenCalledWith(original,1,0,expect.any(AbortSignal));
+        const modal=walkHost(root).find(n=>n.props.class==='pdf-source-editor')!;
+        expect(modal.showModal).toHaveBeenCalledOnce();expect(hostText(modal)).toContain('document.sourceEdit.save');
+        state.applySourceEdit(0,['Corrected original']);await flush();
+        expect(state.parsedDocument.segments[0].source).toBe('Corrected original');expect(state.translatedSegments[0]).toBe('');
+        expect(state.sourceEditTarget).toBeNull();expect(state.parsedDocument.binary.bytes).toBe(original.binary.bytes);
+        expect(state.activeTask.retainedRevisions[0]).toMatchObject({source:'Original',translation:'Manual translation',pageNumber:1});
+        expect(revokeUrl).toHaveBeenCalled();
+        state.openSourceEditor();await flush();state.restoreSourceEdit(0);await flush();
+        expect(state.parsedDocument.segments[0].source).toBe('Original');expect(state.activeTask.retainedRevisions.at(-1)).toMatchObject({source:'Corrected original',translation:'',kind:'source'});
+        expect(state.parsedDocument.binary.pages[0].ocrReviewRegions).toHaveLength(1);
+    });
+    it('cancels source previews and rejects stale source-editor submissions on file switches', async () => {
+        const original=await loadRecognizedPdf();await state.loadFiles([file('another.txt')]);state.selectDocument(state.documentQueue[0]);await flush();
+        const gate=deferred<Uint8Array>();ports.sourcePreview.mockReturnValueOnce(gate.promise);
+        state.openSourceEditor();await vi.dynamicImportSettled();await flush();
+        const count=createUrl.mock.calls.length, signal=ports.sourcePreview.mock.calls.at(-1)![3];
+        state.selectDocument(state.documentQueue[1]);await flush();
+        expect(state.sourceEditTarget).toBeNull();expect(signal.aborted).toBe(true);
+        state.applySourceEdit(0,['late write']);gate.resolve(new Uint8Array([9]));await flush();
+        expect(state.documentQueue[0].document).toBe(original);expect(createUrl.mock.calls).toHaveLength(count);
+    });
+    it('explicitly re-recognizes one completed page without provider credentials or automatic translation and retains matching edits', async () => {
+        await loadRecognizedPdf();state.openSourceEditor(0);state.applySourceEdit(0,['Corrected original']);state.editSegment(0,'Human translation');
+        const original=state.parsedDocument, b=original.binary.pages[0].blocks[0];
+        const next={...original,segments:[{...original.segments[0],source:'Fresh reading'}],binary:{...original.binary,pages:[{...original.binary.pages[0],blocks:[{...b,source:'Fresh reading',sourceCorrection:undefined,lines:[{...b.lines[0],text:'Fresh reading'}]}]}]}};
+        state.config.documentService='openai';state.config.openaiKey='';
+        ports.recognize.mockResolvedValueOnce(next);await state.rerecognizePdfPage();await flush();
+        expect(ports.recognize).toHaveBeenCalledWith(original,expect.any(Function),expect.objectContaining({pageIndexes:[0],startPage:0}));
+        expect(state.parsedDocument.segments[0].source).toBe('Corrected original');expect(state.translatedSegments).toEqual(['Human translation']);
+        expect(state.confirmedTranslationIds).toEqual([0]);expect(state.parsedDocument.binary.pages[0].blocks[0].sourceCorrection.source).toBe('Fresh reading');
+        expect(ports.translate).not.toHaveBeenCalled();expect(ports.batch).not.toHaveBeenCalled();expect(state.translating).toBe(false);
+    });
+    it.each(['pause','switch','unmount'] as const)('ignores a late explicit re-recognition after %s', async action => {
+        const original=await loadRecognizedPdf();await state.loadFiles([file('another.txt')]);state.selectDocument(state.documentQueue[0]);await flush();
+        const gate=deferred<any>();ports.recognize.mockReturnValueOnce(gate.promise);
+        const owner=state.documentQueue[0];const running=state.rerecognizePdfPage();await flush();const controls=ports.recognize.mock.calls.at(-1)![2];
+        if(action==='pause')state.pauseTranslation();else if(action==='switch')state.selectDocument(state.documentQueue[1]);else{app.unmount();app=undefined;}
+        expect(controls.signal.aborted).toBe(true);gate.resolve({...original,segments:[{id:0,source:'late'}]});await running;await flush();
+        expect(owner.document).toBe(original);expect(state.errorMessage).toBe('');
+    });
+    it('retains the original page after empty, mismatched or failed re-recognition',async()=>{
+        const original=await loadRecognizedPdf();state.editSegment(0,'Kept');
+        ports.recognize.mockResolvedValueOnce(original);await state.rerecognizePdfPage();expect(state.errorMessage).toBe('document.pdfReading.ocrEmpty');
+        ports.recognize.mockResolvedValueOnce({...original,binary:{...original.binary,bytes:new Uint8Array([99])}});await state.rerecognizePdfPage();expect(state.errorMessage).toBe('document.sourceEdit.applyFailed');
+        ports.recognize.mockRejectedValueOnce(new Error('read failed'));await state.rerecognizePdfPage();expect(state.errorMessage).toBe('read failed');
+        expect(state.parsedDocument).toBe(original);expect(state.translatedSegments).toEqual(['Kept']);expect(state.translating).toBe(false);
+    });
+
+    it('removes disabled services from document choices, retains the saved selection and blocks translation until re-enabled', async () => {
+        state.config.documentService = 'openai'; state.config.disabledTranslationServices = ['openai']; await flush();
+        expect(state.serviceOptions.some((item: {value: string}) => item.value === 'openai')).toBe(false);
+        expect(state.effectiveDocumentService).toBe('openai');
+        expect(state.documentServiceUnavailableMessage).toBe('settings.services.library.serviceDisabledMessage');
+        state.config.disabledTranslationServices = []; await flush();
+        expect(state.serviceOptions.some((item: {value: string}) => item.value === 'openai')).toBe(true);
+        expect(state.documentServiceUnavailableMessage).toBeNull();
+    });
+    it('keeps user-defined names for disabled custom and composite document selections', async () => {
+        state.config.customOpenAIProviders = [{id: 'custom:closed', name: 'Saved local service', endpoint: 'https://fixture.invalid/v1', models: ['fixture']}];
+        state.config.compositeTranslationProviders = [{id: 'composite:closed', name: 'Saved group', strategy: 'sequential', services: ['google', 'microsoft'], timeoutMs: 12000}];
+        for (const [service, name] of [['custom:closed', 'Saved local service'], ['composite:closed', 'Saved group']]) {
+            state.config.documentService = service; state.config.disabledTranslationServices = [service]; await flush();
+            expect(state.unavailableDocumentServiceLabel).toBe(name);
+            expect(state.effectiveDocumentService).toBe(service);
+            expect(state.serviceOptions.some((item: {value: string}) => item.value === service)).toBe(false);
+        }
+    });
+    it('offers original-page navigation only for persisted OCR review regions without rewriting source or corrections', async () => {
+        await state.loadFiles([file('review.pdf'), file('clean.pdf')]);
+        const [review, clean] = state.documentQueue, document = state.parsedDocument;
+        state.parsedDocument = markRaw({...document, binary: {...document.binary, pages: document.binary.pages.map((page: PdfDocumentPage) => ({...page, ocrReviewRegions: [{x: 10, y: 10, width: 5, height: 5}]}))}});
+        state.editSegment(0, 'Kept correction'); state.previewMode = 'translated'; await flush();
+        const notices = () => walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-ocr-review');
+        expect(notices()).toHaveLength(1); expect(hostText(notices()[0])).toContain('document.pdfReading.reviewOriginal');
+        const resumePage = vi.fn(async () => {}); Object.assign(state.materialPdfReader, {resumePage});
+        await state.reviewPdfOcrSource();
+        expect(resumePage).toHaveBeenCalledWith(1); expect(state.previewMode).toBe('source'); expect(state.readerTab).toBe('read');
+        expect(state.translatedSegments[0]).toBe('Kept correction'); expect(state.parsedDocument.segments).toBe(document.segments);
+        state.selectDocument(clean); await flush(); expect(notices()).toHaveLength(0);
+        await state.reviewPdfOcrSource(); expect(resumePage).toHaveBeenCalledOnce();
+        state.selectDocument(review); await flush(); expect(notices()).toHaveLength(1);
+        Object.assign(state.materialPdfReader, {resumePage});
+        const pending = state.reviewPdfOcrSource(); state.selectDocument(clean); await pending;
+        expect(resumePage).toHaveBeenCalledOnce();
+    });
+
+    it('shows one localized nonmodal notice for actual PDF extracted controls without changing source, geometry or corrections', async () => {
+        ports.pageProvider = async (_pageNumber, page) => ({...page, getTextContent: async () => ({items: [
+            {str: 'Known \u0003 source \u007f text.', transform: [12, 0, 0, 12, 5, 50], width: 80, height: 12, fontName: 'body'},
+        ], styles: {body: {ascent: .8, descent: -.2, fontFamily: 'serif'}}})});
+        await state.loadFiles([file('source-controls.pdf')]); await flush();
+        const document = state.parsedDocument, before = structuredClone({segments: document.segments, pages: document.binary.pages});
+        expect(document.segments[0].source).toBe('Known \u0003 source \u007f text.');
+        const notices = () => walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-source-warning');
+        expect(notices()).toHaveLength(1); expect(notices()[0].type).toBe('p'); expect(notices()[0].props.role).toBe('status');
+        expect(hostText(notices()[0])).toBe('document.pdfReading.sourceCharacterWarning');
+        state.editSegment(0, 'Reviewed correction'); state.pdfPresentation = 'readable'; await flush();
+        expect(notices()).toHaveLength(1); expect(state.translatedSegments[0]).toBe('Reviewed correction');
+        expect({segments: document.segments, pages: document.binary.pages}).toEqual(before);
+        expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
+    });
+
+    it.each(['\u0000', '\u0008', '\u000b', '\u000c', '\u000e', '\u001f'])('notices protected PDF source controls outside the active segment: %j', async control => {
+        await state.loadFiles([file('protected-source.pdf')]);
+        const original = state.parsedDocument, source = `Original ${control} glyph`;
+        state.parsedDocument = markRaw({...original, binary: {...original.binary, pages: original.binary.pages.map((page: PdfDocumentPage) => ({...page,
+            blocks: [...page.blocks, {...page.blocks[0], source, segmentIndex: -1, kind: 'formula', preserveSource: true}],
+        }))}});
+        await flush();
+        expect(walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-source-warning')).toHaveLength(1);
+        expect(state.parsedDocument.binary.pages[0].blocks.at(-1).source).toBe(source);
+    });
+
+    it('clears the PDF source notice on document switches, ignores translated controls and does not warn for ordinary whitespace or non-PDF sources', async () => {
+        await state.loadFiles([file('affected.pdf'), file('clean.pdf'), file('notes.txt', 'Notes \u0003 text.')]);
+        const [affected, clean, notes] = state.documentQueue;
+        // Older PDF snapshots can omit the optional block.source; the active segment still owns its original text.
+        for (const [task, source] of [[affected, 'Original \u0003 text.'], [clean, 'Known\tLatin\nעברית\r中文 😀\u00a0\u200d\u0301']] as const) {
+            const document = task.document;
+            task.document = markRaw({...document, segments: document.segments.map((segment: {id: number; source: string}) => ({...segment, source})),
+                binary: {...document.binary, pages: document.binary.pages.map((page: PdfDocumentPage) => ({...page, blocks: page.blocks.map(block => ({...block, source: undefined}))}))}});
+        }
+        const notices = () => walkHost(root).filter(entry => entry.props['data-testid'] === 'document-pdf-source-warning');
+        state.selectDocument(affected); await flush(); expect(notices()).toHaveLength(1);
+        state.selectDocument(clean); state.editSegment(0, 'Target \u0003 \u007f text.'); await flush(); expect(notices()).toHaveLength(0);
+        expect(state.translatedSegments[0]).toBe('Target \u0003 \u007f text.');
+        state.selectDocument(notes); await flush(); expect(state.parsedDocument.format).toBe('txt'); expect(notices()).toHaveLength(0);
+        state.selectDocument(affected); await flush(); expect(notices()).toHaveLength(1);
+        expect(state.parsedDocument.segments[0].source).toBe('Original \u0003 text.');
+        state.selectDocument(clean); await flush(); expect(notices()).toHaveLength(0); expect(state.translatedSegments[0]).toBe('Target \u0003 \u007f text.');
+        expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
+    });
+
     it('keeps the last confirmed list on read or mutation failure and retries without losing stored data', async () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         const bytes = new TextEncoder().encode('Source.'), id = await documentHistoryId(bytes);
@@ -180,7 +449,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         const bytes = new TextEncoder().encode('Source.'), id = await documentHistoryId(bytes), parsed = parseDocument('race.txt', 'Source.');
         await history.save({id, name: 'race.txt', format: 'txt', size: bytes.length, total: 1, completed: 1,
-            updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Original correction'], fingerprint: '', parsed, parsedVersion: 22});
+            updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Original correction'], fingerprint: '', parsed, parsedVersion: 26});
         app.unmount();vi.stubGlobal('indexedDB', factory);
         root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = app._instance.setupState;
         const secondRoot = node('root'), secondApp = renderer.createApp(DocumentApp);secondApp.mount(secondRoot);
@@ -207,7 +476,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const bytes = new TextEncoder().encode('Source.'), id = await documentHistoryId(bytes);
         const parsed = parseDocument('retry.txt', 'Source.');
         await history.save({id, name: 'retry.txt', format: 'txt', size: bytes.length, total: 1, completed: 1,
-            updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Previous correction'], fingerprint: '', parsed, parsedVersion: 22});
+            updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Previous correction'], fingerprint: '', parsed, parsedVersion: 26});
         const session = new Map<string, string>();
         app.unmount();vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('sessionStorage', {getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value), removeItem: (key: string) => session.delete(key)});
@@ -292,7 +561,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         for (const [index, name] of ['first.txt', 'second.txt'].entries()) {
             const bytes = new TextEncoder().encode(`Original ${index}`), parsed = parseDocument(name, new TextDecoder().decode(bytes));
-            await history.save({id: await documentHistoryId(bytes), name, format: parsed.format, size: bytes.length, total: 1, completed: 0, updatedAt: index + 1, bytes, mimeType: 'text/plain', translations: [], fingerprint: '', parsed, parsedVersion: 22});
+            await history.save({id: await documentHistoryId(bytes), name, format: parsed.format, size: bytes.length, total: 1, completed: 0, updatedAt: index + 1, bytes, mimeType: 'text/plain', translations: [], fingerprint: '', parsed, parsedVersion: 26});
         }
         app.unmount(); vi.stubGlobal('indexedDB', factory); root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
         await vi.waitFor(() => expect(state.historyEntries).toHaveLength(2)); await flush();
@@ -307,12 +576,19 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.historyEntries).toEqual([]); expect(await history.list()).toEqual([]);
     });
 
+    it('does not show a mixed-PDF history entry as complete while scan pages are still pending', () => {
+        const entry = {id: 'mixed', name: 'mixed.pdf', format: 'pdf', size: 1, total: 1, completed: 1, pendingOcrPages: 2, updatedAt: 1};
+        expect(state.historyStatus(entry)).toContain('document.pdfReading.scanned');
+        expect(state.historyStatus(entry)).not.toContain('翻译完成');
+        expect(state.historyStatus({...entry, pendingOcrPages: undefined})).toContain('翻译完成');
+    });
+
     it('renders actual Word table cells and part headings, navigates their outline and preserves source and correction', async () => {
-        const zip = await JSZip.loadAsync(readFileSync('examples/document-translation/sample.docx'));
+        const zip = await JSZip.loadAsync(readFileSync('tests/fixtures/document-translation/sample.docx'));
         const paragraph = (text: string, heading = false) => `<w:p>${heading ? '<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>' : ''}<w:r><w:t>${text}</w:t></w:r></w:p>`;
         zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraph('Main heading', true)}<w:tbl><w:tr><w:tc>${paragraph('Left table cell')}</w:tc><w:tc>${paragraph('Right table cell')}</w:tc></w:tr></w:tbl></w:body></w:document>`);
         zip.file('word/header1.xml', `<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${paragraph('Header heading', true)}${paragraph('Header body')}</w:hdr>`);
-        const bytes = await zip.generateAsync({type: 'uint8array'}); await state.loadFiles([new File([bytes], 'tables.docx')]); await flush();
+        const bytes = await zip.generateAsync({type: 'uint8array'}); await state.loadFiles([new File([asArrayBufferBytes(bytes)], 'tables.docx')]); await flush();
         const table = walkHost(root).find(entry => entry.type === 'table' && entry.props.class === 'docx-table')!;
         expect(hostText(table)).toContain('Left table cell'); expect(hostText(table)).toContain('Right table cell');
         state.editSegment(1, 'Reviewed left cell'); state.previewMode = 'bilingual'; await flush(); expect(hostText(table)).toContain('Reviewed left cell');
@@ -325,6 +601,30 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const target = walkHost(root).find(entry => entry.type === 'button' && hostText(entry) === 'Main heading')!;
         await target.props.onClick(); await flush(); expect(state.docxPartIndex).toBe(0); expect(state.readerPage).toBe(1);
         tabs[0].props.onClick(); await flush(); expect(state.activeSidebarTab).toBe('files');
+    });
+
+    it('previews per-chapter EPUB segment coverage and hides stale counts during translation', async () => {
+        const bytes = new Uint8Array(readFileSync('tests/fixtures/document-translation/sample.epub'));
+        await state.loadFiles([new File([asArrayBufferBytes(bytes)], 'coverage.epub', {type: getDocumentMimeType('epub')})]); await flush();
+        const chapters = state.epubChapters as Array<{segmentOffset: number; segmentCount: number}>;
+        state.sidebarTab = 'outline'; await flush();
+        const rows = () => walkHost(root).filter(entry => entry.type === 'button' && String(entry.props.class).split(' ').includes('document-outline-item') && String(entry.props.class).split(' ').includes('chapter'));
+        const counts = () => rows().map(row => row.children.find(child => child.props.class === 'document-outline-progress')?.text);
+        expect(chapters.length).toBeGreaterThan(0);
+        expect(counts()).toEqual(chapters.map(chapter => `0/${chapter.segmentCount}`));
+        expect(ports.i18n).toHaveBeenCalledWith('document.progressSegments', {completed: 0, total: chapters[0].segmentCount});
+        expect(rows()[0].props['aria-label']).toContain('document.progressSegments');
+
+        state.editSegment(chapters[0].segmentOffset, 'Reviewed chapter heading'); await flush();
+        expect(counts()[0]).toBe(`1/${chapters[0].segmentCount}`);
+
+        state.documentBatchTranslation = false;
+        const pending = deferred<string>(); ports.translate.mockReturnValueOnce(pending.promise);
+        const running = state.startTranslation();
+        await vi.waitFor(() => expect(ports.translate).toHaveBeenCalled()); await flush();
+        expect(rows().every(row => row.children.find(child => child.props.class === 'document-outline-progress')?.props.hidden)).toBe(true);
+        pending.resolve('First pending translation'); await running; await flush();
+        expect(counts()).toEqual(chapters.map(chapter => `${chapter.segmentCount}/${chapter.segmentCount}`));
     });
 
     it('native JSON reading accepts background pointer focus while retaining interactive controls and gesture scale', async () => {
@@ -621,7 +921,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         await history.save({id, name: parsed.fileName, format: 'pdf', size: bytes.length, total: parsed.segments.length,
             completed: parsed.segments.length, updatedAt: 1, bytes, mimeType: 'application/pdf', translations: ['历史完整译文'],
-            fingerprint: state.currentFingerprint, parsed, parsedVersion: 22});
+            fingerprint: state.currentFingerprint, parsed, parsedVersion: 26});
         app.unmount(); vi.stubGlobal('indexedDB', factory);
         root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
         await flush(); await state.openHistory({id}); await flush();
@@ -716,13 +1016,13 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
     });
 
     it('derives keyed priority from native DOCX parts, EPUB chapters, and paginated reader anchors', async () => {
-        await state.loadFiles([new File([readFileSync('examples/document-translation/sample.docx')], 'priority.docx', {type: getDocumentMimeType('docx')})]); await flush();
+        await state.loadFiles([new File([asArrayBufferBytes(readFileSync('tests/fixtures/document-translation/sample.docx'))], 'priority.docx', {type: getDocumentMimeType('docx')})]); await flush();
         const body = state.readingPriorityKey();
         state.docxPartIndex = 1; await flush();
         const part = state.readingPriorityKey();
         expect(part).not.toBe(body); expect(part.start).toBe(state.currentDocxPart.paragraphSegments[0].segmentIndex);
         expect(state.readingPriorityKey()).toBe(part);
-        await state.loadFiles([new File([readFileSync('examples/document-translation/sample.epub')], 'priority.epub', {type: getDocumentMimeType('epub')})]); await flush();
+        await state.loadFiles([new File([asArrayBufferBytes(readFileSync('tests/fixtures/document-translation/sample.epub'))], 'priority.epub', {type: getDocumentMimeType('epub')})]); await flush();
         const chapter = state.readingPriorityKey();
         state.epubChapterIndex = 1; await flush();
         expect(state.readingPriorityKey()).not.toBe(chapter);
@@ -789,11 +1089,11 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.documentMaterialId).toBe(''); expect(state.parsedDocument.fileName).toBe('second.txt');
     });
     it('material section mapping captures and restores the second DOCX part on its second reader page', async () => {
-        const zip = await JSZip.loadAsync(readFileSync('examples/document-translation/sample.docx'));
+        const zip = await JSZip.loadAsync(readFileSync('tests/fixtures/document-translation/sample.docx'));
         zip.file('word/header1.xml', `<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${Array.from({length: 85}, (_, index) => `<w:p><w:r><w:t>Second part unique paragraph ${index + 1}.</w:t></w:r></w:p>`).join('')}</w:hdr>`);
         const bytes = await zip.generateAsync({type: 'uint8array'});
         const fingerprint = await documentHistoryId(bytes); expect(fingerprint).toMatch(/^[a-f\d]{32}$/u);
-        await state.loadFiles([new File([bytes], 'material-sections.docx', {type: getDocumentMimeType('docx')})]); await flush();
+        await state.loadFiles([new File([asArrayBufferBytes(bytes)], 'material-sections.docx', {type: getDocumentMimeType('docx')})]); await flush();
         state.documentQueue[0].historyId = fingerprint;
         expect(state.docxParts[1].path).toBe('word/header1.xml');
         state.docxPartIndex = 1; await flush(); state.readerPage = 2; await flush();
@@ -823,7 +1123,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.downloadNotice).toContain('原文位置已变化或无法唯一匹配');
     });
     it('material section mapping captures and restores the second EPUB chapter with its real segment offset', async () => {
-        const bytes = new Uint8Array(readFileSync('examples/document-translation/sample.epub'));
+        const bytes = new Uint8Array(readFileSync('tests/fixtures/document-translation/sample.epub'));
         const fingerprint = await documentHistoryId(bytes); expect(fingerprint).toMatch(/^[a-f\d]{32}$/u);
         await state.loadFiles([new File([bytes], 'material-chapters.epub', {type: getDocumentMimeType('epub')})]); await flush();
         state.documentQueue[0].historyId = fingerprint;
@@ -847,6 +1147,52 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.parsedDocument = markRaw({...parsed, binary: {...parsed.binary, chapters: [...parsed.binary.chapters].reverse()}}); await flush();
         await state.restoreMaterialDocument('epub-section-material'); await state.applyMaterialResume(); await flush();
         expect(state.epubChapterIndex).toBe(0); expect(state.currentEpubChapter.path).toBe(second.path); expect(state.readerPage).toBe(1);
+    });
+    it('switches XLSX worksheets, resets sheet index on task change, and captures/restores XLSX material section positions', async () => {
+        const zip = new JSZip();
+        zip.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
+        zip.file('xl/workbook.xml', '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/><sheet name="Details" sheetId="2" r:id="rId2"/></sheets></workbook>');
+        zip.file('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>');
+        zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Summary Heading</t></is></c></row></sheetData></worksheet>');
+        zip.file('xl/worksheets/sheet2.xml', `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${Array.from({length: 85}, (_, index) => `<row r="${index + 1}"><c r="A${index + 1}" t="inlineStr"><is><t>Second sheet cell ${index + 1}.</t></is></c></row>`).join('')}</sheetData></worksheet>`);
+        const bytes = await zip.generateAsync({type: 'uint8array'});
+        const fingerprint = await documentHistoryId(bytes); expect(fingerprint).toMatch(/^[a-f\d]{32}$/u);
+        await state.loadFiles([new File([asArrayBufferBytes(bytes)], 'workbook.xlsx', {type: getDocumentMimeType('xlsx')}), file('other.txt', 'Other file text')]); await flush();
+        state.documentQueue[0].historyId = fingerprint;
+
+        const reader = walkHost(root).find(entry => entry.props['data-document-reader'] === 'xlsx')!;
+        expect(hostText(reader)).toContain('Summary Heading');
+        const toolbar = walkHost(reader).find(entry => entry.props['aria-label'] === 'document.xlsx.sheets')!;
+        toolbar.children.filter(entry => entry.type === 'button')[1].props.onClick(); await flush();
+        expect(state.xlsxSheetIndex).toBe(1);
+        expect(state.currentXlsxSheet.name).toBe('Details');
+        state.readerPage = 2; await flush();
+
+        const position = state.documentMaterialSelection();
+        expect(position.locator).toMatchObject({kind: 'document', fingerprint, section: 'xlsx:1', page: 2, quote: 'Second sheet cell 81.'});
+        expect(walkHost(root).find(entry => entry.props['data-fluentread-material-fingerprint'] === fingerprint)?.props['data-fluentread-material-section']).toBe('xlsx:1');
+
+        ports.sendMessage.mockImplementation(async (message: any) => message.type === 'fluentReadMaterials'
+            ? {success: true, data: message.action === 'generation' ? 3 : {id: 'xlsx-section-material', kind: 'document', ...position}} : undefined);
+        await state.saveDocumentMaterial();
+        expect(ports.sendMessage.mock.calls.find(([message]) => message.type === 'fluentReadMaterials' && message.action === 'capture')?.[0].input.locator)
+            .toMatchObject({section: 'xlsx:1', page: 2, quote: 'Second sheet cell 81.'});
+
+        // Switching to another document resets xlsxSheetIndex to 0
+        state.selectDocument(state.documentQueue[1]); await flush();
+        expect(state.xlsxSheetIndex).toBe(0);
+        state.selectDocument(state.documentQueue[0]); await flush();
+        expect(state.xlsxSheetIndex).toBe(0);
+
+        // Restoring material resumes sheet 1, page 2
+        await state.restoreMaterialDocument('xlsx-section-material'); await state.applyMaterialResume(); await flush();
+        expect(state.xlsxSheetIndex).toBe(1); expect(state.currentXlsxSheet.path).toBe('xl/worksheets/sheet2.xml'); expect(state.readerPage).toBe(2);
+
+        // Reordering sheets still restores the exact sheet by path
+        const parsed = state.parsedDocument;
+        state.parsedDocument = markRaw({...parsed, binary: {...parsed.binary, sheets: [...parsed.binary.sheets].reverse()}}); await flush();
+        await state.restoreMaterialDocument('xlsx-section-material'); await state.applyMaterialResume(); await flush();
+        expect(state.xlsxSheetIndex).toBe(0); expect(state.currentXlsxSheet.path).toBe('xl/worksheets/sheet2.xml'); expect(state.readerPage).toBe(2);
     });
     it('material resume ownership retains pending position when activation invalidates the early apply', async () => {
         await state.loadFiles([file('first.txt'), file('second.srt', Array.from({length: 81}, (_, index) => `${index + 1}\n00:00:01,000 --> 00:00:02,000\nCaption ${index + 1}.`).join('\n\n'))]); await flush();
@@ -1015,6 +1361,57 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.config.token.openai = 'changed-member-credential'; await flush();
         expect(state.settingsChanged).toBe(true);
     });
+    it('shows the actual batch context and scoped glossary hits while keeping the AI context override document-local', async () => {
+        Object.assign(state.config, {from: 'en', to: 'zh-CN', documentService: 'openai', enableAIContext: false,
+            glossaryEnabled: true, documentGlossaryIds: ['book-terms'], glossaryLibraries: [{id: 'book-terms', name: 'Book terms', enabled: true,
+                sourceLanguage: 'en', targetLanguage: 'zh-CN', domains: [], entries: [
+                    {id: 'helios-engine', source: 'Helios engine', target: 'Helios 引擎', caseSensitive: false},
+                ]}], token: {openai: 'fixture-document-key'}});
+        state.config.documentModel.openai = 'gpt-4.1-mini';
+        await state.loadFiles([file('context.txt', 'The Helios engine is compact.\n\nThe Helios engine runs locally.')]); await flush();
+        expect(state.parsedDocument.segments).toHaveLength(2);
+        state.editSegment(0, 'Helios 引擎（已确认）');
+        state.documentAIContextPreference = true;
+        expect(state.config.enableAIContext).toBe(false);
+        ports.translate.mockImplementation(async (source: string) => `译 ${source}`);
+        await state.startTranslation(); await flush();
+
+        expect(ports.translate).toHaveBeenCalledOnce();
+        const requestOptions = ports.translate.mock.calls[0][2];
+        expect(requestOptions).toMatchObject({enableAIContext: true, glossaryIds: ['book-terms'], glossaryContext: 'document'});
+        const sentContext = JSON.parse(requestOptions.discourseContext);
+        expect(sentContext.evidence).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'user_confirmed', translation: 'Helios 引擎（已确认）'})]));
+        expect(state.requestEvidence).toMatchObject({segmentCount: 1, contextEnabled: true, glossaryOccurrences: 1, glossaryTermCount: 1, glossaryLibraryCount: 1});
+        expect(state.requestEvidence.positions).toContain('段落 2');
+        expect(state.requestEvidence.contextItems).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'user_confirmed', translation: 'Helios 引擎（已确认）'})]));
+        expect(state.requestEvidence.glossaryTerms).toEqual([{library: 'Book terms', source: 'Helios engine', target: 'Helios 引擎', occurrences: 1}]);
+        const evidence = walkHost(root).find(entry => entry.props['data-testid'] === 'document-request-evidence')!;
+        expect(hostText(evidence)).toContain('Helios engine → Helios 引擎');
+        expect(hostText(evidence)).toContain('Book terms');
+        expect(state.config.enableAIContext).toBe(false);
+
+        await state.loadFiles([file('next.txt', 'A different document.')]); await flush();
+        expect(state.documentAIContextOverride).toBeNull();
+        expect(state.requestEvidence).toBeNull();
+    });
+    it('reports when document context is off without changing the global preference', async () => {
+        Object.assign(state.config, {from: 'en', to: 'zh-CN', documentService: 'openai', enableAIContext: true,
+            token: {openai: 'fixture-document-key'}});
+        state.config.documentModel.openai = 'gpt-4.1-mini';
+        await state.loadFiles([file('no-context.txt', 'A single paragraph.')]); await flush();
+        state.documentAIContextPreference = false;
+        state.documentBatchTranslation = false;
+        expect(state.config.enableAIContext).toBe(true);
+        await state.startTranslation(); await flush();
+
+        expect(ports.translate).toHaveBeenCalledOnce();
+        expect(ports.translate.mock.calls[0][2]).toMatchObject({enableAIContext: false});
+        expect(ports.translate.mock.calls[0][2].discourseContext).toBeUndefined();
+        expect(state.requestEvidence).toMatchObject({contextEnabled: false, contextItems: []});
+        const evidence = walkHost(root).find(entry => entry.props['data-testid'] === 'document-request-evidence')!;
+        expect(hostText(evidence)).toContain('document.requestEvidence.contextDisabled');
+        expect(state.config.enableAIContext).toBe(true);
+    });
     it.each([
         ['google', 'composite:first'], ['composite:first', 'google'], ['composite:first', 'composite:second'],
     ])('resumes unfinished segments from %s to %s without discarding manual revisions', async (before, after) => {
@@ -1063,9 +1460,9 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(walkHost(root).find(entry => entry.props.class === 'download-original')!.props.title).toBe('Keeps the original file without translation or edits.');
     });
     it.each(['pdf', 'epub', 'docx', 'html', 'md', 'txt', 'json', 'srt', 'vtt', 'ass', 'ssa', 'lrc'])('downloads the exact original %s file before translation without another read or export', async extension => {
-        const bytes = readFileSync(`examples/document-translation/sample.${extension}`);
+        const bytes = readFileSync(`tests/fixtures/document-translation/sample.${extension}`);
         const name = `sample.${extension}`;
-        const input = new File([bytes], name, {type: getDocumentMimeType(extension === 'md' ? 'markdown' : extension as any)});
+        const input = new File([asArrayBufferBytes(bytes)], name, {type: getDocumentMimeType(extension === 'md' ? 'markdown' : extension as any)});
         const read = vi.spyOn(input, 'arrayBuffer');
         const encode = vi.spyOn(binaryService, 'createDocumentDownload');
         await state.loadFiles([input]); await flush();
@@ -1121,7 +1518,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const factory = new IDBFactory();
         const history = createDocumentHistory(factory);
         await history.save({id, name: 'history.txt', format: parsed.format, size: bytes.length, total: parsed.segments.length,
-            completed: 0, updatedAt: 1, bytes, mimeType, translations: [], fingerprint: '', parsed, parsedVersion: 22});
+            completed: 0, updatedAt: 1, bytes, mimeType, translations: [], fingerprint: '', parsed, parsedVersion: 26});
         app.unmount();
         vi.stubGlobal('indexedDB', factory);
         root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
@@ -1286,7 +1683,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         }
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(22);
+            expect(saved?.parsedVersion).toBe(26);
             expect(saved?.translations).toEqual(expectedTranslations);
             expect((saved?.parsed as any).segments.map((segment: any) => segment.source)).toEqual(expectedSources);
             expect(saved?.parsed).not.toHaveProperty('segmentOrigins');
@@ -1303,7 +1700,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.batch).not.toHaveBeenCalled();
     });
 
-    it('reparses a version 20 overpainted source, preserves independent corrections and reuses the version 22 snapshot', async () => {
+    it('reparses a version 20 overpainted source, preserves independent corrections and reuses the version 26 snapshot', async () => {
         const items = [
             {str: 'Results', transform: [10, 0, 0, 10, 45, 50], width: 35, height: 10, fontName: 'body', dir: 'ltr', hasEOL: false},
             {str: 'Results', transform: [10.5, 0, 0, 10.5, 45, 50], width: 35, height: 10.5, fontName: 'body', dir: 'ltr', hasEOL: true},
@@ -1337,7 +1734,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.editSegment(0, 'Current correction'); state.persistHistory();
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(22); expect(saved?.translations).toEqual(['Current correction', 'Stable correction']);
+            expect(saved?.parsedVersion).toBe(26); expect(saved?.translations).toEqual(['Current correction', 'Stable correction']);
             expect(saved?.retainedRevisions).toEqual(retained); expect(saved?.bytes).toEqual(bytes);
         });
         const blocks = structuredClone(state.parsedDocument.binary.pages[0].blocks);
@@ -1347,7 +1744,162 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
 
-    it.each(['separate', 'merged'] as const)('recovers %s prose hidden beside a formula in version 21, retains every correction and reuses version 22', async mode => {
+    it('recovers two OpenStax callout headings from version 23 while retaining five existing corrections and reusing version 26', async () => {
+        const {atoms, graphics, width, height} = openstaxListCallout, {OPS} = await import('pdfjs-dist/legacy/build/pdf.mjs');
+        // Controlled PDF.js inverse of the licensed canonical fixture, including both real vector frames.
+        // This is not a whole-page PDF snapshot: each saved atom has independent metrics to retain its original bbox.
+        const items = atoms.map((atom, index) => ({str: atom.text, transform: [atom.fontSize, 0, 0, atom.fontSize, atom.x, height - atom.baseline],
+            width: atom.width, height: atom.fontSize, fontName: `source-${index}`}));
+        const styles = Object.fromEntries(atoms.map((atom, index) => [`source-${index}`, {fontFamily: atom.fontFamily,
+            ascent: (atom.baseline - atom.y) / atom.fontSize, descent: (atom.baseline - atom.y - atom.height) / atom.fontSize}]));
+        const operators = {fnArray: graphics.flatMap(() => [OPS.constructPath, OPS.fill]),
+            argsArray: graphics.flatMap(box => [[[], [], [box.x, height - box.y - box.height, box.x + box.width, height - box.y]], null])};
+        const received = structuredClone({items, styles, operators}), gate = deferred<void>(); let pauseParse = false;
+        ports.pageProvider = async (_pageNumber, page) => {
+            if (pauseParse) await gate.promise;
+            return {...page, getViewport: ({scale}: {scale: number}) => ({width: width * scale, height: height * scale, transform: [scale, 0, 0, -scale, 0, height * scale]}),
+                getTextContent: async () => ({items, styles}), getOperatorList: async () => operators};
+        };
+        const intro = atoms[2].text, bullets = [4, 6, 8].map(index => atoms[index].text), stable = atoms.slice(9).map(atom => atom.text).join(' ');
+        const keptSources = [intro, ...bullets, stable], expected = [atoms[0].text, atoms[1].text, ...keptSources];
+        const bytes = new TextEncoder().encode('%PDF-fixture'), name = 'openstax-callout.pdf', id = await documentHistoryId(bytes);
+        // Fixed old23 ownership from the pre-fix page24 ledger: two figure labels, five already-translatable sources.
+        // The subset's old source/owners are declared independently of the new parser result.
+        const ownership: Array<[number, number[]]> = [[-1, [0]], [0, [2]], [1, [4]], [2, [6]], [3, [8]], [-1, [1]], [4, [9, 10]]];
+        const oldBlocks = ownership.map<PdfDocumentPage['blocks'][number]>(([segmentIndex, indexes]) => {
+            const runs = indexes.map(index => atoms[index]);
+            const first = runs[0], bottom = Math.max(...runs.map(run => run.y + run.height));
+            return {segmentIndex, source: runs.map(run => run.text).join(' '), x: first.x, y: first.y,
+                width: Math.max(...runs.map(run => run.x + run.width)) - first.x, height: bottom - first.y,
+                fontSize: first.fontSize, lineHeight: first.fontSize, lineCount: runs.length, fontFamily: first.fontFamily,
+                fontWeight: 400, textAlign: 'left', kind: segmentIndex < 0 ? 'figure-label' : 'text', preserveSource: segmentIndex < 0,
+                lines: runs.map(run => ({...run, runs: [{...run}]}))};
+        });
+        const old: ParsedDocument = {fileName: name, format: 'pdf', label: 'PDF', parts: [], segments: keptSources.map((source, id) => ({id, source, role: 'paragraph'})),
+            binary: {kind: 'pdf', bytes, pages: [{pageNumber: 1, width, height, segmentIndexes: [0, 1, 2, 3, 4], blocks: oldBlocks,
+                preservedRegions: [{id: 'figure-1', kind: 'figure', x: 72, y: 497.8533515624997, width: 468, height: 122.22564843750024,
+                    source: `${atoms[0].text} ${atoms[1].text}`}]}]}};
+        const previous = keptSources.map((_, index) => `Independent correction ${index}`), retained = [{source: 'Earlier source.', translation: 'Earlier correction.'}];
+        const factory = new IDBFactory(), history = createDocumentHistory(factory);
+        await history.save({id, name, format: 'pdf', size: bytes.length, total: 5, completed: 5, updatedAt: 1, bytes,
+            mimeType: 'application/pdf', translations: previous, retainedRevisions: retained, fingerprint: '', parsed: old, parsedVersion: 23});
+        app.unmount(); vi.stubGlobal('indexedDB', factory);
+        vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState; await flush();
+        pauseParse = true; const parse = vi.spyOn(binaryService, 'parseDocumentFile'), opening = state.openHistory({id});
+        try {
+            await vi.waitFor(() => expect(parse).toHaveBeenCalledOnce());
+            expect(new Uint8Array(await parse.mock.calls[0][0].arrayBuffer())).toEqual(bytes);
+            expect(await history.load(id)).toMatchObject({parsedVersion: 23, translations: previous});
+        } finally {gate.resolve(undefined);}
+        await opening; await flush();
+        expect(state.parsedDocument.segments.map((segment: {source: string}) => segment.source)).toEqual(expected);
+        expect(state.translatedSegments).toEqual(['', '', ...previous]); expect(state.documentQueue[0].retainedRevisions).toEqual(retained);
+        const page = state.parsedDocument.binary.pages[0];
+        expect(page.preservedRegions).toEqual([]);
+        for (const title of expected.slice(0, 2)) expect(page.blocks.find((block: {source?: string}) => block.source === title)).toMatchObject({kind: 'heading', preserveSource: false});
+        expect(page.blocks.some((block: {kind: string}) => block.kind === 'figure-label')).toBe(false);
+        const actualRuns = page.blocks.flatMap((block: any) => block.lines.flatMap((line: any) => line.runs));
+        expect(actualRuns).toHaveLength(8);
+        for (const run of actualRuns) {
+            const original = atoms.find(atom => atom.text === run.text)!;
+            expect(run.x).toBeCloseTo(original.x, 10); expect(run.y).toBeCloseTo(original.y, 10);
+            expect(run.width).toBeCloseTo(original.width, 10); expect(run.height).toBeCloseTo(original.height, 10);
+        }
+        expect({items, styles, operators}).toEqual(received);
+        state.editSegment(0, 'Units and Standards (confirmed)'); state.editSegment(1, 'Learning Objectives (confirmed)'); state.persistHistory();
+        const edited = ['Units and Standards (confirmed)', 'Learning Objectives (confirmed)', ...previous];
+        await vi.waitFor(async () => {
+            expect(await history.load(id)).toMatchObject({parsedVersion: 26, translations: edited, retainedRevisions: retained, bytes,
+                parsed: {binary: {pages: [{preservedRegions: []}]}}});
+        });
+        const blocks = structuredClone(page.blocks);
+        state.resetDocument(); await flush(); await state.openHistory({id}); await flush();
+        expect(parse).toHaveBeenCalledOnce(); expect(state.translatedSegments).toEqual(edited);
+        expect(state.parsedDocument.binary.pages[0]).toMatchObject({blocks, preservedRegions: []}); expect(state.parsedDocument.binary.bytes).toEqual(bytes);
+        expect(state.documentQueue[0].retainedRevisions).toEqual(retained);
+        expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.createRecognizer).not.toHaveBeenCalled();
+        expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
+    });
+
+    it.each(['table', 'formula'] as const)('reparses a controlled version 22 %s tracked-Abstract cache, keeps corrections off the inserted heading and reuses version 26 after manual editing', async previousKind => {
+        const title = 'a b s t r a c t';
+        const body = 'This ordinary abstract paragraph explains the study and its main result.';
+        const stable = 'Another independently translated paragraph remains available for review.';
+        const gate = deferred<void>();
+        let pauseParse = false;
+        // Actual Smith-Levy p1 heading geometry and old table cell; body strings are self-authored. Formula is a compatibility snapshot, not the current-paper baseline.
+        ports.pageProvider = async (_pageNumber, page) => {
+            if (pauseParse) await gate.promise;
+            return {...page,
+                getViewport: ({scale}: {scale: number}) => ({width: 544.252 * scale, height: 742.677 * scale, transform: [scale, 0, 0, scale, 0, 0]}),
+                getTextContent: async () => ({items: [
+                    {str: title, transform: [8.9663, 0, 0, 8.9663, 200.1259, 270.085], width: 65.24148869, height: 8.9663, fontName: 'heading'},
+                    {str: body, transform: [7.1731, 0, 0, 7.1731, 200.0125, 289.7574], width: 307.3733, height: 7.1731, fontName: 'body'},
+                    {str: stable, transform: [7.1731, 0, 0, 7.1731, 200.0125, 360], width: 307.3733, height: 7.1731, fontName: 'body'},
+                ], styles: {heading: {ascent: .566, descent: -.2, fontFamily: 'serif'}, body: {ascent: .789, descent: -.2, fontFamily: 'serif'}}}),
+            };
+        };
+        const fresh = await binaryService.parseDocumentFile(file('smith-levy-tracked-title.pdf'));
+        if (fresh.binary?.kind !== 'pdf') throw new Error('expected PDF');
+        expect(fresh.segments.map(segment => segment.source)).toEqual([title, body, stable]);
+        const old = structuredClone(fresh);
+        if (old.binary?.kind !== 'pdf') throw new Error('expected PDF');
+        old.segments = old.segments.slice(1).map((segment, id) => ({...segment, id}));
+        old.binary.pages[0].segmentIndexes = [0, 1];
+        const cellBounds = {x: 41.159, y: 249.12925, width: 466.30000000000007, height: 32.04675000000003};
+        old.binary.pages[0].blocks = old.binary.pages[0].blocks.map(block => block.segmentIndex === 0
+            ? {...block, segmentIndex: -1, kind: previousKind, preserveSource: true, fontWeight: 400, ...(previousKind === 'table' ? {cellBounds} : {})}
+            : {...block, segmentIndex: block.segmentIndex - 1});
+        if (previousKind === 'table') old.binary.pages[0].preservedRegions = [{id: 'table-1', kind: 'table', ...cellBounds, source: title}];
+        expect(old.binary.pages[0].blocks[0]).toMatchObject({source: title, segmentIndex: -1, kind: previousKind, preserveSource: true,
+            ...(previousKind === 'table' ? {cellBounds} : {})});
+        const bytes = fresh.binary.bytes, id = await documentHistoryId(bytes), factory = new IDBFactory(), history = createDocumentHistory(factory);
+        const previous = ['旧摘要正文人工校订', '其他段落人工校订'];
+        const retained = [{source: 'Previously retained source.', translation: '既有独立校订'}];
+        await history.save({id, name: 'smith-levy-tracked-title.pdf', format: 'pdf', size: bytes.length, total: 2, completed: 2, updatedAt: 1,
+            bytes, mimeType: 'application/pdf', translations: previous, retainedRevisions: retained, fingerprint: '', parsed: old, parsedVersion: 22});
+        app.unmount(); vi.stubGlobal('indexedDB', factory);
+        vi.stubGlobal('File', class extends Blob {name: string; constructor(parts: BlobPart[], name: string, options?: BlobPropertyBag) {super(parts, options); this.name = name;}});
+        root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+        await flush();
+        pauseParse = true;
+        const parse = vi.spyOn(binaryService, 'parseDocumentFile');
+        const opening = state.openHistory({id});
+        try {
+            await vi.waitFor(() => expect(parse).toHaveBeenCalledOnce());
+            expect(new Uint8Array(await parse.mock.calls[0][0].arrayBuffer())).toEqual(bytes);
+            expect((await history.load(id))?.parsedVersion).toBe(22);
+            expect((await history.load(id))?.translations).toEqual(previous);
+        } finally {gate.resolve(undefined);}
+        await opening; await flush();
+        expect(state.parsedDocument.segments.map((segment: {source: string}) => segment.source)).toEqual([title, body, stable]);
+        expect(state.parsedDocument.binary.pages[0].blocks[0]).toMatchObject({segmentIndex: 0, kind: 'heading', preserveSource: false});
+        expect(state.translatedSegments).toEqual(['', ...previous]);
+        expect(state.completedSegments).toBe(2); expect(state.progress).toBe(66); expect(state.translationComplete).toBe(false);
+        expect(state.documentQueue[0].retainedRevisions).toEqual(retained);
+        await vi.waitFor(async () => {
+            const saved = await history.load(id);
+            expect(saved?.parsedVersion).toBe(26); expect(saved?.translations).toEqual(['', ...previous]);
+            expect(saved?.total).toBe(3); expect(saved?.completed).toBe(2);
+        });
+        state.editSegment(0, '摘要（人工确认）'); state.editSegment(1, '迁移后摘要正文人工校订'); state.persistHistory();
+        const edited = ['摘要（人工确认）', '迁移后摘要正文人工校订', previous[1]];
+        await vi.waitFor(async () => {
+            const saved = await history.load(id);
+            expect(saved?.parsedVersion).toBe(26); expect(saved?.translations).toEqual(edited);
+            expect(saved?.completed).toBe(3); expect(saved?.retainedRevisions).toEqual(retained);
+        });
+        state.resetDocument(); await flush(); await state.openHistory({id}); await flush();
+        expect(parse).toHaveBeenCalledOnce();
+        expect(state.translatedSegments).toEqual(edited); expect(state.completedSegments).toBe(3); expect(state.progress).toBe(100);
+        expect(state.documentQueue[0].retainedRevisions).toEqual(retained);
+        expect(state.parsedDocument.binary.pages[0].blocks).toEqual(fresh.binary.pages[0].blocks);
+        expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.createRecognizer).not.toHaveBeenCalled();
+        expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
+    });
+
+    it.each(['separate', 'merged'] as const)('recovers %s prose hidden beside a formula in version 21, retains every correction and reuses version 26', async mode => {
         const kept = 'The previously translated paragraph remains available.';
         const recovered = 'The next paragraph introduces a displayed equation.';
         ports.pageProvider = async (_pageNumber, page) => ({...page, getTextContent: async () => ({
@@ -1404,7 +1956,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.documentQueue[0].retainedRevisions).toEqual(mode === 'merged' ? [retained] : []);
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(22); expect(saved?.translations).toEqual([correction, '']);
+            expect(saved?.parsedVersion).toBe(26); expect(saved?.translations).toEqual([correction, '']);
             expect(saved?.total).toBe(2); expect(saved?.completed).toBe(1);
             expect(saved?.retainedRevisions).toEqual(mode === 'merged' ? [retained] : []);
         });
@@ -1415,7 +1967,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
 
-    it.each([15, 17, 19])('reparses version %i native PDF glyph bounds while preserving revisions and progress, then reuses the refreshed snapshot', async obsoleteVersion => {
+    it.each([15, 17, 19, 23])('reparses version %i native PDF glyph bounds while preserving revisions and progress, then reuses the refreshed snapshot', async obsoleteVersion => {
         ports.pageProvider = async (_pageNumber, page) => ({...page, getTextContent: async () => ({
             items: [
                 {str: 'A full native paragraph with text.', transform: [12, 0, 0, 12, 5, 20], width: 80, height: 12, fontName: 'body'},
@@ -1460,7 +2012,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             .toBeLessThan(old.binary.pages[0].blocks[0].lines![0].runs![0].y);
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(22);
+            expect(saved?.parsedVersion).toBe(26);
             expect(saved?.completed).toBe(1); expect(saved?.total).toBe(2);
             expect(saved?.translations).toEqual(translations);
             expect((saved?.parsed as typeof fresh).binary).toEqual(fresh.binary);
@@ -1509,7 +2061,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(hostText(retained)).not.toContain(conditionRetained.translation);
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(22);
+            expect(saved?.parsedVersion).toBe(26);
             expect(saved?.translations).toEqual(['保留正文校订']);
             expect(saved?.retainedRevisions).toEqual([previousRetained, conditionRetained]);
             expect(saved?.completed).toBe(1); expect(saved?.total).toBe(1);
@@ -1576,6 +2128,15 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         } finally {reader.release();}
     });
 
+
+    it('avoids allocating an export worker for an orphaned legacy translation and preserves the export error',async()=>{
+        await state.loadFiles([file('legacy-source.pdf')]);
+        const document={...state.parsedDocument,segments:[]};
+        vi.spyOn(binaryService,'createDocumentDownload').mockRejectedValueOnce(new Error('legacy source cannot be exported'));
+        await expect(createRuntimeDownload(document,['Old translation'],'translated')).rejects.toThrow('legacy source cannot be exported');
+        await flush();const worker=ports.tasks.find(task=>task.role==='preview');
+        expect(worker).toBeUndefined();
+    });
     it.each(['unchanged', 'custom-layout', 'custom-readable', 'custom-text-readable'] as const)('does not preload a browser PDF worker for %s output', async kind => {
         await state.loadFiles([file('custom.pdf')]);
         const document = state.parsedDocument;
@@ -1666,6 +2227,36 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.batch.mock.calls.flatMap(([sources]: any) => sources)).not.toContain('Native alpha paragraph.');
     });
 
+    it.each(['pause', 'failure'] as const)('saves a real OCR checkpoint before %s and resumes only the remaining page', async outcome => {
+        const source = await loadMixedPdfWithCorrection();
+        const scan = (source.binary as any).pages[0];
+        const extended = markRaw({...source, binary: {...source.binary!, pages: [...(source.binary as any).pages, {...scan, pageNumber: 3}]}}) as ParsedDocument;
+        state.parsedDocument = extended;
+        const gate = deferred<any[]>();
+        const recognize = vi.fn(async ({pageNumber}: {pageNumber: number}) => pageNumber === 3 ? gate.promise
+            : [{text: 'First scanned paragraph.', x: 5, y: 5, width: 90, height: 12}]);
+        ports.createRecognizer.mockReturnValue(recognize);
+        const running = state.startTranslation();
+        await vi.waitFor(() => expect(recognize).toHaveBeenCalledTimes(2));
+        const checkpoint = state.parsedDocument;
+        expect(checkpoint).not.toBe(extended);
+        expect(checkpoint.binary.pages.map((page: PdfDocumentPage) => Boolean(page.scanned))).toEqual([false, false, true]);
+        expect(state.translatedSegments).toEqual(['', 'Human correction', '']);
+        expect(state.confirmedTranslationIds).toEqual([1]);
+        if (outcome === 'pause') {state.pauseTranslation(); gate.resolve([{text: 'Late page', x: 5, y: 5, width: 90, height: 12}]);}
+        else gate.reject(new Error('Last page temporarily unavailable'));
+        await running; await flush();
+        expect(state.parsedDocument).toBe(checkpoint);
+        expect(state.documentQueue[0].document).toBe(checkpoint);
+        const retry = vi.fn(async (_input: unknown) => [{text: 'Final scanned paragraph.', x: 5, y: 5, width: 90, height: 12}]);
+        ports.createRecognizer.mockReturnValue(retry);
+        await state.startTranslation(); await flush();
+        expect(retry).toHaveBeenCalledOnce();
+        expect(retry.mock.calls[0][0]).toMatchObject({pageNumber: 3});
+        expect(state.translatedSegments).toEqual(['译 First scanned paragraph.', 'Human correction', '译 Native beta paragraph.', '译 Final scanned paragraph.']);
+        expect(state.translationComplete).toBe(true);
+    });
+
     it.each(['pause', 'failure'] as const)('retains native corrections after mixed-PDF OCR %s and resumes them on retry', async outcome => {
         const source = await loadMixedPdfWithCorrection();
         const pending = deferred<ParsedDocument>();
@@ -1693,21 +2284,24 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         await state.startTranslation(); await flush();
         expect(state.translatedSegments).toEqual(['Human correction', '译 Native beta paragraph.']);
         expect(state.confirmedTranslationIds).toEqual([0]);
-        expect(state.needsOcr).toBe(false);
+        expect(state.needsOcr).toBe(true);
+        expect(state.translationComplete).toBe(false);
+        expect(state.batchCompletedCount).toBe(0);
+        expect(state.progress).toBe(99);
+        expect(state.runState).toBe('failed');
+        expect(state.errorMessage).toBe('document.pdfReading.ocrIncomplete');
     });
 
-    it('clears mixed-PDF corrections only after accepting the completed-document restart confirmation', async () => {
+    it('continues OCR without clearing corrections when every native segment is already translated', async () => {
         await loadMixedPdfWithCorrection();
         state.editSegment(1, 'Second human correction');
         ports.createRecognizer.mockReturnValue(async () => [{text: 'Scanned opening paragraph.', x: 5, y: 5, width: 90, height: 12}]);
         state.requestTranslation();
-        expect(state.pendingAction).toBe('restart');
-        expect(ports.recognize).not.toHaveBeenCalled();
+        expect(state.pendingAction).toBeNull();
         expect(state.translatedSegments).toEqual(['Human correction', 'Second human correction']);
-        state.confirmAction();
         await vi.waitFor(() => expect(state.translating).toBe(false));
-        expect(state.translatedSegments).toEqual(['译 Scanned opening paragraph.', '译 Native alpha paragraph.', '译 Native beta paragraph.']);
-        expect(state.confirmedTranslationIds).toEqual([]);
+        expect(state.translatedSegments).toEqual(['译 Scanned opening paragraph.', 'Human correction', 'Second human correction']);
+        expect(state.confirmedTranslationIds).toEqual([1, 2]);
     });
 
     it.each(['pause', 'switch', 'reset'] as const)('clears an in-flight OCR status on %s and ignores progress from the abandoned request', async action => {
@@ -1817,7 +2411,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.needsOcr).toBe(true);
     });
 
-    it('keeps an empty OCR result readable and shows its failure without requesting translation or repeating OCR', async () => {
+    it('keeps an empty OCR result readable and allows retry after correcting the scan or source language', async () => {
         await state.loadFiles([file('scanned.pdf')]);
         const original = state.parsedDocument;
         const scanned = markRaw({...original, segments: [], binary: {...original.binary,
@@ -1825,9 +2419,9 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         }});
         state.parsedDocument = scanned;
         const recognized = {...scanned, binary: {...scanned.binary,
-            pages: scanned.binary.pages.map((page: PdfDocumentPage) => ({...page, scanned: false})),
+            pages: scanned.binary.pages.map((page: PdfDocumentPage) => ({...page, scanned: true})),
         }};
-        ports.recognize.mockResolvedValueOnce(recognized);
+        ports.recognize.mockResolvedValue(recognized);
 
         await state.startTranslation(); await flush();
 
@@ -1838,7 +2432,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.parsedDocument).toBe(recognized);
         expect(state.documentQueue[0].document).toBe(recognized);
         expect(state.parsedDocument.binary.bytes).toBe(original.binary.bytes);
-        expect(state.needsOcr).toBe(false);
+        expect(state.needsOcr).toBe(true);
         expect(state.translating).toBe(false);
         expect(state.recognitionProgress).toBe('');
         expect(state.batchCompletedCount).toBe(0);
@@ -1846,7 +2440,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(walkHost(recovery).find(entry => entry.props.class === 'recovery-error-detail')!.text).toBe('document.pdfReading.ocrEmpty');
         expect(walkHost(root).some(entry => entry.props['data-document-reader'] === 'pdf')).toBe(true);
         await state.startTranslation(); await flush();
-        expect(ports.recognize).toHaveBeenCalledOnce();
+        expect(ports.recognize).toHaveBeenCalledTimes(2);
         expect(ports.batch).not.toHaveBeenCalled();
         expect(ports.translate).not.toHaveBeenCalled();
         expect(state.runState).toBe('failed');
@@ -2368,8 +2962,9 @@ it('documentbinaryAudit selecting the active PDF preserves its task and reviewed
 });
 
 it('documentbinaryAudit mounts the actual page assembly with its app, document theme and i18n plugin', async () => {
-    const captureDocumentMaterialSelection = vi.fn(() => undefined);
-    const mount = vi.fn(() => ({captureDocumentMaterialSelection})); const use = vi.fn();
+    const captureDocumentMaterialSelection = vi.fn(() => undefined), markDocumentSelection = vi.fn(() => true);
+    const mount = vi.fn(() => ({captureDocumentMaterialSelection, markDocumentSelection}));
+    const use = vi.fn();
     const onUnmount = vi.fn();
     const create = vi.fn(() => ({mount, use, onUnmount}));
     const disposeSelection = vi.fn();
@@ -2384,11 +2979,14 @@ it('documentbinaryAudit mounts the actual page assembly with its app, document t
         expect(mount).toHaveBeenCalledWith('#document-root');
         const {document: selectionDocument} = parseHTML('<html><body><p>Selected document text</p></body></html>');
         const range = selectionDocument.createRange(); range.selectNodeContents(selectionDocument.querySelector('p')!);
-        const selectionOptions = mountSelection.mock.calls[0][0] as unknown as {captureMaterial: (range: Range, quote: string) => unknown};
+        const selectionOptions = mountSelection.mock.calls[0][0] as unknown as {captureMaterial: (range: Range, quote: string) => unknown; markSelection: (range: Range, kind: 'highlight' | 'underline') => boolean};
         expect(selectionOptions.captureMaterial(range as unknown as Range, 'Selected document text')).toBeUndefined();
         expect(captureDocumentMaterialSelection).toHaveBeenCalledWith(range, 'Selected document text');
+        expect(selectionOptions.markSelection(range as unknown as Range, 'underline')).toBe(true);
+        expect(markDocumentSelection).toHaveBeenCalledWith(range, 'underline');
         expect(onUnmount).toHaveBeenCalledWith(disposeSelection);
-        onUnmount.mock.calls[0][0](); expect(disposeSelection).toHaveBeenCalledOnce();
+        onUnmount.mock.calls.forEach(([dispose]) => dispose());
+        expect(disposeSelection).toHaveBeenCalledOnce();
     } finally {vi.doUnmock('vue'); vi.doUnmock('@/src/app/document-translation/selectionRuntime');}
 });
 
@@ -2521,4 +3119,114 @@ it('trusted reading gestures preempt only an active exact resume while unresolve
     try {state.materialPdfReader = api; reading.props.onWheelPassive({isTrusted: true}); state.queueMaterialPositionCapture(); await vi.advanceTimersByTimeAsync(1100); expect(writes).toHaveLength(1);}
     finally {vi.useRealTimers();}
     expect(cancelMaterialResume).toHaveBeenCalledOnce();
+});
+
+it('routes quick PDF marks to the current reader and refuses disabled, unavailable or non-PDF documents', async () => {
+    expect(state.markDocumentSelection({} as Range, 'highlight')).toBe(false);
+    await state.loadFiles([file('mark-action.pdf')]); await flush();
+    const markSelection = vi.fn(() => true);
+    state.materialPdfReader = {markSelection};
+    const range = {} as Range;
+    expect(state.markDocumentSelection(range, 'underline')).toBe(true);
+    expect(markSelection).toHaveBeenCalledWith(range, 'underline');
+    state.config.on = false; expect(state.markDocumentSelection(range, 'highlight')).toBe(false);
+    state.config.on = true; state.materialPdfReader = null; expect(state.markDocumentSelection(range, 'highlight')).toBe(false);
+    expect(markSelection).toHaveBeenCalledOnce();
+});
+
+it('syncs config.theme to :root.dark and handles Cmd/Ctrl+B and Alt+1/2/3 workbench shortcuts', async () => {
+    const classList = {toggle: vi.fn(), remove: vi.fn()};
+    win.document.documentElement = {classList};
+    state.config.theme = 'dark'; await flush();
+    expect(state.isDark).toBe(true);
+    expect(classList.toggle).toHaveBeenCalledWith('dark', true);
+    state.config.theme = 'light'; await flush();
+    expect(state.isDark).toBe(false);
+    expect(classList.toggle).toHaveBeenCalledWith('dark', false);
+    state.config.theme = 'auto'; await flush();
+
+    await state.loadFiles([file('shortcuts.txt', 'First paragraph.\n\nSecond paragraph.')]);
+    state.editSegment(0, '第一段。'); await flush();
+    const beforeSidebar = state.sidebarOpen;
+    const preventDefault = vi.fn();
+    state.leaveFocusOnEscape({key: 'b', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, preventDefault});
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(state.sidebarOpen).toBe(!beforeSidebar);
+    state.leaveFocusOnEscape({key: '1', code: 'Digit1', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, preventDefault});
+    expect(state.previewMode).toBe('source');
+    // macOS Option+3 produces '£' as event.key while event.code stays 'Digit3'.
+    state.leaveFocusOnEscape({key: '£', code: 'Digit3', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, preventDefault});
+    expect(state.previewMode).toBe('translated');
+    state.leaveFocusOnEscape({key: '2', code: 'Digit2', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, preventDefault});
+    expect(state.previewMode).toBe('bilingual');
+    // Respect defaultPrevented, open modals, and ARIA textbox focus.
+    state.leaveFocusOnEscape({key: '1', code: 'Digit1', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, defaultPrevented: true, preventDefault});
+    expect(state.previewMode).toBe('bilingual');
+    win.document.querySelector = (selector: string) => selector === 'dialog[open]' ? {} : null;
+    state.leaveFocusOnEscape({key: '1', code: 'Digit1', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, preventDefault});
+    expect(state.previewMode).toBe('bilingual');
+    win.document.querySelector = undefined;
+    win.document.activeElement = {tagName: 'DIV', getAttribute: (name: string) => name === 'role' ? 'textbox' : null};
+    state.leaveFocusOnEscape({key: '1', code: 'Digit1', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false, preventDefault});
+    expect(state.previewMode).toBe('bilingual');
+    win.document.activeElement = null;
+});
+
+it('renders rich appearance controls, CSV spreadsheet grid, JSON outline/tree, LRC subtitles and bidirectional proofread navigation', async () => {
+    await state.loadFiles([file('article.md', '# Heading\n\nBody text.')]); await flush();
+    state.isDark = true; await flush();
+    const darkFrame = walkHost(root).find(entry => entry.type === 'iframe')!;
+    expect(darkFrame.props.srcdoc).toContain('--reader-surface: #272f3d');
+    expect(darkFrame.props.srcdoc).toContain('.reader-unit.is-pending::after');
+    state.isDark = false;
+    state.richBilingualLayout = 'stacked';
+    state.richReadingTheme = 'sepia';
+    state.richFontFamily = 'serif';
+    await flush();
+    const frame = walkHost(root).find(entry => entry.type === 'iframe')!;
+    expect(frame.props.srcdoc).toContain('#f6f0e4');
+    expect(frame.props.srcdoc).toContain('Georgia');
+
+    const manyCsvRows = ['Reference,Description', ...Array.from({length: 55}, (_, idx) => `Ref${idx + 1},Desc ${idx + 1}`)].join('\n');
+    await state.loadFiles([file('data.csv', manyCsvRows)]); await flush();
+    state.updateDelimitedColumns([1]); await flush();
+    expect(state.delimitedViewMode).toBe('grid');
+    state.readerPage = 2; await flush();
+    expect(state.readerPage).toBe(2);
+    state.delimitedViewMode = 'list'; await flush();
+    // Switching from 50-row grid (2 pages) to 80-segment single-column list (1 page) clamps readerPage back to 1.
+    expect(state.readerPage).toBe(1);
+    state.delimitedViewMode = 'grid'; await flush();
+
+    await state.loadFiles([file('small.csv', 'Reference,Description,Amount\nPrivate,Read instructions,12.50\nSpare,Ship order,42\n')]); await flush();
+    state.updateDelimitedColumns([1]); await flush();
+    const coords = walkHost(root)
+        .filter(entry => entry.type === 'tr' && String(entry.props.class).includes('json-table-row'))
+        .flatMap(row => walkHost(row).filter(entry => entry.type === 'code').map(hostText));
+    expect(coords).toEqual(['R1C2', 'R2C2', 'R3C2']);
+    state.editSegmentInProofread(1); await flush();
+    expect(state.readerTab).toBe('edit');
+    // DocumentSegmentEditor consumes focusSegmentId and emits focus-handled, resetting it to null.
+    expect(state.editorFocusSegmentId).toBeNull();
+    await state.locateSegmentInReader(1); await flush();
+    expect(state.readerTab).toBe('read');
+
+    await state.loadFiles([file('locale.json', '{"nav":{"deep":{"leaf":"Home {name}"}},"settings":{"title":"Settings"}}')]); await flush();
+    expect(state.outlineRows.map((row: any) => row.label)).toEqual(['nav', 'settings']);
+    state.jsonViewMode = 'tree';
+    state.jsonExpandedPaths = new Set(['$']);
+    await flush();
+    expect(state.jsonTreeNodes.some((node: any) => node.key === 'leaf')).toBe(false);
+    await state.locateSegmentInReader(0); await flush();
+    expect(state.jsonExpandedPaths.has('$.nav.deep')).toBe(true);
+    expect(state.jsonTreeNodes.some((node: any) => node.key === 'leaf' && node.translatable)).toBe(true);
+
+    await state.loadFiles([file('song.lrc', '[ti:Starlight]\n[ar:Muse]\n[00:01.00]Hold you in my arms\n[06:10.00]Far away\n')]); await flush();
+    expect(state.subtitleLrcMeta).toMatchObject({title: 'Starlight', artist: 'Muse'});
+    expect(state.outlineRows).toHaveLength(2);
+    expect(state.outlineRows.filter((row: any) => row.current)).toHaveLength(1);
+    const lrcTable = walkHost(root).find(entry => entry.props['aria-label'] === '字幕时间轴翻译表格')!;
+    expect(hostText(lrcTable)).not.toContain('→ —');
+    state.subtitleViewMode = 'stacked'; await flush();
+    expect(walkHost(root).some(entry => String(entry.props.class).includes('subtitle-cue-card'))).toBe(true);
 });

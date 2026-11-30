@@ -30,9 +30,9 @@
 
 定向测试覆盖：三云协议、免费 Google/Microsoft、broker、全文调度、文档调用与槽协议。包含缺中间项、重复/缺失/乱序 RPC 编号、截断 JSON、稀疏数组、零宽空译文、重复原文、HTML 字面文本、多行、取消、恢复失败无部分缓存、再次翻译、AI 熔断及邻段缓存失效。
 
-新原生校验模块、provider 分包模块和 Microsoft transport 的 statements/branches/functions/lines 达到 100%；范围见 [coverage.json](./coverage.json)，不代表全库覆盖率。Chrome、Firefox、油猴生产构建、类型检查和 manifest 校验分别运行；本次没有升级依赖或版本号。
+新原生校验模块、provider 分包模块和 Microsoft transport 的 statements/branches/functions/lines 达到 100%；范围见 `./coverage.json`（已归档至 Git 历史），不代表全库覆盖率。Chrome、Firefox、油猴生产构建、类型检查和 manifest 校验分别运行；本次没有升级依赖或版本号。
 
-合入最新主线 Google 排队及 429 退避改动后，最终两组定向测试分别通过 1508 和 162 项；前者含 893 个源文件头断言，不能都计作翻译场景。完整范围和未验证项见 [validation.json](./validation.json)。
+合入最新主线 Google 排队及 429 退避改动后，最终两组定向测试分别通过 1508 和 162 项；前者含 893 个源文件头断言，不能都计作翻译场景。完整范围和未验证项见 `./validation.json`（已归档至 Git 历史）。
 
 油猴同依赖独立基线为最新主线 `36952b0fe` 的 1,977,788 字节。原预算仅余 1,212 字节；本次新增协议校验、恢复、实体拒收与 AI 隔离逻辑超出该余量，因此预算增加 6000 字节至 1,985,000，并继续执行原有体积与运行边界检查。最终增量见 [userscript-size.json](./userscript-size.json)。
 
@@ -40,7 +40,7 @@
 
 专用测试凭据不可用，因此 DeepL、Azure、Google Cloud 的验证采用官方结构的合成响应，不能认定三云真实鉴权、区域、计费或线上翻译质量已验收。Google 和 Microsoft 免费端点的小规模真实对照与全文快捷键使用隔离临时浏览器；结果与合成响应分别记录。
 
-最终 [browser-report.json](./browser-report.json) 的 19 项检查通过：15 项云协议合成响应、1 项六段真实 content 快捷键切换、2 项免费服务真实对照、1 项微软实体保真或明确拒收。六段页面切换译文数为 `6 → 0 → 6`，逐段核对原文与对应译文，无重复嵌套；见 [第一次翻译](./native-full-page-1-translated.png)、[恢复原文](./native-full-page-2-restored.png)、[再次翻译](./native-full-page-3-translated.png)。页面错误与清理错误均为空，窗口一直位于第二屏后台，`browserFrontmost=false`。
+最终 `./browser-report.json`（已归档至 Git 历史） 的 19 项检查通过：15 项云协议合成响应、1 项六段真实 content 快捷键切换、2 项免费服务真实对照、1 项微软实体保真或明确拒收。六段页面切换译文数为 `6 → 0 → 6`，逐段核对原文与对应译文，无重复嵌套；见 第一次翻译（`./native-full-page-1-translated.png`，已归档至 Git 历史）、恢复原文（`./native-full-page-2-restored.png`，已归档至 Git 历史）、再次翻译（`./native-full-page-3-translated.png`，已归档至 Git 历史）。页面错误与清理错误均为空，窗口一直位于第二屏后台，`browserFrontmost=false`。
 
 | 真实对照 | 源槽数 | 批量 HTTP | 顺序逐条 HTTP | 批量耗时 | 顺序逐条耗时 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -49,6 +49,6 @@
 
 这是一次小样本观测，不能据此推算持续阅读性能、在线额度或所有语言的语义质量。浏览器交互使用 Edge 的 Chrome MV3 产物；Firefox 与油猴仅完成构建和静态边界校验，没有验证各自运行时。
 
-微软免费端点的批量和逐条结果都会把本例原文 `&lt;` 改写为 `&;`。3 次无凭据公开端点诊断确认损坏发生在服务原始响应内；命名转义、数字转义、双重转义和 `textType=plain` 探测均不能可靠保真，见 [原始响应摘要](./microsoft-entity-diagnostic.json)。因此不按猜测位置修复文本：对原文实体字面值逐 token 检查保留数量，损坏结果按协议异常拒收；同预算逐段恢复仍损坏时返回失败、保留原文，拒收结果不进入缓存。这是保守失败保护，并非对上游翻译内容的自动修复。
+微软免费端点的批量和逐条结果都会把本例原文 `&lt;` 改写为 `&;`。3 次无凭据公开端点诊断确认损坏发生在服务原始响应内；命名转义、数字转义、双重转义和 `textType=plain` 探测均不能可靠保真，见 原始响应摘要（`./microsoft-entity-diagnostic.json`，已归档至 Git 历史）。因此不按猜测位置修复文本：对原文实体字面值逐 token 检查保留数量，损坏结果按协议异常拒收；同预算逐段恢复仍损坏时返回失败、保留原文，拒收结果不进入缓存。这是保守失败保护，并非对上游翻译内容的自动修复。
 
 可重现入口：`scripts/testing/run-native-batch-live-test.cjs`。必须传入生产扩展、Playwright 包目录、focus-safe helper 和证据目录；默认仅合成云响应，`--live` 增加 Google 六槽、微软普通五槽的批量与顺序逐条对照，以及微软实体保真或明确拒收检查；`--full-page` 增加六段全文翻译、恢复、再翻译。不会读取日常 profile 或用户凭据；后台正常窗口置于第二屏，校验 `browserFrontmost=false`，只清理本轮临时配置。

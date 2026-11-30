@@ -139,6 +139,19 @@ describe('内容脚本 runtime 消息协议', () => {
         createContentRuntimeMessageHandler({} as ContentScriptContext, {...state, readingAppearance: undefined})({type: 'getReadingAppearanceState'}, {}, respond);
         expect(respond).toHaveBeenLastCalledWith({status: 'disabled'});
     });
+    it('does not register extension-only reading appearance commands in the userscript', async () => {
+        vi.stubEnv('BROWSER', 'userscript');
+        try {
+            const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
+            const handle = vi.fn(), respond = vi.fn();
+            const handler = createContentRuntimeMessageHandler({} as ContentScriptContext, {
+                isSiteDisabled: () => false, updateSiteDisabled: vi.fn(), readingAppearance: {handle},
+            });
+            for (const type of ['getReadingAppearanceState', 'setReadingAppearance']) expect(handler({type}, {}, respond)).toBe(false);
+            expect(handle).not.toHaveBeenCalled();
+            expect(respond).not.toHaveBeenCalled();
+        } finally {vi.unstubAllEnvs();}
+    });
     it('状态查询与全文及恢复回执共享当前文档标识，不缓存上一个文档标识', async () => {
         const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
         const respond = vi.fn();
@@ -1034,5 +1047,19 @@ describe('userscript 当前配置页面协调消息', () => {
         });
         expect(handler({type: 'reconcileUserscriptPage'}, {}, respond)).toBe(true);
         expect(respond).toHaveBeenCalledWith({status: 'unavailable'}); expect(reconcile).not.toHaveBeenCalled();
+    });
+});
+
+describe('PDF collaboration stays in the document reader', () => {
+    it.each(['getHypothesisState', 'toggleHypothesis'])('ignores the retired webpage command %s', async type => {
+        const {createContentRuntimeMessageHandler} = await import('@/src/app/content/messageRuntime');
+        vi.stubGlobal('browser', {runtime: {id: 'owned'}});
+        const reply = vi.fn();
+        const handler = createContentRuntimeMessageHandler({} as ContentScriptContext, {
+            isSiteDisabled: () => false, updateSiteDisabled: vi.fn(),
+        });
+
+        expect(handler({type}, {id: 'owned'}, reply)).toBe(false);
+        expect(reply).not.toHaveBeenCalled();
     });
 });

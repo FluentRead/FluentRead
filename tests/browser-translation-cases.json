@@ -1,21 +1,137 @@
 {
-  "openai-community-hot": {
-    "url": "https://community.openai.com/hot",
-    "hoverSelector": ".topic-list-item .link-top-line",
-    "requiredSelectors": [".topic-list-item .link-top-line"],
-    "coverageRules": [
-      {"name": "topic-titles", "selector": ".topic-list-item .link-top-line", "kind": "content", "minInitial": 3}
+  "inco-blog-splash": {
+    "url": "https://inco.ai/blog/splash/",
+    "hoverSelector": "main#content > .post-page > header.post-head > p.post-dek",
+    "requiredSelectors": [
+      "main#content > .post-page > header.post-head > p.post-dek",
+      "header.post-head > h1.post-title",
+      "article.prose > p:first-of-type"
     ],
-    "forbiddenSelectors": [".discourse-tags", ".discourse-tag", "h1.sr-only"],
-    "dynamicForbiddenSelectors": [".discourse-tags", ".discourse-tag"],
-    "interactionSelectors": [".topic-list-item a.title[href]", ".discourse-tag[href]"],
+    "coverageRules": [
+      {"name": "article-summary", "selector": "main#content > .post-page > header.post-head > p.post-dek", "kind": "content", "minInitial": 1, "sourcePartition": {"excludeSelectors": []}},
+      {"name": "article-title", "selector": "header.post-head > h1.post-title", "kind": "heading", "minInitial": 1},
+      {"name": "first-body-paragraph", "selector": "article.prose > p:first-of-type", "kind": "content", "minInitial": 1}
+    ],
+    "forbiddenSelectors": ["header.nav", "header.post-head time", "article.prose pre"],
+    "interactionSelectors": ["header.post-head a.post-back[href='/blog/']", "article.prose > p:first-of-type a[href]"],
     "modes": ["hover", "full"],
     "tier": "required",
     "fullPageScope": "initial-corpus",
     "hoverHotkey": "Control",
     "fullPageHotkey": "Alt+T",
     "service": "freeTranslation",
-    "notes": "OpenAI community hot list: initial loaded topic titles translate while Discourse tag groups, tag names, separators and native hrefs stay unchanged. The visually hidden screen-reader H1 is guard-only; visible topic headings use role=heading spans. Shared tag guards also apply without site adapters and in all-node mode; those contracts have separate offline and authored browser fixtures. Controlled-provider acceptance does not measure translation quality."
+    "notes": "The article summary is a paragraph inside the article header. Check its complete source, repeated translation and restoration, and guard the site header, publication date, command blocks and links."
+  },
+  "llamaperf-mac-m5": {
+    "url": "https://llamaperf.com/mac/m5?utm_source=chatgpt.com",
+    "hoverSelector": "#main-content > div > header:has(> h1) > p",
+    "hoverTargets": [
+      {"name": "page-title", "selector": "#main-content > div > header > h1"},
+      {"name": "mac-introduction", "selector": "#main-content > div > header:has(> h1) > p", "index": 0, "sourcePartition": {"excludeSelectors": []}},
+      {"name": "configuration-counts", "selector": "#main-content > div > header:has(> h1) > p", "index": 1, "sourcePartition": {"excludeSelectors": []}},
+      {"name": "benchmark-summary", "selector": "#main-content > div > header:has(> h1) > div > p", "sourcePartition": {"excludeSelectors": []}}
+    ],
+    "requiredSelectors": [
+      "#main-content > div > header > h1",
+      "#main-content > div > header:has(> h1) > p",
+      "#main-content > div > header:has(> h1) > div > p"
+    ],
+    "coverageRules": [
+      {"name": "page-title", "selector": "#main-content > div > header > h1", "kind": "heading", "minInitial": 1},
+      {"name": "mac-introduction-and-counts", "selector": "#main-content > div > header:has(> h1) > p", "kind": "content", "minInitial": 2, "sourcePartition": {"excludeSelectors": []}},
+      {"name": "benchmark-summary", "selector": "#main-content > div > header:has(> h1) > div > p", "kind": "content", "minInitial": 1, "sourcePartition": {"excludeSelectors": []}}
+    ],
+    "forbiddenSelectors": ["body > header nav[aria-label='Primary']", "#main-content > div > header:has(> h1) > div > ul"],
+    "interactionSelectors": ["#main-content > div > header:has(> h1) > div > ul a[href]", "body > header a[href='/login']"],
+    "modes": ["hover", "full"],
+    "tier": "required",
+    "fullPageScope": "initial-corpus",
+    "hoverHotkey": "Control",
+    "fullPageHotkey": "Alt+T",
+    "service": "freeTranslation",
+    "notes": "Mac overview places its introduction, configuration/report counts and dated benchmark summary inside header. Verify all three complete paragraphs, including Next.js comment-split text, while retaining benchmark cards and top-level navigation. Controlled-provider runs verify source transport, hover/full restoration and repeated translation; live provider quality is separate."
+  },
+  "jetbrains-idea-whatsnew": {
+    "url": "https://www.jetbrains.com/idea/whatsnew/2026-3/",
+    "prepareScrollSelector": "#agents-models-subscriptions > header h3",
+    "prepareDismissiblePromotion": {
+      "dialogSelector": "#ch2-dialog[role='dialog'][aria-modal='true']",
+      "buttonSelector": "#ch2-dialog a.ch2-dialog-close-btn[data-action='dismiss']",
+      "contentSelector": "#agents-models-subscriptions",
+      "waitForDialogMs": 10000
+    },
+    "hoverSelector": "#agents-models-subscriptions > header .whatsnew-feature-block__content p",
+    "hoverTargets": [
+      {"name": "compatible-agents", "selector": "#agents-models-subscriptions > header .whatsnew-feature-block__content p", "index": 0},
+      {"name": "existing-subscriptions", "selector": "#agents-models-subscriptions > header .whatsnew-feature-block__content p", "index": 1},
+      {"name": "free-junie-lite", "selector": "#agents-models-subscriptions > header .whatsnew-feature-block__content p", "index": 2},
+      {"name": "feature-title", "selector": "#agents-models-subscriptions > header h3"}
+    ],
+    "requiredSelectors": ["#agents-models-subscriptions > header h3", "#agents-models-subscriptions > header .whatsnew-feature-block__content p"],
+    "coverageRules": [
+      {"name": "feature-title", "selector": "#agents-models-subscriptions > header h3", "kind": "heading", "minInitial": 1},
+      {"name": "feature-prose", "selector": "#agents-models-subscriptions > header .whatsnew-feature-block__content p", "kind": "content", "minInitial": 3, "sourcePartition": {"excludeSelectors": []}}
+    ],
+    "forbiddenSelectors": ["#agents-models-subscriptions button[data-test='next-button']"],
+    "interactionSelectors": ["#agents-models-subscriptions p a[href='/acp/']", "#agents-models-subscriptions p a[href='https://junie.jetbrains.com/']", "#agents-models-subscriptions button[data-test='next-button']"],
+    "modes": ["hover", "full"],
+    "tier": "required",
+    "fullPageScope": "initial-corpus",
+    "hoverHotkey": "Control",
+    "fullPageHotkey": "Alt+T",
+    "service": "freeTranslation",
+    "notes": "Pinned version of the reported What's New page. Verify the three feature paragraphs inside an article header, the adjacent heading, inline link destinations, and the media carousel control. Controlled-provider runs verify complete source transport and restoration."
+  },
+  "englio-article": {
+    "url": "https://englio.ai/article/89a4209f-974a-4d66-ac21-939da26ed7a2",
+    "hoverSelector": "main p[data-article-start]:has(> span[data-word-pos])",
+    "hoverTargets": [
+      {"name": "article", "selector": "main p[data-article-start]:has(> span[data-word-pos])", "sourcePartition": {"excludeSelectors": []}},
+      {"name": "title", "selector": "main h1", "sourcePartition": {"excludeSelectors": []}}
+    ],
+    "requiredSelectors": ["main h1", "main p[data-article-start]:has(> span[data-word-pos])"],
+    "coverageRules": [
+      {"name": "article-title", "selector": "main h1", "kind": "heading", "minInitial": 1, "sourcePartition": {"excludeSelectors": []}},
+      {"name": "complete-word-segmented-article", "selector": "main p[data-article-start]:has(> span[data-word-pos])", "kind": "content", "minInitial": 1, "sourcePartition": {"excludeSelectors": []}}
+    ],
+    "forbiddenSelectors": ["main button[role='switch']", "main button[title='查看译文']", "header nav"],
+    "interactionSelectors": ["header a[href]", "main button[role='switch']"],
+    "modes": ["hover", "full"],
+    "tier": "required",
+    "fullPageScope": "finite-page",
+    "hoverHotkey": "Control",
+    "fullPageHotkey": "Alt+T",
+    "service": "freeTranslation",
+    "notes": "Native article renders one paragraph containing 1,345 word spans and 1,345 separators. Require every source Text in that paragraph, its title, two translation/restoration cycles, and native switch/navigation preservation. The source lang=zh-CN describes the Chinese interface, not the English article. Controlled-provider runs verify complete source transport and DOM behavior; online translation quality is separate."
+  },
+  "openai-community-hot": {
+    "url": "https://community.openai.com/hot",
+    "hoverSelector": ".topic-list-item .link-top-line",
+    "hoverTargets": [
+      {"name": "topic-title", "selector": ".topic-list-item .link-top-line"},
+      {"name": "pinned-excerpt", "selector": ".topic-list-item .topic-excerpt"}
+    ],
+    "requiredSelectors": [".topic-list-item .link-top-line", ".topic-list-item .topic-excerpt"],
+    "coverageRules": [
+      {"name": "topic-titles", "selector": ".topic-list-item .link-top-line", "kind": "content", "minInitial": 3},
+      {"name": "pinned-excerpts", "selector": ".topic-list-item .topic-excerpt", "kind": "content", "minInitial": 1}
+    ],
+    "forbiddenSelectors": [
+      ".d-header", ".sidebar-container", ".list-controls", ".topic-list > thead",
+      ".topic-list-item .link-bottom-line", ".topic-list-item > td.activity",
+      ".discourse-tags", ".discourse-tag", "h1.sr-only"
+    ],
+    "dynamicForbiddenSelectors": [
+      ".topic-list-item .link-bottom-line", ".topic-list-item > td.activity", ".discourse-tags", ".discourse-tag"
+    ],
+    "interactionSelectors": [".topic-list-item a.title[href]", ".topic-list-item a.topic-excerpt[href]", ".badge-category__wrapper[href]", ".discourse-tag[href]", ".list-controls summary", "#navigation-bar a[href]"],
+    "modes": ["hover", "full"],
+    "tier": "required",
+    "fullPageScope": "initial-corpus",
+    "hoverHotkey": "Control",
+    "fullPageHotkey": "Alt+T",
+    "service": "freeTranslation",
+    "notes": "OpenAI community hot list: topic titles and pinned excerpts translate while native navigation, filters, table headings, category badges such as API, topic tags and activity dates retain their text and structure. The visually hidden screen-reader H1 is guard-only. Controlled-provider acceptance does not measure translation quality."
   },
   "microsoft-learn-translator-v3": {
     "url": "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/translate",
@@ -182,6 +298,27 @@
     "hoverHotkey": "Control",
     "fullPageHotkey": "Alt+T",
     "service": "freeTranslation"
+  },
+  "github-repository-identities": {
+    "url": "https://github.com/Niko1221/Strata/pulls",
+    "hoverSelector": "main [data-listview-component='items-list'] > li:first-child h3:has(a[data-testid='listitem-title-link'])",
+    "hoverTargets": [
+      {"name": "pr-title", "selector": "main [data-listview-component='items-list'] > li:first-child h3:has(a[data-testid='listitem-title-link'])", "sourcePartition": {"excludeSelectors": []}}
+    ],
+    "requiredSelectors": ["main [data-listview-component='items-list'] > li:first-child h3:has(a[data-testid='listitem-title-link'])"],
+    "coverageRules": [
+      {"name": "pr-title", "selector": "main [data-listview-component='items-list'] > li:first-child h3:has(a[data-testid='listitem-title-link'])", "kind": "content", "minInitial": 1, "sourcePartition": {"excludeSelectors": []}}
+    ],
+    "forbiddenSelectors": ["header nav[data-component='Breadcrumbs'] a[data-component='Breadcrumbs.Item'][href]", "main a[data-testid='author-filter-link']"],
+    "interactionSelectors": ["header nav[data-component='Breadcrumbs'] a[data-component='Breadcrumbs.Item'][href]", "main a[data-testid='author-filter-link']"],
+    "modes": ["hover", "full"],
+    "tier": "quarantine",
+    "quarantineReason": "Live hover passes, but strict full-page source-owner checks fail when GitHub remounts the native title. Generic H1 coverage also does not recognize its in-place UI translation in detect-all-nodes mode. Retain this case for explicit investigation; saved native-DOM replay passes the reported identity and PR-title restore/retranslate checks.",
+    "fullPageScope": "initial-corpus",
+    "hoverHotkey": "Control",
+    "fullPageHotkey": "Alt+T",
+    "service": "freeTranslation",
+    "notes": "Preserve the native repository owner, repository breadcrumb links and PR author names while translating the first pull request title. Run with --include-quarantine --controlled-provider; the title is not pinned because this is the live pull request list. Detect-all-nodes configuration must be verified separately from the default content scope."
   },
   "github-project-pr": {
     "url": "https://github.com/FluentRead/FluentRead/pull/243",

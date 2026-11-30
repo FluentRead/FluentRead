@@ -1,102 +1,122 @@
-# Image translation
+# Image & manga translation
 
-Read translations over a webpage image, or open its text panel to compare and copy the recognized text.
+Recognize text in webpage images and comics locally in your browser, cleanly restore the background, and render translations directly onto the image—plus inspect or copy full text in a dedicated side panel.
 
 <GuideVisual kind="image" en />
 
+<DocDiagram kind="image-pipeline" en />
 
-Recognized text that remains unchanged, including brand names, target-language text and missing translations, also participates in protection. If a neighboring translation would erase or draw over that text, FluentRead preserves it and offers the withheld translation in the text panel. When no translation can be safely drawn on an ordinary image, the page keeps its original image. This protection does not cover unrecognized text or unknown artwork.
+## Translate a single image
 
-## Translate one image
+1. Open **Settings → Image & manga translation**, enable **Webpage image translation**, and confirm source language, target language, and provider.
+2. Hover over an image for ~0.6 seconds and click the bottom-left translate icon (or right-click and choose **Translate image**).
+3. On first use, prepare local OCR assets when prompted. Afterward, toggle **Original / Translated** anytime, or open **Text → Compare original** to read and copy full results.
 
-1. In **Settings → Image/manga translation**, enable webpage image translation and check the source language, target language, and service.
-2. Hover over an image for about 0.6 seconds, then click its lower-left translation icon. You can also use the image context menu.
-3. Prepare recognition resources when prompted on first use. Once finished, switch between original and translated images, or open **Text → Compare original** to check recognition, read long translations, and copy text.
+### Helpful interactions
 
-Choose **Cancel** to stop processing; downloaded resources remain available. The text panel helps when a translation is long or the image is small. Controls hide when you leave the image and return when you hover over it.
-
-Press **Escape** inside the text panel to close it and return to an available entry. Focus stays elsewhere if you have already moved to another page control. Copy feedback follows the current view and latest operation; if copying fails, select the text and copy it manually.
-
-Recognized decomposed Hangul, extended Han characters, and their variation selectors keep their original text form. Layout avoids splitting combining characters and emoji. Complex unbroken words may still require smaller text in older browsers; use the text panel to read them.
-
-The default **PaddleOCR (standard model)** prepares about **30 MB** on the first translation and shares its resources with manga. **Tesseract (lightweight model)** uses packs for the selected source language. Changing recognition engines makes the next translation recognize the image again; selecting an engine alone does not start a download.
-
-PaddleOCR automatically enhances recognition contrast for some colored text on light backgrounds and bright text on dark backgrounds, without another model download. Very faint, thin lettering and complex backgrounds can still lose text; check the original or text panel.
+- **Reuse in lightboxes:** Clicking a translated image to open a full-size viewer reuses the existing translated image without re-running OCR or translation.
+- **Cancel & compare:** Canceling keeps already-downloaded models. For dense text or tiny images, open the text panel (`Esc` closes it cleanly).
+- **Animated images:** Animated images generate a static translated frame; switch back to **Original** anytime to resume playback.
 
 ## Continuous manga translation
 
-1. Enable **Continuous manga translation** in the same settings, then open a supported reader such as MANGA Plus or a Pixiv artwork reader.
-2. Click the manga button. If resources are missing, confirm preparation; choosing Later or closing the prompt starts no download.
-3. Visible pages translate first. Scroll to translate more pages, click the manga button again to show originals and pause, and click again to resume.
+1. Enable **Continuous manga translation** in the same settings page and open a supported reader such as **MANGA Plus**, **Pixiv**, or a custom self-hosted local/LAN reader rule (including explicit ports on `localhost` or private LAN hosts).
+2. Click the manga button on the page; confirm **Prepare resources & start** if models are missing (choosing Later starts no download).
+3. Visible pages translate first, and scrolling automatically continues through the chapter:
+   - **Live progress:** Both the manga launcher and floating ball display live translated page counts, prefetch status, and error counts.
+   - **Quick original comparison:** Press and hold **Hold to compare original** beside the launcher to peek at the original without pausing prefetch, or hover the corner of a translated page to toggle **Original image** / **Translate again**. Click the manga button again to pause the chapter and show all originals.
+   - **Prefetch control:** Prefetches the next **3 loaded pages** by default (configurable from **0–5**; `0` translates visible pages only).
 
-After starting, expand the controls next to the manga button and choose **View manga text**. Select a visible page or long-image segment to read, compare, or copy its completed text. Click the entry again to close it. Mixed images, canvases, and background images follow document order. Numbers identify the current visible candidates, not chapter page numbers.
+### Manga text panel
 
-The panel reads existing results without starting recognition or translation. It reports when a page is still processing, a result has been released, or content is too large to display; return to the page and check again. A long-image segment may include text from adjacent segments. Canvas text comes from the latest completed translation snapshot and may not reflect later changes to the canvas.
+Expand **View manga text** beside the manga launcher to read, search, and copy completed text for visible pages or long-image segments:
 
-By default, FluentRead prepares the next **3 images** already loaded by the website. Choose **0–5** in settings; 0 translates visible pages only. More upcoming pages use more device resources and translation requests. It does not load an entire chapter or the next chapter for you.
+- Automatically opens when only a single visible candidate exists, with in-panel search, previous/next page switching, and per-line copy.
+- Reads only existing snapshots and never triggers fresh OCR or translation.
+- When a translation is held back to protect original brands, numbers, or artwork, an **Unpainted translations** filter badge appears so you can jump directly to those entries; **Copy current** copies the filtered view while **Copy all** copies the entire selected page.
 
-Failed pages keep their originals while other pages continue. Switch to originals and back to retry. Changing chapters, leaving the page, or disabling manga translation stops old work. Image translation and floating-button switches are independent of manga; adjust its separate entry under **Standalone manga button**.
+::: tip Supported readers & area manga mode
+Search **Supported websites** in settings to check each reader’s mode: some support continuous translation while others use **Area manga translation** (drag to select visible regions). On unlisted sites, use single-image or [Area translation](/en/guide/area-translation).
+:::
 
-When the original background opacity can be established, transparent cutouts are protected. Text flows around them inside the original text box, preserving its size and whole words where possible. Less available space can still require smaller text; open the text panel to read the full translation. Very complex cutouts or a fully blocked text area leave the original page with an error message.
+## OCR engines & local backend
 
-Search **Supported websites** by name or domain and check the reader type. Some support continuous translation; others offer **Select manga area to translate**, which requires area translation and a drag over visible artwork. Listing a site does not verify every chapter. Login, paid, and protected content still depends on what the website can display. Elsewhere, try a single image or [area translation](/en/guide/area-translation).
+| Component / Option | Size & Role | When it is used |
+| --- | --- | --- |
+| **PaddleOCR (Default standard)** | ~**30 MB**, shared by images & manga | Everyday horizontal text, comic speech bubbles, and colored text |
+| **Tesseract (Lightweight)** | Per-language packs on demand | Automatically used for single images when source is set to **Russian, Korean, Arabic, or Hebrew**; also supports vertical Japanese |
+| **LaMa Inpainting** | ~**197 MB** (manga complex backgrounds) | Cleanly removes text over screentones, gradients, and illustrations; not loaded for single-image mode |
+| **Local processing backend** | **Auto** (WebGPU / WASM) or **CPU (WASM)** | Switch to **CPU (WASM)** if GPU inference causes browser stutter; check active backend under **OCR resources → Runtime info** |
+
+## Are images uploaded?
+
+**No.** Text recognition (OCR) and background inpainting run entirely on your device. Only the extracted text is sent to your chosen translation provider; image pixels never accompany text translation requests. Internet access is needed only for initial model downloads and online translation providers. See [Privacy policy](/en/guide/privacy).
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| No icon on an image | Avatars, icons, emojis, and small thumbnails are skipped; try right-click translation, open the full-size image, or use [Area translation](/en/guide/area-translation) |
+| Inaccurate OCR | Verify the source language and use a higher-resolution source; check names, numbers, and stylized fonts in the text panel |
+| Single manga page failed | Failed pages keep their original image while others continue; hover to click **Translate again** or toggle off and back on |
+| Local model error | Use **Adjust local model** or **Switch image provider**—FluentRead never silently reroutes local tasks to cloud providers |
+| No response after extension update | Refresh the webpage and retry |
 
 <details class="guide-details">
-<summary>Manga recognition, resources, and caching</summary>
+<summary>Typography, protection, inpainting & OCR optimization details</summary>
 
-### Download manga models
+### Original protection & safe fallback painting
 
-Manga normally uses local PaddleOCR, with LaMa to repair lettering on complex backgrounds. Recognition needs about **30 MB** and repair about **197 MB**. Single-image PaddleOCR does not load the manga repair model. For Russian or Korean manga, explicitly select the source language to use its language pack; the automatic manga model does not contain these scripts.
+- Recognized brand names, text already in the target language, standalone times/dates/currencies/percentages, and transparent manga cutouts are protected from being overwritten; unpaintable translations remain fully readable in the text panel.
+- When horizontal manga bubbles conflict with protected originals, FluentRead can paint the complete translation into verified clean white space inside the same closed bubble without re-running OCR or translation.
 
-View resource status under **Image/manga translation → Recognition resources**. Expand download management to remove resources or import existing files. Failed connections or checks retry automatically. Complete files are kept and only missing files are downloaded; an incomplete individual file must restart. Imports must match the required names, sizes, and integrity checks and stay on your device.
+### Fonts, line wrapping & layout balance
 
-Once resources are present, recognition and background repair can work offline; text translation still depends on your service. Clearing models does not remove translation settings or other language packs.
+- Uses device fonts matched to the target language’s glyph metrics, with a bundled fallback font covering 305 extended CJK ideographs and 485 variant mappings (including JIS X 0213) without extra downloads.
+- Prevents orphaned punctuation, preserves grapheme clusters and emojis, balances short final lines, respects RTL paragraph direction for Arabic/Hebrew, groups Japanese furigana with its base text, follows slight tilt angles on photos, and preserves 90° rotated spine/sidebar Latin labels when verified.
 
-Nearby completed pages can reuse cached results. Distant pages or released caches may need processing again. Changed images, languages, services, or recognition engines invalidate old results. Switching tabs pauses the start of new page tasks until you return. Complex pages and first-time preparation can still take time.
+### Background restoration & inpainting
 
-Small or decorative text, names, tilted lettering, and background repairs can be wrong. Switch to originals to check. Local manga models use browser-extension capabilities; the userscript version is limited.
+- Solid and smooth-gradient backgrounds restore original backdrop and text colors directly to minimize inpainting color shift; lined paper, diagonal edges, and small ornaments are preserved when supported by pixel evidence.
+- Optional text segmentation resources can clean strokes extending beyond tight OCR boxes on solid backgrounds. Complex textures or semi-transparent overlays may still leave traces—toggle back to Original anytime.
+
+### Contrast, spacing & context
+
+- Automatically boosts contrast on colored/dark-background text, restores missing spaces in tightly cropped English labels (e.g., `ROUTEC4` → `ROUTE C4`), and avoids mistaking highlights or textures for text.
+- With **AI context** enabled on a prompt-capable AI provider, each region sees up to two preceding and two following text blocks from the same image (no extra summary call); Google native batching shares context across up to four aligned sentences.
+- Transformed CSS images (rotated, scaled, mirrored) inherit native webpage transforms; unsupported clipping/fixed-rotated layouts keep the original image and direct you to the text panel.
 
 </details>
 
-## Missing controls or failed translations
-
-- **No icon:** avatars, icons, emoji, video previews, and small images are usually skipped. Use the context menu or open a clear original. A viewer or menu covering an image temporarily hides its controls.
-- **Incorrect recognition:** check the source language and use a clear original. Complex tables, decorative fonts, and vertical text outside Japanese are harder to recognize. Check names, numbers, and units.
-- **Recognition fails:** retry as prompted. Failed manga pages retain their originals; switch to originals and back to retry.
-- **Translation fails:** retry as prompted or change the image translation service. After an extension update or reload, refresh the webpage first.
-- **A local model fails:** use **Adjust local model** to check resources and supported languages, or **Change image translation service**. Return to the image and retry after making changes. Text is not automatically sent to an online service instead.
-
-Supported numeric formats recognized as separate lines, including some times, dates, amounts and percentages, remain in the original image and are not sent individually for translation. If nearby translated text would cover one, that text is available in the text panel instead. Protection depends on recognition and format: missed or incorrect recognition, some low-confidence results, and numbers mixed into text lines may not be protected. Check the original. If numeric regions cannot be located reliably, processing reports an error and keeps the original image. URLs, version numbers, and similar identifiers may also remain unchanged. You can still read and copy recognized text when nothing needs translating. Animated images produce a static translation; switch back to see the animation. Repairs may leave visible marks, and the original can always be restored.
-
 <details class="guide-details">
-<summary>Source language and language packs</summary>
+<summary>Manga resources, offline import & caching</summary>
 
-## Choose the source language
+### Manga resources
 
-Source and target languages are shared with webpage and area translation. Images and manga share the service chosen here. Fixed settings examples only preview the appearance; they run no recognition and send no translation requests.
-
-Tesseract's **Automatic detection** prepares Simplified Chinese, Traditional Chinese, English, and Japanese by default. For other languages, select the source language explicitly and download its pack. Choosing English for an English-only image can reduce waiting. Japanese supports horizontal and vertical text.
-
-Each language pack shows its own download progress. Leaving settings does not stop downloads. Completed packs remain if another fails; retry only missing packs. Removed packs need downloading again before use.
+Manage downloads, clear storage, or import verified model files offline under **Image & manga translation → OCR resources**. Interrupted downloads resume missing files automatically. Once models are cached, OCR and inpainting run offline (text translation still depends on your chosen provider). Continuous manga uses browser-extension local models and is limited in userscripts.
 
 </details>
 
 <details class="guide-details">
-<summary>Cross-origin images</summary>
+<summary>Source languages & Tesseract language packs</summary>
 
-## Cross-origin images
+### Source language settings
 
-Public HTTPS images usually work. When the webpage cannot read an image, the extension verifies the current image and retrieves it without login credentials. For Pixiv, only its request for the current image temporarily includes the required site referrer; no login cookies are sent.
-
-Images requiring login, redirecting, or coming from local or intranet sources may be unreadable. Files over 16 MiB, access refusals, and non-image content show a specific reason. Try area translation on visible text.
+Source and target languages are shared with webpage and area translation; single images and manga share the image provider. Tesseract **Auto-detect** prepares Simplified Chinese, Traditional Chinese, English, and Japanese packs by default; choose explicit languages for other scripts. Downloads continue in the background if you leave settings.
 
 </details>
 
-## What gets sent?
+<details class="guide-details">
+<summary>Cross-origin & restricted images</summary>
 
-Recognition and background repair happen locally. Recognized text goes to the selected translation service; image pixels are not uploaded with text translation requests. Initial resource downloads need a connection. See [Data & privacy](/en/guide/privacy).
+### Cross-origin images
+
+Public HTTPS images are handled automatically; when canvas reads are blocked by CORS, FluentRead fetches credential-free image bytes (sending only the required origin header for Pixiv, never login cookies). Login-walled, private-network, or >**16 MiB** images show the specific reason—use [Area translation](/en/guide/area-translation) instead.
+
+</details>
 
 ## Related guides
 
 - [Area translation](/en/guide/area-translation)
-- [Troubleshooting](/en/guide/faq)
+- [Translation providers](/en/config/translation-engines)
+- [Troubleshooting & FAQ](/en/guide/faq)

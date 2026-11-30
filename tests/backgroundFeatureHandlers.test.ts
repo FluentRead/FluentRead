@@ -85,9 +85,35 @@ describe('后台 feature handlers', () => {
                     await options.handle({type: 'openOptionsPage', section: 'settings-services', service});
                     expect(create).toHaveBeenLastCalledWith({url: `chrome-extension://fixture/options.html?service=${encodeURIComponent(service)}#settings-services`});
                 }
-                await options.handle({type: 'openOptionsPage', section: 'settings-interface', target: 'video-sentence-learning-appearance'});
-                expect(create).toHaveBeenLastCalledWith({url: 'chrome-extension://fixture/options.html?target=video-sentence-learning-appearance#settings-interface'});
+                await options.handle({type: 'openOptionsPage', section: 'settings-video', target: 'video-sentence-learning-appearance'});
+                expect(create).toHaveBeenLastCalledWith({url: 'chrome-extension://fixture/options.html?target=video-sentence-learning-appearance#settings-video'});
             }
+            const handlers = createPopupNavigationHandlers();
+            const openDocument = handlers[3];
+            const openSidepanel = handlers[4];
+            await expect(openDocument.handle({type: 'openDocumentWorkspace'}, {sender: {id: 'fixture', tab: {windowId: 9}}})).resolves.toEqual({success: true});
+            expect(create).toHaveBeenLastCalledWith({url: 'chrome-extension://fixture/document.html', windowId: 9});
+            await expect(openDocument.handle({type: 'openDocumentWorkspace'}, {sender: {id: 'fixture'}})).resolves.toEqual({success: true});
+            expect(create).toHaveBeenLastCalledWith({url: 'chrome-extension://fixture/document.html'});
+
+            const chromeOpen = vi.fn(async () => undefined);
+            vi.stubGlobal('chrome', {sidePanel: {open: chromeOpen}});
+            await expect(openSidepanel.handle({type: 'openTranslationSidepanel'}, {sender: {id: 'fixture', tab: {id: 3, windowId: 9}}})).resolves.toEqual({success: true});
+            expect(chromeOpen).toHaveBeenLastCalledWith({tabId: 3});
+            await expect(openSidepanel.handle({type: 'openTranslationSidepanel'}, {sender: {id: 'fixture', tab: {windowId: 9}}})).resolves.toEqual({success: true});
+            expect(chromeOpen).toHaveBeenLastCalledWith({windowId: 9});
+            await expect(openSidepanel.handle({type: 'openTranslationSidepanel'}, {sender: {id: 'fixture'}})).resolves.toEqual({success: true});
+            vi.stubGlobal('chrome', undefined);
+
+            const sidebarOpen = vi.fn(async () => undefined);
+            (globalThis as any).browser.sidebarAction = {open: sidebarOpen};
+            await expect(openSidepanel.handle({type: 'openTranslationSidepanel'}, {sender: {id: 'fixture'}})).resolves.toEqual({success: true});
+            expect(sidebarOpen).toHaveBeenCalledOnce();
+
+            delete (globalThis as any).browser.sidebarAction;
+            await expect(openSidepanel.handle({type: 'openTranslationSidepanel'}, {sender: {id: 'fixture'}})).resolves.toEqual({success: true});
+            expect(create).toHaveBeenLastCalledWith({url: 'chrome-extension://fixture/options.html#settings-translation-center'});
+
             expect(openOptionsPage).toHaveBeenCalledTimes(2);
             getManifest.mockReturnValueOnce({} as never);
             expect(() => createPopupNavigationHandlers()).toThrow('未配置扩展快捷面板');
@@ -420,7 +446,8 @@ describe('后台 feature handlers', () => {
             image: 'data:image/png;base64,AA==',
             selection,
         }, {})).resolves.toEqual({success: true, image: 'data:image/png;base64,BB==', lines: []});
-        expect(events).toEqual(['assert:auto', 'translate:auto:']);
+        expect(events).toEqual(['translate:auto:']);
+        expect(assertLanguagesDownloaded).not.toHaveBeenCalled();
         expect(translateArea).toHaveBeenCalledWith(
             'data:image/png;base64,AA==',
             'auto',
@@ -487,7 +514,7 @@ describe('后台 feature handlers', () => {
             selection: {left: 0, top: 0, width: 20, height: 20, viewportWidth: 100, viewportHeight: 100},
             requestId: 'area-separate', timeoutMs: 5_000, title: 'Page',
         }, context);
-        expect(events).toEqual(['snapshot', 'languages', 'recognizing', 'ocr', 'translating']);
+        expect(events).toEqual(['snapshot', 'recognizing', 'ocr', 'translating']);
         expect(prepareTextTranslation).toHaveBeenCalledWith('en', 'Page', context);
         expect(translateText).toHaveBeenCalledWith(recognized, expect.objectContaining({requestId: 'area-separate'}));
         expect(result).toEqual({success: true, ...recognized, sourceText: 'Hello', translatedText: '你好'});
@@ -528,16 +555,16 @@ describe('后台 feature handlers', () => {
         await Promise.resolve();
     });
 
-    it('区域翻译在语言包等待期间取消后不会进入 Offscreen', async () => {
-        let releaseLanguages!: () => void;
-        const assertLanguagesDownloaded = vi.fn(() => new Promise<void>(resolve => {
-            releaseLanguages = resolve;
+    it('区域翻译在路由等待期间取消后不会进入 Offscreen', async () => {
+        let releaseRoute!: () => void;
+        const prepareVisionRoute = vi.fn(() => () => new Promise<{mode: 'ocr'}>(resolve => {
+            releaseRoute = () => resolve({mode: 'ocr'});
         }));
         const translateArea = vi.fn(async () => ({image: 'translated', lines: []}));
         const [, translateHandler, cancelHandler] = createAreaTranslationBackgroundHandlers({
             captureVisibleTab: vi.fn(async () => 'unused'),
             getDefaultSourceLanguage: () => 'auto',
-            assertLanguagesDownloaded,
+            prepareVisionRoute,
             translateArea,
         });
         const pending = translateHandler.handle({
@@ -547,11 +574,11 @@ describe('后台 feature handlers', () => {
             requestId: 'area-language-wait',
             timeoutMs: 5_000,
         }, {});
-        await vi.waitFor(() => expect(assertLanguagesDownloaded).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(releaseRoute).toBeDefined());
 
         await cancelHandler.handle({type: AREA_CANCEL_MESSAGE_TYPE, requestId: 'area-language-wait'}, {});
         await expect(pending).rejects.toMatchObject({name: 'AbortError'});
-        releaseLanguages();
+        releaseRoute();
         await Promise.resolve();
         await Promise.resolve();
         expect(translateArea).not.toHaveBeenCalled();
@@ -835,11 +862,15 @@ describe('后台 feature handlers', () => {
         } finally {vi.useRealTimers();}
     });
 
-    it('整图翻译在语言包等待期间取消后不进入 Offscreen', async () => {
-        const languageWaits: Array<() => void> = [];
+    it('整图翻译在途取消会中止信号并跳过 Tesseract 语言包预检', async () => {
+        let resolveTranslate!: (value: unknown) => void;
+        let signal!: AbortSignal;
         const dependencies = {
-            assertLanguagesDownloaded: vi.fn(() => new Promise<void>(resolve => languageWaits.push(resolve))),
-            translateImage: vi.fn(async () => ({image: 'translated', lines: []})),
+            assertLanguagesDownloaded: vi.fn(async () => undefined),
+            translateImage: vi.fn((_image: string, _lang: string, _title: string, options: {signal: AbortSignal}) => {
+                signal = options.signal;
+                return new Promise(resolve => {resolveTranslate = resolve;});
+            }),
             fetchImage: vi.fn(async () => 'data:image/png;base64,remote'),
             translateTexts: vi.fn(async () => []),
             getTranslationService: vi.fn(() => 'microsoft'),
@@ -856,16 +887,16 @@ describe('后台 feature handlers', () => {
             requestId: 'translate-language-wait',
             timeoutMs: 5_000,
         });
-        await vi.waitFor(() => expect(languageWaits).toHaveLength(1));
+        await vi.waitFor(() => expect(dependencies.translateImage).toHaveBeenCalledOnce());
+        expect(dependencies.assertLanguagesDownloaded).not.toHaveBeenCalled();
         await find(IMAGE_CANCEL_MESSAGE_TYPE).handle({
             type: IMAGE_CANCEL_MESSAGE_TYPE,
             requestId: 'translate-language-wait',
         });
+        expect(signal.aborted).toBe(true);
         await expect(translated).rejects.toMatchObject({name: 'AbortError'});
-        languageWaits.shift()?.();
+        resolveTranslate({image: 'translated', lines: []});
         await Promise.resolve();
-        await Promise.resolve();
-        expect(dependencies.translateImage).not.toHaveBeenCalled();
     });
 
     it('Offscreen 文字翻译取消会中止同所有权的 broker 请求并忽略迟到结果', async () => {
@@ -1040,9 +1071,9 @@ describe('后台 feature handlers', () => {
             translations: ['译:first', '译:second', '译:third'],
         });
         expect(translateTexts.mock.calls.map(([request]) => request)).toEqual([
-            {origin: 'first', context: 'Page', pageContext: '', useCache: true, serviceOverride: 'google', requestTimeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS},
-            {origin: 'second', context: 'Page', pageContext: '', useCache: true, serviceOverride: 'google', requestTimeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS},
-            {origin: 'third', context: 'Page', pageContext: '', useCache: true, serviceOverride: 'google', requestTimeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS},
+            {origin: 'first', context: 'Page\nOther text from the same image (reference only):\nsecond\nthird', pageContext: '', useCache: true, serviceOverride: 'google', requestTimeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS},
+            {origin: 'second', context: 'Page\nOther text from the same image (reference only):\nfirst\nthird', pageContext: '', useCache: true, serviceOverride: 'google', requestTimeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS},
+            {origin: 'third', context: 'Page\nOther text from the same image (reference only):\nfirst\nsecond', pageContext: '', useCache: true, serviceOverride: 'google', requestTimeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS},
         ].map(request => allowUnchangedTranslationResult(request)));
 
         translateTexts.mockReset()
@@ -1269,7 +1300,7 @@ describe('圈选视觉识别路由', () => {
         });
         await expect(handler.handle({type: AREA_TRANSLATE_CAPTURE_MESSAGE_TYPE, image: 'data:image/png,x', selection}, {}))
             .resolves.toMatchObject({recognitionFallback: fallback, recognitionMethod: 'ocr'});
-        expect(languages).toHaveBeenCalledOnce(); expect(ocr).toHaveBeenCalledOnce();
+        expect(languages).not.toHaveBeenCalled(); expect(ocr).toHaveBeenCalledOnce();
     });
 
     it('vision 分支只调用 prepareVision，vision 失败不触发 OCR', async () => {
@@ -1349,12 +1380,12 @@ it('opens validated learning-memory and material tabs without accepting arbitrar
 it('opens only registered form targets belonging to the requested settings section', async () => {
     const openDefaultPage = vi.fn(async () => undefined), openSection = vi.fn(async () => undefined);
     const handler = createOpenOptionsPageHandler({openDefaultPage, openSection});
-    await handler.handle({type: OPEN_OPTIONS_PAGE_MESSAGE_TYPE, section: 'settings-interface', target: 'video-sentence-learning-appearance'});
-    expect(openSection).toHaveBeenLastCalledWith('settings-interface', undefined, 'video-sentence-learning-appearance');
+    await handler.handle({type: OPEN_OPTIONS_PAGE_MESSAGE_TYPE, section: 'settings-video', target: 'video-sentence-learning-appearance'});
+    expect(openSection).toHaveBeenLastCalledWith('settings-video', undefined, 'video-sentence-learning-appearance');
     for (const target of [null, {}, 'unknown', 'video-sentence-learning-appearance&redirect=https://example.com']) {
-        await expect(handler.handle({type: OPEN_OPTIONS_PAGE_MESSAGE_TYPE, section: 'settings-interface', target})).rejects.toThrow('无效的设置目标');
+        await expect(handler.handle({type: OPEN_OPTIONS_PAGE_MESSAGE_TYPE, section: 'settings-video', target})).rejects.toThrow('无效的设置目标');
     }
-    await expect(handler.handle({type: OPEN_OPTIONS_PAGE_MESSAGE_TYPE, section: 'settings-video', target: 'video-sentence-learning-appearance'})).rejects.toThrow('无效的设置目标');
+    await expect(handler.handle({type: OPEN_OPTIONS_PAGE_MESSAGE_TYPE, section: 'settings-interface', target: 'video-sentence-learning-appearance'})).rejects.toThrow('无效的设置目标');
     await expect(handler.handle({type: OPEN_OPTIONS_PAGE_MESSAGE_TYPE, target: 'video-sentence-learning-appearance'})).rejects.toThrow('无效的设置目标');
     expect(openSection).toHaveBeenCalledOnce(); expect(openDefaultPage).not.toHaveBeenCalled();
 });

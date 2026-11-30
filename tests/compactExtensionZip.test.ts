@@ -6,7 +6,15 @@ import {resolve} from 'node:path';
 import {deflateRawSync} from 'node:zlib';
 import {runInNewContext} from 'node:vm';
 import JSZip from 'jszip';
-import {compactExtensionZip, verifyExtensionZipPreservation} from '@/scripts/wasm/compact-extension-zip';
+import {
+    compactExtensionZip,
+    MIN_COMPACT_ENTRY_BYTES,
+    parseStandardZip,
+    readStandardZipEntry,
+    verifyExtensionZipPreservation,
+    verifyStandardZipCrc32,
+} from '@/scripts/wasm/compact-extension-zip';
+import {finalizeExtensionZip, isFastZipEnabled} from '@/scripts/testing/wxt-asset-helpers';
 
 interface WorkerDouble {
     emit(name: string, value: unknown): void;
@@ -33,8 +41,7 @@ vi.mock('node:worker_threads', async () => {
     }};
 });
 
-const names = ['fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm', 'fluent-read-ai/wllama.wasm',
-    'fluent-read-ocr/core/tesseract-core-simd-lstm.wasm'];
+const names = ['fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm', 'fluent-read-ai/wllama.wasm'];
 const root = process.cwd(), date = new Date('2001-02-03T04:05:06Z');
 const source = (index: number) => Buffer.from((`WASM fixture ${index}: reusable lossless byte sequence.\0`).repeat(2000));
 let directory: string, zipPath: string, cache: string;
@@ -72,7 +79,7 @@ function positions(bytes: Buffer) {
     }
     return {end, entries, first: entries[0]!};
 }
-async function compact(options: {workerTimeoutMs?: number} = {}) {
+async function compact(options: {workerTimeoutMs?: number; concurrency?: number} = {}) {
     return compactExtensionZip(zipPath, root, {cacheDirectory: cache, ...options});
 }
 function released() {
@@ -87,15 +94,15 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         await fixture(); const packageDirectory = resolve(directory, 'node_modules/@gfx/zopfli');
         await fs.mkdir(packageDirectory, {recursive: true}); await fs.writeFile(resolve(packageDirectory, 'package.json'), JSON.stringify({version: '1.0.15'}));
         await expect(compactExtensionZip(zipPath, directory)).resolves.toMatchObject({savedBytes: expect.any(Number)});
-        expect(await fs.readdir(resolve(directory, '.wxt/zip-wasm-deflate/sha256-zopfli-1.0.15-deflate-iterations-1'))).toHaveLength(3);
+        expect(await fs.readdir(resolve(directory, '.wxt/zip-wasm-deflate/sha256-zopfli-1.0.15-deflate-iterations-1'))).toHaveLength(2);
         released();
     });
     it('仅重压固定 WASM，所有文件、元数据和非目标本地记录不变，并复用校验缓存', async () => {
         const original = await fixture();
         const result = await compact(), output = await fs.readFile(zipPath);
         expect(result.savedBytes).toBeGreaterThan(0); expect(output.length).toBe(result.afterBytes);
-        expect(result.entries).toHaveLength(3); expect(result.entries.every(entry => !entry.cacheHit)).toBe(true);
-        expect(control.instances).toHaveLength(3); released();
+        expect(result.entries).toHaveLength(2); expect(result.entries.every(entry => !entry.cacheHit)).toBe(true);
+        expect(control.instances).toHaveLength(2); released();
         const before = await JSZip.loadAsync(original, {checkCRC32: true}), after = await JSZip.loadAsync(output, {checkCRC32: true});
         expect(Object.keys(after.files)).toEqual(Object.keys(before.files));
         for (const name of Object.keys(before.files)) {
@@ -113,7 +120,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         expect((await fs.stat(zipPath)).mode & 0o777).toBe(0o640);
         await fs.writeFile(zipPath, original);
         const cached = await compact();
-        expect(cached.entries.every(entry => entry.cacheHit)).toBe(true); expect(control.instances).toHaveLength(3);
+        expect(cached.entries.every(entry => entry.cacheHit)).toBe(true); expect(control.instances).toHaveLength(2);
         expect(await fs.readFile(zipPath)).toEqual(output);
     });
     it('压缩结果更大时保留原始 ZIP 字节，不因为重打包而变大', async () => {
@@ -123,8 +130,9 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         expect(await fs.readFile(zipPath)).toEqual(original); released();
     });
     it('只有一个条目获益时保留另外两个 WASM 的原压缩数据', async () => {
-        const original = await fixture(); let count = 0;
-        control.start = (worker, data) => worker.emit('message', deflateRawSync(data, {level: count++ === 0 ? 9 : 0}));
+        const original = await fixture();
+        const firstSource = source(0);
+        control.start = (worker, data) => worker.emit('message', deflateRawSync(data, {level: data.equals(firstSource) ? 9 : 0}));
         const result = await compact(); expect(result.entries.filter(entry => entry.afterBytes < entry.beforeBytes)).toHaveLength(1);
         const output = await fs.readFile(zipPath);
         for (const name of names.slice(1)) {
@@ -141,7 +149,7 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         if (mode === 'different-source') {const compressed = deflateRawSync(Buffer.from('different bytes')); damaged = Buffer.concat([createHash('sha256').update(compressed).digest(), compressed]);}
         await fs.writeFile(file, damaged);
         await expect(compact()).rejects.toThrow(mode === 'different-source' ? '解压字节' : '缓存校验');
-        expect(await fs.readFile(zipPath)).toEqual(original); expect(control.instances).toHaveLength(3);
+        expect(await fs.readFile(zipPath)).toEqual(original); expect(control.instances).toHaveLength(2);
     });
     it.each(['invalid-stream', 'different-source'] as const)('worker 的错误压缩结果不能进入缓存或 ZIP（%s）', async mode => {
         const original = await fixture(); control.start = worker => worker.emit('message', mode === 'invalid-stream' ? Buffer.from('invalid') : deflateRawSync(Buffer.from('different')));
@@ -221,6 +229,85 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
             ? {parentPort: {postMessage}, workerData: Uint8Array.from([7])} : {deflateAsync}}, {filename: resolve(root, 'scripts/wasm/zip-deflate-worker.cjs')});
         await Promise.resolve(); expect(deflateAsync).toHaveBeenCalledWith(Uint8Array.from([7]), {numiterations: 1}); expect(postMessage).toHaveBeenCalledWith(bytes);
     });
+    it('支持 Firefox/Safari 的 asyncify ONNX WASM 并拒绝同时包含两个 ONNX 变体的包', async () => {
+        const asyncifyZip = new JSZip();
+        const asyncifyNames = [
+            'fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm',
+            'fluent-read-ai/wllama.wasm',
+        ];
+        asyncifyNames.forEach((name, index) => asyncifyZip.file(name, source(index), {date, createFolders: false, compression: 'DEFLATE'}));
+        asyncifyZip.file('a.txt', 'unchanged', {date, createFolders: false, compression: 'DEFLATE'});
+        await fs.writeFile(zipPath, await asyncifyZip.generateAsync({type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: {level: 1}}));
+        const result = await compact();
+        expect(result.entries.map(e => e.name)).toEqual(asyncifyNames);
+        expect(result.savedBytes).toBeGreaterThan(0);
+
+        // 同时包含 .jspi.wasm 和 .asyncify.wasm 必须被拒绝。
+        asyncifyZip.file('fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm', source(9), {date, createFolders: false, compression: 'DEFLATE'});
+        await fs.writeFile(zipPath, await asyncifyZip.generateAsync({type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: {level: 1}}));
+        await expect(compact()).rejects.toThrow('同时包含多个 ONNX WASM 条目');
+    });
+    it('扩展重压覆盖所有 >= 100 KiB 的 DEFLATE 条目，跳过小条目与 STORE 条目，并按摘要去重与限流并发', async () => {
+        const zip = new JSZip();
+        names.forEach((name, index) => zip.file(name, source(index), {date, createFolders: false, compression: 'DEFLATE'}));
+        const largeScript = Buffer.from(('export const payload = "fluentread-large-script-chunk";\n').repeat(2200));
+        const largeJson = Buffer.from(JSON.stringify({items: Array.from({length: 5000}, (_, i) => `message-${i}-reusable`)}));
+        const largeStored = Buffer.alloc(MIN_COMPACT_ENTRY_BYTES + 1024, 0x41);
+        expect(largeScript.length).toBeGreaterThanOrEqual(MIN_COMPACT_ENTRY_BYTES);
+        expect(largeJson.length).toBeGreaterThanOrEqual(MIN_COMPACT_ENTRY_BYTES);
+
+        zip.file('content.js', largeScript, {date, createFolders: false, compression: 'DEFLATE'});
+        zip.file('duplicate-content.js', largeScript, {date, createFolders: false, compression: 'DEFLATE'});
+        zip.file('i18n/en-US.json', largeJson, {date, createFolders: false, compression: 'DEFLATE'});
+        zip.file('stored-large.bin', largeStored, {date, createFolders: false, compression: 'STORE'});
+        zip.file('small.txt', 'tiny-unchanged'.repeat(50), {date, createFolders: false, compression: 'DEFLATE'});
+        const original = await zip.generateAsync({type: 'nodebuffer', platform: 'UNIX', compression: 'DEFLATE', compressionOptions: {level: 1}});
+        await fs.writeFile(zipPath, original);
+
+        let active = 0;
+        let peak = 0;
+        control.start = (worker, data) => {
+            active += 1;
+            peak = Math.max(peak, active);
+            setTimeout(() => {
+                active -= 1;
+                worker.emit('message', deflateRawSync(data, {level: 9}));
+            }, 5);
+        };
+
+        const result = await compact({concurrency: 2});
+        const output = await fs.readFile(zipPath);
+        expect(peak).toBe(2);
+        expect(result.entries.map(e => e.name)).toEqual([
+            ...names,
+            'content.js',
+            'duplicate-content.js',
+            'i18n/en-US.json',
+        ]);
+        // duplicate-content.js 复用 content.js 同摘要在途任务，只启动 4 个 worker。
+        expect(control.instances).toHaveLength(4);
+        expect(result.entries.find(e => e.name === 'duplicate-content.js')?.cacheHit).toBe(true);
+        expect(result.savedBytes).toBeGreaterThan(0);
+        released();
+
+        await expect(verifyExtensionZipPreservation(original, output)).resolves.toBeUndefined();
+
+        // 非目标的 STORE 大文件和小 DEFLATE 文件本地记录保持逐字节不变。
+        for (const untouched of ['stored-large.bin', 'small.txt']) {
+            const old = positions(original).entries.find(entry => entry.name === untouched)!;
+            const next = positions(output).entries.find(entry => entry.name === untouched)!;
+            const oldSize = original.readUInt32LE(old.central + 20);
+            const nextSize = output.readUInt32LE(next.central + 20);
+            expect(output.subarray(next.local, next.data + nextSize)).toEqual(original.subarray(old.local, old.data + oldSize));
+        }
+
+        // 第二次重压全量命中磁盘缓存，不再启动任何新 worker。
+        await fs.writeFile(zipPath, original);
+        const cached = await compact({concurrency: 2});
+        expect(cached.entries.every(entry => entry.cacheHit)).toBe(true);
+        expect(control.instances).toHaveLength(4);
+        expect(await fs.readFile(zipPath)).toEqual(output);
+    });
 });
 
 type Mutator = (bytes: Buffer, p: ReturnType<typeof positions>) => void;
@@ -282,7 +369,7 @@ describe('完整 ZIP 保留契约', () => {
                 original = insertArchiveBytes(original, 0, Buffer.from('PREFIX')); output = Buffer.from(original); output[0] ^= 1; reason = '前缀';
             } else if (kind === 'suffix') {
                 const p = positions(original); output = insertArchiveBytes(original, p.first.data + original.readUInt32LE(p.first.central + 20), Buffer.from('PADDING')); reason = '尾部字节';
-            } else {output = await fixture({level: 9}); reason = '非 WASM 条目字节';}
+            } else {output = await fixture({level: 9}); reason = '非目标条目字节';}
             await expect(verifyExtensionZipPreservation(original, output)).rejects.toThrow(reason);
         });
     it('重压保留标准 ZIP 的前缀及目标文件之后的对齐字节', async () => {
@@ -315,5 +402,109 @@ describe('完整 ZIP 保留契约', () => {
         expect(different).not.toEqual(first); expect(crc32(different)).toBe(crc32(first));
         const original = await fixture({first}), output = await fixture({first: different});
         await expect(verifyExtensionZipPreservation(original, output)).rejects.toThrow('解压内容');
+    });
+    it('原生 CRC32 校验拒绝损坏的非目标条目且不启动 worker 或改写原包', async () => {
+        const original = await fixture();
+        const broken = Buffer.from(original);
+        const nonTarget = positions(broken).entries.find(entry => entry.name === 'a.txt')!;
+        broken[nonTarget.data] = broken[nonTarget.data]! ^ 0xff;
+        await fs.writeFile(zipPath, broken);
+        await expect(compact()).rejects.toThrow('CRC32');
+        expect(await fs.readFile(zipPath)).toEqual(broken);
+        expect(control.instances).toHaveLength(0);
+        await expect(verifyExtensionZipPreservation(broken, broken)).rejects.toThrow('CRC32');
+    });
+});
+
+describe('原生标准 ZIP 解析与快速打包辅助', () => {
+    it('parseStandardZip 与 verifyStandardZipCrc32 校验 STORE、DEFLATE 与空条目并拒绝损坏与未知方法', async () => {
+        const zip = new JSZip();
+        zip.file('stored.txt', 'hello-store', {compression: 'STORE', date, createFolders: false});
+        zip.file('deflated.txt', 'hello-deflate-'.repeat(50), {compression: 'DEFLATE', date, createFolders: false});
+        zip.file('empty.txt', '', {compression: 'STORE', date, createFolders: false});
+        const bytes = await zip.generateAsync({type: 'nodebuffer'});
+
+        const layout = verifyStandardZipCrc32(bytes);
+        expect(layout.entries.map(e => e.name)).toEqual(['stored.txt', 'deflated.txt', 'empty.txt']);
+        expect(readStandardZipEntry(bytes, layout.entries[0]!).toString('utf8')).toBe('hello-store');
+        expect(readStandardZipEntry(bytes, layout.entries[1]!).toString('utf8')).toBe('hello-deflate-'.repeat(50));
+        expect(readStandardZipEntry(bytes, layout.entries[2]!).length).toBe(0);
+
+        const badStore = Buffer.from(bytes);
+        badStore[layout.entries[0]!.dataOffset] = badStore[layout.entries[0]!.dataOffset]! ^ 1;
+        expect(() => verifyStandardZipCrc32(badStore)).toThrow('CRC32');
+
+        const badDeflate = Buffer.from(bytes);
+        badDeflate[layout.entries[1]!.dataOffset] = badDeflate[layout.entries[1]!.dataOffset]! ^ 0xff;
+        expect(() => verifyStandardZipCrc32(badDeflate)).toThrow('CRC32');
+
+        // 解压流合法但声明的原始长度偏大时拒绝
+        const wrongOrigSize = Buffer.from(bytes);
+        const deflatedPos = positions(wrongOrigSize).entries[1]!;
+        const inflatedLen = layout.entries[1]!.originalSize + 10;
+        wrongOrigSize.writeUInt32LE(inflatedLen, deflatedPos.central + 24);
+        wrongOrigSize.writeUInt32LE(inflatedLen, deflatedPos.local + 22);
+        expect(() => verifyStandardZipCrc32(wrongOrigSize)).toThrow('解压长度');
+
+        // 空 ZIP（0 个条目）可被 parseStandardZip 正常解析
+        const emptyZipBytes = await new JSZip().generateAsync({type: 'nodebuffer'});
+        const emptyLayout = verifyStandardZipCrc32(emptyZipBytes);
+        expect(emptyLayout.entries).toEqual([]);
+        expect(emptyLayout.localStart).toBe(emptyLayout.centralOffset);
+
+        const badMethod = Buffer.from(bytes);
+        const p = positions(badMethod).first;
+        badMethod.writeUInt16LE(12, p.central + 10);
+        badMethod.writeUInt16LE(12, p.local + 8);
+        const parsedBadMethod = parseStandardZip(badMethod);
+        expect(() => readStandardZipEntry(badMethod, parsedBadMethod.entries[0]!)).toThrow('不支持的压缩方法');
+    });
+
+    it('finalizeExtensionZip 原生校验 DEFLATE 损坏并在数据描述符 ZIP 时回退 JSZip', async () => {
+        const buildChromeZip = async (options: {streaming?: boolean; deflate?: boolean}) => {
+            const zip = new JSZip();
+            zip.file('manifest.json', JSON.stringify({name: 'FluentRead', key: 'MIIBIjANBgkqh'}), {
+                compression: options.deflate ? 'DEFLATE' : 'STORE',
+            });
+            zip.file('background.js', 'console.log("fluent-read");'.repeat(20), {
+                compression: options.deflate ? 'DEFLATE' : 'STORE',
+            });
+            return zip.generateAsync({type: 'nodebuffer', streamFiles: options.streaming});
+        };
+
+        const deflateBytes = await buildChromeZip({deflate: true});
+        const deflatePath = resolve(directory, 'chrome-deflate.zip');
+        await fs.writeFile(deflatePath, deflateBytes);
+        await expect(finalizeExtensionZip('chrome', deflatePath)).resolves.toBeUndefined();
+
+        const brokenDeflate = Buffer.from(deflateBytes);
+        const bg = positions(brokenDeflate).entries.find(entry => entry.name === 'background.js')!;
+        brokenDeflate[bg.data] = brokenDeflate[bg.data]! ^ 0xff;
+        await fs.writeFile(deflatePath, brokenDeflate);
+        await expect(finalizeExtensionZip('chrome', deflatePath)).rejects.toThrow('CRC32');
+
+        const streamingBytes = await buildChromeZip({streaming: true, deflate: true});
+        const streamingPath = resolve(directory, 'chrome-streaming.zip');
+        await fs.writeFile(streamingPath, streamingBytes);
+        await expect(finalizeExtensionZip('chrome', streamingPath)).resolves.toBeUndefined();
+
+        // 本地记录与目录 CRC32 不一致属于结构损坏，必须直接拒绝而不能借 JSZip 回退放行。
+        const brokenLocalCrc = Buffer.from(deflateBytes);
+        const bgEntry = positions(brokenLocalCrc).entries.find(entry => entry.name === 'background.js')!;
+        brokenLocalCrc[bgEntry.local + 14] = brokenLocalCrc[bgEntry.local + 14]! ^ 1;
+        await fs.writeFile(deflatePath, brokenLocalCrc);
+        await expect(finalizeExtensionZip('chrome', deflatePath)).rejects.toThrow('本地记录与目录不一致');
+    });
+
+    it('isFastZipEnabled 仅在非 CI 且 FLUENTREAD_ZIP_FAST=1 时开启快速打包', () => {
+        expect(isFastZipEnabled({})).toBe(false);
+        expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: ''})).toBe(false);
+        expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '0'})).toBe(false);
+        expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: 'true'})).toBe(false);
+        expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '1'})).toBe(true);
+        expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '1', CI: 'true'})).toBe(false);
+        expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '1', CI: '1'})).toBe(false);
+        expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '1', CI: 'false'})).toBe(true);
+        expect(isFastZipEnabled({FLUENTREAD_ZIP_FAST: '1', CI: '0'})).toBe(true);
     });
 });

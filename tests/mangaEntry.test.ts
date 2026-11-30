@@ -1,18 +1,20 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {parseHTML} from 'linkedom';
 
 const mocks = vi.hoisted(() => ({
     config: {on: true, disableImageTranslator: true, disableFloatingBall: true, floatingBallDisabledDomains: [] as string[], imageTranslationMangaEnabled: true,
         imageTranslationMangaPromptEnabled: true, imageTranslationMangaDownloadConfirmed: false,
         imageTranslationMangaSites: [] as unknown[], imageTranslationMangaPrefetchPages:3, animations:false, from: 'auto', to: 'zh-Hans', imageTranslationService: '',theme:'auto'},
-    create: vi.fn(), status: vi.fn(), toggle: vi.fn(), subscribe: vi.fn(), persist: vi.fn(), send: vi.fn(),
-    stopStatus: vi.fn(), stopConfig: vi.fn(), listReading:vi.fn(), readReading:vi.fn(), observeReading:vi.fn(), registerHost:vi.fn(), releaseHost:vi.fn(),
+    create: vi.fn(), status: vi.fn(), toggle: vi.fn(), retryFailed: vi.fn(), subscribe: vi.fn(), persist: vi.fn(), send: vi.fn(),
+    stopStatus: vi.fn(), stopConfig: vi.fn(), listReading:vi.fn(), readReading:vi.fn(), observeReading:vi.fn(), registerHost:vi.fn(), releaseHost:vi.fn(), registerOpener:vi.fn(), stopOpener:vi.fn(),
 }));
 vi.mock('@/src/platform/shadow-ui', () => ({createVueShadowUi: mocks.create}));
 vi.mock('@/src/services/config/store', () => ({config: mocks.config, subscribeConfig: mocks.subscribe, requestConfigPatch: mocks.persist}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: mocks.send}}}));
-vi.mock('@/src/features/image-translation/content/runtime', () => ({subscribeMangaTranslation: mocks.status, toggleMangaTranslation: mocks.toggle,
-    getMangaReadingCandidates:mocks.listReading,readMangaReadingCandidate:mocks.readReading,observeMangaReadingCandidate:mocks.observeReading,registerMangaReadingOverlayHost:mocks.registerHost,registerMangaReadingOpener:()=>()=>{}}));
+vi.mock('@/src/features/image-translation/content/runtime', () => ({subscribeMangaTranslation: mocks.status, toggleMangaTranslation: mocks.toggle, retryFailedMangaTranslation: mocks.retryFailed,
+    getMangaReadingCandidates:mocks.listReading,readMangaReadingCandidate:mocks.readReading,observeMangaReadingCandidate:mocks.observeReading,registerMangaReadingOverlayHost:mocks.registerHost,registerMangaReadingOpener:mocks.registerOpener}));
 vi.mock('@/src/features/image-translation/ui/MangaEntry.vue', () => ({default: {name: 'MangaEntry'}}));
 import {isImageTranslatorNeeded, isMangaReaderPage, mountMangaEntry, openMangaEntry, openMangaReading, subscribeMangaReading, unmountMangaEntry} from '@/src/features/image-translation/content/mangaEntry';
 
@@ -27,15 +29,59 @@ beforeEach(() => {
         imageTranslationMangaPromptEnabled: true, imageTranslationMangaDownloadConfirmed: false, imageTranslationMangaSites: [], from: 'auto', to: 'zh-Hans', imageTranslationService: '',theme:'auto'});
     mocks.subscribe.mockReturnValue(mocks.stopConfig);mocks.status.mockReturnValue(mocks.stopStatus);
     mocks.registerHost.mockReturnValue(mocks.releaseHost);
+    mocks.registerOpener.mockReturnValue(mocks.stopOpener);
     mocks.create.mockResolvedValue({remove: vi.fn(), mounted: {instance: {open: vi.fn()}}});
     mocks.send.mockResolvedValue({success: true, ready: true, inpaintingReady: true});
 });
 afterEach(() => {unmountMangaEntry();vi.unstubAllGlobals();});
 
 describe('独立漫画入口所有权和配置端口', () => {
+    it('releases a successor activation after cleanup synchronously remounts a pending entry',async()=>{
+        const first=deferred(),second=deferred();mocks.create.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const old=mountMangaEntry({} as never);let successor:Promise<void>|undefined;
+        mocks.stopOpener.mockImplementationOnce(()=>{unmountMangaEntry();successor=mountMangaEntry({} as never);});
+        unmountMangaEntry();first.resolve({remove:vi.fn()});second.resolve({remove:vi.fn(),mounted:{instance:{open:vi.fn()}}});await old;await successor;
+        unmountMangaEntry();expect(mocks.stopOpener).toHaveBeenCalledTimes(2);expect(mocks.stopConfig).toHaveBeenCalledTimes(2);expect(mocks.stopStatus).toHaveBeenCalledTimes(2);
+    });
+    it('registered reading opener preserves an already open panel and is removed with its owner', async () => {
+        const target=document.createElement('button');document.body.append(target);
+        const openReading=vi.fn().mockResolvedValue(true),closeReading=vi.fn();
+        mocks.create.mockResolvedValueOnce({remove:vi.fn(),mounted:{instance:{openReading,closeReading}}});
+        await mountMangaEntry({} as never);
+        mocks.status.mock.calls[0][0]({available:true,active:true,pending:false,errors:0});
+        const event={isTrusted:true,currentTarget:target} as unknown as MouseEvent;
+        const open=mocks.registerOpener.mock.calls[0][0];
+        expect(open(event)).toBe(true);props().readingChanged(true);
+        expect(open(event)).toBe(true);expect(openReading).toHaveBeenCalledOnce();expect(closeReading).not.toHaveBeenCalled();
+        unmountMangaEntry();expect(mocks.stopOpener).toHaveBeenCalledOnce();expect(open(event)).toBe(false);
+    });
+    it('a listener removed during a reading-state notification is not called from the stale iteration', async () => {
+        let stopSecond=()=>{};
+        const stopFirst=subscribeMangaReading(open=>{if(open)stopSecond();}),second=vi.fn();
+        stopSecond=subscribeMangaReading(second);
+        await mountMangaEntry({} as never);props().readingChanged(true);
+        expect(second).toHaveBeenCalledTimes(1);expect(second).toHaveBeenCalledWith(false);
+        stopFirst();stopSecond();
+    });
     it('读取面板沿用界面主题并只在复制操作时访问剪贴板', async () => {
         const writeText=vi.fn().mockResolvedValue(undefined);vi.stubGlobal('navigator',{clipboard:{writeText}});
         await mountMangaEntry({} as never);expect(props().reading.theme).toBe('auto');expect(writeText).not.toHaveBeenCalled();
+        expect(mocks.create.mock.calls[0][1]).toHaveProperty('css');
+        const source=readFileSync(resolve('src/features/image-translation/content/mangaEntry.ts'),'utf8');
+        const panel=readFileSync(resolve('src/features/image-translation/ui/MangaReadingPanel.vue'),'utf8');
+        const styles=readFileSync(resolve('src/features/image-translation/ui/manga-entry.css'),'utf8');
+        expect(source).toContain("manga-entry.css?inline");expect(source).toContain('css:mangaEntryStyles');
+        expect(styles).toContain('.fr-manga-reading-copy-actions');expect(styles).toContain('@media (max-width: 480px)');
+        expect(panel).toContain('class="fr-manga-reading-mark"');expect(panel).toContain('aria-hidden="true"');
+        expect(styles).toContain('--fr-color-muted: #737c8f');expect(styles).toContain('--fr-color-line: #e5e8ef');
+        expect(styles).toContain('-webkit-font-smoothing: antialiased');
+        expect(styles).toContain('--fr-manga-control-radius: var(--fr-control-radius, 9px)');
+        expect(styles).toContain('var(--fr-color-brand-strong, #dc315f)');expect(styles).toContain('--fr-manga-warning-soft: var(--fr-warning-soft, #fff5df)');
+        expect(styles).toMatch(/\.fr-manga-reading\s*\{[^}]*width:\s*min\(420px, calc\(100vw - 32px\)\)/s);
+        expect(styles).toMatch(/\.fr-manga-reading button,[\s\S]*?appearance:\s*none;[\s\S]*?font:\s*inherit;/);
+        expect(styles).toContain('.fr-manga-dock');expect(styles).toContain('.fr-manga-backdrop');
+        expect(styles).toContain('.fr-manga-entry[data-theme="dark"]');expect(styles).toContain('.fr-manga-entry[data-theme="auto"]');
+        expect(styles).not.toMatch(/\.fr-manga-entry[^{]*\{[^}]*color:\s*#ff8eae/);
         mocks.config.theme='dark';mocks.subscribe.mock.calls[0][0]();expect(props().reading.theme).toBe('dark');
         mocks.config.theme='light';mocks.subscribe.mock.calls[0][0]();expect(props().reading.theme).toBe('light');
         await props().reading.copy('译文');expect(writeText).toHaveBeenCalledOnce();expect(writeText).toHaveBeenCalledWith('译文');
@@ -101,38 +147,32 @@ describe('独立漫画入口所有权和配置端口', () => {
         mocks.status.mock.calls.at(-1)![0]({available:true,active:false,pending:false,errors:0});expect(openMangaReading(event)).toBe(false);expect(openReading).not.toHaveBeenCalled();
     });
     it.each([
-        ['https://mangalib.me/ru/1--title/read/v22/c129?p=2', 'ru', 'rus'],
-        ['https://mangahub.ru/read/123?page=2', 'ru', 'rus'],
-        ['https://comic.naver.com/webtoon/detail?titleId=855297&no=1', 'ko', 'kor'],
-    ])('自动源语言的正文 %s 提示并检查 %s 资源，路由和手动语言正常同步', async (href, source, pack) => {
+        ['https://mangalib.me/ru/1--title/read/v22/c129?p=2', 'ru'],
+        ['https://mangahub.ru/read/123?page=2', 'ru'],
+        ['https://comic.naver.com/webtoon/detail?titleId=855297&no=1', 'ko'],
+    ])('自动源语言的正文 %s 统一检查本地 PaddleOCR 模型状态，路由和手动语言正常同步', async (href, source) => {
         location.href=href;await mountMangaEntry({} as never);
         expect(props().settings.sourceLanguage).toBe(source);expect(mocks.config.from).toBe('auto');
-        mocks.send.mockResolvedValueOnce({success:true,ready:false,inpaintingReady:true}).mockResolvedValueOnce({success:true,languages:[pack,'eng']});
+        mocks.send.mockResolvedValueOnce({success:true,ready:true,inpaintingReady:true});
         expect(await props().inspectResources()).toBe(true);
-        expect(mocks.send).toHaveBeenLastCalledWith({type:'fluentReadImageOcrStatus'});
+        expect(mocks.send).toHaveBeenLastCalledWith({type:'fluentReadMangaModelStatus'});
         mocks.config.from='en';mocks.subscribe.mock.calls[0][0]();expect(props().settings.sourceLanguage).toBe('en');
-        mocks.send.mockResolvedValueOnce({success:true,ready:true,inpaintingReady:true});expect(await props().inspectResources()).toBe(true);
+        mocks.send.mockResolvedValueOnce({success:true,ready:false,inpaintingReady:true});expect(await props().inspectResources()).toBe(false);
         expect(mocks.send).toHaveBeenLastCalledWith({type:'fluentReadMangaModelStatus'});
         mocks.config.from='auto';location.href='https://mangaplus.shueisha.co.jp/viewer/1024050';document.dispatchEvent(new Event('fluentread-route-change'));
         expect(props().settings.sourceLanguage).toBe('auto');expect(mocks.persist).not.toHaveBeenCalled();
     });
-    it.each([['ru', 'rus'], ['ko-KR', 'kor']])('漫画源语言 %s 检查已有语言包与清字模型，不要求无关的专用字表', async (source, language) => {
+    it.each(['ru', 'ko-KR', 'ar', 'he'])('漫画源语言 %s 仅检查统一 PaddleOCR 识别与清字模型，不查询 Tesseract 语言包', async source => {
         mocks.config.from = source;await mountMangaEntry({} as never);
-        const inspect = async (languages: unknown, inpaintingReady = true) => {
-            mocks.send.mockResolvedValueOnce({success: true, ready: false, inpaintingReady})
-                .mockResolvedValueOnce({success: true, languages});
-            return props().inspectResources();
-        };
-        expect(await inspect([language, 'eng'])).toBe(true);
-        expect(await inspect([language])).toBe(false);
-        expect(await inspect(['eng'])).toBe(false);
-        expect(await inspect([language, 'eng'], false)).toBe(false);
-        expect(await inspect({language, eng: true})).toBe(false);
-        mocks.send.mockResolvedValueOnce({success: true, inpaintingReady: true}).mockResolvedValueOnce({success: false, error: 'language status failed'});
-        await expect(props().inspectResources()).rejects.toThrow('language status failed');
-        mocks.send.mockResolvedValueOnce({success: true, inpaintingReady: true}).mockResolvedValueOnce(undefined);
-        await expect(props().inspectResources()).rejects.toThrow('阅读资源状态读取失败');
-        expect(mocks.send.mock.calls.every(([message]) => ['fluentReadMangaModelStatus', 'fluentReadImageOcrStatus'].includes(message.type))).toBe(true);
+        mocks.send.mockResolvedValueOnce({success: true, ready: true, inpaintingReady: true});
+        expect(await props().inspectResources()).toBe(true);
+        mocks.send.mockResolvedValueOnce({success: true, ready: false, inpaintingReady: true});
+        expect(await props().inspectResources()).toBe(false);
+        mocks.send.mockResolvedValueOnce({success: true, ready: true, inpaintingReady: false});
+        expect(await props().inspectResources()).toBe(false);
+        mocks.send.mockResolvedValueOnce({success: false, error: 'model status failed'});
+        await expect(props().inspectResources()).rejects.toThrow('model status failed');
+        expect(mocks.send.mock.calls.every(([message]) => message.type === 'fluentReadMangaModelStatus')).toBe(true);
     });
     it('圈选端口只在启用漫画且确实检测到画布/分片时调用，不触发连续翻译', async () => {
         const startAreaTranslation=vi.fn().mockResolvedValue(true);
@@ -148,6 +188,42 @@ describe('独立漫画入口所有权和配置端口', () => {
         await mountMangaEntry({} as never);
         mocks.status.mock.calls.at(-1)![0]({available: true, active: false, pending: false, errors: 0, areaFallback: true});
         expect(await props().startAreaTranslation()).toBe(false);
+    });
+    it('按住对照原图端口只在会话有效时开启，并在暂停、停用或卸载时安全复位', async () => {
+        await mountMangaEntry({} as never);
+        expect(props().onPeekOriginal).toBeUndefined();
+        unmountMangaEntry();
+
+        const onPeekOriginal = vi.fn();
+        await mountMangaEntry({} as never, {onPeekOriginal});
+        const peek = props().onPeekOriginal as (peeking: boolean) => void;
+        expect(peek).toBeTypeOf('function');
+        // 未开启连续翻译时不允许进入对照原图态
+        peek(true); expect(onPeekOriginal).not.toHaveBeenCalled();
+
+        mocks.status.mock.calls.at(-1)![0]({available: true, active: true, pending: false, errors: 0, completed: 2});
+        peek(true); peek(true); expect(onPeekOriginal).toHaveBeenCalledTimes(1); expect(onPeekOriginal).toHaveBeenLastCalledWith(true);
+        peek(false); peek(false); expect(onPeekOriginal).toHaveBeenCalledTimes(2); expect(onPeekOriginal).toHaveBeenLastCalledWith(false);
+
+        // 会话暂停自动复位对照态
+        peek(true); expect(onPeekOriginal).toHaveBeenLastCalledWith(true);
+        mocks.status.mock.calls.at(-1)![0]({available: true, active: false, pending: false, errors: 0, completed: 2});
+        expect(onPeekOriginal).toHaveBeenLastCalledWith(false);
+
+        // 配置关闭自动复位对照态
+        mocks.status.mock.calls.at(-1)![0]({available: true, active: true, pending: false, errors: 0, completed: 2});
+        peek(true); expect(onPeekOriginal).toHaveBeenLastCalledWith(true);
+        mocks.config.on = false; mocks.subscribe.mock.calls.at(-1)![0]();
+        expect(onPeekOriginal).toHaveBeenLastCalledWith(false);
+
+        // 卸载自动复位对照态且旧回调失效
+        mocks.config.on = true; mocks.subscribe.mock.calls.at(-1)![0]();
+        peek(true); expect(onPeekOriginal).toHaveBeenLastCalledWith(true);
+        const callsBeforeUnmount = onPeekOriginal.mock.calls.length;
+        unmountMangaEntry();
+        expect(onPeekOriginal).toHaveBeenCalledTimes(callsBeforeUnmount + 1);
+        expect(onPeekOriginal).toHaveBeenLastCalledWith(false);
+        peek(true); expect(onPeekOriginal).toHaveBeenCalledTimes(callsBeforeUnmount + 1);
     });
     it('备用按钮依据普通悬浮球和站点名单显隐，不重复显示入口', async () => {
         await mountMangaEntry({} as never);
@@ -231,6 +307,11 @@ describe('独立漫画入口所有权和配置端口', () => {
         mocks.create.mockResolvedValue({remove: vi.fn()});await mountMangaEntry({} as never);expect(openMangaEntry()).toBe(false);
         props().toggle();expect(mocks.toggle).toHaveBeenCalledOnce();mocks.config.imageTranslationMangaEnabled = false;props().toggle();
         mocks.config.on = false;props().toggle();expect(mocks.toggle).toHaveBeenCalledOnce();
+        mocks.retryFailed.mockReturnValue(2);
+        expect(props().retryFailed()).toBe(0);
+        mocks.config.on = true;expect(props().retryFailed()).toBe(0);
+        mocks.config.imageTranslationMangaEnabled = true;expect(props().retryFailed()).toBe(2);
+        expect(mocks.retryFailed).toHaveBeenCalledOnce();
     });
     it('模型状态和持久化走既有消息端口，状态失败不会误当资源已经可用', async () => {
         await mountMangaEntry({} as never);expect(await props().inspectResources()).toBe(true);
@@ -242,5 +323,16 @@ describe('独立漫画入口所有权和配置端口', () => {
         expect(patch).toEqual({imageTranslationMangaPromptEnabled: false});await send({type: 'persistConfig'});expect(mocks.send).toHaveBeenLastCalledWith({type: 'persistConfig'});
         props().openSettings();expect(mocks.send).toHaveBeenLastCalledWith({type: 'openOptionsPage', section: 'settings-image-translation'});
         mocks.send.mockRejectedValueOnce(new Error('closed'));props().openSettings();await Promise.resolve();
+    });
+    it('同步独立操作坞的左右侧停靠和垂直位置偏好', async () => {
+        Object.assign(mocks.config, {floatingBallPosition: 'left', floatingBallVerticalPosition: 0.35});
+        await mountMangaEntry({} as never);
+        expect(props().dockPosition).toEqual({side: 'left', verticalPosition: 0.35});
+        Object.assign(mocks.config, {floatingBallPosition: 'right', floatingBallVerticalPosition: undefined});
+        mocks.subscribe.mock.calls[0][0]();
+        expect(props().dockPosition).toEqual({side: 'right', verticalPosition: null});
+        Object.assign(mocks.config, {floatingBallPosition: 'left', floatingBallVerticalPosition: 0.72});
+        mocks.subscribe.mock.calls[0][0]();
+        expect(props().dockPosition).toEqual({side: 'left', verticalPosition: 0.72});
     });
 });

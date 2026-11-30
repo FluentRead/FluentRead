@@ -8,6 +8,28 @@ function group(result: ReturnType<typeof buildConfigDiff>, id: string) {
 }
 
 describe('配置差异预览', () => {
+    it('工具栏点击行为在历史预览中显示可读选择', () => {
+        expect(group(buildConfigDiff({toolbarClickAction: 'popup'}, {toolbarClickAction: 'translate'}), 'general')?.changes).toEqual([
+            {key: 'toolbarClickAction', label: '工具栏图标点击行为', before: '打开快捷面板', after: '翻译/显示原文'},
+        ]);
+        expect(group(buildConfigDiff({uiLanguage: 'zh-CN'}, {uiLanguage: 'zh-TW'}), 'general')?.changes).toEqual([
+            {key: 'uiLanguage', label: '界面语言', before: '中文', after: '繁體中文'},
+        ]);
+    });
+    it('用可读选项展示侧边栏范围', () => {
+        const result = buildConfigDiff({translationSidepanelScope: 'tab'}, {translationSidepanelScope: 'window'});
+        expect(group(result, 'general')?.changes).toEqual([
+            {key: 'translationSidepanelScope', label: '侧边栏显示范围', before: '仅当前标签页', after: '整个窗口'},
+        ]);
+    });
+    it('独立比较共享配置节点在另一份配置中的各个副本', () => {
+        const shared = {scope: 'tab'};
+        const before = {futurePreferences: {first: shared, second: shared}};
+        const after = {futurePreferences: {first: {scope: 'tab'}, second: {scope: 'tab'}}};
+        expect(buildConfigDiff(before, after).changeCount).toBe(0);
+        after.futurePreferences.first.scope = 'window';
+        expect(buildConfigDiff(before, after).changeCount).toBe(1);
+    });
     it('词典来源在历史与同步预览中显示可读选项', () => {
         expect(group(buildConfigDiff({selectionDictionarySource: 'auto'}, {selectionDictionarySource: 'free-dictionary'}), 'translation')?.changes).toEqual([
             {key: 'selectionDictionarySource', label: '词典来源', before: '默认（自动选择）', after: 'Free Dictionary API'},
@@ -60,6 +82,9 @@ describe('配置差异预览', () => {
     it('图片识别方式在历史中使用与设置相同的可读名称', () => {
         expect(group(buildConfigDiff({imageTranslationOcrEngine: 'tesseract'}, {imageTranslationOcrEngine: 'paddle'}), 'imageTranslation')?.changes).toEqual([
             {key: 'imageTranslationOcrEngine', label: '图片识别方式', before: 'Tesseract（轻量模型）', after: 'PaddleOCR（标准模型）'},
+        ]);
+        expect(group(buildConfigDiff({imageTranslationInferenceBackend: 'auto'}, {imageTranslationInferenceBackend: 'cpu'}), 'imageTranslation')?.changes).toEqual([
+            {key: 'imageTranslationInferenceBackend', label: '本地处理后端', before: '自动', after: 'CPU（WASM）'},
         ]);
     });
     it('云备份只能获得已知设置名称；词库选择和功能偏好保持可辨认摘要', () => {
@@ -164,6 +189,8 @@ describe('配置差异预览', () => {
             floatingBallCompact: false,
             floatingBallSettingsEntryVisible: true,
             floatingBallCollapsedOpacity: 52,
+            floatingBallDefaultMargin: 0,
+            floatingBallPopoutMargin: 20,
         }, {
             floatingBallToolsDisplay: 'always',
             floatingBallHoverDelay: 500,
@@ -171,6 +198,8 @@ describe('配置差异预览', () => {
             floatingBallCompact: true,
             floatingBallSettingsEntryVisible: false,
             floatingBallCollapsedOpacity: 20,
+            floatingBallDefaultMargin: -18,
+            floatingBallPopoutMargin: -18,
         });
 
         expect(group(result, 'general')?.changes).toEqual([
@@ -180,6 +209,8 @@ describe('配置差异预览', () => {
             {key: 'floatingBallCompact', label: '缩小悬浮球', before: '关闭', after: '开启'},
             {key: 'floatingBallSettingsEntryVisible', label: '悬浮球设置入口', before: '开启', after: '关闭'},
             {key: 'floatingBallCollapsedOpacity', label: '悬浮球收起不透明度', before: '52%', after: '20%'},
+            {key: 'floatingBallDefaultMargin', label: '悬浮球默认边距', before: '0 px', after: '-18 px'},
+            {key: 'floatingBallPopoutMargin', label: '悬浮球弹出边距', before: '20 px', after: '-18 px'},
         ]);
 
         const domains = buildConfigDiff({floatingBallDisabledDomains: []}, {floatingBallDisabledDomains: ['example.com']});
@@ -209,6 +240,15 @@ describe('配置差异预览', () => {
             {key: 'eagerTranslationCharacters', label: '免滚动预翻译字符数', before: '4999 字符', after: '0 字符'},
             {key: 'longParagraphLineBreakEnabled', label: '长段落自动换行', before: '关闭', after: '开启'},
             {key: 'translationBeforeOriginal', label: '译文在原文之前', before: '关闭', after: '开启'},
+        ]);
+
+        const tagDiff = buildConfigDiff({excludedTags: []}, {excludedTags: ['blockquote', '.no-trans']});
+        expect(group(tagDiff, 'translation')?.changes).toEqual([
+            {key: 'excludedTags', label: '不翻译的标签', before: '无', after: 'blockquote、.no-trans'},
+        ]);
+        const invalidTagDiff = buildConfigDiff({excludedTags: null}, {excludedTags: ['mark']});
+        expect(group(invalidTagDiff, 'translation')?.changes).toEqual([
+            {key: 'excludedTags', label: '不翻译的标签', before: '未设置', after: 'mark'},
         ]);
     });
 
@@ -412,7 +452,7 @@ describe('配置差异预览', () => {
             },
             popupQuickFeatureOrder: ['hover', 'selection', 'appearance', 'image', 'video', 'document'],
         }, {
-            interfaceSkin: 'minimal',
+            interfaceSkin: 'liquid-glass',
             interfaceVisibility: {
                 popupQuickFeatures: false,
                 popupSiteRule: true,
@@ -431,7 +471,7 @@ describe('配置差异预览', () => {
         });
 
         expect(group(result, 'general')?.changes).toEqual(expect.arrayContaining([
-            {key: 'interfaceSkin', label: '界面皮肤', before: '默认风格', after: '简约风格'},
+            {key: 'interfaceSkin', label: '界面皮肤', before: '默认经典', after: '液态玻璃'},
             {
                 key: 'interfaceVisibility',
                 label: '界面栏目',
@@ -470,14 +510,14 @@ describe('配置差异预览', () => {
         });
 
         const paletteResult = buildConfigDiff(
-            {interfaceSkin: 'yuebai'},
-            {interfaceSkin: 'xiangse'},
+            {interfaceSkin: 'aurora'},
+            {interfaceSkin: 'midnight-gold'},
         );
         expect(group(paletteResult, 'general')?.changes).toContainEqual({
             key: 'interfaceSkin',
             label: '界面皮肤',
-            before: '月白',
-            after: '缃色',
+            before: '极光幻彩',
+            after: '黑金典藏',
         });
 
         const malformed = buildConfigDiff(
@@ -1240,5 +1280,22 @@ describe('逐句高亮自定义外观差异', () => {
             {key: 'bilingualSentenceHighlightAppearance.lineOpacity', label: '下划线不透明度', before: '跟随预设', after: '0%'},
             {key: 'bilingualSentenceHighlightAppearance.unknown', label: 'unknown', before: '跟随预设', after: '开启'},
         ]);
+    });
+});
+
+describe('native video ASR private diff rendering', () => {
+    it('names provider choices and hides every configured endpoint', () => {
+        const change = group(buildConfigDiff({videoTranscriptionProvider: 'browser'}, {videoTranscriptionProvider: 'native-qwen'}), 'videoSubtitles')!;
+        expect(change.changes[0]).toMatchObject({before: '浏览器内 Whisper', after: '本机 Qwen3 ASR'});
+        for (const value of [undefined, 'invalid']) {
+            expect(group(buildConfigDiff({videoTranscriptionProvider: value}, {videoTranscriptionProvider: 'native-qwen'}), 'videoSubtitles')!.changes[0].before).toBe('未设置');
+        }
+        for (const value of [undefined, null, '']) {
+            const result = buildConfigDiff({videoNativeAsrBaseUrl: value}, {videoNativeAsrBaseUrl: 'http://127.0.0.1:8000'});
+            expect(group(result, 'videoSubtitles')!.changes[0]).toMatchObject({before: '未设置', after: '已设置（内容隐藏）'});
+            expect(JSON.stringify(result)).not.toContain('127.0.0.1');
+        }
+        const changed = buildConfigDiff({videoNativeAsrBaseUrl: 'http://127.0.0.1:8000'}, {videoNativeAsrBaseUrl: 'http://127.0.0.1:9000'});
+        expect(JSON.stringify(changed)).not.toContain('127.0.0.1');
     });
 });

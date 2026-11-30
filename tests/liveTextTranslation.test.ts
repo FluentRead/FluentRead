@@ -5,7 +5,8 @@ const runtime = vi.hoisted(() => ({
     translations: [] as string[],
     translateTextSlots: vi.fn(),
     tryTranslateInlineCodeSentence: vi.fn(),
-    getCurrentTranslationCore: vi.fn(() => ({shouldStayOriginal: () => false})),
+    shouldSkipTranslationWithEvidence: vi.fn(),
+    getCurrentTranslationCore: vi.fn(() => ({shouldStayOriginal: () => false, textOptions: (options?: import('@/src/core/translation/public').TranslationTextProtectionOptions) => options})),
 }));
 
 vi.mock('@/src/core/translation/public', async (importOriginal) => {
@@ -20,12 +21,17 @@ vi.mock('@/src/core/translation/public', async (importOriginal) => {
         createTranslationSourceSnapshot: actual.createTranslationSourceSnapshot,
         buildWholeBlockTranslationSource: actual.buildWholeBlockTranslationSource,
         createInlineCodePacket: actual.createInlineCodePacket,
+        normalizeParagraphTranslationSource: actual.normalizeParagraphTranslationSource,
     };
 });
+
+// 请求单元测试不启动浏览器配置存储；个人校订另有真实请求套件。
+vi.mock('@/src/services/config/store', () => ({config: {personalCorrectionsEnabled: false}}));
 
 vi.mock('@/src/features/full-page-translation/content/translationRequest', () => ({
     translateTextSlots: runtime.translateTextSlots,
     tryTranslateInlineCodeSentence: runtime.tryTranslateInlineCodeSentence,
+    shouldSkipTranslationWithEvidence: runtime.shouldSkipTranslationWithEvidence,
 }));
 
 import {parseHTML} from 'linkedom';
@@ -45,6 +51,7 @@ describe('实时文本翻译快照', () => {
         runtime.translateTextSlots.mockReset();
         runtime.translateTextSlots.mockImplementation(async () => runtime.translations);
         runtime.tryTranslateInlineCodeSentence.mockReset().mockResolvedValue(null);
+        runtime.shouldSkipTranslationWithEvidence.mockReset().mockResolvedValue(false);
     });
 
     it('正文双语请求只提交可译文本槽，空内容不调用服务', async () => {
@@ -149,6 +156,7 @@ describe('双语正文整块翻译', () => {
         runtime.translateTextSlots.mockReset();
         runtime.translateTextSlots.mockImplementation(async () => runtime.translations);
         runtime.tryTranslateInlineCodeSentence.mockReset().mockResolvedValue(null);
+        runtime.shouldSkipTranslationWithEvidence.mockReset().mockResolvedValue(false);
     });
     const owner = (html: string) => {
         const {document} = parseHTML(`<html><body>${html}</body></html>`);
@@ -390,10 +398,44 @@ describe('双语正文整块翻译', () => {
             throw new Error('detached');
         })).toEqual(['one two']);
     });
+
+    it('单槽普通段落展开源码软换行，预格式折行段落自动合并并保留原始 DOM 槽来源', async () => {
+        const wrapped = [
+            'The opaque rect that we report to the compositor is derived from the',
+            'opaque rectangle of the render node, shrunk to whole surface pixels.',
+        ].join('\n');
+        const unwrapped = 'The opaque rect that we report to the compositor is derived from the opaque rectangle of the render node, shrunk to whole surface pixels.';
+
+        const normalParagraph = owner(`<p>${wrapped}</p>`);
+        runtime.translations = ['译文'];
+        const normalResult = await createTranslationRequest(normalParagraph, 'content', 'bilingual', bilingual);
+        expect(runtime.translateTextSlots).toHaveBeenLastCalledWith(
+            [unwrapped], bilingualRequestSnapshot, undefined, undefined, undefined, false);
+        expect(normalResult).toEqual({kind: 'snapshot', sources: [wrapped], translations: ['译文']});
+
+        const preParagraph = owner(`<div style="white-space: pre-wrap">${wrapped}\n\nKeep the edges that cannot be proven opaque out of the region in\n\`gdk_surface_set_opaque_rect()\`, using the exact buffer ratio.</div>`);
+        Object.defineProperty(preParagraph.ownerDocument, 'defaultView', {configurable: true,
+            value: {getComputedStyle: () => ({whiteSpace: 'pre-wrap'})}});
+        runtime.translateTextSlots.mockClear();
+        const preResult = await createTranslationRequest(preParagraph, 'content', 'single', snapshot);
+        expect(runtime.translateTextSlots).toHaveBeenLastCalledWith(
+            [`${unwrapped}\n\nKeep the edges that cannot be proven opaque out of the region in \`gdk_surface_set_opaque_rect()\`, using the exact buffer ratio.`],
+            requestSnapshot, undefined, undefined, undefined, false);
+        expect(preResult.sources).toEqual([preParagraph.textContent!]);
+    });
 });
 
 
 describe('目标语言排版回显保持网页原文', () => {
+    beforeEach(() => {
+        runtime.slots = [];
+        runtime.translations = [];
+        runtime.translateTextSlots.mockReset();
+        runtime.translateTextSlots.mockImplementation(async () => runtime.translations);
+        runtime.tryTranslateInlineCodeSentence.mockReset().mockResolvedValue(null);
+        runtime.shouldSkipTranslationWithEvidence.mockReset().mockResolvedValue(false);
+    });
+
     it.each(['single', 'bilingual'] as const)('%s 模式不把仅改变句尾标点的同语言结果显示为翻译', async mode => {
         const {document} = parseHTML('<html><body><p>我们已经完成文档翻译。</p></body></html>');
         const owner = document.querySelector('p')!;
@@ -405,5 +447,46 @@ describe('目标语言排版回显保持网页原文', () => {
         const result = await createTranslationRequest(owner, 'content', mode, active);
         if (result.kind === 'live-text') expect(result.changed).toBe(false);
         expect(owner.textContent).toBe(source);
+    });
+
+    it('行内代码试探触发语言跳过回调时直接返回原文槽，不再回退逐槽翻译', async () => {
+        const {document} = parseHTML('<html><body><p>请检查 <code>cache</code> 并在本地启用 <code>proxy</code> 配置。</p></body></html>');
+        const target = document.querySelector('p')!;
+        const style = {display: 'inline', visibility: 'visible', contentVisibility: 'visible', opacity: '1', whiteSpace: 'normal',
+            fontFamily: 'Arial', position: 'static', overflow: 'visible', width: '20px', height: '20px', clip: 'auto', clipPath: 'none'};
+        Object.defineProperty(target.ownerDocument.defaultView, 'getComputedStyle', {configurable: true, value: () => style});
+        runtime.slots = collectRealSlots(target, () => false);
+        runtime.tryTranslateInlineCodeSentence.mockImplementationOnce(async (_source, _decode, _snap, _signal, _onReady, _onRetry, onLanguageSkipped) => {
+            onLanguageSkipped?.();
+            return null;
+        });
+        const result = await createTranslationRequest(target, 'content', 'bilingual', {
+            ...snapshot, displayMode: 'bilingual', sourceLanguage: 'auto', targetLanguage: 'zh-Hans',
+        });
+        expect(result).toMatchObject({kind: 'snapshot', translations: runtime.slots.map(slot => slot.source)});
+        expect(runtime.translateTextSlots).not.toHaveBeenCalled();
+    });
+
+    it('含图片且无法拍平的多槽同目标候选在本地与补充证据命中时均跳过逐槽提交', async () => {
+        const {document} = parseHTML('<html><body><p>Gemini 黑五活动 <img alt="🤡"> 建议直接申请吉尼斯，史上让最多用户当小丑的营销。</p></body></html>');
+        const target = document.querySelector('p')!;
+        runtime.slots = collectRealSlots(target, () => false);
+        expect(runtime.slots.length).toBeGreaterThan(1);
+        const localSkipped = await createTranslationRequest(target, 'content', 'bilingual', {
+            ...snapshot, displayMode: 'bilingual', sourceLanguage: 'auto', targetLanguage: 'zh-Hans',
+        });
+        expect(localSkipped).toMatchObject({kind: 'snapshot', translations: runtime.slots.map(slot => slot.source)});
+        expect(runtime.translateTextSlots).not.toHaveBeenCalled();
+
+        const {document: enDoc} = parseHTML('<html><body><p>Astronomical instruments capture electromagnetic radiation <img alt="🔭"> alongside computational simulations.</p></body></html>');
+        const enTarget = enDoc.querySelector('p')!;
+        runtime.slots = collectRealSlots(enTarget, () => false);
+        runtime.shouldSkipTranslationWithEvidence.mockResolvedValueOnce(true);
+        const supplementalSkipped = await createTranslationRequest(enTarget, 'content', 'bilingual', {
+            ...snapshot, displayMode: 'bilingual', sourceLanguage: 'auto', targetLanguage: 'en',
+        });
+        expect(supplementalSkipped).toMatchObject({kind: 'snapshot', translations: runtime.slots.map(slot => slot.source)});
+        expect(runtime.shouldSkipTranslationWithEvidence).toHaveBeenCalledOnce();
+        expect(runtime.translateTextSlots).not.toHaveBeenCalled();
     });
 });

@@ -44,6 +44,28 @@ function importFixture() {
 }
 
 describe('document import workflow ownership', () => {
+    it('keeps imported HTML history separate for each source URL and for local files', async () => {
+        const f = importFixture();
+        f.ports.history = f.history;
+        const html = '<article><p>Source.</p></article>';
+        const article = new File([html], 'article.html', {type: 'text/html'});
+        const firstUrl = 'https://example.test/article';
+        const secondUrl = 'https://example.org/article';
+        await f.workflow.loadFiles([article], firstUrl);
+        await f.workflow.loadFiles([article], secondUrl);
+        await f.workflow.loadFiles([article]);
+        await f.workflow.loadFiles([article], firstUrl);
+
+        const [first, second, local, reopened] = f.tasks;
+        const localId = await documentHistoryId(new TextEncoder().encode(html));
+        expect(first.historyId).toEqual(expect.any(String));
+        expect(second.historyId).toEqual(expect.any(String));
+        expect(new Set([first.historyId, second.historyId, local.historyId]).size).toBe(3);
+        expect(local.historyId).toBe(localId);
+        expect(reopened.historyId).toBe(first.historyId);
+        expect(f.load.mock.calls).toEqual([[first.historyId], [second.historyId], [localId], [first.historyId]]);
+    });
+
     it.each(['blocked', 'timeout'] as const)('preserves existing history after a transient %s read and a later successful save', async failure => {
         const f = importFixture(), factory = new IDBFactory(), history = createDocumentHistory(factory);
         const bytes = new TextEncoder().encode('Source.'), id = await documentHistoryId(bytes);
@@ -120,6 +142,23 @@ describe('document import workflow ownership', () => {
         expect(f.ports.onOnlineError).toHaveBeenCalledWith('network failed');expect(f.tasks).toHaveLength(1);
     });
 
+    it('discards a completed online PDF download after cancellation', async () => {
+        const f = importFixture();
+        const file = new File(['PDF'], 'online.pdf');
+        const download = pending(file);
+        vi.mocked(f.ports.fetchPdf).mockReturnValueOnce(download.promise);
+        const running = f.workflow.openOnlinePdf('https://example.test/paper.pdf');
+        const {signal} = vi.mocked(f.ports.fetchPdf).mock.calls[0][1]!;
+        f.workflow.cancel();
+        download.resolve(file);
+        await running;
+
+        expect(signal?.aborted).toBe(true);
+        expect(f.ports.parseFile).not.toHaveBeenCalled();
+        expect(f.tasks).toEqual([]);
+        expect(f.ports.onOnlineError).not.toHaveBeenCalled();
+    });
+
     it.each(['cancel', 'dispose'] as const)('discards late parsing and progress after %s and releases its unowned document', async action => {
         const f = importFixture(), parsed = document(), gate = pending(parsed);
         vi.mocked(f.ports.parseFile).mockReturnValueOnce(gate.promise);
@@ -191,6 +230,106 @@ describe('document import workflow ownership', () => {
         f.load.mockResolvedValueOnce(null);await f.workflow.openHistory('missing');expect(f.ports.onHistoryMissing).toHaveBeenCalledOnce();
     });
 
+    it('rebuilds Markdown tables in legacy history and retains old whole-row corrections for review', async () => {
+        const f = importFixture();
+        f.ports.history = f.history;
+        const row = '| Name | Status |';
+        const source = `Source.\n\n${row}\n| --- | --- |\n`;
+        const old: ParsedDocument = {
+            ...document('table.md'), segments: [{id: 0, source: 'Source.'}, {id: 1, source: row}],
+        };
+        delete old.markdownTables;
+        const saved = {...record(old), bytes: new TextEncoder().encode(source), total: 2, completed: 2,
+            translations: ['保留正文校订。', '| 名称 | 状态 |']};
+        f.load.mockResolvedValue(saved);
+        await f.workflow.openHistory(saved.id);
+        expect(f.ports.parseFile).toHaveBeenCalledOnce();
+        expect(f.tasks[0].document?.markdownTables).toHaveLength(1);
+        expect(f.tasks[0].document?.segments.map(item => item.source)).toEqual(['Source.', 'Name', 'Status']);
+        expect(f.tasks[0].translations).toEqual(['保留正文校订。', '', '']);
+        expect(f.tasks[0].retainedRevisions).toEqual([{source: row, translation: '| 名称 | 状态 |'}]);
+        expect(saved.translations).toEqual(['保留正文校订。', '| 名称 | 状态 |']);
+        f.load.mockResolvedValue({...saved, parsed: f.tasks[0].document!, total: 3, translations: ['保留正文校订。', '名称', '状态']});
+        vi.mocked(f.ports.parseFile).mockClear();
+        await f.workflow.openHistory(saved.id);
+        expect(f.ports.parseFile).not.toHaveBeenCalled();
+        expect(f.tasks[1].translations).toEqual(['保留正文校订。', '名称', '状态']);
+    });
+
+    it.each(['missing binary', 'wrong binary kind', 'missing bytes', 'untyped bytes', 'different length', 'different values', 'wrong snapshot format and missing binary'] as const)
+        ('reparses a current PDF cache with %s from the actual record bytes without borrowing another source target', async invalid => {
+            const f = importFixture(); f.ports.history = f.history;
+            const bytes = new Uint8Array([4, 5, 6]);
+            const snapshot: ParsedDocument = {...document(), fileName: 'cached.pdf', format: 'pdf', segments: [{id: 0, source: 'Cached foreign source'}],
+                binary: {kind: 'pdf', bytes: bytes.slice(), pages: []}};
+            if (invalid === 'wrong snapshot format and missing binary') {snapshot.format = 'txt'; delete snapshot.binary;}
+            else if (invalid === 'missing binary') delete snapshot.binary;
+            else if (invalid === 'wrong binary kind') Object.assign(snapshot.binary!, {kind: 'epub'});
+            else Object.assign(snapshot.binary!, {bytes: invalid === 'missing bytes' ? undefined : invalid === 'untyped bytes' ? [4, 5, 6]
+                : invalid === 'different length' ? new Uint8Array([4, 5]) : new Uint8Array([4, 5, 7])});
+            const saved = {...record(snapshot), format: 'pdf', bytes, mimeType: 'application/pdf', translations: ['Foreign cached target']}, before = structuredClone(saved);
+            f.load.mockResolvedValue(saved);
+            let fresh: ParsedDocument | undefined;
+            vi.mocked(f.ports.parseFile).mockImplementationOnce(async input => fresh = {...document(), fileName: input.name, format: 'pdf',
+                segments: [{id: 0, source: 'Actual record source'}], binary: {kind: 'pdf', bytes: new Uint8Array(await input.arrayBuffer()), pages: []}});
+            await f.workflow.openHistory(saved.id);
+            expect(f.ports.parseFile).toHaveBeenCalledOnce(); expect(f.tasks).toHaveLength(1); expect(f.tasks[0].document).toBe(fresh);
+            expect(f.tasks[0].document?.segments[0].source).toBe('Actual record source'); expect(f.tasks[0].bytes).toEqual(bytes);
+            expect(f.tasks[0].document?.binary?.bytes).toEqual(bytes); expect(f.tasks[0].translations).toEqual(['']);
+            expect(f.tasks[0].retainedRevisions).toEqual([{source: 'Cached foreign source', translation: 'Foreign cached target'}]);
+            expect(saved).toEqual(before);
+        });
+
+    it.each(['same object', 'equal copy'] as const)('reuses a current PDF cache with %s bytes without parsing', async identity => {
+        const f = importFixture(); f.ports.history = f.history;
+        const bytes = new Uint8Array([4, 5, 6]), snapshot: ParsedDocument = {...document(), fileName: 'cached.pdf', format: 'pdf',
+            binary: {kind: 'pdf', bytes: identity === 'same object' ? bytes : bytes.slice(), pages: []}};
+        const saved = {...record(snapshot), bytes, mimeType: 'application/pdf'}, before = structuredClone(saved); f.load.mockResolvedValue(saved);
+        await f.workflow.openHistory(saved.id);
+        expect(f.ports.parseFile).not.toHaveBeenCalled(); expect(f.tasks[0].document).toBe(snapshot);
+        expect(f.tasks[0]).toMatchObject({bytes, translations: ['Kept correction'], savedRevision: 0}); expect(saved).toEqual(before);
+    });
+
+    it('reparses an older empty OCR cache so a scanned page can be retried instead of remaining permanently complete', async () => {
+        const f = importFixture(); f.ports.history = f.history;
+        const bytes = new Uint8Array([4, 5, 6]);
+        const page = {pageNumber: 1, width: 600, height: 800, blocks: [], segmentIndexes: [], scanned: false};
+        const snapshot: ParsedDocument = {...document(), fileName: 'empty.pdf', format: 'pdf', segments: [], binary: {kind: 'pdf', bytes, pages: [page]}};
+        const saved = {...record(snapshot), bytes, mimeType: 'application/pdf', translations: []};
+        f.load.mockResolvedValue(saved);
+        const fresh: ParsedDocument = {...snapshot, binary: {kind: 'pdf', bytes, pages: [{...page, scanned: true}]}};
+        vi.mocked(f.ports.parseFile).mockResolvedValue(fresh);
+        await f.workflow.openHistory(saved.id);
+        expect(f.ports.parseFile).toHaveBeenCalledOnce();
+        expect(f.tasks[0].document).toBe(fresh);
+        expect(f.tasks[0].document?.binary).toMatchObject({pages: [{scanned: true}]});
+        expect(page.scanned).toBe(false);
+    });
+
+    it.each([undefined, [null], [{scanned: false}]])('reparses malformed PDF snapshot pages instead of losing the import: %j', pages => {
+        const f = importFixture(); f.ports.history = f.history;
+        const bytes = new Uint8Array([1]);
+        f.load.mockResolvedValue({...record(), format: 'pdf', name: 'malformed.pdf', bytes,
+            parsed: {...document(), format: 'pdf', binary: {kind: 'pdf', bytes, pages}} as any});
+        return f.workflow.openHistory('history').then(() => {
+            expect(f.ports.parseFile).toHaveBeenCalledOnce();
+            expect(f.tasks).toHaveLength(1);
+        });
+    });
+
+    it('cancels a current-cache byte mismatch reparse and releases its late result without publishing an obsolete task', async () => {
+        const f = importFixture(); f.ports.history = f.history;
+        const snapshot: ParsedDocument = {...document(), fileName: 'cached.pdf', format: 'pdf', binary: {kind: 'pdf', bytes: new Uint8Array([1]), pages: []}};
+        const saved = {...record(snapshot), bytes: new Uint8Array([2]), mimeType: 'application/pdf'}, before = structuredClone(saved);
+        const fresh: ParsedDocument = {...snapshot, binary: {kind: 'pdf', bytes: saved.bytes.slice(), pages: []}}, parsing = pending(fresh);
+        f.load.mockResolvedValue(saved); vi.mocked(f.ports.parseFile).mockReturnValueOnce(parsing.promise);
+        const work = f.workflow.openHistory(saved.id); await vi.waitFor(() => expect(f.ports.parseFile).toHaveBeenCalledOnce());
+        const signal = vi.mocked(f.ports.parseFile).mock.calls[0][1]!.signal; f.workflow.cancel(); expect(signal!.aborted).toBe(true);
+        parsing.resolve(fresh); await work;
+        expect(f.tasks).toEqual([]); expect(f.ports.releaseDocument).toHaveBeenCalledOnce(); expect(f.ports.releaseDocument).toHaveBeenCalledWith(fresh);
+        expect(f.ports.onFinished).not.toHaveBeenCalled(); expect(saved).toEqual(before);
+    });
+
     it.each([[15, 16], [17, 18]])('reparses an obsolete version %i history snapshot for version %i and recovers edits by matching original text', async (obsoleteVersion, currentVersion) => {
         const f = importFixture();f.ports.history = f.history;f.ports.parsedVersion = currentVersion;
         f.load.mockResolvedValue(record(document(), obsoleteVersion));
@@ -216,6 +355,38 @@ describe('document import workflow ownership', () => {
         f.load.mockResolvedValueOnce(null);
         await f.workflow.loadFiles([new File(['New.'], 'different.txt')]);
         expect(f.tasks[3].bypassCache).toBe(false);
+    });
+
+    it('rebuilds old Word segment formatting and keeps the previous manual translation at its original position', async () => {
+        const f = importFixture();f.ports.history = f.history;
+        const parts = [{path: 'word/document.xml', source: '', paragraphSegments: [{paragraphIndex: 0, segmentIndex: 0}]}];
+        const old: ParsedDocument = {...document(), fileName: 'legacy.docx', format: 'docx',
+            binary: {kind: 'docx', bytes: new Uint8Array([1]), parts}};
+        const fresh: ParsedDocument = {...old, segments: [{id: 0, source: '<g1>Source.</g1>', docxInline: true}],
+            binary: {kind: 'docx', bytes: new Uint8Array([1]), parts, inlineFormatting: true}};
+        const saved = record(old);
+        f.load.mockResolvedValue(saved);
+        vi.mocked(f.ports.parseFile).mockResolvedValueOnce(fresh);
+        await f.workflow.openHistory(saved.id);
+        expect(f.ports.parseFile).toHaveBeenCalledOnce();
+        expect(f.tasks[0].document).toBe(fresh);
+        expect(f.tasks[0].translations).toEqual(['Kept correction']);
+        expect(f.tasks[0].retainedRevisions).toEqual([]);
+    });
+
+    it('restores the saved CSV selection with every previously translated cell when reopening or importing it again', async () => {
+        const f = importFixture();f.ports.history = f.history;
+        const raw = 'Reference,Description\nKeep this,Read this';
+        const parsed = parseDocument('table.csv', raw);
+        const saved = {...record(parsed), bytes: new TextEncoder().encode(raw), translations: ['编号', '说明', '保留', '阅读'], delimitedColumns: [1, 8]};
+        f.load.mockResolvedValue(saved);
+        await f.workflow.openHistory(saved.id);
+        await f.workflow.loadFiles([new File([raw], 'table.csv')]);
+        expect(f.tasks).toHaveLength(2);
+        for (const task of f.tasks) {
+            expect(task.delimitedColumns).toEqual([1]);
+            expect(task.translations).toEqual(saved.translations);
+        }
     });
 
     it.each(['bytes', 'history'] as const)('checks cancellation again after pending %s before advancing import', async stage => {
@@ -277,6 +448,28 @@ describe('document recognition workflow ownership', () => {
         const options = {sourceLanguage: 'en', startPage: 2, signal: parent.signal, isCurrent: () => current};
         return {ports, workflow, parent, options, supersede: () => {current = false;}};
     }
+
+    it('copies explicitly selected pages before passing them to the OCR operation',async()=>{
+        const f=fixture(),indexes=[1,3];await f.workflow.recognize(document(),{...f.options,pageIndexes:indexes});
+        const received=vi.mocked(f.ports.recognize).mock.calls[0][2]!.pageIndexes;
+        expect(received).toEqual([1,3]);expect(received).not.toBe(indexes);indexes.push(8);expect(received).toEqual([1,3]);
+    });
+    it.each(['cancel', 'dispose', 'parent', 'supersede'] as const)('commits completed pages but rejects checkpoints arriving after %s', async action => {
+        const f = fixture(), gate = pending(document()), onCheckpoint = vi.fn();
+        vi.mocked(f.ports.recognize).mockReturnValueOnce(gate.promise);
+        const running = f.workflow.recognize(document(), {...f.options, onCheckpoint});
+        const controls = vi.mocked(f.ports.recognize).mock.calls[0][2]!;
+        const accepted = document('accepted.txt');
+        controls.onCheckpoint!(accepted);
+        expect(onCheckpoint).toHaveBeenCalledWith(accepted);
+        if (action === 'parent') f.parent.abort();
+        else if (action === 'supersede') f.supersede();
+        else f.workflow[action]();
+        controls.onCheckpoint!(document('late.txt'));
+        gate.resolve(document('late.txt'));
+        expect(await running).toBeNull();
+        expect(onCheckpoint).toHaveBeenCalledOnce();
+    });
     it('freezes recognizer settings and removes its parent listener after success or current failure', async () => {
         const f = fixture(), add = vi.spyOn(f.parent.signal, 'addEventListener'), remove = vi.spyOn(f.parent.signal, 'removeEventListener');
         const source = document();expect(await f.workflow.recognize(source, f.options)).toBe(source);
@@ -393,6 +586,11 @@ describe('document export workflow ownership', () => {
         await vi.advanceTimersByTimeAsync(1000);await f.workflow.single(f.current, 'translated', 'layout');
         await vi.advanceTimersByTimeAsync(4000);expect(f.ports.onNoticeExpired).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1000);expect(f.ports.onNoticeExpired).toHaveBeenCalledOnce();
+    });
+    it('ignores a notice expiry callback already queued when the workflow is disposed',async()=>{
+        vi.useFakeTimers();const f=exportFixture(),timer=vi.spyOn(globalThis,'setTimeout');await f.workflow.single(f.current,'bilingual','layout');
+        const callback=timer.mock.calls.find(([,delay])=>delay===5000)![0] as ()=>void;timer.mockRestore();f.workflow.dispose();callback();
+        expect(f.ports.onNoticeExpired).not.toHaveBeenCalled();expect(f.ports.revokeUrl).toHaveBeenCalledOnce();expect(vi.getTimerCount()).toBe(0);
     });
     it.each(['handoff-reset', 'handoff-dispose', 'feedback-dispose'] as const)('releases resources if %s occurs synchronously inside a browser or UI port', async action => {
         vi.useFakeTimers();const f = exportFixture();

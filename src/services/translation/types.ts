@@ -9,13 +9,17 @@
 import type {CustomOpenAIProvider} from '@/src/core/config/customOpenAI';
 import type {CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import type {DeepLApiPlan} from '@/src/core/config/deepl';
-import type {ModelThinkingMapping} from '@/src/core/config/modelThinking';
+import type {ModelThinkingMapping, ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import type {GlossaryLibrary} from '@/src/core/glossary';
+import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
 import type {TranslationRequestStatsEvent} from '@/src/services/translation-stats/types';
 import type {TranslationRequestScheduler, TranslationRequestIdentity, TranslationRequestLease} from './requestScheduler';
 
 /** 内部 symbol 无法由 content runtime 消息伪造，也不会进入网络 JSON。 */
 export const TRANSLATION_PROVIDER_CONFIG = Symbol('fluentread.translation-provider-config');
+
+/** 仅在后台完成逐项保护后，为本次 provider 请求选择默认 JSON 模板。 */
+export const TRANSLATION_COMPACT_BATCH = Symbol('fluentread.translation-compact-batch');
 
 export const TRANSLATION_REMAINING_BUDGET = Symbol('fluentread.translation-remaining-budget');
 
@@ -78,6 +82,7 @@ export type TranslationProviderRequestContext = {
     readonly [TRANSLATION_REQUEST_SCHEDULER]?: {
         readonly scheduler: TranslationRequestScheduler;
         readonly identity?: TranslationRequestIdentity;
+        readonly deadlineAt?: number;
         /** provider 在真正启动 transport 时登记结算，取消包装不能提前归还外层并发槽。 */
         readonly lease?: TranslationRequestLease;
     };
@@ -110,6 +115,10 @@ export interface TranslationRequestMessageBase {
     pageContext?: string;
     /** 有界单篇原文/既有译文证据；与页面摘要分开，避免每段额外摘要调用。 */
     discourseContext?: string;
+    /** 来自 SRT/VTT/ASS 的邻接 cue 原文；文档字幕请求独立携带，不受网页上下文开关影响。 */
+    subtitleContext?: string;
+    /** 漫画气泡与旁白对白语境标记；仅由后台受信漫画翻译事务设置，用于漫画提示词与缓存隔离。 */
+    mangaContext?: boolean;
     /** 当前请求是否允许 AI 网页上下文；全文翻译会显式携带会话启动时的冻结值。 */
     enableAIContext?: boolean;
     /** 请求入口冻结的原生合批偏好；缺省由后台当前服务配置解析。 */
@@ -127,8 +136,8 @@ export interface TranslationRequestMessageBase {
     serviceOverride?: string;
     /** 文档、翻译中心等独立入口指定的实际模型；普通网页请求不设置。 */
     modelOverride?: string;
-    /** 当前请求冻结的模型级 Thinking 状态；缺省时由后台配置快照解析。 */
-    thinkingOverride?: boolean;
+    /** 当前请求冻结的模型级 Thinking 偏好（布尔或档位）；缺省时由后台配置快照解析。 */
+    thinkingOverride?: ModelThinkingPreference;
     /** 翻译中心仅对当前请求使用的语言，不改变全局设置。 */
     sourceLanguage?: string;
     targetLanguage?: string;
@@ -207,12 +216,16 @@ export interface TranslationLanguages {
 
 export interface TranslationCachePort {
     get: (key: string) => Promise<string | null>;
+    getMany?: (keys: readonly string[]) => Promise<Array<string | null>>;
     set: (key: string, value: string) => Promise<boolean>;
+    setMany?: (entries: readonly {key: string; value: string}[]) => Promise<number>;
     clear: () => Promise<void>;
     cleanup: () => Promise<void>;
 }
 
 export interface TranslationConfigSnapshot {
+    privacyProtection?: import('@/src/core/privacy/policy').PrivacyProtectionPolicy;
+    privacyProtectionSecretTerms?: readonly string[];
     /** 本次请求的界面语言，仅用于本地服务稳定失败文案。 */
     uiLanguage?: string;
     glossaryEnabled?: boolean;
@@ -227,12 +240,16 @@ export interface TranslationConfigSnapshot {
     glossaryMatchContext?: Readonly<{
         /** broker 根据当前入口派生；文档正文的地址与代码名称使用同一严格保护链。 */
         context?: TranslationGlossaryContext;
+        /** 普通网页和文字请求可以使用默认技术术语；摘要、文档和图像输入独立处理。 */
+        preserveCommonWebTerms?: boolean;
         sourceLanguage: string;
         targetLanguage: string;
         pageUrl?: string;
         glossaryIds?: readonly string[] | null;
     }>;
     service: string;
+    /** 关闭后不能作为 provider 使用；组合路由也会跳过关闭成员。 */
+    disabledTranslationServices?: readonly string[];
     from: string;
     to: string;
     useCache: boolean;
@@ -309,7 +326,9 @@ export interface TranslationProviderConfigFields {
 }
 
 /** 一次 provider 调用使用的完整、不可变配置视图。 */
-export type TranslationProviderConfigSnapshot = Readonly<TranslationConfigSnapshot & TranslationProviderConfigFields>;
+export type TranslationProviderConfigSnapshot = Readonly<TranslationConfigSnapshot & TranslationProviderConfigFields & {
+    [TRANSLATION_COMPACT_BATCH]?: true;
+}>;
 
 /** 测试或迁移期配置源可以省略凭据字段，snapshot factory 会补安全默认值。 */
 export type TranslationConfigSource = TranslationConfigSnapshot & Partial<TranslationProviderConfigFields>;
@@ -357,6 +376,10 @@ export interface TranslationBrokerDependencies {
     captureTranslationStatsGeneration?: () => number;
     /** 翻译请求结束后同步交付统计事件；实现方自行缓冲写入，不能阻塞或改变翻译结果。 */
     recordTranslationRequest?: (event: TranslationRequestStatsEvent, generation: number) => void;
+    /** 请求开始时捕获隐私防护记录代次，清空记录后才结束的旧请求不会写回。 */
+    capturePrivacyActivityGeneration?: () => number;
+    /** 翻译隐私防护命中脱敏或拦截后交付仅含不可逆星号摘要的记录；异常不得影响主流程。 */
+    recordPrivacyActivity?: (event: PrivacyActivityInput, generation: number) => void;
     /** 响应前等待本地缓存和用量写入的最长宽限期；主要供测试和受限运行时注入。 */
     persistenceGraceMs?: number;
     now?: () => number;

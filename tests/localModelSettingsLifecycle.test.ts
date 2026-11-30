@@ -6,6 +6,7 @@
  */
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import type {App} from 'vue';
+import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
 
 const dom = await vi.hoisted(async () => {
     const {parseHTML} = await import('linkedom');
@@ -211,6 +212,40 @@ afterEach(async () => {
     for (const restore of viewEventRestorers.splice(0).reverse()) restore();
     expect(ports.listeners.size).toBe(0); ports.send.mockReset(); ports.get.mockReset(); fixture = undefined;
     renderedEvents.length = 0; dom.document.body.replaceChildren(); vi.unstubAllGlobals();
+    delete (dom.window as any).showDirectoryPicker;
+});
+
+describe('shared directory controls on the mounted settings page', () => {
+    function directoryPort() {
+        const f = sharedDirectoryFixture();
+        vi.stubGlobal('window', dom.window);
+        Object.defineProperty(dom.window, 'showDirectoryPicker', {configurable: true, value: f.picker});
+        return f;
+    }
+    it('shows the unconfigured state, connects once, and disconnects without deleting shared files', async () => {
+        const f = directoryPort(), h = await mount('video');
+        const panel = () => h.host.querySelector('[data-video-ai-shared-models]')!;
+        expect(panel().textContent).toContain('未连接');
+        const choose = panel().querySelector('.video-ai-shared-model-actions button') as HTMLButtonElement;
+        choose.click(); choose.click(); await settle();
+        expect(f.picker).toHaveBeenCalledOnce(); expect(panel().textContent).toContain('已授权');
+        const disconnect = [...panel().querySelectorAll('button')].find(button => button.textContent === '断开共享') as HTMLButtonElement;
+        await vi.waitFor(() => expect(disconnect.disabled).toBe(false));
+        disconnect.click(); await settle();
+        await vi.waitFor(() => expect(panel().textContent).toContain('未连接')); expect(f.removed).toEqual([]);
+    });
+    it('ignores an obsolete rendered action and lets a new view reread an outstanding picker grant', async () => {
+        const f = directoryPort(), h = await mount('video');
+        const old = capture(event => event.props.class === 'video-model-download-button', 'onClick');
+        h.state.config = normalizeConfig({videoTranslationEnabled: true}); await settle();
+        await old(); expect(f.picker).not.toHaveBeenCalled();
+        const pending = deferred<any>(); f.picker.mockReturnValueOnce(pending.promise);
+        (h.host.querySelector('.video-ai-shared-model-actions button') as HTMLButtonElement).click(); await settle();
+        await hide(h, 'hidden'); pending.resolve(f.handle); await settle();
+        await reopen(h);
+        expect(h.host.querySelector('[data-video-ai-shared-models]')!.textContent).toContain('已授权');
+        expect(f.picker).toHaveBeenCalledOnce();
+    });
 });
 function capture(predicate: (event: Captured) => boolean, handler: string) {
     const event = renderedEvents.findLast(item => predicate(item) && typeof item.props[handler] === 'function');
@@ -300,6 +335,28 @@ it('rechecks missing Small tokenizer on return and offers the existing repair do
     expect(card.querySelector('.video-model-availability')!.textContent).toContain('可离线使用');
     expect(h.backend.videoKeys.has(getVideoAiModelFileUrl(model, 'tokenizer.json'))).toBe(true);
     expect(h.backend.videoOffscreen.send).toHaveBeenCalledOnce();
+});
+
+it('coalesces simultaneous visibilitychange and focus return events into a single refresh batch', async () => {
+    const h = await mount('video');
+    const nowSpy = vi.spyOn(Date, 'now');
+    try {
+        let now = 0;
+        nowSpy.mockImplementation(() => now);
+        const before = ports.send.mock.calls.length;
+        dom.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+        dom.window.dispatchEvent(new dom.window.Event('focus'));
+        await settle();
+        const firstBatch = ports.send.mock.calls.length - before;
+        expect(firstBatch).toBe(2); // model state + cache stats (not duplicated to 4, works even at timestamp 0)
+        now += 350;
+        dom.window.dispatchEvent(new dom.window.Event('focus'));
+        await settle();
+        expect(ports.send.mock.calls.length - before).toBe(4);
+    } finally {
+        nowSpy.mockRestore();
+        h.stop();
+    }
 });
 
 describe('video model settings pure public contract', () => {

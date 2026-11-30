@@ -36,6 +36,6 @@ node scripts/testing/run-chinese-translation-test.cjs --technical-pr-906 \
   --artifacts-dir <证据目录>
 ```
 
-可审计结果：[浏览器摘要](./browser-summary.json)、[完整请求与交互报告](./browser/report.json)。PNG/HTML 与初次失败诊断仅保存在本地证据目录，未提交为仓库资源。
+可审计结果：浏览器摘要（`./browser-summary.json`，已归档至 Git 历史）、完整请求与交互报告（`./browser/report.json`，已归档至 Git 历史）。PNG/HTML 与初次失败诊断仅保存在本地证据目录，未提交为仓库资源。
 
 页面和 OpenAI 兼容服务均为本地回环夹具；结果证明生产扩展的判断与请求链路，不代表在线供应商质量、GitHub 实时页面完整验收或 Firefox 实机验证。未使用参考仓库实现。

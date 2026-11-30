@@ -70,25 +70,26 @@ function contrastRatio(foreground, background) {
 const expectedNavigation = [
   ['settings-general', '通用设置'],
   ['settings-services', '翻译服务'],
-  ['settings-translation', '翻译设置'],
-  ['settings-interface', '界面风格'],
+  ['settings-interface', '外观与界面'],
+  ['settings-translation', '网页翻译'],
+  ['settings-interactions', '悬浮球与右键'],
   ['settings-selection', '划词翻译'],
-  ['settings-image-translation', '图片/漫画翻译'],
-  ['settings-video', '视频字幕翻译'],
-  ['settings-writing', '写作助手'],
+  ['settings-writing', '输入与写作'],
+  ['settings-image-translation', '图片与漫画'],
+  ['settings-video', '视频字幕'],
+  ['settings-sites', '网站规则'],
+  ['settings-glossary', '术语库'],
   ['settings-translation-center', '翻译中心'],
   ['settings-vocabulary', '学习中心'],
-  ['settings-glossary', '术语库'],
-  ['settings-sites', '网站规则'],
   ['settings-translation-stats', '翻译统计'],
-  ['settings-advanced', '高级选项'],
+  ['settings-advanced', '高级与隐私'],
   ['settings-data', '备份与恢复'],
   ['settings-about', '关于流畅阅读'],
 ];
 const expectedNavigationGroups = [
-  ['基础配置', ['settings-general', 'settings-services', 'settings-translation', 'settings-interface']],
-  ['专项翻译', ['settings-selection', 'settings-image-translation', 'settings-video']],
-  ['工具与学习', ['settings-writing', 'settings-translation-center', 'settings-vocabulary', 'settings-glossary', 'settings-sites', 'settings-translation-stats']],
+  ['基础配置', ['settings-general', 'settings-services', 'settings-interface']],
+  ['翻译与交互', ['settings-translation', 'settings-interactions', 'settings-selection', 'settings-writing', 'settings-image-translation', 'settings-video']],
+  ['规则与工具', ['settings-sites', 'settings-glossary', 'settings-translation-center', 'settings-vocabulary', 'settings-translation-stats']],
   ['系统与数据', ['settings-advanced', 'settings-data', 'settings-about']],
 ];
 const settingsNavigationSelector = 'nav[aria-label="设置分类"] button[data-section]';
@@ -131,12 +132,12 @@ function resolveSolidBackground(layers) {
   }
   return null;
 }
-const expectedGeneralGroups = ['基础配置', '翻译服务选择', '网页辅助', '基本偏好'];
+const expectedGeneralGroups = ['基础配置', '基本偏好'];
 const expectedGeneralSubgroups = [];
-const expectedInterfacePanelOrder = ['translation', 'skin', 'motion', 'layout', 'video-learning', 'font'];
-const expectedInterfaceGroups = ['译文样式', '逐句高亮样式', '界面与弹窗', '翻译加载样式', '菜单栏布局', '完整句学习外观', '界面字体'];
-// 划词触发、翻译卡片与朗读均在划词页；阅读辅助保留在翻译设置首项。
-const expectedTranslationGroups = ['阅读辅助', '智能高亮', '鼠标悬浮翻译', '输入框翻译', '全文翻译', '右键菜单', '悬浮球进阶设置', '段落复制', '局部翻译', '不翻译的语言'];
+const expectedInterfacePanelOrder = ['translation', 'skin', 'motion', 'layout', 'font'];
+const expectedInterfaceGroups = ['译文样式', '界面与弹窗', '翻译加载样式', '菜单栏布局', '界面字体'];
+// 网页翻译聚焦全文、悬浮与局部、阅读辅助与不翻译的语言；悬浮球与右键独立分区。
+const expectedTranslationGroups = ['全文翻译', '鼠标悬浮翻译', '局部翻译', '双语逐句高亮', '智能高亮', '段落复制', '不翻译的语言'];
 const expectedLoadingStyles = [
   ['ring', '柔和圆环'],
   ['minimal', '简洁'],
@@ -153,9 +154,18 @@ const expectedLoadingStyles = [
   ['typing', '打字光标'],
   ['scan', '扫描线'],
   ['signal', '信号柱'],
+  ['star', '闪耀星星'],
+  ['rainbow', '彩虹桥'],
+  ['prism', '彩虹光环'],
+  ['windmill', '彩色风车'],
+  ['sakura', '樱花旋转'],
+  ['heart', '心动节拍'],
+  ['candy', '糖果彩豆'],
+  ['aurora', '极光流转'],
   ['none', '无'],
 ];
 const expectedAnimatedLoadingStyles = expectedLoadingStyles.filter(([value]) => value !== 'none');
+const lastAnimatedLoadingStyle = expectedAnimatedLoadingStyles.at(-1)[0];
 const configDatabaseName = 'FluentReadConfiguration';
 const expectedEncryptedRecordKeys = [
   'local:config',
@@ -243,6 +253,9 @@ async function assertTestBrowserRemainsBackground(context, label) {
 
 // 桌面点击真实侧栏入口，窄屏选择生产移动导航；不绕过用户导航写 hash。
 async function selectSettingsSection(page, sectionId, panelId) {
+  // 重载后的默认 HTML 可能先于响应式样式出现；等导航布局可见后再判断桌面/移动入口。
+  await page.locator('.settings-app > .sidebar').waitFor({state: 'visible', timeout});
+  await page.waitForFunction(() => [...document.querySelectorAll('select.mobile-settings-navigation, nav[aria-label="设置分类"] .nav-group-toggle')].some(node => node.getClientRects().length > 0));
   const mobile = page.locator('select.mobile-settings-navigation');
   if (await mobile.isVisible()) {
     await mobile.selectOption(sectionId);
@@ -1134,17 +1147,14 @@ function assertCompleteBackupEnvelope(value, sentinels, options = {}) {
 }
 
 async function downloadCompleteBackup(page, includePrivateContext = false) {
-  const downloadPromise = page.waitForEvent('download', {timeout});
   await page.getByRole('button', {name: '导出备份', exact: true}).click();
   const contextDialog = page.locator('.el-message-box:visible');
-  await contextDialog.getByText('是否包含单词上下文？', {exact: true}).waitFor({state: 'visible', timeout});
-  for (const label of ['不包含并导出', '包含并导出']) {
-    await contextDialog.getByRole('button', {name: label, exact: true}).waitFor({state: 'visible', timeout});
-  }
-  await contextDialog.getByRole('button', {
-    name: includePrivateContext ? '包含并导出' : '不包含并导出',
-    exact: true,
-  }).click();
+  const contextOption = contextDialog.locator('.fr-backup-export-option input[type="checkbox"]');
+  await contextOption.waitFor({state: 'visible', timeout});
+  if (await contextOption.isChecked()) throw new Error('完整备份默认包含了私人上下文');
+  await contextOption.setChecked(includePrivateContext);
+  const downloadPromise = page.waitForEvent('download', {timeout});
+  await contextDialog.getByRole('button', {name: '导出备份', exact: true}).click();
   const download = await downloadPromise;
   const downloadedPath = await download.path();
   if (!downloadedPath) throw new Error('完整备份下载未产生可读文件');
@@ -1368,7 +1378,9 @@ async function verifyIndependentAreaSettings(page, context, extensionOrigin, rep
   const areaDrawer = popup.locator('.drawer-surface');
   await areaDrawer.getByRole('heading', {name: '图片翻译', exact: true}).waitFor({state: 'visible', timeout});
   if (await areaDrawer.getByRole('switch', {name: '启用或关闭圈选翻译'}).getAttribute('aria-checked') !== 'true') throw new Error('Popup 没有同步圈选开关');
-  if (!await areaDrawer.getByTestId('area-translation-demo').isVisible() || !(await areaDrawer.locator('.image-method-shortcut').innerText()).includes('Shift+Z')) throw new Error('Popup 图片抽屉缺少圈选快捷键与操作示例');
+  const areaDemo = areaDrawer.getByTestId('area-translation-demo');
+  const areaShortcut = await areaDemo.locator('.area-hotkey kbd').allTextContents();
+  if (!await areaDemo.isVisible() || areaShortcut.join('+') !== 'Shift+Z') throw new Error(`Popup 图片抽屉缺少圈选快捷键与操作示例：${JSON.stringify(areaShortcut)}`);
   report.screenshots.push(await screenshot(popup, 'popup-area-independent-drawer.png'));
   await areaDrawer.getByRole('button', {name: '关闭', exact: true}).click();
   await popup.locator('[data-popup-quick-feature="image"]').click();
@@ -1587,7 +1599,10 @@ async function main() {
       if (await activeButtons.count() !== 1 || await activeButtons.first().getAttribute('data-section') !== id) {
         throw new Error(`${id} 导航激活状态异常`);
       }
-      const anchor = page.locator(`#${id}`);
+      // 统计页会保留上次选择的总览/模型用量分类，导航验收应读取当前唯一可见的面板。
+      const anchor = id === 'settings-translation-stats'
+        ? page.locator('#settings-translation-stats:visible, #settings-model-usage:visible') : page.locator(`#${id}`);
+      await anchor.waitFor({state: 'visible', timeout});
       if (await anchor.count() !== 1 || !await anchor.isVisible()) throw new Error(`页面锚点不可见：${id}`);
       if (id === 'settings-image-translation') {
         await openSharedOcrResources(page);
@@ -1775,7 +1790,7 @@ async function main() {
     if (await loadingStylePanel.locator('.settings-group').count() !== 1
       || await loadingStylePanel.locator('h2, h3').count() !== 1
       || await loadingStyleGroup.getByRole('heading', {name: '翻译加载样式', exact: true}).count() !== 1
-      || await loadingStyleGroup.locator('.settings-group-heading > p').textContent() !== '选择样式即可预览；选“无”关闭界面动画并保留静态反馈。'
+      || await loadingStyleGroup.locator('.settings-group-heading .settings-card-heading-copy > p').textContent() !== '选择样式即可预览；选“无”关闭界面动画并保留静态反馈。'
       || await loadingStylePanel.locator('.el-switch, [role="switch"]').count() !== 0) {
       throw new Error('动画选择器应只有一个标题和说明，不能保留嵌套分组或独立动画开关');
     }
@@ -1810,7 +1825,7 @@ async function main() {
         || (item.value === 'none'
           ? item.previewCount !== 0 || item.previewStyle !== null || item.staticBadge !== '静态反馈'
           : item.previewCount !== 1 || item.previewStyle !== item.value || item.staticBadge !== null))) {
-      throw new Error(`16 项动画样式、原生单选或真实预览契约异常：${JSON.stringify(loadingStyleContract)}`);
+      throw new Error(`${expectedLoadingStyles.length} 项动画样式、原生单选或真实预览契约异常：${JSON.stringify(loadingStyleContract)}`);
     }
     const readLoadingStyleConfig = () => page.evaluate(async () => {
       const response = await chrome.runtime.sendMessage({type: 'configStorageRead', key: 'local:config'});
@@ -1867,7 +1882,7 @@ async function main() {
           || metrics.some(item => item.motion !== motion || item.width !== 16 || item.height !== 16 || !item.closedShadowRoot
             || item.widthPriority !== 'important' || item.heightPriority !== 'important' || item.animationPriority !== 'important'
             || item.hostAnimation !== 'none' || item.hostTransform !== 'none')) {
-          throw new Error(`15 个段落加载预览未保持宿主 CSS 隔离或 ${motion} 状态：${JSON.stringify(metrics)}`);
+          throw new Error(`${expectedAnimatedLoadingStyles.length} 个段落加载预览未保持宿主 CSS 隔离或 ${motion} 状态：${JSON.stringify(metrics)}`);
         }
         return metrics;
       } finally {
@@ -1892,18 +1907,18 @@ async function main() {
     await waitForLoadingStyleUi('ring');
     if (!await ringRadio.evaluate(radio => radio === document.activeElement)) throw new Error('原生动画单选方向键没有恢复圆环焦点');
     for (const [value] of expectedAnimatedLoadingStyles) await chooseLoadingStyle(value);
-    const storedLoadingStyle = await waitForLoadingStyleConfig(true, 'signal');
+    const storedLoadingStyle = await waitForLoadingStyleConfig(true, lastAnimatedLoadingStyle);
     const loadingPreviewMetrics = await readLoadingPreviewMetrics('animated');
     report.screenshots.push(await screenshot(page, 'settings-interface-loading-styles-animated.png'));
 
     await chooseLoadingStyle('none');
-    const disabledLoadingStyle = await waitForLoadingStyleConfig(false, 'signal');
+    const disabledLoadingStyle = await waitForLoadingStyleConfig(false, lastAnimatedLoadingStyle);
     const staticLoadingPreviewMetrics = await readLoadingPreviewMetrics('static');
     report.screenshots.push(await screenshot(page, 'settings-interface-loading-styles-static.png'));
     await page.reload({waitUntil: 'domcontentloaded', timeout});
     await selectSettingsSection(page, 'settings-interface', 'motion');
     await waitForLoadingStyleUi('none');
-    const reloadedDisabledLoadingStyle = await waitForLoadingStyleConfig(false, 'signal');
+    const reloadedDisabledLoadingStyle = await waitForLoadingStyleConfig(false, lastAnimatedLoadingStyle);
     const restoredStyleCases = [];
     for (const [value] of expectedAnimatedLoadingStyles) {
       await chooseLoadingStyle('none');
@@ -1952,20 +1967,22 @@ async function main() {
       throw new Error('界面布局仍向用户显示 Popup 布局旧名称');
     }
     const expectedInterfaceSkins = [
-      {value: 'default', label: '默认风格', kind: 'default', contentHeight: true, popupWidth: 320, brand: '#ef4776', surface: '#fff', darkSurface: '#1d2027'},
-      {value: 'minimal', label: '简约风格', kind: 'minimal', contentHeight: true, popupWidth: 310, brand: '#ef4776', surface: '#fff', darkSurface: '#1d2027'},
-      {value: 'compact', label: '紧凑风格', kind: 'compact', contentHeight: true, popupWidth: 300, brand: '#ef4776', surface: '#fff', darkSurface: '#1d2027'},
-      {value: 'contrast', label: '高对比 ⚡', kind: 'contrast', contentHeight: true, popupWidth: 320, brand: '#111', surface: '#fff', darkSurface: '#050505'},
-      {value: 'qinghua', label: '青花', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#183a65', surface: '#ffffff', darkSurface: '#111d31'},
-      {value: 'zhusha', label: '朱砂', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#c3272b', surface: '#ffffff', darkSurface: '#211a17'},
-      {value: 'shuimo', label: '水墨', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#3d3b4f', surface: '#ffffff', darkSurface: '#17181d'},
-      {value: 'zhuqing', label: '竹青', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#057748', surface: '#ffffff', darkSurface: '#17221b'},
-      {value: 'ouhe', label: '藕荷', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#574266', surface: '#ffffff', darkSurface: '#221b27'},
-      {value: 'xiangse', label: '缃色', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#8a6200', surface: '#ffffff', darkSurface: '#1f1c16'},
-      {value: 'qinglv', label: '青绿', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#205580', surface: '#ffffff', darkSurface: '#142430'},
-      {value: 'yuebai', label: '月白', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#576d93', surface: '#ffffff', darkSurface: '#1b2c37'},
-      {value: 'xuanqing', label: '玄青', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#8db4dc', surface: '#1e2030', darkSurface: '#1e2030'},
-      {value: 'wujin', label: '乌金', kind: 'palette', contentHeight: true, popupWidth: 320, brand: '#f2be45', surface: '#1b1a16', darkSurface: '#1b1a16'},
+      {value: 'default', label: '默认经典', kind: 'default', contentHeight: true, popupWidth: 320, brand: '#ef4776', surface: '#ffffff', darkSurface: '#1b1f26'},
+      {value: 'liquid-glass', label: '液态玻璃', kind: 'craft', contentHeight: true, popupWidth: 324, brand: '#1466e6', surface: '#f4f9ff', darkSurface: '#142036'},
+      {value: 'aurora', label: '极光幻彩', kind: 'craft', contentHeight: true, popupWidth: 322, brand: '#7c3aed', surface: '#fdfaff', darkSurface: '#13172c'},
+      {value: 'tactile', label: '拟物硬件', kind: 'craft', contentHeight: true, popupWidth: 324, brand: '#cc3f10', surface: '#f1eee8', darkSurface: '#23252a'},
+      {value: 'brutalist', label: '新粗野波普', kind: 'craft', contentHeight: true, popupWidth: 324, brand: '#d91b60', surface: '#ffffff', darkSurface: '#222028'},
+      {value: 'cyber', label: '赛博霓虹', kind: 'craft', contentHeight: true, popupWidth: 324, brand: '#00e5ff', surface: '#0f0d24', darkSurface: '#0f0d24'},
+      {value: 'retro-os', label: '经典复古桌面', kind: 'craft', contentHeight: true, popupWidth: 320, brand: '#0b3d91', surface: '#dfded6', darkSurface: '#2e313a'},
+      {value: 'terminal', label: '极客终端', kind: 'craft', contentHeight: true, popupWidth: 320, brand: '#4ade80', surface: '#0a140e', darkSurface: '#0a140e'},
+      {value: 'editorial', label: '典藏画报', kind: 'craft', contentHeight: true, popupWidth: 324, brand: '#881c28', surface: '#faf6ee', darkSurface: '#1e1b18'},
+      {value: 'sakura', label: '樱雾物语', kind: 'craft', contentHeight: true, popupWidth: 322, brand: '#d4356f', surface: '#ffffff', darkSurface: '#231720'},
+      {value: 'matcha', label: '宇治手账', kind: 'craft', contentHeight: true, popupWidth: 322, brand: '#2b6946', surface: '#fbf8f0', darkSurface: '#18241c'},
+      {value: 'midnight-gold', label: '黑金典藏', kind: 'craft', contentHeight: true, popupWidth: 324, brand: '#dfc076', surface: '#131218', darkSurface: '#131218'},
+      {value: 'swiss-minimal', label: '素净极简', kind: 'craft', contentHeight: true, popupWidth: 312, brand: '#111318', surface: '#ffffff', darkSurface: '#111318'},
+      {value: 'golden-hour', label: '落日熔金', kind: 'craft', contentHeight: true, popupWidth: 322, brand: '#c84312', surface: '#fffbf5', darkSurface: '#1d1419'},
+      {value: 'blueprint', label: '建筑蓝图', kind: 'craft', contentHeight: true, popupWidth: 324, brand: '#7dd3fc', surface: '#092247', darkSurface: '#092247'},
+      {value: 'starlight', label: '星穹漫游', kind: 'craft', contentHeight: true, popupWidth: 326, brand: '#93a4ff', surface: '#10132b', darkSurface: '#10132b'},
     ];
     const skinCards = interfaceSettingsGroup.locator('.interface-skin-option');
     if (await skinCards.count() !== expectedInterfaceSkins.length) {
@@ -2431,8 +2448,8 @@ async function main() {
         || metrics.popupWidthVariable !== `${skin.popupWidth}px`
         || metrics.shellHeight > 560
         || metrics.horizontalOverflow
-        || metrics.brand !== skin.brand
-        || metrics.surface !== skin.surface
+        || JSON.stringify(parseCssColor(metrics.brand)) !== JSON.stringify(parseCssColor(skin.brand))
+        || JSON.stringify(parseCssColor(metrics.surface)) !== JSON.stringify(parseCssColor(skin.surface))
         || !metrics.ink
         || metrics.textContrast < 4.5
         || (skin.kind === 'palette' && (
@@ -2484,7 +2501,7 @@ async function main() {
         ? contrastRatio(darkMetrics.actionText, darkMetrics.translateButtonBackground)
         : null;
       if (darkMetrics.horizontalOverflow
-        || darkMetrics.surface !== skin.darkSurface
+        || JSON.stringify(parseCssColor(darkMetrics.surface)) !== JSON.stringify(parseCssColor(skin.darkSurface))
         || !darkMetrics.brand
         || !darkMetrics.ink
         || darkMetrics.textContrast < 4.5
@@ -3296,8 +3313,16 @@ async function main() {
     ];
     const expectedPlatformServices = [
       'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
-      'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'ollama',
+      'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'ollama',
     ];
+    // 新装时四个未配置的第三方平台默认关闭，旧配置及显式配置仍由配置迁移测试覆盖。
+    const defaultDisabledPlatforms = ['runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel'];
+    const hiddenPlatforms = await page.evaluate(async expected => {
+      const stored = await chrome.runtime.sendMessage({type: 'configStorageRead', key: 'local:config'});
+      const config = typeof stored.value === 'string' ? JSON.parse(stored.value) : stored.value;
+      return config.disabledTranslationServices.filter(service => expected.includes(service)).sort();
+    }, defaultDisabledPlatforms);
+    if (JSON.stringify(hiddenPlatforms) !== JSON.stringify([...defaultDisabledPlatforms].sort())) throw new Error(`默认关闭的平台状态异常：${JSON.stringify(hiddenPlatforms)}`);
     const serviceViews = await serviceCatalog.locator('[data-service-view]')
       .evaluateAll(buttons => buttons.map(button => button.dataset.serviceView));
     if (serviceViews.length !== 0) {
@@ -3517,7 +3542,7 @@ async function main() {
     }
     const customServiceLabelLayout = await customServiceSection.locator(`[data-service-value="${customServiceId}"]`).evaluate(button => {
       const card = button.closest('.library-item')?.getBoundingClientRect();
-      const label = button.querySelector('.library-copy strong');
+      const label = button.querySelector('.library-name strong');
       const labelRect = label?.getBoundingClientRect();
       const labelStyle = label ? getComputedStyle(label) : null;
       return {
@@ -3531,7 +3556,6 @@ async function main() {
         textOverflow: labelStyle?.textOverflow ?? '',
         whiteSpace: labelStyle?.whiteSpace ?? '',
         overflowWrap: labelStyle?.overflowWrap ?? '',
-        status: button.querySelector('.library-copy small')?.textContent?.trim() || '',
       };
     });
     // ServiceCatalogItem.vue 明确允许完整名称换行，仍必须可见且落在卡片边界内。
@@ -3729,6 +3753,8 @@ async function main() {
     for (const sectionLabel of ['设置与凭据', '单词本', '模型用量']) {
       await localDataImportDialog.getByText(sectionLabel, {exact: true}).first().waitFor({state: 'visible', timeout});
     }
+    const configDetails = localDataImportDialog.locator('details.config-import-preview');
+    if (!await configDetails.getAttribute('open')) await configDetails.locator('summary').click();
     await localDataImportDialog.locator('.config-change-group h4')
       .filter({hasText: /^凭据安全/u})
       .waitFor({state: 'visible', timeout});

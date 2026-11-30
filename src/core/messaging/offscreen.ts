@@ -9,8 +9,16 @@ import {isVideoTranscriptionInput, isVideoPreparationResult, isVideoTranscriptio
 import {isReadingAnnotationRequest, isReadingAnnotationCancellation, isReadingAnnotationResponse, type ReadingAnnotationRequest, type ReadingAnnotationCancellation, type ReadingAnnotationResponse} from './readingAnnotation';
 export type {InferenceBackend, InferenceFailure, InferenceSuccess, InferenceResponse} from './inference';
 export type {VideoTranscriptionModel, VideoTranscriptionCancelReason, VideoRecognitionMetadata, VideoTranscriptionSegment, VideoTranscriptionResult, VideoPreparationResult, VideoTranscriptionInput, VideoPrepareInput, VideoBackgroundInput, VideoBackgroundRequestMap, VideoBackgroundResponseMap, VideoBackgroundRequestType, VideoBackgroundRequest} from './video';
-export {isVideoPreparationResult, isVideoTranscriptionResult, isVideoBackgroundInput, parseVideoBackgroundResponse} from './video';
-import {isLocalTranslationModel, normalizeLocalTranslationDownloadSnapshot, type LocalTranslationModelId, type LocalTranslationDownloadSnapshot, type LocalTranslationDownloadState} from '@/src/core/config/localTranslation';
+export {isVideoPreparationResult, isVideoTranscriptionResult} from './video';
+import {
+    isLocalTranslationModel,
+    normalizeLocalTranslationDownloadSnapshot,
+    normalizeLocalTranslationMirrorUrl,
+    type LocalTranslationDownloadSnapshot,
+    type LocalTranslationDownloadSourcePreference,
+    type LocalTranslationDownloadState,
+    type LocalTranslationModelId,
+} from '@/src/core/config/localTranslation';
 import {parseSpeechCues, type SpeechCue} from '@/src/core/tts/speechProgress';
 import {arrayOf, isBoolean, isFiniteNumber, isMessageRecord, isNonEmptyString, isString, oneOf, optional, parseMessage, shape, type Validator} from './validation';
 
@@ -27,13 +35,14 @@ export interface OffscreenRequestMap {
     VIDEO_AI_PREPARE: VideoPrepareInput;
     VIDEO_AI_CANCEL: {streamId: string; reason?: VideoTranscriptionCancelReason};
     VIDEO_AI_REMOVE_MODEL: {model?: VideoTranscriptionModel};
+    VIDEO_AI_SHARE_MODEL: {model?: VideoTranscriptionModel};
     LOCAL_TRANSLATION_TRANSLATE: LocalTranslationInput & {requestId: string};
-    LOCAL_TRANSLATION_PREPARE: {model: LocalTranslationModelId; keepWarm?: boolean};
+    LOCAL_TRANSLATION_PREPARE: {model: LocalTranslationModelId; keepWarm?: boolean; preference?: LocalTranslationDownloadSourcePreference; mirrorUrl?: string};
     LOCAL_TRANSLATION_STATUS: object;
     LOCAL_TRANSLATION_PAUSE: {model: LocalTranslationModelId};
     LOCAL_TRANSLATION_REMOVE_MODEL: {model: LocalTranslationModelId};
     CANCEL_LOCAL_TRANSLATION_OFFSCREEN: {requestId: string};
-    LOCAL_TTS_SYNTHESIZE: {requestId: string; text: string; language: string; voice: string};
+    LOCAL_TTS_SYNTHESIZE: {requestId: string; text: string; language: string; voice: string; speed?: number};
     LOCAL_TTS_PREPARE: {keepWarm?: boolean};
     LOCAL_TTS_STATUS: object;
     LOCAL_TTS_REMOVE_MODEL: object;
@@ -46,6 +55,7 @@ export interface OffscreenResponseMap {
     VIDEO_AI_PREPARE: InferenceResponse<VideoPreparationResult>;
     VIDEO_AI_CANCEL: InferenceResponse;
     VIDEO_AI_REMOVE_MODEL: InferenceResponse;
+    VIDEO_AI_SHARE_MODEL: InferenceResponse;
     LOCAL_TRANSLATION_TRANSLATE: InferenceResponse<{result: string; requestId?: string}>;
     LOCAL_TRANSLATION_PREPARE: InferenceResponse<LocalTranslationDownloadSnapshot>;
     LOCAL_TRANSLATION_STATUS: InferenceResponse<LocalTranslationStatus>;
@@ -80,7 +90,7 @@ export const isLocalTranslationStatus = shape<LocalTranslationStatus>({models: a
 const responses: {[K in OffscreenRequestType]: Validator<OffscreenResponseMap[K]>} = {
     READING_ANNOTATION: isReadingAnnotationResponse,
     READING_ANNOTATION_CANCEL: response(shape<{cancelled: boolean}>({cancelled: isBoolean})),
-    VIDEO_AI_TRANSCRIBE: response(isVideoTranscriptionResult), VIDEO_AI_PREPARE: response(isVideoPreparationResult), VIDEO_AI_CANCEL: response(noFields), VIDEO_AI_REMOVE_MODEL: response(noFields),
+    VIDEO_AI_TRANSCRIBE: response(isVideoTranscriptionResult), VIDEO_AI_PREPARE: response(isVideoPreparationResult), VIDEO_AI_CANCEL: response(noFields), VIDEO_AI_REMOVE_MODEL: response(noFields), VIDEO_AI_SHARE_MODEL: response(noFields),
     LOCAL_TRANSLATION_TRANSLATE: response(shape<{result: string; requestId?: string}>({result: isString, requestId: optional(requestId)})),
     LOCAL_TRANSLATION_PREPARE: response(isLocalTranslationSnapshot), LOCAL_TRANSLATION_STATUS: response(isLocalTranslationStatus), LOCAL_TRANSLATION_PAUSE: response(isLocalTranslationSnapshot), LOCAL_TRANSLATION_REMOVE_MODEL: response(noFields),
     CANCEL_LOCAL_TRANSLATION_OFFSCREEN: response(shape<{cancelled?: boolean; requestId?: string}>({cancelled: optional(isBoolean), requestId: optional(requestId)})),
@@ -95,11 +105,17 @@ const requests: {[K in OffscreenRequestType]: Validator<OffscreenRequestMap[K]>}
     VIDEO_AI_PREPARE: shape<VideoPrepareInput>({model: optional(videoModel), streamId: optional(isString), keepWarm: optional(isBoolean), preference: optional(oneOf('official', 'mirror', 'auto'))}),
     VIDEO_AI_CANCEL: shape<OffscreenRequestMap['VIDEO_AI_CANCEL']>({streamId: isNonEmptyString, reason: optional(oneOf('cancel', 'complete'))}),
     VIDEO_AI_REMOVE_MODEL: shape<OffscreenRequestMap['VIDEO_AI_REMOVE_MODEL']>({model: optional(videoModel)}),
+    VIDEO_AI_SHARE_MODEL: shape<OffscreenRequestMap['VIDEO_AI_SHARE_MODEL']>({model: optional(videoModel)}),
     LOCAL_TRANSLATION_TRANSLATE: shape<OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE']>({requestId, model: isLocalTranslationModel, text: isNonEmptyString, sourceLanguage: isNonEmptyString, targetLanguage: isNonEmptyString, sourceLanguageDetectionText: optional(isString)}),
-    LOCAL_TRANSLATION_PREPARE: shape<OffscreenRequestMap['LOCAL_TRANSLATION_PREPARE']>({model: isLocalTranslationModel, keepWarm: optional(isBoolean)}),
+    LOCAL_TRANSLATION_PREPARE: shape<OffscreenRequestMap['LOCAL_TRANSLATION_PREPARE']>({
+        model: isLocalTranslationModel,
+        keepWarm: optional(isBoolean),
+        preference: optional(oneOf('auto', 'mirror', 'official')),
+        mirrorUrl: optional((value): value is string => isString(value) && normalizeLocalTranslationMirrorUrl(value) !== undefined),
+    }),
     LOCAL_TRANSLATION_STATUS: noFields, LOCAL_TRANSLATION_PAUSE: shape<OffscreenRequestMap['LOCAL_TRANSLATION_PAUSE']>({model: isLocalTranslationModel}), LOCAL_TRANSLATION_REMOVE_MODEL: shape<OffscreenRequestMap['LOCAL_TRANSLATION_REMOVE_MODEL']>({model: isLocalTranslationModel}),
     CANCEL_LOCAL_TRANSLATION_OFFSCREEN: shape<OffscreenRequestMap['CANCEL_LOCAL_TRANSLATION_OFFSCREEN']>({requestId}),
-    LOCAL_TTS_SYNTHESIZE: shape<OffscreenRequestMap['LOCAL_TTS_SYNTHESIZE']>({requestId, text: isNonEmptyString, language: isNonEmptyString, voice: isNonEmptyString}),
+    LOCAL_TTS_SYNTHESIZE: shape<OffscreenRequestMap['LOCAL_TTS_SYNTHESIZE']>({requestId, text: isNonEmptyString, language: isNonEmptyString, voice: isNonEmptyString, speed: optional(isFiniteNumber)}),
     LOCAL_TTS_PREPARE: shape<OffscreenRequestMap['LOCAL_TTS_PREPARE']>({keepWarm: optional(isBoolean)}), LOCAL_TTS_STATUS: noFields, LOCAL_TTS_REMOVE_MODEL: noFields,
     CANCEL_LOCAL_TTS_OFFSCREEN: shape<OffscreenRequestMap['CANCEL_LOCAL_TTS_OFFSCREEN']>({requestId}),
 };

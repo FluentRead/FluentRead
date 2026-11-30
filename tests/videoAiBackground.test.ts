@@ -56,6 +56,54 @@ function waitingForPreviousCancellation(type: typeof ownedEntryTypes[number]) {
 }
 
 describe('video subtitle background ownership', () => {
+    it('recovers the model receipt queue after a storage write rejects', async () => {
+        const f=setup();f.storage.set.mockRejectedValueOnce(new Error('model receipt storage unavailable'));
+        const prepare=find(f.handlers,'fluentReadPrepareLocalVideoModel');
+        await expect(prepare.handle({model:'tiny'},context(1))).rejects.toThrow('model receipt storage unavailable');
+        await expect(prepare.handle({model:'base'},context(1))).resolves.toMatchObject({success:true,models:['base']});
+        expect(f.storage.set).toHaveBeenCalledTimes(2);
+    });
+    it('a rejected offscreen cancellation after tab closure cannot retain ownership', async () => {
+        const f=setup(),prepare=find(f.handlers,'fluentReadPrepareLocalVideoModel');
+        await prepare.handle({model:'tiny',streamId:'old',generation:1,keepWarm:true},context(31));
+        f.offscreen.sendIfPresent.mockRejectedValueOnce(new Error('offscreen owner already gone'));
+        releaseVideoSubtitleOwnerForTab(31);await Promise.resolve();await Promise.resolve();
+        await expect(prepare.handle({model:'tiny',streamId:'new',generation:1,keepWarm:true},context(32))).resolves.toMatchObject({success:true});
+        releaseVideoSubtitleOwnerForTab(32);
+    });
+    it('does not release a newer warm generation when an old warm response reports failure', async () => {
+        const f = setup({success: true, model: 'tiny', text: 'new owner result'}), gate = deferred<{success: false; error: string}>();
+        f.offscreen.send.mockReturnValueOnce(gate.promise);
+        const prepare = find(f.handlers, 'fluentReadPrepareLocalVideoModel');
+        const first = prepare.handle({model: 'tiny', keepWarm: true, streamId: 'warm', generation: 1}, context(93));
+        await prepare.handle({model: 'tiny', keepWarm: true, streamId: 'warm', generation: 2}, context(93));
+        gate.resolve({success: false, error: 'old warm failed'});
+        await expect(first).resolves.toMatchObject({success: false});
+        await expect(find(f.handlers, 'fluentReadTranscribeLocalVideoAudio').handle({model: 'tiny', streamId: 'warm', generation: 2, audioPcm16Base64: 'AAA='}, context(93))).resolves.toMatchObject({success: true});
+    });
+    it('updates only the migrated model receipt after successful offscreen acknowledgement', async () => {
+        const f = setup();
+        f.storage.get.mockResolvedValue({fluentReadVideoLocalTranscriptionModels: ['tiny', 'base']});
+        const move = find(f.handlers, 'fluentReadMoveLocalVideoModelToShared');
+        await expect(move.handle({type: move.type, model: 'invalid'}, {})).rejects.toThrow('无效');
+        await expect(move.handle({type: move.type, model: 'tiny'}, {})).resolves.toEqual({success: true, models: ['base']});
+        expect(f.offscreen.send).toHaveBeenCalledWith({type: 'VIDEO_AI_SHARE_MODEL', model: 'tiny'}, expect.objectContaining({timeoutMs: 630_000}));
+        expect(f.storage.set).toHaveBeenCalledWith({fluentReadVideoLocalTranscriptionModels: ['base']});
+    });
+    it('serializes migration with downloads and releases ownership after failure', async () => {
+        const f = setup(), gate = deferred<{success: boolean; error?: string}>();
+        f.offscreen.send.mockReturnValueOnce(gate.promise);
+        const move = find(f.handlers, 'fluentReadMoveLocalVideoModelToShared');
+        const first = move.handle({type: move.type, model: 'tiny'}, {});
+        const failure = expect(first).rejects.toThrow('shared disk unavailable');
+        await expect(move.handle({type: move.type, model: 'base'}, {})).rejects.toThrow('正在使用');
+        await expect(find(f.handlers, 'fluentReadPrepareLocalVideoModel').handle({model: 'tiny'}, {})).rejects.toThrow('正在清除');
+        gate.resolve({success: false, error: 'shared disk unavailable'}); await failure;
+        expect(f.storage.set).not.toHaveBeenCalled();
+        f.offscreen.send.mockResolvedValueOnce({success: false});
+        await expect(move.handle({type: move.type, model: 'tiny'}, {})).rejects.toThrow('消息格式无效');
+        await expect(move.handle({type: move.type, model: 'tiny'}, {})).resolves.toMatchObject({success: true});
+    });
     it('composes browser storage, local model preparation and sender-bound readings through the production runtime', async () => {
         const fixture = setup(); installModelKeys(['tiny']);
         const values: Record<string, unknown> = {fluentReadVideoLocalTranscriptionModels: []};
@@ -68,6 +116,11 @@ describe('video subtitle background ownership', () => {
                 : {success: true, model: 'tiny', backend: 'wasm'}
         ) as T);
         vi.doMock('@/src/platform/offscreen/extensionClient', () => ({extensionDomClient: fixture.offscreen}));
+        vi.doMock('@/src/services/config/store', () => ({
+            config: {on: true, videoTranslationEnabled: true, videoTranscriptionProvider: 'browser'},
+            configReady: Promise.resolve(),
+            getConfigHydrationStatus: () => 'ready',
+        }));
         try {
             const {createVideoSubtitleBackgroundRuntime} = await import('@/src/features/video-subtitle/background/runtime');
             const handlers = createVideoSubtitleBackgroundRuntime();
@@ -83,7 +136,10 @@ describe('video subtitle background ownership', () => {
             const cache = handlers.find(handler => handler.type === 'fluentReadGetVideoAiSubtitleCache')!;
             const cacheRequest = {type: cache.type, source: {}, model: 'tiny'};
             await expect(cache.handle(cacheRequest, {})).resolves.toMatchObject({success: true, hit: false, cues: []});
-        } finally {vi.doUnmock('@/src/platform/offscreen/extensionClient');}
+        } finally {
+            vi.doUnmock('@/src/platform/offscreen/extensionClient');
+            vi.doUnmock('@/src/services/config/store');
+        }
     });
     it.each(ownedEntryTypes)('%s does not dispatch after its cancellation was acknowledged while the previous cancellation is pending', async type => {
         const f = waitingForPreviousCancellation(type);
@@ -151,6 +207,22 @@ describe('video subtitle background ownership', () => {
         await firstRejected;
         await expect(f.cancel(1, 2, 'another-tab')).resolves.toEqual({success: true});
     });
+    it.each([
+        'Could not establish connection. Receiving end does not exist.',
+        'Could not establish connection.',
+        'The message port closed before a response was received.',
+        'Receiving end does not exist.',
+    ])('ignores stale offscreen missing-receiver failure (%s) during generation handoff', async reason => {
+        const f = waitingForPreviousCancellation('fluentReadTranscribeLocalVideoAudio');
+        const first = f.start(1);
+        const firstRejected = expect(first).rejects.toThrow('generation 已取消');
+        const second = f.start(2);
+        f.previousCancel.reject(reason === 'Receiving end does not exist.' ? reason as unknown as Error : new Error(reason));
+        await expect(second).resolves.toMatchObject({success: true, text: 'current owner response'});
+        f.previousResponse.resolve({success: true, text: 'obsolete first response', model: 'tiny'});
+        await firstRejected;
+        await expect(f.cancel(2)).resolves.toEqual({success: true});
+    });
     it.each(['official', 'mirror', 'auto', 'https://untrusted.invalid', undefined])('validates cache-download source preference %s before forwarding', async preference => {
         const {handlers, offscreen} = setup();
         await find(handlers, 'fluentReadPrepareLocalVideoModel').handle({model: 'small', preference}, context(1));
@@ -177,7 +249,7 @@ describe('video subtitle background ownership', () => {
     it('returns normalized downloaded model state through a background-only query', async () => {
         const {handlers} = setup();
         const result = await find(handlers, 'fluentReadGetLocalVideoModelState').handle({type: 'fluentReadGetLocalVideoModelState'}, context(1));
-        expect(result).toEqual({success: true, models: [], available: {tiny: false, base: false, small: false}});
+        expect(result).toEqual({success: true, models: [], localModels: [], sharedModels: [], available: {tiny: false, base: false, small: false}});
     });
     it('filters a missing model file from availability while keeping its receipt and avoiding Offscreen or network', async () => {
         const {urls} = installModelKeys(['tiny', 'base', 'small']);
@@ -185,7 +257,7 @@ describe('video subtitle background ownership', () => {
         const {handlers, offscreen, storage} = setup();
         storage.get.mockResolvedValue({fluentReadVideoLocalTranscriptionModels: ['tiny', 'base', 'small']});
         const fetcher = vi.fn(), worker = vi.fn(); vi.stubGlobal('fetch', fetcher); vi.stubGlobal('Worker', worker);
-        await expect(find(handlers, 'fluentReadGetLocalVideoModelState').handle({}, context(1))).resolves.toEqual({success: true, models: ['base', 'small'], available: {tiny: false, base: true, small: true}});
+        await expect(find(handlers, 'fluentReadGetLocalVideoModelState').handle({}, context(1))).resolves.toEqual({success: true, models: ['base', 'small'], localModels: ['base', 'small'], sharedModels: [], available: {tiny: false, base: true, small: true}});
         expect(storage.set).not.toHaveBeenCalled(); expect(offscreen.send).not.toHaveBeenCalled(); expect(offscreen.ensureDocument).not.toHaveBeenCalled();
         expect(fetcher).not.toHaveBeenCalled(); expect(worker).not.toHaveBeenCalled();
     });
@@ -318,5 +390,165 @@ describe('video subtitle background ownership', () => {
         expect(result).toMatchObject({success: true, stale: true});
         expect(offscreen.sendIfPresent).not.toHaveBeenCalled();
         await cancel.handle({type: 'fluentReadCancelLocalVideoTranscription', streamId: 's', generation: 2}, context(1));
+    });
+});
+
+describe('native video background ownership', () => {
+    const selection = {provider: 'native-qwen' as const, model: 'Qwen/Qwen3-ASR-1.7B',
+        nativeBaseUrl: 'http://127.0.0.1:8000', sourceLanguage: 'en', streamId: 'native', generation: 1};
+    function nativeFixture() {
+        const f = setup();
+        const settings = {enabled: true, provider: 'native-qwen' as const, baseUrl: selection.nativeBaseUrl, sourceLanguage: 'en'};
+        const nativeTranscribe = vi.fn(async () => ({text: 'native result', model: selection.model, audioDurationMs: 0.0625}));
+        const handlers = createVideoSubtitleBackgroundHandlers({offscreen: f.offscreen as any, storage: f.storage,
+            readNativeSettings: () => settings, nativeTranscribe});
+        return {...f, settings, nativeTranscribe, handlers,
+            prepare: (patch = {}, tab = 71) => find(handlers, 'fluentReadPrepareLocalVideoModel').handle({...selection, keepWarm: true, ...patch}, context(tab)),
+            transcribe: (patch = {}, tab = 71) => find(handlers, 'fluentReadTranscribeLocalVideoAudio').handle({...selection, audioPcm16Base64: 'AAA=', ...patch}, context(tab)),
+            cancel: (reason?: string, tab = 71) => find(handlers, 'fluentReadCancelLocalVideoTranscription').handle({...selection, reason}, context(tab))};
+    }
+    it('waits for a rejected native window from a closed tab before admitting another tab', async () => {
+        const f=nativeFixture(),transport=deferred<{text:string;model:string;audioDurationMs:number}>();
+        f.nativeTranscribe.mockReturnValueOnce(transport.promise);
+        const old=expect(f.transcribe()).rejects.toThrow('native audio transport closed');
+        await vi.waitFor(()=>expect(f.nativeTranscribe).toHaveBeenCalledOnce());
+        releaseVideoSubtitleOwnerForTab(71);
+        const fresh=f.transcribe({},72);await Promise.resolve();await Promise.resolve();expect(f.nativeTranscribe).toHaveBeenCalledOnce();
+        transport.reject(new Error('native audio transport closed'));await old;
+        await expect(fresh).resolves.toMatchObject({success:true,text:'native result'});expect(f.nativeTranscribe).toHaveBeenCalledTimes(2);
+        await f.cancel('complete',72);
+    });
+    it('cancels native preparation without a transport and rejects a missing native address before fetching', async () => {
+        const f = nativeFixture(); await f.prepare(); await f.cancel();
+        await expect(f.prepare({nativeBaseUrl: undefined, generation: 2})).rejects.toThrow('本机转写选择');
+        expect(f.nativeTranscribe).not.toHaveBeenCalled();
+    });
+    it('cancels a newly prepared native owner without waiting for another tab old transport', async () => {
+        const f = nativeFixture(), gate = deferred<{text: string; model: string; audioDurationMs: number}>();
+        f.nativeTranscribe.mockImplementationOnce(() => gate.promise);
+        const first = f.transcribe({}, 71);
+        const cancelled = expect(first).rejects.toThrow('generation 已取消');
+        await vi.waitFor(() => expect(f.nativeTranscribe).toHaveBeenCalledOnce());
+        releaseVideoSubtitleOwnerForTab(71);
+        await f.prepare({}, 72); releaseVideoSubtitleOwnerForTab(72);
+        gate.resolve({text: 'obsolete', model: selection.model, audioDurationMs: 0}); await cancelled;
+        expect(f.nativeTranscribe).toHaveBeenCalledOnce();
+    });
+    it('uses the production native transport when no override was supplied', async () => {
+        const f = setup();
+        const fetcher = vi.fn(async () => Response.json({text: 'local service result'})); vi.stubGlobal('fetch', fetcher);
+        const handlers = createVideoSubtitleBackgroundHandlers({offscreen: f.offscreen as any, storage: f.storage,
+            readNativeSettings: () => ({enabled: true, provider: 'native-qwen', baseUrl: selection.nativeBaseUrl, sourceLanguage: 'en'})});
+        await expect(find(handlers, 'fluentReadTranscribeLocalVideoAudio').handle({...selection, audioPcm16Base64: 'AAA='}, context(96))).resolves.toMatchObject({success: true, text: 'local service result'});
+        expect(fetcher).toHaveBeenCalledWith('http://127.0.0.1:8000/v1/audio/transcriptions', expect.objectContaining({method: 'POST'}));
+    });
+    it('warms only client ownership and transcribes without Offscreen or downloads', async () => {
+        const f = nativeFixture();
+        await expect(f.prepare()).resolves.toEqual({success: true, model: selection.model, provider: 'native-qwen', preparation: 'client-only'});
+        await expect(f.transcribe()).resolves.toMatchObject({success: true, text: 'native result', provider: 'native-qwen', timingSource: 'audio-window'});
+        expect(f.nativeTranscribe).toHaveBeenCalledWith('AAA=', expect.objectContaining({baseUrl: selection.nativeBaseUrl, sourceLanguage: 'en'}));
+        expect(f.offscreen.send).not.toHaveBeenCalled();
+        expect(f.storage.set).not.toHaveBeenCalled();
+        await expect(f.cancel('complete')).resolves.toEqual({success: true, completed: true});
+        expect(f.offscreen.sendIfPresent).not.toHaveBeenCalled();
+    });
+    it.each([undefined, 'complete'])('cancels prepared native ownership without transport: %s', async reason => {
+        const f = nativeFixture();
+        await f.prepare();
+        await expect(f.cancel(reason)).resolves.toEqual(reason === 'complete' ? {success: true, completed: true} : {success: true});
+        expect(f.nativeTranscribe).not.toHaveBeenCalled();
+        expect(f.offscreen.sendIfPresent).not.toHaveBeenCalled();
+        await expect(f.prepare({}, 72)).resolves.toMatchObject({preparation: 'client-only'});
+    });
+    it('rejects native browser downloads, wrong models, missing audio and changed selection', async () => {
+        const f = nativeFixture();
+        await expect(f.prepare({keepWarm: false})).rejects.toThrow('不通过浏览器下载');
+        await expect(f.prepare({model: 'tiny'})).rejects.toThrow('模型与请求不一致');
+        await f.prepare();
+        await expect(f.prepare({sourceLanguage: 'ja'})).rejects.toThrow('识别配置已改变');
+        await expect(f.transcribe({audioPcm16Base64: undefined})).rejects.toThrow('需要 PCM16');
+        expect(f.nativeTranscribe).not.toHaveBeenCalled();
+        await expect(f.prepare({}, 72)).resolves.toMatchObject({preparation: 'client-only'});
+    });
+    it.each(['enabled', 'provider', 'baseUrl', 'sourceLanguage'])('fails closed on changed native setting %s', async field => {
+        const f = nativeFixture();
+        Object.assign(f.settings, {[field]: field === 'enabled' ? false : 'changed'});
+        await expect(f.prepare()).rejects.toThrow('本机转写选择');
+        Object.assign(f.settings, {enabled: true, provider: 'native-qwen', baseUrl: selection.nativeBaseUrl, sourceLanguage: 'en'});
+        await expect(f.prepare({}, 72)).resolves.toMatchObject({preparation: 'client-only'});
+        expect(f.offscreen.send).not.toHaveBeenCalled();
+    });
+    it.each([undefined, 'complete'])('waits for deferred native transport after cancel: %s', async reason => {
+        const f = nativeFixture();
+        const transport = deferred<{text: string; model: string; audioDurationMs: number}>();
+        f.nativeTranscribe.mockReturnValue(transport.promise);
+        const work = f.transcribe();
+        const rejected = expect(work).rejects.toThrow('generation 已取消');
+        await Promise.resolve(); await Promise.resolve();
+        expect(f.nativeTranscribe).toHaveBeenCalledOnce();
+        await expect(f.transcribe()).rejects.toThrow('仍在进行');
+        let settled = false;
+        const cancel = f.cancel(reason).then((value: unknown) => {settled = true; return value;});
+        const signal = (f.nativeTranscribe.mock.calls[0] as unknown as [string, {signal: AbortSignal}])[1].signal;
+        expect(signal.aborted).toBe(reason !== 'complete');
+        await Promise.resolve();
+        expect(settled).toBe(false);
+        transport.resolve({text: 'obsolete', model: selection.model, audioDurationMs: 0.0625});
+        await rejected;
+        await expect(cancel).resolves.toEqual(reason === 'complete' ? {success: true, completed: true} : {success: true});
+        expect(f.offscreen.sendIfPresent).not.toHaveBeenCalled();
+    });
+    it('allows a new generation only after old native cancellation settles', async () => {
+        const f = nativeFixture();
+        const transport = deferred<{text: string; model: string; audioDurationMs: number}>();
+        f.nativeTranscribe.mockReturnValueOnce(transport.promise);
+        const old = expect(f.transcribe()).rejects.toThrow('controlled rejection');
+        await Promise.resolve(); await Promise.resolve();
+        const next = f.prepare({generation: 2});
+        transport.reject(new Error('controlled rejection'));
+        await old;
+        await expect(next).resolves.toMatchObject({preparation: 'client-only'});
+        expect(f.offscreen.sendIfPresent).not.toHaveBeenCalled();
+    });
+});
+
+describe('native video runtime hydration gate', () => {
+    it.each(['ready', 'not-ready', 'rejected'])('checks hydration without weakening browser ports: %s', async state => {
+        vi.resetModules();
+        const ready = deferred<void>();
+        let status = 'loading';
+        const config = {on: true, videoTranslationEnabled: true, videoTranscriptionProvider: 'native-qwen',
+            videoNativeAsrBaseUrl: 'http://127.0.0.1:8000', videoSourceLanguage: 'en'};
+        let readSettings!: () => {enabled: boolean; provider: string; baseUrl: string; sourceLanguage: string};
+        vi.stubGlobal('browser', {runtime: {id: 'fixture-extension'}, storage: {local: {get: vi.fn(), set: vi.fn()}}});
+        vi.doMock('@/src/services/config/store', () => ({config, configReady: ready.promise, getConfigHydrationStatus: () => status}));
+        vi.doMock('@/src/platform/offscreen/extensionClient', () => ({extensionDomClient: {}}));
+        vi.doMock('@/src/features/video-subtitle/background/handlers', () => ({
+            createVideoSubtitleBackgroundHandlers: (deps: {readNativeSettings: typeof readSettings}) => {readSettings = deps.readNativeSettings; return [];},
+        }));
+        try {
+            const {createVideoSubtitleBackgroundRuntime} = await import('@/src/features/video-subtitle/background/runtime');
+            createVideoSubtitleBackgroundRuntime();
+            expect(() => readSettings()).toThrow('尚未安全加载');
+            if (state === 'rejected') ready.reject(new Error('controlled hydration failure')); else ready.resolve();
+            await Promise.resolve();
+            status = state === 'ready' ? 'ready' : 'failed';
+            if (state !== 'ready') {
+                expect(() => readSettings()).toThrow('尚未安全加载');
+            } else {
+                expect(readSettings()).toEqual({enabled: true, provider: 'native-qwen', baseUrl: config.videoNativeAsrBaseUrl, sourceLanguage: 'en'});
+                config.on = false;
+                expect(readSettings().enabled).toBe(false);
+                config.on = true; config.videoTranslationEnabled = false;
+                expect(readSettings().enabled).toBe(false);
+                config.videoSourceLanguage = '';
+                expect(readSettings().sourceLanguage).toBe('auto');
+            }
+        } finally {
+            vi.doUnmock('@/src/services/config/store');
+            vi.doUnmock('@/src/platform/offscreen/extensionClient');
+            vi.doUnmock('@/src/features/video-subtitle/background/handlers');
+            vi.resetModules();
+        }
     });
 });

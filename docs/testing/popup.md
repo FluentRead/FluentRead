@@ -4,7 +4,7 @@
 
 ## 原生侧边栏文本翻译（issue #1160）
 
-`translationSidepanel`、`sidepanelBootstrap`、`sidepanelApp`、`translationCenterComponent` 和 `popupAppLifecycle` 验证原生打开保留点击手势、错误重试、配置准备、页面退出取消与共享工作台。新版 Chromium 可能缓存关闭的面板，工作台在进入 hidden 时停止请求；同一实例重开保留输入与已有结果，不自动重启翻译。页面销毁或刷新后内容消失，不写入配置。`verify:extension-manifests` 同时检查 Chrome 的 `side_panel` 与唯一 `sidePanel` 权限，以及 Firefox 的 `sidebar_action`、安装时不自动展开和不声明 Chromium 权限。
+`translationSidepanel`、`sidepanelBootstrap`、`sidepanelApp`、`translationCenterComponent` 和 `popupAppLifecycle` 验证按标签页或窗口原生打开、点击手势、错误重试、配置准备、页面退出取消与共享工作台。新版 Chromium 可能缓存关闭的面板，工作台在进入 hidden 时停止请求；同一实例重开保留输入与已有结果，不自动重启翻译。页面销毁或刷新后内容消失，不写入配置。`verify:extension-manifests` 同时检查 Chrome 的唯一 `sidePanel` 权限和无全局默认注册，以及 Firefox 的 `sidebar_action`、安装时不自动展开和不声明 Chromium 权限。
 
 侧栏专用布局只由原生入口引入。`userscriptTranslationCenterBuild` 使用真实 SFC 验证构建时保留设置页的多服务对比、裁剪不可用的原生展示，并检查文字、注释和其它组件不被改写；交付还需执行 `pnpm test:userscript:standalone`，沿用现有体积上限。
 
@@ -22,13 +22,17 @@ node scripts/testing/run-sidepanel-translation-test.cjs \
 
 新版 Chrome 使用 `--load-via-cdp`，由调试 API 载入扩展；支持启动参数加载扩展的 Edge 不加该参数。两者均使用第二屏正常尺寸后台窗口和临时 profile。专项从扩展页面中的真实点击打开原生面板，验证输入、翻译、受控复制、停止与关闭时中断上游请求、迟到结果隔离、重试、切换网页保持内容、缓存实例重开不自动继续请求、原生尺寸与 320×480 仿真视口。多服务场景配置 16 个本地供应商，验证模型搜索、多选保存、3 份译文的服务/模型归属、逐份复制、菜单内部滚动，以及设置页重开后保留同一份选择。复制端口只记录文本，不改系统剪贴板；翻译使用本地 HTTP 供应商，不代表在线翻译质量、原生工具栏 popup 或 Firefox 实机验收。
 
+加 `--scope-only` 可专项验证 #1297：切换标签页时隐藏、返回时恢复或手动重新打开、设置持久化、窗口内共用面板，以及切回标签页模式时清理旧窗口面板。Edge 的自动恢复限制见 [Microsoft 文档](https://learn.microsoft.com/microsoft-edge/extensions/developer-guide/sidebar)。
+
 浅色与深色同时检查 DOM 配色和截图像素。部分旧版 macOS Edge 曾出现[原生侧栏强制反色问题](https://github.com/microsoft/MicrosoftEdge-Extensions/discussions/204)，不能仅凭计算样式正确就判定通过。原生面板从 target 被发现时开始附着诊断，附着前的启动空窗和所测浏览器版本必须保留在报告中。
 
 版本标签触发的安装包发布、全部交付目标、完整测试门禁及手动演练见 [自动发布安装包](../maintainers/releases.md)。发布脚本的 Node 夹具由 `processRegression.test.ts` 登记，覆盖版本一致性、缺失/损坏产物、附件摘要、草稿恢复和公开 Release 禁止覆盖等行为。
 
 ## Popup 首次打开与语言引导
 
-生产构建后运行 `node scripts/testing/run-popup-first-run-height-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <捆绑Node包目录> --browser-path <Edge可执行文件> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-popup-first-run`。只检查首启相关范围：配置等待结束后直接显示单屏语言选择，不出现欢迎、下一步、返回或固定完成动画；高度随内容自适应，不要求占位和首屏等高，也不能把测试 extension tab 的 viewport 当作原生 Popup 高度。短视口检查内容撑开，避免重现 130px 高度锁定。
+生产构建后运行 `node scripts/testing/run-popup-first-run-height-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <捆绑Node包目录> --browser-path <Edge可执行文件> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-popup-first-run`。配置等待结束后应直接显示单屏语言选择，省去欢迎、下一步、返回和固定完成动画，高度随内容自适应。短视口检查在扩展标签页里模拟工具栏的当前标签查询，验证内容可以撑开，避免重现 130px 高度锁定。
+
+Safari 工具栏弹窗可能关联当前网页的标签 ID。布局判别使用 WebKit 扩展视图类型，工具栏保留内容的固有尺寸，独立标签页按视口收窄并在面板内滚动。验证时分别检查工具栏的首次打开和重开、独立标签页以及触摸宿主的填宽行为。
 
 语言页按所选宽度和深色主题检查七种语言原生名称、确认按钮可见、无横向溢出及内部裁切；选择只预览，保存等待期间控件冻结，保存确认成功后立即进入主菜单，重开不重复引导。脚本使用独立临时 Edge profile 与第二屏后台窗口，保存启动帧尺寸、布局指标和截图；`--baseline` 仅记录旧布局，不代表新验收通过。此证据不包含系统工具栏点击到 Popup 创建的延迟，也不代表 Firefox 实机或商店版本验证。
 
@@ -38,7 +42,7 @@ node scripts/testing/run-sidepanel-translation-test.cjs \
 
 ## Popup 操作恢复与翻译服务 UI
 
-首次翻译与自助恢复主流程使用 `run-self-help-ui-test.cjs --extension <生产产物> --artifacts <新证据目录> --playwright-root <捆绑Node包目录> --locales true --refresh-rounds 3`，保留真实故障、重试、取消、报告导出与七语场景。默认诊断只显示翻译区底栏右侧的 24px 状态入口，脚本断言原因浮层、恢复动作和报告尚未挂载；所有动作和报告必须先通过入口展开，Escape 收起并还原焦点。浮层不撑高翻译区，报告需再次明确预览后生成，关闭浮层与忽略诊断分别验收。使用稳定 `data-diagnostic-*` 选择器。此处仅说明验收契约，实际通过情况以当前产物报告为准。
+首次翻译与自助恢复主流程使用 `run-self-help-ui-test.cjs --extension <生产产物> --artifacts <新证据目录> --playwright-root <捆绑Node包目录> --locales true --refresh-rounds 3`，保留真实故障、重试、取消、报告导出与七语场景。默认诊断只显示翻译按钮预留区域内的 24px 状态入口，脚本断言原因浮层、恢复动作和报告尚未挂载；所有动作和报告必须先通过入口展开，Escape 收起并还原焦点。认证、模型与限流故障出现前后，脚本比较网站开关、模式按钮和后续模块的位置，确认入口不遮挡按钮文字或其他控件。浮层不撑高翻译区，报告需再次明确预览后生成，关闭浮层与忽略诊断分别验收。使用稳定 `data-diagnostic-*` 选择器。此处仅说明验收契约，实际通过情况以当前产物报告为准。
 
 `node scripts/testing/run-popup-actions-service-ui-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <捆绑Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-popup-actions-ui` 只运行本次 Popup、服务分配、划词抽屉及界面预览专项，不触发全量回归。
 
@@ -55,6 +59,12 @@ node scripts/testing/run-sidepanel-translation-test.cjs \
 Popup 赞赏窗口内的微信二维码点击后原位从 164px 放大到 200px，再次点击还原，关闭重开恢复默认大小。二维码按钮支持 Enter 与空格键，提示和可访问名称随状态切换；验证过程中页面地址与标签页数量应保持不变，浅深色和窄版布局不得产生横向溢出。
 
 测试页只替换工具栏 Popup 的 active-tab 查询，返回一个真实本地网页标签；翻译使用本地确定性 OpenAI 兼容端点，错误分支和 GitHub 导航使用明确标注的响应夹具。不证明外部翻译服务、Firefox 实机或商店发布。完成后检查报告中的全部截图，并保存逐项复核结论；见[本次报告](../reports/popup-ui-restoration-20260930/README.md)。
+
+## 工具栏一键翻译（issue #1315）
+
+在通用设置选择“翻译 / 显示原文”，确认关闭并重开设置页后仍保留选择，原生 `getPopup` 返回空字符串。通过 `action.onClicked` 生产监听验证翻译、恢复、连续点击、独立标签页和后台冷启动；普通网页仅向顶层 frame 发送既有全文命令，关闭悬浮球或网页右键菜单仍可使用。导航后不能执行旧文档的排队动作。原生 PDF 沿用文档阅读器，扩展关闭或网页不可注入时保留面板入口。
+
+右键工具栏图标的“打开快捷面板”独立于网页右键菜单开关，以 `sourceTabId` 绑定发起网页。测试需核对打开面板后的来源与翻译目标；切回“打开快捷面板”后原生 popup 恢复。Firefox 使用 `browserAction` 与 `browser_action` 菜单上下文；单元测试和构建不代表 Firefox 原生工具栏实机通过。
 
 ## 工具栏翻译状态
 

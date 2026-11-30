@@ -17,6 +17,8 @@ import {LOCAL_TTS_MODEL_CACHE_NAME, LOCAL_TTS_VOICE_CACHE_NAME} from '@/src/core
 const mocks = vi.hoisted(() => ({
     probeWebGpu: vi.fn(),
     fromPretrained: vi.fn(),
+    withCompressedWasmBinary: vi.fn(async (_backend: unknown, _url: string, initialize: () => Promise<unknown>) => initialize()),
+    resolveWasmPaths: vi.fn(),
 }));
 
 vi.mock('@uzen/kokoro-js', () => ({
@@ -35,10 +37,17 @@ vi.mock('@huggingface/transformers-kokoro', () => ({
     },
 }));
 
-vi.mock('@/src/shared/onnx/wasmBinary', () => ({
-    configureOnnxWasmBackend: vi.fn(),
-    withCompressedWasmBinary: vi.fn(async (_backend: unknown, _url: string, initialize: () => Promise<unknown>) => initialize()),
-}));
+vi.mock('@/src/shared/onnx/wasmBinary', async () => {
+    const actual = await vi.importActual<typeof import('@/src/shared/onnx/wasmBinary')>('@/src/shared/onnx/wasmBinary');
+    return {
+        ...actual,
+        configureOnnxWasmBackend: vi.fn(),
+        withCompressedWasmBinary: mocks.withCompressedWasmBinary,
+        resolveOnnxWasmAssetPaths: (...args: Parameters<typeof actual.resolveOnnxWasmAssetPaths>) => (
+            mocks.resolveWasmPaths.getMockImplementation() ? mocks.resolveWasmPaths(...args) : actual.resolveOnnxWasmAssetPaths(...args)
+        ),
+    };
+});
 
 vi.mock('@/src/shared/onnx/webgpu', () => ({probeWebGpu: mocks.probeWebGpu}));
 
@@ -99,9 +108,12 @@ async function send(workerScope: WorkerScope, request: Record<string, unknown>, 
 }
 
 beforeEach(() => {
+    vi.stubGlobal('WebAssembly', {...WebAssembly, Suspending: function () {}, promising: function () {}});
     mocks.probeWebGpu.mockReset();
     mocks.probeWebGpu.mockResolvedValue({available: true, info: 'test-gpu'});
     mocks.fromPretrained.mockReset();
+    mocks.withCompressedWasmBinary.mockClear();
+    mocks.resolveWasmPaths.mockReset();
 });
 
 describe('local TTS worker audio and timing integrity', () => {
@@ -386,5 +398,56 @@ describe('local TTS worker device fallback', () => {
 
         await send(workerScope, {requestId: 9, type: 'prepare'}, 3);
         expect(mocks.fromPretrained.mock.calls.map(([_, options]) => options.device)).toEqual(['webgpu', 'wasm']);
+    });
+
+    it('preserves WebGPU availability when prepare or synthesis hits a local TTS cache miss', async () => {
+        const gpuDispose = vi.fn();
+        const gpuModel = modelFrom(async function* () {
+            throw new Error('本地 TTS 缓存缺少模型文件：https://huggingface.co/onnx-community/Kokoro-82M-v1.1-zh-ONNX/resolve/main/voices/zf_002.bin');
+        }, gpuDispose);
+        const healthyModel = modelFrom(() => audioChunks([0.4]), gpuDispose);
+        mocks.fromPretrained
+            .mockRejectedValueOnce(new Error('本地 TTS 缓存缺少模型文件：config.json'))
+            .mockRejectedValueOnce(new Error('wrapper', {cause: new Error('本地 TTS 缓存不可用')}))
+            .mockResolvedValueOnce(gpuModel);
+
+        const workerScope = await start();
+        const miss1 = await send(workerScope, {requestId: 40, type: 'prepare'}, 1);
+        expect(miss1).toMatchObject({requestId: 40, success: false, error: expect.stringContaining('本地 TTS 缓存')});
+        expect(miss1).not.toHaveProperty('retryWithCpu');
+
+        const miss2 = await send(workerScope, {requestId: 41, type: 'prepare'}, 2);
+        expect(miss2).toMatchObject({requestId: 41, success: false, error: 'wrapper'});
+        expect(miss2).not.toHaveProperty('retryWithCpu');
+
+        // 缓存补齐后仍然使用 WebGPU，未被误判为 GPU 不可用。
+        const ready = await send(workerScope, {requestId: 42, type: 'prepare'}, 3);
+        expect(ready).toMatchObject({requestId: 42, success: true, backend: 'webgpu'});
+        expect(mocks.fromPretrained.mock.calls.map(([_, options]) => options.device)).toEqual(['webgpu', 'webgpu', 'webgpu']);
+
+        // 合成阶段缺少音色缓存也不得销毁健康 GPU 模型或触发 retryWithCpu。
+        const voiceMiss = await send(workerScope, {requestId: 43, type: 'synthesize', text: '测试', voice: 'zf_002'}, 4);
+        expect(voiceMiss).toMatchObject({requestId: 43, success: false, error: expect.stringContaining('本地 TTS 缓存')});
+        expect(voiceMiss).not.toHaveProperty('retryWithCpu');
+        expect(gpuDispose).not.toHaveBeenCalled();
+
+        // 切换到已缓存音色可继续复用同一个 WebGPU 会话。
+        gpuModel.stream.mockImplementationOnce(() => audioChunks([0.4]));
+        const recovered = await send(workerScope, {requestId: 44, type: 'synthesize', text: '测试', voice: 'zf_001'}, 5);
+        expect(recovered).toMatchObject({requestId: 44, success: true, backend: 'webgpu'});
+        expect(healthyModel.stream).not.toHaveBeenCalled();
+        // 原始 .wasm 直接走流式编译，不调用 withCompressedWasmBinary。
+        expect(mocks.withCompressedWasmBinary).not.toHaveBeenCalled();
+
+        // 若资产为 .gz，仍走 withCompressedWasmBinary。
+        mocks.resolveWasmPaths.mockImplementation(() => ({
+            mjs: 'chrome-extension://test/fluent-read-ai/ort-wasm.mjs',
+            wasm: 'chrome-extension://test/fluent-read-ai/ort-wasm.wasm.gz',
+        }));
+        mocks.fromPretrained.mockResolvedValueOnce(healthyModel);
+        const gzScope = await start();
+        const gzReady = await send(gzScope, {requestId: 45, type: 'prepare'}, 1);
+        expect(gzReady).toMatchObject({requestId: 45, success: true, backend: 'webgpu'});
+        expect(mocks.withCompressedWasmBinary).toHaveBeenCalledOnce();
     });
 });

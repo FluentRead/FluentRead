@@ -7,7 +7,7 @@
 import {AutoConfig, AutoModelForCausalLM, AutoTokenizer, env, Tensor} from '@huggingface/transformers';
 import {getInformationHighlightModel, type InformationHighlightModelId} from '@/src/core/config/informationHighlightModel';
 import {localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
-import {configureOnnxWasmBackend} from '@/src/shared/onnx/wasmBinary';
+import {configureOnnxWasmBackend, ONNX_WASM_JSPI_UNSUPPORTED_CODE, resolveOnnxWasmAssetPaths, supportsOnnxWasmRuntime} from '@/src/shared/onnx/wasmBinary';
 import {getInformationHighlightArtifactStore} from './artifacts';
 import {createSurprisalResultCache, scoreLocalSurprisal, type CausalScoringEngine, type ScoringPast, type ScoringTensor} from './scorer';
 import type {InformationHighlightResult} from '../protocol';
@@ -24,13 +24,14 @@ export function startInformationHighlightWorker(): void {
     const wasm = env.backends.onnx.wasm;
     if (wasm) {
         wasm.numThreads = localWasmThreads();
-        configureOnnxWasmBackend(wasm, {mjs: new URL('fluent-read-ai/ort-wasm-simd-threaded.asyncify.mjs', self.location.href).href, wasm: new URL('fluent-read-ai/ort-wasm-simd-threaded.asyncify.wasm', self.location.href).href});
+        configureOnnxWasmBackend(wasm, resolveOnnxWasmAssetPaths(path => new URL(path, self.location.href).href));
     }
     let engine: CausalScoringEngine | undefined, creating: Promise<CausalScoringEngine> | undefined;
     const controllers = new Map<number, AbortController>();
     const results = createSurprisalResultCache();
     let tail: Promise<void> = Promise.resolve();
     const getEngine = (modelId: InformationHighlightModelId): Promise<CausalScoringEngine> => {
+        if (!supportsOnnxWasmRuntime()) return Promise.reject(new Error(ONNX_WASM_JSPI_UNSUPPORTED_CODE));
         if (boundModel !== undefined && boundModel !== modelId) return Promise.reject(new Error('INFORMATION_HIGHLIGHT_INVALID_MODEL'));
         boundModel = modelId;
         return creating ??= paceLocalInitialization(async () => {
@@ -81,7 +82,9 @@ export function startInformationHighlightWorker(): void {
                 if (controller.signal.aborted) throw new DOMException('信息高亮已取消', 'AbortError');
                 self.postMessage({requestId: request.requestId, success: true, initialized: true, stage: 'scoring'} satisfies InformationHighlightWorkerResponse);
                 const cached = results.get(request.text!);
-                const result = cached ?? await scoreLocalSurprisal(loaded, request.text!, controller.signal);
+                // 命中时不进入异步推理；显式分支也避免条件 await 混淆后续缓存写入计数。
+                let result = cached;
+                if (result === undefined) result = await scoreLocalSurprisal(loaded, request.text!, controller.signal);
                 if (!cached) results.put(request.text!, result);
                 self.postMessage({requestId: request.requestId, success: true, initialized: true, result} satisfies InformationHighlightWorkerResponse);
             } catch (error) {

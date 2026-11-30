@@ -37,6 +37,14 @@ function createHarness(overrides: Partial<OptionalContentFeatureConfig> = {}): H
 afterEach(() => vi.restoreAllMocks());
 
 describe('optional content feature 生命周期', () => {
+    it('does not mount input translation if the site eligibility check synchronously aborts activation', () => {
+        const activation=new AbortController(),mount=vi.fn();
+        const runtime=createOptionalContentFeatureRuntime({activationSignal:activation.signal,
+            config:{on:true,inputBoxTranslationTrigger:'ctrl_enter',paragraphCopyEnabled:false},
+            isSiteDisabled:()=>{activation.abort();return false;},inputTranslationFeature:{mount,invalidate:vi.fn()},
+            mountParagraphCopyContentFeature:vi.fn(),mountSectionTranslationContentFeature:vi.fn()});
+        runtime.sync();expect(mount).not.toHaveBeenCalled();runtime.dispose();
+    });
     it('默认关闭的输入框翻译与段落复制不挂载，局部翻译入口只挂载一次', () => {
         const harness = createHarness();
 
@@ -167,6 +175,27 @@ describe('optional content feature 生命周期', () => {
         expect(harness.inputMount).not.toHaveBeenCalled();
         expect(harness.paragraphMount).not.toHaveBeenCalled();
         expect(harness.sectionMount).not.toHaveBeenCalled();
+        expect(harness.inputInvalidate).toHaveBeenCalledOnce();
+    });
+
+    it('输入框自定义触发只在存在合法自定义快捷键时挂载，清空或非法后卸载', () => {
+        const harness = createHarness({inputBoxTranslationTrigger: 'custom', customInputBoxTranslationHotkey: ''});
+        harness.runtime.sync();
+        expect(harness.inputMount).not.toHaveBeenCalled();
+
+        harness.config.customInputBoxTranslationHotkey = 'Space';
+        harness.runtime.sync();
+        expect(harness.inputMount).not.toHaveBeenCalled();
+
+        harness.config.customInputBoxTranslationHotkey = 'Alt+Enter';
+        harness.runtime.sync();
+        expect(harness.inputMount).toHaveBeenCalledOnce();
+        const signal = harness.inputMount.mock.calls[0][0] as AbortSignal;
+        expect(signal.aborted).toBe(false);
+
+        harness.config.customInputBoxTranslationHotkey = '';
+        harness.runtime.sync();
+        expect(signal.aborted).toBe(true);
         expect(harness.inputInvalidate).toHaveBeenCalledOnce();
     });
 });

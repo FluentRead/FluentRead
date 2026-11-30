@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import JSZip from 'jszip';
 import {PDFDocument} from 'pdf-lib';
 import {createServer} from 'vite';
+import {createPdfReaderBidiBuildPlugin} from '../scripts/testing/pdfjs-bidi-build';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {DOCUMENT_MAX_BYTES, PDF_MAX_BYTES, parseDocument, type ParsedDocument, type PdfDocumentBlock} from '@/src/features/document-translation/core/document';
 import {assertArchiveSafety, createDocumentDownload, parseBinaryDocument, parseDocumentFile, pdfTextBlocks, pdfTextLines} from '@/src/features/document-translation/services/binary';
@@ -19,8 +20,8 @@ const pendingCompletions: Array<() => void> = [];
 const deferred = <T,>() => {let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => {resolve = yes; reject = no;}); pendingCompletions.push(() => resolve({numPages: 0, getPage: async () => page} as unknown as T)); return {promise, resolve, reject};};
 const sourceBytes = () => new TextEncoder().encode('%PDF-fixture');
 const block = (overrides: Partial<PdfDocumentBlock> = {}): PdfDocumentBlock => ({segmentIndex: 0, x: 5, y: 5, width: 80, height: 30, fontSize: 12, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left', ...overrides});
-const input = (bytes = sourceBytes(), blocks: PdfDocumentBlock[] = []) => ({sourceBytes: bytes, pageNumber: 1, width: 100, height: 100, blocks, translations: ['译文']});
-const model = (bytes = sourceBytes(), blocks: PdfDocumentBlock[] = []) => ({fileName: 'sample.pdf', format: 'pdf', segments: [], parts: [], binary: {kind: 'pdf', bytes, pages: [{...input(bytes, blocks), segmentIndexes: []}]}} as unknown as ParsedDocument);
+const input = (bytes: Uint8Array = sourceBytes(), blocks: PdfDocumentBlock[] = []) => ({sourceBytes: bytes, pageNumber: 1, width: 100, height: 100, blocks, translations: ['译文']});
+const model = (bytes: Uint8Array = sourceBytes(), blocks: PdfDocumentBlock[] = []) => ({fileName: 'sample.pdf', format: 'pdf', segments: [], parts: [], binary: {kind: 'pdf', bytes, pages: [{...input(bytes, blocks), segmentIndexes: []}]}} as unknown as ParsedDocument);
 let windowPort: EventTarget;
 let canvases: any[];
 let context: any;
@@ -57,9 +58,15 @@ async function epub(): Promise<Uint8Array> {
     return generateDocumentArchive(zip, {compression: 'DEFLATE'});
 }
 
+// The corpus stores readable SVG coordinates; the v6 Worker sends a typed DrawOPS path.
+const drawOps: Record<string, number> = {M: 0, L: 1, C: 2, Q: 3, Z: 4};
+const outline = (path: string) => ({path: new Float32Array((path.match(/[MLCQZ]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/gu) ?? [])
+    .map(token => drawOps[token] ?? Number(token)))});
+const malformedOutline = (...values: number[]) => ({path: new Float32Array(values)});
+
 describe('documentbinaryAudit actual import and package boundaries', () => {
     it.each(['direct', 'restored', 'form'] as const)('uses the already loaded glyph outline for a vertically stretched delimiter with %s font state', async fontState => {
-        // OpenStax Physics Vol. 1 p56 的实际竖线及 PDF.js SVG path；不缩小普通 p/g 的下降部。
+        // OpenStax Physics Vol. 1 p56 的实际竖线轮廓；不缩小普通 p/g 的下降部。
         page.getViewport = () => ({width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792]});
         page.getTextContent.mockResolvedValue({items: [
             {str: 'A mathematical expression uses', transform: [10, 0, 0, 10, 72, 412.472], width: 140, height: 10, fontName: 'body'},
@@ -70,7 +77,7 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
         page.getOperatorList = async () => fontState === 'direct'
             ? {fnArray: [1, 4, 2, 1, 2], argsArray: [['math', 10], [], [[{unicode: '|', fontChar: '\ue04e'}]], ['other', 10], [[{unicode: '|', fontChar: '\ue04f'}]]]}
             : {fnArray: [1, fontState === 'restored' ? 3 : 5, 1, 2, fontState === 'restored' ? 4 : 6, 2], argsArray: [['math', 10], [], ['other', 10], [[{unicode: '|', fontChar: '\ue04f'}]], [], [[{unicode: '|', fontChar: '\ue04e'}]]]};
-        const objects = new Map<string, unknown>([['math', {loadedName: 'math'}], ['math_path_\ue04e', 'M0.133 -0.014L0.133 0.676L0.067 0.676L0.067 -0.014Z'], ['other_path_\ue04f', 'M0 0L0 .4L.1 .4Z']]);
+        const objects = new Map<string, unknown>([['math', {loadedName: 'math'}], ['math_path_\ue04e', outline('M0.133 -0.014L0.133 0.676L0.067 0.676L0.067 -0.014Z')], ['other_path_\ue04f', outline('M0 0L0 .4L.1 .4Z')]]);
         page.commonObjs = {has: (key: string) => objects.has(key), get: (key: string) => objects.get(key)};
         const parsed = await parseBinaryDocument('actual-stretched-glyph.pdf', sourceBytes());
         const runs = parsed.binary?.kind === 'pdf' ? parsed.binary.pages[0].blocks.flatMap(block => block.lines?.flatMap(line => line.runs ?? []) ?? []) : [];
@@ -85,7 +92,7 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
         page.getViewport = () => ({width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792]});
         page.getTextContent.mockResolvedValue({items: [item], styles: {[item.fontName]: style}});
         page.getOperatorList = async () => ({fnArray: [1, 2], argsArray: [[item.fontName, item.height], [[{unicode: text, fontChar: 'actual'}]]]});
-        page.commonObjs = {has: () => true, get: () => path};
+        page.commonObjs = {has: () => true, get: () => outline(path)};
         const parsed = await parseBinaryDocument('actual-math-parts.pdf', sourceBytes());
         if (parsed.binary?.kind !== 'pdf') throw new Error('Expected PDF import');
         const run = parsed.binary.pages[0].blocks.flatMap(block => block.lines?.flatMap(line => line.runs ?? []) ?? []).find(run => run.text === text);
@@ -97,7 +104,7 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
         page.getViewport = () => ({width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792]});
         page.getTextContent.mockResolvedValue({items: [item], styles: {[item.fontName]: style}});
         page.getOperatorList = async () => ({fnArray: [1, 2], argsArray: [[item.fontName, item.height], [[{unicode: text, fontChar: 'actual'}]]]});
-        page.commonObjs = {has: () => true, get: () => path};
+        page.commonObjs = {has: () => true, get: () => outline(path)};
         const parsed = await parseBinaryDocument('actual-math-token.pdf', sourceBytes());
         if (parsed.binary?.kind !== 'pdf') throw new Error('Expected PDF import');
         const run = parsed.binary.pages[0].blocks.flatMap(block => block.lines?.flatMap(line => line.runs ?? []) ?? []).find(run => run.text === text);
@@ -115,18 +122,39 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
         page.getTextContent.mockResolvedValue({items: [item], styles: {[item.fontName]: {...source.style, vertical: mode === 'vertical font'}}});
         const glyph = {unicode: mode === 'ligature' ? 'pp' : 'p', fontChar: 'offset', ...(mode === 'accent' ? {accent: {offset: {x: 0, y: 5}}} : {}), ...(mode === 'vertical metric' ? {vmetric: [0, 1, 2]} : {})};
         page.getOperatorList = async () => ({fnArray: [1, 2], argsArray: [[item.fontName, 10], [[{unicode: 'p', fontChar: 'ordinary'}, glyph]]]});
-        page.commonObjs = {has: () => true, get: () => source.path};
+        page.commonObjs = {has: () => true, get: () => outline(source.path)};
         const parsed = await parseBinaryDocument('unsupported-glyph-placement.pdf', sourceBytes());
         if (parsed.binary?.kind !== 'pdf') throw new Error('Expected PDF import');
         const run = parsed.binary.pages[0].blocks.flatMap(block => block.lines?.flatMap(line => line.runs ?? []) ?? []).find(run => run.text === item.str);
         expect(run?.height).toBeCloseTo(Math.hypot(item.transform[2], item.transform[3]) * (source.style.ascent - source.style.descent), 5);
     });
 
+    it('retains full font bounds for multiple unsupported glyphs sharing one font', async () => {
+        const glyphs = ['p', 'g'].map(text => openstaxMathGlyphs.tokens.find(glyph => glyph.text === text)!);
+        page.getViewport = () => ({width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792]});
+        page.getTextContent.mockResolvedValue({items: glyphs.map(glyph => glyph.item), styles: {[glyphs[0].item.fontName]: glyphs[0].style}});
+        page.getOperatorList = async () => ({fnArray: [1, 2], argsArray: [[glyphs[0].item.fontName, 10], [[
+            ...glyphs.map(glyph => ({unicode: glyph.text, fontChar: glyph.text})),
+            {unicode: 'p', fontChar: 'accented', accent: {offset: {x: 0, y: 5}}},
+            {unicode: 'g', fontChar: 'vertical', vmetric: [0, 1, 2]},
+        ]]]});
+        page.commonObjs = {has: () => true, get: (id: string) => outline(glyphs.find(glyph => id.endsWith(`_path_${glyph.text}`))!.path)};
+        const parsed = await parseBinaryDocument('multiple-unsupported-glyphs.pdf', sourceBytes());
+        if (parsed.binary?.kind !== 'pdf') throw new Error('Expected PDF import');
+        const runs = parsed.binary.pages[0].blocks.flatMap(block => block.lines?.flatMap(line => line.runs ?? []) ?? []);
+        for (const {text, item, style} of glyphs) {
+            expect(runs.find(run => run.text === text)?.height).toBeCloseTo(item.height * (style.ascent - style.descent), 5);
+        }
+    });
+
     it.each([
-        ['missing', undefined], ['unreadable', new Error('path unavailable')], ['wrong type', {}],
-        ['oversized', `M0 0${'L0 1'.repeat(1100)}`], ['unsupported command', 'M0 0A1 1 0 0 0 1 1'],
-        ['empty', 'MZ'], ['unpaired', 'M0 0L1'], ['infinite', 'M0 0L1 1e999'],
-        ['outside lower bounds', 'M0 -5L1 1'], ['outside upper bounds', 'M0 0L1 5'], ['flat', 'M0 1L1 1'],
+        ['missing', undefined], ['unreadable', new Error('path unavailable')], ['non-object', 'legacy string'], ['null', null], ['wrong type', {}],
+        ['ordinary array', {path: [0, 0, 0]}], ['lengthless view', {path: new DataView(new ArrayBuffer(4))}],
+        ['oversized', outline(`M0 0${'L0 1'.repeat(1400)}`)], ['unsupported command', malformedOutline(0, 0, 0, 5)],
+        ['empty', malformedOutline()], ['invalid first command', malformedOutline(1, 0, 0)],
+        ['unpaired', malformedOutline(0, 0, 0, 1, 1)], ['infinite Y', malformedOutline(0, 0, 0, 1, 1, Infinity)],
+        ['infinite X', malformedOutline(0, 0, 0, 1, Infinity, 1)],
+        ['outside lower bounds', outline('M0 -5L1 1')], ['outside upper bounds', outline('M0 0L1 5')], ['flat', outline('M0 1L1 1')],
     ])('imports stretched symbols conservatively when their outline is %s', async (_name, outline) => {
         page.getTextContent.mockResolvedValue({items: [
             {str: '|', transform: [10, 0, 0, 25.66, 20, 40], width: 2, height: 25.66, fontName: 'math'},
@@ -148,7 +176,7 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
             {str: '|', transform: [10, 0, 0, 20, 20, 40], width: 2, height: 20, fontName: 'math'},
         ], styles: {math: {ascent: 1, descent: -.4}}});
         page.getOperatorList = async () => ({fnArray: [1, 2], argsArray: [['math', 10], [[{unicode: '|', fontChar: 'short'}, {unicode: '|', fontChar: 'tall'}]]]});
-        page.commonObjs = {has: () => true, get: (id: string) => id.endsWith('short') ? 'M0 0L1 .5Z' : 'M0 -.1Q.2 .5 1 .9Z'};
+        page.commonObjs = {has: () => true, get: (id: string) => id.endsWith('short') ? outline('M0 0L1 .5Z') : outline('M0 -.1Q.2 .5 1 .9Z')};
         const parsed = await parseBinaryDocument('alternate-glyphs.pdf', sourceBytes());
         if (parsed.binary?.kind !== 'pdf') throw new Error('Expected PDF import');
         expect(parsed.binary.pages[0].blocks[0].height).toBeCloseTo(20, 5);
@@ -161,7 +189,7 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
         if (mode === 'missing descent') delete style.descent;
         page.getTextContent.mockResolvedValue({items: [item], styles: mode === 'missing font style' ? {} : {math: style}});
         page.getOperatorList = async () => ({fnArray: [1, 2], argsArray: [['math', 10], [[{unicode: '|', fontChar: 'bar'}]]]});
-        const get = vi.fn(() => 'M0 0L1 .5Z');
+        const get = vi.fn(() => outline('M0 0L1 .5Z'));
         if (mode !== 'missing objects') page.commonObjs = {has: () => true, get};
         const parsed = await parseBinaryDocument('partial-font-data.pdf', sourceBytes());
         if (parsed.binary?.kind !== 'pdf') throw new Error('Expected PDF import');
@@ -181,6 +209,25 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
         await expect(parseBinaryDocument('big.pdf', new Uint8Array(PDF_MAX_BYTES + 1))).rejects.toThrow('文件大小超过 50 MB');
         await expect(parseDocumentFile({name: 'utf8.txt', text: async () => '汉'.repeat(Math.ceil(DOCUMENT_MAX_BYTES / 3)), arrayBuffer: vi.fn()})).rejects.toThrow('文件大小超过');
         await expect(parseDocumentFile({name: 'invalid.txt', size: NaN, text: vi.fn(), arrayBuffer: vi.fn()})).rejects.toThrow('大小无效');
+    });
+
+    it.each([
+        {name: 'notes.txt', source: '星图\r\nSecond line', expected: '星图', littleEndian: true},
+        {name: 'clip.srt', source: '1\r\n00:00:01,000 --> 00:00:02,000\r\nこんにちは🌏\r\n', expected: 'こんにちは🌏', littleEndian: false},
+        {name: 'song.lrc', source: '[00:01.00]星夜\n', expected: '星夜', littleEndian: true},
+    ])('decodes BOM-marked text uploads without losing characters in $name', async ({name, source, expected, littleEndian}) => {
+        const bytes = new ArrayBuffer(2 + source.length * 2);
+        const view = new DataView(bytes);
+        view.setUint16(0, 0xfeff, littleEndian);
+        for (let index = 0; index < source.length; index += 1) view.setUint16(2 + index * 2, source.charCodeAt(index), littleEndian);
+        const result = await parseDocumentFile(new File([bytes], name));
+        expect(result.segments[0].source).toBe(expected);
+        expect((await createDocumentDownload(result, [], 'translated')).data).toBe(source);
+    });
+
+    it('reports malformed native file bytes before producing garbled translations', async () => {
+        const file = new File([Uint8Array.of(0xff, 0xfe, 0x42)], 'broken.txt');
+        await expect(parseDocumentFile(file)).rejects.toThrow('编码');
     });
 
     it('blocks early and late canceled File reads without parsing or committing results', async () => {
@@ -230,8 +277,9 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
         expect(destroy).toHaveBeenCalledOnce();
     });
 
-    it('destroys a pending PDF import on cancellation and rejects its late completion', async () => {
+    it.each([false,true])('destroys a pending PDF import once on cancellation (cleanup rejects=%s)', async cleanupFails => {
         const pending = deferred<any>();
+        if(cleanupFails)destroy.mockRejectedValueOnce(new Error('PDF cleanup unavailable'));
         port.getDocument.mockReturnValue({promise: pending.promise, destroy});
         const controller = new AbortController();
         const work = parseBinaryDocument('pending.pdf', sourceBytes(), {signal: controller.signal});
@@ -240,7 +288,7 @@ describe('documentbinaryAudit actual import and package boundaries', () => {
         controller.abort(new Error('closed import'));
         expect(destroy).toHaveBeenCalledOnce();
         pending.resolve({numPages: 1, getPage: vi.fn()});
-        await expect(work).rejects.toThrow('closed import');
+        await expect(work).rejects.toThrow(cleanupFails?'PDF cleanup unavailable':'closed import');
         expect(destroy).toHaveBeenCalledOnce();
     });
 
@@ -447,7 +495,7 @@ it('documentbinaryAudit destroys a failed preview without retaining an unload li
     const server = await createServer({root, configFile: false, appType: 'custom', logLevel: 'silent',
         resolve: {alias: {'@': root}}, server: {middlewareMode: true, hmr: false, watch: null},
         optimizeDeps: {noDiscovery: true, include: []}, ssr: {noExternal: ['pdfjs-dist']},
-        plugins: [{name: 'document-lifecycle-native-pdf-ports', enforce: 'pre', resolveId(id) {
+        plugins: [createPdfReaderBidiBuildPlugin(root), {name: 'document-lifecycle-native-pdf-ports', enforce: 'pre', resolveId(id) {
             if (id === apiId || id === workerId) return id;
             if (id === 'pdfjs-dist/legacy/build/pdf.mjs') return apiId;
             if (id === 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url') return workerId;

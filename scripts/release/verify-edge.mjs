@@ -2,17 +2,23 @@
 /**
  * @file scripts/release/verify-edge.mjs
  * 校验独立 Edge MV3 发布目录与 ZIP 的清单、后台目标、界面资源及逐文件字节一致性。
- * 复用扩展已有的本地化与 frame 样式契约；不修改产物、不签名、不提交商店。
+ * 拒绝包内嵌套的 GZIP/ZIP 文件，复用已有本地化与 frame 样式契约；不修改产物、不签名、不提交商店。
  */
 import assert from 'node:assert/strict';
 import {lstat, readFile, readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import JSZip from 'jszip';
-import {verifyFrameUiStyles, verifyLocalizedExtensionMetadata} from '../testing/verify-extension-manifests.mjs';
+import {verifyFrameUiStyles, verifyLocalizedExtensionMetadata, verifySharedContentScriptChunks} from '../testing/verify-extension-manifests.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const marker = '__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:edge:mv3__';
+const compressedSignatures = [
+  {format: 'GZIP', bytes: Buffer.from([0x1f, 0x8b, 0x08])},
+  ...[[0x03, 0x04], [0x05, 0x06], [0x07, 0x08]].map(suffix => ({
+    format: 'ZIP', bytes: Buffer.from([0x50, 0x4b, ...suffix]),
+  })),
+];
 
 function validRelativePath(value, directory = false) {
   if (typeof value !== 'string' || value.includes('\\') || value.includes('\0') || path.posix.isAbsolute(value)) return false;
@@ -38,6 +44,7 @@ async function listBuildFiles(directory, current = directory) {
 
 export function verifyEdgeManifest(manifest, expectedVersion) {
   assert(manifest.manifest_version === 3, 'Edge 发布产物必须是 Manifest V3');
+  assert(manifest.minimum_chrome_version === '137', 'Edge MV3 必须声明 minimum_chrome_version 为 137 以匹配 ONNX JSPI 变体');
   assert(manifest.version === expectedVersion, 'Edge 清单版本必须与根 package.json 一致');
   assert(!Object.hasOwn(manifest, 'oauth2') && !Object.hasOwn(manifest, 'key'), 'Edge 清单不得包含 Chrome OAuth 或固定 key');
   assert(Array.isArray(manifest.permissions) && !manifest.permissions.includes('identity')
@@ -46,6 +53,13 @@ export function verifyEdgeManifest(manifest, expectedVersion) {
   assert(!manifest.browser_specific_settings?.gecko && !manifest.browser_specific_settings?.safari,
     'Edge 清单不得包含 Firefox 或 Safari 身份字段');
   assert(validRelativePath(manifest.background?.service_worker), 'Edge MV3 必须声明包内后台 service_worker');
+  if (manifest.web_accessible_resources !== undefined) {
+    assert(Array.isArray(manifest.web_accessible_resources), 'Edge MV3 web_accessible_resources 必须为数组');
+    const chunkRules = manifest.web_accessible_resources.filter(rule => typeof rule === 'object' && rule !== null
+      && Array.isArray(rule.resources) && rule.resources.includes('content-scripts/chunks/*.js'));
+    assert(chunkRules.length >= 1 && chunkRules.every(rule => rule.use_dynamic_url !== true),
+      'Edge MV3 必须在 web_accessible_resources 中稳定公开 content-scripts/chunks/*.js 且不得设 use_dynamic_url: true');
+  }
   return manifest;
 }
 
@@ -73,6 +87,9 @@ export async function verifyEdgeArchive(zipBytes, directory, expectedManifest) {
   assert.deepEqual(JSON.parse(await manifestEntry.async('string')), expectedManifest, 'Edge ZIP 清单与已校验清单不一致');
   for (const name of files) {
     const archived = await archive.file(name).async('nodebuffer');
+    // 按文件内容识别，改扩展名不能让嵌套压缩包通过；外层安装 ZIP 的 DEFLATE 不受影响。
+    const compressed = compressedSignatures.find(signature => archived.subarray(0, signature.bytes.length).equals(signature.bytes));
+    assert(!compressed, `Edge 安装包不得包含嵌套压缩文件：${name} (${compressed?.format})`);
     const local = await readFile(path.join(directory, name));
     assert(archived.equals(local), `Edge ZIP 文件内容与构建目录不一致：${name}`);
   }
@@ -90,6 +107,7 @@ export async function verifyEdgeBuild({directory = path.join(root, '.output/edge
   const locales = await verifyLocalizedExtensionMetadata(directory, manifest);
   const scripts = Object.fromEntries(await Promise.all(files.filter(file => file.startsWith('content-scripts/') && file.endsWith('.js'))
     .map(async file => [file, await readFile(path.join(directory, file), 'utf8')])));
+  verifySharedContentScriptChunks(manifest, files, scripts, 'Edge');
   verifyFrameUiStyles(manifest, files, scripts, 'Edge');
   assert((await lstat(archive)).isFile(), 'Edge ZIP 必须是普通文件，不能为符号链接');
   const result = await verifyEdgeArchive(await readFile(archive), directory, manifest);

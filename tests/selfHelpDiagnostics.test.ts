@@ -30,6 +30,8 @@ describe('self help diagnosis', () => {
     [{kind: 'response'}, 'provider'],
     [{kind: 'bad-request', message: 'invalid parameter'}, 'configuration'],
     [{kind: 'bad-request', code: 'model_not_found'}, 'model-configuration'],
+    [{code: 'browser-translation-preparation-required', message: 'network'}, 'browser-translation-preparation-required'],
+    [{code: 'browser-translation-unavailable', message: 'model not found'}, 'browser-translation-unavailable'],
     [{kind: 'unknown', statusCode: 403}, 'authentication'],
     [{kind: 'invalid', status: 429}, 'rate-limit'],
     [{statusCode: 408}, 'timeout'],
@@ -117,7 +119,7 @@ describe('self help diagnosis', () => {
     expect(getDiagnosticText(saveFailure).detail).toContain('连接检查尚未开始');
   });
 
-  it('only supplies a finite positive cooldown for rate limits, without scheduling retries', () => {
+  it('only carries finite positive waits for rate limits and explicit 503 delays', () => {
     expect(diagnoseFailure({kind: 'rate-limit', retryAfterMs: 1234.1}).retryAfterMs).toBe(1235);
     expect(diagnoseFailure({message: '429', retryAfterMs: 30_000}).retryAfterMs).toBe(30_000);
     expect(diagnoseFailure({kind: 'rate-limit', retryAfterMs: 172_800_000}).retryAfterMs).toBe(172_800_000);
@@ -125,6 +127,10 @@ describe('self help diagnosis', () => {
       expect(diagnoseFailure({kind: 'rate-limit', retryAfterMs})).not.toHaveProperty('retryAfterMs');
     }
     expect(diagnoseFailure({kind: 'authentication', retryAfterMs: 5000})).not.toHaveProperty('retryAfterMs');
+    const unavailable = diagnoseFailure({kind: 'provider', statusCode: 503, retryAfterMs: 2000});
+    expect(unavailable).toMatchObject({code: 'provider', retryAfterMs: 2000});
+    expect(normalizeDiagnostic(unavailable)).toEqual(unavailable);
+    expect(diagnoseFailure({kind: 'provider', statusCode: 502, retryAfterMs: 2000})).not.toHaveProperty('retryAfterMs');
   });
 
   it('rebuilds untrusted runtime diagnostics and rejects unsupported codes', () => {
@@ -163,7 +169,8 @@ describe('self help diagnosis', () => {
     for (const action of ['retry', 'services', 'site-settings', 'refresh', 'dismiss'] as const) {
       expect(translate(`diagnostics.action.${action}`, resolveUiLanguageFromLocale('zh-CN'))).not.toBe(translate(`diagnostics.action.${action}`, resolveUiLanguageFromLocale('en')));
     }
-    expect(getDiagnosticText({code: 'cancelled'}, 'zh-HK')).toEqual(getDiagnosticText({code: 'cancelled'}));
+    expect(getDiagnosticText({code: 'cancelled'}, 'zh-HK')).toEqual(getDiagnosticText({code: 'cancelled'}, 'zh-TW'));
+    expect(getDiagnosticText({code: 'cancelled'}, 'zh-SG')).toEqual(getDiagnosticText({code: 'cancelled'}));
     expect(translate(`diagnostics.action.${'retry'}`, resolveUiLanguageFromLocale('zh-CN'))).toBe('重试');
     const copy = getDiagnosticText({code: 'unknown'});
     copy.title = 'changed';
@@ -198,7 +205,7 @@ describe('self help diagnosis', () => {
   });
 
   it('routes supported language variants and uses the shared default for unsupported or empty locales', () => {
-    for (const [variant, canonical] of [['zh-TW', 'zh-CN'], ['EN-gb', 'en-US'], ['ja_JP', 'ja-JP'], ['ko', 'ko-KR'], ['fr-CA', 'fr-FR'], ['ru', 'ru-RU'], ['es-MX', 'es-ES']]) {
+    for (const [variant, canonical] of [['zh-HK', 'zh-TW'], ['zh-SG', 'zh-CN'], ['EN-gb', 'en-US'], ['ja_JP', 'ja-JP'], ['ko', 'ko-KR'], ['fr-CA', 'fr-FR'], ['ru', 'ru-RU'], ['es-MX', 'es-ES']]) {
       expect(getDiagnosticText({code: 'authentication'}, variant)).toEqual(getDiagnosticText({code: 'authentication'}, canonical));
       expect(translate(`diagnostics.${({code: 'authentication'}).code}.summary`, resolveUiLanguageFromLocale(variant))).toBe(translate(`diagnostics.${({code: 'authentication'}).code}.summary`, resolveUiLanguageFromLocale(canonical)));
       expect(translate(`diagnostics.action.${'retry'}`, resolveUiLanguageFromLocale(variant))).toBe(translate(`diagnostics.action.${'retry'}`, resolveUiLanguageFromLocale(canonical)));

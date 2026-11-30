@@ -2,7 +2,7 @@ import * as runtime from 'vue';
 import {parseHTML} from 'linkedom';
 import {customModelString, defaultOption, models} from '@/src/core/config/catalog';
 import {getApiKeyRequirementKey} from '@/src/core/config/validation';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, it, vi, type Mock} from 'vitest';
 
 const key = '__frSettingsSectionsLifecycle';
 let app: import('vue').App | undefined;
@@ -13,7 +13,7 @@ function deferred<T>() {let resolve!: (value: T) => void, reject!: (error: unkno
     const promise = new Promise<T>((yes, no) => {resolve = yes;reject = no;});return {promise, resolve, reject};}
 async function settle() {await runtime.nextTick();for (let i = 0; i < 8; i++) await Promise.resolve();await runtime.nextTick();}
 // 实际父/子 SFC 模板使用 LinkeDOM 节点和事件；Element Plus 弹窗动画、浏览器焦点由根任务真实浏览器复验。
-function createDomRenderer(document: Document, focus: ReturnType<typeof vi.fn>) {
+function createDomRenderer(document: Document, focus: Mock<HTMLElement['focus']>) {
     return runtime.createRenderer({patchProp(element: any, name: string, previous: any, next: any) {
         if (name === 'class') {element.className = String(next ?? '');return;}
         if (name === 'value') {element.value = next ?? '';return;}
@@ -74,11 +74,14 @@ function configureSectionPorts(data: Record<string, any>, {template = false, req
         '@/src/features/settings/ui/SiteAdaptationSettings.vue', '@/src/features/settings/ui/SitePreferencesSettings.vue',
         '@/src/features/settings/ui/SiteRulePreview.vue', '@/src/features/settings/ui/VideoLocalModelSettings.vue',
         '@/src/features/settings/ui/LocalTtsSettings.vue', '@/src/features/settings/ui/VideoSubtitleAppearanceSettings.vue',
+        '@/src/features/settings/ui/VideoSubtitleShortcutSettings.vue',
+        '@/src/features/settings/ui/VideoSentenceLearningAppearanceSettings.vue', '@/src/features/settings/ui/SentenceHighlightStyleSettings.vue',
         '@/src/features/settings/ui/InterfaceSettings.vue', '@/src/features/settings/ui/AreaTranslationSettings.vue',
         '@/src/features/settings/ui/InputTranslationSettings.vue', '@/src/features/settings/ui/ParagraphCopySettings.vue',
         '@/src/features/settings/ui/SectionTranslationSettings.vue', '@/src/features/settings/ui/ParagraphHandlingSettings.vue',
         '@/src/features/settings/ui/TranslationCacheSettings.vue', '@/src/features/settings/ui/ExcludedLanguageSettings.vue',
-        '@/src/features/settings/ui/ReadingAssistanceSettings.vue', '@/src/features/settings/ui/ConfigManagement.vue',
+        '@/src/features/settings/ui/ExcludedTagSettings.vue',
+        '@/src/features/settings/ui/ConfigManagement.vue',
         '@/src/features/settings/ui/QuickTranslationProfiles.vue', '@/src/features/settings/ui/ContextMenuSettings.vue',
         '@/src/features/settings/ui/components/FieldHelp.vue',
     ]) componentPort(path);
@@ -108,7 +111,7 @@ function configureSectionPorts(data: Record<string, any>, {template = false, req
         ? vi.importActual('@/src/features/settings/ui/components/SegmentedControl.vue') : {default: empty});
     vi.doMock('@/src/features/settings/ui/services/CustomOpenAIProviderDialog.vue', async () =>
         ({__esModule: true, default: template ? await data.loadProvider() : empty}));
-    componentPort('@/src/features/settings/ui/services/ServiceCatalog.vue', template ? {props: ['active','service','modelOptions','selectedModel'], emits: ['add:service','update:service','update:default-service','update:model','add:model','remove:model'],
+    componentPort('@/src/features/settings/ui/services/ServiceCatalog.vue', template ? {props: ['active','service','modelOptions','selectedModel'], emits: ['add:service','update:service','update:default-service','toggle-availability','update:model','add:model','remove:model'],
         setup(props: any, {emit, slots}: any) {
             if (serviceEvents) data.serviceCatalog = {props, emit};
             if (!failureDisplay) runtime.onMounted(data.catalogMounted);
@@ -126,12 +129,13 @@ function configureSectionPorts(data: Record<string, any>, {template = false, req
             feature: '@/src/ui/components/FeatureEnableCard.vue',
             hotkey: '@/src/ui/components/CustomHotkeyInput.vue',
             assignment: '@/src/features/settings/ui/FeatureServiceSettings.vue',
+            input: '@/src/features/settings/ui/InputTranslationSettings.vue',
             writing: '@/src/features/settings/ui/WritingSettings.vue',
             selection: '@/src/features/settings/ui/SelectionSettings.vue',
             adaptation: '@/src/features/settings/ui/SiteAdaptationSettings.vue',
-            reading: '@/src/features/settings/ui/ReadingAssistanceSettings.vue',
             profiles: '@/src/features/settings/ui/QuickTranslationProfiles.vue',
             excluded: '@/src/features/settings/ui/ExcludedLanguageSettings.vue',
+            excludedTags: '@/src/features/settings/ui/ExcludedTagSettings.vue',
             glossary: '@/src/ui/components/GlossaryLibrarySelect.vue',
             area: '@/src/features/settings/ui/AreaTranslationSettings.vue',
         })) componentPort(path, childEventPort(name, data.uiPorts));
@@ -240,7 +244,7 @@ async function mountSections({ready = Promise.resolve(), configSnapshot, templat
         }, unmounted() {if (this.$options.__name === 'CustomOpenAIProviderDialog') providerUnmounted();}});
         app.component('el-dialog', runtime.defineComponent({props: ['modelValue'], setup(props, {attrs, slots}) {
             return () => {dialogPort = {open: props.modelValue, opened: attrs.onOpened};
-                return runtime.h('div', {...attrs, 'data-fixture-open': String(props.modelValue)}, slots.default?.());};
+                return runtime.h('div', {...attrs, 'data-fixture-open': String(props.modelValue)}, [slots.default?.(), slots.footer?.()]);};
         }}));
     }
     app.provide(runtime.ssrContextKey, {modules: new Set<string>()});app.config.warnHandler = () => {};
@@ -469,7 +473,7 @@ describe('设置主表单实际组件异步归属', () => {
     });
     it('快速设置更新共用一次标签页查询，发送最新状态，过滤非法 ID', async () => {
         const {state, query, send} = await mountSections();const tabs = deferred<{id?: number}[]>();query.mockReturnValueOnce(tabs.promise);
-        for (let i = 0; i < 100; i++) state.floatingBallEnabled = i % 2 === 0;
+        for (let i = 0; i < 100; i++) {state.config.disableFloatingBall = i % 2 !== 0; state.broadcastFeatureState(['toggleFloatingBall']);}
         state.imageTranslationEnabled = true;state.config.on = false;state.handlePluginStateChange(false);await settle();
         expect(query).toHaveBeenCalledOnce();tabs.resolve([{id: 0}, {id: -1}, {}, {id: 3}]);await settle();
         expect(send.mock.calls.filter(([id]) => id === 0)).toHaveLength(4);
@@ -480,8 +484,8 @@ describe('设置主表单实际组件异步归属', () => {
     });
     it('拒绝查询后释放任务，随后仍能广播；卸载后的结果不继续发消息', async () => {
         const {state, query, send} = await mountSections();query.mockRejectedValueOnce(new Error('tabs unavailable'));
-        state.floatingBallEnabled = true;await settle();expect(send).not.toHaveBeenCalled();
-        query.mockResolvedValueOnce([{id: 1}]);state.floatingBallEnabled = false;await settle();expect(send).toHaveBeenCalledOnce();
+        state.config.disableFloatingBall = false;state.broadcastFeatureState(['toggleFloatingBall']);await settle();expect(send).not.toHaveBeenCalled();
+        query.mockResolvedValueOnce([{id: 1}]);state.config.disableFloatingBall = true;state.broadcastFeatureState(['toggleFloatingBall']);await settle();expect(send).toHaveBeenCalledOnce();
         const tabs = deferred<{id?: number}[]>();query.mockReturnValueOnce(tabs.promise);state.imageTranslationEnabled = true;await settle();
         app?.unmount();app = undefined;tabs.resolve([{id: 1}]);await settle();expect(send).toHaveBeenCalledOnce();
     });
@@ -490,7 +494,8 @@ describe('设置主表单实际组件异步归属', () => {
             on: true, selectionTranslatorMode: 'bilingual', disableSelectionTranslator: false,
         }});
         for (let i = 0; i < 10; i++) {
-            state.floatingBallEnabled = i % 2 === 0;
+            state.config.disableFloatingBall = i % 2 !== 0;
+            state.broadcastFeatureState(['toggleFloatingBall']);
             state.imageTranslationEnabled = i % 2 === 0;
             state.config.translationProgressPanelEnabled = i % 2 === 0;
             state.handleTranslationProgressPanelChange(i % 2 === 0);
@@ -523,9 +528,9 @@ describe('设置主表单实际组件异步归属', () => {
         expect(query).not.toHaveBeenCalled();expect(send).not.toHaveBeenCalled();
     });
     it('服务列表直接复用已筛选能力结果，切换显示模式不会再分配同样的列表', async () => {
-        const {state} = await mountSections();const first = state.configurationCompute.filteredServices;
-        expect(first).toBe(state.availableServiceOptions);state.config.display = 2;await settle();
-        expect(state.configurationCompute.filteredServices).toBe(first);
+        const {state} = await mountSections();const first = state.platformAvailableServiceOptions;
+        expect(first.length).toBeGreaterThan(0);state.config.display = 2;await settle();
+        expect(state.platformAvailableServiceOptions).toBe(first);
     });
     it('公开版水合旧套餐默认与slug不改配置，编辑目标回退可用服务且不补回隐藏入口', async () => {
         const {state, patch} = await mountSections({activeSection: 'settings-services', configSnapshot: {
@@ -536,8 +541,7 @@ describe('设置主表单实际组件异步归属', () => {
         expect(state.config.documentModel.chatgptPlan).toBe('saved-document-model');expect(state.selectedConfigurationService).toBe('freeTranslation');
         expect(state.availableServiceOptions.some((item: {value: string}) => item.value === 'chatgptPlan')).toBe(false);
         expect(state.textServiceGroups.flatMap((group: {options: {value: string}[]}) => group.options).some((item: {value: string}) => item.value === 'chatgptPlan')).toBe(false);
-        expect(state.videoServiceOptions.some((item: {value: string}) => item.value === 'chatgptPlan')).toBe(false);
-        expect(state.configurationCompute.filteredServices.some((item: {value: string}) => item.value === 'chatgptPlan')).toBe(false);
+        expect(state.platformAvailableServiceOptions.some((item: {value: string}) => item.value === 'chatgptPlan')).toBe(false);
         const saved = state.setDefaultConfigurationService;saved('chatgptPlan');state.setDefaultConfigurationService('chatgptPlan');await settle();
         expect(JSON.stringify(state.config)).toBe(before);expect(patch).not.toHaveBeenCalled();
     });
@@ -548,7 +552,7 @@ describe('设置主表单实际组件异步归属', () => {
         const saved = state.setDefaultConfigurationService;
         if (method === 'direct') state.setConfigurationService('chatgptPlan');await settle();
         expect(state.selectedConfigurationService).toBe('freeTranslation');
-        expect(state.configurationCompute.filteredServices.some((item: {value: string}) => item.value === 'chatgptPlan')).toBe(false);
+        expect(state.platformAvailableServiceOptions.some((item: {value: string}) => item.value === 'chatgptPlan')).toBe(false);
         saved('chatgptPlan');state.setDefaultConfigurationService('chatgptPlan');await settle();
         expect(state.config.service).toBe('microsoft');expect(state.config.model.chatgptPlan).toBe('saved-account-model');expect(patch).not.toHaveBeenCalled();
     });
@@ -568,10 +572,11 @@ describe('设置主表单实际组件异步归属', () => {
         expect(warning?.textContent).toContain(state.selectedTextServiceUnavailableMessage);
         props.activeSection = 'settings-video';await settle();
         const video = displayDocument!.querySelector('#settings-video')!;
-        const videoOption = video.querySelector('el-select[aria-label="视频字幕翻译服务"] el-option[disabled]');
-        expect(videoOption).not.toBeNull();expect(videoOption!.getAttribute('label')).toBe('ChatGPT 套餐');
-        expect(videoOption!.getAttribute('label')).not.toContain('Chrome');
-        expect(video.querySelector('.capability-warning')?.textContent).toBe(state.selectedVideoServiceUnavailableMessage);
+        const videoWarning = video.querySelector('.video-service-warning[role="status"]');
+        expect(videoWarning).not.toBeNull();
+        expect(videoWarning!.textContent).toContain('ChatGPT 套餐');
+        expect(videoWarning!.textContent).not.toContain('Chrome');
+        expect(videoWarning!.textContent).toContain(state.selectedVideoServiceUnavailableMessage);
         expect(JSON.stringify(state.config)).toBe(before);expect(patch).not.toHaveBeenCalled();
         expect(state.config.service).toBe('chatgptPlan');expect(state.config.videoService).toBe('chatgptPlan');
         expect(state.config.model.chatgptPlan).toBe('saved-account-model');expect(state.config.documentModel.chatgptPlan).toBe('saved-document-model');
@@ -616,6 +621,16 @@ function inputProvider(fixture: Awaited<ReturnType<typeof mountSections>>, field
 function submitProviderFromTemplate(fixture: Awaited<ReturnType<typeof mountSections>>) {
     fixture.document!.querySelector('form.custom-provider-form')!.dispatchEvent(new fixture.domWindow!.Event('submit', {bubbles: true, cancelable: true}));
 }
+async function switchToServiceRestore(fixture: Awaited<ReturnType<typeof mountSections>>) {
+    fixture.document!.querySelector('[data-testid="custom-service-type-restore"]')!.dispatchEvent(new fixture.domWindow!.Event('click'));
+    await settle();
+}
+async function selectServiceToRestore(fixture: Awaited<ReturnType<typeof mountSections>>, service: string) {
+    const choice = fixture.document!.querySelector<HTMLInputElement>(`input[data-service-restore="${service}"]`)!;
+    choice.checked = true;
+    choice.dispatchEvent(new fixture.domWindow!.Event('change', {bubbles: true}));
+    await settle();
+}
 
 describe('新服务对话框实际模板首次挂载与后续实例归属', () => {
     it('唯一添加窗口切换为组合后只保留一个名称与保存按钮，提交不混入隐藏的接口密钥', async () => {
@@ -625,6 +640,7 @@ describe('新服务对话框实际模板首次挂载与后续实例归属', () =
         expect(fixture.providerState!.serviceType).toBe('interface');
         expect(document.querySelectorAll('[data-testid="custom-service-dialog"]')).toHaveLength(1);
         expect(document.querySelector('[data-testid="custom-service-type-interface"]')?.getAttribute('aria-pressed')).toBe('true');
+        expect(document.querySelector('[data-testid="custom-service-type-restore"]')).not.toBeNull();
         inputProvider(fixture, 'name', '  Daily combination  ');inputProvider(fixture, 'endpoint', 'https://hidden.example/v1');
         inputProvider(fixture, 'api-key', 'fixture-hidden-secret');inputProvider(fixture, 'model', 'hidden-model');
         const oldInterfaceSubmit = fixture.providerState!.actions.submit;
@@ -1105,11 +1121,19 @@ describe('服务窗口加载反馈公开关闭与已知失败归属', () => {
 
 // 通过真实父模板收到子组件 emits；服务目录/配置面板是已单独测试的受控 UI 端口。
 async function serviceEditorFixture(configSnapshot: Record<string, unknown> = {}) {
-    const fixture = await mountSections({template:true,serviceEvents:true,activeSection:'settings-services',configSnapshot});
+    const fixture = await mountSections({template:true,serviceEvents:true,activeSection:'settings-services',configSnapshot:{
+        disabledTranslationServices: [], aiPlatformDefaultRemovalMigrated: true, ...configSnapshot,
+    }});
     await vi.waitFor(()=>expect(fixture.data.serviceConfiguration).toBeDefined());
     const catalog = async (event: string, ...values: unknown[]) => {fixture.data.serviceCatalog!.emit(event,...values);await settle();};
     const configuration = async (event: string, ...values: unknown[]) => {fixture.data.serviceConfiguration!.emit(event,...values);await settle();};
-    return {...fixture,catalog,configuration};
+    const availabilityDialog = () => fixture.document!.querySelector('[data-service-availability-dialog]');
+    const availabilityAction = async (action: 'cancel' | 'confirm') => {
+        const button = availabilityDialog()?.querySelector(`[data-service-availability-${action}]`);
+        expect(button).toBeTruthy();
+        button!.dispatchEvent(new fixture.domWindow!.Event('click', {bubbles: true}));await settle();
+    };
+    return {...fixture,catalog,configuration,availabilityDialog,availabilityAction, get providerState() {return fixture.providerState;}};
 }
 const customConnection = (id='custom:1', model='model-a') => ({id,name:`连接 ${id}`,endpoint:`https://${id.replace(':','-')}.example/v1`,models:[model]});
 
@@ -1120,6 +1144,125 @@ describe('设置主表单服务目录与模型事件提交',()=>{
         await f.catalog('update:default-service','openai');expect(f.patch).not.toHaveBeenCalled();
         await f.catalog('update:default-service','microsoft');expect(f.state.config.service).toBe('microsoft');expect(f.patch).toHaveBeenCalledOnce();
         f.props.activeSection='settings-general';await settle();f.patch.mockClear();await f.catalog('update:default-service','google');expect(f.state.config.service).toBe('microsoft');expect(f.patch).not.toHaveBeenCalled();
+    });
+    it('取消不保存，确认关闭默认服务后一次保存替代项并保留其他入口原有选择',async()=>{
+        const f=await serviceEditorFixture({service:'google',hoverTranslationService:'google'});f.patch.mockClear();
+        await f.catalog('toggle-availability','google',false);
+        expect(f.availabilityDialog()).not.toBeNull();
+        expect(f.state.config.disabledTranslationServices).not.toContain('google');
+        expect(f.state.config.service).toBe('google');
+        expect(f.patch).not.toHaveBeenCalled();
+        await f.availabilityAction('cancel');
+        expect(f.availabilityDialog()).toBeNull();
+        expect(f.patch).not.toHaveBeenCalled();
+        await f.catalog('toggle-availability','google',false);
+        await f.availabilityAction('confirm');
+        expect(f.state.config.disabledTranslationServices).toContain('google');
+        expect(f.state.config.service).not.toBe('google');
+        expect(f.state.config.disabledTranslationServices).not.toContain(f.state.config.service);
+        expect(f.state.config.hoverTranslationService).toBe('google');
+        expect(f.patch).toHaveBeenCalled();
+        expect(f.patch.mock.calls.at(-1)?.[0]).toMatchObject({service: f.state.config.service, disabledTranslationServices: ['google']});
+        expect(f.patch).toHaveBeenCalledOnce();
+    });
+    it('移除弹窗的回车确认仅在容器聚焦时触发，并忽略连发和输入法回车', async () => {
+        const f = await serviceEditorFixture({service: 'google'});
+        f.patch.mockClear();
+        await f.catalog('toggle-availability', 'deepinfra', false);
+        const dialog = f.availabilityDialog()!;
+        const cancel = dialog.querySelector('[data-service-availability-cancel]')!;
+        const pressEnter = (target: Element, modifiers: Partial<KeyboardEvent> = {}) => {
+            const event = new f.domWindow!.Event('keydown', {bubbles: true, cancelable: true});
+            target.dispatchEvent(Object.assign(event, {key: 'Enter', ...modifiers}));
+            return event.defaultPrevented;
+        };
+        expect(pressEnter(dialog, {repeat: true})).toBe(true);
+        expect(pressEnter(dialog, {isComposing: true})).toBe(true);
+        expect(pressEnter(dialog, {shiftKey: true})).toBe(false);
+        expect(pressEnter(cancel)).toBe(false);
+        expect(f.patch).not.toHaveBeenCalled();
+
+        expect(pressEnter(dialog)).toBe(true);
+        await settle();
+        expect(f.availabilityDialog()).toBeNull();
+        expect(f.state.config.disabledTranslationServices).toContain('deepinfra');
+        expect(f.state.config.service).toBe('google');
+        expect(f.patch).toHaveBeenCalledOnce();
+    });
+    it('最后一个启用服务不能关闭，且重新启用只清除该服务的关闭标记',async()=>{
+        const f=await serviceEditorFixture({service:'google'});
+        const allExceptDefault=f.state.availableServiceOptions.filter((item: {value:string})=>item.value!=='google').map((item: {value:string})=>item.value);
+        f.state.config.disabledTranslationServices=allExceptDefault;await settle();f.patch.mockClear();
+        await f.catalog('toggle-availability','google',false);
+        expect(f.availabilityDialog()).toBeNull();
+        expect(f.state.config.disabledTranslationServices).toEqual(allExceptDefault);
+        expect(f.state.config.service).toBe('google');
+        addProviderFromTemplate(f);await f.finishProviderLoad();
+        await switchToServiceRestore(f);
+        await selectServiceToRestore(f, 'microsoft');
+        expect(f.state.config.disabledTranslationServices).toContain('microsoft');
+        expect(f.patch).not.toHaveBeenCalled();
+        submitProviderFromTemplate(f);await settle();
+        expect(f.state.config.disabledTranslationServices).toEqual(allExceptDefault.filter((service: string) => service !== 'microsoft'));
+        expect(f.patch).toHaveBeenCalledOnce();
+    });
+    it('配置中的替代服务发生变化时，撤销旧确认而不关闭默认服务',async()=>{
+        const f=await serviceEditorFixture({service:'google'});
+        await f.catalog('toggle-availability','google',false);
+        expect(f.availabilityDialog()).not.toBeNull();
+        f.state.config.disabledTranslationServices=['freeTranslation'];await settle();
+        expect(f.availabilityDialog()).toBeNull();
+        expect(f.state.config.service).toBe('google');
+        expect(f.state.config.disabledTranslationServices).toEqual(['freeTranslation']);
+    });
+    it('从自定义服务搜索并恢复移除项，取消不保存且确认保留原有服务配置',async()=>{
+        const f=await serviceEditorFixture({
+            service: 'google', documentService: 'custom:1', hoverTranslationService: 'custom:1',
+            customOpenAIProviders: [customConnection()], token: {'custom:1': 'fixture-key'},
+            model: {'custom:1': 'model-a'}, disabledTranslationServices: ['microsoft'],
+        });
+        await f.catalog('update:service','custom:1');
+        await f.catalog('toggle-availability','custom:1',false);
+        expect(f.state.selectedConfigurationService).toBe('custom:1');
+        await f.availabilityAction('confirm');
+        expect(f.state.selectedConfigurationService).toBe('google');
+        f.patch.mockClear();
+
+        addProviderFromTemplate(f);await f.finishProviderLoad();
+        await switchToServiceRestore(f);
+        const choices = () => [...f.document!.querySelectorAll('[data-service-restore]')].map(choice => choice.getAttribute('data-service-restore'));
+        expect(choices()).toEqual(expect.arrayContaining(['microsoft', 'custom:1']));
+        expect(choices()).toHaveLength(2);
+        expect(f.document!.querySelector('[data-testid="custom-service-name"]')).toBeNull();
+        expect(f.document!.querySelector('[data-testid="custom-service-save"]')!.hasAttribute('disabled')).toBe(true);
+        submitProviderFromTemplate(f);await settle();
+        expect(f.patch).not.toHaveBeenCalled();
+        inputProvider(f, 'restore-search', 'ＣＵＳＴＯＭ：１');await settle();
+        expect(choices()).toEqual(['custom:1']);
+        await selectServiceToRestore(f, 'custom:1');
+        const staleSubmit = f.providerState!.actions.submit;
+        f.document!.querySelector('button.secondary-button')!.dispatchEvent(new f.domWindow!.Event('click'));
+        await settle();
+        expect(f.state.customProviderDialogOpen).toBe(false);
+        expect(f.patch).not.toHaveBeenCalled();
+        expect(f.state.config.disabledTranslationServices).toContain('custom:1');
+
+        addProviderFromTemplate(f);await settle();
+        expect(f.providerState!.serviceType).toBe('interface');
+        await switchToServiceRestore(f);
+        expect(choices()).toHaveLength(2);
+        await selectServiceToRestore(f, 'custom:1');
+        staleSubmit();expect(f.patch).not.toHaveBeenCalled();
+        submitProviderFromTemplate(f);await settle();
+        expect(f.patch).toHaveBeenCalledOnce();
+        expect(f.state.customProviderDialogOpen).toBe(false);
+        expect(f.availabilityDialog()).toBeNull();
+        expect(f.state.selectedConfigurationService).toBe('google');
+        expect(f.state.config).toMatchObject({
+            service: 'google', documentService: 'custom:1', hoverTranslationService: 'custom:1',
+            token: {'custom:1': 'fixture-key'}, model: {'custom:1': 'model-a'},
+            disabledTranslationServices: ['microsoft'], customOpenAIProviders: [customConnection()],
+        });
     });
     it('自定义连接添加/选择/删除模型各只提交完整快照，保留同级服务与文档选择',async()=>{
         const f=await serviceEditorFixture({customOpenAIProviders:[customConnection(),customConnection('custom:2','second')],model:{'custom:1':'model-a'},documentModel:{'custom:1':'model-a'}});
@@ -1166,6 +1309,7 @@ describe('设置主表单当前连接字段能力',()=>{
         {service:'deeplx',visible:['showProxy','showToken','showDeepLX']},
         {service:'minimax',visible:[...ai,'showMiniMaxRegion']},
         {service:'mimo',visible:[...ai,'showMiMoRegion']},
+        {service:'huanYuan',visible:[...ai,'showServiceRegion']},
         {service:'newapi',visible:['showAI','showModel','showCustomBody','showToken','showNewAPI']},
         {service:'azureOpenai',visible:['showAI','showModel','showCustomBody','showToken','showAzureOpenaiEndpoint']},
         {service:'deepseek',visible:[...ai,'showDeepseekApiType']},
@@ -1262,33 +1406,23 @@ describe('设置父模板实际功能事件', () => {
         app!.unmount();app = undefined;expect(f.media.onchange).toBeNull();
     });
     it('全局暂停保留各功能偏好，悬浮球和进度开关仅广播自身状态', async () => {
-        const f = await settingsUiFixture('settings-general', {on: true, disableFloatingBall: false, selectionTranslatorMode: 'bilingual', translationProgressPanelEnabled: true, enableAIContext: false});
+        const f = await settingsUiFixture('settings-translation', {on: true, disableFloatingBall: false, selectionTranslatorMode: 'bilingual', translationProgressPanelEnabled: true, enableAIContext: false});
         f.query.mockResolvedValue([{id: 8}]);
         await f.emit('el-switch:popup.aiContext.settingsTitle', 'update:modelValue', true);expect(f.state.config.enableAIContext).toBe(true);expect(f.query).not.toHaveBeenCalled();
-        expect((await f.port('el-switch:settings.general.floatingBall')).attrs.modelValue).toBe(true);
-        await f.emit('el-switch:settings.general.floatingBall', 'update:modelValue', false);expect(f.state.config.disableFloatingBall).toBe(true);expect(f.send).toHaveBeenLastCalledWith(8, {type:'toggleFloatingBall',isEnabled:false});
         f.send.mockClear();await f.emit('el-switch:settings.general.progressPanel','update:modelValue',false);await f.emit('el-switch:settings.general.progressPanel','change',false);
         expect(f.state.config.translationProgressPanelEnabled).toBe(false);expect(f.send).toHaveBeenCalledOnce();expect(f.send).toHaveBeenCalledWith(8,{type:'toggleTranslationProgressPanel',isEnabled:false});
+        f.props.activeSection = 'settings-general';await settle();
         f.send.mockClear();await f.emit('feature:settings.general.masterTitle','update:modelValue',false);
-        expect(f.state.config.on).toBe(false);expect(f.state.config.selectionTranslatorMode).toBe('bilingual');expect(f.state.config.disableFloatingBall).toBe(true);expect(f.send.mock.calls.map(call=>call[1])).toEqual([{type:'toggleFloatingBall',isEnabled:false},{type:'updateSelectionTranslatorMode',mode:'disabled'},{type:'toggleSelectionAreaTranslator',isEnabled:false}]);
+        expect(f.state.config.on).toBe(false);expect(f.state.config.selectionTranslatorMode).toBe('bilingual');expect(f.state.config.disableFloatingBall).toBe(false);expect(f.send.mock.calls.map(call=>call[1])).toEqual([{type:'toggleFloatingBall',isEnabled:false},{type:'updateSelectionTranslatorMode',mode:'disabled'},{type:'toggleSelectionAreaTranslator',isEnabled:false}]);
     });
     it('当前默认服务和功能分配入口定位编辑连接而不改默认配置', async () => {
         const f = await settingsUiFixture('settings-general', {service:'microsoft'}), navigate = vi.fn();f.props.onNavigateSection=navigate;await settle();f.patch.mockClear();
         f.document.querySelector('[data-testid="configure-default-translation-service"]')!.dispatchEvent(new f.domWindow.Event('click'));await settle();
         expect(navigate).toHaveBeenLastCalledWith('settings-services','connections');expect(f.state.selectedConfigurationService).toBe('microsoft');
         await f.emit('assignment:', 'configure-service', 'openai');expect(f.state.selectedConfigurationService).toBe('openai');expect(f.state.config.service).toBe('microsoft');expect(f.patch).not.toHaveBeenCalled();
-        for(const [id,section]of [['open-translation-style-settings','settings-interface'],['open-translation-settings','settings-translation']]){
-            f.document.querySelector(`[data-testid="${id}"]`)!.dispatchEvent(new f.domWindow.Event('click'));await settle();expect(navigate).toHaveBeenLastCalledWith(section,undefined);
-        }
-        f.document.querySelector('[data-testid="open-floating-ball-settings"]')!.dispatchEvent(new f.domWindow.Event('click'));await settle();expect(navigate).toHaveBeenLastCalledWith('settings-translation','floating-ball-settings');expect(f.patch).not.toHaveBeenCalled();
     });
-    it.each(['openai',''])('写作入口根据独立服务 %s 或网页默认定位连接', async service => {
-        const f=await settingsUiFixture('settings-writing',{service:'microsoft',writing:{service}}),navigate=vi.fn();f.props.onNavigateSection=navigate;f.patch.mockClear();
-        await f.emit('writing:','configure-service');expect(f.state.selectedConfigurationService).toBe(service||'microsoft');expect(navigate).toHaveBeenCalledWith('settings-services','connections');expect(f.patch).not.toHaveBeenCalled();
-    });
-    it('阅读样式入口定位正确锚点，悬浮与全文方案事件保留同一配置列表',async()=>{
-        const f=await settingsUiFixture('settings-translation'),navigate=vi.fn();f.props.onNavigateSection=navigate;
-        await f.emit('reading:','configure-style');expect(navigate).toHaveBeenCalledWith('settings-interface','translation-sentence-highlight-style');
+    it('悬浮与全文方案事件保留同一配置列表，多段与排除语言正常写回',async()=>{
+        const f=await settingsUiFixture('settings-translation');
         const hover={id:'hover-one',enabled:true,action:'hover',hotkey:'Alt+J',service:'google',model:'',targetLanguage:'',displayMode:'inherit',fullPageMode:'inherit'};
         f.patch.mockClear();await f.emit('profiles:hover','update:profiles',[hover]);expect(f.patch).toHaveBeenCalledOnce();expect(f.state.config.quickTranslationProfiles).toEqual([hover]);
         const full={...hover,id:'full-one',action:'full-page',hotkey:'Alt+K'};
@@ -1296,6 +1430,7 @@ describe('设置父模板实际功能事件', () => {
         await f.emit('el-switch:settings.fullPage.multiSegmentTitle','update:modelValue',false);expect(f.state.config.enableAIMultiSegment).toBe(false);
         await f.choose('全文翻译范围','翻译到页底');expect(f.state.config.fullPageTranslationMode).toBe('all');
         await f.emit('excluded:','update:modelValue',['en','ja']);expect(f.state.config.excludedLanguages).toEqual(['en','ja']);
+        await f.emit('excludedTags:','update:modelValue',['blockquote','.no-trans']);expect(f.state.config.excludedTags).toEqual(['blockquote','.no-trans']);
     });
     it('AI 多段预算实际子组件编辑及恢复默认各原子保存一次，关闭保留两项预算',async()=>{
         const f=await settingsUiFixture('settings-translation',{enableAIMultiSegment:true,aiMultiSegmentMaxSegments:12,aiMultiSegmentMaxCharacters:3500});
@@ -1342,8 +1477,8 @@ describe('交互延迟控件的配置与页面归属',()=>{
 
 describe('设置父模板分区字段与编辑确认',()=>{
     it('划词展示与触发偏好独立保存，模式切换同步即时页面状态',async()=>{
-        const f=await settingsUiFixture('settings-selection',{selectionTranslatorMode:'bilingual',selectionTranslatorTrigger:'hover',to:'en'}),navigate=vi.fn();f.props.onNavigateSection=navigate;
-        await f.emit('selection:','navigate','settings-general');expect(navigate).toHaveBeenCalledWith('settings-general',undefined);
+        const f=await settingsUiFixture('settings-selection',{selectionTranslatorMode:'bilingual',selectionTranslatorTrigger:'hover',to:'en'});
+        await f.port('selection:');
         await f.choose('划词显示内容','仅译文');expect(f.state.config.selectionTranslatorMode).toBe('translation-only');expect(f.state.config.disableSelectionTranslator).toBe(false);
         await f.emit('el-switch:继续阅读时自动收起','update:modelValue',false);expect(f.state.config.selectionTranslatorAutoDismiss).toBe(false);
         await f.emit('el-switch:中英双向划词','update:modelValue',false);expect(f.state.config.selectionTranslatorBidirectional).toBe(false);
@@ -1352,22 +1487,32 @@ describe('设置父模板分区字段与编辑确认',()=>{
         expect(f.state.config.harness.hoverDelay).toBe(900);expect(f.state.config.selectionTranslatorDelay).toBe(prior);
     });
     it('视频关闭保留独立服务、原语种、人工字幕和词库偏好，恢复时继续可编辑',async()=>{
-        const f=await settingsUiFixture('settings-video',{service:'google',videoTranslationEnabled:true,glossaryEnabled:true});
-        await f.emit('el-select:视频字幕翻译服务','update:modelValue','microsoft');expect(f.state.config.videoService).toBe('microsoft');expect(f.state.config.service).toBe('google');
+        const f=await settingsUiFixture('settings-video',{service:'google',videoService:'microsoft',videoTranslationEnabled:true,glossaryEnabled:true});
         await f.emit('el-select:视频原语言','update:modelValue','ja');expect(f.state.config.videoSourceLanguage).toBe('ja');
         await f.emit('el-switch:会议平台自动开启双语字幕','update:modelValue',true);expect(f.state.config.videoMeetingAutoEnabled).toBe(true);
         await f.emit('el-switch:优先使用人工字幕','update:modelValue',false);expect(f.state.config.videoPreferHumanSubtitles).toBe(false);
         await f.emit('glossary:','update:modelValue',[]);expect(f.state.config.videoGlossaryIds).toEqual([]);
-        await f.emit('feature:视频字幕翻译','update:modelValue',false);expect(f.state.config.videoTranslationEnabled).toBe(false);expect((await f.port('el-select:视频原语言')).attrs.disabled).toBe(true);
+        await f.emit('feature:视频字幕翻译','update:modelValue',false);expect(f.state.config.videoTranslationEnabled).toBe(false);
         expect(f.state.config).toMatchObject({videoService:'microsoft',videoSourceLanguage:'ja',videoMeetingAutoEnabled:true,videoPreferHumanSubtitles:false,videoGlossaryIds:[]});
         await f.emit('feature:视频字幕翻译','update:modelValue',true);expect((await f.port('el-select:视频原语言')).attrs.disabled).toBe(false);expect(f.query).not.toHaveBeenCalled();
+
+        // 重新开启视频翻译时，若其已启用的字幕模式快捷键与现有功能冲突，自动关闭字幕模式快捷键避免双重占用
+        f.state.config.videoTranslationEnabled=false;
+        f.state.config.videoSubtitleModeHotkeyEnabled=true;
+        f.state.config.videoSubtitleModeHotkey='Alt+M';
+        f.state.config.floatingBallHotkey='custom';
+        f.state.config.customFloatingBallHotkey='Alt+M';
+        await settle();
+        await f.emit('feature:视频字幕翻译','update:modelValue',true);
+        expect(f.state.config.videoTranslationEnabled).toBe(true);
+        expect(f.state.config.videoSubtitleModeHotkeyEnabled).toBe(false);
     });
-    it('图片/圈选开关分别广播，OCR源语言回写不改变网页目标语言',async()=>{
+    it('图片/圈选开关分别广播，不改变网页目标语言',async()=>{
         const f=await settingsUiFixture('settings-image-translation',{on:true,disableImageTranslator:false,selectionAreaEnabled:false,to:'en'});f.query.mockResolvedValue([{id:8}]);
         const manga=await f.port('manga:');expect(manga.attrs['image-enabled']).toBe(true);
         await f.emit('manga:','update:imageEnabled',false);expect(f.state.config.disableImageTranslator).toBe(true);expect(f.send).toHaveBeenLastCalledWith(8,{type:'toggleImageTranslator',isEnabled:false});
         await f.emit('area:','update:enabled',true);expect(f.state.config.selectionAreaEnabled).toBe(true);expect(f.send).toHaveBeenLastCalledWith(8,{type:'toggleSelectionAreaTranslator',isEnabled:true});
-        await f.emit('ocr:','update:sourceLanguage','ja');expect(f.state.config.from).toBe('ja');expect(f.state.config.to).toBe('en');
+        expect(f.state.config.to).toBe('en');
     });
     it('圈选真实父模板拒绝占用已启用点选的组合，解除后才保存并广播',async()=>{
         const f=await settingsUiFixture('settings-image-translation',{on:true,selectionTranslatorMode:'bilingual',disableSelectionTranslator:false,
@@ -1379,8 +1524,8 @@ describe('设置父模板分区字段与编辑确认',()=>{
         await f.emit('area:','update:enabled',true);expect(f.state.config.selectionAreaEnabled).toBe(true);expect(f.patch).toHaveBeenCalledOnce();
         expect(f.send).toHaveBeenLastCalledWith(8,{type:'toggleSelectionAreaTranslator',isEnabled:true});
     });
-    it('高级识别开关只保存范围、标题和侧栏策略，不立即重新翻译',async()=>{
-        const f=await settingsUiFixture('settings-advanced',{translationScope:'content',pageTitleTranslationEnabled:false,sidebarTranslationEnabled:false});
+    it('页面识别开关只保存范围、标题和侧栏策略，不立即重新翻译',async()=>{
+        const f=await settingsUiFixture('settings-translation',{translationScope:'content',pageTitleTranslationEnabled:false,sidebarTranslationEnabled:false});
         for(const [label,value,key]of [['settings.pageRecognition.allNodes','all','translationScope'],['settings.pageRecognition.pageTitle',true,'pageTitleTranslationEnabled'],['settings.pageRecognition.sidebar',true,'sidebarTranslationEnabled']] as const){
             f.patch.mockClear();await f.emit(`el-switch:${label}`,'update:modelValue',value);expect(f.state.config[key]).toBe(value);expect(f.patch).toHaveBeenCalledOnce();
         }
@@ -1410,5 +1555,29 @@ describe('设置父模板分区字段与编辑确认',()=>{
         for(const [value,expected]of [[row.stepInput,row.rounded],[-500,0],[3000,2000],[undefined,row.default]] as const){
             f.numericPorts.get(row.label)!.change(value);await settle();expect(f.state.config[row.key]).toBe(expected);
         }
+    });
+    it('输入与写作分区传递面板活跃状态，并连通服务配置与按功能服务分配跳转', async () => {
+        const f = await settingsUiFixture('settings-writing', {service: 'microsoft'}), navigate = vi.fn();
+        f.props.onNavigateSection = navigate;await settle();
+        const inputPort = await f.port('input:'), writingPort = await f.port('writing:');
+        expect(inputPort.attrs.active).toBe(true);expect(writingPort.attrs.active).toBe(true);
+        expect(Array.isArray(writingPort.attrs['service-options'])).toBe(true);
+        expect(writingPort.attrs['service-options']).toEqual(inputPort.attrs['service-options']);
+        f.props.activePanel = 'input';await settle();
+        expect((await f.port('input:')).attrs.active).toBe(true);
+        expect((await f.port('writing:')).attrs.active).toBe(false);
+        f.props.activePanel = 'writing';await settle();
+        expect((await f.port('input:')).attrs.active).toBe(false);
+        expect((await f.port('writing:')).attrs.active).toBe(true);
+        await f.emit('input:', 'configure-service', 'openai');
+        expect(f.state.selectedConfigurationService).toBe('openai');
+        expect(navigate).toHaveBeenLastCalledWith('settings-services', 'connections');
+        await f.emit('input:', 'manage-service');
+        expect(navigate).toHaveBeenLastCalledWith('settings-general', 'feature-services');
+        await f.emit('writing:', 'configure-service', 'deepseek');
+        expect(f.state.selectedConfigurationService).toBe('deepseek');
+        expect(navigate).toHaveBeenLastCalledWith('settings-services', 'connections');
+        await f.emit('writing:', 'manage-service');
+        expect(navigate).toHaveBeenLastCalledWith('settings-general', 'feature-services');
     });
 });

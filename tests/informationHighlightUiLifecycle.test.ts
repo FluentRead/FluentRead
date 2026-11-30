@@ -68,6 +68,13 @@ beforeEach(async () => {
 afterEach(async () => {app?.unmount(); await server?.close(); delete (globalThis as any)[key]; vi.useRealTimers(); vi.unstubAllGlobals()})
 
 describe('信息高亮真实偏好组件', () => {
+  it('loads the hotkey dialog only when opened and rejects callbacks retained across unmount', async () => {
+    await mount('InformationHighlightPreferences');state.actions.editHotkey();await settle();
+    expect(state.hotkeyDialog).toBe(true);state.closeHotkey();await settle();expect(state.hotkeyDialog).toBe(false);
+    const edit=state.actions.editHotkey,enable=state.actions.enabled,original={...props.config.informationHighlight};
+    app.unmount();edit();enable(true);await settle();
+    expect(state.hotkeyDialog).toBe(false);expect(props.config.informationHighlight).toEqual(original);
+  })
   it('设置偏好不依赖全局 Element Plus 注册：模式选择器与选项编译到明确的本地组件', () => {
     const filename = resolve(process.cwd(), 'src/features/settings/ui/InformationHighlightPreferences.vue')
     const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename})
@@ -83,6 +90,8 @@ describe('信息高亮真实偏好组件', () => {
     state.actions.mode('surprisal-local'); await settle()
     expect(props.config.informationHighlight).toMatchObject({mode: 'surprisal-local', density: 'medium'}); expect(props.config.informationHighlight).not.toBe(original); expect(send).not.toHaveBeenCalled()
     state.actions.mode('cloud'); expect(props.config.informationHighlight.mode).toBe('surprisal-local')
+    state.actions.clickToTranslate(true); await settle(); expect(props.config.informationHighlight.clickToTranslate).toBe(true)
+    state.actions.clickToTranslate(false); await settle(); expect(props.config.informationHighlight.clickToTranslate).toBeUndefined()
     expect(state.hotkeyDialog).toBe(false); state.actions.editHotkey(); expect(state.hotkeyDialog).toBe(true)
     props.config.floatingBallHotkey = 'Alt+T'; expect(state.hotkeyConflict('option+t')).toBe('informationHighlight.hotkey.conflict'); expect(state.hotkeyConflict('Alt+J')).toBe(''); expect(state.hotkeyConflict('')).toBe('')
     state.actions.hotkey('Alt+T'); expect(props.config.informationHighlight.hotkey).toBe('Alt+H'); expect(state.hotkeyDialog).toBe(true)
@@ -130,11 +139,18 @@ describe('信息高亮真实偏好组件', () => {
     expect(state.hotkeyConflict('Alt+K')).toBe('informationHighlight.hotkey.conflict')
     props.config.paragraphCopyEnabled = true; props.config.paragraphCopyHotkey = 'custom'; props.config.customParagraphCopyHotkey = 'Alt+P'
     expect(state.hotkeyConflict('Alt+P')).toBe('informationHighlight.hotkey.conflict')
+    props.config.videoSubtitleModeHotkeyEnabled = true; props.config.videoSubtitleModeHotkey = 'custom'; props.config.customVideoSubtitleModeHotkey = 'Alt+M'
+    expect(state.hotkeyConflict('Alt+M')).toBe('informationHighlight.hotkey.conflict')
+    props.config.sectionTranslationHotkeyEnabled = false
+    props.config.commandPaletteEnabled = false; props.config.commandPaletteHotkey = 'Alt+K'
+    expect(state.hotkeyConflict('Alt+K')).toBe('')
+    props.config.commandPaletteEnabled = true
+    expect(state.hotkeyConflict('Alt+K')).toBe('informationHighlight.hotkey.conflict')
   })
   it('偏好更换、视图关闭又重开和卸载时，缓存控件不能借用新配置', async () => {
-    await mount('InformationHighlightPreferences'); const oldMode = state.actions.mode, oldDensity = state.densityChoices[0].choose
+    await mount('InformationHighlightPreferences'); const oldMode = state.actions.mode, oldClickToTranslate = state.actions.clickToTranslate, oldDensity = state.densityChoices[0].choose
     props.config.informationHighlight = {...props.config.informationHighlight, color: 'blue'}
-    oldMode('surprisal-local'); oldDensity(); expect(props.config.informationHighlight.mode).toBe('keywords'); expect(props.config.informationHighlight.density).toBe('medium')
+    oldMode('surprisal-local'); oldClickToTranslate(true); oldDensity(); expect(props.config.informationHighlight.mode).toBe('keywords'); expect(props.config.informationHighlight.clickToTranslate).toBeUndefined(); expect(props.config.informationHighlight.density).toBe('medium')
     await settle(); const color = state.colorChoices.find((item: any) => item.value === 'mint').choose; props.active = false; await settle(); props.active = true; await settle(); color()
     expect(props.config.informationHighlight.color).toBe('blue'); const style = state.styleChoices.find((item: any) => item.value === 'underline').choose; app.unmount(); style(); expect(props.config.informationHighlight.style).toBe('background')
   })

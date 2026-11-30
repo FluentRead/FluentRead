@@ -2,16 +2,20 @@
  * @file src/providers/translation/connectionTest.ts
  *
  * 文件职责：通过真实 provider registry 执行最小翻译连接测试，覆盖服务鉴权、端点、模型配置和响应解析。
+ * 隐私边界：连接检查中的用户模板同样经过本地脱敏与阻止策略，不能因静态测试原文绕过防护。
  * 主要内容：使用固定英文测试文本调用指定适配器，为 MyMemory 和免费池单服务指定测试语言对；组合服务按配置策略逐成员检查，沿用冻结凭据、成员模型、共享总预算和取消边界，模型用量仍记录真实服务；传递共享调度租约直到真实传输结束，验证非空结果并返回耗时；formatConnectionTestError 将失败转换为可读消息。
  * 模块边界：本文件位于 provider 适配层，只把统一翻译请求转换为外部或浏览器服务协议；不管理页面 DOM、UI 生命周期或配置持久化，缓存、去重和超时总预算由 translation broker 统一协调。
  */
 
 import {translationProviderRegistry} from './registry';
+import {preparePrivacyRequest} from '@/src/services/translation/privacyProtection';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
+import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
 import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
 import {createCompositeTranslationRoutingState} from '@/src/services/translation/compositeRouting';
 import {formatServiceError} from '@/src/services/translation/serviceErrors';
+import {createTranslationAbortError} from '@/src/services/translation/errors';
 import {isCustomOpenAIProviderId, LEGACY_CUSTOM_OPENAI_PROVIDER_ID} from '@/src/core/config/customOpenAI';
 import {attachTranslationModelUsageObserver, attachTranslationProviderConfig, attachTranslationRequestScheduler} from '@/src/services/translation/requestSnapshot';
 import type {TranslationRequestScheduler} from '@/src/services/translation/requestScheduler';
@@ -135,6 +139,13 @@ export async function runTranslationServiceConnectionTest(
             const requestWithConfig = selectedSnapshot
                 ? attachTranslationProviderConfig(observedRequest, selectedSnapshot)
                 : observedRequest;
+            // 连接测试也会使用用户模板，必须遵守与正式翻译相同的隐私规则。
+            const invokeAdapter = async (request: typeof requestWithConfig) => {
+                if (!selectedSnapshot) return adapter(request);
+                const privacy = preparePrivacyRequest(request, selectedSnapshot);
+                try {return privacy.restore(await adapter(privacy.message));}
+                finally {privacy.dispose();}
+            };
             const transport = usageOptions.requestScheduler
                 ? usageOptions.requestScheduler.schedule(async (lease) => {
                     // 每次入场建立独立上下文，避免后续 Key 尝试覆盖仍在结算的请求租约。
@@ -142,7 +153,7 @@ export async function runTranslationServiceConnectionTest(
                         service,
                         model: effectiveModel,
                     }, lease);
-                    const operation = Promise.resolve().then(() => adapter(scheduledRequest));
+                    const operation = Promise.resolve().then(() => invokeAdapter(scheduledRequest));
                     lease.holdUntil(operation);
                     return operation;
                 }, {
@@ -151,7 +162,7 @@ export async function runTranslationServiceConnectionTest(
                     identity: {service, model: effectiveModel},
                     countRate: usageOptions.countRate !== false,
                 })
-                : Promise.resolve().then(() => adapter(requestWithConfig));
+                : Promise.resolve().then(() => invokeAdapter(requestWithConfig));
             const response = await Promise.race([transport, timeout, abort]);
             if (!isNonEmptyText(response)) throw new Error('服务已响应，但没有返回有效译文');
             if (freeProviderId !== undefined && response.trim() === CONNECTION_TEST_ORIGIN) {
@@ -231,9 +242,7 @@ export async function runTranslationServiceConnectionTest(
 }
 
 function connectionTestAbortError(): Error {
-    const error = new Error('翻译请求已取消');
-    error.name = 'AbortError';
-    return error;
+    return createTranslationAbortError('翻译请求已取消');
 }
 
 function normalizeConnectionTestTimeout(value: number | undefined, fallback: number, maximum = fallback): number {
@@ -252,11 +261,14 @@ async function runCompositeConnectionTest(service: string, options: ConnectionTe
     const profile = getCompositeTranslationProvider(snapshot.compositeTranslationProviders, service);
     if (!profile) throw new Error('组合翻译服务已被删除，请重新选择');
     if (profile.services.length === 0) throw new Error('组合翻译尚未添加成员服务');
+    const enabledMembers = profile.services.filter((member) => !isTranslationServiceDisabled(snapshot.disabledTranslationServices, member));
+    if (enabledMembers.length === 0) throw new Error('组合翻译的所有成员都已关闭，请重新启用至少一个服务');
+    const activeProfile = enabledMembers.length === profile.services.length ? profile : {...profile, services: enabledMembers};
     const now = options.now ?? Date.now;
     const startedAt = now();
     const deadlineAt = startedAt + normalizeConnectionTestTimeout(options.requestTimeoutMs, COMPOSITE_CONNECTION_TEST_TIMEOUT_MS);
     let lastError: unknown;
-    for (const member of compositeRouting.order(profile)) {
+    for (const member of compositeRouting.order(activeProfile)) {
         if (options.signal?.aborted) throw connectionTestAbortError();
         // 受信旧快照也不能让组合引用自己或递归嵌套。
         if (isCompositeTranslationProviderId(member)) continue;

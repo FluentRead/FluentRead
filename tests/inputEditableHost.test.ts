@@ -5,6 +5,7 @@ import {
     insertIntoEditableCaretState,
     isSameEditableCaretState,
     readEditableCaretState,
+    readEditablePrefixBeforeCaret,
     replaceEditableText,
 } from '@/src/features/input-translation/content/editableHost';
 
@@ -59,6 +60,12 @@ class FakeRange {
         this.ended = true;
     }
 
+    setEndBefore(node: Node): void {
+        const parent = node.parentNode!;
+        const offset = Array.from(parent.childNodes).indexOf(node as ChildNode);
+        this.setEnd(parent, offset);
+    }
+
     setStart(node: Node, offset: number): void {
         this.startContainer = node;
         this.startOffset = offset;
@@ -77,6 +84,51 @@ class FakeRange {
 
     cloneRange(): FakeRange {
         return Object.assign(new FakeRange(), this);
+    }
+
+    cloneContents(): DocumentFragment {
+        const root = (this.startContainer || this.root)!;
+        const ownerDoc = root.ownerDocument!;
+        const fragment = ownerDoc.createDocumentFragment();
+        const endNode = this.endContainer;
+        const endOffset = this.endOffset;
+        let done = false;
+        const cloneUntilEnd = (node: Node): Node | null => {
+            if (done) return null;
+            if (node === endNode) {
+                done = true;
+                if (node.nodeType === 3) {
+                    return ownerDoc.createTextNode((node as Text).data.slice(0, endOffset));
+                }
+                const shallow = node.cloneNode(false);
+                const limit = Math.min(endOffset, node.childNodes.length);
+                for (let index = 0; index < limit; index += 1) {
+                    shallow.appendChild(node.childNodes[index]!.cloneNode(true));
+                }
+                return shallow;
+            }
+            if (node.nodeType === 3) return node.cloneNode(true);
+            const shallow = node.cloneNode(false);
+            for (const child of Array.from(node.childNodes)) {
+                const clonedChild = cloneUntilEnd(child);
+                if (clonedChild) shallow.appendChild(clonedChild);
+                if (done) break;
+            }
+            return shallow;
+        };
+        if (root === endNode) {
+            const limit = Math.min(endOffset, root.childNodes.length);
+            for (let index = 0; index < limit; index += 1) {
+                fragment.appendChild(root.childNodes[index]!.cloneNode(true));
+            }
+            return fragment;
+        }
+        for (const child of Array.from(root.childNodes)) {
+            const cloned = cloneUntilEnd(child);
+            if (cloned) fragment.appendChild(cloned);
+            if (done) break;
+        }
+        return fragment;
     }
 
     toString(): string {
@@ -290,7 +342,7 @@ describe('编辑宿主原生写回', () => {
         expect(page.execCommand).not.toHaveBeenCalled();
     });
 
-    it.each(['all', 'start', 'end'] as const)('beforeinput 纯文本 %s 写入逐字保留多行和空行，不变成额外段落间隔', async position => {
+    it.each(['all', 'start', 'end'] as const)('多行纯文本 %s 优先尝试 paste，未被接管时回退 beforeinput 并逐字保留多行与空行', async position => {
         const page = editorPage('<div contenteditable="true"><b>中文</b><a href="https://example.test">链接</a></div>');
         const original = page.element.textContent!;
         const bold = page.element.querySelector('b');
@@ -298,9 +350,10 @@ describe('编辑宿主原生写回', () => {
         const translation = 'First line.\n\nSecond line.\n';
         const insert = position === 'start' ? `${translation}\n\n`
             : position === 'end' ? `\n\n${translation}` : translation;
-        const paste = vi.fn();
-        page.element.addEventListener('paste', paste);
+        const events: string[] = [];
+        page.element.addEventListener('paste', () => { events.push('paste'); });
         page.element.addEventListener('beforeinput', event => {
+            events.push('beforeinput');
             const input = event as InputEvent;
             expect(input.inputType).toBe('insertText');
             expect(input.data).toBe(insert);
@@ -319,7 +372,20 @@ describe('编辑宿主原生写回', () => {
             expect(page.element.querySelector('b')).toBe(bold);
             expect(page.element.querySelector('a')).toBe(link);
         }
-        expect(paste).not.toHaveBeenCalled();
+        expect(events).toEqual(['paste', 'beforeinput']);
+        expect(page.execCommand).not.toHaveBeenCalled();
+    });
+
+    it('多行译文在 paste 被富文本编辑器接管后不再派发 beforeinput 或原生命令', async () => {
+        const page = editorPage('<div contenteditable="true">Hello</div>');
+        const beforeInput = vi.fn();
+        page.element.addEventListener('beforeinput', beforeInput);
+        page.element.addEventListener('paste', event => {
+            event.preventDefault();
+            page.element.innerHTML = '<p>第一行</p><p>第二行</p>';
+        });
+        await expect(settle(replaceEditableText(page.element, '第一行\n第二行', () => true))).resolves.toBe('replaced');
+        expect(beforeInput).not.toHaveBeenCalled();
         expect(page.execCommand).not.toHaveBeenCalled();
     });
 
@@ -415,7 +481,8 @@ describe('编辑宿主原生写回', () => {
         expect(page.execCommand).not.toHaveBeenCalled();
     });
 
-    it('beforeinput 文本输入被接管但未提交时保留原文，不通过 paste/native 重复写入', async () => {
+    it('单行 beforeinput 被拦截但未提交时回退尝试 paste（接管则成功，未接管则保留原文且不回退 execCommand）', async () => {
+        // 1) paste 也未接管时返回 unsupported，不调用 execCommand
         const page = editorPage('<div contenteditable="true"><b>Hello</b></div>');
         const paste = vi.fn();
         page.element.addEventListener('paste', paste);
@@ -423,8 +490,45 @@ describe('编辑宿主原生写回', () => {
 
         await expect(settle(replaceEditableText(page.element, 'Bonjour', () => true))).resolves.toBe('unsupported');
         expect(page.element.innerHTML).toBe('<b>Hello</b>');
-        expect(paste).not.toHaveBeenCalled();
+        expect(paste).toHaveBeenCalledOnce();
         expect(page.execCommand).not.toHaveBeenCalled();
+
+        // 2) Lexical/Slate/飞书场景：beforeinput 被拦截未提交，但 paste 被编辑器接管并写入译文
+        const lexicalPage = editorPage('<div contenteditable="true"><b>Hello</b></div>');
+        lexicalPage.element.addEventListener('beforeinput', event => event.preventDefault());
+        lexicalPage.element.addEventListener('paste', event => {
+            event.preventDefault();
+            lexicalPage.element.textContent = (event as ClipboardEvent).clipboardData!.getData('text/plain');
+        });
+        await expect(settle(replaceEditableText(lexicalPage.element, 'Bonjour', () => true))).resolves.toBe('replaced');
+        expect(lexicalPage.element.textContent).toBe('Bonjour');
+        expect(lexicalPage.execCommand).not.toHaveBeenCalled();
+
+        // 3) beforeinput 等待期间选区/会话失效时不再派发 paste
+        const stalePage = editorPage('<div contenteditable="true"><b>Hello</b></div>');
+        const stalePaste = vi.fn();
+        let current = true;
+        stalePage.element.addEventListener('paste', stalePaste);
+        stalePage.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            setTimeout(() => { current = false; }, EDITABLE_PASTE_SETTLE_LIMIT_MS - 10);
+        });
+        await expect(settle(replaceEditableText(stalePage.element, 'Bonjour', () => current))).resolves.toBe('stale');
+        expect(stalePaste).not.toHaveBeenCalled();
+
+        // 4) beforeinput 返回 unsupported 后若紧接着失去当前性，直接返回 stale 不再派发 paste
+        const staleAfterPage = editorPage('<div contenteditable="true"><b>Hello</b></div>');
+        const staleAfterPaste = vi.fn();
+        let calls = 0;
+        staleAfterPage.element.addEventListener('paste', staleAfterPaste);
+        staleAfterPage.element.addEventListener('beforeinput', event => event.preventDefault());
+        const isCurrentFlipping = () => {
+            calls += 1;
+            // 在 beforeinput 等待超时返回 unsupported 后的下一次检查置为 false
+            return calls <= 18;
+        };
+        await expect(settle(replaceEditableText(staleAfterPage.element, 'Bonjour', isCurrentFlipping))).resolves.toBe('stale');
+        expect(staleAfterPaste).not.toHaveBeenCalled();
     });
 
     it('beforeinput 文本输入同步提交但未 preventDefault 时按预期文本确认，不重复插入', async () => {
@@ -472,9 +576,10 @@ describe('编辑宿主原生写回', () => {
         expect(page.execCommand).not.toHaveBeenCalled();
     });
 
-    it.each([['=', '===', '='], [' ', ' \u00a0\u00a0', ' ']])('清理本次光标前的两个触发符 %s，不删除原文已有符号和格式', async (symbol, suffix, retained) => {
+    it.each([['=', '===', '='], [' ', ' \u00a0\u00a0', ' '], ['===', '====', '='], ['＝＝＝', '＝＝＝＝', '＝'], ['－－－', '－－－－', '－']])('清理本次光标前的触发符 %s，不删除原文已有符号和格式', async (symbol, suffix, retained) => {
         const page = editorPage(`<div contenteditable="true"><b>原文${suffix}</b></div>`);
         const text = page.element.querySelector('b')!.firstChild! as Text;
+        const expectedLen = symbol.length === 1 ? 2 : symbol.length;
         const caret = new FakeRange();
         caret.selectNodeContents(page.element);
         caret.setEnd(text, text.data.length);
@@ -482,9 +587,9 @@ describe('编辑宿主原生写回', () => {
         page.selection.ranges = [caret];
         page.execCommand.mockReturnValue(false);
         page.element.addEventListener('paste', event => {
-            expect(page.selection.toString()).toBe(suffix.slice(-2));
+            expect(page.selection.toString()).toBe(suffix.slice(-expectedLen));
             event.preventDefault();
-            text.data = text.data.slice(0, -2);
+            text.data = text.data.slice(0, -expectedLen);
         });
         await expect(settle(replaceEditableText(page.element, '', () => true, 'trigger', symbol))).resolves.toBe('replaced');
         expect(page.element.innerHTML).toBe(`<b>原文${retained}</b>`);
@@ -629,6 +734,7 @@ describe('编辑宿主原生写回', () => {
         caret.collapse(false);
         page.selection.ranges = [caret];
         await expect(replaceEditableText(page.element, '', () => true, 'trigger', '=')).resolves.toBe('unsupported');
+        await expect(replaceEditableText(page.element, '', () => true, 'trigger', '===')).resolves.toBe('unsupported');
         await expect(replaceEditableText(page.element, '', () => true, 'trigger', '')).resolves.toBe('unsupported');
         Object.defineProperty(page.element.firstChild!, 'textContent', {value: null});
         await expect(replaceEditableText(page.element, '', () => true, 'trigger', '=')).resolves.toBe('unsupported');
@@ -1152,5 +1258,326 @@ describe('编辑宿主原生写回', () => {
         noSelection.document.getSelection = vi.fn(() => null) as never;
         await expect(settle(replaceEditableText(noSelection.element, 'Bonjour', () => true))).resolves.toBe('unsupported');
         expect(noSelection.element.focus).not.toHaveBeenCalled();
+    });
+
+    it('多步模型变更（先删空再插入）在宽限窗口内落稳确认成功，并容忍弯引号与空白归一化', async () => {
+        const page = editorPage('<div contenteditable="true">Hello</div>');
+        page.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            // Step 1: ProseMirror/Lexical 先清空选区
+            page.element.textContent = '';
+            // Step 2: 20ms 后插入带弯引号与折叠空白的译文
+            setTimeout(() => {
+                page.element.textContent = 'It\u2019s \u201Cgreat\u201D work';
+            }, 20);
+        });
+        await expect(settle(replaceEditableText(page.element, 'It\'s  "great" work', () => true))).resolves.toBe('replaced');
+        expect(page.execCommand).not.toHaveBeenCalled();
+
+        // Step 1 清空 DOM 且折叠/清空选区（导致 selectionMatches/isCurrent 暂时为 false），Step 2 在 60ms 内落稳仍确认 replaced
+        const twoStep = editorPage('<div contenteditable="true">Hello</div>');
+        twoStep.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            twoStep.element.textContent = '';
+            twoStep.selection.removeAllRanges();
+            setTimeout(() => { twoStep.element.textContent = 'Bonjour'; }, 25);
+        });
+        await expect(settle(replaceEditableText(twoStep.element, 'Bonjour', () => true))).resolves.toBe('replaced');
+
+        // 宽限期内若外部 signal 取消，立即返回 stale
+        const abortedDuringGrace = editorPage('<div contenteditable="true">Hello</div>');
+        const abortCtrl = new AbortController();
+        abortedDuringGrace.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            abortedDuringGrace.element.textContent = '';
+            setTimeout(() => { abortCtrl.abort(); }, 10);
+        });
+        await expect(settle(replaceEditableText(abortedDuringGrace.element, 'Bonjour', () => true, 'all', '', abortCtrl.signal))).resolves.toBe('stale');
+
+        // 中间变更若先回滚回 before 再异步写入预期文本，清除 mismatchTimer 后仍正常确认
+        const reverted = editorPage('<div contenteditable="true">Hello</div>');
+        reverted.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            reverted.element.textContent = 'tmp';
+            setTimeout(() => { reverted.element.textContent = 'Hello'; }, 10);
+            setTimeout(() => { reverted.element.textContent = 'Bonjour'; }, 80);
+        });
+        await expect(settle(replaceEditableText(reverted.element, 'Bonjour', () => true))).resolves.toBe('replaced');
+
+        // 中间态超过 60ms 宽限期仍未落稳返回 stale
+        const unsettled = editorPage('<div contenteditable="true">Hello</div>');
+        unsettled.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            unsettled.element.textContent = '';
+        });
+        await expect(settle(replaceEditableText(unsettled.element, 'Bonjour', () => true))).resolves.toBe('stale');
+    });
+
+    it('触发符清理跨分裂文本节点、元素 focusNode 与零宽字符精确选中并保留格式', async () => {
+        // 1) 分裂文本节点 + 零宽字符
+        const split = editorPage('<div contenteditable="true"><b>原文=</b><span>\u200B=\uFEFF</span></div>');
+        const bText = split.element.querySelector('b')!.firstChild as Text;
+        const sText = split.element.querySelector('span')!.firstChild as Text;
+        const caret = new FakeRange();
+        caret.selectNodeContents(split.element);
+        caret.setEnd(sText, sText.data.length);
+        caret.collapse(false);
+        split.selection.ranges = [caret];
+        split.element.addEventListener('beforeinput', event => {
+            const [target] = (event as InputEvent).getTargetRanges();
+            expect(target.startContainer).toBe(bText);
+            expect(target.startOffset).toBe(2);
+            expect(target.endContainer).toBe(sText);
+            event.preventDefault();
+            bText.data = '原文';
+            sText.data = '';
+        });
+        await expect(settle(replaceEditableText(split.element, '', () => true, 'trigger', '='))).resolves.toBe('replaced');
+        expect(split.element.innerHTML).toBe('<b>原文</b><span></span>');
+
+        // 2) focusNode 为元素节点（光标位于 <span> 之后）
+        const elemFocus = editorPage('<div contenteditable="true"><span>原文==</span><i>tail</i></div>');
+        const spanText = elemFocus.element.querySelector('span')!.firstChild as Text;
+        const elemCaret = new FakeRange();
+        elemCaret.selectNodeContents(elemFocus.element);
+        elemCaret.setEnd(elemFocus.element, 1);
+        elemCaret.collapse(false);
+        elemFocus.selection.ranges = [elemCaret];
+        elemFocus.element.addEventListener('beforeinput', event => {
+            const [target] = (event as InputEvent).getTargetRanges();
+            expect(target.startContainer).toBe(spanText);
+            expect(target.startOffset).toBe(2);
+            event.preventDefault();
+            spanText.data = '原文';
+        });
+        await expect(settle(replaceEditableText(elemFocus.element, '', () => true, 'trigger', '='))).resolves.toBe('replaced');
+        expect(elemFocus.element.innerHTML).toBe('<span>原文</span><i>tail</i>');
+    });
+
+    it('开放 ShadowRoot 触发的 selectionchange 立即唤醒选区同步，不空等超时', async () => {
+        const page = editorPage('<div contenteditable="true">Hello</div>', {selectionEvents: false});
+        const listeners = new Set<() => void>();
+        const fakeShadowRoot = {
+            getSelection: () => page.selection,
+            addEventListener: vi.fn((type: string, fn: () => void) => {
+                if (type === 'selectionchange') listeners.add(fn);
+            }),
+            removeEventListener: vi.fn((type: string, fn: () => void) => {
+                if (type === 'selectionchange') listeners.delete(fn);
+            }),
+        };
+        page.element.getRootNode = vi.fn(() => fakeShadowRoot as unknown as Node);
+        const running = replaceEditableText(page.element, 'Bonjour', () => true);
+        // 立刻触发 ShadowRoot 上的 selectionchange，16ms 稳定后即完成，远小于 120ms 超时
+        for (const listener of [...listeners]) listener();
+        await vi.advanceTimersByTimeAsync(20);
+        await expect(running).resolves.toBe('replaced');
+        expect(listeners.size).toBe(0);
+        expect(fakeShadowRoot.removeEventListener).toHaveBeenCalled();
+    });
+
+    it('双语 prefix/suffix 区间移除保留原富文本加粗与链接，兼容零宽占位与块级无换行形式，失配返回 unsupported', async () => {
+        // suffix 精确移除追加译文（含块级渲染去换行）
+        const appendPage = editorPage('<div contenteditable="true"><b>中文</b><a href="https://example.test">链接</a><p>\u200BEnglish</p></div>');
+        const bold = appendPage.element.querySelector('b');
+        const link = appendPage.element.querySelector('a');
+        appendPage.element.addEventListener('beforeinput', event => {
+            expect((event as InputEvent).inputType).toBe('deleteContentBackward');
+            event.preventDefault();
+            appendPage.element.querySelector('p')!.remove();
+        });
+        await expect(settle(replaceEditableText(appendPage.element, '', () => true, 'suffix', '\nEnglish'))).resolves.toBe('replaced');
+        expect(appendPage.element.querySelector('b')).toBe(bold);
+        expect(appendPage.element.querySelector('a')).toBe(link);
+        expect(appendPage.element.textContent).toBe('中文链接');
+
+        // prefix 精确移除前置译文（含零宽字符与文本节点）
+        const prependPage = editorPage('<div contenteditable="true"><span>\uFEFFEng</span><span>lish\n</span><b>中文</b></div>');
+        const bold2 = prependPage.element.querySelector('b');
+        prependPage.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            prependPage.element.querySelectorAll('span').forEach(span => span.remove());
+        });
+        await expect(settle(replaceEditableText(prependPage.element, '', () => true, 'prefix', 'English\n'))).resolves.toBe('replaced');
+        expect(prependPage.element.querySelector('b')).toBe(bold2);
+        expect(prependPage.element.textContent).toBe('中文');
+
+        // 不匹配或空目标返回 unsupported 且不触发写入
+        const mismatch = editorPage('<div contenteditable="true"><b>中文</b></div>');
+        await expect(replaceEditableText(mismatch.element, '', () => true, 'prefix', '其他')).resolves.toBe('unsupported');
+        await expect(replaceEditableText(mismatch.element, '', () => true, 'prefix', 'Other')).resolves.toBe('unsupported');
+        await expect(replaceEditableText(mismatch.element, '', () => true, 'suffix', 'Other')).resolves.toBe('unsupported');
+        await expect(replaceEditableText(mismatch.element, '', () => true, 'prefix', '')).resolves.toBe('unsupported');
+        await expect(replaceEditableText(mismatch.element, '', () => true, 'suffix', '')).resolves.toBe('unsupported');
+        Object.defineProperty(mismatch.element.querySelector('b')!.firstChild!, 'textContent', {value: null});
+        await expect(replaceEditableText(mismatch.element, '', () => true, 'prefix', '中')).resolves.toBe('unsupported');
+
+        // 多行文本在 paste 和 beforeinput 均未接管时回退到原生 execCommand('insertText')
+        const plainMultiline = editorPage('<div contenteditable="true">Old</div>');
+        await expect(settle(replaceEditableText(plainMultiline.element, 'Line1\nLine2', () => true))).resolves.toBe('replaced');
+        expect(plainMultiline.execCommand).toHaveBeenCalledWith('insertText', false, 'Line1\nLine2');
+    });
+
+    it('Gmail 与 Outlook 邮件编写框替换、双语追加与双语恢复均止步于签名/引用边界之前', async () => {
+        // 1) Replace (all): 只选中正文，完整保留 .gmail_signature 和 .gmail_quote
+        const gmailReplace = editorPage(
+            '<div contenteditable="true"><p>Hello</p><div class="gmail_signature">-- Alice</div><div class="gmail_quote">Quoted</div></div>',
+        );
+        const sigNode = gmailReplace.element.querySelector('.gmail_signature')!;
+        gmailReplace.element.addEventListener('beforeinput', event => {
+            const input = event as InputEvent;
+            expect(gmailReplace.selection.toString()).toBe('Hello');
+            event.preventDefault();
+            gmailReplace.element.querySelector('p')!.textContent = input.data!;
+        });
+        await expect(settle(replaceEditableText(gmailReplace.element, 'Bonjour', () => true, 'all'))).resolves.toBe('replaced');
+        expect(gmailReplace.element.querySelector('.gmail_signature')).toBe(sigNode);
+        expect(gmailReplace.element.textContent).toBe('Bonjour-- AliceQuoted');
+
+        // 2) Append (end): 折叠光标落在 #Signature 之前，译文插在签名上方
+        const outlookAppend = editorPage(
+            '<div contenteditable="true"><p>Hello</p><div id="Signature">Best, Bob</div><div id="divRplyFwdMsg">Reply</div></div>',
+        );
+        const outlookSig = outlookAppend.element.querySelector('#Signature')!;
+        await expect(settle(replaceEditableText(outlookAppend.element, '\n你好', () => true, 'end'))).resolves.toBe('replaced');
+        expect(outlookAppend.element.querySelector('#Signature')).toBe(outlookSig);
+        expect(outlookAppend.element.textContent).toBe('Hello\n你好Best, BobReply');
+
+        // 3) Bilingual Restore (suffix): 只删除位于 .gmail_signature 上方的追加译文，不触碰签名
+        const gmailRestore = editorPage(
+            '<div contenteditable="true"><b>Hello</b><span>\n你好</span><div class="gmail_signature">-- Alice</div></div>',
+        );
+        const restoreBold = gmailRestore.element.querySelector('b')!;
+        const restoreSig = gmailRestore.element.querySelector('.gmail_signature')!;
+        gmailRestore.element.addEventListener('beforeinput', event => {
+            expect(gmailRestore.selection.toString()).toBe('\n你好');
+            event.preventDefault();
+            gmailRestore.element.querySelector('span')!.remove();
+        });
+        await expect(settle(replaceEditableText(gmailRestore.element, '', () => true, 'suffix', '\n你好'))).resolves.toBe('replaced');
+        expect(gmailRestore.element.querySelector('b')).toBe(restoreBold);
+        expect(gmailRestore.element.querySelector('.gmail_signature')).toBe(restoreSig);
+        expect(gmailRestore.element.textContent).toBe('Hello-- Alice');
+    });
+
+    it('双语富文本局部恢复容忍编辑器自动转换的弯引号，保持原文富文本格式不被纯文本覆盖', async () => {
+        // suffix 模式：编辑器把直引号转换为弯引号 ’ / “ / ”
+        const suffixSmartQuotes = editorPage(
+            '<div contenteditable="true"><b>原文</b><p>Don\u2019t say \u201Chi\u201D</p></div>',
+        );
+        const bold = suffixSmartQuotes.element.querySelector('b')!;
+        suffixSmartQuotes.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            suffixSmartQuotes.element.querySelector('p')!.remove();
+        });
+        await expect(settle(
+            replaceEditableText(suffixSmartQuotes.element, '', () => true, 'suffix', '\nDon\'t say "hi"'),
+        )).resolves.toBe('replaced');
+        expect(suffixSmartQuotes.element.querySelector('b')).toBe(bold);
+        expect(suffixSmartQuotes.element.textContent).toBe('原文');
+
+        // prefix 模式：前置双语译文含弯引号同样精准删除
+        const prefixSmartQuotes = editorPage(
+            '<div contenteditable="true"><p>\u2018Hello\u2019 \u201Cworld\u201D</p><b>原文</b></div>',
+        );
+        const bold2 = prefixSmartQuotes.element.querySelector('b')!;
+        prefixSmartQuotes.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            prefixSmartQuotes.element.querySelector('p')!.remove();
+        });
+        await expect(settle(
+            replaceEditableText(prefixSmartQuotes.element, '', () => true, 'prefix', '\'Hello\' "world"\n'),
+        )).resolves.toBe('replaced');
+        expect(prefixSmartQuotes.element.querySelector('b')).toBe(bold2);
+        expect(prefixSmartQuotes.element.textContent).toBe('原文');
+    });
+
+    it('真实浏览器 Selection.toString() 含块级换行而 Range.toString() 不含时，多段落替换与双语恢复仍准确命中', async () => {
+        // 1) 多段落替换：模拟真实 Chromium/Firefox/Safari 中 selection.toString() 在 <div> 间插入 \n
+        const multiPara = editorPage('<div contenteditable="true"><div>Line 1</div><div>Line 2</div></div>');
+        multiPara.selection.toString = () => 'Line 1\nLine 2';
+        multiPara.element.addEventListener('paste', event => {
+            event.preventDefault();
+            multiPara.element.innerHTML = '<div>第一行</div><div>第二行</div>';
+        });
+        await expect(settle(replaceEditableText(multiPara.element, '第一行\n第二行', () => true, 'all'))).resolves.toBe('replaced');
+        expect(multiPara.element.textContent).toBe('第一行第二行');
+
+        // 2) 多段落双语局部恢复（suffix）：selection.toString() 含块换行，Range.toString() 不含
+        const multiRestore = editorPage(
+            '<div contenteditable="true"><div><b>原文</b></div><div>第一行</div><div>第二行</div></div>',
+        );
+        const bold = multiRestore.element.querySelector('b')!;
+        multiRestore.selection.toString = () => '第一行\n第二行';
+        multiRestore.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            const divs = Array.from(multiRestore.element.querySelectorAll('div'));
+            divs[1]!.remove();
+            divs[2]!.remove();
+        });
+        await expect(settle(replaceEditableText(multiRestore.element, '', () => true, 'suffix', '\n第一行\n第二行'))).resolves.toBe('replaced');
+        expect(multiRestore.element.querySelector('b')).toBe(bold);
+        expect(multiRestore.element.textContent).toBe('原文');
+    });
+
+    it('readEditablePrefixBeforeCaret 保留光标前块级与 <br> 换行，签名区光标被 readEditableCaretState 拦截', () => {
+        // 1) 光标后仍有邮件签名时，通过 cloneContents 保留光标前的空行换行
+        const gmail = editorPage(
+            '<div contenteditable="true"><div>Hello</div><div><br></div><div class="gmail_signature">-- Bob</div></div>',
+        );
+        const secondLine = gmail.element.childNodes[1]!;
+        gmail.document.getSelection = vi.fn(() => ({isCollapsed: true, focusNode: secondLine, focusOffset: 0})) as never;
+        expect(readEditablePrefixBeforeCaret(gmail.element)).toBe('Hello\n');
+        expect(readEditableCaretState(gmail.element)).toEqual({text: 'Hello-- Bob', caret: 5});
+
+        // 2) 光标位于两段之间（后续仍有正文）时，保留未闭合代码块围栏换行
+        const multiFence = editorPage(
+            '<div contenteditable="true"><div>```ts</div><div>const x = 1</div><div>Later paragraph</div></div>',
+        );
+        const codeText = multiFence.element.childNodes[1]!.firstChild!;
+        multiFence.document.getSelection = vi.fn(() => ({isCollapsed: true, focusNode: codeText, focusOffset: 11})) as never;
+        expect(readEditablePrefixBeforeCaret(multiFence.element)).toBe('```ts\nconst x = 1');
+
+        // 3) 光标位于 .gmail_signature 内部时，readEditableCaretState 返回 null，避免在签名内触发三连覆盖正文
+        const sigText = gmail.element.querySelector('.gmail_signature')!.firstChild!;
+        gmail.document.getSelection = vi.fn(() => ({isCollapsed: true, focusNode: sigText, focusOffset: 3})) as never;
+        expect(readEditableCaretState(gmail.element)).toBeNull();
+
+        // 4) 无选区或 Range 缺少 cloneContents 时安全返回 null
+        gmail.document.getSelection = vi.fn(() => null) as never;
+        expect(readEditablePrefixBeforeCaret(gmail.element)).toBeNull();
+
+        gmail.document.getSelection = vi.fn(() => ({isCollapsed: true, focusNode: secondLine, focusOffset: 0})) as never;
+        gmail.document.createRange = vi.fn(() => ({})) as never;
+        expect(readEditablePrefixBeforeCaret(gmail.element)).toBeNull();
+    });
+
+    it('邮件签名边界前为正文块容器时收束到块末尾，前驱为裸文本时退回 setEndBefore', async () => {
+        // 1) 前驱为非空 <div> 时，选区终点落入该 <div> 内部，防止 Chromium 合并拆掉 .gmail_signature
+        const blockGmail = editorPage(
+            '<div contenteditable="true"><div>第一段</div><div>第二段</div><div class="gmail_signature">-- Alice</div></div>',
+        );
+        const secondDiv = blockGmail.element.querySelectorAll('div')[1]!;
+        let capturedEnd: Node | null = null;
+        blockGmail.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            capturedEnd = blockGmail.selection.getRangeAt(0).endContainer;
+            blockGmail.element.childNodes[0]!.textContent = 'Translated';
+            blockGmail.element.childNodes[1]!.remove();
+        });
+        await expect(settle(replaceEditableText(blockGmail.element, 'Translated', () => true, 'all'))).resolves.toBe('replaced');
+        expect(capturedEnd).toBe(secondDiv);
+        expect(blockGmail.element.querySelector('.gmail_signature')?.textContent).toBe('-- Alice');
+
+        // 2) 前驱为裸文本节点时，退回 range.setEndBefore(boundary)
+        const textGmail = editorPage(
+            '<div contenteditable="true">裸文本正文<div class="gmail_signature">-- Alice</div></div>',
+        );
+        textGmail.element.addEventListener('beforeinput', event => {
+            event.preventDefault();
+            textGmail.element.firstChild!.textContent = 'Translated';
+        });
+        await expect(settle(replaceEditableText(textGmail.element, 'Translated', () => true, 'all'))).resolves.toBe('replaced');
+        expect(textGmail.element.querySelector('.gmail_signature')?.textContent).toBe('-- Alice');
     });
 });

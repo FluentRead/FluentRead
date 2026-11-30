@@ -18,6 +18,8 @@ GitHub 文档出现译文消失、重现时，先记录扩展版本、浏览器�
 
 正式发布包对照确认：0.0.35 在截图段落悬浮翻译后，窗口宽度变化可触发译文内部骨架反复重放。原因是 `agents.md` 链接从翻译槽中排除，却仍被实时结构签名记为正文；提交与复验签名因此不同。修复 `7db288d26` 统一了两者的 Text 保护政策，已包含在 [0.0.37](https://github.com/FluentRead/FluentRead/releases/tag/v0.0.37)。同一实站、受控响应和 resize/指针/滚动操作下，0.0.37 没有内部重写；0.0.34 同路径也未复现，不能把 0.0.35 的原因套用到它。旧包复现中整个 wrapper 没有移除，因此结论是已确认并修复译文内容的自刷新循环，反馈者的具体浏览器与触发动作仍未确认。
 
+[#969 的后续反馈](https://github.com/FluentRead/FluentRead/issues/969#issuecomment-6574399232) 涉及 GitHub 仓库 README 的悬浮和右键划词。`tests/hoverRemountRecovery.test.ts` 验证请求在途时，同一路由和原位置的唯一等价 README 允许一次悬浮重试，链接变化或重复正文会放弃恢复。`tests/selectionTranslatorCore.test.ts` 验证三击段落时，终点即使落到下一段禁译代码块的偏移 0，也能读取已选的正文。实际选入禁译内容时继续拒绝。
+
 `translationEchoValidationRegression` 与 `free-translation` 覆盖中文目标下长篇 Latin 外语结果的拒绝、既有线路降级、批量槽顺序、旧缓存失效、取消与共享请求期限。判定需要原文和结果都有充分的外语证据；中文结果、专名、技术标识、短句与不确定语言保持保守处理。拒绝错语种不等于对译文质量作完整评估。
 
 GitHub 仓库列表和 Issue 列表同时保留旧容器与当前结构的保护规则，正文和标题仍须翻译。站点测试查询原样完成状态时使用可见文本，原始文本与结构仍用于恢复检查；隐藏反馈内容变化或仅 CSS 可见性变化均不能沿用旧完成证明。
@@ -64,9 +66,21 @@ GitHub 仓库列表和 Issue 列表同时保留旧容器与当前结构的保护
 
 ## 划词行内代码与代码块（issue #704、#845）
 
-`tests/selectionTranslatorCore.test.ts` 覆盖行内代码与正文混排、部分代码选区、多段代码、公式、代码空白、代码块和交互边界，以及只翻译正文和批量失败处理。生产构建后运行 `node scripts/run-selection-trigger-test.cjs --inline-code-only --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir <证据目录>`，在临时 Edge profile 的后台可见窗口验证图标、直接弹出和快捷键，检查原文/译文代码节点、宿主 DOM 不变、正文混排请求不含代码、复制反馈及改选后的迟到响应保护。用户主动选择纯代码、`pre` 代码块或高亮代码中的文字时，可使用同样的划词入口翻译；正文夹带行内代码时仍保留代码原文。可编辑代码区域、按钮和显式禁止翻译区域仍排除。
+`tests/selectionTranslatorCore.test.ts` 覆盖行内代码与正文混排、部分代码选区、多段代码、公式、代码空白、代码块和交互边界，以及只翻译正文和批量失败处理。生产构建后运行 `node scripts/run-selection-trigger-test.cjs --inline-code-only --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir <证据目录>`，在临时 Edge profile 的后台可见窗口验证图标、直接弹出和快捷键，检查原文/译文代码节点、宿主 DOM 不变、正文混排请求不含代码、复制反馈及改选后的迟到响应保护。用户主动选择纯代码、`pre` 代码块或高亮代码中的文字时，可使用同样的划词入口翻译；正文夹带行内代码时仍保留代码原文。带有代码语义的节点、按钮和显式禁止翻译区域仍排除。
 
 网页与微软批量响应为本地确定性夹具；此专项不代表真实供应商翻译质量或 Zen/Firefox 扩展运行时验证。
+
+## 跨条目划词与装饰图标（issue #1317）
+
+跨标签、跨行的正文选区经过无文本的 SVG 或 `aria-hidden` 装饰元素时应显示划词入口。选区两端的保护规则不变；选区内部的按钮、编辑宿主、显式禁译文字、隐藏文字和扩展 UI 文字仍排除。零几何控件继续放行，`display:contents` 控件仍按内容几何检查。
+
+`tests/selectionTranslatorCore.test.ts` 覆盖类 GitHub changelog 结构的单链接、日期到链接、跨条目和整块选区，以及空装饰之后的受保护内容。生产构建后运行 `node scripts/run-selection-trigger-test.cjs --decoration-only --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper scripts/testing/focus-safe-browser.cjs --runtime-diagnostics <fluentread-browser-translation-test>/scripts/runtime-diagnostics.cjs --artifacts-dir <证据目录>`，在隔离 Edge 后台窗口验证正反向拖选、重复翻译、两点选取、右键选区丢失后的恢复、动态保护内容移除、宿主 DOM 不变和清除/离开页面。网页与翻译响应使用本地夹具；右键命令经生产内容消息重放，不代表原生菜单项点击、GitHub 登录页、外部服务或 Firefox 运行时验收。
+
+## 编辑器内显式选区（issue #1237）
+
+`tests/selectionTranslatorCore.test.ts` 验证选区完整位于同一局部 `contenteditable` 或文本框宿主时可显示划词入口，同时拒绝跨出编辑区的范围、原生输入控件、扩展 UI、隐藏内容和显式禁译区域。`tests/selectionTranslatorLifecycle.test.ts` 验证编辑器右键菜单复用同一宿主的已核验 Range，并拒绝右键目标与页面陈旧选区不匹配的情况；`tests/contentHotkeyRuntime.test.ts` 检查编辑器内选区也可作为划词快捷键候选。编辑器内选区只读取用户明确选中的文本，不从原生输入框值或浏览器提供的裸文本构造来源。
+
+生产构建后运行 `node scripts/run-selection-trigger-test.cjs --editable-selection-only --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper scripts/testing/focus-safe-browser.cjs --runtime-diagnostics <fluentread-browser-translation-test>/scripts/runtime-diagnostics.cjs --artifacts-dir <证据目录>`，在隔离 Edge profile 中检查 contenteditable 选区入口与右键 Range 归属；浏览器窗口后台可见且不抢焦点。
 
 ## 同目标语言跳过与统一语言判断
 
@@ -150,11 +164,11 @@ PR #906 技术中文专项将上述模式参数替换为 `--technical-pr-906`，
 
 ## 输入框翻译
 
-`node scripts/run-input-translation-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-input-translation` 使用生产扩展和临时 Edge profile，在第二屏后台验证输入框配置保存、三击间隔与恢复默认、独立模型和提示词、窄屏与深色布局，以及真实按键的翻译、重复请求去重、后台 AbortSignal 取消、恢复和失败重试。还检查富文本失焦不夺回焦点、原生输入保持其他控件的焦点与选区、写回和恢复期间的新输入保护、390px 提示边距与滚动跟随，以及编辑器拒绝写入时可手动复制的译文。
+输入框翻译设置页采用 `FeatureEnableCard` 总开关（记忆上次触发方式）、核心三行（触发方式/可搜索目标语言/三段式输出方式）与单层 `SettingsDisclosure` 高级设置（连按间隔默认 600ms/步进 50ms、服务与模型、复合 AI 支持的自定义提示词），并接入 `src/core/config/hotkeyConflicts.ts` 统一全功能快捷键冲突校验。
 
-供应商响应与网页均为本地夹具，报告中的请求记录用于核对模型、提示词和原文；不代表外部服务连通性或模型翻译质量。`tests/inputTranslationConfig.test.ts`、`tests/inputTranslationBackground.test.ts` 和输入框内容脚本测试覆盖配置迁移、缓存隔离、输入快照、选区、输入法和迟到结果保护；`tests/inputEditableHost.test.ts` 覆盖编辑宿主的光标度量、选区同步等待、合成粘贴与原生插入回退。
+`tests/inputBox.test.ts`、`tests/inputTranslationConfig.test.ts`、`tests/inputTranslationBackground.test.ts`、`tests/inputTranslationContentFeature.test.ts`、`tests/inputEditableHost.test.ts` 与 `tests/hotkeyConflicts.test.ts` 覆盖敏感输入守卫（密码、OTP、`cc-*`、数字键盘、`[inert]`、代码编辑器隐藏 `<textarea>` 及 `[data-fluent-read-ui]` 排除）、Markdown 行首缩进/空行/围栏代码块防误触、Gmail/Outlook 邮件签名与引用边界保护、原生撤销栈保留、失焦非抢焦写回、选区局部翻译、单行双语空格拼接、富文本 60ms 分步变更稳定窗口、跨节点触发清理、保留用户主动换行、单实例封闭 ShadowRoot 提示条（光标附近与同源 iframe 定位、悬停/聚焦暂停消失、浅深色高对比、一键复制预览）以及四维 100% 覆盖率。
 
-同一专项还验证富文本编辑区：原生 contenteditable 通过可撤销的原生插入写回，撤销后恢复粗体结构；模拟 Lexical/Draft.js 的模型驱动编辑器只在 selectionchange 后同步选区，报告中的 `modelEditorLog` 用于确认整段粘贴发生在选区同步之后、没有重复插入；plaintext-only 支持三连触发，密码框和代码编辑器保持不参与。`node scripts/run-rich-text-input-editors-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-rich-text-editors` 从 esm.sh 与 jsDelivr 加载真实的 Quill、ProseMirror、Lexical、Slate 和 Draft.js，逐个验证三连触发后编辑器自身模型只含译文、原文不含触发符，以及恢复原文；该脚本需要联网获取编辑器，结果不代表具体网站的定制编辑器。Firefox 与用户脚本构建需另外执行，Edge 结果不能替代其运行时验证。
+供应商响应与网页均为本地夹具，报告中的请求记录用于核对模型、提示词和原文；不代表外部服务连通性或模型翻译质量。`node scripts/run-rich-text-input-editors-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-rich-text-editors` 从 esm.sh 与 jsDelivr 加载真实的 Quill、ProseMirror、Lexical、Slate 和 Draft.js，逐个验证三连触发后编辑器自身模型只含译文、原文不含触发符，以及恢复原文；该脚本需要联网获取编辑器，结果不代表具体网站的定制编辑器。Firefox 与用户脚本构建需另外执行，Chrome/Edge 结果不能替代其运行时验证。
 
 给真实编辑器脚本追加 `--slate-fast-cache`，会在 Slate 连续执行五轮翻译与恢复：前三轮供应商立即返回，第四轮开启缓存并预热，第五轮断言缓存命中且不发送供应商请求。每轮都精确检查编辑器模型与 DOM 文字，避免只看到页面变化却留下旧模型内容。专项结果见 [输入框翻译质量报告](../reports/input-translation-quality-20261011/README.md)。
 

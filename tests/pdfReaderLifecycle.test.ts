@@ -1,3 +1,4 @@
+import './helpers/vueDomFixture';
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createRenderer, h, markRaw, nextTick, ref} from 'vue';
@@ -10,7 +11,8 @@ import {DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, normalizeInformationHighlight
 import {scoreInformationKeywords} from '@/src/features/information-highlight/domain/keywords';
 import {INFORMATION_HIGHLIGHT_NAME} from '@/src/features/information-highlight/public';
 
-const ports = vi.hoisted(() => ({getDocument: vi.fn(), textLayers: [] as any[], textPending: undefined as any}));
+const ports = vi.hoisted(() => ({getDocument: vi.fn(), textLayers: [] as any[], textPending: undefined as any, hypothesisClient: vi.fn()}));
+vi.mock('@/src/features/hypothesis/public', async original => ({...await original<typeof import('@/src/features/hypothesis/public')>(), createHypothesisClient: ports.hypothesisClient}));
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string, params?: {page?: number}) => params?.page ? `${key}:${params.page}` : key})}));
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({GlobalWorkerOptions: {}, getDocument: ports.getDocument, TextLayer: class {
     container: HTMLElement;
@@ -41,7 +43,7 @@ let mountedApp: any;
 let storage: Map<string, string>;
 
 beforeEach(() => {
-    ports.getDocument.mockReset(); ports.textLayers = []; ports.textPending = undefined;
+    ports.hypothesisClient.mockReset(); ports.getDocument.mockReset(); ports.textLayers = []; ports.textPending = undefined;
     models = []; canvases = []; selection = undefined; frames = new Map(); resizeCallback = undefined; mountedApp = undefined;
     const {document} = parseHTML('<html><body></body></html>');
     const createElement = document.createElement.bind(document);
@@ -58,13 +60,15 @@ beforeEach(() => {
         canvases.push(element); return element;
     });
     let nextFrame = 1;
-    win = Object.assign(new EventTarget(), {location: {origin: 'chrome-extension://fixture'}, devicePixelRatio: 3, getSelection: () => selection, requestAnimationFrame: (callback: FrameRequestCallback) => {const id = nextFrame++; frames.set(id, callback); return id;}, cancelAnimationFrame: (id: number) => {frames.delete(id);}});
+    win = Object.assign(new EventTarget(), {location: {origin: 'chrome-extension://fixture', hash: ''}, devicePixelRatio: 3, getSelection: () => selection, requestAnimationFrame: (callback: FrameRequestCallback) => {const id = nextFrame++; frames.set(id, callback); return id;}, cancelAnimationFrame: (id: number) => {frames.delete(id);}});
     disconnect = vi.fn();
     // 译文样式保存在本机；每个用例使用独立的内存存储。
     storage = new Map(); vi.stubGlobal('localStorage', {getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => {storage.set(key, value);}});
     vi.stubGlobal('ResizeObserver', class {constructor(callback: ResizeObserverCallback) {resizeCallback = callback;} observe = vi.fn(); unobserve = vi.fn(); disconnect = disconnect;});
     vi.stubGlobal('document', document); vi.stubGlobal('window', win);
-    pdfPage = {getViewport: vi.fn(({scale}: {scale: number}) => ({width: 612 * scale, height: 792 * scale, scale, transform: [scale, 0, 0, -scale, 0, 792 * scale]})), cleanup: vi.fn(), streamTextContent: vi.fn(() => ({fixture: 'text stream'})), render: vi.fn(() => ({promise: Promise.resolve(), cancel: vi.fn()}))};
+    vi.stubGlobal('Document', document.defaultView!.Document);
+    vi.stubGlobal('ShadowRoot', document.defaultView!.ShadowRoot);
+    pdfPage = {getViewport: vi.fn(({scale}: {scale: number}) => ({width: 612 * scale, height: 792 * scale, scale, userUnit: 1, transform: [scale, 0, 0, -scale, 0, 792 * scale]})), cleanup: vi.fn(), streamTextContent: vi.fn(() => ({fixture: 'text stream'})), render: vi.fn(() => ({promise: Promise.resolve(), cancel: vi.fn()}))};
     destroy = vi.fn(async () => {});
     ports.getDocument.mockImplementation(() => ({promise: Promise.resolve({getPage: vi.fn(async () => pdfPage)}), destroy}));
 });
@@ -100,16 +104,22 @@ describe('PDF reader visible page scheduling and memory bounds', () => {
         expect(keyed(regions)).not.toBe(keyed([{...regions[0], id: 'changed'}, regions[1]]));
         expect(keyed(regions)).not.toBe(keyed([{...regions[0], sourceRect: {...regions[0].sourceRect, width: 31}}, regions[1]]));
         expect(keyed([])).not.toBe(pdfReaderPageKey(page, 1, 'bilingual', 'readable'));
-        expect(pdfReaderPageKey(page, 1, 'bilingual', 'layout', regions)).toBe(JSON.stringify([1, 'bilingual']));
+        expect(pdfReaderPageKey(page, 1, 'bilingual', 'layout', regions)).toBe('layout');
     });
     it('keys readable source work by scale, mode, blocks and preserved regions only, and maps all preserved-region rotations', () => {
         const page = pageModel(1);
-        expect(pdfReaderPageKey(page, 1, 'bilingual', 'readable')).toBe(JSON.stringify([1, 'bilingual', 'readable', page.blocks, undefined]));
-        expect(pdfReaderPageKey(page, 1, 'bilingual', 'readable')).toBe(pdfReaderPageKey(pageModel(1), 1, 'bilingual', 'readable'));
-        expect(pdfReaderPageKey(page, 1.5, 'bilingual', 'readable')).not.toBe(pdfReaderPageKey(page, 1, 'bilingual', 'readable'));
-        expect(pdfReaderPageKey(page, 1, 'translated', 'readable')).not.toBe(pdfReaderPageKey(page, 1, 'bilingual', 'readable'));
-        expect(pdfReaderPageKey(pageModel(2), 1, 'bilingual', 'readable')).not.toBe(pdfReaderPageKey(page, 1, 'bilingual', 'readable'));
-        expect(pdfReaderPageKey({...page, preservedRegions: [{id: 'graph', kind: 'figure', x: 1, y: 2, width: 3, height: 4}]}, 1, 'bilingual', 'readable')).not.toBe(pdfReaderPageKey(page, 1, 'bilingual', 'readable'));
+        const key1 = pdfReaderPageKey(page, 1, 'bilingual', 'readable');
+        expect(key1).toBe(pdfReaderPageKey(page, 1, 'bilingual', 'readable'));
+        expect(key1).toBe(pdfReaderPageKey(pageModel(1), 1, 'bilingual', 'readable'));
+        expect(pdfReaderPageKey(page, 1.5, 'bilingual', 'readable')).not.toBe(key1);
+        expect(pdfReaderPageKey(page, 1, 'translated', 'readable')).not.toBe(key1);
+        expect(pdfReaderPageKey(pageModel(2), 1, 'bilingual', 'readable')).not.toBe(key1);
+        const withPreserveFlag = {...page, blocks: [{...page.blocks[0], kind: 'heading' as const, preserveSource: true}]};
+        expect(pdfReaderPageKey(withPreserveFlag, 1, 'bilingual', 'readable')).not.toBe(key1);
+        const withPreserved = {...page, preservedRegions: [{id: 'graph', kind: 'figure' as const, x: 1, y: 2, width: 3, height: 4}]};
+        const preservedKey = pdfReaderPageKey(withPreserved, 1, 'bilingual', 'readable');
+        expect(preservedKey).toBe(pdfReaderPageKey(withPreserved, 1, 'bilingual', 'readable'));
+        expect(preservedKey).not.toBe(key1);
         expect(pdfReaderPageKey(page, 1, 'bilingual', 'readable')).not.toBe(pdfReaderPageKey(page, 1, 'bilingual', 'layout'));
         const rect = {x: 10, y: 20, width: 30, height: 40};
         expect(pdfReaderDisplayRect(rect, page)).toBe(rect);
@@ -142,15 +152,15 @@ describe('PDF reader visible page scheduling and memory bounds', () => {
         expect(() => pdfReaderCanvasSize(600, 800, 2, 1, NaN)).toThrow('像素预算不足');
     });
 
-    it('keys layout pages by scale and mode alone, so a scheduler never redraws a ready page when only translations change', async () => {
+    it('decouples original-layout page keys from mode so source, bilingual and translated toggles reuse rendered source canvases and text layers', async () => {
         const first = pageModel(1); const second = pageModel(2);
-        expect(pdfReaderPageKey(first, 1, 'bilingual')).toBe(JSON.stringify([1, 'bilingual']));
-        expect(pdfReaderPageKey(first, 1, 'bilingual', 'layout')).toBe(JSON.stringify([1, 'bilingual']));
-        expect(pdfReaderPageKey(second, 1, 'bilingual', 'layout')).toBe(pdfReaderPageKey(first, 1, 'bilingual', 'layout'));
-        expect(pdfReaderPageKey({...first, blocks: []}, 1, 'bilingual', 'layout')).toBe(pdfReaderPageKey(first, 1, 'bilingual', 'layout'));
-        expect(pdfReaderPageKey(first, 1.5, 'bilingual', 'layout')).toBe(JSON.stringify([1.5, 'bilingual']));
-        expect(pdfReaderPageKey(first, 1, 'translated', 'layout')).toBe(JSON.stringify([1, 'translated']));
-        expect(pdfReaderPageKey(first, 1, 'source', 'layout')).toBe(JSON.stringify([1, 'source']));
+        expect(pdfReaderPageKey(first, 1, 'bilingual')).toBe('layout');
+        expect(pdfReaderPageKey(first, 1, 'bilingual', 'layout')).toBe('layout');
+        expect(pdfReaderPageKey(second, 1, 'bilingual', 'layout')).toBe('layout');
+        expect(pdfReaderPageKey({...first, blocks: []}, 1, 'bilingual', 'layout')).toBe('layout');
+        expect(pdfReaderPageKey(first, 1.5, 'bilingual', 'layout')).toBe('layout');
+        expect(pdfReaderPageKey(first, 1, 'translated', 'layout')).toBe('layout');
+        expect(pdfReaderPageKey(first, 1, 'source', 'layout')).toBe('layout');
         // 译文在阅读器外部流式变化；调度器每次拿到的页面键相同，已就绪的页不得重绘或释放。
         const outputs: PdfReaderRenderedPage[] = [];
         const render = vi.fn(async () => {const value = output(); outputs.push(value); return value;});
@@ -159,10 +169,193 @@ describe('PDF reader visible page scheduling and memory bounds', () => {
         scheduler.update([0, 1], keyed(1, 'bilingual')); await settle(); expect(render).toHaveBeenCalledTimes(2);
         scheduler.update([0, 1], keyed(1, 'bilingual')); scheduler.update([1, 0], keyed(1, 'bilingual')); await settle();
         expect(render).toHaveBeenCalledTimes(2); expect(outputs.every(value => vi.mocked(value.dispose).mock.calls.length === 0)).toBe(true);
+        // 模拟输出没有画布时切换模式仍安全淘汰重绘。
         scheduler.update([0, 1], keyed(1, 'translated')); await settle();
         expect(render).toHaveBeenCalledTimes(4); expect(outputs[0].dispose).toHaveBeenCalledOnce(); expect(outputs[1].dispose).toHaveBeenCalledOnce();
-        scheduler.update([0, 1], keyed(1.25, 'translated')); await settle(); expect(render).toHaveBeenCalledTimes(6);
+        // 端口只返回页面文字时没有可补绘的画布，即使页面进入视口也复用结果。
+        scheduler.update([0, 1], index => ({...keyed(1.25, 'translated')(index), refine: true})); await settle(); expect(render).toHaveBeenCalledTimes(4);
         scheduler.dispose();
+
+        // 真实渲染端口在 source <-> bilingual <-> translated 间切换时复用已就绪原页画布与文字层，并在回到 source 时释放译文画布。
+        const doc = model(2);
+        const port = createPdfReaderRenderPort(doc);
+        const states = new Map<number, PdfReaderPageState | undefined>();
+        const docPages = doc.binary?.kind === 'pdf' ? doc.binary.pages : [];
+        const realScheduler = new PdfReaderScheduler(docPages, port, (page, state) => states.set(page, state));
+        const liveKeyed = (mode: PdfReaderSettings['mode']) => (): PdfReaderSettings => ({scale: 1, mode, presentation: 'layout', key: pdfReaderPageKey(first, 1, mode, 'layout')});
+        realScheduler.update([0], liveKeyed('source'));
+        await vi.waitFor(() => expect(states.get(1)?.status).toBe('ready'));
+        const initialRenders = pdfPage.render.mock.calls.length;
+        const readySource = states.get(1)!;
+        expect(readySource.status).toBe('ready');
+        const originalSourceCanvas = readySource.status === 'ready' ? readySource.output.sourceCanvas : undefined;
+        const originalSourceText = readySource.status === 'ready' ? readySource.output.sourceText : undefined;
+        expect(originalSourceCanvas).toBeTruthy(); expect(originalSourceText).toBeTruthy();
+
+        // source -> bilingual: 仅复制原页像素为译文画布，不重新调用 PDF.js render。
+        realScheduler.update([0], liveKeyed('bilingual')); await settle();
+        expect(pdfPage.render).toHaveBeenCalledTimes(initialRenders);
+        const afterBilingual = states.get(1)!;
+        expect(afterBilingual.status).toBe('ready');
+        if (afterBilingual.status === 'ready') {
+            expect(afterBilingual.output.sourceCanvas).toBe(originalSourceCanvas);
+            expect(afterBilingual.output.sourceText).toBe(originalSourceText);
+            expect(afterBilingual.output.translatedCanvas).toBeTruthy();
+            expect(afterBilingual.output.translatedCanvas).not.toBe(originalSourceCanvas);
+        }
+
+        // bilingual -> translated -> bilingual: 复用已有画布，零重绘。
+        realScheduler.update([0], liveKeyed('translated')); await settle();
+        expect(pdfPage.render).toHaveBeenCalledTimes(initialRenders);
+        realScheduler.update([0], liveKeyed('bilingual')); await settle();
+        expect(pdfPage.render).toHaveBeenCalledTimes(initialRenders);
+
+        // bilingual -> source: 释放译文画布以满足 sourceOnly 限制，保留原页画布与文字层。
+        const translatedRef = afterBilingual.status === 'ready' ? afterBilingual.output.translatedCanvas! : undefined;
+        realScheduler.update([0], liveKeyed('source')); await settle();
+        expect(pdfPage.render).toHaveBeenCalledTimes(initialRenders);
+        expect(translatedRef).toMatchObject({width: 0, height: 0});
+        const backToSource = states.get(1)!;
+        if (backToSource.status === 'ready') {
+            expect(backToSource.output.sourceCanvas).toBe(originalSourceCanvas);
+            expect(backToSource.output.sourceText).toBe(originalSourceText);
+            expect(backToSource.output.translatedCanvas).toBeUndefined();
+        }
+        // source -> translated: 直接复制原页画布。
+        realScheduler.update([0], liveKeyed('translated')); await settle();
+        expect(pdfPage.render).toHaveBeenCalledTimes(initialRenders);
+        realScheduler.dispose();
+    });
+
+    it('handles mode adaptation edge cases (loading eviction, missing sourceText, oversized canvas, clone failure, active refine abort) and recovers from pixel-budget starvation', async () => {
+        // 1. 仍在加载或仅译文模式（无 sourceText）切换模式时淘汰重绘；在途清晰度补绘切换模式时中止。
+        const pages = Array.from({length: 5}, (_, index) => pageModel(index + 1, 1000, 2000));
+        const pendingFirst = deferred<PdfReaderRenderedPage>();
+        const refinePending = deferred<PdfReaderRenderedPage>();
+        let refineSignal: AbortSignal | undefined;
+        const makeCanvas = (width: number, height: number) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = width; canvas.height = height;
+            return canvas;
+        };
+        const render = vi.fn(async (_page: PdfDocumentPage, modeSettings: PdfReaderSettings, signal: AbortSignal, refresh?: {pixelBudget: number}) => {
+            if (refresh) {refineSignal = signal; return refinePending.promise;}
+            if (render.mock.calls.length === 1) return pendingFirst.promise;
+            return {
+                sourceCanvas: modeSettings.mode === 'translated' ? undefined : makeCanvas(100, 100),
+                sourceText: modeSettings.mode === 'translated' ? undefined : {element: document.createElement('div'), dispose: vi.fn()},
+                translatedCanvas: modeSettings.mode === 'source' ? undefined : makeCanvas(100, 100),
+                dispose: vi.fn(),
+            };
+        });
+        const scheduler = new PdfReaderScheduler(pages, {render, dispose: vi.fn()}, () => undefined);
+        scheduler.update([0], () => ({scale: 1, mode: 'source', presentation: 'layout', key: 'layout'}));
+        // 加载中切换模式 -> 淘汰重绘
+        scheduler.update([0], () => ({scale: 1, mode: 'translated', presentation: 'layout', key: 'layout'}));
+        pendingFirst.resolve(output());
+        await settle();
+        // translated（无 sourceCanvas/sourceText）-> source 与 -> bilingual 均需淘汰重绘
+        scheduler.update([0], () => ({scale: 1, mode: 'source', presentation: 'layout', key: 'layout'}));
+        await settle();
+        scheduler.update([0], () => ({scale: 1, mode: 'translated', presentation: 'layout', key: 'layout'}));
+        await settle();
+        scheduler.update([0], () => ({scale: 1, mode: 'bilingual', presentation: 'layout', key: 'layout'}));
+        await settle();
+        // 触发清晰度补绘后立即切回 source -> 中止补绘并复用原页画布
+        scheduler.update([0], () => ({scale: 2, mode: 'bilingual', presentation: 'layout', refine: true, key: 'layout'}));
+        expect(refineSignal?.aborted).toBe(false);
+        scheduler.update([0], () => ({scale: 2, mode: 'source', presentation: 'layout', key: 'layout'}));
+        expect(refineSignal?.aborted).toBe(true);
+        refinePending.reject(new Error('aborted'));
+        await settle();
+
+        // sourceCanvas 复制初始化失败时回退到重绘
+        const create = vi.mocked(document.createElement).getMockImplementation()!;
+        vi.mocked(document.createElement).mockImplementationOnce(tag => {
+            const el = create(tag);
+            if (tag === 'canvas') Object.assign(el, {getContext: () => null});
+            return el;
+        });
+        const callsBeforeFail = render.mock.calls.length;
+        scheduler.update([0], () => ({scale: 1, mode: 'bilingual', presentation: 'layout', key: 'layout'}));
+        await settle();
+        expect(render.mock.calls.length).toBeGreaterThan(callsBeforeFail);
+        // 已有 sourceCanvas/sourceText 但无 translatedCanvas 的模拟输出切回 source 时安全跳过释放分支。
+        const noTranslatedPort = {
+            render: vi.fn(async () => ({sourceCanvas: makeCanvas(100, 100), sourceText: {element: document.createElement('div'), dispose: vi.fn()}, dispose: vi.fn()})),
+            dispose: vi.fn(),
+        };
+        const noTransScheduler = new PdfReaderScheduler([pages[0]], noTranslatedPort, () => undefined);
+        noTransScheduler.update([0], () => ({scale: 1, mode: 'bilingual', presentation: 'layout', key: 'layout'}));
+        await settle();
+        noTransScheduler.update([0], () => ({scale: 1, mode: 'source', presentation: 'layout', key: 'layout'}));
+        expect(noTranslatedPort.render).toHaveBeenCalledOnce();
+        noTransScheduler.dispose();
+        scheduler.dispose();
+
+        // 2. 像素预算紧张/饥饿恢复：未渲染页面优先于补绘，且在 budget < 8M 或零预算时淘汰低优先级非可见预取页。
+        const heavyPages = Array.from({length: 6}, (_, index) => pageModel(index + 1, 1000, 2000));
+        const heavyOutputs = heavyPages.map((_, index) => ({...output(), sourceCanvas: {width: index === 0 ? 1500 : 2000, height: index === 0 ? 3000 : 4000} as HTMLCanvasElement}));
+        const heavyPending = deferred<PdfReaderRenderedPage>();
+        let abortedRefine: AbortSignal | undefined;
+        const budgets: Array<number | undefined> = [];
+        const heavyRender = vi.fn(async (page: PdfDocumentPage, _s: PdfReaderSettings, signal: AbortSignal, refresh?: {pixelBudget: number}) => {
+            budgets.push(refresh?.pixelBudget);
+            if (refresh && page.pageNumber === 1) {abortedRefine = signal; return heavyPending.promise;}
+            return heavyOutputs[page.pageNumber - 1];
+        });
+        const heavyStates = new Map<number, PdfReaderPageState | undefined>();
+        const starveScheduler = new PdfReaderScheduler(heavyPages, {render: heavyRender, dispose: vi.fn()}, (p, st) => heavyStates.set(p, st));
+        // 先渲染 4 页（4.5M + 8M + 8M + 8M = 28.5M），然后触发第 1 页 refine（预留 8M -> 剩余 3.5M < 8M）
+        starveScheduler.update([0, 1, 2, 3], () => settings('layout', 1, 'source'));
+        await settle(); await settle();
+        starveScheduler.update([0, 1, 2, 3], idx => ({...settings('layout', 2, 'source'), refine: idx === 0}));
+        expect(abortedRefine?.aborted).toBe(false);
+        // 第 5 页（index 4）进入视口：中止低优先级 refine 并以可用预算 3.5M 立即开始渲染（不再饿死空白）！
+        starveScheduler.update([4, 0, 1, 2, 3], idx => ({...settings('layout', 2, 'source'), refine: idx === 4}));
+        expect(abortedRefine?.aborted).toBe(true);
+        expect(budgets.at(-1)).toBe(3_500_000);
+        heavyPending.reject(new Error('cancelled'));
+        await settle();
+        expect(heavyStates.get(5)?.status).toBe('ready');
+
+        // 全部 5 页满载 40M 且无可用预算时，新可见页淘汰非可见预取页以腾出像素；若所有低优先级页都标记可见则等待不超限。
+        heavyOutputs[3].sourceCanvas.height = 4000;
+        heavyOutputs[4].sourceCanvas.height = 4000;
+        // 5 页合计 40M，尝试渲染第 6 页（index 5）且将前 4 页标为可见（无预取可淘汰）时先跳过；随后允许淘汰末尾非可见预取页并成功渲染第 6 页。
+        const fullScheduler = new PdfReaderScheduler(heavyPages, {render: vi.fn(async () => ({...output(), sourceCanvas: {width: 2000, height: 4000} as HTMLCanvasElement})), dispose: vi.fn()}, (p, st) => heavyStates.set(p, st));
+        // 先填满 4 页各 8M + 1 页（index 4）8M = 40M
+        fullScheduler.update([0, 1, 2, 3, 4], () => settings('layout', 1, 'source'));
+        await settle(); await settle(); await settle();
+        // 把 index 5 加入窗口（与 [0,1,2,3] 同在 5 页内，先移除 index 4 会释放 8M，改用 5 页满载后模拟 10M 单页超额以覆盖零预算淘汰路径）
+        const tinyOutputs = heavyPages.map(() => ({...output(), sourceCanvas: {width: 4000, height: 2500} as HTMLCanvasElement})); // 10M each -> 4 pages = 40M!
+        const evictStates = new Map<number, PdfReaderPageState | undefined>();
+        const evictScheduler = new PdfReaderScheduler(heavyPages, {render: vi.fn(async p => tinyOutputs[p.pageNumber - 1]), dispose: vi.fn()}, (p, st) => evictStates.set(p, st));
+        evictScheduler.update([0, 1, 2, 3], () => settings('layout', 1, 'source'));
+        await settle(); await settle();
+        // 4 页已占 40M（budget = 0）。若全部标记 refine: true 则无法淘汰，新页暂不启动。
+        evictScheduler.update([4, 0, 1, 2, 3], () => ({...settings('layout', 1, 'bilingual'), refine: true}));
+        await settle();
+        // 注意：mode 从 source 变 bilingual 无法复用 mock canvas，改用同 mode 'source' 测零预算：
+        const zeroStates = new Map<number, PdfReaderPageState | undefined>();
+        const zeroScheduler = new PdfReaderScheduler(heavyPages, {render: vi.fn(async p => tinyOutputs[p.pageNumber - 1]), dispose: vi.fn()}, (p, st) => zeroStates.set(p, st));
+        zeroScheduler.update([0, 1, 2, 3], () => settings('layout', 1, 'source'));
+        await settle(); await settle();
+        // 全部 refine: true -> 不可淘汰，第 5 页跳过（覆盖 budget < minBudget 分支）
+        zeroScheduler.update([4, 0, 1, 2, 3], () => ({...settings('layout', 1, 'source'), refine: true}));
+        expect(zeroStates.get(5)).toBeUndefined();
+        // 仅第 5 页为可见（refine: true），其余为非可见预取 -> 淘汰最远预取页 index 3，第 5 页立即开始渲染！
+        zeroScheduler.update([4, 0, 1, 2, 3], idx => ({...settings('layout', 1, 'source'), refine: idx === 4}));
+        await settle();
+        expect(zeroStates.get(4)).toBeUndefined();
+        expect(zeroStates.get(5)?.status).toBe('ready');
+        // 覆盖 readable 模式的 minPixelsFor 分支（有无 regionEntries）
+        const readableScheduler = new PdfReaderScheduler([heavyPages[0]], {render: vi.fn(async () => output()), dispose: vi.fn()}, () => undefined);
+        readableScheduler.update([0], () => ({scale: 1, mode: 'bilingual', presentation: 'readable', key: 'r1'}));
+        await settle();
+        readableScheduler.update([0], () => ({scale: 1, mode: 'bilingual', presentation: 'readable', regionEntries: [], key: 'r2'}));
+        await settle();
+        readableScheduler.dispose(); zeroScheduler.dispose(); evictScheduler.dispose(); fullScheduler.dispose(); starveScheduler.dispose();
     });
 
     it('preempts obsolete work on a far jump, releases stale late output, and keeps two renders concurrent', async () => {
@@ -201,15 +394,67 @@ describe('PDF reader visible page scheduling and memory bounds', () => {
         scheduler.update([0, 1], index => settings(`zoom-${index}`, 1.5)); await settle(); expect(render).toHaveBeenCalledTimes(6);
         scheduler.dispose(); scheduler.update([0], () => settings()); scheduler.retry(0); expect(render).toHaveBeenCalledTimes(6);
     });
+
+    it('reserves live pixels for sharper rasters, retaining the preview through failure and rejecting a late swap after eviction', async () => {
+        const pages = Array.from({length: 5}, (_, index) => pageModel(index + 1));
+        const raster = (width: number, height: number): PdfReaderRenderedPage => ({...output(), sourceCanvas: {width, height} as HTMLCanvasElement});
+        const previews = pages.map(() => raster(2000, 2750));
+        const refreshes: Array<{page: number; signal: AbortSignal; budget: number; result: ReturnType<typeof deferred<PdfReaderRenderedPage>>}> = [];
+        const render = vi.fn(async (page: PdfDocumentPage, _settings: PdfReaderSettings, signal: AbortSignal, refresh?: {pixelBudget: number}) => {
+            if (!refresh) return previews[page.pageNumber - 1];
+            const result = deferred<PdfReaderRenderedPage>();
+            refreshes.push({page: page.pageNumber, signal, budget: refresh.pixelBudget, result});
+            return result.promise;
+        });
+        const states = new Map<number, PdfReaderPageState | undefined>();
+        const scheduler = new PdfReaderScheduler(pages, {render, dispose: vi.fn()}, (page, state) => states.set(page, state));
+        scheduler.update([0, 1, 2, 3, 4], () => settings('source', 2)); await settle(); await settle();
+        scheduler.update([0, 1, 2, 3, 4], index => ({...settings('source', 3), refine: index < 2}));
+        // 27.5m 已显示 + 8m 补绘，剩余预算不足以让第二张画布更清晰。
+        expect(refreshes.map(({page, budget}) => [page, budget])).toEqual([[1, PDF_READER_MAX_PAGE_PIXELS]]);
+        expect(states.get(1)).toEqual({status: 'ready', output: previews[0]});
+        refreshes[0].result.reject(new Error('sharpen failed')); await settle();
+        expect(states.get(1)).toEqual({status: 'ready', output: previews[0], refreshError: 'sharpen failed'});
+        expect(previews[0].dispose).not.toHaveBeenCalled();
+        expect(refreshes.map(({page}) => page)).toEqual([1, 2]);
+        const sharper = raster(2400, 3300);
+        refreshes[1].result.resolve(sharper); await settle();
+        expect(states.get(2)).toEqual({status: 'ready', output: sharper});
+        expect(previews[1].dispose).toHaveBeenCalledOnce();
+        scheduler.retry(0);
+        expect(refreshes.map(({page}) => page)).toEqual([1, 2, 1]);
+        scheduler.update([1, 2, 3, 4], () => settings('source', 3));
+        expect(refreshes[2].signal.aborted).toBe(true);
+        expect(previews[0].dispose).toHaveBeenCalledOnce();
+        const stale = raster(2400, 3300);
+        refreshes[2].result.resolve(stale); await settle();
+        expect(stale.dispose).toHaveBeenCalledOnce();
+        expect(states.get(1)).toBeUndefined();
+        scheduler.dispose();
+    });
+
+    it('does not allocate a second raster when resident pages fill the pixel budget', async () => {
+        const pages = Array.from({length: 5}, (_, index) => pageModel(index + 1, 1000, 2000));
+        const rendered = pages.map(() => ({...output(), sourceCanvas: {width: 2000, height: 4000} as HTMLCanvasElement}));
+        const render = vi.fn(async (page: PdfDocumentPage) => rendered[page.pageNumber - 1]);
+        const scheduler = new PdfReaderScheduler(pages, {render, dispose: vi.fn()}, vi.fn());
+        scheduler.update([0, 1, 2, 3, 4], () => settings()); await settle(); await settle();
+        scheduler.update([0, 1, 2, 3, 4], () => ({...settings('source', 2), refine: true})); await settle();
+        expect(render).toHaveBeenCalledTimes(5);
+        expect(rendered.every(page => vi.mocked(page.dispose).mock.calls.length === 0)).toBe(true);
+        scheduler.dispose();
+    });
 });
 
 describe('PDF reader actual PDF.js resource adapter', () => {
     it.each([90, 180, 270])('preserves the %i degree page viewport in the source Canvas and official TextLayer', async rotation => {
         pdfPage.getViewport.mockImplementation(({scale}: {scale: number}) => ({width: (rotation === 180 ? 612 : 792) * scale, height: (rotation === 180 ? 792 : 612) * scale, scale, rotation}));
         const reader = createPdfReaderRenderPort(model());
-        const result = await reader.render(pageModel(1), settings('rotated', 1.25), new AbortController().signal);
+        const page = pageModel(1, rotation === 180 ? 612 : 792, rotation === 180 ? 792 : 612);
+        const result = await reader.render(page, settings('rotated', 1.25), new AbortController().signal);
         expect(pdfPage.render.mock.calls[0][0].viewport.rotation).toBe(rotation);
-        expect(ports.textLayers[0].viewport).toBe(pdfPage.render.mock.calls[0][0].viewport);
+        expect(pdfPage.render.mock.calls[0][0].viewport.scale).toBe(1.25);
+        expect(ports.textLayers[0].viewport).toMatchObject({rotation, scale: 1});
         expect(result.sourceCanvas?.style.width).toBe(`${ports.textLayers[0].viewport.width}px`);
         expect(result.sourceCanvas?.style.height).toBe(`${ports.textLayers[0].viewport.height}px`);
         result.dispose(); reader.dispose();
@@ -218,9 +463,9 @@ describe('PDF reader actual PDF.js resource adapter', () => {
     it('renders a direct source Canvas with the official streamed TextLayer and never encodes PNG', async () => {
         const doc = model(); const reader = createPdfReaderRenderPort(doc);
         const result = await reader.render(pageModel(1), settings(), new AbortController().signal);
-        expect(result.sourceText?.textContent).toBe('Original PDF words');
-        expect(result.sourceText?.getAttribute('data-fluentread-pdf-text')).toBe('');
-        expect(result.sourceText?.style.getPropertyValue('--scale-factor')).toBe('1');
+        expect(result.sourceText?.element.textContent).toBe('Original PDF words');
+        expect(result.sourceText?.element.getAttribute('data-fluentread-pdf-text')).toBe('');
+        expect(result.sourceText?.element.style.getPropertyValue('--total-scale-factor')).toBe('1');
         expect(ports.textLayers[0].textContentSource).toEqual({fixture: 'text stream'});
         expect(ports.textLayers[0].viewport.scale).toBe(1);
         expect(pdfPage.render.mock.calls[0][0].transform).toEqual([2, 0, 0, 2, 0, 0]);
@@ -242,6 +487,23 @@ describe('PDF reader actual PDF.js resource adapter', () => {
         expect(ports.textLayers[0].cancel).toHaveBeenCalledOnce(); pending.resolve();
         const result = await reader.render(pageModel(1), settings(), new AbortController().signal); result.dispose();
         expect(ports.getDocument).toHaveBeenCalledOnce(); reader.dispose(); expect(destroy).not.toHaveBeenCalled(); other.release(); expect(destroy).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the new document lease when an abandoned load rejects late', async () => {
+        const doc = model(); const reader = createPdfReaderRenderPort(doc);
+        const abandoned = deferred<any>();
+        ports.getDocument.mockReturnValueOnce({promise: abandoned.promise, destroy});
+        const pending = reader.render(pageModel(1), settings(), new AbortController().signal);
+        const rejection = expect(pending).rejects.toThrow('source replaced');
+        await vi.waitFor(() => expect(ports.getDocument).toHaveBeenCalledOnce());
+        releasePdfDocument(doc.binary!.bytes, new Error('source replaced'));
+        await rejection;
+        const current = await reader.render(pageModel(1), settings(), new AbortController().signal);
+        abandoned.reject(new Error('late loading failure')); await settle();
+        const next = await reader.render(pageModel(1), settings(), new AbortController().signal);
+        expect(ports.getDocument).toHaveBeenCalledTimes(2);
+        current.dispose(); next.dispose(); reader.dispose();
+        expect(destroy).toHaveBeenCalledTimes(2);
     });
 
     it('releases pending page/text work on close and cleans late pages without allocating stale pixels', async () => {
@@ -267,7 +529,7 @@ describe('PDF reader actual PDF.js resource adapter', () => {
         expect(canvases[1].getContext).toHaveBeenNthCalledWith(1, '2d', {alpha: false, willReadFrequently: true});
         expect(bilingual.sourceCanvas!.getAttribute('data-pdf-resource')).toBe('source'); expect(bilingual.translatedCanvas!.getAttribute('data-pdf-resource')).toBe('translation');
         expect(bilingual.translatedCanvas).toMatchObject({width: bilingual.sourceCanvas!.width, height: bilingual.sourceCanvas!.height});
-        expect(bilingual.translatedCanvas!.style.width).toBe('918px'); expect(bilingual.translatedCanvas!.style.height).toBe('1188px');
+        expect(bilingual.translatedCanvas!.style.width).toBe('612px'); expect(bilingual.translatedCanvas!.style.height).toBe('792px');
         expect((bilingual.sourceCanvas!.width * bilingual.sourceCanvas!.height) + (bilingual.translatedCanvas!.width * bilingual.translatedCanvas!.height)).toBeLessThanOrEqual(PDF_READER_MAX_PAGE_PIXELS);
         // 译文页只是原页像素的一次复制，文字由阅读器的译文层叠加，不在 Canvas 上绘制。
         const copy = bilingual.translatedCanvas!.getContext('2d')! as any;
@@ -340,13 +602,13 @@ describe('PDF reader actual PDF.js resource adapter', () => {
         ]};
         const reader = createPdfReaderRenderPort(doc);
         const result = await reader.render(page, {...settings('readable', 1.5, 'bilingual'), presentation: 'readable'}, new AbortController().signal);
-        expect(result.sourceCanvas).toBeTruthy(); expect(result.sourceText).toBeTruthy(); expect(result.translatedCanvas).toBeUndefined();
+        expect(result.sourceCanvas).toBeUndefined(); expect(result.sourceText).toBeUndefined(); expect(result.translatedCanvas).toBeUndefined();
         expect([...result.regions!.keys()]).toEqual(['pdf-1-region-architecture', 'pdf-1-region-math']);
         expect(canvases.reduce((sum, canvas) => sum + canvas.width * canvas.height, 0)).toBeLessThanOrEqual(PDF_READER_MAX_PAGE_PIXELS);
-        expect(result.sourceCanvas!.getContext('2d')!.fillText).not.toHaveBeenCalled();
+        expect(canvases.find(canvas => canvas.getAttribute('data-pdf-resource') === 'source')!.getContext('2d')!.fillText).not.toHaveBeenCalled();
         for (const canvas of result.regions!.values()) {
             expect(canvas.getAttribute('data-pdf-resource')).toBe('region');
-            expect(canvas.getContext('2d')!.drawImage).toHaveBeenCalledWith(result.sourceCanvas, expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number), 0, 0, canvas.width, canvas.height);
+            expect(canvas.getContext('2d')!.drawImage).toHaveBeenCalledWith(expect.objectContaining({width: 0, height: 0}), expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number), 0, 0, canvas.width, canvas.height);
         }
         result.dispose(); expect(canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true); reader.dispose();
     });
@@ -366,7 +628,7 @@ describe('PDF reader actual PDF.js resource adapter', () => {
                 const crop = result.regions!.get(entry.id)!;
                 expect(crop.getAttribute('data-pdf-region-id')).toBe(entry.id);
                 expect(crop.getAttribute('data-pdf-source-rect')).toBe(JSON.stringify(entry.sourceRect));
-                expect(crop.getContext('2d')!.drawImage).toHaveBeenCalledWith(result.sourceCanvas, entry.sourceRect.x * 2, entry.sourceRect.y * 2,
+                expect(crop.getContext('2d')!.drawImage).toHaveBeenCalledWith(expect.objectContaining({width: 0, height: 0}), entry.sourceRect.x * 2, entry.sourceRect.y * 2,
                     entry.sourceRect.width * 2, entry.sourceRect.height * 2, 0, 0, crop.width, crop.height);
             }
             expect(canvases.reduce((sum, canvas) => sum + canvas.width * canvas.height, 0)).toBeLessThanOrEqual(PDF_READER_MAX_PAGE_PIXELS);
@@ -375,7 +637,7 @@ describe('PDF reader actual PDF.js resource adapter', () => {
             const sourcePort = createPdfReaderRenderPort(actual.document);
             const sourceOnly = await sourcePort.render(actual.page, {scale: 1, mode: 'source', presentation: 'readable', regionEntries: sourceEntries,
                 key: pdfReaderPageKey(actual.page, 1, 'source', 'readable', sourceEntries)}, new AbortController().signal);
-            expect(sourceOnly.sourceCanvas).toBeTruthy(); expect(sourceOnly.regions!.size).toBe(0);
+            expect(sourceOnly.sourceCanvas).toBeUndefined(); expect([...sourceOnly.regions!.keys()]).toEqual(sourceEntries.map(entry => entry.id));
             sourceOnly.dispose(); sourcePort.dispose();
         }
     });
@@ -394,11 +656,11 @@ describe('PDF reader actual PDF.js resource adapter', () => {
         expect(crop).toMatchObject({width: 400, height: 60});
         expect(context.translate).toHaveBeenCalledWith(...(rotation === 90 ? [0, 60] : rotation === 180 ? [400, 60] : [400, 0]));
         expect(context.rotate).toHaveBeenCalledWith(rotation === 90 ? -Math.PI / 2 : rotation === 180 ? -Math.PI : Math.PI / 2);
-        expect(context.drawImage).toHaveBeenCalledWith(result.sourceCanvas, rect.x * 2, rect.y * 2, rect.width * 2, rect.height * 2, 0, 0, rotation === 180 ? 400 : 60, rotation === 180 ? 60 : 400);
+        expect(context.drawImage).toHaveBeenCalledWith(expect.objectContaining({width: 0, height: 0}), rect.x * 2, rect.y * 2, rect.width * 2, rect.height * 2, 0, 0, rotation === 180 ? 400 : 60, rotation === 180 ? 60 : 400);
         expect(context.save).toHaveBeenCalledOnce(); expect(context.restore).toHaveBeenCalledOnce();
         expect(pdfPage.render.mock.calls[0][0].viewport.rotation).toBe(rotation);
-        expect(ports.textLayers[0].viewport.rotation).toBe(rotation);
-        expect(result.sourceCanvas!.getContext('2d')!.rotate).not.toHaveBeenCalled();
+        expect(ports.textLayers).toHaveLength(0);
+        expect(canvases.find(canvas => canvas.getAttribute('data-pdf-resource') === 'source')!.getContext('2d')!.rotate).not.toHaveBeenCalled();
         expect(canvases.reduce((sum, canvas) => sum + canvas.width * canvas.height, 0)).toBeLessThanOrEqual(PDF_READER_MAX_PAGE_PIXELS);
         result.dispose(); reader.dispose();
     });
@@ -429,12 +691,13 @@ describe('PDF reader actual PDF.js resource adapter', () => {
     });
 });
 
-function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings['mode'], translations: readonly string[] = [], options: {presentation?: 'readable' | 'layout'; translating?: boolean; outlineTarget?: HTMLElement; information?: {preferences: typeof DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES; scoreLocal: (text: string, signal: AbortSignal) => Promise<any>; available: boolean}} = {}) {
+function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings['mode'], translations: readonly string[] = [], options: {presentation?: 'readable' | 'layout'; translating?: boolean; outlineTarget?: HTMLElement; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; information?: {preferences: typeof DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES; scoreLocal: (text: string, signal: AbortSignal) => Promise<any>; available: boolean}} = {}) {
     const currentDocument = ref(value); const currentMode = ref(mode); const currentTranslations = ref(translations);
     // 不传 presentation 时使用组件默认的原版排版。
     const currentPresentation = ref<'readable' | 'layout' | undefined>(options.presentation); const presentations: string[] = [];
-    const currentTranslating = ref(options.translating ?? false); const pageChanges: number[] = [];
+    const currentTranslating = ref(options.translating ?? false); const pageChanges: number[] = []; const sourceEdits: Array<number | undefined> = [];
     const currentInformation = ref(options.information);
+    const currentOutlineTranslationKey = ref(options.outlineTranslationKey ?? '');
     const renderer = createRenderer<any, any>({
         querySelector: selector => document.querySelector(selector),
         createElement: tag => document.createElement(tag), createText: value => document.createTextNode(value), createComment: value => document.createComment(value),
@@ -451,19 +714,110 @@ function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings
     });
     const root = document.createElement('div'); document.body.append(root);
     mountedApp = renderer.createApp({setup: () => () => h(PdfReader, {document: currentDocument.value, translations: currentTranslations.value, mode: currentMode.value, presentation: currentPresentation.value, translating: currentTranslating.value, outlineTarget: options.outlineTarget ?? null,
-        'onUpdate:presentation': (value: 'readable' | 'layout') => {presentations.push(value); currentPresentation.value = value;}, onPageChange: (page: number) => {pageChanges.push(page);}, sourceUrl: 'https://arxiv.org/pdf/1706.03762', informationHighlight: currentInformation.value})});
+        translateOutlineTitles: options.translateOutlineTitles, outlineTranslationKey: currentOutlineTranslationKey.value,
+        'onUpdate:presentation': (value: 'readable' | 'layout') => {presentations.push(value); currentPresentation.value = value;}, onPageChange: (page: number) => {pageChanges.push(page);}, onSourceEdit: (segmentIndex?: number) => {sourceEdits.push(segmentIndex);}, sourceUrl: 'https://arxiv.org/pdf/1706.03762', informationHighlight: currentInformation.value})});
     mountedApp.mount(root);
     const state = mountedApp._instance.subTree.component.setupState;
     const viewport = root.querySelector('[data-pdf-scroll]') as HTMLElement;
     Object.defineProperties(viewport, {clientWidth: {value: 920, writable: true}, clientHeight: {value: 600, writable: true}});
-    return {root, viewport, state, currentDocument, currentMode, currentTranslations, currentPresentation, currentTranslating, presentations, pageChanges, currentInformation};
+    return {root, viewport, state, currentDocument, currentMode, currentTranslations, currentPresentation, currentTranslating, currentOutlineTranslationKey, presentations, pageChanges, sourceEdits, currentInformation};
 }
 async function componentFlush(): Promise<void> {for (let index = 0; index < 12; index += 1) {await nextTick(); await Promise.resolve();}}
 const click = (element: Element | null | undefined): void => {element!.dispatchEvent(new document.defaultView!.Event('click'));};
 const classes = (element: Element | null | undefined): string[] => (element!.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
 function flushFrames(): void {const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(0));}
 
+async function waitForSourceTextLayers(root: ParentNode, count: number): Promise<void> {
+    await vi.waitFor(async () => {
+        flushFrames();
+        await componentFlush();
+        expect(root.querySelectorAll('article[data-render-state="ready"] [data-fluentread-pdf-text] span')).toHaveLength(count);
+    }, {timeout: 3000});
+}
+
 describe('PDF reader color readback performance', () => {
+    it('keeps the bottom reading anchor when a toolbar notice reduces viewport height', async () => {
+        const reader = mountReader(model(2)); await componentFlush();
+        const {viewport, state} = reader;
+        Object.defineProperty(viewport, 'scrollHeight', {value: state.totalHeight, configurable: true});
+        state.viewportHeight = 1000; viewport.scrollTop = state.totalHeight - 1000;
+        Object.assign(viewport, {clientHeight: 600});
+        resizeCallback!([], {} as ResizeObserver); await componentFlush(); flushFrames();
+        expect(viewport.scrollTop).toBe(state.totalHeight - 600); expect(state.currentPage).toBe(2);
+        viewport.scrollTop = 30; Object.assign(viewport, {clientHeight: 500});
+        resizeCallback!([], {} as ResizeObserver); await componentFlush(); flushFrames();
+        expect(viewport.scrollTop).toBe(30);
+    });
+    it('places uncertain OCR markers on original page coordinates and leaves translation and selection surfaces separate', async () => {
+        const source = model();
+        if (source.binary?.kind !== 'pdf') throw new Error('PDF fixture required');
+        source.binary.pages[0].ocrReviewRegions = [{x: 42, y: 80, width: 8, height: 6}];
+        const reader = mountReader(source, 'bilingual', ['Translated paragraph']);
+        await componentFlush();
+        const markers = () => [...reader.root.querySelectorAll<HTMLElement>('.pdf-ocr-review')];
+        expect(markers()).toHaveLength(1); expect(markers()[0].style.left).toBe('42px'); expect(markers()[0].style.top).toBe('80px');
+        expect(markers()[0].style.width).toBe('8px'); expect(markers()[0].getAttribute('aria-hidden')).toBe('true');
+        expect(markers()[0].closest('figure')?.getAttribute('aria-label')).toBe('document.pdfReading.original');
+        reader.state.chooseZoom('1.5'); await componentFlush(); expect(markers()[0].style.left).toBe('42px');
+        reader.currentMode.value = 'translated'; await componentFlush(); expect(markers()).toHaveLength(0);
+        reader.currentMode.value = 'source'; await componentFlush(); expect(markers()).toHaveLength(1);
+    });
+    it('keeps the reading position and existing canvases when OCR adds a same-source checkpoint', async () => {
+        const source = documentModel(4);
+        const reader = mountReader(source);
+        await waitForSourceTextLayers(reader.root, 4);
+        reader.state.jumpTo(3); flushFrames(); await componentFlush();
+        await vi.waitFor(() => expect(reader.state.currentPage).toBe(3));
+        await componentFlush();
+        const beforeTop = reader.viewport.scrollTop;
+        const beforeCanvas = reader.root.querySelector('[data-page-number="3"] canvas');
+        const beforeRenders = pdfPage.render.mock.calls.length;
+        const binary = source.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>;
+        reader.currentDocument.value = {...source, binary: {...binary, pages: binary.pages.map(page => ({...page, scanned: false}))}};
+        await componentFlush(); flushFrames(); await componentFlush();
+        expect(reader.viewport.scrollTop).toBe(beforeTop);
+        expect(reader.state.currentPage).toBe(3);
+        expect(reader.root.querySelector('[data-page-number="3"] canvas')).toBe(beforeCanvas);
+        expect(pdfPage.render).toHaveBeenCalledTimes(beforeRenders);
+    });
+
+    it('adds selectable OCR lines to the resident source layer without redrawing the page and preserves them on zoom or another checkpoint', async () => {
+        const source = documentModel(4), reader = mountReader(source);
+        await waitForSourceTextLayers(reader.root, 4);
+        reader.state.jumpTo(3); flushFrames(); await componentFlush();
+        const beforeCanvas = reader.root.querySelector('[data-page-number="3"] canvas'), beforeRenders = pdfPage.render.mock.calls.length;
+        const binary = source.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>;
+        const checkpoint = {...source, binary: {...binary, pages: binary.pages.map(page => page.pageNumber === 3 ? {...page, scanned: false, ocrRecognized: true,
+            blocks: page.blocks.map(block => ({...block, lines: [{text: 'Scanned source 3,700', x: 50, y: 70, width: 180, height: 12}]}))} : page)}};
+        reader.currentDocument.value = checkpoint; await componentFlush(); flushFrames(); await componentFlush();
+        const layer = reader.root.querySelector('[data-page-number="3"] [data-fluentread-pdf-text]')!;
+        const span = layer.querySelector('[data-pdf-ocr-line]')!;
+        expect(span.textContent).toBe('Scanned source 3,700');
+        expect(layer.getAttribute('data-fluentread-pdf-page-text')).toBe('Scanned source 3,700');
+        expect(reader.root.querySelector('[data-page-number="3"] canvas')).toBe(beforeCanvas);
+        expect(pdfPage.render).toHaveBeenCalledTimes(beforeRenders);
+        reader.state.zoom = '1.25'; await componentFlush(); flushFrames(); await componentFlush();
+        reader.currentDocument.value = {...checkpoint, binary: {...checkpoint.binary, pages: checkpoint.binary.pages.map(page => ({...page}))}};
+        await componentFlush(); flushFrames(); await componentFlush();
+        expect(layer.querySelector('[data-pdf-ocr-line]')).toBe(span);
+        expect(reader.state.currentPage).toBe(3);
+    });
+
+    it('evicts removed or changed page geometry when updating scheduler models and uses new models on the next render', async () => {
+        const pages = [pageModel(1), pageModel(2)], render = vi.fn(async (_page: PdfDocumentPage) => output()), changed = vi.fn();
+        const scheduler = new PdfReaderScheduler(pages, {render, dispose: vi.fn()}, changed);
+        scheduler.update([0, 1], () => settings()); await settle();
+        const results = await Promise.all(render.mock.results.map(result => result.value));
+        for (const replacement of [pageModel(9), pageModel(9, 700), pageModel(9, 700, 900)]) {
+            scheduler.update([0], () => settings(), [replacement]); await settle();
+            expect(render.mock.calls.at(-1)?.[0]).toBe(replacement);
+        }
+        expect(results.every(result => vi.mocked(result.dispose).mock.calls.length === 1)).toBe(true);
+        expect(changed).toHaveBeenCalledWith(2);
+        scheduler.dispose();
+        scheduler.update([], () => settings(), []);
+    });
+
     function coloredContext() {
         const canvas = {width: 1224, height: 1584};
         const getImageData = vi.fn((left: number, top: number, width: number, height: number) => {
@@ -571,7 +925,7 @@ describe('PDF material resume ownership', () => {
 describe('PDF document pinch zoom integration', () => {
     it('keeps the pointer over the same page point and reuses raster output until the pinch settles', async () => {
         const {root, viewport, state} = mountReader(model());
-        await componentFlush();
+        await waitForSourceTextLayers(root, 1);
         viewport.scrollTop = 0; viewport.scrollLeft = 0;
         viewport.getBoundingClientRect = () => ({left: 100, top: 50, width: 920, height: 600} as DOMRect);
         const column = root.querySelector('.pdf-page-column') as HTMLElement;
@@ -599,7 +953,56 @@ describe('PDF document pinch zoom integration', () => {
             await vi.advanceTimersByTimeAsync(160); await componentFlush();
             expect(state.rasterScale).toBe(2); expect(pdfPage.render.mock.calls.length).toBeGreaterThan(renders);
             state.resetZoom(); await componentFlush();
-            expect(state.zoom).toBe('fit'); expect(state.rasterScale).toBe(state.scale);
+            expect(state.zoom).toBe('fit'); expect(state.rasterScale).toBe(2);
+            await vi.advanceTimersByTimeAsync(160);
+            expect(state.rasterScale).toBe(state.scale);
+            expect(pdfPage.render).toHaveBeenCalledTimes(renders + 1);
+        } finally {vi.useRealTimers();}
+    });
+
+    it('keeps original-layout lines, measurements and selection nodes stable through toolbar zoom and a delayed canvas swap', async () => {
+        const doc = model();
+        const {root, viewport, state} = mountReader(doc, 'bilingual', ['译文段落会比较长，必须在缩放前后保留完全相同的行与字形节点。'.repeat(3)]);
+        await waitForSourceTextLayers(root, 1);
+        const row = root.querySelector('.pdf-page-row')!;
+        const lines = () => [...row.querySelectorAll('.pdf-translation-text span')].map(line => line.firstChild);
+        const sourceText = row.querySelector('[data-fluentread-pdf-text]')!;
+        const sourceCanvas = () => row.querySelector('canvas[data-pdf-resource="source"]');
+        const translatedCanvas = () => row.querySelector('canvas[data-pdf-resource="translation"]');
+        const measureCalls = () => canvases.reduce((total, canvas) => total + vi.mocked(canvas.getContext('2d').measureText).mock.calls.length, 0);
+        const originalLines = lines(), measured = measureCalls();
+        const originalSource = sourceCanvas() as HTMLCanvasElement, originalTranslation = translatedCanvas() as HTMLCanvasElement;
+        expect(originalLines.length).toBeGreaterThan(1);
+        expect(measured).toBeGreaterThan(0);
+        const oldWidth = originalSource.width;
+        const oldFont = row.querySelector('.pdf-translation-text')!.getAttribute('style');
+        const pending = deferred<void>();
+        pdfPage.render.mockImplementationOnce(() => ({promise: pending.promise, cancel: vi.fn()}));
+        vi.useFakeTimers();
+        try {
+            state.chooseZoom('1.25'); await componentFlush();
+            state.chooseZoom('1.5'); await componentFlush();
+            expect(viewport.style.getPropertyValue('--pdf-display-scale')).toBe('1.5');
+            expect(pdfPage.render).toHaveBeenCalledOnce();
+            await vi.advanceTimersByTimeAsync(160); await componentFlush();
+            expect(pdfPage.render).toHaveBeenCalledTimes(2);
+            expect(row.getAttribute('data-render-state')).toBe('ready');
+            expect(sourceCanvas()).toBe(originalSource);
+            expect(translatedCanvas()).toBe(originalTranslation);
+            expect(originalSource.width).toBe(oldWidth);
+            pending.resolve(); await componentFlush();
+            expect((sourceCanvas() as HTMLCanvasElement).width).toBeGreaterThan(oldWidth);
+            expect(translatedCanvas()).not.toBe(originalTranslation);
+            expect(originalSource.width).toBe(0); expect(originalTranslation.width).toBe(0);
+            expect(row.querySelector('[data-fluentread-pdf-text]')).toBe(sourceText);
+            expect(ports.textLayers).toHaveLength(1);
+            state.chooseZoom('0.5'); await componentFlush();
+            await vi.advanceTimersByTimeAsync(160); await componentFlush();
+            expect(pdfPage.render).toHaveBeenCalledTimes(2);
+            expect(lines()).toHaveLength(originalLines.length);
+            lines().forEach((line, index) => expect(line).toBe(originalLines[index]));
+            expect(row.querySelector('.pdf-translation-text')!.getAttribute('style')).toBe(oldFont);
+            expect(measureCalls()).toBe(measured);
         } finally {vi.useRealTimers();}
     });
 
@@ -654,10 +1057,10 @@ describe('PDF reader information highlight composition', () => {
         expect(score.mock.calls.every(([, , modelId]) => modelId === 'qwen2.5-0.5b')).toBe(true);
         expect(reader.state.informationState.enabled).toBe(true);
     });
-    it('starts by explicit action, independently scores selectable original and translated text, and cleans paint across zoom and document replacement', async () => {
+    it('scores selectable original and translated text, keeps the paint through original-layout zoom and clears it on document replacement', async () => {
         const registry = nativeInformationPaint(), score = vi.fn(async (text: string) => scoreInformationKeywords(text));
         const reader = mountReader(model(8), 'bilingual', Array(8).fill('Translated paragraphs preserve readable scientific vocabulary.'), {information: {preferences: {...DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, mode: 'surprisal-local', style: 'background'}, scoreLocal: score, available: true}});
-        await componentFlush(); flushFrames(); await componentFlush();
+        await waitForSourceTextLayers(reader.root, 5);
         expect(score).not.toHaveBeenCalled(); expect(reader.root.querySelector('.pdf-information-highlight')!.getAttribute('aria-pressed')).toBe('false');
         const before = reader.viewport.innerHTML;
         clickInformation(reader.root);
@@ -665,8 +1068,10 @@ describe('PDF reader information highlight composition', () => {
         expect(score.mock.calls.some(([text]) => text === 'Original PDF words')).toBe(true);
         expect(score.mock.calls.some(([text]) => text.includes('Translated paragraphs'))).toBe(true);
         expect(registry.get(INFORMATION_HIGHLIGHT_NAME)!.size).toBeGreaterThan(0); expect(reader.viewport.innerHTML).toBe(before);
-        reader.state.zoom = '1.5'; await componentFlush(); expect(registry.get(INFORMATION_HIGHLIGHT_NAME)?.size ?? 0).toBe(0);
-        await vi.waitFor(async () => {flushFrames(); await componentFlush(); expect(reader.state.informationState.phase).toBe('active');}, {timeout: 3000});
+        const painted = [...registry.get(INFORMATION_HIGHLIGHT_NAME)!], scores = score.mock.calls.length;
+        reader.state.zoom = '1.5'; await componentFlush();
+        expect([...registry.get(INFORMATION_HIGHLIGHT_NAME)!]).toEqual(painted);
+        expect(score).toHaveBeenCalledTimes(scores);
         reader.currentInformation.value = {...reader.currentInformation.value!, available: false}; await componentFlush(); expect(reader.state.informationState.enabled).toBe(false); expect(registry.has(INFORMATION_HIGHLIGHT_NAME)).toBe(false);
         reader.currentInformation.value = {...reader.currentInformation.value!, available: true}; await componentFlush(); clickInformation(reader.root); await componentFlush();
         reader.currentDocument.value = model(2); await componentFlush(); expect(reader.state.informationState.enabled).toBe(false); expect(registry.has(INFORMATION_HIGHLIGHT_NAME)).toBe(false);
@@ -741,7 +1146,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
 
     it('moves native selection guards with either boundary and restores them after collapsed or released selection', async () => {
         vi.stubGlobal('Range', {END_TO_END: 2, START_TO_END: 1});
-        const {root} = mountReader(model(2)); await componentFlush();
+        const {root} = mountReader(model(2)); await waitForSourceTextLayers(root, 2);
         const layers = root.querySelectorAll<HTMLElement>('[data-fluentread-pdf-text]'), layer = layers[0], first = layer.querySelector('span')!;
         const second = document.createElement('span'); second.textContent = 'More original text'; layer.append(second);
         Object.defineProperties(layer, {offsetWidth: {value: 612}, offsetHeight: {value: 792}});
@@ -806,9 +1211,9 @@ describe('PDF reader actual Vue component reading interaction', () => {
         // 模拟浏览器对布局更新后的 scrollTop 自动限制；Linkedom 不提供真实滚动几何。
         Object.defineProperty(viewport, 'scrollTop', {configurable: true, get: () => {top = Math.max(0, Math.min(top, extent())); return top;}, set: value => {top = Math.max(0, Math.min(Number(value), extent()));}});
         resizeCallback!([{target: viewport, contentRect: {} as DOMRectReadOnly, borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: []}], {} as ResizeObserver);
-        const measureResidentText = async () => {
+        const measureResidentText = async (height = 1500) => {
             const sheets = [...root.querySelectorAll('[data-pdf-reading-page]')];
-            for (const sheet of sheets) sheet.getBoundingClientRect = () => ({height: 1500} as DOMRect);
+            for (const sheet of sheets) sheet.getBoundingClientRect = () => ({height} as DOMRect);
             resizeCallback!(sheets.map(target => ({target, contentRect: {} as DOMRectReadOnly, borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: []})), {} as ResizeObserver);
             await componentFlush(); flushFrames(); await componentFlush();
         };
@@ -816,7 +1221,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
         state.jumpTo(pageNumber); await componentFlush(); await measureResidentText();
         expect(state.currentPage).toBe(pageNumber);
         const before = viewport.scrollTop;
-        currentMode.value = 'translated'; await componentFlush(); flushFrames(); await componentFlush();
+        currentMode.value = 'translated'; await componentFlush(); await measureResidentText(200); flushFrames(); await componentFlush();
         if (pageNumber === 120) expect(extent()).toBeLessThan(before);
         expect(state.currentPage).toBe(pageNumber);
         expect(root.querySelector(`.pdf-page-row[data-page-number="${pageNumber}"]`)).toBeTruthy();
@@ -848,7 +1253,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
         expect(root.querySelector('[data-pdf-resource="region"]')!.getAttribute('data-pdf-source-rect')).toBe(JSON.stringify(rect));
         state.zoom = '1.5'; await componentFlush();
         expect(host.style.width).toBe(`${rect.width * 1.5 * 1.5}px`); expect(host.style.getPropertyValue('aspectRatio')).toBe(`${rect.width} / ${rect.height}`);
-        expect(root.querySelector('[data-pdf-resource="source"]')).toBeTruthy();
+        expect(root.querySelector('[data-pdf-resource="source"]')).toBeNull();
     });
 
     it('keeps the same visible paragraph at the same viewport offset when an earlier paragraph expands and when zoom changes', async () => {
@@ -880,10 +1285,10 @@ describe('PDF reader actual Vue component reading interaction', () => {
     it('keeps actual plan source-control crops identical to the DOM and redraws only when their geometry or identity changes', async () => {
         const actual = actualControlModel(18);
         const {root, state, currentTranslations} = mountReader(actual.document, 'bilingual', actual.translations, {presentation: 'readable'});
-        await vi.waitFor(() => expect(root.querySelector('[data-pdf-resource="source"]')).toBeTruthy());
+        await vi.waitFor(() => expect(root.querySelector('.pdf-page-row')?.getAttribute('data-render-state')).toBe('ready'));
         await componentFlush(); flushFrames(); await componentFlush();
         expect(root.querySelectorAll('[data-pdf-resource="region"]')).toHaveLength(0);
-        const firstSource = root.querySelector('[data-pdf-resource="source"]') as HTMLCanvasElement;
+        const firstSource = canvases.find(canvas => canvas.getAttribute('data-pdf-resource') === 'source')!;
         const initialRenders = pdfPage.render.mock.calls.length;
         const changed = [...actual.translations]; changed[244] = actual.document.segments[244].source;
         currentTranslations.value = changed;
@@ -899,7 +1304,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
         const retainedSource = root.querySelector('[data-pdf-resource="source"]');
         const updated = [...changed]; updated[245] += '追加校订。'; currentTranslations.value = updated;
         await componentFlush(); flushFrames(); await componentFlush();
-        expect(root.querySelector('[data-pdf-segment-index="245"]')!.textContent).toBe(updated[245]);
+        expect(root.querySelector('[data-pdf-segment-index="245"]')!.textContent).toBe(actual.document.segments[245].source + updated[245]);
         expect(pdfPage.render).toHaveBeenCalledTimes(geometryRenders);
         expect(root.querySelector('[data-pdf-resource="source"]')).toBe(retainedSource);
         expect(figure.querySelector('[data-pdf-resource="region"]')).toBe(crop);
@@ -921,10 +1326,10 @@ describe('PDF reader actual Vue component reading interaction', () => {
         const changed = [...actual.translations]; changed[502] = '实际校订后的恒等映射Γ'; currentTranslations.value = changed;
         await componentFlush(); flushFrames(); await componentFlush();
         await vi.waitFor(() => expect(pdfPage.render).toHaveBeenCalledTimes(2));
-        await vi.waitFor(() => expect(root.querySelector('[data-pdf-resource="source"]')).toBeTruthy());
+        await vi.waitFor(() => expect(root.querySelector('.pdf-page-row')?.getAttribute('data-render-state')).toBe('ready'));
         expect(cancel).toHaveBeenCalled(); expect(staleSource).toMatchObject({width: 0, height: 0});
         expect(root.querySelectorAll('[data-pdf-resource="region"]')).toHaveLength(0);
-        expect(root.querySelector('[data-pdf-segment-index="502"]')!.textContent).toBe(changed[502]);
+        expect(root.querySelector('[data-pdf-segment-index="502"]')!.textContent).toBe(actual.document.segments[502].source + changed[502]);
         const currentSource = root.querySelector('[data-pdf-resource="source"]');
         pending.resolve(); await componentFlush(); flushFrames(); await componentFlush();
         expect(root.querySelector('[data-pdf-resource="source"]')).toBe(currentSource);
@@ -939,13 +1344,13 @@ describe('PDF reader actual Vue component reading interaction', () => {
         const {root, viewport, state, currentTranslations} = mountReader(doc, 'bilingual', [full, 'second translation'], {presentation: 'readable'});
         await vi.waitFor(() => expect(root.querySelector('[data-pdf-region-id="pdf-1-region-graph"] canvas')).toBeTruthy());
         const paragraph = root.querySelector('[data-pdf-segment-index="0"]')!;
-        expect(paragraph.textContent).toBe(full); expect(paragraph.getAttribute('data-pdf-source-text')).toBe('Source 1');
-        expect(root.querySelectorAll('[data-fluentread-pdf-text]')).toHaveLength(2);
+        expect(paragraph.querySelector('.pdf-reflow-source')!.textContent).toBe('Source 1'); expect(paragraph.textContent).toBe('Source 1' + full); expect(paragraph.getAttribute('data-pdf-source-text')).toBe('Source 1');
+        expect(root.querySelectorAll('[data-fluentread-pdf-text]')).toHaveLength(0);
         const draws = pdfPage.render.mock.calls.length;
         const original = root.querySelector('[data-pdf-resource="source"]');
         currentTranslations.value = [full + '末尾仍然可读。', 'second translation'];
         await componentFlush(); flushFrames(); await componentFlush();
-        expect(root.querySelector('[data-pdf-segment-index="0"]')!.textContent).toBe(full + '末尾仍然可读。');
+        expect(root.querySelector('[data-pdf-segment-index="0"]')!.textContent).toBe('Source 1' + full + '末尾仍然可读。');
         expect(pdfPage.render).toHaveBeenCalledTimes(draws); expect(root.querySelector('[data-pdf-resource="source"]')).toBe(original);
         const sheet = root.querySelector('[data-pdf-reading-page="1"]') as HTMLElement;
         let height = 1500; sheet.getBoundingClientRect = () => ({height} as DOMRect);
@@ -966,8 +1371,8 @@ describe('PDF reader actual Vue component reading interaction', () => {
         const {root, currentTranslations, currentTranslating, state} = mountReader(doc, 'bilingual', ['第一段译文', ''], {translating: true});
         await vi.waitFor(() => expect(root.querySelector('.pdf-page-column.translated [data-pdf-resource="translation"]')).toBeTruthy());
         await componentFlush();
-        // 920px 视口并排两栏：缩放 = (920 − 三道 12px 间距) / 2 / 612；译文层使用页面内容坐标乘以缩放。
-        const s = (920 - 36) / 2 / 612; const px = (value: number) => `${Math.round(value * 100) / 100}px`;
+        // 920px 视口并排两栏：缩放 = (920 − 三道 12px 间距) / 2 / 612；译文层本身仍使用 PDF 页坐标。
+        const s = (920 - 36) / 2 / 612;
         expect(state.scale).toBeCloseTo(s, 12); expect(root.querySelector('.pdf-layout-viewer')!.getAttribute('data-pdf-presentation')).toBe('layout');
         expect(root.querySelector('.pdf-reading-sheet')).toBeNull(); expect(root.querySelector('.pdf-reading-continuation')).toBeNull(); expect(root.querySelector('.pdf-selection-hint')).toBeNull();
         expect(root.querySelector('.pdf-page-row-heading')).toBeNull(); expect(root.querySelector('figcaption')).toBeNull();
@@ -975,7 +1380,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
         expect(row.style.top).toBe('12px'); expect(Number.parseFloat(row.style.height)).toBeCloseTo(792 * s, 8);
         expect(Number.parseFloat((root.querySelector('.pdf-page-list') as HTMLElement).style.height)).toBeCloseTo(12 + 792 * s + 12, 8);
         const layer = root.querySelector('.pdf-page-column.translated .pdf-translation-layer[data-fluentread-pdf-translation][data-pdf-reading-page="1"]') as HTMLElement;
-        expect(layer.style.width).toBe('442px'); expect(layer.style.height).toBe(px(792 * s)); expect(layer.style.getPropertyValue('transform') || '').toBe('');
+        expect(layer.style.width).toBe('612px'); expect(layer.style.height).toBe('792px'); expect(layer.style.getPropertyValue('transform') || '').toBe('');
         const block = (index: number) => layer.querySelector(`.pdf-translation-block[data-pdf-segment-index="${index}"]`) as HTMLElement | null;
         const spinner = (index: number) => layer.querySelector(`.pdf-translation-spinner[data-pdf-pending-segment="${index}"]`) as HTMLElement | null;
         const first = block(0)!;
@@ -983,13 +1388,13 @@ describe('PDF reader actual Vue component reading interaction', () => {
         expect(first.textContent).toBe('第一段译文');
         expect([...first.querySelectorAll('.pdf-translation-text > span')].map(line => line.textContent)).toEqual(['第一段译文']);
         // 两行段落保持原栏宽；高度可借用到下一段（y=300）上方 1.5pt 处。
-        expect(first.style.left).toBe(px(50 * s)); expect(first.style.top).toBe(px(70 * s)); expect(first.style.width).toBe(px(200 * s)); expect(first.style.height).toBe(px((300 - 70 - 1.5) * s));
-        expect((first.querySelector('.pdf-translation-text') as HTMLElement).style.getPropertyValue('fontSize')).toBe(px(12 * s));
+        expect(first.style.left).toBe('50px'); expect(first.style.top).toBe('70px'); expect(first.style.width).toBe('200px'); expect(first.style.height).toBe('228.5px');
+        expect((first.querySelector('.pdf-translation-text') as HTMLElement).style.getPropertyValue('fontSize')).toBe('12px');
         expect(first.querySelectorAll('.pdf-translation-erase')).toHaveLength(1);
         expect(block(1)).toBeNull(); expect(layer.querySelectorAll('.pdf-translation-block')).toHaveLength(1);
         const pending = spinner(1)!;
         expect(pending.getAttribute('role')).toBe('status'); expect(spinner(0)).toBeNull(); expect(layer.querySelectorAll('.pdf-translation-spinner')).toHaveLength(1);
-        expect(pending.style.left).toBe(px(250 * s + 2)); expect(pending.style.top).toBe(px(320 * s - 8));
+        expect(pending.style.left).toBe('252px'); expect(pending.style.top).toBe('312px');
         currentTranslating.value = false; await componentFlush(); expect(layer.querySelector('.pdf-translation-spinner')).toBeNull(); expect(block(0)).toBe(first);
         currentTranslating.value = true; await componentFlush(); expect(spinner(1)).toBeTruthy();
         // 译文页是原页像素的一次复制；悬停译文段落时在原文页同一矩形上高亮。
@@ -998,14 +1403,14 @@ describe('PDF reader actual Vue component reading interaction', () => {
         expect(translation).not.toBe(source); expect(translation.getContext('2d')!.drawImage).toHaveBeenCalledWith(source, 0, 0); expect(translation.getContext('2d')!.fillText).not.toHaveBeenCalled();
         first.dispatchEvent(new document.defaultView!.Event('pointerenter')); await componentFlush();
         const mark = root.querySelector('.pdf-page-column:not(.translated) .pdf-source-highlight') as HTMLElement;
-        expect(mark.style.left).toBe(px(50 * s - 3)); expect(mark.style.top).toBe(px(70 * s - 3)); expect(mark.style.width).toBe(px(200 * s + 6)); expect(mark.style.height).toBe(px(40 * s + 6));
+        expect(mark.style.left).toBe('47px'); expect(mark.style.top).toBe('67px'); expect(mark.style.width).toBe('206px'); expect(mark.style.height).toBe('46px');
         layer.dispatchEvent(new document.defaultView!.Event('pointerleave')); await componentFlush(); expect(root.querySelector('.pdf-source-highlight')).toBeNull();
         const draws = pdfPage.render.mock.calls.length, viewports = pdfPage.getViewport.mock.calls.length, textLayers = ports.textLayers.length, allocated = canvases.length;
         expect(draws).toBe(1);
         currentTranslations.value = ['第一段译文已经更新', '第二段译文']; await componentFlush(); flushFrames(); await componentFlush();
         expect(block(0)).toBe(first); expect(first.textContent).toBe('第一段译文已经更新');
         expect(block(1)!.textContent).toBe('第二段译文'); expect(block(1)!.getAttribute('data-pdf-source-id')).toBe('pdf-1-segment-1'); expect(block(1)!.getAttribute('data-pdf-source-text')).toBe('Second original paragraph');
-        expect(block(1)!.style.top).toBe(px(300 * s)); expect(block(1)!.style.height).toBe(px((792 - 300 - 1.5) * s)); expect(layer.querySelector('.pdf-translation-spinner')).toBeNull();
+        expect(block(1)!.style.top).toBe('300px'); expect(block(1)!.style.height).toBe('490.5px'); expect(layer.querySelector('.pdf-translation-spinner')).toBeNull();
         // 与原文相同的“译文”既不替换段落，也不算等待中。
         currentTranslations.value = ['Source 1', '第二段译文再次更新']; await componentFlush(); flushFrames(); await componentFlush();
         expect(block(0)).toBeNull(); expect(spinner(0)).toBeNull(); expect(block(1)!.textContent).toBe('第二段译文再次更新');
@@ -1027,13 +1432,12 @@ describe('PDF reader actual Vue component reading interaction', () => {
         await componentFlush();
         for (const zoom of ['1', '1.5']) {
             state.zoom = zoom; await componentFlush();
-            const scale = Number(zoom), px = (value: number) => `${Math.round(value * scale * 100) / 100}px`;
             const block = root.querySelector('.pdf-translation-block') as HTMLElement;
             const erase = block.querySelector('.pdf-translation-erase') as HTMLElement;
             expect(block.querySelectorAll('.pdf-translation-erase')).toHaveLength(1);
-            expect(erase.style.left).toBe(px(-0.5)); expect(erase.style.top).toBe(px(-0.5));
-            expect(erase.style.width).toBe(px(31)); expect(erase.style.height).toBe(px(11));
-            expect(block.style.width).toBe(px(30)); expect(block.style.height).toBe(px(10));
+            expect(erase.style.left).toBe('-0.5px'); expect(erase.style.top).toBe('-0.5px');
+            expect(erase.style.width).toBe('31px'); expect(erase.style.height).toBe('11px');
+            expect(block.style.width).toBe('30px'); expect(block.style.height).toBe('10px');
         }
         currentTranslations.value = ['校订后的表格译文']; await componentFlush();
         expect(root.querySelector('.pdf-translation-block')!.textContent).toBe('校订后的表格译文');
@@ -1100,7 +1504,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
         currentPresentation.value = 'readable'; await componentFlush(); flushFrames(); await componentFlush();
         expect(state.presentation).toBe('readable'); expect(presentations).toEqual(['readable', 'layout']); expect(root.querySelector('.pdf-reading-sheet')).toBeTruthy();
         currentMode.value = 'source'; await componentFlush(); flushFrames(); await componentFlush();
-        expect(root.querySelector('.pdf-presentation-control')).toBeNull(); expect(root.querySelector('.pdf-reading-sheet')).toBeNull(); expect(root.querySelector('.pdf-translation-layer')).toBeNull(); expect(root.querySelector('.pdf-page-column.translated')).toBeNull();
+        expect(root.querySelector('.pdf-presentation-control')).toBeTruthy(); expect(root.querySelector('.pdf-reading-sheet')).toBeTruthy(); expect(root.querySelector('.pdf-translation-layer')).toBeNull(); expect(root.querySelector('.pdf-page-column.translated')).toBeNull();
         expect(pageChanges).toEqual([1, 3, 1]);
     });
 
@@ -1142,7 +1546,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
         click(menuButton); await componentFlush();
         expect([...menu.querySelectorAll('ul.pdf-menu-list[role="listbox"] > li > button[role="option"]')].map(option => option.getAttribute('data-value'))).toEqual(['fit', 'page', '0.5', '0.75', '1', '1.25', '1.5', '2', '3']);
         click(menuButton); await componentFlush(); expect(menu.querySelector('.pdf-menu-list')).toBeNull();
-        expect(root.querySelector('.pdf-selection-hint')).toBeNull(); expect(root.querySelector('.pdf-presentation-control')).toBeNull(); expect(root.querySelector('.pdf-style')).toBeNull();
+        expect(root.querySelector('.pdf-selection-hint')).toBeNull(); expect(root.querySelector('.pdf-presentation-control')).toBeTruthy(); expect(root.querySelector('.pdf-style')).toBeTruthy();
         // 适合宽度：(920 − 24) / 612 ≈ 1.46；＋ 进到下一档 150%，− 退到 125%；适合页面受 600px 视口高度限制。
         const [zoomOut, zoomIn] = Array.from(root.querySelectorAll('.pdf-zoom-control > button'));
         expect(state.zoom).toBe('fit'); expect(state.scale).toBeCloseTo((920 - 24) / 612, 12); expect(menuButton.textContent).toBe('document.pdfReading.fitWidth');
@@ -1326,20 +1730,26 @@ describe('PDF reader actual Vue component reading interaction', () => {
         mountedApp.unmount(); mountedApp = undefined; key('Escape'); press(document.body);
     });
 
-    it('searches source and translation text case-insensitively, steps through hits with wrap-around, jumps to the hit and highlights it while the panel is open', async () => {
+    it('searches source and translation text case-insensitively with debounce, steps through hits with wrap-around, and keeps highlight active until cleared', async () => {
+        vi.useFakeTimers();
+        try {
         const {root, viewport, state, pageChanges} = mountReader(model(3), 'bilingual', ['Alpha 译文', 'beta ALPHA', '']); await componentFlush();
-        const s = (920 - 36) / 2 / 612; const px = (value: number) => `${Math.round(value * 100) / 100}px`; const rowTop = (index: number) => 12 + index * (792 * s + 12);
+        const s = (920 - 36) / 2 / 612; const rowTop = (index: number) => 12 + index * (792 * s + 12);
         const tool = root.querySelector('.pdf-search .pdf-tool-button') as HTMLElement;
         expect(root.querySelector('.pdf-search-panel')).toBeNull(); expect(classes(tool)).not.toContain('active');
         click(tool); await componentFlush();
         const panel = root.querySelector('.pdf-search-panel[role="dialog"]') as HTMLElement; const input = panel.querySelector('input') as HTMLInputElement;
         const [previous, next] = Array.from(panel.querySelectorAll('button')); const count = () => panel.querySelector('.pdf-search-count')!.textContent;
-        const type = async (value: string) => {input.value = value; input.dispatchEvent(new document.defaultView!.Event('input')); await componentFlush(); flushFrames(); await componentFlush();};
+        const type = async (value: string) => {input.value = value; input.dispatchEvent(new document.defaultView!.Event('input')); await vi.advanceTimersByTimeAsync(150); await componentFlush(); flushFrames(); await componentFlush();};
         const enter = async (shiftKey = false) => {const event = Object.assign(new document.defaultView!.Event('keydown'), {key: 'Enter', shiftKey, preventDefault: vi.fn()}); input.dispatchEvent(event); await componentFlush(); return event;};
         const marks = (page: number) => [...root.querySelectorAll(`.pdf-page-row[data-page-number="${page}"] .pdf-source-highlight.search`)] as HTMLElement[];
         expect(count()).toBe(''); expect(previous.hasAttribute('disabled')).toBe(true); expect(next.hasAttribute('disabled')).toBe(true);
         click(next); await enter(); expect(viewport.scrollTop).toBe(0); expect(root.querySelector('.pdf-source-highlight')).toBeNull();
-        await type('zzz'); expect(count()).toBe('0'); expect(next.hasAttribute('disabled')).toBe(true); expect(classes(tool)).toContain('active');
+        // 输入防抖：150ms 前不立即触发搜索，满 150ms 后命中结果。
+        input.value = 'zzz'; input.dispatchEvent(new document.defaultView!.Event('input')); await componentFlush();
+        expect(count()).toBe('');
+        await vi.advanceTimersByTimeAsync(150); await componentFlush();
+        expect(count()).toBe('0'); expect(next.hasAttribute('disabled')).toBe(true); expect(classes(tool)).toContain('active');
         await type('   '); expect(count()).toBe('');
         // “alpha” 只出现在第 1、2 页的译文里；命中段落位于页内 y=70，跳转停在其上方 24px。
         await type('alpha');
@@ -1347,7 +1757,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
         expect(viewport.scrollTop).toBeCloseTo(rowTop(0) + 70 * s - 24, 8); expect(state.currentPage).toBe(1);
         // 双语对照时原文页和译文层各标一处，位置与段落矩形一致（四周各留 3px）。
         expect(marks(1)).toHaveLength(2); expect(marks(1)[0].closest('.pdf-page-column:not(.translated)')).toBeTruthy(); expect(marks(1)[1].closest('.pdf-translation-layer')).toBeTruthy();
-        for (const mark of marks(1)) {expect(mark.style.left).toBe(px(50 * s - 3)); expect(mark.style.top).toBe(px(70 * s - 3)); expect(mark.style.width).toBe(px(200 * s + 6)); expect(mark.style.height).toBe(px(40 * s + 6));}
+        for (const mark of marks(1)) {expect(mark.style.left).toBe('47px'); expect(mark.style.top).toBe('67px'); expect(mark.style.width).toBe('206px'); expect(mark.style.height).toBe('46px');}
         click(next); await componentFlush();
         expect(count()).toBe('2 / 2'); expect(viewport.scrollTop).toBeCloseTo(rowTop(1) + 70 * s - 24, 8); expect(state.currentPage).toBe(2); expect(marks(2)).toHaveLength(2); expect(marks(1)).toHaveLength(0);
         click(next); await componentFlush(); expect(count()).toBe('1 / 2'); expect(state.currentPage).toBe(1); expect(marks(1)).toHaveLength(2);
@@ -1359,17 +1769,23 @@ describe('PDF reader actual Vue component reading interaction', () => {
         await type('SOURCE'); expect(count()).toBe('1 / 3'); expect(state.currentPage).toBe(1);
         await enter(true); expect(count()).toBe('3 / 3'); expect(state.currentPage).toBe(3); expect(viewport.scrollTop).toBeCloseTo(rowTop(2) + 70 * s - 24, 8); expect(marks(3)).toHaveLength(2);
         await type('source 2'); expect(count()).toBe('1 / 1'); expect(state.currentPage).toBe(2); await enter(); expect(count()).toBe('1 / 1'); expect(marks(2)).toHaveLength(2);
-        // 收起面板后不再标出命中位置，工具按钮仍提示有搜索结果。
+        // 收起面板后高亮保持可见方便继续阅读，直到用户清空搜索词。
         document.dispatchEvent(Object.assign(new document.defaultView!.Event('keydown', {bubbles: true}), {key: 'Escape'})); await componentFlush();
-        expect(root.querySelector('.pdf-search-panel')).toBeNull(); expect(root.querySelector('.pdf-source-highlight')).toBeNull(); expect(classes(tool)).toContain('active');
+        expect(root.querySelector('.pdf-search-panel')).toBeNull(); expect(marks(2)).toHaveLength(2); expect(classes(tool)).toContain('active');
         click(tool); await componentFlush(); expect(root.querySelector('.pdf-search-count')!.textContent).toBe('1 / 1'); expect(marks(2)).toHaveLength(2);
+        const reopenedInput = root.querySelector('.pdf-search-panel input') as HTMLInputElement;
+        reopenedInput.value = ''; reopenedInput.dispatchEvent(new document.defaultView!.Event('input')); await componentFlush();
+        expect(root.querySelector('.pdf-source-highlight')).toBeNull();
+        } finally {vi.useRealTimers();}
     });
 
     it('keeps the selected search paragraph stable as live translations add and remove earlier matches', async () => {
+        vi.useFakeTimers();
+        try {
         const {root, state, currentTranslations} = mountReader(model(3), 'bilingual', ['', 'match second', 'match third']); await componentFlush();
         click(root.querySelector('.pdf-search .pdf-tool-button')); await componentFlush();
         const input = root.querySelector('.pdf-search-panel input') as HTMLInputElement;
-        input.value = 'match'; input.dispatchEvent(new document.defaultView!.Event('input')); await componentFlush();
+        input.value = 'match'; input.dispatchEvent(new document.defaultView!.Event('input')); await vi.advanceTimersByTimeAsync(150); await componentFlush();
         click(root.querySelector('.pdf-search-panel button:last-child')); await componentFlush();
         const count = () => root.querySelector('.pdf-search-count')!.textContent;
         expect(count()).toBe('2 / 2'); expect(state.currentPage).toBe(3);
@@ -1380,51 +1796,51 @@ describe('PDF reader actual Vue component reading interaction', () => {
         currentTranslations.value = ['', '', '']; await componentFlush(); expect(count()).toBe('0'); expect(state.searchHighlight).toBeUndefined();
         currentTranslations.value = ['', 'match restored', '']; await componentFlush();
         expect(count()).toBe('1 / 1'); expect(state.currentPage).toBe(2); expect(state.searchHighlight.pageNumber).toBe(2);
+        } finally {vi.useRealTimers();}
     });
 
     it('scales and restyles overlay translation text from the style panel without redrawing pages, and restores the stored choice on the next mount', async () => {
         const SERIF = '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, Georgia, "Times New Roman", serif'; const SANS = '"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Arial Unicode MS", Arial, sans-serif';
-        const s = (920 - 36) / 2 / 612; const px = (value: number) => `${Math.round(value * 100) / 100}px`; const stored = () => JSON.parse(storage.get('fluentread.pdfReader.textStyle') ?? 'null');
+        const px = (value: number) => `${Math.round(value * 100) / 100}px`; const stored = () => JSON.parse(storage.get('fluentread.pdfReader.textStyle') ?? 'null');
         const text = (root: Element) => root.querySelector('.pdf-translation-block[data-pdf-segment-index="0"] .pdf-translation-text') as HTMLElement;
         const font = (root: Element) => ({size: text(root).style.getPropertyValue('fontSize'), family: text(root).style.getPropertyValue('fontFamily')});
         const first = mountReader(model(), 'bilingual', ['第一段译文']);
         await vi.waitFor(() => expect(first.root.querySelector('[data-pdf-resource="translation"]')).toBeTruthy()); await componentFlush();
         const root = first.root; const draws = pdfPage.render.mock.calls.length;
-        expect(font(root)).toEqual({size: px(12 * s), family: SANS}); expect(stored()).toBeNull(); expect(root.querySelector('.pdf-style-panel')).toBeNull();
+        expect(font(root)).toEqual({size: '12px', family: SANS}); expect(stored()).toBeNull(); expect(root.querySelector('.pdf-style-panel')).toBeNull();
         click(root.querySelector('.pdf-style .pdf-tool-button')); await componentFlush();
         const [smaller, larger] = Array.from(root.querySelectorAll('.pdf-style-stepper button')); const percent = () => root.querySelector('.pdf-style-stepper output')!.textContent;
         const fonts = Array.from(root.querySelectorAll('.pdf-style-fonts button')); const pressed = () => fonts.map(button => button.getAttribute('aria-pressed') === 'true' && classes(button).includes('selected'));
         expect(fonts.map(button => button.textContent)).toEqual(['document.pdfReading.styleFont.auto', 'document.pdfReading.styleFont.serif', 'document.pdfReading.styleFont.sans']);
         expect(percent()).toBe('100%'); expect(pressed()).toEqual([true, false, false]); expect(smaller.hasAttribute('disabled')).toBe(false); expect(larger.hasAttribute('disabled')).toBe(false);
         click(larger); await componentFlush();
-        expect(percent()).toBe('105%'); expect(font(root).size).toBe(px(12 * s * 1.05)); expect(stored()).toEqual({scale: 1.05, font: 'auto', highlight: true});
+        expect(percent()).toBe('105%'); expect(font(root).size).toBe(px(12 * 1.05)); expect(stored()).toEqual({scale: 1.05, font: 'auto', highlight: true});
         for (let step = 0; step < 5; step += 1) {click(larger); await componentFlush();}
-        expect(percent()).toBe('130%'); expect(font(root).size).toBe(px(12 * s * 1.3)); expect(larger.hasAttribute('disabled')).toBe(true); expect(stored()).toEqual({scale: 1.3, font: 'auto', highlight: true});
+        expect(percent()).toBe('130%'); expect(font(root).size).toBe(px(12 * 1.3)); expect(larger.hasAttribute('disabled')).toBe(true); expect(stored()).toEqual({scale: 1.3, font: 'auto', highlight: true});
         click(larger); await componentFlush(); expect(percent()).toBe('130%');
         for (let step = 0; step < 10; step += 1) {click(smaller); await componentFlush();}
-        expect(percent()).toBe('80%'); expect(font(root).size).toBe(px(12 * s * 0.8)); expect(smaller.hasAttribute('disabled')).toBe(true); expect(larger.hasAttribute('disabled')).toBe(false);
+        expect(percent()).toBe('80%'); expect(font(root).size).toBe(px(12 * 0.8)); expect(smaller.hasAttribute('disabled')).toBe(true); expect(larger.hasAttribute('disabled')).toBe(false);
         click(smaller); await componentFlush(); expect(percent()).toBe('80%'); expect(stored()).toEqual({scale: 0.8, font: 'auto', highlight: true});
-        click(fonts[1]); await componentFlush(); expect(pressed()).toEqual([false, true, false]); expect(font(root)).toEqual({size: px(12 * s * 0.8), family: SERIF}); expect(stored()).toEqual({scale: 0.8, font: 'serif', highlight: true});
+        click(fonts[1]); await componentFlush(); expect(pressed()).toEqual([false, true, false]); expect(font(root)).toEqual({size: px(12 * 0.8), family: SERIF}); expect(stored()).toEqual({scale: 0.8, font: 'serif', highlight: true});
         click(fonts[2]); await componentFlush(); expect(pressed()).toEqual([false, false, true]); expect(font(root).family).toBe(SANS); expect(stored()).toEqual({scale: 0.8, font: 'sans', highlight: true});
         click(fonts[1]); await componentFlush();
         expect(text(root).textContent).toBe('第一段译文'); expect(pdfPage.render).toHaveBeenCalledTimes(draws);
-        first.currentMode.value = 'source'; await componentFlush(); expect(root.querySelector('.pdf-style')).toBeNull(); expect(root.querySelector('.pdf-style-panel')).toBeNull();
+        first.currentMode.value = 'source'; await componentFlush(); expect(root.querySelector('.pdf-style')).toBeTruthy(); expect(root.querySelector('.pdf-style-panel')).toBeTruthy(); expect(root.querySelector('.pdf-style-switch')).toBeNull();
         mountedApp.unmount(); await componentFlush();
         // 下次打开沿用保存的字号与字体；越界或无法解析的记录回到可用范围与默认值。
         const second = mountReader(model(), 'translated', ['第一段译文']);
         await vi.waitFor(() => expect(second.root.querySelector('[data-pdf-resource="translation"]')).toBeTruthy()); await componentFlush();
-        const single = (920 - 24) / 612;
-        expect(font(second.root)).toEqual({size: px(12 * single * 0.8), family: SERIF});
+        expect(font(second.root)).toEqual({size: px(12 * 0.8), family: SERIF});
         click(second.root.querySelector('.pdf-style .pdf-tool-button')); await componentFlush();
         expect(second.root.querySelector('.pdf-style-stepper output')!.textContent).toBe('80%'); expect(Array.from(second.root.querySelectorAll('.pdf-style-fonts button')).map(button => button.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
         mountedApp.unmount(); await componentFlush();
         storage.set('fluentread.pdfReader.textStyle', JSON.stringify({scale: 9, font: 'comic'}));
         const clamped = mountReader(model(), 'translated', ['第一段译文']); await componentFlush();
-        expect(clamped.state.textScale).toBe(1.3); expect(clamped.state.textFont).toBe('auto'); expect(font(clamped.root)).toEqual({size: px(12 * single * 1.3), family: SANS});
+        expect(clamped.state.textScale).toBe(1.3); expect(clamped.state.textFont).toBe('auto'); expect(font(clamped.root)).toEqual({size: px(12 * 1.3), family: SANS});
         mountedApp.unmount(); await componentFlush();
         storage.set('fluentread.pdfReader.textStyle', 'not json');
         const fallback = mountReader(model(), 'translated', ['第一段译文']); await componentFlush();
-        expect(fallback.state.textScale).toBe(1); expect(fallback.state.textFont).toBe('auto'); expect(font(fallback.root)).toEqual({size: px(12 * single), family: SANS}); expect(storage.get('fluentread.pdfReader.textStyle')).toBe('not json');
+        expect(fallback.state.textScale).toBe(1); expect(fallback.state.textFont).toBe('auto'); expect(font(fallback.root)).toEqual({size: '12px', family: SANS}); expect(storage.get('fluentread.pdfReader.textStyle')).toBe('not json');
     });
 
     it('lists headings in reading order with numbering-depth indentation, switches title language with a source fallback, jumps on click and marks the current section', async () => {
@@ -1520,7 +1936,9 @@ describe('PDF full passage access', () => {
         click(root.querySelector('.pdf-search > button')); await componentFlush();
         const search = root.querySelector<HTMLInputElement>('.pdf-search input')!;
         expect(search.getAttribute('dir')).toBe('auto'); search.value = 'מחקר';
-        search.dispatchEvent(new document.defaultView!.Event('input')); await componentFlush();
+        search.dispatchEvent(new document.defaultView!.Event('input'));
+        search.dispatchEvent(Object.assign(new document.defaultView!.Event('keydown'), {key: 'Enter', preventDefault: vi.fn()}));
+        await componentFlush();
         expect(root.querySelector('.pdf-search-count')!.textContent).toBe('1 / 1');
         click(root.querySelector('.pdf-full-passage-button')); await componentFlush();
         const original = root.querySelector('.pdf-full-passage-source p')!, target = root.querySelector('.pdf-full-passage-translation')!;
@@ -1694,4 +2112,564 @@ it('programmatic scrolling alone does not claim trusted navigation ownership or 
     reader.viewport.scrollTop = 850; reader.viewport.dispatchEvent(new document.defaultView!.Event('scroll'));
     for (let attempt = 0; attempt < 4; attempt++) {flushFrames(); await componentFlush();}
     expect(await restoring).toBe(true); expect(reader.viewport.scrollTop).not.toBe(850);
+});
+
+describe('PDF source reflow and reading appearance', () => {
+    it('reflows untranslated source in a narrow single column and switches bilingual text without duplicating fallback paragraphs', async () => {
+        const view = mountReader(model(120), 'source', ['Translated first paragraph'], {presentation: 'readable'});
+        await componentFlush(); flushFrames(); await componentFlush();
+        Object.assign(view.viewport, {clientWidth: 390}); resizeCallback!([], {} as ResizeObserver); await componentFlush(); flushFrames(); await componentFlush();
+        expect(view.root.querySelector('.pdf-presentation-control')).toBeTruthy();
+        expect(view.root.querySelector('.pdf-reading-paragraph')!.textContent).toBe('Source 1');
+        expect(view.root.textContent).not.toContain('Translated first paragraph');
+        expect(view.root.querySelector('[data-fluentread-pdf-text]')).toBeNull();
+        expect(view.state.totalWidth).toBe(390); expect(view.state.layouts[0].width).toBe(366);
+        expect(view.root.querySelectorAll('.pdf-page-row').length).toBeLessThanOrEqual(5);
+        view.currentMode.value = 'bilingual'; await componentFlush(); flushFrames(); await componentFlush();
+        expect(view.state.totalWidth).toBe(390);
+        expect(view.root.querySelector('.pdf-reflow-source')!.textContent).toBe('Source 1');
+        expect(view.root.querySelector('[data-pdf-segment-index="0"]')!.textContent).toBe('Source 1Translated first paragraph');
+        expect(view.root.querySelector('[data-pdf-segment-index="1"]')!.textContent).toBe('Source 2');
+        view.currentMode.value = 'translated'; await componentFlush();
+        expect(view.root.querySelector('.pdf-reflow-source')).toBeNull();
+        expect(view.root.querySelector('[data-pdf-segment-index="0"]')!.textContent).toBe('Translated first paragraph');
+    });
+    it('applies and restores spacing, colors, family and font scale while preserving the bounded page window', async () => {
+        const view = mountReader(model(8), 'source', [], {presentation: 'readable'}); await componentFlush();
+        click(view.root.querySelector('.pdf-style > button')); await componentFlush();
+        const sliders = view.root.querySelectorAll<HTMLInputElement>('input[type="range"]');
+        expect(sliders).toHaveLength(2);
+        sliders[0].value = '2'; sliders[0].dispatchEvent(new document.defaultView!.Event('input'));
+        sliders[1].value = '0.6'; sliders[1].dispatchEvent(new document.defaultView!.Event('input'));
+        view.state.readingTheme = 'sepia'; view.state.textFont = 'serif'; view.state.textScale = 1.25; await componentFlush();
+        expect(view.state.readingFontSize).toBe(20); expect(view.state.readingStyle['--pdf-reading-line-height']).toBe(2);
+        expect(view.state.readingStyle['--pdf-reading-paragraph-gap']).toBe('0.6em'); expect(view.state.readingStyle['--pdf-reading-family']).toContain('serif');
+        expect(view.viewport.getAttribute('data-pdf-theme')).toBe('sepia'); expect(view.state.readingStyle['--pdf-reading-background']).toBe('#f5ecd8');
+        view.state.readingTheme = 'mint'; await componentFlush(); expect(view.state.readingStyle['--pdf-reading-background']).toBe('#e8f1ea');
+        view.state.readingTheme = 'dark'; await componentFlush(); expect(view.state.readingStyle['--pdf-reading-color']).toBe('#e5e7eb');
+        view.state.readingTheme = 'invert'; await componentFlush(); expect(view.state.readingStyle['--pdf-reading-background']).toBe('#000000');
+        view.state.readingTheme = 'custom'; view.state.backgroundColor = '#123456'; view.state.textColor = '#fedcba'; await componentFlush();
+        expect(view.root.querySelectorAll('input[type="color"]')).toHaveLength(2);
+        expect(view.state.readingStyle['--pdf-reading-background']).toBe('#123456');
+        expect(view.root.querySelectorAll('.pdf-page-row').length).toBeLessThanOrEqual(5);
+        mountedApp.unmount(); mountedApp = undefined; await componentFlush();
+        const next = mountReader(model(), 'source', [], {presentation: 'readable'}); await componentFlush();
+        expect(next.state.readingTheme).toBe('custom'); expect(next.state.lineSpacing).toBe(2); expect(next.state.paragraphSpacing).toBe(.6);
+        expect(next.state.readingStyle['--pdf-reading-color']).toBe('#fedcba'); expect(next.state.readingFontSize).toBe(20);
+    });
+    it.each(['null', '{"theme":"unknown","lineSpacing":100,"paragraphSpacing":0,"background":"url(secret)","text":42}', '{broken'])('normalizes unavailable or invalid reading preferences: %s', async value => {
+        storage.set('fluentread.pdfReader.readingStyle', value);
+        const view = mountReader(model(), 'source', [], {presentation: 'readable'}); await componentFlush();
+        expect(view.state.readingTheme).toBe('auto'); expect(view.state.lineSpacing).toBeGreaterThanOrEqual(1.3); expect(view.state.lineSpacing).toBeLessThanOrEqual(2.2);
+        expect(view.state.paragraphSpacing).toBeGreaterThanOrEqual(.4); expect(view.state.backgroundColor).toBe('#fff7e6'); expect(view.state.textColor).toBe('#302b24');
+    });
+});
+
+describe('PDF fixed-page smart colors', () => {
+    it('protects the same rotated figure in both columns and changes palettes without replacing canvases or text layers', async () => {
+        const doc = model();
+        if (doc.binary?.kind !== 'pdf') throw new Error('PDF expected');
+        Object.assign(doc.binary.pages[0], {rotation: 90, width: 792, height: 612, preservedRegions: [{id: 'diagram', kind: 'figure', x: 50, y: 300, width: 200, height: 30}]});
+        const view = mountReader(doc, 'bilingual', ['Target text']); await componentFlush();
+        await vi.waitFor(() => expect(view.root.querySelector('[data-pdf-resource="source"]')).toBeTruthy());
+        const canvas = view.root.querySelector('[data-pdf-resource="source"]'), text = view.root.querySelector('[data-fluentread-pdf-text]'), draws = pdfPage.render.mock.calls.length;
+        view.state.readingTheme = 'invert'; await componentFlush();
+        expect(view.root.querySelectorAll('.pdf-page-content')).toHaveLength(2); expect(view.root.querySelectorAll('.pdf-theme-definitions')).toHaveLength(1);
+        expect(view.root.querySelectorAll('feFlood')).toHaveLength(1);
+        expect(view.state.themeRegions.get(1)).toEqual([{x: 462 / 792, y: 50 / 612, width: 30 / 792, height: 200 / 612}]);
+        const id = view.root.querySelector('filter')!.getAttribute('id'); expect(view.state.fixedThemeStyle(1).filter).toBe(`url(#${id})`);
+        expect(view.root.querySelector('[data-pdf-resource="source"]')).toBe(canvas); expect(view.root.querySelector('[data-fluentread-pdf-text]')).toBe(text);
+        for (const theme of ['sepia', 'mint', 'dark', 'custom'] as const) {view.state.readingTheme = theme; await componentFlush(); expect(view.root.querySelectorAll('.pdf-page-content')).toHaveLength(2);}
+        view.state.backgroundColor = '#ffeecc'; view.state.textColor = '#112233'; await componentFlush();
+        expect(view.state.themeTransfer[0].intercept).toBeCloseTo(17 / 255); expect(view.state.themeTransfer[0].slope).toBeCloseTo((255 - 17) / 255);
+        expect(pdfPage.render).toHaveBeenCalledTimes(draws);
+        view.state.readingTheme = 'auto'; await componentFlush(); expect(view.root.querySelector('.pdf-theme-definitions')).toBeNull(); expect(view.root.querySelector('.pdf-page-theme')).toBeNull();
+        expect(view.root.querySelector('[data-pdf-resource="source"]')).toBe(canvas); expect(pdfPage.render).toHaveBeenCalledTimes(draws);
+        view.state.readingTheme = 'dark'; view.currentPresentation.value = 'readable'; await componentFlush(); expect(view.root.querySelector('.pdf-page-theme')).toBeNull();
+    });
+});
+
+describe('PDF Hypothesis control lifecycle', () => {
+    const toggle = (root: Element) => root.querySelector('[data-testid="pdf-hypothesis-toggle"]');
+    async function openAnnotations(root: Element) {
+        click(root.querySelector('.pdf-annotations > .pdf-menu-button'));
+        await componentFlush();
+    }
+    function client() {
+        const value = {setEnabled: vi.fn(async (active: boolean) => ({status: 'success', active})), dispose: vi.fn(async () => {})};
+        ports.hypothesisClient.mockReturnValue(value); return value;
+    }
+    it('opens collaboration once, restarts on a same-file view change, and never carries activation into another file', async () => {
+        const sdk = client(), view = mountReader(documentModel(2)); await componentFlush();
+        expect(toggle(view.root)).toBeNull();
+        await openAnnotations(view.root);
+        expect(view.root.querySelector('.pdf-annotations [role="dialog"]')?.textContent).toContain('document.pdfReading.annotationEmpty');
+        expect(view.root.querySelector('.pdf-hypothesis-feedback')).toBeNull();
+        expect(toggle(view.root)?.textContent).toContain('document.pdfReading.hypothesisToggle');
+        expect(ports.hypothesisClient).not.toHaveBeenCalled();
+        click(toggle(view.root)); await componentFlush();
+        expect(toggle(view.root)).toBeNull(); expect(ports.hypothesisClient).toHaveBeenCalledOnce();
+        await openAnnotations(view.root);
+        expect(toggle(view.root)?.getAttribute('aria-pressed')).toBe('true');
+        view.currentPresentation.value = 'readable'; await componentFlush(); expect(sdk.setEnabled.mock.calls.map(call => call[0])).toEqual([false, true, false, true]);
+        view.currentDocument.value = documentModel(1); await componentFlush(); expect(toggle(view.root)?.getAttribute('aria-pressed')).toBe('false'); expect(sdk.setEnabled.mock.calls.at(-1)).toEqual([false]);
+        mountedApp.unmount(); mountedApp = undefined; expect(sdk.dispose).toHaveBeenCalledOnce();
+    });
+    it('explains translation availability and lets the user cancel a paused client', async () => {
+        const sdk = client(), view = mountReader(documentModel(1), 'source', [], {translating: true}); await componentFlush();
+        await openAnnotations(view.root);
+        expect(toggle(view.root)?.getAttribute('aria-disabled')).toBe('true');
+        expect(view.root.querySelector('.pdf-hypothesis-feedback')).toBeNull();
+        click(toggle(view.root)); await componentFlush();
+        expect(view.root.querySelector('.pdf-hypothesis-feedback [role="status"]')?.textContent).toContain('document.pdfReading.hypothesisWaiting');
+        expect(ports.hypothesisClient).not.toHaveBeenCalled();
+        view.currentTranslating.value = false; await componentFlush();
+        expect(view.root.querySelector('.pdf-hypothesis-feedback')).toBeNull();
+        click(toggle(view.root)); await componentFlush();
+        view.currentTranslating.value = true; await componentFlush();
+        await openAnnotations(view.root);
+        const button = toggle(view.root)!;
+        expect(button.hasAttribute('disabled')).toBe(false); expect(button.getAttribute('aria-pressed')).toBe('true');
+        click(button); await componentFlush(); const calls = sdk.setEnabled.mock.calls.length;
+        view.currentTranslating.value = false; await componentFlush(); expect(sdk.setEnabled).toHaveBeenCalledTimes(calls); expect(button.getAttribute('aria-pressed')).toBe('false');
+    });
+    it('cancels a slow connection and ignores its late result', async () => {
+        const sdk = client(), view = mountReader(documentModel(1)); await componentFlush();
+        let finish!: (value: {status: string; active: boolean}) => void;
+        sdk.setEnabled.mockImplementation(async active => active ? new Promise(resolve => {finish = resolve;}) : {status: 'success', active: false});
+        await openAnnotations(view.root);
+        click(toggle(view.root)); await componentFlush();
+        expect(toggle(view.root)?.textContent).toContain('document.pdfReading.hypothesisCancelConnection');
+        expect(toggle(view.root)?.hasAttribute('disabled')).toBe(false);
+        click(toggle(view.root)); await componentFlush();
+        expect(sdk.setEnabled.mock.calls.map(call => call[0])).toEqual([false, true, false]);
+        finish({status: 'success', active: true}); await componentFlush();
+        expect(toggle(view.root)?.getAttribute('aria-pressed')).toBe('false');
+        expect(view.root.querySelector('.pdf-hypothesis-feedback')).toBeNull();
+    });
+    it('keeps a reopened annotation panel visible when the earlier collaboration request resolves', async () => {
+        const sdk = client(), view = mountReader(documentModel(1)); await componentFlush();
+        let finish!: (value: {status: string; active: boolean}) => void;
+        sdk.setEnabled.mockImplementation(async active => active ? new Promise(resolve => {finish = resolve;}) : {status: 'success', active: false});
+        await openAnnotations(view.root);
+        click(toggle(view.root)); await componentFlush();
+        const original = toggle(view.root);
+        await openAnnotations(view.root);
+        await openAnnotations(view.root);
+        expect(toggle(view.root)).not.toBe(original);
+        finish({status: 'success', active: true}); await componentFlush();
+        expect(toggle(view.root)?.getAttribute('aria-pressed')).toBe('true');
+    });
+    it('switches translated-only or OCR source collaboration to a readable text view and reports service failures', async () => {
+        const sdk = client(), doc = documentModel(1); doc.binary!.kind === 'pdf' && (doc.binary!.pages[0].ocrRecognized = true);
+        const view = mountReader(doc, 'translated', ['Translated text']); await componentFlush();
+        await openAnnotations(view.root);
+        sdk.setEnabled.mockImplementation(async active => ({status: active ? 'external' : 'success', active: false}));
+        click(toggle(view.root)); await componentFlush(); expect(view.currentPresentation.value).toBe('readable');
+        expect(view.root.querySelector('.pdf-hypothesis-feedback [role="status"]')?.textContent).toContain('document.pdfReading.hypothesisExternal');
+        expect(view.root.querySelector('.pdf-hypothesis-feedback details')).toBeNull();
+        sdk.setEnabled.mockImplementation(async active => ({status: active ? 'failed' : 'success', active: false}));
+        click(toggle(view.root)); await componentFlush();
+        expect(view.root.querySelector('.pdf-hypothesis-feedback [role="status"]')?.textContent).toContain('document.pdfReading.hypothesisFailed');
+        expect(view.root.querySelector('.pdf-hypothesis-feedback a')?.getAttribute('href')).toBe('https://via.hypothes.is/https://arxiv.org/pdf/1706.03762');
+        expect(view.root.querySelector('.pdf-hypothesis-feedback a')?.getAttribute('rel')).toBe('noopener noreferrer');
+        expect(toggle(view.root)?.hasAttribute('disabled')).toBe(false);
+    });
+});
+
+describe('PDF reader performance, blank-viewport fixes and UX upgrades', () => {
+    it('ignores zero-size ResizeObserver callbacks when hidden by v-show so switching tabs never resets page or viewport', async () => {
+        const {viewport, state} = mountReader(model(10));
+        await componentFlush(); flushFrames(); await componentFlush();
+        state.jumpTo(6); await componentFlush(); flushFrames(); await componentFlush();
+        expect(state.currentPage).toBe(6);
+        const beforeWidth = state.viewportWidth, beforeHeight = state.viewportHeight, beforeTop = viewport.scrollTop;
+        Object.assign(viewport, {clientWidth: 0, clientHeight: 0});
+        resizeCallback!([], {} as ResizeObserver); await componentFlush(); flushFrames(); await componentFlush();
+        expect(state.currentPage).toBe(6);
+        expect(state.viewportWidth).toBe(beforeWidth);
+        expect(state.viewportHeight).toBe(beforeHeight);
+        expect(viewport.scrollTop).toBe(beforeTop);
+        Object.assign(viewport, {clientWidth: beforeWidth, clientHeight: beforeHeight});
+        resizeCallback!([], {} as ResizeObserver); await componentFlush(); flushFrames(); await componentFlush();
+        expect(state.currentPage).toBe(6);
+    });
+
+    it('loads native PDF /Outlines bookmarks with translated heading matching and falls back cleanly when absent', async () => {
+        const doc = model(3);
+        doc.segments = [{id: 0, source: '1 Overview'}, {id: 1, source: '1.1 Details'}, {id: 2, source: '2 Conclusion'}];
+        if (doc.binary?.kind === 'pdf') {
+            doc.binary.pages[0].blocks[0].kind = 'heading';
+            doc.binary.pages[1].blocks[0].kind = 'heading';
+            doc.binary.pages[2].blocks[0].kind = 'heading';
+        }
+        ports.getDocument.mockReturnValueOnce({
+            promise: Promise.resolve({
+                getPage: vi.fn(async () => pdfPage),
+                getOutline: vi.fn(async () => [
+                    {title: '1 Overview', dest: 'named-overview', items: [{title: '1.1 Details', dest: [{ref: 'p2'}, {name: 'XYZ'}, 0, 700, null]}]},
+                    {title: '2 Conclusion', dest: [2]},
+                ]),
+                getDestination: vi.fn(async (name: string) => name === 'named-overview' ? [0] : null),
+                getPageIndex: vi.fn(async (ref: {ref?: string}) => ref?.ref === 'p2' ? 1 : 0),
+            }),
+            destroy,
+        });
+        const {root} = mountReader(doc, 'bilingual', ['1 概览', '1.1 细节', '2 结论']);
+        await componentFlush(); flushFrames(); await componentFlush();
+        click(root.querySelector('.pdf-outline-toggle')); await componentFlush(); flushFrames(); await componentFlush();
+        await vi.waitFor(() => expect(root.querySelectorAll('.pdf-outline-item')).toHaveLength(3));
+        const items = [...root.querySelectorAll<HTMLElement>('.pdf-outline-item')];
+        expect(items.map(item => item.querySelector('span')!.textContent)).toEqual(['1 概览', '1.1 细节', '2 结论']);
+        expect(items.map(item => item.style.getPropertyValue('paddingLeft'))).toEqual(['12px', '26px', '12px']);
+        expect(items.map(item => item.querySelector('small')!.textContent)).toEqual(['1', '2', '3']);
+    });
+
+    it('translates unnumbered native PDF bookmarks matched to numbered headings and translates unmatched bookmarks via fallback', async () => {
+        const doc = model(3);
+        doc.segments = [
+            {id: 0, source: '1 Introduction'},
+            {id: 1, source: '3.2.1 Scaled Dot-Product Attention'},
+            {id: 2, source: '3.3 Position- wise Feed- Forward Networks'},
+        ];
+        if (doc.binary?.kind === 'pdf') {
+            doc.binary.pages[0].blocks[0].kind = 'heading';
+            doc.binary.pages[1].blocks[0].kind = 'heading';
+            doc.binary.pages[2].blocks[0].kind = 'heading';
+        }
+        ports.getDocument.mockReturnValueOnce({
+            promise: Promise.resolve({
+                getPage: vi.fn(async () => pdfPage),
+                getOutline: vi.fn(async () => [
+                    {title: 'Introduction', dest: [0]},
+                    {title: 'Scaled Dot-Product Attention', dest: [1]},
+                    {title: 'Position-wise Feed-Forward Networks', dest: [2]},
+                    {title: 'Supplementary Cover', dest: [0]},
+                ]),
+            }),
+            destroy,
+        });
+        const translateOutlineTitles = vi.fn(async (titles: readonly string[]) =>
+            titles.map(title => title === 'Supplementary Cover' ? '补充封面' : title));
+        const {root, currentOutlineTranslationKey} = mountReader(
+            doc,
+            'bilingual',
+            ['1 引言', '3.2.1 缩放点积注意力', '3.3 逐位置前馈网络'],
+            {translateOutlineTitles, outlineTranslationKey: 'doc-1|zh-CN'},
+        );
+        await componentFlush(); flushFrames(); await componentFlush();
+        click(root.querySelector('.pdf-outline-toggle')); await componentFlush(); flushFrames(); await componentFlush();
+        await vi.waitFor(() => {
+            const texts = [...root.querySelectorAll<HTMLElement>('.pdf-outline-item span')].map(node => node.textContent);
+            expect(texts).toEqual(['引言', '缩放点积注意力', '逐位置前馈网络', '补充封面']);
+        });
+        expect(translateOutlineTitles).toHaveBeenCalledTimes(1);
+        expect(translateOutlineTitles).toHaveBeenCalledWith(['Supplementary Cover'], expect.any(AbortSignal));
+
+        // 切换到原文显示原书签标题，切回译文复用已有译文且不重复请求。
+        const [sourceButton, translatedButton] = [...root.querySelectorAll('.pdf-outline-language button')];
+        click(sourceButton); await componentFlush();
+        expect([...root.querySelectorAll<HTMLElement>('.pdf-outline-item span')].map(node => node.textContent)).toEqual([
+            'Introduction', 'Scaled Dot-Product Attention', 'Position-wise Feed-Forward Networks', 'Supplementary Cover',
+        ]);
+        click(translatedButton); await componentFlush();
+        expect([...root.querySelectorAll<HTMLElement>('.pdf-outline-item span')].map(node => node.textContent)).toEqual([
+            '引言', '缩放点积注意力', '逐位置前馈网络', '补充封面',
+        ]);
+        expect(translateOutlineTitles).toHaveBeenCalledTimes(1);
+
+        // 语言或服务配置键变化后，兜底书签重新翻译。
+        translateOutlineTitles.mockResolvedValueOnce(['補足カバー']);
+        currentOutlineTranslationKey.value = 'doc-1|ja';
+        await componentFlush();
+        await vi.waitFor(() => {
+            expect([...root.querySelectorAll<HTMLElement>('.pdf-outline-item span')].at(-1)?.textContent).toBe('補足カバー');
+        });
+        expect(translateOutlineTitles).toHaveBeenCalledTimes(2);
+    });
+
+    it('supports reflow jumpToPosition to exact paragraphs, reflow search highlight and optional 2-column split bilingual layout', async () => {
+        const doc = model(2);
+        doc.segments = [{id: 0, source: 'First reflow passage'}, {id: 1, source: 'Second reflow target'}];
+        const {root, viewport, state} = mountReader(doc, 'bilingual', ['第一段重排译文', '第二段重排目标'], {presentation: 'readable'});
+        await componentFlush(); flushFrames(); await componentFlush();
+        // 宽屏 >=1100px 切换为左右分栏重排并持久化偏好。
+        Object.assign(viewport, {clientWidth: 1200});
+        resizeCallback!([], {} as ResizeObserver); await componentFlush(); flushFrames(); await componentFlush();
+        click(root.querySelector('.pdf-style > button')); await componentFlush();
+        const layoutButtons = [...root.querySelectorAll('.pdf-reflow-layout-toggle button')];
+        expect(layoutButtons).toHaveLength(2);
+        click(layoutButtons[1]); await componentFlush();
+        expect(state.reflowBilingualLayout).toBe('split');
+        expect(state.reflowSplitActive).toBe(true);
+        expect(classes(root.querySelector('.pdf-reading-sheet'))).toContain('pdf-reflow-split');
+        expect(JSON.parse(storage.get('fluentread.pdfReader.readingStyle')!).bilingualLayout).toBe('split');
+
+        // 重排模式搜索命中段落高亮并精确定位到段落节点。
+        const paragraph = root.querySelector<HTMLElement>('.pdf-reading-paragraph[data-pdf-segment-index="1"]')!;
+        viewport.getBoundingClientRect = () => ({top: 0, bottom: 600, height: 600} as DOMRect);
+        paragraph.getBoundingClientRect = () => ({top: 420 - viewport.scrollTop, bottom: 460 - viewport.scrollTop, height: 40} as DOMRect);
+        state.searchQuery = '重排目标'; await componentFlush(); flushFrames(); await componentFlush();
+        expect(classes(paragraph)).toContain('pdf-reading-search-hit');
+        expect(viewport.scrollTop).toBeGreaterThan(0);
+    });
+
+    it('emits source-edit when clicking OCR review corner button, supports Cmd/Ctrl+F and ArrowLeft/Right, shows pre-translation hint, and handles empty pages & right-anchored annotations clamping', async () => {
+        const doc = model(3);
+        if (doc.binary?.kind !== 'pdf') throw new Error('PDF required');
+        doc.binary.pages[0].ocrReviewRegions = [{x: 55, y: 75, width: 40, height: 14}];
+        const {root, viewport, state, sourceEdits, currentTranslations, currentTranslating} = mountReader(doc, 'bilingual', ['', '', '']);
+        await componentFlush(); flushFrames(); await componentFlush();
+
+        // 译前双语提示浮标在无译文且未翻译时显示，有译文或开始翻译时隐藏。
+        expect(root.querySelector('.pdf-pre-translation-hint')?.textContent).toBe('document.pdfReading.waitingTranslation');
+        currentTranslating.value = true; await componentFlush();
+        expect(root.querySelector('.pdf-pre-translation-hint')).toBeNull();
+        currentTranslating.value = false; await componentFlush();
+        expect(root.querySelector('.pdf-pre-translation-hint')).toBeTruthy();
+        currentTranslations.value = ['已有译文', '', '']; await componentFlush();
+        expect(root.querySelector('.pdf-pre-translation-hint')).toBeNull();
+
+        // 点击 OCR 核对角标直接触发 source-edit 事件并传出对应段落索引。
+        const editBtn = root.querySelector('.pdf-ocr-review-edit') as HTMLButtonElement;
+        expect(editBtn).toBeTruthy();
+        click(editBtn); await componentFlush();
+        expect(sourceEdits).toEqual([0]);
+
+        // Cmd/Ctrl+F 打开搜索面板，ArrowRight/ArrowLeft 翻页（在输入框内按方向键不翻页）。
+        const ctrlF = Object.assign(new document.defaultView!.Event('keydown', {bubbles: true, cancelable: true}), {key: 'f', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false});
+        document.dispatchEvent(ctrlF); await componentFlush();
+        expect(ctrlF.defaultPrevented).toBe(true);
+        expect(state.openMenu).toBe('search');
+        // 关闭菜单后测试左右键翻页
+        state.openMenu = null; await componentFlush();
+        const right = Object.assign(new document.defaultView!.Event('keydown', {bubbles: true, cancelable: true}), {key: 'ArrowRight', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false});
+        document.body.dispatchEvent(right); await componentFlush();
+        expect(state.currentPage).toBe(2);
+        const left = Object.assign(new document.defaultView!.Event('keydown', {bubbles: true, cancelable: true}), {key: 'ArrowLeft', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false});
+        document.body.dispatchEvent(left); await componentFlush();
+        expect(state.currentPage).toBe(1);
+        // 在输入框中按 ArrowRight 不翻页
+        const pageInput = root.querySelector('.pdf-page-navigation input') as HTMLInputElement;
+        const inputRight = Object.assign(new document.defaultView!.Event('keydown', {bubbles: true, cancelable: true}), {key: 'ArrowRight', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false});
+        pageInput.dispatchEvent(inputRight); await componentFlush();
+        expect(state.currentPage).toBe(1);
+
+        // 窄屏 390px 下右对齐批注面板通过 marginRight 收回视口内，不溢出左边界。
+        Object.assign(document.defaultView!, {innerWidth: 390, innerHeight: 700});
+        click(root.querySelector('.pdf-annotations > .pdf-menu-button')); await componentFlush();
+        const annPanel = root.querySelector('.pdf-annotations .pdf-menu-panel') as HTMLElement;
+        annPanel.parentElement!.getBoundingClientRect = () => ({top: 40} as DOMRect);
+        annPanel.getBoundingClientRect = () => ({left: -30, right: 290, top: 80, height: 220} as DOMRect);
+        win.dispatchEvent(new Event('resize'));
+        expect(annPanel.style.marginRight).toBe('-38px');
+
+        // 快速跨页滚动节流：连续跨越 >2 页时不立即渲染瞬时中间页，停下 80ms 后渲染目标页。
+        mountedApp.unmount(); mountedApp = undefined; await componentFlush();
+        vi.useFakeTimers();
+        try {
+            const rapid = mountReader(model(20));
+            await componentFlush(); flushFrames(); await componentFlush();
+            const rendersBefore = pdfPage.render.mock.calls.length;
+            // 第一次 scroll 记录时间戳，第二次 20ms 后跳过 10 页触发 80ms 节流门。
+            rapid.viewport.scrollTop = rapid.state.layouts[1].top;
+            rapid.viewport.dispatchEvent(new document.defaultView!.Event('scroll')); flushFrames();
+            await vi.advanceTimersByTimeAsync(20);
+            const rendersAfterStep1 = pdfPage.render.mock.calls.length;
+            rapid.viewport.scrollTop = rapid.state.layouts[12].top;
+            rapid.viewport.dispatchEvent(new document.defaultView!.Event('scroll')); flushFrames();
+            expect(rapid.state.currentPage).toBe(13);
+            expect(pdfPage.render).toHaveBeenCalledTimes(rendersAfterStep1);
+            await vi.advanceTimersByTimeAsync(80); await componentFlush();
+            expect(pdfPage.render.mock.calls.length).toBeGreaterThan(Math.max(rendersBefore, rendersAfterStep1));
+        } finally {vi.useRealTimers();}
+
+        // 空页面 PDF 展示空态占位而非白屏。
+        mountedApp?.unmount(); mountedApp = undefined; await componentFlush();
+        const emptyDoc = model(0);
+        const emptyView = mountReader(emptyDoc); await componentFlush();
+        expect(emptyView.root.querySelector('.pdf-empty-state')?.textContent).toBe('document.pdfReading.emptyPages');
+        expect(viewport).toBeTruthy();
+    });
+
+    it('blocks global shortcuts inside open dialogs, non-search editables, and ARIA arrow widgets, while preserving Cmd/Ctrl+F inside PDF search', async () => {
+        const {root, state} = mountReader(model(4), 'bilingual', ['一', '二', '三', '四']);
+        await componentFlush(); flushFrames(); await componentFlush();
+        const dispatchKey = (target: EventTarget, init: Record<string, unknown>, prePrevent = false) => {
+            const event = Object.assign(new document.defaultView!.Event('keydown', {bubbles: true, cancelable: true}), {
+                altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...init,
+            });
+            if (prePrevent) event.preventDefault();
+            target.dispatchEvent(event);
+            return event;
+        };
+
+        // defaultPrevented 事件不触发快捷键
+        expect(dispatchKey(document.body, {key: 'ArrowRight'}, true).defaultPrevented).toBe(true);
+        expect(state.currentPage).toBe(1);
+
+        // 原生 <dialog open> 打开时阻断 Cmd/Ctrl+F 与 ArrowRight
+        const modal = document.createElement('dialog');
+        modal.setAttribute('open', '');
+        document.body.append(modal);
+        try {
+            const findInModal = dispatchKey(document.body, {key: 'f', ctrlKey: true});
+            expect(findInModal.defaultPrevented).toBe(false);
+            expect(state.openMenu).toBeNull();
+            const arrowInModal = dispatchKey(document.body, {key: 'ArrowRight'});
+            expect(arrowInModal.defaultPrevented).toBe(false);
+            expect(state.currentPage).toBe(1);
+        } finally {
+            modal.remove();
+        }
+
+        // 在 PdfAnnotations 的 dialog 内按 Cmd/Ctrl+F 不劫持焦点
+        click(root.querySelector('.pdf-annotations > .pdf-menu-button')); await componentFlush();
+        const annDialog = root.querySelector('.pdf-annotations [role="dialog"]') as HTMLElement;
+        const annTextarea = document.createElement('textarea');
+        annDialog.append(annTextarea);
+        const findInAnn = dispatchKey(annTextarea, {key: 'f', ctrlKey: true});
+        expect(findInAnn.defaultPrevented).toBe(false);
+        expect(state.openMenu).toBe('annotations');
+        annTextarea.remove();
+
+        // 在 PDF 搜索面板内按 Cmd/Ctrl+F 允许重新聚焦搜索框
+        state.openMenu = 'search'; await componentFlush();
+        const searchInput = root.querySelector('.pdf-search-panel input') as HTMLInputElement;
+        const focusSpy = vi.spyOn(searchInput, 'focus');
+        const findInSearch = dispatchKey(searchInput, {key: 'f', metaKey: true});
+        expect(findInSearch.defaultPrevented).toBe(true);
+        await componentFlush();
+        expect(focusSpy).toHaveBeenCalled();
+
+        // 关闭菜单后，ARIA 方向键控件与 contenteditable 阻断左右翻页；contenteditable="false" 允许翻页
+        state.openMenu = null; await componentFlush();
+        for (const [role, ce] of [['tab', undefined], ['slider', undefined], ['listbox', undefined], ['radiogroup', undefined], [undefined, 'plaintext-only']] as const) {
+            const widget = document.createElement('div');
+            if (role) widget.setAttribute('role', role);
+            if (ce) widget.setAttribute('contenteditable', ce);
+            document.body.append(widget);
+            const ev = dispatchKey(widget, {key: 'ArrowRight'});
+            expect(ev.defaultPrevented).toBe(false);
+            expect(state.currentPage).toBe(1);
+            widget.remove();
+        }
+        const nonEditable = document.createElement('div');
+        nonEditable.setAttribute('contenteditable', 'false');
+        document.body.append(nonEditable);
+        const allowed = dispatchKey(nonEditable, {key: 'ArrowRight'});
+        expect(allowed.defaultPrevented).toBe(true);
+        await componentFlush();
+        expect(state.currentPage).toBe(2);
+        nonEditable.remove();
+    });
+
+    it('keeps current page and resident pages when selectionchange or updateViewport fires while hidden by v-show', async () => {
+        const {viewport, state} = mountReader(model(10));
+        await componentFlush(); flushFrames(); await componentFlush();
+        state.jumpTo(6); await componentFlush(); flushFrames(); await componentFlush();
+        expect(state.currentPage).toBe(6);
+        const residentBefore = [...state.residentIndexes];
+
+        // 切到编辑页签（display: none -> clientWidth/clientHeight=0，浏览器将 scrollTop 报告为 0）
+        Object.assign(viewport, {clientWidth: 0, clientHeight: 0});
+        viewport.scrollTop = 0;
+        resizeCallback!([], {} as ResizeObserver); await componentFlush();
+        frames.clear();
+
+        // 编辑页签内选区变化或直接调用 updateViewport 不得把页码重置为 1 或驱逐常驻页
+        selection = {rangeCount: 0, isCollapsed: true};
+        document.dispatchEvent(new document.defaultView!.Event('selectionchange'));
+        expect(frames.size).toBe(0);
+        state.updateViewport();
+        await componentFlush();
+        expect(state.currentPage).toBe(6);
+        expect(state.residentIndexes).toEqual(residentBefore);
+
+        // 恢复显示后清除隐藏标志，正常响应视口更新
+        Object.assign(viewport, {clientWidth: 920, clientHeight: 600});
+        viewport.scrollTop = state.layouts[5].top;
+        resizeCallback!([], {} as ResizeObserver); await componentFlush(); flushFrames(); await componentFlush();
+        expect(state.currentPage).toBe(6);
+    });
+
+    it('evicts out-of-window entries before adaptMode checks pixels, disposes scheduler-cloned canvases on mock ports, and retries refine after bilingual->source switch', async () => {
+        const pages = Array.from({length: 6}, (_, index) => pageModel(index + 1, 1000, 2000));
+        const makeCanvas = (width: number, height: number) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = width; canvas.height = height;
+            return canvas;
+        };
+        // 页 0、1 各占 2.56M，页 2、3、4 各占 11M -> 总占 38.12M（剩余仅 1.88M < 2.56M）
+        const mockOutputs = new Map<number, PdfReaderRenderedPage>();
+        const render = vi.fn(async (page: PdfDocumentPage, _s: PdfReaderSettings, _sig: AbortSignal, refresh?: {pixelBudget: number}) => {
+            if (refresh) {
+                if (_s.mode === 'bilingual') throw new Error('bilingual refine failed');
+                return {sourceCanvas: makeCanvas(2000, 3000), sourceText: {element: document.createElement('div'), dispose: vi.fn()}, dispose: vi.fn()};
+            }
+            const isSmall = page.pageNumber <= 2;
+            const out: PdfReaderRenderedPage = {
+                sourceCanvas: makeCanvas(isSmall ? 1600 : 4000, isSmall ? 1600 : 2750),
+                sourceText: {element: document.createElement('div'), dispose: vi.fn()},
+                // 故意不清理 translatedCanvas，验证调度器自行释放克隆画布
+                dispose: vi.fn(),
+            };
+            mockOutputs.set(page.pageNumber, out);
+            return out;
+        });
+        const states = new Map<number, PdfReaderPageState | undefined>();
+        const scheduler = new PdfReaderScheduler(pages, {render, dispose: vi.fn()}, (p, st) => states.set(p, st));
+        scheduler.update([0, 1, 2, 3, 4], () => settings('layout', 1, 'source'));
+        await settle(); await settle(); await settle();
+        expect(render).toHaveBeenCalledTimes(5);
+
+        // 同时把页 2、3、4 移出窗口并将页 0、1 从 source 切到 bilingual：
+        // 两阶段 update 先淘汰页 2、3、4 归还 33M 像素，使页 0、1 就地克隆而不重绘！
+        scheduler.update([0, 1], () => settings('layout', 1, 'bilingual'));
+        expect(render).toHaveBeenCalledTimes(5);
+        const page1State = states.get(1)!;
+        expect(page1State.status).toBe('ready');
+        const clonedCanvas = page1State.status === 'ready' ? page1State.output.translatedCanvas : undefined;
+        expect(clonedCanvas).toBeTruthy();
+        expect(clonedCanvas!.width).toBe(1600);
+
+        // 在 bilingual 下高倍率 refine 失败后，切回 source 清空 refreshError/failedScale 并允许单画布 refine 成功！
+        scheduler.update([0, 1], idx => ({...settings('layout', 2, 'bilingual'), refine: idx === 0}));
+        await settle();
+        expect(states.get(1)).toMatchObject({status: 'ready', refreshError: 'bilingual refine failed'});
+        const callsAfterFail = render.mock.calls.length;
+        scheduler.update([0, 1], idx => ({...settings('layout', 2, 'source'), refine: idx === 0}));
+        await settle();
+        expect(render.mock.calls.length).toBeGreaterThan(callsAfterFail);
+        const retried = states.get(1);
+        expect(retried).toMatchObject({status: 'ready'});
+        expect(retried?.status === 'ready' ? retried.refreshError : undefined).toBeUndefined();
+
+        // 再次 source -> bilingual 产生调度器克隆画布，然后 dispose：即使 mock output.dispose 不清理它，调度器也会显式归零释放。
+        scheduler.update([1], () => settings('layout', 1, 'bilingual'));
+        const page2State = states.get(2)!;
+        const page2Clone = page2State.status === 'ready' ? page2State.output.translatedCanvas : undefined;
+        expect(page2Clone?.width).toBe(1600);
+        scheduler.dispose();
+        expect(page2Clone).toMatchObject({width: 0, height: 0});
+    });
+
+    it('ignores non-integer PDF outline destinations cleanly', async () => {
+        ports.getDocument.mockReturnValueOnce({
+            promise: Promise.resolve({
+                getPage: vi.fn(async () => pdfPage),
+                getOutline: vi.fn(async () => [
+                    {title: 'Valid Chapter', dest: [0]},
+                    {title: 'Fractional Dest', dest: [1.5]},
+                    {title: 'NaN Dest', dest: [Number.NaN]},
+                ]),
+            }),
+            destroy,
+        });
+        const {root} = mountReader(model(2), 'source');
+        await componentFlush(); flushFrames(); await componentFlush();
+        click(root.querySelector('.pdf-outline-toggle')); await componentFlush();
+        await vi.waitFor(() => expect(root.querySelectorAll('.pdf-outline-item')).toHaveLength(1));
+        expect(root.querySelector('.pdf-outline-item span')?.textContent).toBe('Valid Chapter');
+    });
 });

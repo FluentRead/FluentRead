@@ -82,7 +82,11 @@ describe('video subtitle appearance contract', () => {
       bilingualOrder: 'original-first',
       bottomOffset: 25,
       autoBottom: false,
+      backgroundVisible: true,
       backgroundOpacity: 0,
+      outlineStyle: 'skin',
+      outlineColor: '#000000',
+      outlineWidth: 1,
       lineSpacing: 1.35,
       maxWidth: 67,
       fontScale: 123,
@@ -113,6 +117,26 @@ describe('video subtitle appearance contract', () => {
       translationColor: '#0f766e',
       backgroundOpacity: 88,
     });
+  });
+
+  it('轮廓颜色复用既有颜色库归一化透明值和越界通道，拒绝无效 CSS', () => {
+    for (const [value, expected] of [
+      [' #FF102080 ', '#ff102080'], ['rgb(255, 16, 32)', '#ff1020'],
+      ['rgba(255, 16, 32, 1)', '#ff1020'], ['rgba(255, 16, 32, 0)', '#ff102000'],
+      ['rgba(256, 0, 0, .5)', '#ff000080'], ['rgba(-1, 0, 0, .5)', '#00000080'],
+      ['rgba(0, 0, 0, 1.5)', '#000000'], ['url(https://example.test)', '#000000'],
+      ['#F08', '#ff0088'], ['red', '#ff0000'], ['transparent', '#00000000'],
+    ]) expect(normalizeVideoSubtitleAppearance({outlineColor: value}).outlineColor).toBe(expected);
+    const shadow = getVideoSubtitleAppearanceCssVars({skin: 'clean', outlineStyle: 'shadow'});
+    expect(shadow['--fluent-read-video-subtitle-text-shadow'].split(', ')).toHaveLength(8);
+  });
+
+  it('各皮肤的默认轮廓数据保持既有颜色与粗细', () => {
+    for (const [skin, outlineColor, outlineWidth] of [
+      ['classic', '#000000', 1], ['clean', '#000000', 1], ['glass', '#00000066', 1],
+      ['contrast', '#000000', 2], ['paper', '#23140a99', 1], ['terminal', '#000000', 1],
+      ['neon', '#000000', 1], ['minimal', '#000000', 1],
+    ]) expect(normalizeVideoSubtitleAppearance({skin})).toMatchObject({outlineStyle: 'skin', outlineColor, outlineWidth});
   });
 
   it('双语顺序默认原文在上，合法值经配置保存保留，旧值和非法值回退且不改其他外观', () => {
@@ -154,6 +178,37 @@ describe('video subtitle appearance contract', () => {
       '--fluent-read-video-subtitle-max-width': '75%',
       '--fluent-read-video-subtitle-font-scale': '140%',
     });
+  });
+
+  it('保留旧皮肤轮廓，并归一化自定义轮廓、透明度与背景开关', () => {
+    expect(normalizeVideoSubtitleAppearance({skin: 'glass'})).toMatchObject({
+      outlineStyle: 'skin', outlineColor: '#00000066', outlineWidth: 1, backgroundVisible: true,
+    });
+    const stroke = normalizeVideoSubtitleAppearance({outlineStyle: 'stroke', outlineColor: 'rgba(255, 16, 32, .5)', outlineWidth: 2.34});
+    expect(stroke).toMatchObject({outlineStyle: 'stroke', outlineColor: '#ff102080', outlineWidth: 2.3});
+    expect(getVideoSubtitleAppearanceCssVars(stroke)).toMatchObject({
+      '--fluent-read-video-subtitle-text-stroke': '2.3px #ff102080',
+    });
+    const shadow = getVideoSubtitleAppearanceCssVars({outlineStyle: 'shadow', outlineColor: '#12ab34', outlineWidth: 2});
+    expect(shadow['--fluent-read-video-subtitle-text-stroke']).toBe('0');
+    expect(shadow['--fluent-read-video-subtitle-text-shadow']).toContain('2px 0px 0 #12ab34');
+    const none = getVideoSubtitleAppearanceCssVars({outlineStyle: 'none'});
+    expect(none['--fluent-read-video-subtitle-text-stroke']).toBe('0');
+    expect(none['--fluent-read-video-subtitle-text-shadow']).toBe('none');
+    const noBackground = getVideoSubtitleAppearanceCssVars({backgroundVisible: false, backgroundOpacity: 72});
+    expect(noBackground).toMatchObject({
+      '--fluent-read-video-subtitle-background': 'transparent',
+      '--fluent-read-video-subtitle-border': 'transparent',
+      '--fluent-read-video-subtitle-shadow': 'none',
+      '--fluent-read-video-subtitle-backdrop-filter': 'none',
+    });
+    expect(VIDEO_SUBTITLE_SKINS.find(item => item.id === 'minimal')?.shadow).toBe('none');
+    expect(getVideoSubtitleAppearanceCssVars({skin: 'minimal'})['--fluent-read-video-subtitle-shadow']).toBe('none');
+    expect(getVideoSubtitleAppearanceCssVars({skin: 'classic', backgroundOpacity: 0})['--fluent-read-video-subtitle-shadow']).toBe('none');
+    expect(getVideoSubtitleAppearanceCssVars({skin: 'classic', backgroundOpacity: 56})['--fluent-read-video-subtitle-shadow']).not.toBe('none');
+    expect(normalizeVideoSubtitleAppearance({backgroundVisible: 'false'}).backgroundVisible).toBe(true);
+    expect(normalizeVideoSubtitleAppearance({outlineStyle: 'invalid', outlineWidth: 99, outlineColor: 'url(javascript:alert(1))'}))
+      .toMatchObject({outlineStyle: 'skin', outlineWidth: 4, outlineColor: '#000000'});
   });
 
   it('keeps video source language separate from the webpage language during normalization', () => {
@@ -223,6 +278,33 @@ describe('video subtitle appearance contract', () => {
     expect(fitVideoSubtitleFontSize(32, 1, apply, () => applied * 3, 0)).toBe(8);
     expect(fitVideoSubtitleFontSize(13, 12.345, apply, () => applied, 12.345)).toBeGreaterThanOrEqual(12.345);
     expect(applied).toBeGreaterThanOrEqual(12.345);
+  });
+
+  it('字号适配在目标对象与几何签名一致时直接复用缓存，变化或测量失败时不误用旧值', () => {
+    const target = {};
+    let applied = 0;
+    const apply = vi.fn((size: number) => {applied = size;});
+    const measure = vi.fn(() => applied * 4 + 16);
+    const first = fitVideoSubtitleFontSize(100, 120, apply, measure, 8, {target, key: 'k1'});
+    expect(measure.mock.calls.length).toBeGreaterThan(1);
+    measure.mockClear(); apply.mockClear();
+    expect(fitVideoSubtitleFontSize(100, 120, apply, measure, 8, {target, key: 'k1'})).toBe(first);
+    expect(measure).not.toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledExactlyOnceWith(first);
+    // 签名变化时重新测量；下界溢出与直接容纳分支均正确缓存。
+    expect(fitVideoSubtitleFontSize(100, 10, apply, measure, 12, {target, key: 'k2'})).toBe(12);
+    measure.mockClear();
+    expect(fitVideoSubtitleFontSize(100, 10, apply, measure, 12, {target, key: 'k2'})).toBe(12);
+    expect(measure).not.toHaveBeenCalled();
+    expect(fitVideoSubtitleFontSize(16, 500, apply, measure, 8, {target, key: 'k3'})).toBe(16);
+    measure.mockClear();
+    expect(fitVideoSubtitleFontSize(16, 500, apply, measure, 8, {target, key: 'k3'})).toBe(16);
+    expect(measure).not.toHaveBeenCalled();
+    // 测量返回 NaN 时不写入缓存，后续恢复有效测量可正常计算。
+    const flaky = vi.fn(() => Number.NaN);
+    expect(fitVideoSubtitleFontSize(100, 120, apply, flaky, 8, {target, key: 'k4'})).toBe(100);
+    expect(fitVideoSubtitleFontSize(100, 120, apply, measure, 8, {target, key: 'k4'})).toBe(first);
+    expect(measure).toHaveBeenCalled();
   });
 
 });

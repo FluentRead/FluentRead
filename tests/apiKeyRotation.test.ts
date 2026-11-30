@@ -332,4 +332,24 @@ describe('multi-key request orchestration', () => {
         await expect(run(config(), 'demo', operation)).resolves.toBe('ok');
         expect(operation).toHaveBeenCalledTimes(2);
     });
+
+    it('stops rotating without boosting weight when shouldRotate returns false', async () => {
+        const used: string[] = [];
+        const operation = vi.fn(async (selected: ReturnType<typeof config>) => {
+            used.push(selected.token.demo);
+            throw new Error('Failed to fetch');
+        });
+        await expect(run(config(), 'demo', operation, {shouldRotate: () => false})).rejects.toThrow('Failed to fetch');
+        expect(used).toEqual([first]);
+        expect(operation).toHaveBeenCalledTimes(1);
+        // 后续请求因失败 Key 权重被惩罚（而非被加权），应优先选用其他健康 Key。
+        const nextUsed: string[] = [];
+        for (let index = 0; index < 3; index += 1) {
+            await run(config(), 'demo', async selected => {
+                nextUsed.push(selected.token.demo);
+                return 'ok';
+            });
+        }
+        expect(nextUsed[0]).not.toBe(first);
+    });
 });

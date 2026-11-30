@@ -1,15 +1,31 @@
 [
   {
     "id": "openai-community",
-    "name": "OpenAI 社区帖子标题",
+    "name": "OpenAI 社区阅读区",
     "match": {"hosts": ["community.openai.com"]},
     "allScopes": true,
     "mode": "augment",
+    "exclude": [
+      ".d-header",
+      ".sidebar-container",
+      ".list-controls",
+      ".topic-list > thead",
+      ".badge-category__wrapper",
+      ".badge-wrapper",
+      ".topic-list-item :is(.link-bottom-line, .topic-item-stats)",
+      ".topic-list-item > :is(td.posters, td.posts, td.replies, td.views, td.activity)",
+      "body.crawler .topic-list-item > td:last-child:not(.main-link)"
+    ],
     "content": [
       {
-        "css": [".topic-list-item .link-top-line"],
+        "css": [".topic-list-item .link-top-line", ".topic-list-item .main-link > a.raw-topic-link"],
         "resolve": "closest",
         "key": "openai-community:topic-title"
+      },
+      {
+        "css": [".topic-list-item .topic-excerpt", ".topic-list-item p.excerpt"],
+        "resolve": "closest",
+        "key": "openai-community:topic-excerpt"
       }
     ]
   },
@@ -78,6 +94,53 @@
     ]
   },
   {
+    "id": "twitch-live-chat",
+    "name": "Twitch 直播聊天与侧边栏",
+    "match": {"hosts": ["twitch.tv", "www.twitch.tv"]},
+    "mode": "augment",
+    "content": [
+      {
+        "css": [
+          ".chat-scrollable-area__message-container [data-a-target=\"chat-line-message-body\"]",
+          ".chat-scrollable-area__message-container .chat-line__message span[data-a-target=\"chat-message-text\"]:not([data-a-target=\"chat-line-message-body\"] *)",
+          "[data-test-selector=\"chat-room-component-layout\"] [data-a-target=\"chat-line-message-body\"]",
+          "[data-test-selector=\"chat-room-component-layout\"] span[data-a-target=\"chat-message-text\"]:not([data-a-target=\"chat-line-message-body\"] *)",
+          ".stream-chat [data-a-target=\"chat-line-message-body\"]",
+          ".stream-chat span[data-a-target=\"chat-message-text\"]:not([data-a-target=\"chat-line-message-body\"] *)",
+          ".video-chat__message-list-wrapper [data-a-target=\"chat-line-message-body\"]",
+          ".video-chat__message-list-wrapper [data-a-target=\"chat-message-text\"]:not([data-a-target=\"chat-line-message-body\"] *)"
+        ],
+        "resolve": "closest",
+        "key": "twitch-live-chat:message"
+      },
+      {
+        "css": [
+          ".chat-line__message-container p[title] > span[dir=\"auto\"]:not(:first-of-type)"
+        ],
+        "resolve": "closest",
+        "key": "twitch-live-chat:reply-preview"
+      },
+      {
+        "css": [
+          ".side-nav-card__title [data-a-target=\"side-nav-title\"]",
+          "[data-a-target=\"side-nav-bar\"] [data-a-target=\"side-nav-title\"]"
+        ],
+        "resolve": "closest",
+        "key": "twitch-live-chat:sidebar-channel-name"
+      }
+    ],
+    "protect": [
+      ".chat-line__message .mention-fragment",
+      ".chat-line__message [data-a-target=\"chat-message-mention\"]"
+    ],
+    "omit": [
+      "[data-a-target=\"side-nav-title\"] .intl-login",
+      ".side-nav-card__title .intl-login",
+      ".chat-line__message--emote-button",
+      "[data-a-target=\"emote-name\"]"
+    ]
+  },
+  {
     "id": "bilibili",
     "name": "哔哩哔哩",
     "match": {
@@ -93,6 +156,20 @@
       "bili-comment-thread-renderer",
       "bili-comment-renderer",
       "bili-rich-text"
+    ]
+  },
+  {
+    "id": "github-repository-identity",
+    "name": "GitHub 用户名与仓库名",
+    "allScopes": true,
+    "match": {"hosts": ["github.com"]},
+    "priority": 600,
+    "mode": "augment",
+    "watchIgnore": [
+      "a[href]:is(header nav[data-component=Breadcrumbs] [data-component=\"Breadcrumbs.Item\"],main [data-listview-component=items-list] [data-testid=author-filter-link]):not(.markdown-body,.markdown-body *)"
+    ],
+    "omit": [
+      "a[href]:is(header nav[data-component=Breadcrumbs] [data-component=\"Breadcrumbs.Item\"],main [data-listview-component=items-list] [data-testid=author-filter-link]):not(.markdown-body,.markdown-body *)"
     ]
   },
   {
@@ -250,6 +327,7 @@
     ],
     "watchIgnore": [
       "[class*=\"PullsListItem-module__description__\"]",
+      "main:has([data-target=\"react-app.reactRoot\"] > meta[name=\"react-app-name\"][content=\"pull-requests\"]) header[data-component=\"PageLayout.Header\"] h1[data-testid=\"header-title\"]:not(.markdown-body,.markdown-body *)",
       "main [data-listview-component=\"items-list\"] > li:has([data-testid=\"listitem-title-link\"]) [data-testid=\"timestamp-container\"]:not(.markdown-body):not(.markdown-body *):not([data-testid=\"listitem-title-link\"] *):not(:has([data-testid=\"listitem-title-link\"]))",
       "[data-testid=\"issue-labels\"]",
       "span[class*=\"IssueLabel\"]",
@@ -283,6 +361,7 @@
       "[data-listview-item-visibility-label=\"true\"]"
     ],
     "omit": [
+      "main:has([data-target=\"react-app.reactRoot\"] > meta[name=\"react-app-name\"][content=\"pull-requests\"]) header[data-component=\"PageLayout.Header\"] h1[data-testid=\"header-title\"]:not(.markdown-body,.markdown-body *)",
       "main [data-listview-component=\"items-list\"] > li:has([data-testid=\"listitem-title-link\"]) [data-testid=\"timestamp-container\"]:not(.markdown-body):not(.markdown-body *):not([data-testid=\"listitem-title-link\"] *):not(:has([data-testid=\"listitem-title-link\"]))",
       "[class*=\"ReposListItem-module__TopicsList\"]",
       "[data-listview-component=\"items-list\"] [class*=\"TopicsList__\"]",
@@ -313,7 +392,8 @@
       {
         "css": [
           "[data-testid=\"UserDescription\"]",
-          "aside section > div > div > div > div.items-center.justify-between + div.line-clamp-4:not([role])"
+          "aside section > div > div > div > div.items-center.justify-between + div.line-clamp-4:not([role])",
+          "aside section div.items-center.justify-between + div[dir=\"auto\"].line-clamp-3:not([role])"
         ],
         "key": "x-user-description",
         "resolve": "closest"
@@ -342,6 +422,76 @@
     ],
     "watchIgnore": [
       "main article span:has(+ span > a.x-link[href^=\"/\"]:not([href^=\"//\"]) > span.text-secondary.line-clamp-1) > a.x-link[href^=\"/\"]:not([href^=\"//\"]) > div.text-body.font-bold.line-clamp-1:not([dir=\"auto\"] *)"
+    ]
+  },
+  {
+    "id": "x-post-expand-control",
+    "name": "X 帖子展开控件",
+    "allScopes": true,
+    "match": {
+      "hosts": [
+        "*.x.com",
+        "*.twitter.com"
+      ]
+    },
+    "priority": 410,
+    "mode": "augment",
+    "omit": [
+      "article [data-testid=\"tweet-text-show-more-link\"]",
+      "article div[dir=\"auto\"] button",
+      "article div[dir=\"auto\"] [role=\"button\"]",
+      "article div[dir=\"auto\"] + button.text-brand"
+    ]
+  },
+  {
+    "id": "x-protected-chrome",
+    "name": "X 侧边栏、用户名与关键界面保护",
+    "allScopes": true,
+    "match": {
+      "hosts": [
+        "*.x.com",
+        "*.twitter.com"
+      ]
+    },
+    "priority": 415,
+    "mode": "augment",
+    "protect": [
+      "time",
+      "[role=\"progressbar\"]",
+      "[data-testid=\"app-bar-back\"]",
+      "article span:has(~ span > a[href^=\"/\"]:not([href^=\"//\"]) > span.text-secondary) > a[href^=\"/\"]:not([href^=\"//\"]) > div.font-bold:not([dir=\"auto\"] *)"
+    ],
+    "exclude": [
+      "header[role=\"banner\"]",
+      "[data-rail-overflow]",
+      "div:has(> [data-rail-overflow])",
+      "nav",
+      "[data-testid=\"BottomBar\"]",
+      "[data-slot=\"xds-dock\"]",
+      "[data-top-chrome]",
+      "main > aside",
+      "[role=\"status\"][aria-label]",
+      "[data-testid=\"tweetTextarea_0\"]",
+      "[data-testid=\"DMComposerTextInput\"]",
+      "[data-testid=\"SearchBox_Search_Input\"]",
+      "form[role=\"search\"]",
+      "[role=\"search\"]",
+      "[data-testid=\"User-Name\"]",
+      "[data-testid=\"UserName\"]",
+      "[data-testid=\"socialContext\"]",
+      "[data-testid=\"trend\"]",
+      "[data-testid=\"tweet-translate-button\"]",
+      "[data-testid=\"reply\"]",
+      "[data-testid=\"retweet\"]",
+      "[data-testid=\"like\"]",
+      "[data-testid=\"bookmark\"]",
+      "article div:has(> [data-engagement-action=\"reply\"]):has(> [data-engagement-action=\"retweet\"]):has(> [data-engagement-action=\"like\"])",
+      "article [data-slot=\"xds-menu-trigger\"]",
+      "article div:has(> span > svg[data-icon=\"icon-logo-grok\"])",
+      "article div:has(> span > svg[data-icon=\"icon-grok-logo\"])",
+      "article div:has(> svg[data-icon=\"icon-logo-grok\"])",
+      "article div:has(> svg[data-icon=\"icon-grok-logo\"])",
+      "article div:has(> video) > [data-slot=\"xds-context-menu-trigger\"] span:has(> span > .x-avatar > img[alt^=\"@\"]) > div > span > div.text-white.line-clamp-1:not([dir=\"auto\"]):not([dir=\"auto\"] *)"
     ]
   },
   {

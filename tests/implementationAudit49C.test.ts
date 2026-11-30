@@ -196,7 +196,7 @@ function authFixture() {
     const identity = {getAuthToken: vi.fn(async () => ({token: 'token-A', grantedScopes: [...GOOGLE_DRIVE_SCOPES]})),
         removeCachedAuthToken: vi.fn(async (_details: {token: string}) => undefined), clearAllCachedAuthTokens: vi.fn(async () => undefined)};
     const fetcher = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({user: {permissionId: 'A'}})));
-    const authPorts: DriveAuthPorts = {userAgent: () => 'Chrome/142.0', identity, fetch: fetcher,
+    const authPorts: DriveAuthPorts = {userAgent: () => 'Chrome/142.0', userAgentData: () => ({brands: [{brand: 'Google Chrome'}], mobile: false}), identity, fetch: fetcher,
         runtime: {id: GOOGLE_DRIVE_EXTENSION_ID, getManifest: () => ({oauth2: {client_id: GOOGLE_DRIVE_DEFAULT_CLIENT_ID, scopes: [...GOOGLE_DRIVE_SCOPES]}})}};
     return {identity, fetcher, auth: createDriveAuth(authPorts)};
 }
@@ -677,7 +677,7 @@ describe('video settings real template recovery boundaries', () => {
         });
         const {host} = await mount(VideoLocalModelSettings, {config: normalizeConfig({videoTranslationEnabled: true})});
         expect(host.querySelector('.video-ai-cache-panel [role="alert"]')!.textContent).toContain('无法读取已识别字幕缓存');
-        expect(host.querySelector('.video-ai-cache-status')!.textContent).toContain('读取失败');
+        expect(host.querySelector('.video-ai-cache-panel .video-ai-cache-status')!.textContent).toContain('读取失败');
     });
     it.each(['empty', 'Error', 'non-Error', 'reported'])('preserves visible cache entries and allows retry after %s clear failure', async mode => {
         installReplies(async () => {
@@ -862,7 +862,7 @@ describe('audit49C followup1 cross-model convergence through public handlers and
         const current = state as {config: Config};
         const requests = ports.send.mock.calls.length;
         expect(host.querySelector('.video-model-source-links')).toBeNull(); expect(host.querySelector('[data-video-model-source]')).toBeNull();
-        expect([...host.querySelectorAll('input[type="radio"]')].map(input => input.getAttribute('value'))).toEqual(['tiny', 'base', 'small']);
+        expect([...host.querySelectorAll('.video-model-list input[type="radio"]')].map(input => input.getAttribute('value'))).toEqual(['tiny', 'base', 'small']);
         let bubbled = 0; host.addEventListener('click', () => bubbled++);
         videoCard(host, 'base').dispatchEvent(new Event('click', {bubbles: true})); await settle();
         expect(current.config.videoLocalModel).toBe('base'); expect(ports.send).toHaveBeenCalledTimes(requests); expect(bubbled).toBe(1);

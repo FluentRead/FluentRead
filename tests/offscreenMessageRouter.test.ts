@@ -169,6 +169,18 @@ describe('Offscreen 消息静态路由', () => {
         expect(mocks.play).toHaveBeenLastCalledWith(admittedGoogle);
     });
 
+    it('共享模型迁移明确处理未启用、缺失能力、成功和文件失败', async () => {
+        const request = {type: 'VIDEO_AI_SHARE_MODEL', model: 'tiny'};
+        expect((await dispatch(request)).response).toMatchObject({success: false});
+        const videoAi = {transcribe: vi.fn(), prepare: vi.fn(), cancel: vi.fn(), shareModel: vi.fn(async () => undefined)};
+        const handler = createOffscreenMessageListener({...mocks, ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek}, videoAi});
+        expect((await dispatch(request, handler)).response).toEqual({success: true});
+        expect(videoAi.shareModel).toHaveBeenCalledWith({type: 'VIDEO_AI_SHARE_MODEL', target: 'offscreen', model: 'tiny'});
+        videoAi.shareModel.mockRejectedValueOnce(new Error('disk disconnected'));
+        expect((await dispatch(request, handler)).response).toEqual({success: false, error: 'disk disconnected'});
+        const withoutShare = createOffscreenMessageListener({...mocks, ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek}, videoAi: {...videoAi, shareModel: undefined}});
+        expect((await dispatch(request, withoutShare)).response).toEqual({success: false, error: '共享模型迁移不可用'});
+    });
     it('视频 AI 接收端复用消息通道，并隔离未启用、失败与非法结果', async () => {
         for (const type of ['VIDEO_AI_TRANSCRIBE', 'VIDEO_AI_PREPARE']) {
             expect((await dispatch({type})).response).toMatchObject({success: false});
@@ -227,6 +239,9 @@ describe('Offscreen 消息静态路由', () => {
         mocks.translate.mockRejectedValueOnce(unavailable);
         await expect(dispatch({type: 'CHROME_TRANSLATE_OFFSCREEN', requestId: 'model-1', data: {}}))
             .resolves.toMatchObject({response: {success: false, errorCode: 'model-unavailable', errorName: 'ChromeModelUnavailableError'}});
+        mocks.translate.mockRejectedValueOnce(Object.assign(new Error('API unavailable'), {name: 'BrowserTranslationApiUnavailableError'}));
+        await expect(dispatch({type: 'CHROME_TRANSLATE_OFFSCREEN', requestId: 'api-1', data: {}}))
+            .resolves.toMatchObject({response: {success: false, errorCode: 'api-unavailable', errorName: 'BrowserTranslationApiUnavailableError'}});
     });
 
     it('取消 active Chrome 翻译会立即响应一次，迟到结果不会再次提交', async () => {
@@ -313,13 +328,36 @@ describe('Offscreen 消息静态路由', () => {
         expect(mocks.translateImage).not.toHaveBeenCalled();
     });
 
+    it.each([undefined,{x:8,y:12,width:100,height:90},null,0,false])('viewport只在第八参数透传，异常空值留给实际绘制端校验 %#',async mangaViewport=>{
+        await expect(dispatch({type:'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',image:'data:image/png,x',sourceLanguage:'en',
+            requestId:'viewport-router',mangaViewport})).resolves.toMatchObject({response:{success:true}});
+        expect(mocks.translateImage).toHaveBeenCalledOnce();
+        expect(mocks.translateImage).toHaveBeenCalledWith('data:image/png,x','en','',expect.any(AbortSignal),'viewport-router',false,'paddle',...(mangaViewport===undefined?[]:[mangaViewport]));
+        expect(mocks.translateImage.mock.calls[0]).toHaveLength(mangaViewport===undefined?7:8);
+    });
+
+    it.each(['auto', 'cpu'] as const)('后端 %s 向运行时第九参数透传，不改变可选 viewport', async inferenceBackend => {
+        const message = {type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', image: 'data:image/png,x', sourceLanguage: 'en', requestId: 'cpu-router', inferenceBackend};
+        await dispatch(message);
+        expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x', 'en', '', expect.any(AbortSignal), 'cpu-router', false, 'paddle', undefined, inferenceBackend);
+        const viewport = {x: 0, y: 0, width: 100, height: 100};
+        await dispatch({...message, manga: true, mangaViewport: viewport});
+        expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x', 'en', '', expect.any(AbortSignal), 'cpu-router', true, 'paddle', viewport, inferenceBackend);
+        const calls = mocks.translateImage.mock.calls.length;
+        for (const invalid of [null, '', 'gpu', 1, {}]) {
+            const result = await dispatch({...message, inferenceBackend: invalid});
+            expect(result.response).toMatchObject({success: false, error: '图片处理后端无效'});
+        }
+        expect(mocks.translateImage).toHaveBeenCalledTimes(calls);
+    });
+
     it('单图识别方式只能使用明确枚举，不接受任意引擎或隐式漫画模式', async () => {
         const message={type:'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',image:'data:image/png,x',sourceLanguage:'en',ocrEngine:'paddle'};
         await dispatch(message);
         expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,'paddle');
         for(const ocrEngine of ['unknown',null,{},true])expect((await dispatch({...message,ocrEngine})).response).toMatchObject({success:false,error:'图片识别方式无效'});
         await dispatch({...message,ocrEngine:'tesseract'});
-        expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,'tesseract');
+        expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.any(String),false,'paddle');
     });
 
     it('图片本地模型错误在 Offscreen 路由保留稳定原因', async () => {
@@ -340,14 +378,14 @@ describe('Offscreen 消息静态路由', () => {
             image: 'data:image/png,image', sourceLanguage: 'en',
         })).resolves.toEqual({handled: true, response: {success: true, image: 'translated', lines: []}});
         expect(mocks.translateImage).toHaveBeenCalledWith(
-            'data:image/png,image', 'en', '', expect.any(AbortSignal), 'image-translate-1', false, 'tesseract',
+            'data:image/png,image', 'en', '', expect.any(AbortSignal), 'image-translate-1', false, 'paddle',
         );
         await dispatch({
             type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', requestId: 'image-translate-2',
             image: 'data:image/png,image', sourceLanguage: 'en', title: 'Page',
         });
         expect(mocks.translateImage).toHaveBeenLastCalledWith(
-            'data:image/png,image', 'en', 'Page', expect.any(AbortSignal), 'image-translate-2', false, 'tesseract',
+            'data:image/png,image', 'en', 'Page', expect.any(AbortSignal), 'image-translate-2', false, 'paddle',
         );
 
         expect((await dispatch({
@@ -394,7 +432,7 @@ describe('Offscreen 消息静态路由', () => {
         const handler=createOffscreenMessageListener({translate:mocks.translate,ttsPlayer:{play:mocks.play,stop:mocks.stop,seek:mocks.seek},fetchImage:mocks.fetchImage,
             translateImage:mocks.translateImage,translateArea:mocks.translateArea,downloadOcrLanguages:mocks.downloadOcrLanguages,mangaModelStatus:status,removeMangaModels:remove});
         const image={type:'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',image:'data:image/png,x',sourceLanguage:'en',manga:true};
-        await dispatch(image,handler);expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.stringMatching(/^legacy-image-/),true,'tesseract');
+        await dispatch(image,handler);expect(mocks.translateImage).toHaveBeenLastCalledWith('data:image/png,x','en','',expect.any(AbortSignal),expect.stringMatching(/^legacy-image-/),true,'paddle');
         expect((await dispatch({...image,manga:'true'},handler)).response).toMatchObject({success:false});
         expect((await dispatch({type:'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN'},handler)).response).toEqual({success:true,ready:true,bytes:123,inpaintingReady:false});
         expect((await dispatch({type:'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN'},listener)).response).toEqual({success:false,error:'漫画识别模型管理不可用'});

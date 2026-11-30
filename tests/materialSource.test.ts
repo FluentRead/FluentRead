@@ -12,6 +12,7 @@ import {locateMaterialParagraph, mountMaterialContent} from '@/src/features/voca
 import {beginMaterialCapture, completeMaterialCapture} from '@/src/features/vocabulary/materialCapture';
 import type {MaterialRecord} from '@/src/features/vocabulary/materialProtocol';
 import {getVideoLearningSource} from '@/src/features/video-subtitle/content/public';
+import {normalizeMaterialSource} from '@/src/features/vocabulary/materialModel';
 import {sanitizeVocabularyVideoUrl} from '@/src/features/vocabulary/source';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
@@ -49,6 +50,42 @@ beforeEach(() => {vi.useFakeTimers(); ports.config.uiLanguage = 'zh-CN'; ports.r
 afterEach(() => {dispose.splice(0).forEach(stop => stop()); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();});
 
 describe('材料来源与继续阅读', () => {
+    it('不会保存无效媒体时间，视频滚动和卸载后的迟到写入均遵守归属',async()=>{
+        const {document,window}=dom('<video></video>','https://example.com/video?__fluentread_material=material-1'),video=document.querySelector('video')!;
+        Object.defineProperties(video,{currentTime:{value:NaN,writable:true},duration:{value:100},readyState:{value:1}});video.pause=vi.fn();
+        ports.resolve.mockResolvedValue(record({kind:'video',identityKey:normalizeMaterialSource({kind:'video',url:'https://example.com/video'}).identityKey,source:{kind:'video',url:'https://example.com/video'},locator:undefined}));
+        const controller=new AbortController();dispose.push(mountMaterialContent(document,controller.signal,()=>true));await tick();
+        document.dispatchEvent(new window.Event('scroll'));await vi.advanceTimersByTimeAsync(6000);expect(ports.capture).not.toHaveBeenCalled();
+        let finish!:(value:MaterialRecord)=>void;ports.capture.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));video.currentTime=25;
+        window.dispatchEvent(new window.Event('pagehide'));await tick();expect(ports.capture).toHaveBeenCalledOnce();
+        controller.abort();finish(record());await tick();expect(document.querySelector('[role="status"]')).toBeNull();
+    });
+    it('显式收藏后的后台读取失败不会显示继续阅读专用的失败提示',async()=>{
+        const {document,window}=dom('<p>Original paragraph</p>');ports.resolve.mockResolvedValueOnce(record({locator:undefined}));
+        dispose.push(mountMaterialContent(document,new AbortController().signal,()=>true));await tick();ports.resolve.mockRejectedValueOnce(Error('captured material unavailable'));
+        document.dispatchEvent(new window.CustomEvent('fluentread-material-captured',{detail:'new-material'}));await tick();
+        expect(document.querySelector('[role="status"]')).toBeNull();expect(ports.capture).not.toHaveBeenCalled();
+    });
+    it('keeps a saved locator recoverable when the paragraph scanning port rejects', async () => {
+        const {document}=dom('<p>unique original sentence</p>');ports.resolve.mockResolvedValue(record());
+        const scan=vi.spyOn(paragraphScanner,'scanMaterialParagraphs').mockRejectedValueOnce(new Error('layout projection unavailable'));
+        dispose.push(mountMaterialContent(document,new AbortController().signal,()=>true));await tick();
+        expect(scan).toHaveBeenCalledOnce();expect(document.querySelector('p')!.scrollIntoView).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(8000);expect(document.body.textContent).toContain('暂时未能确认原文位置');
+        expect(ports.capture).not.toHaveBeenCalled();
+    });
+    it('does not overwrite the saved reading position after a failed viewport scan and retries on later reading input', async () => {
+        const {document,window}=dom('<p>Current viewport original paragraph.</p>');ports.resolve.mockResolvedValue(record({locator:undefined}));
+        const scan=vi.spyOn(paragraphScanner,'scanMaterialParagraphs').mockImplementationOnce(async(_doc,_request,options)=>{
+            expect(options?.isCurrent?.()).toBe(true);throw new Error('viewport projection unavailable');
+        });
+        dispose.push(mountMaterialContent(document,new AbortController().signal,()=>true));await tick();
+        readingInput(document,window);document.dispatchEvent(new window.Event('scroll'));await vi.advanceTimersByTimeAsync(1201);
+        expect(scan).toHaveBeenCalledOnce();expect(ports.capture).not.toHaveBeenCalled();
+        scan.mockResolvedValueOnce({status:'matched',locator:{kind:'text',quote:'Current viewport original paragraph.'},metrics:{} as never});
+        readingInput(document,window);document.dispatchEvent(new window.Event('scroll'));await vi.advanceTimersByTimeAsync(1201);
+        expect(ports.capture).toHaveBeenCalledWith(expect.objectContaining({positionOnly:true,locator:{kind:'text',quote:'Current viewport original paragraph.'}}));
+    });
     it('空来源、文件页与缺少公共文档地址均提供恢复操作', () => {
         expect(materialResumeLink(record({source: {kind: 'article'}})).href).toBeUndefined();
         expect(materialResumeLink(record({source: {kind: 'article', url: 'file:///private/a.txt'}})).recovery).toContain('来源地址');
@@ -142,6 +179,38 @@ describe('材料来源与继续阅读', () => {
         dispose.push(mountMaterialContent(document, new AbortController().signal, () => true)); await tick();
         expect(location.search).toBe('?id=1'); expect(document.querySelector('p')!.scrollIntoView).toHaveBeenCalledOnce();
     });
+    it('binds wheel input to the page root only during article reading and releases it on route change', async () => {
+        const {document, window, location} = dom('<p>Article</p><video></video>', 'https://example.com/read?id=1');
+        const root = document.documentElement;
+        const addDocumentListener = vi.spyOn(document, 'addEventListener');
+        const addRootListener = vi.spyOn(root, 'addEventListener');
+        const removeRootListener = vi.spyOn(root, 'removeEventListener');
+        const controller = new AbortController();
+        dispose.push(mountMaterialContent(document, controller.signal, () => true));
+        window.dispatchEvent(new window.Event('popstate'));
+        expect(addDocumentListener.mock.calls.some(([type]) => type === 'wheel')).toBe(false);
+        expect(addRootListener.mock.calls.some(([type]) => type === 'wheel')).toBe(false);
+
+        const capture = () => document.dispatchEvent(new window.CustomEvent('fluentread-material-captured', {detail: 'material-1'}));
+        ports.resolve.mockResolvedValueOnce(record({kind: 'video', locator: undefined}));
+        capture(); await tick();
+        expect(addRootListener.mock.calls.some(([type]) => type === 'wheel')).toBe(false);
+
+        ports.resolve.mockResolvedValue(record({locator: undefined}));
+        capture(); await tick();
+        const registration = addRootListener.mock.calls.find(([type]) => type === 'wheel');
+        expect(registration).toEqual(['wheel', expect.any(Function), {capture: true, passive: true}]);
+        location.hash = '#details';
+        window.dispatchEvent(new window.Event('hashchange'));
+        expect(removeRootListener).not.toHaveBeenCalled();
+        location.pathname = '/other';
+        window.dispatchEvent(new window.Event('popstate'));
+        expect(removeRootListener).toHaveBeenCalledWith('wheel', registration![1], true);
+
+        capture(); await tick();
+        controller.abort();
+        expect(removeRootListener.mock.calls.filter(([type]) => type === 'wheel')).toHaveLength(2);
+    });
     it('位置无法匹配有明确恢复说明；不存在的材料立即提示', async () => {
         const {document, location, window} = dom('<p>new content</p>'); ports.resolve.mockResolvedValue(record());
         dispose.push(mountMaterialContent(document, new AbortController().signal, () => true)); await tick(); await vi.advanceTimersByTimeAsync(8000);
@@ -181,9 +250,9 @@ describe('材料来源与继续阅读', () => {
         expect(notice.querySelector('button')?.textContent).toBe('Close');
         notice.querySelector('button')!.click(); expect(document.querySelector('[role="status"]')).toBeNull();
     });
-    it('取消挂载后忽略迟到读取与错误，不插入恢复提示', async () => {
-        const {document} = dom(''); let resolve!: (value: MaterialRecord) => void; ports.resolve.mockReturnValue(new Promise(done => {resolve = done;}));
-        const controller = new AbortController(); mountMaterialContent(document, controller.signal, () => true); controller.abort(); resolve(record()); await tick(); await vi.advanceTimersByTimeAsync(9000);
+    it.each(['success','failure'])('取消挂载后忽略迟到读取的%s，不插入恢复提示', async outcome => {
+        const {document} = dom(''); let resolve!: (value: MaterialRecord) => void,reject!:(error:Error)=>void; ports.resolve.mockReturnValue(new Promise((done,fail) => {resolve = done;reject=fail;}));
+        const controller = new AbortController(); mountMaterialContent(document, controller.signal, () => true); controller.abort();if(outcome==='success')resolve(record());else reject(Error('late read failure'));await tick(); await vi.advanceTimersByTimeAsync(9000);
         expect(document.querySelector('[role="status"]')).toBeNull();
     });
     it('禁用页面、启动前已取消以及读取错误不会留下监听提示，错误提示可关闭', async () => {
@@ -480,13 +549,35 @@ describe('材料来源与继续阅读', () => {
         expect(document.querySelector('[role="status"]')).toBeNull(); expect(ports.capture).not.toHaveBeenCalled();
     });
     it('通用播放器坏来源或已改成专用平台时拒绝复用，空媒体页不猜测', async () => {
-        for (const source of [{kind: 'video' as const}, {kind: 'video' as const, url: 'bad url'}, {kind: 'video' as const, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'}]) {
+        for (const source of [{kind: 'video' as const}, {kind: 'video' as const, url: 'bad url'}, {kind: 'video' as const, url: 'file:///media/local.mp4'}, {kind: 'video' as const, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'}]) {
             const {document} = dom('<video></video>', 'https://example.com/video?__fluentread_material=material-1'); const video = document.querySelector('video')!;
             Object.defineProperties(video, {readyState: {value: 1}, duration: {value: 100}, currentTime: {value: 0, writable: true}}); video.pause = vi.fn();
             ports.resolve.mockResolvedValue(record({kind: 'video', identityKey: 'video:https://example.com/video', source, locator: {kind: 'video'}}));
             dispose.push(mountMaterialContent(document, new AbortController().signal, () => true)); await tick();
             if (source.url) expect(video.pause).not.toHaveBeenCalled();
         }
+    });
+    it('X 多媒体帖子缺少明确视频来源时不猜测恢复或保存位置', async () => {
+        const {document, window} = dom('<article><a href="/user/status/123">date</a><video></video><video></video></article>', 'https://x.com/home?__fluentread_material=material-1');
+        const videos = Array.from(document.querySelectorAll('video'));
+        for (const video of videos) {
+            Object.defineProperties(video, {readyState: {value: 1}, duration: {value: 100}, currentTime: {value: 20}}); video.pause = vi.fn();
+        }
+        ports.resolve.mockResolvedValue(record({kind: 'video', identityKey: 'video:x:123', source: {kind: 'video', url: 'https://x.com/user/status/123'}, locator: {kind: 'video', startMs: 5000}}));
+        dispose.push(mountMaterialContent(document, new AbortController().signal, () => true)); await tick();
+        window.dispatchEvent(new window.Event('pagehide')); await tick();
+        for (const video of videos) expect(video.pause).not.toHaveBeenCalled();
+        expect(ports.capture).not.toHaveBeenCalled();
+    });
+    it.each([2, 3])('通用媒体保留 SPA 路由并核对材料课程 %s 的位置归属', async lesson => {
+        const {document} = dom('<video></video>', 'https://example.com/course?__fluentread_material=material-1#/lesson/2');
+        const video = document.querySelector('video')!;
+        Object.defineProperties(video, {readyState: {value: 1}, duration: {value: 100}, currentTime: {value: 0, writable: true}}); video.pause = vi.fn();
+        const source = {kind: 'video' as const, url: `https://example.com/course#/lesson/${lesson}`};
+        ports.resolve.mockResolvedValue(record({kind: 'video', identityKey: normalizeMaterialSource(source).identityKey, source, locator: {kind: 'video', startMs: 12000}}));
+        dispose.push(mountMaterialContent(document, new AbortController().signal, () => true)); await tick();
+        expect(video.pause).toHaveBeenCalledTimes(lesson === 2 ? 1 : 0); expect(video.currentTime).toBe(lesson === 2 ? 12 : 0);
+        expect(getVideoLearningSource(video, new URL('https://reader:password@example.com/course#/lesson/2'), document).sourceUrl).toBe('https://example.com/course#/lesson/2');
     });
     it('刷新仅用当前标签页的材料标识重新核对来源，归档或清空后删除标识', async () => {
         const {document, window} = dom('<p>unique original sentence</p>'); const values = new Map<string, string>();

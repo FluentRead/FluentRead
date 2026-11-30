@@ -97,14 +97,14 @@ describe('free Chinese web providers', () => {
         });
         it('真实准备、adapter 和恢复链允许 emoji 标记后直接出现英文译文', async () => {
             const current = createTranslationProviderConfigSnapshot(providerConfigFixture({from: 'zh-Hans', to: 'en'}));
-            const packet = prepareGlossaryRequest({origin: '🙂猫'}, current);
+            const packet = prepareGlossaryRequest({origin: '看🙂猫'}, current);
             const prepared = String(packet.message.origin);
-            const translated = prepared.replace('猫', 'cat');
-            expect(prepared).toMatch(/^__FRTERM_[a-f0-9]{12}_0__猫$/u);
+            const translated = prepared.replace('看', 'see ').replace('猫', 'cat');
+            expect(prepared).toMatch(/^看__FRTERM_[a-f0-9]{12}_0__猫$/u);
             fetchMock.mockResolvedValueOnce(Response.json({fanyi: {type: 'zh-chs2en', tran: translated}}));
             const result = await translateFreeChineseWebText('youdaoFree', prepared, 'zh-Hans', 'en');
             expect(result).toBe(translated);
-            expect(packet.restore(result)).toBe('🙂cat');
+            expect(packet.restore(result)).toBe('see 🙂cat');
             expect(fetchMock).toHaveBeenCalledOnce();
         });
         it('still rejects an explicitly opposite direction even with recoverable markers', async () => {
@@ -345,6 +345,11 @@ describe('free Chinese web providers', () => {
         await translateFreeChineseWebText('youdaoFree', 'Hello from auto detection', 'auto', 'zh-Hans');
         const fallbackUrl = new URL(String(fetchMock.mock.calls.at(-1)?.[0]));
         expect(fallbackUrl.searchParams.get('from')).toBe('en');
+        fetchMock.mockResolvedValueOnce(Response.json({fanyi: {tran: '自动目标'}}));
+        await translateFreeChineseWebText('youdaoFree', 'English with an automatic target', 'en', 'auto');
+        const autoTarget = new URL(String(fetchMock.mock.calls.at(-1)?.[0]));
+        expect(autoTarget.searchParams.get('from')).toBe('en');
+        expect(autoTarget.searchParams.get('to')).toBe('zh-CHS');
         await expect(translateFreeChineseWebText('youdaoFree', 'Plain auto text', 'auto', 'en')).rejects.toMatchObject({statusCode: 400});
     });
 
@@ -499,7 +504,18 @@ describe.each(['youdaoFree', 'icibaFree'] as const)('%s auto 仅按实际正文�
             .rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
         expect(fetchMock).not.toHaveBeenCalled();
     });
-    it.each(['Mary Jane', 'OpenAI API', 'GPT-6', 'This software keeps every reader preference available after the application restarts.'])('保守保留短名称、技术词和英文 auto：%s', async origin => {
+    it.each([
+        '東京近辺に住んでいたゲーマー女子高生。以降彼女は"JK勇者(とてもつよい)"と自称している。',
+        'Nagi-chan おはよ〜 また基地の建設に戻ったんだね',
+        '陵本なぎ',
+        'せなな_',
+        'Valorant 같이 할 사람',
+    ])('混合或短非中英文字体系（如含英文缩写的日文/韩文）在 HTTP 前退出，不退回英文方向：%s', async origin => {
+        await expect(translateFreeChineseWebText(provider, origin, 'auto', 'zh-Hans'))
+            .rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+    it.each(['Mary Jane', 'OpenAI API', 'GPT-6', 'Set α = 0.5 and β = 1.', 'This software keeps every reader preference available after the application restarts.'])('保守保留短名称、技术词和英文 auto：%s', async origin => {
         fetchMock.mockImplementation(async () => provider === 'youdaoFree' ? Response.json({fanyi: {tran: '中文译文'}}) : icibaResponse({err_no: 0, out: '中文译文'}));
         await expect(translateFreeChineseWebText(provider, origin, 'auto', 'zh-Hans')).resolves.toBe('中文译文');
         const [url, init] = fetchMock.mock.calls[0];

@@ -47,6 +47,8 @@ node scripts/testing/run-site-display-mode-test.cjs \
 
 ## Google Drive 完整配置同步
 
+Issue #1339 的 `googleDriveAuth` 回归覆盖带 Chrome UA 的衍生浏览器、缺失/空/未知品牌、移动端、Google Chrome 品牌顺序，以及授权失败后的替代方案与重试；不支持的环境不得调用 Identity 或 Drive HTTP。生产界面专项使用受控品牌信息复现判断分支，不能代替 Aside、Ego Lite、Vivaldi 的实机或真实账号授权验收。
+
 `tests/googleDriveEncryption.test.ts`、`tests/googleDriveConfig.test.ts`、`tests/googleDriveAuth.test.ts`、`tests/googleDriveApi.test.ts`、`tests/googleDriveSync.test.ts`、`tests/googleDriveSyncClient.test.ts` 和 `tests/backgroundGoogleDriveSync.test.ts` 验证完整凭据快照、认证加密、账号隔离、差异隐藏、三方合并、过期与一次性预览、MV3 后台重启恢复和失败回滚。`tests/i18n.test.ts` 还验证同步状态及隐藏内容的多语言展示。
 
 生产扩展构建后执行 `node scripts/testing/run-google-drive-sync-ui-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <扩展界面测试技能>/scripts/focus-safe-browser.cjs --artifacts-dir <证据目录>`。专项使用临时 Edge profile、第二屏后台可见窗口，先验证实际 Edge 的不支持提示，再注入虚构 Chrome Identity 与 Google Drive 响应；检查真实页面的预览、上传与下载方向、加密完整凭据恢复、损坏文件阻断、私有存储边界、无口令输入流程，以及中英文 390px 布局。
@@ -83,4 +85,10 @@ node scripts/testing/run-webdav-backup-ui-test.cjs \
 ## WebDAV 属性响应边界
 
 `tests/webDavProperties.test.ts` 直接验证实际 Saxes XML 解析器的命名空间、字符引用、CDATA、资源唯一性、属性状态、强 ETag、DTD 拒绝及长度/深度/元素数量限制。目标 URL 必须为可解析的绝对 URL；无效目标返回未识别结果，避免解析函数向调用方抛出 URL 异常。属性模块进入永久四维 100% 清单，和 `webDavApi`、`webDavConnection`、`webDavHttpIntegration` 联合验证；HTTP 用例只对临时本地服务完成首次/再次保存与版本冲突，不代表用户真实 WebDAV 账号。沙箱若禁止本地 listen，需在允许 127.0.0.1 的环境运行相同测试，不跳过或模拟这组三种 ETag 来源的协议链路。
+
+### 群晖共享目录与自定义备份路径（issue #1362）
+
+连接回归覆盖默认旧路径迁移、留空直接使用入口、中文及百分号编码、多级子目录、路径穿越拒绝和修改路径后的旧预览失效。属性识别兼容同源目录的尾斜杠与编码差异，仍拒绝异源、其他端口、歧义资源和错误文件路径。`webDavHttpIntegration.test.ts` 的受限 NAS 夹具拒绝创建共享入口，检查首次及再次保存、读取恢复、条件冲突和删除均只访问指定目录；此结果不代表真实群晖设备验收。
+
+生产扩展的路径专项使用 `scripts/testing/run-webdav-path-ui-test.cjs`，显式传入 `--extension-dir`、`--playwright-root`、`--runtime-diagnostics`（浏览器测试 skill 的 `runtime-diagnostics.cjs`）和 `--artifacts-dir`。该脚本复用临时 Edge profile、第二屏不抢焦点 helper，在导航前采集扩展页和后台诊断，并持续跟踪重启后的后台。范围包括留空直存、多级目录、后台重启后配置持久化、恢复、路径隔离、条件删除、七语 390px 表单与截图；诊断报告保留启动前和 target 附加空窗等采集限制。
 

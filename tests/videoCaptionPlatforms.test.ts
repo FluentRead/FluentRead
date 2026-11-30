@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
-import {getCaptionPlatform, isMeetingCaptionPlatform, findCaptionEnableButton, findTeamsCaptionMenuStep, captionLanguageMatch, chooseTargetHumanCaptionTrack} from '@/src/features/video-subtitle/content/platforms';
+import {getCaptionPlatform, isMeetingCaptionPlatform, isStreamingCaptionPlatform, findCaptionEnableButton, findTeamsCaptionMenuStep, captionLanguageMatch, chooseTargetHumanCaptionTrack} from '@/src/features/video-subtitle/content/platforms';
 import {readVideoCaptionText} from '@/src/features/video-subtitle/content/subtitleTransport';
 import {parseYoutubeTimedTextResponse} from '@/src/features/video-subtitle/content/youtubeSubtitleData';
 import {YoutubeHumanCaptions} from '@/src/features/video-subtitle/content/youtubeHumanCaptions';
@@ -15,14 +15,50 @@ describe('视频与会议字幕平台边界', () => {
         ['https://teams.microsoft.com/v2/', 'teams'], ['https://teams.live.com/meet/1', 'teams'],
         ['https://teams.cloud.microsoft/v2/', 'teams'], ['https://us02web.zoom.us/wc/1/join', 'zoom'],
         ['https://app.zoom.com/wc', 'zoom'], ['https://www.udemy.com/course/demo/learn/', 'udemy'],
-        ['https://www.disneyplus.com/video/demo', 'disney'], ['https://zoom.us/pricing', null],
+        ['https://company.udemy.com/course/demo/learn/lecture/1', 'udemy'],
+        ['https://www.bilibili.com/video/BV1xx411c7mD/', 'bilibili'], ['https://bilibili.com/list/1', 'bilibili'],
+        ['https://courses.edx.org/courseware/unit', 'edx'], ['https://edx.org/', 'edx'],
+        ['https://www.coursera.org/learn/python/lecture/Ab12/why-program', 'coursera'],
+        ['https://coursera.org/learn/python/lecture/Ab12', 'coursera'], ['https://www.coursera.org/learn/python/', null],
+        ['https://www.coursera.org.evil.test/learn/python/lecture/Ab12', null],
+        ['https://www.bilibili.com.evil.test/video/1', null], ['https://manga.bilibili.com/', null], ['https://edx.org.evil.test/', null],
+        ['https://www.disneyplus.com/video/demo', 'disney'],
+        ['https://www.netflix.com/watch/80100172', 'netflix'],
+        ['https://netflix.com/watch/123', 'netflix'],
+        ['https://netflix.com.evil.test/watch/123', null],
+        ['https://www.primevideo.com/detail/0ABC123', 'primevideo'],
+        ['https://primevideo.com/region/eu/detail/0ABC123', 'primevideo'],
+        ['https://www.amazon.com/gp/video/detail/B08EXAMPLE', 'primevideo'],
+        ['https://amazon.co.jp/detail/B08EXAMPLE', 'primevideo'],
+        ['https://www.amazon.co.uk/gp/video/watch/B08EXAMPLE', 'primevideo'],
+        ['https://www.amazon.de/detail/B08EXAMPLE', 'primevideo'],
+        ['https://www.amazon.com/dp/B08EXAMPLE', null],
+        ['https://primevideo.com.evil.test/detail/1', null],
+        ['https://www.ted.com/talks/sample_talk', 'ted'],
+        ['https://ted.com/talks/sample_talk', 'ted'],
+        ['https://ted.com.evil.test/talks/sample', null],
+        ['https://vimeo.com/123456789', 'vimeo'],
+        ['https://www.vimeo.com/123456789', 'vimeo'],
+        ['https://player.vimeo.com/video/123456789', 'vimeo'],
+        ['https://vimeo.com.evil.test/123456789', null],
+        ['https://zoom.us/pricing', null],
         ['https://zoom.us/rec/play/1', null], ['https://meet.google.com.evil.test/demo', null],
         ['https://udemy.com.evil.test/demo', null], ['https://youtube.com/watch?v=1', null],
     ])('识别 %s', (url, expected) => expect(getCaptionPlatform(new URL(url))).toBe(expected));
 
-    it('只在三个会议平台自动开字幕', () => {
-        for (const platform of ['meet', 'teams', 'zoom'] as const) expect(isMeetingCaptionPlatform(platform)).toBe(true);
-        for (const platform of ['udemy', 'disney'] as const) expect(isMeetingCaptionPlatform(platform)).toBe(false);
+    it('只在三个会议平台自动开字幕，并准确区分流媒体平台', () => {
+        for (const platform of ['meet', 'teams', 'zoom'] as const) {
+            expect(isMeetingCaptionPlatform(platform)).toBe(true);
+            expect(isStreamingCaptionPlatform(platform)).toBe(false);
+        }
+        for (const platform of ['udemy', 'bilibili', 'edx', 'coursera'] as const) {
+            expect(isMeetingCaptionPlatform(platform)).toBe(false);
+            expect(isStreamingCaptionPlatform(platform)).toBe(false);
+        }
+        for (const platform of ['disney', 'netflix', 'primevideo', 'ted', 'vimeo'] as const) {
+            expect(isMeetingCaptionPlatform(platform)).toBe(false);
+            expect(isStreamingCaptionPlatform(platform)).toBe(true);
+        }
     });
 
     it('不触发转录、录制、已开启、不可见或禁用按钮', () => {
@@ -42,6 +78,37 @@ describe('视频与会议字幕平台边界', () => {
         expect(findCaptionEnableButton(document, 'zoom')).toBeNull();
         document.body.innerHTML = '<button data-tid="closed-caption-button"></button>';
         expect(findCaptionEnableButton(document, 'teams')).toBeNull();
+    });
+
+    it('支持日韩法德西葡等多语言会议字幕开启按钮与 Teams 语言菜单，同时拒绝关闭文案', () => {
+        const enableLabels = [
+            'ライブ字幕をオンにする', '字幕を表示する', '실시간 자막 켜기', '자막 표시',
+            'Activer les sous-titres en direct', 'Afficher les sous-titres',
+            'Live-Untertitel aktivieren', 'Untertitel einblenden',
+            'Activar los subtítulos en directo', 'Mostrar subtítulos',
+            'Ativar legendas ao vivo', 'Mostrar as legendas (c)',
+        ];
+        for (const label of enableLabels) {
+            const {document} = parseHTML(`<button id="btn" aria-label="${label}"></button>`);
+            expect(findCaptionEnableButton(document, 'meet')?.id, label).toBe('btn');
+        }
+        const disableLabels = [
+            '字幕をオフにする', '자막 끄기', 'Désactiver les sous-titres',
+            'Untertitel deaktivieren', 'Desactivar los subtítulos', 'Desativar legendas',
+        ];
+        for (const label of disableLabels) {
+            const {document} = parseHTML(`<button aria-label="${label}"></button>`);
+            expect(findCaptionEnableButton(document, 'meet'), label).toBeNull();
+        }
+        const menuLabels = [
+            '语言与语音', '語言和語音', '言語と音声', '언어 및 음성',
+            'Langue et voix', 'Sprache und Sprachausgabe', 'Sprache und Spracheingabe',
+            'Idioma y voz', 'Idioma e fala',
+        ];
+        for (const label of menuLabels) {
+            const {document} = parseHTML(`<div id="lang" role="menuitem">${label}</div>`);
+            expect(findTeamsCaptionMenuStep(document)?.id, label).toBe('lang');
+        }
     });
 
     it('人工目标轨优先精确语言，区分中文简繁，排除自动生成和翻译轨', () => {

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createRequire} from 'node:module';
 import {parseHTML} from 'linkedom';
-import {describe, expect, it, vi} from 'vitest';
+import {describe, expect, it, vi, type Mock} from 'vitest';
 import cases from './browser-translation-cases.json';
 import establishedFixtures from '../scripts/site-translation/site-adaptation-established-fixtures.json';
 import type {YoutubeFetchPort} from '../src/features/video-subtitle/content/youtubeTimedTextBridgeCore';
@@ -93,7 +93,7 @@ describe('X request-level runtime attribution', () => {
     const coverage = {pages: [{status: 'listening'}], workers: [{attached: true}], failures: [] as unknown[], limitations: ['original limitation']};
     const originalCalls: {receiver: unknown; params: unknown}[] = [];
     const session = new EventEmitter() as EventEmitter & {
-      send: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn>;
+      send: Mock; detach: Mock;
     };
     session.send = vi.fn(async (method: string) => {
       if (method === 'Network.enable' && options.networkUnavailable) throw new Error('Network domain unavailable');
@@ -375,6 +375,7 @@ describe('dismissible public promotion preparation', () => {
     buttonSelector: 'button.contextual-sign-in-modal__modal-dismiss[data-tracking-control-name="pulse-article_contextual-sign-in-modal_modal_dismiss"]',
     contentSelector: 'article.article-main',
   };
+  const linkConfig = {...config, buttonSelector: 'a.cookie-dialog-close'};
   const publicUrl = 'https://www.linkedin.com/pulse/independently-authored-public-article';
   const html = '<main aria-hidden="true"><article class="article-main"><h1>A public article title</h1>' +
     '<p>The complete public paragraph is present before dismissing the promotion.</p></article></main>' +
@@ -383,17 +384,22 @@ describe('dismissible public promotion preparation', () => {
     '<form><input name="session_key"><button type="submit">Sign in</button></form></section>';
   type Fixture = {
     document: Document;
-    page: {url: () => string; locator: (selector: string) => {click: ReturnType<typeof vi.fn>};
+    page: {url: () => string; locator: (selector: string) => {click: Mock; press: Mock};
       evaluate: (fn: (input: unknown) => unknown, input: unknown) => Promise<unknown>;
-      waitForFunction: ReturnType<typeof vi.fn>};
-    nativeClick: ReturnType<typeof vi.fn>;
+      waitForFunction: Mock};
+    nativeClick: Mock;
+    nativePress: Mock;
     location: {href: string; pathname: string};
   };
   async function withPromotion(run: (fixture: Fixture) => Promise<void>,
-    options: {afterClick?: (fixture: Pick<Fixture, 'document' | 'location'>) => void;
+    options: {dismissalLink?: boolean; afterClick?: (fixture: Pick<Fixture, 'document' | 'location'>) => void;
       beforePoll?: (fixture: Pick<Fixture, 'document' | 'location'>) => void} = {}) {
     const parsed = parseHTML(`<html><body>${html}</body></html>`);
     const document = parsed.document as unknown as Document;
+    if (options.dismissalLink) {
+      document.querySelector(config.buttonSelector)!.outerHTML =
+        '<a class="cookie-dialog-close" href="#" data-action="dismiss" aria-label="close"></a>';
+    }
     Object.defineProperty(parsed.window.HTMLElement.prototype, 'getBoundingClientRect', {configurable: true,
       value: () => ({width: 400, height: 100})});
     const location = {href: publicUrl, pathname: new URL(publicUrl).pathname};
@@ -405,7 +411,7 @@ describe('dismissible public promotion preparation', () => {
       previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
       Object.defineProperty(globalThis, name, {configurable: true, writable: true, value});
     }
-    const nativeClick = vi.fn(async () => {
+    const handleDismissal = async () => {
       // This is the authored site's native handler, not an action performed by the helper's page predicate.
       expect(document.querySelector('main')!.getAttribute('aria-hidden')).toBe('true');
       if (options.afterClick) options.afterClick({document, location});
@@ -413,16 +419,24 @@ describe('dismissible public promotion preparation', () => {
         document.querySelector(config.dialogSelector)!.setAttribute('hidden', '');
         document.querySelector('main')!.removeAttribute('aria-hidden');
       }
+    };
+    const nativeClick = vi.fn(handleDismissal);
+    const nativePress = vi.fn(async (key: string) => {
+      expect(key).toBe('Enter');
+      await handleDismissal();
     });
     const page = {url: () => location.href,
-      locator: (selector: string) => {expect(selector).toBe(config.buttonSelector); return {click: nativeClick};},
+      locator: (selector: string) => {
+        expect(selector).toBe(options.dismissalLink ? linkConfig.buttonSelector : config.buttonSelector);
+        return {click: nativeClick, press: nativePress};
+      },
       evaluate: async (fn: (input: unknown) => unknown, input: unknown) => fn(input),
       waitForFunction: vi.fn(async (fn: (input: unknown) => unknown, input: unknown) => {
         options.beforePoll?.({document, location});
         if (!fn(input)) throw new Error('promotion/public content did not become readable');
         return {dispose: vi.fn(async () => undefined)};
       })};
-    try {await run({document, page, nativeClick, location});}
+    try {await run({document, page, nativeClick, nativePress, location});}
     finally {for (const [name, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
@@ -432,7 +446,8 @@ describe('dismissible public promotion preparation', () => {
   it('normalizes only three explicit selectors and keeps the feature optional', () => {
     expect(normalizeDismissiblePromotion(undefined)).toBeUndefined();
     expect(normalizeDismissiblePromotion(Object.fromEntries(Object.entries(config).map(([key, value]) => [key, ` ${value} `])))).toEqual(config);
-    const base = Object.values(cases)[0];
+    expect(normalizeDismissiblePromotion({...config, waitForDialogMs: 10000})).toEqual({...config, waitForDialogMs: 10000});
+    const base = cases['englio-article'];
     expect(normalizeCaseConfig('public-promo', {...base, prepareDismissiblePromotion: config}).prepareDismissiblePromotion).toEqual(config);
     expect(normalizeCaseConfig('ordinary', base)).not.toHaveProperty('prepareDismissiblePromotion');
     expect(collectBaseCaseConfigErrors('public-promo', {...base, prepareDismissiblePromotion: config, prepareClickText: 'Any other action'}))
@@ -441,9 +456,39 @@ describe('dismissible public promotion preparation', () => {
 
   it.each([null, false, true, 1, 'click', [], {}, {...config, contentSelector: undefined},
     {...config, dialogSelector: ''}, {...config, buttonSelector: '  '}, {...config, contentSelector: ['article']},
+    {...config, waitForDialogMs: 0}, {...config, waitForDialogMs: 15001}, {...config, waitForDialogMs: '1000'},
     {...config, action: 'remove'}, {...config, url: '/login'}, {...config, clicks: 2}])('rejects malformed or additional action configuration %#', value => {
     expect(() => normalizeDismissiblePromotion(value)).toThrow('prepareDismissiblePromotion');
-    expect(() => normalizeCaseConfig('invalid-promo', {...Object.values(cases)[0], prepareDismissiblePromotion: value})).toThrow('prepareDismissiblePromotion');
+    expect(() => normalizeCaseConfig('invalid-promo', {...cases['englio-article'], prepareDismissiblePromotion: value})).toThrow('prepareDismissiblePromotion');
+  });
+
+  it.each(['', '#'])('closes a cookie banner with the native dismiss link and URL suffix %j', async suffix => {
+    await withPromotion(async ({page, nativeClick, nativePress}) => {
+      await expect(prepareDismissiblePromotion(page, linkConfig, publicUrl, 1000))
+        .resolves.toMatchObject({status: 'dismissed', nativeActivation: 'keyboard-enter', url: `${publicUrl}${suffix}`});
+      expect(nativePress.mock.calls).toEqual([['Enter', expect.anything()]]);
+      expect(nativeClick).not.toHaveBeenCalled();
+    }, {dismissalLink: true, afterClick: ({document, location}) => {
+      document.querySelector(config.dialogSelector)!.setAttribute('hidden', '');
+      document.querySelector('main')!.removeAttribute('aria-hidden');
+      location.href = `${publicUrl}${suffix}`;
+    }});
+  });
+
+  it('rejects a dismiss link that changes the page URL beyond an empty fragment', async () => {
+    await withPromotion(async ({page}) => {
+      await expect(prepareDismissiblePromotion(page, linkConfig, publicUrl, 1000)).rejects.toThrow('URL changed after dismissal');
+    }, {dismissalLink: true, afterClick: ({location}) => {location.href = `${publicUrl}#different`;}});
+  });
+
+  it.each([['href', '/privacy'], ['data-action', 'accept'], ['aria-label', 'Cookie settings'],
+    ['target', '_blank'], ['download', ''], ['ping', '/tracking']])('refuses a dismiss link with %s=%s', async (name, value) => {
+    await withPromotion(async ({document, page, nativeClick, nativePress}) => {
+      document.querySelector(linkConfig.buttonSelector)!.setAttribute(name, value);
+      await expect(prepareDismissiblePromotion(page, linkConfig, publicUrl, 1000)).rejects.toThrow('preparation refused');
+      expect(nativePress).not.toHaveBeenCalled();
+      expect(nativeClick).not.toHaveBeenCalled();
+    }, {dismissalLink: true});
   });
 
   it.each([undefined, 'button'])('uses one native click for an unassociated safe button type %s', async type => {
@@ -697,6 +742,7 @@ const {
   evaluateProductionBuildFreshness,
   installCoverageTracker,
   isNaturalLanguageText,
+  leaveEditingFocusForHover,
   normalizeCoverageRules,
   normalizeHoverTargets,
   normalizeInteractionScenarios,
@@ -721,6 +767,7 @@ const {
   COVERAGE_EXCLUDED_ANCESTORS: string;
   COVERAGE_PROTECTED_DESCENDANTS: string;
   COVERAGE_TRACKER_KEY: string;
+  leaveEditingFocusForHover: (page: unknown, target?: {selector: string; index: number}) => Promise<number>;
   assertFreshProductionExtension: (extensionDir: string, projectRoot: string) => unknown;
   waitForHostMathRendering: (page: unknown, timeout: number) => Promise<unknown>;
   waitForStableTarget: (page: unknown, selector: string, timeout: number) => Promise<void>;
@@ -2278,8 +2325,8 @@ describe('site translation coverage contract', () => {
   function hoverScrollTarget() {
     return {
       scrollIntoViewIfNeeded: async () => undefined,
-      evaluate: async (fn: (node: {scrollIntoView: (options: unknown) => void}) => unknown) =>
-        fn({scrollIntoView: () => undefined}),
+      evaluate: async (fn: (node: {ownerDocument: {defaultView: {innerHeight: number}}; getBoundingClientRect: () => {height: number}; scrollIntoView: (options: unknown) => void}) => unknown) =>
+        fn({ownerDocument: {defaultView: {innerHeight: 900}}, getBoundingClientRect: () => ({height: 40}), scrollIntoView: () => undefined}),
     };
   }
 
@@ -2709,7 +2756,8 @@ describe('site translation coverage contract', () => {
       if (!staysCovered) top = 390;
     });
     const target = {scrollIntoViewIfNeeded: vi.fn(async () => undefined),
-      evaluate: async (fn: (node: {scrollIntoView: typeof center}) => unknown) => fn({scrollIntoView: center})};
+      evaluate: async (fn: (node: {ownerDocument: {defaultView: {innerHeight: number}}; getBoundingClientRect: () => {height: number}; scrollIntoView: typeof center}) => unknown) =>
+        fn({ownerDocument: {defaultView: {innerHeight: 816}}, getBoundingClientRect: () => ({height: 40}), scrollIntoView: center})};
     const page = {evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg),
       mouse: {move: vi.fn()}, keyboard: {down: vi.fn(), up: vi.fn()}, waitForFunction: vi.fn(),
       waitForTimeout: async (ms: number) => {vi.advanceTimersByTime(ms);}};
@@ -2731,6 +2779,39 @@ describe('site translation coverage contract', () => {
       expect(target.scrollIntoViewIfNeeded).toHaveBeenCalledOnce();
       expect(document.body.innerHTML).toBe(original);
     } finally {vi.unstubAllGlobals();vi.useRealTimers();}
+  });
+
+  it.each([false, true])('scrolls native text into view when a long bilingual owner contains a large translation, translationFirst=%s', translationFirst => {
+    vi.useFakeTimers(); vi.setSystemTime(0);
+    const translation = '<span class="fluent-read-bilingual-content">A very tall translated copy.</span>';
+    const original = '<span hidden>Hidden auxiliary text.</span><span id="native">Original article words.</span>';
+    const {document} = parseHTML(`<html><body><p id="article">${translationFirst ? translation + original : original + translation}</p></body></html>`);
+    const article = document.getElementById('article')!;
+    const native = document.getElementById('native')!;
+    const before = article.innerHTML;
+    const ownerScroll = vi.fn(), nativeScroll = vi.fn(), translationScroll = vi.fn();
+    Object.defineProperty(article, 'getBoundingClientRect', {value: () => ({height: 4000})});
+    Object.defineProperty(document.defaultView, 'innerHeight', {value: 900, configurable: true});
+    Object.defineProperty(article, 'scrollIntoView', {value: ownerScroll});
+    Object.defineProperty(native, 'getClientRects', {value: () => [{width: 120, height: 20}]});
+    Object.defineProperty(native, 'scrollIntoView', {value: nativeScroll});
+    Object.defineProperty(article.querySelector('.fluent-read-bilingual-content'), 'scrollIntoView', {value: translationScroll});
+    vi.stubGlobal('document', document); vi.stubGlobal('window', {innerHeight: 900});
+    const point = {x: 60, y: 400, textIndex: 1, text: 'Original article words.', hitPolicy: 'native-text',
+      rect: {left: 20, top: 390, width: 120, height: 20}};
+    const page = {evaluate: async () => point, mouse: {move: vi.fn()}, keyboard: {down: vi.fn(), up: vi.fn()},
+      waitForFunction: vi.fn(), waitForTimeout: async (ms: number) => {vi.advanceTimersByTime(ms);}};
+    const target = {scrollIntoViewIfNeeded: async () => undefined, evaluate: async (fn: (node: Element) => void) => fn(article)};
+    return (async () => {
+      try {
+        await toggleHover(page, target, {selector: '#article', index: 0}, 1, 500);
+        expect(nativeScroll).toHaveBeenCalledWith({block: 'center', inline: 'nearest', behavior: 'instant'});
+        expect(ownerScroll).not.toHaveBeenCalled(); expect(translationScroll).not.toHaveBeenCalled();
+        expect(page.keyboard.down.mock.calls).toEqual([['Control']]);
+        expect(Date.now()).toBeGreaterThanOrEqual(200);
+        expect(article.innerHTML).toBe(before);
+      } finally {vi.unstubAllGlobals(); vi.useRealTimers();}
+    })();
   });
 
   it('waits through post-restore movement and temporary occlusion before sending one trusted hotkey', async () => {
@@ -4206,6 +4287,22 @@ describe('real-site translation matrix gates', () => {
     expect(inspectFixtureTranslationParts({parts, requireAll: true}, document)).toBe(false);
   });
 
+  it('checks the original prose and preserved markup with the production fixture codec', () => {
+    const {encode, decodeText} = require('../scripts/site-translation/controlled-provider.cjs').controlledProviderRuntime();
+    const {document} = parseHTML(`<p id="owner"><span class="fluent-read-bilingual-content">${encode('Open a ')}<a href="/reference">${encode('readable reference')}</a>${encode(' with ')}<code>run()</code>${encode('.')}</span></p>`);
+    const parts = [{selector: '#owner', sourceIncludes: 'Open a readable reference with run().',
+      preservedText: ['run()'], omittedText: ['Control caption'],
+      preservedMarkup: [{selector: 'a[href="/reference"]', text: '测试译文：readable reference'}, {selector: 'code', text: 'run()'}]}];
+    vi.stubGlobal('__frAdaptationFixtureDecode', decodeText);
+    try {
+      expect(inspectFixtureTranslationParts({parts, requireAll: true}, document)).toBe(true);
+      document.querySelector('.fluent-read-bilingual-content')!.append(encode(' Control caption'));
+      expect(inspectFixtureTranslationParts({parts, requireAll: true}, document)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('still rejects missing Chinese, missing prose, duplicate owners and duplicate wrappers in slot echoes', () => {
     const {document} = parseHTML('<main><p id="owner"><span class="fluent-read-bilingual-content">测试译文：Readable <em>测试译文：inline source</em>测试译文： remains complete.</span></p></main>');
     const parts = [{selector: '#owner', sourceIncludes: 'Readable inline source remains complete.'}];
@@ -5133,6 +5230,43 @@ describe('site coverage exact owner completion v2', () => {
 
 
 describe('Factorio multilingual live-source catalog', () => {
+  it.each([false, true])('leaves autofocus through native passive text, retaining interactive targets as Tab-only (%s)', async interactive => {
+    const {document} = parseHTML('<html><body><input autofocus><p id="source">Readable source</p><a href="/other">Linked source</a><button>Next</button></body></html>');
+    let active: Element | null = document.querySelector('input');
+    Object.defineProperty(document, 'activeElement', {get: () => active});
+    Object.defineProperty(document, 'elementFromPoint', {value: () => document.querySelector(interactive ? 'a' : 'p')});
+    vi.stubGlobal('document', document);
+    const click = vi.fn(async (x: number, y: number) => {expect([x, y]).toEqual([40, 60]); active = document.body;});
+    const press = vi.fn(async () => {active = document.querySelector('button');});
+    const before = document.body.innerHTML;
+    const page = {evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => fn === findHoverTextPointInPage ? {x: 40, y: 60} : fn(arg), mouse: {click}, keyboard: {press}};
+    try {
+      await expect(leaveEditingFocusForHover(page, {selector: '#source', index: 0})).resolves.toBe(1);
+      expect(click).toHaveBeenCalledTimes(interactive ? 0 : 1); expect(press).toHaveBeenCalledTimes(interactive ? 1 : 0);
+      expect(document.body.innerHTML).toBe(before);
+    } finally {vi.unstubAllGlobals();}
+  });
+  it.each(['input', 'textarea', 'select', 'div contenteditable="true"', 'div role="textbox"'])('leaves an autofocus %s with native Tab before sending a hover shortcut', async markup => {
+    const {document} = parseHTML(`<html><body><${markup} autofocus></${markup.split(' ')[0]}><button>Next control</button></body></html>`);
+    let active: Element | null = document.body.firstElementChild;
+    Object.defineProperty(document, 'activeElement', {get: () => active}); vi.stubGlobal('document', document);
+    const press = vi.fn(async (key: string) => {expect(key).toBe('Tab'); active = document.querySelector('button');});
+    try {
+      await expect(leaveEditingFocusForHover({evaluate: async (fn: () => boolean) => fn(), keyboard: {press}})).resolves.toBe(1);
+      expect(press).toHaveBeenCalledOnce(); expect(active).toBe(document.querySelector('button'));
+      expect(document.querySelector('[autofocus]')).not.toBeNull();
+    } finally {vi.unstubAllGlobals();}
+  });
+  it('fails before the hover hotkey when a native editor keeps focus trapped', async () => {
+    const {document} = parseHTML('<html><body><input autofocus></body></html>');
+    Object.defineProperty(document, 'activeElement', {value: document.querySelector('input')}); vi.stubGlobal('document', document);
+    const press = vi.fn(async () => undefined);
+    try {
+      await expect(leaveEditingFocusForHover({evaluate: async (fn: () => boolean) => fn(), keyboard: {press}})).rejects.toThrow('焦点仍在编辑区');
+      expect(press.mock.calls).toEqual(Array.from({length: 8}, () => ['Tab']));
+      expect(document.querySelector('input')!.hasAttribute('autofocus')).toBe(true);
+    } finally {vi.unstubAllGlobals();}
+  });
   const descriptions = {
     zh: '为异星工厂添加全新生产配方和机器，改善物流与自动化体验。',
     a: 'Adds new production recipes and machines for your factory.',
@@ -5775,7 +5909,7 @@ describe('LearnOpenGL protected native slot contract', () => {
 // Hover positive cases require an unambiguous source for their Chinese-output assertion.
 // Full coverage keeps every original natural-language candidate and its owner obligations.
 describe('hover source choice for the original Chinese-output flow', () => {
-  const mixedTitle = 'fix(translation): 修复 flex/grid 标签在仅译文模式下反复重译';
+  const mixedTitle = 'fix(translation): prevent 仅译文 mode from re-translating flex/grid labels';
   const selector = '[data-testid="listitem-title-link"]';
 
   function hoverPage(page: Parameters<Parameters<typeof withCompletionFixture>[0]>[0]['page']) {
@@ -5788,6 +5922,19 @@ describe('hover source choice for the original Chinese-output flow', () => {
     });
     return {...page, waitForFunction};
   }
+
+  it('keeps mixed foreign text eligible while excluding confidently Chinese technical titles by the production rule', async () => {
+    const chineseTitle = 'fix(safari): 启用扩展自有 DOM 能力并适配 DNR 条件限制';
+    const englishTitle = 'Preserve ownership when the native title changes';
+    const html = '<main>' + [chineseTitle, mixedTitle, englishTitle].map(text => `<a data-testid="listitem-title-link">${text}</a>`).join('') + '</main>';
+    await withCompletionFixture(async ({page, tracker}) => {
+      const rule = normalizeCoverageRules(cases['github-project-pulls'].coverageRules)[0];
+      await expect(waitForCoverageReady(hoverPage(page), [rule], 100)).resolves.toBeUndefined();
+      expect(tracker.report().find(item => item.name === rule.name)).toMatchObject({seenCount: 2, translatedCount: 0});
+      expect(() => assertCoverageReport([rule], tracker.report(), 'mixed source still needs a translation')).toThrow();
+      expect(isNaturalLanguageText(chineseTitle)).toBe(true); // 原始形态启发式不会冒充语言判断。
+    }, html, cases['github-project-pulls'].coverageRules);
+  });
 
   it('chooses the next source title without reducing original full-owner coverage', async () => {
     const titleA = 'Fix repeated translation in flexible labels';
@@ -5906,6 +6053,17 @@ describe('geometry-bounded long-page scrolling',()=>{
   it('retains an absolute work cap for an infinitely growing page',async()=>{
     const fixture=await scrollFixture({extent:30000,endless:true});await expect(fixture.run()).rejects.toThrow('2048');expect(fixture.moves).toBeLessThanOrEqual(2050);
   });
+});
+
+it('attributes controlled prose with preserved common terms to the complete original', () => {
+  const {encodeControlledTranslation, isControlledTranslationForSource} = require('../scripts/site-translation/controlled-provider.cjs');
+  const source = 'Call the API to read JSON.';
+  const output = encodeControlledTranslation('Call the ') + 'API' + encodeControlledTranslation(' to read ') + 'JSON' + encodeControlledTranslation('.');
+  expect(isControlledTranslationForSource(output, source)).toBe(true);
+  expect(isControlledTranslationForSource(output.replace('API', 'SDK'), source)).toBe(false);
+  expect(isControlledTranslationForSource(output.replace('API', 'API API'), source)).toBe(false);
+  expect(isControlledTranslationForSource(encodeControlledTranslation('Call my') + 'API', 'Call myAPI')).toBe(false);
+  expect(isControlledTranslationForSource('测试译文：Call the API to read JSON.', source)).toBe(false);
 });
 
 describe('Steam discussion pinned-label source projection', () => {

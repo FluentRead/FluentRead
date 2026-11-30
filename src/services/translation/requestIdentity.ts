@@ -1,9 +1,11 @@
 /**
  * @file src/services/translation/requestIdentity.ts
- * 文件职责：根据已冻结的请求配置构建翻译结果缓存身份，并统一模型、实际端点与上下文资格的纯策略。
+ * 字幕身份：实际消费的相邻 cue 参考及泄漏校验策略参与结果身份，网页摘要关闭时仍隔离不同字幕上下文。
+ * 文件职责：根据已冻结的请求配置构建翻译结果缓存身份，并统一模型、实际端点与上下文资格的纯策略；同图邻文批次拥有独立协议版本和位置指纹，不能复用普通分项缓存。
  * 主要内容：维护单条、文本槽、原生批次与 AI 多段的身份维度，按实际消费的端点、合批偏好、图片原样成功策略、术语、文档保护、提示词、上下文泄漏门禁和自动识别样本隔离缓存；仅含 emoji 的正文增加字素恢复策略，摘要沿用独立身份；通过注入端口复用既有模型和端点解析。
  * 模块边界：不读取全局配置、不发起 provider 请求、不操作缓存仓库或在途去重，也不持有取消、调度或统计状态；broker 使用本模块生成结果身份，传输和 pending 生命周期仍由 broker 负责。
  */
+import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import type {TranslationBrokerDependencies, TranslationProviderConfigSnapshot} from './types';
 import {getTranslationGlossaryTerms} from './requestSnapshot';
 import {getGlossaryProtectionEntries} from './glossaryProtection';
@@ -14,8 +16,9 @@ import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
 import {getAliyunTranslationEndpoint} from '@/src/core/config/constants';
 import {getDeepLEndpoint} from '@/src/core/config/deepl';
 import {hasEmojiLiterals} from '@/src/core/translation/emojiLiterals';
+import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 
-export type CacheRequestMode = 'single' | 'slot-protocol' | 'inline-code-v1' | 'batch' | 'ai-multi-segment';
+export type CacheRequestMode = 'single' | 'slot-protocol' | 'inline-code-v1' | 'batch' | 'ai-multi-segment' | 'image-context-v1';
 
 export interface TranslationRequestIdentityContext {
     readonly config: TranslationProviderConfigSnapshot;
@@ -24,7 +27,7 @@ export interface TranslationRequestIdentityContext {
     readonly targetLanguage: string;
     readonly enableAIContext: boolean;
     readonly nativeBatchEnabled: boolean;
-    readonly thinking: boolean;
+    readonly thinking: ModelThinkingPreference;
     /** 仅受信图片入口允许有效原样结果；普通请求缺省仍拒绝外语回显。 */
     readonly acceptUnchangedResult?: boolean;
 }
@@ -34,6 +37,7 @@ type TranslationIdentityPorts = Pick<TranslationBrokerDependencies,
 
 /** 纯策略的组装只保存端口，不保存请求、配置快照或计算结果。 */
 export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) {
+    const endpointMemo = new WeakMap<TranslationProviderConfigSnapshot, Map<string, string>>();
     function getSelectedModel(
         current: TranslationProviderConfigSnapshot,
         service: string,
@@ -79,7 +83,7 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
         );
     }
 
-    function getProviderEndpoint(current: TranslationProviderConfigSnapshot, service: string): string {
+    function computeProviderEndpoint(current: TranslationProviderConfigSnapshot, service: string): string {
         // 这些路径固定使用匿名端点，残留代理不能分裂缓存或在途去重。
         if (service === 'freeTranslation' || service === 'myMemory' || service === 'bilibili' || service === services.chatgptPlan) return '';
         if (deps.serviceTypes.isAiSdk(service)) {
@@ -103,6 +107,19 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
         return '';
     }
 
+    function getProviderEndpoint(current: TranslationProviderConfigSnapshot, service: string): string {
+        let byService = endpointMemo.get(current);
+        if (!byService) {
+            byService = new Map();
+            endpointMemo.set(current, byService);
+        }
+        const cached = byService.get(service);
+        if (cached !== undefined) return cached;
+        const resolved = computeProviderEndpoint(current, service);
+        byService.set(service, resolved);
+        return resolved;
+    }
+
     function buildCacheKey(
         execution: TranslationRequestIdentityContext,
         origin: string | string[],
@@ -111,6 +128,8 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
         mode: CacheRequestMode,
         modelOverride?: string,
         sourceLanguageDetectionText?: string,
+        subtitleContext?: string,
+        imageLabelSlots?: readonly number[],
     ): string {
         const {config: current, service, sourceLanguage, targetLanguage} = execution;
         // 公开入口已冻结本次匹配范围；普通键复用保护条目，避免两次扫描同一术语库。
@@ -123,6 +142,8 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
         return deps.buildTranslationCacheKey({
             requestMode: mode,
             sourceText: origin,
+            ...(import.meta.env.BROWSER !== 'userscript' && imageLabelSlots
+                ? {imageLabelContext: {version: 1, slots: imageLabelSlots}} : {}),
             // 仅含 emoji 的正文采用新恢复契约；不能复用保护前已经丢失字素的结果。
             ...(hasEmojiLiterals(origin) ? {emojiLiteralProtection: {version: 1}} : {}),
             sourceLanguage,
@@ -131,6 +152,7 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
             ...(execution.acceptUnchangedResult ? {unchangedResultPolicy: 1} : {}),
             ...(supportsNativeTranslationBatch(service) ? {enableNativeBatch: execution.nativeBatchEnabled} : {}),
             model: getSelectedModel(current, service, modelOverride),
+            ...(subtitleContext ? {subtitleContext: subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
             endpoint: getProviderEndpoint(current, service),
             azureOpenaiEndpoint: service === 'azureOpenai' ? current.azureOpenaiEndpoint : undefined,
             ...(service === 'freeTranslation' ? {freeTranslationPolicy: {
@@ -157,11 +179,11 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
                 : undefined,
             // 步骤 1：DeepL 把标题上下文直接发送给 provider；AI adapter 通过 prompt 注入页面上下文。
             context: service === 'deepL' ? context : undefined,
-            pageContext: isAIContextEnabled(execution, modelOverride) ? pageContext : undefined,
+            pageContext: isAIContextEnabled(execution, modelOverride) || subtitleContext ? pageContext : undefined,
             // v2 补齐跨语种短原文异常扩写的软恢复门禁。旧上下文结果未经过此门禁，
             // 仅隔离实际携带 AI 页面上下文的正文缓存，摘要、无上下文与机器翻译身份保持稳定。
             // 新身份中的结果已经复验；缓存读取仍只拒绝确定泄漏，合法长扩写不会每次重试。
-            ...(pageContext.trim() && isAIContextEnabled(execution, modelOverride)
+            ...(pageContext.trim() && (isAIContextEnabled(execution, modelOverride) || subtitleContext)
                 ? {pageContextValidationPolicy: {version: 2}}
                 : {}),
             ...((service === 'chromeTranslator' || service === 'localTranslation')

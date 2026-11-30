@@ -19,6 +19,7 @@ import * as clickSelectionRuntime from '@/src/features/selection-translation/con
 import {services} from '@/src/core/config/catalog';
 import * as vocabularyProtocol from '@/src/features/vocabulary/protocol';
 import * as visualViewport from '@/src/platform/dom/visualViewport';
+import * as selectionZoom from '@/src/features/selection-translation/pageZoom';
 import * as modalDialogHost from '@/src/features/selection-translation/content/modalDialogHost';
 import {beginMaterialCapture as beginCapture, completeMaterialCapture as completeCapture, type MaterialSelection} from '@/src/features/vocabulary/materialCapture';
 import {observeNativePdfSelectionCard} from '@/src/app/selection/cardVisibility';
@@ -870,7 +871,7 @@ describe('explicit free selection explanation', () => {
     });
 });
 
-describe('selection card language configuration without header switches', () => {
+describe('selection card language configuration and quick header switch', () => {
     it.each([
         ['Ceci est une phrase française complète.', 'fr', 'de', false, false, 'fr', 'de'],
         ['这是完整的中文选文。', 'auto', 'zh-Hans', true, false, 'zh-Hans', 'en'],
@@ -914,6 +915,146 @@ describe('selection card language configuration without header switches', () => 
         await Vue.nextTick();
         expect(fixture.state.translationResult).toBe('A fresh English answer.');
         expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('switches the active card target language from the header without mutating global config and rejects stale responses', async () => {
+        const fixture = mountSelection(false, undefined, {}, true);
+        fixture.config.harness = {...fixture.config.harness, enabled: true};
+        fixture.state.selectionConfigVersion += 1;
+        await Vue.nextTick();
+        // 使用法语原句（既非默认目标 zh-Hans 也非切换目标 en），避免因同目标中文自动跳过而阻塞语言切换验证。
+        const text = 'J’utilise l’extension file explorer dans markedit pour ouvrir la liste des fichiers dans des onglets.';
+        let resolveChinese!: (value: string) => void;
+        fixture.translateText.mockImplementationOnce(() => new Promise<string>(resolve => {resolveChinese = resolve;}));
+        fixture.translateText.mockResolvedValueOnce('I use the file explorer extension in markedit to open the file list in tabs.');
+        fixture.translateText.mockResolvedValueOnce('我使用 markedit 的文件浏览器以标签页方式打开文件列表。');
+        fixture.state.snapshot = fixture.selectedSnapshot(text);
+        fixture.state.selectedText = text;
+        fixture.state.openTooltip();
+        await Vue.nextTick();
+
+        const trigger = fixture.renderPort!.root.querySelector<HTMLButtonElement>('.fr-selection-target-trigger')!;
+        expect(trigger).not.toBeNull();
+        expect(trigger.getAttribute('aria-label')).toBe('selection.targetLanguage');
+        expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+        expect(fixture.renderPort!.root.querySelector('.fr-selection-target-text')?.textContent).toBe('简体中文');
+        expect(fixture.renderPort!.root.querySelector('.fr-selection-target-menu')).toBeNull();
+        const firstOptions = fixture.translateText.mock.calls[0][2];
+        expect(firstOptions.targetLanguage).toBe('zh-Hans');
+
+        const openAndSelect = async (value: string) => {
+            await fixture.renderPort!.click(trigger);
+            await Vue.nextTick();
+            expect(trigger.getAttribute('aria-expanded')).toBe('true');
+            const option = fixture.renderPort!.root.querySelector<HTMLButtonElement>(`.fr-selection-target-option[data-value="${value}"]`)!;
+            expect(option).not.toBeNull();
+            await fixture.renderPort!.click(option);
+            await Promise.resolve();
+            await Vue.nextTick();
+        };
+
+        // 打开自定义语言弹层，确认选项顺序与搜索过滤有效
+        await fixture.renderPort!.click(trigger);
+        await Vue.nextTick();
+        expect(Array.from(fixture.renderPort!.root.querySelectorAll('.fr-selection-target-option')).slice(0, 3).map(option => option.getAttribute('data-value'))).toEqual(['zh-Hans', 'zh-Hant', 'en']);
+        fixture.state.targetSearchQuery = 'english';
+        await Vue.nextTick();
+        expect(Array.from(fixture.renderPort!.root.querySelectorAll('.fr-selection-target-option')).map(option => option.getAttribute('data-value'))).toEqual(['en']);
+        // Escape 先关闭语言弹层而不关闭划词卡片
+        const escEvent = {isTrusted: true, key: 'Escape', target: trigger, preventDefault: vi.fn(), stopPropagation: vi.fn()};
+        Object.assign(fixture.document, {getElementById: vi.fn(() => fixture.renderPort!.root)});
+        fixture.state.handleKeydown(escEvent);
+        await Vue.nextTick();
+        expect(fixture.state.targetMenuOpen).toBe(false);
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(escEvent.preventDefault).toHaveBeenCalledOnce();
+
+        // 切换到英文：中止旧请求、不改全局默认配置，并用 auto -> en 重译
+        await openAndSelect('en');
+
+        expect(firstOptions.signal.aborted).toBe(true);
+        expect(fixture.config.to).toBe('zh-Hans');
+        expect(fixture.state.effectiveSourceLanguage).toBe('auto');
+        expect(fixture.state.effectiveTargetLanguage).toBe('en');
+        expect(fixture.translateText).toHaveBeenLastCalledWith(text, '', expect.objectContaining({sourceLanguage: 'auto', targetLanguage: 'en'}));
+        expect(fixture.state.translationResult).toBe('I use the file explorer extension in markedit to open the file list in tabs.');
+        expect(fixture.renderPort!.root.querySelector('.fr-selection-target')?.classList.contains('is-overridden')).toBe(true);
+        expect(fixture.renderPort!.root.querySelector('.fr-selection-target-text')?.textContent).toBe('English');
+        expect(fixture.state.targetMenuOpen).toBe(false);
+
+        // 旧方向的迟到响应不得覆盖新译文
+        resolveChinese('过期的中文结果');
+        await Promise.resolve();
+        await Vue.nextTick();
+        expect(fixture.state.translationResult).toBe('I use the file explorer extension in markedit to open the file list in tabs.');
+
+        // 选择相同目标语言不重复请求
+        const callCount = fixture.translateText.mock.calls.length;
+        fixture.state.chooseSelectionTarget('en');
+        expect(fixture.translateText).toHaveBeenCalledTimes(callCount);
+
+        // 在弹窗控件聚焦期间收到 selectionchange 不得误关卡片
+        const host = fixture.renderPort!.root;
+        Object.assign(fixture.document, {activeElement: host, getElementById: vi.fn(() => host)});
+        fixture.state.lastTrustedSelectionInteractionAt = Date.now();
+        fixture.state.handleSelectionChange({isTrusted: true});
+        vi.advanceTimersByTime(300);
+        expect(fixture.state.showTooltip).toBe(true);
+
+        // 切回中文目标语言后重新翻译，关闭或切换新选区后恢复默认方向
+        await openAndSelect('zh-Hans');
+        expect(fixture.state.effectiveTargetLanguage).toBe('zh-Hans');
+        expect(fixture.state.translationResult).toBe('我使用 markedit 的文件浏览器以标签页方式打开文件列表。');
+
+        // 进入阅读模式隐藏语言切换，点回翻译标签不因覆盖/手动请求误关卡片
+        fixture.state.selectionTargetOverride = 'en';
+        fixture.state.readingMode = true;
+        await Vue.nextTick();
+        expect(fixture.renderPort!.root.querySelector('.fr-selection-target-trigger')).toBeNull();
+        expect(fixture.renderPort!.root.querySelector('.fr-selection-target-menu')).toBeNull();
+        fixture.state.openTooltip();
+        await Vue.nextTick();
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.state.readingMode).toBe(false);
+
+        fixture.state.hideAll();
+        expect(fixture.state.selectionTargetOverride).toBeNull();
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('keeps the selection card header single-row without native select and supports keyboard navigation in the custom language popover', async () => {
+        const source = readFileSync('src/features/selection-translation/ui/SelectionTranslator.vue', 'utf8');
+        const styles = readFileSync('src/features/selection-translation/ui/selection-translator.css', 'utf8');
+        expect(styles).toMatch(/\.fr-study-navigation \{[^}]*flex-wrap:\s*nowrap;/);
+        expect(styles).toMatch(/\.fr-study-toolbar \{[^}]*flex-wrap:\s*nowrap;/);
+        expect(source).not.toContain('<select');
+
+        const fixture = mountSelection(false, undefined, {}, true);
+        const text = 'Clear layout keeps focus on reading.';
+        fixture.translateText.mockResolvedValue('清晰的布局让阅读更专注。');
+        fixture.state.snapshot = fixture.selectedSnapshot(text);
+        fixture.state.selectedText = text;
+        fixture.state.openTooltip();
+        await Vue.nextTick();
+
+        const trigger = fixture.renderPort!.root.querySelector<HTMLButtonElement>('.fr-selection-target-trigger')!;
+        expect(trigger).not.toBeNull();
+        fixture.state.handleTargetTriggerKeydown({key: 'ArrowDown', preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await Vue.nextTick();
+        expect(fixture.state.targetMenuOpen).toBe(true);
+        expect(fixture.state.highlightedTargetIndex).toBe(0);
+
+        fixture.state.handleTargetMenuKeydown({key: 'ArrowDown', preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        fixture.state.handleTargetMenuKeydown({key: 'ArrowDown', preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        expect(fixture.state.filteredTargetOptions[fixture.state.highlightedTargetIndex]?.value).toBe('en');
+
+        fixture.state.handleTargetMenuKeydown({key: 'Enter', preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await Promise.resolve();
+        await Vue.nextTick();
+        expect(fixture.state.effectiveTargetLanguage).toBe('en');
+        expect(fixture.state.targetMenuOpen).toBe(false);
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 });
@@ -1302,6 +1443,12 @@ describe('SelectionTranslator lifecycle after extension reload', () => {
         release({success: true, data: {...card('read'), origin: 'old source'}});await previous;
         expect(fixture.state.wordCard.origin).toBe('selected source');
         expect(fixture.state.isWordCardSupportLoading).toBe(false);
+        fixture.state.wordCard = {...card('read'), origin: 'Old English rǣdan', inflections: 'reads (plural); reading (present participle)'};
+        await Vue.nextTick();
+        expect(fixture.state.dictionaryToolEntry).toMatchObject({
+            etymology: 'Old English rǣdan',
+            inflections: 'reads (plural); reading (present participle)',
+        });
         fixture.state.showTooltip = false;
         const messageCount = fixture.browser.runtime.sendMessage.mock.calls.length;
         fixture.config.selectionDictionarySource = 'wiktionary-rest';fixture.notifyConfig();
@@ -2763,6 +2910,26 @@ describe('automatic card audio layout', () => {
     });
 });
 
+describe('editable text selection capture', () => {
+    it('shows the selection entry for a user-selected range contained by one contenteditable host', async () => {
+        const fixture = mountSelection();
+        fixture.config.selectionTranslatorTrigger = 'icon';
+        fixture.config.selectionTranslatorDelay = 0;
+        fixture.notifyConfig(); await Vue.nextTick();
+        const selected = fixture.selectedSnapshot('Good ideas deserve attention.', parent => {
+            parent.setAttribute('contenteditable', 'true');
+        });
+
+        fixture.state.applySelection(selected);
+        await Vue.nextTick();
+
+        expect(fixture.state.selectedText).toBe('Good ideas deserve attention.');
+        expect(fixture.state.showIndicator).toBe(true);
+        expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+    });
+});
+
 describe('context menu selection ownership', () => {
     async function prepareMenu(browserTarget: SelectionBuildTarget = 'chrome') {
         const fixture = mountSelection(false, undefined, browserTarget);
@@ -2805,6 +2972,22 @@ describe('context menu selection ownership', () => {
         expect(first).not.toHaveBeenCalled();
         releaseSecond();
         expect(translateSelectionThroughBridge('Good ideas deserve attention.')).toBe(false);
+    });
+
+    it('opens a translation card for an explicit highlighted range without replacing the native selection', async () => {
+        const fixture = await prepareMenu();
+        fixture.getSelection.mockReturnValue(null);
+        fixture.state.clickSelection.toggle();
+        expect(fixture.state.translateExplicitRange(fixture.range)).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+        fixture.state.clickSelection.cancel();
+        expect(fixture.state.translateExplicitRange(fixture.range)).toBe(true);
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.state.selectedText).toBe('Good ideas deserve attention.');
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+        fixture.node.isConnected = false;
+        expect(fixture.state.translateExplicitRange(fixture.range)).toBe(false);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
     });
 
     it.each(['chrome', 'userscript'] as const)('registers and cleans native listeners only for the extension target %s while keeping its live-selection bridge', browserTarget => {
@@ -3047,15 +3230,49 @@ describe('context menu selection ownership', () => {
         expect(fixture.translateText).toHaveBeenCalledTimes(1);
     });
 
-    it('allows a contenteditable=false text island while rejecting inherited editable targets', async () => {
+    it('leaves editable target validation to Range ownership while still rejecting native inputs', async () => {
         const fixture = await prepareMenu();
-        const editableParent = {getAttribute: () => 'true', parentElement: null};
-        const target = Object.assign(Object.create(Object.getPrototypeOf(fixture.inputTarget)), {
-            closest: () => null, getAttribute: () => 'false', parentElement: editableParent,
+        const editor = Object.assign(Object.create(Object.getPrototypeOf(fixture.inputTarget)), {
+            nodeType: 1,
+            closest: () => null, getAttribute: (name: string) => name === 'contenteditable' ? 'true' : null,
+            hasAttribute: (name: string) => name === 'contenteditable', parentElement: null,
         });
-        expect(fixture.state.isContextMenuInputTarget(target)).toBe(false);
-        target.getAttribute = () => null;
-        expect(fixture.state.isContextMenuInputTarget(target)).toBe(true);
+        expect(fixture.state.isContextMenuInputTarget(editor)).toBe(false);
+        expect(fixture.state.isContextMenuInputTarget(fixture.inputTarget)).toBe(true);
+    });
+
+    it('captures and translates an editor selection only when the menu target shares its editable root', async () => {
+        const fixture = await prepareMenu();
+        const editor = Object.assign(Object.create(Object.getPrototypeOf(fixture.inputTarget)), {
+            nodeType: 1,
+            closest: () => null, getAttribute: (name: string) => name === 'contenteditable' ? 'true' : null,
+            hasAttribute: (name: string) => name === 'contenteditable', parentElement: null,
+        });
+        fixture.paragraph.parentElement = editor;
+
+        fixture.state.handleContextMenu({isTrusted: true, target: editor});
+        expect(fixture.state.contextMenuSelection).not.toBeNull();
+        expect(fixture.contextMenuHandler('Good ideas deserve attention.')).toBe(true);
+        expect(fixture.state.showTooltip).toBe(true);
+        for (let attempt = 0; attempt < 5; attempt++) {await Promise.resolve(); await Vue.nextTick();}
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.state.selectedText).toBe('Good ideas deserve attention.');
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+    });
+
+    it('rejects a stale page Range when the context menu opens in a different editable root', async () => {
+        const fixture = await prepareMenu();
+        const editor = Object.assign(Object.create(Object.getPrototypeOf(fixture.inputTarget)), {
+            nodeType: 1,
+            closest: () => null, getAttribute: (name: string) => name === 'contenteditable' ? 'true' : null,
+            hasAttribute: (name: string) => name === 'contenteditable', parentElement: null,
+        });
+
+        fixture.state.handleContextMenu({isTrusted: true, target: editor});
+        expect(fixture.state.contextMenuSelection).toBeNull();
+        expect(fixture.state.contextMenuSourceRejected).toBe(true);
+        expect(fixture.contextMenuHandler('Good ideas deserve attention.')).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
     });
 
     it.each(['disconnected', 'foreign-document', 'collapsed', 'text-changed', 'protected'] as const)(
@@ -3082,6 +3299,319 @@ describe('context menu selection ownership', () => {
         else fixture.state.closeTooltip();
         expect(fixture.state.translateSelectionFromContextMenu('Good ideas deserve attention.')).toBe(false);
         expect(fixture.translateText).not.toHaveBeenCalled();
+    });
+
+    it('reads open Shadow DOM selections for both floating hover trigger and right-click context menu translation', async () => {
+        const fixture = mountSelection();
+        const doc = fixture.document as unknown as Document;
+        fixture.config.selectionTranslatorTrigger = 'icon';
+        fixture.config.selectionTranslatorDelay = 0;
+        fixture.state.selectionConfigVersion += 1;
+        await Vue.nextTick();
+
+        const host = doc.createElement('shreddit-post');
+        const shadow = host.attachShadow({mode: 'open'});
+        const paragraph = doc.createElement('p');
+        const text = 'Reddit comment inside open Shadow DOM.';
+        paragraph.textContent = text;
+        shadow.appendChild(paragraph);
+        doc.body.appendChild(host);
+        const textNode = paragraph.firstChild!;
+        const rect = {left: 40, right: 320, top: 180, bottom: 204, width: 280, height: 24};
+        const shadowRange = Vue.markRaw({
+            startContainer: textNode,
+            endContainer: textNode,
+            commonAncestorContainer: textNode,
+            startOffset: 0,
+            endOffset: text.length,
+            collapsed: false,
+            getClientRects: () => [rect],
+            getBoundingClientRect: () => rect,
+            cloneRange: () => shadowRange,
+            toString: () => text,
+        });
+        const activeShadowSelection: Record<string, unknown> = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: textNode,
+            anchorOffset: 0,
+            getRangeAt: () => shadowRange,
+            toString: () => text,
+            containsNode: () => false,
+        };
+        let shadowSelection: Record<string, unknown> | null = null;
+        Object.assign(shadow, {getSelection: () => shadowSelection});
+        // Chromium 在 Shadow DOM 内拖选时，window.getSelection() 返回空/折叠选区。
+        Object.assign(fixture.window, {getSelection: () => ({rangeCount: 0, isCollapsed: true, toString: () => ''})});
+
+        const composedEvent = (extra: Record<string, unknown>) => ({
+            isTrusted: true,
+            target: host,
+            composedPath: () => [paragraph, shadow, host, doc.body, doc],
+            ...extra,
+        });
+
+        // 1. 划词悬浮入口正常出现（拖选开始时无旧选区，松开前形成新 Shadow DOM 选区）
+        fixture.state.handlePointerDown(composedEvent({button: 0, pointerType: 'mouse'}));
+        shadowSelection = activeShadowSelection;
+        fixture.state.handlePointerUp(composedEvent({button: 0, pointerType: 'mouse'}));
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(true);
+        expect(fixture.state.selectedText).toBe(text);
+
+        // 2. 右键触发前或右键菜单期间即使页面清空原生选区，仍能通过已审核快照完成右键翻译
+        fixture.state.handlePointerDown(composedEvent({button: 2, pointerType: 'mouse'}));
+        shadowSelection = null;
+        fixture.state.handleContextMenu(composedEvent({}));
+        expect(fixture.state.contextMenuSelection).not.toBeNull();
+        expect(fixture.contextMenuHandler(text)).toBe(true);
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+        await Vue.nextTick();
+        expect(fixture.state.translationResult).toBe('这是译文');
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('rejects right-click context menu on a native input inside an open Shadow DOM even when target is retargeted to the host', async () => {
+        const fixture = mountSelection();
+        const doc = fixture.document as unknown as Document;
+        const host = doc.createElement('custom-panel');
+        const shadow = host.attachShadow({mode: 'open'});
+        const input = doc.createElement('input');
+        const paragraph = doc.createElement('p');
+        const text = 'Visible shadow text.';
+        paragraph.textContent = text;
+        shadow.appendChild(paragraph);
+        shadow.appendChild(input);
+        doc.body.appendChild(host);
+        const textNode = paragraph.firstChild!;
+        const rect = {left: 40, right: 240, top: 180, bottom: 204, width: 200, height: 24};
+        const shadowRange = Vue.markRaw({
+            startContainer: textNode,
+            endContainer: textNode,
+            commonAncestorContainer: textNode,
+            startOffset: 0,
+            endOffset: text.length,
+            collapsed: false,
+            getClientRects: () => [rect],
+            getBoundingClientRect: () => rect,
+            cloneRange: () => shadowRange,
+            toString: () => text,
+        });
+        Object.assign(shadow, {
+            getSelection: () => ({
+                rangeCount: 1,
+                isCollapsed: false,
+                anchorNode: textNode,
+                anchorOffset: 0,
+                getRangeAt: () => shadowRange,
+                toString: () => text,
+            }),
+        });
+        Object.assign(fixture.window, {getSelection: () => ({rangeCount: 0, isCollapsed: true, toString: () => ''})});
+
+        const inputRightClick = {
+            isTrusted: true,
+            button: 2,
+            target: host,
+            composedPath: () => [input, shadow, host, doc.body, doc],
+        };
+        fixture.state.handlePointerDown(inputRightClick);
+        fixture.state.handleContextMenu(inputRightClick);
+        expect(fixture.state.contextMenuSourceRejected).toBe(true);
+        expect(fixture.state.contextMenuSelection).toBeNull();
+        expect(fixture.contextMenuHandler(text)).toBe(false);
+        expect(fixture.translateText).not.toHaveBeenCalled();
+    });
+
+    it('translates an open Shadow DOM selection resolved through standard getComposedRanges when shadowRoot.getSelection is absent', async () => {
+        const fixture = mountSelection();
+        const doc = fixture.document as unknown as Document;
+        const host = doc.createElement('safari-shadow-card');
+        const shadow = host.attachShadow({mode: 'open'});
+        const paragraph = doc.createElement('p');
+        const text = 'WebKit composed range text.';
+        paragraph.textContent = text;
+        shadow.appendChild(paragraph);
+        doc.body.appendChild(host);
+        const textNode = paragraph.firstChild!;
+        const rect = {left: 50, right: 310, top: 200, bottom: 224, width: 260, height: 24};
+        Object.assign(doc, {
+            createRange: () => {
+                let start: Node = textNode;
+                let startOffset = 0;
+                let end: Node = textNode;
+                let endOffset = 0;
+                const built = Vue.markRaw({
+                    get startContainer() {return start;},
+                    get startOffset() {return startOffset;},
+                    get endContainer() {return end;},
+                    get endOffset() {return endOffset;},
+                    get commonAncestorContainer() {return start;},
+                    get collapsed() {return start === end && startOffset === endOffset;},
+                    setStart(node: Node, offset: number) {start = node; startOffset = offset;},
+                    setEnd(node: Node, offset: number) {end = node; endOffset = offset;},
+                    getClientRects: () => [rect],
+                    getBoundingClientRect: () => rect,
+                    cloneRange: () => built,
+                    toString: () => text.slice(startOffset, endOffset),
+                });
+                return built;
+            },
+        });
+        Object.assign(fixture.window, {
+            getSelection: () => ({
+                rangeCount: 0,
+                isCollapsed: true,
+                toString: () => '',
+                getComposedRanges: ({shadowRoots}: {shadowRoots: ShadowRoot[]}) => shadowRoots.includes(shadow)
+                    ? [{startContainer: textNode, startOffset: 0, endContainer: textNode, endOffset: text.length, collapsed: false}]
+                    : [],
+            }),
+        });
+
+        fixture.state.handleContextMenu({
+            isTrusted: true,
+            target: host,
+            composedPath: () => [paragraph, shadow, host, doc.body, doc],
+        });
+        expect(fixture.state.contextMenuSelection).not.toBeNull();
+        expect(fixture.contextMenuHandler(text)).toBe(true);
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.state.selectedText).toBe(text);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+    });
+
+    it('issue #1487 preserves pending right-click capture across blur before contextmenu and translates prose crossing inline code.notranslate', async () => {
+        const fixture = mountSelection();
+        const doc = fixture.document as unknown as Document;
+        fixture.config.selectionTranslatorTrigger = 'icon';
+        fixture.config.selectionTranslatorDelay = 0;
+        fixture.state.selectionConfigVersion += 1;
+        await Vue.nextTick();
+
+        const p = doc.createElement('p');
+        p.innerHTML = 'Toggle the <code class="notranslate">https://hypothes.is</code> script.';
+        doc.body.appendChild(p);
+        p.querySelectorAll('*').forEach(element => {
+            element.getClientRects = () => [{left: 80, right: 200, top: 180, bottom: 204, width: 120, height: 24}] as unknown as DOMRectList;
+        });
+        const startNode = p.firstChild!;
+        const endNode = p.lastChild!;
+        const fullText = 'Toggle the https://hypothes.is script.';
+        const rect = {left: 40, right: 320, top: 180, bottom: 204, width: 280, height: 24};
+        const liveRange = Vue.markRaw({
+            startContainer: startNode,
+            startOffset: 0,
+            endContainer: endNode,
+            endOffset: endNode.textContent!.length,
+            commonAncestorContainer: p,
+            collapsed: false,
+            intersectsNode: () => true,
+            getClientRects: () => [rect],
+            getBoundingClientRect: () => rect,
+            cloneRange: () => liveRange,
+            cloneContents: () => {
+                const template = doc.createElement('template');
+                template.innerHTML = p.innerHTML;
+                return template.content.cloneNode(true);
+            },
+            toString: () => fullText,
+        });
+        const readySelection: Record<string, unknown> = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: startNode,
+            anchorOffset: 0,
+            getRangeAt: () => liveRange,
+            toString: () => fullText,
+            containsNode: () => false,
+        };
+        let activeSelection: Record<string, unknown> | null = null;
+        Object.assign(fixture.window, {getSelection: () => activeSelection});
+        fixture.translateTextBatch.mockResolvedValue(['切换', '脚本。']);
+
+        // 1. 划词悬浮图标应正常出现（拖选开始时无旧选区，松开前形成新选区）
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', target: p});
+        activeSelection = readySelection;
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', target: p});
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(true);
+
+        // 2. 右键 pointerdown 后即使 blur 且原生选区折叠，contextmenu 与菜单触发仍可复用预捕获快照并保留行内代码原文
+        fixture.state.handlePointerDown({isTrusted: true, button: 2, pointerType: 'mouse', target: p});
+        activeSelection = null;
+        fixture.state.handleWindowBlur();
+        fixture.state.handleContextMenu({isTrusted: true, target: p});
+        expect(fixture.state.contextMenuSelection).not.toBeNull();
+        expect(fixture.contextMenuHandler(fullText)).toBe(true);
+        expect(fixture.state.showTooltip).toBe(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Vue.nextTick();
+        expect(fixture.translateTextBatch).toHaveBeenCalledWith(['Toggle the', 'script.'], expect.any(String), expect.anything());
+        expect(fixture.state.translationResult).toBe('切换 https://hypothes.is 脚本。');
+    });
+
+    it('issue #1487 matches browser contextMenu selectionText across block boundaries when Shadow DOM range fallback omits paragraph whitespace', async () => {
+        const fixture = mountSelection();
+        const doc = fixture.document as unknown as Document;
+        const host = doc.createElement('multi-para-shadow');
+        const shadow = host.attachShadow({mode: 'open'});
+        const p1 = doc.createElement('p');
+        const p2 = doc.createElement('p');
+        p1.textContent = 'First paragraph.';
+        p2.textContent = 'Second paragraph.';
+        shadow.append(p1, p2);
+        doc.body.appendChild(host);
+        const startNode = p1.firstChild!;
+        const endNode = p2.firstChild!;
+        const rect = {left: 40, right: 320, top: 180, bottom: 228, width: 280, height: 48};
+        const rangeText = 'First paragraph.Second paragraph.';
+        Object.assign(doc, {
+            createRange: () => {
+                let start: Node = startNode;
+                let startOffset = 0;
+                let end: Node = endNode;
+                let endOffset = endNode.textContent!.length;
+                const built = Vue.markRaw({
+                    get startContainer() {return start;},
+                    get startOffset() {return startOffset;},
+                    get endContainer() {return end;},
+                    get endOffset() {return endOffset;},
+                    get commonAncestorContainer() {return shadow;},
+                    get collapsed() {return false;},
+                    setStart(node: Node, offset: number) {start = node; startOffset = offset;},
+                    setEnd(node: Node, offset: number) {end = node; endOffset = offset;},
+                    intersectsNode: () => false,
+                    getClientRects: () => [rect],
+                    getBoundingClientRect: () => rect,
+                    cloneRange: () => built,
+                    toString: () => rangeText,
+                });
+                return built;
+            },
+        });
+        Object.assign(fixture.window, {
+            getSelection: () => ({
+                rangeCount: 0,
+                isCollapsed: true,
+                toString: () => '',
+                getComposedRanges: ({shadowRoots}: {shadowRoots: ShadowRoot[]}) => shadowRoots.includes(shadow)
+                    ? [{startContainer: startNode, startOffset: 0, endContainer: endNode, endOffset: endNode.textContent!.length, collapsed: false}]
+                    : [],
+            }),
+        });
+
+        fixture.state.handleContextMenu({
+            isTrusted: true,
+            target: host,
+            composedPath: () => [p1, shadow, host, doc.body, doc],
+        });
+        expect(fixture.state.contextMenuSelection).not.toBeNull();
+        expect(fixture.contextMenuHandler('First paragraph. Second paragraph.')).toBe(true);
+        expect(fixture.state.showTooltip).toBe(true);
+        expect(fixture.translateText).toHaveBeenCalledOnce();
     });
 });
 
@@ -3237,6 +3767,172 @@ it('相同译文隐藏后，切换选区与不同结果仍恢复显示', async (
 
 
 describe('selection card bounded layout work', () => {
+    async function automaticCard(viewportHeight = 500, anchorTop = 230, anchorBottom = 250) {
+        const fixture = mountSelection();
+        let height = 80;
+        const range = {getClientRects: vi.fn(() => [])};
+        const cardRect = vi.fn(() => ({width: 388, height}));
+        Object.assign(fixture.state, {
+            snapshot: {text: 'Practice helps.', range, anchor: {left: 80, right: 180, top: anchorTop, bottom: anchorBottom, width: 100, height: anchorBottom - anchorTop}, isForward: true},
+            tooltipRef: {getBoundingClientRect: cardRect}, showTooltip: true,
+            viewportSize: {left: 0, top: 0, right: 1000, bottom: viewportHeight, width: 1000, height: viewportHeight},
+        });
+        fixture.state.updatePosition(false); await Vue.nextTick();
+        return {...fixture, range, cardRect, setHeight(value: number) {height = value;}};
+    }
+
+    it('does not push a constrained automatic card back over its selected line', async () => {
+        const fixture = await automaticCard(270, 100, 125);
+        fixture.setHeight(520);
+        fixture.state.updatePosition(false); await Vue.nextTick();
+        expect(fixture.state.tooltipStyle).toMatchObject({top: '135px', maxHeight: '123px'});
+        expect(parseFloat(fixture.state.tooltipStyle.top)).toBeGreaterThanOrEqual(135);
+        expect(fixture.range.getClientRects).not.toHaveBeenCalled();
+    });
+
+    it('keeps placement locked without jumping when content grows, caps and shrinks', async () => {
+        const fixture = await automaticCard();
+        expect(fixture.state.tooltipStyle.top).toBe('260px');
+        expect(fixture.state.popupPlacement).toBe('bottom');
+        fixture.setHeight(520);
+        fixture.state.scheduleAutomaticPopupResize(); await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.state.tooltipStyle).toMatchObject({top: '260px', maxHeight: '228px'});
+        fixture.setHeight(228);
+        for (let index = 0; index < 4; index++) {
+            fixture.state.scheduleAutomaticPopupResize(); await vi.advanceTimersByTimeAsync(32);
+            expect(fixture.state.tooltipStyle).toMatchObject({top: '260px', maxHeight: '228px'});
+        }
+        fixture.setHeight(100);
+        fixture.state.scheduleAutomaticPopupResize(); await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.state.tooltipStyle).toMatchObject({top: '260px', maxHeight: '228px'});
+        expect(fixture.state.popupPlacement).toBe('bottom');
+        expect(fixture.state.anchoredPopupMaxHeight).toBeNull();
+        expect(fixture.range.getClientRects).not.toHaveBeenCalled();
+    });
+
+    it('flips above near the bottom edge, keeps stickyTop when shrinking, and ignores sub-pixel ResizeObserver jitter', async () => {
+        const fixture = await automaticCard(700, 560, 584);
+        expect(fixture.state.popupPlacement).toBe('top');
+        expect(fixture.state.tooltipStyle.top).toBe('470px');
+        fixture.setHeight(240);
+        fixture.state.scheduleAutomaticPopupResize(); await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.state.popupPlacement).toBe('top');
+        expect(fixture.state.tooltipStyle.top).toBe('310px');
+        // 内容缩短或切换短标签时不向下回弹跳动
+        fixture.setHeight(130);
+        fixture.state.scheduleAutomaticPopupResize(); await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.state.popupPlacement).toBe('top');
+        expect(fixture.state.tooltipStyle.top).toBe('310px');
+        // 亚像素尺寸噪声不触发重排
+        fixture.cardRect.mockClear();
+        fixture.state.scheduleAutomaticPopupResize([{contentRect: {width: 388.4, height: 130.8}} as ResizeObserverEntry]);
+        await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.cardRect).not.toHaveBeenCalled();
+    });
+
+    it('releases an old automatic cap when the visible viewport expands', async () => {
+        const fixture = await automaticCard(270, 100, 125);
+        fixture.setHeight(520); fixture.state.updatePosition(false); await Vue.nextTick();
+        fixture.setHeight(123);
+        fixture.window.innerHeight = 800;
+        fixture.state.handleViewportResize(); await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.state.tooltipStyle).toMatchObject({top: '135px', maxHeight: '520px'});
+        expect(fixture.state.anchoredPopupMaxHeight).toBeNull();
+        expect(fixture.range.getClientRects).toHaveBeenCalledOnce();
+    });
+
+    it('remeasures a reflowed range once per viewport frame and keeps the whole new selection clear', async () => {
+        const fixture = await automaticCard();
+        const rects = [
+            {left: 20, right: 250, top: 100, bottom: 124, width: 230, height: 24},
+            {left: 20, right: 180, top: 124, bottom: 148, width: 160, height: 24},
+        ];
+        fixture.range.getClientRects.mockReturnValue(rects as never[]);
+        fixture.window.innerHeight = 500;
+        fixture.state.handleViewportResize();
+        fixture.state.handleViewportResize();
+        fixture.state.scheduleAutomaticPopupResize();
+        await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.range.getClientRects).toHaveBeenCalledOnce();
+        expect(fixture.state.snapshot.anchor).toEqual(rects[1]);
+        expect(fixture.state.snapshot.popupAnchor).toEqual({...rects[1], top: 100, height: 48});
+        const top = parseFloat(fixture.state.tooltipStyle.top);
+        expect(top + 80 <= 90 || top >= 158).toBe(true);
+        fixture.state.scheduleAutomaticPopupResize(); await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.range.getClientRects).toHaveBeenCalledOnce();
+    });
+
+    it('keeps a usable full-card fallback when selected text occupies all vertical space', async () => {
+        const fixture = await automaticCard(270, 10, 260);
+        expect(fixture.state.isShortViewport()).toBe(true);
+        expect(fixture.state.tooltipStyle).toMatchObject({top: '0px', maxHeight: '270px'});
+    });
+
+    it('scales the saved anchor together with automatic geometry before a zoom resize', async () => {
+        const fixture = await automaticCard(270, 100, 125);
+        fixture.setHeight(520); fixture.state.updatePosition(false); await Vue.nextTick();
+        vi.spyOn(selectionZoom, 'normalizeSelectionPageZoom').mockReturnValue(2);
+        fixture.setHeight(260);
+        fixture.state.applyPageZoom(2); await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.state.snapshot.anchor).toMatchObject({left: 40, right: 90, top: 50, bottom: 62.5, width: 50, height: 12.5});
+        expect(parseFloat(fixture.state.tooltipStyle.top)).toBeGreaterThanOrEqual(72.5);
+        expect(fixture.range.getClientRects).toHaveBeenCalledOnce();
+    });
+
+    it('observes only the current card, reflows on resize and disconnects on unmount', async () => {
+        const callbacks: (() => void)[] = [];
+        const observe = vi.fn(), disconnect = vi.fn();
+        vi.stubGlobal('ResizeObserver', class {
+            constructor(callback: () => void) {callbacks.push(callback);}
+            observe = observe;
+            disconnect = disconnect;
+        });
+        const fixture = await automaticCard();
+        expect(observe).toHaveBeenCalledWith(fixture.state.tooltipRef);
+        fixture.setHeight(520); callbacks.at(-1)!(); await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.state.tooltipStyle).toMatchObject({top: '260px', maxHeight: '228px'});
+        fixture.unmount();
+        expect(disconnect).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('uses whole-card scrolling for a constrained side without treating the whole viewport as short', async () => {
+        const fixture = mountSelection(false, undefined, 'chrome', true), port = fixture.renderPort!;
+        Object.assign(fixture.state, {
+            snapshot: {text: 'Practice helps.', range: {}, anchor: {left: 80, right: 180, top: 100, bottom: 125, width: 100, height: 25}, isForward: true},
+            showTooltip: true, translationResult: '保留可滚动的译文。'.repeat(40),
+            viewportSize: {left: 0, top: 0, right: 1000, bottom: 270, width: 1000, height: 270},
+        });
+        await Vue.nextTick();
+        const card = port.root.querySelector('.fr-translation-tooltip') as HTMLElement;
+        card.getBoundingClientRect = () => ({width: 388, height: 80}) as DOMRect;
+        fixture.state.tooltipRef = Vue.markRaw(card);
+        fixture.state.updatePosition(false); await Vue.nextTick(); await Vue.nextTick();
+        expect(fixture.state.isShortViewport()).toBe(false);
+        expect(fixture.state.anchoredPopupMaxHeight).toBeNull();
+        expect(card.classList.contains('fr-short-viewport')).toBe(true);
+        expect(card.style.getPropertyValue('top')).toBe('135px');
+        expect(card.style.getPropertyValue('max-height')).toBe('123px');
+        expect(card.querySelector('[aria-label="关闭翻译结果"]')).not.toBeNull();
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('coalesces resize and ordinary events without rereading the source and clears pending work on close', async () => {
+        const fixture = await automaticCard();
+        fixture.setHeight(520);
+        fixture.cardRect.mockClear();
+        fixture.state.schedulePositionUpdate(); fixture.state.scheduleAutomaticPopupResize();
+        await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.cardRect).toHaveBeenCalledOnce();
+        expect(fixture.range.getClientRects).not.toHaveBeenCalled();
+        fixture.state.scheduleAutomaticPopupResize(); fixture.state.hideAll();
+        const settled = {...fixture.state.tooltipStyle};
+        await vi.advanceTimersByTimeAsync(32);
+        expect(fixture.state.tooltipStyle).toEqual(settled);
+        expect(fixture.state.anchoredPopupMaxHeight).toBeNull();
+        fixture.unmount(); expect(vi.getTimerCount()).toBe(0);
+    });
+
     async function gestureFixture(edge = '') {
         const fixture = mountSelection();
         const frames = new Map<number, FrameRequestCallback>();
@@ -3248,7 +3944,9 @@ describe('selection card bounded layout work', () => {
         class GestureElement {
             dataset = {resizeEdge: edge};
             clientLeft = 0;
+            clientTop = 0;
             clientWidth = 388;
+            clientHeight = 232;
             captured = false;
             getBoundingClientRect = vi.fn(() => ({left: 200, top: 100, right: 588, bottom: 340, width: 388, height: 240}));
             closest(selector: string) {return selector === '.fr-study-navigation' ? this : null;}
@@ -3273,6 +3971,16 @@ describe('selection card bounded layout work', () => {
         return {...fixture, element, frames, pointer, flush};
     }
 
+    it('keeps user geometry fixed after dragging and clears automatic constraints', async () => {
+        const fixture = await gestureFixture();
+        expect(fixture.state.popupPositionManuallyAdjusted).toBe(true);
+        expect(fixture.state.anchoredPopupMaxHeight).toBeNull();
+        fixture.state.scheduleAutomaticPopupResize();
+        expect(fixture.frames.size).toBe(0);
+        fixture.state.resetPopupGeometry();
+        expect(fixture.state.popupPositionManuallyAdjusted).toBe(false);
+    });
+
     it('leaves short-card touch pans native instead of capturing a title drag, then restores normal dragging', async () => {
         const {state, window, element, pointer, frames} = await gestureFixture();
         state.stopPopupGesture();
@@ -3295,16 +4003,18 @@ describe('selection card bounded layout work', () => {
     });
 
     it.each([
-        ['horizontal tab scrollbar', 'fr-study-toolbar', 300, 132],
+        ['horizontal tab scrollbar', 'fr-study-toolbar', 300, 336],
         ['learning menu blank space', 'fr-reading-tool-list', 250, 145],
         ['vertical learning menu scrollbar', 'fr-reading-tool-list', 380, 175],
     ] as const)('keeps native %s pointer handling without dragging the card', async (_label, className, x, y) => {
         const {state, element, frames, pointer} = await gestureFixture();
         state.stopPopupGesture();
         element.getBoundingClientRect.mockClear();
-        // 非交互导航后代仍属于顶栏，但滚动条与菜单空白必须保留原生指针行为。
+        // 顶栏空白可拖，但滚动条与阅读菜单必须保留原生指针行为。
         const target = Object.assign(Object.create(Object.getPrototypeOf(element)), {
             dataset: {},
+            clientLeft: 0, clientTop: 0, clientWidth: 388, clientHeight: 232,
+            getBoundingClientRect: () => ({left: 200, top: 100, right: 588, bottom: 340, width: 388, height: 240}),
             matches: (selector: string) => selector.split(',').some(part => part.trim() === `.${className}`),
             closest: (selector: string) => selector === '.fr-study-navigation' ? element : null,
         });
@@ -3317,6 +4027,108 @@ describe('selection card bounded layout work', () => {
         expect(state.manualPopupPosition).toEqual({left: 200, top: 100});
         expect(frames.size).toBe(0);
         expect(element.getBoundingClientRect).not.toHaveBeenCalled();
+    });
+
+    it('starts a card drag from non-interactive header chrome such as the brand icon and button gaps', async () => {
+        const {state, element, pointer} = await gestureFixture();
+        state.stopPopupGesture();
+        // 图标、按钮间隙与动作区都不是 .fr-study-navigation 自身；旧判定用 matches 会把它们全部漏掉。
+        const target = Object.assign(Object.create(Object.getPrototypeOf(element)), {
+            dataset: {},
+            matches: (selector: string) => selector.split(',').some(part => part.trim() === '.fr-tooltip-actions'),
+            closest: (selector: string) => selector === '.fr-study-navigation' ? element : null,
+        });
+        const down = {...pointer('pointerdown', 250, 110), target};
+        state.beginPopupGesture(down);
+        expect(down.preventDefault).toHaveBeenCalledOnce();
+        expect(element.captured).toBe(true);
+        expect(state.popupManipulating).toBe(true);
+    });
+
+    it('drags from the original text <pre> whitespace but keeps each speech word span selectable', async () => {
+        const {state, element, pointer} = await gestureFixture();
+        state.stopPopupGesture();
+        const pre = Object.assign(Object.create(Object.getPrototypeOf(element)), {
+            dataset: {}, clientLeft: 0, clientTop: 0, clientWidth: 388, clientHeight: 232,
+            getBoundingClientRect: () => ({left: 200, top: 100, right: 588, bottom: 340, width: 388, height: 240}),
+            matches: (selector: string) => selector.split(',').some(part => part.trim() === 'pre'),
+            closest: () => null,
+        });
+        const down = {...pointer('pointerdown', 250, 160), target: pre};
+        state.beginPopupGesture(down);
+        expect(down.preventDefault).toHaveBeenCalledOnce();
+        expect(element.captured).toBe(true);
+        state.stopPopupGesture();
+        const word = Object.assign(Object.create(Object.getPrototypeOf(element)), {
+            dataset: {}, matches: () => false, closest: () => null,
+        });
+        const wordDown = {...pointer('pointerdown', 250, 160), target: word};
+        state.beginPopupGesture(wordDown);
+        expect(wordDown.preventDefault).not.toHaveBeenCalled();
+        expect(element.captured).toBe(false);
+    });
+
+    it('still leaves the header buttons to their own click handlers', async () => {
+        const {state, element, pointer} = await gestureFixture();
+        state.stopPopupGesture();
+        const target = Object.assign(Object.create(Object.getPrototypeOf(element)), {
+            dataset: {}, matches: () => false,
+            closest: (selector: string) => selector.includes('button') ? element : null,
+        });
+        const down = {...pointer('pointerdown', 250, 110), target};
+        state.beginPopupGesture(down);
+        expect(down.preventDefault).not.toHaveBeenCalled();
+        expect(element.captured).toBe(false);
+        expect(state.popupManipulating).toBe(false);
+    });
+
+    it('starts a card drag from the tab strip background while its buttons keep native clicks', async () => {
+        const {state, element, pointer} = await gestureFixture();
+        state.stopPopupGesture();
+        const strip = Object.assign(Object.create(Object.getPrototypeOf(element)), {
+            dataset: {},
+            clientLeft: 0, clientTop: 0, clientWidth: 388, clientHeight: 232,
+            getBoundingClientRect: () => ({left: 200, top: 100, right: 588, bottom: 340, width: 388, height: 240}),
+            matches: (selector: string) => selector.split(',').some(part => part.trim() === '.fr-study-toolbar'),
+            closest: (selector: string) => selector === '.fr-study-navigation' ? element : null,
+        });
+        const down = {...pointer('pointerdown', 300, 130), target: strip};
+        state.beginPopupGesture(down);
+        expect(down.preventDefault).toHaveBeenCalledOnce();
+        expect(element.captured).toBe(true);
+        expect(state.popupManipulating).toBe(true);
+    });
+
+    it('paints the move cursor only where the card can actually be dragged', () => {
+        const source = readFileSync('src/features/selection-translation/ui/SelectionTranslator.vue', 'utf8');
+        const styles = readFileSync('src/features/selection-translation/ui/selection-translator.css', 'utf8');
+        expect(styles).toMatch(/\.fr-study-navigation \{[^}]*cursor: move;/);
+        expect(styles).toMatch(/\.fr-study-reading-tools \{[^}]*cursor: default;/);
+        expect(styles).not.toContain('.fr-translation-tooltip > .fr-study-navigation { cursor: move; }');
+        expect(source).toContain("!target.closest('.fr-study-navigation') && !blank");
+    });
+
+    it.each([0.5, 1, 2])('keeps blank drags and native scrollbar gutters aligned at popup scale %s', async scale => {
+        const {state, element, pointer} = await gestureFixture();
+        state.stopPopupGesture();
+        state.pageZoom = 1 / scale;
+        const target = Object.assign(Object.create(Object.getPrototypeOf(element)), {
+            dataset: {}, clientLeft: 1, clientTop: 1, clientWidth: 378, clientHeight: 230,
+            getBoundingClientRect: () => ({left: 200, top: 100, width: 388 * scale, height: 240 * scale}),
+            matches: (selector: string) => selector.split(',').some(part => part.trim() === 'pre'),
+            closest: () => null,
+        });
+        const blank = {...pointer('pointerdown', 200 + 378 * scale, 100 + 230 * scale), target};
+        state.beginPopupGesture(blank);
+        expect(blank.preventDefault).toHaveBeenCalledOnce();
+        expect(element.captured).toBe(true);
+        state.stopPopupGesture();
+        for (const [x, y] of [[385, 50], [50, 237]]) {
+            const scrollbar = {...pointer('pointerdown', 200 + x * scale, 100 + y * scale), target};
+            state.beginPopupGesture(scrollbar);
+            expect(scrollbar.preventDefault).not.toHaveBeenCalled();
+            expect(element.captured).toBe(false);
+        }
     });
 
     it('coalesces trusted pointer moves and paints only the last point without re-reading card geometry', async () => {
@@ -5113,12 +5925,12 @@ it('connects rendered reading navigation, evidence and source playback to the cu
     const anchor=selectionPorts.evidence;
     await port.click(port.root.querySelector('[data-reading-check]')!);await port.click(port.root.querySelector('[data-reading-locate]')!);await port.click(port.root.querySelector('[data-reading-clear]')!);
     expect(anchor.check).toHaveBeenCalledOnce();expect(anchor.locate).toHaveBeenCalledWith('source quote');expect(anchor.suspend).toHaveBeenCalledOnce();
-    await port.click(port.root.querySelector('[data-reading-view]')!);await Vue.nextTick();expect(port.root.querySelector('[data-reading-port]')!.getAttribute('data-history')).toBe('false');expect([...port.root.querySelectorAll('.fr-study-toolbar button')].find(button=>button.textContent==='词性与句法')!.getAttribute('aria-pressed')).toBe('');
+    await port.click(port.root.querySelector('[data-reading-view]')!);await Vue.nextTick();expect(port.root.querySelector('[data-reading-port]')!.getAttribute('data-history')).toBe('false');expect([...port.root.querySelectorAll('.fr-study-toolbar button')].find(button=>button.textContent==='句法')!.getAttribute('aria-pressed')).toBe('');
     anchor.invalidate();await Vue.nextTick();expect(anchor.suspend).toHaveBeenCalledTimes(2);expect(port.root.querySelector('[data-reading-port]')!.getAttribute('data-revision')).toBe('1');
     prepareTts(fixture,[Promise.resolve({success:true,transport:'offscreen'})]);await port.click(port.root.querySelector('[data-reading-play]')!);await Promise.resolve();await Vue.nextTick();expect(fixture.state.isPlaying).toBe(true);
     await port.click(port.root.querySelector('[data-reading-change]')!);expectAudioReset(fixture.state);
     await port.click([...port.root.querySelectorAll('.fr-study-toolbar button')].find(button=>button.textContent==='翻译')!);await Vue.nextTick();expect(fixture.state.readingMode).toBe(false);expect(port.root.querySelector('.fr-original-text')).not.toBeNull();
-    await port.click([...port.root.querySelectorAll('.fr-study-toolbar button')].find(button=>button.textContent==='词性与句法')!);await Vue.nextTick();expect(fixture.state.readingInitialAction).toBe('grammar');expect(fixture.state.readingMode).toBe(true);
+    await port.click([...port.root.querySelectorAll('.fr-study-toolbar button')].find(button=>button.textContent==='句法')!);await Vue.nextTick();expect(fixture.state.readingInitialAction).toBe('grammar');expect(fixture.state.readingMode).toBe(true);
     await port.click(port.root.querySelector('.fr-close-btn')!);expect(anchor.dispose).toHaveBeenCalledOnce();expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
 });
 
@@ -5127,6 +5939,23 @@ it('shares only the currently displayed completed translation from the actual to
     const text='Share this selected source.';Object.assign(fixture.state,{snapshot:{text,parts:[{kind:'text',text}],range:{}},selectedText:text,translationResult:'当前已完成的译文',showTooltip:true});await Vue.nextTick();
     const port=fixture.renderPort!;await port.click(port.root.querySelector('.fr-share-card-entry')!);expect(selectionPorts.share).toHaveBeenCalledWith({original:text,translation:'当前已完成的译文'});
     fixture.state.isLoading=true;await Vue.nextTick();expect(port.root.querySelector('.fr-share-card-entry')).toBeNull();
+});
+
+it.each([
+    {mode: 'bilingual', translated: '所选句子的译文。', labels: ['原文', '译文']},
+    {mode: 'translation-only', translated: '所选句子的译文。', labels: ['译文']},
+    {mode: 'translation-only', translated: 'Read this selected sentence.', labels: ['原文']},
+] as const)('renders selection blocks in reading order for $mode and $translated', async ({mode, translated, labels}) => {
+    const fixture = mountSelection(false, {acceptsRange: () => true}, {}, true);
+    fixture.config.selectionTranslatorMode = mode;
+    fixture.notifyConfig();
+    const text = 'Read this selected sentence.';
+    Object.assign(fixture.state, {snapshot: fixture.selectedSnapshot(text), selectedText: text, translationResult: translated, translationParts: [{kind: 'text', text: translated}], showTooltip: true});
+    await Vue.nextTick();
+    const blocks = [...fixture.renderPort!.root.querySelectorAll('.fr-translation-container > .fr-text-block')];
+    expect(blocks.map(block => block.querySelector('.fr-text-label')?.textContent)).toEqual(labels);
+    expect(blocks.map(block => block.querySelector('pre')?.textContent)).toEqual(labels.map(label => label === '原文' ? text : translated));
+    expect(blocks.map(block => block.querySelector('[data-copy-kind]')?.getAttribute('data-copy-kind'))).toEqual(labels.map(label => label === '原文' ? 'source' : 'translation'));
 });
 
 it('retries the dictionary from its rendered error, copies the selected word and translation, and toggles Chinese support',async()=>{
@@ -5144,6 +5973,35 @@ it('retries the dictionary from its rendered error, copies the selected word and
     await port.click(port.root.querySelector('[data-copy-kind="source"]')!);await port.click(port.root.querySelector('[data-copy-kind="translation"]')!);await Vue.nextTick();expect(writeText.mock.calls.map(([text])=>text)).toEqual(['hello','你好']);
     await port.click(port.root.querySelector('.fr-word-heading-audio')!);await Vue.nextTick();expect(fixture.state.isPlaying).toBe(true);expect(ttsMessages(fixture,'selectionTts')[0].text).toBe('hello');
     await port.click(port.root.querySelector('.fr-word-heading-audio')!);expectAudioReset(fixture.state);expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+});
+
+it('hides the redundant Chinese-support toolbar and uses compact single-sense rows for direct Chinese dictionary entries', async () => {
+    const fixture = mountSelection(false, {acceptsRange: () => true}, {}, true);
+    await Vue.nextTick();
+    const card = {
+        word: 'sequence',
+        normalizedWord: 'sequence',
+        phonetics: [{label: '美式', text: "/'si:kwəns/"}, {label: '英式', text: "/'si:kwəns/"}],
+        sources: [{id: 'youdao-web', label: '有道词典', url: 'https://dict.youdao.com/'}],
+        meanings: [
+            {partOfSpeech: '名词', definitions: [{definition: '顺序，次序；连续事件'}]},
+            {partOfSpeech: '动词', definitions: [{definition: '按顺序排列'}]},
+        ],
+    };
+    Object.assign(fixture.state, {
+        snapshot: fixture.selectedSnapshot('sequence'),
+        selectedText: 'sequence',
+        translationResult: '序列',
+        translationParts: [{kind: 'text', text: '序列'}],
+        wordCard: card,
+        showTooltip: true,
+    });
+    await Vue.nextTick();
+    const port = fixture.renderPort!;
+    expect(port.root.querySelector('.fr-word-meaning-toolbar')).toBeNull();
+    expect(port.root.querySelectorAll('.fr-word-meaning--single')).toHaveLength(2);
+    expect(port.root.querySelector('.fr-word-card-footer')?.textContent?.trim()).toBe('有道词典');
+    expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
 });
 
 it('copies both sentence fields and plays the translated text through the real sentence toolbar',async()=>{
@@ -5225,4 +6083,47 @@ it('requires a fresh shortcut after native keyup before translating a changed se
     send('keyup',{isTrusted:true,key:'Control'});text='Read a different complete sentence.';range.endOffset=text.length;send('selectionchange',{isTrusted:true});await vi.advanceTimersByTimeAsync(100);await Vue.nextTick();
     expect(fixture.state.selectedText).toBe(text);expect(fixture.renderPort!.root.querySelector('[role="dialog"]')).toBeNull();expect(fixture.translateText).toHaveBeenCalledOnce();
     send('keydown',key());await vi.advanceTimersByTimeAsync(100);await Vue.nextTick();expect(fixture.renderPort!.root.querySelector('[role="dialog"]')).not.toBeNull();expect(fixture.translateText).toHaveBeenCalledTimes(2);expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+});
+
+it('marks from the rendered PDF selection toolbar and rejects stale ranges', async () => {
+    const markSelection = vi.fn(() => true), acceptsRange = vi.fn(() => true);
+    const fixture = mountSelection(false, {acceptsRange, markSelection}, {}, true); await Vue.nextTick();
+    const selected = fixture.selectedSnapshot('Source annotation quote.');
+    Object.assign(fixture.state, {snapshot: selected, selectedText: selected.text, showTooltip: true}); await Vue.nextTick();
+    const port = fixture.renderPort!;
+    await port.click(port.root.querySelector('.fr-selection-highlight')!);
+    await port.click(port.root.querySelector('.fr-selection-underline')!);
+    expect(markSelection).toHaveBeenNthCalledWith(1, selected.range, 'highlight');
+    expect(markSelection).toHaveBeenNthCalledWith(2, selected.range, 'underline');
+    markSelection.mockReturnValue(false); await port.click(port.root.querySelector('.fr-selection-highlight')!);
+    expect(fixture.state.noticeMessage).toBeTruthy();
+    acceptsRange.mockReturnValue(false); await port.click(port.root.querySelector('.fr-selection-highlight')!);
+    expect(markSelection).toHaveBeenCalledTimes(3);
+    acceptsRange.mockReturnValue(true); selected.range.startContainer.textContent = 'Changed quote';
+    fixture.state.markDocumentSelection('highlight'); expect(markSelection).toHaveBeenCalledTimes(3);
+    fixture.state.snapshot = null; fixture.state.markDocumentSelection('highlight');
+    expect(markSelection).toHaveBeenCalledTimes(3); expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+});
+
+it('hides annotation actions for unsupported translated or cross-page selections while keeping translation available', async () => {
+    const markSelection=vi.fn(()=>true), canMarkSelection=vi.fn(()=>false);
+    const fixture=mountSelection(false,{acceptsRange:()=>true,markSelection,canMarkSelection},{},true);await Vue.nextTick();
+    const selected=fixture.selectedSnapshot('A translated or cross-page quote.');Object.assign(fixture.state,{snapshot:selected,selectedText:selected.text,showTooltip:true});await Vue.nextTick();
+    expect(fixture.renderPort!.root.querySelector('.fr-selection-highlight')).toBeNull();
+    expect(fixture.renderPort!.root.querySelector('.fr-selection-underline')).toBeNull();
+    expect(fixture.renderPort!.root.querySelector('.fr-translation-tooltip')).not.toBeNull();
+    fixture.state.markDocumentSelection('highlight');expect(markSelection).not.toHaveBeenCalled();
+    canMarkSelection.mockReturnValue(true);fixture.state.snapshot={...selected};await Vue.nextTick();
+    expect(fixture.renderPort!.root.querySelector('.fr-selection-highlight')).not.toBeNull();
+});
+
+it('omits native PDF annotation actions from userscript while preserving the selection translation card', async () => {
+    const markSelection = vi.fn(() => true);
+    const fixture = mountSelection(false, {acceptsRange: () => true, markSelection}, 'userscript', true); await Vue.nextTick();
+    const selected = fixture.selectedSnapshot('Read a complete selected sentence.');
+    Object.assign(fixture.state, {snapshot: selected, selectedText: selected.text, showTooltip: true}); await Vue.nextTick();
+    expect(fixture.renderPort!.root.querySelector('.fr-selection-highlight')).toBeNull();
+    expect(fixture.renderPort!.root.querySelector('.fr-selection-underline')).toBeNull();
+    expect(fixture.renderPort!.root.querySelector('.fr-translation-tooltip')).not.toBeNull();
+    expect(markSelection).not.toHaveBeenCalled(); expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
 });

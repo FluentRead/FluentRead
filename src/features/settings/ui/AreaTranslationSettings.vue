@@ -8,7 +8,7 @@
   <SettingsGroup :class="{'area-settings-compact': props.compact}" :title="props.compact ? undefined : t('area.settings.title')" :description="props.compact ? undefined : t('area.settings.intro')">
     <p v-if="!browserCapabilities.areaTranslation" class="area-settings-note" role="status">{{ t('area.settings.unavailable') }}</p>
     <FeatureEnableCard :model-value="props.enabled" :title="t(props.compact ? 'area.settings.title' : 'area.settings.enabled')" :description="t('area.settings.shortcut', {shortcut: hotkeyDisplayName})" :disabled="!browserCapabilities.areaTranslation" @update:model-value="emit('update:enabled', $event)" />
-    <div class="area-translation-details">
+    <div v-if="props.enabled" class="area-translation-details">
     <SettingsItem :label="t('area.settings.hotkey')" :description="t('area.settings.hotkeyDescription')" :disabled="!browserCapabilities.areaTranslation">
       <div class="hotkey-config">
         <el-select :model-value="props.config.selectionAreaHotkey" :aria-label="t('area.settings.hotkey')" :disabled="!browserCapabilities.areaTranslation" @change="handleHotkeyChange">
@@ -23,13 +23,6 @@
           </el-button>
         </div>
       </div>
-    </SettingsItem>
-    <SettingsItem :label="t('area.settings.service')" :description="serviceDescription">
-      <el-select v-model="props.config.areaTranslationService" :aria-label="t('area.settings.service')" :placeholder="t('area.settings.followService')">
-        <el-option :value="''" :label="t('area.settings.followService')" />
-        <el-option v-if="savedServiceUnavailable" :value="props.config.areaTranslationService" :label="props.config.areaTranslationService" disabled />
-        <el-option v-for="item in props.serviceOptions" :key="item.value" :value="item.value" :label="item.label" :disabled="item.disabled" />
-      </el-select>
     </SettingsItem>
     <p v-if="unavailableMessage" class="area-settings-note area-settings-warning" role="status">{{ unavailableMessage }}</p>
     <SettingsItem :label="t('area.settings.recognitionMode')" :description="t(prefersVision ? capabilityMessageKey : 'area.settings.recognitionModeDescription')" :help="t(prefersVision ? 'area.settings.visionPrivacy' : 'area.settings.privacy')">
@@ -53,10 +46,6 @@
     </SettingsItem>
     </div>
   </SettingsGroup>
-  <details v-if="props.showOcr !== false" class="area-ocr-details" :open="!prefersVision">
-    <summary>{{ t('area.settings.ocrDetails') }}</summary>
-    <ImageOcrSettings v-if="hotkeyEditorActive" id-prefix="area" v-model:source-language="props.config.from" />
-  </details>
   <el-dialog v-model="promptEditorOpen" :title="t('area.settings.visionPrompt')" width="min(640px, calc(100vw - 32px))" append-to-body destroy-on-close>
     <p class="area-prompt-description">{{ t('area.settings.visionPromptDescription') }}</p>
     <el-input :model-value="props.config.areaVisionPrompt" data-testid="area-vision-prompt" type="textarea" :rows="8" :aria-label="t('area.settings.visionPrompt')" @update:model-value="updateVisionPrompt" />
@@ -90,9 +79,12 @@ import {
     DEFAULT_AREA_TRANSLATION_HOTKEY,
 } from '@/src/core/config/areaTranslation';
 import {canonicalizeHotkey, resolveConfiguredHotkey} from '@/src/core/hotkey';
+import {resolveCommandPaletteHotkey} from '@/src/core/config/commandPalette';
 import {resolveSectionTranslationHotkey} from '@/src/core/config/sectionTranslation';
 import {resolveReservedClickSelectionHotkey} from '@/src/core/config/clickSelection';
 import {resolveParagraphCopyHotkey} from '@/src/core/config/paragraphCopy';
+import {resolveReservedVideoSubtitleModeHotkey} from '@/src/core/config/videoSubtitleShortcut';
+import {resolveWritingHotkey} from '@/src/core/config/writing';
 import {
     findEnabledQuickTranslationHotkeyConflict,
     quickTranslationActionKey,
@@ -100,7 +92,6 @@ import {
 } from '@/src/core/config/quickTranslation';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {getTranslationServiceUnavailableMessage} from '@/src/services/translation/capabilities';
-import {ImageOcrSettings} from '@/src/features/image-translation/ui/public';
 import {useVisionProbeStatus} from './services/useVisionProbeStatus';
 import {useUiI18n} from '@/src/ui/i18n';
 import {useHotkeyDraft} from './useHotkeyDraft';
@@ -152,7 +143,18 @@ function reservedHotkeyOwners(): {hotkey: string; feature: string}[] {
                 : '',
             feature: t('paragraphCopy.settings.title'),
         },
-        {hotkey: inputBoxTranslationTriggerHotkey(props.config.inputBoxTranslationTrigger), feature: translateLegacy('输入框翻译')},
+        {
+            hotkey: resolveReservedVideoSubtitleModeHotkey(props.config),
+            feature: t('video.modeShortcut.title'),
+        },
+        {
+            hotkey: props.config.commandPaletteEnabled
+                ? resolveCommandPaletteHotkey(props.config.commandPaletteHotkey, props.config.customCommandPaletteHotkey)
+                : '',
+            feature: translateLegacy('全局命令面板'),
+        },
+        {hotkey: inputBoxTranslationTriggerHotkey(props.config.inputBoxTranslationTrigger, props.config.customInputBoxTranslationHotkey), feature: translateLegacy('输入框翻译')},
+        {hotkey: resolveWritingHotkey(props.config.writing), feature: translateLegacy('写作助手')},
     ];
 }
 
@@ -192,9 +194,6 @@ function handleCustomHotkeyCancel(): void {
 }
 const service = computed(() => props.config.areaTranslationService || props.config.service);
 const model = computed(() => resolveConfiguredModel(props.config.model[service.value], props.config.customModel[service.value]));
-const serviceDescription = computed(() => model.value
-  ? `${props.serviceOptions.find(item => item.value === service.value)?.label || service.value} · ${model.value}`
-  : t('area.settings.serviceDescription'));
 const {result: visionStatus} = useVisionProbeStatus(() => props.config, () => service.value,
     () => model.value, () => hotkeyEditorActive.value);
 const capability = computed(() => visionStatus.value.capability);
@@ -222,9 +221,8 @@ const supportsAI = computed(() => servicesType.isUseAIContext(
   service.value,
   resolveConfiguredModel(props.config.model[service.value], props.config.customModel[service.value]),
 ));
-const unavailableMessage = computed(() => getTranslationServiceUnavailableMessage(service.value));
-const savedServiceUnavailable = computed(() => props.config.areaTranslationService
-  && !props.serviceOptions.some(item => item.value === props.config.areaTranslationService));
+const unavailableMessage = computed(() => props.config.disabledTranslationServices.includes(service.value)
+  ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(service.value));
 
 </script>
 

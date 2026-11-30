@@ -1,14 +1,16 @@
 /**
  * @file src/features/video-subtitle/content/playerMenu.ts
- * 文件职责：组装播放器字幕菜单，以紧凑行呈现显示方式、字幕时间、本地 AI 字幕与下载与完整句学习入口，并在同一弹层内提供模型下载确认。
- * 主要内容：常驻标题与可滚动正文分离，显示、带示意的双语顺序、读音图标开关与校时先于次级学习入口；单语时保留顺序偏好并说明生效条件，读音说明支持悬停和键盘聚焦且不重测菜单，保留仅译文时显式切回双语的入口，低频字幕下载默认收起；触屏安全视口按可用宽度排布，极矮时只保留关闭并暂时隔离正文焦点，正常视口只滚动自有正文显露明确聚焦的操作，桌面按播放器高度收紧；X 首层聚焦显示方式和当前操作，模型选择、校时、导出和重新识别放在可返回的选项页，复用稳定节点呈现来源、故障恢复及识别/下载进度，生成预览期间不开放完整字幕导出。
- * 模块边界：只操作 FluentRead 自己的菜单节点，不读取存储、不发起识别或绑定全局事件；运行时负责配置、请求与清理。
+ * 文件职责：组装播放器字幕菜单，以紧凑行呈现显示方式、字幕时间、本地 AI 字幕、翻译异常/重试反馈、下载与按站点能力可选的完整句学习入口，并在同一弹层内提供模型下载确认与 X 小框视频专属超紧凑图标布局。
+ * 主要内容：常驻标题与可滚动正文分离，显示、带示意的双语顺序、读音图标开关与校时先于次级学习入口；X 平台启用 `data-platform="x"` 特化结构，将字幕选项收进标题栏图标按钮、将双语顺序收纳进选项子页，并隐去空闲/关闭/识别中的冗余说明文字；单语时保留顺序偏好并说明生效条件，读音说明支持悬停和键盘聚焦且按根节点识别 ShadowRoot 焦点；非本地 AI 播放器也内置默认隐藏的翻译错误/退避重试行，导出格式选择改用主题样式类并纳入键盘导航；低频字幕下载默认收起；触屏安全视口按可用宽度排布，桌面按几何与可见区签名记忆化测量避免周期重排，状态渲染均做变更守卫。
+ * 模块边界：只操作 FluentRead 自己的菜单与播放器按钮状态节点，稳定文案不重复改写，仅在可切换的桌面布局变更时读取内容高度；运行时负责配置、请求、全局事件与清理。
+ * 课程复用：读音提示按控件所属 Document 或 ShadowRoot 识别焦点，支持课程菜单复用同一套结构和样式。
  */
 import type {VideoSubtitleAppearance} from '@/src/core/config/videoSubtitleAppearance';
 import type {VideoSubtitleDisplayMode} from '@/src/core/config/model';
 import {
     createTextElement, markVideoUi, translateVideoUi, localizeVideoUiText,
-    VIDEO_TRANSLATION_MENU_ID, type UiLanguage,
+    setAttrIfChanged, setDataIfChanged, setStyleIfChanged,
+    VIDEO_PLAYER_STATUS_ATTRIBUTE, VIDEO_TRANSLATION_MENU_ID, type UiLanguage,
 } from './ui';
 import type {VideoAiFullCapturePhase, VideoAiFullCaptureProgress} from './video-ai/fullCapture';
 import type {VideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
@@ -36,7 +38,7 @@ const VIEWPORT_MENU_CLOSE_ONLY_HEIGHT_PX = 128;
 /** 单列菜单高度超过播放器可用高度的这一比例时，改用更矮的双列，留出画面上半部分。 */
 const STACK_LAYOUT_MAX_HEIGHT_RATIO = .8;
 
-type IconName = 'settings' | 'minus' | 'plus' | 'reset' | 'sparkle' | 'download' | 'close' | 'back' | 'next' | 'learning' | 'reading';
+type IconName = 'settings' | 'minus' | 'plus' | 'reset' | 'sparkle' | 'download' | 'close' | 'back' | 'next' | 'learning' | 'reading' | 'more';
 const ICON_PATHS: Record<IconName, string[]> = {
     settings: ['M4 7h9', 'M17 7h3', 'M4 17h3', 'M11 17h9', 'M15 5v4', 'M9 15v4'],
     minus: ['M6 12h12'],
@@ -49,6 +51,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
     next: ['M10 6l6 6-6 6'],
     learning: ['M5 4h14v16H5z', 'M8 8h8', 'M8 12h5'],
     reading: ['M3 18 8 6l5 12', 'M5 14h6', 'M16 6h5', 'M16 10h3', 'M17 15c1 1 1 3 0 4', 'M21 13c2 2 2 6 0 8'],
+    more: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'],
 };
 
 // YouTube 启用 Trusted Types，图标只能逐个创建节点，不能写入 innerHTML。
@@ -88,8 +91,8 @@ function createButton(className: string, attributes: Record<string, string>): HT
 }
 
 function setAccessibleName(element: HTMLElement, label: string): void {
-    element.setAttribute('aria-label', label);
-    element.title = label;
+    if (element.getAttribute('aria-label') !== label) element.setAttribute('aria-label', label);
+    if (element.title !== label) element.title = label;
 }
 
 function createHeader(language: UiLanguage, compact = false): HTMLElement {
@@ -116,6 +119,13 @@ function createHeader(language: UiLanguage, compact = false): HTMLElement {
     close.appendChild(createIcon('close'));
     title.append(settings, close);
     return title;
+}
+
+function createModeShortcutBadge(): HTMLElement {
+    const badge = createTextElement('span', 'fluent-read-video-menu-mode-shortcut', '');
+    badge.dataset.modeShortcutBadge = 'true';
+    badge.hidden = true;
+    return badge;
 }
 
 function createModeGroup(language: UiLanguage): HTMLElement {
@@ -203,7 +213,7 @@ function createTimingRow(language: UiLanguage): HTMLElement {
 function createAiGroup(language: UiLanguage): HTMLElement {
     const group = createTextElement('div', 'fluent-read-video-menu-ai-group', '');
     const button = createButton('fluent-read-video-menu-item fluent-read-video-menu-ai', {
-        'data-action': 'toggle-ai-subtitle', role: 'menuitemcheckbox', 'aria-checked': 'false', 'aria-live': 'polite',
+        'data-action': 'toggle-ai-subtitle', role: 'menuitemcheckbox', 'aria-checked': 'false',
     });
     const label = keyedText('span', 'fluent-read-video-menu-label', 'video.aiGenerate', language);
     const state = createTextElement('span', 'fluent-read-video-menu-value', '');
@@ -217,6 +227,15 @@ function createAiGroup(language: UiLanguage): HTMLElement {
 
 function createDownloadActions(language: UiLanguage): HTMLElement {
     const actions = createTextElement('div', 'fluent-read-video-menu-downloads', '');
+    const format = document.createElement('select');
+    format.className = 'fluent-read-video-menu-format-select';
+    format.dataset.subtitleFormat = 'true';
+    format.dataset.i18nAriaKey = 'video.exportFormat';
+    format.setAttribute('aria-label', translateVideoUi('video.exportFormat', language));
+    for (const [value, label] of [['srt', 'SRT'], ['vtt', 'WebVTT'], ['md', 'Markdown']]) {
+        const option = document.createElement('option'); option.value = value; option.textContent = label; format.appendChild(option);
+    }
+    actions.appendChild(format);
     for (const [action, key, ariaKey] of [
         ['download-subtitles', 'video.downloadOriginalShort', 'video.downloadOriginal'],
         ['download-translated-subtitles', 'video.downloadTranslatedShort', 'video.downloadTranslated'],
@@ -307,7 +326,7 @@ function createReadingAnnotationRow(language: UiLanguage): HTMLElement {
     toggle.addEventListener('pointerenter', () => setReadingHelpOpen(row, true));
     toggle.addEventListener('pointerleave', event => {
         if (event.relatedTarget instanceof Node && explanation.contains(event.relatedTarget)) return;
-        if (document.activeElement !== toggle) scheduleReadingHelpClose(row);
+        if ((toggle.getRootNode() as Document | ShadowRoot).activeElement !== toggle) scheduleReadingHelpClose(row);
     });
     toggle.addEventListener('focus', () => setReadingHelpOpen(row, true));
     toggle.addEventListener('click', () => setReadingHelpOpen(row, false));
@@ -317,7 +336,7 @@ function createReadingAnnotationRow(language: UiLanguage): HTMLElement {
     explanation.addEventListener('pointerenter', () => cancelReadingHelpClose(row));
     explanation.addEventListener('pointerleave', event => {
         if (event.relatedTarget instanceof Node && toggle.contains(event.relatedTarget)) return;
-        if (document.activeElement !== toggle) scheduleReadingHelpClose(row);
+        if ((toggle.getRootNode() as Document | ShadowRoot).activeElement !== toggle) scheduleReadingHelpClose(row);
     });
     header.append(toggle);
     const status = createTextElement('span','fluent-read-video-menu-source-hint','');
@@ -341,7 +360,7 @@ function scheduleReadingHelpClose(row: HTMLElement): void {
     readingHelpCloseTimers.set(row, setTimeout(() => {
         readingHelpCloseTimers.delete(row);
         const toggle = row.querySelector<HTMLElement>('[data-action="toggle-reading-annotation"]')!;
-        if (document.activeElement !== toggle && !toggle.matches(':hover') && !help.matches(':hover')) setReadingHelpOpen(row, false);
+        if ((toggle.getRootNode() as Document | ShadowRoot).activeElement !== toggle && !toggle.matches(':hover') && !help.matches(':hover')) setReadingHelpOpen(row, false);
     }, 120));
 }
 
@@ -430,8 +449,16 @@ function syncDownloadGroupVisibility(menu: HTMLElement): void {
         && !menu.querySelector('[data-download-status]')?.textContent;
 }
 
+export interface VideoPlayerMenuOptions {
+    /** 是否在菜单中提供完整句学习入口；默认开启，X 等不提供学习面板的站点传 false 省略该入口。 */
+    allowSentenceLearning?: boolean;
+    /** 站点特化标识；'x' 启用面向小框信息流视频的超紧凑图标布局并收纳低频设置。 */
+    platform?: 'x';
+}
+
 /** 菜单始终由同一组节点更新，避免进度变化时丢失焦点与键盘状态。 */
-export function createVideoPlayerMenu(language: UiLanguage, withLocalGeneration: boolean): HTMLElement {
+export function createVideoPlayerMenu(language: UiLanguage, withLocalGeneration: boolean, options: VideoPlayerMenuOptions = {}): HTMLElement {
+    const xPlatform = options.platform === 'x';
     const menu = document.createElement('div');
     menu.id = VIDEO_TRANSLATION_MENU_ID;
     menu.className = 'fluent-read-video-subtitle-menu fluent-read-video-ui notranslate';
@@ -440,15 +467,16 @@ export function createVideoPlayerMenu(language: UiLanguage, withLocalGeneration:
     menu.dataset.view = 'main';
     menu.dataset.compact = String(withLocalGeneration);
     menu.dataset.panel = 'watch';
+    if (xPlatform) menu.dataset.platform = 'x';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', translateVideoUi('video.menuAriaLabel', language));
     markVideoUi(menu);
     menu.addEventListener('pointerleave', event => {
         const row = menu.querySelector<HTMLElement>('.fluent-read-video-menu-reading')!;
-        const toggle = row.querySelector('[data-action="toggle-reading-annotation"]');
+        const toggle = row.querySelector<HTMLElement>('[data-action="toggle-reading-annotation"]')!;
         const help = row.querySelector('[data-reading-help]');
         if (event.relatedTarget && event.relatedTarget instanceof Node && help?.contains(event.relatedTarget)) return;
-        if (document.activeElement !== toggle) scheduleReadingHelpClose(row);
+        if ((toggle.getRootNode() as Document | ShadowRoot).activeElement !== toggle) scheduleReadingHelpClose(row);
     });
 
     // 子页只切换正文，所有页面共用同一标题和关闭按钮。
@@ -471,27 +499,49 @@ export function createVideoPlayerMenu(language: UiLanguage, withLocalGeneration:
     feedback.appendChild(showOriginal);
     body.appendChild(feedback);
     main.appendChild(body);
-    const learning = createButton('fluent-read-video-menu-item fluent-read-video-menu-learning', {'data-action': 'open-sentence-learning', role: 'menuitem'});
-    learning.append(createIcon('learning'), keyedText('span', 'fluent-read-video-menu-learning-label', 'video.learning.start', language), createIcon('next'));
+    const learning = options.allowSentenceLearning === false
+        ? null
+        : (() => {
+            const button = createButton('fluent-read-video-menu-item fluent-read-video-menu-learning', {'data-action': 'open-sentence-learning', role: 'menuitem'});
+            button.append(createIcon('learning'), keyedText('span', 'fluent-read-video-menu-learning-label', 'video.learning.start', language), createIcon('next'));
+            return button;
+        })();
     if (withLocalGeneration) {
         const watch = createTextElement('div', 'fluent-read-video-menu-watch', '');
         const primary = createTextElement('div', 'fluent-read-video-menu-primary-ai', '');
         primary.appendChild(createAiGroup(language));
-        const more = keyedText('button', 'fluent-read-video-menu-more', 'video.subtitleTools', language);
-        more.type = 'button';
-        more.dataset.action = 'open-subtitle-tools';
-        more.setAttribute('role', 'menuitem');
-        more.setAttribute('aria-expanded', 'false');
-        more.setAttribute('aria-controls', 'fluent-read-video-menu-tools');
-        // 标签与箭头分开，避免语言刷新移除图标。
-        const label = keyedText('span', '', 'video.subtitleTools', language);
-        delete more.dataset.i18nKey;
-        more.replaceChildren(label, createIcon('next'));
-        watch.append(createModeGroup(language), createSubtitleOrderRow(language), createSourceStatus(language), primary, more);
-
+        const orderRow = createSubtitleOrderRow(language);
         const tools = createTextElement('div', 'fluent-read-video-menu-tools', '');
         tools.id = 'fluent-read-video-menu-tools';
         tools.hidden = true;
+        if (xPlatform) {
+            // X 视频框较小：将字幕选项收为标题栏图标按钮、双语顺序移入选项子页，首页仅保留模式与核心操作。
+            const more = createButton('fluent-read-video-menu-more fluent-read-video-menu-tools-toggle', {
+                'data-action': 'open-subtitle-tools',
+                role: 'menuitem',
+                'aria-expanded': 'false',
+                'aria-controls': 'fluent-read-video-menu-tools',
+            });
+            more.dataset.i18nAriaKey = 'video.subtitleTools';
+            setAccessibleName(more, translateVideoUi('video.subtitleTools', language));
+            more.appendChild(createIcon('more'));
+            header.insertBefore(more, header.querySelector('[data-action="close-menu"]'));
+            watch.append(createModeShortcutBadge(), createModeGroup(language), createSourceStatus(language), primary);
+            tools.append(orderRow);
+        } else {
+            const more = keyedText('button', 'fluent-read-video-menu-more', 'video.subtitleTools', language);
+            more.type = 'button';
+            more.dataset.action = 'open-subtitle-tools';
+            more.setAttribute('role', 'menuitem');
+            more.setAttribute('aria-expanded', 'false');
+            more.setAttribute('aria-controls', 'fluent-read-video-menu-tools');
+            // 标签与箭头分开，避免语言刷新移除图标。
+            const label = keyedText('span', '', 'video.subtitleTools', language);
+            delete more.dataset.i18nKey;
+            more.replaceChildren(label, createIcon('next'));
+            watch.append(createModeShortcutBadge(), createModeGroup(language), orderRow, createSourceStatus(language), primary, more);
+        }
+
         const downloads = createDownloadDisclosure(language);
         const secondary = createTextElement('div', 'fluent-read-video-menu-secondary-ai', '');
         const regenerate = keyedText('button', 'fluent-read-video-menu-secondary', 'video.regenerate', language);
@@ -500,21 +550,90 @@ export function createVideoPlayerMenu(language: UiLanguage, withLocalGeneration:
         regenerate.setAttribute('role', 'menuitem');
         regenerate.hidden = true;
         tools.append(createAiModelSelection(), createTimingRow(language), secondary, regenerate);
-        body.append(watch, tools, downloads, learning);
+        body.append(watch, tools, downloads);
+        if (learning) body.append(learning);
         menu.append(main, createModelPrompt(language));
         return menu;
     }
 
     const display = createTextElement('div', 'fluent-read-video-menu-section fluent-read-video-menu-display', '');
-    display.append(createModeGroup(language), createSubtitleOrderRow(language), createTimingRow(language));
+    display.append(createModeShortcutBadge(), createModeGroup(language), createSubtitleOrderRow(language), createTimingRow(language));
+    const translationStatus = createTranslationStatus(language);
     const actions = createDownloadDisclosure(language);
     actions.classList.add('fluent-read-video-menu-actions');
     const nativeHint = keyedText('p', 'fluent-read-video-menu-source-hint fluent-read-video-native-fullscreen-hint', 'video.nativeFullscreenHint', language);
     nativeHint.dataset.nativeFullscreenHint = 'true';
     nativeHint.hidden = true;
-    body.append(display, actions, learning, nativeHint);
+    body.append(display, translationStatus, actions);
+    if (learning) body.append(learning);
+    body.append(nativeHint);
     menu.appendChild(main);
     return menu;
+}
+
+/** 非本地 AI 播放器默认隐藏翻译异常行，仅在限流/失败/退避重试时显现并允许一键重试。 */
+function createTranslationStatus(language: UiLanguage): HTMLElement {
+    const row = createTextElement('div', 'fluent-read-video-menu-translation-status', '');
+    row.dataset.translationStatus = 'true';
+    row.hidden = true;
+    const hint = createTextElement('p', 'fluent-read-video-menu-source-hint', '');
+    hint.dataset.translationStatusHint = 'true';
+    hint.setAttribute('role', 'status');
+    hint.setAttribute('aria-live', 'polite');
+    hint.setAttribute('aria-atomic', 'true');
+    const actions = createTextElement('div', 'fluent-read-video-menu-source-actions', '');
+    const retry = keyedText('button', 'fluent-read-video-menu-secondary', 'video.retryTranslation', language);
+    retry.type = 'button';
+    retry.dataset.action = 'retry-subtitle-translation';
+    retry.setAttribute('role', 'menuitem');
+    actions.appendChild(retry);
+    row.append(hint, actions);
+    return row;
+}
+
+export interface VideoTranslationStatusState {
+    readonly status: 'idle' | 'error' | 'retrying';
+    readonly message?: string;
+    readonly canRetry?: boolean;
+}
+
+/** 同步翻译错误/退避重试状态到播放器入口按钮与非本地 AI 菜单行，无变化不触发 DOM 写入。 */
+export function renderVideoTranslationStatus(
+    menu: HTMLElement | null,
+    button: HTMLElement | null,
+    state: VideoTranslationStatusState,
+    language: UiLanguage = 'zh-CN',
+): void {
+    if (button) {
+        if (state.status === 'idle') {
+            if (button.hasAttribute(VIDEO_PLAYER_STATUS_ATTRIBUTE)) button.removeAttribute(VIDEO_PLAYER_STATUS_ATTRIBUTE);
+        } else {
+            setAttrIfChanged(button, VIDEO_PLAYER_STATUS_ATTRIBUTE, state.status);
+        }
+    }
+    if (!menu) return;
+    const row = menu.querySelector<HTMLElement>('[data-translation-status]');
+    if (!row) return;
+    const visible = state.status !== 'idle';
+    const hideRow = !visible;
+    const visibilityChanged = row.hidden !== hideRow;
+    if (visibilityChanged) row.hidden = hideRow;
+    setDataIfChanged(row, 'error', String(state.status === 'error'));
+    setDataIfChanged(row, 'status', state.status);
+    const hint = row.querySelector<HTMLElement>('[data-translation-status-hint]')!;
+    const defaultText = state.status === 'retrying'
+        ? localizeVideoUiText('翻译服务暂时没有响应，将自动重试', language)
+        : state.status === 'error'
+            ? translateVideoUi('video.translationFailedHint', language)
+            : '';
+    const text = visible ? (state.message ? localizeVideoUiText(state.message, language) : defaultText) : '';
+    const textChanged = hint.textContent !== text;
+    if (textChanged) hint.textContent = text;
+    const retry = row.querySelector<HTMLButtonElement>('[data-action="retry-subtitle-translation"]')!;
+    const hideRetry = !visible || state.canRetry === false;
+    const retryChanged = retry.hidden !== hideRetry;
+    if (retryChanged) retry.hidden = hideRetry;
+    if (visibilityChanged || textChanged || retryChanged) syncVideoPlayerMenuLayout(menu);
 }
 
 /** 选项页复用原节点；每秒状态更新不能把用户弹回首页。 */
@@ -581,6 +700,7 @@ export function renderVideoSourceStatus(menu: HTMLElement, state: VideoSourceSta
 function renderSourceStatus(menu: HTMLElement, state: VideoSourceStatus, language: UiLanguage): void {
     const group = menu.querySelector<HTMLElement>('.fluent-read-video-menu-source');
     if (!group) return;
+    const xPlatform = menu.dataset.platform === 'x';
     const key = !state.enabled ? 'video.sourceOff'
         : state.source !== 'none' ? `video.source.${state.source}`
             : state.generating ? 'video.sourcePreparing'
@@ -591,15 +711,23 @@ function renderSourceStatus(menu: HTMLElement, state: VideoSourceStatus, languag
     if (status.textContent !== label) status.textContent = label;
     const hintKey = !state.enabled ? ''
         : state.translationFailed ? 'video.translationFailedHint'
-            : state.source === 'none' && !state.generating && !state.checking ? 'video.sourceMissingHint' : '';
+            : !xPlatform && state.source === 'none' && !state.generating && !state.checking ? 'video.sourceMissingHint' : '';
     const hint = group.querySelector<HTMLElement>('[data-source-hint]')!;
     const hintText = hintKey ? translateVideoUi(hintKey, language) : '';
     if (hint.textContent !== hintText) hint.textContent = hintText;
-    hint.hidden = !hintText;
-    group.dataset.error = String(state.translationFailed && state.enabled);
+    const hideHint = !hintText;
+    if (hint.hidden !== hideHint) hint.hidden = hideHint;
+    setDataIfChanged(group, 'error', String(state.translationFailed && state.enabled));
+    // X 信息流小视频去除“已关闭 / 暂未检测到字幕 / 正在生成字幕”等冗余说明，仅保留真实状态与异常反馈。
+    const hideSourceGroup = xPlatform && (
+        !state.enabled
+        || (state.source === 'none' && !state.checking && !state.translationFailed)
+        || (state.generating && !state.translationFailed)
+    );
+    if (group.hidden !== hideSourceGroup) group.hidden = hideSourceGroup;
     const aiButton = menu.querySelector<HTMLElement>('[data-action="toggle-ai-subtitle"]');
     if (aiButton) {
-        aiButton.dataset.native = String(state.source === 'native');
+        setDataIfChanged(aiButton, 'native', String(state.source === 'native'));
         const aiGroup = aiButton.parentElement!;
         const primary = menu.querySelector<HTMLElement>('.fluent-read-video-menu-primary-ai')!;
         const secondary = menu.querySelector<HTMLElement>('.fluent-read-video-menu-secondary-ai')!;
@@ -616,18 +744,28 @@ function renderSourceStatus(menu: HTMLElement, state: VideoSourceStatus, languag
                 menu.querySelector<HTMLButtonElement>('[data-mode][aria-checked="true"]')?.focus();
             }
         }
-        primary.hidden = !state.enabled || destination !== primary;
-        secondary.hidden = destination !== secondary;
+        const hidePrimary = !state.enabled || destination !== primary;
+        const hideSecondary = destination !== secondary;
+        if (primary.hidden !== hidePrimary) primary.hidden = hidePrimary;
+        if (secondary.hidden !== hideSecondary) secondary.hidden = hideSecondary;
     }
-    group.querySelector<HTMLButtonElement>('[data-action="retry-subtitle-translation"]')!.hidden = !state.enabled || !state.translationFailed;
-    group.querySelector<HTMLElement>('.fluent-read-video-menu-source-actions')!.hidden = !state.enabled || !state.translationFailed;
-    menu.querySelector<HTMLButtonElement>('[data-action="regenerate-ai-subtitle"]')!.hidden = !state.canRegenerate;
+    const hideRetry = !state.enabled || !state.translationFailed;
+    const retryButton = group.querySelector<HTMLButtonElement>('[data-action="retry-subtitle-translation"]')!;
+    if (retryButton.hidden !== hideRetry) retryButton.hidden = hideRetry;
+    const sourceActions = group.querySelector<HTMLElement>('.fluent-read-video-menu-source-actions')!;
+    if (sourceActions.hidden !== hideRetry) sourceActions.hidden = hideRetry;
+    const regenerateButton = menu.querySelector<HTMLButtonElement>('[data-action="regenerate-ai-subtitle"]')!;
+    const hideRegenerate = !state.canRegenerate;
+    if (regenerateButton.hidden !== hideRegenerate) regenerateButton.hidden = hideRegenerate;
     const canResetTiming = menu.querySelector<HTMLElement>('[data-timing-row]')?.hidden === false;
-    menu.querySelector<HTMLElement>('[data-action="open-subtitle-tools"]')!.hidden = !state.enabled || (state.source === 'none' && !canResetTiming && !state.canChooseModel);
+    const toolsButton = menu.querySelector<HTMLElement>('[data-action="open-subtitle-tools"]')!;
+    const hideToolsButton = !state.enabled || (!xPlatform && state.source === 'none' && !canResetTiming && !state.canChooseModel);
+    if (toolsButton.hidden !== hideToolsButton) toolsButton.hidden = hideToolsButton;
     for (const button of menu.querySelectorAll<HTMLButtonElement>('.fluent-read-video-menu-download')) {
         // 导出中由原操作释放按钮；来源刷新不能提前解除 busy 状态。
         if (button.getAttribute('aria-busy') === 'true') continue;
-        button.disabled = !state.enabled || state.cueCount === 0 || (state.source === 'ai' && state.generating);
+        const disableDownload = !state.enabled || state.cueCount === 0 || (state.source === 'ai' && state.generating);
+        if (button.disabled !== disableDownload) button.disabled = disableDownload;
     }
 }
 
@@ -639,18 +777,23 @@ export function handleVideoMenuNavigation(event: KeyboardEvent): void {
     event.stopPropagation();
     const keys = ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'];
     if (!keys.includes(event.key)) return;
+    if (event.target.tagName === 'SELECT'
+        && (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Home' || event.key === 'End')) return;
     const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
-    const scope = horizontal ? event.target.closest('.fluent-read-video-menu-mode-group, .fluent-read-video-menu-order-controls') : menu;
+    const scope = horizontal
+        ? event.target.closest('.fluent-read-video-menu-mode-group, .fluent-read-video-menu-order-controls, .fluent-read-video-menu-timing-controls, .fluent-read-video-model-prompt-actions')
+        : menu;
     if (!scope) return;
-    const buttons = Array.from(scope.querySelectorAll<HTMLButtonElement>('button'))
-        .filter(button => !button.disabled && !button.closest('[hidden], [inert]')
-            && (button.dataset.action !== 'close-subtitle-tools' || menu.dataset.view === 'main'));
-    if (!buttons.length) return;
+    const controls = Array.from(scope.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('button, select'))
+        .filter(control => !control.disabled && !control.closest('[hidden], [inert]')
+            && ((control.dataset.action !== 'close-subtitle-tools' && !control.classList.contains('fluent-read-video-menu-tools-toggle'))
+                || menu.dataset.view === 'main'));
+    if (!controls.length) return;
     event.preventDefault();
-    const current = buttons.indexOf(event.target as HTMLButtonElement);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-        : (current + (event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
-    const target = buttons[next];
+    const current = controls.indexOf(event.target as HTMLButtonElement | HTMLSelectElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1
+        : (current + (event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1) + controls.length) % controls.length;
+    const target = controls[next];
     const ownsBodyTarget = menu.querySelector('.fluent-read-video-menu-body')?.contains(target);
     if (menu.dataset.presentation === 'viewport' && (ownsBodyTarget || menu.dataset.viewportState === 'close-only')) {
         target.focus({preventScroll: true});
@@ -661,27 +804,51 @@ export function handleVideoMenuNavigation(event: KeyboardEvent): void {
 /** “关闭”由总开关或隐藏字幕决定；三种显示方式只在字幕实际可见时高亮。 */
 export function renderVideoMenuMode(menu: HTMLElement, selected: VideoMenuMode, disabled: boolean, disabledReason: string): void {
     menu.querySelectorAll<HTMLButtonElement>('.fluent-read-video-menu-mode-group [data-mode]').forEach((item) => {
-        item.setAttribute('aria-checked', String(item.dataset.mode === selected));
-        item.disabled = disabled;
+        const checked = String(item.dataset.mode === selected);
+        if (item.getAttribute('aria-checked') !== checked) item.setAttribute('aria-checked', checked);
+        if (item.disabled !== disabled) item.disabled = disabled;
     });
     const group = menu.querySelector<HTMLElement>('.fluent-read-video-menu-mode-group');
-    if (group) group.title = disabled ? disabledReason : '';
+    const title = disabled ? disabledReason : '';
+    if (group && group.title !== title) group.title = title;
+}
+
+/** 按需展示模式切换快捷键胶囊；未启用或无快捷键时隐藏，不触发多余 DOM 写入。 */
+export function renderVideoMenuModeShortcut(menu: HTMLElement, shortcut: string | null, language: UiLanguage): void {
+    const badge = menu.querySelector<HTMLElement>('[data-mode-shortcut-badge]');
+    if (!badge) return;
+    const normalized = shortcut?.trim() || '';
+    const hide = !normalized;
+    if (badge.hidden !== hide) badge.hidden = hide;
+    if (hide) {
+        if (badge.textContent) badge.textContent = '';
+        return;
+    }
+    const text = translateVideoUi('video.modeShortcut.menuBadge', language, {shortcut: normalized});
+    if (badge.textContent !== text) badge.textContent = text;
 }
 
 /** 持久配置更新时复用按钮；无时间轴且无偏移时整行收起，仍允许清除已有偏移。 */
 export function renderVideoSubtitleTiming(menu: HTMLElement, offsetMs: number, available: boolean, language: UiLanguage): void {
     const row = menu.querySelector<HTMLElement>('[data-timing-row]')!;
-    row.hidden = !available && offsetMs === 0;
-    row.title = available ? '' : localizeVideoUiText('当前字幕暂不支持时间调整', language);
+    const hideRow = !available && offsetMs === 0;
+    if (row.hidden !== hideRow) row.hidden = hideRow;
+    const title = available ? '' : localizeVideoUiText('当前字幕暂不支持时间调整', language);
+    if (row.title !== title) row.title = title;
     const value = menu.querySelector<HTMLOutputElement>('[data-subtitle-offset]')!;
-    value.textContent = `${offsetMs > 0 ? '+' : ''}${(offsetMs / 1000).toFixed(1)} s`;
-    value.setAttribute('aria-label', localizeVideoUiText('字幕时间偏移', language));
+    const text = `${offsetMs > 0 ? '+' : ''}${(offsetMs / 1000).toFixed(1)} s`;
+    if (value.textContent !== text) value.textContent = text;
+    const label = localizeVideoUiText('字幕时间偏移', language);
+    setAttrIfChanged(value, 'aria-label', label);
     const earlier = menu.querySelector<HTMLButtonElement>('[data-action="subtitle-earlier"]')!;
     const later = menu.querySelector<HTMLButtonElement>('[data-action="subtitle-later"]')!;
     const reset = menu.querySelector<HTMLButtonElement>('[data-action="reset-subtitle-timing"]')!;
-    earlier.disabled = !available || offsetMs <= -10_000;
-    later.disabled = !available || offsetMs >= 10_000;
-    reset.disabled = offsetMs === 0;
+    const disableEarlier = !available || offsetMs <= -10_000;
+    const disableLater = !available || offsetMs >= 10_000;
+    const disableReset = offsetMs === 0;
+    if (earlier.disabled !== disableEarlier) earlier.disabled = disableEarlier;
+    if (later.disabled !== disableLater) later.disabled = disableLater;
+    if (reset.disabled !== disableReset) reset.disabled = disableReset;
     setAccessibleName(earlier, localizeVideoUiText('提前 0.5 秒', language));
     setAccessibleName(later, localizeVideoUiText('延后 0.5 秒', language));
     setAccessibleName(reset, localizeVideoUiText('重置字幕时间', language));
@@ -718,7 +885,7 @@ export function renderVideoAiMenu(menu: HTMLElement, state: VideoAiMenuState, la
     if (state.fullActive) {
         if (state.phase === 'capturing') {
             detail = translateVideoUi('video.aiReadingAudio', language);
-            if (state.progress.capturedMs > 0 && state.progress.durationMs > 0) {
+            if (state.progress.captureMode !== 'playback' && state.progress.capturedMs > 0 && state.progress.durationMs > 0) {
                 percent = Math.round(state.progress.progress * 100);
                 detail = state.progress.transcribedMs > 0
                     ? translateVideoUi('video.aiTranscribing', language, {percent})
@@ -739,19 +906,26 @@ export function renderVideoAiMenu(menu: HTMLElement, state: VideoAiMenuState, la
         detail = percent === undefined ? formatDownloadBytes(state.downloadProgress.loaded) : `${percent}%`;
         title = formatDownloadProgress(state.downloadProgress);
     }
-    button.disabled = !state.available || state.checking || downloading;
-    button.setAttribute('aria-checked', String(state.active));
-    button.dataset.processing = String(processing || state.checking || downloading);
-    button.dataset.error = String(Boolean(state.error) && !downloading);
-    button.dataset.ready = String(ready);
+    const nextDisabled = !state.available || state.checking || downloading;
+    if (button.disabled !== nextDisabled) button.disabled = !state.available || state.checking || downloading;
+    setAttrIfChanged(button, 'aria-checked', String(state.active));
+    setDataIfChanged(button, 'processing', String(processing || state.checking || downloading));
+    setDataIfChanged(button, 'error', String(Boolean(state.error) && !downloading));
+    setDataIfChanged(button, 'ready', String(ready));
     // 确定进度显示为进度条；读取音频、尚未收到下载进度等无法给出比例的阶段使用循环动画。
-    button.dataset.progress = percent === undefined ? (processing || downloading ? 'indeterminate' : 'none') : 'determinate';
-    button.style.setProperty('--fluent-read-video-ai-progress', `${percent ?? 0}%`);
+    setDataIfChanged(button, 'progress', percent === undefined ? (processing || downloading ? 'indeterminate' : 'none') : 'determinate');
+    const rawPercent = percent ?? 0;
+    const progress = `${rawPercent}%`;
+    const progressScale = String(Math.max(0, Math.min(1, rawPercent / 100)));
+    setStyleIfChanged(button, '--fluent-read-video-ai-progress', progress);
+    setStyleIfChanged(button, '--fluent-read-video-ai-progress-scale', progressScale);
     const labelElement = button.querySelector<HTMLElement>('.fluent-read-video-menu-label')!;
-    labelElement.dataset.i18nKey = labelKey;
-    labelElement.textContent = translateVideoUi(labelKey, language);
-    button.querySelector<HTMLElement>('[data-state]')!.textContent = detail;
-    button.title = title;
+    setDataIfChanged(labelElement, 'i18nKey', labelKey);
+    const label = translateVideoUi(labelKey, language);
+    if (labelElement.textContent !== label) labelElement.textContent = label;
+    const stateElement = button.querySelector<HTMLElement>('[data-state]')!;
+    if (stateElement.textContent !== detail) stateElement.textContent = detail;
+    if (button.title !== title) button.title = title;
 }
 
 const downloadStatusTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
@@ -804,18 +978,22 @@ export function renderVideoAiModelSelection(menu: HTMLElement, state: VideoAiMod
     const button = menu.querySelector<HTMLButtonElement>('[data-action="select-ai-model"]');
     if (!button) return;
     const params = {model: translateVideoUi(MODEL_NAME_KEYS[state.model][0], language)};
-    button.hidden = !state.available;
-    button.disabled = !state.available || state.disabled;
-    button.dataset.model = state.model;
-    button.dataset.i18nAriaKey = 'video.modelSelectionAria';
-    button.dataset.i18nParams = JSON.stringify(params);
+    const serializedParams = JSON.stringify(params);
+    const hideButton = !state.available;
+    const disableButton = !state.available || state.disabled;
+    if (button.hidden !== hideButton) button.hidden = hideButton;
+    if (button.disabled !== disableButton) button.disabled = disableButton;
+    setDataIfChanged(button, 'model', state.model);
+    setDataIfChanged(button, 'i18nAriaKey', 'video.modelSelectionAria');
+    setDataIfChanged(button, 'i18nParams', serializedParams);
     setAccessibleName(button, translateVideoUi('video.modelSelectionAria', language, params));
-    button.setAttribute('aria-expanded', String(menu.dataset.view === 'model-prompt'
+    setAttrIfChanged(button, 'aria-expanded', String(menu.dataset.view === 'model-prompt'
         && menu.querySelector<HTMLElement>('[data-model-prompt]')?.dataset.purpose === 'selection'));
     const label = button.querySelector<HTMLElement>('.fluent-read-video-menu-label')!;
-    label.dataset.i18nKey = 'video.modelSelection';
-    label.dataset.i18nParams = JSON.stringify(params);
-    label.textContent = translateVideoUi('video.modelSelection', language, params);
+    setDataIfChanged(label, 'i18nKey', 'video.modelSelection');
+    setDataIfChanged(label, 'i18nParams', serializedParams);
+    const text = translateVideoUi('video.modelSelection', language, params);
+    if (label.textContent !== text) label.textContent = text;
 }
 
 function createModelPrompt(language: UiLanguage): HTMLElement {
@@ -873,9 +1051,10 @@ function renderModelOption(option: VideoModelPromptOption, state: VideoModelProm
 
 /** 在同一弹层内切换到模型确认视图；传入 null 回到主菜单。 */
 export function renderVideoModelPrompt(menu: HTMLElement, state: VideoModelPromptState | null, language: UiLanguage): void {
+    // 常规状态刷新没有确认视图时不访问其节点，也不重测主菜单。
+    if (!state && !isVideoModelPromptOpen(menu)) return;
     const prompt = menu.querySelector<HTMLElement>('[data-model-prompt]');
     if (!prompt) return;
-    if (menu.dataset.view === 'export-prompt' && !state) return;
     const main = menu.querySelector<HTMLElement>('.fluent-read-video-menu-main')!;
     menu.querySelector<HTMLElement>('[data-action="select-ai-model"]')?.setAttribute('aria-expanded', String(state?.purpose === 'selection'));
     if (!state) {
@@ -937,13 +1116,15 @@ export function focusVideoModelPromptReturn(menu: HTMLElement, purpose?: 'select
 
 /** 极矮视口不改子页/选中值/滚动位置；只隔离暂时折叠的自有分支，恢复时不搬回焦点。 */
 function syncVideoMenuCloseOnly(menu: HTMLElement, closeOnly: boolean): void {
+    const wasCloseOnly = menu.dataset.viewportState === 'close-only';
+    if (!closeOnly && !wasCloseOnly) return;
     const folded = Array.from(menu.querySelectorAll<HTMLElement>(
         ':scope > :not(.fluent-read-video-menu-title), :scope > .fluent-read-video-menu-title > :not(.fluent-read-video-menu-close)',
     ));
     const active = menu.ownerDocument.activeElement;
     const heldFoldedFocus = closeOnly && folded.some(node => node.contains(active));
-    if (closeOnly) menu.dataset.viewportState = 'close-only';
-    else delete menu.dataset.viewportState;
+    if (closeOnly && !wasCloseOnly) menu.dataset.viewportState = 'close-only';
+    if (!closeOnly) delete menu.dataset.viewportState;
     for (const node of folded) {
         if (closeOnly && !node.hasAttribute('inert')) {
             node.setAttribute('inert', '');
@@ -973,17 +1154,19 @@ export function revealVideoMenuBodyControl(menu: HTMLElement, control: HTMLEleme
 }
 
 const viewportMenuSizes = new WeakMap<HTMLElement, {width: number; height: number}>();
+const desktopMenuLayoutKeys = new WeakMap<HTMLElement, string>();
 
 /**
  * 触屏安全视口按宽度分列，不测量短视频溢出；桌面宿主保持播放器布局尺寸，
- * 矮而宽的播放器改为双列，其余保持单列。
+ * 矮而宽的播放器改为双列，其余保持单列，并按几何与可见状态记忆化避免周期抖动。
  */
 export function syncVideoPlayerMenuLayout(menu: HTMLElement): void {
+    const hideTools = menu.dataset.view !== 'main';
     for (const tool of menu.querySelectorAll<HTMLElement>('.fluent-read-video-menu-reading-header, [data-action="toggle-subtitle-downloads"]')) {
-        tool.hidden = menu.dataset.view !== 'main';
+        if (tool.hidden !== hideTools) tool.hidden = hideTools;
     }
     const player = menu.parentElement;
-    if (menu.hidden || !player) return;
+    if (menu.hidden || !player) {desktopMenuLayoutKeys.delete(menu); return;}
     // 使用布局尺寸而非变换后的外接矩形，与菜单自身的 CSS 像素保持同一坐标系。
     const width = player.clientWidth;
     const height = player.clientHeight;
@@ -993,7 +1176,9 @@ export function syncVideoPlayerMenuLayout(menu: HTMLElement): void {
     syncVideoMenuCloseOnly(menu, menu.dataset.presentation === 'viewport' && height < VIEWPORT_MENU_CLOSE_ONLY_HEIGHT_PX);
     // 触屏菜单的宿主是已扣除安全区的可见视口，不能再按短视频的高度测量/压缩。
     if (menu.dataset.presentation === 'viewport') {
-        menu.dataset.layout = width >= VIEWPORT_MENU_WIDE_MIN_WIDTH_PX ? 'wide' : 'stack';
+        desktopMenuLayoutKeys.delete(menu);
+        const layout = width >= VIEWPORT_MENU_WIDE_MIN_WIDTH_PX ? 'wide' : 'stack';
+        if (menu.dataset.layout !== layout) menu.dataset.layout = layout;
         const previous = viewportMenuSizes.get(menu);
         viewportMenuSizes.set(menu, {width, height});
         // 只在宿主尺寸确实变化时照顾已有正文焦点，周期状态刷新不能拉回用户手动滚动的位置。
@@ -1003,16 +1188,69 @@ export function syncVideoPlayerMenuLayout(menu: HTMLElement): void {
         return;
     }
     viewportMenuSizes.delete(menu);
-    // X 观看首页已精简，不再因为少量说明把菜单拉成 440px 的横向面板。
-    if (menu.dataset.compact === 'true' && menu.dataset.panel === 'watch' && menu.dataset.view === 'main') {
-        menu.dataset.layout = 'stack';
+    // 窄播放器和 X 观看首页固定单列，无需强制测量内容高度。
+    if (width < WIDE_LAYOUT_MIN_PLAYER_WIDTH_PX
+        || (menu.dataset.compact === 'true' && menu.dataset.panel === 'watch' && menu.dataset.view === 'main')) {
+        desktopMenuLayoutKeys.delete(menu);
+        if (menu.dataset.layout !== 'stack') menu.dataset.layout = 'stack';
         return;
     }
+    const rowVisible = (selector: string) => {
+        const element = menu.querySelector<HTMLElement>(selector);
+        return element && !element.hidden ? 1 : 0;
+    };
+    const rowText = (selector: string) => {
+        const element = menu.querySelector<HTMLElement>(selector);
+        return element && !element.hidden ? element.textContent : '';
+    };
+    const hasDownloadStatus = Boolean(menu.querySelector('[data-download-status]')?.textContent);
+    const downloadsOpen = menu.querySelector('[data-action="toggle-subtitle-downloads"]')?.getAttribute('aria-expanded') === 'true';
+    const sourceError = menu.querySelector<HTMLElement>('.fluent-read-video-menu-source')?.dataset.error === 'true';
+    const translationStatusVisible = rowVisible('[data-translation-status]');
+    const translationStatusText = translationStatusVisible ? rowText('[data-translation-status-hint]') : '';
+    const translationRetryVisible = translationStatusVisible ? rowVisible('[data-translation-status] [data-action="retry-subtitle-translation"]') : 0;
+    const modelPrompt = menu.querySelector<HTMLElement>('[data-model-prompt]');
+    const modelOptions = menu.querySelector<HTMLElement>('[data-model-options]');
+    const layoutKey = [
+        width,
+        height,
+        menu.dataset.presentation,
+        menu.dataset.view,
+        menu.dataset.panel,
+        menu.dataset.compact,
+        downloadsOpen,
+        hasDownloadStatus,
+        sourceError,
+        translationStatusVisible,
+        translationStatusText,
+        translationRetryVisible,
+        rowVisible('[data-mode-shortcut-badge]'),
+        rowVisible('[data-timing-row]'),
+        rowVisible('[data-subtitle-order-hint]'),
+        rowVisible('[data-native-fullscreen-hint]'),
+        rowVisible('[data-reading-status]'),
+        rowText('[data-reading-status]'),
+        rowVisible('[data-action="retry-reading-annotation"]'),
+        rowVisible('[data-reading-bilingual]'),
+        rowVisible('.fluent-read-video-menu-source'),
+        rowVisible('[data-source-hint]'),
+        rowText('[data-source-hint]'),
+        rowVisible('.fluent-read-video-menu-primary-ai'),
+        rowVisible('.fluent-read-video-menu-secondary-ai'),
+        rowVisible('[data-action="regenerate-ai-subtitle"]'),
+        rowVisible('[data-action="open-subtitle-tools"]'),
+        rowVisible('[data-action="select-ai-model"]'),
+        modelPrompt?.dataset.purpose,
+        modelOptions?.dataset.renderKey,
+        menu.querySelector('.fluent-read-video-menu-mode')?.textContent,
+    ].join('\u001f');
+    if (desktopMenuLayoutKeys.get(menu) === layoutKey) return;
     // 下载反馈只短暂出现，不参与布局判断，避免文字出现和消失时菜单来回切换形状。
-    menu.dataset.layout = 'stack';
-    menu.dataset.measuring = 'true';
+    if (menu.dataset.layout !== 'stack') menu.dataset.layout = 'stack';
+    if (hasDownloadStatus) menu.dataset.measuring = 'true';
     const needed = menu.scrollHeight;
-    delete menu.dataset.measuring;
+    if (hasDownloadStatus) delete menu.dataset.measuring;
     const available = height - MENU_BOTTOM_OFFSET_PX - MENU_TOP_GAP_PX;
-    menu.dataset.layout = needed > available * STACK_LAYOUT_MAX_HEIGHT_RATIO && width >= WIDE_LAYOUT_MIN_PLAYER_WIDTH_PX ? 'wide' : 'stack';
+    if (needed > available * STACK_LAYOUT_MAX_HEIGHT_RATIO) menu.dataset.layout = 'wide';
+    desktopMenuLayoutKeys.set(menu, layoutKey);
 }

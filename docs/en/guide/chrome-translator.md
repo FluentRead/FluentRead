@@ -1,25 +1,28 @@
-# Use Chrome’s local translation
+# Built-in browser translation
 
-Chrome’s built-in AI translator processes text on your device. The first use of a language pair requires an internet connection to download its model.
+FluentRead can use the native Translator API built into desktop **Chrome 138+** and **Edge 148+** to translate webpages directly on your device—no API key required, and offline after language packs download. Availability depends on browser version, device, language pair, and enterprise policies.
 
 <GuideVisual kind="chrome-local" en />
 
-## Prepare a language pair
+## Prepare & enable in 3 steps
 
-1. Open **Settings → General → Basics** and select **Chrome built-in AI translation** as the default page service.
-2. Choose the source and target languages. Open **Configure service** and choose **Check connection**.
-3. If a model download starts, keep settings open until it finishes.
-4. Return to the webpage and translate again.
+1. Open **Settings → Translation providers → Built-in browser translation** to inspect the current language pair and pack status (older configs labeled “Chrome built-in AI translation” migrate automatically).
+2. Click **Prepare language pack** to download and verify the model for that language pair, or **Check language pack** if already installed.
+3. Once marked **Ready**, click **Set as default translation provider** and return to your webpage. Repeat when adding new language pairs.
 
-Models are prepared for specific language pairs. A different pair may need another download. If automatic language detection fails, select the source language yourself.
+## Note for Firefox users
 
-## Why is it unavailable?
+Firefox includes its own built-in on-device translation in the browser menu, but does not yet expose a translation API to extensions. To translate offline with FluentRead in Firefox, use [Built-in local models](/en/config/translation-engines#local-model-translation) or local Ollama.
 
-Availability depends on your Chrome version, device, management policy, and language support. Update Chrome, check the selected languages, and stay online for the initial download. You can use another translation service while the model is unavailable.
+## Availability & browser diagnostics
 
-For further checks, follow [Chrome’s model troubleshooting guide](https://developer.chrome.com/docs/ai/debug-built-in-model).
+Settings immediately indicates whether your browser exposes the Translator API. If a language pair is unavailable, check browser version, initial download network, or managed policies—or switch to another provider anytime.
+
+- [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api) · [Debug Chrome built-in models](https://developer.chrome.com/docs/ai/debug-built-in-model)
+- [Microsoft Edge Translator API](https://learn.microsoft.com/microsoft-edge/web-platform/translator-api)
+- [Firefox local translation help](https://support.mozilla.org/kb/website-translation)
 
 ## Related guides
 
-- [Choose a translation service](/en/config/translation-engines)
-- [Data and privacy](/en/guide/privacy)
+- [Translation providers & local models](/en/config/translation-engines)
+- [Privacy policy](/en/guide/privacy)

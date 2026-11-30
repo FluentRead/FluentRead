@@ -1,11 +1,13 @@
 /**
  * @file src/features/document-translation/ui/pdfPreview.ts
  * 文件职责：在浏览器 Canvas 环境中生成 PDF 预览和原版译页；显式重排导出按嵌入字体分页，仅公式图表编码为图像，由二进制服务绘制可复制文字。
- * 主要内容：共用 PDF.js 与有界单页 Canvas；导出每页一次像素读回，阅读器每个新段只读回包含取样边缘的局部快照；重排的光栅与文字导出共用原图旋转裁剪，复用保护筛选、表格裁剪和有界拟合，超长译文返回完整批注与逐行搜索层，缺字或离线时可用带相同 Unicode 文字层的有界光栅续页；下载分批绘制并优先 JPEG 编码，预览和重排图表使用 PNG；取消、失败与完成释放画布，租约隔离阅读器与导出，迟到加载不能复活已释放资源。
- * 模块边界：这里负责视觉光栅化而不决定片段翻译或文件结构；PDF 文本块来自 binary 服务，静态地址来自 pdfResources 应用端口，领域类型来自 core，Canvas/PDF.js 仅应在文档 UI 环境调用，不能进入通用纯算法层。
+ * 主要内容：共用 PDF.js 与有界单页 Canvas；扫描文档使用独立的 300 dpi、九百万像素渲染预算，并从有界缩略图中补足图形边界；导出每页一次像素读回，阅读器每个新段只读回包含取样边缘的局部快照；重排的光栅与文字导出共用原图旋转裁剪，复用保护筛选、表格裁剪和有界拟合，超长译文返回完整批注与逐行搜索层，缺字或离线时可用带相同 Unicode 文字层的有界光栅续页；下载分批绘制并优先 JPEG 编码，预览和重排图表使用 PNG；取消、失败与完成释放画布，租约隔离阅读器与导出，迟到加载不能复活已释放资源。
+ * 模块边界：这里负责视觉光栅化而不决定片段翻译或文件结构；单元格与图文卡片沿用解析边界，PDF 文本块来自 binary 服务，静态地址来自 pdfResources，Canvas/PDF.js 仅在文档 UI 环境调用。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
-import {getPdfResources} from '../services/pdfResources';
+import {pdfFallbackBidiLine, withPdfFallbackBidiDirection} from '../core/pdfFallbackBidi';
+import {getPdfResources, hasCustomPdfAssetRoot} from '../services/pdfResources';
+import {createPdfBinaryDataFactory, type PdfBinaryDataFactoryConstructor} from '../services/pdfBinaryDataFactory';
 import type {PDFDocumentProxy, PDFPageProxy} from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 import type {
@@ -23,6 +25,8 @@ import type {
 } from '@/src/features/document-translation/services/binary';
 import {paginatePdfReadingPlan, type PdfReadingRegionDraw} from '../core/pdfTextLayout';
 import {fitPdfBlockText, pdfOverlayBlocks} from '../core/pdfBlockFit';
+import {readPdfScanGraphics, cropPdfScanRegions, type PdfScanRegionImage} from './pdfScanPreview';
+import type {PdfScanGraphic} from '../core/pdfScanGraphics';
 
 export type {PdfPageRasterizer, PdfRasterPageInput};
 
@@ -37,7 +41,7 @@ function median(values: number[]): number {
     return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
 }
 
-function canvasToImageBytes(canvas: HTMLCanvasElement, signal?: AbortSignal, format: 'png' | 'jpeg' = 'png'): Promise<Uint8Array> {
+export function canvasToImageBytes(canvas: HTMLCanvasElement, signal?: AbortSignal, format: 'png' | 'jpeg' = 'png'): Promise<Uint8Array> {
     return new Promise((resolve, reject) => {
         let finished = false;
         const finish = (error: unknown, bytes?: Uint8Array) => {
@@ -97,15 +101,22 @@ function browserPdfDocument(bytes: Uint8Array): BrowserPdfResource {
     const promise = import('pdfjs-dist/legacy/build/pdf.mjs').then(({getDocument, GlobalWorkerOptions}) => {
         resource.controller.signal.throwIfAborted();
         GlobalWorkerOptions.workerSrc = workerUrl;
+        const binaryDataFactoryOptions: {BinaryDataFactory?: PdfBinaryDataFactoryConstructor} = pdfAssetRoot
+            ? {BinaryDataFactory: createPdfBinaryDataFactory({preferLocalDataAssets: hasCustomPdfAssetRoot()})}
+            : {};
         resource.task = getDocument({
             data: new Uint8Array(bytes),
             disableFontFace: false,
-            isEvalSupported: false,
+            disableWorkerRendering: true,
             useWorkerFetch: false,
-            cMapPacked: true,
-            cMapUrl: `${pdfAssetRoot}/cmaps/`,
-            standardFontDataUrl: `${pdfAssetRoot}/standard_fonts/`,
-        });
+            ...(pdfAssetRoot ? {
+                cMapPacked: true,
+                cMapUrl: `${pdfAssetRoot}/cmaps/`,
+                standardFontDataUrl: `${pdfAssetRoot}/standard_fonts/`,
+                wasmUrl: `${pdfAssetRoot}/wasm/`,
+            } : {}),
+            ...binaryDataFactoryOptions,
+        } as Parameters<typeof getDocument>[0]);
         return resource.task.promise;
     }).catch((error) => {
         // 加载失败不能固化为永久失败，下次预览允许重试。
@@ -153,7 +164,7 @@ function awaitPdfTask<T>(promise: Promise<T>, signal: AbortSignal, releaseLateVa
     });
 }
 
-async function renderPdfSourceCanvas(bytes: Uint8Array, pageNumber: number, width: number, signal?: AbortSignal): Promise<HTMLCanvasElement> {
+export async function renderPdfSourceCanvas(bytes: Uint8Array, pageNumber: number, width: number, signal?: AbortSignal, forOcr = false): Promise<HTMLCanvasElement> {
     if (typeof globalThis.document === 'undefined' || typeof globalThis.window === 'undefined') {
         throw new Error('当前环境无法渲染 PDF 页面，请在浏览器扩展中打开');
     }
@@ -176,9 +187,9 @@ async function renderPdfSourceCanvas(bytes: Uint8Array, pageNumber: number, widt
         const base = page.getViewport({scale: 1});
         // 常规 A4 保持原有清晰度；海报/超长页不能按最低 1.45 倍无限分配像素。
         const scale = Math.min(
-            Math.min(2.4, Math.max(1.45, 1440 / Math.max(1, width))),
-            Math.sqrt(4_000_000 / Math.max(1, base.width * base.height)),
-            8192 / Math.max(1, base.width, base.height),
+            forOcr ? 300 / 72 : Math.min(2.4, Math.max(1.45, 1440 / Math.max(1, width))),
+            Math.sqrt((forOcr ? 9_000_000 : 4_000_000) / Math.max(1, base.width * base.height)),
+            (forOcr ? 4096 : 8192) / Math.max(1, base.width, base.height),
         );
         const viewport = page.getViewport({scale});
         canvas.width = Math.max(1, Math.floor(viewport.width));
@@ -187,7 +198,7 @@ async function renderPdfSourceCanvas(bytes: Uint8Array, pageNumber: number, widt
         if (!context) throw new Error('浏览器 Canvas 初始化失败');
         context.fillStyle = '#ffffff';
         context.fillRect(0, 0, canvas.width, canvas.height);
-        const task = page.render({canvasContext: context, viewport});
+        const task = page.render({canvas: null, canvasContext: context, viewport});
         const cancel = () => task.cancel();
         controller.signal.addEventListener('abort', cancel, {once: true});
         if (controller.signal.aborted) cancel();
@@ -362,6 +373,7 @@ function* paintPdfTranslationSteps(
             fontSize: number;
             lines: string[];
             lineHeight: number;
+            direction?: 'ltr' | 'rtl';
         };
 
         const layout: MeasuredBlock[] = [];
@@ -370,12 +382,20 @@ function* paintPdfTranslationSteps(
             const family = familyForBlock(painted.block);
             const maxWidth = Math.max(1, painted.width * 0.985);
             const scale = Math.min(scaleX, scaleY);
-            const fit = fitPdfBlockText({
+            const fitting = () => fitPdfBlockText({
                 text: painted.translation, width: maxWidth, height: painted.height,
                 fontSize: painted.block.fontSize * scale,
                 lineHeight: (painted.block.lineCount <= 1 ? painted.block.fontSize : painted.block.lineHeight) * scale,
                 minFontSize: Math.max(6 * scale, painted.block.fontSize * scale * 0.5), weight: painted.block.fontWeight,
             }, (text, size, weight) => {context.font = `${weight} ${size}px ${family}`; return context.measureText(text).width;});
+            let fit = fitting(), direction: 'ltr' | 'rtl' | undefined;
+            if (!fit.overflow && fit.lines.length === 1) {
+                const bidi = pdfFallbackBidiLine(fit.lines[0], painted.translation);
+                if (bidi) {
+                    const directed = withPdfFallbackBidiDirection(context, bidi.direction, fitting);
+                    if (!directed.overflow && directed.lines.length === 1 && directed.lines[0] === painted.translation) {fit = directed; direction = bidi.direction;}
+                }
+            }
             let lines = fit.lines;
             if (fit.overflow) {
                 overflowNotes.push({segmentIndex: painted.block.segmentIndex, text: painted.translation,
@@ -392,7 +412,7 @@ function* paintPdfTranslationSteps(
                 }
                 lines[lines.length - 1] = characters.slice(0, low).join('') + '…';
             }
-            layout.push({...painted, fontSize: fit.fontSize, lines, lineHeight: fit.lineHeight});
+            layout.push({...painted, fontSize: fit.fontSize, lines, lineHeight: fit.lineHeight, ...(direction ? {direction} : {})});
             if (layout.length % 8 === 0) yield;
         }
 
@@ -405,20 +425,20 @@ function* paintPdfTranslationSteps(
             context.fillStyle = `rgb(${background[0]}, ${background[1]}, ${background[2]})`;
             const rectangles = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
             const erase = rectangles?.length ? rectangles.map(rect => ({x: rect.x * scaleX, y: rect.y * scaleY, width: rect.width * scaleX, height: rect.height * scaleY})) : [{x, y, width: block.width * scaleX, height: block.height * scaleY}];
-            const cell = block.cellBounds;
+            const boundary = block.cellBounds ?? block.panelBounds;
             erase.forEach(rect => {
-                // 分数像素的 fillRect 边缘会混入原字形的抗锯齿颜色；向外覆盖整像素，单元格边界仍向内约束以保留表格线。
-                const left = Math.max(0, Math.floor(rect.x - padding), cell ? Math.ceil((cell.x + 0.5) * scaleX) : 0);
-                const top = Math.max(0, Math.floor(rect.y - padding), cell ? Math.ceil((cell.y + 0.5) * scaleY) : 0);
-                const right = Math.min(virtualWidth, Math.ceil(rect.x + rect.width + padding), cell ? Math.floor((cell.x + cell.width - 0.5) * scaleX) : virtualWidth);
-                const bottom = Math.min(virtualHeight, Math.ceil(rect.y + rect.height + padding), cell ? Math.floor((cell.y + cell.height - 0.5) * scaleY) : virtualHeight);
+                // 擦除向外覆盖整像素，遇到单元格或卡片边界时向内约束。
+                const left = Math.max(0, Math.floor(rect.x - padding), boundary ? Math.ceil((boundary.x + 0.5) * scaleX) : 0);
+                const top = Math.max(0, Math.floor(rect.y - padding), boundary ? Math.ceil((boundary.y + 0.5) * scaleY) : 0);
+                const right = Math.min(virtualWidth, Math.ceil(rect.x + rect.width + padding), boundary ? Math.floor((boundary.x + boundary.width - 0.5) * scaleX) : virtualWidth);
+                const bottom = Math.min(virtualHeight, Math.ceil(rect.y + rect.height + padding), boundary ? Math.floor((boundary.y + boundary.height - 0.5) * scaleY) : virtualHeight);
                 if (right > left && bottom > top) context.fillRect(left, top, right - left, bottom - top);
             });
             if ((index + 1) % 16 === 0) yield;
         }
 
         // 步骤 3：在裁剪后的原坐标区域中绘制译文，保证多栏与图文混排不串位。
-        for (const [index, {block, x, y, width, height, foreground, fontSize, lines, lineHeight}] of layout.entries()) {
+        for (const [index, {block, x, y, width, height, foreground, fontSize, lines, lineHeight, direction}] of layout.entries()) {
             input.signal?.throwIfAborted();
             const family = familyForBlock(block);
             const maxWidth = Math.max(1, width * 0.985);
@@ -429,6 +449,7 @@ function* paintPdfTranslationSteps(
                 context.clip();
                 context.fillStyle = foreground;
                 context.textBaseline = 'top';
+                if (direction) context.direction = direction;
                 context.textAlign = block.textAlign;
                 context.font = `${block.fontWeight} ${fontSize}px ${family}`;
                 const textX = block.textAlign === 'center' ? x + width / 2 : block.textAlign === 'right' ? x + width : x;
@@ -439,7 +460,7 @@ function* paintPdfTranslationSteps(
                         const measuredWidth = Math.min(context.measureText(line).width, maxWidth);
                         const left = block.textAlign === 'center' ? textX - measuredWidth / 2 : block.textAlign === 'right' ? textX - measuredWidth : textX;
                         textItems.push({segmentIndex: block.segmentIndex, text: line, x: left / scaleX, y: textY / scaleY,
-                            width: measuredWidth / scaleX, fontSize: fontSize / Math.min(scaleX, scaleY)});
+                            width: measuredWidth / scaleX, fontSize: fontSize / Math.min(scaleX, scaleY), ...(direction ? {direction} : {})});
                     }
                     textY += lineHeight;
                 });
@@ -484,13 +505,16 @@ export async function createPdfPagePreview(
     }
 }
 
-/** 把一页渲染成图像供文字识别使用；画布用完立即释放，只返回编码后的图像与它的像素尺寸。 */
-export async function renderPdfPageImage(bytes: Uint8Array, pageNumber: number, width: number, signal?: AbortSignal): Promise<{image: string; width: number; height: number}> {
-    const canvas = await renderPdfSourceCanvas(bytes, pageNumber, width, signal);
+/** 以 300 dpi 渲染论文小字，限制九百万像素及 4096 长边；在有界缩略图上补图形边界，用完释放画布。 */
+export async function renderPdfPageImage(bytes: Uint8Array, pageNumber: number, width: number, signal?: AbortSignal): Promise<{image: string; width: number; height: number; graphics: PdfScanGraphic[]; regions: PdfScanRegionImage[]}> {
+    const canvas = await renderPdfSourceCanvas(bytes, pageNumber, width, signal, true);
     try {
         // 渲染 Promise 结算后仍可能收到取消，避免继续同步编码数百万像素的过期页面。
         signal?.throwIfAborted();
-        return {image: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height};
+        const graphics = await readPdfScanGraphics(canvas, width, signal);
+        signal?.throwIfAborted();
+        const regions = cropPdfScanRegions(canvas, graphics, width, signal);
+        return {image: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height, graphics, regions};
     } finally {
         canvas.width = canvas.height = 0;
     }
@@ -520,7 +544,7 @@ export async function rasterizePdfTranslationPage(input: PdfRasterPageInput): Pr
     }
 }
 
-/** 固定字号逐页编码；只保留一张源图和一张输出 Canvas，译文长短不会扩大画布。 */
+/** 固定字号逐页编码；原版译文续页按最后一张的内容缩短页高，只保留一张源图和一张输出 Canvas。 */
 export const rasterizePdfReadingPages: PdfReadingRasterizer = async function* (input) {
     if (typeof globalThis.document === 'undefined') throw new Error('当前环境无法生成 PDF 译文页面，请在浏览器扩展中下载');
     input.signal?.throwIfAborted();
@@ -534,7 +558,9 @@ export const rasterizePdfReadingPages: PdfReadingRasterizer = async function* (i
         const pages = paginatePdfReadingPlan(input.plan, (text, font) => {
             context.font = `${font.weight} ${font.size}px ${family}`;
             return context.measureText(text).width;
-        });
+        }, {compactLastPage: Boolean(input.footerLabel)});
+        const lineCounts = new Map<number, number>();
+        for (const page of pages) for (const item of page.items) if (item.kind === 'text') lineCounts.set(item.segmentIndex, (lineCounts.get(item.segmentIndex) ?? 0) + 1);
         if (pages.some(page => page.items.some(item => item.kind === 'region'))) {
             // 外部自定义 renderer 也可能因缺字进入内建回退；回退自身必须持有并释放源文档，不能依赖组合根的默认租约。
             sourceLease = acquirePdfDocument(input.sourceBytes);
@@ -556,9 +582,13 @@ export const rasterizePdfReadingPages: PdfReadingRasterizer = async function* (i
                 for (const item of page.items) {
                     if (item.kind === 'text') {
                         context.font = `${item.font.weight} ${item.font.size}px ${family}`;
-                        context.fillText(item.text, item.x, item.y);
+                        const candidate = lineCounts.get(item.segmentIndex) === 1 ? pdfFallbackBidiLine(item.text, input.translations[item.segmentIndex] ?? '') : undefined;
+                        const measured = candidate ? withPdfFallbackBidiDirection(context, candidate.direction, () => context.measureText(item.text).width) : undefined;
+                        const bidi = candidate && measured !== undefined && Number.isFinite(measured) && measured <= item.width ? candidate : undefined;
+                        const paint = () => {context.fillText(item.text, item.x, item.y); return context.measureText(item.text).width;};
+                        const width = bidi ? withPdfFallbackBidiDirection(context, bidi.direction, paint) : paint();
                         textItems.push({segmentIndex: item.segmentIndex, text: item.text,
-                            x: item.x, y: item.y, width: context.measureText(item.text).width, fontSize: item.font.size});
+                            x: item.x, y: item.y, width, fontSize: item.font.size, ...(bidi ? {direction: bidi.direction} : {})});
                     } else if (source) {
                         paintPdfReadingRegion(context, source, item, input);
                     }

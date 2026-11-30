@@ -40,11 +40,11 @@ PDF 六文件 **122/122**，独立字体与画布复核 **41/41**。字体模块
 
 实际生产扩展专项使用自有临时 Edge profile、第二屏可见后台窗口和 focus-safe helper，不改变前台应用。网页/provider 响应使用固定夹具，字幕 provider 使用 loopback 服务；不代表在线翻译质量。runner 和截图/JSON 一同保存：
 
-- [网页失败恢复](./browser-evidence/report.json)：失败 1 / 完成 2，只新增一个失败段落请求，成功译文节点保留，恢复与再次翻译通过。
-- [复杂网页按钮](./mutation-browser-evidence/report.json)：翻译/恢复/再次翻译 9 / 0 / 9，宿主 DOM、属性与按钮事件保留。
-- [字幕生产包](./subtitle-browser-evidence/result.json)：437% 输入刷新后保留，500% 短字幕 105.6 px；长双语字幕 24.39 px，高度 456.06 / 可用 474 px，完整可见。取消不新增请求且按钮可再次操作，partial 保留原时间轴，完整导出只补译两条去重原文，同地址换媒体取消旧预览并清除 busy。
+- 网页失败恢复（`./browser-evidence/report.json`，已归档至 Git 历史）：失败 1 / 完成 2，只新增一个失败段落请求，成功译文节点保留，恢复与再次翻译通过。
+- 复杂网页按钮（`./mutation-browser-evidence/report.json`，已归档至 Git 历史）：翻译/恢复/再次翻译 9 / 0 / 9，宿主 DOM、属性与按钮事件保留。
+- 字幕生产包（`./subtitle-browser-evidence/result.json`，已归档至 Git 历史）：437% 输入刷新后保留，500% 短字幕 105.6 px；长双语字幕 24.39 px，高度 456.06 / 可用 474 px，完整可见。取消不新增请求且按钮可再次操作，partial 保留原时间轴，完整导出只补译两条去重原文，同地址换媒体取消旧预览并清除 busy。
 
-![长双语字幕最终适配](./subtitle-browser-evidence/long-500.png)
+（图片已归档至 Git 历史：长双语字幕最终适配，原路径 `./subtitle-browser-evidence/long-500.png`）
 
 ```sh
 FLUENTREAD_PLAYWRIGHT_ROOT=/path/to/node_modules node docs/reports/reading-reliability-experience-20261010/browser-check.cjs
@@ -56,7 +56,7 @@ node scripts/testing/run-translation-mutation-test.cjs --extension-dir .output/c
 
 同一依赖、独立检出的 `ce36085f7`：Chrome 未压缩产物 **61,637,136 bytes**；油猴 **1,967,852 bytes**。本轮油猴 **1,975,176 bytes**，增加 **7,324 bytes / 0.3722%**，门禁增加 8 KB 到 1,976,000 bytes。
 
-合并最新主分支后的最终产物：Chrome **67,410,793 bytes**，Firefox **67,409,828 bytes**，油猴 **1,975,296 bytes**（比合并前多 120 bytes，仍通过门禁）。Chrome / Firefox 构建、manifest 校验、油猴构建与协议/兼容性/裁剪校验均通过；[体积记录](./validation-evidence/build-sizes.json)保留原始基线和最终数据。
+合并最新主分支后的最终产物：Chrome **67,410,793 bytes**，Firefox **67,409,828 bytes**，油猴 **1,975,296 bytes**（比合并前多 120 bytes，仍通过门禁）。Chrome / Firefox 构建、manifest 校验、油猴构建与协议/兼容性/裁剪校验均通过；体积记录（`./validation-evidence/build-sizes.json`，已归档至 Git 历史）保留原始基线和最终数据。
 
 PDF 新字体 **4,977,684 bytes**，SHA256 `ea983e51e010c28a6a03839cffea942243e49342be7307be4f2f283e73ab8127`。保留完整源字符覆盖，拆分共享字形的 497 个 Unicode 别名，防止复制时合并不同字符。字体与约 716.5 KB 的 fontkit chunk 仅在 PDF 文本导出时读取，不进入网页内容脚本或油猴。生产扩展门禁从 65 MB 调整为 **68 MB**，继续按真实磁盘总字节检查；不是忽略或绕过门禁。原生 WASM 的打包方式保持现有规则。
 

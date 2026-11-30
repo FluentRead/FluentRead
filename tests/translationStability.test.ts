@@ -5,6 +5,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {
     canKeepTranslationAttempt,
+    extractCandidateSourceText,
     getCurrentTranslationStateSourceSnapshot,
     getCurrentTranslationStateTextNodes,
     createCurrentTranslationStateSourceSnapshotBatch,
@@ -315,6 +316,24 @@ describe('动态翻译稳定性判定', () => {
             if (!element.getAttribute('class')) element.removeAttribute('class');
         }
         expect(isTranslationArtifactCurrent(owner, marked)).toBe(true);
+    });
+
+    it('句子高亮的公式标记不会让双语译文被判为宿主篡改', () => {
+        const {document} = parseHTML('<html><body><p>source</p></body></html>');
+        const owner = document.querySelector<HTMLElement>('p')!;
+        const wrapper = document.createElement('span');
+        wrapper.className = 'fluent-read-bilingual-content';
+        wrapper.setAttribute('data-fr-translation-owned', 'true');
+        wrapper.innerHTML = '译文 <span class="katex">x</span>';
+        owner.appendChild(wrapper);
+        const snapshot = state({phase: 'translated', bilingualContent: wrapper,
+            bilingualHTML: wrapper.innerHTML, bilingualOuterHTML: wrapper.outerHTML,
+            bilingualContentTemplate: wrapper.cloneNode(true) as HTMLElement});
+        const formula = wrapper.querySelector('.katex')!;
+        formula.setAttribute('data-fr-bilingual-sentence-formula', 'true');
+        expect(isTranslationArtifactCurrent(owner, snapshot)).toBe(true);
+        formula.textContent = 'y';
+        expect(isTranslationArtifactCurrent(owner, snapshot)).toBe(false);
     });
 
     it.each([
@@ -1129,6 +1148,35 @@ describe('observer epoch 的真实 owner/state 与独立只读边界', () => {
 
 
 describe('仅译文合成段原文搬移回归', () => {
+    it('数字旁的仅译文槽保持稳定，真实来源变化仍会使其失效', () => {
+        const {document} = parseHTML('<html><body><div class="count"><span>0</span> Comments</div></body></html>');
+        const owner = document.querySelector<HTMLElement>('.count')!;
+        const count = owner.firstElementChild!.firstChild as Text;
+        const source = owner.lastChild as Text;
+        const host = document.createElement('span');
+        host.className = 'fluent-read-single-slot';
+        host.setAttribute('data-fr-translation-owned', 'true');
+        host.setAttribute('translate', 'no');
+        owner.insertBefore(host, source);
+        host.appendChild(source);
+        const current = state({mode: 'single', phase: 'translated', sourceText: 'Comments',
+            sourceTextNodes: [source], singleTextSlotHosts: [{host, source, sourceValue: ' Comments'}]});
+
+        expect(statefulSourceAndTextSlotsAreCurrent(owner, current)).toBe(true);
+        expect(isOwnSingleTextSlotMove(childListRecord(owner, [], [source]), owner, current)).toBe(true);
+        count.data = '1';
+        expect(statefulSourceAndTextSlotsAreCurrent(owner, current)).toBe(true);
+        count.data = 'New';
+        expect(statefulSourceAndTextSlotsAreCurrent(owner, current)).toBe(false);
+        count.data = '1';
+        const added = document.createTextNode(' added by the page');
+        host.appendChild(added);
+        expect(statefulSourceAndTextSlotsAreCurrent(owner, current)).toBe(false);
+        added.remove();
+        source.data = ' Replies';
+        expect(statefulSourceAndTextSlotsAreCurrent(owner, current)).toBe(false);
+    });
+
     it('Latest 原父移除与槽内加入均属于自身操作，真实内容变动仍需重译', () => {
         const {document} = parseHTML('<html><body><div><span data-fr-translation-segment="true"><a href="/releases/latest"><span class="Label">Latest</span></a></span></div></body></html>');
         const owner = document.querySelector<HTMLElement>('[data-fr-translation-segment]')!;
@@ -1741,5 +1789,22 @@ describe('仅译文 flex/grid 标签的候选范围复验', () => {
             if (descriptor) Object.defineProperty(window, 'getComputedStyle', descriptor);
             else Reflect.deleteProperty(window, 'getComputedStyle');
         }
+    });
+
+    it('extractCandidateSourceText 覆盖 visualRange 缓存、Range 读取与异常回退', () => {
+        const {document} = parseHTML('<html><body><p id="v">Hello visual range</p></body></html>');
+        const owner = document.querySelector<HTMLElement>('#v')!;
+        const textNode = owner.firstChild as Text;
+        const core = getCurrentTranslationCore('content');
+        const visualRange = {startContainer: textNode, startOffset: 0, endContainer: textNode, endOffset: 5};
+        expect(extractCandidateSourceText({element: owner, kind: 'content', visualRange, visualSourceText: 'Cached'} as any, core, undefined)).toBe('Cached');
+        const createRangeOrig = document.createRange;
+        (document as any).createRange = () => ({setStart() {}, setEnd() {}, toString: () => 'Hello'});
+        expect(extractCandidateSourceText({element: owner, kind: 'content', visualRange} as any, core, undefined)).toBe('Hello');
+        (document as any).createRange = () => ({setStart() { throw new Error('detached'); }, setEnd() {}, toString: () => ''});
+        expect(extractCandidateSourceText({element: owner, kind: 'content', visualRange} as any, core, undefined)).toBe('');
+        (document as any).createRange = createRangeOrig;
+        expect(extractCandidateSourceText({element: owner, kind: 'content', manualChunk: true} as any, core, undefined)).toBe('Hello visual range');
+        expect(extractCandidateSourceText({element: owner, kind: 'content'} as any, core, undefined)).toBe('Hello visual range');
     });
 });

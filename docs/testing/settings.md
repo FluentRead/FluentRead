@@ -2,6 +2,21 @@
 
 [返回测试入口](../testing.md)。按本次改动选择下面的专项；这些条目不要求每次全部运行。
 
+## 正文适配连续编辑（issue #1360）
+
+`tests/remoteSiteSettingsLifecycle.test.ts` 覆盖新建和内置规则覆盖后的连续保存、保存失败重试、跨页更新冲突、未保存提醒与区域移除。生产构建后运行编辑器专项：
+
+```sh
+node scripts/testing/run-site-rule-editor-ui-test.cjs --suite editor \
+  --extension-dir .output/chrome-mv3 \
+  --playwright-root <Playwright-Node包目录> \
+  --focus-safe-helper scripts/testing/focus-safe-browser.cjs \
+  --runtime-diagnostics-helper <UI测试技能的runtime-diagnostics.cjs路径> \
+  --artifacts-dir <证据目录>
+```
+
+专项使用临时 Edge profile、第二屏后台正常窗口，检查三次连续保存后保持同一表单、保存失败后重试、长规则操作入口、20 个区域直接展示、保存后滚动位置、多语窄屏与深色布局、跨页冲突保护及关闭重开后的持久化。诊断覆盖 options 和扩展后台，报告保留启动时的采集空窗；不访问翻译供应商，也不代替 Firefox 原生验收。
+
 ## 设置分组、阅读辅助与右键菜单
 
 右键菜单后台恢复专项：`pnpm test tests/contextMenuRuntimeOwnership.test.ts tests/contextMenu.test.ts tests/backgroundBadgeRuntime.test.ts tests/contentMessageRuntime.test.ts`。受控浏览器端口覆盖 MV3 后台冷启动首击等待配置与菜单就绪、活动页查询暂时失败后的点击、导航/关闭/禁用期间丢弃旧点击，以及失败重试和翻译—恢复—再次翻译。菜单已创建后，活动页查询失败不会清空点击路由。该专项不代表操作系统原生菜单、报告者环境或在线供应商验收。
@@ -36,7 +51,7 @@ node scripts/run-selection-trigger-test.cjs --context-menu-only \
 
 生产包构建后运行 `node scripts/testing/run-settings-viewport-ui-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-settings-viewport`。脚本通过临时 Edge profile 和后台可见窗口验证首次打开、全部菜单、搜索与下拉菜单、原生锚点滚动、通用/视频长表单底部、刷新深链接、窄屏、矮窗口及深色主题。报告保存页面高度、文档/容器滚动位置、截图、焦点隔离信息和控制台异常。Firefox 构建通过不等于 Firefox 实机验证；完整 UI 套件单独执行并报告。
 
-搜索结果面板位于页内导航与设置内容之间，高度随结果数量变化，超过上限后在面板内滚动，宽度与导航和内容同列。运行 `node scripts/testing/run-settings-search-results-layout-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-settings-search-results-layout`，在通用设置、翻译服务和关于页分别搜索单条、多条和无结果的关键词，覆盖 1440×900、1024×700、390×720 与 1440×480，检查面板内容完整、不挤占设置内容并保持对齐。
+搜索结果在宽屏与设置内容同列，在窄屏以浮层展示，保留设置区的位置和滚动空间。面板高度随结果数量变化，多条结果可以在面板内滚动。运行 `node scripts/testing/run-settings-search-results-layout-test.cjs --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <focus-safe-browser.cjs路径> --artifacts-dir /private/tmp/fluentread-settings-search-results-layout`，在通用设置、翻译服务和关于页分别验证单条、多条和无结果的查询。用 320×480 竖屏和 568×320 横屏检查浮层边界，并验证方向键进入结果和 Esc 返回搜索框。
 
 ## 统一下拉选择器
 
@@ -58,7 +73,7 @@ node scripts/run-userscript-smoke-test.cjs \
   --artifacts-dir /private/tmp/fluentread-userscript-webkit
 ```
 
-仓库独立版把扩展的完整 Options 页面挂在全视口 closed ShadowRoot，使用 `--suite options` 验证页内回退、设置保存、下拉菜单和主题隔离、六个扩展专属分区与右键菜单、Popup 布局只显示不可用提示，以及宿主 hash 不变。页内回退会暂时隐藏悬浮球，显示可访问的关闭按钮，关闭后恢复悬浮球；浏览器断言还检查跨分区导航和切换到 390px 窄屏后悬浮球保持隐藏。窄屏截图与浏览器断言同时覆盖这一路径。`--suite options-route` 验证独立设置标签页不启动网页翻译运行时。精简版仍使用小面板。完整设置页的真实 Violentmonkey 检查在下面的管理器命令中加入 `--settings-mode full`，还会验证设置标签页关闭、重开悬浮球后源网页在焦点刷新时同步变化，重载保持设置且不覆盖已有主题。
+仓库独立版把扩展的完整 Options 页面挂在全视口 closed ShadowRoot，使用 `--suite options` 验证页内回退、设置保存、下拉菜单和主题隔离、扩展专属设置页面与右键菜单、Popup 布局只显示不可用提示，以及宿主 hash 不变。圈选和模型用量已分别合并到图片翻译与翻译统计页面，因此按现有父页面检查不可用提示。页内回退会暂时隐藏悬浮球，显示可访问的关闭按钮，关闭后恢复悬浮球；浏览器断言还检查跨分区导航和切换到 390px 窄屏后悬浮球保持隐藏。窄屏截图与浏览器断言同时覆盖这一路径。`--suite options-route` 验证独立设置标签页不启动网页翻译运行时。精简版仍使用小面板。完整设置页的真实 Violentmonkey 检查在下面的管理器命令中加入 `--settings-mode full`，还会验证设置标签页关闭、重开悬浮球后源网页在焦点刷新时同步变化，重载保持设置且不覆盖已有主题。
 
 真实脚本管理器回归使用 `pnpm test:userscript:manager`。默认把最终 `.user.js` 作为文件安装到临时 profile 的 Violentmonkey MV3；`--install-mode url` 从本机 HTTP 地址安装同一构建产物，经过脚本管理器确认页并等待已安装列表出现脚本版本，更接近公开脚本链接的安装流程。两种模式都在后台可见且不抢焦点的独立浏览器中检查声明的 `@require`（独立版为零个）、页面注入、桌面和 390px 截图、设置面板、可信 Control 悬浮翻译 `[1,0,1,0]`（相邻段落不变）、Alt+T 全文翻译 `[1,0,1]`（两段正文均完成）、原文与宿主全局保护。测试页在脚本执行前注册异版本 Dexie `4.4.4`，验证启动、悬浮翻译和刷新后都保留该实例；随后在真实管理器中保存关闭悬浮球、刷新确认配置保留、重新开启并检查当前页同步，最后断言控制台无卸载错误。报告保存 `evidence.json`。运行前需提供 Chromium 可执行文件、解压后的 Violentmonkey 2.49.0 扩展、Playwright 包目录与 focus-safe helper；翻译仍访问当前默认服务，精简版安装还会访问 jsDelivr，不能代替 Safari Userscripts 或 Via 真机验证：
 
@@ -149,9 +164,28 @@ node scripts/testing/run-translation-stats-ui-test.cjs \
 
 脚本启动本地 DeepLX 与 OpenAI 兼容夹具，从设置页经真实 runtime 消息发起单条、缓存命中、429 限流、并发复用、AI 单条、批量与部分缓存请求，再验证面板概览（成功率、复用率、平均与最长耗时）、服务表现排序、失败原因、请求记录的来源/状态筛选与最慢排序、服务与今日筛选、趋势指标切换、1440/1024/820/390 与深色布局、英文界面无中文残留，以及清除确认后三张统计表清空。免费链会请求公共接口，因此线路表使用写入本次临时 profile 的线路汇总夹具，验证线路排序与无成功尝试线路的排位。报告同时检查统计库只含数值与标识字段、窗口位置、前台应用和控制台错误。夹具耗时只用于构造分布，不代表真实服务速度。
 
+## 移除和添加回翻译服务（issue #1201）
+
+- 新配置的 Runcrate、CloudGPU、Cheaper Inference、cheapaimodel 和 Standard Compute 默认出现在“恢复已移除服务”；旧配置只迁移一次，没有凭据、服务选择或自定义设置的目标服务才默认移除。恢复后重开设置和规范化配置仍保持启用。
+- 在服务目录检查行尾的 **×** 悬停无气泡，点击后须确认才移除。覆盖默认、普通、自定义与组合服务，检查移除默认服务前显示接替项，最后一项可用服务无法移除。
+- 验证移除项从主目录和搜索结果中消失。打开**自定义服务**，选择**恢复已移除服务**，搜索并选中移除项。点击**添加服务**后，服务恢复显示并保留原密钥、模型和各功能选择。没有移除项时，窗口仅显示兼容接口和组合翻译。两种操作都要检查取消或按 Esc 保留原状态，重开设置页后检查持久化，并验证七语和窄屏布局。
+- 验证 popup、各功能、文档与侧栏选择器不重新选用关闭服务；已有独立选择保留并提示。单条、批量、字幕、阅读与写作请求在 provider 或 transport 前拦截，关闭状态不能由缓存绕过。
+- 组合路由跳过关闭成员，全部关闭时明确失败；编辑组合保留成员和顺序。免费池的权重与请求同样排除关闭成员，不重新启用默认池；重新启用后能翻译、恢复并再次翻译。
+- 单元与实际组件测试使用 `serviceCatalog`、`serviceDirectoryLifecycle`、`settingsSectionsLifecycle`、`popupServicesLifecycle`、`serviceEditorLifecycle`、`documentAppLifecycle`、`translationBroker`、`compositeTranslationBroker`、`translateApiPerformance`、`free-translation`、`writingCore`、`writingRuntime` 和 `harnessModelGateway`。真实浏览器按运行时诊断门禁另存证据。
+
+## 悬浮球边距（issue #1225）
+
+`model`、`configDiff` 和 `googleDriveConfig` 验证默认/弹出边距的有符号整数规范化、旧配置默认值、px 差异摘要及备份恢复。`floatingBallLifecycle`、`contentUiRuntime` 和 `i18nSettingsCopy` 验证桌面左右半藏、默认 0 / 20 px 的展开回收、触屏可点击范围、相等边距、实时配置和七语数值控件。
+
+生产浏览器回归覆盖左右停靠、不同边距、悬停展开期间的连续命中、工具栏外网页可点击、同一点完成翻译—恢复—再次翻译，以及拖动、键盘和触屏。测试检查齿轮与隐藏入口沿主图标上下对齐、停靠在视口顶端或底端时自动换边，以及增减工具时主图标的位置。额外检查普通关闭后的数值持久化、390px 设置页与 44px 触屏目标；本地微软响应及触屏模拟不代表真实供应商或手机实机验收。
+
 ## 划词窗口拖动与缩放（issue #525）
 
-`node scripts/run-selection-trigger-test.cjs --geometry-only --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <浏览器测试技能>/scripts/focus-safe-browser.cjs --artifacts-dir /private/tmp/fluentread-selection-geometry` 使用临时 Edge profile 和第二屏后台窗口，检查顶部与内容空白处拖动、八个方向缩放、自动换行、正文选择、复制、滚动后位置保持、最小尺寸和视口边界，以及关闭、禁用、重新划词和迟到译文。截图涵盖放大、窄窗口和深色主题。页面及微软翻译响应为本地夹具，不代表真实供应商质量；窗口手势通过真实 CDP 输入执行。
+同一浏览器几何专项会双击英文单词，延迟返回受控词典和译文，检查选中行间距、整卡滚动、关闭按钮、八次稳定采样和视口放大后的恢复；`--zoom-only` 补验 50%、100%、200% 与预设缩放加载。
+
+自动卡片避让完整选区的回归见 `selectionTranslatorCore` 与 `selectionTranslatorLifecycle`：覆盖两侧都放不下时的限高、可见视口外的旧锚点、异步内容扩高与缩小、尺寸观察器合帧和卸载、视口变化时合帧重测换行后的完整 Range、视口变大后的限高释放，以及手动拖动后停止自动重定位。极矮视口或选区占满纵向空间、连关闭按钮都放不下时，沿用整卡滚动的可见性退化；正常视口中某一侧不足 140px 时也让整卡滚动，避免标题或正文被裁掉。真实几何与滚动须结合生产浏览器证据，不把受控 DOM 测试当作 CSS 布局验收。
+
+`node scripts/run-selection-trigger-test.cjs --geometry-only --extension-dir .output/chrome-mv3 --playwright-root <Node包目录> --focus-safe-helper <浏览器测试技能>/scripts/focus-safe-browser.cjs --runtime-diagnostics <浏览器测试技能>/scripts/runtime-diagnostics.cjs --artifacts-dir /private/tmp/fluentread-selection-geometry` 使用临时 Edge profile 和第二屏后台窗口，检查顶部与内容空白处拖动、八个方向缩放、自动换行、正文选择、复制、滚动后位置保持、最小尺寸和视口边界，以及关闭、禁用、重新划词和迟到译文。截图涵盖放大、窄窗口和深色主题。页面及微软翻译响应为本地夹具，不代表真实供应商质量；窗口手势通过真实 CDP 输入执行。
 
 ## 划词语音栏与正文布局
 

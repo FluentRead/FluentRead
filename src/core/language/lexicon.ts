@@ -2,7 +2,7 @@
  * @file src/core/language/lexicon.ts
  *
  * 文件职责：保存统计识别使用的独立语言证据数据，为短文本和相近语言提供不依赖三元组分数的旁证与反证。
- * 主要内容：按书写体系列出各语言高频封闭类功能词（冠词、介词、代词、助词、连词等），以及 Latin、Cyrillic、Arabic 文字语言的合法附加字母或排他字母；数据只描述语言通用特征，不收录任何具体网页、品牌、模型名或用户样例整句。另收录与目录语言相近、但 franc-min 缺少模型的语言（加泰罗尼亚语、加利西亚语、南非荷兰语、新挪威语、马其顿语、白俄罗斯语、哈萨克语）作为反证。可核对的公开符号包括 FUNCTION_WORDS、LATIN_EXTRA_LETTERS、CYRILLIC_LETTERS、ARABIC_FOREIGN_LETTERS、STATISTICAL_SCRIPT_LANGUAGES。
+ * 主要内容：按书写体系列出各语言高频封闭类功能词（冠词、介词、代词、助词、连词等），导出英语功能词只读集合与按需构建的 Latin 全量功能词查询函数，以及 Latin、Cyrillic、Arabic 文字语言的合法附加字母、排他字母与高区分度专属正字法字母；数据只描述语言通用特征，不收录任何具体网页、品牌、模型名或用户样例整句。另收录与目录语言相近、但 franc-min 缺少模型的语言（加泰罗尼亚语、加利西亚语、南非荷兰语、新挪威语、马其顿语、白俄罗斯语、哈萨克语）作为反证。可核对的公开符号包括 FUNCTION_WORDS、ENGLISH_FUNCTION_WORDS、isLatinFunctionWord、LATIN_EXTRA_LETTERS、CYRILLIC_LETTERS、ARABIC_FOREIGN_LETTERS、EXCLUSIVE_LETTERS、STATISTICAL_SCRIPT_LANGUAGES。
  * 模块边界：本文件从 functionWordData.ts 读取逐字保留的功能词字符串并建立只读词集，其他正字法数据仍在此导出；不执行识别、不访问配置或浏览器；如何加权、何时视为可信由 statistical.ts 负责并通过语料测试校准。
  */
 
@@ -105,9 +105,32 @@ export const CYRILLIC_LETTERS: Readonly<Record<string, string>> = {
     mk: 'абвгдѓежзѕијклљмнњопрстќуфхцчџш',
 };
 
+/** 英语高频功能词只读集合，复用 Latin.en 词集。 */
+export const ENGLISH_FUNCTION_WORDS: ReadonlySet<string> = FUNCTION_WORDS.Latin.en;
+
+let latinFunctionWords: ReadonlySet<string> | undefined;
+
+/** 判断小写词是否属于任意 Latin 语言功能词集合，按需构建共享词集供统计识别与内嵌词过滤复用。 */
+export function isLatinFunctionWord(lowerWord: string): boolean {
+    if (!latinFunctionWords) {
+        const all = new Set<string>();
+        for (const lexicon of Object.values(FUNCTION_WORDS.Latin)) {
+            for (const word of lexicon) all.add(word);
+        }
+        latinFunctionWords = all;
+    }
+    return latinFunctionWords.has(lowerWord);
+}
+
 /** Arabic 文字语言中属于其他语言正字法的字母；阿拉伯文键盘输入的 ي/ك 在波斯文和乌尔都文中常见，不作反证。 */
 export const ARABIC_FOREIGN_LETTERS: Readonly<Record<string, string>> = {
     ar: 'پچژگیکٹڈڑںےہھ',
     fa: 'ٹڈڑںےہھة',
     ur: 'ة',
+};
+
+/** 同一书写体系内具有高区分度的专属正字法字母，配合高分差统计排序提供正向旁证。 */
+export const EXCLUSIVE_LETTERS: Readonly<Record<string, string>> = {
+    de: 'ß', pl: 'ąćęłńśźż', hu: 'őű', tr: 'ğış', cs: 'ěůř', sk: 'ĺľŕô',
+    lv: 'āēģīķļņ', lt: 'ėįų', ro: 'șțşţ', uk: 'їєґ', sr: 'ђћ', ar: 'ة', ur: 'ٹڈڑںےہھ', vi: 'ăơưđ',
 };

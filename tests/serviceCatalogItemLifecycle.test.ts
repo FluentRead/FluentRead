@@ -19,14 +19,14 @@ const dom = await vi.hoisted(async () => {
 
 import * as Vue from 'vue';
 import * as compositeTranslation from '@/src/core/config/compositeTranslation';
-import {translate, translateLegacyText, type UiLanguage} from '@/src/core/i18n';
+import {translate, translateLegacyText, type TranslationParams, type UiLanguage} from '@/src/core/i18n';
 import type {ServiceOption} from '@/src/ui/view-model/serviceCatalog';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 
 registerAllUiLanguageBundles();
 const locale = Vue.ref<UiLanguage>('zh-CN');
 const i18nPort = {useUiI18n: () => ({
-    t: (key: string) => translate(key, locale.value),
+    t: (key: string, params?: TranslationParams) => translate(key, locale.value, params),
     translateLegacy: (value: string) => translateLegacyText(value, locale.value),
 })};
 const ServiceIcon = Vue.defineComponent({props: ['service', 'label', 'size'],
@@ -40,7 +40,7 @@ function loadClient(relative: string, components = new Map<string, Vue.Component
         vue: Vue,
         '@/src/ui/i18n': i18nPort,
         '@/src/core/config/compositeTranslation': compositeTranslation,
-        '@/src/ui/components/ServiceIcon.vue': {default: ServiceIcon},
+        '@/src/ui/components/ServiceIcon.vue': {__esModule: true, default: ServiceIcon},
         './service-badges.css': {},
     };
     const module = {exports: {} as {default: Vue.Component}};
@@ -48,7 +48,7 @@ function loadClient(relative: string, components = new Map<string, Vue.Component
         if (id in dependencies) return dependencies[id];
         if (id.endsWith('.vue')) {
             const path = id.startsWith('@/') ? id.slice(2) : resolve(dirname(filename), id);
-            return {default: loadClient(path, components)};
+            return {__esModule: true, default: loadClient(path, components)};
         }
         throw new Error(`Unexpected service badge dependency: ${id}`);
     }, module.exports, module);
@@ -58,22 +58,24 @@ function loadClient(relative: string, components = new Map<string, Vue.Component
 
 type ItemProps = {
     item: ServiceOption; selected: boolean; isDefault: boolean; isConfigured: boolean;
-    isFavorite: boolean; compact: boolean; status: string;
+    isFavorite: boolean; removeDisabled?: boolean;
 };
 let app: Vue.App | undefined, root: HTMLElement;
 async function settle(): Promise<void> {await Vue.nextTick(); await Vue.nextTick();}
-async function mount(component: Vue.Component, props: Record<string, unknown>, onSelect?: (value: string) => void): Promise<void> {
+async function mount(component: Vue.Component, props: Record<string, unknown>, onSelect?: (value: string) => void,
+    onRemove?: (service: string) => void): Promise<void> {
     root = dom.document.createElement('div'); dom.document.body.append(root);
-    app = Vue.createApp({setup: () => () => Vue.h(component, {...props, ...(onSelect ? {onSelect} : {})})});
+    app = Vue.createApp({setup: () => () => Vue.h(component, {...props, ...(onSelect ? {onSelect} : {}), ...(onRemove ? {onRemove} : {})})});
     app.mount(root); await settle();
 }
 async function mountItem(overrides: Partial<ItemProps> = {}) {
     const props = Vue.reactive<ItemProps>({item: {value: 'deeplx', label: 'DeepLX'}, selected: false,
-        isDefault: false, isConfigured: false, isFavorite: false, compact: true, status: '', ...overrides});
+        isDefault: false, isConfigured: false, isFavorite: false, ...overrides});
     const onSelect = vi.fn<(value: string) => void>();
+    const onRemove = vi.fn<(service: string) => void>();
     const component = loadClient('src/features/settings/ui/services/ServiceCatalogItem.vue');
-    await mount(component, props, onSelect);
-    return {props, onSelect};
+    await mount(component, props, onSelect, onRemove);
+    return {props, onSelect, onRemove};
 }
 function control<T extends Element = HTMLElement>(selector: string): T {
     const element = root.querySelector<T>(selector);
@@ -98,6 +100,22 @@ beforeEach(() => {locale.value = 'zh-CN'; dom.document.body.replaceChildren();})
 afterEach(() => {app?.unmount(); app = undefined; dom.document.body.replaceChildren();});
 
 describe('服务目录行实际客户端模板', () => {
+    it('叉按钮无悬浮标题，点击只发出对应服务的移除意图', async () => {
+        const {props, onSelect, onRemove} = await mountItem();
+        const remove = control<HTMLButtonElement>('button[data-service-remove="deeplx"]');
+        expect(root.querySelector('[role="switch"]')).toBeNull();
+        expect(remove.getAttribute('aria-label')).toBe('从列表移除 DeepLX');
+        expect(remove.hasAttribute('title')).toBe(false);
+        const event = new dom.Event('click', {bubbles: true});
+        Object.assign(event, {_vts: Date.now() + 1});
+        remove.dispatchEvent(event); await settle();
+        expect(onRemove).toHaveBeenCalledOnce();
+        expect(onRemove).toHaveBeenCalledWith('deeplx');
+        expect(onSelect).not.toHaveBeenCalled();
+        props.removeDisabled = true; await settle();
+        expect(remove.disabled).toBe(true);
+    });
+
     it('完整名称、性质和默认标签共用名称行，点击只发出当前服务选择并保留输入', async () => {
         const label = '自定义的完整 DeepLX 服务名称 / Very long provider name';
         const {props, onSelect} = await mountItem({item: {value: 'deeplx', label},
@@ -120,23 +138,20 @@ describe('服务目录行实际客户端模板', () => {
         expect(JSON.stringify(props)).toBe(before);
     });
 
-    it('公开 props 更新按默认、已保存、常用逐级切换，同时更新选中状态与紧凑说明', async () => {
-        const {props} = await mountItem({isDefault: true, isConfigured: true, isFavorite: true, status: '可用服务'});
+    it('公开 props 更新按默认、已保存、常用逐级切换，同时更新选中状态', async () => {
+        const {props} = await mountItem({isDefault: true, isConfigured: true, isFavorite: true});
         expectBadge('.library-default', '默认', true);
         expect(control('button').getAttribute('aria-pressed')).toBe('false');
-        expect(root.querySelector('small')).toBeNull();
-        props.isDefault = false; props.selected = true; props.compact = false; await settle();
+        props.isDefault = false; props.selected = true; await settle();
         expectBadge('.library-configured', '已保存');
         expect(root.querySelector('.library-default, .library-common')).toBeNull();
         expect(control('button').getAttribute('aria-pressed')).toBe('true');
         expect(control('.library-item').classList.contains('active')).toBe(true);
-        expect(control('.library-item').classList.contains('compact')).toBe(false);
-        expect(control('small').textContent).toBe('可用服务');
         props.isConfigured = false; await settle();
         expectBadge('.library-common', '常用');
         expect(root.querySelector('.library-configured')).toBeNull();
-        props.isFavorite = false; props.selected = false; props.status = ''; await settle();
-        expect(root.querySelector('.library-default, .library-configured, .library-common, small')).toBeNull();
+        props.isFavorite = false; props.selected = false; await settle();
+        expect(root.querySelector('.library-default, .library-configured, .library-common')).toBeNull();
         expectBadge('[data-service-nature-badge="deeplx"]', '免费 · 非官方');
         expect(control('button').getAttribute('aria-pressed')).toBe('false');
         expect(control('.library-item').classList.contains('active')).toBe(false);

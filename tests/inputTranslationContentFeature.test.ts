@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {services} from '@/src/core/config/catalog';
 import {Config} from '@/src/core/config/model';
@@ -14,6 +16,7 @@ vi.mock('@/src/features/input-translation/content/editableHost', async (importOr
 }));
 
 import {
+    classifyInputTranslationErrorKey,
     createInputTranslationContentFeature,
     inputBoxTranslationConfigKey,
     isInputBoxTranslationEnabled,
@@ -21,6 +24,8 @@ import {
     INPUT_TRANSLATION_TIMEOUT_MS,
     type InputTranslationContentConfig,
 } from '@/src/features/input-translation/content';
+import {createInputTranslationTooltipController, getViewportElementRect} from '@/src/features/input-translation/content/tooltipUi';
+import {createOptionalContentFeatureRuntime} from '@/src/app/content/optionalFeatures';
 
 type Listener = (event: any) => unknown;
 
@@ -54,6 +59,7 @@ function fakeClassList() {
 }
 
 function fakeElement(tagName: string, attributes: Record<string, string> = {}): any {
+    const attrs: Record<string, string> = {...attributes};
     const element: any = {
         tagName: tagName.toUpperCase(),
         value: '',
@@ -65,6 +71,7 @@ function fakeElement(tagName: string, attributes: Record<string, string> = {}): 
         isContentEditable: false,
         style: {},
         children: [] as any[],
+        get firstChild() { return element.children[0] ?? null; },
         classList: fakeClassList(),
         dispatchEvent: vi.fn(),
         addEventListener: vi.fn((type: string, listener: Listener) => {
@@ -73,14 +80,36 @@ function fakeElement(tagName: string, attributes: Record<string, string> = {}): 
             listeners.push(listener);
             element.listeners.set(type, listeners);
         }),
-        appendChild: vi.fn((child: any) => element.children.push(child)),
+        appendChild: vi.fn((child: any) => { element.children.push(child); return child; }),
+        removeChild: vi.fn((child: any) => {
+            const idx = element.children.indexOf(child);
+            if (idx >= 0) element.children.splice(idx, 1);
+            return child;
+        }),
         closest: vi.fn(() => null),
         querySelector: vi.fn(() => null),
-        getAttribute: vi.fn((name: string) => attributes[name] ?? null),
-        setAttribute: vi.fn(),
+        getAttribute: vi.fn((name: string) => attrs[name] ?? null),
+        setAttribute: vi.fn((name: string, value: string) => { attrs[name] = value; }),
         getBoundingClientRect: vi.fn(() => ({left: 10, width: 80, bottom: 20})),
     };
     return element;
+}
+
+function collectNodes(root: any): any[] {
+    if (!root) return [];
+    const result: any[] = [root];
+    for (const child of root.children || []) result.push(...collectNodes(child));
+    return result;
+}
+
+function findTooltipButton(tooltip: any, action?: string): any {
+    const buttons = collectNodes(tooltip).filter(node => node.tagName === 'BUTTON');
+    if (action) return buttons.find(btn => btn.getAttribute('data-action') === action);
+    return buttons.at(-1);
+}
+
+function findTooltipText(tooltip: any): string {
+    return collectNodes(tooltip).map(node => node.textContent || '').filter(Boolean).join(' ');
 }
 
 function trustedKey(event: Record<string, unknown> = {}): any {
@@ -174,11 +203,76 @@ afterEach(() => {
 });
 
 describe('input translation content feature', () => {
-    it('含 AI 的输入组合沿用独立预算，AI 默认变更不作废组合事务，超时仍发送精确取消', async () => {
+    it.each(['restore','triple-cleanup'])('a late %s write cannot release the newer editor write lease',async phase=>{
+        const h=mountHarness({config:{inputBoxTranslationTrigger:phase==='restore'?'ctrl_enter':'triple_equal'}}),rich=fakeElement('div',{contenteditable:'true'});rich.innerText=rich.value='Hello';h.fakeDocument.activeElement=rich;
+        if(phase==='restore')await h.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));
+        else for(let i=0;i<2;i++){
+            editable.readEditableCaretState.mockReturnValue({text:rich.innerText,caret:rich.innerText.length});await h.fakeDocument.emit('keydown',trustedKey({key:'=',code:'Equal'}));
+            rich.value+='=';rich.innerText+='=';editable.readEditableCaretState.mockReturnValue({text:rich.innerText,caret:rich.innerText.length});await h.fakeDocument.emit('input',{target:rich});
+        }
+        let oldFinish!:(value:string)=>void,newFinish!:(value:string)=>void,oldSignal!:AbortSignal,newSignal!:AbortSignal;
+        editable.replaceEditableText.mockImplementationOnce((_element,_text,_guard,_mode,_symbol,signal)=>{oldSignal=signal;return new Promise(resolve=>{oldFinish=resolve;});});
+        let oldTask=Promise.resolve();
+        if(phase==='restore'){const restore=findTooltipButton(h.tooltipRecords.at(-1).ui.mounted,'restore');restore.listeners.get('click')[0]({isTrusted:true,preventDefault:vi.fn(),stopPropagation:vi.fn()});}
+        else {editable.readEditableCaretState.mockReturnValue({text:rich.innerText,caret:rich.innerText.length});oldTask=h.fakeDocument.emit('keydown',trustedKey({key:'=',code:'Equal'}));}
+        await vi.waitFor(()=>expect(oldSignal).toBeInstanceOf(AbortSignal));h.feature.invalidate();h.config.inputBoxTranslationTrigger='ctrl_enter';rich.innerText='New source';
+        editable.replaceEditableText.mockImplementationOnce((_element,_text,_guard,_mode,_symbol,signal)=>{newSignal=signal;return new Promise(resolve=>{newFinish=resolve;});});
+        const running=h.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));await vi.waitFor(()=>expect(newSignal).toBeInstanceOf(AbortSignal));
+        oldFinish('stale');await oldTask;for(let i=0;i<10;i++)await Promise.resolve();
+        await h.fakeDocument.emit('paste',{isTrusted:false,target:rich});expect(newSignal.aborted).toBe(false);
+        await h.fakeDocument.emit('paste',{isTrusted:true,target:rich});expect(newSignal.aborted).toBe(true);newFinish('stale');await running;
+        expect(rich.innerText).toBe('New source');h.controller.abort();
+    });
+    it('does not cancel a native form control merely because it loses focus',async()=>{
+        let release!:(value:unknown)=>void;const h=mountHarness({sendMessage:()=>new Promise(resolve=>{release=resolve;})}),input=fakeElement('textarea');input.value='Hello';h.fakeDocument.activeElement=input;
+        const running=h.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));await vi.waitFor(()=>expect(h.sendMessage).toHaveBeenCalledOnce());
+        h.fakeDocument.activeElement=fakeElement('input');await h.fakeDocument.emit('focusout',{target:input});release({success:true,translatedText:'Translated'});await running;
+        expect(input.value).toBe('Translated');expect(h.sendMessage.mock.calls.some(([message])=>message.type==='fluentReadTranslationCancel')).toBe(false);h.controller.abort();
+    });
+    it('an old retry action does not translate an edited draft',async()=>{
+        const h=mountHarness({sendMessage:async()=>({success:false,error:'controlled provider failure'})}),input=fakeElement('textarea');input.value='Hello';h.fakeDocument.activeElement=input;
+        await h.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));const retry=findTooltipButton(h.tooltipRecords.at(-1).ui.mounted,'retry');input.value='Edited draft';
+        retry.listeners.get('click')[0]({isTrusted:true,preventDefault:vi.fn(),stopPropagation:vi.fn()});for(let i=0;i<10;i++)await Promise.resolve();
+        expect(h.sendMessage).toHaveBeenCalledOnce();expect(input.value).toBe('Edited draft');h.controller.abort();
+    });
+    it('a queued cancel action from the previous request cannot cancel its successor',async()=>{
+        const replies:Array<(value:unknown)=>void>=[],h=mountHarness({sendMessage:()=>new Promise(resolve=>replies.push(resolve))}),input=fakeElement('textarea');input.value='Hello';h.fakeDocument.activeElement=input;
+        const first=h.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));await vi.waitFor(()=>expect(replies).toHaveLength(1));const cancel=findTooltipButton(h.tooltipRecords.at(-1).ui.mounted,'cancel');
+        h.feature.invalidate();await first;input.value='New source';const next=h.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));await vi.waitFor(()=>expect(replies).toHaveLength(2));
+        cancel.listeners.get('click')[0]({isTrusted:true,preventDefault:vi.fn(),stopPropagation:vi.fn()});
+        expect(h.sendMessage.mock.calls.filter(([message])=>message.type==='fluentReadTranslationCancel')).toHaveLength(1);replies[1]({success:true,translatedText:'Current answer'});await next;expect(input.value).toBe('Current answer');h.controller.abort();
+    });
+    it('reentrant host class cleanup cannot keep stale input visuals or revive a cancelled request',async()=>{
+        let release!:(value:unknown)=>void;const h=mountHarness({sendMessage:()=>new Promise(resolve=>{release=resolve;})}),input=fakeElement('textarea');input.value='Hello';h.fakeDocument.activeElement=input;
+        const running=h.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));await vi.waitFor(()=>expect(h.sendMessage).toHaveBeenCalledOnce());
+        input.classList.remove.mockImplementationOnce(()=>h.feature.invalidate());h.feature.invalidate();release({success:true,translatedText:'Stale answer'});await running;
+        expect(input.value).toBe('Hello');expect(input.classList.values.has('fluent-input-translating')).toBe(false);h.controller.abort();
+    });
+    it('does not report a late restore failure after the input feature has been disposed',async()=>{
+        const h=mountHarness(),rich=fakeElement('div',{contenteditable:'true'});rich.innerText='Hello';h.fakeDocument.activeElement=rich;
+        await h.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));let reject!:(error:Error)=>void,started=false;
+        editable.replaceEditableText.mockImplementationOnce(()=>{started=true;return new Promise((_resolve,fail)=>{reject=fail;});});
+        const restore=findTooltipButton(h.tooltipRecords.at(-1).ui.mounted,'restore');restore.listeners.get('click')[0]({isTrusted:true,preventDefault:vi.fn(),stopPropagation:vi.fn()});
+        await vi.waitFor(()=>expect(started).toBe(true));h.controller.abort();reject(Error('late host restore failure'));
+        for(let i=0;i<10;i++)await Promise.resolve();expect(h.logger.error).not.toHaveBeenCalled();
+    });
+    it('keeps a new user draft when the background cancellation notification rejects', async () => {
+        let release!:(value:unknown)=>void;
+        const harness=mountHarness({sendMessage:()=>new Promise(resolve=>{release=resolve;})});
+        harness.sendMessage.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;})).mockRejectedValueOnce(new Error('background channel closed'));
+        const input=fakeElement('textarea');input.value='Original draft';harness.fakeDocument.activeElement=input;
+        const work=harness.fakeDocument.emit('keydown',trustedKey({key:'Enter',ctrlKey:true}));
+        await vi.waitFor(()=>expect(harness.sendMessage).toHaveBeenCalledOnce());
+        input.value='Updated draft';harness.controller.abort();await work;
+        release({success:true,translatedText:'迟到译文'});await Promise.resolve();await Promise.resolve();
+        expect(input.value).toBe('Updated draft');expect(harness.logger.error).not.toHaveBeenCalled();
+        expect(harness.sendMessage.mock.calls[1][0]).toEqual({type:'fluentReadTranslationCancel',clientRequestId:harness.sendMessage.mock.calls[0][0].clientRequestId});
+    });
+    it('含 AI 的输入组合准确沿用 AI 超时预算，AI 超时变更作废组合事务，超时仍发送精确取消', async () => {
         vi.useFakeTimers();
         const config = new Config();
         config.inputBoxTranslationTrigger = 'ctrl_enter';config.inputBoxTranslationTarget = 'zh';
-        config.inputBoxTranslationService = 'composite:input-timeout';config.aiRequestTimeoutMs = 600_000;
+        config.inputBoxTranslationService = 'composite:input-timeout';config.aiRequestTimeoutMs = 90_000;
         config.compositeTranslationProviders = [{id: 'composite:input-timeout', name: 'Input timeout', strategy: 'sequential',
             services: ['openai', 'google'], timeoutMs: 12_000}];
         let release!: (response: unknown) => void;
@@ -187,10 +281,10 @@ describe('input translation content feature', () => {
         const input = fakeElement('textarea');input.value = 'Hello';harness.fakeDocument.activeElement = input;
         const pending = harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         await vi.advanceTimersByTimeAsync(0);
-        expect(harness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({type: 'inputBoxTranslation', requestTimeoutMs: 45_000}));
+        expect(harness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({type: 'inputBoxTranslation', requestTimeoutMs: 90_000}));
         harness.config.aiRequestTimeoutMs = 10_000;
-        expect(inputBoxTranslationConfigKey(harness.config)).toBe(connectionKey);
-        await vi.advanceTimersByTimeAsync(INPUT_TRANSLATION_TIMEOUT_MS);
+        expect(inputBoxTranslationConfigKey(harness.config)).not.toBe(connectionKey);
+        await vi.advanceTimersByTimeAsync(91_000);
         await pending;
         const clientRequestId = harness.sendMessage.mock.calls[0][0].clientRequestId;
         expect(harness.sendMessage).toHaveBeenLastCalledWith({type: 'fluentReadTranslationCancel', clientRequestId});
@@ -213,7 +307,7 @@ describe('input translation content feature', () => {
         harness.fakeDocument.activeElement = input;
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         expect(input.value).toBe('你好');
-        expect(records.at(-1).ui.mounted.textContent).toContain('翻译成功');
+        expect(findTooltipText(records.at(-1).ui.mounted)).toContain('已翻译');
         release();
         await vi.waitFor(() => expect(records[0].ui.remove).toHaveBeenCalledOnce());
         expect(records[0].ui.mount).not.toHaveBeenCalled();
@@ -231,7 +325,7 @@ describe('input translation content feature', () => {
             await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         }
         expect(harness.sendMessage).toHaveBeenCalledOnce();
-        const button = harness.tooltipRecords[0].ui.mounted.children.at(-1);
+        const button = findTooltipButton(harness.tooltipRecords[0].ui.mounted, 'cancel');
         const down = {preventDefault: vi.fn()};
         button.listeners.get('mousedown')[0](down);
         expect(down.preventDefault).toHaveBeenCalledOnce();
@@ -292,7 +386,7 @@ describe('input translation content feature', () => {
         await running;
         expect(input.value).toBe('Hello');
         expect(harness.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({type: 'fluentReadTranslationCancel'}));
-        const retry = harness.tooltipRecords.at(-1).ui.mounted.children.at(-1);
+        const retry = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'retry');
         expect(retry.textContent).toBe('重试');
         retry.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         await vi.advanceTimersByTimeAsync(0);
@@ -389,14 +483,17 @@ describe('input translation content feature', () => {
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         const tooltip = harness.tooltipRecords.at(-1).ui.mounted;
         expect(tooltip.style.left).toBe('298px');
-        const position = view.addEventListener.mock.calls.at(-2)[1];
+        const scrollCall = view.addEventListener.mock.calls.find(([type]: [string]) => type === 'scroll');
+        const resizeCall = view.addEventListener.mock.calls.find(([type]: [string]) => type === 'resize');
+        const onScroll = scrollCall[1];
+        const onResize = resizeCall[1];
         rect = {left: 0, width: 80, top: 100, bottom: 130};
-        position();
+        onScroll();
         expect(tooltip.style.left).toBe('12px');
         expect(tooltip.style.top).toBe('142px');
         harness.controller.abort();
-        expect(view.removeEventListener).toHaveBeenCalledWith('scroll', position, true);
-        expect(view.removeEventListener).toHaveBeenCalledWith('resize', position);
+        expect(view.removeEventListener).toHaveBeenCalledWith('scroll', onScroll, true);
+        expect(view.removeEventListener).toHaveBeenCalledWith('resize', onResize);
     });
 
     it('同帧的滚动与可见视口事件只测量一次，旧提示和卸载后的排队帧不再测量', async () => {
@@ -529,6 +626,14 @@ describe('input translation content feature', () => {
         expect(records.at(-1).ui.mounted.style).toMatchObject({left: '40px', top: '152px'});
         expect(document.body.appendChild).toHaveBeenCalled();
         for (const [probe] of document.body.appendChild.mock.calls) expect(probe.remove).toHaveBeenCalledOnce();
+        // 滚动帧复用缓存的安全区内缩，不再向 body 插入探针；尺寸变化才重新测量。
+        const probes = document.body.appendChild.mock.calls.length;
+        Object.assign(document.defaultView.visualViewport, {offsetTop: 100});
+        document.defaultView.emit('scroll');
+        expect(document.body.appendChild).toHaveBeenCalledTimes(probes);
+        expect(records.at(-1).ui.mounted.style).toMatchObject({left: '40px', top: '152px'});
+        document.defaultView.visualViewport.emit('resize');
+        expect(document.body.appendChild).toHaveBeenCalledTimes(probes + 1);
         harness.controller.abort();
     });
 
@@ -558,7 +663,9 @@ describe('input translation content feature', () => {
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         const tooltip = records.at(-1).ui.mounted;
         expect(tooltip.style).toMatchObject({width: '320px', maxWidth: '196px', maxHeight: '156px', left: '52px', top: '112px'});
-        expect(tooltip.children.at(-1)).toMatchObject({readOnly: true, value: '你好'});
+        expect(tooltip.className).toContain('has-preview');
+        expect(tooltip.children[1]).toMatchObject({readOnly: true, value: '你好'});
+        expect(tooltip.children[2].className).toBe('fluent-input-actions');
         expect(rich.innerText).toBe('Hello');
         harness.controller.abort();
     });
@@ -625,7 +732,7 @@ describe('input translation content feature', () => {
             signal = value;
             return new Promise(resolve => value.addEventListener('abort', () => resolve('stale'), {once: true}));
         });
-        const restore = harness.tooltipRecords.at(-1).ui.mounted.children.at(-1);
+        const restore = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
         restore.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         await vi.waitFor(() => expect(signal).toBeInstanceOf(AbortSignal));
         restore.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
@@ -646,9 +753,16 @@ describe('input translation content feature', () => {
         input.value = '继续写新草稿';
         await harness.fakeDocument.emit('input', {target: input});
         expect(success.remove).toHaveBeenCalledOnce();
+        // 用户接手编辑后不再跟踪该输入框：后续按键不应再读取整份草稿快照。
+        let draft = input.value;
+        let reads = 0;
+        Object.defineProperty(input, 'value', {configurable: true, get: () => {reads += 1; return draft;}, set: (value: string) => {draft = value;}});
+        input.value = '继续写新草稿，再多写一些';
+        await harness.fakeDocument.emit('input', {target: input});
+        expect(reads).toBe(0);
         vi.advanceTimersByTime(8000);
         expect(success.remove).toHaveBeenCalledOnce();
-        expect(input.value).toBe('继续写新草稿');
+        expect(input.value).toBe('继续写新草稿，再多写一些');
     });
 
     it('提示尚无测量宽度时仍在视口内定位，滚动后使用真实尺寸', async () => {
@@ -782,16 +896,30 @@ describe('input translation content feature', () => {
         const input = fakeElement('textarea');
         input.value = 'Hello';
         harness.fakeDocument.activeElement = input;
-        const running = harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        // 首次挂载挂起后直接进入成功提示，第二次 createUi 挂起并在挂载前被 invalidate 取消
+        const firstGate = createUiFactory(records);
+        let releaseFirst!: () => void;
+        const harness2 = mountHarness({config: {animations: true}, createUi: async (context: unknown, options: unknown) => {
+            const ui = await firstGate(context, options);
+            if (++calls === 1) await new Promise<void>(resolve => {releaseFirst = resolve;});
+            if (calls === 2) await new Promise<void>(resolve => {release = resolve;});
+            return ui;
+        }});
+        harness.controller.abort();
+        calls = 0;
+        records.length = 0;
+        harness2.fakeDocument.activeElement = input;
+        const running = harness2.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         await vi.waitFor(() => expect(release).toBeTypeOf('function'));
         expect(input.classList.values.has('fluent-input-success')).toBe(true);
-        harness.feature.invalidate();
+        harness2.feature.invalidate();
         expect(input.classList.values.size).toBe(0);
+        releaseFirst();
         release();
         await running;
         expect(records[1].ui.mount).not.toHaveBeenCalled();
         expect(records[1].ui.remove).toHaveBeenCalledOnce();
-        harness.controller.abort();
+        harness2.controller.abort();
         expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -802,7 +930,7 @@ describe('input translation content feature', () => {
         harness.fakeDocument.activeElement = rich;
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         editable.replaceEditableText.mockRejectedValueOnce(new Error('host write failed'));
-        const restore = harness.tooltipRecords.at(-1).ui.mounted.children.at(-1);
+        const restore = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
         restore.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         await vi.waitFor(() => expect(harness.logger.error).toHaveBeenCalledWith('输入框翻译操作失败:', expect.any(Error)));
         harness.sendMessage.mockImplementation((message: any) => {
@@ -863,7 +991,9 @@ describe('input translation content feature', () => {
         vi.useFakeTimers();
         const harness = mountHarness({
             config: {animations: true},
-            sendMessage: async () => ({success: true, translatedText: phase === 'success' ? '翻译完成' : 'Hello'}),
+            sendMessage: async () => (phase === 'success'
+                ? {success: true, translatedText: '翻译完成'}
+                : {success: false, error: 'network error'}),
         });
         const first = fakeElement('input');
         first.value = 'Hello';
@@ -903,11 +1033,78 @@ describe('input translation content feature', () => {
             on: true,
             inputBoxTranslationTrigger: 'ctrl_enter',
             inputBoxTranslationTarget: 'en',
-        })).toBe(JSON.stringify([true, 'ctrl_enter', 'en', 'replace', 1000, 'freeTranslation', '', '', '']));
+        })).toBe(JSON.stringify([true, 'ctrl_enter', 'en', 'replace', 600, 'freeTranslation', '', '', '']));
         expect(isInputBoxTranslationEnabled({on: true, inputBoxTranslationTrigger: 'ctrl_enter'}, false)).toBe(true);
         expect(isInputBoxTranslationEnabled({on: false, inputBoxTranslationTrigger: 'ctrl_enter'}, false)).toBe(false);
         expect(isInputBoxTranslationEnabled({on: true, inputBoxTranslationTrigger: 'disabled'}, false)).toBe(false);
         expect(isInputBoxTranslationEnabled({on: true, inputBoxTranslationTrigger: 'ctrl_enter'}, true)).toBe(false);
+        expect(isInputBoxTranslationEnabled({on: true, inputBoxTranslationTrigger: 'custom', customInputBoxTranslationHotkey: ''}, false)).toBe(false);
+        expect(isInputBoxTranslationEnabled({on: true, inputBoxTranslationTrigger: 'custom', customInputBoxTranslationHotkey: 'Alt+Enter'}, false)).toBe(true);
+        expect(inputBoxTranslationConfigKey({
+            on: true,
+            inputBoxTranslationTrigger: 'custom',
+            customInputBoxTranslationHotkey: 'Alt+Enter',
+            inputBoxTranslationTarget: 'en',
+        })).not.toBe(inputBoxTranslationConfigKey({
+            on: true,
+            inputBoxTranslationTrigger: 'custom',
+            customInputBoxTranslationHotkey: 'Ctrl+Shift+T',
+            inputBoxTranslationTarget: 'en',
+        }));
+    });
+
+    it('支持自定义组合键与功能键触发输入框翻译，并兼容 Alt+Escape 与防重入', async () => {
+        const harness = mountHarness({
+            config: {
+                inputBoxTranslationTrigger: 'custom',
+                customInputBoxTranslationHotkey: 'Alt+Enter',
+            },
+            sendMessage: async () => ({success: true, translatedText: 'Translated'}),
+        });
+        const textarea = fakeElement('textarea');
+        textarea.value = 'Hello world';
+        harness.fakeDocument.activeElement = textarea;
+
+        // 不匹配的按键和组合输入期间不触发
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', code: 'Enter'}));
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', code: 'Enter', altKey: true, isComposing: true}));
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', code: 'Enter', altKey: true, keyCode: 229}));
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', code: 'Enter', altKey: true, repeat: true}));
+        expect(harness.sendMessage).not.toHaveBeenCalled();
+
+        // 匹配 Alt+Enter 时阻止默认行为并翻译
+        const altEnter = trustedKey({key: 'Enter', code: 'Enter', altKey: true});
+        await harness.fakeDocument.emit('keydown', altEnter);
+        expect(altEnter.preventDefault).toHaveBeenCalledOnce();
+        expect(altEnter.stopPropagation).toHaveBeenCalledOnce();
+        expect(textarea.value).toBe('Translated');
+
+        // 支持 Ctrl+Shift+T 等带 Shift 的多修饰键组合
+        harness.config.customInputBoxTranslationHotkey = 'Ctrl+Shift+T';
+        textarea.value = 'Second draft';
+        const combo = trustedKey({key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true});
+        await harness.fakeDocument.emit('keydown', combo);
+        expect(combo.preventDefault).toHaveBeenCalledOnce();
+        expect(textarea.value).toBe('Translated');
+
+        // 支持 F9 单功能键与 Alt+Escape（不被纯 Escape 取消逻辑拦截）
+        harness.config.customInputBoxTranslationHotkey = 'F9';
+        textarea.value = 'Third draft';
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'F9', code: 'F9'}));
+        expect(textarea.value).toBe('Translated');
+
+        harness.config.customInputBoxTranslationHotkey = 'Alt+Escape';
+        textarea.value = 'Fourth draft';
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Escape', code: 'Escape', altKey: true}));
+        expect(textarea.value).toBe('Translated');
+
+        // 兼容旧 ctrl_enter 时，额外修饰键不会误触发
+        harness.config.inputBoxTranslationTrigger = 'ctrl_enter';
+        textarea.value = 'Keep untouched';
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', code: 'Enter', ctrlKey: true, altKey: true}));
+        expect(textarea.value).toBe('Keep untouched');
+
+        harness.controller.abort();
     });
 
     it('组合成员连接更新使输入事务失效，成员凭据只进入安全摘要', () => {
@@ -999,7 +1196,8 @@ describe('input translation content feature', () => {
         const input = fakeElement('input');
         await expect(setInputBoxText(input, 'translated')).resolves.toBe(true);
         expect(input.value).toBe('translated');
-        expect(input.dispatchEvent).toHaveBeenCalledTimes(2);
+        expect(input.dispatchEvent).toHaveBeenCalledTimes(1);
+        expect(input.dispatchEvent.mock.calls[0][0].type).toBe('input');
 
         let nativeSetterCalls = 0;
         const controlled = fakeElement('input');
@@ -1055,7 +1253,7 @@ describe('input translation content feature', () => {
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         expect(harness.sendMessage).toHaveBeenCalledTimes(1);
         expect(input.value).toBe(mode === 'append' ? `${original}\n你好` : `你好\n${original}`);
-        const button = harness.tooltipRecords.at(-1).ui.mounted.children.at(-1);
+        const button = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
         await button.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         await Promise.resolve();
         expect(input.value).toBe(original);
@@ -1063,7 +1261,7 @@ describe('input translation content feature', () => {
         expect(input.value).toBe(mode === 'append' ? `${original}\n你好` : `你好\n${original}`);
     });
 
-    it('双语追加的富文本只向末尾插入译文，单行控件保留原文且不请求翻译', async () => {
+    it('双语追加的富文本只向末尾插入译文，单行控件用单空格优雅拼接译文', async () => {
         const harness = mountHarness({config: {inputBoxTranslationOutputMode: 'append'}});
         const rich = fakeElement('div', {contenteditable: 'true'});
         rich.innerText = '原文';
@@ -1077,10 +1275,10 @@ describe('input translation content feature', () => {
         input.value = '单行原文';
         harness.fakeDocument.activeElement = input;
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
-        expect(input.value).toBe('单行原文');
-        expect(harness.sendMessage).toHaveBeenCalledTimes(1);
-        expect(harness.tooltipRecords.at(-1).ui.mounted.textContent).toContain('双语追加需要支持换行');
-        await expect(setInputBoxText(input, '译文', () => true, 'append')).resolves.toBe(false);
+        expect(input.value).toBe('单行原文 你好');
+        expect(harness.sendMessage).toHaveBeenCalledTimes(2);
+        await expect(setInputBoxText(input, '译文', () => true, 'prepend')).resolves.toBe(true);
+        expect(input.value).toBe('译文 单行原文 你好');
         await expect(setInputBoxText(fakeElement('textarea'), '译文', () => true, 'append')).resolves.toBe(true);
     });
 
@@ -1113,7 +1311,7 @@ describe('input translation content feature', () => {
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
 
         const tooltip = harness.tooltipRecords.at(-1).ui.mounted;
-        const restoreButton = tooltip.children.at(-1);
+        const restoreButton = findTooltipButton(tooltip, 'restore');
         const restore = restoreButton.listeners.get('click')[0];
         restore({isTrusted: false, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         expect(input.value).toBe('你好');
@@ -1126,13 +1324,13 @@ describe('input translation content feature', () => {
         blockedInput.value = 'Hello';
         blocked.fakeDocument.activeElement = blockedInput;
         await blocked.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
-        const blockedButton = blocked.tooltipRecords.at(-1).ui.mounted.children.at(-1);
+        const blockedButton = findTooltipButton(blocked.tooltipRecords.at(-1).ui.mounted, 'restore');
         siteDisabled = true;
         blockedButton.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         expect(blockedInput.value).toBe('你好');
     });
 
-    it('Ctrl+Enter 触发 background 翻译，使用 closed Shadow DOM tooltip 并写回当前快照', async () => {
+    it('Ctrl+Enter 触发 background 翻译，复用单个 closed Shadow DOM tooltip 并写回当前快照', async () => {
         const {fakeDocument, sendMessage, tooltipRecords} = mountHarness();
         const input = fakeElement('textarea');
         input.value = 'Hello';
@@ -1150,7 +1348,7 @@ describe('input translation content feature', () => {
             requestTimeoutMs: 45_000,
         });
         expect(input.value).toBe('你好');
-        expect(tooltipRecords.map(record => record.options.mode)).toEqual(['closed', 'closed']);
+        expect(tooltipRecords.map(record => record.options.mode)).toEqual(['closed']);
         expect(tooltipRecords.at(-1).ui.shadowHost.setAttribute).toHaveBeenCalledWith('data-fluent-read-ui', 'input-tooltip');
     });
 
@@ -1397,8 +1595,8 @@ describe('input translation content feature', () => {
         expect(writeGuard()).toBe(true);
 
         const tooltip = harness.tooltipRecords.at(-1).ui.mounted;
-        expect(tooltip.textContent).toContain('翻译成功');
-        const restore = tooltip.children.at(-1).listeners.get('click')[0];
+        expect(findTooltipText(tooltip)).toContain('已翻译');
+        const restore = findTooltipButton(tooltip, 'restore').listeners.get('click')[0];
         restore({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         await vi.waitFor(() => expect(editable.replaceEditableText).toHaveBeenCalledTimes(3));
         expect(editable.replaceEditableText).toHaveBeenLastCalledWith(rich, 'Hello world\n', expect.any(Function), 'all', '', expect.any(AbortSignal));
@@ -1460,14 +1658,25 @@ describe('input translation content feature', () => {
         editable.replaceEditableText.mockResolvedValueOnce('unsupported');
         await unsupported.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         const errorTooltip = unsupported.tooltipRecords.at(-1);
-        expect(errorTooltip.ui.mounted.children.at(-1).value).toBe('你好');
-        expect(errorTooltip.ui.mounted.children.at(-1).readOnly).toBe(true);
-        expect(errorTooltip.options.css).toContain('pointer-events: auto');
-        expect(errorTooltip.ui.mounted.textContent).toContain('无法把译文写入当前编辑器');
+        expect(errorTooltip.ui.mounted.children[1].value).toBe('你好');
+        expect(errorTooltip.ui.mounted.children[1].readOnly).toBe(true);
+        expect(errorTooltip.ui.mounted.children[2].className).toBe('fluent-input-actions');
+        const tooltipCssSource = readFileSync(
+            resolve(process.cwd(), 'src/features/input-translation/content/tooltip.css'),
+            'utf8',
+        );
+        expect(tooltipCssSource).toContain('.fluent-input-tooltip.has-actions');
+        expect(tooltipCssSource).toContain('pointer-events: auto');
+        expect(tooltipCssSource).toContain('.fluent-input-btn:focus-visible');
+        expect(tooltipCssSource).toContain('color-scheme: dark');
+        expect(tooltipCssSource).toContain('.fluent-input-tooltip.has-preview .fluent-input-actions');
+        expect(errorTooltip.ui.mounted.className).toContain('has-actions');
+        expect(errorTooltip.ui.mounted.className).toContain('has-preview');
+        expect(findTooltipText(errorTooltip.ui.mounted)).toContain('当前编辑器限制自动写入，请复制译文粘贴');
         expect(rich.classList.values.has('fluent-input-error')).toBe(true);
         await vi.runAllTimersAsync();
         expect(errorTooltip.ui.remove).not.toHaveBeenCalled();
-        const close = errorTooltip.ui.mounted.children.at(-2);
+        const close = findTooltipButton(errorTooltip.ui.mounted, 'close');
         close.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
         await vi.runAllTimersAsync();
         expect(errorTooltip.ui.remove).toHaveBeenCalled();
@@ -1483,7 +1692,7 @@ describe('input translation content feature', () => {
         });
         await stale.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         expect(stale.tooltipRecords).toHaveLength(1);
-        expect(staleRich.classList.remove).toHaveBeenCalledWith('fluent-input-translating');
+        expect(staleRich.classList.values.has('fluent-input-translating')).toBe(false);
     });
 
     it('恢复原文写回未完成时保留成功提示', async () => {
@@ -1495,7 +1704,7 @@ describe('input translation content feature', () => {
         const record = harness.tooltipRecords.at(-1);
         editable.replaceEditableText.mockResolvedValueOnce('stale');
 
-        record.ui.mounted.children.at(-1).listeners.get('click')[0]({
+        findTooltipButton(record.ui.mounted, 'restore').listeners.get('click')[0]({
             isTrusted: true,
             preventDefault: vi.fn(),
             stopPropagation: vi.fn(),
@@ -1695,7 +1904,7 @@ describe('input translation content feature', () => {
         await running;
 
         expect(input.value).toBe('Hello edited');
-        expect(input.classList.remove).toHaveBeenCalledWith('fluent-input-translating');
+        expect(input.classList.values.has('fluent-input-translating')).toBe(false);
     });
 
     it('用户编辑后改回原文，旧请求仍不能覆盖当前输入', async () => {
@@ -1785,7 +1994,7 @@ describe('input translation content feature', () => {
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
 
         expect(input.value).toBe('Changed');
-        expect(input.classList.remove).toHaveBeenCalledWith('fluent-input-translating');
+        expect(input.classList.values.has('fluent-input-translating')).toBe(false);
     });
 
     it('翻译成功返回前站点被禁用时，成功结果不会写回', async () => {
@@ -1804,7 +2013,7 @@ describe('input translation content feature', () => {
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
 
         expect(input.value).toBe('Hello');
-        expect(input.classList.remove).toHaveBeenCalledWith('fluent-input-translating');
+        expect(input.classList.values.has('fluent-input-translating')).toBe(false);
     });
 
     it('旧请求返回时不能清理新请求拥有的视觉状态', async () => {
@@ -1911,7 +2120,7 @@ describe('input translation content feature', () => {
 
         expect(input.value).toBe('Changed');
         expect(harness.logger.error).not.toHaveBeenCalledWith('微软翻译失败:', expect.any(Error));
-        expect(input.classList.remove).toHaveBeenCalledWith('fluent-input-translating');
+        expect(input.classList.values.has('fluent-input-translating')).toBe(false);
     });
 
     it('tooltip 创建异常不影响译文提交', async () => {
@@ -1948,7 +2157,7 @@ describe('input translation content feature', () => {
         await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
 
         expect(harness.logger.error).not.toHaveBeenCalledWith('输入框翻译失败:', expect.any(Error));
-        expect(input.classList.remove).toHaveBeenCalledWith('fluent-input-translating');
+        expect(input.classList.values.has('fluent-input-translating')).toBe(false);
     });
 
     it('invalidate 只清理当前请求拥有的样式和 tooltip', async () => {
@@ -1962,7 +2171,7 @@ describe('input translation content feature', () => {
         feature.invalidate();
         vi.advanceTimersByTime(1000);
 
-        expect(input.classList.remove).toHaveBeenCalledWith('fluent-input-translating');
+        expect(input.classList.values.size).toBe(0);
         expect(tooltipRecords.length).toBeGreaterThan(0);
     });
 
@@ -1983,7 +2192,7 @@ describe('input translation content feature', () => {
         vi.useFakeTimers();
         const {fakeDocument} = mountHarness({
             config: {animations: true},
-            sendMessage: async () => ({success: true, translatedText: 'Hello'}),
+            sendMessage: async () => ({success: false, error: 'network failed'}),
         });
         const input = fakeElement('input');
         input.value = 'Hello';
@@ -2049,7 +2258,7 @@ describe('input translation content feature', () => {
             expect(harness.sendMessage).toHaveBeenCalledOnce();
             expect(harness.sendMessage).toHaveBeenCalledWith({type: 'inputBoxTranslation', text: '当前请求原文', targetLang: 'zh', clientRequestId: expect.stringMatching(/^input:[^\s]+$/u), requestTimeoutMs: 45_000});
             expect(input.value).toBe('你好');
-            expect(harness.tooltipRecords.at(-1).ui.mounted.textContent).toContain('翻译成功');
+            expect(findTooltipText(harness.tooltipRecords.at(-1).ui.mounted)).toContain('已翻译');
 
             harness.feature.invalidate();
             harness.config.inputBoxTranslationTrigger = 'triple_equal';
@@ -2102,7 +2311,7 @@ describe('input translation content feature', () => {
             expect(harness.sendMessage).toHaveBeenCalledOnce();
             expect(harness.sendMessage).toHaveBeenCalledWith({type: 'inputBoxTranslation', text: '触发前的最新草稿', targetLang: 'zh', clientRequestId: expect.stringMatching(/^input:[^\s]+$/u), requestTimeoutMs: 45_000});
             expect(text).toBe('你好');
-            const restore = harness.tooltipRecords.at(-1).ui.mounted.children.at(-1).listeners.get('click')[0];
+            const restore = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore').listeners.get('click')[0];
             text = '完成后用户继续编辑';
             await harness.fakeDocument.emit('input', {target: fakeElement('span')});
             text = '你好';
@@ -2116,5 +2325,1255 @@ describe('input translation content feature', () => {
             harness.controller.abort();
             await vi.runAllTimersAsync();
         }
+    });
+
+    it.each([
+        ['triple_equal', 'Equal', '=', '原文='],
+        ['triple_equal', 'Equal', '＝', '原文＝'],
+        ['triple_dash', 'Minus', '-', '原文-'],
+        ['triple_dash', 'Minus', '－', '原文－'],
+    ] as const)('中文输入法空闲下 %s (%s -> %s) 走 Process/229 直出路径可正常触发并只清理三次插入符号', async (trigger, code, inserted, initial) => {
+        const harness = mountHarness({
+            config: {inputBoxTranslationTrigger: trigger},
+            sendMessage: async () => ({success: true, translatedText: 'Translated'}),
+        });
+        const textarea = fakeElement('textarea');
+        textarea.value = initial;
+        textarea.selectionStart = textarea.selectionEnd = initial.length;
+        harness.fakeDocument.activeElement = textarea;
+
+        for (let i = 0; i < 3; i += 1) {
+            const down = trustedKey({key: 'Process', code, keyCode: 229, isComposing: false});
+            await harness.fakeDocument.emit('keydown', down);
+            expect(down.preventDefault).not.toHaveBeenCalled();
+            textarea.value += inserted;
+            textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+            await harness.fakeDocument.emit('input', {target: textarea});
+        }
+
+        expect(harness.sendMessage).toHaveBeenCalledOnce();
+        expect(harness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: initial}));
+        expect(textarea.value).toBe('Translated');
+        harness.controller.abort();
+    });
+
+    it.each(['chrome', 'firefox'] as const)('中文输入法单符号组合提交（%s 事件顺序）在原生控件和富文本中都能触发并清理三个触发符', async browserOrder => {
+        for (const kind of ['control', 'editable'] as const) {
+            const harness = mountHarness({
+                config: {inputBoxTranslationTrigger: 'triple_equal', inputBoxTranslationOutputMode: 'append'},
+                sendMessage: async () => ({success: true, translatedText: 'Translated'}),
+            });
+            const el = kind === 'control' ? fakeElement('textarea') : fakeElement('div', {contenteditable: 'true'});
+            el.value = el.innerText = '中文原文';
+            el.selectionStart = el.selectionEnd = 4;
+            let caret = {text: '中文原文', caret: 4};
+            editable.readEditableCaretState.mockImplementation(() => caret);
+            harness.fakeDocument.activeElement = el;
+
+            for (let i = 0; i < 3; i += 1) {
+                const down = trustedKey({key: 'Process', code: 'Equal', keyCode: 229, isComposing: false});
+                await harness.fakeDocument.emit('keydown', down);
+                expect(down.preventDefault).not.toHaveBeenCalled();
+                await harness.fakeDocument.emit('compositionstart', {target: el});
+                await harness.fakeDocument.emit('selectionchange', {});
+                if (browserOrder === 'chrome') {
+                    el.value += '＝';
+                    el.innerText += '＝';
+                    el.selectionStart = el.selectionEnd = el.value.length;
+                    caret = {text: el.innerText, caret: el.innerText.length};
+                    await harness.fakeDocument.emit('input', {target: el, isComposing: true});
+                    await harness.fakeDocument.emit('compositionend', {target: el});
+                } else {
+                    await harness.fakeDocument.emit('compositionend', {target: el});
+                    el.value += '＝';
+                    el.innerText += '＝';
+                    el.selectionStart = el.selectionEnd = el.value.length;
+                    caret = {text: el.innerText, caret: el.innerText.length};
+                    await harness.fakeDocument.emit('input', {target: el, isComposing: false});
+                }
+            }
+
+            expect(harness.sendMessage).toHaveBeenCalledOnce();
+            expect(harness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: '中文原文'}));
+            if (kind === 'control') {
+                expect(el.value).toBe('中文原文\nTranslated');
+            } else {
+                expect(editable.replaceEditableText).toHaveBeenNthCalledWith(
+                    1,
+                    el,
+                    '',
+                    expect.any(Function),
+                    'trigger',
+                    '＝＝＝',
+                    expect.any(AbortSignal),
+                );
+                expect(editable.replaceEditableText).toHaveBeenNthCalledWith(
+                    2,
+                    el,
+                    '\nTranslated',
+                    expect.any(Function),
+                    'end',
+                    '',
+                    expect.any(AbortSignal),
+                );
+            }
+            harness.controller.abort();
+            editable.replaceEditableText.mockClear();
+        }
+    });
+
+    it('中文输入法正在拼音组字时连按 = 或 - 翻页不会触发翻译，结束组字后恢复可用', async () => {
+        const harness = mountHarness({
+            config: {inputBoxTranslationTrigger: 'triple_equal'},
+            sendMessage: async () => ({success: true, translatedText: 'Translated'}),
+        });
+        const input = fakeElement('textarea');
+        input.value = '你好';
+        input.selectionStart = input.selectionEnd = 2;
+        harness.fakeDocument.activeElement = input;
+
+        // 先进入拼音组字
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'KeyN', keyCode: 229}));
+        await harness.fakeDocument.emit('compositionstart', {target: input});
+        // 组字期间用 = 翻页 3 次（即使某些浏览器 isComposing 为 false，也由 composingElement 拦截）
+        for (let i = 0; i < 3; i += 1) {
+            const pageKey = trustedKey({key: 'Process', code: 'Equal', keyCode: 229, isComposing: i === 0});
+            await harness.fakeDocument.emit('keydown', pageKey);
+            expect(pageKey.preventDefault).not.toHaveBeenCalled();
+        }
+        expect(harness.sendMessage).not.toHaveBeenCalled();
+
+        // 组字结束上屏汉字
+        input.value = '你好世界';
+        input.selectionStart = input.selectionEnd = 4;
+        await harness.fakeDocument.emit('input', {target: input, isComposing: true});
+        await harness.fakeDocument.emit('compositionend', {target: input});
+        expect(harness.sendMessage).not.toHaveBeenCalled();
+
+        // 空闲后连按三次 =（空 code 的虚拟键盘/IME 过程键也可识别）
+        for (let i = 0; i < 3; i += 1) {
+            await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: '', keyCode: 229}));
+            input.value += '=';
+            input.selectionStart = input.selectionEnd = input.value.length;
+            await harness.fakeDocument.emit('input', {target: input});
+        }
+        expect(harness.sendMessage).toHaveBeenCalledOnce();
+        expect(harness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: '你好世界'}));
+        harness.controller.abort();
+    });
+
+    it('IME 过程键未落地触发符、选区偏离、中途禁用或转入多键组字时会安全重置序列', async () => {
+        let siteDisabled = false;
+        const harness = mountHarness({
+            config: {inputBoxTranslationTrigger: 'triple_dash'},
+            isSiteDisabled: () => siteDisabled,
+        });
+        const input = fakeElement('textarea');
+        input.value = '原文';
+        input.selectionStart = input.selectionEnd = 2;
+        harness.fakeDocument.activeElement = input;
+
+        // 1) selectionchange 在 pending 期间：未变化和恰好插入单符号都保留，选区跳走则重置
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        await harness.fakeDocument.emit('selectionchange', {});
+        input.value = '原文-';
+        input.selectionStart = input.selectionEnd = 3;
+        await harness.fakeDocument.emit('selectionchange', {});
+        await harness.fakeDocument.emit('input', {target: input});
+
+        // 切换目标或触发符不匹配时重置旧序列
+        const other = fakeElement('textarea');
+        other.value = '另一框';
+        other.selectionStart = other.selectionEnd = 3;
+        harness.fakeDocument.activeElement = other;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        other.selectionStart = other.selectionEnd = 0;
+        await harness.fakeDocument.emit('selectionchange', {});
+        expect(harness.sendMessage).not.toHaveBeenCalled();
+
+        // 2) IME 提交了非触发符（例如 Shift+- 之外的破折号或汉字）时重置
+        harness.fakeDocument.activeElement = input;
+        input.value = '原文';
+        input.selectionStart = input.selectionEnd = 2;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        input.value = '原文——';
+        input.selectionStart = input.selectionEnd = 4;
+        await harness.fakeDocument.emit('input', {target: input});
+        expect(harness.sendMessage).not.toHaveBeenCalled();
+
+        // 3) 站点在 keydown 与 input 之间被禁用时丢弃 pending
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        siteDisabled = true;
+        input.value += '-';
+        input.selectionStart = input.selectionEnd = input.value.length;
+        await harness.fakeDocument.emit('input', {target: input});
+        siteDisabled = false;
+        expect(harness.sendMessage).not.toHaveBeenCalled();
+
+        // 4) 选区不可用 / 编辑宿主光标不可用时忽略 IME 过程键
+        const noSel = fakeElement('input');
+        noSel.value = 'abc';
+        noSel.selectionStart = null;
+        noSel.selectionEnd = null;
+        harness.fakeDocument.activeElement = noSel;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+
+        const rich = fakeElement('div', {contenteditable: 'true'});
+        rich.innerText = '富文本';
+        harness.fakeDocument.activeElement = rich;
+        editable.readEditableCaretState.mockReturnValue(null);
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+
+        // 5) 编辑宿主 pending 期间 selectionchange 覆盖未变与已插入状态
+        let caret = {text: '富文本', caret: 3};
+        editable.readEditableCaretState.mockImplementation(() => caret);
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        await harness.fakeDocument.emit('selectionchange', {});
+        caret = {text: '富文本-', caret: 4};
+        await harness.fakeDocument.emit('selectionchange', {});
+        await harness.fakeDocument.emit('input', {target: rich});
+
+        // 6) pending 进入组合后收到非触发键或第二个触发键时，转入 composingElement 直到 compositionend
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        await harness.fakeDocument.emit('compositionstart', {target: rich});
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'KeyA', keyCode: 229}));
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        await harness.fakeDocument.emit('compositionend', {target: rich});
+
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        await harness.fakeDocument.emit('compositionstart', {target: rich});
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Minus', keyCode: 229}));
+        await harness.fakeDocument.emit('compositionend', {target: rich});
+        expect(harness.sendMessage).not.toHaveBeenCalled();
+
+        // 7) 直接非 IME 全角输入混合半角触发（如 ＝ + =）也能正确清理
+        harness.config.inputBoxTranslationTrigger = 'triple_equal';
+        rich.innerText = '混合';
+        caret = {text: '混合', caret: 2};
+        await harness.fakeDocument.emit('keydown', trustedKey({key: '＝', code: 'Equal'}));
+        rich.innerText = '混合＝';
+        caret = {text: '混合＝', caret: 3};
+        await harness.fakeDocument.emit('input', {target: rich});
+        await harness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        rich.innerText = '混合＝=';
+        caret = {text: '混合＝=', caret: 4};
+        await harness.fakeDocument.emit('input', {target: rich});
+        await harness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        expect(editable.replaceEditableText).toHaveBeenCalledWith(
+            rich,
+            '',
+            expect.any(Function),
+            'trigger',
+            '＝=',
+            expect.any(AbortSignal),
+        );
+        expect(harness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: '混合'}));
+        harness.controller.abort();
+    });
+
+    it('原生控件写回优先 execCommand 保留撤销栈，支持局部选区、InputEvent 回退与异常保护', async () => {
+        // 1) 已聚焦控件通过 execCommand('insertText') 写入保留原生撤销栈，不调用 focus 也不派发合成事件
+        const undoTextarea = fakeElement('textarea');
+        undoTextarea.value = 'Hello world!';
+        undoTextarea.focus = vi.fn();
+        undoTextarea.setSelectionRange = vi.fn((s: number, e: number) => {
+            undoTextarea.selectionStart = s;
+            undoTextarea.selectionEnd = e;
+        });
+        undoTextarea.ownerDocument = {
+            activeElement: undoTextarea,
+            execCommand: vi.fn((_cmd: string, _ui: boolean, text: string) => {
+                undoTextarea.value = `${undoTextarea.value.slice(0, undoTextarea.selectionStart)}${text}${undoTextarea.value.slice(undoTextarea.selectionEnd)}`;
+                return true;
+            }),
+        };
+        await expect(setInputBoxText(undoTextarea, '世界', () => true, 'replace', undefined, {start: 6, end: 11})).resolves.toBe(true);
+        expect(undoTextarea.value).toBe('Hello 世界!');
+        expect(undoTextarea.focus).not.toHaveBeenCalled();
+        expect(undoTextarea.ownerDocument.execCommand).toHaveBeenCalledWith('insertText', false, '世界');
+        expect(undoTextarea.dispatchEvent).not.toHaveBeenCalled();
+
+        // 1b) 失焦控件不走 execCommand 也不调用 focus / setSelectionRange，直接非聚焦写回以免抢夺用户焦点
+        const blurredInput = fakeElement('input');
+        const otherFocused = fakeElement('input');
+        blurredInput.value = 'Hello';
+        blurredInput.focus = vi.fn();
+        blurredInput.setSelectionRange = vi.fn();
+        blurredInput.ownerDocument = {
+            activeElement: otherFocused,
+            execCommand: vi.fn(() => true),
+        };
+        await expect(setInputBoxText(blurredInput, '第一行\n第二行')).resolves.toBe(true);
+        expect(blurredInput.value).toBe('第一行 第二行');
+        expect(blurredInput.focus).not.toHaveBeenCalled();
+        expect(blurredInput.setSelectionRange).not.toHaveBeenCalled();
+        expect(blurredInput.ownerDocument.execCommand).not.toHaveBeenCalled();
+        expect(blurredInput.dispatchEvent).toHaveBeenCalledOnce();
+
+        // 2) 已聚焦但 execCommand 返回 false 时回退 value setter + InputEvent('input')，不派发 change
+        class MockInputEvent extends Event {
+            inputType: string;
+            data: string | null;
+            constructor(type: string, init: {bubbles?: boolean; inputType?: string; data?: string | null} = {}) {
+                super(type, init);
+                this.inputType = init.inputType ?? '';
+                this.data = init.data ?? null;
+            }
+        }
+        const fallbackTextarea = fakeElement('textarea');
+        fallbackTextarea.value = 'Prefix body suffix';
+        fallbackTextarea.focus = vi.fn();
+        fallbackTextarea.setSelectionRange = vi.fn();
+        fallbackTextarea.ownerDocument = {
+            activeElement: fallbackTextarea,
+            execCommand: vi.fn(() => false),
+            defaultView: {InputEvent: MockInputEvent},
+        };
+        await expect(setInputBoxText(fallbackTextarea, '正文', () => true, 'append', undefined, {start: 7, end: 11})).resolves.toBe(true);
+        expect(fallbackTextarea.value).toBe('Prefix body\n正文 suffix');
+        expect(fallbackTextarea.dispatchEvent).toHaveBeenCalledOnce();
+        expect(fallbackTextarea.dispatchEvent.mock.calls[0][0]).toBeInstanceOf(MockInputEvent);
+        expect(fallbackTextarea.dispatchEvent.mock.calls[0][0].inputType).toBe('insertReplacementText');
+
+        // 3) 已聚焦时 execCommand 与 setSelectionRange 抛错均安全回退完成写回
+        const throwingTextarea = fakeElement('textarea');
+        throwingTextarea.value = 'Old';
+        throwingTextarea.focus = vi.fn();
+        throwingTextarea.setSelectionRange = vi.fn(() => { throw new Error('unsupported'); });
+        throwingTextarea.ownerDocument = {
+            activeElement: throwingTextarea,
+            execCommand: vi.fn(() => { throw new Error('blocked'); }),
+        };
+        await expect(setInputBoxText(throwingTextarea, 'New')).resolves.toBe(true);
+        expect(throwingTextarea.value).toBe('New');
+
+        // 4) 纯机器组合配置指纹不包含 aiTimeout
+        const mtCompositeKey1 = inputBoxTranslationConfigKey({
+            on: true,
+            inputBoxTranslationTrigger: 'ctrl_enter',
+            inputBoxTranslationTarget: 'zh',
+            inputBoxTranslationService: 'composite:mt',
+            aiRequestTimeoutMs: 60_000,
+            compositeTranslationProviders: [{id: 'composite:mt', name: 'MT', strategy: 'sequential', services: ['google', 'microsoft'], timeoutMs: 12_000}],
+        });
+        const mtCompositeKey2 = inputBoxTranslationConfigKey({
+            on: true,
+            inputBoxTranslationTrigger: 'ctrl_enter',
+            inputBoxTranslationTarget: 'zh',
+            inputBoxTranslationService: 'composite:mt',
+            aiRequestTimeoutMs: 180_000,
+            compositeTranslationProviders: [{id: 'composite:mt', name: 'MT', strategy: 'sequential', services: ['google', 'microsoft'], timeoutMs: 12_000}],
+        });
+        expect(mtCompositeKey1).toBe(mtCompositeKey2);
+    });
+
+    it('高亮选区翻译只替换选中文本保留签名与前后文，恢复原文精准还原选区', async () => {
+        const harness = mountHarness({
+            sendMessage: async () => ({success: true, translatedText: '你好'}),
+        });
+        const textarea = fakeElement('textarea');
+        textarea.value = 'Hi, Hello!\n-- Signature';
+        textarea.selectionStart = 4;
+        textarea.selectionEnd = 9;
+        harness.fakeDocument.activeElement = textarea;
+
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(harness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: 'Hello'}));
+        expect(textarea.value).toBe('Hi, 你好!\n-- Signature');
+
+        const restoreBtn = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        await restoreBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await Promise.resolve();
+        expect(textarea.value).toBe('Hi, Hello!\n-- Signature');
+
+        // 仅选中空白字符时退回翻译全文
+        textarea.value = '   Hello';
+        textarea.selectionStart = 0;
+        textarea.selectionEnd = 3;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(harness.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({text: '   Hello'}));
+        harness.controller.abort();
+    });
+
+    it('准确分类后台超时/凭据/限流/网络/通用错误，无需翻译与空输入展示温和 info 提示且无红色抖动', async () => {
+        expect(classifyInputTranslationErrorKey(new DOMException('timed out', 'TimeoutError'))).toBe('inputWriting.input.errorTimeout');
+        expect(classifyInputTranslationErrorKey(new Error('Request timeout'))).toBe('inputWriting.input.errorTimeout');
+        expect(classifyInputTranslationErrorKey(new Error('401 Unauthorized API key missing'))).toBe('inputWriting.input.errorCredential');
+        expect(classifyInputTranslationErrorKey(new Error('429 Too Many Requests'))).toBe('inputWriting.input.errorRateLimit');
+        expect(classifyInputTranslationErrorKey(new Error('Failed to fetch network error'))).toBe('inputWriting.input.errorNetwork');
+        expect(classifyInputTranslationErrorKey(new Error('Unknown upstream failure'))).toBe('inputWriting.input.errorGeneric');
+        expect(classifyInputTranslationErrorKey(null)).toBe('inputWriting.input.errorGeneric');
+
+        // 空输入展示温和 info 提示且不触发错误抖动
+        const emptyHarness = mountHarness({config: {animations: true}});
+        const emptyInput = fakeElement('textarea');
+        emptyInput.value = '   ';
+        emptyHarness.fakeDocument.activeElement = emptyInput;
+        await emptyHarness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(emptyHarness.sendMessage).not.toHaveBeenCalled();
+        expect(emptyInput.classList.values.has('fluent-input-error')).toBe(false);
+        expect(emptyHarness.tooltipRecords.at(-1).ui.mounted.className).toContain('info');
+        expect(findTooltipText(emptyHarness.tooltipRecords.at(-1).ui.mounted)).toContain('输入框为空');
+        emptyHarness.controller.abort();
+
+        // 原文无需翻译展示温和 info 提示且无红色抖动
+        const sameHarness = mountHarness({
+            config: {animations: true},
+            sendMessage: async () => ({success: true, translatedText: 'Hello'}),
+        });
+        const sameInput = fakeElement('textarea');
+        sameInput.value = 'Hello';
+        sameHarness.fakeDocument.activeElement = sameInput;
+        await sameHarness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(sameInput.classList.values.has('fluent-input-error')).toBe(false);
+        expect(sameHarness.tooltipRecords.at(-1).ui.mounted.className).toContain('info');
+        expect(findTooltipText(sameHarness.tooltipRecords.at(-1).ui.mounted)).toContain('无需翻译');
+        sameHarness.controller.abort();
+    });
+
+    it('富文本双语恢复优先按 prefix/suffix 局部删除保留格式，unsupported 时回退全文恢复，stale 时中止', async () => {
+        for (const mode of ['append', 'prepend'] as const) {
+            const harness = mountHarness({config: {inputBoxTranslationOutputMode: mode}});
+            const rich = fakeElement('div', {contenteditable: 'true'});
+            rich.innerText = '原文';
+            harness.fakeDocument.activeElement = rich;
+            await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+
+            // 1) 局部区间移除成功
+            editable.replaceEditableText.mockResolvedValueOnce('replaced');
+            const restoreBtn = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore');
+            restoreBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+            await vi.waitFor(() => expect(editable.replaceEditableText).toHaveBeenCalledWith(
+                rich,
+                '',
+                expect.any(Function),
+                mode === 'prepend' ? 'prefix' : 'suffix',
+                mode === 'prepend' ? '你好\n' : '\n你好',
+                expect.any(AbortSignal),
+            ));
+            harness.controller.abort();
+        }
+
+        // 2) 局部区间返回 unsupported 时安全回退到全文恢复
+        const fallbackHarness = mountHarness({config: {inputBoxTranslationOutputMode: 'append'}});
+        const rich2 = fakeElement('div', {contenteditable: 'true'});
+        rich2.innerText = '原文';
+        fallbackHarness.fakeDocument.activeElement = rich2;
+        await fallbackHarness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        editable.replaceEditableText
+            .mockResolvedValueOnce('unsupported')
+            .mockResolvedValueOnce('replaced');
+        const restoreBtn2 = findTooltipButton(fallbackHarness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        restoreBtn2.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(editable.replaceEditableText).toHaveBeenLastCalledWith(
+            rich2,
+            '原文',
+            expect.any(Function),
+            'all',
+            '',
+            expect.any(AbortSignal),
+        ));
+        fallbackHarness.controller.abort();
+
+        // 3) 局部区间返回 stale 时直接退出且不回退
+        const staleHarness = mountHarness({config: {inputBoxTranslationOutputMode: 'append'}});
+        const rich3 = fakeElement('div', {contenteditable: 'true'});
+        rich3.innerText = '原文';
+        staleHarness.fakeDocument.activeElement = rich3;
+        await staleHarness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        editable.replaceEditableText.mockResolvedValueOnce('stale');
+        const callsBefore = editable.replaceEditableText.mock.calls.length;
+        const restoreBtn3 = findTooltipButton(staleHarness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        restoreBtn3.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(editable.replaceEditableText).toHaveBeenCalledTimes(callsBefore + 1));
+        staleHarness.controller.abort();
+    });
+
+    it('三连清理在空原文或控件写回失败时中止；双语去重按 (targetLanguage, outputMode) 区分', async () => {
+        // 1) 三连移除触发符后原文为空时不写入也不发请求
+        const emptyTriple = mountHarness({config: {inputBoxTranslationTrigger: 'triple_equal'}});
+        const blankInput = fakeElement('textarea');
+        blankInput.value = '   ';
+        blankInput.selectionStart = blankInput.selectionEnd = 3;
+        emptyTriple.fakeDocument.activeElement = blankInput;
+        for (let i = 0; i < 2; i += 1) {
+            await emptyTriple.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+            blankInput.value += '=';
+            blankInput.selectionStart = blankInput.selectionEnd = blankInput.value.length;
+            await emptyTriple.fakeDocument.emit('input', {target: blankInput});
+        }
+        await emptyTriple.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        expect(emptyTriple.sendMessage).not.toHaveBeenCalled();
+        expect(blankInput.value).toBe('   ==');
+        emptyTriple.controller.abort();
+
+        // 2) 切换目标语言或输出模式允许对双语结果再次翻译
+        const bilingual = mountHarness({config: {inputBoxTranslationOutputMode: 'append', inputBoxTranslationTarget: 'zh'}});
+        const ta = fakeElement('textarea');
+        ta.value = 'Hello';
+        bilingual.fakeDocument.activeElement = ta;
+        await bilingual.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(bilingual.sendMessage).toHaveBeenCalledTimes(1);
+        bilingual.config.inputBoxTranslationTarget = 'ja';
+        await bilingual.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(bilingual.sendMessage).toHaveBeenCalledTimes(2);
+        bilingual.controller.abort();
+    });
+
+    it('IME 边界修复：在其它输入框开始组字不取消当前请求；快速 IME 连按不重置计数；非模糊键不触发空 code 通配', async () => {
+        // 1) 输入框 A 正在翻译时，在输入框 B 开始 compositionstart 不应取消 A
+        let release!: (value: unknown) => void;
+        const crossIme = mountHarness({sendMessage: () => new Promise(resolve => { release = resolve; })});
+        const inputA = fakeElement('textarea');
+        inputA.value = 'Draft A';
+        const inputB = fakeElement('textarea');
+        inputB.value = 'Draft B';
+        crossIme.fakeDocument.activeElement = inputA;
+        const pending = crossIme.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        await vi.waitFor(() => expect(crossIme.sendMessage).toHaveBeenCalledOnce());
+        await crossIme.fakeDocument.emit('compositionstart', {target: inputB});
+        release({success: true, translatedText: '译文A'});
+        await pending;
+        expect(inputA.value).toBe('译文A');
+        crossIme.controller.abort();
+
+        // 2) 快速 IME 三连按：第 2/3 次 keydown 到达时上一次 input 尚未派发但值已写入，先消费再继续计数
+        const rapidIme = mountHarness({config: {inputBoxTranslationTrigger: 'triple_equal'}});
+        const rapidTa = fakeElement('textarea');
+        rapidTa.value = '快速';
+        rapidTa.selectionStart = rapidTa.selectionEnd = 2;
+        rapidIme.fakeDocument.activeElement = rapidTa;
+        // 第 1 键：arm pending，值落地但不触发 input
+        await rapidIme.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+        rapidTa.value += '=';
+        rapidTa.selectionStart = rapidTa.selectionEnd = 3;
+        // 第 2 键：先消费第 1 键（count=1），再 arm 第 2 键
+        await rapidIme.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+        rapidTa.value += '=';
+        rapidTa.selectionStart = rapidTa.selectionEnd = 4;
+        // 第 3 键：先消费第 2 键（count=2），再 arm 第 3 键
+        await rapidIme.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+        rapidTa.value += '=';
+        rapidTa.selectionStart = rapidTa.selectionEnd = 5;
+        await rapidIme.fakeDocument.emit('input', {target: rapidTa});
+        expect(rapidIme.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: '快速'}));
+        expect(rapidTa.value).toBe('你好');
+
+        // 第 3 次字符已落地后又紧跟第 4 次 keydown：先消费即触发翻译并直接返回
+        rapidTa.value = '连击';
+        rapidTa.selectionStart = rapidTa.selectionEnd = 2;
+        for (let i = 0; i < 3; i += 1) {
+            await rapidIme.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+            rapidTa.value += '=';
+            rapidTa.selectionStart = rapidTa.selectionEnd = rapidTa.value.length;
+        }
+        await rapidIme.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+        expect(rapidIme.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: '连击'}));
+
+        // pendingImeTrigger 在另一个输入框上时重置计数；具体非触发字母即使 keyCode=229 且 code='' 也不触发通配
+        const otherTa = fakeElement('textarea');
+        otherTa.value = '其他';
+        otherTa.selectionStart = otherTa.selectionEnd = 2;
+        await rapidIme.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+        rapidIme.fakeDocument.activeElement = otherTa;
+        await rapidIme.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+        await rapidIme.fakeDocument.emit('keydown', trustedKey({key: 'a', code: '', keyCode: 229}));
+        rapidIme.controller.abort();
+    });
+
+    it('Escape 在所有提示状态（成功/信息/错误/预览）均可关闭提示，BODY/HTML 焦点走快速通道', async () => {
+        const harness = mountHarness({config: {inputBoxTranslationTrigger: 'triple_equal'}});
+        const ta = fakeElement('textarea');
+        ta.value = 'Hello';
+        ta.selectionStart = ta.selectionEnd = 5;
+        harness.fakeDocument.activeElement = ta;
+        // 先建立一个三连计数，再把焦点移到 BODY/HTML/null 按触发键，验证快速通道会清理序列并直接返回
+        await harness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        harness.fakeDocument.activeElement = fakeElement('body');
+        await harness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        harness.fakeDocument.activeElement = fakeElement('html');
+        await harness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        harness.fakeDocument.activeElement = null;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+
+        // 切回 ctrl_enter 并触发成功提示，按 Escape 关闭
+        harness.config.inputBoxTranslationTrigger = 'ctrl_enter';
+        harness.fakeDocument.activeElement = ta;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        const esc1 = trustedKey({key: 'Escape'});
+        await harness.fakeDocument.emit('keydown', esc1);
+        expect(esc1.preventDefault).toHaveBeenCalledOnce();
+        expect(harness.tooltipRecords.at(-1).ui.remove).toHaveBeenCalled();
+
+        // 焦点移到 tooltip shadowHost 上按 Escape 同样可关闭
+        ta.value = 'Second';
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        harness.fakeDocument.activeElement = harness.tooltipRecords.at(-1).ui.shadowHost;
+        const esc2 = trustedKey({key: 'Escape'});
+        await harness.fakeDocument.emit('keydown', esc2);
+        expect(esc2.preventDefault).toHaveBeenCalledOnce();
+
+        // 焦点移到 BODY 按 Escape 同样可关闭提示
+        ta.value = 'Third';
+        harness.fakeDocument.activeElement = ta;
+        await harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        harness.fakeDocument.activeElement = fakeElement('body');
+        const esc3 = trustedKey({key: 'Escape'});
+        await harness.fakeDocument.emit('keydown', esc3);
+        expect(esc3.preventDefault).toHaveBeenCalledOnce();
+        harness.controller.abort();
+    });
+
+    it('Tooltip 覆盖明暗主题、SVG 图标、一键复制（含剪贴板回退）、大编辑器右上角锚定、滚出视口隐藏、ResizeObserver、悬停/聚焦暂停自动消失与淡出复用', async () => {
+        vi.useFakeTimers();
+        const records: any[] = [];
+        const base = createUiFactory(records);
+        const doc: any = new FakeDocument();
+        doc.createElementNS = vi.fn((_ns: string, tag: string) => fakeElement(tag));
+        doc.execCommand = vi.fn(() => true);
+        let resizeCallback: (() => void) | null = null;
+        const observe = vi.fn();
+        const disconnect = vi.fn();
+        const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
+        const view: any = Object.assign(viewportEventTarget(), {
+            innerWidth: 1200,
+            innerHeight: 800,
+            navigator: {clipboard: {writeText}},
+            ResizeObserver: class {
+                constructor(cb: () => void) { resizeCallback = cb; }
+                observe = observe;
+                disconnect = disconnect;
+            },
+        });
+        doc.defaultView = view;
+
+        let activeId = 1;
+        const config: InputTranslationContentConfig = {
+            on: true,
+            theme: 'dark',
+            animations: true,
+            inputBoxTranslationTrigger: 'ctrl_enter',
+            inputBoxTranslationTarget: 'zh',
+        };
+        const tooltipCtrl = createInputTranslationTooltipController({
+            deps: {
+                context: {onInvalidated: vi.fn()} as any,
+                config,
+                isSiteDisabled: () => false,
+                readConfigGeneration: () => 0,
+                sendMessage: vi.fn(),
+                document: doc,
+                createUi: base as any,
+                logger: {error: vi.fn()},
+            },
+            later: (cb, delay) => { setTimeout(cb, delay); },
+            isEnabled: () => true,
+            getActiveRequestId: () => activeId,
+            onTooltipDetached: vi.fn(),
+        });
+
+        const largeEditor = fakeElement('textarea');
+        largeEditor.getBoundingClientRect = vi.fn(() => ({left: 100, top: 200, width: 500, height: 260, bottom: 460}));
+        const controller = new AbortController();
+
+        // 0) 未挂载时 getHost() 安全返回 null，不空指针崩溃
+        expect(tooltipCtrl.getHost()).toBeNull();
+
+        // 1) 大编辑器右上角锚定 + dark 主题 + SVG 图标（success/info/error）+ ResizeObserver
+        const mounted: any = await tooltipCtrl.show(largeEditor, 'inputWriting.input.tooltipTranslated', 'success', 1, controller.signal);
+        expect(tooltipCtrl.getHost()).toBe(records[0].ui.shadowHost);
+        expect(mounted.getAttribute('data-theme')).toBe('dark');
+        expect(doc.createElementNS).toHaveBeenCalled();
+        expect(observe).toHaveBeenCalledWith(largeEditor);
+        expect(mounted.style.top).toBe('144px');
+        resizeCallback!();
+
+        // 滚动且视口尺寸未变化时，不重复写入 maxWidth/maxHeight/paddingBlock 避免强制重排
+        const styleWrites: string[] = [];
+        const origMaxWidth = mounted.style.maxWidth;
+        Object.defineProperty(mounted.style, 'maxWidth', {
+            configurable: true,
+            get: () => origMaxWidth,
+            set: (val: string) => { styleWrites.push(val); },
+        });
+        view.emit('scroll');
+        expect(styleWrites).toEqual([]);
+        delete mounted.style.maxWidth;
+        mounted.style.maxWidth = origMaxWidth;
+
+        // 大编辑器紧贴顶部时落在编辑区内上方（rectTop + 8）；切换为非交互 info 态时重置 pointerInside/focusInside
+        mounted.listeners.get('mouseenter')[0]({});
+        mounted.listeners.get('focusin')[0]({});
+        largeEditor.getBoundingClientRect = vi.fn(() => ({left: 100, top: 2, width: 500, height: 260, bottom: 262}));
+        config.theme = 'light';
+        await tooltipCtrl.show(largeEditor, 'inputWriting.input.tooltipNoChange', 'info', 1, controller.signal);
+        expect(mounted.getAttribute('data-theme')).toBe('light');
+        expect(mounted.style.top).toBe('12px');
+        // 之前悬停/聚焦状态已重置，自动消失不会被锁死
+        tooltipCtrl.dismissLater(1, 300);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(tooltipCtrl.isVisible()).toBe(true);
+
+        // 目标完全滚出视口时自动隐藏（visibility: hidden）
+        largeEditor.getBoundingClientRect = vi.fn(() => ({left: 100, top: -300, width: 500, height: 200, bottom: -100}));
+        view.emit('scroll');
+        expect(mounted.style.visibility).toBe('hidden');
+
+        // 2) 切换到另一个元素并渲染降级预览 + 一键复制（Clipboard API 成功 / 降级 execCommand 成功 / 降级失败）
+        const otherEditor = fakeElement('textarea');
+        otherEditor.getBoundingClientRect = vi.fn(() => ({left: 20, top: 100, width: 200, height: 40, bottom: 140}));
+        await tooltipCtrl.show(otherEditor, 'inputWriting.input.tooltipPreviewTitle', 'error', 1, controller.signal, undefined, '复制测试译文');
+        expect(records).toHaveLength(1); // 单 ShadowRoot 复用！
+        const copyBtn = findTooltipButton(mounted, 'copy');
+        const mousedownEvt = {preventDefault: vi.fn()};
+        copyBtn.listeners.get('mousedown')[0](mousedownEvt);
+        expect(mousedownEvt.preventDefault).toHaveBeenCalledOnce();
+        // 非可信点击忽略
+        copyBtn.listeners.get('click')[0]({isTrusted: false, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        expect(writeText).not.toHaveBeenCalled();
+        // 可信点击走 Clipboard API 成功
+        copyBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(copyBtn.textContent).toBe('已复制译文'));
+        // Clipboard API 拒绝时回退 execCommand('copy')
+        copyBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(doc.execCommand).toHaveBeenCalledWith('copy'));
+        expect(copyBtn.textContent).toBe('已复制译文');
+        // Clipboard API 不可用且 execCommand 抛错时展示失败提示
+        view.navigator = {};
+        doc.execCommand = vi.fn(() => { throw new Error('copy denied'); });
+        copyBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(copyBtn.textContent).toBe('复制失败，请手动复制'));
+
+        // 3) 悬停与聚焦暂停自动消失，离开后恢复并最终淡出销毁
+        tooltipCtrl.dismissLater(1, 2000);
+        mounted.listeners.get('mouseenter')[0]({});
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(tooltipCtrl.isVisible()).toBe(true);
+        mounted.listeners.get('focusin')[0]({});
+        mounted.listeners.get('mouseleave')[0]({});
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(tooltipCtrl.isVisible()).toBe(true);
+        mounted.listeners.get('focusout')[0]({});
+        // 请求代次变化时不再触发旧自动消失
+        activeId = 2;
+        mounted.listeners.get('focusout')[0]({});
+        activeId = 1;
+        tooltipCtrl.dismissLater(1, 500);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(mounted.classList.values.has('hide')).toBe(true);
+        await vi.advanceTimersByTimeAsync(250);
+        expect(records[0].ui.remove).toHaveBeenCalledOnce();
+        expect(disconnect).toHaveBeenCalled();
+
+        // 4) 刚创建即在 10ms 动画前淡出时，later 回调不再重新添加 show；卸载后再收到迟到 ResizeObserver 回调安全忽略
+        await tooltipCtrl.show(otherEditor, 'inputWriting.input.tooltipTranslated', 'success', 1, controller.signal);
+        tooltipCtrl.remove(1);
+        resizeCallback!();
+        await vi.advanceTimersByTimeAsync(15);
+        expect(records[1].ui.mounted.classList.values.has('show')).toBe(false);
+        tooltipCtrl.clearFading();
+        expect(records[1].ui.remove).toHaveBeenCalledOnce();
+    });
+
+    it('支持 <body contenteditable="true">、iframe designMode、三连双语去重、非触发键零 getComputedStyle 与同步 preventDefault', async () => {
+        // 1) <body contenteditable="true"> 不被 BODY 快速通道跳过
+        const bodyHarness = mountHarness();
+        const editableBody = fakeElement('body', {contenteditable: 'true'});
+        editableBody.isContentEditable = true;
+        editableBody.innerText = 'Editable body';
+        bodyHarness.fakeDocument.activeElement = editableBody;
+        await bodyHarness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(bodyHarness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: 'Editable body'}));
+        bodyHarness.controller.abort();
+
+        // 2) 同源 iframe 内 designMode === 'on' 的 body 不被快速通道跳过
+        const dmHarness = mountHarness();
+        const dmDoc: any = {designMode: 'on'};
+        const dmBody = fakeElement('body');
+        dmBody.ownerDocument = dmDoc;
+        dmBody.innerText = 'Iframe draft';
+        dmDoc.body = dmBody;
+        dmDoc.activeElement = dmBody;
+        const iframeEl = fakeElement('iframe');
+        iframeEl.contentDocument = dmDoc;
+        dmHarness.fakeDocument.activeElement = iframeEl;
+        await dmHarness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(dmHarness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: 'Iframe draft'}));
+        dmHarness.controller.abort();
+
+        // 3) 非触发键在 resolveInputTarget 之前预过滤，普通打字不触发 getComputedStyle
+        const perfHarness = mountHarness({config: {inputBoxTranslationTrigger: 'triple_space'}});
+        const getComputedStyleSpy = vi.fn(() => ({getPropertyValue: () => 'none'}));
+        const textInput = fakeElement('input');
+        textInput.ownerDocument = {defaultView: {getComputedStyle: getComputedStyleSpy}};
+        perfHarness.fakeDocument.activeElement = textInput;
+        await perfHarness.fakeDocument.emit('keydown', trustedKey({key: 'a', code: 'KeyA'}));
+        expect(getComputedStyleSpy).not.toHaveBeenCalled();
+        perfHarness.controller.abort();
+
+        // 4) 三连双语去重：首次双语翻译后再次三连触发仅清理触发符，不重复发请求
+        const dedupHarness = mountHarness({
+            config: {inputBoxTranslationTrigger: 'triple_equal', inputBoxTranslationOutputMode: 'append'},
+        });
+        const ta = fakeElement('textarea');
+        ta.value = '原文';
+        ta.selectionStart = ta.selectionEnd = 2;
+        dedupHarness.fakeDocument.activeElement = ta;
+        const tripleEqual = async () => {
+            for (let i = 0; i < 2; i += 1) {
+                await dedupHarness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+                ta.value += '=';
+                ta.selectionStart = ta.selectionEnd = ta.value.length;
+                await dedupHarness.fakeDocument.emit('input', {target: ta});
+            }
+            const third = trustedKey({key: '=', code: 'Equal'});
+            await dedupHarness.fakeDocument.emit('keydown', third);
+            return third;
+        };
+        await tripleEqual();
+        expect(dedupHarness.sendMessage).toHaveBeenCalledTimes(1);
+        expect(ta.value).toBe('原文\n你好');
+        ta.selectionStart = ta.selectionEnd = ta.value.length;
+        await tripleEqual();
+        expect(dedupHarness.sendMessage).toHaveBeenCalledTimes(1);
+        expect(ta.value).toBe('原文\n你好');
+        dedupHarness.controller.abort();
+
+        // 5) 两次 IME 后第三次直接按键时 preventDefault 必须在同步帧立即执行（早于任何 await）
+        const syncHarness = mountHarness({config: {inputBoxTranslationTrigger: 'triple_equal'}});
+        const syncTa = fakeElement('textarea');
+        syncTa.value = '同步';
+        syncTa.selectionStart = syncTa.selectionEnd = 2;
+        syncHarness.fakeDocument.activeElement = syncTa;
+        // 第 1 次 IME + 第 2 次 IME（值落地未发 input）
+        await syncHarness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+        syncTa.value += '=';
+        syncTa.selectionStart = syncTa.selectionEnd = 3;
+        await syncHarness.fakeDocument.emit('keydown', trustedKey({key: 'Process', code: 'Equal', keyCode: 229}));
+        syncTa.value += '=';
+        syncTa.selectionStart = syncTa.selectionEnd = 4;
+        // 第 3 次同步按键：在 emit 返回的 Promise 尚未 await 前就必须同步调用 preventDefault！
+        const thirdKey = trustedKey({key: '=', code: 'Equal'});
+        const pendingThird = syncHarness.fakeDocument.emit('keydown', thirdKey);
+        expect(thirdKey.preventDefault).toHaveBeenCalledOnce();
+        expect(thirdKey.stopPropagation).toHaveBeenCalledOnce();
+        await pendingThird;
+        expect(syncHarness.sendMessage).toHaveBeenCalledWith(expect.objectContaining({text: '同步'}));
+        syncHarness.controller.abort();
+
+        // 6) 扩展写回期间引发的宿主 input 事件不递增 editGeneration，保证后续恢复原文仍有效
+        editable.replaceEditableText.mockClear();
+        const editGenHarness = mountHarness();
+        const rich = fakeElement('div', {contenteditable: 'true'});
+        rich.innerText = 'Hello';
+        editGenHarness.fakeDocument.activeElement = rich;
+        editable.replaceEditableText.mockImplementationOnce(async () => {
+            rich.innerText = '';
+            await editGenHarness.fakeDocument.emit('input', {target: rich});
+            rich.innerText = '你好';
+            await editGenHarness.fakeDocument.emit('input', {target: rich});
+            return 'replaced';
+        });
+        await editGenHarness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        const restoreBtn = findTooltipButton(editGenHarness.tooltipRecords.at(-1).ui.mounted, 'restore');
+        restoreBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(editable.replaceEditableText).toHaveBeenCalledTimes(2));
+        editGenHarness.controller.abort();
+
+        // 7) 已处于干净状态时重复 invalidate() 为幂等无操作
+        const idempotentHarness = mountHarness();
+        idempotentHarness.feature.invalidate();
+        idempotentHarness.controller.abort();
+    });
+
+    it('覆盖翻译中动画取消、已断开节点提前退出与含非元素节点的 composedPath 路径', async () => {
+        // 1) animations: true 在翻译中直接 invalidate 清理 null timer 的 translating 记录
+        const animating = mountHarness({
+            config: {animations: true},
+            sendMessage: () => new Promise(() => {}),
+        });
+        const animTa = fakeElement('textarea');
+        animTa.value = 'Hello';
+        animating.fakeDocument.activeElement = animTa;
+        const inFlight = animating.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        await vi.waitFor(() => expect(animating.sendMessage).toHaveBeenCalledOnce());
+        expect(animTa.classList.values.has('fluent-input-translating')).toBe(true);
+        animating.feature.invalidate();
+        await inFlight;
+        expect(animTa.classList.values.size).toBe(0);
+
+        // 2) composedPath 包含无 tagName 的 Document/Window 节点时安全跳过
+        const nonElemHarness = mountHarness({sendMessage: () => new Promise(() => {})});
+        const ta2 = fakeElement('textarea');
+        ta2.value = 'Draft';
+        nonElemHarness.fakeDocument.activeElement = ta2;
+        const run2 = nonElemHarness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        await vi.waitFor(() => expect(nonElemHarness.sendMessage).toHaveBeenCalledOnce());
+        await nonElemHarness.fakeDocument.emit('input', {
+            target: nonElemHarness.fakeDocument,
+            composedPath: () => [nonElemHarness.fakeDocument, ta2],
+        });
+        nonElemHarness.controller.abort();
+        await run2;
+
+        // 3) 已断开连接的输入框在 handleInputBoxTranslation 入口即被拦截
+        const disconnected = mountHarness();
+        const detachedTa = fakeElement('textarea');
+        detachedTa.value = 'Detached';
+        detachedTa.isConnected = false;
+        disconnected.fakeDocument.activeElement = detachedTa;
+        await disconnected.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        expect(disconnected.sendMessage).not.toHaveBeenCalled();
+        disconnected.controller.abort();
+        animating.controller.abort();
+    });
+
+    it('optionalFeatures 统一要求 on === true，且 sync 卸载后 dispose 不重复调用 invalidate', () => {
+        const activation = new AbortController();
+        const inputMount = vi.fn();
+        const inputInvalidate = vi.fn();
+        const config: {on?: boolean; inputBoxTranslationTrigger?: string} = {
+            on: undefined,
+            inputBoxTranslationTrigger: 'ctrl_enter',
+        };
+        const runtime = createOptionalContentFeatureRuntime({
+            activationSignal: activation.signal,
+            config,
+            isSiteDisabled: () => false,
+            inputTranslationFeature: {mount: inputMount, invalidate: inputInvalidate},
+            mountParagraphCopyContentFeature: vi.fn(),
+            mountSectionTranslationContentFeature: vi.fn(),
+        });
+        runtime.sync();
+        expect(inputMount).not.toHaveBeenCalled();
+
+        config.on = true;
+        runtime.sync();
+        expect(inputMount).toHaveBeenCalledOnce();
+
+        config.inputBoxTranslationTrigger = 'disabled';
+        runtime.sync();
+        expect(inputInvalidate).toHaveBeenCalledOnce();
+
+        runtime.dispose();
+        expect(inputInvalidate).toHaveBeenCalledOnce();
+    });
+
+    it('三连触发跳过空行缩进、行首分隔符、未闭合代码块与空输入（直按与 IME 均不吞键），并展示本地化目标语言详情', async () => {
+        // 1) 空行缩进 3 个空格：不触发翻译且第 3 个空格不 preventDefault
+        const indentHarness = mountHarness({config: {inputBoxTranslationTrigger: 'triple_space'}});
+        const ta = fakeElement('textarea');
+        ta.value = 'First line\n';
+        ta.selectionStart = ta.selectionEnd = ta.value.length;
+        indentHarness.fakeDocument.activeElement = ta;
+        for (let i = 0; i < 2; i += 1) {
+            await indentHarness.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+            ta.value += ' ';
+            ta.selectionStart = ta.selectionEnd = ta.value.length;
+            await indentHarness.fakeDocument.emit('input', {target: ta});
+        }
+        const thirdSpace = trustedKey({key: ' ', code: 'Space'});
+        await indentHarness.fakeDocument.emit('keydown', thirdSpace);
+        expect(thirdSpace.preventDefault).not.toHaveBeenCalled();
+        expect(indentHarness.sendMessage).not.toHaveBeenCalled();
+
+        // 2) 未闭合 Markdown fenced code block 内按三连空格不触发也不吞键
+        ta.value = '```ts\nconst x = 1';
+        ta.selectionStart = ta.selectionEnd = ta.value.length;
+        for (let i = 0; i < 2; i += 1) {
+            await indentHarness.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+            ta.value += ' ';
+            ta.selectionStart = ta.selectionEnd = ta.value.length;
+            await indentHarness.fakeDocument.emit('input', {target: ta});
+        }
+        const fenceThird = trustedKey({key: ' ', code: 'Space'});
+        await indentHarness.fakeDocument.emit('keydown', fenceThird);
+        expect(fenceThird.preventDefault).not.toHaveBeenCalled();
+        expect(indentHarness.sendMessage).not.toHaveBeenCalled();
+
+        // 已断开 DOM 的输入控件在第 3 键时安全中止三连触发
+        ta.value = 'Hello';
+        ta.selectionStart = ta.selectionEnd = ta.value.length;
+        for (let i = 0; i < 2; i += 1) {
+            await indentHarness.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+            ta.value += ' ';
+            ta.selectionStart = ta.selectionEnd = ta.value.length;
+            await indentHarness.fakeDocument.emit('input', {target: ta});
+        }
+        ta.isConnected = false;
+        await indentHarness.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+        expect(indentHarness.sendMessage).not.toHaveBeenCalled();
+        indentHarness.controller.abort();
+
+        // 3) 行首输入 ---（IME 路径）：不触发翻译且不调用 preventDefault
+        const dashIme = mountHarness({config: {inputBoxTranslationTrigger: 'triple_dash'}});
+        const md = fakeElement('textarea');
+        md.value = 'Title\n';
+        md.selectionStart = md.selectionEnd = md.value.length;
+        dashIme.fakeDocument.activeElement = md;
+        for (let i = 0; i < 3; i += 1) {
+            const imeEvt = trustedKey({key: 'Process', code: 'Minus', keyCode: 229});
+            await dashIme.fakeDocument.emit('keydown', imeEvt);
+            md.value += '-';
+            md.selectionStart = md.selectionEnd = md.value.length;
+            await dashIme.fakeDocument.emit('input', {target: md});
+            expect(imeEvt.preventDefault).not.toHaveBeenCalled();
+        }
+        expect(dashIme.sendMessage).not.toHaveBeenCalled();
+        dashIme.controller.abort();
+
+        // 4) contenteditable 空段落（\n\n）与句首光标均被跳过，句中光标与正常句尾放行并展示目标语言详情（· English）
+        const ceHarness = mountHarness({
+            config: {inputBoxTranslationTrigger: 'triple_equal', inputBoxTranslationTarget: 'en', uiLanguage: 'zh-CN'},
+        });
+        const rich = fakeElement('div', {contenteditable: 'true'});
+        rich.innerText = 'Hello\n\n';
+        ceHarness.fakeDocument.activeElement = rich;
+        editable.readEditableCaretState
+            .mockReturnValueOnce({text: 'Hello', caret: 5})
+            .mockReturnValueOnce({text: 'Hello=', caret: 6})
+            .mockReturnValueOnce({text: 'Hello==', caret: 7});
+        await ceHarness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        await ceHarness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        const thirdEmptyBlock = trustedKey({key: '=', code: 'Equal'});
+        await ceHarness.fakeDocument.emit('keydown', thirdEmptyBlock);
+        expect(thirdEmptyBlock.preventDefault).not.toHaveBeenCalled();
+        expect(ceHarness.sendMessage).not.toHaveBeenCalled();
+
+        // 光标后存在签名或后续段落时，通过 readEditablePrefixBeforeCaret 保留块级换行并阻止空行三连误触发
+        const lineNode = {nodeType: 1, tagName: 'P', getAttribute: () => null, childNodes: []};
+        const firstLine = {
+            nodeType: 1,
+            tagName: 'P',
+            getAttribute: () => null,
+            childNodes: [{nodeType: 3, textContent: 'Hello'}],
+        };
+        const gmailRich = fakeElement('div', {contenteditable: 'true'});
+        gmailRich.innerText = 'Hello\n\n-- Bob';
+        gmailRich.contains = (node: unknown) => node === lineNode;
+        gmailRich.ownerDocument = {
+            getSelection: () => ({isCollapsed: true, focusNode: lineNode, focusOffset: 0}),
+            createRange: () => ({
+                setStart: vi.fn(),
+                setEnd: vi.fn(),
+                cloneContents: () => ({nodeType: 11, childNodes: [firstLine, lineNode]}),
+            }),
+        };
+        ceHarness.fakeDocument.activeElement = gmailRich;
+        editable.readEditableCaretState
+            .mockReturnValueOnce({text: 'Hello-- Bob', caret: 5})
+            .mockReturnValueOnce({text: 'Hello=-- Bob', caret: 6})
+            .mockReturnValueOnce({text: 'Hello==-- Bob', caret: 7});
+        await ceHarness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        await ceHarness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        const gmailThird = trustedKey({key: '=', code: 'Equal'});
+        await ceHarness.fakeDocument.emit('keydown', gmailThird);
+        expect(gmailThird.preventDefault).not.toHaveBeenCalled();
+        expect(ceHarness.sendMessage).not.toHaveBeenCalled();
+        ceHarness.fakeDocument.activeElement = rich;
+
+        // 光标位于正文中间（caret < text.length）放行并携带目标语言详情
+        rich.innerText = 'Hello world';
+        editable.readEditableCaretState
+            .mockReturnValueOnce({text: 'Hello world', caret: 5})
+            .mockReturnValueOnce({text: 'Hello= world', caret: 6})
+            .mockReturnValueOnce({text: 'Hello== world', caret: 7});
+        await ceHarness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        await ceHarness.fakeDocument.emit('keydown', trustedKey({key: '=', code: 'Equal'}));
+        const midThird = trustedKey({key: '=', code: 'Equal'});
+        await ceHarness.fakeDocument.emit('keydown', midThird);
+        expect(midThird.preventDefault).toHaveBeenCalledOnce();
+        expect(ceHarness.sendMessage).toHaveBeenCalledOnce();
+        const successTooltip = ceHarness.tooltipRecords.at(-1).ui.mounted;
+        expect(findTooltipText(successTooltip)).toContain('已翻译');
+        expect(findTooltipText(successTooltip)).toContain('· English');
+        ceHarness.controller.abort();
+    });
+
+    it('Tooltip 支持同源 iframe 偏移、富文本光标锚定、长文本域可见区锚定、横向离屏隐藏与 auto 宿主亮度采样', async () => {
+        const records: any[] = [];
+        const base = createUiFactory(records);
+        const doc = new FakeDocument() as any;
+        const view = Object.assign(viewportEventTarget(), {
+            innerWidth: 1024,
+            innerHeight: 768,
+        });
+        doc.defaultView = view;
+        const config: InputTranslationContentConfig = {
+            on: true,
+            uiLanguage: 'zh-CN',
+            theme: 'auto',
+            animations: false,
+            inputBoxTranslationTrigger: 'ctrl_enter',
+            inputBoxTranslationTarget: 'en',
+        };
+        const tooltipCtrl = createInputTranslationTooltipController({
+            deps: {
+                context: {onInvalidated: vi.fn()} as any,
+                config,
+                isSiteDisabled: () => false,
+                readConfigGeneration: () => 0,
+                sendMessage: vi.fn(),
+                document: doc,
+                createUi: base as any,
+                logger: {error: vi.fn()},
+            },
+            later: (cb) => cb(),
+            isEnabled: () => true,
+            getActiveRequestId: () => 1,
+            onTooltipDetached: vi.fn(),
+        });
+        const signal = new AbortController().signal;
+
+        // 1) 同源 iframe 偏移叠加、无 frameElement 停止、跨域抛错保护，以及同源 iframe 内滚动跟随与卸载清理
+        const iframeView = Object.assign(viewportEventTarget(), {
+            frameElement: null as any,
+        });
+        const iframeEl = {
+            ownerDocument: doc,
+            getBoundingClientRect: () => ({left: 100, top: 50, right: 600, bottom: 450, width: 500, height: 400}),
+        };
+        iframeView.frameElement = iframeEl;
+        const iframeDoc = {defaultView: iframeView} as unknown as Document;
+        let innerRect = {left: 20, top: 30, right: 120, bottom: 60, width: 100, height: 30};
+        const innerTarget = {
+            ...fakeElement('input'),
+            ownerDocument: iframeDoc,
+            getBoundingClientRect: () => innerRect,
+        } as unknown as HTMLElement;
+        expect(getViewportElementRect(innerTarget, doc)).toEqual({
+            left: 120, top: 80, right: 220, bottom: 110, width: 100, height: 30,
+        });
+
+        const iframeMounted: any = await tooltipCtrl.show(
+            innerTarget, 'inputWriting.input.tooltipTranslated', 'success', 1, signal,
+        );
+        expect(iframeMounted.style.top).toBe('122px');
+        // iframe 内部滚动触发重定位
+        innerRect = {left: 20, top: 90, right: 120, bottom: 120, width: 100, height: 30};
+        iframeView.emit('scroll');
+        expect(iframeMounted.style.top).toBe('182px');
+        // 卸载后彻底移除 iframe 滚动监听
+        tooltipCtrl.remove(undefined, true);
+        innerRect = {left: 20, top: 200, right: 120, bottom: 230, width: 100, height: 30};
+        iframeView.emit('scroll');
+        expect(iframeMounted.style.top).toBe('182px');
+
+        const detachedFrameDoc = {defaultView: {frameElement: null}} as unknown as Document;
+        const detachedTarget = {
+            ...fakeElement('input'),
+            ownerDocument: detachedFrameDoc,
+            getBoundingClientRect: () => ({left: 10, top: 20, width: 50, bottom: 40}),
+        } as unknown as HTMLElement;
+        expect(getViewportElementRect(detachedTarget, doc)).toEqual({
+            left: 10, top: 20, right: 60, bottom: 40, width: 50, height: 20,
+        });
+
+        const throwingFrameDoc = {
+            defaultView: {get frameElement() { throw new Error('SecurityError'); }},
+        } as unknown as Document;
+        const throwingTarget = {
+            ...fakeElement('input'),
+            ownerDocument: throwingFrameDoc,
+            getBoundingClientRect: () => ({left: 15, top: 25, right: 65, bottom: 45, width: 50, height: 20}),
+        } as unknown as HTMLElement;
+        expect(getViewportElementRect(throwingTarget, doc)).toEqual({
+            left: 15, top: 25, right: 65, bottom: 45, width: 50, height: 20,
+        });
+
+        // 2) auto 主题按宿主背景亮度采样：深色 -> dark，浅色 -> light，透明链/异常 -> auto
+        const styles = new Map<unknown, {backgroundColor?: string}>();
+        const darkParent = {parentElement: null};
+        const transparentChild = {
+            ...fakeElement('textarea'),
+            ownerDocument: {defaultView: {getComputedStyle: (el: unknown) => styles.get(el) ?? {backgroundColor: ''}}},
+            parentElement: darkParent,
+            getBoundingClientRect: () => ({left: 100, top: -400, right: 600, bottom: 500, width: 500, height: 900}),
+        } as unknown as HTMLElement;
+        styles.set(transparentChild, {backgroundColor: 'rgba(0, 0, 0, 0)'});
+        styles.set(darkParent, {backgroundColor: 'rgb(24, 24, 27)'});
+        const mounted: any = await tooltipCtrl.show(
+            transparentChild, 'inputWriting.input.tooltipTranslated', 'success', 1, signal, undefined, undefined, 'English',
+        );
+        expect(mounted.getAttribute('data-theme')).toBe('dark');
+        // 顶部滚出视口的长 textarea 锚定在视口可见区域内，不出现负坐标偏移
+        expect(Number.parseFloat(mounted.style.top)).toBeGreaterThanOrEqual(8);
+        expect(mounted.style.visibility).toBe('');
+        expect(findTooltipText(mounted)).toContain('· English');
+
+        // 浅色背景采样 -> light
+        styles.set(darkParent, {backgroundColor: 'rgba(255, 255, 255, 0.92)'});
+        await tooltipCtrl.show(transparentChild, 'inputWriting.input.tooltipNoChange', 'info', 1, signal);
+        expect(mounted.getAttribute('data-theme')).toBe('light');
+
+        // 全部透明或空背景 -> 回退 auto；getComputedStyle 抛错 -> 回退 auto
+        styles.set(darkParent, {});
+        await tooltipCtrl.show(transparentChild, 'inputWriting.input.tooltipNoChange', 'info', 1, signal);
+        expect(mounted.getAttribute('data-theme')).toBe('auto');
+
+        const throwingStyleEl = {
+            ...fakeElement('input'),
+            ownerDocument: {defaultView: {getComputedStyle: () => { throw new Error('blocked'); }}},
+            getBoundingClientRect: () => ({left: 1200, top: 100, right: 1300, bottom: 130, width: 100, height: 30}),
+        } as unknown as HTMLElement;
+        await tooltipCtrl.show(throwingStyleEl, 'inputWriting.input.tooltipNoChange', 'info', 1, signal);
+        expect(mounted.getAttribute('data-theme')).toBe('auto');
+        // 横向完全超出视口右侧时隐藏提示
+        expect(mounted.style.visibility).toBe('hidden');
+
+        // 3) contenteditable 活动光标锚定（常规上方/下方、ShadowRoot 选区、全零矩形与离屏光标回退）
+        const caretNode = {};
+        let caretRangeRect = {left: 220, top: 300, right: 222, bottom: 320, width: 2, height: 20};
+        let shadowSelection: unknown = {
+            rangeCount: 1,
+            getRangeAt: () => ({
+                endContainer: caretNode,
+                getBoundingClientRect: () => caretRangeRect,
+            }),
+        };
+        const richCaret = {
+            ...fakeElement('div', {contenteditable: 'true'}),
+            ownerDocument: doc,
+            contains: (node: unknown) => node === caretNode,
+            getRootNode: () => ({getSelection: () => shadowSelection}),
+            getBoundingClientRect: () => ({left: 50, top: 50, right: 750, bottom: 700, width: 700, height: 650}),
+        } as unknown as HTMLElement;
+        await tooltipCtrl.show(richCaret, 'inputWriting.input.tooltipTranslated', 'success', 1, signal);
+        expect(mounted.style.left).toBe('220px');
+        expect(mounted.style.top).toBe('332px');
+
+        // 光标贴近底部时翻到光标上方
+        caretRangeRect = {left: 220, top: 730, right: 222, bottom: 750, width: 2, height: 20};
+        await tooltipCtrl.show(richCaret, 'inputWriting.input.tooltipTranslated', 'success', 1, signal);
+        expect(mounted.style.top).toBe('674px');
+
+        // 光标矩形全零时回退到大编辑器锚定
+        caretRangeRect = {left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0};
+        await tooltipCtrl.show(richCaret, 'inputWriting.input.tooltipTranslated', 'success', 1, signal);
+        expect(mounted.style.left).toBe('662px');
+
+        // 光标在视口外或不在宿主内时同样回退；shadowRoot 无选区时回退到 ownerDocument.getSelection
+        shadowSelection = null;
+        doc.getSelection = () => ({
+            rangeCount: 1,
+            getRangeAt: () => ({
+                endContainer: {},
+                getBoundingClientRect: () => ({left: 220, top: 300, right: 222, bottom: 320, width: 2, height: 20}),
+            }),
+        });
+        await tooltipCtrl.show(richCaret, 'inputWriting.input.tooltipTranslated', 'success', 1, signal);
+        expect(mounted.style.left).toBe('662px');
+
+        doc.getSelection = () => ({
+            rangeCount: 1,
+            getRangeAt: () => ({
+                endContainer: caretNode,
+                getBoundingClientRect: () => ({left: 220, top: -80, right: 222, bottom: -60, width: 2, height: 20}),
+            }),
+        });
+        await tooltipCtrl.show(richCaret, 'inputWriting.input.tooltipTranslated', 'success', 1, signal);
+        expect(mounted.style.left).toBe('662px');
+
+        tooltipCtrl.remove(undefined, true);
     });
 });

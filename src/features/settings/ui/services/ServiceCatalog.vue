@@ -1,8 +1,8 @@
 <!--
  * @file src/features/settings/ui/services/ServiceCatalog.vue
- * 文件职责：以服务目录和清晰分层的配置工作区呈现翻译服务，窄屏按需展开目录，标题操作按详情区实际宽度排列，保持配置与默认使用分离；默认状态由目录标记和显式按钮表达，标题不重复显示状态徽章。
- * 主要内容：侧栏为同行名称与标签保留稳定宽度，窄屏目录使用单列；侧栏展示全部内置及自定义服务，分组可单独收起，选中服务或回到本页时展开正在配置的服务所在分组；顶部分组导航复用设置页的紧凑样式，点击后展开并滚动到对应分组，随目录滚动同步高亮并横向显示当前入口；搜索过滤目录时展开全部匹配分组，此时点击分组导航会清空搜索并回到完整目录；自定义按钮直接打开创建表单，入口下方的状态插槽由父组件反馈首次窗口加载，反馈显示时停用按钮说明气泡，避免遮挡提示与关闭操作；右侧服务标题支持程序聚焦且不加入 Tab 顺序，集中展示服务名称及接口性质徽章、模型、官网帮助和连接配置；目录搜索文本按需缓存，目录几何按帧合并并缓存分组位置，滚动只读取当前位置，活跃上下文限定操作并取消过期焦点、滚动与帧回调。
- * 模块边界：目录提供“配置服务”“自定义服务”和“添加组合”入口，组合与自建接口共同显示在自定义目录且不展示模型字段；标题栏在检查连接左侧提供显式设为默认操作，通过独立事件交给外层 SettingsSections 持久化，公开构建不展示 ChatGPT 登录模块或旧配置详情，模块只在显式开发开关下可见，不编辑凭据、不测试连接也不保存配置；分组收起状态只保存在本次页面会话，不写入配置，停用或切换上下文时取消目录帧并重建分组尺寸及字体观察，卸载时清理观察器与监听；详细表单归 ServiceConfiguration.vue，服务定义来自 core/config。
+ * 文件职责：以服务目录和分层配置工作区呈现翻译服务，并独立管理服务启用状态与默认服务。
+ * 主要内容：侧栏展示未移除的内置及自定义服务，提供移除按钮、自定义服务入口、搜索及分组折叠；目录搜索文本与几何按需缓存，活跃上下文限定操作并取消过期焦点、滚动与帧回调。
+ * 模块边界：移除、自定义服务与默认切换通过事件交给 SettingsSections 确认及持久化；公开构建隐藏 ChatGPT 登录模块，详细表单归 ServiceConfiguration.vue；折叠和搜索是页面状态，卸载时清理观察器与监听。
  -->
 <template>
   <section
@@ -28,7 +28,7 @@
         <button ref="directoryToggle" type="button" class="mobile-directory-toggle" :disabled="!active" :aria-expanded="directoryOpen" :aria-controls="directoryId" :onClick="actions.toggleDirectory">
           <ServiceIcon :service="isCustomOpenAIProviderId(service) ? 'custom' : service" :label="selectedService?.label" size="small" />
           <span class="mobile-directory-name">{{ selectedService?.label }}</span><small>{{ t('settings.organization.chooseService') }}</small>
-          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          <UiIcon name="chevron-down" :size="16" />
         </button>
         <div :id="directoryId" class="service-directory-content">
         <div class="rail-heading">
@@ -38,29 +38,30 @@
           </div>
           <el-tooltip :content="t('settings.services.library.addHelp')" placement="bottom" :show-after="250" :trigger="['hover', 'focus']" :disabled="!active || addServiceFeedbackVisible">
           <button ref="addButton" type="button" class="service-add-button" data-testid="custom-service-add" :disabled="!active" :aria-label="t('settings.services.library.add')" :onClick="actions.addService">
-            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
+            <UiIcon name="plus" :size="15" />
             <span>{{ t('settings.services.library.add') }}</span>
           </button>
           </el-tooltip>
         </div>
         <slot name="add-service-status" />
         <label class="catalog-search">
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
-          <input :value="serviceQuery" :disabled="!active" :onInput="actions.updateQuery" type="search" :aria-label="t('settings.services.library.search')" :placeholder="t('settings.services.library.search')" />
+          <UiIcon name="search" :size="16" />
+          <input :value="serviceQuery" :disabled="!active" :onInput="actions.updateQuery" type="search" :aria-label="directorySearchLabel" :placeholder="directorySearchLabel" />
         </label>
         <div ref="groupsElement" class="service-groups" :onScrollPassive="actions.syncActiveGroup" :onWheelPassive="actions.releasePinnedGroup" :onTouchstartPassive="actions.releasePinnedGroup" :onPointerdown="actions.releasePinnedGroup" :onKeydown="actions.releasePinnedGroup" :onFocusin="actions.releasePinnedGroup">
           <section v-for="group in visibleDirectoryGroups" :key="group.id" :data-service-section="group.id" class="directory-section" :class="{ 'is-collapsed': !isGroupOpen(group.id) }">
             <h4>
               <button type="button" class="directory-section-toggle" :aria-expanded="isGroupOpen(group.id)" :aria-controls="`${directoryId}-${group.id}`" :disabled="!active || searching" :onClick="actions.toggleGroup.bind(null, group.id)">
                 <span>{{ group.label }}</span><small>{{ group.items.length }}</small>
-                <svg v-if="!searching" class="directory-section-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                <UiIcon v-if="!searching" class="directory-section-chevron" name="chevron-down" :size="14" />
               </button>
             </h4>
             <div v-show="isGroupOpen(group.id)" :id="`${directoryId}-${group.id}`" class="directory-items">
-              <ServiceCatalogItem v-for="item in group.items" :key="item.value" :item="item" compact
+                <ServiceCatalogItem v-for="item in group.items" :key="item.value" :item="item"
                 :selected="service === item.value" :is-default="defaultService === item.value"
                 :is-configured="configuredSet.has(item.value)" :is-favorite="favoriteSet.has(item.value)"
-                :onSelect="actions.selectService" />
+                :remove-disabled="!active || item.disabled || enabledServiceCount <= 1"
+                :onSelect="actions.selectService" :onRemove="actions.removeService" />
             </div>
           </section>
           <p v-if="!visibleDirectoryGroups.length" class="catalog-empty" role="status">{{ t('settings.services.library.empty') }}</p>
@@ -86,9 +87,7 @@
                 :aria-label="t('settings.services.openExternal', { service: selectedService?.label || service, action: t(`settings.services.${website.kind}`) })"
               >
                 {{ t(`settings.services.${website.kind}`) }}
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M14 3h7v7M21 3 10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
-                </svg>
+                <UiIcon name="external" :size="14" />
               </a>
             </div>
           </div>
@@ -101,7 +100,7 @@
               :disabled="!active || service === defaultService || !selectedService || selectedService.disabled"
               :onClick="actions.setDefaultService"
             >
-              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+              <UiIcon name="check" :size="16" />
               {{ t(service === defaultService ? 'settings.services.library.default' : 'settings.services.library.setDefault') }}
             </button>
             <div ref="connectionActionTarget" class="hero-connection-action" />
@@ -122,7 +121,7 @@
               <span class="credential-guide-badge">{{ t('settings.organization.guide') }}</span>
               <strong>{{ credentialGuide.freeQuota }}</strong>
             </span>
-            <svg class="credential-guide-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            <UiIcon class="credential-guide-chevron" name="chevron-down" :size="16" />
           </summary>
           <div class="credential-guide-body">
             <small>免费额度与超额处理以厂商控制台和当前套餐为准</small>
@@ -139,9 +138,7 @@
                 :title="credentialGuide.consoleUrl"
               >
                 {{ credentialGuide.consoleLabel }}
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M14 3h7v7M21 3 10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
-                </svg>
+                <UiIcon name="external" :size="13" />
               </a>
               <a
                 class="credential-guide-link"
@@ -185,6 +182,7 @@
 import '../components/settings-navigation.css'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue'
+import UiIcon from '@/src/ui/components/UiIcon.vue'
 import ServiceNatureBadge from './ServiceNatureBadge.vue'
 import { useUiI18n } from '@/src/ui/i18n'
 import { isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI'
@@ -193,6 +191,7 @@ import {options as catalogOptions, services} from '@/src/core/config/catalog'
 import {chatGPTPlanDevelopmentEnabled} from '@/src/platform/chatgpt-plan/buildMode'
 import {
   buildServiceSections,
+  serviceDirectorySearchText,
   type ServiceCredentialGuide,
   type ServiceOption,
   type ServiceWebsite,
@@ -218,6 +217,7 @@ const props = withDefaults(defineProps<{
   selectedModel?: string
   services: ServiceOption[]
   favoriteServices: string[]
+  disabledServices?: string[]
   configuredServices: string[]
   modelOptions: ModelPickerOption[]
   showModel: boolean
@@ -225,11 +225,12 @@ const props = withDefaults(defineProps<{
   maximumModelLength: number
   customModelCount: number
   allowCustomModels: boolean
-}>(), {active: true, addServiceFeedbackVisible: false})
+}>(), {active: true, addServiceFeedbackVisible: false, disabledServices: () => []})
 
 const emit = defineEmits<{
   'update:service': [value: string]
   'update:default-service': [value: string]
+  'toggle-availability': [service: string, enabled: boolean]
   'update:model': [value: string]
   'add:service': []
   'add:model': [value: string]
@@ -246,24 +247,29 @@ const addButton = ref<HTMLButtonElement | null>(null)
 const connectionActionTarget = ref<HTMLElement | null>(null)
 const configuredSet = computed(() => new Set(props.configuredServices))
 const favoriteSet = computed(() => new Set(props.favoriteServices))
+const disabledServiceSet = computed(() => new Set(props.disabledServices))
 const customServices = computed(() => props.services.filter((item) => isCustomOpenAIProviderId(item.value) || isCompositeTranslationProviderId(item.value)))
 const builtInServices = computed(() => props.services.filter((item) => !isCustomOpenAIProviderId(item.value) && !isCompositeTranslationProviderId(item.value)
   && (item.value !== services.chatgptPlan || chatGPTPlanDevelopmentEnabled)))
 const sections = computed(() => buildServiceSections(builtInServices.value))
-const directoryGroups = computed(() => [
+const catalogGroups = computed(() => [
   ...sections.value.flatMap(section => section.groups.map(group => ({ ...group, label: group.label || section.label }))),
   ...(customServices.value.length ? [{ id: 'custom', label: t('settings.services.library.custom'), items: customServices.value }] : []),
 ])
+const directoryGroups = computed(() => catalogGroups.value
+  .map(group => ({...group, items: group.items.filter(item => !disabledServiceSet.value.has(item.value))}))
+  .filter(group => group.items.length))
 const allServices = computed(() => directoryGroups.value.flatMap(group => group.items))
+const enabledServiceCount = computed(() => allServices.value.filter(item => !item.disabled).length)
+const directorySearchLabel = computed(() => t('settings.services.library.search'))
 // 延迟建立索引，空搜索不读取或规范化逐项文本；连续输入复用同一目录索引。
-const directorySearchText = computed(() => new Map(allServices.value.map(item => [item,
-  [item.label, item.value, item.description, ...(item.searchTerms || [])].join(' ').normalize('NFKC').toLocaleLowerCase(),
-])))
+const directorySearchText = computed(() => new Map(allServices.value.map(item => [item, serviceDirectorySearchText(item)])))
+const keyword = computed(() => serviceQuery.value.trim().normalize('NFKC').toLocaleLowerCase())
+const matchesSearch = (item: ServiceOption) => !keyword.value || directorySearchText.value.get(item)!.includes(keyword.value)
 const visibleDirectoryGroups = computed(() => {
-  const keyword = serviceQuery.value.trim().normalize('NFKC').toLocaleLowerCase()
-  if (!keyword) return directoryGroups.value
+  if (!keyword.value) return directoryGroups.value
   return directoryGroups.value
-    .map(group => ({ ...group, items: group.items.filter(item => directorySearchText.value.get(item)!.includes(keyword)) }))
+    .map(group => ({ ...group, items: group.items.filter(matchesSearch) }))
     .filter(group => group.items.length)
 })
 const selectedService = computed(() => allServices.value.find(item => item.value === props.service)
@@ -493,7 +499,7 @@ watch(active, (enabled, previous) => {
   if (enabled && !previous) resetConfigurationScroll(false)
 }, {flush: 'post'})
 function selectService(service: string): void {
-  if (!active.value || !allServices.value.some(item => item.value === service && !item.disabled)) return
+  if (!active.value || !allServices.value.some(item => item.value === service && (!item.disabled || item.value === services.chromeTranslator))) return
   expandGroupOf(service)
   if (service === props.service) {
     const restoreFocus = directoryOpen.value
@@ -511,6 +517,9 @@ const actions = computed(() => {
   const current = capture()
   return {
     selectService: (value: string) => {if (current()) selectService(value)},
+    removeService: (service: string) => {
+      if (current() && enabledServiceCount.value > 1 && allServices.value.some(item => item.value === service && !item.disabled)) emit('toggle-availability', service, false)
+    },
     setDefaultService: () => {if (current()) setDefaultService()},
     revealGroup: (id: string) => {if (current()) return revealGroup(id)},
     toggleGroup: (id: string) => {if (current()) toggleGroup(id)},
@@ -543,8 +552,8 @@ watch(() => props.service, (service) => {
 .rail-heading { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 6px 10px; }
 .rail-heading > div { display: flex; flex: none; align-items: baseline; gap: 5px; min-width: 0; }
 .rail-heading strong { color: var(--ink, #172033); font-size: 13px; font-weight: 700; }
-.service-add-button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 34px; padding: 7px 11px; border: 1.5px solid color-mix(in srgb, var(--brand) 65%, var(--line)); border-radius: 10px; color: var(--brand-strong); background: var(--surface); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: border-color .15s, background .15s, box-shadow .15s; }
-.service-add-button:hover, .service-add-button:focus-visible { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 10%, transparent); }
+.service-add-button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px); color: var(--ink); background: var(--surface); font-size: var(--fr-text-sm, 12px); font-weight: 500; white-space: nowrap; cursor: pointer; transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
+.service-add-button:hover, .service-add-button:focus-visible { border-color: color-mix(in srgb, var(--brand) 42%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
 
 .service-count { margin-left: 4px; font-variant-numeric: tabular-nums; }
 .service-groups { overflow-y: auto; min-height: 0; flex: 1; margin-top: 12px; overscroll-behavior: contain; }
@@ -585,8 +594,8 @@ watch(() => props.service, (service) => {
 .directory-section-toggle:not(:disabled):hover { background: color-mix(in srgb, var(--line) 40%, transparent); }
 .directory-section-toggle > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .directory-section-toggle small { color: var(--muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
-.directory-section-chevron { flex: none; width: 14px; height: 14px; color: var(--muted); transition: transform 150ms ease; }
-.directory-section-toggle[aria-expanded="true"] .directory-section-chevron { transform: rotate(90deg); }
+.directory-section-chevron { color: var(--muted); transform: rotate(-90deg); transition: transform 150ms ease; }
+.directory-section-toggle[aria-expanded="true"] .directory-section-chevron { transform: none; }
 .directory-section.is-collapsed .directory-section-toggle { border-radius: 8px; }
 @media (prefers-reduced-motion: reduce) { .directory-section-chevron { transition: none; } }
 .catalog-empty { padding: 32px 0; color: var(--muted, #737c8f); text-align: center; font-size: 13px; }
@@ -595,21 +604,21 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--brand-strong, #
 .credential-guide-summary { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 10px 12px; cursor: pointer; list-style: none; }
 .credential-guide-summary::-webkit-details-marker { display: none; }
 .credential-guide-summary-copy { display: flex; min-width: 0; align-items: center; gap: 8px; }
-.credential-guide-summary-copy strong { min-width: 0; overflow-wrap: anywhere; color: #172033; font-size: 13px; }
-.credential-guide-summary-action { margin-left: auto; color: var(--brand-strong, #bd2853); font-size: 11px; white-space: nowrap; }
-.credential-guide-chevron { margin-left: auto; width: 16px; height: 16px; flex: none; color: var(--muted, #8991a2); transition: transform 150ms ease; }
+.credential-guide-summary-copy strong { min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-size: var(--fr-text-base, 13px); }
+.credential-guide-summary-action { margin-left: auto; color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); white-space: nowrap; }
+.credential-guide-chevron { margin-left: auto; width: 16px; height: 16px; flex: none; color: var(--muted); transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
 .credential-guide[open] .credential-guide-chevron { transform: rotate(180deg); }
 .credential-guide-body { display: grid; gap: 12px; padding: 14px 16px 16px; border-top: 1px solid var(--line); }
-.credential-guide-body > small { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.credential-guide-badge { flex-shrink: 0; padding: 3px 8px; border-radius: 999px; color: var(--brand-strong); background: var(--brand-soft); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
-.credential-guide-steps { display: grid; gap: 6px; margin: 0; padding-left: 20px; color: var(--ink); font-size: 12px; line-height: 1.6; }
-.credential-guide-steps li::marker { color: #c72a56; font-weight: 800; }
+.credential-guide-body > small { color: var(--muted); font-size: var(--fr-text-sm, 12px); line-height: 1.5; }
+.credential-guide-badge { flex-shrink: 0; padding: 3px 8px; border-radius: var(--fr-radius-full, 9999px); color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); font-weight: 600; letter-spacing: .04em; }
+.credential-guide-steps { display: grid; gap: 6px; margin: 0; padding-left: 20px; color: var(--ink); font-size: var(--fr-text-sm, 12px); line-height: 1.6; }
+.credential-guide-steps li::marker { color: var(--brand-strong); font-weight: 700; }
 .credential-guide-links { display: flex; flex-wrap: wrap; gap: 8px; }
-.credential-guide-link { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 12px; border: 1px solid #e2e5ec; border-radius: 9px; color: #46526a; background: #fff; font-size: 12px; font-weight: 650; text-decoration: none; transition: 150ms ease; }
-.credential-guide-link:hover { border-color: #f3c4d1; color: var(--brand-strong, #bd2853); background: var(--brand-soft, #fff0f4); }
-.credential-guide-link.is-primary { border-color: var(--brand-border, #f3c0ce); color: var(--brand-strong); background: var(--brand-soft); }
-.credential-guide-link.is-primary:hover { color: #fff; background: var(--brand-strong, #bd2853); filter: brightness(.92); box-shadow: 0 6px 16px rgba(214, 50, 96, .18); }
-.credential-guide-link:focus-visible { outline: 2px solid var(--brand-strong, #bd2853); outline-offset: 2px; }
+.credential-guide-link { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px); color: var(--ink); background: var(--surface); font-size: var(--fr-text-sm, 12px); font-weight: 500; text-decoration: none; transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
+.credential-guide-link:hover { border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
+.credential-guide-link.is-primary { border-color: color-mix(in srgb, var(--brand) 36%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
+.credential-guide-link.is-primary:hover { border-color: var(--fr-color-brand-action, var(--brand-strong)); color: #fff; background: var(--fr-color-brand-action, var(--brand-strong)); }
+.credential-guide-link:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
 
 :global(:root.dark .credential-guide) { border-color: var(--line); background: var(--surface-soft); }
 :global(:root.dark .credential-guide-summary-copy strong), :global(:root.dark .credential-guide-steps) { color: var(--ink); }

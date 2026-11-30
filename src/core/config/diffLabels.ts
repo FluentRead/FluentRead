@@ -51,6 +51,11 @@ export const UI_LANGUAGE_LABELS = new Map<unknown, string>([
     ['es-ES', 'Español'],
 ]);
 export const INTERFACE_SKIN_LABELS = labelsFor(interfaceSkinOptions);
+export const INTERFACE_SKIN_MODE_LABELS = new Map<unknown, string>([
+    ['fixed', '固定皮肤'],
+    ['random-daily', '每日随机'],
+    ['random-each', '每次随机'],
+]);
 export const SIDEPANEL_SCOPE_LABELS = new Map<unknown, string>([['tab', '仅当前标签页'], ['window', '整个窗口']]);
 export const INTERFACE_FONT_LABELS = new Map<unknown, string>([
     ['inter', 'Inter · 推荐'],

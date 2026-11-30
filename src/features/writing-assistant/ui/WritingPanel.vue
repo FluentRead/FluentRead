@@ -1,7 +1,7 @@
 <!--
  * @file src/features/writing-assistant/ui/WritingPanel.vue
  * 文件职责：以紧凑命令栏形式承载页内 AI 写作体验，支持按需起草、选区定向改写、单会话快捷精修、流式预览、按需对照译文与多种安全写回方式。
- * 主要内容：打开后仅在浮层完成定位后聚焦输入框，绝不自动消耗额度；头部清晰区分状态型上下文审阅标签（仅存在上下文或展开时显示，支持一键清空）与下拉式输出语言选择器，按上下文、选区与草稿状态展示一键快捷动作与单会话精修标签（高亮当前会话语气且不修改全局持久化偏好）；草稿预览与插入操作收束于同一卡片容器内并展示快捷键提示，支持 ⌘/Ctrl+Enter 快速插入、真正复现当版请求的重新生成、流式 rAF 节流与双行骨架占位、分层 Escape、Tab 焦点循环、IME 防误触、结构化错误码识别、复制 1.5s 状态反馈、选区优先主写回以及写回失败时一键复制兜底。
+ * 主要内容：打开后仅在浮层完成定位后聚焦输入框，绝不自动消耗额度；头部清晰区分状态型上下文审阅标签（仅存在上下文或展开时显示，支持一键清空）与下拉式输出语言选择器，按上下文、选区与草稿状态展示一键快捷动作与单会话精修标签（起草前快捷动作保留输入框已写指令，成稿后精修标签仅调单会话语气/篇幅而不修改全局持久化偏好或消耗待发指令）；草稿预览与插入操作收束于同一卡片容器内并展示快捷键提示，支持 ⌘/Ctrl+Enter 快速插入、真正复现当版请求的重新生成、流式 rAF 节流与双行骨架占位、分层 Escape、Tab 焦点循环、IME 防误触、结构化错误码识别、外部意外取消时保留提示并提供一键重试、复制 1.5s 状态反馈、选区优先主写回以及写回失败时一键复制兜底。
  * 模块边界：不直接读写宿主页面 DOM 或触发页面提交，编辑器快照与异步写回由宿主传入；后台负责模型请求与凭据校验，ReadingAnswer 仅经公开出口引入。
  -->
 <template>
@@ -389,7 +389,10 @@
           <button v-else-if="isSettingsError" type="button" class="writing-link-btn" @click="openSettings">{{ t('inputWriting.writing.openSettings') }}</button>
           <button v-else-if="error && lastAttempt" type="button" class="writing-link-btn" :disabled="busy" @click="retry">{{ t('inputWriting.input.tooltipRetry') }}</button>
         </p>
-        <p v-else-if="notice" class="writing-notice" role="status">{{ notice }}</p>
+        <p v-else-if="notice" class="writing-notice" role="status">
+          <span>{{ notice }}</span>
+          <button v-if="noticeRetryable && lastAttempt" type="button" class="writing-link-btn" :disabled="busy" @click="retry">{{ t('inputWriting.input.tooltipRetry') }}</button>
+        </p>
       </template>
     </section>
   </WritingPopover>
@@ -525,6 +528,7 @@ const pending = ref('');
 const error = ref('');
 const errorCode = ref<WritingErrorCode | null>(null);
 const notice = ref('');
+const noticeRetryable = ref(false);
 
 interface DraftVersion {
   text: string;
@@ -811,6 +815,7 @@ function stop() {
       saveVersion(partial, requestedService.value, actualModel.value, pendingVersionLabel, true, pendingSourceRequest);
     }
     notice.value = t('inputWriting.writing.stoppedKept');
+    noticeRetryable.value = false;
   }
   pendingSourceRequest = undefined;
   bufferedPending = '';
@@ -851,6 +856,7 @@ function switchVersion(delta: number) {
   applyFailed.value = false;
   lastFailedBilingual.value = false;
   notice.value = '';
+  noticeRetryable.value = false;
 }
 
 function toggleLanguagePicker() {
@@ -1045,22 +1051,17 @@ function submitComposer() {
 }
 
 function runChip(chip: ActionChip) {
-  if (chip.id === 'draft' && !hasDraft.value && !context.value.trim()) {
-    if (instruction.value.trim()) {
-      generate({overrideIntent: 'draft', preferenceOnly: false, label: chip.label});
-      return;
-    }
-    if (!draft.value.trim()) {
-      instructionInput.value?.focus({preventScroll: true});
-      return;
-    }
+  const hasInstruction = Boolean(instruction.value.trim());
+  if (chip.id === 'draft' && !hasDraft.value && !context.value.trim() && !hasInstruction && !draft.value.trim()) {
+    instructionInput.value?.focus({preventScroll: true});
+    return;
   }
   if (chip.tone) sessionTone.value = chip.tone;
   generate({
     overrideIntent: chip.intent,
     toneOverride: chip.tone,
     lengthOverride: chip.length,
-    preferenceOnly: true,
+    preferenceOnly: hasDraft.value || !hasInstruction || chip.intent === 'translate',
     label: chip.label,
   });
 }
@@ -1141,6 +1142,7 @@ function run(request: WritingRequest, clearInstruction: boolean, label: string) 
   applyFailed.value = false;
   lastFailedBilingual.value = false;
   notice.value = '';
+  noticeRetryable.value = false;
   pending.value = '';
   bufferedPending = '';
   editing.value = false;
@@ -1202,6 +1204,7 @@ function run(request: WritingRequest, clearInstruction: boolean, label: string) 
           if (lastAttempt.value) lastAttempt.value.previousResult = result.value;
           if (!value.success && value.cancelled) {
             notice.value = value.error || t('inputWriting.writing.stoppedKept');
+            noticeRetryable.value = true;
           } else {
             error.value = value.success ? t('inputWriting.input.errorGeneric') : value.error;
             errorCode.value = value.success ? 'unknown' : (value.errorCode ?? 'unknown');
@@ -1273,6 +1276,7 @@ async function copy(bilingual = false) {
     errorCode.value = null;
     const copiedNotice = t('inputWriting.writing.copied');
     notice.value = copiedNotice;
+    noticeRetryable.value = false;
     clearTimeout(copyTimer);
     copyTimer = setTimeout(() => {
       copied.value = false;
@@ -1351,6 +1355,7 @@ watch(
       applyFailed.value = false;
       lastFailedBilingual.value = false;
       notice.value = '';
+      noticeRetryable.value = false;
       contextOpen.value = false;
       editing.value = false;
       versions.value = [];

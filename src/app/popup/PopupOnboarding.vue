@@ -6,7 +6,7 @@
 -->
 <template>
   <component :is="mainApp" v-if="mainApp" />
-  <main v-else class="popup-shell language-onboarding-shell" data-config-ready="true" :data-interface-skin="config.interfaceSkin">
+  <main v-else class="popup-shell language-onboarding-shell" data-config-ready="true" :data-interface-skin="activeInterfaceSkin">
     <UiLanguageOnboarding
       v-if="!handoffRequested"
       :key="onboardingContext.revision.value"
@@ -58,9 +58,11 @@ function readLocale(): unknown {
   }
 }
 
+const activeInterfaceSkin = ref(config.interfaceSkin);
+
 function applyAppearance(): void {
   if (!onboardingContext.active.value) return;
-  applyInterfaceSkin(config.interfaceSkin);
+  activeInterfaceSkin.value = applyInterfaceSkin(config.interfaceSkin, undefined, config.interfaceSkinMode) || config.interfaceSkin;
   applyInterfaceFont(config.interfaceFont);
   applyInterfaceTheme(config.theme === 'dark' || (config.theme === 'auto' && darkMode.matches));
 }

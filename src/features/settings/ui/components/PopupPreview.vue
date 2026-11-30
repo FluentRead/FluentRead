@@ -48,9 +48,9 @@
           </div>
 
           <div class="preview-service" aria-hidden="true">
-            <span class="preview-service-copy"><small>{{ t('popup.providers.title') }}</small><strong>{{ translateLegacy('微软翻译') }}</strong></span>
+            <span class="preview-service-copy"><small>{{ t('popup.providers.title') }}</small><strong>{{ translateLegacy('免费翻译服务组合') }}</strong></span>
             <span class="preview-provider-icons">
-              <span class="preview-provider-avatar"><ServiceIcon service="microsoft" size="small" /></span>
+              <span class="preview-provider-avatar"><ServiceIcon service="freeTranslation" size="small" /></span>
               <b>›</b>
             </span>
           </div>

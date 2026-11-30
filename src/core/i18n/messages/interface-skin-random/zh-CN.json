@@ -1,0 +1,15 @@
+{
+  "messages": {
+    "settings.interface.skinRandom.modeLabel": "皮肤切换方式",
+    "settings.interface.skinRandom.fixed": "固定皮肤",
+    "settings.interface.skinRandom.daily": "每日随机",
+    "settings.interface.skinRandom.each": "每次随机",
+    "settings.interface.skinRandom.dailyHint": "每日零点自动切换一款不重复的皮肤 · 今日：{skin}",
+    "settings.interface.skinRandom.eachHint": "每次打开弹窗随机换一款皮肤，连续打开不重复",
+    "settings.interface.skinRandom.rerollPreview": "换一款预览",
+    "settings.interface.skinRandom.dailyBadge": "今日随机",
+    "settings.interface.skinRandom.eachBadge": "每次随机",
+    "settings.interface.skinRandom.modeAppliedAnnouncement": "皮肤切换方式已设为：{mode}"
+  },
+  "legacy": {}
+}

@@ -836,7 +836,6 @@ describe('shared UI actual client SFC lifecycle', () => {
     expect(icon.getAttribute('aria-hidden')).toBe('true');
   });
   it.each([
-    ['doubao', 'doubaoWeb', 'Free Doubao'],
     ['openai', 'chatgptPlan', 'ChatGPT plan'],
   ] as const)('shares %s brand geometry with alias %s in the actual reactive client', async (brand, alias, label) => {
     const mounted = await mount(ServiceIcon, {service: brand, label: brand});

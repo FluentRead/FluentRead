@@ -39,6 +39,7 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
 
@@ -52,6 +53,7 @@ export const jaJPMessages = {
     ...inputWritingMessages['ja-JP'],
     ...translationLoadingStylesMessages['ja-JP'],
     ...documentLandingMessages['ja-JP'],
+    ...interfaceSkinRandomMessages['ja-JP'],
     "settings.backup.includeContext": "単語の文脈を含める",
     "feedback.serviceHint": "選択したサービスの接続やモデル設定を確認して、もう一度お試しください。",
     "feedback.retryHint": "少し待って再試行してください。原文と現在の選択範囲は保持されます。",
@@ -2602,6 +2604,7 @@ const jaJPLegacyTextBase: Readonly<Record<string, string>> = {
     'FluentRead 翻译中心': 'FluentRead 翻訳センター',
     ...mimoRetirementLegacyText['ja-JP'],
     ...task7LegacyText['ja-JP'],
+    ...interfaceSkinRandomLegacyText['ja-JP'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'MiMoの従量分支払キーは通常sk-で始まります;キーがAPIキーのページから取得されていることを確認してください。',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'OCRサービスの初期化に失敗しました。設定ページを再度開いて、もう一度お試しください。',
     'Offscreen 文档': 'オフスクリーン文書',

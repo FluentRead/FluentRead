@@ -34,7 +34,7 @@ Other browsers may place the pin control elsewhere in their extensions menu.
 
 1. Open an article in another language, such as news, docs, or a blog post.
 2. Click FluentRead in the toolbar. On first use, pick your **interface language** and click **Confirm**.
-3. Choose your **target language**. Keep **Auto-detect** for source language and **Free translation services** as the provider (no API key needed).
+3. Choose your **target language**. Keep **Auto-detect** for source language and **Free Translation Combo** as the provider (no API key needed).
 4. Click **Translate**. Bilingual translations appear below each paragraph as you scroll.
 5. Click **Restore** in the menu anytime to return to the original page.
 

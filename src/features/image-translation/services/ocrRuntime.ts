@@ -23,6 +23,8 @@ export type OcrRecognitionOptions = {
     documentLayout?: 'auto' | 'sparse';
     onProgress?: (percent: number) => void;
     decodedImage?: HTMLImageElement;
+    /** 已知非 SVG 图片尺寸时跳过重复 DOM Image 解码，直接交给底层识别运行时。 */
+    dimensions?: {width: number; height: number};
     includeMangaNumericConfidence?: boolean;
     skipImageEvidence?: boolean;
 };
@@ -111,12 +113,17 @@ export async function recognizeImage(
 
     // 显式重识别或借用调用方 decodedImage 时使用独立操作身份，不跨调用共享外部图像生命周期。
     const operationKey = options.useCache === false || options.decodedImage ? `${cacheKey}\0fresh:${++uncachedRecognitionSequence}` : cacheKey;
+    const canReuseKnownDimensions = !options.decodedImage
+        && options.dimensions !== undefined
+        && !/^data:image\/svg\+xml[;,]/iu.test(image);
     const views = await sharedRecognition.run(operationKey, async (taskSignal, onProgress) => {
-        const source = options.decodedImage ?? await loadOcrImage(image, taskSignal);
+        const source = canReuseKnownDimensions
+            ? undefined
+            : options.decodedImage ?? await loadOcrImage(image, taskSignal);
         try {
             if (taskSignal.aborted) throw abortRecognition();
-            const sourceWidth = source.naturalWidth || source.width;
-            const sourceHeight = source.naturalHeight || source.height;
+            const sourceWidth = source ? (source.naturalWidth || source.width) : options.dimensions!.width;
+            const sourceHeight = source ? (source.naturalHeight || source.height) : options.dimensions!.height;
             if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
                 throw new Error('图片尺寸无效');
             }
@@ -142,7 +149,7 @@ export async function recognizeImage(
             }
             return resultViews;
         } finally {
-            if (!options.decodedImage) source.src = '';
+            if (source && !options.decodedImage) source.src = '';
         }
     }, signal, options.onProgress);
     return copyOcrLines(options.includeMangaNumericConfidence ? views.manga : views.ordinary);

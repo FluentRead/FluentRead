@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/writingRuntime.ts
  * 文件职责：将写作后台接入已有配置、模型用量与浏览器生命周期。
- * 主要内容：装配流式端口与生成运行时；顶层页面在 tab.url 缺失时安全回退 sender.url，有 tab.url 时校验同源路由；仅在页面开始加载或 origin+pathname 实际变化时取消标签任务，忽略 Gmail/GitHub 查询参数或哈希变更；直接比对写作相关字段替代全量配置归一化与哈希计算，并在卸载时完整注销全部四类监听器。
+ * 主要内容：装配流式端口与生成运行时；顶层页面在 tab.url 缺失时安全回退 sender.url，有 tab.url 时校验同源路由；仅在页面开始加载或 origin+pathname 实际变化时取消标签任务，忽略 Gmail/GitHub 查询参数或哈希变更；等待 configReady 完成水合后再建立配置基线并订阅变更，避免 MV3 冷启动首次水合误取消首个在途写作请求，同时暴露非破坏性的 cancelAll 供外部取消在途任务，并在卸载时安全防泄漏地注销全部四类监听器。
  * 模块边界：只负责组合，不读取网页，不实现提示词和编辑器写回。
  */
 import type {Config} from '@/src/core/config/model';
@@ -38,7 +38,9 @@ function routeKey(url: string): string {
     }
 }
 
-export function installWritingBackgroundRuntime(): () => void {
+export type WritingBackgroundRuntime = (() => void) & {cancelAll: () => void};
+
+export function installWritingBackgroundRuntime(): WritingBackgroundRuntime {
     const tabRoutes = new Map<number, string>();
     const handler = createWritingHandler({
         extensionId: browser.runtime.id,
@@ -126,36 +128,41 @@ export function installWritingBackgroundRuntime(): () => void {
         };
     };
 
-    let previous = configurationKeys(config);
-    let revision = 0;
-    const unsubscribeConfig = subscribeConfig(next => {
-        const current = configurationKeys(next);
-        const prior = previous;
-        previous = current;
-        const ownerChanged = current.publicInputs !== prior.publicInputs;
-        const snapshotChanged = current.publicSnapshot !== prior.publicSnapshot;
-        const changed = current.general !== prior.general;
-        if (!changed) {
-            if (snapshotChanged) revision++;
-            return;
-        }
-        const owner = ++revision;
-        if (current.translation !== prior.translation) {
-            handler.cancelAll(
-                undefined,
-                !ownerChanged
-                    ? () => {
-                        const latest = configurationKeys(config);
-                        return owner === revision
-                            && latest.translation === current.translation
-                            && latest.publicInputs === current.publicInputs;
-                    }
-                    : undefined,
-            );
-        } else {
-            handler.cancelAll(request => request.intent !== 'translate' || (request.language === 'target' && current.target !== prior.target));
-        }
-    });
+    let disposed = false;
+    let unsubscribeConfig: (() => void) | undefined;
+    void configReady.then(() => {
+        if (disposed) return;
+        let previous = configurationKeys(config);
+        let revision = 0;
+        unsubscribeConfig = subscribeConfig(next => {
+            const current = configurationKeys(next);
+            const prior = previous;
+            previous = current;
+            const ownerChanged = current.publicInputs !== prior.publicInputs;
+            const snapshotChanged = current.publicSnapshot !== prior.publicSnapshot;
+            const changed = current.general !== prior.general;
+            if (!changed) {
+                if (snapshotChanged) revision++;
+                return;
+            }
+            const owner = ++revision;
+            if (current.translation !== prior.translation) {
+                handler.cancelAll(
+                    undefined,
+                    !ownerChanged
+                        ? () => {
+                            const latest = configurationKeys(config);
+                            return owner === revision
+                                && latest.translation === current.translation
+                                && latest.publicInputs === current.publicInputs;
+                        }
+                        : undefined,
+                );
+            } else {
+                handler.cancelAll(request => request.intent !== 'translate' || (request.language === 'target' && current.target !== prior.target));
+            }
+        });
+    }).catch(() => undefined);
 
     const onTabRemoved = (tabId: number) => {
         tabRoutes.delete(tabId);
@@ -181,12 +188,15 @@ export function installWritingBackgroundRuntime(): () => void {
     browser.tabs.onRemoved.addListener(onTabRemoved);
     browser.tabs.onUpdated.addListener(onTabUpdated);
 
-    return () => {
+    const dispose = () => {
+        disposed = true;
         browser.runtime.onConnect.removeListener(onConnect);
         browser.tabs.onRemoved.removeListener(onTabRemoved);
         browser.tabs.onUpdated.removeListener(onTabUpdated);
-        unsubscribeConfig();
+        unsubscribeConfig?.();
+        unsubscribeConfig = undefined;
         tabRoutes.clear();
         handler.cancelAll();
     };
+    return Object.assign(dispose, {cancelAll: () => handler.cancelAll()});
 }

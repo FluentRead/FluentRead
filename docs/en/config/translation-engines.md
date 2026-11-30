@@ -10,7 +10,7 @@ FluentRead sends text to whichever provider you choose—use the zero-setup **Fr
 
 | Your goal | Recommended option | Key needed? |
 | --- | --- | --- |
-| Start translating immediately | **Free translation services** (auto-balanced free nodes) | No |
+| Start translating immediately | **Free Translation Combo** (auto-balanced free nodes) | No |
 | Fast, stable long articles & documents | **DeepL / Microsoft / Google** or **Cloud vendor APIs** | Yes |
 | Nuanced prose, papers & AI explanations | **OpenAI / DeepSeek / Claude / Gemini** or **OpenAI-compatible** | Yes |
 | Keep text on-device or work offline | **Built-in local models**, **Ollama**, or [Built-in browser translation](/en/guide/chrome-translator) | No |

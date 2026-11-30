@@ -1,11 +1,13 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {inflateSync} from 'node:zlib';
 import {Config} from '@/src/core/config/model';
+import {normalizePrivacyPolicy} from '@/src/core/privacy/policy';
 import {createVisionProbeImage} from '@/src/core/translation/visionProbeImage';
 import {createVisionProbeIdentity, resolveVisionCapabilityWithProbe, isExplicitImageInputRejection, matchesVisionProbeAnswer, normalizeVisionProbeRecords,
     VISION_PROBE_TTL_MS} from '@/src/core/config/visionProbe';
+import {createTranslationBroker} from '@/src/services/translation/broker';
 import {createModelVisionProbe} from '@/src/services/translation/visionProbe';
-import {getTranslationImageInput, getTranslationProviderConfig, getTranslationRequestControl} from '@/src/services/translation/requestSnapshot';
+import {getTranslationImageInput, getTranslationProviderConfig, getTranslationRequestControl, isPrivacyImageInputAllowed} from '@/src/services/translation/requestSnapshot';
 import {createImageInputHttpError} from '@/src/platform/http/errors';
 
 const base = () => { const config = new Config(); config.model.deepseek = 'future-vision'; config.token.deepseek = 'test-key'; return config; };
@@ -96,8 +98,11 @@ describe('共享识图探测服务', () => {
             expect(request.useCache).toBe(false); expect(request.thinkingOverride).toBe(false); expect(request.glossaryIds).toEqual([]);
             expect(request.origin).not.toContain('ABCDEF'); expect(JSON.stringify(request)).not.toContain('base64');
             expect(getTranslationImageInput(request)).toBe(createVisionProbeImage(random()).image);
+            expect(isPrivacyImageInputAllowed(request)).toBe(true);
             const snapshot=getTranslationProviderConfig(request,source);
             expect(snapshot.token.deepseek).toBe('test-key'); expect(snapshot.translationMaxRetries).toBe(0);
+            expect(snapshot.privacyProtection?.enabled).toBe(false);
+            expect(snapshot.privacyProtectionSecretTerms).toEqual([]);
             expect(snapshot.user_role.deepseek).toContain('six hexadecimal');
             expect(getTranslationRequestControl(request)?.signal).toBeInstanceOf(AbortSignal);
             return wait.promise;
@@ -317,5 +322,36 @@ describe('共享识图探测服务', () => {
         await expect(service.resolve(base(), 'deepseek', 'future-vision')).resolves.toEqual({capability: 'unknown', source: 'unknown'});
         const restarted = createModelVisionProbe({storage, translate, random});
         await expect(restarted.resolve(base(), 'deepseek', 'future-vision')).resolves.toMatchObject({capability: 'supported'});
+    });
+    it('用户启用隐私拦截模式及自定义敏感词时，内置六位十六进制识图探测仍可通过 broker 完成', async () => {
+        const source = base();
+        source.privacyProtection = normalizePrivacyPolicy({enabled: true, mode: 'block'});
+        source.privacyProtectionSecretTerms = ['hexadecimal', 'UNKNOWN', 'image'];
+        const provider = vi.fn(async (request: any) => {
+            expect(getTranslationImageInput(request)).toBe(createVisionProbeImage(random()).image);
+            expect(isPrivacyImageInputAllowed(request)).toBe(true);
+            return 'ABCDEF';
+        });
+        const broker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => source,
+            providers: {deepseek: provider},
+            cache: {get: vi.fn(async () => null), set: vi.fn(async () => true), clear: vi.fn(async () => {}), cleanup: vi.fn(async () => {})},
+            serviceTypes: {machine: new Set(), isAI: service => service === 'deepseek', isAiSdk: () => false, isUseAIContext: service => service === 'deepseek'},
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://translation.invalid/v1'}), aiSdkTransportProfile: 'test'},
+            promptBuilder: {buildPageSummaryPrompt: text => text, buildPageSummarySystemPrompt: () => ''},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: override => ({sourceLanguage: override?.sourceLanguage ?? source.from, targetLanguage: override?.targetLanguage ?? source.to}),
+            resolveConfiguredModel: (selected, custom) => custom || selected || '',
+            buildTranslationCacheKey: identity => JSON.stringify(identity),
+        });
+        const storage = store();
+        const service = createModelVisionProbe({storage, translate: request => broker.translateWithCache(request), random, now: () => 50});
+        await expect(service.resolve(source, 'deepseek', 'future-vision', {probeUnknown: true})).resolves.toEqual({
+            capability: 'supported',
+            source: 'probe',
+            checkedAt: 50,
+        });
+        expect(provider).toHaveBeenCalledOnce();
     });
 });

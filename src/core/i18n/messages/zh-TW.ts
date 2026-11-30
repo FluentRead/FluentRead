@@ -37,6 +37,7 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import countForms from './count-forms.json';
 
 const onboardingTraditionalChineseMessages = {
@@ -62,6 +63,7 @@ export const zhTWMessages = {
     ...inputWritingMessages['zh-TW'],
     ...translationLoadingStylesMessages['zh-TW'],
     ...documentLandingMessages['zh-TW'],
+    ...interfaceSkinRandomMessages['zh-TW'],
     "settings.backup.includeContext": "包含單字上下文",
     "feedback.serviceHint": "檢查所選服務的連接或模型設定後再試。",
     "feedback.retryHint": "稍後重試，原文和當前選區會繼續保留。",
@@ -2140,6 +2142,7 @@ export const zhTWLegacyText: Readonly<Record<string, string>> = {
     ...compositeTranslationLegacyText['zh-TW'],
     ...mimoRetirementLegacyText['zh-TW'],
     ...task7LegacyText['zh-TW'],
+    ...interfaceSkinRandomLegacyText['zh-TW'],
     ...settingsCopyText.legacy,
     ...googleDriveText.legacy,
     ...cloudBackupText.legacy,

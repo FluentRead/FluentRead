@@ -56,9 +56,6 @@
       </div>
 
       <div class="usage-toolbar-actions">
-        <ElTooltip :content="translateLegacy('仅统计当前浏览器保留的最近 1,000 次模型调用')" placement="bottom" :show-after="250">
-          <button type="button" class="usage-local-badge" :aria-label="translateLegacy('仅统计当前浏览器保留的最近 1,000 次模型调用')">本机 <UiIcon name="info" :size="13" /></button>
-        </ElTooltip>
         <ElPopover trigger="click" placement="bottom-end" :width="360" popper-class="usage-statistics-popover">
           <template #reference><button type="button" class="usage-help-button"><UiIcon name="info" :size="15" />统计说明</button></template>
           <div class="usage-help-content">
@@ -115,7 +112,6 @@
                 <em v-if="loading">正在更新…</em>
               </small>
             </div>
-            <span class="usage-card-badge">本机统计</span>
           </div>
           <div class="usage-total-parts">
             <span>输入 <b>{{ tokenValue(selectedTotals, 'inputTokens') }}</b></span>

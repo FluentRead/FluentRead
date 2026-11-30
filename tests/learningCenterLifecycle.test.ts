@@ -330,16 +330,14 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     h.stop();expect(h.configListeners.size).toBe(0)
   })
 
-  it('forwards material and note settings navigation and closes storage disclosure with Escape', async () => {
+  it('forwards material and note settings navigation and displays concise local storage status', async () => {
     const h = await mountLearning('materials')
     h.host.querySelector<HTMLButtonElement>('.material-display-port button')!.click()
     h.host.querySelector<HTMLButtonElement>('.material-display-port button:last-child')!.click();await h.settle();await h.resolvePanel('memory')
     h.host.querySelector<HTMLButtonElement>('.fr-memory-options button')!.click()
     expect(h.navigations).toEqual(['settings-data', 'settings-selection'])
-    for (const selector of ['.fr-learning-storage', '.fr-memory-options']) {
-      const details = h.host.querySelector<HTMLDetailsElement>(selector)!;details.open = true
-      h.key(details, 'Escape');await h.settle();expect(details.open).toBe(false)
-    }
+    expect(h.host.querySelector('.fr-learning-local-note')!.textContent).toContain('learning.localStorage')
+    expect(h.host.querySelector('.fr-learning-local-note')!.textContent).toContain('learning.retention')
   })
 
   it('filters, edits, cancels and deletes existing notes through their actual controls', async () => {

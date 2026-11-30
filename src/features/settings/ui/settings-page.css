@@ -588,31 +588,31 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 .settings-app .topbar { min-height: 40px; margin-bottom: 18px; align-items: center; flex-direction: row; gap: 12px; }
 .settings-app .topbar .settings-page-tabs { flex: 1; margin: 0; }
 .settings-app .userscript-settings-close { margin-left: auto; width: 36px; height: 36px; flex-basis: 36px; border-radius: 8px; }
-/* 折叠标题保持清晰命中区域，用右侧箭头表达层级；常规设置不使用大面积强调色。 */
-.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary {
+/* 折叠标题默认保持清晰命中区域并用右侧箭头表达层级；用 :where() 降权，避免覆盖组件自有折叠或菜单样式。 */
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary) {
   display: flex; align-items: center; gap: 12px; list-style: none;
   min-height: 44px; padding: 11px 16px; border: 1px solid var(--line);
-  border-radius: 8px; color: var(--ink); background: var(--surface);
+  border-radius: var(--fr-radius-sm, 8px); color: var(--ink); background: var(--surface);
   font-size: 13px; font-weight: 600; line-height: 1.5; cursor: pointer;
 }
-.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary::-webkit-details-marker { display: none; }
-.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary::marker { content: ''; }
-.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary:not(:has(.advanced-chevron, .details-chevron, .credential-guide-chevron))::after {
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary)::-webkit-details-marker { display: none; }
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary)::marker { content: ''; }
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary:not(:has(.advanced-chevron, .details-chevron, .credential-guide-chevron, .privacy-log-chevron)))::after {
   content: ''; width: 7px; height: 7px; flex: none; margin-left: auto;
   border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg);
 }
-.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary:not(:has(.advanced-chevron, .details-chevron, .credential-guide-chevron)):has(> small)::after {
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary:not(:has(.advanced-chevron, .details-chevron, .credential-guide-chevron, .privacy-log-chevron)):has(> small))::after {
   margin-left: 4px;
 }
-.settings-app .workspace .settings-card details[open]:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary::after { transform: rotate(45deg); }
-.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary:hover { background: var(--surface-soft); }
-.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.settings-app .workspace .settings-card details[open]:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary { margin-bottom: 12px; }
+:where(.settings-app .workspace .settings-card details[open]:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary)::after { transform: rotate(45deg); }
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary):hover { background: var(--surface-soft); }
+:where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary):focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
+:where(.settings-app .workspace .settings-card details[open]:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary) { margin-bottom: 12px; }
 /* 设置分组内的折叠行与普通设置行齐平：不再画成嵌在分组里的独立圆角框。 */
-.settings-app .workspace .settings-card .settings-group-body :is(.translation-cache-limits, .request-retry-settings, .settings-inline-disclosure, .floating-ball-advanced, .input-translation-advanced, .writing-advanced) > summary { padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px); border: 0; border-radius: 0; font-weight: 550; }
-.settings-app .workspace .settings-card .settings-group-body :is(.translation-cache-limits, .request-retry-settings, .settings-inline-disclosure, .floating-ball-advanced, .input-translation-advanced, .writing-advanced)[open] > summary { margin-bottom: 0; border-bottom: 1px solid var(--line); }
+.settings-app .workspace .settings-card .settings-group-body :is(.translation-cache-limits, .request-retry-settings, .settings-inline-disclosure, .floating-ball-advanced, .input-translation-advanced, .writing-advanced, .dictionary-settings, .privacy-log) > summary { padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px); border: 0; border-radius: 0; font-weight: 550; }
+.settings-app .workspace .settings-card .settings-group-body :is(.translation-cache-limits, .request-retry-settings, .settings-inline-disclosure, .floating-ball-advanced, .input-translation-advanced, .writing-advanced, .dictionary-settings, .privacy-log)[open] > summary { margin-bottom: 0; border-bottom: 1px solid var(--line); }
 /* 内嵌摘要贴着卡片裁剪边界，焦点向内描绘，避免两侧和底边被 settings-group-body 裁掉。 */
-.settings-app .workspace .settings-card .settings-group-body :is(.translation-cache-limits, .request-retry-settings, .settings-inline-disclosure, .floating-ball-advanced, .input-translation-advanced, .writing-advanced) > summary:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand)); outline-offset: -4px; }
+.settings-app .workspace .settings-card .settings-group-body :is(.translation-cache-limits, .request-retry-settings, .settings-inline-disclosure, .floating-ball-advanced, .input-translation-advanced, .writing-advanced, .dictionary-settings, .privacy-log) > summary:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -4px; }
 .settings-app .settings-card summary :is(.advanced-chevron, .details-chevron) { width: 18px; height: 18px; color: var(--muted); opacity: 1; }
 .settings-app .settings-card .translation-appearance-disclosure { border-bottom: 1px solid var(--line); background: var(--surface); }
 .settings-app .settings-card .translation-appearance-chevron { color: var(--muted); }
@@ -621,7 +621,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
   .settings-app .sidebar .search-box { order: 3; flex-basis: 100%; margin: 0; }
   .settings-app .sidebar .search-box input { font-size: 12px; }
   .settings-app .topbar { margin-bottom: 16px; }
-  .settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure) > summary { padding: 12px; }
+  :where(.settings-app .workspace .settings-card details:not(.settings-disclosure, .fr-memory-content, .fr-dialog-disclosure)) > :where(summary) { padding: 12px; }
 }
 
 .settings-app .settings-group-body > .feature-enable-card { margin: 0; }

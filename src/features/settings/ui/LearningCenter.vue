@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/LearningCenter.vue
  * 文件职责：把阅读材料、轻量收藏、最近 30 天的阅读记录和长期学习笔记组织成统一的学习中心。
- * 主要内容：保留默认收藏入口，按平台能力开放材料入口与直达参数，按需加载材料、记录与笔记，提供等待和页面重载提示，集中展示本地保存说明和备份入口；向收藏与材料面板传递稳定的可见状态，异步面板在学习中心隐藏后才挂载时也延后普通刷新。
+ * 主要内容：保留默认收藏入口，按平台能力开放材料入口与直达参数，按需加载材料、记录与笔记，提供等待和页面重载提示，以简洁的单行页脚说明本地保存与保留期限并提供备份入口；向收藏与材料面板传递稳定的可见状态，异步面板在学习中心隐藏后才挂载时也延后普通刷新。
  * 模块边界：只组合 vocabulary 和 reading-assistant 的公开 UI；各 feature 拥有数据操作生命周期，页面重载由设置入口处理。
  -->
 <template>
@@ -15,11 +15,16 @@
     <HarnessReadingHistory v-else-if="activeTab === 'history'" :is-visible="isPanelVisible" />
     <LearningMemoryManager v-else :enabled="memoryEnabled" :is-visible="isPanelVisible" @navigate="emit('navigate', $event)" />
     <footer class="fr-learning-local">
-      <details class="fr-learning-storage" @keydown.esc.stop.prevent="($event.currentTarget as HTMLDetailsElement).open = false">
-        <summary><UiIcon name="shield" :size="14" />{{ t('learning.localStorage') }}<UiIcon name="chevron-down" :size="12" /></summary>
-        <p>{{ t('learning.retention') }}<br>{{ t('learning.localStorageHelp') }}</p>
-      </details>
-      <button type="button" @click="emit('navigate', 'settings-data')">{{ t('learning.backup') }}</button>
+      <p class="fr-learning-local-note" :title="t('learning.localStorageHelp')">
+        <UiIcon name="shield" :size="14" />
+        <span>{{ t('learning.localStorage') }}</span>
+        <span class="fr-learning-local-sep" aria-hidden="true">·</span>
+        <span>{{ t('learning.retention') }}</span>
+      </p>
+      <button type="button" class="fr-learning-backup-link" @click="emit('navigate', 'settings-data')">
+        {{ t('learning.backup') }}
+        <UiIcon name="arrow-right" :size="13" />
+      </button>
     </footer>
   </div>
 </template>
@@ -93,14 +98,12 @@ const tabs = computed(() => [
 .fr-learning-center :deep(.fr-learning-load p) { margin:0; }
 .fr-learning-center :deep(.fr-learning-load button) { margin-top:12px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--brand-strong); font:inherit; cursor:pointer; }
 .fr-learning-center :deep(.fr-learning-load button:focus-visible) { outline:2px solid var(--brand); outline-offset:3px; }
-.fr-learning-local { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-top:24px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; }
-.fr-learning-local button { flex:none; padding:3px 0; border:0; background:transparent; color:var(--muted); font:inherit; cursor:pointer; }
-.fr-learning-local button:hover { color:var(--brand-strong); }
-.fr-learning-center .fr-learning-local .fr-learning-storage > summary { display:flex; align-items:center; gap:6px; min-height:22px; margin:0; padding:0; border:0; border-radius:0; color:var(--muted); background:transparent; font:inherit; font-weight:400; cursor:pointer; list-style:none; }
-.fr-learning-center .fr-learning-local .fr-learning-storage > summary::after { display:none; content:none; }
-.fr-learning-storage summary::-webkit-details-marker { display:none; }
-.fr-learning-storage p { margin:8px 0 0; font-size:11px; line-height:1.8; }
-.fr-learning-local button:focus-visible,.fr-learning-storage summary:focus-visible { outline:2px solid var(--brand); outline-offset:3px; }
+.fr-learning-local { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 16px; margin-top:24px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; line-height:1.5; }
+.fr-learning-local-note { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0; min-width:0; }
+.fr-learning-local-sep { opacity:.55; }
+.fr-learning-backup-link { display:inline-flex; align-items:center; gap:4px; flex:none; padding:5px 9px; border:0; border-radius:var(--fr-radius-xs, 6px); background:transparent; color:var(--muted); font:inherit; font-weight:500; cursor:pointer; transition:color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease), background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
+.fr-learning-backup-link:hover { color:var(--brand-strong); background:var(--brand-soft); }
+.fr-learning-backup-link:focus-visible { outline:var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset:2px; }
 @media (max-width:600px) {
   .fr-learning-center-header :deep(.segmented-control) { width:100%; gap:12px; flex-wrap:wrap; }
   .fr-learning-center-header :deep(.segmented-control button) { font-size:12px; }

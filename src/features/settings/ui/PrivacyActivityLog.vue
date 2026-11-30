@@ -290,16 +290,17 @@ const actions = computed(() => {
 
 <style scoped>
 .privacy-log { border-top: 1px solid var(--line); background: var(--surface); }
-.privacy-log-summary { display: flex; align-items: center; gap: 10px; padding: 12px var(--fr-card-padding-inline, 20px); color: var(--ink); font-size: 13px; list-style: none; cursor: pointer; user-select: none; transition: background-color 140ms ease; }
+.privacy-log-summary { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 0; padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px); border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: 13px; font-weight: 550; list-style: none; cursor: pointer; user-select: none; transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
 .privacy-log-summary::-webkit-details-marker { display: none; }
 .privacy-log-summary::marker { content: ''; }
+.privacy-log-summary::after { display: none; content: none; }
 .privacy-log-summary:hover { background: var(--surface-soft); }
-.privacy-log-summary:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.privacy-log-summary:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -4px; }
 .privacy-log-title-wrap { display: inline-flex; align-items: center; gap: 7px; font-weight: 550; }
 .privacy-log-icon { width: 15px; height: 15px; fill: none; stroke: var(--brand-strong); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.privacy-log-summary-meta { margin-inline-start: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.privacy-log-chevron { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform 160ms ease; }
-.privacy-log[open] > .privacy-log-summary { border-bottom: 1px solid var(--line); background: var(--surface-soft); }
+.privacy-log-summary-meta { margin-inline-start: auto; color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.privacy-log-chevron { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
+.privacy-log[open] > .privacy-log-summary { margin-bottom: 0; border-bottom: 1px solid var(--line); background: var(--surface-soft); }
 .privacy-log[open] > .privacy-log-summary .privacy-log-chevron { transform: rotate(90deg); }
 
 .privacy-log-body { display: grid; gap: 12px; padding: 14px var(--fr-card-padding-inline, 20px) 16px; }

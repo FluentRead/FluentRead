@@ -98,7 +98,7 @@ async function assemble() {
     }
     await writeFile(join(outputDir, 'THIRD-PARTY-NOTICES.md'), [
         '# FluentRead for Zotero', '',
-        'FluentRead for Zotero is independently implemented under GPL-3.0. Source: https://github.com/Bistutu/FluentRead', '',
+        'FluentRead for Zotero is independently implemented under GPL-3.0. Source: https://github.com/FluentRead/FluentRead', '',
         'Bundled dependencies retain their licenses in licenses/ and content/pdfjs/LICENSE.',
         '- Vue: MIT, https://github.com/vuejs/core',
         '- PDF.js: Apache-2.0, https://github.com/mozilla/pdf.js; CMap, standard-font and image-decoder licenses accompany those files.',

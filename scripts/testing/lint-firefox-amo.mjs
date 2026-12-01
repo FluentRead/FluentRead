@@ -82,6 +82,18 @@ function groupWarnings(warnings) {
         .sort((left, right) => left.code.localeCompare(right.code));
 }
 
+function summarizeAndroidWarnings(warnings) {
+    const androidPattern = /\bandroid\b|gecko_android/iu;
+    const matched = warnings.filter(warning =>
+        androidPattern.test(String(warning.code ?? ''))
+        || androidPattern.test(String(warning.message ?? ''))
+        || androidPattern.test(String(warning.description ?? '')));
+    return {
+        count: matched.length,
+        groups: groupWarnings(matched),
+    };
+}
+
 export async function main(argv = process.argv.slice(2)) {
     const options = optionsFrom(argv);
     if (options.help) {
@@ -120,6 +132,7 @@ export async function main(argv = process.argv.slice(2)) {
         warnings: report.warnings.length,
         notices: report.notices.length,
         warningGroups: groupWarnings(report.warnings),
+        androidWarnings: summarizeAndroidWarnings(report.warnings),
         ...(report.errors.length ? {errorDetails: report.errors} : {}),
         ...(failure ? {processFailure: {code: failure.code, signal: failure.signal ?? null}} : {}),
         ...(result.stderr ? {stderr: result.stderr} : {}),

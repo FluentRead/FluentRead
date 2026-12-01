@@ -19,7 +19,10 @@ export function createThunderbirdManifest(firefox) {
     if (!firefox.browser_specific_settings?.gecko?.id) {
         throw new Error('Firefox 产物缺少 Gecko 元数据');
     }
-    const gecko = {...firefox.browser_specific_settings.gecko, id: thunderbirdId};
+    const browserSpecific = {...firefox.browser_specific_settings};
+    // Thunderbird 不继承 Firefox Android 的 Gecko 声明字段。
+    delete browserSpecific.gecko_android;
+    const gecko = {...browserSpecific.gecko, id: thunderbirdId};
     // Firefox AMO 的数据收集分类不是 Thunderbird MailExtension manifest 字段。
     delete gecko.data_collection_permissions;
     const {content_scripts: _webContentScripts, commands, ...shared} = firefox;

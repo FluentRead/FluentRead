@@ -10,6 +10,7 @@ on:
       - '.nvmrc'
       - 'pnpm-workspace.yaml'
       - 'scripts/release/**'
+      - 'scripts/safari/**'
       - 'scripts/testing/merge-coverage-shards.mjs'
       - 'tests/release*.test.mjs'
   # Rehearse packaging and full 100% coverage on main overnight or on demand; never publishes a Release.
@@ -58,6 +59,7 @@ jobs:
           else
             tag="v$(node -p 'JSON.parse(require("fs").readFileSync("package.json", "utf8")).version')"
           fi
+          node scripts/release/check-ecosystem-matrix.mjs
           node scripts/release/manifest.mjs --check --tag "$tag"
       - name: Record exact tested source
         id: source
@@ -200,6 +202,7 @@ jobs:
               pnpm zip:edge
               pnpm zip:firefox
               node scripts/testing/verify-extension-manifests.mjs --require-chrome-archive --require-firefox-archives
+              node scripts/release/store-review-preflight.mjs --target chrome --target edge --target firefox-amo --out-dir reports/release/preflight
               node scripts/thunderbird/package.mjs
               for target in chrome edge firefox thunderbird; do
                 node scripts/release/bundle.mjs --target "$target"
@@ -223,6 +226,7 @@ jobs:
             safari)
               pnpm build:safari
               pnpm safari:verify
+              node scripts/release/store-review-preflight.mjs --target safari --out-dir reports/release/preflight
               node scripts/release/bundle.mjs --target safari
               ;;
             *) exit 1 ;;

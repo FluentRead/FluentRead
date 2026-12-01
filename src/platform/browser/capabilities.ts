@@ -67,11 +67,12 @@ export function resolveBrowserCapabilities(target: BrowserBuildTarget): BrowserC
     });
 }
 
-/** Edge 可加载 Chrome 产物；只有宿主扩展文档能可靠检查原生翻译 API。 */
+/** Edge 可加载 Chrome 产物；只有宿主扩展文档能可靠检查原生翻译 API，Firefox Android 需收窄缺失的桌面截图能力。 */
 export function applyRuntimeBrowserConstraints(
     capabilities: BrowserCapabilities,
     userAgent: string,
     translationApiAvailable?: boolean,
+    captureApiAvailable?: boolean,
 ): BrowserCapabilities {
     // Thunderbird 复用 Firefox MV2 产物，但不具备浏览器标签页的共享 DOM 容器。
     // 邮件正文的基础全文/划词翻译仍可用；OCR、圈选和本地语音需另行适配。
@@ -84,8 +85,15 @@ export function applyRuntimeBrowserConstraints(
     const browserTranslation = capabilities.browserTranslation
         && !/\b(?:Android\b|Edg(?:A|iOS)\/)/i.test(userAgent)
         && translationApiAvailable !== false;
-    if (browser === capabilities.browser && browserTranslation === capabilities.browserTranslation) return capabilities;
-    return Object.freeze({...capabilities, browser, browserTranslation});
+    // Firefox Android 保留全文、划词、悬浮球、Popup 与设置，但桌面截屏 API 不可用时显式关闭圈选翻译。
+    const firefoxAndroid = browser === 'firefox' && /\bAndroid\b/i.test(userAgent);
+    const areaTranslation = firefoxAndroid
+        ? capabilities.areaTranslation && captureApiAvailable === true
+        : capabilities.areaTranslation;
+    if (browser === capabilities.browser
+        && browserTranslation === capabilities.browserTranslation
+        && areaTranslation === capabilities.areaTranslation) return capabilities;
+    return Object.freeze({...capabilities, browser, browserTranslation, areaTranslation});
 }
 
 interface BrowserTranslationApiHost {
@@ -93,9 +101,17 @@ interface BrowserTranslationApiHost {
     readonly translation?: {readonly createTranslator?: unknown};
 }
 
+interface CaptureVisibleTabApiHost {
+    readonly browser?: {readonly tabs?: {readonly captureVisibleTab?: unknown}};
+}
+
 export function hasBrowserTranslationApi(host: BrowserTranslationApiHost): boolean {
     return typeof host.Translator?.create === 'function'
         || typeof host.translation?.createTranslator === 'function';
+}
+
+export function hasCaptureVisibleTabApi(host: CaptureVisibleTabApiHost): boolean {
+    return typeof host.browser?.tabs?.captureVisibleTab === 'function';
 }
 
 export function readRuntimeUserAgent(host: {navigator?: {userAgent?: unknown}}): string {
@@ -131,6 +147,7 @@ const runtimeBrowserCapabilities = applyRuntimeBrowserConstraints(
     globalThis.location?.protocol === 'chrome-extension:' && typeof globalThis.document !== 'undefined'
         ? hasBrowserTranslationApi(globalThis as BrowserTranslationApiHost)
         : undefined,
+    hasCaptureVisibleTabApi(globalThis as CaptureVisibleTabApiHost),
 );
 
 /** 生产环境单例；组合根允许覆盖它，以便能力测试获得确定结果。 */

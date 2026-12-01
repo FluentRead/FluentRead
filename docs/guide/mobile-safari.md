@@ -45,16 +45,22 @@ iOS 原生视频全屏不支持渲染网页浮层。Safari 原生开发预览会
 pnpm safari:check
 pnpm build:safari
 pnpm safari:verify
-pnpm safari:package --bundle-id org.example.FluentRead
+pnpm safari:package --bundle-id org.example.FluentRead --build-number 1 --build-unsigned
+pnpm safari:verify-project .output/safari-xcode --bundle-id org.example.FluentRead --build-number 1
+pnpm safari:signing-preflight --team-id <YOUR_10_CHAR_TEAM_ID> --bundle-id org.example.FluentRead
 ```
 
-请将示例 bundle ID 替换为自己的标识。工程默认输出到 `.output/safari-xcode`（再次打包可加 `--project-location .output/safari-xcode-next`），用 Xcode 打开配置签名并构建安装后，在 **设置 → App → Safari 浏览器 → 扩展 → 流畅阅读**（Mac 为 Safari 扩展设置）中启用授权。
+请将示例 bundle ID 替换为自己的标识。打包会自动写入营销版本号与构建号、注册符合 Apple ITMS-91053 的 `PrivacyInfo.xcprivacy` 并校验 macOS 沙盒与 `network.client` entitlements；`--build-unsigned` 仅在本地 macOS 上执行无签名 `xcodebuild` 编译校验（`signed: false, notarized: false`）。工程默认输出到 `.output/safari-xcode`（再次打包可加 `--project-location .output/safari-xcode-next`），真实签名、公证与上架仍由维护者使用自己的 Apple Developer 账号完成，安装后在 **设置 → App → Safari 浏览器 → 扩展 → 流畅阅读**（Mac 为 Safari 扩展设置）中启用授权。
 
 </details>
 
 ## 验收边界
 
-当前验证覆盖 Safari 模拟器的设置、授权、网页翻译与恢复，以及 Android 模拟器核心场景，尚不能替代全部真机触摸选区、系统全屏与后台恢复验收，原生 Safari 仍保持开发预览状态。
+当前自动化覆盖分为三层，彼此不互相替代：
+
+1. **CI 跨平台无签名验证**：校验 Safari WebExtension 清单/资源哈希、`PrivacyInfo.xcprivacy` 与 Xcode 工程静态不变量，以及 Firefox Android 缺失桌面 API 时的后台启动与移动端视口回归（`pnpm test:mobile:ui`）。
+2. **本地 macOS 无签名编译与签名预检**：使用 `--build-unsigned` 做无签名 `xcodebuild` 验证，并用 `pnpm safari:signing-preflight` 核对维护者本机的 `TEAM_ID`、签名证书与 `notarytool`。
+3. **真机与商店验收（仍待维护者独立完成）**：Firefox Android 清单保持未声明 `gecko_android`（保留桌面 140 / Android 142 数据同意边界），原生 Safari 仍保持开发预览状态；上述自动化均不能替代真实 Android / iOS / macOS 设备上的触摸选区、系统全屏、后台恢复和商店审核验收。
 
 ## 相关文档
 

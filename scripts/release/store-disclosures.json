@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 1,
+  "privacyPolicy": {
+    "rootDocument": "PRIVACY.md",
+    "englishDocument": "docs/en/guide/privacy.md",
+    "chineseDocument": "docs/guide/privacy.md",
+    "publicUrl": "https://read.thinkstu.com/en/guide/privacy"
+  },
+  "permissions": {
+    "scripting": {
+      "targets": ["chrome", "edge"],
+      "optional": false,
+      "justification": "Injects isolated translation helpers and dynamic site adaptation handlers when users initiate translation on MV3 browsers.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "storage": {
+      "targets": ["chrome", "edge", "firefox", "thunderbird", "safari"],
+      "optional": false,
+      "justification": "Persists user preferences, site rules, glossaries, learning records, and provider configuration locally inside extension storage.",
+      "privacySection": "docs/en/guide/privacy.md#what-stays-in-the-browser"
+    },
+    "unlimitedStorage": {
+      "targets": ["chrome", "edge", "firefox", "thunderbird", "safari"],
+      "optional": false,
+      "justification": "Stores bounded local translation caches, recent translated documents (up to 80 MiB), vocabulary collections, and cached reading dictionaries/fonts without hitting the default 10 MB quota.",
+      "privacySection": "docs/en/guide/privacy.md#what-stays-in-the-browser"
+    },
+    "alarms": {
+      "targets": ["chrome", "edge", "firefox", "thunderbird", "safari"],
+      "optional": false,
+      "justification": "Schedules periodic local translation cache expiration, vocabulary undo log pruning, automatic local config backups, and official site-rule updates.",
+      "privacySection": "docs/en/guide/privacy.md#what-stays-in-the-browser"
+    },
+    "contextMenus": {
+      "targets": ["chrome", "edge", "firefox", "safari"],
+      "optional": false,
+      "justification": "Provides user-initiated right-click menu entries for full-page translation, selection translation, native PDF selection translation, and quick panel opening.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "declarativeNetRequestWithHostAccess": {
+      "targets": ["chrome", "edge", "firefox", "thunderbird", "safari"],
+      "optional": false,
+      "justification": "Adjusts forbidden request headers (such as stripping the extension Origin header on specific free translation APIs or user-defined header rules) strictly for extension-originated requests.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "identity": {
+      "targets": ["chrome"],
+      "optional": false,
+      "justification": "Authenticates optional Chrome-only Google Drive hidden appData configuration sync using the narrow drive.appdata OAuth scope.",
+      "privacySection": "docs/en/guide/privacy.md#google-drive-configuration-sync"
+    },
+    "offscreen": {
+      "targets": ["chrome", "edge"],
+      "optional": false,
+      "justification": "Hosts the MV3 offscreen document required for local ONNX/OCR/TTS workers, audio playback, and Chrome built-in Translator API access.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "sidePanel": {
+      "targets": ["chrome", "edge"],
+      "optional": false,
+      "justification": "Opens FluentRead's native translation center sidepanel only upon explicit user action (no global default sidepanel registered).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "downloads": {
+      "targets": ["firefox", "thunderbird"],
+      "optional": true,
+      "justification": "Requested only when the user explicitly exports a large material backup in Firefox so temporary OPFS staging files are removed only after confirming download completion.",
+      "privacySection": "docs/en/guide/privacy.md#control-and-remove-other-data"
+    },
+    "messagesModify": {
+      "targets": ["thunderbird"],
+      "optional": false,
+      "justification": "Allows FluentRead for Thunderbird to render bilingual translations inside displayed email messages upon user action.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    }
+  },
+  "hostPermissions": {
+    "<all_urls>": {
+      "justification": "Required to translate arbitrary user-visited web pages, capture visible tab regions for user-initiated area translation, and reach user-configured translation endpoints.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "http://*/*": {
+      "justification": "Enables translation on standard HTTP pages and self-hosted local/LAN translation endpoints configured by the user.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://*/*": {
+      "justification": "Enables translation on HTTPS pages and user-configured cloud AI or translation API endpoints.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "http://localhost/*": {
+      "justification": "Allows connecting to local translation runtimes such as Ollama, llama.cpp, vLLM, or local DeepLX.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "http://127.0.0.1/*": {
+      "justification": "Allows connecting to loopback IPv4 local translation servers configured by the user.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate.google.com/*": {
+      "justification": "Built-in Google free translation endpoint.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate.google.co.uk/*": {
+      "justification": "Built-in Google free translation mirror endpoint.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate.googleapis.com/*": {
+      "justification": "Built-in Google Translate API endpoint.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate-pa.googleapis.com/*": {
+      "justification": "Built-in Google Translate free provider endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://dev.microsofttranslator.com/*": {
+      "justification": "Built-in Microsoft Translator endpoint.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://edge.microsoft.com/*": {
+      "justification": "Built-in Microsoft Edge free translation token endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://*.tts.speech.microsoft.com/*": {
+      "justification": "Built-in Microsoft Edge TTS read-aloud synthesis endpoint.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://deeplx.1stg.me/*": {
+      "justification": "Optional built-in DeepLX free translation endpoint.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://freeapi.fanyimao.cn/*": {
+      "justification": "Optional built-in free translation endpoint.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://api.deeplx.org/*": {
+      "justification": "Optional built-in DeepLX endpoint.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://index-translate.bilibili.com/*": {
+      "justification": "Built-in Bilibili free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate.volcengine.com/*": {
+      "justification": "Built-in Volcengine free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate.alibaba.com/*": {
+      "justification": "Built-in Alibaba free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://dict.youdao.com/*": {
+      "justification": "Built-in Youdao free translation/dictionary endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://ifanyi.iciba.com/*": {
+      "justification": "Built-in iCIBA free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://webapi.laratranslate.com/*": {
+      "justification": "Built-in Lara free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate.yandex.net/*": {
+      "justification": "Built-in Yandex free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://api.mymemory.translated.net/*": {
+      "justification": "Built-in MyMemory free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://fanyi.so.com/*": {
+      "justification": "Built-in 360 Fanyi free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://web-api.itranslateapp.com/*": {
+      "justification": "Built-in iTranslate free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://www.translate.com/*": {
+      "justification": "Built-in Translate.com free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://api.pons.com/*": {
+      "justification": "Built-in PONS free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate.wmcloud.org/*": {
+      "justification": "Built-in Wikimedia MinT free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    }
+  },
+  "firefoxAmoDataCollection": {
+    "websiteContent": {
+      "justification": "Sends selected webpage, subtitle, document, or OCR-extracted text to the user's chosen translation provider.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "authenticationInfo": {
+      "justification": "Transmits user-supplied provider API keys or custom credentials directly to the selected translation service or WebDAV server.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "personalCommunications": {
+      "justification": "Users may explicitly translate email, chat, or social web content through their selected provider.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    }
+  },
+  "firefoxAmoDocumentedWarnings": [
+    {
+      "id": "android-min-version",
+      "codes": ["ANDROID_STRICT_MIN_VERSION", "MANIFEST_FIELD_UNSUPPORTED"],
+      "source": "manifest.json (data_collection_permissions / gecko.strict_min_version 140.0)",
+      "boundary": "Built-in data consent ships in Firefox Desktop 140 (including ESR 140) and Firefox Android 142. gecko_android is intentionally omitted until real-device Android verification is complete; explain desktop compatibility scope to AMO reviewers."
+    },
+    {
+      "id": "vue-static-template",
+      "codes": ["UNSAFE_VAR_ASSIGNMENT", "INNERHTML_ASSIGNMENT"],
+      "source": "Vue compiled static templates",
+      "boundary": "Templates are compiled from in-package Vue SFCs at build time; product code does not use v-html or raw HTML injection."
+    },
+    {
+      "id": "defuddle-sanitized-snapshot",
+      "codes": ["UNSAFE_VAR_ASSIGNMENT", "INNERHTML_ASSIGNMENT"],
+      "source": "Defuddle article extractor",
+      "boundary": "Operates strictly on isolated, sanitized page snapshots and never re-inserts parsed nodes back into the host page DOM."
+    },
+    {
+      "id": "context-markdown-parser",
+      "codes": ["UNSAFE_VAR_ASSIGNMENT", "INNERHTML_ASSIGNMENT"],
+      "source": "Context Markdown parsing",
+      "boundary": "Input is sanitized for privacy first, parsed inside detached nodes, and serialized back to plain text / Markdown."
+    },
+    {
+      "id": "onnx-pdf-dynamic-import",
+      "codes": ["DANGEROUS_EVAL", "UNSAFE_VAR_ASSIGNMENT", "NO_DOCUMENT_WRITE"],
+      "source": "ONNX Runtime & PDF.js dynamic imports",
+      "boundary": "Runtime and PDF worker URLs resolve strictly to package-local extension assets; downloaded models are consumed strictly as data."
+    }
+  ]
+}

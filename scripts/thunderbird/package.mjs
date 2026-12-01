@@ -47,8 +47,11 @@ export function createThunderbirdManifest(firefox) {
     if (!firefox.browser_specific_settings?.gecko?.id) {
         throw new Error('Firefox 产物缺少 Gecko 元数据');
     }
+    const browserSpecific = {...firefox.browser_specific_settings};
+    // Thunderbird 不继承 Firefox Android 的 Gecko 声明字段。
+    delete browserSpecific.gecko_android;
     const gecko = {
-        ...firefox.browser_specific_settings.gecko,
+        ...browserSpecific.gecko,
         id: thunderbirdId,
         // 与 WXT 的 firefox140 构建目标和 Thunderbird 140 ESR 对齐，确保现代 MailExtension API 与 ES 语法兼容。
         strict_min_version: THUNDERBIRD_MIN_VERSION,

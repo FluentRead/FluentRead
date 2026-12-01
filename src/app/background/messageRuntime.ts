@@ -129,7 +129,9 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         createBrowserMaterialHandler({ready: configReady, config, vocabularyBook}),
         ...createVocabularyBackgroundHandlers({
             configReady, vocabularyBook,
-            isVocabularyBookEnabled: () => config.vocabularyBookEnabled === true, isReencounterEnabled: () => config.on && config.vocabularyReencounterEnabled === true && !browser.extension.inIncognitoContext,
+            isVocabularyBookEnabled: () => config.vocabularyBookEnabled === true,
+            isReencounterEnabled: () => config.on && config.vocabularyReencounterEnabled === true && !browser.extension.inIncognitoContext,
+            isPrivateContext: () => Boolean(browser.extension.inIncognitoContext),
             ...createBrowserVocabularyUndoOptions(),
             broadcastChanged: createBrowserVocabularyBookChangedBroadcaster({
                 sendRuntimeMessage: (message) => browser.runtime.sendMessage(message), ...tabBroadcast,

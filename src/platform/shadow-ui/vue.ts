@@ -1,8 +1,8 @@
 /**
  * @file src/platform/shadow-ui/vue.ts
  *
- * 文件职责：把 Vue 应用挂载到扩展创建的隔离 Shadow DOM，并注入跨 feature 基础样式与 feature 明确提供的局部样式。
- * 主要内容：定义 VueShadowMount 与 VueShadowUiOptions，把独立浮层宿主挂到 html 以跨越软导航的 body 替换，组合基础样式和调用方 CSS 后再创建 app；将自有容器交给装配 hook；异步创建前后检查扩展上下文，释放失败构建的 app 与 DOM，并按挂载归属返回由 WXT 管理的资源句柄。
+ * 文件职责：把 Vue 应用挂载到扩展创建的隔离 Shadow DOM，并注入跨 feature 基础样式、共享构造样式表令牌与 feature 明确提供的局部样式。
+ * 主要内容：定义 VueShadowMount 与 VueShadowUiOptions，预计算模块级浮层与全视口基础 CSS 常量；在浏览器支持 constructable CSSStyleSheet 与 adoptedStyleSheets 时懒建并复用跨 ShadowRoot 共享的 sharedTokensSheet，并通过 CSS @layer 保持与 feature 局部样式完全一致的层叠优先级，在旧环境或测试 DOM 中自动降级为内联 CSS 拼接；异步创建前后检查扩展上下文并释放失败构建资源。
  * 模块边界：本文件属于 platform 基础设施边界，只封装浏览器、网络、存储上下文或 Shadow DOM 机制；不决定翻译业务策略，不直接实现 feature，业务层通过类型化端口消费这里的能力。
  */
 
@@ -13,6 +13,7 @@ import {
   type ShadowRootContentScriptUi,
 } from 'wxt/utils/content-script-ui/shadow-root';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
+import shadowTokensCss from '@/src/ui/styles/shadow-tokens.css?inline';
 
 export interface VueShadowMount {
   app: VueApp;
@@ -34,54 +35,39 @@ export interface VueShadowUiOptions {
   viewport?: boolean;
 }
 
-function buildShadowFoundation(viewport = false): string {
-  return `
-  :host {
-    all: initial !important;
-    display: block !important;
-    position: ${viewport ? 'fixed' : 'relative'} !important;
-    ${viewport ? 'left: 0 !important; top: 0 !important; width: 100vw !important; height: 100vh !important; overflow: hidden !important;' : 'width: 0 !important; height: 0 !important; overflow: visible !important;'}
-    contain: none !important;
-    color-scheme: light dark;
-  }
+const SHADOW_FOUNDATION_PREFIX = '@layer fr-f,fr-t;@layer fr-f{:host{all:initial!important;display:block!important;position:';
 
-  html,
-  body {
-    width: 0 !important;
-    height: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    overflow: visible !important;
-  }
+const SHADOW_FOUNDATION_SUFFIX = 'contain:none!important;color-scheme:light dark}html,body{width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:visible!important}:host[data-fluent-read-viewport-ui="true"]{display:block!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;pointer-events:auto!important}:host[data-fluent-read-viewport-ui="true"]>div{width:100%!important;height:100%!important;overflow:hidden!important}:host([data-fluent-read-ui-suspended="true"]){visibility:hidden!important;pointer-events:none!important}*,*::before,*::after{box-sizing:border-box}}';
 
-  :host[data-fluent-read-viewport-ui="true"] {
-    display: block !important;
-    position: fixed !important;
-    left: 0 !important;
-    top: 0 !important;
-    width: 100vw !important;
-    height: 100vh !important;
-    overflow: hidden !important;
-    pointer-events: auto !important;
-  }
+const OVERLAY_FOUNDATION_CSS = `${SHADOW_FOUNDATION_PREFIX}relative!important;width:0!important;height:0!important;overflow:visible!important;${SHADOW_FOUNDATION_SUFFIX}`;
 
-  :host[data-fluent-read-viewport-ui="true"] > div {
-    width: 100% !important;
-    height: 100% !important;
-    overflow: hidden !important;
-  }
+const VIEWPORT_FOUNDATION_CSS = `${SHADOW_FOUNDATION_PREFIX}fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;${SHADOW_FOUNDATION_SUFFIX}`;
 
-  :host([data-fluent-read-ui-suspended="true"]) {
-    visibility: hidden !important;
-    pointer-events: none !important;
-  }
+const LAYERED_SHADOW_TOKENS_CSS = `@layer fr-t{${shadowTokensCss}}`;
 
-  *,
-  *::before,
-  *::after {
-    box-sizing: border-box;
+let sharedTokensSheet: CSSStyleSheet | null = null;
+let sharedTokensSheetCtor: typeof CSSStyleSheet | null = null;
+
+function attachSharedTokensSheet(shadow: ShadowRoot | undefined): void {
+  if (!shadow) return;
+  if ('adoptedStyleSheets' in shadow) {
+    try {
+      if (!sharedTokensSheet || sharedTokensSheetCtor !== CSSStyleSheet) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(LAYERED_SHADOW_TOKENS_CSS);
+        sharedTokensSheet = sheet;
+        sharedTokensSheetCtor = CSSStyleSheet;
+      }
+      shadow.adoptedStyleSheets = [sharedTokensSheet, ...shadow.adoptedStyleSheets];
+      return;
+    } catch {
+      sharedTokensSheet = null;
+      sharedTokensSheetCtor = null;
+    }
   }
-`;
+  const style = document.createElement('style');
+  style.textContent = LAYERED_SHADOW_TOKENS_CSS;
+  (shadow as ParentNode).append(style);
 }
 
 /**
@@ -98,6 +84,9 @@ export async function createVueShadowUi(
   if (ctx.isInvalid) throw new DOMException('扩展上下文已失效', 'AbortError');
   let currentMount: VueShadowMount | undefined;
   let initialMount: VueShadowMount | null | undefined;
+  const useConstructableTokens = typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype;
+  const foundationCss = (options.viewport ? VIEWPORT_FOUNDATION_CSS : OVERLAY_FOUNDATION_CSS)
+    + (useConstructableTokens ? '' : LAYERED_SHADOW_TOKENS_CSS);
   // `viewport` 是 userscript 对 WXT Shadow UI 契约的扩展字段；扩展构建使用 WXT
   // 类型，userscript alias 使用本地兼容实现，因此在边界处保留运行时字段并收窄类型。
   const shadowUiOptions = {
@@ -113,7 +102,7 @@ export async function createVueShadowUi(
     scopeRoot: options.viewport,
     inheritStyles: false,
     isolateEvents: ['keydown', 'keyup', 'keypress'],
-    css: buildShadowFoundation(options.viewport) + (options.css || ''),
+    css: options.css ? foundationCss + options.css : foundationCss,
     onMount(container) {
       const props = typeof options.props === 'function' ? options.props(container) : options.props ?? {};
       const app = createApp(options.component, props);
@@ -159,8 +148,8 @@ export async function createVueShadowUi(
     ui.remove();
     throw new DOMException('扩展上下文已失效', 'AbortError');
   }
-
   try {
+    if (useConstructableTokens) attachSharedTokensSheet(ui.shadow);
     ui.shadowHost.id = options.hostId;
     ui.shadowHost.setAttribute('data-fluent-read-ui', options.name);
     if (options.viewport) ui.shadowHost.setAttribute('data-fluent-read-viewport-ui', 'true');

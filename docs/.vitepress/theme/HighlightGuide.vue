@@ -42,8 +42,8 @@ const notes = computed(() => [
 .hg h3{margin:10px 0;font:600 23px/1.4 Georgia,serif}
 .hg article p{margin:12px 0 0;font:16px/1.9 Georgia,serif}
 .hg mark{padding:1px 2px;background:transparent;color:inherit;box-decoration-break:clone}
-.hg .highlighted mark{background:#d9ebd5;color:#172c23}
-.hg .highlighted.underline mark{background:transparent;color:inherit;text-decoration:underline;text-decoration-color:#498445;text-decoration-thickness:2px;text-underline-offset:4px}
+.hg .highlighted mark{background:var(--fr-docs-success-soft);color:var(--fr-docs-success)}
+.hg .highlighted.underline mark{background:transparent;color:inherit;text-decoration:underline;text-decoration-color:var(--fr-docs-success);text-decoration-thickness:2px;text-underline-offset:4px}
 .hg-note{min-height:54px;margin:0;padding:14px 18px;font-size:13px;line-height:1.7}
 .hg-style{display:flex;gap:8px;margin:12px 18px 0}
 .hg button{min-height:32px;padding:5px 10px;border:1px solid var(--fr-line);border-radius:6px;background:var(--vp-c-bg);color:var(--vp-c-brand-1);font:inherit;font-size:12px;cursor:pointer}

@@ -11,6 +11,9 @@ import selfHelpText from './self-help/es-ES.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {edgeAiMessages} from './edgeAi';
+import {smartRoutingMessages} from './smartRouting';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -35,6 +38,7 @@ import {localTranslationSpanishMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -64,6 +68,7 @@ export const esESMessages = {
     ...countForms['es-ES'],
     ...personalCorrectionMessages['es-ES'],
     ...task7Messages['es-ES'],
+    ...scenarioPresetsMessages['es-ES'],
     "document.config.loadFailed": "No se pudieron cargar los ajustes. Recarga la página e inténtalo de nuevo.",
     "popup.compact.translate": "Traducir",
     "popup.compact.restore": "Restaurar",
@@ -615,6 +620,9 @@ export const esESMessages = {
     ...privacyProtectionMessages["es-ES"],
     ...selectionDictionaryMessages["es-ES"],
     ...dictionaryWorkspaceMessages["es-ES"],
+    ...edgeAiMessages["es-ES"],
+    ...smartRoutingMessages["es-ES"],
+    ...readingMemoryMessages["es-ES"],
     ...modelThinkingMessages["es-ES"],
     ...videoSubtitleShortcutMessages["es-ES"],
     ...sectionTranslationRulesSpanishMessages,

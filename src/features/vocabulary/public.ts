@@ -15,9 +15,32 @@ export {
     type VocabularyBookRequest,
     type VocabularyBookResponse,
     type VocabularyImportResult,
+    type VocabularyDocumentSource,
     type VocabularyVideoSource,
     type VocabularyUpsertInput,
     type VocabularyContext,
     type VocabularyContextInput,
 } from './learningModel';
-export {sanitizeVocabularyVideoSource, sanitizeVocabularyVideoUrl} from './source';
+export {sanitizeVocabularyDocumentSource, sanitizeVocabularyVideoSource, sanitizeVocabularyVideoUrl} from './source';
+export {
+    createExpressionIndex,
+    isReencounterDue,
+    matchExpressions,
+    reencounterSentence,
+    reencounterSnapshot,
+    reencounterTerm,
+    type ExpressionIndex,
+    type ExpressionMatch,
+    type ReencounterEntry,
+} from './domain/reencounter';
+export {
+    buildEnhancedAnkiTsv,
+    buildObsidianMarkdownBundle,
+    buildZoteroExport,
+    type EnhancedAnkiExportOptions,
+    type ObsidianExportOptions,
+    type ObsidianMarkdownBundle,
+    type ObsidianMarkdownNote,
+    type ZoteroExportFormat,
+    type ZoteroExportOptions,
+} from './domain/exporters';

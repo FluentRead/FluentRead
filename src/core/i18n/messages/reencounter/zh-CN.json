@@ -19,6 +19,8 @@
   "reencounter.requestScope": "主动讲解会发送当前表达和这次原句；已启用的学习记忆沿用 AI 设置，不发送卡片中的旧收藏或来源网址。",
   "reencounter.contextDisabled": "当前未允许参考原句，无法判断这次用法；可在划词翻译设置中调整。",
   "reencounter.navigation": "附近的收藏表达",
+  "reencounter.previous": "上一条收藏表达",
+  "reencounter.next": "下一条收藏表达",
   "reencounter.options": "标记选项",
   "reencounter.pause": "本次页面暂停",
   "reencounter.disable": "关闭所有网页标记",

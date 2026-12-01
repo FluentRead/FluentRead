@@ -197,6 +197,9 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
     if (candidate.thinkingOverride !== undefined && !isModelThinkingPreference(candidate.thinkingOverride)) {
         throw new TypeError('翻译请求字段 thinkingOverride 必须是合法的 Thinking 偏好');
     }
+    if (candidate.allowSmartRouting !== undefined && typeof candidate.allowSmartRouting !== 'boolean') {
+        throw new TypeError('翻译请求字段 allowSmartRouting 必须是布尔值');
+    }
     if (candidate.glossaryRevision !== undefined
         && !/^glossary-v1:(?:disabled|[a-f0-9]{64})$/u.test(candidate.glossaryRevision as string)) {
         throw new TypeError('翻译请求 glossaryRevision 格式无效');
@@ -229,6 +232,7 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
     if (typeof candidate.validateTranslationSlots === 'boolean') base.validateTranslationSlots = candidate.validateTranslationSlots;
     if (typeof candidate.validateInlineCodeTranslation === 'boolean') base.validateInlineCodeTranslation = candidate.validateInlineCodeTranslation;
     if (isModelThinkingPreference(candidate.thinkingOverride)) base.thinkingOverride = candidate.thinkingOverride;
+    if (candidate.allowSmartRouting === true) base.allowSmartRouting = true;
     if (typeof candidate.requestTimeoutMs === 'number') base.requestTimeoutMs = candidate.requestTimeoutMs;
     if (candidate.glossaryIds === null) base.glossaryIds = null;
     else if (Array.isArray(candidate.glossaryIds)) base.glossaryIds = Object.freeze([...candidate.glossaryIds]);

@@ -16,7 +16,7 @@
       <button v-if="topicNext !== null" type="button" :disabled="topicLoading || busy" @click="showMoreTopics">更多主题</button>
       <details class="fr-material-menu" @keydown.esc.stop.prevent="closeMenu">
         <summary aria-label="材料管理"><UiIcon name="sliders" :size="14" /><span>材料管理</span></summary>
-        <div @click="closeMenu"><button type="button" :disabled="loading || busy" @click="reload()">刷新材料</button><button type="button" :disabled="busy" @click="toggleArchive">{{ archived ? '返回阅读材料' : '查看已移除材料' }}</button><button type="button" :disabled="busy || fallbackDownloadPending" @click="exportMaterials">导出材料备份</button><button type="button" :disabled="busy || !!pendingImport" @click="importInput?.click()">恢复材料备份</button><button v-if="canShowTemporaryBackups" type="button" :disabled="busy" @click="openTemporaryBackups">查看材料备份临时文件</button><button type="button" :disabled="busy" @click="confirmClear = true">清空全部材料</button></div>
+        <div @click="closeMenu"><button type="button" :disabled="loading || busy" @click="reload()">刷新材料</button><button type="button" :disabled="busy" @click="toggleArchive">{{ archived ? '返回阅读材料' : '查看已移除材料' }}</button><hr class="fr-material-menu-divider" /><button type="button" :disabled="busy || fallbackDownloadPending" @click="exportMaterials">导出材料备份</button><button type="button" :disabled="busy || !totalMaterials" data-testid="export-zotero-csl" @click="exportZotero('csl-json')">{{ t('readingMemory.exportZoteroCsl') }}</button><button type="button" :disabled="busy || !totalMaterials" data-testid="export-zotero-bibtex" @click="exportZotero('bibtex')">{{ t('readingMemory.exportZoteroBibtex') }}</button><button type="button" :disabled="busy || !totalMaterials" data-testid="export-zotero-notes" @click="exportZotero('markdown-notes')">{{ t('readingMemory.exportZoteroNotes') }}</button><button type="button" :disabled="busy || !totalMaterials" data-testid="export-materials-obsidian" @click="exportMaterialsObsidian">{{ t('readingMemory.exportObsidian') }}</button><button type="button" :disabled="busy || !!pendingImport" @click="importInput?.click()">恢复材料备份</button><button v-if="canShowTemporaryBackups" type="button" :disabled="busy" @click="openTemporaryBackups">查看材料备份临时文件</button><hr class="fr-material-menu-divider" /><button type="button" class="fr-material-menu-danger" :disabled="busy" @click="confirmClear = true">清空全部材料</button></div>
       </details>
       <input ref="importInput" type="file" accept=".json,application/json" hidden aria-label="恢复材料备份" @change="importMaterials" />
     </div>
@@ -146,14 +146,17 @@ const sharedLateBackupStatuses = sharedRef<string[]>([]);
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import browser from 'webextension-polyfill';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
+import {confirmExport} from '@/src/ui/confirmExport';
+import {useUiI18n} from '@/src/ui/i18n';
 import { ReadingAnswer } from '@/src/features/reading-assistant/ui/answer/public';
 import { getHarnessSession, listLearningMemories } from '@/src/features/reading-assistant/public';
 import type { HarnessSession } from '@/src/services/harness/sessionTypes';
-import type { VocabularyEntry } from '../learningModel';
+import type { VocabularyBookExport, VocabularyEntry } from '../learningModel';
 import { VOCABULARY_BOOK_MESSAGE, type VocabularyBookResponse } from '../protocol';
+import { buildObsidianMarkdownBundle, buildZoteroExport, type ZoteroExportFormat } from '../domain/exporters';
 import type { MaterialImportResult, MaterialPatch, MaterialReference } from '../materialProtocol';
 import { MATERIAL_INLINE_BACKUP_MAX_BYTES, MATERIAL_CHANGED_MESSAGE, MATERIAL_IMPORT_MAX_FRAMES, MATERIAL_IMPORT_MAX_RECORD_BYTES } from '../materialProtocol';
-import { workspaceMaterialCapture, workspaceMaterialUpdate, workspaceMaterialArchive, workspaceMaterialRestore, workspaceMaterialRemoveReference, materialClear, materialImport, materialGeneration } from '../materialClient';
+import { workspaceMaterialCapture, workspaceMaterialUpdate, workspaceMaterialArchive, workspaceMaterialRestore, workspaceMaterialRemoveReference, materialClear, materialExport, materialImport, materialGeneration } from '../materialClient';
 import {MaterialPageClientError, requestMaterialPage, requestMaterialDetail, requestMaterialTopics} from '../materialPageClient';
 import type {MaterialSummary} from '../materialSummary';
 import type {MaterialDetailMetadata} from '../materialDetailPage';
@@ -176,6 +179,7 @@ const emit = defineEmits<{
     ];
 }>();
 const props = defineProps<{isVisible?: () => boolean}>();
+const {t} = useUiI18n();
 const keptAliveVisible = ref(true);
 const viewVisible = computed(() => (props.isVisible?.() ?? true) && keptAliveVisible.value);
 const materials = ref<MaterialSummary[]>([]), selectedId = ref(''), query = ref(''), topic = ref(''), archived = ref(false);
@@ -828,6 +832,101 @@ async function exportMaterials() {
             {busy.value = false; flushVisibleReads();}
     }
 }
+function triggerTextDownload(fileName: string, content: string, mimeType: string): void {
+    const blob = new Blob([content], {type: mimeType});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+async function exportZotero(format: ZoteroExportFormat): Promise<void> {
+    if (busy.value) return;
+    const titleKey = format === 'csl-json'
+        ? 'readingMemory.exportZoteroCsl'
+        : format === 'bibtex'
+            ? 'readingMemory.exportZoteroBibtex'
+            : 'readingMemory.exportZoteroNotes';
+    busy.value = true;
+    const ticket = ++generation;
+    error.value = '';
+    feedback.value = '';
+    try {
+        const includePrivateContext = await confirmExport({
+            title: t(titleKey),
+            description: t('readingMemory.exportCountPrivacyDescription', {count: totalMaterials.value}),
+            option: t('settings.backup.includeContext'),
+            optionDescription: t('readingMemory.exportIncludeContextHelp'),
+            cancel: t('common.cancel'),
+        });
+        if (!active || ticket !== generation || includePrivateContext === null) return;
+        const [materialBackup, vocabResponse] = await Promise.all([
+            materialExport(),
+            browser.runtime.sendMessage({
+                type: VOCABULARY_BOOK_MESSAGE,
+                action: 'exportData',
+                options: {includePrivateContext},
+            }) as Promise<VocabularyBookResponse<VocabularyBookExport>>,
+        ]);
+        if (!active || ticket !== generation) return;
+        const vocabEntries = vocabResponse?.success && Array.isArray(vocabResponse.data?.entries)
+            ? vocabResponse.data.entries as unknown as VocabularyEntry[]
+            : [];
+        const output = buildZoteroExport(materialBackup.materials, vocabEntries, format, {includePrivateContext});
+        const date = new Date().toISOString().slice(0, 10);
+        const ext = format === 'csl-json' ? 'json' : format === 'bibtex' ? 'bib' : 'md';
+        const mime = format === 'csl-json' ? 'application/json;charset=utf-8' : format === 'bibtex' ? 'application/x-bibtex;charset=utf-8' : 'text/markdown;charset=utf-8';
+        triggerTextDownload(`fluentread-zotero-${date}.${ext}`, output, mime);
+        feedback.value = t('readingMemory.exportedCount', {count: materialBackup.materials.length});
+    } catch (failure) {
+        if (active && ticket === generation) error.value = failure instanceof Error ? failure.message : t('readingMemory.exportFailed');
+    } finally {
+        if (active && ticket === generation) {busy.value = false; flushVisibleReads();}
+    }
+}
+async function exportMaterialsObsidian(): Promise<void> {
+    if (busy.value) return;
+    busy.value = true;
+    const ticket = ++generation;
+    error.value = '';
+    feedback.value = '';
+    try {
+        const includePrivateContext = await confirmExport({
+            title: t('readingMemory.exportObsidian'),
+            description: t('readingMemory.exportPrivacyDescription'),
+            option: t('settings.backup.includeContext'),
+            optionDescription: t('readingMemory.exportIncludeContextHelp'),
+            cancel: t('common.cancel'),
+        });
+        if (!active || ticket !== generation || includePrivateContext === null) return;
+        const [materialBackup, vocabResponse] = await Promise.all([
+            materialExport(),
+            browser.runtime.sendMessage({
+                type: VOCABULARY_BOOK_MESSAGE,
+                action: 'exportData',
+                options: {includePrivateContext},
+            }) as Promise<VocabularyBookResponse<VocabularyBookExport>>,
+        ]);
+        if (!active || ticket !== generation) return;
+        const vocabEntries = vocabResponse?.success && Array.isArray(vocabResponse.data?.entries)
+            ? vocabResponse.data.entries as unknown as VocabularyEntry[]
+            : [];
+        const bundle = buildObsidianMarkdownBundle(vocabEntries, materialBackup.materials, {includePrivateContext});
+        if (bundle.count === 0) {
+            feedback.value = t('readingMemory.exportEmptyGuidance');
+            return;
+        }
+        triggerTextDownload(`fluentread-obsidian-${new Date().toISOString().slice(0, 10)}.md`, bundle.markdown, 'text/markdown;charset=utf-8');
+        feedback.value = t('readingMemory.exportedCount', {count: bundle.count});
+    } catch (failure) {
+        if (active && ticket === generation) error.value = failure instanceof Error ? failure.message : t('readingMemory.exportFailed');
+    } finally {
+        if (active && ticket === generation) {busy.value = false; flushVisibleReads();}
+    }
+}
 async function importMaterials(event: Event) {
     const input = event.target as HTMLInputElement, file = input.files?.[0];
     input.value = '';
@@ -995,6 +1094,7 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
 </script>
 <style scoped>
 .fr-materials {
+  --fr-on-brand: #ffffff;
   color:var(--ink);
   font-size:13px;
   line-height:1.65;
@@ -1067,7 +1167,7 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
 .fr-material-toolbar-heading h2 {
   margin:0;
   font-size:18px;
-  font-weight:650;
+  font-weight:600;
   line-height:1.5;
   color:var(--ink)
 }
@@ -1112,16 +1212,37 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
   z-index:3;
   display:grid;
   gap:4px;
-  width:175px;
+  min-width:220px;
+  width:max-content;
+  max-width:min(300px,calc(100vw - 32px));
   padding:6px;
   border:1px solid var(--line);
   border-radius:var(--fr-menu-radius, 12px);
   background:var(--surface);
   box-shadow:var(--fr-menu-shadow)
 }
+.fr-material-menu-divider {
+  width:100%;
+  height:1px;
+  margin:3px 0;
+  border:0;
+  background:var(--line)
+}
 .fr-material-menu button {
   justify-content:flex-start;
-  border:0
+  border:0;
+  padding:7px 10px;
+  line-height:1.4;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-align:left
+}
+.fr-material-menu button:hover:not(:disabled) {
+  color:var(--brand-strong);
+  background:var(--brand-soft)
+}
+.fr-material-menu button.fr-material-menu-danger {
+  color:var(--fr-danger)
 }
 .fr-material-feedback {
   padding:8px 0;
@@ -1206,7 +1327,7 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
 }
 .fr-material-card strong {
   font-size:16px;
-  font-weight:650;
+  font-weight:600;
   line-height:1.45;
   overflow-wrap:anywhere
 }
@@ -1285,10 +1406,18 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
   flex-wrap:wrap
 }
 .fr-materials .fr-material-primary {
-  background:var(--brand);
-  color:white;
-  border-color:var(--brand);
-  font-weight:600
+  background:var(--fr-color-brand-action);
+  color:var(--fr-on-brand);
+  border-color:var(--fr-color-brand-action);
+  font-weight:600;
+  transition:background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1))
+}
+.fr-materials .fr-material-primary:hover:not(:disabled) {
+  background:var(--fr-color-brand-action-hover);
+  border-color:var(--fr-color-brand-action-hover)
+}
+.fr-materials .fr-material-primary:active:not(:disabled) {
+  transform:scale(0.985)
 }
 .fr-material-recovery {
   font-size:11px;
@@ -1448,6 +1577,15 @@ onBeforeUnmount(() => { active = false; generation++; detailGeneration++; tempor
   }
   .fr-material-quote {
     font-size:15px
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fr-material-menu>summary,
+  .fr-materials .fr-material-primary {
+    transition:none
+  }
+  .fr-materials .fr-material-primary:active:not(:disabled) {
+    transform:none
   }
 }
 </style>

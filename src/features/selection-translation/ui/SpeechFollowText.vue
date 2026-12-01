@@ -19,7 +19,7 @@ function isCurrent(token: SpeechTextToken): boolean {
 }
 </script>
 <style scoped>
-.fr-speech-word {border-radius:2px;background-color:transparent;box-decoration-break:clone;-webkit-box-decoration-break:clone;transition:background-color .12s ease-out;}
+.fr-speech-word {border-radius:var(--fr-radius-xs,6px);background-color:transparent;box-decoration-break:clone;-webkit-box-decoration-break:clone;transition:background-color var(--fr-duration-instant,120ms) var(--fr-ease-out,cubic-bezier(0.23,1,0.32,1));}
 .fr-speech-current {background-color:color-mix(in srgb,currentColor 16%,transparent);}
 @media (prefers-reduced-motion:reduce){.fr-speech-word{transition:none;}}
 </style>

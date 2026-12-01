@@ -19,6 +19,8 @@
   "reencounter.requestScope": "主動講解會傳送當前表達和這次原句；已啟用的學習記憶沿用 AI 設定，不傳送卡片中的舊收藏或來源網址。",
   "reencounter.contextDisabled": "當前未允許參考原句，無法判斷這次用法；可在劃詞翻譯設定中調整。",
   "reencounter.navigation": "附近的收藏表達",
+  "reencounter.previous": "上一條收藏表達",
+  "reencounter.next": "下一條收藏表達",
   "reencounter.options": "標記選項",
   "reencounter.pause": "本次頁面暫停",
   "reencounter.disable": "關閉所有網頁標記",

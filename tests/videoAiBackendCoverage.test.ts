@@ -282,11 +282,11 @@ describe('video transcription offscreen transport branches', () => {
   it('caches cold models, rejects stream conflicts, and cancels queued prepare jobs', async () => {
     installWorker();
     await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q4'});
-    expect(cacheVideoAiQ4ModelFiles).toHaveBeenCalledWith('base', undefined, {preference: 'auto'});
+    expect(cacheVideoAiQ4ModelFiles).toHaveBeenCalledWith('base', undefined, {preference: 'auto', signal: expect.any(AbortSignal)});
     // 预下载把调用方的进度回调原样交给模型缓存。
     const onProgress = vi.fn();
     await prepareLocalVideoTranscriptionModel('tiny', {onProgress});
-    expect(cacheVideoAiQ4ModelFiles).toHaveBeenLastCalledWith('tiny', onProgress, {preference: 'auto'});
+    expect(cacheVideoAiQ4ModelFiles).toHaveBeenLastCalledWith('tiny', onProgress, {preference: 'auto', signal: expect.any(AbortSignal)});
 
     const warm = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'warm-stream'});
     await tick();

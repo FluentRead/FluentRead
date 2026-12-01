@@ -344,6 +344,7 @@ describe('popup feature visibility', () => {
         ].map(source);
         const localizedCatalogs = [
             'src/core/i18n/messages/zh-CN.ts',
+            'src/core/i18n/messages/zh-TW.ts',
             'src/core/i18n/messages/en-US.ts',
             'src/core/i18n/messages/ja-JP.ts',
             'src/core/i18n/messages/ko-KR.ts',
@@ -351,6 +352,14 @@ describe('popup feature visibility', () => {
             'src/core/i18n/messages/ru-RU.ts',
             'src/core/i18n/messages/es-ES.ts',
             'src/core/i18n/messages/legacy-overrides.ts',
+            'src/core/i18n/messages/legacy-overrides/zh-TW.json',
+            'src/core/i18n/messages/legacy-overrides/en-US.json',
+            'src/core/i18n/messages/legacy-overrides/ja-JP.json',
+            'src/core/i18n/messages/legacy-overrides/ko-KR.json',
+            'src/core/i18n/messages/legacy-overrides/fr-FR.json',
+            'src/core/i18n/messages/legacy-overrides/ru-RU.json',
+            'src/core/i18n/messages/legacy-overrides/es-ES.json',
+            'src/core/i18n/messages/zh-tw-legacy/zh-TW.json',
         ].map(source);
         const vocabulary = source('src/features/vocabulary/ui/VocabularyBook.vue');
 

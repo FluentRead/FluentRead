@@ -11,6 +11,9 @@ import selfHelpText from './self-help/ko-KR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {edgeAiMessages} from './edgeAi';
+import {smartRoutingMessages} from './smartRouting';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -35,6 +38,7 @@ import {localTranslationKoreanMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -64,6 +68,7 @@ export const koKRMessages = {
     ...countForms['ko-KR'],
     ...personalCorrectionMessages['ko-KR'],
     ...task7Messages['ko-KR'],
+    ...scenarioPresetsMessages['ko-KR'],
     "document.config.loadFailed": "설정을 불러오지 못했습니다. 새로고침 후 다시 시도하세요.",
     "popup.compact.translate": "번역",
     "popup.compact.restore": "복원",
@@ -615,6 +620,9 @@ export const koKRMessages = {
     ...privacyProtectionMessages["ko-KR"],
     ...selectionDictionaryMessages["ko-KR"],
     ...dictionaryWorkspaceMessages["ko-KR"],
+    ...edgeAiMessages["ko-KR"],
+    ...smartRoutingMessages["ko-KR"],
+    ...readingMemoryMessages["ko-KR"],
     ...modelThinkingMessages["ko-KR"],
     ...videoSubtitleShortcutMessages["ko-KR"],
     ...sectionTranslationRulesKoreanMessages,

@@ -232,8 +232,16 @@ export async function createTranslationRequest(
     }
     const personalCorrection = import.meta.env.BROWSER !== 'userscript' && source
         ? await lookupPersonalCorrection(node, source, snapshot.sourceLanguage, snapshot.targetLanguage, signal) : undefined;
-    if (personalCorrection?.translation) return {kind: 'snapshot', sources: origins,
-        translations: origins.map((_, index) => index === 0 ? personalCorrection.translation! : ''), personalCorrection};
+    if (personalCorrection?.translation) {
+        const discourseLanguageKey = snapshot.enableAIContext ? JSON.stringify([
+            snapshot.service, snapshot.model, snapshot.sourceLanguage, snapshot.targetLanguage,
+            snapshot.glossaryRevision, snapshot.glossaryIds,
+            ...(snapshot.compositeConnectionFingerprint ? [snapshot.compositeConnectionFingerprint] : []),
+        ]) : undefined;
+        return {kind: 'snapshot', sources: origins,
+            translations: origins.map((_, index) => index === 0 ? personalCorrection.translation! : ''),
+            personalCorrection: {...personalCorrection, ...(discourseLanguageKey ? {discourseLanguageKey} : {})}};
+    }
     const finish = (translations: readonly string[]): TranslationResult => ({kind: 'snapshot', sources: origins, translations,
         ...(import.meta.env.BROWSER !== 'userscript' && personalCorrection ? {personalCorrection: {...personalCorrection, baseline: [...translations]}} : {})});
     if (parts.length > 1 && source) {

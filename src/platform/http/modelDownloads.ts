@@ -1,31 +1,106 @@
 /**
  * @file src/platform/http/modelDownloads.ts
- * 文件职责：为按需模型数据下载提供地域提示、多来源回退与流式接收超时。
- * 主要内容：保留固定文件路径和版本，以语言提示排列可信来源；连接、断流和整体等待都有独立墙钟边界，失败切换来源，取消与磁盘不足立即结束；流式接收不构造整份模型缓冲区，每次读取独立释放取消监听，并回报实际字节与安全来源状态。
+ * 文件职责：为按需模型数据下载提供地域提示、统一镜像测速优选、自定义 HTTPS 镜像与流式接收超时。
+ * 主要内容：保留固定文件路径和版本，通过 core/edge-ai/mirrorPolicy.ts 的 rankModelDownloadOrigins 合并用户偏好、自定义镜像、实时测速延迟与会话降权状态，并维护共享镜像偏好；连接、断流和整体等待都有独立墙钟边界，失败切换来源，取消与磁盘不足立即结束；流式接收不构造整份模型缓冲区，每次读取独立释放取消监听，并回报实际字节与安全来源状态。
  * 模块边界：只下载模型数据，不执行远程 JS/WASM、不处理用户文本或凭据；语言仅影响尝试顺序，不推断实际所在地。
  */
 import type {ModelDownloadStatus} from '@/src/core/download/progress';
+import {
+    EDGE_MIRROR_ORIGINS,
+    normalizeCustomMirrorUrl,
+    normalizeEdgeMirrorPreference,
+    rankModelDownloadOrigins,
+} from '@/src/core/edge-ai/mirrorPolicy';
 import {cancelUnreadResponseBody} from './runtime';
 export type {ModelDownloadStatus} from '@/src/core/download/progress';
 export type ModelSourcePreference = 'auto' | 'official' | 'mirror';
-const OFFICIAL = 'https://huggingface.co';
-const MIRRORS = ['https://hf-mirror.com'];
+const OFFICIAL = EDGE_MIRROR_ORIGINS.huggingface;
+const MIRRORS = [EDGE_MIRROR_ORIGINS['hf-mirror']];
 
-export function huggingFaceDownloadOrigins(preference: ModelSourcePreference = 'auto'): string[] {
-    const language = typeof navigator === 'undefined' ? '' : navigator.language;
-    const preferMirror = preference === 'mirror' || (preference === 'auto' && /^zh(?:$|-CN|-Hans)/iu.test(language));
-    return preferMirror ? [...MIRRORS, OFFICIAL] : [OFFICIAL, ...MIRRORS];
+let sharedMirrorPreference: ModelSourcePreference = 'auto';
+let sharedCustomMirrorUrl = '';
+
+/** 更新进程内共享的模型下载镜像偏好与自定义镜像，使 OCR、TTS、ASR 与信息高亮共用同一优选策略。 */
+export function setSharedModelMirrorPreferences(options: {
+    preference?: ModelSourcePreference;
+    customMirrorUrl?: string;
+}): void {
+    if (options.preference !== undefined) {
+        sharedMirrorPreference = normalizeEdgeMirrorPreference(options.preference);
+    }
+    if (options.customMirrorUrl !== undefined) {
+        sharedCustomMirrorUrl = normalizeCustomMirrorUrl(options.customMirrorUrl) ?? '';
+    }
 }
 
-export function modelDownloadSources(url: string, preference: ModelSourcePreference = 'auto'): string[] {
+export function getSharedModelMirrorPreferences(): {
+    preference: ModelSourcePreference;
+    customMirrorUrl: string;
+} {
+    return {
+        preference: sharedMirrorPreference,
+        customMirrorUrl: sharedCustomMirrorUrl,
+    };
+}
+
+export function resetSharedModelMirrorPreferences(): void {
+    sharedMirrorPreference = 'auto';
+    sharedCustomMirrorUrl = '';
+}
+
+export function huggingFaceDownloadOrigins(
+    preference?: ModelSourcePreference,
+    customMirrorUrl?: string,
+): string[] {
+    const resolvedPreference = preference ?? sharedMirrorPreference;
+    const resolvedCustomMirror = customMirrorUrl !== undefined
+        ? normalizeCustomMirrorUrl(customMirrorUrl)
+        : normalizeCustomMirrorUrl(sharedCustomMirrorUrl);
+    const language = typeof navigator === 'undefined' ? '' : navigator.language;
+    const preferMirror = resolvedPreference === 'mirror'
+        || (resolvedPreference === 'auto' && /^zh(?:$|-CN|-Hans)/iu.test(language));
+    const base = preferMirror ? [...MIRRORS, OFFICIAL] : [OFFICIAL, ...MIRRORS];
+    return rankModelDownloadOrigins(base, {
+        preference: resolvedPreference,
+        customMirrorUrl: resolvedCustomMirror,
+        locale: language,
+    });
+}
+
+export function modelDownloadSources(
+    url: string,
+    preference?: ModelSourcePreference,
+    customMirrorUrl?: string,
+): string[] {
+    const resolvedPreference = preference ?? sharedMirrorPreference;
+    const resolvedCustomMirror = customMirrorUrl !== undefined
+        ? normalizeCustomMirrorUrl(customMirrorUrl)
+        : normalizeCustomMirrorUrl(sharedCustomMirrorUrl);
     const parsed = new URL(url);
-    if (parsed.origin === OFFICIAL) return huggingFaceDownloadOrigins(preference).map(origin => origin + parsed.pathname + parsed.search);
-    if (parsed.origin === 'https://modelscope.cn' && parsed.pathname.startsWith('/models/')) {
+    if (parsed.origin === OFFICIAL) {
+        return huggingFaceDownloadOrigins(resolvedPreference, resolvedCustomMirror)
+            .map(origin => origin + parsed.pathname + parsed.search);
+    }
+    if (parsed.origin === EDGE_MIRROR_ORIGINS.modelscope && parsed.pathname.startsWith('/models/')) {
         // 仅现有公开 Whisper 仓库在这两个平台使用相同仓库名、分支和文件清单。
         if (/^\/models\/onnx-community\/whisper-(?:tiny|base|small)\/resolve\/master\//u.test(parsed.pathname)) {
             const hfPath = parsed.pathname.slice('/models'.length).replace('/resolve/master/', '/resolve/main/');
-            const sources = huggingFaceDownloadOrigins(preference).map(origin => origin + hfPath + parsed.search);
-            return sources[0]!.startsWith(OFFICIAL) ? [...sources, url] : [url, ...sources];
+            const language = typeof navigator === 'undefined' ? '' : navigator.language;
+            const preferMirror = resolvedPreference === 'mirror'
+                || (resolvedPreference === 'auto' && /^zh(?:$|-CN|-Hans)/iu.test(language));
+            const baseOrigins = preferMirror
+                ? [EDGE_MIRROR_ORIGINS.modelscope, ...MIRRORS, OFFICIAL]
+                : [OFFICIAL, ...MIRRORS, EDGE_MIRROR_ORIGINS.modelscope];
+            const rankedOrigins = rankModelDownloadOrigins(baseOrigins, {
+                preference: resolvedPreference,
+                customMirrorUrl: resolvedCustomMirror,
+                locale: language,
+            });
+            return rankedOrigins.map(origin =>
+                origin === EDGE_MIRROR_ORIGINS.modelscope
+                    ? url
+                    : origin + hfPath + parsed.search,
+            );
         }
     }
     return [url];
@@ -44,6 +119,7 @@ export async function withModelDownload<T>(
     consume: (response: Response, source: string) => Promise<T>,
     options: {
         signal?: AbortSignal; timeoutMs?: number; connectTimeoutMs?: number; idleTimeoutMs?: number; preference?: ModelSourcePreference;
+        customMirrorUrl?: string;
         /** 单文件解码后字节上限；即使没有响应长度也按实际接收字节拦截。 */
         maxBytes?: number;
         /** 每个来源从 0 开始回报已接收字节；total 仅在响应给出未经压缩编码的 Content-Length 时提供。 */
@@ -55,7 +131,7 @@ export async function withModelDownload<T>(
     if (options.maxBytes !== undefined && (!Number.isSafeInteger(options.maxBytes) || options.maxBytes <= 0)) throw new Error('模型文件大小上限无效');
     const active = () => {if (options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');};
     let failure: unknown;
-    const sources = modelDownloadSources(url, options.preference);
+    const sources = modelDownloadSources(url, options.preference, options.customMirrorUrl);
     for (const [index, source] of sources.entries()) {
         active();
         const controller = new AbortController();

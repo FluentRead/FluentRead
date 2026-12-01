@@ -1,7 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import {HarnessLedger, deriveEventMessage, deriveMessages, foldSurface, isSurfaceEvent} from '@/src/core/harness/surface';
 import {runHarnessLoop, type HarnessGenerateResult, type HarnessToolDefinition} from '@/src/core/harness/loop';
-import {z as zod3} from 'zod/v3';
 import {readContextInputSchema} from '@/src/services/harness/generation';
 import {isReadContextInput, READ_CONTEXT_INPUT_SCHEMA} from '@/src/services/harness/readContext';
 
@@ -33,26 +32,57 @@ describe('tool-free reading generation', () => {
 });
 
 describe('shared read_context wire validation', () => {
-    it('preserves the wire schema and Zod 3 behavior for JSON, inherited keys and non-JSON tool values', () => {
-        const previous = zod3.object({reason: zod3.string().max(200).optional()}).strict();
+    it('enforces the strict wire schema contract for JSON, inherited keys, length bounds, and non-JSON tool values', () => {
         expect(readContextInputSchema.jsonSchema)
             .toEqual({...READ_CONTEXT_INPUT_SCHEMA, $schema: 'http://json-schema.org/draft-07/schema#'});
-        const inputs: unknown[] = [undefined, null, true, 0, NaN, '', [], ['reason'], () => undefined,
-            {}, {reason: undefined}, {reason: ''}, {reason: 'x'.repeat(200)}, {reason: 'x'.repeat(201)},
-            {reason: '🙂'.repeat(100)}, {reason: '🙂'.repeat(101)}, {reason: null}, {reason: 1}, {reason: false},
-            {reason: {}}, {extra: ''}, {reason: 'ok', extra: false}, new Date(), new Map(), new Set(), Promise.resolve(),
-            {then() {}, catch() {}}, Object.create(null), Object.create({reason: 'inherited'}),
-            Object.create({other: 'inherited'}), Object.defineProperty({}, 'extra', {value: true}),
-            {[Symbol('private')]: true}, new (class {reason = 'class field';})(),
+        const validInputs: unknown[] = [
+            {},
+            {reason: undefined},
+            {reason: ''},
+            {reason: 'x'.repeat(200)},
+            {reason: '🙂'.repeat(100)},
+            Object.create(null),
+            Object.create({reason: 'inherited'}),
+            Object.defineProperty({}, 'extra', {value: true}),
+            {[Symbol('private')]: true},
+            new (class {reason = 'class field';})(),
         ];
-        for (const value of inputs) {
-            const expected = previous.safeParse(value).success;
-            expect(readContextInputSchema.safeParse(value).success).toBe(expected);
-            expect(isReadContextInput(value)).toBe(expected);
+        const invalidInputs: unknown[] = [
+            undefined,
+            null,
+            true,
+            0,
+            NaN,
+            '',
+            [],
+            ['reason'],
+            () => undefined,
+            {reason: 'x'.repeat(201)},
+            {reason: '🙂'.repeat(101)},
+            {reason: null},
+            {reason: 1},
+            {reason: false},
+            {reason: {}},
+            {extra: ''},
+            {reason: 'ok', extra: false},
+            new Date(),
+            new Map(),
+            new Set(),
+            Promise.resolve(),
+            {then() {}, catch() {}},
+            Object.create({other: 'inherited'}),
+        ];
+        for (const value of validInputs) {
+            expect(readContextInputSchema.safeParse(value).success).toBe(true);
+            expect(isReadContextInput(value)).toBe(true);
+        }
+        for (const value of invalidInputs) {
+            expect(readContextInputSchema.safeParse(value).success).toBe(false);
+            expect(isReadContextInput(value)).toBe(false);
         }
         for (let size = 0; size <= 220; size++) {
             const value = {reason: 'x'.repeat(size)};
-            const expected = previous.safeParse(value).success;
+            const expected = size <= 200;
             expect(readContextInputSchema.safeParse(value).success).toBe(expected);
             expect(isReadContextInput(value)).toBe(expected);
         }

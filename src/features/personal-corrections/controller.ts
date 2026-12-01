@@ -62,7 +62,7 @@ export function createPersonalCorrectionController(ports: PersonalCorrectionUiPo
   }
   async function mutate(action: () => Promise<void>): Promise<void> {
     if (!isActive() || state.busy) return;
-    state.busy = true; state.error = '';
+    state.busy = true; state.error = ''; state.notice = '';
     try {await action();} catch (error) {if (isActive()) failure(error);}
     finally {if (isActive()) state.busy = false;}
   }

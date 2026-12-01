@@ -394,14 +394,22 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(personalVue).toContain('--accent-action:#e6376b')
     expect(personalVue).toContain('--danger:#f5a3b8')
 
-    // Primary CTA contrast token (--fr-color-brand-action) in VocabularyBook & MaterialWorkspace
+    // Primary CTA contrast token (--fr-color-brand-action) & review-complete checkmark contrast in VocabularyBook & MaterialWorkspace
     const vocabVue = read('src/features/vocabulary/ui/VocabularyBook.vue')
     expect(vocabVue).toContain('background:var(--fr-color-brand-action)')
     expect(vocabVue).toContain('background:var(--fr-color-brand-action-hover)')
+    expect(vocabVue).toContain('.review-complete > span { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 50%; color: var(--fr-success); background: var(--fr-success-soft); font-size: 25px; }')
 
     const materialVue = read('src/features/vocabulary/ui/MaterialWorkspace.vue')
     expect(materialVue).toContain('background:var(--fr-color-brand-action)')
     expect(materialVue).toContain('background:var(--fr-color-brand-action-hover)')
+
+    // Image loading overlay stays invariant white on dark stroke across light and dark modes
+    const imageControlsCss = read('src/features/image-translation/ui/image-controls.css')
+    expect(imageControlsCss).toContain('--fr-image-on-overlay:#ffffff;')
+    expect(imageControlsCss).toContain('.fr-image-feedback[data-phase=loading] {')
+    expect(imageControlsCss).toContain('color:var(--fr-image-on-overlay);')
+    expect(imageControlsCss.match(/--fr-image-on-overlay\s*:/g)).toHaveLength(1)
 
     // Selection indicator splits :hover from :focus-visible (no focus ring on mouse hover)
     const selectionCss = read('src/features/selection-translation/ui/selection-translator.css')

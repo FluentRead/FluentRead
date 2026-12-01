@@ -191,13 +191,13 @@
                 <div class="edge-model-meta">
                   <div class="edge-model-heading">
                     <strong>{{ item.label }}</strong>
-                    <span class="edge-phase-pill" :data-phase="item.phase">{{ t(`edgeAi.phase.${item.phase}`) }}</span>
+                    <span class="edge-phase-pill" :data-phase="effectivePhase(item)">{{ t(`edgeAi.phase.${effectivePhase(item)}`) }}</span>
                   </div>
                   <div class="edge-model-stats">
                     <span>{{ formatBytes(item.downloadedBytes) }} / {{ formatBytes(item.totalBytes) }}</span>
                     <span v-if="item.bytesPerSecond">{{ formatBytes(item.bytesPerSecond) }}/s</span>
                   </div>
-                  <div v-if="isTransferPhase(item.phase)" class="edge-progress-track">
+                  <div v-if="isItemTransferring(item)" class="edge-progress-track">
                     <div class="edge-progress-fill" :style="{ width: `${progressPercent(item)}%` }" />
                   </div>
                 </div>
@@ -208,34 +208,34 @@
                     size="small"
                     type="primary"
                     :data-action="`prepare:${item.id}`"
-                    :disabled="busy"
+                    :disabled="busy || isItemBusy(item)"
                     @click="triggerAction(item, 'prepare')"
                   >
                     {{ t('edgeAi.action.prepare') }}
                   </el-button>
                   <el-button
-                    v-if="item.canPause && isTransferPhase(item.phase)"
+                    v-if="item.canPause && isItemTransferring(item)"
                     size="small"
                     :data-action="`pause:${item.id}`"
-                    :disabled="busy"
+                    :disabled="!actionContext.active.value || isItemBusy(item)"
                     @click="triggerAction(item, 'pause')"
                   >
                     {{ t('edgeAi.action.pause') }}
                   </el-button>
                   <el-button
-                    v-if="item.canCancel && isTransferPhase(item.phase)"
+                    v-if="item.canCancel && isItemTransferring(item)"
                     size="small"
                     :data-action="`cancel:${item.id}`"
-                    :disabled="busy"
+                    :disabled="!actionContext.active.value || isItemBusy(item)"
                     @click="triggerAction(item, 'cancel')"
                   >
                     {{ t('edgeAi.action.cancel') }}
                   </el-button>
                   <el-button
-                    v-if="item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isTransferPhase(item.phase)"
+                    v-if="item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item)"
                     size="small"
                     :data-action="`remove:${item.id}`"
-                    :disabled="busy"
+                    :disabled="busy || isItemBusy(item)"
                     @click="triggerAction(item, 'remove')"
                   >
                     {{ t('edgeAi.action.remove') }}
@@ -280,7 +280,8 @@ const snapshot = ref<EdgeResourceHubSnapshot | null>(null);
 const loading = ref(false);
 const probing = ref(false);
 const clearing = ref(false);
-const acting = ref(false);
+const preparingIds = ref<Set<string>>(new Set());
+const busyItemIds = ref<Set<string>>(new Set());
 const confirmingClear = ref(false);
 const errorKey = ref('');
 const statusText = ref('');
@@ -288,7 +289,7 @@ const preferenceDraft = ref<EdgeMirrorSourcePreference>('auto');
 const customMirrorDraft = ref('');
 
 const actionContext = useSettingsActionContext(() => props.active !== false, () => []);
-const busy = computed(() => loading.value || probing.value || clearing.value || acting.value || !actionContext.active.value);
+const busy = computed(() => loading.value || probing.value || clearing.value || !actionContext.active.value);
 
 const customMirrorValid = computed(() => {
   const trimmed = customMirrorDraft.value.trim();
@@ -411,8 +412,27 @@ function isTransferPhase(phase: EdgeModelPhase): boolean {
   return phase === 'queued' || phase === 'downloading' || phase === 'verifying';
 }
 
+function isItemTransferring(item: EdgeModelInventoryItem): boolean {
+  return isTransferPhase(item.phase) || preparingIds.value.has(item.id);
+}
+
+function effectivePhase(item: EdgeModelInventoryItem): EdgeModelPhase {
+  return preparingIds.value.has(item.id) && !isTransferPhase(item.phase) ? 'downloading' : item.phase;
+}
+
+function isItemBusy(item: EdgeModelInventoryItem): boolean {
+  return busyItemIds.value.has(item.id);
+}
+
 function canPrepareItem(item: EdgeModelInventoryItem): boolean {
-  return item.engine !== 'local-ocr' && !item.downloaded && !isTransferPhase(item.phase) && item.phase !== 'removing';
+  return item.engine !== 'local-ocr' && !item.downloaded && !isItemTransferring(item) && item.phase !== 'removing';
+}
+
+function updateItemSet(target: {value: Set<string>}, id: string, active: boolean): void {
+  const next = new Set(target.value);
+  if (active) next.add(id);
+  else next.delete(id);
+  target.value = next;
 }
 
 function progressPercent(item: EdgeModelInventoryItem): number {
@@ -427,14 +447,14 @@ function applySnapshot(next: EdgeResourceHubSnapshot): void {
 }
 
 async function runHubRequest<TResponse extends {success?: boolean; snapshot?: EdgeResourceHubSnapshot}>(options: {
-  flag: {value: boolean};
+  setBusy: (active: boolean) => void;
   payload: Record<string, unknown>;
   errorMessageKey: string;
   clearStatus?: boolean;
   onSuccess?: (response: TResponse) => void;
 }): Promise<void> {
   const owns = actionContext.capture();
-  options.flag.value = true;
+  options.setBusy(true);
   errorKey.value = '';
   if (options.clearStatus) statusText.value = '';
   try {
@@ -449,13 +469,13 @@ async function runHubRequest<TResponse extends {success?: boolean; snapshot?: Ed
   } catch {
     if (owns()) errorKey.value = options.errorMessageKey;
   } finally {
-    if (owns()) options.flag.value = false;
+    if (owns()) options.setBusy(false);
   }
 }
 
 async function loadSnapshot(forceHardwareRefresh: boolean): Promise<void> {
   await runHubRequest({
-    flag: loading,
+    setBusy: (active) => { loading.value = active; },
     payload: {type: EDGE_AI_HUB_SNAPSHOT_MESSAGE, forceHardwareRefresh},
     errorMessageKey: 'edgeAi.error.loadFailed',
   });
@@ -463,7 +483,7 @@ async function loadSnapshot(forceHardwareRefresh: boolean): Promise<void> {
 
 async function runMirrorProbe(): Promise<void> {
   await runHubRequest({
-    flag: probing,
+    setBusy: (active) => { probing.value = active; },
     payload: {
       type: EDGE_AI_PROBE_MIRRORS_MESSAGE,
       preference: preferenceDraft.value,
@@ -475,8 +495,9 @@ async function runMirrorProbe(): Promise<void> {
 }
 
 async function triggerAction(item: EdgeModelInventoryItem, action: EdgeDownloadAction): Promise<void> {
+  const tracker = action === 'prepare' ? preparingIds : busyItemIds;
   await runHubRequest({
-    flag: acting,
+    setBusy: (active) => { updateItemSet(tracker, item.id, active); },
     payload: {
       type: EDGE_AI_DOWNLOAD_ACTION_MESSAGE,
       engine: item.engine,
@@ -494,7 +515,7 @@ async function triggerAction(item: EdgeModelInventoryItem, action: EdgeDownloadA
 
 async function confirmClearIdle(): Promise<void> {
   await runHubRequest<{success?: boolean; removed?: string[]; skipped?: string[]; snapshot?: EdgeResourceHubSnapshot}>({
-    flag: clearing,
+    setBusy: (active) => { clearing.value = active; },
     payload: {type: EDGE_AI_CLEAR_ALL_MESSAGE},
     errorMessageKey: 'edgeAi.error.actionFailed',
     clearStatus: true,
@@ -516,7 +537,8 @@ watch(actionContext.active, (active) => {
   loading.value = false;
   probing.value = false;
   clearing.value = false;
-  acting.value = false;
+  preparingIds.value = new Set();
+  busyItemIds.value = new Set();
   confirmingClear.value = false;
 }, {flush: 'sync'});
 

@@ -28,5 +28,7 @@
   "smartRouting.charsUnit": "자",
   "smartRouting.previewTitle": "실시간 계층 미리보기",
   "smartRouting.previewPlaceholder": "예시 문장을 입력해 복잡도 점수, 계층, 대상 서비스 및 최종 사고 강도를 즉시 확인하세요…",
-  "smartRouting.previewResult": "계층 {tier} · 점수 {score}/100 · 서비스 {service} · 사고 {thinking}"
+  "smartRouting.previewResult": "계층 {tier} · 점수 {score}/100 · 서비스 {service} · 사고 {thinking}",
+  "smartRouting.serviceDisabledWarning": "선택한 서비스가 현재 비활성화되어 실행 시 기본 주 서비스로 폴백됩니다.",
+  "smartRouting.serviceUnconfiguredWarning": "선택한 서비스에 필수 자격 증명이 없어 실행 시 기본 주 서비스로 폴백됩니다."
 }

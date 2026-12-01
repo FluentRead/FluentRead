@@ -28,5 +28,7 @@
   "smartRouting.charsUnit": "文字",
   "smartRouting.previewTitle": "リアルタイム判定プレビュー",
   "smartRouting.previewPlaceholder": "サンプル文を入力して複雑度スコア、判定ティア、送信先サービス、思考レベルを確認…",
-  "smartRouting.previewResult": "ティア {tier} ・ スコア {score}/100 ・ サービス {service} ・ 思考 {thinking}"
+  "smartRouting.previewResult": "ティア {tier} ・ スコア {score}/100 ・ サービス {service} ・ 思考 {thinking}",
+  "smartRouting.serviceDisabledWarning": "選択したサービスは現在無効のため、実行時は既定の主サービスにフォールバックします。",
+  "smartRouting.serviceUnconfiguredWarning": "選択したサービスは認証情報が未設定のため、実行時は既定の主サービスにフォールバックします。"
 }

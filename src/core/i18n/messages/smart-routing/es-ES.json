@@ -28,5 +28,7 @@
   "smartRouting.charsUnit": "car.",
   "smartRouting.previewTitle": "Vista previa en vivo",
   "smartRouting.previewPlaceholder": "Escribe cualquier texto de prueba para ver la puntuación, nivel, servicio destino y esfuerzo efectivo…",
-  "smartRouting.previewResult": "Nivel {tier} · Puntuación {score}/100 · Servicio {service} · Razonamiento {thinking}"
+  "smartRouting.previewResult": "Nivel {tier} · Puntuación {score}/100 · Servicio {service} · Razonamiento {thinking}",
+  "smartRouting.serviceDisabledWarning": "El servicio seleccionado está desactivado y volverá al servicio principal al traducir.",
+  "smartRouting.serviceUnconfiguredWarning": "Faltan credenciales requeridas para este servicio; se usará el servicio principal."
 }

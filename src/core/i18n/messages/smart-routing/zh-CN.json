@@ -28,5 +28,7 @@
   "smartRouting.charsUnit": "字符",
   "smartRouting.previewTitle": "实时分级预览",
   "smartRouting.previewPlaceholder": "输入任意示例句子，即时查看复杂度评分、命中档位、目标服务与最终思考档位…",
-  "smartRouting.previewResult": "命中 {tier} · 复杂度 {score}/100 · 服务 {service} · 思考 {thinking}"
+  "smartRouting.previewResult": "命中 {tier} · 复杂度 {score}/100 · 服务 {service} · 思考 {thinking}",
+  "smartRouting.serviceDisabledWarning": "所选服务当前已禁用，运行时将自动回退到默认主服务。",
+  "smartRouting.serviceUnconfiguredWarning": "所选服务尚未完成凭据或密钥配置，运行时将自动回退到默认主服务。"
 }

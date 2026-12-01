@@ -6,6 +6,12 @@
  */
 
 import {
+    classifyMirrorOrigin,
+    normalizeCustomMirrorUrl,
+    normalizeEdgeMirrorPreference,
+} from '@/src/core/edge-ai/mirrorPolicy';
+import type {EdgeMirrorProbeResult} from '@/src/core/edge-ai/types';
+import {
     isRecord,
     respondWith,
     type OffscreenMessageDependencies,
@@ -14,6 +20,27 @@ import {
 } from './shared';
 
 const MANGA_ASSET_KINDS = new Set(['ocr', 'inpainting', 'segmentation', 'all']);
+
+function parseMirrorProbeResults(value: unknown): EdgeMirrorProbeResult[] {
+    if (!Array.isArray(value)) return [];
+    const results: EdgeMirrorProbeResult[] = [];
+    for (const entry of value) {
+        if (!isRecord(entry) || typeof entry.origin !== 'string' || typeof entry.reachable !== 'boolean') continue;
+        const origin = normalizeCustomMirrorUrl(entry.origin);
+        if (!origin) continue;
+        const latencyMs = typeof entry.latencyMs === 'number' && Number.isFinite(entry.latencyMs) ? entry.latencyMs : null;
+        const probedAt = typeof entry.probedAt === 'number' && Number.isFinite(entry.probedAt) ? entry.probedAt : Date.now();
+        results.push({
+            id: classifyMirrorOrigin(origin),
+            origin,
+            reachable: entry.reachable,
+            latencyMs,
+            probedAt,
+            ...(typeof entry.error === 'string' ? {error: entry.error} : {}),
+        });
+    }
+    return results;
+}
 
 export function createEdgeAiRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
     const guarded = (handler: OffscreenRouteHandler): OffscreenRouteHandler =>
@@ -73,6 +100,20 @@ export function createEdgeAiRoutes(dependencies: OffscreenMessageDependencies): 
             }
             respondWith(
                 () => dependencies.edgeAi!.removeMangaModelAsset(kind as 'ocr' | 'inpainting' | 'segmentation' | 'all'),
+                sendResponse,
+                () => ({success: true}),
+            );
+            return true;
+        }),
+        EDGE_AI_SYNC_MIRROR_STATE: guarded((message, _sender, sendResponse) => {
+            respondWith(
+                async () => {
+                    dependencies.edgeAi!.syncMirrorState?.({
+                        preference: normalizeEdgeMirrorPreference(message.preference),
+                        customMirrorUrl: normalizeCustomMirrorUrl(message.customMirrorUrl) ?? '',
+                        probes: parseMirrorProbeResults(message.probes),
+                    });
+                },
                 sendResponse,
                 () => ({success: true}),
             );

@@ -178,7 +178,7 @@ export async function cacheVideoAiModelFiles(
 
       if (!resolved.sharedCache && !checkedStorageBudget) {
         checkedStorageBudget = true;
-        const estimate = await (typeof navigator === 'undefined' ? undefined : navigator.storage?.estimate?.());
+        const estimate = await (typeof navigator === 'undefined' ? undefined : navigator.storage?.estimate?.().catch(() => undefined));
         if (!hasSufficientStorage(estimate, getVideoLocalTranscriptionDownloadBytes(normalizedModel))) {
           throw new DOMException('模型存储空间不足', 'QuotaExceededError');
         }

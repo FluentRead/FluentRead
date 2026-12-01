@@ -6,12 +6,18 @@
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {demoteMirrorOrigin, rememberPreferredMirrorOrigin, resetPreferredMirrorOrigins} from '@/src/core/assets/mirrors';
+import {
+    demoteMirrorOrigin,
+    isMirrorOriginDemoted,
+    rememberPreferredMirrorOrigin,
+    resetPreferredMirrorOrigins,
+} from '@/src/core/assets/mirrors';
 import {
     EDGE_MIRROR_ORIGINS,
     EDGE_MIRROR_PROBE_TTL_MS,
     classifyMirrorOrigin,
     getCachedMirrorProbeResults,
+    isPublicMirrorHostname,
     normalizeCustomMirrorUrl,
     normalizeEdgeMirrorPreference,
     rankModelDownloadOrigins,
@@ -24,7 +30,12 @@ import {
     summarizeEdgeStorage,
 } from '@/src/core/edge-ai/storageBudget';
 import type {EdgeModelInventoryItem, EdgeMirrorProbeResult} from '@/src/core/edge-ai/types';
-import {DEFAULT_MIRROR_PROBE_TIMEOUT_MS, probeEdgeMirrors} from '@/src/platform/http/mirrorProbe';
+import {
+    DEFAULT_MIRROR_PROBE_TIMEOUT_MS,
+    isSafeMirrorProbeUrl,
+    probeEdgeMirrors,
+    probeSingleMirror,
+} from '@/src/platform/http/mirrorProbe';
 import {
     getSharedModelMirrorPreferences,
     huggingFaceDownloadOrigins,
@@ -59,6 +70,72 @@ describe('edge AI mirror policy and storage budget', () => {
         expect(normalizeCustomMirrorUrl('https://mirror.example.com?token=1')).toBeUndefined();
         expect(normalizeCustomMirrorUrl('https://mirror.example.com#hash')).toBeUndefined();
         expect(normalizeCustomMirrorUrl('not-a-url')).toBeUndefined();
+
+        // SSRF protection: reject loopback, private/reserved IPv4, non-decimal IPv4, IPv6 private/mapped, and local hostnames
+        const unsafeUrls = [
+            'https://localhost/hf',
+            'https://sub.localhost/hf',
+            'https://printer.local',
+            'https://service.internal',
+            'https://gateway.home.arpa',
+            'https://mirror.example.com.',
+            'https://singlelabel',
+            'https://127.0.0.1',
+            'https://127.255.0.1:8443',
+            'https://0.0.0.0',
+            'https://10.0.0.1',
+            'https://100.64.0.1',
+            'https://100.127.255.254',
+            'https://169.254.169.254/latest/meta-data',
+            'https://172.16.0.1',
+            'https://172.31.255.254',
+            'https://192.168.1.1',
+            'https://192.0.0.1',
+            'https://192.0.2.1',
+            'https://198.18.0.1',
+            'https://198.51.100.1',
+            'https://203.0.113.1',
+            'https://224.0.0.1',
+            'https://240.0.0.1',
+            'https://255.255.255.255',
+            'https://0x7f000001',
+            'https://2130706433',
+            'https://0177.0.0.1',
+            'https://127.1',
+            'https://[::1]',
+            'https://[::]',
+            'https://[fc00::1]',
+            'https://[fd12:3456::1]',
+            'https://[fe80::1]',
+            'https://[fec0::1]',
+            'https://[ff02::1]',
+            'https://[2001:db8::1]',
+            'https://[::ffff:127.0.0.1]',
+            'https://[::ffff:7f00:1]',
+            'https://[::ffff:8.8.8.8]',
+            'https://[::8.8.8.8]',
+        ];
+        for (const unsafe of unsafeUrls) {
+            expect(normalizeCustomMirrorUrl(unsafe), unsafe).toBeUndefined();
+        }
+        // Public IPv4 and public global unicast IPv6 are allowed
+        expect(normalizeCustomMirrorUrl('https://8.8.8.8/hf/')).toBe('https://8.8.8.8/hf');
+        expect(normalizeCustomMirrorUrl('https://[2606:4700:4700::1111]/hf/')).toBe('https://[2606:4700:4700::1111]/hf');
+        expect(isPublicMirrorHostname('2606:4700:4700:0:0:0:0:1111')).toBe(true);
+        // Direct malformed hostname edge cases
+        expect(isPublicMirrorHostname('')).toBe(false);
+        expect(isPublicMirrorHostname('.example.com')).toBe(false);
+        expect(isPublicMirrorHostname('a..b.com')).toBe(false);
+        expect(isPublicMirrorHostname('999.1.1.1')).toBe(false);
+        expect(isPublicMirrorHostname('01.2.3.4')).toBe(false);
+        expect(isPublicMirrorHostname('2001::1::2')).toBe(false);
+        expect(isPublicMirrorHostname('gggg::1')).toBe(false);
+        expect(isPublicMirrorHostname('1:2:3')).toBe(false);
+        expect(isPublicMirrorHostname('1:2:3:4:5:6:7:8::9')).toBe(false);
+        expect(isPublicMirrorHostname('::ffff:999.0.0.1')).toBe(false);
+        expect(isPublicMirrorHostname('::ffff:127.0.0.1')).toBe(false);
+        expect(isPublicMirrorHostname('::1:2:gggg')).toBe(false);
+        expect(isPublicMirrorHostname('2001:db8:1:2:3:4:5:6')).toBe(false);
 
         expect(normalizeEdgeMirrorPreference('mirror')).toBe('mirror');
         expect(normalizeEdgeMirrorPreference('official')).toBe('official');
@@ -119,13 +196,29 @@ describe('edge AI mirror policy and storage budget', () => {
         expect(getCachedMirrorProbeResults(now)).toHaveLength(4);
         expect(getCachedMirrorProbeResults(now + EDGE_MIRROR_PROBE_TTL_MS + 1)).toEqual([]);
 
-        // Session demotion moves demoted origin behind healthy peers
+        // Session demotion uses explicit isMirrorOriginDemoted (including TTL expiry and invalid URLs)
         resetMirrorProbeResults();
-        demoteMirrorOrigin(EDGE_MIRROR_ORIGINS.huggingface);
+        expect(isMirrorOriginDemoted('not-a-url')).toBe(false);
+        expect(isMirrorOriginDemoted(EDGE_MIRROR_ORIGINS.huggingface)).toBe(false);
+        demoteMirrorOrigin(EDGE_MIRROR_ORIGINS.huggingface, 1_000);
+        expect(isMirrorOriginDemoted(EDGE_MIRROR_ORIGINS.huggingface)).toBe(true);
         const demotedOrder = rankModelDownloadOrigins(base, {preference: 'auto', locale: 'en-US'});
         expect(demotedOrder.at(-1)).toBe(EDGE_MIRROR_ORIGINS.huggingface);
+        expect(isMirrorOriginDemoted(EDGE_MIRROR_ORIGINS.huggingface, Date.now() + 5_000)).toBe(false);
+
+        // Promoting hf-mirror must NEVER falsely demote explicit official preference or customMirrorUrl to bucket 3
+        resetPreferredMirrorOrigins();
+        rememberPreferredMirrorOrigin(EDGE_MIRROR_ORIGINS['hf-mirror']);
+        expect(rankModelDownloadOrigins(base, {preference: 'official', locale: 'en-US'})[0])
+            .toBe(EDGE_MIRROR_ORIGINS.huggingface);
+        expect(rankModelDownloadOrigins(base, {
+            preference: 'auto',
+            locale: 'zh-CN',
+            customMirrorUrl: 'https://cdn.public-mirror.example',
+        })[0]).toBe('https://cdn.public-mirror.example');
 
         // Respect session demotions disabled keeps original order
+        demoteMirrorOrigin(EDGE_MIRROR_ORIGINS.huggingface);
         expect(rankModelDownloadOrigins(base, {
             preference: 'auto',
             locale: 'en-US',
@@ -312,6 +405,21 @@ describe('edge AI mirror policy and storage budget', () => {
         const defaultResults = await probeEdgeMirrors();
         expect(defaultResults).toHaveLength(3);
         expect(defaultResults.every(item => item.reachable)).toBe(true);
+
+        // Defense-in-depth SSRF re-assertion inside probeSingleMirror & isSafeMirrorProbeUrl
+        expect(isSafeMirrorProbeUrl('not-a-url')).toBe(false);
+        expect(isSafeMirrorProbeUrl('http://huggingface.co/')).toBe(false);
+        expect(isSafeMirrorProbeUrl('https://127.0.0.1/')).toBe(false);
+        expect(isSafeMirrorProbeUrl('https://huggingface.co/')).toBe(true);
+        const blockedFetch = vi.fn();
+        const blockedResult = await probeSingleMirror(
+            {id: 'custom', origin: 'https://169.254.169.254', probeUrl: 'https://169.254.169.254/latest/meta-data'},
+            100,
+            blockedFetch as unknown as typeof fetch,
+            () => 9_999,
+        );
+        expect(blockedFetch).not.toHaveBeenCalled();
+        expect(blockedResult).toMatchObject({reachable: false, error: 'unsafe-mirror-host'});
     });
 
     it('wires shared mirror preferences and custom mirror into modelDownloads', () => {

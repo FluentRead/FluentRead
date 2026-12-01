@@ -339,7 +339,16 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             ? message.subtitleContext.trim().slice(0, SUBTITLE_CONTEXT_LIMIT) : '';
         const selectedGlossaryIds = glossaryIds ?? (glossaryContext === 'document' ? current.documentGlossaryIds
             : glossaryContext === 'video' ? current.videoGlossaryIds : null);
-        const glossaryTerms = supportsGlossary && current.glossaryEnabled
+        const smartRoutingEligible = current.smartRouting?.enabled === true
+            && !compositeMember
+            && !imageInput
+            && modelUsagePurpose(message) !== 'page-summary'
+            && (!serviceOverride || message.allowSmartRouting === true);
+        const needsSmartRoutingGlossaryHits = !supportsGlossary
+            && smartRoutingEligible
+            && current.smartRouting?.mode !== 'thinking-only'
+            && Boolean(current.smartRouting?.deepService);
+        const matchedGlossaryTerms = current.glossaryEnabled && (supportsGlossary || needsSmartRoutingGlossaryHits)
             ? resolveGlossary(current.glossaryLibraries!, {
                 text: getTranslationGlossarySourceText(message.origin),
                 sourceLanguage,
@@ -348,6 +357,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 glossaryIds: selectedGlossaryIds ? [...selectedGlossaryIds] : null,
             }).terms
             : [];
+        const glossaryTerms = supportsGlossary ? matchedGlossaryTerms : [];
         // Provider 只读取命中当前原文的词对；配置原文与域规则不会进入请求 JSON。
         current = Object.freeze({...current,
             glossaryTerms: Object.freeze(glossaryTerms.map(term => Object.freeze({...term}))),
@@ -355,17 +365,12 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 preserveCommonWebTerms: supportsGlossary && glossaryContext === 'page' && !imageInput && modelUsagePurpose(message) === 'translation',
                 glossaryIds: selectedGlossaryIds ? Object.freeze([...selectedGlossaryIds]) : null}),
         });
-        const smartRoutingEligible = current.smartRouting?.enabled === true
-            && !compositeMember
-            && !imageInput
-            && modelUsagePurpose(message) !== 'page-summary'
-            && (!serviceOverride || message.allowSmartRouting === true);
         const smartRoutingPlan = smartRoutingEligible
             ? resolveSmartRoutingPlan({
                 config: current,
                 primaryService: selectedService,
                 origin: message.origin,
-                glossaryHitCount: glossaryTerms.length,
+                glossaryHitCount: matchedGlossaryTerms.length,
                 hasDiscourseContext: Boolean(typeof message.discourseContext === 'string' && message.discourseContext.trim()),
                 modelOverride: message.modelOverride,
                 baseThinking: message.thinkingOverride,

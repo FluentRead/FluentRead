@@ -174,10 +174,12 @@ export function startOffscreenApp(): void {
             ),
             prepare: (request) => downloads.track(
                 LOCAL_TTS_DOWNLOAD_ID,
-                report => prepareLocalTtsModel(request.keepWarm === true, report, undefined, {
-                    ...(request.preference ? {preference: request.preference} : {}),
-                    ...(request.customMirrorUrl ? {customMirrorUrl: request.customMirrorUrl} : {}),
-                }),
+                report => (request.preference || request.customMirrorUrl
+                    ? prepareLocalTtsModel(request.keepWarm === true, report, undefined, {
+                        ...(request.preference ? {preference: request.preference} : {}),
+                        ...(request.customMirrorUrl ? {customMirrorUrl: request.customMirrorUrl} : {}),
+                    })
+                    : prepareLocalTtsModel(request.keepWarm === true, report)),
             ),
             status: getLocalTtsModelStatus,
             removeModel: async () => { await removeLocalTtsModel(); },

@@ -266,4 +266,60 @@ describe('Vue Shadow UI 平台适配器', () => {
     options.onRemove(mounted);
     expect(app.unmount).toHaveBeenCalledOnce();
   });
+
+  it('在支持 constructable CSSStyleSheet 时复用单一共享令牌样式表，并在 shadow 缺少 adoptedStyleSheets 时优雅降级', async () => {
+    const replaceSyncSpy = vi.fn();
+    class FakeCSSStyleSheet {
+      cssText = '';
+      replaceSync(text: string) {
+        this.cssText = text;
+        replaceSyncSpy(text);
+      }
+    }
+    vi.stubGlobal('CSSStyleSheet', FakeCSSStyleSheet);
+    const existingSheet = new FakeCSSStyleSheet();
+    const shadowA = {adoptedStyleSheets: [existingSheet]};
+    const shadowB = {adoptedStyleSheets: [] as FakeCSSStyleSheet[]};
+    const fixtureA = {...shadowUi(), shadow: shadowA};
+    const fixtureB = {...shadowUi(), shadow: shadowB};
+    mocks.createShadowRootUi
+      .mockResolvedValueOnce({...fixtureA.ui, shadow: shadowA})
+      .mockResolvedValueOnce({...fixtureB.ui, shadow: shadowB});
+
+    await createVueShadowUi({} as never, {
+      name: 'sheet-a', hostId: 'sheet-a', component: {}, css: '.a{color:red}',
+    });
+    await createVueShadowUi({} as never, {
+      name: 'sheet-b', hostId: 'sheet-b', component: {}, viewport: true,
+    });
+
+    // 共享令牌表仅构造并解析一次，并按引用在多个 ShadowRoot 间复用
+    expect(replaceSyncSpy).toHaveBeenCalledTimes(1);
+    expect(replaceSyncSpy.mock.calls[0][0]).toContain('--fr-color-brand: #ef4776;');
+    expect(replaceSyncSpy.mock.calls[0][0]).toContain('@layer fr-t');
+    expect(shadowA.adoptedStyleSheets).toHaveLength(2);
+    expect(shadowB.adoptedStyleSheets).toHaveLength(1);
+    expect(shadowA.adoptedStyleSheets[0]).toBe(shadowB.adoptedStyleSheets[0]);
+    expect(shadowA.adoptedStyleSheets[1]).toBe(existingSheet);
+
+    // 不再把 5KB shadow-tokens.css 重复拼接到每个 ShadowRoot 的内联 css 中
+    const [, optionsA] = mocks.createShadowRootUi.mock.calls[0];
+    const [, optionsB] = mocks.createShadowRootUi.mock.calls[1];
+    expect(optionsA.css).not.toContain('--fr-color-brand: #ef4776;');
+    expect(optionsA.css).toContain('.a{color:red}');
+    expect(optionsB.css).not.toContain('--fr-color-brand: #ef4776;');
+    expect(optionsB.css).toContain('position:fixed!important;');
+
+    // 当全局存在 CSSStyleSheet 但 shadow 缺少 adoptedStyleSheets 时，降级为前置 <style> 注入
+    const {document} = parseHTML('<html><head></head><body></body></html>');
+    vi.stubGlobal('document', document);
+    const prepend = vi.fn();
+    mocks.createShadowRootUi
+      .mockResolvedValueOnce({...shadowUi().ui, shadow: {prepend}})
+      .mockResolvedValueOnce({...shadowUi().ui, shadow: undefined});
+    await createVueShadowUi({} as never, {name: 'fallback-style', hostId: 'fallback-style', component: {}});
+    expect(prepend).toHaveBeenCalledOnce();
+    expect(prepend.mock.calls[0][0].textContent).toContain('--fr-color-brand: #ef4776;');
+    await createVueShadowUi({} as never, {name: 'no-shadow', hostId: 'no-shadow', component: {}});
+  });
 });

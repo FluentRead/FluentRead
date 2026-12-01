@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/handlers/edgeAiHub.ts
  * 文件职责：为统一端侧 AI 资源中心提供受信任扩展页面专用的后台消息处理器，并适配五大本地引擎与离屏硬件/存储查询端口。
- * 主要内容：导出 createEdgeAiHubBackgroundHandlers、createEdgeAiHubOffscreenAdapters 与 createBrowserEdgeAiHubHandlers，严格校验设置页/弹窗扩展来源后处理快照查询、镜像测速、模型下载/暂停/取消/移除及一键空闲清理，绝不盲目清空共享 transformers-cache。
+ * 主要内容：导出 createEdgeAiHubBackgroundHandlers、createEdgeAiHubOffscreenAdapters 与 createBrowserEdgeAiHubHandlers，严格校验设置页/弹窗扩展来源后处理快照查询、镜像测速、模型下载/暂停/取消/移除及一键空闲清理（localAsr 合并单次批量存储读取、informationHighlight 并发查询状态），绝不盲目清空共享 transformers-cache。
  * 模块边界：本文件位于 app/background 组合层，负责消息准入与跨引擎端口适配；镜像排序与存储配额规则归 core/edge-ai，应用编排归 services/edge-ai/resourceHub，具体推理与缓存实现归各 feature/offscreen。
  */
 
@@ -60,7 +60,7 @@ export interface EdgeAiHubMessageContext {
 }
 
 export interface EdgeAiHubStoragePort {
-    get(key: string): Promise<Record<string, unknown>>;
+    get(key: string | string[]): Promise<Record<string, unknown>>;
     set(value: Record<string, unknown>): Promise<void>;
 }
 
@@ -380,13 +380,14 @@ export function createEdgeAiHubOffscreenAdapters(
             },
             localAsr: {
                 async list() {
-                    const stored = await ports.storage.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
+                    const progressKeys = VIDEO_LOCAL_TRANSCRIPTION_MODELS.map(model => downloadProgressKey(videoModelDownloadId(model.value)));
+                    const stored = await ports.storage.get([VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY, ...progressKeys]);
                     const cached = await readVideoCache(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]);
                     const readySet = new Set(cached.models);
-                    return Promise.all(VIDEO_LOCAL_TRANSCRIPTION_MODELS.map(async (model): Promise<EdgeModelInventoryItem> => {
+                    return VIDEO_LOCAL_TRANSCRIPTION_MODELS.map((model, index): EdgeModelInventoryItem => {
                         const downloaded = readySet.has(model.value);
                         const defaultTotalBytes = getVideoLocalTranscriptionDownloadBytes(model.value);
-                        const progress = !downloaded ? await readDownloadProgress(videoModelDownloadId(model.value)) : undefined;
+                        const progress = !downloaded ? normalizeDownloadProgress(stored[progressKeys[index]!]) : undefined;
                         const downloading = !downloaded && (asrPreparing.has(model.value) || progress !== undefined);
                         const totalBytes = progress && progress.total > 0 ? progress.total : defaultTotalBytes;
                         return {
@@ -403,7 +404,7 @@ export function createEdgeAiHubOffscreenAdapters(
                             canRemove: true,
                             sharedCache: true,
                         };
-                    }));
+                    });
                 },
                 async prepare(modelId, options) {
                     asrPreparing.add(modelId);
@@ -436,8 +437,7 @@ export function createEdgeAiHubOffscreenAdapters(
             },
             informationHighlight: {
                 async list() {
-                    const items: EdgeModelInventoryItem[] = [];
-                    for (const model of INFORMATION_HIGHLIGHT_MODELS) {
+                    return Promise.all(INFORMATION_HIGHLIGHT_MODELS.map(async (model): Promise<EdgeModelInventoryItem> => {
                         const response = await ports.offscreen.send<{
                             success?: boolean;
                             status?: {
@@ -453,7 +453,7 @@ export function createEdgeAiHubOffscreenAdapters(
                         }, {timeoutMs: 20_000});
                         const status = response?.success ? response.status : undefined;
                         const downloaded = Boolean(status?.downloaded);
-                        items.push({
+                        return {
                             id: `information-highlight:${model.id}`,
                             engine: 'information-highlight',
                             modelId: model.id,
@@ -466,9 +466,8 @@ export function createEdgeAiHubOffscreenAdapters(
                             canCancel: false,
                             canRemove: true,
                             ...(status?.errorCode ? {error: status.errorCode} : {}),
-                        });
-                    }
-                    return items;
+                        };
+                    }));
                 },
                 async prepare(modelId) {
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({

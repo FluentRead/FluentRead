@@ -36,6 +36,7 @@ import {
     getTranslationRequestControl,
     isPrivacyImageInputAllowed,
     isUnchangedTranslationResultAllowed,
+    seedSnapshotGlossaryEntries,
 } from './requestSnapshot';
 import {
     DEFAULT_PROVIDER_TIMEOUT_MS,
@@ -55,7 +56,7 @@ import {preparePrivacyRequest} from './privacyProtection';
 import {escapePageContextDelimiters} from '@/src/core/translation/prompts';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 import {buildPageSummaryReference} from '@/src/core/translation/pageSummaryReference';
-import {createGlossaryRevisionMemoizer, resolveGlossary} from '@/src/core/glossary';
+import {createGlossaryRevisionMemoizer, resolveGlossaryEntries} from '@/src/core/glossary';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
@@ -319,9 +320,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             sourceLanguage: message.sourceLanguage?.trim() || current.from,
             targetLanguage: message.targetLanguage?.trim() || current.to,
         });
-        const supportsGlossary = supportsTranslationGlossary(
-            selectedService, getSelectedModel(current, selectedService, message.modelOverride), deps.serviceTypes,
-        );
+        const supportsGlossary = supportsTranslationGlossary(selectedService, selectedModel, deps.serviceTypes);
         if (supportsGlossary && message.glossaryRevision !== undefined
             && message.glossaryRevision !== readGlossaryRevision(current.glossaryLibraries, current.glossaryEnabled)) {
             throw new GlossaryRevisionChangedError();
@@ -348,8 +347,8 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             && smartRoutingEligible
             && current.smartRouting?.mode !== 'thinking-only'
             && Boolean(current.smartRouting?.deepService);
-        const matchedGlossaryTerms = current.glossaryEnabled && (supportsGlossary || needsSmartRoutingGlossaryHits)
-            ? resolveGlossary(current.glossaryLibraries!, {
+        const resolvedGlossaryEntries = current.glossaryEnabled && (supportsGlossary || needsSmartRoutingGlossaryHits)
+            ? resolveGlossaryEntries(current.glossaryLibraries!, {
                 text: getTranslationGlossarySourceText(message.origin),
                 sourceLanguage,
                 targetLanguage,
@@ -357,6 +356,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 glossaryIds: selectedGlossaryIds ? [...selectedGlossaryIds] : null,
             }).terms
             : [];
+        const matchedGlossaryTerms = resolvedGlossaryEntries.map(({source, target}) => ({source, target: target || source}));
         const glossaryTerms = supportsGlossary ? matchedGlossaryTerms : [];
         // Provider 只读取命中当前原文的词对；配置原文与域规则不会进入请求 JSON。
         current = Object.freeze({...current,
@@ -365,6 +365,9 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 preserveCommonWebTerms: supportsGlossary && glossaryContext === 'page' && !imageInput && modelUsagePurpose(message) === 'translation',
                 glossaryIds: selectedGlossaryIds ? Object.freeze([...selectedGlossaryIds]) : null}),
         });
+        if (supportsGlossary && resolvedGlossaryEntries.length) {
+            seedSnapshotGlossaryEntries(current, message.origin, resolvedGlossaryEntries);
+        }
         const smartRoutingPlan = smartRoutingEligible
             ? resolveSmartRoutingPlan({
                 config: current,
@@ -374,7 +377,11 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 hasDiscourseContext: Boolean(typeof message.discourseContext === 'string' && message.discourseContext.trim()),
                 modelOverride: message.modelOverride,
                 baseThinking: message.thinkingOverride,
-                resolveSelectedModel: (service, modelOverride) => getSelectedModel(current, service, modelOverride),
+                resolveSelectedModel: (service, modelOverride) => (
+                    service === selectedService && modelOverride === message.modelOverride
+                        ? selectedModel
+                        : getSelectedModel(current, service, modelOverride)
+                ),
                 isServiceSupported: (service) => deps.serviceTypes.machine.has(service) || deps.serviceTypes.isAI(service),
                 getMissingCredentialMessage: (service, cfg) => deps.getMissingCredentialMessage(service, cfg),
             })
@@ -503,7 +510,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 : (message.thinkingOverride ?? resolveModelThinkingPreference(
                     current.modelThinking,
                     selectedService,
-                    getSelectedModel(current, selectedService, message.modelOverride),
+                    selectedModel,
                 )),
             abortSignal: requestControl?.signal,
             ownershipKey: requestControl?.ownershipKey,

@@ -17,7 +17,7 @@ import {createDocumentSegmentTranslator} from '@/src/features/document-translati
 import {acquirePdfDocument, renderPdfReadingPages, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageImage} from '@/src/features/document-translation/ui/pdfPreview';
 import type {PdfPageRecognition, PdfPageRecognitionInput, PdfRegionRecognition} from '@/src/features/document-translation/services/pdfOcr';
 import {config, configReady} from '@/src/services/config/store';
-import {resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
+import {isReadingMemoryEnabled, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
 import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
 import type {
@@ -39,6 +39,7 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
     getRequestTimeout: (service, batch) => getTranslationTimeout(service, undefined, batch),
     supportsBatch: (service) => service === services.freeTranslation || supportsNativeTranslationBatch(service),
     supportsAIMultiSegment: (service, model) => servicesType.isUseAIContext(service, model),
+    isPersonalCorrectionsEnabled: () => isReadingMemoryEnabled(config),
     lookupPersonalCorrections: async (queries, signal) => {
         const lookups = await resolvePersonalCorrectionBatch(queries, {signal});
         return lookups.map(item => item?.exact ? {translation: item.exact.translation} : undefined);

@@ -35,9 +35,12 @@ export class PersonalCorrectionService {
         snapshot.undo = snapshot.undo.slice(-PERSONAL_CORRECTION_UNDO_LIMIT);
         return token;
     }
-    async lookup(query: CorrectionQuery) {return lookupPersonalCorrection((await this.store.read()).value.state, query);}
-    async lookupBatch(queries: readonly CorrectionQuery[]) {return lookupPersonalCorrectionBatch((await this.store.read()).value.state, queries);}
-    async list() {return (await this.store.read()).value.state;}
+    private async readForQuery(): Promise<PersonalCorrectionSnapshot> {
+        return this.store.readCached ? this.store.readCached() : (await this.store.read()).value;
+    }
+    async lookup(query: CorrectionQuery) {return lookupPersonalCorrection((await this.readForQuery()).state, query);}
+    async lookupBatch(queries: readonly CorrectionQuery[]) {return lookupPersonalCorrectionBatch((await this.readForQuery()).state, queries);}
+    async list() {return (await this.readForQuery()).state;}
     async save(value: PersonalCorrectionInput): Promise<PersonalCorrectionSaveResult> {
         const input = validateCorrectionInput(value);
         return this.mutate(snapshot => {

@@ -887,7 +887,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
         const onConfig = mocks.subscribeConfig.mock.calls[0][0];
         mocks.config.vocabularyReencounterEnabled = true;
         onConfig(mocks.config);
-        expect(mocks.mountReencounter).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(mocks.mountReencounter).toHaveBeenCalledOnce());
         const signal = mocks.mountReencounter.mock.calls[0][1] as AbortSignal;
         transition(page, 'pagehide', true);
         expect(signal.aborted).toBe(true);

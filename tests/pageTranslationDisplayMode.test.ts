@@ -1,9 +1,12 @@
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
-const corrections = vi.hoisted(() => ({lookup: vi.fn()}));
+const corrections = vi.hoisted(() => {
+    const lookup = vi.fn();
+    return {lookup, lookupBatch: vi.fn((queries: readonly unknown[]) => Promise.all(queries.map(item => lookup(item))))};
+});
 vi.mock('@/src/services/config/store', () => ({config: {style: 0, to: 'zh-Hans', display: 1, on: true, personalCorrectionsEnabled: true}}));
-vi.mock('@/src/services/personal-corrections/public', () => ({personalCorrections: {lookup: corrections.lookup}}));
+vi.mock('@/src/services/personal-corrections/public', () => ({personalCorrections: {lookup: corrections.lookup, lookupBatch: corrections.lookupBatch}}));
 vi.mock('@/src/core/config/catalog', () => ({options: {styles: []}}));
 import {applyTranslationsToSnapshot, collectLiveTranslationTextSlots, createTranslationSourceSnapshot,
     getCurrentTranslationCore} from '@/src/core/translation/public';

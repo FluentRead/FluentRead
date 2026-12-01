@@ -1,9 +1,16 @@
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-const fixture = vi.hoisted(() => ({lookup: vi.fn(), states: new Map<HTMLElement, any>(),
-    config: {on: true, personalCorrectionsEnabled: true}, artifact: true, source: true, refresh: vi.fn(), restore: vi.fn(), set: vi.fn(), indexedOwners: vi.fn(), stateListeners: new Set<(...args: any[]) => void>()}));
+const fixture = vi.hoisted(() => {
+    const lookup = vi.fn();
+    return {
+        lookup,
+        lookupBatch: vi.fn((queries: readonly unknown[]) => Promise.all(queries.map(item => lookup(item)))),
+        states: new Map<HTMLElement, any>(),
+        config: {on: true, personalCorrectionsEnabled: true}, artifact: true, source: true, refresh: vi.fn(), restore: vi.fn(), set: vi.fn(), indexedOwners: vi.fn(), stateListeners: new Set<(...args: any[]) => void>(),
+    };
+});
 vi.mock('@/src/services/config/store', () => ({config: fixture.config}));
-vi.mock('@/src/services/personal-corrections/public', () => ({personalCorrections: {lookup: fixture.lookup}}));
+vi.mock('@/src/services/personal-corrections/public', () => ({personalCorrections: {lookup: fixture.lookup, lookupBatch: fixture.lookupBatch}}));
 vi.mock('@/src/features/full-page-translation/content/state', () => ({
     getTranslationState: (node: HTMLElement) => fixture.states.get(node), setBilingualContent: fixture.set,
     getTranslationOwnersWithin: (root: Node) => [...fixture.states.keys()].filter(node => {
@@ -130,23 +137,32 @@ describe('个人校订的网页所有权端口', () => {
     it.each(['new-refresh', 'disable', 'ordinary-failure'] as const)(
         '校订刷新遇到失败时按 %s 的所有权决定是否继续读取', async scenario => {
             const first = pair(true, 'saved');
-            const secondNode = first.node.cloneNode(true) as HTMLElement;
-            document.body.append(secondNode);
-            const secondContent = secondNode.querySelector<HTMLElement>('.fluent-read-bilingual-content')!;
-            const secondState = {...first.state, bilingualContent: secondContent,
-                bilingualReplay: {...first.state.bilingualReplay, translations: [...first.state.bilingualReplay.translations]}};
-            fixture.states.set(secondNode, secondState);
-            registerPersonalCorrectionResult(secondNode, secondState as any, {...first.snapshot});
+            const container = document.createElement('div');
+            document.body.append(container);
+            for (let index = 0; index < 64; index += 1) {
+                const clone = first.node.cloneNode(true) as HTMLElement;
+                container.append(clone);
+                const cloneContent = clone.querySelector<HTMLElement>('.fluent-read-bilingual-content')!;
+                const cloneState = {...first.state, bilingualContent: cloneContent,
+                    bilingualReplay: {...first.state.bilingualReplay, translations: [...first.state.bilingualReplay.translations]}};
+                fixture.states.set(clone, cloneState);
+                registerPersonalCorrectionResult(clone, cloneState as any, {...first.snapshot});
+            }
+            fixture.lookupBatch.mockClear();
             let rejectOld!: (reason: unknown) => void;
-            fixture.lookup.mockReturnValueOnce(new Promise((_resolve, reject) => {rejectOld = reject;}));
+            fixture.lookupBatch.mockReturnValueOnce(new Promise((_resolve, reject) => {rejectOld = reject;}));
             const oldRefresh = refreshVisiblePersonalCorrections();
-            expect(fixture.lookup).toHaveBeenCalledTimes(1);
+            expect(fixture.lookupBatch).toHaveBeenCalledTimes(1);
+            expect(fixture.lookupBatch.mock.calls[0]![0]).toHaveLength(64);
             if (scenario === 'new-refresh') await refreshVisiblePersonalCorrections();
             if (scenario === 'disable') disableVisiblePersonalCorrections();
-            const callsBeforeReject = fixture.lookup.mock.calls.length;
+            const callsBeforeReject = fixture.lookupBatch.mock.calls.length;
             rejectOld(new Error('lookup unavailable'));
             await oldRefresh;
-            expect(fixture.lookup).toHaveBeenCalledTimes(callsBeforeReject + (scenario === 'ordinary-failure' ? 1 : 0));
+            expect(fixture.lookupBatch).toHaveBeenCalledTimes(callsBeforeReject + (scenario === 'ordinary-failure' ? 1 : 0));
+            if (scenario === 'ordinary-failure') {
+                expect(fixture.lookupBatch.mock.calls.at(-1)![0]).toHaveLength(1);
+            }
         });
     it('主动开启后按原请求语言校订现有服务译文，准备编辑对不查询记忆或改译文', () => {
         fixture.config.personalCorrectionsEnabled = false; const {content, state} = pair();

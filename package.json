@@ -65,7 +65,7 @@
     "test:selection-triggers": "node scripts/testing/run-resource-safe.mjs -- node scripts/run-selection-trigger-test.cjs",
     "test:pdf-selection": "node scripts/testing/run-resource-safe.mjs -- node scripts/run-pdf-selection-test.cjs",
     "test:translation-sites": "node scripts/testing/run-resource-safe.mjs -- node scripts/run-site-translation-matrix.cjs",
-    "test:sites:core": "node scripts/testing/run-resource-safe.mjs -- vitest run tests/coreSiteQualityBaseline.test.ts tests/coreSiteVisualChecks.test.ts --reporter=dot",
+    "test:sites:core": "node scripts/testing/run-resource-safe.mjs -- vitest run tests/coreSiteQualityBaseline.test.ts tests/coreSiteVisualChecks.test.ts tests/xModernSiteAdaptationRegression.test.ts tests/xProtectedChrome.test.ts tests/githubIssueMetadataRules.test.ts tests/translationGitHubTaskList.test.ts tests/arxivPaperPdf.test.ts --reporter=dot",
     "test:sites:core:visual": "node scripts/testing/run-resource-safe.mjs -- node scripts/run-core-site-visual-baseline.cjs",
     "test:video:learning": "node scripts/testing/run-resource-safe.mjs -- vitest run --config tests/config/vitest.video-learning.config.ts",
     "test:video:fixture": "node scripts/testing/run-resource-safe.mjs -- node scripts/run-video-subtitle-fixture-test.cjs",
@@ -158,7 +158,8 @@
     "vue": "^3.5.45",
     "vue-tsc": "3.3.13",
     "web-ext-run": "0.2.4",
-    "wxt": "^0.21.5"
+    "wxt": "^0.21.5",
+    "zod": "4.6.7"
   },
   "packageManager": "pnpm@12.18.0+sha512.9d7882d5dc82147ecfc4e062aa34834e0ad0296710a1837a1115ae012127d36b7109e321ac1598a1dd0a65597681b1e99917e12ed0d749eae91187943363beb3"
 }

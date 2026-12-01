@@ -225,7 +225,7 @@ function countInlinePropertyAssignments(path: string): number {
     const sourceFile = parseScriptAst(path, readSource(projectPath(path)));
     let count = 0;
     const visit = (node: ts.Node) => {
-        if (ts.isPropertyAssignment(node)) count += 1;
+        if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) count += 1;
         ts.forEachChild(node, visit);
     };
     visit(sourceFile);

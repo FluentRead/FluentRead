@@ -25,6 +25,35 @@ function extensionManifest(manifestVersion, version = productVersion) {
         background: manifestVersion === 3 ? {service_worker: 'background.js'} : {scripts: ['background.js']}};
 }
 
+function thunderbirdManifest(version = productVersion) {
+    return {
+        ...extensionManifest(2, version),
+        permissions: ['storage', 'messagesModify', 'messagesRead'],
+        browser_specific_settings: {
+            gecko: {id: '{a3fb7e32-c9a3-4211-90e0-197710bae017}', strict_min_version: '140.0'},
+        },
+        message_display_action: {
+            default_title: 'FluentRead',
+            default_icon: {'16': 'icon/16.png', '32': 'icon/32.png'},
+        },
+    };
+}
+
+function zoteroManifestFixture(version = '3.1.4') {
+    return {
+        manifest_version: 2,
+        version,
+        applications: {
+            zotero: {
+                id: 'fluentread@fixture',
+                strict_min_version: '7.0',
+                strict_max_version: '10.*',
+                update_url: 'https://raw.githubusercontent.com/FluentRead/FluentRead/main/integrations/zotero/updates.json',
+            },
+        },
+    };
+}
+
 async function zip(root, path, files) {
     const archive = new JSZip();
     for (const [name, content] of Object.entries(files)) {
@@ -37,21 +66,38 @@ async function fixture(t) {
     const root = await mkdtemp(join(tmpdir(), 'fluentread-release-bundle-'));
     t.after(() => rm(root, {recursive: true, force: true}));
     await write(root, 'package.json', {version: productVersion, userscriptVersion});
-    for (const target of ['chrome', 'edge', 'firefox', 'thunderbird']) {
-        await zip(root, `.output/${prefix}-${target}.${target === 'thunderbird' ? 'xpi' : 'zip'}`, {
+    for (const target of ['chrome', 'edge', 'firefox']) {
+        await zip(root, `.output/${prefix}-${target}.zip`, {
             'manifest.json': extensionManifest(['chrome', 'edge'].includes(target) ? 3 : 2),
             'background.js': `console.log('${target}');`,
         });
     }
+    await zip(root, `.output/${prefix}-thunderbird.xpi`, {
+        'manifest.json': thunderbirdManifest(),
+        'background.js': "console.log('thunderbird');",
+        'content-scripts/content.js': 'import("./chunks/content.esm.js");',
+        'content-scripts/chunks/content.esm.js': 'export {};',
+        'content-scripts/content.css': '.fr{}',
+        'icon/16.png': 'png16',
+        'icon/32.png': 'png32',
+    });
     await zip(root, `.output/${prefix}-sources.zip`, {
         'package.json': {version: productVersion, userscriptVersion},
         '.nvmrc': '22.23.4', 'pnpm-lock.yaml': 'lockfileVersion: 9.0', 'pnpm-workspace.yaml': 'overrides: {}',
         'scripts/patches/ppu-paddle-ocr@6.6.0.patch': 'patch fixture', 'wxt.config.ts': 'export default {}',
     });
-    const zoteroManifest = {version: '3.1.4', applications: {zotero: {id: 'fluentread@fixture'}}};
+    const zoteroManifest = zoteroManifestFixture();
     await write(root, 'integrations/zotero/manifest.json', zoteroManifest);
     await zip(root, 'integrations/zotero/dist/fluentread-zotero.xpi', {
-        'manifest.json': zoteroManifest, 'bootstrap.js': 'function startup() {}',
+        'manifest.json': zoteroManifest,
+        'bootstrap.js': 'function startup() {}',
+        'content/native.js': 'globalThis.FluentReadZotero = {};',
+        'content/workspace.js': 'console.log("workspace");',
+        'content/workspace.html': '<!doctype html><script src="workspace.js"></script>',
+        'content/workspace.css': 'body{}',
+        'content/pdfjs/pdf.worker.min.mjs': '/* worker */',
+        'LICENSE': 'GPL-3.0',
+        'THIRD-PARTY-NOTICES.md': '# Notices',
     });
     const obsidianManifest = {id: 'fluentread-translation', version: '0.0.1'};
     await write(root, 'integrations/obsidian/manifest.json', obsidianManifest);
@@ -182,7 +228,7 @@ test('optional Greasy Fork source and additional resources keep installable scri
 });
 
 test('stale product, source, plugin and userscript versions fail before writing a target fragment', async t => {
-    for (const target of ['chrome', 'firefox', 'zotero', 'obsidian', 'userscript', 'safari']) {
+    for (const target of ['chrome', 'firefox', 'thunderbird', 'zotero', 'obsidian', 'userscript', 'safari']) {
         await t.test(target, async subtest => {
             const root = await fixture(subtest);
             if (target === 'chrome') await zip(root, `.output/${prefix}-chrome.zip`, {
@@ -191,14 +237,67 @@ test('stale product, source, plugin and userscript versions fail before writing 
             else if (target === 'firefox') await zip(root, `.output/${prefix}-sources.zip`, {
                 'package.json': {version: '0.0.39'}, 'pnpm-lock.yaml': 'lock', 'wxt.config.ts': 'config',
             });
+            else if (target === 'thunderbird') await zip(root, `.output/${prefix}-thunderbird.xpi`, {
+                'manifest.json': thunderbirdManifest('0.0.39'), 'background.js': 'stale();',
+                'content-scripts/content.js': 'x', 'content-scripts/chunks/content.esm.js': 'x', 'content-scripts/content.css': 'x',
+                'icon/16.png': 'x', 'icon/32.png': 'x',
+            });
             else if (target === 'zotero') await write(root, 'integrations/zotero/manifest.json',
-                {version: '3.1.5', applications: {zotero: {id: 'fluentread@fixture'}}});
+                zoteroManifestFixture('3.1.5'));
             else if (target === 'obsidian') await write(root, 'integrations/obsidian/dist/manifest.json',
                 {id: 'fluentread-translation', version: '0.0.2'});
             else if (target === 'userscript') await write(root, '.output/userscript/fluent-read.user.js', userscript('2.0.1'));
             else await write(root, '.output/safari-mv2/manifest.json', extensionManifest(2, '0.0.39'));
             await assert.rejects(bundleRelease({root, targets: [target]}), /version/u);
             await assert.rejects(readFile(join(root, 'reports/release/fragments', `${target}.json`)), {code: 'ENOENT'});
+        });
+    }
+});
+
+test('thunderbird and zotero XPI contracts reject wrong IDs, leaked browser fields and missing payloads', async t => {
+    for (const scenario of ['wrong-gecko-id', 'leaked-sidebar', 'missing-messages-read', 'missing-content-esm', 'missing-action-icon']) {
+        await t.test(`thunderbird:${scenario}`, async subtest => {
+            const root = await fixture(subtest);
+            const manifest = thunderbirdManifest();
+            const files = {
+                'manifest.json': manifest,
+                'background.js': 'tb();',
+                'content-scripts/content.js': 'x',
+                'content-scripts/chunks/content.esm.js': 'x',
+                'content-scripts/content.css': 'x',
+                'icon/16.png': 'x',
+                'icon/32.png': 'x',
+            };
+            if (scenario === 'wrong-gecko-id') manifest.browser_specific_settings.gecko.id = '{3096bd53-3bda-4556-b076-ebf47442a5c1}';
+            else if (scenario === 'leaked-sidebar') manifest.sidebar_action = {default_panel: 'sidepanel.html'};
+            else if (scenario === 'missing-messages-read') manifest.permissions = ['storage', 'messagesModify'];
+            else if (scenario === 'missing-content-esm') delete files['content-scripts/chunks/content.esm.js'];
+            else if (scenario === 'missing-action-icon') delete files['icon/32.png'];
+            await zip(root, `.output/${prefix}-thunderbird.xpi`, files);
+            await assert.rejects(bundleRelease({root, targets: ['thunderbird']}));
+        });
+    }
+    for (const scenario of ['wrong-manifest-version', 'missing-workspace', 'missing-worker', 'http-update-url']) {
+        await t.test(`zotero:${scenario}`, async subtest => {
+            const root = await fixture(subtest);
+            const manifest = zoteroManifestFixture();
+            const files = {
+                'manifest.json': manifest,
+                'bootstrap.js': 'function startup() {}',
+                'content/native.js': 'x',
+                'content/workspace.js': 'x',
+                'content/workspace.html': 'x',
+                'content/workspace.css': 'x',
+                'content/pdfjs/pdf.worker.min.mjs': 'x',
+                'LICENSE': 'GPL-3.0',
+                'THIRD-PARTY-NOTICES.md': 'notices',
+            };
+            if (scenario === 'wrong-manifest-version') manifest.manifest_version = 3;
+            else if (scenario === 'missing-workspace') delete files['content/workspace.js'];
+            else if (scenario === 'missing-worker') delete files['content/pdfjs/pdf.worker.min.mjs'];
+            else if (scenario === 'http-update-url') manifest.applications.zotero.update_url = 'http://example.com/updates.json';
+            await zip(root, 'integrations/zotero/dist/fluentread-zotero.xpi', files);
+            await assert.rejects(bundleRelease({root, targets: ['zotero']}));
         });
     }
 });

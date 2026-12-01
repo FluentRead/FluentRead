@@ -31,6 +31,13 @@ export interface PopupPagePorts {
   thunderbird: boolean
 }
 
+const THUNDERBIRD_MAIL_URL_PATTERN = /^(?:about:(?:3pane|message)$|(?:imap|mailbox|imap-message|mailbox-message|news|snews|nntp):)/iu
+
+function isSupportedTargetUrl(url: string, thunderbird: boolean): boolean {
+  if (url === '' || /^(?:https?|file):/u.test(url)) return true
+  return thunderbird && THUNDERBIRD_MAIL_URL_PATTERN.test(url)
+}
+
 export function createPopupPageActions(ports: PopupPagePorts) {
   const {state} = ports
   let revision = 0, readSequence = 0, stateSequence = 0, operation: symbol | null = null
@@ -119,10 +126,13 @@ export function createPopupPageActions(ports: PopupPagePorts) {
       acceptStatus(response)
       success(response)
     } catch (error) {if (task.current() && (responseVersion === undefined || action === 'section' || responseVersion === stateSequence)) {
-      ports.notice(failure, 'error')
       const diagnostic = diagnoseFailure(error, {online: typeof navigator === 'undefined' ? undefined : navigator.onLine})
-      ports.onFailure?.(diagnostic.code !== 'source-closed' && responseVersion !== undefined && state.url !== '' && !/^(https?|file):/u.test(state.url)
-        ? diagnoseFailure(undefined, {reason: 'unsupported-page'}) : diagnostic)
+      const effectiveDiagnostic = diagnostic.code !== 'source-closed' && responseVersion !== undefined && !isSupportedTargetUrl(state.url, ports.thunderbird)
+        ? diagnoseFailure(undefined, {reason: 'unsupported-page'}) : diagnostic
+      if (!ports.thunderbird || action === 'section' || effectiveDiagnostic.code === 'page-unavailable') {
+        ports.notice(failure, 'error')
+      }
+      ports.onFailure?.(effectiveDiagnostic)
     }}
     finally {task.finish()}
   }
@@ -130,7 +140,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (!ports.active() || state.busy || !ports.config().on || disabled()) return
     const action = state.translated ? 'restore' : 'fullPage'
     return translate(action, response => {state.translated = typeof response.isTranslated === 'boolean' ? response.isTranslated : action === 'fullPage'},
-      ports.thunderbird ? '请先打开一封邮件，然后重试翻译' : '当前页面暂不支持翻译，请刷新后重试', true)
+      ports.thunderbird ? ports.translate('diagnostics.thunderbird.openEmailFirst') : '当前页面暂不支持翻译，请刷新后重试', true)
   }
   async function retry() {
     if (!ports.active() || state.busy || state.savingRule) return
@@ -224,7 +234,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     })
   }
   function receiveStatus(tabId: number | undefined, url: string | undefined, response: {isTranslated?: unknown; documentToken?: unknown; toolbarStatus?: unknown}) {
-    if (!ports.active() || !ports.config().on || disabled() || state.savingRule || tabId !== state.tabId || (url !== undefined && url !== state.url)) return
+    if (!ports.active() || !ports.config().on || disabled() || state.savingRule || tabId !== state.tabId || (!ports.thunderbird && url !== undefined && url !== state.url)) return
     const incomingToken = tokenOf(response)
     if (!incomingToken) return
     if (!documentToken || incomingToken !== documentToken) {probeCurrentDocument(incomingToken, response);return}

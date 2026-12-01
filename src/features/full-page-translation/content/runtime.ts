@@ -767,6 +767,7 @@ export async function translateTarget(candidate: TranslationCandidate, displayMo
             forceFailedRequest,
             candidate.scope,
             () => getTranslationState(node) === attempt.state ? attempt.state.spinner : undefined,
+            getTranslationStateProtectionBoundary(node, attempt.state),
         ), signal)
             .finally(() => { signal.removeEventListener('abort', cancelQueuedRequest); });
         return {attempt, releaseRequestSession, request};

@@ -1261,6 +1261,18 @@ describe('学习面板韧性、快捷键与共享读音会话', () => {
     expect(badges[0].classList.contains('is-due')).toBe(true);
     expect(badges[1].classList.contains('is-due')).toBe(false);
 
+    // MEDIUM #9: toggling config.personalCorrectionsEnabled and config.vocabularyReencounterEnabled via subscribeConfig reacts immediately
+    config.personalCorrectionsEnabled = false;
+    config.vocabularyReencounterEnabled = false;
+    subscription();
+    await flush();
+    expect(host.querySelector('[data-learning-saved-terms]')).toBeNull();
+    config.personalCorrectionsEnabled = true;
+    config.vocabularyReencounterEnabled = true;
+    subscription();
+    await flush();
+    expect(host.querySelectorAll('[data-saved-term-id]')).toHaveLength(2);
+
     // 2. Bilibili capture preserves bilibili platform & timestamps
     await state.save();
     const biliUpsert = sendRuntimeMessage.mock.calls.find(([msg]) => (msg as {action?: string}).action === 'upsert')![0] as {input: {context: {video: unknown}}};

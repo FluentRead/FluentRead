@@ -27,6 +27,7 @@ export interface DocumentTranslationOptions {
     fileName: string;
     /** 原文件摘要或当前会话文件标识；篇章状态仅属于这次任务，不持久化。 */
     materialId?: string;
+    personalCorrectionMaterialId?: string;
     pageContext?: string;
     /** 沿用现有 AI 上下文开关；默认不创建篇章状态，也不改变并发。 */
     enableAIContext?: boolean;
@@ -517,10 +518,13 @@ export function createDocumentSegmentTranslator(
                 for (const segment of pending) if (!translations[segment.id].trim() && known.has(reuseKey(segment))) commit(segment.id, known.get(reuseKey(segment))!);
             }
             // 步骤 2：调用 provider 前按规范文档材料标识批量查询个人校订；命中项直接提交并注入 user_confirmed 篇章证据。
-            if (!options.retranslateIds && gateway.lookupPersonalCorrections && options.materialId && targetLanguage) {
-                const canonicalMaterialId = /^material-[a-f0-9]{64}$/.test(options.materialId)
-                    ? options.materialId
-                    : createDocumentMaterialId(options.materialId);
+            const rawCorrectionMaterialId = 'personalCorrectionMaterialId' in options
+                ? options.personalCorrectionMaterialId
+                : options.materialId;
+            if (!options.retranslateIds && gateway.lookupPersonalCorrections && rawCorrectionMaterialId && targetLanguage) {
+                const canonicalMaterialId = /^material-[a-f0-9]{64}$/.test(rawCorrectionMaterialId)
+                    ? rawCorrectionMaterialId
+                    : createDocumentMaterialId(rawCorrectionMaterialId);
                 const lookupCandidates: DocumentSegment[] = [];
                 const lookupSeen = new Set<string>();
                 for (const segment of pending) {

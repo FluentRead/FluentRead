@@ -302,4 +302,99 @@ describe('vocabulary rich exporters: Anki Cloze TSV, Obsidian Markdown, and Zote
         expect(mdFull).toContain('My private reflection');
         expect(mdFull).toContain('Often used for fortunate discoveries.');
     });
+
+    it('guards Anki Cloze against $-patterns, delimiters, and leading # rows, escapes Markdown/BibTeX safely, handles non-finite dates, and deduplicates reserved Obsidian filenames', () => {
+        // MEDIUM #7: $-patterns, :: and }} delimiters, and leading # column-0 terms
+        const dollarEntry = makeEntry({
+            id: 'e-dollar',
+            term: 'cost $1 & $$',
+            normalizedTerm: 'cost $1 & $$',
+            contexts: [{text: 'This will cost $1 & $$ today.', capturedAt: 1_000}],
+        });
+        const delimEntry = makeEntry({
+            id: 'e-delim',
+            term: 'std::vec}}',
+            normalizedTerm: 'std::vec}}',
+            contexts: [{text: 'Use std::vec}} safely.', capturedAt: 1_000}],
+        });
+        const hashEntry = makeEntry({
+            id: 'e-hash',
+            term: '#define',
+            normalizedTerm: '#define',
+            contexts: [{text: '#define MAX 100', capturedAt: 1_000}],
+        });
+
+        const clozeTsv = buildEnhancedAnkiTsv([dollarEntry, delimEntry, hashEntry], {
+            mode: 'cloze',
+            includePrivateContext: true,
+        });
+        expect(clozeTsv).toContain('This will {{c1::cost $1 & $$}} today.');
+        expect(clozeTsv).toContain('{{c1::std: :vec} }}}');
+        expect(clozeTsv).not.toContain('{{c1::std::vec}}}}');
+        const stdTsv = buildEnhancedAnkiTsv([hashEntry]);
+        const dataLines = stdTsv.split('\n').filter(line => !line.startsWith('#separator:') && !line.startsWith('#html:') && !line.startsWith('#columns:'));
+        expect(dataLines[0].startsWith('"#define"\t')).toBe(true);
+        const hashSentenceCloze = buildEnhancedAnkiTsv([makeEntry({
+            id: 'e-hash-ctx',
+            term: 'MAX',
+            contexts: [{text: '#define MAX 100', capturedAt: 1_000}],
+        })], {mode: 'cloze', includePrivateContext: true});
+        expect(hashSentenceCloze).toContain('"#define {{c1::MAX}} 100"\t');
+
+        // MEDIUM #10: HTML escaping, newline/backtick sanitization, Windows reserved slugs, leading dots, and filename deduplication
+        const xssEntry = makeEntry({
+            id: 'e-xss',
+            term: 'CON',
+            phonetic: '/kɒn/`bad`\nline',
+            partOfSpeech: '<b>noun</b>\nextra',
+            translations: {'zh-Hans': {text: '<script>alert(1)</script>', updatedAt: 100}},
+            note: '<img src=x onerror=1>',
+            contexts: [{text: 'A <tag>CON</tag> example.', capturedAt: 100}],
+        });
+        const dup1 = makeEntry({id: 'e-dup1', term: '.Attention'});
+        const dup2 = makeEntry({id: 'e-dup2', term: 'attention'});
+        const obs = buildObsidianMarkdownBundle([xssEntry, dup1, dup2], [], {includePrivateContext: true});
+        expect(obs.notes[0].fileName).toBe('CON-note.md');
+        expect(obs.notes[1].fileName).toBe('Attention.md');
+        expect(obs.notes[2].fileName).toBe('attention-2.md');
+        expect(obs.notes[0].content).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+        expect(obs.notes[0].content).toContain('&lt;img src=x onerror=1&gt;');
+        expect(obs.notes[0].content).toContain('`/kɒn/\\`bad\\` line`');
+        expect(obs.notes[0].content).not.toContain('<script>');
+        expect(obs.notes[0].content).not.toContain('<b>');
+
+        // HIGH #4 + MEDIUM #10: Single-pass BibTeX escaping (no double-escaping \textbackslash{}) + finite timestamps + Zotero Markdown escaping
+        const trickyMat = makeMaterial({
+            id: 'mat-tricky',
+            title: 'Path C:\\dir\\{a}%$&_#~^ <script>x</script>\nLine2',
+            createdAt: Number.NaN,
+            lastReadAt: Number.POSITIVE_INFINITY,
+            topics: ['<ai>\nml'],
+            references: [
+                {kind: 'note', id: 'n1', excerpt: '<quote>', note: '<note>'},
+                {kind: 'vocabulary', id: 'e-xss'},
+            ],
+        });
+        const bibtex = buildZoteroExport([trickyMat], [xssEntry], 'bibtex', {
+            includePrivateContext: true,
+            now: Date.UTC(2026, 6, 15),
+        });
+        expect(bibtex).toContain('title = {Path C:\\textbackslash{}dir\\textbackslash{}\\{a\\}\\%\\$\\&\\_\\#\\textasciitilde{}\\textasciicircum{} <script>x</script> Line2}');
+        expect(bibtex).not.toContain('\\textbackslash\\{\\}');
+        expect(bibtex).toContain('year = {2026}');
+        expect(bibtex).toContain('month = {7}');
+
+        const csl = JSON.parse(buildZoteroExport([trickyMat], [xssEntry], 'csl-json', {
+            now: Date.UTC(2026, 6, 15),
+        })) as Array<{issued: {'date-parts': number[][]}; accessed: {'date-parts': number[][]}}>;
+        expect(csl[0].issued['date-parts']).toEqual([[2026, 7, 15]]);
+        expect(csl[0].accessed['date-parts']).toEqual([[2026, 7, 15]]);
+
+        const zoteroMd = buildZoteroExport([trickyMat], [xssEntry], 'markdown-notes', {includePrivateContext: true});
+        expect(zoteroMd).not.toContain('<script>');
+        expect(zoteroMd).not.toContain('<quote>');
+        expect(zoteroMd).toContain('&lt;script&gt;x&lt;/script&gt; Line2');
+        expect(zoteroMd).toContain('> &lt;quote&gt;');
+        expect(zoteroMd).toContain('&lt;note&gt;');
+    });
 });

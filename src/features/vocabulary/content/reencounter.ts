@@ -42,6 +42,9 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
   let active = true;
   let listGeneration = 0;
   let readGeneration = 0;
+  let selfMutationEntryId: string | null = null;
+  let selfMutationUntil = 0;
+  let preserveCurrentDuringRescan = false;
   let ui: Awaited<ReturnType<typeof createVueShadowUi>> | undefined;
   let uiPending: Promise<void> | undefined;
   let uiFailures = 0;
@@ -49,6 +52,7 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
   const current = () => active && !signal.aborted && !ctx.isInvalid;
   function close(): void {
     readGeneration += 1;
+    preserveCurrentDuringRescan = false;
     state.current = null; state.saved = null; state.loading = false; state.error = '';
     delete state.mutating; delete state.actionNotice; delete state.actionError;
   }
@@ -83,6 +87,7 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
     if (!current() || state.paused || state.mutating || !state.current || !state.saved || browser.extension.inIncognitoContext) return;
     const generation = readGeneration;
     const entryId = state.saved.id;
+    selfMutationEntryId = entryId; selfMutationUntil = Date.now() + 3_000;
     state.mutating = true; state.actionError = ''; state.actionNotice = '';
     try {
       const payload = rating === 'manual-mastered'
@@ -91,6 +96,7 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
       const result = await request<{entry?: VocabularyEntry}>(payload);
       if (!current() || generation !== readGeneration) return;
       if (result?.entry) state.saved = reencounterSnapshot(result.entry);
+      selfMutationUntil = Date.now() + 3_000;
       state.actionNotice = 'readingMemory.reencounterReviewed';
     } catch (error) {
       if (current() && generation === readGeneration) {
@@ -105,6 +111,7 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
     const sentence = state.current.sentence.trim();
     if (!sentence) return;
     const generation = readGeneration;
+    selfMutationEntryId = state.saved.id; selfMutationUntil = Date.now() + 3_000;
     state.mutating = true; state.actionError = ''; state.actionNotice = '';
     try {
       const updated = await request<VocabularyEntry>({
@@ -113,7 +120,7 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
           sourceLanguage: state.saved.sourceLanguage,
           targetLanguage: config.to,
           term: state.saved.term,
-          translation: state.saved.reference,
+          translation: '',
           context: {
             text: sentence,
             sourceUrl: sanitizedPageUrl(),
@@ -124,6 +131,7 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
       });
       if (!current() || generation !== readGeneration) return;
       if (updated) state.saved = reencounterSnapshot(updated);
+      selfMutationUntil = Date.now() + 3_000;
       state.actionNotice = 'readingMemory.reencounterSentenceSaved';
     } catch (error) {
       if (current() && generation === readGeneration) {
@@ -149,7 +157,16 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
   }
   const changed = (message: unknown): undefined => {
     if (current() && (message as {type?: string})?.type === VOCABULARY_BOOK_CHANGED_MESSAGE && !state.paused) {
-      if (!state.mutating) close();
+      const msgEntryId = (message as {entryId?: unknown}).entryId;
+      const selfMutated = Boolean(
+        state.current && state.saved && (
+          state.mutating
+          || (selfMutationEntryId === state.saved.id && Date.now() <= selfMutationUntil
+            && (typeof msgEntryId !== 'string' || msgEntryId === selfMutationEntryId))
+        ),
+      );
+      if (selfMutated) preserveCurrentDuringRescan = true;
+      else close();
       void load();
     }
     return undefined;
@@ -159,8 +176,16 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
       if (!current()) return;
       state.occurrences = occurrences;
       const selected = state.current;
-      if (selected && !occurrences.some(item => item.entry.id === selected.entry.id && item.sentence === selected.sentence
-        && item.ranges[0].startContainer === selected.ranges[0].startContainer && item.ranges[0].startOffset === selected.ranges[0].startOffset)) close();
+      if (selected) {
+        const match = occurrences.find(item => item.entry.id === selected.entry.id && item.sentence === selected.sentence
+          && item.ranges[0].startContainer === selected.ranges[0].startContainer && item.ranges[0].startOffset === selected.ranges[0].startOffset);
+        if (match) {
+          preserveCurrentDuringRescan = false;
+          state.current = match;
+        } else if (!preserveCurrentDuringRescan || occurrences.length > 0) {
+          close();
+        }
+      }
       if (occurrences.length) ensureUi();
     },
     open: occurrence => { void open(occurrence); },

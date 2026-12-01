@@ -4,9 +4,10 @@
  * 主要内容：基于当前视频时间轴构造有界相邻 cue 参考（复用 core/translation/subtitleContext），在调用 provider 前按规范视频材料 ID 命中个人校订（绝不写入公共缓存），并提供向后兼容的 translateVideoText 参数透传。
  * 模块边界：只消费传入的时间轴、配置与翻译端口，不管理播放器 DOM、菜单或字幕绘制生命周期。
  */
+import type {Config} from '@/src/core/config/model';
 import {buildSubtitleContext} from '@/src/core/translation/subtitleContext';
 import {personalCorrections} from '@/src/services/personal-corrections/public';
-import {resolvePersonalCorrection} from '@/src/services/reading-memory/public';
+import {isReadingMemoryEnabled, resolvePersonalCorrection} from '@/src/services/reading-memory/public';
 import type {VideoTranslateContextOptions} from '@/src/services/translation/client';
 import {getVideoMaterialId} from './learningSource';
 import {isVideoSubtitleInTargetLanguage} from './subtitleLanguage';
@@ -50,33 +51,38 @@ export interface VideoSubtitleMemoryTranslatorPorts {
         sourceLanguage?: string,
         contextOptions?: VideoTranslateContextOptions,
     ): Promise<string>;
+    config?: Pick<Config, 'on' | 'personalCorrectionsEnabled'>;
     resolveCorrection?: typeof resolvePersonalCorrection;
 }
 
-export async function translateVideoSubtitleWithMemory(
+export function translateVideoSubtitleWithMemory(
     text: string,
     signal: AbortSignal | undefined,
     sourceLanguage: string | undefined,
     ports: VideoSubtitleMemoryTranslatorPorts,
 ): Promise<string> {
     const targetLanguage = ports.getTargetLanguage();
-    if (isVideoSubtitleInTargetLanguage(text, targetLanguage)) return text;
+    if (isVideoSubtitleInTargetLanguage(text, targetLanguage)) return Promise.resolve(text);
+    const dispatchProvider = (): Promise<string> => {
+        const subtitleContext = buildAdjacentVideoSubtitleContext(ports.getCues(), text);
+        return subtitleContext
+            ? ports.translate(text, signal, sourceLanguage, {subtitleContext})
+            : ports.translate(text, signal, sourceLanguage);
+    };
     const materialId = getVideoMaterialId(ports.getHref());
-    if (materialId) {
-        const lookup = ports.resolveCorrection ?? resolvePersonalCorrection;
-        const match = await lookup({
-            source: text,
-            sourceLanguage: sourceLanguage || ports.getSourceLanguageFallback() || 'auto',
-            targetLanguage,
-            context: '',
-            materialId,
-        }, {signal});
-        if (match?.exact?.translation) return match.exact.translation;
-    }
-    const subtitleContext = buildAdjacentVideoSubtitleContext(ports.getCues(), text);
-    return subtitleContext
-        ? ports.translate(text, signal, sourceLanguage, {subtitleContext})
-        : ports.translate(text, signal, sourceLanguage);
+    const canLookup = Boolean(materialId) && (Boolean(ports.resolveCorrection) || !ports.config || isReadingMemoryEnabled(ports.config));
+    if (!canLookup) return dispatchProvider();
+    const lookup = ports.resolveCorrection ?? resolvePersonalCorrection;
+    return lookup({
+        source: text,
+        sourceLanguage: sourceLanguage || ports.getSourceLanguageFallback() || 'auto',
+        targetLanguage,
+        context: '',
+        materialId: materialId!,
+    }, {
+        signal,
+        ...(ports.config ? {enabled: () => isReadingMemoryEnabled(ports.config!)} : {}),
+    }).then(match => match?.exact?.translation || dispatchProvider());
 }
 
 /** 订阅跨标签页个人校订变更以清空视频翻译缓存并触发重渲染；userscript 构建静态裁剪为空操作。 */

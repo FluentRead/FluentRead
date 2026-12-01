@@ -90,11 +90,23 @@ export function createPersonalCorrectionHandler<TContext extends PersonalCorrect
                         const assertEnabled = () => {if (!dependencies.enabled()) throw new PersonalCorrectionError('个人校订已关闭，请先在设置中开启');};
                         assertEnabled();
                         if (input.scope.kind === 'material') assertMaterial(input.scope.id);
-                        else if (allowedMaterialIds) {
-                            const {memberships} = await dependencies.service.list();
+                        if (allowedMaterialIds && (input.scope.kind === 'project' || input.id)) {
+                            const {entries, memberships} = await dependencies.service.list();
                             assertEnabled();
-                            if (!memberships.some(entry => allowedMaterialIds.has(entry.materialId) && entry.projectId === input.scope.id)) {
+                            const hasProjectAccess = (projectId: string) => memberships.some(
+                                entry => allowedMaterialIds.has(entry.materialId) && entry.projectId === projectId,
+                            );
+                            if (input.scope.kind === 'project' && !hasProjectAccess(input.scope.id)) {
                                 throw new PersonalCorrectionError('请先明确选择当前材料的校订项目');
+                            }
+                            if (input.id) {
+                                const existing = entries.find(record => record.id === input.id);
+                                if (existing) {
+                                    if (existing.scope.kind === 'material') assertMaterial(existing.scope.id);
+                                    else if (!hasProjectAccess(existing.scope.id)) {
+                                        throw new PersonalCorrectionError('请先明确选择当前材料的校订项目');
+                                    }
+                                }
                             }
                         }
                         data = await dependencies.service.save(input); changed = true; break;

@@ -221,7 +221,7 @@ describe('reencounter content ownership and selective reads', () => {
     await revPromise;
     expect(props.state.saved).toBeNull();
 
-    // Save new sentence with sanitized http/https URL, then non-http and invalid URL
+    // Save new sentence with sanitized http/https URL, preserving existing translations (translation: '')
     await props.open(occurrence);
     mocks.send.mockResolvedValueOnce({success: true, data: updatedEntry});
     await props.saveSentence();
@@ -229,6 +229,7 @@ describe('reencounter content ownership and selective reads', () => {
       action: 'upsert',
       input: expect.objectContaining({
         term: 'art',
+        translation: '',
         context: expect.objectContaining({
           text: 'Art matters.',
           sourceUrl: 'https://example.com/article',
@@ -236,6 +237,16 @@ describe('reencounter content ownership and selective reads', () => {
         }),
       }),
     }));
+    expect(props.state.actionNotice).toBe('readingMemory.reencounterSentenceSaved');
+
+    // Async self-initiated broadcast right after saveSentence keeps card open across transient scanner clear([]) + rescan([occurrence])
+    mocks.add.mock.calls[0][0]({type: 'fluentReadVocabularyBookChanged', entryId: 'art'});
+    await flush();
+    expect(props.state.current).toBe(occurrence);
+    task.callbacks().changed([]);
+    expect(props.state.current).toBe(occurrence);
+    task.callbacks().changed([occurrence]);
+    expect(props.state.current).toBe(occurrence);
     expect(props.state.actionNotice).toBe('readingMemory.reencounterSentenceSaved');
 
     vi.stubGlobal('location', {href: 'chrome-extension://id/page.html'});

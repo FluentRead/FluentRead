@@ -87,7 +87,7 @@ export function createCourseSubtitleTools(ports: CourseSubtitleToolsPorts) {
             // 学习会话在调用读数前同步确认完整轨可读。
             const track = ports.readCompleteTrack()!;
             return shallowReactive<MutableVideoSentenceLearningProps>({
-                platform: 'html', sourceUrl: sourceUrl(), title: document.title, video,
+                platform: ports.platform === 'bilibili' ? 'bilibili' : 'html', sourceUrl: sourceUrl(), title: document.title, video,
                 cues: track.cues, sourceLanguage: track.sourceLanguage,
                 targetLanguage: config.to, onClose, translate,
             });

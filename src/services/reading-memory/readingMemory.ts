@@ -173,8 +173,8 @@ export async function resolvePersonalCorrectionBatch(
 }
 
 function libraryMatchesLanguages(library: GlossaryLibrary, sourceLanguage: string, targetLanguage: string): boolean {
-    const sourceOk = !library.sourceLanguage || !sourceLanguage || library.sourceLanguage === sourceLanguage;
-    const targetOk = !library.targetLanguage || !targetLanguage || library.targetLanguage === targetLanguage;
+    const sourceOk = !library.sourceLanguage || library.sourceLanguage === sourceLanguage;
+    const targetOk = !library.targetLanguage || library.targetLanguage === targetLanguage;
     return sourceOk && targetOk;
 }
 
@@ -282,8 +282,10 @@ export async function promoteTermToGlossary(
     const current = (options.getConfig ?? (() => config))();
     const plan = planGlossaryPromotion(input, current);
     if (!plan.ok) return plan;
+    const previousLibrary = normalizeGlossaryLibraries(current.glossaryLibraries).find(library => library.id === plan.libraryId);
+    const libraryStateChanged = !previousLibrary || !previousLibrary.enabled;
     const needsSurfaceUpdate = plan.patch.documentGlossaryIds !== undefined || plan.patch.videoGlossaryIds !== undefined;
-    if (plan.action !== 'unchanged' || !current.glossaryEnabled || needsSurfaceUpdate) {
+    if (plan.action !== 'unchanged' || !current.glossaryEnabled || libraryStateChanged || needsSurfaceUpdate) {
         const commit = options.patchConfig ?? (async patch => {
             const {sendRuntimeMessage} = await import('@/src/platform/browser/runtimeMessages');
             return requestConfigPatch(patch, sendRuntimeMessage);

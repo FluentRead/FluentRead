@@ -69,6 +69,7 @@ export interface VocabularyBookBackgroundDependencies {
     readonly configReady: Promise<void>;
     readonly isVocabularyBookEnabled: () => boolean;
     readonly isReencounterEnabled?: () => boolean;
+    readonly isPrivateContext?: () => boolean;
     readonly vocabularyBook: VocabularyBookRepositoryContract;
     readonly vocabularyUndo?: VocabularyUndoRepositoryContract;
     readonly broadcastChanged: VocabularyBookChangedBroadcaster;
@@ -230,13 +231,14 @@ export function createVocabularyBookHandler(
     return {
         type: VOCABULARY_BOOK_MESSAGE,
         async handle(message, context) {
+            const isPrivate = () => context.sender?.tab?.incognito === true || dependencies.isPrivateContext?.() === true;
             try {
                 // 步骤 1：先在后台信任边界收窄 action 与必要参数。
                 switch (message.action) {
                     case 'reencounterList':
                     case 'reencounterGet': {
                         await dependencies.configReady;
-                        if (context.sender?.tab?.incognito === true || dependencies.isReencounterEnabled?.() !== true) {
+                        if (isPrivate() || dependencies.isReencounterEnabled?.() !== true) {
                             throw new VocabularyBookHandlerError('invalid-input', '再次遇见尚未开启，或当前为无痕窗口');
                         }
                         if (message.action === 'reencounterList') {
@@ -259,13 +261,13 @@ export function createVocabularyBookHandler(
                     case 'upsert': {
                         await dependencies.configReady;
                         if (!dependencies.isVocabularyBookEnabled()) throw new VocabularyBookHandlerError('invalid-input', '请先在单词本页面开启功能');
-                        if (context.sender?.tab?.incognito === true) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不保存单词本数据');
+                        if (isPrivate()) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不保存单词本数据');
                         const entry = await dependencies.vocabularyBook.upsert(validateUpsertInput(message.input));
                         notifyVocabularyBookChanged(dependencies, 'upsert', entry.id);
                         return {success: true, data: entry};
                     }
                     case 'updateNote': {
-                        if (context.sender?.tab?.incognito === true) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
+                        if (isPrivate()) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
                         if (typeof message.note !== 'string') throw new VocabularyBookHandlerError('invalid-input', '解释内容无效');
                         const entryId = vocabularyEntryId(message.entryId);
                         const entry = await dependencies.vocabularyBook.updateNote(entryId, message.note);
@@ -273,14 +275,14 @@ export function createVocabularyBookHandler(
                         return {success: true, data: entry};
                     }
                     case 'review': {
-                        if (context.sender?.tab?.incognito === true) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
+                        if (isPrivate()) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
                         const entryId = vocabularyEntryId(message.entryId);
                         const result = await dependencies.vocabularyBook.review(entryId, validateReviewRating(message.rating));
                         notifyVocabularyBookChanged(dependencies, 'review', entryId);
                         return {success: true, data: result};
                     }
                     case 'setMastery': {
-                        if (context.sender?.tab?.incognito === true) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
+                        if (isPrivate()) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
                         const entryId = vocabularyEntryId(message.entryId);
                         const result = await dependencies.vocabularyBook.setMastery(entryId);
                         notifyVocabularyBookChanged(dependencies, 'manual-mastered', entryId);
@@ -306,7 +308,7 @@ export function createVocabularyBookHandler(
                     case 'discardUndo': {
                         if (import.meta.env.BROWSER === 'userscript') throw new VocabularyBookHandlerError('invalid-input', '操作不支持');
                         // 原文和复习历史只留在后台数据库；不能让网页内容脚本枚举或恢复删除记录。
-                        if (context.sender?.tab?.incognito === true || !dependencies.vocabularyUndo || !dependencies.isTrustedUndoSender?.(context.sender)) {
+                        if (isPrivate() || !dependencies.vocabularyUndo || !dependencies.isTrustedUndoSender?.(context.sender)) {
                             throw new VocabularyBookHandlerError('invalid-input', '请从扩展设置页面管理删除恢复记录');
                         }
                         if (message.action === 'listUndo') return {success: true, data: await dependencies.vocabularyUndo.listUndo()};

@@ -31,6 +31,7 @@ import {localTranslationChineseMessages} from './localTranslation';
 
 import {personalCorrectionChineseMessages} from './personalCorrections';
 import {task7ChineseMessages} from './task7Features';
+import {scenarioPresetsChineseMessages} from './scenarioPresets';
 import {toolbarActionChineseMessages} from './toolbarAction';
 import {inputWritingChineseMessages} from './inputWriting';
 import {translationLoadingStylesChineseMessages} from './translationLoadingStyles';
@@ -56,6 +57,7 @@ export const zhCNMessages = {
     ...countForms['zh-CN'],
     ...personalCorrectionChineseMessages,
     ...task7ChineseMessages,
+    ...scenarioPresetsChineseMessages,
     "document.config.loadFailed": "设置未能读取，请重新加载后再试。",
     "popup.compact.translate": "翻译",
     "popup.compact.restore": "还原",

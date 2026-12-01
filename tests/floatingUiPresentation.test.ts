@@ -50,8 +50,8 @@ describe('低干扰悬浮 UI', () => {
     expect(mangaEntry).toMatch(/\.fr-manga-reading,\s*\.fr-manga-entry,\s*\.fr-manga-dock\s*\{/);
 
     const imageControlsCss = source('src/features/image-translation/ui/image-controls.css');
-    expect(imageControlsCss).toContain('.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button {color:#171b24;}');
-    expect(imageControlsCss).toContain('.fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button {color:#171b24;}');
+    expect(imageControlsCss).toContain('.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button {color:#14171c;}');
+    expect(imageControlsCss).toContain('.fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button {color:#14171c;}');
   });
 
   it('进度面板使用半透明背景，并由活动请求而非离屏候选决定显隐', () => {

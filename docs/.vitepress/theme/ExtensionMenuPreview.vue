@@ -30,11 +30,11 @@ const point = computed(() => {
   </a>
 </template>
 <style scoped>
-.em{position:absolute;top:0;right:10px;z-index:3;display:block;width:238px;max-width:calc(100% - 20px);border:1px solid #e1e4ee;border-radius:0 0 10px 10px;background:white;box-shadow:0 10px 28px #26232c16;overflow:hidden}
+.em{position:absolute;top:0;right:10px;z-index:3;display:block;width:238px;max-width:calc(100% - 20px);border: 1px solid var(--fr-docs-line);border-radius:0 0 10px 10px;background: var(--fr-docs-surface);box-shadow:0 10px 28px #26232c16;overflow:hidden}
 .em img{display:block;width:100%;height:auto}
 .em-drawer{top:auto;bottom:0;width:280px;border-radius:18px 18px 0 0}
-.em-focus{position:absolute;display:block;transform:translate(-50%,-50%);border:2px solid #b92252;border-radius:8px;background:#ed3d7310;pointer-events:none}
-.em-focus b{position:absolute;top:-9px;left:-9px;display:grid;place-items:center;min-width:19px;height:19px;padding:0 3px;border-radius:50%;background:#b92252;color:#fff;font:600 10px/1 sans-serif}
+.em-focus{position:absolute;display:block;transform:translate(-50%,-50%);border: 2px solid var(--vp-c-brand-1);border-radius:8px;background: var(--fr-docs-brand-soft);pointer-events:none}
+.em-focus b{position:absolute;top:-9px;left:-9px;display:grid;place-items:center;min-width:19px;height:19px;padding:0 3px;border-radius:50%;background: var(--fr-docs-brand-action);color:#fff;font:600 11px/1 sans-serif}
 .em:focus-visible{outline:2px solid var(--vp-c-brand-1);outline-offset:3px}
 @container(max-width:430px){.em{right:5px;width:210px}.em-drawer{width:260px}}
 </style>

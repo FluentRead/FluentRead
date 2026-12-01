@@ -101,8 +101,8 @@ const destination = computed(() =>
 .tf-endpoint > svg {
   width: 48px;
   height: 44px;
-  fill: #faf1f5;
-  stroke: #b92252;
+  fill: var(--fr-docs-brand-soft);
+  stroke: var(--vp-c-brand-1);
   stroke-width: 1.5;
   stroke-linejoin: round;
 }
@@ -111,7 +111,7 @@ const destination = computed(() =>
 }
 .tf-endpoint small {
   color: var(--fr-muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.6;
 }
 .tf-paths {
@@ -123,12 +123,12 @@ const destination = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 10px;
+  font-size: 11px;
   text-align: center;
   color: var(--vp-c-brand-1);
 }
 .tf-incoming {
-  color: #39796c;
+  color: var(--fr-docs-success);
 }
 .tf-track {
   position: relative;
@@ -158,7 +158,7 @@ const destination = computed(() =>
   left: 0;
   width: 8px;
   height: 8px;
-  border: 2px solid white;
+  border: 2px solid var(--fr-docs-surface);
   border-radius: 50%;
   background: currentColor;
   box-sizing: content-box;
@@ -192,10 +192,10 @@ const destination = computed(() =>
     font-size: 11px;
   }
   .tf-endpoint small {
-    font-size: 9px;
+    font-size: 11px;
   }
   .tf-direction {
-    font-size: 9px;
+    font-size: 11px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

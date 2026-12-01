@@ -35,6 +35,7 @@ import {localTranslationRussianMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -60,6 +61,7 @@ export const ruRUMessages = {
     ...countForms['ru-RU'],
     ...personalCorrectionMessages['ru-RU'],
     ...task7Messages['ru-RU'],
+    ...scenarioPresetsMessages['ru-RU'],
     "document.config.loadFailed": "Не удалось загрузить настройки. Обновите страницу и повторите попытку.",
     "popup.compact.translate": "Перевести",
     "popup.compact.restore": "Вернуть",

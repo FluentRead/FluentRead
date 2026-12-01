@@ -155,7 +155,7 @@
 | **Phase 1（本轮完成）** | 基础设施与规范 | `PRODUCT.md`、`DESIGN.md`、`src/ui/styles/tokens.css` 完整语义化（亮/暗/字号/圆角/间距/阴影/动效/焦点）、清理或治理旧 `theme.css`、扩展 Storybook Foundations & UI/Examples 规范 | Vitest 皮肤对比度与架构测试 + Storybook 构建校验 |
 | **Phase 2（本轮完成）** | Popup 与设置中心（P0） | 重构 `popup.css`（消除渐变/Logo光晕/状态点光晕/极小字号、统一圆角与按压反馈、统一暗色变量）；重构 `settings-page.css` / `settings-sections.css` / `settings-navigation.css` / `settings-controls.css` / `ServiceCatalog` / `SegmentedControl` / `FeatureEnableCard` / `service-badges.css`（统一字号、对比度、表单密度、清理历史覆盖补丁与嵌套阴影） | Playwright `popup,options,services,responsive` 真实截图对比 + Vitest 回归 |
 | **Phase 3（本轮覆盖关键对齐）** | 侧边栏与文档/页面组件（P1–P2） | 将 `sidepanel.css`、`document-page.css`、`dialogs.css`、`feedback.css` 对齐统一 Design Tokens（消除文档页背景光斑与独立色板漂移、对齐暗色底色与字体栈）；在 `.agents/skills/fluentread-ui/` 沉淀长期可复用的设计技能规范 | `pnpm compile` + `pnpm build` + Vitest 单元测试 + Playwright 视觉回归 |
-| **Phase 4（持续演进）** | 网页/视频/漫画/官网全量深化 | 按 `.agents/skills/fluentread-ui/` 规范逐步完成划词卡细节、视频句级学习、漫画面板及 VitePress 官网暗色模式与组件同步 | 按模块专项 Playwright + Storybook 审查 |
+| **Phase 4（已完成）** | 网页/视频/漫画/官网全量深化 | 新增共享 Shadow DOM Token 契约 `src/ui/styles/shadow-tokens.css`，完成划词翻译卡（Surface A）、视频字幕/句级学习/本地媒体转写（Surface B）、漫画面板与图片悬浮控件（Surface C）、框选区域翻译（Surface D）以及 VitePress 官网与交互图解暗色双轨模式（Surface E）全量 Design Tokens 对齐，消除 `<11px` 极小字号、非标准字重与 hover 上浮跳动 | Vitest Token/回归测试 + `docs:typecheck` / `docs:build` / `docs:check` + 全量构建验证 |
 
 ---
 

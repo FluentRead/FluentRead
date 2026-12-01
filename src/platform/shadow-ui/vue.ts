@@ -13,6 +13,7 @@ import {
   type ShadowRootContentScriptUi,
 } from 'wxt/utils/content-script-ui/shadow-root';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
+import shadowTokensCss from '@/src/ui/styles/shadow-tokens.css?inline';
 
 export interface VueShadowMount {
   app: VueApp;
@@ -81,6 +82,7 @@ function buildShadowFoundation(viewport = false): string {
   *::after {
     box-sizing: border-box;
   }
+${shadowTokensCss}
 `;
 }
 

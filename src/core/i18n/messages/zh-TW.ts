@@ -33,6 +33,7 @@ import {translationStatsTraditionalChineseMessages} from './translationStats';
 import {localTranslationTraditionalChineseMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -70,6 +71,7 @@ export const zhTWMessages = {
     ...countForms['zh-TW'],
     ...personalCorrectionMessages['zh-TW'],
     ...task7Messages['zh-TW'],
+    ...scenarioPresetsMessages['zh-TW'],
     "document.config.loadFailed": "設定未能讀取，請重新載入後再試。",
     "popup.compact.translate": "翻譯",
     "popup.compact.restore": "還原",

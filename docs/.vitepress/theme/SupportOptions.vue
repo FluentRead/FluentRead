@@ -106,7 +106,7 @@ defineProps<{ en?: boolean }>()
   aspect-ratio: 1;
   align-self: center;
   border-radius: 14px;
-  background: white;
+  background: var(--fr-docs-surface);
 }
 .support-code img {
   position: absolute;

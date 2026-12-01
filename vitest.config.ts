@@ -57,6 +57,6 @@ export default defineConfig({
         // 单 worker（如 CI）保持严格串行；多 worker 时启用文件级并行，避免闲置已分配 worker。
         fileParallelism: maxWorkers > 1,
         // 页内样式契约执行实际 CSS，避免空 inline 样式掩盖命名、对比度或所有权回归。
-        css: {include: [/(?:src\/app\/content\/page|src\/ui\/styles\/(?:translation-display|translation-loading-indicator|bilingual-sentence-highlight|vocabulary-reencounter)|src\/features\/image-translation\/ui\/image-(?:text-reader|controls))\.css(?:\?|$)/]},
+        css: {include: [/(?:src\/app\/content\/page|src\/ui\/styles\/(?:shadow-tokens|translation-display|translation-loading-indicator|bilingual-sentence-highlight|vocabulary-reencounter)|src\/features\/image-translation\/ui\/image-(?:text-reader|controls))\.css(?:\?|$)/]},
     },
 });

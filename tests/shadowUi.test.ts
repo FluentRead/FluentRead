@@ -188,6 +188,8 @@ describe('Vue Shadow UI 平台适配器', () => {
       isolateEvents: ['keydown', 'keyup', 'keypress'],
     }));
     expect(options.css).toContain(':host');
+    expect(options.css).toContain('--fr-color-brand: #ef4776;');
+    expect(options.css).toContain('--fr-duration-instant: 120ms;');
     expect(options.css).toContain('.fr-fixture-panel{font-size:14px}');
 
     const container = {nodeType: 1};

@@ -80,5 +80,6 @@
   "diagnostics.ui.service-action": "Check service",
   "diagnostics.ui.site-action": "Check scope",
   "diagnostics.ui.close-details": "Close details",
-  "diagnostics.ui.dismiss-notice": "Dismiss notice"
+  "diagnostics.ui.dismiss-notice": "Dismiss notice",
+  "diagnostics.thunderbird.openEmailFirst": "Open an email first, then try translating again."
 }

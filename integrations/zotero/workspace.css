@@ -1,13 +1,15 @@
 /* 流畅阅读 Zotero 工作台：所有规则限于自有窗口，兼顾键盘、暗色与窄窗口。 */
 :root {font: 14px/1.6 system-ui, -apple-system, "PingFang SC", sans-serif; color-scheme: light dark;
   --bg: #f4f6f8; --panel: #fff; --text: #1c2938; --muted: #617184; --line: #dce3ea;
-  --accent: #176a5c; --tint: #e7f3ef; --danger: #b13a3a; background: var(--bg); color: var(--text);}
+  --accent: #176a5c; --tint: #e7f3ef; --danger: #b13a3a; --warn: #945d0a; --warn-bg: #fdf5e6;
+  --shadow: 0 10px 28px rgba(15, 25, 35, .16); background: var(--bg); color: var(--text);}
 * {box-sizing: border-box;} body {margin: 0;} button,input,textarea {font: inherit;}
 button {cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
   background: var(--panel); color: var(--text);} button:hover {border-color: var(--accent);}
 button:disabled {opacity: .5; cursor: default;} :focus-visible {outline: 3px solid var(--accent); outline-offset: 3px;}
 button.primary {background: var(--accent); color: #fff; border-color: var(--accent);}
-button.quiet {border: 0; background: transparent; color: var(--muted);} button.danger {color: var(--danger);}
+button.quiet {border: 0; background: transparent; color: var(--muted);} button.quiet:hover {color: var(--text);}
+button.danger {color: var(--danger);}
 input,textarea {border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px;
   background: var(--panel); color: var(--text); max-width: 100%;} textarea {width: 100%; resize: vertical;}
 input[type=checkbox] {accent-color: var(--accent);} h1,h2,p {margin: 0;} h1 {font-size: 22px; letter-spacing: -.5px;}
@@ -21,22 +23,36 @@ h2 {font-size: 16px;} .app {max-width: 1200px; margin: auto; padding: 26px;}
 .notice.error {color: var(--danger); background: var(--panel); border: 1px solid var(--danger);}
 .panel {background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px;}
 .settings {display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px;}
-.field {display: flex; flex-direction: column; gap: 5px;} .field>span {font-size: 12px; color: var(--muted);}
-.wide {grid-column: 1/-1;} .section-title {display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;}
+.field {display: flex; flex-direction: column; gap: 5px; min-width: 0;} .field>span {font-size: 12px; color: var(--muted);}
+.field .dropdown-field {flex-direction: column; align-items: stretch; gap: 5px;}
+.field .dropdown-field>label {font-size: 12px; color: var(--muted);}
+.field .dropdown,.field .dropdown-toggle {width: 100%;}
+.input-with-action {display: flex; align-items: center; gap: 6px; min-width: 0;}
+.input-with-action input {flex: 1; min-width: 0;}
+.input-toggle {flex-shrink: 0; padding: 5px 8px; font-size: 12px;}
+.wide {grid-column: 1/-1;} .section-title {display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;}
 .empty {padding: 44px 24px; text-align: center; border: 1px dashed var(--line); border-radius: 12px;}
 .empty p {margin: 6px 0 16px; color: var(--muted);} .task {border: 1px solid var(--line); border-radius: 11px;
   padding: 14px 16px; margin-bottom: 10px; background: var(--panel);}
 .task-top {display: flex; justify-content: space-between; gap: 12px;} .task-title {font-weight: 600; overflow-wrap: anywhere;}
 .badge {font-size: 11px; flex-shrink: 0; background: var(--tint); color: var(--accent); border-radius: 6px; padding: 2px 7px; align-self: flex-start;}
 .task-meta {margin: 3px 0 8px; color: var(--muted); font-size: 12px;} .task-error {color: var(--danger); font-size: 12px; overflow-wrap: anywhere; margin: 6px 0;}
+.task-warning {color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 4px 8px; font-size: 12px; margin: 6px 0; overflow-wrap: anywhere;}
 progress {width: 100%; height: 5px; accent-color: var(--accent); display: block; margin: 8px 0 10px;}
 .actions button {padding: 3px 9px; font-size: 12px;} .selection-source {max-height: 130px; overflow: auto; white-space: pre-wrap;
   border-left: 3px solid var(--line); padding-left: 12px; margin: 12px 0; font-size: 13px;}
 .selection-result {white-space: pre-wrap; margin: 12px 0; padding: 12px; background: var(--tint); border-radius: 8px;}
 .footer {margin-top: 20px; color: var(--muted); font-size: 11px;}
-@media(max-width: 680px) {.app {padding: 16px;} .settings {grid-template-columns: 1fr;} .header {align-items: flex-start;} h1 {font-size: 20px;}}
-@media(prefers-color-scheme: dark) {:root {--bg: #171c22; --panel: #20272f; --text: #e3eaf1; --muted: #a5b4c4;
-  --line: #374552; --accent: #70c9b0; --tint: #233c35; --danger: #ffaaaa;} button.primary {color: #14271f;}}
+@media(max-width: 680px) {
+  .app {padding: 16px;} .settings {grid-template-columns: 1fr;} .header {align-items: flex-start;} h1 {font-size: 20px;}
+  .dropdown-menu {max-width: calc(100vw - 32px);}
+}
+@media(prefers-color-scheme: dark) {
+  :root {--bg: #171c22; --panel: #20272f; --text: #e3eaf1; --muted: #a5b4c4;
+    --line: #374552; --accent: #70c9b0; --tint: #233c35; --danger: #ffaaaa;
+    --warn: #f0c975; --warn-bg: #352b17; --shadow: 0 12px 32px rgba(0, 0, 0, .48);}
+  button.primary {color: #14271f;}
+}
 @media(prefers-reduced-motion: reduce) {* {scroll-behavior: auto;}}
 
 /* 自绘下拉：Windows 下 Zotero 内容窗口原生 <select> 弹层渲染异常的替代方案 */
@@ -47,8 +63,9 @@ progress {width: 100%; height: 5px; accent-color: var(--accent); display: block;
 .dropdown-caret {font-size: 10px; color: var(--muted); flex-shrink: 0;}
 .dropdown-menu {position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; margin: 0; padding: 4px;
   list-style: none; background: var(--panel); color: var(--text); border: 1px solid var(--line);
-  border-radius: 8px; box-shadow: 0 10px 28px rgba(15, 25, 35, .16); min-width: 100%;
+  border-radius: 8px; box-shadow: var(--shadow); min-width: 100%;
   max-height: 264px; overflow: auto; white-space: nowrap;}
+.dropdown-menu.align-end {left: auto; right: 0;}
 .dropdown-menu li {padding: 6px 10px; border-radius: 6px; cursor: pointer;}
 .dropdown-menu li:hover {background: var(--tint);}
 .dropdown-menu li.active {color: var(--accent); font-weight: 600;}

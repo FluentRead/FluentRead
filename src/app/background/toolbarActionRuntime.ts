@@ -8,6 +8,7 @@ import {config, configReady, subscribeConfig} from '@/src/services/config/store'
 import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 import {getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
 import {normalizeUiLanguage, translate, type UiLanguage} from '@/src/core/i18n';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {runContextMenuAction, type ContextMenuClickTab} from './contextMenuActions';
 import {reportContextMenuFailure} from './contextMenuFeedback';
@@ -59,8 +60,8 @@ export function installToolbarActionRuntime(states: TabTranslationStateStore): v
     const action = browser.action ?? browser.browserAction;
     if (!action?.setPopup || !action.onClicked) return;
     const defaultPopup = manifest.action?.default_popup || manifest.browser_action?.default_popup;
-    // Thunderbird 邮件按钮已有独立运行时；没有默认快捷面板的宿主不改写其入口。
-    if (!defaultPopup) return;
+    // Thunderbird 邮件按钮已有独立运行时；主工具栏按钮必须保留默认 popup，避免一键翻译模式清空 popup 造成锁死。
+    if (browserCapabilities.browser === 'thunderbird' || !defaultPopup) return;
     const rawDefaultTitle = manifest.action?.default_title || manifest.browser_action?.default_title;
     const defaultTitle = rawDefaultTitle && !rawDefaultTitle.startsWith('__MSG_') ? rawDefaultTitle : '';
     let popupQueue = Promise.resolve();

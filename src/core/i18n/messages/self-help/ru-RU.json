@@ -80,5 +80,6 @@
   "diagnostics.ui.service-action": "Проверить сервис",
   "diagnostics.ui.site-action": "Проверить область",
   "diagnostics.ui.close-details": "Закрыть подробности",
-  "diagnostics.ui.dismiss-notice": "Скрыть уведомление"
+  "diagnostics.ui.dismiss-notice": "Скрыть уведомление",
+  "diagnostics.thunderbird.openEmailFirst": "Сначала откройте письмо, затем повторите перевод."
 }

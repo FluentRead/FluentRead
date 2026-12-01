@@ -56,6 +56,38 @@ describe('Popup 来源关闭诊断与读取归属',()=>{
       expect(f.failure).toHaveBeenCalledWith(expect.objectContaining({code}));expect(f.state.busy).toBe(false)
     }
   })
+  it('Thunderbird 识别邮件协议、about:3pane 与 about:message，仅在 page-unavailable 时提示先打开邮件，并接受同标签页跨协议广播',async()=>{
+    for(const url of ['about:3pane','about:message','imap://user@host/fetch>UID>1','mailbox:///var/mail/Inbox?number=1','imap-message://user@host/INBOX#1','mailbox-message://local/Inbox#2','news://news.example/group','snews://news.example/group','nntp://news.example/1']){
+      const tb=setup();tb.setThunderbird();tb.state.url=url;tb.getTab.mockResolvedValueOnce({id:7,url});tb.send.mockRejectedValueOnce(Error('Could not establish connection. Receiving end does not exist.'))
+      await tb.actions.toggle()
+      expect(tb.failure).toHaveBeenCalledWith(expect.objectContaining({code:'page-unavailable'}))
+      expect(tb.notice).toHaveBeenLastCalledWith('diagnostics.thunderbird.openEmailFirst','error')
+      const browserHost=setup();browserHost.state.url=url;browserHost.getTab.mockResolvedValueOnce({id:7,url});browserHost.send.mockRejectedValueOnce(Error('access denied'))
+      await browserHost.actions.toggle()
+      expect(browserHost.failure).toHaveBeenCalledWith(expect.objectContaining({code:'unsupported-page'}))
+    }
+    // 非 page-unavailable 错误（如 about:addons 受限页或网络/服务故障）不得误发“先打开邮件”提示。
+    const tbAddons=setup();tbAddons.setThunderbird();tbAddons.state.url='about:addons';tbAddons.getTab.mockResolvedValueOnce({id:7,url:'about:addons'});tbAddons.send.mockRejectedValueOnce(Error('access denied'))
+    await tbAddons.actions.toggle()
+    expect(tbAddons.failure).toHaveBeenCalledWith(expect.objectContaining({code:'unsupported-page'}))
+    expect(tbAddons.notice).not.toHaveBeenCalled()
+
+    const tbNetwork=setup();tbNetwork.setThunderbird();tbNetwork.state.url='about:message';tbNetwork.getTab.mockResolvedValueOnce({id:7,url:'about:message'});tbNetwork.send.mockRejectedValueOnce(Error('Failed to fetch'))
+    await tbNetwork.actions.toggle()
+    expect(tbNetwork.failure).toHaveBeenCalledWith(expect.objectContaining({code:'network'}))
+    expect(tbNetwork.notice).not.toHaveBeenCalled()
+
+    const tbSection=setup();tbSection.setThunderbird();tbSection.state.url='about:message';tbSection.getTab.mockResolvedValueOnce({id:7,url:'about:message'});tbSection.send.mockRejectedValueOnce(Error('Failed to fetch'))
+    await tbSection.actions.section()
+    expect(tbSection.notice).toHaveBeenLastCalledWith('popup.sectionTranslationUnavailable','error')
+
+    const live=setup();live.setThunderbird();live.state.url='about:3pane';live.getTab.mockResolvedValue({id:7,url:'about:3pane'})
+    live.send.mockResolvedValueOnce({status:'success',isTranslated:false,documentToken:'mail-doc-1'})
+    await live.actions.hydrate()
+    live.actions.receiveStatus(7,'imap://user@host/fetch>UID>1',{isTranslated:true,documentToken:'mail-doc-1',toolbarStatus:'translated'})
+    expect(live.state.translated).toBe(true)
+    expect(live.status).toHaveBeenLastCalledWith(expect.objectContaining({isTranslated:true,toolbarStatus:'translated'}))
+  })
   it('来源读取失败时不借用旧内部页URL归因，也不发送给另一个标签页',async()=>{
     const f=setup();f.state.url='chrome://extensions';f.getTab.mockRejectedValueOnce(Error('temporary lookup failure'));await f.actions.toggle()
     expect(f.failure).toHaveBeenCalledWith(expect.objectContaining({code:'unknown'}));expect(f.send).not.toHaveBeenCalled()
@@ -110,7 +142,7 @@ describe('Popup 页面状态与操作所有权',()=>{
     const {actions,state,getTab,send,cfg,setActive}=setup();state.url='';getTab.mockResolvedValueOnce({id:7});await actions.toggle();expect(send).toHaveBeenCalledOnce();send.mockClear();state.domain='example.com';state.url='https://example.com/a';const leave=vi.fn(()=>setActive(false));Object.defineProperty(cfg,'alwaysTranslateDomains',{get:()=>[],set:leave});await actions.setAlways(true);expect(leave).toHaveBeenCalledOnce();expect(send).not.toHaveBeenCalled()
   })
   it.each(['invalid-tab','query-error','message-error','empty','failed'])('%s 拒绝成功状态并释放执行锁；局部失败保持窗口',async failure=>{
-    const {actions,getTab,send,state,close,notice,setThunderbird}=setup();setThunderbird();const configure=()=>{if(failure==='invalid-tab')getTab.mockResolvedValueOnce(undefined);if(failure==='query-error')getTab.mockRejectedValueOnce(Error('query'));if(failure==='message-error')send.mockRejectedValueOnce(Error('receiver'));if(failure==='empty')send.mockResolvedValueOnce(undefined);if(failure==='failed')send.mockResolvedValueOnce({status:'disabled'})};configure();await actions.toggle();expect(state.translated).toBe(false);expect(state.busy).toBe(false);expect(notice).toHaveBeenLastCalledWith('请先打开一封邮件，然后重试翻译','error');configure();await actions.section();expect(close).not.toHaveBeenCalled();expect(notice).toHaveBeenLastCalledWith('popup.sectionTranslationUnavailable','error')
+    const {actions,getTab,send,state,close,notice}=setup();const configure=()=>{if(failure==='invalid-tab')getTab.mockResolvedValueOnce(undefined);if(failure==='query-error')getTab.mockRejectedValueOnce(Error('query'));if(failure==='message-error')send.mockRejectedValueOnce(Error('receiver'));if(failure==='empty')send.mockResolvedValueOnce(undefined);if(failure==='failed')send.mockResolvedValueOnce({status:'disabled'})};configure();await actions.toggle();expect(state.translated).toBe(false);expect(state.busy).toBe(false);expect(notice).toHaveBeenLastCalledWith('当前页面暂不支持翻译，请刷新后重试','error');configure();await actions.section();expect(close).not.toHaveBeenCalled();expect(notice).toHaveBeenLastCalledWith('popup.sectionTranslationUnavailable','error')
   })
   it('已经发送的旧成功或失败回复在失活后不关闭、不提示、不写状态',async()=>{
     for(const rejected of [false,true]){const {actions,send,setActive,notice,close,state}=setup(),old=deferred();send.mockReturnValueOnce(old.promise);const pending=actions.section();await settle();setActive(false);actions.invalidate();if(rejected)old.reject(Error('old'));else old.resolve({status:'success'});await pending;expect(close).not.toHaveBeenCalled();expect(notice).not.toHaveBeenCalled();expect(state.busy).toBe(false)}

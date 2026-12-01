@@ -5,6 +5,7 @@
  * 模块边界：仅装配浏览器能力；凭据与设置目标校验属于各 feature，不将悬浮球的默认 popup 请求导航到完整设置页。
  */
 import {createFloatingPopupHandlers} from '@/src/features/floating-ball/background/popupHandler';
+import {browserCapabilities, type BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {createCommandPaletteNavigationHandlers} from './commandPaletteNavigation';
 import {createOpenOptionsPageHandler} from './handlers/openOptions';
 export type {PopupContext} from '@/src/features/floating-ball/background/popupHandler';
@@ -13,13 +14,14 @@ type NativeSidepanelHost = typeof globalThis & {
     chrome?: {sidePanel?: {open?: (options: {tabId: number} | {windowId: number}) => Promise<void>}};
 };
 
-export function createPopupNavigationHandlers() {
+export function createPopupNavigationHandlers(capabilities: Pick<BrowserCapabilities, 'browser'> = browserCapabilities) {
     const manifest = browser.runtime.getManifest();
     const popup = manifest.action?.default_popup || manifest.browser_action?.default_popup;
     if (!popup) throw new Error('未配置扩展快捷面板');
     return [...createFloatingPopupHandlers({
         runtimeId: browser.runtime.id,
         popupUrl: browser.runtime.getURL(popup),
+        allowMailProtocols: capabilities.browser === 'thunderbird',
         now: Date.now,
         randomToken: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''),
     }), createOpenOptionsPageHandler({

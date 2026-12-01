@@ -115,6 +115,15 @@ describe('后台 feature handlers', () => {
             expect(create).toHaveBeenLastCalledWith({url: 'chrome-extension://fixture/options.html#settings-translation-center'});
 
             expect(openOptionsPage).toHaveBeenCalledTimes(2);
+            const [tbRequest, tbAuthorize] = createPopupNavigationHandlers({browser: 'thunderbird'});
+            const tbResult = await tbRequest.handle(
+                {type: 'requestFloatingPopup'},
+                {sender: {id: 'fixture', url: 'imap://user@mail.example/fetch>UID>1', frameId: 0, tab: {id: 4}}},
+            );
+            await expect(tbAuthorize.handle(
+                {type: 'authorizeFloatingPopup', token: tbResult.token},
+                {sender: {id: 'fixture', url: 'chrome-extension://fixture/popup.html', frameId: 2, tab: {id: 4}}},
+            )).resolves.toEqual({success: true, sourceTabId: 4});
             getManifest.mockReturnValueOnce({} as never);
             expect(() => createPopupNavigationHandlers()).toThrow('未配置扩展快捷面板');
         } finally {

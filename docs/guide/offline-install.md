@@ -13,6 +13,8 @@ description: Chrome 商店无法访问时，通过官方 ZIP 包或 CRX搜搜安
 
 - Chrome 选择 `-chrome.zip`。
 - Edge 选择 `-edge.zip`；没有 Edge 包的旧版本可用 Chrome 包。
+- Thunderbird 选择 `-thunderbird.xpi`，安装步骤见 [Thunderbird 指南](/guide/thunderbird)。
+- Zotero 选择 `-zotero.xpi`，安装步骤见 [Zotero 指南](/guide/zotero)。
 - 如需校验，下载同一版本的 `SHA256SUMS.txt`。
 
 `-sources.zip` 和 GitHub 自动生成的 **Source code** 是源码，不能直接安装。

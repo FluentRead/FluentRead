@@ -19,6 +19,8 @@
   "reencounter.requestScope": "La explicación usa la expresión y la frase actual. La memoria sigue tus ajustes de IA; no se envían las referencias de la tarjeta ni sus URL de origen.",
   "reencounter.contextDisabled": "El contexto está desactivado. Actívalo en la traducción de selección para explicar este uso.",
   "reencounter.navigation": "Expresiones cercanas",
+  "reencounter.previous": "Expresión guardada anterior",
+  "reencounter.next": "Expresión guardada siguiente",
   "reencounter.options": "Opciones de marcado",
   "reencounter.pause": "Pausar en esta visita",
   "reencounter.disable": "Desactivar todas las marcas",

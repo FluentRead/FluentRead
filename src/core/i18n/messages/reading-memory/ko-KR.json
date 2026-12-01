@@ -26,5 +26,13 @@
   "readingMemory.exportZoteroNotes": "Zotero 노트 내보내기 (Markdown)",
   "readingMemory.exportPrivacyDescription": "기본적으로 개인 발췌, URL 및 문서 위치는 제외됩니다.",
   "readingMemory.exportedCount": "{count}개 항목을 내보냈습니다",
-  "readingMemory.exportFailed": "내보내기에 실패했습니다"
+  "readingMemory.exportFailed": "내보내기에 실패했습니다",
+  "readingMemory.reencounterReviewActions": "빠른 복습 작업",
+  "readingMemory.reencounterSentenceAlreadySaved": "현재 문장이 이미 문맥으로 저장되어 있습니다",
+  "readingMemory.promoteLimitExceeded": "용어집 용량이 가득 찼습니다. 기존 항목을 정리한 뒤 다시 추가하세요",
+  "readingMemory.alreadyInGlossary": "이미 용어집에 등록된 용어입니다",
+  "readingMemory.promoteIneligibleHint": "비어 있지 않은 짧은 용어와 번역을 입력하면 용어집으로 승격할 수 있습니다",
+  "readingMemory.exportCountPrivacyDescription": "{count}개 항목을 내보냅니다. 기본적으로 개인 발췌, URL 및 문서 위치는 제외됩니다.",
+  "readingMemory.exportIncludeContextHelp": "선택하면 저장된 예문, 출처 URL, 메모 및 문서 위치가 함께 포함됩니다.",
+  "readingMemory.exportEmptyGuidance": "내보낼 항목이 없습니다. 먼저 표현을 저장하거나 필터를 조정하세요."
 }

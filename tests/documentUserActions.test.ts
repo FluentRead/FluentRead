@@ -1348,10 +1348,12 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(ports.batch.mock.calls.at(-1)![2].targetLanguage).toBe('fr');
     });
 
-    it('emits save-memory and promote-glossary actions from DocumentSegmentEditor when enabled', async () => {
+    it('emits save-memory and promote-glossary actions from DocumentSegmentEditor and renders per-segment busy/feedback', async () => {
         const parsed = await parseDocument('terms.txt', 'Transformer');
         const onSaveMemory = vi.fn();
         const onPromoteGlossary = vi.fn();
+        const busyIds = ref<ReadonlySet<number>>(new Set());
+        const feedback = ref<Record<number, {kind: 'success' | 'error'; text: string}>>({});
         const mountRoot = host('div');
         const app = renderer.createApp({
             render: () => h(DocumentSegmentEditor, {
@@ -1360,6 +1362,8 @@ describe('document user actions: confirmation and task consumers', () => {
                 disabled: false,
                 canSaveMemory: true,
                 canPromoteGlossary: true,
+                busyMemorySegmentIds: busyIds.value,
+                segmentMemoryFeedback: feedback.value,
                 onSaveMemory,
                 onPromoteGlossary,
             }),
@@ -1374,5 +1378,21 @@ describe('document user actions: confirmation and task consumers', () => {
         await fire(promoteBtn, 'click');
         expect(onSaveMemory).toHaveBeenCalledWith(0);
         expect(onPromoteGlossary).toHaveBeenCalledWith(0);
+
+        busyIds.value = new Set([0]);
+        feedback.value = {0: {kind: 'success', text: 'Saved'}};
+        await flush();
+        expect(find(node => node.props['data-testid'] === 'segment-save-memory', mountRoot).props.disabled).toBe(true);
+        expect(find(node => node.props['data-testid'] === 'segment-promote-glossary', mountRoot).props.disabled).toBe(true);
+        const okFeedback = find(node => node.props['data-testid'] === 'segment-memory-feedback', mountRoot);
+        expect(okFeedback.props.role).toBe('status');
+        expect(textOf(okFeedback)).toBe('Saved');
+
+        busyIds.value = new Set();
+        feedback.value = {0: {kind: 'error', text: 'Failed'}};
+        await flush();
+        const errFeedback = find(node => node.props['data-testid'] === 'segment-memory-feedback', mountRoot);
+        expect(errFeedback.props.role).toBe('alert');
+        expect(textOf(errFeedback)).toBe('Failed');
     });
 });

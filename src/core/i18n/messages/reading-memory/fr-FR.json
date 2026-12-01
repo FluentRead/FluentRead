@@ -26,5 +26,13 @@
   "readingMemory.exportZoteroNotes": "Exporter notes Zotero (Markdown)",
   "readingMemory.exportPrivacyDescription": "Les extraits privés, URL et positions de document sont exclus par défaut.",
   "readingMemory.exportedCount": "{count} éléments exportés",
-  "readingMemory.exportFailed": "Échec de l’exportation"
+  "readingMemory.exportFailed": "Échec de l’exportation",
+  "readingMemory.reencounterReviewActions": "Actions de révision rapide",
+  "readingMemory.reencounterSentenceAlreadySaved": "Cette phrase est déjà enregistrée comme contexte",
+  "readingMemory.promoteLimitExceeded": "La capacité du glossaire est atteinte. Supprimez d’anciennes entrées avant d’en ajouter.",
+  "readingMemory.alreadyInGlossary": "Déjà présent dans le glossaire",
+  "readingMemory.promoteIneligibleHint": "Saisissez un terme court et sa traduction pour le promouvoir dans le glossaire",
+  "readingMemory.exportCountPrivacyDescription": "Exportation de {count} éléments. Les extraits privés, URL et positions de document sont exclus par défaut.",
+  "readingMemory.exportIncludeContextHelp": "Inclut les phrases d’exemple enregistrées, URL sources, notes et positions de document.",
+  "readingMemory.exportEmptyGuidance": "Aucun élément à exporter. Enregistrez d’abord des expressions ou ajustez vos filtres."
 }

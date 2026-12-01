@@ -19,6 +19,8 @@
   "reencounter.requestScope": "설명 요청 시 현재 표현과 문장을 보냅니다. 학습 기억은 AI 설정을 따르며, 카드의 이전 참고 내용과 출처 URL은 보내지 않습니다.",
   "reencounter.contextDisabled": "원문 참조가 꺼져 있습니다. 선택 번역 설정에서 켜면 현재 용법을 설명할 수 있습니다.",
   "reencounter.navigation": "근처의 저장한 표현",
+  "reencounter.previous": "이전 저장한 표현",
+  "reencounter.next": "다음 저장한 표현",
   "reencounter.options": "표시 옵션",
   "reencounter.pause": "이번 페이지에서 일시 중지",
   "reencounter.disable": "모든 웹페이지 표시 끄기",

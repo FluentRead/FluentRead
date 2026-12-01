@@ -19,6 +19,8 @@
   "reencounter.requestScope": "説明を押すと表現と今回の文を送信します。学習メモリは AI 設定に従います。カードの過去の参考内容や出典 URL は送りません。",
   "reencounter.contextDisabled": "原文の参照が無効です。選択翻訳の設定で有効にすると今回の用法を説明できます。",
   "reencounter.navigation": "近くの保存した表現",
+  "reencounter.previous": "前の保存した表現",
+  "reencounter.next": "次の保存した表現",
   "reencounter.options": "表示オプション",
   "reencounter.pause": "今回のページで一時停止",
   "reencounter.disable": "すべてのページで表示をオフ",

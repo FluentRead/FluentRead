@@ -26,5 +26,13 @@
   "readingMemory.exportZoteroNotes": "Export Zotero Notes (Markdown)",
   "readingMemory.exportPrivacyDescription": "Private excerpts, URLs, and document locations are excluded by default.",
   "readingMemory.exportedCount": "Exported {count} items",
-  "readingMemory.exportFailed": "Export failed"
+  "readingMemory.exportFailed": "Export failed",
+  "readingMemory.reencounterReviewActions": "Quick review actions",
+  "readingMemory.reencounterSentenceAlreadySaved": "Current sentence is already saved as context",
+  "readingMemory.promoteLimitExceeded": "Glossary capacity is full. Please remove older entries before adding more.",
+  "readingMemory.alreadyInGlossary": "Already in Glossary",
+  "readingMemory.promoteIneligibleHint": "Enter a short term and translation to promote to Glossary",
+  "readingMemory.exportCountPrivacyDescription": "Exporting {count} items. Private excerpts, URLs, and document locations are excluded by default.",
+  "readingMemory.exportIncludeContextHelp": "Includes saved example sentences, source URLs, notes, and document locations.",
+  "readingMemory.exportEmptyGuidance": "Nothing to export yet. Save expressions or adjust your filters first."
 }

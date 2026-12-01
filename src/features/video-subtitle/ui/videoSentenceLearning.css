@@ -10,6 +10,7 @@
   --fr-video-menu-brand-strong-hover: #ef4778;
   --fr-video-menu-brand-text: #ff85ab;
   --fr-video-menu-brand-soft: rgba(244, 101, 144, .16);
+  --fr-video-menu-canvas: #14171c;
   --fr-video-menu-surface: #1c2028;
   --fr-video-menu-border: #2f3542;
   --fr-video-menu-radius: 12px;
@@ -18,6 +19,11 @@
   --fr-video-menu-muted: #a5aebf;
   --fr-video-menu-control: #232833;
   --fr-video-menu-control-hover: #2b313e;
+  --fr-video-menu-on-brand: #ffffff;
+  --fr-video-menu-indicator: #34d399;
+  --fr-video-menu-success: #8ce0c4;
+  --fr-video-menu-danger: #f5a3b8;
+  --fr-video-menu-scrollbar: #66708366;
 }
 #fluent-read-video-learning-panel .fr-video-learning {
   --fr-learning-accent: var(--fr-video-menu-brand-text);
@@ -51,7 +57,7 @@
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-icon { padding: 6px; min-width: 32px; color: var(--fr-learning-muted); }
 #fluent-read-video-learning-panel .fr-video-learning-help-toggle { font-weight: 600; }
 #fluent-read-video-learning-panel .fr-video-learning-hint { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--fr-video-menu-border); border-radius: 8px; color: var(--fr-learning-muted); font-size: 11px; line-height: 1.6; }
-#fluent-read-video-learning-panel .fr-video-learning-body { padding: 14px 16px 12px; overflow: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: thin; scrollbar-color: #66708366 transparent; }
+#fluent-read-video-learning-panel .fr-video-learning-body { padding: 14px 16px 12px; overflow: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--fr-video-menu-scrollbar) transparent; }
 #fluent-read-video-learning-panel .fr-video-learning-position { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--fr-learning-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 #fluent-read-video-learning-panel .fr-video-learning-dim { color: var(--fr-learning-muted); font-size: 11px; }
 #fluent-read-video-learning-panel .fr-video-learning-badge { border: 1px solid var(--fr-video-menu-border); border-radius: 6px; padding: 1px 6px; font-size: 11px; }
@@ -60,7 +66,7 @@
 #fluent-read-video-learning-panel .fr-video-learning-reading-error { display:flex; align-items:center; flex-wrap:wrap; gap:2px 8px; margin:0 0 6px; color:var(--fr-learning-muted); font-size:11px; line-height:1.45; }
 #fluent-read-video-learning-panel .fr-video-learning-follow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 23px; margin-bottom: 12px; font-size: 11px; color: var(--fr-learning-muted); }
 #fluent-read-video-learning-panel .fr-video-learning-follow > span { display: inline-flex; align-items: center; gap: 5px; }
-#fluent-read-video-learning-panel .fr-video-learning-follow i { width: 5px; height: 5px; background: #34d399; border-radius: 50%; }
+#fluent-read-video-learning-panel .fr-video-learning-follow i { width: 5px; height: 5px; background: var(--fr-video-menu-indicator); border-radius: 50%; }
 #fluent-read-video-learning-panel .fr-video-learning-follow .is-pinned i { background: var(--fr-learning-accent); }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-text-button { padding: 1px 4px; min-height: 24px; color: var(--fr-learning-muted); font-size: 11px; border-radius: 6px; }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-text-button:hover { color: var(--fr-learning-text); }
@@ -69,7 +75,7 @@
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-replay { background: var(--fr-video-menu-brand-soft); border-color: rgba(244, 101, 144, .30); color: var(--fr-learning-accent); font-weight: 600; }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-replay:hover { background: rgba(244, 101, 144, .26); }
 #fluent-read-video-learning-panel .fr-video-learning-mode-caption { margin: 0 0 5px; color: var(--fr-learning-muted); font-size: 11px; }
-#fluent-read-video-learning-panel .fr-video-learning-mode { display: grid; grid-template-columns: .7fr 1fr 1fr; background: #14171c; border: 1px solid var(--fr-video-menu-border); border-radius: 10px; padding: 3px; gap: 3px; margin-bottom: 15px; }
+#fluent-read-video-learning-panel .fr-video-learning-mode { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--fr-video-menu-canvas); border: 1px solid var(--fr-video-menu-border); border-radius: 10px; padding: 3px; gap: 3px; margin-bottom: 15px; }
 #fluent-read-video-learning-panel .fr-video-learning-mode button { min-height: 28px; padding: 4px 6px; color: var(--fr-learning-muted); font-size: 11px; }
 #fluent-read-video-learning-panel .fr-video-learning-mode button[aria-pressed=true] { background: var(--fr-video-menu-control-hover); color: var(--fr-learning-text); box-shadow: 0 1px 3px rgba(0, 0, 0, .24); }
 #fluent-read-video-learning-panel .fr-video-learning-card { background: var(--fr-video-menu-control); border: 1px solid var(--fr-video-menu-border); border-radius: 10px; padding: 11px 12px; margin-top: 9px; }
@@ -79,24 +85,27 @@
 #fluent-read-video-learning-panel .fr-video-learning-saved-terms { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 0 0 8px; font-size: 11px; }
 #fluent-read-video-learning-panel .fr-video-learning-saved-terms-label { color: var(--fr-learning-muted); }
 #fluent-read-video-learning-panel .fr-video-learning-saved-term-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 9999px; background: var(--fr-video-menu-control); border: 1px solid var(--fr-video-menu-border); color: var(--fr-learning-text); }
+#fluent-read-video-learning-panel .fr-video-learning-saved-term-badge small { font-size: inherit; }
 #fluent-read-video-learning-panel .fr-video-learning-saved-term-badge.is-due { border-color: var(--fr-learning-accent); color: var(--fr-learning-accent); }
-#fluent-read-video-learning-panel .fr-video-learning-memory-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--fr-video-menu-border); }
-#fluent-read-video-learning-panel .fr-video-learning textarea { appearance: none; display: block; width: 100%; margin: 6px 0 0; background: #14171c; color: var(--fr-learning-text); border: 1px solid var(--fr-video-menu-border); border-radius: 8px; padding: 8px; font-family: inherit; font-size: var(--fluent-read-video-learning-font-size, 13px); line-height: 1.65; min-height: 70px; resize: vertical; }
+#fluent-read-video-learning-panel .fr-video-learning-memory-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--fr-video-menu-border); }
+#fluent-read-video-learning-panel .fr-video-learning-memory-actions button { padding: 2px 9px; border: 1px solid var(--fr-video-menu-border); border-radius: 9999px; background: var(--fr-video-menu-surface); color: var(--fr-learning-muted); }
+#fluent-read-video-learning-panel .fr-video-learning-memory-actions button:hover:not(:disabled) { border-color: var(--fr-learning-accent); background: var(--fr-video-menu-brand-soft); color: var(--fr-learning-accent); }
+#fluent-read-video-learning-panel .fr-video-learning textarea { appearance: none; display: block; width: 100%; margin: 6px 0 0; background: var(--fr-video-menu-canvas); color: var(--fr-learning-text); border: 1px solid var(--fr-video-menu-border); border-radius: 8px; padding: 8px; font-family: inherit; font-size: var(--fluent-read-video-learning-font-size, 13px); line-height: 1.65; min-height: 70px; resize: vertical; }
 #fluent-read-video-learning-panel .fr-video-learning .is-loading { color: var(--fr-learning-muted); font-size: 12px; }
 #fluent-read-video-learning-panel .fr-video-learning-context { margin-top: 14px; color: var(--fr-learning-muted); font-size: 11px; }
 #fluent-read-video-learning-panel .fr-video-learning-context summary { cursor: pointer; padding: 3px 0; }
 #fluent-read-video-learning-panel .fr-video-learning-context p { margin: 9px 0 0; padding-left: 9px; border-left: 2px solid var(--fr-video-menu-border); line-height: 1.7; }
 #fluent-read-video-learning-panel .fr-video-learning-context p.is-current { border-color: var(--fr-learning-accent); color: var(--fr-learning-text); }
 #fluent-read-video-learning-panel .fr-video-learning-footer { padding: 9px 12px; background: transparent; flex: none; }
-#fluent-read-video-learning-panel .fr-video-learning-footer-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; }
+#fluent-read-video-learning-panel .fr-video-learning-footer-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: center; }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-explain { border-color: var(--fr-video-menu-border); color: var(--fr-learning-text); }
-#fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-save { background: var(--fr-video-menu-brand-strong); color: #fff; border-color: var(--fr-video-menu-brand-strong); font-weight: 600; }
+#fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-save { background: var(--fr-video-menu-brand-strong); color: var(--fr-video-menu-on-brand); border-color: var(--fr-video-menu-brand-strong); font-weight: 600; }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-save:hover { background: var(--fr-video-menu-brand-strong-hover); }
 #fluent-read-video-learning-panel .fr-video-learning button.fr-video-learning-save[data-learning-saved=true]:disabled { opacity: 1; background: var(--fr-video-menu-brand-soft); border-color: rgba(244, 101, 144, .34); color: var(--fr-learning-accent); }
-#fluent-read-video-learning-panel .fr-video-learning-status { margin: 10px 0 0; font-size: 11px; color: #8ce0c4; }
+#fluent-read-video-learning-panel .fr-video-learning-status { margin: 10px 0 0; font-size: 11px; color: var(--fr-video-menu-success); }
 #fluent-read-video-learning-panel .fr-video-learning-saved-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #fluent-read-video-learning-panel .fr-video-learning-saved-status button { color: var(--fr-learning-accent); }
-#fluent-read-video-learning-panel .fr-video-learning-inline-error { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 11px; color: #f5a3b8; margin-top: 8px; }
+#fluent-read-video-learning-panel .fr-video-learning-inline-error { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 11px; color: var(--fr-video-menu-danger); margin-top: 8px; }
 #fluent-read-video-learning-panel .fr-video-learning-empty { margin: 8px 0 14px; color: var(--fr-learning-muted); font-size: 12px; line-height: 1.8; }
 #fluent-read-video-learning-panel .fr-video-learning-peek { display: block; width: 100%; text-align: left; margin: 0; padding: 0 14px 12px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 12px; color: var(--fr-learning-text); cursor: pointer; }
 #fluent-read-video-learning-panel .fr-video-learning.is-collapsed .fr-video-learning-header { border-bottom: 0; }
@@ -118,7 +127,8 @@
 #fluent-read-video-learning-panel .fr-video-learning .fr-reading-table th { font-weight: 600; background: var(--fr-answer-soft); }
 #fluent-read-video-learning-panel .fr-video-learning button:focus-visible, #fluent-read-video-learning-panel .fr-video-learning textarea:focus-visible, #fluent-read-video-learning-panel .fr-video-learning summary:focus-visible { outline: 2px solid var(--fr-learning-accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
-  #fluent-read-video-learning-panel .fr-video-learning button { transition: background-color 120ms cubic-bezier(0.23, 1, 0.32, 1), color 120ms cubic-bezier(0.23, 1, 0.32, 1); }
+  #fluent-read-video-learning-panel .fr-video-learning button { transition: background-color 120ms cubic-bezier(0.23, 1, 0.32, 1), border-color 120ms cubic-bezier(0.23, 1, 0.32, 1), color 120ms cubic-bezier(0.23, 1, 0.32, 1), transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
+  #fluent-read-video-learning-panel .fr-video-learning button:active:not(:disabled) { transform: scale(0.985); }
 }
 
 #fluent-read-video-learning-panel { container-type: inline-size; container-name: fr-video-learning; }
@@ -149,7 +159,7 @@
 /* 短播放器优先保留完整正文；导航/收藏随内容流滚动，关闭始终留在同一自有滚动区顶部。 */
 #fluent-read-video-learning-panel[data-short-height=true] .fr-video-learning {
   display: block; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; scrollbar-color: #66708366 transparent;
+  scrollbar-width: thin; scrollbar-color: var(--fr-video-menu-scrollbar) transparent;
 }
 #fluent-read-video-learning-panel[data-short-height=true] .fr-video-learning-header {
   position: sticky; top: 0; z-index: 2; background: var(--fluent-read-video-learning-background, var(--fr-video-menu-surface));

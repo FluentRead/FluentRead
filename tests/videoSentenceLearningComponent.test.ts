@@ -1320,15 +1320,94 @@ describe('学习面板韧性、快捷键与共享读音会话', () => {
     for (let i = 0; i < 8; i += 1) await flush();
     expect(state.notice).toBe('readingMemory.promotedToGlossary');
 
-    // Trigger plan.ok === false by filling glossary libraries limit
+    // Trigger plan.action === 'unchanged' when term already exists in glossary
     const origLibs = config.glossaryLibraries;
+    config.glossaryLibraries = [{
+      id: 'existing-lib', name: '阅读记忆术语', enabled: true, sourceLanguage: '', targetLanguage: '', domains: [],
+      entries: [{id: 'e-att', source: 'Attention', target: '注意力', caseSensitive: false}],
+    }];
+    await state.promoteTranslationToGlossary();
+    expect(state.notice).toBe('readingMemory.alreadyInGlossary');
+
+    // Trigger plan.ok === false by filling glossary libraries limit
     config.glossaryLibraries = Array.from({length: 50}, (_, i) => ({
       id: `lib-${i}`, name: `Lib ${i}`, enabled: false, sourceLanguage: 'ja', targetLanguage: 'fr', domains: ['other.com'], entries: [],
     }));
     props.sourceLanguage = '';
     await state.promoteTranslationToGlossary();
-    expect(state.error).toBe('readingMemory.promoteFailed');
+    expect(state.error).toBe('readingMemory.promoteLimitExceeded');
     config.glossaryLibraries = origLibs;
+
+    // Stale sentence switch during saveTranslationToMemory and promoteTranslationToGlossary must not pollute new sentence
+    props.cues = [
+      {text: 'Attention.', startMs: 12_000, durationMs: 3_000},
+      {text: 'Memory.', startMs: 16_000, durationMs: 3_000},
+    ];
+    await flush();
+    expect(state.sentences).toHaveLength(2);
+    state.translation = '注意力';
+    await flush();
+    const staleList = deferred<unknown>();
+    materialTransport.sendMessage.mockReturnValueOnce(staleList.promise);
+    const staleSaveList = state.saveTranslationToMemory();
+    await step(1);
+    staleList.resolve({success: true, data: pcListPayload});
+    await staleSaveList;
+    expect(state.notice).toBe('');
+
+    await step(-1);
+    state.translation = '注意力';
+    await flush();
+    let staleSaveStarted = false;
+    const staleSaveDone = deferred<unknown>();
+    materialTransport.sendMessage.mockImplementationOnce(async () => ({success: true, data: pcListPayload}))
+      .mockImplementationOnce(() => {staleSaveStarted = true; return staleSaveDone.promise;});
+    const staleSaveReq = state.saveTranslationToMemory();
+    while (!staleSaveStarted) await Promise.resolve();
+    await step(1);
+    staleSaveDone.resolve({success: true, data: {record: {id: 'r-stale'}, undoToken: 'u-stale'}});
+    await staleSaveReq;
+    expect(state.notice).toBe('');
+
+    await step(-1);
+    state.translation = '注意力';
+    await flush();
+    let staleErrStarted = false;
+    const staleSaveErr = deferred<unknown>();
+    materialTransport.sendMessage.mockImplementationOnce(async () => ({success: true, data: pcListPayload}))
+      .mockImplementationOnce(() => {staleErrStarted = true; return staleSaveErr.promise;});
+    const staleErrReq = state.saveTranslationToMemory();
+    while (!staleErrStarted) await Promise.resolve();
+    await step(1);
+    staleSaveErr.reject(new Error('stale save error'));
+    await staleErrReq;
+    expect(state.error).toBe('');
+
+    await step(-1);
+    state.translation = '注意力';
+    await flush();
+    const stalePromoteOk = deferred<unknown>();
+    sendRuntimeMessage.mockReturnValueOnce(stalePromoteOk.promise);
+    const stalePromoteReq = state.promoteTranslationToGlossary();
+    await step(1);
+    stalePromoteOk.resolve({success: true});
+    await stalePromoteReq;
+    expect(state.notice).toBe('');
+
+    await step(-1);
+    state.translation = '注意力';
+    await flush();
+    const stalePromoteErr = deferred<unknown>();
+    sendRuntimeMessage.mockReturnValueOnce(stalePromoteErr.promise);
+    const stalePromoteErrReq = state.promoteTranslationToGlossary();
+    await step(1);
+    stalePromoteErr.reject(new Error('stale promote error'));
+    await stalePromoteErrReq;
+    expect(state.error).toBe('');
+    props.cues = [{text: 'Attention', startMs: 12_000, durationMs: 3_000}];
+    await flush();
+    state.translation = '注意力';
+    await flush();
 
     // Promote throws Error & non-Error via sendRuntimeMessage rejection
     sendRuntimeMessage.mockRejectedValueOnce(new Error('patch boom'));

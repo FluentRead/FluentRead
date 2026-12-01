@@ -346,7 +346,7 @@
           </div>
         </section>
         <article class="document-reading-pane" aria-label="文档内容">
-        <DocumentSegmentEditor v-if="editorRequested" :key="activeDocumentId ?? 0" v-show="readerTab === 'edit'" :active="readerTab === 'edit'" :focus-segment-id="editorFocusSegmentId" :document="parsedDocument" :translations="translatedSegments" :scope-ids="columnScope" :retained-revisions="documentQueue.find(item => item.id === activeDocumentId)?.retainedRevisions" :disabled="queueBusy" :can-save-memory="canSaveDocumentMemory" :can-promote-glossary="canPromoteDocumentGlossary" @update="editSegment" @source-edit="openSourceEditor" @locate-segment="locateSegmentInReader" @focus-handled="editorFocusSegmentId = null" @save-memory="saveSegmentToReadingMemory" @promote-glossary="promoteSegmentToGlossary" />
+        <DocumentSegmentEditor v-if="editorRequested" :key="activeDocumentId ?? 0" v-show="readerTab === 'edit'" :active="readerTab === 'edit'" :focus-segment-id="editorFocusSegmentId" :document="parsedDocument" :translations="translatedSegments" :scope-ids="columnScope" :retained-revisions="documentQueue.find(item => item.id === activeDocumentId)?.retainedRevisions" :disabled="queueBusy" :can-save-memory="canSaveDocumentMemory" :can-promote-glossary="canPromoteDocumentGlossary" :busy-memory-segment-ids="busyMemorySegmentIds" :segment-memory-feedback="segmentMemoryFeedback" @update="editSegment" @source-edit="openSourceEditor" @locate-segment="locateSegmentInReader" @focus-handled="editorFocusSegmentId = null" @save-memory="saveSegmentToReadingMemory" @promote-glossary="promoteSegmentToGlossary" />
         <div v-show="readerTab === 'read'" ref="readingContent" class="reading-content" :class="{'reading-pdf': isPdfDocument}" :data-fluentread-material-fingerprint="activeTask?.historyId || undefined" :data-fluentread-material-title="parsedDocument.fileName" :data-fluentread-material-source="activeTask?.sourceUrl || undefined" :data-fluentread-material-page="isPdfDocument ? pdfPage : readerPage" :data-fluentread-material-section="isEpubDocument ? `epub:${epubChapterIndex}` : isDocxDocument ? `docx:${docxPartIndex}` : isXlsxDocument ? `xlsx:${xlsxSheetIndex}` : undefined" :data-reader-zoom="isPdfDocument ? undefined : readerScale" :tabindex="isPdfDocument || isRichDocument ? undefined : 0" @pointerdown="materialReadingPointerDown" @wheel.passive="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent">
         <PdfReader
           ref="materialPdfReader"
@@ -3574,15 +3574,37 @@ function editSegment(index: number, value: string): void {
   confirmedTranslationIds.value = confirmedTranslationIds.value.filter(id => id !== index);
   if (value.trim()) confirmedTranslationIds.value.push(index);
   editRevision.value += 1;
+  if (segmentMemoryFeedback.value[index]) {
+    const {[index]: _cleared, ...rest} = segmentMemoryFeedback.value;
+    segmentMemoryFeedback.value = rest;
+  }
   downloadNotice.value = '';
   scheduleHistorySave();
 }
 
 const canSaveDocumentMemory = computed(() => !materialPrivate && Boolean(activeTask.value?.historyId) && isReadingMemoryEnabled(config));
 const canPromoteDocumentGlossary = computed(() => !materialPrivate && config.on === true);
+const busyMemorySegmentIds = ref<ReadonlySet<number>>(new Set());
+const segmentMemoryFeedback = ref<Record<number, {kind: 'success' | 'error'; text: string}>>({});
 let readingMemoryRefreshEpoch = 0;
 let stopPersonalCorrectionsSubscription: (() => void) | undefined;
 let documentReencounter: {dispose(): void; refresh(): void} | undefined;
+
+watch(parsedDocument, () => {
+  busyMemorySegmentIds.value = new Set();
+  segmentMemoryFeedback.value = {};
+});
+
+function setSegmentMemoryBusy(index: number, busy: boolean): void {
+  const next = new Set(busyMemorySegmentIds.value);
+  if (busy) next.add(index);
+  else next.delete(index);
+  busyMemorySegmentIds.value = next;
+}
+
+function setSegmentMemoryFeedback(index: number, kind: 'success' | 'error', text: string): void {
+  segmentMemoryFeedback.value = {...segmentMemoryFeedback.value, [index]: {kind, text}};
+}
 
 watch(readingContent, (container, previous) => {
   if (previous === container) return;
@@ -3608,12 +3630,13 @@ watch(() => [config.on, config.vocabularyReencounterEnabled], () => {documentRee
 
 async function saveSegmentToReadingMemory(index: number): Promise<void> {
   const doc = parsedDocument.value, task = activeTask.value;
-  if (disposed || queueBusy.value || !doc || !task?.historyId || !canSaveDocumentMemory.value) return;
+  if (disposed || queueBusy.value || busyMemorySegmentIds.value.has(index) || !doc || !task?.historyId || !canSaveDocumentMemory.value) return;
   const segment = doc.segments.find(item => item.id === index);
   const translation = translatedSegments.value[index]?.trim() || '';
   if (!segment || !translation) return;
   const materialId = createDocumentMaterialId(task.historyId);
   const context = (segment.contextLabel || '').trim().slice(0, 512);
+  setSegmentMemoryBusy(index, true);
   try {
     const state = await personalCorrections.list();
     if (disposed || parsedDocument.value !== doc) return;
@@ -3630,15 +3653,25 @@ async function saveSegmentToReadingMemory(index: number): Promise<void> {
       targetLanguage: config.to,
       context,
     });
-    if (!disposed) downloadNotice.value = t('readingMemory.savedToMemory');
+    if (!disposed && parsedDocument.value === doc) {
+      const message = t('readingMemory.savedToMemory');
+      setSegmentMemoryFeedback(index, 'success', message);
+      downloadNotice.value = message;
+    }
   } catch (error) {
-    if (!disposed) downloadNotice.value = error instanceof Error ? error.message : t('readingMemory.saveMemoryFailed');
+    if (!disposed && parsedDocument.value === doc) {
+      const message = error instanceof Error ? error.message : t('readingMemory.saveMemoryFailed');
+      setSegmentMemoryFeedback(index, 'error', message);
+      downloadNotice.value = message;
+    }
+  } finally {
+    if (!disposed && parsedDocument.value === doc) setSegmentMemoryBusy(index, false);
   }
 }
 
 async function promoteSegmentToGlossary(index: number): Promise<void> {
   const doc = parsedDocument.value;
-  if (disposed || queueBusy.value || !doc || !canPromoteDocumentGlossary.value) return;
+  if (disposed || queueBusy.value || busyMemorySegmentIds.value.has(index) || !doc || !canPromoteDocumentGlossary.value) return;
   const segment = doc.segments.find(item => item.id === index);
   const translation = translatedSegments.value[index]?.trim() || '';
   if (!segment || !translation) return;
@@ -3647,6 +3680,7 @@ async function promoteSegmentToGlossary(index: number): Promise<void> {
     documentSegmentMarkupSources(doc).get(segment.id) ?? segment.source,
     segment.docxInline,
   );
+  setSegmentMemoryBusy(index, true);
   try {
     const plan = await promoteTermToGlossary({
       source: displaySource,
@@ -3655,11 +3689,25 @@ async function promoteSegmentToGlossary(index: number): Promise<void> {
       targetLanguage: config.to,
       surface: 'document',
     });
-    if (!disposed) {
-      downloadNotice.value = plan.ok ? t('readingMemory.promotedToGlossary') : t('readingMemory.promoteFailed');
+    if (!disposed && parsedDocument.value === doc) {
+      if (plan.ok) {
+        const message = t(plan.action === 'unchanged' ? 'readingMemory.alreadyInGlossary' : 'readingMemory.promotedToGlossary');
+        setSegmentMemoryFeedback(index, 'success', message);
+        downloadNotice.value = message;
+      } else {
+        const message = t(plan.reason === 'limit-exceeded' ? 'readingMemory.promoteLimitExceeded' : 'readingMemory.promoteFailed');
+        setSegmentMemoryFeedback(index, 'error', message);
+        downloadNotice.value = message;
+      }
     }
   } catch (error) {
-    if (!disposed) downloadNotice.value = error instanceof Error ? error.message : t('readingMemory.promoteFailed');
+    if (!disposed && parsedDocument.value === doc) {
+      const message = error instanceof Error ? error.message : t('readingMemory.promoteFailed');
+      setSegmentMemoryFeedback(index, 'error', message);
+      downloadNotice.value = message;
+    }
+  } finally {
+    if (!disposed && parsedDocument.value === doc) setSegmentMemoryBusy(index, false);
   }
 }
 

@@ -26,5 +26,13 @@
   "readingMemory.exportZoteroNotes": "匯出 Zotero 筆記 (Markdown)",
   "readingMemory.exportPrivacyDescription": "預設不包含個人閱讀片段、網址與文件位置。這些內容可能包含瀏覽隱私。",
   "readingMemory.exportedCount": "已匯出 {count} 筆內容",
-  "readingMemory.exportFailed": "匯出失敗"
+  "readingMemory.exportFailed": "匯出失敗",
+  "readingMemory.reencounterReviewActions": "快速複習操作",
+  "readingMemory.reencounterSentenceAlreadySaved": "目前句子已作為語境儲存",
+  "readingMemory.promoteLimitExceeded": "術語庫容量已滿，請先清理後再加入",
+  "readingMemory.alreadyInGlossary": "該術語已在術語庫中",
+  "readingMemory.promoteIneligibleHint": "僅支援將非空短詞或術語提升到術語庫",
+  "readingMemory.exportCountPrivacyDescription": "將匯出 {count} 筆內容。預設不包含個人閱讀片段、網址與文件位置，這些內容可能包含瀏覽隱私。",
+  "readingMemory.exportIncludeContextHelp": "勾選後將一併匯出收藏原句、來源網址、筆記與文件位置。",
+  "readingMemory.exportEmptyGuidance": "目前沒有可匯出的內容，請先收藏表達或調整篩選條件。"
 }

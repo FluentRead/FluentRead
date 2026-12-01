@@ -4,7 +4,7 @@
  * 主要内容：遵循 FluentRead 澄明轻盈设计规范，为图片文字面板提供品牌标题栏、柔和画布上的紧凑圆角卡片、悬停单条复制图标、药丸态原文对照切换与品牌主复制按钮，并完整适配深浅色主题、键盘焦点、窄屏和减少动态效果偏好；通过 Vite inline CSS 编译压缩后交给封闭 Shadow DOM。
  * 模块边界：仅匹配 FluentRead 图片操作条、反馈与阅读面板，不读取网页样式、配置或翻译状态；阅读交互由 content/textReader.ts 管理。
  */
-.fr-image-reader,.fr-image-controls,.fr-image-feedback {--fr-image-brand:#ef4776;--fr-image-brand-strong:#d4235a;--fr-image-brand-soft:#fff0f5;--fr-image-canvas:#f6f7fa;--fr-image-surface:#ffffff;--fr-image-surface-soft:#f7f8fb;--fr-image-ink:#172033;--fr-image-muted:#5d6678;--fr-image-line:#e7eaf1;--fr-image-line-strong:#d2d7e2;--fr-image-success:#147e5c;--fr-image-warning:#8f5f16;--fr-image-warning-soft:#fff6e2;--fr-image-danger:#b42348;box-sizing:border-box;color:var(--fr-image-ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased;}
+.fr-image-reader,.fr-image-controls,.fr-image-feedback {--fr-image-brand:#ef4776;--fr-image-brand-gradient:linear-gradient(135deg,#f45686,#e53268);--fr-image-on-brand:#ffffff;--fr-image-brand-strong:#d4235a;--fr-image-brand-soft:#fff0f5;--fr-image-canvas:#f6f7fa;--fr-image-surface:#ffffff;--fr-image-surface-soft:#f7f8fb;--fr-image-ink:#172033;--fr-image-muted:#5d6678;--fr-image-line:#e7eaf1;--fr-image-line-strong:#d2d7e2;--fr-image-success:#147e5c;--fr-image-warning:#8f5f16;--fr-image-warning-soft:#fff6e2;--fr-image-danger:#b42348;box-sizing:border-box;color:var(--fr-image-ink);font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased;}
 .fr-image-reader *,.fr-image-controls *,.fr-image-feedback * {box-sizing:border-box;}
 .fr-image-reader button,.fr-image-controls button,.fr-image-feedback button {all:unset;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;border-radius:8px;cursor:pointer;color:inherit;font:inherit;}
 .fr-image-reader button:hover,.fr-image-reader button[aria-pressed=true],.fr-image-controls button:hover,.fr-image-feedback button:hover {color:var(--fr-image-brand-strong);background:var(--fr-image-brand-soft);}
@@ -42,8 +42,8 @@
 .fr-image-reader footer > span {min-width:0;overflow-wrap:anywhere;}
 .fr-image-reader footer > span[data-state=copied] {color:var(--fr-image-success);font-weight:500;}
 .fr-image-reader footer > span[data-state=error] {color:var(--fr-image-danger);}
-.fr-image-reader .fr-image-reader-copy {flex:none;min-height:32px;padding:0 14px;border-radius:8px;background:linear-gradient(135deg,#f45686,#e53268);color:#fff;font-size:12px;font-weight:600;box-shadow:0 4px 12px rgba(233,50,103,.20);transition:filter 160ms cubic-bezier(0.23,1,0.32,1),transform 120ms cubic-bezier(0.23,1,0.32,1);}
-.fr-image-reader .fr-image-reader-copy:hover {background:linear-gradient(135deg,#f45686,#e53268);color:#fff;filter:brightness(.95);}
+.fr-image-reader .fr-image-reader-copy {flex:none;min-height:32px;padding:0 14px;border-radius:8px;background:var(--fr-image-brand-gradient);color:var(--fr-image-on-brand);font-size:12px;font-weight:600;box-shadow:0 4px 12px rgba(233,50,103,.20);transition:filter 160ms cubic-bezier(0.23,1,0.32,1),transform 120ms cubic-bezier(0.23,1,0.32,1);}
+.fr-image-reader .fr-image-reader-copy:hover {background:var(--fr-image-brand-gradient);color:var(--fr-image-on-brand);filter:brightness(.95);}
 @media (any-pointer: coarse) {.fr-image-reader .fr-image-reader-item-copy {opacity:.72;}}
-@media (prefers-reduced-motion: reduce) {.fr-image-reader button,.fr-image-reader article {transition:none;}}
+@media (prefers-reduced-motion: reduce) {.fr-image-reader button,.fr-image-reader article {transition:none;}.fr-image-reader .fr-image-reader-compare:active,.fr-image-reader .fr-image-reader-close:active,.fr-image-reader .fr-image-reader-copy:active,.fr-image-reader .fr-image-reader-item-copy:active {transform:none;}}
 @media(max-width:480px) {.fr-image-reader{right:12px;top:12px;max-height:calc(100dvh - 24px)}}

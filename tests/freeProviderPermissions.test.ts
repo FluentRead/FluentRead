@@ -21,10 +21,10 @@ function safari(permissions: unknown): void {
 }
 
 describe('Safari 免费池授权端口', () => {
-    it('目录完整且只列当前匿名请求的十三个精确 HTTPS 主机，含 bootstrap 和内部备用域', () => {
+    it('目录完整且只列当前匿名请求的十八个精确 HTTPS 主机，含 bootstrap 和内部备用域', () => {
         expect(Object.keys(FREE_PROVIDER_ORIGINS).sort()).toEqual(FREE_TRANSLATION_PROVIDERS.map(item => item.id).sort());
         const origins = Object.values(FREE_PROVIDER_ORIGINS).flat();
-        expect(new Set(origins).size).toBe(13);
+        expect(new Set(origins).size).toBe(18);
         for (const retired of ['sogouFree', 'transmart', 'modernMtFree', 'doubaoWeb', 'reversoFree', 'apertiumFree', 'lingvanexFree']) {
             expect(FREE_PROVIDER_ORIGINS).not.toHaveProperty(retired);
         }
@@ -44,6 +44,7 @@ describe('Safari 免费池授权端口', () => {
             ['free-web', ['yandexFree', 'volcengineFree']], ['free-chinese-web', ['youdaoFree', 'icibaFree']],
             ['mymemory', ['myMemory']],
             ['free-official-web', ['alibabaFree', 'laraFree']],
+            ['free-public-web', ['so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree']],
         ];
         for (const [file, ids] of groups) {
             const source = readFileSync(resolve(__dirname, `../src/providers/translation/${file}.ts`), 'utf8');

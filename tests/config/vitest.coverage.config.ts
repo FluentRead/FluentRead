@@ -1244,6 +1244,9 @@ export default defineConfig({
                 'src/core/config/interfaceSkinRandom.ts',
                 'src/core/i18n/messages/interfaceSkinRandom.ts',
                 'src/features/area-translation/core/ocrTextAssembly.ts',
+                'src/core/i18n/messages/freePublicProviders.ts',
+                'src/core/i18n/messages/popupSponsor.ts',
+                'src/providers/translation/free-public-web.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

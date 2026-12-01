@@ -209,7 +209,6 @@ export function normalizeWritingPreferences(value: unknown, providers: readonly 
 
 const FIRST_CLASS_HOSTS = new Set([
     'outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft',
-    'x.com', 'twitter.com',
     'reddit.com', 'www.reddit.com', 'old.reddit.com', 'sh.reddit.com',
     'linkedin.com', 'www.linkedin.com',
     'app.slack.com',
@@ -226,7 +225,7 @@ const FIRST_CLASS_HOSTS = new Set([
 
 const FIRST_CLASS_HOST_SUFFIXES = ['.atlassian.net', '.feishu.cn', '.larksuite.com'] as const;
 
-/** 一等支持站点自动呈现原生操作行入口；Gmail 与 GitHub 保留精确路径白名单，并支持 Atlassian/飞书子域后缀匹配。 */
+/** 一等支持站点自动呈现原生操作行入口；X/Twitter 默认不自动注入入口（仅支持快捷键按需呼出），Gmail 与 GitHub 保留精确路径白名单，并支持 Atlassian/飞书子域后缀匹配。 */
 export function isWritingPage(url: string): boolean {
     try {
         const location = new URL(url);

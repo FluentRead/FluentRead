@@ -20,6 +20,11 @@ export const FREE_TRANSLATION_PROVIDERS = [
     {id: 'laraFree', label: 'Lara', description: '官方网页接口，无需密钥', official: true, defaultWeight: 2},
     {id: 'yandexFree', label: 'Yandex', description: '免密钥网页接口，暂不支持繁体目标语言', official: true, defaultWeight: 1},
     {id: 'myMemory', label: 'MyMemory', description: '官方 API，匿名每天 5,000 字符', official: true, defaultWeight: 1},
+    {id: 'so360Free', label: '360 翻译', description: '免密钥网页接口，仅支持中英互译', official: true, defaultWeight: 3},
+    {id: 'itranslateFree', label: 'iTranslate', description: '官方网页接口，无需密钥', official: true, defaultWeight: 2},
+    {id: 'translateComFree', label: 'Translate.com', description: '官方网页接口，无需密钥', official: true, defaultWeight: 2},
+    {id: 'ponsFree', label: 'PONS', description: '官方网页接口，无需密钥', official: true, defaultWeight: 2},
+    {id: 'wikimediaMintFree', label: 'Wikimedia MinT', description: '维基媒体官方开放神经翻译，暂不支持繁体目标', official: true, defaultWeight: 2},
 ] as const;
 
 export type FreeTranslationProviderId = typeof FREE_TRANSLATION_PROVIDERS[number]['id'];

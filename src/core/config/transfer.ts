@@ -136,7 +136,8 @@ function prepareImportedCredentials(
   imported: Config,
   mode: ConfigImportCredentialMode,
 ): ConfigCredentials {
-  if (mode === 'replace') return extractConfigCredentials(value)
+  // 新备份不携带本机无痕路由，精确还原其他凭据也不能悄悄关掉已启用的本机保护。
+  if (mode === 'replace') return {...extractConfigCredentials(value), privateTranslation: current.privateTranslation}
 
   const currentCredentials = extractConfigCredentials(current)
   let merged = currentCredentials
@@ -199,6 +200,7 @@ export function prepareConfigForExport(value: unknown): ConfigRecord {
 
   const exported = normalizeConfig(value) as unknown as ConfigRecord
   delete exported.count
+  delete exported.privateTranslation
   delete exported.persistCredentials
   return exported
 }

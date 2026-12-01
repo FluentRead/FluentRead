@@ -259,6 +259,20 @@ async function mountSections({ready = Promise.resolve(), configSnapshot, templat
 }
 
 describe('设置主表单实际组件异步归属', () => {
+    it('完整脚本设置只允许手动停用已存的无痕路由，不加载编辑器或显示模型', async () => {
+        vi.stubEnv('BROWSER', 'userscript');
+        try {
+            const route = {enabled: true, service: 'openai', model: 'private-fixture-only'};
+            const h = await mountSections({activeSection: 'settings-general', browserName: 'userscript', configSnapshot: {privateTranslation: route}});
+            expect(h.document.querySelector('[data-testid="private-translation-settings"]')).toBeNull();
+            expect(h.document.body.textContent).not.toContain(route.model);
+            const disable = h.document.querySelector<HTMLButtonElement>('[data-testid="disable-stored-private-route"]')!;
+            expect(disable.textContent).toBe('featureEnable.disable');
+            disable.click();await settle();
+            expect(h.patch).toHaveBeenCalledWith(expect.objectContaining({privateTranslation: {...route, enabled: false}}), expect.any(Function));
+            expect(h.document.querySelector('[data-testid="disable-stored-private-route"]')).toBeNull();
+        } finally {vi.unstubAllEnvs();}
+    });
     it('术语库首次访问才挂载，离开和 KeepAlive 隐藏时失活但保留同一组件实例', async () => {
         const {props, visible, data, finishGlossaryLoad} = await mountSections({activeSection: 'settings-general'});
         expect(data.glossarySettings).toBeUndefined();

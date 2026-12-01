@@ -25,6 +25,7 @@ import {
 } from '../freeTranslation';
 import {normalizeHarnessPreferences} from '../harness';
 import {normalizeModelThinkingMapping} from '../modelThinking';
+import {normalizePrivateTranslation} from '../privateTranslation';
 import {normalizeRequestHeaderRules} from '../requestHeaders';
 import {normalizeModelRequestLimits, normalizeServiceRequestLimits} from '../requestLimits';
 import {
@@ -67,6 +68,7 @@ function normalizeLimitsAndFreePool(normalized: Config, source: Partial<Config>)
     normalized.translationCacheMaxEntries = cacheLimits.maxEntries;
     normalized.maxConcurrentTranslations = normalizeMaxConcurrentTranslations(source.maxConcurrentTranslations);
     normalized.aiRequestTimeoutMs = normalizeAiRequestTimeoutMs(source.aiRequestTimeoutMs);
+    normalized.privateTranslation = normalizePrivateTranslation(source.privateTranslation);
     normalized.translationRequestsPerSecond = normalizeTranslationRequestsPerSecond(source.translationRequestsPerSecond);
     normalized.translationRequestsPerMinute = normalizeTranslationRequestsPerMinute(source.translationRequestsPerMinute);
     normalized.serviceRequestLimits = withoutRetiredServiceEntries(normalizeServiceRequestLimits(source.serviceRequestLimits));

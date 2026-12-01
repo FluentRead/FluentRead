@@ -35,6 +35,7 @@ import {localTranslationRussianMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {privateTranslationMessages} from './privateTranslation';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -51,6 +52,7 @@ export const ruRUMessages = {
     "toolbar.click.popup": "Открыть быструю панель",
     "toolbar.click.translate": "Перевести / Оригинал",
     "toolbar.openPopup": "Открыть быструю панель",
+    ...privateTranslationMessages['ru-RU'],
     ...toolbarActionMessages['ru-RU'],
     ...inputWritingMessages['ru-RU'],
     ...translationLoadingStylesMessages['ru-RU'],

@@ -1,0 +1,9 @@
+{
+  "privateTranslation.title": "私密視窗專用翻譯模型",
+  "privateTranslation.scope": "只適用於瀏覽器確認的私密視窗翻譯，不包含獨立的閱讀、寫作、字典、語音與 OCR 功能。使用者腳本無法識別私密視窗。啟用後若無法辨識視窗，就不會送出翻譯請求。",
+  "privateTranslation.service": "私密翻譯服務",
+  "privateTranslation.credentials": "使用所選服務的連線與憑證。若需要獨立的憑證，請新增自訂 AI 服務。",
+  "privateTranslation.model": "私密模型 ID",
+  "privateTranslation.policy": "僅支援使用標準請求內容的 OpenAI 或自訂 OpenAI 相容連線。請填寫確切的模型 ID；失敗時不會改用一般模型。私密翻譯不會讀寫共用譯文或摘要快取，但服務供應商仍可能保留資料。",
+  "privateTranslation.required": "請選擇可用服務並填寫模型 ID，否則私密翻譯無法執行。"
+}

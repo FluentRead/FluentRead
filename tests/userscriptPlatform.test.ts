@@ -44,7 +44,8 @@ vi.mock('@/userscript/count', () => ({
     incrementUserscriptConfigCount: mocks.incrementUserscriptConfigCount,
 }));
 
-vi.mock('@/src/core/config/constants', () => ({
+vi.mock('@/src/core/config/constants', async importOriginal => ({
+    ...await importOriginal<typeof import('@/src/core/config/constants')>(),
     CONNECTION_TEST_MESSAGE: 'testTranslationServiceConnection',
 }));
 
@@ -71,6 +72,13 @@ vi.mock('@/src/app/translation/visionProbeRuntime', () => ({modelVisionProbe: {r
 vi.mock('@/src/platform/storage/modelUsageRepository', () => ({getModelUsageRepository: () => (mocks.usage)}));
 vi.mock('@/src/features/vocabulary/repository', () => ({vocabularyBook: mocks.vocabulary,createUuid:()=>crypto.randomUUID()}));
 
+import {createTranslationBroker} from '@/src/services/translation/broker';
+import {translateWithOpenAICompatibleAiSdk} from '@/userscript/openaiCompatible';
+import {setRuntimeFetch} from '@/src/platform/http/runtime';
+import {resolveConfiguredModel, servicesType} from '@/src/core/config/catalog';
+import {resolveTranslationLanguages} from '@/src/core/translation/languages';
+import {resolveOpenAICompatibleEndpoint} from '@/src/providers/translation/ai-sdk/endpoints';
+import {buildPageSummaryPrompt, buildPageSummarySystemPrompt} from '@/src/core/translation/prompts';
 import {createPlatformMessageHandler} from '@/userscript/platform';
 import {createPlatformMessageHandler as createFullPlatformMessageHandler} from '@/userscript/platformFull';
 import {userscriptFetch} from '@/userscript/http';
@@ -286,6 +294,50 @@ describe('userscript 平台消息适配', () => {
     });
 
     describe.each([['compact',createPlatformMessageHandler],['full',createFullPlatformMessageHandler]] as const)('%s shared message contract',(_name,createHandler)=>{
+        it('refuses a stored private route before HTTP; only the ordinary endpoint/model receives page and input text when disabled', async () => {
+            vi.stubEnv('BROWSER', 'userscript');
+            const current = mocks.config as Config;
+            Object.assign(current, {service: 'openai', useCache: false, enableAIContext: false,
+                translationMaxRetries: 0, translationRequestsPerSecond: 0, translationRequestsPerMinute: 0,
+                privateTranslation: {enabled: true, service: 'custom:private', model: 'private-model'}});
+            current.customOpenAIProviders = [{id: 'custom:private', name: 'Private', endpoint: 'https://private.invalid/v1', models: ['private-model']}];
+            current.proxy.openai = 'https://ordinary.invalid/v1/chat/completions';
+            current.model.openai = 'ordinary-model';
+            current.token.openai = 'ordinary-fixture';
+            const outbound = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
+                choices: [{message: {role: 'assistant', content: '这是确定的译文'}}],
+            }), {headers: {'content-type': 'application/json'}}));
+            setRuntimeFetch(outbound);
+            const broker = createTranslationBroker({ready: Promise.resolve(), getConfig: () => current,
+                providers: {openai: translateWithOpenAICompatibleAiSdk, custom: translateWithOpenAICompatibleAiSdk},
+                cache: {get: async () => null, set: async () => true, clear: async () => {}, cleanup: async () => {}},
+                serviceTypes: servicesType, endpointResolver: {resolveOpenAICompatibleEndpoint, aiSdkTransportProfile: 'ai-sdk'},
+                promptBuilder: {buildPageSummaryPrompt, buildPageSummarySystemPrompt},
+                getMissingCredentialMessage: () => null, resolveConfiguredModel,
+                getTranslationLanguages: override => resolveTranslationLanguages(override, {sourceLanguage: current.from, targetLanguage: current.to}),
+                buildTranslationCacheKey: identity => JSON.stringify(identity),
+            });
+            mocks.translateWithCache.mockImplementation(broker.translateWithCache);
+            const handler = createHandler(vi.fn());
+            try {
+                const page = {origin: 'A useful page sentence', privateContext: true, incognito: true};
+                const input = {type: 'inputBoxTranslation', text: 'A useful input sentence', targetLang: 'zh-CN', privateContext: true, incognito: true};
+                await expect(handler(page)).rejects.toThrow('无法确认窗口隐私身份');
+                await expect(handler(input)).resolves.toMatchObject({success: false, error: expect.stringContaining('无法确认窗口隐私身份')});
+                expect(outbound).not.toHaveBeenCalled();
+                current.privateTranslation.enabled = false;
+                await expect(handler(page)).resolves.toBe('这是确定的译文');
+                await expect(handler(input)).resolves.toMatchObject({success: true, translatedText: '这是确定的译文'});
+                expect(outbound).toHaveBeenCalledTimes(2);
+                for (const [i, [url, init]] of outbound.mock.calls.entries()) {
+                    expect(String(init?.body)).toContain(i === 0 ? page.origin : input.text);
+                    expect(String(url)).toBe(current.proxy.openai);
+                    expect(JSON.parse(String(init?.body)).model).toBe('ordinary-model');
+                    expect(String(init?.body)).not.toContain('private-model');
+                    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ordinary-fixture');
+                }
+            } finally {handler.dispose();setRuntimeFetch();vi.unstubAllEnvs();}
+        });
         it('routes page, dictionary, caches, history and unsupported capabilities without conflating typed messages with translation',async()=>{
             const open=vi.fn(),handler=createHandler(open);
             try{

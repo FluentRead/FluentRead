@@ -85,6 +85,7 @@ import {
     modelUsagePurpose,
 } from './broker/telemetry';
 import {createBrokerCacheStore} from './broker/cacheStore';
+import {resolvePrivateTranslation} from './privateRouting';
 import {createBrokerProviderTransport} from './broker/providerTransport';
 import {createBrokerRecoveryPipeline} from './broker/recoveryPipeline';
 import {createBrokerCachedExecution} from './broker/cachedExecution';
@@ -205,6 +206,11 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
 
         // 步骤 1：圈选等受信后台事务沿用开始时的 symbol 快照；未附着的公开请求才在 cache/provider await 前复制配置。
         let current = getTranslationProviderConfig(message, () => createTranslationProviderConfigSnapshot(config()));
+        // 先以真实 sender 决定专用连接，再应用上游的服务启停、隐私防护、并发及凭据检查。
+        if (current.privateTranslation?.enabled && getTranslationGlossaryContext(message)?.privateContext === undefined) {
+            trace.serviceId = 'private-identity-unknown';
+        }
+        ({config: current, request: message} = resolvePrivateTranslation(current, message));
         const serviceOverride = message.serviceOverride;
         const selectedService = serviceOverride || current.service;
         const providerBudget = explicitProviderBudget ?? (deps.serviceTypes.isAI(selectedService)
@@ -404,7 +410,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
 
         const context = typeof message.context === 'string' ? message.context : '';
         const rawPageContext = typeof message.pageContext === 'string' ? message.pageContext : '';
-        const useCache = !imageInput && isCacheEnabled(current, message);
+        const useCache = !imageInput && execution.privateContext !== true && isCacheEnabled(current, message);
         // clear 是缓存代次的线性化边界。清理期间进入的缓存请求必须等到所有
         // 已串联 clear 完成后再取得新代次，等待时间仍计入原始 deadline 且可取消。
         if (useCache) {

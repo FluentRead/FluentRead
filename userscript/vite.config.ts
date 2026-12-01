@@ -157,6 +157,8 @@ const siteCatalogData = Object.fromEntries([...siteCatalogFiles]
 const pinnedSiteCatalogs = pinnedData?.siteCatalogs;
 const compressedCatalogPrefix = '\0fluentread-userscript-site-catalog:';
 const externalChineseMessagesId = '\0fluentread-userscript-zh-cn.js';
+const chineseCatalogOwner = normalizePath(resolve(root, 'src/core/i18n/index.ts'));
+const openAIHttpModule = normalizePath(resolve(root, 'src/providers/translation/ai-sdk/openai-http.ts'));
 
 /** 只压缩站点规则与中文文案数据；产品逻辑仍留在可审查的 userscript 主文件中。 */
 export function createUserscriptCatalogCompressionPlugin(compressStandalone = gzipLargeStandaloneUserscriptData): Plugin {
@@ -164,8 +166,8 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
         name: 'compress-userscript-site-catalog',
         enforce: 'pre',
         resolveId(source, importer) {
-            if (source === './messages/zh-CN'
-                && importer?.split('?')[0] === resolve(root, 'src/core/i18n/index.ts')) return externalChineseMessagesId;
+            if (source === './messages/zh-CN' && importer
+                && normalizePath(importer.split('?')[0]) === chineseCatalogOwner) return externalChineseMessagesId;
             if (!importer || !source.endsWith('.json')) return null;
             const sourcePath = resolve(dirname(importer.split('?')[0]), source);
             // 以 .js 结尾，避免 Vite 的 JSON 插件再次尝试解析虚拟模块源码。
@@ -307,13 +309,14 @@ export function wrapUserscriptEntry(entryCode: string, bootstrapCode: string, th
 
 export function bundledLibraryNotices(moduleIds: readonly string[]): string {
     const packageRoots = new Set<string>();
-    for (const id of moduleIds) {
+    const ids = moduleIds.map(normalizePath);
+    for (const id of ids) {
         if (id.startsWith('\0')) continue;
         const match = /^(.*\/node_modules\/\.pnpm\/[^/]+\/node_modules\/)(@[^/]+\/[^/]+|[^/]+)/u.exec(id);
         if (match) packageRoots.add(`${match[1]}${match[2]}`);
     }
     // 紧凑执行器按这些锁定上游的 HTTP/重试合同实现；即使通用 SDK 已裁掉，仍保留来源许可。
-    if (moduleIds.includes(resolve(root, 'src/providers/translation/ai-sdk/openai-http.ts'))) {
+    if (ids.includes(openAIHttpModule)) {
         const aiRoot = fs.realpathSync(resolve(root, 'node_modules/ai'));
         const aiRequire = createRequire(resolve(aiRoot, 'package.json'));
         packageRoots.add(aiRoot);
@@ -529,11 +532,11 @@ function bundleUserscriptCss(): Plugin {
           order: 'post',
           async handler(_options, bundle) {
             // 个人校订需要扩展后台作为唯一写入者；public 别名之外的直接导入也必须在构建期阻止。
-            const correctionFeatureRoot = `${resolve(root, 'src/features/personal-corrections')}/`;
+            const correctionFeatureRoot = `${normalizePath(resolve(root, 'src/features/personal-corrections'))}/`;
             const leakedCorrectionModule = Object.values(bundle)
                 .filter((item) => item.type === 'chunk')
                 .flatMap((item) => item.moduleIds)
-                .find((id) => id.startsWith(correctionFeatureRoot));
+                .find((id) => normalizePath(id).startsWith(correctionFeatureRoot));
             if (leakedCorrectionModule) {
                 throw new Error(`Userscript bundle contains unsupported personal correction feature: ${leakedCorrectionModule}`);
             }
@@ -591,8 +594,7 @@ function bundleUserscriptCss(): Plugin {
                 entry.code,
                 bootstrap,
                 bundleLibraries ? bundledLibraryNotices(entry.moduleIds)
-                    : entry.moduleIds.includes(resolve(root, 'src/providers/translation/ai-sdk/openai-http.ts'))
-                        ? bundledLibraryNotices([resolve(root, 'src/providers/translation/ai-sdk/openai-http.ts')]) : '',
+                    : bundledLibraryNotices(entry.moduleIds.filter(id => normalizePath(id) === openAIHttpModule)),
             );
 
             entry.code = entry.code.replace(/[\uFFFE\uFFFF]/gu, (character) => {
@@ -628,13 +630,13 @@ function bundleUserscriptCss(): Plugin {
 /** 将 WXT 内容脚本声明展开为普通对象，使同一入口可在 userscript 单页 runtime 中复用。 */
 function unwrapWxtEntrypoints(): Plugin {
     const entrypoints = new Set([
-        resolve(root, 'entrypoints/content.ts'),
+        normalizePath(resolve(root, 'entrypoints/content.ts')),
     ]);
     return {
         name: 'unwrap-wxt-entrypoints',
         enforce: 'pre',
         transform(code, id) {
-            if (!entrypoints.has(id)) return null;
+            if (!entrypoints.has(normalizePath(id))) return null;
             return code.replace(/\bdefineContentScript\s*\(/gu, '((definition) => definition)(');
         },
     };

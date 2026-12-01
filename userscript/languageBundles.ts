@@ -47,6 +47,11 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('settings.cloud.e2ee.')
         && !key.startsWith('settings.cloud.learning.')
         && !key.startsWith('settings.cloud.autoSync.')
+        // Drive/WebDAV 操作只在有后台时渲染；不可用提示与两个目的地的隐私帮助仍由脚本显示。
+        && !key.startsWith('settings.webdav.')
+        && (!key.startsWith('settings.drive.') || key.startsWith('settings.drive.privacy'))
+        // 已启用的旧配置仍可由用户明确关闭；脚本没有服务与模型编辑器。
+        && (!key.startsWith('privateTranslation.') || key === 'privateTranslation.title' || key === 'privateTranslation.scope')
         && !key.startsWith('privacy.log.'))) as T;
 }
 export const zhCNMessages = userscriptMessages(extensionChinese);

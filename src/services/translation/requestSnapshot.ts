@@ -445,6 +445,7 @@ export function createTranslationProviderConfigSnapshot(
     };
     return Object.freeze({
         ...providerSource,
+        ...(source.privateTranslation ? {privateTranslation: Object.freeze({...source.privateTranslation})} : {}),
         privacyProtection: Object.freeze({...normalizePrivacyPolicy(source.privacyProtection),
             categories: Object.freeze(normalizePrivacyPolicy(source.privacyProtection).categories)}),
         privacyProtectionSecretTerms: Object.freeze(normalizePrivacyTerms(source.privacyProtectionSecretTerms)),

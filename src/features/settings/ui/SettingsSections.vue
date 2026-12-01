@@ -78,6 +78,12 @@
       </SettingsItem>
       <ToolbarClickSetting v-if="ToolbarClickSetting" :config="config" />
     </SettingsGroup>
+    <PrivateTranslationSettings v-if="PrivateTranslationSettings" :config="config" :service-options="availableServiceOptions" :active="viewActive && props.activeSection === 'settings-general'" />
+    <SettingsGroup v-else-if="config.privateTranslation.enabled && viewActive && props.activeSection === 'settings-general'">
+      <SettingsItem :label="t('privateTranslation.title')" :description="t('privateTranslation.scope')">
+        <button type="button" class="general-service-configure" data-testid="disable-stored-private-route" @click="config.privateTranslation.enabled = false">{{ t('featureEnable.disable') }}</button>
+      </SettingsItem>
+    </SettingsGroup>
     <FeatureServiceSettings id="feature-services" data-settings-anchor="services" :data-settings-anchor-label="t('featureServices.assignments')" :active="viewActive && props.activeSection === 'settings-general'" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" />
     <ScenarioPresetsSettings v-if="ScenarioPresetsSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
     <CommandPaletteSettings v-if="CommandPaletteSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
@@ -656,6 +662,7 @@ const CustomHotkeyInput = defineAsyncComponent(() => import('@/src/ui/components
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import UiLanguageSelector from '@/src/ui/components/UiLanguageSelector.vue';
 import FeatureServiceSettings from './FeatureServiceSettings.vue';
+const PrivateTranslationSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./PrivateTranslationSettings.vue'));
 import { hasSavedServiceConfiguration } from '@/src/ui/view-model/serviceLibrary';
 import {getServiceCredentialGuide, getServiceWebsite} from '@/src/ui/view-model/serviceCatalog';
 const ServiceCatalog = defineAsyncComponent(() => import('./services/ServiceCatalog.vue'));

@@ -9,6 +9,7 @@
 import {normalizePrivacyPolicy, type PrivacyProtectionPolicy} from '../../privacy/policy';
 import {DEFAULT_AI_MULTI_SEGMENT_MAX_CHARACTERS, DEFAULT_AI_MULTI_SEGMENT_MAX_SEGMENTS} from '../aiMultiSegment';
 import {DEFAULT_AI_REQUEST_TIMEOUT_MS} from '../aiRequestTimeout';
+import {normalizePrivateTranslation, type PrivateTranslationConfig} from '../privateTranslation';
 import {DEFAULT_AREA_TRANSLATION_HOTKEY} from '../areaTranslation';
 import {defaultModels} from '../catalog/models';
 import {defaultOption} from '../catalog/prompts';
@@ -256,6 +257,7 @@ export class Config {
     popupQuickFeatureOrder: PopupQuickFeatureId[]; // 快捷功能卡片的显示顺序
     popupQuickFeatureVisibility: PopupQuickFeatureVisibility; // 单张快捷功能卡片的可见性
     privacyProtection: PrivacyProtectionPolicy; // 翻译出口的本地隐私防护策略
+    privateTranslation: PrivateTranslationConfig; // 仅可信无痕共享翻译使用，存于本机凭据区
     privacyProtectionSecretTerms: string[]; // 自定义敏感词，存入凭据区，不广播给网页或写入普通备份
     useCache: boolean; // 是否使用缓存
     translationCacheMaxBytes: number; // 翻译缓存内容容量上限（字节）
@@ -500,6 +502,7 @@ export class Config {
         this.popupQuickFeatureOrder = [...DEFAULT_POPUP_QUICK_FEATURE_ORDER];
         this.popupQuickFeatureVisibility = {...DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY};
         this.privacyProtection = normalizePrivacyPolicy(undefined);
+        this.privateTranslation = normalizePrivateTranslation(undefined);
         this.privacyProtectionSecretTerms = [];
         this.useCache = true; // 默认开启缓存
         this.translationCacheMaxBytes = DEFAULT_TRANSLATION_CACHE_MAX_BYTES;

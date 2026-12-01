@@ -35,6 +35,7 @@ import {localTranslationFrenchMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {privateTranslationMessages} from './privateTranslation';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -51,6 +52,7 @@ export const frFRMessages = {
     "toolbar.click.popup": "Ouvrir le panneau rapide",
     "toolbar.click.translate": "Traduire / Restaurer",
     "toolbar.openPopup": "Ouvrir le panneau rapide",
+    ...privateTranslationMessages['fr-FR'],
     ...toolbarActionMessages['fr-FR'],
     ...inputWritingMessages['fr-FR'],
     ...translationLoadingStylesMessages['fr-FR'],

@@ -188,7 +188,7 @@ export function driveSyncPayload(config: DriveSyncConfig, includeSensitive = fal
     validateDriveSyncConsent(includeSensitive);
     const validLearning = hasLearningBundleContent(learning) ? validateLearningSyncBundle(learning) : undefined;
     return includeSensitive
-        ? {format: 'fluentread-complete-config', version: 1, config, ...(validLearning ? {learning: validLearning} : {})}
+        ? {format: 'fluentread-complete-config', version: 1, config: projectDriveSyncConfig(config, true), ...(validLearning ? {learning: validLearning} : {})}
         : {format: 'fluentread-complete-config', version: 2, scope: 'settings', config: projectDriveSyncConfig(config), ...(validLearning ? {learning: validLearning} : {})};
 }
 
@@ -324,7 +324,11 @@ function hasUnknownStructure(value: unknown, normalized: unknown): boolean {
 export function projectDriveSyncConfig(config: DriveSyncConfig, includeSensitive = false): DriveSyncConfig {
     validateDriveSyncConsent(includeSensitive);
     validateTree(config);
-    if (includeSensitive) return structuredClone(config);
+    if (includeSensitive) {
+        // 无痕专用路由属于设备，即使选择备份服务凭据也不复制该关联。
+        const {privateTranslation: _deviceOnlyRoute, ...portableConfig} = config;
+        return structuredClone(portableConfig);
+    }
     const normalized = toDriveSyncConfig(config);
     return Object.fromEntries(Object.entries(config).filter(([key, value]) => KNOWN_SETTINGS.has(key)
         && !CONNECTION_FIELDS.has(key) && !PRIVATE_FIELDS.has(key)

@@ -149,3 +149,7 @@ Popup 服务概览显示默认、继承和独立功能在配置中选择的模�
 
 确定性夹具经过真实 broker 和 core，覆盖默认直连且不请求公共端点、繁体目标、429 后公共回退、1500 UTF-16 分块、自定义地址边界、取消中止，以及真实 Control 悬浮翻译/恢复/再翻译的 `[1,0,1]` 和邻段 `[0,0,0]`。`--live` 额外只发送一句公开短文到 DeepL，公共备用端点仍用夹具；结果单独记录，不能推断长期可用性、全部语言质量或 Firefox 实机表现。实现及本次证据范围见 [DeepLX 直连验证](../maintainers/deeplx-direct-968.md)。
 
+
+## 无痕专用共享翻译模型
+
+`privateTranslation`、`privateTranslationIntegration` 和 `privateTranslationSettingsLifecycle` 覆盖来源身份、配置快照、缓存与统计隔离，以及设置替换后的迟到事件。集成测试经过实际后台 fallback、broker 与当前的 OpenAI 兼容 HTTP 适配器，只替换最后的网络端口；检查紧凑 JSON 批次、兼容重试和文档拆批中每次请求的地址、凭据及模型。配置迁移和备份边界见 `config`、`configTransfer`。这些离线测试不替代浏览器真实无痕权限验收。用户操作见[无痕专用翻译模型](../guide/private-translation.md)。

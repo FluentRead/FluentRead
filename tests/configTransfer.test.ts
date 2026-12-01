@@ -244,7 +244,7 @@ describe('configuration transfer helpers', () => {
     expect(exported).not.toHaveProperty('__fluentConfigRevision')
   })
 
-  it('完整迁移配置动态覆盖 Config 全字段，并按统一持久化契约往返导入', () => {
+  it('完整迁移配置覆盖全部可迁移字段，计数与无痕路由保留本机值', () => {
     const source = normalizeConfig({
       ...new Config(),
       on: false,
@@ -257,6 +257,7 @@ describe('configuration transfer helpers', () => {
       documentCustomModel: {openai: 'document-custom-model-sentinel'},
       videoTranslationEnabled: true,
       videoService: 'openai',
+      privateTranslation: {enabled: true, service: 'openai', model: 'local-route-sentinel'},
       token: {openai: 'schema-token-sentinel'},
       requireApiKey: {openai: true},
       appid: 'schema-appid-sentinel',
@@ -280,16 +281,17 @@ describe('configuration transfer helpers', () => {
     })
     const exported = prepareConfigForExport(source)
     const expectedExportKeys = Object.keys(source)
-      .filter(key => key !== 'count')
+      .filter(key => key !== 'count' && key !== 'privateTranslation')
       .sort()
     expect(Object.keys(exported).sort()).toEqual(expectedExportKeys)
 
     const target = normalizeConfig({...new Config(), count: 911, persistCredentials: false})
     const imported = prepareConfigForImport(exported, target)
     for (const key of Object.keys(source) as Array<keyof Config>) {
-      if (key === 'count' || key === 'videoServiceDefaultMigrated') continue
+      if (key === 'count' || key === 'privateTranslation' || key === 'videoServiceDefaultMigrated') continue
       expect(imported[key], `字段 ${key} 未完成完整导出/导入往返`).toEqual(source[key])
     }
+    expect(imported.privateTranslation).toEqual(target.privateTranslation)
     expect(imported.count).toBe(target.count)
     expect(imported).not.toHaveProperty('persistCredentials')
     expect(imported.videoServiceDefaultMigrated).toBe(target.videoServiceDefaultMigrated)

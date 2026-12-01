@@ -6,6 +6,8 @@
  */
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {normalizeConfig} from '@/src/core/config/model';
+import {prepareConfigForImport} from '@/src/core/config/transfer';
+import {createFluentReadDataBackup, parseLocalDataImport, resolveBackupConfigCredentialMode} from '@/src/features/settings/model/dataBackup';
 import {extractConfigCredentials, sanitizeConfigCredentials} from '@/src/core/config/credentials';
 import {createConfigApplication, type ConfigApplication} from '@/src/services/config/application';
 import {createConfigAuthority} from '@/src/services/config/authority';
@@ -68,6 +70,38 @@ function application(storage: ConfigStoragePort) {
 }
 
 describe('explicit configuration application ownership', () => {
+    it('exports and restores an exact backup across two devices without transferring their private routes', async () => {
+        const source = application(memoryStorage('ja').port);
+        const destination = memoryStorage('fr');
+        const target = application(destination.port);
+        await Promise.all([source.start(), target.start()]);
+        const sourceRoute = {enabled: true, service: 'openai', model: 'source-only-model'};
+        const targetRoute = {...sourceRoute, model: 'target-only-model'};
+        await source.requestConfigPatch({privateTranslation: sourceRoute});
+        await target.requestConfigPatch({privateTranslation: targetRoute});
+        expect(source.config.privateTranslation).toEqual(sourceRoute);
+
+        const input = {config: await source.prepareHydratedConfigForExport(),
+            vocabulary: {format: 'fluentread-vocabulary-book', version: 1, exportedAt: 1, includesPrivateContext: false, entries: [], reviewLogs: []},
+            modelUsage: {format: 'fluentread-model-usage', version: 1, exportedAt: 1, events: []},
+        } satisfies Parameters<typeof createFluentReadDataBackup>[0];
+        const json = JSON.stringify(createFluentReadDataBackup(input));
+        expect(json).not.toContain('privateTranslation');
+        expect(json).not.toContain(sourceRoute.model);
+        const parsed = parseLocalDataImport(JSON.parse(json));
+        if (parsed.kind !== 'complete') throw new Error('Expected a complete backup');
+        const credentialMode = resolveBackupConfigCredentialMode(parsed.backup);
+        expect(credentialMode).toBe('replace');
+        const restored = prepareConfigForImport(parsed.backup.config, target.config, {credentialMode});
+        await target.requestConfigSave(restored, undefined, {credentialIntent: 'exact'});
+        expect(destination.records.get('local:config')).toMatchObject({to: 'ja'});
+        expect(destination.records.get('local:config')).not.toHaveProperty('privateTranslation');
+        expect(destination.records.get('local:credentials')).toMatchObject({privateTranslation: targetRoute});
+
+        const injected = {...input.config, privateTranslation: sourceRoute};
+        expect(() => createFluentReadDataBackup({...input, config: injected})).toThrow('精确凭据快照');
+        expect(() => parseLocalDataImport(JSON.parse(JSON.stringify({...parsed.backup, config: injected})))).toThrow('精确凭据快照');
+    });
     it('an older failed public restore preserves the newer pending deduplication receipt',async()=>{
         const {port,records}=memoryStorage('en'),authority=createConfigAuthority({storage:port,trustedContext:false,client:()=>client,history:()=>history});
         const history=createConfigHistoryRuntime({storage:port,ready:()=>authority.configReady,getConfig:()=>authority.config,getRevision:authority.getConfigRevision,isTrusted:()=>false,isWriteOwner:()=>true,commit:authority.restore});

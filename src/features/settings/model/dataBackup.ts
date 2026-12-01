@@ -60,6 +60,8 @@ function isStringMapping(value: unknown): boolean {
 }
 
 const exactCredentialFieldValidators: Record<ConfigCredentialField, (value: unknown) => boolean> = {
+    // 本机无痕关联不属于可迁移备份，不接受把它作为精确恢复字段。
+    privateTranslation: () => false,
     privacyProtectionSecretTerms: value => Array.isArray(value) && value.length <= 128
         && value.every(term => typeof term === 'string' && term.length <= 256),
     token: isStringMapping,
@@ -85,7 +87,7 @@ function hasExactCredentialSnapshot(value: unknown): boolean {
     return CONFIG_CREDENTIAL_FIELDS.every(field => (
         // 早期 v2 尚无后续字段；隐私词、secret/请求头缺省为空，apiKeys 从旧 token 迁移。
         // 只兼容缺失，显式提供的畸形值仍须拒绝，不能在校验前用默认值掩盖。
-        ((field === 'secret' || field === 'customHeaders' || field === 'apiKeys' || field === 'privacyProtectionSecretTerms')
+        ((field === 'secret' || field === 'customHeaders' || field === 'apiKeys' || field === 'privacyProtectionSecretTerms' || field === 'privateTranslation')
             && !Object.prototype.hasOwnProperty.call(record, field))
         || (Object.prototype.hasOwnProperty.call(record, field)
         && exactCredentialFieldValidators[field](record[field]))

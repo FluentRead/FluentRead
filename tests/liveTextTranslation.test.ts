@@ -2,6 +2,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const runtime = vi.hoisted(() => ({
     slots: [] as Array<{node: Text; prefix: string; source: string; suffix: string}>,
+    collectLiveTranslationTextSlots: vi.fn(),
     translations: [] as string[],
     translateTextSlots: vi.fn(),
     tryTranslateInlineCodeSentence: vi.fn(),
@@ -12,7 +13,10 @@ const runtime = vi.hoisted(() => ({
 vi.mock('@/src/core/translation/public', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/src/core/translation/public')>();
     return {
-        collectLiveTranslationTextSlots: () => runtime.slots,
+        collectLiveTranslationTextSlots: (...args: unknown[]) => {
+            runtime.collectLiveTranslationTextSlots(...args);
+            return runtime.slots;
+        },
         getCurrentTranslationCore: runtime.getCurrentTranslationCore,
         // 属性型按钮标签的安全边界由 core 唯一定义，测试不复制其判定规则。
         getTranslatableControlValueAttribute: actual.getTranslatableControlValueAttribute,
@@ -488,5 +492,113 @@ describe('目标语言排版回显保持网页原文', () => {
         expect(supplementalSkipped).toMatchObject({kind: 'snapshot', translations: runtime.slots.map(slot => slot.source)});
         expect(runtime.shouldSkipTranslationWithEvidence).toHaveBeenCalledOnce();
         expect(runtime.translateTextSlots).not.toHaveBeenCalled();
+    });
+
+    it('合成行内段含行内代码与加粗文本时透传自身边界，英文正常翻译、中文仍跳过、未授权伪造标记仍被保护', async () => {
+        const {document: enDoc} = parseHTML(
+            '<html><body><div id="message-content-1"><span data-fr-translation-segment="true"><strong><span>New in the beta: a feature you can try today</span></strong><span> Type </span><code class="inline"><span>/</span></code><span> to see available actions.</span></span></div></body></html>',
+        );
+        const enSegment = enDoc.querySelector<HTMLElement>('[data-fr-translation-segment="true"]')!;
+        runtime.collectLiveTranslationTextSlots.mockClear();
+        runtime.slots = collectRealSlots(enSegment, () => false, enSegment);
+        expect(runtime.slots.map(slot => slot.source)).toEqual([
+            'New in the beta: a feature you can try today',
+            'Type',
+            'to see available actions.',
+        ]);
+        runtime.translations = ['测试版新功能：今天就能体验', '输入', '查看可用操作。'];
+
+        const enResult = await createTranslationRequest(
+            enSegment,
+            'content',
+            'bilingual',
+            {...snapshot, displayMode: 'bilingual', sourceLanguage: 'auto', targetLanguage: 'zh-Hans'},
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            false,
+            undefined,
+            undefined,
+            enSegment,
+        );
+        expect(runtime.collectLiveTranslationTextSlots).toHaveBeenCalledWith(
+            enSegment,
+            expect.any(Function),
+            enSegment,
+            undefined,
+        );
+        expect(runtime.translateTextSlots).toHaveBeenCalledOnce();
+        expect(enResult).toMatchObject({
+            kind: 'snapshot',
+            sources: ['New in the beta: a feature you can try today', 'Type', 'to see available actions.'],
+            translations: ['测试版新功能：今天就能体验', '输入', '查看可用操作。'],
+        });
+
+        // 同目标语言（简体中文）的合成行内段仍应被整段语言预检跳过，不发逐槽请求。
+        const {document: zhDoc} = parseHTML(
+            '<html><body><div id="message-content-2"><span data-fr-translation-segment="true"><strong><span>测试版新功能介绍</span></strong><span> 输入 </span><code class="inline"><span>/</span></code><span> 查看全部可用操作说明。</span></span></div></body></html>',
+        );
+        const zhSegment = zhDoc.querySelector<HTMLElement>('[data-fr-translation-segment="true"]')!;
+        runtime.slots = collectRealSlots(zhSegment, () => false, zhSegment);
+        runtime.translateTextSlots.mockClear();
+        const zhResult = await createTranslationRequest(
+            zhSegment,
+            'content',
+            'bilingual',
+            {...snapshot, displayMode: 'bilingual', sourceLanguage: 'auto', targetLanguage: 'zh-Hans'},
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            false,
+            undefined,
+            undefined,
+            zhSegment,
+        );
+        expect(runtime.translateTextSlots).not.toHaveBeenCalled();
+        expect(zhResult).toMatchObject({
+            kind: 'snapshot',
+            translations: runtime.slots.map(slot => slot.source),
+        });
+
+        // 仅译文 / 控件路径同样把合成段边界透传给实时文本槽收集。
+        runtime.collectLiveTranslationTextSlots.mockClear();
+        runtime.translations = ['仅译文一', '仅译文二', '仅译文三'];
+        await createTranslationRequest(
+            enSegment,
+            'content',
+            'single',
+            {...snapshot, displayMode: 'single', sourceLanguage: 'auto', targetLanguage: 'zh-Hans'},
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            false,
+            undefined,
+            undefined,
+            enSegment,
+        );
+        expect(runtime.collectLiveTranslationTextSlots).toHaveBeenCalledWith(
+            enSegment,
+            expect.any(Function),
+            enSegment,
+            undefined,
+        );
+
+        // 未声明 ignoredExtensionElement 时，宿主伪造的 data-fr-translation-segment 仍按受保护扩展节点跳过。
+        runtime.slots = collectRealSlots(enSegment, () => false, enSegment);
+        runtime.translateTextSlots.mockClear();
+        const spoofedResult = await createTranslationRequest(
+            enSegment,
+            'content',
+            'bilingual',
+            {...snapshot, displayMode: 'bilingual', sourceLanguage: 'auto', targetLanguage: 'zh-Hans'},
+        );
+        expect(runtime.translateTextSlots).not.toHaveBeenCalled();
+        expect(spoofedResult).toMatchObject({
+            kind: 'snapshot',
+            translations: runtime.slots.map(slot => slot.source),
+        });
     });
 });

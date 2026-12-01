@@ -1,7 +1,7 @@
 /**
  * @file src/features/personal-corrections/controller.ts
- * 文件职责：把主动校订、预览、范围确认和管理操作编排成可撤销的网页用户流程。
- * 主要内容：只在确认后保存，近似候选只进入草稿；保留语境和语言隔离，以版本检查阻止旧记录覆盖新修改，保存和删除后刷新可见译文。
+ * 文件职责：把主动校订、预览、范围确认、术语库提升和管理操作编排成可撤销的网页用户流程。
+ * 主要内容：只在确认后保存，近似候选只进入草稿；保留语境和语言隔离，以版本检查阻止旧记录覆盖新修改，保存和删除后刷新可见译文；术语库提升返回本地化 readingMemory.* 反馈键，区分新增、已存在与容量上限。
  * 模块边界：通过 services 公共接口访问本地记忆，通过注入端口访问当前译文；不调用供应商、不操作请求队列，也不写入公共翻译缓存。
  */
 import {shallowReactive} from 'vue';
@@ -62,7 +62,7 @@ export function createPersonalCorrectionController(ports: PersonalCorrectionUiPo
   }
   async function mutate(action: () => Promise<void>): Promise<void> {
     if (!isActive() || state.busy) return;
-    state.busy = true; state.error = '';
+    state.busy = true; state.error = ''; state.notice = '';
     try {await action();} catch (error) {if (isActive()) failure(error);}
     finally {if (isActive()) state.busy = false;}
   }
@@ -161,10 +161,10 @@ export function createPersonalCorrectionController(ports: PersonalCorrectionUiPo
       const plan = await promoteGlossary({source, target, sourceLanguage, targetLanguage, surface: 'web'});
       if (!isActive()) return;
       if (!plan.ok) {
-        state.error = plan.reason === 'limit-exceeded' ? '术语库容量已满，请先清理后再加入。' : '无法加入术语库。';
+        state.error = plan.reason === 'limit-exceeded' ? 'readingMemory.promoteLimitExceeded' : 'readingMemory.promoteFailed';
         return;
       }
-      state.notice = '已加入术语库，将在网页、文档和视频中生效';
+      state.notice = plan.action === 'unchanged' ? 'readingMemory.alreadyInGlossary' : 'readingMemory.promotedToGlossary';
     });
   }
   return {state, open, close, setDraft, setScope, preview, save, undo, remove, edit, suggest, createProject,

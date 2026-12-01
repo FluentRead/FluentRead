@@ -693,7 +693,7 @@ describe('cross-surface integrations: document gateway, controller promotion, an
     it('wires Glossary promotion in PersonalCorrectionController', async () => {
         const promoteGlossary = vi.fn(async () => ({
             ok: true as const,
-            action: 'added' as const,
+            action: 'added' as 'added' | 'updated' | 'unchanged',
             libraryId: 'glossary-1',
             entry: {id: 'term-1', source: 'Token', target: '词元', caseSensitive: false},
             patch: {glossaryEnabled: true, glossaryLibraries: []},
@@ -718,20 +718,56 @@ describe('cross-surface integrations: document gateway, controller promotion, an
             targetLanguage: 'zh-Hans',
             surface: 'web',
         });
-        expect(controller.state.notice).toContain('已加入术语库');
+        expect(controller.state.notice).toBe('readingMemory.promotedToGlossary');
 
-        // Handles limit-exceeded and non-promotable inputs cleanly.
+        promoteGlossary.mockResolvedValueOnce({
+            ok: true as const,
+            action: 'unchanged' as const,
+            libraryId: 'glossary-1',
+            entry: {id: 'term-1', source: 'Token', target: '词元', caseSensitive: false},
+            patch: {glossaryEnabled: true, glossaryLibraries: []},
+        });
+        await controller.promoteToGlossary();
+        expect(controller.state.notice).toBe('readingMemory.alreadyInGlossary');
+
+        // Handles limit-exceeded, rejection, and non-promotable inputs cleanly while clearing stale notices.
+        controller.state.notice = '已保存';
         promoteGlossary.mockResolvedValueOnce({ok: false, reason: 'limit-exceeded'} as never);
         await controller.promoteToGlossary();
-        expect(controller.state.error).toContain('术语库容量已满');
+        expect(controller.state.error).toBe('readingMemory.promoteLimitExceeded');
+        expect(controller.state.notice).toBe('');
+
+        controller.state.notice = '已保存';
+        promoteGlossary.mockRejectedValueOnce(new Error('storage failed'));
+        await controller.promoteToGlossary();
+        expect(controller.state.error).toBe('storage failed');
+        expect(controller.state.notice).toBe('');
 
         promoteGlossary.mockResolvedValueOnce({ok: false, reason: 'empty'} as never);
         await controller.promoteToGlossary();
-        expect(controller.state.error).toContain('无法加入术语库');
+        expect(controller.state.error).toBe('readingMemory.promoteFailed');
+        expect(controller.state.notice).toBe('');
 
         promoteGlossary.mockClear();
         await controller.promoteToGlossary('a'.repeat(201), '太长');
         expect(promoteGlossary).not.toHaveBeenCalled();
+
+        // Ignores late promotion completion after controller disposal
+        let activeFlag = true;
+        let resolveLate!: (value: unknown) => void;
+        const lateController = createPersonalCorrectionController({
+            readPair: () => null,
+            listVisiblePairs: () => [],
+            refreshVisible: () => undefined,
+            promoteGlossary: () => new Promise(resolve => {resolveLate = resolve;}) as never,
+        }, () => activeFlag);
+        lateController.state.source = 'Token';
+        lateController.state.draft = '词元';
+        const pendingPromote = lateController.promoteToGlossary();
+        activeFlag = false;
+        resolveLate({ok: true, action: 'added', libraryId: 'g1', entry: {id: 't1', source: 'Token', target: '词元', caseSensitive: false}, patch: {}});
+        await pendingPromote;
+        expect(lateController.state.notice).toBe('');
     });
 
     it('allows prompt-based AI broker requests to carry subtitleContext when glossaryContext is video', async () => {

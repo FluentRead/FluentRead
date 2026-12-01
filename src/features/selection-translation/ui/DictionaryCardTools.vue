@@ -184,12 +184,13 @@ button {
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
-  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 button:hover:not(:disabled) {
   border-color: var(--fr-dt-line-strong);
   background: var(--fr-dt-hover);
 }
+button:active:not(:disabled) { transform: scale(0.985); }
 .fr-dictionary-export-primary {
   border-color: var(--fr-dt-active-border);
   background: var(--fr-dt-active-bg);
@@ -215,5 +216,6 @@ button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px soli
 }
 @media (prefers-reduced-motion: reduce) {
   .fr-dictionary-disclosure > summary, .fr-dictionary-chevron, button { transition: none; }
+  button:active:not(:disabled) { transform: none; }
 }
 </style>

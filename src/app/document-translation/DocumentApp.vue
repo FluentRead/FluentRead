@@ -346,7 +346,7 @@
           </div>
         </section>
         <article class="document-reading-pane" aria-label="文档内容">
-        <DocumentSegmentEditor v-if="editorRequested" :key="activeDocumentId ?? 0" v-show="readerTab === 'edit'" :active="readerTab === 'edit'" :focus-segment-id="editorFocusSegmentId" :document="parsedDocument" :translations="translatedSegments" :scope-ids="columnScope" :retained-revisions="documentQueue.find(item => item.id === activeDocumentId)?.retainedRevisions" :disabled="queueBusy" @update="editSegment" @source-edit="openSourceEditor" @locate-segment="locateSegmentInReader" @focus-handled="editorFocusSegmentId = null" />
+        <DocumentSegmentEditor v-if="editorRequested" :key="activeDocumentId ?? 0" v-show="readerTab === 'edit'" :active="readerTab === 'edit'" :focus-segment-id="editorFocusSegmentId" :document="parsedDocument" :translations="translatedSegments" :scope-ids="columnScope" :retained-revisions="documentQueue.find(item => item.id === activeDocumentId)?.retainedRevisions" :disabled="queueBusy" :can-save-memory="canSaveDocumentMemory" :can-promote-glossary="canPromoteDocumentGlossary" @update="editSegment" @source-edit="openSourceEditor" @locate-segment="locateSegmentInReader" @focus-handled="editorFocusSegmentId = null" @save-memory="saveSegmentToReadingMemory" @promote-glossary="promoteSegmentToGlossary" />
         <div v-show="readerTab === 'read'" ref="readingContent" class="reading-content" :class="{'reading-pdf': isPdfDocument}" :data-fluentread-material-fingerprint="activeTask?.historyId || undefined" :data-fluentread-material-title="parsedDocument.fileName" :data-fluentread-material-source="activeTask?.sourceUrl || undefined" :data-fluentread-material-page="isPdfDocument ? pdfPage : readerPage" :data-fluentread-material-section="isEpubDocument ? `epub:${epubChapterIndex}` : isDocxDocument ? `docx:${docxPartIndex}` : isXlsxDocument ? `xlsx:${xlsxSheetIndex}` : undefined" :data-reader-zoom="isPdfDocument ? undefined : readerScale" :tabindex="isPdfDocument || isRichDocument ? undefined : 0" @pointerdown="materialReadingPointerDown" @wheel.passive="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent">
         <PdfReader
           ref="materialPdfReader"
@@ -832,7 +832,20 @@ import {markRaw, computed, defineAsyncComponent, nextTick, onMounted, onUnmounte
 import DocumentSegmentEditor from './DocumentSegmentEditor.vue';
 const PdfSourceEditor = defineAsyncComponent(() => import('./PdfSourceEditor.vue'));
 import browser from 'webextension-polyfill';
-import {materialCapture, materialGet, materialGeneration, MATERIAL_RESUME_PARAMETER, type MaterialRecord, type MaterialSelection} from './index';
+import {
+  materialCapture,
+  materialGet,
+  materialGeneration,
+  MATERIAL_RESUME_PARAMETER,
+  createDocumentMaterialId,
+  mountDocumentReencounter,
+  personalCorrections,
+  isReadingMemoryEnabled,
+  promoteTermToGlossary,
+  resolvePersonalCorrectionBatch,
+  type MaterialRecord,
+  type MaterialSelection,
+} from './index';
 import {
   Config,
   useConfigEditor,
@@ -914,6 +927,7 @@ import {
   filterAvailableTranslationServices,
   filterEnabledTranslationServices,
   isTranslationServiceDisabled,
+  documentSegmentMarkupSources,
   formatDocumentReaderText,
   getDocumentAcceptAttribute,
   getDocumentEmptyReaderHint,
@@ -3399,9 +3413,11 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
       }
     }
     const current = document;
+    const documentMaterialKey = activeTask.value?.historyId ? createDocumentMaterialId(activeTask.value.historyId) : undefined;
     await translateDocumentSegments(document.segments, {
       fileName: document.fileName,
       ...settings,
+      personalCorrectionMaterialId: documentMaterialKey,
       glossaryIds, glossaryRevision,
       initialTranslations: [...translatedSegments.value],
       ...(segmentIds ? {segmentIds} : {}),
@@ -3562,6 +3578,122 @@ function editSegment(index: number, value: string): void {
   scheduleHistorySave();
 }
 
+const canSaveDocumentMemory = computed(() => !materialPrivate && Boolean(activeTask.value?.historyId) && isReadingMemoryEnabled(config));
+const canPromoteDocumentGlossary = computed(() => !materialPrivate && config.on === true);
+let readingMemoryRefreshEpoch = 0;
+let stopPersonalCorrectionsSubscription: (() => void) | undefined;
+let documentReencounter: {dispose(): void; refresh(): void} | undefined;
+
+watch(readingContent, (container, previous) => {
+  if (previous === container) return;
+  documentReencounter?.dispose();
+  documentReencounter = undefined;
+  if (!disposed && container) {
+    documentReencounter = mountDocumentReencounter({
+      root: container,
+      getDocumentContext: () => ({
+        fingerprint: activeTask.value?.historyId || undefined,
+        page: isPdfDocument.value ? pdfPage.value : readerPage.value,
+        section: isEpubDocument.value ? `epub:${epubChapterIndex.value}` : isDocxDocument.value ? `docx:${docxPartIndex.value}` : isXlsxDocument.value ? `xlsx:${xlsxSheetIndex.value}` : undefined,
+        title: parsedDocument.value?.fileName,
+      }),
+    }, {
+      subscribeConfig: () => () => undefined,
+      enabled: () => config.on !== false && config.vocabularyReencounterEnabled === true,
+      getTargetLanguage: () => config.to,
+    });
+  }
+});
+watch(() => [config.on, config.vocabularyReencounterEnabled], () => {documentReencounter?.refresh();});
+
+async function saveSegmentToReadingMemory(index: number): Promise<void> {
+  const doc = parsedDocument.value, task = activeTask.value;
+  if (disposed || queueBusy.value || !doc || !task?.historyId || !canSaveDocumentMemory.value) return;
+  const segment = doc.segments.find(item => item.id === index);
+  const translation = translatedSegments.value[index]?.trim() || '';
+  if (!segment || !translation) return;
+  const materialId = createDocumentMaterialId(task.historyId);
+  const context = (segment.contextLabel || '').trim().slice(0, 512);
+  try {
+    const state = await personalCorrections.list();
+    if (disposed || parsedDocument.value !== doc) return;
+    const activeProjectId = state.memberships.find(item => item.materialId === materialId)?.projectId;
+    const project = activeProjectId ? state.projects.find(item => item.id === activeProjectId) : undefined;
+    const scope = project
+      ? {kind: 'project' as const, id: project.id, label: project.label}
+      : {kind: 'material' as const, id: materialId, label: (doc.fileName || t('readingMemory.memoryScopeDocument')).slice(0, 80)};
+    await personalCorrections.save({
+      scope,
+      source: segment.source,
+      translation,
+      sourceLanguage: config.from || 'auto',
+      targetLanguage: config.to,
+      context,
+    });
+    if (!disposed) downloadNotice.value = t('readingMemory.savedToMemory');
+  } catch (error) {
+    if (!disposed) downloadNotice.value = error instanceof Error ? error.message : t('readingMemory.saveMemoryFailed');
+  }
+}
+
+async function promoteSegmentToGlossary(index: number): Promise<void> {
+  const doc = parsedDocument.value;
+  if (disposed || queueBusy.value || !doc || !canPromoteDocumentGlossary.value) return;
+  const segment = doc.segments.find(item => item.id === index);
+  const translation = translatedSegments.value[index]?.trim() || '';
+  if (!segment || !translation) return;
+  const displaySource = formatDocumentReaderText(
+    doc.format,
+    documentSegmentMarkupSources(doc).get(segment.id) ?? segment.source,
+    segment.docxInline,
+  );
+  try {
+    const plan = await promoteTermToGlossary({
+      source: displaySource,
+      target: translation,
+      sourceLanguage: config.from || 'auto',
+      targetLanguage: config.to,
+      surface: 'document',
+    });
+    if (!disposed) {
+      downloadNotice.value = plan.ok ? t('readingMemory.promotedToGlossary') : t('readingMemory.promoteFailed');
+    }
+  } catch (error) {
+    if (!disposed) downloadNotice.value = error instanceof Error ? error.message : t('readingMemory.promoteFailed');
+  }
+}
+
+async function refreshDocumentReadingMemory(): Promise<void> {
+  const doc = parsedDocument.value, task = activeTask.value;
+  if (disposed || translating.value || !doc || !task?.historyId || !canSaveDocumentMemory.value) return;
+  const epoch = ++readingMemoryRefreshEpoch;
+  const materialId = createDocumentMaterialId(task.historyId);
+  const confirmed = new Set(confirmedTranslationIds.value);
+  const candidates = doc.segments.filter(segment => !confirmed.has(segment.id) && segment.source.trim());
+  if (!candidates.length) return;
+  const queries = candidates.map(segment => ({
+    source: segment.source,
+    sourceLanguage: config.from || 'auto',
+    targetLanguage: config.to,
+    context: (segment.contextLabel || '').trim().slice(0, 512),
+    materialId,
+  }));
+  const matches = await resolvePersonalCorrectionBatch(queries);
+  if (disposed || epoch !== readingMemoryRefreshEpoch || translating.value || parsedDocument.value !== doc || activeTask.value !== task) return;
+  const updates: Array<{id: number; translation: string}> = [];
+  candidates.forEach((segment, position) => {
+    const exact = matches[position]?.exact;
+    if (exact && exact.translation !== translatedSegments.value[segment.id]) {
+      updates.push({id: segment.id, translation: exact.translation});
+    }
+  });
+  if (!updates.length) return;
+  setDocumentTranslationBatch(updates);
+  if (richPreviewDocument.value) updates.forEach(item => pendingRichSegmentIds.add(item.id));
+  editRevision.value += 1;
+  scheduleHistorySave();
+}
+
 // 面板保持在下载入口旁；窄屏、展开错误和浏览器缩放后仍完整位于视口中。
 function positionDownloadPanel(): void {
   const panel = downloadDialog.value, button = downloadButton.value;
@@ -3679,6 +3811,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', guardBeforeUnload);
   window.addEventListener('keydown', leaveFocusOnEscape);
   window.document.addEventListener?.('fullscreenchange', leaveFocusWithFullscreen);
+  stopPersonalCorrectionsSubscription = personalCorrections.subscribe(() => {void refreshDocumentReadingMemory();});
   void refreshHistory();
   let materialUrl: URL | undefined;
   try {materialUrl = new URL(window.location.href);} catch { /* 只在完整浏览器页面解析继续阅读参数。 */ }
@@ -3699,6 +3832,11 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('resize', positionDownloadPanel);
   disposed = true;
+  readingMemoryRefreshEpoch += 1;
+  stopPersonalCorrectionsSubscription?.();
+  stopPersonalCorrectionsSubscription = undefined;
+  documentReencounter?.dispose();
+  documentReencounter = undefined;
   clearGlossaryReview();
   materialEpoch++; clearTimeout(materialPositionTimer);
   configEditor.dispose();

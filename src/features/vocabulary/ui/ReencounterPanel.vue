@@ -11,12 +11,28 @@
     </button>
     <section v-if="state.current" ref="panel" class="reencounter-panel" role="dialog" :aria-label="t('reencounter.title')" :style="position" @keydown.esc.stop="close">
       <header><span>{{ t('reencounter.title') }}</span><button ref="closeButton" type="button" :aria-label="t('reencounter.close')" @click="close">×</button></header>
-      <h3 data-i18n-ignore>{{ state.current.entry.term }}</h3>
+      <div class="term-heading">
+        <h3 data-i18n-ignore>{{ state.current.entry.term }}</h3>
+        <div v-if="entryMeta" class="term-badges">
+          <span v-if="entryMeta.due" class="status-badge is-due" data-testid="reencounter-due-badge">{{ t('readingMemory.reencounterDue') }}</span>
+          <span v-if="entryMeta.masteryLevel !== undefined" class="status-badge" data-testid="reencounter-mastery-badge">{{ t('readingMemory.reencounterMastery', {level: entryMeta.masteryLevel}) }}</span>
+        </div>
+      </div>
       <div class="sentence-section"><h4>{{ t('reencounter.current') }}</h4><blockquote data-i18n-ignore>{{ state.current.sentence }}</blockquote></div>
       <p v-if="state.loading" class="hint" role="status">{{ t('reencounter.loading') }}</p>
       <template v-else-if="state.saved">
         <div class="sentence-section"><h4>{{ t('reencounter.saved') }}</h4><blockquote v-if="state.saved.savedSentence" data-i18n-ignore>{{ state.saved.savedSentence }}</blockquote><p v-else class="hint">{{ t('reencounter.noSentence') }}</p><small v-if="state.saved.savedTitle" data-i18n-ignore>{{ state.saved.savedTitle }}</small></div>
         <details v-if="state.saved.reference" class="saved-reference"><summary>{{ t('reencounter.reference') }}</summary><ReadingAnswer :text="state.saved.reference" /></details>
+        <div v-if="review || saveSentence" class="inline-srs-actions">
+          <div v-if="review" class="srs-rating-row" role="group" :aria-label="t('readingMemory.reencounterDue')">
+            <button type="button" data-testid="reencounter-srs-again" :disabled="state.mutating" @click="review('again')">{{ t('readingMemory.reencounterAgain') }}</button>
+            <button type="button" data-testid="reencounter-srs-good" :disabled="state.mutating" @click="review('good')">{{ t('readingMemory.reencounterGood') }}</button>
+            <button type="button" data-testid="reencounter-srs-mastered" :disabled="state.mutating" @click="review('manual-mastered')">{{ t('readingMemory.reencounterMastered') }}</button>
+          </div>
+          <button v-if="saveSentence && state.current.sentence.trim()" type="button" class="save-context-button" data-testid="reencounter-save-sentence" :disabled="state.mutating" @click="saveSentence()">{{ t('readingMemory.reencounterSaveSentence') }}</button>
+        </div>
+        <p v-if="state.actionNotice" class="hint" role="status" data-testid="reencounter-action-notice">{{ t(state.actionNotice) }}</p>
+        <p v-if="state.actionError" class="error" role="alert" data-testid="reencounter-action-error">{{ state.actionError.startsWith('readingMemory.') ? t(state.actionError) : translateLegacy(state.actionError) }}</p>
       </template>
       <p v-if="state.error" class="error" role="alert">{{ state.error === '收藏暂时无法读取' ? t('reencounter.readFailed') : translateLegacy(state.error) }} <button type="button" @click="retry">{{ t('reencounter.retry') }}</button></p>
       <div class="meaning-actions"><button v-if="canExplain" class="primary" type="button" :disabled="busy" @click="explain">{{ answer ? t('reencounter.explainAgain') : t('reencounter.explain') }}</button><button v-if="busy" type="button" @click="stop">{{ t('reencounter.stop') }}</button><button v-if="!canExplain" type="button" @click="settings">{{ t('reencounter.setup') }}</button></div>
@@ -38,12 +54,15 @@ import {useUiI18n} from '@/src/ui/i18n';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import {ReadingAnswer} from '@/src/features/reading-assistant/ui/answer/public';
 import {streamReading} from '@/src/features/reading-assistant/public';
-import type {ReencounterState} from '../content/reencounterState';
+import type {ReencounterInlineReviewRating, ReencounterState} from '../content/reencounterState';
 import type {ReencounterOccurrence} from '../content/readingText';
 
 const props = defineProps<{state: ReencounterState; open: (occurrence: ReencounterOccurrence) => unknown; close: () => void;
-  pause: () => void; disable: () => unknown; retry: () => unknown}>();
+  pause: () => void; disable: () => unknown; retry: () => unknown;
+  review?: (rating: ReencounterInlineReviewRating) => unknown;
+  saveSentence?: () => unknown}>();
 const {t, translateLegacy} = useUiI18n();
+const entryMeta = computed(() => props.state.saved ?? props.state.current?.entry ?? null);
 const prefs = ref({...config});
 const media = window.matchMedia('(prefers-color-scheme: dark)');
 const systemDark = ref(media.matches);
@@ -128,7 +147,9 @@ onBeforeUnmount(() => { active = false; stop(); unsubscribe(); media.removeEvent
 .reencounter-ui button:focus-visible,.reencounter-ui summary:focus-visible{outline:2px solid var(--brand);outline-offset:3px;}
 .reencounter-panel{position:fixed;width:min(410px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 40px #00000024;padding:16px;overflow-wrap:anywhere;overscroll-behavior:contain;}
 .reencounter-panel header,.reencounter-panel footer{display:flex;align-items:center;justify-content:space-between;gap:10px;}.reencounter-panel header{font-size:11px;color:var(--muted);}.reencounter-panel header button{font-size:20px;line-height:1;padding:4px 8px;}
-.reencounter-panel h3{font-size:23px;line-height:1.4;margin:10px 0 16px;}.reencounter-panel h4{font-size:11px;color:var(--muted);font-weight:500;margin:0 0 6px;}
+.reencounter-panel h3{font-size:23px;line-height:1.4;margin:10px 0 6px;}.reencounter-panel h4{font-size:11px;color:var(--muted);font-weight:500;margin:0 0 6px;}
+.term-heading{margin-bottom:10px;}.term-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;}.status-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;background:var(--soft);border:1px solid var(--line);color:var(--muted);}.status-badge.is-due{color:var(--brand);border-color:var(--brand);font-weight:600;}
+.inline-srs-actions{display:flex;flex-direction:column;gap:8px;margin-top:12px;}.srs-rating-row{display:flex;flex-wrap:wrap;gap:6px;}.save-context-button{align-self:flex-start;font-size:12px;}
 .sentence-section{margin-top:14px;}.sentence-section blockquote{margin:0;border-left:2px solid var(--brand);padding:8px 11px;background:var(--soft);border-radius:0 8px 8px 0;white-space:pre-wrap;}.sentence-section small{display:block;color:var(--muted);font-size:10px;margin:5px 0;}
 .hint{font-size:11px;color:var(--muted);line-height:1.65;}.error{font-size:12px;color:#d04b5b;}.meaning-actions{display:flex;gap:8px;margin-top:16px;}.reencounter-ui .primary{background:var(--brand);color:white;border-color:var(--brand);}
 .saved-reference{margin-top:12px;}.saved-reference summary{color:var(--muted);font-size:11px;cursor:pointer;}.reencounter-panel :deep(.fr-reading-markdown){font-size:13px;margin-top:12px;}

@@ -1260,6 +1260,13 @@ export default defineConfig({
                 'src/platform/http/mirrorProbe.ts',
                 'src/services/edge-ai/resourceHub.ts',
                 'src/services/translation/smartRouting.ts',
+                'src/app/document-translation/reencounterRuntime.ts',
+                'src/core/i18n/messages/readingMemory.ts',
+                'src/features/vocabulary/content/public.ts',
+                'src/features/vocabulary/domain/exporters.ts',
+                'src/services/reading-memory/readingMemory.ts',
+                'src/features/video-subtitle/content/readingMemory.ts',
+                'src/app/document-translation/shadowStyles.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -16,10 +16,14 @@ export interface ReencounterScanner {
   dispose: () => void;
 }
 
+export interface ReencounterScannerOptions {
+  scopeRoot?: Element;
+}
+
 export function installReencounterScanner(document: Document, callbacks: {
   changed: (occurrences: ReencounterOccurrence[]) => void;
   open: (occurrence: ReencounterOccurrence) => void;
-}): ReencounterScanner {
+}, options?: ReencounterScannerOptions): ReencounterScanner {
   const view = document.defaultView as PaintWindow;
   const registry = view.CSS?.highlights;
   const paint = view.Highlight && registry ? new view.Highlight() : undefined;
@@ -100,7 +104,11 @@ export function installReencounterScanner(document: Document, callbacks: {
   }
   function commit(result: ReadingScan): void {
     paint?.clear();
-    occurrences = result.occurrences.length ? result.occurrences : empty;
+    const scopeRoot = options?.scopeRoot;
+    const scoped = scopeRoot
+      ? result.occurrences.filter(occurrence => occurrence.ranges.length > 0 && occurrence.ranges.every(range => scopeRoot.contains(range.startContainer)))
+      : result.occurrences;
+    occurrences = scoped.length ? scoped : empty;
     const roots = new Set(result.roots);
     // 核对实际规则内容，不能因宿主恰好使用相同 id 就跳过必要绘制。
     const sharedRules = document.getElementById('fluent-read-page-styles')?.textContent?.includes(css);

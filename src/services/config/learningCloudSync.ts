@@ -241,6 +241,8 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
                                 text: ctx.text,
                                 sourceUrl: ctx.sourceUrl,
                                 pageTitle: ctx.pageTitle,
+                                video: ctx.video ? {...ctx.video} : undefined,
+                                document: ctx.document ? {...ctx.document} : undefined,
                             })
                             : {capturedAt: ctx.capturedAt}
                     )),
@@ -398,7 +400,15 @@ export function createLearningCloudSync(ports: LearningCloudSyncPorts): Learning
             const includeContext = scope.includeVocabularyContext;
             const entries = source.vocabulary.entries.map(entry => ({
                 ...entry,
-                contexts: entry.contexts.map(ctx => (includeContext ? {...ctx} : {capturedAt: ctx.capturedAt})),
+                contexts: entry.contexts.map(ctx => (
+                    includeContext
+                        ? {
+                            ...ctx,
+                            ...(ctx.video ? {video: {...ctx.video}} : {}),
+                            ...(ctx.document ? {document: {...ctx.document}} : {}),
+                        }
+                        : {capturedAt: ctx.capturedAt}
+                )),
             }));
             await ports.vocabulary.importData({
                 format: 'fluentread-vocabulary-book',

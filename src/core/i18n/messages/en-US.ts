@@ -14,6 +14,7 @@ import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -618,6 +619,7 @@ export const enUSMessages = {
     ...dictionaryWorkspaceMessages["en-US"],
     ...edgeAiMessages["en-US"],
     ...smartRoutingMessages["en-US"],
+    ...readingMemoryMessages["en-US"],
     ...modelThinkingMessages["en-US"],
     ...videoSubtitleShortcutMessages["en-US"],
     ...sectionTranslationRulesEnglishMessages,

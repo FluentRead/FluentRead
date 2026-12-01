@@ -13,6 +13,7 @@ import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -617,6 +618,7 @@ export const frFRMessages = {
     ...dictionaryWorkspaceMessages["fr-FR"],
     ...edgeAiMessages["fr-FR"],
     ...smartRoutingMessages["fr-FR"],
+    ...readingMemoryMessages["fr-FR"],
     ...modelThinkingMessages["fr-FR"],
     ...videoSubtitleShortcutMessages["fr-FR"],
     ...sectionTranslationRulesFrenchMessages,

@@ -9,6 +9,9 @@ export * from '@/src/features/document-translation/public';
 export {hasDistinctTranslation} from '@/src/core/translation/result';
 export {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 export {buildGlossaryRevision, findGlossaryMatches, getGlossaryScopeReason, resolveGlossaryEntries} from '@/src/core/glossary';
+export {createDocumentMaterialId} from '@/src/core/personal-corrections/public';
+export {personalCorrections} from '@/src/services/personal-corrections/public';
+export {canPromoteToGlossary, isReadingMemoryEnabled, promoteTermToGlossary, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
 export {materialCapture, materialGet, materialGeneration, MATERIAL_RESUME_PARAMETER, type MaterialRecord, type MaterialSelection} from '@/src/features/vocabulary/material/public';
 export {Config} from '@/src/core/config/model';
 export {TranslationRequestError, serializeTranslationError} from '@/src/services/translation/errors';
@@ -36,6 +39,7 @@ export {
     subscribeConfig,
 } from '@/src/services/config/store';
 export {createDocumentDownload, createPdfPageRecognizer, documentRetryBackoff, translateDocumentSegments} from './runtime';
+export {mountDocumentReencounter} from './reencounterRuntime';
 export {scoreDocumentInformation} from './informationHighlight';
 export {useUiI18n} from '@/src/ui/i18n';
 export {useConfigEditor} from '@/src/features/settings/model/useConfigEditor';

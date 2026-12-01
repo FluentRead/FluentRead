@@ -70,6 +70,7 @@ import {
   normalizeVideoSubtitleOffsetMs,
 } from '@/src/core/config/model';
 import { translateVideoText } from '@/src/services/translation/client';
+import {subscribeVideoReadingMemoryChanges, translateVideoSubtitleWithMemory} from './readingMemory';
 import {
   buildYoutubeTimedTextUrl,
   chooseYoutubeCaptionTrackForLocation,
@@ -210,10 +211,9 @@ function mountVideoSubtitleRuntime(): () => void {
     if (destroyed) return;
     resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync();
   });
-  // 已是目标语言的字幕直接返回原文：不请求翻译服务，渲染层据此只显示原文一行。
-  const videoTranslator = new VideoTranslationCache((text, signal) => isVideoSubtitleInTargetLanguage(text, config.to)
-    ? Promise.resolve(text)
-    : translateVideoText(text, signal, isMediaSubtitlePage() ? config.videoSourceLanguage : undefined));
+  const translateSubtitleWithMemory = (text: string, signal?: AbortSignal, sourceLang?: string): Promise<string> => translateVideoSubtitleWithMemory(text, signal, sourceLang, {getHref: () => window.location.href, getSourceLanguageFallback: () => config.from, getTargetLanguage: () => config.to, getCues: () => pretranslationCues, translate: translateVideoText});
+  const videoTranslator = new VideoTranslationCache((text, signal) => translateSubtitleWithMemory(text, signal, isMediaSubtitlePage() ? config.videoSourceLanguage : undefined));
+  const unsubscribePersonalCorrections = subscribeVideoReadingMemoryChanges(() => { if (!destroyed) { videoTranslator.clear(); resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync(); } });
   let observedVideo: HTMLMediaElement | null = null;
   const learningPlacement = createVideoLearningPlacementOwner(() => config.videoSentenceLearningAppearance, subscribeConfig);
   const restorePosition = createSavedVideoPositionRestorer();
@@ -235,8 +235,7 @@ function mountVideoSubtitleRuntime(): () => void {
     canOpen: () => !destroyed && !isXVideoPage() && canReadVideo() && (!isAiFullActive() || aiFullPhase === 'ready' || aiFullProgress.captureMode === 'playback'),
     readProps: ({video}, onClose) => shallowReactive<MutableVideoSentenceLearningProps>({...getVideoLearningSource(video, window.location, document), video, cues: reading.sourceContext.getCues(),
       sourceLanguage: reading.sourceContext.getLanguage() || config.from, targetLanguage: config.to, onClose, readingSession: reading.session,
-      translate: (text, signal) => isVideoSubtitleInTargetLanguage(text, config.to)
-        ? Promise.resolve(text) : translateVideoText(text, signal, reading.sourceContext.getLanguage() || undefined),
+      translate: (text, signal) => translateSubtitleWithMemory(text, signal, reading.sourceContext.getLanguage() || undefined),
     }),
   });
   const closeSentenceLearning = learning.close;
@@ -1574,6 +1573,7 @@ function mountVideoSubtitleRuntime(): () => void {
     captionObserver?.disconnect();
     subtitleLayout.destroy();
     unsubscribeConfig();
+    unsubscribePersonalCorrections();
     unsubscribeFullscreen();
     document.removeEventListener('click', handleDocumentClick, true);
     window.removeEventListener('keydown', handleDocumentKeydown, true);

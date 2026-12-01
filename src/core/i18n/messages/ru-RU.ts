@@ -13,6 +13,7 @@ import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -617,6 +618,7 @@ export const ruRUMessages = {
     ...dictionaryWorkspaceMessages["ru-RU"],
     ...edgeAiMessages["ru-RU"],
     ...smartRoutingMessages["ru-RU"],
+    ...readingMemoryMessages["ru-RU"],
     ...modelThinkingMessages["ru-RU"],
     ...videoSubtitleShortcutMessages["ru-RU"],
     ...sectionTranslationRulesRussianMessages,

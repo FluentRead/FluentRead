@@ -18,6 +18,8 @@ let sourceRevision = 0;
 let knownSources = new Map<Element, string>();
 let knownSourceCharacters = 0;
 let activeScope = '';
+let activeMaterialId = '';
+let activeLanguageKey = '';
 let translatedSources = new Map<Element, string>();
 let translatedSourceCharacters = 0;
 
@@ -55,7 +57,7 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
     const doc = owner.ownerDocument;
     const root = owner.closest(MATERIAL_ROOT) ?? doc.body;
     if (!root || !root.contains(owner) || !owner.isConnected || owner.closest(EXCLUDED) || owner.closest('[data-fr-translation-owned="true"]')) {
-        return {context: '', commit(_translations: readonly string[]) {}};
+        return {context: '', commit(_translations: readonly string[], _confirmed = false) {}};
     }
     const currentBlockOwner = () => {
         const block = owner.closest(BLOCK);
@@ -65,6 +67,8 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
     const scope = JSON.stringify([materialId, languageKey]);
     if (activeScope !== scope) {
         activeScope = scope;
+        activeMaterialId = materialId;
+        activeLanguageKey = languageKey;
         knownSources.clear(); knownSourceCharacters = 0;
         translatedSources.clear(); translatedSourceCharacters = 0;
     }
@@ -209,7 +213,7 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
     const capturedOwnerSource = ownerSource(owner);
     return {
         context: ticket.context,
-        commit(translations: readonly string[]) {
+        commit(translations: readonly string[], confirmed = false) {
             if (signal?.aborted || discourse !== state || activeScope !== scope || !owner.isConnected || !root.contains(owner)
                 || (owner.closest(MATERIAL_ROOT) ?? doc.body) !== root
                 || capturedOwnerSource === null || ownerSource(owner) !== capturedOwnerSource
@@ -227,9 +231,21 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
             if (evicted) sourceRevision++;
             state.replace(materialId, languageKey, currentBlocks, id(currentBlockOwner()), String(sourceRevision));
             // 来源证明预算淘汰会清理旧参考；刚刚完整验证的当前结果可以作为新的首条依据。
-            (evicted ? state.prepare(id(currentBlockOwner()), origins, signal) : ticket).commit(translations);
+            (evicted ? state.prepare(id(currentBlockOwner()), origins, signal) : ticket).commit(translations, confirmed);
         },
     };
+}
+
+/** 将已确认的个人校订注入当前网页篇章上下文（复用活动语言作用域以避免清空已有证据）。 */
+export function commitConfirmedPageDiscourse(owner: Element, source: string, translation: string, languageKey?: string): void {
+    if (!source.trim() || !translation.trim()) return;
+    const doc = owner.ownerDocument;
+    const root = owner.closest(MATERIAL_ROOT) ?? doc.body;
+    if (!root || !root.contains(owner) || !owner.isConnected) return;
+    const materialId = `${getPageTranslationMaterialIdentity(doc.location?.href ?? doc.URL ?? '')}:${id(root)}`;
+    const effectiveKey = languageKey ?? (activeMaterialId === materialId ? activeLanguageKey : '');
+    if (!effectiveKey) return;
+    preparePageDiscourseContext(owner, [source], effectiveKey).commit([translation], true);
 }
 
 export function resetPageDiscourseContext(): void {
@@ -241,6 +257,8 @@ export function resetPageDiscourseContext(): void {
     knownSources = new Map();
     knownSourceCharacters = 0;
     activeScope = '';
+    activeMaterialId = '';
+    activeLanguageKey = '';
     translatedSources = new Map();
     translatedSourceCharacters = 0;
 }

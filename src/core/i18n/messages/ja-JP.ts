@@ -13,6 +13,7 @@ import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -617,6 +618,7 @@ export const jaJPMessages = {
     ...dictionaryWorkspaceMessages["ja-JP"],
     ...edgeAiMessages["ja-JP"],
     ...smartRoutingMessages["ja-JP"],
+    ...readingMemoryMessages["ja-JP"],
     ...modelThinkingMessages["ja-JP"],
     ...videoSubtitleShortcutMessages["ja-JP"],
     ...sectionTranslationRulesJapaneseMessages,

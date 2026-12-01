@@ -125,6 +125,12 @@ export function createGoogleDriveManifest(
     } as Partial<UserManifest>;
 }
 
+/**
+ * Firefox Android 内置数据同意功能自 142.0 起提供（桌面端为 140.0）。
+ * 保持 `gecko_android` 未在 manifest 中声明，直至真机验收完成后再显式开启。
+ */
+export const FIREFOX_ANDROID_MIN_VERSION = '142.0';
+
 /** 生成 Firefox AMO 固定 ID、最低版本与数据收集分类字段。 */
 export function createFirefoxManifest(env: Pick<ConfigEnv, 'browser'>): Partial<UserManifest> {
     if (env.browser !== 'firefox') return {};

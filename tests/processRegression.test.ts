@@ -14,9 +14,12 @@ const nativeGroups = [
   {name: 'release packaging and publication', files: [
     'tests/releaseBundle.test.mjs',
     'tests/releaseCoverageMerge.test.mjs',
+    'tests/releaseEcosystemMatrix.test.mjs',
     'tests/releaseManifest.test.mjs',
     'tests/releasePublish.test.mjs',
     'tests/releaseEdge.test.mjs',
+    'tests/releaseSafariProject.test.mjs',
+    'tests/releaseStorePreflight.test.mjs',
   ], arguments: ['--test-concurrency=1']},
   {name: 'agent bridge', files: ['tests/agentBridge.test.mjs'], arguments: []},
   {name: 'CI type budget', files: ['tests/ciTypeBudget.test.mjs'], arguments: []},

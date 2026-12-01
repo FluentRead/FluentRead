@@ -40,6 +40,8 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {popupSponsorMessages} from './popupSponsor';
+import {freePublicProvidersMessages} from './freePublicProviders';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -54,6 +56,8 @@ export const enUSMessages = {
     ...inputWritingMessages['en-US'],
     ...translationLoadingStylesMessages['en-US'],
     ...documentLandingMessages['en-US'],
+    ...popupSponsorMessages['en-US'],
+    ...freePublicProvidersMessages['en-US'],
     ...interfaceSkinRandomMessages['en-US'],
     "settings.backup.includeContext": "Include vocabulary context",
     "feedback.serviceHint": "Check the selected service’s connection or model settings, then try again.",

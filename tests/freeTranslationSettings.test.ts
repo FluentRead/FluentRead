@@ -328,7 +328,7 @@ describe('free translation settings actual client component', () => {
     expect(details).toBeUndefined();
     expect(elements.filter(element => element.tag === 'details')).toHaveLength(1);
     expect(elements.find(element => element.tag === 'details')?.props['data-free-provider-disclosure']).toBeDefined();
-    expect(elements.find(element => element.props['data-provider-weight'] === 'microsoft')?.text).toBe('20.0%');
+    expect(elements.find(element => element.props['data-provider-weight'] === 'microsoft')?.text).toBe('13.9%');
     expect(control('启用 阿里翻译').props['model-value']).toBe(true);
     state.toggle('alibabaFree', false);
     await runtime.nextTick();

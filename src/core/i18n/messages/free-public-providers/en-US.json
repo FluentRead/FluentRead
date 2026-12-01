@@ -1,0 +1,5 @@
+{
+  "freePublicProviders.so360.label": "360 Translate",
+  "freePublicProviders.so360.description": "Keyless web endpoint, Chinese–English only",
+  "freePublicProviders.wikimediaMint.description": "Wikimedia official open neural translation; Traditional Chinese target not yet supported"
+}

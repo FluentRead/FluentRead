@@ -39,6 +39,8 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {popupSponsorMessages} from './popupSponsor';
+import {freePublicProvidersMessages} from './freePublicProviders';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -53,6 +55,8 @@ export const jaJPMessages = {
     ...inputWritingMessages['ja-JP'],
     ...translationLoadingStylesMessages['ja-JP'],
     ...documentLandingMessages['ja-JP'],
+    ...popupSponsorMessages['ja-JP'],
+    ...freePublicProvidersMessages['ja-JP'],
     ...interfaceSkinRandomMessages['ja-JP'],
     "settings.backup.includeContext": "単語の文脈を含める",
     "feedback.serviceHint": "選択したサービスの接続やモデル設定を確認して、もう一度お試しください。",

@@ -1,10 +1,10 @@
 # 免密钥翻译接口与自动降级
 
-核对日期：2026-10-11。下列候选均不要求用户填写 API Key 或 Token，网页协议的临时签名或匿名访客参数由适配器处理。小额度可以作为后备；每家服务自己的额度、语言和请求大小限制仍然生效。
+核对日期：2026-12-01。下列候选均不要求用户填写 API Key 或 Token，网页协议的临时签名或匿名访客参数由适配器处理。小额度可以作为后备；每家服务自己的额度、语言和请求大小限制仍然生效。
 
 ## 默认服务池
 
-默认选择**免费翻译服务组合**，并使用**智能加速**（兼容原 `balanced` 设置），按近期成功率、耗时与在途负载分配不同段落。新配置默认开启全部 10 个供应商直连服务：微软、B站翻译、谷歌、火山、阿里翻译、有道、金山词霸、Lara、Yandex、MyMemory。缺失或无效的启用列表也使用这一默认值；已有非空的明确列表会剔除已下线节点（含腾讯交互翻译、ModernMT、豆包网页翻译、Reverso、Apertium、Lingvanex、DeepLX、Lingva 等），保留其余手动选择。
+默认选择**免费翻译服务组合**，并使用**智能加速**（兼容原 `balanced` 设置），按近期成功率、耗时与在途负载分配不同段落。新配置默认开启全部 15 个供应商直连服务：微软、B站翻译、谷歌、火山、阿里翻译、有道、金山词霸、Lara、Yandex、MyMemory、360 翻译、iTranslate、Translate.com、PONS、Wikimedia MinT。缺失或无效的启用列表也使用这一默认值；已有非空的明确列表会剔除已下线节点（含腾讯交互翻译、ModernMT、豆包网页翻译、Reverso、Apertium、Lingvanex、DeepLX、Lingva 等），保留其余手动选择。
 
 免费池只请求供应商自己运营的节点。独立 DeepLX 服务的配置仍可单独使用。这里的“官方”表示节点归属，不意味着网页接口是有公开文档或 SLA 的云 API。
 
@@ -22,6 +22,11 @@
 | --- | --- | --- |
 | [阿里翻译](https://translate.alibaba.com/) | `translate.alibaba.com/api/translate/text` | 从同域读取临时 CSRF（内存短时 5 分钟缓存，401/403 或 CSRF 失效自动刷新重试一次），发送 multipart 文本；不是阿里云 AccessKey API |
 | [Lara](https://laratranslate.com/translate) | `webapi.laratranslate.com/translate/segmented` | 使用网页免费请求，完整拼接句子结果；仍遵守供应商网页额度 |
+| [360 翻译](https://fanyi.so.com/) | `fanyi.so.com/index/search` | 官方匿名网页接口，仅支持简体中文与英文互译；其他语种或繁体方向作为请求错误交回换线 |
+| [iTranslate](https://itranslate.com/translate) | `web-api.itranslateapp.com/v3/texts/translate` | 官方匿名网页接口，原生支持自动检测及简繁体中文等多语种 |
+| [Translate.com](https://www.translate.com/translator) | `www.translate.com/translator/ajax_translate`（含 `/ajax_lang_auto_detect`） | 官方匿名网页接口；`auto` 方向先调用同域自动检测，支持简繁体中文与主流多语种 |
+| [PONS](https://en.pons.com/text-translation) | `api.pons.com/text-translation-web/v4/translate` | 官方匿名网页接口，原生支持自动检测与简繁体中文等多语种 |
+| [Wikimedia MinT](https://translate.wmcloud.org/docs) | `translate.wmcloud.org/api/translate` | 维基媒体基金会官方开放神经翻译服务（NLLB-200 / MADLAD-400 等）；`auto` 使用本地高置信度识别，繁体目标显式交回换线 |
 
 以上端点请求均不携带 Cookie、用户密钥或私有代理。适配器按 1,000 Unicode 码点分块，保留换行、边缘空白与全文文本槽。ModernMT（官网计划停用迁移至 Lara）与 Lingvanex（首页抓取开销过大）已从默认免费池移出。
 

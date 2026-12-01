@@ -1,12 +1,13 @@
 /**
  * @file src/features/full-page-translation/content/requestCache.ts
  * 文件职责：负责全文翻译会话的配置快照冻结、调用身份键构建、会话级槽缓存与在途请求复用及宽限取消管理。
- * 主要内容：捕获并冻结服务、模型、显示模式、术语版本与排除语种快照；提供可取消的等待包装、有界请求缓存淘汰、重挂载宽限计时与失败请求归档清理。
+ * 主要内容：捕获并冻结服务、模型、AI 提示词与自定义请求体摘要、显示模式、术语版本与排除语种快照；提供可取消的等待包装、有界请求缓存淘汰、重挂载宽限计时与失败请求归档清理。
  * 模块边界：仅管理配置快照与请求缓存状态，不执行底层翻译批处理调度、行内代码试探或 DOM 渲染操作。
  */
 import {discourseRequestIdentity} from '@/src/services/translation/context/discourse';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
 import {getCompositeTranslationConfigFingerprint, hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
+import {getTranslationPromptConfigFingerprint} from '@/src/core/config/promptFingerprint';
 import {styles} from '@/src/core/config/constants';
 import {config} from '@/src/services/config/store';
 import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
@@ -65,6 +66,7 @@ export function getTranslationInvocationIdentity(snapshot: FullPageTranslationCo
         snapshot.glossaryRevision, snapshot.glossaryIds,
         snapshot.excludedLanguages,
         ...(snapshot.compositeConnectionFingerprint ? [snapshot.compositeConnectionFingerprint] : []),
+        ...(snapshot.promptFingerprint ? [snapshot.promptFingerprint] : []),
     ]);
 }
 
@@ -122,6 +124,7 @@ export function captureFullPageTranslationConfig(
         glossaryIds: overrides.glossaryIds ? Object.freeze([...overrides.glossaryIds]) : null,
         service,
         compositeConnectionFingerprint: getCompositeTranslationConfigFingerprint(config, service),
+        promptFingerprint: getTranslationPromptConfigFingerprint(config, service),
         compositeAIContext: hasCompositeTranslationAIContext(config, service),
         model,
         thinking: resolveModelThinkingPreference(config.modelThinking, service, model),
@@ -190,6 +193,7 @@ export function createCacheKey(origin: string, snapshot: FullPageTranslationConf
         glossaryIds: snapshot.glossaryIds,
         service: snapshot.service,
         compositeConnectionFingerprint: snapshot.compositeConnectionFingerprint,
+        ...(snapshot.promptFingerprint ? {promptFingerprint: snapshot.promptFingerprint} : {}),
         model: snapshot.model,
         thinking: snapshot.thinking,
         from: snapshot.sourceLanguage,
@@ -213,6 +217,7 @@ export function createRequestCacheKey(
         glossaryIds: snapshot.glossaryIds,
         service: snapshot.service,
         compositeConnectionFingerprint: snapshot.compositeConnectionFingerprint,
+        ...(snapshot.promptFingerprint ? {promptFingerprint: snapshot.promptFingerprint} : {}),
         model: snapshot.model,
         thinking: snapshot.thinking,
         from: snapshot.sourceLanguage,

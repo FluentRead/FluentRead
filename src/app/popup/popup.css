@@ -6,7 +6,7 @@
  * 极矮视口：服务选择的返回、搜索、清除与关闭复用原节点并排，隐藏装饰留白而不缩小操作区，输入状态与整页遮罩保持；触屏语言选择使用独立 portal 标记，46px 控件与 16px 输入避免继续沿用桌面紧凑尺寸，列表随可见高度收缩并给关闭入口让位。
  * 品牌触屏：coarse 指针或已确认的 Firefox Android Popup 为官网链接提供居中的 46px 命中区，内部图标保持 32px，桌面链接仍随 32px 图标紧凑排布，不使用外扩重叠区域。
  * 快捷层级：悬停和划词标题与开关共用一行并保留独立关闭按钮，说明只承载实际作用范围；圈选快捷键集中在示意中，服务摘要右侧叠放已分配服务图标（最多 4 个槽位，超出以 +N 计数徽标表示）。
- * 顶部入口：赞赏与侧边栏使用紧凑图标及悬停提示，侧边栏不再占用翻译卡片的独立行，触屏仍保留命中面积。
+ * 顶部入口：侧边栏使用紧凑图标及悬停提示，赞助位于设置左侧并展示图标与短文案，侧边栏不再占用翻译卡片的独立行，触屏仍保留命中面积。
  */
 @import "../../ui/styles/feedback.css";
 /* Popup 页面样式消费 tokens.css 共享语义变量，避免跨页面色板和暗色画布漂移。 */
@@ -116,9 +116,9 @@ button:focus-visible, select:focus-visible { outline: var(--fr-focus-width, 2px)
 .settings-button:active { transform: scale(.97); }
 .settings-button svg { width: 16px; height: 16px; flex: none; }
 .donation-button {
-  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; padding: 0;
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; min-width: 58px; height: 32px; padding: 0 8px;
   border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px); color: var(--muted); background: var(--surface);
-  font-size: var(--fr-text-sm, 12px); font-weight: 500; cursor: pointer;
+  font-size: var(--fr-text-xs, 11px); font-weight: 500; cursor: pointer;
   transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .donation-button:hover { border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
@@ -615,8 +615,8 @@ footer > button { justify-self: end; }
 .language-pair .fluentread-select .el-select__selected-item { font-size: var(--fr-text-sm, 12px); font-weight: 500; }
 .select-row > .fluentread-select { width: 180px; flex: 0 1 58%; }
 
-/* 高频操作保持直达：赞赏是紧凑图标，设置保留文字。 */
-:root[data-interface-skin] .popup-header .donation-button { width: 32px; min-width: 32px; height: 32px; padding: 0; }
+/* 高频操作保持直达：侧边栏为紧凑图标，赞助与设置保留图标和短文字。 */
+:root[data-interface-skin] .popup-header .donation-button { width: auto; min-width: 32px; height: 32px; padding: 0 8px; }
 .popup-header .header-actions { gap: 6px; }
 .popup-header .settings-button { min-width: 32px; padding: 0 8px; }
 .hero-card .language-pair { margin-top: 0; }
@@ -885,6 +885,7 @@ footer button { font-weight: 500; color: var(--muted); }
 .default-skin .brand, .default-skin .brand-copy { flex: 1; min-width: 0; }
 .default-skin .brand small { line-height: 13px; }
 .default-skin .header-actions { flex: none; }
+.default-skin .donation-button { width: auto; min-width: 58px; max-width: 92px; padding-inline: 8px; }
 .default-skin .settings-button { width: auto; min-width: 66px; max-width: 92px; padding-inline: 8px; }
 .default-skin .language-pair label > span { line-height: 14px; }
 
@@ -919,7 +920,7 @@ footer button { font-weight: 500; color: var(--muted); }
 .default-skin .opensource-link > :is(svg, .external-mark) { flex: none; }
 
 :root .popup-shell.default-skin :is(
-  .brand-copy > *, .settings-button > span, .language-pair label > span, .provider-summary-heading > *,
+  .brand-copy > *, .donation-button > span, .settings-button > span, .language-pair label > span, .provider-summary-heading > *,
   .provider-summary-model, .credential-warning button > span, .translate-action .translate-label,
   .section-translate-button > span, .site-rule-button > span, .feature-copy > *,
   .popup-translation-count, .opensource-link > span:not(.external-mark), footer > button

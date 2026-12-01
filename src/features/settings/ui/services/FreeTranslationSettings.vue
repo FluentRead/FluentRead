@@ -1,6 +1,6 @@
 <!--
  * @file src/features/settings/ui/services/FreeTranslationSettings.vue
- * 文件职责：编辑免费翻译服务的启停、选择策略、邮箱与等待时间。
+ * 文件职责：编辑免费翻译服务组合的启停、选择策略、邮箱与等待时间。
  * 目录可用性：已从目录移除的线路隐藏并从界面分流和顺序中排除，保存的池成员和位置保留到加回时。
  * 主要内容：策略选择与启用数量默认可见，全部服务的启停、连接结果、耗时、分流参考和可选邮箱放在默认展开且可手动收起的设置卡片中，收起保留表单；B站翻译仅标注免费；Safari 单独呈现实际域授权并在真实点击中逐线路申请，权限查询有界且切换时取消等待；撤权与重新激活时复查域权限，自己授权后的事件不取消原点击；错误保留翻译键，等待上限以完整七语帮助说明逐服务与总预算，不承诺外部服务恢复时间；仅展开且活跃的分流视图合并读取后台快照，收起或切换时取消等待和旧事件，邮箱草稿只在所属配置提交。
  * 模块边界：只修改传入的配置，由设置页统一持久化；通过平台端口管理 Safari 授权，只读取不含凭据的后台权重快照，不请求翻译或更改启用顺序。
@@ -16,12 +16,12 @@
       <p class="mode-help">{{ mode === 'balanced' ? t('settings.services.freeWeights.strategy') : translateLegacy('依次调用启用的免费接口；可使用上下按钮调整顺序') }}</p>
       <p v-if="!isSequential && displayedWeightSnapshot.total === 0 && (!safariPermissions || permissionAccess?.grantedIds.length)" class="service-unavailable" role="status">{{ t('settings.services.freeWeights.unavailable') }}</p>
       <SettingsDisclosure class="free-provider-details" :title="t('settings.services.freeWeights.services')" :status="providerSummary" :status-tone="failedProviders.length ? 'warning' : 'neutral'" default-open data-free-provider-disclosure :onToggle="actions.toggleProviders">
-      <section class="provider-section" :aria-label="translateLegacy(isSequential ? '免费翻译优先顺序' : '免费翻译服务')">
+      <section class="provider-section" :aria-label="translateLegacy(isSequential ? '免费翻译优先顺序' : '免费翻译服务组合')">
         <div v-if="!isSequential" class="routing-summary" data-testid="free-translation-weight-summary" :data-weight-total="displayedWeightSnapshot.total" :data-weight-observed-at="displayedWeightSnapshot.observedAt">
           <span>{{ t('settings.services.freeWeights.description') }}</span>
           <el-tooltip :content="t('settings.services.freeWeights.refresh', {minutes: refreshMinutes})"><span class="allocation-total">{{ t('settings.services.freeWeights.total', {total: formatPercentage(displayedWeightSnapshot.total)}) }}</span></el-tooltip>
         </div>
-        <ol class="fallback-list" :class="{ 'is-sequential': isSequential }" :aria-label="translateLegacy(isSequential ? '免费翻译优先顺序' : '免费翻译服务')">
+        <ol class="fallback-list" :class="{ 'is-sequential': isSequential }" :aria-label="translateLegacy(isSequential ? '免费翻译优先顺序' : '免费翻译服务组合')">
           <li v-for="provider in providers" :key="provider.id" :data-fallback-provider="provider.id" :class="{'is-disabled': !isEnabled(provider.id)}">
             <div class="provider-row">
               <span v-if="isSequential" class="provider-position" aria-hidden="true">{{ isEnabled(provider.id) ? order.indexOf(provider.id) + 1 : '—' }}</span>
@@ -43,7 +43,6 @@
               </div>
             </div>
             <div class="provider-meta">
-              <span v-if="provider.id === 'apertiumFree'" class="provider-language">{{ t('settings.services.freeWeights.noChinese') }}</span>
               <span v-if="!isSequential && isEnabled(provider.id)" class="provider-allocation">{{ t('settings.services.freeWeights.share') }} <output class="provider-weight" :data-provider-weight="provider.id" :data-weight-status="weightStatus(provider.id)" :aria-label="weightAriaLabel(provider.id)">{{ formatProviderWeight(provider.id) }}</output></span>
             </div>
           </li>
@@ -228,9 +227,8 @@ function providerDuration(providerId: FreeTranslationProviderId): number | undef
 function providerStateTitle(providerId: FreeTranslationProviderId): string {
   if (safariPermissions && !providerGranted(providerId)) return t('safari.freePool.permissionState')
   const check = props.checks?.[providerId]
-  const pair = providerId === 'apertiumFree' ? 'en → es' : 'en → zh-Hans'
   const duration = providerDuration(providerId)
-  return [check?.error || providerStateLabel(providerId), pair, duration === undefined ? '' : `${duration} ms`].filter(Boolean).join(' · ')
+  return [check?.error || providerStateLabel(providerId), 'en → zh-Hans', duration === undefined ? '' : `${duration} ms`].filter(Boolean).join(' · ')
 }
 function weightAriaLabel(providerId: string): string {
   return t('settings.services.freeWeights.aria', {

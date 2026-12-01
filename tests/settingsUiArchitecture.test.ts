@@ -640,7 +640,7 @@ describe('options UI composition architecture', () => {
     expect(baseSkinStyles).toContain(':root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] footer')
     expect(themeSkinStyles).toContain('[data-interface-skin="liquid-glass"]')
     expect(popup).toContain('popupUsesContentHeight')
-    expect(popup).toContain('interfaceSkinUsesContentHeight(config.value.interfaceSkin)')
+    expect(popup).toContain('interfaceSkinUsesContentHeight(activeInterfaceSkin.value)')
     expect(popup).not.toContain("config.value.interfaceSkin === 'minimal'")
     expect(popup).toContain('dataset.popupHeight')
     expect(popup).toContain('applyInterfaceSkin')

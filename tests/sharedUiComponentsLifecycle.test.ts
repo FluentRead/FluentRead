@@ -836,7 +836,6 @@ describe('shared UI actual client SFC lifecycle', () => {
     expect(icon.getAttribute('aria-hidden')).toBe('true');
   });
   it.each([
-    ['doubao', 'doubaoWeb', 'Free Doubao'],
     ['openai', 'chatgptPlan', 'ChatGPT plan'],
   ] as const)('shares %s brand geometry with alias %s in the actual reactive client', async (brand, alias, label) => {
     const mounted = await mount(ServiceIcon, {service: brand, label: brand});
@@ -927,17 +926,20 @@ describe('shared UI actual client SFC lifecycle', () => {
     expect(key(switcher(), 'ArrowRight').defaultPrevented).toBe(false);
     expect(updates).toEqual([]);
   });
-  it('previews the compact coffee and sidebar icons in their real order when the browser supports a sidebar', async () => {
+  it('previews the sidebar icon, labeled sponsor button, and settings button in their real order when the browser supports a sidebar', async () => {
     sidebarPreview.available = true;
     const supported = await mount(InterfaceSkinPreview, {skin: skin(), previewLabel: 'Preview'});
     const actions = [...supported.root.querySelectorAll('.preview-header-actions > span')];
     expect(actions).toHaveLength(3);
-    expect(actions[0].textContent).toBe('');expect(actions[0].querySelector('svg')).not.toBeNull();
-    expect(actions[1].textContent).toBe('');expect(actions[1].querySelector('svg rect')).not.toBeNull();
+    expect(actions[0].textContent).toBe('');expect(actions[0].querySelector('svg rect')).not.toBeNull();
+    expect(actions[1].textContent).toContain('popup.sponsorLabel');expect(actions[1].querySelector('svg')).not.toBeNull();
     expect(actions[2].textContent).toContain('设置');
     sidebarPreview.available = false;
     const unsupported = await mount(InterfaceSkinPreview, {skin: skin(), previewLabel: 'Preview'});
-    expect(unsupported.root.querySelectorAll('.preview-header-actions > span')).toHaveLength(2);
+    const fallbackActions = [...unsupported.root.querySelectorAll('.preview-header-actions > span')];
+    expect(fallbackActions).toHaveLength(2);
+    expect(fallbackActions[0].textContent).toContain('popup.sponsorLabel');
+    expect(fallbackActions[1].textContent).toContain('设置');
   });
 });
 

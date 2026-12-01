@@ -5,7 +5,7 @@
  * 用量策略：固定保护规则先于动态参考与原文；已本地保护的占位符只发送一次，不再生成重复的恒等词表。
  *
  * 文件职责：从必需的冻结配置构造不同大模型协议所需的请求消息和 payload，是翻译语义与 provider transport 之间的模板层。
- * 主要内容：生成 common、DeepSeek chat/responses、Gemini、Claude 和通义的文本或图像请求体，保持受信图片、识图提示词和冻结模型不被自定义 body 替换，所有入口使用对象契约，共享 system/user 提示词组装与视觉/文本最终序列化边界，语言缺省来自同一快照且不读取全局存储；每次只解析一次高级请求体，解析当前模型并转出页面摘要 prompt 构建器。 可核对的公开符号包括 commonMsgTemplate、getCurrentModel、deepseekResponsesMsgTemplate、deepseekMsgTemplate、geminiMsgTemplate、claudeMsgTemplate、tongyiMsgTemplate。
+ * 主要内容：生成 common、DeepSeek chat/responses、Gemini（含 systemInstruction 与 snake_case 自定义覆盖兼容）、Claude 和通义的文本或图像请求体，保持受信图片、识图提示词和冻结模型不被自定义 body 替换，所有入口使用对象契约，共享 system/user 提示词组装与视觉/文本最终序列化边界，语言缺省来自同一快照且不读取全局存储；每次只解析一次高级请求体，解析当前模型并转出页面摘要 prompt 构建器。 可核对的公开符号包括 commonMsgTemplate、getCurrentModel、deepseekResponsesMsgTemplate、deepseekMsgTemplate、geminiMsgTemplate、claudeMsgTemplate、tongyiMsgTemplate。
  * 模块边界：本文件位于翻译 application service 层，负责用例编排和端口契约；不挂载页面 UI，且不应把某家供应商的网络细节扩散到 feature，具体 HTTP 协议由 providers/platform 实现。
  */
 
@@ -117,10 +117,11 @@ function buildUserPrompt(
     const normalizedContext = context?.replace(/^<manga_context \/>$/gmu, '').trim();
     const hasSubtitleContext = Boolean(subtitleContext?.trim());
     const usesSegmentProtocol = !compactBatch && /___FLUENTREAD_[a-z0-9_-]+_\d+_BEGIN___/iu.test(origin)
-        && /___FLUENTREAD_[a-z0-9_-]+_\d+_END___/iu.test(origin);
+        && /___FLUENTREAD_[a-z0-9_-]+_\d+_END___/iu.test(origin)
+        && user.includes(origin);
     // 保护后的源词/译词均已在本地保存。恒等 token 词表既不提供语义，又重复发送每个标记两次。
     const terms = compactBatch || current.glossaryProtectedTokens ? [] : getTranslationGlossaryTerms(current, origin);
-    const hasProtectedTokens = Boolean(current.glossaryProtectedTokens?.some(token => origin.includes(token)));
+    const hasProtectedTokens = Boolean(current.glossaryProtectedTokens?.some(token => user.includes(token)));
     if (!normalizedContext && !usesSegmentProtocol && terms.length === 0 && !hasSubtitleContext && !hasMangaContext && !hasProtectedTokens) return user;
 
     const parts: string[] = [];
@@ -218,6 +219,14 @@ function finalizeThinkingPayload(
     // 同一请求的高级 JSON 只解析一次；顶层字段仍按 mergeCustomBody 的浅合并顺序优先。
     if (customFields === undefined) console.warn('[FluentRead] 自定义请求体必须是合法的 JSON 对象，已忽略');
     const customized = customFields === undefined ? payload : {...payload, ...customFields};
+    // Gemini REST 协议把 systemInstruction 与 system_instruction 视为同一字段；
+    // 高级请求体使用 snake_case 覆盖系统提示时移除默认 camelCase 键，避免 400 重复字段错误。
+    if (protocol === 'gemini-generate-content'
+        && customFields
+        && Object.hasOwn(customFields, 'system_instruction')
+        && !Object.hasOwn(customFields, 'systemInstruction')) {
+        delete customized.systemInstruction;
+    }
     // 高级请求体显式替换模型时，其能力可能与设置页选中的模型完全不同。
     // 此时不猜自动字段；用户在同一请求体中提供的 thinking/reasoning 仍会保留。
     if (Object.prototype.hasOwnProperty.call(payload, 'model')
@@ -356,13 +365,13 @@ export function deepseekMsgTemplate(request: TranslationTemplateRequest) {
 
 // Gemini 消息模板。
 export function geminiMsgTemplate(request: TranslationTemplateRequest) {
-    const {current, systemPrompt, serviceOverride, modelOverride, thinkingOverride, imageInput} = request;
+    const {current, serviceOverride, modelOverride, thinkingOverride, imageInput} = request;
     const service = serviceOverride || current.service;
     const model = currentConfiguredModel(current, service, modelOverride);
-    const userPrompt = templatePrompts(request, service).user;
-    const user = systemPrompt?.trim() ? `${systemPrompt.trim()}\n\n${userPrompt}` : userPrompt;
+    const {system, user} = templatePrompts(request, service);
 
     const payload: Record<string, unknown> = {
+        ...(system.trim() ? {systemInstruction: {parts: [{text: system}]}} : {}),
         "contents": [
             {"role": "user", "parts": imageParts(imageInput, user, 'gemini')},
         ]

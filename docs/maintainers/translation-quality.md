@@ -35,7 +35,7 @@
 
 ```sh
 node scripts/testing/run-resource-safe.mjs -- node scripts/quality/run.mjs \
-  --live --providers microsoft,google,transmart \
+  --live --providers microsoft,google,volcengineFree \
   --samples tech-001,news-001,colloquial-001,academic-001,mixed-001 \
   --configuration explicit --repeat 1 --timeout-ms 15000 \
   --out /private/tmp/fluentread-quality-baseline

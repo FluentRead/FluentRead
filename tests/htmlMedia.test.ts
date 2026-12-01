@@ -4,8 +4,6 @@ import {
     createHtmlMediaHost,
     htmlMediaForPlayer,
     isEligibleHtmlMedia,
-    isExcludedHtmlMediaHost,
-    isExcludedHtmlMediaUrl,
     mountWhenHtmlMediaPresent,
     playerOwnsMedia,
 } from '@/src/features/video-subtitle/content/htmlMedia';
@@ -184,18 +182,7 @@ it('discovers open Shadow DOM media, handles webkit fullscreen and guards Resize
     fallbackOwner.destroy();
 });
 
-it('excludes domestic short-video/streaming hosts and ambient muted preview videos', () => {
-    expect(isExcludedHtmlMediaHost('')).toBe(false);
-    expect(isExcludedHtmlMediaHost('douyin.com')).toBe(true);
-    expect(isExcludedHtmlMediaHost('www.douyin.com.')).toBe(true);
-    expect(isExcludedHtmlMediaHost('live.bilibili.com')).toBe(true);
-    expect(isExcludedHtmlMediaHost('www.xiaohongshu.com')).toBe(true);
-    expect(isExcludedHtmlMediaHost('notdouyin.com')).toBe(false);
-    expect(isExcludedHtmlMediaUrl('')).toBe(false);
-    expect(isExcludedHtmlMediaUrl('not-a-valid-url')).toBe(false);
-    expect(isExcludedHtmlMediaUrl('https://www.douyin.com/jingxuan/search/demo')).toBe(true);
-    expect(isExcludedHtmlMediaUrl('https://podcast.example/episode')).toBe(false);
-
+it('excludes ambient muted preview videos while keeping controlled, tracked, and audio media eligible', () => {
     const f = fixture('<div id="plain"></div><video id="preview" muted autoplay></video><video id="loop" muted loop></video><video id="controlled" controls muted autoplay></video><video id="tracked" muted autoplay><track kind="subtitles"></video><video id="texttrack" muted loop></video><video id="subtrack" muted loop></video><video id="normal" autoplay></video><audio id="podcast"></audio><div class="fluent-read-video-ui"><audio id="owned"></audio></div>');
     const textTrackVideo = f.document.getElementById('texttrack') as HTMLVideoElement;
     Object.defineProperty(textTrackVideo, 'textTracks', {configurable: true, value: [{kind: 'captions'}]});

@@ -7,32 +7,29 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {providerConfigFixture} from './helpers/providerSnapshot';
 
-const {mockConfig, storedHealth, microsoftMock, officialMock, bilibiliMock, doubaoMock, googleMock, googleOwnerMock, myMemoryMock, webMock, chineseMock, extraMock, unsupportedApertiumMock} = vi.hoisted(() => ({
+const {mockConfig, storedHealth, microsoftMock, officialMock, bilibiliMock, googleMock, googleOwnerMock, myMemoryMock, webMock, chineseMock, publicWebMock} = vi.hoisted(() => ({
     mockConfig: {} as Record<string, any>,
     storedHealth: {records: null as unknown},
     microsoftMock: vi.fn(),
     officialMock: vi.fn(),
     bilibiliMock: vi.fn(),
-    doubaoMock: vi.fn(),
     googleMock: vi.fn(),
     googleOwnerMock: vi.fn(),
     myMemoryMock: vi.fn(),
     webMock: vi.fn(),
     chineseMock: vi.fn(),
-    extraMock: vi.fn(),
-    unsupportedApertiumMock: vi.fn(),
+    publicWebMock: vi.fn(),
 }));
 vi.mock('@/src/platform/storage/freeTranslationHealthStorage', () => ({freeTranslationHealthStorage: {load: async () => storedHealth.records, save: async () => undefined}}));
 vi.mock('@/src/services/config/store', () => ({config: mockConfig}));
 vi.mock('@/src/providers/translation/microsoft', () => ({translateMicrosoftTexts: microsoftMock}));
 vi.mock('@/src/providers/translation/bilibili-free', () => ({translateBilibiliFree: bilibiliMock}));
-vi.mock('@/src/providers/translation/doubao-web', () => ({translateDoubaoWeb: doubaoMock}));
 vi.mock('@/src/providers/translation/free-official-web', () => ({translateOfficialFreeWebProvider: officialMock}));
 vi.mock('@/src/providers/translation/google', () => ({translateGoogleText: googleMock, translateGoogleOwnerTexts: googleOwnerMock}));
 vi.mock('@/src/providers/translation/mymemory', () => ({default: myMemoryMock}));
 vi.mock('@/src/providers/translation/free-web', () => ({translateFreeWebText: webMock}));
 vi.mock('@/src/providers/translation/free-chinese-web', () => ({translateFreeChineseWebText: chineseMock}));
-vi.mock('@/src/providers/translation/free-extra-web', () => ({translateExtraFreeWebText: extraMock, isKnownUnsupportedApertiumDirection: unsupportedApertiumMock}));
+vi.mock('@/src/providers/translation/free-public-web', () => ({translatePublicFreeWebProvider: publicWebMock}));
 
 import type {TranslationConfigSource} from '@/src/services/translation/types';
 import type {FreeFallbackLease} from '@/src/services/translation/freeFallback';
@@ -73,7 +70,6 @@ beforeEach(async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-05T00:00:00Z'));
     storedHealth.records = null;
-    unsupportedApertiumMock.mockReturnValue(false);
     for (const key of Object.keys(mockConfig)) delete mockConfig[key];
     Object.assign(mockConfig, {
         service: 'freeTranslation', from: 'auto', to: 'zh-Hans',
@@ -83,7 +79,7 @@ beforeEach(async () => {
         freeTranslationOrder: ['microsoft', 'alibabaFree', 'google', 'myMemory'],
         myMemoryEmail: '', deeplx: 'https://deeplx.example/translate',
     });
-    for (const mock of [microsoftMock, officialMock, bilibiliMock, doubaoMock, googleMock, googleOwnerMock, myMemoryMock, chineseMock, extraMock]) {
+    for (const mock of [microsoftMock, officialMock, bilibiliMock, googleMock, googleOwnerMock, myMemoryMock, chineseMock, publicWebMock]) {
         mock.mockRejectedValue(httpFailure());
     }
     ({default: freeTranslation, FREE_TRANSLATION_BATCH_CONCURRENCY, getFreeTranslationWeightSnapshot, translateFreeTranslationProvider}
@@ -149,7 +145,7 @@ describe('Safari 免费池授权过滤', () => {
         return contains;
     }
     function expectNoProviderCalls() {
-        for (const mock of [microsoftMock, officialMock, bilibiliMock, doubaoMock, googleMock, googleOwnerMock, myMemoryMock, webMock, chineseMock, extraMock]) {
+        for (const mock of [microsoftMock, officialMock, bilibiliMock, googleMock, googleOwnerMock, myMemoryMock, webMock, chineseMock, publicWebMock]) {
             expect(mock).not.toHaveBeenCalled();
         }
     }
@@ -210,9 +206,9 @@ describe('Safari 免费池授权过滤', () => {
         expect(mockConfig.freeTranslationOrder).toEqual(['microsoft', 'alibabaFree', 'google', 'myMemory']);
     });
 
-    it.each(['google', 'lingvanexFree'])('%s 只授权部分请求域不会进入其内部备用/初始化请求', async id => {
+    it.each(['google'])('%s 只授权部分请求域不会进入其内部备用/初始化请求', async id => {
         mockConfig.freeTranslationOrder = [id];
-        setGranted([id === 'google' ? 'https://translate.google.com/*' : 'https://api-b2b.backenster.com/*']);
+        setGranted(['https://translate.google.com/*']);
         await expect(translateFreeText('Hello from FluentRead.')).rejects.toMatchObject({code: 'SAFARI_FREE_PROVIDER_PERMISSION_REQUIRED'});
         expectNoProviderCalls();
     });
@@ -387,7 +383,7 @@ describe('Safari 免费池授权过滤', () => {
 
 describe('免费翻译服务', () => {
     it.each([false, true])('实际 prepare/free-pool/restore 链接受紧邻英文的 emoji 标记且无需换线，批量=%s', async batch => {
-        Object.assign(mockConfig, {from: 'zh-Hans', to: 'en', freeTranslationOrder: batch ? ['transmart'] : ['transmart', 'google']});
+        Object.assign(mockConfig, {from: 'zh-Hans', to: 'en', freeTranslationOrder: batch ? ['volcengineFree'] : ['volcengineFree', 'google']});
         const {prepareGlossaryRequest} = await import('@/src/services/translation/glossaryProtection');
         const current = createTranslationProviderConfigSnapshot(providerConfigFixture(mockConfig));
         const packet = batch
@@ -399,10 +395,10 @@ describe('免费翻译服务', () => {
         expect(webMock).toHaveBeenCalledTimes(batch ? 2 : 1);
         expect(googleMock).not.toHaveBeenCalled();
         expect(googleOwnerMock).not.toHaveBeenCalled();
-        expect((await getFreeTranslationWeightSnapshot(current)).entries.find(entry => entry.providerId === 'transmart')?.status).toBe('ready');
+        expect((await getFreeTranslationWeightSnapshot(current)).entries.find(entry => entry.providerId === 'volcengineFree')?.status).toBe('ready');
     });
     it.each([false, true])('broker 自动保护 emoji 后在免费池拒绝丢失标记的候选，批量=%s', async batch => {
-        Object.assign(mockConfig, {freeTranslationOrder:['transmart','google'],useCache:true,enableAIContext:false});
+        Object.assign(mockConfig, {freeTranslationOrder:['volcengineFree','google'],useCache:true,enableAIContext:false});
         const {createTranslationBroker} = await import('@/src/services/translation/broker');
         const cache = new Map<string,string>();
         const broker = createTranslationBroker({ready:Promise.resolve(),getConfig:()=>providerConfigFixture(mockConfig),
@@ -424,7 +420,7 @@ describe('免费翻译服务', () => {
         expect(String(webMock.mock.calls[0][1])).not.toContain('🚚');
         expect([...cache.values()].join(' ')).not.toContain('错误候选');
         expect([...cache.values()].join(' ')).not.toContain('__FRTERM_');
-        expect((await getFreeTranslationWeightSnapshot(createTranslationProviderConfigSnapshot(providerConfigFixture(mockConfig)))).entries.find(entry=>entry.providerId==='transmart')?.status).toBe('ready');
+        expect((await getFreeTranslationWeightSnapshot(createTranslationProviderConfigSnapshot(providerConfigFixture(mockConfig)))).entries.find(entry=>entry.providerId==='volcengineFree')?.status).toBe('ready');
     });
     it.each([false, true])('图片免费池原样结果成功且不换线，原生分组=%s', async grouped => {
         const {allowUnchangedTranslationResult} = await import('@/src/services/translation/requestSnapshot');
@@ -709,24 +705,24 @@ describe('免费翻译服务', () => {
         expect(chineseMock).toHaveBeenCalledTimes(2);
     });
 
-    it('豆包遗漏术语标记时在池内换线，正常文字仍能继续使用豆包而不进入全局冷却', async () => {
-        mockConfig.freeTranslationOrder = ['doubaoWeb', 'google'];
+    it('阿里遗漏术语标记时在池内换线，正常文字仍能继续使用阿里而不进入全局冷却', async () => {
+        mockConfig.freeTranslationOrder = ['alibabaFree', 'google'];
         mockConfig.freeTranslationCooldownMs = 60_000;
         const token = '__FRTERM_123456789abc_0__';
-        doubaoMock.mockResolvedValueOnce('使用术语。').mockResolvedValue('正常文字的译文。');
+        officialMock.mockResolvedValueOnce('使用术语。').mockResolvedValue('正常文字的译文。');
         googleMock.mockImplementation(async (source: string) => `译文:${source}`);
         const request = attachTranslationProviderConfig({origin: `Use ${token} here.`},
             createTranslationProviderConfigSnapshot({...mockConfig, glossaryProtectedTokens: [token]} as unknown as TranslationConfigSource));
 
         await expect(settle(freeTranslation(withProviderSnapshot(request, mockConfig)))).resolves.toBe(`译文:Use ${token} here.`);
-        expect(doubaoMock).toHaveBeenCalledOnce();
+        expect(officialMock).toHaveBeenCalledOnce();
         expect(googleMock).toHaveBeenCalledOnce();
-        expect((await getFreeTranslationWeightSnapshot(createTranslationProviderConfigSnapshot(providerConfigFixture(mockConfig)))).entries.find(entry => entry.providerId === 'doubaoWeb')?.status).toBe('ready');
+        expect((await getFreeTranslationWeightSnapshot(createTranslationProviderConfigSnapshot(providerConfigFixture(mockConfig)))).entries.find(entry => entry.providerId === 'alibabaFree')?.status).toBe('ready');
 
         await vi.advanceTimersByTimeAsync(1_000);
         await expect(settle(translateFreeText('Ordinary prose.'))).resolves.toBe('正常文字的译文。');
-        expect(doubaoMock).toHaveBeenCalledTimes(2);
-        expect(doubaoMock.mock.calls[1]![0].origin).toBe('Ordinary prose.');
+        expect(officialMock).toHaveBeenCalledTimes(2);
+        expect(officialMock.mock.calls[1]![1].origin).toBe('Ordinary prose.');
         expect(googleMock).toHaveBeenCalledOnce();
     });
 
@@ -743,54 +739,112 @@ describe('免费翻译服务', () => {
         expect(googleMock).not.toHaveBeenCalled();
     });
 
-    it('已确认不支持的 Apertium 方向只在当前方向跳过，配置和连接健康身份不变', async () => {
-        mockConfig.freeTranslationOrder = ['apertiumFree', 'google'];
-        let unsupported = false;
-        unsupportedApertiumMock.mockImplementation((source: string, target: string) => unsupported && source === 'en' && target === 'zh-Hans');
-        extraMock.mockImplementationOnce(async () => {
-            unsupported = true;
-            throw Object.assign(new Error('Apertium 不支持当前语言方向'), {statusCode: 400, freeFailure: 'request'});
-        }).mockResolvedValue('Hola');
-        googleMock.mockResolvedValue('有效译文');
+    it('多线路时预过滤有道/词霸非中英方向与 Yandex 繁体目标，支持方向保持参与且配置不变', async () => {
+        mockConfig.freeTranslationOrder = ['youdaoFree', 'icibaFree', 'yandexFree', 'google'];
+        chineseMock.mockImplementation(async (_id, _text, _from, to) => to === 'en' ? 'Chinese to English' : '中英译文');
+        webMock.mockImplementation(async (_id, _text, _from, to) => to === 'en' ? 'Yandex English' : 'Yandex 译文');
+        googleMock.mockResolvedValue('谷歌译文');
 
-        await expect(settle(translateFreeText('First prose', {sourceLanguage: 'en', targetLanguage: 'zh-Hans'}))).resolves.toBe('有效译文');
-        await expect(settle(translateFreeText('Next prose', {sourceLanguage: 'en', targetLanguage: 'zh-Hans'}))).resolves.toBe('有效译文');
-        expect(extraMock).toHaveBeenCalledOnce();
-        expect(mockConfig.freeTranslationOrder).toEqual(['apertiumFree', 'google']);
-        expect((await getFreeTranslationWeightSnapshot(createTranslationProviderConfigSnapshot(providerConfigFixture(mockConfig)))).entries.find(entry => entry.providerId === 'apertiumFree')?.status).toBe('ready');
+        // 日语目标跳过 youdaoFree/icibaFree，由 yandexFree 完成。
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'ja'}))).resolves.toBe('Yandex 译文');
+        expect(chineseMock).not.toHaveBeenCalled();
+        expect(webMock).toHaveBeenCalledWith('yandexFree', 'Hello', 'en', 'ja', expect.any(AbortSignal));
 
-        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'es'}))).resolves.toBe('Hola');
-        expect(extraMock).toHaveBeenCalledTimes(2);
-        expect(extraMock.mock.calls[1].slice(0, 4)).toEqual(['apertiumFree', 'Hello', 'en', 'es']);
+        // 繁体中文目标同时跳过 youdaoFree/icibaFree/yandexFree，直达 google。
+        webMock.mockClear();
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'zh-TW'}))).resolves.toBe('谷歌译文');
+        expect(chineseMock).not.toHaveBeenCalled();
+        expect(webMock).not.toHaveBeenCalled();
+        expect(googleMock).toHaveBeenCalledOnce();
+
+        // 明确非中英源语言或同语种跳过 youdaoFree/icibaFree。
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('こんにちは', {sourceLanguage: 'ja', targetLanguage: 'zh-Hans'}))).resolves.toBe('Yandex 译文');
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'en'}))).resolves.toBe('Yandex English');
+        expect(chineseMock).not.toHaveBeenCalled();
+
+        // 中英与 auto -> zh-Hans/en 方向正常保留 youdaoFree（含地区英文标签与大小写）。
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'zh-Hans'}))).resolves.toBe('中英译文');
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('你好', {sourceLanguage: 'zh-CN', targetLanguage: 'en'}))).resolves.toBe('Chinese to English');
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'auto', targetLanguage: 'zh-Hans'}))).resolves.toBe('中英译文');
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('Hello US', {sourceLanguage: 'en-US', targetLanguage: 'zh-CN'}))).resolves.toBe('中英译文');
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('你好英式', {sourceLanguage: 'zh-CN', targetLanguage: 'en-GB'}))).resolves.toBe('中英译文');
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('Hello Upper', {sourceLanguage: 'EN', targetLanguage: 'zh-Hans'}))).resolves.toBe('中英译文');
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('Hello Auto Upper', {sourceLanguage: 'AUTO', targetLanguage: 'zh-Hans'}))).resolves.toBe('中英译文');
+        expect(chineseMock).toHaveBeenCalledTimes(7);
+        // 地区同语种 en-US -> en-GB 在多线路下跳过 youdaoFree/icibaFree。
+        chineseMock.mockClear();
+        await vi.advanceTimersByTimeAsync(300);
+        await expect(settle(translateFreeText('Hello Same', {sourceLanguage: 'en-US', targetLanguage: 'en-GB'}))).resolves.toBe('Yandex 译文');
+        expect(chineseMock).not.toHaveBeenCalled();
+        expect(mockConfig.freeTranslationOrder).toEqual(['youdaoFree', 'icibaFree', 'yandexFree', 'google']);
+
+        // 360 翻译在非中英方向被预过滤，Wikimedia MinT 在繁体中文目标被预过滤，支持方向正常参与。
+        mockConfig.freeTranslationOrder = ['so360Free', 'wikimediaMintFree', 'google'];
+        publicWebMock.mockClear(); googleMock.mockClear();
+        publicWebMock.mockResolvedValue('公共接口译文');
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'ja'}))).resolves.toBe('公共接口译文');
+        expect(publicWebMock).toHaveBeenCalledWith('wikimediaMintFree', expect.objectContaining({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'ja'}));
+        publicWebMock.mockClear();
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'zh-TW'}))).resolves.toBe('谷歌译文');
+        expect(publicWebMock).not.toHaveBeenCalled();
+        expect(googleMock).toHaveBeenCalledOnce();
     });
 
-    it('只有 Apertium 时仍由 provider 返回语言方向错误，真实取消不被候选排除吞掉', async () => {
-        mockConfig.freeTranslationOrder = ['apertiumFree'];
-        unsupportedApertiumMock.mockReturnValue(true);
-        extraMock.mockRejectedValue(Object.assign(new Error('Apertium 不支持当前语言方向'), {statusCode: 400, freeFailure: 'request'}));
-        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'zh-Hans'}))).rejects.toThrow('HTTP 400');
-        expect(extraMock).toHaveBeenCalledOnce();
+    it('单线路或全池均为受限语言 provider 时保留候选并返回准确 400 错误，真实取消不被吞掉', async () => {
+        mockConfig.freeTranslationOrder = ['youdaoFree'];
+        chineseMock.mockRejectedValue(Object.assign(new Error('免费网页翻译不支持该语言方向'), {statusCode: 400, freeFailure: 'request'}));
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'ja'}))).rejects.toThrow('HTTP 400');
+        expect(chineseMock).toHaveBeenCalledOnce();
+
+        // 多线路全部不支持目标语言时（例如仅启用有道+词霸译日语），不能清空候选池，仍应返回准确 400。
+        chineseMock.mockClear();
+        mockConfig.freeTranslationOrder = ['youdaoFree', 'icibaFree'];
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'ja'}))).rejects.toThrow('HTTP 400');
+        expect(chineseMock).toHaveBeenCalledTimes(2);
+
+        // Safari 仅授权一个受限语言 provider 时也不得清空候选池。
+        chineseMock.mockClear();
+        vi.stubEnv('BROWSER', 'safari');
+        vi.stubGlobal('browser', {permissions: {contains: vi.fn(async ({origins}: {origins: string[]}) => origins.every(o => o === 'https://dict.youdao.com/*'))}});
+        mockConfig.freeTranslationOrder = ['youdaoFree', 'google'];
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'ja'}))).rejects.toThrow('HTTP 400');
+        expect(chineseMock).toHaveBeenCalledOnce();
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+
+        mockConfig.freeTranslationOrder = ['yandexFree'];
+        webMock.mockRejectedValue(Object.assign(new Error('免费网页翻译接口请求失败'), {statusCode: 400, freeFailure: 'request'}));
+        await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'zh-Hant'}))).rejects.toThrow('HTTP 400');
+        expect(webMock).toHaveBeenCalledOnce();
 
         const owner = new AbortController();
         const reason = new Error('真实取消');
         owner.abort(reason);
         await expect(translateFreeText('Cancelled', {abortSignal: owner.signal})).rejects.toBe(reason);
-        expect(extraMock).toHaveBeenCalledOnce();
+        expect(webMock).toHaveBeenCalledOnce();
     });
 
     it.each(FREE_TRANSLATION_PROVIDERS)('单服务检查直接使用 $id 匿名适配器，即使没有开启', async ({id}) => {
         mockConfig.freeTranslationOrder = ['microsoft'];
         microsoftMock.mockResolvedValue(['有效译文']);
-        for (const mock of [officialMock, bilibiliMock, doubaoMock, googleMock, myMemoryMock, webMock, chineseMock, extraMock]) mock.mockResolvedValue('有效译文');
+        for (const mock of [officialMock, bilibiliMock, googleMock, myMemoryMock, webMock, chineseMock, publicWebMock]) mock.mockResolvedValue('有效译文');
         await expect(translateFreeTranslationProvider(id, withProviderSnapshot({origin: 'Hello from FluentRead.', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}, mockConfig))).resolves.toBe('有效译文');
-        const calls = [microsoftMock, officialMock, bilibiliMock, doubaoMock, googleMock, myMemoryMock, webMock, chineseMock, extraMock].reduce((total, mock) => total + mock.mock.calls.length, 0);
+        const calls = [microsoftMock, officialMock, bilibiliMock, googleMock, myMemoryMock, webMock, chineseMock, publicWebMock].reduce((total, mock) => total + mock.mock.calls.length, 0);
         expect(calls).toBe(1);
-        const families = {transmart: webMock, yandexFree: webMock, volcengineFree: webMock, youdaoFree: chineseMock, icibaFree: chineseMock,
-            reversoFree: extraMock, apertiumFree: extraMock};
+        const families = {yandexFree: webMock, volcengineFree: webMock, youdaoFree: chineseMock, icibaFree: chineseMock};
         if (id in families) expect(families[id as keyof typeof families]).toHaveBeenCalledWith(id, 'Hello from FluentRead.', 'en', 'zh-Hans', undefined);
-        if (['alibabaFree', 'modernMtFree', 'laraFree', 'lingvanexFree'].includes(id)) expect(officialMock).toHaveBeenCalledWith(id, expect.objectContaining({origin: 'Hello from FluentRead.', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}));
+        if (['alibabaFree', 'laraFree'].includes(id)) expect(officialMock).toHaveBeenCalledWith(id, expect.objectContaining({origin: 'Hello from FluentRead.', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}));
+        if (['so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree'].includes(id)) expect(publicWebMock).toHaveBeenCalledWith(id, expect.objectContaining({origin: 'Hello from FluentRead.', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}));
         if (id === 'bilibiliFree') expect(bilibiliMock).toHaveBeenCalledWith(expect.objectContaining({origin: 'Hello from FluentRead.', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}));
-        if (id === 'doubaoWeb') expect(doubaoMock).toHaveBeenCalledWith(expect.objectContaining({origin: 'Hello from FluentRead.', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}));
         expect(mockConfig.freeTranslationOrder).toEqual(['microsoft']);
     });
 
@@ -807,41 +861,6 @@ describe('免费翻译服务', () => {
         expect(snapshot.proxy).toEqual({});
         await expect(translateFreeTranslationProvider('bilibiliFree', withProviderSnapshot({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans'}, mockConfig))).rejects.toMatchObject({statusCode: 429});
         expect(googleMock).toHaveBeenCalledOnce();
-    });
-
-    it('豆包匿名访客拒绝后按冻结顺序换线，连接检查保留单线路错误', async () => {
-        Object.assign(mockConfig, {freeTranslationOrder: ['doubaoWeb', 'google'],
-            token: {doubao: 'private-token'}, secret: {doubao: 'private-secret'}, customHeaders: {doubao: {Cookie: 'personal'}},
-            proxy: {doubao: 'https://private-proxy.example'}, to: 'zh-Hans'});
-        doubaoMock.mockRejectedValue(Object.assign(new Error('豆包网页翻译请求失败（错误码 710012001）'), {statusCode: 403, freeFailure: 'blocked'}));
-        googleMock.mockResolvedValue('有效译文');
-        const result = translateFreeText('Hello from FluentRead.');
-        mockConfig.to = 'ja'; mockConfig.freeTranslationOrder = ['microsoft'];
-        await expect(settle(result)).resolves.toBe('有效译文');
-        const message = doubaoMock.mock.calls[0][0];
-        expect(message).toMatchObject({origin: 'Hello from FluentRead.', sourceLanguage: 'auto', targetLanguage: 'zh-Hans', serviceOverride: 'doubaoWeb', abortSignal: expect.any(AbortSignal)});
-        expect(readSnapshot(message)).toMatchObject({token: {}, secret: {}, customHeaders: {}, proxy: {}, freeTranslationOrder: ['doubaoWeb', 'google'], to: 'zh-Hans'});
-        expect(googleMock).toHaveBeenCalledOnce(); expect(microsoftMock).not.toHaveBeenCalled();
-        await expect(translateFreeTranslationProvider('doubaoWeb', withProviderSnapshot({origin: 'Hello', targetLanguage: 'zh-Hans'}, mockConfig))).rejects.toMatchObject({statusCode: 403});
-        expect(googleMock).toHaveBeenCalledOnce();
-    });
-
-    it('豆包真实适配器经免费入口处理完整 SSE、返回错误后由原池换线', async () => {
-        const actual = await vi.importActual<typeof import('@/src/providers/translation/doubao-web')>('@/src/providers/translation/doubao-web');
-        doubaoMock.mockImplementation(actual.translateDoubaoWeb);
-        mockConfig.freeTranslationOrder = ['doubaoWeb', 'google'];
-        googleMock.mockResolvedValue('备用译文');
-        let fail = false;
-        const fetch = vi.fn(async input => String(input) === actual.DOUBAO_WEB_HOME ? new Response('{"ttwid":"fixture-guest","web_id":"1234567890123456789"}')
-            : fail ? Response.json({code: 710012001, msg: 'private diagnostic'})
-                : new Response('event: json\ndata: {"code":0,"data":{"items":[{"index":0,"res":"豆包译文"}]}}\n\nevent: done\ndata:\n\n', {headers: {'Content-Type': 'text/event-stream'}}));
-        vi.stubGlobal('fetch', fetch);
-        await expect(translateFreeTranslationProvider('doubaoWeb', withProviderSnapshot({origin: 'Hello', targetLanguage: 'zh-Hans'}, mockConfig))).resolves.toBe('豆包译文');
-        expect(fetch).toHaveBeenCalledTimes(2); expect(googleMock).not.toHaveBeenCalled();
-        fail = true;
-        await expect(settle(translateFreeText('New readable paragraph.'))).resolves.toBe('备用译文');
-        // 当前块第一次访客拒绝 + 刷新后拒绝，仅两轮网页初始化和翻译。
-        expect(fetch).toHaveBeenCalledTimes(6); expect(googleMock).toHaveBeenCalledOnce();
     });
 
     it('单服务检查保留匿名边界和结果验证，失败或原文回显不会自动换线', async () => {
@@ -938,12 +957,12 @@ describe('免费翻译服务', () => {
     });
 
     it('短英文标题被线路原样返回时换用后备服务', async () => {
-        mockConfig.freeTranslationOrder = ['transmart', 'google'];
+        mockConfig.freeTranslationOrder = ['volcengineFree', 'google'];
         webMock.mockResolvedValue('Frontend Developer');
         googleMock.mockResolvedValue('前端开发者');
 
         await expect(settle(translateFreeText('Frontend Developer'))).resolves.toBe('前端开发者');
-        expect(webMock).toHaveBeenCalledWith('transmart', 'Frontend Developer', 'auto', 'zh-Hans', expect.any(AbortSignal));
+        expect(webMock).toHaveBeenCalledWith('volcengineFree', 'Frontend Developer', 'auto', 'zh-Hans', expect.any(AbortSignal));
         expect(googleMock).toHaveBeenCalledOnce();
     });
 
@@ -1008,7 +1027,7 @@ describe('免费翻译服务', () => {
         mockConfig.token = {azureTranslator: 'configured-key', deepL: 'free-key:fx'};
         myMemoryMock.mockResolvedValue('备用');
         await expect(settle(translateFreeText('Hello'))).resolves.toBe('备用');
-        expect(readSnapshot(myMemoryMock.mock.calls[0][0]).freeTranslationOrder).toEqual(['microsoft', 'bilibiliFree', 'transmart', 'volcengineFree', 'doubaoWeb', 'google', 'youdaoFree', 'icibaFree', 'yandexFree', 'myMemory', 'reversoFree', 'apertiumFree', 'alibabaFree', 'modernMtFree', 'laraFree', 'lingvanexFree']);
+        expect(readSnapshot(myMemoryMock.mock.calls[0][0]).freeTranslationOrder).toEqual(['microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'yandexFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree']);
     });
 
     it('上游挂起时局部超时继续降级，下一段跳过正在冷却的上游', async () => {
@@ -1269,7 +1288,7 @@ describe('免费翻译服务', () => {
     });
 });
 
-it.each(['transmart', 'yandexFree', 'volcengineFree'])('routes %s only via free policy with request language and cancellation', async id => {
+it.each(['yandexFree', 'volcengineFree'])('routes %s only via free policy with request language and cancellation', async id => {
     mockConfig.freeTranslationOrder = [id];
     webMock.mockResolvedValue('新译文');
     const abort = new AbortController();
@@ -1316,38 +1335,37 @@ it('shows a persisted legacy cooling record without performance data after a bac
 });
 
 it('falls back and cools down a failed new route while keeping language errors request-local', async () => {
-    mockConfig.freeTranslationOrder = ['transmart', 'yandexFree', 'volcengineFree'];
-    webMock.mockImplementation(async id => {if (id === 'transmart') throw httpFailure(429); if (id === 'yandexFree') throw httpFailure(400); return '译文';});
+    mockConfig.freeTranslationOrder = ['alibabaFree', 'yandexFree', 'volcengineFree'];
+    officialMock.mockRejectedValue(httpFailure(429));
+    webMock.mockImplementation(async id => {if (id === 'yandexFree') throw httpFailure(400); return '译文';});
     await expect(settle(translateFreeText('One'))).resolves.toBe('译文');
     await expect(settle(translateFreeText('Two'))).resolves.toBe('译文');
-    expect(webMock.mock.calls.map(call => call[0])).toEqual(['transmart', 'yandexFree', 'volcengineFree', 'yandexFree', 'volcengineFree']);
+    expect(officialMock).toHaveBeenCalledOnce();
+    expect(webMock.mock.calls.map(call => call[0])).toEqual(['yandexFree', 'volcengineFree', 'yandexFree', 'volcengineFree']);
 });
 
 it.each([
-    ['youdaoFree', 'chinese'], ['icibaFree', 'chinese'],
-    ['reversoFree', 'extra'], ['apertiumFree', 'extra'],
-] as const)('routes %s through the dedicated adapter with frozen language and cancellation', async (id, kind) => {
+    'youdaoFree', 'icibaFree',
+] as const)('routes %s through the dedicated adapter with frozen language and cancellation', async id => {
     mockConfig.freeTranslationOrder = [id];
-    const mock = kind === 'chinese' ? chineseMock : extraMock;
-    mock.mockResolvedValue('适配器译文');
+    chineseMock.mockResolvedValue('适配器译文');
     const abort = new AbortController();
     await expect(settle(translateFreeText('Hello', {sourceLanguage: 'en', targetLanguage: 'zh-Hans', abortSignal: abort.signal}))).resolves.toBe('适配器译文');
-    if (kind === 'chinese') expect(mock).toHaveBeenCalledWith(id, 'Hello', 'en', 'zh-Hans', expect.any(AbortSignal));
-    else expect(mock).toHaveBeenCalledWith(id, 'Hello', 'en', 'zh-Hans', expect.any(AbortSignal));
+    expect(chineseMock).toHaveBeenCalledWith(id, 'Hello', 'en', 'zh-Hans', expect.any(AbortSignal));
 });
 
 it('passes balanced mode while excluding supplied manual weights from the frozen request', async () => {
-    mockConfig.freeTranslationOrder = ['microsoft', 'reversoFree'];
+    mockConfig.freeTranslationOrder = ['microsoft', 'volcengineFree'];
     mockConfig.freeTranslationMode = 'balanced';
-    mockConfig.freeTranslationWeights = {microsoft: 7, reversoFree: 2};
+    mockConfig.freeTranslationWeights = {microsoft: 7, volcengineFree: 2};
     microsoftMock.mockRejectedValue(httpFailure(429));
-    extraMock.mockResolvedValue('均衡译文');
+    webMock.mockResolvedValue('均衡译文');
     await expect(settle(translateFreeText('Hello'))).resolves.toBe('均衡译文');
-    const request = extraMock.mock.calls[0]![4];
+    const request = webMock.mock.calls[0]![4];
     expect(request).toBeInstanceOf(AbortSignal);
     const snapshot = createTranslationProviderConfigSnapshot(providerConfigFixture(mockConfig));
     expect(mockConfig.freeTranslationMode).toBe('balanced');
-    expect(mockConfig.freeTranslationWeights).toEqual({microsoft: 7, reversoFree: 2});
+    expect(mockConfig.freeTranslationWeights).toEqual({microsoft: 7, volcengineFree: 2});
     expect(Object.isFrozen(snapshot.freeTranslationOrder)).toBe(true);
     expect(snapshot).not.toHaveProperty('freeTranslationWeights');
 });
@@ -1355,7 +1373,7 @@ it('passes balanced mode while excluding supplied manual weights from the frozen
 
 it('六家官方节点同时分担不同段落，任务上限和输出顺序保持有界', async () => {
     mockConfig.freeTranslationMode = 'balanced';
-    mockConfig.freeTranslationOrder = ['microsoft', 'transmart', 'google', 'alibabaFree', 'modernMtFree', 'laraFree'];
+    mockConfig.freeTranslationOrder = ['microsoft', 'volcengineFree', 'google', 'alibabaFree', 'bilibiliFree', 'laraFree'];
     const running: Array<{id: string; text: string; resolve: () => void}> = [];
     let active = 0;
     let maximum = 0;
@@ -1366,6 +1384,7 @@ it('六家官方节点同时分担不同段落，任务上限和输出顺序保�
     microsoftMock.mockImplementation(([text]: string[]) => pending('microsoft', text, true));
     googleMock.mockImplementation(text => pending('google', text));
     webMock.mockImplementation((id, text) => pending(id, text));
+    bilibiliMock.mockImplementation(request => pending('bilibiliFree', request.origin));
     officialMock.mockImplementation((id, request) => pending(id, request.origin));
     const texts = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
     const request = freeTranslation(withProviderSnapshot({origin: texts}, mockConfig));
@@ -1383,12 +1402,13 @@ it('六家官方节点同时分担不同段落，任务上限和输出顺序保�
 
 it('取消同时停止六家节点，不继续领取队列中的段落', async () => {
     mockConfig.freeTranslationMode = 'balanced';
-    mockConfig.freeTranslationOrder = ['microsoft', 'transmart', 'google', 'alibabaFree', 'modernMtFree', 'laraFree'];
+    mockConfig.freeTranslationOrder = ['microsoft', 'volcengineFree', 'google', 'alibabaFree', 'bilibiliFree', 'laraFree'];
     const signals: AbortSignal[] = [];
     const pending = (signal: AbortSignal) => {signals.push(signal); return new Promise(() => {});};
     microsoftMock.mockImplementation((_texts, _from, _to, signal) => pending(signal));
     googleMock.mockImplementation((_text, _from, _to, signal) => pending(signal));
     webMock.mockImplementation((_id, _text, _from, _to, signal) => pending(signal));
+    bilibiliMock.mockImplementation(request => pending(request.abortSignal));
     officialMock.mockImplementation((_id, request) => pending(request.abortSignal));
     const caller = new AbortController();
     const request = freeTranslation(withProviderSnapshot({origin: ['A', 'B', 'C', 'D', 'E', 'F', 'queued'], abortSignal: caller.signal}, mockConfig));
@@ -1406,6 +1426,7 @@ it.each([
     ['direct', 'single'], ['direct', 'batch'], ['broker', 'single'], ['broker', 'batch'],
 ])('%s 的 %s 免费翻译实际只请求官方阿里节点，隔离历史凭据和私有代理', async (entrypoint, mode) => {
     const actual = await vi.importActual<typeof import('@/src/providers/translation/free-official-web')>('@/src/providers/translation/free-official-web');
+    actual.resetAlibabaCsrfCache();
     officialMock.mockImplementation(actual.translateOfficialFreeWebProvider);
     mockConfig.freeTranslationOrder = ['alibabaFree'];
     mockConfig.token = {deeplx: 'stored-secret', aliyunTranslation: 'cloud-secret'};
@@ -1421,7 +1442,7 @@ it.each([
     const request = entrypoint === 'broker'
         ? attachTranslationProviderConfig(message, createTranslationProviderConfigSnapshot(providerConfigFixture(mockConfig))) : message;
     await expect(settle(freeTranslation(withProviderSnapshot(request, mockConfig)))).resolves.toEqual(mode === 'batch' ? ['译:Hello', '译:World'] : '译:Hello');
-    expect(fetchMock).toHaveBeenCalledTimes(mode === 'batch' ? 4 : 2);
+    expect(fetchMock).toHaveBeenCalledTimes(mode === 'batch' ? 3 : 2);
     for (const [url, init] of fetchMock.mock.calls) {
         expect(new URL(String(url)).hostname).toBe('translate.alibaba.com');
         expect(init.credentials).toBe('omit');
@@ -1607,6 +1628,7 @@ describe('owner-local bounded high-slot free batches', () => {
 
     it('non-native high-slot batches retain per-slot candidate calls and actual HTTP counts', async () => {
         const actual = await vi.importActual<typeof import('@/src/providers/translation/free-official-web')>('@/src/providers/translation/free-official-web');
+        actual.resetAlibabaCsrfCache();
         officialMock.mockImplementation(actual.translateOfficialFreeWebProvider);
         mockConfig.freeTranslationOrder = ['alibabaFree'];
         const origins = Array.from({length: 9}, (_, index) => `Anonymous prose ${index}`);
@@ -1621,7 +1643,7 @@ describe('owner-local bounded high-slot free batches', () => {
         const observations: Array<{route: string; outcome: string; chars: number}> = [];
         await expect(settle(freeTranslation(withProviderSnapshot(attachTranslationRouteObserver({origin: origins}, event => observations.push(event)), mockConfig)))).resolves.toEqual(valid(origins));
         expect(officialMock).toHaveBeenCalledTimes(9);
-        expect(fetchMock).toHaveBeenCalledTimes(18); // 9 槽各自 CSRF + text，每槽仍独立 candidate，并非把两个 group 当作 HTTP。
+        expect(fetchMock).toHaveBeenCalledTimes(10); // 1 次短期 CSRF 缓存 + 9 槽独立 text 请求，每槽仍独立 candidate。
         expect([...queryTexts].sort()).toEqual([...origins].sort());
         expect(officialMock.mock.calls.map(call => call[1].origin).sort()).toEqual([...origins].sort());
         expect(queryTexts.every(text => !text.includes('___FLUENTREAD_'))).toBe(true);
@@ -1707,32 +1729,31 @@ describe('owner-local bounded high-slot free batches', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('known unsupported Apertium direction does not promote a mixed pool into grouped native calls', async () => {
-        mockConfig.freeTranslationOrder = ['apertiumFree', 'microsoft'];
-        unsupportedApertiumMock.mockReturnValue(true);
+    it('known unsupported direction pre-filtering does not promote a mixed pool into grouped native calls', async () => {
+        mockConfig.freeTranslationOrder = ['yandexFree', 'microsoft'];
         microsoftMock.mockImplementation(async (texts: string[]) => valid(texts));
         const origins = ownerSlots();
-        await expect(settle(freeTranslation(withProviderSnapshot({origin: origins, sourceLanguage: 'en', targetLanguage: 'zh-Hans'}, mockConfig)))).resolves.toEqual(valid(origins));
-        expect(extraMock).not.toHaveBeenCalled();
-        expect(mockConfig.freeTranslationOrder).toEqual(['apertiumFree', 'microsoft']);
+        await expect(settle(freeTranslation(withProviderSnapshot({origin: origins, sourceLanguage: 'en', targetLanguage: 'zh-Hant'}, mockConfig)))).resolves.toEqual(valid(origins));
+        expect(webMock).not.toHaveBeenCalled();
+        expect(mockConfig.freeTranslationOrder).toEqual(['yandexFree', 'microsoft']);
         expect(microsoftMock).toHaveBeenCalledTimes(63);
         expect(microsoftMock.mock.calls.every(call => call[0].length === 1)).toBe(true);
         expect(googleOwnerMock).not.toHaveBeenCalled();
     });
 
     it.each([
-        {label: 'mixed pool', order: ['microsoft', 'transmart', 'google']},
+        {label: 'mixed pool', order: ['microsoft', 'volcengineFree', 'google']},
         {label: 'default full pool', order: undefined},
     ])('$label keeps high-slot inputs on the original scalar candidate path', async ({order}) => {
         mockConfig.freeTranslationOrder = order;
         const configured = order ?? FREE_TRANSLATION_PROVIDERS.map(provider => provider.id);
         microsoftMock.mockImplementation(async (texts: string[]) => valid(texts));
         googleMock.mockImplementation(async (text: string) => `译:${text}`);
-        for (const mock of [webMock, chineseMock, extraMock]) mock.mockImplementation(async (_id, text: string) => `译:${text}`);
+        for (const mock of [webMock, chineseMock]) mock.mockImplementation(async (_id, text: string) => `译:${text}`);
         myMemoryMock.mockImplementation(async (request: {origin: string}) => `译:${request.origin}`);
         bilibiliMock.mockImplementation(async (request: {origin: string}) => `译:${request.origin}`);
-        doubaoMock.mockImplementation(async (request: {origin: string}) => `译:${request.origin}`);
         officialMock.mockImplementation(async (_id, request: {origin: string}) => `译:${request.origin}`);
+        publicWebMock.mockImplementation(async (_id, request: {origin: string}) => `译:${request.origin}`);
         const {attachTranslationRouteObserver} = await import('@/src/services/translation/requestSnapshot');
         const observations: Array<{route: string; outcome: string; chars: number}> = [];
         const origins = ownerSlots();
@@ -1743,11 +1764,11 @@ describe('owner-local bounded high-slot free batches', () => {
         const submitted = [
             ...microsoftMock.mock.calls.flatMap(call => call[0]),
             ...googleMock.mock.calls.map(call => call[0]),
-            ...[webMock, chineseMock, extraMock].flatMap(mock => mock.mock.calls.map(call => call[1])),
+            ...[webMock, chineseMock].flatMap(mock => mock.mock.calls.map(call => call[1])),
             ...myMemoryMock.mock.calls.map(call => call[0].origin),
             ...bilibiliMock.mock.calls.map(call => call[0].origin),
-            ...doubaoMock.mock.calls.map(call => call[0].origin),
             ...officialMock.mock.calls.map(call => call[1].origin),
+            ...publicWebMock.mock.calls.map(call => call[1].origin),
         ];
         expect(submitted).toHaveLength(63);
         expect([...submitted].sort()).toEqual([...origins].sort());
@@ -1864,9 +1885,9 @@ describe('document-only mixed free-pool batching', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('document batching sends Doubao independent raw scalar slots, preserves blanks and duplicates, and observes only sent characters', async () => {
-        mockConfig.freeTranslationOrder = ['doubaoWeb'];
-        doubaoMock.mockImplementation(async request => `译:${request.origin}`);
+    it('document batching sends Bilibili independent raw scalar slots, preserves blanks and duplicates, and observes only sent characters', async () => {
+        mockConfig.freeTranslationOrder = ['bilibiliFree'];
+        bilibiliMock.mockImplementation(async request => `译:${request.origin}`);
         const {attachTranslationRouteObserver} = await import('@/src/services/translation/requestSnapshot');
         const observed: Array<{route: string; chars: number}> = [];
         const originals = ['First source', ' ', 'First source', 'Second source', '\n'];
@@ -1875,12 +1896,12 @@ describe('document-only mixed free-pool batching', () => {
 
         await expect(settle(freeTranslation(withProviderSnapshot(request, mockConfig))))
             .resolves.toEqual(['译:First source', ' ', '译:First source', '译:Second source', '\n']);
-        expect(doubaoMock.mock.calls.map(call => call[0].origin)).toEqual(['First source', 'First source', 'Second source']);
-        expect(doubaoMock.mock.calls.every(call => call[0].serviceOverride === 'doubaoWeb' && call[0].enableNativeBatch === false)).toBe(true);
+        expect(bilibiliMock.mock.calls.map(call => call[0].origin)).toEqual(['First source', 'First source', 'Second source']);
+        expect(bilibiliMock.mock.calls.every(call => call[0].serviceOverride === 'bilibiliFree' && call[0].enableNativeBatch === false)).toBe(true);
         expect(observed.map(({route, chars}) => ({route, chars}))).toEqual([
-            {route: 'doubaoWeb', chars: 'First source'.length},
-            {route: 'doubaoWeb', chars: 'First source'.length},
-            {route: 'doubaoWeb', chars: 'Second source'.length},
+            {route: 'bilibiliFree', chars: 'First source'.length},
+            {route: 'bilibiliFree', chars: 'First source'.length},
+            {route: 'bilibiliFree', chars: 'Second source'.length},
         ]);
         expect(originals).toEqual(before);
         expect(microsoftMock).not.toHaveBeenCalled();
@@ -1916,7 +1937,7 @@ describe('document-only mixed free-pool batching', () => {
         const originals = sources(3);
         await expect(settle(freeTranslation(withProviderSnapshot({origin: originals, documentBatch: true}, mockConfig)))).resolves.toEqual(valid(originals));
         expect(googleOwnerMock).toHaveBeenCalledWith(originals, 'auto', 'zh-Hans', expect.any(AbortSignal),
-            expect.objectContaining({holdUntil: expect.any(Function)}));
+            expect.objectContaining({holdUntil: expect.any(Function)}), mockConfig.freeTranslationTimeoutMs);
         expect(googleMock).not.toHaveBeenCalled();
         expect(officialMock).not.toHaveBeenCalled();
     });
@@ -1976,7 +1997,7 @@ describe('document-only mixed free-pool batching', () => {
         const controller = new AbortController();
         controller.abort(new Error('Already cancelled'));
         await expect(freeTranslation(withProviderSnapshot({origin: sources(2), documentBatch: true, abortSignal: controller.signal}, mockConfig))).rejects.toBe(controller.signal.reason);
-        for (const mock of [microsoftMock, googleOwnerMock, officialMock, bilibiliMock, myMemoryMock, webMock]) expect(mock).not.toHaveBeenCalled();
+        for (const mock of [microsoftMock, googleOwnerMock, officialMock, bilibiliMock, myMemoryMock, webMock, publicWebMock]) expect(mock).not.toHaveBeenCalled();
     });
 
     it('the owner rejects an intermediate-size packet instead of claiming partially translated untouched slots', async () => {

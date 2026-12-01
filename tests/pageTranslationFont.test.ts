@@ -146,7 +146,7 @@ describe('当前文档浏览器默认译文字体', () => {
         vi.unstubAllGlobals();
     });
 
-    it('字体开启后的无限滚动周期回收失去style的弱引用，销毁无需再次访问已回收项', async () => {
+    it('切换字体时跳过已失效的样式引用，周期回收后销毁不再访问它', async () => {
         vi.resetModules();
         const references: Array<{value: object | undefined; reads: number}> = [];
         vi.stubGlobal('WeakRef', class {
@@ -158,12 +158,22 @@ describe('当前文档浏览器默认译文字体', () => {
         const {createPageTranslationFontRuntime: create} = await import('@/src/app/content/pageTranslationFont');
         const {prepareTranslationFontStyleRoot: register} = await import('@/src/features/full-page-translation/content/fontStyleRoots');
         const document = setupDocument();
-        const runtime = create({document}); runtime.set(true);
-        const dead = references.find(reference => (reference.value as Element)?.localName === 'style')!;
-        styleIn(document)!.remove(); dead.value = undefined;
-        for (let index = 0; index < 63; index++) register(document.createElement('section').attachShadow({mode: 'open'}));
+        const runtime = create({document}); runtime.setReadingSystem(true);
+        const host = document.createElement('section'); document.body.appendChild(host);
+        const root = host.attachShadow({mode: 'closed'}); register(root);
+        const style = styleIn(root)!;
+        expect(style.textContent).toBe(PAGE_READING_SYSTEM_FONT_CSS);
+        const dead = references.find(reference => reference.value === style)!;
+        host.remove(); dead.value = undefined;
+
+        runtime.set(true);
+        expect(styleIn(document)?.textContent).toBe(PAGE_TRANSLATION_FONT_CSS);
+        expect(style.textContent).toBe(PAGE_READING_SYSTEM_FONT_CSS);
+        const readsAfterSwitch = dead.reads;
+        expect(readsAfterSwitch).toBeGreaterThan(0);
+        for (let index = 0; index < 62; index++) register(document.createElement('section').attachShadow({mode: 'open'}));
         const readsAfterPrune = dead.reads;
-        expect(readsAfterPrune).toBeGreaterThan(0);
+        expect(readsAfterPrune).toBeGreaterThan(readsAfterSwitch);
         runtime.dispose();
         expect(dead.reads).toBe(readsAfterPrune);
         vi.unstubAllGlobals();

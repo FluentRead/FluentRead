@@ -1,17 +1,25 @@
 /**
  * @file src/ui/interfaceAppearance.ts
- * 文件职责：把已经归一化的界面皮肤和字体配置应用到扩展页面根节点，为 Popup 和 Options 共享同一套界面切换入口，并持久化仅供 Popup 首帧防闪烁使用的非敏感外观提示。
- * 主要内容：按页面注册与释放所属根节点，字体异步准备绑定原目标和当前请求；切换保留旧字体直到就绪，按文件持有并清除自己注册的 FontFace，保留共享字体，公开下载和缓存状态。
- * 模块边界：本文件只负责扩展自身页面的 DOM 属性，不读取或保存配置，不影响网页内容脚本和宿主页面样式。
+ * 文件职责：把已经归一化的界面皮肤（含固定/每日随机/每次随机会话解析）和字体配置应用到扩展页面根节点，为 Popup、Sidepanel 和 Options 共享同一套界面切换入口，并持久化仅供 Popup 首帧防闪烁使用的非敏感外观提示与每次随机上次皮肤记录。
+ * 主要内容：按页面注册与释放所属根节点，字体异步准备绑定原目标和当前请求；切换保留旧字体直到就绪，按文件持有并清除自己注册的 FontFace，保留共享字体，公开下载和缓存状态；提供 resolveRuntimeInterfaceSkin / resetSessionInterfaceSkin 与带模式和日期标记的 persistPopupStartupAppearance。
+ * 模块边界：本文件只负责扩展自身页面的 DOM 属性与非敏感本地外观提示，不读取或保存业务配置，不影响网页内容脚本和宿主页面样式。
  */
 
 import {
+  DEFAULT_INTERFACE_SKIN_MODE,
   getInterfaceFontOption,
   getInterfaceSkinOption,
   interfaceFontOptions,
+  normalizeInterfaceSkin,
+  normalizeInterfaceSkinMode,
   type InterfaceFont,
   type InterfaceSkin,
 } from '@/src/core/config/interfaceAppearance'
+import {
+  formatLocalDateKey,
+  pickNextRandomInterfaceSkin,
+  resolveDailyRandomInterfaceSkin,
+} from '@/src/core/config/interfaceSkinRandom'
 import {readonly, shallowRef} from 'vue'
 import {createInterfaceFontLoader, getCachedInterfaceFonts, type InterfaceFontLoadState} from '@/src/services/interfaceFonts'
 import {getClearableInterfaceFontAssets, getInterfaceFontAssets, type InterfaceFontSourceId} from '@/src/core/config/interfaceFontAssets'
@@ -139,8 +147,71 @@ export function retryInterfaceFont(source?: InterfaceFontSourceId): void {
   loadRequestedFont(target, requestFont(target, font), source, true)
 }
 
-export function applyInterfaceSkin(value: unknown, root?: HTMLElement | null): InterfaceSkin {
-  const skin = getInterfaceSkinOption(value)
+export const POPUP_RANDOM_LAST_SKIN_KEY = 'fluentread:popup-random-last-skin'
+
+let sessionRandomSkin: InterfaceSkin | null = null
+let memoryLastRandomSkin: InterfaceSkin | null = null
+
+function readLastRandomSkin(): InterfaceSkin | null {
+  try {
+    const stored = typeof localStorage === 'undefined' ? null : localStorage.getItem(POPUP_RANDOM_LAST_SKIN_KEY)
+    if (stored) {
+      const option = getInterfaceSkinOption(stored)
+      if (option.value === stored) {
+        memoryLastRandomSkin = option.value
+        return option.value
+      }
+    }
+  } catch {
+    // 存储受限时退回内存记录，不影响本次随机选肤。
+  }
+  return memoryLastRandomSkin
+}
+
+function writeLastRandomSkin(skin: InterfaceSkin): void {
+  memoryLastRandomSkin = skin
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(POPUP_RANDOM_LAST_SKIN_KEY, skin)
+  } catch {
+    // 存储受限时保留内存记录，不阻断界面应用。
+  }
+}
+
+export function resetSessionInterfaceSkin(): void {
+  sessionRandomSkin = null
+}
+
+export interface ResolveRuntimeInterfaceSkinOptions {
+  date?: Date
+  forceReroll?: boolean
+  random?: () => number
+}
+
+/** 按皮肤切换方式解析当前页面会话应呈现的皮肤；每次随机在同一次打开内稳定复用并跨次防重。 */
+export function resolveRuntimeInterfaceSkin(
+  skinValue: unknown,
+  modeValue: unknown,
+  options?: ResolveRuntimeInterfaceSkinOptions,
+): InterfaceSkin {
+  const mode = normalizeInterfaceSkinMode(modeValue)
+  if (mode === 'fixed') {
+    sessionRandomSkin = null
+    return normalizeInterfaceSkin(skinValue)
+  }
+  if (mode === 'random-daily') {
+    sessionRandomSkin = null
+    return resolveDailyRandomInterfaceSkin(options?.date)
+  }
+  if (sessionRandomSkin && !options?.forceReroll) return sessionRandomSkin
+  const next = pickNextRandomInterfaceSkin(readLastRandomSkin(), options?.random)
+  sessionRandomSkin = next
+  writeLastRandomSkin(next)
+  return next
+}
+
+export function applyInterfaceSkin(value: unknown, root?: HTMLElement | null, mode?: unknown): InterfaceSkin {
+  const resolved = mode === undefined ? value : resolveRuntimeInterfaceSkin(value, mode)
+  const skin = getInterfaceSkinOption(resolved)
   const target = root || resolveInterfaceAppearanceRoot()
   if (target) {
     target.dataset.interfaceSkin = skin.value
@@ -174,17 +245,26 @@ export function applyInterfaceTheme(dark: boolean, root?: HTMLElement | null): v
   target?.classList.toggle('dark', dark)
 }
 
-/** 仅缓存 Popup 首帧外观提示（皮肤、宽度、明暗模式与画布色），不包含任何业务配置或敏感数据。 */
-export function persistPopupStartupAppearance(skinValue: unknown, themeValue: unknown): void {
+/** 仅缓存 Popup 首帧外观提示（皮肤、模式、日期键、宽度、明暗模式与画布色），不包含任何业务配置或敏感数据。 */
+export function persistPopupStartupAppearance(
+  skinValue: unknown,
+  themeValue: unknown,
+  modeValue: unknown = DEFAULT_INTERFACE_SKIN_MODE,
+  date: Date = new Date(),
+): void {
   try {
     if (typeof localStorage === 'undefined') return
-    const skin = getInterfaceSkinOption(skinValue)
+    const mode = normalizeInterfaceSkinMode(modeValue)
+    const effectiveSkinValue = mode === 'random-daily' ? resolveDailyRandomInterfaceSkin(date) : skinValue
+    const skin = getInterfaceSkinOption(effectiveSkinValue)
     const theme = themeValue === 'dark' || themeValue === 'light' ? themeValue : 'auto'
     localStorage.setItem(POPUP_STARTUP_APPEARANCE_KEY, JSON.stringify({
       skin: skin.value,
       skinKind: skin.kind,
       width: skin.popupWidth,
       theme,
+      mode,
+      ...(mode === 'random-daily' ? {dailyDate: formatLocalDateKey(date)} : {}),
       bgLight: skin.preview.light.canvas,
       bgDark: skin.preview.dark.canvas,
       darkOnly: skin.toneMode === 'dark',

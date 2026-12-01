@@ -13,6 +13,7 @@ import {normalizeInformationHighlightPreferences} from '../informationHighlight'
 import {
     normalizeInterfaceFont,
     normalizeInterfaceSkin,
+    normalizeInterfaceSkinMode,
     normalizeInterfaceVisibility,
     normalizePopupModuleOrder,
     normalizePopupQuickFeatureOrder,
@@ -99,6 +100,7 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.siteAdaptation = normalizeSiteAdaptationSettings(source.siteAdaptation);
     normalized.shareCard = normalizeShareCardPreferences(source.shareCard);
     normalized.interfaceSkin = normalizeInterfaceSkin(source.interfaceSkin);
+    normalized.interfaceSkinMode = normalizeInterfaceSkinMode(source.interfaceSkinMode);
     normalized.interfaceFont = normalizeInterfaceFont(source.interfaceFont);
     normalized.interfaceVisibility = normalizeInterfaceVisibility(source.interfaceVisibility);
     normalized.popupModuleOrder = normalizePopupModuleOrder(source.popupModuleOrder);

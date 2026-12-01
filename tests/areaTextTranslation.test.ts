@@ -163,7 +163,7 @@ describe('圈选整块文字翻译事务', () => {
         source.service = 'openai'; source.to = 'ja'; source.token.openai = 'changed'; context.pageUrl = 'https://elsewhere.org'; now = 4_000;
         const operation = options();
         const result = await run(recognized, operation);
-        expect(result).toEqual({...recognized, sourceText: 'He11o world.\nA second line.', translatedText: '你好世界。\n第二行。', mode: 'standard', service: 'freeTranslation', serviceName: '免费翻译服务', model: '', warnings: ['standard-quality']});
+        expect(result).toEqual({...recognized, sourceText: 'He11o world.\nA second line.', translatedText: '你好世界。\n第二行。', mode: 'standard', service: 'freeTranslation', serviceName: '免费翻译服务组合', model: '', warnings: ['standard-quality']});
         expect(translate).toHaveBeenCalledOnce();
         const request = translate.mock.calls[0][0] as TranslationRequestMessage;
         expect(request).toMatchObject({origin: result.sourceText, serviceOverride: 'freeTranslation', targetLanguage: 'zh-Hans', requestTimeoutMs: 6_000, useCache: true, enableAIContext: false});

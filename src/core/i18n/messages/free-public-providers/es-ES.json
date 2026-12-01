@@ -1,0 +1,5 @@
+{
+  "freePublicProviders.so360.label": "Traductor 360",
+  "freePublicProviders.so360.description": "Interfaz web sin clave, solo chino e inglés",
+  "freePublicProviders.wikimediaMint.description": "Traducción neuronal abierta oficial de Wikimedia; chino tradicional no compatible aún"
+}

@@ -21,24 +21,26 @@ describe('keyless free translation configuration', () => {
             .toEqual(['myMemory', 'google']);
         expect(normalizeConfig({freeTranslationOrder: ['myMemory']}).freeTranslationOrder).toEqual(['bilibiliFree', 'myMemory']);
         expect(FREE_TRANSLATION_PROVIDERS.find(item => item.id === 'myMemory')?.official).toBe(true);
-        expect(FREE_TRANSLATION_PROVIDERS.map(item => item.id)).toEqual(['microsoft', 'bilibiliFree', 'transmart', 'volcengineFree', 'doubaoWeb', 'google', 'youdaoFree', 'icibaFree', 'yandexFree', 'myMemory', 'reversoFree', 'apertiumFree', 'alibabaFree', 'modernMtFree', 'laraFree', 'lingvanexFree']);
+        expect(FREE_TRANSLATION_PROVIDERS.map(item => item.id)).toEqual(['microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'yandexFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree']);
         expect(normalizeFreeTranslationOrder(['azureTranslator', 'myMemory', 'deepL', 'openai'])).toEqual(['myMemory']);
         expect(normalizeFreeTranslationOrder(['azureTranslator', 'deepL'])).toEqual(DEFAULT_FREE_TRANSLATION_ORDER);
     });
 
-    it('豆包网页节点默认开启，明确的启用列表在重读和备份恢复时保持不变', () => {
-        expect(new Config().freeTranslationOrder).toContain('doubaoWeb');
-        expect(normalizeConfig({}).freeTranslationOrder).toContain('doubaoWeb');
-        expect(FREE_TRANSLATION_PROVIDERS.find(provider => provider.id === 'doubaoWeb')).toMatchObject({
-            label: '豆包网页翻译', description: '实验性免密钥网页接口，默认开启；匿名访问失败会换线', defaultWeight: 1,
-        });
-        const previous = normalizeConfig({freeTranslationOrder: ['google', 'myMemory'], freeTranslationBilibiliDefaultApplied: true});
-        expect(previous.freeTranslationOrder).toEqual(['google', 'myMemory']);
-        expect(normalizeConfig(JSON.parse(JSON.stringify(previous))).freeTranslationOrder).toEqual(['google', 'myMemory']);
-        expect(prepareConfigForImport(prepareConfigForExport(previous), new Config()).freeTranslationOrder).toEqual(['google', 'myMemory']);
-        previous.freeTranslationOrder = ['doubaoWeb', 'google'];
-        expect(normalizeConfig(previous).freeTranslationOrder).toEqual(['doubaoWeb', 'google']);
-        expect(prepareConfigForImport(prepareConfigForExport(previous), new Config()).freeTranslationOrder).toEqual(['doubaoWeb', 'google']);
+    it('剔除已下线的六个免费节点，保留其余有效选择；全为下线节点时恢复当前默认组合', () => {
+        const removedIds = ['transmart', 'modernMtFree', 'doubaoWeb', 'reversoFree', 'apertiumFree', 'lingvanexFree'] as const;
+        for (const id of removedIds) {
+            expect(new Config().freeTranslationOrder).not.toContain(id);
+            expect(normalizeConfig({}).freeTranslationOrder).not.toContain(id);
+            expect(normalizeFreeTranslationOrder([id, 'google'])).toEqual(['google']);
+        }
+        expect(normalizeFreeTranslationOrder([...removedIds])).toEqual(DEFAULT_FREE_TRANSLATION_ORDER);
+        const mixed = {...new Config(), service: 'freeTranslation', freeTranslationOrder: [...removedIds, 'google', 'myMemory'], freeTranslationBilibiliDefaultApplied: true};
+        const loaded = normalizeConfig(mixed);
+        expect(loaded.freeTranslationOrder).toEqual(['google', 'myMemory']);
+        expect(normalizeConfig(JSON.parse(JSON.stringify(loaded))).freeTranslationOrder).toEqual(['google', 'myMemory']);
+        expect(prepareConfigForImport(prepareConfigForExport(mixed), new Config()).freeTranslationOrder).toEqual(['google', 'myMemory']);
+        const allRemoved = normalizeConfig({...new Config(), freeTranslationOrder: [...removedIds]});
+        expect(allRemoved.freeTranslationOrder).toEqual(DEFAULT_FREE_TRANSLATION_ORDER);
     });
 
     it('移除第三方旧节点并保留用户已选择的官方节点和独立 DeepLX 配置', () => {
@@ -146,7 +148,7 @@ describe('keyless free translation configuration', () => {
         expect(changes).toHaveLength(4);
         expect(changes.find(item => item.key === 'freeTranslationOrder')?.after).toContain('MyMemory');
         expect(changes.find(item => item.key === 'freeTranslationTimeoutMs')?.after).toContain('3000');
-        const officialChanges = buildConfigDiff({freeTranslationOrder: ['modernMtFree']}, {freeTranslationOrder: ['alibabaFree']});
+        const officialChanges = buildConfigDiff({freeTranslationOrder: ['laraFree']}, {freeTranslationOrder: ['alibabaFree']});
         expect(officialChanges.groups[0]!.changes[0]!.after).toContain('阿里翻译');
         expect(buildConfigDiff({freeTranslationOrder: null}, {freeTranslationOrder: 'invalid'}).changeCount).toBe(1);
     });

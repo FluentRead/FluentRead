@@ -2,11 +2,12 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Event as DomEvent, parseHTML} from 'linkedom';
 
 const ports = vi.hoisted(() => ({
-    config: {uiLanguageSetupCompleted: false, uiLanguage: 'en-US', interfaceFont: 'system', interfaceSkin: 'default', theme: 'auto'},
+    config: {uiLanguageSetupCompleted: false, uiLanguage: 'en-US', interfaceFont: 'system', interfaceSkin: 'default', interfaceSkinMode: 'fixed', theme: 'auto'},
     ready: Promise.resolve() as Promise<void>, hydration: 'ready' as 'loading' | 'ready' | 'blocked',
     mainGate: undefined as Promise<void> | undefined, onboardingGate: undefined as Promise<void> | undefined,
     mainLoaded: vi.fn(), onboardingLoaded: vi.fn(), ensureBundle: vi.fn(async (_language: unknown) => {}), font: vi.fn(async (_font: unknown) => {}),
-    skin: vi.fn((_skin: unknown) => 'default'), theme: vi.fn((_dark: unknown) => {}), persistStartupAppearance: vi.fn((_skin: unknown, _theme: unknown) => {}),
+    skin: vi.fn((_skin: unknown) => 'default'), resolveSkin: vi.fn((skin: unknown, _mode?: unknown) => String(skin || 'default')),
+    theme: vi.fn((_dark: unknown) => {}), persistStartupAppearance: vi.fn((_skin: unknown, _theme: unknown, _mode?: unknown) => {}),
     subscribe: vi.fn((listener: (next: typeof ports.config) => void) => {listener(ports.config); return () => {};}),
     browser: 'chrome', platform: vi.fn(), currentTab: vi.fn(), tabViews: vi.fn(), tabApi: 'present' as 'present' | 'missing-tabs' | 'missing-method', unmountCallbacks: [] as Array<()=>void>,
     createApp: vi.fn(), plugin: vi.fn(() => ({kind: 'i18n'})), use: vi.fn(), component: vi.fn(), mount: vi.fn(), anonymousElement: false,
@@ -32,7 +33,7 @@ vi.mock('../src/ui/components/UiSelect.vue', () => ({default: {kind: 'ui-select'
 vi.mock('../src/services/config/store', () => ({config: ports.config, get configReady() {return ports.ready;}, getConfigHydrationStatus: () => ports.hydration, subscribeConfig: ports.subscribe}));
 vi.mock('../src/ui/i18n', () => ({createUiI18nPlugin: ports.plugin}));
 vi.mock('../src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ports.ensureBundle, prepareUiLanguageBundleForBoot: ports.ensureBundle}));
-vi.mock('../src/ui/interfaceAppearance', () => ({prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, persistPopupStartupAppearance: ports.persistStartupAppearance}));
+vi.mock('../src/ui/interfaceAppearance', () => ({prepareInterfaceFont: ports.font, applyInterfaceSkin: ports.skin, applyInterfaceTheme: ports.theme, persistPopupStartupAppearance: ports.persistStartupAppearance, resolveRuntimeInterfaceSkin: ports.resolveSkin}));
 function deferred() {let resolve!: () => void, reject!: (error: Error) => void; const promise = new Promise<void>((yes, no) => {resolve = yes;reject = no;}); return {promise, resolve, reject};}
 function pageTransition(type: 'pagehide' | 'pageshow', persisted: boolean) {
     const event = new Event(type); Object.defineProperty(event, 'persisted', {value: persisted}); window.dispatchEvent(event);
@@ -41,9 +42,9 @@ type Bootstrap = typeof import('../src/app/popup/mount');
 let bootstrap: Bootstrap;
 beforeEach(async () => {
     vi.resetModules(); vi.clearAllMocks(); ports.ready = Promise.resolve(); ports.hydration = 'ready'; ports.mainGate = undefined; ports.onboardingGate = undefined;
-    Object.assign(ports.config, {uiLanguageSetupCompleted: false, uiLanguage: 'en-US', interfaceFont: 'system', interfaceSkin: 'default', theme: 'auto'});
+    Object.assign(ports.config, {uiLanguageSetupCompleted: false, uiLanguage: 'en-US', interfaceFont: 'system', interfaceSkin: 'default', interfaceSkinMode: 'fixed', theme: 'auto'});
     ports.font.mockReset().mockResolvedValue(undefined); ports.ensureBundle.mockReset().mockResolvedValue(undefined);
-    ports.skin.mockReset(); ports.theme.mockReset(); ports.persistStartupAppearance.mockReset();
+    ports.skin.mockReset(); ports.resolveSkin.mockReset().mockImplementation((skin: unknown) => String(skin || 'default')); ports.theme.mockReset(); ports.persistStartupAppearance.mockReset();
     ports.subscribe.mockReset().mockImplementation((listener: (next: typeof ports.config) => void) => {listener(ports.config); return () => {};});
     ports.browser='chrome';ports.platform.mockReset().mockResolvedValue({os:'mac'});ports.unmountCallbacks=[];ports.anonymousElement=false;
     ports.tabApi='present';ports.currentTab.mockReset().mockResolvedValue(undefined);ports.tabViews.mockReset().mockReturnValue([]);
@@ -157,6 +158,49 @@ describe('Options startup lifecycle', () => {
         vi.stubGlobal('window',undefined);const {mountOptionsApp}=await optionsEntry();await mountOptionsApp('#settings');
         expect(ports.mount).toHaveBeenCalledOnce();expect(ports.mount).toHaveBeenCalledWith('#settings');
     });
+    it('memoizes popup startup appearance writes across unrelated config updates and refreshes on appearance or date change', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date(2026, 10, 30, 23, 59, 0));
+            let notify!: (next: typeof ports.config & {count?: number}) => void;
+            ports.subscribe.mockImplementation((listener: (next: typeof ports.config & {count?: number}) => void) => {
+                notify = listener;
+                listener(ports.config);
+                return () => {};
+            });
+            const {mountOptionsApp} = await optionsEntry();
+            await mountOptionsApp('#settings');
+            expect(ports.persistStartupAppearance).toHaveBeenCalledTimes(1);
+            expect(ports.persistStartupAppearance).toHaveBeenLastCalledWith('default', 'auto', 'fixed');
+
+            // 无关字段变化（例如翻译次数 count++）不重复写入 localStorage
+            notify({...ports.config, count: 1});
+            notify({...ports.config, count: 2});
+            expect(ports.persistStartupAppearance).toHaveBeenCalledTimes(1);
+
+            // 皮肤、主题、切换方式或日期变化时立即刷新
+            notify({...ports.config, interfaceSkin: 'sakura'});
+            expect(ports.persistStartupAppearance).toHaveBeenCalledTimes(2);
+            expect(ports.persistStartupAppearance).toHaveBeenLastCalledWith('sakura', 'auto', 'fixed');
+
+            notify({...ports.config, interfaceSkin: 'sakura', theme: 'dark'});
+            expect(ports.persistStartupAppearance).toHaveBeenCalledTimes(3);
+
+            notify({...ports.config, interfaceSkin: 'sakura', theme: 'dark', interfaceSkinMode: 'random-daily'});
+            expect(ports.persistStartupAppearance).toHaveBeenCalledTimes(4);
+
+            // 同一天再次通知无关变化仍跳过
+            notify({...ports.config, interfaceSkin: 'sakura', theme: 'dark', interfaceSkinMode: 'random-daily', count: 3});
+            expect(ports.persistStartupAppearance).toHaveBeenCalledTimes(4);
+
+            // 跨午夜后日期键变化触发刷新
+            vi.setSystemTime(new Date(2026, 11, 1, 0, 1, 0));
+            notify({...ports.config, interfaceSkin: 'sakura', theme: 'dark', interfaceSkinMode: 'random-daily', count: 4});
+            expect(ports.persistStartupAppearance).toHaveBeenCalledTimes(5);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
     it('keeps shared installer root ownership explicit and skips components without a public name', async () => {
         const {installOptionsApp}=await optionsEntry();const app={use:ports.use,component:ports.component} as unknown as import('vue').App;
         installOptionsApp(app);expect(ports.plugin).toHaveBeenLastCalledWith({documentRoot:document.body,documentTitleKey:'metadata.optionsTitle',uiRoot:undefined});
@@ -257,15 +301,27 @@ describe('Popup fresh configuration bootstrap', () => {
         ports.config.theme = themeMode;
         document.documentElement.style.setProperty('--popup-startup-bg', '#dfd9ce');
         await bootstrap.mountPreparedPopupApp('#owned');
+        expect(ports.resolveSkin).toHaveBeenCalledWith('raycast', 'fixed');
         expect(ports.skin).toHaveBeenCalledWith('raycast');
         expect(ports.skin.mock.invocationCallOrder[0]).toBeLessThan(ports.mount.mock.invocationCallOrder[0]);
-        expect(ports.persistStartupAppearance).toHaveBeenCalledWith('raycast', themeMode);
+        expect(ports.persistStartupAppearance).toHaveBeenCalledWith('raycast', themeMode, 'fixed');
         expect(document.documentElement.style.getPropertyValue('--popup-startup-bg') || '').toBe('');
         if (expectedDark === undefined) expect(ports.theme).not.toHaveBeenCalled();
         else {
             expect(ports.theme).toHaveBeenCalledWith(expectedDark);
             expect(ports.theme.mock.invocationCallOrder[0]).toBeLessThan(ports.mount.mock.invocationCallOrder[0]);
         }
+    });
+    it('在随机皮肤模式下将运行期解析结果与切换方式一并应用和写入启动提示', async () => {
+        ports.config.uiLanguageSetupCompleted = true;
+        ports.config.interfaceSkin = 'default';
+        ports.config.interfaceSkinMode = 'random-daily';
+        ports.config.theme = 'light';
+        ports.resolveSkin.mockReturnValue('matcha');
+        await bootstrap.mountPreparedPopupApp('#owned');
+        expect(ports.resolveSkin).toHaveBeenCalledWith('default', 'random-daily');
+        expect(ports.skin).toHaveBeenCalledWith('matcha');
+        expect(ports.persistStartupAppearance).toHaveBeenCalledWith('matcha', 'light', 'random-daily');
     });
     it.each([
         ['light', false, false],

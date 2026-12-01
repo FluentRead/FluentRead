@@ -144,9 +144,9 @@ describe('legacy userscript migration', () => {
         await ensureUserscriptConfigForTest();
 
         const stored = readStoredConfig(values);
-        expect(stored.service).toBe(services.microsoft);
-        expect(stored.videoService).toBe(services.microsoft);
-        expect(stored.inputBoxTranslationService).toBe(services.microsoft);
+        expect(stored.service).toBe(services.freeTranslation);
+        expect(stored.videoService).toBe(services.freeTranslation);
+        expect(stored.inputBoxTranslationService).toBe(services.freeTranslation);
         expect(stored.contextMenuEnabled).toBe(false);
         expect(stored.selectionAreaEnabled).toBe(false);
         expect(stored.disableImageTranslator).toBe(true);

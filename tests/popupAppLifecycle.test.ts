@@ -31,6 +31,7 @@ const catalogs:Record<string,Readonly<Record<string,string>>>={'zh-CN':zhCNMessa
 function permissionEvent(kind:'added'|'removed'){for(const listener of permissionEvents)listener(kind)}
 function permissionText(key:string,params:Record<string,unknown>={}){void bundleRevision.value;if(!localized)return key;const id=locale.value==='en-US'&&englishLoaded?'en-US':'zh-CN';let text=catalogs[id][key]||key;for(const[k,v]of Object.entries(params))text=text.replaceAll('{'+k+'}',String(v));return text}
 const close=vi.fn(),noticeFocus=vi.fn(),patches=vi.fn(),handoff=vi.fn(),getTab=vi.fn(),getSourceTab=vi.fn(),send=vi.fn(),createTab=vi.fn(),openOptions=vi.fn(),runtimeSend=vi.fn(),reloadTab=vi.fn(),openSidepanel=vi.fn()
+const applyInterfaceSkinMock=vi.fn(),persistPopupStartupAppearanceMock=vi.fn(),resolveRuntimeInterfaceSkinMock=vi.fn((skin:unknown,_mode?:unknown,_options?:{forceReroll?:boolean})=>skin||'default')
 let config:Config,subscribe:(value:Config)=>void,tabEvents:Record<string,Set<(...args:any[])=>void>>,runtimeEvents:Set<(...args:any[])=>void>
 type ConfigStore = typeof import('@/src/services/config/store')
 type ConfigSender = NonNullable<Parameters<ConfigStore['requestConfigPatch']>[1]>
@@ -59,7 +60,7 @@ function button(name:string){return document.querySelector(`[data-testid="${name
 function commands(){return send.mock.calls.filter(call=>call[1].type==='contextMenuTranslate')}
 beforeEach(async()=>{
   permissionEvents=new Set();locale=runtime.ref('zh-CN');bundleRevision=runtime.ref(0);localized=false;englishLoaded=false;
-  vi.clearAllMocks();executeServicePicker=false;for(const mock of [getTab,getSourceTab,send,createTab,openOptions,runtimeSend,patches,handoff,reloadTab,readAccess,requestAccess])mock.mockReset();events=new Map();runtimeEvents=new Set();tabEvents={onUpdated:new Set(),onActivated:new Set(),onRemoved:new Set()};const parsed=parseHTML('<html><body><div id="app"></div></body></html>');win=parsed.window;document=win.document;focused=document.body
+  vi.clearAllMocks();executeServicePicker=false;for(const mock of [getTab,getSourceTab,send,createTab,openOptions,runtimeSend,patches,handoff,reloadTab,readAccess,requestAccess,applyInterfaceSkinMock,persistPopupStartupAppearanceMock])mock.mockReset();resolveRuntimeInterfaceSkinMock.mockReset().mockImplementation((skin:unknown)=>skin||'default');events=new Map();runtimeEvents=new Set();tabEvents={onUpdated:new Set(),onActivated:new Set(),onRemoved:new Set()};const parsed=parseHTML('<html><body><div id="app"></div></body></html>');win=parsed.window;document=win.document;focused=document.body
   vi.stubGlobal('location',{search:''})
   Object.defineProperty(document,'activeElement',{configurable:true,get:()=>focused});win.close=close;win.matchMedia=()=>fixture.darkMode
   viewport=Object.assign(document.createElement('div'),{width:320,height:600,offsetLeft:0,offsetTop:0});win.visualViewport=viewport;win.innerWidth=320;win.innerHeight=600;viewportFrames=new Map();let frame=0
@@ -78,7 +79,7 @@ beforeEach(async()=>{
   vi.doMock('@/src/platform/storage/configStorageRuntime',()=>({get configStorage(){return persistencePort}}))
   vi.doMock('@/src/platform/storage/credentialContext',()=>({isTrustedCredentialStorageContext:()=>true}))
   vi.doMock('@/src/ui/i18n',()=>({useUiI18n:()=>({language:locale,bundleRevision,t:permissionText,translateLegacy:(text:string)=>text})}))
-  vi.doMock('@/src/ui/interfaceAppearance',()=>({applyInterfaceFont(){},applyInterfaceSkin(){},persistPopupStartupAppearance(){}}))
+  vi.doMock('@/src/ui/interfaceAppearance',()=>({applyInterfaceFont(){},applyInterfaceSkin:applyInterfaceSkinMock,persistPopupStartupAppearance:persistPopupStartupAppearanceMock,resolveRuntimeInterfaceSkin:resolveRuntimeInterfaceSkinMock}))
   vi.doMock('@/src/platform/browser/freeProviderPermissions',()=>({readFreePoolAccess:readAccess,requestFreeProviderAccess:requestAccess,subscribeFreeProviderAccessChanges:(fn:any)=>{permissionEvents.add(fn);return()=>permissionEvents.delete(fn)}}))
   vi.doMock('@/src/platform/browser/capabilities',()=>({browserCapabilities:fixture.capabilities}))
   vi.doMock('@/src/platform/browser/translationSidepanel',()=>({canOpenTranslationSidepanel:()=>fixture.capabilities.sidepanel===true,openTranslationSidepanel:openSidepanel}))
@@ -147,8 +148,8 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     config.translationSidepanelScope=scope
     fixture.capabilities.sidepanel=true;await mount();const pending=deferred<void>();openSidepanel.mockReturnValueOnce(pending.promise)
     const entry=button('sidebar-translation');expect(entry.closest('.header-actions')).not.toBeNull();expect(entry.closest('.hero-card')).toBeNull()
-    const donation=document.querySelector('.donation-button')!;expect(donation.nextElementSibling).toBe(entry);expect(entry.nextElementSibling).toBe(document.querySelector('.settings-button'))
-    expect(donation.textContent?.trim()).toBe('');expect(donation.getAttribute('aria-label')).toBe('popup.donationTitle')
+    const donation=document.querySelector('.donation-button')!;expect(entry.nextElementSibling).toBe(donation);expect(donation.nextElementSibling).toBe(document.querySelector('.settings-button'))
+    expect(donation.textContent?.trim()).toBe('popup.sponsorLabel');expect(donation.getAttribute('aria-label')).toBe('popup.donationTitle')
     expect(entry.getAttribute('aria-label')).toBe('sidepanel.title');expect(entry.textContent?.trim()).toBe('');eventOf(entry)();expect(openSidepanel).toHaveBeenCalledWith({scope,tabId:7,windowId:3},expect.any(Function))
     eventOf(entry)();expect(openSidepanel).toHaveBeenCalledOnce();expect(close).not.toHaveBeenCalled()
     pending.resolve();await drain();expect(close).toHaveBeenCalledOnce()
@@ -1200,5 +1201,23 @@ describe('Popup 快捷键提示与能力边界',()=>{
     runtimeEvent({type:'fullPageTranslationState',isTranslated:false,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code:'unknown-private',message:'private-message'}},sender);await drain()
     expect(document.querySelector('.fluentread-diagnostic')).not.toBeNull();expect(document.querySelector('.fluentread-diagnostic')?.textContent).not.toContain('private-message');expect(state.pageDiagnostic).toBeDefined()
     runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'translated',documentToken:'popup-fixture-document'},sender);await drain();expect(document.querySelector('.fluentread-diagnostic')).toBeNull();expect(button('page-translation').getAttribute('aria-pressed')).toBe('true')
+  })
+  it.each([
+    {mode:'random-each' as const,expectedSkin:'cyberpunk',expectedOptions:{forceReroll:true}},
+    {mode:'random-daily' as const,expectedSkin:'editorial',expectedOptions:undefined},
+  ])('pageshow 恢复在 $mode 模式下刷新 activeInterfaceSkin 并同步持久化启动外观',async({mode,expectedSkin,expectedOptions})=>{
+    config.interfaceSkin='default';config.interfaceSkinMode=mode
+    resolveRuntimeInterfaceSkinMock.mockImplementation((_skin:unknown,_mode?:unknown,options?:{forceReroll?:boolean})=>options?.forceReroll?expectedSkin:'default')
+    await mount()
+    expect(document.querySelector('.popup-shell')?.getAttribute('data-interface-skin')).toBe('default')
+    resolveRuntimeInterfaceSkinMock.mockClear();applyInterfaceSkinMock.mockClear();persistPopupStartupAppearanceMock.mockClear()
+    resolveRuntimeInterfaceSkinMock.mockReturnValueOnce(expectedSkin)
+    win.dispatchEvent(new win.Event('pagehide'));await drain()
+    win.dispatchEvent(new win.Event('pageshow'));await drain()
+    expect(resolveRuntimeInterfaceSkinMock).toHaveBeenCalledWith('default',mode,expectedOptions)
+    expect(state.activeInterfaceSkin).toBe(expectedSkin)
+    expect(document.querySelector('.popup-shell')?.getAttribute('data-interface-skin')).toBe(expectedSkin)
+    expect(applyInterfaceSkinMock).toHaveBeenCalledWith(expectedSkin)
+    expect(persistPopupStartupAppearanceMock).toHaveBeenCalledWith(expectedSkin,config.theme,mode)
   })
 })

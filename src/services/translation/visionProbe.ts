@@ -8,7 +8,9 @@ import {resolveAreaRecognitionRoute, resolveModelVisionCapability, supportsVisio
 import {createVisionProbeIdentity, matchesVisionProbeAnswer, normalizeVisionProbeRecords, VISION_PROBE_TIMEOUT_MS,
     type VisionProbeRecord, type VisionProbeResult} from '@/src/core/config/visionProbe';
 import {createVisionProbeImage} from '@/src/core/translation/visionProbeImage';
+import {normalizePrivacyPolicy} from '@/src/core/privacy/policy';
 import {
+    allowPrivacyImageInput,
     attachTranslationImageInput,
     attachTranslationProviderConfig,
     attachTranslationRequestControl,
@@ -133,14 +135,16 @@ export function createModelVisionProbe(deps: {
         const challenge = createVisionProbeImage(random);
         const prompt = 'Read the six hexadecimal characters visible in the image, from left to right. Reply with exactly those six characters, with no other text. If you cannot read the image, reply UNKNOWN. Do not guess.';
         const snapshot = createTranslationProviderConfigSnapshot({...source, translationMaxRetries: 0,
+            privacyProtection: normalizePrivacyPolicy({enabled: false}),
+            privacyProtectionSecretTerms: [],
             system_role: {...source.system_role, [service]: 'You are an image transcription engine. Read only the supplied image.'},
             user_role: {...source.user_role, [service]: prompt},
         });
-        const request = attachTranslationImageInput(attachTranslationProviderConfig(attachTranslationRequestControl(markTranslationRemainingBudget({
+        const request = allowPrivacyImageInput(attachTranslationImageInput(attachTranslationProviderConfig(attachTranslationRequestControl(markTranslationRemainingBudget({
             origin: prompt, sourceLanguage: 'en', targetLanguage: 'zh-Hans', serviceOverride: service, modelOverride: model,
             thinkingOverride: false, enableAIContext: false, pageContext: '', context: '', glossaryIds: [], useCache: false,
             requestTimeoutMs: VISION_PROBE_TIMEOUT_MS,
-        }), {signal, ownershipKey: `vision-probe:${identity}`}), snapshot), challenge.image);
+        }), {signal, ownershipKey: `vision-probe:${identity}`}), snapshot), challenge.image));
         let capability: VisionProbeResult['capability'];
         try {
             const text = await deps.translate(request);

@@ -190,6 +190,19 @@ describe('PopupLanguageSelect 实际事件归属', () => {
     source.modelValue = 'fr';await settle();expect(fixture.label).toHaveBeenCalledTimes(options.to.length + 1)
     fixture.label.mockClear();fixture.language.value = 'en-US';await settle();expect(fixture.label).toHaveBeenCalledTimes(options.to.length + 1)
   })
+  it('禁用或失活时不暴露原生悬停 title，重新启用或缓存恢复后恢复完整语言提示', async () => {
+    await mount(selectPath, {modelValue: 'fr'})
+    const port = () => document.querySelector('[data-select-port]') as HTMLElement
+    expect(port().getAttribute('title')).toContain('Français')
+    source.disabled = true;await settle()
+    expect(port().getAttribute('title')).toBeNull()
+    source.disabled = false;await settle()
+    expect(port().getAttribute('title')).toContain('Français')
+    pageTransition('pagehide', true);await settle()
+    expect(port().getAttribute('title')).toBeNull()
+    pageTransition('pageshow', true);await settle()
+    expect(port().getAttribute('title')).toContain('Français')
+  })
 })
 
 describe('PopupOnboarding 实际预加载和生命周期', () => {

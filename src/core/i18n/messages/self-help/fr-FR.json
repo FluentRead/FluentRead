@@ -80,5 +80,6 @@
   "diagnostics.ui.service-action": "Vérifier le service",
   "diagnostics.ui.site-action": "Vérifier la zone",
   "diagnostics.ui.close-details": "Fermer les détails",
-  "diagnostics.ui.dismiss-notice": "Ignorer l’alerte"
+  "diagnostics.ui.dismiss-notice": "Ignorer l’alerte",
+  "diagnostics.thunderbird.openEmailFirst": "Ouvrez d’abord un e-mail, puis réessayez la traduction."
 }

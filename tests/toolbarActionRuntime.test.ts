@@ -4,12 +4,13 @@ import {toolbarActionChineseMessages, toolbarActionMessages} from '@/src/core/i1
 import {UI_LANGUAGE_OPTIONS} from '@/src/core/i18n';
 import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 const env = vi.hoisted(() => ({config: {} as Record<string, any>, listeners: [] as Array<() => void>,
-    ready: Promise.resolve(), feedback: vi.fn(), ensureBundle: vi.fn()}));
+    ready: Promise.resolve(), feedback: vi.fn(), ensureBundle: vi.fn(), capabilities: {browser: 'chrome'}}));
 vi.mock('@/src/services/config/store', () => ({config: env.config,
     configReady: {then: (fn: () => void) => env.ready.then(fn)},
     subscribeConfig: (fn: () => void) => {env.listeners.push(fn);}}));
 vi.mock('@/src/app/background/contextMenuFeedback', () => ({reportContextMenuFailure: env.feedback}));
 vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: env.ensureBundle}));
+vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: env.capabilities}));
 import {installToolbarActionRuntime, openToolbarQuickPanel} from '@/src/app/background/toolbarActionRuntime';
 registerAllUiLanguageBundles();
 function event() {const listeners: Function[] = [];return {addListener: (fn: Function) => listeners.push(fn), emit: (...args: unknown[]) => listeners.forEach(fn => fn(...args)), listeners};}
@@ -18,7 +19,7 @@ async function settle() {for (let i = 0; i < 100; i++) await Promise.resolve();}
 function change(values: Record<string, unknown>) {Object.assign(env.config, values);for (const listener of env.listeners) listener();}
 let api: any, action: any, states: TabTranslationStateStore, pageStates: Map<number, boolean>;
 beforeEach(() => {
-    env.listeners.length = 0;env.ready = Promise.resolve();env.feedback.mockReset();
+    env.listeners.length = 0;env.ready = Promise.resolve();env.feedback.mockReset();env.capabilities.browser = 'chrome';
     env.ensureBundle.mockReset().mockResolvedValue(true);
     for (const key of Object.keys(env.config)) delete env.config[key];
     Object.assign(env.config, {on: true, toolbarClickAction: 'translate', uiLanguage: 'zh-CN', disabledExtensionDomains: []});
@@ -242,6 +243,18 @@ describe('工具栏一键翻译', () => {
 
         change({toolbarClickAction: 'popup'});await settle();
         expect(action.setTitle).toHaveBeenLastCalledWith({title: 'Default Title'});
+    });
+    it('Thunderbird 主工具栏按钮始终保留默认 popup，不因一键翻译偏好被置空锁死', async () => {
+        env.capabilities.browser = 'thunderbird';
+        env.config.toolbarClickAction = 'translate';
+        api.browserAction = {setPopup: vi.fn().mockResolvedValue(undefined), setTitle: vi.fn().mockResolvedValue(undefined), onClicked: event()};
+        delete api.action;
+        api.runtime.getManifest.mockReturnValue({browser_action: {default_popup: 'popup.html', default_title: 'FluentRead'}});
+        installToolbarActionRuntime(states);
+        await settle();
+        expect(api.browserAction.setPopup).not.toHaveBeenCalled();
+        expect(api.browserAction.setTitle).not.toHaveBeenCalled();
+        expect(api.browserAction.onClicked.listeners).toHaveLength(0);
     });
     it('工具栏提示八语言目录保持键集完整且不包含换行符', () => {
         expect(toolbarActionMessages['zh-CN']).toBe(toolbarActionChineseMessages);

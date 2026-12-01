@@ -1580,4 +1580,27 @@ describe('设置父模板分区字段与编辑确认',()=>{
         await f.emit('writing:', 'manage-service');
         expect(navigate).toHaveBeenLastCalledWith('settings-general', 'feature-services');
     });
+    it('Thunderbird 运行时隐藏工具栏点击与右键菜单设置，并禁用划词右键菜单选项', async () => {
+        const f = await mountSections({
+            template: true,
+            uiEvents: true,
+            browserName: 'thunderbird',
+            activeSection: 'settings-general',
+            configSnapshot: {selectionTranslatorMode: 'bilingual', selectionTranslatorTrigger: 'contextMenu'},
+        });
+        expect(f.state.ToolbarClickSetting).toBeNull();
+        expect(f.state.ContextMenuSettings).toBeNull();
+
+        f.props.activeSection = 'settings-interactions';
+        await settle();
+        expect(f.document.querySelector('#context-menu-settings')).toBeNull();
+
+        f.props.activeSection = 'settings-selection';
+        await vi.waitFor(() => expect(f.document.querySelector('.selection-context-menu-hint')).not.toBeNull());
+        const optionValues = [...f.document.querySelectorAll('option')].map(node => node.getAttribute('value'));
+        expect(optionValues).not.toContain('contextMenu');
+        const hint = f.document.querySelector('.selection-context-menu-hint');
+        expect(hint?.classList.contains('is-unavailable')).toBe(true);
+        expect(hint?.textContent).toContain('selectionTrigger.contextMenuUnavailable');
+    });
 });

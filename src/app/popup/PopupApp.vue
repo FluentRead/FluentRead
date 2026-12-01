@@ -194,8 +194,9 @@
             <span>{{ t('popup.sectionTranslation') }}</span>
           </button>
         </ElTooltip>
-        <DiagnosticNotice v-if="pageDiagnostic" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
+        <DiagnosticNotice v-if="pageDiagnostic && !thunderbirdPageNotice" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
       </div>
+      <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ notice }}</p>
 
       <div class="translation-meta">
         <PopupSiteRule
@@ -581,10 +582,11 @@ const pageDiagnostic = shallowRef<Diagnostic>();
 const pageResultStatus = ref<TranslationToolbarStatus>('idle');
 const translationInProgress = computed(() => translating.value || pageResultStatus.value === 'translating');
 function readPageResult(value: unknown) {
-  const response = value as {isTranslated?: unknown; toolbarStatus?: unknown; diagnostic?: unknown} | undefined;
+  const response = value as {status?: unknown; isTranslated?: unknown; toolbarStatus?: unknown; diagnostic?: unknown} | undefined;
   pageResultStatus.value = normalizeTranslationToolbarStatus(response?.toolbarStatus);
   pageDiagnostic.value = normalizeDiagnostic(response?.diagnostic);
   if (pageResultStatus.value === 'error' && !pageDiagnostic.value) pageDiagnostic.value = diagnoseFailure(undefined);
+  if (isThunderbird && !drawerVisible.value && (response?.status === 'success' || pageResultStatus.value === 'translated' || pageResultStatus.value === 'translating')) clearNotice();
 }
 const notice = ref('');
 const noticeType = ref<'error'>('error');
@@ -690,6 +692,7 @@ const canUseAIContext = computed(() => servicesType.isUseAIContext(
 const missingCredentialMessage = computed(() => getMissingCredentialMessage(config.value.service, config.value));
 const credentialWarning = computed(() => selectedServiceUnavailableMessage.value || missingCredentialMessage.value);
 const isThunderbird = browserCapabilities.browser === 'thunderbird';
+const thunderbirdPageNotice = computed(() => isThunderbird && !drawerVisible.value && Boolean(notice.value) && noticeType.value === 'error');
 const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url));
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));
 const currentSiteRuleEnabled = computed(() => currentSiteSupported.value
@@ -951,9 +954,16 @@ const pageActions = createPopupPageActions({state: pageState, config: () => conf
   warning: () => credentialWarning.value || '', getTab: tabSource.getTab,
   persistRule: persistSiteRulePatch,
   openPdf: source => browser.tabs.create({url: createPdfReaderUrl(browser.runtime.getURL('document.html'), source)}),
-  onStatus: readPageResult, onFailure: diagnostic => {pageDiagnostic.value = diagnostic},
+  onStatus: readPageResult, onFailure: diagnostic => {
+    if (isThunderbird && diagnostic.code === 'page-unavailable') {
+      pageDiagnostic.value = undefined;
+      return;
+    }
+    if (isThunderbird && !drawerVisible.value) clearNotice();
+    pageDiagnostic.value = diagnostic;
+  },
   send: (id, message) => browser.tabs.sendMessage(id, message, {frameId: 0}),
-  notice: () => {}, close: closePopupSurface, translate: t, thunderbird: isThunderbird});
+  notice: (message, type) => {if (isThunderbird && type === 'error') showNotice(message, 'error');}, close: closePopupSurface, translate: t, thunderbird: isThunderbird});
 const {hydrate: hydrateCurrentSite, toggle: togglePageTranslation, section: startSectionTranslation,
   setAlways: setCurrentSiteAlwaysTranslated, setDisabled: setCurrentSiteExtensionDisabled} = pageActions;
 watch(pageContext.revision, () => {pageActions.invalidate();readPageResult(undefined);if (!config.value.on || currentSiteExtensionDisabled.value) pageTranslated.value = false}, {flush: 'sync'});
@@ -1300,6 +1310,12 @@ async function diagnosticAction(action: DiagnosticAction) {
   if (action === 'services') return openOptions('settings-services', undefined, config.value.service);
   if (action === 'site-settings') return openOptions('settings-sites', 'adaptation', undefined, true);
   if (action === 'refresh') {
+    if (isThunderbird) {
+      pageDiagnostic.value = undefined;
+      if (!drawerVisible.value) clearNotice();
+      await hydrateCurrentSite();
+      return;
+    }
     const current = pageContext.capture();
     try {
     const tab = await tabSource.getTab();
@@ -1313,8 +1329,8 @@ async function diagnosticAction(action: DiagnosticAction) {
 }
 function handlePageResultMessage(message: unknown, sender: {id?: string; url?: string; tab?: {id?: number; url?: string; pendingUrl?: string}; frameId?: number}): undefined {
   const response = message as {type?: unknown; isTranslated?: unknown; documentToken?: unknown} | undefined;
-  if (!pageContext.active.value || sender.id !== browser.runtime.id || (sender.url !== undefined && sender.url !== pageState.url) || sender.tab?.id !== currentTabId.value || (sender.frameId !== undefined && sender.frameId !== 0) || response?.type !== 'fullPageTranslationState') return;
-  pageActions.receiveStatus(sender.tab.id, sender.tab.pendingUrl || sender.tab.url, response);
+  if (!pageContext.active.value || sender.id !== browser.runtime.id || (!isThunderbird && sender.url !== undefined && sender.url !== pageState.url) || sender.tab?.id !== currentTabId.value || (sender.frameId !== undefined && sender.frameId !== 0) || response?.type !== 'fullPageTranslationState') return;
+  pageActions.receiveStatus(sender.tab.id, isThunderbird ? undefined : (sender.tab.pendingUrl || sender.tab.url), response);
   return undefined;
 }
 function handleTabRemoved(tabId: number) {

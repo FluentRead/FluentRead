@@ -297,13 +297,21 @@ function toggleGroup(index: number): void {
   else next.add(index)
   expandedGroups.value = next
 }
-const selectedPanels = ref<Record<string, string>>({[activeSection.value]: resolveSettingsPanel(initialDestination)})
 const informationHighlightAvailable = import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser !== 'userscript'
-const isAvailableSettingsEntry = (entry: {id: string}) => entry.id !== 'information-highlight' || informationHighlightAvailable
+const contextMenuAvailable = browserCapabilities.browser !== 'thunderbird'
+const isAvailableSettingsEntry = (entry: {id: string}) => (entry.id !== 'information-highlight' || informationHighlightAvailable)
+  && (entry.id !== 'context-menu' || contextMenuAvailable)
+function resolveAvailablePanel(sectionId: string, panelOrTargetId?: string): string {
+  const panel = resolveSettingsPanel(sectionId, panelOrTargetId)
+  return panel === 'context-menu' && !contextMenuAvailable ? 'floating-ball' : panel
+}
+const selectedPanels = ref<Record<string, string>>({[activeSection.value]: resolveAvailablePanel(initialDestination)})
 const sectionPanels = computed(() => (settingsPagePanels[activeSection.value] || [])
   .filter(isAvailableSettingsEntry))
-const activePanels = computed(() => SETTINGS_TABBED_SECTION_IDS.has(activeSection.value) ? settingsPagePanels[activeSection.value] : [])
-const activePanel = computed(() => resolveSettingsPanel(activeSection.value, selectedPanels.value[activeSection.value]))
+const activePanels = computed(() => SETTINGS_TABBED_SECTION_IDS.has(activeSection.value)
+  ? (settingsPagePanels[activeSection.value] || []).filter(isAvailableSettingsEntry)
+  : [])
+const activePanel = computed(() => resolveAvailablePanel(activeSection.value, selectedPanels.value[activeSection.value]))
 function selectPanel(id: string): void {
   selectSection(activeSection.value, id)
 }
@@ -442,7 +450,7 @@ function selectSection(requestedId: string, panelOrTargetId?: string) {
   sectionNavigationElement.value?.cancelPendingAnchor()
   searchRevealGeneration += 1
   cancelPendingSearchReveal?.()
-  selectedPanels.value[id] = resolveSettingsPanel(id, panelOrTargetId)
+  selectedPanels.value[id] = resolveAvailablePanel(panelOrTargetId ? id : requestedId, panelOrTargetId)
   expandedGroups.value = new Set([...expandedGroups.value, navigationGroups.findIndex(group => group.items.some(item => item.id === id))])
   activeSection.value = id
   query.value = ''

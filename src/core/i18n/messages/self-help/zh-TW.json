@@ -80,5 +80,6 @@
   "diagnostics.ui.service-action": "檢查服務",
   "diagnostics.ui.site-action": "檢查範圍",
   "diagnostics.ui.close-details": "收起詳情",
-  "diagnostics.ui.dismiss-notice": "忽略提示"
+  "diagnostics.ui.dismiss-notice": "忽略提示",
+  "diagnostics.thunderbird.openEmailFirst": "請先開啟一封郵件，然後重試翻譯"
 }

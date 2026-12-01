@@ -105,5 +105,20 @@
   "video.localMedia.phaseReady": "已生成 {count} 條字幕",
   "video.localMedia.errorEmpty": "所選媒體檔案為空，請重新選擇有效檔案。",
   "video.localMedia.errorTooLarge": "檔案超過 200 MB 上限，請先壓縮或剪輯後再匯入。",
-  "video.localMedia.errorUnsupported": "不支援該檔案格式，請選擇 MP4、WebM、MP3、M4A、WAV、OGG 或 FLAC。"
+  "video.localMedia.errorUnsupported": "不支援該檔案格式，請選擇 MP4、WebM、MP3、M4A、WAV、OGG 或 FLAC。",
+  "video.learning.segment": "用 AI 為目前片段斷句",
+  "video.learning.segmenting": "正在辨識句子邊界…",
+  "video.learning.segmentationFailed": "AI 斷句失敗，已保留目前分句。可再試一次。",
+  "video.learning.segmentationTitle": "AI 語意斷句",
+  "video.learning.segmentationDescription": "預設關閉。只有點選學習面板中的按鈕，才會傳送目前片段的字幕文字。不會上傳音訊或影片，無痕視窗中無法使用。",
+  "video.learning.segmentationService": "斷句 AI 服務",
+  "video.learning.segmentationServiceDescription": "請選擇已設定的 AI 服務。不會沿用翻譯預設服務，也不會自動切換。",
+  "video.learning.segmentationServicePlaceholder": "選擇 AI 服務",
+  "video.learning.segmentationModel": "斷句模型 ID",
+  "video.learning.segmentationModelDescription": "使用所選服務的現有憑證。每次點選只要求一次，可能會產生費用。",
+  "video.learning.segmentationModelPlaceholder": "輸入模型 ID",
+  "video.learning.cancelSegmentation": "取消分析",
+  "video.learning.segmentationCancelled": "已取消，保留目前分句。",
+  "video.learning.segmentationUpdated": "句子邊界已更新。",
+  "video.learning.segmentationTimeout": "分析逾時，已保留目前分句。可再試一次。"
 }

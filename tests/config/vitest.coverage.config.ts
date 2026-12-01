@@ -1248,6 +1248,13 @@ export default defineConfig({
                 'src/core/i18n/messages/popupSponsor.ts',
                 'src/providers/translation/free-public-web.ts',
                 'src/core/config/promptFingerprint.ts',
+                'src/features/settings/ui/VideoSemanticSegmentationSettings.vue',
+                'src/features/video-subtitle/background/semanticRuntime.ts',
+                'src/features/video-subtitle/background/semanticSegmentation.ts',
+                'src/features/video-subtitle/content/semanticClient.ts',
+                'src/features/video-subtitle/content/semanticSession.ts',
+                'src/features/video-subtitle/semanticBoundaries.ts',
+                'src/features/video-subtitle/ui/useSemanticRefinement.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -616,7 +616,14 @@
       "tests/xProtectedChrome.test.ts",
       "tests/areaOcrAssembly.test.ts",
       "tests/interfaceSkinRandom.test.ts",
-      "tests/freePublicWebProviders.test.ts"
+      "tests/freePublicWebProviders.test.ts",
+      "tests/videoSemanticBackground.test.ts",
+      "tests/videoSemanticClient.test.ts",
+      "tests/videoSemanticRuntime.test.ts",
+      "tests/videoSemanticSession.test.ts",
+      "tests/videoSemanticSettingsLifecycle.test.ts",
+      "tests/videoSemanticTransport.test.ts",
+      "tests/videoSemanticBoundaries.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

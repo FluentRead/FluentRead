@@ -105,5 +105,20 @@
   "video.localMedia.phaseReady": "{count} sous-titres générés",
   "video.localMedia.errorEmpty": "Le fichier média sélectionné est vide. Choisissez un fichier valide.",
   "video.localMedia.errorTooLarge": "Le fichier dépasse la limite de 200 Mo. Compressez-le ou découpez-le d’abord.",
-  "video.localMedia.errorUnsupported": "Format non pris en charge. Choisissez MP4, WebM, MP3, M4A, WAV, OGG ou FLAC."
+  "video.localMedia.errorUnsupported": "Format non pris en charge. Choisissez MP4, WebM, MP3, M4A, WAV, OGG ou FLAC.",
+  "video.learning.segment": "Segmenter ce passage avec l’IA",
+  "video.learning.segmenting": "Recherche des limites de phrases…",
+  "video.learning.segmentationFailed": "Le découpage par IA a échoué. Le découpage actuel est conservé. Vous pouvez réessayer.",
+  "video.learning.segmentationTitle": "Segmentation sémantique par IA",
+  "video.learning.segmentationDescription": "Désactivée par défaut. Un clic dans le panneau d’apprentissage envoie uniquement le texte du passage actuel, sans audio ni vidéo. Indisponible en navigation privée.",
+  "video.learning.segmentationService": "Service IA de segmentation",
+  "video.learning.segmentationServiceDescription": "Choisissez explicitement un service IA configuré. Aucun service de traduction par défaut ni repli automatique.",
+  "video.learning.segmentationServicePlaceholder": "Choisir un service IA",
+  "video.learning.segmentationModel": "Identifiant du modèle de segmentation",
+  "video.learning.segmentationModelDescription": "Utilise les identifiants existants de ce service. Chaque clic effectue une seule tentative et peut entraîner des frais d’utilisation.",
+  "video.learning.segmentationModelPlaceholder": "Saisir un identifiant de modèle",
+  "video.learning.cancelSegmentation": "Annuler l’analyse",
+  "video.learning.segmentationCancelled": "Analyse annulée. Le découpage actuel est conservé.",
+  "video.learning.segmentationUpdated": "Les limites de phrases ont été mises à jour.",
+  "video.learning.segmentationTimeout": "Le délai d’analyse est dépassé. Le découpage actuel est conservé. Vous pouvez réessayer."
 }

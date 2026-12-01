@@ -2,7 +2,7 @@
  * @file src/core/config/model/configClass.ts
  *
  * 文件职责：定义 FluentRead 顶层 Config 配置类及开箱默认字段初始化与默认提示词映射构造器。
- * 主要内容：导出 Config 类以及 systemRoleFactory、userRoleFactory，在构造函数中声明并初始化全部翻译、外观、快捷键、视频字幕、划词、文档、词汇本、限流与隐私防护字段；userscript 构建下跳过扩展专属词典与个人校订字段。
+ * 主要内容：导出 Config 类以及 systemRoleFactory、userRoleFactory，在构造函数中声明并初始化全部翻译、外观、快捷键、视频字幕、划词、文档、词汇本、限流与隐私防护字段；userscript 构建下跳过扩展专属词典、AI 字幕断句与个人校订字段。
  * 模块边界：仅负责领域配置对象结构与初始默认值构造，不包含旧配置迁移或导入归一化逻辑；归一化编排由同目录 normalizeConfig.ts 承担。
  */
 
@@ -192,6 +192,9 @@ export class Config {
     documentModel: IMapping; // 文档翻译按服务保存的独立模型选择
     documentCustomModel: IMapping; // 文档翻译按服务保存的独立自定义模型
     videoTranslationEnabled: boolean; // 是否启用视频字幕翻译 Beta
+    declare videoSemanticSegmentationEnabled: boolean; // 仅在扩展学习面板手动触发
+    declare videoSemanticSegmentationService: string; // 独立选择，不跟随字幕翻译
+    declare videoSemanticSegmentationModel: string;
     videoMeetingAutoEnabled: boolean; // 自动开启会议平台的本地字幕显示
     videoCourseAutoStart: VideoCourseAutoStart; // 每个课程站点分别决定新视频是否自动翻译
     videoPreferHumanSubtitles: boolean; // 优先使用目标语言人工字幕
@@ -434,6 +437,11 @@ export class Config {
         );
         this.documentCustomModel = {};
         this.videoTranslationEnabled = true; // 默认开启视频字幕翻译
+        if (import.meta.env?.BROWSER !== 'userscript') {
+            this.videoSemanticSegmentationEnabled = false;
+            this.videoSemanticSegmentationService = '';
+            this.videoSemanticSegmentationModel = '';
+        }
         this.videoMeetingAutoEnabled = true;
         this.videoCourseAutoStart = normalizeVideoCourseAutoStart(undefined);
         this.videoPreferHumanSubtitles = true;

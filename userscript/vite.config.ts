@@ -164,8 +164,9 @@ export function createUserscriptCatalogCompressionPlugin(compressStandalone = gz
         name: 'compress-userscript-site-catalog',
         enforce: 'pre',
         resolveId(source, importer) {
-            if (source === './messages/zh-CN'
-                && importer?.split('?')[0] === resolve(root, 'src/core/i18n/index.ts')) return externalChineseMessagesId;
+            // Vite 模块 ID 在 Windows 也是正斜杠；必须命中脚本词典，否则会引入整个扩展词典。
+            if (source === './messages/zh-CN' && importer
+                && resolve(importer.split('?')[0]) === resolve(root, 'src/core/i18n/index.ts')) return externalChineseMessagesId;
             if (!importer || !source.endsWith('.json')) return null;
             const sourcePath = resolve(dirname(importer.split('?')[0]), source);
             // 以 .js 结尾，避免 Vite 的 JSON 插件再次尝试解析虚拟模块源码。
@@ -305,21 +306,24 @@ export function wrapUserscriptEntry(entryCode: string, bootstrapCode: string, th
     ].join('\n');
 }
 
+const openAIHttpId = normalizePath(resolve(root, 'src/providers/translation/ai-sdk/openai-http.ts'));
+const isOpenAIHttpModule = (id: string) => normalizePath(id) === openAIHttpId;
+
 export function bundledLibraryNotices(moduleIds: readonly string[]): string {
     const packageRoots = new Set<string>();
     for (const id of moduleIds) {
         if (id.startsWith('\0')) continue;
-        const match = /^(.*\/node_modules\/\.pnpm\/[^/]+\/node_modules\/)(@[^/]+\/[^/]+|[^/]+)/u.exec(id);
+        const match = /^(.*\/node_modules\/\.pnpm\/[^/]+\/node_modules\/)(@[^/]+\/[^/]+|[^/]+)/u.exec(normalizePath(id));
         if (match) packageRoots.add(`${match[1]}${match[2]}`);
     }
     // 紧凑执行器按这些锁定上游的 HTTP/重试合同实现；即使通用 SDK 已裁掉，仍保留来源许可。
-    if (moduleIds.includes(resolve(root, 'src/providers/translation/ai-sdk/openai-http.ts'))) {
+    if (moduleIds.some(isOpenAIHttpModule)) {
         const aiRoot = fs.realpathSync(resolve(root, 'node_modules/ai'));
         const aiRequire = createRequire(resolve(aiRoot, 'package.json'));
-        packageRoots.add(aiRoot);
-        packageRoots.add(fs.realpathSync(resolve(root, 'node_modules/@ai-sdk/openai-compatible')));
+        packageRoots.add(normalizePath(aiRoot));
+        packageRoots.add(normalizePath(fs.realpathSync(resolve(root, 'node_modules/@ai-sdk/openai-compatible'))));
         for (const name of ['@ai-sdk/provider', '@ai-sdk/provider-utils']) {
-            packageRoots.add(dirname(dirname(aiRequire.resolve(name))));
+            packageRoots.add(normalizePath(dirname(dirname(aiRequire.resolve(name)))));
         }
     }
     // 仅合并 trim 后逐字相同的完整许可（含版权）；每个包的原始标题都保留，组按首次出现排序。
@@ -590,9 +594,7 @@ function bundleUserscriptCss(): Plugin {
             entry.code = wrapUserscriptEntry(
                 entry.code,
                 bootstrap,
-                bundleLibraries ? bundledLibraryNotices(entry.moduleIds)
-                    : entry.moduleIds.includes(resolve(root, 'src/providers/translation/ai-sdk/openai-http.ts'))
-                        ? bundledLibraryNotices([resolve(root, 'src/providers/translation/ai-sdk/openai-http.ts')]) : '',
+                bundledLibraryNotices(bundleLibraries ? entry.moduleIds : entry.moduleIds.filter(isOpenAIHttpModule)),
             );
 
             entry.code = entry.code.replace(/[\uFFFE\uFFFF]/gu, (character) => {
@@ -627,14 +629,12 @@ function bundleUserscriptCss(): Plugin {
 
 /** 将 WXT 内容脚本声明展开为普通对象，使同一入口可在 userscript 单页 runtime 中复用。 */
 function unwrapWxtEntrypoints(): Plugin {
-    const entrypoints = new Set([
-        resolve(root, 'entrypoints/content.ts'),
-    ]);
+    const contentId = normalizePath(resolve(root, 'entrypoints/content.ts'));
     return {
         name: 'unwrap-wxt-entrypoints',
         enforce: 'pre',
         transform(code, id) {
-            if (!entrypoints.has(id)) return null;
+            if (normalizePath(id) !== contentId) return null;
             return code.replace(/\bdefineContentScript\s*\(/gu, '((definition) => definition)(');
         },
     };

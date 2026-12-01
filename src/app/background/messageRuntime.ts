@@ -43,6 +43,7 @@ import {createConfigBackgroundHandlers} from './configMessageHandlers';
 import {createConfigImageOcrLanguageStorage, installBrowserConfigStorageBroadcast, installBrowserTabBroadcastRuntime} from './configStorageRuntime';
 import {releaseVideoSubtitleOwnerForTab} from '@/src/features/video-subtitle/background/handlers';
 import {createVideoSubtitleBackgroundRuntime} from '@/src/features/video-subtitle/background/runtime';
+import {createVideoSemanticRuntime} from '@/src/features/video-subtitle/background/semanticRuntime';
 import {createLocalModelMessageHandlers} from './localModelMessageRuntime';
 import {installWritingBackgroundRuntime} from './writingRuntime';
 import {installHarnessBackgroundRuntime} from './harnessRuntime';
@@ -137,6 +138,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             logOperationFailure: (error) => console.error('[FluentRead] vocabulary book operation failed:', error),
         }),
         ...createVideoSubtitleBackgroundRuntime(),
+        ...createVideoSemanticRuntime(),
         createVideoSubtitleFrameHandler({
             runtimeId: browser.runtime.id,
             isTabId: isBrowserTabId,

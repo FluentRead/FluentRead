@@ -15,12 +15,12 @@ const MAX_BOUNDARY_PREDECESSORS = 128;
 /** 所有文本偏移均为 JavaScript UTF-16 码元；span 不包含 cue 间展示分隔符。 */
 interface SourceSpan {cueIndex: number; start: number; end: number; startMs: number; endMs: number}
 interface SemanticBoundary {offset: number; score: number}
-interface SemanticDocument {text: string; spans: SourceSpan[]; boundaries: SemanticBoundary[]}
+export interface SemanticDocument {text: string; spans: SourceSpan[]; boundaries: SemanticBoundary[]}
 export interface SemanticUnit {
   start: number; end: number; text: string; cueIndices: number[]; complete: boolean;
   playback: {precision: 'cue-envelope'; startMs: number; endMs: number} | null;
 }
-type PlayableSemanticUnit = SemanticUnit & {playback: NonNullable<SemanticUnit['playback']>};
+export type PlayableSemanticUnit = SemanticUnit & {playback: NonNullable<SemanticUnit['playback']>};
 
 const terminal = /[.!?。！？؟۔।॥…⁉⁈‼⁇]$/u;
 const abbreviation = /(?:\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|vs|etc|e\.g|i\.e)|(?<!['’&])\b[A-Za-z])\.$/iu;

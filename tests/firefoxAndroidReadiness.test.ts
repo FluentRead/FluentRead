@@ -210,7 +210,44 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
         });
     });
 
-    it('handles partial and badge-less browserAction safely in installBackgroundBadge', async () => {
+    it.each([undefined, -1] as const)('binds native PDF selection by tabId when browser.tabs.create returns windowId=%s on Firefox Android', async windowId => {
+        const fenix = createStrictFirefoxAndroidBrowserMock();
+        fenix.tabs.create = vi.fn(async ({url}: {url: string}) => ({id: 88, windowId: windowId as number, url}));
+        vi.stubGlobal('browser', fenix);
+        vi.stubGlobal('crypto', {
+            getRandomValues: (bytes: Uint8Array) => {
+                bytes.fill(0);
+                bytes[15] = 3;
+                return bytes;
+            },
+        });
+        const mod = await import('@/src/app/background/nativePdfSelection');
+        const handler = mod.createNativePdfSelectionHandler<{sender: {id: string; url: string; frameId: number; tab: {id?: number; windowId?: number}}}>();
+
+        expect(await mod.openNativePdfSelection({
+            text: 'Android PDF tab-only selection',
+            sourceUrl: 'https://arxiv.org/pdf/2502.00002.pdf',
+            title: 'Tab Bound Paper',
+        })).toBe(true);
+
+        // Wrong tabId is still rejected
+        expect(await handler.handle(
+            {type: 'claimNativePdfSelection', token: '00000000000000000000000000000003'} as never,
+            {sender: {id: fenix.runtime.id, url: 'moz-extension://fenix-test/selection.html', frameId: 0, tab: {id: 99, windowId}}},
+        )).toBeNull();
+
+        // Exact tabId succeeds even with missing/negative windowId
+        expect(await handler.handle(
+            {type: 'claimNativePdfSelection', token: '00000000000000000000000000000003'} as never,
+            {sender: {id: fenix.runtime.id, url: 'moz-extension://fenix-test/selection.html', frameId: 0, tab: {id: 88, windowId}}},
+        )).toEqual({
+            text: 'Android PDF tab-only selection',
+            sourceUrl: 'https://arxiv.org/pdf/2502.00002.pdf',
+            title: 'Tab Bound Paper',
+        });
+    });
+
+    it('handles partial, unsupported-rejecting, and badge-less browserAction safely in installBackgroundBadge', async () => {
         const fenix = createStrictFirefoxAndroidBrowserMock();
         vi.stubGlobal('browser', fenix);
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -227,7 +264,63 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
         expect(fenix.browserAction.setBadgeText).toHaveBeenLastCalledWith({tabId: 41, text: ''});
         expect(errorSpy).not.toHaveBeenCalled();
 
-        // 2. browserAction exists but lacks setBadgeText -> isSupported must be false
+        // 2. Fenix stub methods exist but reject with unsupported errors -> setBadgeText still runs with zero console.error
+        const setBadgeText = vi.fn(async () => undefined);
+        (fenix as {browserAction: Record<string, unknown>}).browserAction = {
+            setIcon: vi.fn(async () => { throw new Error('browserAction.setIcon is not supported on Android'); }),
+            setBadgeBackgroundColor: vi.fn(async () => { throw 'API not implemented'; }),
+            setBadgeTextColor: vi.fn(async () => { throw new Error('setBadgeTextColor unsupported'); }),
+            setBadgeText,
+        };
+        const rejectingStore = new TabTranslationStateStore();
+        const rejectingBadge = installBackgroundBadge(rejectingStore);
+        rejectingStore.set(42, {isTranslated: true, isSiteDisabled: false, toolbarStatus: 'translated'});
+        await rejectingBadge.update(42);
+        expect(setBadgeText).toHaveBeenLastCalledWith({tabId: 42, text: '✓'});
+        expect(errorSpy).not.toHaveBeenCalled();
+
+        // 3. Under Firefox Android UA, arbitrary non-fatal optional style rejections do not block setBadgeText
+        vi.stubGlobal('navigator', {userAgent: 'Mozilla/5.0 (Android 15; Mobile; rv:142.0) Gecko/142.0 Firefox/142.0'});
+        (fenix as {browserAction: Record<string, unknown>}).browserAction = {
+            setIcon: vi.fn(async () => { throw new Error('fenix icon failure'); }),
+            setBadgeBackgroundColor: vi.fn(async () => { throw null; }),
+            setBadgeTextColor: vi.fn(async () => { throw new Error('fenix text color failure'); }),
+            setBadgeText,
+        };
+        const androidStore = new TabTranslationStateStore();
+        const androidBadge = installBackgroundBadge(androidStore);
+        androidStore.set(43, {isTranslated: true, isSiteDisabled: false, toolbarStatus: 'error'});
+        await androidBadge.update(43);
+        expect(setBadgeText).toHaveBeenLastCalledWith({tabId: 43, text: '!'});
+        expect(errorSpy).not.toHaveBeenCalled();
+
+        // 4. Desktop UA with non-unsupported rejections in background/text color still bubble to console.error
+        vi.stubGlobal('navigator', {userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0'});
+        (fenix as {browserAction: Record<string, unknown>}).browserAction = {
+            setIcon: vi.fn(async () => undefined),
+            setBadgeBackgroundColor: vi.fn(async () => { throw undefined; }),
+            setBadgeTextColor: vi.fn(async () => undefined),
+            setBadgeText,
+        };
+        const desktopStore = new TabTranslationStateStore();
+        const desktopBadge = installBackgroundBadge(desktopStore);
+        desktopStore.set(44, {isTranslated: true, isSiteDisabled: false, toolbarStatus: 'translated'});
+        await desktopBadge.update(44);
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+
+        (fenix as {browserAction: Record<string, unknown>}).browserAction = {
+            setIcon: vi.fn(async () => undefined),
+            setBadgeBackgroundColor: vi.fn(async () => undefined),
+            setBadgeTextColor: vi.fn(async () => { throw new Error('temporary text color failure'); }),
+            setBadgeText,
+        };
+        const desktopTextStore = new TabTranslationStateStore();
+        const desktopTextBadge = installBackgroundBadge(desktopTextStore);
+        desktopTextStore.set(45, {isTranslated: true, isSiteDisabled: false, toolbarStatus: 'translated'});
+        await desktopTextBadge.update(45);
+        expect(errorSpy).toHaveBeenCalledTimes(2);
+
+        // 5. browserAction exists but lacks setBadgeText -> isSupported must be false
         (fenix as {browserAction: Record<string, unknown>}).browserAction = {};
         const unsupported = installBackgroundBadge(new TabTranslationStateStore());
         expect(unsupported.isSupported).toBe(false);
@@ -280,6 +373,23 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
         expect(hasCaptureVisibleTabApi({browser: {tabs: {captureVisibleTab: () => 'data:image/png;base64,'}}})).toBe(true);
         expect(hasCaptureVisibleTabApi({browser: {tabs: {}}})).toBe(false);
         expect(hasCaptureVisibleTabApi({})).toBe(false);
+    });
+
+    it.each([
+        {context: 'content script (https:)', protocol: 'https:', hasCapture: false, expectedArea: false},
+        {context: 'extension page without captureVisibleTab', protocol: 'moz-extension:', hasCapture: false, expectedArea: false},
+        {context: 'extension page with captureVisibleTab', protocol: 'moz-extension:', hasCapture: true, expectedArea: true},
+    ])('evaluates Firefox Android areaTranslation consistently on load in $context', async ({protocol, hasCapture, expectedArea}) => {
+        vi.resetModules();
+        vi.stubEnv('BROWSER', 'firefox');
+        vi.stubEnv('MANIFEST_VERSION', '2');
+        vi.stubGlobal('navigator', {userAgent: 'Mozilla/5.0 (Android 15; Mobile; rv:142.0) Gecko/142.0 Firefox/142.0'});
+        vi.stubGlobal('location', {protocol});
+        vi.stubGlobal('browser', hasCapture ? {tabs: {captureVisibleTab: vi.fn()}} : {tabs: {}});
+        const {browserCapabilities: runtime} = await import('@/src/platform/browser/capabilities');
+        expect(runtime.browser).toBe('firefox');
+        expect(runtime.extensionDom).toBe(true);
+        expect(runtime.areaTranslation).toBe(expectedArea);
     });
 
     it('returns unavailable cleanly from materialBackupBrowserSave when browser.downloads is missing on Firefox Android', async () => {

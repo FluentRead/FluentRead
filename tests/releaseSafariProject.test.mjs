@@ -245,6 +245,86 @@ test('verifySafariEntitlements rejects dangerous hardened-runtime or sandbox-byp
     await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos'), /高风险 Safari entitlement/u);
 });
 
+test('verifySafariEntitlements handles XML comments, <true />, empty <dict/> patching and rejects conditional CODE_SIGN_ENTITLEMENTS', async t => {
+    // 1. Commented-out app-sandbox must NOT satisfy required entitlement, while <true /> with space works
+    await t.test('comments ignored and <true /> accepted', async subtest => {
+        const {root, xcodeproj} = await createSafariXcodeFixture(subtest, {platform: 'macos'});
+        const entPath = path.join(root, 'macOS (Extension)/macOS (Extension).entitlements');
+        const commentedMissing = '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<!-- <key>com.apple.security.app-sandbox</key><true/> -->\n\t<key>com.apple.security.network.client</key>\n\t<true />\n</dict>\n</plist>\n';
+        await writeFile(entPath, commentedMissing);
+        await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos', {patch: false}), /app-sandbox/u);
+
+        const validWithCommentedDanger = '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<!-- <key>com.apple.security.cs.allow-jit</key><true/> -->\n\t<key>com.apple.security.app-sandbox</key>\n\t<true />\n\t<key>com.apple.security.network.client</key>\n\t<true />\n</dict>\n</plist>\n';
+        await writeFile(entPath, validWithCommentedDanger);
+        const ok = await verifySafariEntitlements(xcodeproj, 'macos', {patch: false});
+        assert.equal(ok.verified, true);
+    });
+
+    // 2. Empty <dict/> is expanded cleanly when patch: true
+    await t.test('empty <dict/> expanded on patch', async subtest => {
+        const {root, xcodeproj} = await createSafariXcodeFixture(subtest, {platform: 'macos'});
+        const entPath = path.join(root, 'macOS (App)/macOS (App).entitlements');
+        await writeFile(entPath, '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict/>\n</plist>\n');
+        await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos', {patch: false}), /app-sandbox/u);
+        const patched = await verifySafariEntitlements(xcodeproj, 'macos', {patch: true});
+        assert.equal(patched.verified, true);
+        const readback = await readFile(entPath, 'utf8');
+        assert.ok(readback.includes('<dict>') && readback.includes('com.apple.security.app-sandbox') && readback.includes('com.apple.security.network.client'));
+    });
+
+    // 3. Conditional CODE_SIGN_ENTITLEMENTS[...] rejected
+    await t.test('conditional CODE_SIGN_ENTITLEMENTS rejected', async subtest => {
+        const {xcodeproj} = await createSafariXcodeFixture(subtest, {platform: 'macos'});
+        const pbxPath = path.join(xcodeproj, 'project.pbxproj');
+        const pbx = await readFile(pbxPath, 'utf8');
+        await writeFile(pbxPath, pbx.replace('SDKROOT = macosx;', 'SDKROOT = macosx;\n\t\t\t\t"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "override.entitlements";'));
+        await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos'), /条件 CODE_SIGN_ENTITLEMENTS 覆盖/u);
+    });
+});
+
+test('verifySafariXcodeProject infers single-platform macOS when platform option is omitted', async t => {
+    const {root, xcodeproj} = await createSafariXcodeFixture(t, {platform: 'macos'});
+    const pbxPath = path.join(xcodeproj, 'project.pbxproj');
+    const bundleId = 'org.fluentread.MacOnly';
+    let pbx = await readFile(pbxPath, 'utf8');
+    pbx = applyDeploymentTargets(pbx, 'macos');
+    pbx = applySafariBundleIdentifiers(pbx, bundleId, 'macos');
+    pbx = applySafariMarketingVersions(pbx, {marketingVersion: '0.0.44', buildNumber: '7', platform: 'macos'});
+    await writeFile(pbxPath, pbx);
+    await applyContainerGuide(xcodeproj, bundleId, 'macos');
+    await applyPrivacyManifest(xcodeproj, 'macos');
+
+    const audit = await verifySafariXcodeProject(root);
+    assert.equal(audit.verified, true);
+    assert.equal(audit.platform, 'macos');
+    assert.equal(audit.bundleId, bundleId);
+    assert.equal(audit.buildNumber, '7');
+});
+
+test('registerPrivacyManifestInPbxproj rejects partial, ungrouped, missing-phase, or duplicate existing registrations', () => {
+    assert.throws(() => registerPrivacyManifestInPbxproj('empty pbxproj'), /锚点 Style\.css/u);
+
+    const base = buildRealisticPbxproj('both');
+    const {project: valid, fileRefId, buildFileIds} = registerPrivacyManifestInPbxproj(base);
+    // Valid idempotent call passes
+    assert.equal(registerPrivacyManifestInPbxproj(valid).fileRefId, fileRefId);
+
+    // Missing PBXGroup child line
+    const missingGroup = valid.replace(`\t\t\t\t${fileRefId} /* PrivacyInfo.xcprivacy */,\n`, '');
+    assert.throws(() => registerPrivacyManifestInPbxproj(missingGroup), /PBXGroup 子项缺失或重复/u);
+
+    // Missing PBXResourcesBuildPhase entry
+    const missingPhase = valid.replace(`\t\t\t\t${buildFileIds[0]} /* PrivacyInfo.xcprivacy in Resources */,\n`, '');
+    assert.throws(() => registerPrivacyManifestInPbxproj(missingPhase), /PBXResourcesBuildPhase 条目缺失或重复/u);
+
+    // Duplicate PBXResourcesBuildPhase entry
+    const dupPhase = valid.replace(
+        `\t\t\t\t${buildFileIds[0]} /* PrivacyInfo.xcprivacy in Resources */,`,
+        `\t\t\t\t${buildFileIds[0]} /* PrivacyInfo.xcprivacy in Resources */,\n\t\t\t\t${buildFileIds[0]} /* PrivacyInfo.xcprivacy in Resources */,`,
+    );
+    assert.throws(() => registerPrivacyManifestInPbxproj(dupPhase), /PBXResourcesBuildPhase 条目缺失或重复/u);
+});
+
 test('buildSafariUnsigned invokes xcodebuild with CODE_SIGNING_ALLOWED=NO and reports signed: false', () => {
     const calls = [];
     const fakeRun = (cmd, args) => {
@@ -300,13 +380,58 @@ test('signing-preflight distinguishes CI non-macOS boundary, ready macOS signing
     assert.equal(macReport.emittedExportOptions.length, 2);
     const macPlist = await readFile(path.join(outDir, 'ExportOptions-macos.plist'), 'utf8');
     assert.ok(macPlist.includes('<string>TEAM123456</string>'));
-    assert.ok(macPlist.includes('<key>org.example.FluentRead.Extension</key>'));
+    // automatic signingStyle omits provisioningProfiles
+    assert.ok(!macPlist.includes('<key>provisioningProfiles</key>'));
+    // app-store-connect uses upload guidance instead of notarytool
+    assert.equal(macReport.commands[0].scheme, 'FluentRead (macOS)');
+    assert.equal(macReport.commands[0].notarize, undefined);
+    assert.ok(macReport.commands[0].upload.includes('App Store Connect'));
+
+    // 3. Single-platform iOS without notarytool must NOT block on missing notarytool, and uses scheme "FluentRead"
+    const iosNoNotaryRun = (cmd, args) => {
+        if (cmd === 'xcrun' && args[0] === 'xcodebuild') return {status: 0, stdout: 'Xcode 26.0\n'};
+        if (cmd === 'xcrun' && args[0] === 'notarytool') return {status: 1, stderr: 'missing'};
+        if (cmd === 'security') return {status: 0, stdout: '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Distribution: Example Org (TEAM123456)"\n'};
+        return {status: 1};
+    };
+    const iosReport = await runSafariSigningPreflight({
+        hostPlatform: 'darwin',
+        teamId: 'TEAM123456',
+        bundleId: 'org.example.FluentRead',
+        platform: 'ios',
+        run: iosNoNotaryRun,
+        env: {},
+    });
+    assert.equal(iosReport.readyForLocalSigning, true);
+    assert.equal(iosReport.checks.notarytool.required, false);
+    assert.equal(iosReport.commands[0].scheme, 'FluentRead');
+
+    // 4. macOS developer-id requires notarytool and emits notarytool submit command; manual signingStyle includes provisioningProfiles
+    const devIdNoNotary = await runSafariSigningPreflight({
+        hostPlatform: 'darwin',
+        teamId: 'TEAM123456',
+        bundleId: 'org.example.FluentRead',
+        platform: 'macos',
+        method: 'developer-id',
+        run: iosNoNotaryRun,
+        env: {},
+    });
+    assert.equal(devIdNoNotary.readyForLocalSigning, false);
+    assert.ok(devIdNoNotary.blockers.some(b => b.includes('notarytool')));
+    assert.equal(devIdNoNotary.commands[0].scheme, 'FluentRead');
+    assert.ok(devIdNoNotary.commands[0].notarize.includes('xcrun notarytool submit'));
+
+    const manualPlist = createExportOptionsPlist({
+        teamId: 'TEAM123456',
+        bundleId: 'org.example.FluentRead',
+        platform: 'macos',
+        method: 'developer-id',
+        signingStyle: 'manual',
+    });
+    assert.ok(manualPlist.includes('<key>provisioningProfiles</key>'));
+    assert.ok(manualPlist.includes('<key>org.example.FluentRead.Extension</key>'));
 
     // Pure helpers check
     assert.equal(parseCodeSigningIdentities('1) 0123456789ABCDEF0123456789ABCDEF01234567 "Apple Distribution: Test" (CSSMERR_TP_CERT_EXPIRED)')[0].status, 'CSSMERR_TP_CERT_EXPIRED');
     assert.throws(() => createExportOptionsPlist({teamId: 'bad', bundleId: 'org.example.App', platform: 'macos'}), /TEAM_ID/u);
-});
-
-test('registerPrivacyManifestInPbxproj rejects missing Style.css anchor cleanly', () => {
-    assert.throws(() => registerPrivacyManifestInPbxproj('empty pbxproj'), /锚点 Style\.css/u);
 });

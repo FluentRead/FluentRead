@@ -147,7 +147,10 @@ const runtimeBrowserCapabilities = applyRuntimeBrowserConstraints(
     globalThis.location?.protocol === 'chrome-extension:' && typeof globalThis.document !== 'undefined'
         ? hasBrowserTranslationApi(globalThis as BrowserTranslationApiHost)
         : undefined,
-    hasCaptureVisibleTabApi(globalThis as CaptureVisibleTabApiHost),
+    // 内容脚本不暴露 browser.tabs；仅在 Firefox 扩展页上下文检查 captureVisibleTab，其余上下文保持一致的 Android 收窄结果。
+    globalThis.location?.protocol === 'moz-extension:'
+        ? hasCaptureVisibleTabApi(globalThis as CaptureVisibleTabApiHost)
+        : undefined,
 );
 
 /** 生产环境单例；组合根允许覆盖它，以便能力测试获得确定结果。 */

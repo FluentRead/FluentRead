@@ -112,6 +112,8 @@ export async function checkEcosystemMatrix({
     // 3. Live source checks across all 10 targets
     const zoteroManifest = await readJson(root, 'integrations/zotero/manifest.json');
     const zoteroPackageSource = await readText(root, 'integrations/zotero/package.mjs');
+    const zoteroViteConfigSource = await readText(root, 'integrations/zotero/vite.config.ts');
+    const zoteroUpdatesSource = await readText(root, 'integrations/zotero/updates.json').catch(() => '');
     const obsidianManifest = await readJson(root, 'integrations/obsidian/manifest.json');
     const obsidianVersions = await readJson(root, 'integrations/obsidian/versions.json');
     const wxtHelpersSource = await readText(root, 'scripts/testing/wxt-manifest-helpers.ts');
@@ -119,6 +121,7 @@ export async function checkEcosystemMatrix({
     const thunderbirdSource = await readText(root, 'scripts/thunderbird/package.mjs');
     const safariPackageSource = await readText(root, 'scripts/safari/package.mjs');
     const userscriptMetadataSource = await readText(root, 'userscript/metadata.ts');
+    const greasyforkVerifierSource = await readText(root, 'scripts/verify-userscript-greasyfork-build.mjs');
 
     const versionSources = new Map([
         ['package.json', pkg],
@@ -203,6 +206,11 @@ export async function checkEcosystemMatrix({
     }
     assert(userscriptMetadataSource.includes('https://github.com/FluentRead/FluentRead'),
         'userscript/metadata.ts must reference FluentRead/FluentRead');
+    const maxBytesMatch = /bytes\s*<=\s*([0-9_]+)/u.exec(greasyforkVerifierSource);
+    assert(maxBytesMatch, 'scripts/verify-userscript-greasyfork-build.mjs missing Greasy Fork maxSourceBytes budget');
+    const verifierMaxBytes = Number(maxBytesMatch[1].replaceAll('_', ''));
+    assert(matrix.targets['userscript-greasyfork'].minHost.maxSourceBytes === verifierMaxBytes,
+        `Greasy Fork maxSourceBytes drift: matrix=${matrix.targets['userscript-greasyfork'].minHost.maxSourceBytes}, verifier=${verifierMaxBytes}`);
 
     // Zotero
     assert(matrix.targets.zotero.manifestVersion === zoteroManifest.manifest_version,
@@ -213,8 +221,11 @@ export async function checkEcosystemMatrix({
         `Zotero strict_min_version drift: matrix=${matrix.targets.zotero.minHost.zotero}, manifest=${zoteroManifest.applications?.zotero?.strict_min_version}`);
     assert(matrix.targets.zotero.minHost.zoteroMax === zoteroManifest.applications?.zotero?.strict_max_version,
         `Zotero strict_max_version drift: matrix=${matrix.targets.zotero.minHost.zoteroMax}, manifest=${zoteroManifest.applications?.zotero?.strict_max_version}`);
-    assert(!JSON.stringify(zoteroManifest).includes('Bistutu/FluentRead') && !zoteroPackageSource.includes('Bistutu/FluentRead'),
-        'Zotero manifest or packager still references stale Bistutu/FluentRead URL');
+    assert(!JSON.stringify(zoteroManifest).includes('Bistutu/FluentRead')
+        && !zoteroPackageSource.includes('Bistutu/FluentRead')
+        && !zoteroViteConfigSource.includes('Bistutu/FluentRead')
+        && !zoteroUpdatesSource.includes('Bistutu/FluentRead'),
+    'Zotero manifest, packager, vite config or updates.json still references stale Bistutu/FluentRead URL');
 
     // Obsidian
     assert(matrix.targets.obsidian.identity === obsidianManifest.id,
@@ -240,10 +251,12 @@ export async function checkEcosystemMatrix({
         ['driveSync', async (entry) => {
             const src = await readText(root, entry.source);
             assert(src.includes(`format: '${entry.format}'`), `Protocol driveSync format drift: ${entry.format}`);
-            for (const ver of entry.versions) {
-                assert(new RegExp(`format:\\s*'${entry.format}',\\s*version:\\s*${ver}\\b`, 'u').test(src),
-                    `Protocol driveSync version ${ver} not found in ${entry.source}`);
-            }
+            const escapedFormat = entry.format.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+            const matches = [...src.matchAll(new RegExp(`format:\\s*'${escapedFormat}',\\s*version:\\s*(\\d+)\\b`, 'gu'))];
+            const actualVersions = [...new Set(matches.map(m => Number(m[1])))].sort((a, b) => a - b);
+            const expectedVersions = [...new Set(entry.versions)].sort((a, b) => a - b);
+            assert(JSON.stringify(actualVersions) === JSON.stringify(expectedVersions),
+                `Protocol driveSync versions drift: matrix=${JSON.stringify(expectedVersions)}, source=${JSON.stringify(actualVersions)}`);
         }],
         ['learningSync', async (entry) => {
             const src = await readText(root, entry.source);

@@ -23,7 +23,7 @@ const validId = (value: unknown): value is number => typeof value === 'number' &
 
 /** 原文只去掉首尾空白；不猜测排版连字符或改写段落，以菜单原文为准。 */
 export function createNativePdfSelectionBridge(dependencies: NativePdfSelectionDependencies) {
-    interface Ticket {input: NativePdfSelectionInput | null; expiresAt: number; wallExpiresAt: number; ready: Promise<boolean>; cancel(): void; timer?: ReturnType<typeof setTimeout>; target?: {windowId: number; tabId?: number};}
+    interface Ticket {input: NativePdfSelectionInput | null; expiresAt: number; wallExpiresAt: number; ready: Promise<boolean>; cancel(): void; timer?: ReturnType<typeof setTimeout>; target?: {windowId?: number; tabId?: number};}
     const tickets = new Map<string, Ticket>();
     let unfinishedCreations = 0;
     const page = dependencies.resultUrl.split(/[?#]/u)[0];
@@ -62,9 +62,12 @@ export function createNativePdfSelectionBridge(dependencies: NativePdfSelectionD
                 try {return await dependencies.openWindow({url: `${page}#${new URLSearchParams({token})}`, type: 'popup', width: 520, height: 680});}
                 finally {unfinishedCreations -= 1;}
             }).then(window => {
-                if (!window || !validId(window.id)) return false;
+                if (!window) return false;
                 const firstTab = window.tabs?.[0];
-                ticket.target = {windowId: window.id, ...(validId(firstTab?.id) ? {tabId: firstTab.id} : {})};
+                const windowId = validId(window.id) ? window.id : undefined;
+                const tabId = validId(firstTab?.id) ? firstTab.id : undefined;
+                if (windowId === undefined && tabId === undefined) return false;
+                ticket.target = {...(windowId !== undefined ? {windowId} : {}), ...(tabId !== undefined ? {tabId} : {})};
                 if (tickets.get(token) !== ticket || expired(ticket)) return false;
                 return true;
             }).catch(() => false);
@@ -81,7 +84,8 @@ export function createNativePdfSelectionBridge(dependencies: NativePdfSelectionD
             if (!await ticket.ready || tickets.get(token as string) !== ticket) return null;
             if (expired(ticket)) {discard(token as string, ticket); return null;}
             const target = ticket.target!;
-            if (sender.tab?.windowId !== target.windowId || (target.tabId !== undefined && sender.tab.id !== target.tabId)) return null;
+            if ((target.windowId !== undefined && sender.tab?.windowId !== target.windowId)
+                || (target.tabId !== undefined && sender.tab?.id !== target.tabId)) return null;
             const input = ticket.input!;
             tickets.delete(token as string); clearTimeout(ticket.timer); ticket.input = null; ticket.cancel();
             return {...input};

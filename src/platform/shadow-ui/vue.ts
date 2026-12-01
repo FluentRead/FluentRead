@@ -51,17 +51,23 @@ let sharedTokensSheetCtor: typeof CSSStyleSheet | null = null;
 function attachSharedTokensSheet(shadow: ShadowRoot | undefined): void {
   if (!shadow) return;
   if ('adoptedStyleSheets' in shadow) {
-    if (!sharedTokensSheet || sharedTokensSheetCtor !== CSSStyleSheet) {
-      sharedTokensSheet = new CSSStyleSheet();
-      sharedTokensSheet.replaceSync(LAYERED_SHADOW_TOKENS_CSS);
-      sharedTokensSheetCtor = CSSStyleSheet;
+    try {
+      if (!sharedTokensSheet || sharedTokensSheetCtor !== CSSStyleSheet) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(LAYERED_SHADOW_TOKENS_CSS);
+        sharedTokensSheet = sheet;
+        sharedTokensSheetCtor = CSSStyleSheet;
+      }
+      shadow.adoptedStyleSheets = [sharedTokensSheet, ...shadow.adoptedStyleSheets];
+      return;
+    } catch {
+      sharedTokensSheet = null;
+      sharedTokensSheetCtor = null;
     }
-    shadow.adoptedStyleSheets = [sharedTokensSheet, ...shadow.adoptedStyleSheets];
-    return;
   }
   const style = document.createElement('style');
   style.textContent = LAYERED_SHADOW_TOKENS_CSS;
-  (shadow as ParentNode).prepend(style);
+  (shadow as ParentNode).append(style);
 }
 
 /**
@@ -142,9 +148,8 @@ export async function createVueShadowUi(
     ui.remove();
     throw new DOMException('扩展上下文已失效', 'AbortError');
   }
-  if (useConstructableTokens) attachSharedTokensSheet(ui.shadow);
-
   try {
+    if (useConstructableTokens) attachSharedTokensSheet(ui.shadow);
     ui.shadowHost.id = options.hostId;
     ui.shadowHost.setAttribute('data-fluent-read-ui', options.name);
     if (options.viewport) ui.shadowHost.setAttribute('data-fluent-read-viewport-ui', 'true');

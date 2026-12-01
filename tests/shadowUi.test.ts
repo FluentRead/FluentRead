@@ -310,16 +310,46 @@ describe('Vue Shadow UI 平台适配器', () => {
     expect(optionsB.css).not.toContain('--fr-color-brand: #ef4776;');
     expect(optionsB.css).toContain('position:fixed!important;');
 
-    // 当全局存在 CSSStyleSheet 但 shadow 缺少 adoptedStyleSheets 时，降级为前置 <style> 注入
+    // 当全局存在 CSSStyleSheet 但 shadow 缺少 adoptedStyleSheets 时，降级为追加 <style> 注入（保持在 WXT @layer fr-f,fr-t 声明之后）
     const {document} = parseHTML('<html><head></head><body></body></html>');
     vi.stubGlobal('document', document);
-    const prepend = vi.fn();
+    const existingWxtStyle = document.createElement('style');
+    existingWxtStyle.textContent = '@layer fr-f,fr-t;@layer fr-f{}';
+    const fallbackShadow = document.createElement('div');
+    fallbackShadow.append(existingWxtStyle);
+    const appendSpy = vi.spyOn(fallbackShadow, 'append');
     mocks.createShadowRootUi
-      .mockResolvedValueOnce({...shadowUi().ui, shadow: {prepend}})
+      .mockResolvedValueOnce({...shadowUi().ui, shadow: fallbackShadow})
       .mockResolvedValueOnce({...shadowUi().ui, shadow: undefined});
     await createVueShadowUi({} as never, {name: 'fallback-style', hostId: 'fallback-style', component: {}});
-    expect(prepend).toHaveBeenCalledOnce();
-    expect(prepend.mock.calls[0][0].textContent).toContain('--fr-color-brand: #ef4776;');
+    expect(appendSpy).toHaveBeenCalledOnce();
+    expect(fallbackShadow.children).toHaveLength(2);
+    expect(fallbackShadow.children[0]).toBe(existingWxtStyle);
+    expect(fallbackShadow.children[1].textContent).toContain('@layer fr-t{');
+    expect(fallbackShadow.children[1].textContent).toContain('--fr-color-brand: #ef4776;');
     await createVueShadowUi({} as never, {name: 'no-shadow', hostId: 'no-shadow', component: {}});
+
+    // adoptedStyleSheets 写入抛错时重置共享表并优雅降级为追加 <style>，仍成功挂载
+    const throwingShadow = document.createElement('div');
+    Object.defineProperty(throwingShadow, 'adoptedStyleSheets', {
+      configurable: true,
+      get: () => [],
+      set: () => { throw new TypeError('read-only adoptedStyleSheets'); },
+    });
+    const throwingFixture = shadowUi();
+    mocks.createShadowRootUi.mockResolvedValueOnce({...throwingFixture.ui, shadow: throwingShadow});
+    await createVueShadowUi({} as never, {name: 'throw-adopt', hostId: 'throw-adopt', component: {}});
+    expect(throwingFixture.ui.mount).toHaveBeenCalledOnce();
+    expect(throwingShadow.lastElementChild?.textContent).toContain('@layer fr-t{');
+
+    // attachSharedTokensSheet 最终降级也抛错时，必须在 try/catch 中清理 ui.remove() 再抛出
+    const brokenShadow = {
+      append: () => { throw new Error('shadow append failed'); },
+    };
+    const brokenFixture = shadowUi();
+    mocks.createShadowRootUi.mockResolvedValueOnce({...brokenFixture.ui, shadow: brokenShadow});
+    await expect(createVueShadowUi({} as never, {name: 'broken-shadow', hostId: 'broken-shadow', component: {}}))
+      .rejects.toThrow('shadow append failed');
+    expect(brokenFixture.ui.remove).toHaveBeenCalledOnce();
   });
 });

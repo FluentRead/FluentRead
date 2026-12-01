@@ -40,18 +40,30 @@ export function mirrorPageStyles(document: Document, shadow: ShadowRoot): () => 
     let disposed = false;
     let scheduled = false;
     const sync = () => {
-        const originals = new Set(Array.from(document.head.querySelectorAll('link[rel="stylesheet"],style')));
+        const orderedOriginals = Array.from(document.head.querySelectorAll('link[rel="stylesheet"],style'));
+        const originals = new Set(orderedOriginals);
         for (const [original, entry] of copies) {
             if (!originals.has(original)) {entry.copy.remove(); copies.delete(original);}
         }
-        for (const original of originals) {
+        let nextAnchor: Element | null = null;
+        for (let index = orderedOriginals.length - 1; index >= 0; index -= 1) {
+            const original = orderedOriginals[index]!;
             const signature = styleNodeSignature(original);
             const previous = copies.get(original);
-            if (previous && previous.signature === signature) continue;
-            previous?.copy.remove();
+            if (previous && previous.signature === signature) {
+                nextAnchor = previous.copy;
+                continue;
+            }
             const copy = original.cloneNode(true) as Element;
+            if (previous) {
+                previous.copy.replaceWith(copy);
+            } else if (nextAnchor) {
+                shadow.insertBefore(copy, nextAnchor);
+            } else {
+                shadow.append(copy);
+            }
             copies.set(original, {copy, signature});
-            shadow.append(copy);
+            nextAnchor = copy;
         }
     };
     const scheduleSync = () => {

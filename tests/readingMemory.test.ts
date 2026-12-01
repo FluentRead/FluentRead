@@ -1457,6 +1457,58 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         });
         disposeBili();
         expect(onMsgListeners).toHaveLength(0);
+
+        // HIGH #2: unsubscribed callers never poison/read stale misses, and unmount->remount clears miss cache
+        const missLookup = vi.fn<typeof resolvePersonalCorrection>(async () => ({exact: undefined, suggestions: [], conflicts: []}));
+        const missTranslate = vi.fn(async (text: string) => `MT:${text}`);
+        const missPorts = {
+            getHref: () => 'https://www.youtube.com/watch?v=abcdefghijk',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => [],
+            translate: missTranslate,
+            resolveCorrection: missLookup,
+        };
+        // Without an active subscriber, repeated misses always query lookup
+        expect(await translateVideoSubtitleWithMemory('Unsubscribed cue', undefined, 'en', missPorts)).toBe('MT:Unsubscribed cue');
+        expect(await translateVideoSubtitleWithMemory('Unsubscribed cue', undefined, 'en', missPorts)).toBe('MT:Unsubscribed cue');
+        expect(missLookup).toHaveBeenCalledTimes(2);
+
+        // With an active subscriber, miss is cached; unsubscribe clears cache and is idempotent
+        let fireChange: (() => void) | null = null;
+        const innerUnsub = vi.fn();
+        const unsub1 = subscribeVideoReadingMemoryChanges(() => undefined, listener => {
+            fireChange = listener;
+            return innerUnsub;
+        }, false);
+        missLookup.mockClear();
+        expect(await translateVideoSubtitleWithMemory('Subscribed cue', undefined, 'en', missPorts)).toBe('MT:Subscribed cue');
+        expect(await translateVideoSubtitleWithMemory('Subscribed cue', undefined, 'en', missPorts)).toBe('MT:Subscribed cue');
+        expect(missLookup).toHaveBeenCalledTimes(1);
+        expect(fireChange).toBeTypeOf('function');
+
+        // Unmount -> remount clears stale misses so new corrections are immediately visible
+        unsub1();
+        unsub1(); // idempotent double-unsubscribe must not underflow activeMissSubscribers
+        expect(innerUnsub).toHaveBeenCalledTimes(1);
+        const unsub2 = subscribeVideoReadingMemoryChanges(() => undefined, () => () => undefined, false);
+        missLookup.mockResolvedValueOnce({
+            exact: {
+                id: '33333333-3333-4333-8333-333333333333',
+                scope: {kind: 'material', id: createVideoMaterialId('https://www.youtube.com/watch?v=abcdefghijk'), label: 'YT'},
+                source: 'Subscribed cue',
+                translation: '重新挂载后的新校订',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+                revision: 2,
+            },
+            suggestions: [],
+            conflicts: [],
+        });
+        expect(await translateVideoSubtitleWithMemory('Subscribed cue', undefined, 'en', missPorts)).toBe('重新挂载后的新校订');
+        unsub2();
+
         vi.unstubAllGlobals();
     });
 });

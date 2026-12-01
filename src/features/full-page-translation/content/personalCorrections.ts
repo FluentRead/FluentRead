@@ -309,7 +309,8 @@ export async function refreshVisiblePersonalCorrections(): Promise<void> {
     if (!isPersonalCorrectionEnabled()) {disableVisiblePersonalCorrections(); return;}
     const revision = ++refreshRevision;
     invalidateStalePersonalCorrectionContexts();
-    const candidates = [...correctionOwners()].filter(({node, state, snapshot}) => currentPair(node, state, snapshot));
+    const candidates = [...correctionOwners()].filter(({node, state, snapshot}) =>
+        snapshot.query.source.length <= 20000 && currentPair(node, state, snapshot));
     for (let offset = 0; offset < candidates.length; offset += PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT) {
         const chunk = candidates.slice(offset, offset + PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT);
         let matches;

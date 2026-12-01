@@ -302,6 +302,21 @@ describe('个人校订的网页所有权端口', () => {
         expect(state.bilingualReplay.personalCorrectionId).toBeUndefined();
         await refreshVisiblePersonalCorrections(); expect(fixture.restore).not.toHaveBeenCalled();
         const reused = pair(false, 'saved'); await refreshVisiblePersonalCorrections(); expect(fixture.restore).toHaveBeenCalledWith(reused.node);
+        // Oversized (>20000 chars) query is skipped before lookupBatch so sibling valid blocks still refresh
+        const validBlock = pair(true, 'saved');
+        const hugeNode = document.createElement('p');
+        hugeNode.innerHTML = 'x<span class="fluent-read-bilingual-content">旧</span>';
+        document.body.appendChild(hugeNode);
+        const hugeState = {bilingualContent: hugeNode.querySelector('.fluent-read-bilingual-content'), bilingualReplay: {sources: ['x'], translations: ['旧'], personalCorrectionId: 'huge'}};
+        fixture.states.set(hugeNode, hugeState);
+        registerPersonalCorrectionResult(hugeNode, hugeState as any, {query: {...query, source: 'x'.repeat(20001)}, recordId: 'huge'});
+        fixture.lookup.mockClear();
+        fixture.lookup.mockResolvedValueOnce({exact: {id: 'updated-valid', translation: '有效块刷新'}});
+        await refreshVisiblePersonalCorrections();
+        expect(validBlock.state.bilingualReplay.translations).toEqual(['有效块刷新']);
+        expect(fixture.lookup).toHaveBeenCalledTimes(1);
+        fixture.states.delete(hugeNode);
+        hugeNode.remove();
         fixture.lookup.mockRejectedValueOnce(Error('unavailable')); await refreshVisiblePersonalCorrections();
         fixture.states = new Map(); await refreshVisiblePersonalCorrections();
         const unattached = document.createElement('span'); unattached.className = 'fluent-read-bilingual-content';

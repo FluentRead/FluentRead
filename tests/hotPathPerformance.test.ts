@@ -582,6 +582,20 @@ describe('hot path runtime performance & parity regressions', () => {
         expect(step.value.occurrences).toEqual([]);
         expect(styledElements.length).toBe(beforeDetached);
 
+        // scopeRoot inside an open ShadowRoot returns that ShadowRoot in scan.roots for highlight styling
+        const shadowHost = document.createElement('div');
+        document.body.appendChild(shadowHost);
+        const openShadow = shadowHost.attachShadow({mode: 'open'});
+        const shadowArticle = document.createElement('article');
+        const shadowPara = document.createElement('p');
+        shadowPara.textContent = 'Target phrase inside shadow root.';
+        shadowArticle.appendChild(shadowPara);
+        openShadow.appendChild(shadowArticle);
+        const shadowWork = scanReadingExpressionsWork(document, [entry], createExpressionIndex([entry]), undefined, shadowArticle);
+        let shadowStep = shadowWork.next();
+        while (!shadowStep.done) shadowStep = shadowWork.next();
+        expect(shadowStep.value.roots).toContain(openShadow);
+
         scanner.dispose();
     });
 
@@ -634,11 +648,12 @@ describe('hot path runtime performance & parity regressions', () => {
         expect(elapsedMs).toBeLessThan(2000);
     });
 
-    it('shadowStyles ignores head <title>/<meta> mutations, coalesces style bursts via microtask, and avoids isEqualNode', async () => {
+    it('shadowStyles ignores head <title>/<meta> mutations, preserves cascade order on mutations/insertions, and avoids isEqualNode', async () => {
         const {document} = parseHTML('<html><head><style>.a{color:red}</style><link rel="stylesheet" href="/app.css"></head><body></body></html>');
         const head = document.head;
         const shadowRoot = document.createElement('div') as unknown as ShadowRoot;
         const appendSpy = vi.spyOn(shadowRoot, 'append');
+        const insertBeforeSpy = vi.spyOn(shadowRoot, 'insertBefore');
         const isEqualNodeSpy = vi.fn(() => true);
         for (const el of head.querySelectorAll('style,link')) {
             (el as unknown as {isEqualNode: () => boolean}).isEqualNode = isEqualNodeSpy;
@@ -653,8 +668,10 @@ describe('hot path runtime performance & parity regressions', () => {
         vi.stubGlobal('MutationObserver', FakeMutationObserver);
 
         const stop = mirrorPageStyles(document, shadowRoot);
-        expect(appendSpy).toHaveBeenCalledTimes(2);
+        expect(Array.from(shadowRoot.children).map(el => el.tagName)).toEqual(['STYLE', 'LINK']);
+        expect(shadowRoot.children[0]!.textContent).toBe('.a{color:red}');
         appendSpy.mockClear();
+        insertBeforeSpy.mockClear();
 
         const recordOf = (partial: Record<string, unknown>) => partial as unknown as MutationRecord;
         // <title> and <meta> mutations trigger 0 style syncs
@@ -670,34 +687,49 @@ describe('hot path runtime performance & parity regressions', () => {
         ], {} as MutationObserver);
         await Promise.resolve();
         expect(appendSpy).not.toHaveBeenCalled();
+        expect(insertBeforeSpy).not.toHaveBeenCalled();
 
-        // Burst of <style> & <link> mutations coalesces into a single microtask sync
-        const newStyle = document.createElement('style');
-        newStyle.textContent = '.b{color:blue}';
-        head.append(newStyle);
+        // Burst of <style> & <link> mutations coalesces into a single microtask sync & keeps exact order
+        const firstStyle = head.querySelector('style')!;
         const existingLink = head.querySelector('link')!;
+        const midStyle = document.createElement('style');
+        midStyle.textContent = '.mid{color:purple}';
+        head.insertBefore(midStyle, existingLink);
+        const tailStyle = document.createElement('style');
+        tailStyle.textContent = '.b{color:blue}';
+        head.append(tailStyle);
         existingLink.setAttribute('media', 'screen');
         observerCallback([
-            recordOf({type: 'childList', target: head, addedNodes: [newStyle], removedNodes: []}),
+            recordOf({type: 'childList', target: head, addedNodes: [midStyle, tailStyle], removedNodes: []}),
         ], {} as MutationObserver);
         observerCallback([
             recordOf({type: 'attributes', target: existingLink, addedNodes: [], removedNodes: []}),
         ], {} as MutationObserver);
         await Promise.resolve();
-        expect(appendSpy).toHaveBeenCalledTimes(2); // newStyle + updated existingLink (unchanged .a skipped!)
+        expect(Array.from(shadowRoot.children).map(el => el.tagName === 'STYLE' ? el.textContent : el.getAttribute('media'))).toEqual([
+            '.a{color:red}',
+            '.mid{color:purple}',
+            'screen',
+            '.b{color:blue}',
+        ]);
         expect(isEqualNodeSpy).not.toHaveBeenCalled();
 
-        // Removed <style> and characterData mutation inside <style> both sync properly
+        // Mutating styleA in place via replaceWith preserves [styleA, midStyle, link] cascade order!
         appendSpy.mockClear();
-        const firstStyle = head.querySelector('style')!;
+        insertBeforeSpy.mockClear();
         firstStyle.textContent = '.a{color:green}';
-        newStyle.remove();
+        tailStyle.remove();
         observerCallback([
-            recordOf({type: 'childList', target: head, addedNodes: [], removedNodes: [newStyle]}),
+            recordOf({type: 'childList', target: head, addedNodes: [], removedNodes: [tailStyle]}),
             recordOf({type: 'characterData', target: firstStyle.firstChild!, addedNodes: [], removedNodes: []}),
         ], {} as MutationObserver);
         await Promise.resolve();
-        expect(appendSpy).toHaveBeenCalledTimes(1);
+        expect(Array.from(shadowRoot.children).map(el => el.tagName === 'STYLE' ? el.textContent : el.getAttribute('media'))).toEqual([
+            '.a{color:green}',
+            '.mid{color:purple}',
+            'screen',
+        ]);
+        expect(appendSpy).not.toHaveBeenCalled();
 
         // Child mutation directly inside <style> and disposal before microtask cancels cleanly
         appendSpy.mockClear();

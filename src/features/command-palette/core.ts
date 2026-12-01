@@ -56,6 +56,7 @@ export interface CommandCatalogContext {
     readonly floatingBallEnabled: boolean;
     readonly smartHighlightEnabled: boolean;
     readonly writingAssistantEnabled: boolean;
+    readonly canSectionTranslate?: boolean;
     readonly canAreaTranslate: boolean;
     readonly canOpenSidepanel: boolean;
     readonly canOpenDocument: boolean;
@@ -281,6 +282,7 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             description: t('commandPalette.action.sectionTranslationDesc'),
             keywords: ['局部翻译', '区域翻译', '选区翻译', 'jubufanyi', 'quyu', 'section', 'region', 'partial'],
             shortcut: context.shortcuts?.section,
+            available: context.canSectionTranslate !== false,
         },
         {
             id: 'start-area-translation',

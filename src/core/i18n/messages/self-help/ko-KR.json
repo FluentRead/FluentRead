@@ -80,5 +80,6 @@
   "diagnostics.ui.service-action": "서비스 확인",
   "diagnostics.ui.site-action": "범위 확인",
   "diagnostics.ui.close-details": "세부 정보 닫기",
-  "diagnostics.ui.dismiss-notice": "알림 숨기기"
+  "diagnostics.ui.dismiss-notice": "알림 숨기기",
+  "diagnostics.thunderbird.openEmailFirst": "먼저 이메일을 연 다음 번역을 다시 시도하세요."
 }

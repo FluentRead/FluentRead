@@ -4,35 +4,41 @@ import type {AttachmentSource} from '../integrations/zotero/contracts';
 import {defaultSettings} from '../integrations/zotero/settings';
 
 const ports = vi.hoisted(() => ({parse: vi.fn(), download: vi.fn(), acquire: vi.fn(), release: vi.fn(), resources: vi.fn(), font: vi.fn(),
-    translate: vi.fn(), selection: vi.fn(), rasterize: vi.fn(), reading: vi.fn()}));
+    translate: vi.fn(), selection: vi.fn(), rasterize: vi.fn(), reading: vi.fn(), pdfLoad: vi.fn()}));
 vi.mock('../src/features/document-translation/services/binary', () => ({parseDocumentFile: ports.parse, createDocumentDownload: ports.download}));
 vi.mock('../src/features/document-translation/services/pdfResources', () => ({configurePdfResources: ports.resources}));
 vi.mock('../src/features/document-translation/services/pdfReadingFont', () => ({createPdfReadingFontLoader: ports.font}));
 vi.mock('../src/features/document-translation/ui/pdfPreview', () => ({acquirePdfDocument: ports.acquire, rasterizePdfTranslationPage: ports.rasterize,
     rasterizePdfReadingPages: ports.reading, releasePdfDocument: ports.release}));
 vi.mock('../integrations/zotero/translation', () => ({createZoteroTranslator: () => ({segments: ports.translate, selection: ports.selection})}));
+vi.mock('pdf-lib', () => {
+    class EncryptedPDFError extends Error {
+        constructor() {super('Input document to `PDFDocument.load` is encrypted.');}
+    }
+    return {PDFDocument: {load: ports.pdfLoad}, EncryptedPDFError};
+});
 import {createZoteroEngine} from '../integrations/zotero/engine';
 
 const pdf = (): ParsedDocument => ({fileName: 'paper.pdf', format: 'pdf', label: 'PDF', parts: [], segments: [{id: 0, source: 'Paper'}],
     binary: {kind: 'pdf', bytes: new Uint8Array([1]), pages: []}});
-const source = (): AttachmentSource => ({id: 1, libraryID: 1, key: 'PAPERKEY', title: 'Paper', fileName: 'paper.pdf',
-    bytes: new TextEncoder().encode('%PDF-fixture'), fingerprint: 'hash'});
-beforeEach(() => {vi.clearAllMocks(); ports.parse.mockResolvedValue(pdf()); ports.font.mockReturnValue(async () => new Uint8Array([7]));});
+const source = (extra: Partial<AttachmentSource> = {}): AttachmentSource => ({id: 1, libraryID: 1, key: 'PAPERKEY', title: 'Paper', fileName: 'paper.pdf',
+    bytes: new TextEncoder().encode('%PDF-fixture'), fingerprint: 'hash', ...extra});
+beforeEach(() => {vi.clearAllMocks(); ports.parse.mockResolvedValue(pdf()); ports.font.mockReturnValue(async () => new Uint8Array([7])); ports.pdfLoad.mockResolvedValue({});});
 afterEach(() => vi.restoreAllMocks());
 describe('Zotero document engine composition', () => {
-    it('configures packaged Gecko PDF resources and copies source bytes at the parse boundary', async () => {
-        const engine = createZoteroEngine(); const input = source(), progress = vi.fn();
+    it('configures packaged Gecko PDF resources, normalizes .pdf extension, and copies source bytes at the parse boundary', async () => {
+        const engine = createZoteroEngine(); const input = source({fileName: 'arXiv_2401_12345'}), progress = vi.fn();
         await engine.parse(input, new AbortController().signal, progress);
         expect(ports.resources).toHaveBeenCalledWith({assetRoot: 'chrome://fluentread/content/pdfjs', workerUrl: 'chrome://fluentread/content/pdfjs/pdf.worker.min.mjs'});
         const [file, options] = ports.parse.mock.calls[0];
-        expect(file.name).toBe('paper.pdf'); expect(file.size).toBe(input.bytes.byteLength);
+        expect(file.name).toBe('arXiv_2401_12345.pdf'); expect(file.size).toBe(input.bytes.byteLength);
         const bytes = new Uint8Array(await file.arrayBuffer());
         expect(bytes).toEqual(input.bytes); expect(bytes).not.toBe(input.bytes);
         expect(await file.text()).toBe('%PDF-fixture');
         options.onPdfProgress({completed: 2, total: 4});
         expect(progress).toHaveBeenLastCalledWith({phase: '正在解析 PDF', completed: 2, total: 4});
     });
-    it('does not silently produce incomplete results for a scanned or empty PDF', async () => {
+    it('rejects fully scanned or empty PDFs, while allowing mixed PDFs with scanned pages and reporting a warning phase', async () => {
         const engine = createZoteroEngine(); const parsed = pdf();
         parsed.segments = [];
         ports.parse.mockResolvedValueOnce(parsed);
@@ -40,6 +46,29 @@ describe('Zotero document engine composition', () => {
         ports.parse.mockResolvedValueOnce({...pdf(), binary: {kind: 'pdf', bytes: new Uint8Array([1]), pages: [{pageNumber: 1, width: 10, height: 10,
             segmentIndexes: [], blocks: [], scanned: true}]}});
         await expect(engine.parse(source(), new AbortController().signal, vi.fn())).rejects.toThrow('扫描页');
+
+        const mixed: ParsedDocument = {
+            ...pdf(),
+            binary: {
+                kind: 'pdf',
+                bytes: new Uint8Array([1]),
+                pages: [
+                    {pageNumber: 1, width: 10, height: 10, segmentIndexes: [0], blocks: [], scanned: false},
+                    {pageNumber: 2, width: 10, height: 10, segmentIndexes: [], blocks: [], scanned: true},
+                ],
+            },
+        };
+        ports.parse.mockResolvedValueOnce(mixed);
+        const progress = vi.fn();
+        expect(await engine.parse(source(), new AbortController().signal, progress)).toBe(mixed);
+        expect(progress).toHaveBeenLastCalledWith({phase: '包含 1 页纯图/扫描页，已保留原页'});
+    });
+    it('fails fast during parse preflight on owner-encrypted PDFs before translating', async () => {
+        const {EncryptedPDFError} = await import('pdf-lib');
+        ports.pdfLoad.mockRejectedValueOnce(new EncryptedPDFError());
+        const encrypted = source({bytes: new TextEncoder().encode('%PDF-1.7 trailer << /Encrypt 5 0 R >>')});
+        await expect(createZoteroEngine().parse(encrypted, new AbortController().signal, vi.fn())).rejects.toThrow('加密保护');
+        expect(ports.parse).not.toHaveBeenCalled();
     });
     it('passes checkpoints and immediate segment progress into the existing document translator', async () => {
         const engine = createZoteroEngine(); const segment = vi.fn(), progress = vi.fn();
@@ -60,17 +89,24 @@ describe('Zotero document engine composition', () => {
         ports.download.mockImplementation(async (_document, _translations, _mode, options) => {
             expect(options.pdfPageRasterizer).toBe(ports.rasterize);
             expect(options.pdfReadingRasterizer).toBe(ports.reading);
+            expect(options.pdfPresentation).toBe('readable');
             options.onPdfProgress({phase: 'rendering', completedPages: 1, totalPages: 2});
             options.onPdfProgress({phase: 'saving', completedPages: 2, totalPages: 2});
             if (phase === 'failure') throw new Error('render failed');
             if (phase === 'cancel') controller.abort(new Error('canceled export'));
             return {data: new Uint8Array([3])};
         });
-        const work = createZoteroEngine().export(pdf(), ['论文'], defaultSettings, controller.signal, progress);
+        const work = createZoteroEngine().export(pdf(), ['论文'], {...defaultSettings, pdfPresentation: 'readable'}, controller.signal, progress);
         if (phase === 'success') expect(await work).toEqual(new Uint8Array([3]));
         else await expect(work).rejects.toThrow(phase === 'failure' ? 'render failed' : 'canceled export');
         expect(release).toHaveBeenCalledOnce();
         expect(progress).toHaveBeenCalledWith({phase: '正在保存 PDF', completed: 2, total: 2});
+    });
+    it('supports English locale phases and errors', async () => {
+        const engine = createZoteroEngine({locale: 'en-US'});
+        const progress = vi.fn();
+        await engine.parse(source(), new AbortController().signal, progress);
+        expect(progress).toHaveBeenCalledWith({phase: 'Parsing PDF'});
     });
     it('supports injected font resources, releases documents, and delegates selected text', async () => {
         const font = vi.fn(); const engine = createZoteroEngine({pdfFontLoader: font}); const parsed = pdf();

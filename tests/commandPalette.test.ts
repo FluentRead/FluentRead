@@ -1032,6 +1032,17 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
 
         const userscriptFeature = createCommandPaletteContentFeature({isInvalid: false} as any, config, {browser: 'userscript', areaTranslation: false} as any);
         expect(userscriptFeature.isEnabled()).toBe(false);
+
+        config.sectionTranslationHotkeyEnabled = true;
+        const thunderbirdFeature = createCommandPaletteContentFeature({isInvalid: false} as any, config, {browser: 'thunderbird', areaTranslation: false} as any);
+        expect(thunderbirdFeature.isEnabled()).toBe(true);
+        thunderbirdFeature.mount({} as any);
+        await runtime.openCommandPalette();
+        expect(openedPayload.commands.find((c: any) => c.id === 'start-section-translation')?.available).toBe(false);
+        expect(openedPayload.commands.find((c: any) => c.id === 'start-section-translation')?.shortcut).toBeUndefined();
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-sidepanel')?.available).toBe(false);
+        expect(openedPayload.commands.find((c: any) => c.id === 'open-document-translation')?.available).toBe(false);
+        thunderbirdFeature.unmount!();
     });
 
     it('真实 createConfigApplication 集成：命令面板三项配置开关持久化并触发 subscribeConfig', async () => {

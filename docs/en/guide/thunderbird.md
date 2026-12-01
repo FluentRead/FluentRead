@@ -1,20 +1,31 @@
 # Translate email in Thunderbird
 
-FluentRead has a separate Thunderbird add-on for messages you are reading. Its settings are separate from the Firefox extension.
+FluentRead ships a dedicated Thunderbird MailExtension (for Thunderbird 140 ESR and later) that translates both HTML and plain-text email bodies you are reading. It uses its own add-on ID and stores settings separately from the Firefox extension.
 
 <GuideVisual kind="email" en />
 
-## Build and install
+## Download and install
 
-1. Run `pnpm build:thunderbird` in the FluentRead source directory. The package is `.output/fluent-read-<version>-thunderbird.xpi`.
-2. In Thunderbird 140 or later, open **Add-ons and Themes**, choose **Install Add-on From File**, and select the XPI.
-3. Open FluentRead on the main toolbar to choose a service, languages, and display mode.
+### Option 1: Install the prebuilt XPI (recommended)
 
-## Read email
+1. Download `fluent-read-<version>-thunderbird.xpi` from the GitHub Releases page.
+2. In Thunderbird 140 ESR or later, open **Add-ons and Themes**, open the gear menu, choose **Install Add-on From File**, and select the downloaded XPI.
+3. Click the FluentRead button on the main toolbar to configure your translation service, languages, and display mode.
 
-Open a message and choose **Translate / Restore current message** on its toolbar. Reopen messages that were already open during installation to show the controls. Global automatic translation also applies to newly opened messages.
+### Option 2: Build and verify from source
 
-Translation sends the message text to your selected service, so choose a suitable service for private mail. The add-on handles displayed message bodies, not compose windows. Image OCR, area translation, and local speech playback are currently unavailable.
+1. Run `pnpm build:thunderbird` in the FluentRead source directory to build `.output/fluent-read-<version>-thunderbird.xpi`.
+2. Run `pnpm verify:thunderbird` to verify the manifest, required runtime assets, and byte-for-byte XPI parity.
+3. Install the generated XPI in Thunderbird 140+ via **Install Add-on From File**.
+
+## Reading and translating email
+
+- **One-click translate and restore**: Open any message and click **FluentRead** (Translate / Restore current message) on the message display toolbar to toggle between original and translated views. The button badge reflects live progress (`…`), completion (`✓`), and errors (`!`).
+- **Works on already-open messages**: On startup, FluentRead automatically injects into already-open mail tabs with a displayed message; if a message still lacks a content receiver, clicking the message toolbar button injects on demand without requiring you to reopen the email.
+- **Plain-text and HTML email**: Supports both HTML emails and Thunderbird plain-text / flowed (`text/plain`) message bodies while automatically skipping email signatures (`.moz-signature` / `.moz-txt-sig`) and reply attribution prefixes (`.moz-cite-prefix`).
+- **3-pane message switching**: Switching messages in a 3-pane mail tab automatically resets the translation state and toolbar badge. When global auto-translation is enabled, newly displayed messages translate automatically.
+
+Translation sends the message body text to your selected provider, so choose a provider appropriate for private mail (such as a local or self-hosted endpoint). The add-on only runs on displayed message bodies, not compose windows. Image OCR, area translation, translation sidepanel, document translation, and local speech playback are currently unavailable in Thunderbird.
 
 ## Related guides
 

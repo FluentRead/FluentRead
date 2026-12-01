@@ -1,41 +1,15 @@
 /**
  * @file src/features/video-subtitle/content/htmlMedia.ts
- * 文件职责：为普通网页的 HTML 音视频判断站点与媒体资格、按需启停字幕运行时，并维护稳定且受裁剪约束的独立字幕宿主。
- * 主要内容：排除抖音等国内短视频、长视频、直播、社媒与电商站点的通用媒体自动挂载，并忽略无控件无字幕轨的静音循环/自动播放预览视频；仅在符合条件的媒体增删时合并检测并穿透开放 Shadow DOM 发现音视频；以原媒体经视口与溢出祖先裁剪后的取整矩形定位单个自有浮层，仅在几何或状态实际变化时更新样式，避免无意义重绘和角标抖动，安全守护 ResizeObserver，并在滚动、缩放及跨浏览器全屏时统一校准。
- * 模块边界：不移动或改写原媒体、不请求音频、不选择模型；WeakMap 仅授予当前媒体的学习面板归属，取消与页面卸载时释放观察器、帧和节点。
+ * 文件职责：为指定嵌入/回退视频平台（Coursera、Vimeo 子 frame 等）的 HTML 音视频判断媒体资格、按需启停字幕运行时，并维护稳定且受裁剪约束的独立字幕宿主。
+ * 主要内容：忽略无控件无字幕轨的静音循环/自动播放预览视频；仅在符合条件的媒体增删时合并检测并穿透开放 Shadow DOM 发现音视频；以原媒体经视口与溢出祖先裁剪后的取整矩形定位单个自有浮层，仅在几何或状态实际变化时更新样式，避免无意义重绘和角标抖动，安全守护 ResizeObserver，并在滚动、缩放及跨浏览器全屏时统一校准。
+ * 模块边界：不移动或改写原媒体、不请求音频、不选择模型；站点白名单判定由平台与入口层负责，WeakMap 仅授予当前媒体的学习面板归属，取消与页面卸载时释放观察器、帧和节点。
  */
 import {getFullscreenElement, onFullscreenChange} from '@/src/platform/dom/fullscreen';
 import {containsDeep, hasSelectorDeep, querySelectorAllDeep} from '@/src/shared/dom/shadowQuery';
 
 const owners = new WeakMap<HTMLElement, HTMLMediaElement>();
 const MEDIA_SELECTOR = 'audio, video';
-const EXCLUDED_HTML_MEDIA_DOMAINS = [
-    'douyin.com', 'iesdouyin.com', 'kuaishou.com', 'gifshow.com',
-    'xiaohongshu.com', 'weibo.com', 'weibo.cn', 'ixigua.com',
-    'tiktok.com', 'bilibili.com', 'iqiyi.com', 'youku.com',
-    'mgtv.com', 'v.qq.com', 'weixin.qq.com', 'tv.sohu.com',
-    'miguvideo.com', 'cctv.com', 'acfun.cn', 'douyu.com',
-    'huya.com', 'haokan.baidu.com', 'baidu.com', 'zhihu.com',
-    'toutiao.com', 'taobao.com', 'tmall.com', 'jd.com',
-    'pinduoduo.com', 'yangkeduo.com',
-] as const;
 const CLIPPING_OVERFLOW = new Set(['hidden', 'clip', 'scroll', 'auto']);
-
-/** 判断站点是否属于不应自动挂载通用 HTML 媒体字幕入口的短视频、影视、直播或社媒平台。 */
-export function isExcludedHtmlMediaHost(hostname: string): boolean {
-    const host = hostname.trim().toLowerCase().replace(/\.+$/u, '');
-    if (!host) return false;
-    return EXCLUDED_HTML_MEDIA_DOMAINS.some(domain => host === domain || host.endsWith(`.${domain}`));
-}
-
-export function isExcludedHtmlMediaUrl(url: string): boolean {
-    if (!url) return false;
-    try {
-        return isExcludedHtmlMediaHost(new URL(url).hostname);
-    } catch {
-        return false;
-    }
-}
 
 function hasSubtitleTracks(media: HTMLMediaElement): boolean {
     const tracks = Array.from(media.textTracks || []);

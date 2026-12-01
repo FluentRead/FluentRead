@@ -71,7 +71,7 @@ const mocks = vi.hoisted(() => {
         'azureOpenai',
         'chromeTranslator',
     ]);
-    const aiServices = new Set(['ai', 'aiSdk', 'brokenAiSdk']);
+    const aiServices = new Set(['ai', 'aiSdk', 'brokenAiSdk', 'gemini']);
     const aiSdkServices = new Set(['aiSdk', 'brokenAiSdk']);
     const service = vi.fn();
     const planService = vi.fn();
@@ -88,6 +88,7 @@ const mocks = vi.hoisted(() => {
         custom: service,
         deeplx: service,
         deepL: service,
+        gemini: service,
         microsoft: service,
         google: service,
         azureTranslator: service,
@@ -6054,6 +6055,24 @@ describe('translation broker', () => {
         normalSummary.resolve('普通窗口摘要');
         incognitoSummary.resolve('无痕窗口摘要');
         await expect(Promise.all([normal, incognito])).resolves.toEqual(['Normal tab-译文', 'Incognito tab-译文']);
+    });
+
+    it('Gemini 缓存身份携带 geminiSystemInstructionPolicy，并在提示词变更后隔离旧译文', async () => {
+        mocks.aiServices.add('gemini');
+        mocks.config.service = 'gemini';
+        mocks.config.model.gemini = 'gemini-2.5-flash';
+        mocks.config.system_role.gemini = '默认系统提示词';
+        mocks.config.user_role.gemini = '默认用户提示词：{{origin}}';
+        mocks.service.mockResolvedValueOnce('旧提示词译文').mockResolvedValueOnce('新提示词译文');
+
+        await expect(translateWithCache({origin: 'Hello world', serviceOverride: 'gemini'})).resolves.toBe('旧提示词译文');
+        const firstIdentity = translationCacheIdentities()[0] as Record<string, unknown>;
+        expect(firstIdentity.geminiSystemInstructionPolicy).toEqual({version: 1});
+        expect(firstIdentity.systemRole).toBe('默认系统提示词');
+
+        mocks.config.system_role.gemini = '严格只回复暗号一五一四';
+        await expect(translateWithCache({origin: 'Hello world', serviceOverride: 'gemini'})).resolves.toBe('新提示词译文');
+        expect(mocks.service).toHaveBeenCalledTimes(2);
     });
 
 });

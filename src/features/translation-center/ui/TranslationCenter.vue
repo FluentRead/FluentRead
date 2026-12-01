@@ -71,6 +71,7 @@ import {getMultilingualTargetLanguageLabel, models, options, resolveConfiguredMo
 import {getMissingCredentialMessage} from '@/src/core/config/validation';
 import {getCustomOpenAIProvider, getCustomOpenAIProviderModels, isConfiguredCustomOpenAIProvider, type CustomOpenAIProvider, withCustomOpenAIServiceOptions} from '@/src/core/config/customOpenAI';
 import {getCompositeTranslationConfigFingerprint, isCompositeTranslationProviderId, withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
+import {getTranslationPromptConfigFingerprint} from '@/src/core/config/promptFingerprint';
 import {config, configReady, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {unwrapWrappedParagraphs} from '@/src/core/translation/wrappedParagraphs';
 import {translateText} from '@/src/services/translation/client';
@@ -183,7 +184,8 @@ function languageLabel(value: string): string {
   return getMultilingualTargetLanguageLabel(value, option?.label || value, language.value);
 }
 function currentInput(service: string) {return {text: sourceText.value.trim(), sourceLanguage: sourceLanguage.value,
-  targetLanguage: targetLanguage.value, model: serviceModel(service), connectionFingerprint: getCompositeTranslationConfigFingerprint(config, service)};}
+  targetLanguage: targetLanguage.value, model: serviceModel(service),
+  connectionFingerprint: getCompositeTranslationConfigFingerprint(config, service) ?? getTranslationPromptConfigFingerprint(config, service)};}
 function isStale(card: ComparisonCard) {return isComparisonStale(card, currentInput(card.service));}
 function cardStatus(card: ComparisonCard): string {
   if (card.status === 'loading') return 'loading';

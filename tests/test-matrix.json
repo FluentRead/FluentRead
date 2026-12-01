@@ -628,7 +628,8 @@
       "tests/readingMemory.test.ts",
       "tests/reencounterInlineSrs.test.ts",
       "tests/vocabularyExporters.test.ts",
-      "tests/hotPathPerformance.test.ts"
+      "tests/hotPathPerformance.test.ts",
+      "tests/freePublicWebProviders.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",
@@ -1013,6 +1014,7 @@
       "tests/zoteroTranslation.test.ts",
       "tests/zoteroWorkspace.test.ts",
       "tests/zoteroFontCache.test.ts",
+      "tests/zoteroPackage.test.ts",
       "tests/clickSelection.test.ts",
       "tests/clickSelectionSettingsLifecycle.test.ts",
       "tests/aiMultiSegmentSettingsLifecycle.test.ts",
@@ -1036,6 +1038,7 @@
       "tests/firefoxAndroidReadiness.test.ts"
     ],
     "regression": [
+      "tests/discordInlineRunRegression.test.ts",
       "tests/discordServerIconBoundary.test.ts",
       "tests/myMemoryConnectionTest.test.ts",
       "tests/readingThemeStyles.test.ts",

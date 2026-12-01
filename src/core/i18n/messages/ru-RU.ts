@@ -43,6 +43,8 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {popupSponsorMessages} from './popupSponsor';
+import {freePublicProvidersMessages} from './freePublicProviders';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -57,6 +59,8 @@ export const ruRUMessages = {
     ...inputWritingMessages['ru-RU'],
     ...translationLoadingStylesMessages['ru-RU'],
     ...documentLandingMessages['ru-RU'],
+    ...popupSponsorMessages['ru-RU'],
+    ...freePublicProvidersMessages['ru-RU'],
     ...interfaceSkinRandomMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение или модель выбранного сервиса и повторите попытку.",

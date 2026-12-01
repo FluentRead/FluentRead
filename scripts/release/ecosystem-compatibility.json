@@ -150,7 +150,7 @@
       "identity": "fluentread@fluentread.app",
       "minHost": {
         "zotero": "7.0",
-        "zoteroMax": "10.0.*"
+        "zoteroMax": "10.*"
       },
       "onnxWasm": "none",
       "store": "GitHub Releases / Zotero XPI",

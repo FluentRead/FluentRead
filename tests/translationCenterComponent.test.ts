@@ -588,4 +588,22 @@ describe('translation center product workflow', () => {
     expect(state.sourceText).toBe(wrapped);
     expect(state.staleCount).toBe(0);
   });
+
+  it('修改 AI 服务的提示词模板或自定义请求体后立即标记对应卡片过期', async () => {
+    config.translationCenterServices = ['openai', 'google'];
+    config.token.openai = 'fixture-key';
+    config.model.openai = 'gpt-4.1';
+    subscription(config);
+    state.sourceText = 'Hello world';
+    translateText.mockResolvedValue('初始译文');
+    state.runTranslation();
+    await vi.waitFor(() => expect(state.cards.every((card: any) => card.status === 'success')).toBe(true));
+    expect(state.staleCount).toBe(0);
+
+    config.system_role.openai = '固定回复暗号一五一四';
+    subscription(config);
+    expect(state.cardStatus(state.cards.find((card: any) => card.service === 'openai'))).toBe('stale');
+    expect(state.cardStatus(state.cards.find((card: any) => card.service === 'google'))).toBe('success');
+    expect(state.staleCount).toBe(1);
+  });
 });

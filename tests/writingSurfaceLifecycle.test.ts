@@ -761,4 +761,26 @@ describe('写作入口真实组件生命周期', () => {
         state.scan();
         expect(state.opened).toBe(false);
     });
+
+    it('does not auto-inject writing entry on x.com by default but still supports shortcut open with x context', async () => {
+        location.href = 'https://x.com/alice/status/1';
+        dom.document.body.innerHTML = `<main><div data-testid="primaryColumn">
+            <article><div data-testid="User-Name">Alice</div><div data-testid="tweetText">Shipping v2 today!</div></article>
+            <div data-testid="inline_reply_offscreen">
+                <div data-testid="tweetTextarea_0" role="textbox" contenteditable="true"></div>
+                <button data-testid="tweetButtonInline">Reply</button>
+            </div>
+        </div></main>`;
+        const state = mount();
+        await settle();
+        expect(entries()).toHaveLength(0);
+
+        const editor = dom.document.querySelector<HTMLElement>('[data-testid="tweetTextarea_0"]')!;
+        requestOpenWritingForEditor(editor);
+        await settle();
+        expect(state.opened).toBe(true);
+        expect(ports.panelProps?.site).toBe('x');
+        expect(state.context).toContain('Shipping v2 today!');
+        expect(entries()).toHaveLength(0);
+    });
 });

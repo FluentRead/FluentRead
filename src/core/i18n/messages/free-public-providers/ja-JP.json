@@ -1,0 +1,5 @@
+{
+  "freePublicProviders.so360.label": "360 翻訳",
+  "freePublicProviders.so360.description": "キー不要の Web エンドポイント、中英翻訳のみ対応",
+  "freePublicProviders.wikimediaMint.description": "Wikimedia 公式のオープン神経機械翻訳（繁体字ターゲット非対応）"
+}

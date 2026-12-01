@@ -8,5 +8,10 @@
   "icibaFree": ["https://ifanyi.iciba.com/*"],
   "laraFree": ["https://webapi.laratranslate.com/*"],
   "yandexFree": ["https://translate.yandex.net/*"],
-  "myMemory": ["https://api.mymemory.translated.net/*"]
+  "myMemory": ["https://api.mymemory.translated.net/*"],
+  "so360Free": ["https://fanyi.so.com/*"],
+  "itranslateFree": ["https://web-api.itranslateapp.com/*"],
+  "translateComFree": ["https://www.translate.com/*"],
+  "ponsFree": ["https://api.pons.com/*"],
+  "wikimediaMintFree": ["https://translate.wmcloud.org/*"]
 }

@@ -8,7 +8,7 @@
  */
 
 import {serializeSubtitleFile, type SubtitleExportFormat} from './subtitleExport';
-import {htmlMediaForPlayer, isExcludedHtmlMediaHost} from './htmlMedia';
+import {htmlMediaForPlayer} from './htmlMedia';
 import {getVideoSubtitleAppearanceCssVars, normalizeVideoSubtitleAppearance, type VideoSubtitleAppearance} from '@/src/core/config/videoSubtitleAppearance';
 import {config} from '@/src/services/config/store';
 import {type VideoSubtitleDisplayMode} from '@/src/core/config/model';
@@ -37,7 +37,7 @@ import {
 import {createVideoKaraokeController, setVideoCaptionText, type VideoKaraokeController, VIDEO_KARAOKE_FILL_PROPERTY, VIDEO_KARAOKE_STATE_ATTRIBUTE, VIDEO_KARAOKE_TEXT_ATTRIBUTE, VIDEO_KARAOKE_UNIT_CLASS} from './karaoke';
 import {VIDEO_NATIVE_CAPTION_HIDDEN_CLASS} from './youtubeNativeCaptionVisibility';
 import {buildVideoSubtitleStyleText} from './videoSubtitleStyles';
-import {isYouTubeEmbedPage, YOUTUBE_HOST_PATTERN} from './youtubeEmbedUrl';
+import {isYouTubeEmbedPage} from './youtubeEmbedUrl';
 
 export {VIDEO_NATIVE_CAPTION_HIDDEN_CLASS} from './youtubeNativeCaptionVisibility';
 export {isYouTubeEmbedPage, YOUTUBE_HOST_PATTERN} from './youtubeEmbedUrl';
@@ -307,15 +307,13 @@ export function isXHostPage(locationLike: Pick<Location, 'hostname'> = window.lo
   return /(^|\.)x\.com$|(^|\.)twitter\.com$/i.test(locationLike.hostname.toLowerCase());
 }
 
+/** 默认普通网页的 <video>/<audio> 不自动嵌入字幕图标；仅在 Coursera 缺少课程完整轨时复用 HTML 媒体宿主。 */
 export function isHtmlMediaPage(locationLike: Pick<Location, 'hostname' | 'pathname'> = window.location): boolean {
-  const platform = getCaptionPlatform(locationLike);
-  return Boolean(locationLike.hostname) && !YOUTUBE_HOST_PATTERN.test(locationLike.hostname) && !isXVideoPage(locationLike)
-    && !isExcludedHtmlMediaHost(locationLike.hostname)
-    && (!platform || (import.meta.env.BROWSER !== 'userscript' && platform === 'coursera'));
+  return import.meta.env.BROWSER !== 'userscript' && getCaptionPlatform(locationLike) === 'coursera';
 }
 
 export function isSupportedVideoPage(locationLike: Pick<Location, 'hostname' | 'pathname'> = window.location): boolean {
-  return isYouTubeVideoPage(locationLike) || isXVideoPage(locationLike) || getCaptionPlatform(locationLike) !== null || isHtmlMediaPage(locationLike);
+  return isYouTubeVideoPage(locationLike) || isXVideoPage(locationLike) || getCaptionPlatform(locationLike) !== null;
 }
 
 /** 读取当前播放器可见的原生字幕，同时保留滚动窗口阶段已读取的片段矩形避免重复测量。 */

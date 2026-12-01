@@ -166,7 +166,13 @@ describe('YouTube 视频字幕识别', () => {
         expect(isSupportedVideoPage({ hostname: 'www.xiaohongshu.com', pathname: '/explore/123' })).toBe(false);
         expect(isSupportedVideoPage({ hostname: 'live.bilibili.com', pathname: '/123' })).toBe(false);
         expect(isSupportedVideoPage({ hostname: 'www.bilibili.com', pathname: '/video/BV1xx411c7mD' })).toBe(true);
-        expect(isSupportedVideoPage({ hostname: 'podcast.example', pathname: '/episode' })).toBe(true);
+        expect(isSupportedVideoPage({ hostname: 'www.netflix.com', pathname: '/watch/12345' })).toBe(true);
+        expect(isSupportedVideoPage({ hostname: 'player.vimeo.com', pathname: '/video/12345' })).toBe(true);
+        expect(isSupportedVideoPage({ hostname: 'www.coursera.org', pathname: '/learn/python/lecture/Ab12/intro' })).toBe(true);
+        expect(isHtmlMediaPage({ hostname: 'www.coursera.org', pathname: '/learn/python/lecture/Ab12/intro' })).toBe(true);
+        expect(isSupportedVideoPage({ hostname: 'podcast.example', pathname: '/episode' })).toBe(false);
+        expect(isHtmlMediaPage({ hostname: 'podcast.example', pathname: '/episode' })).toBe(false);
+        expect(isSupportedVideoPage({ hostname: 'example.com', pathname: '/blog' })).toBe(false);
     });
 
     it('X 覆盖链接在 isolate 播放器外时提升到当前 post 的最近共同祖先', () => {

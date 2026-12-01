@@ -166,6 +166,26 @@
     "https://api.mymemory.translated.net/*": {
       "justification": "Built-in MyMemory free translation endpoint (Safari optional domain).",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://fanyi.so.com/*": {
+      "justification": "Built-in 360 Fanyi free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://web-api.itranslateapp.com/*": {
+      "justification": "Built-in iTranslate free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://www.translate.com/*": {
+      "justification": "Built-in Translate.com free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://api.pons.com/*": {
+      "justification": "Built-in PONS free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translate.wmcloud.org/*": {
+      "justification": "Built-in Wikimedia MinT free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     }
   },
   "firefoxAmoDataCollection": {

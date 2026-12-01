@@ -176,7 +176,8 @@ const artifactBytes = Buffer.byteLength(source);
 // 智能分级路由（纯复杂度分类、分级服务/深度思考路由计划、broker 术语命中提升与透明回退、DriveSync 连接归类及 8 语言 smartRouting 词条；扩展专属的端侧 AI 资源中心与 edgeAi.* 词条已在油猴构建期完全裁剪，无新增依赖）实测 2,324,221 字节，相对基线 2,317,604 字节净增 6,617 字节（0.2855%）；按既有 1 KB 步长调整预算至 2,326,100（余 1,879 字节）；保留全部协议、资源、排除项和 VM 断言。
 // 集成设计系统 Phase 4（shadow-tokens.css 注入与划词/视频/漫画/区域暗色语义 Token 对齐）与跨场景阅读记忆共享字幕上下文（扩展专属 readingMemory.* 与 edgeAi.* 词条已在油猴构建期裁剪，无新增依赖）后实测 2,327,741 字节，相对 2,324,221 字节净增 3,520 字节（0.1514%）；按既有 1 KB 步长最小增加 3 KB 至 2,329,100，余 1,359 字节；保留全部协议、资源、排除项和 VM 断言。
 // 二次 UX/UI/性能深优（SmartRouting 12 项分层原因与 8 语言预设文案、Shadow UI 共享构造样式表 `adoptedStyleSheets`、翻译热路径有界正则/模型能力缓存与零分配复杂度分类、阅读面暗色对比度与减弱动画补齐，无新增依赖）后实测 2,332,604 字节，相对 2,327,741 字节净增 4,863 字节（0.2089%）；按既有 1 KB 步长最小增加 4 KB 至 2,333,100，余 496 字节；保留全部协议、资源、排除项和 VM 断言。
-const MAX_USERSCRIPT_BYTES = 2_333_100;
+// 合入最新 origin/main ddb072323（PR #1515-#1518：新增 5 个免费公共翻译服务 free-public-web.ts 与 8 语言 freePublicProviders/popupSponsor 词条、Gemini systemInstruction 与 Discord 边界修复，无新增依赖）后实测 2,340,237 字节，相对 2,332,604 字节净增 7,633 字节（0.3272%）；按既有 1 KB 步长最小增加 8 KB 至 2,341,100，余 863 字节；保留全部协议、资源、排除项和 VM 断言。
+const MAX_USERSCRIPT_BYTES = 2_341_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);

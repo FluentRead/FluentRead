@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NASA on X: Orbital telescope calibration update</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #ffffff; color: #0f1419; line-height: 1.5; }
+    main { max-width: 680px; margin: 0 auto; padding: 16px; }
+    .topbar { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #eff3f4; margin-bottom: 16px; }
+    article.tweet-card { border: 1px solid #eff3f4; border-radius: 16px; padding: 16px; margin-bottom: 16px; background: #fff; }
+    .tweet-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    [data-testid="User-Name"] { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: #536471; overflow: hidden; }
+    .author-name { font-weight: 700; color: #0f1419; }
+    .verified-badge { display: inline-flex; width: 16px; height: 16px; color: #1d9bf0; }
+    [data-testid="tweetText"] { font-size: 15px; margin: 8px 0 12px; overflow-wrap: anywhere; }
+    .quote-card { border: 1px solid #cfd9de; border-radius: 12px; padding: 12px; margin: 12px 0; background: #f7f9f9; }
+    .actions-bar { display: flex; align-items: center; gap: 24px; padding-top: 8px; border-top: 1px solid #eff3f4; color: #536471; font-size: 13px; }
+    .action-btn { background: transparent; border: 0; color: inherit; cursor: pointer; padding: 4px 8px; }
+    .composer { border: 1px solid #cfd9de; border-radius: 12px; padding: 12px; margin-top: 16px; }
+    [data-testid="tweetTextarea_0"] { min-height: 48px; outline: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <button type="button" data-testid="app-bar-back" aria-label="Back">←</button>
+      <strong>Post</strong>
+    </header>
+
+    <article data-testid="tweet" id="x-article-main" class="tweet-card">
+      <div class="tweet-header">
+        <div data-testid="User-Name" id="x-protected-user-main">
+          <span class="author-name">NASA</span>
+          <svg class="verified-badge" viewBox="0 0 24 24" aria-label="Verified account"><circle cx="12" cy="12" r="10" fill="currentColor" /></svg>
+          <a href="/NASA">@NASA</a>
+        </div>
+        <time id="x-protected-time-main" datetime="2026-10-15T14:30:00.000Z">2:30 PM · Oct 15, 2026</time>
+      </div>
+
+      <div data-testid="tweetText" dir="auto" id="x-main-tweet">
+        <span>Our deep-space observatory completed its mirror alignment milestone ahead of schedule and delivered crystal-clear infrared spectra of distant exoplanet atmospheres.</span>
+      </div>
+
+      <button type="button" data-testid="tweet-text-show-more-link" id="x-show-more" class="action-btn">Show more</button>
+
+      <div class="quote-card" role="link" tabindex="0">
+        <div class="tweet-header">
+          <div data-testid="User-Name" id="x-protected-user-quote">
+            <span class="author-name">ESA Science</span>
+            <a href="/esascience">@esascience</a>
+          </div>
+          <time id="x-protected-time-quote" datetime="2026-10-15T12:10:00.000Z">12:10 PM</time>
+        </div>
+        <div data-testid="tweetText" dir="auto" id="x-quote-tweet">
+          <span>Joint calibration datasets from our ground stations are now openly archived for astronomers worldwide to analyze atmospheric water vapor signatures.</span>
+        </div>
+      </div>
+
+      <div class="actions-bar" id="x-protected-actions">
+        <button type="button" class="action-btn" data-engagement-action="reply" aria-label="Reply">Reply 412</button>
+        <button type="button" class="action-btn" data-engagement-action="retweet" aria-label="Repost">Repost 1.8K</button>
+        <button type="button" class="action-btn" data-engagement-action="like" aria-label="Like">Like 14.2K</button>
+        <button type="button" class="action-btn" data-engagement-action="bookmark" aria-label="Bookmark">Save</button>
+      </div>
+    </article>
+
+    <article data-testid="tweet" id="x-article-reply" class="tweet-card">
+      <div class="tweet-header">
+        <div data-testid="User-Name" id="x-protected-user-reply">
+          <span class="author-name">Dr. Elena Vance</span>
+          <a href="/elena_astro">@elena_astro</a>
+        </div>
+        <time id="x-protected-time-reply" datetime="2026-10-15T15:05:00.000Z">3:05 PM</time>
+      </div>
+      <div data-testid="tweetText" dir="auto" id="x-reply-tweet">
+        <span>The signal-to-noise ratio in this latest spectrograph release dramatically reduces uncertainty when modeling methane absorption bands.</span>
+      </div>
+    </article>
+
+    <section class="composer">
+      <div data-testid="tweetTextarea_0" id="x-protected-composer" contenteditable="true" role="textbox">Post your reply draft text here</div>
+    </section>
+  </main>
+</body>
+</html>

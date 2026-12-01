@@ -44,7 +44,7 @@ pnpm lint:firefox:amo --linter /tmp/fluentread-amo-tools/node_modules/.bin/addon
 
 在干净目录解压本次提交的源码 ZIP，按 [Firefox 审核构建指南](https://github.com/FluentRead/FluentRead/blob/main/scripts/amo/README.md) 构建。该指南随源码 ZIP 提供。固定 Node.js、pnpm 和锁文件版本，并记录完整日志。对照后台实际上传包，逐一比较解压后的文件路径和内容。用提交审核的源码版本复现，版本号、文件数量、ZIP 时间戳和压缩参数无法证明内容一致。[Mozilla 自动构建入口说明](https://discourse.mozilla.org/t/help-our-source-code-review-process-add-a-build-for-amo-script/148822)
 
-Vite 内置的 CommonJS 26 默认自动判断条件 require；同一 CryptoJS 模块被条件和无条件导入时，包装结果可能受构建时序影响。后台构建固定八个 CryptoJS 模块的初始化包装，保留原上传包的执行顺序。升级 CryptoJS、Vite 或改变后台 CommonJS 依赖后，应重新审查包装清单、相关密码学回归和跨目录构建结果；不能只重跑构建直到偶然匹配。[CommonJS 包装选项](https://github.com/rollup/plugins/tree/master/packages/commonjs#strictrequires)
+扩展运行时已完全改用纯 TypeScript 密码学实现（`src/shared/crypto/lightCrypto.ts` 与 `@noble/hashes`），不再将 `crypto-js` 打入后台或内容脚本；`crypto-js` 仅保留在 `devDependencies` 中供 Greasy Fork 用户脚本 vendor 打包与密码学一致性测试对照。升级 Vite 或调整后台依赖后，仍应核对相关密码学回归与跨目录复现结果，不能只重跑构建直到偶然匹配。
 
 补充待审版本的构建入口或审核文档时，以该版本已上传的源码包为基础；核对生产源码和锁文件没有变化，再重新验证生成内容与原安装包一致。审核说明应给出构建环境、命令、输出目录、实际复现结果，以及本次校验器警告的来源和输入边界；准备好材料后再按授权更新 AMO。
 

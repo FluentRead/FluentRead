@@ -225,7 +225,8 @@ describe('wxt.config extracted helpers', () => {
 
         const transformedCsp = filterTarget.plugins[1] as unknown as {transform: {filter: {id: RegExp}; handler: unknown}};
         expect(transformedCsp.transform.filter.id.test('/app/node_modules/pdfjs-dist/legacy/build/pdf.mjs')).toBe(true);
-        expect(transformedCsp.transform.filter.id.test('/app/node_modules/zod/v4/core/schemas.js')).toBe(true);
+        expect(transformedCsp.transform.filter.id.test('/app/node_modules/jszip/dist/jszip.min.js')).toBe(true);
+        expect(transformedCsp.transform.filter.id.test('/app/node_modules/zod/v4/core/schemas.js')).toBe(false);
         expect(transformedCsp.transform.filter.id.test('/app/src/app/popup/main.ts')).toBe(false);
 
         const uiChunkConfig: {build?: {rolldownOptions?: {output?: {codeSplitting?: {groups: {name: string; test: RegExp}[]}}}}} = {};

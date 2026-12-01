@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "purpose": "X、GitHub、YouTube、arXiv 四个核心站点的离线夹具与实站视觉几何回归基线配置。",
+  "viewports": [
+    {
+      "name": "desktop",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "name": "narrow",
+      "width": 960,
+      "height": 900
+    }
+  ],
+  "sites": [
+    {
+      "id": "x",
+      "name": "X / Twitter",
+      "fixtureFile": "tests/fixtures/core-sites/x-timeline-post.html",
+      "fixtureUrl": "https://x.com/NASA/status/1571977394151383042",
+      "liveCaseId": "x-nasa-public-post",
+      "requiredSelectors": [
+        "#x-main-tweet",
+        "#x-quote-tweet",
+        "#x-reply-tweet"
+      ],
+      "protectedSelectors": [
+        "#x-protected-user-main",
+        "#x-protected-time-main",
+        "#x-protected-user-quote",
+        "#x-protected-time-quote",
+        "#x-protected-actions",
+        "#x-protected-user-reply",
+        "#x-protected-time-reply",
+        "#x-protected-composer",
+        "[data-testid=\"app-bar-back\"]"
+      ]
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "fixtureFile": "tests/fixtures/core-sites/github-issue-pr.html",
+      "fixtureUrl": "https://github.com/FluentRead/FluentRead/pull/243",
+      "liveCaseId": "github-project-pr",
+      "requiredSelectors": [
+        "#gh-pr-title",
+        "#gh-md-heading",
+        "#gh-md-p1",
+        "#gh-md-task-1",
+        "#gh-md-task-2",
+        "#gh-comment-p1"
+      ],
+      "protectedSelectors": [
+        "#gh-protected-author",
+        "#gh-protected-time",
+        "#gh-protected-labels",
+        "#gh-protected-comment-header",
+        "#gh-protected-code-block",
+        "#gh-protected-review-header",
+        "#gh-protected-search-dialog"
+      ]
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "fixtureFile": "tests/fixtures/core-sites/youtube-watch-comments.html",
+      "fixtureUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "liveCaseId": "youtube-search-results",
+      "requiredSelectors": [
+        "#yt-video-title",
+        "#yt-description-text",
+        "[data-fixture-id=\"yt-comment-1\"]",
+        "[data-fixture-id=\"yt-reply-1\"]"
+      ],
+      "protectedSelectors": [
+        "#movie_player",
+        "#search",
+        "#owner-sub-count",
+        "#yt-protected-views",
+        "#yt-protected-date",
+        "#yt-protected-comment-box"
+      ]
+    },
+    {
+      "id": "arxiv",
+      "name": "arXiv",
+      "fixtureFile": "tests/fixtures/core-sites/arxiv-paper.html",
+      "fixtureUrl": "https://arxiv.org/html/1706.03762v7",
+      "liveCaseId": "ar5iv-2106-03753",
+      "requiredSelectors": [
+        "#arxiv-title",
+        "#arxiv-contribution",
+        "#arxiv-abs-abstract",
+        "#arxiv-section-1",
+        "#arxiv-p1",
+        "#arxiv-section-2",
+        "#arxiv-p2"
+      ],
+      "protectedSelectors": [
+        "#announcement-banner",
+        "#arxiv-protected-header",
+        "#arxiv-protected-navbar",
+        "#arxiv-protected-author",
+        "#arxiv-protected-affiliation",
+        "#arxiv-protected-cite",
+        "#arxiv-inline-math",
+        "#arxiv-protected-display-equation",
+        "#arxiv-protected-bib"
+      ]
+    }
+  ]
+}

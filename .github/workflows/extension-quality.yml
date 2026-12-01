@@ -53,10 +53,11 @@ jobs:
         run: |
           pnpm rebuild esbuild
           pnpm exec wxt prepare
-      - name: Audit test registration and hand-written declarations
+      - name: Audit test registration, declarations and ecosystem compatibility matrix
         run: |
           pnpm test:audit
           pnpm verify:declarations
+          pnpm verify:ecosystem-matrix
       - name: Check native bridge and verification fixture contracts
         run: node scripts/testing/run-resource-safe.mjs -- node --test --test-concurrency=1 tests/*.test.mjs
       - name: Plan affected test and build scope
@@ -204,6 +205,7 @@ jobs:
           pnpm zip
           pnpm zip:firefox
           pnpm verify:extension-manifests --require-chrome-archive --require-firefox-archives
+          pnpm verify:store-preflight -- --target chrome --target firefox-amo --out-dir reports/release/preflight
       - name: Build and verify the userscript
         run: |
           pnpm build:userscript

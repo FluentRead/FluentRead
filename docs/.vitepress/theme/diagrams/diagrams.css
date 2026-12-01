@@ -94,11 +94,15 @@
   padding: 5px 12px;
   border-radius: 6px;
   cursor: pointer;
-  transition: background 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: background 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform 120ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-dg-tab:hover {
   color: var(--fr-docs-ink, #172033);
+}
+
+.fr-dg-tab:active {
+  transform: scale(0.985);
 }
 
 .fr-dg-tab[aria-pressed='true'],
@@ -397,7 +401,7 @@
   font-size: 12px;
   font-weight: 500;
   text-decoration: none;
-  transition: border-color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: border-color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform 120ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .vp-doc .fr-dg-link-pill:hover,
@@ -406,6 +410,11 @@
   color: var(--vp-c-brand-1, #d4235a);
   background: var(--fr-docs-brand-soft, #fff0f5);
   text-decoration: none;
+}
+
+.vp-doc .fr-dg-link-pill:active,
+.fr-dg-link-pill:active {
+  transform: scale(0.985);
 }
 
 /* 响应式容器查询 */
@@ -436,5 +445,18 @@
   .fr-dg-grid-2,
   .fr-dg-grid-4 {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fr-dg-tab,
+  .vp-doc .fr-dg-link-pill,
+  .fr-dg-link-pill {
+    transition: none;
+  }
+  .fr-dg-tab:active,
+  .vp-doc .fr-dg-link-pill:active,
+  .fr-dg-link-pill:active {
+    transform: none;
   }
 }

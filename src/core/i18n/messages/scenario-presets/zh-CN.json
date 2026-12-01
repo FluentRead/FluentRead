@@ -56,5 +56,9 @@
   "scenarioPresets.settings.alreadySatisfied": "当前配置已满足所选场景的全部推荐项",
   "scenarioPresets.settings.saveFailed": "保存场景预设失败，请稍后重试",
   "scenarioPresets.preview.title": "将启用以下阅读能力",
-  "scenarioPresets.preview.safeNote": "采用非破坏性合并，不会清除或改写你的 API Key、服务地址和自定义规则。"
+  "scenarioPresets.preview.safeNote": "采用非破坏性合并，不会清除或改写你的 API Key、服务地址和自定义规则。",
+  "scenarioPresets.settings.appliedUndoHint": "已应用场景预设。",
+  "scenarioPresets.settings.undoButton": "撤销",
+  "scenarioPresets.settings.dismissUndo": "关闭撤销提示",
+  "scenarioPresets.settings.undone": "已撤销上次场景预设更改"
 }

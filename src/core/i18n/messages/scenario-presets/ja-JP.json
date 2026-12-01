@@ -56,5 +56,9 @@
   "scenarioPresets.settings.alreadySatisfied": "選択したシーンの推奨設定はすでに有効です",
   "scenarioPresets.settings.saveFailed": "プリセットの保存に失敗しました。しばらくしてから再試行してください。",
   "scenarioPresets.preview.title": "有効になる機能",
-  "scenarioPresets.preview.safeNote": "非破壊マージのため、既存の API キー・接続先・カスタムルールは保持されます。"
+  "scenarioPresets.preview.safeNote": "非破壊マージのため、既存の API キー・接続先・カスタムルールは保持されます。",
+  "scenarioPresets.settings.appliedUndoHint": "シナリオプリセットを適用しました。",
+  "scenarioPresets.settings.undoButton": "元に戻す",
+  "scenarioPresets.settings.dismissUndo": "元に戻すバナーを閉じる",
+  "scenarioPresets.settings.undone": "直前のシナリオプリセット変更を取り消しました"
 }

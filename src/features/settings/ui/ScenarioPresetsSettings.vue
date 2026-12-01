@@ -1,8 +1,8 @@
 <!--
  * @file src/features/settings/ui/ScenarioPresetsSettings.vue
- * 文件职责：在通用设置中直接呈现五大核心阅读场景预设卡片，支持单卡片一键应用与多选组合合并，并实时标识当前配置已满足的场景。
- * 主要内容：复用 core/config/scenarioPresets 的五类场景定义、满足态判定与非破坏性补丁计算，为每张卡片渲染统一线条图标、能力标签与已满足徽章；支持单点一键应用及多选组合预览，按活跃上下文与配置归属提交最小配置补丁并反馈成功、已满足或失败提示。
- * 模块边界：只负责场景预设的交互展示、预览与回调触发，不直接读写浏览器存储；实际配置提交通过父组件传入的 applyPatch 或回退更新绑定 config 完成。
+ * 文件职责：在通用设置中直接呈现五大核心阅读场景预设卡片，支持单卡片一键应用、多选组合合并与一键撤销，并实时标识当前配置已满足的场景。
+ * 主要内容：复用 core/config/scenarioPresets 的五类场景定义、满足态判定与非破坏性补丁计算，为每张卡片渲染统一线条图标、能力标签、已满足徽章与带勾选图标的满足态按钮；支持单点一键应用及多选组合预览，组合应用成功后自动清空选中项，并在应用前捕获变更字段原值以呈现可一键撤销或关闭的轻量状态条。
+ * 模块边界：只负责场景预设的交互展示、预览、撤销快照与回调触发，不直接读写浏览器存储；实际配置提交通过父组件传入的 applyPatch 或回退更新绑定 config 完成。
 -->
 <template>
   <SettingsGroup
@@ -56,11 +56,13 @@
             <button
               type="button"
               class="scenario-preset-quick-btn"
+              :class="{ 'is-satisfied': satisfiedMap[preset.id] }"
               :data-scenario-apply="preset.id"
               :disabled="applying"
               @click="applySinglePreset(preset.id)"
             >
-              {{ satisfiedMap[preset.id] ? t('scenarioPresets.settings.activeBadge') : t('scenarioPresets.settings.applyNow') }}
+              <UiIcon v-if="satisfiedMap[preset.id]" name="check" :size="13" aria-hidden="true" />
+              <span>{{ satisfiedMap[preset.id] ? t('scenarioPresets.settings.activeBadge') : t('scenarioPresets.settings.applyNow') }}</span>
             </button>
             <button
               type="button"
@@ -76,6 +78,31 @@
             </button>
           </div>
         </article>
+      </div>
+
+      <div v-if="undoPatch" class="scenario-presets-undo" role="status" data-testid="scenario-presets-undo">
+        <span>{{ t('scenarioPresets.settings.appliedUndoHint') }}</span>
+        <div class="scenario-presets-undo-actions">
+          <button
+            type="button"
+            class="scenario-preset-undo-btn"
+            data-testid="scenario-presets-undo-btn"
+            :disabled="applying"
+            @click="undoLastApply"
+          >
+            {{ t('scenarioPresets.settings.undoButton') }}
+          </button>
+          <button
+            type="button"
+            class="scenario-preset-dismiss-btn"
+            data-testid="scenario-presets-undo-dismiss"
+            :disabled="applying"
+            :aria-label="t('scenarioPresets.settings.dismissUndo')"
+            @click="undoPatch = null"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
       <div v-if="preview.scenarioIds.length > 0" class="scenario-presets-preview" data-testid="scenario-presets-preview">
@@ -110,7 +137,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, ref} from 'vue';
+import {computed, ref, watch} from 'vue';
 import {ElMessage} from 'element-plus';
 import type {Config} from '@/src/core/config/model';
 import {
@@ -134,6 +161,11 @@ const {t} = useUiI18n();
 const context = useSettingsActionContext(() => props.active, () => [props.config]);
 const selectedIds = ref<ScenarioPresetId[]>([]);
 const applying = ref(false);
+const undoPatch = ref<Partial<Config> | null>(null);
+
+watch(() => props.config, () => {
+    undoPatch.value = null;
+});
 
 const preview = computed(() => buildScenarioPresetPatch(selectedIds.value, props.config));
 
@@ -145,6 +177,27 @@ const satisfiedMap = computed<Record<ScenarioPresetId, boolean>>(() => ({
     'video-learning': isScenarioPresetSatisfied('video-learning', props.config),
 }));
 
+function cloneConfigValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(cloneConfigValue);
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(
+            Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, cloneConfigValue(v)]),
+        );
+    }
+    return value;
+}
+
+function captureRollbackPatch(changedKeys: readonly string[]): Partial<Config> {
+    const rollback: Record<string, unknown> = {};
+    const record = props.config as unknown as Record<string, unknown>;
+    for (const key of changedKeys) {
+        if (record[key] !== undefined) {
+            rollback[key] = cloneConfigValue(record[key]);
+        }
+    }
+    return rollback as Partial<Config>;
+}
+
 function toggleScenario(id: ScenarioPresetId): void {
     if (applying.value) return;
     if (selectedIds.value.includes(id)) {
@@ -154,7 +207,7 @@ function toggleScenario(id: ScenarioPresetId): void {
     }
 }
 
-async function applyPresets(ids: readonly ScenarioPresetId[]): Promise<void> {
+async function applyPresets(ids: readonly ScenarioPresetId[], clearSelection = false): Promise<void> {
     if (!context.active.value || applying.value || ids.length === 0) return;
     const current = context.capture();
     const result = buildScenarioPresetPatch(ids, props.config);
@@ -162,6 +215,7 @@ async function applyPresets(ids: readonly ScenarioPresetId[]): Promise<void> {
         ElMessage.info(t('scenarioPresets.settings.alreadySatisfied'));
         return;
     }
+    const previousValues = captureRollbackPatch(result.changedKeys);
     applying.value = true;
     try {
         if (props.applyPatch) {
@@ -170,7 +224,30 @@ async function applyPresets(ids: readonly ScenarioPresetId[]): Promise<void> {
             Object.assign(props.config, result.patch);
         }
         if (!current()) return;
+        undoPatch.value = previousValues;
+        if (clearSelection) selectedIds.value = [];
         ElMessage.success(t('scenarioPresets.settings.applied'));
+    } catch {
+        if (current()) ElMessage.error(t('scenarioPresets.settings.saveFailed'));
+    } finally {
+        applying.value = false;
+    }
+}
+
+async function undoLastApply(): Promise<void> {
+    if (!context.active.value || applying.value || !undoPatch.value) return;
+    const current = context.capture();
+    const patch = undoPatch.value;
+    applying.value = true;
+    try {
+        if (props.applyPatch) {
+            await props.applyPatch(patch);
+        } else {
+            Object.assign(props.config, patch);
+        }
+        if (!current()) return;
+        undoPatch.value = null;
+        ElMessage.info(t('scenarioPresets.settings.undone'));
     } catch {
         if (current()) ElMessage.error(t('scenarioPresets.settings.saveFailed'));
     } finally {
@@ -183,12 +260,13 @@ async function applySinglePreset(id: ScenarioPresetId): Promise<void> {
 }
 
 async function applySelectedPresets(): Promise<void> {
-    await applyPresets(selectedIds.value);
+    await applyPresets(selectedIds.value, true);
 }
 </script>
 
 <style scoped>
 .scenario-presets-panel {
+  --scenario-on-brand: #ffffff;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -210,8 +288,8 @@ async function applySelectedPresets(): Promise<void> {
   padding: 12px 14px;
   border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-md, 10px);
-  background: var(--fr-color-surface-soft, var(--surface-soft, #f7f8fb));
-  color: var(--fr-color-ink, var(--ink, #172033));
+  background: var(--fr-color-surface-soft, var(--surface-soft));
+  color: var(--fr-color-ink, var(--ink));
   transition:
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
@@ -219,19 +297,20 @@ async function applySelectedPresets(): Promise<void> {
 }
 
 .scenario-preset-card.is-satisfied {
-  border-color: color-mix(in srgb, var(--fr-success, #147e5c) 35%, var(--fr-color-line, var(--line)));
+  border-color: color-mix(in srgb, var(--fr-success) 35%, var(--fr-color-line, var(--line)));
 }
 
 .scenario-preset-card.is-selected {
-  border-color: var(--fr-color-brand, var(--brand, #ef4776));
-  background: var(--fr-color-brand-soft, var(--brand-soft, #fff0f5));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fr-color-brand, #ef4776) 20%, transparent);
+  border-color: var(--fr-color-brand, var(--brand));
+  background: var(--fr-color-brand-soft, var(--brand-soft));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fr-color-brand, var(--brand)) 20%, transparent);
 }
 
 .scenario-preset-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
 }
@@ -247,7 +326,7 @@ async function applySelectedPresets(): Promise<void> {
 
 .scenario-preset-title-wrap strong {
   min-width: 0;
-  color: var(--fr-color-ink, var(--ink, #172033));
+  color: var(--fr-color-ink, var(--ink));
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -260,12 +339,12 @@ async function applySelectedPresets(): Promise<void> {
   width: 28px;
   height: 28px;
   border-radius: var(--fr-radius-sm, 8px);
-  background: var(--fr-color-brand-soft, var(--brand-soft, #fff0f5));
-  color: var(--fr-color-brand, var(--brand, #ef4776));
+  background: var(--fr-color-brand-soft, var(--brand-soft));
+  color: var(--fr-color-brand, var(--brand));
 }
 
 .scenario-preset-card.is-selected .scenario-preset-icon {
-  background: var(--fr-color-surface, var(--surface, #ffffff));
+  background: var(--fr-color-surface, var(--surface));
 }
 
 .scenario-preset-active-badge {
@@ -275,8 +354,8 @@ async function applySelectedPresets(): Promise<void> {
   flex: none;
   padding: 2px 8px;
   border-radius: var(--fr-radius-full, 9999px);
-  background: var(--fr-success-soft, #eaf7f3);
-  color: var(--fr-success, #147e5c);
+  background: var(--fr-success-soft);
+  color: var(--fr-success);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 600;
   line-height: 1.4;
@@ -286,7 +365,7 @@ async function applySelectedPresets(): Promise<void> {
   margin: 0;
   font-size: var(--fr-text-sm, 12px);
   line-height: 1.5;
-  color: var(--fr-color-muted, var(--muted, #5d6678));
+  color: var(--fr-color-muted, var(--muted));
   overflow-wrap: anywhere;
 }
 
@@ -300,8 +379,8 @@ async function applySelectedPresets(): Promise<void> {
   padding: 2px 8px;
   border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-xs, 6px);
-  background: var(--fr-color-surface, var(--surface, #ffffff));
-  color: var(--fr-color-muted, var(--muted, #5d6678));
+  background: var(--fr-color-surface, var(--surface));
+  color: var(--fr-color-muted, var(--muted));
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
   line-height: 1.4;
@@ -310,13 +389,16 @@ async function applySelectedPresets(): Promise<void> {
 .scenario-preset-card-footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: auto;
   padding-top: 6px;
 }
 
 .scenario-preset-quick-btn,
-.scenario-preset-select-btn {
+.scenario-preset-select-btn,
+.scenario-preset-undo-btn,
+.scenario-preset-dismiss-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -338,58 +420,64 @@ async function applySelectedPresets(): Promise<void> {
 
 .scenario-preset-quick-btn {
   flex: 1 1 auto;
-  border: 1px solid var(--fr-color-brand-action, #eb3a70);
-  background: var(--fr-color-brand-action, #eb3a70);
-  color: #ffffff;
+  border: 1px solid var(--fr-color-brand-action, var(--brand));
+  background: var(--fr-color-brand-action, var(--brand));
+  color: var(--scenario-on-brand);
 }
 
 .scenario-preset-quick-btn:hover:not(:disabled) {
-  border-color: var(--fr-color-brand-action-hover, #dc2d63);
-  background: var(--fr-color-brand-action-hover, #dc2d63);
+  border-color: var(--fr-color-brand-action-hover, var(--brand-strong));
+  background: var(--fr-color-brand-action-hover, var(--brand-strong));
 }
 
 .scenario-preset-card.is-satisfied .scenario-preset-quick-btn {
-  border-color: var(--fr-color-line, var(--line));
-  background: var(--fr-color-surface, var(--surface, #ffffff));
-  color: var(--fr-color-muted, var(--muted, #5d6678));
+  border-color: color-mix(in srgb, var(--fr-success) 35%, var(--fr-color-line, var(--line)));
+  background: var(--fr-success-soft);
+  color: var(--fr-success);
 }
 
 .scenario-preset-card.is-satisfied .scenario-preset-quick-btn:hover:not(:disabled) {
-  border-color: var(--fr-color-line-strong, var(--line));
-  color: var(--fr-color-ink, var(--ink, #172033));
+  border-color: var(--fr-success);
+  color: var(--fr-success);
 }
 
 .scenario-preset-select-btn {
   flex: none;
   border: 1px solid var(--fr-color-line, var(--line));
-  background: var(--fr-color-surface, var(--surface, #ffffff));
-  color: var(--fr-color-muted, var(--muted, #5d6678));
+  background: var(--fr-color-surface, var(--surface));
+  color: var(--fr-color-muted, var(--muted));
 }
 
 .scenario-preset-select-btn:hover:not(:disabled) {
   border-color: var(--fr-color-line-strong, var(--line));
-  color: var(--fr-color-ink, var(--ink, #172033));
+  color: var(--fr-color-ink, var(--ink));
 }
 
 .scenario-preset-select-btn.is-selected {
-  border-color: var(--fr-color-brand, var(--brand, #ef4776));
-  background: var(--fr-color-brand-soft, var(--brand-soft, #fff0f5));
-  color: var(--fr-color-brand-strong, var(--brand-strong, #d4235a));
+  border-color: var(--fr-color-brand, var(--brand));
+  background: var(--fr-color-brand-soft, var(--brand-soft));
+  color: var(--fr-color-brand-strong, var(--brand-strong));
 }
 
 .scenario-preset-quick-btn:active:not(:disabled),
-.scenario-preset-select-btn:active:not(:disabled) {
+.scenario-preset-select-btn:active:not(:disabled),
+.scenario-preset-undo-btn:active:not(:disabled),
+.scenario-preset-dismiss-btn:active:not(:disabled) {
   transform: scale(0.985);
 }
 
 .scenario-preset-quick-btn:focus-visible,
-.scenario-preset-select-btn:focus-visible {
+.scenario-preset-select-btn:focus-visible,
+.scenario-preset-undo-btn:focus-visible,
+.scenario-preset-dismiss-btn:focus-visible {
   outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
   outline-offset: 2px;
 }
 
 .scenario-preset-quick-btn:disabled,
-.scenario-preset-select-btn:disabled {
+.scenario-preset-select-btn:disabled,
+.scenario-preset-undo-btn:disabled,
+.scenario-preset-dismiss-btn:disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -409,9 +497,50 @@ async function applySelectedPresets(): Promise<void> {
 }
 
 .scenario-preset-select-btn.is-selected .scenario-preset-check {
-  border-color: var(--fr-color-brand, var(--brand, #ef4776));
-  background: var(--fr-color-brand, var(--brand, #ef4776));
-  color: #ffffff;
+  border-color: var(--fr-color-brand, var(--brand));
+  background: var(--fr-color-brand, var(--brand));
+  color: var(--scenario-on-brand);
+}
+
+.scenario-presets-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--fr-success) 35%, var(--fr-color-line, var(--line)));
+  border-radius: var(--fr-radius-md, 10px);
+  background: var(--fr-success-soft);
+  color: var(--fr-color-ink, var(--ink));
+  font-size: var(--fr-text-sm, 12px);
+}
+
+.scenario-presets-undo-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scenario-preset-undo-btn {
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 1px solid var(--fr-success);
+  background: var(--fr-color-surface, var(--surface));
+  color: var(--fr-success);
+}
+
+.scenario-preset-dismiss-btn {
+  min-height: 26px;
+  min-width: 26px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fr-color-muted, var(--muted));
+}
+
+.scenario-preset-dismiss-btn:hover:not(:disabled) {
+  color: var(--fr-color-ink, var(--ink));
 }
 
 .scenario-presets-preview {
@@ -421,11 +550,11 @@ async function applySelectedPresets(): Promise<void> {
   padding: 14px 16px;
   border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-md, 10px);
-  background: var(--fr-color-surface-soft, var(--surface-soft, #f7f8fb));
+  background: var(--fr-color-surface-soft, var(--surface-soft));
 }
 
 .scenario-presets-preview-title {
-  color: var(--fr-color-ink, var(--ink, #172033));
+  color: var(--fr-color-ink, var(--ink));
   font-size: var(--fr-text-base, 13px);
   font-weight: 600;
   line-height: 1.4;
@@ -439,7 +568,7 @@ async function applySelectedPresets(): Promise<void> {
   padding-left: 18px;
   font-size: var(--fr-text-sm, 12px);
   line-height: 1.55;
-  color: var(--fr-color-ink, var(--ink, #172033));
+  color: var(--fr-color-ink, var(--ink));
 }
 
 .scenario-presets-preview-list li {
@@ -447,7 +576,7 @@ async function applySelectedPresets(): Promise<void> {
 }
 
 .scenario-presets-preview-list li::marker {
-  color: var(--fr-color-brand, var(--brand, #ef4776));
+  color: var(--fr-color-brand, var(--brand));
 }
 
 .scenario-presets-safety {
@@ -456,7 +585,7 @@ async function applySelectedPresets(): Promise<void> {
   border-top: 1px solid var(--fr-color-line, var(--line));
   font-size: var(--fr-text-sm, 12px);
   line-height: 1.5;
-  color: var(--fr-color-muted, var(--muted, #5d6678));
+  color: var(--fr-color-muted, var(--muted));
 }
 
 .scenario-presets-actions {
@@ -474,11 +603,15 @@ async function applySelectedPresets(): Promise<void> {
 @media (prefers-reduced-motion: reduce) {
   .scenario-preset-card,
   .scenario-preset-quick-btn,
-  .scenario-preset-select-btn {
+  .scenario-preset-select-btn,
+  .scenario-preset-undo-btn,
+  .scenario-preset-dismiss-btn {
     transition: none;
   }
   .scenario-preset-quick-btn:active:not(:disabled),
-  .scenario-preset-select-btn:active:not(:disabled) {
+  .scenario-preset-select-btn:active:not(:disabled),
+  .scenario-preset-undo-btn:active:not(:disabled),
+  .scenario-preset-dismiss-btn:active:not(:disabled) {
     transform: none;
   }
 }

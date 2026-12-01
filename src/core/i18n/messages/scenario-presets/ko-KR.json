@@ -56,5 +56,9 @@
   "scenarioPresets.settings.alreadySatisfied": "선택한 시나리오의 모든 추천 항목이 이미 켜져 있습니다",
   "scenarioPresets.settings.saveFailed": "시나리오 프리셋을 저장하지 못했습니다. 잠시 후 다시 시도하세요.",
   "scenarioPresets.preview.title": "활성화될 읽기 기능",
-  "scenarioPresets.preview.safeNote": "비파괴 병합으로 기존 API 키, 서비스 주소 및 사용자 규칙은 유지됩니다."
+  "scenarioPresets.preview.safeNote": "비파괴 병합으로 기존 API 키, 서비스 주소 및 사용자 규칙은 유지됩니다.",
+  "scenarioPresets.settings.appliedUndoHint": "시나리오 프리셋을 적용했습니다.",
+  "scenarioPresets.settings.undoButton": "실행 취소",
+  "scenarioPresets.settings.dismissUndo": "실행 취소 배너 닫기",
+  "scenarioPresets.settings.undone": "마지막 시나리오 프리셋 변경 사항을 되돌렸습니다"
 }

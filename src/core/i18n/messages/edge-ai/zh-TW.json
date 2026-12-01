@@ -53,5 +53,7 @@
   "edgeAi.error.loadFailed": "無法載入端側 AI 資源中心狀態，請稍後再試。",
   "edgeAi.error.actionFailed": "端側模型操作未能完成，請稍後再試。",
   "edgeAi.error.probeFailed": "鏡像測速失敗，請檢查網路連線。",
-  "edgeAi.userscriptUnavailable": "目前腳本環境不支援擴充端側 AI 資源中心。"
+  "edgeAi.userscriptUnavailable": "目前腳本環境不支援擴充端側 AI 資源中心。",
+  "edgeAi.status.cancelled": "已取消模型下載。",
+  "edgeAi.retry": "重試"
 }

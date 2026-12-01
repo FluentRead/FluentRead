@@ -1,7 +1,7 @@
 <!--
  * @file src/ui/components/UiLanguageOnboarding.vue
- * 文件职责：在 Popup 首次打开时，按可见高度紧凑呈现界面语言选择确认，并在启用场景引导时提供清晰两步进度、返回切换与可跳过的阅读场景预设。
- * 主要内容：第一步展示八语原生名称、轻盈中英文标题与 1/2 步骤标识；单一 Tab 单选组支持方向键和 Home/End，并只在所属列表或极矮 Popup 内显露焦点；冻结持久化提交并隔离旧事件、排队焦点与退出后的回复，失败就地重试；第二步展示 2/2 步骤标识、返回语言按钮、五大阅读场景卡片（含统一图标与 2-3 个精简能力标签），支持多选一键应用或跳过直接进入主菜单。
+ * 文件职责：在 Popup 首次打开时，按可见高度紧凑呈现界面语言选择确认，并在启用场景引导时提供清晰两步进度、焦点交接、返回切换与可跳过的阅读场景预设。
+ * 主要内容：第一步展示八语原生名称、轻盈中英文标题与 1/2 步骤标识；单一 Tab 单选组支持方向键和 Home/End，并只在所属列表或极矮 Popup 内显露焦点；冻结持久化提交并隔离旧事件、排队焦点与退出后的回复，失败就地重试；第二步展示 2/2 步骤标识、返回语言按钮、进入时自动交接焦点至首个场景选项的五大阅读场景卡片（含统一图标、可读 12px 简介与能力标签），底部操作栏在 320px/580px 受限高度内常驻固定并动态显示已选计数与提交加载态。
  * 模块边界：组件不读取持久化存储、不决定浏览器 locale 映射、不加载完整词库；语言保存由共享 i18n 负责，场景补丁写入与主菜单交接由 Popup 根组件负责。
 -->
 <template>
@@ -38,7 +38,7 @@
       </div>
       <h1 id="scenario-onboarding-title">{{ t('scenarioPresets.onboarding.title') }}<small>{{ t('scenarioPresets.onboarding.subtitle') }}</small></h1>
       <div class="onboarding-scenario-options" role="group" :aria-label="t('scenarioPresets.onboarding.title')">
-        <button v-for="preset in SCENARIO_PRESETS" :key="preset.id" type="button"
+        <button v-for="preset in SCENARIO_PRESETS" :key="preset.id" ref="scenarioOptionButtons" type="button"
           class="onboarding-scenario-option" :class="{ selected: selectedScenarios.includes(preset.id) }"
           :aria-pressed="selectedScenarios.includes(preset.id)" :data-scenario="preset.id"
           :disabled="!scenarioInteractionActive" :onClick="() => toggleScenario(preset.id)">
@@ -58,7 +58,7 @@
       <div class="onboarding-scenario-actions">
         <button class="onboarding-confirm" type="button" data-testid="onboarding-scenario-apply"
           :disabled="!scenarioInteractionActive || selectedScenarios.length === 0" :onClick="() => finishScenario(true)">
-          <strong>{{ t('scenarioPresets.onboarding.applyAndStart') }}</strong>
+          <strong>{{ scenarioApplyLabel }}</strong>
         </button>
         <button class="onboarding-skip" type="button" data-testid="onboarding-scenario-skip"
           :disabled="!scenarioInteractionActive" :onClick="() => finishScenario(false)">
@@ -122,6 +122,7 @@ const step = ref<'language' | 'scenario'>(props.enableScenarioStep && props.init
 const selectedScenarios = ref<ScenarioPresetId[]>([]);
 const onboardingRoot = ref<HTMLElement | null>(null);
 const languageOptionButtons = ref<HTMLButtonElement[]>([]);
+const scenarioOptionButtons = ref<HTMLButtonElement[]>([]);
 const confirming = ref(false);
 const committed = ref(false);
 const errorMessage = ref('');
@@ -130,6 +131,11 @@ const context = useSettingsActionContext(() => !pageExited.value, () => [props.i
 const interactionContext = useSettingsActionContext(() => context.active.value && !confirming.value && !committed.value && step.value === 'language',
   () => [context.revision.value, selectedLanguage.value]);
 const scenarioInteractionActive = computed(() => context.active.value && !confirming.value && !committed.value && step.value === 'scenario');
+const scenarioApplyLabel = computed(() => {
+  if (confirming.value || committed.value) return t('common.loading');
+  const base = t('scenarioPresets.onboarding.applyAndStart');
+  return selectedScenarios.value.length > 0 ? `${base} (${selectedScenarios.value.length})` : base;
+});
 let pendingInitialLanguage: UiLanguage | undefined;
 let focusSequence = 0;
 
@@ -186,16 +192,22 @@ function bilingualMessage(key: OnboardingMessageKey): string {
   return [messageZh(key), messageEn(key)].join(' / ');
 }
 
-function focusSelectedLanguage(): void {
-  if (!interactionContext.active.value) return;
-  const current = interactionContext.capture(), before = document.activeElement, sequence = ++focusSequence;
+function queueOnboardingFocus(
+  isActive: () => boolean,
+  capture: () => () => boolean,
+  getTarget: () => HTMLButtonElement | undefined,
+  revealInScrollOwner: boolean,
+): void {
+  if (!isActive()) return;
+  const current = capture(), before = document.activeElement, sequence = ++focusSequence;
   if (before !== document.body && !onboardingRoot.value?.contains(before)) return;
   void nextTick(() => {
-    if (!current() || sequence !== focusSequence
+    if (!current() || !isActive() || sequence !== focusSequence
       || (document.activeElement !== before && document.activeElement !== document.body)) return;
-    const target = languageOptionButtons.value.find(button => button.dataset.language === selectedLanguage.value);
+    const target = getTarget();
     if (!target?.isConnected) return;
     if (target !== document.activeElement) target.focus({preventScroll: true});
+    if (!revealInScrollOwner) return;
     // 优先滚动语言列表；极矮布局改由所属 Popup 滚动，始终不滚动宿主页面。
     const options = target.parentElement;
     const shell = onboardingRoot.value?.closest<HTMLElement>('.popup-shell');
@@ -209,11 +221,28 @@ function focusSelectedLanguage(): void {
   });
 }
 
+function focusSelectedLanguage(): void {
+  queueOnboardingFocus(
+    () => interactionContext.active.value,
+    () => interactionContext.capture(),
+    () => languageOptionButtons.value.find(button => button.dataset.language === selectedLanguage.value),
+    true,
+  );
+}
+
+function focusFirstScenario(): void {
+  queueOnboardingFocus(
+    () => scenarioInteractionActive.value,
+    () => context.capture(),
+    () => scenarioOptionButtons.value[0],
+    false,
+  );
+}
+
 function goBackToLanguage(): void {
   if (!scenarioInteractionActive.value) return;
   errorMessage.value = '';
   step.value = 'language';
-  focusSelectedLanguage();
 }
 
 function toggleScenario(id: ScenarioPresetId): void {
@@ -281,7 +310,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide', handlePageHide);
 });
 
-watch(context.active, active => {if (active) focusSelectedLanguage();}, {immediate: true, flush: 'post'});
+watch(() => [context.active.value, step.value] as const, ([active, currentStep]) => {
+  if (!active) return;
+  if (currentStep === 'language') focusSelectedLanguage();
+  else focusFirstScenario();
+}, {immediate: true, flush: 'post'});
 </script>
 
 <style scoped>
@@ -291,6 +324,7 @@ watch(context.active, active => {if (active) focusSelectedLanguage();}, {immedia
   background: var(--fr-color-surface, var(--surface));
   max-height: var(--fluentread-onboarding-height, none);
   min-height: 0;
+  --fr-onboarding-on-brand: #ffffff;
 }
 .language-onboarding-card {
   display: var(--fluentread-onboarding-layout, block);
@@ -298,6 +332,11 @@ watch(context.active, active => {if (active) focusSelectedLanguage();}, {immedia
   min-height: 0;
   max-height: inherit;
   padding: 16px;
+}
+.onboarding-scenario-form {
+  display: var(--fluentread-onboarding-layout, flex);
+  flex-direction: column;
+  max-height: var(--fluentread-onboarding-height, 560px);
 }
 .onboarding-form > :not(.onboarding-language-options),
 .onboarding-scenario-form > :not(.onboarding-scenario-options) {
@@ -351,7 +390,8 @@ watch(context.active, active => {if (active) focusSelectedLanguage();}, {immedia
   transition:
     color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .onboarding-scenario-back:hover:not(:disabled) {
   border-color: var(--fr-color-line-strong, var(--line));
@@ -364,6 +404,7 @@ h1 {
   font-size: var(--fr-text-lg, 15px);
   font-weight: 600;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 h1 small {
   display: block;
@@ -371,6 +412,7 @@ h1 small {
   color: var(--fr-color-muted, var(--muted));
   font-size: var(--fr-text-sm, 12px);
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .onboarding-language-options {
   display: grid;
@@ -399,7 +441,8 @@ h1 small {
   cursor: pointer;
   transition:
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .onboarding-language-option.selected,
 .onboarding-scenario-option.selected {
@@ -418,7 +461,8 @@ h1 small {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -436,7 +480,8 @@ h1 small {
   cursor: pointer;
   transition:
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .onboarding-scenario-head {
   display: flex;
@@ -450,6 +495,10 @@ h1 small {
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+.onboarding-scenario-title strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .onboarding-scenario-icon {
   display: inline-flex;
@@ -466,9 +515,10 @@ h1 small {
   background: var(--fr-color-surface, var(--surface));
 }
 .onboarding-scenario-option small {
-  font-size: var(--fr-text-xs, 11px);
+  font-size: var(--fr-text-sm, 12px);
   line-height: 1.45;
   color: var(--fr-color-muted, var(--muted));
+  overflow-wrap: anywhere;
 }
 .onboarding-scenario-chips {
   display: flex;
@@ -504,8 +554,8 @@ h1 small {
   padding: 9px 12px;
   border: 0;
   border-radius: var(--fr-radius-sm, 8px);
-  background: var(--fr-color-brand-action, var(--brand));
-  color: #ffffff;
+  background: var(--skin-action-bg, var(--fr-color-brand-action, var(--brand)));
+  color: var(--skin-action-text, var(--fr-onboarding-on-brand));
   font: inherit;
   cursor: pointer;
   transition:
@@ -513,8 +563,11 @@ h1 small {
     transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .onboarding-confirm:hover:not(:disabled) {
-  background: var(--fr-color-brand-action-hover, var(--brand-strong, var(--brand)));
+  background: var(--skin-action-hover, var(--fr-color-brand-action-hover, var(--brand-strong, var(--brand))));
 }
+.onboarding-scenario-back:active:not(:disabled),
+.onboarding-language-option:active:not(:disabled),
+.onboarding-scenario-option:active:not(:disabled),
 .onboarding-confirm:active:not(:disabled),
 .onboarding-skip:active:not(:disabled) {
   transform: scale(0.985);
@@ -560,7 +613,7 @@ button:focus-visible {
 }
 .onboarding-error {
   margin: 10px 0 0;
-  color: var(--fr-danger, var(--ink));
+  color: var(--fr-color-danger, var(--fr-danger, var(--ink)));
   font-size: var(--fr-text-sm, 12px);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -573,6 +626,9 @@ button:focus-visible {
   .onboarding-skip {
     transition: none;
   }
+  .onboarding-scenario-back:active:not(:disabled),
+  .onboarding-language-option:active:not(:disabled),
+  .onboarding-scenario-option:active:not(:disabled),
   .onboarding-confirm:active:not(:disabled),
   .onboarding-skip:active:not(:disabled) {
     transform: none;

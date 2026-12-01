@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/services/SmartRoutingSettings.vue
  * 文件职责：在翻译服务设置中提供智能分级路由（Smart Tiered Routing）的配置界面与实时文本分级预览。
- * 主要内容：提供显式启停开关、仅思考/分级服务/混合三态策略分段切换、快速档与深度档非组合服务选择器、三档 Thinking Effort 矩阵与目标模型能力实时收敛徽章、失败回退主服务开关、折叠式字符阈值调优，以及交互式示例文本实时复杂度与路由预览。
+ * 主要内容：提供显式启停开关、仅思考/分级服务/混合三态策略分段切换、快速档与深度档非组合服务选择器及禁用/未配置一键重置回主服务提示、三档 Thinking Effort 矩阵与目标模型能力实时收敛徽章、失败回退主服务开关、折叠式字符阈值调优（含区间摘要、20 字符间隔夹紧提示与默认阈值一键复位），以及带三档一键示例、清空按钮、局部信号筹码与 250ms 防抖无障碍播报的实时复杂度与路由预览。
  * 模块边界：本组件属于设置 UI 编排层，复用 core/config/smartRouting 与 services/translation/smartRouting 纯决策规则，仅消费 tokens.css 语义变量和 smartRouting 模块化多语言文案，不发起网络请求也不直接写浏览器存储。
  -->
 <template>
@@ -56,9 +56,17 @@
                 :disabled="item.disabled"
               />
             </el-select>
-            <p v-if="fastServiceWarning" class="smart-routing-warning" role="alert" data-testid="smart-routing-fast-warning">
-              {{ fastServiceWarning }}
-            </p>
+            <div v-if="fastServiceWarning" class="smart-routing-warning" role="alert" data-testid="smart-routing-fast-warning">
+              <span>{{ fastServiceWarning }}</span>
+              <button
+                type="button"
+                class="smart-routing-warning-action"
+                data-testid="smart-routing-fast-reset"
+                @click="updateRouting({ fastService: '' })"
+              >
+                {{ t('smartRouting.resetToPrimary') }}
+              </button>
+            </div>
           </div>
         </SettingsItem>
 
@@ -82,9 +90,17 @@
                 :disabled="item.disabled"
               />
             </el-select>
-            <p v-if="deepServiceWarning" class="smart-routing-warning" role="alert" data-testid="smart-routing-deep-warning">
-              {{ deepServiceWarning }}
-            </p>
+            <div v-if="deepServiceWarning" class="smart-routing-warning" role="alert" data-testid="smart-routing-deep-warning">
+              <span>{{ deepServiceWarning }}</span>
+              <button
+                type="button"
+                class="smart-routing-warning-action"
+                data-testid="smart-routing-deep-reset"
+                @click="updateRouting({ deepService: '' })"
+              >
+                {{ t('smartRouting.resetToPrimary') }}
+              </button>
+            </div>
           </div>
         </SettingsItem>
 
@@ -144,6 +160,28 @@
 
       <details class="smart-routing-thresholds" data-testid="smart-routing-thresholds">
         <summary>{{ t('smartRouting.thresholdsSummary') }}</summary>
+        <div class="smart-routing-threshold-meta">
+          <p class="smart-routing-tier-bands" data-testid="smart-routing-tier-bands">
+            {{ thresholdBandSummary }}
+          </p>
+          <button
+            v-if="thresholdsModified"
+            type="button"
+            class="smart-routing-inline-btn"
+            data-testid="smart-routing-thresholds-reset"
+            @click="resetThresholds"
+          >
+            {{ t('smartRouting.resetThresholds') }}
+          </button>
+        </div>
+        <p
+          v-if="thresholdClampHint"
+          class="smart-routing-threshold-hint"
+          role="status"
+          data-testid="smart-routing-threshold-hint"
+        >
+          {{ thresholdClampHint }}
+        </p>
         <div class="smart-routing-threshold-fields">
           <SettingsItem :label="t('smartRouting.simpleMaxChars')">
             <SettingsNumberInput
@@ -171,27 +209,65 @@
       </details>
 
       <div class="smart-routing-preview" data-testid="smart-routing-preview">
-        <label class="smart-routing-preview-label">
+        <div class="smart-routing-preview-head">
           <strong>{{ t('smartRouting.previewTitle') }}</strong>
-          <textarea
-            :value="sampleText"
-            rows="3"
-            class="smart-routing-textarea"
-            data-testid="smart-routing-sample-input"
-            :placeholder="t('smartRouting.previewPlaceholder')"
-            @input="sampleText = ($event.target as HTMLTextAreaElement).value"
-          />
-        </label>
-        <p v-if="previewSummary" class="smart-routing-preview-result" role="status" data-testid="smart-routing-preview-result">
+          <div class="smart-routing-sample-presets">
+            <button
+              v-for="preset in PREVIEW_SAMPLE_PRESETS"
+              :key="preset.tier"
+              type="button"
+              class="smart-routing-inline-btn"
+              :data-sample-preset="preset.tier"
+              @click="sampleText = preset.text"
+            >
+              {{ t(preset.labelKey) }}
+            </button>
+            <button
+              type="button"
+              class="smart-routing-inline-btn"
+              data-testid="smart-routing-sample-clear"
+              :disabled="!sampleText"
+              @click="sampleText = ''"
+            >
+              {{ t('smartRouting.sampleClear') }}
+            </button>
+          </div>
+        </div>
+        <textarea
+          :value="sampleText"
+          rows="3"
+          class="smart-routing-textarea"
+          data-testid="smart-routing-sample-input"
+          :aria-label="t('smartRouting.previewTitle')"
+          :placeholder="t('smartRouting.previewPlaceholder')"
+          @input="sampleText = ($event.target as HTMLTextAreaElement).value"
+        />
+        <p v-if="previewSummary" class="smart-routing-preview-result" data-testid="smart-routing-preview-result">
           {{ previewSummary }}
         </p>
+        <div v-if="previewPlan" class="smart-routing-signals" data-testid="smart-routing-preview-signals">
+          <span class="smart-routing-signal-chip is-chars" data-signal="effective-chars">
+            {{ t('smartRouting.effectiveChars', { count: previewPlan.effectiveChars }) }}
+          </span>
+          <span
+            v-for="reason in previewPlan.reasons"
+            :key="reason"
+            class="smart-routing-signal-chip"
+            :data-signal="reason"
+          >
+            {{ t(`smartRouting.reason.${reason}`) }}
+          </span>
+        </div>
+        <span class="smart-routing-sr-only" role="status" aria-live="polite" data-testid="smart-routing-preview-live">
+          {{ announcedPreview }}
+        </span>
       </div>
     </template>
   </SettingsGroup>
 </template>
 
 <script setup lang="ts">
-import {computed, ref} from 'vue';
+import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {resolveConfiguredModel, servicesType} from '@/src/core/config/catalog';
 import {isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
 import type {Config} from '@/src/core/config/model';
@@ -199,6 +275,8 @@ import type {ModelThinkingMode, ModelThinkingPreference} from '@/src/core/config
 import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
 import {getMissingCredentialMessage} from '@/src/core/config/validation';
 import {
+  DEFAULT_SMART_ROUTING_COMPLEX_MIN_CHARS,
+  DEFAULT_SMART_ROUTING_SIMPLE_MAX_CHARS,
   MAX_SMART_ROUTING_COMPLEX_MIN_CHARS,
   MAX_SMART_ROUTING_SIMPLE_MAX_CHARS,
   MIN_SMART_ROUTING_COMPLEX_MIN_CHARS,
@@ -225,6 +303,26 @@ export interface SmartRoutingServiceOption {
   readonly disabled?: boolean;
 }
 
+const PREVIEW_ANNOUNCE_DEBOUNCE_MS = 250;
+
+const PREVIEW_SAMPLE_PRESETS: readonly {tier: SmartRoutingTier; labelKey: string; text: string}[] = [
+  {
+    tier: 'simple',
+    labelKey: 'smartRouting.sampleSimple',
+    text: 'Save changes',
+  },
+  {
+    tier: 'standard',
+    labelKey: 'smartRouting.sampleStandard',
+    text: 'This release improves translation responsiveness across long articles by batching nearby paragraphs and reusing cached results while you scroll through documentation.',
+  },
+  {
+    tier: 'complex',
+    labelKey: 'smartRouting.sampleComplex',
+    text: 'Although `computeTensorNorm(input_vec)` satisfies ∑ x_i ≤ 1 (Vaswani et al., 2017) [1], nevertheless multi-head attention requires careful scaling; therefore we normalize variance across heads. See Fig. 2.',
+  },
+];
+
 const props = defineProps<{
   config: Config;
   serviceOptions: readonly SmartRoutingServiceOption[];
@@ -232,8 +330,23 @@ const props = defineProps<{
 
 const {t} = useUiI18n();
 const sampleText = ref('');
+const thresholdClampHint = ref('');
+const announcedPreview = ref('');
+let announceTimer: ReturnType<typeof setTimeout> | null = null;
 
 const routing = computed<SmartRoutingPreferences>(() => normalizeSmartRoutingPreferences(props.config.smartRouting));
+
+const thresholdsModified = computed(() =>
+  routing.value.simpleMaxChars !== DEFAULT_SMART_ROUTING_SIMPLE_MAX_CHARS
+  || routing.value.complexMinChars !== DEFAULT_SMART_ROUTING_COMPLEX_MIN_CHARS,
+);
+
+const thresholdBandSummary = computed(() => t('smartRouting.thresholdBands', {
+  simpleMax: routing.value.simpleMaxChars,
+  standardMin: routing.value.simpleMaxChars + 1,
+  standardMax: routing.value.complexMinChars - 1,
+  complexMin: routing.value.complexMinChars,
+}));
 
 const modeOptions = computed(() => [
   {value: 'thinking-only', label: t('smartRouting.mode.thinking-only')},
@@ -313,13 +426,13 @@ const tierMatrixRows = computed(() => SMART_ROUTING_TIERS.map((tier) => {
   };
 }));
 
-const previewSummary = computed(() => {
-  if (!sampleText.value.trim()) return '';
+const previewPlan = computed(() => {
+  if (!sampleText.value.trim()) return null;
   const snapshot = createTranslationProviderConfigSnapshot({
     ...props.config,
     smartRouting: routing.value,
   });
-  const plan = resolveSmartRoutingPlan({
+  return resolveSmartRoutingPlan({
     config: snapshot,
     primaryService: props.config.service,
     origin: sampleText.value,
@@ -327,6 +440,11 @@ const previewSummary = computed(() => {
     isServiceSupported: (service) => servicesType.machine.has(service) || servicesType.isAI(service),
     getMissingCredentialMessage: (service, cfg) => getMissingCredentialMessage(service, cfg),
   });
+});
+
+const previewSummary = computed(() => {
+  const plan = previewPlan.value;
+  if (!plan) return '';
   return t('smartRouting.previewResult', {
     tier: t(`smartRouting.tier.${plan.tier}`),
     score: plan.score,
@@ -335,8 +453,25 @@ const previewSummary = computed(() => {
   });
 });
 
-function updateRouting(patch: Partial<SmartRoutingPreferences>): void {
-  props.config.smartRouting = normalizeSmartRoutingPreferences({
+function clearAnnounceTimer(): void {
+  if (announceTimer !== null) {
+    clearTimeout(announceTimer);
+    announceTimer = null;
+  }
+}
+
+watch(previewSummary, (next) => {
+  clearAnnounceTimer();
+  announceTimer = setTimeout(() => {
+    announceTimer = null;
+    announcedPreview.value = next;
+  }, PREVIEW_ANNOUNCE_DEBOUNCE_MS);
+});
+
+onBeforeUnmount(clearAnnounceTimer);
+
+function updateRouting(patch: Partial<SmartRoutingPreferences>): SmartRoutingPreferences {
+  const next = normalizeSmartRoutingPreferences({
     ...routing.value,
     ...patch,
     thinkingByTier: {
@@ -344,6 +479,8 @@ function updateRouting(patch: Partial<SmartRoutingPreferences>): void {
       ...(patch.thinkingByTier ?? {}),
     },
   });
+  props.config.smartRouting = next;
+  return next;
 }
 
 function updateTierThinking(tier: SmartRoutingTier, value: ModelThinkingMode): void {
@@ -357,12 +494,36 @@ function updateTierThinking(tier: SmartRoutingTier, value: ModelThinkingMode): v
 
 function updateSimpleMaxChars(value: number | undefined): void {
   if (value === undefined) return;
-  updateRouting({simpleMaxChars: value});
+  const previousComplex = routing.value.complexMinChars;
+  const next = updateRouting({simpleMaxChars: value});
+  thresholdClampHint.value = next.complexMinChars !== previousComplex
+    ? t('smartRouting.thresholdClamped', {
+        gap: MIN_SMART_ROUTING_TIER_GAP_CHARS,
+        simpleMax: next.simpleMaxChars,
+        complexMin: next.complexMinChars,
+      })
+    : '';
 }
 
 function updateComplexMinChars(value: number | undefined): void {
   if (value === undefined) return;
-  updateRouting({complexMinChars: value});
+  const gapFloor = routing.value.simpleMaxChars + MIN_SMART_ROUTING_TIER_GAP_CHARS;
+  const next = updateRouting({complexMinChars: value});
+  thresholdClampHint.value = Math.round(value) < gapFloor && next.complexMinChars === gapFloor
+    ? t('smartRouting.thresholdClamped', {
+        gap: MIN_SMART_ROUTING_TIER_GAP_CHARS,
+        simpleMax: next.simpleMaxChars,
+        complexMin: next.complexMinChars,
+      })
+    : '';
+}
+
+function resetThresholds(): void {
+  thresholdClampHint.value = '';
+  updateRouting({
+    simpleMaxChars: DEFAULT_SMART_ROUTING_SIMPLE_MAX_CHARS,
+    complexMinChars: DEFAULT_SMART_ROUTING_COMPLEX_MIN_CHARS,
+  });
 }
 </script>
 
@@ -373,6 +534,11 @@ function updateComplexMinChars(value: number | undefined): void {
   gap: var(--fr-space-1);
 }
 .smart-routing-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--fr-space-2);
   margin: 0;
   padding: var(--fr-space-1) var(--fr-space-2);
   border-radius: var(--fr-radius-sm);
@@ -380,16 +546,34 @@ function updateComplexMinChars(value: number | undefined): void {
   color: var(--fr-warning);
   font-size: var(--fr-text-xs);
 }
+.smart-routing-warning-action {
+  padding: 2px var(--fr-space-2);
+  border: 1px solid var(--fr-warning);
+  border-radius: var(--fr-radius-xs);
+  background: var(--fr-color-surface);
+  color: var(--fr-warning);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.smart-routing-warning-action:focus-visible,
+.smart-routing-inline-btn:focus-visible {
+  outline: var(--fr-focus-width) solid var(--fr-focus-color);
+  outline-offset: 2px;
+}
 .smart-routing-matrix,
 .smart-routing-preview {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-3);
   padding: var(--fr-space-4);
-  margin-top: var(--fr-space-3);
+  margin: var(--fr-space-3) var(--fr-card-padding-inline, var(--fr-space-5)) 0;
   background: var(--fr-color-surface-soft);
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-md);
+}
+.smart-routing-preview {
+  margin-bottom: var(--fr-space-4);
 }
 .smart-routing-section-head strong {
   display: block;
@@ -403,7 +587,7 @@ function updateComplexMinChars(value: number | undefined): void {
 }
 .smart-routing-tier-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: var(--fr-space-3);
 }
 .smart-routing-tier-card {
@@ -419,6 +603,7 @@ function updateComplexMinChars(value: number | undefined): void {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--fr-space-2);
 }
 .smart-routing-target-label {
@@ -428,6 +613,9 @@ function updateComplexMinChars(value: number | undefined): void {
 .smart-routing-capability-badge {
   display: inline-flex;
   align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 2px var(--fr-space-2);
   border-radius: var(--fr-radius-full);
   font-size: var(--fr-text-xs);
@@ -441,7 +629,7 @@ function updateComplexMinChars(value: number | undefined): void {
   color: var(--fr-warning);
 }
 .smart-routing-thresholds {
-  margin-top: var(--fr-space-3);
+  margin: var(--fr-space-3) var(--fr-card-padding-inline, var(--fr-space-5)) 0;
   padding: var(--fr-space-3) var(--fr-space-4);
   background: var(--fr-color-surface-soft);
   border: 1px solid var(--fr-color-line);
@@ -453,17 +641,74 @@ function updateComplexMinChars(value: number | undefined): void {
   font-weight: 600;
   color: var(--fr-color-ink);
 }
+.smart-routing-thresholds summary:focus-visible {
+  outline: var(--fr-focus-width) solid var(--fr-focus-color);
+  outline-offset: 2px;
+  border-radius: var(--fr-radius-xs);
+}
+.smart-routing-threshold-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--fr-space-2);
+  margin-top: var(--fr-space-2);
+}
+.smart-routing-tier-bands {
+  margin: 0;
+  font-size: var(--fr-text-xs);
+  color: var(--fr-color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.smart-routing-threshold-hint {
+  margin: var(--fr-space-2) 0 0;
+  padding: var(--fr-space-1) var(--fr-space-2);
+  border-radius: var(--fr-radius-xs);
+  background: var(--fr-info-soft);
+  color: var(--fr-info);
+  font-size: var(--fr-text-xs);
+  font-variant-numeric: tabular-nums;
+}
 .smart-routing-threshold-fields {
   margin-top: var(--fr-space-2);
 }
-.smart-routing-preview-label {
+.smart-routing-threshold-fields :deep(.settings-item) {
+  padding-inline: 0;
+}
+.smart-routing-preview-head {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--fr-space-2);
 }
-.smart-routing-preview-label strong {
+.smart-routing-preview-head strong {
   font-size: var(--fr-text-md);
   color: var(--fr-color-ink);
+}
+.smart-routing-sample-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fr-space-1);
+}
+.smart-routing-inline-btn {
+  padding: 3px var(--fr-space-2);
+  border: 1px solid var(--fr-color-line-strong);
+  border-radius: var(--fr-radius-xs);
+  background: var(--fr-color-surface);
+  color: var(--fr-color-ink);
+  font: inherit;
+  font-size: var(--fr-text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+.smart-routing-inline-btn:hover:not(:disabled) {
+  border-color: var(--fr-color-brand);
+  color: var(--fr-color-brand-strong);
+}
+.smart-routing-inline-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .smart-routing-textarea {
   width: 100%;
@@ -477,9 +722,13 @@ function updateComplexMinChars(value: number | undefined): void {
   resize: vertical;
 }
 .smart-routing-textarea:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--fr-color-brand);
   box-shadow: var(--fr-focus-ring);
+}
+.smart-routing-textarea:focus-visible {
+  outline: var(--fr-focus-width) solid var(--fr-focus-color);
+  outline-offset: 2px;
 }
 .smart-routing-preview-result {
   margin: 0;
@@ -489,8 +738,36 @@ function updateComplexMinChars(value: number | undefined): void {
   color: var(--fr-color-brand-strong);
   font-size: var(--fr-text-sm);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-@media (max-width: 720px) {
+.smart-routing-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fr-space-1);
+}
+.smart-routing-signal-chip {
+  padding: 2px var(--fr-space-2);
+  border: 1px solid var(--fr-color-line);
+  border-radius: var(--fr-radius-full);
+  background: var(--fr-color-surface);
+  color: var(--fr-color-muted);
+  font-size: var(--fr-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.smart-routing-signal-chip.is-chars {
+  color: var(--fr-color-ink);
+}
+.smart-routing-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
   .smart-routing-tier-grid {
     grid-template-columns: 1fr;
   }

@@ -251,4 +251,118 @@ describe('SmartRoutingSettings Vue lifecycle and live preview', () => {
         expect(root.querySelector('[data-testid="smart-routing-fast-service"]')).not.toBeNull();
         expect(root.querySelector('[data-testid="smart-routing-thinking-matrix"]')).toBeNull();
     });
+
+    it('supports inline warning recovery, threshold band summary/clamping/reset, 1-click samples, signal chips, and debounced live announcements', async () => {
+        vi.useFakeTimers();
+        try {
+            await mountSettings();
+            const toggle = root.querySelector('[data-testid="smart-routing-enabled"]')!;
+            events.get(toggle)?.onChange?.(true);
+            await settle();
+
+            // Inline "Reset to primary" recovery buttons inside fast/deep service warnings
+            const fastSelect = root.querySelector('[data-testid="smart-routing-fast-service"]')!;
+            const deepSelect = root.querySelector('[data-testid="smart-routing-deep-service"]')!;
+            config.disabledTranslationServices = [services.microsoft];
+            events.get(fastSelect)?.['onUpdate:modelValue']?.(services.microsoft);
+            events.get(deepSelect)?.['onUpdate:modelValue']?.(services.claude);
+            await settle();
+            expect(root.querySelector('[data-testid="smart-routing-fast-reset"]')).not.toBeNull();
+            expect(root.querySelector('[data-testid="smart-routing-deep-reset"]')).not.toBeNull();
+
+            events.get(root.querySelector('[data-testid="smart-routing-fast-reset"]')!)?.onClick?.();
+            events.get(root.querySelector('[data-testid="smart-routing-deep-reset"]')!)?.onClick?.();
+            await settle();
+            expect(config.smartRouting.fastService).toBe('');
+            expect(config.smartRouting.deepService).toBe('');
+            expect(root.querySelector('[data-testid="smart-routing-fast-warning"]')).toBeNull();
+            expect(root.querySelector('[data-testid="smart-routing-deep-warning"]')).toBeNull();
+
+            // Threshold band summary, gap-clamping hint on both simpleMaxChars & complexMinChars, and reset defaults button
+            expect(root.querySelector('[data-testid="smart-routing-tier-bands"]')?.textContent)
+                .toContain('"simpleMax":120');
+            expect(root.querySelector('[data-testid="smart-routing-thresholds-reset"]')).toBeNull();
+
+            const simpleInput = root.querySelector('[aria-label="smartRouting.simpleMaxChars"]')!;
+            const complexInput = root.querySelector('[aria-label="smartRouting.complexMinChars"]')!;
+            // Push simpleMaxChars past complexMinChars -> clamps complexMinChars upward to maintain 20-char gap
+            events.get(simpleInput)?.onChange?.(400);
+            await settle();
+            expect(config.smartRouting.simpleMaxChars).toBe(400);
+            expect(config.smartRouting.complexMinChars).toBe(420);
+            expect(root.querySelector('[data-testid="smart-routing-threshold-hint"]')?.textContent)
+                .toContain('smartRouting.thresholdClamped');
+            expect(root.querySelector('[data-testid="smart-routing-thresholds-reset"]')).not.toBeNull();
+
+            // Lower complexMinChars below simpleMaxChars + 20 -> clamps and shows hint
+            events.get(complexInput)?.onChange?.(405);
+            await settle();
+            expect(config.smartRouting.complexMinChars).toBe(420);
+            expect(root.querySelector('[data-testid="smart-routing-threshold-hint"]')?.textContent)
+                .toContain('smartRouting.thresholdClamped');
+
+            // Outer [80, 4000] bounds clamping must NOT show the 20-char gap clamp hint
+            events.get(simpleInput)?.onChange?.(40);
+            await settle();
+            events.get(complexInput)?.onChange?.(50);
+            await settle();
+            expect(config.smartRouting.complexMinChars).toBe(80);
+            expect(root.querySelector('[data-testid="smart-routing-threshold-hint"]')).toBeNull();
+            events.get(complexInput)?.onChange?.(5000);
+            await settle();
+            expect(config.smartRouting.complexMinChars).toBe(4000);
+            expect(root.querySelector('[data-testid="smart-routing-threshold-hint"]')).toBeNull();
+
+            // Reset thresholds restores 120/360 and clears clamp hint
+            events.get(root.querySelector('[data-testid="smart-routing-thresholds-reset"]')!)?.onClick?.();
+            await settle();
+            expect(config.smartRouting.simpleMaxChars).toBe(120);
+            expect(config.smartRouting.complexMinChars).toBe(360);
+            expect(root.querySelector('[data-testid="smart-routing-threshold-hint"]')).toBeNull();
+            expect(root.querySelector('[data-testid="smart-routing-thresholds-reset"]')).toBeNull();
+
+            // 1-click sample preset buttons (Simple / Standard / Complex), signal chips, debounced aria-live, and Clear
+            events.get(root.querySelector('[data-sample-preset="simple"]')!)?.onClick?.();
+            await settle();
+            expect(root.querySelector('[data-testid="smart-routing-preview-result"]')?.textContent)
+                .toContain('smartRouting.tier.simple');
+            expect(root.querySelector('[data-signal="effective-chars"]')).not.toBeNull();
+            expect(root.querySelector('[data-signal="short-text"]')).not.toBeNull();
+            // Live announcement is debounced (~250ms)
+            expect(root.querySelector('[data-testid="smart-routing-preview-live"]')?.textContent?.trim()).toBe('');
+            await vi.advanceTimersByTimeAsync(250);
+            await settle();
+            expect(root.querySelector('[data-testid="smart-routing-preview-live"]')?.textContent)
+                .toContain('smartRouting.tier.simple');
+
+            events.get(root.querySelector('[data-sample-preset="standard"]')!)?.onClick?.();
+            await settle();
+            expect(root.querySelector('[data-testid="smart-routing-preview-result"]')?.textContent)
+                .toContain('smartRouting.tier.standard');
+
+            events.get(root.querySelector('[data-sample-preset="complex"]')!)?.onClick?.();
+            await settle();
+            expect(root.querySelector('[data-testid="smart-routing-preview-result"]')?.textContent)
+                .toContain('smartRouting.tier.complex');
+            expect(root.querySelector('[data-signal="technical-code"]')).not.toBeNull();
+            expect(root.querySelector('[data-signal="math-notation"]')).not.toBeNull();
+            expect(root.querySelector('[data-signal="academic-citation"]')).not.toBeNull();
+
+            // Clear button empties sample text and hides preview signals
+            events.get(root.querySelector('[data-testid="smart-routing-sample-clear"]')!)?.onClick?.();
+            await settle();
+            expect(root.querySelector('[data-testid="smart-routing-preview-result"]')).toBeNull();
+            expect(root.querySelector('[data-testid="smart-routing-preview-signals"]')).toBeNull();
+
+            // Unmounting while a debounce timer is pending cleans up cleanly
+            events.get(root.querySelector('[data-sample-preset="simple"]')!)?.onClick?.();
+            await settle();
+            app?.unmount();
+            app = undefined;
+            await settle();
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

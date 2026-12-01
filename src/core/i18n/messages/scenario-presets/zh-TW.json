@@ -56,5 +56,9 @@
   "scenarioPresets.settings.alreadySatisfied": "目前設定已滿足所選情境的全部推薦項目",
   "scenarioPresets.settings.saveFailed": "儲存情境預設失敗，請稍後重試",
   "scenarioPresets.preview.title": "將啟用以下閱讀能力",
-  "scenarioPresets.preview.safeNote": "採用非破壞性合併，不會清除或改寫你的 API 金鑰、服務位址與自訂規則。"
+  "scenarioPresets.preview.safeNote": "採用非破壞性合併，不會清除或改寫你的 API 金鑰、服務位址與自訂規則。",
+  "scenarioPresets.settings.appliedUndoHint": "已套用場景預設。",
+  "scenarioPresets.settings.undoButton": "復原",
+  "scenarioPresets.settings.dismissUndo": "關閉復原提示",
+  "scenarioPresets.settings.undone": "已復原上次場景預設變更"
 }

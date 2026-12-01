@@ -98,6 +98,7 @@ function createTranslationBatchSnapshotKey(snapshot: FullPageTranslationConfigSn
         glossaryIds: snapshot.glossaryIds,
         service: snapshot.service,
         compositeConnectionFingerprint: snapshot.compositeConnectionFingerprint,
+        ...(snapshot.promptFingerprint ? {promptFingerprint: snapshot.promptFingerprint} : {}),
         model: snapshot.model,
         thinking: snapshot.thinking,
         from: snapshot.sourceLanguage,

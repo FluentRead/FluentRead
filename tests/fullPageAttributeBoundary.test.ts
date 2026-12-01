@@ -61,7 +61,7 @@ vi.mock('@/src/features/full-page-translation/content/titleTranslation', () => (
     startFullPageTitleTranslation: () => undefined, stopFullPageTitleTranslation: () => undefined,
 }));
 vi.mock('@/src/features/page-notice/public', () => ({showPageNotice: () => undefined}));
-vi.mock('@/src/core/config/customOpenAI', () => ({getCustomOpenAIProviderLabel: () => 'Fixture provider'}));
+vi.mock('@/src/core/config/customOpenAI', () => ({getCustomOpenAIProviderLabel: () => 'Fixture provider', isCustomOpenAIProviderId: () => false}));
 
 import {autoTranslateEnglishPage, restoreOriginalContent} from '@/src/features/full-page-translation/content/runtime';
 import {getTranslationState} from '@/src/features/full-page-translation/content/state';

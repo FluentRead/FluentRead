@@ -10,6 +10,7 @@ export interface PersonalCorrectionUndo {token: string; id: string; before: Pers
 export interface PersonalCorrectionSnapshot {state: PersonalCorrectionState; undo: PersonalCorrectionUndo[]}
 export interface PersonalCorrectionStore {
     read(): Promise<{value: PersonalCorrectionSnapshot; expected: unknown}>;
+    readCached?(): Promise<PersonalCorrectionSnapshot>;
     write(expected: unknown, value: PersonalCorrectionSnapshot): Promise<boolean>;
 }
 export function emptyCorrectionSnapshot(): PersonalCorrectionSnapshot {return {state: emptyCorrectionState(), undo: []};}

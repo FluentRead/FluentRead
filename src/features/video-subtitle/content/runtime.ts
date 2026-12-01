@@ -211,7 +211,7 @@ function mountVideoSubtitleRuntime(): () => void {
     if (destroyed) return;
     resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync();
   });
-  const translateSubtitleWithMemory = (text: string, signal?: AbortSignal, sourceLang?: string): Promise<string> => translateVideoSubtitleWithMemory(text, signal, sourceLang, {getHref: () => window.location.href, getSourceLanguageFallback: () => config.from, getTargetLanguage: () => config.to, getCues: () => pretranslationCues, translate: translateVideoText});
+  const translateSubtitleWithMemory = (text: string, signal?: AbortSignal, sourceLang?: string): Promise<string> => translateVideoSubtitleWithMemory(text, signal, sourceLang, {getHref: () => window.location.href, getSourceLanguageFallback: () => config.from, getTargetLanguage: () => config.to, getCues: () => pretranslationCues, translate: translateVideoText, config});
   const videoTranslator = new VideoTranslationCache((text, signal) => translateSubtitleWithMemory(text, signal, isMediaSubtitlePage() ? config.videoSourceLanguage : undefined));
   const unsubscribePersonalCorrections = subscribeVideoReadingMemoryChanges(() => { if (!destroyed) { videoTranslator.clear(); resetTranslationState(); scheduleUpdate(); nativeFullscreen.sync(); } });
   let observedVideo: HTMLMediaElement | null = null;

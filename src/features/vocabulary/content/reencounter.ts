@@ -1,7 +1,7 @@
 /**
  * @file src/features/vocabulary/content/reencounter.ts
- * 文件职责：把收藏匹配、后台读取、显式内联复习与新语境保存及隔离 Vue 浮层接入统一内容生命周期。
- * 主要内容：按开关与无痕边界挂载，消息订阅失败或挂载途中失效时回滚扫描器与监听；接收跨页收藏变更，按需读取选中收藏，支持用户显式点击完成 Again/Good/Mastered 复习及将当前新句保存为语境（绝不被动改库），用代次与取消信号阻止关闭后的迟到回写及浮层复活，支持本次暂停与永久关闭。
+ * 文件职责：把收藏匹配、后台读取、显式内联复习与新语境保存及按需动态加载的隔离 Vue 浮层接入统一内容生命周期。
+ * 主要内容：按开关与无痕边界挂载，消息订阅失败或挂载途中失效时回滚扫描器与监听；接收跨页收藏变更，首次命中或打开卡片时再动态导入 ReencounterPanel.vue 并在导入解析后复核生命周期守卫，按需读取选中收藏，支持用户显式点击完成 Again/Good/Mastered 复习及将当前新句保存为语境（绝不被动改库），用代次与取消信号阻止关闭后的迟到回写及浮层复活，支持本次暂停与永久关闭。
  * 模块边界：不访问 Dexie 或模型端点，不更改宿主正文；匹配归 scanner，讲解归既有 reading-assistant 流式客户端，写操作仅经后台词书协议且受无痕与代次守卫保护。
  */
 import browser from 'webextension-polyfill';
@@ -15,9 +15,10 @@ import type {VocabularyEntry} from '../learningModel';
 import {installReencounterScanner, type ReencounterScanner} from './scanner';
 import type {ReencounterOccurrence} from './readingText';
 import type {ReencounterInlineReviewRating, ReencounterState} from './reencounterState';
-import ReencounterPanel from '../ui/ReencounterPanel.vue';
 
 let owner: {dispose: () => void} | undefined;
+type ReencounterPanelComponent = typeof import('../ui/ReencounterPanel.vue').default;
+let loadedReencounterPanel: ReencounterPanelComponent | undefined;
 
 export function unmountVocabularyReencounter(): void { owner?.dispose(); owner = undefined; }
 
@@ -59,10 +60,17 @@ export function mountVocabularyReencounter(ctx: ContentScriptContext, signal: Ab
   function ensureUi(): void {
     if (ui && !ui.shadowHost.isConnected) {ui.remove(); ui = undefined; uiFailures += 1;}
     if (ui || uiPending || !current() || uiFailures >= 2) return;
-    uiPending = createVueShadowUi(ctx, {
-      name: 'fluent-read-vocabulary-reencounter', hostId: 'fluent-read-vocabulary-reencounter', component: ReencounterPanel,
-      props: {state, close, open, pause, disable, retry: () => state.current && open(state.current), review, saveSentence},
+    const panelPromise = loadedReencounterPanel
+      ? Promise.resolve(loadedReencounterPanel)
+      : import('../ui/ReencounterPanel.vue').then(({default: panel}) => (loadedReencounterPanel = panel));
+    uiPending = panelPromise.then(panel => {
+      if (!current()) return undefined;
+      return createVueShadowUi(ctx, {
+        name: 'fluent-read-vocabulary-reencounter', hostId: 'fluent-read-vocabulary-reencounter', component: panel,
+        props: {state, close, open, pause, disable, retry: () => state.current && open(state.current), review, saveSentence},
+      });
     }).then(mounted => {
+      if (!mounted) return;
       if (!current()) mounted.remove(); else ui = mounted;
     }).catch(() => {uiFailures += 1; /* 可选浮层失效时保留页面，不无限重新挂载。 */ }).finally(() => { uiPending = undefined; });
   }

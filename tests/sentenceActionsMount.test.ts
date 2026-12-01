@@ -32,9 +32,13 @@ beforeEach(() => {
 afterEach(() => {vi.unstubAllEnvs(); vi.unstubAllGlobals();});
 
 describe('sentence entry ownership', () => {
-    it('油猴构建不登记材料或校订功能，避免引入空回调和管理面板', () => {
+    it('油猴构建不登记材料或校订功能，避免引入空回调和管理面板', async () => {
         vi.stubEnv('BROWSER', 'userscript');
-        expect(createLearningContentFeatures({} as ContentScriptContext, new Config(), resolveBrowserCapabilities({browser: 'userscript', manifestVersion: 2})).map(feature => feature.id)).toEqual(['vocabulary-reencounter', 'writing-assistant', 'share-card']);
+        const features = createLearningContentFeatures({} as ContentScriptContext, new Config(), resolveBrowserCapabilities({browser: 'userscript', manifestVersion: 2}));
+        expect(features.map(feature => feature.id)).toEqual(['vocabulary-reencounter', 'writing-assistant', 'share-card']);
+        await features[0]!.mount({ctx: {} as ContentScriptContext, signal: new AbortController().signal, isCurrent: () => true});
+        features[0]!.unmount!();
+        expect(ports.mountReencounter).not.toHaveBeenCalled();
         vi.unstubAllEnvs();
     });
     it.each(['chrome', 'firefox', 'userscript'] as const)(
@@ -116,14 +120,28 @@ describe('sentence entry ownership', () => {
         expect(ports.mountReencounter).not.toHaveBeenCalled();
     });
 
-    it('词汇重遇使用实际激活上下文和信号，分享卡保留工厂上下文、开关与状态端口', () => {
+    it('词汇重遇使用实际激活上下文和信号，分享卡保留工厂上下文、开关与状态端口', async () => {
         const ctx = {} as ContentScriptContext, activeCtx = {isInvalid: false} as ContentScriptContext;
         const config = new Config(), controller = new AbortController();
         const features = createLearningContentFeatures(ctx, config, resolveBrowserCapabilities({browser: 'chrome', manifestVersion: 3}));
         const reencounter = features.find(feature => feature.id === 'vocabulary-reencounter')!;
         const share = features.find(feature => feature.id === 'share-card')!;
         const runtime = {ctx: activeCtx, signal: controller.signal, isCurrent: () => true};
-        reencounter.mount(runtime);
+        // 未首次加载重遇模块前卸载应安全无操作
+        reencounter.unmount!();
+        expect(ports.unmountReencounter).not.toHaveBeenCalled();
+        // 导入期间被卸载/取消或上下文失效时跳过延迟挂载
+        const canceledMount = reencounter.mount(runtime);
+        reencounter.unmount!();
+        await canceledMount;
+        expect(ports.mountReencounter).not.toHaveBeenCalled();
+        const aborted = new AbortController();
+        aborted.abort();
+        await reencounter.mount({ctx: activeCtx, signal: aborted.signal, isCurrent: () => false});
+        await reencounter.mount({ctx: {isInvalid: true} as ContentScriptContext, signal: controller.signal, isCurrent: () => false});
+        expect(ports.mountReencounter).not.toHaveBeenCalled();
+        // 正常挂载与卸载复用已加载模块
+        await reencounter.mount(runtime);
         expect(ports.mountReencounter).toHaveBeenCalledWith(activeCtx, controller.signal);
         reencounter.unmount!(); expect(ports.unmountReencounter).toHaveBeenCalledOnce();
         expect(share.isEnabled()).toBe(true); config.on = false; expect(share.isEnabled()).toBe(false);

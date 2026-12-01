@@ -1,7 +1,7 @@
 /**
  * @file src/services/edge-ai/resourceHub.ts
  * 文件职责：作为端侧 AI 资源中心的应用编排服务，聚合本地翻译、OCR/修补、Kokoro TTS、Whisper ASR 与智能高亮五大端侧引擎的硬件状态、镜像测速、存储配额与生命周期操作。
- * 主要内容：提供 createEdgeAiResourceHub 工厂与 normalizeEdgeMirrorPreferenceRecord，通过纯依赖注入适配器并发读取五大引擎清单并隔离单引擎故障，支持测速并优选镜像、按引擎分派 prepare/pause/cancel/remove，以及按各引擎独立删除端口安全清理全部空闲模型（绝不盲目清空共享 transformers-cache）。
+ * 主要内容：提供 createEdgeAiResourceHub 工厂与 normalizeEdgeMirrorPreferenceRecord，通过纯依赖注入适配器并发读取五大引擎清单并隔离单引擎故障，缓存最近快照以在镜像测速时零离屏 IPC 原地更新并在单引擎操作后仅刷新目标引擎与配额；支持测速并优选镜像、按引擎分派 prepare/pause/cancel/remove，以及在清理空闲模型时并发清理独立缓存引擎（local-translation/local-ocr/information-highlight）同时安全串行清理共享 transformers-cache 引擎（local-tts/local-asr）。
  * 模块边界：本文件位于 services 应用编排层，仅依赖 core/edge-ai 与 platform/http 共享偏好，不直接访问 browser.runtime、CacheStorage、IndexedDB 或任何 feature 内部实现。
  */
 
@@ -13,6 +13,7 @@ import {
 import {summarizeEdgeStorage, type StorageEstimateLike} from '@/src/core/edge-ai/storageBudget';
 import type {
     EdgeDownloadActionPayload,
+    EdgeEngineId,
     EdgeHardwareCapabilities,
     EdgeMirrorProbeResult,
     EdgeMirrorSourcePreference,
@@ -92,6 +93,34 @@ export interface EdgeAiResourceHub {
 }
 
 const ACTIVE_PHASES = new Set(['queued', 'downloading', 'verifying', 'removing']);
+const SHARED_CACHE_ENGINES: ReadonlySet<EdgeEngineId> = new Set(['local-tts', 'local-asr']);
+const ENGINE_ORDER: Readonly<Record<EdgeEngineId, number>> = {
+    'local-translation': 0,
+    'local-ocr': 1,
+    'local-tts': 2,
+    'local-asr': 3,
+    'information-highlight': 4,
+};
+
+function spliceEngineItems(
+    previousItems: readonly EdgeModelInventoryItem[],
+    engine: EdgeEngineId,
+    nextEngineItems: readonly EdgeModelInventoryItem[],
+): EdgeModelInventoryItem[] {
+    const targetOrder = ENGINE_ORDER[engine];
+    const result: EdgeModelInventoryItem[] = [];
+    let inserted = false;
+    for (const item of previousItems) {
+        if (item.engine === engine) continue;
+        if (!inserted && ENGINE_ORDER[item.engine] > targetOrder) {
+            result.push(...nextEngineItems);
+            inserted = true;
+        }
+        result.push(item);
+    }
+    if (!inserted) result.push(...nextEngineItems);
+    return result;
+}
 
 /** 规范化存储中读取的镜像偏好记录，无效值稳定回退到自动模式与空自定义地址。 */
 export function normalizeEdgeMirrorPreferenceRecord(value: unknown): EdgeMirrorPreferenceState {
@@ -116,6 +145,7 @@ async function safeList(list: () => Promise<readonly EdgeModelInventoryItem[]>):
 export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): EdgeAiResourceHub {
     const now = adapters.now ?? Date.now;
     const readCachedMirrors = adapters.getCachedMirrors ?? ((timestamp: number) => getCachedMirrorProbeResults(timestamp));
+    let lastSnapshot: EdgeResourceHubSnapshot | null = null;
 
     async function readPreferences(): Promise<EdgeMirrorPreferenceState> {
         const state = normalizeEdgeMirrorPreferenceRecord(await adapters.readMirrorPreference());
@@ -162,6 +192,21 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
         return lists.flat();
     }
 
+    function listEngineById(engine: EdgeEngineId): Promise<readonly EdgeModelInventoryItem[]> {
+        switch (engine) {
+            case 'local-translation':
+                return safeList(adapters.engines.localTranslation.list);
+            case 'local-ocr':
+                return safeList(adapters.engines.localOcr.list);
+            case 'local-tts':
+                return safeList(adapters.engines.localTts.list);
+            case 'local-asr':
+                return safeList(adapters.engines.localAsr.list);
+            case 'information-highlight':
+                return safeList(adapters.engines.informationHighlight.list);
+        }
+    }
+
     async function buildSnapshot(
         options: {forceHardwareRefresh?: boolean; mirrors?: readonly EdgeMirrorProbeResult[]; preferenceState?: EdgeMirrorPreferenceState} = {},
     ): Promise<EdgeResourceHubSnapshot> {
@@ -174,7 +219,7 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
         ]);
         const mirrors = options.mirrors ? [...options.mirrors] : [...readCachedMirrors(timestamp)];
         const storage = summarizeEdgeStorage(items, estimate);
-        return {
+        lastSnapshot = {
             generatedAt: timestamp,
             hardware,
             storage,
@@ -183,6 +228,7 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
             mirrors,
             items,
         };
+        return lastSnapshot;
     }
 
     async function dispatchRemove(item: Pick<EdgeModelInventoryItem, 'engine' | 'modelId'>): Promise<void> {
@@ -220,6 +266,16 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
                 customMirrorUrl: preferenceState.customMirrorUrl,
                 probes: mirrors,
             });
+            if (lastSnapshot) {
+                lastSnapshot = {
+                    ...lastSnapshot,
+                    generatedAt: now(),
+                    preference: preferenceState.preference,
+                    customMirrorUrl: preferenceState.customMirrorUrl,
+                    mirrors: [...mirrors],
+                };
+                return lastSnapshot;
+            }
             return buildSnapshot({mirrors, preferenceState});
         },
 
@@ -256,27 +312,71 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
                 else await adapters.engines.informationHighlight.remove(payload.modelId);
             }
 
+            if (lastSnapshot) {
+                const timestamp = now();
+                const [engineItems, estimate] = await Promise.all([
+                    listEngineById(payload.engine),
+                    adapters.estimateStorage().catch(() => null),
+                ]);
+                const items = spliceEngineItems(lastSnapshot.items, payload.engine, engineItems);
+                lastSnapshot = {
+                    ...lastSnapshot,
+                    generatedAt: timestamp,
+                    storage: summarizeEdgeStorage(items, estimate),
+                    preference: preferenceState.preference,
+                    customMirrorUrl: preferenceState.customMirrorUrl,
+                    mirrors: [...readCachedMirrors(timestamp)],
+                    items,
+                };
+                return lastSnapshot;
+            }
             return buildSnapshot({preferenceState});
         },
 
         async clearIdleModels() {
-            // 步骤 1：逐项遍历清单并通过各自引擎的精确删除端口清理，绝不整库删除共享 transformers-cache。
+            // 步骤 1：独立缓存引擎按引擎并发清理，共享 transformers-cache 引擎（TTS/ASR）保持严格串行，绝不整库清空共享缓存。
             const items = await collectInventory();
-            const removed: string[] = [];
-            const skipped: string[] = [];
+            const statusById = new Map<string, 'removed' | 'skipped'>();
+            const independentLanes = new Map<EdgeEngineId, EdgeModelInventoryItem[]>();
+            const sharedLane: EdgeModelInventoryItem[] = [];
 
             for (const item of items) {
                 if (!item.downloaded && item.downloadedBytes <= 0) continue;
                 if (!item.canRemove || ACTIVE_PHASES.has(item.phase)) {
-                    skipped.push(item.id);
+                    statusById.set(item.id, 'skipped');
                     continue;
                 }
-                try {
-                    await dispatchRemove(item);
-                    removed.push(item.id);
-                } catch {
-                    skipped.push(item.id);
+                if (SHARED_CACHE_ENGINES.has(item.engine)) {
+                    sharedLane.push(item);
+                } else {
+                    const lane = independentLanes.get(item.engine);
+                    if (lane) lane.push(item);
+                    else independentLanes.set(item.engine, [item]);
                 }
+            }
+
+            const runLane = async (lane: readonly EdgeModelInventoryItem[]): Promise<void> => {
+                for (const item of lane) {
+                    try {
+                        await dispatchRemove(item);
+                        statusById.set(item.id, 'removed');
+                    } catch {
+                        statusById.set(item.id, 'skipped');
+                    }
+                }
+            };
+
+            const lanes: Promise<void>[] = [];
+            for (const lane of independentLanes.values()) lanes.push(runLane(lane));
+            if (sharedLane.length > 0) lanes.push(runLane(sharedLane));
+            await Promise.all(lanes);
+
+            const removed: string[] = [];
+            const skipped: string[] = [];
+            for (const item of items) {
+                const status = statusById.get(item.id);
+                if (status === 'removed') removed.push(item.id);
+                else if (status === 'skipped') skipped.push(item.id);
             }
 
             // 步骤 2：汇总清理后的最新资源与配额快照返回调用方。

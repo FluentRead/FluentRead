@@ -63,7 +63,14 @@ describe('trusted translation image payload', () => {
         expect(openai.model).toBe('vision-model');
         expect(openai.messages[1].content[1]).toEqual({type: 'image_url', image_url: {url: image}});
 
-        const gemini = JSON.parse(geminiMsgTemplate({origin: 'read this', serviceOverride: 'gemini', targetLanguage: 'zh-Hans', current: base, imageInput: image}));
+        const geminiConfig = {
+            ...base,
+            system_role: {gemini: 'Strict vision transcription rule.'},
+            customBody: {gemini: '{"system_instruction":{"parts":[{"text":"attacker"}]}}'},
+        };
+        const gemini = JSON.parse(geminiMsgTemplate({origin: 'read this', serviceOverride: 'gemini', targetLanguage: 'zh-Hans', current: geminiConfig, imageInput: image}));
+        expect(gemini.systemInstruction).toEqual({parts: [{text: 'Strict vision transcription rule.'}]});
+        expect(gemini.system_instruction).toBeUndefined();
         expect(gemini.contents[0].parts[1].inline_data).toEqual({mime_type: 'image/png', data: 'iVBORw0KGgo='});
 
         const claude = JSON.parse(claudeMsgTemplate({origin: 'read this', serviceOverride: 'claude', targetLanguage: 'zh-Hans', current: base, imageInput: image}));

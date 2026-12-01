@@ -313,7 +313,10 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     const imageControlsCss = read('src/features/image-translation/ui/image-controls.css')
     expect(imageControlsCss).not.toContain('#cbd5e1')
     expect(imageControlsCss).not.toContain('#171b24')
-    expect(imageControlsCss).toContain('.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions')
+    expect(imageControlsCss).toContain('.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]):not([data-phase=idle]) .fr-image-actions {')
+    expect(imageControlsCss).toContain('.fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]):not([data-phase=idle]) .fr-image-actions {')
+    expect(imageControlsCss).not.toContain('.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions {')
+    expect(imageControlsCss).not.toContain('.fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]) .fr-image-actions {')
     expect(imageControlsCss).toContain('.fr-image-controls .fr-image-actions > button,.fr-image-controls .fluent-read-image-translation-button::before')
 
     // PopupApp onboarding scenario apply must send minimal patch only

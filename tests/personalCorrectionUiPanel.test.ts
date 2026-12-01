@@ -36,7 +36,7 @@ beforeEach(()=>{vi.clearAllMocks();mocks.config.theme='auto';mocks.config.uiLang
 afterEach(async()=>{app?.unmount();app=undefined;await settle();vi.useRealTimers();vi.unstubAllGlobals();});
 async function mount(patch:Record<string,unknown>={},closedShadow=false){
   const state=runtime.shallowReactive({candidate:null,open:false,managing:false,busy:false,loading:false,error:'',notice:'',source:'He opened the bank.',currentTranslation:'他打开了河岸。',draft:'他开设了银行。',scopeId:'material',context:'Finance',sourceLanguage:'en',targetLanguage:'zh-CN',materialId:mid,materialLabel:'文章',projectName:'',entries:[],projects:[],suggestions:[],conflicts:[],affected:[],previewed:false,editing:null,undoToken:'',activeProjectId:'',...patch});
-  const controller={state,open:vi.fn(()=>{state.open=true;}),close:vi.fn(()=>{state.open=false;}),setDraft:vi.fn((value:string)=>{state.draft=value;}),setScope:vi.fn((value:string)=>{state.scopeId=value;}),preview:vi.fn(()=>{state.previewed=true;}),save:vi.fn(),undo:vi.fn(),remove:vi.fn(),edit:vi.fn(),suggest:vi.fn(),createProject:vi.fn(),activateProject:vi.fn()};
+  const controller={state,open:vi.fn(()=>{state.open=true;}),close:vi.fn(()=>{state.open=false;}),setDraft:vi.fn((value:string)=>{state.draft=value;}),setScope:vi.fn((value:string)=>{state.scopeId=value;}),preview:vi.fn(()=>{state.previewed=true;}),save:vi.fn(),undo:vi.fn(),remove:vi.fn(),edit:vi.fn(),suggest:vi.fn(),createProject:vi.fn(),activateProject:vi.fn(),canPromote:vi.fn((source:string,target:string)=>Boolean(source.trim()&&target.trim()&&source.length<=200)),promoteToGlossary:vi.fn()};
   const renderer=runtime.createRenderer<Node,HTMLElement>({
     patchProp(node,key,old,value){if(/^on[A-Z]/u.test(key)){const event=key.slice(2).toLowerCase();if(old)node.removeEventListener(event,old);if(value)node.addEventListener(event,value);}else if(key==='style'){for(const [name,item]of Object.entries(value??{}))node.style.setProperty(name,String(item));}else if(key==='value'){(node as HTMLInputElement).value=value??'';}else if(value==null||(value===false&&!/^(?:aria-|data-)/u.test(key)))node.removeAttribute(key);else node.setAttribute(key,String(value));},
     insert:(node,parent,anchor)=>parent.insertBefore(node,anchor||null),remove:node=>node.parentNode?.removeChild(node),
@@ -171,5 +171,23 @@ describe('actual personal correction panel',()=>{
     for(const fn of mocks.listeners)fn({theme:'light',interfaceSkin:'minimal'});await settle();expect(document.querySelector('.correction-ui')!.classList.contains('dark')).toBe(false);for(const fn of mocks.listeners)fn({theme:'dark',interfaceSkin:'default'});await settle();expect(document.querySelector('.correction-ui')!.classList.contains('dark')).toBe(true);
     f.state.entries=[entry()] as any;f.state.managing=true;await settle();expect(focused).toBe(document.querySelector('[data-correction-edit]'));f.state.managing=false;await settle();expect(focused).toBe(document.querySelector('textarea'));
     outside.remove();f.state.open=false;await settle();f.state.managing=true;await settle();app!.unmount();app=undefined;expect(mocks.stop).toHaveBeenCalledTimes(2);expect(mocks.listeners.size).toBe(0);expect(removeMedia).toHaveBeenCalledWith('change',expect.any(Function));
+  });
+  it('promotes eligible terms to Glossary from both edit and manage views and keeps disabled placeholder when ineligible',async()=>{
+    const saved=entry({source:'transformer',translation:'变换器'});
+    const f=await mount({open:true,source:'transformer',draft:'变换器',entries:[saved]});
+    await f.click('[data-testid=correction-promote-glossary]');
+    expect(f.controller.promoteToGlossary).toHaveBeenCalledTimes(1);
+    f.state.draft='';await settle();
+    const disabledPromote=f.get('[data-testid=correction-promote-glossary]');
+    expect(disabledPromote.hasAttribute('disabled')).toBe(true);
+    expect(disabledPromote.getAttribute('title')).toBe(translate('readingMemory.promoteIneligibleHint','zh-CN'));
+    f.state.notice='readingMemory.alreadyInGlossary';f.state.error='readingMemory.promoteLimitExceeded';await settle();
+    expect(f.get('[data-testid=correction-notice]').textContent).toBe(translate('readingMemory.alreadyInGlossary','zh-CN'));
+    expect(f.get('[data-testid=correction-error]').textContent).toBe(translate('readingMemory.promoteLimitExceeded','zh-CN'));
+    f.state.source='';await settle();
+    expect(f.root.querySelector('[data-testid=correction-promote-glossary]')).toBeNull();
+    f.state.source='transformer';f.state.draft='变换器';f.state.managing=true;await settle();
+    await f.click(`[data-correction-promote="${saved.id}"]`);
+    expect(f.controller.promoteToGlossary).toHaveBeenCalledWith('transformer','变换器','en','zh-CN');
   });
 });

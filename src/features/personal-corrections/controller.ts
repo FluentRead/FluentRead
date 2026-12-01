@@ -1,16 +1,18 @@
 /**
  * @file src/features/personal-corrections/controller.ts
- * 文件职责：把主动校订、预览、范围确认和管理操作编排成可撤销的网页用户流程。
- * 主要内容：只在确认后保存，近似候选只进入草稿；保留语境和语言隔离，以版本检查阻止旧记录覆盖新修改，保存和删除后刷新可见译文。
+ * 文件职责：把主动校订、预览、范围确认、术语库提升和管理操作编排成可撤销的网页用户流程。
+ * 主要内容：只在确认后保存，近似候选只进入草稿；保留语境和语言隔离，以版本检查阻止旧记录覆盖新修改，保存和删除后刷新可见译文；术语库提升返回本地化 readingMemory.* 反馈键，区分新增、已存在与容量上限。
  * 模块边界：通过 services 公共接口访问本地记忆，通过注入端口访问当前译文；不调用供应商、不操作请求队列，也不写入公共翻译缓存。
  */
 import {shallowReactive} from 'vue';
 import type {CorrectionQuery, PersonalCorrectionRecord, PersonalCorrectionState} from '@/src/core/personal-corrections/public';
 import {personalCorrections} from '@/src/services/personal-corrections/public';
+import {canPromoteToGlossary, promoteTermToGlossary} from '@/src/services/reading-memory/public';
 import type {PersonalCorrectionPair, PersonalCorrectionUiPorts} from './types';
 
 export function createPersonalCorrectionController(ports: PersonalCorrectionUiPorts, isActive: () => boolean) {
   const service = ports.service ?? personalCorrections;
+  const promoteGlossary = ports.promoteGlossary ?? promoteTermToGlossary;
   const state = shallowReactive({
     candidate: null as PersonalCorrectionPair | null, pair: null as PersonalCorrectionPair | null,
     open: false, managing: false, busy: false, loading: false, error: '', notice: '',
@@ -60,7 +62,7 @@ export function createPersonalCorrectionController(ports: PersonalCorrectionUiPo
   }
   async function mutate(action: () => Promise<void>): Promise<void> {
     if (!isActive() || state.busy) return;
-    state.busy = true; state.error = '';
+    state.busy = true; state.error = ''; state.notice = '';
     try {await action();} catch (error) {if (isActive()) failure(error);}
     finally {if (isActive()) state.busy = false;}
   }
@@ -145,8 +147,28 @@ export function createPersonalCorrectionController(ports: PersonalCorrectionUiPo
       await load();
     });
   }
+  function canPromote(source = state.source, target = state.draft): boolean {
+    return canPromoteToGlossary(source, target);
+  }
+  async function promoteToGlossary(
+    source = state.source,
+    target = state.draft,
+    sourceLanguage = state.sourceLanguage,
+    targetLanguage = state.targetLanguage,
+  ): Promise<void> {
+    if (!canPromoteToGlossary(source, target)) return;
+    await mutate(async () => {
+      const plan = await promoteGlossary({source, target, sourceLanguage, targetLanguage, surface: 'web'});
+      if (!isActive()) return;
+      if (!plan.ok) {
+        state.error = plan.reason === 'limit-exceeded' ? 'readingMemory.promoteLimitExceeded' : 'readingMemory.promoteFailed';
+        return;
+      }
+      state.notice = plan.action === 'unchanged' ? 'readingMemory.alreadyInGlossary' : 'readingMemory.promotedToGlossary';
+    });
+  }
   return {state, open, close, setDraft, setScope, preview, save, undo, remove, edit, suggest, createProject,
-    activateProject,
+    activateProject, canPromote, promoteToGlossary,
     dispose() {readGeneration += 1; state.open = false; state.candidate = null;},
   };
 }

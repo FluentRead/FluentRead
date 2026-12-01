@@ -297,9 +297,9 @@ function toggleGroup(index: number): void {
   else next.add(index)
   expandedGroups.value = next
 }
-const informationHighlightAvailable = import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser !== 'userscript'
+const extensionOnlyPanelAvailable = import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser !== 'userscript'
 const contextMenuAvailable = browserCapabilities.browser !== 'thunderbird'
-const isAvailableSettingsEntry = (entry: {id: string}) => (entry.id !== 'information-highlight' || informationHighlightAvailable)
+const isAvailableSettingsEntry = (entry: {id: string}) => ((entry.id !== 'information-highlight' && entry.id !== 'edge-ai') || extensionOnlyPanelAvailable)
   && (entry.id !== 'context-menu' || contextMenuAvailable)
 function resolveAvailablePanel(sectionId: string, panelOrTargetId?: string): string {
   const panel = resolveSettingsPanel(sectionId, panelOrTargetId)

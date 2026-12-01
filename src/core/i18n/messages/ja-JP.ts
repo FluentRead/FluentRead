@@ -11,6 +11,9 @@ import selfHelpText from './self-help/ja-JP.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {edgeAiMessages} from './edgeAi';
+import {smartRoutingMessages} from './smartRouting';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -35,6 +38,7 @@ import {localTranslationJapaneseMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -64,6 +68,7 @@ export const jaJPMessages = {
     ...countForms['ja-JP'],
     ...personalCorrectionMessages['ja-JP'],
     ...task7Messages['ja-JP'],
+    ...scenarioPresetsMessages['ja-JP'],
     "document.config.loadFailed": "設定を読み込めませんでした。再読み込みしてもう一度お試しください。",
     "popup.compact.translate": "翻訳",
     "popup.compact.restore": "戻す",
@@ -615,6 +620,9 @@ export const jaJPMessages = {
     ...privacyProtectionMessages["ja-JP"],
     ...selectionDictionaryMessages["ja-JP"],
     ...dictionaryWorkspaceMessages["ja-JP"],
+    ...edgeAiMessages["ja-JP"],
+    ...smartRoutingMessages["ja-JP"],
+    ...readingMemoryMessages["ja-JP"],
     ...modelThinkingMessages["ja-JP"],
     ...videoSubtitleShortcutMessages["ja-JP"],
     ...sectionTranslationRulesJapaneseMessages,

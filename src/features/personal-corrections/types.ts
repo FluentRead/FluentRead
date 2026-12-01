@@ -6,6 +6,7 @@
  */
 import type {CorrectionQuery} from '@/src/core/personal-corrections/public';
 import type {personalCorrections} from '@/src/services/personal-corrections/public';
+import type {promoteTermToGlossary} from '@/src/services/reading-memory/public';
 
 export interface PersonalCorrectionPair extends CorrectionQuery {
   translation: string;
@@ -19,4 +20,6 @@ export interface PersonalCorrectionUiPorts {
   refreshVisible(): Promise<void> | void;
   /** 测试只替换持久化边界，实际网页默认使用本地个人校订服务。 */
   service?: typeof personalCorrections;
+  /** 测试可替换术语库提升执行端口，生产默认提交到权威配置。 */
+  promoteGlossary?: typeof promoteTermToGlossary;
 }

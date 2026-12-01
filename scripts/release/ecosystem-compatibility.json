@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "toolchain": {
+    "nvmrc": "22.23.4",
+    "nodeEngine": ">=22.23.4",
+    "pnpmEngine": ">=12.18.0",
+    "packageManagerPrefix": "pnpm@12.18.0+",
+    "wxt": "^0.21.5"
+  },
+  "protocols": {
+    "credentials": {
+      "version": 1,
+      "source": "src/core/config/credentials.ts",
+      "symbol": "CREDENTIALS_SCHEMA_VERSION"
+    },
+    "driveSync": {
+      "versions": [1, 2],
+      "format": "fluentread-complete-config",
+      "source": "src/core/config/driveSync.ts"
+    },
+    "learningSync": {
+      "version": 1,
+      "format": "fluentread-learning-sync",
+      "source": "src/core/config/learningSync.ts",
+      "symbol": "LEARNING_SYNC_VERSION"
+    },
+    "personalCorrections": {
+      "version": 1,
+      "source": "src/core/personal-corrections/model.ts"
+    },
+    "glossaryTransfer": {
+      "version": 1,
+      "source": "src/core/glossary/transfer.ts"
+    },
+    "siteRulePack": {
+      "version": 1,
+      "source": "src/core/site-adaptation/types.ts"
+    },
+    "localTranslationSnapshot": {
+      "version": 2,
+      "source": "src/core/config/localTranslation.ts"
+    },
+    "releaseManifest": {
+      "version": 1,
+      "source": "scripts/release/manifest.mjs"
+    },
+    "chatgptPlanBridge": {
+      "version": 1,
+      "name": "fluentread-chatgpt-plan",
+      "source": "integrations/chatgpt-plan/bridge.mjs"
+    }
+  },
+  "targets": {
+    "chrome": {
+      "versionSource": "package.json#version",
+      "manifestVersion": 3,
+      "identity": "djnlaiohfaaifbibleebjggkghlmcpcj",
+      "minHost": {
+        "chrome": "137"
+      },
+      "onnxWasm": "jspi",
+      "store": "Chrome Web Store",
+      "ciSigning": "unsigned"
+    },
+    "edge": {
+      "versionSource": "package.json#version",
+      "manifestVersion": 3,
+      "identity": "edge-store-managed",
+      "minHost": {
+        "edge": "137"
+      },
+      "onnxWasm": "jspi",
+      "store": "Microsoft Edge Add-ons",
+      "ciSigning": "unsigned"
+    },
+    "firefox": {
+      "versionSource": "package.json#version",
+      "manifestVersion": 2,
+      "identity": "{3096bd53-3bda-4556-b076-ebf47442a5c1}",
+      "minHost": {
+        "gecko": "140.0",
+        "geckoAndroidReadinessFloor": "142.0"
+      },
+      "androidManifestDeclared": false,
+      "onnxWasm": "asyncify",
+      "store": "Mozilla Add-ons (AMO)",
+      "ciSigning": "unsigned"
+    },
+    "safari": {
+      "versionSource": "package.json#version",
+      "manifestVersion": 2,
+      "identity": "maintainer-bundle-id",
+      "minHost": {
+        "safari": "26.0",
+        "ios": "26.0",
+        "macos": "14.0"
+      },
+      "onnxWasm": "asyncify",
+      "store": "Apple App Store",
+      "ciSigning": "unsigned"
+    },
+    "thunderbird": {
+      "versionSource": "package.json#version",
+      "manifestVersion": 2,
+      "identity": "{a3fb7e32-c9a3-4211-90e0-197710bae017}",
+      "minHost": {
+        "gecko": "140.0"
+      },
+      "onnxWasm": "asyncify",
+      "store": "Thunderbird Add-ons (ATN)",
+      "ciSigning": "unsigned"
+    },
+    "userscript": {
+      "versionSource": "package.json#userscriptVersion",
+      "manifestVersion": null,
+      "identity": "https://fr.unmeta.cn/",
+      "minHost": {
+        "userscriptManager": "GM_*"
+      },
+      "onnxWasm": "none",
+      "store": "GitHub Releases / Userscript Managers",
+      "ciSigning": "unsigned"
+    },
+    "userscript-standalone": {
+      "versionSource": "package.json#userscriptVersion",
+      "manifestVersion": null,
+      "identity": "https://fr.unmeta.cn/",
+      "minHost": {
+        "userscriptManager": "GM_*"
+      },
+      "onnxWasm": "none",
+      "store": "GitHub Releases / Mobile Userscript Managers",
+      "ciSigning": "unsigned"
+    },
+    "userscript-greasyfork": {
+      "versionSource": "package.json#userscriptVersion",
+      "manifestVersion": null,
+      "identity": "https://fr.unmeta.cn/",
+      "minHost": {
+        "userscriptManager": "GM_*",
+        "maxSourceBytes": 2000000
+      },
+      "onnxWasm": "none",
+      "store": "Greasy Fork",
+      "ciSigning": "unsigned"
+    },
+    "zotero": {
+      "versionSource": "integrations/zotero/manifest.json#version",
+      "manifestVersion": 2,
+      "identity": "fluentread@fluentread.app",
+      "minHost": {
+        "zotero": "7.0",
+        "zoteroMax": "10.*"
+      },
+      "onnxWasm": "none",
+      "store": "GitHub Releases / Zotero XPI",
+      "ciSigning": "unsigned"
+    },
+    "obsidian": {
+      "versionSource": "integrations/obsidian/manifest.json#version",
+      "manifestVersion": null,
+      "identity": "fluentread-translation",
+      "minHost": {
+        "obsidian": "1.2.3"
+      },
+      "onnxWasm": "none",
+      "store": "GitHub Releases / Obsidian Community Plugins",
+      "ciSigning": "unsigned"
+    }
+  }
+}

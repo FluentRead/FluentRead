@@ -75,23 +75,33 @@ async function anki(): Promise<void> {
 </script>
 <style scoped>
 .fr-dictionary-tools {
-  --fr-dt-bg: #ffffff;
-  --fr-dt-soft: #f7f8fb;
-  --fr-dt-hover: #eff1f6;
-  --fr-dt-line: #e7eaf1;
-  --fr-dt-line-strong: #d2d7e2;
-  --fr-dt-ink: #172033;
-  --fr-dt-muted: #5d6678;
-  --fr-dt-active-ink: #d4235a;
-  --fr-dt-active-bg: #fff0f5;
+  --fr-dt-bg: var(--fr-color-surface, #ffffff);
+  --fr-dt-soft: var(--fr-color-surface-soft, #f7f8fb);
+  --fr-dt-hover: var(--fr-color-surface-hover, #eff1f6);
+  --fr-dt-line: var(--fr-color-line, #e7eaf1);
+  --fr-dt-line-strong: var(--fr-color-line-strong, #d2d7e2);
+  --fr-dt-ink: var(--fr-color-ink, #172033);
+  --fr-dt-muted: var(--fr-color-muted, #5d6678);
+  --fr-dt-active-ink: var(--fr-color-brand-strong, #d4235a);
+  --fr-dt-active-bg: var(--fr-color-brand-soft, #fff0f5);
   --fr-dt-active-border: rgba(239, 71, 118, .24);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fr-text-sm, 12px);
   color: var(--fr-dt-muted);
 }
 .fr-dictionary-tools--dark {
+  --fr-color-surface: #1c2028;
+  --fr-color-surface-soft: #232833;
+  --fr-color-surface-hover: #2b313e;
+  --fr-color-line: #2f3542;
+  --fr-color-line-strong: #434b5c;
+  --fr-color-ink: #f1f3f7;
+  --fr-color-muted: #a5aebf;
+  --fr-color-brand: #f46590;
+  --fr-color-brand-strong: #ff85ab;
+  --fr-color-brand-soft: rgba(244, 101, 144, .16);
   --fr-dt-bg: #1c2028;
   --fr-dt-soft: #232833;
   --fr-dt-hover: #2b313e;
@@ -110,13 +120,13 @@ async function anki(): Promise<void> {
   min-height: 24px;
   padding: 2px 7px 2px 5px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--fr-radius-xs, 6px);
   list-style: none;
   cursor: pointer;
   color: var(--fr-dt-muted);
-  font-size: 11px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
-  transition: background-color 120ms cubic-bezier(.23, 1, .32, 1), border-color 120ms cubic-bezier(.23, 1, .32, 1), color 120ms cubic-bezier(.23, 1, .32, 1);
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-dictionary-disclosure > summary::-webkit-details-marker { display: none; }
 .fr-dictionary-disclosure > summary:hover {
@@ -127,7 +137,7 @@ async function anki(): Promise<void> {
 .fr-dictionary-chevron {
   flex: none;
   transform: rotate(-90deg);
-  transition: transform 150ms cubic-bezier(.23, 1, .32, 1);
+  transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-dictionary-disclosure[open] > summary { color: var(--fr-dt-ink); }
 .fr-dictionary-disclosure[open] > summary .fr-dictionary-chevron { transform: rotate(0deg); }
@@ -137,7 +147,7 @@ async function anki(): Promise<void> {
   gap: 8px;
   padding: 9px 10px;
   border: 1px solid var(--fr-dt-line);
-  border-radius: 8px;
+  border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-dt-soft);
   color: var(--fr-dt-ink);
 }
@@ -149,14 +159,14 @@ async function anki(): Promise<void> {
   display: block;
   margin-bottom: 3px;
   color: var(--fr-dt-muted);
-  font-size: 11px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 600;
 }
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fr-text-sm, 12px);
   line-height: 1.55;
   margin: 0;
   max-height: 140px;
@@ -165,21 +175,22 @@ pre {
 .fr-dictionary-export, .fr-dictionary-web-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 button, a { font: inherit; color: inherit; }
 button {
-  min-height: 27px;
+  min-height: 28px;
   padding: 0 10px;
   border: 1px solid var(--fr-dt-line);
-  border-radius: 7px;
+  border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-dt-bg);
   color: var(--fr-dt-ink);
-  font-size: 11.5px;
+  font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 120ms cubic-bezier(.23, 1, .32, 1), background-color 120ms cubic-bezier(.23, 1, .32, 1), color 120ms cubic-bezier(.23, 1, .32, 1);
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 button:hover:not(:disabled) {
   border-color: var(--fr-dt-line-strong);
   background: var(--fr-dt-hover);
 }
+button:active:not(:disabled) { transform: scale(0.985); }
 .fr-dictionary-export-primary {
   border-color: var(--fr-dt-active-border);
   background: var(--fr-dt-active-bg);
@@ -191,19 +202,20 @@ button:hover:not(:disabled) {
   background: var(--fr-dt-active-bg);
 }
 button:disabled { opacity: .45; cursor: not-allowed; }
-a { color: var(--fr-dt-active-ink); font-size: 11.5px; text-decoration: none; }
+a { color: var(--fr-dt-active-ink); font-size: var(--fr-text-sm, 12px); text-decoration: none; }
 a:hover { text-decoration: underline; }
-p { margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--fr-dt-muted); }
+p { margin: 4px 0 0; font-size: var(--fr-text-xs, 11px); line-height: 1.5; color: var(--fr-dt-muted); }
 .fr-dictionary-status { margin: 0; color: var(--fr-dt-active-ink); }
-iframe { display: block; width: 100%; height: 260px; border: 1px solid var(--fr-dt-line); border-radius: 8px; margin-top: 6px; background: transparent; }
+iframe { display: block; width: 100%; height: 260px; border: 1px solid var(--fr-dt-line); border-radius: var(--fr-radius-sm, 8px); margin-top: 6px; background: transparent; }
 .fr-dictionary-facts { margin: 0 0 2px; display: grid; gap: 4px; line-height: 1.55; }
-.fr-dictionary-facts dt { font-size: 11px; font-weight: 600; color: var(--fr-dt-muted); }
-.fr-dictionary-facts dd { margin: 0 0 4px; color: var(--fr-dt-ink); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fr-dictionary-facts dt { font-size: var(--fr-text-xs, 11px); font-weight: 600; color: var(--fr-dt-muted); }
+.fr-dictionary-facts dd { margin: 0 0 4px; color: var(--fr-dt-ink); font-size: var(--fr-text-sm, 12px); white-space: pre-wrap; overflow-wrap: anywhere; }
 button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--fr-dt-active-ink); outline-offset: 2px; }
 @media (any-pointer: coarse) {
   button, .fr-dictionary-disclosure > summary { min-height: 44px; box-sizing: border-box; }
 }
 @media (prefers-reduced-motion: reduce) {
   .fr-dictionary-disclosure > summary, .fr-dictionary-chevron, button { transition: none; }
+  button:active:not(:disabled) { transform: none; }
 }
 </style>

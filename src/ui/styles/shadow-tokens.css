@@ -1,0 +1,161 @@
+/**
+ * @file src/ui/styles/shadow-tokens.css
+ * 文件职责：为运行在独立 Shadow DOM 与内容脚本隔离容器中的扩展浮层界面（划词翻译、圈选翻译、图片与漫画阅读面板、视频字幕菜单等）提供与 tokens.css 1:1 对齐的权威 Design Tokens 契约。
+ * 主要内容：在 :host 及显式暗色选择器下声明亮暗双轨色彩变量（画布 #14171c、表面 #1c2028、次级表面 #232833、主文字 #f1f3f7、辅助文字 #a5aebf、品牌色 #f46590/#ff85ab 与柔底 rgba(244,101,144,.16)）、5 级同心圆角（6/8/10/12/9999px）、7 级可读字号阶梯（11/12/13/14/15/18/24px，杜绝小于 11px 或小数像素）、层级阴影、Emil 缓动曲线与 120ms/160ms/220ms 标准时长，以及语义反馈色与统一焦点轮廓。
+ * 模块边界：仅声明可继承或宿主隔离的 CSS 自定义属性，不包含业务布局或组件选择器，不修改宿主网页样式。
+ */
+:host,
+.fr-shadow-tokens {
+  /* 品牌与核心操作色（与 src/ui/styles/tokens.css 亮色 1:1 对齐） */
+  --fr-color-brand: #ef4776;
+  --fr-color-brand-action: #eb3a70;
+  --fr-color-brand-action-hover: #dc2d63;
+  --fr-color-brand-action-gradient: linear-gradient(135deg, #f45686, #e53268);
+  --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #eb4677, #d6265c);
+  --fr-color-brand-strong: #d4235a;
+  --fr-color-brand-soft: #fff0f5;
+  --fr-color-brand-border: color-mix(in srgb, var(--fr-color-brand) 32%, var(--fr-color-line));
+
+  /* 中性阅读表面与文字阶梯 */
+  --fr-color-canvas: #f6f7fa;
+  --fr-color-surface: #ffffff;
+  --fr-color-surface-soft: #f7f8fb;
+  --fr-color-surface-hover: #eff1f6;
+  --fr-color-ink: #172033;
+  --fr-color-muted: #5d6678;
+  --fr-color-line: #e7eaf1;
+  --fr-color-line-strong: #d2d7e2;
+
+  /* 空间栅格（4px 基准） */
+  --fr-space-1: 4px;
+  --fr-space-2: 8px;
+  --fr-space-3: 12px;
+  --fr-space-4: 16px;
+  --fr-space-5: 20px;
+  --fr-space-6: 24px;
+  --fr-space-8: 32px;
+
+  /* 同心圆角阶梯（5 级：6/8/10/12/9999px） */
+  --fr-radius-xs: 6px;
+  --fr-radius-sm: 8px;
+  --fr-radius-md: 10px;
+  --fr-radius-lg: 12px;
+  --fr-radius-full: 9999px;
+
+  /* 排版阶梯（7 级整数像素，禁止 <11px 或小数像素） */
+  --fr-text-xs: 11px;
+  --fr-text-sm: 12px;
+  --fr-text-base: 13px;
+  --fr-text-md: 14px;
+  --fr-text-lg: 15px;
+  --fr-text-xl: 18px;
+  --fr-text-2xl: 24px;
+  --fr-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --fr-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* 层级阴影 */
+  --fr-shadow-xs: 0 1px 3px rgba(23, 32, 51, .04);
+  --fr-shadow-brand-action: 0 4px 12px rgba(233, 50, 103, .20);
+  --fr-shadow-brand-action-hover: 0 5px 14px rgba(220, 45, 99, .26);
+  --fr-shadow-md: 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05);
+  --fr-shadow-lg: 0 18px 44px rgba(22, 27, 38, .16), 0 2px 8px rgba(22, 27, 38, .06);
+
+  /* 动效物理（Emil Design Engineering，与 tokens.css 1:1 对齐） */
+  --fr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --fr-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --fr-duration-instant: 120ms;
+  --fr-duration-fast: 160ms;
+  --fr-duration-normal: 220ms;
+
+  /* 语义反馈色（WCAG 2.2 AA ≥ 4.5:1） */
+  --fr-success: #147e5c;
+  --fr-success-soft: #eaf7f3;
+  --fr-success-indicator: #24b47e;
+  --fr-success-indicator-ring: 0 0 0 3px rgba(36, 180, 126, .16);
+  --fr-warning: #8f5f16;
+  --fr-warning-soft: #fff6e2;
+  --fr-danger: #b42348;
+  --fr-danger-soft: #fff0f3;
+  --fr-info: #2563a6;
+  --fr-info-soft: #edf4ff;
+
+  /* 统一焦点轮廓 */
+  --fr-focus-width: 2px;
+  --fr-focus-color: var(--fr-color-brand-strong);
+  --fr-focus-ring: 0 0 0 3px color-mix(in srgb, var(--fr-color-brand) 18%, transparent);
+}
+
+/* 暗色主题契约（与 src/ui/styles/tokens.css :root.dark 1:1 对齐） */
+:host([data-theme="dark"]),
+:host(.fr-dark-theme),
+.fr-shadow-tokens[data-theme="dark"],
+.fr-shadow-tokens.fr-dark-theme {
+  --fr-color-brand: #f46590;
+  --fr-color-brand-action: #e6376b;
+  --fr-color-brand-action-hover: #ef4778;
+  --fr-color-brand-action-gradient: linear-gradient(135deg, #f35484, #df2e63);
+  --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #f66591, #e83b6e);
+  --fr-color-brand-strong: #ff85ab;
+  --fr-color-brand-soft: rgba(244, 101, 144, .16);
+  --fr-color-canvas: #14171c;
+  --fr-color-surface: #1c2028;
+  --fr-color-surface-soft: #232833;
+  --fr-color-surface-hover: #2b313e;
+  --fr-color-ink: #f1f3f7;
+  --fr-color-muted: #a5aebf;
+  --fr-color-line: #2f3542;
+  --fr-color-line-strong: #434b5c;
+  --fr-shadow-xs: 0 1px 3px rgba(0, 0, 0, .24);
+  --fr-shadow-brand-action: 0 4px 14px rgba(239, 71, 118, .24);
+  --fr-shadow-brand-action-hover: 0 5px 16px rgba(239, 71, 118, .32);
+  --fr-shadow-md: 0 10px 30px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .18);
+  --fr-shadow-lg: 0 22px 52px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .24);
+  --fr-success: #8ce0c4;
+  --fr-success-soft: #19322b;
+  --fr-success-indicator: #34d399;
+  --fr-success-indicator-ring: 0 0 0 3px rgba(52, 211, 153, .20);
+  --fr-warning: #ebca84;
+  --fr-warning-soft: #382e1d;
+  --fr-danger: #f5a3b8;
+  --fr-danger-soft: #3b2029;
+  --fr-info: #9bc5f2;
+  --fr-info-soft: #1f3045;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :host([data-theme="auto"]),
+  .fr-shadow-tokens[data-theme="auto"] {
+    --fr-color-brand: #f46590;
+    --fr-color-brand-action: #e6376b;
+    --fr-color-brand-action-hover: #ef4778;
+    --fr-color-brand-action-gradient: linear-gradient(135deg, #f35484, #df2e63);
+    --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #f66591, #e83b6e);
+    --fr-color-brand-strong: #ff85ab;
+    --fr-color-brand-soft: rgba(244, 101, 144, .16);
+    --fr-color-canvas: #14171c;
+    --fr-color-surface: #1c2028;
+    --fr-color-surface-soft: #232833;
+    --fr-color-surface-hover: #2b313e;
+    --fr-color-ink: #f1f3f7;
+    --fr-color-muted: #a5aebf;
+    --fr-color-line: #2f3542;
+    --fr-color-line-strong: #434b5c;
+    --fr-shadow-xs: 0 1px 3px rgba(0, 0, 0, .24);
+    --fr-shadow-brand-action: 0 4px 14px rgba(239, 71, 118, .24);
+    --fr-shadow-brand-action-hover: 0 5px 16px rgba(239, 71, 118, .32);
+    --fr-shadow-md: 0 10px 30px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .18);
+    --fr-shadow-lg: 0 22px 52px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .24);
+    --fr-success: #8ce0c4;
+    --fr-success-soft: #19322b;
+    --fr-success-indicator: #34d399;
+    --fr-success-indicator-ring: 0 0 0 3px rgba(52, 211, 153, .20);
+    --fr-warning: #ebca84;
+    --fr-warning-soft: #382e1d;
+    --fr-danger: #f5a3b8;
+    --fr-danger-soft: #3b2029;
+    --fr-info: #9bc5f2;
+    --fr-info-soft: #1f3045;
+    color-scheme: dark;
+  }
+}

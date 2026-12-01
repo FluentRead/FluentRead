@@ -12,6 +12,9 @@ import selfHelpText from './self-help/en-US.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {edgeAiMessages} from './edgeAi';
+import {smartRoutingMessages} from './smartRouting';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -36,6 +39,7 @@ import {localTranslationEnglishMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -65,6 +69,7 @@ export const enUSMessages = {
     ...countForms['en-US'],
     ...personalCorrectionMessages['en-US'],
     ...task7Messages['en-US'],
+    ...scenarioPresetsMessages['en-US'],
     "document.config.loadFailed": "Could not load settings. Reload and try again.",
     "popup.compact.translate": "Translate",
     "popup.compact.restore": "Restore",
@@ -616,6 +621,9 @@ export const enUSMessages = {
     ...privacyProtectionEnglishMessages,
     ...selectionDictionaryMessages["en-US"],
     ...dictionaryWorkspaceMessages["en-US"],
+    ...edgeAiMessages["en-US"],
+    ...smartRoutingMessages["en-US"],
+    ...readingMemoryMessages["en-US"],
     ...modelThinkingMessages["en-US"],
     ...videoSubtitleShortcutMessages["en-US"],
     ...sectionTranslationRulesEnglishMessages,

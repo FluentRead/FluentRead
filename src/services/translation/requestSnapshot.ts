@@ -38,6 +38,7 @@ import type {CustomOpenAIProvider} from '@/src/core/config/customOpenAI';
 import type {CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import {normalizeDeepLApiPlan} from '@/src/core/config/deepl';
 import {normalizeNativeBatchTranslationEnabled} from '@/src/core/config/nativeBatch';
+import {DEFAULT_SMART_ROUTING_PREFERENCES, normalizeSmartRoutingPreferences} from '@/src/core/config/smartRouting';
 import {resolveGlossaryEntries} from '@/src/core/glossary';
 import {parseTranslationSlots, type SerializedTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {findDocumentLiteralTerms} from '@/src/core/translation/documentLiterals';
@@ -226,6 +227,57 @@ export function getTranslationGlossarySourceText(origin: string | string[]): str
     return getTranslationGlossarySourceSlots(origin)?.texts ?? origin;
 }
 
+type SnapshotGlossaryEntry = {source: string; target: string; caseSensitive: boolean};
+/** 创建按冻结配置快照与原文（字符串或批次数组）索引的弱引用缓存。 */
+export function createSnapshotOriginCache<T>() {
+    const buckets = new WeakMap<TranslationProviderConfigSnapshot, {t: Map<string, T>; b: WeakMap<readonly string[], T>}>();
+    return {
+        get(current: TranslationProviderConfigSnapshot, origin: string | readonly string[]): T | undefined {
+            const bucket = buckets.get(current);
+            return bucket ? (typeof origin === 'string' ? bucket.t.get(origin) : bucket.b.get(origin)) : undefined;
+        },
+        set(current: TranslationProviderConfigSnapshot, origin: string | readonly string[], value: T): void {
+            let bucket = buckets.get(current);
+            if (!bucket) buckets.set(current, bucket = {t: new Map(), b: new WeakMap()});
+            if (Array.isArray(origin)) bucket.b.set(origin, value);
+            else if (typeof origin === 'string') bucket.t.set(origin, value);
+        },
+    };
+}
+
+const EMPTY_SNAPSHOT_GLOSSARY_ENTRIES: readonly SnapshotGlossaryEntry[] = Object.freeze([]);
+const snapshotGlossaryCache = createSnapshotOriginCache<readonly SnapshotGlossaryEntry[]>();
+
+/** 将 broker 已解析的术语命中预置到同快照缓存，避免缓存键与保护管线重复扫描。 */
+export function seedSnapshotGlossaryEntries(
+    current: TranslationProviderConfigSnapshot,
+    origin: string | readonly string[],
+    entries: readonly SnapshotGlossaryEntry[],
+): void {
+    snapshotGlossaryCache.set(current, origin, entries);
+}
+
+/** 按冻结配置快照缓存术语命中，同一快照的重复解析在 O(1) 内命中。 */
+export function resolveSnapshotGlossaryEntries(
+    current: TranslationProviderConfigSnapshot,
+    origin: string | readonly string[],
+): readonly SnapshotGlossaryEntry[] {
+    const context = current.glossaryMatchContext;
+    if (!context || !current.glossaryTerms?.length) return EMPTY_SNAPSHOT_GLOSSARY_ENTRIES;
+    if (!Array.isArray(origin) && typeof origin !== 'string') return EMPTY_SNAPSHOT_GLOSSARY_ENTRIES;
+    const cached = snapshotGlossaryCache.get(current, origin);
+    if (cached !== undefined) return cached;
+    const source = getTranslationGlossarySourceText(origin as string | string[]);
+    const resolved = resolveGlossaryEntries(current.glossaryLibraries ?? [], {
+        ...context,
+        glossaryIds: context.glossaryIds ? [...context.glossaryIds] : null,
+        text: source,
+    }).terms;
+    const entries = resolved.length ? resolved : EMPTY_SNAPSHOT_GLOSSARY_ENTRIES;
+    snapshotGlossaryCache.set(current, origin, entries);
+    return entries;
+}
+
 /** 同一批次逐条发送时仍只外发该条原文真正命中的术语，摘要由模板显式跳过。 */
 export function getTranslationGlossaryTerms(current: TranslationProviderConfigSnapshot, origin: string | string[]) {
     if (current.glossaryProtectedTokens) {
@@ -235,14 +287,9 @@ export function getTranslationGlossaryTerms(current: TranslationProviderConfigSn
     }
     const context = current.glossaryMatchContext;
     if (!context) return current.glossaryTerms ?? [];
-    const source = getTranslationGlossarySourceText(origin);
-    const entries = current.glossaryTerms?.length ? resolveGlossaryEntries(current.glossaryLibraries ?? [], {
-        ...context,
-        glossaryIds: context.glossaryIds ? [...context.glossaryIds] : null,
-        text: source,
-    }).terms : [];
+    const entries = resolveSnapshotGlossaryEntries(current, origin);
     const terms = import.meta.env.BROWSER !== 'userscript' && context.context === 'document'
-        ? [...entries, ...findDocumentLiteralTerms(source, entries)] : entries;
+        ? [...entries, ...findDocumentLiteralTerms(getTranslationGlossarySourceText(origin), entries)] : entries;
     return terms.map(({source, target}) => ({source, target: target || source}));
 }
 
@@ -390,6 +437,29 @@ function frozenModelThinkingMap(
     ));
 }
 
+const normalizedSmartRoutingSnapshots = new WeakSet<object>([DEFAULT_SMART_ROUTING_PREFERENCES]);
+
+/** 识别已由快照边界完成规范化与冻结的智能分级路由配置，避免热路径重复归一化。 */
+export function isNormalizedSmartRoutingSnapshot(
+    value: unknown,
+): value is Readonly<import('@/src/core/config/smartRouting').SmartRoutingPreferences> {
+    return typeof value === 'object' && value !== null && normalizedSmartRoutingSnapshots.has(value);
+}
+
+function frozenSmartRoutingPreferences(
+    value: TranslationConfigSource['smartRouting'],
+): Readonly<import('@/src/core/config/smartRouting').SmartRoutingPreferences> {
+    if (!value) return DEFAULT_SMART_ROUTING_PREFERENCES;
+    if (isNormalizedSmartRoutingSnapshot(value)) return value;
+    const normalized = normalizeSmartRoutingPreferences(value);
+    const frozen = Object.freeze({
+        ...normalized,
+        thinkingByTier: Object.freeze({...normalized.thinkingByTier}),
+    });
+    normalizedSmartRoutingSnapshots.add(frozen);
+    return frozen;
+}
+
 function frozenRequestLimitMap(
     value: TranslationConfigSource['serviceRequestLimits'],
 ): TranslationProviderConfigSnapshot['serviceRequestLimits'] {
@@ -443,10 +513,10 @@ export function createTranslationProviderConfigSnapshot(
         customModels?: unknown;
         freeTranslationWeights?: unknown;
     };
+    const privacy = normalizePrivacyPolicy(source.privacyProtection);
     return Object.freeze({
         ...providerSource,
-        privacyProtection: Object.freeze({...normalizePrivacyPolicy(source.privacyProtection),
-            categories: Object.freeze(normalizePrivacyPolicy(source.privacyProtection).categories)}),
+        privacyProtection: Object.freeze({...privacy, categories: Object.freeze(privacy.categories)}),
         privacyProtectionSecretTerms: Object.freeze(normalizePrivacyTerms(source.privacyProtectionSecretTerms)),
         disabledTranslationServices: Object.freeze(normalizeDisabledTranslationServices(source.disabledTranslationServices)),
         aiRequestTimeoutMs: normalizeAiRequestTimeoutMs(source.aiRequestTimeoutMs),
@@ -469,6 +539,7 @@ export function createTranslationProviderConfigSnapshot(
         model: frozenStringMap(source.model),
         customModel: frozenStringMap(source.customModel),
         modelThinking: frozenModelThinkingMap(source.modelThinking),
+        smartRouting: frozenSmartRoutingPreferences(source.smartRouting),
         customOpenAIProviders: frozenCustomOpenAIProviders(source.customOpenAIProviders),
         compositeTranslationProviders: frozenCompositeTranslationProviders(source.compositeTranslationProviders),
         proxy: frozenStringMap(source.proxy),

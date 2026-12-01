@@ -46,7 +46,7 @@ pnpm lint:firefox:amo --linter /tmp/fluentread-amo-tools/node_modules/.bin/addon
 
 在干净目录解压本次提交的源码 ZIP，按 [Firefox 审核构建指南](https://github.com/FluentRead/FluentRead/blob/main/scripts/amo/README.md) 构建。该指南随源码 ZIP 提供。固定 Node.js、pnpm 和锁文件版本，并记录完整日志。对照后台实际上传包，逐一比较解压后的文件路径和内容。用提交审核的源码版本复现，版本号、文件数量、ZIP 时间戳和压缩参数无法证明内容一致。[Mozilla 自动构建入口说明](https://discourse.mozilla.org/t/help-our-source-code-review-process-add-a-build-for-amo-script/148822)
 
-Vite 内置的 CommonJS 26 默认自动判断条件 require；同一 CryptoJS 模块被条件和无条件导入时，包装结果可能受构建时序影响。后台构建固定八个 CryptoJS 模块的初始化包装，保留原上传包的执行顺序。升级 CryptoJS、Vite 或改变后台 CommonJS 依赖后，应重新审查包装清单、相关密码学回归和跨目录构建结果；不能只重跑构建直到偶然匹配。[CommonJS 包装选项](https://github.com/rollup/plugins/tree/master/packages/commonjs#strictrequires)
+扩展运行时已完全改用纯 TypeScript 密码学实现（`src/shared/crypto/lightCrypto.ts` 与 `@noble/hashes`），不再将 `crypto-js` 打入后台或内容脚本；`crypto-js` 仅保留在 `devDependencies` 中供 Greasy Fork 用户脚本 vendor 打包与密码学一致性测试对照。升级 Vite 或调整后台依赖后，仍应核对相关密码学回归与跨目录复现结果，不能只重跑构建直到偶然匹配。
 
 补充待审版本的构建入口或审核文档时，以该版本已上传的源码包为基础；核对生产源码和锁文件没有变化，再重新验证生成内容与原安装包一致。审核说明应给出构建环境、命令、输出目录、实际复现结果，以及本次校验器警告的来源和输入边界；准备好材料后再按授权更新 AMO。
 
@@ -90,9 +90,18 @@ git push origin refs/tags/v0.0.44
 本地定向验证发布脚本（标签需与当前源码版本一致）：
 
 ```sh
+pnpm verify:ecosystem-matrix
 node --test --test-concurrency=1 tests/release*.test.mjs
 node scripts/release/manifest.mjs --check --tag v0.0.44
+pnpm verify:store-preflight -- --target chrome --target firefox-amo --target safari --out-dir reports/release/preflight
 ```
+
+## 生态兼容矩阵、商店审核预检与移动/Safari 交付边界
+
+- **统一生态兼容矩阵**：`scripts/release/ecosystem-compatibility.json` 记录锁定工具链（`.nvmrc`、`package.json`、`wxt`）、9 组共享协议/数据结构版本，以及全部 10 个分发目标（Chrome、Edge、Firefox、Safari、Thunderbird、标准/standalone/Greasy Fork 油猴、Zotero、Obsidian）的版本源、身份标识、宿主最低版本、ONNX WASM 变体与未签名边界。`pnpm verify:ecosystem-matrix` 逐项对照实时源码和清单，`manifest.mjs --check` 与 `--finalize` 同步校验并将 `compatibilityMatrixSha256` 与 `protocols` 摘要写入 `release-manifest.json`。
+- **多商店审核预检**：`scripts/release/store-disclosures.json` 维护全部扩展权限与 `PRIVACY.md` 章节的映射及 Firefox AMO 已记录告警边界。`pnpm verify:store-preflight` 校验 Chrome / Edge / Firefox AMO / Safari / Greasy Fork 构建产物并生成 `<target>-preflight.json` 与 `<target>-review-notes.md`；预检不执行商店上传或签名。
+- **Firefox Android 运行时就绪与真机边界**：后台已对缺失 `windows` / `commands` / `sidebarAction` / `contextMenus` / `downloads` / `tabs.captureVisibleTab` 与部分 `browserAction` 接口做好防护，并保留 `FIREFOX_ANDROID_MIN_VERSION = '142.0'` 就绪门槛；遵循 2026-10-27 的桌面 140 / Android 142 内置数据同意边界，未完成真机验收前 `gecko_android` 仍保持未声明（`androidManifestDeclared: false`），Thunderbird 打包器也显式剔除 `gecko_android`。`pnpm test:mobile:ui` 在隔离非抢焦点桌面浏览器中校验移动端视口、零横向溢出与 `>=44px` 触控目标，但不替代真实 Android 设备验收。
+- **Safari 工程校验与签名分层**：`scripts/safari/container/PrivacyInfo.xcprivacy` 提供符合 Apple ITMS-91053 的容器隐私清单；`scripts/safari/xcode-project.mjs` 与 `pnpm safari:verify-project` 支持在 Linux/macOS 跨平台静态校验 bundle ID、deployment target、营销/构建版本号、内嵌扩展 `buildSha256`、macOS 沙盒与 `network.client` entitlements 及 `PrivacyInfo.xcprivacy` 注册；macOS 本地可用 `pnpm safari:package --bundle-id <ID> --build-number <N> --build-unsigned` 执行无签名 `xcodebuild` 验证（明确报告 `signed: false, notarized: false`），并由维护者使用 `pnpm safari:signing-preflight` 预检本机 Apple Developer `TEAM_ID`、签名证书、公证工具与导出 `ExportOptions-{macos,ios}.plist`。CI 仅执行无签名验证，不持有 Apple 凭据。
 
 打包器只收集已构建且通过相应验证的产物，例如 `node scripts/release/bundle.mjs --target chrome`；不会自动构建或发布。临时目录统一为 `reports/release/`，已加入 Git 忽略并从 Firefox 源码 ZIP 排除，避免本地再次打包时夹带旧安装包。
 

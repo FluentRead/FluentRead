@@ -1483,13 +1483,23 @@ describe('extension manifest capability contract', () => {
         expect(firefox.browser_specific_settings?.gecko_android).toBeUndefined();
     });
 
-    it('固定发布包英文名称，并为 Firefox 保留共享 OCR 资产', () => {
+    it('固定发布包英文名称，精简 Firefox 源码包并包含 AMO 必需的语言资源', () => {
         const source = readFileSync(resolve(PROJECT_ROOT, 'wxt.config.ts'), 'utf8');
 
         expect(source).toContain("name: 'fluent-read'");
-        // 验证排除 coverage 的契约，允许其他合法排除项与多行格式。
+        const includedSources = source.match(/includeSources:\s*\[([\s\S]*?)\]/)?.[1];
+        expect(includedSources).toContain("'userscript/languages/*.json'");
+        expect(includedSources).toContain("'assets/interface-fonts/manifest.json'");
+        expect(includedSources).toContain("'assets/interface-font-previews/**'");
+        expect(includedSources).not.toContain("'assets/**'");
+        expect(includedSources).not.toContain("'misc/**'");
+        // 验证排除 coverage 及非构建测试脚本/证据的契约，允许其他合法排除项与多行格式。
         const excludedSources = source.match(/excludeSources:\s*\[([\s\S]*?)\]/)?.[1];
         expect(excludedSources).toContain("'coverage/**'");
+        expect(excludedSources).toContain("'scripts/run-*.cjs'");
+        expect(excludedSources).toContain("'scripts/site-translation/**'");
+        expect(excludedSources).toContain("'scripts/testing/run-*.cjs'");
+        expect(excludedSources).toContain("'scripts/testing/evidence/**'");
         expect(source).toContain("'build:publicAssets'");
         expect(source).not.toContain("files.splice(index, 1)");
     });

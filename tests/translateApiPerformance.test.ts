@@ -1370,6 +1370,19 @@ describe('translation API request lifecycle performance', () => {
     expect(mocks.config.from).toBe('en');
   });
 
+  it('forwards optional subtitleContext and discourseContext on translateVideoText when provided', async () => {
+    mocks.sendMessage.mockResolvedValue('语境译文');
+    await expect(translateVideoText('Attention is all you need.', undefined, 'en', {
+      subtitleContext: '  [cue 1] Previous line  ',
+      discourseContext: '  [user_confirmed] attention => 注意力  ',
+    })).resolves.toBe('语境译文');
+    expect(mocks.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      origin: 'Attention is all you need.',
+      subtitleContext: '[cue 1] Previous line',
+      discourseContext: '[user_confirmed] attention => 注意力',
+    }));
+  });
+
   it('uses the video AI service when resolving and sending page context', async () => {
     mocks.config.enableAIContext = true;
     mocks.config.videoService = 'mock-ai';

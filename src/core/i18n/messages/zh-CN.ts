@@ -12,6 +12,9 @@ import selfHelpText from './self-help/zh-CN.json';
 import {compositeTranslationChineseMessages} from './compositeTranslation';
 import {aiRequestTimeoutChineseMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceChineseMessages} from './dictionaryWorkspace';
+import {edgeAiChineseMessages} from './edgeAi';
+import {smartRoutingChineseMessages} from './smartRouting';
+import {readingMemoryChineseMessages} from './readingMemory';
 import {modelThinkingChineseMessages} from './modelThinking';
 import {videoSubtitleShortcutChineseMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryChineseMessages} from './selectionDictionary';
@@ -31,6 +34,7 @@ import {localTranslationChineseMessages} from './localTranslation';
 
 import {personalCorrectionChineseMessages} from './personalCorrections';
 import {task7ChineseMessages} from './task7Features';
+import {scenarioPresetsChineseMessages} from './scenarioPresets';
 import {toolbarActionChineseMessages} from './toolbarAction';
 import {inputWritingChineseMessages} from './inputWriting';
 import {translationLoadingStylesChineseMessages} from './translationLoadingStyles';
@@ -60,6 +64,7 @@ export const zhCNMessages = {
     ...countForms['zh-CN'],
     ...personalCorrectionChineseMessages,
     ...task7ChineseMessages,
+    ...scenarioPresetsChineseMessages,
     "document.config.loadFailed": "设置未能读取，请重新加载后再试。",
     "popup.compact.translate": "翻译",
     "popup.compact.restore": "还原",
@@ -611,6 +616,9 @@ export const zhCNMessages = {
     ...privacyProtectionChineseMessages,
     ...selectionDictionaryChineseMessages,
     ...dictionaryWorkspaceChineseMessages,
+    ...edgeAiChineseMessages,
+    ...smartRoutingChineseMessages,
+    ...readingMemoryChineseMessages,
     ...modelThinkingChineseMessages,
     ...videoSubtitleShortcutChineseMessages,
     ...sectionTranslationRulesChineseMessages,

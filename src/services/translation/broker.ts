@@ -1,7 +1,7 @@
 /**
  * @file src/services/translation/broker.ts
  * 隐私防护：provider 前统一处理正文、上下文与提示词，逐槽校验后本地恢复；开启时跳过持久翻译缓存并隔离 pending 身份，失败不得降级发送明文。
- * 字幕参考：只向文档中的提示词 AI 传递有界 cue，独立于网页摘要开关并进入缓存身份；上下文异常回退会移除字幕参考并继续复验。
+ * 字幕参考：向文档及视频字幕中的提示词 AI 传递有界相邻 cue，独立于网页摘要开关并进入缓存身份；上下文异常回退会移除字幕参考并继续复验。
  * 漫画语境：启用 AI 上下文时先对不可信网页摘要与篇章证据转义保留协议标签，再仅为受信漫画请求追加独立漫画语境标记并参与缓存隔离，剥离原始布尔字段，异常回退时一并移除。
  * 用量控制：短参考直接复用；完整 AI 批次中的少数空槽或原文回显只恢复对应槽，整包回显仍触发原有降级。
  * 同图 Google：可信且启用原生合批的图片请求保留重复位置，以整组有序指纹隔离缓存；部分缺失重算完整邻文，逐条回退仍受原截止时间和取消所有权约束。
@@ -36,6 +36,7 @@ import {
     getTranslationRequestControl,
     isPrivacyImageInputAllowed,
     isUnchangedTranslationResultAllowed,
+    seedSnapshotGlossaryEntries,
 } from './requestSnapshot';
 import {
     DEFAULT_PROVIDER_TIMEOUT_MS,
@@ -55,7 +56,7 @@ import {preparePrivacyRequest} from './privacyProtection';
 import {escapePageContextDelimiters} from '@/src/core/translation/prompts';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 import {buildPageSummaryReference} from '@/src/core/translation/pageSummaryReference';
-import {createGlossaryRevisionMemoizer, resolveGlossary} from '@/src/core/glossary';
+import {createGlossaryRevisionMemoizer, resolveGlossaryEntries} from '@/src/core/glossary';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
@@ -88,6 +89,7 @@ import {createBrokerCacheStore} from './broker/cacheStore';
 import {createBrokerProviderTransport} from './broker/providerTransport';
 import {createBrokerRecoveryPipeline} from './broker/recoveryPipeline';
 import {createBrokerCachedExecution} from './broker/cachedExecution';
+import {resolveSmartRoutingPlan} from './smartRouting';
 
 export type {
     TranslationBatchRequestMessage,
@@ -318,9 +320,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             sourceLanguage: message.sourceLanguage?.trim() || current.from,
             targetLanguage: message.targetLanguage?.trim() || current.to,
         });
-        const supportsGlossary = supportsTranslationGlossary(
-            selectedService, getSelectedModel(current, selectedService, message.modelOverride), deps.serviceTypes,
-        );
+        const supportsGlossary = supportsTranslationGlossary(selectedService, selectedModel, deps.serviceTypes);
         if (supportsGlossary && message.glossaryRevision !== undefined
             && message.glossaryRevision !== readGlossaryRevision(current.glossaryLibraries, current.glossaryEnabled)) {
             throw new GlossaryRevisionChangedError();
@@ -332,14 +332,23 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             message = withoutDocumentBatch as TranslationRequestMessage;
         }
         const glossaryContext = glossarySource?.context ?? message.glossaryContext ?? 'page';
-        // 字幕参考独立于网页摘要开关，只让提示词型 AI 消费真正的文档请求。
-        const subtitleContext = !imageInput && glossaryContext === 'document'
+        // 字幕参考独立于网页摘要开关，允许提示词型 AI 消费文档与视频字幕请求。
+        const subtitleContext = !imageInput && (glossaryContext === 'document' || glossaryContext === 'video')
             && isPromptBasedAI(current, selectedService, message.modelOverride) && typeof message.subtitleContext === 'string'
             ? message.subtitleContext.trim().slice(0, SUBTITLE_CONTEXT_LIMIT) : '';
         const selectedGlossaryIds = glossaryIds ?? (glossaryContext === 'document' ? current.documentGlossaryIds
             : glossaryContext === 'video' ? current.videoGlossaryIds : null);
-        const glossaryTerms = supportsGlossary && current.glossaryEnabled
-            ? resolveGlossary(current.glossaryLibraries!, {
+        const smartRoutingEligible = current.smartRouting?.enabled === true
+            && !compositeMember
+            && !imageInput
+            && modelUsagePurpose(message) !== 'page-summary'
+            && (!serviceOverride || message.allowSmartRouting === true);
+        const needsSmartRoutingGlossaryHits = !supportsGlossary
+            && smartRoutingEligible
+            && current.smartRouting?.mode !== 'thinking-only'
+            && Boolean(current.smartRouting?.deepService);
+        const resolvedGlossaryEntries = current.glossaryEnabled && (supportsGlossary || needsSmartRoutingGlossaryHits)
+            ? resolveGlossaryEntries(current.glossaryLibraries!, {
                 text: getTranslationGlossarySourceText(message.origin),
                 sourceLanguage,
                 targetLanguage,
@@ -347,6 +356,8 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 glossaryIds: selectedGlossaryIds ? [...selectedGlossaryIds] : null,
             }).terms
             : [];
+        const matchedGlossaryTerms = resolvedGlossaryEntries.map(({source, target}) => ({source, target: target || source}));
+        const glossaryTerms = supportsGlossary ? matchedGlossaryTerms : [];
         // Provider 只读取命中当前原文的词对；配置原文与域规则不会进入请求 JSON。
         current = Object.freeze({...current,
             glossaryTerms: Object.freeze(glossaryTerms.map(term => Object.freeze({...term}))),
@@ -354,6 +365,135 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 preserveCommonWebTerms: supportsGlossary && glossaryContext === 'page' && !imageInput && modelUsagePurpose(message) === 'translation',
                 glossaryIds: selectedGlossaryIds ? Object.freeze([...selectedGlossaryIds]) : null}),
         });
+        if (supportsGlossary && resolvedGlossaryEntries.length) {
+            seedSnapshotGlossaryEntries(current, message.origin, resolvedGlossaryEntries);
+        }
+        const smartRoutingPlan = smartRoutingEligible
+            ? resolveSmartRoutingPlan({
+                config: current,
+                primaryService: selectedService,
+                origin: message.origin,
+                glossaryHitCount: matchedGlossaryTerms.length,
+                hasDiscourseContext: Boolean(typeof message.discourseContext === 'string' && message.discourseContext.trim()),
+                modelOverride: message.modelOverride,
+                baseThinking: message.thinkingOverride,
+                resolveSelectedModel: (service, modelOverride) => (
+                    service === selectedService && modelOverride === message.modelOverride
+                        ? selectedModel
+                        : getSelectedModel(current, service, modelOverride)
+                ),
+                isServiceSupported: (service) => deps.serviceTypes.machine.has(service) || deps.serviceTypes.isAI(service),
+                getMissingCredentialMessage: (service, cfg) => deps.getMissingCredentialMessage(service, cfg),
+            })
+            : null;
+        if (smartRoutingPlan?.applied && smartRoutingPlan.routedAwayFromPrimary) {
+            const routedStartedAt = now();
+            const routedDeadline = explicitProviderBudget !== undefined
+                ? providerDeadline
+                : Math.max(
+                    providerDeadline,
+                    providerStartedAt + (deps.serviceTypes.isAI(smartRoutingPlan.service)
+                        ? normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs)
+                        : DEFAULT_PROVIDER_TIMEOUT_MS),
+                );
+            const routedChild = attachTranslationProviderConfig({
+                ...message,
+                serviceOverride: smartRoutingPlan.service,
+                thinkingOverride: smartRoutingPlan.thinking,
+                requestTimeoutMs: getRemainingDeadlineMs(routedDeadline, now),
+                [TRANSLATION_REMAINING_BUDGET]: true,
+            }, current);
+            delete routedChild.allowSmartRouting;
+            delete routedChild.modelOverride;
+            delete routedChild.enableNativeBatch;
+            if (requestControl) attachTranslationRequestControl(routedChild, requestControl);
+            const routedTrace: TranslationRequestTrace = {
+                cachedSegments: 0,
+                shared: false,
+                upstreamCalls: 0,
+                upstreamMs: 0,
+                routeAttempts: [],
+                privacyActivityGeneration: trace.privacyActivityGeneration,
+            };
+            const measuredChars = measureTranslationText(message.origin).chars;
+            try {
+                const routedResult = await executeTranslation(routedChild, routedTrace, routedStartedAt, true);
+                throwIfRequestAborted(requestControl?.signal);
+                trace.serviceId = smartRoutingPlan.service;
+                trace.model = routedTrace.model;
+                trace.cachedSegments = routedTrace.cachedSegments;
+                trace.shared = routedTrace.shared;
+                telemetry.collectRouteAttempt(trace, {
+                    route: smartRoutingPlan.routeTag,
+                    outcome: 'success',
+                    durationMs: now() - routedStartedAt,
+                    chars: measuredChars,
+                });
+                return routedResult;
+            } catch (error) {
+                throwIfRequestAborted(requestControl?.signal);
+                telemetry.collectRouteAttempt(trace, {
+                    route: smartRoutingPlan.routeTag,
+                    outcome: modelUsageOutcome(error),
+                    durationMs: now() - routedStartedAt,
+                    chars: measuredChars,
+                });
+                if (!smartRoutingPlan.fallbackToPrimary
+                    || error instanceof GlossaryRevisionChangedError
+                    || error instanceof PrivacyProtectionError
+                    || (error instanceof Error && error.name === 'AbortError')) {
+                    throw error;
+                }
+                const fallbackStartedAt = now();
+                const fallbackChild = attachTranslationProviderConfig({
+                    ...message,
+                    serviceOverride: smartRoutingPlan.primaryService,
+                    requestTimeoutMs: getRemainingDeadlineMs(routedDeadline, now),
+                    [TRANSLATION_REMAINING_BUDGET]: true,
+                }, current);
+                delete fallbackChild.allowSmartRouting;
+                if (requestControl) attachTranslationRequestControl(fallbackChild, requestControl);
+                const fallbackTrace: TranslationRequestTrace = {
+                    cachedSegments: 0,
+                    shared: false,
+                    upstreamCalls: 0,
+                    upstreamMs: 0,
+                    routeAttempts: [],
+                    privacyActivityGeneration: trace.privacyActivityGeneration,
+                };
+                try {
+                    const fallbackResult = await executeTranslation(fallbackChild, fallbackTrace, fallbackStartedAt, true);
+                    throwIfRequestAborted(requestControl?.signal);
+                    trace.serviceId = smartRoutingPlan.primaryService;
+                    trace.model = fallbackTrace.model;
+                    trace.cachedSegments = fallbackTrace.cachedSegments;
+                    trace.shared = fallbackTrace.shared;
+                    telemetry.collectRouteAttempt(trace, {
+                        route: `smart:fallback:${smartRoutingPlan.primaryService}`,
+                        outcome: 'success',
+                        durationMs: now() - fallbackStartedAt,
+                        chars: measuredChars,
+                    });
+                    return fallbackResult;
+                } catch (fallbackError) {
+                    telemetry.collectRouteAttempt(trace, {
+                        route: `smart:fallback:${smartRoutingPlan.primaryService}`,
+                        outcome: modelUsageOutcome(fallbackError),
+                        durationMs: now() - fallbackStartedAt,
+                        chars: measuredChars,
+                    });
+                    throw fallbackError;
+                } finally {
+                    trace.upstreamCalls += fallbackTrace.upstreamCalls;
+                    trace.upstreamMs += fallbackTrace.upstreamMs;
+                    for (const attempt of fallbackTrace.routeAttempts) telemetry.collectRouteAttempt(trace, attempt);
+                }
+            } finally {
+                trace.upstreamCalls += routedTrace.upstreamCalls;
+                trace.upstreamMs += routedTrace.upstreamMs;
+                for (const attempt of routedTrace.routeAttempts) telemetry.collectRouteAttempt(trace, attempt);
+            }
+        }
         const execution: TranslationRequestExecution = {
             config: current,
             service: selectedService,
@@ -365,11 +505,13 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             acceptUnchangedResult: isUnchangedTranslationResultAllowed(message),
             subtitleContextEnabled: Boolean(subtitleContext),
             compositeMember,
-            thinking: message.thinkingOverride ?? resolveModelThinkingPreference(
-                current.modelThinking,
-                selectedService,
-                getSelectedModel(current, selectedService, message.modelOverride),
-            ),
+            thinking: smartRoutingPlan?.applied
+                ? smartRoutingPlan.thinking
+                : (message.thinkingOverride ?? resolveModelThinkingPreference(
+                    current.modelThinking,
+                    selectedService,
+                    selectedModel,
+                )),
             abortSignal: requestControl?.signal,
             ownershipKey: requestControl?.ownershipKey,
             privateContext: glossarySource?.privateContext,

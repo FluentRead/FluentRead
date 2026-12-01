@@ -37,6 +37,9 @@
         <button v-else type="button" class="ghost-button compact-action" :disabled="disabled" @click="editingSameId = segment.id">{{ translateLegacy('校订译文') }}</button>
       </div>
       <div class="segment-row-actions">
+        <span v-if="segmentMemoryFeedback?.[segment.id]" class="segment-memory-feedback" :class="`is-${segmentMemoryFeedback[segment.id].kind}`" :role="segmentMemoryFeedback[segment.id].kind === 'error' ? 'alert' : 'status'" data-testid="segment-memory-feedback">{{ segmentMemoryFeedback[segment.id].text }}</span>
+        <button v-if="canSaveMemory && translations[segment.id]?.trim()" type="button" class="ghost-button compact-action" data-testid="segment-save-memory" :disabled="disabled || Boolean(busyMemorySegmentIds?.has(segment.id))" @click="emit('save-memory', segment.id)">{{ t('readingMemory.saveToMemory') }}</button>
+        <button v-if="canPromoteGlossary && canPromoteToGlossary(sourceText(segment), translations[segment.id] || '')" type="button" class="ghost-button compact-action" data-testid="segment-promote-glossary" :disabled="disabled || Boolean(busyMemorySegmentIds?.has(segment.id))" @click="emit('promote-glossary', segment.id)">{{ t('readingMemory.promoteToGlossary') }}</button>
         <button type="button" class="ghost-button compact-action segment-locate-button" @click="emit('locate-segment', segment.id)">{{ t('document.pdfReading.locateInReader') }}</button>
       </div>
     </article>
@@ -55,10 +58,11 @@ import 'element-plus/es/components/select/style/css';
 import {useUiI18n} from "@/src/ui/i18n";
 const {t, translateLegacy} = useUiI18n();
 import {computed, nextTick, ref, watch} from 'vue';
+import {canPromoteToGlossary} from '@/src/services/reading-memory/public';
 import {documentSegmentMarkupSources, formatDocumentReaderText, hasDocumentPlaceholder, type DocumentSegment, type DocumentRetainedRevision, type ParsedDocument} from '@/src/features/document-translation/public';
 import {getDocumentGeneratedPositionLabels} from '@/src/features/document-translation/ui/presentation';
-const props = withDefaults(defineProps<{document: ParsedDocument; translations: string[]; retainedRevisions?: DocumentRetainedRevision[]; disabled: boolean; scopeIds?: ReadonlySet<number>; active?: boolean; focusSegmentId?: number | null}>(), {active: true});
-const emit = defineEmits<{update: [index: number, value: string]; 'source-edit': [index: number]; 'locate-segment': [segmentId: number]; 'focus-handled': []}>();
+const props = withDefaults(defineProps<{document: ParsedDocument; translations: string[]; retainedRevisions?: DocumentRetainedRevision[]; disabled: boolean; scopeIds?: ReadonlySet<number>; active?: boolean; focusSegmentId?: number | null; canSaveMemory?: boolean; canPromoteGlossary?: boolean; busyMemorySegmentIds?: ReadonlySet<number>; segmentMemoryFeedback?: Readonly<Record<number, {kind: 'success' | 'error'; text: string}>>}>(), {active: true, canSaveMemory: false, canPromoteGlossary: false});
+const emit = defineEmits<{update: [index: number, value: string]; 'source-edit': [index: number]; 'locate-segment': [segmentId: number]; 'focus-handled': []; 'save-memory': [index: number]; 'promote-glossary': [index: number]}>();
 const MAX_DIRECT_PAGE_OPTIONS = 100;
 const isActive = computed(() => props.active);
 const editableSourceIds = computed(() => new Set(props.document.binary?.kind === 'pdf' ? props.document.binary.pages
@@ -169,10 +173,18 @@ defineExpose({focusSegment});
 .editor-search-label { flex: 1; min-width: 0; }
 .editor-search-label input[type="search"] { padding-right: 34px; }
 .editor-search-label input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
-.editor-search-clear { position: absolute; right: 8px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted, #606b80); font-size: 14px; line-height: 1; cursor: pointer; }
-.editor-search-clear:hover { color: var(--ink, #242b3d); background: var(--line, #dde2ea); }
-.editor-progress-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; background: var(--surface-soft, #f5f7fa); border: 1px solid var(--line, #dde2ea); color: var(--ink, #242b3d); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
-.compact-action { padding: 5px 10px; font-size: 12px; align-self: flex-start; }
-.segment-row-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
-.segment-locate-button { color: var(--muted, #606b80); font-size: 11.5px; padding: 3px 8px; }
+.editor-search-clear { position: absolute; right: 8px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fr-color-muted); font-size: var(--fr-text-md, 14px); line-height: 1; cursor: pointer; transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
+.editor-search-clear:hover { color: var(--fr-color-ink); background: var(--fr-color-line); }
+.editor-search-clear:focus-visible { outline: 2px solid var(--fr-color-brand-strong); outline-offset: 2px; }
+.editor-search-clear:active { transform: scale(0.985); }
+.editor-progress-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: var(--fr-radius-full, 9999px); background: var(--fr-color-surface-soft); border: 1px solid var(--fr-color-line); color: var(--fr-color-ink); font-size: var(--fr-text-sm, 12px); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.compact-action { padding: 5px 10px; font-size: var(--fr-text-sm, 12px); align-self: flex-start; }
+.segment-row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+.segment-memory-feedback { margin-inline-end: auto; font-size: var(--fr-text-xs, 11px); line-height: 1.45; color: var(--fr-success); }
+.segment-memory-feedback.is-error { color: var(--fr-danger); }
+.segment-locate-button { color: var(--fr-color-muted); font-size: var(--fr-text-xs, 11px); padding: 3px 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .editor-search-clear { transition: none; }
+  .editor-search-clear:active { transform: none; }
+}
 </style>

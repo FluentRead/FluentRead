@@ -280,30 +280,52 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(error.textContent).not.toMatch(/private-token|secret.invalid|设置页|Reopen settings/u)
     expect(error.textContent!.length).toBeGreaterThan(10);expect(button('.onboarding-confirm').hasAttribute('disabled')).toBe(false)
   })
-  it('启用场景步骤时：语言确认进入第二步，支持多选应用与跳过直接开始', async () => {
+  it('启用场景步骤时：语言确认进入第二步，展示步骤进度、图标芯片、返回语言以及多选应用', async () => {
     const {Config} = await import('@/src/core/config/model')
     const currentConfig = new Config();currentConfig.display = 0;currentConfig.glossaryEnabled = false
     const applyScenarioPatch = vi.fn(async (patch: Record<string, unknown>) => {Object.assign(currentConfig, patch)})
     await mount({initialLanguage: 'zh-TW', enableScenarioStep: true, currentConfig, applyScenarioPatch})
+    expect(button('[data-testid="onboarding-step-indicator"]').textContent).toBe('1/2')
     const pending = confirmAction()();requests[0].gate.resolve();await pending;await settle()
     expect(saved).toHaveBeenCalledWith('zh-TW');expect(confirmed).not.toHaveBeenCalled()
     expect(document.querySelector('[data-testid="onboarding-scenario-step"]')).not.toBeNull()
+    expect(button('[data-testid="onboarding-step-indicator"]').textContent).toBe('2/2')
+    expect(document.activeElement).toBe(button('[data-scenario="academic"]'))
+    expect(document.querySelectorAll('.onboarding-scenario-chip').length).toBeGreaterThanOrEqual(15)
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart')
+
+    // 支持从第二步返回第一步重新调整语言（并恢复已选语言焦点），再回到第二步
+    focus.mockClear()
+    callback(button('[data-testid="onboarding-scenario-back"]'))();await settle()
+    expect(document.querySelector('[data-testid="onboarding-language-step"]')).not.toBeNull()
+    expect(button('[data-testid="onboarding-step-indicator"]').textContent).toBe('1/2')
+    expect(focus).toHaveBeenCalled()
+    expect(document.activeElement).toBe(button('[data-language="zh-TW"]'))
+    const pendingBack = confirmAction()();requests[1].gate.resolve();await pendingBack;await settle()
+    expect(document.querySelector('[data-testid="onboarding-scenario-step"]')).not.toBeNull()
+    expect(document.activeElement).toBe(button('[data-scenario="academic"]'))
 
     const academic = button('[data-scenario="academic"]'), developer = button('[data-scenario="developer"]')
     callback(academic)();callback(developer)();await settle()
     expect(academic.getAttribute('aria-pressed')).toBe('true');expect(developer.getAttribute('aria-pressed')).toBe('true')
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart (2)')
     callback(developer)();await settle()
     expect(developer.getAttribute('aria-pressed')).toBe('false')
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart (1)')
 
     await callback(button('[data-testid="onboarding-scenario-apply"]'))();await settle()
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('common.loading')
     expect(applyScenarioPatch).toHaveBeenCalledOnce()
     expect(currentConfig.display).toBe(1);expect(currentConfig.glossaryEnabled).toBe(true)
     expect(confirmed).toHaveBeenCalledOnce();expect(confirmed).toHaveBeenCalledWith('zh-TW')
+    // committed 后返回操作被忽略
+    state.goBackToLanguage();await settle()
+    expect(document.querySelector('[data-testid="onboarding-scenario-step"]')).not.toBeNull()
 
     // 当所选场景配置已完全满足时，不重复调用 applyScenarioPatch 但仍正常完成交接
     app?.unmount();app = undefined;await settle();saved.mockClear();confirmed.mockClear();applyScenarioPatch.mockClear()
     await mount({initialLanguage: 'zh-TW', enableScenarioStep: true, currentConfig, applyScenarioPatch})
-    const pending2 = confirmAction()();requests[1].gate.resolve();await pending2;await settle()
+    const pending2 = confirmAction()();requests[2].gate.resolve();await pending2;await settle()
     callback(button('[data-scenario="academic"]'))();await settle()
     await callback(button('[data-testid="onboarding-scenario-apply"]'))();await settle()
     expect(applyScenarioPatch).not.toHaveBeenCalled()
@@ -359,5 +381,21 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     const pendingFail = callback(button('[data-testid="onboarding-scenario-apply"]'))()
     invalidate('unmount');rejectLate(new Error('late error'));await pendingFail;await settle()
     expect(state.errorMessage).toBe('')
+  })
+  it('进入场景步骤后若排队焦点执行前已开始提交，不再抢占焦点', async () => {
+    const {Config} = await import('@/src/core/config/model')
+    const currentConfig = new Config()
+    await mount({initialLanguage: 'en-US', enableScenarioStep: true, currentConfig})
+    const pending = confirmAction()()
+    requests[0].gate.resolve()
+    await pending
+    // post-flush watcher 已排队 focusFirstScenario 的 nextTick；在焦点生效前立即触发跳过提交
+    await Vue.nextTick()
+    focus.mockClear()
+    const skipPending = state.finishScenario(false)
+    await skipPending
+    await settle()
+    expect(focus).not.toHaveBeenCalled()
+    expect(confirmed).toHaveBeenCalledWith('en-US')
   })
 })

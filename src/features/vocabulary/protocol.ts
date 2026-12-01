@@ -13,9 +13,16 @@ export type VocabularyScheduledReviewRating = Extract<VocabularyReviewRating, 'a
 
 /** 原始媒体时间轴中的片段，不使用译文顺序推算位置；来源地址沿用语境 sourceUrl。 */
 export interface VocabularyVideoSource {
-    platform: 'youtube' | 'x';
+    platform: 'youtube' | 'x' | 'bilibili' | 'web';
     startMs: number;
     endMs: number;
+}
+
+/** 扩展文档/PDF 阅读器中的来源位置，使用内容指纹与可选页码、章节定位。 */
+export interface VocabularyDocumentSource {
+    fingerprint: string;
+    page?: number;
+    section?: string;
 }
 
 export interface VocabularyContextInput {
@@ -24,6 +31,7 @@ export interface VocabularyContextInput {
     pageTitle?: string;
     capturedAt?: number;
     video?: VocabularyVideoSource;
+    document?: VocabularyDocumentSource;
 }
 
 export interface VocabularyUpsertInput {

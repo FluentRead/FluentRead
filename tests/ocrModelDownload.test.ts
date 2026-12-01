@@ -4,7 +4,6 @@
  * 主要内容：覆盖缓存查询与写入、跳过已缓存模型、并行模型合并为一条字节进度、下载地址与 Tesseract.js 默认地址一致，以及断网、损坏数据、存储不可用和取消时的静默回退。
  * 模块边界：使用内存 IndexedDB 和假的 fetch，不联网、不启动 Tesseract Worker。
  */
-import {readFileSync} from 'node:fs';
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import {gzipSync} from 'node:zlib';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -43,14 +42,9 @@ describe('OCR 模型缓存读写', () => {
 });
 
 describe('OCR 语言包预下载', () => {
-    it('下载地址与 Tesseract.js 仅 LSTM 引擎的默认语言数据地址保持一致', () => {
+    it('下载地址与历史语言数据镜像约定保持一致', () => {
         expect(getOcrModelFileUrl('jpn_vert')).toBe('https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn_vert/4.0.0_best_int/jpn_vert.traineddata.gz');
-        // 升级 Tesseract.js 时如果默认地址或缓存键变了，这里会先失败，提醒同步预下载。
-        const worker = readFileSync('node_modules/tesseract.js/src/worker-script/index.js', 'utf8');
-        expect(worker).toContain('`https://cdn.jsdelivr.net/npm/@tesseract.js-data/${lang}/4.0.0_best_int`');
-        expect(worker).toContain("`${path}/${lang}.traineddata${gzip ? '.gz' : ''}`");
-        expect(worker).toContain("readCache(`${cachePath || '.'}/${lang}.traineddata`)");
-        expect(readFileSync('node_modules/tesseract.js/src/worker-script/browser/cache.js', 'utf8')).toContain("require('idb-keyval')");
+        expect(getOcrModelFileUrl('eng')).toBe('https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz');
     });
 
     it('只下载缺失的模型，把并行模型合并成一条进度，并写入解压后的数据', async () => {

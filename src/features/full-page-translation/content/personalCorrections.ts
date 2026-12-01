@@ -4,8 +4,9 @@
  * 主要内容：按材料摘要、源目标语言及最近标题构造匹配身份，在 provider 请求前查找精确校订，取消后不将查询失败误作普通降级；以弱映射保留服务底稿，复用活动所有者索引与当前模式重绘端口，失效刷新不继续读取；标题、移动或 SPA 材料变化时以无 IO 观察立即恢复旧语境的个人结果，普通结构变更先有界探查局部索引，避免逐节点枚举全页译文。
  * 模块边界：只处理全文功能内部的 DOM 所有权与公共记忆服务适配，不持久化阅读历史、不改变请求队列、不把个人结果写入供应商缓存；含代码、公式等不能安全拍平的单元不开放编辑。
  */
-import {createMaterialId, type CorrectionQuery} from '@/src/core/personal-corrections/public';
+import {createMaterialId, PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT, type CorrectionQuery} from '@/src/core/personal-corrections/public';
 import {personalCorrections} from '@/src/services/personal-corrections/public';
+import {commitConfirmedPageDiscourse} from '@/src/services/translation/context/pageDiscourse';
 import {config} from '@/src/services/config/store';
 import {buildWholeBlockTranslationSource, createTranslationSourceSnapshot, getCurrentTranslationCore, normalizeParagraphTranslationSource} from '@/src/core/translation/public';
 import {getTranslationOwnersForIndexedNode, getTranslationOwnersWithin, getTranslationState, setBilingualContent, restoreTranslation, subscribeTranslationStateChanges, type TranslationState} from './state';
@@ -20,6 +21,7 @@ export interface PersonalCorrectionSnapshot {
     translation?: string;
     baseline?: readonly string[];
     enableGeneration?: number;
+    discourseLanguageKey?: string;
 }
 export interface PersonalCorrectionPair extends CorrectionQuery {
     translation: string;
@@ -103,6 +105,9 @@ export function registerPersonalCorrectionResult(node: HTMLElement, state: Trans
         else content.removeAttribute('data-fr-personal-correction');
         setBilingualContent(node, content, state.bilingualReplay);
     }
+    if (snapshot.recordId && snapshot.translation && config.enableAIContext) {
+        commitConfirmedPageDiscourse(node, snapshot.query.source, snapshot.translation, snapshot.discourseLanguageKey);
+    }
 }
 
 function ownsPair(node: HTMLElement, state: TranslationState, snapshot: PersonalCorrectionSnapshot): boolean {
@@ -175,7 +180,11 @@ function applyCorrection(node: HTMLElement, state: TranslationState, snapshot: P
     const replay = state.bilingualReplay!;
     replay.translations = replay.sources.map((_, index) => index === 0 ? translation : '');
     replay.personalCorrectionId = recordId;
-    return withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
+    const applied = withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
+    if (applied && recordId && config.enableAIContext) {
+        commitConfirmedPageDiscourse(node, snapshot.query.source, translation, snapshot.discourseLanguageKey);
+    }
+    return applied;
 }
 
 /** 语境或材料变化使旧个人结果立即失效；旧服务底稿也属于旧语境，此时恢复原文。 */
@@ -295,27 +304,37 @@ export function disableVisiblePersonalCorrections(): void {
     }
     metadataOwnerRefs.clear();
 }
-/** 修改或删除后即时回滚可见个人译文；没有服务底稿的重用单元恢复原文，留给现有翻译入口重译。 */
+/** 修改或删除后按 64 条有界批次即时回滚可见个人译文；没有服务底稿的重用单元恢复原文，留给现有翻译入口重译。 */
 export async function refreshVisiblePersonalCorrections(): Promise<void> {
     if (!isPersonalCorrectionEnabled()) {disableVisiblePersonalCorrections(); return;}
     const revision = ++refreshRevision;
     invalidateStalePersonalCorrectionContexts();
-    for (const {node, state, snapshot} of correctionOwners()) {
-        if (!currentPair(node, state, snapshot)) continue;
-        let match;
-        try { match = await personalCorrections.lookup(snapshot.query); }
-        catch { if (revision !== refreshRevision) return; continue; }
+    const candidates = [...correctionOwners()].filter(({node, state, snapshot}) =>
+        snapshot.query.source.length <= 20000 && currentPair(node, state, snapshot));
+    for (let offset = 0; offset < candidates.length; offset += PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT) {
+        const chunk = candidates.slice(offset, offset + PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT);
+        let matches;
+        try {
+            matches = await personalCorrections.lookupBatch(chunk.map(({snapshot}) => snapshot.query));
+        } catch {
+            if (revision !== refreshRevision) return;
+            continue;
+        }
         if (revision !== refreshRevision) return;
         if (!isPersonalCorrectionEnabled()) {disableVisiblePersonalCorrections(); return;}
-        if (!currentPair(node, state, snapshot)) continue;
-        if (match.exact) {
-            applyCorrection(node, state, snapshot, match.exact.translation, match.exact.id);
-        } else if (state.bilingualReplay?.personalCorrectionId) {
-            if (snapshot.baseline) {
-                state.bilingualReplay.translations = [...snapshot.baseline];
-                state.bilingualReplay.personalCorrectionId = undefined;
-                withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
-            } else withFullPageViewportAnchor(() => restoreTranslation(node), [node]);
+        for (let index = 0; index < chunk.length; index += 1) {
+            const {node, state, snapshot} = chunk[index]!;
+            if (!currentPair(node, state, snapshot)) continue;
+            const match = matches[index];
+            if (match?.exact) {
+                applyCorrection(node, state, snapshot, match.exact.translation, match.exact.id);
+            } else if (state.bilingualReplay?.personalCorrectionId) {
+                if (snapshot.baseline) {
+                    state.bilingualReplay.translations = [...snapshot.baseline];
+                    state.bilingualReplay.personalCorrectionId = undefined;
+                    withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
+                } else withFullPageViewportAnchor(() => restoreTranslation(node), [node]);
+            }
         }
     }
 }

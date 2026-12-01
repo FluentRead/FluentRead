@@ -105,6 +105,22 @@ export function demoteMirrorOrigin(url: string, cooldownMs = DEFAULT_DEMOTE_COOL
     }
 }
 
+/** 判断指定镜像源当前是否处于失败冷却降权窗口内，过期条目会自动清理。 */
+export function isMirrorOriginDemoted(url: string, now = Date.now()): boolean {
+    try {
+        const origin = new URL(url).origin;
+        const until = demotedOrigins.get(origin);
+        if (until === undefined) return false;
+        if (until <= now) {
+            demotedOrigins.delete(origin);
+            return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** 按会话内最近成功的镜像源提前排序、近期失败源后置，同时保留全部候选源与同优先级原始顺序。 */
 export function orderMirrorUrls(urls: readonly string[]): string[] {
     const unique: string[] = [];

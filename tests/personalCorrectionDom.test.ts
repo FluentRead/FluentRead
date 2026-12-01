@@ -1,9 +1,16 @@
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-const fixture = vi.hoisted(() => ({lookup: vi.fn(), states: new Map<HTMLElement, any>(),
-    config: {on: true, personalCorrectionsEnabled: true}, artifact: true, source: true, refresh: vi.fn(), restore: vi.fn(), set: vi.fn(), indexedOwners: vi.fn(), stateListeners: new Set<(...args: any[]) => void>()}));
+const fixture = vi.hoisted(() => {
+    const lookup = vi.fn();
+    return {
+        lookup,
+        lookupBatch: vi.fn((queries: readonly unknown[]) => Promise.all(queries.map(item => lookup(item)))),
+        states: new Map<HTMLElement, any>(),
+        config: {on: true, personalCorrectionsEnabled: true}, artifact: true, source: true, refresh: vi.fn(), restore: vi.fn(), set: vi.fn(), indexedOwners: vi.fn(), stateListeners: new Set<(...args: any[]) => void>(),
+    };
+});
 vi.mock('@/src/services/config/store', () => ({config: fixture.config}));
-vi.mock('@/src/services/personal-corrections/public', () => ({personalCorrections: {lookup: fixture.lookup}}));
+vi.mock('@/src/services/personal-corrections/public', () => ({personalCorrections: {lookup: fixture.lookup, lookupBatch: fixture.lookupBatch}}));
 vi.mock('@/src/features/full-page-translation/content/state', () => ({
     getTranslationState: (node: HTMLElement) => fixture.states.get(node), setBilingualContent: fixture.set,
     getTranslationOwnersWithin: (root: Node) => [...fixture.states.keys()].filter(node => {
@@ -130,23 +137,32 @@ describe('个人校订的网页所有权端口', () => {
     it.each(['new-refresh', 'disable', 'ordinary-failure'] as const)(
         '校订刷新遇到失败时按 %s 的所有权决定是否继续读取', async scenario => {
             const first = pair(true, 'saved');
-            const secondNode = first.node.cloneNode(true) as HTMLElement;
-            document.body.append(secondNode);
-            const secondContent = secondNode.querySelector<HTMLElement>('.fluent-read-bilingual-content')!;
-            const secondState = {...first.state, bilingualContent: secondContent,
-                bilingualReplay: {...first.state.bilingualReplay, translations: [...first.state.bilingualReplay.translations]}};
-            fixture.states.set(secondNode, secondState);
-            registerPersonalCorrectionResult(secondNode, secondState as any, {...first.snapshot});
+            const container = document.createElement('div');
+            document.body.append(container);
+            for (let index = 0; index < 64; index += 1) {
+                const clone = first.node.cloneNode(true) as HTMLElement;
+                container.append(clone);
+                const cloneContent = clone.querySelector<HTMLElement>('.fluent-read-bilingual-content')!;
+                const cloneState = {...first.state, bilingualContent: cloneContent,
+                    bilingualReplay: {...first.state.bilingualReplay, translations: [...first.state.bilingualReplay.translations]}};
+                fixture.states.set(clone, cloneState);
+                registerPersonalCorrectionResult(clone, cloneState as any, {...first.snapshot});
+            }
+            fixture.lookupBatch.mockClear();
             let rejectOld!: (reason: unknown) => void;
-            fixture.lookup.mockReturnValueOnce(new Promise((_resolve, reject) => {rejectOld = reject;}));
+            fixture.lookupBatch.mockReturnValueOnce(new Promise((_resolve, reject) => {rejectOld = reject;}));
             const oldRefresh = refreshVisiblePersonalCorrections();
-            expect(fixture.lookup).toHaveBeenCalledTimes(1);
+            expect(fixture.lookupBatch).toHaveBeenCalledTimes(1);
+            expect(fixture.lookupBatch.mock.calls[0]![0]).toHaveLength(64);
             if (scenario === 'new-refresh') await refreshVisiblePersonalCorrections();
             if (scenario === 'disable') disableVisiblePersonalCorrections();
-            const callsBeforeReject = fixture.lookup.mock.calls.length;
+            const callsBeforeReject = fixture.lookupBatch.mock.calls.length;
             rejectOld(new Error('lookup unavailable'));
             await oldRefresh;
-            expect(fixture.lookup).toHaveBeenCalledTimes(callsBeforeReject + (scenario === 'ordinary-failure' ? 1 : 0));
+            expect(fixture.lookupBatch).toHaveBeenCalledTimes(callsBeforeReject + (scenario === 'ordinary-failure' ? 1 : 0));
+            if (scenario === 'ordinary-failure') {
+                expect(fixture.lookupBatch.mock.calls.at(-1)![0]).toHaveLength(1);
+            }
         });
     it('主动开启后按原请求语言校订现有服务译文，准备编辑对不查询记忆或改译文', () => {
         fixture.config.personalCorrectionsEnabled = false; const {content, state} = pair();
@@ -286,6 +302,21 @@ describe('个人校订的网页所有权端口', () => {
         expect(state.bilingualReplay.personalCorrectionId).toBeUndefined();
         await refreshVisiblePersonalCorrections(); expect(fixture.restore).not.toHaveBeenCalled();
         const reused = pair(false, 'saved'); await refreshVisiblePersonalCorrections(); expect(fixture.restore).toHaveBeenCalledWith(reused.node);
+        // Oversized (>20000 chars) query is skipped before lookupBatch so sibling valid blocks still refresh
+        const validBlock = pair(true, 'saved');
+        const hugeNode = document.createElement('p');
+        hugeNode.innerHTML = 'x<span class="fluent-read-bilingual-content">旧</span>';
+        document.body.appendChild(hugeNode);
+        const hugeState = {bilingualContent: hugeNode.querySelector('.fluent-read-bilingual-content'), bilingualReplay: {sources: ['x'], translations: ['旧'], personalCorrectionId: 'huge'}};
+        fixture.states.set(hugeNode, hugeState);
+        registerPersonalCorrectionResult(hugeNode, hugeState as any, {query: {...query, source: 'x'.repeat(20001)}, recordId: 'huge'});
+        fixture.lookup.mockClear();
+        fixture.lookup.mockResolvedValueOnce({exact: {id: 'updated-valid', translation: '有效块刷新'}});
+        await refreshVisiblePersonalCorrections();
+        expect(validBlock.state.bilingualReplay.translations).toEqual(['有效块刷新']);
+        expect(fixture.lookup).toHaveBeenCalledTimes(1);
+        fixture.states.delete(hugeNode);
+        hugeNode.remove();
         fixture.lookup.mockRejectedValueOnce(Error('unavailable')); await refreshVisiblePersonalCorrections();
         fixture.states = new Map(); await refreshVisiblePersonalCorrections();
         const unattached = document.createElement('span'); unattached.className = 'fluent-read-bilingual-content';
@@ -402,5 +433,54 @@ describe('个人校订的网页所有权端口', () => {
         pair(); disableVisiblePersonalCorrections();
         callback(record); expect(deref).not.toHaveBeenCalled();
         controller.abort(); expect(fixture.lookup).not.toHaveBeenCalled();
+    });
+
+    it('commits confirmed personal corrections into pageDiscourse on register and refresh when enableAIContext is enabled', async () => {
+        const {preparePageDiscourseContext, resetPageDiscourseContext} = await import('@/src/services/translation/context/pageDiscourse');
+        resetPageDiscourseContext();
+        (fixture.config as {enableAIContext?: boolean}).enableAIContext = true;
+        try {
+            const node = document.querySelector('p')!;
+            const sibling = document.createElement('p');
+            sibling.textContent = 'The team will present tomorrow.';
+            document.body.appendChild(sibling);
+            const content = node.querySelector<HTMLElement>('.fluent-read-bilingual-content')!;
+            const state = {
+                phase: 'translated',
+                mode: 'bilingual',
+                kind: 'content',
+                bilingualContent: content,
+                bilingualReplay: {
+                    sourceLanguage: 'en',
+                    targetLanguage: 'zh',
+                    sources: [query.source],
+                    translations: ['小组已就绪。'],
+                    personalCorrectionId: undefined as string | undefined,
+                },
+            };
+            fixture.states.set(node, state);
+            const langKey = 'en->zh';
+            preparePageDiscourseContext(node, ['Lead sentence.'], langKey);
+            registerPersonalCorrectionResult(node, state as never, {
+                query,
+                recordId: 'pc-1',
+                recordRevision: 1,
+                translation: '小组已就绪。',
+                baseline: ['团队准备好了。'],
+                discourseLanguageKey: langKey,
+            });
+            expect(preparePageDiscourseContext(sibling, ['The team will present tomorrow.'], langKey).context).toContain('小组已就绪。');
+
+            fixture.lookup.mockResolvedValueOnce({
+                exact: {id: 'pc-1', revision: 2, translation: '团队全员就绪。'},
+                suggestions: [],
+                conflicts: [],
+            });
+            await refreshVisiblePersonalCorrections();
+            expect(preparePageDiscourseContext(sibling, ['The team will present tomorrow.'], langKey).context).toContain('团队全员就绪。');
+        } finally {
+            (fixture.config as {enableAIContext?: boolean}).enableAIContext = false;
+            resetPageDiscourseContext();
+        }
     });
 });

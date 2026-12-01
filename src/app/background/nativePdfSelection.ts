@@ -1,8 +1,8 @@
 /**
  * @file src/app/background/nativePdfSelection.ts
  * 文件职责：为原生 PDF 右键结果窗口装配浏览器端口，并向唯一后台路由提供票据兑换处理器。
- * 主要内容：首次显式菜单动作或兑换时才创建内存单例，以加密随机数签票并打开独立小窗口；超长选区用不携原文的错误窗口反馈，正文不进入地址、磁盘或日志。
- * 模块边界：只装配窗口与身份，不安装新监听器、不下载 PDF、不执行翻译；输入和票据生命周期由 selection-translation feature 管理。
+ * 主要内容：首次显式菜单动作或兑换时才创建内存单例，以加密随机数签票并优先打开独立小窗口；在不支持 windows.create 的移动端回退为普通标签页，超长选区用不携原文的错误页反馈，正文不进入地址、磁盘或日志。
+ * 模块边界：只装配窗口或标签页与身份，不安装新监听器、不下载 PDF、不执行翻译；输入和票据生命周期由 selection-translation feature 管理。
  */
 import {createNativePdfSelectionBridge, NATIVE_PDF_SELECTION_MAX_PENDING, type NativePdfSelectionInput, type NativePdfSelectionSender} from '@/src/features/selection-translation/background/nativePdfSelection';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
@@ -12,7 +12,13 @@ let unfinishedWindows = 0;
 async function openSelectionWindow(url: string) {
     if (unfinishedWindows >= NATIVE_PDF_SELECTION_MAX_PENDING) throw new Error('PDF selection window capacity');
     unfinishedWindows += 1;
-    try {return await browser.windows.create({url, type: 'popup', width: 520, height: 680});}
+    try {
+        if (typeof browser.windows?.create === 'function') {
+            return await browser.windows.create({url, type: 'popup', width: 520, height: 680});
+        }
+        const tab = await browser.tabs.create({url});
+        return {id: tab.windowId, tabs: [tab]};
+    }
     finally {unfinishedWindows -= 1;}
 }
 function getBridge() {

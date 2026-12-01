@@ -2,7 +2,7 @@
  * @file src/services/translation/modelThinking.ts
  *
  * 文件职责：集中描述各供应商与模型的 Thinking 能力边界，并将统一的模型级 Thinking 偏好转换为已确认支持的请求字段。
- * 主要内容：提供协议解析、模型能力查询（effort / toggle / generic / unsupported）、档位收敛与请求体改写，覆盖 DeepSeek Chat/Responses、通义混合思考模型、智谱 GLM 4.5–5.3、阶跃 Step 3.7 Flash、Gemini 各代、Claude 自适应与预算思考、豆包 2.1、Kimi K2.5/K2.6、OpenAI/Azure 推理模型、OpenRouter 统一 reasoning.effort 以及通用 OpenAI-compatible 网关的显式档位透传。
+ * 主要内容：提供协议解析、带 512 条有界冻结缓存的模型能力查询（effort / toggle / generic / unsupported）、档位收敛与请求体改写，覆盖 DeepSeek Chat/Responses、通义混合思考模型、智谱 GLM 4.5–5.3、阶跃 Step 3.7 Flash、Gemini 各代、Claude 自适应与预算思考、豆包 2.1、Kimi K2.5/K2.6、OpenAI/Azure 推理模型、OpenRouter 统一 reasoning.effort 以及通用 OpenAI-compatible 网关的显式档位透传。
  * 模块边界：本文件只提供纯能力描述与公开请求 payload 变换，不读取全局配置、不发起网络请求；未知兼容模型在默认或历史布尔偏好下保持原样，自定义请求体仍由模板层最后合并并拥有覆盖权。
  */
 
@@ -52,12 +52,23 @@ export interface ApplyModelThinkingInput {
     enabled?: boolean;
 }
 
-const UNSUPPORTED_CAPABILITY: ModelThinkingCapability = Object.freeze({
+const EMPTY_EFFORTS: readonly ModelThinkingEffort[] = Object.freeze([]);
+const HINT_THINKING_BUDGET = 'generationConfig.thinkingConfig.thinkingBudget';
+const HINT_THINKING_LEVEL = 'generationConfig.thinkingConfig.thinkingLevel';
+const HINT_OUTPUT_EFFORT = 'output_config.effort';
+const HINT_REASONING_DOT_EFFORT = 'reasoning.effort';
+const HINT_REASONING_EFFORT = 'reasoning_effort';
+const HINT_THINKING_TYPE = 'thinking.type';
+
+const UNSUPPORTED_CAPABILITY: Readonly<ModelThinkingCapability> = Object.freeze({
     kind: 'unsupported',
     defaultMode: 'auto',
     canDisable: false,
-    efforts: Object.freeze([]),
+    efforts: EMPTY_EFFORTS,
 });
+
+const MAX_CAPABILITY_CACHE_SIZE = 512;
+const capabilityCache = new Map<string, Readonly<ModelThinkingCapability>>();
 
 const GENERIC_OPENAI_EFFORTS: readonly ModelThinkingEffort[] = Object.freeze([
     'minimal', 'low', 'medium', 'high', 'xhigh',
@@ -191,8 +202,8 @@ function resolveGeminiRule(model: string): {
                 kind: 'toggle',
                 defaultMode: 'off',
                 canDisable: true,
-                efforts: [],
-                parameterHint: 'generationConfig.thinkingConfig.thinkingBudget',
+                efforts: EMPTY_EFFORTS,
+                parameterHint: HINT_THINKING_BUDGET,
             },
         };
     }
@@ -204,8 +215,8 @@ function resolveGeminiRule(model: string): {
                 kind: 'toggle',
                 defaultMode: 'off',
                 canDisable: false,
-                efforts: [],
-                parameterHint: 'generationConfig.thinkingConfig.thinkingBudget',
+                efforts: EMPTY_EFFORTS,
+                parameterHint: HINT_THINKING_BUDGET,
             },
         };
     }
@@ -220,7 +231,7 @@ function resolveGeminiRule(model: string): {
                 efforts: STANDARD_THREE_EFFORTS,
                 minimumEffort: 'low',
                 defaultActiveEffort: 'medium',
-                parameterHint: 'generationConfig.thinkingConfig.thinkingLevel',
+                parameterHint: HINT_THINKING_LEVEL,
             },
         };
     }
@@ -234,7 +245,7 @@ function resolveGeminiRule(model: string): {
                 efforts: MINIMAL_TO_HIGH_EFFORTS,
                 minimumEffort: 'minimal',
                 defaultActiveEffort: 'medium',
-                parameterHint: 'generationConfig.thinkingConfig.thinkingLevel',
+                parameterHint: HINT_THINKING_LEVEL,
             },
         };
     }
@@ -248,7 +259,7 @@ function resolveGeminiRule(model: string): {
                 efforts: GEMINI_PRO_EFFORTS,
                 minimumEffort: 'low',
                 defaultActiveEffort: 'high',
-                parameterHint: 'generationConfig.thinkingConfig.thinkingLevel',
+                parameterHint: HINT_THINKING_LEVEL,
             },
         };
     }
@@ -273,7 +284,7 @@ function resolveClaudeRule(model: string): {
                 efforts: CLAUDE_ADAPTIVE_EFFORTS,
                 minimumEffort: 'low',
                 defaultActiveEffort: 'high',
-                parameterHint: 'output_config.effort',
+                parameterHint: HINT_OUTPUT_EFFORT,
             },
         };
     }
@@ -286,7 +297,7 @@ function resolveClaudeRule(model: string): {
                 canDisable: true,
                 efforts: CLAUDE_ADAPTIVE_EFFORTS,
                 defaultActiveEffort: 'high',
-                parameterHint: 'output_config.effort',
+                parameterHint: HINT_OUTPUT_EFFORT,
             },
         };
     }
@@ -301,7 +312,7 @@ function resolveClaudeRule(model: string): {
                 canDisable: true,
                 efforts: CLAUDE_ADAPTIVE_EFFORTS,
                 defaultActiveEffort: 'high',
-                parameterHint: 'output_config.effort',
+                parameterHint: HINT_OUTPUT_EFFORT,
             },
         };
     }
@@ -312,7 +323,7 @@ function resolveClaudeRule(model: string): {
                 kind: 'toggle',
                 defaultMode: 'off',
                 canDisable: true,
-                efforts: [],
+                efforts: EMPTY_EFFORTS,
                 parameterHint: 'thinking.budget_tokens',
             },
         };
@@ -336,7 +347,7 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
                 efforts: MINIMAL_TO_HIGH_EFFORTS,
                 minimumEffort: 'minimal',
                 defaultActiveEffort: 'medium',
-                parameterHint: 'reasoning.effort',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
             },
         };
     }
@@ -351,7 +362,7 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
                 efforts: STANDARD_THREE_EFFORTS,
                 minimumEffort: 'low',
                 defaultActiveEffort: 'medium',
-                parameterHint: 'reasoning.effort',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
             },
         };
     }
@@ -365,7 +376,7 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
                 efforts: OPENAI_FULL_EFFORTS,
                 minimumEffort: 'low',
                 defaultActiveEffort: 'low',
-                parameterHint: 'reasoning.effort',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
             },
         };
     }
@@ -378,7 +389,7 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
                 canDisable: true,
                 efforts: OPENAI_FULL_EFFORTS,
                 defaultActiveEffort: 'low',
-                parameterHint: 'reasoning.effort',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
             },
         };
     }
@@ -392,7 +403,7 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
                 efforts: OPENAI_FULL_EFFORTS,
                 minimumEffort: 'low',
                 defaultActiveEffort: 'medium',
-                parameterHint: 'reasoning.effort',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
             },
         };
     }
@@ -405,7 +416,7 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
                 canDisable: true,
                 efforts: OPENAI_FULL_EFFORTS,
                 defaultActiveEffort: 'medium',
-                parameterHint: 'reasoning.effort',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
             },
         };
     }
@@ -419,7 +430,7 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
                 efforts: STANDARD_THREE_EFFORTS,
                 minimumEffort: 'low',
                 defaultActiveEffort: 'medium',
-                parameterHint: 'reasoning.effort',
+                parameterHint: HINT_REASONING_DOT_EFFORT,
             },
         };
     }
@@ -430,7 +441,7 @@ function resolveOpenRouterRule(model: string): OpenAIStyleRule | undefined {
             defaultMode: 'auto',
             canDisable: true,
             efforts: GENERIC_OPENAI_EFFORTS,
-            parameterHint: 'reasoning.effort',
+            parameterHint: HINT_REASONING_DOT_EFFORT,
         },
     };
 }
@@ -452,7 +463,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     efforts: OPENAI_FULL_EFFORTS,
                     minimumEffort: 'low',
                     defaultActiveEffort: 'low',
-                    parameterHint: 'reasoning_effort',
+                    parameterHint: HINT_REASONING_EFFORT,
                 },
             };
         }
@@ -465,7 +476,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     canDisable: true,
                     efforts: OPENAI_FULL_EFFORTS,
                     defaultActiveEffort: 'low',
-                    parameterHint: 'reasoning_effort',
+                    parameterHint: HINT_REASONING_EFFORT,
                 },
             };
         }
@@ -478,7 +489,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     canDisable: true,
                     efforts: STANDARD_THREE_EFFORTS,
                     defaultActiveEffort: 'low',
-                    parameterHint: 'reasoning_effort',
+                    parameterHint: HINT_REASONING_EFFORT,
                 },
             };
         }
@@ -492,7 +503,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     efforts: MINIMAL_TO_HIGH_EFFORTS,
                     minimumEffort: 'minimal',
                     defaultActiveEffort: 'low',
-                    parameterHint: 'reasoning_effort',
+                    parameterHint: HINT_REASONING_EFFORT,
                 },
             };
         }
@@ -506,7 +517,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     efforts: STANDARD_THREE_EFFORTS,
                     minimumEffort: 'low',
                     defaultActiveEffort: 'low',
-                    parameterHint: 'reasoning_effort',
+                    parameterHint: HINT_REASONING_EFFORT,
                 },
             };
         }
@@ -524,7 +535,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     efforts: LOW_HIGH_MAX_EFFORTS,
                     minimumEffort: 'low',
                     defaultActiveEffort: 'high',
-                    parameterHint: 'reasoning_effort',
+                    parameterHint: HINT_REASONING_EFFORT,
                 },
             };
         }
@@ -535,8 +546,8 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     kind: 'toggle',
                     defaultMode: 'off',
                     canDisable: true,
-                    efforts: [],
-                    parameterHint: 'thinking.type',
+                    efforts: EMPTY_EFFORTS,
+                    parameterHint: HINT_THINKING_TYPE,
                 },
             };
         }
@@ -554,7 +565,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     efforts: STANDARD_THREE_EFFORTS,
                     minimumEffort: 'low',
                     defaultActiveEffort: 'medium',
-                    parameterHint: 'reasoning_effort',
+                    parameterHint: HINT_REASONING_EFFORT,
                 },
             };
         }
@@ -569,8 +580,8 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     kind: 'toggle',
                     defaultMode: 'off',
                     canDisable: true,
-                    efforts: [],
-                    parameterHint: 'thinking.type',
+                    efforts: EMPTY_EFFORTS,
+                    parameterHint: HINT_THINKING_TYPE,
                 },
             };
         }
@@ -585,8 +596,8 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                     kind: 'toggle',
                     defaultMode: 'off',
                     canDisable: true,
-                    efforts: [],
-                    parameterHint: 'thinking.type',
+                    efforts: EMPTY_EFFORTS,
+                    parameterHint: HINT_THINKING_TYPE,
                 },
             };
         }
@@ -601,7 +612,7 @@ function resolveOpenAICompatibleRule(service: string, model: string): OpenAIStyl
                 defaultMode: 'auto',
                 canDisable: true,
                 efforts: GENERIC_OPENAI_EFFORTS,
-                parameterHint: 'reasoning_effort',
+                parameterHint: HINT_REASONING_EFFORT,
             },
         };
     }
@@ -616,50 +627,65 @@ function isConfirmedTongyiHybridModel(model: string): boolean {
     return !isThinkingOnly && isConfirmedHybrid;
 }
 
-export function describeModelThinkingCapability(input: {
-    protocol: ModelThinkingProtocol;
-    service: string;
-    model: string;
-}): ModelThinkingCapability {
-    const model = input.model.trim();
-    if (!model) return UNSUPPORTED_CAPABILITY;
-
-    if (input.protocol === 'deepseek-chat') {
+function computeModelThinkingCapability(
+    protocol: ModelThinkingProtocol,
+    service: string,
+    model: string,
+): ModelThinkingCapability {
+    if (protocol === 'deepseek-chat') {
         return {
             kind: 'toggle',
             defaultMode: 'off',
             canDisable: true,
-            efforts: [],
-            parameterHint: 'thinking.type',
+            efforts: EMPTY_EFFORTS,
+            parameterHint: HINT_THINKING_TYPE,
         };
     }
-    if (input.protocol === 'deepseek-responses') {
+    if (protocol === 'deepseek-responses') {
         return {
             kind: 'effort',
             defaultMode: 'off',
             canDisable: true,
             efforts: LOW_HIGH_MAX_EFFORTS,
             defaultActiveEffort: 'high',
-            parameterHint: 'reasoning.effort',
+            parameterHint: HINT_REASONING_DOT_EFFORT,
         };
     }
-    if (input.protocol === 'tongyi-chat') {
+    if (protocol === 'tongyi-chat') {
         if (!isConfirmedTongyiHybridModel(model)) return UNSUPPORTED_CAPABILITY;
         return {
             kind: 'toggle',
             defaultMode: 'off',
             canDisable: true,
-            efforts: [],
+            efforts: EMPTY_EFFORTS,
             parameterHint: 'enable_thinking',
         };
     }
-    if (input.protocol === 'gemini-generate-content') {
+    if (protocol === 'gemini-generate-content') {
         return resolveGeminiRule(model)?.capability ?? UNSUPPORTED_CAPABILITY;
     }
-    if (input.protocol === 'claude-messages') {
+    if (protocol === 'claude-messages') {
         return resolveClaudeRule(model)?.capability ?? UNSUPPORTED_CAPABILITY;
     }
-    return resolveOpenAICompatibleRule(input.service, model)?.capability ?? UNSUPPORTED_CAPABILITY;
+    return resolveOpenAICompatibleRule(service, model)?.capability ?? UNSUPPORTED_CAPABILITY;
+}
+
+export function describeModelThinkingCapability(input: {
+    protocol: ModelThinkingProtocol;
+    service: string;
+    model: string;
+}): Readonly<ModelThinkingCapability> {
+    const model = input.model.trim();
+    if (!model) return UNSUPPORTED_CAPABILITY;
+    const cacheKey = `${input.protocol}\u0000${input.service}\u0000${model}`;
+    const cached = capabilityCache.get(cacheKey);
+    if (cached) return cached;
+    const capability = Object.freeze(computeModelThinkingCapability(input.protocol, input.service, model));
+    if (capabilityCache.size >= MAX_CAPABILITY_CACHE_SIZE) {
+        capabilityCache.clear();
+    }
+    capabilityCache.set(cacheKey, capability);
+    return capability;
 }
 
 function applyGeminiThinking(
@@ -841,3 +867,5 @@ export function applyModelThinkingPreference(
     }
     return applyOpenAICompatibleThinking(payload, input.service, input.model, preference);
 }
+
+export {describeModelThinkingCapability as getModelThinkingCapability};

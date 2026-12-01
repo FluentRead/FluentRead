@@ -80,6 +80,8 @@
                 <button type="button" :disabled="actionBusy || loading" @click="closeMoreMenuAndFocus(); importInput?.click()">导入收藏</button>
                 <button type="button" :disabled="actionBusy || loading || !filteredEntries.length" @click="closeMoreMenuAndFocus(); exportCollection()">导出当前列表</button>
                 <button type="button" :disabled="actionBusy || !entries.length" @click="exportAnki">导出到 Anki</button>
+                <button type="button" :disabled="actionBusy || !filteredEntries.length" data-testid="export-anki-cloze" @click="exportAnkiCloze">{{ t('readingMemory.exportAnkiCloze') }}</button>
+                <button type="button" :disabled="actionBusy || !filteredEntries.length" data-testid="export-obsidian" @click="exportObsidian">{{ t('readingMemory.exportObsidian') }}</button>
                 <button type="button" :disabled="loading" @click="closeMoreMenuAndFocus(); loadEntries(); loadUndoTickets()">{{ loading ? '读取中…' : '刷新列表' }}</button>
                 <button type="button" class="danger" :disabled="actionBusy || (entries.length === 0 && undoTickets.length === 0)" @click="clearVocabulary">{{ t('learning.collection.clear') }}</button>
               </div>
@@ -167,6 +169,8 @@ import {downloadTextFile as downloadFile} from '@/src/shared/dom/downloadTextFil
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import UiIcon from '@/src/ui/components/UiIcon.vue'
 import {confirmExport} from '@/src/ui/confirmExport';
+import {buildEnhancedAnkiTsv, buildObsidianMarkdownBundle} from '../domain/exporters';
+import {materialExport} from '../materialClient';
 import FeatureEnableCard from '@/src/ui/components/FeatureEnableCard.vue';
 import UiSelect from '@/src/ui/components/UiSelect.vue';
 import {applyInterfaceTheme} from '@/src/ui/interfaceAppearance'
@@ -985,6 +989,112 @@ async function exportAnki(): Promise<void> {
   }
 }
 
+async function exportAnkiCloze(): Promise<void> {
+  if (!lifecycle.isActive() || actionBusy.value) return;
+  const targetCount = filteredEntries.value.length;
+  if (targetCount === 0) {
+    showToast(t('readingMemory.exportEmptyGuidance'));
+    return;
+  }
+  actionBusy.value = true;
+  try {
+    const includePrivateContext = await confirmExport({
+      title: t('readingMemory.exportAnkiCloze'),
+      description: t('readingMemory.exportCountPrivacyDescription', {count: targetCount}),
+      option: t('settings.backup.includeContext'),
+      optionDescription: t('readingMemory.exportIncludeContextHelp'),
+      cancel: t('common.cancel'),
+    });
+    if (!lifecycle.isActive() || includePrivateContext === null) return;
+    await closeMoreMenuAndFocus();
+    if (!lifecycle.isActive()) return;
+    const data = await requestVocabulary<VocabularyBookExport>({
+      type: VOCABULARY_BOOK_MESSAGE,
+      action: 'exportData',
+      options: {includePrivateContext},
+    });
+    if (!lifecycle.isActive()) return;
+    const ids = new Set(filteredEntries.value.map(entry => entry.id));
+    const entries = data.entries as unknown as VocabularyEntry[];
+    const exportedCount = entries.filter(entry => ids.has(entry.id)).length;
+    if (exportedCount === 0) {
+      showToast(t('readingMemory.exportEmptyGuidance'));
+      return;
+    }
+    const body = buildEnhancedAnkiTsv(entries, {
+      mode: 'cloze',
+      includePrivateContext,
+      entryIds: ids,
+      targetLanguage: runtimeConfig.to,
+    });
+    downloadFile(
+      `fluentread-anki-cloze-${new Date().toISOString().slice(0, 10)}.tsv`,
+      `\uFEFF${body}`,
+      'text/tab-separated-values;charset=utf-8',
+    );
+    showToast(t('readingMemory.exportedCount', {count: exportedCount}));
+  } catch (cause) {
+    showToast(cause instanceof Error ? cause.message : t('readingMemory.exportFailed'));
+  } finally {
+    if (lifecycle.isActive()) actionBusy.value = false;
+  }
+}
+
+async function exportObsidian(): Promise<void> {
+  if (!lifecycle.isActive() || actionBusy.value) return;
+  const targetCount = filteredEntries.value.length;
+  if (targetCount === 0) {
+    showToast(t('readingMemory.exportEmptyGuidance'));
+    return;
+  }
+  actionBusy.value = true;
+  try {
+    const includePrivateContext = await confirmExport({
+      title: t('readingMemory.exportObsidian'),
+      description: t('readingMemory.exportCountPrivacyDescription', {count: targetCount}),
+      option: t('settings.backup.includeContext'),
+      optionDescription: t('readingMemory.exportIncludeContextHelp'),
+      cancel: t('common.cancel'),
+    });
+    if (!lifecycle.isActive() || includePrivateContext === null) return;
+    await closeMoreMenuAndFocus();
+    if (!lifecycle.isActive()) return;
+    const [data, materialBackup] = await Promise.all([
+      requestVocabulary<VocabularyBookExport>({
+        type: VOCABULARY_BOOK_MESSAGE,
+        action: 'exportData',
+        options: {includePrivateContext},
+      }),
+      includePrivateContext ? materialExport().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (!lifecycle.isActive()) return;
+    const ids = new Set(filteredEntries.value.map(entry => entry.id));
+    const bundle = buildObsidianMarkdownBundle(
+      data.entries as unknown as VocabularyEntry[],
+      materialBackup?.materials ?? [],
+      {
+        includePrivateContext,
+        entryIds: ids,
+        targetLanguage: runtimeConfig.to,
+      },
+    );
+    if (bundle.count === 0) {
+      showToast(t('readingMemory.exportEmptyGuidance'));
+      return;
+    }
+    downloadFile(
+      `fluentread-obsidian-${new Date().toISOString().slice(0, 10)}.md`,
+      bundle.markdown,
+      'text/markdown;charset=utf-8',
+    );
+    showToast(t('readingMemory.exportedCount', {count: bundle.count}));
+  } catch (cause) {
+    showToast(cause instanceof Error ? cause.message : t('readingMemory.exportFailed'));
+  } finally {
+    if (lifecycle.isActive()) actionBusy.value = false;
+  }
+}
+
 async function copyEntry(entry: VocabularyEntry, bilingual: boolean): Promise<void> {
   if (!lifecycle.isActive()) return;
   const paired = bilingual && hasDistinctTranslation(entry.term, entryTranslation(entry));
@@ -1173,7 +1283,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .collection-tools { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 .collection-overview { min-width:0; }
-.collection-overview h2 { margin:0; color:var(--ink); font-size:18px; font-weight:650; line-height:1.5; }
+.collection-overview h2 { margin:0; color:var(--ink); font-size:18px; font-weight:600; line-height:1.5; }
 .collection-overview > span { display:block; margin-top:4px; color:var(--muted); font-size:11px; line-height:1.7; }
 .collection-management { display:flex; align-items:center; flex:none; gap:10px; }
 .recent-deletions { padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
@@ -1185,7 +1295,7 @@ onBeforeUnmount(() => {
 .recent-deletion-actions button { min-height:30px; padding:0 9px; border:0; border-radius:7px; color:var(--muted); background:transparent; cursor:pointer; font:inherit; font-size:12px; }
 .recent-deletion-actions .recent-deletion-restore { color:var(--brand-strong); background:var(--brand-soft); }
 .recent-deletion-actions button:hover:not(:disabled) { color:var(--brand-strong); background:var(--brand-soft); }
-.recent-deletion-actions button:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+.recent-deletion-actions button:focus-visible { outline:2px solid var(--brand-strong); outline-offset:2px; }
 .collection-switches { display:grid; gap:4px; padding:4px 0 10px; margin-bottom:6px; border-bottom:1px solid var(--line); }
 .collection-switches .vocabulary-saving-control { margin:0; border:0; background:transparent; }
 .vocabulary-saving-control :deep(button) { min-height:58px; padding:8px 10px; gap:12px; }
@@ -1195,11 +1305,11 @@ onBeforeUnmount(() => {
 .vocabulary-saving-control :deep(i) { width:32px; height:18px; padding:2px; }
 .vocabulary-saving-control :deep(b) { width:12px; height:12px; }
 .vocabulary-saving-control.enabled :deep(b) { transform:translateX(14px); }
-.collection-tools button:focus-visible,.collection-tools summary:focus-visible,.book-filter summary:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+.collection-tools button:focus-visible,.collection-tools summary:focus-visible,.book-filter summary:focus-visible { outline:2px solid var(--brand-strong); outline-offset:2px; }
 .book-filter { position:relative; flex:none; }
 .book-filter[open] > summary { color:var(--brand-strong); background:var(--brand-soft); }
 .book-filter summary::-webkit-details-marker { display:none; }
-.filter-panel { position:absolute; z-index:7; top:calc(100% + 5px); right:0; display:grid; gap:8px; box-sizing:border-box; width:230px; max-width:calc(100vw - 56px); padding:16px; border:1px solid var(--line); border-radius:10px; background:var(--surface); box-shadow:0 10px 28px #1720331a; }
+.filter-panel { position:absolute; z-index:7; top:calc(100% + 5px); right:0; display:grid; gap:8px; box-sizing:border-box; width:230px; max-width:calc(100vw - 56px); padding:16px; border:1px solid var(--line); border-radius:10px; background:var(--surface); box-shadow:var(--fr-shadow-md); }
 .filter-panel > label { font-size:11px; color:var(--muted); }
 .filter-panel > label:not(:first-child) { margin-top:5px; }
 .collection-results { display:flex; align-items:center; gap:12px; color:var(--muted); font-size:11px; }
@@ -1209,18 +1319,20 @@ onBeforeUnmount(() => {
 .recall-attempt { border-left:2px solid var(--brand); padding-left:12px; white-space:pre-wrap; }
 .answer-reference-label { color:var(--muted); font-size:12px; }
 .review-answer .study-entry-button { min-height: 32px; margin-top: 10px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--brand-strong); background: var(--surface-soft); cursor: pointer; font: inherit; font-size: 11px; }
-.vocabulary-book { position: relative; display: grid; gap: 12px; color: var(--ink); }
+.vocabulary-book { --fr-on-brand: #ffffff; --fr-toast-surface: #232833; --fr-toast-ink: #f1f3f7; --fr-toast-accent: #ff85ab; position: relative; display: grid; gap: 12px; color: var(--ink); }
 .selection-reminder { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; padding:0; color:var(--muted); font-size:11px; line-height:1.6; }
 .selection-reminder button { flex:none; border:0; padding:0; color:var(--brand-strong); background:transparent; cursor:pointer; font:inherit; }
-.start-review { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; padding:0 14px; border:0; border-radius:8px; color:white; background:var(--brand); cursor:pointer; font:inherit; font-size:12px; font-weight:600; }
+.start-review { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; padding:0 14px; border:0; border-radius:8px; color:var(--fr-on-brand); background:var(--fr-color-brand-action); cursor:pointer; font:inherit; font-size:12px; font-weight:600; transition:background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
+.start-review:hover:not(:disabled) { background:var(--fr-color-brand-action-hover); }
+.start-review:active:not(:disabled) { transform:scale(0.985); }
 .start-review:disabled { color:var(--muted); background:var(--surface-soft); cursor:default; }
 .book-more { position: relative; }
 .book-more summary { display:flex; align-items:center; justify-content:center; gap:5px; min-width:48px; min-height:36px; padding:0 8px; border: 0; border-radius: 8px; color: var(--muted); background: transparent; cursor: pointer; font-size: 11px; list-style: none; }
 .book-more summary::-webkit-details-marker { display: none; }
 .book-more[open] summary { border-color: color-mix(in srgb, var(--brand) 32%, var(--line)); color: var(--brand-strong); }
-.book-more-menu { position: absolute; z-index: 5; top: calc(100% + 7px); right: 0; display: grid; box-sizing:border-box; width:310px; max-width:calc(100vw - 56px); padding:8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 30px rgba(31, 40, 61, .14); }
-.book-more-menu > button { min-height: 34px; padding: 0 9px; border: 0; border-radius: 8px; color: var(--ink); background: transparent; cursor: pointer; font-size:12px; font-weight:400; text-align:left; }
-.book-more-menu > button:hover { color: var(--brand-strong); background: var(--brand-soft); }
+.book-more-menu { position: absolute; z-index: 5; top: calc(100% + 7px); right: 0; display: grid; box-sizing:border-box; width:310px; max-width:calc(100vw - 56px); padding:8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--fr-shadow-md); }
+.book-more-menu > button { min-height: 34px; padding: 7px 10px; border: 0; border-radius: 8px; color: var(--ink); background: transparent; cursor: pointer; font-size:12px; font-weight:400; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; text-align:left; }
+.book-more-menu > button:hover:not(:disabled) { color: var(--brand-strong); background: var(--brand-soft); }
 .book-more-menu > button.danger { color: var(--fr-danger); }
 /* 菜单独立于设置页的大型折叠标题，保留紧凑命中区域和自身图标。 */
 .vocabulary-book .collection-tools .collection-management .book-more > summary {min-height:36px; padding:0 8px; margin:0; border:0; background:transparent; font-size:12px; font-weight:400; gap:5px;}
@@ -1236,7 +1348,7 @@ onBeforeUnmount(() => {
 .vocabulary-speak { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 5px; border: 0; border-radius: 7px; background: var(--brand-soft); color: var(--brand-strong); cursor: pointer; }
 .vocabulary-speak svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .vocabulary-speak:hover, .vocabulary-speak:focus-visible { background: var(--brand-soft); outline: 2px solid color-mix(in srgb, var(--brand) 32%, var(--line)); outline-offset: 1px; }
-.status-pill { display: inline-flex; padding: 4px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.status-pill { display: inline-flex; padding: 4px 8px; border-radius: var(--fr-radius-full, 9999px); font-size: 11px; font-weight: 600; }
 .status-new { color: var(--muted); background: var(--surface-soft); }
 .status-learning { color: var(--muted); background: var(--surface-soft); }
 .status-familiar { color: var(--muted); background: var(--surface-soft); }
@@ -1258,7 +1370,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .empty-state button:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
 .loading-ring { width: 24px; height: 24px; border: 2px solid color-mix(in srgb, var(--brand) 32%, var(--line)); border-top-color: var(--brand); border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.error-state { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 14px; border: 1px solid color-mix(in srgb, var(--fr-danger) 32%, var(--line)); border-radius: 14px; color: var(--fr-danger); background: var(--fr-danger-soft); font-size: 11px; }
+.error-state { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 14px; border: 1px solid color-mix(in srgb, var(--fr-danger) 32%, var(--line)); border-radius: 12px; color: var(--fr-danger); background: var(--fr-danger-soft); font-size: 11px; }
 .error-state button { border: 0; color: inherit; background: transparent; cursor: pointer; font-weight: 600; }
 .review-shell { padding: 0; background: transparent; }
 .review-header { display: flex; align-items: center; justify-content: space-between; }
@@ -1266,14 +1378,16 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .review-header .eyebrow { margin: 0; }
 .review-header strong { font-size: 11px; }
 .review-header button { border: 0; color: var(--muted); background: transparent; cursor: pointer; font-size: 11px; }
-.review-card { position: relative; display: grid; min-height: 360px; margin-top: 14px; padding: 24px; border: 1px solid color-mix(in srgb, var(--brand) 32%, var(--line)); border-radius: 14px; background: var(--surface); place-items: center; align-content: center; text-align: center; box-shadow: none; }
+.review-card { position: relative; display: grid; min-height: 360px; margin-top: 14px; padding: 24px; border: 1px solid color-mix(in srgb, var(--brand) 32%, var(--line)); border-radius: 12px; background: var(--surface); place-items: center; align-content: center; text-align: center; box-shadow: none; }
 .review-card > .status-pill { position: absolute; align-self: start; justify-self: start; }
 .review-prompt { min-width: 0; max-width: 620px; }
 .review-prompt h3 { margin: 0; overflow-wrap: anywhere; color: var(--ink); font-size: 34px; }
 .review-prompt small { display: block; margin-top: 10px; color: var(--muted); font-size: 11px; }
 .cloze-context { margin: 25px 0 0; overflow-wrap: anywhere; color: var(--ink); font-family: Georgia, serif; font-size: 20px; line-height: 1.65; }
-.reveal-button { min-height: 43px; margin-top: 26px; padding: 0 18px; border: 0; border-radius: 12px; color: #fff; background: var(--brand); cursor: pointer; font-size: 11px; font-weight: 600; }
-.reveal-button kbd { margin-left: 8px; padding: 2px 6px; border: 1px solid rgba(255,255,255,.35); border-radius: 5px; background: rgba(255,255,255,.12); font: inherit; font-size: 11px; }
+.reveal-button { min-height: 43px; margin-top: 26px; padding: 0 18px; border: 0; border-radius: 12px; color: var(--fr-on-brand); background: var(--fr-color-brand-action); cursor: pointer; font-size: 11px; font-weight: 600; transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
+.reveal-button:hover:not(:disabled) { background: var(--fr-color-brand-action-hover); }
+.reveal-button:active:not(:disabled) { transform: scale(0.985); }
+.reveal-button kbd { margin-left: 8px; padding: 2px 6px; border: 1px solid rgba(255,255,255,.35); border-radius: 6px; background: rgba(255,255,255,.12); font: inherit; font-size: 11px; }
 .review-answer { width: min(100%, 620px); min-width: 0; margin-top: 20px; }
 .answer-heading { display: flex; min-width: 0; align-items: baseline; justify-content: center; gap: 10px; }
 .answer-heading h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--ink); font-size: 30px; }
@@ -1282,19 +1396,21 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .answer-context { margin: 14px 0 0; padding: 10px 12px; overflow-wrap: anywhere; border-radius: 10px; color: var(--muted); background: var(--surface-soft); font-size: 11px; line-height: 1.55; text-align: left; }
 .review-answer > a { display: inline-block; margin-top: 8px; color: var(--brand-strong); font-size: 11px; text-decoration: none; }
 .review-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 22px; }
-.review-actions button { display: grid; min-height: 60px; grid-template-columns: 22px 1fr; grid-template-rows: 1fr 1fr; padding: 9px 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); text-align: left; cursor: pointer; }
+.review-actions button { display: grid; min-height: 60px; grid-template-columns: 22px 1fr; grid-template-rows: 1fr 1fr; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; cursor: pointer; }
 .review-actions button > span { grid-row: 1 / 3; align-self: center; color: var(--muted); font-size: 11px; }
 .review-actions strong { font-size: 11px; }
 .review-actions small { color: var(--muted); font-size: 11px; }
 .review-actions .again:hover { border-color: color-mix(in srgb, var(--brand) 32%, var(--line)); background: var(--fr-danger-soft); }
 .review-actions .good:hover { border-color: color-mix(in srgb, var(--fr-success) 32%, var(--line)); background: var(--fr-success-soft); }
 .review-complete { display: grid; min-height: 340px; place-items: center; align-content: center; gap: 8px; }
-.review-complete > span { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 50%; color: #fff; background: var(--fr-success); font-size: 25px; }
+.review-complete > span { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 50%; color: var(--fr-success); background: var(--fr-success-soft); font-size: 25px; }
 .review-complete h3, .review-complete p { margin: 0; }
 .review-complete p { color: var(--muted); font-size: 11px; }
-.review-complete button { min-height: 38px; margin-top: 10px; padding: 0 15px; border: 0; border-radius: 11px; color: #fff; background: var(--brand); cursor: pointer; font-size: 11px; font-weight: 600; }
-.book-toast { position: fixed; z-index: 30; right: 28px; bottom: 24px; display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 11px; color: #fff; background: #252a33; box-shadow: 0 12px 30px rgba(0,0,0,.2); font-size: 11px; }
-.book-toast button { padding: 0; border: 0; color: #ffb8ce; background: transparent; cursor: pointer; font: inherit; font-weight: 600; }
+.review-complete button { min-height: 38px; margin-top: 10px; padding: 0 15px; border: 0; border-radius: 10px; color: var(--fr-on-brand); background: var(--fr-color-brand-action); cursor: pointer; font-size: 11px; font-weight: 600; transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
+.review-complete button:hover:not(:disabled) { background: var(--fr-color-brand-action-hover); }
+.review-complete button:active:not(:disabled) { transform: scale(0.985); }
+.book-toast { position: fixed; z-index: 30; right: 28px; bottom: 24px; display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 10px; color: var(--fr-toast-ink); background: var(--fr-toast-surface); box-shadow: var(--fr-shadow-md); font-size: 11px; }
+.book-toast button { padding: 0; border: 0; color: var(--fr-toast-accent); background: transparent; cursor: pointer; font: inherit; font-weight: 600; }
 @media (max-width: 560px) {
   .recent-deletion-row { align-items:flex-start; flex-wrap:wrap; gap:4px 12px; }
   .recent-deletion-term { flex:1 1 100%; }
@@ -1313,5 +1429,5 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .review-card { padding: 18px 13px; }
   .review-actions { grid-template-columns: 1fr; }
 }
-@media (prefers-reduced-motion: reduce) { .loading-ring { transition: none; animation: none; } }
+@media (prefers-reduced-motion: reduce) { .loading-ring, .start-review, .reveal-button, .review-complete button, .empty-state button { transition: none; animation: none; } .start-review:active:not(:disabled), .reveal-button:active:not(:disabled), .review-complete button:active:not(:disabled) { transform: none; } }
 </style>

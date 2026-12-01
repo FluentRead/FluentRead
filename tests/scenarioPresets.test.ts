@@ -7,10 +7,12 @@ import {extractConfigCredentials, sanitizeConfigCredentials} from '@/src/core/co
 import {createConfigApplication} from '@/src/services/config/application';
 import {createConfigPersistenceHandler} from '@/src/app/background/handlers/configPersistence';
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
+import {scenarioPresetsChineseMessages, scenarioPresetsMessages} from '@/src/core/i18n/messages/scenarioPresets';
 import {
     buildScenarioPresetPatch,
     DEVELOPER_PROTECTED_TAGS,
     isScenarioPresetId,
+    isScenarioPresetSatisfied,
     normalizeScenarioPresetIds,
     SCENARIO_PRESETS,
     type ScenarioPresetCurrentConfig,
@@ -40,21 +42,47 @@ vi.mock('@/src/ui/i18n', () => ({
 }));
 
 describe('scenarioPresets 纯配置领域逻辑', () => {
-    it('校验场景标识并按目录顺序去重归一化', () => {
+    it('校验五大目标场景标识、兼容历史别名并按目录顺序去重归一化', () => {
         expect(SCENARIO_PRESETS.map((item) => item.id)).toEqual([
+            'academic',
+            'developer',
+            'social-feed',
+            'manga',
+            'video-learning',
+        ]);
+        expect(isScenarioPresetId('academic')).toBe(true);
+        expect(isScenarioPresetId('social-feed')).toBe(true);
+        expect(isScenarioPresetId('manga')).toBe(true);
+        expect(isScenarioPresetId('video-learning')).toBe(true);
+        expect(isScenarioPresetId('unknown')).toBe(false);
+        expect(isScenarioPresetId(42)).toBe(false);
+
+        expect(normalizeScenarioPresetIds([
+            'social-feed',
+            'academic',
+            'invalid',
+            null,
             'academic',
             'developer',
             'language-learning',
             'media-manga',
             'cross-border',
-        ]);
-        expect(isScenarioPresetId('academic')).toBe(true);
-        expect(isScenarioPresetId('cross-border')).toBe(true);
-        expect(isScenarioPresetId('unknown')).toBe(false);
-        expect(isScenarioPresetId(42)).toBe(false);
+        ])).toEqual(['academic', 'developer', 'social-feed', 'manga', 'video-learning']);
+    });
 
-        expect(normalizeScenarioPresetIds(['cross-border', 'academic', 'invalid', null, 'academic', 'developer']))
-            .toEqual(['academic', 'developer', 'cross-border']);
+    it('模块化八语 JSON 场景预设文案键集合完全一致且覆盖所有预设键', () => {
+        const baseKeys = Object.keys(scenarioPresetsChineseMessages).sort();
+        expect(Object.keys(scenarioPresetsMessages)).toHaveLength(8);
+        for (const [locale, catalog] of Object.entries(scenarioPresetsMessages)) {
+            expect(Object.keys(catalog).sort(), locale).toEqual(baseKeys);
+        }
+        for (const preset of SCENARIO_PRESETS) {
+            expect(scenarioPresetsChineseMessages).toHaveProperty(preset.titleKey);
+            expect(scenarioPresetsChineseMessages).toHaveProperty(preset.descriptionKey);
+            for (const key of [...preset.chipKeys, ...preset.highlightKeys]) {
+                expect(scenarioPresetsChineseMessages, key).toHaveProperty(key);
+            }
+        }
     });
 
     it('空选或全非法输入返回空补丁且不标记为已满足', () => {
@@ -91,7 +119,6 @@ describe('scenarioPresets 纯配置领域逻辑', () => {
             cfg.imageTranslationMangaEnabled = false;
             cfg.disableFloatingBall = true;
             cfg.inputBoxTranslationTrigger = 'disabled';
-            cfg.writing = {...cfg.writing, enabled: false};
             cfg.token = {openai: 'sk-secret-keep-me'};
             cfg.proxy = {openai: 'https://custom.endpoint.test/v1'};
             cfg.alwaysTranslateDomains = ['example.com'];
@@ -122,36 +149,37 @@ describe('scenarioPresets 纯配置领域逻辑', () => {
             excludedTags: ['svg', ...DEVELOPER_PROTECTED_TAGS],
         });
 
-        const learning = buildScenarioPresetPatch(['language-learning'], makeDisabledConfig());
-        expect(learning.patch).toMatchObject({
+        const socialFeed = buildScenarioPresetPatch(['social-feed'], makeDisabledConfig());
+        expect(socialFeed.patch).toMatchObject({
+            display: 1,
+            hotkey: 'Control',
             disableSelectionTranslator: false,
             selectionTranslatorMode: 'bilingual',
-            selectionTranslatorBidirectional: true,
-            vocabularyBookEnabled: true,
-            vocabularyReencounterEnabled: true,
-            informationHighlight: expect.objectContaining({enabled: true}),
-            videoTranslationEnabled: true,
-            videoSubtitleVisible: true,
-            videoSubtitleDisplayMode: 'bilingual',
+            inputBoxTranslationTrigger: 'triple_space',
+            disableImageTranslator: false,
+            imageTranslationHoverEnabled: true,
+            disableFloatingBall: false,
         });
 
-        const media = buildScenarioPresetPatch(['media-manga'], makeDisabledConfig());
-        expect(media.patch).toMatchObject({
-            videoTranslationEnabled: true,
-            videoSubtitleVisible: true,
-            videoSubtitleDisplayMode: 'bilingual',
+        const manga = buildScenarioPresetPatch(['manga'], makeDisabledConfig());
+        expect(manga.patch).toMatchObject({
             disableImageTranslator: false,
             imageTranslationHoverEnabled: true,
             imageTranslationMangaEnabled: true,
             disableFloatingBall: false,
         });
 
-        const crossBorder = buildScenarioPresetPatch(['cross-border'], makeDisabledConfig());
-        expect(crossBorder.patch).toMatchObject({
-            display: 1,
-            inputBoxTranslationTrigger: 'triple_space',
-            writing: expect.objectContaining({enabled: true}),
-            disableFloatingBall: false,
+        const videoLearning = buildScenarioPresetPatch(['video-learning'], makeDisabledConfig());
+        expect(videoLearning.patch).toMatchObject({
+            videoTranslationEnabled: true,
+            videoSubtitleVisible: true,
+            videoSubtitleDisplayMode: 'bilingual',
+            disableSelectionTranslator: false,
+            selectionTranslatorMode: 'bilingual',
+            selectionTranslatorBidirectional: true,
+            vocabularyBookEnabled: true,
+            vocabularyReencounterEnabled: true,
+            informationHighlight: expect.objectContaining({enabled: true}),
         });
     });
 
@@ -180,9 +208,9 @@ describe('scenarioPresets 纯配置领域逻辑', () => {
         disabledBase.imageTranslationMangaEnabled = false;
         disabledBase.disableFloatingBall = true;
         disabledBase.inputBoxTranslationTrigger = 'disabled';
-        disabledBase.writing = {...disabledBase.writing, enabled: false};
 
         for (const preset of SCENARIO_PRESETS) {
+            expect(isScenarioPresetSatisfied(preset.id, disabledBase)).toBe(false);
             const {patch} = buildScenarioPresetPatch([preset.id], disabledBase);
             if (patch.inputBoxTranslationTrigger !== undefined) {
                 expect(validTriggers.has(patch.inputBoxTranslationTrigger), preset.id).toBe(true);
@@ -191,6 +219,7 @@ describe('scenarioPresets 纯配置领域逻辑', () => {
                 expect(validHoverKeys.has(patch.hotkey), preset.id).toBe(true);
             }
             const normalized = normalizeConfig({...disabledBase, ...patch});
+            expect(isScenarioPresetSatisfied(preset.id, normalized)).toBe(true);
             for (const [key, value] of Object.entries(patch)) {
                 expect((normalized as unknown as Record<string, unknown>)[key], `${preset.id}.${key}`).toEqual(value);
             }
@@ -200,9 +229,11 @@ describe('scenarioPresets 纯配置领域逻辑', () => {
     it('真实 createConfigApplication 集成：不预改 config 直接 requestConfigPatch 持久化并触发订阅者', async () => {
         const initial = normalizeConfig({
             display: 0,
+            hotkey: 'none',
             inputBoxTranslationTrigger: 'disabled',
             disableFloatingBall: true,
-            writing: {...new Config().writing, enabled: false},
+            disableImageTranslator: true,
+            imageTranslationHoverEnabled: false,
         });
         const records = new Map<string, unknown>([
             ['local:config', {...sanitizeConfigCredentials(initial), __fluentConfigRevision: 1}],
@@ -248,14 +279,15 @@ describe('scenarioPresets 纯配置领域逻辑', () => {
 
         const notified = vi.fn();
         const unsubscribe = clientApp.subscribeConfig(notified);
-        const {patch} = buildScenarioPresetPatch(['cross-border'], clientApp.config);
+        const {patch} = buildScenarioPresetPatch(['social-feed'], clientApp.config);
         expect(patch.inputBoxTranslationTrigger).toBe('triple_space');
 
         await clientApp.requestConfigPatch(patch, sendMessage);
         expect(clientApp.config.display).toBe(1);
+        expect(clientApp.config.hotkey).toBe('Control');
         expect(clientApp.config.inputBoxTranslationTrigger).toBe('triple_space');
+        expect(clientApp.config.imageTranslationHoverEnabled).toBe(true);
         expect(clientApp.config.disableFloatingBall).toBe(false);
-        expect(clientApp.config.writing.enabled).toBe(true);
         expect((records.get('local:config') as Record<string, unknown>).inputBoxTranslationTrigger).toBe('triple_space');
         expect(notified).toHaveBeenCalled();
 
@@ -286,16 +318,18 @@ describe('scenarioPresets 纯配置领域逻辑', () => {
         cfg.imageTranslationMangaEnabled = true;
         cfg.disableFloatingBall = false;
         cfg.inputBoxTranslationTrigger = 'ctrlEnter';
-        cfg.writing = {...cfg.writing, enabled: true};
 
         const satisfied = buildScenarioPresetPatch(
-            ['academic', 'developer', 'language-learning', 'media-manga', 'cross-border'],
+            ['academic', 'developer', 'social-feed', 'manga', 'video-learning'],
             cfg,
         );
         expect(satisfied.alreadySatisfied).toBe(true);
         expect(satisfied.changedKeys).toEqual([]);
         expect(satisfied.patch).toEqual({});
-        expect(satisfied.featureSummaryKeys.length).toBeGreaterThanOrEqual(15);
+        expect(satisfied.featureSummaryKeys.length).toBeGreaterThanOrEqual(14);
+        for (const preset of SCENARIO_PRESETS) {
+            expect(isScenarioPresetSatisfied(preset.id, cfg)).toBe(true);
+        }
 
         // excludedTags 缺失时也安全补齐开发者标签，不报错
         const withoutTags = {...cfg, excludedTags: undefined as unknown as string[]} as ScenarioPresetCurrentConfig;
@@ -399,11 +433,15 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
         return reactiveProps;
     }
 
-    it('展开面板、多选预览、通过 applyPatch 提交、已满足提示及清空重选', async () => {
-        const config = new Config();
+    it('卡片直接可见，支持单卡一键应用、已满足徽章、多选组合预览、通过 applyPatch 提交及清空重选', async () => {
+        const config = Vue.reactive(new Config());
         config.display = 0;
         config.glossaryEnabled = false;
         config.bilingualSentenceHighlightEnabled = false;
+        config.imageTranslationMangaEnabled = false;
+        config.disableImageTranslator = true;
+        config.imageTranslationHoverEnabled = false;
+        config.disableFloatingBall = true;
         const appliedPatches: Partial<Config>[] = [];
         const applyPatch = vi.fn(async (patch: Partial<Config>) => {
             appliedPatches.push(patch);
@@ -411,88 +449,122 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
         });
 
         const reactiveProps = await mountComponent({config, applyPatch});
-        expect(document.querySelector('[data-testid="scenario-presets-panel"]')).toBeNull();
-
-        const toggleBtn = document.querySelector('[data-testid="scenario-presets-toggle"]')!;
-        events.get(toggleBtn)?.onClick();
-        await settle();
+        // 直接可见，无需先点展开按钮
         expect(document.querySelector('[data-testid="scenario-presets-panel"]')).not.toBeNull();
+        expect(document.querySelectorAll('.scenario-preset-card')).toHaveLength(5);
+        expect(document.querySelectorAll('.scenario-preset-icon svg')).toHaveLength(5);
 
-        const academicBtn = document.querySelector('[data-scenario-id="academic"]')!;
-        const developerBtn = document.querySelector('[data-scenario-id="developer"]')!;
-        events.get(academicBtn)?.onClick();
-        events.get(developerBtn)?.onClick();
-        await settle();
-
-        expect(academicBtn.getAttribute('aria-pressed')).toBe('true');
-        expect(developerBtn.getAttribute('aria-pressed')).toBe('true');
-        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).not.toBeNull();
-
-        // 取消选中一个场景
-        events.get(developerBtn)?.onClick();
-        await settle();
-        expect(developerBtn.getAttribute('aria-pressed')).toBe('false');
-
-        // 应用场景补丁
-        const applyBtn = document.querySelector('[data-testid="scenario-presets-apply"]')!;
-        await events.get(applyBtn)?.onClick();
+        // 单卡一键应用：漫画场景
+        const mangaCard = document.querySelector('[data-scenario-id="manga"]')!;
+        expect(mangaCard.getAttribute('data-satisfied')).toBe('false');
+        await events.get(document.querySelector('[data-scenario-apply="manga"]')!)?.onClick();
         await settle();
         expect(applyPatch).toHaveBeenCalledTimes(1);
         expect(appliedPatches[0]).toMatchObject({
+            disableImageTranslator: false,
+            imageTranslationHoverEnabled: true,
+            imageTranslationMangaEnabled: true,
+            disableFloatingBall: false,
+        });
+        expect(elMessageSuccess).toHaveBeenCalledTimes(1);
+        expect(mangaCard.getAttribute('data-satisfied')).toBe('true');
+        expect(mangaCard.querySelector('[data-testid="scenario-preset-active-badge"]')).not.toBeNull();
+
+        // 再次点击已满足卡片的一键应用 -> 按钮展示满足态图标并提示 alreadySatisfied，不重复调用 applyPatch
+        const satisfiedMangaBtn = document.querySelector('[data-scenario-apply="manga"]')!;
+        expect(satisfiedMangaBtn.className).toContain('is-satisfied');
+        expect(satisfiedMangaBtn.querySelector('svg')).not.toBeNull();
+        await events.get(satisfiedMangaBtn)?.onClick();
+        await settle();
+        expect(applyPatch).toHaveBeenCalledTimes(1);
+        expect(elMessageInfo).toHaveBeenCalledTimes(1);
+
+        // 单卡应用后出现内联撤销条，一键撤销恢复上次配置原值
+        expect(document.querySelector('[data-testid="scenario-presets-undo"]')).not.toBeNull();
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(applyPatch).toHaveBeenCalledTimes(2);
+        expect(config.disableImageTranslator).toBe(true);
+        expect(config.imageTranslationHoverEnabled).toBe(false);
+        expect(config.imageTranslationMangaEnabled).toBe(false);
+        expect(config.disableFloatingBall).toBe(true);
+        expect(document.querySelector('[data-testid="scenario-presets-undo"]')).toBeNull();
+        expect(elMessageInfo).toHaveBeenCalledWith('scenarioPresets.settings.undone');
+
+        // 多选组合：学术 + 技术文档，然后取消技术文档并提交；提交成功后自动清空选中并隐藏预览
+        const academicSelect = document.querySelector('[data-scenario-select="academic"]')!;
+        const developerSelect = document.querySelector('[data-scenario-select="developer"]')!;
+        events.get(academicSelect)?.onClick();
+        events.get(developerSelect)?.onClick();
+        await settle();
+        expect(academicSelect.getAttribute('aria-pressed')).toBe('true');
+        expect(developerSelect.getAttribute('aria-pressed')).toBe('true');
+        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).not.toBeNull();
+
+        events.get(developerSelect)?.onClick();
+        await settle();
+        expect(developerSelect.getAttribute('aria-pressed')).toBe('false');
+
+        const applyBtn = document.querySelector('[data-testid="scenario-presets-apply"]')!;
+        await events.get(applyBtn)?.onClick();
+        await settle();
+        expect(applyPatch).toHaveBeenCalledTimes(3);
+        expect(appliedPatches[2]).toMatchObject({
             display: 1,
             glossaryEnabled: true,
             bilingualSentenceHighlightEnabled: true,
         });
-        expect(elMessageSuccess).toHaveBeenCalledTimes(1);
+        expect(elMessageSuccess).toHaveBeenCalledTimes(2);
+        expect(academicSelect.getAttribute('aria-pressed')).toBe('false');
+        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).toBeNull();
+        expect(document.querySelector('[data-testid="scenario-presets-undo"]')).not.toBeNull();
 
-        // 再次应用同一已满足场景 -> 显示 info，不重复调用 applyPatch
-        await events.get(applyBtn)?.onClick();
+        // 关闭撤销提示条
+        events.get(document.querySelector('[data-testid="scenario-presets-undo-dismiss"]')!)?.onClick();
         await settle();
-        expect(applyPatch).toHaveBeenCalledTimes(1);
-        expect(elMessageInfo).toHaveBeenCalledTimes(1);
+        expect(document.querySelector('[data-testid="scenario-presets-undo"]')).toBeNull();
 
-        // active=false 时不执行应用
+        // 重新选择后，active=false 时不执行应用，再清空组合选择
+        events.get(developerSelect)?.onClick();
+        await settle();
+        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).not.toBeNull();
         reactiveProps.active = false;
         await settle();
-        await events.get(applyBtn)?.onClick();
-        expect(elMessageInfo).toHaveBeenCalledTimes(1);
+        await events.get(document.querySelector('[data-testid="scenario-presets-apply"]')!)?.onClick();
+        expect(applyPatch).toHaveBeenCalledTimes(3);
 
-        // 清空选择
         const clearBtn = document.querySelector('[data-testid="scenario-presets-clear"]')!;
         events.get(clearBtn)?.onClick();
         await settle();
         expect(document.querySelector('[data-testid="scenario-presets-preview"]')).toBeNull();
     });
 
-    it('未传入 applyPatch 时直接写入绑定 config 对象', async () => {
-        const config = new Config();
+    it('未传入 applyPatch 时直接写入绑定 config 对象，并支持直接撤销恢复', async () => {
+        const config = Vue.reactive(new Config());
         config.disableFloatingBall = true;
         config.imageTranslationMangaEnabled = false;
         await mountComponent({config});
 
-        events.get(document.querySelector('[data-testid="scenario-presets-toggle"]')!)?.onClick();
-        await settle();
-        events.get(document.querySelector('[data-scenario-id="media-manga"]')!)?.onClick();
-        await settle();
-        await events.get(document.querySelector('[data-testid="scenario-presets-apply"]')!)?.onClick();
+        await events.get(document.querySelector('[data-scenario-apply="manga"]')!)?.onClick();
         await settle();
 
         expect(config.disableFloatingBall).toBe(false);
         expect(config.imageTranslationMangaEnabled).toBe(true);
         expect(elMessageSuccess).toHaveBeenCalledTimes(1);
+
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(config.disableFloatingBall).toBe(true);
+        expect(config.imageTranslationMangaEnabled).toBe(false);
     });
 
     it('applyPatch 失败时提示错误；异步等待期间页面失活不弹出过时提示', async () => {
-        const config = new Config();
+        const config = Vue.reactive(new Config());
         config.display = 0;
         const failingPatch = vi.fn(async () => { throw new Error('persist failed'); });
         await mountComponent({config, applyPatch: failingPatch});
 
-        events.get(document.querySelector('[data-testid="scenario-presets-toggle"]')!)?.onClick();
-        await settle();
-        events.get(document.querySelector('[data-scenario-id="academic"]')!)?.onClick();
-        await settle();
-        await events.get(document.querySelector('[data-testid="scenario-presets-apply"]')!)?.onClick();
+        await events.get(document.querySelector('[data-scenario-apply="academic"]')!)?.onClick();
         await settle();
         expect(elMessageError).toHaveBeenCalledWith('scenarioPresets.settings.saveFailed');
 
@@ -508,11 +580,7 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
             config,
             applyPatch: () => new Promise<void>((resolve) => { resolvePending = resolve; }),
         });
-        events.get(document.querySelector('[data-testid="scenario-presets-toggle"]')!)?.onClick();
-        await settle();
-        events.get(document.querySelector('[data-scenario-id="academic"]')!)?.onClick();
-        await settle();
-        const inFlightSuccess = events.get(document.querySelector('[data-testid="scenario-presets-apply"]')!)?.onClick();
+        const inFlightSuccess = events.get(document.querySelector('[data-scenario-apply="academic"]')!)?.onClick();
         reactiveProps.active = false;
         await settle();
         resolvePending();
@@ -526,15 +594,66 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
             config,
             applyPatch: () => new Promise<void>((_resolve, reject) => { rejectPending = reject; }),
         });
-        events.get(document.querySelector('[data-testid="scenario-presets-toggle"]')!)?.onClick();
-        await settle();
-        events.get(document.querySelector('[data-scenario-id="academic"]')!)?.onClick();
-        await settle();
-        const inFlightFail = events.get(document.querySelector('[data-testid="scenario-presets-apply"]')!)?.onClick();
+        const inFlightFail = events.get(document.querySelector('[data-scenario-apply="academic"]')!)?.onClick();
         reactiveProps2.active = false;
         await settle();
         rejectPending(new Error('late failure'));
         await inFlightFail;
         expect(elMessageError).not.toHaveBeenCalled();
+    });
+
+    it('撤销支持深克隆恢复 developer excludedTags 与 academic informationHighlight，并保护撤销失败与失活边界', async () => {
+        const config = Vue.reactive(new Config());
+        config.excludedTags = ['svg'];
+        config.hotkey = 'none';
+        config.sectionTranslationHotkeyEnabled = false;
+        config.display = 0;
+        config.glossaryEnabled = false;
+        config.bilingualSentenceHighlightEnabled = false;
+        config.enableAIContext = false;
+        config.informationHighlight = {...config.informationHighlight, enabled: false};
+
+        let shouldFail = false;
+        const applyPatch = vi.fn(async (patch: Partial<Config>) => {
+            if (shouldFail) throw new Error('undo failed');
+            Object.assign(config, patch);
+        });
+        const reactiveProps = await mountComponent({config, applyPatch});
+
+        // developer: excludedTags 数组深克隆恢复
+        await events.get(document.querySelector('[data-scenario-apply="developer"]')!)?.onClick();
+        await settle();
+        expect(config.excludedTags).toContain('code');
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(config.excludedTags).toEqual(['svg']);
+        expect(config.hotkey).toBe('none');
+
+        // academic: informationHighlight 嵌套对象深克隆恢复，先测撤销失败再测失活保护后成功撤销
+        await events.get(document.querySelector('[data-scenario-apply="academic"]')!)?.onClick();
+        await settle();
+        expect(config.informationHighlight.enabled).toBe(true);
+
+        shouldFail = true;
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(elMessageError).toHaveBeenCalledWith('scenarioPresets.settings.saveFailed');
+        expect(document.querySelector('[data-testid="scenario-presets-undo"]')).not.toBeNull();
+
+        shouldFail = false;
+        reactiveProps.active = false;
+        await settle();
+        const callsBeforeInactive = applyPatch.mock.calls.length;
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(applyPatch).toHaveBeenCalledTimes(callsBeforeInactive);
+
+        reactiveProps.active = true;
+        await settle();
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(config.informationHighlight.enabled).toBe(false);
+        expect(config.glossaryEnabled).toBe(false);
+        expect(document.querySelector('[data-testid="scenario-presets-undo"]')).toBeNull();
     });
 });

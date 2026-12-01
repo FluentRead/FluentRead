@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { checkRawHexColors } from '../scripts/testing/check-staged-fast.mjs'
 
 const root = resolve(__dirname, '..')
 const read = (relPath: string) => readFileSync(resolve(root, relPath), 'utf8')
@@ -164,6 +165,7 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     for (const relPath of [
       'PRODUCT.md',
       'DESIGN.md',
+      'src/ui/styles/shadow-tokens.css',
       '.agents/skills/fluentread-ui/SKILL.md',
       '.agents/skills/fluentread-ui/references/design-principles.md',
       '.agents/skills/fluentread-ui/references/component-guidelines.md',
@@ -175,5 +177,245 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     ]) {
       expect(existsSync(resolve(root, relPath)), `missing ${relPath}`).toBe(true)
     }
+  })
+
+  it('keeps shadow-tokens.css in 1:1 parity with tokens.css across light and dark modes', () => {
+    const shadowCss = read('src/ui/styles/shadow-tokens.css')
+    const shadowLight = blockTokens(shadowCss, ':host,')
+    const shadowDark = blockTokens(shadowCss, ':host([data-theme="dark"]),')
+
+    for (const token of [
+      '--fr-color-brand',
+      '--fr-color-brand-action',
+      '--fr-color-brand-action-hover',
+      '--fr-color-brand-strong',
+      '--fr-color-brand-soft',
+      '--fr-color-canvas',
+      '--fr-color-surface',
+      '--fr-color-surface-soft',
+      '--fr-color-surface-hover',
+      '--fr-color-ink',
+      '--fr-color-muted',
+      '--fr-color-line',
+      '--fr-color-line-strong',
+      '--fr-radius-xs',
+      '--fr-radius-sm',
+      '--fr-radius-md',
+      '--fr-radius-lg',
+      '--fr-radius-full',
+      '--fr-text-xs',
+      '--fr-text-sm',
+      '--fr-text-base',
+      '--fr-text-md',
+      '--fr-text-lg',
+      '--fr-text-xl',
+      '--fr-text-2xl',
+      '--fr-ease-out',
+      '--fr-ease-in-out',
+      '--fr-duration-instant',
+      '--fr-duration-fast',
+      '--fr-duration-normal',
+    ]) {
+      expect(shadowLight[token], `shadow light mismatch on ${token}`).toBe(light[token])
+    }
+
+    for (const token of [
+      '--fr-color-brand',
+      '--fr-color-brand-action',
+      '--fr-color-brand-action-hover',
+      '--fr-color-brand-strong',
+      '--fr-color-brand-soft',
+      '--fr-color-canvas',
+      '--fr-color-surface',
+      '--fr-color-surface-soft',
+      '--fr-color-surface-hover',
+      '--fr-color-ink',
+      '--fr-color-muted',
+      '--fr-color-line',
+      '--fr-color-line-strong',
+    ]) {
+      expect(shadowDark[token], `shadow dark mismatch on ${token}`).toBe(dark[token])
+    }
+
+    expect(shadowLight['--fr-duration-instant']).toBe('120ms')
+    expect(shadowLight['--fr-duration-fast']).toBe('160ms')
+    expect(shadowLight['--fr-duration-normal']).toBe('220ms')
+    expect(shadowLight['--fr-duration-base']).toBeUndefined()
+    expect(shadowLight['--fr-duration-slow']).toBeUndefined()
+
+    // shadow-tokens.css must be wired into runtime Shadow DOM foundation
+    const shadowUiVue = read('src/platform/shadow-ui/vue.ts')
+    expect(shadowUiVue).toContain("shadow-tokens.css?inline")
+    expect(shadowUiVue).toContain('${shadowTokensCss}')
+  })
+
+  it('enforces Phase 4 token alignment, typography floor (>=11px), and zero hover-jump regressions across Surfaces A-E', () => {
+    const sub11OrFractionalFont = /font-size:\s*(?:[0-9]|10|[0-9]+\.[0-9]+)px\b/i
+    const hoverJump = /transform:\s*translateY\(-[12]px\)/i
+
+    for (const relPath of [
+      'src/features/selection-translation/ui/selection-translator.css',
+      'src/features/video-subtitle/ui/videoSentenceLearning.css',
+      'src/features/image-translation/ui/manga-entry.css',
+      'src/features/image-translation/ui/image-controls.css',
+      'src/features/image-translation/ui/image-text-reader.css',
+      'src/features/image-translation/ui/image-ocr-settings.css',
+      'docs/.vitepress/theme/custom.css',
+      'docs/.vitepress/theme/homepage.css',
+      'docs/.vitepress/theme/diagrams/diagrams.css',
+    ]) {
+      const css = read(relPath)
+      expect(css, `${relPath} must not contain <11px or fractional font sizes`).not.toMatch(sub11OrFractionalFont)
+      expect(css, `${relPath} must not contain hover jump translateY(-1px/-2px)`).not.toMatch(hoverJump)
+    }
+
+    // Surface B: LocalMediaTranscriptionPanel must not fall back to Tailwind Blue/Red or dead tokens
+    const localMedia = read('src/features/video-subtitle/local-media/LocalMediaTranscriptionPanel.vue')
+    expect(localMedia).not.toContain('#2563eb')
+    expect(localMedia).not.toContain('#dc2626')
+    expect(localMedia).not.toContain('var(--fr-border')
+    expect(localMedia).not.toContain('var(--fr-accent')
+    expect(localMedia).not.toContain('var(--fr-surface-subtle')
+    expect(localMedia).toContain('var(--fr-color-brand-action')
+
+    // Surface B: videoSentenceLearning.css must self-define --fr-video-menu-* tokens for light DOM hosts
+    const videoLearningCss = read('src/features/video-subtitle/ui/videoSentenceLearning.css')
+    expect(videoLearningCss).toContain('#fluent-read-video-learning-panel {')
+    expect(videoLearningCss).toContain('--fr-video-menu-surface: #1c2028;')
+    expect(videoLearningCss).toContain('--fr-video-menu-text: #f1f3f7;')
+    expect(videoLearningCss).toContain('--fr-video-menu-muted: #a5aebf;')
+    expect(videoLearningCss).toContain('--fr-video-menu-brand: #f46590;')
+
+    // Surface A: DictionaryCardTools dark theme must not inherit light --fr-color-surface
+    const dictTools = read('src/features/selection-translation/ui/DictionaryCardTools.vue')
+    const dictDarkBlock = blockTokens(dictTools, '.fr-dictionary-tools--dark {')
+    expect(dictDarkBlock['--fr-dt-bg']).toBe('#1c2028')
+    expect(dictDarkBlock['--fr-color-surface']).toBe('#1c2028')
+    const selTranslator = read('src/features/selection-translation/ui/SelectionTranslator.vue')
+    expect(selTranslator).toContain("'fr-dark-theme': isDarkTheme")
+
+    // Surface B: videoSubtitleStyles must not retain drifted colors, <11px, or 650 weight
+    const videoStyles = read('src/features/video-subtitle/content/videoSubtitleStyles.ts')
+    expect(videoStyles).not.toMatch(sub11OrFractionalFont)
+    expect(videoStyles).not.toContain('font-weight: 650')
+    expect(videoStyles).not.toContain('#18181c')
+    expect(videoStyles).not.toContain('#dc315f')
+    expect(videoStyles).not.toContain('#ec4899')
+    expect(videoStyles).not.toContain('transition: transform .3s ease')
+    expect(videoStyles).not.toContain('border-radius: 16px')
+
+    // Surface C: manga-entry & image-controls canonical tokens + dark actions + reduced-motion
+    const mangaCss = read('src/features/image-translation/ui/manga-entry.css')
+    expect(mangaCss).not.toMatch(/font-weight:\s*(?:550|560|570|580|590|620|650|680)\b/)
+    expect(mangaCss).not.toContain('border-radius: 999px')
+    expect(mangaCss).toContain('#1c2028')
+    expect(mangaCss).toContain('#a5aebf')
+
+    const imageControlsCss = read('src/features/image-translation/ui/image-controls.css')
+    expect(imageControlsCss).not.toContain('#cbd5e1')
+    expect(imageControlsCss).not.toContain('#171b24')
+    expect(imageControlsCss).toContain('.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]):not([data-phase=idle]) .fr-image-actions {')
+    expect(imageControlsCss).toContain('.fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]):not([data-phase=idle]) .fr-image-actions {')
+    expect(imageControlsCss).not.toContain('.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions {')
+    expect(imageControlsCss).not.toContain('.fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]) .fr-image-actions {')
+    expect(imageControlsCss).toContain('.fr-image-controls .fr-image-actions > button,.fr-image-controls .fluent-read-image-translation-button::before')
+
+    // PopupApp onboarding scenario apply must send minimal patch only
+    const popupApp = read('src/app/popup/PopupApp.vue')
+    expect(popupApp).toContain('await persistConfigPatch(patch);')
+
+    // Surface D: AreaTranslator must eliminate fractional fonts and align dark semantic colors
+    const areaVue = read('src/features/area-translation/ui/AreaTranslator.vue')
+    expect(areaVue).not.toMatch(sub11OrFractionalFont)
+    expect(areaVue).toContain('#ebca84')
+    expect(areaVue).toContain('#f5a3b8')
+
+    // Surface E: VitePress docs dark mode enabled and tokenized
+    const docsConfig = read('docs/.vitepress/config.ts')
+    const docsHeader = read('docs/.vitepress/theme/LandingHeader.vue')
+    const docsCustomCss = read('docs/.vitepress/theme/custom.css')
+    expect(docsConfig).toContain('appearance: true')
+    expect(docsConfig).toContain('#14171c')
+    expect(docsHeader).toContain('bv-theme-toggle')
+    expect(docsCustomCss).not.toMatch(/:root,\s*\.dark\s*\{\s*color-scheme:\s*light/s)
+    expect(docsCustomCss).toContain('.dark {\n  color-scheme: dark;')
+    expect(docsCustomCss).toContain('--fr-docs-canvas: #14171c;')
+  })
+
+  it('enforces zero raw-hex warnings, typography/radius discipline, dark CTA contrast, focus-visible, and reduced-motion across reading surfaces', () => {
+    const sub11OrFractionalFont = /font-size:\s*(?:[0-9]|10|[0-9]+\.[0-9]+)px\b/i
+    const nonStandardWeight = /font-weight:\s*(?:550|650|750)\b/
+    const legacyPillRadius = /border-radius:\s*999px\b/
+
+    const governedUiFiles = [
+      'src/features/vocabulary/ui/ReencounterPanel.vue',
+      'src/features/personal-corrections/ui/PersonalCorrectionPanel.vue',
+      'src/features/vocabulary/ui/VocabularyBook.vue',
+      'src/features/vocabulary/ui/MaterialWorkspace.vue',
+      'src/features/video-subtitle/ui/videoSentenceLearning.css',
+      'src/features/selection-translation/ui/selection-translator.css',
+      'src/features/selection-translation/ui/DictionaryCardTools.vue',
+      'src/features/image-translation/ui/manga-entry.css',
+      'src/features/image-translation/ui/image-controls.css',
+      'src/features/image-translation/ui/image-text-reader.css',
+      'src/features/image-translation/ui/image-ocr-settings.css',
+      'src/features/image-translation/ui/MangaModelSettings.vue',
+      'src/features/area-translation/ui/AreaTranslator.vue',
+    ]
+
+    for (const relPath of governedUiFiles) {
+      const source = read(relPath)
+      expect(checkRawHexColors(relPath, source), `${relPath} must emit zero raw-hex warnings`).toEqual([])
+      expect(source, `${relPath} must not contain <11px or fractional font sizes`).not.toMatch(sub11OrFractionalFont)
+      expect(source, `${relPath} must not contain non-standard weights 550/650/750`).not.toMatch(nonStandardWeight)
+      expect(source, `${relPath} must not use border-radius: 999px (use 9999px / --fr-radius-full)`).not.toMatch(legacyPillRadius)
+      expect(source, `${relPath} must define prefers-reduced-motion`).toContain('prefers-reduced-motion')
+      expect(source, `${relPath} must define :focus-visible styling`).toContain(':focus-visible')
+    }
+
+    const docEditor = read('src/app/document-translation/DocumentSegmentEditor.vue')
+    expect(docEditor).not.toMatch(sub11OrFractionalFont)
+    expect(docEditor).not.toMatch(nonStandardWeight)
+    expect(docEditor).not.toMatch(legacyPillRadius)
+    expect(docEditor).toContain('font-variant-numeric: tabular-nums')
+    expect(docEditor).toContain(':focus-visible')
+    expect(docEditor).toContain('prefers-reduced-motion: reduce')
+
+    // Canonical dark contrast tokens in ReencounterPanel & PersonalCorrectionPanel
+    const reencounterVue = read('src/features/vocabulary/ui/ReencounterPanel.vue')
+    expect(reencounterVue).toContain('--surface:#1c2028')
+    expect(reencounterVue).toContain('--brand-strong:#ff85ab')
+    expect(reencounterVue).toContain('--brand-action:#e6376b')
+    expect(reencounterVue).toContain('--danger:#f5a3b8')
+
+    const personalVue = read('src/features/personal-corrections/ui/PersonalCorrectionPanel.vue')
+    expect(personalVue).toContain('--surface:#1c2028')
+    expect(personalVue).toContain('--accent:#ff85ab')
+    expect(personalVue).toContain('--accent-action:#e6376b')
+    expect(personalVue).toContain('--danger:#f5a3b8')
+
+    // Primary CTA contrast token (--fr-color-brand-action) & review-complete checkmark contrast in VocabularyBook & MaterialWorkspace
+    const vocabVue = read('src/features/vocabulary/ui/VocabularyBook.vue')
+    expect(vocabVue).toContain('background:var(--fr-color-brand-action)')
+    expect(vocabVue).toContain('background:var(--fr-color-brand-action-hover)')
+    expect(vocabVue).toContain('.review-complete > span { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 50%; color: var(--fr-success); background: var(--fr-success-soft); font-size: 25px; }')
+
+    const materialVue = read('src/features/vocabulary/ui/MaterialWorkspace.vue')
+    expect(materialVue).toContain('background:var(--fr-color-brand-action)')
+    expect(materialVue).toContain('background:var(--fr-color-brand-action-hover)')
+
+    // Image loading overlay stays invariant white on dark stroke across light and dark modes
+    const imageControlsCss = read('src/features/image-translation/ui/image-controls.css')
+    expect(imageControlsCss).toContain('--fr-image-on-overlay:#ffffff;')
+    expect(imageControlsCss).toContain('.fr-image-feedback[data-phase=loading] {')
+    expect(imageControlsCss).toContain('color:var(--fr-image-on-overlay);')
+    expect(imageControlsCss.match(/--fr-image-on-overlay\s*:/g)).toHaveLength(1)
+
+    // Selection indicator splits :hover from :focus-visible (no focus ring on mouse hover)
+    const selectionCss = read('src/features/selection-translation/ui/selection-translator.css')
+    expect(selectionCss).not.toMatch(/\.fr-selection-indicator:hover,\s*\.fr-selection-indicator:focus-visible\s*\{[^}]*outline:/s)
+    expect(selectionCss).toContain('.fr-word-meaning-toolbar button:focus-visible { outline: 2px solid var(--fr-card-focus); outline-offset: -2px; }')
+    expect(selectionCss).toContain('.fr-text-copy-btn:focus-visible { outline: 2px solid var(--fr-card-focus); outline-offset: -2px; }')
+    expect(selectionCss).toContain('.fr-text-audio-btn:focus-visible { outline: 2px solid var(--fr-card-focus); outline-offset: -2px; }')
   })
 })

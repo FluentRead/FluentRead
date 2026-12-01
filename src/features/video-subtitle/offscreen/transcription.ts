@@ -56,6 +56,8 @@ interface PendingPrepareJob {
   streamId: string;
   onProgress?: (progress: DownloadProgress) => void;
   preference: ModelSourcePreference;
+  customMirrorUrl?: string;
+  abortController: AbortController;
   resolve: (result: LocalVideoTranscriptionPreparation) => void;
   reject: (error: unknown) => void;
 }
@@ -79,6 +81,7 @@ let workerDisposing = false;
 let pendingTranscription: PendingTranscriptionJob | null = null;
 const pendingPrepare: PendingPrepareJob[] = [];
 const pendingPreparePromises = new Map<string, Promise<LocalVideoTranscriptionPreparation>>();
+let activePrepareJob: PendingPrepareJob | null = null;
 let idleDisposeTimer: number | undefined;
 let firstAudioWarmLease: {streamId: string; deadlineAt: number} | null = null;
 let activeStreamId = '';
@@ -417,9 +420,15 @@ async function prepareLocalVideoTranscriptionModelNow(
   streamId = '',
   onProgress?: (progress: DownloadProgress) => void,
   preference: ModelSourcePreference = 'auto',
+  signal?: AbortSignal,
+  customMirrorUrl?: string,
 ): Promise<LocalVideoTranscriptionPreparation> {
   if (!keepWarm) {
-    await cacheVideoAiQ4ModelFiles(model, onProgress, {preference});
+    await cacheVideoAiQ4ModelFiles(model, onProgress, {
+      preference,
+      signal,
+      ...(customMirrorUrl ? {customMirrorUrl} : {}),
+    });
     return { model, dtype: 'q4' };
   }
   const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS, streamId);
@@ -458,11 +467,20 @@ function drainQueue(): void {
   void (async () => {
     try {
       if (prepareJob) {
+        activePrepareJob = prepareJob;
         if (prepareJob.streamId) {
           activeStreamId = prepareJob.streamId;
           currentTranscriptionStreamId = prepareJob.streamId;
         }
-        const prepared = await prepareLocalVideoTranscriptionModelNow(prepareJob.model, prepareJob.keepWarm, prepareJob.streamId, prepareJob.onProgress, prepareJob.preference);
+        const prepared = await prepareLocalVideoTranscriptionModelNow(
+          prepareJob.model,
+          prepareJob.keepWarm,
+          prepareJob.streamId,
+          prepareJob.onProgress,
+          prepareJob.preference,
+          prepareJob.abortController.signal,
+          prepareJob.customMirrorUrl,
+        );
         if (prepareJob.keepWarm && prepareJob.streamId && activeStreamId === prepareJob.streamId
           && pendingTranscription?.request.streamId !== prepareJob.streamId && !firstAudioWarmLease) {
           firstAudioWarmLease = {streamId: prepareJob.streamId, deadlineAt: Date.now() + MODEL_FIRST_AUDIO_WARM_LEASE_MS};
@@ -477,6 +495,7 @@ function drainQueue(): void {
       if (prepareJob) prepareJob.reject(error);
       else transcriptionJob?.reject(error);
     } finally {
+      if (prepareJob && activePrepareJob === prepareJob) activePrepareJob = null;
       queueRunning = false;
       currentTranscriptionStreamId = '';
       scheduleIdleDisposal();
@@ -491,13 +510,18 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
   streamId?: unknown;
   /** 仅预下载（keepWarm 为 false）时回报模型文件的真实字节进度；并发的相同请求共用首个调用者的回调。 */
   onProgress?: (progress: DownloadProgress) => void;
-  /** 只影响这次预下载；任意外部值回退到自动选择，不接收自定义 URL。 */
+  /** 只影响这次预下载；任意外部值回退到自动选择。 */
   preference?: unknown;
+  /** 可选自定义公网 HTTPS 镜像地址，由上游归一化后透传。 */
+  customMirrorUrl?: string;
 }): Promise<LocalVideoTranscriptionPreparation> {
   if (removingModel) return Promise.reject(new Error('正在清除模型，请稍后重试'));
   const normalizedModel = normalizeVideoLocalTranscriptionModel(model);
   const keepWarm = options?.keepWarm === true;
   const preference = options?.preference === 'official' || options?.preference === 'mirror' ? options.preference : 'auto';
+  const customMirrorUrl = typeof options?.customMirrorUrl === 'string' && options.customMirrorUrl.trim()
+    ? options.customMirrorUrl.trim()
+    : undefined;
   const streamId = keepWarm && typeof options?.streamId === 'string' ? options.streamId.trim() : '';
   const requestKey = `${normalizedModel}:${keepWarm ? 'warm' : 'cache'}:${streamId}`;
   const existing = pendingPreparePromises.get(requestKey);
@@ -509,7 +533,17 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
       return;
     }
     clearIdleDisposal();
-    pendingPrepare.push({ model: normalizedModel, keepWarm, streamId, onProgress: options?.onProgress, preference, resolve, reject });
+    pendingPrepare.push({
+      model: normalizedModel,
+      keepWarm,
+      streamId,
+      onProgress: options?.onProgress,
+      preference,
+      customMirrorUrl,
+      abortController: new AbortController(),
+      resolve,
+      reject,
+    });
     drainQueue();
   });
   pendingPreparePromises.set(requestKey, request);
@@ -591,6 +625,26 @@ export async function cancelLocalVideoTranscription(
   await closeDecodeAudioContext();
   clearIdleDisposal();
   drainQueue();
+}
+
+/** 取消指定或全部排队中与进行中的 Whisper 预下载任务，不影响实时字幕转写流。 */
+export function cancelVideoAiModelPrepare(model?: unknown): boolean {
+  const targetModel = model === undefined ? undefined : normalizeVideoLocalTranscriptionModel(model);
+  let cancelled = false;
+  for (let index = pendingPrepare.length - 1; index >= 0; index -= 1) {
+    const job = pendingPrepare[index]!;
+    if (job.keepWarm) continue;
+    if (targetModel !== undefined && job.model !== targetModel) continue;
+    pendingPrepare.splice(index, 1);
+    job.abortController.abort();
+    job.reject(new DOMException('模型下载已取消', 'AbortError'));
+    cancelled = true;
+  }
+  if (activePrepareJob && !activePrepareJob.keepWarm && (targetModel === undefined || activePrepareJob.model === targetModel)) {
+    activePrepareJob.abortController.abort();
+    cancelled = true;
+  }
+  return cancelled;
 }
 
 /** 离屏页面卸载或显式重置时终止 Worker、关闭解码上下文并恢复初始设备偏好。 */

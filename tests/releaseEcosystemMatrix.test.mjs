@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import {cp, mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {
+    REQUIRED_PROTOCOLS,
+    REQUIRED_TARGETS,
+    checkEcosystemMatrix,
+} from '../scripts/release/check-ecosystem-matrix.mjs';
+import {EXPECTED_TARGETS, finalizeRelease, validateReleaseVersion} from '../scripts/release/manifest.mjs';
+import {resolveExpectedVendorNotices} from '../scripts/verify-userscript-greasyfork-build.mjs';
+
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+const MATRIX_SOURCE_FILES = [
+    '.nvmrc',
+    'package.json',
+    'scripts/release/ecosystem-compatibility.json',
+    'scripts/release/manifest.mjs',
+    'scripts/testing/wxt-manifest-helpers.ts',
+    'scripts/thunderbird/package.mjs',
+    'scripts/safari/package.mjs',
+    'scripts/safari/xcode-project.mjs',
+    'src/platform/google-drive/constants.ts',
+    'userscript/metadata.ts',
+    'scripts/verify-userscript-greasyfork-build.mjs',
+    'integrations/zotero/manifest.json',
+    'integrations/zotero/package.mjs',
+    'integrations/zotero/vite.config.ts',
+    'integrations/zotero/updates.json',
+    'integrations/obsidian/manifest.json',
+    'integrations/obsidian/versions.json',
+    'integrations/chatgpt-plan/bridge.mjs',
+    'src/core/config/credentials.ts',
+    'src/core/config/driveSync.ts',
+    'src/core/config/learningSync.ts',
+    'src/core/personal-corrections/model.ts',
+    'src/core/glossary/transfer.ts',
+    'src/core/site-adaptation/types.ts',
+    'src/core/config/localTranslation.ts',
+];
+
+async function createMatrixFixture(t) {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'fluentread-ecosystem-matrix-'));
+    t.after(() => rm(root, {recursive: true, force: true}));
+    for (const rel of MATRIX_SOURCE_FILES) {
+        const target = path.join(root, rel);
+        await mkdir(path.dirname(target), {recursive: true});
+        await cp(path.join(REPO_ROOT, rel), target);
+    }
+    return root;
+}
+
+test('live repository passes checkEcosystemMatrix across all 10 targets and 9 protocols', async () => {
+    const result = await checkEcosystemMatrix({root: REPO_ROOT});
+    assert.equal(result.ok, true);
+    assert.equal(result.schemaVersion, 1);
+    assert.equal(result.targetCount, REQUIRED_TARGETS.length);
+    assert.match(result.compatibilityMatrixSha256, /^[a-f0-9]{64}$/u);
+    assert.deepEqual(Object.keys(result.protocols).sort(), [...REQUIRED_PROTOCOLS].sort());
+    assert.deepEqual(Object.keys(result.versions).sort(), [...REQUIRED_TARGETS].sort());
+});
+
+test('Greasy Fork vendor notice resolver tracks locked dexie/crypto-js/franc-min versions automatically', async () => {
+    const notices = resolveExpectedVendorNotices(REPO_ROOT);
+    const dexiePkg = JSON.parse(await readFile(path.join(REPO_ROOT, 'node_modules/dexie/package.json'), 'utf8'));
+    assert.equal(notices.find(item => item.name === 'dexie')?.notice, `dexie ${dexiePkg.version} — Apache-2.0`);
+    assert.equal(notices.find(item => item.name === 'crypto-js')?.license, 'MIT');
+    assert.equal(notices.find(item => item.name === 'franc-min')?.license, 'MIT');
+});
+
+test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android, Thunderbird and protocol drifts', async t => {
+    const cases = [
+        {
+            name: 'nvmrc drift',
+            mutate: async root => writeFile(path.join(root, '.nvmrc'), '20.0.0\n'),
+            pattern: /\.nvmrc drift/u,
+        },
+        {
+            name: 'Obsidian versions.json mismatch',
+            mutate: async root => writeFile(path.join(root, 'integrations/obsidian/versions.json'), JSON.stringify({'0.0.1': '1.0.0'})),
+            pattern: /Obsidian versions\.json drift/u,
+        },
+        {
+            name: 'Zotero stale Bistutu URL',
+            mutate: async root => {
+                const file = path.join(root, 'integrations/zotero/manifest.json');
+                const content = (await readFile(file, 'utf8')).replace('FluentRead/FluentRead', 'Bistutu/FluentRead');
+                await writeFile(file, content);
+            },
+            pattern: /stale Bistutu\/FluentRead/u,
+        },
+        {
+            name: 'Firefox androidManifestDeclared drift',
+            mutate: async root => {
+                const file = path.join(root, 'scripts/release/ecosystem-compatibility.json');
+                const matrix = JSON.parse(await readFile(file, 'utf8'));
+                matrix.targets.firefox.androidManifestDeclared = true;
+                await writeFile(file, JSON.stringify(matrix, null, 2));
+            },
+            pattern: /androidManifestDeclared drift/u,
+        },
+        {
+            name: 'Thunderbird gecko_android stripping removed',
+            mutate: async root => {
+                const file = path.join(root, 'scripts/thunderbird/package.mjs');
+                const content = (await readFile(file, 'utf8')).replace('delete browserSpecific.gecko_android;', '');
+                await writeFile(file, content);
+            },
+            pattern: /explicitly strip gecko_android/u,
+        },
+        {
+            name: 'Protocol version drift (credentials)',
+            mutate: async root => {
+                const file = path.join(root, 'src/core/config/credentials.ts');
+                const content = (await readFile(file, 'utf8')).replace('CREDENTIALS_SCHEMA_VERSION = 1', 'CREDENTIALS_SCHEMA_VERSION = 99');
+                await writeFile(file, content);
+            },
+            pattern: /Protocol credentials version drift/u,
+        },
+        {
+            name: 'Protocol version drift (chatgptPlanBridge)',
+            mutate: async root => {
+                const file = path.join(root, 'integrations/chatgpt-plan/bridge.mjs');
+                const content = (await readFile(file, 'utf8')).replaceAll("name: 'fluentread-chatgpt-plan', version: 1", "name: 'fluentread-chatgpt-plan', version: 2");
+                await writeFile(file, content);
+            },
+            pattern: /Protocol chatgptPlanBridge drift/u,
+        },
+        {
+            name: 'Zotero vite.config.ts stale Bistutu URL',
+            mutate: async root => {
+                const file = path.join(root, 'integrations/zotero/vite.config.ts');
+                const content = (await readFile(file, 'utf8')).replace('FluentRead/FluentRead', 'Bistutu/FluentRead');
+                await writeFile(file, content);
+            },
+            pattern: /stale Bistutu\/FluentRead/u,
+        },
+        {
+            name: 'Greasy Fork maxSourceBytes drift against verifier',
+            mutate: async root => {
+                const file = path.join(root, 'scripts/release/ecosystem-compatibility.json');
+                const matrix = JSON.parse(await readFile(file, 'utf8'));
+                matrix.targets['userscript-greasyfork'].minHost.maxSourceBytes = 1500000;
+                await writeFile(file, JSON.stringify(matrix, null, 2));
+            },
+            pattern: /Greasy Fork maxSourceBytes drift/u,
+        },
+        {
+            name: 'Protocol driveSync undeclared v3 version drift',
+            mutate: async root => {
+                const file = path.join(root, 'src/core/config/driveSync.ts');
+                const content = await readFile(file, 'utf8');
+                await writeFile(file, `${content}\n// fixture {format: 'fluentread-complete-config', version: 3}\n`);
+            },
+            pattern: /Protocol driveSync versions drift/u,
+        },
+        {
+            name: 'Chrome identity drift',
+            mutate: async root => {
+                const file = path.join(root, 'scripts/release/ecosystem-compatibility.json');
+                const matrix = JSON.parse(await readFile(file, 'utf8'));
+                matrix.targets.chrome.identity = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+                await writeFile(file, JSON.stringify(matrix, null, 2));
+            },
+            pattern: /Chrome identity drift/u,
+        },
+    ];
+
+    for (const scenario of cases) {
+        await t.test(scenario.name, async subtest => {
+            const root = await createMatrixFixture(subtest);
+            await scenario.mutate(root);
+            await assert.rejects(checkEcosystemMatrix({root}), scenario.pattern);
+        });
+    }
+});
+
+test('release manifest embeds compatibilityMatrixSha256 and protocols summary when matrix is present', async t => {
+    const root = await createMatrixFixture(t);
+    const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+    const zotero = JSON.parse(await readFile(path.join(root, 'integrations/zotero/manifest.json'), 'utf8'));
+    const obsidian = JSON.parse(await readFile(path.join(root, 'integrations/obsidian/manifest.json'), 'utf8'));
+    const checked = await validateReleaseVersion({root, tag: `v${pkg.version}`, verifyMatrix: true});
+    assert.match(checked.compatibilityMatrixSha256, /^[a-f0-9]{64}$/u);
+    assert.equal(checked.protocols.credentials, 1);
+    assert.deepEqual(checked.protocols.driveSync, [1, 2]);
+
+    await mkdir(path.join(root, 'reports/release/assets'), {recursive: true});
+    await mkdir(path.join(root, 'reports/release/fragments'), {recursive: true});
+    for (const target of EXPECTED_TARGETS) {
+        const version = target.startsWith('userscript') ? pkg.userscriptVersion
+            : target === 'zotero' ? zotero.version
+                : target === 'obsidian' ? obsidian.version : pkg.version;
+        await writeFile(path.join(root, `reports/release/assets/${target}.zip`), `fixture-${target}`);
+        await writeFile(path.join(root, `reports/release/fragments/${target}.json`), JSON.stringify({
+            productVersion: pkg.version,
+            userscriptVersion: pkg.userscriptVersion,
+            assets: [{target, version, fileName: `${target}.zip`, signed: false, kind: 'fixture'}],
+        }));
+    }
+
+    const finalized = await finalizeRelease({
+        root,
+        directory: path.join(root, 'reports/release'),
+        tag: `v${pkg.version}`,
+        repository: 'FluentRead/FluentRead',
+        sourceCommit: 'b'.repeat(40),
+    });
+    assert.equal(finalized.compatibilityMatrixSha256, checked.compatibilityMatrixSha256);
+    assert.deepEqual(finalized.protocols, checked.protocols);
+});

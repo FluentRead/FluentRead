@@ -98,9 +98,9 @@ describe('saved expressions match real reading text', () => {
     const entry = {id: 'id', term: 'art', sourceLanguage: 'en', contexts: [{text: 'An art lesson.', pageTitle: 'Old page', capturedAt: 2}, {text: 'unrelated', capturedAt: 3}],
       translations: {zh: {text: '艺术', updatedAt: 1}, en: {text: 'creative work', updatedAt: 2}}, status: 'new', reviewCount: 0} as unknown as VocabularyEntry;
     const before = JSON.stringify(entry);
-    expect(reencounterSnapshot(entry)).toEqual({...saved('art', 'id'), reference: 'creative work', savedSentence: 'An art lesson.', savedTitle: 'Old page'});
-    expect(reencounterTerm(entry)).toEqual(saved('art', 'id'));
-    expect(reencounterSnapshot({...entry, contexts: [], translations: {}})).toEqual(saved('art', 'id'));
+    expect(reencounterSnapshot(entry)).toEqual({...saved('art', 'id'), reference: 'creative work', savedSentence: 'An art lesson.', savedTitle: 'Old page', status: 'new', masteryLevel: 0, nextReviewAt: null, due: false});
+    expect(reencounterTerm(entry)).toEqual({...saved('art', 'id'), status: 'new', masteryLevel: 0, nextReviewAt: null, due: false});
+    expect(reencounterSnapshot({...entry, contexts: [], translations: {}})).toEqual({...saved('art', 'id'), status: 'new', masteryLevel: 0, nextReviewAt: null, due: false});
     expect(reencounterSnapshot({...entry, contexts: [{text: 'Art matters.', capturedAt: 1}]}).savedTitle).toBe('');
     expect(reencounterSnapshot({...entry, term: '学习中文', contexts: [{text: '我每天学习中文。', capturedAt: 1}]}).savedSentence).toBe('我每天学习中文。');
     expect(JSON.stringify(entry)).toBe(before);

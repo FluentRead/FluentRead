@@ -262,8 +262,8 @@ describe('standalone manga reading panel prototype',()=>{
   });
   it('uses readable snapshot guidance colors in explicit and system dark themes',()=>{
     const panel=readFileSync(resolve('src/features/image-translation/ui/manga-entry.css'),'utf8');
-    expect(panel).toMatch(/\.fr-manga-reading\[data-theme="dark"\] \{[^}]*--fr-manga-muted: #b8c0d0/);
-    expect(panel).toMatch(/@media \(prefers-color-scheme: dark\)[\s\S]*\.fr-manga-reading\[data-theme="auto"\] \{[^}]*--fr-manga-muted: #b8c0d0/);
+    expect(panel).toMatch(/\.fr-manga-reading\[data-theme="dark"\] \{[^}]*--fr-manga-muted: #a5aebf/);
+    expect(panel).toMatch(/@media \(prefers-color-scheme: dark\)[\s\S]*\.fr-manga-reading\[data-theme="auto"\] \{[^}]*--fr-manga-muted: #a5aebf/);
   });
   it('keeps source text and guidance readable against each panel background',()=>{
     const panel=readFileSync(resolve('src/features/image-translation/ui/manga-entry.css'),'utf8');

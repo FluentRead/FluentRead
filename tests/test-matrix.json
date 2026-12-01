@@ -616,6 +616,19 @@
       "tests/xProtectedChrome.test.ts",
       "tests/areaOcrAssembly.test.ts",
       "tests/interfaceSkinRandom.test.ts",
+      "tests/coreSiteVisualChecks.test.ts",
+      "tests/complexityClassifier.test.ts",
+      "tests/edgeAiMirrorPolicy.test.ts",
+      "tests/edgeAiResourceHub.test.ts",
+      "tests/edgeAiResourceHubLifecycle.test.ts",
+      "tests/edgeHardwareProbe.test.ts",
+      "tests/smartRoutingBroker.test.ts",
+      "tests/smartRoutingConfig.test.ts",
+      "tests/smartRoutingSettingsLifecycle.test.ts",
+      "tests/readingMemory.test.ts",
+      "tests/reencounterInlineSrs.test.ts",
+      "tests/vocabularyExporters.test.ts",
+      "tests/hotPathPerformance.test.ts",
       "tests/freePublicWebProviders.test.ts"
     ],
     "functional": [
@@ -1021,7 +1034,8 @@
       "tests/dictionaryAdapters.test.ts",
       "tests/dictionaryScriptInitialization.test.ts",
       "tests/scenarioPresets.test.ts",
-      "tests/commandPalette.test.ts"
+      "tests/commandPalette.test.ts",
+      "tests/firefoxAndroidReadiness.test.ts"
     ],
     "regression": [
       "tests/discordInlineRunRegression.test.ts",
@@ -1083,7 +1097,8 @@
       "tests/facebookPublicPostControls.test.ts",
       "tests/facebookPublicPostPreparation.test.ts",
       "tests/facebookPublicPostHarness.test.ts",
-      "tests/auditBugfixRegressions.test.ts"
+      "tests/auditBugfixRegressions.test.ts",
+      "tests/coreSiteQualityBaseline.test.ts"
     ]
   }
 }

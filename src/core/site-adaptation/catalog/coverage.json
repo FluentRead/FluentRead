@@ -2280,6 +2280,15 @@
         "app 讨论页",
         "资料、指南与其他社区页面"
       ]
+    },
+    {
+      "id": "arxiv",
+      "name": "arXiv",
+      "host": "arxiv.org",
+      "reviewSurfaces": [
+        "论文摘要页（/abs/*）",
+        "HTML 论文正文（/html/*）与数学公式保护"
+      ]
     }
   ]
 }

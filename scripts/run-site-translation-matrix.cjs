@@ -14,6 +14,7 @@ const {
 } = require('./site-translation/case-config.cjs');
 
 const MAINTENANCE = require('./site-translation/maintenance-cases.json');
+const CORE_SITES_BASELINE = require('./site-translation/core-sites-baseline.json');
 const CASE_RUNNER = path.join(__dirname, 'run-site-translation-test.cjs');
 const MAX_CONCURRENT_JOBS = 2;
 const {FOCUS_SAFETY_EXIT_CODE} = require('./testing/site-error-diagnostics.cjs');
@@ -207,9 +208,16 @@ function validateMatrix(caseConfigs = CASES) {
 }
 
 function selectedEntries(args, entries) {
-  if (args.profile && args.profile !== 'maintenance') throw new Error('Unknown profile: ' + args.profile);
+  if (args.profile && !['maintenance', 'core-sites'].includes(args.profile)) {
+    throw new Error('Unknown profile: ' + args.profile);
+  }
   if (args.profile && args.cases.length) throw new Error('--profile and --cases cannot be combined');
-  const requested = [...new Set(args.profile === 'maintenance' ? MAINTENANCE.cases.map(item => item.case) : args.cases)];
+  const profileCases = args.profile === 'maintenance'
+    ? MAINTENANCE.cases.map((item) => item.case)
+    : args.profile === 'core-sites'
+      ? CORE_SITES_BASELINE.sites.map((site) => site.liveCaseId)
+      : args.cases;
+  const requested = [...new Set(profileCases)];
   if (requested.length > 0) {
     const unknown = requested.filter((name) => !CASES[name]);
     if (unknown.length > 0) throw new Error(`未知 case：${unknown.join(', ')}`);

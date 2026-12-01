@@ -19,7 +19,7 @@
 <template>
   <div v-ui-i18n v-show="showIndicator || showTooltip || noticeMessage || copySuccess || clickSelectionState !== 'idle'" class="fr-selection-translator-root" :class="{'fr-touch-selection': touchInteraction}" :data-display-delay="selectionSettings.delay" @pointerdown.capture="dismissReadingToolsOutside" @pointerdown.stop @focusin="handleReadingInputFocus" @focusout="dismissReadingToolsOnFocusOut" @input="clearReadingKeyboardFocus" @wheel.stop="handleUiWheel">
     <div v-if="clickSelectionState !== 'idle'" class="fr-click-selection-hint" :data-click-selection-state="clickSelectionState" :class="{'fr-click-selection-hint--dark': isDarkTheme}" role="status" aria-live="polite">{{ clickSelectionNotice || (clickSelectionState === 'start' ? '点击文字起点' : '点击文字终点') }} · Esc 取消</div>
-    <button v-if="showIndicator && !showTooltip && triggerMode !== 'contextMenu'" class="fr-selection-indicator" :class="`fr-selection-indicator--${triggerMode}`" :style="indicatorStyle" type="button" aria-label="打开划词翻译" title="打开划词翻译" @pointerdown.prevent.stop="beginIndicatorTouch" @pointermove="trackIndicatorTouch" @pointerup="finishIndicatorTouch" @pointercancel="cancelIndicatorTouch" @contextmenu="cancelIndicatorTouch" @pointerenter="scheduleIndicatorHover" @pointerleave="leaveIndicator" @click="openTooltipFromIndicator">
+    <button v-if="showIndicator && !showTooltip && triggerMode !== 'contextMenu'" class="fr-selection-indicator" :class="[`fr-selection-indicator--${triggerMode}`, { 'fr-dark-theme': isDarkTheme }]" :style="indicatorStyle" type="button" aria-label="打开划词翻译" title="打开划词翻译" @pointerdown.prevent.stop="beginIndicatorTouch" @pointermove="trackIndicatorTouch" @pointerup="finishIndicatorTouch" @pointercancel="cancelIndicatorTouch" @contextmenu="cancelIndicatorTouch" @pointerenter="scheduleIndicatorHover" @pointerleave="leaveIndicator" @click="openTooltipFromIndicator">
       <span class="fr-selection-indicator-glyph" aria-hidden="true">译</span>
     </button>
 
@@ -354,7 +354,12 @@ const props = defineProps<{
     acceptsRange: (range: Range) => boolean;
     extractText?: (range: Range, nativeText: string) => string;
     normalizeText?: (text: string) => string;
-    context?: (range: Range, text: string, limit: number) => {text: string; title: string; sourceUrl: string};
+    context?: (range: Range, text: string, limit: number) => {
+      text: string;
+      title: string;
+      sourceUrl: string;
+      document?: {fingerprint: string; page?: number; section?: string};
+    };
     captureReading?: (range: Range, text: string, limit: number) => ReadingSelection;
     captureMaterial?: (range: Range, quote: string) => ReturnType<typeof captureMaterialSelection>;
     markSelection?: (range: Range, kind: 'highlight' | 'underline') => boolean;
@@ -1759,7 +1764,16 @@ async function saveVocabularyEntry(event: MouseEvent): Promise<void> {
   const requestToken = vocabularySaveGate.begin();
   const materialSelection = snapshot.value ? captureMaterialSafely(snapshot.value.range, contentRequest.text) : undefined;
   try {
-    const context = {text: selectionContextText(), sourceUrl: pageSourceUrl(), pageTitle: selectionPageTitle(), capturedAt: Date.now()};
+    const adapterDocument = props.selectionAdapter?.context && snapshot.value
+      ? props.selectionAdapter.context(snapshot.value.range, selectedText.value, 0).document
+      : undefined;
+    const context = {
+      text: selectionContextText(),
+      sourceUrl: pageSourceUrl(),
+      pageTitle: selectionPageTitle(),
+      ...(adapterDocument ? {document: adapterDocument} : {}),
+      capturedAt: Date.now(),
+    };
     const materialOperation = await beginMaterialCapture(materialSelection, isPrivateContext);
     if (!vocabularySaveGate.isCurrent(requestToken) || !isContentRequestCurrent(contentRequest)) return;
     const response = await browser.runtime.sendMessage({

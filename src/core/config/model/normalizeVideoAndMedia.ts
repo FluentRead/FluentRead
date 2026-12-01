@@ -2,7 +2,7 @@
  * @file src/core/config/model/normalizeVideoAndMedia.ts
  *
  * 文件职责：规范化视频字幕翻译、语音识别引擎、视频快捷键外观以及图片与漫画连续翻译等媒体域配置字段。
- * 主要内容：提供 normalizeVideoAndMediaConfig，完成旧 Beta 默认视频服务一次性迁移、字幕显示模式/偏移/字体与完整句学习外观清洗，以及图片 OCR 引擎、推理后端、漫画站点与预取缓存页数校验。
+ * 主要内容：提供 normalizeVideoAndMediaConfig，完成旧 Beta 默认视频服务一次性迁移、字幕显示与学习外观清洗、仅扩展端的可选 AI 断句配置校验，以及图片 OCR 引擎、推理后端、漫画站点与预取缓存页数校验。
  * 模块边界：仅由 normalizeConfig.ts 在供应商配置归一后调用，属于无副作用的纯配置归一子模块，不触碰媒体 DOM 或后台消息通道。
  */
 
@@ -33,9 +33,12 @@ export function normalizeVideoAndMediaConfig(normalized: Config, source: Partial
     }
     normalized.videoMeetingAutoEnabled = typeof source.videoMeetingAutoEnabled === 'boolean' ? source.videoMeetingAutoEnabled : true;
     normalized.videoCourseAutoStart = normalizeVideoCourseAutoStart(source.videoCourseAutoStart);
-    normalized.videoSemanticSegmentationEnabled = source.videoSemanticSegmentationEnabled === true;
-    normalized.videoSemanticSegmentationService = typeof source.videoSemanticSegmentationService === 'string' ? source.videoSemanticSegmentationService.trim().slice(0, 128) : '';
-    normalized.videoSemanticSegmentationModel = typeof source.videoSemanticSegmentationModel === 'string' ? source.videoSemanticSegmentationModel.trim().slice(0, 200) : '';
+    // 脚本不解释扩展专属偏好；导入的其他平台字段仍按 normalizeConfig 的通用规则往返。
+    if (import.meta.env?.BROWSER !== 'userscript') {
+        normalized.videoSemanticSegmentationEnabled = source.videoSemanticSegmentationEnabled === true;
+        normalized.videoSemanticSegmentationService = typeof source.videoSemanticSegmentationService === 'string' ? source.videoSemanticSegmentationService.trim().slice(0, 128) : '';
+        normalized.videoSemanticSegmentationModel = typeof source.videoSemanticSegmentationModel === 'string' ? source.videoSemanticSegmentationModel.trim().slice(0, 200) : '';
+    }
     normalized.videoPreferHumanSubtitles = typeof source.videoPreferHumanSubtitles === 'boolean' ? source.videoPreferHumanSubtitles : true;
     // 缺失或非法选择统一使用质量默认；明确保存的 Tiny/Base/Small 继续保留。
     if (normalized.videoLocalModel !== 'tiny' && normalized.videoLocalModel !== 'base' && normalized.videoLocalModel !== 'small') {

@@ -449,6 +449,13 @@ describe('userscript bundled library notices', () => {
         expect(bundledLibraryNotices([`\0${ids[0]}`, resolve(root, 'src/app/content/runtime.ts')])).toBe('');
     });
 
+    it('counts the same SDK attribution for native paths and Vite module IDs without bundling the SDK', () => {
+        const http = resolve(process.cwd(), 'src/providers/translation/ai-sdk/openai-http.ts');
+        const notice = bundledLibraryNotices([http.replaceAll('\\', '/')]);
+        const manifest = JSON.parse(readFileSync(resolve(process.cwd(), 'node_modules/ai/package.json'), 'utf8'));
+        expect(notice).toContain(`ai ${manifest.version} — ${manifest.license}`);
+        expect(notice).toBe(bundledLibraryNotices([http]));
+    });
     it('does not merge copyright or internal whitespace differences and keeps each first-seen group intact', () => {
         const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-library-notices-'));
         const permission = 'Permission is hereby granted, free of charge.\nTHE SOFTWARE IS PROVIDED "AS IS".';
@@ -1072,6 +1079,14 @@ describe('userscript browser shim injection', () => {
             expect(committed).toBe(readFileSync(resolve(process.cwd(), path), 'utf8'));
         }
     });
+    it('unwraps the production content entry without requiring a WXT global in a userscript manager', () => {
+        const plugin = (userscriptConfig as {plugins: any[]}).plugins.find(item => item.name === 'unwrap-wxt-entrypoints');
+        const id = resolve(process.cwd(), 'entrypoints/content.ts').replaceAll('\\', '/');
+        const source = readFileSync(id, 'utf8');
+        expect(source).toContain('defineContentScript(');
+        expect(plugin.transform(source, id)).not.toContain('defineContentScript(');
+        expect(plugin.transform(source, `${id}?raw`)).toBeNull();
+    });
     it('keeps normal Chinese catalog compression synchronous and does not invoke standalone compression',()=>{
         const compress=vi.fn(async()=>{throw Error('standalone compressor must not run');});
         const plugin=createUserscriptCatalogCompressionPlugin(compress) as unknown as {resolveId:(source:string,importer:string)=>string;load:(id:string)=>string};
@@ -1083,8 +1098,10 @@ describe('userscript browser shim injection', () => {
             resolveId: (source: string, importer: string) => string | null;
             load: (id: string) => string | null;
         };
-        const id = plugin.resolveId('./messages/zh-CN', resolve(process.cwd(), 'src/core/i18n/index.ts'));
+        const importer = resolve(process.cwd(), 'src/core/i18n/index.ts');
+        const id = plugin.resolveId('./messages/zh-CN', importer.replaceAll('\\', '/'));
         expect(id).toBeTruthy();
+        expect(id).toBe(plugin.resolveId('./messages/zh-CN', importer));
         const moduleSource = plugin.load(id!);
         const base64 = moduleSource?.match(/atob\("([A-Za-z0-9+/=]+)"\)/u)?.[1];
         expect(base64).toBeTruthy();
@@ -1095,6 +1112,8 @@ describe('userscript browser shim injection', () => {
         const embedded = Object.fromEntries(Object.entries(zhCNMessages).filter(([key]) => !(key.startsWith('document.') || key.startsWith('translationStats.'))));
         expect(Object.keys(embedded)).toHaveLength(Object.keys(zhCNMessages).length - readerOnly.length);
         expect(restored).toEqual(embedded);
+        expect(extensionChinese).toHaveProperty(['video.learning.segmentationTitle']);
+        expect(restored).not.toHaveProperty(['video.learning.segmentationTitle']);
         vi.stubGlobal('pako', {ungzip});
         try {
             expect(JSON.parse(inflateWithPako(new Uint8Array(Buffer.from(base64!, 'base64'))))).toEqual(embedded);

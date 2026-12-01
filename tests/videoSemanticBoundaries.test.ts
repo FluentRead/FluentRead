@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {createSemanticDocument} from '@/src/features/video-subtitle/semanticSegmentation';
 import {parseSemanticBoundaryResponse, refineSemanticDocument} from '@/src/features/video-subtitle/semanticBoundaries';
 import {buildSemanticLearningTimeline, semanticSourceKey} from '@/src/features/video-subtitle/content/semanticLearningTimeline';
@@ -27,6 +27,15 @@ describe('AI boundaries are suggestions over the existing local candidates', () 
   it('does not treat a required final ID as proof that a trailing fragment is a complete sentence', () => {
     expect(refineSemanticDocument(createSemanticDocument([cue('one two')]), {boundaries: ['b4', 'b7']}).map(unit => unit.complete)).toEqual([true, false]);
     expect(refineSemanticDocument(createSemanticDocument([cue(''), cue('')]), {boundaries: ['b1']})).toEqual([]);
+  });
+  it('leaves extension-only preferences opaque in a userscript backup and never adds them to script defaults', () => {
+    vi.stubEnv('BROWSER', 'userscript');
+    try {
+      const prefs = {videoSemanticSegmentationEnabled: true, videoSemanticSegmentationService: ' openai ', videoSemanticSegmentationModel: ' model '};
+      const defaults = normalizeConfig({});
+      for (const key of Object.keys(prefs)) expect(defaults).not.toHaveProperty(key);
+      expect(normalizeConfig(prefs)).toMatchObject(prefs);
+    } finally {vi.unstubAllEnvs();}
   });
   it('normalizes explicit settings and never opts an upgraded or malformed profile in', () => {
     expect(normalizeConfig({videoSemanticSegmentationEnabled: 'true', videoSemanticSegmentationService: 3})).toMatchObject({videoSemanticSegmentationEnabled: false, videoSemanticSegmentationService: '', videoSemanticSegmentationModel: ''});

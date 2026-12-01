@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useData, withBase } from 'vitepress'
 
 const props = defineProps<{ en?: boolean; languageLink: string }>()
 const data = useData()
 const fallbackDark = ref(false)
+const mounted = ref(false)
+
+onMounted(() => {
+  mounted.value = true
+})
+
 const darkRef = computed({
   get: () => Boolean(data?.isDark?.value ?? fallbackDark.value),
   set: (value: boolean) => {
@@ -17,10 +23,7 @@ function toggleAppearance() {
   darkRef.value = !darkRef.value
 }
 
-const themeToggleLabel = computed(() => {
-  if (props.en) return darkRef.value ? 'Switch to light theme' : 'Switch to dark theme'
-  return darkRef.value ? '切换为浅色主题' : '切换为深色主题'
-})
+const themeToggleLabel = computed(() => (props.en ? 'Dark mode' : '深色模式'))
 </script>
 <template>
   <a class="bv-home-skip" href="#VPContent">{{ en ? 'Skip to content' : '跳到正文' }}</a>
@@ -55,15 +58,15 @@ const themeToggleLabel = computed(() => {
           class="bv-theme-toggle"
           data-testid="landing-theme-toggle"
           :aria-label="themeToggleLabel"
-          :aria-pressed="darkRef"
+          :aria-pressed="mounted ? darkRef : undefined"
           :title="themeToggleLabel"
           @click="toggleAppearance"
         >
-          <svg v-if="darkRef" viewBox="0 0 24 24" aria-hidden="true" class="bv-theme-icon">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="bv-theme-icon bv-theme-icon-sun">
             <circle cx="12" cy="12" r="4" />
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
           </svg>
-          <svg v-else viewBox="0 0 24 24" aria-hidden="true" class="bv-theme-icon">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="bv-theme-icon bv-theme-icon-moon">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
           </svg>
         </button>

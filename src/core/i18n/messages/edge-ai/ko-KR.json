@@ -53,5 +53,7 @@
   "edgeAi.error.loadFailed": "온디바이스 AI 리소스 허브 상태를 불러오지 못했습니다.",
   "edgeAi.error.actionFailed": "모델 작업을 완료하지 못했습니다. 다시 시도해 주세요.",
   "edgeAi.error.probeFailed": "미러 속도 측정에 실패했습니다. 네트워크 연결을 확인하세요.",
-  "edgeAi.userscriptUnavailable": "유저스크립트 환경에서는 온디바이스 AI 리소스 허브를 사용할 수 없습니다."
+  "edgeAi.userscriptUnavailable": "유저스크립트 환경에서는 온디바이스 AI 리소스 허브를 사용할 수 없습니다.",
+  "edgeAi.status.cancelled": "모델 다운로드를 취소했습니다.",
+  "edgeAi.retry": "다시 시도"
 }

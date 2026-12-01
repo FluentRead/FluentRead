@@ -591,6 +591,9 @@ const ecosystemLayers = computed(() => [
 .ap-style-blur:focus {
   filter: none;
 }
+.ap-style-blur:active {
+  transform: scale(0.985);
+}
 .ap-desc {
   margin-top: 10px !important;
   padding-top: 10px;
@@ -608,6 +611,16 @@ const ecosystemLayers = computed(() => [
   }
   .kb-desc {
     text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eco-layer,
+  .ap-trans {
+    transition: none;
+  }
+  .ap-style-blur:active {
+    transform: none;
   }
 }
 </style>

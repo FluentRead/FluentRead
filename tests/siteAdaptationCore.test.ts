@@ -6,7 +6,7 @@ import {extractTranslationText, extractTranslationTextFromNodes} from '@/src/cor
 import {compileSiteRulePack, composeSiteAdapters, getSiteAdapterAttributeFilter, getSiteRuleObservedAttributes, resolveSiteRule} from '@/src/core/site-adaptation/compiler';
 import {normalizeSiteAdaptationSettings, parseSiteRulePack, SITE_RULE_LIMITS, validateSelectors} from '@/src/core/site-adaptation/schema';
 import type {SiteRule, SiteRulePack} from '@/src/core/site-adaptation/types';
-import {asHTMLElement, createMutationRescanSelector, createTranslationMutationObserverOptions} from '@/src/features/full-page-translation/content/mutationObservation';
+import {createBudgetedScopeChecks, createScopeRevalidationRegistry, asHTMLElement, createMutationRescanSelector, createTranslationMutationObserverOptions} from '@/src/features/full-page-translation/content/mutationObservation';
 import {applyTranslationsToSnapshot, createTranslationSourceSnapshot} from '@/src/core/translation/serialization';
 import {builtinSiteRulePack} from '@/src/core/site-adaptation/catalog';
 import {collectLiveTranslationTextSlots} from '@/src/core/translation/serialization';
@@ -1355,5 +1355,53 @@ describe('application shell policy capability boundaries', () => {
         const manual = core.resolve(post);
         expect(manual).toMatchObject({element: post, allowTopLevelApplicationShell: true});
         expect(manual?.applicationShellPolicyId).toBeUndefined();
+    });
+});
+
+// 关系影响范围与属性依赖必须分离，菜单展示属性不能升级为整页正文复验。
+describe('关系选择器属性依赖与影响范围分离', () => {
+    // 旧适配器没有新增元数据，命令式适配器显式 null，两者均不得漏掉真实依赖。
+    it('兼容旧适配器并保留命令式保护器的全部属性', () => {
+        const [adapter] = compileSiteRulePack(pack([rule({content: [{css: ['p[data-ready]']}]})]));
+        expect(getSiteAdapterAttributeFilter([{...adapter, attributeDependencies: undefined}], [], true)).toEqual(adapter.observedAttributes);
+        expect(getSiteAdapterAttributeFilter([{...adapter, attributeDependencies: null}], [], true)).toBeNull();
+        const composed = composeSiteAdapters(builtinSiteRulePack, normalizeSiteAdaptationSettings(undefined));
+        expect(composed.find(item => item.id === 'x')!.attributeDependencies).toBeNull();
+    });
+    it('has 嵌套选择器穷举依赖但仍保留非局部范围标志', () => {
+        const [adapter] = compileSiteRulePack(pack([rule({content: [{css: ['main:has([data-ready="yes"]):not(:has(.blocked)) p']}]})]));
+        expect(adapter.observedAttributes).toBeNull();
+        expect(adapter.attributeDependencies).toEqual(['id', 'class', 'data-ready']);
+    });
+    it('未知伪类和转义仍回退全属性依赖', () => {
+        for (const css of ['main:has(:checked) p', 'p[data\\-ready]']) {
+            const [adapter] = compileSiteRulePack(pack([rule({content: [{css: [css]}]})]));
+            expect(adapter.attributeDependencies).toBeNull();
+        }
+    });
+});
+
+// 预算队列只处理资格检查，不依赖具体网站、菜单名称或浏览器计时器。
+describe('结构资格复验预算队列', () => {
+    it('重叠变更合并，分片后继续完成，取消与失活均阻止迟到回调', () => {
+        let active = true, clock = 0, next = 0;
+        const callbacks = new Map<number, () => void>();
+        const seen: number[] = [];
+        const cleared: number[] = [];
+        const ports = {active: () => active, now: () => clock,
+            withBatch: (run: (check: (target: number) => void) => void) => run(target => {seen.push(target);clock += 8;}),
+            schedule: (run: () => void) => {callbacks.set(++next,run);return next;}, clear: (id: number) => {cleared.push(id);}};
+        const queue = createBudgetedScopeChecks(ports);
+        queue.enqueue([1,2]); queue.enqueue([2,3]);
+        expect(seen).toEqual([1]); callbacks.get(1)!(); callbacks.get(2)!();
+        expect(seen).toEqual([1,2,3]);
+        queue.cancel();queue.enqueue([4]);expect(seen).toEqual([1,2,3]);
+        const second = createBudgetedScopeChecks(ports);second.enqueue([4,5]);second.cancel();callbacks.get(3)!();
+        expect(cleared).toEqual([3]);expect(seen).toEqual([1,2,3,4]);
+        const third = createBudgetedScopeChecks(ports);third.enqueue([6,7]);active=false;callbacks.get(4)!();third.enqueue([8]);
+        expect(seen).toEqual([1,2,3,4,6]);third.cancel();
+        const registry = createScopeRevalidationRegistry<object,number>(()=>ports), session={};registry.cancel(session);
+        active=true;registry.enqueue(session,[9]);registry.enqueue(session,[10]);registry.cancel(session);
+        expect(seen.slice(-2)).toEqual([9,10]);
     });
 });

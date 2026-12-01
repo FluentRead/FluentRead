@@ -470,6 +470,11 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('content-scripts/chunks/videoSubtitleFrame.esm.js');
         expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('__fluentReadBoot');
         expect(Object.keys(bundle).filter((name) => name.startsWith('assets/cs-'))).toEqual([]);
+        // CSS 已合并到各入口的 Shadow UI 样式；Vite 不得再生成被删除资产的预加载地址。
+        expect(plugin.generateBundle.order).toBe('pre');
+        for (const item of Object.values(bundle)) {
+            if (item.type === 'chunk') expect(item.viteMetadata.importedCss.size).toBe(0);
+        }
 
         expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {}))
             .toThrow(/ESM 入口缺失/u);

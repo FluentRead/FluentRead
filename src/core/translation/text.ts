@@ -40,6 +40,21 @@ export function normalizeTranslationText(value: string): string {
     return value.replace(/[\s\u3000]+/gu, ' ').trim();
 }
 
+/** 资格复验读取经调用方核验的原文投影；普通发现仍读取真实宿主文字。 */
+export function readTranslationTextNode(node: Text, options?: TranslationTextProtectionOptions): string {
+    return options?.sourceTextValues?.get(node) ?? node.nodeValue ?? '';
+}
+
+/** 原位翻译后的标签形态以原文判断，新增或替换的宿主节点仍按真实文字参与。 */
+export function readTranslationElementText(element: Element, options?: TranslationTextProtectionOptions): string {
+    if (!options?.sourceTextValues) return element.textContent!;
+    const walker = element.ownerDocument.createTreeWalker(element, 4);
+    const parts: string[] = [];
+    let node: Node | null;
+    while ((node = walker.nextNode())) parts.push(readTranslationTextNode(node as Text, options));
+    return parts.join('');
+}
+
 function matchesIdentifierPatterns(text: string): boolean {
     return identifierPatterns.some((pattern) => pattern.test(text));
 }
@@ -84,7 +99,7 @@ export function isTranslationTextNodeProtected(
     protectionCache = createTranslationTextProtectionCache(),
 ): boolean {
     const parent = node.parentElement;
-    if (!parent || isUnpreparedManpageText(node) || isNonTranslatableLiveData(node.nodeValue ?? '')) return true;
+    if (!parent || isUnpreparedManpageText(node) || isNonTranslatableLiveData(readTranslationTextNode(node, protectionOptions))) return true;
     // 同一次同步提取中的文本节点共享祖先；调用方传入缓存时只在相同判定参数下复用。
     return isTranslationTextElementProtected(
         parent,
@@ -181,7 +196,7 @@ function collectReadableText(
     let previousRoot: Node | undefined;
     const append = (node: Text, root: Node): void => {
         if (!languageContext) {
-            const value = normalizeTranslationText(node.nodeValue ?? '');
+            const value = normalizeTranslationText(readTranslationTextNode(node, protectionOptions));
             if (value) parts.push(value);
             return;
         }
@@ -206,7 +221,7 @@ function collectReadableText(
                 return;
             }
         }
-        let value = node.nodeValue ?? '';
+        let value = readTranslationTextNode(node, protectionOptions);
         if (/[\r\n]/u.test(value)) {
             const whiteSpace = readComputedStyle(node.parentElement!)?.whiteSpace;
             if (whiteSpace && !/^(?:pre|break-spaces)/u.test(whiteSpace)) value = value.replace(/\r\n?|\n/gu, ' ');
@@ -324,7 +339,7 @@ const liveDataInlineTags = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite'
     'label', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u', 'wbr']);
 
 /** 有界读取同行内展示值；跳过禁译后代，不跨段落把数值和普通单位拼成时长。 */
-function isLiveDataDisplay(element: Element, isProtected: (element: Element) => boolean): boolean {
+function isLiveDataDisplay(element: Element, isProtected: (element: Element) => boolean, options?: TranslationTextProtectionOptions): boolean {
     const stack: Node[] = [element];
     let text = '';
     let visited = 0;
@@ -332,7 +347,7 @@ function isLiveDataDisplay(element: Element, isProtected: (element: Element) => 
         const node = stack.pop()!;
         visited += 1;
         if (node.nodeType === 3) {
-            const value = node.nodeValue ?? '';
+            const value = readTranslationTextNode(node as Text, options);
             if (text.length + value.length > 128) return false;
             text += value;
         } else {
@@ -397,7 +412,7 @@ export function isTranslationTextElementProtected(
         protectedByAncestor = protectedByAncestor ||
             depth > maxComposedAncestorDepth ||
             isProtected(item) ||
-            isLiveDataDisplay(item, isProtected) ||
+            isLiveDataDisplay(item, isProtected, protectionOptions) ||
             shouldStayOriginal?.(item) === true;
         protectionCache.set(item, {depth, protected: protectedByAncestor});
     }
@@ -456,7 +471,7 @@ export function hasMeaningfulTranslationTextInNodes(
             if (!textNode.parentElement || isUnpreparedManpageText(textNode) || elementIsProtected(textNode.parentElement)) continue;
             textNodes += 1;
             const remaining = discoveryCharacterBudget - characters;
-            const value = normalizeTranslationText((textNode.nodeValue ?? '').slice(0, remaining));
+            const value = normalizeTranslationText(readTranslationTextNode(textNode, protectionOptions).slice(0, remaining));
             if (!value || isNonTranslatableLiveData(value)) continue;
             parts.push(value);
             characters += value.length;

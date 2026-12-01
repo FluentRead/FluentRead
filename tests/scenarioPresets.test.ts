@@ -601,4 +601,59 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
         await inFlightFail;
         expect(elMessageError).not.toHaveBeenCalled();
     });
+
+    it('撤销支持深克隆恢复 developer excludedTags 与 academic informationHighlight，并保护撤销失败与失活边界', async () => {
+        const config = Vue.reactive(new Config());
+        config.excludedTags = ['svg'];
+        config.hotkey = 'none';
+        config.sectionTranslationHotkeyEnabled = false;
+        config.display = 0;
+        config.glossaryEnabled = false;
+        config.bilingualSentenceHighlightEnabled = false;
+        config.enableAIContext = false;
+        config.informationHighlight = {...config.informationHighlight, enabled: false};
+
+        let shouldFail = false;
+        const applyPatch = vi.fn(async (patch: Partial<Config>) => {
+            if (shouldFail) throw new Error('undo failed');
+            Object.assign(config, patch);
+        });
+        const reactiveProps = await mountComponent({config, applyPatch});
+
+        // developer: excludedTags 数组深克隆恢复
+        await events.get(document.querySelector('[data-scenario-apply="developer"]')!)?.onClick();
+        await settle();
+        expect(config.excludedTags).toContain('code');
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(config.excludedTags).toEqual(['svg']);
+        expect(config.hotkey).toBe('none');
+
+        // academic: informationHighlight 嵌套对象深克隆恢复，先测撤销失败再测失活保护后成功撤销
+        await events.get(document.querySelector('[data-scenario-apply="academic"]')!)?.onClick();
+        await settle();
+        expect(config.informationHighlight.enabled).toBe(true);
+
+        shouldFail = true;
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(elMessageError).toHaveBeenCalledWith('scenarioPresets.settings.saveFailed');
+        expect(document.querySelector('[data-testid="scenario-presets-undo"]')).not.toBeNull();
+
+        shouldFail = false;
+        reactiveProps.active = false;
+        await settle();
+        const callsBeforeInactive = applyPatch.mock.calls.length;
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(applyPatch).toHaveBeenCalledTimes(callsBeforeInactive);
+
+        reactiveProps.active = true;
+        await settle();
+        await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
+        await settle();
+        expect(config.informationHighlight.enabled).toBe(false);
+        expect(config.glossaryEnabled).toBe(false);
+        expect(document.querySelector('[data-testid="scenario-presets-undo"]')).toBeNull();
+    });
 });

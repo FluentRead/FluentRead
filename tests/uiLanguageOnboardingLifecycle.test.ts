@@ -382,4 +382,20 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     invalidate('unmount');rejectLate(new Error('late error'));await pendingFail;await settle()
     expect(state.errorMessage).toBe('')
   })
+  it('进入场景步骤后若排队焦点执行前已开始提交，不再抢占焦点', async () => {
+    const {Config} = await import('@/src/core/config/model')
+    const currentConfig = new Config()
+    await mount({initialLanguage: 'en-US', enableScenarioStep: true, currentConfig})
+    const pending = confirmAction()()
+    requests[0].gate.resolve()
+    await pending
+    // post-flush watcher 已排队 focusFirstScenario 的 nextTick；在焦点生效前立即触发跳过提交
+    await Vue.nextTick()
+    focus.mockClear()
+    const skipPending = state.finishScenario(false)
+    await skipPending
+    await settle()
+    expect(focus).not.toHaveBeenCalled()
+    expect(confirmed).toHaveBeenCalledWith('en-US')
+  })
 })

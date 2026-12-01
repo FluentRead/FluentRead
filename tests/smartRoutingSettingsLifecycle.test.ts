@@ -301,6 +301,18 @@ describe('SmartRoutingSettings Vue lifecycle and live preview', () => {
             expect(root.querySelector('[data-testid="smart-routing-threshold-hint"]')?.textContent)
                 .toContain('smartRouting.thresholdClamped');
 
+            // Outer [80, 4000] bounds clamping must NOT show the 20-char gap clamp hint
+            events.get(simpleInput)?.onChange?.(40);
+            await settle();
+            events.get(complexInput)?.onChange?.(50);
+            await settle();
+            expect(config.smartRouting.complexMinChars).toBe(80);
+            expect(root.querySelector('[data-testid="smart-routing-threshold-hint"]')).toBeNull();
+            events.get(complexInput)?.onChange?.(5000);
+            await settle();
+            expect(config.smartRouting.complexMinChars).toBe(4000);
+            expect(root.querySelector('[data-testid="smart-routing-threshold-hint"]')).toBeNull();
+
             // Reset thresholds restores 120/360 and clears clamp hint
             events.get(root.querySelector('[data-testid="smart-routing-thresholds-reset"]')!)?.onClick?.();
             await settle();

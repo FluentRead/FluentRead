@@ -1052,7 +1052,7 @@
   transition: transform 0.25s;
 }
 .gv-toggle.enabled {
-  background: var(--fr-docs-brand);
+  background: var(--fr-docs-brand-action);
 }
 .gv-toggle.enabled:before {
   transform: translateX(13px);

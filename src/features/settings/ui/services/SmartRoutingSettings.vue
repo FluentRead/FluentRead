@@ -507,8 +507,9 @@ function updateSimpleMaxChars(value: number | undefined): void {
 
 function updateComplexMinChars(value: number | undefined): void {
   if (value === undefined) return;
+  const gapFloor = routing.value.simpleMaxChars + MIN_SMART_ROUTING_TIER_GAP_CHARS;
   const next = updateRouting({complexMinChars: value});
-  thresholdClampHint.value = next.complexMinChars !== Math.round(value)
+  thresholdClampHint.value = Math.round(value) < gapFloor && next.complexMinChars === gapFloor
     ? t('smartRouting.thresholdClamped', {
         gap: MIN_SMART_ROUTING_TIER_GAP_CHARS,
         simpleMax: next.simpleMaxChars,

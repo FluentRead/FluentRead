@@ -94,6 +94,7 @@
             :model-value="preferenceDraft"
             :options="mirrorPreferenceOptions"
             :label="t('edgeAi.mirror.preference')"
+            :disabled="busy"
             @update:model-value="onPreferenceInput($event as EdgeMirrorSourcePreference)"
           />
           <label class="edge-custom-mirror">
@@ -261,7 +262,7 @@
                     v-if="item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item)"
                     size="small"
                     :data-action="`remove:${item.id}`"
-                    :disabled="busy || isItemBusy(item)"
+                    :disabled="busy || isItemBusy(item) || item.phase === 'removing'"
                     @click="triggerAction(item, 'remove')"
                   >
                     {{ t('edgeAi.action.remove') }}
@@ -317,10 +318,13 @@ const errorKey = ref('');
 const statusText = ref('');
 const preferenceDraft = ref<EdgeMirrorSourcePreference>('auto');
 const customMirrorDraft = ref('');
-const cancellingIds = new Set<string>();
+const stoppingActions = new Map<string, 'cancel' | 'pause'>();
+const prepareSeq = new Map<string, number>();
 let preferenceDirty = false;
 let customMirrorDirty = false;
 let lastSnapshotAt = 0;
+let snapshotEpoch = 0;
+let pollInFlight = false;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let clearConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -455,7 +459,7 @@ function isItemTransferring(item: EdgeModelInventoryItem): boolean {
 const hasActiveTransfers = computed(() => Boolean(snapshot.value?.items.some(isItemTransferring)));
 
 const idleRemovableCount = computed(() => snapshot.value!.items.filter(
-  item => item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item),
+  item => item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item) && item.phase !== 'removing',
 ).length);
 
 function effectivePhase(item: EdgeModelInventoryItem): EdgeModelPhase {
@@ -507,6 +511,7 @@ function stopClearConfirmTimer(): void {
 }
 
 function resetClearConfirm(): void {
+  if (clearing.value) return;
   stopClearConfirmTimer();
   confirmingClear.value = false;
 }
@@ -532,7 +537,7 @@ function applySnapshot(next: EdgeResourceHubSnapshot, syncDrafts: boolean): void
 
 function schedulePolling(): void {
   stopPolling();
-  if (!hasActiveTransfers.value) return;
+  if (!actionContext.active.value || !hasActiveTransfers.value || pollInFlight) return;
   pollTimer = setTimeout(() => {
     pollTimer = null;
     void pollSnapshot();
@@ -541,19 +546,22 @@ function schedulePolling(): void {
 
 async function pollSnapshot(): Promise<void> {
   const owns = actionContext.capture();
+  const epoch = snapshotEpoch;
+  pollInFlight = true;
   try {
     const response = await browser.runtime.sendMessage({
       type: EDGE_AI_HUB_SNAPSHOT_MESSAGE,
       forceHardwareRefresh: false,
     }) as {success?: boolean; snapshot?: EdgeResourceHubSnapshot};
-    if (!owns()) return;
+    if (!owns() || epoch !== snapshotEpoch) return;
     if (response?.success && response.snapshot) {
       applySnapshot(response.snapshot, false);
     }
   } catch {
     // 静默轮询异常不弹出错误横幅，保留当前快照并等待下一次轮询。
   } finally {
-    if (owns()) schedulePolling();
+    pollInFlight = false;
+    schedulePolling();
   }
 }
 
@@ -563,11 +571,14 @@ async function runHubRequest<TResponse extends {success?: boolean; snapshot?: Ed
   errorMessageKey: string;
   clearStatus?: boolean;
   syncDrafts?: boolean;
+  isCurrent?: () => boolean;
   onSuccess?: (response: TResponse) => void;
   onError?: () => boolean;
   onFinally?: () => void;
 }): Promise<void> {
-  const owns = actionContext.capture();
+  const ownsContext = actionContext.capture();
+  const owns = () => ownsContext() && (options.isCurrent ? options.isCurrent() : true);
+  snapshotEpoch += 1;
   options.setBusy(true);
   errorKey.value = '';
   if (options.clearStatus) statusText.value = '';
@@ -583,8 +594,10 @@ async function runHubRequest<TResponse extends {success?: boolean; snapshot?: Ed
   } catch {
     if (owns() && !options.onError?.()) errorKey.value = options.errorMessageKey;
   } finally {
-    options.onFinally?.();
-    if (owns()) options.setBusy(false);
+    if (owns()) {
+      options.onFinally?.();
+      options.setBusy(false);
+    }
   }
 }
 
@@ -611,17 +624,25 @@ async function runMirrorProbe(): Promise<void> {
 }
 
 async function triggerAction(item: EdgeModelInventoryItem, action: EdgeDownloadAction): Promise<void> {
-  const tracker = action === 'prepare' ? preparingIds : busyItemIds;
-  if (action === 'prepare') cancellingIds.delete(item.id);
-  if (action === 'cancel') cancellingIds.add(item.id);
+  const isPrepare = action === 'prepare';
+  const tracker = isPrepare ? preparingIds : busyItemIds;
+  let seq = 0;
+  if (isPrepare) {
+    seq = (prepareSeq.get(item.id) ?? 0) + 1;
+    prepareSeq.set(item.id, seq);
+    stoppingActions.delete(item.id);
+  } else if (action === 'cancel' || action === 'pause') {
+    stoppingActions.set(item.id, action);
+  }
   await runHubRequest({
     setBusy: (active) => { updateItemSet(tracker, item.id, active); },
+    isCurrent: isPrepare ? () => prepareSeq.get(item.id) === seq : undefined,
     payload: {
       type: EDGE_AI_DOWNLOAD_ACTION_MESSAGE,
       engine: item.engine,
       modelId: item.modelId,
       action,
-      ...(action === 'prepare' ? {
+      ...(isPrepare ? {
         preference: preferenceDraft.value,
         customMirrorUrl: normalizeCustomMirrorUrl(customMirrorDraft.value) ?? '',
       } : {}),
@@ -629,30 +650,41 @@ async function triggerAction(item: EdgeModelInventoryItem, action: EdgeDownloadA
     errorMessageKey: 'edgeAi.error.actionFailed',
     clearStatus: true,
     onSuccess: () => {
-      if (action === 'cancel') statusText.value = t('edgeAi.status.cancelled');
+      if (isPrepare) {
+        preferenceDirty = false;
+        if (customMirrorValid.value) customMirrorDirty = false;
+      } else if (action === 'cancel' || action === 'pause') {
+        updateItemSet(preparingIds, item.id, false);
+        if (action === 'cancel') statusText.value = t('edgeAi.status.cancelled');
+      }
     },
     onError: () => {
-      if (action === 'prepare' && cancellingIds.has(item.id)) {
-        statusText.value = t('edgeAi.status.cancelled');
-        return true;
+      if (isPrepare) {
+        const stoppedBy = stoppingActions.get(item.id);
+        if (stoppedBy) {
+          if (stoppedBy === 'cancel') statusText.value = t('edgeAi.status.cancelled');
+          return true;
+        }
+      } else if (action === 'cancel' || action === 'pause') {
+        stoppingActions.delete(item.id);
       }
-      if (action === 'cancel') cancellingIds.delete(item.id);
       return false;
     },
     onFinally: () => {
-      if (action === 'prepare') cancellingIds.delete(item.id);
+      if (isPrepare) stoppingActions.delete(item.id);
     },
   });
 }
 
 async function confirmClearIdle(): Promise<void> {
+  stopClearConfirmTimer();
   await runHubRequest<{success?: boolean; removed?: string[]; skipped?: string[]; snapshot?: EdgeResourceHubSnapshot}>({
     setBusy: (active) => { clearing.value = active; },
     payload: {type: EDGE_AI_CLEAR_ALL_MESSAGE},
     errorMessageKey: 'edgeAi.error.actionFailed',
     clearStatus: true,
     onSuccess: (response) => {
-      resetClearConfirm();
+      confirmingClear.value = false;
       statusText.value = t('edgeAi.storage.clearDone', {
         removed: response.removed?.length ?? 0,
         skipped: response.skipped?.length ?? 0,
@@ -661,9 +693,8 @@ async function confirmClearIdle(): Promise<void> {
   });
 }
 
-watch([actionContext.active, hasActiveTransfers], ([active]) => {
-  if (active) schedulePolling();
-  else stopPolling();
+watch([actionContext.active, hasActiveTransfers], () => {
+  schedulePolling();
 }, {flush: 'post'});
 
 watch(actionContext.active, (active) => {
@@ -672,12 +703,14 @@ watch(actionContext.active, (active) => {
     if (!isFresh) void loadSnapshot(false);
     return;
   }
+  snapshotEpoch += 1;
   stopPolling();
-  resetClearConfirm();
-  cancellingIds.clear();
+  stoppingActions.clear();
+  prepareSeq.clear();
   loading.value = false;
   probing.value = false;
   clearing.value = false;
+  resetClearConfirm();
   preparingIds.value = new Set();
   busyItemIds.value = new Set();
 }, {flush: 'sync'});

@@ -11,6 +11,7 @@ import selfHelpText from './self-help/ko-KR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -611,6 +612,7 @@ export const koKRMessages = {
     ...privacyProtectionMessages["ko-KR"],
     ...selectionDictionaryMessages["ko-KR"],
     ...dictionaryWorkspaceMessages["ko-KR"],
+    ...readingMemoryMessages["ko-KR"],
     ...modelThinkingMessages["ko-KR"],
     ...videoSubtitleShortcutMessages["ko-KR"],
     ...sectionTranslationRulesKoreanMessages,

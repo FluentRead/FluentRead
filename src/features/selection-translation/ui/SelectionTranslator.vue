@@ -354,7 +354,12 @@ const props = defineProps<{
     acceptsRange: (range: Range) => boolean;
     extractText?: (range: Range, nativeText: string) => string;
     normalizeText?: (text: string) => string;
-    context?: (range: Range, text: string, limit: number) => {text: string; title: string; sourceUrl: string};
+    context?: (range: Range, text: string, limit: number) => {
+      text: string;
+      title: string;
+      sourceUrl: string;
+      document?: {fingerprint: string; page?: number; section?: string};
+    };
     captureReading?: (range: Range, text: string, limit: number) => ReadingSelection;
     captureMaterial?: (range: Range, quote: string) => ReturnType<typeof captureMaterialSelection>;
     markSelection?: (range: Range, kind: 'highlight' | 'underline') => boolean;
@@ -1759,7 +1764,16 @@ async function saveVocabularyEntry(event: MouseEvent): Promise<void> {
   const requestToken = vocabularySaveGate.begin();
   const materialSelection = snapshot.value ? captureMaterialSafely(snapshot.value.range, contentRequest.text) : undefined;
   try {
-    const context = {text: selectionContextText(), sourceUrl: pageSourceUrl(), pageTitle: selectionPageTitle(), capturedAt: Date.now()};
+    const adapterDocument = props.selectionAdapter?.context && snapshot.value
+      ? props.selectionAdapter.context(snapshot.value.range, selectedText.value, 0).document
+      : undefined;
+    const context = {
+      text: selectionContextText(),
+      sourceUrl: pageSourceUrl(),
+      pageTitle: selectionPageTitle(),
+      ...(adapterDocument ? {document: adapterDocument} : {}),
+      capturedAt: Date.now(),
+    };
     const materialOperation = await beginMaterialCapture(materialSelection, isPrivateContext);
     if (!vocabularySaveGate.isCurrent(requestToken) || !isContentRequestCurrent(contentRequest)) return;
     const response = await browser.runtime.sendMessage({

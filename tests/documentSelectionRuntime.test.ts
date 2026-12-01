@@ -135,6 +135,25 @@ describe('PDF source selection adapter', () => {
         Object.defineProperty(source, 'textContent', {get: () => '', configurable: true});
         expect(adapter.context(selected, 'Source', 500).text).toBe('');
     });
+
+    it('attaches structured document provenance from material fingerprint, page number, and section attributes', () => {
+        const {root} = dom(
+            '<section data-fluentread-material-fingerprint="fp-doc-1" data-page-number="5" data-fluentread-material-section="Methods">'
+            + '<div data-fluentread-pdf-text><span>Attention</span></div></section>'
+            + '<section data-fluentread-pdf-document-id="fp-doc-2" data-fluentread-material-page="0">'
+            + '<div data-fluentread-pdf-text><span>Decoder</span></div></section>',
+        );
+        const adapter = createPdfSelectionAdapter(root);
+        const spans = root.querySelectorAll('span');
+        expect(adapter.context(range(spans[0].firstChild!), 'Attention', 500).document).toEqual({
+            fingerprint: 'fp-doc-1',
+            page: 5,
+            section: 'Methods',
+        });
+        expect(adapter.context(range(spans[1].firstChild!), 'Decoder', 500).document).toEqual({
+            fingerprint: 'fp-doc-2',
+        });
+    });
 });
 
 function lifecycleFixture(source = true) {

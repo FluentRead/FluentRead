@@ -240,12 +240,13 @@ export function createVocabularyBookHandler(
                             throw new VocabularyBookHandlerError('invalid-input', '再次遇见尚未开启，或当前为无痕窗口');
                         }
                         if (message.action === 'reencounterList') {
+                            const now = Date.now();
                             const entries = await dependencies.vocabularyBook.list({order: 'recent'}) as VocabularyEntry[];
-                            return {success: true, data: entries.map(reencounterTerm)};
+                            return {success: true, data: entries.map(item => reencounterTerm(item, now))};
                         }
                         const entry = await dependencies.vocabularyBook.get(vocabularyEntryId(message.entryId)) as VocabularyEntry | null;
                         if (!entry) throw new VocabularyBookHandlerError('not-found', '这条表达已从收藏中删除');
-                        return {success: true, data: reencounterSnapshot(entry)};
+                        return {success: true, data: reencounterSnapshot(entry, Date.now())};
                     }
                     case 'list':
                         return {success: true, data: await dependencies.vocabularyBook.list(validateListOptions(message.options))};
@@ -272,12 +273,14 @@ export function createVocabularyBookHandler(
                         return {success: true, data: entry};
                     }
                     case 'review': {
+                        if (context.sender?.tab?.incognito === true) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
                         const entryId = vocabularyEntryId(message.entryId);
                         const result = await dependencies.vocabularyBook.review(entryId, validateReviewRating(message.rating));
                         notifyVocabularyBookChanged(dependencies, 'review', entryId);
                         return {success: true, data: result};
                     }
                     case 'setMastery': {
+                        if (context.sender?.tab?.incognito === true) throw new VocabularyBookHandlerError('invalid-input', '无痕窗口不修改学习收藏');
                         const entryId = vocabularyEntryId(message.entryId);
                         const result = await dependencies.vocabularyBook.setMastery(entryId);
                         notifyVocabularyBookChanged(dependencies, 'manual-mastered', entryId);

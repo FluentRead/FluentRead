@@ -615,7 +615,10 @@
       "tests/modelThinkingOptions.test.ts",
       "tests/xProtectedChrome.test.ts",
       "tests/areaOcrAssembly.test.ts",
-      "tests/interfaceSkinRandom.test.ts"
+      "tests/interfaceSkinRandom.test.ts",
+      "tests/readingMemory.test.ts",
+      "tests/reencounterInlineSrs.test.ts",
+      "tests/vocabularyExporters.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

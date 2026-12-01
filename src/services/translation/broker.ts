@@ -1,7 +1,7 @@
 /**
  * @file src/services/translation/broker.ts
  * 隐私防护：provider 前统一处理正文、上下文与提示词，逐槽校验后本地恢复；开启时跳过持久翻译缓存并隔离 pending 身份，失败不得降级发送明文。
- * 字幕参考：只向文档中的提示词 AI 传递有界 cue，独立于网页摘要开关并进入缓存身份；上下文异常回退会移除字幕参考并继续复验。
+ * 字幕参考：向文档及视频字幕中的提示词 AI 传递有界相邻 cue，独立于网页摘要开关并进入缓存身份；上下文异常回退会移除字幕参考并继续复验。
  * 漫画语境：启用 AI 上下文时先对不可信网页摘要与篇章证据转义保留协议标签，再仅为受信漫画请求追加独立漫画语境标记并参与缓存隔离，剥离原始布尔字段，异常回退时一并移除。
  * 用量控制：短参考直接复用；完整 AI 批次中的少数空槽或原文回显只恢复对应槽，整包回显仍触发原有降级。
  * 同图 Google：可信且启用原生合批的图片请求保留重复位置，以整组有序指纹隔离缓存；部分缺失重算完整邻文，逐条回退仍受原截止时间和取消所有权约束。
@@ -332,8 +332,8 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             message = withoutDocumentBatch as TranslationRequestMessage;
         }
         const glossaryContext = glossarySource?.context ?? message.glossaryContext ?? 'page';
-        // 字幕参考独立于网页摘要开关，只让提示词型 AI 消费真正的文档请求。
-        const subtitleContext = !imageInput && glossaryContext === 'document'
+        // 字幕参考独立于网页摘要开关，允许提示词型 AI 消费文档与视频字幕请求。
+        const subtitleContext = !imageInput && (glossaryContext === 'document' || glossaryContext === 'video')
             && isPromptBasedAI(current, selectedService, message.modelOverride) && typeof message.subtitleContext === 'string'
             ? message.subtitleContext.trim().slice(0, SUBTITLE_CONTEXT_LIMIT) : '';
         const selectedGlossaryIds = glossaryIds ?? (glossaryContext === 'document' ? current.documentGlossaryIds

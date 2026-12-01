@@ -6,6 +6,7 @@
  */
 import {createMaterialId, type CorrectionQuery} from '@/src/core/personal-corrections/public';
 import {personalCorrections} from '@/src/services/personal-corrections/public';
+import {commitConfirmedPageDiscourse} from '@/src/services/translation/context/pageDiscourse';
 import {config} from '@/src/services/config/store';
 import {buildWholeBlockTranslationSource, createTranslationSourceSnapshot, getCurrentTranslationCore, normalizeParagraphTranslationSource} from '@/src/core/translation/public';
 import {getTranslationOwnersForIndexedNode, getTranslationOwnersWithin, getTranslationState, setBilingualContent, restoreTranslation, subscribeTranslationStateChanges, type TranslationState} from './state';
@@ -20,6 +21,7 @@ export interface PersonalCorrectionSnapshot {
     translation?: string;
     baseline?: readonly string[];
     enableGeneration?: number;
+    discourseLanguageKey?: string;
 }
 export interface PersonalCorrectionPair extends CorrectionQuery {
     translation: string;
@@ -103,6 +105,9 @@ export function registerPersonalCorrectionResult(node: HTMLElement, state: Trans
         else content.removeAttribute('data-fr-personal-correction');
         setBilingualContent(node, content, state.bilingualReplay);
     }
+    if (snapshot.recordId && snapshot.translation && config.enableAIContext) {
+        commitConfirmedPageDiscourse(node, snapshot.query.source, snapshot.translation, snapshot.discourseLanguageKey);
+    }
 }
 
 function ownsPair(node: HTMLElement, state: TranslationState, snapshot: PersonalCorrectionSnapshot): boolean {
@@ -175,7 +180,11 @@ function applyCorrection(node: HTMLElement, state: TranslationState, snapshot: P
     const replay = state.bilingualReplay!;
     replay.translations = replay.sources.map((_, index) => index === 0 ? translation : '');
     replay.personalCorrectionId = recordId;
-    return withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
+    const applied = withFullPageViewportAnchor(() => refreshTranslationPresentation(node, state), [node]);
+    if (applied && recordId && config.enableAIContext) {
+        commitConfirmedPageDiscourse(node, snapshot.query.source, translation, snapshot.discourseLanguageKey);
+    }
+    return applied;
 }
 
 /** 语境或材料变化使旧个人结果立即失效；旧服务底稿也属于旧语境，此时恢复原文。 */

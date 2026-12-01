@@ -9,6 +9,7 @@ import {serializeTranslationError, TranslationRequestError} from '@/src/services
 import {createDiscourseContext, discourseContextLimits, type DiscourseBlock} from '@/src/services/translation/context/discourse';
 import type {DocumentSegment} from '@/src/features/document-translation/core/document';
 import {buildSubtitleContext, isTimedSubtitleCue} from '@/src/core/translation/subtitleContext';
+import {createDocumentMaterialId, type CorrectionQuery} from '@/src/core/personal-corrections/public';
 
 export interface DocumentTranslationProgress {
     completed: number;
@@ -118,6 +119,11 @@ export interface DocumentTranslationGateway {
     supportsBatch(service: string): boolean;
     /** AI 多段能力由组合根按服务和固定模型判断，feature 不读取全局 enableAIMultiSegment。 */
     supportsAIMultiSegment?(service: string, model?: string): boolean;
+    /** 在调用 provider 前批量查找个人校订；命中结果直接回填并作为用户确认证据，绝不写入公共翻译缓存。 */
+    lookupPersonalCorrections?(
+        queries: readonly CorrectionQuery[],
+        signal?: AbortSignal,
+    ): Promise<ReadonlyArray<{translation?: string} | undefined>>;
     translateText(
         source: string,
         context: string,
@@ -492,11 +498,11 @@ export function createDocumentSegmentTranslator(
                 if (identical) identical.push(segment);
                 else twins.set(key, [segment]);
             }
-            const commit = (id: number, received: string) => {
+            const commit = (id: number, received: string, isConfirmed = false) => {
                 throwIfAborted(options.signal);
                 const source = sources.get(id)!;
                 const translation = stripInventedPictographs(source, received);
-                prepareDiscourse(id, [source])?.commit([translation]);
+                prepareDiscourse(id, [source])?.commit([translation], isConfirmed);
                 for (const {id: twin} of twins.get(reuseKey(segmentById.get(id)!))!) {
                     throwIfAborted(options.signal);
                     translations[twin] = translation;
@@ -509,6 +515,43 @@ export function createDocumentSegmentTranslator(
                 const known = new Map<string, string>();
                 for (const segment of segments) if (translations[segment.id].trim() && !known.has(reuseKey(segment))) known.set(reuseKey(segment), translations[segment.id]);
                 for (const segment of pending) if (!translations[segment.id].trim() && known.has(reuseKey(segment))) commit(segment.id, known.get(reuseKey(segment))!);
+            }
+            // 步骤 2：调用 provider 前按规范文档材料标识批量查询个人校订；命中项直接提交并注入 user_confirmed 篇章证据。
+            if (!options.retranslateIds && gateway.lookupPersonalCorrections && options.materialId && targetLanguage) {
+                const canonicalMaterialId = /^material-[a-f0-9]{64}$/.test(options.materialId)
+                    ? options.materialId
+                    : createDocumentMaterialId(options.materialId);
+                const lookupCandidates: DocumentSegment[] = [];
+                const lookupSeen = new Set<string>();
+                for (const segment of pending) {
+                    const key = reuseKey(segment);
+                    if (translations[segment.id].trim() || lookupSeen.has(key)) continue;
+                    lookupSeen.add(key);
+                    lookupCandidates.push(segment);
+                }
+                if (lookupCandidates.length > 0) {
+                    const queries: CorrectionQuery[] = lookupCandidates.map(segment => ({
+                        source: segment.source,
+                        sourceLanguage: sourceLanguage || 'auto',
+                        targetLanguage,
+                        context: (segment.contextLabel || '').trim().slice(0, 512),
+                        materialId: canonicalMaterialId,
+                    }));
+                    let matches: ReadonlyArray<{translation?: string} | undefined> = [];
+                    try {
+                        matches = await waitWithAbort(Promise.resolve(gateway.lookupPersonalCorrections(queries, options.signal)), options.signal);
+                    } catch (error) {
+                        throwIfAborted(options.signal);
+                        // 个人校订查询失败不阻断普通文档翻译。
+                    }
+                    throwIfAborted(options.signal);
+                    lookupCandidates.forEach((segment, index) => {
+                        const hit = matches[index]?.translation;
+                        if (typeof hit === 'string' && hit.trim() && !translations[segment.id].trim()) {
+                            commit(segment.id, hit, true);
+                        }
+                    });
+                }
             }
             reportProgress();
 

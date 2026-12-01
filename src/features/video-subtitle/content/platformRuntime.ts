@@ -108,7 +108,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     const completeTimeline = () => timeline.status === 'ready' || ai?.status === 'ready';
     const translateWithMemory = (text: string, signal: AbortSignal, sourceLanguage?: string) => translateVideoSubtitleWithMemory(text, signal, sourceLanguage, {
         getHref: () => window.location.href,
-        getSourceLanguageFallback: () => config.videoSourceLanguage || config.from || 'auto',
+        getSourceLanguageFallback: () => (usingAiCues ? config.videoSourceLanguage : timeline.language) || config.from || 'auto',
         getTargetLanguage: () => config.to,
         getCues: activeCues,
         config,

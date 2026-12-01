@@ -1002,6 +1002,7 @@
       "tests/zoteroTranslation.test.ts",
       "tests/zoteroWorkspace.test.ts",
       "tests/zoteroFontCache.test.ts",
+      "tests/zoteroPackage.test.ts",
       "tests/clickSelection.test.ts",
       "tests/clickSelectionSettingsLifecycle.test.ts",
       "tests/aiMultiSegmentSettingsLifecycle.test.ts",

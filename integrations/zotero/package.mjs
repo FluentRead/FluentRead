@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
  * @file integrations/zotero/package.mjs
- * 文件职责：组装自包含的 Zotero XPI，校验入口、脚本和本地 PDF.js 资源。
- * 主要内容：保留独立 worker、CMap 与标准字体，附带 GPL 和第三方授权；不下载远程代码或读取用户配置。
+ * 文件职责：组装自包含的 Zotero XPI，校验入口、脚本、图标、兼容性补丁、本地 PDF.js 资源与归档一致性。
+ * 主要内容：保留独立 worker、CMap 与标准字体，注入 Zotero 7 PDF.js worker 兼容垫片，确定性打包并核验 XPI CRC32 与逐字节一致性。
  * 模块边界：只读仓库与依赖，所有写入限制在本集成的 dist 目录，不安装插件或修改 Zotero 文献库。
  */
-import {cp, mkdir, readFile, readdir, stat, writeFile} from 'node:fs/promises';
+import {cp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {dirname, join, posix, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -18,15 +18,69 @@ const integrationDir = dirname(fileURLToPath(import.meta.url));
 const repositoryDir = resolve(integrationDir, '../..');
 const outputDir = join(integrationDir, 'dist/plugin');
 const archivePath = join(integrationDir, 'dist/fluentread-zotero.xpi');
-const requiredFiles = [
+const DETERMINISTIC_ZIP_DATE = new Date('1980-01-01T00:00:00.000Z');
+
+export const ZOTERO7_WORKER_POLYFILL_MARKER = '/* fluentread-zotero7-compat */';
+export const ZOTERO7_WORKER_POLYFILL = [
+    ZOTERO7_WORKER_POLYFILL_MARKER,
+    'if (typeof Promise === "function" && typeof Promise.withResolvers !== "function") {',
+    '  Promise.withResolvers = function withResolvers() {',
+    '    let resolve, reject;',
+    '    const promise = new this((res, rej) => { resolve = res; reject = rej; });',
+    '    return { promise, resolve, reject };',
+    '  };',
+    '}',
+    'if (typeof AbortSignal === "function" && typeof AbortController === "function" && typeof AbortSignal.any !== "function") {',
+    '  AbortSignal.any = function any(signals) {',
+    '    const controller = new AbortController();',
+    '    const list = Array.from(signals || []);',
+    '    for (const signal of list) {',
+    '      if (signal && signal.aborted) {',
+    '        controller.abort(signal.reason);',
+    '        return controller.signal;',
+    '      }',
+    '    }',
+    '    const cleanups = [];',
+    '    const detach = () => {',
+    '      for (const cleanup of cleanups) { try { cleanup(); } catch {} }',
+    '      cleanups.length = 0;',
+    '    };',
+    '    for (const signal of list) {',
+    '      if (signal && typeof signal.addEventListener === "function") {',
+    '        const onAbort = () => {',
+    '          detach();',
+    '          if (!controller.signal.aborted) controller.abort(signal.reason);',
+    '        };',
+    '        signal.addEventListener("abort", onAbort, { once: true });',
+    '        cleanups.push(() => signal.removeEventListener("abort", onAbort));',
+    '      }',
+    '    }',
+    '    return controller.signal;',
+    '  };',
+    '}',
+    '',
+].join('\n');
+
+export const REQUIRED_ZOTERO_FILES = [
     'manifest.json', 'bootstrap.js', 'content/native.js', 'content/workspace.js',
-    'content/workspace.html', 'content/workspace.css', 'content/pdfjs/pdf.worker.min.mjs',
+    'content/workspace.html', 'content/workspace.css',
+    'content/icons/48.png', 'content/icons/128.png',
+    'content/pdfjs/pdf.worker.min.mjs',
     'content/pdfjs/cmaps/UniGB-UCS2-H.bcmap', 'content/pdfjs/standard_fonts/LiberationSans-Regular.ttf',
     ...PDFJS_DECODER_FILES.map(file => `content/pdfjs/wasm/${file}`),
     'LICENSE', 'THIRD-PARTY-NOTICES.md',
 ];
 
-async function listFiles(directory, relative = '') {
+const REQUIRED_BOOTSTRAP_HOOKS = [
+    'startup', 'shutdown', 'onMainWindowLoad', 'onMainWindowUnload', 'install', 'uninstall',
+];
+
+export function patchPdfWorkerForZotero7(source) {
+    if (source.includes(ZOTERO7_WORKER_POLYFILL_MARKER)) return source;
+    return `${ZOTERO7_WORKER_POLYFILL}${source}`;
+}
+
+export async function listFiles(directory, relative = '') {
     const result = [];
     for (const entry of await readdir(join(directory, relative), {withFileTypes: true})) {
         const file = posix.join(relative, entry.name);
@@ -53,7 +107,7 @@ async function copyDependencyLicenses(noticesDir) {
                 const path = join(candidate, name, 'package.json');
                 try {await stat(path); metadata = path; break;} catch { /* 继续 Node 的模块查找路径。 */ }
             }
-            if (!metadata) return;
+            if (!metadata) throw new Error(`Zotero 打包无法解析依赖授权元数据：${name}`);
         }
         if (seen.has(metadata)) return;
         seen.add(metadata);
@@ -74,14 +128,22 @@ async function copyDependencyLicenses(noticesDir) {
 
 async function assemble() {
     await mkdir(outputDir, {recursive: true});
+    for (const stale of ['licenses', 'content/pdfjs', 'content/icons']) {
+        await rm(join(outputDir, stale), {recursive: true, force: true});
+    }
     const manifest = JSON.parse(await readFile(join(integrationDir, 'manifest.json'), 'utf8'));
     await writeFile(join(outputDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     for (const file of ['bootstrap.js', 'workspace.html', 'workspace.css']) {
         await copyFile(join(integrationDir, file), join(outputDir, file === 'bootstrap.js' ? file : `content/${file}`));
     }
+    for (const icon of ['48.png', '128.png']) {
+        await copyFile(join(repositoryDir, 'public/icon', icon), join(outputDir, 'content/icons', icon));
+    }
     await copyFile(join(repositoryDir, 'LICENSE'), join(outputDir, 'LICENSE'));
     const pdfDir = join(repositoryDir, 'node_modules/pdfjs-dist');
-    await copyFile(join(pdfDir, 'legacy/build/pdf.worker.min.mjs'), join(outputDir, 'content/pdfjs/pdf.worker.min.mjs'));
+    const workerSource = await readFile(join(pdfDir, 'legacy/build/pdf.worker.min.mjs'), 'utf8');
+    await mkdir(join(outputDir, 'content/pdfjs'), {recursive: true});
+    await writeFile(join(outputDir, 'content/pdfjs/pdf.worker.min.mjs'), patchPdfWorkerForZotero7(workerSource), 'utf8');
     for (const resource of ['cmaps', 'standard_fonts']) {
         await cp(join(pdfDir, resource), join(outputDir, 'content/pdfjs', resource), {recursive: true});
     }
@@ -98,7 +160,7 @@ async function assemble() {
     }
     await writeFile(join(outputDir, 'THIRD-PARTY-NOTICES.md'), [
         '# FluentRead for Zotero', '',
-        'FluentRead for Zotero is independently implemented under GPL-3.0. Source: https://github.com/Bistutu/FluentRead', '',
+        'FluentRead for Zotero is independently implemented under GPL-3.0. Source: https://github.com/FluentRead/FluentRead', '',
         'Bundled dependencies retain their licenses in licenses/ and content/pdfjs/LICENSE.',
         '- Vue: MIT, https://github.com/vuejs/core',
         '- PDF.js: Apache-2.0, https://github.com/mozilla/pdf.js; CMap, standard-font and image-decoder licenses accompany those files.',
@@ -113,39 +175,146 @@ async function assemble() {
     ].join('\n'));
 }
 
-async function verify() {
-    for (const file of requiredFiles) {
-        const info = await stat(join(outputDir, file));
+export async function packageZoteroArchive(pluginDir = outputDir, xpiPath = archivePath) {
+    const archive = new JSZip();
+    for (const file of await listFiles(pluginDir)) {
+        archive.file(file, await readFile(join(pluginDir, file)), {
+            date: DETERMINISTIC_ZIP_DATE,
+            unixPermissions: 0o100644,
+            createFolders: false,
+        });
+    }
+    const bytes = await archive.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+        compressionOptions: {level: 9},
+        platform: 'UNIX',
+    });
+    await mkdir(dirname(xpiPath), {recursive: true});
+    await writeFile(xpiPath, bytes);
+    return bytes;
+}
+
+function assertSafeRelativeEntry(entryPath, label = 'XPI 条目') {
+    if (!entryPath || entryPath.includes('\\') || entryPath.startsWith('/') || entryPath.split('/').includes('..')) {
+        throw new Error(`非法的${label}路径：${entryPath}`);
+    }
+}
+
+export async function verifyZoteroPackage({pluginDir = outputDir, xpiPath = archivePath, checkArchive = true} = {}) {
+    for (const file of REQUIRED_ZOTERO_FILES) {
+        let info;
+        try {info = await stat(join(pluginDir, file));}
+        catch {throw new Error(`Zotero 安装包缺少有效资源：${file}`);}
         if (!info.isFile() || info.size === 0) throw new Error(`Zotero 安装包缺少有效资源：${file}`);
     }
-    const manifest = JSON.parse(await readFile(join(outputDir, 'manifest.json'), 'utf8'));
-    if (!manifest.applications?.zotero?.id || !manifest.version) throw new Error('Zotero manifest 缺少应用 ID 或版本');
-    const updateURL = new URL(manifest.applications.zotero.update_url ?? '');
+    const manifest = JSON.parse(await readFile(join(pluginDir, 'manifest.json'), 'utf8'));
+    if (manifest.manifest_version !== 2) throw new Error('Zotero manifest_version 必须为 2');
+    const zoteroApp = manifest.applications?.zotero;
+    if (!zoteroApp?.id || !manifest.version) throw new Error('Zotero manifest 缺少应用 ID 或版本');
+    if (!zoteroApp.strict_min_version || !zoteroApp.strict_max_version) {
+        throw new Error('Zotero manifest 缺少 strict_min_version 或 strict_max_version');
+    }
+    const updateURL = new URL(zoteroApp.update_url ?? '');
     if (updateURL.protocol !== 'https:') throw new Error('Zotero manifest 缺少 HTTPS 更新清单地址');
+    const iconEntries = manifest.icons && typeof manifest.icons === 'object' ? Object.values(manifest.icons) : [];
+    if (!iconEntries.length) throw new Error('Zotero manifest 缺少 icons 声明');
+    for (const iconPath of iconEntries) {
+        if (typeof iconPath !== 'string') throw new Error('Zotero manifest 包含无效的图标路径');
+        assertSafeRelativeEntry(iconPath, '图标');
+        let info;
+        try {info = await stat(join(pluginDir, iconPath));}
+        catch {throw new Error(`Zotero manifest 引用的图标不存在：${iconPath}`);}
+        if (!info.isFile() || info.size === 0) throw new Error(`Zotero manifest 引用的图标为空：${iconPath}`);
+    }
     for (const file of ['bootstrap.js', 'content/native.js', 'content/workspace.js']) {
-        const source = await readFile(join(outputDir, file), 'utf8');
+        const source = await readFile(join(pluginDir, file), 'utf8');
         new Script(source, {filename: file});
         if (/\bprocess\.env\.NODE_ENV\b/u.test(source)) throw new Error(`浏览器产物残留未替换的 Node 环境变量：${file}`);
         if (/data:(?:application|text)\/javascript;base64,[A-Za-z0-9+/=]{100000}/u.test(source)) throw new Error(`不允许内联大体积 worker：${file}`);
     }
-    const workspace = await readFile(join(outputDir, 'content/workspace.html'), 'utf8');
+    const bootstrapSource = await readFile(join(pluginDir, 'bootstrap.js'), 'utf8');
+    for (const hook of REQUIRED_BOOTSTRAP_HOOKS) {
+        if (!new RegExp(`\\bfunction\\s+${hook}\\s*\\(`, 'u').test(bootstrapSource)) {
+            throw new Error(`bootstrap.js 缺少生命周期函数：${hook}`);
+        }
+    }
+    const workspace = await readFile(join(pluginDir, 'content/workspace.html'), 'utf8');
     if (!workspace.includes('workspace.js')) throw new Error('工作台页面缺少 workspace.js');
+    if (!workspace.includes('workspace.css')) throw new Error('工作台页面缺少 workspace.css');
+    const cspMetaMatch = workspace.match(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/iu);
+    if (!cspMetaMatch) {
+        throw new Error('工作台页面缺少 Content-Security-Policy meta 声明');
+    }
+    const cspContentMatch = cspMetaMatch[0].match(/\bcontent=(?:"([^"]*)"|'([^']*)')/iu);
+    const cspContent = (cspContentMatch?.[1] ?? cspContentMatch?.[2] ?? '').trim();
+    if (!cspContent) {
+        throw new Error('工作台页面 Content-Security-Policy 缺少 content 属性');
+    }
+    const cspDirectives = new Map();
+    for (const directive of cspContent.split(';')) {
+        const tokens = directive.trim().split(/\s+/u).filter(Boolean);
+        if (tokens.length) cspDirectives.set(tokens[0].toLowerCase(), tokens.slice(1));
+    }
+    const connectSrc = cspDirectives.get('connect-src') ?? [];
+    if (!connectSrc.includes("'self'")) {
+        throw new Error("工作台页面 Content-Security-Policy 必须包含 connect-src 'self' 以允许加载本地 PDF.js 资源");
+    }
+    const fontSrc = cspDirectives.get('font-src') ?? [];
+    if (!fontSrc.includes('data:')) {
+        throw new Error('工作台页面 Content-Security-Policy 必须包含允许 data: 的 font-src 以支持 PDF.js 嵌入字体');
+    }
+    const worker = await readFile(join(pluginDir, 'content/pdfjs/pdf.worker.min.mjs'), 'utf8');
+    if (!worker.includes(ZOTERO7_WORKER_POLYFILL_MARKER) || !worker.includes('Promise.withResolvers')) {
+        throw new Error('PDF.js worker 缺少 Zotero 7 Promise.withResolvers 兼容垫片');
+    }
+    const licenseFiles = await listFiles(join(pluginDir, 'licenses')).catch(() => []);
+    if (!licenseFiles.length) throw new Error('Zotero 安装包缺少第三方授权文件目录 licenses/');
+
+    if (checkArchive) {
+        const xpiBytes = await readFile(xpiPath);
+        if (!xpiBytes.byteLength) throw new Error(`Zotero XPI 归档为空：${xpiPath}`);
+        const zip = await JSZip.loadAsync(xpiBytes, {checkCRC32: true});
+        const archiveEntries = [];
+        for (const [entryName, entry] of Object.entries(zip.files)) {
+            assertSafeRelativeEntry(entryName);
+            if (!entry.dir) archiveEntries.push(entryName);
+        }
+        archiveEntries.sort();
+        const diskEntries = await listFiles(pluginDir);
+        if (archiveEntries.length !== diskEntries.length || archiveEntries.some((name, index) => name !== diskEntries[index])) {
+            throw new Error('Zotero XPI 归档文件清单与 dist/plugin 不一致');
+        }
+        for (const file of diskEntries) {
+            const zipEntry = zip.file(file);
+            if (!zipEntry) throw new Error(`Zotero XPI 归档缺少文件：${file}`);
+            const [zipData, diskData] = await Promise.all([
+                zipEntry.async('nodebuffer'),
+                readFile(join(pluginDir, file)),
+            ]);
+            if (Buffer.compare(zipData, diskData) !== 0) {
+                throw new Error(`Zotero XPI 归档文件内容与 dist/plugin 不一致：${file}`);
+            }
+        }
+    }
     return manifest;
 }
 
 async function main() {
-    if (!process.argv.includes('--verify')) await assemble();
-    const manifest = await verify();
-    if (process.argv.includes('--verify')) {
-        console.log(JSON.stringify({verified: true, directory: outputDir, version: manifest.version}));
+    const verifyOnly = process.argv.includes('--verify');
+    if (!verifyOnly) await assemble();
+    if (verifyOnly) {
+        const manifest = await verifyZoteroPackage({pluginDir: outputDir, xpiPath: archivePath, checkArchive: true});
+        console.log(JSON.stringify({verified: true, directory: outputDir, archive: archivePath, version: manifest.version}));
         return;
     }
-    const archive = new JSZip();
-    for (const file of await listFiles(outputDir)) archive.file(file, await readFile(join(outputDir, file)));
-    const bytes = await archive.generateAsync({type: 'nodebuffer', compression: 'DEFLATE'});
-    await writeFile(archivePath, bytes);
-    console.log(JSON.stringify({archive: archivePath, bytes: bytes.byteLength,
-        sha256: createHash('sha256').update(bytes).digest('hex'), version: manifest.version}));
+    const manifest = await verifyZoteroPackage({pluginDir: outputDir, xpiPath: archivePath, checkArchive: false});
+    const bytes = await packageZoteroArchive(outputDir, archivePath);
+    await verifyZoteroPackage({pluginDir: outputDir, xpiPath: archivePath, checkArchive: true});
+    console.log(JSON.stringify({
+        archive: archivePath, bytes: bytes.byteLength,
+        sha256: createHash('sha256').update(bytes).digest('hex'), version: manifest.version,
+    }));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

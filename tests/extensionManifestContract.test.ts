@@ -1297,25 +1297,25 @@ describe('extension manifest capability contract', () => {
     });
     it('builds a separate Thunderbird package with mail display access and no browser page injection', async () => {
         const packageUrl = pathToFileURL(resolve(PROJECT_ROOT, 'scripts/thunderbird/package.mjs')).href;
-        const {createThunderbirdManifest} = await import(/* @vite-ignore */ packageUrl) as {
+        const {createThunderbirdManifest, packageThunderbirdExtension, verifyThunderbirdOutput} = await import(/* @vite-ignore */ packageUrl) as {
             createThunderbirdManifest(source: any): any;
+            packageThunderbirdExtension(options?: {outputDir?: string; firefoxDir?: string; thunderbirdDir?: string; archivePath?: string}): Promise<{directory: string; archive: string; version: string}>;
+            verifyThunderbirdOutput(options?: {outputDir?: string; thunderbirdDir?: string; archivePath?: string}): Promise<{directory: string; archive: string; version: string; fileCount: number}>;
         };
+        const baseFirefox = createExtensionManifest({browser: 'firefox', manifestVersion: 2});
         const firefox = {
+            ...baseFirefox,
             manifest_version: 2,
-            name: '__MSG_extensionName__',
-            version: '0.0.35',
+            version: '0.0.45',
             background: {scripts: ['background.js']},
             browser_action: {default_title: '__MSG_extensionToolbarTitle__', default_popup: 'popup.html'},
+            sidebar_action: {default_panel: 'sidepanel.html', open_at_install: false},
             commands: {
-                'open-translation-window': {description: 'Open translation window'},
+                'open-translation-window': baseFirefox.commands!['open-translation-window'],
                 '_execute_message_display_action': {description: 'Translate current message'},
             },
-            permissions: ['storage', '<all_urls>'],
-            browser_specific_settings: {gecko: {
-                id: '{3096bd53-3bda-4556-b076-ebf47442a5c1}',
-                strict_min_version: '140.0',
-                data_collection_permissions: {required: ['websiteContent']},
-            }},
+            permissions: [...(baseFirefox.permissions ?? []), ...(baseFirefox.host_permissions ?? [])],
+            web_accessible_resources: ['popup.html', 'sidepanel.html', 'offscreen.html', 'content-scripts/chunks/*.js'],
             content_scripts: [{matches: ['<all_urls>'], js: ['content-scripts/content.js']}],
         };
         const mail = createThunderbirdManifest(firefox);
@@ -1327,16 +1327,63 @@ describe('extension manifest capability contract', () => {
             'open-translation-window': firefox.commands['open-translation-window'],
         }}).commands).toBeUndefined();
         expect(mail.content_scripts).toBeUndefined();
+        expect(mail.sidebar_action).toBeUndefined();
+        expect(mail.optional_permissions).toBeUndefined();
         expect(mail.permissions).toContain('messagesModify');
+        expect(mail.permissions).toContain('messagesRead');
         expect(mail.permissions).not.toContain('contextMenus');
+        expect(mail.permissions).not.toContain('declarativeNetRequestWithHostAccess');
         expect(mail.permissions.filter((permission: string) => permission === 'messagesModify')).toHaveLength(1);
-        expect(mail.browser_specific_settings.gecko.id).not.toBe(firefox.browser_specific_settings.gecko.id);
+        expect(mail.permissions.filter((permission: string) => permission === 'messagesRead')).toHaveLength(1);
+        expect(mail.web_accessible_resources).toEqual(['popup.html', 'content-scripts/chunks/*.js']);
+        expect(mail.browser_specific_settings.gecko.id).toBe('{a3fb7e32-c9a3-4211-90e0-197710bae017}');
+        expect(mail.browser_specific_settings.gecko.id).not.toBe(firefox.browser_specific_settings?.gecko?.id);
         expect(mail.browser_specific_settings.gecko.strict_min_version).toBe('140.0');
         expect(mail.browser_specific_settings.gecko.data_collection_permissions).toBeUndefined();
-        expect(mail.message_display_action.default_icon['16']).toBe('icon/16.png');
+        expect(mail.message_display_action).toEqual({
+            default_title: '翻译 / 恢复当前邮件',
+            default_label: 'FluentRead',
+            default_icon: {'16': 'icon/16.png', '32': 'icon/32.png'},
+        });
         expect(firefox.content_scripts).toHaveLength(1);
         expect(() => createThunderbirdManifest({...firefox, manifest_version: 3})).toThrow('MV2');
         expect(() => createThunderbirdManifest({...firefox, browser_specific_settings: {}})).toThrow('Gecko');
+
+        // 端到端验证确定性 XPI 打包、浏览器专用 HTML 裁剪以及 --verify 契约门禁。
+        const workDir = mkdtempSync(resolve(tmpdir(), 'fluentread-tb-package-'));
+        try {
+            const firefoxDir = resolve(workDir, 'firefox-mv2');
+            mkdirSync(resolve(firefoxDir, 'content-scripts/chunks'), {recursive: true});
+            mkdirSync(resolve(firefoxDir, 'icon'), {recursive: true});
+            writeFileSync(resolve(firefoxDir, 'manifest.json'), JSON.stringify(firefox, null, 2));
+            writeFileSync(resolve(firefoxDir, 'background.js'), 'console.log("bg");');
+            writeFileSync(resolve(firefoxDir, 'popup.html'), '<!doctype html><html><body>popup</body></html>');
+            writeFileSync(resolve(firefoxDir, 'options.html'), '<!doctype html><html><body>options</body></html>');
+            writeFileSync(resolve(firefoxDir, 'sidepanel.html'), '<!doctype html><html><body>sidepanel</body></html>');
+            writeFileSync(resolve(firefoxDir, 'offscreen.html'), '<!doctype html><html><body>offscreen</body></html>');
+            writeFileSync(resolve(firefoxDir, 'content-scripts/content.js'), 'void import("content-scripts/chunks/content.esm.js");');
+            writeFileSync(resolve(firefoxDir, 'content-scripts/chunks/content.esm.js'), 'export async function __fluentReadBoot(){}');
+            writeFileSync(resolve(firefoxDir, 'content-scripts/content.css'), '.fr{color:inherit}');
+            writeFileSync(resolve(firefoxDir, 'icon/16.png'), 'png16');
+            writeFileSync(resolve(firefoxDir, 'icon/32.png'), 'png32');
+
+            const first = await packageThunderbirdExtension({outputDir: workDir});
+            const firstHash = createHash('sha256').update(readFileSync(first.archive)).digest('hex');
+            const verified = await verifyThunderbirdOutput({outputDir: workDir});
+            expect(verified).toMatchObject({version: '0.0.45', archive: first.archive});
+            expect(existsSync(resolve(first.directory, 'sidepanel.html'))).toBe(false);
+            expect(existsSync(resolve(first.directory, 'offscreen.html'))).toBe(false);
+
+            const second = await packageThunderbirdExtension({outputDir: workDir});
+            const secondHash = createHash('sha256').update(readFileSync(second.archive)).digest('hex');
+            expect(secondHash).toBe(firstHash);
+
+            // 篡改目录文件后，校验必须发现与 XPI 不一致。
+            writeFileSync(resolve(first.directory, 'popup.html'), '<!doctype html><html><body>tampered</body></html>');
+            await expect(verifyThunderbirdOutput({outputDir: workDir})).rejects.toThrow(/不一致/u);
+        } finally {
+            rmSync(workDir, {recursive: true, force: true});
+        }
     });
 
     it('旧 QQ 与受限正文共用子 frame 入口，通用网页仍保持顶层注入', () => {

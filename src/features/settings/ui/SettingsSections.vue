@@ -133,13 +133,13 @@
         <SettingsItem label="划词触发方式" :help="t('selectionTrigger.modeDescription')">
           <template #description>
             <small v-if="config.selectionTranslatorTrigger === 'direct'" class="selection-context-menu-hint">直接弹出会在每次划词后打开译文，容易打断阅读</small>
-            <small v-if="config.selectionTranslatorTrigger === 'contextMenu'" class="selection-context-menu-hint" :class="{ 'is-unavailable': config.contextMenuEnabled === false || config.contextMenuEntries?.translateSelection === false }">
-              {{ t(config.contextMenuEnabled === false || config.contextMenuEntries?.translateSelection === false ? 'selectionTrigger.contextMenuUnavailable' : 'selectionTrigger.contextMenuHint') }}
+            <small v-if="config.selectionTranslatorTrigger === 'contextMenu'" class="selection-context-menu-hint" :class="{ 'is-unavailable': browserCapabilities.browser === 'thunderbird' || config.contextMenuEnabled === false || config.contextMenuEntries?.translateSelection === false }">
+              {{ t(browserCapabilities.browser === 'thunderbird' || config.contextMenuEnabled === false || config.contextMenuEntries?.translateSelection === false ? 'selectionTrigger.contextMenuUnavailable' : 'selectionTrigger.contextMenuHint') }}
             </small>
           </template>
           <div class="hotkey-config">
             <el-select :model-value="config.selectionTranslatorTrigger" aria-label="划词翻译触发方式" placeholder="选择触发方式" @change="handleSelectionTriggerChange">
-              <el-option v-for="item in options.selectionTranslatorTriggers" :key="item.value" :label="item.value === 'contextMenu' ? t('selectionTrigger.contextMenu') : item.label" :value="item.value" />
+              <el-option v-for="item in selectionTranslatorTriggers" :key="item.value" :label="item.value === 'contextMenu' ? t('selectionTrigger.contextMenu') : item.label" :value="item.value" />
             </el-select>
             <div v-if="config.selectionTranslatorTrigger === 'custom'" class="custom-hotkey-display">
               <span class="hotkey-text" v-if="config.customSelectionTranslatorHotkey">
@@ -381,7 +381,7 @@
       <SettingsPanel name="floating-ball" id="floating-ball-settings" :active="props.activePanel">
         <FloatingBallSettings :config="config" @toggle="broadcastFeatureState(['toggleFloatingBall'])" />
       </SettingsPanel>
-      <SettingsPanel name="context-menu" id="context-menu-settings" :active="props.activePanel">
+      <SettingsPanel v-if="browserCapabilities.browser !== 'thunderbird'" name="context-menu" id="context-menu-settings" :active="props.activePanel">
         <SettingsGroup
           v-if="browserCapabilities.browser === 'userscript'"
           data-userscript-unavailable="context-menu"
@@ -691,7 +691,7 @@ const SelectionSettings = defineAsyncComponent(() => import('./SelectionSettings
 const GlossarySettings = defineAsyncComponent(() => import('@/src/features/glossary/public').then(module => module.GlossarySettings));
 const FloatingBallSettings = defineAsyncComponent(() => import('./FloatingBallSettings.vue'));
 import ToolbarClickSettingComponent from './components/ToolbarClickSetting.vue';
-const ToolbarClickSetting = import.meta.env.BROWSER === 'userscript' || import.meta.env.BROWSER === 'thunderbird' ? null : ToolbarClickSettingComponent;
+const ToolbarClickSetting = import.meta.env.BROWSER === 'userscript' || browserCapabilities.browser === 'thunderbird' ? null : ToolbarClickSettingComponent;
 const SiteAdaptationSettings = defineAsyncComponent(() => import('./SiteAdaptationSettings.vue'));
 const SitePreferencesSettings = defineAsyncComponent(() => import('./SitePreferencesSettings.vue'));
 const SiteRulePreview = defineAsyncComponent(() => import('./SiteRulePreview.vue'));
@@ -727,6 +727,7 @@ const InterfaceSettings = defineAsyncComponent(() => import('./InterfaceSettings
 const AreaTranslationSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./AreaTranslationSettings.vue'));
 const InputTranslationSettings = defineAsyncComponent(() => import('./InputTranslationSettings.vue'));
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
+const selectionTranslatorTriggers = options.selectionTranslatorTriggers.filter(item => browserCapabilities.browser !== 'thunderbird' || item.value !== 'contextMenu');
 const ParagraphCopySettings = defineAsyncComponent(() => import('./ParagraphCopySettings.vue'));
 const SectionTranslationSettings = defineAsyncComponent(() => import('./SectionTranslationSettings.vue'));
 const ParagraphHandlingSettings = defineAsyncComponent(() => import('./ParagraphHandlingSettings.vue'));
@@ -745,7 +746,7 @@ import {localizeServiceOptions, useUiI18n} from '@/src/ui/i18n';
 import {applyInterfaceTheme} from '@/src/ui/interfaceAppearance';
 const ConfigManagement = defineAsyncComponent(() => import('./ConfigManagement.vue'));
 const QuickTranslationProfiles = defineAsyncComponent(() => import('./QuickTranslationProfiles.vue'));
-const ContextMenuSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./ContextMenuSettings.vue'));
+const ContextMenuSettings = import.meta.env.BROWSER === 'userscript' || browserCapabilities.browser === 'thunderbird' ? null : defineAsyncComponent(() => import('./ContextMenuSettings.vue'));
 const PrivacyProtectionSettings = defineAsyncComponent(() => import('./PrivacyProtectionSettings.vue'));
 const PrivacyActivityLog = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./PrivacyActivityLog.vue'));
 import {useTranslationShortcutSettings} from './useTranslationShortcutSettings';

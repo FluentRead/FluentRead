@@ -2,7 +2,7 @@ import {parseHTML} from 'linkedom';
 import {describe, expect, it} from 'vitest';
 import {extractTranslationText, createTranslationSourceSnapshot} from '@/src/core/translation/public';
 import {createTranslationCore} from './helpers/translationCore';
-import {isHiddenTranslationElement} from '@/src/core/translation/dom';
+import {isHiddenTranslationElement, isPlainTextDocumentPre, isProtectedTextElement} from '@/src/core/translation/dom';
 
 const clippedStyle = {
     display: 'block', visibility: 'visible', position: 'absolute', width: '1px', height: '1px',
@@ -81,5 +81,49 @@ describe('visual-only accessibility text protection', () => {
         Reflect.deleteProperty(style, 'clip');
         expect(isHiddenTranslationElement(hint)).toBe(true);
         expect(extractTranslationText(prose)).not.toContain('draggable');
+    });
+});
+
+describe('Thunderbird email DOM handling', () => {
+    it('treats Thunderbird plain-text email <pre> blocks as translatable body text', () => {
+        const {document} = parseHTML(
+            '<html><body>'
+            + '<div class="moz-text-plain"><pre id="plain">Hello from plain text mail.</pre></div>'
+            + '<div class="moz-text-flowed"><pre id="flowed">Hello from flowed text mail.</pre></div>'
+            + '<div class="code-box"><pre id="code">const x = 1;</pre></div>'
+            + '</body></html>',
+        );
+        const plain = document.querySelector('#plain')!;
+        const flowed = document.querySelector('#flowed')!;
+        const code = document.querySelector('#code')!;
+
+        expect(isPlainTextDocumentPre(plain)).toBe(true);
+        expect(isPlainTextDocumentPre(flowed)).toBe(true);
+        expect(isPlainTextDocumentPre(code)).toBe(false);
+        expect(isProtectedTextElement(plain)).toBe(false);
+        expect(isProtectedTextElement(flowed)).toBe(false);
+        expect(isProtectedTextElement(code)).toBe(true);
+    });
+
+    it('protects Thunderbird email signatures and cite prefixes from translation', () => {
+        const {document} = parseHTML(
+            '<html><body>'
+            + '<div class="moz-cite-prefix" id="cite">On 2026-12-01, Alice wrote:</div>'
+            + '<p id="body">Please review the quarterly report.</p>'
+            + '<div class="moz-signature" id="sig">-- <br>Alice</div>'
+            + '<span class="moz-txt-sig" id="txt-sig">-- \nAlice</span>'
+            + '</body></html>',
+        );
+        const core = createTranslationCore();
+        const cite = document.querySelector('#cite')!;
+        const body = document.querySelector('#body')!;
+        const sig = document.querySelector('#sig')!;
+        const txtSig = document.querySelector('#txt-sig')!;
+
+        expect(isProtectedTextElement(cite)).toBe(true);
+        expect(isProtectedTextElement(sig)).toBe(true);
+        expect(isProtectedTextElement(txtSig)).toBe(true);
+        expect(isProtectedTextElement(body)).toBe(false);
+        expect(core.discover(document).map(candidate => candidate.element)).toEqual([body]);
     });
 });

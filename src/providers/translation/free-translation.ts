@@ -2,7 +2,7 @@
  * @file src/providers/translation/free-translation.ts
  * 服务启用：冻结配置中的全局关闭项不参与权重、自动候选或单路检查，原免费池选择与健康记录保留。
  * 文件职责：按冻结的用户设置编排免费翻译服务组合，并接入有界请求、取消和跨段冷却。
- * 主要内容：冻结匿名请求配置和共享预算；Safari 每次请求读取临时域授权集合，未授权候选不入池、不计健康，单服务检查同样拦截；多线路时按目标/源语言预过滤有道/词霸非中英方向及 Yandex 繁体目标，单线路保留直调返回准确 400；向 Google 单条及 owner 批量透传剩余单次超时预算；同图多行批次由单条健康线路整组完成（原生线路按有界块合批，其余线路单路顺序完成，失败时整组换线），保持同一图片内术语一致；文档合批保留完整混合池，原生候选消费有界全组、其他候选只消费首段并继续余槽，普通调用沿用原分组条件和冻结的服务合批偏好；逐槽验证术语、文档标签、语言和原文回显，图片文字的内部策略接受有效原样结果且不继续换线，保持线路健康、间隔、取消及真实字符统计；向免费池与子服务传递真实在途租约，使取消后的迟到传输继续受候选、总池和后台并发约束；单服务检查不换线。
+ * 主要内容：冻结匿名请求配置和共享预算；Safari 每次请求读取临时域授权集合，未授权候选不入池、不计健康，单服务检查同样拦截；多线路时按目标/源语言预过滤有道/词霸/360 非中英方向及 Yandex/Wikimedia MinT 繁体目标，单线路保留直调返回准确 400；向 Google 单条及 owner 批量透传剩余单次超时预算；同图多行批次由单条健康线路整组完成（原生线路按有界块合批，其余线路单路顺序完成，失败时整组换线），保持同一图片内术语一致；文档合批保留完整混合池，原生候选消费有界全组、其他候选只消费首段并继续余槽，普通调用沿用原分组条件和冻结的服务合批偏好；逐槽验证术语、文档标签、语言和原文回显，图片文字的内部策略接受有效原样结果且不继续换线，保持线路健康、间隔、取消及真实字符统计；向免费池与子服务传递真实在途租约，使取消后的迟到传输继续受候选、总池和后台并发约束；单服务检查不换线。
  * 模块边界：只装配已有 provider；健康状态与并发调度由 freeFallback 服务持有。
  */
 import {sha256Hex} from '@/src/shared/function/sha256';
@@ -14,6 +14,7 @@ import {translateGoogleText, translateGoogleOwnerTexts} from './google';
 import {translateFreeWebText} from './free-web';
 import {translateFreeChineseWebText} from './free-chinese-web';
 import {translateOfficialFreeWebProvider} from './free-official-web';
+import {translatePublicFreeWebProvider} from './free-public-web';
 import myMemory from './mymemory';
 import {translateBilibiliFree} from './bilibili-free';
 import {services} from '@/src/core/config/catalog';
@@ -87,6 +88,11 @@ const providerTranslators: Record<FreeProviderId, (request: TranslationProviderR
     icibaFree: request => translateFreeChineseWebText('icibaFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal),
     alibabaFree: request => translateOfficialFreeWebProvider('alibabaFree', request),
     laraFree: request => translateOfficialFreeWebProvider('laraFree', request),
+    so360Free: request => translatePublicFreeWebProvider('so360Free', request),
+    itranslateFree: request => translatePublicFreeWebProvider('itranslateFree', request),
+    translateComFree: request => translatePublicFreeWebProvider('translateComFree', request),
+    ponsFree: request => translatePublicFreeWebProvider('ponsFree', request),
+    wikimediaMintFree: request => translatePublicFreeWebProvider('wikimediaMintFree', request),
 };
 
 async function translateProviderText(id: FreeProviderId, message: TranslationProviderRequest<string>, lease?: FreeFallbackLease): Promise<unknown> {
@@ -273,8 +279,8 @@ function normalizeFreeDirectionLanguage(value: string): string {
 
 function isKnownUnsupportedFreeDirection(id: string, sourceLanguage: string, targetLanguage: string): boolean {
     const target = normalizeFreeDirectionLanguage(targetLanguage);
-    if (id === 'yandexFree') return target === 'zh-Hant';
-    if (id === 'youdaoFree' || id === 'icibaFree') {
+    if (id === 'yandexFree' || id === 'wikimediaMintFree') return target === 'zh-Hant';
+    if (id === 'youdaoFree' || id === 'icibaFree' || id === 'so360Free') {
         if (target !== 'en' && target !== 'zh-Hans') return true;
         const source = normalizeFreeDirectionLanguage(sourceLanguage);
         return source !== 'auto' && ((source !== 'en' && source !== 'zh-Hans') || source === target);
@@ -304,7 +310,7 @@ function candidatesFor(
             label: provider.label,
             weight: provider.defaultWeight,
             maxConcurrency: id === 'microsoft' ? 2 : 1,
-            minIntervalMs: id === 'microsoft' ? 100 : id === 'myMemory' || id === 'laraFree' ? 1000 : 300,
+            minIntervalMs: id === 'microsoft' ? 100 : id === 'myMemory' || id === 'laraFree' || id === 'wikimediaMintFree' ? 1000 : 300,
             translate: (signal: AbortSignal, lease: FreeFallbackLease) => {
                 const requestTimeoutMs = Math.min(attemptTimeoutMs, Math.max(0, message[FREE_TRANSLATION_DEADLINE] - Date.now()));
                 let request = {...message, origin: text, abortSignal: signal, requestTimeoutMs};

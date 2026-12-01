@@ -42,6 +42,7 @@ const EXPECTED_PROVIDER_FILES = [
     'free-web.ts',
     'free-chinese-web.ts',
     'free-official-web.ts',
+    'free-public-web.ts',
     'freeTextChunks.ts',
     'bilibili-free.ts',
     'gemini.ts',

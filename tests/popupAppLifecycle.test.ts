@@ -148,8 +148,8 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     config.translationSidepanelScope=scope
     fixture.capabilities.sidepanel=true;await mount();const pending=deferred<void>();openSidepanel.mockReturnValueOnce(pending.promise)
     const entry=button('sidebar-translation');expect(entry.closest('.header-actions')).not.toBeNull();expect(entry.closest('.hero-card')).toBeNull()
-    const donation=document.querySelector('.donation-button')!;expect(donation.nextElementSibling).toBe(entry);expect(entry.nextElementSibling).toBe(document.querySelector('.settings-button'))
-    expect(donation.textContent?.trim()).toBe('');expect(donation.getAttribute('aria-label')).toBe('popup.donationTitle')
+    const donation=document.querySelector('.donation-button')!;expect(entry.nextElementSibling).toBe(donation);expect(donation.nextElementSibling).toBe(document.querySelector('.settings-button'))
+    expect(donation.textContent?.trim()).toBe('popup.sponsorLabel');expect(donation.getAttribute('aria-label')).toBe('popup.donationTitle')
     expect(entry.getAttribute('aria-label')).toBe('sidepanel.title');expect(entry.textContent?.trim()).toBe('');eventOf(entry)();expect(openSidepanel).toHaveBeenCalledWith({scope,tabId:7,windowId:3},expect.any(Function))
     eventOf(entry)();expect(openSidepanel).toHaveBeenCalledOnce();expect(close).not.toHaveBeenCalled()
     pending.resolve();await drain();expect(close).toHaveBeenCalledOnce()

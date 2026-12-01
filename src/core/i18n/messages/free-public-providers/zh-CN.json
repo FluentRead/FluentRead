@@ -1,0 +1,5 @@
+{
+  "freePublicProviders.so360.label": "360 翻译",
+  "freePublicProviders.so360.description": "免密钥网页接口，仅支持中英互译",
+  "freePublicProviders.wikimediaMint.description": "维基媒体官方开放神经翻译，暂不支持繁体目标"
+}

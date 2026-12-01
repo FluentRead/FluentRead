@@ -27,9 +27,8 @@ import {
     mountHoverTranslationContentFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature,
     translateSelectionFromRange, restoreOriginalContent, resetFullPageTranslationRouteState, createPageTranslationDisplayModeSync,
 } from './features';
-import {isYouTubeEmbedPage, YOUTUBE_HOST_PATTERN} from '@/src/features/video-subtitle/content/youtubeEmbedUrl';
+import {isYouTubeEmbedPage} from '@/src/features/video-subtitle/content/youtubeEmbedUrl';
 import {getCaptionPlatform} from '@/src/features/video-subtitle/content/platforms';
-import {isExcludedHtmlMediaHost, mountWhenHtmlMediaPresent} from '@/src/features/video-subtitle/content/htmlMedia';
 import {mountConfiguredQuickTranslation} from './quickTranslationRuntime';
 import {installPageStyles} from './pageStyles';
 import {installNeteaseMailTopFrameBridge, installQqMailTopFrameBridge} from './qqMailFrameRuntime';
@@ -174,31 +173,16 @@ export async function startContentApp(ctx: ContentScriptContext,
             || (/(^|\.)youtube\.com$/i.test(host) && (path === '/watch' || path.startsWith('/shorts/') || /^\/live\/[\w-]{11}\/?$/u.test(path)))
             || /(^|\.)x\.com$|(^|\.)twitter\.com$/i.test(host) || getCaptionPlatform({hostname: host, pathname: path}) !== null);
     };
-    const isGenericHtmlMediaPage = (loc: Pick<Location, 'hostname' | 'pathname'>): boolean => {
-        const host = loc?.hostname ?? '';
-        return Boolean(host) && !YOUTUBE_HOST_PATTERN.test(host) && !/(^|\.)x\.com$|(^|\.)twitter\.com$/i.test(host) && !isExcludedHtmlMediaHost(host);
-    };
     const mountLazyVideoSubtitle = (): (() => void) => {
-        if (import.meta.env.BROWSER === 'userscript') return () => undefined;
-        const loadAndMount = (): (() => void) => {
-            let active = true, dispose: (() => void) | undefined;
-            void import('@/src/features/video-subtitle/public').then(mod => { if (active && isPageRuntimeEnabled()) dispose = mod.mountVideoSubtitleTranslation(); })
-                .catch(error => { if (active) console.warn('[FluentRead] 视频字幕运行时加载失败', error); });
-            return () => { active = false; dispose?.(); };
-        };
-        if (isDedicatedVideoPage(window.location)) return loadAndMount();
-        if (!document.defaultView || !document.documentElement || typeof MutationObserver !== 'function') return () => undefined;
-        let stopMedia: (() => void) | undefined;
-        const sync = () => {
-            if (isPageRuntimeEnabled() && config.videoTranslationEnabled) stopMedia ??= mountWhenHtmlMediaPresent(loadAndMount, document);
-            else { const previous = stopMedia; stopMedia = undefined; previous?.(); }
-        };
-        const unsubscribe = subscribeConfig(sync); sync();
-        return () => { unsubscribe(); const previous = stopMedia; stopMedia = undefined; previous?.(); };
+        if (import.meta.env.BROWSER === 'userscript' || !isDedicatedVideoPage(window.location)) return () => undefined;
+        let active = true, dispose: (() => void) | undefined;
+        void import('@/src/features/video-subtitle/public').then(mod => { if (active && isPageRuntimeEnabled()) dispose = mod.mountVideoSubtitleTranslation(); })
+            .catch(error => { if (active) console.warn('[FluentRead] 视频字幕运行时加载失败', error); });
+        return () => { active = false; dispose?.(); };
     };
     pageAvailability = createContentPageAvailabilityRuntime({
         isEnabled: isPageRuntimeEnabled, isPageFeaturesActive: () => featureController !== null,
-        isVideoPage: () => import.meta.env.BROWSER !== 'userscript' && (isDedicatedVideoPage(window.location) || isGenericHtmlMediaPage(window.location)),
+        isVideoPage: () => import.meta.env.BROWSER !== 'userscript' && isDedicatedVideoPage(window.location),
         shouldAutomaticallyTranslate: () => siteRules.shouldAutoTranslate(window.location.href),
         getPageIdentity: () => window.location.href, isFullPageTranslationActive,
         setMainWorldBridgesEnabled: (enabled) => setMainWorldBridgesEnabled(document, enabled),

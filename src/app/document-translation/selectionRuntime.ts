@@ -14,6 +14,7 @@ import {sentenceAroundSelection} from '@/src/features/reading-assistant/selectio
 import type {ReadingSelection} from '@/src/features/reading-assistant/public';
 import type {MaterialSelection} from '@/src/features/vocabulary/material/protocol';
 import type {VocabularyDocumentSource} from '@/src/features/vocabulary/protocol';
+import {DOCUMENT_SHADOW_FOUNDATION_CSS, mirrorPageStyles} from './shadowStyles';
 
 export const PDF_SOURCE_TEXT_SELECTOR = '[data-fluentread-pdf-text]';
 const PDF_MATERIAL_TEXT_SELECTOR = `${PDF_SOURCE_TEXT_SELECTOR},.pdf-reading-paragraph[data-pdf-segment-index],.pdf-translation-text`;
@@ -237,30 +238,6 @@ export function createPdfSelectionAdapter(root: HTMLElement, captureMaterial?: D
     };
 }
 
-/** 扩展页面中已有的同源构建样式同时放进 Shadow Root，包含卡片和阅读子组件的 scoped CSS。 */
-function mirrorPageStyles(document: Document, shadow: ShadowRoot): () => void {
-    const copies = new Map<Element, Element>();
-    const sync = () => {
-        const originals = new Set(Array.from(document.head.querySelectorAll('link[rel="stylesheet"],style')));
-        for (const [original, copy] of copies) {
-            if (!originals.has(original)) {copy.remove(); copies.delete(original);}
-        }
-        for (const original of originals) {
-            const previous = copies.get(original);
-            if (previous?.isEqualNode(original)) continue;
-            previous?.remove();
-            const copy = original.cloneNode(true) as Element;
-            copies.set(original, copy);
-            shadow.append(copy);
-        }
-    };
-    sync();
-    // 只重建实际发生变化的样式；追加按需组件 CSS 时保留其他已加载链接。
-    const observer = new MutationObserver(sync);
-    observer.observe(document.head, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'rel', 'media', 'disabled']});
-    return () => {observer.disconnect(); for (const copy of copies.values()) copy.remove(); copies.clear();};
-}
-
 async function mountPdfSelectionOverlay(options: OverlayMountOptions): Promise<SelectionOverlay | null> {
     const [{default: SelectionTranslator}, {translateSelectionFromContextMenu}] = await Promise.all([
         import('@/src/features/selection-translation/ui/SelectionTranslator.vue'),
@@ -274,7 +251,7 @@ async function mountPdfSelectionOverlay(options: OverlayMountOptions): Promise<S
     host.style.cssText = 'position:static!important;display:block!important;width:0!important;height:0!important;overflow:visible!important;';
     const shadow = host.attachShadow({mode: 'closed'});
     const foundation = document.createElement('style');
-    foundation.textContent = ':host{all:initial!important;display:block!important;width:0!important;height:0!important;overflow:visible!important;color-scheme:light dark}*,*::before,*::after{box-sizing:border-box}';
+    foundation.textContent = DOCUMENT_SHADOW_FOUNDATION_CSS;
     const container = document.createElement('div');
     shadow.append(foundation, container);
     const stopStyles = mirrorPageStyles(document, shadow);

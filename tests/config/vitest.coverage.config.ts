@@ -1250,6 +1250,7 @@ export default defineConfig({
                 'src/features/vocabulary/domain/exporters.ts',
                 'src/services/reading-memory/readingMemory.ts',
                 'src/features/video-subtitle/content/readingMemory.ts',
+                'src/app/document-translation/shadowStyles.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

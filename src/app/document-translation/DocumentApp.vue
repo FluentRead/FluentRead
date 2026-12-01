@@ -927,6 +927,7 @@ import {
   filterAvailableTranslationServices,
   filterEnabledTranslationServices,
   isTranslationServiceDisabled,
+  documentSegmentMarkupSources,
   formatDocumentReaderText,
   getDocumentAcceptAttribute,
   getDocumentEmptyReaderHint,
@@ -3415,8 +3416,8 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
     const documentMaterialKey = activeTask.value?.historyId ? createDocumentMaterialId(activeTask.value.historyId) : undefined;
     await translateDocumentSegments(document.segments, {
       fileName: document.fileName,
-      ...(documentMaterialKey ? {materialId: documentMaterialKey} : {}),
       ...settings,
+      personalCorrectionMaterialId: documentMaterialKey,
       glossaryIds, glossaryRevision,
       initialTranslations: [...translatedSegments.value],
       ...(segmentIds ? {segmentIds} : {}),
@@ -3641,9 +3642,14 @@ async function promoteSegmentToGlossary(index: number): Promise<void> {
   const segment = doc.segments.find(item => item.id === index);
   const translation = translatedSegments.value[index]?.trim() || '';
   if (!segment || !translation) return;
+  const displaySource = formatDocumentReaderText(
+    doc.format,
+    documentSegmentMarkupSources(doc).get(segment.id) ?? segment.source,
+    segment.docxInline,
+  );
   try {
     const plan = await promoteTermToGlossary({
-      source: segment.source,
+      source: displaySource,
       target: translation,
       sourceLanguage: config.from || 'auto',
       targetLanguage: config.to,

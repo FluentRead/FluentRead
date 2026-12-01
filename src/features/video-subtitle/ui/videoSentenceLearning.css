@@ -63,9 +63,9 @@
 #fluent-read-video-learning-panel .fr-video-learning-translation { margin: 0; color: var(--fr-learning-text); font-size: var(--fluent-read-video-learning-font-size, 13px); line-height: 1.65; white-space: pre-wrap; }
 #fluent-read-video-learning-panel .fr-video-learning-saved-terms { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 0 0 8px; font-size: 11px; }
 #fluent-read-video-learning-panel .fr-video-learning-saved-terms-label { color: var(--fr-learning-muted); }
-#fluent-read-video-learning-panel .fr-video-learning-saved-term-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; background: #ffffff0c; border: 1px solid #ffffff1c; color: var(--fr-learning-text); }
+#fluent-read-video-learning-panel .fr-video-learning-saved-term-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; background: var(--fr-video-menu-control); border: 1px solid var(--fr-video-menu-border); color: var(--fr-learning-text); }
 #fluent-read-video-learning-panel .fr-video-learning-saved-term-badge.is-due { border-color: var(--fr-learning-accent); color: var(--fr-learning-accent); }
-#fluent-read-video-learning-panel .fr-video-learning-memory-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; padding-top: 6px; border-top: 1px solid #ffffff10; }
+#fluent-read-video-learning-panel .fr-video-learning-memory-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--fr-video-menu-border); }
 #fluent-read-video-learning-panel .fr-video-learning textarea { appearance: none; display: block; width: 100%; margin: 6px 0 0; background: #0003; color: var(--fr-learning-text); border: 1px solid #ffffff24; border-radius: 7px; padding: 8px; font-family: inherit; font-size: var(--fluent-read-video-learning-font-size, 13px); line-height: 1.65; min-height: 70px; resize: vertical; }
 #fluent-read-video-learning-panel .fr-video-learning .is-loading { color: var(--fr-learning-muted); font-size: 12px; }
 #fluent-read-video-learning-panel .fr-video-learning-context { margin-top: 14px; color: var(--fr-learning-muted); font-size: 11px; }

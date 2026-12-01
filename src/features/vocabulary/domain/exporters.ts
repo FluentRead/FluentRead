@@ -98,9 +98,62 @@ function sanitizeWikilinkTarget(value: string): string {
     return value.replace(/[[\]#|^\\/\r\n]+/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 120) || 'Untitled';
 }
 
+const WINDOWS_RESERVED_SLUGS = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu;
+
+const BIBTEX_ESCAPE_MAP: Record<string, string> = {
+    '\\': '\\textbackslash{}',
+    '{': '\\{',
+    '}': '\\}',
+    '%': '\\%',
+    '$': '\\$',
+    '&': '\\&',
+    '_': '\\_',
+    '#': '\\#',
+    '~': '\\textasciitilde{}',
+    '^': '\\textasciicircum{}',
+};
+
 function sanitizeFileSlug(value: string, fallback: string): string {
-    const cleaned = value.replace(/[<>:"/\\|?*\u0000-\u001f]+/gu, ' ').replace(/\s+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 80);
-    return cleaned || fallback;
+    const cleaned = value
+        .replace(/[<>:"/\\|?*\u0000-\u001f]+/gu, ' ')
+        .replace(/\s+/gu, '-')
+        .replace(/^[.-]+|[.-]+$/gu, '')
+        .slice(0, 80)
+        .replace(/^[.-]+|[.-]+$/gu, '');
+    const slug = cleaned || fallback;
+    return WINDOWS_RESERVED_SLUGS.test(slug) ? `${slug}-note` : slug;
+}
+
+function allocateUniqueFileName(slug: string, usedLower: Set<string>): string {
+    let candidate = `${slug}.md`;
+    let suffix = 2;
+    while (usedLower.has(candidate.toLowerCase())) {
+        candidate = `${slug}-${suffix}.md`;
+        suffix += 1;
+    }
+    usedLower.add(candidate.toLowerCase());
+    return candidate;
+}
+
+function escapeMarkdownText(value: string): string {
+    return value.replace(/</gu, '&lt;').replace(/>/gu, '&gt;');
+}
+
+function escapeMarkdownInline(value: string): string {
+    return escapeMarkdownText(value).replace(/[\r\n]+/gu, ' ').replace(/`/gu, '\\`').trim();
+}
+
+function sanitizeClozeTerm(term: string): string {
+    return term.replace(/::/gu, ': :').replace(/\}\}/gu, '} }');
+}
+
+function sanitizeAnkiFirstCell(value: string): string {
+    const cleaned = value.replace(/[\t\r\n]+/gu, ' ').trim();
+    return cleaned.startsWith('#') ? `"${cleaned.replace(/"/gu, '""')}"` : cleaned;
+}
+
+function safeTimestamp(value: number | null | undefined, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function formatIsoDate(timestamp: number | null | undefined): string {
@@ -109,7 +162,7 @@ function formatIsoDate(timestamp: number | null | undefined): string {
 }
 
 function formatCalloutLines(text: string): string {
-    return text.split(/\r?\n/u).map(line => `> ${line}`).join('\n');
+    return escapeMarkdownText(text).split(/\r?\n/u).map(line => `> ${line}`).join('\n');
 }
 
 /** 构造增强型 Anki TSV，支持标准与 Cloze 挖空模式、音标/词性列、到期子集筛选及默认隐私脱敏。 */
@@ -124,9 +177,10 @@ export function buildEnhancedAnkiTsv(
     if (mode === 'cloze') {
         const rows = filtered.map(entry => {
             const clozeSentence = includePrivateContext ? vocabularyReviewCloze(entry) : '';
+            const safeTerm = sanitizeClozeTerm(entry.term);
             const clozeText = clozeSentence
-                ? clozeSentence.replaceAll('____', `{{c1::${entry.term}}}`)
-                : `{{c1::${entry.term}}}`;
+                ? clozeSentence.replaceAll('____', () => `{{c1::${safeTerm}}}`)
+                : `{{c1::${safeTerm}}}`;
             const meaning = primaryTranslation(entry, options.targetLanguage);
             const extra = [meaning, entry.note?.trim() || ''].filter(Boolean).join(' — ');
             const source = includePrivateContext ? formatSourceSummary(entry) : '';
@@ -137,7 +191,7 @@ export function buildEnhancedAnkiTsv(
                 `lang-${sanitizeTagToken(entry.sourceLanguage)}`,
                 `mastery-${entry.masteryLevel}`,
             ].join(' ');
-            return [clozeText, extra, entry.phonetic, entry.partOfSpeech, source, tags];
+            return [sanitizeAnkiFirstCell(clozeText), extra, entry.phonetic, entry.partOfSpeech, source, tags];
         });
         return buildAnkiTsv(['Text', 'Extra', 'Phonetic', 'PartOfSpeech', 'Source', 'Tags'], rows);
     }
@@ -153,7 +207,7 @@ export function buildEnhancedAnkiTsv(
             `mastery-${entry.masteryLevel}`,
         ].join(' ');
         return [
-            entry.term,
+            sanitizeAnkiFirstCell(entry.term),
             entry.phonetic,
             entry.partOfSpeech,
             meaning,
@@ -189,6 +243,7 @@ export function buildObsidianMarkdownBundle(
     }
 
     const entryTitleById = new Map(filtered.map(entry => [entry.id, sanitizeWikilinkTarget(entry.term)]));
+    const usedFileNames = new Set<string>();
     const notes: ObsidianMarkdownNote[] = filtered.map((entry, index) => {
         const title = sanitizeWikilinkTarget(entry.term);
         const linkedMaterials = materialsByVocabId.get(entry.id) ?? [];
@@ -214,15 +269,15 @@ export function buildObsidianMarkdownBundle(
             '---',
         ];
 
-        const sections: string[] = [frontmatterLines.join('\n'), `# ${entry.term}`];
+        const sections: string[] = [frontmatterLines.join('\n'), `# ${escapeMarkdownInline(entry.term)}`];
         const metaParts = [
-            ...(entry.phonetic ? [`\`${entry.phonetic}\``] : []),
-            ...(entry.partOfSpeech ? [`*${entry.partOfSpeech}*`] : []),
+            ...(entry.phonetic ? [`\`${escapeMarkdownInline(entry.phonetic)}\``] : []),
+            ...(entry.partOfSpeech ? [`*${escapeMarkdownInline(entry.partOfSpeech)}*`] : []),
         ];
         if (metaParts.length) sections.push(metaParts.join(' · '));
 
         const meaning = primaryTranslation(entry, options.targetLanguage);
-        if (meaning) sections.push(`## Meaning\n\n${meaning}`);
+        if (meaning) sections.push(`## Meaning\n\n${escapeMarkdownText(meaning)}`);
 
         if (includePrivateContext && latestContext?.text) {
             const sourceSummary = formatSourceSummary(entry);
@@ -235,7 +290,7 @@ export function buildObsidianMarkdownBundle(
         }
 
         if (entry.note?.trim()) {
-            sections.push(`## Explanation\n\n${entry.note.trim()}`);
+            sections.push(`## Explanation\n\n${escapeMarkdownText(entry.note.trim())}`);
         }
 
         const relatedLinks = new Set<string>();
@@ -257,7 +312,7 @@ export function buildObsidianMarkdownBundle(
         return {
             id: entry.id,
             title,
-            fileName: `${sanitizeFileSlug(entry.term, `term-${index + 1}`)}.md`,
+            fileName: allocateUniqueFileName(sanitizeFileSlug(entry.term, `term-${index + 1}`), usedFileNames),
             content: sections.join('\n\n'),
         };
     });
@@ -268,8 +323,7 @@ export function buildObsidianMarkdownBundle(
 
 function escapeBibtexValue(value: string): string {
     return value
-        .replace(/\\/gu, '\\textbackslash{}')
-        .replace(/([{}%$&_#])/gu, '\\$1')
+        .replace(/[\\{}%$&_#~^]/gu, char => BIBTEX_ESCAPE_MAP[char]!)
         .replace(/[\r\n]+/gu, ' ')
         .trim();
 }
@@ -341,13 +395,16 @@ export function buildZoteroExport(
     options: ZoteroExportOptions = {},
 ): string {
     const includePrivateContext = options.includePrivateContext === true;
-    const now = options.now ?? Date.now();
+    const now = safeTimestamp(options.now, Date.now());
     const entryById = new Map(entries.map(entry => [entry.id, entry]));
 
     if (format === 'csl-json') {
         const items = materials.map(material => {
-            const created = new Date(material.createdAt);
-            const accessed = new Date(material.lastReadAt || now);
+            const created = new Date(safeTimestamp(material.createdAt, now));
+            const lastRead = typeof material.lastReadAt === 'number' && Number.isFinite(material.lastReadAt) && material.lastReadAt > 0
+                ? material.lastReadAt
+                : now;
+            const accessed = new Date(lastRead);
             const linked = linkedEntriesForMaterial(material, entryById);
             const url = includePrivateContext ? safePublicHttpUrl(material.source.url) : undefined;
             const note = includePrivateContext ? buildMaterialNoteSummary(material, linked) : '';
@@ -373,7 +430,7 @@ export function buildZoteroExport(
     if (format === 'bibtex') {
         const usedKeys = new Set<string>();
         return materials.map(material => {
-            const created = new Date(material.createdAt);
+            const created = new Date(safeTimestamp(material.createdAt, now));
             const year = created.getUTCFullYear();
             const month = created.getUTCMonth() + 1;
             const citeKey = createBibtexKey(material, year, usedKeys);
@@ -396,11 +453,11 @@ export function buildZoteroExport(
     return materials.map(material => {
         const linked = linkedEntriesForMaterial(material, entryById);
         const url = includePrivateContext ? safePublicHttpUrl(material.source.url) : undefined;
-        const blocks: string[] = [`# ${material.title}`];
+        const blocks: string[] = [`# ${escapeMarkdownInline(material.title)}`];
         const metaLines = [
-            `- Type: ${material.kind}`,
-            ...(material.topics.length ? [`- Topics: ${material.topics.join(', ')}`] : []),
-            ...(url ? [`- URL: ${url}`] : []),
+            `- Type: ${escapeMarkdownInline(material.kind)}`,
+            ...(material.topics.length ? [`- Topics: ${material.topics.map(escapeMarkdownInline).join(', ')}`] : []),
+            ...(url ? [`- URL: ${escapeMarkdownInline(url)}`] : []),
         ];
         blocks.push(metaLines.join('\n'));
         if (includePrivateContext) {
@@ -409,7 +466,7 @@ export function buildZoteroExport(
                 const noteBody = materialNotes.map(ref => {
                     const parts: string[] = [];
                     if (ref.excerpt?.trim()) parts.push(formatCalloutLines(ref.excerpt.trim()));
-                    if (ref.note?.trim()) parts.push(ref.note.trim());
+                    if (ref.note?.trim()) parts.push(escapeMarkdownText(ref.note.trim()));
                     return parts.join('\n\n');
                 }).filter(Boolean).join('\n\n');
                 if (noteBody) blocks.push(`## Notes\n\n${noteBody}`);
@@ -418,8 +475,8 @@ export function buildZoteroExport(
         if (linked.length) {
             const vocabLines = linked.map(entry => {
                 const meaning = primaryTranslation(entry);
-                const explanation = includePrivateContext && entry.note?.trim() ? ` — ${entry.note.trim()}` : '';
-                return `- **${entry.term}**${meaning ? `: ${meaning}` : ''}${explanation}`;
+                const explanation = includePrivateContext && entry.note?.trim() ? ` — ${escapeMarkdownInline(entry.note)}` : '';
+                return `- **${escapeMarkdownInline(entry.term)}**${meaning ? `: ${escapeMarkdownInline(meaning)}` : ''}${explanation}`;
             });
             blocks.push(`## Vocabulary\n\n${vocabLines.join('\n')}`);
         }

@@ -23,6 +23,7 @@ import {
     type ReencounterState,
 } from '@/src/features/vocabulary/content/public';
 import type {VocabularyEntry} from '@/src/features/vocabulary/learningModel';
+import {DOCUMENT_SHADOW_FOUNDATION_CSS, mirrorPageStyles} from './shadowStyles';
 
 interface RuntimeBrowserGlobal {
     browser?: {
@@ -65,19 +66,20 @@ export interface DocumentReencounterDependencies {
     isPrivate?: () => boolean;
     subscribeConfig?: (listener: () => void) => () => void;
     sendMessage?: (message: unknown) => Promise<unknown>;
-    subscribeVocabularyChanged?: (listener: () => void) => () => void;
+    subscribeVocabularyChanged?: (listener: (entryId?: string) => void) => () => void;
     installScanner?: typeof installReencounterScanner;
     mountOverlay?: (options: DocumentReencounterOverlayMount) => Promise<{dispose(): void} | null>;
     patchConfig?: (patch: {vocabularyReencounterEnabled: boolean}) => Promise<unknown>;
     getTargetLanguage?: () => string;
 }
 
-function defaultSubscribeVocabularyChanged(listener: () => void): () => void {
+function defaultSubscribeVocabularyChanged(listener: (entryId?: string) => void): () => void {
     const event = (globalThis as RuntimeBrowserGlobal).browser?.runtime?.onMessage;
     if (!event) return () => undefined;
     const receive = (message: unknown) => {
         if (message && typeof message === 'object' && (message as {type?: unknown}).type === VOCABULARY_BOOK_CHANGED_MESSAGE) {
-            listener();
+            const entryId = (message as {entryId?: unknown}).entryId;
+            listener(typeof entryId === 'string' ? entryId : undefined);
         }
     };
     event.addListener(receive);
@@ -100,8 +102,11 @@ async function defaultMountOverlay(options: DocumentReencounterOverlayMount): Pr
     host.setAttribute('data-fluent-read-ui', 'document-vocabulary-reencounter');
     host.style.cssText = 'position:static!important;display:block!important;width:0!important;height:0!important;overflow:visible!important;';
     const shadow = host.attachShadow({mode: 'closed'});
+    const foundation = doc.createElement('style');
+    foundation.textContent = DOCUMENT_SHADOW_FOUNDATION_CSS;
     const container = doc.createElement('div');
-    shadow.append(container);
+    shadow.append(foundation, container);
+    const stopStyles = mirrorPageStyles(doc, shadow);
     const app: App = createApp(ReencounterPanel as Component, {
         state: options.state,
         open: options.open,
@@ -114,7 +119,10 @@ async function defaultMountOverlay(options: DocumentReencounterOverlayMount): Pr
     });
     const overlay = {
         dispose() {
-            try {app.unmount();} finally {host.remove();}
+            try {app.unmount();} finally {
+                stopStyles();
+                host.remove();
+            }
         },
     };
     try {
@@ -158,6 +166,9 @@ export function mountDocumentReencounter(
     let listGeneration = 0;
     let readGeneration = 0;
     let overlayGeneration = 0;
+    let selfMutationEntryId: string | null = null;
+    let selfMutationUntil = 0;
+    let preserveCurrentDuringRescan = false;
     let scanner: ReencounterScanner | null = null;
     let overlay: {dispose(): void} | null = null;
     let overlayPending: Promise<void> | null = null;
@@ -167,6 +178,7 @@ export function mountDocumentReencounter(
 
     function close(): void {
         readGeneration += 1;
+        preserveCurrentDuringRescan = false;
         state.current = null;
         state.saved = null;
         state.loading = false;
@@ -245,6 +257,7 @@ export function mountDocumentReencounter(
         if (!active() || state.mutating || !state.current || !state.saved) return;
         const generation = readGeneration;
         const entryId = state.saved.id;
+        selfMutationEntryId = entryId; selfMutationUntil = Date.now() + 3_000;
         state.mutating = true; state.actionError = ''; state.actionNotice = '';
         try {
             const payload = rating === 'manual-mastered'
@@ -253,6 +266,7 @@ export function mountDocumentReencounter(
             const result = await request<{entry?: VocabularyEntry}>(payload);
             if (!active() || generation !== readGeneration) return;
             if (result?.entry) state.saved = reencounterSnapshot(result.entry);
+            selfMutationUntil = Date.now() + 3_000;
             state.actionNotice = 'readingMemory.reencounterReviewed';
         } catch (error) {
             if (active() && generation === readGeneration) {
@@ -268,6 +282,7 @@ export function mountDocumentReencounter(
         const sentence = state.current.sentence.trim();
         if (!sentence) return;
         const generation = readGeneration;
+        selfMutationEntryId = state.saved.id; selfMutationUntil = Date.now() + 3_000;
         state.mutating = true; state.actionError = ''; state.actionNotice = '';
         const docContext = options.getDocumentContext?.();
         const documentProvenance: VocabularyDocumentSource | undefined = docContext?.fingerprint
@@ -284,7 +299,7 @@ export function mountDocumentReencounter(
                     sourceLanguage: state.saved.sourceLanguage,
                     targetLanguage: getTargetLanguage(),
                     term: state.saved.term,
-                    translation: state.saved.reference,
+                    translation: '',
                     context: {
                         text: sentence,
                         pageTitle: docContext?.title || options.root.ownerDocument.title,
@@ -295,6 +310,7 @@ export function mountDocumentReencounter(
             });
             if (!active() || generation !== readGeneration) return;
             if (updated) state.saved = reencounterSnapshot(updated);
+            selfMutationUntil = Date.now() + 3_000;
             state.actionNotice = 'readingMemory.reencounterSentenceSaved';
         } catch (error) {
             if (active() && generation === readGeneration) {
@@ -334,19 +350,33 @@ export function mountDocumentReencounter(
                 const scoped = occurrences.filter(item => occurrenceWithinRoot(item, options.root));
                 state.occurrences = scoped;
                 const selected = state.current;
-                if (selected && !scoped.some(item => item.entry.id === selected.entry.id && item.sentence === selected.sentence
-                    && item.ranges[0].startContainer === selected.ranges[0].startContainer && item.ranges[0].startOffset === selected.ranges[0].startOffset)) {
-                    close();
+                if (selected) {
+                    const match = scoped.find(item => item.entry.id === selected.entry.id && item.sentence === selected.sentence
+                        && item.ranges[0].startContainer === selected.ranges[0].startContainer && item.ranges[0].startOffset === selected.ranges[0].startOffset);
+                    if (match) {
+                        preserveCurrentDuringRescan = false;
+                        state.current = match;
+                    } else if (!preserveCurrentDuringRescan || scoped.length > 0) {
+                        close();
+                    }
                 }
                 if (scoped.length) ensureOverlay();
             },
             open(occurrence) {
                 if (occurrenceWithinRoot(occurrence, options.root)) void open(occurrence);
             },
-        });
-        stopChanged = subscribeChanged(() => {
+        }, {scopeRoot: options.root});
+        stopChanged = subscribeChanged(entryId => {
             if (!active()) return;
-            if (!state.mutating) close();
+            const selfMutated = Boolean(
+                state.current && state.saved && (
+                    state.mutating
+                    || (selfMutationEntryId === state.saved.id && Date.now() <= selfMutationUntil
+                        && (!entryId || entryId === selfMutationEntryId))
+                ),
+            );
+            if (selfMutated) preserveCurrentDuringRescan = true;
+            else close();
             void load();
         });
         void load();

@@ -21,7 +21,6 @@ import {cuesToSrt} from './youtubeSubtitleData';
 import {VideoTranslationCache} from './translationCache';
 import {fitVideoSubtitleFontSize} from './subtitleLayout';
 import {setSubtitlePanelScrollable, resetSubtitlePanelLayout} from './subtitleControlLayout';
-import {isVideoSubtitleInTargetLanguage} from './subtitleLanguage';
 import {chooseTargetHumanCaptionTrack, getCaptionPlatform, isMeetingCaptionPlatform, PLATFORM_CAPTION_SELECTORS, findCaptionEnableButton, findTeamsCaptionMenuStep, captionLanguageMatch} from './platforms';
 import {findPlatformControlMount, findPlatformPlayerRoot, hasStreamingControlBar, readPlatformTranscriptCue} from './platformProfiles';
 import {VideoReadingAnnotationSession} from './readingAnnotationSession';
@@ -36,13 +35,15 @@ import type {BilibiliAiSource} from './bilibiliAiSource';
 import {normalizeVideoSubtitleModeHotkeyAction, resolveNextVideoSubtitleMenuMode, videoSubtitleModeHotkeyDisplayName} from '@/src/core/config/videoSubtitleShortcut';
 import {clearVideoSubtitleModeNotice, handleVideoSubtitleModeShortcutKeydown, notifyVideoSubtitleModeSwitch, videoSubtitleModeLabelKey, type VideoSubtitleModeShortcutPorts} from './modeShortcut';
 import {registerActiveVideoSubtitleModeController} from './activeModeController';
+import {subscribeVideoReadingMemoryChanges, translateVideoSubtitleWithMemory} from './readingMemory';
+import type {VideoTranslateContextOptions} from '@/src/services/translation/client';
 
 interface PlatformCaptionPorts {
     document: Document;
     window: Window;
     config: Config;
     subscribe(listener: (config: Config) => void): () => void;
-    translate(text: string, signal: AbortSignal, sourceLanguage?: string): Promise<string>;
+    translate(text: string, signal: AbortSignal, sourceLanguage?: string, contextOptions?: VideoTranslateContextOptions): Promise<string>;
     patch(patch: Partial<Config>): void;
     label(text: string): string;
     download?(srt: string, language: string, cues?: readonly VideoSubtitleCue[], format?: SubtitleExportFormat): void;
@@ -103,10 +104,23 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     });
     const ai = course === 'bilibili' ? ports.createBilibiliAi?.(() => video, () => schedule()) || null : null;
     let usingAiCues = false;
-    const cache = new VideoTranslationCache((text, signal) => isVideoSubtitleInTargetLanguage(text, config.to)
-        ? Promise.resolve(text) : usingAiCues ? ports.translate(text, signal, config.videoSourceLanguage) : ports.translate(text, signal));
     const activeCues = () => timeline.status === 'ready' ? timeline.cues : ai?.cues || [];
     const completeTimeline = () => timeline.status === 'ready' || ai?.status === 'ready';
+    const translateWithMemory = (text: string, signal: AbortSignal, sourceLanguage?: string) => translateVideoSubtitleWithMemory(text, signal, sourceLanguage, {
+        getHref: () => window.location.href,
+        getSourceLanguageFallback: () => config.videoSourceLanguage || config.from || 'auto',
+        getTargetLanguage: () => config.to,
+        getCues: activeCues,
+        config,
+        translate: (source, abort, lang, contextOptions) => (
+            contextOptions
+                ? ports.translate(source, abort!, lang, contextOptions)
+                : lang !== undefined
+                    ? ports.translate(source, abort!, lang)
+                    : ports.translate(source, abort!)
+        ),
+    });
+    const cache = new VideoTranslationCache((text, signal) => translateWithMemory(text, signal, usingAiCues ? config.videoSourceLanguage : undefined));
     const readings = new VideoReadingAnnotationSession(annotateVideoReading);
     const trackModes = new Map<TextTrack, {previous: TextTrackMode; applied: TextTrackMode}>();
     const captionVisibility = new Map<HTMLElement, {value: string; priority: string}>();
@@ -184,8 +198,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
             };
         },
         readIdentity: () => `${mediaEpoch}:${courseIdentity}:${timeline.language}:${usingAiCues}:${fingerprint}`,
-        translate: (text, signal, language) => isVideoSubtitleInTargetLanguage(text, config.to)
-            ? Promise.resolve(text) : ports.translate(text, signal, language),
+        translate: (text, signal, language) => translateWithMemory(text, signal, language),
         peek: source => cache.peek(source),
         save: ports.download, updateMenu: () => syncCourseControls(),
     }) : undefined;
@@ -1059,6 +1072,12 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (next !== fingerprint) { fingerprint = next; cache.clear(); clear(); }
         sync();
     });
+    const stopReadingMemory = subscribeVideoReadingMemoryChanges(() => {
+        if (disposed) return;
+        cache.clear();
+        clear();
+        sync();
+    });
     const stopFullscreen = onFullscreenChange(document, onViewportChange);
     const stopObserveViewport = typeof window.requestAnimationFrame === 'function'
         ? observeVisualViewport(onViewportChange, window)
@@ -1098,7 +1117,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (sourceLine?.parentElement) resetSubtitlePanelLayout(sourceLine.parentElement, true);
         observer.disconnect(); clearInterval(timer); if (pendingTimer !== undefined) clearTimeout(pendingTimer);
         if (scrollFrame !== undefined) window.cancelAnimationFrame?.(scrollFrame);
-        unsubscribe(); stopFullscreen(); stopObserveViewport();
+        unsubscribe(); stopReadingMemory(); stopFullscreen(); stopObserveViewport();
         window.removeEventListener('scroll', onScroll, {capture: true});
         document.removeEventListener('visibilitychange', handleVisibilityChange);
         document.removeEventListener('seeking', schedule, true);

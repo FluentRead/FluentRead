@@ -62,6 +62,7 @@ describe('Course subtitle study and export', () => {
         const f = fixture('edx', href);
         expect(f.doc.querySelector('link[rel="stylesheet"]')).toBeNull();
         await f.tools.openLearning();
+        expect((viewPort.mount.mock.calls[0][1] as MutableVideoSentenceLearningProps).platform).toBe('html');
         expect(f.doc.querySelector('link[rel="stylesheet"]')?.getAttribute('href')).toBe(href);
         f.changeLesson();
         await f.tools.openLearning();
@@ -73,6 +74,7 @@ describe('Course subtitle study and export', () => {
         const f = fixture();
         await f.tools.openLearning();
         const props = viewPort.mount.mock.calls[0][1] as MutableVideoSentenceLearningProps;
+        expect(props.platform).toBe('bilibili');
         expect(props.sourceUrl).toBe('https://www.bilibili.com/video/BV1xx411c7mD/?p=2');
         expect(props.cues).toEqual(cues);
         expect(props.sourceLanguage).toBe('en');

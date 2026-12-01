@@ -1009,10 +1009,12 @@ async function exportAnkiCloze(): Promise<void> {
     });
     if (!lifecycle.isActive()) return;
     const ids = new Set(filteredEntries.value.map(entry => entry.id));
-    const body = buildEnhancedAnkiTsv(data.entries as unknown as VocabularyEntry[], {
+    const entries = data.entries as unknown as VocabularyEntry[];
+    const exportedCount = entries.filter(entry => ids.has(entry.id)).length;
+    const body = buildEnhancedAnkiTsv(entries, {
       mode: 'cloze',
       includePrivateContext,
-      entryIds: ids.size ? ids : undefined,
+      entryIds: ids,
       targetLanguage: runtimeConfig.to,
     });
     downloadFile(
@@ -1020,7 +1022,7 @@ async function exportAnkiCloze(): Promise<void> {
       `\uFEFF${body}`,
       'text/tab-separated-values;charset=utf-8',
     );
-    showToast(t('readingMemory.exportedCount', {count: ids.size || data.entries.length}));
+    showToast(t('readingMemory.exportedCount', {count: exportedCount}));
   } catch (cause) {
     showToast(cause instanceof Error ? cause.message : t('readingMemory.exportFailed'));
   } finally {
@@ -1056,7 +1058,7 @@ async function exportObsidian(): Promise<void> {
       materialBackup?.materials ?? [],
       {
         includePrivateContext,
-        entryIds: ids.size ? ids : undefined,
+        entryIds: ids,
         targetLanguage: runtimeConfig.to,
       },
     );

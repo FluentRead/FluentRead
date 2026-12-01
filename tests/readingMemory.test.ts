@@ -1071,4 +1071,388 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         ], seedSignal)).toBe(1);
         vi.unstubAllGlobals();
     });
+
+    it('covers review fixes: auto-language glossary isolation, disabled library re-enable commit, unsaved doc personalCorrectionMaterialId guard, save ID ownership check, and Bilibili/course platform reading memory', async () => {
+        // MEDIUM #8a: from='auto' MUST NOT match a Japanese-only library
+        const jaOnlyCfg: GlossaryPromotionConfigSnapshot = {
+            glossaryEnabled: true,
+            documentGlossaryIds: [],
+            videoGlossaryIds: [],
+            glossaryLibraries: [{
+                id: 'ja-lib',
+                name: 'Japanese Terms',
+                enabled: true,
+                sourceLanguage: 'ja',
+                targetLanguage: 'zh-Hans',
+                domains: [],
+                entries: [],
+            }],
+        };
+        const autoPlan = planGlossaryPromotion({
+            source: 'Attention',
+            target: '注意力',
+            sourceLanguage: 'auto',
+            targetLanguage: 'zh-Hans',
+            surface: 'web',
+        }, jaOnlyCfg);
+        expect(autoPlan.ok).toBe(true);
+        if (autoPlan.ok) {
+            expect(autoPlan.libraryId).not.toBe('ja-lib');
+            expect(autoPlan.patch.glossaryLibraries).toHaveLength(2);
+        }
+
+        // MEDIUM #8b: re-enabling a disabled library commits patch even when term entry is unchanged
+        const disabledLibCfg: GlossaryPromotionConfigSnapshot = {
+            glossaryEnabled: true,
+            documentGlossaryIds: [],
+            videoGlossaryIds: [],
+            glossaryLibraries: [{
+                id: 'disabled-lib',
+                name: 'Paused Lib',
+                enabled: false,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                domains: [],
+                entries: [{id: 'e1', source: 'Attention', target: '注意力', caseSensitive: false}],
+            }],
+        };
+        const patchConfig = vi.fn(async () => undefined);
+        const reEnabled = await promoteTermToGlossary({
+            source: 'Attention',
+            target: '注意力',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            libraryId: 'disabled-lib',
+            surface: 'web',
+        }, {
+            isUserscript: false,
+            privateContext: () => false,
+            getConfig: () => disabledLibCfg,
+            patchConfig,
+        });
+        expect(reEnabled.ok).toBe(true);
+        if (reEnabled.ok) expect(reEnabled.action).toBe('unchanged');
+        expect(patchConfig).toHaveBeenCalledTimes(1);
+
+        // MEDIUM #6: unsaved document passes personalCorrectionMaterialId: undefined and NEVER collides on document:1
+        const lookupMock = vi.fn(async (queries: readonly CorrectionQuery[]) => queries.map(() => ({translation: 'SHOULD NOT HIT'})));
+        const docTranslator = createDocumentSegmentTranslator({
+            waitUntilReady: () => undefined,
+            getDefaultService: () => 'openai',
+            getDefaultModel: () => 'gpt-4o-mini',
+            supportsBatch: () => false,
+            translateText: async s => `MT:${s}`,
+            translateTextBatch: async ss => ss.map(s => `MT:${s}`),
+            lookupPersonalCorrections: lookupMock,
+        });
+        const unsavedOut = await docTranslator([{id: 0, source: 'Unsaved line.'}], {
+            fileName: 'unsaved.txt',
+            materialId: 'document:1',
+            personalCorrectionMaterialId: undefined,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+        });
+        expect(unsavedOut).toEqual(['MT:Unsaved line.']);
+        expect(lookupMock).not.toHaveBeenCalled();
+
+        const savedDocId = createDocumentMaterialId('history-doc-42');
+        const savedOut = await docTranslator([{id: 0, source: 'Saved line.'}], {
+            fileName: 'saved.txt',
+            materialId: 'document:1',
+            personalCorrectionMaterialId: savedDocId,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+        });
+        expect(savedOut).toEqual(['SHOULD NOT HIT']);
+        expect(lookupMock).toHaveBeenCalledWith([expect.objectContaining({materialId: savedDocId})], undefined);
+
+        // LOW #15a: non-extension content script cannot overwrite an existing record owned by another material or unjoined project
+        const store = createMemoryStore();
+        const service = new PersonalCorrectionService(store);
+        const handler = createPersonalCorrectionHandler({
+            service,
+            extensionId: 'ext-1',
+            isExtensionUrl: url => url.startsWith('chrome-extension://ext-1/'),
+            privateContext: () => false,
+            enabled: () => true,
+            changed: async () => undefined,
+        });
+        const extSender = {sender: {id: 'ext-1', url: 'chrome-extension://ext-1/options.html', tab: {id: 1, incognito: false}}};
+        const pageSender = {sender: {id: 'ext-1', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', tab: {id: 2, incognito: false}}};
+        const pageVideoId = createVideoMaterialId('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+        const victimMatId = createDocumentMaterialId('victim-doc');
+
+        const victimSaved = await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'save',
+            input: {
+                scope: {kind: 'material', id: victimMatId, label: 'Victim Doc'},
+                source: 'Secret term',
+                translation: '原译文',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+            },
+        }, extSender) as {success: true; data: {record: {id: string; revision: number}}};
+
+        const spoofMaterialOverwrite = await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'save',
+            input: {
+                id: victimSaved.data.record.id,
+                expectedRevision: victimSaved.data.record.revision,
+                scope: {kind: 'material', id: pageVideoId, label: 'Video'},
+                source: 'Secret term',
+                translation: '篡改译文',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+            },
+        }, pageSender);
+        expect(spoofMaterialOverwrite).toEqual({success: false, error: '校订材料与当前页面不一致'});
+
+        // Unjoined project existing record overwrite is also rejected
+        const proj = await handler.handle({type: PERSONAL_CORRECTIONS_MESSAGE, action: 'createProject', label: 'Private Proj'}, extSender) as {success: true; data: {id: string; label: string}};
+        const projSaved = await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'save',
+            input: {
+                scope: {kind: 'project', id: proj.data.id, label: proj.data.label},
+                source: 'Project term',
+                translation: '项目译文',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+            },
+        }, extSender) as {success: true; data: {record: {id: string; revision: number}}};
+
+        const spoofProjOverwrite = await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'save',
+            input: {
+                id: projSaved.data.record.id,
+                expectedRevision: projSaved.data.record.revision,
+                scope: {kind: 'material', id: pageVideoId, label: 'Video'},
+                source: 'Project term',
+                translation: '篡改项目译文',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+            },
+        }, pageSender);
+        expect(spoofProjOverwrite).toEqual({success: false, error: '请先明确选择当前材料的校订项目'});
+
+        // Legitimate update of own material record succeeds
+        const ownSaved = await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'save',
+            input: {
+                scope: {kind: 'material', id: pageVideoId, label: 'Video'},
+                source: 'Own term',
+                translation: '初始译文',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+            },
+        }, pageSender) as {success: true; data: {record: {id: string; revision: number}}};
+        const ownUpdate = await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'save',
+            input: {
+                id: ownSaved.data.record.id,
+                expectedRevision: ownSaved.data.record.revision,
+                scope: {kind: 'material', id: pageVideoId, label: 'Video'},
+                source: 'Own term',
+                translation: '更新译文',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+            },
+        }, pageSender);
+        expect(ownUpdate).toMatchObject({success: true});
+
+        // Legitimate update of an accessible project-scoped record & non-existent input.id from content script
+        await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'selectProject',
+            materialId: pageVideoId,
+            projectId: proj.data.id,
+        }, pageSender);
+        const projUpdate = await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'save',
+            input: {
+                id: projSaved.data.record.id,
+                expectedRevision: projSaved.data.record.revision,
+                scope: {kind: 'project', id: proj.data.id, label: proj.data.label},
+                source: 'Project term',
+                translation: '授权更新项目译文',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+            },
+        }, pageSender);
+        expect(projUpdate).toMatchObject({success: true});
+
+        const missingIdSave = await handler.handle({
+            type: PERSONAL_CORRECTIONS_MESSAGE,
+            action: 'save',
+            input: {
+                id: '99999999-9999-4999-8999-999999999999',
+                expectedRevision: 1,
+                scope: {kind: 'material', id: pageVideoId, label: 'Video'},
+                source: 'Missing term',
+                translation: '不存在的记录',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+            },
+        }, pageSender);
+        expect(missingIdSave).toMatchObject({success: false});
+
+        // HIGH #3: translateVideoSubtitleWithMemory skips lookup synchronously when config has personalCorrectionsEnabled=false
+        const syncTranslate = vi.fn(async () => '同步译文');
+        const disabledCfg = new Config();
+        disabledCfg.on = true;
+        disabledCfg.personalCorrectionsEnabled = false;
+        const pSync = translateVideoSubtitleWithMemory('Hello', undefined, 'en', {
+            getHref: () => 'https://www.bilibili.com/video/BV1xx411c7mD',
+            getSourceLanguageFallback: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getCues: () => [],
+            config: disabledCfg,
+            translate: syncTranslate,
+        });
+        expect(syncTranslate).toHaveBeenCalledTimes(1);
+        expect(await pSync).toBe('同步译文');
+
+        // HIGH #3: mountPlatformCaptions on Bilibili uses Reading Memory before provider & invalidates cache on PERSONAL_CORRECTIONS_CHANGED
+        const {mountPlatformCaptions} = await import('@/src/features/video-subtitle/content/platformRuntime');
+        const {PERSONAL_CORRECTIONS_CHANGED} = await import('@/src/services/personal-corrections/protocol');
+        const {document: biliDoc, window: biliWin} = parseHTML(
+            '<html><head><title>Bili Video</title></head><body><main class="bpx-player-container"><video src="https://example.com/bili.mp4"></video><div class="bpx-player-subtitle-wrap">Attention is key.</div><div class="bpx-player-control-bottom-right"></div></main></body></html>',
+        );
+        const biliVideo = biliDoc.querySelector('video')!;
+        Object.defineProperties(biliVideo, {
+            readyState: {value: 4, configurable: true},
+            currentTime: {value: 1, configurable: true},
+            paused: {value: false, configurable: true},
+            seeking: {value: false, configurable: true},
+            ended: {value: false, configurable: true},
+            playbackRate: {value: 1, configurable: true},
+            textTracks: {value: [], configurable: true},
+        });
+        Object.defineProperty(biliWin, 'location', {value: new URL('https://www.bilibili.com/video/BV1xx411c7mD/?p=1'), configurable: true});
+        Object.assign(biliWin, {
+            innerWidth: 1280,
+            innerHeight: 720,
+            performance: {getEntriesByType: () => []},
+            getComputedStyle: () => ({display: 'block', visibility: 'visible'}),
+        });
+        biliWin.HTMLElement.prototype.getBoundingClientRect = () => ({top: 0, left: 0, right: 800, bottom: 450, width: 800, height: 450, x: 0, y: 0, toJSON: () => ({})}) as DOMRect;
+        const selectedValues = new WeakMap<object, string>();
+        Object.defineProperty(biliWin.HTMLSelectElement.prototype, 'value', {
+            configurable: true,
+            get() { return selectedValues.get(this) || ''; },
+            set(value: string) { selectedValues.set(this, value); },
+        });
+        const styleProto = Object.getPrototypeOf(biliDoc.body.style);
+        if (!styleProto.getPropertyPriority) Object.defineProperty(styleProto, 'getPropertyPriority', {value: () => '', configurable: true});
+        const onMsgListeners: Array<(msg: unknown) => void> = [];
+        const browserMock = (await import('webextension-polyfill')).default;
+        vi.mocked(browserMock.runtime.sendMessage).mockClear();
+        let memoryResult: unknown = {
+            exact: {
+                id: '11111111-1111-4111-8111-111111111111',
+                scope: {kind: 'material', id: createVideoMaterialId('https://www.bilibili.com/video/BV1xx411c7mD/?p=1'), label: 'Bili'},
+                source: 'Attention is key.',
+                translation: '注意力是关键（个人校订）。',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                context: '',
+                revision: 1,
+            },
+            suggestions: [],
+            conflicts: [],
+        };
+        vi.mocked(browserMock.runtime.sendMessage).mockImplementation(async () => ({success: true, data: memoryResult}));
+        vi.mocked(browserMock.runtime.onMessage.addListener).mockImplementation((fn => {
+            onMsgListeners.push(fn as unknown as (msg: unknown) => void);
+        }) as typeof browserMock.runtime.onMessage.addListener);
+        vi.mocked(browserMock.runtime.onMessage.removeListener).mockImplementation((fn => {
+            const idx = onMsgListeners.indexOf(fn as unknown as (msg: unknown) => void);
+            if (idx >= 0) onMsgListeners.splice(idx, 1);
+        }) as typeof browserMock.runtime.onMessage.removeListener);
+        vi.stubGlobal('browser', browserMock);
+        vi.stubGlobal('document', biliDoc);
+        vi.stubGlobal('window', biliWin);
+        vi.stubGlobal('Node', biliWin.Node);
+        vi.stubGlobal('Element', biliWin.Element);
+        vi.stubGlobal('HTMLElement', biliWin.HTMLElement);
+        vi.stubGlobal('MutationObserver', biliWin.MutationObserver);
+        const biliCfg = new Config();
+        biliCfg.on = true;
+        biliCfg.videoTranslationEnabled = true;
+        biliCfg.videoSubtitleVisible = true;
+        biliCfg.personalCorrectionsEnabled = true;
+        biliCfg.videoCourseAutoStart = {...biliCfg.videoCourseAutoStart, bilibili: true};
+        const biliTranslate = vi.fn(async () => 'B站机器译文');
+        const disposeBili = mountPlatformCaptions({
+            document: biliDoc as unknown as Document,
+            window: biliWin as unknown as Window,
+            config: biliCfg,
+            subscribe: () => () => undefined,
+            translate: biliTranslate,
+            patch: () => undefined,
+            label: t => t,
+            captionSource: {
+                fetch: async (input: RequestInfo | URL) => new Response(JSON.stringify(
+                    String(input).includes('hdslb.com')
+                        ? {
+                            body: [
+                                {from: 0, to: 5, content: 'Attention is key.'},
+                                {from: 5, to: 10, content: 'Memory bridges every surface.'},
+                            ],
+                        }
+                        : {
+                            code: 0,
+                            data: {
+                                cid: 456,
+                                subtitle: {
+                                    subtitles: [{lan: 'en', subtitle_url: '//aisubtitle.hdslb.com/sub.json'}],
+                                },
+                            },
+                        },
+                )),
+                manifest: async () => 456,
+                resources: () => [],
+            },
+        });
+        await vi.waitFor(() => {
+            expect(vi.mocked(browserMock.runtime.sendMessage).mock.calls.some(
+                ([msg]) => (msg as {action?: string}).action === 'lookup',
+            )).toBe(true);
+            const host = biliDoc.getElementById('fluent-read-platform-captions');
+            expect(host?.shadowRoot?.querySelector('.translation')?.textContent).toBe('注意力是关键（个人校订）。');
+        });
+        expect(biliTranslate).not.toHaveBeenCalled();
+
+        // Broadcast PERSONAL_CORRECTIONS_CHANGED clears cache and re-translates via provider with adjacent-cue subtitleContext
+        memoryResult = {suggestions: [], conflicts: []};
+        expect(onMsgListeners).toHaveLength(1);
+        onMsgListeners[0]({type: PERSONAL_CORRECTIONS_CHANGED});
+        await vi.waitFor(() => {
+            expect(biliTranslate).toHaveBeenCalledWith(
+                'Attention is key.',
+                expect.any(AbortSignal),
+                undefined,
+                expect.objectContaining({
+                    subtitleContext: expect.stringContaining('Memory bridges every surface.'),
+                }),
+            );
+        });
+        disposeBili();
+        expect(onMsgListeners).toHaveLength(0);
+        vi.unstubAllGlobals();
+    });
 });

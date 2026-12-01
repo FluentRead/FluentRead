@@ -99,7 +99,7 @@ import {getFullscreenElement} from '@/src/platform/dom/fullscreen';
 import {getReadingAnnotationLanguage} from '@/src/core/readingAnnotation';
 import {canonicalVideoIdentityFromUrl, createVideoMaterialId} from '@/src/core/personal-corrections/public';
 import {personalCorrections} from '@/src/services/personal-corrections/public';
-import {canPromoteToGlossary, isReadingMemoryEnabled, promoteTermToGlossary} from '@/src/services/reading-memory/public';
+import {canPromoteToGlossary, promoteTermToGlossary} from '@/src/services/reading-memory/public';
 import {ReadingAnswer} from '@/src/features/reading-assistant/ui/answer/public';
 import {streamReading} from '@/src/features/reading-assistant/public';
 import {beginMaterialCapture, completeMaterialCapture, type MaterialSelection} from '@/src/features/vocabulary/material/public';
@@ -195,6 +195,9 @@ const mode = ref<SentencePlaybackMode>('off');
 const translating = ref(false); const translation = ref(''); const translationEdited = ref(false); const translationError = ref('');
 const explanation = ref(''); const explaining = ref(false); const explanationFailed = ref(false); const saving = ref(false); const memoryBusy = ref(false); const notice = ref(''); const error = ref('');
 const isPrivateContext = Boolean(browser.extension?.inIncognitoContext);
+const extensionOn = ref(config.on === true);
+const personalCorrectionsEnabled = ref(config.personalCorrectionsEnabled === true);
+const reencounterEnabled = ref(config.vocabularyReencounterEnabled === true);
 const savedReencounterEntries = ref<ReencounterEntry[]>([]);
 const savedReencounterIndex = computed(() => createExpressionIndex(savedReencounterEntries.value));
 const savedReencounterById = computed(() => new Map(savedReencounterEntries.value.map(entry => [entry.id, entry])));
@@ -216,12 +219,12 @@ const videoMaterialId = computed(() => {
   const identity = candidate ? canonicalVideoIdentityFromUrl(candidate) : null;
   return identity ? createVideoMaterialId(identity) : null;
 });
-const canSaveVideoMemory = computed(() => import.meta.env.BROWSER !== 'userscript' && !isPrivateContext && Boolean(videoMaterialId.value) && isReadingMemoryEnabled(config));
-const canPromoteCurrentTerm = computed(() => import.meta.env.BROWSER !== 'userscript' && !isPrivateContext && config.on === true && Boolean(sentence.value) && canPromoteToGlossary(sentence.value!.text, translation.value));
+const canSaveVideoMemory = computed(() => import.meta.env.BROWSER !== 'userscript' && !isPrivateContext && Boolean(videoMaterialId.value) && extensionOn.value && personalCorrectionsEnabled.value);
+const canPromoteCurrentTerm = computed(() => import.meta.env.BROWSER !== 'userscript' && !isPrivateContext && extensionOn.value && Boolean(sentence.value) && canPromoteToGlossary(sentence.value!.text, translation.value));
 let savedTermsGeneration = 0;
 async function loadSavedTerms(): Promise<void> {
   const generationId = ++savedTermsGeneration;
-  if (import.meta.env.BROWSER === 'userscript' || isPrivateContext || !config.on || !config.vocabularyReencounterEnabled) {
+  if (import.meta.env.BROWSER === 'userscript' || isPrivateContext || !extensionOn.value || !reencounterEnabled.value) {
     savedReencounterEntries.value = [];
     return;
   }
@@ -606,6 +609,13 @@ const learningConfigFingerprint = () => JSON.stringify([config.on, config.videoT
   getVideoTranslationConfigFingerprint(config), config.harness]);
 let configRevision = learningConfigFingerprint();
 const unsubscribe = subscribeConfig(() => {
+  const nextOn = config.on === true;
+  const nextReencounter = config.vocabularyReencounterEnabled === true;
+  const savedTermsChanged = nextOn !== extensionOn.value || nextReencounter !== reencounterEnabled.value;
+  extensionOn.value = nextOn;
+  personalCorrectionsEnabled.value = config.personalCorrectionsEnabled === true;
+  reencounterEnabled.value = nextReencounter;
+  if (savedTermsChanged) void loadSavedTerms();
   readingEnabled.value = browserCapabilities.extensionDom && config.videoSubtitleAppearance.readingAnnotation === true && config.on && config.videoTranslationEnabled && config.videoSubtitleVisible;
   const nextAppearance = normalizeVideoSentenceLearningAppearance(config.videoSentenceLearningAppearance);
   if (JSON.stringify(nextAppearance) !== JSON.stringify(appearance.value)) appearance.value = nextAppearance;

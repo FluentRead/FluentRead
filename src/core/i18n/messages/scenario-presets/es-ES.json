@@ -56,5 +56,9 @@
   "scenarioPresets.settings.alreadySatisfied": "Todas las opciones recomendadas para estos escenarios ya están activas",
   "scenarioPresets.settings.saveFailed": "No se pudieron guardar los preajustes. Inténtalo de nuevo más tarde.",
   "scenarioPresets.preview.title": "Capacidades que se activarán",
-  "scenarioPresets.preview.safeNote": "Combinación no destructiva: tus claves API, direcciones y reglas personalizadas permanecen intactas."
+  "scenarioPresets.preview.safeNote": "Combinación no destructiva: tus claves API, direcciones y reglas personalizadas permanecen intactas.",
+  "scenarioPresets.settings.appliedUndoHint": "Preajuste de escenario aplicado.",
+  "scenarioPresets.settings.undoButton": "Deshacer",
+  "scenarioPresets.settings.dismissUndo": "Cerrar aviso de deshacer",
+  "scenarioPresets.settings.undone": "Se revirtieron los últimos cambios del preajuste"
 }

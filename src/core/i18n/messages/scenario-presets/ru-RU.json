@@ -56,5 +56,9 @@
   "scenarioPresets.settings.alreadySatisfied": "Все рекомендуемые функции для выбранных сценариев уже включены",
   "scenarioPresets.settings.saveFailed": "Не удалось сохранить сценарии. Попробуйте позже.",
   "scenarioPresets.preview.title": "Будут включены возможности",
-  "scenarioPresets.preview.safeNote": "Неразрушающее объединение: ваши API-ключи, адреса и правила сайтов не изменяются."
+  "scenarioPresets.preview.safeNote": "Неразрушающее объединение: ваши API-ключи, адреса и правила сайтов не изменяются.",
+  "scenarioPresets.settings.appliedUndoHint": "Пресет сценария применён.",
+  "scenarioPresets.settings.undoButton": "Отменить",
+  "scenarioPresets.settings.dismissUndo": "Скрыть панель отмены",
+  "scenarioPresets.settings.undone": "Последние изменения пресета сценария отменены"
 }

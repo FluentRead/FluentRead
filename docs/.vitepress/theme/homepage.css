@@ -359,6 +359,9 @@
     0 30px 80px rgba(120, 40, 80, 0.14),
     0 6px 18px rgba(120, 40, 80, 0.06);
 }
+.dark .bv-promo-video {
+  box-shadow: var(--fr-docs-shadow-lg);
+}
 .bv-promo-embed {
   position: relative;
   overflow: hidden;
@@ -487,7 +490,7 @@
   flex: none;
   width: 13px;
   height: 13px;
-  border: 2px solid #cf44752e;
+  border: 2px solid color-mix(in srgb, var(--fr-docs-brand) 18%, transparent);
   border-top-color: currentColor;
   border-radius: 50%;
   animation: fd-loading-spin 0.8s linear infinite;
@@ -499,19 +502,19 @@
   height: 10px;
   overflow: hidden;
   border-radius: 6px;
-  background: #cf44751a;
+  background: color-mix(in srgb, var(--fr-docs-brand) 10%, transparent);
 }
 .fd-loading-bar::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, #cf447540, transparent);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--fr-docs-brand) 25%, transparent), transparent);
   animation: fd-loading-shimmer 1.2s ease-in-out infinite;
 }
 .fd-comic-scan {
   position: absolute;
   inset: -5px;
-  border: 1px dashed #cf447580;
+  border: 1px dashed color-mix(in srgb, var(--fr-docs-brand) 50%, transparent);
   border-radius: 24px;
   overflow: hidden;
   pointer-events: none;
@@ -523,8 +526,8 @@
   left: 0;
   width: 100%;
   height: 2px;
-  background: #cf4475;
-  box-shadow: 0 -8px 16px 6px #cf44752e;
+  background: var(--fr-docs-brand);
+  box-shadow: 0 -8px 16px 6px color-mix(in srgb, var(--fr-docs-brand) 18%, transparent);
   animation: fd-loading-scan 1.2s ease-in-out infinite alternate;
 }
 .fd[data-running='false'] .fd-spinner,
@@ -756,13 +759,13 @@
   transition: background 0.25s ease, border-color 0.25s ease;
 }
 .fd-part-0 {
-  --part-color: #388b83;
+  --part-color: var(--fr-docs-success);
 }
 .fd-part-1 {
-  --part-color: #c64c79;
+  --part-color: var(--fr-docs-brand);
 }
 .fd-part-2 {
-  --part-color: #5584b8;
+  --part-color: var(--fr-docs-info);
 }
 .fd-structure-parts button.fd-part-active {
   border-color: var(--part-color);
@@ -1206,7 +1209,8 @@
     transition: none;
     transform: none;
   }
-  .bv-install-actions .bv-button:hover {
+  .bv-install-actions .bv-button:hover,
+  .bv-install-actions .bv-button:active {
     transform: none;
   }
 }

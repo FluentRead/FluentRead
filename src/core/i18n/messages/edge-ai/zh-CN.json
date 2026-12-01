@@ -53,5 +53,7 @@
   "edgeAi.error.loadFailed": "无法加载端侧 AI 资源中心状态，请稍后重试。",
   "edgeAi.error.actionFailed": "端侧模型操作未能完成，请稍后重试。",
   "edgeAi.error.probeFailed": "镜像测速失败，请检查网络连接。",
-  "edgeAi.userscriptUnavailable": "当前脚本环境不支持扩展端侧 AI 资源中心。"
+  "edgeAi.userscriptUnavailable": "当前脚本环境不支持扩展端侧 AI 资源中心。",
+  "edgeAi.status.cancelled": "已取消模型下载。",
+  "edgeAi.retry": "重试"
 }

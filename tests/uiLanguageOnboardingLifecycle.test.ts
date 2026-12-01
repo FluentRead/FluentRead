@@ -290,7 +290,9 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(saved).toHaveBeenCalledWith('zh-TW');expect(confirmed).not.toHaveBeenCalled()
     expect(document.querySelector('[data-testid="onboarding-scenario-step"]')).not.toBeNull()
     expect(button('[data-testid="onboarding-step-indicator"]').textContent).toBe('2/2')
+    expect(document.activeElement).toBe(button('[data-scenario="academic"]'))
     expect(document.querySelectorAll('.onboarding-scenario-chip').length).toBeGreaterThanOrEqual(15)
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart')
 
     // 支持从第二步返回第一步重新调整语言（并恢复已选语言焦点），再回到第二步
     focus.mockClear()
@@ -301,14 +303,18 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(document.activeElement).toBe(button('[data-language="zh-TW"]'))
     const pendingBack = confirmAction()();requests[1].gate.resolve();await pendingBack;await settle()
     expect(document.querySelector('[data-testid="onboarding-scenario-step"]')).not.toBeNull()
+    expect(document.activeElement).toBe(button('[data-scenario="academic"]'))
 
     const academic = button('[data-scenario="academic"]'), developer = button('[data-scenario="developer"]')
     callback(academic)();callback(developer)();await settle()
     expect(academic.getAttribute('aria-pressed')).toBe('true');expect(developer.getAttribute('aria-pressed')).toBe('true')
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart (2)')
     callback(developer)();await settle()
     expect(developer.getAttribute('aria-pressed')).toBe('false')
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.applyAndStart (1)')
 
     await callback(button('[data-testid="onboarding-scenario-apply"]'))();await settle()
+    expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('common.loading')
     expect(applyScenarioPatch).toHaveBeenCalledOnce()
     expect(currentConfig.display).toBe(1);expect(currentConfig.glossaryEnabled).toBe(true)
     expect(confirmed).toHaveBeenCalledOnce();expect(confirmed).toHaveBeenCalledWith('zh-TW')

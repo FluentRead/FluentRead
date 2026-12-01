@@ -53,5 +53,7 @@
   "edgeAi.error.loadFailed": "No se pudo cargar el estado del centro de recursos de IA local.",
   "edgeAi.error.actionFailed": "No se pudo completar la acción sobre el modelo. Inténtalo de nuevo.",
   "edgeAi.error.probeFailed": "Falló la prueba de velocidad de espejos. Revisa tu conexión.",
-  "edgeAi.userscriptUnavailable": "El centro de recursos de IA local no está disponible en modo userscript."
+  "edgeAi.userscriptUnavailable": "El centro de recursos de IA local no está disponible en modo userscript.",
+  "edgeAi.status.cancelled": "Descarga del modelo cancelada.",
+  "edgeAi.retry": "Reintentar"
 }

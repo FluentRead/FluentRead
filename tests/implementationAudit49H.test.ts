@@ -79,6 +79,7 @@ import FeatureDemo from '@/docs/.vitepress/theme/FeatureDemo.vue';
 import GuideVisual from '@/docs/.vitepress/theme/GuideVisual.vue';
 import SettingsGuide from '@/docs/.vitepress/theme/SettingsGuide.vue';
 import GuideLayout from '@/docs/.vitepress/theme/GuideLayout.vue';
+import LandingHeader from '@/docs/.vitepress/theme/LandingHeader.vue';
 import HeroOrbit from '@/docs/.vitepress/theme/HeroOrbit.vue';
 import PromoVideo from '@/docs/.vitepress/theme/PromoVideo.vue';
 import ProductHome from '@/docs/.vitepress/theme/ProductHome.vue';
@@ -339,6 +340,21 @@ describe('public docs client lifecycle', () => {
       else if (component === DocsHome) expect(view.root.querySelector('a[href="/fixture/en/guide/webpage-translation"]')?.textContent).toContain('Bilingual');
       else expect(view.root.querySelector(`a[href="/fixture${english ? '/en' : ''}/guide/privacy"]`)?.textContent).toBe(english ? 'Data & privacy →' : '数据与隐私 →');
       if (component === ProductHomeEn) expect(view.root.textContent).toContain('FluentRead');
+      view.unmount(); expect(vi.getTimerCount()).toBe(0);
+    }
+    for (const english of [false, true]) {
+      site.isDark.value = false;
+      const view = await mount(LandingHeader, {en: english, languageLink: english ? '/' : '/en/'});
+      const themeBtn = view.root.querySelector('[data-testid="landing-theme-toggle"]') as HTMLElement;
+      expect(themeBtn).toBeTruthy();
+      expect(themeBtn.getAttribute('aria-label')).toBe(english ? 'Dark mode' : '深色模式');
+      expect(themeBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(themeBtn.querySelector('.bv-theme-icon-sun')).toBeTruthy();
+      expect(themeBtn.querySelector('.bv-theme-icon-moon')).toBeTruthy();
+      themeBtn.click(); await settle();
+      expect(themeBtn.getAttribute('aria-pressed')).toBe('true');
+      themeBtn.click(); await settle();
+      expect(themeBtn.getAttribute('aria-pressed')).toBe('false');
       view.unmount(); expect(vi.getTimerCount()).toBe(0);
     }
   });

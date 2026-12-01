@@ -14,11 +14,17 @@ function popupContext(overrides: Record<string, unknown> = {}): PopupContext {
     return {sender: {id: runtimeId, url: popupUrl, frameId: 7, tab: {id: 12}, ...overrides}} as PopupContext;
 }
 
-function fixture() {
+function fixture(options: {allowMailProtocols?: boolean} = {}) {
     let clock = 1_000;
     let sequence = 0;
     const randomToken = vi.fn(() => `a${(++sequence).toString(16).padStart(31, '0')}`);
-    const [request, authorize] = createFloatingPopupHandlers({runtimeId, popupUrl, randomToken, now: () => clock});
+    const [request, authorize] = createFloatingPopupHandlers({
+        runtimeId,
+        popupUrl,
+        ...(options.allowMailProtocols !== undefined ? {allowMailProtocols: options.allowMailProtocols} : {}),
+        randomToken,
+        now: () => clock,
+    });
     return {request, authorize, randomToken, setTime: (value: number) => {clock = value;}};
 }
 
@@ -50,6 +56,28 @@ describe('悬浮球 popup 一次性授权', () => {
         const token = await issue(current, contentContext({url}));
         await expect(current.authorize.handle({type: 'authorizeFloatingPopup', token}, popupContext()))
             .resolves.toEqual({success: true, sourceTabId: 12});
+    });
+
+    it.each([
+        'imap://user@mail.example:993/fetch>UID>1',
+        'mailbox:///var/mail/Inbox?number=1',
+        'imap-message://user@mail.example/INBOX#42',
+        'mailbox-message://nobody@Local%20Folders/Inbox#12',
+        'news://news.example/comp.lang.js',
+        'snews://news.example/comp.lang.ts',
+        'nntp://news.example/42',
+    ])('仅在启用 allowMailProtocols 时接受 Thunderbird 邮件协议来源 %s', async url => {
+        const browserOnly = fixture();
+        await expect(browserOnly.request.handle({type: 'requestFloatingPopup'}, contentContext({url})))
+            .rejects.toThrow();
+        expect(browserOnly.randomToken).not.toHaveBeenCalled();
+
+        const thunderbird = fixture({allowMailProtocols: true});
+        const token = await issue(thunderbird, contentContext({url}));
+        await expect(thunderbird.authorize.handle({type: 'authorizeFloatingPopup', token}, popupContext()))
+            .resolves.toEqual({success: true, sourceTabId: 12});
+        await expect(thunderbird.request.handle({type: 'requestFloatingPopup'}, contentContext({url: 'about:blank'})))
+            .rejects.toThrow();
     });
 
     it('tab 0 有效且不依赖可伪造 payload 或窗口标识', async () => {

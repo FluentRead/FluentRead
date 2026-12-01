@@ -422,7 +422,8 @@ function normalizeModulePath(value: string): string {
 function buildClassicContentScriptLoader(name: string, esmEntryPath: string, isProduction: boolean): string {
     const esmLiteral = JSON.stringify(esmEntryPath);
     const guardRuntime = 'let r,id;try{r=(typeof browser!=="undefined"?browser:chrome)?.runtime;id=r?.id;}catch{}if(!id)return;';
-    const loadEsm = `let u;try{u=r.getURL(${esmLiteral});}catch{return;}void import(u).then(m=>{if(typeof m?.__fluentReadBoot!=="function")throw new Error("Missing __fluentReadBoot");return m.__fluentReadBoot();}).catch(e=>{try{if(!r?.id||globalThis.location?.origin==="null")return;}catch{return;}throw e;});`;
+    const mailProtocolGuard = '/^(?:imap|mailbox|imap-message|mailbox-message|news|snews|nntp):$/i';
+    const loadEsm = `let u;try{u=r.getURL(${esmLiteral});}catch{return;}void import(u).then(m=>{if(typeof m?.__fluentReadBoot!=="function")throw new Error("Missing __fluentReadBoot");return m.__fluentReadBoot();}).catch(e=>{try{if(!r?.id||(globalThis.location?.origin==="null"&&!${mailProtocolGuard}.test(globalThis.location?.protocol||"")))return;}catch{return;}throw e;});`;
     if (SHADOW_UI_CONTENT_SCRIPT_NAMES.has(name)) {
         const cssLiteral = JSON.stringify(`/content-scripts/${name}.css`);
         const warnFn = isProduction ? '()=>{}' : 'console.warn.bind(console)';

@@ -13,6 +13,8 @@ Open the [official release page](https://github.com/FluentRead/FluentRead/releas
 
 - Choose `-chrome.zip` for Chrome.
 - Choose `-edge.zip` for Edge. Older releases without it can use the Chrome package.
+- Choose `-thunderbird.xpi` for Thunderbird (see the [Thunderbird guide](/en/guide/thunderbird)).
+- Choose `-zotero.xpi` for Zotero (see the [Zotero guide](/en/guide/zotero)).
 - For checksums, download `SHA256SUMS.txt` from the same release.
 
 `-sources.zip` and GitHub’s automatic **Source code** downloads contain source code and cannot be installed directly.

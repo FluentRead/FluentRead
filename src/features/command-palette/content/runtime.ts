@@ -40,6 +40,7 @@ export interface CommandPaletteActionPorts {
     readonly openWritingAssistant?: () => CommandPaletteActionResult;
     readonly canOpenWritingAssistant?: () => boolean;
     readonly toggleWritingAssistant: () => CommandPaletteActionResult;
+    readonly canSectionTranslate?: () => boolean;
     readonly canAreaTranslate: () => boolean;
     readonly canOpenSidepanel: () => boolean;
     readonly canOpenDocument: () => boolean;
@@ -190,6 +191,7 @@ export async function openCommandPalette(): Promise<void> {
         floatingBallEnabled: config.disableFloatingBall !== true,
         smartHighlightEnabled: ports.isSmartHighlightActive(),
         writingAssistantEnabled: config.writing?.enabled === true,
+        canSectionTranslate: ports.canSectionTranslate?.(),
         canAreaTranslate: ports.canAreaTranslate(),
         canOpenSidepanel: ports.canOpenSidepanel(),
         canOpenDocument: ports.canOpenDocument(),

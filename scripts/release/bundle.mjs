@@ -104,6 +104,23 @@ async function archiveFile(archive, name, label) {
     return bytes;
 }
 
+const THUNDERBIRD_GECKO_ID = '{a3fb7e32-c9a3-4211-90e0-197710bae017}';
+const THUNDERBIRD_REQUIRED_FILES = [
+    'content-scripts/content.js',
+    'content-scripts/chunks/content.esm.js',
+    'content-scripts/content.css',
+];
+const ZOTERO_REQUIRED_FILES = [
+    'bootstrap.js',
+    'content/native.js',
+    'content/workspace.js',
+    'content/workspace.html',
+    'content/workspace.css',
+    'content/pdfjs/pdf.worker.min.mjs',
+    'LICENSE',
+    'THIRD-PARTY-NOTICES.md',
+];
+
 async function verifyExtensionArchive(bytes, expectedVersion, manifestVersion, label) {
     const archive = await openArchive(bytes, label);
     const manifest = JSON.parse((await archiveFile(archive, 'manifest.json', label)).toString());
@@ -115,6 +132,32 @@ async function verifyExtensionArchive(bytes, expectedVersion, manifestVersion, l
     ].filter(Boolean);
     assert(entrypoints.length > 0, `${label} manifest has no background or content entrypoint`);
     for (const entrypoint of entrypoints) await archiveFile(archive, entrypoint, label);
+    if (label === 'thunderbird') {
+        assert.equal(manifest.browser_specific_settings?.gecko?.id, THUNDERBIRD_GECKO_ID,
+            'thunderbird manifest gecko ID does not match the Thunderbird MailExtension ID');
+        assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, '140.0',
+            'thunderbird manifest must pin gecko.strict_min_version to 140.0');
+        assert(!manifest.browser_specific_settings?.gecko?.data_collection_permissions,
+            'thunderbird manifest must not include Firefox data_collection_permissions');
+        assert(!manifest.content_scripts, 'thunderbird manifest must not declare web content_scripts');
+        assert(!manifest.sidebar_action, 'thunderbird manifest must not include unsupported sidebar_action');
+        assert(!manifest.optional_permissions, 'thunderbird manifest must not inherit Firefox optional_permissions');
+        assert(!manifest.commands?.['open-translation-window'],
+            'thunderbird manifest must not declare browser-only open-translation-window command');
+        const permissions = Array.isArray(manifest.permissions) ? manifest.permissions : [];
+        assert(permissions.includes('messagesModify'), 'thunderbird manifest must request messagesModify permission');
+        assert(permissions.includes('messagesRead'), 'thunderbird manifest must request messagesRead permission');
+        assert(!permissions.includes('contextMenus'), 'thunderbird manifest must not request browser contextMenus permission');
+        assert(!permissions.includes('declarativeNetRequestWithHostAccess'),
+            'thunderbird manifest must not request unsupported declarativeNetRequestWithHostAccess permission');
+        assert(manifest.message_display_action && typeof manifest.message_display_action === 'object',
+            'thunderbird manifest must declare message_display_action');
+        const icons = manifest.message_display_action.default_icon;
+        const iconPaths = typeof icons === 'string' ? [icons] : Object.values(icons ?? {});
+        assert(iconPaths.length > 0, 'thunderbird message_display_action must declare icons');
+        for (const iconPath of iconPaths) await archiveFile(archive, iconPath, label);
+        for (const required of THUNDERBIRD_REQUIRED_FILES) await archiveFile(archive, required, label);
+    }
     return archive;
 }
 
@@ -150,11 +193,17 @@ async function collectTarget(root, target, productVersion, userscriptVersion, ou
         const bytes = await nonemptyFile(join(root, 'integrations/zotero/dist/fluentread-zotero.xpi'));
         const archive = await openArchive(bytes, 'Zotero');
         const builtManifest = JSON.parse((await archiveFile(archive, 'manifest.json', 'Zotero')).toString());
+        assert.equal(builtManifest.manifest_version, 2, 'Zotero build manifest_version must be 2');
         assert.equal(builtManifest.version, componentVersion, 'Zotero build version does not match its source manifest');
         assert(sourceManifest.applications?.zotero?.id, 'Zotero source manifest must identify the plugin');
         assert.equal(builtManifest.applications?.zotero?.id, sourceManifest.applications.zotero.id,
             'Zotero build plugin ID does not match its source manifest');
-        await archiveFile(archive, 'bootstrap.js', 'Zotero');
+        assert(builtManifest.applications?.zotero?.strict_min_version, 'Zotero build manifest must declare strict_min_version');
+        assert(builtManifest.applications?.zotero?.strict_max_version, 'Zotero build manifest must declare strict_max_version');
+        let updateProtocol = '';
+        try { updateProtocol = new URL(builtManifest.applications?.zotero?.update_url ?? '').protocol; } catch { /* handled by assertion below */ }
+        assert.equal(updateProtocol, 'https:', 'Zotero build manifest must declare an HTTPS update_url');
+        for (const required of ZOTERO_REQUIRED_FILES) await archiveFile(archive, required, 'Zotero');
         return [asset(target, `${prefix}-zotero.xpi`, componentVersion, 'zotero-plugin', await normalizeArchive(archive))];
     }
 

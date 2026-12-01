@@ -432,6 +432,31 @@ describe('OptionsApp mounted hash navigation', () => {
     expect(state.contentComponentProps.activePanel).toBeUndefined();
   });
 
+  it('hides context-menu panel and redirects context-menu deep links to floating-ball on Thunderbird', async () => {
+    const {state, navigateHash} = await mountOptions('#settings-context-menu', Promise.resolve(), undefined, undefined, 'thunderbird');
+    expect(state.activeSection).toBe('settings-interactions');
+    expect(state.sectionPanels.map(panel => panel.id)).toEqual(['floating-ball']);
+    expect(state.activePanel).toBe('floating-ball');
+    state.query = '右键';
+    expect(state.filteredResults.some(result => result.id === 'settings-interactions/context-menu')).toBe(false);
+    state.settingsContentElement = null;
+    state.selectSection('settings-interactions', 'context-menu');
+    expect(state.activePanel).toBe('floating-ball');
+    await navigateHash('#settings-context-menu');
+    expect(state.activeSection).toBe('settings-interactions');
+    expect(state.activePanel).toBe('floating-ball');
+  });
+
+  it.each(['chrome', 'firefox', 'edge'] as const)('keeps context-menu panel available on %s', async browser => {
+    const {state} = await mountOptions('#settings-context-menu', Promise.resolve(), undefined, undefined, browser);
+    expect(state.activeSection).toBe('settings-interactions');
+    expect(state.sectionPanels.map(panel => panel.id)).toEqual(['floating-ball', 'context-menu']);
+    expect(state.activePanel).toBe('context-menu');
+    state.settingsContentElement = null;
+    state.selectSection('settings-interactions', 'context-menu');
+    expect(state.activePanel).toBe('context-menu');
+  });
+
   it('follows same-document deep links and history hash changes after the initial mount', async () => {
     const {state, navigateHash, replaceState, scrollTo, windowScrollTo} = await mountOptions();
     expect(state.activeSection).toBe('settings-selection');

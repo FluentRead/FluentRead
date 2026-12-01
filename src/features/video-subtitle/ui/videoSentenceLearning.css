@@ -4,6 +4,21 @@
  * 主要内容：沿用既有视频菜单的局部深灰表面与品牌粉色，突出原句与重播；可选读音使用原句下方的独立可换行正文，不挤入工具栏；短高度下整卡单区滚动、顶栏固定可达，正文不再被底部操作挤空；粗指针下顶栏、导航与底部主操作保留至少44px目标，布局仍保留原播放器控制区。
  * 模块边界：仅匹配 FluentRead 自有面板后代，由字幕 runtime 显式注入和清理，不依赖宿主样式或 WXT Shadow UI 自动挂载。
  */
+#fluent-read-video-learning-panel {
+  --fr-video-menu-brand: #f46590;
+  --fr-video-menu-brand-strong: #e6376b;
+  --fr-video-menu-brand-strong-hover: #ef4778;
+  --fr-video-menu-brand-text: #ff85ab;
+  --fr-video-menu-brand-soft: rgba(244, 101, 144, .16);
+  --fr-video-menu-surface: #1c2028;
+  --fr-video-menu-border: #2f3542;
+  --fr-video-menu-radius: 12px;
+  --fr-video-menu-shadow: 0 10px 30px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .18);
+  --fr-video-menu-text: #f1f3f7;
+  --fr-video-menu-muted: #a5aebf;
+  --fr-video-menu-control: #232833;
+  --fr-video-menu-control-hover: #2b313e;
+}
 #fluent-read-video-learning-panel .fr-video-learning {
   --fr-learning-accent: var(--fr-video-menu-brand-text);
   --fr-learning-text: var(--fr-video-menu-text);

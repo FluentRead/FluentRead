@@ -727,8 +727,9 @@ onBeforeUnmount(() => {
   --fr-text-base: 13px;
   --fr-text-md: 14px;
   --fr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --fr-duration-fast: 120ms;
-  --fr-duration-base: 160ms;
+  --fr-duration-instant: 120ms;
+  --fr-duration-fast: 160ms;
+  --fr-duration-normal: 220ms;
   --fr-area-bg: var(--fr-color-surface);
   --fr-area-toolbar: var(--fr-color-surface-soft);
   --fr-area-hover: var(--fr-color-surface-hover);
@@ -996,7 +997,7 @@ onBeforeUnmount(() => {
   border-radius: var(--fr-radius-sm);
   background: transparent;
   color: var(--fr-area-muted);
-  transition: background-color var(--fr-duration-fast) var(--fr-area-ease), color var(--fr-duration-fast) var(--fr-area-ease), box-shadow var(--fr-duration-fast) var(--fr-area-ease), transform var(--fr-duration-fast) var(--fr-area-ease);
+  transition: background-color var(--fr-duration-instant) var(--fr-area-ease), color var(--fr-duration-instant) var(--fr-area-ease), box-shadow var(--fr-duration-instant) var(--fr-area-ease), transform var(--fr-duration-instant) var(--fr-area-ease);
 }
 
 .fr-area-icon-btn {
@@ -1052,7 +1053,7 @@ onBeforeUnmount(() => {
   color: var(--fr-area-muted);
   font-size: var(--fr-text-sm);
   font-weight: 500;
-  transition: background-color var(--fr-duration-fast) var(--fr-area-ease), color var(--fr-duration-fast) var(--fr-area-ease), border-color var(--fr-duration-fast) var(--fr-area-ease);
+  transition: background-color var(--fr-duration-instant) var(--fr-area-ease), color var(--fr-duration-instant) var(--fr-area-ease), border-color var(--fr-duration-instant) var(--fr-area-ease);
 }
 
 .fr-area-ghost-btn:hover {
@@ -1357,7 +1358,7 @@ onBeforeUnmount(() => {
   font-size: var(--fr-text-base);
   font-weight: 600;
   box-shadow: var(--fr-area-brand-shadow);
-  transition: background var(--fr-duration-base) var(--fr-area-ease), transform var(--fr-duration-fast) var(--fr-area-ease);
+  transition: background var(--fr-duration-fast) var(--fr-area-ease), transform var(--fr-duration-instant) var(--fr-area-ease);
 }
 
 .fr-area-primary:hover {
@@ -1385,7 +1386,7 @@ onBeforeUnmount(() => {
   border-radius: var(--fr-radius-sm);
   background: transparent;
   color: var(--fr-area-muted);
-  transition: background-color var(--fr-duration-fast) var(--fr-area-ease), color var(--fr-duration-fast) var(--fr-area-ease), border-color var(--fr-duration-fast) var(--fr-area-ease), transform var(--fr-duration-fast) var(--fr-area-ease);
+  transition: background-color var(--fr-duration-instant) var(--fr-area-ease), color var(--fr-duration-instant) var(--fr-area-ease), border-color var(--fr-duration-instant) var(--fr-area-ease), transform var(--fr-duration-instant) var(--fr-area-ease);
 }
 
 .fr-area-secondary-icon:hover {
@@ -1412,7 +1413,7 @@ onBeforeUnmount(() => {
   list-style: none;
   cursor: pointer;
   color: var(--fr-area-muted);
-  transition: color var(--fr-duration-fast) var(--fr-area-ease);
+  transition: color var(--fr-duration-instant) var(--fr-area-ease);
 }
 
 .fr-area-error-details > summary::-webkit-details-marker {
@@ -1424,7 +1425,7 @@ onBeforeUnmount(() => {
 }
 
 .fr-area-details-chevron {
-  transition: transform var(--fr-duration-base) var(--fr-area-ease);
+  transition: transform var(--fr-duration-fast) var(--fr-area-ease);
 }
 
 .fr-area-error-details[open] > summary .fr-area-details-chevron {

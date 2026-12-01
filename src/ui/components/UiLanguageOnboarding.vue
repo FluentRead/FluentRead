@@ -213,6 +213,7 @@ function goBackToLanguage(): void {
   if (!scenarioInteractionActive.value) return;
   errorMessage.value = '';
   step.value = 'language';
+  focusSelectedLanguage();
 }
 
 function toggleScenario(id: ScenarioPresetId): void {

@@ -60,13 +60,11 @@
   --fr-shadow-md: 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05);
   --fr-shadow-lg: 0 18px 44px rgba(22, 27, 38, .16), 0 2px 8px rgba(22, 27, 38, .06);
 
-  /* 动效物理（Emil Design Engineering） */
+  /* 动效物理（Emil Design Engineering，与 tokens.css 1:1 对齐） */
   --fr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --fr-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --fr-duration-fast: 120ms;
-  --fr-duration-base: 160ms;
-  --fr-duration-slow: 220ms;
   --fr-duration-instant: 120ms;
+  --fr-duration-fast: 160ms;
   --fr-duration-normal: 220ms;
 
   /* 语义反馈色（WCAG 2.2 AA ≥ 4.5:1） */

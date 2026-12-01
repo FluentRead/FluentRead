@@ -753,7 +753,7 @@
 
 .fr-manga-launcher.is-touch,.fr-manga-launcher.is-expanded,.fr-manga-launcher:focus-visible {
   border-right-width: 1px;
-  border-radius: 999px;
+  border-radius: 9999px;
   transform: translateX(-10px);
   opacity: 1;
   filter: none;
@@ -848,7 +848,7 @@
   left: 11px;
   height: 2px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--fr-manga-brand-soft);
   pointer-events: none;
 }

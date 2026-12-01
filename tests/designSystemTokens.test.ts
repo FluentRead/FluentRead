@@ -210,6 +210,10 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
       '--fr-text-xl',
       '--fr-text-2xl',
       '--fr-ease-out',
+      '--fr-ease-in-out',
+      '--fr-duration-instant',
+      '--fr-duration-fast',
+      '--fr-duration-normal',
     ]) {
       expect(shadowLight[token], `shadow light mismatch on ${token}`).toBe(light[token])
     }
@@ -232,9 +236,16 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
       expect(shadowDark[token], `shadow dark mismatch on ${token}`).toBe(dark[token])
     }
 
-    expect(shadowLight['--fr-duration-fast']).toBe('120ms')
-    expect(shadowLight['--fr-duration-base']).toBe('160ms')
-    expect(shadowLight['--fr-duration-slow']).toBe('220ms')
+    expect(shadowLight['--fr-duration-instant']).toBe('120ms')
+    expect(shadowLight['--fr-duration-fast']).toBe('160ms')
+    expect(shadowLight['--fr-duration-normal']).toBe('220ms')
+    expect(shadowLight['--fr-duration-base']).toBeUndefined()
+    expect(shadowLight['--fr-duration-slow']).toBeUndefined()
+
+    // shadow-tokens.css must be wired into runtime Shadow DOM foundation
+    const shadowUiVue = read('src/platform/shadow-ui/vue.ts')
+    expect(shadowUiVue).toContain("shadow-tokens.css?inline")
+    expect(shadowUiVue).toContain('${shadowTokensCss}')
   })
 
   it('enforces Phase 4 token alignment, typography floor (>=11px), and zero hover-jump regressions across Surfaces A-E', () => {
@@ -266,6 +277,22 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(localMedia).not.toContain('var(--fr-surface-subtle')
     expect(localMedia).toContain('var(--fr-color-brand-action')
 
+    // Surface B: videoSentenceLearning.css must self-define --fr-video-menu-* tokens for light DOM hosts
+    const videoLearningCss = read('src/features/video-subtitle/ui/videoSentenceLearning.css')
+    expect(videoLearningCss).toContain('#fluent-read-video-learning-panel {')
+    expect(videoLearningCss).toContain('--fr-video-menu-surface: #1c2028;')
+    expect(videoLearningCss).toContain('--fr-video-menu-text: #f1f3f7;')
+    expect(videoLearningCss).toContain('--fr-video-menu-muted: #a5aebf;')
+    expect(videoLearningCss).toContain('--fr-video-menu-brand: #f46590;')
+
+    // Surface A: DictionaryCardTools dark theme must not inherit light --fr-color-surface
+    const dictTools = read('src/features/selection-translation/ui/DictionaryCardTools.vue')
+    const dictDarkBlock = blockTokens(dictTools, '.fr-dictionary-tools--dark {')
+    expect(dictDarkBlock['--fr-dt-bg']).toBe('#1c2028')
+    expect(dictDarkBlock['--fr-color-surface']).toBe('#1c2028')
+    const selTranslator = read('src/features/selection-translation/ui/SelectionTranslator.vue')
+    expect(selTranslator).toContain("'fr-dark-theme': isDarkTheme")
+
     // Surface B: videoSubtitleStyles must not retain drifted colors, <11px, or 650 weight
     const videoStyles = read('src/features/video-subtitle/content/videoSubtitleStyles.ts')
     expect(videoStyles).not.toMatch(sub11OrFractionalFont)
@@ -273,12 +300,25 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(videoStyles).not.toContain('#18181c')
     expect(videoStyles).not.toContain('#dc315f')
     expect(videoStyles).not.toContain('#ec4899')
+    expect(videoStyles).not.toContain('transition: transform .3s ease')
+    expect(videoStyles).not.toContain('border-radius: 16px')
 
-    // Surface C: manga-entry must use canonical dark surfaces and standard weights
+    // Surface C: manga-entry & image-controls canonical tokens + dark actions + reduced-motion
     const mangaCss = read('src/features/image-translation/ui/manga-entry.css')
     expect(mangaCss).not.toMatch(/font-weight:\s*(?:550|560|570|580|590|620|650|680)\b/)
+    expect(mangaCss).not.toContain('border-radius: 999px')
     expect(mangaCss).toContain('#1c2028')
     expect(mangaCss).toContain('#a5aebf')
+
+    const imageControlsCss = read('src/features/image-translation/ui/image-controls.css')
+    expect(imageControlsCss).not.toContain('#cbd5e1')
+    expect(imageControlsCss).not.toContain('#171b24')
+    expect(imageControlsCss).toContain('.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions')
+    expect(imageControlsCss).toContain('.fr-image-controls .fr-image-actions > button,.fr-image-controls .fluent-read-image-translation-button::before')
+
+    // PopupApp onboarding scenario apply must send minimal patch only
+    const popupApp = read('src/app/popup/PopupApp.vue')
+    expect(popupApp).toContain('await persistConfigPatch(patch);')
 
     // Surface D: AreaTranslator must eliminate fractional fonts and align dark semantic colors
     const areaVue = read('src/features/area-translation/ui/AreaTranslator.vue')

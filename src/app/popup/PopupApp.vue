@@ -1185,7 +1185,7 @@ function handleLanguageOnboardingConfirmed(language: UiLanguage): void {
 
 async function applyOnboardingScenarioPatch(patch: Partial<Config>): Promise<void> {
   if (Object.keys(patch).length === 0) return;
-  await persistConfigPatch({...config.value, ...patch});
+  await persistConfigPatch(patch);
 }
 
 const configEditor = useConfigEditor({

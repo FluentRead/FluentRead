@@ -739,7 +739,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   gap: var(--fr-space-2, 8px);
-  transition: border-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-local-media-dropzone.is-dragging {
   border-color: var(--fr-color-brand, var(--brand, #ef4776));
@@ -811,7 +811,7 @@ onBeforeUnmount(() => {
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-local-media-segment-btn:hover {
   color: var(--fr-color-ink, var(--ink, #172033));
@@ -832,7 +832,7 @@ onBeforeUnmount(() => {
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
-  transition: border-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-local-media-btn:hover:not(:disabled) {
   border-color: var(--fr-color-line-strong, #d2d7e2);
@@ -944,7 +944,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   align-items: flex-start;
   cursor: pointer;
-  transition: border-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-local-media-sentence-btn:hover {
   border-color: var(--fr-color-line-strong, #d2d7e2);

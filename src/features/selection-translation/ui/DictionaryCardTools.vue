@@ -92,15 +92,25 @@ async function anki(): Promise<void> {
   color: var(--fr-dt-muted);
 }
 .fr-dictionary-tools--dark {
-  --fr-dt-bg: var(--fr-color-surface, #1c2028);
-  --fr-dt-soft: var(--fr-color-surface-soft, #232833);
-  --fr-dt-hover: var(--fr-color-surface-hover, #2b313e);
-  --fr-dt-line: var(--fr-color-line, #2f3542);
-  --fr-dt-line-strong: var(--fr-color-line-strong, #434b5c);
-  --fr-dt-ink: var(--fr-color-ink, #f1f3f7);
-  --fr-dt-muted: var(--fr-color-muted, #a5aebf);
-  --fr-dt-active-ink: var(--fr-color-brand-strong, #ff85ab);
-  --fr-dt-active-bg: var(--fr-color-brand-soft, rgba(244, 101, 144, .16));
+  --fr-color-surface: #1c2028;
+  --fr-color-surface-soft: #232833;
+  --fr-color-surface-hover: #2b313e;
+  --fr-color-line: #2f3542;
+  --fr-color-line-strong: #434b5c;
+  --fr-color-ink: #f1f3f7;
+  --fr-color-muted: #a5aebf;
+  --fr-color-brand: #f46590;
+  --fr-color-brand-strong: #ff85ab;
+  --fr-color-brand-soft: rgba(244, 101, 144, .16);
+  --fr-dt-bg: #1c2028;
+  --fr-dt-soft: #232833;
+  --fr-dt-hover: #2b313e;
+  --fr-dt-line: #2f3542;
+  --fr-dt-line-strong: #434b5c;
+  --fr-dt-ink: #f1f3f7;
+  --fr-dt-muted: #a5aebf;
+  --fr-dt-active-ink: #ff85ab;
+  --fr-dt-active-bg: rgba(244, 101, 144, .16);
   --fr-dt-active-border: rgba(244, 101, 144, .30);
 }
 .fr-dictionary-disclosure > summary {
@@ -116,7 +126,7 @@ async function anki(): Promise<void> {
   color: var(--fr-dt-muted);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
-  transition: background-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-dictionary-disclosure > summary::-webkit-details-marker { display: none; }
 .fr-dictionary-disclosure > summary:hover {
@@ -127,7 +137,7 @@ async function anki(): Promise<void> {
 .fr-dictionary-chevron {
   flex: none;
   transform: rotate(-90deg);
-  transition: transform var(--fr-duration-base, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .fr-dictionary-disclosure[open] > summary { color: var(--fr-dt-ink); }
 .fr-dictionary-disclosure[open] > summary .fr-dictionary-chevron { transform: rotate(0deg); }
@@ -174,7 +184,7 @@ button {
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
-  transition: border-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-fast, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 button:hover:not(:disabled) {
   border-color: var(--fr-dt-line-strong);

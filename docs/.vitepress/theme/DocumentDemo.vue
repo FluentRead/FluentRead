@@ -379,7 +379,7 @@ const pages = computed(() =>
 }
 .dd-paper-figure text {
   fill: var(--fr-docs-muted);
-  font: 8px sans-serif;
+  font: 11px sans-serif;
   text-anchor: middle;
 }
 .dd-paper footer {

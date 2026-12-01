@@ -292,10 +292,13 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(button('[data-testid="onboarding-step-indicator"]').textContent).toBe('2/2')
     expect(document.querySelectorAll('.onboarding-scenario-chip').length).toBeGreaterThanOrEqual(15)
 
-    // 支持从第二步返回第一步重新调整语言，再回到第二步
+    // 支持从第二步返回第一步重新调整语言（并恢复已选语言焦点），再回到第二步
+    focus.mockClear()
     callback(button('[data-testid="onboarding-scenario-back"]'))();await settle()
     expect(document.querySelector('[data-testid="onboarding-language-step"]')).not.toBeNull()
     expect(button('[data-testid="onboarding-step-indicator"]').textContent).toBe('1/2')
+    expect(focus).toHaveBeenCalled()
+    expect(document.activeElement).toBe(button('[data-language="zh-TW"]'))
     const pendingBack = confirmAction()();requests[1].gate.resolve();await pendingBack;await settle()
     expect(document.querySelector('[data-testid="onboarding-scenario-step"]')).not.toBeNull()
 

@@ -947,6 +947,7 @@ export default defineConfig({
             'src/features/video-subtitle/content/subtitleLanguage.ts',
             'src/features/video-subtitle/content/video-ai/modelSetup.ts',
             'src/features/video-subtitle/content/video-ai/modelMenu.ts',
+            'src/features/video-subtitle/content/video-ai/captureFeedback.ts',
             'src/features/video-subtitle/content/playerMenu.ts',
             'src/core/config/videoSubtitleAppearance.ts',
             'src/features/video-subtitle/content/video-ai/audioWindow.ts',

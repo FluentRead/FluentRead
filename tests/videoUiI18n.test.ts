@@ -1418,6 +1418,22 @@ describe('video player menu composition', () => {
     expect(button.dataset.error).toBe('true');
   });
 
+  it('keeps the localized YouTube error in the tooltip without replacing the model-check detail', () => {
+    vi.stubGlobal('document', parseHTML('<!doctype html><body></body>').document);
+    const menu = createVideoPlayerMenu('en-US', false, {platform: 'youtube'});
+    const button = menu.querySelector<HTMLButtonElement>('[data-action="toggle-ai-subtitle"]')!;
+    const error = 'video.aiYoutubeAudioUnavailable';
+    const message = 'Could not read a complete YouTube audio track. Refresh and try again. Playback is unchanged.';
+    renderVideoAiMenu(menu, state({error}), 'en-US');
+    expect(button.querySelector('[data-state]')?.textContent).toBe(message);
+
+    renderVideoAiMenu(menu, state({error, checking: true}), 'en-US');
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector('.fluent-read-video-menu-label')?.textContent).toBe('Checking model…');
+    expect(button.querySelector('[data-state]')?.textContent).toBe('');
+    expect(button.title).toBe(message);
+  });
+
   it('renders full capture lifecycle details and progress without replacing the menu node', () => {
     const {document} = parseHTML('<!doctype html><body></body>');
     vi.stubGlobal('document', document);

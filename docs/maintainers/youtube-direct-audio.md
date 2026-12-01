@@ -17,10 +17,10 @@ UI 轮询只保存当前 video ID、播放器及媒体实例的单个资格结�
 
 ## 已验证与未验证
 
-确定性单测使用合成元数据、模拟网络与 AudioContext；runtime 测试挂载真实生产模块和 DOM，用 mock 模型验证成功接线、原生/AI 仲裁、拒绝和取消，不调用真实模型或付费服务。新增三个模块纳入严格四维覆盖清单。
+确定性单测使用合成元数据、模拟网络与 AudioContext；runtime 测试挂载真实生产模块和 DOM，用 mock 模型验证成功接线、原生/AI 仲裁、拒绝和取消，不调用真实模型或付费服务。相同的可用音轨夹具在用户脚本目标上只提供原生字幕菜单，不出现识别操作或模型请求；用户脚本也不会从 YouTube 页面 ID 派生扩展专用缓存键。音轨资格、读取、字幕来源和 `video-ai/captureFeedback.ts` 的菜单反馈状态均纳入严格四维覆盖清单。
 
 ```bash
-pnpm test tests/youtubeDirectAudio.test.ts tests/videoSubtitleTrackPriorityRuntime.test.ts tests/videoTranscriptionCacheClient.test.ts
+pnpm test tests/youtubeDirectAudio.test.ts tests/videoSubtitleTrackPriorityRuntime.test.ts tests/videoTranscriptionCacheClient.test.ts tests/videoAiCaptureFeedback.test.ts tests/videoUiI18n.test.ts
 pnpm test:audit
 pnpm compile
 ```

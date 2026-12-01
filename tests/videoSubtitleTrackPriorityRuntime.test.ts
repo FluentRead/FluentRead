@@ -137,6 +137,7 @@ afterEach(async () => {
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     browserPortRestores.splice(0).reverse().forEach(restore => restore());
   }
 });
@@ -2218,6 +2219,21 @@ describe('public mounted YouTube direct-audio path (offline browser ports, not l
       return dispose;
     }};
   }
+  it('keeps the userscript on native captions even with the same eligible extension fixture', async () => {
+    vi.stubEnv('BROWSER', 'userscript');
+    const f = directFixture();
+    f.setCaption('Native caption.');
+    f.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    const menu = f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!;
+    expect(menu.hidden).toBe(false);
+    expect(menu.querySelector('[data-mode="bilingual"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(menu.querySelector('[data-youtube-audio], [data-action="toggle-ai-subtitle"], [data-model-prompt]')).toBeNull();
+    expect(f.displayed().source).toBe('Native caption.');
+    expect(ports.fetch).not.toHaveBeenCalled();
+    expect(ports.send).not.toHaveBeenCalled();
+    f.unchanged();
+  });
   it('shows the entry only for eligible current audio and never uses a stale SPA script', async () => {
     const f = directFixture();f.script.remove();f.start();await settle();
     const group = f.document.querySelector<HTMLElement>('[data-youtube-audio]')!;

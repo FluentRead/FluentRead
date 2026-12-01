@@ -1,10 +1,11 @@
 /**
  * @file src/features/local-tts/offscreen/modelCache.ts
- * 文件职责：下载、检查和清除 Kokoro 本地 TTS 模型及少量默认音色文件。
- * 主要内容：固定版本与文件清单，优先验证固定缓存，仅在未命中时检查旧 main 别名来源并释放未读响应流；下载会话内记住可用下载源偏好以避免逐文件重复超时；保留精确固定版本的历史镜像缓存而不再访问该旧下载源；仅显式准备时迁移已验证旧别名，合并真实字节进度并管理下载与清除互斥。
+ * 文件职责：下载、检查、取消和清除 Kokoro 本地 TTS 模型及少量默认音色文件。
+ * 主要内容：固定版本与文件清单，优先验证固定缓存，下载前通过 hasSufficientStorage 校验存储配额余量并支持外部 AbortSignal 与 cancelLocalTtsModelPrepare 取消在途下载；仅在未命中时检查旧 main 别名来源并释放未读响应流；下载会话内记住可用下载源偏好以避免逐文件重复超时；保留精确固定版本的历史镜像缓存而不再访问该旧下载源；仅显式准备时迁移已验证旧别名，合并真实字节进度并管理下载与清除互斥。
  * 模块边界：只负责缓存文件，不初始化推理 Worker，不决定朗读策略，也不访问网页。
  */
 
+import {hasSufficientStorage} from '@/src/core/edge-ai/storageBudget';
 import {isModelCacheSource, withModelDownload, type ModelSourcePreference} from '@/src/platform/http/modelDownloads';
 import {
     createDownloadProgressTracker,
@@ -48,7 +49,29 @@ export const LOCAL_TTS_VOICES: readonly LocalTtsVoiceId[] = [
 
 const MODEL_FILE_DOWNLOAD_TIMEOUT_MS = 300_000;
 const pendingDownloads = new Map<string, Promise<void>>();
+let activeDownloadController: AbortController | null = null;
 let removingFiles = false;
+
+export interface CacheLocalTtsModelOptions {
+    readonly signal?: AbortSignal;
+    readonly preference?: ModelSourcePreference;
+    readonly customMirrorUrl?: string;
+}
+
+function createLocalTtsAbortError(): DOMException {
+    return new DOMException('本地 TTS 模型下载已取消', 'AbortError');
+}
+
+function assertNotAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) throw createLocalTtsAbortError();
+}
+
+async function assertLocalTtsStorageBudget(): Promise<void> {
+    const estimate = await (typeof navigator === 'undefined' ? undefined : navigator.storage?.estimate?.());
+    if (!hasSufficientStorage(estimate, LOCAL_TTS_MODEL.downloadSizeMb * 1_000_000)) {
+        throw new DOMException('本地 TTS 模型存储空间不足', 'QuotaExceededError');
+    }
+}
 
 function cancelResponseBody(response: Response | undefined): void {
     try {
@@ -88,7 +111,11 @@ async function fetchIntoCache(
     progress: DownloadFileProgress,
     preference: ModelSourcePreference,
     onResolvedSource: (source: string) => void,
+    signal: AbortSignal,
+    ensureStorageBudget: () => Promise<void>,
+    customMirrorUrl?: string,
 ): Promise<void> {
+    assertNotAborted(signal);
     const existing = await (async (): Promise<Response | undefined> => {
         for (const cacheUrl of cacheUrls) {
             const response = await cache.match(cacheUrl);
@@ -120,6 +147,9 @@ async function fetchIntoCache(
         }
         return;
     }
+    assertNotAborted(signal);
+    await ensureStorageBudget();
+    assertNotAborted(signal);
     await withModelDownload(sourceUrl, async (response, source) => {
         const headers = new Headers(response.headers);
         headers.set('X-FluentRead-Model-Source', source);
@@ -129,12 +159,23 @@ async function fetchIntoCache(
             headers,
         }));
         onResolvedSource(source);
-    }, {timeoutMs: MODEL_FILE_DOWNLOAD_TIMEOUT_MS, preference, onProgress: progress.advance});
+    }, {
+        timeoutMs: MODEL_FILE_DOWNLOAD_TIMEOUT_MS,
+        preference,
+        customMirrorUrl,
+        signal,
+        onProgress: progress.advance,
+    });
     progress.complete();
 }
 
-async function cacheLocalTtsModelNow(onProgress?: (progress: DownloadProgress) => void): Promise<void> {
+async function cacheLocalTtsModelNow(
+    onProgress: ((progress: DownloadProgress) => void) | undefined,
+    signal: AbortSignal,
+    options: CacheLocalTtsModelOptions,
+): Promise<void> {
     if (typeof caches === 'undefined') throw new Error('当前浏览器不支持本地 TTS 模型缓存');
+    assertNotAborted(signal);
     // 模型权重占绝大部分体积；各文件的真实大小在开始接收后才知道，此前按声明的下载体积计算。
     const tracker = createDownloadProgressTracker(
         LOCAL_TTS_MODEL_FILES.length + LOCAL_TTS_VOICES.length,
@@ -142,7 +183,13 @@ async function cacheLocalTtsModelNow(onProgress?: (progress: DownloadProgress) =
         progress => onProgress?.(progress),
     );
     // 同一轮下载内一旦某个来源可用即沿用，避免主源不可达时其余文件重复经历超时回退。
-    let resolvedPreference: ModelSourcePreference = 'auto';
+    let resolvedPreference: ModelSourcePreference = options.preference ?? 'auto';
+    let checkedStorageBudget = false;
+    const ensureStorageBudget = async () => {
+        if (checkedStorageBudget) return;
+        checkedStorageBudget = true;
+        await assertLocalTtsStorageBudget();
+    };
     const rememberSource = (source: string) => {
         if (source.startsWith('https://huggingface.co/')) resolvedPreference = 'official';
         else if (source.startsWith('https://hf-mirror.com/')) resolvedPreference = 'mirror';
@@ -150,21 +197,58 @@ async function cacheLocalTtsModelNow(onProgress?: (progress: DownloadProgress) =
     const cache = await caches.open(LOCAL_TTS_MODEL_CACHE_NAME);
     for (const file of LOCAL_TTS_MODEL_FILES) {
         const pinnedUrl = getLocalTtsModelFileUrl(file);
-        await fetchIntoCache(cache, pinnedUrl, [pinnedUrl, getLocalTtsModelLoaderUrl(file)], tracker.file(), resolvedPreference, rememberSource);
+        await fetchIntoCache(
+            cache,
+            pinnedUrl,
+            [pinnedUrl, getLocalTtsModelLoaderUrl(file)],
+            tracker.file(),
+            resolvedPreference,
+            rememberSource,
+            signal,
+            ensureStorageBudget,
+            options.customMirrorUrl,
+        );
     }
 
     const voiceCache = await caches.open(LOCAL_TTS_VOICE_CACHE_NAME);
     for (const voice of LOCAL_TTS_VOICES) {
-        await fetchIntoCache(voiceCache, getLocalTtsVoiceRemoteUrl(voice), [getLocalTtsVoiceCacheUrl(voice)], tracker.file(), resolvedPreference, rememberSource);
+        await fetchIntoCache(
+            voiceCache,
+            getLocalTtsVoiceRemoteUrl(voice),
+            [getLocalTtsVoiceCacheUrl(voice)],
+            tracker.file(),
+            resolvedPreference,
+            rememberSource,
+            signal,
+            ensureStorageBudget,
+            options.customMirrorUrl,
+        );
     }
 }
 
+/** 取消当前进行中的本地 TTS 模型下载；无在途下载时返回 false。 */
+export function cancelLocalTtsModelPrepare(): boolean {
+    if (!activeDownloadController) return false;
+    activeDownloadController.abort();
+    return true;
+}
+
 /** 对同一版本的并发下载只保留一个网络任务；进度由首个发起者的回调统一发布。 */
-export function cacheLocalTtsModelFiles(onProgress?: (progress: DownloadProgress) => void): Promise<void> {
+export function cacheLocalTtsModelFiles(
+    onProgress?: (progress: DownloadProgress) => void,
+    options: CacheLocalTtsModelOptions = {},
+): Promise<void> {
     if (removingFiles) return Promise.reject(new Error('正在清除本地 TTS 模型，请稍后重试'));
+    if (options.signal?.aborted) return Promise.reject(createLocalTtsAbortError());
     const existing = pendingDownloads.get(LOCAL_TTS_MODEL_ID);
     if (existing) return existing;
-    const pending = cacheLocalTtsModelNow(onProgress).finally(() => {
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    options.signal?.addEventListener('abort', onExternalAbort, {once: true});
+    activeDownloadController = controller;
+    const pending = cacheLocalTtsModelNow(onProgress, controller.signal, options).finally(() => {
+        options.signal?.removeEventListener('abort', onExternalAbort);
+        if (activeDownloadController === controller) activeDownloadController = null;
         if (pendingDownloads.get(LOCAL_TTS_MODEL_ID) === pending) pendingDownloads.delete(LOCAL_TTS_MODEL_ID);
     });
     pendingDownloads.set(LOCAL_TTS_MODEL_ID, pending);

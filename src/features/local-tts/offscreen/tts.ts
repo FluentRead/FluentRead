@@ -20,6 +20,7 @@ import {
 } from '@/src/core/config/localTts';
 import {
     cacheLocalTtsModelFiles,
+    cancelLocalTtsModelPrepare,
     isLocalTtsModelCached,
     removeLocalTtsModelFiles,
 } from './modelCache';
@@ -264,6 +265,7 @@ function runSerial<T>(operation: (signal: AbortSignal) => Promise<T>, signal: Ab
 export async function prepareLocalTtsModel(
     keepWarm = false,
     onProgress?: (progress: DownloadProgress) => void,
+    signal?: AbortSignal,
 ): Promise<{
     model: typeof LOCAL_TTS_MODEL_ID;
     dtype: typeof LOCAL_TTS_MODEL_DTYPE;
@@ -274,7 +276,7 @@ export async function prepareLocalTtsModel(
     if (removingModel) throw new Error('正在清除本地 TTS 模型，请稍后重试');
     preparingModels += 1;
     try {
-        await cacheLocalTtsModelFiles(onProgress);
+        await (signal ? cacheLocalTtsModelFiles(onProgress, {signal}) : cacheLocalTtsModelFiles(onProgress));
         if (!(await isLocalTtsModelCached())) throw new Error('本地 TTS 模型缓存不完整');
         if (!keepWarm) {
             return {
@@ -396,4 +398,4 @@ export function disposeLocalTtsWorker(): void {
     terminateWorker(createAbortError());
 }
 
-export {LOCAL_TTS_MODEL_STATE_KEY};
+export {cancelLocalTtsModelPrepare, LOCAL_TTS_MODEL_STATE_KEY};

@@ -38,6 +38,7 @@ import type {CustomOpenAIProvider} from '@/src/core/config/customOpenAI';
 import type {CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import {normalizeDeepLApiPlan} from '@/src/core/config/deepl';
 import {normalizeNativeBatchTranslationEnabled} from '@/src/core/config/nativeBatch';
+import {normalizeSmartRoutingPreferences} from '@/src/core/config/smartRouting';
 import {resolveGlossaryEntries} from '@/src/core/glossary';
 import {parseTranslationSlots, type SerializedTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {findDocumentLiteralTerms} from '@/src/core/translation/documentLiterals';
@@ -390,6 +391,16 @@ function frozenModelThinkingMap(
     ));
 }
 
+function frozenSmartRoutingPreferences(
+    value: TranslationConfigSource['smartRouting'],
+): Readonly<import('@/src/core/config/smartRouting').SmartRoutingPreferences> {
+    const normalized = normalizeSmartRoutingPreferences(value);
+    return Object.freeze({
+        ...normalized,
+        thinkingByTier: Object.freeze({...normalized.thinkingByTier}),
+    });
+}
+
 function frozenRequestLimitMap(
     value: TranslationConfigSource['serviceRequestLimits'],
 ): TranslationProviderConfigSnapshot['serviceRequestLimits'] {
@@ -469,6 +480,7 @@ export function createTranslationProviderConfigSnapshot(
         model: frozenStringMap(source.model),
         customModel: frozenStringMap(source.customModel),
         modelThinking: frozenModelThinkingMap(source.modelThinking),
+        smartRouting: frozenSmartRoutingPreferences(source.smartRouting),
         customOpenAIProviders: frozenCustomOpenAIProviders(source.customOpenAIProviders),
         compositeTranslationProviders: frozenCompositeTranslationProviders(source.compositeTranslationProviders),
         proxy: frozenStringMap(source.proxy),

@@ -17,6 +17,6 @@ export {
     translateAreaInOffscreen,
     translateImageInOffscreen,
 } from '@/src/features/image-translation/services/offscreenRuntime';
-export {mangaOcrModelStatus} from '@/src/features/image-translation/services/mangaOcrAssets';
+export {mangaOcrModelStatus, removeMangaModelAsset} from '@/src/features/image-translation/services/mangaOcrAssets';
 export {mangaInferenceClient} from '@/src/features/image-translation/services/mangaInferenceClient';
 export {removeMangaModels,disposeMangaModels} from '@/src/features/image-translation/services/mangaOcr';

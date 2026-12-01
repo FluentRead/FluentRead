@@ -841,3 +841,5 @@ export function applyModelThinkingPreference(
     }
     return applyOpenAICompatibleThinking(payload, input.service, input.model, preference);
 }
+
+export {describeModelThinkingCapability as getModelThinkingCapability};

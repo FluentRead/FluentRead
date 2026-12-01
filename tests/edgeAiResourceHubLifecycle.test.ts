@@ -1,0 +1,477 @@
+/**
+ * @file tests/edgeAiResourceHubLifecycle.test.ts
+ * 文件职责：在真实 Vue SFC 渲染与生命周期下验证端侧 AI 资源中心面板的硬件展示、镜像测速、两步确认清理、模型动作与失活保护。
+ * 主要内容：使用 linkedom 与 vue.createRenderer 挂载 EdgeAiResourceHub.vue，覆盖快照加载、强制硬件探测、非法自定义镜像拦截、测速成功与失败、模型 prepare/pause/cancel/remove、两步确认空闲清理、零硬编码 hex 校验以及失活后忽略迟到回复。
+ * 模块边界：只替换 browser.runtime.sendMessage 与 Element Plus 轻量控件壳，保持 Vue 组件模板、状态机与 tokens.css 约束真实执行。
+ */
+
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {parseHTML} from 'linkedom';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import * as vue from 'vue';
+import {
+    EDGE_AI_CLEAR_ALL_MESSAGE,
+    EDGE_AI_DOWNLOAD_ACTION_MESSAGE,
+    EDGE_AI_HUB_SNAPSHOT_MESSAGE,
+    EDGE_AI_PROBE_MIRRORS_MESSAGE,
+    type EdgeResourceHubSnapshot,
+} from '@/src/core/edge-ai/types';
+import EdgeAiResourceHub from '@/src/features/settings/ui/EdgeAiResourceHub.vue';
+
+const sendMessageMock = vi.hoisted(() => vi.fn());
+vi.mock('webextension-polyfill', () => ({
+    default: {
+        runtime: {
+            sendMessage: sendMessageMock,
+        },
+    },
+}));
+vi.mock('@/src/ui/i18n', () => ({
+    useUiI18n: () => ({
+        t: (key: string, params?: Record<string, unknown>) =>
+            params ? `${key}:${JSON.stringify(params)}` : key,
+    }),
+}));
+
+function sampleSnapshot(overrides: Partial<EdgeResourceHubSnapshot> = {}): EdgeResourceHubSnapshot {
+    return {
+        generatedAt: 1000,
+        hardware: {
+            webgpu: true,
+            webgpuF16: true,
+            wasmSimd: true,
+            wasmJspi: true,
+            wasmMemory64: false,
+            sharedArrayBuffer: true,
+            hardwareConcurrency: 8,
+            deviceMemoryGb: 16,
+            recommendedThreads: 4,
+            browserTranslationApi: true,
+            probedAt: 1000,
+        },
+        storage: {
+            quotaBytes: 2_000_000_000,
+            usageBytes: 500_000_000,
+            availableBytes: 1_500_000_000,
+            edgeUsedBytes: 270_000_000,
+            byEngine: {
+                'local-translation': 239_000_000,
+                'local-ocr': 31_000_000,
+                'local-tts': 0,
+                'local-asr': 0,
+                'information-highlight': 0,
+            },
+            ratio: 0.25,
+        },
+        preference: 'auto',
+        customMirrorUrl: '',
+        mirrors: [
+            {id: 'huggingface', origin: 'https://huggingface.co', reachable: true, latencyMs: 120, probedAt: 1000},
+            {id: 'hf-mirror', origin: 'https://hf-mirror.com', reachable: true, latencyMs: 35, probedAt: 1000},
+            {id: 'modelscope', origin: 'https://modelscope.cn', reachable: false, latencyMs: null, probedAt: 1000},
+        ],
+        items: [
+            {
+                id: 'local-translation:fluentread/opus-zh-en',
+                engine: 'local-translation',
+                modelId: 'fluentread/opus-zh-en',
+                label: 'OPUS-MT Chinese / English',
+                phase: 'ready',
+                downloaded: true,
+                downloadedBytes: 239_000_000,
+                totalBytes: 239_000_000,
+                canPause: true,
+                canCancel: false,
+                canRemove: true,
+            },
+            {
+                id: 'local-translation:tencent/Hy-MT3-1.8B-GGUF',
+                engine: 'local-translation',
+                modelId: 'tencent/Hy-MT3-1.8B-GGUF',
+                label: 'Hy-MT3 1.8B',
+                phase: 'downloading',
+                downloaded: false,
+                downloadedBytes: 600_000_000,
+                totalBytes: 1_348_000_000,
+                bytesPerSecond: 12_500_000,
+                canPause: true,
+                canCancel: false,
+                canRemove: true,
+            },
+            {
+                id: 'local-tts:kokoro-v1.1-zh',
+                engine: 'local-tts',
+                modelId: 'kokoro-v1.1-zh',
+                label: 'Kokoro TTS',
+                phase: 'downloading',
+                downloaded: false,
+                downloadedBytes: 50_000_000,
+                totalBytes: 343_000_000,
+                canPause: false,
+                canCancel: true,
+                canRemove: true,
+            },
+            {
+                id: 'local-asr:small',
+                engine: 'local-asr',
+                modelId: 'small',
+                label: 'Whisper Small',
+                phase: 'idle',
+                downloaded: false,
+                downloadedBytes: 0,
+                totalBytes: 250_000_000,
+                canPause: false,
+                canCancel: true,
+                canRemove: true,
+            },
+            {
+                id: 'local-ocr:ocr',
+                engine: 'local-ocr',
+                modelId: 'ocr',
+                label: 'PaddleOCR v6',
+                phase: 'ready',
+                downloaded: true,
+                downloadedBytes: 31_000_000,
+                totalBytes: 31_000_000,
+                canPause: false,
+                canCancel: false,
+                canRemove: true,
+            },
+        ],
+        ...overrides,
+    };
+}
+
+let app: vue.App | undefined;
+let document: Document;
+let root: HTMLElement;
+let props: {active: boolean};
+let events: Map<Element, Record<string, (...args: unknown[]) => void>>;
+
+async function settle(): Promise<void> {
+    await vue.nextTick();
+    await Promise.resolve();
+    await vue.nextTick();
+}
+
+beforeEach(() => {
+    document = parseHTML('<html><body><div id="app"></div></body></html>').document as unknown as Document;
+    events = new Map();
+    sendMessageMock.mockReset();
+});
+
+afterEach(async () => {
+    app?.unmount();
+    app = undefined;
+    await settle();
+});
+
+async function mountHub(active = true): Promise<void> {
+    props = vue.reactive({active});
+    const renderer = vue.createRenderer({
+        patchProp(el: any, key: string, _before: unknown, value: any) {
+            const handlers = events.get(el) ?? {};
+            events.set(el, handlers);
+            if (/^on[A-Z]/u.test(key)) {
+                handlers[key] = value;
+                return;
+            }
+            if (key === 'style' && value && typeof value === 'object') {
+                el.setAttribute('style', Object.entries(value).map(([k, v]) => `${k}:${v}`).join(';'));
+                return;
+            }
+            if (value === false || value === undefined || value === null) el.removeAttribute(key);
+            else el.setAttribute(key, String(value));
+        },
+        insert: (child: any, parent: any, anchor: any = null) => parent.insertBefore(child, anchor),
+        remove: (node: any) => node.parentNode?.removeChild(node),
+        createElement: tag => document.createElement(tag),
+        createText: value => document.createTextNode(value),
+        createComment: value => document.createComment(value),
+        setText: (node: any, value) => { node.nodeValue = value; },
+        setElementText: (el: any, value) => { el.textContent = value; },
+        parentNode: (node: any) => node.parentNode,
+        nextSibling: (node: any) => node.nextSibling,
+        querySelector: selector => document.querySelector(selector),
+        setScopeId: () => {},
+        cloneNode: (node: any) => node.cloneNode(true),
+        insertStaticContent: (html: string, parent: any, anchor: any) => {
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const first = template.content.firstChild!;
+            const last = template.content.lastChild!;
+            parent.insertBefore(template.content, anchor);
+            return [first, last];
+        },
+    });
+    app = renderer.createApp({
+        setup: () => () => vue.h(EdgeAiResourceHub, props),
+    });
+    app.component('el-button', {
+        props: ['disabled', 'loading', 'type', 'size'],
+        setup(btnProps: any, {attrs, slots}: any) {
+            return () => vue.h('button', {...attrs, disabled: btnProps.disabled}, slots.default?.());
+        },
+    });
+    root = document.getElementById('app')!;
+    app.mount(root);
+    await settle();
+}
+
+function clickTestId(testId: string): void {
+    const el = root.querySelector(`[data-testid="${testId}"]`);
+    expect(el, testId).not.toBeNull();
+    events.get(el!)?.onClick?.();
+}
+
+function clickAction(actionKey: string): void {
+    const el = root.querySelector(`[data-action="${actionKey}"]`);
+    expect(el, actionKey).not.toBeNull();
+    events.get(el!)?.onClick?.();
+}
+
+describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
+    it('loads hardware, mirrors, stacked storage bar, and inventory, and executes probe, actions, and two-step clear', async () => {
+        const snap = sampleSnapshot();
+        sendMessageMock.mockImplementation(async (message: Record<string, unknown>) => {
+            if (message.type === EDGE_AI_HUB_SNAPSHOT_MESSAGE) return {success: true, snapshot: snap};
+            if (message.type === EDGE_AI_PROBE_MIRRORS_MESSAGE) {
+                return {
+                    success: true,
+                    snapshot: sampleSnapshot({
+                        preference: 'mirror',
+                        customMirrorUrl: 'https://custom.example.com',
+                        mirrors: [
+                            ...snap.mirrors,
+                            {id: 'custom', origin: 'https://custom.example.com', reachable: true, latencyMs: 18, probedAt: 2000},
+                        ],
+                    }),
+                };
+            }
+            if (message.type === EDGE_AI_DOWNLOAD_ACTION_MESSAGE) return {success: true, snapshot: snap};
+            if (message.type === EDGE_AI_CLEAR_ALL_MESSAGE) {
+                return {
+                    success: true,
+                    removed: ['local-translation:fluentread/opus-zh-en', 'local-ocr:ocr'],
+                    skipped: ['local-tts:kokoro-v1.1-zh'],
+                    snapshot: sampleSnapshot({
+                        items: [],
+                        storage: {
+                            quotaBytes: null,
+                            usageBytes: null,
+                            availableBytes: null,
+                            edgeUsedBytes: 0,
+                            byEngine: {
+                                'local-translation': 0,
+                                'local-ocr': 0,
+                                'local-tts': 0,
+                                'local-asr': 0,
+                                'information-highlight': 0,
+                            },
+                            ratio: null,
+                        },
+                    }),
+                };
+            }
+            return {success: false};
+        });
+
+        await mountHub(true);
+        expect(root.querySelector('[data-hw-badge="webgpu"]')?.className).toContain('is-ready');
+        expect(root.querySelector('[data-mirror-id="hf-mirror"]')?.textContent).toContain('35 ms');
+        expect(root.querySelector('[data-engine-segment="local-translation"]')).not.toBeNull();
+
+        // Force hardware refresh
+        clickTestId('edge-hardware-refresh');
+        await settle();
+        expect(sendMessageMock).toHaveBeenCalledWith({
+            type: EDGE_AI_HUB_SNAPSHOT_MESSAGE,
+            forceHardwareRefresh: true,
+        });
+
+        // Prepare with empty custom mirror first
+        clickAction('prepare:local-asr:small');
+        await settle();
+
+        // Switch mirror preference via SegmentedControl
+        const mirrorRadios = [...root.querySelectorAll('[data-testid="edge-mirror-card"] button[role="radio"]')];
+        expect(mirrorRadios).toHaveLength(3);
+        events.get(mirrorRadios[1]!)?.onClick?.();
+        await settle();
+
+        // Custom mirror validation & probe
+        const input = root.querySelector('[data-testid="edge-custom-mirror-input"]')!;
+        events.get(input)?.onInput?.({target: {value: 'http://bad.example'}});
+        await settle();
+        expect(root.querySelector('[data-testid="edge-custom-mirror-error"]')).not.toBeNull();
+
+        events.get(input)?.onInput?.({target: {value: 'https://custom.example.com/'}});
+        await settle();
+        clickTestId('edge-mirror-probe');
+        await settle();
+        expect(sendMessageMock).toHaveBeenCalledWith(expect.objectContaining({
+            type: EDGE_AI_PROBE_MIRRORS_MESSAGE,
+            preference: 'mirror',
+            customMirrorUrl: 'https://custom.example.com',
+        }));
+
+        // Model prepare (with custom mirror), pause, cancel, and remove actions
+        clickAction('prepare:local-asr:small');
+        await settle();
+        clickAction('pause:local-translation:tencent/Hy-MT3-1.8B-GGUF');
+        await settle();
+        clickAction('cancel:local-tts:kokoro-v1.1-zh');
+        await settle();
+        clickAction('remove:local-ocr:ocr');
+        await settle();
+
+        // Two-step confirmed clear idle models (cancel first, then confirm)
+        clickTestId('edge-clear-idle');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-clear-confirm"]')).not.toBeNull();
+        clickTestId('edge-clear-cancel');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-clear-confirm"]')).toBeNull();
+
+        clickTestId('edge-clear-idle');
+        await settle();
+        clickTestId('edge-clear-confirm');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-status"]')?.textContent).toContain('edgeAi.storage.clearDone');
+        expect(root.querySelector('[data-testid="edge-inventory-empty"]')).not.toBeNull();
+    });
+
+    it('surfaces load/probe/action/clear errors and discards late responses after deactivation', async () => {
+        sendMessageMock.mockResolvedValueOnce({success: false});
+        await mountHub(true);
+        expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.loadFailed');
+
+        sendMessageMock.mockRejectedValueOnce(new Error('runtime gone'));
+        clickTestId('edge-hub-refresh');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.loadFailed');
+
+        // Load valid snapshot, then test probe failure and action failure
+        sendMessageMock.mockResolvedValueOnce({
+            success: true,
+            snapshot: sampleSnapshot({
+                hardware: {
+                    ...sampleSnapshot().hardware,
+                    deviceMemoryGb: null,
+                },
+                mirrors: [],
+                items: [{
+                    id: 'local-asr:tiny',
+                    engine: 'local-asr',
+                    modelId: 'tiny',
+                    label: 'Whisper Tiny',
+                    phase: 'downloading',
+                    downloaded: false,
+                    downloadedBytes: 512,
+                    totalBytes: 0,
+                    canPause: false,
+                    canCancel: true,
+                    canRemove: true,
+                }, {
+                    id: 'local-ocr:ocr',
+                    engine: 'local-ocr',
+                    modelId: 'ocr',
+                    label: 'OCR',
+                    phase: 'ready',
+                    downloaded: true,
+                    downloadedBytes: 2048,
+                    totalBytes: 2048,
+                    canPause: false,
+                    canCancel: false,
+                    canRemove: true,
+                }],
+            }),
+        });
+        clickTestId('edge-hub-refresh');
+        await settle();
+        expect(root.querySelector('[data-hw-badge="memory"]')?.textContent).toContain('edgeAi.hardware.unknownMemory');
+
+        sendMessageMock.mockResolvedValueOnce({success: false});
+        clickTestId('edge-mirror-probe');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.probeFailed');
+
+        sendMessageMock.mockRejectedValueOnce(new Error('net'));
+        clickTestId('edge-mirror-probe');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.probeFailed');
+
+        sendMessageMock.mockResolvedValueOnce({success: false});
+        clickAction('cancel:local-asr:tiny');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.actionFailed');
+
+        sendMessageMock.mockRejectedValueOnce(new Error('fail'));
+        clickAction('cancel:local-asr:tiny');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.actionFailed');
+
+        clickTestId('edge-clear-idle');
+        await settle();
+        sendMessageMock.mockResolvedValueOnce({success: false});
+        clickTestId('edge-clear-confirm');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.actionFailed');
+
+        sendMessageMock.mockRejectedValueOnce(new Error('clear crash'));
+        clickTestId('edge-clear-confirm');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.actionFailed');
+
+        // Deactivation invalidates in-flight resolved and rejected responses, and re-activation reloads
+        let resolveLate!: (value: unknown) => void;
+        sendMessageMock.mockImplementationOnce(() => new Promise(resolve => { resolveLate = resolve; }));
+        clickTestId('edge-hub-refresh');
+        props.active = false;
+        await settle();
+        resolveLate({success: true, snapshot: sampleSnapshot({items: []})});
+        await settle();
+        expect(root.querySelector('[data-testid="edge-inventory-empty"]')).toBeNull();
+
+        // Re-activating triggers watch(active) -> loadSnapshot; test late rejection on deactivation + sparse clear response
+        let rejectLate!: (reason: unknown) => void;
+        sendMessageMock.mockImplementationOnce(() => new Promise((_res, rej) => { rejectLate = rej; }));
+        props.active = true;
+        await settle();
+        props.active = false;
+        await settle();
+        rejectLate(new Error('late error'));
+        await settle();
+
+        // Mounting inactive skips initial load, then activating loads and handles clear response without removed/skipped arrays
+        app?.unmount();
+        app = undefined;
+        await settle();
+        sendMessageMock.mockReset();
+        await mountHub(false);
+        expect(sendMessageMock).not.toHaveBeenCalled();
+
+        sendMessageMock.mockResolvedValueOnce({success: true, snapshot: sampleSnapshot()});
+        props.active = true;
+        await settle();
+        clickTestId('edge-clear-idle');
+        await settle();
+        sendMessageMock.mockResolvedValueOnce({success: true, snapshot: sampleSnapshot({items: []})});
+        clickTestId('edge-clear-confirm');
+        await settle();
+        expect(root.querySelector('[data-testid="edge-hub-status"]')?.textContent).toContain('"removed":0');
+    });
+
+    it('uses tokens.css variables exclusively with zero hardcoded hex colors in both new settings components', () => {
+        for (const path of [
+            'src/features/settings/ui/EdgeAiResourceHub.vue',
+            'src/features/settings/ui/services/SmartRoutingSettings.vue',
+        ]) {
+            const source = readFileSync(resolve(process.cwd(), path), 'utf8');
+            const style = source.match(/<style\b[^>]*>([\s\S]*?)<\/style>/u)?.[1] ?? '';
+            expect(style, path).not.toMatch(/#[0-9a-fA-F]{3,8}\b/u);
+            expect(style, path).toContain('var(--fr-');
+        }
+    });
+});

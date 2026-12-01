@@ -6,6 +6,7 @@
  */
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
+import {probeEdgeHardwareCapabilities} from '@/src/platform/browser/edgeHardwareProbe';
 import {createExtensionPageRuntime, installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
 import {
     downloadImageOcrLanguages,
@@ -17,6 +18,7 @@ import {
     translateImageInOffscreen,
     mangaOcrModelStatus,
     mangaInferenceClient,
+    removeMangaModelAsset,
     removeMangaModels,
     disposeMangaModels,
 } from './imageTranslation';
@@ -34,6 +36,7 @@ import {disposeChromeTranslationModels, translateWithChromeApi, type ChromeTrans
 import {moveVideoAiModelToSharedDirectory} from '@/src/features/video-subtitle/offscreen/modelCache';
 import * as localVideoTranscription from '@/src/features/video-subtitle/offscreen/transcription';
 import {
+    cancelLocalTtsModelPrepare,
     disposeLocalTtsWorker,
     getLocalTtsModelStatus,
     prepareLocalTtsModel,
@@ -165,6 +168,16 @@ export function startOffscreenApp(): void {
             status: getLocalTtsModelStatus,
             removeModel: async () => { await removeLocalTtsModel(); },
             dispose: disposeLocalTtsWorker,
+        },
+        edgeAi: {
+            probeHardware: (forceRefresh) => probeEdgeHardwareCapabilities({forceRefresh}),
+            estimateStorage: async () => {
+                const estimate = await navigator.storage?.estimate?.();
+                return estimate ? {quota: estimate.quota, usage: estimate.usage} : null;
+            },
+            cancelLocalTtsPrepare: () => cancelLocalTtsModelPrepare(),
+            cancelVideoAiPrepare: (model) => localVideoTranscription.cancelVideoAiModelPrepare(model),
+            removeMangaModelAsset: (kind) => removeMangaModelAsset(kind),
         },
     });
 

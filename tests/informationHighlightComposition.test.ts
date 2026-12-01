@@ -28,7 +28,15 @@ describe('information highlight background composition', () => {
         expect(mocks.score).toHaveBeenCalledOnce();
         await expect(send('SCORE_INFORMATION_HIGHLIGHT', 'chrome-extension://id/popup.html', {requestId: '01234567-0123-4123-8123-012345678901', text: 'x'})).rejects.toThrow('INVALID_REQUEST');
         const localHandlers = createLocalModelMessageHandlers();
-        expect(localHandlers.map(handler => handler.type)).toEqual(['translation', ...handlers.map(handler => handler.type), 'tts']);
+        expect(localHandlers.map(handler => handler.type)).toEqual([
+            'translation',
+            ...handlers.map(handler => handler.type),
+            'tts',
+            'fluentReadEdgeAiHubSnapshot',
+            'fluentReadEdgeAiProbeMirrors',
+            'fluentReadEdgeAiDownloadAction',
+            'fluentReadEdgeAiClearAll',
+        ]);
         expect(mocks.translation).toHaveBeenCalledOnce(); expect(mocks.tts).toHaveBeenCalledOnce();
     });
     it('routes document reader scoring through the extension runtime message port', async () => {

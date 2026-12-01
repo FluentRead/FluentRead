@@ -129,18 +129,23 @@ export function isHardPruneTag(element: Element): boolean {
     return hardPruneTags.has(getElementTagName(element));
 }
 
-/** 纯文本文档由浏览器包装为顶层 pre；其内容是正文，不是 HTML 页面中的代码块。 */
+/** 纯文本文档由浏览器包装为顶层 pre；Thunderbird 纯文本邮件则包装在 .moz-text-plain / .moz-text-flowed 内，均属于正文而非代码块。 */
 export function isPlainTextDocumentPre(element: Element): boolean {
     if (getElementTagName(element) !== 'pre') return false;
+    const parent = element.parentElement;
+    if (parent?.classList.contains('moz-text-plain') || parent?.classList.contains('moz-text-flowed')) return true;
     const document = element.ownerDocument;
     const contentType = document?.contentType?.split(';', 1)[0]?.trim().toLowerCase();
-    return contentType === 'text/plain' && element.parentElement === document?.body;
+    return contentType === 'text/plain' && parent === document?.body;
 }
 
 export function isProtectedTextElement(element: Element): boolean {
-    // Scribble/Racket 文档使用 table.RktBlk 展示代码，而不是 pre/code。只保护
-    // 明确的代码表格；普通表格或正文上同名的 class 不能扩大成不翻译区域。
+    // Scribble/Racket 文档使用 table.RktBlk 展示代码，而不是 pre/code；
+    // Thunderbird 邮件签名（.moz-signature/.moz-txt-sig）与引用前缀（.moz-cite-prefix）属于邮件固定头尾结构。
     return element.getAttribute('role') === 'timer' ||
+        element.classList.contains('moz-signature') ||
+        element.classList.contains('moz-txt-sig') ||
+        element.classList.contains('moz-cite-prefix') ||
         (getElementTagName(element) === 'table' && element.classList.contains('RktBlk')) ||
         (protectedTextTags.has(getElementTagName(element)) && !isPlainTextDocumentPre(element) && !isPreparedManpagePre(element));
 }

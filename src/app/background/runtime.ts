@@ -18,12 +18,11 @@ function safeInstall<T>(name: string, fn: () => T): T | undefined {
 }
 /** 启动一次 MV2 background page 或 MV3 service worker 实例。 */
 export function startBackgroundApp(): void {
-    let contextMenus: ReturnType<typeof installBackgroundContextMenus> | undefined, badge: ReturnType<typeof installBackgroundBadge> | undefined;
-    safeInstall('message', () => installBackgroundMessageRuntime({tabTranslationStates,
-        onFullPageStateChanged: (tabId) => { if (contextMenus?.isSupported) void contextMenus.update(tabId); if (badge?.isSupported) void badge.update(tabId); },
-    }));
+    let contextMenus: ReturnType<typeof installBackgroundContextMenus> | undefined, badge: ReturnType<typeof installBackgroundBadge> | undefined, thunderbird: ReturnType<typeof installThunderbirdMessageRuntime> | undefined;
+    const syncUi = (tabId: number) => { if (contextMenus?.isSupported) void contextMenus.update(tabId); if (badge?.isSupported) void badge.update(tabId); if (thunderbird?.isSupported) void thunderbird.update(tabId); };
+    safeInstall('message', () => installBackgroundMessageRuntime({tabTranslationStates, onFullPageStateChanged: syncUi}));
     safeInstall('requestHeader', installRequestHeaderRuntime);
-    safeInstall('thunderbird', () => installThunderbirdMessageRuntime(browser as unknown as ThunderbirdMessageApi));
+    thunderbird = safeInstall('thunderbird', () => installThunderbirdMessageRuntime(browser as unknown as ThunderbirdMessageApi, {tabTranslationStates, onStateChanged: syncUi}));
     contextMenus = safeInstall('contextMenus', () => installBackgroundContextMenus(tabTranslationStates));
     safeInstall('toolbarAction', () => installToolbarActionRuntime(tabTranslationStates));
     badge = safeInstall('badge', () => installBackgroundBadge(tabTranslationStates));

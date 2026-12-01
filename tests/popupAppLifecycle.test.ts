@@ -148,8 +148,8 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     config.translationSidepanelScope=scope
     fixture.capabilities.sidepanel=true;await mount();const pending=deferred<void>();openSidepanel.mockReturnValueOnce(pending.promise)
     const entry=button('sidebar-translation');expect(entry.closest('.header-actions')).not.toBeNull();expect(entry.closest('.hero-card')).toBeNull()
-    const donation=document.querySelector('.donation-button')!;expect(donation.nextElementSibling).toBe(entry);expect(entry.nextElementSibling).toBe(document.querySelector('.settings-button'))
-    expect(donation.textContent?.trim()).toBe('');expect(donation.getAttribute('aria-label')).toBe('popup.donationTitle')
+    const donation=document.querySelector('.donation-button')!;expect(entry.nextElementSibling).toBe(donation);expect(donation.nextElementSibling).toBe(document.querySelector('.settings-button'))
+    expect(donation.textContent?.trim()).toBe('popup.sponsorLabel');expect(donation.getAttribute('aria-label')).toBe('popup.donationTitle')
     expect(entry.getAttribute('aria-label')).toBe('sidepanel.title');expect(entry.textContent?.trim()).toBe('');eventOf(entry)();expect(openSidepanel).toHaveBeenCalledWith({scope,tabId:7,windowId:3},expect.any(Function))
     eventOf(entry)();expect(openSidepanel).toHaveBeenCalledOnce();expect(close).not.toHaveBeenCalled()
     pending.resolve();await drain();expect(close).toHaveBeenCalledOnce()
@@ -1147,5 +1147,47 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(document.querySelector('.popup-shell')?.getAttribute('data-interface-skin')).toBe(expectedSkin)
     expect(applyInterfaceSkinMock).toHaveBeenCalledWith(expectedSkin)
     expect(persistPopupStartupAppearanceMock).toHaveBeenCalledWith(expectedSkin,config.theme,mode)
+  })
+  it('Thunderbird 弹窗接受同标签页邮件协议广播、按界面语言展示单一未打开邮件提示且刷新不重载邮件标签页',async()=>{
+    localized=true;englishLoaded=true
+    fixture.capabilities.browser='thunderbird'
+    getTab.mockResolvedValue([{id:7,windowId:3,url:'about:3pane'}])
+    send.mockImplementation(async(_id,message)=>message.type==='getFullPageTranslationState'?{status:'success',isTranslated:false,documentToken:'tb-mail-1'}:{status:'success',isTranslated:true,documentToken:'tb-mail-1'})
+    await mount()
+    expect(document.querySelector('[data-testid="section-translation"]')).toBeNull()
+    runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'translated',documentToken:'tb-mail-1'},{id:'fixture-extension',url:'imap://user@mail.example/fetch>UID>1',tab:{id:7,url:'about:3pane'},frameId:0})
+    await drain()
+    expect(button('page-translation').getAttribute('aria-pressed')).toBe('true')
+
+    // 未打开邮件导致 page-unavailable 时，只展示单一 Thunderbird 本地化提示，不叠放通用浏览器诊断框。
+    send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await eventOf(button('page-translation'))()
+    await drain()
+    expect(document.querySelector('[data-testid="thunderbird-page-notice"]')?.textContent).toBe(zhCNMessages['diagnostics.thunderbird.openEmailFirst'])
+    expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
+
+    // 切换英文界面后重试，提示文案随界面语言更新。
+    locale.value='en-US'
+    send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await eventOf(button('page-translation'))()
+    await drain()
+    expect(document.querySelector('[data-testid="thunderbird-page-notice"]')?.textContent).toBe(enUSMessages['diagnostics.thunderbird.openEmailFirst'])
+    expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
+
+    // 非 page-unavailable 诊断（如扩展更新 context-invalid）只展示诊断入口并清除邮件提示，且刷新只重读状态而不重载标签页。
+    send.mockRejectedValueOnce(new Error('Extension context invalidated.'))
+    await eventOf(button('page-translation'))()
+    await drain()
+    expect(document.querySelector('[data-testid="thunderbird-page-notice"]')).toBeNull()
+    expect(document.querySelector('.fluentread-diagnostic')).not.toBeNull()
+    await openDiagnosticDetails()
+    const refreshButton=document.querySelector('[data-diagnostic-action="refresh"]')!
+    expect(refreshButton).not.toBeNull()
+    send.mockResolvedValueOnce({status:'success',isTranslated:true,toolbarStatus:'translated',documentToken:'tb-mail-2'})
+    await eventOf(refreshButton)()
+    await drain()
+    expect(reloadTab).not.toHaveBeenCalled()
+    expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
+    expect(document.querySelector('[data-testid="thunderbird-page-notice"]')).toBeNull()
   })
 })

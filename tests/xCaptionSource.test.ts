@@ -495,8 +495,10 @@ describe('X 原生字幕来源', () => {
     emptyContainer.innerHTML = '';
     expect(f.source.sync()).toBe(emptyContainer);
 
-    // 非 X 的 HTML 媒体页分支与无播放器返回 null 分支。
+    // 非 X 的允许平台 HTML 媒体页分支与无播放器返回 null 分支；普通视频站直接返回 null。
     vi.stubGlobal('window', {location: {hostname: 'example.com', pathname: '/video.mp4', href: 'https://example.com/video.mp4'}});
+    expect(f.source.sync()).toBeNull();
+    vi.stubGlobal('window', {location: {hostname: 'www.coursera.org', pathname: '/learn/python/lecture/Ab12/intro', href: 'https://www.coursera.org/learn/python/lecture/Ab12/intro'}});
     Object.assign(f.state.video, {textTracks: [{kind: 'subtitles', mode: 'showing', language: '', activeCues: [{startTime: 0, endTime: 2, text: 'HTML cue'}], cues: [{startTime: 0, endTime: 2, text: 'HTML cue'}]}]});
     expect(f.source.readNativeTrack()).toEqual({languageCode: 'original', cues: [{startMs: 0, durationMs: 2000, text: 'HTML cue'}]});
     expect(f.source.isNativeCaptionActive()).toBe(true);

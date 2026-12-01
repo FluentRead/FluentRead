@@ -138,13 +138,69 @@ async function probe(config) {
         assert(Services.dirsvc.get('ProfD', Components.interfaces.nsIFile).path === config.profile && Zotero.DataDirectory.dir === config.data, 'Probe is restricted to the task-owned profile and data directory');
         const win = Zotero.getMainWindow();
         await placeWindow(win, 'main', 1100, 800);
-        const menu = await waitFor(() => win.document.getElementById('fluentread-zotero-workspace'), 'installed native menu');
+        const matchText = (actual, candidates) => {
+            const normalized = String(actual || '').trim().toLowerCase();
+            return candidates.some(candidate => normalized === candidate.toLowerCase());
+        };
+        const findToolsMenuItem = () => {
+            const doc = win.document;
+            const direct = doc.getElementById('fluentread-zotero-workspace')
+                || doc.getElementById('fluentread-zotero-tools-workspace')
+                || doc.querySelector('[data-l10n-id="fluentread-zotero-tools-workspace"], [id*="fluentread-zotero-tools-workspace"]');
+            if (direct) return direct;
+            const popup = doc.getElementById('menu_ToolsPopup');
+            if (popup) {
+                const byLabel = [...popup.querySelectorAll('menuitem')].find(el =>
+                    matchText(el.getAttribute('label') || el.textContent, ['流畅阅读工作台', 'FluentRead workspace']));
+                if (byLabel) return byLabel;
+            }
+            return null;
+        };
+        const isMenuManagerRegistered = () => {
+            try {
+                const mm = Zotero.MenuManager;
+                if (!mm) return false;
+                for (const store of [mm._pluginMenuData, mm._menus, mm.menus, mm._registeredMenus]) {
+                    if (!store) continue;
+                    if (typeof store.has === 'function' && store.has('fluentread-zotero-tools-workspace')) return true;
+                    if (typeof store === 'object' && 'fluentread-zotero-tools-workspace' in store) return true;
+                    if (typeof store === 'object' && 'fluentread@fluentread.app' in store) {
+                        const entries = store['fluentread@fluentread.app'];
+                        if (entries && (entries['fluentread-zotero-tools-workspace']
+                            || (Array.isArray(entries) && entries.some(entry => entry?.menuID === 'fluentread-zotero-tools-workspace')))) {
+                            return true;
+                        }
+                    }
+                }
+            } catch { /* Ignore private MenuManager inspection differences across Zotero versions. */ }
+            return false;
+        };
+        const locateToolsMenuItem = () => {
+            let item = findToolsMenuItem();
+            if (item) return {item, openedPopup: null};
+            const popup = win.document.getElementById('menu_ToolsPopup');
+            if (popup) {
+                popup.dispatchEvent(new win.Event('popupshowing', {bubbles: true}));
+                item = findToolsMenuItem();
+                if (item) return {item, openedPopup: popup};
+                popup.dispatchEvent(new win.Event('popuphidden', {bubbles: true}));
+            }
+            return null;
+        };
+        const triggerToolsMenu = (located) => {
+            try {
+                located.item.dispatchEvent(new win.Event('command', {bubbles: true}));
+            } finally {
+                if (located.openedPopup) located.openedPopup.dispatchEvent(new win.Event('popuphidden', {bubbles: true}));
+            }
+        };
+        const menu = await waitFor(() => locateToolsMenuItem(), 'installed native menu');
         assert(menu, 'Native add-on loads through Zotero AddonManager');
         const parent = new Zotero.Item('journalArticle'); parent.libraryID = Zotero.Libraries.userLibraryID;
         parent.setField('title', 'FluentRead isolated native validation'); await parent.saveTx();
         const attachment = await Zotero.Attachments.importFromFile({file: config.fixture, parentItemID: parent.id, title: 'Native fixture', contentType: 'application/pdf'});
         await win.ZoteroPane.selectItems([attachment.id]);
-        menu.dispatchEvent(new win.Event('command', {bubbles: true}));
+        triggerToolsMenu(menu);
         const workspace = await waitFor(() => {
             const windows = Services.wm.getEnumerator(null);
             while (windows.hasMoreElements()) {const candidate = windows.getNext(); if (candidate.location?.href === 'chrome://fluentread/content/workspace.html') return candidate;}
@@ -154,6 +210,8 @@ async function probe(config) {
         await waitFor(() => workspace.FluentReadWorkspace, 'Vue workspace initialized');
         assert(workspace.document.querySelector('main.app'), 'Vue workspace renders in real Gecko HTML');
         assert(workspace.document.contentType === 'text/html' && workspace.document.querySelector('button') instanceof workspace.HTMLButtonElement, 'Workspace uses native HTML controls and click behavior');
+        const findWorkspaceButton = (labels) => [...workspace.document.querySelectorAll('button')]
+            .find(button => matchText(button.textContent, labels));
         const host = workspace.arguments[0].host;
         const controller = new workspace.AbortController();
         const source = await host.readAttachment(attachment.id, controller.signal);
@@ -170,7 +228,8 @@ async function probe(config) {
             completed.outputAttachmentID = await host.saveOutput(source, completed, source.bytes, controller.signal);
             await host.saveTasks([completed]);
         } else {
-            const button = [...workspace.document.querySelectorAll('button')].find(button => button.textContent === '翻译所选文献');
+            const button = findWorkspaceButton(['翻译所选文献', 'Translate Selected']);
+            assert(button, 'Workspace renders Translate Selected action');
             button.click();
             completed = await waitFor(async () => {
                 const tasks = await host.loadTasks(); const task = tasks.find(task => ['completed', 'failed'].includes(task.state));
@@ -195,23 +254,23 @@ async function probe(config) {
         await IOUtils.writeUTF8(config.dom, workspace.document.documentElement.outerHTML);
         if (config.liveMicrosoft) {
             try {
-                [...workspace.document.querySelectorAll('button')].find(button => button.textContent === '翻译设置').click();
-                const choose = async (label, optionLabel) => {
+                findWorkspaceButton(['翻译设置', 'Settings']).click();
+                const choose = async (labels, optionLabels) => {
                     const control = await waitFor(() => {
-                        const title = [...workspace.document.querySelectorAll('label[for]')].find(element => element.textContent === label);
+                        const title = [...workspace.document.querySelectorAll('label[for]')].find(element => matchText(element.textContent, labels));
                         return title && workspace.document.getElementById(title.getAttribute('for'));
-                    }, label);
+                    }, labels.join(' / '));
                     control.click();
                     const option = await waitFor(() => {
                         const menu = workspace.document.getElementById(control.getAttribute('aria-controls'));
-                        return [...(menu?.querySelectorAll('[role="option"]') ?? [])].find(element => element.textContent === optionLabel);
-                    }, optionLabel);
+                        return [...(menu?.querySelectorAll('[role="option"]') ?? [])].find(element => matchText(element.textContent, optionLabels));
+                    }, optionLabels.join(' / '));
                     option.click();
                 };
-                await choose('翻译服务', '微软翻译 · 无需密钥');
-                await choose('译文', '简体中文');
+                await choose(['翻译服务', 'Service'], ['微软翻译 · 无需密钥', 'Microsoft Translate · No key', 'Microsoft Translate · No Key']);
+                await choose(['译文', 'Target'], ['简体中文', 'Simplified Chinese']);
                 workspace.FluentReadWorkspace.receive({selection:{attachmentID:attachment.id,text:'A reproducible experiment should describe its methods clearly.',page:1}});
-                const translate = await waitFor(() => [...workspace.document.querySelectorAll('button')].find(button => button.textContent === '翻译选中文字'), 'live selection action');
+                const translate = await waitFor(() => findWorkspaceButton(['翻译选中文字', 'Translate Selection']), 'live selection action');
                 translate.click();
                 const liveResult = await waitFor(() => {
                     const output = workspace.document.querySelector('.selection-result');
@@ -228,10 +287,12 @@ async function probe(config) {
         const {AddonManager} = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
         const addon = await AddonManager.getAddonByID('fluentread@fluentread.app');
         await addon.disable();
-        assert(!win.document.getElementById('fluentread-zotero-workspace'), 'Disabling the add-on removes native entries');
+        const lingeringMenu = locateToolsMenuItem();
+        if (lingeringMenu?.openedPopup) lingeringMenu.openedPopup.dispatchEvent(new win.Event('popuphidden', {bubbles: true}));
+        assert(!lingeringMenu && !isMenuManagerRegistered(), 'Disabling the add-on removes native entries');
         await addon.enable();
-        const reopenedMenu = await waitFor(() => win.document.getElementById('fluentread-zotero-workspace'), 're-enabled menu');
-        reopenedMenu.dispatchEvent(new win.Event('command', {bubbles: true}));
+        const reopenedMenu = await waitFor(() => locateToolsMenuItem(), 're-enabled menu');
+        triggerToolsMenu(reopenedMenu);
         const reopened = await waitFor(() => {
             const windows = Services.wm.getEnumerator(null);
             while (windows.hasMoreElements()) {const candidate = windows.getNext(); if (candidate.location?.href === 'chrome://fluentread/content/workspace.html' && !candidate.closed && candidate.FluentReadWorkspace) return candidate;}

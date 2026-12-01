@@ -108,7 +108,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             translate: translateWithCache,
             requestRegistry: translationRequestRegistry,
         }),
-        ...createPopupNavigationHandlers(),
+        ...createPopupNavigationHandlers(capabilities),
         ...createFullPageTranslationStateHandlers({
             stateStore: options.tabTranslationStates,
             isTabId: isBrowserTabId,

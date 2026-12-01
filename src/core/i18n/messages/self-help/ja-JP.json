@@ -80,5 +80,6 @@
   "diagnostics.ui.service-action": "サービスを確認",
   "diagnostics.ui.site-action": "範囲を確認",
   "diagnostics.ui.close-details": "詳細を閉じる",
-  "diagnostics.ui.dismiss-notice": "通知を非表示"
+  "diagnostics.ui.dismiss-notice": "通知を非表示",
+  "diagnostics.thunderbird.openEmailFirst": "先にメールを開いてから、もう一度翻訳をお試しください。"
 }

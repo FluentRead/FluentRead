@@ -1,16 +1,22 @@
 /**
  * @file tests/zoteroWorkspace.test.ts
- * 文件职责：在 Linkedom 中执行真实 Vue Zotero 工作台，验证设置、队列和选区笔记的用户流程。
- * 主要内容：只替换 PDF/网络引擎与 Zotero 文件端口，覆盖设置下拉、先保存再翻译、安全文本渲染、选区交接和卸载取消。
+ * 文件职责：在 Linkedom 中执行真实 Vue Zotero 工作台，验证设置、队列、国际化、无障碍下拉与选区笔记的用户流程。
+ * 主要内容：只替换 PDF/网络引擎与 Zotero 文件端口，覆盖设置下拉滚动条防失焦、语言码检索、防抖自动保存、串行化入队、轻量选区元数据、自动划词、复制译文、密钥显隐、连接测试、中英文切换、跨 Realm 错误与批量任务控制。
  * 模块边界：不启动 Zotero、不联网、不写入实际文献库，不把 DOM 测试当作原生客户端验收。
  */
+import vm from 'node:vm';
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {defaultSettings} from '../integrations/zotero/settings';
-import type {AttachmentSource, TranslationSettings, ZoteroEngine, ZoteroHost} from '../integrations/zotero/contracts';
+import {createZoteroHost} from '../integrations/zotero/platform';
+import type {AttachmentMeta, AttachmentSource, TranslationSettings, ZoteroEngine, ZoteroHost} from '../integrations/zotero/contracts';
 
-const fixture = vi.hoisted(() => ({engine: undefined as ZoteroEngine | undefined}));
+const fixture = vi.hoisted(() => ({engine: undefined as ZoteroEngine | undefined, testConnection: vi.fn()}));
 vi.mock('../integrations/zotero/engine', () => ({createZoteroEngine: () => fixture.engine}));
+vi.mock('../integrations/zotero/translation', async importOriginal => {
+    const actual = await importOriginal<typeof import('../integrations/zotero/translation')>();
+    return {...actual, testZoteroTranslationConnection: fixture.testConnection};
+});
 
 let win: any;
 let doc: Document;
@@ -19,6 +25,8 @@ let runtime: typeof import('vue');
 const source = (): AttachmentSource => ({id: 12, libraryID: 1, key: 'PDFKEY', title: 'Paper',
     fileName: 'paper.pdf', bytes: new Uint8Array([1, 2]), fingerprint: 'hash-a',
     sourceURI: 'zotero://open-pdf/library/items/PDFKEY'});
+const meta = (): AttachmentMeta => ({id: 12, libraryID: 1, key: 'PDFKEY', title: 'Paper',
+    fileName: 'paper.pdf', sourceURI: 'zotero://open-pdf/library/items/PDFKEY'});
 function deferred<T>() {
     let resolve!: (value: T) => void;
     let reject!: (error: unknown) => void;
@@ -75,6 +83,7 @@ async function attach(options: Record<string, unknown> = {}) {
 
 beforeEach(() => {
     vi.resetModules();
+    fixture.testConnection.mockReset().mockResolvedValue('你好');
     const parsed = parseHTML('<html><body><div id="fluentread-workspace"></div></body></html>');
     win = parsed.window; doc = win.document;
     for (const [key, value] of Object.entries({window: win, document: doc, Element: win.Element,
@@ -95,17 +104,21 @@ beforeEach(() => {
     };
 });
 afterEach(async () => {
+    vi.useRealTimers();
     await win.FluentReadWorkspace?.dispose();
     delete win.FluentReadWorkspace;
     vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
 
 describe('Zotero Vue workspace user flows', () => {
-    it('dismisses a pending dropdown choice on outside pointer input or window blur', async () => {
+    it('prevents mousedown blur on the dropdown menu container (scrollbar-safe) and dismisses on outside pointer or window blur', async () => {
         await attach();
         const output = selectControl('输出');
         await press(output, 'End');
         const menu = doc.getElementById(output.getAttribute('aria-controls')!)!;
+        const mousedown = new win.Event('mousedown', {bubbles: true, cancelable: true});
+        menu.dispatchEvent(mousedown);
+        expect(mousedown.defaultPrevented).toBe(true);
         menu.dispatchEvent(new win.Event('pointerdown', {bubbles: true}));
         await settle();
         expect(output.getAttribute('aria-expanded')).toBe('true');
@@ -124,7 +137,7 @@ describe('Zotero Vue workspace user flows', () => {
         expect(host.saveSettings).toHaveBeenCalledWith(expect.objectContaining({output: 'bilingual'}));
     });
 
-    it('navigates and confirms settings by keyboard, keeping the current choice on dismissal', async () => {
+    it('navigates and confirms settings by keyboard including language-code typeahead, keeping current choice on dismissal', async () => {
         await attach();
         const output = selectControl('输出');
         const activeOption = (control: HTMLButtonElement) =>
@@ -151,6 +164,8 @@ describe('Zotero Vue workspace user flows', () => {
         expect(doc.querySelector('[role="listbox"]')).toBeNull();
 
         const target = selectControl('译文');
+        await press(target, 'j');
+        expect(activeOption(target)).toBe('日本語');
         await press(target, 'f');
         expect(activeOption(target)).toBe('Français');
         expect((await press(target, 'Tab')).defaultPrevented).toBe(false);
@@ -159,6 +174,112 @@ describe('Zotero Vue workspace user flows', () => {
         await settle();
         expect(target.getAttribute('aria-expanded')).toBe('false');
         expect(selectValue('译文')).toBe('简体中文');
+    });
+
+    it('auto-persists toolbar language and output changes after debounce', async () => {
+        vi.useFakeTimers();
+        await attach();
+        await select('译文', '日本語');
+        await select('输出', '仅译文 PDF');
+        expect(host.saveSettings).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(450);
+        await settle();
+        expect(host.saveSettings).toHaveBeenCalledWith(expect.objectContaining({targetLanguage: 'ja', output: 'translated'}));
+    });
+
+    it('serializes concurrent toolbar enqueue and receive({initialSelection: true}) without dropping requests', async () => {
+        const firstSelect = deferred<AttachmentSource[]>();
+        vi.mocked(host.selectedAttachments)
+            .mockReturnValueOnce(firstSelect.promise)
+            .mockResolvedValueOnce([{...source(), id: 13, key: 'SECOND', title: 'Second Paper'}]);
+        vi.mocked(host.readAttachment).mockImplementation(async id => ({...source(), id, key: id === 12 ? 'PDFKEY' : 'SECOND'}));
+        const workspace = await attach();
+        click(namedButton('翻译所选文献')); await settle();
+        workspace.receive({initialSelection: true});
+        firstSelect.resolve([source()]);
+        await vi.waitFor(() => expect(host.saveOutput).toHaveBeenCalledTimes(2));
+    });
+
+    it('uses lightweight readAttachmentMeta for selection translation and supports autoTranslate and clipboard copy', async () => {
+        const writeText = vi.fn(async () => {});
+        vi.stubGlobal('navigator', {clipboard: {writeText}});
+        host.readAttachmentMeta = vi.fn(async () => meta());
+        await attach({selection: {attachmentID: 12, text: 'Quick excerpt', page: 4}, autoTranslate: true});
+        await vi.waitFor(() => expect(doc.querySelector('.selection-result')?.textContent).toBe('选区译文'));
+        expect(host.readAttachmentMeta).toHaveBeenCalledOnce();
+        expect(host.readAttachment).not.toHaveBeenCalled();
+        click(namedButton('复制译文')); await settle();
+        expect(writeText).toHaveBeenCalledWith('选区译文');
+        expect(namedButton('已复制')).toBeDefined();
+        click(namedButton('保存为双语笔记')); await settle();
+        expect(host.readAttachment).not.toHaveBeenCalled();
+        expect(host.saveNote).toHaveBeenCalledOnce();
+        expect(vi.mocked(host.saveNote).mock.calls[0][1].fingerprint).toBeUndefined();
+    });
+
+    it('supports API key visibility toggle, thinkingEffort, pdfPresentation, and test connection in Settings', async () => {
+        await attach();
+        click(namedButton('翻译设置')); await settle();
+        await select('翻译服务', '自定义兼容模型');
+        await select('PDF 排版模式', '流畅重排');
+        await select('思考深度', '高');
+        input('模型服务地址', 'https://model.example/v1');
+        input('模型名称', 'academic-model');
+        input('API 密钥（仅保存在本机）', 'secret-demo-key');
+        const keyInput = Array.from(doc.querySelectorAll('label'))
+            .find(el => el.querySelector('span')?.textContent === 'API 密钥（仅保存在本机）')!.querySelector('input')!;
+        expect(keyInput.getAttribute('type')).toBe('password');
+        click(namedButton('显示')); await settle();
+        expect(keyInput.getAttribute('type')).toBe('text');
+        click(namedButton('隐藏')); await settle();
+        expect(keyInput.getAttribute('type')).toBe('password');
+
+        click(namedButton('测试连接')); await settle();
+        expect(fixture.testConnection).toHaveBeenCalledWith(
+            expect.objectContaining({service: 'compatible', thinkingEffort: 'high', pdfPresentation: 'readable'}),
+            {},
+            expect.any(AbortSignal),
+        );
+        expect(doc.querySelector('[role="status"]')?.textContent).toContain('连接成功：你好');
+    });
+
+    it('renders full English workspace UI when host.locale is en-US', async () => {
+        host.locale = 'en-US';
+        await attach();
+        expect(doc.documentElement.lang).toBe('en');
+        expect(doc.querySelector('h1')?.textContent).toBe('FluentRead');
+        expect(namedButton('Settings')).toBeDefined();
+        expect(namedButton('Translate Selected')).toBeDefined();
+    });
+
+    it('silences cross-realm vm AbortError and surfaces cross-realm vm Error in safe()', async () => {
+        await attach();
+        vi.mocked(host.selectedAttachments).mockRejectedValueOnce(vm.runInNewContext('Object.assign(new Error("silent abort"), {name: "AbortError"})'));
+        click(namedButton('翻译所选文献')); await settle();
+        expect(doc.querySelector('[role="alert"]')).toBeNull();
+
+        vi.mocked(host.selectedAttachments).mockRejectedValueOnce(vm.runInNewContext('new Error("cross-realm host error")'));
+        click(namedButton('翻译所选文献')); await settle();
+        expect(doc.querySelector('[role="alert"]')?.textContent).toBe('cross-realm host error');
+    });
+
+    it('displays non-blocking scanned-page warnings and supports individual task deletion', async () => {
+        vi.mocked(fixture.engine!.parse).mockResolvedValueOnce({
+            fileName: 'paper.pdf', format: 'pdf', label: 'PDF', parts: [],
+            segments: [{id: 0, source: 'A paragraph', contextLabel: '第 1 页'}],
+            binary: {
+                kind: 'pdf', bytes: new Uint8Array([1]),
+                pages: [
+                    {pageNumber: 1, width: 10, height: 10, segmentIndexes: [0], blocks: [], scanned: false},
+                    {pageNumber: 2, width: 10, height: 10, segmentIndexes: [], blocks: [], scanned: true},
+                ],
+            },
+        });
+        await attach();
+        click(namedButton('翻译所选文献')); await settle();
+        await vi.waitFor(() => expect(doc.querySelector('.task-warning')?.textContent).toContain('1 页纯图/扫描页'));
+        click(namedButton('删除')); await settle();
+        expect(doc.querySelectorAll('.task')).toHaveLength(0);
     });
 
     it.each(['settings-save', 'attachment-read'])('keeps accepted selection settings across %s and later draft edits', async stage => {
@@ -378,5 +499,135 @@ describe('Zotero Vue workspace user flows', () => {
         expect(doc.querySelector('[role="alert"]')?.textContent).toContain(reason);
         expect(host.readAttachment).toHaveBeenCalledOnce();
         expect(Array.from(doc.querySelectorAll('button')).some(button => button.textContent === '笔记已保存')).toBe(false);
+    });
+
+    it('skips auto-translating initial.selection when FluentReadWorkspacePending already carries a newer selection', async () => {
+        host.readAttachmentMeta = vi.fn(async () => meta());
+        win.FluentReadWorkspacePending = [
+            {selection: {attachmentID: 12, text: 'Newer pending selection', page: 5}, autoTranslate: true},
+        ];
+        await attach({selection: {attachmentID: 12, text: 'Stale initial selection', page: 1}, autoTranslate: true});
+        await vi.waitFor(() => expect(doc.querySelector('.selection-result')?.textContent).toBe('选区译文'));
+        expect(fixture.engine!.selection).toHaveBeenCalledOnce();
+        expect(fixture.engine!.selection).toHaveBeenCalledWith('Newer pending selection', expect.any(Object), expect.any(AbortSignal));
+        expect(doc.querySelector('.selection-source')?.textContent).toBe('Newer pending selection');
+    });
+
+    it('preserves previously saved valid endpoint when dispose() flushes a pending toolbar change with an invalid draft endpoint', async () => {
+        vi.useFakeTimers();
+        const committed = {
+            ...defaultSettings,
+            autoOpen: false,
+            service: 'compatible' as const,
+            endpoint: 'https://saved.example/v1/chat/completions',
+            model: 'saved-model',
+            apiKey: 'saved-key',
+        };
+        vi.mocked(host.loadSettings).mockResolvedValueOnce(committed);
+        const workspace = await attach();
+        click(namedButton('翻译设置')); await settle();
+        input('模型服务地址', 'http://insecure.example/v1');
+        await select('译文', '日本語');
+        expect(host.saveSettings).not.toHaveBeenCalled();
+        await workspace.dispose();
+        expect(host.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+            targetLanguage: 'ja',
+            service: 'compatible',
+            endpoint: 'https://saved.example/v1/chat/completions',
+            model: 'saved-model',
+        }));
+    });
+
+    it('pairs real createZoteroHost with workspace for PDF and EPUB selection note saving without calling IOUtils.read', async () => {
+        const files = new Map<string, unknown>();
+        const records = new Map<number, any>();
+        let nextID = 100;
+        const parent = {
+            id: 1, libraryID: 4, isRegularItem: () => true, isPDFAttachment: () => false, isNote: () => false,
+            getAttachments: () => [2, 3],
+            getNotes: () => [...records.values()].filter(item => item.parentID === 1 && item.isNote?.()).map(item => item.id),
+        };
+        const pdfAttachment = {
+            id: 2, libraryID: 4, key: 'PDFKEY01', parentID: 1, attachmentFilename: 'study.pdf', tags: [] as string[],
+            isPDFAttachment: () => true, isEPUBAttachment: () => false, isSnapshotAttachment: () => false,
+            isRegularItem: () => false, getField: () => 'PDF Study', getCollections: () => [],
+            getFilePathAsync: async () => '/source.pdf',
+        };
+        const epubAttachment = {
+            id: 3, libraryID: 4, key: 'EPUBKEY1', parentID: 1, attachmentFilename: 'book.epub',
+            attachmentContentType: 'application/epub+zip', tags: [] as string[],
+            isPDFAttachment: () => false, isEPUBAttachment: () => true, isSnapshotAttachment: () => false,
+            isRegularItem: () => false, getField: () => 'EPUB Book', getCollections: () => [],
+        };
+        records.set(1, parent); records.set(2, pdfAttachment); records.set(3, epubAttachment);
+        const io = {
+            readJSON: vi.fn(async (path: string) => {
+                if (!files.has(path)) throw Object.assign(new Error('missing'), {name: 'NotFoundError'});
+                return files.get(path);
+            }),
+            writeJSON: vi.fn(async (path: string, value: unknown) => {files.set(path, JSON.parse(JSON.stringify(value)));}),
+            read: vi.fn(async () => {throw new Error('IOUtils.read must not be called for selection note saving');}),
+            write: vi.fn(async () => {}),
+            exists: vi.fn(async (path: string) => files.has(path)),
+            makeDirectory: vi.fn(async () => {}),
+            remove: vi.fn(async (path: string) => {files.delete(path);}),
+            setPermissions: vi.fn(async () => {}),
+        };
+        const Parser = class {
+            parseFromString(html: string) {return parseHTML(`<html><body>${html}</body></html>`).document;}
+        } as unknown as typeof DOMParser;
+        const zotero: any = {
+            locale: 'zh-CN',
+            Items: {
+                getAsync: vi.fn(async (ids: number | number[]) => Array.isArray(ids) ? ids.map(id => records.get(id)) : records.get(ids)),
+                get: vi.fn((id: number) => records.get(id)),
+            },
+            Libraries: {get: () => ({editable: true, filesEditable: true, libraryType: 'user'})},
+            Groups: {getGroupIDFromLibraryID: () => 0},
+            Attachments: {importFromFile: vi.fn()},
+            Reader: {open: vi.fn()},
+            Item: class {
+                id = ++nextID; libraryID = 0; parentID: number | false = false; note = ''; tags: string[] = [];
+                isNote() {return true;} isPDFAttachment() {return false;}
+                setCollections = vi.fn(); addTag(tag: string) {this.tags.push(tag);}
+                hasTag(tag: string) {return this.tags.includes(tag);}
+                setNote(note: string) {this.note = note;}
+                async saveTx() {records.set(this.id, this);}
+                async eraseTx() {records.delete(this.id);}
+            },
+        };
+        host = createZoteroHost({
+            Zotero: zotero,
+            IOUtils: io,
+            PathUtils: {join: (...parts: string[]) => parts.join('/')},
+            profileDirectory: '/profile',
+            DOMParser: Parser,
+            notify: vi.fn(),
+        });
+
+        // 1. PDF selection -> translate -> save bilingual note (never reads full PDF bytes; saves ?page=3 backlink).
+        const workspace = await attach({selection: {attachmentID: 2, text: 'PDF excerpt', page: 3}, autoTranslate: true});
+        await vi.waitFor(() => expect(doc.querySelector('.selection-result')?.textContent).toBe('选区译文'));
+        click(namedButton('保存为双语笔记')); await settle();
+        await vi.waitFor(() => expect(namedButton('笔记已保存').disabled).toBe(true));
+        expect(io.read).not.toHaveBeenCalled();
+        const pdfNotes = [...records.values()].filter(item => item.isNote?.());
+        expect(pdfNotes).toHaveLength(1);
+        expect(pdfNotes[0].note).toContain('zotero://open-pdf/library/items/PDFKEY01?page=3');
+        expect(pdfNotes[0].note).toContain('<h3>划词翻译 · PDF Study</h3>');
+
+        // 2. EPUB selection (page: undefined) -> translate -> save bilingual note (succeeds without throwing; zotero://select/... without ?page=1).
+        vi.mocked(fixture.engine!.selection).mockResolvedValueOnce('EPUB 选区译文');
+        workspace.receive({selection: {attachmentID: 3, text: 'EPUB chapter excerpt'}, autoTranslate: true});
+        await vi.waitFor(() => expect(doc.querySelector('.selection-result')?.textContent).toBe('EPUB 选区译文'));
+        click(namedButton('保存为双语笔记')); await settle();
+        await vi.waitFor(() => expect(namedButton('笔记已保存').disabled).toBe(true));
+        expect(doc.querySelector('[role="alert"]')).toBeNull();
+        expect(io.read).not.toHaveBeenCalled();
+        const allNotes = [...records.values()].filter(item => item.isNote?.());
+        expect(allNotes).toHaveLength(2);
+        expect(allNotes[1].note).toContain('zotero://select/library/items/EPUBKEY1');
+        expect(allNotes[1].note).not.toContain('?page=1');
+        expect(allNotes[1].note).toContain('查看原文');
     });
 });

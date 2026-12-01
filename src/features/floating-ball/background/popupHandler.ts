@@ -13,15 +13,22 @@ export interface PopupContext {
 export interface FloatingPopupAuthorization {
     runtimeId: string;
     popupUrl: string;
+    allowMailProtocols?: boolean;
     randomToken(): string;
     now(): number;
 }
 
 export const FLOATING_POPUP_AUTHORIZATION_TTL_MS = 30_000;
 
-function isContentUrl(value: string | undefined): boolean {
+const WEB_CONTENT_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
+const MAIL_CONTENT_PROTOCOLS = new Set([
+    'imap:', 'mailbox:', 'imap-message:', 'mailbox-message:', 'news:', 'snews:', 'nntp:',
+]);
+
+function isContentUrl(value: string | undefined, allowMailProtocols = false): boolean {
     try {
-        return ['http:', 'https:', 'file:'].includes(new URL(value ?? '').protocol);
+        const protocol = new URL(value ?? '').protocol;
+        return WEB_CONTENT_PROTOCOLS.has(protocol) || (allowMailProtocols && MAIL_CONTENT_PROTOCOLS.has(protocol));
     } catch {
         return false;
     }
@@ -41,7 +48,7 @@ export function createFloatingPopupHandlers(authorization: FloatingPopupAuthoriz
             const sender = context.sender;
             const tabId = sender?.tab?.id;
             if (sender?.id !== authorization.runtimeId || sender.frameId !== 0
-                || !isTabId(tabId) || !isContentUrl(sender.url)) {
+                || !isTabId(tabId) || !isContentUrl(sender.url, authorization.allowMailProtocols)) {
                 throw new TypeError('无法授权悬浮球所在网页');
             }
             for (const [token, ticket] of tickets) if (ticket.tabId === tabId) tickets.delete(token);

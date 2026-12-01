@@ -11,6 +11,9 @@ on:
       - 'pnpm-workspace.yaml'
       - 'scripts/release/**'
       - 'scripts/safari/**'
+      - 'scripts/thunderbird/**'
+      - 'integrations/zotero/package.mjs'
+      - 'integrations/zotero/manifest.json'
       - 'scripts/testing/merge-coverage-shards.mjs'
       - 'tests/release*.test.mjs'
   # Rehearse packaging and full 100% coverage on main overnight or on demand; never publishes a Release.
@@ -204,11 +207,13 @@ jobs:
               node scripts/testing/verify-extension-manifests.mjs --require-chrome-archive --require-firefox-archives
               node scripts/release/store-review-preflight.mjs --target chrome --target edge --target firefox-amo --out-dir reports/release/preflight
               node scripts/thunderbird/package.mjs
+              pnpm verify:thunderbird
               for target in chrome edge firefox thunderbird; do
                 node scripts/release/bundle.mjs --target "$target"
               done
               ;;
             integrations)
+              pnpm test:zotero
               pnpm build:zotero
               pnpm verify:zotero
               pnpm build:obsidian

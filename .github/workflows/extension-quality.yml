@@ -200,12 +200,14 @@ jobs:
           key: fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-${{ github.sha }}
           restore-keys: |
             fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'tsconfig.json') }}-
-      - name: Build Chrome and Firefox archives and verify generated manifests
+      - name: Build Chrome, Firefox and Thunderbird archives and verify generated manifests
         run: |
           pnpm zip
           pnpm zip:firefox
           pnpm verify:extension-manifests --require-chrome-archive --require-firefox-archives
           pnpm verify:store-preflight -- --target chrome --target firefox-amo --out-dir reports/release/preflight
+          node scripts/thunderbird/package.mjs
+          pnpm verify:thunderbird
       - name: Build and verify the userscript
         run: |
           pnpm build:userscript
@@ -219,7 +221,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: verified-extension-archives
-          path: .output/*.zip
+          path: |
+            .output/*.zip
+            .output/*.xpi
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

@@ -58,6 +58,7 @@ export function createCommandPaletteContentFeature(
     capabilities: BrowserCapabilities,
     informationHighlight?: Pick<InformationHighlightContentRuntime, 'getState' | 'setEnabled'>,
 ): ContentFeatureDefinition {
+    const isThunderbird = capabilities.browser === 'thunderbird';
     return {
         id: 'command-palette',
         isEnabled: () => capabilities.browser !== 'userscript' && config.on !== false && config.commandPaletteEnabled !== false,
@@ -95,9 +96,10 @@ export function createCommandPaletteContentFeature(
                 const nextWriting = {...config.writing, enabled: config.writing?.enabled !== true};
                 await requestConfigPatch({writing: nextWriting}, sendConfigMessage);
             },
+            canSectionTranslate: () => !isThunderbird,
             canAreaTranslate: () => capabilities.areaTranslation && config.selectionAreaEnabled === true,
-            canOpenSidepanel: () => capabilities.browser !== 'userscript',
-            canOpenDocument: () => capabilities.browser !== 'userscript',
+            canOpenSidepanel: () => capabilities.browser !== 'userscript' && !isThunderbird,
+            canOpenDocument: () => capabilities.browser !== 'userscript' && !isThunderbird,
             canSmartHighlight: () => Boolean(informationHighlight),
             canSwitchVideoSubtitleMode: () => Boolean(getActiveVideoSubtitleModeController()),
             getVideoSubtitleModeLabel: () => {
@@ -108,7 +110,7 @@ export function createCommandPaletteContentFeature(
             },
             shortcuts: () => ({
                 fullPage: formatConfiguredShortcut(config.floatingBallHotkey, config.customFloatingBallHotkey),
-                section: config.sectionTranslationHotkeyEnabled
+                section: !isThunderbird && config.sectionTranslationHotkeyEnabled
                     ? sectionTranslationHotkeyDisplayName(config.sectionTranslationHotkey, config.customSectionTranslationHotkey)
                     : undefined,
                 area: config.selectionAreaEnabled

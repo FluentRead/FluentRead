@@ -1,6 +1,7 @@
 import {createHash, webcrypto} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import type {ZoteroFontStorage} from '../integrations/zotero/contracts';
 import {createZoteroFontLoader, memoizeZoteroFontLoader, type ZoteroFontIO} from '../integrations/zotero/fontCache';
 import {PDF_READING_FONT_BYTES, PDF_READING_FONT_SHA256} from '../src/features/document-translation/services/pdfReadingFont';
 
@@ -32,7 +33,7 @@ beforeEach(() => {vi.stubGlobal('crypto', webcrypto);});
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Zotero PDF font profile cache', () => {
-    it('atomically persists the verified fixed font privately and reuses defensive copies in memory', async () => {
+    it('atomically persists the verified fixed font privately without passing unsupported permissions to io.write and reuses defensive copies in memory', async () => {
         const h = harness();
         const first = await h.load();
         expectFont(first);
@@ -41,12 +42,38 @@ describe('Zotero PDF font profile cache', () => {
         expect(h.io.setPermissions).toHaveBeenCalledWith(path, 0o600);
         const [writtenPath, writtenBytes, options] = h.io.write.mock.calls[0];
         expect(writtenPath).toBe(path); expectFont(writtenBytes);
-        expect(options).toMatchObject({tmpPath: expect.stringMatching(new RegExp(`\\.woff2\\.[a-f0-9-]+\\.tmp$`)), flush: true, permissions: 0o600});
+        expect(options).toMatchObject({tmpPath: expect.stringMatching(/\.woff2\.[a-f0-9-]+\.tmp$/u), flush: true});
+        expect(options).not.toHaveProperty('permissions');
         expect(h.io.remove).toHaveBeenCalledWith(options!.tmpPath, {ignoreAbsent: true});
         first[0] ^= 1;
         const second = await h.load();
         expectFont(second); expect(second).not.toBe(first);
         expect(h.fetch).toHaveBeenCalledOnce(); expect(h.io.exists).toHaveBeenCalledOnce();
+    });
+
+    it('supports the narrow ZoteroFontStorage bridge without exposing raw IOUtils to the workspace', async () => {
+        let stored: Uint8Array | undefined;
+        const storage = {
+            read: vi.fn(async (maxBytes: number) => stored?.slice(0, maxBytes)),
+            write: vi.fn(async (bytes: Uint8Array) => {stored = bytes.slice();}),
+            remove: vi.fn(async () => {const had = Boolean(stored); stored = undefined; return had;}),
+        } satisfies ZoteroFontStorage;
+        const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(font.slice()));
+        const firstLoader = createZoteroFontLoader({storage, fetch});
+        expectFont(await firstLoader());
+        expect(storage.write).toHaveBeenCalledOnce();
+
+        fetch.mockRejectedValue(new Error('offline'));
+        const reopened = createZoteroFontLoader({storage, fetch});
+        expectFont(await reopened());
+        expect(storage.read).toHaveBeenCalledWith(PDF_READING_FONT_BYTES + 1);
+        expect(fetch).toHaveBeenCalledOnce();
+
+        stored = new Uint8Array([1, 2, 3]);
+        fetch.mockResolvedValueOnce(new Response(font.slice()));
+        const repaired = createZoteroFontLoader({storage, fetch});
+        expectFont(await repaired());
+        expect(storage.remove).toHaveBeenCalledOnce();
     });
 
     it('reopens the profile offline and bounds file reads before the shared integrity check', async () => {
@@ -55,6 +82,13 @@ describe('Zotero PDF font profile cache', () => {
         expectFont(await reopened());
         expect(h.fetch).toHaveBeenCalledOnce();
         expect(h.io.read).toHaveBeenCalledWith(path, {maxBytes: PDF_READING_FONT_BYTES + 1});
+    });
+
+    it('fails fast when navigator.onLine is false and cache misses', async () => {
+        const h = harness();
+        vi.stubGlobal('navigator', {onLine: false, language: 'zh-CN'});
+        await expect(h.load()).rejects.toThrow('字体下载失败');
+        expect(h.fetch).not.toHaveBeenCalled();
     });
 
     it.each(['hash', 'short', 'oversize'] as const)('evicts a %s profile entry and only publishes the verified replacement', async kind => {
@@ -86,12 +120,16 @@ describe('Zotero PDF font profile cache', () => {
         expectFont(await h.load()); expect(h.fetch).toHaveBeenCalledOnce();
     });
 
-    it('uses native Windows separators and supports a minimal private-write IO adapter', async () => {
+    it('uses native Windows separators, custom join helper, and supports a minimal private-write IO adapter', async () => {
         const h = harness('C:\\isolated-profile\\fluentread\\fonts\\');
         const {setPermissions: _unused, ...io} = h.io;
         await createZoteroFontLoader({...h.options, io})();
         expect(h.io.write.mock.calls[0][0]).toBe(`C:\\isolated-profile\\fluentread\\fonts\\${PDF_READING_FONT_SHA256}.woff2`);
         expect(h.io.makeDirectory.mock.calls[0][0]).toBe('C:\\isolated-profile\\fluentread\\fonts');
+
+        const join = vi.fn((...parts: string[]) => parts.join('::'));
+        await createZoteroFontLoader({...h.options, io, join})();
+        expect(join).toHaveBeenCalledWith('C:\\isolated-profile\\fluentread\\fonts', `${PDF_READING_FONT_SHA256}.woff2`);
     });
 
     it('does not cache a failed or canceled load and preserves cancellation before memory hits', async () => {

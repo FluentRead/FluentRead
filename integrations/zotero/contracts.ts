@@ -7,6 +7,15 @@
 import type {ParsedDocument} from '../../src/features/document-translation/core/document';
 import type {ZoteroFontCacheOptions} from './fontCache';
 
+export type ThinkingEffort = 'auto' | 'off' | 'low' | 'medium' | 'high';
+export type PdfPresentationMode = 'layout' | 'readable';
+
+export interface ZoteroFontStorage {
+    read(maxBytes: number): Promise<Uint8Array | undefined>;
+    write(bytes: Uint8Array): Promise<void>;
+    remove(): Promise<boolean>;
+}
+
 export interface TranslationSettings {
     sourceLanguage: string;
     targetLanguage: string;
@@ -17,6 +26,8 @@ export interface TranslationSettings {
     glossary: string;
     output: 'bilingual' | 'translated';
     autoOpen: boolean;
+    thinkingEffort?: ThinkingEffort;
+    pdfPresentation?: PdfPresentationMode;
 }
 export type TaskSettings = Omit<TranslationSettings, 'apiKey' | 'autoOpen'>;
 export type TaskState = 'queued' | 'running' | 'paused' | 'failed' | 'completed' | 'canceled';
@@ -38,6 +49,7 @@ export interface TranslationTask {
     outputAttachmentID?: number;
     noteID?: number;
     error?: string;
+    warnings?: string[];
 }
 export interface AttachmentSource {
     id: number;
@@ -49,13 +61,16 @@ export interface AttachmentSource {
     fingerprint: string;
     sourceURI?: string;
 }
+export type AttachmentMeta = Pick<AttachmentSource, 'id' | 'libraryID' | 'key' | 'title' | 'fileName' | 'sourceURI'>;
 export interface ZoteroHost {
+    locale?: string;
     loadSettings(): Promise<TranslationSettings>;
     saveSettings(settings: TranslationSettings): Promise<void>;
     loadTasks(): Promise<unknown>;
     saveTasks(tasks: readonly TranslationTask[]): Promise<void>;
     fontCache?: ZoteroFontCacheOptions;
-    selectedAttachments(): Promise<Array<Pick<AttachmentSource, 'id' | 'libraryID' | 'key' | 'title'>>>;
+    selectedAttachments(pane?: unknown): Promise<Array<Pick<AttachmentSource, 'id' | 'libraryID' | 'key' | 'title'>>>;
+    readAttachmentMeta?(id: number, signal: AbortSignal): Promise<AttachmentMeta>;
     readAttachment(id: number, signal: AbortSignal, purpose?: 'pdf' | 'selection' | 'note'): Promise<AttachmentSource>;
     saveOutput(source: AttachmentSource, task: TranslationTask, bytes: Uint8Array, signal: AbortSignal): Promise<number>;
     saveNote(source: AttachmentSource, task: TranslationTask, html: string, signal: AbortSignal): Promise<number>;

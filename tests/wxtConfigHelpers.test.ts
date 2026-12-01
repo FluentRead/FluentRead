@@ -464,6 +464,8 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/content.js']).toContain('__fluentReadBoot');
         expect(emittedByName['content-scripts/content.js']).toContain('res.ok');
         expect(emittedByName['content-scripts/content.js']).toContain('origin==="null"');
+        expect(emittedByName['content-scripts/content.js']).toContain('imap|mailbox|imap-message|mailbox-message|news|snews|nntp');
+        expect(emittedByName['content-scripts/content.js']).toContain('location?.protocol');
         expect(emittedByName['content-scripts/neteaseMailFrame.js']).toContain('/content-scripts/neteaseMailFrame.css');
         expect(emittedByName['content-scripts/supportedFrame.js']).not.toContain('__FLUENTREAD_SUPPORTED_FRAME_CSS_URL__');
         expect(emittedByName['content-scripts/supportedFrame.js']).not.toContain('WXT Shadow Root Reset');

@@ -26,5 +26,13 @@
   "readingMemory.exportZoteroNotes": "导出 Zotero 笔记 (Markdown)",
   "readingMemory.exportPrivacyDescription": "默认不包含个人阅读片段、网址和文档位置。这些内容可能包含浏览隐私。",
   "readingMemory.exportedCount": "已导出 {count} 条内容",
-  "readingMemory.exportFailed": "导出失败"
+  "readingMemory.exportFailed": "导出失败",
+  "readingMemory.reencounterReviewActions": "快速复习操作",
+  "readingMemory.reencounterSentenceAlreadySaved": "当前句子已作为语境保存",
+  "readingMemory.promoteLimitExceeded": "术语库容量已满，请先清理后再加入",
+  "readingMemory.alreadyInGlossary": "该术语已在术语库中",
+  "readingMemory.promoteIneligibleHint": "仅支持将非空短词或术语提升到术语库",
+  "readingMemory.exportCountPrivacyDescription": "将导出 {count} 条内容。默认不包含个人阅读片段、网址和文档位置，这些内容可能包含浏览隐私。",
+  "readingMemory.exportIncludeContextHelp": "勾选后将一并导出收藏原句、来源网址、笔记和文档位置。",
+  "readingMemory.exportEmptyGuidance": "当前没有可导出的内容，请先收藏表达或调整筛选条件。"
 }

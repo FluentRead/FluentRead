@@ -26,5 +26,13 @@
   "readingMemory.exportZoteroNotes": "Zotero ノートをエクスポート (Markdown)",
   "readingMemory.exportPrivacyDescription": "既定では個人の抜粋、URL、ドキュメント位置は含まれません。",
   "readingMemory.exportedCount": "{count} 件をエクスポートしました",
-  "readingMemory.exportFailed": "エクスポートに失敗しました"
+  "readingMemory.exportFailed": "エクスポートに失敗しました",
+  "readingMemory.reencounterReviewActions": "クイック復習操作",
+  "readingMemory.reencounterSentenceAlreadySaved": "この文はすでに文脈として保存されています",
+  "readingMemory.promoteLimitExceeded": "用語集の上限に達しています。古い項目を整理してから追加してください",
+  "readingMemory.alreadyInGlossary": "この用語はすでに用語集に登録されています",
+  "readingMemory.promoteIneligibleHint": "空でない短い語句と訳文を入力すると用語集に追加できます",
+  "readingMemory.exportCountPrivacyDescription": "{count} 件をエクスポートします。既定では個人の抜粋、URL、ドキュメント位置は含まれません。",
+  "readingMemory.exportIncludeContextHelp": "チェックすると保存した例文、出典 URL、メモ、ドキュメント位置も含まれます。",
+  "readingMemory.exportEmptyGuidance": "エクスポート対象がありません。先に表現を保存するか絞り込み条件を調整してください。"
 }

@@ -172,12 +172,21 @@ describe('actual personal correction panel',()=>{
     f.state.entries=[entry()] as any;f.state.managing=true;await settle();expect(focused).toBe(document.querySelector('[data-correction-edit]'));f.state.managing=false;await settle();expect(focused).toBe(document.querySelector('textarea'));
     outside.remove();f.state.open=false;await settle();f.state.managing=true;await settle();app!.unmount();app=undefined;expect(mocks.stop).toHaveBeenCalledTimes(2);expect(mocks.listeners.size).toBe(0);expect(removeMedia).toHaveBeenCalledWith('change',expect.any(Function));
   });
-  it('promotes eligible terms to Glossary from both edit and manage views',async()=>{
+  it('promotes eligible terms to Glossary from both edit and manage views and keeps disabled placeholder when ineligible',async()=>{
     const saved=entry({source:'transformer',translation:'变换器'});
     const f=await mount({open:true,source:'transformer',draft:'变换器',entries:[saved]});
     await f.click('[data-testid=correction-promote-glossary]');
     expect(f.controller.promoteToGlossary).toHaveBeenCalledTimes(1);
-    f.state.managing=true;await settle();
+    f.state.draft='';await settle();
+    const disabledPromote=f.get('[data-testid=correction-promote-glossary]');
+    expect(disabledPromote.hasAttribute('disabled')).toBe(true);
+    expect(disabledPromote.getAttribute('title')).toBe(translate('readingMemory.promoteIneligibleHint','zh-CN'));
+    f.state.notice='readingMemory.alreadyInGlossary';f.state.error='readingMemory.promoteLimitExceeded';await settle();
+    expect(f.get('[data-testid=correction-notice]').textContent).toBe(translate('readingMemory.alreadyInGlossary','zh-CN'));
+    expect(f.get('[data-testid=correction-error]').textContent).toBe(translate('readingMemory.promoteLimitExceeded','zh-CN'));
+    f.state.source='';await settle();
+    expect(f.root.querySelector('[data-testid=correction-promote-glossary]')).toBeNull();
+    f.state.source='transformer';f.state.draft='变换器';f.state.managing=true;await settle();
     await f.click(`[data-correction-promote="${saved.id}"]`);
     expect(f.controller.promoteToGlossary).toHaveBeenCalledWith('transformer','变换器','en','zh-CN');
   });

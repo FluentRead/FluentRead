@@ -75,6 +75,7 @@ export function verifyUserscriptStandaloneBuild(argv = process.argv.slice(2)) {
         [!source.includes('imageLabelContext') && !source.includes('imageLabelSlots'), 'Extension-only image label metadata must be excluded'],
         [!source.includes('fr-selection-highlight') && !source.includes('fr-selection-underline'), 'Native PDF annotation controls must be excluded'],
         [!source.includes('hypothesis/build/'), 'Packaged Hypothesis client must be excluded'],
+        [!source.includes('edge-ai-resource-hub'), 'Edge AI Resource Hub must be excluded'],
         [source.includes('__FLUENTREAD_BROWSER_CAPABILITY_BUILD__:userscript:mv2__'), 'Userscript browser capability marker is missing'],
         [source.includes('pako 2.1.0 —'), 'Bundled gzip fallback or license notice is missing'],
         [source.includes(`@vue/runtime-dom ${vueVersion} — MIT`), 'Bundled Vue or license notice is missing'],

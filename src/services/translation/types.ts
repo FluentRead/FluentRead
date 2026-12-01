@@ -10,6 +10,7 @@ import type {CustomOpenAIProvider} from '@/src/core/config/customOpenAI';
 import type {CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import type {DeepLApiPlan} from '@/src/core/config/deepl';
 import type {ModelThinkingMapping, ModelThinkingPreference} from '@/src/core/config/modelThinking';
+import type {SmartRoutingPreferences} from '@/src/core/config/smartRouting';
 import type {GlossaryLibrary} from '@/src/core/glossary';
 import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
 import type {TranslationRequestStatsEvent} from '@/src/services/translation-stats/types';
@@ -141,6 +142,8 @@ export interface TranslationRequestMessageBase {
     modelOverride?: string;
     /** 当前请求冻结的模型级 Thinking 偏好（布尔或档位）；缺省时由后台配置快照解析。 */
     thinkingOverride?: ModelThinkingPreference;
+    /** 仅当客户端使用默认网页服务发起普通翻译且开启智能分级路由时标记，显式 serviceOverride 不设置。 */
+    allowSmartRouting?: boolean;
     /** 翻译中心仅对当前请求使用的语言，不改变全局设置。 */
     sourceLanguage?: string;
     targetLanguage?: string;
@@ -263,6 +266,7 @@ export interface TranslationConfigSnapshot {
     model: Record<string, string>;
     customModel: Record<string, string>;
     modelThinking?: ModelThinkingMapping;
+    smartRouting?: SmartRoutingPreferences;
     customOpenAIProviders?: CustomOpenAIProvider[];
     compositeTranslationProviders?: CompositeTranslationProvider[];
     proxy: Record<string, string>;

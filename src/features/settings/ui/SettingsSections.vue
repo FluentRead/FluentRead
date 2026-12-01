@@ -246,6 +246,7 @@
         </template>
       </ServiceCatalog>
       </SettingsPanel>
+      <SettingsPanel name="smart-routing" :active="props.activePanel"><SmartRoutingSettings :config="config" :service-options="availableServiceOptions" /></SettingsPanel>
     </section>
 
     <!-- 外观与界面 -->
@@ -531,6 +532,7 @@
       <SettingsPanel name="cache" :active="props.activePanel">
         <TranslationCacheSettings :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'cache')" />
       </SettingsPanel>
+      <SettingsPanel v-if="EdgeAiResourceHub" name="edge-ai" :active="props.activePanel"><EdgeAiResourceHub :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'edge-ai')" /></SettingsPanel>
     </section>
 
     <div v-if="hasVisitedSection('settings-translation-stats')" v-show="props.activeSection === 'settings-translation-stats'">
@@ -660,6 +662,8 @@ import { hasSavedServiceConfiguration } from '@/src/ui/view-model/serviceLibrary
 import {getServiceCredentialGuide, getServiceWebsite} from '@/src/ui/view-model/serviceCatalog';
 const ServiceCatalog = defineAsyncComponent(() => import('./services/ServiceCatalog.vue'));
 const ServiceConfiguration = defineAsyncComponent(() => import('./services/ServiceConfiguration.vue'));
+const SmartRoutingSettings = defineAsyncComponent(() => import('./services/SmartRoutingSettings.vue'));
+const EdgeAiResourceHub = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./EdgeAiResourceHub.vue'));
 const customProviderLoadState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
 const CustomOpenAIProviderDialog = defineAsyncComponent(async () => {
   customProviderLoadState.value = 'loading';

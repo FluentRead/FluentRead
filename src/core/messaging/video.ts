@@ -57,7 +57,7 @@ export interface VideoTranscriptionInput {
     audioPcm16Base64?: string;
     audioBase64?: string;
 }
-export interface VideoPrepareInput {model?: VideoTranscriptionModel; streamId?: string; keepWarm?: boolean; preference?: 'official' | 'mirror' | 'auto'}
+export interface VideoPrepareInput {model?: VideoTranscriptionModel; streamId?: string; keepWarm?: boolean; preference?: 'official' | 'mirror' | 'auto'; customMirrorUrl?: string}
 const videoTranscriptionInput = shape<VideoTranscriptionInput>({streamId: optional(isNonEmptyString), model: optional(videoModel), sourceLanguage: optional(isString), audioPcm16Base64: optional(isString), audioBase64: optional(isString)});
 /** 缺音频的请求不进入模型队列；旧的编码音频后备字段继续可用。 */
 export const isVideoTranscriptionInput: Validator<VideoTranscriptionInput> = (value): value is VideoTranscriptionInput => videoTranscriptionInput(value) && (isNonEmptyString(value.audioPcm16Base64) || isNonEmptyString(value.audioBase64));

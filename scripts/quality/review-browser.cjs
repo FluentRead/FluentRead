@@ -87,7 +87,7 @@ let launchAttempted = false;
         const popup = await newPage(`${origin}/popup.html`);
         const config = await popup.evaluate(async () => {const result = await chrome.runtime.sendMessage({type: 'configStorageRead', key: 'local:config'}); return typeof result.value === 'string' ? JSON.parse(result.value) : result.value;});
         const patch = {uiLanguage: 'zh-CN', uiLanguageSetupCompleted: true, on: true, from: 'en', to: 'zh-Hans',
-            service: 'freeTranslation', freeTranslationOrder: ['youdaoFree', 'transmart'], freeTranslationMode: 'sequential', freeTranslationTimeoutMs: 5000,
+            service: 'freeTranslation', freeTranslationOrder: ['youdaoFree', 'volcengineFree'], freeTranslationMode: 'sequential', freeTranslationTimeoutMs: 5000,
             useCache: false, glossaryEnabled: false, autoTranslate: false, hotkey: 'Control', mouseHoverTranslationDelay: 0,
             display: 1, selectionTranslatorMode: 'disabled', disableSelectionTranslator: true, floatingBall: false};
         const saved = await popup.evaluate(({patch, config}) => chrome.runtime.sendMessage({type: 'persistConfig', mode: 'patch', config: patch,
@@ -101,9 +101,9 @@ let launchAttempted = false;
                     globalThis.__quality.routes.push('youdaoFree');
                     return Response.json({fanyi: {type: 'zh-CHS2en', tran: 'This deliberately reversed English result must never be displayed.'}});
                 }
-                if (!String(input).startsWith('https://transmart.qq.com/api/imt')) return original(input, init);
-                globalThis.__quality.routes.push('transmart');
-                const text = JSON.parse(init.body).source.text_list[0];
+                if (!String(input).startsWith('https://translate.volcengine.com/crx/translate/v1/')) return original(input, init);
+                globalThis.__quality.routes.push('volcengineFree');
+                const text = JSON.parse(init.body).text;
                 globalThis.__quality.calls.push(text);
                 if (globalThis.__quality.scenario === 'failure') return new Response('{}', {status: 400});
                 if (globalThis.__quality.scenario === 'pending') return new Promise((_, reject) => {
@@ -113,7 +113,7 @@ let launchAttempted = false;
                 const emojiTokens = text.match(/__FRTERM_[a-z0-9_]+?__/giu);
                 const translated = emojiTokens?.length ? '字素保护的生产验证。' + emojiTokens.join(' ') : text.includes('electroencephalography') ? '脑电图测量结果不得超过 3.5 kg，Smith 博士核对了读数。'
                     : text.startsWith('Calibration') ? '校准步骤已完成（受控测试响应）。' : '请求失败后仍可重试，原文保持完整。';
-                return Response.json({header: {ret_code: 'succ'}, auto_translation: [translated]});
+                return Response.json({base_resp: {status_code: 0}, translation: translated});
             };
         });
         const article = await newPage(`${base}/article`);
@@ -133,7 +133,7 @@ let launchAttempted = false;
         assert(evidence.cases.requests.some(text => text.includes('electroencephalography')));
         evidence.cases.routes = await worker.evaluate(() => globalThis.__quality.routes);
         assert.equal(evidence.cases.routes[0], 'youdaoFree');
-        assert(evidence.cases.routes.includes('transmart'));
+        assert(evidence.cases.routes.includes('volcengineFree'));
         assert(!(await article.locator('#primary .fluent-read-bilingual-content').innerText()).includes('deliberately reversed'));
         evidence.cases.directionFallback = true;
         await shot(article, 'production-boundaries');

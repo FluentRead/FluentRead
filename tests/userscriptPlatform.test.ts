@@ -79,6 +79,7 @@ import {resolveOpenAICompatibleEndpoint} from '@/src/providers/translation/ai-sd
 import {buildPageSummaryPrompt, buildPageSummarySystemPrompt} from '@/src/core/translation/prompts';
 import {createPlatformMessageHandler} from '@/userscript/platform';
 import {createPlatformMessageHandler as createFullPlatformMessageHandler} from '@/userscript/platformFull';
+import {userscriptFetch} from '@/userscript/http';
 import {getTranslationGlossaryContext, getTranslationRequestControl} from '@/src/services/translation/requestSnapshot';
 
 describe('userscript 平台消息适配', () => {
@@ -468,6 +469,26 @@ describe('userscript 平台消息适配', () => {
         expect(()=>handler.dispose()).toThrow(first);expect(mocks.watched.every(row=>row.stop.mock.calls.length===1)).toBe(true);
         expect(()=>handler.dispose()).not.toThrow();expect(await handler({type:'clearTranslationCache'})).toBe(UNHANDLED_RUNTIME_MESSAGE);
         expect(mocks.cleanupTranslationCache).not.toHaveBeenCalled();
+    });
+
+    it('userscriptFetch falls back to an empty body when both responseText and response are undefined and propagates promise rejection', async () => {
+        const previousGm = globalThis.GM_xmlhttpRequest;
+        const previousModernGm = globalThis.GM;
+        globalThis.GM_xmlhttpRequest = details => {
+            queueMicrotask(() => details.onload?.({status: 200}));
+            return {abort() {}};
+        };
+        try {
+            const response = await userscriptFetch('https://api.example.test/empty-body');
+            expect(response.status).toBe(200);
+            expect(await response.text()).toBe('');
+            globalThis.GM_xmlhttpRequest = undefined;
+            globalThis.GM = {xmlHttpRequest: () => Promise.reject(new Error('gm promise failure'))};
+            await expect(userscriptFetch('https://api.example.test/reject-body')).rejects.toThrow('gm promise failure');
+        } finally {
+            globalThis.GM_xmlhttpRequest = previousGm;
+            globalThis.GM = previousModernGm;
+        }
     });
 
 });

@@ -413,7 +413,6 @@
       "tests/freeChineseWebProviders.test.ts",
       "tests/freeTextChunks.test.ts",
       "tests/emojiLiterals.test.ts",
-      "tests/freeExtraWebProviders.test.ts",
       "tests/userscriptFreeTranslationSettings.test.ts",
       "tests/freeTranslationI18n.test.ts",
       "tests/visionConfig.test.ts",
@@ -464,8 +463,6 @@
       "tests/backgroundWebDavBackup.test.ts",
       "tests/webDavBackupClient.test.ts",
       "tests/requestHeaderRules.test.ts",
-      "tests/doubaoGuestTransport.test.ts",
-      "tests/doubaoWebTranslation.test.ts",
       "tests/vocabularyReencounter.test.ts",
       "tests/sentenceActionsMount.test.ts",
       "tests/freeOfficialWebProviders.test.ts",
@@ -617,7 +614,10 @@
       "tests/languageDetectionComprehensiveEdgeCases.test.ts",
       "tests/pdfOutlineMatch.test.ts",
       "tests/modelThinkingOptions.test.ts",
-      "tests/xProtectedChrome.test.ts"
+      "tests/xProtectedChrome.test.ts",
+      "tests/areaOcrAssembly.test.ts",
+      "tests/interfaceSkinRandom.test.ts",
+      "tests/freePublicWebProviders.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",
@@ -1026,6 +1026,7 @@
       "tests/commandPalette.test.ts"
     ],
     "regression": [
+      "tests/discordInlineRunRegression.test.ts",
       "tests/discordServerIconBoundary.test.ts",
       "tests/myMemoryConnectionTest.test.ts",
       "tests/readingThemeStyles.test.ts",

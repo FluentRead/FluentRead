@@ -21,27 +21,30 @@ function safari(permissions: unknown): void {
 }
 
 describe('Safari 免费池授权端口', () => {
-    it('目录完整且只列当前匿名请求的二十个精确 HTTPS 主机，含 bootstrap 和内部备用域', () => {
+    it('目录完整且只列当前匿名请求的十八个精确 HTTPS 主机，含 bootstrap 和内部备用域', () => {
         expect(Object.keys(FREE_PROVIDER_ORIGINS).sort()).toEqual(FREE_TRANSLATION_PROVIDERS.map(item => item.id).sort());
         const origins = Object.values(FREE_PROVIDER_ORIGINS).flat();
-        expect(new Set(origins).size).toBe(20);
-        expect(FREE_PROVIDER_ORIGINS).not.toHaveProperty('sogouFree');
+        expect(new Set(origins).size).toBe(18);
+        for (const retired of ['sogouFree', 'transmart', 'modernMtFree', 'doubaoWeb', 'reversoFree', 'apertiumFree', 'lingvanexFree']) {
+            expect(FREE_PROVIDER_ORIGINS).not.toHaveProperty(retired);
+        }
         expect(origins.every(origin => /^https:\/\/[a-z0-9.-]+\/\*$/u.test(origin))).toBe(true);
         expect(FREE_PROVIDER_ORIGINS.microsoft).toEqual(['https://edge.microsoft.com/*']);
         expect(FREE_PROVIDER_ORIGINS.google).toEqual(['https://translate.google.com/*', 'https://translate.google.co.uk/*',
             'https://translate-pa.googleapis.com/*', 'https://translate.googleapis.com/*']);
-        expect(FREE_PROVIDER_ORIGINS.lingvanexFree).toEqual(['https://lingvanex.com/*', 'https://api-b2b.backenster.com/*']);
-        expect(FREE_PROVIDER_ORIGINS.doubaoWeb).toEqual(['https://www.doubao.com/*']);
+        expect(FREE_PROVIDER_ORIGINS.alibabaFree).toEqual(['https://translate.alibaba.com/*']);
+        expect(FREE_PROVIDER_ORIGINS.laraFree).toEqual(['https://webapi.laratranslate.com/*']);
         expect(Object.isFrozen(FREE_PROVIDER_ORIGINS)).toBe(true);
         expect(Object.values(FREE_PROVIDER_ORIGINS).every(Object.isFrozen)).toBe(true);
     });
 
     it('provider 源码新增静态请求域时目录合约会发现差异，不遗漏 bootstrap 或备用域', () => {
         const groups: [string, FreeTranslationProviderId[]][] = [
-            ['microsoftTransport', ['microsoft']], ['google', ['google']], ['doubao-web', ['doubaoWeb']],
-            ['free-web', ['transmart', 'yandexFree', 'volcengineFree']], ['free-chinese-web', ['youdaoFree', 'icibaFree']],
-            ['mymemory', ['myMemory']], ['free-extra-web', ['reversoFree', 'apertiumFree']],
-            ['free-official-web', ['alibabaFree', 'modernMtFree', 'laraFree', 'lingvanexFree']],
+            ['microsoftTransport', ['microsoft']], ['google', ['google']],
+            ['free-web', ['yandexFree', 'volcengineFree']], ['free-chinese-web', ['youdaoFree', 'icibaFree']],
+            ['mymemory', ['myMemory']],
+            ['free-official-web', ['alibabaFree', 'laraFree']],
+            ['free-public-web', ['so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree']],
         ];
         for (const [file, ids] of groups) {
             const source = readFileSync(resolve(__dirname, `../src/providers/translation/${file}.ts`), 'utf8');
@@ -69,13 +72,13 @@ describe('Safari 免费池授权端口', () => {
     it('按完整 origin 集查询，保持输入不变、去重并首选第一个缺授权候选', async () => {
         const contains = vi.fn(async ({origins}: {origins: string[]}) => origins[0] === 'https://edge.microsoft.com/*');
         safari({contains});
-        const order = Object.freeze(['sogouFree', 'google', 'microsoft', 'google', 'lingvanexFree', 'invalid']);
+        const order = Object.freeze(['sogouFree', 'google', 'microsoft', 'google', 'alibabaFree', 'invalid']);
         const access = await readFreePoolAccess(order);
         expect(access).toEqual({supported: true, grantedIds: ['microsoft'], preferredGrant: {id: 'google', origins: FREE_PROVIDER_ORIGINS.google}});
         expect(contains.mock.calls.map(([arg]) => arg.origins)).toEqual([
-            [...FREE_PROVIDER_ORIGINS.google], [...FREE_PROVIDER_ORIGINS.microsoft], [...FREE_PROVIDER_ORIGINS.lingvanexFree],
+            [...FREE_PROVIDER_ORIGINS.google], [...FREE_PROVIDER_ORIGINS.microsoft], [...FREE_PROVIDER_ORIGINS.alibabaFree],
         ]);
-        expect(order).toEqual(['sogouFree', 'google', 'microsoft', 'google', 'lingvanexFree', 'invalid']);
+        expect(order).toEqual(['sogouFree', 'google', 'microsoft', 'google', 'alibabaFree', 'invalid']);
         expect(isFreeProviderAllowed(access, 'microsoft')).toBe(true);
         expect(isFreeProviderAllowed(access, 'google')).toBe(false);
         expect(() => requireFreeProviderAccess(access)).not.toThrow();
@@ -83,7 +86,7 @@ describe('Safari 免费池授权端口', () => {
         expect(() => requireFreeProviderAccess(access, 'google')).toThrowError(expect.objectContaining(required));
     });
 
-    it.each(['google', 'lingvanexFree'] as const)('%s 部分域授权不足以开放候选', async id => {
+    it.each(['google'] as const)('%s 部分域授权不足以开放候选', async id => {
         const grant = new Set(FREE_PROVIDER_ORIGINS[id].slice(1));
         safari({contains: vi.fn(async ({origins}: {origins: string[]}) => origins.every(origin => grant.has(origin)))});
         const access = await readFreePoolAccess([id]);

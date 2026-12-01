@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/InterfaceSettings.vue
- * 文件职责：组织译文样式、Popup 专属皮肤展台、动画加载效果、菜单栏布局与界面字体及逐句高亮、完整句学习外观分组，其中网页译文样式排在第一位，完整句学习外观紧随菜单栏布局。
- * 主要内容：Popup 皮肤面板采用双栏 Studio 展台：左侧粘性 1:1 实时 Popup 舞台（支持浅/深/跟随预览切换与悬停即时预演且零配置污染），右侧提供系列筛选与纯 CSS 微缩弹窗卡片网格（支持鼠标悬停零闪烁预览、键盘二维方向导航与 Home/End、一键恢复默认），并确保皮肤仅作用于 Popup 与局部 `.popup-skin-scope` 预览容器而不影响设置页本体；菜单栏布局与字体下载、重试、确认清除均保留完整生命周期保护。
+ * 文件职责：组织译文样式、Popup 专属皮肤展台（含固定皮肤、每日随机、每次随机切换）、动画加载效果、菜单栏布局与界面字体及逐句高亮、完整句学习外观分组，其中网页译文样式排在第一位，完整句学习外观紧随菜单栏布局。
+ * 主要内容：Popup 皮肤面板采用双栏 Studio 展台：左侧粘性 1:1 实时 Popup 舞台（支持浅/深/跟随预览切换、随机模式状态徽标与悬停即时预演且零配置污染），右侧提供皮肤切换方式分段单选（固定皮肤/每日随机/每次随机与随机预览换款）、系列筛选与纯 CSS 微缩弹窗卡片网格（支持鼠标悬停零闪烁预览、键盘二维方向导航与 Home/End、一键恢复默认），并确保皮肤仅作用于 Popup 与局部 `.popup-skin-scope` 预览容器而不影响设置页本体；菜单栏布局与字体下载、重试、确认清除均保留完整生命周期保护。
  * 侧边栏：在菜单栏布局中为支持原生侧边栏的 Chromium 宿主提供显示范围选择。
  * 模块边界：本组件只负责界面配置的展示与双向绑定，不直接读写浏览器存储、不负责全局主题切换，也不关闭翻译功能本身；译文样式细节由 TranslationStyleSettings 负责。
 -->
@@ -16,7 +16,7 @@
       :title="translateLegacy('界面与弹窗')"
       :description="t('settings.interface.skinStudio.description')"
     >
-      <template v-if="props.config.interfaceSkin !== 'default'" #heading-extra>
+      <template v-if="props.config.interfaceSkin !== 'default' || normalizedSkinMode !== 'fixed'" #heading-extra>
         <button
           type="button"
           class="popup-skin-reset-btn"
@@ -37,10 +37,55 @@
           :theme-mode="previewThemeMode"
           :app-dark="appDark"
           :previewing="isHoverPreviewing"
+          :status-label="stageStatusLabel"
           @update:theme-mode="previewThemeMode = $event"
         />
 
         <div class="skin-gallery" @pointerleave="clearGalleryHover">
+          <div class="skin-mode-panel">
+            <div class="skin-mode-row">
+              <span id="skin-mode-label" class="skin-mode-label">{{ t('settings.interface.skinRandom.modeLabel') }}</span>
+              <div
+                class="skin-mode-segmented"
+                role="radiogroup"
+                aria-labelledby="skin-mode-label"
+                @keydown="handleSkinModeKeydown"
+              >
+                <button
+                  v-for="mode in skinModeOptions"
+                  :key="mode.value"
+                  type="button"
+                  class="skin-mode-btn"
+                  role="radio"
+                  :data-skin-mode="mode.value"
+                  :aria-checked="normalizedSkinMode === mode.value"
+                  :tabindex="normalizedSkinMode === mode.value ? 0 : -1"
+                  @click="selectInterfaceSkinMode(mode.value)"
+                >
+                  {{ t(mode.labelKey) }}
+                </button>
+              </div>
+            </div>
+            <div v-if="normalizedSkinMode === 'random-daily'" class="skin-mode-hint" data-skin-mode-hint="random-daily">
+              <span>{{ t('settings.interface.skinRandom.dailyHint', {skin: translateLegacy(selectedSkinOption.label)}) }}</span>
+            </div>
+            <div v-else-if="normalizedSkinMode === 'random-each'" class="skin-mode-hint" data-skin-mode-hint="random-each">
+              <span>{{ t('settings.interface.skinRandom.eachHint') }}</span>
+              <button
+                type="button"
+                class="skin-reroll-btn"
+                data-skin-reroll
+                @click="rerollEachPreviewSkin"
+              >
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M13 3.5v3.5H9.5M3 12.5V9h3.5" />
+                  <path d="M3.6 6.8A4.8 4.8 0 0 1 11.7 4.7L13 6M12.4 9.2A4.8 4.8 0 0 1 4.3 11.3L3 10" />
+                </svg>
+                <span>{{ t('settings.interface.skinRandom.rerollPreview') }}</span>
+              </button>
+            </div>
+          </div>
+
           <div class="skin-filter-bar" role="group" :aria-label="translateLegacy('弹窗风格')">
             <button
               type="button"
@@ -89,12 +134,13 @@
                   :key="skin.value"
                   class="interface-skin-option"
                   :class="{
-                    selected: props.config.interfaceSkin === skin.value,
-                    previewing: activePreviewSkin.value === skin.value && props.config.interfaceSkin !== skin.value,
+                    selected: normalizedSkinMode === 'fixed' && props.config.interfaceSkin === skin.value,
+                    'is-random-current': normalizedSkinMode !== 'fixed' && resolvedActiveSkinId === skin.value,
+                    previewing: isHoverPreviewing && activePreviewSkin.value === skin.value,
                   }"
                   type="button"
                   role="radio"
-                  :aria-checked="props.config.interfaceSkin === skin.value"
+                  :aria-checked="normalizedSkinMode === 'fixed' && props.config.interfaceSkin === skin.value"
                   :tabindex="getSkinTabindex(skin.value)"
                   :aria-label="`${translateLegacy(skin.label)}: ${translateLegacy(skin.description).replace('FluentRead', t('common.brand'))}`"
                   :title="translateLegacy(skin.description).replace('FluentRead', t('common.brand'))"
@@ -371,13 +417,16 @@ import {computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactiva
 import {ElMessage} from 'element-plus'
 import type {Config} from '@/src/core/config/model'
 import {
+  DEFAULT_INTERFACE_SKIN_MODE,
   DEFAULT_POPUP_MODULE_ORDER,
   DEFAULT_POPUP_QUICK_FEATURE_ORDER,
+  INTERFACE_SKIN_MODES,
   getInterfaceFontOption,
   getInterfaceSkinOption,
   interfaceFontOptions,
   interfaceSkinGroups,
   interfaceSkinOptions,
+  normalizeInterfaceSkinMode,
   normalizePopupModuleOrder,
   normalizePopupQuickFeatureOrder,
   popupModuleOptions,
@@ -387,8 +436,14 @@ import {
   type InterfaceFont,
   type InterfaceSkin,
   type InterfaceSkinGroupId,
+  type InterfaceSkinMode,
   type InterfaceSkinOption,
 } from '@/src/core/config/interfaceAppearance'
+import {
+  formatLocalDateKey,
+  pickNextRandomInterfaceSkin,
+  resolveDailyRandomInterfaceSkin,
+} from '@/src/core/config/interfaceSkinRandom'
 import {useUiI18n} from '@/src/ui/i18n'
 import {getClearableInterfaceFontAssets} from '@/src/core/config/interfaceFontAssets'
 import {browserCapabilities} from '@/src/platform/browser/capabilities'
@@ -471,9 +526,43 @@ function handleSkinBlur(skin: InterfaceSkin): void {
   if (focusedSkinId.value === skin) focusedSkinId.value = null
 }
 
-const selectedSkinOption = computed(() => getInterfaceSkinOption(props.config.interfaceSkin))
-const activePreviewSkin = computed(() => getInterfaceSkinOption(hoveredSkinId.value ?? focusedSkinId.value ?? props.config.interfaceSkin))
+const skinModeOptions = [
+  {value: 'fixed', labelKey: 'settings.interface.skinRandom.fixed'},
+  {value: 'random-daily', labelKey: 'settings.interface.skinRandom.daily'},
+  {value: 'random-each', labelKey: 'settings.interface.skinRandom.each'},
+] as const
+
+const currentDateKey = ref(formatLocalDateKey())
+function syncCurrentDateKey(): void {
+  const nextKey = formatLocalDateKey()
+  if (currentDateKey.value !== nextKey) currentDateKey.value = nextKey
+}
+function handleDocumentVisibilityChange(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') syncCurrentDateKey()
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('focus', syncCurrentDateKey)
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', handleDocumentVisibilityChange)
+
+const normalizedSkinMode = computed<InterfaceSkinMode>(() => normalizeInterfaceSkinMode(props.config.interfaceSkinMode))
+const dailyRandomSkinId = computed<InterfaceSkin>(() => {
+  const [year, month, day] = currentDateKey.value.split('-').map(Number)
+  return resolveDailyRandomInterfaceSkin(new Date(year, month - 1, day, 12, 0, 0))
+})
+const eachPreviewSkinId = ref<InterfaceSkin>(pickNextRandomInterfaceSkin(props.config.interfaceSkin))
+
+const resolvedActiveSkinId = computed<InterfaceSkin>(() => {
+  if (normalizedSkinMode.value === 'random-daily') return dailyRandomSkinId.value
+  if (normalizedSkinMode.value === 'random-each') return eachPreviewSkinId.value
+  return getInterfaceSkinOption(props.config.interfaceSkin).value
+})
+const selectedSkinOption = computed(() => getInterfaceSkinOption(resolvedActiveSkinId.value))
+const activePreviewSkin = computed(() => getInterfaceSkinOption(hoveredSkinId.value ?? focusedSkinId.value ?? resolvedActiveSkinId.value))
 const isHoverPreviewing = computed(() => activePreviewSkin.value.value !== selectedSkinOption.value.value)
+const stageStatusLabel = computed(() => {
+  if (normalizedSkinMode.value === 'random-daily') return t('settings.interface.skinRandom.dailyBadge')
+  if (normalizedSkinMode.value === 'random-each') return t('settings.interface.skinRandom.eachBadge')
+  return ''
+})
 
 const groupedSkinOptions = interfaceSkinGroups.map((group) => ({
   ...group,
@@ -487,10 +576,45 @@ const displayedSkinGroups = computed(() => activeCollection.value === 'all'
 const visibleSkinValues = computed(() => displayedSkinGroups.value.flatMap((group) => group.options.map((skin) => skin.value)))
 
 function getSkinTabindex(skinValue: InterfaceSkin): number {
-  if (visibleSkinValues.value.includes(props.config.interfaceSkin)) {
-    return props.config.interfaceSkin === skinValue ? 0 : -1
+  const activeSkin = normalizedSkinMode.value === 'fixed' ? props.config.interfaceSkin : resolvedActiveSkinId.value
+  if (visibleSkinValues.value.includes(activeSkin)) {
+    return activeSkin === skinValue ? 0 : -1
   }
   return visibleSkinValues.value[0] === skinValue ? 0 : -1
+}
+
+function selectInterfaceSkinMode(mode: InterfaceSkinMode): void {
+  if (!skinEditorActive.value) return
+  const normalized = normalizeInterfaceSkinMode(mode)
+  if (normalized === 'random-each' && normalizedSkinMode.value !== 'random-each') {
+    eachPreviewSkinId.value = pickNextRandomInterfaceSkin(resolvedActiveSkinId.value)
+  }
+  props.config.interfaceSkinMode = normalized
+  clearGalleryHover()
+  const modeOption = skinModeOptions.find((item) => item.value === normalized)!
+  skinAnnouncement.value = t('settings.interface.skinRandom.modeAppliedAnnouncement', {mode: t(modeOption.labelKey)})
+}
+
+function rerollEachPreviewSkin(): void {
+  if (!skinEditorActive.value || normalizedSkinMode.value !== 'random-each') return
+  const next = pickNextRandomInterfaceSkin(eachPreviewSkinId.value)
+  eachPreviewSkinId.value = next
+  clearGalleryHover()
+  const nextOption = getInterfaceSkinOption(next)
+  skinAnnouncement.value = `${t('settings.interface.skinStudio.previewing')}: ${translateLegacy(nextOption.label)}`
+}
+
+function handleSkinModeKeydown(event: KeyboardEvent): void {
+  if (!skinEditorActive.value || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const current = Math.max(0, INTERFACE_SKIN_MODES.indexOf(normalizedSkinMode.value))
+  const next = event.key === 'Home' ? 0
+    : event.key === 'End' ? INTERFACE_SKIN_MODES.length - 1
+      : (current + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + INTERFACE_SKIN_MODES.length) % INTERFACE_SKIN_MODES.length
+  const nextMode = INTERFACE_SKIN_MODES[next]
+  selectInterfaceSkinMode(nextMode)
+  const target = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLButtonElement>(`[data-skin-mode="${nextMode}"]`)
+  target?.focus()
 }
 
 function getCardTone(skin: InterfaceSkinOption) {
@@ -521,6 +645,7 @@ function selectInterfaceSkin(skin: string): void {
   const option = interfaceSkinOptions.find(item => item.value === skin)
   if (!option) return
   props.config.interfaceSkin = option.value
+  props.config.interfaceSkinMode = DEFAULT_INTERFACE_SKIN_MODE
   clearGalleryHover()
   skinAnnouncement.value = t('settings.interface.skinStudio.appliedAnnouncement', {name: translateLegacy(option.label)})
 }
@@ -552,14 +677,20 @@ function handleSkinKeydown(event: KeyboardEvent): void {
   if (!radios.length) return
   event.preventDefault()
   const focusedIndex = radios.indexOf(event.target as HTMLButtonElement)
-  const selectedIndex = radios.findIndex(button => button.dataset.skin === props.config.interfaceSkin)
+  const activeSkin = normalizedSkinMode.value === 'fixed' ? props.config.interfaceSkin : resolvedActiveSkinId.value
+  const selectedIndex = radios.findIndex(button => button.dataset.skin === activeSkin)
   const current = Math.max(0, focusedIndex >= 0 ? focusedIndex : selectedIndex)
   const next = event.key === 'Home' ? 0
     : event.key === 'End' ? radios.length - 1
       : event.key === 'ArrowUp' ? findVerticalRadio(radios, current, -1)
         : event.key === 'ArrowDown' ? findVerticalRadio(radios, current, 1)
           : (current + (event.key === 'ArrowLeft' ? -1 : 1) + radios.length) % radios.length
-  selectInterfaceSkin(radios[next].dataset.skin || '')
+  if (normalizedSkinMode.value === 'fixed') {
+    selectInterfaceSkin(radios[next].dataset.skin || '')
+  } else {
+    const previewSkin = interfaceSkinOptions.find(item => item.value === radios[next].dataset.skin)
+    if (previewSkin) focusedSkinId.value = previewSkin.value
+  }
   radios[next].focus()
 }
 
@@ -617,13 +748,15 @@ watch(() => [fontEditorActive.value, props.config, props.config.interfaceFont], 
 }, {flush: 'sync'})
 watch(fontClearDialogOpen, open => {if (!open) pendingClear.value = null}, {flush: 'sync'})
 watch(fontEditorActive, active => {if (active) void refreshInterfaceFontAvailability()}, {immediate: true})
-onActivated(() => {viewActive.value = true})
+onActivated(() => {viewActive.value = true;syncCurrentDateKey()})
 onDeactivated(() => {viewActive.value = false;clearGalleryHover();focusedSkinId.value = null})
 onBeforeUnmount(() => {
   viewActive.value = false
   clearGalleryHover()
   focusedSkinId.value = null
   systemThemeMedia?.removeEventListener('change', handleSystemThemeChange)
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', syncCurrentDateKey)
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', handleDocumentVisibilityChange)
 })
 function clearFontSize(font: InterfaceFont): string {
   const bytes = getClearableInterfaceFontAssets(font, cachedInterfaceFonts.value).reduce((sum, asset) => sum + asset.bytes, 0)

@@ -37,6 +37,9 @@ export const TRANSLATION_GLOSSARY_CONTEXT = Symbol('fluentread.translation-gloss
 
 export const TRANSLATION_IMAGE_INPUT = Symbol('fluentread.translation-image-input');
 
+/** 仅由后台为用户主动发起的圈选识图或内置识图探测授予图片输入豁免，runtime JSON 无法伪造。 */
+export const TRANSLATION_ALLOW_PRIVACY_IMAGE_INPUT = Symbol('fluentread.translation-allow-privacy-image-input');
+
 export interface TrustedTranslationGlossaryContext {
     readonly pageUrl?: string;
     readonly context?: TranslationGlossaryContext;

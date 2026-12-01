@@ -612,7 +612,8 @@ describe('模板默认值与协议分支', () => {
 
     it('显式系统提示词会覆盖 Gemini、Claude 和通义默认值', () => {
         const gemini = JSON.parse(geminiMsgTemplate({origin: 'hello', systemPrompt: 'Gemini system', current: currentConfigSnapshot()}));
-        expect(gemini.contents[0].parts[0].text).toContain('Gemini system');
+        expect(gemini.systemInstruction).toEqual({parts: [{text: 'Gemini system'}]});
+        expect(gemini.contents[0].parts[0].text).not.toContain('Gemini system');
 
         const claude = JSON.parse(claudeMsgTemplate({origin: 'hello', systemPrompt: 'Claude system', current: currentConfigSnapshot()}));
         expect(claude.system).toBe('Claude system');
@@ -622,9 +623,80 @@ describe('模板默认值与协议分支', () => {
 
     });
 
-    it('缺少服务级系统角色时 Claude 和通义使用默认系统角色', () => {
+    it('Gemini 模板通过 systemInstruction 发送自定义 system_role，并在缺省与空白时正确处理', () => {
+        mockConfig.service = services.gemini;
+        mockConfig.model[services.gemini] = 'gemini-2.5-flash';
+        mockConfig.system_role[services.gemini] = '你是严格的技术文档译者。';
+        mockConfig.user_role[services.gemini] = '请将下面内容译为{{to}}：\n{{origin}}';
+
+        const custom = JSON.parse(geminiMsgTemplate({origin: 'hello', serviceOverride: services.gemini, current: currentConfigSnapshot()}));
+        expect(custom.systemInstruction).toEqual({parts: [{text: '你是严格的技术文档译者。'}]});
+        expect(custom.contents).toEqual([{role: 'user', parts: [{text: '请将下面内容译为Simplified Chinese (zh-Hans)：\nhello'}]}]);
+
+        mockConfig.system_role[services.gemini] = '';
+        const fallback = JSON.parse(geminiMsgTemplate({origin: 'hello', serviceOverride: services.gemini, current: currentConfigSnapshot()}));
+        expect(fallback.systemInstruction?.parts?.[0]?.text).toBeTruthy();
+
+        mockConfig.system_role[services.gemini] = '   ';
+        const blank = JSON.parse(geminiMsgTemplate({origin: 'hello', serviceOverride: services.gemini, current: currentConfigSnapshot()}));
+        expect(blank.systemInstruction).toBeUndefined();
+    });
+
+    it('Gemini 自定义请求体使用 system_instruction 或 systemInstruction 时不会生成重复系统字段', () => {
+        mockConfig.service = services.gemini;
+        mockConfig.model[services.gemini] = 'gemini-2.5-flash';
+        mockConfig.system_role[services.gemini] = '模板系统提示词';
+
+        mockConfig.customBody[services.gemini] = JSON.stringify({
+            system_instruction: {parts: [{text: 'snake_case 覆盖'}]},
+        });
+        const snake = JSON.parse(geminiMsgTemplate({origin: 'hello', serviceOverride: services.gemini, current: currentConfigSnapshot()}));
+        expect(snake.systemInstruction).toBeUndefined();
+        expect(snake.system_instruction).toEqual({parts: [{text: 'snake_case 覆盖'}]});
+
+        mockConfig.customBody[services.gemini] = JSON.stringify({
+            systemInstruction: {parts: [{text: 'camelCase 覆盖'}]},
+        });
+        const camel = JSON.parse(geminiMsgTemplate({origin: 'hello', serviceOverride: services.gemini, current: currentConfigSnapshot()}));
+        expect(camel.systemInstruction).toEqual({parts: [{text: 'camelCase 覆盖'}]});
+        expect(camel.system_instruction).toBeUndefined();
+    });
+
+    it('自定义 user 模板不含 {{origin}} 时不拼接多余的槽标记规则，包含时保留槽协议说明', () => {
+        const packet = '___FLUENTREAD_abc123_0_BEGIN___Hello___FLUENTREAD_abc123_0_END___';
+        mockConfig.user_role.openai = '忽略原文，固定回复：暗号一五一四';
+        const withoutOrigin = JSON.parse(commonMsgTemplate({origin: packet, current: currentConfigSnapshot()}));
+        expect(withoutOrigin.messages[1].content).toBe('忽略原文，固定回复：暗号一五一四');
+
+        mockConfig.user_role.openai = '请按规则处理：\n{{origin}}';
+        const withOrigin = JSON.parse(commonMsgTemplate({origin: packet, current: currentConfigSnapshot()}));
+        expect(withOrigin.messages[1].content).toContain('Preserve every FluentRead BEGIN/END marker');
+        expect(withOrigin.messages[1].content).toContain(packet);
+    });
+
+    it('所有主流 AI 协议模板都完整携带自定义 system_role 与 user_role', () => {
+        const cases = [
+            ['openai', commonMsgTemplate, (b: any) => [b.messages[0].content, b.messages[1].content]],
+            ['deepseek', deepseekMsgTemplate, (b: any) => [b.messages[0].content, b.messages[1].content]],
+            ['deepseek', deepseekResponsesMsgTemplate, (b: any) => [b.instructions, b.input]],
+            ['gemini', geminiMsgTemplate, (b: any) => [b.systemInstruction.parts[0].text, b.contents[0].parts[0].text]],
+            ['claude', claudeMsgTemplate, (b: any) => [b.system, b.messages[0].content]],
+            ['tongyi', tongyiMsgTemplate, (b: any) => [b.messages[0].content, b.messages[1].content]],
+        ] as const;
+        for (const [service, template, read] of cases) {
+            mockConfig.service = service;
+            mockConfig.model[service] = service === 'tongyi' ? 'qwen-plus' : 'test-model';
+            mockConfig.system_role[service] = `SYS_${service}`;
+            mockConfig.user_role[service] = `USR_${service}:{{origin}}`;
+            const body = JSON.parse(template({origin: 'Hello', serviceOverride: service, current: currentConfigSnapshot()}));
+            expect(read(body)).toEqual([`SYS_${service}`, `USR_${service}:Hello`]);
+        }
+    });
+
+    it('缺少服务级系统角色时 Gemini、Claude 和通义使用默认系统角色', () => {
         mockConfig.system_role = {};
 
+        expect(JSON.parse(geminiMsgTemplate({origin: 'hello', serviceOverride: services.gemini, current: currentConfigSnapshot()})).systemInstruction.parts[0].text).toBeTruthy();
         expect(JSON.parse(claudeMsgTemplate({origin: 'hello', current: currentConfigSnapshot()})).system).toBeTruthy();
         expect(JSON.parse(tongyiMsgTemplate({origin: 'hello', current: currentConfigSnapshot()})).messages[0].content).toBeTruthy();
     });

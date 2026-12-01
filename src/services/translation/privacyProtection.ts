@@ -9,7 +9,7 @@ import type {PrivacyActivityAction, PrivacyActivityInput} from '@/src/core/priva
 import {normalizePrivacyPolicy, PrivacyProtectionError} from '@/src/core/privacy/policy';
 import {isSensitiveConfigKey} from '@/src/core/config/sensitiveKeys';
 import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/translation/slotProtocol';
-import {attachTranslationProviderConfig, getTranslationGlossarySourceSlots, getTranslationImageInput} from './requestSnapshot';
+import {attachTranslationProviderConfig, getTranslationGlossarySourceSlots, getTranslationImageInput, isPrivacyImageInputAllowed} from './requestSnapshot';
 import type {TranslationProviderConfigSnapshot, TranslationRequestMessage} from './types';
 
 export type PrivacyActivityObserver = (event: PrivacyActivityInput) => void;
@@ -30,7 +30,7 @@ export function preparePrivacyRequest<T extends TranslationRequestMessage>(
 ) {
     if (!current.privacyProtection?.enabled) return {message, config: current, restore: (result: unknown) => result, dispose() {}};
     const service = message.serviceOverride || current.service;
-    if (getTranslationImageInput(message)) {
+    if (getTranslationImageInput(message) && !isPrivacyImageInputAllowed(message)) {
         emitSafely(onActivity, {action: 'image-blocked', serviceId: service, hitCount: 1});
         throw new PrivacyProtectionError('PRIVACY_IMAGE_BLOCKED');
     }

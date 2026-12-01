@@ -3,6 +3,7 @@ import {parseHTML} from 'linkedom';
 
 const m = vi.hoisted(() => ({
   config: {} as any,
+  configReady: Promise.resolve() as Promise<void>,
   unsubscribe: vi.fn(),
   subscribe: vi.fn(),
   connect: vi.fn(),
@@ -36,7 +37,12 @@ vi.mock('webextension-polyfill', () => ({
     },
   },
 }));
-vi.mock('@/src/services/config/store', () => ({config: m.config, configReady: Promise.resolve(), subscribeConfig: m.subscribe, requestConfigPatch: vi.fn()}));
+vi.mock('@/src/services/config/store', () => ({
+  config: m.config,
+  get configReady() { return m.configReady; },
+  subscribeConfig: m.subscribe,
+  requestConfigPatch: vi.fn(),
+}));
 vi.mock('@/src/features/writing-assistant/background', () => ({createWritingHandler: m.handlerFactory}));
 vi.mock('@/src/services/writing/runtime', () => ({createWritingRuntime: m.runtimeFactory}));
 vi.mock('@/src/platform/storage/modelUsageRepository', () => ({getModelUsageRepository: () => ({captureGeneration: () => 3, recordMany: m.record})}));
@@ -88,6 +94,7 @@ function event() {
 beforeEach(() => {
   vi.clearAllMocks();
   m.extension.inIncognitoContext = false;
+  m.configReady = Promise.resolve();
   Object.assign(m.config, new Config());
   m.subscribe.mockReturnValue(m.unsubscribe);
   m.handlerFactory.mockReturnValue(m.handler);
@@ -344,13 +351,64 @@ describe('Writing mounting, programmatic open, generic release, and command cata
 });
 
 describe('Writing background composition', () => {
-  it('同步重入的配置更新保持最新快照，不让旧回调恢复旧取消基线', () => {
+  it('同步重入的配置更新保持最新快照，不让旧回调恢复旧取消基线', async () => {
     installWritingBackgroundRuntime();
+    await Promise.resolve();
     const changed = m.subscribe.mock.calls[0][0];
     m.config.to = 'ja';
     m.handler.cancelAll.mockImplementationOnce(() => { m.config.to = 'en'; changed(m.config); });
     changed(m.config); expect(m.handler.cancelAll).toHaveBeenCalledTimes(2);
     changed(m.config); expect(m.handler.cancelAll).toHaveBeenCalledTimes(2);
+  });
+
+  it('冷启动 configReady 延迟水合期间不误取消首个等待请求，水合后真实配置变化正常取消', async () => {
+    let resolveReady!: () => void;
+    m.configReady = new Promise<void>(resolve => { resolveReady = resolve; });
+    m.subscribe.mockImplementation(listener => {
+      // 模拟真实 authority.ts：configReady 就绪后订阅会同步回放当前已水合配置。
+      listener({...m.config});
+      return m.unsubscribe;
+    });
+    const dispose = installWritingBackgroundRuntime();
+    expect(m.subscribe).not.toHaveBeenCalled();
+
+    // 模拟冷启动存储水合：在 configReady 完成前配置从默认值切换为用户真实配置。
+    m.config.service = 'openai';
+    m.config.token.openai = 'sk-hydrated';
+    m.config.writing.tone = 'professional';
+    resolveReady();
+    await Promise.resolve();
+
+    expect(m.subscribe).toHaveBeenCalledOnce();
+    expect(m.handler.cancelAll).not.toHaveBeenCalled();
+
+    // 水合后的真实配置变化仍正常触发取消。
+    const changed = m.subscribe.mock.calls[0][0];
+    m.config.writing.tone = 'friendly';
+    changed(m.config);
+    expect(m.handler.cancelAll).toHaveBeenCalledOnce();
+    dispose();
+    expect(m.unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('configReady 完成前提前 dispose 不会泄漏配置订阅，拒绝的 configReady 不会触发未处理异常', async () => {
+    let resolveReady!: () => void;
+    m.configReady = new Promise<void>(resolve => { resolveReady = resolve; });
+    const dispose = installWritingBackgroundRuntime();
+    dispose();
+    expect(m.unsubscribe).not.toHaveBeenCalled();
+    expect(m.handler.cancelAll).toHaveBeenCalledOnce();
+
+    resolveReady();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(m.subscribe).not.toHaveBeenCalled();
+
+    m.configReady = Promise.reject(new Error('storage unavailable'));
+    installWritingBackgroundRuntime();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(m.subscribe).not.toHaveBeenCalled();
   });
 
   it('recognizes first-class and generic HTTP/HTTPS top-level routes and falls back to sender.url when tab.url is undefined', () => {
@@ -399,6 +457,7 @@ describe('Writing background composition', () => {
     const run = vi.fn(async () => ({success: true}));
     m.runtimeFactory.mockReturnValue(run);
     const dispose = installWritingBackgroundRuntime();
+    await Promise.resolve();
     const deps = m.handlerFactory.mock.calls[0][0];
     const sender = {url: 'https://github.com/a/b/issues/1', tab: {url: 'https://github.com/a/b/issues/1'}};
 
@@ -481,11 +540,21 @@ describe('Writing background composition', () => {
     await Promise.resolve();
     expect(m.record).toHaveBeenCalledWith([{purpose: 'writing'}], 3);
 
+    // Non-destructive cancelAll cancels in-flight requests without tearing down any listener
+    m.handler.cancelAll.mockClear();
+    dispose.cancelAll();
+    expect(m.handler.cancelAll).toHaveBeenCalledOnce();
+    expect(m.offConnect).not.toHaveBeenCalled();
+    expect(m.offRemoved).not.toHaveBeenCalled();
+    expect(m.offUpdated).not.toHaveBeenCalled();
+    expect(m.unsubscribe).not.toHaveBeenCalled();
+
     // Dispose unsubscribes all 4 listeners cleanly!
     dispose();
     expect(m.offConnect).toHaveBeenCalledWith(onConnect);
     expect(m.offRemoved).toHaveBeenCalledWith(onRemoved);
     expect(m.offUpdated).toHaveBeenCalledWith(onUpdated);
     expect(m.unsubscribe).toHaveBeenCalledOnce();
+    expect(m.handler.cancelAll).toHaveBeenCalledTimes(2);
   });
 });

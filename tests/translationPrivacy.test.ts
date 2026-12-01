@@ -4,7 +4,7 @@ import type {PrivacyActivityInput} from '@/src/core/privacy/activity';
 import {MAX_PRIVACY_TEXT_LENGTH, normalizePrivacyPolicy} from '@/src/core/privacy/policy';
 import {preparePrivacyRequest} from '@/src/services/translation/privacyProtection';
 import {createTranslationBroker} from '@/src/services/translation/broker';
-import {attachTranslationGlossaryContext, attachTranslationImageInput, createTranslationProviderConfigSnapshot, requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
+import {allowPrivacyImageInput, attachTranslationGlossaryContext, attachTranslationImageInput, createTranslationProviderConfigSnapshot, getTranslationImageInput, isPrivacyImageInputAllowed, requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {prepareGlossaryRequest} from '@/src/services/translation/glossaryProtection';
 import {commonMsgTemplate} from '@/src/services/translation/templates';
 import {serializeTranslationSlots, parseTranslationSlots} from '@/src/core/translation/slotProtocol';
@@ -68,6 +68,19 @@ describe('privacy provider adapter', () => {
     config.privacyProtection.enabled = true;
     expect(() => preparePrivacyRequest(attachTranslationImageInput({...message}, 'data:image/png;base64,AAAA'), createTranslationProviderConfigSnapshot(config)))
       .toThrowError(expect.objectContaining({code: 'PRIVACY_IMAGE_BLOCKED'}));
+
+    // 显式授予图片隐私豁免的请求不被 PRIVACY_IMAGE_BLOCKED 阻止，同时保留图片输入并继续脱敏文本字段
+    expect(isPrivacyImageInputAllowed(null)).toBe(false);
+    expect(isPrivacyImageInputAllowed(message)).toBe(false);
+    const exempted = allowPrivacyImageInput(attachTranslationImageInput({...message}, 'data:image/png;base64,AAAA'));
+    expect(isPrivacyImageInputAllowed(exempted)).toBe(true);
+    expect(JSON.stringify(exempted)).not.toContain('allow-privacy-image');
+    const exemptedPacket = preparePrivacyRequest(exempted, createTranslationProviderConfigSnapshot(config));
+    try {
+      expect(getTranslationImageInput(exemptedPacket.message)).toBe('data:image/png;base64,AAAA');
+      expect(isPrivacyImageInputAllowed(exemptedPacket.message)).toBe(true);
+      expect(exemptedPacket.message.origin).not.toContain('demo@example.test');
+    } finally {exemptedPacket.dispose();}
   });
   it('protects all text fields, custom prompts and bodies while preserving transport credentials', () => {
     const config = current();
@@ -147,6 +160,52 @@ describe('translation broker privacy enforcement', () => {
     await expect(broker.translateWithCache({origin: 'Contact demo@example.test'})).rejects.toMatchObject({code: 'PRIVACY_CONTENT_BLOCKED', retryable: false});
     await expect(broker.translateWithCache(attachTranslationImageInput({origin: 'Hello'}, 'data:image/png;base64,AAAA'))).rejects.toMatchObject({code: 'PRIVACY_IMAGE_BLOCKED'});
     expect(provider).not.toHaveBeenCalled();
+  });
+  it('allows explicitly exempted image requests under mask/block privacy modes while keeping unexempted images blocked', async () => {
+    for (const mode of ['mask', 'block'] as const) {
+      const events: PrivacyActivityInput[] = [];
+      const config = current();
+      config.service = 'openai';
+      config.model.openai = 'gpt-4o';
+      config.privacyProtection = normalizePrivacyPolicy({enabled: true, mode});
+      const {broker, provider} = setup(config, request => {
+        expect(getTranslationImageInput(request)).toBe('data:image/png;base64,AAAA');
+        expect(isPrivacyImageInputAllowed(request)).toBe(true);
+        return 'Transcribed text';
+      }, {recordPrivacyActivity: event => events.push(event)});
+
+      const exempted = allowPrivacyImageInput(attachTranslationImageInput({
+        origin: 'Transcribe the cropped image.',
+        serviceOverride: 'openai',
+        modelOverride: 'gpt-4o',
+      }, 'data:image/png;base64,AAAA'));
+      await expect(broker.translateWithCache(exempted)).resolves.toBe('Transcribed text');
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([]);
+
+      await expect(broker.translateWithCache(attachTranslationImageInput({
+        origin: 'Transcribe the cropped image.',
+        serviceOverride: 'openai',
+        modelOverride: 'gpt-4o',
+      }, 'data:image/png;base64,AAAA'))).rejects.toMatchObject({code: 'PRIVACY_IMAGE_BLOCKED'});
+      expect(events.at(-1)?.action).toBe('image-blocked');
+    }
+
+    // 隐私关闭时普通未豁免图片请求正常透传且不附带豁免标记
+    const offConfig = new Config();
+    offConfig.service = 'openai';
+    offConfig.model.openai = 'gpt-4o';
+    const {broker: offBroker, provider: offProvider} = setup(offConfig, request => {
+      expect(getTranslationImageInput(request)).toBe('data:image/png;base64,AAAA');
+      expect(isPrivacyImageInputAllowed(request)).toBe(false);
+      return 'Plain vision result';
+    });
+    await expect(offBroker.translateWithCache(attachTranslationImageInput({
+      origin: 'Read image',
+      serviceOverride: 'openai',
+      modelOverride: 'gpt-4o',
+    }, 'data:image/png;base64,AAAA'))).resolves.toBe('Plain vision result');
+    expect(offProvider).toHaveBeenCalledTimes(1);
   });
   it('preflights block mode before any summary and ignores unused service templates', async () => {
     const config = current(); config.service = 'openai'; config.enableAIContext = true; config.privacyProtection.mode = 'block';

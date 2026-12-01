@@ -1,18 +1,17 @@
 {
   "microsoft": ["https://edge.microsoft.com/*"],
   "bilibiliFree": ["https://index-translate.bilibili.com/*"],
-  "transmart": ["https://transmart.qq.com/*"],
-  "volcengineFree": ["https://translate.volcengine.com/*"],
-  "doubaoWeb": ["https://www.doubao.com/*"],
   "google": ["https://translate.google.com/*", "https://translate.google.co.uk/*", "https://translate-pa.googleapis.com/*", "https://translate.googleapis.com/*"],
+  "volcengineFree": ["https://translate.volcengine.com/*"],
+  "alibabaFree": ["https://translate.alibaba.com/*"],
   "youdaoFree": ["https://dict.youdao.com/*"],
   "icibaFree": ["https://ifanyi.iciba.com/*"],
+  "laraFree": ["https://webapi.laratranslate.com/*"],
   "yandexFree": ["https://translate.yandex.net/*"],
   "myMemory": ["https://api.mymemory.translated.net/*"],
-  "reversoFree": ["https://api.reverso.net/*"],
-  "apertiumFree": ["https://apertium.org/*"],
-  "alibabaFree": ["https://translate.alibaba.com/*"],
-  "modernMtFree": ["https://webapi.modernmt.com/*"],
-  "laraFree": ["https://webapi.laratranslate.com/*"],
-  "lingvanexFree": ["https://lingvanex.com/*", "https://api-b2b.backenster.com/*"]
+  "so360Free": ["https://fanyi.so.com/*"],
+  "itranslateFree": ["https://web-api.itranslateapp.com/*"],
+  "translateComFree": ["https://www.translate.com/*"],
+  "ponsFree": ["https://api.pons.com/*"],
+  "wikimediaMintFree": ["https://translate.wmcloud.org/*"]
 }

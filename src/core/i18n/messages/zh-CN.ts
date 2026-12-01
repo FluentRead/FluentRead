@@ -36,6 +36,9 @@ import {toolbarActionChineseMessages} from './toolbarAction';
 import {inputWritingChineseMessages} from './inputWriting';
 import {translationLoadingStylesChineseMessages} from './translationLoadingStyles';
 import {documentLandingChineseMessages} from './documentLanding';
+import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
+import {popupSponsorChineseMessages} from './popupSponsor';
+import {freePublicProvidersChineseMessages} from './freePublicProviders';
 
 import countForms from './count-forms.json';
 
@@ -50,6 +53,9 @@ export const zhCNMessages = {
     ...inputWritingChineseMessages,
     ...translationLoadingStylesChineseMessages,
     ...documentLandingChineseMessages,
+    ...interfaceSkinRandomChineseMessages,
+    ...popupSponsorChineseMessages,
+    ...freePublicProvidersChineseMessages,
     "settings.backup.includeContext": "包含单词上下文",
     "feedback.serviceHint": "检查所选服务的连接或模型配置后再试。",
     "feedback.retryHint": "稍后重试，原文和当前选区会继续保留。",

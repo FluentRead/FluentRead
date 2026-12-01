@@ -23,7 +23,7 @@ assert.ok(popupPath && optionsPath, 'manifest must declare both actual extension
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-config-persistence-'));
 const publicFields = ['on', 'to', 'service', 'disableImageTranslator', 'selectionTranslatorMode'];
 const languageLabels = {en: 'English', de: 'Deutsch', ja: '日本語'};
-const serviceLabels = {freeTranslation: '免费翻译服务', microsoft: '微软翻译'};
+const serviceLabels = {freeTranslation: '免费翻译服务组合', microsoft: '微软翻译'};
 const report = {ok: false, extensionDir, production: !extensionDir.endsWith('-dev'), manifest: {version: manifest.version, popup: popupPath, options: optionsPath},
   scope: 'Eight short-lived real UI cases in isolated temporary Edge; actual manifest pages, current encrypted-authority ports, live and reopened options→popup sync. No history/full suite, provider calls, artificial delay or user profile.',
   persistenceCases: [], quickClose: false, crossPageSync: false, latestWriteWins: false, consoleErrors: [], consoleWarnings: [],

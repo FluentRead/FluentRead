@@ -21,9 +21,7 @@ import {setRuntimeFetch} from '@/src/platform/http/runtime';
 import {normalizeAiSdkError} from '@/src/providers/translation/ai-sdk/errors';
 import {createChromeTranslator} from '@/src/providers/translation/chrome-translator';
 import {translateFreeChineseWebText} from '@/src/providers/translation/free-chinese-web';
-import {translateExtraFreeWebText} from '@/src/providers/translation/free-extra-web';
 import {translateMyMemoryText} from '@/src/providers/translation/mymemory';
-import {serializeTranslationSlots, parseTranslationSlots} from '@/src/core/translation/serialization';
 import gemini from '@/src/providers/translation/gemini';
 import tongyi from '@/src/providers/translation/tongyi';
 import zhipu from '@/src/providers/translation/zhipu';
@@ -358,50 +356,6 @@ describe('audit48F: bounded production performance and output contracts', () => 
         }, null, 2));
         expect(output).toBe(expected);
         expect(requests.map(q => Buffer.byteLength(q))).toEqual([499, 499, 5]);
-    });
-    it('Reverso preserves chunk and slot boundaries without shared bootstrap state', async () => {
-        fetchPort.mockImplementation(async (_url, init) => json({translation: ['译:' + JSON.parse(String(init?.body)).input]}));
-        const slots = serializeTranslationSlots(['a'.repeat(1001), '  b\r\nc  '], 'audit-f');
-        const output = await translateExtraFreeWebText('reversoFree', slots.payload, 'en', 'zh-Hans');
-        expect(parseTranslationSlots(slots, output)).toEqual(['译:' + 'a'.repeat(1000) + '译:a', '  译:b\r\n译:c  ']);
-        expect(fetchPort).toHaveBeenCalledTimes(4);
-        await translateExtraFreeWebText('reversoFree', 'next request', 'en', 'zh-Hans');
-        expect(fetchPort).toHaveBeenCalledTimes(5);
-    });
-    it('Apertium reuses the validated pair only within one request across chunks', async () => {
-        const list = vi.fn(() => json(['eng-spa']));
-        const texts: string[] = [];
-        fetchPort.mockImplementation(async input => {
-            const url = new URL(String(input));
-            if (url.pathname.endsWith('/listPairs')) return list();
-            const q = url.searchParams.get('q')!; texts.push(q);
-            return json({responseStatus: 200, responseData: {translatedText: q}});
-        });
-        const input = 'a'.repeat(1001) + '\r\n  b  ';
-        const start = performance.now();
-        const output = await translateExtraFreeWebText('apertiumFree', input, 'en', 'es');
-        if (process.env.AUDIT_F_APERTIUM_PERF) writeFileSync(process.env.AUDIT_F_APERTIUM_PERF, JSON.stringify({inputCodeUnits: input.length, durationMs: performance.now() - start, pairListRequests: list.mock.calls.length, totalRequests: fetchPort.mock.calls.length, outputSHA256: createHash('sha256').update(output).digest('hex'), requestTextsSHA256: createHash('sha256').update(JSON.stringify(texts)).digest('hex')}, null, 2));
-        expect(output).toBe(input);
-        expect(texts).toEqual(['a'.repeat(1000), 'a', 'b']);
-        expect(list).toHaveBeenCalledOnce();
-        await translateExtraFreeWebText('apertiumFree', 'another', 'en', 'es');
-        expect(list).toHaveBeenCalledTimes(2);
-    });
-    it('empty extra-web text performs no bootstrap work', async () => {
-        await expect(translateExtraFreeWebText('reversoFree', ' \r\n ', 'en', 'zh-Hans')).resolves.toBe(' \r\n ');
-        expect(fetchPort).not.toHaveBeenCalled();
-    });
-    it('Apertium pair-list failure remains visible and a later request can retry', async () => {
-        fetchPort.mockResolvedValueOnce(new Response('', {status: 503}));
-        await expect(translateExtraFreeWebText('apertiumFree', 'hello', 'en', 'es')).rejects.toMatchObject({statusCode: 503});
-        fetchPort.mockResolvedValueOnce(json(['eng-spa'])).mockResolvedValueOnce(json({responseStatus: 200, responseData: {translatedText: 'Hola'}}));
-        await expect(translateExtraFreeWebText('apertiumFree', 'hello', 'en', 'es')).resolves.toBe('Hola');
-    });
-    it('a cancelled Apertium list read cannot start the translation request', async () => {
-        const controller = new AbortController();
-        fetchPort.mockResolvedValue({ok: true, json: async () => {controller.abort(); return ['eng-spa'];}} as Response);
-        await expect(translateExtraFreeWebText('apertiumFree', 'hello', 'en', 'es', controller.signal)).rejects.toMatchObject({name: 'AbortError'});
-        expect(fetchPort).toHaveBeenCalledOnce();
     });
     it('Gemini endpoint, model and credential remain tied to a frozen snapshot', async () => {
         config.service = 'gemini'; config.model.gemini = 'fixture-model'; config.token.gemini = 'fixture-key';

@@ -40,6 +40,9 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {popupSponsorMessages} from './popupSponsor';
+import {freePublicProvidersMessages} from './freePublicProviders';
+import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
 
@@ -54,6 +57,9 @@ export const koKRMessages = {
     ...inputWritingMessages['ko-KR'],
     ...translationLoadingStylesMessages['ko-KR'],
     ...documentLandingMessages['ko-KR'],
+    ...popupSponsorMessages['ko-KR'],
+    ...freePublicProvidersMessages['ko-KR'],
+    ...interfaceSkinRandomMessages['ko-KR'],
     "settings.backup.includeContext": "단어 문맥 포함",
     "feedback.serviceHint": "선택한 서비스의 연결 또는 모델 설정을 확인한 후 다시 시도하세요.",
     "feedback.retryHint": "잠시 후 다시 시도하세요. 원문과 현재 선택 영역은 유지됩니다.",
@@ -2604,6 +2610,7 @@ const koKRLegacyTextBase: Readonly<Record<string, string>> = {
     'FluentRead 翻译中心': '플루언트리드 번역 센터',
     ...mimoRetirementLegacyText['ko-KR'],
     ...task7LegacyText['ko-KR'],
+    ...interfaceSkinRandomLegacyText['ko-KR'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'MiMo의 페이 페이 유 키는 보통 sk-로 시작합니다; 키가 API 키 페이지에서 가져오는지 꼭 확인해 주세요.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'OCR 서비스 초기화가 실패했습니다. 설정 페이지를 다시 열고 다시 시도해 주세요.',
     'Offscreen 文档': '오프스크린 문서',

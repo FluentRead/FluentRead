@@ -33,12 +33,14 @@ import {DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES, type InformationHighlightPref
 import {DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL, type InputBoxTranslationOutputMode} from '../inputTranslation';
 import {
     DEFAULT_INTERFACE_FONT,
+    DEFAULT_INTERFACE_SKIN_MODE,
     DEFAULT_INTERFACE_VISIBILITY,
     DEFAULT_POPUP_MODULE_ORDER,
     DEFAULT_POPUP_QUICK_FEATURE_ORDER,
     DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY,
     type InterfaceFont,
     type InterfaceSkin,
+    type InterfaceSkinMode,
     type InterfaceVisibility,
     type PopupModuleId,
     type PopupQuickFeatureId,
@@ -246,6 +248,7 @@ export class Config {
     theme: string;  // 主题模式：'auto' | 'light' | 'dark'
     shareCard: ShareCardPreferences; // 双语卡片外观，不保存摘录正文
     interfaceSkin: InterfaceSkin; // 扩展界面皮肤；默认保留当前界面
+    interfaceSkinMode: InterfaceSkinMode; // 皮肤切换方式：固定皮肤、每日随机或每次随机
     interfaceFont: InterfaceFont; // 设置页和扩展弹窗使用的字体方案
     interfaceVisibility: InterfaceVisibility; // Popup 栏目可见性
     popupModuleOrder: PopupModuleId[]; // Popup 可编排模块的显示顺序
@@ -490,6 +493,7 @@ export class Config {
         this.theme = 'auto';  // 默认跟随系统
         this.shareCard = normalizeShareCardPreferences();
         this.interfaceSkin = 'default'; // 默认保留当前界面
+        this.interfaceSkinMode = DEFAULT_INTERFACE_SKIN_MODE; // 默认固定皮肤，可选每日随机或每次随机
         this.interfaceFont = DEFAULT_INTERFACE_FONT; // 默认使用现代无衬线字体栈
         this.interfaceVisibility = {...DEFAULT_INTERFACE_VISIBILITY};
         this.popupModuleOrder = [...DEFAULT_POPUP_MODULE_ORDER];

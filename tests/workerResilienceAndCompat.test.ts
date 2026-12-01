@@ -165,6 +165,7 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
         const setBackend = vi.fn();
         const recognizeImage = vi.fn(async () => [{text: 'Hello', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}]);
         const cropImage = vi.fn(async () => 'data:image/png,cropped');
+        const cropImageWithDimensions = vi.fn(async () => ({image: 'data:image/png,cropped', width: 20, height: 20}));
 
         vi.doMock('@/src/features/image-translation/services/mangaInferenceClient', () => ({
             mangaInferenceClient: {setBackend},
@@ -176,6 +177,7 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
             checkImageCancellation: vi.fn(async () => undefined),
             cropAreaInOffscreen: vi.fn(),
             cropImage,
+            cropImageWithDimensions,
             loadImage: vi.fn(),
             reportProgress: vi.fn(),
             throwIfImageOperationAborted: vi.fn(),
@@ -186,7 +188,7 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
             const selection = {left: 0, top: 0, width: 20, height: 20, viewportWidth: 100, viewportHeight: 100};
             const result = await translateAreaInOffscreen('data:image/png,src', 'en', '', selection, undefined, 'req-cpu', 'cpu');
             expect(setBackend).toHaveBeenCalledExactlyOnceWith('cpu');
-            expect(recognizeImage).toHaveBeenCalledWith('data:image/png,cropped', 'en', undefined, {profile: 'area'});
+            expect(recognizeImage).toHaveBeenCalledWith('data:image/png,cropped', 'en', undefined, {profile: 'area', dimensions: {width: 20, height: 20}});
             expect(result.lines).toHaveLength(1);
         } finally {
             vi.doUnmock('@/src/features/image-translation/services/mangaInferenceClient');

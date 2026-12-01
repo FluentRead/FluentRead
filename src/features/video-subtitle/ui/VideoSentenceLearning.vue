@@ -30,12 +30,20 @@
         </div>
         <p v-if="splitSentence" class="fr-video-learning-hint" data-learning-timing-precision>{{ t('video.learning.cueEnvelope') }}</p>
         <p v-if="readingText" class="fr-video-learning-reading" :lang="`${readingLanguage}-Latn`" :aria-label="t(`video.readingAnnotation.${readingLanguage}`)" data-learning-reading>{{ readingText }}</p>
+        <div v-if="matchedSavedTerms.length" class="fr-video-learning-saved-terms" data-learning-saved-terms :aria-label="t('readingMemory.videoSavedTerms')">
+          <span class="fr-video-learning-saved-terms-label">{{ t('readingMemory.videoSavedTerms') }}</span>
+          <span v-for="item in matchedSavedTerms" :key="item.id" class="fr-video-learning-saved-term-badge" :class="{'is-due': item.due}" :data-saved-term-id="item.id" data-i18n-ignore>{{ item.term }}<small v-if="item.due"> · {{ t('readingMemory.reencounterDue') }}</small></span>
+        </div>
         <div v-if="readingError" class="fr-video-learning-reading-error" role="status" data-learning-reading-error><span>{{ t('video.readingAnnotation.error') }}</span><button type="button" class="fr-video-learning-text-button" data-learning-action="retry-reading" @click="loadReadingAnnotation">{{ t('video.readingAnnotation.retry') }}</button></div>
         <div class="fr-video-learning-follow"><span :class="{'is-pinned': pinned}"><i aria-hidden="true"></i>{{ t(pinned ? 'video.learning.pinned' : 'video.learning.follow') }}</span><button v-if="pinned" type="button" class="fr-video-learning-text-button" data-learning-action="follow" @click="returnToCurrent">{{ t('video.learning.returnCurrent') }}</button></div>
         <div class="fr-video-learning-card" :aria-busy="translating && !translationEdited">
           <div class="fr-video-learning-card-heading"><span>{{ t('video.learning.translationTitle') }}</span><button type="button" class="fr-video-learning-text-button" :data-learning-action="editingTranslation ? 'done-translation' : 'edit-translation'" @click="editTranslation">{{ t(editingTranslation ? 'video.learning.done' : 'video.learning.edit') }}</button></div>
           <textarea v-if="editingTranslation" ref="translationEditor" v-model="translation" data-learning-translation :aria-label="t('video.learning.translation')" :placeholder="t('video.learning.editPlaceholder')" rows="2" maxlength="6000" @focus="pinCurrent" @input="onTranslationInput" />
           <p v-else class="fr-video-learning-translation" data-learning-translation-display :aria-busy="translating && !translationEdited" :class="{'is-loading': translating && !translation}">{{ translation || (translating ? t('video.learning.translating') : '') }}</p>
+          <div v-if="translation.trim() && (canSaveVideoMemory || canPromoteCurrentTerm)" class="fr-video-learning-memory-actions">
+            <button v-if="canSaveVideoMemory" type="button" class="fr-video-learning-text-button" data-learning-action="save-memory" :disabled="memoryBusy" @click="saveTranslationToMemory">{{ t('readingMemory.saveToMemory') }}</button>
+            <button v-if="canPromoteCurrentTerm" type="button" class="fr-video-learning-text-button" data-learning-action="promote-glossary" :disabled="memoryBusy" @click="promoteTranslationToGlossary">{{ t('readingMemory.promoteToGlossary') }}</button>
+          </div>
           <div v-if="translationError" class="fr-video-learning-inline-error" role="alert"><span>{{ translateLegacy(translationError) }}</span><button type="button" class="fr-video-learning-text-button" @click="loadTranslation()">{{ t('video.retryTranslation') }}</button></div>
         </div>
         <p class="fr-video-learning-mode-caption">{{ t('video.learning.mode') }}</p>
@@ -89,10 +97,22 @@ import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {getFullscreenElement} from '@/src/platform/dom/fullscreen';
 import {getReadingAnnotationLanguage} from '@/src/core/readingAnnotation';
+import {canonicalVideoIdentityFromUrl, createVideoMaterialId} from '@/src/core/personal-corrections/public';
+import {personalCorrections} from '@/src/services/personal-corrections/public';
+import {canPromoteToGlossary, isReadingMemoryEnabled, promoteTermToGlossary} from '@/src/services/reading-memory/public';
 import {ReadingAnswer} from '@/src/features/reading-assistant/ui/answer/public';
 import {streamReading} from '@/src/features/reading-assistant/public';
 import {beginMaterialCapture, completeMaterialCapture, type MaterialSelection} from '@/src/features/vocabulary/material/public';
-import {VOCABULARY_BOOK_MESSAGE, normalizeLearningSourceText, type VocabularyBookResponse, type VocabularyUpsertInput} from '@/src/features/vocabulary/public';
+import {
+  VOCABULARY_BOOK_MESSAGE,
+  createExpressionIndex,
+  matchExpressions,
+  normalizeLearningSourceText,
+  type ReencounterEntry,
+  type VocabularyBookResponse,
+  type VocabularyUpsertInput,
+} from '@/src/features/vocabulary/public';
+import {VOCABULARY_BOOK_CHANGED_MESSAGE} from '@/src/features/vocabulary/protocol';
 import type {VideoSubtitleCue} from '../content/youtubeSubtitleData';
 import {buildSemanticLearningTimeline, createSemanticLearningTimeIndex} from '../content/semanticLearningTimeline';
 import {getVideoTranslationConfigFingerprint} from '../content/subtitleLogic';
@@ -103,7 +123,7 @@ import {getYoutubeSubtitleControlsScope} from '../content/youtubeControlsScope';
 import {VideoReadingAnnotationSession} from '../content/readingAnnotationSession';
 import {annotateVideoReading} from '../content/readingAnnotationClient';
 
-const props = defineProps<{video: HTMLMediaElement; player?: HTMLElement; cues: VideoSubtitleCue[]; platform: 'youtube' | 'x' | 'html'; sourceUrl?: string;
+const props = defineProps<{video: HTMLMediaElement; player?: HTMLElement; cues: VideoSubtitleCue[]; platform: 'youtube' | 'x' | 'bilibili' | 'html'; sourceUrl?: string;
   title: string; sourceLanguage: string; targetLanguage: string; translate: (text: string, signal: AbortSignal) => Promise<string>;
   readingSession?: VideoReadingAnnotationSession}>();
 const emit = defineEmits<{close: []}>();
@@ -173,7 +193,110 @@ const splitSentence = computed(() => sentence.value?.id !== sentence.value?.play
 const replayLabel = computed(() => t(splitSentence.value ? 'video.learning.replaySource' : 'video.learning.replay'));
 const mode = ref<SentencePlaybackMode>('off');
 const translating = ref(false); const translation = ref(''); const translationEdited = ref(false); const translationError = ref('');
-const explanation = ref(''); const explaining = ref(false); const explanationFailed = ref(false); const saving = ref(false); const notice = ref(''); const error = ref('');
+const explanation = ref(''); const explaining = ref(false); const explanationFailed = ref(false); const saving = ref(false); const memoryBusy = ref(false); const notice = ref(''); const error = ref('');
+const isPrivateContext = Boolean(browser.extension?.inIncognitoContext);
+const savedReencounterEntries = ref<ReencounterEntry[]>([]);
+const savedReencounterIndex = computed(() => createExpressionIndex(savedReencounterEntries.value));
+const savedReencounterById = computed(() => new Map(savedReencounterEntries.value.map(entry => [entry.id, entry])));
+const matchedSavedTerms = computed<ReencounterEntry[]>(() => {
+  const text = sentence.value?.text;
+  if (!text || !savedReencounterEntries.value.length) return [];
+  const matches = matchExpressions(text, savedReencounterIndex.value, 16);
+  const seen = new Set<string>();
+  const matched: ReencounterEntry[] = [];
+  for (const hit of matches) {
+    if (seen.has(hit.entryId)) continue;
+    seen.add(hit.entryId);
+    matched.push(savedReencounterById.value.get(hit.entryId)!);
+  }
+  return matched;
+});
+const videoMaterialId = computed(() => {
+  const candidate = props.sourceUrl || (typeof location !== 'undefined' ? location.href : '');
+  const identity = candidate ? canonicalVideoIdentityFromUrl(candidate) : null;
+  return identity ? createVideoMaterialId(identity) : null;
+});
+const canSaveVideoMemory = computed(() => import.meta.env.BROWSER !== 'userscript' && !isPrivateContext && Boolean(videoMaterialId.value) && isReadingMemoryEnabled(config));
+const canPromoteCurrentTerm = computed(() => import.meta.env.BROWSER !== 'userscript' && !isPrivateContext && config.on === true && Boolean(sentence.value) && canPromoteToGlossary(sentence.value!.text, translation.value));
+let savedTermsGeneration = 0;
+async function loadSavedTerms(): Promise<void> {
+  const generationId = ++savedTermsGeneration;
+  if (import.meta.env.BROWSER === 'userscript' || isPrivateContext || !config.on || !config.vocabularyReencounterEnabled) {
+    savedReencounterEntries.value = [];
+    return;
+  }
+  try {
+    const response = await sendRuntimeMessage({type: VOCABULARY_BOOK_MESSAGE, action: 'reencounterList'}) as VocabularyBookResponse<ReencounterEntry[]>;
+    if (!active || generationId !== savedTermsGeneration) return;
+    savedReencounterEntries.value = response?.success && Array.isArray(response.data) ? response.data : [];
+  } catch {
+    if (active && generationId === savedTermsGeneration) savedReencounterEntries.value = [];
+  }
+}
+const onVocabularyChanged = (message: unknown): undefined => {
+  if (active && message && typeof message === 'object' && (message as {type?: unknown}).type === VOCABULARY_BOOK_CHANGED_MESSAGE) {
+    void loadSavedTerms();
+  }
+  return undefined;
+};
+const vocabularyMessageEvent = import.meta.env.BROWSER === 'userscript' ? undefined : browser.runtime?.onMessage;
+try { vocabularyMessageEvent?.addListener?.(onVocabularyChanged); } catch { /* 扩展上下文失效时保留面板渲染。 */ }
+const stopVocabularyChanged = () => {
+  try { vocabularyMessageEvent?.removeListener?.(onVocabularyChanged); } catch { /* 清理阶段忽略已撤销运行时。 */ }
+};
+void loadSavedTerms();
+async function saveTranslationToMemory(): Promise<void> {
+  const selected = sentence.value;
+  const materialId = videoMaterialId.value;
+  const target = translation.value.trim();
+  if (!active || memoryBusy.value || !selected || !materialId || !target || !canSaveVideoMemory.value) return;
+  memoryBusy.value = true; error.value = ''; notice.value = '';
+  try {
+    const state = await personalCorrections.list();
+    if (!active) return;
+    const activeProjectId = state.memberships.find(item => item.materialId === materialId)?.projectId;
+    const project = activeProjectId ? state.projects.find(item => item.id === activeProjectId) : undefined;
+    const scope = project
+      ? {kind: 'project' as const, id: project.id, label: project.label}
+      : {kind: 'material' as const, id: materialId, label: (props.title || t('readingMemory.memoryScopeVideo')).slice(0, 80)};
+    await personalCorrections.save({
+      scope,
+      source: selected.text,
+      translation: target,
+      sourceLanguage: props.sourceLanguage || 'auto',
+      targetLanguage: props.targetLanguage,
+      context: '',
+    });
+    if (active) notice.value = t('readingMemory.savedToMemory');
+  } catch (cause) {
+    if (active) error.value = cause instanceof Error ? cause.message : t('readingMemory.saveMemoryFailed');
+  } finally {
+    if (active) memoryBusy.value = false;
+  }
+}
+async function promoteTranslationToGlossary(): Promise<void> {
+  const selected = sentence.value;
+  const target = translation.value.trim();
+  if (!active || memoryBusy.value || !selected || !target || !canPromoteCurrentTerm.value) return;
+  memoryBusy.value = true; error.value = ''; notice.value = '';
+  try {
+    const plan = await promoteTermToGlossary({
+      source: selected.text,
+      target,
+      sourceLanguage: props.sourceLanguage || 'auto',
+      targetLanguage: props.targetLanguage,
+      surface: 'video',
+    });
+    if (active) {
+      if (plan.ok) notice.value = t('readingMemory.promotedToGlossary');
+      else error.value = t('readingMemory.promoteFailed');
+    }
+  } catch (cause) {
+    if (active) error.value = cause instanceof Error ? cause.message : t('readingMemory.promoteFailed');
+  } finally {
+    if (active) memoryBusy.value = false;
+  }
+}
 const EXPLANATION_STALL_TIMEOUT_MS = 45_000;
 const TRANSLATION_RETRY_DELAY_MS = 1_200;
 let controller: SentencePlaybackController | undefined;
@@ -419,7 +542,7 @@ async function save(): Promise<void> {
   const input: VocabularyUpsertInput = {sourceLanguage: props.sourceLanguage || 'auto', targetLanguage: props.targetLanguage,
     term: selected.text, kind: 'sentence', translation: translation.value.trim(), note: explanation.value.trim(),
     context: {text: [selected.previousText.slice(-800), selected.text, selected.nextText.slice(0, 800)].filter(Boolean).join('\n'), sourceUrl: props.sourceUrl, pageTitle: props.title,
-      video: props.platform === 'html' ? undefined : {platform: props.platform, startMs: Math.floor(selected.startMs), endMs: Math.ceil(selected.endMs)}}};
+      video: {platform: props.platform === 'html' ? 'web' : props.platform, startMs: Math.floor(selected.startMs), endMs: Math.ceil(selected.endMs)}}};
   try {
     const operation = beginMaterialCapture(videoMaterial(), browser.extension?.inIncognitoContext === true);
     const response = await sendRuntimeMessage({type: VOCABULARY_BOOK_MESSAGE, action: 'upsert', input}) as VocabularyBookResponse;
@@ -494,7 +617,7 @@ const unsubscribe = subscribeConfig(() => {
   if (wasExplaining) explanationStopped.value = true;
   scheduleTranslation(); notice.value = t('video.learning.settingsChanged');
 });
-onBeforeUnmount(() => { active = false; readingGeneration++; readingError.value = false; cancelTranscriptScrollFrame(); readingSession.destroy(); cancelPending(); controller?.destroy(); unsubscribe();
+onBeforeUnmount(() => { active = false; savedTermsGeneration++; stopVocabularyChanged(); readingGeneration++; readingError.value = false; cancelTranscriptScrollFrame(); readingSession.destroy(); cancelPending(); controller?.destroy(); unsubscribe();
   (props.video.ownerDocument?.defaultView ?? props.video.ownerDocument)?.removeEventListener('keydown', onPlayerKeydown, true);
   props.video.removeEventListener('timeupdate', followPlayback); props.video.removeEventListener('seeking', onSeeking); });
 </script>

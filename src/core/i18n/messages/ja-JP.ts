@@ -11,6 +11,7 @@ import selfHelpText from './self-help/ja-JP.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -611,6 +612,7 @@ export const jaJPMessages = {
     ...privacyProtectionMessages["ja-JP"],
     ...selectionDictionaryMessages["ja-JP"],
     ...dictionaryWorkspaceMessages["ja-JP"],
+    ...readingMemoryMessages["ja-JP"],
     ...modelThinkingMessages["ja-JP"],
     ...videoSubtitleShortcutMessages["ja-JP"],
     ...sectionTranslationRulesJapaneseMessages,

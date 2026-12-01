@@ -1244,6 +1244,12 @@ export default defineConfig({
                 'src/core/config/interfaceSkinRandom.ts',
                 'src/core/i18n/messages/interfaceSkinRandom.ts',
                 'src/features/area-translation/core/ocrTextAssembly.ts',
+                'src/app/document-translation/reencounterRuntime.ts',
+                'src/core/i18n/messages/readingMemory.ts',
+                'src/features/vocabulary/content/public.ts',
+                'src/features/vocabulary/domain/exporters.ts',
+                'src/services/reading-memory/readingMemory.ts',
+                'src/features/video-subtitle/content/readingMemory.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

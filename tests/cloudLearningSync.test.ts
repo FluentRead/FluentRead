@@ -237,6 +237,35 @@ describe('Learning Sync Core Domain & Deterministic Merge', () => {
         expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({translations: {'zh-CN': null as never}})]}})).toThrow(LearningSyncError);
         expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({contexts: 'bad' as never})]}})).toThrow(LearningSyncError);
         expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({contexts: [null as never]})]}})).toThrow(LearningSyncError);
+        expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({contexts: [{capturedAt: 10, video: 'bad' as never}]})]}})).toThrow(LearningSyncError);
+        expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({contexts: [{capturedAt: 10, video: {platform: 'vimeo' as 'web', startMs: 0, endMs: 1000}}]})]}})).toThrow(LearningSyncError);
+        expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({contexts: [{capturedAt: 10, video: {platform: 'bilibili', startMs: 5000, endMs: 2000}}]})]}})).toThrow(LearningSyncError);
+        expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({contexts: [{capturedAt: 10, document: 'bad' as never}]})]}})).toThrow(LearningSyncError);
+        expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({contexts: [{capturedAt: 10, document: {fingerprint: 'fp-1', page: 0}}]})]}})).toThrow(LearningSyncError);
+        const provenanceBundle = validateLearningSyncBundle({
+            format: LEARNING_SYNC_FORMAT,
+            version: LEARNING_SYNC_VERSION,
+            vocabulary: {
+                includesContext: true,
+                entries: [vocabEntry({
+                    contexts: [
+                        {capturedAt: 10, text: 'Bili line', sourceUrl: 'https://www.bilibili.com/video/BV1xx411c7mD', video: {platform: 'bilibili', startMs: 1000, endMs: 3000}},
+                        {capturedAt: 20, text: 'Doc line', pageTitle: 'Paper.pdf', document: {fingerprint: 'fp-paper-1', page: 4, section: 'Methods'}},
+                        {capturedAt: 25, text: 'Minimal doc line', document: {fingerprint: 'fp-paper-2'}},
+                    ],
+                })],
+            },
+        });
+        expect(provenanceBundle.vocabulary?.entries[0].contexts[0].video).toEqual({platform: 'bilibili', startMs: 1000, endMs: 3000});
+        expect(provenanceBundle.vocabulary?.entries[0].contexts[1].document).toEqual({fingerprint: 'fp-paper-1', page: 4, section: 'Methods'});
+        expect(provenanceBundle.vocabulary?.entries[0].contexts[2].document).toEqual({fingerprint: 'fp-paper-2'});
+        const strippedMerge = mergeLearningVocabulary(provenanceBundle.vocabulary, undefined, false);
+        expect(strippedMerge.merged.entries[0].contexts).toEqual([{capturedAt: 10}, {capturedAt: 20}, {capturedAt: 25}]);
+        const keptMerge = mergeLearningVocabulary(provenanceBundle.vocabulary, provenanceBundle.vocabulary, true);
+        expect(keptMerge.merged.entries[0].contexts).toHaveLength(3);
+        expect(keptMerge.merged.entries[0].contexts[0].video?.platform).toBe('bilibili');
+        expect(keptMerge.merged.entries[0].contexts[1].document?.page).toBe(4);
+        expect(keptMerge.merged.entries[0].contexts[2].document).toEqual({fingerprint: 'fp-paper-2'});
         expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({masteryLevel: 9 as 0})]}})).toThrow(LearningSyncError);
         expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({status: 'bad' as 'new'})]}})).toThrow(LearningSyncError);
         expect(() => validateLearningSyncBundle({format: LEARNING_SYNC_FORMAT, version: 1, vocabulary: {includesContext: true, entries: [vocabEntry({schemaVersion: 2 as 1})]}})).toThrow(LearningSyncError);
@@ -1132,5 +1161,53 @@ describe('Learning Sync Core Domain & Deterministic Merge', () => {
         localCfg = sampleConfig({to: 'ja'});
         const p4 = await rollbackSvc.prepare(GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 1, 'c1', false, {learningScope: vocabScope});
         await expect(rollbackSvc.commit(p4.id, GOOGLE_DRIVE_APPLICATION_PASSPHRASE, 'download', {}, 1, 'c1')).rejects.toThrow('disk full');
+    });
+
+    it('preserves video and document provenance in learningCloudSync captureLocal and applyLocal when includeVocabularyContext is enabled and strips when disabled', async () => {
+        const entryWithProvenance = vocabEntry({
+            contexts: [
+                {
+                    capturedAt: 100,
+                    text: 'Bilibili subtitle line.',
+                    sourceUrl: 'https://www.bilibili.com/video/BV1xx411c7mD',
+                    pageTitle: 'Lecture 1',
+                    video: {platform: 'bilibili', startMs: 12_000, endMs: 16_000},
+                },
+                {
+                    capturedAt: 200,
+                    text: 'PDF paragraph excerpt.',
+                    pageTitle: 'Attention.pdf',
+                    document: {fingerprint: 'doc-fp-99', page: 3, section: 'Abstract'},
+                },
+            ],
+        });
+        const ports = createInMemoryLearningPorts({
+            vocabulary: {
+                format: 'fluentread-vocabulary-book',
+                version: 1,
+                exportedAt: 100,
+                includesPrivateContext: true,
+                entries: [entryWithProvenance],
+                reviewLogs: [],
+            },
+        });
+        const scopeWithCtx = {includeVocabulary: true, includeVocabularyContext: true, includePersonalCorrections: false, includeReadingMaterials: false};
+        const scopeNoCtx = {includeVocabulary: true, includeVocabularyContext: false, includePersonalCorrections: false, includeReadingMaterials: false};
+
+        const capturedWithCtx = await ports.service.captureLocal(scopeWithCtx);
+        expect(capturedWithCtx?.vocabulary?.entries[0].contexts[0].video).toEqual({platform: 'bilibili', startMs: 12_000, endMs: 16_000});
+        expect(capturedWithCtx?.vocabulary?.entries[0].contexts[1].document).toEqual({fingerprint: 'doc-fp-99', page: 3, section: 'Abstract'});
+
+        const capturedNoCtx = await ports.service.captureLocal(scopeNoCtx);
+        expect(capturedNoCtx?.vocabulary?.entries[0].contexts).toEqual([{capturedAt: 100}, {capturedAt: 200}]);
+
+        const targetPorts = createInMemoryLearningPorts();
+        await targetPorts.service.applyLocal('download', scopeWithCtx, capturedWithCtx, null);
+        expect(targetPorts.vocab.entries[0].contexts[0].video).toEqual({platform: 'bilibili', startMs: 12_000, endMs: 16_000});
+        expect(targetPorts.vocab.entries[0].contexts[1].document).toEqual({fingerprint: 'doc-fp-99', page: 3, section: 'Abstract'});
+
+        const strippedTarget = createInMemoryLearningPorts();
+        await strippedTarget.service.applyLocal('download', scopeNoCtx, capturedWithCtx, null);
+        expect(strippedTarget.vocab.entries[0].contexts).toEqual([{capturedAt: 100}, {capturedAt: 200}]);
     });
 });

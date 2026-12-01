@@ -287,12 +287,19 @@ describe('translation broker', () => {
         }
         expect(mocks.cacheGet).not.toHaveBeenCalled(); expect(mocks.service).not.toHaveBeenCalled();
     });
-    it.each([['ai', 'page'], ['ai', 'video'], ['mock', 'document']] as const)('字幕参考不进入 %s / %s 的 provider 或缓存身份', async (service, glossaryContext) => {
+    it.each([['ai', 'page'], ['mock', 'document'], ['mock', 'video']] as const)('字幕参考不进入 %s / %s 的 provider 或缓存身份', async (service, glossaryContext) => {
         mocks.config.service = service;
         await translateWithCache({origin: 'Independent source.', glossaryContext, subtitleContext: 'private neighbor', useCache: true});
         expect(mocks.service.mock.calls.at(-1)![0]).not.toHaveProperty('subtitleContext');
         expect(mocks.service.mock.calls.at(-1)![0].pageContext).toBe('');
         expect(translationCacheIdentities().every(identity => !Object.hasOwn(identity, 'subtitleContext'))).toBe(true);
+    });
+    it('允许提示词 AI 在 video 字幕语境消费有界相邻字幕参考并隔离缓存身份', async () => {
+        mocks.config.service = 'ai'; mocks.config.enableAIContext = false;
+        mocks.service.mockImplementation(async message => message.subtitleContext?.includes('cue A') ? '视频甲' : '视频乙');
+        await expect(translateWithCache({origin: 'Same cue', glossaryContext: 'video', subtitleContext: 'cue A', useCache: true})).resolves.toBe('视频甲');
+        await expect(translateWithCache({origin: 'Same cue', glossaryContext: 'video', subtitleContext: 'cue B', useCache: true})).resolves.toBe('视频乙');
+        expect(mocks.service).toHaveBeenCalledTimes(2);
     });
     it('空白字幕参考复用原有无上下文身份，不改变普通文档请求', async () => {
         mocks.config.service = 'ai';

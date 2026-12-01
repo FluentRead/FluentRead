@@ -37,6 +37,8 @@
         <button v-else type="button" class="ghost-button compact-action" :disabled="disabled" @click="editingSameId = segment.id">{{ translateLegacy('校订译文') }}</button>
       </div>
       <div class="segment-row-actions">
+        <button v-if="canSaveMemory && translations[segment.id]?.trim()" type="button" class="ghost-button compact-action" data-testid="segment-save-memory" :disabled="disabled" @click="emit('save-memory', segment.id)">{{ t('readingMemory.saveToMemory') }}</button>
+        <button v-if="canPromoteGlossary && canPromoteToGlossary(sourceText(segment), translations[segment.id] || '')" type="button" class="ghost-button compact-action" data-testid="segment-promote-glossary" :disabled="disabled" @click="emit('promote-glossary', segment.id)">{{ t('readingMemory.promoteToGlossary') }}</button>
         <button type="button" class="ghost-button compact-action segment-locate-button" @click="emit('locate-segment', segment.id)">{{ t('document.pdfReading.locateInReader') }}</button>
       </div>
     </article>
@@ -55,10 +57,11 @@ import 'element-plus/es/components/select/style/css';
 import {useUiI18n} from "@/src/ui/i18n";
 const {t, translateLegacy} = useUiI18n();
 import {computed, nextTick, ref, watch} from 'vue';
+import {canPromoteToGlossary} from '@/src/services/reading-memory/public';
 import {documentSegmentMarkupSources, formatDocumentReaderText, hasDocumentPlaceholder, type DocumentSegment, type DocumentRetainedRevision, type ParsedDocument} from '@/src/features/document-translation/public';
 import {getDocumentGeneratedPositionLabels} from '@/src/features/document-translation/ui/presentation';
-const props = withDefaults(defineProps<{document: ParsedDocument; translations: string[]; retainedRevisions?: DocumentRetainedRevision[]; disabled: boolean; scopeIds?: ReadonlySet<number>; active?: boolean; focusSegmentId?: number | null}>(), {active: true});
-const emit = defineEmits<{update: [index: number, value: string]; 'source-edit': [index: number]; 'locate-segment': [segmentId: number]; 'focus-handled': []}>();
+const props = withDefaults(defineProps<{document: ParsedDocument; translations: string[]; retainedRevisions?: DocumentRetainedRevision[]; disabled: boolean; scopeIds?: ReadonlySet<number>; active?: boolean; focusSegmentId?: number | null; canSaveMemory?: boolean; canPromoteGlossary?: boolean}>(), {active: true, canSaveMemory: false, canPromoteGlossary: false});
+const emit = defineEmits<{update: [index: number, value: string]; 'source-edit': [index: number]; 'locate-segment': [segmentId: number]; 'focus-handled': []; 'save-memory': [index: number]; 'promote-glossary': [index: number]}>();
 const MAX_DIRECT_PAGE_OPTIONS = 100;
 const isActive = computed(() => props.active);
 const editableSourceIds = computed(() => new Set(props.document.binary?.kind === 'pdf' ? props.document.binary.pages
@@ -173,6 +176,6 @@ defineExpose({focusSegment});
 .editor-search-clear:hover { color: var(--ink, #242b3d); background: var(--line, #dde2ea); }
 .editor-progress-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; background: var(--surface-soft, #f5f7fa); border: 1px solid var(--line, #dde2ea); color: var(--ink, #242b3d); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
 .compact-action { padding: 5px 10px; font-size: 12px; align-self: flex-start; }
-.segment-row-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.segment-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 10px; }
 .segment-locate-button { color: var(--muted, #606b80); font-size: 11.5px; padding: 3px 8px; }
 </style>

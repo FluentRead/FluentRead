@@ -11,6 +11,7 @@ import selfHelpText from './self-help/zh-TW.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {readingMemoryMessages} from './readingMemory';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -621,6 +622,7 @@ export const zhTWMessages = {
     ...privacyProtectionTraditionalChineseMessages,
     ...selectionDictionaryMessages['zh-TW'],
     ...dictionaryWorkspaceMessages['zh-TW'],
+    ...readingMemoryMessages['zh-TW'],
     ...modelThinkingMessages['zh-TW'],
     ...videoSubtitleShortcutMessages['zh-TW'],
     ...sectionTranslationRulesTraditionalChineseMessages,

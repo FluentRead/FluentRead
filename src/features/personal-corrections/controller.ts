@@ -7,10 +7,12 @@
 import {shallowReactive} from 'vue';
 import type {CorrectionQuery, PersonalCorrectionRecord, PersonalCorrectionState} from '@/src/core/personal-corrections/public';
 import {personalCorrections} from '@/src/services/personal-corrections/public';
+import {canPromoteToGlossary, promoteTermToGlossary} from '@/src/services/reading-memory/public';
 import type {PersonalCorrectionPair, PersonalCorrectionUiPorts} from './types';
 
 export function createPersonalCorrectionController(ports: PersonalCorrectionUiPorts, isActive: () => boolean) {
   const service = ports.service ?? personalCorrections;
+  const promoteGlossary = ports.promoteGlossary ?? promoteTermToGlossary;
   const state = shallowReactive({
     candidate: null as PersonalCorrectionPair | null, pair: null as PersonalCorrectionPair | null,
     open: false, managing: false, busy: false, loading: false, error: '', notice: '',
@@ -145,8 +147,28 @@ export function createPersonalCorrectionController(ports: PersonalCorrectionUiPo
       await load();
     });
   }
+  function canPromote(source = state.source, target = state.draft): boolean {
+    return canPromoteToGlossary(source, target);
+  }
+  async function promoteToGlossary(
+    source = state.source,
+    target = state.draft,
+    sourceLanguage = state.sourceLanguage,
+    targetLanguage = state.targetLanguage,
+  ): Promise<void> {
+    if (!canPromoteToGlossary(source, target)) return;
+    await mutate(async () => {
+      const plan = await promoteGlossary({source, target, sourceLanguage, targetLanguage, surface: 'web'});
+      if (!isActive()) return;
+      if (!plan.ok) {
+        state.error = plan.reason === 'limit-exceeded' ? '术语库容量已满，请先清理后再加入。' : '无法加入术语库。';
+        return;
+      }
+      state.notice = '已加入术语库，将在网页、文档和视频中生效';
+    });
+  }
   return {state, open, close, setDraft, setScope, preview, save, undo, remove, edit, suggest, createProject,
-    activateProject,
+    activateProject, canPromote, promoteToGlossary,
     dispose() {readGeneration += 1; state.open = false; state.candidate = null;},
   };
 }

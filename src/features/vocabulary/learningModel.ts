@@ -15,6 +15,7 @@ import {
   type VocabularyScheduledReviewRating,
   type VocabularyListOptions,
   type VocabularyExportOptions,
+  type VocabularyDocumentSource,
   type VocabularyVideoSource,
 } from './protocol';
 export {VOCABULARY_BOOK_MESSAGE, VOCABULARY_BOOK_CHANGED_MESSAGE};
@@ -27,6 +28,7 @@ export type {
   VocabularyBookErrorCode,
   VocabularyBookResponse,
   VocabularyBookChangedMessage,
+  VocabularyDocumentSource,
   VocabularyVideoSource,
 } from './protocol';
 
@@ -144,6 +146,7 @@ export interface VocabularyContext {
   pageTitle?: string;
   capturedAt: number;
   video?: VocabularyVideoSource;
+  document?: VocabularyDocumentSource;
 }
 
 export interface VocabularyEntry {
@@ -334,6 +337,7 @@ export interface VocabularyExportContext {
   sourceUrl?: string;
   pageTitle?: string;
   video?: VocabularyVideoSource;
+  document?: VocabularyDocumentSource;
 }
 
 export type VocabularyExportEntry = Omit<VocabularyEntry, 'contexts'> & {

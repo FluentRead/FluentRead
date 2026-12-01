@@ -155,4 +155,133 @@ describe('reencounter content ownership and selective reads', () => {
     task.callbacks().changed([hit()]); await flush(); task.callbacks().changed([hit()]); await flush();
     expect(mocks.shadow).toHaveBeenCalledTimes(2); expect(mocks.ui.remove).toHaveBeenCalledTimes(2);
   });
+
+  it('supports explicit inline SRS review and new-sentence saving with strict incognito and generation guards', async () => {
+    (mocks.config as {to?: string}).to = 'zh-Hans';
+    vi.stubGlobal('document', {title: 'Reading Essay'});
+    vi.stubGlobal('location', {href: 'https://user:pass@example.com/article?secret=1#top'});
+    const updatedEntry = {
+      id: 'art', identityKey: 'en\u0000art', sourceLanguage: 'en', term: 'art', normalizedTerm: 'art',
+      translations: {'zh-Hans': {text: '艺术', updatedAt: 200}}, phonetic: '', partOfSpeech: '',
+      contexts: [{text: 'Art matters.', pageTitle: 'Reading Essay', capturedAt: 200}],
+      createdAt: 100, updatedAt: 200, lastSeenAt: 200, encounterCount: 2,
+      masteryLevel: 3, status: 'familiar', nextReviewAt: Date.now() + 86_400_000,
+      lastReviewedAt: 200, reviewCount: 2, lapseCount: 0, schemaVersion: 1,
+    };
+    const task = mount(); await flush();
+    const occurrence = hit();
+    task.callbacks().changed([occurrence]); await flush();
+    const props = task.props();
+
+    // No-op before opening a card
+    await props.review('good');
+    await props.saveSentence();
+
+    await props.open(occurrence);
+    mocks.send.mockResolvedValueOnce({success: true, data: {entry: updatedEntry}});
+    await props.review('good');
+    expect(mocks.send).toHaveBeenLastCalledWith(expect.objectContaining({action: 'review', entryId: 'art', rating: 'good'}));
+    expect(props.state.saved.masteryLevel).toBe(3);
+    expect(props.state.actionNotice).toBe('readingMemory.reencounterReviewed');
+
+    mocks.send.mockResolvedValueOnce({success: true, data: {entry: {...updatedEntry, status: 'mastered', masteryLevel: 5}}});
+    await props.review('manual-mastered');
+    expect(mocks.send).toHaveBeenLastCalledWith(expect.objectContaining({action: 'setMastery', entryId: 'art'}));
+    expect(props.state.saved.status).toBe('mastered');
+
+    // Review errors (Error + non-Error) and stale generation guard
+    mocks.send.mockRejectedValueOnce(new Error('review failed'));
+    await props.review('again');
+    expect(props.state.actionError).toBe('review failed');
+    mocks.send.mockRejectedValueOnce('raw-failure');
+    await props.review('again');
+    expect(props.state.actionError).toBe('readingMemory.reencounterReviewFailed');
+
+    // Review returning no entry keeps existing saved snapshot; stale rejection after close is ignored
+    mocks.send.mockResolvedValueOnce({success: true, data: {}});
+    await props.review('good');
+    expect(props.state.actionNotice).toBe('readingMemory.reencounterReviewed');
+    const pendingReviewFail = deferred<unknown>();
+    mocks.send.mockReturnValueOnce(pendingReviewFail.promise);
+    const revFailPromise = props.review('again');
+    props.close();
+    pendingReviewFail.reject(new Error('late review err'));
+    await revFailPromise;
+    expect(props.state.actionError).toBeUndefined();
+    await props.open(occurrence);
+
+    const pendingReview = deferred<unknown>();
+    mocks.send.mockReturnValueOnce(pendingReview.promise);
+    const revPromise = props.review('good');
+    // Broadcast while mutating must not close the active card
+    mocks.add.mock.calls[0][0]({type: 'fluentReadVocabularyBookChanged'});
+    expect(props.state.current).toBe(occurrence);
+    props.close();
+    pendingReview.resolve({success: true, data: {entry: updatedEntry}});
+    await revPromise;
+    expect(props.state.saved).toBeNull();
+
+    // Save new sentence with sanitized http/https URL, then non-http and invalid URL
+    await props.open(occurrence);
+    mocks.send.mockResolvedValueOnce({success: true, data: updatedEntry});
+    await props.saveSentence();
+    expect(mocks.send).toHaveBeenLastCalledWith(expect.objectContaining({
+      action: 'upsert',
+      input: expect.objectContaining({
+        term: 'art',
+        context: expect.objectContaining({
+          text: 'Art matters.',
+          sourceUrl: 'https://example.com/article',
+          pageTitle: 'Reading Essay',
+        }),
+      }),
+    }));
+    expect(props.state.actionNotice).toBe('readingMemory.reencounterSentenceSaved');
+
+    vi.stubGlobal('location', {href: 'chrome-extension://id/page.html'});
+    mocks.send.mockResolvedValueOnce({success: true, data: updatedEntry});
+    await props.saveSentence();
+    expect(mocks.send.mock.calls.at(-1)![0].input.context.sourceUrl).toBeUndefined();
+
+    vi.stubGlobal('location', {href: 'not a valid url'});
+    mocks.send.mockRejectedValueOnce(new Error('save failed'));
+    await props.saveSentence();
+    expect(props.state.actionError).toBe('save failed');
+
+    mocks.send.mockRejectedValueOnce('raw-save-fail');
+    await props.saveSentence();
+    expect(props.state.actionError).toBe('readingMemory.reencounterSaveFailed');
+
+    // Save returning empty data keeps existing snapshot; stale rejection after close is ignored
+    mocks.send.mockResolvedValueOnce({success: true, data: undefined});
+    await props.saveSentence();
+    expect(props.state.actionNotice).toBe('readingMemory.reencounterSentenceSaved');
+    const pendingSaveFail = deferred<unknown>();
+    mocks.send.mockReturnValueOnce(pendingSaveFail.promise);
+    const saveFailPromise = props.saveSentence();
+    props.close();
+    pendingSaveFail.reject(new Error('late save err'));
+    await saveFailPromise;
+    await props.open(occurrence);
+
+    // Stale generation on saveSentence & empty sentence no-op & incognito guard
+    const pendingSave = deferred<unknown>();
+    mocks.send.mockReturnValueOnce(pendingSave.promise);
+    const savePromise = props.saveSentence();
+    props.close();
+    pendingSave.resolve({success: true, data: updatedEntry});
+    await savePromise;
+
+    await props.open({...occurrence, sentence: '   '});
+    const callsBeforeEmpty = mocks.send.mock.calls.length;
+    await props.saveSentence();
+    expect(mocks.send).toHaveBeenCalledTimes(callsBeforeEmpty);
+
+    await props.open(occurrence);
+    mocks.extension.inIncognitoContext = true;
+    const callsBeforeIncognito = mocks.send.mock.calls.length;
+    await props.review('good');
+    await props.saveSentence();
+    expect(mocks.send).toHaveBeenCalledTimes(callsBeforeIncognito);
+  });
 });

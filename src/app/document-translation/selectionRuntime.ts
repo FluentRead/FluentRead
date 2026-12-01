@@ -13,6 +13,7 @@ import {summarizeSelectionContext} from '@/src/features/selection-translation/co
 import {sentenceAroundSelection} from '@/src/features/reading-assistant/selectionContext';
 import type {ReadingSelection} from '@/src/features/reading-assistant/public';
 import type {MaterialSelection} from '@/src/features/vocabulary/material/protocol';
+import type {VocabularyDocumentSource} from '@/src/features/vocabulary/protocol';
 
 export const PDF_SOURCE_TEXT_SELECTOR = '[data-fluentread-pdf-text]';
 const PDF_MATERIAL_TEXT_SELECTOR = `${PDF_SOURCE_TEXT_SELECTOR},.pdf-reading-paragraph[data-pdf-segment-index],.pdf-translation-text`;
@@ -21,7 +22,7 @@ const selectionExcluded = (translated: boolean) => translated ? EXCLUDED_SOURCE.
 export const PDF_SELECTION_RANGE_CHANGE = 'fluentread-pdf-selection-range-change';
 const EXCLUDED_SOURCE = 'input,textarea,select,button,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[data-fluentread-pdf-translation],[data-notranslate="true"],[hidden],[inert],[aria-hidden="true"]';
 
-interface PdfSelectionContext {text: string; title: string; sourceUrl: string;}
+interface PdfSelectionContext {text: string; title: string; sourceUrl: string; document?: VocabularyDocumentSource;}
 interface PdfSelectionAdapter {
     acceptsRange(range: Range): boolean;
     extractText(range: Range, nativeText: string): string;
@@ -193,7 +194,23 @@ function sourceContext(range: Range, text: string, limit: number, root: HTMLElem
     }
     const pageText = limit > 0 && source
         ? normalizePdfSelectionText(source.getAttribute('data-fluentread-pdf-page-text') || source.innerText || source.textContent || '').slice(0, 32_000) : '';
-    return {title, sourceUrl, text: summarizeSelectionContext(pageText, text, Math.min(4000, Math.max(0, limit)))};
+    const fingerprint = (source?.closest('[data-fluentread-material-fingerprint]')?.getAttribute('data-fluentread-material-fingerprint')
+        || source?.closest('[data-fluentread-pdf-document-id]')?.getAttribute('data-fluentread-pdf-document-id')
+        || '').trim().slice(0, 256);
+    const rawPage = source?.closest('[data-page-number]')?.getAttribute('data-page-number')
+        || source?.closest('[data-fluentread-material-page]')?.getAttribute('data-fluentread-material-page');
+    const parsedPage = rawPage ? Number(rawPage) : NaN;
+    const page = Number.isSafeInteger(parsedPage) && parsedPage >= 1 && parsedPage <= 1_000_000 ? parsedPage : undefined;
+    const section = source?.closest('[data-fluentread-material-section]')?.getAttribute('data-fluentread-material-section')?.trim().slice(0, 240) || undefined;
+    const documentProvenance: VocabularyDocumentSource | undefined = fingerprint
+        ? {fingerprint, ...(page !== undefined ? {page} : {}), ...(section ? {section} : {})}
+        : undefined;
+    return {
+        title,
+        sourceUrl,
+        text: summarizeSelectionContext(pageText, text, Math.min(4000, Math.max(0, limit))),
+        ...(documentProvenance ? {document: documentProvenance} : {}),
+    };
 }
 
 export function createPdfSelectionAdapter(root: HTMLElement, captureMaterial?: DocumentSelectionRuntimeOptions['captureMaterial'], markSelection?: DocumentSelectionRuntimeOptions['markSelection']): PdfSelectionAdapter {

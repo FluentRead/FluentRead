@@ -80,6 +80,8 @@
                 <button type="button" :disabled="actionBusy || loading" @click="closeMoreMenuAndFocus(); importInput?.click()">导入收藏</button>
                 <button type="button" :disabled="actionBusy || loading || !filteredEntries.length" @click="closeMoreMenuAndFocus(); exportCollection()">导出当前列表</button>
                 <button type="button" :disabled="actionBusy || !entries.length" @click="exportAnki">导出到 Anki</button>
+                <button type="button" :disabled="actionBusy || !entries.length" data-testid="export-anki-cloze" @click="exportAnkiCloze">{{ t('readingMemory.exportAnkiCloze') }}</button>
+                <button type="button" :disabled="actionBusy || !entries.length" data-testid="export-obsidian" @click="exportObsidian">{{ t('readingMemory.exportObsidian') }}</button>
                 <button type="button" :disabled="loading" @click="closeMoreMenuAndFocus(); loadEntries(); loadUndoTickets()">{{ loading ? '读取中…' : '刷新列表' }}</button>
                 <button type="button" class="danger" :disabled="actionBusy || (entries.length === 0 && undoTickets.length === 0)" @click="clearVocabulary">{{ t('learning.collection.clear') }}</button>
               </div>
@@ -167,6 +169,8 @@ import {downloadTextFile as downloadFile} from '@/src/shared/dom/downloadTextFil
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import UiIcon from '@/src/ui/components/UiIcon.vue'
 import {confirmExport} from '@/src/ui/confirmExport';
+import {buildEnhancedAnkiTsv, buildObsidianMarkdownBundle} from '../domain/exporters';
+import {materialExport} from '../materialClient';
 import FeatureEnableCard from '@/src/ui/components/FeatureEnableCard.vue';
 import UiSelect from '@/src/ui/components/UiSelect.vue';
 import {applyInterfaceTheme} from '@/src/ui/interfaceAppearance'
@@ -980,6 +984,90 @@ async function exportAnki(): Promise<void> {
     showToast(`已导出 ${rows.length} 个 Anki 词条`);
   } catch (cause) {
     showToast(cause instanceof Error ? cause.message : 'Anki 导出失败');
+  } finally {
+    if (lifecycle.isActive()) actionBusy.value = false;
+  }
+}
+
+async function exportAnkiCloze(): Promise<void> {
+  if (!lifecycle.isActive() || actionBusy.value) return;
+  actionBusy.value = true;
+  try {
+    const includePrivateContext = await confirmExport({
+      title: t('readingMemory.exportAnkiCloze'),
+      description: t('readingMemory.exportPrivacyDescription'),
+      option: t('settings.backup.includeContext'),
+      cancel: t('common.cancel'),
+    });
+    if (!lifecycle.isActive() || includePrivateContext === null) return;
+    await closeMoreMenuAndFocus();
+    if (!lifecycle.isActive()) return;
+    const data = await requestVocabulary<VocabularyBookExport>({
+      type: VOCABULARY_BOOK_MESSAGE,
+      action: 'exportData',
+      options: {includePrivateContext},
+    });
+    if (!lifecycle.isActive()) return;
+    const ids = new Set(filteredEntries.value.map(entry => entry.id));
+    const body = buildEnhancedAnkiTsv(data.entries as unknown as VocabularyEntry[], {
+      mode: 'cloze',
+      includePrivateContext,
+      entryIds: ids.size ? ids : undefined,
+      targetLanguage: runtimeConfig.to,
+    });
+    downloadFile(
+      `fluentread-anki-cloze-${new Date().toISOString().slice(0, 10)}.tsv`,
+      `\uFEFF${body}`,
+      'text/tab-separated-values;charset=utf-8',
+    );
+    showToast(t('readingMemory.exportedCount', {count: ids.size || data.entries.length}));
+  } catch (cause) {
+    showToast(cause instanceof Error ? cause.message : t('readingMemory.exportFailed'));
+  } finally {
+    if (lifecycle.isActive()) actionBusy.value = false;
+  }
+}
+
+async function exportObsidian(): Promise<void> {
+  if (!lifecycle.isActive() || actionBusy.value) return;
+  actionBusy.value = true;
+  try {
+    const includePrivateContext = await confirmExport({
+      title: t('readingMemory.exportObsidian'),
+      description: t('readingMemory.exportPrivacyDescription'),
+      option: t('settings.backup.includeContext'),
+      cancel: t('common.cancel'),
+    });
+    if (!lifecycle.isActive() || includePrivateContext === null) return;
+    await closeMoreMenuAndFocus();
+    if (!lifecycle.isActive()) return;
+    const [data, materialBackup] = await Promise.all([
+      requestVocabulary<VocabularyBookExport>({
+        type: VOCABULARY_BOOK_MESSAGE,
+        action: 'exportData',
+        options: {includePrivateContext},
+      }),
+      includePrivateContext ? materialExport().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (!lifecycle.isActive()) return;
+    const ids = new Set(filteredEntries.value.map(entry => entry.id));
+    const bundle = buildObsidianMarkdownBundle(
+      data.entries as unknown as VocabularyEntry[],
+      materialBackup?.materials ?? [],
+      {
+        includePrivateContext,
+        entryIds: ids.size ? ids : undefined,
+        targetLanguage: runtimeConfig.to,
+      },
+    );
+    downloadFile(
+      `fluentread-obsidian-${new Date().toISOString().slice(0, 10)}.md`,
+      bundle.markdown,
+      'text/markdown;charset=utf-8',
+    );
+    showToast(t('readingMemory.exportedCount', {count: bundle.count}));
+  } catch (cause) {
+    showToast(cause instanceof Error ? cause.message : t('readingMemory.exportFailed'));
   } finally {
     if (lifecycle.isActive()) actionBusy.value = false;
   }

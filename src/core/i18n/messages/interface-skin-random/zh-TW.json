@@ -1,0 +1,20 @@
+{
+  "messages": {
+    "settings.interface.skinRandom.modeLabel": "皮膚切換方式",
+    "settings.interface.skinRandom.fixed": "固定皮膚",
+    "settings.interface.skinRandom.daily": "每日隨機",
+    "settings.interface.skinRandom.each": "每次隨機",
+    "settings.interface.skinRandom.dailyHint": "每日零點自動切換一款不重複的皮膚 · 今日：{skin}",
+    "settings.interface.skinRandom.eachHint": "每次開啟彈出視窗隨機換一款皮膚，連續開啟不重複",
+    "settings.interface.skinRandom.rerollPreview": "換一款預覽",
+    "settings.interface.skinRandom.dailyBadge": "今日隨機",
+    "settings.interface.skinRandom.eachBadge": "每次隨機",
+    "settings.interface.skinRandom.modeAppliedAnnouncement": "皮膚切換方式已設為：{mode}"
+  },
+  "legacy": {
+    "皮肤切换方式": "皮膚切換方式",
+    "固定皮肤": "固定皮膚",
+    "每日随机": "每日隨機",
+    "每次随机": "每次隨機"
+  }
+}

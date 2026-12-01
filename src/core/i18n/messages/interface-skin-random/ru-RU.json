@@ -1,0 +1,20 @@
+{
+  "messages": {
+    "settings.interface.skinRandom.modeLabel": "Режим выбора темы",
+    "settings.interface.skinRandom.fixed": "Фиксированная",
+    "settings.interface.skinRandom.daily": "Случайно каждый день",
+    "settings.interface.skinRandom.each": "Случайно при открытии",
+    "settings.interface.skinRandom.dailyHint": "Меняет тему каждый день без повторов · Сегодня: {skin}",
+    "settings.interface.skinRandom.eachHint": "Выбирает новую тему при каждом открытии окна без повторов подряд",
+    "settings.interface.skinRandom.rerollPreview": "Показать другую",
+    "settings.interface.skinRandom.dailyBadge": "Тема дня",
+    "settings.interface.skinRandom.eachBadge": "Случайно",
+    "settings.interface.skinRandom.modeAppliedAnnouncement": "Режим выбора темы: {mode}"
+  },
+  "legacy": {
+    "皮肤切换方式": "Режим выбора темы",
+    "固定皮肤": "Фиксированная",
+    "每日随机": "Случайно каждый день",
+    "每次随机": "Случайно при открытии"
+  }
+}

@@ -627,8 +627,28 @@ describe('Google 所有入口共享限流与恢复', () => {
         expect(failure).toMatchObject({statusCode: 429, retryAfterMs: 1000});
         expect(fetchMock).toHaveBeenCalledOnce();
         fetchMock.mockClear();
-        await expect(flush(api.translateGoogleTexts(['No budget'], 'en', 'zh', undefined, 0))).rejects.toThrow('请求超时');
+        const immediateZero = api.translateGoogleTexts(['No budget'], 'en', 'zh', undefined, 0);
+        expect(vi.getTimerCount()).toBe(0);
+        await expect(immediateZero).rejects.toThrow('请求超时');
+        const immediateNegative = api.translateGoogleTexts(['Negative budget'], 'en', 'zh', undefined, -10);
+        expect(vi.getTimerCount()).toBe(0);
+        await expect(immediateNegative).rejects.toThrow('请求超时');
+        const abortedController = new AbortController();
+        abortedController.abort();
+        await expect(api.translateGoogleTexts(['Aborted zero'], 'en', 'zh', abortedController.signal, 0)).rejects.toMatchObject({name: 'AbortError'});
         expect(fetchMock).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0);
+    });
+    it('允许显式超时预算超过默认 8 秒（上限至免费池总超时），未传时仍默认 8 秒', async () => {
+        fetchMock
+            .mockResolvedValueOnce(response('', 429, {'Retry-After': '9'}))
+            .mockResolvedValueOnce(response([['十二秒预算译文']]));
+        await expect(flush(api.translateGoogleTexts(['Extended budget'], 'en', 'zh', undefined, 12_000))).resolves.toEqual(['十二秒预算译文']);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        fetchMock.mockReset();
+        fetchMock.mockResolvedValue(response('', 429, {'Retry-After': '9'}));
+        await expect(flush(api.translateGoogleTexts(['Default 8s budget'], 'en', 'zh'))).rejects.toMatchObject({statusCode: 429, retryAfterMs: 9_000});
+        expect(fetchMock).toHaveBeenCalledOnce();
     });
     it('退避等待中取消立即回收队列，不产生恢复 fetch，也不遗留 timer/listener', async () => {
         fetchMock.mockResolvedValue(response('', 429, {'Retry-After': '1'}));
@@ -953,6 +973,19 @@ describe('Google owner-local native array transport', () => {
         expect(hosts()).toEqual([HTML, LIST]);
         expect(fetchMock.mock.calls.map(call => requestData(...call).texts.length)).toEqual([2, 2]);
         expect(new URLSearchParams(String(fetchMock.mock.calls[1]![1]!.body)).getAll('q')).toEqual(['First prose', 'Second prose']);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('honors an explicit requestTimeoutMs budget on owner-local batches', async () => {
+        fetchMock.mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+            init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), {once: true});
+        }));
+        const pending = api.translateGoogleOwnerTexts(['First prose'], 'en', 'zh-Hans', new AbortController().signal, undefined, 600).catch(error => error);
+        await vi.advanceTimersByTimeAsync(600);
+        const error = await pending;
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toContain('请求超时（0.6 秒）');
+        expect(fetchMock).toHaveBeenCalledOnce();
         expect(vi.getTimerCount()).toBe(0);
     });
 });

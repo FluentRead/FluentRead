@@ -1,8 +1,8 @@
 /**
  * @file src/core/config/interfaceAppearance.ts
- * 文件职责：集中定义 FluentRead 扩展 Popup 专属的 16 套风格化皮肤（4 大材质/美学系列 × 4 款）与界面字体元数据、分组顺序、旧皮肤统一回退默认逻辑及微缩预览色板。
- * 主要内容：提供 interfaceSkinGroups、interfaceSkinOptions、interfaceFontOptions 等只读注册表，纯 JSON 字面量以兼容油猴 AST 压缩插件；所有已退役或未知皮肤 ID 统一兜底回退到 'default'。
- * 模块边界：不操作 DOM、不读取浏览器存储或拉取外部字体；DOM 属性挂载与预览隔离由 src/ui/interfaceAppearance.ts 负责，皮肤仅作用于 Popup 与设置页局部预览容器。
+ * 文件职责：集中定义 FluentRead 扩展 Popup 专属的 16 套风格化皮肤（4 大材质/美学系列 × 4 款）、皮肤切换方式（固定/每日随机/每次随机）与界面字体元数据、分组顺序、旧皮肤统一回退默认逻辑及微缩预览色板。
+ * 主要内容：提供 interfaceSkinGroups、interfaceSkinOptions、INTERFACE_SKIN_MODES、interfaceFontOptions 等只读注册表，纯 JSON 字面量以兼容油猴 AST 压缩插件；所有已退役或未知皮肤 ID 统一兜底回退到 'default'，未知切换方式回退到 'fixed'。
+ * 模块边界：不操作 DOM、不读取浏览器存储或拉取外部字体；随机排程算法由 interfaceSkinRandom.ts 提供，DOM 属性挂载与预览隔离由 src/ui/interfaceAppearance.ts 负责，皮肤仅作用于 Popup 与设置页局部预览容器。
  */
 
 export const interfaceSkinGroups = [
@@ -968,6 +968,10 @@ const interfaceFontByValue = new Map<string, InterfaceFontOption>(
 export type InterfaceSkin = typeof interfaceSkinOptions[number]['value']
 export type InterfaceSkinOption = typeof interfaceSkinOptions[number]
 
+export const INTERFACE_SKIN_MODES = ['fixed', 'random-daily', 'random-each'] as const
+export type InterfaceSkinMode = typeof INTERFACE_SKIN_MODES[number]
+export const DEFAULT_INTERFACE_SKIN_MODE: InterfaceSkinMode = 'fixed'
+
 const interfaceSkinByValue = new Map<string, InterfaceSkinOption>(
   interfaceSkinOptions.map((item) => [item.value, item]),
 )
@@ -1116,6 +1120,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** 规范化界面皮肤值；所有旧版已退役皮肤与未知值统一安全兜底回退到默认皮肤 `'default'`。 */
 export function normalizeInterfaceSkin(value: unknown): InterfaceSkin {
   return getInterfaceSkinOption(value).value
+}
+
+/** 规范化界面皮肤切换方式；未知值稳定兜底回退到固定皮肤 `'fixed'`。 */
+export function normalizeInterfaceSkinMode(value: unknown): InterfaceSkinMode {
+  return value === 'random-daily' || value === 'random-each' ? value : DEFAULT_INTERFACE_SKIN_MODE
 }
 
 /** 只接受内置字体栈，未知值稳定回到默认系统字体。 */

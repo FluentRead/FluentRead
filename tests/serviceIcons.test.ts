@@ -46,11 +46,11 @@ describe('local service SVG icons', () => {
     }
   })
 
-  it('reuses the Doubao brand for the free web node without a network fallback', async () => {
-    const html = await render('doubaoWeb')
-    expect(html).toContain('data-service="doubaoWeb"')
+  it('reuses the OpenAI brand for chatgptPlan without a network fallback', async () => {
+    const html = await render('chatgptPlan')
+    expect(html).toContain('data-service="chatgptPlan"')
     expect(html).toContain('data-brand-icon')
-    expect(html.match(/<path\b/gu)?.length).toBe(paths.doubao.length)
+    expect(html.match(/<path\b/gu)?.length).toBe(paths.openai.length)
     expect(html).not.toContain('data-service-icon-fallback')
     expect(html).not.toMatch(/<(?:img|image)\b|https?:\/\//u)
   })
@@ -88,9 +88,9 @@ describe('ordinary service brand accessor and ordered SVG attributes', () => {
       }
     }
   })
-  it('preserves the existing Doubao alias and unknown, inherited and custom geometry without exposing a brand', async () => {
-    expect(pathAttributes(await render('doubaoWeb'))).toEqual(pathAttributes(await render('doubao')))
-    expect(getServiceBrandIcon('doubaoWeb')).toBeUndefined()
+  it('preserves the existing ChatGPT Plan alias and unknown, inherited and custom geometry without exposing a brand', async () => {
+    expect(pathAttributes(await render('chatgptPlan'))).toEqual(pathAttributes(await render('openai')))
+    expect(getServiceBrandIcon('chatgptPlan')).toBeUndefined()
     for (const service of ['unknown', 'constructor', '__proto__', 'toString', 'custom:work']) {
       expect(getServiceBrandIcon(service), service).toBeUndefined()
       const html = await render(service), {document} = parseHTML(html)

@@ -152,7 +152,7 @@ function fixture(nativeText?: string, platform: 'x' | 'youtube' | 'html-audio' |
   const bounds = {left: 20, top: 20, width: 640, height: 360, right: 660, bottom: 380, x: 20, y: 20, toJSON: () => ({})};
   // linkedom 无布局引擎；标准媒体属性由 fixture 提供，产品选择/渲染仍使用实际实现。
   defineBrowserPort(window.HTMLElement.prototype, 'getBoundingClientRect', {configurable: true, value: () => bounds});
-  defineBrowserPort(window, 'location', {configurable: true, value: new URL(platform === 'youtube' ? 'https://www.youtube.com/watch?v=cue-proof' : platform.startsWith('html-') ? 'https://podcast.example/episode' : 'https://x.com/example/status/100')});
+  defineBrowserPort(window, 'location', {configurable: true, value: new URL(platform === 'youtube' ? 'https://www.youtube.com/watch?v=cue-proof' : platform.startsWith('html-') ? 'https://www.coursera.org/learn/python/lecture/Ab12/intro' : 'https://x.com/example/status/100')});
   defineBrowserPort(window, 'innerWidth', {configurable: true, value: 1280});
   defineBrowserPort(window, 'innerHeight', {configurable: true, value: 900});
   defineBrowserPort(Object.getPrototypeOf(document.createElement('div').style), 'getPropertyPriority', {configurable: true, value: () => ''});
@@ -2478,6 +2478,16 @@ describe('standard HTML media through the public subtitle mount', () => {
     expect(f.document.querySelector('.fluent-read-html-media-host')).toBeNull();
     expect(ports.subscribers.size).toBe(1);
     expect(ports.watchProgress).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it('does not mount video subtitle icon embeds on non-allowlisted generic HTML media sites', async () => {
+    const f = fixture('Generic site caption.', 'html-video');
+    defineBrowserPort(f.window, 'location', {configurable: true, value: new URL('https://podcast.example/episode')});
+    const dispose = f.start();
+    await vi.advanceTimersByTimeAsync(80);
+    expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();
+    expect(f.document.querySelector('.fluent-read-html-media-host')).toBeNull();
     dispose();
   });
 

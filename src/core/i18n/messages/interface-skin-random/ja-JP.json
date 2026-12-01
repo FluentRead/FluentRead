@@ -1,0 +1,20 @@
+{
+  "messages": {
+    "settings.interface.skinRandom.modeLabel": "スキンの切り替え方法",
+    "settings.interface.skinRandom.fixed": "固定スキン",
+    "settings.interface.skinRandom.daily": "毎日ランダム",
+    "settings.interface.skinRandom.each": "開くたびにランダム",
+    "settings.interface.skinRandom.dailyHint": "毎日 0 時に重複しないスキンへ自動切替 · 今日：{skin}",
+    "settings.interface.skinRandom.eachHint": "ポップアップを開くたびに連続重複なしでスキンをランダム切替します",
+    "settings.interface.skinRandom.rerollPreview": "別のスキンをプレビュー",
+    "settings.interface.skinRandom.dailyBadge": "今日のランダム",
+    "settings.interface.skinRandom.eachBadge": "毎回ランダム",
+    "settings.interface.skinRandom.modeAppliedAnnouncement": "スキンの切り替え方法を「{mode}」に設定しました"
+  },
+  "legacy": {
+    "皮肤切换方式": "スキンの切り替え方法",
+    "固定皮肤": "固定スキン",
+    "每日随机": "毎日ランダム",
+    "每次随机": "開くたびにランダム"
+  }
+}

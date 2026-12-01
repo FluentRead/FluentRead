@@ -3,7 +3,7 @@
  协作入口：向已绑定标签页的弹窗公开 PDF 协作开关，回到阅读视图后复验文件身份，拒绝旧文件与卸载后的请求。
  PDF 批注：原文重排与标准 PDF 注释由阅读器呈现；本组合根把批注变更归入当前文件修订，沿用历史保存、冲突检测和隐私窗口边界，不另建存储。
  服务启用：关闭的服务不进入候选，保留独立选择并提示重新启用，翻译动作沿现有可用性检查阻止发送。
- 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
+ 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，设置变更提示支持按文档独立关闭而不改变待应用设置状态，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
  主要内容：相同译文保留原文且不重复展示；文档打开后以紧凑工具栏承载返回首页、文件名、状态、阅读方式、页码缩放、翻译服务与目标语言、翻译与下载，窄窗口用翻译设置弹窗，移动端侧栏采用抽屉覆盖层保留正文高度；富文本（HTML/Markdown/纯文本/ePub）提供共享阅读外观栏（双栏/上下对照、五套阅读配色、字体切换）与基于 data-segment-id 的原位增量补丁、滚动目录高亮追踪，ePub 惰性加载嵌套目录、章节内嵌图片与净化样式表并提供上下章导航与内部链接跳转；CSV/TSV 提供二维电子表格网格（固定表头/行号、列翻译开关、数值对齐与按行分页）与单元格列表双视图；DOCX 渲染行内粗斜下划线/删除线/代码/超链接、H1-H6 标题层级、列表缩进、不拆表分页与暗色页面；JSON 提供命名空间侧栏目录、占位符高亮分组表格与可折叠语法树；字幕修复 LRC 单时间戳显示、支持 LRC 歌曲元信息、时长与说话人/样式徽章、安全富文本行内样式、叠排/表格双视图与长字幕时间轴目录；阅读与校订器支持双向段落跳转；批量提交译文与懒刷新本地历史减少重排与 IndexedDB 开销；导入、OCR、导出与 PDF 资源均具独立取消所有权与卸载清理。
  OCR 续译：逐页保存识别检查点，暂停或失败后只补剩余扫描页；空结果保留重试入口且不计为全文完成。混合 PDF 按原页和块身份迁移已有译文与人工确认；新增段落继续翻译，明确确认重译后才清空校订。PDF 提取文字含异常控制字符时只提示核对原文，不改写原文或译文；扫描页数字脚标未确认时提供定位原页的核对入口，切换文件后不执行迟到定位。
  原文校订：扫描段落对照原图逐行修改，只使改变的译文失效，旧原文和译文进入既有修订列表；显式重新识别当前页跳过 OCR 缓存，保留唯一同框人工校订与未改页，取消或切换任务拒绝迟到提交。
@@ -306,7 +306,19 @@
             <details :key="retryNotice" class="recovery-details"><summary>{{ t('document.translationRecovery.details') }}</summary><p class="recovery-error-detail" data-i18n-ignore>{{ retryNotice }}</p></details>
           </div>
           <p v-else-if="errorMessage" class="notice error task-notice" role="alert">{{ errorMessage }}</p>
-          <p v-else-if="settingsChanged && !pendingGlossaryRetranslation" class="notice warning task-notice" role="status">设置已更改。现有译文保留，按新设置翻译会从头开始。</p>
+          <p v-else-if="settingsChangedNoticeVisible" class="notice warning task-notice is-dismissible" role="status">
+            <span>设置已更改。现有译文保留，按新设置翻译会从头开始。</span>
+            <button
+              type="button"
+              class="notice-dismiss"
+              data-testid="dismiss-settings-changed-notice"
+              :aria-label="t('common.close')"
+              :title="t('common.close')"
+              @click="dismissSettingsChangedNotice"
+            >
+              <UiIcon name="close" :size="12" />
+            </button>
+          </p>
           <button v-if="pendingGlossaryRetranslation && !queueBusy" class="ghost-button task-notice" type="button" @click="resumeGlossaryRetranslation">{{ glossaryCopy.retry }}</button>
           <p v-if="glossaryNotice" class="notice task-notice" role="status">{{ glossaryNotice }}</p>
           <details v-if="requestEvidence" class="document-request-evidence" data-testid="document-request-evidence">
@@ -1727,6 +1739,7 @@ function removeDocument(item: DocumentQueueItem, confirmed = false): void {
     return;
   }
   releaseDocumentPreview(item.document);
+  clearDismissedSettingsChanged(item.id);
   documentQueue.value = documentQueue.value.filter(entry => entry.id !== item.id);
   if (item.id === activeDocumentId.value) {
     const next = documentQueue.value.find(entry => entry.document);
@@ -1954,6 +1967,33 @@ function compatibleTranslationSettings(previous: string, current: string): boole
     && (before.service !== after.service || before.compositeConnection === after.compositeConnection);
 }
 const settingsChanged = computed(() => Boolean(taskFingerprint.value && !compatibleTranslationSettings(taskFingerprint.value, currentFingerprint.value)));
+const dismissedSettingsChanged = reactive<Record<number, string>>({});
+const settingsChangedNoticeKey = computed(() => `${taskFingerprint.value}|${currentFingerprint.value}`);
+const settingsChangedNoticeVisible = computed(() => Boolean(
+  settingsChanged.value
+  && !pendingGlossaryRetranslation.value
+  && dismissedSettingsChanged[activeDocumentId.value ?? -1] !== settingsChangedNoticeKey.value,
+));
+function dismissSettingsChangedNotice(): void {
+  dismissedSettingsChanged[activeDocumentId.value ?? -1] = settingsChangedNoticeKey.value;
+}
+function clearDismissedSettingsChanged(documentId?: number): void {
+  if (documentId === undefined) {
+    for (const key of Object.keys(dismissedSettingsChanged)) delete dismissedSettingsChanged[Number(key)];
+    return;
+  }
+  delete dismissedSettingsChanged[documentId];
+}
+watch([settingsChanged, activeDocumentId], ([changed, documentId]) => {
+  if (!changed) clearDismissedSettingsChanged(documentId ?? -1);
+}, {flush: 'sync'});
+watch(currentFingerprint, fingerprint => {
+  for (const item of documentQueue.value) {
+    if (!item.fingerprint || compatibleTranslationSettings(item.fingerprint, fingerprint)) {
+      clearDismissedSettingsChanged(item.id);
+    }
+  }
+}, {flush: 'sync'});
 const pdfOutlineTranslationKey = computed(() => `${activeDocumentId.value ?? ''}|${taskFingerprint.value || currentFingerprint.value}|${pdfOutlineRevision.value}`);
 async function translatePdfOutlineTitles(titles: readonly string[], signal: AbortSignal): Promise<readonly string[]> {
   const document = parsedDocument.value;
@@ -3021,6 +3061,7 @@ function resetDocument(): void {
   batchGeneration += 1;
   batchRunning.value = false;
   documentTasks.clear();
+  clearDismissedSettingsChanged();
   batchNotice.value = '';
   translationRequestId += 1;
   abortController?.abort();

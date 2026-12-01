@@ -108,9 +108,11 @@ export function writingSite(url: string): WritingSite {
     return matchFirstClassWritingSite(url);
 }
 
-/** 仅对真正的一等写作页面路由返回对应平台；其余常规 HTTP/HTTPS 页面回落为通用编辑模式。 */
+/** 仅对真正的一等写作页面路由或按需呼出的 X/Twitter 返回对应平台；其余常规 HTTP/HTTPS 页面回落为通用编辑模式。 */
 export function resolveWritingSite(url: string): WritingSite {
     if (isWritingPage(url)) return matchFirstClassWritingSite(url);
+    const matched = matchFirstClassWritingSite(url);
+    if (matched === 'x') return 'x';
     return isWritingEligibleUrl(url) ? 'generic' : null;
 }
 

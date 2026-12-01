@@ -1,7 +1,10 @@
 import {describe, expect, it, vi} from 'vitest';
 import {normalizeConfig} from '@/src/core/config/model';
-import {prepareAreaVisionRecognition} from '@/src/features/area-translation/services/textTranslation';
-import {getTranslationImageInput, getTranslationProviderConfig, getTranslationRequestControl} from '@/src/services/translation/requestSnapshot';
+import {normalizePrivacyPolicy} from '@/src/core/privacy/policy';
+import {privacyProtectionMessages} from '@/src/core/i18n/messages/privacyProtection';
+import {prepareAreaTextTranslation, prepareAreaVisionRecognition} from '@/src/features/area-translation/services/textTranslation';
+import {createTranslationBroker} from '@/src/services/translation/broker';
+import {getTranslationImageInput, getTranslationProviderConfig, getTranslationRequestControl, isPrivacyImageInputAllowed} from '@/src/services/translation/requestSnapshot';
 
 const selection = {left: 0, top: 0, width: 20, height: 10, viewportWidth: 40, viewportHeight: 20};
 const base = () => normalizeConfig({service: 'openai', areaTranslationService: 'openai', areaTranslationMode: 'standard',
@@ -15,6 +18,8 @@ describe('圈选视觉识别事务', () => {
         const crop = vi.fn(async () => { now = 250; return {image: 'data:image/png;base64,AA==', lines: []}; });
         const translate = vi.fn(async (request: any) => {
             expect(getTranslationImageInput(request)).toBe('data:image/png;base64,AA==');
+            expect(isPrivacyImageInputAllowed(request)).toBe(true);
+            expect(request.context).toBe('');
             expect(request.targetLanguage).toBe('zh-Hans');
             expect(request.serviceOverride).toBe('openai');
             expect(typeof request.modelOverride).toBe('string');
@@ -77,5 +82,84 @@ describe('圈选视觉识别事务', () => {
         if (stage === 'before') controller.abort();
         await expect(prepareAreaVisionRecognition(base(), 'en', '', crop, translate)('image', selection, options(controller.signal))).rejects.toMatchObject({name: 'AbortError'});
         if (stage === 'before') expect(crop).not.toHaveBeenCalled();
+    });
+
+    it('隐私防护拦截模式且宿主页面标题含敏感词时，主动圈选识图仍正常放行且八语文案已明确说明豁免边界', async () => {
+        const source = base();
+        source.privacyProtection = normalizePrivacyPolicy({enabled: true, mode: 'block'});
+        source.privacyProtectionSecretTerms = ['SecretProject'];
+        const provider = vi.fn(async (request: any) => {
+            expect(getTranslationImageInput(request)).toBe('data:image/png;base64,AA==');
+            expect(isPrivacyImageInputAllowed(request)).toBe(true);
+            expect(request.context).toBe('');
+            return 'Recognized sign text';
+        });
+        const broker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => source,
+            providers: {openai: provider},
+            cache: {get: vi.fn(async () => null), set: vi.fn(async () => true), clear: vi.fn(async () => {}), cleanup: vi.fn(async () => {})},
+            serviceTypes: {machine: new Set(), isAI: service => service === 'openai', isAiSdk: () => false, isUseAIContext: service => service === 'openai'},
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://translation.invalid/v1'}), aiSdkTransportProfile: 'test'},
+            promptBuilder: {buildPageSummaryPrompt: text => text, buildPageSummarySystemPrompt: () => ''},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: override => ({sourceLanguage: override?.sourceLanguage ?? source.from, targetLanguage: override?.targetLanguage ?? source.to}),
+            resolveConfiguredModel: (selected, custom) => custom || selected || '',
+            buildTranslationCacheKey: identity => JSON.stringify(identity),
+        });
+        const crop = vi.fn(async () => ({image: 'data:image/png;base64,AA==', lines: []}));
+        const run = prepareAreaVisionRecognition(
+            source,
+            'en',
+            'SecretProject - demo@example.test 13800138000',
+            crop,
+            request => broker.translateWithCache(request),
+        );
+        await expect(run('data:image/png;base64,full', selection, options())).resolves.toMatchObject({
+            sourceText: 'Recognized sign text',
+            recognitionMethod: 'vision',
+        });
+        expect(provider).toHaveBeenCalledOnce();
+
+        for (const [locale, bundle] of Object.entries(privacyProtectionMessages)) {
+            expect(bundle['privacy.boundary'].length, locale).toBeGreaterThan(60);
+        }
+        expect(privacyProtectionMessages['zh-CN']['privacy.boundary']).toContain('圈选区域识图');
+        expect(privacyProtectionMessages['en-US']['privacy.boundary']).toContain('user-initiated region translation');
+    });
+
+    it('自定义敏感词命中内置视觉指令词 "Transcribe" 时，Stage 1 识图正常放行且 Stage 2 文本翻译仍严格拦截', async () => {
+        const source = base();
+        source.privacyProtection = normalizePrivacyPolicy({enabled: true, mode: 'block'});
+        source.privacyProtectionSecretTerms = ['Transcribe'];
+        const provider = vi.fn(async (request: any) => {
+            expect(getTranslationImageInput(request)).toBe('data:image/png;base64,AA==');
+            return 'Please Transcribe confidential note';
+        });
+        const broker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => source,
+            providers: {openai: provider},
+            cache: {get: vi.fn(async () => null), set: vi.fn(async () => true), clear: vi.fn(async () => {}), cleanup: vi.fn(async () => {})},
+            serviceTypes: {machine: new Set(), isAI: service => service === 'openai', isAiSdk: () => false, isUseAIContext: service => service === 'openai'},
+            endpointResolver: {resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://translation.invalid/v1'}), aiSdkTransportProfile: 'test'},
+            promptBuilder: {buildPageSummaryPrompt: text => text, buildPageSummarySystemPrompt: () => ''},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: override => ({sourceLanguage: override?.sourceLanguage ?? source.from, targetLanguage: override?.targetLanguage ?? source.to}),
+            resolveConfiguredModel: (selected, custom) => custom || selected || '',
+            buildTranslationCacheKey: identity => JSON.stringify(identity),
+        });
+        const crop = vi.fn(async () => ({image: 'data:image/png;base64,AA==', lines: []}));
+        const runVision = prepareAreaVisionRecognition(source, 'en', 'Page', crop, request => broker.translateWithCache(request));
+        const recognized = await runVision('data:image/png;base64,full', selection, options());
+        expect(recognized).toMatchObject({
+            sourceText: 'Please Transcribe confidential note',
+            recognitionMethod: 'vision',
+        });
+        expect(provider).toHaveBeenCalledOnce();
+
+        const runTextTranslation = prepareAreaTextTranslation(source, 'en', 'Page', {}, request => broker.translateWithCache(request));
+        await expect(runTextTranslation(recognized, options())).rejects.toThrow();
+        expect(provider).toHaveBeenCalledOnce();
     });
 });

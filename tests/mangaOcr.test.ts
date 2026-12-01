@@ -1256,6 +1256,96 @@ describe('漫画原像素瓦片几何',()=>{
         ]);
         expect(mergeMangaOcrTiles([],100,100)).toEqual([]);
     });
+
+    it('非裁切完整框覆盖另一瓦片跨界退边碎片或同文本子片段 >= 75% 时去重，独立标签仍保留',()=>{
+        // 1. 完整框跨越 tile1 左边界，tile1 中退边小碎片未命中 matchesVisibleSlice（<65% 可见切片），仍按 >=75% 包含去重
+        const fullCross={text:'Full sentence across the seam',confidence:.95,box:{x:800,y:100,width:650,height:24}};
+        const retreatedFragment={text:'across the',confidence:.99,box:{x:40,y:100,width:180,height:24}};
+        expect(mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:1536,height:400},results:[fullCross]},
+            {tile:{x:1024,y:0,width:1536,height:400},results:[retreatedFragment]},
+        ],2560,400)).toEqual([fullCross]);
+
+        // 2. 完整框完全落在两瓦片重叠区内时，仅去掉另一瓦片拆分出的同文本子片段
+        const whole={text:'Hello world today',confidence:.92,box:{x:1100,y:100,width:400,height:24}};
+        const subA={text:'Hello',confidence:.99,box:{x:76,y:100,width:120,height:24}};
+        const subB={text:'world today',confidence:.98,box:{x:210,y:100,width:260,height:24}};
+        expect(mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:1536,height:400},results:[whole]},
+            {tile:{x:1024,y:0,width:1536,height:400},results:[subA,subB]},
+        ],2560,400)).toEqual([whole]);
+    });
+
+    it('同排双边裁切接缝按左右互补延伸拼接边界框并去重重叠接缝文字，支持三瓦片、反向置信度与中英文间隔',()=>{
+        // 1. 英文重叠接缝，右侧置信度更高先入列，仍按左右顺序正确拼接
+        const stitchedEn=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:1536,height:400},results:[{text:'The quick brown fox',confidence:.88,box:{x:700,y:100,width:836,height:24}}]},
+            {tile:{x:1024,y:0,width:1536,height:400},results:[{text:'brown fox jumps over',confidence:.96,box:{x:0,y:100,width:976,height:24}}]},
+        ],2560,400);
+        expect(stitchedEn).toEqual([{
+            text:'The quick brown fox jumps over',
+            confidence:.96,
+            box:{x:700,y:100,width:1300,height:24},
+        }]);
+
+        // 2. 中文单字重叠接缝 + 中文无重叠接缝（不插多余空格）
+        const stitchedCjkOverlap=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:600,height:200},results:[{text:'今天天气',confidence:.9,box:{x:200,y:50,width:400,height:24}}]},
+            {tile:{x:500,y:0,width:500,height:200},results:[{text:'气真不错',confidence:.85,box:{x:0,y:50,width:300,height:24}}]},
+        ],1000,200);
+        expect(stitchedCjkOverlap.map(item=>item.text)).toEqual(['今天天气真不错']);
+
+        const stitchedCjkNoOverlap=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:600,height:200},results:[{text:'今天天气',confidence:.9,box:{x:200,y:50,width:400,height:24}}]},
+            {tile:{x:500,y:0,width:500,height:200},results:[{text:'真不错',confidence:.85,box:{x:0,y:50,width:300,height:24}}]},
+        ],1000,200);
+        expect(stitchedCjkNoOverlap.map(item=>item.text)).toEqual(['今天天气真不错']);
+
+        // 3. 英文单字母巧合不误合并，直接以单空格衔接；单侧空白也能安全回退
+        const stitchedLatinNoOverlap=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:600,height:200},results:[{text:'hello',confidence:.9,box:{x:200,y:50,width:400,height:24}}]},
+            {tile:{x:500,y:0,width:500,height:200},results:[{text:'open',confidence:.85,box:{x:0,y:50,width:300,height:24}}]},
+        ],1000,200);
+        expect(stitchedLatinNoOverlap.map(item=>item.text)).toEqual(['hello open']);
+
+        const stitchedBlankSide=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:600,height:200},results:[{text:'   ',confidence:.9,box:{x:200,y:50,width:400,height:24}}]},
+            {tile:{x:500,y:0,width:500,height:200},results:[{text:'only right',confidence:.85,box:{x:0,y:50,width:300,height:24}}]},
+        ],1000,200);
+        expect(stitchedBlankSide.map(item=>item.text)).toEqual(['only right']);
+
+        // 4. 三瓦片跨接缝连续拼接（顺序置信度与中间片段低置信度 [C, A] + B 链式拼接）
+        const stitchedThreeTiles=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:600,height:200},results:[{text:'Alpha beta',confidence:.95,box:{x:200,y:50,width:400,height:24}}]},
+            {tile:{x:500,y:0,width:600,height:200},results:[{text:'beta gamma',confidence:.9,box:{x:0,y:50,width:600,height:24}}]},
+            {tile:{x:1000,y:0,width:600,height:200},results:[{text:'gamma delta',confidence:.85,box:{x:0,y:50,width:300,height:24}}]},
+        ],1600,200);
+        expect(stitchedThreeTiles).toEqual([{
+            text:'Alpha beta gamma delta',
+            confidence:.95,
+            box:{x:200,y:50,width:1100,height:24},
+        }]);
+
+        // 中间瓦片置信度最低时：[C, A] 先入列，随后中间 B 先与 C 拼接为 B+C，再回扫链式拼接 A 形成 A+B+C，同时保留同瓦片与异厚度/异行独立片段
+        const stitchedLowMiddleThreeTiles=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:600,height:240},results:[
+                {text:'Alpha beta',confidence:.9,box:{x:200,y:50,width:400,height:24}},
+                {text:'Thick heading',confidence:.98,box:{x:100,y:120,width:500,height:60}},
+            ]},
+            {tile:{x:500,y:0,width:600,height:240},results:[
+                {text:'beta gamma',confidence:.75,box:{x:0,y:50,width:600,height:24}},
+            ]},
+            {tile:{x:1000,y:0,width:600,height:240},results:[
+                {text:'gamma delta',confidence:.96,box:{x:0,y:50,width:300,height:24}},
+                {text:'Right footer',confidence:.94,box:{x:0,y:190,width:220,height:24}},
+            ]},
+        ],1600,240);
+        expect(stitchedLowMiddleThreeTiles).toEqual([
+            {text:'Alpha beta gamma delta',confidence:.96,box:{x:200,y:50,width:1100,height:24}},
+            {text:'Thick heading',confidence:.98,box:{x:100,y:120,width:500,height:60}},
+            {text:'Right footer',confidence:.94,box:{x:1000,y:190,width:220,height:24}},
+        ]);
+    });
 });
 
 describe('漫画本地神经 OCR 会话',()=>{

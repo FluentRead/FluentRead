@@ -1,0 +1,20 @@
+{
+  "messages": {
+    "settings.interface.skinRandom.modeLabel": "Skin selection",
+    "settings.interface.skinRandom.fixed": "Fixed skin",
+    "settings.interface.skinRandom.daily": "Daily random",
+    "settings.interface.skinRandom.each": "Random every open",
+    "settings.interface.skinRandom.dailyHint": "Switches to a different skin each day without repeating · Today: {skin}",
+    "settings.interface.skinRandom.eachHint": "Picks a different skin every time you open the popup without repeating back-to-back",
+    "settings.interface.skinRandom.rerollPreview": "Preview another",
+    "settings.interface.skinRandom.dailyBadge": "Today’s pick",
+    "settings.interface.skinRandom.eachBadge": "Random each time",
+    "settings.interface.skinRandom.modeAppliedAnnouncement": "Skin selection mode set to {mode}"
+  },
+  "legacy": {
+    "皮肤切换方式": "Skin selection",
+    "固定皮肤": "Fixed skin",
+    "每日随机": "Daily random",
+    "每次随机": "Random every open"
+  }
+}

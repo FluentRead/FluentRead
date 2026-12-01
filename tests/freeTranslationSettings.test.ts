@@ -212,28 +212,28 @@ describe('free translation settings actual client component', () => {
     expect(badges.map(node => node.props['data-provider-state'])).toEqual(FREE_TRANSLATION_PROVIDERS.map(provider => provider.id));
     expect(badges.every(node => node.text === 'settings.services.keys.unchecked')).toBe(true);
     checks.microsoft = {status: 'success', durationMs: 35};
-    checks.transmart = {status: 'error', error: '服务限流', durationMs: 1200};
+    checks.volcengineFree = {status: 'error', error: '服务限流', durationMs: 1200};
     checks.google = {status: 'checking'};
     await runtime.nextTick();
     expect(state.providerStateLabel('microsoft')).toBe('连接正常');
     expect(elements.find(element => element.props['data-provider-duration'] === 'microsoft')?.text).toBe('35 ms');
-    expect(elements.find(element => element.props['data-provider-duration'] === 'transmart')?.text).toBe('1200 ms');
+    expect(elements.find(element => element.props['data-provider-duration'] === 'volcengineFree')?.text).toBe('1200 ms');
     expect(state.providerStateTitle('microsoft')).toBe('连接正常 · en → zh-Hans · 35 ms');
-    expect(state.providerStateLabel('transmart')).toBe('连接失败');
-    expect(state.failedProviders.map((provider: {id: string}) => provider.id)).toEqual(['transmart']);
-    expect(state.providerStateTitle('transmart')).toBe('服务限流 · en → zh-Hans · 1200 ms');
+    expect(state.providerStateLabel('volcengineFree')).toBe('连接失败');
+    expect(state.failedProviders.map((provider: {id: string}) => provider.id)).toEqual(['volcengineFree']);
+    expect(state.providerStateTitle('volcengineFree')).toBe('服务限流 · en → zh-Hans · 1200 ms');
     expect(state.providerStateLabel('google')).toBe('settings.services.keys.checking');
     state.setMode('sequential');
     await runtime.nextTick();
     expect(state.providerState('microsoft')).toBe('success');
-    checks.apertiumFree = {status: 'success', durationMs: 40};
-    state.toggle('apertiumFree', true);
+    checks.laraFree = {status: 'success', durationMs: 40};
+    state.toggle('laraFree', true);
     await runtime.nextTick();
-    expect(state.providerStateTitle('apertiumFree')).toBe('连接正常 · en → es · 40 ms');
+    expect(state.providerStateTitle('laraFree')).toBe('连接正常 · en → zh-Hans · 40 ms');
   });
 
   it('完整目录检查包含停用服务，独立失败仍继续检查其余服务', async () => {
-    state.toggle('apertiumFree', false);
+    state.toggle('laraFree', false);
     const called: string[] = [];
     let active = 0, peak = 0;
     await checkAllFreeTranslationProviders({
@@ -241,7 +241,7 @@ describe('free translation settings actual client component', () => {
         called.push(id); active += 1; peak = Math.max(peak, active);
         await Promise.resolve(); active -= 1;
         if (id === 'microsoft') throw new Error('网络不可用');
-        if (id === 'transmart') return {success: false, error: '服务限流'};
+        if (id === 'volcengineFree') return {success: false, error: '服务限流'};
         if (id === 'google') return undefined;
         if (id === 'youdaoFree') throw '连接中断';
         return {success: true, durationMs: 10};
@@ -251,18 +251,18 @@ describe('free translation settings actual client component', () => {
     expect(called).toEqual(FREE_TRANSLATION_PROVIDERS.map(provider => provider.id));
     expect(peak).toBe(3);
     expect(checks.microsoft).toEqual({status: 'error', error: '网络不可用', durationMs: 0});
-    expect(checks.transmart).toEqual({status: 'error', error: '服务限流', durationMs: 0});
+    expect(checks.volcengineFree).toEqual({status: 'error', error: '服务限流', durationMs: 0});
     expect(checks.google).toEqual({status: 'error', error: '检查失败', durationMs: 0});
     expect(checks.youdaoFree).toEqual({status: 'error', error: '连接中断', durationMs: 0});
-    expect(checks.apertiumFree).toEqual({status: 'success', durationMs: 10});
-    expect(config.freeTranslationOrder).not.toContain('apertiumFree');
+    expect(checks.laraFree).toEqual({status: 'success', durationMs: 10});
+    expect(config.freeTranslationOrder).not.toContain('laraFree');
   });
 
   it('measures each dispatched test without including queue time and clears timing while retesting', async () => {
     let clock = 100;
     const pending: Array<{resolve: (value: {success: boolean; durationMs?: number; error?: string}) => void; reject: (error: Error) => void}> = [];
     const run = checkAllFreeTranslationProviders({
-      check: id => ['bilibiliFree', 'microsoft', 'transmart'].includes(id)
+      check: id => ['bilibiliFree', 'microsoft', 'google'].includes(id)
         ? new Promise((resolve, reject) => pending.push({resolve, reject}))
         : Promise.resolve({success: true, durationMs: Number.NaN}),
       update: (id, value) => {checks[id] = value;},
@@ -275,8 +275,8 @@ describe('free translation settings actual client component', () => {
     await run;
     expect(checks.microsoft?.durationMs).toBe(7);
     expect(checks.bilibiliFree?.durationMs).toBe(25);
-    expect(checks.transmart?.durationMs).toBe(25);
-    expect(checks.apertiumFree?.durationMs).toBe(0);
+    expect(checks.google?.durationMs).toBe(25);
+    expect(checks.laraFree?.durationMs).toBe(0);
     checks.microsoft = {status: 'checking', durationMs: 7};
     await runtime.nextTick();
     expect(state.providerDuration('microsoft')).toBeUndefined();
@@ -301,7 +301,7 @@ describe('free translation settings actual client component', () => {
     await run;
     expect(pending).toHaveLength(3);
     expect(checks.microsoft).toEqual({status: 'idle'});
-    expect(checks.google).toEqual({status: 'queued'});
+    expect(checks.volcengineFree).toEqual({status: 'queued'});
   });
   async function mountAdvanced(): Promise<void> {
     app.unmount();
@@ -328,7 +328,7 @@ describe('free translation settings actual client component', () => {
     expect(details).toBeUndefined();
     expect(elements.filter(element => element.tag === 'details')).toHaveLength(1);
     expect(elements.find(element => element.tag === 'details')?.props['data-free-provider-disclosure']).toBeDefined();
-    expect(elements.find(element => element.props['data-provider-weight'] === 'microsoft')?.text).toBe('13.6%');
+    expect(elements.find(element => element.props['data-provider-weight'] === 'microsoft')?.text).toBe('13.9%');
     expect(control('启用 阿里翻译').props['model-value']).toBe(true);
     state.toggle('alibabaFree', false);
     await runtime.nextTick();
@@ -340,16 +340,16 @@ describe('free translation settings actual client component', () => {
     expect(readFileSync(resolve(process.cwd(), componentPath), 'utf8')).not.toContain('setWeight');
   });
 
-  it('豆包网页免费节点默认开启，但不重新启用旧列表未选择的节点', async () => {
-    expect(control('启用 豆包网页翻译').props['model-value']).toBe(true);
+  it('Lara 免费节点默认开启，但不重新启用旧列表未选择的节点', async () => {
+    expect(control('启用 Lara').props['model-value']).toBe(true);
     config.freeTranslationOrder = ['google'];
     await runtime.nextTick();
-    expect(state.providers.find((provider: {id: string}) => provider.id === 'doubaoWeb')?.label).toBe('豆包网页翻译');
-    expect(control('启用 豆包网页翻译').props['model-value']).toBe(false);
-    state.toggle('doubaoWeb', true);
+    expect(state.providers.find((provider: {id: string}) => provider.id === 'laraFree')?.label).toBe('Lara');
+    expect(control('启用 Lara').props['model-value']).toBe(false);
+    state.toggle('laraFree', true);
     await runtime.nextTick();
-    expect(config.freeTranslationOrder).toEqual(['google', 'doubaoWeb']);
-    expect(control('启用 豆包网页翻译').props['model-value']).toBe(true);
+    expect(config.freeTranslationOrder).toEqual(['google', 'laraFree']);
+    expect(control('启用 Lara').props['model-value']).toBe(true);
   });
 
   it('switches mode and exposes order controls in priority mode', async () => {

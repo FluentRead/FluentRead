@@ -803,6 +803,82 @@ describe('writing language picker and panel controls',()=>{
     expect(writeText).toHaveBeenCalledWith('Hello there!');
     copyUi.unmount();
   });
+
+  it('preserves typed composer instruction on starter chips and offers one-click retry on unexpected external cancellation',async()=>{
+    const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,400,80,32);
+    const ui=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:23,
+      initialDraft:'Initial reply draft',
+      initialContext:'Thread context',
+      initialIntent:'reply',
+    });
+    const popover=ui.host.querySelector('.writing-popover') as HTMLElement;
+    popover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+
+    const composer=ui.host.querySelector('.writing-composer textarea') as HTMLTextAreaElement;
+    await input(composer,'Keep it polite and mention Friday');
+    await click(ui.host.querySelector('[data-chip-id="polish"]')!);
+    expect(ports.streams).toHaveLength(1);
+    expect(ports.streams[0].request).toEqual(expect.objectContaining({
+      intent:'polish',
+      draft:'Initial reply draft',
+      instruction:'Keep it polite and mention Friday',
+    }));
+
+    // Unexpected external cancellation keeps .writing-notice AND exposes one-click Retry
+    sendStreamResult(0,{success:false,error:'已停止生成',cancelled:true});
+    await flush();
+    expect(ui.host.querySelector('.writing-notice')?.textContent).toContain('已停止生成');
+    const retryBtn=ui.host.querySelector('.writing-notice .writing-link-btn') as HTMLButtonElement;
+    expect(retryBtn?.textContent).toBe('inputWriting.input.tooltipRetry');
+
+    await click(retryBtn);
+    expect(ports.streams).toHaveLength(2);
+    expect(ports.streams[1].request).toEqual(expect.objectContaining({
+      intent:'polish',
+      draft:'Initial reply draft',
+      instruction:'Keep it polite and mention Friday',
+    }));
+    sendStreamResult(1,{success:true,text:'Polished Friday reply',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(composer.value).toBe('');
+    expect(ui.host.querySelector('.writing-notice')).toBeNull();
+    expect(ui.host.querySelector('.writing-preview')?.textContent).toContain('Polished Friday reply');
+    ui.unmount();
+  });
+
+  it('keeps an unused typed composer instruction intact when clicking the translate starter chip',async()=>{
+    const anchor=doc.createElement('button');doc.querySelector('main')!.append(anchor);anchor.getBoundingClientRect=()=>rect(100,400,80,32);
+    const ui=mount(WritingPanel,{
+      active:true,
+      anchor,
+      sessionKey:24,
+      initialDraft:'Original draft to translate',
+      initialContext:'Thread context',
+      initialIntent:'reply',
+    });
+    const popover=ui.host.querySelector('.writing-popover') as HTMLElement;
+    popover.getBoundingClientRect=()=>rect(0,0,500,180);
+    await flush();flushFrames();await flush();
+
+    const composer=ui.host.querySelector('.writing-composer textarea') as HTMLTextAreaElement;
+    await input(composer,'Keep this unsent note');
+    await click(ui.host.querySelector('[data-chip-id="translate"]')!);
+    expect(ports.streams).toHaveLength(1);
+    expect(ports.streams[0].request).toEqual(expect.objectContaining({
+      intent:'translate',
+      draft:'Original draft to translate',
+      instruction:'',
+    }));
+    sendStreamResult(0,{success:true,text:'待翻译的原始草稿',service:'openai',model:'gpt-4o-mini'});
+    await flush();
+    expect(composer.value).toBe('Keep this unsent note');
+    expect(ui.host.querySelector('.writing-preview')?.textContent).toContain('待翻译的原始草稿');
+    ui.unmount();
+  });
 });
 
 describe('reading source evidence and progress',()=>{

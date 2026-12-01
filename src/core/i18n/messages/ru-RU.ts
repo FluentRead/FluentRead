@@ -39,6 +39,9 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {popupSponsorMessages} from './popupSponsor';
+import {freePublicProvidersMessages} from './freePublicProviders';
+import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
 
@@ -52,6 +55,9 @@ export const ruRUMessages = {
     ...inputWritingMessages['ru-RU'],
     ...translationLoadingStylesMessages['ru-RU'],
     ...documentLandingMessages['ru-RU'],
+    ...popupSponsorMessages['ru-RU'],
+    ...freePublicProvidersMessages['ru-RU'],
+    ...interfaceSkinRandomMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение или модель выбранного сервиса и повторите попытку.",
     "feedback.retryHint": "Повторите попытку чуть позже. Исходный текст и выделенная область сохранятся.",
@@ -2602,6 +2608,7 @@ const ruRULegacyTextBase: Readonly<Record<string, string>> = {
     'FluentRead 翻译中心': 'Центр перевода FluentRead',
     ...mimoRetirementLegacyText['ru-RU'],
     ...task7LegacyText['ru-RU'],
+    ...interfaceSkinRandomLegacyText['ru-RU'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'Клавиши MiMo pay-as-you-go обычно начинаются с sk-; Пожалуйста, убедитесь, что ключ взят со страницы ключей API.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'Инициализация сервиса OCR не удалась. Пожалуйста, откройте страницу настроек и попробуйте снова.',
     'Offscreen 文档': 'Документ за кадром',

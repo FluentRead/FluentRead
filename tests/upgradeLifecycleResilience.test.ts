@@ -507,6 +507,107 @@ describe('P0-3: Background SW fault isolation & early message registration', () 
         expect(addMessageListener).toHaveBeenCalledOnce();
         expect(errorSpy.mock.calls.length).toBeGreaterThanOrEqual(6);
     });
+
+    it('installBackgroundMessageRuntime 向 harness 传入 writingRuntime.cancelAll 而非破坏性 dispose', async () => {
+        vi.doUnmock('@/src/app/background/messageRuntime');
+        vi.resetModules();
+        const addMessageListener = vi.fn();
+        const browserMock = {
+            runtime: {
+                id: 'ext-id',
+                getURL: (path: string) => `chrome-extension://ext-id/${path.replace(/^\//u, '')}`,
+                getManifest: () => ({version: '0.0.45', action: {default_popup: 'popup.html'}}),
+                sendMessage: vi.fn(),
+                onMessage: {addListener: addMessageListener},
+                onConnect: {addListener: vi.fn()},
+            },
+            tabs: {
+                sendMessage: vi.fn(),
+                onRemoved: {addListener: vi.fn()},
+                onUpdated: {addListener: vi.fn()},
+            },
+            commands: {onCommand: {addListener: vi.fn()}},
+            storage: {
+                local: {get: vi.fn(async () => ({})), set: vi.fn(async () => undefined)},
+                onChanged: {addListener: vi.fn()},
+            },
+            alarms: {
+                onAlarm: {addListener: vi.fn()},
+                get: vi.fn(async () => undefined),
+                create: vi.fn(async () => undefined),
+            },
+            extension: {inIncognitoContext: false},
+        };
+        vi.stubGlobal('browser', browserMock);
+        vi.doMock('webextension-polyfill', () => ({default: browserMock}));
+        vi.doMock('@/src/services/config/store', async (importOriginal) => {
+            const actual = await importOriginal<typeof import('@/src/services/config/store')>();
+            return {
+                ...actual,
+                config: {
+                    ...actual.config,
+                    on: true, from: 'auto', to: 'zh-CN', service: 'google',
+                    glossaryLibraries: [], glossaryEnabled: false,
+                    vocabularyBookEnabled: false, vocabularyReencounterEnabled: false,
+                },
+                configReady: Promise.resolve(),
+                subscribeConfig: vi.fn(() => () => undefined),
+            };
+        });
+        vi.doMock('@/src/features/vocabulary/repository', () => ({vocabularyBook: {}, vocabularyBookDb: {}}));
+        vi.doMock('@/src/app/translation/runtime', () => ({
+            clearTranslationCache: vi.fn(),
+            getTranslationCacheStats: vi.fn(),
+            translateWithCache: vi.fn(),
+        }));
+        vi.doMock('@/src/app/background/materialRuntimes', () => ({
+            installMaterialRuntimes: vi.fn(),
+        }));
+        const writingDispose = vi.fn();
+        const writingCancelAll = vi.fn();
+        const writingHandle = Object.assign(writingDispose, {cancelAll: writingCancelAll});
+        vi.doMock('@/src/app/background/writingRuntime', () => ({
+            installWritingBackgroundRuntime: vi.fn(() => writingHandle),
+        }));
+        let receivedCancelWriting: (() => void) | undefined;
+        vi.doMock('@/src/app/background/harnessRuntime', () => ({
+            installHarnessBackgroundRuntime: vi.fn((cancelWriting?: () => void) => {
+                receivedCancelWriting = cancelWriting;
+                return {type: 'fluentReadHarness', handle: vi.fn()};
+            }),
+        }));
+        vi.doMock('@/src/app/background/configStorageRuntime', () => ({
+            createConfigImageOcrLanguageStorage: vi.fn(() => ({load: vi.fn(), save: vi.fn()})),
+            installBrowserTabBroadcastRuntime: vi.fn(() => ({
+                registerContentReceiver: vi.fn(),
+                queryTabs: vi.fn(async () => []),
+                sendTabMessage: vi.fn(async () => undefined),
+                broadcastTabMessage: vi.fn(async () => undefined),
+                removeTab: vi.fn(async () => undefined),
+            })),
+            installBrowserConfigStorageBroadcast: vi.fn(),
+        }));
+        vi.doMock('@/src/features/selection-translation/background/pageZoomHandler', () => ({
+            createSelectionPageZoomBrowserPort: vi.fn(() => ({
+                getZoom: vi.fn(async () => 1),
+                installZoomChangeListener: vi.fn(),
+            })),
+            createSelectionPageZoomHandler: vi.fn(() => ({type: 'selectionPageZoom', handle: vi.fn()})),
+        }));
+
+        const {installBackgroundMessageRuntime} = await import('@/src/app/background/messageRuntime');
+        const {TabTranslationStateStore} = await import('@/src/app/background/tabTranslationState');
+        installBackgroundMessageRuntime({
+            tabTranslationStates: new TabTranslationStateStore(),
+            onFullPageStateChanged: vi.fn(),
+        });
+
+        expect(receivedCancelWriting).toBe(writingCancelAll);
+        expect(receivedCancelWriting).not.toBe(writingDispose);
+        receivedCancelWriting?.();
+        expect(writingCancelAll).toHaveBeenCalledOnce();
+        expect(writingDispose).not.toHaveBeenCalled();
+    });
 });
 
 describe('P1-2: Content script lazy video-subtitle loading', () => {

@@ -59,12 +59,12 @@ const dom = await vi.hoisted(async () => {
     motion(value: boolean) {reduced = value; for (const fn of [...media]) fn();},
     reset() {document.body.innerHTML = ''; observers.length = resizeObservers.length = loads.length = pauses.length = scrolls.length = 0; location.hash = ''; hidden = reduced = false; active = null;}};
 });
-const site = vi.hoisted(() => ({lang: null as any, page: null as any, route: null as any}));
+const site = vi.hoisted(() => ({lang: null as any, page: null as any, route: null as any, isDark: null as any}));
 vi.mock('vitepress', async () => {
   const {ref, reactive} = await import('vue');
-  site.lang = ref('zh-CN'); site.page = ref({relativePath: 'guide/getting-started.md', isNotFound: false}); site.route = reactive({path: '/guide/getting-started'});
+  site.lang = ref('zh-CN'); site.page = ref({relativePath: 'guide/getting-started.md', isNotFound: false}); site.route = reactive({path: '/guide/getting-started'}); site.isDark = ref(false);
   return {withBase: (path: string) => '/fixture' + path, defineConfig: (config: any) => config,
-    useData: () => ({lang: site.lang, page: site.page}), useRoute: () => site.route};
+    useData: () => ({lang: site.lang, page: site.page, isDark: site.isDark}), useRoute: () => site.route};
 });
 vi.mock('vitepress/theme', async () => {
   const {defineComponent, h} = await import('vue');

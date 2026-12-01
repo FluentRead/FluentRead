@@ -375,11 +375,11 @@ const ecosystemLayers = computed(() => [
   margin-bottom: 10px;
 }
 .eco-layer-head strong {
-  font-size: 13.5px;
+  font-size: 14px;
 }
 .eco-summary {
   font-size: 12px;
-  color: var(--fr-muted, #6b6872);
+  color: var(--fr-docs-muted, #5d6678);
 }
 .eco-pills {
   display: flex;
@@ -394,20 +394,20 @@ const ecosystemLayers = computed(() => [
   align-items: stretch;
 }
 .wm-browser {
-  border: 1px solid var(--fr-line, #e7e7eb);
+  border: 1px solid var(--fr-docs-line, #e7eaf1);
   border-radius: 10px;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--fr-docs-surface);
 }
 .wm-bar {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--fr-line, #e7e7eb);
-  background: #f6f5f8;
+  border-bottom: 1px solid var(--fr-docs-line, #e7eaf1);
+  background: var(--fr-docs-surface-soft);
   font-size: 11px;
-  color: var(--fr-muted, #6b6872);
+  color: var(--fr-docs-muted, #5d6678);
 }
 .wm-dots {
   display: inline-flex;
@@ -417,7 +417,7 @@ const ecosystemLayers = computed(() => [
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #d2ceda;
+  background: var(--fr-docs-line-strong);
 }
 .wm-url {
   flex: 1;
@@ -437,54 +437,54 @@ const ecosystemLayers = computed(() => [
   padding: 9px 11px;
   border-radius: 8px;
   border: 1px solid transparent;
-  background: #faf9fb;
+  background: var(--fr-docs-surface-soft);
 }
 .wm-focus {
-  border-color: #f0cad6;
-  background: #fff9fb;
+  border-color: var(--fr-docs-brand-border);
+  background: var(--fr-docs-brand-soft);
 }
 .wm-section-box {
-  border: 1.5px dashed #b92252;
-  background: #fff9fb;
+  border: 1.5px dashed var(--vp-c-brand-1);
+  background: var(--fr-docs-brand-soft);
 }
 .wm-section-tag {
   display: inline-block;
   margin-top: 6px;
-  font-size: 10.5px;
-  font-weight: 650;
-  color: #a61c48;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
 }
 .wm-orig {
-  font-size: 12.5px;
-  color: var(--fr-ink, #26232c);
+  font-size: 13px;
+  color: var(--fr-docs-ink, #172033);
 }
 .wm-sel {
-  background: #fce4ec;
-  border-bottom: 2px solid #b92252;
+  background: var(--fr-docs-brand-soft);
+  border-bottom: 2px solid var(--vp-c-brand-1);
   padding: 0 2px;
 }
 .wm-trans {
   margin-top: 5px !important;
   padding-left: 9px;
-  border-left: 2.5px solid #b92252;
-  font-size: 12.5px;
-  color: #a61c48;
-  font-weight: 550;
+  border-left: 2.5px solid var(--vp-c-brand-1);
+  font-size: 13px;
+  color: var(--vp-c-brand-1);
+  font-weight: 500;
 }
 .wm-popover {
   margin-top: 8px;
   padding: 8px 10px;
   border-radius: 7px;
-  border: 1px solid #efcbd7;
-  background: #ffffff;
+  border: 1px solid var(--fr-docs-brand-border);
+  background: var(--fr-docs-surface);
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 11.5px;
+  font-size: 12px;
   box-shadow: 0 4px 12px rgba(185, 34, 82, 0.08);
 }
 .wm-popover strong {
-  color: #a61c48;
+  color: var(--vp-c-brand-1);
 }
 .wm-meta {
   display: flex;
@@ -498,7 +498,7 @@ const ecosystemLayers = computed(() => [
   gap: 4px;
 }
 .wm-meta-row strong {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .wm-go {
   margin-top: auto;
@@ -517,8 +517,8 @@ const ecosystemLayers = computed(() => [
   margin-bottom: 0;
 }
 .kb-note {
-  font-size: 11.5px;
-  color: var(--fr-muted, #6b6872);
+  font-size: 12px;
+  color: var(--fr-docs-muted, #5d6678);
 }
 .kb-list {
   list-style: none;
@@ -534,56 +534,56 @@ const ecosystemLayers = computed(() => [
   justify-content: space-between;
   gap: 10px;
   padding-top: 7px;
-  border-top: 1px solid #f0eef4;
+  border-top: 1px solid var(--fr-docs-line);
   font-size: 12px;
 }
 .kb-desc {
-  color: var(--fr-muted, #6b6872);
+  color: var(--fr-docs-muted, #5d6678);
   text-align: right;
 }
 
 .ap-sample-box {
-  border: 1px solid var(--fr-line, #e7e7eb);
+  border: 1px solid var(--fr-docs-line, #e7eaf1);
   border-radius: 10px;
   padding: 16px;
-  background: #ffffff;
+  background: var(--fr-docs-surface);
   margin-bottom: 14px;
 }
 .ap-orig {
-  font-size: 13.5px;
-  color: var(--fr-ink, #26232c);
+  font-size: 14px;
+  color: var(--fr-docs-ink, #172033);
   line-height: 1.7;
 }
 .ap-trans {
   margin-top: 10px !important;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.7;
   transition: filter 0.2s ease, opacity 0.2s ease;
 }
 .ap-style-quote {
   padding-left: 12px;
-  border-left: 3px solid #b92252;
-  color: #a61c48;
+  border-left: 3px solid var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
 }
 .ap-style-highlight {
   display: inline-block;
   padding: 4px 10px;
   border-radius: 6px;
-  background: #fef3c7;
-  color: #26232c;
+  background: var(--fr-docs-warning-soft);
+  color: var(--fr-docs-ink);
 }
 .ap-style-card {
   padding: 10px 13px;
   border-radius: 8px;
-  border: 1px solid #efcbd7;
-  background: #fff9fb;
-  color: #7c1738;
+  border: 1px solid var(--fr-docs-brand-border);
+  background: var(--fr-docs-brand-soft);
+  color: var(--vp-c-brand-1);
 }
 .ap-style-blur {
   padding: 8px 12px;
   border-radius: 7px;
-  background: #f4f3f6;
-  color: #26232c;
+  background: var(--fr-docs-surface-soft);
+  color: var(--fr-docs-ink);
   filter: blur(5px);
   cursor: pointer;
 }
@@ -594,7 +594,7 @@ const ecosystemLayers = computed(() => [
 .ap-desc {
   margin-top: 10px !important;
   padding-top: 10px;
-  border-top: 1px solid #f0eef4;
+  border-top: 1px solid var(--fr-docs-line);
 }
 
 @container (max-width: 640px) {

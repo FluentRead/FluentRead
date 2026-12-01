@@ -36,6 +36,7 @@ import {localTranslationEnglishMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -61,6 +62,7 @@ export const enUSMessages = {
     ...countForms['en-US'],
     ...personalCorrectionMessages['en-US'],
     ...task7Messages['en-US'],
+    ...scenarioPresetsMessages['en-US'],
     "document.config.loadFailed": "Could not load settings. Reload and try again.",
     "popup.compact.translate": "Translate",
     "popup.compact.restore": "Restore",

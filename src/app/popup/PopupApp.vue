@@ -28,6 +28,9 @@
     <UiLanguageOnboarding
       v-if="showLanguageOnboarding"
       :initial-language="onboardingLanguage"
+      :enable-scenario-step="true"
+      :current-config="config"
+      :apply-scenario-patch="applyOnboardingScenarioPatch"
       @confirmed="handleLanguageOnboardingConfirmed"
     />
 
@@ -469,7 +472,7 @@ import {
 import { Setting } from '@element-plus/icons-vue';
 import PopupBrandIcon from '@/src/ui/components/PopupBrandIcon.vue';
 import {getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
-import {normalizeConfig} from '@/src/core/config/model';
+import {normalizeConfig, type Config} from '@/src/core/config/model';
 import {createApiKeyCheckRevision} from '@/src/core/config/apiKeyCheckIdentity';
 import {resolveUiLanguageFromLocale, type UiLanguage} from '@/src/core/i18n';
 import {
@@ -1178,6 +1181,11 @@ function handleLanguageOnboardingConfirmed(language: UiLanguage): void {
   onboardingLanguage.value = language;
   showLanguageOnboarding.value = false;
   void hydrateCurrentSite();
+}
+
+async function applyOnboardingScenarioPatch(patch: Partial<Config>): Promise<void> {
+  if (Object.keys(patch).length === 0) return;
+  await persistConfigPatch(patch);
 }
 
 const configEditor = useConfigEditor({

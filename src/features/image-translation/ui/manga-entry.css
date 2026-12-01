@@ -9,37 +9,37 @@
 .fr-manga-entry,
 .fr-manga-dock {
   /* 内容 UI 位于独立 ShadowRoot，在此固定 FluentRead 设计令牌，避免宿主页变量串入。 */
-  --fr-color-brand-strong: #dc315f;
-  --fr-color-brand-soft: #fff0f4;
+  --fr-color-brand: #ef4776;
+  --fr-color-brand-strong: #d4235a;
+  --fr-color-brand-soft: #fff0f5;
   --fr-color-surface: #ffffff;
   --fr-color-surface-soft: #f7f8fb;
   --fr-color-ink: #172033;
-  --fr-color-muted: #737c8f;
-  --fr-color-line: #e5e8ef;
-  --fr-menu-radius: 14px;
-  --fr-menu-shadow: 0 8px 28px rgba(27, 36, 57, .12), 0 2px 6px rgba(27, 36, 57, .04);
-  --fr-control-radius: 9px;
-  --fr-warning: #94651c;
-  --fr-warning-soft: #fff5df;
-  --fr-manga-brand: var(--fr-color-brand-strong, #dc315f);
-  --fr-manga-brand-ink: #b6254d;
-  --fr-manga-brand-soft: var(--fr-color-brand-soft, #fff0f4);
+  --fr-color-muted: #5d6678;
+  --fr-color-line: #e7eaf1;
+  --fr-menu-radius: 12px;
+  --fr-menu-shadow: 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05);
+  --fr-control-radius: 8px;
+  --fr-warning: #8f5f16;
+  --fr-warning-soft: #fff6e2;
+  --fr-manga-brand: var(--fr-color-brand-strong, #d4235a);
+  --fr-manga-brand-ink: #d4235a;
+  --fr-manga-brand-soft: var(--fr-color-brand-soft, #fff0f5);
   --fr-manga-on-brand: #ffffff;
   --fr-manga-canvas: #f6f7fa;
   --fr-manga-surface: var(--fr-color-surface, #ffffff);
   --fr-manga-surface-soft: var(--fr-color-surface-soft, #f7f8fb);
   --fr-manga-ink: var(--fr-color-ink, #172033);
-  /* 共享 muted 色用于本面板的小字号时对比不足，单独加深到 WCAG AA。 */
-  --fr-manga-muted: #6b7587;
-  --fr-manga-line: var(--fr-color-line, #e5e8ef);
+  --fr-manga-muted: var(--fr-color-muted, #5d6678);
+  --fr-manga-line: var(--fr-color-line, #e7eaf1);
   --fr-manga-line-strong: #d2d7e2;
-  --fr-manga-shadow: var(--fr-menu-shadow, 0 8px 28px #1b24391f, 0 2px 6px #1b24390a);
-  --fr-manga-control-radius: var(--fr-control-radius, 9px);
+  --fr-manga-shadow: var(--fr-menu-shadow, 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05));
+  --fr-manga-control-radius: var(--fr-control-radius, 8px);
   --fr-manga-success: #147e5c;
   --fr-manga-danger: #b42348;
-  --fr-manga-warning: var(--fr-warning, #94651c);
-  --fr-manga-warning-soft: var(--fr-warning-soft, #fff5df);
-  --fr-manga-font: Inter, "SF Pro Display", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --fr-manga-warning: var(--fr-warning, #8f5f16);
+  --fr-manga-warning-soft: var(--fr-warning-soft, #fff6e2);
+  --fr-manga-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   box-sizing: border-box;
   color: var(--fr-manga-ink);
   font-family: var(--fr-manga-font);
@@ -64,7 +64,7 @@
   overflow: hidden;
   isolation: isolate;
   border: 1px solid var(--fr-manga-line);
-  border-radius: var(--fr-menu-radius, 14px);
+  border-radius: var(--fr-menu-radius, 12px);
   background: var(--fr-manga-surface);
   color: var(--fr-manga-ink);
   box-shadow: var(--fr-manga-shadow);
@@ -122,7 +122,7 @@
   align-items: center;
   gap: 8px;
   font-size: 15px;
-  font-weight: 680;
+  font-weight: 600;
   letter-spacing: .005em;
 }
 
@@ -149,7 +149,7 @@
   align-items: center;
   justify-content: center;
   border: 1px solid color-mix(in srgb, var(--fr-manga-brand) 20%, var(--fr-manga-line));
-  border-radius: calc(var(--fr-manga-control-radius) + 1px);
+  border-radius: var(--fr-manga-control-radius);
   background: var(--fr-manga-brand-soft);
   color: var(--fr-manga-brand);
 }
@@ -217,7 +217,7 @@
   background: var(--fr-manga-surface);
   color: var(--fr-manga-ink);
   font-size: 12px;
-  font-weight: 560;
+  font-weight: 600;
 }
 
 .fr-manga-reading .fr-manga-reading-retry:hover {
@@ -237,12 +237,12 @@
   gap: 11px;
   padding: 10px 13px;
   border-color: var(--fr-manga-line);
-  border-radius: calc(var(--fr-manga-control-radius) + 3px);
+  border-radius: 10px;
   background: var(--fr-manga-surface);
   font-size: 13px;
-  font-weight: 580;
+  font-weight: 600;
   text-align: left;
-  transition: border-color .16s ease, background-color .16s ease, transform .16s ease;
+  transition: border-color 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .fr-manga-reading .fr-manga-reading-list > button::before {
@@ -274,7 +274,9 @@
   border-color: color-mix(in srgb, var(--fr-manga-brand) 55%, var(--fr-manga-line));
   background: var(--fr-manga-brand-soft);
   color: var(--fr-manga-brand-ink);
-  transform: translateY(-1px);
+}
+.fr-manga-reading .fr-manga-reading-list > button:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .fr-manga-reading-heading {
@@ -342,7 +344,7 @@
   gap: 8px;
   margin: 8px 14px 0;
   padding: 7px 10px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--fr-manga-surface-soft);
   color: var(--fr-manga-muted);
   font-size: 11px;
@@ -375,11 +377,11 @@
   min-height: 30px;
   padding: 5px 11px;
   border-color: var(--fr-manga-line);
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--fr-manga-surface);
   color: var(--fr-manga-muted);
-  font-size: 11.5px;
-  font-weight: 570;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .fr-manga-reading .fr-manga-reading-view-tools > button:hover { border-color: color-mix(in srgb, var(--fr-manga-brand) 48%, var(--fr-manga-line)); color: var(--fr-manga-brand-ink); }
@@ -527,8 +529,8 @@
   min-height: 18px;
   margin-bottom: 3px;
   color: var(--fr-manga-muted);
-  font-size: 10px;
-  font-weight: 650;
+  font-size: 11px;
+  font-weight: 600;
   letter-spacing: .035em;
 }
 
@@ -542,11 +544,11 @@
   align-items: center;
   padding: 2px 8px;
   border: 1px solid color-mix(in srgb, var(--fr-manga-warning) 34%, var(--fr-manga-line));
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--fr-manga-warning-soft);
   color: var(--fr-manga-warning);
-  font-size: 10px;
-  font-weight: 620;
+  font-size: 11px;
+  font-weight: 600;
   line-height: 1.2;
 }
 
@@ -557,7 +559,7 @@
   white-space: pre-wrap;
   color: var(--fr-manga-ink);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.62;
   user-select: text;
 }
@@ -584,7 +586,7 @@
   line-height: 1.45;
 }
 
-.fr-manga-reading-footer > span[data-state="copied"] { color: var(--fr-manga-success); font-weight: 550; }
+.fr-manga-reading-footer > span[data-state="copied"] { color: var(--fr-manga-success); font-weight: 500; }
 .fr-manga-reading-footer > span[data-state="error"] { color: var(--fr-manga-danger); }
 
 .fr-manga-reading-copy-actions { display: flex; flex: none; align-items: center; gap: 7px; }
@@ -598,8 +600,8 @@
   padding: 6px 10px;
   border-color: var(--fr-manga-line);
   background: var(--fr-manga-surface);
-  font-size: 11.5px;
-  font-weight: 590;
+  font-size: 12px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -607,51 +609,51 @@
 
 .fr-manga-reading .fr-manga-reading-copy-actions > button:last-child {
   border-color: var(--fr-manga-brand);
-  background: linear-gradient(135deg, #ef4776, #d4235a);
+  background: linear-gradient(135deg, #f45686, #e53268);
   color: var(--fr-manga-on-brand);
-  box-shadow: 0 3px 10px rgba(220, 49, 95, .22);
+  box-shadow: 0 4px 12px rgba(233, 50, 103, .20);
 }
 
 .fr-manga-reading .fr-manga-reading-copy-actions > button:hover:not(:disabled) { filter: brightness(.96); }
 
 .fr-manga-reading[data-theme="dark"] {
-  --fr-manga-canvas: #181c24;
-  --fr-manga-surface: #222731;
-  --fr-manga-surface-soft: #2b313e;
-  --fr-manga-ink: #f1f3f8;
-  --fr-manga-muted: #b8c0d0;
-  --fr-manga-line: #404858;
-  --fr-manga-line-strong: #535d70;
-  --fr-manga-brand: #ff8eae;
-  --fr-manga-brand-ink: #ffb3c7;
-  --fr-manga-brand-soft: #44313d;
-  --fr-manga-on-brand: #222731;
+  --fr-manga-canvas: #14171c;
+  --fr-manga-surface: #1c2028;
+  --fr-manga-surface-soft: #232833;
+  --fr-manga-ink: #f1f3f7;
+  --fr-manga-muted: #a5aebf;
+  --fr-manga-line: #2f3542;
+  --fr-manga-line-strong: #434b5c;
+  --fr-manga-brand: #f46590;
+  --fr-manga-brand-ink: #ff85ab;
+  --fr-manga-brand-soft: #3f2b39;
+  --fr-manga-on-brand: #14171c;
   --fr-manga-success: #8ce0c4;
   --fr-manga-danger: #f5a3b8;
-  --fr-manga-warning: #f1c77c;
-  --fr-manga-warning-soft: #39301f;
-  --fr-manga-shadow: 0 18px 50px #00000058, 0 3px 10px #00000030;
+  --fr-manga-warning: #ebca84;
+  --fr-manga-warning-soft: #382e1d;
+  --fr-manga-shadow: 0 22px 52px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .24);
   color-scheme: dark;
 }
 
 .fr-manga-entry[data-theme="dark"],
 .fr-manga-dock[data-theme="dark"] {
-  --fr-manga-canvas: #181c24;
-  --fr-manga-surface: #222731;
-  --fr-manga-surface-soft: #2b313e;
-  --fr-manga-ink: #f1f3f8;
-  --fr-manga-muted: #b8c0d0;
-  --fr-manga-line: #404858;
-  --fr-manga-line-strong: #535d70;
-  --fr-manga-brand: #ff8eae;
-  --fr-manga-brand-ink: #ffb3c7;
-  --fr-manga-brand-soft: #44313d;
-  --fr-manga-on-brand: #222731;
+  --fr-manga-canvas: #14171c;
+  --fr-manga-surface: #1c2028;
+  --fr-manga-surface-soft: #232833;
+  --fr-manga-ink: #f1f3f7;
+  --fr-manga-muted: #a5aebf;
+  --fr-manga-line: #2f3542;
+  --fr-manga-line-strong: #434b5c;
+  --fr-manga-brand: #f46590;
+  --fr-manga-brand-ink: #ff85ab;
+  --fr-manga-brand-soft: #3f2b39;
+  --fr-manga-on-brand: #14171c;
   --fr-manga-success: #8ce0c4;
   --fr-manga-danger: #f5a3b8;
-  --fr-manga-warning: #f1c77c;
-  --fr-manga-warning-soft: #39301f;
-  --fr-manga-shadow: 0 18px 50px #00000058, 0 3px 10px #00000030;
+  --fr-manga-warning: #ebca84;
+  --fr-manga-warning-soft: #382e1d;
+  --fr-manga-shadow: 0 22px 52px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .24);
   color-scheme: dark;
 }
 
@@ -695,7 +697,7 @@
 
 .fr-manga-dock.is-dragging .fr-manga-launcher {
   border-width: 1px;
-  border-radius: 999px;
+  border-radius: 9999px;
   transform: none;
   opacity: 1;
   filter: none;
@@ -723,14 +725,14 @@
   gap: 5px;
   padding: 6px 9px;
   border: 1px solid color-mix(in srgb, var(--fr-manga-brand) 26%, var(--fr-manga-line));
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--fr-manga-surface);
   color: var(--fr-manga-brand);
   font-family: inherit;
   box-shadow: 0 4px 14px rgba(23, 32, 51, .14);
   pointer-events: auto;
   cursor: pointer;
-  transition: transform .2s cubic-bezier(.23,1,.32,1), opacity .2s ease, box-shadow .2s ease, filter .2s ease, border-radius .2s ease, background-color .2s ease;
+  transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1), opacity 220ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 220ms cubic-bezier(0.23, 1, 0.32, 1), filter 220ms cubic-bezier(0.23, 1, 0.32, 1), border-radius 220ms cubic-bezier(0.23, 1, 0.32, 1), background-color 220ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .fr-manga-launcher {
@@ -751,7 +753,7 @@
 
 .fr-manga-launcher.is-touch,.fr-manga-launcher.is-expanded,.fr-manga-launcher:focus-visible {
   border-right-width: 1px;
-  border-radius: 999px;
+  border-radius: 9999px;
   transform: translateX(-10px);
   opacity: 1;
   filter: none;
@@ -846,7 +848,7 @@
   left: 11px;
   height: 2px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--fr-manga-brand-soft);
   pointer-events: none;
 }
@@ -862,7 +864,7 @@
 .fr-manga-progress-pill {
   color: var(--fr-manga-ink);
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
@@ -879,15 +881,15 @@
   align-items: center;
   justify-content: center;
   border: 2px solid var(--fr-manga-surface);
-  border-radius: 999px;
-  background: #15803d;
+  border-radius: 9999px;
+  background: #147e5c;
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
 }
 
-.fr-manga-error-badge { background: #a64009; }
+.fr-manga-error-badge { background: #b42348; }
 .fr-manga-spinner { position: absolute; inset: 3px; border: 2px solid var(--fr-manga-brand-soft); border-top-color: var(--fr-manga-brand); border-radius: 50%; pointer-events: none; animation: fr-manga-entry-spin .8s linear infinite; }
 .fr-manga-launcher.has-progress .fr-manga-spinner { inset: auto; position: static; width: 13px; height: 13px; flex: none; }
 .fr-manga-dock[data-animated="false"] *,
@@ -916,7 +918,7 @@
   padding: 18px;
   transform: translate(-50%, -50%);
   border: 1px solid var(--fr-manga-line);
-  border-radius: var(--fr-menu-radius, 14px);
+  border-radius: var(--fr-menu-radius, 12px);
   background: var(--fr-manga-surface);
   color: var(--fr-manga-ink);
   box-shadow: var(--fr-manga-shadow);
@@ -926,7 +928,7 @@
 }
 
 .fr-manga-entry header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
-.fr-manga-entry strong { font-size: 15px; font-weight: 680; color: var(--fr-manga-ink); }
+.fr-manga-entry strong { font-size: 15px; font-weight: 600; color: var(--fr-manga-ink); }
 .fr-manga-entry p { margin: 9px 0 12px; color: var(--fr-manga-ink); }
 .fr-manga-entry h3 { margin: 9px 0; font-size: 14px; color: var(--fr-manga-ink); }
 .fr-manga-hint { color: var(--fr-manga-muted) !important; font-size: 12px; }
@@ -935,7 +937,7 @@
 .fr-manga-close { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; padding: 0 !important; border: 1px solid var(--fr-manga-line) !important; border-radius: var(--fr-manga-control-radius) !important; color: var(--fr-manga-muted) !important; }
 .fr-manga-close:hover { background: var(--fr-manga-surface-soft); color: var(--fr-manga-ink) !important; }
 .fr-manga-close svg { width: 16px; height: 16px; }
-.fr-manga-entry .fr-manga-primary { width: 100%; min-height: 40px; padding: 9px 13px; border-color: var(--fr-manga-brand); background: linear-gradient(135deg, #ef4776, #d4235a); color: var(--fr-manga-on-brand); font-weight: 650; box-shadow: 0 4px 12px rgba(220, 49, 95, .22); }
+.fr-manga-entry .fr-manga-primary { width: 100%; min-height: 40px; padding: 9px 13px; border-color: var(--fr-manga-brand); background: linear-gradient(135deg, #f45686, #e53268); color: var(--fr-manga-on-brand); font-weight: 600; box-shadow: 0 4px 12px rgba(233, 50, 103, .20); }
 .fr-manga-entry .fr-manga-primary:hover:not(:disabled) { filter: brightness(.96); }
 .fr-manga-later { display: block; margin: 6px auto 0 !important; color: var(--fr-manga-muted) !important; }
 .fr-manga-entry footer { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--fr-manga-line); }
@@ -947,42 +949,42 @@
 
 @media (prefers-color-scheme: dark) {
   .fr-manga-reading[data-theme="auto"] {
-    --fr-manga-canvas: #181c24;
-    --fr-manga-surface: #222731;
-    --fr-manga-surface-soft: #2b313e;
-    --fr-manga-ink: #f1f3f8;
-    --fr-manga-muted: #b8c0d0;
-    --fr-manga-line: #404858;
-    --fr-manga-line-strong: #535d70;
-    --fr-manga-brand: #ff8eae;
-    --fr-manga-brand-ink: #ffb3c7;
-    --fr-manga-brand-soft: #44313d;
-    --fr-manga-on-brand: #222731;
+    --fr-manga-canvas: #14171c;
+    --fr-manga-surface: #1c2028;
+    --fr-manga-surface-soft: #232833;
+    --fr-manga-ink: #f1f3f7;
+    --fr-manga-muted: #a5aebf;
+    --fr-manga-line: #2f3542;
+    --fr-manga-line-strong: #434b5c;
+    --fr-manga-brand: #f46590;
+    --fr-manga-brand-ink: #ff85ab;
+    --fr-manga-brand-soft: #3f2b39;
+    --fr-manga-on-brand: #14171c;
     --fr-manga-success: #8ce0c4;
     --fr-manga-danger: #f5a3b8;
-    --fr-manga-warning: #f1c77c;
-    --fr-manga-warning-soft: #39301f;
-    --fr-manga-shadow: 0 18px 50px #00000058, 0 3px 10px #00000030;
+    --fr-manga-warning: #ebca84;
+    --fr-manga-warning-soft: #382e1d;
+    --fr-manga-shadow: 0 22px 52px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .24);
     color-scheme: dark;
   }
   .fr-manga-entry[data-theme="auto"],
   .fr-manga-dock[data-theme="auto"] {
-    --fr-manga-canvas: #181c24;
-    --fr-manga-surface: #222731;
-    --fr-manga-surface-soft: #2b313e;
-    --fr-manga-ink: #f1f3f8;
-    --fr-manga-muted: #b8c0d0;
-    --fr-manga-line: #404858;
-    --fr-manga-line-strong: #535d70;
-    --fr-manga-brand: #ff8eae;
-    --fr-manga-brand-ink: #ffb3c7;
-    --fr-manga-brand-soft: #44313d;
-    --fr-manga-on-brand: #222731;
+    --fr-manga-canvas: #14171c;
+    --fr-manga-surface: #1c2028;
+    --fr-manga-surface-soft: #232833;
+    --fr-manga-ink: #f1f3f7;
+    --fr-manga-muted: #a5aebf;
+    --fr-manga-line: #2f3542;
+    --fr-manga-line-strong: #434b5c;
+    --fr-manga-brand: #f46590;
+    --fr-manga-brand-ink: #ff85ab;
+    --fr-manga-brand-soft: #3f2b39;
+    --fr-manga-on-brand: #14171c;
     --fr-manga-success: #8ce0c4;
     --fr-manga-danger: #f5a3b8;
-    --fr-manga-warning: #f1c77c;
-    --fr-manga-warning-soft: #39301f;
-    --fr-manga-shadow: 0 18px 50px #00000058, 0 3px 10px #00000030;
+    --fr-manga-warning: #ebca84;
+    --fr-manga-warning-soft: #382e1d;
+    --fr-manga-shadow: 0 22px 52px rgba(0, 0, 0, .48), 0 4px 12px rgba(0, 0, 0, .24);
     color-scheme: dark;
   }
   .fr-manga-backdrop[data-theme="auto"] { background: rgba(8, 11, 18, .56); }
@@ -1000,7 +1002,7 @@
 }
 
 @media (max-width: 480px) {
-  .fr-manga-reading { top: 12px; right: 12px; width: calc(100vw - 24px); max-height: calc(100dvh - 24px); border-radius: 16px; }
+  .fr-manga-reading { top: 12px; right: 12px; width: calc(100vw - 24px); max-height: calc(100dvh - 24px); border-radius: 12px; }
   .fr-manga-reading-footer { align-items: flex-start; flex-direction: column; }
   .fr-manga-reading-copy-actions { width: 100%; justify-content: flex-end; }
   .fr-manga-reading .fr-manga-reading-copy-actions > button { flex: 1; }

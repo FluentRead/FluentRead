@@ -175,8 +175,8 @@ const platformRows = computed(() => [
 .ll-divider {
   margin: 16px 0 10px;
   font-size: 12px;
-  font-weight: 680;
-  color: var(--fr-muted, #6b6872);
+  font-weight: 600;
+  color: var(--fr-docs-muted, #5d6678);
   letter-spacing: 0.02em;
 }
 </style>

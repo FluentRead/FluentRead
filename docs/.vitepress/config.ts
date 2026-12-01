@@ -149,7 +149,7 @@ export default defineConfig({
   title: '流畅阅读',
   description: `${brandTaglines['zh-CN']} 一款开源的浏览器双语翻译插件。`,
   lang: 'zh-CN',
-  appearance: false,
+  appearance: true,
   base: '/',
   sitemap: { hostname: 'https://read.thinkstu.com' },
   transformHead({ pageData }) {
@@ -193,7 +193,8 @@ export default defineConfig({
     'free-translation-apis.md',
   ],
   head: [
-    ['meta', { name: 'theme-color', content: '#b8214e' }],
+    ['meta', { name: 'theme-color', content: '#ef4776', media: '(prefers-color-scheme: light)' }],
+    ['meta', { name: 'theme-color', content: '#14171c', media: '(prefers-color-scheme: dark)' }],
     ['link', { rel: 'icon', href: '/brand-icon.webp' }],
   ],
   locales: {

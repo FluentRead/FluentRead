@@ -203,14 +203,14 @@ const crop = computed(() => {
 .sg-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--fr-line);font-size:14px}
 .sg-view,.sg-controls button {min-height:34px;padding:5px 8px;border:1px solid var(--fr-line);border-radius:7px;background:var(--vp-c-bg);color:var(--vp-c-brand-1);font:inherit;font-size:12px;cursor:pointer}
 .sg-view {flex-shrink:0}
-.sg-frame {position:relative;display:block;margin:0 12px;overflow:hidden;border:1px solid var(--fr-line);border-radius:9px;background:#fff}
+.sg-frame {position:relative;display:block;margin:0 12px;overflow:hidden;border:1px solid var(--fr-line);border-radius:9px;background: var(--fr-docs-surface)}
 .sg-frame img {display:block;width:100%;height:auto}
 .sg-zoom {display:block;width:100%;aspect-ratio:1 / .46}
-.sg-ring {fill:#ed3d7322;stroke:#b92252;stroke-width:5;vector-effect:non-scaling-stroke}
-.sg-full-ring {position:absolute;width:28px;height:28px;border:3px solid #b92252;border-radius:50%;background:#ed3d7322;transform:translate(-50%,-50%);pointer-events:none}
+.sg-ring {fill: var(--fr-docs-brand-soft);stroke: var(--vp-c-brand-1);stroke-width:5;vector-effect:non-scaling-stroke}
+.sg-full-ring {position:absolute;width:28px;height:28px;border: 3px solid var(--vp-c-brand-1);border-radius:50%;background: var(--fr-docs-brand-soft);transform:translate(-50%,-50%);pointer-events:none}
 .sg-description {display:flex;align-items:center;gap:10px;min-height:64px;margin:0;padding:12px 18px;font-size:13px;line-height:1.65}
 .sg-description p {margin:0}
-.sg-step-number {display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:50%;background:var(--vp-c-brand-soft);color:var(--vp-c-brand-1);font-weight:650}
+.sg-step-number {display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:50%;background:var(--vp-c-brand-soft);color:var(--vp-c-brand-1);font-weight: 600}
 .sg-controls {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 16px;border-top:1px solid var(--fr-line)}
 .sg-controls small {color:var(--fr-muted);font-size:11px}
 .sg-controls > div {display:flex;gap:8px;flex:none}

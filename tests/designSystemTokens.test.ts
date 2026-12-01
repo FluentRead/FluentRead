@@ -164,6 +164,7 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     for (const relPath of [
       'PRODUCT.md',
       'DESIGN.md',
+      'src/ui/styles/shadow-tokens.css',
       '.agents/skills/fluentread-ui/SKILL.md',
       '.agents/skills/fluentread-ui/references/design-principles.md',
       '.agents/skills/fluentread-ui/references/component-guidelines.md',
@@ -175,5 +176,168 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     ]) {
       expect(existsSync(resolve(root, relPath)), `missing ${relPath}`).toBe(true)
     }
+  })
+
+  it('keeps shadow-tokens.css in 1:1 parity with tokens.css across light and dark modes', () => {
+    const shadowCss = read('src/ui/styles/shadow-tokens.css')
+    const shadowLight = blockTokens(shadowCss, ':host,')
+    const shadowDark = blockTokens(shadowCss, ':host([data-theme="dark"]),')
+
+    for (const token of [
+      '--fr-color-brand',
+      '--fr-color-brand-action',
+      '--fr-color-brand-action-hover',
+      '--fr-color-brand-strong',
+      '--fr-color-brand-soft',
+      '--fr-color-canvas',
+      '--fr-color-surface',
+      '--fr-color-surface-soft',
+      '--fr-color-surface-hover',
+      '--fr-color-ink',
+      '--fr-color-muted',
+      '--fr-color-line',
+      '--fr-color-line-strong',
+      '--fr-radius-xs',
+      '--fr-radius-sm',
+      '--fr-radius-md',
+      '--fr-radius-lg',
+      '--fr-radius-full',
+      '--fr-text-xs',
+      '--fr-text-sm',
+      '--fr-text-base',
+      '--fr-text-md',
+      '--fr-text-lg',
+      '--fr-text-xl',
+      '--fr-text-2xl',
+      '--fr-ease-out',
+      '--fr-ease-in-out',
+      '--fr-duration-instant',
+      '--fr-duration-fast',
+      '--fr-duration-normal',
+    ]) {
+      expect(shadowLight[token], `shadow light mismatch on ${token}`).toBe(light[token])
+    }
+
+    for (const token of [
+      '--fr-color-brand',
+      '--fr-color-brand-action',
+      '--fr-color-brand-action-hover',
+      '--fr-color-brand-strong',
+      '--fr-color-brand-soft',
+      '--fr-color-canvas',
+      '--fr-color-surface',
+      '--fr-color-surface-soft',
+      '--fr-color-surface-hover',
+      '--fr-color-ink',
+      '--fr-color-muted',
+      '--fr-color-line',
+      '--fr-color-line-strong',
+    ]) {
+      expect(shadowDark[token], `shadow dark mismatch on ${token}`).toBe(dark[token])
+    }
+
+    expect(shadowLight['--fr-duration-instant']).toBe('120ms')
+    expect(shadowLight['--fr-duration-fast']).toBe('160ms')
+    expect(shadowLight['--fr-duration-normal']).toBe('220ms')
+    expect(shadowLight['--fr-duration-base']).toBeUndefined()
+    expect(shadowLight['--fr-duration-slow']).toBeUndefined()
+
+    // shadow-tokens.css must be wired into runtime Shadow DOM foundation
+    const shadowUiVue = read('src/platform/shadow-ui/vue.ts')
+    expect(shadowUiVue).toContain("shadow-tokens.css?inline")
+    expect(shadowUiVue).toContain('${shadowTokensCss}')
+  })
+
+  it('enforces Phase 4 token alignment, typography floor (>=11px), and zero hover-jump regressions across Surfaces A-E', () => {
+    const sub11OrFractionalFont = /font-size:\s*(?:[0-9]|10|[0-9]+\.[0-9]+)px\b/i
+    const hoverJump = /transform:\s*translateY\(-[12]px\)/i
+
+    for (const relPath of [
+      'src/features/selection-translation/ui/selection-translator.css',
+      'src/features/video-subtitle/ui/videoSentenceLearning.css',
+      'src/features/image-translation/ui/manga-entry.css',
+      'src/features/image-translation/ui/image-controls.css',
+      'src/features/image-translation/ui/image-text-reader.css',
+      'src/features/image-translation/ui/image-ocr-settings.css',
+      'docs/.vitepress/theme/custom.css',
+      'docs/.vitepress/theme/homepage.css',
+      'docs/.vitepress/theme/diagrams/diagrams.css',
+    ]) {
+      const css = read(relPath)
+      expect(css, `${relPath} must not contain <11px or fractional font sizes`).not.toMatch(sub11OrFractionalFont)
+      expect(css, `${relPath} must not contain hover jump translateY(-1px/-2px)`).not.toMatch(hoverJump)
+    }
+
+    // Surface B: LocalMediaTranscriptionPanel must not fall back to Tailwind Blue/Red or dead tokens
+    const localMedia = read('src/features/video-subtitle/local-media/LocalMediaTranscriptionPanel.vue')
+    expect(localMedia).not.toContain('#2563eb')
+    expect(localMedia).not.toContain('#dc2626')
+    expect(localMedia).not.toContain('var(--fr-border')
+    expect(localMedia).not.toContain('var(--fr-accent')
+    expect(localMedia).not.toContain('var(--fr-surface-subtle')
+    expect(localMedia).toContain('var(--fr-color-brand-action')
+
+    // Surface B: videoSentenceLearning.css must self-define --fr-video-menu-* tokens for light DOM hosts
+    const videoLearningCss = read('src/features/video-subtitle/ui/videoSentenceLearning.css')
+    expect(videoLearningCss).toContain('#fluent-read-video-learning-panel {')
+    expect(videoLearningCss).toContain('--fr-video-menu-surface: #1c2028;')
+    expect(videoLearningCss).toContain('--fr-video-menu-text: #f1f3f7;')
+    expect(videoLearningCss).toContain('--fr-video-menu-muted: #a5aebf;')
+    expect(videoLearningCss).toContain('--fr-video-menu-brand: #f46590;')
+
+    // Surface A: DictionaryCardTools dark theme must not inherit light --fr-color-surface
+    const dictTools = read('src/features/selection-translation/ui/DictionaryCardTools.vue')
+    const dictDarkBlock = blockTokens(dictTools, '.fr-dictionary-tools--dark {')
+    expect(dictDarkBlock['--fr-dt-bg']).toBe('#1c2028')
+    expect(dictDarkBlock['--fr-color-surface']).toBe('#1c2028')
+    const selTranslator = read('src/features/selection-translation/ui/SelectionTranslator.vue')
+    expect(selTranslator).toContain("'fr-dark-theme': isDarkTheme")
+
+    // Surface B: videoSubtitleStyles must not retain drifted colors, <11px, or 650 weight
+    const videoStyles = read('src/features/video-subtitle/content/videoSubtitleStyles.ts')
+    expect(videoStyles).not.toMatch(sub11OrFractionalFont)
+    expect(videoStyles).not.toContain('font-weight: 650')
+    expect(videoStyles).not.toContain('#18181c')
+    expect(videoStyles).not.toContain('#dc315f')
+    expect(videoStyles).not.toContain('#ec4899')
+    expect(videoStyles).not.toContain('transition: transform .3s ease')
+    expect(videoStyles).not.toContain('border-radius: 16px')
+
+    // Surface C: manga-entry & image-controls canonical tokens + dark actions + reduced-motion
+    const mangaCss = read('src/features/image-translation/ui/manga-entry.css')
+    expect(mangaCss).not.toMatch(/font-weight:\s*(?:550|560|570|580|590|620|650|680)\b/)
+    expect(mangaCss).not.toContain('border-radius: 999px')
+    expect(mangaCss).toContain('#1c2028')
+    expect(mangaCss).toContain('#a5aebf')
+
+    const imageControlsCss = read('src/features/image-translation/ui/image-controls.css')
+    expect(imageControlsCss).not.toContain('#cbd5e1')
+    expect(imageControlsCss).not.toContain('#171b24')
+    expect(imageControlsCss).toContain('.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]):not([data-phase=idle]) .fr-image-actions {')
+    expect(imageControlsCss).toContain('.fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]):not([data-phase=idle]) .fr-image-actions {')
+    expect(imageControlsCss).not.toContain('.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions {')
+    expect(imageControlsCss).not.toContain('.fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]) .fr-image-actions {')
+    expect(imageControlsCss).toContain('.fr-image-controls .fr-image-actions > button,.fr-image-controls .fluent-read-image-translation-button::before')
+
+    // PopupApp onboarding scenario apply must send minimal patch only
+    const popupApp = read('src/app/popup/PopupApp.vue')
+    expect(popupApp).toContain('await persistConfigPatch(patch);')
+
+    // Surface D: AreaTranslator must eliminate fractional fonts and align dark semantic colors
+    const areaVue = read('src/features/area-translation/ui/AreaTranslator.vue')
+    expect(areaVue).not.toMatch(sub11OrFractionalFont)
+    expect(areaVue).toContain('#ebca84')
+    expect(areaVue).toContain('#f5a3b8')
+
+    // Surface E: VitePress docs dark mode enabled and tokenized
+    const docsConfig = read('docs/.vitepress/config.ts')
+    const docsHeader = read('docs/.vitepress/theme/LandingHeader.vue')
+    const docsCustomCss = read('docs/.vitepress/theme/custom.css')
+    expect(docsConfig).toContain('appearance: true')
+    expect(docsConfig).toContain('#14171c')
+    expect(docsHeader).toContain('bv-theme-toggle')
+    expect(docsCustomCss).not.toMatch(/:root,\s*\.dark\s*\{\s*color-scheme:\s*light/s)
+    expect(docsCustomCss).toContain('.dark {\n  color-scheme: dark;')
+    expect(docsCustomCss).toContain('--fr-docs-canvas: #14171c;')
   })
 })

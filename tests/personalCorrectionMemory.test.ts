@@ -375,6 +375,70 @@ describe('encrypted personal correction repository', () => {
         expect(stored.undo.length).toBeLessThan(30); expect(stored.undo.at(-1)?.token).toBe(undo[29].token);
         expect(new TextEncoder().encode(JSON.stringify(stored)).length).toBeLessThanOrEqual(4 * 1024 * 1024);
     });
+    it('deep-freezes cached snapshots, bypasses cache when storage.watch is absent, and notifies external writes', async () => {
+        const watchers: Array<() => void> = [];
+        const unwatchSpy = vi.fn();
+        let stored: unknown = {
+            state: {...emptyCorrectionState(), revision: 1, entries: [record(1)]},
+            undo: [{token: uuid(90), id: uuid(1), before: null, after: record(1)}],
+        };
+        const getItem = vi.fn(async () => structuredClone(stored));
+        const setItemIfUnchanged = vi.fn(async (_key: string, _expected: unknown, next: unknown) => {
+            stored = structuredClone(next);
+            for (const fn of watchers) fn();
+            return true;
+        });
+        const watchStorage = {
+            writeOwner: true,
+            getItem,
+            setItem: vi.fn(async () => undefined),
+            setItemIfUnchanged,
+            removeItem: vi.fn(async () => undefined),
+            watch: vi.fn((_key: string, cb: () => void) => {
+                watchers.push(cb);
+                return unwatchSpy;
+            }),
+        } as unknown as ConfigStoragePort;
+        const onExternalChange = vi.fn();
+        const repo = new PersonalCorrectionRepository(watchStorage, onExternalChange);
+        const snap1 = await repo.readCached();
+        const snap2 = await repo.readCached();
+        expect(snap1).toBe(snap2);
+        expect(getItem).toHaveBeenCalledTimes(1);
+        expect(Object.isFrozen(snap1)).toBe(true);
+        expect(Object.isFrozen(snap1.state)).toBe(true);
+        expect(Object.isFrozen(snap1.state.entries)).toBe(true);
+        expect(Object.isFrozen(snap1.state.entries[0])).toBe(true);
+        expect(Object.isFrozen(snap1.state.entries[0]!.scope)).toBe(true);
+
+        // Local write invalidates cache and suppresses onExternalChange duplicate notification
+        await repo.write(snap1, {state: {...emptyCorrectionState(), revision: 2, entries: [record(2)]}, undo: []});
+        expect(onExternalChange).not.toHaveBeenCalled();
+
+        // External write via storage.watch (e.g. cloud sync) invalidates cache and triggers onExternalChange
+        watchers[0]!();
+        expect(onExternalChange).toHaveBeenCalledTimes(1);
+        const snap3 = await repo.readCached();
+        expect(snap3.state.revision).toBe(2);
+        expect(getItem).toHaveBeenCalledTimes(2);
+
+        repo.dispose();
+        expect(unwatchSpy).toHaveBeenCalledTimes(1);
+        repo.dispose(); // safe when already disposed
+
+        // When storage.watch is absent, readCached bypasses caching cleanly
+        const noWatchGetItem = vi.fn(async () => structuredClone(stored));
+        const noWatchRepo = new PersonalCorrectionRepository({
+            writeOwner: true,
+            getItem: noWatchGetItem,
+            setItem: vi.fn(async () => undefined),
+            removeItem: vi.fn(async () => undefined),
+        } as unknown as ConfigStoragePort);
+        await noWatchRepo.readCached();
+        await noWatchRepo.readCached();
+        expect(noWatchGetItem).toHaveBeenCalledTimes(2);
+        noWatchRepo.dispose();
+    });
 });
 
 describe('personal correction client and scoped runtime', () => {
@@ -552,6 +616,18 @@ describe('personal correction client and scoped runtime', () => {
         });
         const handlers = createPersonalCorrectionRuntimeHandlers<PersonalCorrectionContext>({broadcastTabMessage});
         expect(handlers).toHaveLength(1);
+        // External storage write (e.g. cloud sync / WebDAV restore) also broadcasts PERSONAL_CORRECTIONS_CHANGED
+        const watchCalls = mocked.storage.watch.mock.calls as unknown as Array<[string, () => void]>;
+        const watchCall = watchCalls.find(([key]) => key === PERSONAL_CORRECTION_STORAGE_KEY);
+        expect(watchCall).toBeDefined();
+        watchCall![1]();
+        await vi.waitFor(() => expect(broadcastTabMessage).toHaveBeenCalledWith({type: PERSONAL_CORRECTIONS_CHANGED}));
+        broadcastTabMessage.mockRejectedValueOnce(new Error('external broadcast failed'));
+        watchCall![1]();
+        await Promise.resolve();
+        broadcastTabMessage.mockClear();
+        mocked.browser.tabs.sendMessage.mockClear();
+        mocked.browser.runtime.sendMessage.mockClear();
         mocked.browser.tabs.sendMessage.mockRejectedValueOnce(new Error('tab gone'));
         mocked.browser.runtime.sendMessage.mockRejectedValueOnce(new Error('no listener'));
         const sender = {id: 'ext', url, tab: {id: 1}};

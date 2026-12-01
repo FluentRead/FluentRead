@@ -128,15 +128,18 @@ export function createPersonalCorrectionHandler<TContext extends PersonalCorrect
 export function createPersonalCorrectionRuntimeHandlers<TContext extends PersonalCorrectionContext>(
     tabBroadcast: Pick<TabBroadcastRuntime, 'broadcastTabMessage'>,
 ): Array<BackgroundMessageHandler<TContext>> {
-    const service = new PersonalCorrectionService(new PersonalCorrectionRepository(configStorage));
+    const notifyChanged = async () => {
+        const message = {type: PERSONAL_CORRECTIONS_CHANGED};
+        await tabBroadcast.broadcastTabMessage(message);
+        await browser.runtime.sendMessage(message).catch(() => undefined);
+    };
+    const service = new PersonalCorrectionService(new PersonalCorrectionRepository(configStorage, () => {
+        void notifyChanged().catch(() => undefined);
+    }));
     return [createPersonalCorrectionHandler<TContext>({service, extensionId: browser.runtime.id,
         isExtensionUrl: url => url.startsWith(browser.runtime.getURL('/')),
         privateContext: () => Boolean(browser.extension.inIncognitoContext),
         enabled: () => config.on && config.personalCorrectionsEnabled === true,
-        changed: async () => {
-            const message = {type: PERSONAL_CORRECTIONS_CHANGED};
-            await tabBroadcast.broadcastTabMessage(message);
-            await browser.runtime.sendMessage(message).catch(() => undefined);
-        },
+        changed: notifyChanged,
     })];
 }

@@ -22,6 +22,7 @@ const MAX_MISS_MATERIALS = 16;
 const MAX_MISS_HASHES_PER_MATERIAL = 512;
 const materialMissHashes = new Map<string, Set<string>>();
 let missCacheGeneration = 0;
+let activeMissSubscribers = 0;
 
 function getCueIndexMap(cues: readonly VideoSubtitleCue[]): Map<string, number> {
     let indexMap = cueIndexByTimeline.get(cues);
@@ -131,8 +132,9 @@ export function translateVideoSubtitleWithMemory(
     const materialId = getMemoizedVideoMaterialId(ports.getHref());
     if (!materialId) return dispatchProvider();
     const resolvedSourceLanguage = sourceLanguage || ports.getSourceLanguageFallback() || 'auto';
-    const digest = videoMissDigest(resolvedSourceLanguage, targetLanguage, text);
-    if (hasRecordedVideoMiss(materialId, digest)) return dispatchProvider();
+    const canUseMissCache = activeMissSubscribers > 0;
+    const digest = canUseMissCache ? videoMissDigest(resolvedSourceLanguage, targetLanguage, text) : '';
+    if (canUseMissCache && hasRecordedVideoMiss(materialId, digest)) return dispatchProvider();
     const generation = missCacheGeneration;
     const lookup = ports.resolveCorrection ?? resolvePersonalCorrection;
     return lookup({
@@ -146,7 +148,7 @@ export function translateVideoSubtitleWithMemory(
         ...(ports.config ? {enabled: () => isReadingMemoryEnabled(ports.config!)} : {}),
     }).then(match => {
         if (match?.exact?.translation) return match.exact.translation;
-        if (match !== undefined && !signal?.aborted && generation === missCacheGeneration) {
+        if (canUseMissCache && activeMissSubscribers > 0 && match !== undefined && !signal?.aborted && generation === missCacheGeneration) {
             recordVideoMiss(materialId, digest);
         }
         return dispatchProvider();
@@ -160,8 +162,18 @@ export function subscribeVideoReadingMemoryChanges(
     isUserscript = import.meta.env.BROWSER === 'userscript',
 ): () => void {
     if (isUserscript) return () => undefined;
-    return subscribe(() => {
+    const unsubscribe = subscribe(() => {
         invalidateVideoReadingMemoryMissCache();
         onChanged();
     });
+    activeMissSubscribers += 1;
+    invalidateVideoReadingMemoryMissCache();
+    let active = true;
+    return () => {
+        if (!active) return;
+        active = false;
+        activeMissSubscribers -= 1;
+        invalidateVideoReadingMemoryMissCache();
+        unsubscribe();
+    };
 }

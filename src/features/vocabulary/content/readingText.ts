@@ -16,8 +16,10 @@ const blocks = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BODY|DD|DETAILS|DIV|DL|DT|F
 
 function* collectReadingGroupsWork(document: Document, onRoot?: (root: ShadowRoot) => void, scopeRoot?: Element): Generator<undefined, {groups: TextGroup[]; roots: Array<Document | ShadowRoot>}> {
   const groups: TextGroup[] = [];
-  const roots: Array<Document | ShadowRoot> = [document];
-  if (scopeRoot && !scopeRoot.isConnected) return {groups, roots};
+  if (scopeRoot && !scopeRoot.isConnected) return {groups, roots: [document]};
+  const rawRoot = scopeRoot?.getRootNode();
+  const initialRoot: Document | ShadowRoot = rawRoot?.nodeType === 11 ? rawRoot as ShadowRoot : document;
+  const roots: Array<Document | ShadowRoot> = [initialRoot];
   const view = document.defaultView!;
   const height = view.innerHeight;
   const rootElement = scopeRoot ?? document.body;

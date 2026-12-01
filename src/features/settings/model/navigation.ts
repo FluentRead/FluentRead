@@ -292,6 +292,7 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
   ],
   'settings-services': [
     {id: 'connections', labelKey: 'featureServices.connections', searchTerms: '连接 服务 密钥 API 模型', targetIds: []},
+    {id: 'smart-routing', labelKey: 'smartRouting.panelTitle', searchTerms: '智能分级路由 复杂度 快速档 深度档 思考档位 smart routing tiered thinking', targetIds: ['smart-routing-settings']},
   ],
   'settings-translation': [
     {id: 'page', labelKey: 'options.panel.page', searchTerms: '全文 快捷键 多段 范围 AI 上下文 进度 页面识别 全部节点 标题 侧栏 段落 最少字符 长段落换行', targetIds: ['full-page-settings', 'page-recognition-settings']},
@@ -330,6 +331,7 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
     {id: 'privacy', labelKey: 'privacy.title', searchTerms: '隐私 脱敏 安全 敏感信息 privacy redaction PII', targetIds: ['privacy-protection-settings']},
     {id: 'requests', labelKey: 'options.panel.requests', searchTerms: '并发 限流 重试 性能 密钥 恢复 退避 AI 请求 超时 timeout 等待 慢模型', targetIds: []},
     {id: 'cache', labelKey: 'options.panel.cache', searchTerms: '缓存 容量 条数 存储 清除', targetIds: []},
+    {id: 'edge-ai', labelKey: 'edgeAi.panelTitle', searchTerms: '端侧 AI 资源中心 本地模型 硬件 WebGPU SIMD JSPI 镜像 测速 存储配额 edge ai mirror', targetIds: ['edge-ai-resource-hub']},
   ],
   'settings-data': [
     {id: 'backup', labelKey: 'options.panel.backup', searchTerms: '备份 导入 导出 JSON 云同步 WebDAV Google Drive', targetIds: []},

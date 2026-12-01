@@ -100,6 +100,13 @@ export interface OffscreenMessageDependencies {
         removeModel(request: OffscreenRequestMap['LOCAL_TTS_REMOVE_MODEL']): Promise<void>;
         dispose?(): void;
     };
+    readonly edgeAi?: {
+        probeHardware(forceRefresh?: boolean): Promise<import('@/src/core/edge-ai/types').EdgeHardwareCapabilities>;
+        estimateStorage(): Promise<{quota?: number; usage?: number} | null>;
+        cancelLocalTtsPrepare(): boolean;
+        cancelVideoAiPrepare(model?: string): boolean;
+        removeMangaModelAsset(kind: 'ocr' | 'inpainting' | 'segmentation' | 'all'): Promise<void>;
+    };
 }
 
 const SUPPORTED_OCR_LANGUAGES = new Set(IMAGE_OCR_LANGUAGE_PACKS.map((pack) => pack.code));

@@ -88,6 +88,7 @@ import {createBrokerCacheStore} from './broker/cacheStore';
 import {createBrokerProviderTransport} from './broker/providerTransport';
 import {createBrokerRecoveryPipeline} from './broker/recoveryPipeline';
 import {createBrokerCachedExecution} from './broker/cachedExecution';
+import {resolveSmartRoutingPlan} from './smartRouting';
 
 export type {
     TranslationBatchRequestMessage,
@@ -354,6 +355,133 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 preserveCommonWebTerms: supportsGlossary && glossaryContext === 'page' && !imageInput && modelUsagePurpose(message) === 'translation',
                 glossaryIds: selectedGlossaryIds ? Object.freeze([...selectedGlossaryIds]) : null}),
         });
+        const smartRoutingEligible = current.smartRouting?.enabled === true
+            && !compositeMember
+            && !imageInput
+            && modelUsagePurpose(message) !== 'page-summary'
+            && (!serviceOverride || message.allowSmartRouting === true);
+        const smartRoutingPlan = smartRoutingEligible
+            ? resolveSmartRoutingPlan({
+                config: current,
+                primaryService: selectedService,
+                origin: message.origin,
+                glossaryHitCount: glossaryTerms.length,
+                hasDiscourseContext: Boolean(typeof message.discourseContext === 'string' && message.discourseContext.trim()),
+                modelOverride: message.modelOverride,
+                baseThinking: message.thinkingOverride,
+                resolveSelectedModel: (service, modelOverride) => getSelectedModel(current, service, modelOverride),
+                isServiceSupported: (service) => deps.serviceTypes.machine.has(service) || deps.serviceTypes.isAI(service),
+                getMissingCredentialMessage: (service, cfg) => deps.getMissingCredentialMessage(service, cfg),
+            })
+            : null;
+        if (smartRoutingPlan?.applied && smartRoutingPlan.routedAwayFromPrimary) {
+            const routedStartedAt = now();
+            const routedDeadline = explicitProviderBudget !== undefined
+                ? providerDeadline
+                : Math.max(
+                    providerDeadline,
+                    providerStartedAt + (deps.serviceTypes.isAI(smartRoutingPlan.service)
+                        ? normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs)
+                        : DEFAULT_PROVIDER_TIMEOUT_MS),
+                );
+            const routedChild = attachTranslationProviderConfig({
+                ...message,
+                serviceOverride: smartRoutingPlan.service,
+                thinkingOverride: smartRoutingPlan.thinking,
+                requestTimeoutMs: getRemainingDeadlineMs(routedDeadline, now),
+                [TRANSLATION_REMAINING_BUDGET]: true,
+            }, current);
+            delete routedChild.allowSmartRouting;
+            delete routedChild.modelOverride;
+            delete routedChild.enableNativeBatch;
+            if (requestControl) attachTranslationRequestControl(routedChild, requestControl);
+            const routedTrace: TranslationRequestTrace = {
+                cachedSegments: 0,
+                shared: false,
+                upstreamCalls: 0,
+                upstreamMs: 0,
+                routeAttempts: [],
+                privacyActivityGeneration: trace.privacyActivityGeneration,
+            };
+            const measuredChars = measureTranslationText(message.origin).chars;
+            try {
+                const routedResult = await executeTranslation(routedChild, routedTrace, routedStartedAt, true);
+                throwIfRequestAborted(requestControl?.signal);
+                trace.serviceId = smartRoutingPlan.service;
+                trace.model = routedTrace.model;
+                trace.cachedSegments = routedTrace.cachedSegments;
+                trace.shared = routedTrace.shared;
+                telemetry.collectRouteAttempt(trace, {
+                    route: smartRoutingPlan.routeTag,
+                    outcome: 'success',
+                    durationMs: now() - routedStartedAt,
+                    chars: measuredChars,
+                });
+                return routedResult;
+            } catch (error) {
+                throwIfRequestAborted(requestControl?.signal);
+                telemetry.collectRouteAttempt(trace, {
+                    route: smartRoutingPlan.routeTag,
+                    outcome: modelUsageOutcome(error),
+                    durationMs: now() - routedStartedAt,
+                    chars: measuredChars,
+                });
+                if (!smartRoutingPlan.fallbackToPrimary
+                    || error instanceof GlossaryRevisionChangedError
+                    || error instanceof PrivacyProtectionError
+                    || (error instanceof Error && error.name === 'AbortError')) {
+                    throw error;
+                }
+                const fallbackStartedAt = now();
+                const fallbackChild = attachTranslationProviderConfig({
+                    ...message,
+                    serviceOverride: smartRoutingPlan.primaryService,
+                    requestTimeoutMs: getRemainingDeadlineMs(routedDeadline, now),
+                    [TRANSLATION_REMAINING_BUDGET]: true,
+                }, current);
+                delete fallbackChild.allowSmartRouting;
+                if (requestControl) attachTranslationRequestControl(fallbackChild, requestControl);
+                const fallbackTrace: TranslationRequestTrace = {
+                    cachedSegments: 0,
+                    shared: false,
+                    upstreamCalls: 0,
+                    upstreamMs: 0,
+                    routeAttempts: [],
+                    privacyActivityGeneration: trace.privacyActivityGeneration,
+                };
+                try {
+                    const fallbackResult = await executeTranslation(fallbackChild, fallbackTrace, fallbackStartedAt, true);
+                    throwIfRequestAborted(requestControl?.signal);
+                    trace.serviceId = smartRoutingPlan.primaryService;
+                    trace.model = fallbackTrace.model;
+                    trace.cachedSegments = fallbackTrace.cachedSegments;
+                    trace.shared = fallbackTrace.shared;
+                    telemetry.collectRouteAttempt(trace, {
+                        route: `smart:fallback:${smartRoutingPlan.primaryService}`,
+                        outcome: 'success',
+                        durationMs: now() - fallbackStartedAt,
+                        chars: measuredChars,
+                    });
+                    return fallbackResult;
+                } catch (fallbackError) {
+                    telemetry.collectRouteAttempt(trace, {
+                        route: `smart:fallback:${smartRoutingPlan.primaryService}`,
+                        outcome: modelUsageOutcome(fallbackError),
+                        durationMs: now() - fallbackStartedAt,
+                        chars: measuredChars,
+                    });
+                    throw fallbackError;
+                } finally {
+                    trace.upstreamCalls += fallbackTrace.upstreamCalls;
+                    trace.upstreamMs += fallbackTrace.upstreamMs;
+                    for (const attempt of fallbackTrace.routeAttempts) telemetry.collectRouteAttempt(trace, attempt);
+                }
+            } finally {
+                trace.upstreamCalls += routedTrace.upstreamCalls;
+                trace.upstreamMs += routedTrace.upstreamMs;
+                for (const attempt of routedTrace.routeAttempts) telemetry.collectRouteAttempt(trace, attempt);
+            }
+        }
         const execution: TranslationRequestExecution = {
             config: current,
             service: selectedService,
@@ -365,11 +493,13 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             acceptUnchangedResult: isUnchangedTranslationResultAllowed(message),
             subtitleContextEnabled: Boolean(subtitleContext),
             compositeMember,
-            thinking: message.thinkingOverride ?? resolveModelThinkingPreference(
-                current.modelThinking,
-                selectedService,
-                getSelectedModel(current, selectedService, message.modelOverride),
-            ),
+            thinking: smartRoutingPlan?.applied
+                ? smartRoutingPlan.thinking
+                : (message.thinkingOverride ?? resolveModelThinkingPreference(
+                    current.modelThinking,
+                    selectedService,
+                    getSelectedModel(current, selectedService, message.modelOverride),
+                )),
             abortSignal: requestControl?.signal,
             ownershipKey: requestControl?.ownershipKey,
             privateContext: glossarySource?.privateContext,

@@ -1,10 +1,11 @@
 /**
  * @file src/features/image-translation/services/mangaOcrAssets.ts
- * 文件职责：按固定上游版本加载并缓存本地漫画识别模型，不上传漫画图片。
- * 主要内容：固定模型版本、尺寸和 SHA-256，并发读取并校验三份已缓存 OCR 模型，缺失时保持串行流式下载并在断流或损坏时自动切换备用来源；下载失败抛出独立 `MangaModelAssetError` 并通过 `subscribeMangaDownloadState` 将 Worker 内实时下载状态同步回 Offscreen 诊断；失败或取消后迟到的缓存响应立即释放未读正文，复制后取消不再摘要且不误删有效缓存；缓存已完成文件，支持校验后导入离线模型、读取状态与清除，历史来源偏好不再影响下载；删除会话期间暂缓新推理任务入队，普通识别与修补仍各自并行排队。
+ * 文件职责：按固定上游版本加载、校验、按资产分类清理并缓存本地漫画识别模型，不上传漫画图片。
+ * 主要内容：固定模型版本、尺寸和 SHA-256，并发读取并校验三份已缓存 OCR 模型，缺失时先通过 hasSufficientStorage 校验存储余量再串行流式下载（复用共享镜像排序策略），断流或损坏自动切换备用来源；下载失败抛出独立 `MangaModelAssetError` 并通过 `subscribeMangaDownloadState` 将 Worker 内实时下载状态同步回 Offscreen 诊断；失败或取消后迟到的缓存响应立即释放未读正文，复制后取消不再摘要且不误删有效缓存；支持按 ocr/inpainting/segmentation/all 细粒度清除与离线导入，删除会话期间暂缓新推理任务入队。
  * 模块边界：只处理模型数据文件，不加载远程代码、不执行 OCR、不读取用户配置；自动下载只含原 Apache-2.0 模型，可选 CTD 仅接受用户离线导入，不替其独立权重声明许可证；镜像与离线文件必须通过相同完整性校验，来源偏好不包含用户凭据。
  * 会话副本：所有原文件完成 SHA 校验和原始缓存写入后，仅识别模型按固定形状配方生成一次内存副本；正常和 CPU 重载共用同一路径，优化失败不删除有效原缓存或重新下载，状态/离线导入仍表示原文件。
  */
+import {hasSufficientStorage} from '@/src/core/edge-ai/storageBudget';
 import {modelDownloadSources} from '@/src/platform/http/modelDownloads';
 import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 import {optimizeVerifiedMangaRecognition} from './mangaRecognitionShapes';
@@ -157,6 +158,19 @@ async function verifiedArrayBuffer(buffer:ArrayBuffer,asset:{bytes:number;sha256
     return buffer;
 }
 
+async function assertMangaStorageBudget(
+    requiredBytes: number,
+    estimateStorage: () => Promise<StorageEstimate>,
+    signal?: AbortSignal,
+): Promise<void> {
+    assertMangaOcrActive(signal);
+    const estimate = await estimateStorage();
+    assertMangaOcrActive(signal);
+    if (!hasSufficientStorage(estimate, requiredBytes)) {
+        throw new DOMException('漫画模型存储空间不足', 'QuotaExceededError');
+    }
+}
+
 export async function loadMangaInpaintAsset(signal?: AbortSignal,onProgress?:(bytes:number)=>void): Promise<ArrayBuffer> {
     assertMangaOcrActive(signal);
     const owner = ++nextDownloadRequest;
@@ -166,6 +180,9 @@ export async function loadMangaInpaintAsset(signal?: AbortSignal,onProgress?:(by
     if (cached) {
         try {const buffer = await verifiedBuffer(cached, asset, signal); assertMangaOcrActive(signal); return buffer;}
         catch (error) {assertMangaOcrActive(signal); await cache.delete(asset.url);}
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function') {
+        await assertMangaStorageBudget(asset.bytes, () => navigator.storage.estimate(), signal);
     }
     const buffer = await downloadAsset(asset.url,asset,owner,signal,onProgress);
     assertMangaOcrActive(signal); await cache.put(asset.url, new Response(buffer));
@@ -187,12 +204,20 @@ export async function loadMangaOcrAssets(signal?: AbortSignal, onProgress?: (per
     const model: Record<string, ArrayBuffer> = {};
     let completed = 0;
     let lastPercent = -1;
+    let checkedStorageBudget = false;
+    const missingBytes = MANGA_OCR_ASSETS.reduce((sum, asset, index) => sum + (cachedBuffers[index] ? 0 : asset.bytes), 0);
     const report = (percent:number) => {if(percent !== lastPercent){lastPercent=percent;onProgress?.(percent);}};
     for (let index = 0; index < MANGA_OCR_ASSETS.length; index++) {
         assertMangaOcrActive(signal);
         const asset = MANGA_OCR_ASSETS[index];
         let buffer = cachedBuffers[index];
         if (!buffer) {
+            if (!checkedStorageBudget) {
+                checkedStorageBudget = true;
+                if (typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function') {
+                    await assertMangaStorageBudget(missingBytes, () => navigator.storage.estimate(), signal);
+                }
+            }
             const url = ROOT + asset.path;
             buffer = await downloadAsset(url,asset,owner,signal,bytes=>report(Math.min(99,Math.floor((completed+bytes)*100/MANGA_OCR_MODEL_BYTES))));
             assertMangaOcrActive(signal);
@@ -225,6 +250,37 @@ export async function mangaOcrModelStatus(externalDownload?: MangaDownloadState)
         }
     }
     return {ready: bytes === MANGA_OCR_MODEL_BYTES, bytes: bytes + (inpaintingReady ? MANGA_INPAINT_ASSET.bytes : 0)+(segmentationReady?MANGA_TEXT_SEGMENTATION_ASSET.bytes:0), inpaintingReady,segmentationReady,source:'auto',...(activeDownload?{download:{...activeDownload}}:{})};
+}
+
+export type MangaModelAssetKind = 'ocr' | 'inpainting' | 'segmentation' | 'all';
+
+/** 按资产种类精确清理漫画模型缓存，保留其他未被选中删除的模型权重。 */
+export async function removeMangaModelAsset(kind: MangaModelAssetKind): Promise<void> {
+    if (kind === 'all') {
+        await removeMangaOcrAssets();
+        return;
+    }
+    const owner = downloadOwner;
+    const cache = await caches.open(MANGA_OCR_CACHE);
+    if (kind === 'ocr') {
+        await Promise.all(MANGA_OCR_ASSETS.map(asset => cache.delete(ROOT + asset.path)));
+        if (downloadOwner === owner && download && MANGA_OCR_ASSETS.some(asset => asset.path.endsWith('/' + download!.file))) {
+            download = undefined;
+            downloadOwner = undefined;
+            emitDownloadState();
+        }
+        return;
+    }
+    if (kind === 'inpainting') {
+        await cache.delete(MANGA_INPAINT_ASSET.url);
+        if (downloadOwner === owner && download?.file === 'lama-manga-dynamic.onnx') {
+            download = undefined;
+            downloadOwner = undefined;
+            emitDownloadState();
+        }
+        return;
+    }
+    await cache.delete(MANGA_TEXT_SEGMENTATION_ASSET.url);
 }
 
 export async function removeMangaOcrAssets(): Promise<void> {

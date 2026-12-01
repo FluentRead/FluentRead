@@ -37,6 +37,7 @@ import {
     normalizeTranslationRequestsPerSecond,
 } from '../scheduling';
 import {DEFAULT_DISABLED_AI_PLATFORM_SERVICES, normalizeDisabledTranslationServices} from '../serviceAvailability';
+import {normalizeSmartRoutingPreferences} from '../smartRouting';
 import {normalizeTranslationCacheLimits} from '../translationCache';
 import {normalizeAreaVisionPrompt, normalizeModelVisionOverrides} from '../vision';
 import {normalizeWritingPreferences} from '../writing';
@@ -178,6 +179,13 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
         : [];
     normalized.writing = normalizeWritingPreferences(source.writing, normalized.customOpenAIProviders);
     normalized.harness = normalizeHarnessPreferences(source.harness, normalized.customOpenAIProviders);
+    normalized.smartRouting = normalizeSmartRoutingPreferences(source.smartRouting, {
+        isSupportedService: (service) => isSupportedTranslationService(
+            service,
+            normalized.customOpenAIProviders,
+            normalized.compositeTranslationProviders,
+        ),
+    });
 
     if (!isSupportedTranslationService(normalized.service, normalized.customOpenAIProviders, normalized.compositeTranslationProviders)) {
         normalized.service = defaultOption.service;

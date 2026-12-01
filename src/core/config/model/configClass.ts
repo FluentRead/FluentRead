@@ -90,6 +90,11 @@ import {
 import {DEFAULT_DISABLED_AI_PLATFORM_SERVICES} from '../serviceAvailability';
 import {normalizeShareCardPreferences, type ShareCardPreferences} from '../shareCard';
 import {
+    DEFAULT_SMART_ROUTING_PREFERENCES,
+    normalizeSmartRoutingPreferences,
+    type SmartRoutingPreferences,
+} from '../smartRouting';
+import {
     DEFAULT_TRANSLATION_APPEARANCE,
     normalizeTranslationAppearance,
     type TranslationAppearance,
@@ -232,6 +237,7 @@ export class Config {
     customModel: IMapping;  // 当前启用的自定义模型名称（兼容旧版运行时）
     customModels: Record<string, string[]>; // 按内置服务保存的自定义模型列表
     modelThinking: ModelThinkingMapping; // 按服务和实际模型保存 Thinking 开关，缺省为关闭
+    smartRouting: SmartRoutingPreferences; // 智能分级路由偏好（按文本复杂度分派服务与 Thinking 档位）
     customOpenAIProviders: CustomOpenAIProvider[]; // 用户保存的 OpenAI-compatible 自定义服务（不含凭据）
     compositeTranslationProviders: CompositeTranslationProvider[]; // 组合策略与普通成员的公开配置（不含统计或凭据）
     favoriteServices: string[]; // 用户标记的常用翻译服务，按标记顺序保存
@@ -476,6 +482,7 @@ export class Config {
         this.customModel = {};
         this.customModels = {};
         this.modelThinking = {};
+        this.smartRouting = normalizeSmartRoutingPreferences(DEFAULT_SMART_ROUTING_PREFERENCES);
         this.customOpenAIProviders = [];
         this.compositeTranslationProviders = [];
         this.favoriteServices = [];

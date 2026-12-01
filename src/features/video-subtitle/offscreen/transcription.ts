@@ -56,6 +56,7 @@ interface PendingPrepareJob {
   streamId: string;
   onProgress?: (progress: DownloadProgress) => void;
   preference: ModelSourcePreference;
+  abortController: AbortController;
   resolve: (result: LocalVideoTranscriptionPreparation) => void;
   reject: (error: unknown) => void;
 }
@@ -79,6 +80,7 @@ let workerDisposing = false;
 let pendingTranscription: PendingTranscriptionJob | null = null;
 const pendingPrepare: PendingPrepareJob[] = [];
 const pendingPreparePromises = new Map<string, Promise<LocalVideoTranscriptionPreparation>>();
+let activePrepareJob: PendingPrepareJob | null = null;
 let idleDisposeTimer: number | undefined;
 let firstAudioWarmLease: {streamId: string; deadlineAt: number} | null = null;
 let activeStreamId = '';
@@ -417,9 +419,10 @@ async function prepareLocalVideoTranscriptionModelNow(
   streamId = '',
   onProgress?: (progress: DownloadProgress) => void,
   preference: ModelSourcePreference = 'auto',
+  signal?: AbortSignal,
 ): Promise<LocalVideoTranscriptionPreparation> {
   if (!keepWarm) {
-    await cacheVideoAiQ4ModelFiles(model, onProgress, {preference});
+    await cacheVideoAiQ4ModelFiles(model, onProgress, {preference, signal});
     return { model, dtype: 'q4' };
   }
   const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS, streamId);
@@ -458,11 +461,19 @@ function drainQueue(): void {
   void (async () => {
     try {
       if (prepareJob) {
+        activePrepareJob = prepareJob;
         if (prepareJob.streamId) {
           activeStreamId = prepareJob.streamId;
           currentTranscriptionStreamId = prepareJob.streamId;
         }
-        const prepared = await prepareLocalVideoTranscriptionModelNow(prepareJob.model, prepareJob.keepWarm, prepareJob.streamId, prepareJob.onProgress, prepareJob.preference);
+        const prepared = await prepareLocalVideoTranscriptionModelNow(
+          prepareJob.model,
+          prepareJob.keepWarm,
+          prepareJob.streamId,
+          prepareJob.onProgress,
+          prepareJob.preference,
+          prepareJob.abortController.signal,
+        );
         if (prepareJob.keepWarm && prepareJob.streamId && activeStreamId === prepareJob.streamId
           && pendingTranscription?.request.streamId !== prepareJob.streamId && !firstAudioWarmLease) {
           firstAudioWarmLease = {streamId: prepareJob.streamId, deadlineAt: Date.now() + MODEL_FIRST_AUDIO_WARM_LEASE_MS};
@@ -477,6 +488,7 @@ function drainQueue(): void {
       if (prepareJob) prepareJob.reject(error);
       else transcriptionJob?.reject(error);
     } finally {
+      if (prepareJob && activePrepareJob === prepareJob) activePrepareJob = null;
       queueRunning = false;
       currentTranscriptionStreamId = '';
       scheduleIdleDisposal();
@@ -509,7 +521,16 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
       return;
     }
     clearIdleDisposal();
-    pendingPrepare.push({ model: normalizedModel, keepWarm, streamId, onProgress: options?.onProgress, preference, resolve, reject });
+    pendingPrepare.push({
+      model: normalizedModel,
+      keepWarm,
+      streamId,
+      onProgress: options?.onProgress,
+      preference,
+      abortController: new AbortController(),
+      resolve,
+      reject,
+    });
     drainQueue();
   });
   pendingPreparePromises.set(requestKey, request);
@@ -591,6 +612,26 @@ export async function cancelLocalVideoTranscription(
   await closeDecodeAudioContext();
   clearIdleDisposal();
   drainQueue();
+}
+
+/** 取消指定或全部排队中与进行中的 Whisper 预下载任务，不影响实时字幕转写流。 */
+export function cancelVideoAiModelPrepare(model?: unknown): boolean {
+  const targetModel = model === undefined ? undefined : normalizeVideoLocalTranscriptionModel(model);
+  let cancelled = false;
+  for (let index = pendingPrepare.length - 1; index >= 0; index -= 1) {
+    const job = pendingPrepare[index]!;
+    if (job.keepWarm) continue;
+    if (targetModel !== undefined && job.model !== targetModel) continue;
+    pendingPrepare.splice(index, 1);
+    job.abortController.abort();
+    job.reject(new DOMException('模型下载已取消', 'AbortError'));
+    cancelled = true;
+  }
+  if (activePrepareJob && !activePrepareJob.keepWarm && (targetModel === undefined || activePrepareJob.model === targetModel)) {
+    activePrepareJob.abortController.abort();
+    cancelled = true;
+  }
+  return cancelled;
 }
 
 /** 离屏页面卸载或显式重置时终止 Worker、关闭解码上下文并恢复初始设备偏好。 */

@@ -86,14 +86,23 @@ function createTranslationClientRequestId(): string {
   return `translation-${translationRequestNonce}-${translationRequestSequence}`;
 }
 
-/** 设置秒数属于后台 AI 预算；页面额外等待一秒收取后台超时结果。批量 Chrome 沿用 45 秒，单条允许模型准备；本地模型使用 120 秒推理预算；显式 timeout 保留既有总等待语义。 */
-export function getTranslationTimeout(service: string, explicitTimeout?: number, batch = false): number {
-  if (explicitTimeout !== undefined) return explicitTimeout;
+function getBaseTranslationTimeout(service: string, batch = false): number {
   if (service === services.chromeTranslator) return batch ? DEFAULT_TRANSLATION_TIMEOUT_MS : DEFAULT_CHROME_TRANSLATION_TIMEOUT_MS;
   if (service === services.localTranslation) return DEFAULT_LOCAL_TRANSLATION_TIMEOUT_MS;
   return servicesType.isAI(service)
     ? normalizeAiRequestTimeoutMs(config.aiRequestTimeoutMs) + TRANSLATION_RESPONSE_GRACE_MS
     : DEFAULT_TRANSLATION_TIMEOUT_MS;
+}
+
+/** 设置秒数属于后台 AI 预算；页面额外等待一秒收取后台超时结果。批量 Chrome 沿用 45 秒，单条允许模型准备；本地模型使用 120 秒推理预算；开启智能分级路由时同时覆盖深度档服务超时；显式 timeout 保留既有总等待语义。 */
+export function getTranslationTimeout(service: string, explicitTimeout?: number, batch = false): number {
+  if (explicitTimeout !== undefined) return explicitTimeout;
+  const primaryTimeout = getBaseTranslationTimeout(service, batch);
+  const smartRouting = config.smartRouting;
+  if (smartRouting?.enabled && smartRouting.mode !== 'thinking-only' && smartRouting.deepService) {
+    return Math.max(primaryTimeout, getBaseTranslationTimeout(smartRouting.deepService, batch));
+  }
+  return primaryTimeout;
 }
 
 function assertTranslationServiceEnabled(service: string): void {
@@ -343,6 +352,7 @@ function captureTextRequest(options: TranslateOptions, batch = false) {
     options.modelOverride || config.model[service],
     options.modelOverride || config.customModel[service],
   );
+  const allowSmartRouting = !options.serviceOverride && config.smartRouting?.enabled === true;
   return {
     timeout: getTranslationTimeout(service, options.timeout, batch),
     retryPolicy: getTranslationRetryPolicy(options, service),
@@ -353,6 +363,7 @@ function captureTextRequest(options: TranslateOptions, batch = false) {
       serviceOverride: service,
       modelOverride: model,
       thinkingOverride: options.thinkingOverride ?? resolveModelThinkingPreference(config.modelThinking, service, model),
+      ...(allowSmartRouting ? {allowSmartRouting: true} : {}),
       enableNativeBatch: options.enableNativeBatch ?? isNativeTranslationBatchEnabled(service, config.nativeBatchTranslationEnabled),
       useCache: options.useCache === undefined ? config.useCache : options.useCache,
       ...(options.discourseContext ? {discourseContext: options.discourseContext.slice(0, 2400)} : {}),

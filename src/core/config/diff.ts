@@ -61,6 +61,8 @@ import {
     serviceName,
     SIDE_LABELS,
     SIDEPANEL_SCOPE_LABELS,
+    SMART_ROUTING_FIELD_LABELS,
+    SMART_ROUTING_MODE_LABELS,
     STYLE_LABELS,
     THEME_LABELS,
     TRANSLATION_APPEARANCE_FIELD_LABELS,
@@ -209,6 +211,17 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     customModel: {group: 'translationServices', label: '自定义模型', mapping: serviceMapping('自定义模型')},
     customModels: {group: 'translationServices', label: '自定义模型列表', mapping: serviceMapping('自定义模型列表')},
     modelThinking: {group: 'translationServices', label: '模型 Thinking', mapping: serviceMapping('模型 Thinking')},
+    smartRouting: {group: 'translationServices', label: '智能分级路由', mapping: {
+        itemLabel: (key) => SMART_ROUTING_FIELD_LABELS.get(key) ?? key,
+        format: formatValue,
+        formatItem: (value, key) => {
+            if (key === 'enabled' || key === 'fallbackToPrimary') return formatBoolean(value);
+            if (key === 'mode') return formatEnum(value, SMART_ROUTING_MODE_LABELS);
+            if (key === 'fastService' || key === 'deepService') return value ? formatService(value) : '跟随当前服务';
+            if (key === 'simpleMaxChars' || key === 'complexMinChars') return formatNumber(value, ' 字符');
+            return formatValue(value);
+        },
+    }},
     nativeBatchTranslationEnabled: {group: 'translationServices', label: '原生翻译合批', mapping: serviceMapping('开启合并', formatBoolean)},
     requireApiKey: {group: 'translationServices', label: 'API Key 校验', mapping: apiKeyRequirementMapping()},
     minimaxBillingPlan: {group: 'translationServices', label: 'MiniMax 计费方案', format: (value) => formatEnum(value, BILLING_PLAN_LABELS)},

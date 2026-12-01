@@ -615,7 +615,15 @@
       "tests/modelThinkingOptions.test.ts",
       "tests/xProtectedChrome.test.ts",
       "tests/areaOcrAssembly.test.ts",
-      "tests/interfaceSkinRandom.test.ts"
+      "tests/interfaceSkinRandom.test.ts",
+      "tests/complexityClassifier.test.ts",
+      "tests/edgeAiMirrorPolicy.test.ts",
+      "tests/edgeAiResourceHub.test.ts",
+      "tests/edgeAiResourceHubLifecycle.test.ts",
+      "tests/edgeHardwareProbe.test.ts",
+      "tests/smartRoutingBroker.test.ts",
+      "tests/smartRoutingConfig.test.ts",
+      "tests/smartRoutingSettingsLifecycle.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

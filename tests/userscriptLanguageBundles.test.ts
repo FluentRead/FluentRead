@@ -32,6 +32,22 @@ describe('embedded language columns', () => {
             expect(projected['settings.interface.popupLayout.handleAria']).toBeUndefined();
         }
     });
+    it('omits the extension-only private route editor in every script catalog but keeps shared privacy controls', () => {
+        const check = (original: Record<string, string>, projected: Record<string, string>) => {
+            expect(original['privateTranslation.model']).toBeTruthy();
+            expect(Object.keys(projected).filter(key => key.startsWith('privateTranslation.')).sort()).toEqual(['privateTranslation.scope', 'privateTranslation.title']);
+            for (const key of ['settings.cloud.unavailable', 'settings.cloud.privacyWebDavStorage', 'settings.cloud.privacyWebDavConnection',
+                'settings.drive.privacyTitle', 'settings.drive.privacyStorage', 'settings.drive.privacyAuthorization', 'settings.drive.privacyExcluded', 'settings.drive.privacyBadge']) {
+                expect(original[key]).toBeTruthy();
+                expect(projected[key]).toBe(original[key]);
+            }
+            expect(projected['privacy.block']).toBe(original['privacy.block']);
+        };
+        check(extensionChinese, zhCNMessages);
+        for (const language of Object.keys(extensionBundles) as (keyof typeof extensionBundles)[]) {
+            check(extensionBundles[language].messages, currentUserscriptLanguageBundle(language).messages);
+        }
+    });
     it('omits the extension popup support description while keeping support labels used in settings', () => {
         for (const language of Object.keys(extensionBundles) as Array<keyof typeof extensionBundles>) {
             const original = extensionBundles[language].messages;

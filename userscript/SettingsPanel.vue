@@ -31,6 +31,12 @@
           <label class="toggle"><span>使用翻译缓存</span><input v-model="draft.useCache" type="checkbox" /></label>
         </fieldset>
 
+        <fieldset v-if="draft.privateTranslation.enabled">
+          <legend>{{ t('privateTranslation.title') }}</legend>
+          <p class="hint">{{ t('privateTranslation.scope') }}</p>
+          <button type="button" class="inline-action" @click="draft.privateTranslation.enabled = false">{{ t('featureEnable.disable') }}</button>
+        </fieldset>
+
         <fieldset>
           <legend>翻译服务</legend>
           <label><span>服务</span><UiSelect v-model="draft.service" :append-to="menuContainer" filterable search-placeholder="搜索翻译服务" aria-label="服务"><ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="item.label" /></UiSelect></label>

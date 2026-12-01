@@ -978,6 +978,9 @@ describe('userscript browser shim injection', () => {
         const cloudUpgradeKeys = Object.keys(extension).filter(key => key.startsWith('settings.cloud.e2ee.')
             || key.startsWith('settings.cloud.learning.')
             || key.startsWith('settings.cloud.autoSync.')
+            || key.startsWith('settings.webdav.')
+            || (key.startsWith('settings.drive.') && !key.startsWith('settings.drive.privacy'))
+            || (key.startsWith('privateTranslation.') && key !== 'privateTranslation.title' && key !== 'privateTranslation.scope')
             || key.startsWith('video.localMedia.')
             || key.startsWith('writing.')
             || key.startsWith('inputWriting.writing.')
@@ -1498,8 +1501,11 @@ describe('userscript browser shim injection', () => {
         expect(userscript).toMatch(/\bVideoSubtitleAppearanceSettings = null\b/u);
         expect(userscript).not.toContain('VideoLocalModelSettings.vue');
         expect(userscript).toMatch(/\bVideoLocalModelSettings = null\b/u);
-        expect(await compile('chrome')).toContain('VideoSubtitleAppearanceSettings.vue');
-        expect(await compile('chrome')).toContain('VideoLocalModelSettings.vue');
+        expect(userscript).not.toContain('PrivateTranslationSettings.vue');
+        const chrome = await compile('chrome');
+        expect(chrome).toContain('VideoSubtitleAppearanceSettings.vue');
+        expect(chrome).toContain('VideoLocalModelSettings.vue');
+        expect(chrome).toContain('PrivateTranslationSettings.vue');
     });
 
     it('阻止个人校订 UI 绕过 public 空适配器进入任意 userscript chunk', async () => {

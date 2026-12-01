@@ -32,16 +32,12 @@ export function selectPrivateTranslationRoute(config: TranslationConfigSnapshot,
     catch {throw privateRoutingError('无痕专用翻译连接地址无效，请检查连接设置');}
     const actualModel = resolveOfficialMimoModel(endpoint, resolveTranslationRequestModel(config, service, model));
     if (actualModel !== model) throw privateRoutingError('无痕专用翻译模型编号会被兼容规则改写，请填写最终模型编号；不会回退到普通模型');
-    return {service, model};
+    // 只有已选中的扩展路由才能改写请求。输入框用相同的 service/model 选择提示词。
+    return {service, model, apply: (snapshot: TranslationProviderConfigSnapshot, request: TranslationRequestMessage) =>
+        applyPrivateRoute(snapshot, request, service, model)};
 }
 
-export function resolvePrivateTranslation(
-    config: TranslationProviderConfigSnapshot,
-    request: TranslationRequestMessage,
-): {config: TranslationProviderConfigSnapshot; request: TranslationRequestMessage} {
-    const route = selectPrivateTranslationRoute(config, getTranslationGlossaryContext(request)?.privateContext);
-    if (!route) return {config, request};
-    const {service, model} = route;
+function applyPrivateRoute(config: TranslationProviderConfigSnapshot, request: TranslationRequestMessage, service: string, model: string) {
     const effectiveConfig = Object.freeze({...config,
         service,
         // 既有持久缓存身份不携带隐私来源；专用无痕请求不读写译文或摘要缓存。
@@ -56,4 +52,9 @@ export function resolvePrivateTranslation(
         modelOverride: {value: model, enumerable: true, configurable: true, writable: true},
     }) as TranslationRequestMessage;
     return {request: effective, config: effectiveConfig};
+}
+
+export function resolvePrivateTranslation(config: TranslationProviderConfigSnapshot, request: TranslationRequestMessage) {
+    const route = selectPrivateTranslationRoute(config, getTranslationGlossaryContext(request)?.privateContext);
+    return route ? route.apply(config, request) : {config, request};
 }

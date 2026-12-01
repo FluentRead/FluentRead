@@ -423,6 +423,17 @@ describe('compact userscript manual save ownership in the actual SFC', () => {
 });
 
 describe('compact userscript real settings controls', () => {
+    it('lets the user disable a stored private route without exposing it or resetting other settings', async () => {
+        const route = {enabled: true, service: 'openai', model: 'private-fixture-only'};
+        const h = await mountCompactSettings({privateTranslation: route, to: 'ja'});
+        expect(document.body.textContent).toContain('privateTranslation.scope');
+        expect(document.body.textContent).not.toContain(route.model);
+        await pressSetting('featureEnable.disable');
+        expect(document.body.textContent).not.toContain('privateTranslation.scope');
+        expect(h.authority.privateTranslation).toEqual(route);
+        await pressSetting('保存设置');
+        expect(h.authority).toMatchObject({to: 'ja', privateTranslation: {...route, enabled: false}});
+    });
     it('changes fallback order only in sequential mode, keeps one provider and can re-enable an omitted provider', async () => {
         const h = await mountCompactSettings({service:'freeTranslation',freeTranslationOrder:['sogouFree','microsoft','google'],freeTranslationBilibiliDefaultApplied:true});
         expect(h.state.draft.freeTranslationOrder).toEqual(['microsoft','google']);

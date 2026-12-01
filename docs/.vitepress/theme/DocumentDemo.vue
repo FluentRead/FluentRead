@@ -179,12 +179,12 @@ const pages = computed(() =>
   flex: none;
   width: 30px;
   height: 36px;
-  border: 1px solid #ecc2cf;
+  border: 1px solid var(--fr-docs-brand-border);
   border-radius: 4px 9px 4px 4px;
-  background: #fff4f7;
+  background: var(--fr-docs-brand-soft);
   color: var(--vp-c-brand-1);
-  font-size: 9px;
-  font-weight: 750;
+  font-size: 11px;
+  font-weight: 700;
 }
 .dd-file-info {
   display: flex;
@@ -202,7 +202,7 @@ const pages = computed(() =>
 .dd-file-info small,
 .dd-language {
   color: var(--fr-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 .dd-language {
   white-space: nowrap;
@@ -213,7 +213,7 @@ const pages = computed(() =>
   height: 380px;
   padding: 14px 20px 18px;
   border-block: 1px solid var(--fr-line);
-  background: #f5f5f7;
+  background: var(--fr-docs-surface-soft);
 }
 .dd-import {
   display: flex;
@@ -223,14 +223,14 @@ const pages = computed(() =>
   flex-direction: column;
   gap: 14px;
   margin: 12px;
-  border: 1px dashed #d9b9c5;
+  border: 1px dashed var(--fr-docs-brand-border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--fr-docs-surface);
 }
 .dd-import > svg {
   width: 40px;
   height: 48px;
-  fill: #fff4f7;
+  fill: var(--fr-docs-brand-soft);
   stroke: var(--vp-c-brand-1);
   stroke-width: 1.5;
   stroke-linejoin: round;
@@ -268,25 +268,25 @@ const pages = computed(() =>
   display: block;
   height: 47px;
   padding: 7px 5px;
-  border: 1px solid #dddde3;
-  background: white;
+  border: 1px solid var(--fr-docs-line);
+  background: var(--fr-docs-surface);
   box-shadow: 0 2px 3px #26232c06;
 }
 .dd-mini-page i {
   display: block;
   height: 2px;
   margin-bottom: 4px;
-  background: #dedce2;
+  background: var(--fr-docs-line-strong);
 }
 .dd-mini-page i:first-child {
   width: 70%;
-  background: #b8b4bf;
+  background: var(--fr-docs-line-strong);
 }
 .dd-mini-page b {
   display: block;
   height: 9px;
   margin-top: 5px;
-  background: #dfebe7;
+  background: var(--fr-docs-success-soft);
 }
 .dd-thumbnail-active .dd-mini-page {
   outline: 1px solid var(--vp-c-brand-1);
@@ -319,7 +319,7 @@ const pages = computed(() =>
   line-height: 1;
 }
 .dd-page-label small {
-  font-size: 9px;
+  font-size: 11px;
 }
 .dd-paper {
   position: relative;
@@ -328,35 +328,35 @@ const pages = computed(() =>
   flex-direction: column;
   min-height: 0;
   padding: 18px 16px 12px;
-  border: 1px solid #e2e1e6;
+  border: 1px solid var(--fr-docs-line);
   border-radius: 1px;
-  background: #fff;
+  background: var(--fr-docs-surface);
   box-shadow: 0 3px 8px #26232c08;
 }
 .dd-paper-heading > small {
   display: block;
-  color: #77717e;
-  font-size: 7px;
+  color: var(--fr-docs-muted);
+  font-size: 11px;
   letter-spacing: 0.8px;
 }
 .dd .dd-paper h3 {
   min-height: 45px;
   margin: 8px 0 14px;
   padding: 0 0 10px;
-  border-bottom: 2px solid #39796c;
-  color: #2d4e48;
+  border-bottom: 2px solid var(--fr-docs-success);
+  color: var(--fr-docs-success);
   font: 600 19px/1.25 Georgia, 'Noto Serif SC', serif;
   text-align: left;
   text-wrap: initial;
 }
 .dd-paper h4 {
   margin: 0 0 6px;
-  font-size: 10px;
-  font-weight: 650;
+  font-size: 11px;
+  font-weight: 600;
   line-height: 1.4;
 }
 .dd-paper p {
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.7;
 }
 .dd-paper-figure {
@@ -371,14 +371,14 @@ const pages = computed(() =>
 }
 .dd-chart-grid {
   fill: none;
-  stroke: #e5e9e7;
+  stroke: var(--fr-docs-line);
 }
 .dd-chart-bars {
-  stroke: #65998d;
+  stroke: var(--fr-docs-success);
   stroke-width: 23px;
 }
 .dd-paper-figure text {
-  fill: #77717e;
+  fill: var(--fr-docs-muted);
   font: 8px sans-serif;
   text-anchor: middle;
 }
@@ -388,8 +388,8 @@ const pages = computed(() =>
   margin-top: 10px;
   padding-top: 6px;
   border-top: 1px solid var(--fr-line);
-  color: #77717e;
-  font-size: 7px;
+  color: var(--fr-docs-muted);
+  font-size: 11px;
   letter-spacing: 0.5px;
 }
 .dd-paper-heading,
@@ -411,7 +411,7 @@ const pages = computed(() =>
   height: 4px;
   margin-bottom: 9px;
   border-radius: 2px;
-  background: #eceaee;
+  background: var(--fr-docs-surface-soft);
 }
 .dd-placeholder i:first-child {
   width: 45%;
@@ -432,13 +432,13 @@ const pages = computed(() =>
   height: 42px;
   padding: 10px 20px;
   color: var(--fr-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 .dd-complete {
   display: flex;
   align-items: center;
   gap: 5px;
-  color: #39796c;
+  color: var(--fr-docs-success);
 }
 .dd-page-count {
   margin-left: auto;
@@ -449,7 +449,7 @@ const pages = computed(() =>
   margin-left: auto;
   overflow: hidden;
   border-radius: 4px;
-  background: #eceaee;
+  background: var(--fr-docs-surface-soft);
 }
 .dd-progress i {
   display: block;
@@ -488,10 +488,10 @@ const pages = computed(() =>
     font-size: 17px;
   }
   .dd-paper h4 {
-    font-size: 9px;
+    font-size: 11px;
   }
   .dd-paper p {
-    font-size: 9px;
+    font-size: 11px;
   }
   .dd-status {
     padding-inline: 14px;

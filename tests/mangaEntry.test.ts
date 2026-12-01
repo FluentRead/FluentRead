@@ -73,10 +73,10 @@ describe('独立漫画入口所有权和配置端口', () => {
         expect(source).toContain("manga-entry.css?inline");expect(source).toContain('css:mangaEntryStyles');
         expect(styles).toContain('.fr-manga-reading-copy-actions');expect(styles).toContain('@media (max-width: 480px)');
         expect(panel).toContain('class="fr-manga-reading-mark"');expect(panel).toContain('aria-hidden="true"');
-        expect(styles).toContain('--fr-color-muted: #737c8f');expect(styles).toContain('--fr-color-line: #e5e8ef');
+        expect(styles).toContain('--fr-color-muted: #5d6678');expect(styles).toContain('--fr-color-line: #e7eaf1');
         expect(styles).toContain('-webkit-font-smoothing: antialiased');
-        expect(styles).toContain('--fr-manga-control-radius: var(--fr-control-radius, 9px)');
-        expect(styles).toContain('var(--fr-color-brand-strong, #dc315f)');expect(styles).toContain('--fr-manga-warning-soft: var(--fr-warning-soft, #fff5df)');
+        expect(styles).toContain('--fr-manga-control-radius: var(--fr-control-radius, 8px)');
+        expect(styles).toContain('var(--fr-color-brand-strong, #d4235a)');expect(styles).toContain('--fr-manga-warning-soft: var(--fr-warning-soft, #fff6e2)');
         expect(styles).toMatch(/\.fr-manga-reading\s*\{[^}]*width:\s*min\(420px, calc\(100vw - 32px\)\)/s);
         expect(styles).toMatch(/\.fr-manga-reading button,[\s\S]*?appearance:\s*none;[\s\S]*?font:\s*inherit;/);
         expect(styles).toContain('.fr-manga-dock');expect(styles).toContain('.fr-manga-backdrop');

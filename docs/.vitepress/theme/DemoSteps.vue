@@ -87,30 +87,30 @@ function action(index: number) {
   height: 17px;
   border: 1px solid var(--fr-line);
   border-radius: 50%;
-  font-size: 9px;
+  font-size: 11px;
 }
 .ds .ds-current {
   color: var(--vp-c-brand-1);
-  font-weight: 650;
+  font-weight: 600;
 }
 .ds-current button > span {
-  border-color: #ecc2cf !important;
-  background: #fff4f7;
+  border-color: var(--fr-docs-brand-border) !important;
+  background: var(--fr-docs-brand-soft);
 }
 .ds-done button > span {
-  color: #39796c;
+  color: var(--fr-docs-success);
 }
 @container (max-width: 470px) {
   .ds {
     gap: 12px;
     padding-inline: 12px;
-    font-size: 10px;
+    font-size: 11px;
   }
 }
 @container (max-width: 320px) {
   .ds {
     gap: 8px;
-    font-size: 9px;
+    font-size: 11px;
   }
   .ds button {
     gap: 4px;

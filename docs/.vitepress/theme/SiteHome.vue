@@ -305,9 +305,9 @@ const faqs = [
   gap: 4px;
   aspect-ratio: 1;
   padding: 10px;
-  border: 1px solid #e4d8de;
+  border: 1px solid var(--fr-docs-line);
   border-radius: 14px;
-  background: #fcf9fa;
+  background: var(--fr-docs-surface-soft);
   color: var(--vp-c-text-1);
   line-height: 1.3;
   text-decoration: none;
@@ -315,7 +315,7 @@ const faqs = [
 }
 .fr-sponsor-tile:hover {
   border-color: var(--vp-c-brand-1);
-  background: #fbf3f6;
+  background: var(--fr-docs-brand-soft);
 }
 .fr-sponsor-tile:focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
@@ -326,7 +326,7 @@ const faqs = [
 }
 .fr-sponsor-tile strong {
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .fr-sponsor-tile > span {
   color: var(--fr-muted);
@@ -334,13 +334,13 @@ const faqs = [
 }
 .fr-sponsor-invite {
   gap: 8px;
-  border-color: #d58ba5;
+  border-color: var(--fr-docs-brand-border);
   border-style: dashed;
-  background: #fff4f8;
+  background: var(--fr-docs-brand-soft);
   color: var(--vp-c-brand-1);
 }
 .fr-sponsor-invite:hover {
-  background: #fceaf1;
+  background: var(--fr-docs-brand-soft);
 }
 .fr-sponsor-recognition {
   display: block;

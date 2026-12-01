@@ -1,7 +1,7 @@
 /**
  * @file src/core/config/scenarioPresets.ts
- * 文件职责：定义面向不同阅读与工作场景的配置预设目录，以及非破坏性多选合并与变更摘要计算逻辑。
- * 主要内容：提供学术科研、程序员技术文档、语言学习、追剧与漫画、跨境办公五类场景定义；实现 buildScenarioPresetPatch 纯函数，支持多选叠加并严格保留用户已有密钥、自定义规则、已设快捷键与排除标签，输出最小配置补丁与可读能力清单，供首启向导与设置中心复用。
+ * 文件职责：定义面向五大核心使用场景的配置预设目录，以及非破坏性单选一键应用、多选合并、旧场景别名兼容和满足状态判定逻辑。
+ * 主要内容：提供学术论文、技术文档、社媒信息流、漫画、追剧学外语五类场景定义（含图标与精简能力标签键）；实现 buildScenarioPresetPatch 与 isScenarioPresetSatisfied 纯函数，支持单场景一键直达与多选叠加，并严格保留用户已有密钥、自定义规则、已设快捷键与排除标签。
  * 模块边界：本文件属于 core 纯配置领域层，只依赖配置模型类型与不可变数据结构，不读写浏览器存储、不发起网络请求、不挂载任何 Vue 组件。
  */
 import type {Config} from './model';
@@ -9,15 +9,16 @@ import type {Config} from './model';
 export type ScenarioPresetId =
     | 'academic'
     | 'developer'
-    | 'language-learning'
-    | 'media-manga'
-    | 'cross-border';
+    | 'social-feed'
+    | 'manga'
+    | 'video-learning';
 
 export interface ScenarioPresetDefinition {
     readonly id: ScenarioPresetId;
     readonly icon: string;
     readonly titleKey: string;
     readonly descriptionKey: string;
+    readonly chipKeys: readonly string[];
     readonly highlightKeys: readonly string[];
 }
 
@@ -29,6 +30,11 @@ export const SCENARIO_PRESETS: readonly ScenarioPresetDefinition[] = [
         icon: 'graduation',
         titleKey: 'scenarioPresets.academic.title',
         descriptionKey: 'scenarioPresets.academic.description',
+        chipKeys: [
+            'scenarioPresets.chips.bilingualSentence',
+            'scenarioPresets.chips.glossary',
+            'scenarioPresets.chips.aiContext',
+        ],
         highlightKeys: [
             'scenarioPresets.features.bilingualSentenceHighlight',
             'scenarioPresets.features.glossary',
@@ -41,6 +47,11 @@ export const SCENARIO_PRESETS: readonly ScenarioPresetDefinition[] = [
         icon: 'code',
         titleKey: 'scenarioPresets.developer.title',
         descriptionKey: 'scenarioPresets.developer.description',
+        chipKeys: [
+            'scenarioPresets.chips.preserveCode',
+            'scenarioPresets.chips.hoverTranslate',
+            'scenarioPresets.chips.sectionTranslate',
+        ],
         highlightKeys: [
             'scenarioPresets.features.preserveInlineCode',
             'scenarioPresets.features.hoverTranslation',
@@ -49,43 +60,66 @@ export const SCENARIO_PRESETS: readonly ScenarioPresetDefinition[] = [
         ],
     },
     {
-        id: 'language-learning',
-        icon: 'book',
-        titleKey: 'scenarioPresets.languageLearning.title',
-        descriptionKey: 'scenarioPresets.languageLearning.description',
-        highlightKeys: [
-            'scenarioPresets.features.selectionDictionarySpeech',
-            'scenarioPresets.features.vocabularyReencounter',
-            'scenarioPresets.features.smartHighlight',
-            'scenarioPresets.features.videoListening',
+        id: 'social-feed',
+        icon: 'message',
+        titleKey: 'scenarioPresets.socialFeed.title',
+        descriptionKey: 'scenarioPresets.socialFeed.description',
+        chipKeys: [
+            'scenarioPresets.chips.hoverTranslate',
+            'scenarioPresets.chips.inputTranslate',
+            'scenarioPresets.chips.imageHover',
         ],
-    },
-    {
-        id: 'media-manga',
-        icon: 'film',
-        titleKey: 'scenarioPresets.mediaManga.title',
-        descriptionKey: 'scenarioPresets.mediaManga.description',
         highlightKeys: [
-            'scenarioPresets.features.videoBilingualSubtitles',
-            'scenarioPresets.features.imageMangaTranslation',
+            'scenarioPresets.features.bilingualDisplay',
+            'scenarioPresets.features.hoverTranslation',
+            'scenarioPresets.features.selectionTranslation',
+            'scenarioPresets.features.inputTranslation',
+            'scenarioPresets.features.imageHoverTranslation',
             'scenarioPresets.features.floatingBall',
         ],
     },
     {
-        id: 'cross-border',
-        icon: 'briefcase',
-        titleKey: 'scenarioPresets.crossBorder.title',
-        descriptionKey: 'scenarioPresets.crossBorder.description',
+        id: 'manga',
+        icon: 'image',
+        titleKey: 'scenarioPresets.manga.title',
+        descriptionKey: 'scenarioPresets.manga.description',
+        chipKeys: [
+            'scenarioPresets.chips.imageHover',
+            'scenarioPresets.chips.mangaContinuous',
+            'scenarioPresets.chips.floatingBall',
+        ],
         highlightKeys: [
-            'scenarioPresets.features.inputTranslation',
-            'scenarioPresets.features.writingAssistant',
-            'scenarioPresets.features.bilingualDisplay',
-            'scenarioPresets.features.sidepanelTranslation',
+            'scenarioPresets.features.imageMangaTranslation',
+            'scenarioPresets.features.imageHoverTranslation',
+            'scenarioPresets.features.floatingBall',
+        ],
+    },
+    {
+        id: 'video-learning',
+        icon: 'film',
+        titleKey: 'scenarioPresets.videoLearning.title',
+        descriptionKey: 'scenarioPresets.videoLearning.description',
+        chipKeys: [
+            'scenarioPresets.chips.videoSubtitles',
+            'scenarioPresets.chips.dictionaryVocab',
+            'scenarioPresets.chips.smartHighlight',
+        ],
+        highlightKeys: [
+            'scenarioPresets.features.videoBilingualSubtitles',
+            'scenarioPresets.features.selectionDictionarySpeech',
+            'scenarioPresets.features.vocabularyReencounter',
+            'scenarioPresets.features.smartHighlight',
         ],
     },
 ] as const;
 
 const SCENARIO_PRESET_ID_SET: ReadonlySet<string> = new Set(SCENARIO_PRESETS.map((preset) => preset.id));
+
+const LEGACY_SCENARIO_PRESET_ALIASES: Readonly<Record<string, ScenarioPresetId>> = {
+    'language-learning': 'video-learning',
+    'media-manga': 'manga',
+    'cross-border': 'social-feed',
+};
 
 export type ScenarioPresetCurrentConfig = Pick<
     Config,
@@ -110,7 +144,6 @@ export type ScenarioPresetCurrentConfig = Pick<
     | 'imageTranslationMangaEnabled'
     | 'disableFloatingBall'
     | 'inputBoxTranslationTrigger'
-    | 'writing'
 >;
 
 export interface ScenarioPresetPatchResult {
@@ -125,11 +158,15 @@ export function isScenarioPresetId(value: unknown): value is ScenarioPresetId {
     return typeof value === 'string' && SCENARIO_PRESET_ID_SET.has(value);
 }
 
-/** 按目录顺序去重并过滤无效场景标识，确保多选组合结果稳定可复现。 */
+/** 按目录顺序去重、过滤无效标识并兼容历史场景别名，确保多选组合结果稳定可复现。 */
 export function normalizeScenarioPresetIds(ids: readonly unknown[]): ScenarioPresetId[] {
     const selected = new Set<ScenarioPresetId>();
     for (const id of ids) {
-        if (isScenarioPresetId(id)) selected.add(id);
+        if (isScenarioPresetId(id)) {
+            selected.add(id);
+        } else if (typeof id === 'string' && Object.hasOwn(LEGACY_SCENARIO_PRESET_ALIASES, id)) {
+            selected.add(LEGACY_SCENARIO_PRESET_ALIASES[id]);
+        }
     }
     return SCENARIO_PRESETS
         .map((preset) => preset.id)
@@ -158,6 +195,9 @@ export function buildScenarioPresetPatch(
     const enableBilingualDisplay = () => {
         if (currentConfig.display !== 1) patch.display = 1;
     };
+    const enableHoverHotkey = () => {
+        if (!currentConfig.hotkey || currentConfig.hotkey === 'none') patch.hotkey = 'Control';
+    };
     const enableSelectionTranslator = () => {
         if (currentConfig.disableSelectionTranslator !== false) patch.disableSelectionTranslator = false;
         if (currentConfig.selectionTranslatorMode === 'disabled') patch.selectionTranslatorMode = 'bilingual';
@@ -175,6 +215,13 @@ export function buildScenarioPresetPatch(
         if (currentConfig.videoSubtitleVisible !== true) patch.videoSubtitleVisible = true;
         if (currentConfig.videoSubtitleDisplayMode !== 'bilingual') patch.videoSubtitleDisplayMode = 'bilingual';
     };
+    const enableImageHover = () => {
+        if (currentConfig.disableImageTranslator !== false) patch.disableImageTranslator = false;
+        if (currentConfig.imageTranslationHoverEnabled !== true) patch.imageTranslationHoverEnabled = true;
+    };
+    const enableFloatingBall = () => {
+        if (currentConfig.disableFloatingBall !== false) patch.disableFloatingBall = false;
+    };
 
     for (const id of normalizedIds) {
         const preset = SCENARIO_PRESETS.find((item) => item.id === id)!;
@@ -190,37 +237,32 @@ export function buildScenarioPresetPatch(
         } else if (id === 'developer') {
             enableBilingualDisplay();
             enableSelectionTranslator();
-            if (!currentConfig.hotkey || currentConfig.hotkey === 'none') patch.hotkey = 'Control';
+            enableHoverHotkey();
             if (currentConfig.sectionTranslationHotkeyEnabled !== true) patch.sectionTranslationHotkeyEnabled = true;
             const mergedTags = mergeExcludedTags(currentConfig.excludedTags, DEVELOPER_PROTECTED_TAGS);
             if (mergedTags.length !== (currentConfig.excludedTags?.length ?? 0)) {
                 patch.excludedTags = mergedTags;
             }
-        } else if (id === 'language-learning') {
+        } else if (id === 'social-feed') {
+            enableBilingualDisplay();
+            enableHoverHotkey();
+            enableSelectionTranslator();
+            if (!currentConfig.inputBoxTranslationTrigger || currentConfig.inputBoxTranslationTrigger === 'disabled') {
+                patch.inputBoxTranslationTrigger = 'triple_space';
+            }
+            enableImageHover();
+            enableFloatingBall();
+        } else if (id === 'manga') {
+            enableImageHover();
+            if (currentConfig.imageTranslationMangaEnabled !== true) patch.imageTranslationMangaEnabled = true;
+            enableFloatingBall();
+        } else {
+            enableVideoSubtitles();
             enableSelectionTranslator();
             if (currentConfig.selectionTranslatorBidirectional !== true) patch.selectionTranslatorBidirectional = true;
             if (currentConfig.vocabularyBookEnabled !== true) patch.vocabularyBookEnabled = true;
             if (currentConfig.vocabularyReencounterEnabled !== true) patch.vocabularyReencounterEnabled = true;
             enableSmartHighlight();
-            enableVideoSubtitles();
-        } else if (id === 'media-manga') {
-            enableVideoSubtitles();
-            if (currentConfig.disableImageTranslator !== false) patch.disableImageTranslator = false;
-            if (currentConfig.imageTranslationHoverEnabled !== true) patch.imageTranslationHoverEnabled = true;
-            if (currentConfig.imageTranslationMangaEnabled !== true) patch.imageTranslationMangaEnabled = true;
-            if (currentConfig.disableFloatingBall !== false) patch.disableFloatingBall = false;
-        } else {
-            enableBilingualDisplay();
-            if (!currentConfig.inputBoxTranslationTrigger || currentConfig.inputBoxTranslationTrigger === 'disabled') {
-                patch.inputBoxTranslationTrigger = 'triple_space';
-            }
-            if (currentConfig.writing?.enabled !== true) {
-                patch.writing = {
-                    ...currentConfig.writing,
-                    enabled: true,
-                };
-            }
-            if (currentConfig.disableFloatingBall !== false) patch.disableFloatingBall = false;
         }
     }
 
@@ -232,4 +274,12 @@ export function buildScenarioPresetPatch(
         featureSummaryKeys: [...featureSummarySet],
         alreadySatisfied: normalizedIds.length > 0 && changedKeys.length === 0,
     };
+}
+
+/** 判定当前配置是否已完整满足指定场景的全部推荐项，用于卡片徽章状态展示。 */
+export function isScenarioPresetSatisfied(
+    scenarioId: ScenarioPresetId,
+    currentConfig: ScenarioPresetCurrentConfig,
+): boolean {
+    return buildScenarioPresetPatch([scenarioId], currentConfig).alreadySatisfied;
 }

@@ -1,9 +1,10 @@
 /**
  * @file src/features/video-subtitle/offscreen/modelCache.ts
  * 文件职责：维护 Transformers.js Whisper 模型文件地址、浏览器缓存与可选的共享目录缓存。
- * 主要内容：按固定版本及完整精度清单核对本地和共享模型，优先从共享目录复用，允许把本地完整模型迁移过去；网络下载继续流式接收、有界回退并发布真实字节进度。
+ * 主要内容：按固定版本及完整精度清单核对本地和共享模型，优先从共享目录复用，允许把本地完整模型迁移过去；网络下载前通过 hasSufficientStorage 校验存储余量，支持外部 AbortSignal 主动取消并继续流式接收、有界回退与发布真实字节进度。
  * 模块边界：只处理模型文件缓存，不创建 Worker、不初始化 ONNX session，也不参与后台 owner 生命周期。
  */
+import {hasSufficientStorage} from '@/src/core/edge-ai/storageBudget';
 import {withModelDownload, type ModelSourcePreference} from '@/src/platform/http/modelDownloads';
 import {createDownloadProgressTracker, type DownloadProgress} from '@/src/core/download/progress';
 import {
@@ -105,6 +106,12 @@ export async function readCachedVideoAiModelState(receipts: unknown): Promise<{
   return {models: [...new Set([...localModels, ...sharedModels])], localModels, sharedModels};
 }
 
+export interface VideoAiModelDownloadOptions {
+  readonly preference?: ModelSourcePreference;
+  readonly customMirrorUrl?: string;
+  readonly signal?: AbortSignal;
+}
+
 /**
  * 顺序下载并写入 Transformers.js 使用的同一个 Cache Storage。cache.put 会
  * 直接消费 Response，不在 JS 堆中再构造一份几十 MB 的 ONNX ArrayBuffer。
@@ -113,10 +120,11 @@ export async function cacheVideoAiModelFiles(
   model: unknown,
   dtype: 'q4' | 'q8' = 'q4',
   onProgress?: (progress: DownloadProgress) => void,
-  options: {preference?: ModelSourcePreference} = {},
+  options: VideoAiModelDownloadOptions = {},
 ): Promise<void> {
   const normalizedModel = normalizeVideoLocalTranscriptionModel(model);
   if (normalizedModel === 'small' && dtype === 'q8') throw new Error('Small 模型只支持 FP32 编码器与 q4 解码器');
+  if (options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
   const resolved = await createVideoAiModelCache();
   const cache = resolved.cache;
 
@@ -130,9 +138,17 @@ export async function cacheVideoAiModelFiles(
   );
   // 所有模型允许慢速持续接收，但全部来源与文件共用十分钟总准备预算。
   const controller = new AbortController();
+  let externallyAborted = false;
+  const onExternalAbort = () => {
+    externallyAborted = true;
+    controller.abort();
+  };
+  options.signal?.addEventListener('abort', onExternalAbort, {once: true});
   const totalTimeout = setTimeout(() => controller.abort(), 600_000);
+  let checkedStorageBudget = false;
   try {
     for (const file of files) {
+      if (externallyAborted || options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
       const url = getVideoAiModelFileUrl(model, file);
       const progress = tracker.file();
       if (resolved.sharedCache) {
@@ -160,6 +176,14 @@ export async function cacheVideoAiModelFiles(
         }
       }
 
+      if (!resolved.sharedCache && !checkedStorageBudget) {
+        checkedStorageBudget = true;
+        const estimate = await (typeof navigator === 'undefined' ? undefined : navigator.storage?.estimate?.().catch(() => undefined));
+        if (!hasSufficientStorage(estimate, getVideoLocalTranscriptionDownloadBytes(normalizedModel))) {
+          throw new DOMException('模型存储空间不足', 'QuotaExceededError');
+        }
+      }
+
       await withModelDownload(url, response => resolved.sharedCache
         ? resolved.sharedCache.putWithProgress(url, response, progress.advance)
         : cache.put(url, response), {
@@ -169,16 +193,19 @@ export async function cacheVideoAiModelFiles(
         onProgress: progress.advance,
         onSourceStatus: tracker.transfer,
         preference: options.preference,
+        customMirrorUrl: options.customMirrorUrl,
       });
       progress.complete();
     }
   } catch (error) {
+    if (externallyAborted || options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
     if (controller.signal.aborted) throw new Error('模型下载超过总等待时限', {cause: error});
     if (error instanceof Error && error.name === 'QuotaExceededError') throw error;
     if (error instanceof Error && error.message.includes('共享模型目录需要重新授权')) throw error;
     throw new Error('模型下载失败，请检查网络后重试', {cause: error});
   } finally {
     clearTimeout(totalTimeout);
+    options.signal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -250,11 +277,11 @@ async function findCompleteLocalModelFiles(cache: Cache, model: VideoLocalTransc
   return undefined;
 }
 
-export function cacheVideoAiQ4ModelFiles(model: unknown, onProgress?: (progress: DownloadProgress) => void, options?: {preference?: ModelSourcePreference}): Promise<void> {
+export function cacheVideoAiQ4ModelFiles(model: unknown, onProgress?: (progress: DownloadProgress) => void, options?: VideoAiModelDownloadOptions): Promise<void> {
   return cacheVideoAiModelFiles(model, 'q4', onProgress, options);
 }
 
-export function cacheVideoAiQ8ModelFiles(model: unknown, onProgress?: (progress: DownloadProgress) => void, options?: {preference?: ModelSourcePreference}): Promise<void> {
+export function cacheVideoAiQ8ModelFiles(model: unknown, onProgress?: (progress: DownloadProgress) => void, options?: VideoAiModelDownloadOptions): Promise<void> {
   return cacheVideoAiModelFiles(model, 'q8', onProgress, options);
 }
 

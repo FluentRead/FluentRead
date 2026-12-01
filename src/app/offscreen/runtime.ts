@@ -4,8 +4,12 @@
  * 主要内容：装配按需创建、空闲释放的字幕读音 Worker；智能高亮消息携带所选模型，模型下载与状态互相独立、推理共用单 Worker 预算；将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 创建/释放和带 frame/page 路由的状态回传，向播放控制入口注入扩展 ID 校验，组合 Chrome Translation、OCR、图片/区域翻译与语言包下载依赖，把朗读模型、字幕模型和语言包的下载进度发布给后台，注册 message listener 并在 pagehide 时统一释放包括本地视频转写 Worker 在内的离屏资源。
  * 模块边界：本文件只负责 Web API 资源与用例装配，不解析业务消息、不实现 OCR/翻译，也不创建 Offscreen document；两种浏览器容器的文档生命周期均由 platform/offscreen client 和 WXT 入口管理。
  */
+import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
+import {recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
+import {probeEdgeHardwareCapabilities} from '@/src/platform/browser/edgeHardwareProbe';
+import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
 import {createExtensionPageRuntime, installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
 import {
     downloadImageOcrLanguages,
@@ -17,6 +21,7 @@ import {
     translateImageInOffscreen,
     mangaOcrModelStatus,
     mangaInferenceClient,
+    removeMangaModelAsset,
     removeMangaModels,
     disposeMangaModels,
 } from './imageTranslation';
@@ -34,6 +39,7 @@ import {disposeChromeTranslationModels, translateWithChromeApi, type ChromeTrans
 import {moveVideoAiModelToSharedDirectory} from '@/src/features/video-subtitle/offscreen/modelCache';
 import * as localVideoTranscription from '@/src/features/video-subtitle/offscreen/transcription';
 import {
+    cancelLocalTtsModelPrepare,
     disposeLocalTtsWorker,
     getLocalTtsModelStatus,
     prepareLocalTtsModel,
@@ -130,7 +136,12 @@ export function startOffscreenApp(): void {
                 ? localVideoTranscription.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId})
                 : downloads.track(
                     videoModelDownloadId(normalizeVideoLocalTranscriptionModel(request.model)),
-                    onProgress => localVideoTranscription.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: false, onProgress, preference: request.preference}),
+                    onProgress => localVideoTranscription.prepareLocalVideoTranscriptionModel(request.model, {
+                        keepWarm: false,
+                        onProgress,
+                        preference: request.preference,
+                        ...(request.customMirrorUrl ? {customMirrorUrl: request.customMirrorUrl} : {}),
+                    }),
                 ),
             cancel: localVideoTranscription.cancelLocalVideoTranscription,
             removeModel: request => localVideoTranscription.removeLocalVideoTranscriptionModel(request.model),
@@ -161,10 +172,39 @@ export function startOffscreenApp(): void {
                 signal,
                 request.speed,
             ),
-            prepare: (request) => downloads.track(LOCAL_TTS_DOWNLOAD_ID, report => prepareLocalTtsModel(request.keepWarm === true, report)),
+            prepare: (request) => downloads.track(
+                LOCAL_TTS_DOWNLOAD_ID,
+                report => prepareLocalTtsModel(request.keepWarm === true, report, undefined, {
+                    ...(request.preference ? {preference: request.preference} : {}),
+                    ...(request.customMirrorUrl ? {customMirrorUrl: request.customMirrorUrl} : {}),
+                }),
+            ),
             status: getLocalTtsModelStatus,
             removeModel: async () => { await removeLocalTtsModel(); },
             dispose: disposeLocalTtsWorker,
+        },
+        edgeAi: {
+            probeHardware: (forceRefresh) => probeEdgeHardwareCapabilities({forceRefresh}),
+            estimateStorage: async () => {
+                const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
+                return estimate ? {quota: estimate.quota, usage: estimate.usage} : null;
+            },
+            cancelLocalTtsPrepare: () => cancelLocalTtsModelPrepare(),
+            cancelVideoAiPrepare: (model) => localVideoTranscription.cancelVideoAiModelPrepare(model),
+            removeMangaModelAsset: (kind) => removeMangaModelAsset(kind),
+            syncMirrorState: ({preference, customMirrorUrl, probes}) => {
+                setSharedModelMirrorPreferences({preference, customMirrorUrl});
+                if (probes.length > 0) {
+                    recordMirrorProbeResults(probes);
+                    const reachableSlowestFirst = probes
+                        .filter(item => item.reachable && item.latencyMs !== null)
+                        .sort((left, right) => right.latencyMs! - left.latencyMs!);
+                    for (const item of reachableSlowestFirst) rememberPreferredMirrorOrigin(item.origin);
+                    for (const item of probes) {
+                        if (!item.reachable && item.error !== 'aborted') demoteMirrorOrigin(item.origin);
+                    }
+                }
+            },
         },
     });
 

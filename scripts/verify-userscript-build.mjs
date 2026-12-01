@@ -173,7 +173,8 @@ const artifactBytes = Buffer.byteLength(source);
 // 视频 fallback 字幕图标右下角停留显现与防抖状态机（独立 data-fluent-read-fallback-visible 属性、500ms 停留显现、320ms 离开缓冲、触屏点按显现与 YouTube 原生字幕隐藏类自愈，无新增依赖）基于 main 56e230750 实测 2,294,918 字节，相对原预算 2,294,100 超出 818 字节；按既有 1 KB 步长最小增加 1 KB 至 2,295,100，余 182 字节；保留全部协议、资源、排除项和 VM 断言。
 // 模型深度思考推理档位与能力矩阵适配（#1498：按“服务 + 模型”记忆 auto/off/on/minimal/low/medium/high/xhigh/max，覆盖 OpenAI/Azure/Claude/Gemini/DeepSeek/智谱/阶跃/通义/Kimi/豆包/OpenRouter 及通用兼容网关显式档位透传，含 8 语言 model-thinking 词条，无新增依赖）基于 main b7a13a41d 实测 2,311,284 字节，相对原基线 2,294,918 字节净增 16,366 字节（0.7131%）；按既有 1 KB 步长最小增加 17 KB 至 2,312,100，余 816 字节；保留全部协议、资源、排除项和 VM 断言。
 // X / Twitter 专项适配与防误译优化（跨正文与全节点范围保护左右侧栏非简介挂件、作者显示名/@handle/状态时间与浏览量/原生 Grok 翻译栏，跳过纯 @ 提及与中文内嵌小写品牌词，保留标签页前导未读数前缀，无新增依赖）基于 main d19798f6f 实测 2,317,604 字节，相对原基线 2,311,284 字节净增 6,320 字节（0.2734%）；按既有 1 KB 步长最小增加 6 KB 至 2,318,100，余 496 字节；保留全部协议、资源、排除项和 VM 断言。
-const MAX_USERSCRIPT_BYTES = 2_318_100;
+// 智能分级路由（纯复杂度分类、分级服务/深度思考路由计划、broker 术语命中提升与透明回退、DriveSync 连接归类及 8 语言 smartRouting 词条；扩展专属的端侧 AI 资源中心与 edgeAi.* 词条已在油猴构建期完全裁剪，无新增依赖）实测 2,324,221 字节，相对基线 2,317,604 字节净增 6,617 字节（0.2855%）；按既有 1 KB 步长调整预算至 2,326,100（余 1,879 字节）；保留全部协议、资源、排除项和 VM 断言。
+const MAX_USERSCRIPT_BYTES = 2_326_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);
@@ -227,6 +228,7 @@ const assertions = [
   [!source.includes('FLUENT_READ_OFFSCREEN_READY'), 'extension Offscreen client must be excluded from userscript'],
   [!source.includes('fluent-read-background-dom-runtime'), 'Firefox background DOM host must be excluded from userscript'],
   [!source.includes('LOCAL_TRANSLATION_TRANSLATE'), 'local translation Offscreen transport must be excluded from userscript'],
+  [!source.includes('edge-ai-resource-hub'), 'Edge AI Resource Hub must be excluded from userscript'],
 ];
 
 const failure = assertions.find(([passed]) => !passed);

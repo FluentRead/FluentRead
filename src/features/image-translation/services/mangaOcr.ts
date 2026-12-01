@@ -20,7 +20,7 @@ import {mangaInferenceClient, mangaExtensionUrl, type MangaInferenceProgress} fr
 import {probeWebGpu} from '@/src/shared/onnx/webgpu';
 import {protectMangaSession} from './mangaSessionFallback';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, resolveOnnxWasmAssetPaths} from '@/src/shared/onnx/wasmBinary';
-import {assertMangaOcrActive, loadMangaOcrAssets, removeMangaOcrAssets, withMangaModelAdmission, withMangaModelRemoval} from './mangaOcrAssets';
+import {assertMangaOcrActive, loadMangaOcrAssets, removeMangaModelAsset as removeMangaModelAssetFiles, removeMangaOcrAssets, type MangaModelAssetKind, withMangaModelAdmission, withMangaModelRemoval} from './mangaOcrAssets';
 import type {MangaOcrItem,MangaRegion} from './mangaRegions';
 import {findMangaBubbleLayout,assignMangaLayoutBubbles,collectMangaRegions,type MangaOcrPage} from './mangaBubbles';
 import {mangaInpaintingRuntime} from './mangaInpainting';
@@ -973,6 +973,23 @@ export function removeMangaModels():Promise<void>{
                 mangaInferenceClient.dispose();
                 await mangaOcrRuntime.removeModels();
             }
+        }
+    });
+}
+/** 细粒度清理单类漫画模型资产时同样加互斥锁，先释放对应推理运行时与 Worker 端口再删缓存。 */
+export function removeMangaModelAsset(kind: MangaModelAssetKind): Promise<void> {
+    if (kind === 'all') return removeMangaModels();
+    return withMangaModelRemoval(async () => {
+        try {
+            if (kind === 'ocr') {
+                try { await mangaOcrRuntime.dispose(); } finally { await mangaInferenceClient.release('ocr'); }
+            } else if (kind === 'inpainting') {
+                try { await mangaInpaintingRuntime.dispose(); } finally { await mangaInferenceClient.release('inpaint'); }
+            } else {
+                await mangaInferenceClient.release('seg');
+            }
+        } finally {
+            await removeMangaModelAssetFiles(kind);
         }
     });
 }

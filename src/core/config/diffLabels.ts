@@ -90,6 +90,21 @@ export const DEEPL_API_PLAN_LABELS = new Map<unknown, string>([
 export const REGION_LABELS = labelsFor(options.minimaxRegion, options.mimoRegion);
 export const DEEPSEEK_API_LABELS = labelsFor(options.deepseekApiType);
 export const DEEPSEEK_THINKING_LABELS = labelsFor(options.deepseekThinkingMode);
+export const SMART_ROUTING_MODE_LABELS = new Map<unknown, string>([
+    ['thinking-only', '仅自动调节思考档位'],
+    ['tiered-service', '按复杂度分级切换服务'],
+    ['hybrid', '混合（分级服务 + 思考档位）'],
+]);
+export const SMART_ROUTING_FIELD_LABELS = new Map<string, string>([
+    ['enabled', '智能分级路由开关'],
+    ['mode', '智能路由模式'],
+    ['fastService', '快速档服务'],
+    ['deepService', '深度档服务'],
+    ['thinkingByTier', '分级思考档位'],
+    ['fallbackToPrimary', '失败回退主服务'],
+    ['simpleMaxChars', '简单文本字符上限'],
+    ['complexMinChars', '复杂文本字符下限'],
+]);
 export const PARAGRAPH_COPY_CONTENT_LABELS = new Map<unknown, string>([
     ['auto', '跟随页面显示'],
     ['original', '原文'],

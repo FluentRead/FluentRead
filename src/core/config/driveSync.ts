@@ -173,6 +173,8 @@ function parseCompleteDriveSyncPayload(value: unknown): DriveSyncConfig {
         ...(Array.isArray(config.quickTranslationProfiles) ? config.quickTranslationProfiles.map(profile => record(profile) ? profile.service : '') : []),
         record(config.writing) ? config.writing.service : '',
         record(config.harness) ? config.harness.service : '',
+        record(config.smartRouting) ? config.smartRouting.fastService : '',
+        record(config.smartRouting) ? config.smartRouting.deepService : '',
     ];
     if (references.some(service => isCustomOpenAIProviderId(service) && !isConfiguredCustomOpenAIProvider(providers, service))) {
         throw new DriveConfigError('同步配置引用了不存在的自定义服务，请重新预览并选择完整连接配置。');
@@ -289,7 +291,7 @@ const VISIBLE_FIELDS: Record<string, string> = {
 const CONNECTION_FIELDS = new Set<string>([
     'videoTranscriptionProvider', 'videoNativeAsrBaseUrl',
     ...CONFIG_CREDENTIAL_FIELDS, ...SERVICE_FIELDS, 'translationCenterServices', 'favoriteServices',
-    'quickTranslationProfiles', 'writing', 'harness', 'serviceRegion', 'customModels', 'modelThinking',
+    'quickTranslationProfiles', 'smartRouting', 'writing', 'harness', 'serviceRegion', 'customModels', 'modelThinking',
     'requireApiKey', 'apiKeyRotationEnabled', 'inputBoxTranslationModel', 'deepseekApiType', 'deepseekThinkingMode', 'proxy', 'custom', 'deeplx', 'customBody', 'customOpenAIProviders',
     'newApiUrl', 'azureOpenaiEndpoint', 'deeplApiPlan', 'minimaxBillingPlan', 'minimaxRegion',
     'mimoBillingPlan', 'mimoRegion', 'model', 'customModel', 'documentModel', 'documentCustomModel',
@@ -350,7 +352,7 @@ const CONNECTION_SUMMARIES: [string, readonly string[]][] = [
     ['settings.cloud.changed.credentials', CONFIG_CREDENTIAL_FIELDS],
     ['settings.cloud.changed.requests', ['proxy', 'custom', 'deeplx', 'customBody', 'newApiUrl', 'azureOpenaiEndpoint', 'videoNativeAsrBaseUrl']],
     ['settings.cloud.changed.models', ['model', 'customModel', 'customModels', 'modelThinking', 'documentModel', 'documentCustomModel', 'inputBoxTranslationModel']],
-    ['settings.cloud.changed.services', [...SERVICE_FIELDS, 'translationCenterServices', 'favoriteServices', 'quickTranslationProfiles']],
+    ['settings.cloud.changed.services', [...SERVICE_FIELDS, 'translationCenterServices', 'favoriteServices', 'quickTranslationProfiles', 'smartRouting']],
     ['settings.cloud.changed.customServices', ['customOpenAIProviders']],
     ['settings.cloud.changed.assistants', ['writing', 'harness']],
     ['settings.cloud.changed.options', ['serviceRegion', 'requireApiKey', 'apiKeyRotationEnabled', 'deepseekApiType', 'deepseekThinkingMode', 'deeplApiPlan', 'minimaxBillingPlan', 'minimaxRegion', 'mimoBillingPlan', 'mimoRegion', 'videoTranscriptionProvider']],

@@ -11,6 +11,8 @@ import selfHelpText from './self-help/fr-FR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {edgeAiMessages} from './edgeAi';
+import {smartRoutingMessages} from './smartRouting';
 import {modelThinkingMessages} from './modelThinking';
 import {videoSubtitleShortcutMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryMessages} from './selectionDictionary';
@@ -613,6 +615,8 @@ export const frFRMessages = {
     ...privacyProtectionMessages["fr-FR"],
     ...selectionDictionaryMessages["fr-FR"],
     ...dictionaryWorkspaceMessages["fr-FR"],
+    ...edgeAiMessages["fr-FR"],
+    ...smartRoutingMessages["fr-FR"],
     ...modelThinkingMessages["fr-FR"],
     ...videoSubtitleShortcutMessages["fr-FR"],
     ...sectionTranslationRulesFrenchMessages,

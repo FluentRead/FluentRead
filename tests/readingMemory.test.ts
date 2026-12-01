@@ -1395,6 +1395,7 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         biliCfg.videoTranslationEnabled = true;
         biliCfg.videoSubtitleVisible = true;
         biliCfg.personalCorrectionsEnabled = true;
+        biliCfg.videoSourceLanguage = 'ja';
         biliCfg.videoCourseAutoStart = {...biliCfg.videoCourseAutoStart, bilibili: true};
         const biliTranslate = vi.fn(async () => 'B站机器译文');
         const disposeBili = mountPlatformCaptions({
@@ -1430,7 +1431,10 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         });
         await vi.waitFor(() => {
             expect(vi.mocked(browserMock.runtime.sendMessage).mock.calls.some(
-                ([msg]) => (msg as {action?: string}).action === 'lookup',
+                ([msg]) => {
+                    const m = msg as {action?: string; query?: {sourceLanguage?: string}};
+                    return m.action === 'lookup' && m.query?.sourceLanguage === 'en';
+                },
             )).toBe(true);
             const host = biliDoc.getElementById('fluent-read-platform-captions');
             expect(host?.shadowRoot?.querySelector('.translation')?.textContent).toBe('注意力是关键（个人校订）。');

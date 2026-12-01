@@ -35,6 +35,7 @@ import {localTranslationJapaneseMessages} from './localTranslation';
 
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
+import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
@@ -60,6 +61,7 @@ export const jaJPMessages = {
     ...countForms['ja-JP'],
     ...personalCorrectionMessages['ja-JP'],
     ...task7Messages['ja-JP'],
+    ...scenarioPresetsMessages['ja-JP'],
     "document.config.loadFailed": "設定を読み込めませんでした。再読み込みしてもう一度お試しください。",
     "popup.compact.translate": "翻訳",
     "popup.compact.restore": "戻す",

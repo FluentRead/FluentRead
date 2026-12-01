@@ -26,7 +26,7 @@ const numbers = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨']
   gap: 5px;
   width: max-content;
   max-width: 185px;
-  color: #b92252;
+  color: var(--vp-c-brand-1);
   font: 550 11px/1.5 var(--vp-font-family-base);
   text-align: left;
   pointer-events: none;
@@ -49,9 +49,9 @@ const numbers = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨']
   min-width: 0;
   margin-top: 10px;
   padding: 4px 7px;
-  border: 1px solid #eed3dc;
+  border: 1px solid var(--fr-docs-brand-border);
   border-radius: 5px;
-  background: #fff7fa;
+  background: var(--fr-docs-brand-soft);
 }
 .sc-copy b {
   flex: none;
@@ -69,7 +69,7 @@ const numbers = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨']
 @container (max-width: 480px) {
   .sc {
     max-width: 155px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .sc-copy {
     padding: 3px 5px;

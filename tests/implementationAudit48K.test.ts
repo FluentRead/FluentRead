@@ -138,6 +138,7 @@ function loadClientComponent(file: 'src/ui/components/UiLanguageOnboarding.vue' 
         vue: Vue, '@/src/core/i18n': i18n, '@/src/core/i18n/messages/onboarding': onboardingMessages,
         '@/src/core/i18n/messages/brand-taglines.json': {default: brandTaglines},
         '@/src/core/config/scenarioPresets': scenarioPresets,
+        '@/src/ui/components/UiIcon.vue': {default: Vue.defineComponent({props: ['name', 'size'], setup: () => () => Vue.h('span', {'data-ui-icon': 'true'})})},
         '@/src/ui/i18n': {useUiI18n: () => ({language: ports.language, setLanguage: ports.setLanguage, t: (key: string) => key})},
         '@/src/features/settings/model/useSettingsActionContext': {useSettingsActionContext},
         'webextension-polyfill': {default: browser}, '@/src/services/config/store': {config: ports.config, subscribeConfig: ports.subscribe, requestConfigPatch: vi.fn()},

@@ -20,6 +20,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/zh-TW.json';
 import settingsCopyText from './settings-copy/zh-TW.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/zh-TW.json';
 import cloudBackupText from './cloud-backup/zh-TW.json';
@@ -86,6 +87,7 @@ export const zhTWMessages = {
     ...informationHighlightMessages['zh-TW'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['zh-TW'],
     "settings.headers.title": "移除來源要求標頭",
     "settings.headers.help": "預設不移除要求標頭；新增網域後，對所有服務發往該網域的擴充功能背景請求生效，不含子網域；刪除規則或取消勾選即可還原",
     "settings.headers.unsupported": "此選項需要瀏覽器擴充功能支援 declarativeNetRequest，當前環境和油猴版無法使用",

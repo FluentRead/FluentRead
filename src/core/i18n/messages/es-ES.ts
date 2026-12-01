@@ -20,6 +20,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/es-ES.json';
 import settingsCopyText from './settings-copy/es-ES.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/es-ES.json';
 import cloudBackupText from './cloud-backup/es-ES.json';
@@ -76,6 +77,7 @@ export const esESMessages = {
     ...informationHighlightMessages['es-ES'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['es-ES'],
     "settings.headers.title": "Eliminar cabeceras de origen",
     "settings.headers.help": "La lista está vacía por defecto. Solo se aplica a solicitudes de FluentRead al dominio exacto, en todos los servicios. Los subdominios se añaden por separado. Elimine una entrada o desmarque una cabecera para restaurar el comportamiento predeterminado.",
     "settings.headers.unsupported": "Este entorno no admite esta opción. Use una extensión con declarativeNetRequest. Los scripts de usuario no son compatibles.",

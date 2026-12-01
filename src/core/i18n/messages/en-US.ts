@@ -21,6 +21,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/en-US.json';
 import settingsCopyText from './settings-copy/en-US.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import {onboardingEnglishMessages} from './onboarding';
 import googleDriveText from './google-drive/en-US.json';
@@ -77,6 +78,7 @@ export const enUSMessages = {
     ...informationHighlightMessages['en-US'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['en-US'],
     "settings.headers.title": "Remove source request headers",
     "settings.headers.help": "The list is empty by default. Applies only to FluentRead background requests to the exact domain, shared by all services. Subdomains are separate. Remove an entry or uncheck a header to restore defaults.",
     "settings.headers.unsupported": "This environment does not support this option. Use a browser extension with declarativeNetRequest support. Userscripts are not supported.",

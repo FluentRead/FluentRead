@@ -20,6 +20,7 @@ import {pdfReadingChineseMessages} from './pdfReading';
 import {informationHighlightChineseMessages} from './informationHighlight';
 import reencounterText from './reencounter/zh-CN.json';
 import settingsCopyText from './settings-copy/zh-CN.json';
+import {readingAppearanceChineseMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import {onboardingChineseMessages} from './onboarding';
 import googleDriveText from './google-drive/zh-CN.json';
@@ -72,6 +73,7 @@ export const zhCNMessages = {
     ...informationHighlightChineseMessages,
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceChineseMessages,
     "settings.headers.title": "移除来源请求头",
     "settings.headers.help": "默认不移除请求头；添加域名后，对所有服务发往该域名的扩展后台请求生效，不含子域名；删除规则或取消勾选即可恢复",
     "settings.headers.unsupported": "此选项需要浏览器扩展支持 declarativeNetRequest，当前环境和油猴版无法使用",

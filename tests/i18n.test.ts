@@ -859,6 +859,14 @@ describe('界面 i18n 契约', () => {
     }
   });
 
+  it('已保存的网站阅读字体在配置差异中使用本地化字段名', () => {
+    const diff = buildConfigDiff({readingAppearanceSites: {}}, {readingAppearanceSites: {'example.com': 'system'}});
+    const [change] = diff.groups.flatMap(group => group.changes);
+    expect(change.key).toBe('readingAppearanceSites');
+    expect(translateLegacyText(change.label, 'en-US')).toBe('Website reading font');
+    expect(translateLegacyText(change.label, 'zh-TW')).toBe('網站閱讀字型');
+  });
+
   it('每种旧界面词典都覆盖 English 基线，且 English 界面不夹杂中文', () => {
     for (const catalog of translatedLegacyCatalogs) {
       expect(Object.keys(enUSLegacyText).filter((key) => !catalog[key])).toEqual([]);

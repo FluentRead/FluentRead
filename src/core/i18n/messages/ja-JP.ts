@@ -20,6 +20,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/ja-JP.json';
 import settingsCopyText from './settings-copy/ja-JP.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/ja-JP.json';
 import cloudBackupText from './cloud-backup/ja-JP.json';
@@ -76,6 +77,7 @@ export const jaJPMessages = {
     ...informationHighlightMessages['ja-JP'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['ja-JP'],
     "settings.headers.title": "送信元リクエストヘッダーを削除",
     "settings.headers.help": "初期状態ではリストは空です。すべてのサービスで共有され、FluentRead が指定した完全一致のドメインへ送るリクエストだけに適用されます。サブドメインは別途追加してください。項目の削除またはチェックの解除で既定の動作に戻ります。",
     "settings.headers.unsupported": "この環境は非対応です。declarativeNetRequest 対応のブラウザー拡張機能を使用してください。ユーザースクリプトには対応していません。",

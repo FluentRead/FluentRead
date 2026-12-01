@@ -628,6 +628,7 @@ describe('P1-2: Content script lazy video-subtitle loading', () => {
         vi.doMock('@/src/services/config/store', () => ({
             config: {
                 on: true, uiLanguage: 'zh-CN', autoTranslate: false, alwaysTranslateDomains: [], disabledExtensionDomains: [],
+                browserDefaultTranslationFont: false, readingAppearanceSites: {},
                 disableFloatingBall: true, disableSelectionTranslator: true, disableImageTranslator: true,
                 selectionAreaEnabled: false, translationProgressPanelEnabled: false, imageTranslationMangaEnabled: false,
                 vocabularyReencounterEnabled: false, personalCorrectionsEnabled: false, commandPaletteEnabled: false,
@@ -671,9 +672,6 @@ describe('P1-2: Content script lazy video-subtitle loading', () => {
             }),
         }));
         vi.doMock('@/src/app/content/pageStyles', () => ({installPageStyles: () => vi.fn()}));
-        vi.doMock('@/src/app/content/pageTranslationFont', () => ({
-            createPageTranslationFontRuntime: () => ({read: () => false, set: vi.fn(), reset: vi.fn(), dispose: vi.fn()}),
-        }));
         vi.doMock('@/src/app/content/hotkeyRuntime', () => ({
             createContentHotkeyRuntime: () => ({installFloatingBallHotkey: () => vi.fn(), selectionShortcutPorts: {}}),
         }));

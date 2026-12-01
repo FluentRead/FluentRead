@@ -21,6 +21,7 @@ import {pdfReadingMessages} from './pdfReading';
 import {informationHighlightMessages} from './informationHighlight';
 import reencounterText from './reencounter/ru-RU.json';
 import settingsCopyText from './settings-copy/ru-RU.json';
+import {readingAppearanceMessages} from './readingAppearance';
 import brandTaglines from './brand-taglines.json';
 import googleDriveText from './google-drive/ru-RU.json';
 import cloudBackupText from './cloud-backup/ru-RU.json';
@@ -76,6 +77,7 @@ export const ruRUMessages = {
     ...informationHighlightMessages['ru-RU'],
     ...reencounterText,
     ...settingsCopyText.messages,
+    ...readingAppearanceMessages['ru-RU'],
     "settings.headers.title": "Удаление заголовков источника",
     "settings.headers.help": "По умолчанию список пуст. Применяется только к запросам FluentRead к точно указанному домену во всех сервисах. Поддомены добавляются отдельно. Удалите запись или снимите флажок, чтобы восстановить обычное поведение.",
     "settings.headers.unsupported": "Эта среда не поддерживает эту настройку. Используйте расширение с declarativeNetRequest. Пользовательские скрипты не поддерживаются.",

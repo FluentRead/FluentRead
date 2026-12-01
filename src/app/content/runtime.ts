@@ -6,6 +6,7 @@
  */
 import {createLearningContentFeatures, isLazyWritingAssistantMounted, mountLazyWritingAssistant, unmountLazyWritingAssistant} from './learningFeatures';
 import {createReaderContentFeatures} from './readerFeatures';
+import {createContentReadingAppearance} from './readingAppearance';
 import {createCommandPaletteContentFeature} from './commandPaletteFeature';
 import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import {createShadowRootUi} from 'wxt/utils/content-script-ui/shadow-root';
@@ -110,7 +111,9 @@ export async function startContentApp(ctx: ContentScriptContext,
     if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser !== 'userscript') {
         installEmbeddedTopFrameBridge(isPageRuntimeEnabled, pageEventController.signal, () => pageTranslationFont?.read() === true);
     }
+    const readingAppearance = import.meta.env.BROWSER === 'userscript' ? undefined : createContentReadingAppearance(document, isPageRuntimeEnabled, () => window.location.href, pageTranslationFont);
     const disposePageFeatures = (): void => {
+        readingAppearance?.suspend();
         if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.reset(); featureController?.abort(); featureController = null;
         optionalContentFeatures?.dispose(); optionalContentFeatures = null;
         restoreOriginalContent(); cancelAllTranslations();
@@ -124,6 +127,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         routeChangeHandler?.resync();
         removePageStyles = installPageStyles(ctx);
         pageTranslationFont?.set(config.browserDefaultTranslationFont === true);
+        readingAppearance?.activate();
         syncBilingualSentenceHighlight(document, config.bilingualSentenceHighlightEnabled === true, config.bilingualSentenceHighlightStyle, config.bilingualSentenceHighlightAppearance);
         const activationController = new AbortController();
         featureController = activationController;
@@ -196,7 +200,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     };
     document.addEventListener('fluentread-route-change', routeChangeHandler = createContentRouteChangeHandler({
         getHref: () => window.location.href,
-        routeChanged: href => { informationHighlight?.routeChanged(); siteAdaptation.routeChanged(new URL(href)); },
+        routeChanged: href => { readingAppearance?.routeChanged(); informationHighlight?.routeChanged(); siteAdaptation.routeChanged(new URL(href)); },
         resetTranslationRoute: () => { resetPageTranslationContextCache(); resetFullPageTranslationRouteState(); },
         siteDisabled: href => siteRules.isExtensionDisabled(href),
         currentSiteDisabled: () => currentPageSiteDisabled,
@@ -204,7 +208,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         reconcileFeatures: () => { void activePageFeatureRegistry?.reconcileEnabled(); },
     }), {signal: pageEventController.signal});
     const runtimeMessageListener: ContentRuntimeMessageHandler = createContentRuntimeMessageHandler(ctx, {
-        ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont}), isSiteDisabled: () => currentPageSiteDisabled, updateSiteDisabled: applySiteDisabledState,
+        ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont, readingAppearance}), isSiteDisabled: () => currentPageSiteDisabled, updateSiteDisabled: applySiteDisabledState,
         isPageSuspended: pageLifecycle.isSuspended, ...(import.meta.env.BROWSER === 'userscript' ? {reconcileUserscriptPage: () => reconcileCurrentContentPage(
             () => pageAvailability!.reconcile(), () => activePageFeatureRegistry, () => !cleanedUp && !ctx.isInvalid && !pageLifecycle.isSuspended() && !currentPageSiteDisabled, () => config.on)} : {informationHighlight}),
     }, capabilities);
@@ -218,7 +222,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         try {
             runtimeMessages.removeListener(runtimeMessageListener);
         } catch { /* 失效上下文的监听由浏览器释放，页面清理仍由本运行时负责。 */ }
-        disposePageFeatures(); if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.dispose();
+        disposePageFeatures(); readingAppearance?.dispose(); if (import.meta.env.BROWSER !== 'userscript') pageTranslationFont?.dispose();
         unsubscribeContentConfig?.(); unsubscribeContentConfig = null;
     };
     runtimeMessages.addListener(runtimeMessageListener);
@@ -249,6 +253,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         }
         if (!isPageRuntimeEnabled()) return;
         pageTranslationFont?.set(nextConfig.browserDefaultTranslationFont === true);
+        readingAppearance?.sync();
         void activePageFeatureRegistry?.reconcileEnabled();
         // 关闭“始终翻译”不撤销当前会话；同页同值回声不会再次启动。
         pageAvailability!.refreshAutoTranslation();

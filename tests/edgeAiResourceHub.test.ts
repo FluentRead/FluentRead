@@ -345,7 +345,9 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         const adapters = createEdgeAiHubOffscreenAdapters({
             offscreen: {send: offscreenSend as never},
             storage: {
-                get: async (key) => ({[key]: storageData[key]}),
+                get: async (keys) => Array.isArray(keys)
+                    ? Object.fromEntries(keys.map(key => [key, storageData[key]]))
+                    : {[keys]: storageData[keys]},
                 set: async (value) => { Object.assign(storageData, value); },
             },
             probeMirrors: async () => [],
@@ -462,7 +464,9 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
                 }) as never,
             },
             storage: {
-                get: async (key) => ({[key]: progressStorage[key]}),
+                get: async (keys) => Array.isArray(keys)
+                    ? Object.fromEntries(keys.map(key => [key, progressStorage[key]]))
+                    : {[keys]: progressStorage[keys]},
                 set: async (value) => { Object.assign(progressStorage, value); },
             },
             readVideoCacheState: async () => ({models: [], localModels: [], sharedModels: []}),
@@ -507,7 +511,9 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
             },
             storage: {
                 local: {
-                    get: vi.fn(async (key: string) => ({[key]: browserStore[key]})),
+                    get: vi.fn(async (keys: string | string[]) => Array.isArray(keys)
+                        ? Object.fromEntries(keys.map(key => [key, browserStore[key]]))
+                        : {[keys]: browserStore[keys]}),
                     set: vi.fn(async (val: Record<string, unknown>) => { Object.assign(browserStore, val); }),
                 },
             },

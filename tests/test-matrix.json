@@ -627,7 +627,8 @@
       "tests/smartRoutingSettingsLifecycle.test.ts",
       "tests/readingMemory.test.ts",
       "tests/reencounterInlineSrs.test.ts",
-      "tests/vocabularyExporters.test.ts"
+      "tests/vocabularyExporters.test.ts",
+      "tests/hotPathPerformance.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

@@ -65,8 +65,18 @@ function primaryTranslation(entry: VocabularyEntry, preferredLanguage?: string):
     if (preferredLanguage && entry.translations[preferredLanguage]?.text) {
         return entry.translations[preferredLanguage]!.text;
     }
-    const latest = Object.values(entry.translations).sort((left, right) => right.updatedAt - left.updatedAt)[0];
-    return latest?.text || '';
+    let latestText = '';
+    let latestUpdatedAt = -Infinity;
+    let hasLatest = false;
+    for (const key in entry.translations) {
+        const item = entry.translations[key];
+        if (!hasLatest || item.updatedAt > latestUpdatedAt) {
+            latestUpdatedAt = item.updatedAt;
+            latestText = item.text;
+            hasLatest = true;
+        }
+    }
+    return latestText;
 }
 
 function formatSourceSummary(entry: VocabularyEntry): string {
@@ -124,15 +134,20 @@ function sanitizeFileSlug(value: string, fallback: string): string {
     return WINDOWS_RESERVED_SLUGS.test(slug) ? `${slug}-note` : slug;
 }
 
-function allocateUniqueFileName(slug: string, usedLower: Set<string>): string {
-    let candidate = `${slug}.md`;
-    let suffix = 2;
-    while (usedLower.has(candidate.toLowerCase())) {
-        candidate = `${slug}-${suffix}.md`;
+function allocateUniqueFileName(slug: string, usedLower: Set<string>, nextSuffixBySlug: Map<string, number>): string {
+    const lowerSlug = slug.toLowerCase();
+    const baseLower = `${lowerSlug}.md`;
+    if (!usedLower.has(baseLower)) {
+        usedLower.add(baseLower);
+        return `${slug}.md`;
+    }
+    let suffix = nextSuffixBySlug.get(lowerSlug) ?? 2;
+    while (usedLower.has(`${lowerSlug}-${suffix}.md`)) {
         suffix += 1;
     }
-    usedLower.add(candidate.toLowerCase());
-    return candidate;
+    usedLower.add(`${lowerSlug}-${suffix}.md`);
+    nextSuffixBySlug.set(lowerSlug, suffix + 1);
+    return `${slug}-${suffix}.md`;
 }
 
 function escapeMarkdownText(value: string): string {
@@ -233,19 +248,37 @@ export function buildObsidianMarkdownBundle(
     const filtered = selectEntries(entries, options);
 
     const materialsByVocabId = new Map<string, MaterialRecord[]>();
+    const materialWikilinkById = new Map<string, string>();
+    const materialVocabRefIds = new Map<string, string[]>();
     for (const material of materials) {
+        materialWikilinkById.set(material.id, `[[${sanitizeWikilinkTarget(material.title)}]]`);
+        const seenVocabIds = new Set<string>();
+        const vocabIds: string[] = [];
         for (const ref of material.references) {
-            if (ref.kind !== 'vocabulary') continue;
-            const list = materialsByVocabId.get(ref.id) ?? [];
+            if (ref.kind !== 'vocabulary' || seenVocabIds.has(ref.id)) continue;
+            seenVocabIds.add(ref.id);
+            vocabIds.push(ref.id);
+            let list = materialsByVocabId.get(ref.id);
+            if (!list) {
+                list = [];
+                materialsByVocabId.set(ref.id, list);
+            }
             list.push(material);
-            materialsByVocabId.set(ref.id, list);
         }
+        materialVocabRefIds.set(material.id, vocabIds);
     }
 
-    const entryTitleById = new Map(filtered.map(entry => [entry.id, sanitizeWikilinkTarget(entry.term)]));
-    const usedFileNames = new Set<string>();
-    const notes: ObsidianMarkdownNote[] = filtered.map((entry, index) => {
+    const entryTitleById = new Map<string, string>();
+    const entryWikilinkById = new Map<string, string>();
+    for (const entry of filtered) {
         const title = sanitizeWikilinkTarget(entry.term);
+        entryTitleById.set(entry.id, title);
+        entryWikilinkById.set(entry.id, `[[${title}]]`);
+    }
+    const usedFileNames = new Set<string>();
+    const nextFileSuffixBySlug = new Map<string, number>();
+    const notes: ObsidianMarkdownNote[] = filtered.map((entry, index) => {
+        const title = entryTitleById.get(entry.id)!;
         const linkedMaterials = materialsByVocabId.get(entry.id) ?? [];
         const latestContext = includePrivateContext ? entry.contexts.at(-1) : undefined;
         const sourceLinkTitle = includePrivateContext
@@ -296,12 +329,11 @@ export function buildObsidianMarkdownBundle(
         const relatedLinks = new Set<string>();
         if (includePrivateContext) {
             for (const material of linkedMaterials) {
-                relatedLinks.add(`[[${sanitizeWikilinkTarget(material.title)}]]`);
-                for (const ref of material.references) {
-                    if (ref.kind === 'vocabulary' && ref.id !== entry.id) {
-                        const siblingTitle = entryTitleById.get(ref.id);
-                        if (siblingTitle) relatedLinks.add(`[[${siblingTitle}]]`);
-                    }
+                relatedLinks.add(materialWikilinkById.get(material.id)!);
+                for (const refId of materialVocabRefIds.get(material.id)!) {
+                    if (refId === entry.id) continue;
+                    const siblingLink = entryWikilinkById.get(refId);
+                    if (siblingLink) relatedLinks.add(siblingLink);
                 }
             }
         }
@@ -312,7 +344,7 @@ export function buildObsidianMarkdownBundle(
         return {
             id: entry.id,
             title,
-            fileName: allocateUniqueFileName(sanitizeFileSlug(entry.term, `term-${index + 1}`), usedFileNames),
+            fileName: allocateUniqueFileName(sanitizeFileSlug(entry.term, `term-${index + 1}`), usedFileNames, nextFileSuffixBySlug),
             content: sections.join('\n\n'),
         };
     });
@@ -328,18 +360,20 @@ function escapeBibtexValue(value: string): string {
         .trim();
 }
 
-function createBibtexKey(material: MaterialRecord, year: number, used: Set<string>): string {
+function createBibtexKey(material: MaterialRecord, year: number, used: Set<string>, nextSuffixByBase: Map<string, number>): string {
     const base = material.title
         .toLowerCase()
         .replace(/[^a-z0-9]+/gu, '')
         .slice(0, 20) || material.kind;
-    let key = `${base}${year}`;
-    let suffix = 2;
-    while (used.has(key)) {
-        key = `${base}${year}_${suffix}`;
-        suffix += 1;
+    const root = `${base}${year}`;
+    if (!used.has(root)) {
+        used.add(root);
+        return root;
     }
+    const suffix = nextSuffixByBase.get(root) ?? 2;
+    const key = `${root}_${suffix}`;
     used.add(key);
+    nextSuffixByBase.set(root, suffix + 1);
     return key;
 }
 
@@ -396,7 +430,9 @@ export function buildZoteroExport(
 ): string {
     const includePrivateContext = options.includePrivateContext === true;
     const now = safeTimestamp(options.now, Date.now());
-    const entryById = new Map(entries.map(entry => [entry.id, entry]));
+    const entryById = includePrivateContext || format === 'markdown-notes'
+        ? new Map(entries.map(entry => [entry.id, entry]))
+        : undefined;
 
     if (format === 'csl-json') {
         const items = materials.map(material => {
@@ -405,9 +441,10 @@ export function buildZoteroExport(
                 ? material.lastReadAt
                 : now;
             const accessed = new Date(lastRead);
-            const linked = linkedEntriesForMaterial(material, entryById);
             const url = includePrivateContext ? safePublicHttpUrl(material.source.url) : undefined;
-            const note = includePrivateContext ? buildMaterialNoteSummary(material, linked) : '';
+            const note = includePrivateContext
+                ? buildMaterialNoteSummary(material, linkedEntriesForMaterial(material, entryById!))
+                : '';
             const cslType = material.kind === 'article'
                 ? 'webpage'
                 : material.kind === 'video'
@@ -429,15 +466,17 @@ export function buildZoteroExport(
 
     if (format === 'bibtex') {
         const usedKeys = new Set<string>();
+        const nextSuffixByBase = new Map<string, number>();
         return materials.map(material => {
             const created = new Date(safeTimestamp(material.createdAt, now));
             const year = created.getUTCFullYear();
             const month = created.getUTCMonth() + 1;
-            const citeKey = createBibtexKey(material, year, usedKeys);
+            const citeKey = createBibtexKey(material, year, usedKeys, nextSuffixByBase);
             const entryType = material.kind === 'article' ? 'online' : 'misc';
-            const linked = linkedEntriesForMaterial(material, entryById);
             const url = includePrivateContext ? safePublicHttpUrl(material.source.url) : undefined;
-            const note = includePrivateContext ? buildMaterialNoteSummary(material, linked) : '';
+            const note = includePrivateContext
+                ? buildMaterialNoteSummary(material, linkedEntriesForMaterial(material, entryById!))
+                : '';
             const fields = [
                 `  title = {${escapeBibtexValue(material.title)}}`,
                 `  year = {${year}}`,
@@ -451,7 +490,7 @@ export function buildZoteroExport(
     }
 
     return materials.map(material => {
-        const linked = linkedEntriesForMaterial(material, entryById);
+        const linked = linkedEntriesForMaterial(material, entryById!);
         const url = includePrivateContext ? safePublicHttpUrl(material.source.url) : undefined;
         const blocks: string[] = [`# ${escapeMarkdownInline(material.title)}`];
         const metaLines = [

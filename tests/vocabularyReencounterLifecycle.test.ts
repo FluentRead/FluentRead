@@ -17,7 +17,10 @@ import {createContentFeatureRegistry} from '@/src/app/content/featureRegistry';
 const term = {id: 'art', term: 'art', sourceLanguage: 'en', reference: '', savedSentence: '', savedTitle: ''};
 const hit = (): ReencounterOccurrence => ({entry: term, sentence: 'Art matters.', root: {} as Document,
   ranges: [{startContainer: {isConnected: true}} as unknown as Range]});
-const flush = async () => {for (let i = 0; i < 8; i += 1) await Promise.resolve();};
+const flush = async () => {
+  await new Promise(resolve => setTimeout(resolve, 0));
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+};
 const deferred = <T>() => {let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => {resolve = yes; reject = no;}); return {promise, resolve, reject};};
 function mount() {
   const controller = new AbortController(); const ctx = {isInvalid: false} as ContentScriptContext;
@@ -105,10 +108,18 @@ describe('reencounter content ownership and selective reads', () => {
   });
   it('prevents a late UI and pending term fetch from reviving a disposed activation', async () => {
     const reading = deferred<unknown>(); const shadow = deferred<unknown>(); mocks.send.mockReturnValue(reading.promise); mocks.shadow.mockReturnValue(shadow.promise);
-    const task = mount(); task.callbacks().changed([hit()]); task.callbacks().changed([hit()]); expect(mocks.shadow).toHaveBeenCalledTimes(1);
+    const task = mount(); task.callbacks().changed([hit()]); task.callbacks().changed([hit()]); await flush(); expect(mocks.shadow).toHaveBeenCalledTimes(1);
     unmountVocabularyReencounter(); reading.resolve({success: true, data: [term]}); shadow.resolve(mocks.ui); await flush();
     expect(mocks.scanner.setEntries).not.toHaveBeenCalled(); expect(mocks.ui.remove).toHaveBeenCalledTimes(1);
-    task.callbacks().changed([hit()]); expect(mocks.shadow).toHaveBeenCalledTimes(1);
+    task.callbacks().changed([hit()]); await flush(); expect(mocks.shadow).toHaveBeenCalledTimes(1);
+  });
+  it('skips creating the Shadow UI if disposed while the lazy panel chunk is still resolving', async () => {
+    const task = mount();
+    task.callbacks().changed([hit()]);
+    unmountVocabularyReencounter();
+    await flush();
+    expect(mocks.shadow).not.toHaveBeenCalled();
+    expect(mocks.ui.remove).not.toHaveBeenCalled();
   });
   it('handles list failures and refreshes across pages without allowing old responses to replace the newest terms', async () => {
     mocks.send.mockRejectedValueOnce(new Error('storage')); mount(); await flush(); expect(mocks.scanner.setEntries).toHaveBeenCalledWith([]);

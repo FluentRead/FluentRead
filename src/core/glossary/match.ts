@@ -1,7 +1,7 @@
 /**
  * @file src/core/glossary/match.ts
  * 文件职责：在翻译请求的文字、语言及网站范围中解析真正命中的术语，并报告可解释的固定译名冲突。
- * 主要内容：共享可解释的语言和网站范围判定、原词重复判断，使用字面检索、词边界、大小写选项与长词优先；跳过无效及已占用范围后继续检索，局部同源索引保留库与条目优先级。
+ * 主要内容：共享可解释的语言和网站范围判定、原词重复判断，使用有界正则缓存（上限 2,048 条）的字面检索、词边界、大小写选项与长词优先；跳过无效及已占用范围后继续检索，局部同源索引保留库与条目优先级。
  * 模块边界：属于纯匹配算法，不读取配置、不构建提示词、不进行翻译后的字符串替换；输出实际命中的条目与不重叠范围，供本地预览和请求保护共用。
  */
 import {cleanGlossaryText, normalizeGlossaryDomain, normalizeGlossaryIds, normalizeGlossaryLanguage,
@@ -73,11 +73,28 @@ function isWordCharacter(character: string): boolean {
 
 type GlossaryRange = {start: number; end: number};
 
+const MAX_GLOSSARY_PATTERN_CACHE_SIZE = 2048;
+const glossaryPatternCache = new Map<string, RegExp>();
+
+function getGlossaryPattern(source: string, caseSensitive: boolean): RegExp {
+    const key = `${caseSensitive ? '1' : '0'}:${source}`;
+    let pattern = glossaryPatternCache.get(key);
+    if (!pattern) {
+        if (glossaryPatternCache.size >= MAX_GLOSSARY_PATTERN_CACHE_SIZE) {
+            glossaryPatternCache.clear();
+        }
+        const needle = source.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+        pattern = new RegExp(needle, caseSensitive ? 'gu' : 'giu');
+        glossaryPatternCache.set(key, pattern);
+    }
+    pattern.lastIndex = 0;
+    return pattern;
+}
+
 /** 回调可从已占用范围之后继续，避免一次无效命中消耗后续可用的重叠命中。 */
 function scanGlossaryRanges(text: string, source: string, caseSensitive: boolean, accept: (range: GlossaryRange) => number | void): void {
     if (!source) return;
-    const needle = source.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    const pattern = new RegExp(needle, caseSensitive ? 'gu' : 'giu');
+    const pattern = getGlossaryPattern(source, caseSensitive);
     let match: RegExpExecArray | null;
     while ((match = pattern.exec(text))) {
         const start = match.index;

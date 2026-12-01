@@ -24,6 +24,7 @@ import {
     resolveModelThinkingProtocol,
     type ModelThinkingCapability,
 } from './modelThinking';
+import {isNormalizedSmartRoutingSnapshot} from './requestSnapshot';
 import type {TranslationProviderConfigSnapshot} from './types';
 
 export interface SmartRoutingPlanInput {
@@ -107,7 +108,9 @@ function selectServiceForTier(
 
 /** 综合复杂度分级、候选服务可用性及模型能力约束，返回本次翻译请求的路由计划。 */
 export function resolveSmartRoutingPlan(input: SmartRoutingPlanInput): SmartRoutingPlan {
-    const prefs = normalizeSmartRoutingPreferences(input.config.smartRouting);
+    const prefs = isNormalizedSmartRoutingSnapshot(input.config.smartRouting)
+        ? input.config.smartRouting
+        : normalizeSmartRoutingPreferences(input.config.smartRouting);
     const classification = classifyTranslationComplexity({
         origin: input.origin,
         glossaryHitCount: input.glossaryHitCount,
@@ -147,11 +150,10 @@ export function resolveSmartRoutingPlan(input: SmartRoutingPlanInput): SmartRout
 
     const routedService = selectServiceForTier(classification.tier, prefs, input);
     const routedAwayFromPrimary = routedService !== input.primaryService;
-    // 路由到备用服务时使用该服务自己的已选模型，避免把主服务的 modelOverride 误传给目标服务。
-    const effectiveModel = input.resolveSelectedModel(
-        routedService,
-        routedAwayFromPrimary ? undefined : input.modelOverride,
-    );
+    // 路由到备用服务时使用该服务自己的已选模型，避免把主服务的 modelOverride 误传给目标服务；未离开主服务时直接复用 primaryModel。
+    const effectiveModel = routedAwayFromPrimary
+        ? input.resolveSelectedModel(routedService, undefined)
+        : primaryModel;
     const targetBaseThinking = routedAwayFromPrimary
         ? resolveModelThinkingPreference(input.config.modelThinking, routedService, effectiveModel)
         : primaryBaseThinking;

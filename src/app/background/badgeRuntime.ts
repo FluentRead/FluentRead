@@ -1,7 +1,7 @@
 /**
  * @file src/app/background/badgeRuntime.ts
  * 文件职责：按标签页显示浏览器原生的三态翻译状态角标。
- * 主要内容：根据内容脚本真实结果显示蓝色省略号、绿色对勾或橙色感叹号，复用底图并合并在途同态写入；通过平台适配捕获图标错误，在加载事件后回源校准顶层文档状态、关闭时清理，并忽略过期写入的失败。
+ * 主要内容：根据内容脚本真实结果显示蓝色省略号、绿色对勾或橙色感叹号，复用底图并合并在途同态写入；对缺失 setIcon 或配色接口的移动端部分 action API 逐项防护，在加载事件后回源校准顶层文档状态、关闭时清理，并忽略过期写入的失败。
  * 模块边界：只读取状态并调用 action/browserAction，不改页面 DOM、用户配置或翻译任务；角标尺寸由浏览器管理，不需要额外权限或后台 Canvas。
  */
 import {TabTranslationStateStore} from './tabTranslationState';
@@ -11,9 +11,9 @@ import {setActionIcon} from '@/src/platform/browser/actionIcon';
 
 interface BadgeActionApi {
     setBadgeText(details: {tabId: number; text: string}): Promise<void> | void;
-    setBadgeBackgroundColor(details: {tabId: number; color: string}): Promise<void> | void;
+    setBadgeBackgroundColor?(details: {tabId: number; color: string}): Promise<void> | void;
     setBadgeTextColor?(details: {tabId: number; color: string}): Promise<void> | void;
-    setIcon(details: {tabId: number; path: Record<number, string>}): Promise<void> | void;
+    setIcon?(details: {tabId: number; path: Record<number, string>}): Promise<void> | void;
 }
 export interface BackgroundBadgeRuntime {
     readonly isSupported: boolean;
@@ -30,8 +30,9 @@ const badges = {
 const TRANSIENT_BADGE_DELAY_MS = 180;
 
 export function installBackgroundBadge(tabTranslationStates: TabTranslationStateStore): BackgroundBadgeRuntime {
-    const action = (browser.action ?? browser.browserAction) as BadgeActionApi | undefined;
-    if (!action) return {isSupported: false, update: async () => {}};
+    const action = (browser.action ?? browser.browserAction) as Partial<BadgeActionApi> | undefined;
+    if (!action || typeof action.setBadgeText !== 'function') return {isSupported: false, update: async () => {}};
+    const setBadgeText = action.setBadgeText.bind(action);
     const read = createTabTranslationStateReader(tabTranslationStates);
     const queues = new Map<number, Promise<void>>();
     const versions = new Map<number, object>();
@@ -58,22 +59,24 @@ export function installBackgroundBadge(tabTranslationStates: TabTranslationState
                 // 首次写入后旧缓存便不能代表实际角标；中断或失败后回到原状态也必须重画。
                 rendered.delete(tabId);
                 // 每个页面只初始化一次品牌底图；状态切换不先清空，避免原生工具栏重绘闪烁。
-                if (!initializedIcons.has(tabId)) {
-                    await setActionIcon(action, {tabId, path: iconPaths});
+                if (!initializedIcons.has(tabId) && typeof action.setIcon === 'function') {
+                    await setActionIcon(action as {setIcon: NonNullable<BadgeActionApi['setIcon']>}, {tabId, path: iconPaths});
                     if (versions.get(tabId) !== version) return;
                     initializedIcons.add(tabId);
                 }
                 if (status !== 'idle') {
                     const badge = badges[status];
-                    await action.setBadgeBackgroundColor({tabId, color: badge.color});
-                    if (versions.get(tabId) !== version) return;
-                    if (action.setBadgeTextColor) {
+                    if (typeof action.setBadgeBackgroundColor === 'function') {
+                        await action.setBadgeBackgroundColor({tabId, color: badge.color});
+                        if (versions.get(tabId) !== version) return;
+                    }
+                    if (typeof action.setBadgeTextColor === 'function') {
                         await action.setBadgeTextColor({tabId, color: '#ffffff'});
                         if (versions.get(tabId) !== version) return;
                     }
-                    await action.setBadgeText({tabId, text: badge.text});
+                    await setBadgeText({tabId, text: badge.text});
                 } else {
-                    await action.setBadgeText({tabId, text: ''});
+                    await setBadgeText({tabId, text: ''});
                 }
                 if (versions.get(tabId) === version) rendered.set(tabId, status);
             } catch (error) {

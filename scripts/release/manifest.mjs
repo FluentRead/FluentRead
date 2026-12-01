@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /** 汇总已验证的各端安装包；校验版本、目标完整性与字节摘要，不构建或发布。 */
 import {createHash} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {appendFile, lstat, readFile, readdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {checkEcosystemMatrix} from './check-ecosystem-matrix.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const EXPECTED_TARGETS = ['chrome', 'edge', 'firefox', 'thunderbird', 'zotero', 'obsidian', 'userscript', 'userscript-standalone', 'safari'];
@@ -13,7 +15,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function assert(condition, message) {if (!condition) throw new Error(message);}
 const json = async filename => JSON.parse(await readFile(filename, 'utf8'));
 
-export async function validateReleaseVersion({root = ROOT, tag}) {
+export async function validateReleaseVersion({root = ROOT, tag, verifyMatrix}) {
     const pkg = await json(path.join(root, 'package.json'));
     assert(VERSION.test(pkg.version), 'Product version must be a numeric X.Y.Z version');
     assert(tag === `v${pkg.version}`, `Tag ${tag} must match package.json version v${pkg.version}`);
@@ -21,7 +23,21 @@ export async function validateReleaseVersion({root = ROOT, tag}) {
     const zotero = await json(path.join(root, 'integrations/zotero/manifest.json'));
     const obsidian = await json(path.join(root, 'integrations/obsidian/manifest.json'));
     assert(VERSION.test(zotero.version) && VERSION.test(obsidian.version), 'Plugin manifests must declare numeric X.Y.Z versions');
-    return {productVersion: pkg.version, componentVersions: {userscript: pkg.userscriptVersion, zotero: zotero.version, obsidian: obsidian.version}};
+    const matrixFile = path.join(root, 'scripts/release/ecosystem-compatibility.json');
+    const shouldCheckMatrix = verifyMatrix ?? (path.resolve(root) === path.resolve(ROOT) || existsSync(matrixFile));
+    let ecosystem;
+    if (shouldCheckMatrix) {
+        const checked = await checkEcosystemMatrix({root});
+        ecosystem = {
+            compatibilityMatrixSha256: checked.compatibilityMatrixSha256,
+            protocols: checked.protocols,
+        };
+    }
+    return {
+        productVersion: pkg.version,
+        componentVersions: {userscript: pkg.userscriptVersion, zotero: zotero.version, obsidian: obsidian.version},
+        ...(ecosystem ?? {}),
+    };
 }
 
 async function regularFile(filename) {

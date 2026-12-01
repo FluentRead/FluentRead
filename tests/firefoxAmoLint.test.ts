@@ -28,14 +28,22 @@ function fakeLinter(report: unknown, exitCode = 0, options: {immediateExit?: boo
 describe('Firefox AMO local validation', () => {
     it('keeps repeated warnings and full evidence while invoking every Mozilla rule without a shell', () => {
         const warning = {code: 'UNSAFE_VAR_ASSIGNMENT', file: 'chunks/client.js', message: 'Unsafe assignment'};
-        const report = {errors: [], warnings: [warning, warning], notices: [{code: 'NOTICE'}], metadata: {version: '0.0.40'}};
+        const androidWarning = {code: 'ANDROID_STRICT_MIN_VERSION', file: 'manifest.json', message: 'Android requires strict_min_version 142.0 for data_collection_permissions'};
+        const report = {errors: [], warnings: [warning, warning, androidWarning], notices: [{code: 'NOTICE'}], metadata: {version: '0.0.40'}};
         const fake = fakeLinter(report);
         const reportPath = resolve(fake.directory, 'reports', 'amo.json');
         const inputPath = resolve(fake.directory, 'firefox package $(never execute).zip');
         const result = spawnSync(process.execPath, [script, inputPath, '--linter', fake.executable, '--report', reportPath], {encoding: 'utf8'});
         expect(result.status).toBe(0);
-        expect(JSON.parse(result.stdout)).toMatchObject({passed: true, errors: 0, warnings: 2, notices: 1,
-            warningGroups: [{code: warning.code, count: 2, files: [warning.file]}]});
+        expect(JSON.parse(result.stdout)).toMatchObject({passed: true, errors: 0, warnings: 3, notices: 1,
+            warningGroups: [
+                {code: androidWarning.code, count: 1, files: [androidWarning.file]},
+                {code: warning.code, count: 2, files: [warning.file]},
+            ],
+            androidWarnings: {
+                count: 1,
+                groups: [{code: androidWarning.code, count: 1, files: [androidWarning.file]}],
+            }});
         expect(JSON.parse(readFileSync(reportPath, 'utf8'))).toEqual(report);
         expect(JSON.parse(readFileSync(fake.argumentsPath, 'utf8'))).toEqual([
             inputPath, '--output=json', '--boring', '--warnings-as-errors=false',

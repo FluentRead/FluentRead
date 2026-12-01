@@ -730,14 +730,23 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         await controller.promoteToGlossary();
         expect(controller.state.notice).toBe('readingMemory.alreadyInGlossary');
 
-        // Handles limit-exceeded and non-promotable inputs cleanly.
+        // Handles limit-exceeded, rejection, and non-promotable inputs cleanly while clearing stale notices.
+        controller.state.notice = '已保存';
         promoteGlossary.mockResolvedValueOnce({ok: false, reason: 'limit-exceeded'} as never);
         await controller.promoteToGlossary();
         expect(controller.state.error).toBe('readingMemory.promoteLimitExceeded');
+        expect(controller.state.notice).toBe('');
+
+        controller.state.notice = '已保存';
+        promoteGlossary.mockRejectedValueOnce(new Error('storage failed'));
+        await controller.promoteToGlossary();
+        expect(controller.state.error).toBe('storage failed');
+        expect(controller.state.notice).toBe('');
 
         promoteGlossary.mockResolvedValueOnce({ok: false, reason: 'empty'} as never);
         await controller.promoteToGlossary();
         expect(controller.state.error).toBe('readingMemory.promoteFailed');
+        expect(controller.state.notice).toBe('');
 
         promoteGlossary.mockClear();
         await controller.promoteToGlossary('a'.repeat(201), '太长');

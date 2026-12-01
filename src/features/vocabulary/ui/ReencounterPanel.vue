@@ -29,7 +29,7 @@
             <button type="button" class="srs-good" data-testid="reencounter-srs-good" :disabled="state.mutating" @click="review('good')">{{ t('readingMemory.reencounterGood') }}</button>
             <button type="button" class="srs-mastered" data-testid="reencounter-srs-mastered" :disabled="state.mutating" @click="review('manual-mastered')">{{ t('readingMemory.reencounterMastered') }}</button>
           </div>
-          <button v-if="saveSentence && state.current.sentence.trim()" type="button" class="save-context-button" data-testid="reencounter-save-sentence" :disabled="state.mutating || isSameSavedSentence" :title="isSameSavedSentence ? t('readingMemory.reencounterSentenceAlreadySaved') : undefined" @click="saveSentence()">{{ t(isSameSavedSentence ? 'readingMemory.reencounterSentenceAlreadySaved' : 'readingMemory.reencounterSaveSentence') }}</button>
+          <button v-if="saveSentence && state.current.sentence?.trim()" type="button" class="save-context-button" data-testid="reencounter-save-sentence" :disabled="state.mutating || isSameSavedSentence" :title="isSameSavedSentence ? t('readingMemory.reencounterSentenceAlreadySaved') : undefined" @click="saveSentence()">{{ t(isSameSavedSentence ? 'readingMemory.reencounterSentenceAlreadySaved' : 'readingMemory.reencounterSaveSentence') }}</button>
         </div>
         <p v-if="state.actionNotice" class="hint" role="status" data-testid="reencounter-action-notice">{{ t(state.actionNotice) }}</p>
         <p v-if="state.actionError" class="error" role="alert" data-testid="reencounter-action-error">{{ state.actionError.startsWith('readingMemory.') ? t(state.actionError) : translateLegacy(state.actionError) }}</p>
@@ -64,8 +64,8 @@ const props = defineProps<{state: ReencounterState; open: (occurrence: Reencount
 const {t, translateLegacy} = useUiI18n();
 const entryMeta = computed(() => props.state.saved ?? props.state.current?.entry ?? null);
 const isSameSavedSentence = computed(() => {
-  const current = props.state.current?.sentence.trim() ?? '';
-  const saved = props.state.saved?.savedSentence.trim() ?? '';
+  const current = props.state.current?.sentence?.trim() ?? '';
+  const saved = props.state.saved?.savedSentence?.trim() ?? '';
   return Boolean(current && saved && current === saved);
 });
 const prefs = ref({...config});
@@ -86,7 +86,10 @@ let openedFromEntry = false;
 const abort = new AbortController();
 function resolveActiveElement(): Element | null {
   const root = (panel.value ?? uiRoot.value)?.getRootNode();
-  return typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+  if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot && root.activeElement) {
+    return root.activeElement;
+  }
+  return document.activeElement;
 }
 function stop(): void { generation += 1; request?.cancel(); request = undefined; if (busy.value) notice.value = t('reencounter.stopped'); busy.value = false; }
 function place(): void {
@@ -111,17 +114,24 @@ function place(): void {
     top: `${Math.max(minTop, Math.min(preferredTop, maxTop))}px`};
 }
 function handleDocumentKeydown(event: KeyboardEvent): void {
-  if (!props.state.current) return;
+  if (!props.state.current || props.state.paused || !panel.value) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
     props.close();
     return;
   }
-  if (event.key !== 'Tab' || !panel.value) return;
+  if (event.key !== 'Tab') return;
   const controls = Array.from(panel.value.querySelectorAll<HTMLElement>(
     'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
-  )).filter(node => !node.closest('details:not([open])') || node.tagName === 'SUMMARY');
+  )).filter(node => {
+    if (node.closest('[hidden]')) return false;
+    const closedDetails = node.closest('details:not([open])');
+    if (!closedDetails) return true;
+    return node.tagName === 'SUMMARY'
+      && node.parentElement === closedDetails
+      && !closedDetails.parentElement?.closest('details:not([open])');
+  });
   if (!controls.length) return;
   const first = controls[0]!; const last = controls[controls.length - 1]!;
   const focused = resolveActiveElement();
@@ -164,9 +174,11 @@ watch(() => props.state.current, async (current, previous) => {
   if (current) {
     place();
     if (!previous) closeButton.value?.focus({preventScroll: true});
-  } else if (hadFocus) {
-    if (openedFromEntry && entryButton.value) entryButton.value.focus({preventScroll: true});
-    else if (previousFocus?.isConnected) previousFocus.focus({preventScroll: true});
+  } else {
+    if (hadFocus) {
+      if (openedFromEntry && entryButton.value) entryButton.value.focus({preventScroll: true});
+      else if (previousFocus?.isConnected) previousFocus.focus({preventScroll: true});
+    }
     previousFocus = null;
     openedFromEntry = false;
   }
@@ -190,7 +202,7 @@ onMounted(() => {
     if (props.state.current && !event.composedPath().some(node => node instanceof HTMLElement && node.id === 'fluent-read-vocabulary-reencounter')) props.close();
   }, {capture: true, signal: abort.signal});
 });
-onBeforeUnmount(() => { active = false; stop(); unsubscribe(); media.removeEventListener('change', mediaChanged); abort.abort(); });
+onBeforeUnmount(() => { active = false; previousFocus = null; openedFromEntry = false; stop(); unsubscribe(); media.removeEventListener('change', mediaChanged); abort.abort(); });
 </script>
 <style scoped>
 .reencounter-ui{--brand:var(--fr-color-brand,#ef4776);--brand-strong:var(--fr-color-brand-strong,#d4235a);--brand-action:var(--fr-color-brand-action,#eb3a70);--brand-action-hover:var(--fr-color-brand-action-hover,#dc2d63);--brand-soft:var(--fr-color-brand-soft,#fff0f5);--on-brand:#ffffff;--ink:var(--fr-color-ink,#172033);--muted:var(--fr-color-muted,#5d6678);--surface:var(--fr-color-surface,#ffffff);--soft:var(--fr-color-surface-soft,#f7f8fb);--line:var(--fr-color-line,#e7eaf1);--danger:var(--fr-danger,#b42348);--danger-soft:var(--fr-danger-soft,#fff0f3);--success:var(--fr-success,#147e5c);--success-soft:var(--fr-success-soft,#eaf7f3);--info:var(--fr-info,#2563a6);--info-soft:var(--fr-info-soft,#edf4ff);--shadow-panel:var(--fr-shadow-lg,0 18px 44px rgba(22,27,38,.16),0 2px 8px rgba(22,27,38,.06));--shadow-entry:var(--fr-shadow-md,0 8px 24px rgba(22,27,38,.10),0 1px 3px rgba(22,27,38,.05));color:var(--ink);font:14px/1.65 system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color-scheme:light;}

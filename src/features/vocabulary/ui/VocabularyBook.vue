@@ -1403,7 +1403,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .review-actions .again:hover { border-color: color-mix(in srgb, var(--brand) 32%, var(--line)); background: var(--fr-danger-soft); }
 .review-actions .good:hover { border-color: color-mix(in srgb, var(--fr-success) 32%, var(--line)); background: var(--fr-success-soft); }
 .review-complete { display: grid; min-height: 340px; place-items: center; align-content: center; gap: 8px; }
-.review-complete > span { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 50%; color: var(--fr-on-brand); background: var(--fr-success); font-size: 25px; }
+.review-complete > span { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 50%; color: var(--fr-success); background: var(--fr-success-soft); font-size: 25px; }
 .review-complete h3, .review-complete p { margin: 0; }
 .review-complete p { color: var(--muted); font-size: 11px; }
 .review-complete button { min-height: 38px; margin-top: 10px; padding: 0 15px; border: 0; border-radius: 10px; color: var(--fr-on-brand); background: var(--fr-color-brand-action); cursor: pointer; font-size: 11px; font-weight: 600; transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }

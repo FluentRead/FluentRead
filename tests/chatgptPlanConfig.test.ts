@@ -65,7 +65,7 @@ describe('ChatGPT 套餐动态模型配置', () => {
         expect(normalized.customModel[services.openai]).toBe('private-api-model');
         expect(isUserscriptServiceSupported(services.chatgptPlan)).toBe(false);
         const userscript = normalizeUserscriptConfig({service: services.chatgptPlan, videoService: services.chatgptPlan, inputBoxTranslationService: services.chatgptPlan});
-        expect([userscript.service, userscript.videoService, userscript.inputBoxTranslationService]).toEqual([services.microsoft, services.microsoft, services.microsoft]);
+        expect([userscript.service, userscript.videoService, userscript.inputBoxTranslationService]).toEqual([services.freeTranslation, services.freeTranslation, services.freeTranslation]);
     });
 
     it('服务名称和目录说明随六种非中文界面语言翻译，不改变品牌ChatGPT', () => {
@@ -81,5 +81,17 @@ describe('ChatGPT 套餐动态模型配置', () => {
         expect(translateServiceLabel('  ChatGPT 套餐\n', 'en-US')).toBe('  ChatGPT Plan\n');
         expect(translateServiceLabel('用户自定义 ChatGPT 套餐', 'en-US')).toBeUndefined();
         expect(translateServiceLabel('', 'en-US')).toBeUndefined();
+
+        const freeService = options.services.find(item => item.value === services.freeTranslation)!;
+        expect(freeService.label).toBe('免费翻译服务组合');
+        expect(freeService.searchTerms).toEqual(['免费翻译服务', '免费翻译组合', 'Free translation service', 'Free translation combo']);
+        expect(translateServiceLabel(freeService.label, 'zh-CN')).toBe('免费翻译服务组合');
+        expect(translateServiceLabel(freeService.label, 'zh-TW')).toBe('免費翻譯服務組合');
+        expect(translateServiceLabel(freeService.label, 'en-US')).toBe('Free Translation Combo');
+        for (const language of ['ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
+            const localized = translateServiceLabel(freeService.label, language);
+            expect(localized).toBeTruthy();
+            expect(localized).not.toBe(freeService.label);
+        }
     });
 });

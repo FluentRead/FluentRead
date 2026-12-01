@@ -290,7 +290,13 @@ describe('视频字幕子 frame 轻量引导与后台按需注入', () => {
         }
     });
 
-    it('普通与 Vimeo/Coursera 子 frame 仅在发现媒体后请求一次注入，遵循加载等待、BFCache 与清理', async () => {
+    it('仅 Vimeo/Coursera 指定子 frame 在发现媒体后请求一次注入，普通子 frame 直接跳过，并遵循加载等待、BFCache 与清理', async () => {
+        // 普通网页默认嵌入视频子 frame 立即退出，不监听也不注入
+        globals('https://podcast.example/embed');
+        await startYoutubeEmbedBootstrap(ctx());
+        expect(ports.activate).toBeUndefined();
+        expect(ports.sendMessage).not.toHaveBeenCalled();
+
         for (const url of ['https://player.vimeo.com/video/123456', 'https://www.coursera.org/learn/python/lecture/Ab12/intro']) {
             globals(url);
             await startYoutubeEmbedBootstrap(ctx());
@@ -302,7 +308,7 @@ describe('视频字幕子 frame 轻量引导与后台按需注入', () => {
         ports.stopScanner.mockClear();
 
         // 等待文档被中止或失效时不启动监听
-        globals('https://podcast.example/embed', false, {readyState: 'loading'});
+        globals('https://player.vimeo.com/video/123456', false, {readyState: 'loading'});
         ports.waitDocument.mockResolvedValueOnce(false);
         await startYoutubeEmbedBootstrap(ctx());
         expect(ports.activate).toBeUndefined();
@@ -318,7 +324,7 @@ describe('视频字幕子 frame 轻量引导与后台按需注入', () => {
         // 文档尚未就绪时收到 BFCache resume 不得提前挂载媒体监听
         let resolveDoc!: (ready: boolean) => void;
         ports.waitDocument.mockImplementationOnce(() => new Promise(resolve => {resolveDoc = resolve;}));
-        globals('https://podcast.example/embed', false, {readyState: 'loading'});
+        globals('https://player.vimeo.com/video/123456', false, {readyState: 'loading'});
         const pendingBootstrap = startYoutubeEmbedBootstrap(ctx());
         ports.actions!.resume();
         expect(ports.activate).toBeUndefined();
@@ -330,7 +336,7 @@ describe('视频字幕子 frame 轻量引导与后台按需注入', () => {
         ports.stopScanner.mockClear();
 
         // 已启动状态在 startMediaWatcher / scheduleRetry 中立即清理
-        globals('https://podcast.example/embed');
+        globals('https://player.vimeo.com/video/123456');
         await startYoutubeEmbedBootstrap(ctx());
         (window as unknown as Record<string, unknown>)[VIDEO_SUBTITLE_FRAME_STARTED_KEY] = true;
         ports.actions!.resume();
@@ -343,7 +349,7 @@ describe('视频字幕子 frame 轻量引导与后台按需注入', () => {
         const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         let resolveInject!: (value: {injected: boolean}) => void;
         ports.sendMessage.mockImplementationOnce(() => new Promise(resolve => {resolveInject = resolve;}));
-        globals('https://podcast.example/embed', false, {readyState: 'loading'});
+        globals('https://player.vimeo.com/video/123456', false, {readyState: 'loading'});
         await startYoutubeEmbedBootstrap(ctx());
         expect(ports.activate).toBeDefined();
         ports.actions!.resume(); // 已在监听时幂等不重复挂载

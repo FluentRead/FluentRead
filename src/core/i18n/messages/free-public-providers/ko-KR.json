@@ -1,0 +1,5 @@
+{
+  "freePublicProviders.so360.label": "360 번역",
+  "freePublicProviders.so360.description": "키 없는 웹 인터페이스, 중영 번역만 지원",
+  "freePublicProviders.wikimediaMint.description": "Wikimedia 공식 오픈 신경망 번역, 번체 목표 미지원"
+}

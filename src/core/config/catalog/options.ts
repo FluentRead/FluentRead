@@ -84,8 +84,9 @@ export const options = {
         {value: "machine", label: "机器翻译", disabled: true},
         {
             value: services.freeTranslation,
-            label: "免费翻译服务",
+            label: "免费翻译服务组合",
             description: "后台自动均衡可用服务；根据响应表现调整分配，失败后自动切换。",
+            searchTerms: ["免费翻译服务", "免费翻译组合", "Free translation service", "Free translation combo"],
         },
         {value: services.bilibili, label: "B站翻译", description: "官方免费文本 API，Index-Translate-35B-A3B，无需密钥"},
         {value: services.myMemory, label: "MyMemory", description: "官方免费 API，匿名每天 5,000 字符；可选邮箱提升额度。"},

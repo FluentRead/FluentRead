@@ -60,19 +60,19 @@ export function normalizeUserscriptConfig(value: unknown): Config {
         : value;
     const next = normalizeConfig(normalizedInput);
     if (typeof rawService === 'string' && !isUserscriptServiceSupported(rawService)) {
-        next.service = services.microsoft;
+        next.service = services.freeTranslation;
     } else if (!isUserscriptServiceSupported(next.service)) {
-        next.service = services.microsoft;
+        next.service = services.freeTranslation;
     }
     if (typeof rawVideoService === 'string' && !isUserscriptServiceSupported(rawVideoService)) {
-        next.videoService = services.microsoft;
+        next.videoService = services.freeTranslation;
     } else if (!isUserscriptServiceSupported(next.videoService)) {
-        next.videoService = services.microsoft;
+        next.videoService = services.freeTranslation;
     }
     if (typeof rawInputBoxTranslationService === 'string' && !isUserscriptServiceSupported(rawInputBoxTranslationService)) {
-        next.inputBoxTranslationService = services.microsoft;
+        next.inputBoxTranslationService = services.freeTranslation;
     } else if (!isUserscriptServiceSupported(next.inputBoxTranslationService)) {
-        next.inputBoxTranslationService = services.microsoft;
+        next.inputBoxTranslationService = services.freeTranslation;
     }
     next.contextMenuEnabled = false;
     next.selectionAreaEnabled = false;
@@ -137,7 +137,7 @@ async function migrateLegacyConfig(): Promise<Config> {
     next.videoSubtitleModeHotkeyEnabled = false;
 
     const legacyService = String(await getStoredValue('model') || '');
-    if (legacyService) next.service = legacyServiceMap[legacyService] || services.microsoft;
+    if (legacyService) next.service = legacyServiceMap[legacyService] || services.freeTranslation;
     const from = await getStoredValue<string>('from');
     const to = await getStoredValue<string>('to');
     const hotkey = await getStoredValue<string>('hotkey');

@@ -252,8 +252,8 @@ export function collectMangaRegions(page:MangaOcrPage,language:string,width:numb
     }
     const remaining = page.results.filter(reliable).filter(item => !local.some(items => items.some(candidate => overlapsOcrLine(item, candidate) && !numericConflict(item,candidate))));
     if (profile === 'image') {
-        // 普通截图不能套用漫画宽松气泡间距：保留可靠物理行，交给普通段落策略合并。
-        const lines = [...remaining, ...local.flat()]
+        // 普通截图不能套用漫画宽松气泡间距：保留可靠物理行，先去除重叠字距噪声再交给普通段落策略合并。
+        const lines = removeOverlappingSpacedEchoes([...remaining, ...local.flat()]
             .flatMap(item => {
                 const physical=groupMangaText([item],language,width,height,context(item))
                 // 数字不能随普通正文合段，否则将来无法单独阻止翻译和保护原图。
@@ -263,7 +263,7 @@ export function collectMangaRegions(page:MangaOcrPage,language:string,width:numb
                 physical.forEach(line=>paragraphGaps.record(item,line));
                 return physical;
             })
-            .sort((a,b) => a.bbox.y0-b.bbox.y0 || a.bbox.x0-b.bbox.x0);
+            .sort((a,b) => a.bbox.y0-b.bbox.y0 || a.bbox.x0-b.bbox.x0));
         const regions=appendUncoveredNumericGuards(mergeNumericRegions(lines),guards,guardEvidence);
         paragraphGaps.seal(regions);
         return regions;

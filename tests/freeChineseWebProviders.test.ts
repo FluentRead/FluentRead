@@ -560,4 +560,17 @@ describe.each(['youdaoFree', 'icibaFree'] as const)('%s auto 仅按实际正文�
         expect(params.get('to')).toBe('en');
         expect(params.get('q')).toBe(origin);
     });
+    it('支持地区英文标签与大小写规范化（en-US、en-GB、EN、AUTO）并拒绝同语种方向', async () => {
+        fetchMock.mockImplementation(async () => provider === 'youdaoFree' ? Response.json({fanyi: {tran: '规范化译文'}}) : icibaResponse({err_no: 0, out: '规范化译文'}));
+        await expect(translateFreeChineseWebText(provider, 'Hello regional English', 'en-US', 'zh-CN')).resolves.toBe('规范化译文');
+        await expect(translateFreeChineseWebText(provider, '中文测试句子', 'zh-CN', 'en-GB')).resolves.toBe('规范化译文');
+        await expect(translateFreeChineseWebText(provider, 'Hello uppercase', 'EN', 'zh-Hans')).resolves.toBe('规范化译文');
+        await expect(translateFreeChineseWebText(provider, 'Hello auto uppercase', 'AUTO', 'zh-CN')).resolves.toBe('规范化译文');
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+
+        const packet = serializeTranslationSlots(['English intro.', observedResidue.pairs[0].origin], 'auto_upper_check');
+        await expect(translateFreeChineseWebText(provider, packet.payload, 'AUTO', 'zh-Hans')).rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
+        await expect(translateFreeChineseWebText(provider, 'Same English', 'en-US', 'en-GB')).rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
 });

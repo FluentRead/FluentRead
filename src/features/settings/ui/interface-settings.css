@@ -71,7 +71,117 @@
   display: grid;
   min-width: 0;
   align-content: start;
-  gap: 16px;
+  gap: 14px;
+}
+
+.skin-mode-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.skin-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.skin-mode-label {
+  color: var(--ink);
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
+}
+
+.skin-mode-segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--fr-control-radius, 8px);
+  background: var(--surface-soft);
+}
+
+.skin-mode-btn {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms var(--fr-ease-out, ease), background-color 120ms var(--fr-ease-out, ease), box-shadow 120ms var(--fr-ease-out, ease);
+}
+
+.skin-mode-btn:hover {
+  color: var(--ink);
+}
+
+.skin-mode-btn[aria-checked="true"] {
+  color: var(--brand-strong);
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: var(--fr-shadow-xs);
+}
+
+.skin-mode-btn:focus-visible {
+  outline: 2px solid var(--brand-strong);
+  outline-offset: 1px;
+}
+
+.skin-mode-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--fr-control-radius, 8px);
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: var(--fr-text-xs, 11.5px);
+  line-height: 1.45;
+}
+
+.skin-reroll-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--fr-radius-xs, 6px);
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--fr-text-xs, 11.5px);
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 120ms var(--fr-ease-out, ease), color 120ms var(--fr-ease-out, ease), background-color 120ms var(--fr-ease-out, ease);
+}
+
+.skin-reroll-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.skin-reroll-btn:hover {
+  border-color: color-mix(in srgb, var(--brand) 42%, var(--line));
+  color: var(--brand-strong);
+  background: var(--brand-soft);
+}
+
+.skin-reroll-btn:focus-visible {
+  outline: 2px solid var(--brand-strong);
+  outline-offset: 2px;
 }
 
 .skin-filter-bar {
@@ -201,6 +311,11 @@
 .interface-skin-option.selected {
   border-color: var(--brand);
   box-shadow: 0 0 0 1px var(--brand), 0 6px 18px -10px color-mix(in srgb, var(--brand) 34%, transparent);
+}
+
+.interface-skin-option.is-random-current {
+  border-color: color-mix(in srgb, var(--brand) 58%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 28%, transparent);
 }
 
 .interface-skin-option:focus-visible {
@@ -1166,6 +1281,8 @@
   .skin-card-check,
   .skin-card-check svg,
   .skin-filter-pill,
+  .skin-mode-btn,
+  .skin-reroll-btn,
   .popup-skin-reset-btn {
     transition: none;
   }

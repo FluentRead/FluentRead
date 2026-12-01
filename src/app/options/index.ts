@@ -5,6 +5,7 @@
  * 模块边界：此文件只做 UI 依赖装配，不实现导航、设置保存或业务组件；OptionsApp 管理页面状态，各 feature 负责配置和词汇逻辑，WXT 入口决定启动时机。
  */
 import { createApp, type App, type Component } from 'vue'
+import {formatLocalDateKey} from '@/src/core/config/interfaceSkinRandom'
 import {persistPopupStartupAppearance, prepareInterfaceFont} from '@/src/ui/interfaceAppearance'
 import {
   ElButton,
@@ -139,8 +140,17 @@ export async function mountOptionsApp(selector: string): Promise<void> {
     const app = createApp(OptionsApp)
     installOptionsApp(app)
     app.mount(selector)
+    let lastAppearanceKey = ''
     app.onUnmount(subscribeConfig((nextConfig) => {
-      persistPopupStartupAppearance(nextConfig.interfaceSkin, nextConfig.theme)
+      const appearanceKey = JSON.stringify([
+        nextConfig.interfaceSkin,
+        nextConfig.theme,
+        nextConfig.interfaceSkinMode,
+        formatLocalDateKey(),
+      ])
+      if (appearanceKey === lastAppearanceKey) return
+      lastAppearanceKey = appearanceKey
+      persistPopupStartupAppearance(nextConfig.interfaceSkin, nextConfig.theme, nextConfig.interfaceSkinMode)
     }))
   } finally {
     target?.removeEventListener('pagehide', onPageHide)

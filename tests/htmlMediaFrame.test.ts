@@ -23,7 +23,7 @@ vi.mock('@/src/app/content/pageLifecycle', () => ({waitForContentDocument: ports
 import {startHtmlMediaFrameApp} from '@/src/app/content/htmlMediaFrame';
 import {VIDEO_SUBTITLE_FRAME_STARTED_KEY} from '@/src/features/video-subtitle/frameProtocol';
 const ctx = () => ({isInvalid: false}) as unknown as ContentScriptContext;
-function page(url = 'https://podcast.example/embed', top = false) {const win = {location: new URL(url), top: {} as unknown}; if (top) win.top = win; vi.stubGlobal('window', win); vi.stubGlobal('document', {});}
+function page(url = 'https://player.vimeo.com/video/123456', top = false) {const win = {location: new URL(url), top: {} as unknown}; if (top) win.top = win; vi.stubGlobal('window', win); vi.stubGlobal('document', {});}
 const changed = () => ports.listeners.forEach(callback => callback());
 beforeEach(() => {
     Object.assign(ports.config, {on: true, videoTranslationEnabled: true, disabledExtensionDomains: [], uiLanguage: 'en-US'});
@@ -40,6 +40,8 @@ it.each([
     'https://www.edx.org/course',
     'https://www.douyin.com/jingxuan/search/demo',
     'https://live.bilibili.com/123',
+    'https://podcast.example/embed',
+    'https://example.com/video-embed',
     'file:///example.html',
 ])('defers to existing adapters or unsupported URLs: %s', async url => {
     page(url); await startHtmlMediaFrameApp(ctx()); expect(ports.activate).toBeUndefined();
@@ -85,7 +87,7 @@ it('loads the subtitle module only after media appears and respects scanner clea
     ports.config.on = true; changed(); ports.suspended = true; ports.actions!.suspend(); changed();
     expect(ports.stopScanner).toHaveBeenCalledTimes(2);
     ports.suspended = false; ports.actions!.resume(); expect(ports.activate).toBeDefined();
-    ports.config.disabledExtensionDomains = ['podcast.example']; changed(); expect(ports.stopScanner).toHaveBeenCalledTimes(3);
+    ports.config.disabledExtensionDomains = ['player.vimeo.com']; changed(); expect(ports.stopScanner).toHaveBeenCalledTimes(3);
     ports.actions!.dispose(); expect(ports.listeners.size).toBe(0);
 });
 it('rejects delayed module mounting after media removal or frame invalidation', async () => {

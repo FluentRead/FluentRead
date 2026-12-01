@@ -39,6 +39,9 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {popupSponsorMessages} from './popupSponsor';
+import {freePublicProvidersMessages} from './freePublicProviders';
+import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
 
@@ -52,6 +55,9 @@ export const esESMessages = {
     ...inputWritingMessages['es-ES'],
     ...translationLoadingStylesMessages['es-ES'],
     ...documentLandingMessages['es-ES'],
+    ...popupSponsorMessages['es-ES'],
+    ...freePublicProvidersMessages['es-ES'],
+    ...interfaceSkinRandomMessages['es-ES'],
     "settings.backup.includeContext": "Incluir el contexto del vocabulario",
     "feedback.serviceHint": "Revisa la conexión o el modelo del servicio seleccionado e inténtalo de nuevo.",
     "feedback.retryHint": "Vuelve a intentarlo en un momento. Se conservarán el texto original y la selección.",
@@ -2599,6 +2605,7 @@ const esESLegacyTextBase: Readonly<Record<string, string>> = {
     'FluentRead 翻译中心': 'Centro de Traducción FluentRead',
     ...mimoRetirementLegacyText['es-ES'],
     ...task7LegacyText['es-ES'],
+    ...interfaceSkinRandomLegacyText['es-ES'],
     "MiMo 按量付费 Key 通常以 sk- 开头；请确认 Key 来自 API Keys 页面": 'Las teclas de pago por uso de MiMo suelen empezar con sk-; Por favor, asegúrate de que la clave proviene de la página de Claves API.',
     'OCR 服务初始化失败，请重新打开设置页后重试。': 'Falló la inicialización del servicio OCR. Por favor, vuelve a abrir la página de configuración e inténtalo de nuevo.',
     'Offscreen 文档': 'Documento fuera de pantalla',

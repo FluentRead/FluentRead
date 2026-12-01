@@ -51,7 +51,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     });
     for (let i = 0; i < 100 && !(await readConfig())?.service; i++) await wait(100);
     const patch = {uiLanguage: 'zh-CN', uiLanguageSetupCompleted: true, on: true, service: 'freeTranslation', from: 'en', to: 'zh-Hans',
-      freeTranslationMode: 'balanced', freeTranslationOrder: live ? ['alibabaFree', 'modernMtFree', 'laraFree', 'lingvanexFree'] : ['microsoft', 'transmart'], freeTranslationTimeoutMs: 5000,
+      freeTranslationMode: 'balanced', freeTranslationOrder: live ? ['alibabaFree', 'laraFree'] : ['microsoft', 'volcengineFree'], freeTranslationTimeoutMs: 5000,
       translationMaxRetries: 3, display: 1, useCache: true, autoTranslate: false, hotkey: 'Control', mouseHoverTranslationDelay: 0,
       selectionTranslatorMode: 'disabled', disableSelectionTranslator: true, floatingBall: false, enableAIContext: false, glossaryEnabled: false};
     const existing = await readConfig();
@@ -61,7 +61,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     for (let i = 0; i < 100 && (await readConfig()).freeTranslationOrder.length !== patch.freeTranslationOrder.length; i++) await wait(100);
     if (live) {
       report.liveProviders = [];
-      for (const id of ['alibabaFree', 'modernMtFree', 'laraFree', 'lingvanexFree']) {
+      for (const id of ['alibabaFree', 'laraFree']) {
         const result = await popup.evaluate(freeProviderId => chrome.runtime.sendMessage({type: 'testTranslationService', service: 'freeTranslation', freeProviderId}), id);
         report.liveProviders.push({id, ...result});
         assert.equal(result.success, true, `${id}: ${result.error || 'connection failed'}`);
@@ -93,7 +93,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       globalThis.__freeFixture = {scenario: 'slow', calls: []};
       globalThis.fetch = (input, init = {}) => {
         const url = String(input);
-        const route = url.includes('edge.microsoft.com/translate') ? 'microsoft' : url.includes('transmart.qq.com/api/imt') ? 'transmart' : null;
+        const route = url.includes('edge.microsoft.com/translate') ? 'microsoft' : url.includes('translate.volcengine.com/crx/translate/v1/') ? 'volcengineFree' : null;
         if (!route) return originalFetch(input, init);
         const fixture = globalThis.__freeFixture;
         const event = {route, at: Date.now(), scenario: fixture.scenario, cancelled: false};
@@ -109,7 +109,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
           timer = setTimeout(() => {
             init.signal?.removeEventListener('abort', abort);
             const translated = '当第一个服务较慢时，软件会使用快速备用服务翻译这个段落。';
-            const body = route === 'microsoft' ? [{translations: [{text: translated}]}] : {header: {ret_code: 'succ'}, auto_translation: [translated]};
+            const body = route === 'microsoft' ? [{translations: [{text: translated}]}] : {base_resp: {status_code: 0}, translation: translated};
             resolve(new Response(JSON.stringify(body), {status: 200, headers: {'content-type': 'application/json'}}));
           }, 100);
         });
@@ -133,7 +133,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     }
     report.hedgeCalls = await worker.evaluate(() => globalThis.__freeFixture.calls);
     assert.equal(report.hedgeCalls.length, 2);
-    assert.deepEqual(report.hedgeCalls.map(item => item.route).sort(), ['microsoft', 'transmart']);
+    assert.deepEqual(report.hedgeCalls.map(item => item.route).sort(), ['microsoft', 'volcengineFree']);
     assert.equal(report.hedgeCalls[0].cancelled, true);
 
     const hedgeDelay = report.hedgeCalls[1].at - report.hedgeCalls[0].at;
@@ -147,7 +147,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.equal(await settings.locator('[data-free-provider-disclosure]').count(), 1);
     assert.equal(await settings.locator('[data-fallback-provider]:visible').count(), 0);
     await settings.locator('[data-free-provider-disclosure] > summary').click();
-    assert.equal(await settings.locator('[data-fallback-provider]').count(), 17);
+    assert.equal(await settings.locator('[data-fallback-provider]').count(), 10);
     assert.equal(await settings.locator('[data-provider-weight]').first().isVisible(), true);
     await settings.locator('[data-weight-total="100"]').waitFor();
     report.allServicesAndAllocationVisible = true;
@@ -157,7 +157,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     settings = await createPage(`${extensionOrigin}/options.html`);
     await settings.locator('button[data-section="settings-services"]').click();
     assert.equal(await settings.getByRole('radio', {name: '优先顺序', exact: true}).isChecked(), true);
-    assert.deepEqual((await readConfig()).freeTranslationOrder, ['microsoft', 'transmart']);
+    assert.deepEqual((await readConfig()).freeTranslationOrder, ['microsoft', 'volcengineFree']);
     report.settingsQuickClosePersistence = true;
     await worker.evaluate(() => {globalThis.__freeFixture.slowRoute = 'microsoft';});
     const baselineStart = Date.now();

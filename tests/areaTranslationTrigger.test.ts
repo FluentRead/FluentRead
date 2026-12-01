@@ -162,10 +162,94 @@ describe('圈选翻译快捷键触发', () => {
     window.innerWidth = 390;
     window.innerHeight = 600;
     f.state.handleViewportChange({target: f.document.body});
-    const style = f.state.panelStyle({left: 800, top: 700, width: 120, height: 90});
-    expect(style.width).toBe('366px');
-    expect(style.left).toBe('12px');
-    expect(style.top).toBe('360px');
+    const layout = f.state.computePanelLayout({left: 800, top: 700, width: 120, height: 90});
+    expect(layout.style.width).toBe('366px');
+    expect(layout.style.left).toBe('12px');
+    expect(layout.style.top).toBe('');
+    expect(layout.style.bottom).toBe('12px');
+    expect(layout.style.maxHeight).toBe('520px');
+    expect(layout.placement).toBe('above');
     expect(f.state.phase).toBe('selecting');
+  });
+
+  it('下方空间不足时自动翻转至选区上方，满屏选区在视口内安全限高', () => {
+    const f = mountTranslator();
+    expect(f.state.panelLayout).toBeNull();
+    f.state.activeRect = {left: 80, top: 40, width: 200, height: 80};
+    expect(f.state.panelLayout).toEqual({
+      placement: 'below',
+      style: {left: '80px', top: '130px', bottom: '', width: '440px', maxHeight: '520px'},
+    });
+
+    f.state.activeRect = {left: 120, top: 560, width: 200, height: 100};
+    expect(f.state.panelLayout).toEqual({
+      placement: 'above',
+      style: {left: '120px', top: '', bottom: '250px', width: '440px', maxHeight: '520px'},
+    });
+
+    f.state.activeRect = {left: 20, top: 20, width: 600, height: 740};
+    expect(f.state.panelLayout).toEqual({
+      placement: 'clamped',
+      style: {left: '20px', top: '20px', bottom: '', width: '440px', maxHeight: '520px'},
+    });
+  });
+
+  it('法语界面提示中的 Échap 正确拆分为独立键盘按键标签', async () => {
+    const {parseHTML} = await import('linkedom');
+    vi.resetModules();
+    vi.doMock('@/src/ui/i18n', () => ({
+      useUiI18n: () => ({
+        translateLegacy: (text: string) => (
+          text === '拖拽选择区域 · 松开鼠标翻译 · Esc 取消'
+            ? 'Glisser pour sélectionner · Relâcher pour traduire · Échap pour annuler'
+            : text
+        ),
+        t: (key: string) => key,
+      }),
+    }));
+    const {createRenderer, markRaw, nextTick} = await import('vue');
+    const {default: FrenchAreaTranslator} = await import('@/src/features/area-translation/ui/AreaTranslator.vue');
+    const {window, document} = parseHTML('<html><body></body></html>');
+    Object.defineProperty(document, 'visibilityState', {value: 'visible', configurable: true});
+    const media = {matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()};
+    Object.assign(window, {innerWidth: 1000, innerHeight: 800, matchMedia: () => media});
+    vi.stubGlobal('window', window);
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('Node', window.Node);
+    vi.stubGlobal('HTMLElement', window.HTMLElement);
+    const renderer = createRenderer<any, any>({
+      createElement: (tag, namespace) => markRaw(namespace === 'svg' ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag)),
+      createText: value => document.createTextNode(value),
+      createComment: value => document.createComment(value),
+      setText: (node, value) => {node.nodeValue = value;},
+      setElementText: (node, value) => {node.textContent = value;},
+      parentNode: node => node.parentNode,
+      nextSibling: node => node.nextSibling,
+      insert: (node, parent, anchor) => parent.insertBefore(node, anchor || null),
+      remove: node => node.remove(),
+      patchProp: (node, key, previous, value) => {
+        if (key.startsWith('on')) {const event = key.slice(2).toLowerCase(); if (previous) node.removeEventListener(event, previous); if (value) node.addEventListener(event, value);}
+        else if (key === 'style') Object.assign(node.style, value || {});
+        else if (value == null || value === false && !key.startsWith('aria-')) node.removeAttribute(key);
+        else node.setAttribute(key, String(value));
+      },
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const app = renderer.createApp(FrenchAreaTranslator);
+    app.directive('ui-i18n', {});
+    app.mount(host);
+    const vm = (app as any)._instance.exposed as {beginSelection(): boolean};
+    try {
+      expect(vm.beginSelection()).toBe(true);
+      await nextTick();
+      expect(host.querySelector('.fr-area-kbd')?.textContent).toBe('Échap');
+      expect(host.querySelector('.fr-area-hint')?.textContent).toContain('Glisser pour sélectionner');
+      expect(host.querySelector('.fr-area-hint')?.textContent).toContain('Échap pour annuler');
+    } finally {
+      app.unmount();
+      host.remove();
+      vi.doUnmock('@/src/ui/i18n');
+    }
   });
 });

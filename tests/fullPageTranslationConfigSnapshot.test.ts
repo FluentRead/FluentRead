@@ -5,16 +5,19 @@ import * as pageDiscourse from '@/src/services/translation/context/pageDiscourse
 import {translateText, translateTextBatch} from '@/src/services/translation/client';
 import type {CompositeTranslationProvider} from '@/src/core/config/compositeTranslation';
 import {createQuickTranslationProfile} from '@/src/core/config/quickTranslation';
+import {getTranslationPromptConfigFingerprint} from '@/src/core/config/promptFingerprint';
+import {defaultOption} from '@/src/core/config/catalog';
 import {resolveQuickTranslationInvocation} from '@/src/features/quick-translation/core';
 
 const fixture = vi.hoisted(() => ({config: {
-    service: 'microsoft', model: {microsoft: 'default-model'}, customModel: {}, modelThinking: {},
+    service: 'microsoft', model: {microsoft: 'default-model'} as Record<string, string>, customModel: {}, modelThinking: {},
     from: 'en', to: 'zh-Hans', glossaryEnabled: true, glossaryLibraries: [] as GlossaryLibrary[],
     excludedLanguages: ['de'], useCache: true, enableAIContext: false, enableAIMultiSegment: false,
     nativeBatchTranslationEnabled: {}, display: 1, style: 0,
     translationOnlyDomains: [] as string[],
     longParagraphLineBreakEnabled: false, translationBeforeOriginal: false,
     compositeTranslationProviders: [] as CompositeTranslationProvider[], customBody: {} as Record<string, string>,
+    system_role: {} as Record<string, string>, user_role: {} as Record<string, string>,
 }}));
 // 可选浏览器证据由预检边界套件验证；这里保留原有纯识别与请求/DOM契约。
 vi.mock('@/src/services/translation/languagePreflight', () => ({shouldSkipTranslationWithEvidence: async () => false}));
@@ -22,6 +25,7 @@ vi.mock('@/src/services/config/store', () => ({config: fixture.config}));
 vi.mock('@/src/services/translation/client', () => ({translateText: vi.fn(), translateTextBatch: vi.fn()}));
 vi.mock('@/src/services/translation/queue', () => ({cancelTranslationQueueSession: vi.fn(), createTranslationQueueSession: vi.fn()}));
 import {captureFullPageTranslationConfig, getTranslationInvocationIdentity, translateTextSlots} from '@/src/features/full-page-translation/content/translationRequest';
+import {createCacheKey} from '@/src/features/full-page-translation/content/requestCache';
 
 let generation = 0;
 beforeEach(() => {
@@ -29,7 +33,7 @@ beforeEach(() => {
         excludedLanguages: ['de'], useCache: true, display: 1, longParagraphLineBreakEnabled: false,
         translationOnlyDomains: [],
         translationBeforeOriginal: false, enableAIMultiSegment: false, enableAIContext: false,
-        compositeTranslationProviders: [], customBody: {},
+        compositeTranslationProviders: [], customBody: {}, system_role: {}, user_role: {},
         glossaryLibraries: [{id: `library-${generation++}`, name: '技术', enabled: true,
             sourceLanguage: 'en', targetLanguage: 'zh-Hans', domains: [],
             entries: [{id: 'term-1', source: 'agent', target: '智能体', caseSensitive: false}]}],
@@ -220,5 +224,71 @@ describe('网页翻译配置捕获与词库摘要复用', () => {
         expect(translateTextBatch).not.toHaveBeenCalled();
         expect(vi.mocked(translateText).mock.calls.slice(1).map(([origin]) => origin))
             .toEqual(['First paragraph', 'Second paragraph', 'Third paragraph', 'Fourth paragraph']);
+    });
+
+    it('AI 自定义提示词与自定义请求体变化会生成独立指纹，隔离前端会话缓存、调用身份与合批熔断', async () => {
+        expect(getTranslationPromptConfigFingerprint({}, 'microsoft')).toBeUndefined();
+        expect(getTranslationPromptConfigFingerprint({}, 'openai')).toBeUndefined();
+        expect(getTranslationPromptConfigFingerprint({
+            system_role: {openai: defaultOption.system_role},
+            user_role: {openai: defaultOption.user_role},
+            customBody: {openai: '   '},
+        }, 'openai')).toBeUndefined();
+        expect(getTranslationPromptConfigFingerprint({
+            customBody: {chatgptPlan: '{"temperature":0.1}'},
+        }, 'chatgptPlan')).toBeUndefined();
+        expect(getTranslationPromptConfigFingerprint({
+            system_role: {chatgptPlan: 'Custom ChatGPT plan system'},
+        }, 'chatgptPlan')).toMatch(/^prompt-v1:[a-f0-9]{64}$/u);
+        expect(getTranslationPromptConfigFingerprint({
+            user_role: {'custom:1': 'Custom {{origin}}'},
+        }, 'custom:1')).toMatch(/^prompt-v1:[a-f0-9]{64}$/u);
+
+        fixture.config.service = 'openai';
+        fixture.config.model.openai = 'gpt-4.1';
+        fixture.config.enableAIMultiSegment = false;
+        const session = {active: true, translationSlotCache: new Map(), requestSignal: new AbortController().signal};
+        const baseline = captureFullPageTranslationConfig();
+        expect(baseline.promptFingerprint).toBeUndefined();
+        await expect(translateTextSlots(['Hello world'], baseline, undefined, undefined, session)).resolves.toEqual(['译:Hello world']);
+        expect(translateText).toHaveBeenCalledTimes(1);
+        // 相同提示词配置命中会话缓存
+        await expect(translateTextSlots(['Hello world'], baseline, undefined, undefined, session)).resolves.toEqual(['译:Hello world']);
+        expect(translateText).toHaveBeenCalledTimes(1);
+
+        // 修改 system_role 后调用身份、槽缓存与请求缓存都立即隔离
+        fixture.config.system_role.openai = '请只回复暗号一五一四。';
+        const withSystem = captureFullPageTranslationConfig();
+        expect(withSystem.promptFingerprint).toMatch(/^prompt-v1:[a-f0-9]{64}$/u);
+        expect(getTranslationInvocationIdentity(withSystem)).not.toBe(getTranslationInvocationIdentity(baseline));
+        expect(createCacheKey('Hello world', withSystem)).not.toBe(createCacheKey('Hello world', baseline));
+        expect(createCacheKey('Hello world', withSystem)).toContain(withSystem.promptFingerprint!);
+        await expect(translateTextSlots(['Hello world'], withSystem, undefined, undefined, session)).resolves.toEqual(['译:Hello world']);
+        expect(translateText).toHaveBeenCalledTimes(2);
+
+        // 修改 user_role 与 customBody 后同样隔离，且不把私有提示词明文留在身份键中
+        fixture.config.user_role.openai = '暗号规则：{{origin}}';
+        const withUser = captureFullPageTranslationConfig();
+        expect(withUser.promptFingerprint).not.toBe(withSystem.promptFingerprint);
+        expect(getTranslationInvocationIdentity(withUser)).not.toContain('暗号规则');
+        await expect(translateTextSlots(['Hello world'], withUser, undefined, undefined, session)).resolves.toEqual(['译:Hello world']);
+        expect(translateText).toHaveBeenCalledTimes(3);
+
+        // 启用 AI 多段时，旧提示词下合批熔断不会阻塞新提示词配置重新合批
+        fixture.config.enableAIMultiSegment = true;
+        const batchUser = captureFullPageTranslationConfig();
+        fixture.config.customBody.openai = '{"temperature":0}';
+        const batchBody = captureFullPageTranslationConfig();
+        expect(batchBody.promptFingerprint).not.toBe(batchUser.promptFingerprint);
+        const batchSession = {active: true, translationSlotCache: new Map()};
+        vi.mocked(translateText).mockResolvedValueOnce('Malformed envelope');
+        await expect(translateTextSlots(['First line', 'Second line'], batchUser, undefined, undefined, batchSession))
+            .resolves.toEqual(['译:First line', '译:Second line']);
+        vi.mocked(translateTextBatch).mockResolvedValueOnce(['新译一', '新译二']);
+        await expect(Promise.all([
+            translateTextSlots(['Third line'], batchBody, undefined, undefined, batchSession),
+            translateTextSlots(['Fourth line'], batchBody, undefined, undefined, batchSession),
+        ])).resolves.toEqual([['新译一'], ['新译二']]);
+        expect(translateTextBatch).toHaveBeenCalledOnce();
     });
 });

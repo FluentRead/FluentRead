@@ -47,10 +47,9 @@ const expectedPlatformServices = [
   'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'ollama',
 ];
 const expectedFreeCandidates = [
-  'microsoft', 'transmart', 'volcengineFree', 'google', 'youdaoFree', 'icibaFree', 'yandexFree', 'deeplx', 'myMemory',
-  'reversoFree', 'lingvaFree', 'apertiumFree',
+  'microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'yandexFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree',
 ];
-const defaultDisabledFreeCandidates = ['deeplx'];
+const defaultDisabledFreeCandidates = [];
 const expectedEnabledFreeCandidates = expectedFreeCandidates.filter(id => !defaultDisabledFreeCandidates.includes(id));
 // 免密钥网页接口只能作为免费翻译内部候选，不能泄漏成目录中的独立服务。
 const candidateOnlyServices = expectedFreeCandidates.filter(id => !['microsoft', 'google', 'deeplx', 'myMemory'].includes(id));
@@ -277,20 +276,19 @@ async function main() {
       throw new Error('免费翻译默认不是自动均衡，或自动均衡仍显示排序按钮');
     }
 
-    await freeSettings.locator('[data-fallback-provider="deeplx"] .el-switch').click();
     await modeRadio('sequential').check();
-    await freeSettings.getByRole('button', {name: '上移 DeepLX', exact: true}).click();
+    await freeSettings.getByRole('button', {name: '上移 谷歌翻译', exact: true}).click();
     await freeSettings.locator('[data-fallback-provider="yandexFree"] .el-switch').click();
-    const expectedOrder = ['microsoft', 'transmart', 'volcengineFree', 'google', 'youdaoFree', 'icibaFree', 'myMemory', 'reversoFree', 'lingvaFree', 'deeplx', 'apertiumFree'];
+    const expectedOrder = ['microsoft', 'google', 'bilibiliFree', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree'];
     const sequentialCandidates = await readCandidates();
     assertSameOrder(sequentialCandidates.filter(row => row.enabled).map(row => row.id), expectedOrder, '优先顺序');
     assertSameOrder(sequentialCandidates.map(row => row.id).slice(0, expectedOrder.length), expectedOrder, '优先顺序中启用候选置顶');
     const positions = await freeSettings.locator('.provider-position').allTextContents();
-    if (positions[expectedOrder.indexOf('deeplx')]?.trim() !== String(expectedOrder.indexOf('deeplx') + 1)) {
+    if (positions[expectedOrder.indexOf('google')]?.trim() !== String(expectedOrder.indexOf('google') + 1)) {
       throw new Error(`优先顺序序号异常：${JSON.stringify(positions)}`);
     }
     if (!await freeSettings.getByRole('button', {name: '上移 微软翻译', exact: true}).isDisabled()) throw new Error('首个候选仍可上移');
-    await freeSettings.locator('[data-fallback-provider="reversoFree"]').scrollIntoViewIfNeeded();
+    await freeSettings.locator('[data-fallback-provider="laraFree"]').scrollIntoViewIfNeeded();
     await screenshot(page, 'free-candidates-sequential.png', report);
     const stored = await waitForStoredFreeTranslation(page, {mode: 'sequential', order: expectedOrder});
 
@@ -311,13 +309,13 @@ async function main() {
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForTimeout(150);
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('免费候选在窄屏横向溢出');
-    await freeSettings.locator('[data-fallback-provider="reversoFree"]').scrollIntoViewIfNeeded();
+    await freeSettings.locator('[data-fallback-provider="laraFree"]').scrollIntoViewIfNeeded();
     await screenshot(page, 'free-candidates-390.png', report);
 
     if (argument('live', 'false') === 'true') {
       report.liveConnections = [];
       await page.setViewportSize({width: 1440, height: 1000});
-      for (const id of ['transmart', 'yandexFree', 'volcengineFree']) {
+      for (const id of ['alibabaFree', 'yandexFree', 'volcengineFree']) {
         const selected = freeSettings.locator(`[data-fallback-provider="${id}"]`);
         if ((await selected.getAttribute('class') || '').includes('is-disabled')) await selected.locator('.el-switch').click();
         for (const other of expectedFreeCandidates.filter(value => value !== id)) {

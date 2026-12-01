@@ -143,7 +143,7 @@ describe('AI 模型编号列表', () => {
         expect(options.services.find(option => option.value === services.zhipu)?.label).toBe('智谱/GLM');
         expect(options.services.find(option => option.value === services.moonshot)?.label).toBe('月之暗面/Kimi');
         expect(options.services.find(option => option.value === services.tongyi)?.label).toBe('千问/Qwen');
-        expect(options.services.find(option => option.value === services.freeTranslation)?.label).toBe('免费翻译服务');
+        expect(options.services.find(option => option.value === services.freeTranslation)?.label).toBe('免费翻译服务组合');
         expect(options.services[1]?.value).toBe(services.freeTranslation);
         expect(options.services.find(option => option.value === services.freeTranslation)?.description)
             .toContain('后台自动均衡可用服务');

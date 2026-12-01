@@ -5,7 +5,7 @@
  * 模块边界：不自行调用网络或修改配置；缓存、取消、超时与最终结果验证仍由 broker 管理。
  * 字素保护：先处理用户与自动术语，普通单行正文两端的完整 emoji 与间距留在本地原位回填，正文内部的 emoji 叠加同一占位符协议；摘要不强制保留，用户译法优先且未配置词库的翻译也受保护。兼容重试仅接受无用户术语和结构标记的单行正文，检查 emoji 字素顺序及默认术语的原写法和次数。
  */
-import {findGlossaryMatches, GlossaryPlaceholderError, protectGlossaryText, resolveGlossaryEntries, type GlossaryProtectionEntry} from '@/src/core/glossary';
+import {findGlossaryMatches, GlossaryPlaceholderError, protectGlossaryText, type GlossaryProtectionEntry} from '@/src/core/glossary';
 import {hasOnlyCommonWebTerms, matchCommonWebTerms} from '@/src/core/glossary/commonWebTerms';
 import {DocumentInlineMarkerError, documentInlineMarkerRanges, normalizeDocumentInlineMarkers, validateDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
 import {findDocumentLiteralTerms} from '@/src/core/translation/documentLiterals';
@@ -13,23 +13,26 @@ import {protectDocumentMathText} from '@/src/core/translation/documentMathProtec
 import {findEmojiLiteralRanges, hasEmojiLiterals, splitBoundaryEmojiLiterals} from '@/src/core/translation/emojiLiterals';
 import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {hasTranslationContent} from '@/src/core/translation/result';
-import {attachTranslationProviderConfig, getTranslationGlossarySourceSlots, getTranslationGlossarySourceText} from './requestSnapshot';
+import {attachTranslationProviderConfig, createSnapshotOriginCache, getTranslationGlossarySourceSlots, getTranslationGlossarySourceText, resolveSnapshotGlossaryEntries} from './requestSnapshot';
 import type {TranslationProviderConfigSnapshot, TranslationRequestMessage} from './types';
 
-function getGlossaryProtectionPlan(current: TranslationProviderConfigSnapshot, origin: string | string[]): {
-    entries: GlossaryProtectionEntry[]; automatic: GlossaryProtectionEntry[];
-} {
+type GlossaryProtectionPlan = {entries: GlossaryProtectionEntry[]; automatic: GlossaryProtectionEntry[]};
+const EMPTY_PROTECTION_PLAN: GlossaryProtectionPlan = {entries: [], automatic: []};
+const glossaryProtectionPlanCache = createSnapshotOriginCache<GlossaryProtectionPlan>();
+
+function getGlossaryProtectionPlan(current: TranslationProviderConfigSnapshot, origin: string | string[]): GlossaryProtectionPlan {
     const context = current.glossaryMatchContext;
-    if (!context) return {entries: [], automatic: []};
+    if (!context || (!Array.isArray(origin) && typeof origin !== 'string')) return EMPTY_PROTECTION_PLAN;
+    const cached = glossaryProtectionPlanCache.get(current, origin);
+    if (cached !== undefined) return cached;
+    const entries = resolveSnapshotGlossaryEntries(current, origin);
     const source = getTranslationGlossarySourceText(origin);
-    const entries = current.glossaryTerms?.length ? resolveGlossaryEntries(current.glossaryLibraries ?? [], {...context,
-        glossaryIds: context.glossaryIds ? [...context.glossaryIds] : null,
-        text: source,
-    }).terms : [];
     const automatic = context.preserveCommonWebTerms ? matchCommonWebTerms(source, entries)
         : import.meta.env.BROWSER !== 'userscript' && context.context === 'document'
             ? findDocumentLiteralTerms(source, entries) : [];
-    return {entries: [...entries, ...automatic], automatic};
+    const plan: GlossaryProtectionPlan = {entries: [...entries, ...automatic], automatic};
+    glossaryProtectionPlanCache.set(current, origin, plan);
+    return plan;
 }
 
 export function getGlossaryProtectionEntries(current: TranslationProviderConfigSnapshot, origin: string | string[]) {

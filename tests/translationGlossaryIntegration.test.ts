@@ -118,7 +118,10 @@ function resolutionCheckpoint(h: ReturnType<typeof harness>) {
 
 function keyResolutionRows(h: ReturnType<typeof harness>, start: ReturnType<typeof resolutionCheckpoint>,
     text: string | string[], initialTerms: Array<{source: string; target: string}>) {
-    expect(glossaryResolutionTrace.events[start.eventStart]).toEqual({api: 'resolveGlossary', text, terms: initialTerms});
+    const initial = glossaryResolutionTrace.events[start.eventStart];
+    expect(initial?.api).toBe('resolveGlossaryEntries');
+    expect(initial?.text).toEqual(text);
+    expect(initial?.terms.map(({source, target}) => ({source, target: target || source}))).toEqual(initialTerms);
     let cursor = start.eventStart + 1;
     return h.resolutionCaptures.slice(start.captureStart).map(capture => {
         expect(capture.providerCalls).toBe(start.providerCalls);
@@ -775,8 +778,8 @@ describe('cache key glossary resolution', () => {
         expect(h.provider).toHaveBeenCalledTimes(2);
         expect(h.get).toHaveBeenCalledTimes(2);
         expect(rows.map(row => row.identity)).toEqual([rows[0].identity, rows[0].identity, rows[0].identity]);
-        expect(rows.map(row => row.events.length)).toEqual([1, 1, 1]);
-        expect(rows.map(row => row.events[0].api)).toEqual(['resolveGlossaryEntries', 'resolveGlossaryEntries', 'resolveGlossaryEntries']);
+        // broker 已按整条原文解析并写入同快照 WeakMap，缓存键构造不再重复扫描词库。
+        expect(rows.map(row => row.events.length)).toEqual([0, 0, 0]);
     });
 
     it('批量实际复用已缓存分项，未命中术语的分项不增加扫描，命中key复用raw条目', async () => {
@@ -797,24 +800,26 @@ describe('cache key glossary resolution', () => {
         expect(h.provider).toHaveBeenCalledTimes(2);
         expect(h.calls.slice(1).map(call => call.message.sourceLanguageDetectionText)).toEqual(['no match\nunrelated', 'no match\nunrelated']);
         expect(h.calls.slice(1).map(call => String(call.message.origin))).not.toContain('agent');
+        // 整批键直接命中 broker 预置缓存（0 次额外扫描）；各分项首次解析各 1 次并供后续保护复用。
+        expect(rows[0].events).toHaveLength(0);
         expect(rows[2].events).toHaveLength(1);
         expect(rows[2].events[0]).toMatchObject({text: 'no match', terms: []});
-        expect([rows[0], rows[1], rows[3]].map(row => row.events.length)).toEqual([1, 1, 1]);
-        expect([rows[0], rows[1], rows[3]].map(row => row.events[0].api)).toEqual(['resolveGlossaryEntries', 'resolveGlossaryEntries', 'resolveGlossaryEntries']);
+        expect([rows[1], rows[3]].map(row => row.events.length)).toEqual([1, 1]);
+        expect([rows[1], rows[3]].map(row => row.events[0].api)).toEqual(['resolveGlossaryEntries', 'resolveGlossaryEntries']);
     });
 
     it.each([
-        ['hit', ['manual-token'], 'agent manual-token', '智能体 manual-token', 1],
-        ['miss', ['manual-token'], 'agent', '智能体', 0],
-        ['empty', [], 'agent', '智能体', 0],
-    ] as const)('protectedTokens %s保持现有分支、输出与key局部扫描', async (_label, tokens, origin, result, scans) => {
+        ['hit', ['manual-token'], 'agent manual-token', '智能体 manual-token', true],
+        ['miss', ['manual-token'], 'agent', '智能体', false],
+        ['empty', [], 'agent', '智能体', false],
+    ] as const)('protectedTokens %s保持现有分支、输出与key局部扫描', async (_label, tokens, origin, result, hasTerms) => {
         const h = harness();
         const snapshot = createTranslationProviderConfigSnapshot({...h.config, glossaryProtectedTokens: tokens});
         const start = resolutionCheckpoint(h);
         await expect(h.request(attachTranslationProviderConfig({origin}, snapshot))).resolves.toBe(result);
         const rows = keyResolutionRows(h, start, origin, [{source: 'agent', target: '智能体'}]);
         expect(rows).toHaveLength(1);
-        if (scans) {
+        if (hasTerms) {
             expect(rows[0].identity).toMatchObject({glossaryTerms: [{source: 'manual-token', target: 'manual-token'}],
                 glossaryProtection: {version: 1, entries: [{source: 'agent', target: '智能体', caseSensitive: false}]}});
         } else {
@@ -822,8 +827,7 @@ describe('cache key glossary resolution', () => {
             expect(rows[0].identity).not.toHaveProperty('glossaryProtection');
         }
         expect(h.provider).toHaveBeenCalledTimes(1);
-        expect(rows[0].events.length).toBe(scans);
-        if (scans) expect(rows[0].events[0].api).toBe('resolveGlossaryEntries');
+        expect(rows[0].events).toHaveLength(0);
     });
 
     it('长词优先、大小写敏感与空target保护保持raw身份而提示词terms回退source', async () => {
@@ -843,8 +847,7 @@ describe('cache key glossary resolution', () => {
             entries: [{source: 'agent system', target: '', caseSensitive: false}, {source: 'agent', target: '短词', caseSensitive: false},
                 {source: 'Token', target: '词元', caseSensitive: true}]}});
         expect(h.calls[0].snapshot.glossaryTerms).toEqual(terms);
-        expect(rows[0].events.length).toBe(1);
-        expect(rows[0].events[0].api).toBe('resolveGlossaryEntries');
+        expect(rows[0].events).toHaveLength(0);
     });
 
     it('完整槽协议按解包原文匹配而保留完整缓存source与原生槽校验', async () => {
@@ -862,8 +865,7 @@ describe('cache key glossary resolution', () => {
         expect(rows[0].identity).toMatchObject({requestMode: 'slot-protocol', sourceText: packet.payload, glossaryTerms: terms,
             glossaryProtection: {version: 1, entries: [{source: 'agent', target: '智能体', caseSensitive: false}]}});
         expect(JSON.stringify(h.calls[0].body)).not.toContain('内部标记不外发');
-        expect(rows[0].events.length).toBe(1);
-        expect(rows[0].events[0].api).toBe('resolveGlossaryEntries');
+        expect(rows[0].events).toHaveLength(0);
     });
 });
 

@@ -1,7 +1,7 @@
 /**
  * @file src/core/translation/complexityClassifier.ts
  * 文件职责：为智能分级路由提供亚毫秒级、完全确定性的翻译文本复杂度分类算法。
- * 主要内容：导出 classifyTranslationComplexity，综合中日韩字符归一化有效长度、多句与从句结构、技术代码/数学公式/学术引用密度、术语表命中数与篇章上下文信号计算 0-100 复杂度分数并划分 simple/standard/complex 三档，对批量数组采用最大池化策略确保高复杂度段落不被平均稀释。
+ * 主要内容：导出 classifyTranslationComplexity 与 computeEffectiveComplexityChars，单次归一化空白后通过零分配 charCodeAt/codePointAt 循环计算中日韩字符归一化有效长度，并以有界匹配计数与非全局正则快速检测多句与从句结构、技术代码/数学公式/学术引用密度、术语表命中数与篇章上下文信号，计算 0-100 复杂度分数并划分 simple/standard/complex 三档，对批量数组采用最大池化策略确保高复杂度段落不被平均稀释。
  * 模块边界：本文件属于 core 纯算法层，零外部 I/O、零正则回溯风险、零全局状态，不访问配置 store、翻译缓存或浏览器 API。
  */
 
@@ -27,16 +27,16 @@ export interface ComplexityClassificationResult {
     readonly reasons: readonly string[];
 }
 
-const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+const CJK_SINGLE_CHAR_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
 const SENTENCE_TERMINATOR_RE = /[.!?。！？]+/gu;
 const CLAUSE_PUNCTUATION_RE = /[;:；：()（）—–]/gu;
 const SUBORDINATE_MARKER_RE = /\b(?:although|whereas|however|nevertheless|furthermore|consequently|notwithstanding|provided\s+that|inasmuch)\b|虽然|尽管|然而|因此|不仅|而且|除非/giu;
 const TECHNICAL_CODE_RE = /[`{}[\]]|\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[a-z]+_[a-z0-9_]+\b|--[a-z0-9-]+/gu;
-const MATH_SYMBOL_OR_COMMAND_RE = /[∑∏∫√∞≈≠≤≥±∂∇λμσΔΩ]|\\[a-zA-Z]+/gu;
+const MATH_SYMBOL_OR_COMMAND_RE = /[∑∏∫√∞≈≠≤≥±∂∇λμσΔΩ]|\\[a-zA-Z]+/u;
 const INLINE_DOLLAR_SPAN_RE = /(?<!\\)\$(?!\s)([^$\n]{1,120}?)(?<!\s)\$(?!\d)/gu;
 const INLINE_MATH_SIGNAL_RE = /[\\^_=+\-*/<>]/u;
 const CURRENCY_PROSE_RE = /^\d+(?:[.,]\d+)?\s+[a-z]/iu;
-const ACADEMIC_CITATION_RE = /\[\d+(?:[-,]\s*\d+)*\]|\([A-Z][A-Za-z-]+\s+et\s+al\.?,?\s*\d{4}\)|\b(?:doi:|arXiv:|RFC\s*\d+|Fig\.\s*\d+)\b/giu;
+const ACADEMIC_CITATION_RE = /\[\d+(?:[-,]\s*\d+)*\]|\([A-Z][A-Za-z-]+\s+et\s+al\.?,?\s*\d{4}\)|\b(?:doi:|arXiv:|RFC\s*\d+|Fig\.\s*\d+)\b/iu;
 
 const TIER_RANK: Readonly<Record<SmartRoutingTier, number>> = {
     simple: 0,
@@ -44,27 +44,57 @@ const TIER_RANK: Readonly<Record<SmartRoutingTier, number>> = {
     complex: 2,
 };
 
-function countMatches(text: string, pattern: RegExp): number {
-    return text.match(pattern)?.length ?? 0;
+function countMatchesUpTo(text: string, pattern: RegExp, limit: number): number {
+    pattern.lastIndex = 0;
+    let count = 0;
+    while (count < limit && pattern.exec(text) !== null) {
+        count += 1;
+    }
+    return count;
 }
 
-function countMathNotation(text: string): number {
-    let hits = countMatches(text, MATH_SYMBOL_OR_COMMAND_RE);
-    for (const match of text.matchAll(INLINE_DOLLAR_SPAN_RE)) {
+function hasMathNotation(text: string): boolean {
+    if (MATH_SYMBOL_OR_COMMAND_RE.test(text)) return true;
+    if (!text.includes('$')) return false;
+    INLINE_DOLLAR_SPAN_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = INLINE_DOLLAR_SPAN_RE.exec(text)) !== null) {
         const inner = match[1]!;
         if (INLINE_MATH_SIGNAL_RE.test(inner) && !CURRENCY_PROSE_RE.test(inner)) {
-            hits += 1;
+            return true;
         }
     }
-    return hits;
+    return false;
+}
+
+function countEffectiveCharsNormalized(normalized: string): number {
+    let cjkCount = 0;
+    for (let index = 0; index < normalized.length; index += 1) {
+        const code = normalized.charCodeAt(index);
+        if (code < 0x1100) continue;
+        if ((code >= 0x4E00 && code <= 0x9FFF)
+            || (code >= 0x3400 && code <= 0x4DBF)
+            || (code >= 0x3041 && code <= 0x3096)
+            || (code >= 0x30A1 && code <= 0x30FA)
+            || (code >= 0xAC00 && code <= 0xD7A3)) {
+            cjkCount += 1;
+            continue;
+        }
+        const cp = normalized.codePointAt(index)!;
+        const step = cp > 0xFFFF ? 2 : 1;
+        if (CJK_SINGLE_CHAR_RE.test(step === 2 ? normalized.slice(index, index + 2) : normalized[index]!)) {
+            cjkCount += 1;
+        }
+        if (step === 2) index += 1;
+    }
+    return normalized.length + cjkCount;
 }
 
 /** 计算经中日韩字符加权（2x）归一化后的有效文本长度，使中英日韩共用同一字符阈值尺度。 */
 export function computeEffectiveComplexityChars(text: string): number {
     const collapsed = text.trim().replace(/\s+/gu, ' ');
     if (!collapsed) return 0;
-    const cjkCount = countMatches(collapsed, CJK_SCRIPT_RE);
-    return collapsed.length + cjkCount;
+    return countEffectiveCharsNormalized(collapsed);
 }
 
 function resolveThresholds(input: ComplexityClassificationInput): {simpleMaxChars: number; complexMinChars: number} {
@@ -90,7 +120,7 @@ function classifySingleText(
         return {tier: 'simple', score: 0, effectiveChars: 0, reasons: ['empty']};
     }
 
-    const effectiveChars = computeEffectiveComplexityChars(normalized);
+    const effectiveChars = countEffectiveCharsNormalized(normalized);
     const reasons: string[] = [];
     let score = 0;
 
@@ -108,14 +138,17 @@ function classifySingleText(
     }
 
     // 步骤 2：句法与从句复杂度分（0–20）。
-    const sentences = countMatches(normalized, SENTENCE_TERMINATOR_RE);
+    const sentences = countMatchesUpTo(normalized, SENTENCE_TERMINATOR_RE, 3);
     if (sentences >= 3) {
         score += 12;
         reasons.push('multi-sentence');
     } else if (sentences === 2) {
         score += 5;
     }
-    const clauseSignals = countMatches(normalized, CLAUSE_PUNCTUATION_RE) + countMatches(normalized, SUBORDINATE_MARKER_RE);
+    const clauseHits = countMatchesUpTo(normalized, CLAUSE_PUNCTUATION_RE, 2);
+    const clauseSignals = clauseHits >= 2
+        ? clauseHits
+        : clauseHits + countMatchesUpTo(normalized, SUBORDINATE_MARKER_RE, 2 - clauseHits);
     if (clauseSignals >= 2) {
         score += 8;
         reasons.push('complex-clauses');
@@ -123,7 +156,7 @@ function classifySingleText(
 
     // 步骤 3：技术代码、数学符号与学术引用密度分（0–25）。
     let domainScore = 0;
-    const technicalHits = countMatches(normalized, TECHNICAL_CODE_RE);
+    const technicalHits = countMatchesUpTo(normalized, TECHNICAL_CODE_RE, 2);
     if (technicalHits >= 2) {
         domainScore += 12;
         reasons.push('technical-code');
@@ -131,11 +164,11 @@ function classifySingleText(
         domainScore += 6;
         reasons.push('technical-code');
     }
-    if (countMathNotation(normalized) > 0) {
+    if (hasMathNotation(normalized)) {
         domainScore += 10;
         reasons.push('math-notation');
     }
-    if (countMatches(normalized, ACADEMIC_CITATION_RE) > 0) {
+    if (ACADEMIC_CITATION_RE.test(normalized)) {
         domainScore += 10;
         reasons.push('academic-citation');
     }

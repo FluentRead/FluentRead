@@ -120,6 +120,8 @@ export interface DocumentTranslationGateway {
     supportsBatch(service: string): boolean;
     /** AI 多段能力由组合根按服务和固定模型判断，feature 不读取全局 enableAIMultiSegment。 */
     supportsAIMultiSegment?(service: string, model?: string): boolean;
+    /** 可选门控：在阅读记忆关闭时直接跳过数千段查询对象构建与材料标识哈希。 */
+    isPersonalCorrectionsEnabled?(): boolean;
     /** 在调用 provider 前批量查找个人校订；命中结果直接回填并作为用户确认证据，绝不写入公共翻译缓存。 */
     lookupPersonalCorrections?(
         queries: readonly CorrectionQuery[],
@@ -521,7 +523,7 @@ export function createDocumentSegmentTranslator(
             const rawCorrectionMaterialId = 'personalCorrectionMaterialId' in options
                 ? options.personalCorrectionMaterialId
                 : options.materialId;
-            if (!options.retranslateIds && gateway.lookupPersonalCorrections && rawCorrectionMaterialId && targetLanguage) {
+            if (!options.retranslateIds && gateway.lookupPersonalCorrections && gateway.isPersonalCorrectionsEnabled?.() !== false && rawCorrectionMaterialId && targetLanguage) {
                 const canonicalMaterialId = /^material-[a-f0-9]{64}$/.test(rawCorrectionMaterialId)
                     ? rawCorrectionMaterialId
                     : createDocumentMaterialId(rawCorrectionMaterialId);

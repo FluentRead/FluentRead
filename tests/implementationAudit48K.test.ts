@@ -262,7 +262,8 @@ describe('48K 再次遇见状态合同的公开消费者', () => {
         const controller = new AbortController(); mountVocabularyReencounter(ctx, controller.signal); await settle();
         const callbacks = ports.installScanner.mock.calls[0][1];
         const occurrence = {entry: {id: 'k-entry', term: 'reading'}, sentence: 'Reading matters.', ranges: [{startContainer: document.body, startOffset: 0}]} as unknown as ReencounterOccurrence;
-        callbacks.changed([occurrence]); await settle();
+        callbacks.changed([occurrence]);
+        await vi.waitFor(() => expect(ports.createReencounterUi).toHaveBeenCalledOnce());
         const props = ports.createReencounterUi.mock.calls[0][1].props as {state: ReencounterState; open: (hit: ReencounterOccurrence) => Promise<void>; close: () => void; pause: () => void};
         expect(props.state).toEqual({occurrences: [occurrence], current: null, saved: null, loading: false, error: '', paused: false});
         const gate = deferred<unknown>(); ports.send.mockReturnValueOnce(gate.promise); const reading = props.open(occurrence);

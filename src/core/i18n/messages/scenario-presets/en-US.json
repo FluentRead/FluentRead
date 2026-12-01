@@ -56,5 +56,9 @@
   "scenarioPresets.settings.alreadySatisfied": "All recommended options for the selected scenarios are already enabled",
   "scenarioPresets.settings.saveFailed": "Failed to save scenario presets. Please try again.",
   "scenarioPresets.preview.title": "Capabilities to be enabled",
-  "scenarioPresets.preview.safeNote": "Non-destructive merge: your API keys, endpoints, and custom site rules are never overwritten."
+  "scenarioPresets.preview.safeNote": "Non-destructive merge: your API keys, endpoints, and custom site rules are never overwritten.",
+  "scenarioPresets.settings.appliedUndoHint": "Scenario preset applied.",
+  "scenarioPresets.settings.undoButton": "Undo",
+  "scenarioPresets.settings.dismissUndo": "Dismiss undo banner",
+  "scenarioPresets.settings.undone": "Reverted the last scenario preset changes"
 }

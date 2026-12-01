@@ -56,5 +56,9 @@
   "scenarioPresets.settings.alreadySatisfied": "Toutes les options recommandées sont déjà activées",
   "scenarioPresets.settings.saveFailed": "Impossible d'enregistrer les préréglages. Veuillez réessayer.",
   "scenarioPresets.preview.title": "Fonctions qui seront activées",
-  "scenarioPresets.preview.safeNote": "Fusion non destructive : vos clés API, adresses et règles personnalisées restent intactes."
+  "scenarioPresets.preview.safeNote": "Fusion non destructive : vos clés API, adresses et règles personnalisées restent intactes.",
+  "scenarioPresets.settings.appliedUndoHint": "Préréglage de scénario appliqué.",
+  "scenarioPresets.settings.undoButton": "Annuler",
+  "scenarioPresets.settings.dismissUndo": "Fermer le bandeau d’annulation",
+  "scenarioPresets.settings.undone": "Dernières modifications du préréglage annulées"
 }

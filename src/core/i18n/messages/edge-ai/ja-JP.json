@@ -53,5 +53,7 @@
   "edgeAi.error.loadFailed": "エッジ AI リソースハブの状態を読み込めませんでした。",
   "edgeAi.error.actionFailed": "モデル操作に失敗しました。もう一度お試しください。",
   "edgeAi.error.probeFailed": "ミラーの速度計測に失敗しました。ネットワークを確認してください。",
-  "edgeAi.userscriptUnavailable": "ユーザースクリプト環境ではエッジ AI リソースハブを利用できません。"
+  "edgeAi.userscriptUnavailable": "ユーザースクリプト環境ではエッジ AI リソースハブを利用できません。",
+  "edgeAi.status.cancelled": "モデルのダウンロードをキャンセルしました。",
+  "edgeAi.retry": "再試行"
 }

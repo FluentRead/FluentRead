@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/EdgeAiResourceHub.vue
  * 文件职责：在高级设置中提供统一端侧 AI 资源中心界面，集中呈现硬件推理就绪度、镜像源测速优选、本地模型存储配额与五大端侧引擎的生命周期控制。
- * 主要内容：通过受信任后台消息读写 EdgeResourceHubSnapshot，展示 WebGPU/SIMD/JSPI/Memory64/线程/内存与浏览器内置翻译状态，提供自动/镜像/官方切换、自定义 HTTPS 镜像校验与一键测速徽章，渲染按引擎分段的堆叠存储配额条及两步确认空闲模型清理，并按引擎展示本地翻译、OCR/修补、Kokoro TTS、Whisper ASR 与智能高亮模型的进度和下载/暂停/取消/移除操作。
+ * 主要内容：通过受信任后台消息读写 EdgeResourceHubSnapshot，提供初始加载骨架与失败内联重试、传输中静默轮询与脏草稿保护、面板切换 3 秒防抖缓存；展示 WebGPU/SIMD/JSPI/Memory64/线程/内存与浏览器内置翻译状态，提供自动/镜像/官方切换、自定义 HTTPS 镜像无障碍校验与一键测速徽章，渲染按引擎分段的堆叠存储配额条及带 Escape 与 8 秒自动复位的两步确认空闲模型清理，并按引擎展示本地翻译、OCR/修补、Kokoro TTS、Whisper ASR 与智能高亮模型的进度条和下载/暂停/取消/移除操作（主动取消时抑制误报错误横幅）。
  * 模块边界：本组件属于设置 UI 展示与交互层，仅消费 tokens.css 语义变量与 edgeAi 模块化多语言文案，通过 browser.runtime.sendMessage 与后台 handler 通信，不直接访问 CacheStorage、IndexedDB、Worker 或离屏文档；在 userscript 构建中被完全排除。
  -->
 <template>
@@ -24,12 +24,27 @@
         </el-button>
       </div>
 
-      <p v-if="errorKey" class="edge-hub-feedback is-error" role="alert" data-testid="edge-hub-error">
-        {{ t(errorKey) }}
-      </p>
+      <div v-if="errorKey" class="edge-hub-feedback is-error" role="alert" data-testid="edge-hub-error">
+        <span>{{ t(errorKey) }}</span>
+        <el-button
+          v-if="errorKey === 'edgeAi.error.loadFailed'"
+          size="small"
+          data-testid="edge-hub-retry"
+          :disabled="busy"
+          @click="loadSnapshot(false)"
+        >
+          {{ t('edgeAi.retry') }}
+        </el-button>
+      </div>
       <p v-if="statusText" class="edge-hub-feedback is-status" role="status" data-testid="edge-hub-status">
         {{ statusText }}
       </p>
+
+      <div v-if="loading && !snapshot" class="edge-skeleton" role="status" aria-busy="true" data-testid="edge-hub-skeleton">
+        <span class="edge-skeleton-line is-wide" />
+        <span class="edge-skeleton-line" />
+        <span class="edge-skeleton-line is-short" />
+      </div>
 
       <!-- 硬件与运行时就绪度 -->
       <section class="edge-card" data-testid="edge-hardware-card">
@@ -76,9 +91,11 @@
 
         <div class="edge-mirror-controls">
           <SegmentedControl
-            v-model="preferenceDraft"
+            :model-value="preferenceDraft"
             :options="mirrorPreferenceOptions"
             :label="t('edgeAi.mirror.preference')"
+            :disabled="busy"
+            @update:model-value="onPreferenceInput($event as EdgeMirrorSourcePreference)"
           />
           <label class="edge-custom-mirror">
             <span>{{ t('edgeAi.mirror.customLabel') }}</span>
@@ -89,10 +106,12 @@
               data-testid="edge-custom-mirror-input"
               placeholder="https://mirror.example.com"
               :disabled="busy"
-              @input="customMirrorDraft = ($event.target as HTMLInputElement).value"
+              :aria-invalid="!customMirrorValid ? 'true' : undefined"
+              :aria-describedby="!customMirrorValid ? 'edge-custom-mirror-error' : undefined"
+              @input="onCustomMirrorInput(($event.target as HTMLInputElement).value)"
             >
           </label>
-          <p v-if="!customMirrorValid" class="edge-inline-error" role="alert" data-testid="edge-custom-mirror-error">
+          <p v-if="!customMirrorValid" id="edge-custom-mirror-error" class="edge-inline-error" role="alert" data-testid="edge-custom-mirror-error">
             {{ t('edgeAi.mirror.customInvalid') }}
           </p>
         </div>
@@ -115,7 +134,7 @@
       <section v-if="snapshot" class="edge-card" data-testid="edge-storage-card">
         <header class="edge-card-header">
           <h4>{{ t('edgeAi.storage.title') }}</h4>
-          <div class="edge-clear-controls">
+          <div class="edge-clear-controls" @keydown.escape="resetClearConfirm">
             <template v-if="confirmingClear">
               <el-button
                 size="small"
@@ -131,7 +150,7 @@
                 size="small"
                 data-testid="edge-clear-cancel"
                 :disabled="busy"
-                @click="confirmingClear = false"
+                @click="resetClearConfirm"
               >
                 {{ t('edgeAi.storage.clearCancel') }}
               </el-button>
@@ -140,8 +159,8 @@
               v-else
               size="small"
               data-testid="edge-clear-idle"
-              :disabled="busy || snapshot.storage.edgeUsedBytes <= 0"
-              @click="confirmingClear = true"
+              :disabled="busy || idleRemovableCount === 0"
+              @click="startClearConfirm"
             >
               {{ t('edgeAi.storage.clearIdle') }}
             </el-button>
@@ -197,7 +216,15 @@
                     <span>{{ formatBytes(item.downloadedBytes) }} / {{ formatBytes(item.totalBytes) }}</span>
                     <span v-if="item.bytesPerSecond">{{ formatBytes(item.bytesPerSecond) }}/s</span>
                   </div>
-                  <div v-if="isItemTransferring(item)" class="edge-progress-track">
+                  <div
+                    v-if="isItemTransferring(item)"
+                    class="edge-progress-track"
+                    role="progressbar"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    :aria-valuenow="progressPercent(item)"
+                    :aria-label="item.label"
+                  >
                     <div class="edge-progress-fill" :style="{ width: `${progressPercent(item)}%` }" />
                   </div>
                 </div>
@@ -235,7 +262,7 @@
                     v-if="item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item)"
                     size="small"
                     :data-action="`remove:${item.id}`"
-                    :disabled="busy || isItemBusy(item)"
+                    :disabled="busy || isItemBusy(item) || item.phase === 'removing'"
                     @click="triggerAction(item, 'remove')"
                   >
                     {{ t('edgeAi.action.remove') }}
@@ -251,7 +278,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, ref, watch} from 'vue';
+import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import {EDGE_MIRROR_ORIGINS, normalizeCustomMirrorUrl} from '@/src/core/edge-ai/mirrorPolicy';
 import {
@@ -273,6 +300,10 @@ import {useUiI18n} from '@/src/ui/i18n';
 import SegmentedControl from './components/SegmentedControl.vue';
 import SettingsGroup from './components/SettingsGroup.vue';
 
+const POLL_INTERVAL_MS = 1200;
+const TAB_REFRESH_STALE_MS = 3000;
+const CLEAR_CONFIRM_TIMEOUT_MS = 8000;
+
 const props = withDefaults(defineProps<{active?: boolean}>(), {active: true});
 const {t} = useUiI18n();
 
@@ -287,6 +318,15 @@ const errorKey = ref('');
 const statusText = ref('');
 const preferenceDraft = ref<EdgeMirrorSourcePreference>('auto');
 const customMirrorDraft = ref('');
+const stoppingActions = new Map<string, 'cancel' | 'pause'>();
+const prepareSeq = new Map<string, number>();
+let preferenceDirty = false;
+let customMirrorDirty = false;
+let lastSnapshotAt = 0;
+let snapshotEpoch = 0;
+let pollInFlight = false;
+let pollTimer: ReturnType<typeof setTimeout> | null = null;
+let clearConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 
 const actionContext = useSettingsActionContext(() => props.active !== false, () => []);
 const busy = computed(() => loading.value || probing.value || clearing.value || !actionContext.active.value);
@@ -416,6 +456,12 @@ function isItemTransferring(item: EdgeModelInventoryItem): boolean {
   return isTransferPhase(item.phase) || preparingIds.value.has(item.id);
 }
 
+const hasActiveTransfers = computed(() => Boolean(snapshot.value?.items.some(isItemTransferring)));
+
+const idleRemovableCount = computed(() => snapshot.value!.items.filter(
+  item => item.canRemove && (item.downloaded || item.downloadedBytes > 0) && !isItemTransferring(item) && item.phase !== 'removing',
+).length);
+
 function effectivePhase(item: EdgeModelInventoryItem): EdgeModelPhase {
   return preparingIds.value.has(item.id) && !isTransferPhase(item.phase) ? 'downloading' : item.phase;
 }
@@ -440,10 +486,83 @@ function progressPercent(item: EdgeModelInventoryItem): number {
   return Math.min(100, Math.max(0, Math.round((item.downloadedBytes / item.totalBytes) * 100)));
 }
 
-function applySnapshot(next: EdgeResourceHubSnapshot): void {
+function onPreferenceInput(value: EdgeMirrorSourcePreference): void {
+  preferenceDirty = true;
+  preferenceDraft.value = value;
+}
+
+function onCustomMirrorInput(value: string): void {
+  customMirrorDirty = true;
+  customMirrorDraft.value = value;
+}
+
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function stopClearConfirmTimer(): void {
+  if (clearConfirmTimer !== null) {
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+  }
+}
+
+function resetClearConfirm(): void {
+  if (clearing.value) return;
+  stopClearConfirmTimer();
+  confirmingClear.value = false;
+}
+
+function startClearConfirm(): void {
+  confirmingClear.value = true;
+  stopClearConfirmTimer();
+  clearConfirmTimer = setTimeout(resetClearConfirm, CLEAR_CONFIRM_TIMEOUT_MS);
+}
+
+function applySnapshot(next: EdgeResourceHubSnapshot, syncDrafts: boolean): void {
   snapshot.value = next;
-  preferenceDraft.value = next.preference;
-  customMirrorDraft.value = next.customMirrorUrl;
+  lastSnapshotAt = Date.now();
+  if (syncDrafts || !preferenceDirty) {
+    preferenceDraft.value = next.preference;
+    preferenceDirty = false;
+  }
+  if (syncDrafts || !customMirrorDirty) {
+    customMirrorDraft.value = next.customMirrorUrl;
+    customMirrorDirty = false;
+  }
+}
+
+function schedulePolling(): void {
+  stopPolling();
+  if (!actionContext.active.value || !hasActiveTransfers.value || pollInFlight) return;
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    void pollSnapshot();
+  }, POLL_INTERVAL_MS);
+}
+
+async function pollSnapshot(): Promise<void> {
+  const owns = actionContext.capture();
+  const epoch = snapshotEpoch;
+  pollInFlight = true;
+  try {
+    const response = await browser.runtime.sendMessage({
+      type: EDGE_AI_HUB_SNAPSHOT_MESSAGE,
+      forceHardwareRefresh: false,
+    }) as {success?: boolean; snapshot?: EdgeResourceHubSnapshot};
+    if (!owns() || epoch !== snapshotEpoch) return;
+    if (response?.success && response.snapshot) {
+      applySnapshot(response.snapshot, false);
+    }
+  } catch {
+    // 静默轮询异常不弹出错误横幅，保留当前快照并等待下一次轮询。
+  } finally {
+    pollInFlight = false;
+    schedulePolling();
+  }
 }
 
 async function runHubRequest<TResponse extends {success?: boolean; snapshot?: EdgeResourceHubSnapshot}>(options: {
@@ -451,9 +570,15 @@ async function runHubRequest<TResponse extends {success?: boolean; snapshot?: Ed
   payload: Record<string, unknown>;
   errorMessageKey: string;
   clearStatus?: boolean;
+  syncDrafts?: boolean;
+  isCurrent?: () => boolean;
   onSuccess?: (response: TResponse) => void;
+  onError?: () => boolean;
+  onFinally?: () => void;
 }): Promise<void> {
-  const owns = actionContext.capture();
+  const ownsContext = actionContext.capture();
+  const owns = () => ownsContext() && (options.isCurrent ? options.isCurrent() : true);
+  snapshotEpoch += 1;
   options.setBusy(true);
   errorKey.value = '';
   if (options.clearStatus) statusText.value = '';
@@ -461,15 +586,18 @@ async function runHubRequest<TResponse extends {success?: boolean; snapshot?: Ed
     const response = await browser.runtime.sendMessage(options.payload) as TResponse;
     if (!owns()) return;
     if (!response?.success || !response.snapshot) {
-      errorKey.value = options.errorMessageKey;
+      if (!options.onError?.()) errorKey.value = options.errorMessageKey;
       return;
     }
     options.onSuccess?.(response);
-    applySnapshot(response.snapshot);
+    applySnapshot(response.snapshot, options.syncDrafts === true);
   } catch {
-    if (owns()) errorKey.value = options.errorMessageKey;
+    if (owns() && !options.onError?.()) errorKey.value = options.errorMessageKey;
   } finally {
-    if (owns()) options.setBusy(false);
+    if (owns()) {
+      options.onFinally?.();
+      options.setBusy(false);
+    }
   }
 }
 
@@ -491,29 +619,65 @@ async function runMirrorProbe(): Promise<void> {
     },
     errorMessageKey: 'edgeAi.error.probeFailed',
     clearStatus: true,
+    syncDrafts: true,
   });
 }
 
 async function triggerAction(item: EdgeModelInventoryItem, action: EdgeDownloadAction): Promise<void> {
-  const tracker = action === 'prepare' ? preparingIds : busyItemIds;
+  const isPrepare = action === 'prepare';
+  const tracker = isPrepare ? preparingIds : busyItemIds;
+  let seq = 0;
+  if (isPrepare) {
+    seq = (prepareSeq.get(item.id) ?? 0) + 1;
+    prepareSeq.set(item.id, seq);
+    stoppingActions.delete(item.id);
+  } else if (action === 'cancel' || action === 'pause') {
+    stoppingActions.set(item.id, action);
+  }
   await runHubRequest({
     setBusy: (active) => { updateItemSet(tracker, item.id, active); },
+    isCurrent: isPrepare ? () => prepareSeq.get(item.id) === seq : undefined,
     payload: {
       type: EDGE_AI_DOWNLOAD_ACTION_MESSAGE,
       engine: item.engine,
       modelId: item.modelId,
       action,
-      ...(action === 'prepare' ? {
+      ...(isPrepare ? {
         preference: preferenceDraft.value,
         customMirrorUrl: normalizeCustomMirrorUrl(customMirrorDraft.value) ?? '',
       } : {}),
     },
     errorMessageKey: 'edgeAi.error.actionFailed',
     clearStatus: true,
+    onSuccess: () => {
+      if (isPrepare) {
+        preferenceDirty = false;
+        if (customMirrorValid.value) customMirrorDirty = false;
+      } else if (action === 'cancel' || action === 'pause') {
+        updateItemSet(preparingIds, item.id, false);
+        if (action === 'cancel') statusText.value = t('edgeAi.status.cancelled');
+      }
+    },
+    onError: () => {
+      if (isPrepare) {
+        const stoppedBy = stoppingActions.get(item.id);
+        if (stoppedBy) {
+          if (stoppedBy === 'cancel') statusText.value = t('edgeAi.status.cancelled');
+          return true;
+        }
+      } else if (action === 'cancel' || action === 'pause') {
+        stoppingActions.delete(item.id);
+      }
+      return false;
+    },
+    onFinally: () => {
+      if (isPrepare) stoppingActions.delete(item.id);
+    },
   });
 }
 
 async function confirmClearIdle(): Promise<void> {
+  stopClearConfirmTimer();
   await runHubRequest<{success?: boolean; removed?: string[]; skipped?: string[]; snapshot?: EdgeResourceHubSnapshot}>({
     setBusy: (active) => { clearing.value = active; },
     payload: {type: EDGE_AI_CLEAR_ALL_MESSAGE},
@@ -529,21 +693,35 @@ async function confirmClearIdle(): Promise<void> {
   });
 }
 
+watch([actionContext.active, hasActiveTransfers], () => {
+  schedulePolling();
+}, {flush: 'post'});
+
 watch(actionContext.active, (active) => {
   if (active) {
-    void loadSnapshot(false);
+    const isFresh = Boolean(snapshot.value) && !hasActiveTransfers.value && (Date.now() - lastSnapshotAt) < TAB_REFRESH_STALE_MS;
+    if (!isFresh) void loadSnapshot(false);
     return;
   }
+  snapshotEpoch += 1;
+  stopPolling();
+  stoppingActions.clear();
+  prepareSeq.clear();
   loading.value = false;
   probing.value = false;
   clearing.value = false;
+  resetClearConfirm();
   preparingIds.value = new Set();
   busyItemIds.value = new Set();
-  confirmingClear.value = false;
 }, {flush: 'sync'});
 
 onMounted(() => {
   if (actionContext.active.value) void loadSnapshot(false);
+});
+
+onBeforeUnmount(() => {
+  stopPolling();
+  stopClearConfirmTimer();
 });
 </script>
 
@@ -552,10 +730,42 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-4);
+  padding: var(--fr-space-4) var(--fr-card-padding-inline, var(--fr-space-5));
 }
 .edge-hub-toolbar {
   display: flex;
   justify-content: flex-end;
+}
+.edge-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fr-space-2);
+  padding: var(--fr-space-4);
+  background: var(--fr-color-surface-soft);
+  border: 1px solid var(--fr-color-line);
+  border-radius: var(--fr-radius-md);
+}
+.edge-skeleton-line {
+  display: block;
+  height: 12px;
+  width: 72%;
+  border-radius: var(--fr-radius-full);
+  background: var(--fr-color-line);
+  animation: edge-skeleton-pulse 1.4s var(--fr-ease-in-out) infinite;
+}
+.edge-skeleton-line.is-wide {
+  width: 92%;
+}
+.edge-skeleton-line.is-short {
+  width: 48%;
+}
+@keyframes edge-skeleton-pulse {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 .edge-card {
   display: flex;
@@ -603,6 +813,7 @@ onMounted(() => {
 .edge-hw-value {
   font-size: var(--fr-text-sm);
   color: var(--fr-color-ink);
+  font-variant-numeric: tabular-nums;
 }
 .edge-hw-chip.is-ready .edge-hw-value {
   color: var(--fr-success);
@@ -630,9 +841,13 @@ onMounted(() => {
   font-family: var(--fr-font-mono);
 }
 .edge-text-input:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--fr-color-brand);
   box-shadow: var(--fr-focus-ring);
+}
+.edge-text-input:focus-visible {
+  outline: var(--fr-focus-width) solid var(--fr-focus-color);
+  outline-offset: 2px;
 }
 .edge-mirror-badges {
   display: flex;
@@ -643,6 +858,8 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--fr-space-2);
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: var(--fr-space-1) var(--fr-space-3);
   border-radius: var(--fr-radius-full);
   background: var(--fr-color-surface);
@@ -663,10 +880,14 @@ onMounted(() => {
   font-family: var(--fr-font-mono);
   font-size: var(--fr-text-xs);
 }
+.edge-mirror-latency {
+  font-variant-numeric: tabular-nums;
+}
 .edge-storage-summary {
   margin: 0;
   font-size: var(--fr-text-base);
   color: var(--fr-color-ink);
+  font-variant-numeric: tabular-nums;
 }
 .edge-quota-bar {
   display: flex;
@@ -711,6 +932,9 @@ onMounted(() => {
   align-items: center;
   gap: var(--fr-space-1);
 }
+.edge-legend-item strong {
+  font-variant-numeric: tabular-nums;
+}
 .edge-legend-dot {
   width: 8px;
   height: 8px;
@@ -719,7 +943,12 @@ onMounted(() => {
 }
 .edge-clear-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--fr-action-gap);
+}
+.edge-clear-controls :deep(.el-button + .el-button),
+.edge-model-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 .edge-inventory-groups {
   display: flex;
@@ -754,8 +983,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-1);
-  min-width: 200px;
-  flex: 1;
+  min-width: 0;
+  flex: 1 1 200px;
 }
 .edge-model-heading {
   display: flex;
@@ -790,6 +1019,7 @@ onMounted(() => {
   font-size: var(--fr-text-xs);
   color: var(--fr-color-muted);
   font-family: var(--fr-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .edge-progress-track {
   height: 6px;
@@ -804,6 +1034,7 @@ onMounted(() => {
 }
 .edge-model-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--fr-action-gap);
 }
 .edge-muted-note {
@@ -817,14 +1048,30 @@ onMounted(() => {
   font-size: var(--fr-text-sm);
   color: var(--fr-danger);
 }
+.edge-hub-feedback.is-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--fr-space-2);
+}
 .edge-hub-feedback.is-status {
   margin: 0;
   font-size: var(--fr-text-sm);
   color: var(--fr-success);
 }
-@media (max-width: 640px) {
+@media (max-width: 700px) {
   .edge-hardware-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge-quota-segment,
+  .edge-progress-fill {
+    transition: none;
+  }
+  .edge-skeleton-line {
+    animation: none;
   }
 }
 </style>

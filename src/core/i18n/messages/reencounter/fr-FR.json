@@ -19,6 +19,8 @@
   "reencounter.requestScope": "L’explication utilise l’expression et la phrase actuelle. La mémoire suit vos réglages IA ; les références de la carte et les URL sources ne sont pas envoyées.",
   "reencounter.contextDisabled": "Le contexte est désactivé. Activez-le dans la traduction de sélection pour expliquer cet emploi.",
   "reencounter.navigation": "Expressions à proximité",
+  "reencounter.previous": "Expression enregistrée précédente",
+  "reencounter.next": "Expression enregistrée suivante",
   "reencounter.options": "Options de marquage",
   "reencounter.pause": "Suspendre pour cette visite",
   "reencounter.disable": "Désactiver tous les marquages",

@@ -19,6 +19,8 @@
   "reencounter.requestScope": "Requested explanations use this expression and its current sentence. Enabled learning memory follows your AI settings; saved card references and source URLs are not sent.",
   "reencounter.contextDisabled": "Sentence context is disabled. Enable it in selection translation to explain this usage.",
   "reencounter.navigation": "Nearby saved expressions",
+  "reencounter.previous": "Previous saved expression",
+  "reencounter.next": "Next saved expression",
   "reencounter.options": "Marking options",
   "reencounter.pause": "Pause on this page visit",
   "reencounter.disable": "Turn off all webpage marks",

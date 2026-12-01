@@ -26,5 +26,13 @@
   "readingMemory.exportZoteroNotes": "Экспорт заметок Zotero (Markdown)",
   "readingMemory.exportPrivacyDescription": "Личные отрывки, URL и позиции в документах исключены по умолчанию.",
   "readingMemory.exportedCount": "Экспортировано элементов: {count}",
-  "readingMemory.exportFailed": "Ошибка экспорта"
+  "readingMemory.exportFailed": "Ошибка экспорта",
+  "readingMemory.reencounterReviewActions": "Действия быстрого повторения",
+  "readingMemory.reencounterSentenceAlreadySaved": "Это предложение уже сохранено как контекст",
+  "readingMemory.promoteLimitExceeded": "Глоссарий заполнен. Удалите старые записи перед добавлением новых.",
+  "readingMemory.alreadyInGlossary": "Уже в глоссарии",
+  "readingMemory.promoteIneligibleHint": "Введите короткий термин и перевод, чтобы добавить их в глоссарий",
+  "readingMemory.exportCountPrivacyDescription": "Будет экспортировано элементов: {count}. Личные отрывки, URL и позиции в документах исключены по умолчанию.",
+  "readingMemory.exportIncludeContextHelp": "Включает сохранённые примеры предложений, исходные URL, заметки и позиции в документах.",
+  "readingMemory.exportEmptyGuidance": "Нет элементов для экспорта. Сначала сохраните выражения или измените фильтры."
 }

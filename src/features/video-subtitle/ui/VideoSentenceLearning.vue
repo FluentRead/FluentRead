@@ -253,10 +253,11 @@ async function saveTranslationToMemory(): Promise<void> {
   const materialId = videoMaterialId.value;
   const target = translation.value.trim();
   if (!active || memoryBusy.value || !selected || !materialId || !target || !canSaveVideoMemory.value) return;
+  const isCurrentSentence = () => active && sentence.value?.id === selected.id;
   memoryBusy.value = true; error.value = ''; notice.value = '';
   try {
     const state = await personalCorrections.list();
-    if (!active) return;
+    if (!isCurrentSentence()) return;
     const activeProjectId = state.memberships.find(item => item.materialId === materialId)?.projectId;
     const project = activeProjectId ? state.projects.find(item => item.id === activeProjectId) : undefined;
     const scope = project
@@ -270,9 +271,9 @@ async function saveTranslationToMemory(): Promise<void> {
       targetLanguage: props.targetLanguage,
       context: '',
     });
-    if (active) notice.value = t('readingMemory.savedToMemory');
+    if (isCurrentSentence()) notice.value = t('readingMemory.savedToMemory');
   } catch (cause) {
-    if (active) error.value = cause instanceof Error ? cause.message : t('readingMemory.saveMemoryFailed');
+    if (isCurrentSentence()) error.value = cause instanceof Error ? cause.message : t('readingMemory.saveMemoryFailed');
   } finally {
     if (active) memoryBusy.value = false;
   }
@@ -281,6 +282,7 @@ async function promoteTranslationToGlossary(): Promise<void> {
   const selected = sentence.value;
   const target = translation.value.trim();
   if (!active || memoryBusy.value || !selected || !target || !canPromoteCurrentTerm.value) return;
+  const isCurrentSentence = () => active && sentence.value?.id === selected.id;
   memoryBusy.value = true; error.value = ''; notice.value = '';
   try {
     const plan = await promoteTermToGlossary({
@@ -290,12 +292,12 @@ async function promoteTranslationToGlossary(): Promise<void> {
       targetLanguage: props.targetLanguage,
       surface: 'video',
     });
-    if (active) {
-      if (plan.ok) notice.value = t('readingMemory.promotedToGlossary');
-      else error.value = t('readingMemory.promoteFailed');
+    if (isCurrentSentence()) {
+      if (plan.ok) notice.value = t(plan.action === 'unchanged' ? 'readingMemory.alreadyInGlossary' : 'readingMemory.promotedToGlossary');
+      else error.value = t('readingMemory.promoteLimitExceeded');
     }
   } catch (cause) {
-    if (active) error.value = cause instanceof Error ? cause.message : t('readingMemory.promoteFailed');
+    if (isCurrentSentence()) error.value = cause instanceof Error ? cause.message : t('readingMemory.promoteFailed');
   } finally {
     if (active) memoryBusy.value = false;
   }

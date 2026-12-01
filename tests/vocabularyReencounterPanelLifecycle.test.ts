@@ -186,7 +186,7 @@ async function mountPanel(createServerImpl: typeof createServer = createServer, 
     call.callbacks.progress({kind:'text',text:'Late obsolete delta'}); finish('Late obsolete answer',call);
     call.callbacks.error(new Error('Late obsolete failure'));
   };
-  return {panel,state,calls,config,listeners,notifyConfig,sendMessage,finish,late,tick:runtime.nextTick};
+  return {panel,state,calls,config,listeners,notifyConfig,sendMessage,finish,late,tick:runtime.nextTick,documentPort};
 }
 
 describe('reencounter explanation configuration and owner lifecycle', () => {
@@ -327,5 +327,108 @@ describe('reencounter explanation configuration and owner lifecycle', () => {
     expect(panel.answer).toBe(''); expect(panel.error).toBe(''); expect(calls).toHaveLength(1);
     panel.explain(); expect(calls[1].request.selection).toEqual({text:'design',context:'Design serves readers.',sentence:''});
     finish('New sentence answer'); expect(panel.answer).toBe('New sentence answer');
+  });
+
+  it('restores light-DOM focus on Escape from a ShadowRoot, ignores Escape when paused, and filters hidden/closed-details controls on Tab', async () => {
+    const prevShadowRoot = Object.getOwnPropertyDescriptor(globalThis, 'ShadowRoot');
+    const prevHTMLElement = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement');
+    class FakeHTMLElement {
+      isConnected = true;
+      tagName = 'BUTTON';
+      parentElement: FakeHTMLElement | null = null;
+      readonly classList = {contains: () => false};
+      focus = vi.fn();
+      closest(_selector: string): FakeHTMLElement | null { return null; }
+    }
+    class FakeShadowRoot {
+      activeElement: FakeHTMLElement | null = null;
+    }
+    Object.defineProperty(globalThis, 'HTMLElement', {configurable: true, writable: true, value: FakeHTMLElement});
+    Object.defineProperty(globalThis, 'ShadowRoot', {configurable: true, writable: true, value: FakeShadowRoot});
+    try {
+      const {panel, state, tick, documentPort} = await mountPanel();
+      const setupState = panel as unknown as {
+        uiRoot: unknown;
+        panel: unknown;
+        closeButton: unknown;
+        isSameSavedSentence: boolean;
+      };
+      const shadowRoot = new FakeShadowRoot();
+      const lightTrigger = new FakeHTMLElement();
+      const closeBtn = new FakeHTMLElement();
+      const visibleSummary = new FakeHTMLElement();
+      visibleSummary.tagName = 'SUMMARY';
+      const closedDetails = new FakeHTMLElement();
+      closedDetails.tagName = 'DETAILS';
+      visibleSummary.parentElement = closedDetails;
+      visibleSummary.closest = (sel: string) => sel === 'details:not([open])' ? closedDetails : null;
+      const hiddenBtn = new FakeHTMLElement();
+      hiddenBtn.closest = (sel: string) => sel === '[hidden]' ? hiddenBtn : null;
+      const closedDetailsBtn = new FakeHTMLElement();
+      closedDetailsBtn.parentElement = closedDetails;
+      closedDetailsBtn.closest = (sel: string) => sel === 'details:not([open])' ? closedDetails : null;
+
+      const panelEl = {
+        getRootNode: () => shadowRoot,
+        getBoundingClientRect: () => ({width: 320, height: 220}),
+        contains: (node: unknown) => node === closeBtn || node === visibleSummary,
+        querySelectorAll: () => [closeBtn, hiddenBtn, closedDetailsBtn, visibleSummary],
+      };
+      setupState.uiRoot = {getRootNode: () => shadowRoot};
+      setupState.panel = panelEl;
+      setupState.closeButton = closeBtn;
+
+      // Close first so we test the closed -> open transition when ShadowRoot has no activeElement yet
+      const occurrence = state.current!;
+      state.current = null;
+      await tick(); await tick();
+
+      // Light-DOM trigger is focused while ShadowRoot.activeElement is null
+      (documentPort as unknown as {activeElement: unknown}).activeElement = lightTrigger;
+      shadowRoot.activeElement = null;
+
+      state.current = occurrence;
+      await tick(); await tick();
+      expect(closeBtn.focus).toHaveBeenCalledWith({preventScroll: true});
+
+      // Focus is now inside the ShadowRoot panel; Shift+Tab from first control wraps to visibleSummary (skipping hidden & closed-details controls)
+      shadowRoot.activeElement = closeBtn;
+      const keydownRecord = [...documentPort.listeners].find(item => item.type === 'keydown');
+      expect(keydownRecord).toBeDefined();
+      const tabEvent = {key: 'Tab', shiftKey: true, preventDefault: vi.fn(), stopPropagation: vi.fn()} as unknown as KeyboardEvent;
+      (keydownRecord!.callback as EventListener)(tabEvent);
+      expect(tabEvent.preventDefault).toHaveBeenCalledOnce();
+      expect(visibleSummary.focus).toHaveBeenCalledWith({preventScroll: true});
+      expect(hiddenBtn.focus).not.toHaveBeenCalled();
+      expect(closedDetailsBtn.focus).not.toHaveBeenCalled();
+
+      // When paused, Escape must NOT close the panel
+      state.paused = true;
+      const pausedEsc = {key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn()} as unknown as KeyboardEvent;
+      (keydownRecord!.callback as EventListener)(pausedEsc);
+      expect(state.current).toBe(occurrence);
+      expect(pausedEsc.preventDefault).not.toHaveBeenCalled();
+
+      // Unpause and press Escape -> closes panel and restores focus to light-DOM trigger
+      state.paused = false;
+      const escEvent = {key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn()} as unknown as KeyboardEvent;
+      (keydownRecord!.callback as EventListener)(escEvent);
+      expect(escEvent.preventDefault).toHaveBeenCalledOnce();
+      expect(escEvent.stopPropagation).toHaveBeenCalledOnce();
+      expect(state.current).toBeNull();
+      await tick(); await tick();
+      expect(lightTrigger.focus).toHaveBeenCalledWith({preventScroll: true});
+
+      // Defensive guard: missing sentence / savedSentence does not throw
+      state.current = {...occurrence, sentence: undefined as unknown as string};
+      state.saved = {...occurrence.entry, savedSentence: undefined as unknown as string};
+      await tick();
+      expect(setupState.isSameSavedSentence).toBe(false);
+    } finally {
+      if (prevShadowRoot) Object.defineProperty(globalThis, 'ShadowRoot', prevShadowRoot);
+      else delete (globalThis as Record<string, unknown>).ShadowRoot;
+      if (prevHTMLElement) Object.defineProperty(globalThis, 'HTMLElement', prevHTMLElement);
+      else delete (globalThis as Record<string, unknown>).HTMLElement;
+    }
   });
 });

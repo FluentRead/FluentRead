@@ -2,10 +2,10 @@
 
 /**
  * @file scripts/i18n/scaffold-feature-messages.mjs
- * 文件职责：为新功能模块一键生成符合仓库七语言规范的静态 JSON 文案目录与带类型包装的 TypeScript 导出入口。
+ * 文件职责：为新功能模块一键生成符合仓库八语言规范的静态 JSON 文案目录与带类型包装的 TypeScript 导出入口。
  * 主要内容：
  * - 校验 kebab-case 功能名并派生 camelCase 模块标识；
- * - 按 `src/core/i18n/messages/dictionaryWorkspace.ts` 约定生成 `zh-CN`、`en-US`、`ja-JP`、`ko-KR`、`fr-FR`、`ru-RU`、`es-ES` 七份 JSON 文件及包装 `.ts`；
+ * - 按 `src/core/i18n/messages/dictionaryWorkspace.ts` 约定生成 `zh-CN`、`zh-TW`、`en-US`、`ja-JP`、`ko-KR`、`fr-FR`、`ru-RU`、`es-ES` 八份 JSON 文件及包装 `.ts`；
  * - 生成满足 `tests/architecture/sourceFileHeaders.test.ts` 长度（≥160 字符）与中文分节要求的文件头注释；
  * - 默认拒绝覆盖已有文件，支持 `--title`、`--keys`、`--dir`、`--dry-run` 与 `--force`。
  * 模块边界：仅操作本地文件系统脚手架，不修改全局语言总表注册、不执行网络翻译或运行时构建。
@@ -20,6 +20,7 @@ const DEFAULT_BASE_DIR = path.resolve(PROJECT_ROOT, 'src/core/i18n/messages');
 
 export const SUPPORTED_LOCALES = Object.freeze([
     'zh-CN',
+    'zh-TW',
     'en-US',
     'ja-JP',
     'ko-KR',
@@ -30,6 +31,7 @@ export const SUPPORTED_LOCALES = Object.freeze([
 
 const LOCALE_IMPORT_IDENTIFIERS = Object.freeze({
     'zh-CN': 'chinese',
+    'zh-TW': 'traditionalChinese',
     'en-US': 'english',
     'ja-JP': 'japanese',
     'ko-KR': 'korean',
@@ -107,8 +109,8 @@ function renderWrapperSource({fileTag, featureName, camelCaseName, title}) {
     return [
         '/**',
         ` * @file ${fileTag}`,
-        ` * 文件职责：提供「${title}」（${featureName}）功能模块的界面文案、操作提示与状态反馈七语言静态目录。`,
-        ` * 主要内容：统一维护 ${featureName} 目录下的简体中文与六语 JSON 文案资源，并导出带类型约束的按语言只读映射对象。`,
+        ` * 文件职责：提供「${title}」（${featureName}）功能模块的界面文案、操作提示与状态反馈八语言静态目录。`,
+        ` * 主要内容：统一维护 ${featureName} 目录下的简体中文、繁体中文与六语 JSON 文案资源，并导出带类型约束的按语言只读映射对象。`,
         ' * 模块边界：纯静态界面文案资源封装，不包含运行时状态管理、网络请求、浏览器 API 调用或用户配置持久化逻辑。',
         ' */',
         "import type {UiLanguage} from '../types';",

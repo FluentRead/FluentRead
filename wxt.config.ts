@@ -225,10 +225,21 @@ export default defineConfig({
         // 文件，点文件只明确允许 .nvmrc，避免带入 .env 等本地配置。
         includeSources: [
             '.nvmrc', 'LICENSE', 'README.md', 'PRIVACY.md', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'wxt.config.ts',
-            'entrypoints/**', 'src/**', 'assets/**', 'misc/**', 'public/**', 'scripts/**',
+            'entrypoints/**', 'src/**', 'assets/interface-fonts/manifest.json', 'assets/interface-font-previews/**', 'public/**', 'scripts/**',
+            'userscript/languages/*.json',
             'docs/development/service-icons.md', 'docs/guide/deepseek-harness.md',
         ],
-        excludeSources: ['coverage/**', 'scripts/testing/evidence/**', '**/.DS_Store'],
+        excludeSources: [
+            'coverage/**',
+            'scripts/run-*.cjs',
+            'scripts/run-*.mjs',
+            'scripts/site-translation/**',
+            'scripts/quality/**',
+            'scripts/testing/image-format-fixtures/**',
+            'scripts/testing/run-*.cjs',
+            'scripts/testing/evidence/**',
+            '**/.DS_Store',
+        ],
     },
     hooks: {
         'build:manifestGenerated': (wxt, manifest) => {

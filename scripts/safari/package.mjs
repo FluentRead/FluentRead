@@ -203,6 +203,8 @@ function options(args) {
         projectLocation: path.join(root, '.output/safari-xcode'),
         platform: 'both',
         buildNumber: '1',
+        platformExplicit: false,
+        buildNumberExplicit: false,
     };
     for (let index = 0; index < args.length; index++) {
         const arg = args[index];
@@ -223,6 +225,8 @@ function options(args) {
             }[arg];
             assert(key && args[index + 1] && !args[index + 1].startsWith('--'), `未知参数或缺少值：${arg}`);
             result[key] = args[++index];
+            if (key === 'platform') result.platformExplicit = true;
+            if (key === 'buildNumber') result.buildNumberExplicit = true;
         }
     }
     result.extension = path.resolve(result.extension);
@@ -258,9 +262,9 @@ async function main() {
     }
     if (config.verifyProject) {
         const report = await verifySafariXcodeProject(config.projectLocation, {
-            platform: config.platform,
-            bundleId: config.bundleId,
-            buildNumber: config.buildNumber,
+            ...(config.platformExplicit ? {platform: config.platform} : {}),
+            ...(config.bundleId ? {bundleId: config.bundleId} : {}),
+            ...(config.buildNumberExplicit ? {buildNumber: config.buildNumber} : {}),
         });
         console.log(JSON.stringify(report, null, 2));
         return;

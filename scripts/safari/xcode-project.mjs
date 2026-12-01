@@ -264,6 +264,7 @@ function safariTargetConfigurations(project, platform, includeDeploymentTargets 
             assert(!/\bbaseConfigurationReference\s*=/u.test(config.body), 'Apple 模板不能通过外部配置覆盖身份');
             const settings = [...config.body.matchAll(/^\t{3}buildSettings = \{\n([\s\S]*?)^\t{3}\};$/gmu)];
             assert(settings.length === 1, 'Apple 工程 buildSettings 布局已变化');
+            assert(!/\bCODE_SIGN_ENTITLEMENTS\s*\[/u.test(settings[0][1]), 'Apple 模板包含条件 CODE_SIGN_ENTITLEMENTS 覆盖');
             if (includeDeploymentTargets) {
                 const seenDeploymentSettings = new Set();
                 for (const line of settings[0][1].split('\n')) {
@@ -547,11 +548,27 @@ export function registerPrivacyManifestInPbxproj(project) {
     }));
 
     if (project.includes('path = PrivacyInfo.xcprivacy;')) {
-        assert(project.includes(`${privacyRef} /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference;`),
-            '已存在的 PrivacyInfo.xcprivacy 文件引用 ID 与确定性契约不一致');
+        const refMatches = [...project.matchAll(new RegExp(
+            `^[\\t ]*${privacyRef} /\\* PrivacyInfo\\.xcprivacy \\*/ = \\{isa = PBXFileReference; lastKnownFileType = text\\.xml; path = PrivacyInfo\\.xcprivacy; sourceTree = "<group>"; \\};$`,
+            'gmu',
+        ))];
+        assert(refMatches.length === 1, '已存在的 PrivacyInfo.xcprivacy PBXFileReference 缺失、重复或 ID 与确定性契约不一致');
+        const groupMatches = [...project.matchAll(new RegExp(
+            `^[\\t ]*${privacyRef} /\\* PrivacyInfo\\.xcprivacy \\*/,?$`,
+            'gmu',
+        ))];
+        assert(groupMatches.length === 1, '已存在的 PrivacyInfo.xcprivacy PBXGroup 子项缺失或重复');
         for (const entry of buildEntries) {
-            assert(project.includes(`${entry.privacyBuildId} /* PrivacyInfo.xcprivacy in Resources */`),
-                '已存在的 PrivacyInfo.xcprivacy 构建引用不完整');
+            const buildMatches = [...project.matchAll(new RegExp(
+                `^[\\t ]*${entry.privacyBuildId} /\\* PrivacyInfo\\.xcprivacy in Resources \\*/ = \\{isa = PBXBuildFile; fileRef = ${privacyRef} /\\* PrivacyInfo\\.xcprivacy \\*/; \\};$`,
+                'gmu',
+            ))];
+            assert(buildMatches.length === 1, '已存在的 PrivacyInfo.xcprivacy PBXBuildFile 缺失或重复');
+            const phaseMatches = [...project.matchAll(new RegExp(
+                `^[\\t ]*${entry.privacyBuildId} /\\* PrivacyInfo\\.xcprivacy in Resources \\*/,?$`,
+                'gmu',
+            ))];
+            assert(phaseMatches.length === 1, '已存在的 PrivacyInfo.xcprivacy PBXResourcesBuildPhase 条目缺失或重复');
         }
         return {project, fileRefId: privacyRef, buildFileIds: buildEntries.map(e => e.privacyBuildId)};
     }
@@ -643,13 +660,16 @@ async function resolveXcodeProjectPath(projectDir) {
 }
 
 function parsePlistBooleans(xml) {
-    assert(xml.includes('<plist') && xml.includes('<dict>') && xml.includes('</dict>'), '无效的 entitlements plist 文件');
+    assert(typeof xml === 'string', '无效的 entitlements plist 文件');
+    const stripped = xml.replace(/<!--[\s\S]*?-->/gu, '');
+    const hasDict = (stripped.includes('<dict>') && stripped.includes('</dict>')) || /<dict\s*\/>/u.test(stripped);
+    assert(stripped.includes('<plist') && stripped.includes('</plist>') && hasDict, '无效的 entitlements plist 文件');
     const entries = new Map();
-    const pattern = /<key>([^<]+)<\/key>\s*<(true|false)\/>/gu;
-    for (const match of xml.matchAll(pattern)) {
+    const pattern = /<key>([^<]+)<\/key>\s*<(true|false)\s*\/>/gu;
+    for (const match of stripped.matchAll(pattern)) {
         entries.set(match[1], match[2] === 'true');
     }
-    const allKeys = [...xml.matchAll(/<key>([^<]+)<\/key>/gu)].map(match => match[1]);
+    const allKeys = [...stripped.matchAll(/<key>([^<]+)<\/key>/gu)].map(match => match[1]);
     return {entries, allKeys};
 }
 
@@ -699,8 +719,13 @@ export async function verifySafariEntitlements(projectDir, platform = 'both', {p
                 if (missingKeys.length > 0) {
                     assert(patch, `macOS entitlement 文件 ${rel} 缺少必需项：${missingKeys.join(', ')}`);
                     const insertion = missingKeys.map(key => `\t<key>${key}</key>\n\t<true/>\n`).join('');
-                    assert(/<\/dict>\s*<\/plist>\s*$/u.test(xml), `无法安全修补 entitlement 文件：${rel}`);
-                    xml = xml.replace(/<\/dict>(\s*<\/plist>\s*)$/u, `${insertion}</dict>$1`);
+                    if (/<dict\s*\/>\s*<\/plist>\s*$/u.test(xml)) {
+                        xml = xml.replace(/<dict\s*\/>(\s*<\/plist>\s*)$/u, `<dict>\n${insertion}</dict>$1`);
+                    } else if (/<\/dict>\s*<\/plist>\s*$/u.test(xml)) {
+                        xml = xml.replace(/<\/dict>(\s*<\/plist>\s*)$/u, `${insertion}</dict>$1`);
+                    } else {
+                        throw new Error(`无法安全修补 entitlement 文件：${rel}`);
+                    }
                     await writeFile(absPath, xml);
                     // 写后重新读回验证
                     xml = await readFile(absPath, 'utf8');
@@ -737,7 +762,7 @@ export async function verifySafariEntitlements(projectDir, platform = 'both', {p
 /** 跨平台静态审计整个 Safari Xcode 工程（不依赖 Xcode 或 macOS）。 */
 export async function verifySafariXcodeProject(projectDir, opts = {}) {
     const {
-        platform = 'both',
+        platform,
         bundleId,
         marketingVersion,
         buildNumber,
@@ -746,30 +771,31 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
     } = opts;
     const xcodeproj = await resolveXcodeProjectPath(projectDir);
     const rootDir = path.dirname(xcodeproj);
-    const template = await locateSafariTemplate(xcodeproj, platform);
     const pbxprojPath = await templatePath(rootDir, `${path.basename(xcodeproj)}/project.pbxproj`);
     const pbxproj = await readFile(pbxprojPath, 'utf8');
+    const resolvedPlatform = platform ?? inferPlatformFromProject(pbxproj);
+    const template = await locateSafariTemplate(xcodeproj, resolvedPlatform);
 
     // 1. Bundle IDs
-    const allTargets = safariTargetConfigurations(pbxproj, platform);
+    const allTargets = safariTargetConfigurations(pbxproj, resolvedPlatform);
     const appTarget = allTargets.find(t => t.productType === 'com.apple.product-type.application');
     assert(appTarget, 'Apple 工程缺少 application target');
     const resolvedBundleId = bundleId ?? appTarget.configurations[0].bundleId;
-    const targetBundleIdentifiers = verifySafariBundleIdentifiers(pbxproj, resolvedBundleId, platform);
+    const targetBundleIdentifiers = verifySafariBundleIdentifiers(pbxproj, resolvedBundleId, resolvedPlatform);
 
     // 2. Deployment targets
-    const deployment = readSafariDeploymentRequirements(pbxproj, platform);
-    if (platform !== 'macos') {
+    const deployment = readSafariDeploymentRequirements(pbxproj, resolvedPlatform);
+    if (resolvedPlatform !== 'macos') {
         assert(Number(deployment.minimumOS.ios.split('.')[0]) >= SAFARI_DEPLOYMENT_MINIMUMS.IPHONEOS_DEPLOYMENT_TARGET,
             `Safari iOS deployment target 过低：${deployment.minimumOS.ios}`);
     }
-    if (platform !== 'ios') {
+    if (resolvedPlatform !== 'ios') {
         assert(Number(deployment.minimumOS.macos.split('.')[0]) >= SAFARI_DEPLOYMENT_MINIMUMS.MACOSX_DEPLOYMENT_TARGET,
             `Safari macOS deployment target 过低：${deployment.minimumOS.macos}`);
     }
 
     // 3. Marketing & build versions
-    const versions = readSafariMarketingVersions(pbxproj, platform);
+    const versions = readSafariMarketingVersions(pbxproj, resolvedPlatform);
     if (marketingVersion !== undefined) {
         assert(versions.marketingVersion === marketingVersion,
             `Safari MARKETING_VERSION 不匹配：expected=${marketingVersion}, actual=${versions.marketingVersion}`);
@@ -799,7 +825,7 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
     }
 
     // 6. Entitlements
-    const entitlements = await verifySafariEntitlements(xcodeproj, platform, {patch: false});
+    const entitlements = await verifySafariEntitlements(xcodeproj, resolvedPlatform, {patch: false});
 
     // 7. PrivacyInfo.xcprivacy file + pbxproj registration
     const privacyRelative = `${template.app}/Resources/PrivacyInfo.xcprivacy`;
@@ -828,7 +854,7 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
     return {
         verified: true,
         project: xcodeproj,
-        platform,
+        platform: resolvedPlatform,
         bundleId: resolvedBundleId,
         marketingVersion: versions.marketingVersion,
         buildNumber: versions.buildNumber,

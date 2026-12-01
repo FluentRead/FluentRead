@@ -232,7 +232,7 @@ test('store review preflight catches undocumented permissions, Edge Chrome-field
         assert.ok(res.results[0].errors.some(err => err.includes('not authorized for target "edge"')));
     });
 
-    await t.test('AMO blocking errors and unexpected gecko_android fail Firefox preflight', async subtest => {
+    await t.test('AMO blocking errors, undocumented warning codes, malformed report, and unexpected gecko_android fail Firefox preflight', async subtest => {
         const root = await createStoreFixture(subtest);
         const manifestPath = path.join(root, '.output/firefox-mv2/manifest.json');
         const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
@@ -244,6 +244,55 @@ test('store review preflight catches undocumented permissions, Edge Chrome-field
         assert.equal(res.passed, false);
         assert.ok(res.results[0].errors.some(err => err.includes('gecko_android')));
         assert.ok(res.results[0].errors.some(err => err.includes('blocking error')));
+
+        // Undocumented AMO warning code must fail preflight (passed === false)
+        delete manifest.browser_specific_settings.gecko_android;
+        await writeFile(manifestPath, JSON.stringify(manifest));
+        const undocReportPath = path.join(root, 'amo-undoc-warning.json');
+        await writeFile(undocReportPath, JSON.stringify({
+            errors: [],
+            warnings: [{code: 'UNDOCUMENTED_SECURITY_WARNING', file: 'background.js', message: 'Unexpected rule'}],
+            notices: [],
+        }));
+        const undocRes = await runStoreReviewPreflight({root, targets: ['firefox-amo'], amoLintReport: undocReportPath});
+        assert.equal(undocRes.passed, false);
+        assert.ok(undocRes.results[0].errors.some(err => err.includes('undocumented warning code(s): UNDOCUMENTED_SECURITY_WARNING')));
+
+        // Malformed AMO report (missing notices / non-array warnings) must fail preflight
+        const malformedPath = path.join(root, 'amo-malformed.json');
+        await writeFile(malformedPath, JSON.stringify({errors: [], warnings: {}}));
+        const malformedRes = await runStoreReviewPreflight({root, targets: ['firefox-amo'], amoLintReport: malformedPath});
+        assert.equal(malformedRes.passed, false);
+        assert.ok(malformedRes.results[0].errors.some(err => err.includes('Invalid addons-linter report')));
+    });
+
+    await t.test('optional-only permission in mandatory permissions and stale manifest.version fail preflight', async subtest => {
+        const root = await createStoreFixture(subtest);
+        // Move Firefox optional 'downloads' into mandatory permissions
+        const ffManifestPath = path.join(root, '.output/firefox-mv2/manifest.json');
+        const ffManifest = JSON.parse(await readFile(ffManifestPath, 'utf8'));
+        ffManifest.permissions.push('downloads');
+        ffManifest.optional_permissions = [];
+        await writeFile(ffManifestPath, JSON.stringify(ffManifest));
+        const ffRes = await runStoreReviewPreflight({root, targets: ['firefox-amo']});
+        assert.equal(ffRes.passed, false);
+        assert.ok(ffRes.results[0].errors.some(err => err.includes('must be declared in optional_permissions')));
+
+        // Stale manifest.version across Chrome/Edge/Firefox/Safari
+        for (const [target, rel] of [
+            ['chrome', '.output/chrome-mv3/manifest.json'],
+            ['edge', '.output/edge-mv3/manifest.json'],
+            ['firefox-amo', '.output/firefox-mv2/manifest.json'],
+            ['safari', '.output/safari-mv2/manifest.json'],
+        ]) {
+            const p = path.join(root, rel);
+            const m = JSON.parse(await readFile(p, 'utf8'));
+            m.version = '0.0.1';
+            await writeFile(p, JSON.stringify(m));
+            const res = await runStoreReviewPreflight({root, targets: [target]});
+            assert.equal(res.passed, false);
+            assert.ok(res.results[0].errors.some(err => err.includes('manifest.version mismatch')), `${target} should fail version mismatch`);
+        }
     });
 
     await t.test('Greasy Fork license drift and oversized script fail preflight', async subtest => {

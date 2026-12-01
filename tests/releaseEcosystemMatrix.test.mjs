@@ -25,8 +25,11 @@ const MATRIX_SOURCE_FILES = [
     'scripts/safari/xcode-project.mjs',
     'src/platform/google-drive/constants.ts',
     'userscript/metadata.ts',
+    'scripts/verify-userscript-greasyfork-build.mjs',
     'integrations/zotero/manifest.json',
     'integrations/zotero/package.mjs',
+    'integrations/zotero/vite.config.ts',
+    'integrations/zotero/updates.json',
     'integrations/obsidian/manifest.json',
     'integrations/obsidian/versions.json',
     'integrations/chatgpt-plan/bridge.mjs',
@@ -125,6 +128,34 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
                 await writeFile(file, content);
             },
             pattern: /Protocol chatgptPlanBridge drift/u,
+        },
+        {
+            name: 'Zotero vite.config.ts stale Bistutu URL',
+            mutate: async root => {
+                const file = path.join(root, 'integrations/zotero/vite.config.ts');
+                const content = (await readFile(file, 'utf8')).replace('FluentRead/FluentRead', 'Bistutu/FluentRead');
+                await writeFile(file, content);
+            },
+            pattern: /stale Bistutu\/FluentRead/u,
+        },
+        {
+            name: 'Greasy Fork maxSourceBytes drift against verifier',
+            mutate: async root => {
+                const file = path.join(root, 'scripts/release/ecosystem-compatibility.json');
+                const matrix = JSON.parse(await readFile(file, 'utf8'));
+                matrix.targets['userscript-greasyfork'].minHost.maxSourceBytes = 1500000;
+                await writeFile(file, JSON.stringify(matrix, null, 2));
+            },
+            pattern: /Greasy Fork maxSourceBytes drift/u,
+        },
+        {
+            name: 'Protocol driveSync undeclared v3 version drift',
+            mutate: async root => {
+                const file = path.join(root, 'src/core/config/driveSync.ts');
+                const content = await readFile(file, 'utf8');
+                await writeFile(file, `${content}\n// fixture {format: 'fluentread-complete-config', version: 3}\n`);
+            },
+            pattern: /Protocol driveSync versions drift/u,
         },
         {
             name: 'Chrome identity drift',

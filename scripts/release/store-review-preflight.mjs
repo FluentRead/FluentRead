@@ -94,10 +94,12 @@ async function verifyLocalizedMetadata(root, buildDir, manifest) {
 function auditPermissions(manifest, targetKey, disclosures) {
     const errors = [];
     const disclosed = [];
+    const mandatoryPerms = new Set(manifest.permissions ?? []);
+    const optionalPerms = new Set(manifest.optional_permissions ?? []);
     const apiPerms = new Set();
     const hostPerms = new Set();
 
-    for (const perm of [...(manifest.permissions ?? []), ...(manifest.optional_permissions ?? [])]) {
+    for (const perm of [...mandatoryPerms, ...optionalPerms]) {
         if (isHostPattern(perm)) hostPerms.add(perm);
         else apiPerms.add(perm);
     }
@@ -115,10 +117,14 @@ function auditPermissions(manifest, targetKey, disclosures) {
             errors.push(`Permission "${perm}" is not authorized for target "${targetKey}" in store-disclosures.json`);
             continue;
         }
+        if (entry.optional === true && mandatoryPerms.has(perm)) {
+            errors.push(`Permission "${perm}" must be declared in optional_permissions, not mandatory permissions, for target "${targetKey}"`);
+            continue;
+        }
         disclosed.push({
             permission: perm,
             kind: 'api',
-            optional: (manifest.optional_permissions ?? []).includes(perm),
+            optional: optionalPerms.has(perm),
             justification: entry.justification,
             privacySection: entry.privacySection,
         });
@@ -217,10 +223,13 @@ function buildReviewNotesMarkdown(target, result, disclosures) {
     return `${lines.join('\n')}`;
 }
 
-async function preflightChrome(root, buildDir, matrix, disclosures) {
+async function preflightChrome(root, buildDir, matrix, disclosures, productVersion) {
     const errors = [];
     verifyPrivacyDocsExist(root, disclosures, errors);
     const manifest = await readJson(path.join(buildDir, 'manifest.json'));
+    if (manifest.version !== productVersion) {
+        errors.push(`Chrome manifest.version mismatch: expected=${productVersion}, actual=${manifest.version}`);
+    }
     if (manifest.manifest_version !== 3) errors.push(`Chrome manifest_version must be 3, actual=${manifest.manifest_version}`);
     if (manifest.minimum_chrome_version !== matrix.targets.chrome.minHost.chrome) {
         errors.push(`Chrome minimum_chrome_version must be ${matrix.targets.chrome.minHost.chrome}, actual=${manifest.minimum_chrome_version}`);
@@ -258,10 +267,13 @@ async function preflightChrome(root, buildDir, matrix, disclosures) {
     };
 }
 
-async function preflightEdge(root, buildDir, matrix, disclosures) {
+async function preflightEdge(root, buildDir, matrix, disclosures, productVersion) {
     const errors = [];
     verifyPrivacyDocsExist(root, disclosures, errors);
     const manifest = await readJson(path.join(buildDir, 'manifest.json'));
+    if (manifest.version !== productVersion) {
+        errors.push(`Edge manifest.version mismatch: expected=${productVersion}, actual=${manifest.version}`);
+    }
     if (manifest.manifest_version !== 3) errors.push(`Edge manifest_version must be 3, actual=${manifest.manifest_version}`);
     if (manifest.minimum_chrome_version !== matrix.targets.edge.minHost.edge) {
         errors.push(`Edge minimum_chrome_version must be ${matrix.targets.edge.minHost.edge}, actual=${manifest.minimum_chrome_version}`);
@@ -289,10 +301,13 @@ async function preflightEdge(root, buildDir, matrix, disclosures) {
     };
 }
 
-async function preflightFirefoxAmo(root, buildDir, matrix, disclosures, amoLintReportPath) {
+async function preflightFirefoxAmo(root, buildDir, matrix, disclosures, amoLintReportPath, productVersion) {
     const errors = [];
     verifyPrivacyDocsExist(root, disclosures, errors);
     const manifest = await readJson(path.join(buildDir, 'manifest.json'));
+    if (manifest.version !== productVersion) {
+        errors.push(`Firefox AMO manifest.version mismatch: expected=${productVersion}, actual=${manifest.version}`);
+    }
     if (manifest.manifest_version !== 2) errors.push(`Firefox AMO manifest_version must be 2, actual=${manifest.manifest_version}`);
     if (Object.hasOwn(manifest, 'minimum_chrome_version')) errors.push('Firefox manifest must not declare minimum_chrome_version');
     const gecko = manifest.browser_specific_settings?.gecko;
@@ -318,29 +333,46 @@ async function preflightFirefoxAmo(root, buildDir, matrix, disclosures, amoLintR
 
     let amoLint = null;
     if (amoLintReportPath) {
-        const report = await readJson(path.resolve(amoLintReportPath));
-        const lintErrors = Array.isArray(report.errors) ? report.errors : [];
-        const lintWarnings = Array.isArray(report.warnings) ? report.warnings : [];
-        if (lintErrors.length > 0) {
-            errors.push(`addons-linter reported ${lintErrors.length} blocking error(s)`);
+        const resolvedReportPath = path.resolve(amoLintReportPath);
+        const report = await readJson(resolvedReportPath);
+        if (!report || !Array.isArray(report.errors) || !Array.isArray(report.warnings) || !Array.isArray(report.notices)) {
+            errors.push('Invalid addons-linter report: expected errors, warnings, and notices arrays');
+            amoLint = {
+                reportPath: resolvedReportPath,
+                valid: false,
+                errors: 0,
+                warnings: 0,
+                androidWarnings: {count: 0, codes: []},
+                undocumentedWarningCodes: [],
+            };
+        } else {
+            const lintErrors = report.errors;
+            const lintWarnings = report.warnings;
+            if (lintErrors.length > 0) {
+                errors.push(`addons-linter reported ${lintErrors.length} blocking error(s)`);
+            }
+            const documentedCodes = new Set(disclosures.firefoxAmoDocumentedWarnings.flatMap(item => item.codes));
+            const undocumentedCodes = [...new Set(lintWarnings.map(w => String(w.code ?? 'UNKNOWN')).filter(code => !documentedCodes.has(code)))].sort();
+            if (undocumentedCodes.length > 0) {
+                errors.push(`addons-linter reported undocumented warning code(s): ${undocumentedCodes.join(', ')}`);
+            }
+            const androidPattern = /\bandroid\b|gecko_android/iu;
+            const androidMatched = lintWarnings.filter(w =>
+                androidPattern.test(String(w.code ?? ''))
+                || androidPattern.test(String(w.message ?? ''))
+                || androidPattern.test(String(w.description ?? '')));
+            amoLint = {
+                reportPath: resolvedReportPath,
+                valid: true,
+                errors: lintErrors.length,
+                warnings: lintWarnings.length,
+                androidWarnings: {
+                    count: androidMatched.length,
+                    codes: [...new Set(androidMatched.map(w => String(w.code ?? 'UNKNOWN')))].sort(),
+                },
+                undocumentedWarningCodes: undocumentedCodes,
+            };
         }
-        const documentedCodes = new Set(disclosures.firefoxAmoDocumentedWarnings.flatMap(item => item.codes));
-        const undocumentedCodes = [...new Set(lintWarnings.map(w => String(w.code ?? 'UNKNOWN')).filter(code => !documentedCodes.has(code)))].sort();
-        const androidPattern = /\bandroid\b|gecko_android/iu;
-        const androidMatched = lintWarnings.filter(w =>
-            androidPattern.test(String(w.code ?? ''))
-            || androidPattern.test(String(w.message ?? ''))
-            || androidPattern.test(String(w.description ?? '')));
-        amoLint = {
-            reportPath: path.resolve(amoLintReportPath),
-            errors: lintErrors.length,
-            warnings: lintWarnings.length,
-            androidWarnings: {
-                count: androidMatched.length,
-                codes: [...new Set(androidMatched.map(w => String(w.code ?? 'UNKNOWN')))].sort(),
-            },
-            undocumentedWarningCodes: undocumentedCodes,
-        };
     }
 
     return {
@@ -360,7 +392,7 @@ async function preflightFirefoxAmo(root, buildDir, matrix, disclosures, amoLintR
     };
 }
 
-async function preflightSafari(root, buildDir, matrix, disclosures, safariProjectDir) {
+async function preflightSafari(root, buildDir, matrix, disclosures, safariProjectDir, productVersion) {
     const errors = [];
     verifyPrivacyDocsExist(root, disclosures, errors);
     let buildSummary = null;
@@ -370,6 +402,9 @@ async function preflightSafari(root, buildDir, matrix, disclosures, safariProjec
         errors.push(`verifySafariBuild failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     const manifest = await readJson(path.join(buildDir, 'manifest.json'));
+    if (manifest.version !== productVersion) {
+        errors.push(`Safari manifest.version mismatch: expected=${productVersion}, actual=${manifest.version}`);
+    }
     const csp = checkCsp(manifest, errors);
     const localized = await verifyLocalizedMetadata(root, buildDir, manifest);
     errors.push(...localized.errors);
@@ -494,6 +529,7 @@ export async function runStoreReviewPreflight({
         assert(SUPPORTED_STORE_TARGETS.includes(target), `Unsupported store preflight target: ${target}`);
     }
 
+    const pkg = await readJson(path.join(root, 'package.json'));
     const matrix = await readJson(path.join(root, 'scripts/release/ecosystem-compatibility.json'));
     const disclosures = await readJson(path.join(root, 'scripts/release/store-disclosures.json'));
     // Ensure matrix itself has no drift when running against the full repo
@@ -509,13 +545,13 @@ export async function runStoreReviewPreflight({
     for (const target of resolvedTargets) {
         let result;
         if (target === 'chrome') {
-            result = await preflightChrome(root, path.resolve(root, dirs.chrome ?? '.output/chrome-mv3'), matrix, disclosures);
+            result = await preflightChrome(root, path.resolve(root, dirs.chrome ?? '.output/chrome-mv3'), matrix, disclosures, pkg.version);
         } else if (target === 'edge') {
-            result = await preflightEdge(root, path.resolve(root, dirs.edge ?? '.output/edge-mv3'), matrix, disclosures);
+            result = await preflightEdge(root, path.resolve(root, dirs.edge ?? '.output/edge-mv3'), matrix, disclosures, pkg.version);
         } else if (target === 'firefox-amo') {
-            result = await preflightFirefoxAmo(root, path.resolve(root, dirs.firefox ?? '.output/firefox-mv2'), matrix, disclosures, amoLintReport);
+            result = await preflightFirefoxAmo(root, path.resolve(root, dirs.firefox ?? '.output/firefox-mv2'), matrix, disclosures, amoLintReport, pkg.version);
         } else if (target === 'safari') {
-            result = await preflightSafari(root, path.resolve(root, dirs.safari ?? '.output/safari-mv2'), matrix, disclosures, safariProject);
+            result = await preflightSafari(root, path.resolve(root, dirs.safari ?? '.output/safari-mv2'), matrix, disclosures, safariProject, pkg.version);
         } else if (target === 'greasyfork') {
             result = await preflightGreasyFork(
                 root,

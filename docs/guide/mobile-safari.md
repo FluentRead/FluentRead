@@ -9,7 +9,7 @@
 | 使用环境 | 安装方式 | 支持范围 |
 | --- | --- | --- |
 | **Android Edge** | 在浏览器扩展目录搜索安装**流畅阅读** | 可用能力与权限由浏览器版本与管理策略决定 |
-| **Android Firefox** | 扩展管理器或 [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) | 扩展版核心能力，由 Firefox 管理更新（[官方说明](https://support.mozilla.org/en-US/kb/find-and-install-add-ons-firefox-android)） |
+| **Android Firefox** | 扩展管理器或 [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) | 核心网页/划词翻译已做运行时就绪适配；当前清单遵循桌面 140 / Android 142 数据同意边界且保持 `gecko_android` 未声明（`androidManifestDeclared: false`），待真机验收后开放官方 Android 兼容声明（[官方说明](https://support.mozilla.org/en-US/kb/find-and-install-add-ons-firefox-android)） |
 | **Android Via** | [安装独立油猴脚本](/guide/userscript#via-安装与排查) | 核心网页双语与划词翻译 |
 | **iPhone / iPad / Mac Safari Userscripts** | [安装油猴脚本](/guide/userscript#safari-userscripts-安装与排查) | 核心网页与划词翻译（不含扩展视频字幕、图片或圈选） |
 | **Safari 原生扩展（开发预览）** | 见下方源码构建与 Xcode 打包步骤 | 面向 Safari/iOS 26+ 开发预览，尚无商店安装包 |

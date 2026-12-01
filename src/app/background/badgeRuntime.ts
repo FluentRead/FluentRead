@@ -8,6 +8,7 @@ import {TabTranslationStateStore} from './tabTranslationState';
 import {createTabTranslationStateReader} from './tabTranslationQuery';
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
 import {setActionIcon} from '@/src/platform/browser/actionIcon';
+import {readRuntimeUserAgent} from '@/src/platform/browser/capabilities';
 
 interface BadgeActionApi {
     setBadgeText(details: {tabId: number; text: string}): Promise<void> | void;
@@ -28,6 +29,12 @@ const badges = {
 };
 // 与全文段落 loading 的等待时间一致，缓存命中和快速补译不打断已显示的结果。
 const TRANSIENT_BADGE_DELAY_MS = 180;
+
+function isOptionalBadgeStyleUnsupported(error: unknown): boolean {
+    if (/\bAndroid\b/i.test(readRuntimeUserAgent(globalThis))) return true;
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return /\b(?:not supported|not implemented|unsupported)\b/iu.test(message);
+}
 
 export function installBackgroundBadge(tabTranslationStates: TabTranslationStateStore): BackgroundBadgeRuntime {
     const action = (browser.action ?? browser.browserAction) as Partial<BadgeActionApi> | undefined;
@@ -59,20 +66,36 @@ export function installBackgroundBadge(tabTranslationStates: TabTranslationState
                 // 首次写入后旧缓存便不能代表实际角标；中断或失败后回到原状态也必须重画。
                 rendered.delete(tabId);
                 // 每个页面只初始化一次品牌底图；状态切换不先清空，避免原生工具栏重绘闪烁。
+                // 移动端（如 Fenix）可能拒绝可选图标/配色接口，按单步隔离并降级，保证 setBadgeText 正常写入。
                 if (!initializedIcons.has(tabId) && typeof action.setIcon === 'function') {
-                    await setActionIcon(action as {setIcon: NonNullable<BadgeActionApi['setIcon']>}, {tabId, path: iconPaths});
-                    if (versions.get(tabId) !== version) return;
-                    initializedIcons.add(tabId);
+                    try {
+                        await setActionIcon(action as {setIcon: NonNullable<BadgeActionApi['setIcon']>}, {tabId, path: iconPaths});
+                        if (versions.get(tabId) !== version) return;
+                        initializedIcons.add(tabId);
+                    } catch (error) {
+                        if (versions.get(tabId) !== version) return;
+                        if (!isOptionalBadgeStyleUnsupported(error)) throw error;
+                    }
                 }
                 if (status !== 'idle') {
                     const badge = badges[status];
                     if (typeof action.setBadgeBackgroundColor === 'function') {
-                        await action.setBadgeBackgroundColor({tabId, color: badge.color});
-                        if (versions.get(tabId) !== version) return;
+                        try {
+                            await action.setBadgeBackgroundColor({tabId, color: badge.color});
+                            if (versions.get(tabId) !== version) return;
+                        } catch (error) {
+                            if (versions.get(tabId) !== version) return;
+                            if (!isOptionalBadgeStyleUnsupported(error)) throw error;
+                        }
                     }
                     if (typeof action.setBadgeTextColor === 'function') {
-                        await action.setBadgeTextColor({tabId, color: '#ffffff'});
-                        if (versions.get(tabId) !== version) return;
+                        try {
+                            await action.setBadgeTextColor({tabId, color: '#ffffff'});
+                            if (versions.get(tabId) !== version) return;
+                        } catch (error) {
+                            if (versions.get(tabId) !== version) return;
+                            if (!isOptionalBadgeStyleUnsupported(error)) throw error;
+                        }
                     }
                     await setBadgeText({tabId, text: badge.text});
                 } else {

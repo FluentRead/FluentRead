@@ -1150,9 +1150,13 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         Object.assign(f.video, {currentTime: 0.5, paused: false, playbackRate: 1});
         const dispose = f.start();
         await vi.advanceTimersByTimeAsync(100);
-        // 片头静默期（currentTime=0.5s, 第一句在 2s）AI 30s 预取窗口已预热后续句子
-        expect(f.translate).toHaveBeenCalledWith('First long cue.', expect.any(AbortSignal));
-        expect(f.translate).toHaveBeenCalledWith('Second cue at 15s.', expect.any(AbortSignal));
+        // 片头静默期（currentTime=0.5s, 第一句在 2s）AI 30s 预取窗口已预热后续句子，并附带相邻字幕上下文
+        expect(f.translate).toHaveBeenCalledWith('First long cue.', expect.any(AbortSignal), undefined, {
+            subtitleContext: expect.stringContaining('Second cue at 15s.'),
+        });
+        expect(f.translate).toHaveBeenCalledWith('Second cue at 15s.', expect.any(AbortSignal), undefined, {
+            subtitleContext: expect.stringContaining('First long cue.'),
+        });
 
         // 跳到第一句并派发 seeked -> 无需等待 250ms 轮询，立即同步命中缓存
         f.video.currentTime = 3;

@@ -4,7 +4,7 @@
  * 主要内容：串行化后台操作、原子竞争重试、记录版本比较、重复确认幂等、冲突保留及有限持久撤销。
  * 模块边界：只消费纯领域和可注入仓库；不读取网页、不调用 provider、不混入公共翻译缓存。
  */
-import {correctionId, correctionMaterialId, correctionRevision, correctionText, lookupPersonalCorrection, PERSONAL_CORRECTION_LIMIT,
+import {correctionId, correctionMaterialId, correctionRevision, correctionText, lookupPersonalCorrection, lookupPersonalCorrectionBatch, PERSONAL_CORRECTION_LIMIT,
     PERSONAL_CORRECTION_PROJECT_LIMIT, PERSONAL_CORRECTION_UNDO_LIMIT, PersonalCorrectionError, validateCorrectionInput,
     type CorrectionQuery, type PersonalCorrectionInput, type PersonalCorrectionRecord, type PersonalCorrectionSaveResult} from '@/src/core/personal-corrections/public';
 import type {PersonalCorrectionSnapshot, PersonalCorrectionStore} from './store';
@@ -36,6 +36,7 @@ export class PersonalCorrectionService {
         return token;
     }
     async lookup(query: CorrectionQuery) {return lookupPersonalCorrection((await this.store.read()).value.state, query);}
+    async lookupBatch(queries: readonly CorrectionQuery[]) {return lookupPersonalCorrectionBatch((await this.store.read()).value.state, queries);}
     async list() {return (await this.store.read()).value.state;}
     async save(value: PersonalCorrectionInput): Promise<PersonalCorrectionSaveResult> {
         const input = validateCorrectionInput(value);

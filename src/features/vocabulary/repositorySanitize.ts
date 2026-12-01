@@ -4,7 +4,7 @@
  * 主要内容：提供文本控制字符清理、安全时间戳/计数/UUID 工具、视频与网页上下文去重合并、掌握等级与复习间隔计算、词条深拷贝及 upsert 参数预处理。
  * 模块边界：纯数据校验与领域计算模块，不接触 Dexie 数据库事务、扩展消息或前端界面状态。
  */
-import {sanitizeVocabularyVideoSource, sanitizeVocabularyVideoUrl} from './source';
+import {sanitizeVocabularyDocumentSource, sanitizeVocabularyVideoSource, sanitizeVocabularyVideoUrl} from './source';
 import {
   VOCABULARY_ENTRY_MAX_CONTEXTS,
   VOCABULARY_SOURCE_TEXT_MAX,
@@ -187,22 +187,31 @@ export function sanitizeVocabularyContext(
   const sourceUrl = value.video === undefined ? sanitizeVocabularySourceUrl(value.sourceUrl)
     : video ? sanitizeVocabularyVideoUrl(value.sourceUrl, video.platform) : undefined;
   const pageTitle = sanitizeText(value.pageTitle, MAX_PAGE_TITLE_LENGTH) || undefined;
+  const document = sanitizeVocabularyDocumentSource(value.document);
   return {
     text,
     ...(sourceUrl ? {sourceUrl} : {}),
     ...(pageTitle ? {pageTitle} : {}),
     ...(video ? {video} : {}),
+    ...(document ? {document} : {}),
     capturedAt: sanitizeTimestamp(value.capturedAt, now),
   };
 }
 
 function contextIdentity(context: VocabularyContext): string {
   const videoIdentity = context.video ? `\u0000${context.video.platform}:${context.video.startMs}:${context.video.endMs}` : '';
-  return `${normalizeComparableText(context.text, context.video ? MAX_VIDEO_CONTEXT_LENGTH : MAX_CONTEXT_LENGTH)}\u0000${context.sourceUrl ?? ''}${videoIdentity}`;
+  const documentIdentity = context.document
+    ? `\u0000doc:${context.document.fingerprint}:${context.document.page ?? ''}:${context.document.section ?? ''}`
+    : '';
+  return `${normalizeComparableText(context.text, context.video ? MAX_VIDEO_CONTEXT_LENGTH : MAX_CONTEXT_LENGTH)}\u0000${context.sourceUrl ?? ''}${videoIdentity}${documentIdentity}`;
 }
 
 export function cloneContext(context: VocabularyContext): VocabularyContext {
-  return {...context, ...(context.video ? {video: {...context.video}} : {})};
+  return {
+    ...context,
+    ...(context.video ? {video: {...context.video}} : {}),
+    ...(context.document ? {document: {...context.document}} : {}),
+  };
 }
 
 export function mergeVocabularyContexts(

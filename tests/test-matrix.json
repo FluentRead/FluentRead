@@ -624,7 +624,10 @@
       "tests/edgeHardwareProbe.test.ts",
       "tests/smartRoutingBroker.test.ts",
       "tests/smartRoutingConfig.test.ts",
-      "tests/smartRoutingSettingsLifecycle.test.ts"
+      "tests/smartRoutingSettingsLifecycle.test.ts",
+      "tests/readingMemory.test.ts",
+      "tests/reencounterInlineSrs.test.ts",
+      "tests/vocabularyExporters.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

@@ -40,11 +40,25 @@ export const DEFAULT_LEARNING_SYNC_SCOPE: Readonly<LearningSyncScope> = Object.f
     includeReadingMaterials: false,
 });
 
+export interface LearningSyncVocabularyVideo {
+    platform: 'youtube' | 'x' | 'bilibili' | 'web';
+    startMs: number;
+    endMs: number;
+}
+
+export interface LearningSyncVocabularyDocument {
+    fingerprint: string;
+    page?: number;
+    section?: string;
+}
+
 export interface LearningSyncVocabularyContext {
     capturedAt: number;
     text?: string;
     sourceUrl?: string;
     pageTitle?: string;
+    video?: LearningSyncVocabularyVideo;
+    document?: LearningSyncVocabularyDocument;
 }
 
 export interface LearningSyncVocabularyTranslation {
@@ -312,11 +326,41 @@ function validateVocabularyEntry(raw: unknown): LearningSyncVocabularyEntry {
     }
     const contexts: LearningSyncVocabularyContext[] = raw.contexts.map(ctx => {
         if (!isPlainRecord(ctx)) throw new LearningSyncError('单词本上下文条目无效');
+        let video: LearningSyncVocabularyVideo | undefined;
+        if (ctx.video !== undefined) {
+            if (!isPlainRecord(ctx.video)) throw new LearningSyncError('单词本视频上下文无效');
+            const platform = ctx.video.platform;
+            if (platform !== 'youtube' && platform !== 'x' && platform !== 'bilibili' && platform !== 'web') {
+                throw new LearningSyncError('单词本视频平台无效');
+            }
+            const startMs = assertNonNegativeInt(ctx.video.startMs, 'vocabulary.context.video.startMs');
+            const endMs = assertNonNegativeInt(ctx.video.endMs, 'vocabulary.context.video.endMs');
+            if (endMs <= startMs || endMs > 7 * 24 * 60 * 60 * 1_000) {
+                throw new LearningSyncError('单词本视频时间范围无效');
+            }
+            video = {platform, startMs, endMs};
+        }
+        let document: LearningSyncVocabularyDocument | undefined;
+        if (ctx.document !== undefined) {
+            if (!isPlainRecord(ctx.document)) throw new LearningSyncError('单词本文档上下文无效');
+            const fingerprint = assertBoundedString(ctx.document.fingerprint, 'vocabulary.context.document.fingerprint', LEARNING_SYNC_MAX_MATERIAL_FINGERPRINT);
+            let page: number | undefined;
+            if (ctx.document.page !== undefined) {
+                page = assertNonNegativeInt(ctx.document.page, 'vocabulary.context.document.page');
+                if (page < 1 || page > 1_000_000) throw new LearningSyncError('学习同步计数「vocabulary.context.document.page」无效');
+            }
+            const section = ctx.document.section !== undefined
+                ? assertBoundedString(ctx.document.section, 'vocabulary.context.document.section', 240, true)
+                : undefined;
+            document = {fingerprint, ...(page !== undefined ? {page} : {}), ...(section ? {section} : {})};
+        }
         return {
             capturedAt: assertNonNegativeFinite(ctx.capturedAt, 'vocabulary.context.capturedAt'),
             ...(ctx.text !== undefined ? {text: assertBoundedString(ctx.text, 'vocabulary.context.text', 6_000, true)} : {}),
             ...(ctx.sourceUrl !== undefined ? {sourceUrl: assertBoundedString(ctx.sourceUrl, 'vocabulary.context.sourceUrl', 2_048, true)} : {}),
             ...(ctx.pageTitle !== undefined ? {pageTitle: assertBoundedString(ctx.pageTitle, 'vocabulary.context.pageTitle', 200, true)} : {}),
+            ...(video ? {video} : {}),
+            ...(document ? {document} : {}),
         };
     });
     const masteryLevel = raw.masteryLevel;
@@ -510,7 +554,12 @@ export function validateLearningSyncBundle(value: unknown): LearningSyncBundle {
 }
 
 function stripContext(context: LearningSyncVocabularyContext, includeContext: boolean): LearningSyncVocabularyContext {
-    return includeContext ? {...context} : {capturedAt: context.capturedAt};
+    if (!includeContext) return {capturedAt: context.capturedAt};
+    return {
+        ...context,
+        ...(context.video ? {video: {...context.video}} : {}),
+        ...(context.document ? {document: {...context.document}} : {}),
+    };
 }
 
 function mergeVocabularyContexts(
@@ -522,9 +571,14 @@ function mergeVocabularyContexts(
     const byKey = new Map<string, LearningSyncVocabularyContext>();
     const add = (ctx: LearningSyncVocabularyContext, keepDetails: boolean) => {
         const sanitized = stripContext(ctx, keepDetails);
-        const hasDetails = sanitized.text !== undefined || sanitized.sourceUrl !== undefined;
+        const hasDetails = sanitized.text !== undefined || sanitized.sourceUrl !== undefined
+            || sanitized.video !== undefined || sanitized.document !== undefined;
+        const videoKey = sanitized.video ? `\u0000${sanitized.video.platform}:${sanitized.video.startMs}:${sanitized.video.endMs}` : '';
+        const documentKey = sanitized.document
+            ? `\u0000doc:${sanitized.document.fingerprint}:${sanitized.document.page ?? ''}:${sanitized.document.section ?? ''}`
+            : '';
         const key = hasDetails
-            ? `${sanitized.text ?? ''}\u0000${sanitized.sourceUrl ?? ''}`
+            ? `${sanitized.text ?? ''}\u0000${sanitized.sourceUrl ?? ''}${videoKey}${documentKey}`
             : `ts\u0000${sanitized.capturedAt}`;
         const prev = byKey.get(key);
         if (!prev || sanitized.capturedAt >= prev.capturedAt) byKey.set(key, sanitized);

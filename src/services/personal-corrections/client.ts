@@ -14,7 +14,7 @@ export function createPersonalCorrectionsClient(getRuntime: () => PersonalCorrec
     const send = async <T>(action: string, fields: object = {}): Promise<T> => {
         let timer: ReturnType<typeof setTimeout>;
         const response = await new Promise<unknown>((resolve, reject) => {
-            timer = setTimeout(() => reject(new Error(action === 'lookup' ? '个人校订查询超时' : action === 'list' ? '个人校订读取超时' : '结果未确认，请重新打开管理列表核对')), action === 'lookup' ? 1500 : 5000);
+            timer = setTimeout(() => reject(new Error(action === 'lookup' || action === 'lookupBatch' ? '个人校订查询超时' : action === 'list' ? '个人校订读取超时' : '结果未确认，请重新打开管理列表核对')), action === 'lookup' || action === 'lookupBatch' ? 1500 : 5000);
             Promise.resolve().then(() => getRuntime().sendMessage({type: PERSONAL_CORRECTIONS_MESSAGE, action, ...fields})).then(resolve, reject);
         }).finally(() => clearTimeout(timer));
         if (!response || typeof response !== 'object' || (response as {success?: unknown}).success !== true) {
@@ -25,6 +25,7 @@ export function createPersonalCorrectionsClient(getRuntime: () => PersonalCorrec
     };
     return {
         lookup: (query: CorrectionQuery) => send<PersonalCorrectionLookup>('lookup', {query}),
+        lookupBatch: (queries: readonly CorrectionQuery[]) => send<PersonalCorrectionLookup[]>('lookupBatch', {queries}),
         list: () => send<PersonalCorrectionState>('list'),
         save: (input: PersonalCorrectionInput) => send<PersonalCorrectionSaveResult>('save', {input}),
         remove: (id: string, expectedRevision: number) => send<{undoToken: string}>('remove', {id, expectedRevision}),

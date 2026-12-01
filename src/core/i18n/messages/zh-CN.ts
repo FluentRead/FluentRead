@@ -14,6 +14,7 @@ import {aiRequestTimeoutChineseMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceChineseMessages} from './dictionaryWorkspace';
 import {edgeAiChineseMessages} from './edgeAi';
 import {smartRoutingChineseMessages} from './smartRouting';
+import {readingMemoryChineseMessages} from './readingMemory';
 import {modelThinkingChineseMessages} from './modelThinking';
 import {videoSubtitleShortcutChineseMessages} from './videoSubtitleShortcut';
 import {selectionDictionaryChineseMessages} from './selectionDictionary';
@@ -613,6 +614,7 @@ export const zhCNMessages = {
     ...dictionaryWorkspaceChineseMessages,
     ...edgeAiChineseMessages,
     ...smartRoutingChineseMessages,
+    ...readingMemoryChineseMessages,
     ...modelThinkingChineseMessages,
     ...videoSubtitleShortcutChineseMessages,
     ...sectionTranslationRulesChineseMessages,

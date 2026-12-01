@@ -403,4 +403,53 @@ describe('个人校订的网页所有权端口', () => {
         callback(record); expect(deref).not.toHaveBeenCalled();
         controller.abort(); expect(fixture.lookup).not.toHaveBeenCalled();
     });
+
+    it('commits confirmed personal corrections into pageDiscourse on register and refresh when enableAIContext is enabled', async () => {
+        const {preparePageDiscourseContext, resetPageDiscourseContext} = await import('@/src/services/translation/context/pageDiscourse');
+        resetPageDiscourseContext();
+        (fixture.config as {enableAIContext?: boolean}).enableAIContext = true;
+        try {
+            const node = document.querySelector('p')!;
+            const sibling = document.createElement('p');
+            sibling.textContent = 'The team will present tomorrow.';
+            document.body.appendChild(sibling);
+            const content = node.querySelector<HTMLElement>('.fluent-read-bilingual-content')!;
+            const state = {
+                phase: 'translated',
+                mode: 'bilingual',
+                kind: 'content',
+                bilingualContent: content,
+                bilingualReplay: {
+                    sourceLanguage: 'en',
+                    targetLanguage: 'zh',
+                    sources: [query.source],
+                    translations: ['小组已就绪。'],
+                    personalCorrectionId: undefined as string | undefined,
+                },
+            };
+            fixture.states.set(node, state);
+            const langKey = 'en->zh';
+            preparePageDiscourseContext(node, ['Lead sentence.'], langKey);
+            registerPersonalCorrectionResult(node, state as never, {
+                query,
+                recordId: 'pc-1',
+                recordRevision: 1,
+                translation: '小组已就绪。',
+                baseline: ['团队准备好了。'],
+                discourseLanguageKey: langKey,
+            });
+            expect(preparePageDiscourseContext(sibling, ['The team will present tomorrow.'], langKey).context).toContain('小组已就绪。');
+
+            fixture.lookup.mockResolvedValueOnce({
+                exact: {id: 'pc-1', revision: 2, translation: '团队全员就绪。'},
+                suggestions: [],
+                conflicts: [],
+            });
+            await refreshVisiblePersonalCorrections();
+            expect(preparePageDiscourseContext(sibling, ['The team will present tomorrow.'], langKey).context).toContain('团队全员就绪。');
+        } finally {
+            (fixture.config as {enableAIContext?: boolean}).enableAIContext = false;
+            resetPageDiscourseContext();
+        }
+    });
 });

@@ -1347,4 +1347,32 @@ describe('document user actions: confirmation and task consumers', () => {
         await fire(translateButton(), 'click');
         expect(ports.batch.mock.calls.at(-1)![2].targetLanguage).toBe('fr');
     });
+
+    it('emits save-memory and promote-glossary actions from DocumentSegmentEditor when enabled', async () => {
+        const parsed = await parseDocument('terms.txt', 'Transformer');
+        const onSaveMemory = vi.fn();
+        const onPromoteGlossary = vi.fn();
+        const mountRoot = host('div');
+        const app = renderer.createApp({
+            render: () => h(DocumentSegmentEditor, {
+                document: parsed,
+                translations: ['变换器'],
+                disabled: false,
+                canSaveMemory: true,
+                canPromoteGlossary: true,
+                onSaveMemory,
+                onPromoteGlossary,
+            }),
+        });
+        apps.push(app);
+        app.mount(mountRoot);
+        await flush();
+
+        const saveBtn = find(node => node.props['data-testid'] === 'segment-save-memory', mountRoot);
+        const promoteBtn = find(node => node.props['data-testid'] === 'segment-promote-glossary', mountRoot);
+        await fire(saveBtn, 'click');
+        await fire(promoteBtn, 'click');
+        expect(onSaveMemory).toHaveBeenCalledWith(0);
+        expect(onPromoteGlossary).toHaveBeenCalledWith(0);
+    });
 });

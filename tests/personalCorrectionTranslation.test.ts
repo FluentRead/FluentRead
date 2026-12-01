@@ -79,4 +79,17 @@ describe('网页翻译在公共缓存之前精确复用个人记忆', () => {
             .resolves.toMatchObject({translations: ['团队准备好了。']});
         expect(runtime.provider).toHaveBeenCalledOnce();
     });
+
+    it('attaches discourseLanguageKey when enableAIContext is on (with and without compositeConnectionFingerprint)', async () => {
+        runtime.lookup.mockResolvedValue({exact: {id: 'personal-ai', revision: 2, translation: '小组已准备就绪。'}});
+        const p = document.querySelector('p')!;
+        const withFp = await createTranslationRequest(p, 'content', 'bilingual', {
+            ...snapshot, enableAIContext: true, compositeConnectionFingerprint: 'fp-conn-1',
+        });
+        expect(withFp.personalCorrection?.discourseLanguageKey).toContain('fp-conn-1');
+        const withoutFp = await createTranslationRequest(p, 'content', 'bilingual', {
+            ...snapshot, enableAIContext: true,
+        });
+        expect(withoutFp.personalCorrection?.discourseLanguageKey).toBeTruthy();
+    });
 });

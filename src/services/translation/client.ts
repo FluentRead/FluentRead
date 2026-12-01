@@ -502,11 +502,21 @@ export async function translateTextBatch(
   return result;
 }
 
+export interface VideoTranslateContextOptions {
+  subtitleContext?: string;
+  discourseContext?: string;
+}
+
 /**
  * 翻译视频字幕。视频字幕可继承网页默认或独立选择服务，通过 background
- * 统一请求、缓存和错误边界；只发送字幕纯文本，允许 X 原语言独立于网页设置。
+ * 统一请求、缓存和错误边界；只发送字幕纯文本及可选有界相邻字幕/篇章参考，允许 X 原语言独立于网页设置。
  */
-export async function translateVideoText(origin: string, signal?: AbortSignal, sourceLanguage?: string): Promise<string> {
+export async function translateVideoText(
+  origin: string,
+  signal?: AbortSignal,
+  sourceLanguage?: string,
+  contextOptions?: VideoTranslateContextOptions,
+): Promise<string> {
   if (signal?.aborted) throw createAbortError();
   if (!origin || !/\S/u.test(origin)) return origin || '';
   const glossary = captureTranslationGlossaryOptions({
@@ -527,6 +537,8 @@ export async function translateVideoText(origin: string, signal?: AbortSignal, s
   const pageContext = await resolvePageContext(undefined, service, model, undefined, signal);
   throwIfAborted(signal);
   const retryPolicy = getTranslationRetryPolicy({}, service);
+  const subtitleContext = contextOptions?.subtitleContext?.trim().slice(0, SUBTITLE_CONTEXT_LIMIT);
+  const discourseContext = contextOptions?.discourseContext?.trim().slice(0, 2400);
   const result = await requestWithRetry({
     ...glossary,
     context: `视频字幕：${typeof document === 'undefined' ? '' : document.title}`,
@@ -539,6 +551,8 @@ export async function translateVideoText(origin: string, signal?: AbortSignal, s
     thinkingOverride: thinking,
     sourceLanguage: languages.sourceLanguage,
     targetLanguage: languages.targetLanguage,
+    ...(subtitleContext ? {subtitleContext} : {}),
+    ...(discourseContext ? {discourseContext} : {}),
   }, timeout, {signal}, retryPolicy, unwrapTranslationResponse<string>, true);
   // 视频字幕是高频短文本；成功后才记账，并合并为低频写入。
   scheduleVideoCountSave();

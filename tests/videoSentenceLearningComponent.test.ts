@@ -23,6 +23,7 @@ vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string) => key, tra
 vi.mock('@/src/services/config/store', () => ({
   get config() {return config;}, configReady: Promise.resolve(),
   subscribeConfig: (fn: () => void) => {subscription = fn; fn(); return unsubscribe;},
+  requestConfigPatch: (patch: unknown, send: (message: unknown) => Promise<unknown>) => send({type: 'updateConfig', patch}),
 }));
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: (...args: unknown[]) => sendRuntimeMessage(...args)}));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {extensionDom: true}}));
@@ -955,11 +956,11 @@ it('HTML empty captions and queued transcript following remain safe when the pan
   video.currentTime = 2; video.dispatchEvent(new Event('timeupdate')); await vue.nextTick(); close(); await flush();
 });
 
-it('HTML sentence saving retains its web source without claiming a platform-specific deep link', async () => {
+it('HTML sentence saving retains its web source and preserves web video timestamps', async () => {
   props.platform = 'html'; props.sourceUrl = 'https://podcast.example/episode'; await mount();
   await state.save();
   const input = sendRuntimeMessage.mock.calls.find(([message]) => message.action === 'upsert')![0].input;
-  expect(input.context).toMatchObject({sourceUrl: 'https://podcast.example/episode'}); expect(input.context.video).toBeUndefined();
+  expect(input.context).toMatchObject({sourceUrl: 'https://podcast.example/episode', video: {platform: 'web', startMs: 0, endMs: 1000}});
 });
 
 describe('学习面板韧性、快捷键与共享读音会话', () => {
@@ -1194,5 +1195,254 @@ describe('学习面板韧性、快捷键与共享读音会话', () => {
     expect(callbacks).toHaveLength(1);
     close();
     expect(cancel).toHaveBeenCalledWith(2);
+  });
+
+  it('显示已收藏词汇命中徽章、支持跨页刷新，并支持保存阅读记忆、提升术语库与 Bilibili 时间戳保留', async () => {
+    const onMessageListeners: Array<(msg: unknown) => void> = [];
+    const browserMock = (await import('webextension-polyfill')).default as unknown as {
+      runtime: {
+        sendMessage: Mock;
+        onMessage?: {addListener: Mock; removeListener: Mock};
+      };
+    };
+    browserMock.runtime.onMessage = {
+      addListener: vi.fn((fn: (msg: unknown) => void) => {onMessageListeners.push(fn);}),
+      removeListener: vi.fn((fn: (msg: unknown) => void) => {
+        const idx = onMessageListeners.indexOf(fn);
+        if (idx >= 0) onMessageListeners.splice(idx, 1);
+      }),
+    };
+    vi.stubGlobal('browser', browserMock);
+    config.vocabularyReencounterEnabled = true;
+    config.personalCorrectionsEnabled = true;
+    props.platform = 'bilibili';
+    props.sourceUrl = 'https://www.bilibili.com/video/BV1xx411c7mD?p=2';
+    props.title = 'Transformer Lecture';
+    props.sourceLanguage = 'en';
+    props.cues = [{text: 'Attention makes attention ubiquitous.', startMs: 12_000, durationMs: 3_000}];
+
+    const savedTerms = [
+      {id: 'v-att', term: 'attention', sourceLanguage: 'en', reference: '注意力', savedSentence: '', savedTitle: '', due: true, masteryLevel: 1},
+      {id: 'v-ubi', term: 'ubiquitous', sourceLanguage: 'en', reference: '无处不在的', savedSentence: '', savedTitle: '', due: false, masteryLevel: 4},
+    ];
+    let pcListPayload: unknown = {
+      version: 1,
+      revision: 1,
+      entries: [],
+      projects: [],
+      memberships: [],
+    };
+    let pcSaveShouldFail: unknown = null;
+    sendRuntimeMessage.mockImplementation(async (raw: unknown) => {
+      const msg = raw as {type?: string; action?: string};
+      if (msg.action === 'reencounterList') return {success: true, data: savedTerms};
+      if (msg.action === 'upsert') return {success: true, data: {id: 'saved-bili'}};
+      return {success: true, data: {}};
+    });
+    materialTransport.sendMessage.mockImplementation(async (raw: unknown) => {
+      const msg = raw as {type?: string; action?: string};
+      if (msg.type === 'fluentReadPersonalCorrections' && msg.action === 'list') {
+        return {success: true, data: pcListPayload};
+      }
+      if (msg.type === 'fluentReadPersonalCorrections' && msg.action === 'save') {
+        if (pcSaveShouldFail) throw pcSaveShouldFail;
+        return {success: true, data: {record: {id: 'r1'}, undoToken: 'u1'}};
+      }
+      if (msg.action === 'generation') return {success: true, data: 7};
+      return {success: true, data: {id: 'video-material'}};
+    });
+
+    const host = await mountRendered();
+    await flush();
+
+    // 1. Saved vocabulary badges rendered with deduplication and due highlight
+    const badges = host.querySelectorAll('[data-saved-term-id]');
+    expect(badges).toHaveLength(2);
+    expect(badges[0].classList.contains('is-due')).toBe(true);
+    expect(badges[1].classList.contains('is-due')).toBe(false);
+
+    // MEDIUM #9: toggling config.personalCorrectionsEnabled and config.vocabularyReencounterEnabled via subscribeConfig reacts immediately
+    config.personalCorrectionsEnabled = false;
+    config.vocabularyReencounterEnabled = false;
+    subscription();
+    await flush();
+    expect(host.querySelector('[data-learning-saved-terms]')).toBeNull();
+    config.personalCorrectionsEnabled = true;
+    config.vocabularyReencounterEnabled = true;
+    subscription();
+    await flush();
+    expect(host.querySelectorAll('[data-saved-term-id]')).toHaveLength(2);
+
+    // 2. Bilibili capture preserves bilibili platform & timestamps
+    await state.save();
+    const biliUpsert = sendRuntimeMessage.mock.calls.find(([msg]) => (msg as {action?: string}).action === 'upsert')![0] as {input: {context: {video: unknown}}};
+    expect(biliUpsert.input.context.video).toEqual({platform: 'bilibili', startMs: 12_000, endMs: 15_000});
+
+    // 3. Save edited translation to Reading Memory (material scope first, then project scope)
+    state.translation = '注意力机制无处不在。';
+    await flush();
+    const saveMemBtn = host.querySelector<HTMLButtonElement>('[data-learning-action="save-memory"]')!;
+    expect(saveMemBtn).not.toBeNull();
+    saveMemBtn.dispatchEvent(new document.defaultView!.Event('click', {bubbles: true}));
+    for (let i = 0; i < 8; i += 1) await flush();
+    expect(state.notice).toBe('readingMemory.savedToMemory');
+
+    // Project scope membership path + empty title fallback
+    const {canonicalVideoIdentityFromUrl, createVideoMaterialId} = await import('@/src/core/personal-corrections/public');
+    const vid = createVideoMaterialId(canonicalVideoIdentityFromUrl(props.sourceUrl)!);
+    pcListPayload = {
+      version: 1,
+      revision: 2,
+      entries: [],
+      projects: [{id: 'proj-1', label: 'DL Course'}],
+      memberships: [{materialId: vid, projectId: 'proj-1'}],
+    };
+    await state.saveTranslationToMemory();
+    expect(state.notice).toBe('readingMemory.savedToMemory');
+
+    // Error & non-Error on saveTranslationToMemory
+    pcSaveShouldFail = new Error('save memory boom');
+    await state.saveTranslationToMemory();
+    expect(state.error).toBe('save memory boom');
+    pcSaveShouldFail = 'raw-mem-fail';
+    await state.saveTranslationToMemory();
+    expect(state.error).toBe('readingMemory.saveMemoryFailed');
+    pcSaveShouldFail = null;
+
+    // 4. Promote short term to Glossary (success, plan.ok === false, Error, non-Error, empty sourceLanguage fallback)
+    props.cues = [{text: 'Attention', startMs: 12_000, durationMs: 3_000}];
+    await flush();
+    state.translation = '注意力';
+    await flush();
+    const promoteBtn = host.querySelector<HTMLButtonElement>('[data-learning-action="promote-glossary"]')!;
+    expect(promoteBtn).not.toBeNull();
+    promoteBtn.dispatchEvent(new document.defaultView!.Event('click', {bubbles: true}));
+    for (let i = 0; i < 8; i += 1) await flush();
+    expect(state.notice).toBe('readingMemory.promotedToGlossary');
+
+    // Trigger plan.ok === false by filling glossary libraries limit
+    const origLibs = config.glossaryLibraries;
+    config.glossaryLibraries = Array.from({length: 50}, (_, i) => ({
+      id: `lib-${i}`, name: `Lib ${i}`, enabled: false, sourceLanguage: 'ja', targetLanguage: 'fr', domains: ['other.com'], entries: [],
+    }));
+    props.sourceLanguage = '';
+    await state.promoteTranslationToGlossary();
+    expect(state.error).toBe('readingMemory.promoteFailed');
+    config.glossaryLibraries = origLibs;
+
+    // Promote throws Error & non-Error via sendRuntimeMessage rejection
+    sendRuntimeMessage.mockRejectedValueOnce(new Error('patch boom'));
+    await state.promoteTranslationToGlossary();
+    expect(state.error).toBe('patch boom');
+    sendRuntimeMessage.mockRejectedValueOnce('raw-promote-fail');
+    await state.promoteTranslationToGlossary();
+    expect(state.error).toBe('readingMemory.promoteFailed');
+
+    // 5. Vocabulary changed broadcast reloads terms (including non-matching message, failure response, and thrown rejection)
+    expect(onMessageListeners).toHaveLength(1);
+    onMessageListeners[0]({type: 'unrelated'});
+    sendRuntimeMessage.mockResolvedValueOnce({success: false});
+    onMessageListeners[0]({type: 'fluentReadVocabularyBookChanged'});
+    await flush();
+    expect(host.querySelector('[data-learning-saved-terms]')).toBeNull();
+
+    sendRuntimeMessage.mockRejectedValueOnce(new Error('list err'));
+    onMessageListeners[0]({type: 'fluentReadVocabularyBookChanged'});
+    await flush();
+    expect(state.matchedSavedTerms).toEqual([]);
+
+    // 6. Unmount while async loadSavedTerms / saveTranslationToMemory / promoteTranslationToGlossary are in-flight
+    const pendingList = deferred<unknown>();
+    sendRuntimeMessage.mockReturnValueOnce(pendingList.promise);
+    onMessageListeners[0]({type: 'fluentReadVocabularyBookChanged'});
+    const pendingSaveList = deferred<unknown>();
+    materialTransport.sendMessage.mockReturnValueOnce(pendingSaveList.promise);
+    const savingMem = state.saveTranslationToMemory();
+    close();
+    pendingList.resolve({success: true, data: savedTerms});
+    pendingSaveList.resolve({success: true, data: pcListPayload});
+    await savingMem;
+    await flush();
+    // Guard when already unmounted (!active)
+    await state.saveTranslationToMemory();
+    await state.promoteTranslationToGlossary();
+
+    // Unmount during promoteTranslationToGlossary resolve & reject + listener add/remove throws
+    browserMock.runtime.onMessage = {
+      addListener: vi.fn(() => {throw new Error('revoked');}),
+      removeListener: vi.fn(() => {throw new Error('revoked');}),
+    };
+    props.title = '';
+    props.sourceUrl = '';
+    vi.stubGlobal('location', {href: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'});
+    await mountRendered();
+    state.translation = '注意力';
+    await flush();
+    const pendingPatch = deferred<unknown>();
+    sendRuntimeMessage.mockReturnValueOnce(pendingPatch.promise);
+    const prom1 = state.promoteTranslationToGlossary();
+    close();
+    pendingPatch.resolve({success: true});
+    await prom1;
+
+    await mountRendered();
+    state.translation = '注意力';
+    await flush();
+    const pendingPatchErr = deferred<unknown>();
+    sendRuntimeMessage.mockReturnValueOnce(pendingPatchErr.promise);
+    const prom2 = state.promoteTranslationToGlossary();
+    close();
+    pendingPatchErr.reject(new Error('late err'));
+    await prom2;
+
+    // Material scope with empty title & empty sourceLanguage, plus unmount while personalCorrections.save is pending (resolve & reject)
+    props.title = '';
+    props.sourceLanguage = '';
+    props.sourceUrl = 'https://www.bilibili.com/video/BV1xx411c7mD?p=2';
+    pcListPayload = {version: 1, revision: 1, entries: [], projects: [], memberships: []};
+    await mountRendered();
+    state.translation = '空标题译文';
+    await flush();
+    await state.saveTranslationToMemory();
+    expect(state.notice).toBe('readingMemory.savedToMemory');
+
+    let save1Started = false;
+    const pendingSaveResolve = deferred<unknown>();
+    materialTransport.sendMessage.mockImplementationOnce(async () => ({success: true, data: pcListPayload}))
+      .mockImplementationOnce(() => {save1Started = true; return pendingSaveResolve.promise;});
+    const saveUnmounted1 = state.saveTranslationToMemory();
+    while (!save1Started) await Promise.resolve();
+    close();
+    pendingSaveResolve.resolve({success: true, data: {record: {id: 'r2'}, undoToken: 'u2'}});
+    await saveUnmounted1;
+
+    await mountRendered();
+    state.translation = '空标题译文2';
+    await flush();
+    let save2Started = false;
+    const pendingSaveReject = deferred<unknown>();
+    materialTransport.sendMessage.mockImplementationOnce(async () => ({success: true, data: pcListPayload}))
+      .mockImplementationOnce(() => {save2Started = true; return pendingSaveReject.promise;});
+    const saveUnmounted2 = state.saveTranslationToMemory();
+    while (!save2Started) await Promise.resolve();
+    close();
+    pendingSaveReject.reject(new Error('late save fail'));
+    await saveUnmounted2;
+
+    // Unmount while loadSavedTerms rejects (covers line 233 false branch) & userscript env branch (line 242)
+    const pendingListReject = deferred<unknown>();
+    sendRuntimeMessage.mockReturnValueOnce(pendingListReject.promise);
+    await mountRendered();
+    close();
+    pendingListReject.reject(new Error('late list fail'));
+    await flush();
+
+    vi.stubEnv('BROWSER', 'userscript');
+    await mountRendered();
+    close();
+    vi.unstubAllEnvs();
+
+    delete browserMock.runtime.onMessage;
+    vi.unstubAllGlobals();
   });
 });

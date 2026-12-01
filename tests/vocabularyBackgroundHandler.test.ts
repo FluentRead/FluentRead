@@ -189,7 +189,7 @@ describe('vocabulary background message handlers', () => {
         repository.list.mockResolvedValue([entry] as never); repository.get.mockResolvedValue(entry as never);
         const handler = createVocabularyBookHandler(dependencies);
         const result = await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'reencounterList'}, {});
-        expect(result).toEqual({success: true, data: [{id: 'art', term: 'art', sourceLanguage: 'en', reference: '', savedSentence: '', savedTitle: ''}]});
+        expect(result).toEqual({success: true, data: [{id: 'art', term: 'art', sourceLanguage: 'en', reference: '', savedSentence: '', savedTitle: '', status: 'new', masteryLevel: 0, nextReviewAt: null, due: false}]});
         expect(repository.get).not.toHaveBeenCalled();
         expect(await handler.handle({type: VOCABULARY_BOOK_MESSAGE, action: 'reencounterGet', entryId: 'art'}, {})).toMatchObject({success: true, data: {savedSentence: 'Art matters.', reference: '艺术'}});
         expect(repository.review).not.toHaveBeenCalled(); expect(dependencies.broadcastChanged).not.toHaveBeenCalled(); expect(entry.reviewCount).toBe(7);

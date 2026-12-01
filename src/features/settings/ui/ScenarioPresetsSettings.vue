@@ -163,7 +163,7 @@ const selectedIds = ref<ScenarioPresetId[]>([]);
 const applying = ref(false);
 const undoPatch = ref<Partial<Config> | null>(null);
 
-watch(context.revision, () => {
+watch(() => props.config, () => {
     undoPatch.value = null;
 });
 
@@ -178,8 +178,12 @@ const satisfiedMap = computed<Record<ScenarioPresetId, boolean>>(() => ({
 }));
 
 function cloneConfigValue(value: unknown): unknown {
-    if (Array.isArray(value)) return [...value];
-    if (value && typeof value === 'object') return {...(value as Record<string, unknown>)};
+    if (Array.isArray(value)) return value.map(cloneConfigValue);
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(
+            Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, cloneConfigValue(v)]),
+        );
+    }
     return value;
 }
 
@@ -187,7 +191,9 @@ function captureRollbackPatch(changedKeys: readonly string[]): Partial<Config> {
     const rollback: Record<string, unknown> = {};
     const record = props.config as unknown as Record<string, unknown>;
     for (const key of changedKeys) {
-        rollback[key] = cloneConfigValue(record[key]);
+        if (record[key] !== undefined) {
+            rollback[key] = cloneConfigValue(record[key]);
+        }
     }
     return rollback as Partial<Config>;
 }

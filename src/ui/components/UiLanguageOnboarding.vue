@@ -202,7 +202,7 @@ function queueOnboardingFocus(
   const current = capture(), before = document.activeElement, sequence = ++focusSequence;
   if (before !== document.body && !onboardingRoot.value?.contains(before)) return;
   void nextTick(() => {
-    if (!current() || sequence !== focusSequence
+    if (!current() || !isActive() || sequence !== focusSequence
       || (document.activeElement !== before && document.activeElement !== document.body)) return;
     const target = getTarget();
     if (!target?.isConnected) return;
@@ -334,9 +334,9 @@ watch(() => [context.active.value, step.value] as const, ([active, currentStep])
   padding: 16px;
 }
 .onboarding-scenario-form {
-  display: flex;
+  display: var(--fluentread-onboarding-layout, flex);
   flex-direction: column;
-  max-height: var(--fluentread-onboarding-height, min(580px, 100dvh));
+  max-height: var(--fluentread-onboarding-height, 560px);
 }
 .onboarding-form > :not(.onboarding-language-options),
 .onboarding-scenario-form > :not(.onboarding-scenario-options) {

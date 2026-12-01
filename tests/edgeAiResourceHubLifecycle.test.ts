@@ -699,6 +699,159 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
             await vi.advanceTimersByTimeAsync(3600);
             await settle();
             expect(sendMessageMock.mock.calls.length).toBe(countAfterIdle);
+
+            // Stale silent poll vs user cancel race: in-flight poll response is discarded after cancel bumps snapshotEpoch
+            const singleTransferSnap = sampleSnapshot({
+                items: [{
+                    id: 'local-asr:small',
+                    engine: 'local-asr',
+                    modelId: 'small',
+                    label: 'Whisper Small',
+                    phase: 'downloading',
+                    downloaded: false,
+                    downloadedBytes: 25_000_000,
+                    totalBytes: 250_000_000,
+                    canPause: true,
+                    canCancel: true,
+                    canRemove: true,
+                }],
+            });
+            const pausedSnap = sampleSnapshot({
+                items: [{
+                    id: 'local-asr:small',
+                    engine: 'local-asr',
+                    modelId: 'small',
+                    label: 'Whisper Small',
+                    phase: 'paused',
+                    downloaded: false,
+                    downloadedBytes: 25_000_000,
+                    totalBytes: 250_000_000,
+                    canPause: true,
+                    canCancel: true,
+                    canRemove: true,
+                }],
+            });
+            const idleWithPauseSnap = sampleSnapshot({
+                items: [{
+                    id: 'local-asr:small',
+                    engine: 'local-asr',
+                    modelId: 'small',
+                    label: 'Whisper Small',
+                    phase: 'idle',
+                    downloaded: false,
+                    downloadedBytes: 0,
+                    totalBytes: 250_000_000,
+                    canPause: true,
+                    canCancel: true,
+                    canRemove: true,
+                }, {
+                    id: 'local-ocr:ocr',
+                    engine: 'local-ocr',
+                    modelId: 'ocr',
+                    label: 'PaddleOCR v6',
+                    phase: 'removing',
+                    downloaded: true,
+                    downloadedBytes: 31_000_000,
+                    totalBytes: 31_000_000,
+                    canPause: false,
+                    canCancel: false,
+                    canRemove: true,
+                }],
+            });
+            sendMessageMock.mockResolvedValueOnce({success: true, snapshot: singleTransferSnap});
+            clickTestId('edge-hub-refresh');
+            await settle();
+            let resolveStaleRacePoll!: (value: unknown) => void;
+            sendMessageMock.mockImplementationOnce(() => new Promise(resolve => { resolveStaleRacePoll = resolve; }));
+            await vi.advanceTimersByTimeAsync(1200);
+            await settle();
+            // User cancels while silent poll is in flight (also exercises pollInFlight guard when hasActiveTransfers changes)
+            sendMessageMock.mockResolvedValueOnce({success: true, snapshot: idleWithPauseSnap});
+            clickAction('cancel:local-asr:small');
+            await settle();
+            expect(root.querySelector('[data-model-row="local-asr:small"] [data-phase]')?.getAttribute('data-phase')).toBe('idle');
+            // Stale poll settles with old downloading snapshot -> must be discarded!
+            resolveStaleRacePoll({success: true, snapshot: singleTransferSnap});
+            await settle();
+            expect(root.querySelector('[data-model-row="local-asr:small"] [data-phase]')?.getAttribute('data-phase')).toBe('idle');
+            // phase === 'removing' item is excluded from idleRemovableCount and has Remove button disabled
+            expect(root.querySelector('[data-testid="edge-clear-idle"]')?.hasAttribute('disabled')).toBe(true);
+            expect(root.querySelector('[data-action="remove:local-ocr:ocr"]')?.hasAttribute('disabled')).toBe(true);
+
+            // Rapid Download (seq 1) -> Cancel -> Download (seq 2): stale seq 1 settlement must not disturb seq 2
+            let resolveSeq1!: (value: unknown) => void;
+            let resolveSeq2!: (value: unknown) => void;
+            sendMessageMock.mockImplementationOnce(() => new Promise(resolve => { resolveSeq1 = resolve; }));
+            clickAction('prepare:local-asr:small');
+            await settle();
+            sendMessageMock.mockResolvedValueOnce({success: true, snapshot: idleWithPauseSnap});
+            clickAction('cancel:local-asr:small');
+            await settle();
+            // Cancel immediately cleared preparingIds -> prepare button is back immediately
+            expect(root.querySelector('[data-action="prepare:local-asr:small"]')).not.toBeNull();
+            sendMessageMock.mockImplementationOnce(() => new Promise(resolve => { resolveSeq2 = resolve; }));
+            clickAction('prepare:local-asr:small');
+            await settle();
+            expect(root.querySelector('[data-model-row="local-asr:small"] [data-phase]')?.getAttribute('data-phase')).toBe('downloading');
+            // Old seq 1 settles with failure -> completely ignored (seq 2 stays downloading, no error banner)
+            resolveSeq1({success: false});
+            await settle();
+            expect(root.querySelector('[data-testid="edge-hub-error"]')).toBeNull();
+            expect(root.querySelector('[data-model-row="local-asr:small"] [data-phase]')?.getAttribute('data-phase')).toBe('downloading');
+            // Dirty invalid custom mirror draft is preserved when seq 2 prepare succeeds, while preferenceDirty resets
+            events.get(root.querySelector('[data-testid="edge-custom-mirror-input"]')!)?.onInput?.({target: {value: 'http://bad-draft'}});
+            await settle();
+            resolveSeq2({success: true, snapshot: idleWithPauseSnap});
+            await settle();
+            expect(root.querySelector('[data-testid="edge-custom-mirror-input"]')?.getAttribute('value')).toBe('http://bad-draft');
+            events.get(root.querySelector('[data-testid="edge-custom-mirror-input"]')!)?.onInput?.({target: {value: ''}});
+            await settle();
+
+            // Download -> Pause: pause immediately removes from preparingIds and suppresses aborted prepare error without cancelled text
+            let rejectPausedPrepare!: (reason: unknown) => void;
+            sendMessageMock.mockImplementationOnce(() => new Promise((_res, rej) => { rejectPausedPrepare = rej; }));
+            clickAction('prepare:local-asr:small');
+            await settle();
+            sendMessageMock.mockResolvedValueOnce({success: true, snapshot: pausedSnap});
+            clickAction('pause:local-asr:small');
+            await settle();
+            expect(root.querySelector('[data-model-row="local-asr:small"] [data-phase]')?.getAttribute('data-phase')).toBe('paused');
+            rejectPausedPrepare(new Error('paused abort'));
+            await settle();
+            expect(root.querySelector('[data-testid="edge-hub-error"]')).toBeNull();
+            expect(root.querySelector('[data-testid="edge-hub-status"]')).toBeNull();
+
+            // Pause & remove RPC failures still surface actionFailed
+            sendMessageMock.mockResolvedValueOnce({success: true, snapshot: singleTransferSnap});
+            clickTestId('edge-hub-refresh');
+            await settle();
+            sendMessageMock.mockResolvedValueOnce({success: false});
+            clickAction('pause:local-asr:small');
+            await settle();
+            expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.actionFailed');
+
+            sendMessageMock.mockResolvedValueOnce({success: true, snapshot: idleRemovableSnap});
+            clickTestId('edge-hub-refresh');
+            await settle();
+            sendMessageMock.mockResolvedValueOnce({success: false});
+            clickAction('remove:local-ocr:ocr');
+            await settle();
+            expect(root.querySelector('[data-testid="edge-hub-error"]')?.textContent).toContain('edgeAi.error.actionFailed');
+
+            // Mid-flight clear: Escape & 8s timer do not dismiss confirmingClear while clearing RPC is in flight
+            clickTestId('edge-clear-idle');
+            await settle();
+            let resolveMidFlightClear!: (value: unknown) => void;
+            sendMessageMock.mockImplementationOnce(() => new Promise(resolve => { resolveMidFlightClear = resolve; }));
+            clickTestId('edge-clear-confirm');
+            await settle();
+            events.get(root.querySelector('.edge-clear-controls')!)?.onKeydown?.({key: 'Escape'});
+            await vi.advanceTimersByTimeAsync(9000);
+            await settle();
+            expect(root.querySelector('[data-testid="edge-clear-confirm"]')).not.toBeNull();
+            resolveMidFlightClear({success: true, removed: ['local-ocr:ocr'], skipped: [], snapshot: sampleSnapshot({items: []})});
+            await settle();
+            expect(root.querySelector('[data-testid="edge-clear-confirm"]')).toBeNull();
         } finally {
             vi.useRealTimers();
         }

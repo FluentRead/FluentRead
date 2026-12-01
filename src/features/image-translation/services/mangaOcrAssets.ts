@@ -164,7 +164,7 @@ async function assertMangaStorageBudget(
     signal?: AbortSignal,
 ): Promise<void> {
     assertMangaOcrActive(signal);
-    const estimate = await estimateStorage();
+    const estimate = await estimateStorage().catch(() => undefined);
     assertMangaOcrActive(signal);
     if (!hasSufficientStorage(estimate, requiredBytes)) {
         throw new DOMException('漫画模型存储空间不足', 'QuotaExceededError');

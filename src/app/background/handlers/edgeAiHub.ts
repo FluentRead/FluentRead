@@ -8,6 +8,12 @@
 import {INFORMATION_HIGHLIGHT_MODELS} from '@/src/core/config/informationHighlightModel';
 import {LOCAL_TRANSLATION_MODELS, type LocalTranslationModelId} from '@/src/core/config/localTranslation';
 import {LOCAL_TTS_MODEL, LOCAL_TTS_MODEL_ID} from '@/src/core/config/localTts';
+import {
+    LOCAL_TTS_DOWNLOAD_ID,
+    downloadProgressKey,
+    normalizeDownloadProgress,
+    videoModelDownloadId,
+} from '@/src/core/download/progress';
 import {normalizeEdgeMirrorPreference} from '@/src/core/edge-ai/mirrorPolicy';
 import {
     EDGE_AI_CLEAR_ALL_MESSAGE,
@@ -159,6 +165,14 @@ export function createEdgeAiHubOffscreenAdapters(
     const now = ports.now ?? Date.now;
     const readVideoCache = ports.readVideoCacheState ?? readCachedVideoAiModelState;
     const runProbeMirrors = ports.probeMirrors ?? probeEdgeMirrors;
+    let ttsPreparing = false;
+    const asrPreparing = new Set<string>();
+
+    async function readDownloadProgress(downloadId: string) {
+        const key = downloadProgressKey(downloadId);
+        const stored = await ports.storage.get(key);
+        return normalizeDownloadProgress(stored[key]);
+    }
 
     return {
         now,
@@ -177,6 +191,14 @@ export function createEdgeAiHubOffscreenAdapters(
             return response?.success ? (response.estimate ?? null) : null;
         },
         probeMirrors: (options) => runProbeMirrors(options),
+        async syncMirrorState(state) {
+            await ports.offscreen.send<{success?: boolean}>({
+                type: 'EDGE_AI_SYNC_MIRROR_STATE',
+                preference: state.preference,
+                customMirrorUrl: state.customMirrorUrl,
+                probes: state.probes,
+            }, {timeoutMs: 10_000}).catch(() => undefined);
+        },
         async readMirrorPreference() {
             const stored = await ports.storage.get(EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY);
             return stored[EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY];
@@ -313,15 +335,18 @@ export function createEdgeAiHubOffscreenAdapters(
                     if (!response?.success) return [];
                     const entry = response.models?.[0];
                     const downloaded = Boolean(entry?.downloaded);
-                    const totalBytes = (entry?.downloadSizeMb ?? LOCAL_TTS_MODEL.downloadSizeMb) * 1_000_000;
+                    const defaultTotalBytes = (entry?.downloadSizeMb ?? LOCAL_TTS_MODEL.downloadSizeMb) * 1_000_000;
+                    const progress = !downloaded ? await readDownloadProgress(LOCAL_TTS_DOWNLOAD_ID) : undefined;
+                    const downloading = !downloaded && (ttsPreparing || progress !== undefined);
+                    const totalBytes = progress && progress.total > 0 ? progress.total : defaultTotalBytes;
                     return [{
                         id: `local-tts:${LOCAL_TTS_MODEL_ID}`,
                         engine: 'local-tts',
                         modelId: LOCAL_TTS_MODEL_ID,
                         label: LOCAL_TTS_MODEL.label,
-                        phase: downloaded ? 'ready' : 'idle',
+                        phase: downloading ? 'downloading' : (downloaded ? 'ready' : 'idle'),
                         downloaded,
-                        downloadedBytes: downloaded ? totalBytes : 0,
+                        downloadedBytes: downloaded ? totalBytes : (progress?.loaded ?? 0),
                         totalBytes,
                         canPause: false,
                         canCancel: true,
@@ -329,12 +354,19 @@ export function createEdgeAiHubOffscreenAdapters(
                         sharedCache: true,
                     }];
                 },
-                async prepare() {
-                    const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
-                        type: 'LOCAL_TTS_PREPARE',
-                        keepWarm: false,
-                    }, {timeoutMs: 300_000});
-                    assertOffscreenSuccess(response, '本地 TTS 模型下载失败');
+                async prepare(_modelId, options) {
+                    ttsPreparing = true;
+                    try {
+                        const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
+                            type: 'LOCAL_TTS_PREPARE',
+                            keepWarm: false,
+                            preference: options.preference,
+                            ...(options.customMirrorUrl ? {customMirrorUrl: options.customMirrorUrl} : {}),
+                        }, {timeoutMs: 300_000});
+                        assertOffscreenSuccess(response, '本地 TTS 模型下载失败');
+                    } finally {
+                        ttsPreparing = false;
+                    }
                 },
                 async cancel() {
                     await ports.offscreen.send<{success?: boolean}>({type: 'LOCAL_TTS_CANCEL_PREPARE'}, {timeoutMs: 10_000});
@@ -351,33 +383,42 @@ export function createEdgeAiHubOffscreenAdapters(
                     const stored = await ports.storage.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
                     const cached = await readVideoCache(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]);
                     const readySet = new Set(cached.models);
-                    return VIDEO_LOCAL_TRANSCRIPTION_MODELS.map<EdgeModelInventoryItem>(model => {
+                    return Promise.all(VIDEO_LOCAL_TRANSCRIPTION_MODELS.map(async (model): Promise<EdgeModelInventoryItem> => {
                         const downloaded = readySet.has(model.value);
-                        const totalBytes = getVideoLocalTranscriptionDownloadBytes(model.value);
+                        const defaultTotalBytes = getVideoLocalTranscriptionDownloadBytes(model.value);
+                        const progress = !downloaded ? await readDownloadProgress(videoModelDownloadId(model.value)) : undefined;
+                        const downloading = !downloaded && (asrPreparing.has(model.value) || progress !== undefined);
+                        const totalBytes = progress && progress.total > 0 ? progress.total : defaultTotalBytes;
                         return {
                             id: `local-asr:${model.value}`,
                             engine: 'local-asr',
                             modelId: model.value,
                             label: model.label,
-                            phase: downloaded ? 'ready' : 'idle',
+                            phase: downloading ? 'downloading' : (downloaded ? 'ready' : 'idle'),
                             downloaded,
-                            downloadedBytes: downloaded ? totalBytes : 0,
+                            downloadedBytes: downloaded ? totalBytes : (progress?.loaded ?? 0),
                             totalBytes,
                             canPause: false,
                             canCancel: true,
                             canRemove: true,
                             sharedCache: true,
                         };
-                    });
+                    }));
                 },
                 async prepare(modelId, options) {
-                    const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
-                        type: 'VIDEO_AI_PREPARE',
-                        model: modelId,
-                        keepWarm: false,
-                        preference: options.preference,
-                    }, {timeoutMs: 600_000});
-                    assertOffscreenSuccess(response, '本地语音识别模型下载失败');
+                    asrPreparing.add(modelId);
+                    try {
+                        const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
+                            type: 'VIDEO_AI_PREPARE',
+                            model: modelId,
+                            keepWarm: false,
+                            preference: options.preference,
+                            ...(options.customMirrorUrl ? {customMirrorUrl: options.customMirrorUrl} : {}),
+                        }, {timeoutMs: 600_000});
+                        assertOffscreenSuccess(response, '本地语音识别模型下载失败');
+                    } finally {
+                        asrPreparing.delete(modelId);
+                    }
                 },
                 async cancel(modelId) {
                     await ports.offscreen.send<{success?: boolean}>({

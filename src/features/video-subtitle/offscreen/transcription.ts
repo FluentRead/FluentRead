@@ -56,6 +56,7 @@ interface PendingPrepareJob {
   streamId: string;
   onProgress?: (progress: DownloadProgress) => void;
   preference: ModelSourcePreference;
+  customMirrorUrl?: string;
   abortController: AbortController;
   resolve: (result: LocalVideoTranscriptionPreparation) => void;
   reject: (error: unknown) => void;
@@ -420,9 +421,14 @@ async function prepareLocalVideoTranscriptionModelNow(
   onProgress?: (progress: DownloadProgress) => void,
   preference: ModelSourcePreference = 'auto',
   signal?: AbortSignal,
+  customMirrorUrl?: string,
 ): Promise<LocalVideoTranscriptionPreparation> {
   if (!keepWarm) {
-    await cacheVideoAiQ4ModelFiles(model, onProgress, {preference, signal});
+    await cacheVideoAiQ4ModelFiles(model, onProgress, {
+      preference,
+      signal,
+      ...(customMirrorUrl ? {customMirrorUrl} : {}),
+    });
     return { model, dtype: 'q4' };
   }
   const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS, streamId);
@@ -473,6 +479,7 @@ function drainQueue(): void {
           prepareJob.onProgress,
           prepareJob.preference,
           prepareJob.abortController.signal,
+          prepareJob.customMirrorUrl,
         );
         if (prepareJob.keepWarm && prepareJob.streamId && activeStreamId === prepareJob.streamId
           && pendingTranscription?.request.streamId !== prepareJob.streamId && !firstAudioWarmLease) {
@@ -503,13 +510,18 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
   streamId?: unknown;
   /** 仅预下载（keepWarm 为 false）时回报模型文件的真实字节进度；并发的相同请求共用首个调用者的回调。 */
   onProgress?: (progress: DownloadProgress) => void;
-  /** 只影响这次预下载；任意外部值回退到自动选择，不接收自定义 URL。 */
+  /** 只影响这次预下载；任意外部值回退到自动选择。 */
   preference?: unknown;
+  /** 可选自定义公网 HTTPS 镜像地址，由上游归一化后透传。 */
+  customMirrorUrl?: string;
 }): Promise<LocalVideoTranscriptionPreparation> {
   if (removingModel) return Promise.reject(new Error('正在清除模型，请稍后重试'));
   const normalizedModel = normalizeVideoLocalTranscriptionModel(model);
   const keepWarm = options?.keepWarm === true;
   const preference = options?.preference === 'official' || options?.preference === 'mirror' ? options.preference : 'auto';
+  const customMirrorUrl = typeof options?.customMirrorUrl === 'string' && options.customMirrorUrl.trim()
+    ? options.customMirrorUrl.trim()
+    : undefined;
   const streamId = keepWarm && typeof options?.streamId === 'string' ? options.streamId.trim() : '';
   const requestKey = `${normalizedModel}:${keepWarm ? 'warm' : 'cache'}:${streamId}`;
   const existing = pendingPreparePromises.get(requestKey);
@@ -527,6 +539,7 @@ export function prepareLocalVideoTranscriptionModel(model?: unknown, options?: {
       streamId,
       onProgress: options?.onProgress,
       preference,
+      customMirrorUrl,
       abortController: new AbortController(),
       resolve,
       reject,

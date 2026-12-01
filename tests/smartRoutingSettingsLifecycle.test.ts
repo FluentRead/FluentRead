@@ -54,6 +54,11 @@ afterEach(async () => {
 async function mountSettings(overrides: Partial<Config> = {}): Promise<void> {
     config = vue.reactive(Object.assign(new Config(), {
         service: services.openai,
+        token: {
+            ...new Config().token,
+            [services.openai]: 'sk-openai-test',
+            [services.gemini]: 'sk-gemini-test',
+        },
         model: {
             ...new Config().model,
             [services.openai]: 'gpt-5',
@@ -159,6 +164,21 @@ describe('SmartRoutingSettings Vue lifecycle and live preview', () => {
             .toContain('smartRouting.capabilityUnsupported');
         expect(root.querySelector('[data-tier-effective="complex"]')?.textContent)
             .toContain('smartRouting.capabilityBadge');
+        expect(root.querySelector('[data-testid="smart-routing-fast-warning"]')).toBeNull();
+        expect(root.querySelector('[data-testid="smart-routing-deep-warning"]')).toBeNull();
+
+        // Disabled fastService and unconfigured deepService show explicit inline warnings and fall back to primary in preview
+        config.disabledTranslationServices = [services.microsoft];
+        events.get(deepSelect)?.['onUpdate:modelValue']?.(services.claude);
+        await settle();
+        expect(root.querySelector('[data-testid="smart-routing-fast-warning"]')?.textContent)
+            .toContain('smartRouting.serviceDisabledWarning');
+        expect(root.querySelector('[data-testid="smart-routing-deep-warning"]')?.textContent)
+            .toContain('smartRouting.serviceUnconfiguredWarning');
+        // Restore configured services for remaining checks
+        config.disabledTranslationServices = [];
+        events.get(deepSelect)?.['onUpdate:modelValue']?.(services.gemini);
+        await settle();
 
         // Update tier thinking effort & fallback toggle (including 'on' label and clearing fast/deep services)
         const complexThinking = root.querySelector('[data-tier-thinking="complex"]')!;

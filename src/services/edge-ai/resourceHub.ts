@@ -70,6 +70,11 @@ export interface EdgeResourceHubAdapters {
     readonly getCachedMirrors?: (now: number) => readonly EdgeMirrorProbeResult[];
     readonly readMirrorPreference: () => Promise<unknown>;
     readonly writeMirrorPreference: (preference: EdgeMirrorPreferenceState) => Promise<void>;
+    readonly syncMirrorState?: (state: {
+        readonly preference: EdgeMirrorSourcePreference;
+        readonly customMirrorUrl: string;
+        readonly probes: readonly EdgeMirrorProbeResult[];
+    }) => Promise<void>;
     readonly engines: EdgeResourceHubEngineAdapters;
 }
 
@@ -210,6 +215,11 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
             const mirrors = await adapters.probeMirrors(
                 preferenceState.customMirrorUrl ? {customMirrorUrl: preferenceState.customMirrorUrl} : undefined,
             );
+            await adapters.syncMirrorState?.({
+                preference: preferenceState.preference,
+                customMirrorUrl: preferenceState.customMirrorUrl,
+                probes: mirrors,
+            });
             return buildSnapshot({mirrors, preferenceState});
         },
 
@@ -217,6 +227,13 @@ export function createEdgeAiResourceHub(adapters: EdgeResourceHubAdapters): Edge
             const preferenceState = payload.action === 'prepare'
                 ? await updatePreferences({preference: payload.preference, customMirrorUrl: payload.customMirrorUrl})
                 : await readPreferences();
+            if (payload.action === 'prepare') {
+                await adapters.syncMirrorState?.({
+                    preference: preferenceState.preference,
+                    customMirrorUrl: preferenceState.customMirrorUrl,
+                    probes: readCachedMirrors(now()),
+                });
+            }
 
             if (payload.engine === 'local-translation') {
                 if (payload.action === 'prepare') await adapters.engines.localTranslation.prepare(payload.modelId, preferenceState);

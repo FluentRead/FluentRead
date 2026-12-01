@@ -8,6 +8,7 @@
 import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
 import {
     EDGE_MIRROR_ORIGINS,
+    isPublicMirrorHostname,
     normalizeCustomMirrorUrl,
     recordMirrorProbeResults,
 } from '@/src/core/edge-ai/mirrorPolicy';
@@ -36,13 +37,33 @@ const DEFAULT_PROBE_TARGETS: readonly MirrorProbeTarget[] = [
     {id: 'modelscope', origin: EDGE_MIRROR_ORIGINS.modelscope, probeUrl: `${EDGE_MIRROR_ORIGINS.modelscope}/`},
 ];
 
-async function probeSingleMirror(
+/** 二次校验测速目标 URL 属于公网 HTTPS 主机，形成防 SSRF 纵深防御。 */
+export function isSafeMirrorProbeUrl(url: string): boolean {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'https:' && isPublicMirrorHostname(parsed.hostname);
+    } catch {
+        return false;
+    }
+}
+
+export async function probeSingleMirror(
     target: MirrorProbeTarget,
     timeoutMs: number,
     fetchImpl: typeof fetch,
     now: () => number,
     externalSignal?: AbortSignal,
 ): Promise<EdgeMirrorProbeResult> {
+    if (!isSafeMirrorProbeUrl(target.probeUrl)) {
+        return {
+            id: target.id,
+            origin: target.origin,
+            reachable: false,
+            latencyMs: null,
+            probedAt: now(),
+            error: 'unsafe-mirror-host',
+        };
+    }
     const startedAt = now();
     const controller = new AbortController();
     const onExternalAbort = () => controller.abort();

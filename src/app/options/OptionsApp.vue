@@ -298,11 +298,13 @@ function toggleGroup(index: number): void {
   expandedGroups.value = next
 }
 const selectedPanels = ref<Record<string, string>>({[activeSection.value]: resolveSettingsPanel(initialDestination)})
-const informationHighlightAvailable = import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser !== 'userscript'
-const isAvailableSettingsEntry = (entry: {id: string}) => entry.id !== 'information-highlight' || informationHighlightAvailable
+const extensionOnlyPanelAvailable = import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser !== 'userscript'
+const isAvailableSettingsEntry = (entry: {id: string}) => (entry.id !== 'information-highlight' && entry.id !== 'edge-ai') || extensionOnlyPanelAvailable
 const sectionPanels = computed(() => (settingsPagePanels[activeSection.value] || [])
   .filter(isAvailableSettingsEntry))
-const activePanels = computed(() => SETTINGS_TABBED_SECTION_IDS.has(activeSection.value) ? settingsPagePanels[activeSection.value] : [])
+const activePanels = computed(() => SETTINGS_TABBED_SECTION_IDS.has(activeSection.value)
+  ? settingsPagePanels[activeSection.value].filter(isAvailableSettingsEntry)
+  : [])
 const activePanel = computed(() => resolveSettingsPanel(activeSection.value, selectedPanels.value[activeSection.value]))
 function selectPanel(id: string): void {
   selectSection(activeSection.value, id)

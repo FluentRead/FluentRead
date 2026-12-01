@@ -14,6 +14,12 @@ import {
 import {createEdgeAiRoutes} from '@/src/app/offscreen/routes/edgeAiRoutes';
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import {
+    LOCAL_TTS_DOWNLOAD_ID,
+    downloadProgressKey,
+    videoModelDownloadId,
+} from '@/src/core/download/progress';
+import {parseOffscreenRequest} from '@/src/core/messaging/offscreen';
+import {
     EDGE_AI_CLEAR_ALL_MESSAGE,
     EDGE_AI_DOWNLOAD_ACTION_MESSAGE,
     EDGE_AI_HUB_SNAPSHOT_MESSAGE,
@@ -22,6 +28,7 @@ import {
     type EdgeHardwareCapabilities,
     type EdgeModelInventoryItem,
 } from '@/src/core/edge-ai/types';
+import {removeMangaModelAsset as removeManagedMangaModelAsset} from '@/src/features/image-translation/services/mangaOcr';
 import {
     MANGA_INPAINT_ASSET,
     MANGA_OCR_ASSETS,
@@ -151,6 +158,7 @@ function createHubAdapters(overrides: Partial<EdgeResourceHubAdapters> = {}): Ed
         }]),
         readMirrorPreference: vi.fn(async () => pref),
         writeMirrorPreference: vi.fn(async (next) => { pref = next; }),
+        syncMirrorState: vi.fn(async () => undefined),
         engines: {
             localTranslation: {
                 list: vi.fn(async () => items.localTranslation!),
@@ -418,15 +426,29 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await expect(failingAdapters.engines.informationHighlight.pause('qwen2.5-0.5b')).rejects.toThrow('boom');
         await expect(failingAdapters.engines.informationHighlight.remove('qwen2.5-0.5b')).rejects.toThrow('boom');
 
-        // Missing optional fields & fallback error messages & alternate manga/tts/highlight states
+        // Missing optional fields & fallback error messages & alternate manga/tts/highlight states & active TTS/ASR downloading progress
         vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 200})));
         let mangaStatusToggle = 0;
+        let resolveTtsPrepare!: (value: {success: boolean}) => void;
+        let resolveAsrPrepare!: (value: {success: boolean}) => void;
+        const progressStorage: Record<string, unknown> = {
+            [downloadProgressKey(LOCAL_TTS_DOWNLOAD_ID)]: {loaded: 50_000_000, total: 340_000_000},
+            [downloadProgressKey(videoModelDownloadId('tiny'))]: {loaded: 12_000_000, total: 0},
+            [downloadProgressKey(videoModelDownloadId('base'))]: {loaded: 20_000_000, total: 140_000_000},
+        };
         const sparseAdapters = createEdgeAiHubOffscreenAdapters({
             offscreen: {
                 send: vi.fn(async (msg: Record<string, unknown>) => {
+                    if (msg.type === 'EDGE_AI_SYNC_MIRROR_STATE') throw new Error('offscreen cold');
                     if (msg.type === 'EDGE_AI_ESTIMATE_STORAGE') return {success: true};
                     if (msg.type === 'LOCAL_TRANSLATION_STATUS') return {success: true};
                     if (msg.type === 'LOCAL_TTS_STATUS') return {success: true, models: []};
+                    if (msg.type === 'LOCAL_TTS_PREPARE') {
+                        return new Promise(resolve => { resolveTtsPrepare = resolve; });
+                    }
+                    if (msg.type === 'VIDEO_AI_PREPARE') {
+                        return new Promise(resolve => { resolveAsrPrepare = resolve; });
+                    }
                     if (msg.type === 'INFORMATION_HIGHLIGHT_STATUS_OFFSCREEN') {
                         return {success: true, status: {downloaded: true}};
                     }
@@ -439,9 +461,13 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
                     return {success: false};
                 }) as never,
             },
-            storage: {get: async () => ({}), set: async () => undefined},
+            storage: {
+                get: async (key) => ({[key]: progressStorage[key]}),
+                set: async (value) => { Object.assign(progressStorage, value); },
+            },
             readVideoCacheState: async () => ({models: [], localModels: [], sharedModels: []}),
         });
+        await sparseAdapters.syncMirrorState?.({preference: 'mirror', customMirrorUrl: '', probes: []});
         expect(await sparseAdapters.estimateStorage()).toBeNull();
         expect(await sparseAdapters.probeMirrors({})).toHaveLength(3);
         expect(await sparseAdapters.engines.localTranslation.list()).toBeDefined();
@@ -450,6 +476,21 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         expect(mangaDownloadingInpaint.find(i => i.modelId === 'inpainting')?.phase).toBe('downloading');
         const mangaIdle = await sparseAdapters.engines.localOcr.list();
         expect(mangaIdle.every(i => i.phase === 'idle')).toBe(true);
+        // Active progress from storage + in-flight prepare flags report downloading state
+        const ttsDownloading = await sparseAdapters.engines.localTts.list();
+        expect(ttsDownloading[0]).toMatchObject({phase: 'downloading', downloadedBytes: 50_000_000, totalBytes: 340_000_000});
+        const asrDownloading = await sparseAdapters.engines.localAsr.list();
+        expect(asrDownloading.find(i => i.modelId === 'tiny')).toMatchObject({phase: 'downloading', downloadedBytes: 12_000_000});
+        delete progressStorage[downloadProgressKey(LOCAL_TTS_DOWNLOAD_ID)];
+        delete progressStorage[downloadProgressKey(videoModelDownloadId('tiny'))];
+        const pendingTts = sparseAdapters.engines.localTts.prepare('kokoro-v1.1-zh', {preference: 'mirror', customMirrorUrl: 'https://custom.mirror.example'});
+        const pendingAsr = sparseAdapters.engines.localAsr.prepare('tiny', {preference: 'mirror', customMirrorUrl: 'https://custom.mirror.example'});
+        expect((await sparseAdapters.engines.localTts.list())[0]?.phase).toBe('downloading');
+        expect((await sparseAdapters.engines.localAsr.list()).find(i => i.modelId === 'tiny')?.phase).toBe('downloading');
+        resolveTtsPrepare({success: true});
+        resolveAsrPrepare({success: true});
+        await pendingTts;
+        await pendingAsr;
         const ttsIdle = await sparseAdapters.engines.localTts.list();
         expect(ttsIdle[0]?.phase).toBe('idle');
         const hlReady = await sparseAdapters.engines.informationHighlight.list();
@@ -491,6 +532,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
             cancelLocalTtsPrepare: vi.fn(() => true),
             cancelVideoAiPrepare: vi.fn(() => true),
             removeMangaModelAsset: vi.fn(async () => undefined),
+            syncMirrorState: vi.fn(),
         };
         const routes = createEdgeAiRoutes({
             runtimeId: 'ext-1',
@@ -518,6 +560,37 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         expect(await callRoute('MANGA_REMOVE_MODEL_ASSET', {kind: 'inpainting'})).toMatchObject({success: true});
         expect(await callRoute('MANGA_REMOVE_MODEL_ASSET', {kind: 'invalid'})).toMatchObject({success: false});
         expect(await callRoute('MANGA_REMOVE_MODEL_ASSET', {kind: 123})).toMatchObject({success: false});
+        expect(await callRoute('EDGE_AI_SYNC_MIRROR_STATE', {
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example.com/',
+            probes: [
+                null,
+                {origin: 'https://127.0.0.1', reachable: true, latencyMs: 5, probedAt: 100},
+                {origin: 'https://hf-mirror.com/', reachable: true, latencyMs: 22, probedAt: 1000},
+                {origin: 'https://modelscope.cn', reachable: false, error: 'HTTP_503'},
+            ],
+        })).toMatchObject({success: true});
+        expect(edgeAi.syncMirrorState).toHaveBeenCalledWith({
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example.com',
+            probes: [
+                {id: 'hf-mirror', origin: 'https://hf-mirror.com', reachable: true, latencyMs: 22, probedAt: 1000},
+                expect.objectContaining({id: 'modelscope', origin: 'https://modelscope.cn', reachable: false, latencyMs: null, error: 'HTTP_503'}),
+            ],
+        });
+        expect(await callRoute('EDGE_AI_SYNC_MIRROR_STATE', {probes: 'not-array'})).toMatchObject({success: true});
+
+        // Offscreen prepare schemas accept public HTTPS customMirrorUrl and reject SSRF hosts
+        expect(parseOffscreenRequest('LOCAL_TTS_PREPARE', {preference: 'mirror', customMirrorUrl: 'https://mirror.example.com'})).toMatchObject({
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example.com',
+        });
+        expect(() => parseOffscreenRequest('LOCAL_TTS_PREPARE', {customMirrorUrl: 'https://127.0.0.1'})).toThrow(TypeError);
+        expect(parseOffscreenRequest('VIDEO_AI_PREPARE', {model: 'tiny', preference: 'mirror', customMirrorUrl: 'https://mirror.example.com'})).toMatchObject({
+            model: 'tiny',
+            customMirrorUrl: 'https://mirror.example.com',
+        });
+        expect(() => parseOffscreenRequest('VIDEO_AI_PREPARE', {model: 'tiny', customMirrorUrl: 'https://localhost'})).toThrow(TypeError);
 
         // Missing edgeAi dependency returns disabled error
         const disabledRoutes = createEdgeAiRoutes({
@@ -551,10 +624,22 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         });
         await expect(cacheLocalTtsModelFiles()).rejects.toMatchObject({name: 'QuotaExceededError'});
 
+        // Rejected navigator.storage.estimate() falls back gracefully without unhandled rejection
+        vi.stubGlobal('navigator', {
+            language: 'en-US',
+            storage: {estimate: vi.fn(async () => { throw new Error('estimate denied'); })},
+        });
+        vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('stop-fetch'); }));
+        await expect(cacheLocalTtsModelFiles()).rejects.toThrow();
+        await expect(cacheVideoAiModelFiles('tiny', 'q4')).rejects.toThrow();
+
         vi.stubGlobal('navigator', {language: 'en-US'});
         const preAborted = new AbortController();
         preAborted.abort();
-        await expect(prepareLocalTtsModel(false, undefined, preAborted.signal)).rejects.toMatchObject({name: 'AbortError'});
+        await expect(prepareLocalTtsModel(false, undefined, preAborted.signal, {
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example.com',
+        })).rejects.toMatchObject({name: 'AbortError'});
 
         vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_res, rej) => {
             init?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')));
@@ -639,7 +724,11 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_res, rej) => {
             init?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')));
         })));
-        const videoFirst = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: false});
+        const videoFirst = prepareLocalVideoTranscriptionModel('tiny', {
+            keepWarm: false,
+            preference: 'mirror',
+            customMirrorUrl: 'https://mirror.example.com',
+        });
         const videoKeepWarmQueued = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true});
         const videoQueued = prepareLocalVideoTranscriptionModel('base', {keepWarm: false});
         await Promise.resolve();
@@ -724,5 +813,25 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         });
         await expect(loadMangaInpaintAsset()).rejects.toMatchObject({name: 'QuotaExceededError'});
         await expect(loadMangaOcrAssets()).rejects.toMatchObject({name: 'QuotaExceededError'});
+
+        // Rejected navigator.storage.estimate() falls back gracefully in Manga asset loader too
+        vi.stubGlobal('navigator', {
+            language: 'en-US',
+            storage: {estimate: vi.fn(async () => { throw new Error('estimate failed'); })},
+        });
+        await expect(loadMangaInpaintAsset()).rejects.toThrow();
+
+        // Locked manga removal via mangaOcr.ts disposes runtimes/worker ports and clears per-asset cache safely
+        deletedUrls.length = 0;
+        await removeManagedMangaModelAsset('ocr');
+        expect(deletedUrls).toHaveLength(MANGA_OCR_ASSETS.length);
+        deletedUrls.length = 0;
+        await removeManagedMangaModelAsset('inpainting');
+        expect(deletedUrls).toEqual([MANGA_INPAINT_ASSET.url]);
+        deletedUrls.length = 0;
+        await removeManagedMangaModelAsset('segmentation');
+        expect(deletedUrls).toEqual([MANGA_TEXT_SEGMENTATION_ASSET.url]);
+        await removeManagedMangaModelAsset('all');
+        expect(deleteCache).toHaveBeenCalledWith(MANGA_OCR_CACHE);
     });
 });

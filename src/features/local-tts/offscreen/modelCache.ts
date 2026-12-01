@@ -67,7 +67,7 @@ function assertNotAborted(signal?: AbortSignal): void {
 }
 
 async function assertLocalTtsStorageBudget(): Promise<void> {
-    const estimate = await (typeof navigator === 'undefined' ? undefined : navigator.storage?.estimate?.());
+    const estimate = await (typeof navigator === 'undefined' ? undefined : navigator.storage?.estimate?.().catch(() => undefined));
     if (!hasSufficientStorage(estimate, LOCAL_TTS_MODEL.downloadSizeMb * 1_000_000)) {
         throw new DOMException('本地 TTS 模型存储空间不足', 'QuotaExceededError');
     }

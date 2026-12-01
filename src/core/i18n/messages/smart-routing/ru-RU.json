@@ -28,5 +28,7 @@
   "smartRouting.charsUnit": "симв.",
   "smartRouting.previewTitle": "Предпросмотр классификации",
   "smartRouting.previewPlaceholder": "Введите пример текста, чтобы сразу увидеть оценку сложности, уровень, сервис и рассуждения…",
-  "smartRouting.previewResult": "Уровень {tier} · Оценка {score}/100 · Сервис {service} · Рассуждения {thinking}"
+  "smartRouting.previewResult": "Уровень {tier} · Оценка {score}/100 · Сервис {service} · Рассуждения {thinking}",
+  "smartRouting.serviceDisabledWarning": "Выбранный сервис сейчас отключён и при переводе вернётся к основному сервису.",
+  "smartRouting.serviceUnconfiguredWarning": "Для выбранного сервиса не заданы ключи доступа; при переводе будет использован основной сервис."
 }

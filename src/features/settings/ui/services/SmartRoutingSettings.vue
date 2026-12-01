@@ -40,42 +40,52 @@
           :label="t('smartRouting.fastService')"
           :description="t('smartRouting.fastServiceDescription')"
         >
-          <el-select
-            :model-value="routing.fastService"
-            data-testid="smart-routing-fast-service"
-            :aria-label="t('smartRouting.fastService')"
-            @update:model-value="updateRouting({ fastService: String($event || '') })"
-          >
-            <el-option value="" :label="t('smartRouting.followPrimary')" />
-            <el-option
-              v-for="item in routableServiceOptions"
-              :key="item.value"
-              :value="item.value"
-              :label="item.label"
-              :disabled="item.disabled"
-            />
-          </el-select>
+          <div class="smart-routing-service-field">
+            <el-select
+              :model-value="routing.fastService"
+              data-testid="smart-routing-fast-service"
+              :aria-label="t('smartRouting.fastService')"
+              @update:model-value="updateRouting({ fastService: String($event || '') })"
+            >
+              <el-option value="" :label="t('smartRouting.followPrimary')" />
+              <el-option
+                v-for="item in routableServiceOptions"
+                :key="item.value"
+                :value="item.value"
+                :label="item.label"
+                :disabled="item.disabled"
+              />
+            </el-select>
+            <p v-if="fastServiceWarning" class="smart-routing-warning" role="alert" data-testid="smart-routing-fast-warning">
+              {{ fastServiceWarning }}
+            </p>
+          </div>
         </SettingsItem>
 
         <SettingsItem
           :label="t('smartRouting.deepService')"
           :description="t('smartRouting.deepServiceDescription')"
         >
-          <el-select
-            :model-value="routing.deepService"
-            data-testid="smart-routing-deep-service"
-            :aria-label="t('smartRouting.deepService')"
-            @update:model-value="updateRouting({ deepService: String($event || '') })"
-          >
-            <el-option value="" :label="t('smartRouting.followPrimary')" />
-            <el-option
-              v-for="item in routableServiceOptions"
-              :key="item.value"
-              :value="item.value"
-              :label="item.label"
-              :disabled="item.disabled"
-            />
-          </el-select>
+          <div class="smart-routing-service-field">
+            <el-select
+              :model-value="routing.deepService"
+              data-testid="smart-routing-deep-service"
+              :aria-label="t('smartRouting.deepService')"
+              @update:model-value="updateRouting({ deepService: String($event || '') })"
+            >
+              <el-option value="" :label="t('smartRouting.followPrimary')" />
+              <el-option
+                v-for="item in routableServiceOptions"
+                :key="item.value"
+                :value="item.value"
+                :label="item.label"
+                :disabled="item.disabled"
+              />
+            </el-select>
+            <p v-if="deepServiceWarning" class="smart-routing-warning" role="alert" data-testid="smart-routing-deep-warning">
+              {{ deepServiceWarning }}
+            </p>
+          </div>
         </SettingsItem>
 
         <SettingsItem
@@ -186,6 +196,8 @@ import {resolveConfiguredModel, servicesType} from '@/src/core/config/catalog';
 import {isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
 import type {Config} from '@/src/core/config/model';
 import type {ModelThinkingMode, ModelThinkingPreference} from '@/src/core/config/modelThinking';
+import {isTranslationServiceDisabled} from '@/src/core/config/serviceAvailability';
+import {getMissingCredentialMessage} from '@/src/core/config/validation';
 import {
   MAX_SMART_ROUTING_COMPLEX_MIN_CHARS,
   MAX_SMART_ROUTING_SIMPLE_MAX_CHARS,
@@ -248,10 +260,28 @@ function serviceLabel(serviceId: string): string {
   return props.serviceOptions.find(item => item.value === serviceId)?.label || serviceId;
 }
 
+function getServiceRouteWarning(serviceId: string): string {
+  if (!serviceId) return '';
+  if (isTranslationServiceDisabled(props.config.disabledTranslationServices, serviceId)) {
+    return t('smartRouting.serviceDisabledWarning');
+  }
+  if (getMissingCredentialMessage(serviceId, props.config)) {
+    return t('smartRouting.serviceUnconfiguredWarning');
+  }
+  return '';
+}
+
+const fastServiceWarning = computed(() => getServiceRouteWarning(routing.value.fastService));
+const deepServiceWarning = computed(() => getServiceRouteWarning(routing.value.deepService));
+
 function resolveTierTargetService(tier: SmartRoutingTier): string {
   if (routing.value.mode === 'thinking-only') return props.config.service;
-  if (tier === 'simple' && routing.value.fastService) return routing.value.fastService;
-  if (tier === 'complex' && routing.value.deepService) return routing.value.deepService;
+  const candidate = tier === 'simple'
+    ? routing.value.fastService
+    : tier === 'complex'
+      ? routing.value.deepService
+      : '';
+  if (candidate && !getServiceRouteWarning(candidate)) return candidate;
   return props.config.service;
 }
 
@@ -295,7 +325,7 @@ const previewSummary = computed(() => {
     origin: sampleText.value,
     resolveSelectedModel: (service) => resolveConfiguredModel(props.config.model[service], props.config.customModel[service]),
     isServiceSupported: (service) => servicesType.machine.has(service) || servicesType.isAI(service),
-    getMissingCredentialMessage: () => null,
+    getMissingCredentialMessage: (service, cfg) => getMissingCredentialMessage(service, cfg),
   });
   return t('smartRouting.previewResult', {
     tier: t(`smartRouting.tier.${plan.tier}`),
@@ -337,6 +367,19 @@ function updateComplexMinChars(value: number | undefined): void {
 </script>
 
 <style scoped>
+.smart-routing-service-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fr-space-1);
+}
+.smart-routing-warning {
+  margin: 0;
+  padding: var(--fr-space-1) var(--fr-space-2);
+  border-radius: var(--fr-radius-sm);
+  background: var(--fr-warning-soft);
+  color: var(--fr-warning);
+  font-size: var(--fr-text-xs);
+}
 .smart-routing-matrix,
 .smart-routing-preview {
   display: flex;

@@ -461,9 +461,36 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
         clickTestId('edge-clear-confirm');
         await settle();
         expect(root.querySelector('[data-testid="edge-hub-status"]')?.textContent).toContain('"removed":0');
+
+        // Starting a long-running prepare on canCancel item immediately shows downloading phase and keeps Cancel & Refresh enabled (no deadlock)
+        sendMessageMock.mockResolvedValueOnce({success: true, snapshot: sampleSnapshot()});
+        clickTestId('edge-hub-refresh');
+        await settle();
+        let resolvePrepare!: (value: unknown) => void;
+        sendMessageMock.mockImplementationOnce(() => new Promise(resolve => { resolvePrepare = resolve; }));
+        clickAction('prepare:local-asr:small');
+        await settle();
+        const asrRow = root.querySelector('[data-model-row="local-asr:small"]');
+        expect(asrRow?.querySelector('[data-phase]')?.getAttribute('data-phase')).toBe('downloading');
+        const cancelBtn = root.querySelector('[data-action="cancel:local-asr:small"]');
+        expect(cancelBtn).not.toBeNull();
+        expect(cancelBtn?.hasAttribute('disabled')).toBe(false);
+        expect(root.querySelector('[data-testid="edge-hub-refresh"]')?.hasAttribute('disabled')).toBe(false);
+
+        sendMessageMock.mockResolvedValueOnce({success: true, snapshot: sampleSnapshot()});
+        clickAction('cancel:local-asr:small');
+        await settle();
+        expect(sendMessageMock).toHaveBeenCalledWith(expect.objectContaining({
+            type: EDGE_AI_DOWNLOAD_ACTION_MESSAGE,
+            engine: 'local-asr',
+            modelId: 'small',
+            action: 'cancel',
+        }));
+        resolvePrepare({success: true, snapshot: sampleSnapshot()});
+        await settle();
     });
 
-    it('uses tokens.css variables exclusively with zero hardcoded hex colors in both new settings components', () => {
+    it('uses tokens.css variables exclusively with zero hardcoded hex colors and excludes edge-ai from userscript options nav', () => {
         for (const path of [
             'src/features/settings/ui/EdgeAiResourceHub.vue',
             'src/features/settings/ui/services/SmartRoutingSettings.vue',
@@ -473,5 +500,7 @@ describe('EdgeAiResourceHub Vue lifecycle and token discipline', () => {
             expect(style, path).not.toMatch(/#[0-9a-fA-F]{3,8}\b/u);
             expect(style, path).toContain('var(--fr-');
         }
+        const optionsApp = readFileSync(resolve(process.cwd(), 'src/app/options/OptionsApp.vue'), 'utf8');
+        expect(optionsApp).toContain("entry.id !== 'edge-ai'");
     });
 });

@@ -28,5 +28,7 @@
   "smartRouting.charsUnit": "car.",
   "smartRouting.previewTitle": "Aperçu en direct",
   "smartRouting.previewPlaceholder": "Saisissez un texte d'exemple pour voir le score, le palier, le service cible et l'effort effectif…",
-  "smartRouting.previewResult": "Palier {tier} · Score {score}/100 · Service {service} · Raisonnement {thinking}"
+  "smartRouting.previewResult": "Palier {tier} · Score {score}/100 · Service {service} · Raisonnement {thinking}",
+  "smartRouting.serviceDisabledWarning": "Ce service est désactivé et basculera automatiquement vers le service principal.",
+  "smartRouting.serviceUnconfiguredWarning": "Les identifiants requis de ce service sont manquants ; le service principal sera utilisé par défaut."
 }

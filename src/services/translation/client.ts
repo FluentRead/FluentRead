@@ -94,15 +94,16 @@ function getBaseTranslationTimeout(service: string, batch = false): number {
     : DEFAULT_TRANSLATION_TIMEOUT_MS;
 }
 
-/** 设置秒数属于后台 AI 预算；页面额外等待一秒收取后台超时结果。批量 Chrome 沿用 45 秒，单条允许模型准备；本地模型使用 120 秒推理预算；开启智能分级路由时同时覆盖深度档服务超时；显式 timeout 保留既有总等待语义。 */
+/** 设置秒数属于后台 AI 预算；页面额外等待一秒收取后台超时结果。批量 Chrome 沿用 45 秒，单条允许模型准备；本地模型使用 120 秒推理预算；开启智能分级路由时同时覆盖快速档与深度档服务超时；显式 timeout 保留既有总等待语义。 */
 export function getTranslationTimeout(service: string, explicitTimeout?: number, batch = false): number {
   if (explicitTimeout !== undefined) return explicitTimeout;
-  const primaryTimeout = getBaseTranslationTimeout(service, batch);
+  let timeout = getBaseTranslationTimeout(service, batch);
   const smartRouting = config.smartRouting;
-  if (smartRouting?.enabled && smartRouting.mode !== 'thinking-only' && smartRouting.deepService) {
-    return Math.max(primaryTimeout, getBaseTranslationTimeout(smartRouting.deepService, batch));
+  if (smartRouting?.enabled && smartRouting.mode !== 'thinking-only') {
+    if (smartRouting.fastService) timeout = Math.max(timeout, getBaseTranslationTimeout(smartRouting.fastService, batch));
+    if (smartRouting.deepService) timeout = Math.max(timeout, getBaseTranslationTimeout(smartRouting.deepService, batch));
   }
-  return primaryTimeout;
+  return timeout;
 }
 
 function assertTranslationServiceEnabled(service: string): void {

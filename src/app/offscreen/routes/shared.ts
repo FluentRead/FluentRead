@@ -106,6 +106,11 @@ export interface OffscreenMessageDependencies {
         cancelLocalTtsPrepare(): boolean;
         cancelVideoAiPrepare(model?: string): boolean;
         removeMangaModelAsset(kind: 'ocr' | 'inpainting' | 'segmentation' | 'all'): Promise<void>;
+        syncMirrorState?(state: {
+            preference: import('@/src/core/edge-ai/types').EdgeMirrorSourcePreference;
+            customMirrorUrl: string;
+            probes: readonly import('@/src/core/edge-ai/types').EdgeMirrorProbeResult[];
+        }): void;
     };
 }
 

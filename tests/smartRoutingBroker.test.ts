@@ -318,6 +318,67 @@ describe('smart tiered routing plan, broker integration, fallback, and timeout c
         });
         expect(cachedStd).toBe(stdRes);
         expect(calls.length).toBe(callsBefore);
+
+        // 8. Glossary hits boost complexity even when the primary service does not support glossaries
+        const nonGlossaryPrimary = 'non-glossary-primary';
+        const glossaryBrokerCfg = Object.assign(new Config(), {
+            service: nonGlossaryPrimary,
+            glossaryEnabled: true,
+            glossaryLibraries: [{
+                id: 'lib-1',
+                name: 'Tech',
+                enabled: true,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                domains: [],
+                entries: [
+                    {id: 'e1', source: 'quorum', target: '法定人数', caseSensitive: false},
+                    {id: 'e2', source: 'linearizability', target: '线性一致性', caseSensitive: false},
+                    {id: 'e3', source: 'checkpoint', target: '检查点', caseSensitive: false},
+                ],
+            }],
+            model: {...new Config().model, [services.claude]: 'claude-opus-4-6'},
+            smartRouting: {
+                enabled: true,
+                mode: 'hybrid' as const,
+                fastService: '',
+                deepService: services.claude,
+                thinkingByTier: {simple: 'off' as const, standard: 'low' as const, complex: 'high' as const},
+                fallbackToPrimary: true,
+                simpleMaxChars: 80,
+                complexMinChars: 120,
+            },
+        });
+        const glossaryBroker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => glossaryBrokerCfg,
+            providers: {
+                [nonGlossaryPrimary]: makeProvider(nonGlossaryPrimary),
+                [services.claude]: async (req) => `译(${services.claude}:${String(req.thinkingOverride)}):${String(req.origin)}`,
+            },
+            cache: createMemoryCache(),
+            serviceTypes: {
+                ...servicesType,
+                machine: new Set([...servicesType.machine, nonGlossaryPrimary]),
+            },
+            endpointResolver: {
+                resolveOpenAICompatibleEndpoint: (service) => ({endpoint: `https://api.example/${service}`}),
+                aiSdkTransportProfile: 'ai-sdk-v1',
+            },
+            promptBuilder: {
+                buildPageSummaryPrompt: (text) => `summary:${text}`,
+                buildPageSummarySystemPrompt: () => 'system',
+            },
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: () => ({sourceLanguage: 'en', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel: (selected, custom) => custom || selected || 'default-model',
+            buildTranslationCacheKey: (identity) => JSON.stringify(identity),
+        });
+        const glossaryBoosted = await glossaryBroker.translateWithCache({
+            origin: 'Although quorum guarantees linearizability across every checkpoint; however, failover requires care. Verify state.',
+        });
+        expect(glossaryBoosted).toContain(`译(${services.claude}:high):`);
+        expect(glossaryBoosted).toContain('法定人数');
     });
 
     it('falls back transparently to primary on fast-tier failure and rethrows when fallback is disabled or fails', async () => {
@@ -401,6 +462,22 @@ describe('smart tiered routing plan, broker integration, fallback, and timeout c
         };
         expect(getTranslationTimeout(services.microsoft)).toBe(91_000);
         expect(getTranslationTimeout(services.microsoft, 15_000)).toBe(15_000);
+
+        // Fast-tier localTranslation (120s) also expands client timeout beyond shorter primary (45s)
+        runtimeConfig.smartRouting = {
+            ...runtimeConfig.smartRouting,
+            fastService: services.localTranslation,
+            deepService: '',
+        };
+        expect(getTranslationTimeout(services.microsoft)).toBe(120_000);
+
+        // Empty fastService falls back to deepService timeout cleanly
+        runtimeConfig.smartRouting = {
+            ...runtimeConfig.smartRouting,
+            fastService: '',
+            deepService: services.openai,
+        };
+        expect(getTranslationTimeout(services.microsoft)).toBe(91_000);
 
         sendMessageMock.mockResolvedValueOnce('你好');
         const translated = await translateText('Hello', 'Test Context', {skipLanguageDetection: true});

@@ -74,6 +74,18 @@ describe('translation complexity classifier', () => {
         });
         expect(longPlain.tier).toBe('complex');
         expect(longPlain.reasons).toContain('long-text');
+
+        // Currency amounts and plain dollar-wrapped text must NOT false-positive as LaTeX math notation
+        const currencyProse = classifyTranslationComplexity({
+            origin: 'Costs $10 for kids and $20 for adults, save $5-$10, tag $plain$ and $10 USD + tax$',
+        });
+        expect(currencyProse.reasons).not.toContain('math-notation');
+        expect(currencyProse.tier).toBe('simple');
+
+        const inlineLatex = classifyTranslationComplexity({
+            origin: 'Given $x = 1$ and $y_i + z^2$, verify the bound.',
+        });
+        expect(inlineLatex.reasons).toContain('math-notation');
     });
 
     it('max-pools batches so complex items are never diluted by short neighbors', () => {

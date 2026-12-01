@@ -32,7 +32,10 @@ const SENTENCE_TERMINATOR_RE = /[.!?。！？]+/gu;
 const CLAUSE_PUNCTUATION_RE = /[;:；：()（）—–]/gu;
 const SUBORDINATE_MARKER_RE = /\b(?:although|whereas|however|nevertheless|furthermore|consequently|notwithstanding|provided\s+that|inasmuch)\b|虽然|尽管|然而|因此|不仅|而且|除非/giu;
 const TECHNICAL_CODE_RE = /[`{}[\]]|\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[a-z]+_[a-z0-9_]+\b|--[a-z0-9-]+/gu;
-const MATH_NOTATION_RE = /[∑∏∫√∞≈≠≤≥±∂∇λμσΔΩ]|\\[a-zA-Z]+|\$[^$\n]+\$/gu;
+const MATH_SYMBOL_OR_COMMAND_RE = /[∑∏∫√∞≈≠≤≥±∂∇λμσΔΩ]|\\[a-zA-Z]+/gu;
+const INLINE_DOLLAR_SPAN_RE = /(?<!\\)\$(?!\s)([^$\n]{1,120}?)(?<!\s)\$(?!\d)/gu;
+const INLINE_MATH_SIGNAL_RE = /[\\^_=+\-*/<>]/u;
+const CURRENCY_PROSE_RE = /^\d+(?:[.,]\d+)?\s+[a-z]/iu;
 const ACADEMIC_CITATION_RE = /\[\d+(?:[-,]\s*\d+)*\]|\([A-Z][A-Za-z-]+\s+et\s+al\.?,?\s*\d{4}\)|\b(?:doi:|arXiv:|RFC\s*\d+|Fig\.\s*\d+)\b/giu;
 
 const TIER_RANK: Readonly<Record<SmartRoutingTier, number>> = {
@@ -43,6 +46,17 @@ const TIER_RANK: Readonly<Record<SmartRoutingTier, number>> = {
 
 function countMatches(text: string, pattern: RegExp): number {
     return text.match(pattern)?.length ?? 0;
+}
+
+function countMathNotation(text: string): number {
+    let hits = countMatches(text, MATH_SYMBOL_OR_COMMAND_RE);
+    for (const match of text.matchAll(INLINE_DOLLAR_SPAN_RE)) {
+        const inner = match[1]!;
+        if (INLINE_MATH_SIGNAL_RE.test(inner) && !CURRENCY_PROSE_RE.test(inner)) {
+            hits += 1;
+        }
+    }
+    return hits;
 }
 
 /** 计算经中日韩字符加权（2x）归一化后的有效文本长度，使中英日韩共用同一字符阈值尺度。 */
@@ -117,7 +131,7 @@ function classifySingleText(
         domainScore += 6;
         reasons.push('technical-code');
     }
-    if (countMatches(normalized, MATH_NOTATION_RE) > 0) {
+    if (countMathNotation(normalized) > 0) {
         domainScore += 10;
         reasons.push('math-notation');
     }

@@ -7,6 +7,13 @@
 
 import {describe, expect, it} from 'vitest';
 import {buildConfigDiff} from '@/src/core/config/diff';
+import {
+    buildDriveSyncDiff,
+    driveSyncPayload,
+    parseDriveSyncPayload,
+    projectDriveSyncConfig,
+    toDriveSyncConfig,
+} from '@/src/core/config/driveSync';
 import {Config, normalizeConfig} from '@/src/core/config/model';
 import {
     DEFAULT_SMART_ROUTING_PREFERENCES,
@@ -140,5 +147,32 @@ describe('smart routing config normalization, diff, and snapshot', () => {
         expect(Object.isFrozen(snapshot.smartRouting)).toBe(true);
         expect(Object.isFrozen(snapshot.smartRouting?.thinkingByTier)).toBe(true);
         expect(snapshot.smartRouting?.fastService).toBe('microsoft');
+
+        // DriveSync treats smartRouting as a connection field and validates custom provider references
+        const localDrive = toDriveSyncConfig(defaults);
+        const remoteDrive = toDriveSyncConfig(restored);
+        expect(Object.hasOwn(projectDriveSyncConfig(remoteDrive), 'smartRouting')).toBe(false);
+        const driveDiff = buildDriveSyncDiff(localDrive, localDrive, remoteDrive);
+        const connectionChange = driveDiff.changes.find(change => change.details?.includes('settings.cloud.changed.services'));
+        expect(connectionChange).toBeDefined();
+
+        const danglingFastPayload = driveSyncPayload({
+            ...remoteDrive,
+            smartRouting: {...restored.smartRouting, fastService: 'custom:missing-fast'},
+        }, true);
+        expect(() => parseDriveSyncPayload(danglingFastPayload)).toThrow('不存在的自定义服务');
+
+        const danglingDeepPayload = driveSyncPayload({
+            ...remoteDrive,
+            smartRouting: {...restored.smartRouting, deepService: 'custom:missing-deep'},
+        }, true);
+        expect(() => parseDriveSyncPayload(danglingDeepPayload)).toThrow('不存在的自定义服务');
+
+        const validCompletePayload = driveSyncPayload(remoteDrive, true);
+        expect(parseDriveSyncPayload(validCompletePayload).smartRouting).toBeDefined();
+
+        // Legacy v1 complete payload without smartRouting field parses cleanly
+        const {smartRouting: _omittedSmartRouting, ...legacyCompleteDrive} = remoteDrive;
+        expect(parseDriveSyncPayload(driveSyncPayload(legacyCompleteDrive, true))).toBeDefined();
     });
 });

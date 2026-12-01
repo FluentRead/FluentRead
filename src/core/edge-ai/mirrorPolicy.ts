@@ -8,6 +8,7 @@
 import {
     detectPreferredMirrorLocale,
     isChinaPreferredLocale,
+    isMirrorOriginDemoted,
     orderMirrorUrls,
 } from '@/src/core/assets/mirrors';
 import type {
@@ -36,7 +37,95 @@ export interface RankModelDownloadOriginsOptions {
 
 let cachedProbeResults: EdgeMirrorProbeResult[] = [];
 
-/** 严格规范化自定义模型镜像地址：仅允许 HTTPS、无认证信息、无查询串或哈希，并移除尾部斜杠。 */
+const NUMERIC_HOST_RE = /^(?:\d+|0x[\da-f]+)(?:\.(?:\d+|0x[\da-f]+))*$/u;
+const CANONICAL_IPV4_RE = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/u;
+const IPV6_GROUP_RE = /^[\da-f]{1,4}$/u;
+
+function parseIpv4Octets(host: string): [number, number, number, number] | null {
+    if (!CANONICAL_IPV4_RE.test(host)) return null;
+    const octets = host.split('.').map(part => Number(part));
+    if (octets.some(octet => octet > 255)) return null;
+    return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
+}
+
+function isPublicIpv4(octets: readonly [number, number, number, number]): boolean {
+    const [a, b, c] = octets;
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+    if (a === 198 && (b === 18 || b === 19)) return false;
+    if (a === 198 && b === 51 && c === 100) return false;
+    if (a === 203 && b === 0 && c === 113) return false;
+    return true;
+}
+
+function parseIpv6Groups(raw: string): number[] | null {
+    let body = raw;
+    if (body.includes('.')) {
+        const lastColon = body.lastIndexOf(':');
+        const v4 = parseIpv4Octets(body.slice(lastColon + 1));
+        if (!v4) return null;
+        const hi = ((v4[0] << 8) | v4[1]).toString(16);
+        const lo = ((v4[2] << 8) | v4[3]).toString(16);
+        body = `${body.slice(0, lastColon + 1)}${hi}:${lo}`;
+    }
+    const halves = body.split('::');
+    if (halves.length > 2) return null;
+    const parseSide = (side: string): number[] | null => {
+        if (!side) return [];
+        const parts = side.split(':');
+        if (parts.some(part => !IPV6_GROUP_RE.test(part))) return null;
+        return parts.map(part => parseInt(part, 16));
+    };
+    const left = parseSide(halves[0]!);
+    if (!left) return null;
+    if (halves.length === 1) return left.length === 8 ? left : null;
+    const right = parseSide(halves[1]!);
+    if (!right || left.length + right.length >= 8) return null;
+    const missing = 8 - left.length - right.length;
+    return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isPublicIpv6(groups: readonly number[]): boolean {
+    const [g0, g1, g2, g3, g4, g5] = groups as [number, number, number, number, number, number];
+    const allZeroBefore5 = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+    // 拒绝未指定 ::、回环 ::1、IPv4 映射 ::ffff:0:0/96 与 IPv4 兼容 ::0:0/96
+    if (allZeroBefore5 && (g5 === 0 || g5 === 0xffff)) return false;
+    // 拒绝 ULA fc00::/7、链路本地 fe80::/10、已弃用站点本地 fec0::/10、多播 ff00::/8、文档 2001:db8::/32
+    if ((g0 & 0xfe00) === 0xfc00) return false;
+    if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return false;
+    if ((g0 & 0xff00) === 0xff00) return false;
+    if (g0 === 0x2001 && g1 === 0x0db8) return false;
+    return true;
+}
+
+/** 严格校验自定义镜像主机名为公网地址，拦截本机回环、私网网段、链路本地与非十进制 IP 伪装以防范 SSRF。 */
+export function isPublicMirrorHostname(hostname: string): boolean {
+    const raw = hostname.trim().toLowerCase();
+    if (!raw || raw.startsWith('.') || raw.endsWith('.') || raw.includes('..')) return false;
+    const unwrapped = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+    if (unwrapped.includes(':')) {
+        const groups = parseIpv6Groups(unwrapped);
+        return groups !== null && isPublicIpv6(groups);
+    }
+    if (unwrapped === 'localhost'
+        || unwrapped.endsWith('.localhost')
+        || unwrapped.endsWith('.local')
+        || unwrapped.endsWith('.internal')
+        || unwrapped.endsWith('.home.arpa')) {
+        return false;
+    }
+    if (NUMERIC_HOST_RE.test(unwrapped)) {
+        const octets = parseIpv4Octets(unwrapped);
+        return octets !== null && isPublicIpv4(octets);
+    }
+    return unwrapped.includes('.');
+}
+
+/** 严格规范化自定义模型镜像地址：仅允许公网 HTTPS、无认证信息、无查询串或哈希，并移除尾部斜杠。 */
 export function normalizeCustomMirrorUrl(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined;
     const trimmed = value.trim();
@@ -44,6 +133,11 @@ export function normalizeCustomMirrorUrl(value: unknown): string | undefined {
     try {
         const parsed = new URL(trimmed);
         if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+            return undefined;
+        }
+        // 在 URL 解析规范化之外，同步拒绝原始文本中的非十进制 IPv4 伪装（如 0x7f000001 / 2130706433 / 0177.0.0.1 / 127.1）与尾部点域名。
+        const rawHost = /^https:\/\/([^/?#@]+)/iu.exec(trimmed)![1]!.replace(/:\d+$/u, '');
+        if (!isPublicMirrorHostname(rawHost) || !isPublicMirrorHostname(parsed.hostname)) {
             return undefined;
         }
         const normalizedPath = parsed.pathname.replace(/\/+$/u, '');
@@ -129,7 +223,6 @@ export function rankModelDownloadOrigins(
     const respectSession = options.respectSessionDemotions !== false;
     const sessionOrdered = respectSession ? orderMirrorUrls(unique) : [...unique];
     const sessionOrderIndex = new Map(sessionOrdered.map((origin, index) => [origin, index]));
-    const originalOrderIndex = new Map(unique.map((origin, index) => [origin, index]));
 
     // 步骤 3：收集尚未过期的镜像测速结果，区分可达延迟与明确不可达源。
     const activeProbes = (options.probes ?? getCachedMirrorProbeResults(now, probeTtlMs))
@@ -171,10 +264,9 @@ export function rankModelDownloadOrigins(
             bucket = official ? 1 : 2;
         }
 
-        // 若该源在 session 中被降权导致顺序落后于原位置，在无更优实测延迟时适当后移。
+        // 仅当该源在 session 中被显式失败降权且无更优实测延迟时后移至 bucket 3，避免优选其他源误伤自定义/官方源。
         const sessionPos = sessionOrderIndex.get(origin)!;
-        const originalPos = originalOrderIndex.get(origin)!;
-        const sessionDemoted = respectSession && sessionPos > originalPos && !Number.isFinite(latency);
+        const sessionDemoted = respectSession && isMirrorOriginDemoted(origin, now) && !Number.isFinite(latency);
         if (sessionDemoted && bucket < 3) bucket = 3;
 
         return {

@@ -28,5 +28,7 @@
   "smartRouting.charsUnit": "chars",
   "smartRouting.previewTitle": "Live tier preview",
   "smartRouting.previewPlaceholder": "Type any sample text to inspect complexity score, matched tier, target service, and effective thinking effort…",
-  "smartRouting.previewResult": "Tier {tier} · Score {score}/100 · Service {service} · Thinking {thinking}"
+  "smartRouting.previewResult": "Tier {tier} · Score {score}/100 · Service {service} · Thinking {thinking}",
+  "smartRouting.serviceDisabledWarning": "This service is currently disabled and will fall back to the primary service.",
+  "smartRouting.serviceUnconfiguredWarning": "This service is missing required credentials and will fall back to the primary service."
 }

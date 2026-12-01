@@ -810,7 +810,7 @@ height: 2px !important;
 background: var(--fr-video-menu-brand) !important;
 transform-origin: left center !important;
 transform: scaleX(var(--fluent-read-video-ai-progress-scale, 0)) !important;
-transition: transform .3s ease !important;
+transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1) !important;
 }
 #${translationMenuId} .fluent-read-video-menu-ai[data-progress="determinate"] .fluent-read-video-menu-progress { display: block !important; }
 #${translationMenuId} .fluent-read-video-menu-ai[data-progress="indeterminate"] .fluent-read-video-menu-progress {
@@ -1129,7 +1129,7 @@ flex-direction: column !important;
 width: min(560px, calc(100% - 16px)) !important;
 max-height: calc(100% - 16px) !important;
 padding: 8px !important;
-border-radius: 16px !important;
+border-radius: 12px !important;
 font-size: 14px !important;
 overflow: hidden !important;
 scroll-padding-top: 0 !important;

@@ -87,7 +87,7 @@
 .fr-image-feedback[data-manga=true][data-phase=loading][data-queued=true] {pointer-events:auto;}
 .fr-image-feedback[data-manga=true][data-queued=true] .fr-image-actions {padding:0;gap:0;}
 .fr-image-feedback[data-manga=true][data-queued=true] .fluent-read-image-translation-button {min-height:20px;padding:1px 7px;background:rgba(15,23,42,.62);color:#fff;font-weight:500;}
-.fr-image-feedback[data-manga=true][data-phase=error] {width:280px;max-width:280px;transform:none;gap:5px;padding:9px 11px;border-color:var(--fr-image-line);background:rgba(250,251,253,.94);backdrop-filter:blur(12px) saturate(140%);box-shadow:0 4px 16px rgba(27,36,57,.12);color:var(--fr-image-ink);font-size:11px;}
+.fr-image-feedback[data-manga=true][data-phase=error] {width:280px;max-width:280px;transform:none;gap:5px;padding:9px 11px;border-color:var(--fr-image-line);background:rgba(255,255,255,.94);backdrop-filter:blur(12px) saturate(140%);box-shadow:0 4px 16px rgba(27,36,57,.12);color:var(--fr-image-ink);font-size:11px;}
 .fr-image-feedback[data-manga=true][data-phase=error] .fr-image-status>span:last-child {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;min-width:0;flex:1;}
 .fr-image-feedback[data-manga=true][data-phase=error] .fr-image-actions {gap:4px;padding:0;}
 .fr-image-feedback[data-manga=true][data-phase=error] button {min-height:28px;padding:4px 7px;font-size:11px;}
@@ -99,15 +99,27 @@
 .fr-image-controls[data-manga-actions=true] .fr-image-retranslate {position:relative;margin-left:3px;}
 .fr-image-controls[data-manga-actions=true] .fr-image-retranslate::before {content:"";position:absolute;left:-2px;top:5px;bottom:5px;width:1px;background:rgba(255,255,255,.2);pointer-events:none;}
 .fr-image-controls[data-theme=dark],.fr-image-feedback[data-theme=dark] {--fr-image-surface:rgba(28,32,40,.94);--fr-image-surface-soft:#232833;--fr-image-ink:#f1f3f7;--fr-image-muted:#a5aebf;--fr-image-line:rgba(255,255,255,.14);--fr-image-brand:#f46590;--fr-image-brand-strong:#ff85ab;--fr-image-brand-soft:rgba(244,101,144,.16);color-scheme:dark;}
-.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-status {color:#cbd5e1;}
-.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button {color:#171b24;}
-.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button:hover {background:#ff85ab;color:#171b24;}
+.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions {border-color:rgba(255,255,255,.14);background:rgba(28,32,40,.88);box-shadow:0 4px 14px rgba(0,0,0,.32);color:#a5aebf;}
+.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions:hover,.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]):focus-within .fr-image-actions,.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]):has(.fr-image-inspect[aria-expanded=true]) .fr-image-actions {border-color:rgba(255,255,255,.22);background:rgba(28,32,40,.96);box-shadow:0 6px 18px rgba(0,0,0,.38);}
+.fr-image-controls[data-theme=dark][data-phase=idle] .fr-image-actions:hover,.fr-image-controls[data-theme=dark][data-phase=idle]:focus-within .fr-image-actions {border-color:rgba(255,255,255,.16);background:rgba(28,32,40,.94);box-shadow:0 4px 14px rgba(0,0,0,.34);}
+.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions > button {color:#a5aebf;}
+.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-actions > button:hover {background:rgba(255,255,255,.1);color:#f1f3f7;}
+.fr-image-controls[data-theme=dark]:not([data-manga-actions=true]) .fr-image-inspect::after {background:rgba(255,255,255,.14);}
+.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-status {color:#a5aebf;}
+.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button {color:#14171c;}
+.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button:hover {background:#ff85ab;color:#14171c;}
 .fr-image-feedback[data-theme=dark][data-manga=true][data-phase=error] {border-color:rgba(255,255,255,.14);background:rgba(28,32,40,.94);box-shadow:0 6px 20px rgba(0,0,0,.38);color:#f1f3f7;}
 @media (prefers-color-scheme: dark) {
   .fr-image-controls:not([data-theme=light]),.fr-image-feedback:not([data-theme=light]) {--fr-image-surface:rgba(28,32,40,.94);--fr-image-surface-soft:#232833;--fr-image-ink:#f1f3f7;--fr-image-muted:#a5aebf;--fr-image-line:rgba(255,255,255,.14);--fr-image-brand:#f46590;--fr-image-brand-strong:#ff85ab;--fr-image-brand-soft:rgba(244,101,144,.16);color-scheme:dark;}
+  .fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]) .fr-image-actions {border-color:rgba(255,255,255,.14);background:rgba(28,32,40,.88);box-shadow:0 4px 14px rgba(0,0,0,.32);color:#a5aebf;}
+  .fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]) .fr-image-actions:hover,.fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]):focus-within .fr-image-actions,.fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]):has(.fr-image-inspect[aria-expanded=true]) .fr-image-actions {border-color:rgba(255,255,255,.22);background:rgba(28,32,40,.96);box-shadow:0 6px 18px rgba(0,0,0,.38);}
+  .fr-image-controls:not([data-theme=light])[data-phase=idle] .fr-image-actions:hover,.fr-image-controls:not([data-theme=light])[data-phase=idle]:focus-within .fr-image-actions {border-color:rgba(255,255,255,.16);background:rgba(28,32,40,.94);box-shadow:0 4px 14px rgba(0,0,0,.34);}
+  .fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]) .fr-image-actions > button {color:#a5aebf;}
+  .fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]) .fr-image-actions > button:hover {background:rgba(255,255,255,.1);color:#f1f3f7;}
+  .fr-image-controls:not([data-theme=light]):not([data-manga-actions=true]) .fr-image-inspect::after {background:rgba(255,255,255,.14);}
   .fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-status {color:#a5aebf;}
-  .fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button {color:#171b24;}
-  .fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button:hover {background:#ff85ab;color:#171b24;}
+  .fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button {color:#14171c;}
+  .fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button:hover {background:#ff85ab;color:#14171c;}
   .fr-image-feedback:not([data-theme=light])[data-manga=true][data-phase=error] {border-color:rgba(255,255,255,.14);background:rgba(28,32,40,.94);box-shadow:0 6px 20px rgba(0,0,0,.38);color:#f1f3f7;}
 }
 .fr-image-progress {height:2px;width:64px;border-radius:9999px;background:rgba(15,23,42,.24);overflow:hidden;}
@@ -116,6 +128,6 @@
 @keyframes fr-image-pop {from {opacity:0;transform:translate(-50%,-50%) scale(.92);} to {opacity:1;transform:translate(-50%,-50%) scale(1);}}
 @keyframes fr-manga-feedback {from {opacity:0;} to {opacity:1;}}
 @keyframes fr-image-spin {to {transform:rotate(360deg);}}
-@media (prefers-reduced-motion: reduce) {.fr-image-spinner,.fr-image-feedback[data-phase=loading] {animation:none;}.fr-image-controls .fr-image-actions,.fr-image-progress>span,.fr-image-feedback[data-phase=loading] .fr-image-actions>button,.fr-image-feedback[data-phase=loading] .fr-image-actions,.fr-image-feedback[data-manga=true][data-warning=true] .fr-image-warning-button {transition:none;}}
+@media (prefers-reduced-motion: reduce) {.fr-image-spinner,.fr-image-feedback[data-phase=loading] {animation:none;}.fr-image-controls .fr-image-actions,.fr-image-controls .fr-image-actions > button,.fr-image-controls .fluent-read-image-translation-button::before,.fr-image-progress>span,.fr-image-feedback[data-phase=loading] .fr-image-actions>button,.fr-image-feedback[data-phase=loading] .fr-image-actions,.fr-image-feedback[data-manga=true][data-warning=true] .fr-image-warning-button {transition:none;}}
 @media (prefers-reduced-motion: reduce) {.fr-image-feedback[data-manga=true][data-phase=loading] {animation-duration:0s;}}
 .fr-image-feedback[data-manga=true][data-phase=loading][data-animations=false] {animation-duration:0s;}

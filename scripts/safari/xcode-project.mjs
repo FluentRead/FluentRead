@@ -306,6 +306,7 @@ function safariTargetConfigurations(project, platform, includeDeploymentTargets 
             const inherited = projectConfigs.find(item => item.name === config.name);
             const sdk = (setting(config, 'SDKROOT', false) ?? setting(inherited, 'SDKROOT'))[1];
             assert(expectedSDKs.includes(sdk), 'Apple target SDK 与请求的平台不符');
+            assert(!/\bCODE_SIGN_ENTITLEMENTS\s*\[/u.test(config.settings), 'Apple 模板包含条件 CODE_SIGN_ENTITLEMENTS 覆盖');
             const entitlementsMatch = setting(config, 'CODE_SIGN_ENTITLEMENTS', false);
             const entitlements = entitlementsMatch ? entitlementsMatch[1].replace(/^"([^"\\]*)"$/u, '$1') : null;
             let deploymentTarget;

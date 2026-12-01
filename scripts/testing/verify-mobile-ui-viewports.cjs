@@ -76,7 +76,7 @@ async function measurePopupViewport(page, vp, stageLabel, shotPath) {
         };
     }, {
         minTouch: MIN_TOUCH_TARGET_PX,
-        selector: stageLabel === 'onboarding' ? '.onboarding-card button' : '.popup-content button, .popup-shell button',
+        selector: stageLabel === 'onboarding' ? '.language-onboarding-card button' : '.popup-content button, .popup-shell button',
     });
     await page.screenshot({path: shotPath});
     assert.equal(metrics.overflow, false, `Popup (${stageLabel}) horizontal overflow at ${vp.name} (${metrics.scrollWidth} > ${metrics.innerWidth})`);
@@ -172,15 +172,20 @@ async function run() {
 
         // 1. Popup onboarding & main menu checks with data-fluentread-android-popup
         await page.goto(`${origin}/popup.html`, {waitUntil: 'domcontentloaded'});
-        await page.waitForSelector('.popup-shell, .onboarding-card', {timeout: 15_000});
+        await page.waitForSelector('.popup-shell, .language-onboarding', {timeout: 15_000});
 
-        const onboardingConfirm = page.locator('.onboarding-confirm');
+        const onboardingConfirm = page.locator('.language-onboarding .onboarding-confirm');
         if (await onboardingConfirm.count() > 0) {
             const shot = path.join(outputDir, 'popup-onboarding-390x844.png');
             const metrics = await measurePopupViewport(page, VIEWPORTS[1], 'onboarding', shot);
             report.screenshots.push(shot);
             report.cases.push({page: 'popup.html', stage: 'onboarding', viewport: VIEWPORTS[1].name, ...metrics});
             await onboardingConfirm.first().click();
+            await page.waitForSelector('.popup-content, .onboarding-skip', {timeout: 15_000});
+            const onboardingSkip = page.locator('.onboarding-skip');
+            if (await onboardingSkip.count() > 0) {
+                await onboardingSkip.first().click();
+            }
             await page.waitForSelector('.popup-content', {timeout: 15_000});
         } else {
             await page.waitForSelector('.popup-content', {timeout: 15_000});

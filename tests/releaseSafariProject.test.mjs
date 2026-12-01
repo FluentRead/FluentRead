@@ -272,12 +272,19 @@ test('verifySafariEntitlements handles XML comments, <true />, empty <dict/> pat
         assert.ok(readback.includes('<dict>') && readback.includes('com.apple.security.app-sandbox') && readback.includes('com.apple.security.network.client'));
     });
 
-    // 3. Conditional CODE_SIGN_ENTITLEMENTS[...] rejected
+    // 3. Conditional CODE_SIGN_ENTITLEMENTS[...] rejected at both project-level and target-level
     await t.test('conditional CODE_SIGN_ENTITLEMENTS rejected', async subtest => {
         const {xcodeproj} = await createSafariXcodeFixture(subtest, {platform: 'macos'});
         const pbxPath = path.join(xcodeproj, 'project.pbxproj');
         const pbx = await readFile(pbxPath, 'utf8');
         await writeFile(pbxPath, pbx.replace('SDKROOT = macosx;', 'SDKROOT = macosx;\n\t\t\t\t"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "override.entitlements";'));
+        await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos'), /条件 CODE_SIGN_ENTITLEMENTS 覆盖/u);
+
+        // Target-level conditional override also rejected
+        await writeFile(pbxPath, pbx.replace(
+            'CODE_SIGN_ENTITLEMENTS = "macOS (App)/macOS (App).entitlements";',
+            'CODE_SIGN_ENTITLEMENTS = "macOS (App)/macOS (App).entitlements";\n\t\t\t\t"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "override.entitlements";',
+        ));
         await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos'), /条件 CODE_SIGN_ENTITLEMENTS 覆盖/u);
     });
 });

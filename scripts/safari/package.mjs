@@ -374,6 +374,52 @@ function maximumDeploymentVersion(left, right) {
     return left;
 }
 
+export function updateMacOSSafariXCProject(source, bundleId) {
+    assert(typeof bundleId === 'string' && bundleIdentifierPattern.test(bundleId), '无效的 Safari bundle-id');
+    const project = JSON.parse(source.replace(/"(?:[^"\\]|\\[\s\S])*"|,(?=\s*[}\]])/gu,
+        token => token === ',' ? '' : token));
+    const setting = 'MACOSX_DEPLOYMENT_TARGET';
+    const readSettings = owner => {
+        const settings = owner?.['build-settings'];
+        assert(settings && typeof settings === 'object' && !Array.isArray(settings), 'XCProject 缺少 build-settings');
+        assert(!Object.keys(owner).some(key => /configuration|xcconfig/iu.test(key)
+            && !(owner === project && ['configurations', 'default-configuration'].includes(key))), 'XCProject 包含未支持的配置覆盖');
+        assert(!Object.keys(settings).some(key => /^(?:(?:PRODUCT_BUNDLE_IDENTIFIER|MACOSX_DEPLOYMENT_TARGET|SDKROOT)\[|INFOPLIST_KEY_(?:MinimumOSVersion|LSMinimumSystemVersion))/u.test(key)),
+        'XCProject 包含身份或部署版本覆盖');
+        return settings;
+    };
+    const base = readSettings(project);
+    assert(Array.isArray(project.configurations) && project.configurations.length === 2
+        && project.configurations.includes('Debug') && project.configurations.includes('Release')
+        && Array.isArray(project.targets) && project.targets.length === 2, 'XCProject 的 target 或配置布局已变化');
+    const kinds = new Set(), ids = new Set();
+    const targets = project.targets.map(target => {
+        const kind = target['product-type'];
+        assert(['application', 'app-extension'].includes(kind) && !kinds.has(kind)
+            && typeof target.name === 'string' && typeof target.id === 'string' && !ids.has(target.id), 'XCProject App/Extension target 布局已变化');
+        kinds.add(kind);
+        ids.add(target.id);
+        const settings = readSettings(target);
+        const sdk = settings.SDKROOT ?? base.SDKROOT;
+        assert(sdk === 'macosx', 'XCProject 仅支持 macOS target');
+        const inherited = !Object.hasOwn(settings, setting);
+        const current = inherited ? base[setting] : settings[setting];
+        deploymentVersionParts(current);
+        const version = maximumDeploymentVersion(current, '14.0');
+        if (version !== current) settings[setting] = version;
+        const identity = kind === 'app-extension' ? `${bundleId}.Extension` : bundleId;
+        settings.PRODUCT_BUNDLE_IDENTIFIER = identity;
+        return {
+            id: target.id, name: target.name, productType: `com.apple.product-type.${kind}`,
+            configurations: project.configurations.map(name => ({name, sdk, bundleId: identity, setting, version,
+                source: inherited && version === current ? 'project' : 'target'})),
+        };
+    });
+    const minimumOS = {macos: targets.flatMap(target => target.configurations)
+        .reduce((max, config) => maximumDeploymentVersion(max, config.version), undefined)};
+    return {contents: `${JSON.stringify(project, null, 2)}\n`, minimumOS, targets};
+}
+
 /** 最终工程读回：跨 App/Extension 及 Debug/Release 取最高安装要求，保留逐配置来源。 */
 export function readSafariDeploymentRequirements(project, platform) {
     const minimumOS = {};
@@ -584,13 +630,21 @@ async function main() {
         const copied = await verifySafariBuild(template.extensionResources);
         assert(copied.buildSha256 === build.buildSha256, 'Apple 包装内的资源与已校验的 Safari 构建不一致');
         copiedExtensions.push(copied.extension);
-        const file = path.join(project, 'project.pbxproj');
-        const deploymentProject = applyDeploymentTargets(await readFile(file, 'utf8'), config.platform);
-        await writeFile(file, applySafariBundleIdentifiers(deploymentProject, config.bundleId, config.platform));
+        const legacy = path.join(project, 'project.pbxproj');
+        const modern = !existsSync(legacy) && existsSync(path.join(project, 'project.xcproj'));
+        assert(!modern || config.platform === 'macos', '新版 XCProject 格式目前仅支持 --platform macos');
+        const file = modern ? await templatePath(project, 'project.xcproj') : legacy;
+        const source = await readFile(file, 'utf8');
+        const updated = modern ? updateMacOSSafariXCProject(source, config.bundleId)
+            : {contents: applySafariBundleIdentifiers(applyDeploymentTargets(source, config.platform), config.bundleId, config.platform)};
+        await writeFile(file, updated.contents);
         containerGuides.push(await applyContainerGuide(project, config.bundleId, config.platform));
         const finalProject = await readFile(file, 'utf8');
-        targetBundleIdentifiers.push({project, targets: verifySafariBundleIdentifiers(finalProject, config.bundleId, config.platform)});
-        const deployment = readSafariDeploymentRequirements(finalProject, config.platform);
+        if (modern) assert(finalProject === updated.contents, 'XCProject 写回校验失败');
+        const deployment = modern ? {minimumOS: updated.minimumOS, targets: updated.targets}
+            : readSafariDeploymentRequirements(finalProject, config.platform);
+        const targets = modern ? deployment.targets : verifySafariBundleIdentifiers(finalProject, config.bundleId, config.platform);
+        targetBundleIdentifiers.push({project, targets});
         targetDeploymentRequirements.push({project, ...deployment});
         for (const [os, version] of Object.entries(deployment.minimumOS)) minimumOS[os] = maximumDeploymentVersion(minimumOS[os], version);
     }

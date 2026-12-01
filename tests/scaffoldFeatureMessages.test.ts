@@ -1,7 +1,7 @@
 /**
  * @file tests/scaffoldFeatureMessages.test.ts
- * 文件职责：验证 i18n 模块化文案脚手架的文件生成、七语言 JSON 有效性、文件头规范与覆盖保护契约。
- * 主要内容：覆盖计划构建、七语目录与 TS 包装文件写入、≥160 字符中文文件头校验、dry-run 与 overwrite 保护以及 CLI 执行。
+ * 文件职责：验证 i18n 模块化文案脚手架的文件生成、八语言 JSON 有效性、文件头规范与覆盖保护契约。
+ * 主要内容：覆盖计划构建、八语目录（含 zh-TW）与 TS 包装文件写入、≥160 字符中文文件头校验、dry-run 与 overwrite 保护以及 CLI 执行。
  * 模块边界：仅在临时目录中验证脚手架脚本行为，不写入或修改仓库内正式语言目录。
  */
 import {execFileSync} from 'node:child_process';
@@ -67,7 +67,8 @@ describe('i18n feature messages scaffold', () => {
         }
     });
 
-    it('生成七语言合法 JSON 与符合仓库文件头规范的 TS 包装模块', () => {
+    it('生成八语言（含 zh-TW）合法 JSON 与符合仓库文件头规范的 TS 包装模块', () => {
+        expect(SUPPORTED_LOCALES).toEqual(['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES']);
         const tempRoot = createTempDir('fluentread-i18n-scaffold-');
         const baseDir = join(tempRoot, 'src', 'core', 'i18n', 'messages');
 
@@ -82,6 +83,7 @@ describe('i18n feature messages scaffold', () => {
         expect(result.dryRun).toBe(false);
         expect(result.camelCaseName).toBe('smartGlossary');
         expect(result.written).toHaveLength(SUPPORTED_LOCALES.length + 1);
+        expect(result.written).toHaveLength(9);
 
         for (const locale of SUPPORTED_LOCALES) {
             const jsonPath = join(baseDir, 'smart-glossary', `${locale}.json`);
@@ -102,6 +104,8 @@ describe('i18n feature messages scaffold', () => {
         const wrapperSource = readFileSync(wrapperPath, 'utf8');
         assertCompliantSourceHeader(wrapperSource, 'src/core/i18n/messages/smartGlossary.ts');
         expect(wrapperSource).toContain("import type {UiLanguage} from '../types';");
+        expect(wrapperSource).toContain("import traditionalChinese from './smart-glossary/zh-TW.json';");
+        expect(wrapperSource).toContain("'zh-TW': traditionalChinese");
         expect(wrapperSource).toContain('export const smartGlossaryChineseMessages = chinese;');
         expect(wrapperSource).toContain('export const smartGlossaryMessages: Readonly<Record<UiLanguage, Readonly<Record<string, string>>>> =');
         for (const locale of SUPPORTED_LOCALES) {
@@ -135,7 +139,7 @@ describe('i18n feature messages scaffold', () => {
         });
         expect(preview.dryRun).toBe(true);
         expect(preview.written).toEqual([]);
-        expect(preview.files).toHaveLength(8);
+        expect(preview.files).toHaveLength(9);
         expect(existsSync(join(baseDir, 'quickNotes.ts'))).toBe(false);
         expect(existsSync(join(baseDir, 'quick-notes'))).toBe(false);
 
@@ -166,7 +170,7 @@ describe('i18n feature messages scaffold', () => {
             root: tempRoot,
             force: true,
         });
-        expect(overwritten.written).toHaveLength(8);
+        expect(overwritten.written).toHaveLength(9);
         expect(readFileSync(join(baseDir, 'quickNotes.ts'), 'utf8')).toContain('快捷笔记新版');
     });
 

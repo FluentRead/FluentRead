@@ -198,6 +198,40 @@ const COMPLEXITY_DEBT_CEILINGS: Record<string, number> = {
     'src/features/video-subtitle/content/runtime.ts': 1600,
 };
 
+interface I18nMonolithCeiling {
+    maxInlineKeys: number;
+    maxLines: number;
+    maxBytes: number;
+}
+
+// 8 个主语言索引文件只预留少量 import / spread 挂载余量（+20 行、+2048 字节），内联键值数量严格零增长；
+// 已拆分门面与 legacy-patterns 严格锁定上限，防止新文案回流单体文件。
+const I18N_MONOLITH_CEILINGS: Record<string, I18nMonolithCeiling> = {
+    'src/core/i18n/messages/zh-CN.ts': {maxInlineKeys: 2032, maxLines: 2136, maxBytes: 155516},
+    'src/core/i18n/messages/zh-TW.ts': {maxInlineKeys: 2170, maxLines: 2295, maxBytes: 174921},
+    'src/core/i18n/messages/en-US.ts': {maxInlineKeys: 3223, maxLines: 3363, maxBytes: 256126},
+    'src/core/i18n/messages/ja-JP.ts': {maxInlineKeys: 3227, maxLines: 3363, maxBytes: 292498},
+    'src/core/i18n/messages/ko-KR.ts': {maxInlineKeys: 3227, maxLines: 3363, maxBytes: 279219},
+    'src/core/i18n/messages/fr-FR.ts': {maxInlineKeys: 3227, maxLines: 3363, maxBytes: 279101},
+    'src/core/i18n/messages/ru-RU.ts': {maxInlineKeys: 3227, maxLines: 3363, maxBytes: 360934},
+    'src/core/i18n/messages/es-ES.ts': {maxInlineKeys: 3229, maxLines: 3365, maxBytes: 272731},
+    'src/core/i18n/messages/legacy-overrides.ts': {maxInlineKeys: 7, maxLines: 60, maxBytes: 4096},
+    'src/core/i18n/messages/legacy-corrections.ts': {maxInlineKeys: 7, maxLines: 60, maxBytes: 4096},
+    'src/core/i18n/messages/runtime-feedback.ts': {maxInlineKeys: 7, maxLines: 60, maxBytes: 4096},
+    'src/core/i18n/messages/legacy-patterns.ts': {maxInlineKeys: 1328, maxLines: 1543, maxBytes: 103825},
+};
+
+function countInlinePropertyAssignments(path: string): number {
+    const sourceFile = parseScriptAst(path, readSource(projectPath(path)));
+    let count = 0;
+    const visit = (node: ts.Node) => {
+        if (ts.isPropertyAssignment(node)) count += 1;
+        ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+    return count;
+}
+
 describe('architecture module boundaries', () => {
     it('依赖提取覆盖副作用、导出、动态与类型 import，并忽略注释、字符串和 Vue 模板', () => {
         const source = `
@@ -521,5 +555,22 @@ describe('architecture module boundaries', () => {
             .filter(({lines, ceiling}) => lines > ceiling);
 
         expect(growth).toEqual([]);
+    });
+
+    it('单体 i18n 文案与旧覆盖文件禁止新增内联键或膨胀，新文案须走模块化 JSON', () => {
+        const violations = Object.entries(I18N_MONOLITH_CEILINGS)
+            .map(([path, ceiling]) => {
+                const inlineKeys = countInlinePropertyAssignments(path);
+                const lines = lineCount(path);
+                const bytes = Buffer.byteLength(readSource(projectPath(path)), 'utf8');
+                return {path, inlineKeys, lines, bytes, ceiling};
+            })
+            .filter(({inlineKeys, lines, bytes, ceiling}) => (
+                inlineKeys > ceiling.maxInlineKeys
+                || lines > ceiling.maxLines
+                || bytes > ceiling.maxBytes
+            ));
+
+        expect(violations).toEqual([]);
     });
 });

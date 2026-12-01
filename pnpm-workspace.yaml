@@ -17,5 +17,4 @@ allowBuilds:
   protobufjs: false
   sharp: false
   spawn-sync: false
-  tesseract.js: false
   vue-demi: false

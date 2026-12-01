@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>How Neural Machine Translation Preserves Context - YouTube</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Roboto, Arial, sans-serif; background: #ffffff; color: #0f0f0f; line-height: 1.5; }
+    header.yt-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 24px; border-bottom: 1px solid #e5e5e5; }
+    main { max-width: 960px; margin: 0 auto; padding: 20px 24px; }
+    #movie_player { background: #0f0f0f; color: #ffffff; border-radius: 12px; padding: 24px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; }
+    ytd-watch-metadata { display: block; margin-bottom: 24px; }
+    ytd-watch-metadata h1 { font-size: 22px; margin: 0 0 10px; }
+    .channel-bar { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; font-size: 14px; color: #606060; }
+    #description-inline-expander { background: #f2f2f2; border-radius: 12px; padding: 14px 16px; }
+    yt-attributed-string, yt-formatted-string { display: block; }
+    ytd-comment-simplebox-renderer { display: block; margin: 20px 0; padding: 12px; border: 1px solid #d9d9d9; border-radius: 8px; }
+    ytd-comment-view-model, ytd-comment-renderer { display: block; padding: 12px 0; border-bottom: 1px solid #eeeeee; }
+    .comment-meta { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #606060; margin-bottom: 6px; }
+    .comment-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 12px; color: #606060; }
+    .replies { margin-left: 36px; border-left: 2px solid #e5e5e5; padding-left: 16px; }
+  </style>
+</head>
+<body>
+  <header class="yt-header">
+    <strong>YouTube</strong>
+    <input id="search" type="search" value="neural translation" aria-label="Search" />
+  </header>
+
+  <main>
+    <div id="movie_player" aria-label="Video player">
+      <div class="ytp-left-controls">
+        <button type="button" class="ytp-play-button">Play</button>
+        <span class="ytp-time-display">04:18 / 18:42</span>
+      </div>
+      <div class="ytp-caption-window-container">Live player caption overlay stays controlled by video subtitle runtime.</div>
+    </div>
+
+    <ytd-watch-metadata>
+      <h1>
+        <yt-formatted-string id="yt-video-title">How Neural Machine Translation Preserves Context Across Long Technical Documents</yt-formatted-string>
+      </h1>
+
+      <div class="channel-bar">
+        <a href="/@ml_systems_lab" id="yt-channel-handle">@ml_systems_lab</a>
+        <span id="owner-sub-count">482K subscribers</span>
+        <div id="info">
+          <span id="yt-protected-views">128,450 views</span>
+          <span id="yt-protected-date">Oct 10, 2026</span>
+        </div>
+      </div>
+
+      <div id="description-inline-expander">
+        <yt-attributed-string id="yt-description-text">In this walkthrough we inspect document-level attention mechanisms, caching strategies, and layout-preserving DOM injection techniques for multilingual readers.</yt-attributed-string>
+        <button type="button" id="expand">Show more</button>
+      </div>
+    </ytd-watch-metadata>
+
+    <ytd-comment-simplebox-renderer id="yt-protected-comment-box">
+      <div contenteditable="true" role="textbox">Add a public comment...</div>
+    </ytd-comment-simplebox-renderer>
+
+    <section id="comments">
+      <ytd-comment-view-model>
+        <div class="comment-meta">
+          <a href="/@research_dev">@research_dev</a>
+          <span class="published-time-text">2 days ago</span>
+        </div>
+        <div id="content-text" data-fixture-id="yt-comment-1">The comparison between sentence-level translation and paragraph-aware context windows explains why technical terminology stays consistent here.</div>
+        <div class="comment-actions">
+          <button type="button">Like</button>
+          <yt-formatted-string id="vote-count-middle">1.4K</yt-formatted-string>
+        </div>
+      </ytd-comment-view-model>
+
+      <div class="replies">
+        <ytd-comment-renderer>
+          <div class="comment-meta">
+            <a href="/@linguistics_notes">@linguistics_notes</a>
+            <span class="published-time-text">1 day ago</span>
+          </div>
+          <div id="content-text" data-fixture-id="yt-reply-1">Agreed, especially when acronyms and inline math symbols appear right next to ordinary prose sentences.</div>
+          <div class="comment-actions">
+            <button type="button">Like</button>
+            <yt-formatted-string id="vote-count-middle">218</yt-formatted-string>
+          </div>
+        </ytd-comment-renderer>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

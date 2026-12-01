@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Improve bilingual rendering stability · Pull Request #243 · FluentRead/FluentRead</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #ffffff; color: #1f2328; line-height: 1.55; }
+    header.gh-nav { display: flex; align-items: center; justify-content: space-between; padding: 12px 24px; background: #f6f8fa; border-bottom: 1px solid #d0d7de; }
+    main { max-width: 960px; margin: 0 auto; padding: 24px; }
+    h1.gh-header-title { font-size: 26px; margin: 0 0 12px; }
+    .meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: #656d76; margin-bottom: 20px; }
+    .label-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #ddf4ff; color: #0969da; font-weight: 600; font-size: 12px; }
+    .comment-box { border: 1px solid #d0d7de; border-radius: 6px; margin-bottom: 20px; overflow: hidden; }
+    .comment-header { display: flex; align-items: center; gap: 8px; padding: 10px 16px; background: #f6f8fa; border-bottom: 1px solid #d0d7de; font-size: 13px; color: #656d76; }
+    .markdown-body { padding: 16px; }
+    .markdown-body h2 { margin-top: 0; font-size: 20px; border-bottom: 1px solid #d8dee4; padding-bottom: 6px; }
+    .markdown-body pre { background: #f6f8fa; border-radius: 6px; padding: 12px 16px; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; }
+    .markdown-body code { background: rgba(175, 184, 193, 0.2); padding: 2px 5px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, monospace; }
+    .task-list { list-style: none; padding-left: 0; }
+    .task-list li { margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <header class="gh-nav">
+    <strong>FluentRead / FluentRead</strong>
+    <button type="button" aria-haspopup="dialog" aria-label="Search or jump to..." id="gh-search-trigger">Search or jump to...</button>
+  </header>
+
+  <main>
+    <h1 class="gh-header-title">
+      <span class="js-issue-title" id="gh-pr-title">Improve bilingual rendering stability across dynamic web applications</span>
+      <span class="f1-light color-fg-muted">#243</span>
+    </h1>
+
+    <div class="meta-row">
+      <a data-testid="issue-body-header-author" data-hovercard-type="user" href="/maintainer-alex" id="gh-protected-author">maintainer-alex</a>
+      <span class="label-pill" id="gh-protected-bot-badge">github-actions[bot]</span>
+      <relative-time id="gh-protected-time" datetime="2026-10-12T09:15:00Z">3 days ago</relative-time>
+      <div data-testid="issue-labels" id="gh-protected-labels">
+        <span class="IssueLabel label-pill">site-adaptation</span>
+        <span class="IssueLabel label-pill">regression</span>
+      </div>
+    </div>
+
+    <section class="comment-box">
+      <div class="comment-header" data-testid="comment-header" id="gh-protected-comment-header">
+        <strong>maintainer-alex</strong>
+        <span>commented</span>
+        <relative-time datetime="2026-10-12T09:15:00Z">on Oct 12</relative-time>
+      </div>
+      <div class="markdown-body">
+        <h2 id="gh-md-heading">Summary of architectural changes</h2>
+        <p id="gh-md-p1">This pull request stabilizes candidate discovery inside <code id="gh-inline-code">TranslationCandidateCore</code> so host framework re-renders never duplicate translation wrappers.</p>
+        <ul class="task-list">
+          <li id="gh-md-task-1"><input type="checkbox" checked disabled /> Preserve host CSS classes and data attributes when restoring original page content.</li>
+          <li id="gh-md-task-2"><input type="checkbox" disabled /> Verify protected code fences and metadata badges remain byte-for-byte unchanged.</li>
+        </ul>
+        <pre id="gh-protected-code-block"><code>export function discoverCandidates(root: Document): Candidate[] {
+  return engine.discover(root).filter((item) =&gt; !item.protected);
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="comment-box" id="issue-timeline">
+      <div class="comment-header" data-testid="comment-header" id="gh-protected-review-header">
+        <a data-testid="actor-link" href="/reviewer-sam">reviewer-sam</a>
+        <span>reviewed</span>
+        <relative-time datetime="2026-10-13T11:40:00Z">yesterday</relative-time>
+      </div>
+      <div class="markdown-body">
+        <p id="gh-comment-p1">I verified this patch on long pull request discussions and confirmed that search modals stay completely untouched during full-page translation.</p>
+      </div>
+    </section>
+
+    <dialog id="gh-protected-search-dialog" role="dialog" aria-modal="true">
+      <div data-testid="search-modal">
+        <input role="combobox" value="is:pr is:open" aria-label="Search repository" />
+        <p>Search suggestions and repository keyboard shortcuts should never be translated.</p>
+      </div>
+    </dialog>
+  </main>
+</body>
+</html>

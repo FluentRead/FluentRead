@@ -10,7 +10,6 @@ const workspace = resolve('.');
 const scripts = [
     'scripts/testing/run-config-history-ui-test.cjs',
     'scripts/capture-product-assets.cjs',
-    'scripts/testing/run-ocr-diagnostics-smoke.cjs',
     'scripts/testing/run-ui-consistency-test.cjs',
     'scripts/testing/run-local-audio-gpu-test.cjs',
 ] as const;
@@ -250,7 +249,7 @@ describe('public verification CLI cleanup with owned process receipts', () => {
             if(script===scripts[1])expect(result.events.filter(e=>e.kind==='server-close-receipt')).toHaveLength(1);
         },20000);
     }
-    for (const script of [scripts[2],scripts[4]]) {
+    for (const script of [scripts[3]]) {
         it(`${script}: profile removal failure still attempts the independent fixture cleanup`, async () => {
             const result=await invoke(script,'profile-remove');primary(result);
             expect(result.events.filter(e=>e.kind==='session-close-receipt')).toHaveLength(1);
@@ -266,7 +265,7 @@ describe('public verification CLI cleanup with owned process receipts', () => {
         },20000);
     }
     it('audio fixture removal failure preserves the primary error after profile and child release', async () => {
-        const result=await invoke(scripts[4],'fixture-remove');primary(result);
+        const result=await invoke(scripts[3],'fixture-remove');primary(result);
         expect(result.ownerStillRunning).toBe(false);
         expect(result.directories.find(d=>d.path.includes('profile-'))!.exists).toBe(false);
         expect(result.directories.find(d=>d.path.includes('extension-'))!.exists).toBe(true);

@@ -9,11 +9,8 @@ import {defuddleEntityBuildPlugin, patchDefuddleEntitySource, replaceDefuddleEnt
 import {decodeTextareaHtml} from '../src/shared/text/htmlEntities';
 
 const require = createRequire(import.meta.url);
-const tesseractRequire = createRequire(require.resolve('tesseract.js'));
 const transformersRequire = createRequire(require.resolve('@huggingface/transformers-kokoro'));
 const sources: Record<ExtensionVendorSource, string> = {
-    'tesseract-worker': require.resolve('tesseract.js/dist/worker.min.js'),
-    'regenerator-runtime': tesseractRequire.resolve('regenerator-runtime/runtime.js'),
     'jszip': require.resolve('jszip/dist/jszip.min.js'),
     'pdfjs-main': require.resolve('pdfjs-dist/legacy/build/pdf.mjs'),
     'pdfjs-worker': require.resolve('pdfjs-dist/legacy/build/pdf.worker.min.mjs'),
@@ -21,7 +18,6 @@ const sources: Record<ExtensionVendorSource, string> = {
     'lodash-root': createRequire(require.resolve('element-plus')).resolve('lodash-es/_root.js'),
     'onnx-asyncify': path.join(path.dirname(transformersRequire.resolve('onnxruntime-web/webgpu')), 'ort-wasm-simd-threaded.asyncify.mjs'),
     'onnx-jspi': path.join(path.dirname(transformersRequire.resolve('onnxruntime-web/webgpu')), 'ort-wasm-simd-threaded.jspi.mjs'),
-    'zod-v4-schemas': path.join(path.dirname(require.resolve('zod/v4/core')), 'schemas.js'),
 };
 const original = (kind: ExtensionVendorSource) => fs.readFileSync(sources[kind], 'utf8');
 const patched = (kind: ExtensionVendorSource) => patchExtensionVendorSource(kind, original(kind));
@@ -103,10 +99,8 @@ describe('extension dependency CSP packaging', () => {
         expect(worker).toContain('jbig2.wasm');
     });
 
-    it('regenerator 和 lodash 保留现代浏览器全局且无需编译字符串', () => {
+    it('lodash 保留现代浏览器全局且无需编译字符串', () => {
         const context = sandbox({module: {exports: {}}});
-        runInContext(`'use strict';${patched('regenerator-runtime')}`, context);
-        expect(context.regeneratorRuntime.wrap).toBeTypeOf('function');
         const root = patched('lodash-root').replace("import freeGlobal from './_freeGlobal.js';", 'var freeGlobal=undefined;')
             .replace('export default root;', 'globalThis.fixtureRoot=root;');
         runInContext(root, context);
@@ -120,8 +114,7 @@ describe('extension dependency CSP packaging', () => {
         expect(transform('wrapper', '\0/vendor/jszip/dist/jszip.min.js')).toBeUndefined();
         expect(transform('wrapper', `${sources.jszip}?commonjs-proxy`)).toBeUndefined();
         expect(transform(original('jszip'), sources.jszip)?.code).toBe(patched('jszip'));
-        const zodSchemas = transform(original('zod-v4-schemas'), sources['zod-v4-schemas'])?.code;
-        expect(zodSchemas).toContain('const jit = false;');
+        expect(transform(original('lodash-root'), sources['lodash-root'])?.code).toBe(patched('lodash-root'));
         const emitFile = vi.fn(() => 'fixture');
         const load = plugin.load as (this: unknown, id: string) => string | undefined;
         expect(load.call({emitFile}, sources['pdfjs-worker'])).toBeUndefined();

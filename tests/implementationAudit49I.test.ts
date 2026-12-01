@@ -14,7 +14,6 @@ const project = process.cwd();
 const sourceRoot = process.env.FLUENTREAD_AUDIT_I_SOURCE_ROOT || project;
 const evidence = process.env.FLUENTREAD_AUDIT_I_EVIDENCE;
 const capture = 'scripts/capture-product-assets.cjs';
-const ocr = 'scripts/testing/run-ocr-diagnostics-smoke.cjs';
 const group = 'scripts/testing/run-test-group.mjs';
 const consistency = 'scripts/testing/run-ui-consistency-test.cjs';
 const requestLimits = 'scripts/run-request-limits-ui-test.cjs';
@@ -579,7 +578,7 @@ async function invoke(file: string, fault: string, extra: string[] = [], childEn
     const artifacts = path.join(fixture, 'artifacts/screenshots');
     const languages = path.join(fixture, 'languages');
     const source = path.join(fixture, 'extension');
-    const partialOwner = [capture, ocr, consistency].includes(file) && fault === 'launch';
+    const partialOwner = [capture, consistency].includes(file) && fault === 'launch';
     const acquiredOwner = [documentTool, videoFixture, selectionTrigger, density, 'scripts/run-x-home-audio-recovery-test.cjs'].includes(file);
     const foreign = path.join(fixture, 'temp/foreign-profile');
     for (const directory of [runtime + '/playwright', artifacts, languages, source, fixture + '/temp']) mkdirSync(directory, {recursive: true});
@@ -668,7 +667,6 @@ async function invoke(file: string, fault: string, extra: string[] = [], childEn
     }
     let args: string[];
     if (file === capture) args = ['--runtime', runtime, '--helper', helper, '--output', artifacts];
-    else if (file === ocr) args = ['--extension-dir', fault === 'missing-source' ? path.join(fixture, 'missing') : source, '--language-dir', languages, '--artifacts-dir', artifacts, '--playwright-root', runtime, '--focus-safe-helper', helper];
     else if (file === group) args = ['unit'];
     else args = ['--extension-dir', source, '--artifacts-dir', artifacts, '--playwright-root', runtime, '--focus-safe-helper', helper];
     if ([selectionTrigger,videoContract].includes(file)) {args[args.indexOf('--focus-safe-helper')+1]=lifecycleHelper;args.push('--browser-path',preload);}
@@ -910,43 +908,6 @@ describe('product asset capture public CLI with real loopback fixture transport'
         retainedUntilFixtureExit(first, 1); retainedUntilFixtureExit(second, 1); expect(first.directories[0].directory).not.toBe(second.directories[0].directory);
         expect(first.owner?.pid).not.toBe(second.owner?.pid);
         expect(count(first, 'server-closed')).toBe(1); expect(count(second, 'server-closed')).toBe(1);
-    });
-});
-
-describe('OCR diagnostic public CLI initialization and resource ownership', () => {
-    it('cleans both temporary directories and records a missing extension before browser launch', async () => {
-        const result = await invoke(ocr, 'missing-source');
-        failure(result, 'ENOENT'); removed(result, 2); expect(count(result, 'launch')).toBe(0);
-    });
-    it('cleans partially copied fixtures when the second language copy fails', async () => {
-        const result = await invoke(ocr, 'copy-language');
-        failure(result, 'CONTROLLED_COPY_FAILURE'); removed(result, 2); expect(count(result, 'launch')).toBe(0);
-    });
-    it('cleans the first directory if creating the second directory fails', async () => {
-        const result = await invoke(ocr, 'second-temp');
-        failure(result, 'CONTROLLED_SECOND_TEMP_FAILURE'); removed(result, 1); expect(count(result, 'launch')).toBe(0);
-    });
-    it('keeps launch failure evidence and retains the live child profile plus loaded extension until fixture exit', async () => {
-        const result = await invoke(ocr, 'launch');
-        failure(result, 'CONTROLLED_LAUNCH_FAILURE'); retainedUntilFixtureExit(result, 2);
-        expect(result.report.retainedFixture).toBe(result.directories[1].directory);
-    });
-    it('closes the session and cleans both directories before a report write failure', async () => {
-        const result = await invoke(ocr, 'report-write');
-        expect(result.code).toBe(1); expect(count(result, 'session-close')).toBe(1); removed(result, 2);
-        expect(result.stdout).toContain('CONTROLLED_PAGE_FAILURE'); expect(result.stderr).toContain('CONTROLLED_REPORT_WRITE_FAILURE');
-    });
-    it('retains profile and loaded extension when session close fails without masking the primary failure', async () => {
-        const result = await invoke(ocr, 'close');
-        failure(result, 'CONTROLLED_PAGE_FAILURE'); expect(result.report.cleanupError).toContain('CONTROLLED_CLOSE_FAILURE');
-        expect(result.directories).toHaveLength(2); expect(result.directories.every(d => d.exists)).toBe(true);
-        expect(result.report.retainedProfile).toBe(result.directories[0].directory); expect(result.report.retainedFixture).toBe(result.directories[1].directory);
-    });
-    it('still removes the extension copy when removing the profile fails', async () => {
-        const result = await invoke(ocr, 'remove-profile');
-        failure(result, 'CONTROLLED_PAGE_FAILURE'); expect(result.report.directoryCleanupErrors).toHaveLength(1);
-        expect(result.report.directoryCleanupErrors[0].error).toContain('CONTROLLED_REMOVE_FAILURE');
-        expect(result.directories[0].exists).toBe(true); expect(result.directories[1].exists).toBe(false); expect(count(result, 'session-close')).toBe(1);
     });
 });
 

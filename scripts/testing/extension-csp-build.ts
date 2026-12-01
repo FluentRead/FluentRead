@@ -8,8 +8,6 @@ import type {Plugin} from 'vite';
  * 每个完整输入均锁定 SHA-256；上游升级须重新审查，不能猜测替换压缩后的任意代码。
  */
 const SOURCE_SHA256 = {
-    'tesseract-worker': '576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d',
-    'regenerator-runtime': 'e4fa2bcc7507e23fb226bad104bd3c526149ebc9891afbc4bb3a4a0c88afded3',
     'jszip': 'acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e',
     'pdfjs-main': '2792b7c390ad6d5f4245d326b70deebbc990fa4bcac691412f6df886abb9e867',
     'pdfjs-worker': 'b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31',
@@ -17,7 +15,6 @@ const SOURCE_SHA256 = {
     'lodash-root': 'df58ff96c454ca91ace20d20e6af49b354c70dfba7e737adc00cd23e8ff77168',
     'onnx-asyncify': '5959c6733039619c9af710d8e1bae8d6e84402787990637be987c2b1bd6c5fa9',
     'onnx-jspi': '0cc011001c75c3d5dfdabbd1e1377d1968fa9759afd20729032e229433df5cd8',
-    'zod-v4-schemas': '0ee56e8afbae28eeb1060a162ad7e56f0675ee6fb83f0ae56bea2e088f6cdbc0',
 } as const;
 export type ExtensionVendorSource = keyof typeof SOURCE_SHA256;
 
@@ -63,16 +60,8 @@ export function patchExtensionVendorSource(kind: ExtensionVendorSource, original
     }
     let source = original;
     switch (kind) {
-        case 'tesseract-worker':
-            source = replaceOnce(source, 'Function("r","regeneratorRuntime = r")(i)', 'globalThis.regeneratorRuntime=i');
-            return replaceOnce(source, 'new Function("return this")()', 'globalThis');
-        case 'regenerator-runtime':
-            return replaceOnce(source, 'Function("r", "regeneratorRuntime = r")(runtime)', 'globalThis.regeneratorRuntime = runtime');
         case 'lodash-root':
             return replaceOnce(source, "Function('return this')()", 'globalThis');
-        case 'zod-v4-schemas':
-            // 直接选择 Zod 自带的非 JIT 解析路径，避免对象 schema 在初始化时探测 eval。
-            return replaceOnce(source, 'const jit = !core.globalConfig.jitless;', 'const jit = false;');
         case 'jszip':
             // JSZip 自身只传函数；不支持历史 setImmediate 字符串回调，避免将字符串编译成代码。
             return replaceOnce(source, '"function"!=typeof e&&(e=new Function(""+e));',
@@ -141,12 +130,10 @@ export function extensionCspBuildPlugin(): Plugin {
             if (id.includes('\0') || id.includes('?')) return;
             const file = id.replace(/\\/g, '/');
             const modules: [RegExp, ExtensionVendorSource][] = [
-                [/(?:^|\/)regenerator-runtime\/runtime\.js$/, 'regenerator-runtime'],
                 [/(?:^|\/)jszip\/dist\/jszip\.min\.js$/, 'jszip'],
                 [/(?:^|\/)pdfjs-dist\/legacy\/build\/pdf\.mjs$/, 'pdfjs-main'],
                 [/(?:^|\/)@pdf-lib\/fontkit\/dist\/fontkit\.es\.js$/, 'fontkit'],
                 [/(?:^|\/)lodash-es\/_root\.js$/, 'lodash-root'],
-                [/(?:^|\/)zod\/v4\/core\/schemas\.js$/, 'zod-v4-schemas'],
             ];
             const match = modules.find(([pattern]) => pattern.test(file));
             if (match) return {code: patchExtensionVendorSource(match[1], source), map: null};

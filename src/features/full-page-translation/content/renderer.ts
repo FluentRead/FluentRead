@@ -202,15 +202,17 @@ export interface BilingualTranslationRenderOptions {
     style?: number;
     /** 本次请求的原文，仅用于判断译文是否需要改用目标书写体系的字体。 */
     sourceText?: string;
+    /** 显式指定是否按原文字体风格对齐译文；缺省读取当前全局配置。 */
+    matchSourceFont?: boolean;
 }
 
 /**
- * 原文与译文分属不同 CJK 书写体系时，宿主字体只覆盖部分目标字形，浏览器逐字
- * 回退会让同一段译文出现不同字重和字形（Issue #47）。此时把目标书写体系的字体
- * 前置到宿主字体栈；其余情况不写样式，网页原有排版保持不变。
+ * 为译文应用目标书写体系及原文字体风格对齐。
+ * 关闭对齐或样式自带专属字体时，仅在跨 CJK 书写体系场景下读取宿主计算样式并保护字形一致性（Issue #47）；
+ * 开启对齐时读取宿主字体栈，按衬线、无衬线、等宽、手写与圆体风格映射到目标书写体系（Issue #1442）。
  */
 function hostFontFamily(host: Element): string {
-    // 分离文档、已卸载节点或受限视图都可能拿不到计算样式；拿不到就只用目标字体族。
+    // 分离文档、已卸载节点或受限视图都可能拿不到计算样式；拿不到就退回默认字体栈。
     try {
         const view = host.ownerDocument.defaultView;
         return view ? view.getComputedStyle(host).fontFamily : "";
@@ -223,12 +225,17 @@ function applyTranslationFontFamily(
     translated: HTMLElement,
     host: Element,
     sourceText: string | undefined,
+    matchSourceFont: boolean,
+    presetUsesFont = false,
 ): void {
-    if (!sourceText) return;
-    // 是否改写只取决于原文与目标书写体系；常见的拉丁原文不能为每次提交强制计算宿主样式。
-    if (!resolveTranslationFontFamily(sourceText, translated.lang)) return;
-    // 上面的纯规则已确认目标字体栈；追加宿主字体只扩展非空栈，不改变书写体系判断。
-    translated.style.fontFamily = resolveTranslationFontFamily(sourceText, translated.lang, hostFontFamily(host))!;
+    if (!sourceText || !sourceText.trim()) return;
+    const alignSourceFont = matchSourceFont && !presetUsesFont;
+    // 关闭对齐且非跨 CJK 书写体系时，常见的拉丁原文不强制计算宿主样式。
+    if (!alignSourceFont && !resolveTranslationFontFamily(sourceText, translated.lang, '', {matchSourceFont: false})) return;
+    const resolved = resolveTranslationFontFamily(sourceText, translated.lang, hostFontFamily(host), {
+        matchSourceFont: alignSourceFont,
+    });
+    if (resolved) translated.style.fontFamily = resolved;
 }
 
 export interface SingleTranslationSlot {
@@ -270,8 +277,13 @@ export function appendSingleTranslationSlots(
         translated.lang = host.lang;
         translated.dir = "auto";
         translated.textContent = slot.text;
-        // 原文文本节点随后被移入 host 的 light DOM，字体判定仍以宿主段落为准。
-        applyTranslationFontFamily(translated, owner, slot.node.nodeValue || undefined);
+        // 原文文本节点随后被移入 host 的 light DOM，字体判定优先取其原父元素，缺省退回宿主段落。
+        applyTranslationFontFamily(
+            translated,
+            parent.nodeType === 1 ? (parent as Element) : owner,
+            slot.node.nodeValue || undefined,
+            renderOptions.matchSourceFont ?? (config.matchSourceFont !== false),
+        );
         shadow.appendChild(translated);
         if (import.meta.env.BROWSER !== 'userscript') prepareTranslationFontStyleRoot(shadow);
 
@@ -300,12 +312,18 @@ function createBilingualTranslationContent(
     content.lang = (renderOptions.targetLanguage ?? config.to) || "";
     content.dir = "auto";
 
-    if (import.meta.env.BROWSER !== 'userscript' && renderOptions.personalCorrectionId) content.setAttribute('data-fr-personal-correction', 'true');
-    applyTranslationFontFamily(content, node, renderOptions.sourceText);
-
     const styleValue = renderOptions.style ?? config.style;
     const style = options.styles.find((item) => item.value === styleValue && !item.disabled);
     if (style?.class) content.classList.add(style.class);
+
+    if (import.meta.env.BROWSER !== 'userscript' && renderOptions.personalCorrectionId) content.setAttribute('data-fr-personal-correction', 'true');
+    applyTranslationFontFamily(
+        content,
+        node,
+        renderOptions.sourceText,
+        renderOptions.matchSourceFont ?? (config.matchSourceFont !== false),
+        style?.usesFont === true,
+    );
 
     // 本地骨架已把 provider 输出写为文本节点，直接做白名单迁移以保留公式命名空间。
     // 其他调用方传入的 HTML 仍经过 DOMParser，并使用更严格的普通内联白名单。

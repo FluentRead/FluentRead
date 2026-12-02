@@ -12,6 +12,7 @@ import {compositeTranslationMessages, compositeTranslationLegacyText} from './co
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
 import {featureModelsMessages} from './featureModels';
+import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
@@ -633,6 +634,7 @@ export const zhTWMessages = {
     ...selectionDictionaryMessages['zh-TW'],
     ...dictionaryWorkspaceMessages['zh-TW'],
     ...featureModelsMessages['zh-TW'],
+    ...translationFontAlignmentMessages['zh-TW'],
     ...edgeAiMessages['zh-TW'],
     ...smartRoutingMessages['zh-TW'],
     ...readingMemoryMessages['zh-TW'],

@@ -12,6 +12,7 @@ import {compositeTranslationMessages, compositeTranslationLegacyText} from './co
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
 import {featureModelsMessages} from './featureModels';
+import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
@@ -622,6 +623,7 @@ export const koKRMessages = {
     ...selectionDictionaryMessages["ko-KR"],
     ...dictionaryWorkspaceMessages["ko-KR"],
     ...featureModelsMessages["ko-KR"],
+    ...translationFontAlignmentMessages["ko-KR"],
     ...edgeAiMessages["ko-KR"],
     ...smartRoutingMessages["ko-KR"],
     ...readingMemoryMessages["ko-KR"],

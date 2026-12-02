@@ -26,36 +26,36 @@ button { color: inherit; }
 /* 原生面板高度由浏览器决定；单一滚动区让短窗口仍能到达输入、停止与全部结果。 */
 .sidepanel-shell .translation-center.is-sidebar { flex: 1; height: auto; padding: 10px 12px; gap: 8px; overflow-y: auto; scrollbar-width: thin; background: var(--surface); }
 .sidepanel-shell .translation-center.is-sidebar .translation-center-layout { display: flex; flex-direction: column; flex: none; gap: 12px; }
-.sidepanel-shell .translation-center.is-sidebar .translation-input-panel, .sidepanel-shell .translation-center.is-sidebar .translation-results-panel { min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.sidepanel-shell .translation-center.is-sidebar .translation-input-panel, .sidepanel-shell .translation-center.is-sidebar .translation-results-panel { min-height: 0; padding: 0; gap: 0; border: 0; border-radius: 0; background: transparent; }
 .sidepanel-shell .translation-center.is-sidebar .translation-center-toolbar { margin: 0 0 8px; gap: 6px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-editor, .sidepanel-shell .translation-center.is-sidebar .translation-editor textarea { min-height: 128px; height: 144px; flex: none; }
 .sidepanel-shell .translation-center.is-sidebar .translation-editor textarea { padding: 10px 36px 10px 12px; line-height: 1.7; }
 .sidepanel-shell .translation-center.is-sidebar .sidebar-clear-button { position: absolute; top: 5px; right: 5px; width: 26px; height: 26px; }
-.sidepanel-shell .translation-center.is-sidebar .translation-input-meta { margin: 6px 0; }
+.sidepanel-shell .translation-center.is-sidebar .input-notice { margin-top: 6px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-input-footer { padding-top: 6px; }
+.sidepanel-shell .translation-center.is-sidebar .translation-input-actions { width: 100%; }
 .sidepanel-shell .translation-center.is-sidebar .translation-input-footer .sidebar-keyboard-hint { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.sidepanel-shell .translation-center.is-sidebar .translate-primary-button, .sidepanel-shell .translation-center.is-sidebar .translate-stop-button { min-height: 32px; padding: 6px 10px; }
-.sidepanel-shell .translation-center.is-sidebar .results-heading { align-items: center; gap: 8px; margin: 0 0 8px; }
+.sidepanel-shell .translation-center.is-sidebar .translate-primary-button, .sidepanel-shell .translation-center.is-sidebar .translate-stop-button { width: 100%; min-height: 32px; padding: 6px 10px; }
+.sidepanel-shell .translation-center.is-sidebar .results-heading { align-items: center; gap: 8px; margin: 0 0 8px; padding: 0; }
+.sidepanel-shell .translation-center.is-sidebar .results-toolbar-right { flex: 1; min-width: 0; }
 .sidepanel-shell .translation-center.is-sidebar .translation-center-service-picker { flex: 1; min-width: 0; }
 .sidepanel-shell .translation-center.is-sidebar .sidebar-copy-button { order: 1; flex: none; white-space: nowrap; }
 .sidepanel-shell .translation-center.is-sidebar .add-service-button { max-width: 100%; min-width: 0; min-height: 28px; padding: 3px 0; border: 0; color: var(--muted); }
 .sidepanel-shell .translation-center.is-sidebar .add-service-button > .fr-ui-icon { flex: none; }
 .sidepanel-shell .translation-center.is-sidebar .service-picker-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sidepanel-shell .translation-center.is-sidebar .service-picker-count { flex: none; padding: 0 5px; border-radius: 4px; background: var(--surface-soft); font-size: 11px; }
-.sidepanel-shell .translation-center.is-sidebar .results-controls { justify-content: flex-end; padding: 0 0 8px; }
+.sidepanel-shell .translation-center.is-sidebar .results-stale-notice { margin: 0 0 8px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-list { flex: none; overflow: visible; padding: 0; gap: 8px; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-card { padding: 8px 10px; background: var(--surface-soft); }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-card-header { padding: 0; }
+.sidepanel-shell .translation-center.is-sidebar .translation-result-card-header { position: static; min-height: 26px; padding: 0; border-bottom: 0; border-radius: 0; background: transparent; }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-service-name { flex: 1; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-service-name > div { display: flex; align-items: baseline; gap: 6px; width: 100%; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-service-name strong { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-service-name small { min-width: 0; max-width: none; flex: 1; margin-top: 0; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-placeholder { min-height: 52px; margin: 0; padding: 4px 0 0; }
+.sidepanel-shell .translation-center.is-sidebar .service-identity { display: flex; align-items: baseline; gap: 6px; width: 100%; }
+.sidepanel-shell .translation-center.is-sidebar .service-identity strong { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidepanel-shell .translation-center.is-sidebar .service-identity small { min-width: 0; max-width: none; flex: 1; padding: 0; background: transparent; }
+.sidepanel-shell .translation-center.is-sidebar .translation-result-placeholder { min-height: 44px; margin: 0; padding: 6px 0 0; }
+.sidepanel-shell .translation-center.is-sidebar .needs-configuration { margin: 6px 0 0; padding: 6px 8px; background: var(--surface); }
 .sidepanel-shell .translation-center.is-sidebar .translation-result-content,
-.sidepanel-shell .translation-center.is-sidebar .translation-result-error { padding: 4px 0 0; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-content p { margin-bottom: 6px; }
-.sidepanel-shell .translation-center.is-sidebar .translation-result-content footer { overflow-wrap: anywhere; }
-.sidepanel-shell .translation-center.is-sidebar .card-connection-footer { padding: 6px 12px 8px; }
+.sidepanel-shell .translation-center.is-sidebar .translation-result-error { padding: 6px 0 0; }
 /* 服务菜单脱离内容滚动区，短面板里搜索与关闭始终可达。 */
 .sidepanel-shell .translation-center.is-sidebar .service-picker-popover { position: fixed; inset: 44px 10px auto; width: auto; max-width: none; max-height: calc(100dvh - 56px); padding: 12px; }
 .sidepanel-shell .translation-center.is-sidebar .service-picker-header { align-items: center; margin-bottom: 8px; }

@@ -2,7 +2,7 @@
  * @file src/core/translation/serialization.ts
  *
  * 文件职责：把候选 DOM 安全序列化为可翻译文本槽，并在异步请求后依据源快照恢复到仍然匹配的真实节点。
- * 主要内容：定义 TranslationTextSlot、TranslationSourceSnapshot 与样式覆盖规则，重导出独立的纯文本槽协议，负责活节点收集（排除候选内的独立 tooltip）、译文写入克隆、可无损拍平骨架的整段原文重建与整块译文纯文本降级、隐藏/编辑/宿主 metadata 省略、链接实际颜色与可见公式骨架保全、译文产物过滤，以及支持同批样式/几何读数复用，识别 line-clamp 与溢出截断并提供临时解除截断的样式覆盖规则。 可核对的公开符号包括 TranslationTextSlot、TranslationSourceSnapshot、SerializedTranslationSlots、TranslationStyleOverride、translationTruncationStyleOverrides、serializeTranslationSlots、parseTranslationSlots、createTranslationSourceSnapshot、buildWholeBlockTranslationSource。
+ * 主要内容：定义 TranslationTextSlot、TranslationSourceSnapshot 与样式覆盖规则，重导出独立的纯文本槽协议，负责活节点收集（排除候选内的独立 tooltip）、译文写入克隆、可无损拍平骨架的整段原文重建、整块译文纯文本降级与仅译文模式下的中性锚槽分配、隐藏/编辑/宿主 metadata 省略、链接实际颜色与可见公式骨架保全、译文产物过滤，以及支持同批样式/几何读数复用，识别 line-clamp 与溢出截断并提供临时解除截断的样式覆盖规则。 可核对的公开符号包括 TranslationTextSlot、TranslationSourceSnapshot、SerializedTranslationSlots、TranslationStyleOverride、translationTruncationStyleOverrides、serializeTranslationSlots、parseTranslationSlots、createTranslationSourceSnapshot、buildWholeBlockTranslationSource、buildSingleTranslationSlots。
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 
@@ -323,6 +323,8 @@ const wholeBlockFootnoteMarker = /^\[[^[\]]{1,24}\]$/u;
 export interface WholeBlockTranslationSourceOptions {
     /** 宿主以 pre、pre-wrap 等方式保留源码换行时，文本里的换行本身就是可见断行。 */
     preserveNewlines?: boolean;
+    /** 仅译文不展示原文副本：保留可点击链接与原生 <br> 换行，不把含这些标签的骨架拍平。 */
+    preserveInteractiveAndBreaks?: boolean;
 }
 
 /**
@@ -352,9 +354,11 @@ export function buildWholeBlockTranslationSource(
             const element = current as Element;
             const tag = element.localName;
             if (tag === 'br') {
+                if (options.preserveInteractiveAndBreaks) return null;
                 newlines += 1;
                 continue;
             }
+            if (options.preserveInteractiveAndBreaks && tag === 'a') return null;
             if (!wholeBlockInlineTags.has(tag) || element.matches(sourceFormulaSelector)) return null;
             if ((tag === 'sup' || tag === 'sub') &&
                 !wholeBlockFootnoteMarker.test(normalizeTranslationText(element.textContent ?? ''))) return null;
@@ -386,11 +390,52 @@ export function buildWholeBlockTranslationSource(
  * 一串空的内联骨架。只有骨架可无损拍平时才降级，含代码、公式等内容的段落即使
  * 其余槽位恰好为空也保留原骨架。空槽判定按“规范化后为空”，以覆盖空格、换行与 &nbsp;。
  */
-function isWholeBlockTranslation(snapshot: TranslationSourceSnapshot, translations: readonly string[]): boolean {
-    return translations.length === snapshot.slots.length
+function hasWholeBlockSlotShape(slotCount: number, translations: readonly string[]): boolean {
+    return slotCount > 1
+        && translations.length === slotCount
         && Boolean(normalizeTranslationText(translations[0] ?? ''))
-        && translations.slice(1).every((translation) => !normalizeTranslationText(translation))
+        && translations.slice(1).every((translation) => !normalizeTranslationText(translation ?? ''));
+}
+
+function isWholeBlockTranslation(snapshot: TranslationSourceSnapshot, translations: readonly string[]): boolean {
+    return hasWholeBlockSlotShape(snapshot.slots.length, translations)
         && buildWholeBlockTranslationSource(snapshot) !== null;
+}
+
+const singleModeStyledInlineTags = new Set('a abbr b cite code del dfn em font i ins kbd mark q s samp small strong sub sup u var'.split(' '));
+
+function hasStyledInlineAncestor(node: Text, owner: HTMLElement): boolean {
+    let current = node.parentElement;
+    while (current && current !== owner) {
+        if (singleModeStyledInlineTags.has(current.localName)) return true;
+        current = current.parentElement;
+    }
+    return false;
+}
+
+/**
+ * 为仅译文闭合 Shadow 槽构造每个文本节点的展示文本。
+ * 整块译文（首槽承载整段、余槽为空）时，将译文放到首个非强调/非链接的中性槽中，
+ * 避免整段继承首词的斜体、加粗或链接样式，且其余空槽不再输出多余前后空白。
+ */
+export function buildSingleTranslationSlots(
+    owner: HTMLElement,
+    parts: readonly TranslationTextSlot[],
+    translations: readonly string[],
+): Array<{node: Text; text: string}> {
+    if (hasWholeBlockSlotShape(parts.length, translations)) {
+        const neutralIndex = parts.findIndex((part) => !hasStyledInlineAncestor(part.node, owner));
+        const anchorIndex = neutralIndex >= 0 ? neutralIndex : 0;
+        const wholeText = `${parts[0]!.prefix}${translations[0]!}${parts[parts.length - 1]!.suffix}`;
+        return parts.map((part, index) => ({
+            node: part.node,
+            text: index === anchorIndex ? wholeText : '',
+        }));
+    }
+    return parts.map((part, index) => ({
+        node: part.node,
+        text: `${part.prefix}${translations[index] ?? part.source}${part.suffix}`,
+    }));
 }
 
 /**

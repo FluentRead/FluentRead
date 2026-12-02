@@ -143,7 +143,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 .settings-card.translation-center-view > #settings-translation-center {
   display: flex !important; min-height: 0; height: 100%; flex: 1 1 auto; align-items: flex-start; justify-content: center; overflow: hidden;
 }
-.settings-card.translation-center-view .translation-center { width: min(100%, 1480px); height: 100%; max-height: none; overflow: hidden; }
+.settings-card.translation-center-view .translation-center { width: min(100%, 1560px); height: 100%; max-height: none; overflow: hidden; }
 .settings-card > div:last-child > .el-row,
 .settings-card > div:last-child > div > .el-row,
 .settings-card > div:last-child > div > .el-collapse {

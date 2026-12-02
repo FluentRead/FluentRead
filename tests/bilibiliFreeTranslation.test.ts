@@ -67,6 +67,44 @@ describe('B站官方免费翻译', () => {
         expect(JSON.stringify(init)).not.toContain('private');
         expect(body.messages[0].content).toContain('简体中文');
         expect(body.messages[0].content).toContain('表情符号和 __FRTERM_...__ 内部占位符必须原样保留，包括全部下划线');
+        expect(body.messages[0].content).toContain('将其视为句子中的词或成分按自然语序融入译文，不要跳过、省略或改写');
+        expect(body.messages[0].content).not.toContain('__FRCODE_...__');
+        expect(body.messages[0].content).not.toContain('__FRP_...__');
+        expect(body.messages[0].content).not.toContain('<g1>...</g1>');
+    });
+
+    it('仅在原文包含行内代码占位符、隐私占位符或文档行内标签时按需追加对应提示词约束', async () => {
+        const fetch = vi.fn().mockImplementation(async () => reply('译文'));
+        setRuntimeFetch(fetch);
+
+        await translateBilibiliFree(withProviderSnapshot(
+            request('The word __FRCODE_0123456789abcdef_0__ appears 13 times (:D) in this article.'),
+            {from: 'auto', to: 'zh-Hans'},
+        ));
+        const inlineCodePrompt = JSON.parse(fetch.mock.calls[0][1].body).messages[0].content as string;
+        expect(inlineCodePrompt).toContain('__FRCODE_...__（行内代码）');
+        expect(inlineCodePrompt).toContain('按自然语序融入译文并原样保留全部字符和下划线');
+        expect(inlineCodePrompt).not.toContain('__FRP_...__');
+        expect(inlineCodePrompt).not.toContain('<g1>...</g1>');
+
+        await translateBilibiliFree(withProviderSnapshot(
+            request('Contact __FRP_ABCD_0__ for support.'),
+            {from: 'auto', to: 'zh-Hans'},
+        ));
+        const privacyPrompt = JSON.parse(fetch.mock.calls[1][1].body).messages[0].content as string;
+        expect(privacyPrompt).toContain('__FRP_...__（隐私信息）');
+        expect(privacyPrompt).not.toContain('__FRCODE_...__');
+        expect(privacyPrompt).not.toContain('<g1>...</g1>');
+
+        await translateBilibiliFree(withProviderSnapshot(
+            request('The word <g1>time</g1> appears 13 times (:D) in this article.'),
+            {from: 'auto', to: 'zh-Hans'},
+        ));
+        const documentTagPrompt = JSON.parse(fetch.mock.calls[2][1].body).messages[0].content as string;
+        expect(documentTagPrompt).toContain('<g1>...</g1> 和 <g1/> 是编号行内格式标签');
+        expect(documentTagPrompt).toContain('把标签内的文字按整句语境自然翻译');
+        expect(documentTagPrompt).not.toContain('__FRCODE_...__');
+        expect(documentTagPrompt).not.toContain('__FRP_...__');
     });
 
     it('自动源语言与默认目标可用，繁体目标不会降为简体', async () => {

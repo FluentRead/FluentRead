@@ -4,7 +4,7 @@
  * 主要内容：复验来源及现有工件后，仅替换扩展自己的双语容器或闭合 Shadow 文本槽；普通网页优先应用网站仅译文偏好，沿用冻结的语言与样式，明确同步当前译文位置，单语顺序变化仅更新重放偏好，同值回声不遍历页面；模式切换跳过显式快捷方案，校订更新可原位重绘当前模式。
  * 模块边界：不请求 provider、不修改会话配置、不创建消息或订阅；content 现有配置订阅与 runtime 提交入口调用本模块。
  */
-import {applyTranslationsToSnapshot, collectLiveTranslationTextSlots, createTranslationSourceSnapshot,
+import {applyTranslationsToSnapshot, buildSingleTranslationSlots, collectLiveTranslationTextSlots, createTranslationSourceSnapshot,
     getCurrentTranslationCore} from '@/src/core/translation/public';
 import {config} from '@/src/services/config/store';
 import {resolveSiteTranslationDisplay, type SiteTranslationDisplayConfig} from '@/src/core/site-rules/domain';
@@ -50,8 +50,8 @@ export function syncTranslationDisplayMode(node: HTMLElement, state: Translation
         resetTranslationPresentation(node, state, mode);
         if (mode === 'single') {
             setLiveTranslationSourceSnapshot(node, parts.map(({node: source}) => source));
-            setSingleTextSlotHosts(node, appendSingleTranslationSlots(node, parts.map((part, index) => ({node: part.node,
-                text: `${part.prefix}${currentReplay.translations[index]}${part.suffix}`})), currentReplay));
+            setSingleTextSlotHosts(node, appendSingleTranslationSlots(node,
+                buildSingleTranslationSlots(node, parts, currentReplay.translations), currentReplay));
         } else {
             // 必须先解包自有文本槽：原始 Text 身份不变，安全骨架仍从当前宿主属性构建。
             const snapshot = createTranslationSourceSnapshot(node, core.shouldStayOriginal, boundary,

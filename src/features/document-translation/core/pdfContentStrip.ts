@@ -527,7 +527,7 @@ export function stripPdfContentText(
                     const advance = tjOffset !== 0 && needsAdvancePreservation(statements, index)
                         ? `[${formatNumber(tjOffset)}] TJ` : '';
                     const replacement = [prefix, advance].filter(Boolean).join(' ');
-                    edits.push({start: statement.start, end: statement.end, replacement});
+                    edits.push({start: statement.start, end: statement.end, replacement: replacement ? ` ${replacement} ` : ' '});
                 }
             }
         } else if (op === 'TJ') {
@@ -550,14 +550,14 @@ export function stripPdfContentText(
                         if (match.strip) {
                             strippedInArray += 1;
                             recordStrip(match.blockIndex);
-                            itemEdits.push({start: item.start, end: item.end, replacement: formatNumber(tjOffset)});
+                            itemEdits.push({start: item.start, end: item.end, replacement: ` ${formatNumber(tjOffset)} `});
                         }
                     }
                 }
                 if (strippedInArray > 0) {
                     if (strippedInArray === stringCount) {
                         const replacement = totalTjOffset !== 0 && needsAdvancePreservation(statements, index)
-                            ? `[${formatNumber(totalTjOffset)}] TJ` : '';
+                            ? ` [${formatNumber(totalTjOffset)}] TJ ` : ' ';
                         edits.push({start: statement.start, end: statement.end, replacement});
                     } else {
                         edits.push(...itemEdits);

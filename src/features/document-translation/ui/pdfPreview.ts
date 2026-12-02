@@ -412,6 +412,8 @@ function* paintPdfTranslationSteps(
             fontSize: number;
             lines: string[];
             lineHeight: number;
+            scaleX: number;
+            vertical: boolean;
             direction?: 'ltr' | 'rtl';
         };
 
@@ -419,16 +421,23 @@ function* paintPdfTranslationSteps(
         for (const painted of paintedBlocks) {
             input.signal?.throwIfAborted();
             const family = familyForBlock(painted.block);
-            const maxWidth = Math.max(1, painted.width * 0.985);
             const scale = Math.min(scaleX, scaleY);
+            const vertical = painted.block.textAngle === -90 || painted.block.textAngle === 90;
+            const boxWidth = vertical ? Math.max(painted.height, painted.block.fontSize * scale * 6) : painted.width;
+            const boxHeight = vertical ? Math.max(painted.width, painted.block.fontSize * scale * 1.1) : painted.height;
+            const maxWidth = Math.max(1, boxWidth * 0.985);
+            const minBase = painted.block.kind === 'figure-text' ? 3.2 : painted.block.kind === 'table' || painted.block.fontSize <= 8.5 ? 3.8 : 5;
+            const minRatio = painted.block.kind === 'figure-text' ? 0.55 : 0.45;
             const fitting = () => fitPdfBlockText({
-                text: painted.translation, width: maxWidth, height: painted.height,
+                text: painted.translation, width: maxWidth, height: boxHeight,
                 fontSize: painted.block.fontSize * scale,
                 lineHeight: (painted.block.lineCount <= 1 ? painted.block.fontSize : painted.block.lineHeight) * scale,
-                minFontSize: Math.max(6 * scale, painted.block.fontSize * scale * 0.5), weight: painted.block.fontWeight,
+                minFontSize: Math.max(minBase * scale, painted.block.fontSize * scale * minRatio),
+                weight: painted.block.fontWeight,
+                minScaleX: 0.84,
             }, (text, size, weight) => {context.font = `${weight} ${size}px ${family}`; return context.measureText(text).width;});
             let fit = fitting(), direction: 'ltr' | 'rtl' | undefined;
-            if (!fit.overflow && fit.lines.length === 1) {
+            if (!vertical && !fit.overflow && fit.lines.length === 1) {
                 const bidi = pdfFallbackBidiLine(fit.lines[0], painted.translation);
                 if (bidi) {
                     const directed = withPdfFallbackBidiDirection(context, bidi.direction, fitting);
@@ -436,22 +445,23 @@ function* paintPdfTranslationSteps(
                 }
             }
             let lines = fit.lines;
+            const squeeze = fit.scaleX ?? 1;
             if (fit.overflow) {
                 overflowNotes.push({segmentIndex: painted.block.segmentIndex, text: painted.translation,
                     x: painted.block.x, y: painted.block.y, width: painted.width / scaleX, height: painted.height / scaleY});
-                const visibleLines = Math.max(1, Math.floor((painted.height + fit.lineHeight * 0.25) / fit.lineHeight));
+                const visibleLines = Math.max(1, Math.floor((boxHeight + fit.lineHeight * 0.25) / fit.lineHeight));
                 lines = lines.slice(0, visibleLines);
                 const characters = Array.from(lines.at(-1) ?? '');
                 let low = 0, high = characters.length;
                 context.font = `${painted.block.fontWeight} ${fit.fontSize}px ${family}`;
                 while (low < high) {
                     const mid = Math.ceil((low + high) / 2);
-                    if (context.measureText(characters.slice(0, mid).join('') + '…').width <= maxWidth) low = mid;
+                    if (context.measureText(characters.slice(0, mid).join('') + '…').width * squeeze <= maxWidth) low = mid;
                     else high = mid - 1;
                 }
                 lines[lines.length - 1] = characters.slice(0, low).join('') + '…';
             }
-            layout.push({...painted, fontSize: fit.fontSize, lines, lineHeight: fit.lineHeight, ...(direction ? {direction} : {})});
+            layout.push({...painted, fontSize: fit.fontSize, lines, lineHeight: fit.lineHeight, scaleX: squeeze, vertical, ...(direction ? {direction} : {})});
             if (layout.length % 8 === 0) yield;
         }
 
@@ -476,33 +486,48 @@ function* paintPdfTranslationSteps(
             if ((index + 1) % 16 === 0) yield;
         }
 
-        // 步骤 3：在裁剪后的原坐标区域中绘制译文，保证多栏与图文混排不串位。
-        for (const [index, {block, x, y, width, height, foreground, fontSize, lines, lineHeight, direction}] of layout.entries()) {
+        // 步骤 3：在裁剪后的原坐标区域中绘制译文，保证多栏、竖排坐标轴标题与图文混排不串位。
+        for (const [index, {block, x, y, width, height, foreground, fontSize, lines, lineHeight, scaleX: fitScaleX, vertical, direction}] of layout.entries()) {
             input.signal?.throwIfAborted();
             const family = familyForBlock(block);
-            const maxWidth = Math.max(1, width * 0.985);
             context.save();
             try {
-                context.beginPath();
-                context.rect(x, y, width, height);
-                context.clip();
-                context.fillStyle = foreground;
-                context.textBaseline = 'top';
-                if (direction) context.direction = direction;
-                context.textAlign = block.textAlign;
-                context.font = `${block.fontWeight} ${fontSize}px ${family}`;
-                const textX = block.textAlign === 'center' ? x + width / 2 : block.textAlign === 'right' ? x + width : x;
-                let textY = y;
-                lines.forEach((line) => {
-                    context.fillText(line, textX, textY, maxWidth);
-                    if (line.trim()) {
-                        const measuredWidth = Math.min(context.measureText(line).width, maxWidth);
-                        const left = block.textAlign === 'center' ? textX - measuredWidth / 2 : block.textAlign === 'right' ? textX - measuredWidth : textX;
-                        textItems.push({segmentIndex: block.segmentIndex, text: line, x: left / scaleX, y: textY / scaleY,
-                            width: measuredWidth / scaleX, fontSize: fontSize / Math.min(scaleX, scaleY), ...(direction ? {direction} : {})});
+                if (vertical) {
+                    const line = lines.join(' ').trim();
+                    if (line) {
+                        const maxWidth = Math.max(1, Math.max(height, fontSize * 6) * 0.985);
+                        context.translate(x + width / 2, y + height / 2);
+                        context.rotate((block.textAngle! * Math.PI) / 180);
+                        context.fillStyle = foreground;
+                        context.textBaseline = 'middle';
+                        context.textAlign = 'center';
+                        context.font = `${block.fontWeight} ${fontSize}px ${family}`;
+                        context.fillText(line, 0, 0, maxWidth);
                     }
-                    textY += lineHeight;
-                });
+                } else {
+                    const maxWidth = Math.max(1, width * 0.985);
+                    context.beginPath();
+                    context.rect(x, y, width, height);
+                    context.clip();
+                    context.fillStyle = foreground;
+                    context.textBaseline = 'top';
+                    if (direction) context.direction = direction;
+                    context.textAlign = block.textAlign;
+                    context.font = `${block.fontWeight} ${fontSize}px ${family}`;
+                    const textX = block.textAlign === 'center' ? x + width / 2 : block.textAlign === 'right' ? x + width : x;
+                    let textY = y;
+                    lines.forEach((line) => {
+                        const drawMax = fitScaleX < 1 ? Math.min(maxWidth, context.measureText(line).width * fitScaleX) : maxWidth;
+                        context.fillText(line, textX, textY, drawMax);
+                        if (line.trim()) {
+                            const measuredWidth = Math.min(context.measureText(line).width, drawMax);
+                            const left = block.textAlign === 'center' ? textX - measuredWidth / 2 : block.textAlign === 'right' ? textX - measuredWidth : textX;
+                            textItems.push({segmentIndex: block.segmentIndex, text: line, x: left / scaleX, y: textY / scaleY,
+                                width: measuredWidth / scaleX, fontSize: fontSize / Math.min(scaleX, scaleY), ...(direction ? {direction} : {})});
+                        }
+                        textY += lineHeight;
+                    });
+                }
             } finally {context.restore();}
             if ((index + 1) % 16 === 0) yield;
         }

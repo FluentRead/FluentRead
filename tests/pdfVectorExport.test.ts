@@ -523,11 +523,12 @@ describe('vector-first PDF export end-to-end (size, clarity, speed, fallback)', 
         );
         expect(colorSampler).toHaveBeenCalledOnce();
         const texts = await extractText(result.data as Uint8Array);
-        expect(texts.length).toBeGreaterThanOrEqual(2);
+        // 原版矢量导出保持严格一比一页数，不插入额外译文续页。
+        expect(texts).toHaveLength(1);
         expect(texts[0]).toContain('粗体旋转标题');
         expect(texts[0]).toContain('右对齐译文');
         expect(texts[0]).toContain('居中译文');
-        expect(texts.slice(1).join('')).toContain('必定会溢出的中文译文完整尾部');
+        expect(texts[0]).not.toContain('译文续页');
     });
 
     it('falls back cleanly per-page on missing glyphs, offline font, color sampler failure, no-overlay pages, and unstrippable streams', async () => {

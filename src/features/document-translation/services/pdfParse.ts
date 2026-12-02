@@ -1,12 +1,13 @@
 /**
  * @file src/features/document-translation/services/pdfParse.ts
- * 文件职责：负责 PDF 文档的可取消加载、字形与数学轮廓边界提取、文本行与段落空间索引聚类、扫描页判定及待翻译片段登记。
- * 主要内容：按需加载 PDF.js 并在未旋转与展示坐标间自动恢复有效字形，复用已加载数学字体轮廓收紧包围盒，基于扫描线精确计算扫描图面积并集并输出结构化 PdfDocumentPage。
+ * 文件职责：负责 PDF 文档的可取消加载、字形与数学轮廓边界提取、矢量图表竖排坐标轴标题提取、文本行与段落空间索引聚类、扫描页判定及待翻译片段登记。
+ * 主要内容：按需加载 PDF.js 并在未旋转与展示坐标间自动恢复有效字形，复用已加载数学字体轮廓收紧包围盒，补充提取矢量插图内的 ±90° 竖排坐标轴标题，基于扫描线精确计算扫描图面积并集并输出结构化 PdfDocumentPage。
  * 模块边界：仅承担 PDF 输入解析与页面几何提取，不执行 PDF 译文导出、光栅渲染或翻译服务请求。
  */
 import {getPdfResources, hasCustomPdfAssetRoot} from './pdfResources';
 import {createPdfBinaryDataFactory, type PdfBinaryDataFactoryConstructor} from './pdfBinaryDataFactory';
 import {analyzePdfPageLayout, extractPdfGraphicsShapes, type PdfGraphicsShape, type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
+import {extractVerticalFigureLabels} from '../core/pdfFigureText';
 import {
     getDocumentFormatLabel,
     type DocumentSegment,
@@ -589,7 +590,22 @@ export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: Abo
                 );
                 const graphics = operators ? extractPdfGraphicsShapes(operators, pdfJs.OPS, viewport) : [];
                 signal?.throwIfAborted();
-                const {blocks: layoutBlocks, preservedRegions} = analyzePdfPageLayout({atoms, graphics, width: viewport.width, height: viewport.height});
+                const {blocks: horizontalBlocks, preservedRegions} = analyzePdfPageLayout({atoms, graphics, width: viewport.width, height: viewport.height});
+                const verticalFigureBlocks = !('sourceRotation' in orientation && orientation.sourceRotation)
+                    ? extractVerticalFigureLabels(
+                        items,
+                        styles,
+                        viewport,
+                        preservedRegions.filter(region => region.kind === 'figure'),
+                        graphics,
+                    )
+                    : [];
+                const layoutBlocks = verticalFigureBlocks.length
+                    ? [
+                        ...horizontalBlocks,
+                        ...verticalFigureBlocks.map((block, offset) => ({...block, readingOrder: horizontalBlocks.length + offset})),
+                    ]
+                    : horizontalBlocks;
                 const {blocks, segmentIndexes} = pdfPageSegments(layoutBlocks, pageNumber, segments);
                 pages.push({
                     pageNumber,

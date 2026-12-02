@@ -1921,7 +1921,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
 
 describe('PDF full passage access', () => {
     it('keeps RTL source, outline and search separate from the live full-passage translation direction', async () => {
-        const doc = model(), source = 'מחקר 2026 GPU', translation = 'English reviewed passage. '.repeat(80);
+        const doc = model(), source = 'מחקר 2026 GPU', translation = 'English reviewed passage. '.repeat(220);
         doc.segments[0].source = source;
         if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
         doc.binary.pages[0].blocks[0].kind = 'heading';

@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/ui/pdfPreview.ts
  * 文件职责：在浏览器 Canvas 环境中生成 PDF 预览和原版译页；显式重排导出按嵌入字体分页，仅公式图表编码为图像，由二进制服务绘制可复制文字。
- * 主要内容：共用 PDF.js 与有界单页 Canvas；扫描文档使用独立的 300 dpi、九百万像素渲染预算，并从有界缩略图中补足图形边界；导出每页一次像素读回，阅读器每个新段只读回包含取样边缘的局部快照；重排的光栅与文字导出共用原图旋转裁剪，复用保护筛选、表格裁剪和有界拟合，超长译文返回完整批注与逐行搜索层，缺字或离线时可用带相同 Unicode 文字层的有界光栅续页；下载分批绘制并优先 JPEG 编码，预览和重排图表使用 PNG；取消、失败与完成释放画布，租约隔离阅读器与导出，迟到加载不能复活已释放资源。
+ * 主要内容：共用 PDF.js 与有界单页 Canvas；扫描文档使用独立的 300 dpi、九百万像素渲染预算，并从有界缩略图中补足图形边界；为矢量导出提供限制在 40 万像素以内的低分辨率取色端口 samplePdfPageBlockColors；光栅回退按 550 万像素上限与 0.85 质量 JPEG 兼顾清晰度与体积，按时间片让出主线程，阅读器每个新段只读回包含取样边缘的局部快照；取消、失败与完成释放画布，租约隔离阅读器与导出，迟到加载不能复活已释放资源。
  * 模块边界：这里负责视觉光栅化而不决定片段翻译或文件结构；单元格与图文卡片沿用解析边界，PDF 文本块来自 binary 服务，静态地址来自 pdfResources，Canvas/PDF.js 仅在文档 UI 环境调用。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
@@ -15,6 +15,8 @@ import type {
     PdfDocumentBlock,
 } from '@/src/features/document-translation/core/document';
 import type {
+    PdfBlockColorSample,
+    PdfBlockColorSampler,
     PdfPageRasterizer,
     PdfRasterPageInput,
     PdfReadingRasterizer,
@@ -64,7 +66,7 @@ export function canvasToImageBytes(canvas: HTMLCanvasElement, signal?: AbortSign
                 try {
                     void blob.arrayBuffer().then((buffer) => finish(undefined, new Uint8Array(buffer)), error => finish(error));
                 } catch (error) {finish(error);}
-            }, format === 'jpeg' ? 'image/jpeg' : 'image/png', format === 'jpeg' ? 0.95 : undefined);
+            }, format === 'jpeg' ? 'image/jpeg' : 'image/png', format === 'jpeg' ? 0.85 : undefined);
         } catch (error) {finish(error);}
     });
 }
@@ -164,7 +166,23 @@ function awaitPdfTask<T>(promise: Promise<T>, signal: AbortSignal, releaseLateVa
     });
 }
 
-export async function renderPdfSourceCanvas(bytes: Uint8Array, pageNumber: number, width: number, signal?: AbortSignal, forOcr = false): Promise<HTMLCanvasElement> {
+interface RenderPdfSourceOptions {
+    maxScale?: number;
+    minScale?: number;
+    targetWidth?: number;
+    maxPixels?: number;
+    maxEdge?: number;
+    willReadFrequently?: boolean;
+}
+
+export async function renderPdfSourceCanvas(
+    bytes: Uint8Array,
+    pageNumber: number,
+    width: number,
+    signal?: AbortSignal,
+    forOcr = false,
+    renderOptions: RenderPdfSourceOptions = {},
+): Promise<HTMLCanvasElement> {
     if (typeof globalThis.document === 'undefined' || typeof globalThis.window === 'undefined') {
         throw new Error('当前环境无法渲染 PDF 页面，请在浏览器扩展中打开');
     }
@@ -185,16 +203,24 @@ export async function renderPdfSourceCanvas(bytes: Uint8Array, pageNumber: numbe
         controller.signal.throwIfAborted();
         canvas = globalThis.document.createElement('canvas');
         const base = page.getViewport({scale: 1});
-        // 常规 A4 保持原有清晰度；海报/超长页不能按最低 1.45 倍无限分配像素。
+        const maxScale = renderOptions.maxScale ?? 2.4;
+        const minScale = renderOptions.minScale ?? 1.45;
+        const targetWidth = renderOptions.targetWidth ?? 1440;
+        const maxPixels = renderOptions.maxPixels ?? (forOcr ? 9_000_000 : 4_000_000);
+        const maxEdge = renderOptions.maxEdge ?? (forOcr ? 4096 : 8192);
+        // 常规 A4 保持清晰度；海报/超长页受总像素与长边上限约束，避免无限分配内存。
         const scale = Math.min(
-            forOcr ? 300 / 72 : Math.min(2.4, Math.max(1.45, 1440 / Math.max(1, width))),
-            Math.sqrt((forOcr ? 9_000_000 : 4_000_000) / Math.max(1, base.width * base.height)),
-            (forOcr ? 4096 : 8192) / Math.max(1, base.width, base.height),
+            forOcr ? 300 / 72 : Math.min(maxScale, Math.max(minScale, targetWidth / Math.max(1, width))),
+            Math.sqrt(maxPixels / Math.max(1, base.width * base.height)),
+            maxEdge / Math.max(1, base.width, base.height),
         );
         const viewport = page.getViewport({scale});
         canvas.width = Math.max(1, Math.floor(viewport.width));
         canvas.height = Math.max(1, Math.floor(viewport.height));
-        const context = canvas.getContext('2d', {alpha: false});
+        const context = canvas.getContext('2d', {
+            alpha: false,
+            ...(renderOptions.willReadFrequently ? {willReadFrequently: true} : {}),
+        });
         if (!context) throw new Error('浏览器 Canvas 初始化失败');
         context.fillStyle = '#ffffff';
         context.fillRect(0, 0, canvas.width, canvas.height);
@@ -261,7 +287,7 @@ export function sampledBackgroundRgb(
     ];
 }
 
-export function sampledForegroundColor(
+export function sampledForegroundRgb(
     context: CanvasRenderingContext2D,
     x: number,
     y: number,
@@ -269,7 +295,7 @@ export function sampledForegroundColor(
     height: number,
     background: [number, number, number],
     snapshot?: PdfPixelSnapshot,
-): string {
+): [number, number, number] {
     const safeX = Math.max(0, Math.floor(x));
     const safeY = Math.max(0, Math.floor(y));
     const safeWidth = Math.max(1, Math.min(context.canvas.width - safeX, Math.ceil(width)));
@@ -292,11 +318,24 @@ export function sampledForegroundColor(
             if (distance >= 48) candidates.push({color, distance});
         }
     }
-    if (candidates.length === 0) return '#111827';
+    if (candidates.length === 0) return [17, 24, 39];
     candidates.sort((left, right) => right.distance - left.distance);
     const strongest = candidates.slice(0, Math.max(3, Math.ceil(candidates.length * 0.22)));
     const channel = (index: 0 | 1 | 2) => Math.round(median(strongest.map((entry) => entry.color[index])));
-    return `rgb(${channel(0)}, ${channel(1)}, ${channel(2)})`;
+    return [channel(0), channel(1), channel(2)];
+}
+
+export function sampledForegroundColor(
+    context: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    background: [number, number, number],
+    snapshot?: PdfPixelSnapshot,
+): string {
+    const [r, g, b] = sampledForegroundRgb(context, x, y, width, height, background, snapshot);
+    return r === 17 && g === 24 && b === 39 ? '#111827' : `rgb(${r}, ${g}, ${b})`;
 }
 
 /** 阅读器按段落一次读回局部像素；边界包含背景的两像素外沿与原有前景裁剪，不保存整页快照。 */
@@ -520,17 +559,72 @@ export async function renderPdfPageImage(bytes: Uint8Array, pageNumber: number, 
     }
 }
 
+/** 轻量低分辨率取色端口：仅用于扫描页或未剔除矢量文字块，像素预算限制在 40 万以内，避免全分辨率光栅化开销。 */
+export const samplePdfPageBlockColors: PdfBlockColorSampler = async (input) => {
+    if (!input.blocks.length) return [];
+    const canvas = await renderPdfSourceCanvas(input.sourceBytes, input.pageNumber, input.width, input.signal, false, {
+        maxScale: 1,
+        minScale: 0.25,
+        targetWidth: 480,
+        maxPixels: 400_000,
+        maxEdge: 1024,
+        willReadFrequently: true,
+    });
+    try {
+        input.signal?.throwIfAborted();
+        const context = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
+        if (!context) throw new Error('浏览器 Canvas 初始化失败');
+        const rotation = input.rotation ?? 0;
+        const quarterTurn = rotation === 90 || rotation === 270;
+        const virtualWidth = quarterTurn ? canvas.height : canvas.width;
+        const virtualHeight = quarterTurn ? canvas.width : canvas.height;
+        const scaleX = virtualWidth / (quarterTurn ? input.height : input.width);
+        const scaleY = virtualHeight / (quarterTurn ? input.width : input.height);
+        const snapshot: PdfPixelSnapshot = {
+            data: context.getImageData(0, 0, canvas.width, canvas.height).data,
+            width: canvas.width,
+            height: canvas.height,
+        };
+        const samples: PdfBlockColorSample[] = [];
+        for (const block of input.blocks) {
+            const x = block.x * scaleX, y = block.y * scaleY, w = block.width * scaleX, h = block.height * scaleY;
+            const rect = rotation === 90 ? {x: canvas.width - y - h, y: x, width: h, height: w}
+                : rotation === 180 ? {x: canvas.width - x - w, y: canvas.height - y - h, width: w, height: h}
+                    : rotation === 270 ? {x: y, y: canvas.height - x - w, width: h, height: w}
+                        : {x, y, width: w, height: h};
+            const background = sampledBackgroundRgb(context, rect.x, rect.y, rect.width, rect.height, snapshot);
+            const foreground = sampledForegroundRgb(context, rect.x, rect.y, rect.width, rect.height, background, snapshot);
+            samples.push({background, foreground});
+        }
+        return samples;
+    } finally {
+        canvas.width = canvas.height = 0;
+    }
+};
+
 export async function rasterizePdfTranslationPage(input: PdfRasterPageInput): Promise<Uint8Array | PdfRasterPageResult> {
     if (typeof globalThis.document === 'undefined') {
         throw new Error('当前环境无法生成 PDF 译文页面，请在浏览器扩展中下载');
     }
-    const sourceCanvas = await renderPdfSourceCanvas(input.sourceBytes, input.pageNumber, input.width, input.signal);
+    const sourceCanvas = await renderPdfSourceCanvas(input.sourceBytes, input.pageNumber, input.width, input.signal, false, {
+        maxScale: 2.8,
+        minScale: 1.8,
+        targetWidth: 1680,
+        maxPixels: 5_500_000,
+        willReadFrequently: true,
+    });
     const steps = paintPdfTranslationSteps(sourceCanvas, input);
     try {
         input.signal?.throwIfAborted();
         let step = steps.next();
+        let yieldedOnce = false;
+        let lastYield = performance.now();
         while (!step.done) {
-            await new Promise<void>(resolve => setTimeout(resolve, 0));
+            if (!yieldedOnce || performance.now() - lastYield >= 16) {
+                await new Promise<void>(resolve => setTimeout(resolve, 0));
+                yieldedOnce = true;
+                lastYield = performance.now();
+            }
             input.signal?.throwIfAborted();
             step = steps.next();
         }

@@ -632,7 +632,8 @@
       "tests/freePublicWebProviders.test.ts",
       "tests/translationCenterWorkspace.test.ts",
       "tests/featureModels.test.ts",
-      "tests/providerModelCatalog.test.ts"
+      "tests/providerModelCatalog.test.ts",
+      "tests/pdfVectorExport.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

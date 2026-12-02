@@ -44,6 +44,9 @@ export interface CommandPaletteActionPorts {
     readonly canAreaTranslate: () => boolean;
     readonly canOpenSidepanel: () => boolean;
     readonly canOpenDocument: () => boolean;
+    /** 提取当前页正文并在文档工作台中打开；未提供时面板不显示该命令。 */
+    readonly openReaderMode?: () => CommandPaletteActionResult;
+    readonly canOpenReaderMode?: () => boolean;
     readonly canSmartHighlight: () => boolean;
     readonly canSwitchVideoSubtitleMode?: () => boolean;
     readonly getVideoSubtitleModeLabel?: () => string | undefined;
@@ -135,6 +138,8 @@ function executePortAction(id: CommandPaletteActionId, ports: CommandPaletteActi
             return ports.openSidepanel();
         case 'open-document-translation':
             return ports.openDocumentTranslation();
+        case 'open-reader-mode':
+            return ports.openReaderMode?.();
         case 'open-learning-center':
             return ports.openLearningCenter();
         case 'open-settings':
@@ -195,6 +200,7 @@ export async function openCommandPalette(): Promise<void> {
         canAreaTranslate: ports.canAreaTranslate(),
         canOpenSidepanel: ports.canOpenSidepanel(),
         canOpenDocument: ports.canOpenDocument(),
+        canOpenReaderMode: ports.canOpenReaderMode?.() === true,
         canSmartHighlight: ports.canSmartHighlight(),
         canSwitchVideoSubtitleMode: ports.canSwitchVideoSubtitleMode?.() === true,
         videoSubtitleModeLabel: ports.getVideoSubtitleModeLabel?.(),

@@ -20,6 +20,8 @@ import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {requestConfigPatch} from '@/src/services/config/store';
 import {openLazyWritingAssistantForActiveEditor} from './learningFeatures';
 import type {ContentFeatureDefinition} from './featureRegistry';
+// 直接引用提取模块而不走功能桶文件：内容脚本包不能带入 PDF 阅读器等文档翻译的重依赖。
+import {captureReaderArticle} from '@/src/features/document-translation/content/readerArticleCapture';
 import type {InformationHighlightContentRuntime} from './informationHighlight';
 import {
     autoTranslateEnglishPage,
@@ -79,6 +81,11 @@ export function createCommandPaletteContentFeature(
             startAreaTranslation: () => startAreaTranslationFromContextMenu(),
             openSidepanel: () => sendNavigationMessage({type: 'openTranslationSidepanel'}),
             openDocumentTranslation: () => sendNavigationMessage({type: 'openDocumentWorkspace'}),
+            openReaderMode: async () => {
+                // 阅读器模式：提取当前页正文交给后台，在文档工作台中翻译阅读；没有可读正文时不打开工作台。
+                const draft = await captureReaderArticle(window.document);
+                return draft ? sendNavigationMessage({type: 'openReaderArticle', title: draft.title, html: draft.html, url: window.location.href}) : false;
+            },
             openLearningCenter: () => sendNavigationMessage({type: 'openOptionsPage', section: 'settings-vocabulary'}),
             openSettings: () => sendNavigationMessage({type: 'openOptionsPage'}),
             openWritingAssistant: () => openLazyWritingAssistantForActiveEditor(ctx),
@@ -100,6 +107,8 @@ export function createCommandPaletteContentFeature(
             canAreaTranslate: () => capabilities.areaTranslation && config.selectionAreaEnabled === true,
             canOpenSidepanel: () => capabilities.browser !== 'userscript' && !isThunderbird,
             canOpenDocument: () => capabilities.browser !== 'userscript' && !isThunderbird,
+            canOpenReaderMode: () => capabilities.browser !== 'userscript' && !isThunderbird
+                && /^https?:$/iu.test(window.location?.protocol ?? '') && window.top === window,
             canSmartHighlight: () => Boolean(informationHighlight),
             canSwitchVideoSubtitleMode: () => Boolean(getActiveVideoSubtitleModeController()),
             getVideoSubtitleModeLabel: () => {

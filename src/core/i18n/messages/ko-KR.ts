@@ -41,6 +41,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
+import {readerModeMessages} from './readerMode';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {popupSponsorMessages} from './popupSponsor';
@@ -57,6 +58,7 @@ export const koKRMessages = {
     "toolbar.openPopup": "빠른 패널 열기",
     ...toolbarActionMessages['ko-KR'],
     ...inputWritingMessages['ko-KR'],
+    ...readerModeMessages['ko-KR'],
     ...translationLoadingStylesMessages['ko-KR'],
     ...documentLandingMessages['ko-KR'],
     ...popupSponsorMessages['ko-KR'],

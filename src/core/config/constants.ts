@@ -122,6 +122,7 @@ export const urls: any = {
 export const method = {POST: "POST", GET: "GET",};
 
 export const CONNECTION_TEST_MESSAGE = 'testTranslationService' as const;
+export const FETCH_PROVIDER_MODELS_MESSAGE = 'fetchProviderModels' as const;
 
 // qwen3.8 预览模型属于百炼 Token Plan，使用独立的 OpenAI 兼容端点。
 export const tongyiTokenPlanUrl = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions";

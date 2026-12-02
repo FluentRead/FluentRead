@@ -363,9 +363,13 @@ function migrateModelThinkingIdentifiers(normalized: Config): ModelThinkingMappi
 }
 
 function resolvedConfiguredModels(normalized: Config, service: string): string[] {
+    const featureOverrides = Object.values(normalized.featureModels)
+        .map(mapping => mapping[service])
+        .filter((model): model is string => Boolean(model));
     return [
         resolveConfiguredModel(normalized.model[service], normalized.customModel[service]),
         resolveConfiguredModel(normalized.documentModel[service], normalized.documentCustomModel[service]),
+        ...featureOverrides,
     ].map((model) => model.trim()).filter(Boolean);
 }
 
@@ -382,12 +386,17 @@ function isPersistableBuiltInModelService(service: string): boolean {
 }
 
 function validThinkingModels(normalized: Config, service: string, provider?: CustomOpenAIProvider): Set<string> {
-    if (provider) return new Set([...provider.models, ...resolvedConfiguredModels(normalized, service)]);
+    if (provider) return new Set([
+        ...provider.models,
+        ...(normalized.discoveredModels?.[service] || []),
+        ...resolvedConfiguredModels(normalized, service),
+    ]);
     // 套餐没有静态目录；保留已选择模型的旧偏好，不把配置规范化当作账户能力判断。
     if (service === services.chatgptPlan) return new Set(resolvedConfiguredModels(normalized, service));
     if (!isPersistableBuiltInModelService(service)) return new Set();
     return new Set([
         ...modelsForService(service),
+        ...(normalized.discoveredModels?.[service] || []),
         ...(normalized.customModels[service] || []),
         ...resolvedConfiguredModels(normalized, service),
     ]);
@@ -482,9 +491,10 @@ function protectSavedCustomModels(
     mapping: Record<string, string[]>,
     service: string,
     values: readonly string[],
+    discoveredModels: readonly string[] = [],
 ): void {
-    const builtInModels = new Set(modelsForService(service));
-    const protectedModels = normalizeCustomOpenAIModels(values).filter((model) => !builtInModels.has(model));
+    const knownModels = new Set([...modelsForService(service), ...discoveredModels]);
+    const protectedModels = normalizeCustomOpenAIModels(values).filter((model) => !knownModels.has(model));
     if (protectedModels.length === 0) return;
     const protectedSet = new Set(protectedModels);
     const savedModels = [...(mapping[service] || [])];
@@ -521,7 +531,8 @@ export function normalizeSavedCustomModelState(normalized: Config, hasSavedSchem
         ];
         protectSavedCustomModels(normalized.customModels, service, hasSavedSchema
             ? activeModels
-            : [normalized.customModel[service], normalized.documentCustomModel[service], ...activeModels]);
+            : [normalized.customModel[service], normalized.documentCustomModel[service], ...activeModels],
+        normalized.discoveredModels?.[service] || []);
     }
 }
 

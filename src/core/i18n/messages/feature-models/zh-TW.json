@@ -1,0 +1,15 @@
+{
+  "featureModels.modelLabel": "模型",
+  "featureModels.useProviderDefault": "跟隨服務預設",
+  "featureModels.useProviderDefaultWithModel": "跟隨服務預設 · {model}",
+  "featureModels.searchModel": "搜尋模型",
+  "featureModels.refreshAction": "重新整理模型清單",
+  "featureModels.refreshing": "正在重新整理模型…",
+  "featureModels.refreshStop": "停止重新整理",
+  "featureModels.refreshDone": "已取得 {count} 個模型",
+  "featureModels.refreshEmpty": "未回傳可用於翻譯的文字模型",
+  "featureModels.refreshUnsupported": "此服務暫不支援自動取得模型清單",
+  "featureModels.refreshFailed": "重新整理模型清單失敗",
+  "featureModels.diffOverrides": "按功能模型覆蓋",
+  "featureModels.diffDiscovered": "已發現模型目錄"
+}

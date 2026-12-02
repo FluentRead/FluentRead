@@ -54,6 +54,7 @@ type ImageTextTranslationRequestBase = {
     glossaryRevision?: string;
     sourceLanguage?: string;
     targetLanguage?: string;
+    modelOverride?: string;
     discourseContext?: string;
     enableAIContext?: true;
     aiMultiSegment?: true;
@@ -67,6 +68,7 @@ export type ImageTextTranslationRequest = ImageTextTranslationRequestBase & (
 
 export interface ImageTextTranslationDependencies {
     readonly getTranslationService: () => string;
+    readonly getTranslationModel?: (service: string) => string | undefined;
     readonly supportsBatchTranslation: (service: string) => boolean;
     readonly supportsNativeBatch?: (service: string) => boolean;
     readonly supportsAIMultiSegment?: (service: string) => boolean;
@@ -251,6 +253,7 @@ export async function translateImageTexts(
     // 不删 OCR 行，阅读面板与图片坐标仍以原行对齐；纯标识整图无需外发请求。
     if (uniqueTexts.length === 0) return {translations: [...texts], ...language};
     const service = dependencies.getTranslationService();
+    const modelOverride = dependencies.getTranslationModel?.(service)?.trim() || undefined;
     const useImageContext = dependencies.isTextContextEnabled?.(service) === true;
     const useAIMultiSegment = dependencies.supportsAIMultiSegment?.(service) === true;
     const useNativeBatch = dependencies.supportsNativeBatch
@@ -288,6 +291,7 @@ export async function translateImageTexts(
         pageContext: '',
         useCache: true as const,
         serviceOverride: service,
+        ...(modelOverride ? {modelOverride} : {}),
         ...language,
         ...(effectiveSourceLanguage ? {sourceLanguage: effectiveSourceLanguage} : {}),
         ...(glossaryContext ? {glossaryRevision} : {}),

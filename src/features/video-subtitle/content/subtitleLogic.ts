@@ -8,7 +8,8 @@ import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compos
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {createGlossaryRevisionMemoizer} from '@/src/core/glossary';
 import type {Config} from '@/src/core/config/model';
-import {resolveConfiguredModel, services} from '@/src/core/config/catalog';
+import {getFeatureModelById} from '@/src/core/config/featureServices';
+import {services} from '@/src/core/config/catalog';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 
 const readGlossaryRevision = createGlossaryRevisionMemoizer();
@@ -506,7 +507,7 @@ export function getVideoTranslationConfigFingerprint(value: Config): string {
     glossaryRevision: readGlossaryRevision(value.glossaryLibraries, value.glossaryEnabled),
     videoGlossaryIds: value.videoGlossaryIds,
     to: value.to,
-    model: resolveConfiguredModel(value.model[service], value.customModel[service]),
+    model: getFeatureModelById(value, 'video', service),
     endpoint,
     azureOpenaiEndpoint: service === 'azureOpenai' ? value.azureOpenaiEndpoint : '',
     customBody: value.customBody[service] || '',

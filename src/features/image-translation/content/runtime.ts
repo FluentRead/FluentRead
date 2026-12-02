@@ -24,6 +24,7 @@ import {
 import { config, subscribeConfig } from '@/src/services/config/store';
 import {watch} from 'vue';
 import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compositeTranslation';
+import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {normalizeUiLanguage, translateLegacyText} from '@/src/core/i18n';
 import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {renderWithUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
@@ -452,11 +453,12 @@ function mangaSourceLanguage(): string {
 
 function configurationIdentity(manga = false): string {
     const service = config.imageTranslationService || config.service;
+    const featureModel = getFeatureModelOverrideById(config, 'image', service);
     const sourceLanguage = manga ? mangaSourceLanguage() : config.from;
     // 只保留公开翻译语义；端点、请求体、凭据与完整 provider 对象不进入位图缓存键。
     return JSON.stringify([
         configurationRevision,
-        sourceLanguage, config.to, service, config.model?.[service], config.customModel?.[service],
+        sourceLanguage, config.to, service, featureModel, config.model?.[service], config.customModel?.[service],
         config.modelThinking?.[service], config.system_role?.[service], config.user_role?.[service],
         config.enableAIContext,
         config.minimaxBillingPlan, config.minimaxRegion, config.mimoBillingPlan, config.mimoRegion,
@@ -468,10 +470,12 @@ function configurationIdentity(manga = false): string {
 
 function readTranslationConfigurationFingerprint(source = config): string {
     const service = source.imageTranslationService || source.service;
+    const featureModel = getFeatureModelOverrideById(source, 'image', service);
     const selectedModel = source.model?.[service];
     const customModel = source.customModel?.[service];
     return JSON.stringify([
         service,
+        featureModel,
         selectedModel,
         customModel,
         getCompositeTranslationConfigFingerprint(source, service),
@@ -480,6 +484,7 @@ function readTranslationConfigurationFingerprint(source = config): string {
         source.useCache,
         source.system_role?.[service],
         source.user_role?.[service],
+        source.modelThinking?.[service]?.[featureModel],
         source.modelThinking?.[service]?.[selectedModel],
         source.modelThinking?.[service]?.[customModel],
         source.customBody?.[service],

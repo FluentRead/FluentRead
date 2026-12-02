@@ -249,12 +249,12 @@ import {ElMessage} from 'element-plus';
 import {Edit} from '@element-plus/icons-vue';
 import {useUiI18n} from '@/src/ui/i18n';
 import type {Config} from '@/src/core/config/model';
-import {customModelString, getMultilingualTargetLanguageLabel, models, options, resolveConfiguredModel, services} from '@/src/core/config/catalog';
+import {customModelString, getMultilingualTargetLanguageLabel, options, resolveConfiguredModel} from '@/src/core/config/catalog';
 import {isHarnessService} from '@/src/core/config/harness';
 import {resolveWritingReadiness} from '@/src/core/config/writingReadiness';
 import {filterAvailableTranslationServices, getTranslationServiceUnavailableMessage} from '@/src/services/translation/capabilities';
 import {markDisabledTranslationServices} from '@/src/core/config/serviceAvailability';
-import {getCustomOpenAIProviderModels, isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
+import {getAvailableServiceModels} from '@/src/core/config/featureModels';
 import {findHotkeyConflict as findReservedHotkeyConflict} from '@/src/core/config/hotkeyConflicts';
 import {
   DEFAULT_WRITING_HOTKEY,
@@ -371,16 +371,11 @@ const effectiveServiceLabel = computed(() => {
     || service.value;
 });
 const resolvedModel = computed(() => resolveConfiguredModel(config.value.model[service.value], config.value.customModel[service.value]));
-const modelOptions = computed(() => {
-  if (service.value === services.chatgptPlan) {
-    return [...new Set([resolvedModel.value, config.value.writing.model].filter(Boolean))];
-  }
-  const providerModels = isCustomOpenAIProviderId(service.value)
-    ? getCustomOpenAIProviderModels(config.value.customOpenAIProviders, service.value)
-    : models.get(service.value) ?? [];
-  const configuredModels = config.value.customModels?.[service.value] ?? [];
-  return Array.from(new Set([...providerModels, ...configuredModels].filter(item => item && item !== customModelString)));
-});
+const modelOptions = computed(() => getAvailableServiceModels(
+  config.value,
+  service.value,
+  [config.value.writing.model],
+));
 const advancedStatusLabel = computed(() => config.value.writing.model || resolvedModel.value || effectiveServiceLabel.value);
 
 const hotkeyDisplay = computed(() => writingHotkeyDisplayName(config.value.writing.writingHotkey));

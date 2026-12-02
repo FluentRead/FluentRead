@@ -31,6 +31,7 @@ const AI_USER_PROMPT = 'Translate the entire OCR text to {{to}}. Keep ambiguous 
 export interface AreaTranslationConfigSource extends TranslationConfigSource {
     areaTranslationMode: AreaTranslationMode;
     areaTranslationService: string;
+    featureModels?: Record<string, Record<string, string>>;
     areaRecognitionMode?: 'ocr' | 'prefer-vision';
     areaVisionPrompt?: string;
 }
@@ -52,7 +53,8 @@ export function prepareAreaVisionRecognition(
     const trustedContext = Object.freeze({...glossaryContext});
     const frozen = createTranslationProviderConfigSnapshot(source);
     const service = source.areaTranslationService || source.service;
-    const model = resolveConfiguredModel(frozen.model[service], frozen.customModel[service]);
+    const featureModel = typeof source.featureModels?.area?.[service] === 'string' ? source.featureModels.area[service].trim() : '';
+    const model = featureModel || resolveConfiguredModel(frozen.model[service], frozen.customModel[service]);
     const prompt = typeof source.areaVisionPrompt === 'string' ? source.areaVisionPrompt : DEFAULT_AREA_VISION_PROMPT;
     const visionSnapshot = createTranslationProviderConfigSnapshot({...frozen,
         privacyProtection: normalizePrivacyPolicy({enabled: false}),
@@ -122,7 +124,8 @@ export function prepareAreaTextTranslation(
     const mode = source.areaTranslationMode;
     const service = source.areaTranslationService || source.service;
     const frozen = createTranslationProviderConfigSnapshot(source);
-    const model = resolveConfiguredModel(frozen.model[service], frozen.customModel[service]);
+    const featureModel = typeof source.featureModels?.area?.[service] === 'string' ? source.featureModels.area[service].trim() : '';
+    const model = featureModel || resolveConfiguredModel(frozen.model[service], frozen.customModel[service]);
     const serviceName = withCompositeTranslationServiceOptions(withCustomOpenAIServiceOptions(catalogOptions.services, frozen.customOpenAIProviders), frozen.compositeTranslationProviders)
         .find(option => option.value === service)?.label ?? service;
     const displayModel = servicesType.isUseModel(service) ? model : '';

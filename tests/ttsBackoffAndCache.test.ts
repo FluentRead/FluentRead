@@ -22,12 +22,16 @@ import {
     DEFAULT_SELECTION_TTS_OPENAI_MODEL,
     DEFAULT_SELECTION_TTS_OPENAI_VOICE,
     DEFAULT_SELECTION_TTS_RATE,
+    isDeprecatedOpenAiSpeechModel,
+    isOpenAiRealtimeTtsModel,
     nextSelectionTtsRatePreset,
+    normalizeOpenAiRealtimeTtsRate,
     normalizeSelectionTtsOnlineSources,
     normalizeSelectionTtsOpenAiModel,
     normalizeSelectionTtsOpenAiVoice,
     normalizeSelectionTtsRate,
     normalizeSelectionTtsVoiceOrder,
+    resolveOpenAiRealtimeTtsVoice,
     SELECTION_TTS_VOICE_OPTIONS,
     selectionTtsPreviewText,
     selectionTtsVoiceLocale,
@@ -342,12 +346,40 @@ describe('expanded selection TTS config normalization and boundary tokens reuse'
         expect(normalizeSelectionTtsOnlineSources([])).toEqual(DEFAULT_SELECTION_TTS_ONLINE_SOURCES);
         expect(normalizeSelectionTtsOnlineSources(['openai', 'edge', 'edge', 'bad', 123])).toEqual(['openai', 'edge']);
 
+        expect(DEFAULT_SELECTION_TTS_OPENAI_MODEL).toBe('gpt-realtime-2.1-mini');
+        expect(isOpenAiRealtimeTtsModel('gpt-realtime-2.1-mini')).toBe(true);
+        expect(isOpenAiRealtimeTtsModel('gpt-realtime-2.1')).toBe(true);
+        expect(isOpenAiRealtimeTtsModel('gpt-4o-realtime-preview')).toBe(true);
+        expect(isOpenAiRealtimeTtsModel('tts-1')).toBe(false);
+        expect(isDeprecatedOpenAiSpeechModel('gpt-4o-mini-tts')).toBe(true);
+        expect(isDeprecatedOpenAiSpeechModel('gpt-4o-mini-tts-2025-12-15')).toBe(true);
+        expect(isDeprecatedOpenAiSpeechModel('tts-1')).toBe(true);
+        expect(isDeprecatedOpenAiSpeechModel('tts-1-hd')).toBe(true);
+        expect(isDeprecatedOpenAiSpeechModel('gpt-realtime-2.1-mini')).toBe(false);
+
+        expect(normalizeSelectionTtsOpenAiModel('gpt-realtime-2.1')).toBe('gpt-realtime-2.1');
         expect(normalizeSelectionTtsOpenAiModel('tts-1-hd')).toBe('tts-1-hd');
-        expect(normalizeSelectionTtsOpenAiModel('invalid')).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+        expect(normalizeSelectionTtsOpenAiModel('  kokoro-v1:latest  ')).toBe('kokoro-v1:latest');
+        expect(normalizeSelectionTtsOpenAiModel(null)).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+        expect(normalizeSelectionTtsOpenAiModel('')).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+        expect(normalizeSelectionTtsOpenAiModel('bad model')).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+        expect(normalizeSelectionTtsOpenAiModel('../escape')).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+        expect(normalizeSelectionTtsOpenAiModel('a..b')).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+
+        expect(normalizeSelectionTtsOpenAiVoice('marin')).toBe('marin');
         expect(normalizeSelectionTtsOpenAiVoice('nova')).toBe('nova');
         expect(normalizeSelectionTtsOpenAiVoice('invalid')).toBe(DEFAULT_SELECTION_TTS_OPENAI_VOICE);
+        expect(resolveOpenAiRealtimeTtsVoice('marin')).toBe('marin');
+        expect(resolveOpenAiRealtimeTtsVoice('  CEDAR  ')).toBe('cedar');
+        expect(resolveOpenAiRealtimeTtsVoice('nova')).toBe(DEFAULT_SELECTION_TTS_OPENAI_VOICE);
+        expect(resolveOpenAiRealtimeTtsVoice(null)).toBe(DEFAULT_SELECTION_TTS_OPENAI_VOICE);
+
+        expect(normalizeOpenAiRealtimeTtsRate(0.75)).toBe(0.75);
+        expect(normalizeOpenAiRealtimeTtsRate(2)).toBe(1.5);
+        expect(normalizeOpenAiRealtimeTtsRate(0.1)).toBe(0.5);
 
         expect(SELECTION_TTS_VOICE_OPTIONS.some((v) => v.locale === 'ru-RU')).toBe(true);
+        expect(normalizeSelectionTtsVoiceOrder(null)).toEqual([]);
         expect(normalizeSelectionTtsVoiceOrder(['ru-RU-SvetlanaNeural', 'unknown'])).toEqual(['ru-RU-SvetlanaNeural']);
         expect(selectionTtsVoiceLocale('ru-RU-SvetlanaNeural')).toBe('ru-RU');
 

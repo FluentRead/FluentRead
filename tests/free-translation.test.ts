@@ -930,6 +930,20 @@ describe('免费翻译服务', () => {
         expect(myMemoryMock).not.toHaveBeenCalled();
     });
 
+    it('多段技术 slug 原样返回时不轮询后备服务或误报未翻译 (#1520)', async () => {
+        microsoftMock.mockImplementation(async (texts: string[]) => [...texts]);
+        for (const slug of ['codex-computer-use', 'open-computer-use', 'open-computer-use-mcp']) {
+            await expect(settle(freeTranslation(withProviderSnapshot({origin: [slug]}, mockConfig)))).resolves.toEqual([slug]);
+            await vi.advanceTimersByTimeAsync(1_000);
+            await expect(settle(translateFreeText(slug))).resolves.toBe(slug);
+            await vi.advanceTimersByTimeAsync(1_000);
+        }
+        expect(microsoftMock).toHaveBeenCalledTimes(6);
+        expect(officialMock).not.toHaveBeenCalled();
+        expect(googleMock).not.toHaveBeenCalled();
+        expect(myMemoryMock).not.toHaveBeenCalled();
+    });
+
     it('中文目标遇到整段日文时换线，后续段落仍可使用原线路', async () => {
         mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
         const japanese = 'このファイルの最初の文字にも制限があります。簡単にするために、最初の文字として文字を使用できます。';

@@ -2180,9 +2180,13 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.editSegment(0, '译文需要导出'); await flush();
         const encoding = deferred<binaryService.DocumentDownload>();
         let signal: AbortSignal | undefined;
-        vi.spyOn(binaryService, 'createDocumentDownload').mockImplementationOnce((_document, _translations, _mode, options) => {
+        vi.spyOn(binaryService, 'createDocumentDownload').mockImplementationOnce((doc, _translations, _mode, options) => {
             signal = options?.signal;
             signal?.addEventListener('abort', () => encoding.reject(signal!.reason), {once: true});
+            // 矢量优先模式下仅当页面需要像素取色或光栅回退时才按需借用 PDF.js 租约；此处触发取色端口以验证租约释放。
+            if (doc.binary?.kind === 'pdf' && options?.pdfBlockColorSampler) {
+                void options.pdfBlockColorSampler({pageNumber: 1, width: 600, height: 800, sourceBytes: doc.binary.bytes, signal, blocks: []}).catch(() => undefined);
+            }
             return encoding.promise;
         });
         const running = state.downloadDocument();
@@ -2228,6 +2232,43 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         } finally {reader.release();}
     });
 
+
+    it('lazily acquires and releases a PDF worker across rasterizer, reading renderer, reading rasterizer, and color sampler wrappers', async () => {
+        await state.loadFiles([file('lazy-wrappers.pdf')]);
+        const doc = state.parsedDocument;
+        const invokeAll = async (options?: binaryService.CreateDocumentDownloadOptions) => {
+            await options?.pdfBlockColorSampler?.({pageNumber: 1, width: 600, height: 800, sourceBytes: doc.binary.bytes, blocks: []});
+            await options?.pdfPageRasterizer?.({pageNumber: 1, width: 600, height: 800, sourceBytes: doc.binary.bytes, blocks: [], translations: ['译文']}).catch(() => undefined);
+            if (options?.pdfReadingRenderer) {
+                for await (const _p of options.pdfReadingRenderer({pageNumber: 1, width: 600, height: 800, sourceBytes: doc.binary.bytes, blocks: [], translations: ['译文'], plan: {pageNumber: 1, hasTranslation: true, entries: []}, measureText: () => 10})) {}
+            }
+            if (options?.pdfReadingRasterizer) {
+                for await (const _p of options.pdfReadingRasterizer({pageNumber: 1, width: 600, height: 800, sourceBytes: doc.binary.bytes, blocks: [], translations: ['译文'], plan: {pageNumber: 1, hasTranslation: true, entries: []}})) {}
+            }
+        };
+        vi.spyOn(binaryService, 'createDocumentDownload').mockImplementationOnce(async (_d, _t, _m, options) => {
+            await invokeAll(options);
+            return {data: new Uint8Array([1]), fileName: 'lazy.pdf', mimeType: 'application/pdf'};
+        });
+        await createRuntimeDownload(doc, ['译文'], 'translated');
+        expect(ports.tasks.filter(task => task.role === 'preview').every(task => task.destroy.mock.calls.length === 1)).toBe(true);
+
+        // 租约预加载拒绝时不产生未处理 rejection。
+        const previewModule = await import('@/src/features/document-translation/ui/pdfPreview');
+        const releaseSpy = vi.fn();
+        vi.spyOn(previewModule, 'acquirePdfDocument').mockReturnValueOnce({
+            promise: Promise.reject(new Error('preview init failed')),
+            signal: new AbortController().signal,
+            release: releaseSpy,
+        });
+        vi.spyOn(binaryService, 'createDocumentDownload').mockImplementationOnce(async (_d, _t, _m, options) => {
+            await options?.pdfBlockColorSampler?.({pageNumber: 1, width: 600, height: 800, sourceBytes: doc.binary.bytes, blocks: []});
+            return {data: new Uint8Array([1]), fileName: 'lazy.pdf', mimeType: 'application/pdf'};
+        });
+        await createRuntimeDownload(doc, ['译文'], 'translated');
+        await flush();
+        expect(releaseSpy).toHaveBeenCalledOnce();
+    });
 
     it('avoids allocating an export worker for an orphaned legacy translation and preserves the export error',async()=>{
         await state.loadFiles([file('legacy-source.pdf')]);

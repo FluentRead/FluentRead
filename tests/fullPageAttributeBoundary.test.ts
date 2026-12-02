@@ -579,6 +579,66 @@ describe('full page site attribute boundary lifecycle', () => {
             expect(owner.querySelector('.fluent-read-bilingual-content')).toBeNull();
         }
     });
+
+    it('GitHub 话题标签经全文运行时翻译：可译标签正常翻译，技术 slug 原样保留且无错误重试提示，支持恢复与再翻译 (#1520)', async () => {
+        const {isLikelyUntranslatedResponse} = await import('@/src/core/translation/resultValidation');
+        const translatedMap: Record<string, string> = {
+            accessibility: '可访问性',
+            'ai-agent': '人工智能代理',
+            'computer-use-agent': '计算机使用代理',
+            'desktop-automation': '桌面自动化',
+        };
+        const cache = new Map<string, string>();
+        let upstreamCalls = 0;
+        fixture.requests.mockImplementation(async origins => origins.map(origin => {
+            if (cache.has(origin)) return cache.get(origin)!;
+            upstreamCalls += 1;
+            const result = translatedMap[origin] ?? origin;
+            if (isLikelyUntranslatedResponse(origin, result, 'zh-Hans')) {
+                throw new Error('翻译服务连续返回未翻译的原文，请尝试切换服务；使用 AI 时也可调整提示词');
+            }
+            cache.set(origin, result);
+            return result;
+        }));
+        fixture.config.translationScope = 'all';
+
+        const tags = [
+            'accessibility', 'ai-agent', 'claude-code', 'codex-computer-use',
+            'computer-use-agent', 'desktop-automation', 'open-computer-use', 'open-computer-use-mcp',
+        ];
+        document.body.innerHTML = `<aside class="BorderGrid-cell">${
+            tags.map(tag => `<a class="topic-tag topic-tag-link" href="/topics/${tag}" data-tag="${tag}">${tag}</a>`).join('')
+        }</aside>`;
+        for (const link of Array.from(document.querySelectorAll<HTMLElement>('a.topic-tag'))) {
+            Object.defineProperty(link, 'getClientRects', {configurable: true, value: () => [{width: 140, height: 24}]});
+        }
+        fixture.core = createTranslationCore({url: new URL('https://github.com/open/open-computer-use'), scope: 'all'});
+
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(document.querySelectorAll('.fluent-read-retry-wrapper')).toHaveLength(0);
+        expect(document.querySelector('[data-tag="accessibility"]')!.textContent).toBe('可访问性');
+        expect(document.querySelector('[data-tag="computer-use-agent"]')!.textContent).toBe('计算机使用代理');
+        expect(document.querySelector('[data-tag="codex-computer-use"]')!.textContent).toBe('codex-computer-use');
+        expect(document.querySelector('[data-tag="open-computer-use"]')!.textContent).toBe('open-computer-use');
+        expect(document.querySelector('[data-tag="open-computer-use-mcp"]')!.textContent).toBe('open-computer-use-mcp');
+        expect(upstreamCalls).toBe(tags.length);
+
+        restoreOriginalContent();
+        expect(document.querySelector('[data-tag="accessibility"]')!.textContent).toBe('accessibility');
+        expect(document.querySelector('[data-tag="computer-use-agent"]')!.textContent).toBe('computer-use-agent');
+        expect(document.querySelector('[data-tag="open-computer-use-mcp"]')!.textContent).toBe('open-computer-use-mcp');
+        expect(document.querySelectorAll('.fluent-read-retry-wrapper')).toHaveLength(0);
+
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(document.querySelector('[data-tag="accessibility"]')!.textContent).toBe('可访问性');
+        expect(document.querySelector('[data-tag="codex-computer-use"]')!.textContent).toBe('codex-computer-use');
+        expect(document.querySelector('[data-tag="open-computer-use-mcp"]')!.textContent).toBe('open-computer-use-mcp');
+        expect(document.querySelectorAll('.fluent-read-retry-wrapper')).toHaveLength(0);
+        expect(upstreamCalls).toBe(tags.length);
+    });
 });
 
 describe('属性检查点排时与硬门禁的 ports 契约', () => {

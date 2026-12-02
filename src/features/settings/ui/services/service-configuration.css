@@ -73,6 +73,13 @@
 .connection-action-icon { flex: none; }
 .is-spinning { animation: connection-spin 1s linear infinite; }
 @keyframes connection-spin { to { transform: rotate(360deg); } }
+.model-refresh-action { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.model-refresh-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--fr-control-radius, 8px); color: var(--ink); background: var(--surface); font-size: 12px; font-weight: 550; white-space: nowrap; cursor: pointer; transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease); }
+.model-refresh-button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
+.model-refresh-button:disabled { opacity: .55; cursor: not-allowed; }
+.model-refresh-status { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.model-refresh-status.is-success { color: var(--el-color-success); }
+.model-refresh-status.is-error { color: var(--el-color-danger); }
 .service-connection-action { position: relative; display: flex; width: 100%; min-width: 0; }
 .service-connection-action .connection-test-button { width: 100%; white-space: normal; }
 .header-connection-status { position: absolute; top: calc(100% + 3px); right: 0; color: var(--muted); font-size: 11px; line-height: 17px; white-space: nowrap; }

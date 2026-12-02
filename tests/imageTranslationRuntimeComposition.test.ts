@@ -6,6 +6,7 @@ import type {CompositeTranslationProvider} from '@/src/core/config/compositeTran
 const ports = vi.hoisted(()=>({
     config:{enableAIContext:false,service:'google',imageTranslationService:'',imageTranslationOcrEngine:'paddle',imageTranslationInferenceBackend:'auto',
         model:{} as Record<string,string>|undefined,customModel:{} as Record<string,string>|undefined,
+        featureModels:{} as Record<string,Record<string,string>>,
         compositeTranslationProviders:[] as CompositeTranslationProvider[],disabledTranslationServices:[] as string[]},
     create:vi.fn(()=>[]),translate:vi.fn(),ocr:vi.fn(),offscreenFetch:vi.fn(),sourceFetch:vi.fn(),authorize:vi.fn(),progress:vi.fn(),
 }));
@@ -21,7 +22,7 @@ import {createImageTranslationRuntime} from '@/src/app/background/imageTranslati
 
 beforeEach(()=>{
     vi.clearAllMocks();Object.assign(ports.config,{enableAIContext:false,service:'google',imageTranslationService:'',imageTranslationOcrEngine:'paddle',imageTranslationInferenceBackend:'auto',
-        model:{},customModel:{},compositeTranslationProviders:[],disabledTranslationServices:[]});
+        model:{},customModel:{},featureModels:{},compositeTranslationProviders:[],disabledTranslationServices:[]});
 });
 function setup() {
     const languages={assertDownloaded:vi.fn(async()=>{}),getDownloaded:vi.fn(async()=>[]),markDownloaded:vi.fn(async()=>[]),markRemoved:vi.fn(async()=>[])};
@@ -36,6 +37,9 @@ describe('图片后台依赖装配',()=>{
             getDownloadedLanguages:languages.getDownloaded,markLanguagesDownloaded:languages.markDownloaded,markLanguagesRemoved:languages.markRemoved});
         expect(dependencies.getTranslationService()).toBe('google');ports.config.imageTranslationService='openai';
         expect(dependencies.getTranslationService()).toBe('openai');expect(dependencies.getGlossaryConfig!()).toBe(ports.config);
+        expect(dependencies.getTranslationModel!('openai')).toBeUndefined();
+        ports.config.featureModels={image:{openai:'gpt-5.4-mini'}};
+        expect(dependencies.getTranslationModel!('openai')).toBe('gpt-5.4-mini');
         expect(dependencies.getImageOcrEngine!()).toBe('paddle');ports.config.imageTranslationOcrEngine='tesseract';
         expect(dependencies.getImageOcrEngine!()).toBe('tesseract');expect(dependencies.supportsBatchTranslation('google')).toBe(true);
         expect(dependencies.getImageInferenceBackend!()).toBe('auto');ports.config.imageTranslationInferenceBackend='cpu';

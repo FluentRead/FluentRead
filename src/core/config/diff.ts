@@ -385,6 +385,8 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     documentGlossaryIds: {group: 'tools', label: '文档术语库', format: formatGlossarySelection},
     documentModel: {group: 'tools', label: '文档翻译模型', mapping: serviceMapping('文档模型')},
     documentCustomModel: {group: 'tools', label: '文档自定义模型', mapping: serviceMapping('文档自定义模型')},
+    featureModels: {group: 'translation', label: '按功能模型覆盖', format: formatValue},
+    discoveredModels: {group: 'translationServices', label: '已发现模型目录', format: formatValue},
     translationCenterServices: {group: 'tools', label: '翻译中心服务', format: (value) => Array.isArray(value) ? formatArray(value, formatService) : formatValue(value)},
     translationCenterSourceLanguage: {group: 'tools', label: '翻译中心源语言', format: (value) => formatEnum(value, LANGUAGE_LABELS)},
     translationCenterTargetLanguage: {group: 'tools', label: '翻译中心目标语言', format: (value) => formatEnum(value, LANGUAGE_LABELS)},

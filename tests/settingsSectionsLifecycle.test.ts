@@ -1282,11 +1282,31 @@ describe('设置主表单服务目录与模型事件提交',()=>{
     });
     it('修改当前自定义名称和端点只写该连接，删除后清除各功能引用且保留同前缀连接',async()=>{
         const providers=[customConnection('custom','legacy'),customConnection('custom:1','current')];
-        const f=await serviceEditorFixture({customOpenAIProviders:providers,service:'custom',documentService:'custom',videoService:'custom',translationCenterServices:['custom','custom:1'],token:{custom:'old-key','custom:1':'current-key'},model:{custom:'legacy','custom:1':'current'},customBody:{custom:'{"legacy":true}'},customHeaders:{custom:'{"X-Fixture":"old"}'}});
+        const f=await serviceEditorFixture({customOpenAIProviders:providers,service:'custom',documentService:'custom',videoService:'custom',translationCenterServices:['custom','custom:1'],token:{custom:'old-key','custom:1':'current-key'},model:{custom:'legacy','custom:1':'current'},featureModels:{hover:{custom:'legacy','custom:1':'current'},video:{custom:'legacy'},area:{'custom:1':'current'}},customBody:{custom:'{"legacy":true}'},customHeaders:{custom:'{"X-Fixture":"old"}'}});
         const retainedKey=getApiKeyRequirementKey('custom:1',f.state.config);f.state.config.requireApiKey[retainedKey]=false;await settle();await f.catalog('update:service','custom');f.patch.mockClear();
         await f.configuration('update:custom-provider',{name:'更名',endpoint:'https://new.example/v1'});expect(f.patch).toHaveBeenCalledOnce();expect(f.state.config.customOpenAIProviders.find((item:{id:string})=>item.id==='custom')).toMatchObject({name:'更名',endpoint:'https://new.example/v1'});expect(f.state.config.customOpenAIProviders.find((item:{id:string})=>item.id==='custom:1')).toEqual(providers[1]);
         f.patch.mockClear();await f.configuration('delete:custom-provider');expect(f.patch).toHaveBeenCalledOnce();expect(f.state.config.customOpenAIProviders).toEqual([providers[1]]);expect(f.state.config.service).toBe(defaultOption.service);expect(f.state.config.documentService).toBe('');expect(f.state.config.videoService).toBe('');expect(f.state.config.translationCenterServices).toEqual(['custom:1']);expect(f.state.config.token['custom:1']).toBe('current-key');expect(f.state.config.requireApiKey[retainedKey]).toBe(false);
-        for(const key of ['token','model','documentModel','customModel','customModels','modelThinking','documentCustomModel','proxy','system_role','user_role','customBody','customHeaders'])expect(f.state.config[key].custom,key).toBeUndefined();
+        expect(f.state.config.featureModels).toEqual({hover:{'custom:1':'current'},area:{'custom:1':'current'}});
+        for(const key of ['token','model','documentModel','customModel','customModels','discoveredModels','modelThinking','documentCustomModel','proxy','system_role','user_role','customBody','customHeaders'])expect(f.state.config[key].custom,key).toBeUndefined();
+    });
+    it('服务默认模型变更仅在文档跟随服务默认时同步文档镜像，显式覆盖与旧独立文档模型均被保留',async()=>{
+        const knownModels=models.get('openai')!.filter(model=>model!==customModelString);
+        const [firstModel,secondModel]=knownModels;
+        const f=await serviceEditorFixture({service:'openai',documentService:'openai',model:{openai:firstModel},documentModel:{openai:firstModel}});
+        await f.catalog('update:service','openai');f.patch.mockClear();
+        await f.catalog('update:model',secondModel);
+        expect(f.state.config.documentModel.openai).toBe(secondModel);
+        expect(f.state.config.documentCustomModel.openai).toBeUndefined();
+        await f.catalog('add:model','discovered-doc-model');
+        expect(f.state.config.documentModel.openai).toBe(customModelString);
+        expect(f.state.config.documentCustomModel.openai).toBe('discovered-doc-model');
+        f.state.config.featureModels={document:{openai:'discovered-doc-model'}};await settle();
+        await f.catalog('update:model',firstModel);
+        expect(f.state.config.documentModel.openai).toBe(customModelString);
+        expect(f.state.config.documentCustomModel.openai).toBe('discovered-doc-model');
+        f.state.config.featureModels={};f.state.config.documentModel.openai=secondModel;delete f.state.config.documentCustomModel.openai;await settle();
+        await f.catalog('update:model',firstModel);
+        expect(f.state.config.documentModel.openai).toBe(secondModel);
     });
     it('删除组合服务仅允许当前有效连接，清理默认与快捷方案引用且保留成员',async()=>{
         const group={id:'composite:1',name:'组合',services:['google','microsoft'],strategy:'sequential',timeoutMs:12000};

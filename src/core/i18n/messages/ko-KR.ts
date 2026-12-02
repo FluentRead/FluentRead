@@ -11,6 +11,7 @@ import selfHelpText from './self-help/ko-KR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {featureModelsMessages} from './featureModels';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
@@ -620,6 +621,7 @@ export const koKRMessages = {
     ...privacyProtectionMessages["ko-KR"],
     ...selectionDictionaryMessages["ko-KR"],
     ...dictionaryWorkspaceMessages["ko-KR"],
+    ...featureModelsMessages["ko-KR"],
     ...edgeAiMessages["ko-KR"],
     ...smartRoutingMessages["ko-KR"],
     ...readingMemoryMessages["ko-KR"],

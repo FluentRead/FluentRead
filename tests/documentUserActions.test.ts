@@ -378,12 +378,17 @@ describe('document user actions: configuration consumers', () => {
         await fire(labelled('文档翻译模型'), 'change', {value: 'local-model'});
         expect(ports.send).toHaveBeenLastCalledWith({patch: {
             documentModel: {openai: customModelString}, documentCustomModel: {openai: 'local-model', deepseek: 'retained'},
+            featureModels: {document: {openai: 'local-model'}},
         }});
         expect(ports.config.documentModel.openai).toBe('gpt-5-mini');
         await fire(labelled('文档翻译模型'), 'change', {value: models.get('openai')![0]});
         expect(ports.send.mock.calls.at(-1)![0].patch.documentModel.openai).toBe(models.get('openai')![0]);
+        expect(ports.send.mock.calls.at(-1)![0].patch.featureModels.document.openai).toBe(models.get('openai')![0]);
         await fire(translateButton(), 'click');
         expect(ports.batch).toHaveBeenCalledWith(['Original text.'], 'model.txt', expect.objectContaining({modelOverride: models.get('openai')![0], aiMultiSegment: true}));
+        // Choosing "Use provider default" clears the document model override so it follows the provider default.
+        await fire(labelled('文档翻译模型'), 'change', {value: ''});
+        expect(ports.send.mock.calls.at(-1)![0].patch.featureModels).toEqual({});
     });
 });
 

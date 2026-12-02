@@ -227,10 +227,11 @@
             <button type="button" data-testid="custom-service-load-close" :onClick="customProviderFeedbackActions.close">{{ t('common.close') }}</button>
           </div>
         </template>
-        <template #configuration="{ connectionActionTarget }">
+        <template #configuration="{ connectionActionTarget, modelActionTarget }">
           <ServiceConfiguration
             :active="viewActive && props.activeSection === 'settings-services'"
             :connection-action-target="connectionActionTarget"
+            :model-action-target="modelActionTarget"
             :config="config"
             :service="selectedConfigurationService"
             :selected-model-thinking="selectedConfigurationModelThinking"

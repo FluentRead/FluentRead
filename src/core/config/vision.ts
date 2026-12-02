@@ -11,7 +11,7 @@ import {isDoubaoSeedTranslationModel} from './doubaoSeedTranslation';
 export type AreaRecognitionMode = 'ocr' | 'prefer-vision';
 export type ModelVisionCapability = 'supported' | 'unsupported' | 'unknown';
 export type ModelVisionOverrides = Record<string, Record<string, boolean>>;
-export interface AreaRecognitionRouteInput { areaRecognitionMode?: unknown; areaTranslationService?: unknown; service: string; model?: Record<string, string>; customModel?: Record<string, string>; modelVision?: ModelVisionOverrides; }
+export interface AreaRecognitionRouteInput { areaRecognitionMode?: unknown; areaTranslationService?: unknown; service: string; model?: Record<string, string>; customModel?: Record<string, string>; featureModels?: Record<string, Record<string, string>>; modelVision?: ModelVisionOverrides; }
 export interface AreaRecognitionRoute { mode: 'vision' | 'ocr'; fallback?: 'unsupported' | 'unknown'; service: string; model: string; }
 
 /**
@@ -120,7 +120,8 @@ export function resolveModelVisionCapability(
 
 export function resolveAreaRecognitionRoute(source: AreaRecognitionRouteInput): AreaRecognitionRoute {
   const service = typeof source.areaTranslationService === 'string' && source.areaTranslationService.trim() ? source.areaTranslationService.trim() : source.service.trim();
-  const model = resolveConfiguredModel(source.model?.[service], source.customModel?.[service]).trim();
+  const featureOverride = typeof source.featureModels?.area?.[service] === 'string' ? source.featureModels.area[service].trim() : '';
+  const model = featureOverride || resolveConfiguredModel(source.model?.[service], source.customModel?.[service]).trim();
   const capability = resolveModelVisionCapability(service, model, source.modelVision);
   if (source.areaRecognitionMode === 'prefer-vision' && capability === 'supported') return {mode: 'vision', service, model};
   return {mode: 'ocr', service, model, ...(source.areaRecognitionMode === 'prefer-vision' ? {fallback: capability === 'unsupported' ? 'unsupported' : 'unknown'} : {})};

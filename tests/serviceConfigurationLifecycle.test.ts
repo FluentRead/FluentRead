@@ -1000,3 +1000,49 @@ it('uses a single status for browser language pack preparation and ignores late 
     waiting.resolve({sourceLanguage:'en',targetLanguage:'zh'});await job;await settle();const completed=text();expect(completed).toContain('Ready');input.onStatus({phase:'downloading',sourceLanguage:'en',targetLanguage:'zh',model:'translator',loaded:.8});await settle();expect(text()).toBe(completed);expect(h.clientErrors).toEqual([]);
   }finally{await h.finish()}
 })
+
+it('refreshes provider model catalog without altering assignments and refreshes quietly after connection checks', async () => {
+  props.service = 'gemini'
+  props.config.apiKeys.gemini = ['gemini-key']
+  props.config.token.gemini = 'gemini-key'
+  props.config.model.gemini = 'gemini-3.5-flash-lite'
+  props.config.featureModels = {video: {gemini: 'gemini-4-neon'}}
+  props.compute = {...props.compute, showAI: true, showModel: true, showToken: true, requireApiKey: true}
+  await settle()
+
+  send.mockImplementation(async (message: any) => {
+    if (message.type === 'fetchProviderModels') {
+      return {success: true, supported: true, models: ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'], durationMs: 18}
+    }
+    return {success: true, durationMs: 25}
+  })
+
+  await state.refreshModels()
+  await settle()
+  expect(props.config.discoveredModels.gemini).toEqual(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'])
+  expect(props.config.model.gemini).toBe('gemini-3.5-flash-lite')
+  expect(props.config.featureModels.video?.gemini).toBe('gemini-4-neon')
+  expect(state.modelRefreshState).toBe('success')
+
+  // Check connection runs the single-model check and quietly refreshes models on success.
+  props.config.discoveredModels = {}
+  await check()
+  await settle()
+  expect(state.connectionTestState).toBe('success')
+  expect(props.config.discoveredModels.gemini).toEqual(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'])
+
+  // Unsupported catalog during check connection does not fail a passing connection check.
+  send.mockImplementation(async (message: any) => {
+    if (message.type === 'fetchProviderModels') return {success: true, supported: false, models: [], durationMs: 5}
+    return {success: true, durationMs: 20}
+  })
+  await check()
+  await settle()
+  expect(state.connectionTestState).toBe('success')
+
+  // Standalone refresh shows unsupported status cleanly when catalog is not exposed.
+  await state.refreshModels()
+  await settle()
+  expect(state.modelRefreshState).toBe('idle')
+  expect(state.modelRefreshMessage).toBe('featureModels.refreshUnsupported')
+})

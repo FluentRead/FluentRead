@@ -196,6 +196,8 @@ export class Config {
     documentService: string; // 文档服务，空值跟随网页默认
     documentModel: IMapping; // 文档翻译按服务保存的独立模型选择
     documentCustomModel: IMapping; // 文档翻译按服务保存的独立自定义模型
+    featureModels: Record<string, IMapping>; // 各功能按服务保存的显式模型覆盖，缺失表示跟随服务默认模型
+    discoveredModels: Record<string, string[]>; // 各服务最近一次从供应商目录拉取的可用模型列表
     videoTranslationEnabled: boolean; // 是否启用视频字幕翻译 Beta
     videoMeetingAutoEnabled: boolean; // 自动开启会议平台的本地字幕显示
     videoCourseAutoStart: VideoCourseAutoStart; // 每个课程站点分别决定新视频是否自动翻译
@@ -439,6 +441,8 @@ export class Config {
             [...defaultModels].filter(([service]) => service !== LEGACY_CUSTOM_OPENAI_PROVIDER_ID),
         );
         this.documentCustomModel = {};
+        this.featureModels = {};
+        this.discoveredModels = {};
         this.videoTranslationEnabled = true; // 默认开启视频字幕翻译
         this.videoMeetingAutoEnabled = true;
         this.videoCourseAutoStart = normalizeVideoCourseAutoStart(undefined);

@@ -193,7 +193,8 @@ function handleCustomHotkeyCancel(): void {
     closeCustomHotkeyDialog();
 }
 const service = computed(() => props.config.areaTranslationService || props.config.service);
-const model = computed(() => resolveConfiguredModel(props.config.model[service.value], props.config.customModel[service.value]));
+const model = computed(() => props.config.featureModels?.area?.[service.value]?.trim()
+  || resolveConfiguredModel(props.config.model[service.value], props.config.customModel[service.value]));
 const {result: visionStatus} = useVisionProbeStatus(() => props.config, () => service.value,
     () => model.value, () => hotkeyEditorActive.value);
 const capability = computed(() => visionStatus.value.capability);
@@ -219,7 +220,7 @@ const capabilityMessageKey = computed(() => capability.value === 'supported'
   : capability.value === 'unsupported' ? 'area.settings.capabilityUnsupported' : 'area.settings.capabilityUnknown');
 const supportsAI = computed(() => servicesType.isUseAIContext(
   service.value,
-  resolveConfiguredModel(props.config.model[service.value], props.config.customModel[service.value]),
+  model.value,
 ));
 const unavailableMessage = computed(() => props.config.disabledTranslationServices.includes(service.value)
   ? t('settings.services.library.serviceDisabledMessage') : getTranslationServiceUnavailableMessage(service.value));

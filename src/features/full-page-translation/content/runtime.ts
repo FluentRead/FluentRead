@@ -132,6 +132,7 @@ import {bindFullPageRequestSessionAttempt, createAbortError, getHoverTranslation
 import {resetFullPageRouteSession} from './routeLifecycle';
 import type {HoverTranslationInvocation} from './hoverScheduler';
 import {resolveFullPageVisibilityAnchor} from './visibilityAnchor';
+import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {createHoverRemountDispatch} from './hoverRemountDispatch';
 import {personalCorrectionIsCurrent, registerPersonalCorrectionResult} from './personalCorrections';
 import {getSiteAdapterAttributeFilter} from '@/src/core/site-adaptation/compiler';
@@ -184,8 +185,12 @@ const hoverRemountDispatch = createHoverRemountDispatch({
     captureCommitGuard: () => {const session = getHoverTranslationRequestSession(), generation = session.renderCommitGeneration; return () => getHoverTranslationRequestSession() === session && session.renderCommitGeneration === generation;},
     currentScope: () => config.translationScope,
     resolve: (x, y, scope) => getOwnedTranslationCandidateAtPoint(document, x, y) ?? resolveTranslationCandidateAtPoint(x, y, scope),
-    captureConfig: overrides => captureFullPageTranslationConfig({...overrides,
-        service: overrides.service?.trim() || config.hoverTranslationService || config.service}),
+    captureConfig: overrides => {
+        const service = overrides.service?.trim() || config.hoverTranslationService || config.service;
+        const model = overrides.model?.trim()
+            || (!overrides.service?.trim() ? getFeatureModelOverrideById(config, 'hover', service) : '');
+        return captureFullPageTranslationConfig({...overrides, service, ...(model ? {model} : {})});
+    },
     identity: getTranslationInvocationIdentity, checkConfig, noteGesture: beginBilingualArtifactHostWriteGesture,
     translate: (candidate, snapshot, continuous) => translateTarget(candidate, snapshot.displayMode, continuous, undefined, snapshot),
     hasState: candidate => {const node = resolveTranslationStateNode(candidate); return Boolean(node && getTranslationState(node));},

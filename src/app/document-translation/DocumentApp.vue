@@ -269,7 +269,8 @@
             <label class="toolbar-field"><span>目标语言</span><ElSelect class="document-select toolbar-select toolbar-language" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="config.to" :disabled="queueBusy" aria-label="目标语言" filterable>
               <ElOption v-for="item in options.to" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
             </ElSelect></label>
-            <label v-if="documentUsesModel" class="toolbar-field"><span>模型</span><ElSelect class="document-select toolbar-select toolbar-model" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="selectedDocumentModel" :disabled="queueBusy" aria-label="模型" filterable>
+            <label v-if="documentUsesModel" class="toolbar-field"><span>模型</span><ElSelect class="document-select toolbar-select toolbar-model" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="selectedDocumentModelSelection" :empty-values="[null, undefined]" :disabled="queueBusy" aria-label="模型" filterable>
+              <ElOption value="" :label="documentDefaultModelLabel" />
               <ElOption v-for="model in documentModelOptions" :key="model" :value="model" data-i18n-ignore :label="model" />
             </ElSelect></label>
             </div>
@@ -700,7 +701,8 @@
           </label>
           <label v-if="documentUsesModel" class="model-control">
             <span class="model-control-heading">模型<button v-if="!documentIsCustomOpenAIProvider" type="button" @click.prevent="openSettings">管理模型 ↗</button></span>
-            <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-settings-dialog" v-model="selectedDocumentModel" :disabled="queueBusy" aria-label="文档翻译模型" filterable>
+            <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-settings-dialog" v-model="selectedDocumentModelSelection" :empty-values="[null, undefined]" :disabled="queueBusy" aria-label="文档翻译模型" filterable>
+              <ElOption value="" :label="documentDefaultModelLabel" />
               <ElOption v-for="model in documentModelOptions" :key="model" :value="model" data-i18n-ignore :label="model" />
             </ElSelect>
           </label>
@@ -939,9 +941,7 @@ import {
   getTranslationServiceUnavailableMessage,
   isRichDocumentFormat,
   isSubtitleDocumentFormat,
-  customModelString,
   configReady,
-  models,
   options,
   parseDocument,
   restoreSubtitleTags,
@@ -949,11 +949,14 @@ import {
   requestConfigPatch,
   resolveConfiguredModel,
   runtimeConfig,
-  services,
   servicesType,
   subscribeConfig,
   translateDocumentSegments,
   withCustomOpenAIServiceOptions,
+  getAvailableServiceModels,
+  featureServiceDefinitions,
+  getFeatureModelOverrideById,
+  setFeatureModelOverride,
   withCompositeTranslationServiceOptions,
   getCompositeTranslationConfigFingerprint,
   hasCompositeTranslationAIContext,
@@ -993,9 +996,10 @@ import {getDocumentGlossaryCopy} from './glossaryCopy';
 const READER_PAGE_SIZE = 80;
 
 type DocumentConfigPatch = Partial<Pick<Config,
-  'from' | 'to' | 'documentService' | 'documentModel' | 'documentCustomModel' | 'documentGlossaryIds'
+  'from' | 'to' | 'documentService' | 'documentModel' | 'documentCustomModel' | 'documentGlossaryIds' | 'featureModels'
 >>;
 type DocumentModelMapping = Config['documentModel'];
+const documentFeatureDefinition = featureServiceDefinitions.find((item) => item.id === 'document')!;
 type DocumentRequestEvidenceKind = 'definition' | 'nearby' | 'section_opening' | 'previous_machine' | 'user_confirmed';
 interface DocumentRequestEvidenceItem {kind: DocumentRequestEvidenceKind; blockId: string; section: string; position: string; source: string; translation?: string}
 interface DocumentRequestGlossaryTerm {library: string; source: string; target: string; occurrences: number}
@@ -1029,6 +1033,26 @@ function mergeChangedDocumentModelMapping(
     if (Object.prototype.hasOwnProperty.call(next, key)) merged[key] = next[key];
     else delete merged[key];
   });
+  return merged;
+}
+
+function sameDocumentFeatureModels(left?: Config['featureModels'], right?: Config['featureModels']): boolean {
+  return sameDocumentModelMapping(left?.document || {}, right?.document || {});
+}
+
+function mergeChangedDocumentFeatureModels(
+  latest: Config['featureModels'] | undefined,
+  previous: Config['featureModels'] | undefined,
+  next: Config['featureModels'] | undefined,
+): Config['featureModels'] {
+  const merged = {...(latest || {})};
+  const nextDocument = mergeChangedDocumentModelMapping(
+    latest?.document || {},
+    previous?.document || {},
+    next?.document || {},
+  );
+  if (Object.keys(nextDocument).length > 0) merged.document = nextDocument;
+  else delete merged.document;
   return merged;
 }
 
@@ -1859,41 +1883,37 @@ const selectedCustomOpenAIProvider = computed(() => getCustomOpenAIProvider(
 const documentIsCustomOpenAIProvider = computed(() => Boolean(selectedCustomOpenAIProvider.value));
 const documentUsesModel = computed(() => documentIsCustomOpenAIProvider.value
   || servicesType.isUseModel(effectiveDocumentService.value));
-const builtInDocumentModels = computed(() => (models.get(effectiveDocumentService.value) || [])
-  .filter((model) => model !== customModelString));
+const documentProviderDefaultModel = computed(() => resolveConfiguredModel(
+  config.model[effectiveDocumentService.value],
+  config.customModel[effectiveDocumentService.value],
+).trim());
 const documentModelOptions = computed(() => {
-  if (selectedCustomOpenAIProvider.value) return selectedCustomOpenAIProvider.value.models;
-  if (effectiveDocumentService.value === services.chatgptPlan) return Array.from(new Set([
-    resolveConfiguredModel(config.model[services.chatgptPlan], config.customModel[services.chatgptPlan]),
-    resolveConfiguredModel(activeDocumentModels.value[services.chatgptPlan], activeDocumentCustomModels.value[services.chatgptPlan]),
-  ].filter(Boolean)));
-  return Array.from(new Set([
-    ...builtInDocumentModels.value,
-    ...(config.customModels[effectiveDocumentService.value] || []),
-    activeDocumentModels.value[effectiveDocumentService.value] === customModelString
-      ? activeDocumentCustomModels.value[effectiveDocumentService.value] || ''
-      : '',
-  ].filter(Boolean)));
+  const service = effectiveDocumentService.value;
+  const legacyModel = config.documentService
+    ? resolveConfiguredModel(config.documentModel[service], config.documentCustomModel[service])
+    : '';
+  const overrideModel = getFeatureModelOverrideById(config, 'document', service);
+  return getAvailableServiceModels(config, service, [overrideModel, legacyModel]);
+});
+const documentDefaultModelLabel = computed(() => documentProviderDefaultModel.value
+  ? t('featureModels.useProviderDefaultWithModel', {model: documentProviderDefaultModel.value})
+  : t('featureModels.useProviderDefault'));
+const selectedDocumentModelSelection = computed({
+  get: () => getFeatureModelOverrideById(config, 'document', effectiveDocumentService.value),
+  set: (value: string) => {
+    setFeatureModelOverride(config, documentFeatureDefinition, value, effectiveDocumentService.value);
+  },
 });
 const selectedDocumentModel = computed({
-  get: () => documentIsCustomOpenAIProvider.value
-    ? activeDocumentModels.value[effectiveDocumentService.value] || documentModelOptions.value[0] || ''
-    : resolveConfiguredModel(
-      activeDocumentModels.value[effectiveDocumentService.value],
-      activeDocumentCustomModels.value[effectiveDocumentService.value],
-    ) || documentModelOptions.value[0] || '',
+  get: () => selectedDocumentModelSelection.value
+    || documentProviderDefaultModel.value
+    || (config.documentService
+      ? resolveConfiguredModel(config.documentModel[effectiveDocumentService.value], config.documentCustomModel[effectiveDocumentService.value])
+      : '')
+    || documentModelOptions.value[0]
+    || '',
   set: (value: string) => {
-    const service = effectiveDocumentService.value;
-    config.documentService = service;
-    if (documentIsCustomOpenAIProvider.value || service === services.chatgptPlan || builtInDocumentModels.value.includes(value)) {
-      config.documentModel[service] = value;
-      if (service === services.chatgptPlan) delete config.documentCustomModel[service];
-      return;
-    }
-    // requestConfigPatch 只提交显式请求的顶层字段，因此必须在同一轮同时写入
-    // sentinel 和真实模型；post-flush watcher 会把它们合并成一个原子 patch。
-    config.documentCustomModel[service] = value;
-    config.documentModel[service] = customModelString;
+    setFeatureModelOverride(config, documentFeatureDefinition, value, effectiveDocumentService.value);
   },
 });
 const documentModelValue = computed(() => selectedDocumentModel.value);
@@ -2986,6 +3006,13 @@ const configEditor = useConfigEditor({
         runtimeConfig.documentCustomModel,
         previous.documentCustomModel,
         value.documentCustomModel,
+      );
+    }
+    if (!sameDocumentFeatureModels(value.featureModels, previous.featureModels)) {
+      patch.featureModels = mergeChangedDocumentFeatureModels(
+        runtimeConfig.featureModels,
+        previous.featureModels,
+        value.featureModels,
       );
     }
     return Object.keys(patch).length === 0 ? Promise.resolve()

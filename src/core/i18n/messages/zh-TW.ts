@@ -11,6 +11,7 @@ import selfHelpText from './self-help/zh-TW.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {featureModelsMessages} from './featureModels';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
@@ -631,6 +632,7 @@ export const zhTWMessages = {
     ...privacyProtectionTraditionalChineseMessages,
     ...selectionDictionaryMessages['zh-TW'],
     ...dictionaryWorkspaceMessages['zh-TW'],
+    ...featureModelsMessages['zh-TW'],
     ...edgeAiMessages['zh-TW'],
     ...smartRoutingMessages['zh-TW'],
     ...readingMemoryMessages['zh-TW'],

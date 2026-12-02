@@ -1,0 +1,15 @@
+{
+  "featureModels.modelLabel": "Modèle",
+  "featureModels.useProviderDefault": "Utiliser le modèle par défaut",
+  "featureModels.useProviderDefaultWithModel": "Par défaut · {model}",
+  "featureModels.searchModel": "Rechercher un modèle",
+  "featureModels.refreshAction": "Actualiser les modèles",
+  "featureModels.refreshing": "Actualisation des modèles…",
+  "featureModels.refreshStop": "Arrêter l'actualisation",
+  "featureModels.refreshDone": "{count} modèles chargés",
+  "featureModels.refreshEmpty": "Aucun modèle texte adapté à la traduction trouvé",
+  "featureModels.refreshUnsupported": "Ce fournisseur ne propose pas de catalogue de modèles",
+  "featureModels.refreshFailed": "Impossible d'actualiser les modèles",
+  "featureModels.diffOverrides": "Modèles par fonctionnalité",
+  "featureModels.diffDiscovered": "Catalogue des modèles découverts"
+}

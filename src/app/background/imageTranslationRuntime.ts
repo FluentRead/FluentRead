@@ -6,7 +6,8 @@
  */
 import {config} from '@/src/services/config/store';
 import {translateWithCache} from '@/src/app/translation/runtime';
-import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
+import {services, servicesType} from '@/src/core/config/catalog';
+import {getFeatureModelById, getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
 import {supportsNativeTranslationBatch, supportsTranslationBatch} from '@/src/services/translation/capabilities';
 import {createImageTranslationBackgroundHandlers, type ImageOcrLanguageRepository} from './handlers/imageTranslation';
@@ -15,13 +16,15 @@ import {imageTranslationOffscreenAdapter, imageTranslationProgressTransport, ima
 export function createImageTranslationRuntime(languages: ImageOcrLanguageRepository) {
     const isPromptBasedImageService = (service: string) => servicesType.isUseAIContext(
         service,
-        resolveConfiguredModel(config.model?.[service], config.customModel?.[service]),
+        getFeatureModelById(config, 'image', service),
     );
     return createImageTranslationBackgroundHandlers({
         assertLanguagesDownloaded: languages.assertDownloaded, getDownloadedLanguages: languages.getDownloaded,
         ...imageTranslationOffscreenAdapter, ...imageTranslationSourceTransport,
         translateTexts: translateWithCache,
-        getTranslationService: () => config.imageTranslationService || config.service, getGlossaryConfig: () => config,
+        getTranslationService: () => config.imageTranslationService || config.service,
+        getTranslationModel: (service) => getFeatureModelOverrideById(config, 'image', service) || undefined,
+        getGlossaryConfig: () => config,
         getImageOcrEngine: () => config.imageTranslationOcrEngine, getImageInferenceBackend: () => config.imageTranslationInferenceBackend,
         supportsBatchTranslation: supportsTranslationBatch,
         supportsNativeBatch: service => supportsNativeTranslationBatch(service) || service === services.freeTranslation,

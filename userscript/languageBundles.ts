@@ -49,7 +49,8 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('settings.cloud.autoSync.')
         && !key.startsWith('edgeAi.')
         && !key.startsWith('readingMemory.')
-        && !key.startsWith('privacy.log.'))) as T;
+        && !key.startsWith('privacy.log.')
+        && !key.startsWith('featureModels.'))) as T;
 }
 export const zhCNMessages = userscriptMessages(extensionChinese);
 

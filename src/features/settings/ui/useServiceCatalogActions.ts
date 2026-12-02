@@ -12,6 +12,7 @@ import {
     defaultOption,
     getCloudCredentialLabels,
     getDefaultCloudRegion,
+    resolveConfiguredModel,
     services,
     servicesType,
 } from '@/src/core/config/catalog';
@@ -292,6 +293,7 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
                 next.documentModel,
                 next.customModel,
                 next.customModels,
+                next.discoveredModels,
                 next.modelThinking,
                 next.documentCustomModel,
                 next.proxy,
@@ -300,6 +302,13 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
                 next.customBody,
                 next.customHeaders,
             ]) delete mapping[service];
+            for (const [featureId, mapping] of Object.entries(next.featureModels)) {
+                if (service in mapping) {
+                    const {[service]: _removed, ...rest} = mapping;
+                    if (Object.keys(rest).length > 0) next.featureModels[featureId] = rest;
+                    else delete next.featureModels[featureId];
+                }
+            }
             // normalizeConfig 会根据删除后的 profile 列表精确保留仍可达的鉴权键。
             // 不能用 `${service}:` 做前缀删除：旧 ID `custom` 也是新 ID
             // `custom:*` 的前缀，会误删其他自定义服务的免 Key 偏好。
@@ -313,19 +322,32 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
         ElMessage({message: '自定义服务已删除', type: 'success', grouping: true, duration: 1800});
     }
 
+    function syncInheritedDocumentDefault(draft: Config, service: string, previousDefault: string): void {
+        if (draft.documentService !== service || draft.featureModels.document?.[service]) return;
+        const currentDoc = resolveConfiguredModel(draft.documentModel[service], draft.documentCustomModel[service]);
+        if (currentDoc && currentDoc !== previousDefault) return;
+        draft.documentModel[service] = draft.model[service];
+        if (draft.customModel[service]) draft.documentCustomModel[service] = draft.customModel[service];
+        else delete draft.documentCustomModel[service];
+    }
+
     function selectConfigurationModel(model: string): void {
         const service = selectedConfigurationService.value;
+        const previousDefault = selectedConfigurationModel.value;
         if (selectedCustomProvider.value) {
             config.value.model[service] = model;
+            syncInheritedDocumentDefault(config.value, service, previousDefault);
             return;
         }
         if (builtInConfigurationModels.value.includes(model)) {
             config.value.model[service] = model;
+            syncInheritedDocumentDefault(config.value, service, previousDefault);
             return;
         }
         updateConfigAtomically((next) => {
             next.customModel[service] = model;
             next.model[service] = customModelString;
+            syncInheritedDocumentDefault(next, service, previousDefault);
         });
     }
 
@@ -343,6 +365,7 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
 
     function addConfigurationModel(model: string): void {
         const service = selectedConfigurationService.value;
+        const previousDefault = selectedConfigurationModel.value;
         const provider = selectedCustomProvider.value;
         if (provider) {
             updateConfigAtomically((next) => {
@@ -352,6 +375,7 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
                         : item),
                 );
                 next.model[service] = model;
+                syncInheritedDocumentDefault(next, service, previousDefault);
                 next.modelThinking = withModelThinkingPreference(next.modelThinking, service, model, false);
             });
             return;
@@ -363,6 +387,7 @@ export function useServiceCatalogActions(options: UseServiceCatalogActionsOption
             ]);
             next.customModel[service] = model;
             next.model[service] = customModelString;
+            syncInheritedDocumentDefault(next, service, previousDefault);
             next.modelThinking = withModelThinkingPreference(next.modelThinking, service, model, false);
         });
     }

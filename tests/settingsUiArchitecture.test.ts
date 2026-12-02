@@ -689,8 +689,7 @@ describe('options UI composition architecture', () => {
     const modelUsageDashboard = source('src/features/model-usage/ui/ModelUsageDashboard.vue')
     const serviceIcon = source('src/ui/components/ServiceIcon.vue')
 
-    expect(document).toContain('return selectedCustomOpenAIProvider.value.models')
-    expect(document).toContain('config.customModels[effectiveDocumentService.value]')
+    expect(document).toContain('getAvailableServiceModels(config, service')
     expect(document).toContain('管理模型 ↗')
     expect(document).not.toContain('aria-label="文档自定义模型名称"')
     expect(document).toContain("'这个自定义服务尚未保存模型，请先前往服务设置添加模型。'")
@@ -788,9 +787,8 @@ describe('options UI composition architecture', () => {
     expect(document).toContain('runtimeConfig.documentCustomModel')
     expect(document).not.toContain('documentModel: value.documentModel')
     expect(document).not.toContain('documentCustomModel: value.documentCustomModel')
-    expect(document).toContain('config.documentModel[service] = value')
-    expect(document).toContain('config.documentCustomModel[service] = value')
-    expect(document).toContain('config.documentModel[service] = customModelString')
+    expect(document).toContain('mergeChangedDocumentFeatureModels(')
+    expect(document).toContain('setFeatureModelOverride(config, documentFeatureDefinition, value')
     expect(document).toContain("flush: 'post'")
 
     expect(translationCenter).toContain("persistTranslationCenterConfig('source')")

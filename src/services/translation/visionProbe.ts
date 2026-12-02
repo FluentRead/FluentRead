@@ -31,7 +31,8 @@ export function freezeVisionProbeConfig(source: VisionProbeConfig): VisionProbeC
 export function prepareModelVisionRoute(source: VisionProbeConfig & AreaRecognitionRouteInput,
     resolve: (config: VisionProbeConfig, service: string, model: string, options: VisionProbeOptions) => Promise<VisionProbeResult>) {
     const frozen = {...freezeVisionProbeConfig(source), areaRecognitionMode: source.areaRecognitionMode,
-        areaTranslationService: source.areaTranslationService};
+        areaTranslationService: source.areaTranslationService,
+        featureModels: source.featureModels};
     const route = resolveAreaRecognitionRoute(frozen);
     return async (options: VisionProbeOptions) => {
         if (frozen.areaRecognitionMode !== 'prefer-vision') return route;

@@ -279,4 +279,31 @@ describe('替换式译文提交', () => {
         }), 'content', 'zh-CN')).toBe('stale');
         expect(attached.nodeValue).toBe('Original paragraph');
     });
+
+    it('仅译文整块译文落到首个中性文本槽，避免整段继承首词加粗或斜体样式', () => {
+        const document = page('<p id="prose"><strong>Note:</strong> The word <em>time</em> appears.</p>');
+        const node = document.querySelector<HTMLElement>('#prose')!;
+        const strongText = node.querySelector('strong')!.firstChild as Text;
+        const midText = node.childNodes[1] as Text;
+        const emText = node.querySelector('em')!.firstChild as Text;
+        const tailText = node.childNodes[3] as Text;
+        const nodes = [strongText, midText, emText, tailText];
+        const attempt = beginTranslation(node, 'single', 'content', false, 'Note: The word time appears.', nodes)!;
+
+        expect(renderLiveTextResult(node, attempt.state, attempt.generation, liveResult({
+            sources: ['Note:', 'The word', 'time', 'appears.'],
+            translations: ['注意：“时间”这个词出现了。', '', '', ''],
+            nodes,
+        }), 'content', 'zh-Hans')).toBe('committed');
+        const hosts = Array.from(node.querySelectorAll<HTMLElement>('.fluent-read-single-slot'));
+        expect(hosts.map(host => host.getAttribute('aria-label'))).toEqual([
+            '',
+            '注意：“时间”这个词出现了。',
+            '',
+            '',
+        ]);
+        expect(hosts[1]!.parentElement).toBe(node);
+        restoreTranslation(node);
+        expect(node.innerHTML).toBe('<strong>Note:</strong> The word <em>time</em> appears.');
+    });
 });

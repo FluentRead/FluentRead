@@ -108,9 +108,30 @@ describe('mergeCustomBody（纯函数）', () => {
         expect(prompt).not.toContain('fluentread_glossary');
         expect(prompt).toContain('Preserve every __FRTERM_ placeholder');
         expect(prompt).toContain('exactly once, unchanged. Never invent placeholders');
+        expect(prompt).toContain('grammatical word or phrase in the sentence');
         expect(prompt.endsWith(origin)).toBe(true);
         expect(JSON.parse(commonMsgTemplate({origin: 'Other source', current})).messages[1].content)
             .toBe('Translate to Simplified Chinese (zh-Hans): Other source');
+    });
+
+    it('行内代码占位符与文档编号行内标签按需追加句中语义与保留规则', () => {
+        const current = currentConfigSnapshot();
+        const codeOrigin = 'The word __FRCODE_0123456789abcdef_0__ appears 13 times (:D) in this article.';
+        const codePrompt = JSON.parse(commonMsgTemplate({origin: codeOrigin, current})).messages[1].content as string;
+        expect(codePrompt).toContain('Preserve every __FRCODE_ placeholder exactly once and unchanged');
+        expect(codePrompt).toContain('inline code word or phrase inside the sentence');
+        expect(codePrompt).not.toContain('numbered inline tag');
+        expect(codePrompt.endsWith(codeOrigin)).toBe(true);
+
+        const docOrigin = 'The word <g1>time</g1> appears 13 times (:D) in this article.';
+        const webPrompt = JSON.parse(commonMsgTemplate({origin: docOrigin, current})).messages[1].content as string;
+        expect(webPrompt).not.toContain('numbered inline tag');
+
+        const docCurrent = {...current, glossaryMatchContext: {context: 'document' as const, sourceLanguage: 'en', targetLanguage: 'zh-Hans', glossaryIds: null}};
+        const docPrompt = JSON.parse(commonMsgTemplate({origin: docOrigin, current: docCurrent})).messages[1].content as string;
+        expect(docPrompt).toContain('Preserve every numbered inline tag such as <g1>...</g1> and <g1/>');
+        expect(docPrompt).toContain('translate the text inside the tags naturally in full sentence context');
+        expect(docPrompt.endsWith(docOrigin)).toBe(true);
     });
 
     it('不同原文共享固定规则和页面参考前缀，恶意参考不能关闭外层标签', () => {

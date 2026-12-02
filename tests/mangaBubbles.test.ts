@@ -378,7 +378,7 @@ describe('漫画局部气泡识别边界',()=>{
         const p=image(800,800);rect(p,800,0,100,40,40);rect(p,800,100,0,40,40);rect(p,800,760,100,40,40);rect(p,800,100,760,40,40);
         rect(p,800,200,200,29,60);rect(p,800,240,200,60,29);rect(p,800,310,200,30,30);rect(p,800,360,200,350,350);
         rect(p,800,200,400,100,8);rect(p,800,200,400,8,100);rect(p,800,30,600,40,40,[255,255,255,127]);
-        rect(p,800,100,600,40,40,[235,255,255,255]);rect(p,800,160,600,40,40,[255,235,255,255]);rect(p,800,220,600,40,40,[255,255,235,255]);
+        rect(p,800,100,600,40,40,[205,205,205,255]);rect(p,800,160,600,40,40,[206,206,220,255]);rect(p,800,220,600,40,40,[255,206,206,255]);
         expect(findMangaBubbles(p,800,800)).toEqual([]);
     });
     it('像素相邻且只使用四邻域，候选最多二十四个',()=>{
@@ -684,5 +684,36 @@ describe('数字结果的歧义提示',()=>{
         expect(lines.filter(line=>!line.guardOnly)).toHaveLength(1001);
         expect(lines.filter(line=>!line.guardOnly).every(line=>line.numericUncertain)).toBe(true);
         expect(lines.some(line=>line.guardOnly)).toBe(true);
+    });
+    it('暖纸扫描、浅灰与淡彩条漫气泡可被定位，且单次读回不重复读取 RGBA 字节',()=>{
+        const width=420,height=320,p=image(width,height);
+        rect(p,width,0,0,width,height,[40,44,52,255]);
+        rect(p,width,20,20,80,60,[255,255,255,255]);       // pure white
+        rect(p,width,120,20,80,60,[242,234,216,255]);      // warm cream scan
+        rect(p,width,220,20,80,60,[224,224,224,255]);      // gray scan
+        rect(p,width,320,20,80,60,[218,238,252,255]);      // pale blue webtoon
+        rect(p,width,20,120,80,60,[252,226,234,255]);      // pale pink webtoon
+        rect(p,width,120,120,80,60,[252,246,212,255]);     // pale yellow webtoon
+        rect(p,width,220,120,80,60,[180,180,180,255]);     // mid gray rejected
+        rect(p,width,320,120,80,60,[255,206,206,255]);     // chroma > 48 rejected
+        const reads=new Uint8Array(p.length);
+        const observed=new Proxy(p,{get(target,key){if(typeof key==='string'&&/^\d+$/u.test(key))reads[Number(key)]++;return Reflect.get(target,key,target);}});
+        const found=findMangaBubbles(observed,width,height);
+        expect(found).toHaveLength(6);
+        expect(found).toContainEqual(box(20,20,80,60));
+        expect(found).toContainEqual(box(120,20,80,60));
+        expect(found).toContainEqual(box(220,20,80,60));
+        expect(found).toContainEqual(box(320,20,80,60));
+        expect(found).toContainEqual(box(20,120,80,60));
+        expect(found).toContainEqual(box(120,120,80,60));
+        expect(reads.some(count=>count>1)).toBe(false);
+    });
+    it('大型曲边气泡成员在 collectMangaRegions 中同样享有气泡语境，不误删短感叹与单字对白',()=>{
+        const hey={text:'No!',confidence:.95,box:{x:120,y:120,width:44,height:24}};
+        const kana={text:'え？',confidence:.82,box:{x:120,y:180,width:28,height:48}};
+        const pageNoise={text:'No!',confidence:.95,box:{x:420,y:120,width:44,height:24}};
+        const page={results:[hey,kana,pageNoise],layoutBubbles:[{bbox:box(80,80,200,200),members:[0,1]}]};
+        const regions=collectMangaRegions(page,'ja',600,600,'manga');
+        expect(regions.map(region=>region.text)).toEqual(['No!','え？']);
     });
 });

@@ -321,11 +321,21 @@ describe('漫画整段识别与噪声边界', () => {
         expect(groupMangaText([item('well-',20,20),item('known',20,44)],'en',400,300)[0].text).toBe('well-known');
         expect(groupMangaText([item('part-',20,20),item('2nd line',20,44)],'en',400,300)[0].text).toBe('part- 2nd line');
     });
-    it('只在已定位气泡保留高置信度大单字，整页与低置信度绘画噪声保持过滤', () => {
+    it('只在已定位气泡保留高置信度大单字，常规气泡单字放宽至 0.75，并支持标点 I/A 与首字母大写短拉丁感叹', () => {
         const single=item('え',40,40,70,70);
         expect(groupMangaText([single],'ja',400,400)).toEqual([]);
         expect(groupMangaText([single],'ja',400,400,'bubble').map(r=>r.text)).toEqual(['え']);
         expect(groupMangaText([{...single,confidence:.85}],'ja',400,400,'bubble')).toEqual([]);
+        // 常规尺寸单字气泡（如「え？」「何？」「뭐?」）在已定位气泡内放宽至 0.75，整页仍需 >=0.9
+        const dialogueSingle=item('え？',40,40,28,40,.80);
+        expect(groupMangaText([dialogueSingle],'ja',400,400,'bubble').map(r=>r.text)).toEqual(['え？']);
+        expect(groupMangaText([dialogueSingle],'ja',400,400,'page')).toEqual([]);
+        expect(groupMangaText([{...dialogueSingle,confidence:.74}],'ja',400,400,'bubble')).toEqual([]);
+        expect(groupMangaText([item('뭐?',40,40,30,24,.80)],'ko',400,400,'bubble').map(r=>r.text)).toEqual(['뭐?']);
+        // 英文 I/A 携带连续标点与日文气泡内首字母大写短感叹
+        expect(groupMangaText([item('I...',20,20,40,20,.92),item('I?!',20,80,40,20,.92)],'en',400,400,'bubble').map(r=>r.text)).toEqual(['I...','I?!']);
+        expect(groupMangaText([item('No!',20,20,40,20,.95),item('Hey!',20,80,50,20,.94)],'ja',400,400,'bubble').map(r=>r.text)).toEqual(['No!','Hey!']);
+        expect(groupMangaText([item('No!',20,20,40,20,.95)],'ja',400,400,'page')).toEqual([]);
     });
 });
 

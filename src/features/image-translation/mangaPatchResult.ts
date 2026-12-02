@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/mangaPatchResult.ts
  * 文件职责：定义漫画局部无损结果的消息边界和阅读会话内的轻量缓存。
- * 主要内容：共用清字蒙版余量，注音按自己的源字高确定余量，并为原文碰撞检查提供同一查询；以逐框归约计算绘制边界，不将长页源框展开为函数参数，合并重叠绘制范围；校验坐标、尺寸和二进制预算，立即去除传输用 base64；缓存仅保存压缩图块及文字坐标，按真实字节与张数淘汰。
+ * 主要内容：共用清字蒙版余量，注音按自己的源字高确定余量，支持按数字保护边界安全夹紧清字蒙版并为原文碰撞检查提供同一查询；以逐框归约计算绘制边界，不将长页源框展开为函数参数，合并重叠绘制范围；校验坐标、尺寸和二进制预算，立即去除传输用 base64；缓存仅保存压缩图块及文字坐标，按真实字节与张数淘汰。
  * 模块边界：无 DOM、存储、模型与网络副作用；调用方负责来源身份、任务取消和画布合成。
  */
 import type {OcrLine} from './core';
@@ -25,20 +25,37 @@ export function createMangaMaskFontResolver(region: Pick<MangaRegion, 'fontSize'
     return box => sizes.get(key(box)) ?? fallback;
 }
 
+const mangaMaskClamps = new WeakMap<MangaRegion, OcrLine['bbox']>();
+
+/** 记录漫画区域避让保护框后的清字蒙版夹紧范围，供修补、绘制与补丁打包一致遵守。 */
+export function setMangaMaskClamp(region: MangaRegion, clamp: OcrLine['bbox']): void {
+    mangaMaskClamps.set(region, clamp);
+}
+
 /** 与修补蒙版共用边界，直接判断单框相交而不分配整组蒙版。 */
-export function mangaMaskBoxIntersects(box: OcrLine['bbox'], fontSize: number, width: number, height: number, target: OcrLine['bbox']): boolean {
+export function mangaMaskBoxIntersects(box: OcrLine['bbox'], fontSize: number, width: number, height: number, target: OcrLine['bbox'], clamp?: OcrLine['bbox']): boolean {
     const margin = Math.max(2, Math.min(14, Math.ceil(fontSize * .2)));
-    return Math.max(0, Math.floor(box.x0)-margin)<target.x1 && target.x0<Math.min(width, Math.ceil(box.x1)+margin)
-        && Math.max(0, Math.floor(box.y0)-margin)<target.y1 && target.y0<Math.min(height, Math.ceil(box.y1)+margin);
+    const minX = clamp ? Math.max(0, Math.floor(clamp.x0)) : 0;
+    const minY = clamp ? Math.max(0, Math.floor(clamp.y0)) : 0;
+    const maxX = clamp ? Math.min(width, Math.ceil(clamp.x1)) : width;
+    const maxY = clamp ? Math.min(height, Math.ceil(clamp.y1)) : height;
+    const x0 = Math.max(minX, Math.floor(box.x0) - margin), y0 = Math.max(minY, Math.floor(box.y0) - margin);
+    const x1 = Math.min(maxX, Math.ceil(box.x1) + margin), y1 = Math.min(maxY, Math.ceil(box.y1) + margin);
+    return x0 < target.x1 && target.x0 < x1 && y0 < target.y1 && target.y0 < y1;
 }
 
 export function mangaMaskBoxes(region: MangaRegion, width: number, height: number) {
     const sourceSize = createMangaMaskFontResolver(region);
+    const clamp = mangaMaskClamps.get(region);
+    const minX = clamp ? Math.max(0, Math.floor(clamp.x0)) : 0;
+    const minY = clamp ? Math.max(0, Math.floor(clamp.y0)) : 0;
+    const maxX = clamp ? Math.min(width, Math.ceil(clamp.x1)) : width;
+    const maxY = clamp ? Math.min(height, Math.ceil(clamp.y1)) : height;
     return (region.sourceBoxes || [region.bbox]).map(box => {
         const margin = Math.max(2, Math.min(14, Math.ceil(sourceSize(box) * .2)));
         return {
-            x0: Math.max(0, Math.floor(box.x0) - margin), y0: Math.max(0, Math.floor(box.y0) - margin),
-            x1: Math.min(width, Math.ceil(box.x1) + margin), y1: Math.min(height, Math.ceil(box.y1) + margin),
+            x0: Math.max(minX, Math.floor(box.x0) - margin), y0: Math.max(minY, Math.floor(box.y0) - margin),
+            x1: Math.min(maxX, Math.ceil(box.x1) + margin), y1: Math.min(maxY, Math.ceil(box.y1) + margin),
         };
     });
 }

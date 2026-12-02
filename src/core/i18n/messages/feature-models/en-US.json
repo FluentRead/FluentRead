@@ -1,0 +1,15 @@
+{
+  "featureModels.modelLabel": "Model",
+  "featureModels.useProviderDefault": "Use provider default",
+  "featureModels.useProviderDefaultWithModel": "Use provider default · {model}",
+  "featureModels.searchModel": "Search models",
+  "featureModels.refreshAction": "Refresh models",
+  "featureModels.refreshing": "Refreshing models…",
+  "featureModels.refreshStop": "Stop refreshing",
+  "featureModels.refreshDone": "Loaded {count} models",
+  "featureModels.refreshEmpty": "No text models suitable for translation returned",
+  "featureModels.refreshUnsupported": "This provider does not expose a model catalog",
+  "featureModels.refreshFailed": "Could not refresh models",
+  "featureModels.diffOverrides": "Per-feature model overrides",
+  "featureModels.diffDiscovered": "Discovered model catalog"
+}

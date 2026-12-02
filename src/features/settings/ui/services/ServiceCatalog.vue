@@ -156,21 +156,24 @@
           <div class="model-heading">
             <strong>模型</strong>
           </div>
-          <ModelPicker :active="active" :context="props.context" :context-key="service"
-            :options="modelOptions"
-            :selected-model="selectedModel"
-            :maximum-models="maximumModels"
-            :maximum-model-length="maximumModelLength"
-            :custom-model-count="customModelCount"
-            :allow-custom-models="allowCustomModels"
-            :onSelect="actions.selectModel"
-            :onAdd="actions.addModel"
-            :onRemove="actions.removeModel"
-          />
+          <div class="model-section-body">
+            <ModelPicker :active="active" :context="props.context" :context-key="service"
+              :options="modelOptions"
+              :selected-model="selectedModel"
+              :maximum-models="maximumModels"
+              :maximum-model-length="maximumModelLength"
+              :custom-model-count="customModelCount"
+              :allow-custom-models="allowCustomModels"
+              :onSelect="actions.selectModel"
+              :onAdd="actions.addModel"
+              :onRemove="actions.removeModel"
+            />
+            <div ref="modelActionTarget" class="model-section-action" />
+          </div>
         </div>
 
         <div class="service-configuration-slot" :class="{'local-model-configuration': service === 'localTranslation'}" aria-label="当前服务配置">
-          <slot name="configuration" :connection-action-target="connectionActionTarget" />
+          <slot name="configuration" :connection-action-target="connectionActionTarget" :model-action-target="modelActionTarget" />
         </div>
 
       </section>
@@ -245,6 +248,7 @@ const directoryToggle = ref<HTMLButtonElement | null>(null)
 const directoryId = useId()
 const addButton = ref<HTMLButtonElement | null>(null)
 const connectionActionTarget = ref<HTMLElement | null>(null)
+const modelActionTarget = ref<HTMLElement | null>(null)
 const configuredSet = computed(() => new Set(props.configuredServices))
 const favoriteSet = computed(() => new Set(props.favoriteServices))
 const disabledServiceSet = computed(() => new Set(props.disabledServices))
@@ -577,8 +581,12 @@ watch(() => props.service, (service) => {
 .service-description { max-width: 760px; margin: 0 0 12px; color: var(--muted, #737c8f); font-size: 12px; line-height: 1.65; }
 .service-website-link { display: inline-flex; align-items: center; gap: 4px; color: var(--brand-strong); font-size: 12px; font-weight: 550; text-decoration: none; }
 .service-website-link:hover { color: var(--brand-strong, #bd2853); text-decoration: underline; }
-.model-section { display: grid; grid-template-columns: var(--fr-service-label-width, 140px) minmax(0, 1fr); align-items: center; gap: var(--fr-service-column-gap, 16px); padding: 0 0 12px; margin: 0 0 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; flex-shrink: 0; }
-.model-section > :deep(.model-picker) { width: 100%; max-width: 640px; justify-self: start; }
+.model-section { display: grid; grid-template-columns: var(--fr-service-label-width, 140px) minmax(0, 1fr); align-items: start; gap: var(--fr-service-column-gap, 16px); padding: 0 0 12px; margin: 0 0 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; flex-shrink: 0; }
+.model-section-body { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: 100%; max-width: 640px; min-width: 0; justify-self: start; }
+.model-section-body > :deep(.model-picker) { flex: 1 1 280px; width: auto; min-width: 0; }
+.model-section-action { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.model-section-action:empty { display: none; }
+.model-heading { min-height: 44px; display: flex; align-items: center; }
 .model-heading strong { font-size: 13px; font-weight: 550; }
 .service-configuration-slot { flex-shrink: 0; padding-bottom: 12px; }
 .catalog-search { flex-shrink: 0; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 10px; border: 1px solid var(--line, #dfe3eb); border-radius: 8px; color: var(--muted, #737c8f); background: var(--surface, #fff); }

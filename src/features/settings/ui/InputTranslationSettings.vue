@@ -257,10 +257,11 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Edit, WarningFilled } from '@element-plus/icons-vue'
-import { customModelString, getMultilingualTargetLanguageLabel, models, options, resolveConfiguredModel, servicesType } from '@/src/core/config/catalog'
+import { getMultilingualTargetLanguageLabel, options, resolveConfiguredModel, servicesType } from '@/src/core/config/catalog'
 import { getMissingCredentialMessage } from '@/src/core/config/validation'
 import type { Config } from '@/src/core/config/model'
-import { getCustomOpenAIProviderModels, isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI'
+import { isCustomOpenAIProviderId } from '@/src/core/config/customOpenAI'
+import { getAvailableServiceModels } from '@/src/core/config/featureModels'
 import { findHotkeyConflict as findReservedHotkeyConflict } from '@/src/core/config/hotkeyConflicts'
 import {
   DEFAULT_INPUT_BOX_TRANSLATION_INTERVAL,
@@ -478,17 +479,11 @@ const showPrompt = computed(() => supportsInputBoxTranslationPrompt(
   effectiveModel.value,
   inputConfig.value,
 ))
-const modelOptions = computed(() => {
-  const service = effectiveTranslationService.value
-  const providerModels = isCustomOpenAIProviderId(service)
-    ? getCustomOpenAIProviderModels(inputConfig.value.customOpenAIProviders, service)
-    : models.get(service) || []
-  const configuredModels = inputConfig.value.customModels[service] || []
-  const selected = translationModel.value
-  const defaultModel = resolveConfiguredModel(inputConfig.value.model[service], inputConfig.value.customModel[service])
-  return Array.from(new Set([...providerModels, ...configuredModels, defaultModel, selected]
-    .filter((model) => model && model !== customModelString)))
-})
+const modelOptions = computed(() => getAvailableServiceModels(
+  inputConfig.value,
+  effectiveTranslationService.value,
+  [translationModel.value],
+))
 
 const promptTokens = computed(() => [
   {value: '{{to}}', label: t('inputTranslation.target')},

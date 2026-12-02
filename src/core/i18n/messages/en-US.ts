@@ -12,6 +12,7 @@ import selfHelpText from './self-help/en-US.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {featureModelsMessages} from './featureModels';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
@@ -621,6 +622,7 @@ export const enUSMessages = {
     ...privacyProtectionEnglishMessages,
     ...selectionDictionaryMessages["en-US"],
     ...dictionaryWorkspaceMessages["en-US"],
+    ...featureModelsMessages["en-US"],
     ...edgeAiMessages["en-US"],
     ...smartRoutingMessages["en-US"],
     ...readingMemoryMessages["en-US"],

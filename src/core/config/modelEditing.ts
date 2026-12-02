@@ -43,4 +43,23 @@ export function removeConfiguredModel(config: Config, service: string, model: st
     delete config.requireApiKey[getLegacyApiKeyRequirementKey(service, model)];
     config.modelThinking = withoutModelThinkingPreference(config.modelThinking, service, model);
     config.modelRequestLimits = withoutModelRequestLimit(config.modelRequestLimits, service, model);
+    const keptInDiscovered = Boolean(config.discoveredModels?.[service]?.includes(model));
+    if (!keptInDiscovered) {
+        for (const [featureId, mapping] of Object.entries(config.featureModels)) {
+            if (mapping[service] === model) {
+                const {[service]: _removed, ...rest} = mapping;
+                if (Object.keys(rest).length > 0) config.featureModels[featureId] = rest;
+                else delete config.featureModels[featureId];
+            }
+        }
+        if ((config.inputBoxTranslationService || config.service) === service && config.inputBoxTranslationModel === model) {
+            config.inputBoxTranslationModel = '';
+        }
+        if ((config.harness?.service || config.service) === service && config.harness?.model === model) {
+            config.harness.model = '';
+        }
+        if ((config.writing?.service || config.service) === service && config.writing?.model === model) {
+            config.writing.model = '';
+        }
+    }
 }

@@ -89,6 +89,7 @@ function configuredTongyiDestinations(config: Config): string {
     const configuredModels = [
         resolveConfiguredModel(config.model[service], config.customModel[service]),
         resolveConfiguredModel(config.documentModel[service], config.documentCustomModel[service]),
+        ...Object.values(config.featureModels).map(mapping => mapping[service] || ''),
     ];
     return Array.from(new Set(configuredModels.map((model) => (
         model === currentModelIds.tongyiTokenPlan

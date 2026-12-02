@@ -4,6 +4,7 @@ import {createVisionProbeIdentity, type VisionProbeResult} from '@/src/core/conf
 import type {VisionProbeConfig, VisionProbeOptions} from '@/src/services/translation/visionProbe';
 import {createBackgroundMessageRouter} from '@/src/services/messaging/backgroundRouter';
 import {CONNECTION_TEST_MESSAGE_TYPE} from '@/src/app/background/handlers/connectionTest';
+import {FETCH_PROVIDER_MODELS_MESSAGE_TYPE} from '@/src/app/background/handlers/modelCatalog';
 import {VISION_PROBE_MESSAGE, VISION_PROBE_CANCEL_MESSAGE} from '@/src/services/translation/types';
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     recordMany: vi.fn(async (_events: unknown, _generation: number) => 1),
     resolveConfiguredModel: vi.fn((_selected?: string, _custom?: string) => 'resolved-model'),
     runConnectionTest: vi.fn(async (_service: string, _options: ConnectionTestUsageOptions) => ({durationMs: 25})),
+    fetchProviderModels: vi.fn(async (_service: string, _options: unknown) => ({supported: true, models: ['kimi-k2.6'], durationMs: 12})),
     formatError: vi.fn((service: string, error: unknown) => `${service}:${error instanceof Error ? error.message : String(error)}`),
     resolveVisionProbe: vi.fn(async (_config: VisionProbeConfig, _service: string, _model: string, _options: VisionProbeOptions): Promise<VisionProbeResult> =>
         ({capability: 'supported', source: 'probe', checkedAt: 123})),
@@ -22,6 +24,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/src/providers/translation/connectionTest', () => ({
     formatConnectionTestError: mocks.formatError,
     runTranslationServiceConnectionTest: mocks.runConnectionTest,
+}));
+vi.mock('@/src/providers/translation/modelCatalog', () => ({
+    fetchProviderModelCatalog: mocks.fetchProviderModels,
 }));
 vi.mock('@/src/providers/translation/free-translation', () => ({
     getFreeTranslationWeightSnapshot: mocks.getFreeTranslationWeightSnapshot,
@@ -98,17 +103,25 @@ describe('background provider runtime', () => {
         let ready!: () => void;
         mocks.ready = new Promise<void>(resolve => {ready = resolve;});
         const handlers = createProviderTestRuntimeHandlers();
-        expect(handlers.map(handler => handler.type)).toEqual([CONNECTION_TEST_MESSAGE_TYPE, VISION_PROBE_MESSAGE, VISION_PROBE_CANCEL_MESSAGE]);
+        expect(handlers.map(handler => handler.type)).toEqual([
+            CONNECTION_TEST_MESSAGE_TYPE,
+            FETCH_PROVIDER_MODELS_MESSAGE_TYPE,
+            VISION_PROBE_MESSAGE,
+            VISION_PROBE_CANCEL_MESSAGE,
+        ]);
         const router = createBackgroundMessageRouter(handlers);
         const connection = router.dispatch({type: CONNECTION_TEST_MESSAGE_TYPE, service: 'moonshot', keyIndex: 2, keyRevision: 'a'.repeat(64)}, {});
+        const catalog = router.dispatch({type: FETCH_PROVIDER_MODELS_MESSAGE_TYPE, service: 'moonshot', keyIndex: 0}, {});
         const vision = router.dispatch({type: VISION_PROBE_MESSAGE, service: 'moonshot', model: 'kimi-k2.6', requestId: 'runtime-ready',
             identity: createVisionProbeIdentity(mocks.config, 'moonshot', 'kimi-k2.6')},
         {sender: {url: 'chrome-extension://provider-fixture/options.html?service=moonshot#vision'}});
         for (let i = 0; i < 5; i += 1) await Promise.resolve();
         expect(mocks.runConnectionTest).not.toHaveBeenCalled();
+        expect(mocks.fetchProviderModels).not.toHaveBeenCalled();
         expect(mocks.resolveVisionProbe).not.toHaveBeenCalled();
         ready();
         await expect(connection).resolves.toEqual({handled: true, response: {success: true, durationMs: 25}});
+        await expect(catalog).resolves.toEqual({handled: true, response: {success: true, supported: true, models: ['kimi-k2.6'], durationMs: 12}});
         await expect(vision).resolves.toEqual({handled: true, response: {success: true, capability: 'supported', source: 'probe', checkedAt: 123}});
         expect(mocks.runConnectionTest).toHaveBeenCalledWith('moonshot', expect.objectContaining({keyIndex: 2, keyRevision: 'a'.repeat(64),
             configuredModel: 'resolved-model', effectiveModel: 'resolved-model', config: expect.objectContaining({token: {moonshot: 'fixture-key'}})}));

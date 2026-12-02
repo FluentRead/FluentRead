@@ -68,8 +68,9 @@
 import HarnessPromptSettings from './HarnessPromptSettings.vue';
 import FeatureEnableCard from '@/src/ui/components/FeatureEnableCard.vue';
 import {computed, toRef} from 'vue';
-import {models, options, resolveConfiguredModel, services} from '@/src/core/config/catalog';
-import {getCustomOpenAIProviderLabel, getCustomOpenAIProviderModels, isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
+import {options, services} from '@/src/core/config/catalog';
+import {getAvailableServiceModels} from '@/src/core/config/featureModels';
+import {getCustomOpenAIProviderLabel} from '@/src/core/config/customOpenAI';
 import {HARNESS_ACTIONS, isReadingActionSupported, isReadingService, resolveHarnessModel, type HarnessActionId} from '@/src/core/config/harness';
 import type {Config} from '@/src/core/config/model';
 import SettingsGroup from './components/SettingsGroup.vue';
@@ -91,14 +92,11 @@ const activeServiceLabel = computed(() => {
   if (builtin) return translateLegacy(builtin.label);
   return getCustomOpenAIProviderLabel(config.value.customOpenAIProviders, id) || id;
 });
-const modelOptions = computed(() => {
-  const service = activeService.value;
-  if (service === services.chatgptPlan) return [...new Set([
-    resolveConfiguredModel(config.value.model[service], config.value.customModel[service]),
-    config.value.harness.model,
-  ].filter(Boolean))];
-  return (isCustomOpenAIProviderId(service) ? getCustomOpenAIProviderModels(config.value.customOpenAIProviders, service) : models.get(service) || []).filter((model) => model !== '自定义模型');
-});
+const modelOptions = computed(() => getAvailableServiceModels(
+  config.value,
+  activeService.value,
+  [config.value.harness.model],
+));
 const effectiveServiceSupportsHarness = computed(() => isReadingService(activeService.value, config.value.customOpenAIProviders));
 const effectiveModel = computed(() => resolveHarnessModel(config.value));
 const isBilibiliReading = computed(() => effectiveModel.value.service === services.bilibili);

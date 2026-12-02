@@ -17,9 +17,7 @@ import {serializeTranslationError} from '@/src/services/translation/errors';
 import {createBackgroundMessageRouter, createBackgroundRuntimeMessageListener, type BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {createAreaTranslationRuntime} from './areaRuntime';
 import {createTranslationCacheHandlers, createTranslationCacheInvalidationBroadcaster} from './handlers/translationCache';
-import {
-    createFullPageTranslationStateHandlers, createQqMailFrameBackgroundHandlers,
-} from './handlers/fullPageTranslationState';
+import {createFullPageTranslationStateHandlers, createQqMailFrameBackgroundHandlers} from './handlers/fullPageTranslationState';
 import {createNeteaseMailFrameBackgroundHandlers} from '@/src/features/full-page-translation/background/neteaseMailFrameHandlers';
 import {createImageOcrLanguageRepository} from './handlers/imageTranslation';
 import {createImageTranslationRuntime} from './imageTranslationRuntime';
@@ -51,6 +49,7 @@ import {createImageGlossaryContext} from './imageGlossaryContext';
 import {createEmbeddedFrameBackgroundHandlers} from '@/src/features/full-page-translation/background/embeddedFrameHandlers';
 import {createDocumentNavigationHandlers} from './documentNavigation';
 import {buildGlossaryRevision} from '@/src/core/glossary';
+import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import type {BackgroundRuntimeContext, BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
 export type {BackgroundMessageRuntimeOptions} from './messageRuntimeTypes';
 function safeSubRuntime<T>(name: string, fn: () => T, fallback: T): T {
@@ -117,7 +116,8 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
         createSelectionWordLookupHandler({
             lookupWord: lookupSelectionDictionary,
             getDefaultTargetLanguage: () => config.to,
-            translate: (request) => translateWithCache({...request, serviceOverride: config.selectionTranslationService || config.service}),
+            translate: (request) => translateWithCache({...request, serviceOverride: config.selectionTranslationService || config.service,
+                ...(getFeatureModelOverrideById(config, 'selection') ? {modelOverride: getFeatureModelOverrideById(config, 'selection')} : {})}),
             warn: (message, error) => console.warn(message, error),
         }),
         createSelectionPageZoomHandler(selectionPageZoom.getZoom),

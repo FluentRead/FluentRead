@@ -1,7 +1,7 @@
 /**
  * @file src/features/selection-translation/services/openAiTts.ts
- * 文件职责：实现 OpenAI 及兼容协议（含本地自托管 /v1/audio/speech 端点）的在线语音合成客户端，安全处理密钥、代理路径归一化、语速参数、超时控制与非敏感状态报错。
- * 主要内容：提供纯端点地址解析器 resolveOpenAiTtsUrl 与本地端点判定 isLocalOpenAiTtsEndpoint，校验非本地端点的密钥缺失并归类为不触发熔断的 unsupported 错误，经 runtimeFetch 发送 JSON 合成请求并校验音频正文，导出 synthesizeOpenAiTts。
+ * 文件职责：实现 OpenAI 及兼容协议（含本地自托管 /v1/audio/speech 端点）的在线语音合成客户端，并把官方 api.openai.com 端点改派到 Realtime 语音合成，安全处理密钥、代理路径归一化、语速参数、超时控制与非敏感状态报错。
+ * 主要内容：提供纯端点地址解析器 resolveOpenAiTtsUrl、本地端点判定 isLocalOpenAiTtsEndpoint 与官方端点判定 isOfficialOpenAiTtsEndpoint 的接入，校验非本地端点的密钥缺失并归类为不触发熔断的 unsupported 错误；官方端点调用 synthesizeOpenAiRealtimeTts，其余端点经 runtimeFetch 发送 JSON 合成请求并校验音频正文，导出 synthesizeOpenAiTts。
  * 模块边界：本文件属于划词朗读在线合成服务层，只依赖 core/config/selectionTts 的语速与默认模型/音色规范和 platform/http 边界；不直接读取扩展配置、不记录密钥日志也不管理播放状态。
  */
 import {
@@ -15,6 +15,7 @@ import {
     createRuntimeAbortContext,
     runtimeFetch,
 } from '@/src/platform/http/runtime';
+import {isOfficialOpenAiTtsEndpoint, synthesizeOpenAiRealtimeTts} from './openAiRealtimeTts';
 
 export interface OpenAiTtsAudio {
     audio: ArrayBuffer;
@@ -121,6 +122,11 @@ export async function synthesizeOpenAiTts(
     const apiKey = String(options.apiKey ?? '').trim();
     if (!apiKey && !isLocalOpenAiTtsEndpoint(endpointUrl)) {
         throw createUnsupportedError('OpenAI TTS 暂不支持无密钥调用，请先配置 API Key 或本地端点');
+    }
+
+    // 官方的 /v1/audio/speech 模型已停服且没有替代模型，官方端点一律走 Realtime 会话合成。
+    if (isOfficialOpenAiTtsEndpoint(endpointUrl)) {
+        return synthesizeOpenAiRealtimeTts(trimmedText, {...options, apiKey}, endpointUrl, signal);
     }
 
     const model = String(options.model ?? '').trim() || DEFAULT_SELECTION_TTS_OPENAI_MODEL;

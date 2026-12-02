@@ -129,18 +129,21 @@
       class="speech-openai-row"
       :class="{'is-missing-key': !hasOpenAiKey}"
       :label="t('settings.tts.openAiVoice')"
-      :description="hasOpenAiKey ? t('settings.tts.openAiHint') : t('settings.tts.openAiMissingKey')"
+      :description="openAiDescription"
       data-testid="speech-openai-config"
     >
       <el-select
         class="tts-openai-select"
-        :model-value="openAiModel"
+        :model-value="usesOfficialOpenAiTts ? SELECTION_TTS_OPENAI_REALTIME_MODEL : openAiModel"
         :onUpdate:modelValue="actions.openAiModel"
-        :disabled="!active"
+        :disabled="!active || usesOfficialOpenAiTts"
+        :filterable="!usesOfficialOpenAiTts"
+        :allow-create="!usesOfficialOpenAiTts"
+        :default-first-option="!usesOfficialOpenAiTts"
         :aria-label="t('configDiff.selectionTtsOpenAiModel')"
       >
         <el-option
-          v-for="item in SELECTION_TTS_OPENAI_MODEL_OPTIONS"
+          v-for="item in openAiModelOptions"
           :key="item.value"
           :label="item.label"
           :value="item.value"
@@ -329,6 +332,7 @@ import {
   DEFAULT_SELECTION_TTS_RATE,
   SELECTION_TTS_ONLINE_SOURCE_OPTIONS,
   SELECTION_TTS_OPENAI_MODEL_OPTIONS,
+  SELECTION_TTS_OPENAI_REALTIME_MODEL,
   SELECTION_TTS_OPENAI_VOICE_OPTIONS,
   SELECTION_TTS_RATE_PRESETS,
   SELECTION_TTS_VOICE_OPTIONS,
@@ -359,6 +363,8 @@ import {
   normalizeSpeechLanguage,
   selectBrowserSpeechVoice,
 } from '@/src/features/selection-translation/speech/public'
+import {resolveOpenAiTtsUrl} from '@/src/features/selection-translation/services/openAiTts'
+import {isOfficialOpenAiTtsEndpoint} from '@/src/features/selection-translation/services/openAiRealtimeTts'
 import {LOCAL_TTS_DOWNLOAD_ID, type DownloadProgress as DownloadProgressValue} from '@/src/core/download/progress'
 import {browserCapabilities} from '@/src/platform/browser/capabilities'
 import {watchDownloadProgress} from '@/src/platform/storage/downloadProgress'
@@ -407,9 +413,28 @@ function isLocalOpenAiTtsEndpoint(proxyUrl: string): boolean {
   }
 }
 
+const openAiSpeechUrl = computed<string>(() => {
+  try {
+    return resolveOpenAiTtsUrl(config.value.proxy?.openai)
+  } catch {
+    return ''
+  }
+})
+// 官方接口的 /v1/audio/speech 模型已停服，合成固定走 Realtime；模型下拉只对兼容、自托管端点有意义。
+const usesOfficialOpenAiTts = computed<boolean>(() => isOfficialOpenAiTtsEndpoint(openAiSpeechUrl.value))
+const openAiModelOptions = computed(() => usesOfficialOpenAiTts.value
+  ? [{value: SELECTION_TTS_OPENAI_REALTIME_MODEL, label: SELECTION_TTS_OPENAI_REALTIME_MODEL}]
+  : SELECTION_TTS_OPENAI_MODEL_OPTIONS)
+
 const hasOpenAiKey = computed<boolean>(() => (
   getServiceApiKeys(config.value, 'openai').length > 0 || isLocalOpenAiTtsEndpoint(config.value.proxy?.openai ?? '')
 ))
+
+const openAiDescription = computed<string>(() => {
+  if (!hasOpenAiKey.value) return t('settings.tts.openAiMissingKey')
+  if (usesOfficialOpenAiTts.value) return t('settings.tts.openAiRealtimeHint', {model: SELECTION_TTS_OPENAI_REALTIME_MODEL})
+  return t('settings.tts.openAiHint')
+})
 
 const fallbackChain = computed<FallbackNodeId[]>(() => {
   if (ttsMode.value === 'local-only') return ['local']

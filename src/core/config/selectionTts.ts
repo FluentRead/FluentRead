@@ -2,7 +2,7 @@
  * @file src/core/config/selectionTts.ts
  *
  * 文件职责：维护划词朗读可选语音、多源在线合成顺序、语速及 OpenAI 兼容语音的领域目录与纯归一化规则。
- * 主要内容：定义 SelectionTtsVoiceOption、SELECTION_TTS_VOICE_OPTIONS（覆盖 22+ 常用语种）、在线多源配置、语速档位与归一化、OpenAI TTS 模型/音色目录、分组视图及试听样例文本。
+ * 主要内容：定义 SelectionTtsVoiceOption、SELECTION_TTS_VOICE_OPTIONS（覆盖 22+ 常用语种）、在线多源配置、语速档位与归一化、OpenAI TTS 兼容端点模型（含自定义模型名）与 Realtime 语音模型/音色映射目录、分组视图及试听样例文本。
  * 模块边界：本文件属于 core 领域层，只定义规则、类型与纯转换；不直接读写浏览器存储、不发起网络请求、不挂载 Vue/WXT 入口，持久化、协议调用和界面编排分别由 services、providers 与 features 承担。
  */
 
@@ -71,14 +71,46 @@ export const DEFAULT_SELECTION_TTS_RATE = 1;
 
 export const SELECTION_TTS_RATE_PRESETS: readonly number[] = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
+/**
+ * OpenAI 兼容端点（/v1/audio/speech）的模型预设。官方已宣布 gpt-4o-mini-tts、tts-1、tts-1-hd
+ * 于 2027-01-06 停服且该端点没有替代模型，因此这组预设只服务于仍提供这些模型或自定义模型的
+ * 第三方兼容、自托管服务；官方 api.openai.com 一律改走 Realtime 语音合成，不读取这组预设。
+ */
 export const SELECTION_TTS_OPENAI_MODEL_OPTIONS = [
     {value: 'gpt-4o-mini-tts', label: 'gpt-4o-mini-tts'},
     {value: 'tts-1', label: 'tts-1'},
     {value: 'tts-1-hd', label: 'tts-1-hd'},
 ] as const;
 
-export type SelectionTtsOpenAiModel = typeof SELECTION_TTS_OPENAI_MODEL_OPTIONS[number]['value'];
-export const DEFAULT_SELECTION_TTS_OPENAI_MODEL: SelectionTtsOpenAiModel = 'gpt-4o-mini-tts';
+/** 兼容端点默认模型；仅在第三方兼容、自托管服务上生效。 */
+export const DEFAULT_SELECTION_TTS_OPENAI_MODEL = 'gpt-4o-mini-tts';
+
+/** 兼容端点模型名：预设之一，或用户为自托管服务填写的自定义模型标识。 */
+export type SelectionTtsOpenAiModel = string;
+
+export const MAX_SELECTION_TTS_OPENAI_MODEL_LENGTH = 128;
+const CUSTOM_OPENAI_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
+
+/**
+ * 官方 api.openai.com 的语音合成模型。官方把停服的三个语音模型统一指向它，
+ * 并且它不支持 /v1/audio/speech，只能通过 Realtime 会话输出音频。
+ */
+export const SELECTION_TTS_OPENAI_REALTIME_MODEL = 'gpt-realtime-2.1-mini';
+export const SELECTION_TTS_OPENAI_REALTIME_SAMPLE_RATE = 24_000;
+/** Realtime 输出语速的官方上限（0.25–1.5），高于此值会被服务端拒绝。 */
+export const SELECTION_TTS_OPENAI_REALTIME_MAX_SPEED = 1.5;
+
+/** gpt-realtime 系列内置音色；不含旧的 fable、nova、onyx。 */
+export const SELECTION_TTS_OPENAI_REALTIME_VOICES: readonly string[] = [
+    'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar',
+] as const;
+
+/** Realtime 已下线的旧音色按性别与音质就近映射，其余音色原样使用。 */
+const OPENAI_REALTIME_VOICE_FALLBACKS: Readonly<Record<string, string>> = {
+    fable: 'cedar',
+    nova: 'marin',
+    onyx: 'cedar',
+};
 
 export const SELECTION_TTS_OPENAI_VOICE_OPTIONS = [
     {value: 'alloy', label: 'Alloy'},
@@ -187,10 +219,27 @@ export function normalizeSelectionTtsOnlineSources(value: unknown): SelectionTts
     return result.length > 0 ? result : [...DEFAULT_SELECTION_TTS_ONLINE_SOURCES];
 }
 
+/** 归一化兼容端点模型名：预设或合法的自定义标识，其余回落到默认模型。 */
 export function normalizeSelectionTtsOpenAiModel(value: unknown): SelectionTtsOpenAiModel {
-    return SELECTION_TTS_OPENAI_MODEL_OPTIONS.some((item) => item.value === value)
-        ? value as SelectionTtsOpenAiModel
+    if (typeof value !== 'string') return DEFAULT_SELECTION_TTS_OPENAI_MODEL;
+    const trimmed = value.trim();
+    return trimmed.length <= MAX_SELECTION_TTS_OPENAI_MODEL_LENGTH && CUSTOM_OPENAI_MODEL_PATTERN.test(trimmed)
+        ? trimmed
         : DEFAULT_SELECTION_TTS_OPENAI_MODEL;
+}
+
+/** 把设置里的音色换成 Realtime 可用的音色；未知音色回落到 alloy。 */
+export function resolveSelectionTtsOpenAiRealtimeVoice(voice: unknown): string {
+    const candidate = typeof voice === 'string' ? voice.trim().toLowerCase() : '';
+    const mapped = Object.hasOwn(OPENAI_REALTIME_VOICE_FALLBACKS, candidate)
+        ? OPENAI_REALTIME_VOICE_FALLBACKS[candidate]!
+        : candidate;
+    return SELECTION_TTS_OPENAI_REALTIME_VOICES.includes(mapped) ? mapped : 'alloy';
+}
+
+/** Realtime 输出语速：沿用朗读倍速，但压到官方允许的上限内。 */
+export function resolveSelectionTtsOpenAiRealtimeSpeed(rate: unknown): number {
+    return Math.min(SELECTION_TTS_OPENAI_REALTIME_MAX_SPEED, normalizeSelectionTtsRate(rate));
 }
 
 export function normalizeSelectionTtsOpenAiVoice(value: unknown): SelectionTtsOpenAiVoice {

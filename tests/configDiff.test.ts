@@ -37,6 +37,10 @@ describe('配置差异预览', () => {
     });
     it('浏览器默认译文字体以可读设置名称展示启停，独立于原有译文外观', () => {
         expect(configDiffFieldLabel('browserDefaultTranslationFont')).toBe('浏览器默认译文字体');
+        expect(configDiffFieldLabel('matchSourceFont')).toBe('译文字体对齐原文');
+        expect(group(buildConfigDiff({matchSourceFont: true}, {matchSourceFont: false}), 'general')?.changes).toEqual([
+            {key: 'matchSourceFont', label: '译文字体对齐原文', before: '开启', after: '关闭'},
+        ]);
         for (const enabled of [true, false]) {
             const result = buildConfigDiff({browserDefaultTranslationFont: !enabled, translationAppearance: {fontFamily: 'mono'}},
                 {browserDefaultTranslationFont: enabled, translationAppearance: {fontFamily: 'mono'}});

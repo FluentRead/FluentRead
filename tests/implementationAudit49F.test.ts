@@ -1787,7 +1787,33 @@ describe('49F owned settings i18n client admission', () => {
             const scale=client.root.querySelector<HTMLInputElement>('[data-testid="translation-font-scale-value"]')!;
             for(const [raw,expected] of [['117',117],['999',250],['',250],['-10',50]] as const){scale.value=raw;scale.dispatchEvent(new Event('change',{bubbles:true}));await client.settle();expect(client.config.translationAppearance.fontScale).toBe(expected);expect(scale.value).toBe(String(expected));}
             await client.input('#translation-custom-css','position: fixed; color: red');expect(client.root.querySelector('[role="alert"]')).not.toBeNull();
-            await client.click('.translation-appearance-reset');expect(client.config.translationAppearance).toEqual(defaults);expect(client.root.querySelector('[role="alert"]')).toBeNull();expect(client.errors).toEqual([]);
+            await client.click('.translation-appearance-reset');expect(client.config.translationAppearance).toEqual(defaults);expect(client.root.querySelector('[role="alert"]')).toBeNull();
+            // 译文字体对齐原文开关与覆盖优先级提示。
+            expect(client.config.matchSourceFont).toBe(true);
+            await client.click('[data-testid="translation-font-alignment"] [role="radio"]:last-child');
+            expect(client.config.matchSourceFont).toBe(false);
+            expect(client.root.querySelector('.translation-style-preview')!.getAttribute('data-page-font')).toBe('serif');
+            expect(client.root.querySelector<HTMLElement>('[data-testid="bilingual-highlight-preview-translation"]')!.style.getPropertyValue('font-family')).toBeFalsy();
+            await client.click('[data-testid="translation-font-alignment"] [role="radio"]:first-child');
+            expect(client.config.matchSourceFont).toBe(true);
+            expect(client.root.querySelector<HTMLElement>('[data-testid="bilingual-highlight-preview-translation"]')!.style.getPropertyValue('font-family')).toContain('Songti SC');
+            // 预设专属字体提示（书籍风格 21）。
+            await client.click('.translation-style-categories button[data-option-index="0"]');
+            await client.click('[data-style-value="21"]');
+            expect(client.root.querySelector('[data-testid="translation-font-alignment-note"]')!.textContent)
+                .toContain(client.core.translate('settings.translationStyle.matchSourceFontPresetFontNote', 'zh-CN'));
+            // 自定义固定字体提示优先于预设提示。
+            await client.click('.translation-appearance-choice:nth-of-type(3) button:last-child');
+            expect(client.root.querySelector('[data-testid="translation-font-alignment-note"]')!.textContent)
+                .toContain(client.core.translate('settings.translationStyle.matchSourceFontCustomFontNote', 'zh-CN'));
+            // 浏览器默认字体提示最高优先，且支持一键恢复。
+            client.config.browserDefaultTranslationFont = true;
+            await client.settle();
+            expect(client.root.querySelector('[data-testid="translation-font-alignment-note"]')!.textContent)
+                .toContain(client.core.translate('settings.translationStyle.matchSourceFontBrowserDefaultNote', 'zh-CN'));
+            await client.click('[data-testid="translation-font-alignment-note"] button');
+            expect(client.config.browserDefaultTranslationFont).toBe(false);
+            expect(client.errors).toEqual([]);
         }finally{await client.close()}
     });
 

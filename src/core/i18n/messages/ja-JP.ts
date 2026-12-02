@@ -12,6 +12,7 @@ import {compositeTranslationMessages, compositeTranslationLegacyText} from './co
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
 import {featureModelsMessages} from './featureModels';
+import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
@@ -622,6 +623,7 @@ export const jaJPMessages = {
     ...selectionDictionaryMessages["ja-JP"],
     ...dictionaryWorkspaceMessages["ja-JP"],
     ...featureModelsMessages["ja-JP"],
+    ...translationFontAlignmentMessages["ja-JP"],
     ...edgeAiMessages["ja-JP"],
     ...smartRoutingMessages["ja-JP"],
     ...readingMemoryMessages["ja-JP"],

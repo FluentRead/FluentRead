@@ -13,6 +13,7 @@ import {compositeTranslationChineseMessages} from './compositeTranslation';
 import {aiRequestTimeoutChineseMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceChineseMessages} from './dictionaryWorkspace';
 import {featureModelsChineseMessages} from './featureModels';
+import {translationFontAlignmentChineseMessages} from './translationFontAlignment';
 import {edgeAiChineseMessages} from './edgeAi';
 import {smartRoutingChineseMessages} from './smartRouting';
 import {readingMemoryChineseMessages} from './readingMemory';
@@ -624,6 +625,7 @@ export const zhCNMessages = {
     ...modelThinkingChineseMessages,
     ...videoSubtitleShortcutChineseMessages,
     ...sectionTranslationRulesChineseMessages,
+    ...translationFontAlignmentChineseMessages,
     "settings.requestLimits.retryIntervals": "重试间隔",
     "settings.requestLimits.apiKeyRecovery": "失败 Key 冷却时间",
     "settings.requestLimits.apiKeyRecoveryHelp": "某个 Key 因认证、额度或限流失败后会暂时跳过；服务端返回 Retry-After 时优先采用服务端时间",

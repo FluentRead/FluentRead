@@ -406,6 +406,36 @@ describe('已提交网页译文显示切换', () => {
         expect(nodes.every(node => owner.contains(node))).toBe(true);
         expect(syncTranslationDisplayMode(owner, state, 0, false, true)).toBe(false);
     });
+    it('原文字体对齐开关变化时原位刷新已有译文字体，并保留显式模式覆盖与恢复能力', () => {
+        const view = document.defaultView as unknown as Record<string, unknown>;
+        const originalComputedStyle = view.getComputedStyle;
+        view.getComputedStyle = () => ({
+            display: 'block', cssFloat: 'none', tableLayout: 'auto', fontFamily: 'Charter, Georgia, serif',
+        });
+        try {
+            config.matchSourceFont = true;
+            const {owner, state, nodes, sourceHTML} = committed('bilingual', {displayModeOverridden: true});
+            expect(syncTranslationDisplayMode(owner, state, 1, true)).toBe(true);
+            expect(state.bilingualContent!.style.fontFamily).toContain('Songti SC');
+            const sync = createPageTranslationDisplayModeSync<{display: number; matchSourceFont: boolean}>(
+                {display: 0, matchSourceFont: true},
+                (next) => { config.matchSourceFont = next.matchSourceFont; },
+            );
+            sync({display: 0, matchSourceFont: false});
+            expect(state.mode).toBe('bilingual');
+            expect(state.bilingualContent!.style.fontFamily).toBeFalsy();
+            expect(isTranslationArtifactCurrent(owner, state)).toBe(true);
+            sync({display: 0, matchSourceFont: true});
+            expect(state.mode).toBe('bilingual');
+            expect(state.bilingualContent!.style.fontFamily).toContain('Songti SC');
+            expect(nodes.every(node => owner.contains(node))).toBe(true);
+            expect(restoreTranslation(owner)).toBe(true);
+            expect(owner.innerHTML).toBe(sourceHTML);
+        } finally {
+            view.getComputedStyle = originalComputedStyle;
+            config.matchSourceFont = true;
+        }
+    });
     it('谷歌翻译已提交译文可在双语与仅译文间即时切换并保留原文节点', () => {
         const {owner, state, nodes, sourceHTML} = committed('bilingual', {service: 'google', translationBeforeOriginal: false});
         expect(syncTranslationDisplayMode(owner, state, 0)).toBe(true);

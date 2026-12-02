@@ -12,6 +12,7 @@ import {compositeTranslationMessages, compositeTranslationLegacyText} from './co
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
 import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
 import {featureModelsMessages} from './featureModels';
+import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
 import {smartRoutingMessages} from './smartRouting';
 import {readingMemoryMessages} from './readingMemory';
@@ -622,6 +623,7 @@ export const frFRMessages = {
     ...selectionDictionaryMessages["fr-FR"],
     ...dictionaryWorkspaceMessages["fr-FR"],
     ...featureModelsMessages["fr-FR"],
+    ...translationFontAlignmentMessages["fr-FR"],
     ...edgeAiMessages["fr-FR"],
     ...smartRoutingMessages["fr-FR"],
     ...readingMemoryMessages["fr-FR"],

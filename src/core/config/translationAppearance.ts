@@ -32,6 +32,8 @@ export interface TranslationStylePreset {
     readonly inlineText?: true;
     /** 译文先被遮住，指针移到译文上才显示；设置页据此给出操作提示。 */
     readonly revealOnHover?: true;
+    /** 预设自带专属字体（如书籍、楷体、代码、终端），不自动被原文字体风格对齐覆盖。 */
+    readonly usesFont?: true;
 }
 
 /** 与 options.styles 兼容的旧版选项：分组标题行 disabled，预设行携带 class 与 group。 */
@@ -43,6 +45,8 @@ export interface TranslationStyleOption {
     readonly group?: TranslationStyleLegacyGroup;
     /** 仅逐行绘制的预设携带，渲染器据此包裹行内译文。 */
     readonly inlineText?: true;
+    /** 自带专属字体的预设携带，渲染器据此保留预设字体不被原文字体对齐覆盖。 */
+    readonly usesFont?: true;
 }
 
 export const TRANSLATION_STYLE_LEGACY_GROUPS: ReadonlyArray<{readonly value: TranslationStyleLegacyGroup; readonly label: string}> = [
@@ -77,12 +81,12 @@ export const TRANSLATION_STYLE_PRESETS: readonly TranslationStylePreset[] = [
     {value: 1, className: 'fluent-display-bold', label: '加粗显示', legacyGroup: 'basic', category: 'text', usesLine: false, usesFill: false},
     {value: 2, className: 'fluent-display-italic', label: '优雅斜体', legacyGroup: 'basic', category: 'text', usesLine: false, usesFill: false},
     {value: 3, className: 'fluent-display-text-shadow', label: '立体阴影', legacyGroup: 'basic', category: 'text', usesLine: false, usesFill: false},
-    {value: 21, className: 'fluent-display-elegant', label: '书籍风格', legacyGroup: 'pro', category: 'text', usesLine: false, usesFill: false},
+    {value: 21, className: 'fluent-display-elegant', label: '书籍风格', legacyGroup: 'pro', category: 'text', usesLine: false, usesFill: false, usesFont: true},
     {value: 22, className: 'fluent-display-dimmed', label: '半透明弱化', legacyGroup: 'transparent', category: 'text', usesLine: false, usesFill: false},
     {value: 23, className: 'fluent-display-transparent-mode', label: '轻透明感', legacyGroup: 'transparent', category: 'text', usesLine: false, usesFill: false},
     {value: 28, className: 'fluent-display-blur-reveal', label: '模糊遮罩', legacyGroup: 'special', category: 'text', usesLine: false, usesFill: false, revealOnHover: true},
     {value: 29, className: 'fluent-display-muted-note', label: '批注小字', legacyGroup: 'basic', category: 'text', usesLine: false, usesFill: false},
-    {value: 30, className: 'fluent-display-kaiti', label: '楷体手札', legacyGroup: 'basic', category: 'text', usesLine: false, usesFill: false},
+    {value: 30, className: 'fluent-display-kaiti', label: '楷体手札', legacyGroup: 'basic', category: 'text', usesLine: false, usesFill: false, usesFont: true},
     {value: 31, className: 'fluent-display-airy', label: '宽松行距', legacyGroup: 'basic', category: 'text', usesLine: false, usesFill: false},
     {value: 32, className: 'fluent-display-indent', label: '首行缩进', legacyGroup: 'basic', category: 'text', usesLine: false, usesFill: false},
 
@@ -127,7 +131,7 @@ export const TRANSLATION_STYLE_PRESETS: readonly TranslationStylePreset[] = [
     {value: 7, className: 'fluent-display-card-mode', label: '简约卡片', legacyGroup: 'card', category: 'card', usesLine: false, usesFill: true},
     {value: 8, className: 'fluent-display-modern-card', label: '渐变卡片', legacyGroup: 'card', category: 'card', usesLine: false, usesFill: true},
     {value: 9, className: 'fluent-display-paper', label: '纸张卡片', legacyGroup: 'card', category: 'card', usesLine: true, usesFill: false},
-    {value: 20, className: 'fluent-display-tech', label: '代码风格', legacyGroup: 'pro', category: 'card', usesLine: true, usesFill: false},
+    {value: 20, className: 'fluent-display-tech', label: '代码风格', legacyGroup: 'pro', category: 'card', usesLine: true, usesFill: false, usesFont: true},
     {value: 39, className: 'fluent-display-glass', label: '毛玻璃卡片', legacyGroup: 'card', category: 'card', usesLine: false, usesFill: true},
     {value: 58, className: 'fluent-display-card-outline', label: '细边卡片', legacyGroup: 'card', category: 'card', usesLine: true, usesFill: true},
     {value: 59, className: 'fluent-display-card-accent', label: '侧栏卡片', legacyGroup: 'card', category: 'card', usesLine: true, usesFill: true},
@@ -141,7 +145,7 @@ export const TRANSLATION_STYLE_PRESETS: readonly TranslationStylePreset[] = [
     {value: 44, className: 'fluent-display-hand-drawn', label: '手绘圈注', legacyGroup: 'fun', category: 'fun', usesLine: true, usesFill: true},
     {value: 45, className: 'fluent-display-sticky-note', label: '便利贴', legacyGroup: 'fun', category: 'fun', usesLine: false, usesFill: true},
     {value: 46, className: 'fluent-display-chat-bubble', label: '对话气泡', legacyGroup: 'fun', category: 'fun', usesLine: false, usesFill: true},
-    {value: 47, className: 'fluent-display-terminal', label: '终端风格', legacyGroup: 'fun', category: 'fun', usesLine: true, usesFill: false},
+    {value: 47, className: 'fluent-display-terminal', label: '终端风格', legacyGroup: 'fun', category: 'fun', usesLine: true, usesFill: false, usesFont: true},
     {value: 48, className: 'fluent-display-spoiler', label: '黑幕遮挡', legacyGroup: 'fun', category: 'fun', usesLine: false, usesFill: false, inlineText: true, revealOnHover: true},
     {value: 65, className: 'fluent-display-tape-note', label: '胶带手账', legacyGroup: 'fun', category: 'fun', usesLine: true, usesFill: true},
     {value: 66, className: 'fluent-display-postage', label: '邮票边框', legacyGroup: 'fun', category: 'fun', usesLine: true, usesFill: true},
@@ -168,6 +172,7 @@ export function buildTranslationStyleOptions(): TranslationStyleOption[] {
                 class: preset.className,
                 group: preset.legacyGroup,
                 ...(preset.inlineText ? {inlineText: true as const} : {}),
+                ...(preset.usesFont ? {usesFont: true as const} : {}),
             })),
     ]);
 }

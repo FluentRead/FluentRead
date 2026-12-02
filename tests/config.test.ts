@@ -128,6 +128,14 @@ describe('配置补丁中的迁移标记保护', () => {
 describe('浏览器默认译文字体配置', () => {
     it('浏览器默认译文字体默认关闭，仅严格布尔 true 开启，导入导出保留选择且不改原有外观', () => {
         expect(new Config().browserDefaultTranslationFont).toBe(false);
+        expect(new Config().matchSourceFont).toBe(true);
+        expect(normalizeConfig(undefined).matchSourceFont).toBe(true);
+        expect(normalizeConfig({}).matchSourceFont).toBe(true);
+        for (const matchSourceFont of [undefined, null, '', 'true', 'false', 0, 1, {}, []]) {
+            expect(normalizeConfig({matchSourceFont} as never).matchSourceFont).toBe(true);
+        }
+        expect(normalizeConfig({matchSourceFont: false}).matchSourceFont).toBe(false);
+        expect(normalizeConfig(JSON.parse(JSON.stringify(normalizeConfig({matchSourceFont: false})))).matchSourceFont).toBe(false);
         expect(normalizeConfig(undefined).browserDefaultTranslationFont).toBe(false);
         expect(normalizeConfig({}).browserDefaultTranslationFont).toBe(false);
         for (const browserDefaultTranslationFont of [undefined, null, '', 'true', 'false', 0, 1, {}, []]) {

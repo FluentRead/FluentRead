@@ -24,6 +24,7 @@ vi.mock('@/src/core/translation/public', async (importOriginal) => {
         // 整块请求的骨架判定只由 core 定义，这里直接复用真实实现。
         createTranslationSourceSnapshot: actual.createTranslationSourceSnapshot,
         buildWholeBlockTranslationSource: actual.buildWholeBlockTranslationSource,
+        buildSingleTranslationSlots: actual.buildSingleTranslationSlots,
         createInlineCodePacket: actual.createInlineCodePacket,
         normalizeParagraphTranslationSource: actual.normalizeParagraphTranslationSource,
     };
@@ -426,6 +427,101 @@ describe('双语正文整块翻译', () => {
             [`${unwrapped}\n\nKeep the edges that cannot be proven opaque out of the region in \`gdk_surface_set_opaque_rect()\`, using the exact buffer ratio.`],
             requestSnapshot, undefined, undefined, undefined, false);
         expect(preResult.sources).toEqual([preParagraph.textContent!]);
+    });
+
+    it('仅译文含斜体/加粗等纯行内强调段落整块送翻，保留中性锚槽且不拆碎上下文（Issue #1521）', async () => {
+        const target = owner(
+            '<p dir="auto">The word <em>time</em> appears 13 times (:D) in this article. My inner writer rebels at overusing it this way.</p>',
+        );
+        const single = {...snapshot, displayMode: 'single' as const, targetLanguage: 'zh-Hans'};
+        const translated = '“时间”这个词在这篇文章中出现了 13 次 (:D)。我内心的写作本能反感如此反复使用它。';
+        runtime.translateTextSlots.mockImplementationOnce(async () => [translated]);
+
+        const result = await createTranslationRequest(target, 'content', 'single', single);
+        expect(runtime.translateTextSlots).toHaveBeenCalledTimes(1);
+        expect(runtime.translateTextSlots).toHaveBeenCalledWith(
+            ['The word time appears 13 times (:D) in this article. My inner writer rebels at overusing it this way.'],
+            {...requestSnapshot, displayMode: 'single', targetLanguage: 'zh-Hans'},
+            undefined, undefined, undefined, false,
+        );
+        expect(result).toMatchObject({
+            kind: 'live-text',
+            complete: true,
+            changed: true,
+            sources: ['The word', 'time', 'appears 13 times (:D) in this article. My inner writer rebels at overusing it this way.'],
+            translations: [translated, '', ''],
+        });
+        if (result.kind === 'live-text') {
+            expect(result.slots.map(slot => slot.text)).toEqual([translated, '', '']);
+        }
+
+        // 仅译文整块译文与原文一致时标记为未变化，不再逐槽回退。
+        runtime.translateTextSlots.mockClear();
+        runtime.translateTextSlots.mockImplementationOnce(async () => [
+            'The word time appears 13 times (:D) in this article. My inner writer rebels at overusing it this way.',
+        ]);
+        const unchanged = await createTranslationRequest(target, 'content', 'single', single);
+        expect(runtime.translateTextSlots).toHaveBeenCalledTimes(1);
+        expect(unchanged).toMatchObject({kind: 'live-text', complete: true, changed: false});
+
+        // 仅译文空槽不发起请求。
+        runtime.slots = [];
+        runtime.translateTextSlots.mockClear();
+        expect(await createTranslationRequest(target, 'content', 'single', single)).toEqual({
+            kind: 'live-text', complete: false, changed: false, sources: [], translations: [], nodes: [], slots: [],
+        });
+        expect(runtime.translateTextSlots).not.toHaveBeenCalled();
+    });
+
+    it('仅译文含链接或原生 <br> 不拍平以保可点击与换行，含简单行内代码走整句试探', async () => {
+        const single = {...snapshot, displayMode: 'single' as const, targetLanguage: 'zh-Hans'};
+        const linked = owner('<p>Read <a href="/guide">the guide</a> carefully.</p>');
+        runtime.translations = ['阅读', '指南', '仔细。'];
+        await createTranslationRequest(linked, 'content', 'single', single);
+        expect(runtime.translateTextSlots).toHaveBeenLastCalledWith(
+            ['Read', 'the guide', 'carefully.'],
+            {...requestSnapshot, displayMode: 'single', targetLanguage: 'zh-Hans'},
+            undefined, undefined, undefined, false,
+        );
+
+        const broken = owner('<p>First <em>line</em>.<br>Second line.</p>');
+        runtime.translations = ['第一', '行', '。', '第二行。'];
+        await createTranslationRequest(broken, 'content', 'single', single);
+        expect(runtime.translateTextSlots).toHaveBeenLastCalledWith(
+            ['First', 'line', '.', 'Second line.'],
+            {...requestSnapshot, displayMode: 'single', targetLanguage: 'zh-Hans'},
+            undefined, undefined, undefined, false,
+        );
+
+        const coded = owner('<p>The word <code>time</code> appears 13 times.</p>');
+        const style = {display: 'inline', visibility: 'visible', contentVisibility: 'visible', opacity: '1', whiteSpace: 'normal',
+            fontFamily: 'Arial', position: 'static', overflow: 'visible', width: '20px', height: '20px', clip: 'auto', clipPath: 'none'};
+        Object.defineProperty(coded.ownerDocument.defaultView, 'getComputedStyle', {configurable: true, value: () => style});
+        runtime.translateTextSlots.mockClear();
+        runtime.tryTranslateInlineCodeSentence.mockImplementationOnce(async (source, decode) => {
+            const [marker] = source.match(/__FRCODE_[a-f0-9]+_\d+__/gu)!;
+            return decode(`单词 ${marker} 出现了 13 次。`);
+        });
+        const codedResult = await createTranslationRequest(coded, 'content', 'single', single);
+        expect(codedResult).toMatchObject({
+            kind: 'live-text',
+            complete: true,
+            changed: true,
+            translations: ['单词', '出现了 13 次。'],
+        });
+        if (codedResult.kind === 'live-text') {
+            expect(codedResult.inlineCodePacket?.codeTexts).toEqual(['time']);
+        }
+        expect(runtime.translateTextSlots).not.toHaveBeenCalled();
+
+        // 仅译文行内代码等待期间变动时标记 staleInlineCode，不回退逐槽。
+        runtime.tryTranslateInlineCodeSentence.mockImplementationOnce(async () => {
+            coded.querySelector('code')!.textContent = 'mutated';
+            return null;
+        });
+        expect(await createTranslationRequest(coded, 'content', 'single', single))
+            .toMatchObject({kind: 'live-text', complete: false, changed: false, staleInlineCode: true});
+        expect(runtime.translateTextSlots).not.toHaveBeenCalled();
     });
 });
 

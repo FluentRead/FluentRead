@@ -1,10 +1,11 @@
 /**
  * @file src/features/full-page-translation/content/liveTextRender.ts
  * 文件职责：把实时文本槽与按钮属性两类替换式译文提交到宿主 DOM，并给出统一的提交结论。
- * 主要内容：在撤下 loading 前复验实时 Text 槽，复用同范围槽快照；为仅译文正文挂载闭合 Shadow 槽，为交互控件原位回写 Text，为按钮型 input 改写标签属性；loading 移除和译文写入共用视口锚点，并返回 committed/stale/unchanged/empty 供调用方映射为目标结果。 可核对的公开符号包括 LiveTextRenderCommit、renderLiveTextResult。
+ * 主要内容：在撤下 loading 前复验实时 Text 槽，复用同范围槽快照；为仅译文正文挂载闭合 Shadow 槽（整块译文自动落到首个中性槽并清空余槽），为交互控件原位回写 Text，为按钮型 input 改写标签属性；loading 移除和译文写入共用视口锚点，并返回 committed/stale/unchanged/empty 供调用方映射为目标结果。 可核对的公开符号包括 LiveTextRenderCommit、renderLiveTextResult。
  * 模块边界：本文件只负责一次已完成请求的渲染提交，不发起请求、不调度候选、不监听 DOM 变更，也不决定重试与会话生命周期。
  */
 import {
+    buildSingleTranslationSlots,
     collectLiveTranslationTextSlots,
     getCurrentTranslationCore,
 } from '@/src/core/translation/public';
@@ -91,12 +92,13 @@ function renderLiveText(
     const spinner = state.spinner;
     if (!markTranslationComplete(node, state, generation, false)) return 'stale';
     if (state.mode === 'single' && state.kind === 'content') {
+        const singleSlots = buildSingleTranslationSlots(node, currentParts, result.translations);
         const hosts = withFullPageViewportAnchor(() => {
             spinner?.remove();
             setLiveTranslationSourceSnapshot(node, rebound.nodes);
-            return appendSingleTranslationSlots(node, rebound.slots, {targetLanguage});
+            return appendSingleTranslationSlots(node, singleSlots, {targetLanguage});
         }, [node]);
-        if (hosts.length !== rebound.slots.length) return 'stale';
+        if (hosts.length !== singleSlots.length) return 'stale';
         setSingleTextSlotHosts(node, hosts);
         return 'committed';
     }

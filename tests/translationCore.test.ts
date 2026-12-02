@@ -4,6 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {
     applyTranslationsToSnapshot,
+    buildSingleTranslationSlots,
     buildWholeBlockTranslationSource,
     collectLiveTranslationTextSlots,
     createDeclarativeAdapter,
@@ -5353,6 +5354,38 @@ describe('整块译文的纯文本渲染', () => {
         sparse[1] = '';
         sparse[2] = '';
         expect(render(html, sparse)).toBe('Read <a href="/g"></a>');
+        const sparseTail = ['整段。', undefined as unknown as string, ''];
+        expect(render(html, sparseTail)).toBe('整段。');
+    });
+
+    it('仅译文整块槽分配优先落到中性槽、去除空槽空白，非整块与全强调段回退安全', () => {
+        const build = (html: string, translations: string[]) => {
+            const {document} = parseHTML(`<html><body>${html}</body></html>`);
+            const owner = document.body.firstElementChild as HTMLElement;
+            const parts = collectLiveTranslationTextSlots(owner);
+            return buildSingleTranslationSlots(owner, parts, translations).map(slot => slot.text);
+        };
+
+        // Issue #1521 复现结构：首个中性槽承载完整译文，斜体与后续空槽不产生多余空格。
+        expect(build('<p>The word <em>time</em> appears 13 times (:D) in this article.</p>', [
+            '“时间”这个词在这篇文章中出现了 13 次 (:D)。', '', '',
+        ])).toEqual(['“时间”这个词在这篇文章中出现了 13 次 (:D)。', '', '']);
+
+        // 首槽位于加粗或链接内时，整段译文自动落到首个非强调中性槽（包括中性 span 包裹）。
+        expect(build('<p><strong>Note:</strong> The word <em>time</em> appears.</p>', [
+            '注意：“时间”这个词出现了。', '', '', '',
+        ])).toEqual(['', '注意：“时间”这个词出现了。', '', '']);
+        expect(build('<p><em>Note:</em> <span>The word</span></p>', [
+            '注意：这个词', '',
+        ])).toEqual(['', '注意：这个词']);
+
+        // 全部槽都在强调标签内时回退首槽并保留首尾边界空白。
+        expect(build('<p> <em>First</em> <strong>second</strong> </p>', ['第一第二', '']))
+            .toEqual(['第一第二', '']);
+
+        // 非整块（逐槽或缺失译文）沿用各自前后缀和原文回退。
+        expect(build('<p>Read <a href="/g">the guide</a> now.</p>', ['阅读', '指南']))
+            .toEqual(['阅读 ', '指南', ' now.']);
     });
 
     it('单槽候选不触发整块降级', () => {

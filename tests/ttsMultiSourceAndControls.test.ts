@@ -31,9 +31,15 @@ import {
     synthesizeGoogleTts,
 } from '@/src/features/selection-translation/services/googleTts';
 import {
+    encodePcm16ToWav,
     isLocalOpenAiTtsEndpoint,
+    isOpenAiOfficialEndpoint,
+    resolveOpenAiRealtimeClientSecretsUrl,
+    resolveOpenAiRealtimeWebSocketUrl,
     resolveOpenAiTtsUrl,
+    shouldUseOpenAiRealtimeTransport,
     synthesizeOpenAiTts,
+    type OpenAiRealtimeSocket,
 } from '@/src/features/selection-translation/services/openAiTts';
 import {
     inferWordSpeechLanguage,
@@ -321,24 +327,69 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
         await expectedTimeout;
     });
 
-    it('resolves OpenAI-compatible URLs, allows keyless localhost, enforces remote key and sends speed', async () => {
+    it('resolves OpenAI speech & realtime URLs, allows keyless localhost, enforces remote key and sends speed', async () => {
         expect(resolveOpenAiTtsUrl()).toBe('https://api.openai.com/v1/audio/speech');
         expect(resolveOpenAiTtsUrl('https://proxy.example.com/')).toBe('https://proxy.example.com/v1/audio/speech');
         expect(resolveOpenAiTtsUrl('https://proxy.example.com/v1')).toBe('https://proxy.example.com/v1/audio/speech');
         expect(resolveOpenAiTtsUrl('https://proxy.example.com/v1/chat/completions')).toBe('https://proxy.example.com/v1/audio/speech');
+        expect(resolveOpenAiTtsUrl('https://proxy.example.com/v1/realtime/client_secrets')).toBe('https://proxy.example.com/v1/audio/speech');
         expect(resolveOpenAiTtsUrl('https://proxy.example.com/custom')).toBe('https://proxy.example.com/custom/v1/audio/speech');
         expect(resolveOpenAiTtsUrl('http://localhost:8880/v1/audio/speech')).toBe('http://localhost:8880/v1/audio/speech');
         expect(() => resolveOpenAiTtsUrl('not a url')).toThrow('无效');
         expect(() => resolveOpenAiTtsUrl('ftp://example.com')).toThrow('HTTP/HTTPS');
+
+        expect(resolveOpenAiRealtimeClientSecretsUrl()).toBe('https://api.openai.com/v1/realtime/client_secrets');
+        expect(resolveOpenAiRealtimeClientSecretsUrl('https://proxy.example.com/')).toBe('https://proxy.example.com/v1/realtime/client_secrets');
+        expect(resolveOpenAiRealtimeClientSecretsUrl('https://proxy.example.com/v1')).toBe('https://proxy.example.com/v1/realtime/client_secrets');
+        expect(resolveOpenAiRealtimeClientSecretsUrl('https://proxy.example.com/v1/chat/completions')).toBe('https://proxy.example.com/v1/realtime/client_secrets');
+        expect(resolveOpenAiRealtimeClientSecretsUrl('https://proxy.example.com/v1/realtime')).toBe('https://proxy.example.com/v1/realtime/client_secrets');
+        expect(resolveOpenAiRealtimeClientSecretsUrl('https://proxy.example.com/v1/realtime/client_secrets')).toBe('https://proxy.example.com/v1/realtime/client_secrets');
+        expect(resolveOpenAiRealtimeClientSecretsUrl('https://proxy.example.com/custom')).toBe('https://proxy.example.com/custom/v1/realtime/client_secrets');
+        expect(resolveOpenAiRealtimeClientSecretsUrl('ws://localhost:8880/v1/realtime')).toBe('http://localhost:8880/v1/realtime/client_secrets');
+        expect(resolveOpenAiRealtimeClientSecretsUrl('wss://proxy.example.com/v1/realtime?model=foo#bar')).toBe('https://proxy.example.com/v1/realtime/client_secrets');
+        expect(() => resolveOpenAiRealtimeClientSecretsUrl('ftp://example.com')).toThrow('HTTP/HTTPS/WS/WSS');
+
+        expect(resolveOpenAiRealtimeWebSocketUrl()).toBe('wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini');
+        expect(resolveOpenAiRealtimeWebSocketUrl('https://proxy.example.com/', 'gpt-realtime-2.1')).toBe('wss://proxy.example.com/v1/realtime?model=gpt-realtime-2.1');
+        expect(resolveOpenAiRealtimeWebSocketUrl('http://localhost:8880/v1', 'gpt-realtime-2.1-mini')).toBe('ws://localhost:8880/v1/realtime?model=gpt-realtime-2.1-mini');
+        expect(resolveOpenAiRealtimeWebSocketUrl('https://proxy.example.com/v1/chat/completions', 'gpt-realtime-2.1-mini')).toBe('wss://proxy.example.com/v1/realtime?model=gpt-realtime-2.1-mini');
+        expect(resolveOpenAiRealtimeWebSocketUrl('https://proxy.example.com/v1/realtime/client_secrets', 'gpt-realtime-2.1-mini')).toBe('wss://proxy.example.com/v1/realtime?model=gpt-realtime-2.1-mini');
+        expect(resolveOpenAiRealtimeWebSocketUrl('wss://proxy.example.com/v1/realtime?old=1', 'gpt-realtime-2.1-mini')).toBe('wss://proxy.example.com/v1/realtime?model=gpt-realtime-2.1-mini');
+        expect(resolveOpenAiRealtimeWebSocketUrl('https://proxy.example.com/custom', 'gpt-realtime-2.1-mini')).toBe('wss://proxy.example.com/custom/v1/realtime?model=gpt-realtime-2.1-mini');
+
         expect(isLocalOpenAiTtsEndpoint('http://127.0.0.1:8880/v1/audio/speech')).toBe(true);
         expect(isLocalOpenAiTtsEndpoint('https://api.openai.com/v1/audio/speech')).toBe(false);
         expect(isLocalOpenAiTtsEndpoint('bad')).toBe(false);
+        expect(isOpenAiOfficialEndpoint('https://api.openai.com/v1/audio/speech')).toBe(true);
+        expect(isOpenAiOfficialEndpoint('wss://api.openai.com/v1/realtime')).toBe(true);
+        expect(isOpenAiOfficialEndpoint('https://proxy.example.com/v1/audio/speech')).toBe(false);
+        expect(isOpenAiOfficialEndpoint('bad')).toBe(false);
+
+        expect(shouldUseOpenAiRealtimeTransport(undefined, 'gpt-realtime-2.1-mini')).toBe(true);
+        expect(shouldUseOpenAiRealtimeTransport(undefined, 'tts-1')).toBe(false);
+        expect(shouldUseOpenAiRealtimeTransport('http://localhost:8880/v1/audio/speech', 'gpt-realtime-2.1-mini')).toBe(false);
+        expect(shouldUseOpenAiRealtimeTransport('ws://localhost:8880/v1/realtime', 'custom-voice')).toBe(true);
+        expect(shouldUseOpenAiRealtimeTransport('https://proxy.example.com/v1/realtime', 'custom-voice')).toBe(true);
+        expect(shouldUseOpenAiRealtimeTransport('not a url', 'tts-1')).toBe(false);
+
+        // WAV encoding wraps PCM16 mono chunks and trims trailing odd byte safely.
+        const wav = encodePcm16ToWav([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])]);
+        const wavView = new DataView(wav);
+        expect(new TextDecoder().decode(new Uint8Array(wav, 0, 4))).toBe('RIFF');
+        expect(new TextDecoder().decode(new Uint8Array(wav, 8, 4))).toBe('WAVE');
+        expect(wavView.getUint32(24, true)).toBe(24_000);
+        expect(wavView.getUint32(40, true)).toBe(4);
+        expect(Array.from(new Uint8Array(wav, 44))).toEqual([1, 2, 3, 4]);
+        // Exact boundary chunk copy breaks loop cleanly when remaining reaches 0.
+        const wavExact = encodePcm16ToWav([new Uint8Array([10, 20]), new Uint8Array([30])]);
+        expect(Array.from(new Uint8Array(wavExact, 44))).toEqual([10, 20]);
 
         const aborted = new AbortController();
         aborted.abort();
         await expect(synthesizeOpenAiTts('hi', {apiKey: 'k'}, aborted.signal)).rejects.toMatchObject({name: 'AbortError'});
         await expect(synthesizeOpenAiTts('   ', {apiKey: 'k'})).rejects.toThrow('为空');
         await expect(synthesizeOpenAiTts('hi', {})).rejects.toMatchObject({code: 'tts-openai-key-missing'});
+        await expect(synthesizeOpenAiTts('hi', {model: 'tts-1'})).rejects.toMatchObject({code: 'tts-openai-key-missing'});
 
         const requests: Array<{url: string; init?: RequestInit}> = [];
         setRuntimeFetch(async (url, init) => {
@@ -346,7 +397,7 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
             return audioBytes([7, 8, 9]);
         });
 
-        // Keyless localhost allowed!
+        // Keyless localhost allowed on compatible /v1/audio/speech!
         const localRes = await synthesizeOpenAiTts('Local server', {
             baseUrl: 'http://localhost:8880',
             model: 'tts-1',
@@ -356,6 +407,7 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
         });
         expect(localRes.voice).toBe('OpenAI · nova');
         expect(localRes.source).toBe('openai');
+        expect(localRes.contentType).toBe('audio/mpeg');
         expect(requests[0]?.url).toBe('http://localhost:8880/v1/audio/speech');
         expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
             model: 'tts-1',
@@ -365,27 +417,348 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
             response_format: 'mp3',
         });
 
-        // Remote with key sends Authorization Bearer.
-        await synthesizeOpenAiTts('Cloud', {apiKey: 'sk-test'});
+        // Remote compatible speech with key sends Authorization Bearer.
+        await synthesizeOpenAiTts('Cloud', {apiKey: 'sk-test', model: 'tts-1'});
         expect((requests[1]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer sk-test');
 
         setRuntimeFetch(async () => new Response('err', {status: 401}));
-        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-bad'})).rejects.toMatchObject({statusCode: 401});
+        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-bad', model: 'tts-1'})).rejects.toMatchObject({statusCode: 401});
 
         setRuntimeFetch(async () => new Response('{}', {status: 200, headers: {'content-type': 'application/json'}}));
-        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok'})).rejects.toThrow('non-audio');
+        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', model: 'tts-1'})).rejects.toThrow('non-audio');
 
         setRuntimeFetch(async () => new Response(new Uint8Array(0), {status: 200, headers: {'content-type': 'audio/mpeg'}}));
-        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok'})).rejects.toThrow('empty');
+        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', model: 'tts-1'})).rejects.toThrow('empty');
+
+        setRuntimeFetch(async () => new Response('<html>err</html>', {status: 200, headers: {'content-type': 'audio/mpeg'}}));
+        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', model: 'tts-1'})).rejects.toThrow('non-audio');
 
         vi.useFakeTimers();
         setRuntimeFetch((_url, init) => new Promise((_resolve, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), {once: true});
         }));
-        const timedOut = synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', timeoutMs: 50});
+        const timedOut = synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', model: 'tts-1', timeoutMs: 50});
         const expectedTimeout = expect(timedOut).rejects.toMatchObject({name: 'TimeoutError'});
         await vi.advanceTimersByTimeAsync(60);
         await expectedTimeout;
+    });
+
+    it('synthesizes OpenAI Realtime TTS over WebSocket, handles fallback for retired official models, and enforces errors/timeouts', async () => {
+        class FakeRealtimeSocket implements OpenAiRealtimeSocket {
+            readonly sent: string[] = [];
+            closed = false;
+            throwOnSend = false;
+            throwOnClose = false;
+            private readonly listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+
+            send(data: string): void {
+                if (this.throwOnSend) throw new Error('send boom');
+                this.sent.push(data);
+            }
+
+            close(): void {
+                this.closed = true;
+                if (this.throwOnClose) throw new Error('close boom');
+            }
+
+            addEventListener(type: string, listener: (...args: never[]) => void): void {
+                if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+                this.listeners.get(type)!.add(listener as (...args: unknown[]) => void);
+            }
+
+            removeEventListener(type: string, listener: (...args: never[]) => void): void {
+                this.listeners.get(type)?.delete(listener as (...args: unknown[]) => void);
+            }
+
+            emit(type: string, event?: unknown): void {
+                for (const listener of [...(this.listeners.get(type) ?? [])]) {
+                    listener(event);
+                }
+            }
+        }
+
+        const pcmChunkBase64 = btoa(String.fromCharCode(1, 0, 2, 0));
+
+        // 1. Official default Realtime model: client_secrets -> WebSocket -> WAV, mapping non-realtime voice & clamping speed.
+        const secretRequests: Array<{url: string; body: Record<string, unknown>; headers: Record<string, string>}> = [];
+        setRuntimeFetch(async (url, init) => {
+            secretRequests.push({
+                url: String(url),
+                body: JSON.parse(String(init?.body ?? '{}')),
+                headers: (init?.headers ?? {}) as Record<string, string>,
+            });
+            return new Response(JSON.stringify({value: 'ek_live_secret'}), {
+                status: 200,
+                headers: {'content-type': 'application/json'},
+            });
+        });
+
+        let capturedWsUrl = '';
+        let capturedProtocols: string[] = [];
+        const ws1 = new FakeRealtimeSocket();
+        const rtPromise = synthesizeOpenAiTts('Hello world', {
+            apiKey: 'sk-realtime',
+            voice: 'nova',
+            rate: 2.0,
+            customHeaders: {'X-Org': 'demo', ' ': 'ignored'},
+            webSocketFactory: (url, protocols) => {
+                capturedWsUrl = url;
+                capturedProtocols = protocols;
+                queueMicrotask(() => {
+                    ws1.emit('open');
+                    ws1.emit('message', {data: JSON.stringify({type: 'session.created'})});
+                    ws1.emit('message', {data: 123});
+                    ws1.emit('message', {data: 'not-json'});
+                    ws1.emit('message', {data: 'null'});
+                    ws1.emit('message', {data: JSON.stringify({type: 'response.output_audio.delta', delta: ''})});
+                    ws1.emit('message', {data: JSON.stringify({type: 'response.output_audio.delta', delta: pcmChunkBase64})});
+                    ws1.emit('message', {data: JSON.stringify({type: 'response.output_audio.done'})});
+                    ws1.emit('message', {data: JSON.stringify({type: 'response.done', response: {status: 'completed'}})});
+                    ws1.emit('close');
+                });
+                return ws1;
+            },
+        });
+        const rtAudio = await rtPromise;
+        expect(secretRequests[0]?.url).toBe('https://api.openai.com/v1/realtime/client_secrets');
+        expect(secretRequests[0]?.headers.Authorization).toBe('Bearer sk-realtime');
+        expect(secretRequests[0]?.headers['X-Org']).toBe('demo');
+        expect(secretRequests[0]?.body).toMatchObject({
+            session: {
+                type: 'realtime',
+                model: 'gpt-realtime-2.1-mini',
+                output_modalities: ['audio'],
+                audio: {output: {voice: 'alloy', speed: 1.5, format: {type: 'audio/pcm', rate: 24_000}}},
+            },
+        });
+        expect(capturedWsUrl).toBe('wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini');
+        expect(capturedProtocols).toEqual(['realtime', 'openai-insecure-api-key.ek_live_secret']);
+        expect(ws1.sent.map((frame) => JSON.parse(frame).type)).toEqual([
+            'conversation.item.create',
+            'response.create',
+        ]);
+        expect(rtAudio.contentType).toBe('audio/wav');
+        expect(rtAudio.voice).toBe('OpenAI · alloy');
+        expect(new TextDecoder().decode(new Uint8Array(rtAudio.audio, 0, 4))).toBe('RIFF');
+        expect(Array.from(new Uint8Array(rtAudio.audio, 44))).toEqual([1, 0, 2, 0]);
+
+        // 2. Keyless localhost Realtime sends session.update directly, accepts beta audio events & resolves on close after audioDone.
+        const wsLocal = new FakeRealtimeSocket();
+        wsLocal.throwOnClose = true;
+        const localRealtime = await synthesizeOpenAiTts('Local realtime', {
+            baseUrl: 'ws://localhost:8880/v1/realtime',
+            voice: 'marin',
+            webSocketFactory: (_url, protocols) => {
+                expect(protocols).toEqual(['realtime']);
+                queueMicrotask(() => {
+                    wsLocal.emit('open');
+                    wsLocal.emit('message', {data: JSON.stringify({type: 'response.audio.delta', delta: pcmChunkBase64})});
+                    wsLocal.emit('message', {data: JSON.stringify({type: 'response.audio.done'})});
+                    wsLocal.emit('close');
+                });
+                return wsLocal;
+            },
+        });
+        expect(wsLocal.sent.map((frame) => JSON.parse(frame).type)).toEqual([
+            'session.update',
+            'conversation.item.create',
+            'response.create',
+        ]);
+        expect(localRealtime.voice).toBe('OpenAI · marin');
+
+        // 3. Official retired speech model (gpt-4o-mini-tts) gets HTTP 404 -> seamlessly falls back to Realtime gpt-realtime-2.1-mini.
+        const fallbackUrls: string[] = [];
+        setRuntimeFetch(async (url) => {
+            const target = String(url);
+            fallbackUrls.push(target);
+            if (target.endsWith('/audio/speech')) {
+                return new Response('model deprecated', {status: 404});
+            }
+            return new Response(JSON.stringify({client_secret: {value: 'ek_nested'}}), {
+                status: 200,
+                headers: {'content-type': 'application/json'},
+            });
+        });
+        const wsFallback = new FakeRealtimeSocket();
+        const fallbackRes = await synthesizeOpenAiTts('Auto migrate', {
+            apiKey: 'sk-old-user',
+            model: 'gpt-4o-mini-tts',
+            voice: 'cedar',
+            webSocketFactory: (url) => {
+                expect(url).toBe('wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini');
+                queueMicrotask(() => {
+                    wsFallback.emit('open');
+                    wsFallback.emit('message', {data: JSON.stringify({type: 'response.output_audio.delta', delta: pcmChunkBase64})});
+                    wsFallback.emit('message', {data: JSON.stringify({type: 'response.done', response: {status: 'completed'}})});
+                });
+                return wsFallback;
+            },
+        });
+        expect(fallbackUrls).toEqual([
+            'https://api.openai.com/v1/audio/speech',
+            'https://api.openai.com/v1/realtime/client_secrets',
+        ]);
+        expect(fallbackRes.contentType).toBe('audio/wav');
+        expect(fallbackRes.voice).toBe('OpenAI · cedar');
+
+        // Non-official proxy 404 does NOT fall back to Realtime.
+        setRuntimeFetch(async () => new Response('not found', {status: 404}));
+        await expect(synthesizeOpenAiTts('Proxy 404', {
+            apiKey: 'sk-proxy',
+            baseUrl: 'https://proxy.example.com/v1',
+            model: 'gpt-4o-mini-tts',
+        })).rejects.toMatchObject({statusCode: 404});
+
+        // Client secret errors (HTTP status & missing value).
+        setRuntimeFetch(async () => new Response('unauthorized', {status: 401}));
+        await expect(synthesizeOpenAiTts('Bad key', {apiKey: 'sk-bad'})).rejects.toMatchObject({statusCode: 401});
+
+        setRuntimeFetch(async () => new Response(JSON.stringify({}), {
+            status: 200,
+            headers: {'content-type': 'application/json'},
+        }));
+        await expect(synthesizeOpenAiTts('No secret', {apiKey: 'sk-ok'})).rejects.toThrow('invalid client secret');
+
+        // Helper for testing WebSocket runtime error branches cleanly.
+        const runWsCase = (drive: (ws: FakeRealtimeSocket) => void, extra: Partial<Parameters<typeof synthesizeOpenAiTts>[1]> = {}, signal?: AbortSignal) => {
+            setRuntimeFetch(async () => new Response(JSON.stringify({value: 'ek_case'}), {
+                status: 200,
+                headers: {'content-type': 'application/json'},
+            }));
+            return synthesizeOpenAiTts('Test', {
+                apiKey: 'sk-ok',
+                ...extra,
+                webSocketFactory: () => {
+                    const ws = new FakeRealtimeSocket();
+                    queueMicrotask(() => drive(ws));
+                    return ws;
+                },
+            }, signal);
+        };
+
+        await expect(runWsCase((ws) => {
+            ws.emit('message', {data: JSON.stringify({type: 'error', error: {code: 'rate_limit_exceeded', message: 'slow down'}})});
+        })).rejects.toMatchObject({statusCode: 429, message: 'slow down'});
+
+        await expect(runWsCase((ws) => {
+            ws.emit('message', {data: JSON.stringify({type: 'error', error: {type: 'authentication_error', message: 'bad auth'}})});
+        })).rejects.toMatchObject({statusCode: 401, message: 'bad auth'});
+
+        await expect(runWsCase((ws) => {
+            ws.emit('message', {data: JSON.stringify({type: 'error', error: {}})});
+        })).rejects.toThrow('OpenAI Realtime TTS request failed');
+
+        await expect(runWsCase((ws) => {
+            ws.emit('message', {data: JSON.stringify({type: 'response.done', response: {status: 'failed', status_details: {error: {message: 'model failed'}}}})});
+        })).rejects.toThrow('model failed');
+
+        await expect(runWsCase((ws) => {
+            ws.emit('message', {data: JSON.stringify({type: 'response.done', response: {status: 'failed'}})});
+        })).rejects.toThrow('OpenAI Realtime TTS response failed');
+
+        await expect(runWsCase((ws) => {
+            ws.emit('message', {data: JSON.stringify({type: 'response.done', response: {status: 'cancelled'}})});
+        })).rejects.toThrow('cancelled');
+
+        await expect(runWsCase((ws) => {
+            ws.emit('message', {data: JSON.stringify({type: 'response.done'})});
+        })).rejects.toThrow('empty audio');
+
+        await expect(runWsCase((ws) => {
+            ws.emit('message', {data: JSON.stringify({type: 'response.output_audio.delta', delta: '%%%invalid%%%'})});
+        })).rejects.toThrow('invalid audio chunk');
+
+        await expect(runWsCase((ws) => {
+            ws.emit('error');
+        })).rejects.toThrow('WebSocket connection failed');
+
+        await expect(runWsCase((ws) => {
+            ws.emit('close');
+        })).rejects.toThrow('closed unexpectedly');
+
+        await expect(runWsCase((ws) => {
+            ws.throwOnSend = true;
+            ws.emit('open');
+        })).rejects.toThrow('send boom');
+
+        await expect(runWsCase((ws) => {
+            ws.send = () => { throw 'raw send failure'; };
+            ws.emit('open');
+        })).rejects.toThrow('raw send failure');
+
+        // Abort firing right as client_secrets resolves aborts before opening WebSocket.
+        const postSecretAbort = new AbortController();
+        setRuntimeFetch(async () => {
+            postSecretAbort.abort();
+            return new Response(JSON.stringify({value: 'ek_aborted_after_secret'}), {
+                status: 200,
+                headers: {'content-type': 'application/json'},
+            });
+        });
+        await expect(synthesizeOpenAiTts('Abort before WS', {
+            apiKey: 'sk-ok',
+            webSocketFactory: () => { throw new Error('should not construct socket'); },
+        }, postSecretAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        // Oversized PCM stream triggers safety cap.
+        const bigChunk = btoa('A'.repeat(1_024 * 1_024));
+        await expect(runWsCase((ws) => {
+            for (let i = 0; i < 25; i++) {
+                ws.emit('message', {data: JSON.stringify({type: 'response.output_audio.delta', delta: bigChunk})});
+            }
+        })).rejects.toThrow('size limit');
+
+        // Abort during active WebSocket rejects with AbortError.
+        const midAbort = new AbortController();
+        await expect(runWsCase(() => {
+            midAbort.abort();
+        }, {}, midAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        // Default global WebSocket factory error when WebSocket is unavailable & success when present.
+        const originalWebSocket = globalThis.WebSocket;
+        try {
+            Object.defineProperty(globalThis, 'WebSocket', {value: undefined, configurable: true, writable: true});
+            setRuntimeFetch(async () => new Response(JSON.stringify({value: 'ek_no_ws'}), {
+                status: 200,
+                headers: {'content-type': 'application/json'},
+            }));
+            await expect(synthesizeOpenAiTts('No WS', {apiKey: 'sk-ok'})).rejects.toThrow('不支持 WebSocket');
+
+            const fakeCtor = vi.fn().mockImplementation(function (this: unknown) {
+                const ws = new FakeRealtimeSocket();
+                queueMicrotask(() => {
+                    ws.emit('open');
+                    ws.emit('message', {data: JSON.stringify({type: 'response.output_audio.delta', delta: pcmChunkBase64})});
+                    ws.emit('message', {data: JSON.stringify({type: 'response.done', response: {status: 'completed'}})});
+                });
+                return ws;
+            });
+            Object.defineProperty(globalThis, 'WebSocket', {value: fakeCtor, configurable: true, writable: true});
+            setRuntimeFetch(async () => new Response(JSON.stringify({value: 'ek_global_ws'}), {
+                status: 200,
+                headers: {'content-type': 'application/json'},
+            }));
+            const globalWsRes = await synthesizeOpenAiTts('Global WS', {apiKey: 'sk-ok'});
+            expect(globalWsRes.contentType).toBe('audio/wav');
+            expect(fakeCtor).toHaveBeenCalledOnce();
+        } finally {
+            Object.defineProperty(globalThis, 'WebSocket', {value: originalWebSocket, configurable: true, writable: true});
+        }
+
+        // Realtime timeout during WebSocket stream rejects with TimeoutError.
+        vi.useFakeTimers();
+        setRuntimeFetch(async () => new Response(JSON.stringify({value: 'ek_timeout'}), {
+            status: 200,
+            headers: {'content-type': 'application/json'},
+        }));
+        const wsTimeoutPromise = synthesizeOpenAiTts('Slow realtime', {
+            apiKey: 'sk-ok',
+            timeoutMs: 50,
+            webSocketFactory: () => new FakeRealtimeSocket(),
+        });
+        const expectedRtTimeout = expect(wsTimeoutPromise).rejects.toMatchObject({name: 'TimeoutError'});
+        await vi.advanceTimersByTimeAsync(60);
+        await expectedRtTimeout;
     });
 });
 
@@ -716,13 +1089,13 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
         expect(normalizeGoogleTtsLanguage('')).toBe('en');
         expect(normalizeGoogleTtsLanguage('---')).toBe('en');
         setRuntimeFetch(async () => new Response('{"error":"bad"}', {status: 200, headers: {'content-type': 'application/octet-stream'}}));
-        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test'})).rejects.toThrow('non-audio');
+        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test', model: 'tts-1'})).rejects.toThrow('non-audio');
         const abortOpenAi = new AbortController();
         setRuntimeFetch((_url, init) => new Promise((_resolve, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), {once: true});
             abortOpenAi.abort();
         }));
-        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test'}, abortOpenAi.signal)).rejects.toMatchObject({name: 'AbortError'});
+        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test', model: 'tts-1'}, abortOpenAi.signal)).rejects.toMatchObject({name: 'AbortError'});
         // OpenAI with missing content-type header still succeeds for valid binary audio.
         setRuntimeFetch(async () => ({
             ok: true,
@@ -730,7 +1103,7 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
             headers: new Headers(),
             arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
         } as unknown as Response));
-        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test'})).resolves.toMatchObject({source: 'openai'});
+        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test', model: 'tts-1'})).resolves.toMatchObject({source: 'openai'});
         // Google & Youdao concurrent multi-chunk failures exercise hasError=true on 2nd worker.
         setRuntimeFetch(async () => new Response('err', {status: 500}));
         await expect(synthesizeGoogleTts(`${'sentence '.repeat(25)}end.`, 'en', undefined, {concurrency: 2})).rejects.toMatchObject({statusCode: 500});

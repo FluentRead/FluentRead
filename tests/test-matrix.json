@@ -630,6 +630,7 @@
       "tests/vocabularyExporters.test.ts",
       "tests/hotPathPerformance.test.ts",
       "tests/freePublicWebProviders.test.ts",
+      "tests/translationCenterWorkspace.test.ts",
       "tests/featureModels.test.ts",
       "tests/providerModelCatalog.test.ts"
     ],

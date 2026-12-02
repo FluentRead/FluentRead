@@ -275,6 +275,14 @@ describe('settings page categories', () => {
     expect(resolveSettingsPanel('settings-translation', 'translation-sentence-highlight-style')).toBe('reading')
     expect(settingsPagePanels['settings-translation'][0].id).toBe('page')
     expect(resolveSettingsPanel('settings-interface', 'font')).toBe('font')
+    expect(settingsPagePanels['settings-services'].map(panel => panel.id)).toEqual(['connections'])
+    expect(resolveSettingsPanel('settings-advanced', 'smart-routing-settings')).toBe('requests')
+    expect(filterSettingsSearchTargets('智能分级路由')).toEqual([
+      expect.objectContaining({sectionId: 'settings-advanced', targetId: 'smart-routing-settings'}),
+    ])
+    expect(filterSettingsSearchTargets('场景预设')).toEqual([
+      expect.objectContaining({sectionId: 'settings-general', targetId: 'scenario-presets-settings'}),
+    ])
   })
   it('falls back safely for old or unknown category links', () => {
     expect(resolveSettingsPanel('settings-interactions', 'tools')).toBe('floating-ball')

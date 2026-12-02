@@ -86,6 +86,14 @@ export const settingsSearchTargets: readonly SettingsSearchTarget[] = [
     id: 'writing-assistant', sectionId: 'settings-writing', targetId: 'writing-assistant-settings',
     label: '写作助手', description: '输入与写作', searchTerms: '写作助手、起草、润色、回复、草稿、语言、篇幅、语气、默认写作要求、快捷键、对照译文、邮件、Gmail、GitHub',
   },
+  {
+    id: 'smart-routing', sectionId: 'settings-advanced', targetId: 'smart-routing-settings',
+    label: '智能分级路由', description: '高级与隐私', searchTerms: '智能分级路由、分级路由、复杂度、快速档、深度档、思考档位、smart routing、tiered、thinking',
+  },
+  {
+    id: 'scenario-presets', sectionId: 'settings-general', targetId: 'scenario-presets-settings',
+    label: '场景预设', description: '通用设置', searchTerms: '场景预设、学术论文、技术文档、社媒信息流、漫画、追剧学外语、scenario presets',
+  },
 ]
 
 const STATIC_NAVIGATION_GROUPS = [
@@ -292,7 +300,6 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
   ],
   'settings-services': [
     {id: 'connections', labelKey: 'featureServices.connections', searchTerms: '连接 服务 密钥 API 模型', targetIds: []},
-    {id: 'smart-routing', labelKey: 'smartRouting.panelTitle', searchTerms: '智能分级路由 复杂度 快速档 深度档 思考档位 smart routing tiered thinking', targetIds: ['smart-routing-settings']},
   ],
   'settings-translation': [
     {id: 'page', labelKey: 'options.panel.page', searchTerms: '全文 快捷键 多段 范围 AI 上下文 进度 页面识别 全部节点 标题 侧栏 段落 最少字符 长段落换行', targetIds: ['full-page-settings', 'page-recognition-settings']},
@@ -329,7 +336,7 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
   ],
   'settings-advanced': [
     {id: 'privacy', labelKey: 'privacy.title', searchTerms: '隐私 脱敏 安全 敏感信息 privacy redaction PII', targetIds: ['privacy-protection-settings']},
-    {id: 'requests', labelKey: 'options.panel.requests', searchTerms: '并发 限流 重试 性能 密钥 恢复 退避 AI 请求 超时 timeout 等待 慢模型', targetIds: []},
+    {id: 'requests', labelKey: 'options.panel.requests', searchTerms: '并发 限流 重试 性能 密钥 恢复 退避 AI 请求 超时 timeout 等待 慢模型 智能分级路由 复杂度 快速档 深度档 思考档位 smart routing tiered thinking', targetIds: ['smart-routing-settings']},
     {id: 'cache', labelKey: 'options.panel.cache', searchTerms: '缓存 容量 条数 存储 清除', targetIds: []},
     {id: 'edge-ai', labelKey: 'edgeAi.panelTitle', searchTerms: '端侧 AI 资源中心 本地模型 硬件 WebGPU SIMD JSPI 镜像 测速 存储配额 edge ai mirror', targetIds: ['edge-ai-resource-hub']},
   ],

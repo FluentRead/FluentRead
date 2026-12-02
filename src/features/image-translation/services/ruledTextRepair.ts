@@ -88,27 +88,39 @@ export function planImageRuledTextRepair(pixels: Uint8ClampedArray, imageWidth: 
     };
     const edge = new Uint8Array(area), palette = new Map<number, number>();
     let owned = 0, boundaryCount = 0;
-    for (let p = 0; p < area; p++) {
-        if (mask[p] > 1 || pixels[offset(p) + 3] !== 255)
-            return;
-        const x = p % width, y = Math.floor(p / width);
-        if (mask[p]) {
-            if (!x || !y || x === width - 1 || y === height - 1)
+    const stride = imageWidth * 4, baseOffset = (top * imageWidth + left) * 4;
+    const maxX = width - 1, maxY = height - 1;
+    for (let y = 0; y < height; y++) {
+        const rowP = y * width, rowI = baseOffset + y * stride;
+        const onEdgeY = y === 0 || y === maxY;
+        const ny0 = Math.max(0, y - 1), ny1 = Math.min(maxY, y + 1);
+        for (let x = 0; x < width; x++) {
+            const p = rowP + x, i = rowI + x * 4, m = mask[p];
+            if (m > 1 || pixels[i + 3] !== 255)
                 return;
-            owned++;
-            continue;
+            if (m) {
+                if (onEdgeY || x === 0 || x === maxX)
+                    return;
+                owned++;
+                continue;
+            }
+            const nx0 = Math.max(0, x - 1), nx1 = Math.min(maxX, x + 1);
+            let touches = false;
+            for (let yy = ny0; yy <= ny1 && !touches; yy++) {
+                const nRow = yy * width;
+                for (let xx = nx0; xx <= nx1; xx++) {
+                    if (mask[nRow + xx]) { touches = true; break; }
+                }
+            }
+            if (!touches)
+                continue;
+            edge[p] = 1;
+            boundaryCount++;
+            const key = pixels[i] | pixels[i + 1] << 8 | pixels[i + 2] << 16;
+            palette.set(key, (palette.get(key) ?? 0) + 1);
+            if (palette.size > L.colors)
+                return;
         }
-        let touches = false;
-        adjacent(p, n => { if (mask[n])
-            touches = true; });
-        if (!touches)
-            continue;
-        edge[p] = 1;
-        boundaryCount++;
-        const i = offset(p), key = pixels[i] | pixels[i + 1] << 8 | pixels[i + 2] << 16;
-        palette.set(key, (palette.get(key) ?? 0) + 1);
-        if (palette.size > L.colors)
-            return;
     }
     if (!owned || boundaryCount < 16)
         return;

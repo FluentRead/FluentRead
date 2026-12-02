@@ -262,17 +262,27 @@ function observeCandidate(pixels:Uint8ClampedArray,width:number,height:number,so
     const box={x0:sourceBox.x0,y0:sourceBox.y0,x1:sourceBox.x1,y1:sourceBox.y1};
     const roi=imageMatteObservationBox(width,height,box);
     if(!roi||pixels.length<width*height*4)return;
-    const colors=new Uint32Array(roi.width*roi.height);
-    for(let y=0;y<roi.height;y++)for(let x=0;x<roi.width;x++)colors[y*roi.width+x]=packed(pixels,((roi.top+y)*width+roi.left+x)*4);
-    // 任一完整闭环都必穿原框中心的四条外射线；集合交集不漏掉内层静区，也最多八候选。
+    // 先直接在原像素上求四条中心外射线的交集；JPEG/渐变等无共同静区背景无需分配整块 ROI 副本。
     const x0=Math.floor(box.x0)-roi.left,y0=Math.floor(box.y0)-roi.top,x1=Math.ceil(box.x1)-roi.left,y1=Math.ceil(box.y1)-roi.top;
-    const middleX=Math.floor((x0+x1-1)/2),middleY=Math.floor((y0+y1-1)/2);
-    const rays=[Array.from({length:x0},(_,i)=>colors[middleY*roi.width+x0-1-i]),
-        Array.from({length:roi.width-x1},(_,i)=>colors[middleY*roi.width+x1+i]),
-        Array.from({length:y0},(_,i)=>colors[(y0-1-i)*roi.width+middleX]),
-        Array.from({length:roi.height-y1},(_,i)=>colors[(y1+i)*roi.width+middleX])];
-    const candidates=new Set(rays[0]);
-    for(const ray of rays.slice(1)){const colorsOnRay=new Set(ray);for(const candidate of candidates)if(!colorsOnRay.has(candidate))candidates.delete(candidate);}
+    const middleX=roi.left+Math.floor((x0+x1-1)/2),middleY=roi.top+Math.floor((y0+y1-1)/2);
+    const candidates=new Set<number>();
+    for(let i=0;i<x0;i++)candidates.add(packed(pixels,(middleY*width+roi.left+x0-1-i)*4));
+    const otherRays:Array<(add:(color:number)=>void)=>void>=[
+        add=>{for(let i=0;i<roi.width-x1;i++)add(packed(pixels,(middleY*width+roi.left+x1+i)*4));},
+        add=>{for(let i=0;i<y0;i++)add(packed(pixels,((roi.top+y0-1-i)*width+middleX)*4));},
+        add=>{for(let i=0;i<roi.height-y1;i++)add(packed(pixels,((roi.top+y1+i)*width+middleX)*4));},
+    ];
+    for(const collect of otherRays){
+        const colorsOnRay=new Set<number>();
+        collect(color=>colorsOnRay.add(color));
+        for(const candidate of candidates)if(!colorsOnRay.has(candidate))candidates.delete(candidate);
+        if(candidates.size===0)return;
+    }
+    const colors=new Uint32Array(roi.width*roi.height);
+    for(let y=0;y<roi.height;y++){
+        const dstRow=y*roi.width,srcRow=((roi.top+y)*width+roi.left)*4;
+        for(let x=0;x<roi.width;x++)colors[dstRow+x]=packed(pixels,srcRow+x*4);
+    }
     let result:ObservedMoat|undefined;
     for(const background of candidates){
         const candidate=observeMoat(colors,roi,box,background);

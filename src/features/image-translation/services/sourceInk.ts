@@ -185,14 +185,16 @@ function observeFullHorizon(pixels:Uint8ClampedArray,width:number,height:number,
     };
     for(let x=0;x<w;x++)if(!matches(x,0)||!matches(x,h-1))return;
     for(let y=1;y<h-1;y++)if(!matches(0,y)||!matches(w-1,y))return;
+    const sortedBoxes=boxes.slice().sort((a,b)=>a.x0-b.x0);
     const colors=new Map<number,number>(),inkPixels=new Uint32Array(w*h);let inkCount=0;
     for(let y=1;y<h-1;y++){
-        const spans=boxes.filter(b=>top+y>=b.y0&&top+y<b.y1).sort((a,b)=>a.x0-b.x0);let span=0;
+        const py=top+y,rowOffset=py*width*4;
+        let span=0;
         for(let x=1;x<w-1;x++){
-            const p=((top+y)*width+left+x)*4;
+            const px=left+x,p=rowOffset+px*4;
             if(pixels[p+3]!==255)return;
-            while(span<spans.length&&spans[span].x1<=left+x)span++;
-            const inSource=span<spans.length&&spans[span].x0<=left+x;
+            while(span<sortedBoxes.length&&(py<sortedBoxes[span].y0||py>=sortedBoxes[span].y1||sortedBoxes[span].x1<=px))span++;
+            const inSource=span<sortedBoxes.length&&sortedBoxes[span].x0<=px;
             const r=pixels[p],g=pixels[p+1],b=pixels[p+2];
             const quiet=Math.abs(bgChannel(x,y,0)-r)<=tol&&Math.abs(bgChannel(x,y,1)-g)<=tol&&Math.abs(bgChannel(x,y,2)-b)<=tol;
             if(!inSource){if(!quiet)return;continue;}

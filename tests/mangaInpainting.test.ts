@@ -764,4 +764,124 @@ describe('漫画局部神经修补',()=>{
             expect(run).toHaveBeenCalledTimes(2);
         }finally{await runtime.dispose();}
     });
+    it('applyMangaPatch 在单色语境消除 LaMa 低饱和色噪与补丁空间脉冲噪点，且保留高饱和彩色与原输出不可变', () => {
+        const w = 128, h = 128;
+        const makeMono = () => {
+            const px = new Uint8ClampedArray(w * h * 4);
+            for (let i = 0; i < px.length; i += 4) px.set([240, 240, 240, 255], i);
+            return px;
+        };
+        // 1. scale === 1：单色边界 + LaMa 绿色/品红微色噪 + 孤立脉冲黑点 + 合法边界保护
+        const px = makeMono();
+        const mapping = createMangaPatch(px, w, h, region);
+        const count = mapping.patch.width * mapping.patch.height;
+        const lamaOut = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+            const chroma = (i % 2 === 0 ? 10 : -10) / 255;
+            lamaOut[i] = 240 / 255 + chroma;
+            lamaOut[count + i] = 240 / 255 - chroma * 0.5;
+            lamaOut[count * 2 + i] = 240 / 255 + chroma * 0.25;
+        }
+        // 在蒙版内放一个孤立黑脉冲（红/绿/蓝均跳出四邻域包络）和一个通道超界值
+        const spikeX = 48 - mapping.left, spikeY = 44 - mapping.top;
+        const spikeIdx = spikeY * mapping.patch.width + spikeX;
+        lamaOut[spikeIdx] = 0.1; lamaOut[count + spikeIdx] = 0.1; lamaOut[count * 2 + spikeIdx] = 0.1;
+        // 放一处高梯度纹理邻居（r/g/b 邻域 spread > 28/255，不应被脉冲滤波误杀）
+        const texIdx = (46 - mapping.top) * mapping.patch.width + (54 - mapping.left);
+        lamaOut[texIdx - 1] = 0.95; lamaOut[texIdx + 1] = 0.7;
+        lamaOut[count + texIdx - 1] = 0.95; lamaOut[count + texIdx + 1] = 0.7;
+        lamaOut[count * 2 + texIdx - 1] = 0.95; lamaOut[count * 2 + texIdx + 1] = 0.7;
+        const beforeOut = lamaOut.slice();
+
+        applyMangaPatch(px, w, region, mapping, lamaOut);
+        expect(lamaOut).toEqual(beforeOut); // 懒拷贝不得修改调用方输入数组
+        const spikeOff = (44 * w + 48) * 4;
+        // 脉冲噪点被平滑回 ~240，且单色投影将 RGB 色差清零
+        expect(px[spikeOff]).toBeGreaterThanOrEqual(232);
+        expect(Math.max(px[spikeOff], px[spikeOff + 1], px[spikeOff + 2]) - Math.min(px[spikeOff], px[spikeOff + 1], px[spikeOff + 2])).toBeLessThanOrEqual(1);
+
+        // 2. 高饱和彩色输出（maxOutChroma > 64）不得被去色
+        const pxColor = makeMono();
+        const colorOut = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) { colorOut[i] = 1; colorOut[count + i] = 0.2; colorOut[count * 2 + i] = 0.2; }
+        applyMangaPatch(pxColor, w, region, mapping, colorOut);
+        const midOff = (44 * w + 48) * 4;
+        expect(pxColor[midOff] - pxColor[midOff + 1]).toBeGreaterThan(150);
+
+        // 3. 含单通道邻域梯度（仅 G/仅 B spread > 28/255）及贴边多框/透明边界跳过
+        const edgeRegion = {
+            ...region,
+            bbox: {x0: 0, y0: 0, x1: 60, y1: 40},
+            lines: [
+                {text: 'a', bbox: {x0: 0, y0: 0, x1: 28, y1: 18}},
+                {text: 'b', bbox: {x0: 20, y0: 12, x1: 56, y1: 36}},
+            ],
+        };
+        const edgePx = makeMono();
+        edgePx[(18 * w + 10) * 4 + 3] = 0; // 外沿透明像素
+        const edgeMap = createMangaPatch(edgePx, w, h, edgeRegion);
+        const eCount = edgeMap.patch.width * edgeMap.patch.height;
+        const edgeOut = new Float32Array(eCount * 3).fill(0.94);
+        // 仅 G 通道四邻域 spread > 28/255
+        const gIdx = 6 * edgeMap.patch.width + 6;
+        edgeOut[eCount + gIdx - 1] = 0.5; edgeOut[eCount + gIdx + 1] = 0.9;
+        // 仅 B 通道四邻域 spread > 28/255
+        const bIdx = 8 * edgeMap.patch.width + 10;
+        edgeOut[eCount * 2 + bIdx - 1] = 0.5; edgeOut[eCount * 2 + bIdx + 1] = 0.9;
+        // 多框内真实透明保护（rowStarts/runs），同时覆盖 inspectBorder 与内侧保护跳过
+        const rowStarts = new Uint32Array(h + 1);
+        for (let y = 6; y <= h; y++) rowStarts[y] = 2;
+        const protection = {width: w, height: h, rowStarts, runs: new Int32Array([5, 6, 28, 30])};
+        edgePx[(5 * w + 5) * 4] = 240;
+        applyMangaPatch(edgePx, w, edgeRegion, {...edgeMap, protection: protection as never}, edgeOut);
+        expect(edgePx[(5 * w + 5) * 4]).toBe(240);
+    });
+    it('含少量孤立 JPEG 振铃噪点的近纯色气泡跳过 LaMa 模型，且 WebGPU 推理跳过节拍休眠、回退 CPU 后恢复休眠', async () => {
+        // 1. 近纯色 JPEG 气泡外周带 2 个孤立残墨点，应跳过 LaMa 模型
+        const runtime = createMangaInpaintingRuntime(vi.fn());
+        try {
+            const px = new Uint8ClampedArray(128 * 128 * 4);
+            for (let y = 0; y < 128; y++) {
+                for (let x = 0; x < 128; x++) {
+                    const n = ((x * 5 + y * 3) % 5) - 2;
+                    px.set([246 + n, 246 + n, 246 + n, 255], (y * 128 + x) * 4);
+                }
+            }
+            for (let y = 36; y < 52; y++) {
+                for (let x = 36; x < 60; x += 2) px.set([20, 20, 20, 255], (y * 128 + x) * 4);
+            }
+            const [box] = mangaMaskBoxes(region, 128, 128);
+            px.set([20, 20, 20, 255], ((box.y0 - 1) * 128 + box.x0 + 5) * 4);
+            px.set([20, 20, 20, 255], (box.y1 * 128 + box.x0 + 10) * 4);
+            const repaired = await runtime.repair(px, 128, 128, [region], undefined, undefined, undefined, [{uniform: false, color: '#eee'}]);
+            expect(repaired[(44 * 128 + 48) * 4]).toBeGreaterThanOrEqual(242);
+        } finally {
+            await runtime.dispose();
+        }
+
+        // 2. WebGPU 推理传 {skipRest: true}，GPU 运行失败回退 CPU 后再次推理传 undefined
+        mocks.gpu.mockResolvedValueOnce({available: true});
+        const gpuSession = {
+            run: vi.fn()
+                .mockResolvedValueOnce({inpainted: {data: new Float32Array(3), dispose: mocks.tensorDispose}})
+                .mockRejectedValueOnce(new Error('GPU runtime lost')),
+            release: vi.fn(async () => undefined),
+        };
+        const cpuSession = {
+            run: vi.fn().mockResolvedValue({inpainted: {data: new Float32Array(3), dispose: mocks.tensorDispose}}),
+            release: vi.fn(async () => undefined),
+        };
+        mocks.create.mockResolvedValueOnce(gpuSession).mockResolvedValueOnce(cpuSession);
+        const port = await createBrowserMangaInpainter();
+        const patch = {image: new Float32Array(3), mask: new Float32Array(1), width: 1, height: 1};
+        mocks.pace.mockClear();
+        await port.run(patch);
+        expect(mocks.pace).toHaveBeenLastCalledWith(expect.any(Function), {skipRest: true});
+        // 第二次触发 GPU 失败 -> CPU 回退
+        await port.run(patch);
+        // 第三次已处于 CPU 状态，不再跳过休眠
+        await port.run(patch);
+        expect(mocks.pace).toHaveBeenLastCalledWith(expect.any(Function), undefined);
+        await port.release();
+    });
 });

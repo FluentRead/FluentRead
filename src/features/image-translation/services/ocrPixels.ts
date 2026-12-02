@@ -11,10 +11,20 @@ export interface OcrAlphaProfile {background:0|255|undefined;transparentPixels:n
 export function getOcrAlphaProfile(pixels: Uint8ClampedArray): OcrAlphaProfile {
     if(pixels.length%4!==0)return{background:undefined,transparentPixels:0,totalPixels:0};
     let hasTransparency = false;
-    for (let index = 3; index < pixels.length; index += 4) {
-        if (pixels[index] !== 255) {
+    const fastEnd = pixels.length - 12;
+    let index = 3;
+    for (; index < fastEnd; index += 16) {
+        if ((pixels[index] & pixels[index + 4] & pixels[index + 8] & pixels[index + 12]) !== 255) {
             hasTransparency = true;
             break;
+        }
+    }
+    if (!hasTransparency) {
+        for (; index < pixels.length; index += 4) {
+            if (pixels[index] !== 255) {
+                hasTransparency = true;
+                break;
+            }
         }
     }
     if (!hasTransparency)return{background:undefined,transparentPixels:0,totalPixels:pixels.length/4};

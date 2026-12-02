@@ -33,7 +33,7 @@ export function findMangaBubbleLayout(pixels:Uint8ClampedArray,width:number,heig
     // 每行仅保留当前组件的跨度，复用两个高度数组；8192 高时合计 64KiB。
     const rowLeft=new Int32Array(height).fill(width),rowRight=new Int32Array(height).fill(-1);
     let stack=new Uint32Array(Math.min(count,4096)),size=0;
-    for(let i=0;i<count;i++){const p=i*4;white[i]=Number(pixels[p]>235&&pixels[p+1]>235&&pixels[p+2]>235&&pixels[p+3]>=128);}
+    for(let i=0,p=0;i<count;i++,p+=4){white[i]=pixels[p]>235&&pixels[p+1]>235&&pixels[p+2]>235&&pixels[p+3]>=128?1:0;}
     const candidates:Array<{bbox:Box;area:number}>=[],ownership:MangaLayoutOwner[]=[];
     // 大组件面积必须超过整页 15%，故最多六个；原外接框只留在本次扫描，不进入返回元数据。
     const enclosures=new Map<MangaLayoutOwner,Box>();
@@ -54,7 +54,7 @@ export function findMangaBubbleLayout(pixels:Uint8ClampedArray,width:number,heig
         while(size){
             const index=stack[--size];
             if(!white[index])continue;
-            const x=index%width,y=Math.floor(index/width),row=y*width;
+            const y=(index/width)|0,row=y*width,x=index-row;
             let runLeft=x,runRight=x;
             while(runLeft>0&&white[row+runLeft-1])runLeft--;
             while(runRight+1<width&&white[row+runRight+1])runRight++;

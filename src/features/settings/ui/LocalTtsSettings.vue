@@ -137,6 +137,9 @@
         :model-value="openAiModel"
         :onUpdate:modelValue="actions.openAiModel"
         :disabled="!active"
+        filterable
+        allow-create
+        default-first-option
         :aria-label="t('configDiff.selectionTtsOpenAiModel')"
       >
         <el-option

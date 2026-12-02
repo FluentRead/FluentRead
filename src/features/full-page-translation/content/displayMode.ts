@@ -1,7 +1,7 @@
 /**
  * @file src/features/full-page-translation/content/displayMode.ts
- * 文件职责：复用已提交的原译文槽即时切换网页双语、仅译文及上下顺序，保留宿主原文身份与恢复能力。
- * 主要内容：复验来源及现有工件后，仅替换扩展自己的双语容器或闭合 Shadow 文本槽；普通网页优先应用网站仅译文偏好，沿用冻结的语言与样式，明确同步当前译文位置，单语顺序变化仅更新重放偏好，同值回声不遍历页面；模式切换跳过显式快捷方案，校订更新可原位重绘当前模式。
+ * 文件职责：复用已提交的原译文槽即时切换网页双语、仅译文、上下顺序与原文字体对齐，保留宿主原文身份与恢复能力。
+ * 主要内容：复验来源及现有工件后，仅替换扩展自己的双语容器或闭合 Shadow 文本槽；普通网页优先应用网站仅译文偏好，沿用冻结的语言与样式，明确同步当前译文位置与原文字体对齐开关，单语顺序变化仅更新重放偏好，字体对齐切换触发原位重绘并撤下旧尺寸隔离，同值回声不遍历页面；模式切换跳过显式快捷方案，校订更新可原位重绘当前模式。
  * 模块边界：不请求 provider、不修改会话配置、不创建消息或订阅；content 现有配置订阅与 runtime 提交入口调用本模块。
  */
 import {applyTranslationsToSnapshot, buildSingleTranslationSlots, collectLiveTranslationTextSlots, createTranslationSourceSnapshot,
@@ -10,7 +10,7 @@ import {config} from '@/src/services/config/store';
 import {resolveSiteTranslationDisplay, type SiteTranslationDisplayConfig} from '@/src/core/site-rules/domain';
 import {refreshBilingualTranslationSkeleton} from './bilingualReplay';
 import {appendBilingualTranslation, appendSingleTranslationSlots} from './renderer';
-import {getTranslationOwnersWithin, getTranslationState, resetTranslationPresentation,
+import {getTranslationOwnersWithin, getTranslationState, releaseDocumentBilingualRenderingContainment, resetTranslationPresentation,
     setBilingualContent, setLiveTranslationSourceSnapshot, setRenderedStyleAttribute, setSingleTextSlotHosts,
     type TranslationState} from './state';
 import {getTranslationStateProtectionBoundary, getTranslationTextProtectionOptions,
@@ -22,8 +22,8 @@ export function syncTranslationDisplayMode(node: HTMLElement, state: Translation
     translationBeforeOriginal?: boolean): boolean {
     const replay = state.bilingualReplay;
     const requestedMode = display === 0 ? 'single' : 'bilingual';
-    // 显式快捷方案只约束显示模式；全局上下顺序仍应能应用于其现有双语结果。
-    const mode = !refresh && replay?.displayModeOverridden ? state.mode : requestedMode;
+    // 显式快捷方案只约束显示模式；全局上下顺序与字体对齐仍应能应用于其现有结果。
+    const mode = replay?.displayModeOverridden ? state.mode : requestedMode;
     const orderChanged = translationBeforeOriginal !== undefined && Boolean(replay?.translationBeforeOriginal) !== translationBeforeOriginal;
     if (!node.isConnected || state.kind !== 'content' || state.phase !== 'translated' || !replay ||
         (!refresh && state.mode === mode && !orderChanged)) return false;
@@ -79,29 +79,36 @@ export function refreshTranslationDisplayMode(node: HTMLElement, state: Translat
 }
 
 /** 只遍历现有活动所有者，包含开放 ShadowRoot；失败态与未完成请求交给各自原生命周期。 */
-export function syncPageTranslationDisplayMode(display: number, translationBeforeOriginal?: boolean): void {
+export function syncPageTranslationDisplayMode(display: number, translationBeforeOriginal?: boolean, refresh = false): void {
     for (const owner of getTranslationOwnersWithin(document)) {
         // 活动索引在同步枚举时只返回仍有状态的 owner，中间不跨越异步或宿主回调。
-        syncTranslationDisplayMode(owner, getTranslationState(owner)!, display, false, translationBeforeOriginal);
+        syncTranslationDisplayMode(owner, getTranslationState(owner)!, display, refresh, translationBeforeOriginal);
     }
 }
 
-/** 配置订阅只在显示或顺序变化时遍历工件，三个 content 装配入口共用同一去重规则。 */
-export function createPageTranslationDisplayModeSync<T extends SiteTranslationDisplayConfig & {translationBeforeOriginal?: boolean}>(
+/** 配置订阅只在显示、顺序或原文字体对齐变化时遍历工件，三个 content 装配入口共用同一去重规则。 */
+export function createPageTranslationDisplayModeSync<
+    T extends SiteTranslationDisplayConfig & {translationBeforeOriginal?: boolean; matchSourceFont?: boolean},
+>(
     initial: T,
     applyPreferences: (next: T) => void,
 ): (next: T) => void {
     const display = (settings: T) => resolveSiteTranslationDisplay(settings, typeof location === 'undefined' ? '' : location.href);
     let previous = display(initial);
     let previousOrder = Boolean(initial.translationBeforeOriginal);
+    let previousMatchSourceFont = initial.matchSourceFont !== false;
     return next => {
         // 先完成候选范围、站点规则与生命周期的现有协调，再重排仍存活的工件。
         applyPreferences(next);
         const nextOrder = Boolean(next.translationBeforeOriginal);
         const nextDisplay = display(next);
-        if (nextDisplay === previous && nextOrder === previousOrder) return;
+        const nextMatchSourceFont = next.matchSourceFont !== false;
+        const fontAlignmentChanged = nextMatchSourceFont !== previousMatchSourceFont;
+        if (nextDisplay === previous && nextOrder === previousOrder && !fontAlignmentChanged) return;
         previous = nextDisplay;
         previousOrder = nextOrder;
-        syncPageTranslationDisplayMode(nextDisplay, next.translationBeforeOriginal);
+        previousMatchSourceFont = nextMatchSourceFont;
+        if (fontAlignmentChanged) releaseDocumentBilingualRenderingContainment(document);
+        syncPageTranslationDisplayMode(nextDisplay, next.translationBeforeOriginal, fontAlignmentChanged);
     };
 }

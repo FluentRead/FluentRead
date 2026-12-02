@@ -1,8 +1,8 @@
 <!--
 @file src/features/settings/ui/TranslationStyleSettings.vue
-文件职责：作为“界面风格”页的第一个分组，集中设置网页双语译文的样式预设、文字与独立背景色、精确字号等外观微调，并提供与网页一致的实时预览。
-主要内容：左侧实时预览、右侧选择样式，窄屏下按相同顺序纵向排列，分类标签空间不足时整项换行以保留完整词语；颜色卡片展示预设本色，选择时仅清理冲突配色；以紧凑可视卡片比较内置样式和已保存样式的独立外观快照，保留用户命名的卡片文字、可访问名称及预览说明，不交给旧文案扫描；当前预览实时反映颜色、字体与安全的自定义 CSS 声明，并能保存、更新或删除多套样式。
-模块边界：本组件只编辑父级传入的 Config 草稿（style、translationAppearance、translationStyleProfiles 等），不持久化配置、
+文件职责：作为“界面风格”页的第一个分组，集中设置网页双语译文的样式预设、原文字体风格对齐、文字与独立背景色、精确字号等外观微调，并提供与网页一致的实时预览。
+主要内容：左侧实时预览（含浅深网页与无衬线/衬线/等宽原文模拟切换）、右侧选择样式，窄屏下按相同顺序纵向排列，分类标签空间不足时整项换行以保留完整词语；提供译文字体对齐原文的一键开关与覆盖优先级提示；颜色卡片展示预设本色，选择时仅清理冲突配色；以紧凑可视卡片比较内置样式和已保存样式的独立外观快照，保留用户命名的卡片文字、可访问名称及预览说明，不交给旧文案扫描；当前预览实时反映颜色、字体与安全的自定义 CSS 声明，并能保存、更新或删除多套样式。
+模块边界：本组件只编辑父级传入的 Config 草稿（style、matchSourceFont、browserDefaultTranslationFont、translationAppearance、translationStyleProfiles 等），不持久化配置、
 不向网页注入样式；预设元数据和外观声明来自 core/config/translationAppearance，网页应用由 content 层负责。
 -->
 <template>
@@ -28,10 +28,15 @@
             :highlight-appearance="config.bilingualSentenceHighlightAppearance"
             :translation-before-original="config.translationBeforeOriginal"
             :page-theme="pageTheme"
+            :page-font="pageFont"
+            :match-source-font="config.matchSourceFont"
+            :preset-uses-font="selectedPreset.usesFont === true"
+            :browser-default-font="config.browserDefaultTranslationFont"
             :caption="t('settings.translationStyle.currentPreset', { name: activeProfile?.name ?? translateLegacy(selectedPreset.label) })"
             :customized="customized"
             :hint="selectedPreset.revealOnHover ? t('settings.translationStyle.blurRevealHint') : ''"
             @update:page-theme="pageTheme = $event"
+            @update:page-font="pageFont = $event"
           />
         </div>
 
@@ -104,6 +109,31 @@
               data-page-translation-order
               @update:model-value="config.translationBeforeOriginal = $event === 'translation-first'"
             />
+          </div>
+          <div class="translation-style-font-align" data-testid="translation-font-alignment">
+            <div class="translation-style-font-align-row">
+              <div class="translation-style-font-align-copy">
+                <span class="translation-style-font-align-title">
+                  <span>{{ t('settings.translationStyle.matchSourceFontLabel') }}</span>
+                  <TranslationFontAlignmentDemo />
+                </span>
+                <small>{{ t('settings.translationStyle.matchSourceFontDescription') }}</small>
+              </div>
+              <SegmentedControl
+                :model-value="config.matchSourceFont ? 'match' : 'inherit'"
+                :options="matchSourceFontOptions"
+                :label="t('settings.translationStyle.matchSourceFontLabel')"
+                compact
+                data-page-translation-font-align
+                @update:model-value="selectMatchSourceFont"
+              />
+            </div>
+            <div v-if="fontAlignmentNote" class="translation-style-font-note" role="status" data-testid="translation-font-alignment-note">
+              <span>{{ fontAlignmentNote.text }}</span>
+              <button v-if="fontAlignmentNote.restoreHost" type="button" @click="config.browserDefaultTranslationFont = false">
+                {{ t('settings.translationStyle.matchSourceFontRestoreHost') }}
+              </button>
+            </div>
           </div>
         </section>
       </div>
@@ -293,7 +323,8 @@ import {useUiI18n} from '@/src/ui/i18n'
 import SettingsGroup from './components/SettingsGroup.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
 import TranslationColorField from './components/TranslationColorField.vue'
-import TranslationStylePreview from './components/TranslationStylePreview.vue'
+import TranslationFontAlignmentDemo from './components/TranslationFontAlignmentDemo.vue'
+import TranslationStylePreview, {type PreviewPageFont} from './components/TranslationStylePreview.vue'
 
 const props = defineProps<{
   config: Config
@@ -318,6 +349,7 @@ const profileDirty = computed(() => activeProfile.value && (
     .some((key) => appearance.value[key] !== activeProfile.value?.appearance[key])
 ))
 const pageTheme = ref<'light' | 'dark'>('light')
+const pageFont = ref<PreviewPageFont>('sans')
 const activeCategory = ref<TranslationStyleCategory>(selectedPreset.value.category)
 watch(() => selectedPreset.value.category, category => { activeCategory.value = category })
 const visiblePresets = computed(() => TRANSLATION_STYLE_PRESETS.filter(preset => preset.category === activeCategory.value))
@@ -332,6 +364,27 @@ const bilingualOrderOptions = computed(() => [
   {value: 'original-first', label: t('settings.paragraph.originalFirst')},
   {value: 'translation-first', label: t('settings.paragraph.translationFirstOption')},
 ])
+const matchSourceFontOptions = computed(() => [
+  {value: 'match', label: t('settings.translationStyle.matchSourceFontEnabled')},
+  {value: 'inherit', label: t('settings.translationStyle.matchSourceFontDisabled')},
+])
+const fontAlignmentNote = computed<{text: string; restoreHost?: boolean} | null>(() => {
+  if (!config.value.matchSourceFont) return null
+  if (config.value.browserDefaultTranslationFont) {
+    return {text: t('settings.translationStyle.matchSourceFontBrowserDefaultNote'), restoreHost: true}
+  }
+  if (appearance.value.fontFamily !== 'default' || cssValidation.value.declarations.some(({property}) => property === 'font-family')) {
+    return {text: t('settings.translationStyle.matchSourceFontCustomFontNote')}
+  }
+  if (selectedPreset.value.usesFont) {
+    return {text: t('settings.translationStyle.matchSourceFontPresetFontNote')}
+  }
+  return null
+})
+function selectMatchSourceFont(value: string | number): void {
+  config.value.matchSourceFont = value === 'match'
+  if (pageFont.value === 'sans') pageFont.value = 'serif'
+}
 const fontWeightOptions = computed(() => TRANSLATION_FONT_WEIGHT_OPTIONS.map((option) => ({value: option.value, label: t(option.labelKey)})))
 const fontFamilyOptions = computed(() => TRANSLATION_FONT_FAMILY_OPTIONS.map((option) => ({value: option.value, label: t(option.labelKey)})))
 
@@ -627,9 +680,75 @@ function resetAppearance(): void {
   font-size: 12px;
   font-weight: 600;
 }
-.translation-style-order :deep(.segmented-control) {
+.translation-style-order :deep(.segmented-control),
+.translation-style-font-align :deep(.segmented-control) {
   width: auto;
   min-width: 196px;
+}
+
+.translation-style-font-align {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.translation-style-font-align-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.translation-style-font-align-copy {
+  display: grid;
+  flex: 1 1 200px;
+  min-width: 0;
+  gap: 2px;
+}
+
+.translation-style-font-align-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.translation-style-font-align-copy > small {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.translation-style-font-note {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--brand) 22%, var(--line));
+  border-radius: 9px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--brand) 5%, var(--surface));
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.translation-style-font-note button {
+  flex: none;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--brand-strong);
+  background: var(--brand-soft);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
 }
 
 .translation-appearance-panel {

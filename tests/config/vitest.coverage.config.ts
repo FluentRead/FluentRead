@@ -1276,6 +1276,8 @@ export default defineConfig({
                 'src/core/config/featureModels.ts',
                 'src/core/i18n/messages/featureModels.ts',
                 'src/providers/translation/modelCatalog.ts',
+                'src/core/i18n/messages/translationFontAlignment.ts',
+                'src/features/settings/ui/components/TranslationFontAlignmentDemo.vue',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

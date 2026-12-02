@@ -71,6 +71,7 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
         ? source.activeSentenceHighlightProfileId
         : '';
     normalized.translationAppearance = normalizeTranslationAppearance(source.translationAppearance);
+    normalized.matchSourceFont = source.matchSourceFont !== false;
     normalized.browserDefaultTranslationFont = source.browserDefaultTranslationFont === true;
     normalized.translationStyleProfiles = normalizeTranslationStyleProfiles(source.translationStyleProfiles);
     normalized.activeTranslationStyleProfileId = typeof source.activeTranslationStyleProfileId === 'string'

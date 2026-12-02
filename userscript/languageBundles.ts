@@ -50,7 +50,9 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('edgeAi.')
         && !key.startsWith('readingMemory.')
         && !key.startsWith('privacy.log.')
-        && !key.startsWith('featureModels.'))) as T;
+        && !key.startsWith('featureModels.')
+        && !key.startsWith('settings.translationStyle.matchSourceFont')
+        && !key.startsWith('settings.translationStyle.pageFont'))) as T;
 }
 export const zhCNMessages = userscriptMessages(extensionChinese);
 

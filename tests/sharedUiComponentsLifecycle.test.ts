@@ -125,6 +125,7 @@ import SettingsGroup from '@/src/features/settings/ui/components/SettingsGroup.v
 import SettingsDisclosure from '@/src/features/settings/ui/components/SettingsDisclosure.vue';
 import SettingsItem from '@/src/features/settings/ui/components/SettingsItem.vue';
 import TranslationColorField from '@/src/features/settings/ui/components/TranslationColorField.vue';
+import TranslationFontAlignmentDemo from '@/src/features/settings/ui/components/TranslationFontAlignmentDemo.vue';
 import TranslationStylePreview from '@/src/features/settings/ui/components/TranslationStylePreview.vue';
 import SentenceHighlightStyleSettings from '@/src/features/settings/ui/SentenceHighlightStyleSettings.vue';
 import TranslationLoadingStyleSettings from '@/src/features/settings/ui/TranslationLoadingStyleSettings.vue';
@@ -704,6 +705,114 @@ describe('shared UI actual client SFC lifecycle', () => {
     event(mounted.root.querySelector('.translation-style-preview-page')!, 'pointerleave');mounted.props.highlightEnabled = false;await settle();expect(mounted.root.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
     const themes = mounted.root.querySelectorAll('[role="radio"]');event(themes[1], 'click');expect(update).toHaveBeenLastCalledWith('dark');event(themes[0], 'click');expect(update).toHaveBeenLastCalledWith('light');
     expect(outside.textContent).toBe('Original host text');expect(outside.attributes.length).toBe(0);
+    // 模拟原文字体切换与原文字体对齐优先级预览。
+    const updateFont = vi.fn();
+    const aligned = await mount(TranslationStylePreview, {styleClass: 'fluent-display-default', appearanceStyle: {}, highlightEnabled: false,
+      translationBeforeOriginal: false, pageTheme: 'light', pageFont: 'serif', matchSourceFont: true, presetUsesFont: false, browserDefaultFont: false,
+      caption: 'Caption', customized: false}, {listeners: {'onUpdate:pageFont': updateFont}});
+    const previewTranslation = () => aligned.root.querySelector<HTMLElement>('[data-testid="bilingual-highlight-preview-translation"]')!;
+    expect(previewTranslation().style.getPropertyValue('font-family')).toContain('Songti SC');
+    const fontButtons = aligned.root.querySelectorAll('.translation-style-preview-font [role="radio"]');
+    event(fontButtons[2], 'click');expect(updateFont).toHaveBeenLastCalledWith('mono');
+    event(fontButtons[1], 'click');expect(updateFont).toHaveBeenLastCalledWith('serif');
+    event(fontButtons[0], 'click');expect(updateFont).toHaveBeenLastCalledWith('sans');
+    aligned.props.matchSourceFont = false;await settle();
+    expect(previewTranslation().style.getPropertyValue('font-family')).toBe('');
+    aligned.props.matchSourceFont = true;aligned.props.presetUsesFont = true;await settle();
+    expect(previewTranslation().style.getPropertyValue('font-family')).toBe('');
+    aligned.props.presetUsesFont = false;aligned.props.browserDefaultFont = true;await settle();
+    expect(previewTranslation().style.getPropertyValue('font-family')).toBe('initial');
+    aligned.props.browserDefaultFont = false;aligned.props.appearanceStyle = {'font-family': 'monospace'};await settle();
+    expect(previewTranslation().style.getPropertyValue('font-family')).toBe('monospace');
+  });
+  it('animates font-alignment demo popover on hover/focus/click, supports manual controls, reduced motion, and cleans timers', async () => {
+    vi.useFakeTimers();
+    try {
+      const reduced = {matches: false};
+      Object.defineProperty(dom.window, 'matchMedia', {configurable: true, value: () => reduced});
+      const mounted = await mount(TranslationFontAlignmentDemo, {});
+      const host = () => mounted.root.querySelector<HTMLElement>('.font-align-demo')!;
+      const trigger = () => mounted.root.querySelector<HTMLButtonElement>('[data-testid="translation-font-alignment-demo-trigger"]')!;
+      const popover = () => mounted.root.querySelector<HTMLElement>('[data-testid="translation-font-alignment-demo-popover"]');
+      const sample = () => mounted.root.querySelector<HTMLElement>('[data-testid="translation-font-alignment-demo-translation"]')!;
+      expect(popover()).toBeNull();
+
+      // 悬停防抖打开，移出延迟关闭，且关闭前再次移入取消关闭。
+      event(host(), 'mouseenter');
+      vi.advanceTimersByTime(119);await settle();expect(popover()).toBeNull();
+      vi.advanceTimersByTime(1);await settle();expect(popover()).not.toBeNull();
+      expect(popover()!.getAttribute('data-demo-scene')).toBe('serif');
+      expect(popover()!.getAttribute('data-demo-aligned')).toBe('false');
+      expect(sample().style.getPropertyValue('font-family')).toContain('PingFang SC');
+
+      // 自动循环：对齐前 → 对齐后（宋体）→ 等宽对齐前 → 等宽对齐后。
+      vi.advanceTimersByTime(1150);await settle();
+      expect(popover()!.getAttribute('data-demo-aligned')).toBe('true');
+      expect(sample().style.getPropertyValue('font-family')).toContain('Songti SC');
+      vi.advanceTimersByTime(2200);await settle();
+      expect(popover()!.getAttribute('data-demo-scene')).toBe('mono');
+      expect(popover()!.getAttribute('data-demo-aligned')).toBe('false');
+      vi.advanceTimersByTime(1150);await settle();
+      expect(popover()!.getAttribute('data-demo-aligned')).toBe('true');
+      expect(sample().style.getPropertyValue('font-family')).toContain('monospace');
+
+      // 移出再快速移回保持打开；真正移出后关闭。
+      event(host(), 'mouseleave');
+      vi.advanceTimersByTime(100);await settle();expect(popover()).not.toBeNull();
+      event(host(), 'mouseenter');
+      vi.advanceTimersByTime(300);await settle();expect(popover()).not.toBeNull();
+      event(host(), 'mouseleave');
+      vi.advanceTimersByTime(240);await settle();expect(popover()).toBeNull();
+      // 未打开时移出不报错。
+      event(host(), 'mouseleave');
+
+      // 点击固定打开：移出不关闭；手动切风格/前后暂停自动轮播；点击内部不关闭，点击外部关闭。
+      event(trigger(), 'click');await settle();expect(popover()).not.toBeNull();
+      event(host(), 'mouseleave');vi.advanceTimersByTime(500);await settle();expect(popover()).not.toBeNull();
+      event(mounted.root.querySelector('[data-demo-tab="cursive"]')!, 'click');await settle();
+      expect(popover()!.getAttribute('data-demo-scene')).toBe('cursive');
+      expect(popover()!.getAttribute('data-demo-aligned')).toBe('true');
+      expect(sample().style.getPropertyValue('font-family')).toContain('Kaiti SC');
+      event(mounted.root.querySelector('[data-demo-phase="before"]')!, 'click');await settle();
+      expect(popover()!.getAttribute('data-demo-aligned')).toBe('false');
+      event(mounted.root.querySelector('[data-demo-phase="after"]')!, 'click');await settle();
+      expect(popover()!.getAttribute('data-demo-aligned')).toBe('true');
+      vi.advanceTimersByTime(5000);await settle();
+      expect(popover()!.getAttribute('data-demo-scene')).toBe('cursive');
+      // 内部 pointerdown 保持打开，外部 pointerdown 关闭。
+      popover()!.dispatchEvent(new dom.window.Event('pointerdown', {bubbles: true}));await settle();expect(popover()).not.toBeNull();
+      dom.document.body.dispatchEvent(new dom.window.Event('pointerdown', {bubbles: true}));await settle();expect(popover()).toBeNull();
+
+      // 再次点击固定然后再次点击关闭。
+      event(trigger(), 'click');await settle();expect(popover()).not.toBeNull();
+      event(trigger(), 'click');await settle();expect(popover()).toBeNull();
+
+      // 键盘聚焦打开（含已打开时再次聚焦幂等）与 Escape 关闭并恢复焦点且不因返还焦点重新打开。
+      const focusSpy = vi.spyOn(trigger(), 'focus').mockImplementation(() => {
+        event(trigger(), 'focus');
+      });
+      event(trigger(), 'focus');await settle();expect(popover()).not.toBeNull();
+      event(trigger(), 'focus');await settle();expect(popover()).not.toBeNull();
+      host().dispatchEvent(Object.assign(new dom.window.Event('keydown', {bubbles: true}), {key: 'Escape'}));await settle();
+      expect(popover()).toBeNull();expect(focusSpy).toHaveBeenCalled();
+
+      // 英文界面下对齐字体退回原拉丁风格栈；减弱动画模式下打开即直接展示已对齐状态，不自动切步。
+      reduced.matches = true;
+      ports.uiLanguage!.value = 'en-US';
+      event(trigger(), 'click');await settle();
+      expect(popover()!.getAttribute('data-demo-scene')).toBe('serif');
+      expect(popover()!.getAttribute('data-demo-aligned')).toBe('true');
+      expect(sample().style.getPropertyValue('font-family')).toContain('Georgia');
+      vi.advanceTimersByTime(5000);await settle();
+      expect(popover()!.getAttribute('data-demo-scene')).toBe('serif');
+
+      // 卸载清理所有计时器与监听。
+      mounted.unmount();
+      ports.uiLanguage!.value = 'zh-CN';
+      Reflect.deleteProperty(dom.window, 'matchMedia');
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it.each(['preset', 'profile'] as const)('restores unsaved sentence-highlight appearance after toggling off and back on for %s', async source => {
     const media = {matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()};

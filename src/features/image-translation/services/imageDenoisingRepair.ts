@@ -220,9 +220,14 @@ function fitEdgeLine(
     return [v0, v0 + slope * (n - 1)];
 }
 
+export interface NoisyGradientRepairOptions {
+    /** 为 true 时要求框内至少存在明显偏离拟合渐变的真实文字墨迹（用于漫画快路径）。 */
+    readonly requireInk?: boolean;
+}
+
 /**
  * 面向 JPEG/WebP 压缩平滑渐变的双线性背景修补。
- * 通过上下边最小二乘拟合四角平滑端点，再用全部四边逐像素核验平滑残差与连续性，消除有损渐变扩散条纹。
+ * 通过四边最小二乘联合拟合四角平滑端点并核验四角一致性、残差与步长连续性，消除有损渐变扩散条纹。
  */
 export function planNoisyGradientRepair(
     pixels: Uint8ClampedArray,
@@ -232,6 +237,7 @@ export function planNoisyGradientRepair(
     width: number,
     height: number,
     budget: {remaining: number},
+    options: NoisyGradientRepairOptions = {},
 ): ((target: Uint8ClampedArray) => void) | undefined {
     const area = width * height;
     if (width < 18 || height < 14 || area > 262_144 || budget.remaining < area) return undefined;
@@ -256,8 +262,15 @@ export function planNoisyGradientRepair(
     for (let c = 0; c < 3; c++) {
         const [t0, t1] = fitEdgeLine(pixels, origin, 4, width, c);
         const [b0, b1] = fitEdgeLine(pixels, bottomRow, 4, width, c);
-        c00[c] = t0; c10[c] = t1; c01[c] = b0; c11[c] = b1;
-        const span = Math.max(t0, t1, b0, b1) - Math.min(t0, t1, b0, b1);
+        const [l0, l1] = fitEdgeLine(pixels, origin, stride, height, c);
+        const [r0, r1] = fitEdgeLine(pixels, origin + rightCol, stride, height, c);
+        // 要求水平边与垂直边在四角连续收敛，拒绝带阶跃边框或拼色边墙的非渐变区域。
+        if (Math.abs(l0 - t0) > 3.5 || Math.abs(l1 - b0) > 3.5
+            || Math.abs(r0 - t1) > 3.5 || Math.abs(r1 - b1) > 3.5) return undefined;
+        const v00 = (t0 + l0) * 0.5, v10 = (t1 + r0) * 0.5;
+        const v01 = (b0 + l1) * 0.5, v11 = (b1 + r1) * 0.5;
+        c00[c] = v00; c10[c] = v10; c01[c] = v01; c11[c] = v11;
+        const span = Math.max(v00, v10, v01, v11) - Math.min(v00, v10, v01, v11);
         maxSpan = Math.max(maxSpan, span);
     }
     // 纯色/近纯色由近纯色修补处理，这里只负责有真实跨度的压缩渐变。
@@ -307,17 +320,31 @@ export function planNoisyGradientRepair(
     }
     if (stepJumps > stepCount * 0.04) return undefined;
 
-    // 四边确认通过后再核验内部全不透明。
-    for (let y = 1; y < height - 1; y++) {
-        const row = origin + y * stride;
-        for (let x = 1; x < width - 1; x++) {
-            if (pixels[row + x * 4 + 3] !== 255) return undefined;
-        }
-    }
-
     const r00 = c00[0], r10 = c10[0], r01 = c01[0], r11 = c11[0];
     const g00 = c00[1], g10 = c10[1], g01 = c01[1], g11 = c11[1];
     const b00 = c00[2], b10 = c10[2], b01 = c01[2], b11 = c11[2];
+
+    // 四边确认通过后再核验内部全不透明（漫画路径同时核验存在真实墨迹）。
+    const requireInk = options.requireInk === true;
+    let hasInk = !requireInk;
+    for (let y = 1; y < height - 1; y++) {
+        const row = origin + y * stride;
+        const v = y * invH, mv = 1 - v;
+        const lr = r00 * mv + r01 * v, rr = r10 * mv + r11 * v;
+        const lg = g00 * mv + g01 * v, rg = g10 * mv + g11 * v;
+        const lb = b00 * mv + b01 * v, rb = b10 * mv + b11 * v;
+        const dr = (rr - lr) * invW, dg = (rg - lg) * invW, db = (rb - lb) * invW;
+        let cr = lr + dr, cg = lg + dg, cb = lb + db;
+        for (let x = 1; x < width - 1; x++) {
+            const o = row + x * 4;
+            if (pixels[o + 3] !== 255) return undefined;
+            if (!hasInk && Math.max(Math.abs(pixels[o] - cr), Math.abs(pixels[o + 1] - cg), Math.abs(pixels[o + 2] - cb)) >= 24) {
+                hasInk = true;
+            }
+            cr += dr; cg += dg; cb += db;
+        }
+    }
+    if (!hasInk) return undefined;
 
     return target => {
         for (let y = 1; y < height - 1; y++) {
@@ -340,25 +367,42 @@ export function planNoisyGradientRepair(
     };
 }
 
+function stripL1(buf: Float32Array, a: number, b: number): number {
+    return Math.abs(buf[a] - buf[b]) + Math.abs(buf[a + 1] - buf[b + 1]) + Math.abs(buf[a + 2] - buf[b + 2]);
+}
+
 function denoiseBorderStrip(strip: Float32Array, length: number): void {
     const snap = strip.slice();
+    // 第一遍：抑制 1px 孤立残墨/压缩振铃点。
     for (let i = 1; i < length - 1; i++) {
         const a = (i - 1) * 3, c = i * 3, b = (i + 1) * 3;
-        const neighborDiff = Math.abs(snap[a] - snap[b]) + Math.abs(snap[a + 1] - snap[b + 1]) + Math.abs(snap[a + 2] - snap[b + 2]);
-        if (neighborDiff > 36) continue;
-        const diffA = Math.abs(snap[c] - snap[a]) + Math.abs(snap[c + 1] - snap[a + 1]) + Math.abs(snap[c + 2] - snap[a + 2]);
-        const diffB = Math.abs(snap[c] - snap[b]) + Math.abs(snap[c + 1] - snap[b + 1]) + Math.abs(snap[c + 2] - snap[b + 2]);
-        if (diffA < 60 || diffB < 60) continue;
-        strip[c] = (snap[a] + snap[b]) * 0.5;
-        strip[c + 1] = (snap[a + 1] + snap[b + 1]) * 0.5;
-        strip[c + 2] = (snap[a + 2] + snap[b + 2]) * 0.5;
+        if (stripL1(snap, a, b) > 36) continue;
+        if (stripL1(snap, c, a) < 60 || stripL1(snap, c, b) < 60) continue;
+        const r = (snap[a] + snap[b]) * 0.5, g = (snap[a + 1] + snap[b + 1]) * 0.5, bl = (snap[a + 2] + snap[b + 2]) * 0.5;
+        strip[c] = snap[c] = r;
+        strip[c + 1] = snap[c + 1] = g;
+        strip[c + 2] = snap[c + 2] = bl;
+    }
+    // 第二遍：抑制 2px 连续孤立残墨/振铃斑（如被 OCR 框切到的粗笔画端头）。
+    for (let i = 1; i < length - 2; i++) {
+        const a = (i - 1) * 3, c1 = i * 3, c2 = (i + 1) * 3, b = (i + 2) * 3;
+        if (stripL1(snap, a, b) > 36) continue;
+        if (stripL1(snap, c1, a) < 60 || stripL1(snap, c1, b) < 60
+            || stripL1(snap, c2, a) < 60 || stripL1(snap, c2, b) < 60) continue;
+        strip[c1] = (2 * snap[a] + snap[b]) / 3;
+        strip[c1 + 1] = (2 * snap[a + 1] + snap[b + 1]) / 3;
+        strip[c1 + 2] = (2 * snap[a + 2] + snap[b + 2]) / 3;
+        strip[c2] = (snap[a] + 2 * snap[b]) / 3;
+        strip[c2 + 1] = (snap[a + 1] + 2 * snap[b + 1]) / 3;
+        strip[c2 + 2] = (snap[a + 2] + 2 * snap[b + 2]) / 3;
+        i++;
     }
 }
 
 /**
  * 单矩形完整外周不透明区域的超快无接缝插值修补：
- * 仅复制四条 1D 边界（无需队列或整块浮点缓冲），抑制孤立边缘噪点后以反距离四边超限插值单遍填充，
- * 严格左右/上下对称、完全消除扩散中轴 X 折痕，且速度比逐层 BFS 快一个数量级。
+ * 复制四条 1D 边界并抑制 1~2px 孤立残墨噪点，以紧支集 2D Poisson 超限插值初始化，
+ * 再对中等尺寸框执行 2 轮无分支对称 Jacobi 调和抛光（仅 2px 传播半径，不渗漏远端图标），完全消除中轴与角部折痕。
  */
 export function repairOpaqueRectTransfinite(
     result: Uint8ClampedArray,
@@ -403,24 +447,38 @@ export function repairOpaqueRectTransfinite(
     }
 
     const innerW = width - 2, innerH = height - 2;
+    const usePolish = innerW >= 4 && innerH >= 4 && innerW * innerH <= 65_536;
+    const bufA = usePolish ? new Float32Array(width * height * 3) : undefined;
+    const stride3 = width * 3;
+
+    if (bufA) {
+        bufA.set(topStrip, 0);
+        bufA.set(bottomStrip, (height - 1) * stride3);
+        for (let y = 1; y < height - 1; y++) {
+            const ly3 = y * 3, row3 = y * stride3, end3 = row3 + (width - 1) * 3;
+            bufA[row3] = leftStrip[ly3]; bufA[row3 + 1] = leftStrip[ly3 + 1]; bufA[row3 + 2] = leftStrip[ly3 + 2];
+            bufA[end3] = rightStrip[ly3]; bufA[end3 + 1] = rightStrip[ly3 + 1]; bufA[end3 + 2] = rightStrip[ly3 + 2];
+        }
+    }
 
     for (let yi = 0; yi < innerH; yi++) {
         const dt = yi + 1, db = innerH - yi;
         const dMinY = Math.min(dt, db);
+        const invDt2 = 1 / (dt * dt), invDb2 = 1 / (db * db);
         const ly3 = dt * 3;
         const lr = leftStrip[ly3], lg = leftStrip[ly3 + 1], lb = leftStrip[ly3 + 2];
         const rr = rightStrip[ly3], rg = rightStrip[ly3 + 1], rb = rightStrip[ly3 + 2];
         const rowOut = baseOffset + dt * stride + 4;
+        const bufRow = dt * stride3 + 3;
         for (let xi = 0; xi < innerW; xi++) {
             const dl = xi + 1, dr = innerW - xi;
-            const cutoff = Math.min(dl, dr, dMinY) * 2;
-            const invCutoff = 1 / cutoff;
+            const invCutoff = 0.5 / Math.min(dl, dr, dMinY);
             const qt = Math.max(0, 1 - dt * invCutoff);
             const qb = Math.max(0, 1 - db * invCutoff);
             const ql = Math.max(0, 1 - dl * invCutoff);
             const qr = Math.max(0, 1 - dr * invCutoff);
-            const wt = (qt * qt) / (dt * dt);
-            const wb = (qb * qb) / (db * db);
+            const wt = qt * qt * invDt2;
+            const wb = qb * qb * invDb2;
             const wl = (ql * ql) / (dl * dl);
             const wr = (qr * qr) / (dr * dr);
             const invTotal = 1 / (wt + wb + wl + wr);
@@ -428,10 +486,45 @@ export function repairOpaqueRectTransfinite(
             const r = (wt * topStrip[x3] + wb * bottomStrip[x3] + wl * lr + wr * rr) * invTotal;
             const g = (wt * topStrip[x3 + 1] + wb * bottomStrip[x3 + 1] + wl * lg + wr * rg) * invTotal;
             const b = (wt * topStrip[x3 + 2] + wb * bottomStrip[x3 + 2] + wl * lb + wr * rb) * invTotal;
-            const out = rowOut + xi * 4;
-            result[out] = Math.round(r);
-            result[out + 1] = Math.round(g);
-            result[out + 2] = Math.round(b);
+            if (bufA) {
+                const dst = bufRow + xi * 3;
+                bufA[dst] = r; bufA[dst + 1] = g; bufA[dst + 2] = b;
+            } else {
+                const out = rowOut + xi * 4;
+                result[out] = Math.round(r);
+                result[out + 1] = Math.round(g);
+                result[out + 2] = Math.round(b);
+                result[out + 3] = 255;
+            }
+        }
+    }
+
+    if (!bufA) return;
+    // 2 轮对称 Jacobi 调和抛光：第 1 轮写入 bufB，第 2 轮直接融合取整回写 result，零多余遍历与内部拷贝。
+    const bufB = new Float32Array(width * height * 3);
+    bufB.set(topStrip, 0);
+    bufB.set(bottomStrip, (height - 1) * stride3);
+    for (let y = 1; y <= innerH; y++) {
+        const ly3 = y * 3, row = y * stride3, end3 = row + (width - 1) * 3;
+        bufB[row] = leftStrip[ly3]; bufB[row + 1] = leftStrip[ly3 + 1]; bufB[row + 2] = leftStrip[ly3 + 2];
+        bufB[end3] = rightStrip[ly3]; bufB[end3 + 1] = rightStrip[ly3 + 1]; bufB[end3 + 2] = rightStrip[ly3 + 2];
+        for (let x = 1; x <= innerW; x++) {
+            const c = row + x * 3;
+            const l = c - 3, r = c + 3, u = c - stride3, d = c + stride3;
+            bufB[c] = (bufA[l] + bufA[r] + bufA[u] + bufA[d]) * 0.25;
+            bufB[c + 1] = (bufA[l + 1] + bufA[r + 1] + bufA[u + 1] + bufA[d + 1]) * 0.25;
+            bufB[c + 2] = (bufA[l + 2] + bufA[r + 2] + bufA[u + 2] + bufA[d + 2]) * 0.25;
+        }
+    }
+    for (let y = 1; y <= innerH; y++) {
+        const row = y * stride3;
+        const outRow = baseOffset + y * stride;
+        for (let x = 1; x <= innerW; x++) {
+            const c = row + x * 3, out = outRow + x * 4;
+            const l = c - 3, r = c + 3, u = c - stride3, d = c + stride3;
+            result[out] = Math.round((bufB[l] + bufB[r] + bufB[u] + bufB[d]) * 0.25);
+            result[out + 1] = Math.round((bufB[l + 1] + bufB[r + 1] + bufB[u + 1] + bufB[d + 1]) * 0.25);
+            result[out + 2] = Math.round((bufB[l + 2] + bufB[r + 2] + bufB[u + 2] + bufB[d + 2]) * 0.25);
             result[out + 3] = 255;
         }
     }

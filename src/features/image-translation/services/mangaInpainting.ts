@@ -19,7 +19,7 @@ import {mangaMaskBoxes as maskBoxes,createMangaMaskFontResolver} from '../mangaP
 import {isMangaAlphaProtected,type MangaAlphaProtection} from './mangaAlphaProtection';
 import {planImageGradientRepair} from './inpainting';
 import {planImageFlatTextRepair} from './flatTextRepair';
-import {planNearFlatOpaqueRepair} from './imageDenoisingRepair';
+import {planNearFlatOpaqueRepair,planNoisyGradientRepair} from './imageDenoisingRepair';
 
 export type {MangaPatch} from './mangaInferenceClient';
 interface PatchMapping {patch: MangaPatch; left: number; top: number; sourceWidth: number; sourceHeight: number; contentWidth: number; contentHeight: number; alpha?: number; protection?:MangaAlphaProtection}
@@ -226,6 +226,48 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
                 cleanOut[count2 + idx] = (bL + bR + bU + bD - bMin - bMax) * 0.5;
             }
         }
+        // 第二遍：抑制水平/垂直 2px 脉冲对（6 邻域平滑且双像素同向跳出包络，不伤及边缘与网点）。
+        const pairSpike = 14 / 255;
+        const despecklePair = (a: number, b: number, n0: number, n1: number, n2: number, n3: number, n4: number, n5: number) => {
+            const src = cleanOut;
+            let triggered = false;
+            let fillR = 0, fillG = 0, fillB = 0;
+            for (let c = 0; c < 3; c++) {
+                const base = c * count;
+                const v0 = src[base + n0], v1 = src[base + n1], v2 = src[base + n2];
+                const v3 = src[base + n3], v4 = src[base + n4], v5 = src[base + n5];
+                const lo = Math.min(v0, v1, v2, v3, v4, v5);
+                const hi = Math.max(v0, v1, v2, v3, v4, v5);
+                if (hi - lo > spreadLimit) return;
+                const va = src[base + a], vb = src[base + b];
+                if ((va < lo - pairSpike && vb < lo - pairSpike) || (va > hi + pairSpike && vb > hi + pairSpike)) triggered = true;
+                const mean = (v0 + v1 + v2 + v3 + v4 + v5 - lo - hi) * 0.25;
+                if (c === 0) fillR = mean; else if (c === 1) fillG = mean; else fillB = mean;
+            }
+            if (!triggered) return;
+            if (cleanOut === output) cleanOut = output.slice();
+            cleanOut[a] = cleanOut[b] = fillR;
+            cleanOut[count + a] = cleanOut[count + b] = fillG;
+            cleanOut[count2 + a] = cleanOut[count2 + b] = fillB;
+        };
+        for (let py = 1; py < contentHeight - 1; py++) {
+            const pRow = py * patchWidth;
+            for (let px = 1; px < contentWidth - 2; px++) {
+                const a = pRow + px, b = a + 1;
+                if (mask[a] !== 0 && mask[b] !== 0) {
+                    despecklePair(a, b, a - 1, b + 1, a - patchWidth, b - patchWidth, a + patchWidth, b + patchWidth);
+                }
+            }
+        }
+        for (let py = 1; py < contentHeight - 2; py++) {
+            const pRow = py * patchWidth;
+            for (let px = 1; px < contentWidth - 1; px++) {
+                const a = pRow + px, b = a + patchWidth;
+                if (mask[a] !== 0 && mask[b] !== 0) {
+                    despecklePair(a, b, a - patchWidth, b + patchWidth, a - 1, a + 1, b - 1, b + 1);
+                }
+            }
+        }
     }
 
     const identityScale = contentWidth === sourceWidth && contentHeight === sourceHeight;
@@ -333,14 +375,16 @@ function regionTouchesProtection(protection: MangaAlphaProtection | undefined, b
         && hole.y0 < box.y1 + border && box.y0 - border < hole.y1));
 }
 
-/** 容忍轻微 JPEG 压缩噪声与少量孤立振铃噪点的近纯色气泡快路径；委派共享去噪修补规划，保证外周无梯度、无透明且内部含真实墨迹。 */
+/** 容忍轻微 JPEG 压缩噪声与少量孤立振铃噪点的近纯色/压缩渐变快路径；保证外周无透明、平滑一致且内部含真实墨迹。 */
 function planNearFlatBubbleRepair(pixels: Uint8ClampedArray, width: number, height: number,
     boxes: ReturnType<typeof maskBoxes>, budget: {remaining: number}): ((target: Uint8ClampedArray) => void) | undefined {
     const plans: Array<(target: Uint8ClampedArray) => void> = [];
     for (const box of boxes) {
         const repair = planNearFlatOpaqueRepair(pixels, width, height, box, budget, {
             minWidth: 1, minHeight: 1, maxOutlierRatio: 0.06, maxOutlierRun: 3,
-        });
+        }) ?? (box.x0 >= 1 && box.y0 >= 1 && box.x1 < width && box.y1 < height
+            ? planNoisyGradientRepair(pixels, width, box.x0 - 1, box.y0 - 1, box.x1 - box.x0 + 2, box.y1 - box.y0 + 2, budget, {requireInk: true})
+            : undefined);
         if (!repair) return undefined;
         plans.push(repair);
     }

@@ -259,10 +259,18 @@ describe('imageDenoisingRepair 去噪修补模块', () => {
             const flat = fillSolid(80, 40, [180, 180, 180, 255]);
             expect(planNoisyGradientRepair(flat, 80, 8, 6, 64, 28, budget())).toBeUndefined();
 
-            // 四边单点超 16 残差
-            for (const [bx, by] of [[30, 6], [30, 33], [8, 18], [71, 18]] as const) {
+            // 四边单点超 16 残差（使用零均值正负成对扰动，避免先被四角拟合一致性拒绝，确保直达逐像素残差门禁）
+            for (const [bx1, by1, bx2, by2] of [
+                [30, 6, 31, 6],
+                [30, 33, 31, 33],
+                [8, 18, 8, 19],
+                [71, 18, 71, 19],
+            ] as const) {
                 const copy = makeNoisyGradient();
-                setPixel(copy, 80, bx, by, [255, 0, 0, 255]);
+                const [r1, g1, b1] = getPixel(copy, 80, bx1, by1);
+                const [r2, g2, b2] = getPixel(copy, 80, bx2, by2);
+                setPixel(copy, 80, bx1, by1, [Math.min(255, r1 + 40), g1, b1, 255]);
+                setPixel(copy, 80, bx2, by2, [Math.max(0, r2 - 40), g2, b2, 255]);
                 expect(planNoisyGradientRepair(copy, 80, 8, 6, 64, 28, budget())).toBeUndefined();
             }
 
@@ -301,26 +309,65 @@ describe('imageDenoisingRepair 去噪修补模块', () => {
                 }
             }
             expect(planNoisyGradientRepair(steppy, 80, 8, 6, 64, 28, budget())).toBeUndefined();
+
+            // 四角不收敛（顶/底与左/右拟合端点相差 > 3.5）：分别触发左上、左下、右上、右下四角拒绝
+            const cornerL0 = makeNoisyGradient();
+            for (let y = 6; y < 34; y++) setPixel(cornerL0, 80, 8, y, [180, 120, 120, 255]);
+            expect(planNoisyGradientRepair(cornerL0, 80, 8, 6, 64, 28, budget())).toBeUndefined();
+
+            const cornerL1 = makeNoisyGradient();
+            for (let y = 6; y < 34; y++) {
+                const v = (y - 6) / 27;
+                const [r, g, b] = getPixel(cornerL1, 80, 8, y);
+                setPixel(cornerL1, 80, 8, y, [Math.min(255, Math.round(r + v * 20)), g, b, 255]);
+            }
+            expect(planNoisyGradientRepair(cornerL1, 80, 8, 6, 64, 28, budget())).toBeUndefined();
+
+            const cornerR0 = makeNoisyGradient();
+            for (let y = 6; y < 34; y++) {
+                const v = 1 - (y - 6) / 27;
+                const [r, g, b] = getPixel(cornerR0, 80, 71, y);
+                setPixel(cornerR0, 80, 71, y, [Math.max(0, Math.round(r - v * 20)), g, b, 255]);
+            }
+            expect(planNoisyGradientRepair(cornerR0, 80, 8, 6, 64, 28, budget())).toBeUndefined();
+
+            const cornerR1 = makeNoisyGradient();
+            for (let y = 6; y < 34; y++) {
+                const v = (y - 6) / 27;
+                const [r, g, b] = getPixel(cornerR1, 80, 71, y);
+                setPixel(cornerR1, 80, 71, y, [Math.max(0, Math.round(r - v * 20)), g, b, 255]);
+            }
+            expect(planNoisyGradientRepair(cornerR1, 80, 8, 6, 64, 28, budget())).toBeUndefined();
+
+            // requireInk=true：空白渐变被拒绝，写入真实文字后放行
+            const blankGrad = makeNoisyGradient();
+            expect(planNoisyGradientRepair(blankGrad, 80, 8, 6, 64, 28, budget(), {requireInk: true})).toBeUndefined();
+            setPixel(blankGrad, 80, 40, 20, [255, 255, 255, 255]);
+            expect(planNoisyGradientRepair(blankGrad, 80, 8, 6, 64, 28, budget(), {requireInk: true})).toBeTypeOf('function');
         });
     });
 
     describe('repairOpaqueRectTransfinite 与 repairOpaqueClusterDenoised 复杂背景修补', () => {
-        it('单矩形超限插值：严格左右/上下对称、抑制大框孤立边噪、支持替换边界行且不向中心渗漏远端图标', () => {
+        it('单矩形超限插值：严格左右/上下对称、抑制大框 1px 与 2px 孤立边噪、支持小/大框直写与替换边界行', () => {
             const width = 90, height = 50;
             const pixels = fillSolid(width, height, [255, 255, 255, 255]);
             // 右侧放一个深色下拉图标（远端）
             for (let y = 10; y < 40; y++) setPixel(pixels, width, 81, y, [40, 40, 40, 255]);
-            // 顶部放一个孤立残墨噪点 + 一段真实硬边（neighborDiff > 36）
-            setPixel(pixels, width, 30, 10, [20, 20, 20, 255]);
+            // 顶部放 1px 孤立噪点 + 2px 连续孤立残墨斑 + 一段真实硬边（neighborDiff > 36）
+            setPixel(pixels, width, 24, 10, [20, 20, 20, 255]);
+            setPixel(pixels, width, 34, 10, [20, 20, 20, 255]);
+            setPixel(pixels, width, 35, 10, [20, 20, 20, 255]);
             for (let x = 45; x < 55; x++) setPixel(pixels, width, x, 10, [100, 100, 100, 255]);
             // 框内写黑字
             for (let y = 16; y < 34; y++) {
                 for (let x = 16; x < 76; x++) setPixel(pixels, width, x, y, [0, 0, 0, 255]);
             }
             repairOpaqueRectTransfinite(pixels, width, 10, 10, 72, 30);
-            // 孤立噪点已被 1D 边条抑制，正下方内像素接近纯白
-            expect(getPixel(pixels, width, 30, 11)[0]).toBeGreaterThanOrEqual(245);
-            // 紧支集权重阻止远端右侧图标向中心 (40, 25) 渗色
+            // 1px 与 2px 孤立噪点均已被 1D 边条抑制，正下方内像素接近纯白
+            expect(getPixel(pixels, width, 24, 11)[0]).toBeGreaterThanOrEqual(245);
+            expect(getPixel(pixels, width, 34, 11)[0]).toBeGreaterThanOrEqual(245);
+            expect(getPixel(pixels, width, 35, 11)[0]).toBeGreaterThanOrEqual(245);
+            // 紧支集权重 + 2 轮抛光阻止远端右侧图标向中心 (40, 25) 渗色
             expect(getPixel(pixels, width, 40, 25)).toEqual([255, 255, 255, 255]);
 
             // 支持 boundaryRows.top / bottom 覆盖与小尺寸 (<18) 跳过边条去噪
@@ -333,6 +380,12 @@ describe('imageDenoisingRepair 去噪修补模块', () => {
             }
             repairOpaqueRectTransfinite(small, 20, 4, 2, 12, 10, {top: topRow, bottom: bottomRow});
             expect(getPixel(small, 20, 10, 7)[0]).toBeLessThan(160);
+
+            // 极窄内部（innerW < 4）直接回写分支（usePolish === false）
+            const tiny = fillSolid(10, 10, [180, 190, 200, 255]);
+            setPixel(tiny, 10, 4, 4, [0, 0, 0, 255]);
+            repairOpaqueRectTransfinite(tiny, 10, 2, 2, 5, 6);
+            expect(getPixel(tiny, 10, 4, 4)).toEqual([180, 190, 200, 255]);
         });
 
         it('多框/贴边不透明簇去噪扩散：覆盖四边贴边、外沿去噪、覆盖边界行与大簇 3 轮分支', () => {

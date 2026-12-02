@@ -835,10 +835,29 @@ describe('漫画局部神经修补',()=>{
         edgePx[(5 * w + 5) * 4] = 240;
         applyMangaPatch(edgePx, w, edgeRegion, {...edgeMap, protection: protection as never}, edgeOut);
         expect(edgePx[(5 * w + 5) * 4]).toBe(240);
+
+        // 4. 2px 水平暗脉冲对 + 2px 垂直亮脉冲对（无 1px 脉冲前提下由 pair 路径触发懒拷贝）
+        const pairPx = makeMono();
+        const pairOut = new Float32Array(count * 3).fill(0.5);
+        const hPairIdx = (44 - mapping.top) * mapping.patch.width + (44 - mapping.left);
+        pairOut[hPairIdx] = pairOut[hPairIdx + 1] = 0.1;
+        pairOut[count + hPairIdx] = pairOut[count + hPairIdx + 1] = 0.1;
+        pairOut[count * 2 + hPairIdx] = pairOut[count * 2 + hPairIdx + 1] = 0.1;
+        const vPairIdx = (48 - mapping.top) * mapping.patch.width + (52 - mapping.left);
+        const vPairNext = vPairIdx + mapping.patch.width;
+        pairOut[vPairIdx] = pairOut[vPairNext] = 0.95;
+        pairOut[count + vPairIdx] = pairOut[count + vPairNext] = 0.95;
+        pairOut[count * 2 + vPairIdx] = pairOut[count * 2 + vPairNext] = 0.95;
+        const pairBefore = pairOut.slice();
+        applyMangaPatch(pairPx, w, region, mapping, pairOut);
+        expect(pairOut).toEqual(pairBefore);
+        expect(Math.abs(pairPx[(44 * w + 44) * 4] - 128)).toBeLessThanOrEqual(2);
+        expect(Math.abs(pairPx[(48 * w + 52) * 4] - 128)).toBeLessThanOrEqual(2);
     });
-    it('含少量孤立 JPEG 振铃噪点的近纯色气泡跳过 LaMa 模型，且 WebGPU 推理跳过节拍休眠、回退 CPU 后恢复休眠', async () => {
-        // 1. 近纯色 JPEG 气泡外周带 2 个孤立残墨点，应跳过 LaMa 模型
-        const runtime = createMangaInpaintingRuntime(vi.fn());
+    it('含少量孤立 JPEG 振铃噪点的近纯色气泡与压缩平滑渐变面板跳过 LaMa 模型，且 WebGPU 推理跳过节拍休眠、回退 CPU 后恢复休眠', async () => {
+        // 1. 近纯色 JPEG 气泡外周带 2 个孤立残墨点 + 压缩平滑渐变面板，均应跳过 LaMa 模型
+        const createSpy = vi.fn();
+        const runtime = createMangaInpaintingRuntime(createSpy);
         try {
             const px = new Uint8ClampedArray(128 * 128 * 4);
             for (let y = 0; y < 128; y++) {
@@ -855,6 +874,26 @@ describe('漫画局部神经修补',()=>{
             px.set([20, 20, 20, 255], (box.y1 * 128 + box.x0 + 10) * 4);
             const repaired = await runtime.repair(px, 128, 128, [region], undefined, undefined, undefined, [{uniform: false, color: '#eee'}]);
             expect(repaired[(44 * 128 + 48) * 4]).toBeGreaterThanOrEqual(242);
+
+            // JPEG 压缩二维平滑渐变面板（含墨迹）直接走 planNoisyGradientRepair 跳过 LaMa
+            const gradPx = new Uint8ClampedArray(128 * 128 * 4);
+            for (let y = 0; y < 128; y++) {
+                for (let x = 0; x < 128; x++) {
+                    const n = ((x * 7 + y * 5) % 5) - 2;
+                    gradPx.set([
+                        Math.round(40 + (x / 127) * 140 + n),
+                        Math.round(80 + (y / 127) * 90 - n),
+                        Math.round(200 - (x / 127) * 80 + n),
+                        255,
+                    ], (y * 128 + x) * 4);
+                }
+            }
+            for (let y = 38; y < 54; y++) {
+                for (let x = 38; x < 70; x += 2) gradPx.set([255, 255, 255, 255], (y * 128 + x) * 4);
+            }
+            const gradOut = await runtime.repair(gradPx, 128, 128, [region], undefined, undefined, undefined, [{uniform: false, color: '#888'}]);
+            expect(Math.abs(gradOut[(45 * 128 + 50) * 4] - (40 + (50 / 127) * 140))).toBeLessThanOrEqual(4);
+            expect(createSpy).not.toHaveBeenCalled();
         } finally {
             await runtime.dispose();
         }

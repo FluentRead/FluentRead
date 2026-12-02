@@ -261,6 +261,7 @@ vi.mock("@/src/core/translation/public", async (importOriginal) => {
         getTranslatableControlValueAttribute: actual.getTranslatableControlValueAttribute,
         normalizeParagraphTranslationSource: actual.normalizeParagraphTranslationSource,
         normalizeTranslationText: actual.normalizeTranslationText,
+        buildSingleTranslationSlots: actual.buildSingleTranslationSlots,
         createCurrentTranslationResolverBatch: () => (start: Node, scope = 'content') => runtime.realCore
             ? runtime.realCore.resolve(start) : resolveCandidate(scope)(start),
         extractTranslationText: (...args: Parameters<typeof actual.extractTranslationText>) => {
@@ -11865,7 +11866,9 @@ describe("悬停重挂请求与 synthetic 提交回归", () => {
             expect(descendant.querySelector('.fluent-read-single-slot')).toBeNull();
             expect(descendant.textContent).toBe('formerly readable suffix.');
             expect(singleTranslationText(owner)).toBe('译:Readable source ');
-            expect(runtime.requests).toHaveBeenCalledTimes(1);
+            expect(runtime.requests).toHaveBeenCalledTimes(2);
+            expect(runtime.requests).toHaveBeenNthCalledWith(1, ['Readable source formerly readable suffix.']);
+            expect(runtime.requests).toHaveBeenNthCalledWith(2, ['Readable source ']);
         },
     );
 

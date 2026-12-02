@@ -1278,6 +1278,9 @@ export default defineConfig({
                 'src/providers/translation/modelCatalog.ts',
                 'src/core/i18n/messages/translationFontAlignment.ts',
                 'src/features/settings/ui/components/TranslationFontAlignmentDemo.vue',
+                'src/features/document-translation/core/pdfContentStrip.ts',
+                'src/features/document-translation/services/pdfVectorEmbed.ts',
+                'src/features/document-translation/services/pdfVectorLayout.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

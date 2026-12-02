@@ -165,6 +165,23 @@ export async function embedPdfReadingFont(pdf: PDFDocument, bytes: Uint8Array, s
     const supported = new Set(font.getCharacterSet());
     signal?.throwIfAborted();
     const variationFonts = new Map<string, PDFFont>();
+    const MAX_WIDTH_CACHE = 4096;
+    const widthCaches = new WeakMap<PDFFont, Map<string, number>>();
+    // 按 1000pt 原始字宽缓存；再乘 size / 1000 与 CustomFontEmbedder.widthOfTextAtSize 浮点结果逐位一致。
+    const runWidth = (runFont: PDFFont, runText: string, size: number): number => {
+        let cache = widthCaches.get(runFont);
+        if (!cache) {
+            cache = new Map();
+            widthCaches.set(runFont, cache);
+        }
+        let unitWidth = cache.get(runText);
+        if (unitWidth === undefined) {
+            unitWidth = runFont.widthOfTextAtSize(runText, 1000);
+            if (cache.size >= MAX_WIDTH_CACHE) cache.delete(cache.keys().next().value!);
+            cache.set(runText, unitWidth);
+        }
+        return unitWidth * (size / 1000);
+    };
     const assertSupported = (text: string) => {
         let previous = '';
         for (const character of text) {
@@ -205,12 +222,12 @@ export async function embedPdfReadingFont(pdf: PDFDocument, bytes: Uint8Array, s
             variationFonts.set(match[0], variant);
         }
     }, measureText(text, size) {
-        return runs(text).reduce((width, run) => width + run.font.widthOfTextAtSize(run.text, size), 0);
+        return runs(text).reduce((width, run) => width + runWidth(run.font, run.text, size), 0);
     }, drawText(page, text, options) {
         let x = options.x;
         for (const run of runs(text)) {
             page.drawText(run.text, {...options, font: run.font, x});
-            x += run.font.widthOfTextAtSize(run.text, options.size);
+            x += runWidth(run.font, run.text, options.size);
         }
     }};
 }

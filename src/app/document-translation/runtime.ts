@@ -2,19 +2,18 @@
  * @file src/app/document-translation/runtime.ts
  * 字幕能力：通用提示词模型及含已启用 AI 成员的组合可消费相邻 cue；专用 MT 模型沿用原协议。
  * 文件职责：把通用翻译客户端、配置 store 与文档 feature 的纯服务连接起来，为页面提供可直接调用的分段翻译和文件下载适配器。
- * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；为扫描版 PDF 组装“渲染页面 → 文字识别 → 换算坐标”的页面识别器，图形候选按序串行复核，文字、图形边界与区域读数共同回映到页面；为默认原版导出注入 JPEG 绘制器，为显式重排导出注入可复制文字与图表端口，并持有、释放本次导出的 PDF.js 租约。
+ * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；为扫描版 PDF 组装“渲染页面 → 文字识别 → 换算坐标”的页面识别器，图形候选按序串行复核，文字、图形边界与区域读数共同回映到页面；默认原版与重排导出优先启用矢量 PDF 管线，仅在扫描取色或光栅回退实际触发时按需借用并释放 PDF.js 租约。
  * 模块边界：本文件是 app adapter，不解析源文件、不维护页面进度，也不实现 PDF/EPUB/DOCX 编码；业务算法归 document-translation feature，网络请求归 translation client。
  */
 import {getTranslationTimeout, translateText, translateTextBatch} from '@/src/services/translation/client';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
 import {buildGlossaryRevision} from '@/src/core/glossary';
-import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {
     createDocumentDownload as createDocumentDownloadWithAdapters,
     type CreateDocumentDownloadOptions,
 } from '@/src/features/document-translation/services/binary';
 import {createDocumentSegmentTranslator} from '@/src/features/document-translation/services/translation';
-import {acquirePdfDocument, renderPdfReadingPages, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageImage} from '@/src/features/document-translation/ui/pdfPreview';
+import {acquirePdfDocument, renderPdfReadingPages, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import type {PdfPageRecognition, PdfPageRecognitionInput, PdfRegionRecognition} from '@/src/features/document-translation/services/pdfOcr';
 import {config, configReady} from '@/src/services/config/store';
 import {isReadingMemoryEnabled, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
@@ -54,26 +53,50 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
  */
 export const documentRetryBackoff: {maxWaitMs: number; maxDurationMs: number; sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>} = {maxWaitMs: 600_000, maxDurationMs: 600_000};
 
-/** 默认原版导出使用 Canvas；显式重排导出保留可复制文字，其他格式仍走纯二进制服务。 */
+/** 默认原版与重排导出优先走原生矢量 PDF 管线；缺字、离线或扫描取色时按需借用 PDF.js 租约并释放。 */
 export async function createDocumentDownload(
     document: ParsedDocument,
     translations: readonly string[],
     mode: DocumentRenderMode,
     options: CreateDocumentDownloadOptions = {},
 ) {
-    const usesBrowserRasterizer = options.pdfPresentation === 'readable'
-        ? !options.pdfReadingRenderer && !options.pdfReadingRasterizer : !options.pdfPageRasterizer;
-    const lease = document.binary?.kind === 'pdf' && usesBrowserRasterizer
-        && translations.some((translation, index) => hasDistinctTranslation(document.segments[index]?.source ?? '', translation))
-        ? acquirePdfDocument(document.binary.bytes) : undefined;
-    // 源文件编码先失败或取消时，预加载的 PDF.js 也可能随后拒绝；实际栅格化仍会收到原错误。
-    void lease?.promise.catch(() => undefined);
+    let lease: ReturnType<typeof acquirePdfDocument> | undefined;
+    const ensureLease = () => {
+        if (!lease && document.binary?.kind === 'pdf') {
+            lease = acquirePdfDocument(document.binary.bytes);
+            // 源文件编码先失败或取消时，预加载的 PDF.js 也可能随后拒绝；实际栅格化仍会收到原错误。
+            void lease.promise.catch(() => undefined);
+        }
+    };
+    const defaultVectorLayout = options.pdfVectorLayout ?? (
+        options.pdfPresentation === 'readable'
+            ? !options.pdfReadingRenderer && !options.pdfReadingRasterizer
+            : !options.pdfPageRasterizer
+    );
+    const rasterizer = options.pdfPageRasterizer ?? (async (input) => {
+        ensureLease();
+        return rasterizePdfTranslationPage(input);
+    });
+    const readingRenderer = options.pdfReadingRenderer ?? (options.pdfReadingRasterizer ? undefined : async function* (input) {
+        ensureLease();
+        yield* renderPdfReadingPages(input);
+    });
+    const readingRasterizer = options.pdfReadingRasterizer ?? (async function* (input) {
+        ensureLease();
+        yield* rasterizePdfReadingPages(input);
+    });
+    const colorSampler = options.pdfBlockColorSampler ?? (async (input) => {
+        ensureLease();
+        return samplePdfPageBlockColors(input);
+    });
     try {
         return await createDocumentDownloadWithAdapters(document, translations, mode, {
             ...options,
-            pdfPageRasterizer: options.pdfPageRasterizer ?? rasterizePdfTranslationPage,
-            pdfReadingRenderer: options.pdfReadingRenderer ?? (options.pdfReadingRasterizer ? undefined : renderPdfReadingPages),
-            pdfReadingRasterizer: options.pdfReadingRasterizer ?? rasterizePdfReadingPages,
+            pdfVectorLayout: defaultVectorLayout,
+            pdfBlockColorSampler: colorSampler,
+            pdfPageRasterizer: rasterizer,
+            pdfReadingRenderer: readingRenderer,
+            pdfReadingRasterizer: readingRasterizer,
         });
     } finally {
         lease?.release();

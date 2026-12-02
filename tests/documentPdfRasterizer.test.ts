@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createPdfPagePreview, paintPdfTranslation, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfReadingPages, renderPdfPageImage} from '@/src/features/document-translation/ui/pdfPreview';
+import {createPdfPagePreview, paintPdfTranslation, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfReadingPages, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import type {ParsedDocument} from '@/src/features/document-translation/core/document';
 
 const pdf = vi.hoisted(() => ({width: 600, height: 800, render: vi.fn(), cleanup: vi.fn()}));
@@ -319,7 +319,7 @@ describe('PDF rasterizer resource lifecycle', () => {
         expect(context.fillText.mock.calls.map((call: any[]) => call[0]).join('')).toMatch(/…$/u);
         expect(context.fillText.mock.calls.map((call: any[]) => call[0]).join('').length).toBeLessThan(full.length);
         expect(context.getImageData).toHaveBeenCalledOnce();
-        expect(encodings).toEqual([{type: 'image/jpeg', quality: 0.95}]);
+        expect(encodings).toEqual([{type: 'image/jpeg', quality: 0.85}]);
         expect(canvases).toHaveLength(1);
         expect(canvases[0]).toMatchObject({width: 0, height: 0});
     });
@@ -351,7 +351,7 @@ describe('PDF rasterizer resource lifecycle', () => {
     it('uses one canvas and releases its pixels after successful export', async () => {
         await rasterizePdfTranslationPage(input());
         expect(canvases).toHaveLength(1);
-        expect(sizes).toEqual([[1440, 1920]]);
+        expect(sizes).toEqual([[1680, 2240]]);
         expect(canvases[0]).toMatchObject({width: 0, height: 0});
         expect(pdf.cleanup).toHaveBeenCalledOnce();
     });
@@ -360,7 +360,7 @@ describe('PDF rasterizer resource lifecycle', () => {
         pdf.width = width;
         pdf.height = height;
         await rasterizePdfTranslationPage(input());
-        expect(sizes[0][0] * sizes[0][1]).toBeLessThanOrEqual(4_000_000);
+        expect(sizes[0][0] * sizes[0][1]).toBeLessThanOrEqual(5_500_000);
         expect(Math.max(...sizes[0])).toBeLessThanOrEqual(8192);
         expect(canvases[0]).toMatchObject({width: 0, height: 0});
     });
@@ -421,9 +421,10 @@ describe('PDF searchable raster metadata', () => {
         expect(result.textItems).toHaveLength(1);
         const item = result.textItems![0];
         const painted = canvases[0].getContext().fillText.mock.calls[0];
-        const scale = 2.4;
+        const scale = 2.8;
         const width = Math.min('Searchable line'.length * 8, painted[3]);
-        expect(item).toMatchObject({segmentIndex: 0, text: 'Searchable line', y: 30});
+        expect(item).toMatchObject({segmentIndex: 0, text: 'Searchable line'});
+        expect(item.y).toBeCloseTo(30);
         expect(item.width).toBeCloseTo(width / scale);
         expect(item.x).toBeCloseTo((painted[1] - (textAlign === 'center' ? width / 2 : textAlign === 'right' ? width : 0)) / scale);
         expect(canvases[0]).toMatchObject({width: 0, height: 0});
@@ -443,5 +444,32 @@ describe('PDF searchable raster metadata', () => {
         expect(results.slice(0, -1).every(result => result.height === 792)).toBe(true);
         expect(results.at(-1)).toMatchObject({width: 612, height: 104, textItems: [{text: 'Exact final line.', y: 42}, {segmentIndex: -1, y: 79}]});
         expect(canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
+    });
+
+    it.each([0, 90, 180, 270] as const)('samples block colors on a bounded low-resolution canvas at %s degrees and releases pixels', async rotation => {
+        expect(await samplePdfPageBlockColors({...input(), rotation, blocks: []})).toEqual([]);
+        expect(canvases).toHaveLength(0);
+        const samples = await samplePdfPageBlockColors({
+            ...input(),
+            rotation,
+            width: rotation === 90 || rotation === 270 ? 800 : 600,
+            height: rotation === 90 || rotation === 270 ? 600 : 800,
+            blocks: [{x: 20, y: 30, width: 100, height: 24}],
+        });
+        expect(samples).toEqual([{background: [255, 255, 255], foreground: [17, 24, 39]}]);
+        expect(canvases).toHaveLength(1);
+        expect(canvases[0]).toMatchObject({width: 0, height: 0});
+    });
+
+    it('throws when low-resolution color sampler cannot initialize Canvas 2D context', async () => {
+        const original = globalThis.document.createElement;
+        vi.stubGlobal('document', {createElement: () => {
+            const c = original('canvas') as any;
+            const first = c.getContext;
+            let calls = 0;
+            c.getContext = () => (++calls === 1 ? first() : null);
+            return c;
+        }});
+        await expect(samplePdfPageBlockColors({...input(), blocks: [{x: 10, y: 10, width: 50, height: 20}]})).rejects.toThrow('Canvas 初始化失败');
     });
 });

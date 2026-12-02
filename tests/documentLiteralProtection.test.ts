@@ -193,7 +193,12 @@ describe('document literal protection', () => {
             ['Open', 'Open', 'zh-Hans', paragraph],
             ['234 + 567', '234 + 567', 'zh-Hans', paragraph],
             ['API v1', 'API v1', 'zh-Hans', paragraph],
+            ['open-computer-use-mcp', 'open-computer-use-mcp', 'zh-Hans', paragraph],
+            ['codex-computer-use', 'codex-computer-use', 'zh-Hans', paragraph],
+            ['claude-code', 'claude-code', 'zh-Hans', paragraph],
+            ['FluentRead/open-computer-use', 'FluentRead/open-computer-use', 'zh-Hans', paragraph],
         ] as const) expect(isLikelyUntranslatedInlineResponse(origin, result, target, context), origin).toBe(false);
+        expect(isLikelyUntranslatedInlineResponse('Cross-platform support', 'Cross-platform support', 'zh-Hans', paragraph)).toBe(true);
         for (const markers of ['<g1>New York</g1>', '<g1>van Gogh</g1>', '<g1>Jean-Luc Picard</g1>', '<g1/>',
             '<g1>outer <g2>Document translation</g2></g1>', '<g1>Document translation</g1><g1>Document translation</g1>']) {
             const source = `${paragraph} ${markers}`;

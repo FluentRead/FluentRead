@@ -6,12 +6,13 @@
  */
 import type {Config} from '@/src/core/config/model';
 import {resolveConfiguredModel} from '@/src/core/config/catalog';
+import {getFeatureModelById} from '@/src/core/config/featureServices';
 import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {buildGlossaryRevision} from '@/src/core/glossary';
 
 function hoverConfigIdentity(source: Config): string {
     const service = source.hoverTranslationService || source.service;
-    const model = resolveConfiguredModel(source.model[service], source.customModel[service]);
+    const model = getFeatureModelById(source, 'hover', service);
     const quickHoverServices = source.quickTranslationProfiles.filter(profile => profile.enabled && profile.action === 'hover').map(profile => {
         const service = profile.service || source.service;
         const model = profile.model || resolveConfiguredModel(source.model[service], source.customModel[service]);

@@ -56,6 +56,29 @@
 
     </section>
     </Teleport>
+    <Teleport v-if="modelActionTarget && canRefreshProviderModels" :to="modelActionTarget">
+      <div class="model-refresh-action">
+        <button
+          type="button"
+          class="model-refresh-button"
+          data-model-refresh-button
+          :disabled="modelRefreshDisabled"
+          @click="modelRefreshBusy ? stopModelRefresh() : refreshModels()"
+        >
+          <svg v-if="modelRefreshBusy" class="connection-action-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg>
+          <svg v-else class="connection-action-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></svg>
+          {{ modelRefreshBusy ? t('featureModels.refreshStop') : t('featureModels.refreshAction') }}
+        </button>
+        <span
+          v-if="modelRefreshMessage"
+          class="model-refresh-status"
+          :class="`is-${modelRefreshState}`"
+          data-model-refresh-status
+          role="status"
+          aria-live="polite"
+        >{{ modelRefreshMessage }}</span>
+      </div>
+    </Teleport>
     <section v-if="service !== services.freeTranslation && service !== services.localTranslation && service !== services.chatgptPlan && !isCompositeService" class="connection-card" data-configuration-group="connection">
       <p v-if="service === services.microsoft || service === services.google || service === services.bilibili" class="configuration-scope" data-service-no-setup>{{ t('settings.organization.noSetup') }}</p>
     <template v-if="service === services.myMemory">
@@ -508,7 +531,8 @@ import { getDeepLEndpoint } from '@/src/core/config/deepl'
 import browser from 'webextension-polyfill'
 import { normalizeDiagnostic, diagnoseFailure, type Diagnostic } from '@/src/services/diagnostics'
 import { requestConfigSave, waitForConfigPersistenceQueue } from '@/src/services/config/store'
-import { CONNECTION_TEST_MESSAGE, DEFAULT_OLLAMA_ENDPOINT, getAliyunTranslationEndpoint, getHuanYuanEndpoint, getMimoEndpoint, MINIMAX_ENDPOINTS } from '@/src/core/config/constants'
+import { CONNECTION_TEST_MESSAGE, DEFAULT_OLLAMA_ENDPOINT, FETCH_PROVIDER_MODELS_MESSAGE, getAliyunTranslationEndpoint, getHuanYuanEndpoint, getMimoEndpoint, MINIMAX_ENDPOINTS } from '@/src/core/config/constants'
+import { supportsProviderModelCatalog } from '@/src/core/config/featureModels'
 import { chromeTranslationPreparationStore } from '@/src/platform/browser/chromeTranslationPreparationRequest'
 import { getTranslationServiceUnavailableMessage } from '@/src/services/translation/capabilities'
 import { ElMessage, ElTabs, ElTabPane } from 'element-plus'
@@ -556,6 +580,7 @@ const props = withDefaults(defineProps<{
   isValidAzureEndpoint: (endpoint: string) => boolean
   customProvider?: CustomOpenAIProvider
   connectionActionTarget?: HTMLElement | null
+  modelActionTarget?: HTMLElement | null
   active?: boolean
 }>(), {active: true})
 
@@ -861,6 +886,21 @@ function focusInitialRepair(requestedService: string): void {
 }
 const connectionTestDisabled = computed(() => !active.value || Boolean(browserTranslationUnavailable.value) || (isCompositeService.value && !compositeProvider.value?.services.length) || (!connectionTestBusy.value && (connectionRetryWaiting.value || usesApiKeyList.value && apiKeyIndexes.value.length === 0
     && (service.value === services.deeplx ? deepLXRequiresToken.value : compute.value.requireApiKey))))
+const canRefreshProviderModels = computed(() => !publicPlanBlocked.value
+  && !isCompositeService.value
+  && Boolean(compute.value.showModel)
+  && supportsProviderModelCatalog(service.value))
+const modelRefreshBusy = ref(false)
+const modelRefreshState = ref<ConnectionTestState>('idle')
+const modelRefreshMessageState = ref<LocalizedConnectionTestMessage | null>(null)
+const modelRefreshMessage = computed(() => modelRefreshMessageState.value ? t(modelRefreshMessageState.value.key, modelRefreshMessageState.value.params) : '')
+const modelRefreshDisabled = computed(() => !active.value || (!modelRefreshBusy.value && (
+  connectionTestBusy.value
+  || (usesApiKeyList.value && apiKeyIndexes.value.length === 0 && compute.value.requireApiKey)
+)))
+let modelRefreshGeneration = 0
+let activeModelRefresh: AbortController | undefined
+const MODEL_REFRESH_WAIT_TIMEOUT_MS = 20_000
 const freeProviderCheckStates = ref<{[Key in keyof FreeTranslationChecks]: LocalizedCheckState}>({})
 const freeProviderChecks = computed<FreeTranslationChecks>(() => Object.fromEntries(
   Object.entries(freeProviderCheckStates.value).map(([providerId, state]) => [providerId, localizeCheckState(state)]),
@@ -919,7 +959,10 @@ function findServiceDirectoryControl(root?: HTMLElement): HTMLElement | undefine
   return search?.getClientRects().length ? search : catalog?.querySelector<HTMLElement>('.mobile-directory-toggle') || undefined
 }
 class ConnectionConfigurationError extends Error {}
-onBeforeUnmount(clearConnectionDiagnostic)
+onBeforeUnmount(() => {
+  clearConnectionDiagnostic()
+  stopModelRefresh()
+})
 // 浏览器回报 0 到 1 的下载比例；文字和进度条共用实际比例。
 const chromeDownloadFraction = ref<number>()
 const chromeDownloadProgress = computed(() => isChromeConnectionTest.value && connectionTestState.value === 'testing' && chromeDownloadFraction.value !== undefined
@@ -1041,6 +1084,108 @@ function invalidateConnectionTest(): void {
   activeConnection = undefined
   connectionTestBusy.value = false
   resetConnectionTest()
+  stopModelRefresh()
+}
+
+function stopModelRefresh(): void {
+  modelRefreshGeneration += 1
+  activeModelRefresh?.abort()
+  activeModelRefresh = undefined
+  modelRefreshBusy.value = false
+  modelRefreshState.value = 'idle'
+  modelRefreshMessageState.value = null
+}
+
+function applyDiscoveredModels(targetService: string, discovered: readonly string[]): void {
+  const cleaned = [...new Set(discovered.map(item => item.trim()).filter(Boolean))]
+  if (!cleaned.length) return
+  config.value.discoveredModels = {
+    ...(config.value.discoveredModels || {}),
+    [targetService]: cleaned,
+  }
+}
+
+async function fetchCatalogModelsForService(
+  targetService: string,
+  signal: AbortSignal,
+  keyIndex?: number,
+): Promise<{success: boolean; supported?: boolean; models?: string[]; error?: string; diagnostic?: unknown} | undefined> {
+  return waitForConnectionStep(browser.runtime.sendMessage({
+    type: FETCH_PROVIDER_MODELS_MESSAGE,
+    service: targetService,
+    ...(keyIndex === undefined ? {} : {keyIndex}),
+    keyRevision: createApiKeyCheckRevision(config.value, targetService),
+  }), MODEL_REFRESH_WAIT_TIMEOUT_MS, 'settings.services.keys.responseTimeout', signal) as Promise<{success: boolean; supported?: boolean; models?: string[]; error?: string; diagnostic?: unknown} | undefined>
+}
+
+async function refreshProviderModelsQuietly(
+  targetService: string,
+  isCurrent: () => boolean,
+  signal: AbortSignal,
+  keyIndex?: number,
+): Promise<void> {
+  if (!supportsProviderModelCatalog(targetService)) return
+  try {
+    const response = await fetchCatalogModelsForService(targetService, signal, keyIndex)
+    if (!isCurrent() || !response?.success || response.supported === false) return
+    const models = Array.isArray(response.models) ? response.models : []
+    if (!models.length) return
+    applyDiscoveredModels(targetService, models)
+    modelRefreshState.value = 'success'
+    modelRefreshMessageState.value = localizedConnectionTestMessage('featureModels.refreshDone', {count: models.length})
+  } catch {
+    // 连接检查以所选模型真实翻译为准；模型目录接口不可用或失败不推翻已通过的连接结果。
+  }
+}
+
+async function refreshModels(): Promise<void> {
+  if (!active.value || !canRefreshProviderModels.value || modelRefreshBusy.value || modelRefreshDisabled.value) return
+  const targetService = service.value
+  const generation = ++modelRefreshGeneration
+  const controller = new AbortController()
+  activeModelRefresh = controller
+  const isCurrent = () => active.value && generation === modelRefreshGeneration && service.value === targetService
+  modelRefreshBusy.value = true
+  modelRefreshState.value = 'testing'
+  modelRefreshMessageState.value = localizedConnectionTestMessage('featureModels.refreshing')
+  try {
+    await waitForConnectionStep(waitForConfigPersistenceQueue(), CONNECTION_CONFIG_WAIT_TIMEOUT_MS, 'settings.services.keys.configTimeout', controller.signal)
+    if (!isCurrent()) return
+    await waitForConnectionStep(requestConfigSave(config.value, browser.runtime.sendMessage.bind(browser.runtime)), CONNECTION_CONFIG_WAIT_TIMEOUT_MS, 'settings.services.keys.configTimeout', controller.signal)
+    if (!isCurrent()) return
+    const keyIndex = usesApiKeyList.value && apiKeyIndexes.value.length > 0 ? apiKeyIndexes.value[0] : undefined
+    const response = await fetchCatalogModelsForService(targetService, controller.signal, keyIndex)
+    if (!isCurrent()) return
+    if (!response?.success) {
+      throw normalizeDiagnostic(response?.diagnostic) || new Error(response?.error || '刷新模型列表失败')
+    }
+    if (response.supported === false) {
+      modelRefreshState.value = 'idle'
+      modelRefreshMessageState.value = localizedConnectionTestMessage('featureModels.refreshUnsupported')
+      return
+    }
+    const models = Array.isArray(response.models) ? response.models : []
+    if (!models.length) {
+      modelRefreshState.value = 'idle'
+      modelRefreshMessageState.value = localizedConnectionTestMessage('featureModels.refreshEmpty')
+      return
+    }
+    applyDiscoveredModels(targetService, models)
+    modelRefreshState.value = 'success'
+    modelRefreshMessageState.value = localizedConnectionTestMessage('featureModels.refreshDone', {count: models.length})
+  } catch (error) {
+    if (!isCurrent()) return
+    modelRefreshState.value = 'error'
+    const diagnostic = normalizeDiagnostic(error) || diagnoseFailure(error, {
+      online: typeof navigator === 'undefined' ? undefined : navigator.onLine,
+      ...(error instanceof ConnectionConfigurationError ? {reason: 'configuration-save' as const} : {}),
+    })
+    modelRefreshMessageState.value = localizedConnectionTestMessage(diagnostic.titleKey || 'featureModels.refreshFailed')
+  } finally {
+    controller.abort()
+    if (activeModelRefresh === controller) activeModelRefresh = undefined
+    if (isCurrent()) modelRefreshBusy.value = false
+  }
 }
 
 function localizedConnectionTestMessage(
@@ -1280,15 +1425,23 @@ async function testConnection(): Promise<void> {
       const checks = [...apiKeyIndexes.value]
       apiKeyCheckStates.value = Object.fromEntries(checks.map(index => [index, {status: 'queued' as const}]))
       let successes = 0
+      let firstPassingKeyIndex: number | undefined
       for (const index of checks) {
         if (!isCurrent()) return
-        if (await runApiKeyCheck(index, generation, controller.signal)) successes += 1
+        if (await runApiKeyCheck(index, generation, controller.signal)) {
+          successes += 1
+          if (firstPassingKeyIndex === undefined) firstPassingKeyIndex = index
+        }
         if (connectionRetryWaiting.value) {
           apiKeyCheckStates.value = Object.fromEntries(Object.entries(apiKeyCheckStates.value).map(([row, state]) => [row, state.status === 'queued' ? {status: 'idle' as const} : state]))
           break
         }
       }
       if (!isCurrent()) return
+      if (firstPassingKeyIndex !== undefined) {
+        await refreshProviderModelsQuietly(testedService, isCurrent, controller.signal, firstPassingKeyIndex)
+        if (!isCurrent()) return
+      }
       const failures = checks.length - successes
       connectionTestState.value = failures === 0 ? 'success' : 'error'
       connectionTestMessageState.value = null
@@ -1302,6 +1455,8 @@ async function testConnection(): Promise<void> {
       }), testWaitMs, 'settings.services.keys.responseTimeout', controller.signal) as {success?: boolean; durationMs?: number; error?: string; diagnostic?: unknown} | undefined
       if (!isCurrent()) return
       if (!response?.success) throw normalizeDiagnostic(response?.diagnostic) || new Error(response?.error || '连接测试失败')
+      await refreshProviderModelsQuietly(testedService, isCurrent, controller.signal)
+      if (!isCurrent()) return
       connectionTestState.value = 'success'
       connectionTestMessageState.value = `已完成真实翻译请求${typeof response.durationMs === 'number' ? `（${response.durationMs} ms）` : ''}。`
     }

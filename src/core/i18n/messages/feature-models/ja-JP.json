@@ -1,0 +1,15 @@
+{
+  "featureModels.modelLabel": "モデル",
+  "featureModels.useProviderDefault": "サービスの既定を使用",
+  "featureModels.useProviderDefaultWithModel": "サービスの既定 · {model}",
+  "featureModels.searchModel": "モデルを検索",
+  "featureModels.refreshAction": "モデル一覧を更新",
+  "featureModels.refreshing": "モデルを更新中…",
+  "featureModels.refreshStop": "更新を停止",
+  "featureModels.refreshDone": "{count} 件のモデルを取得しました",
+  "featureModels.refreshEmpty": "翻訳に使えるテキストモデルが見つかりませんでした",
+  "featureModels.refreshUnsupported": "このサービスはモデル一覧の自動取得に対応していません",
+  "featureModels.refreshFailed": "モデル一覧を更新できませんでした",
+  "featureModels.diffOverrides": "機能別モデル上書き",
+  "featureModels.diffDiscovered": "取得済みモデル一覧"
+}

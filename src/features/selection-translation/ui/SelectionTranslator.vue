@@ -343,6 +343,7 @@ import {captureMaterialSelection, beginMaterialCapture, completeMaterialCapture}
 import {projectMaterialOriginalText} from '@/src/features/vocabulary/material/text/public';
 import {HARNESS_ACTIONS, getHarnessModelCacheKey, isReadingActionSupported, isReadingService, normalizeHarnessPreferences, type HarnessActionId} from '@/src/core/config/harness';
 import {services} from '@/src/core/config/catalog';
+import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {useUiI18n} from '@/src/ui/i18n';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 
@@ -697,7 +698,8 @@ const selectionSettings = computed(() => {
     dictionaryRecipe: extensionDictionaryWorkspace ? config.selectionDictionaryRecipe || '' : '',
     dictionaryWorkspace: extensionDictionaryWorkspace ? config.selectionDictionaryWorkspace : undefined,
     service: config.selectionTranslationService || config.service,
-    model: `${config.model?.[config.selectionTranslationService || config.service] || ''}:${config.customModel?.[config.selectionTranslationService || config.service] || ''}`,
+    modelOverride: getFeatureModelOverrideById(config, 'selection', config.selectionTranslationService || config.service),
+    model: `${getFeatureModelOverrideById(config, 'selection', config.selectionTranslationService || config.service) || config.model?.[config.selectionTranslationService || config.service] || ''}:${getFeatureModelOverrideById(config, 'selection', config.selectionTranslationService || config.service) ? '' : (config.customModel?.[config.selectionTranslationService || config.service] || '')}`,
   };
 });
 const selectionShortcutConfig = computed(() => selectionShortcutTriggers.has(selectionSettings.value.trigger)
@@ -1847,6 +1849,7 @@ async function requestTranslation(request: SelectionContentRequest): Promise<voi
     const context = props.selectionAdapter?.context && snapshot.value
       ? props.selectionAdapter.context(snapshot.value.range, text, 4000) : undefined;
     const options = {signal: controller.signal, sourceLanguage: request.sourceLanguage, targetLanguage: request.targetLanguage, serviceOverride: selectionSettings.value.service,
+      ...(selectionSettings.value.modelOverride ? {modelOverride: selectionSettings.value.modelOverride} : {}),
       ...(context ? {pageContext: context.text || text} : {})};
     requestedService = options.serviceOverride;
     const title = context?.title || document.title;

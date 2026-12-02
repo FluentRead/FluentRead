@@ -14,6 +14,7 @@
 import browser from 'webextension-polyfill';
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
+import {getFeatureModelById} from '@/src/core/config/featureServices';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
 import {isTranslationServiceDisabled, TRANSLATION_SERVICE_DISABLED_MESSAGE} from '@/src/core/config/serviceAvailability';
 import {resolveModelThinkingPreference, type ModelThinkingPreference} from '@/src/core/config/modelThinking';
@@ -530,7 +531,7 @@ export async function translateVideoText(
     ? getTranslationTimeout(service)
     : 20_000;
   const enableNativeBatch = isNativeTranslationBatchEnabled(service, config.nativeBatchTranslationEnabled);
-  const model = resolveConfiguredModel(config.model[service], config.customModel[service]);
+  const model = getFeatureModelById(config, 'video', service);
   const thinking = resolveModelThinkingPreference(config.modelThinking, service, model);
   const languages = getTranslationLanguages({sourceLanguage});
   const useCache = config.useCache;

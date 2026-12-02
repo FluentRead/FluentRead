@@ -1,0 +1,15 @@
+{
+  "featureModels.modelLabel": "Модель",
+  "featureModels.useProviderDefault": "По умолчанию для сервиса",
+  "featureModels.useProviderDefaultWithModel": "По умолчанию · {model}",
+  "featureModels.searchModel": "Поиск моделей",
+  "featureModels.refreshAction": "Обновить модели",
+  "featureModels.refreshing": "Обновление моделей…",
+  "featureModels.refreshStop": "Остановить обновление",
+  "featureModels.refreshDone": "Загружено моделей: {count}",
+  "featureModels.refreshEmpty": "Текстовые модели для перевода не найдены",
+  "featureModels.refreshUnsupported": "Этот сервис не поддерживает получение списка моделей",
+  "featureModels.refreshFailed": "Не удалось обновить список моделей",
+  "featureModels.diffOverrides": "Переопределение моделей по функциям",
+  "featureModels.diffDiscovered": "Обнаруженный каталог моделей"
+}

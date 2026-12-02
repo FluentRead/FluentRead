@@ -16,6 +16,7 @@ import {normalizeCompositeTranslationProviders} from '../compositeTranslation';
 import {normalizeCustomBodyMapping} from '../customBody';
 import {isConfiguredCustomOpenAIProvider, isCustomOpenAIProviderId} from '../customOpenAI';
 import {normalizeDeepLApiPlan} from '../deepl';
+import {normalizeDiscoveredModels, normalizeFeatureModels} from '../featureModels';
 import {
     normalizeFreeTranslationCooldownMs,
     normalizeFreeTranslationMode,
@@ -216,6 +217,13 @@ function normalizeServiceSelections(normalized: Config, source: Partial<Config>)
     normalized.areaRecognitionMode = source.areaRecognitionMode === 'ocr' ? 'ocr' : 'prefer-vision';
     normalized.areaVisionPrompt = normalizeAreaVisionPrompt(source.areaVisionPrompt);
     normalized.modelVision = normalizeModelVisionOverrides(source.modelVision);
+    const isSupported = (service: string) => isSupportedTranslationService(
+        service,
+        normalized.customOpenAIProviders,
+        normalized.compositeTranslationProviders,
+    );
+    normalized.featureModels = normalizeFeatureModels(source.featureModels, isSupported);
+    normalized.discoveredModels = normalizeDiscoveredModels(source.discoveredModels, isSupported);
 }
 
 function normalizeModelCatalogAndBilling(
@@ -226,6 +234,9 @@ function normalizeModelCatalogAndBilling(
 ): void {
     migrateModelIdentifiers(normalized.model);
     migrateModelIdentifiers(normalized.documentModel);
+    for (const mapping of Object.values(normalized.featureModels)) {
+        migrateModelIdentifiers(mapping);
+    }
 
     // 旧配置可能没有保存过模型选择；为所有 AI 服务补齐各自的默认模型。
     defaultModels.forEach((defaultModel, service) => {

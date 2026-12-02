@@ -9,9 +9,11 @@ import {
     formatConnectionTestError,
     runTranslationServiceConnectionTest,
 } from '@/src/providers/translation/connectionTest';
+import {fetchProviderModelCatalog} from '@/src/providers/translation/modelCatalog';
 import {getFreeTranslationWeightSnapshot as readFreeTranslationWeightSnapshot} from '@/src/providers/translation/free-translation';
 import {config, configReady} from '@/src/services/config/store';
 import {createConnectionTestHandler} from './handlers/connectionTest';
+import {createModelCatalogHandler} from './handlers/modelCatalog';
 import {createVisionProbeHandlers} from './handlers/visionProbe';
 import {modelVisionProbe} from '@/src/app/translation/visionProbeRuntime';
 import {resolveConfiguredModel, servicesType} from '@/src/core/config/catalog';
@@ -29,11 +31,30 @@ export function getFreeTranslationWeightSnapshot() {
 }
 
 export function createProviderTestRuntimeHandlers() {
-    return [createConnectionTestHandler({ready: configReady,
-        runConnectionTest: runTranslationServiceConnectionTestWithUsage, formatError: formatConnectionTestError}),
+    return [
+        createConnectionTestHandler({
+            ready: configReady,
+            runConnectionTest: runTranslationServiceConnectionTestWithUsage,
+            formatError: formatConnectionTestError,
+        }),
+        createModelCatalogHandler({
+            ready: configReady,
+            fetchModels: fetchProviderModelCatalogWithSnapshot,
+            formatError: formatConnectionTestError,
+        }),
         ...createVisionProbeHandlers({ready: configReady, getConfig: () => config,
             isSettingsUrl: url => url.split(/[?#]/u)[0] === browser.runtime.getURL('/options.html'),
-            resolve: modelVisionProbe.resolve})];
+            resolve: modelVisionProbe.resolve}),
+    ];
+}
+
+export function fetchProviderModelCatalogWithSnapshot(service: string, keyIndex?: number, keyRevision?: string) {
+    const snapshot = createTranslationProviderConfigSnapshot(config);
+    return fetchProviderModelCatalog(service, {
+        config: snapshot,
+        keyIndex,
+        keyRevision,
+    });
 }
 
 export function runTranslationServiceConnectionTestWithUsage(service: string, keyIndex?: number, keyRevision?: string, freeProviderId?: FreeTranslationProviderId) {

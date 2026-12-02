@@ -192,6 +192,39 @@ describe('功能服务分配实际缓存模板归属', () => {
     const config = runtime.reactive(new Config());config.service = 'microsoft';await mountFeature(config,{active:undefined});expect(document.querySelector('[data-feature-service="reading"] .feature-service-warning')?.textContent).toBe('featureServices.needsAi');expect(document.querySelector('[data-feature-service="writing"] .feature-service-warning')?.textContent).toBe('featureServices.needsAi')
     eventOf(featureControl('reading'))('openai');expect(config.harness.service).toBe('openai')
   })
+  it('多模型服务在功能行直接提供“跟随服务默认”与显式模型选择，更改默认模型时保留功能固定模型', async () => {
+    const config = runtime.reactive(new Config())
+    config.service = 'openai'
+    config.token.openai = 'fixture'
+    config.model.openai = 'gpt-5.4-mini'
+    config.discoveredModels = {openai: ['gpt-6.1-sol', 'gpt-6-luna']}
+    await mountFeature(config)
+    const videoModelSelect = document.querySelector('[data-feature-model="video"]')!
+    expect(videoModelSelect).not.toBeNull()
+    expect(videoModelSelect.getAttribute('data-model-value')).toBe('')
+    eventOf(videoModelSelect)('gpt-6.1-sol')
+    await settle()
+    expect(config.featureModels.video?.openai).toBe('gpt-6.1-sol')
+    expect(state.rows.find((row: any) => row.feature.id === 'video').model).toBe('gpt-6.1-sol')
+    expect(state.summaryServices).toContain('featureServices.video')
+
+    // Changing provider default keeps video pinned while hover follows the new provider default.
+    config.model.openai = 'gpt-6-luna'
+    await settle()
+    expect(state.rows.find((row: any) => row.feature.id === 'hover').model).toBe('gpt-6-luna')
+    expect(state.rows.find((row: any) => row.feature.id === 'video').model).toBe('gpt-6.1-sol')
+
+    // Resetting video model to "" returns to provider default.
+    eventOf(document.querySelector('[data-feature-model="video"]')!)('')
+    await settle()
+    expect(config.featureModels.video).toBeUndefined()
+    expect(state.rows.find((row: any) => row.feature.id === 'video').model).toBe('gpt-6-luna')
+
+    // Machine translation does not render a per-feature model selector.
+    config.hoverTranslationService = 'microsoft'
+    await settle()
+    expect(document.querySelector('[data-feature-model="hover"]')).toBeNull()
+  })
 })
 
 describe('右键入口实际缓存模板与能力门禁', () => {

@@ -1,0 +1,15 @@
+{
+  "featureModels.modelLabel": "모델",
+  "featureModels.useProviderDefault": "서비스 기본값 사용",
+  "featureModels.useProviderDefaultWithModel": "서비스 기본값 · {model}",
+  "featureModels.searchModel": "모델 검색",
+  "featureModels.refreshAction": "모델 목록 새로고침",
+  "featureModels.refreshing": "모델 목록 불러오는 중…",
+  "featureModels.refreshStop": "새로고침 중지",
+  "featureModels.refreshDone": "모델 {count}개를 불러왔습니다",
+  "featureModels.refreshEmpty": "번역에 적합한 텍스트 모델이 반환되지 않았습니다",
+  "featureModels.refreshUnsupported": "이 서비스는 모델 목록 자동 조회를 지원하지 않습니다",
+  "featureModels.refreshFailed": "모델 목록을 새로고침하지 못했습니다",
+  "featureModels.diffOverrides": "기능별 모델 재정의",
+  "featureModels.diffDiscovered": "검색된 모델 목록"
+}

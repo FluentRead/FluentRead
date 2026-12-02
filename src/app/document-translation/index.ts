@@ -30,6 +30,12 @@ export {
     getCustomOpenAIProvider,
     withCustomOpenAIServiceOptions,
 } from '@/src/core/config/customOpenAI';
+export {getAvailableServiceModels} from '@/src/core/config/featureModels';
+export {
+    featureServiceDefinitions,
+    getFeatureModelOverrideById,
+    setFeatureModelOverride,
+} from '@/src/core/config/featureServices';
 export {getCompositeTranslationConfigFingerprint, hasCompositeTranslationAIContext, isCompositeTranslationProviderId,
     withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
 export {

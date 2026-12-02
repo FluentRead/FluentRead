@@ -141,8 +141,19 @@ const rows = computed(() => {
 const editingWarning = computed(() => editing.value ? warning(editing.value.feature) : '');
 const searchableModels = computed(() => {
   const merged = new Map<string, readonly string[]>(models);
-  Object.entries(props.config.customModels).forEach(([service, saved]) => merged.set(service, [...new Set([...(merged.get(service) || []).filter(model => model !== customModelString), ...saved])]));
-  props.config.customOpenAIProviders.forEach(provider => merged.set(provider.id, provider.models));
+  const serviceIds = new Set([
+    ...Object.keys(props.config.customModels || {}),
+    ...Object.keys(props.config.discoveredModels || {}),
+  ]);
+  serviceIds.forEach((service) => merged.set(service, [...new Set([
+    ...(merged.get(service) || []).filter(model => model !== customModelString),
+    ...(props.config.discoveredModels?.[service] || []),
+    ...(props.config.customModels?.[service] || []),
+  ])]));
+  props.config.customOpenAIProviders.forEach(provider => merged.set(provider.id, [...new Set([
+    ...provider.models,
+    ...(props.config.discoveredModels?.[provider.id] || []),
+  ])]));
   return merged;
 });
 const filteredChoices = computed(() => {

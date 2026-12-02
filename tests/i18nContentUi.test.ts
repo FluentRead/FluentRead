@@ -13,6 +13,7 @@ import * as source from '@/src/features/vocabulary/source';
 import * as translationResult from '@/src/core/translation/result';
 import * as catalog from '@/src/core/config/catalog';
 import * as customOpenAI from '@/src/core/config/customOpenAI';
+import * as featureModels from '@/src/core/config/featureModels';
 import * as writing from '@/src/core/config/writing';
 import type {ReencounterState} from '@/src/features/vocabulary/content/reencounterState';
 import type {ReadingRequest, ReadingResponse} from '@/src/features/reading-assistant/types';
@@ -86,6 +87,7 @@ describe('content UI localization boundaries', () => {
             'element-plus': {ElMessage: {warning: vi.fn(), success: vi.fn()}},
             '@element-plus/icons-vue': {Edit: empty},
             '@/src/core/config/catalog': catalog, '@/src/core/config/harness': harness, '@/src/core/config/customOpenAI': customOpenAI,
+            '@/src/core/config/featureModels': featureModels,
             '@/src/core/config/writing': writing,
             '@/src/core/hotkey': {canonicalizeHotkey: () => '', parseHotkey: () => ({isValid: false, modifiers: [], displayName: ''})},
             '@/src/core/config/hotkeyConflicts': {findHotkeyConflict: () => null},

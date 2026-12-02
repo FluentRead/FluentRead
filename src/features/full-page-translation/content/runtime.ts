@@ -359,7 +359,7 @@ async function renderTranslation(
         const stillCurrent = withCoreReadCache(core, () =>
             attemptSourceIsCurrent(node, state) &&
             !(node === candidate.element && !candidate.nodes?.length && !candidateIsCurrent(candidate)) &&
-            !(result.kind === 'snapshot' && (result.staleInlineCode ||
+            !((result.kind === 'snapshot' || result.kind === 'live-text') && (result.staleInlineCode ||
                 (result.inlineCodePacket && !result.inlineCodePacket.isCurrent()))),
         );
         if (!stillCurrent) return staleOutcome();
@@ -370,7 +370,13 @@ async function renderTranslation(
                 candidate.scope, snapshot.targetLanguage);
             if (commit === "committed") {
                 if (state.kind === 'content') {
-                    state.bilingualReplay = createBilingualTranslationReplay(result.sources, result.translations, snapshot);
+                    const inlineCodePacket = result.kind === 'live-text' ? result.inlineCodePacket : undefined;
+                    state.bilingualReplay = createBilingualTranslationReplay(result.sources, result.translations, {
+                        ...snapshot,
+                        inlineCodeTexts: inlineCodePacket?.codeTexts,
+                        inlineCodeClasses: inlineCodePacket?.codeClasses,
+                        inlineCodeSourceTexts: inlineCodePacket?.sourceTexts,
+                    });
                     syncTranslationDisplayMode(node, state, resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href), false, config.translationBeforeOriginal);
                 }
                 return {status: "committed"};

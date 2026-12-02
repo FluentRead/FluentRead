@@ -2,7 +2,7 @@
  * @file src/services/translation/templates.ts
  * 字幕提示：参考只用于理解邻句，允许同批请求 cue 调整措辞顺序，同时保留非空槽位并禁止输出参考、时间戳或解释。
  * 漫画提示：仅在显式开启或整行匹配独立漫画语境标记时启用对白提示，清理连续独立标记，行内出现不触发且由保留标签转义拦截；提示模型输出自然简练的气泡口语并保持相邻气泡语气连贯，拟声词简译且不附带说明。
- * 用量策略：固定保护规则先于动态参考与原文；已本地保护的占位符只发送一次，不再生成重复的恒等词表。
+ * 用量策略：固定保护规则先于动态参考与原文；已本地保护的占位符只发送一次，不再生成重复的恒等词表，并明确要求模型把 __FRTERM_、__FRP_、__FRCODE_ 占位符视为句中成分原样保留，在文档行内标签 <gN> 中保留编号并按整句语境翻译标签正文。
  *
  * 文件职责：从必需的冻结配置构造不同大模型协议所需的请求消息和 payload，是翻译语义与 provider transport 之间的模板层。
  * 主要内容：生成 common、DeepSeek chat/responses、Gemini（含 systemInstruction 与 snake_case 自定义覆盖兼容）、Claude 和通义的文本或图像请求体，保持受信图片、识图提示词和冻结模型不被自定义 body 替换，所有入口使用对象契约，共享 system/user 提示词组装与视觉/文本最终序列化边界，语言缺省来自同一快照且不读取全局存储；每次只解析一次高级请求体，解析当前模型并转出页面摘要 prompt 构建器。 可核对的公开符号包括 commonMsgTemplate、getCurrentModel、deepseekResponsesMsgTemplate、deepseekMsgTemplate、geminiMsgTemplate、claudeMsgTemplate、tongyiMsgTemplate。
@@ -122,7 +122,14 @@ function buildUserPrompt(
     // 保护后的源词/译词均已在本地保存。恒等 token 词表既不提供语义，又重复发送每个标记两次。
     const terms = compactBatch || current.glossaryProtectedTokens ? [] : getTranslationGlossaryTerms(current, origin);
     const hasProtectedTokens = Boolean(current.glossaryProtectedTokens?.some(token => user.includes(token)));
-    if (!normalizedContext && !usesSegmentProtocol && terms.length === 0 && !hasSubtitleContext && !hasMangaContext && !hasProtectedTokens) return user;
+    const hasInlineCodeMarkers = !compactBatch && /__FRCODE_[a-f0-9]{16}_(?:0|[1-9]\d*)__/u.test(origin) && user.includes(origin);
+    const hasDocumentInlineMarkers = !compactBatch
+        && import.meta.env.BROWSER !== 'userscript'
+        && current.glossaryMatchContext?.context === 'document'
+        && /<\/?g[1-9]\d*\/?\s*>/u.test(origin)
+        && user.includes(origin);
+    if (!normalizedContext && !usesSegmentProtocol && terms.length === 0 && !hasSubtitleContext && !hasMangaContext
+        && !hasProtectedTokens && !hasInlineCodeMarkers && !hasDocumentInlineMarkers) return user;
 
     const parts: string[] = [];
     // 固定规则前置、动态数据在后，使同页多次请求的前缀尽量稳定；不填充 token 或假定供应商缓存命中。
@@ -130,8 +137,14 @@ function buildUserPrompt(
         parts.push('Preserve every FluentRead BEGIN/END marker exactly once and in the original order. Translate only text between matching markers; output nothing outside them.');
     }
     if (hasProtectedTokens) {
-        parts.push('Preserve every __FRTERM_ placeholder exactly once, unchanged. Never invent placeholders; they are restored locally.');
-        if (current.privacyProtection?.enabled) parts.push('Preserve every __FRP_ privacy placeholder exactly once and unchanged in its original text segment. Do not copy placeholders from reference context.');
+        parts.push('Preserve every __FRTERM_ placeholder exactly once, unchanged. Never invent placeholders; they are restored locally. Treat each placeholder as a grammatical word or phrase in the sentence and never skip or omit it.');
+        if (current.privacyProtection?.enabled) parts.push('Preserve every __FRP_ privacy placeholder exactly once and unchanged in its original text segment; treat it as a grammatical word or phrase and never skip it. Do not copy placeholders from reference context.');
+    }
+    if (hasInlineCodeMarkers) {
+        parts.push('Preserve every __FRCODE_ placeholder exactly once and unchanged (including all underscores); treat each placeholder as an inline code word or phrase inside the sentence, weave it naturally into the target word order, and never skip or omit it.');
+    }
+    if (hasDocumentInlineMarkers) {
+        parts.push('Preserve every numbered inline tag such as <g1>...</g1> and <g1/> with its exact ID and nesting structure, and translate the text inside the tags naturally in full sentence context.');
     }
     // 网页参考材料必须先于真正的翻译任务出现。若把它追加在原文之后，部分较弱模型
     // 会继续翻译 context，并把 <webpage_context> 标签一并作为译文返回（Issue #352）。

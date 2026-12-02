@@ -28,6 +28,7 @@ export function startMangaInferenceWorker(): void {
     let ocr: Awaited<ReturnType<typeof createBrowserMangaOcr>> | undefined;
     let painter: Awaited<ReturnType<typeof createBrowserMangaInpainter>> | undefined;
     let segmenter:ort.InferenceSession|undefined;
+    let segmenterUsesGpu=false;
     let ocrBroken = false, painterBroken = false;
     let tail: Promise<void> = Promise.resolve(), creating: Promise<void> = Promise.resolve();
     let currentRequestId: number | undefined;
@@ -72,13 +73,14 @@ export function startMangaInferenceWorker(): void {
         progress('initializing');ort.env.wasm.numThreads=localWasmThreads();
         const url=(path:string)=>typeof chrome==='undefined'?new URL(path,self.location.href).href:chrome.runtime.getURL(path);
         configureOnnxWasmBackend(ort.env.wasm,resolveOnnxWasmAssetPaths(url,{leadingSlash:true}));
-        const created=await ort.InferenceSession.create(bytes,{executionProviders:!cpu&&(navigator as Navigator&{gpu?:unknown}).gpu?['webgpu','wasm']:['wasm'],graphOptimizationLevel:'all'});
+        const usesGpu=!cpu&&Boolean((navigator as Navigator&{gpu?:unknown}).gpu);
+        const created=await ort.InferenceSession.create(bytes,{executionProviders:usesGpu?['webgpu','wasm']:['wasm'],graphOptimizationLevel:'all'});
         if(created.inputNames.length!==1||created.inputNames[0]!=='images'||created.outputNames.length!==3||!SEG_OUTPUTS.every(([name],index)=>created.outputNames[index]===name)||!validMetadata(created.inputMetadata,[['images',[1,3,1024,1024]]])||!validMetadata(created.outputMetadata,SEG_OUTPUTS)){
             const error=new SegmentationProtocolError('图片分割模型元数据无效');
             // 保留准入错误；释放失败不能令未知模型成为有效会话。
             await created.release().catch(()=>undefined);throw error;
         }
-        segmenter=created;return true;
+        segmenter=created;segmenterUsesGpu=usesGpu;return true;
     }
     async function segment(source:ImageTextSegmentationSource,signal:AbortSignal):Promise<Uint8Array>{
         if(!isImageTextSegmentationSource(source))throw new SegmentationProtocolError('图片分割输入无效');
@@ -86,7 +88,7 @@ export function startMangaInferenceWorker(): void {
         const input=new ort.Tensor('float32',tensor,[1,3,1024,1024]);
         let outputs:ort.InferenceSession.ReturnType|undefined,owned:Uint8Array|undefined,failure:unknown,failed=false;
         try{
-            outputs=await paceLocalInference(()=>{if(signal.aborted)throw abortError();return segmenter!.run({images:input});});
+            outputs=await paceLocalInference(()=>{if(signal.aborted)throw abortError();return segmenter!.run({images:input});},segmenterUsesGpu?{skipRest:true}:undefined);
             if(signal.aborted)throw abortError();
             if(Object.keys(outputs).length!==3||!SEG_OUTPUTS.every(([name,shape])=>{const value=outputs![name];return value?.type==='float32'&&shapeIs(value.dims,shape)&&value.data instanceof Float32Array&&value.data.length===shape.reduce<number>((product,dimension)=>product*dimension,1);}))throw new SegmentationProtocolError('图片分割输出无效');
             const data=outputs.seg.data as Float32Array;
@@ -119,7 +121,7 @@ export function startMangaInferenceWorker(): void {
             let result: MangaInferenceResponse['result'];
             if (message.type === 'dispose-ocr') { await ocr?.destroy(); ocr = undefined; }
             else if (message.type === 'dispose-inpaint') { await painter?.release(); painter = undefined; }
-            else if(message.type==='dispose-seg'){const current=segmenter;segmenter=undefined;await current?.release();}
+            else if(message.type==='dispose-seg'){const current=segmenter;segmenter=undefined;segmenterUsesGpu=false;await current?.release();}
             else if(message.type==='prepare-seg'||message.type==='segment'){
                 if(message.type==='segment'&&signal.aborted)throw abortError();
                 const ready=await prepareSeg(progress,message.cpu);

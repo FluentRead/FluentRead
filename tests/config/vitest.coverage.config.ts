@@ -1282,6 +1282,8 @@ export default defineConfig({
                 'src/features/document-translation/core/pdfContentStrip.ts',
                 'src/features/document-translation/services/pdfVectorEmbed.ts',
                 'src/features/document-translation/services/pdfVectorLayout.ts',
+                'src/features/document-translation/core/pdfFigureText.ts',
+                'src/features/document-translation/core/pdfTableStructure.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

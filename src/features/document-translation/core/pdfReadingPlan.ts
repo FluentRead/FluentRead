@@ -60,8 +60,8 @@ export function buildPdfReadingPlan(document: ParsedDocument, page: PdfDocumentP
         const preserveControlSource = SOURCE_CONTROL.test(source) && !hasDistinctTranslation(source, translations[block.segmentIndex]);
         if (preserveControlSource && block.segmentIndex >= 0) sourceControlIndexes.add(block.segmentIndex);
         if ((block.kind === 'metadata' || block.kind === 'footer') && !preserveControlSource) continue;
-        if (block.preserveSource || block.kind === 'formula' || block.kind === 'table' || block.kind === 'figure-label' || preserveControlSource) {
-            addRegion({...block, kind: block.kind ?? 'figure'}, order - 0.2, [block.segmentIndex]);
+        if (block.preserveSource || block.kind === 'formula' || block.kind === 'table' || block.kind === 'figure-label' || block.kind === 'figure-text' || preserveControlSource) {
+            addRegion({...block, kind: block.kind === 'figure-text' ? 'figure' : (block.kind ?? 'figure')}, order - 0.2, [block.segmentIndex]);
         }
     }
     let hasTranslation = false;
@@ -71,8 +71,8 @@ export function buildPdfReadingPlan(document: ParsedDocument, page: PdfDocumentP
         const translated = !literal && hasDistinctTranslation(source, translations[block.segmentIndex]);
         if (translated) hasTranslation = true;
         const protectedSource = (!literal || SOURCE_CONTROL.test(source)) && regions.some(({entry}) => containsRect(entry.sourceRect, block));
-        // 公式与表格的未译源内容已经完整保留在原图中，不能再次串成普通段落。
-        if ((!source && !translated) || (protectedSource && !translated)) return [];
+        // 公式与表格的未译源内容及矢量图内标注已经完整保留在原图中，不能再次串成普通段落。
+        if ((!source && !translated) || block.kind === 'figure-text' || (protectedSource && !translated)) return [];
         const sourceRect = boundedRect(block, page) ?? {x: 0, y: 0, width: 1, height: 1};
         const entry: PdfReadingTextEntry = {kind: 'text', id: `pdf-${page.pageNumber}-${block.segmentIndex >= 0 ? `segment-${block.segmentIndex}` : `block-${index}`}`, pageNumber: page.pageNumber, segmentIndex: block.segmentIndex,
             role: block.kind ?? document.segments[block.segmentIndex]?.role ?? 'paragraph', source,

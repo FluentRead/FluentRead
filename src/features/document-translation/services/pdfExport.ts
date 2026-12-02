@@ -1,15 +1,14 @@
 /**
  * @file src/features/document-translation/services/pdfExport.ts
- * 文件职责：负责已翻译 PDF 文档的导出拼装，支持原版左右对照、矢量原版译页与光栅回退、可搜索不可见 Unicode 文字层、溢出全文续页、阅读重排矢量裁切与目录书签写入。
- * 主要内容：按需加载 pdf-lib 通过共享 copier 零冗余嵌入原页 Form XObject，优先以子集矢量字体直接输出高清晰、小体积译文页与阅读图表，离线、缺字或复杂流时按页回退光栅并写入独立 ToUnicode CID 检索层，按时间片让出主线程并提升序列化吞吐。
+ * 文件职责：负责已翻译 PDF 文档的导出拼装，支持原版左右对照、严格一比一原版矢量/光栅译页、可搜索不可见 Unicode 文字层、阅读重排矢量裁切与目录书签写入。
+ * 主要内容：按需加载 pdf-lib 通过共享 copier 零冗余嵌入原页 Form XObject，原版排版模式严格保持原页与译页一一对应而不插入突兀的译文续页或页边黄色批注；优先以子集矢量字体直接输出高清晰、小体积译文页与阅读图表，离线、缺字或复杂流时按页回退光栅并写入独立 ToUnicode CID 检索层，按时间片让出主线程并提升序列化吞吐。
  * 模块边界：仅承担 PDF 二进制输出生成，不执行 PDF.js 解析或浏览器 Canvas 光栅化；光栅、取色与字体加载端口由调用方注入。
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {pdfFallbackBidiLine} from '../core/pdfFallbackBidi';
 import type {PDFDict, PDFDocument} from 'pdf-lib';
 import {buildPdfReadingPlan, type PdfReadingPlan} from '../core/pdfReadingPlan';
-import {paginatePdfReadingPlan, type PdfReadingOutputPage} from '../core/pdfTextLayout';
-import type {PdfReadingTextEntry} from '../core/pdfReadingRegions';
+import type {PdfReadingOutputPage} from '../core/pdfTextLayout';
 import type {
     DocumentRenderMode,
     ParsedDocument,
@@ -18,7 +17,6 @@ import type {
 import {
     awaitDocumentRead,
     type CreateDocumentDownloadOptions,
-    type PdfOverflowNote,
     type PdfRasterTextItem,
 } from './binaryShared';
 
@@ -60,10 +58,9 @@ export async function renderPdf(
     };
     await forceYieldToBrowser();
     options.signal?.throwIfAborted();
-    // 默认下载与原版对照阅读一致，一张原页对应一张译页；重排续页仅供显式阅读导出端口使用。
+    // 默认下载与原版对照阅读一致，严格保持一张原页对应一张译页；重排分页仅供显式阅读导出端口使用。
     const readingExport = Boolean((options.pdfReadingRenderer || options.pdfReadingRasterizer)
         && (options.pdfPresentation === 'readable' || (!options.pdfPageRasterizer && !options.pdfVectorLayout)));
-    // 标准 PDF 页标签把新增续页与原文页关联；查看器导航与外部验收都无需猜测插页后的物理页码。
     const layoutPageLabels: Array<number | PDFDict> = [];
     const labelLayoutPage = (label: string) => layoutPageLabels.push(outputPdf.getPageCount() - 1, outputPdf.context.obj({P: PDFHexString.fromText(label)}));
     const changedPages = binary.pages.map(page => page.segmentIndexes.some(segmentIndex =>
@@ -93,49 +90,6 @@ export async function renderPdf(
         options.signal?.throwIfAborted();
         return image;
     };
-    const addOverflowNotes = (target: ReturnType<typeof outputPdf.addPage>, pageData: PdfDocumentPage, notes: PdfOverflowNote[], offsetX: number) => {
-        const rotation = pageData.rotation ?? 0;
-        const displayRect = (rect: {x: number; y: number; width: number; height: number}) =>
-            rotation === 90 ? {x: pageData.width - rect.y - rect.height, y: rect.x, width: rect.height, height: rect.width}
-                : rotation === 180 ? {x: pageData.width - rect.x - rect.width, y: pageData.height - rect.y - rect.height, width: rect.width, height: rect.height}
-                    : rotation === 270 ? {x: rect.y, y: pageData.height - rect.x - rect.width, width: rect.height, height: rect.width} : rect;
-        const occupied = [...pageData.blocks, ...(pageData.preservedRegions ?? []), ...(pageData.layoutBoundaries ?? [])].map(displayRect);
-        const markers: Array<{x: number; y: number; width: number; height: number}> = [];
-        const intersects = (left: typeof markers[number], right: typeof markers[number]) =>
-            left.x < right.x + right.width + 2 && left.x + left.width + 2 > right.x && left.y < right.y + right.height + 2 && left.y + left.height + 2 > right.y;
-        for (const note of notes) {
-            const rect = displayRect(note);
-            const top = Math.max(4, Math.min(pageData.height - 18, rect.y));
-            // 批注入口放在页边空白，保持与段落相近；多个短块同高时分散图标，不遮表格数字或正文。
-            const candidates = [];
-            for (let step = 0; step <= Math.ceil(pageData.height / 18); step += 1) {
-                for (const direction of step ? [1, -1] : [1]) {
-                    const y = top + step * 18 * direction;
-                    if (y < 4 || y > pageData.height - 18) continue;
-                    candidates.push({x: pageData.width - 18, y, width: 14, height: 14}, {x: 4, y, width: 14, height: 14});
-                }
-            }
-            let marker = candidates.find(candidate => !occupied.some(other => intersects(candidate, other))
-                && !markers.some(other => intersects(candidate, other)));
-            const gutter = offsetX - pageData.width;
-            if (!marker && gutter > 2) marker = candidates.map(candidate => ({x: -gutter + 1, y: candidate.y, width: Math.min(14, gutter - 2), height: 14}))
-                .find(candidate => !markers.some(other => intersects(candidate, other)));
-            // 满幅单页没有留白时保留批注列表和段落处的点击区域，使用透明外观而非压住原图的图标。
-            const visible = Boolean(marker);
-            marker ??= {x: Math.max(0, Math.min(pageData.width - 14, rect.x)), y: top, width: 14, height: 14};
-            markers.push(marker);
-            const x = offsetX + marker.x, y = pageData.height - marker.y - marker.height;
-            // PDF.js 等阅读器在没有外观流时会把 /Text 的图标强制扩大到 22pt；明确 14pt 外观才真正守住留白边界。
-            const appearance = outputPdf.context.register(outputPdf.context.stream(visible
-                ? 'q 1 .78 .18 rg 1 1 12 12 re f .45 .3 .08 RG 1 w 1 1 12 12 re S 3 9 m 11 9 l S 3 6 m 11 6 l S 3 3 m 8 3 l S Q' : '',
-            {Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 14, 14], Resources: {}}));
-            target.node.addAnnot(outputPdf.context.register(outputPdf.context.obj({
-                Type: 'Annot', Subtype: 'Text', Rect: [x, y, x + marker.width, y + marker.height], Name: 'Comment', AP: {N: appearance},
-                Contents: PDFHexString.fromText(note.text), T: PDFHexString.fromText('FluentRead'),
-                C: [1, 0.78, 0.18], F: 0, Open: false,
-            })));
-        }
-    };
     // 导出进行中页面可能释放已解析的片段；找不到片段时按“没有原文”处理，不能让下载中断。
     const visibleTranslations = translations.map((translation, segmentIndex) =>
         hasDistinctTranslation(document.segments[segmentIndex]?.source ?? '', translation) ? translation : '');
@@ -162,8 +116,7 @@ export async function renderPdf(
         }
         return readingFont;
     };
-    // 光栅层已经承载真实字形；不可见层使用独立 ToUnicode 映射保全任何 Unicode，普通原版导出不必联网下载字体。
-    // 这个 CID 字体只能用于 Invisible 模式；可见全文续页仍使用经过字形校验的真实开放字体。
+    // 光栅层已经承载真实字形；不可见层使用独立 ToUnicode 映射保全任何 Unicode，普通光栅导出不必联网下载字体。
     type SelectableFont = {font: ReturnType<typeof outputPdf.context.register>; unicode: ReturnType<typeof outputPdf.context.register>; descendant: ReturnType<typeof outputPdf.context.register>;
         defaultWidth: number; characters: Map<string, number>; names: WeakMap<ReturnType<typeof outputPdf.addPage>, ReturnType<ReturnType<typeof outputPdf.addPage>['node']['newFontDictionary']>>};
     const selectableFonts = new Map<boolean, SelectableFont>();
@@ -243,7 +196,7 @@ export async function renderPdf(
             if (++processed % 32 === 0) {await yieldToBrowser(); options.signal?.throwIfAborted();}
         }
     };
-    // 按原页缓存已排序的源文本 run，避免一页拆分多张重排续页时重复排序与展平 blocks。
+    // 按原页缓存已排序的源文本 run，避免一页拆分多张重排页时重复排序与展平 blocks。
     type SourceRun = {segmentIndex: number; text: string; x: number; y: number; width: number; height: number; fontSize: number};
     const sourceRunsByPage = new WeakMap<PdfDocumentPage, SourceRun[]>();
     const getPageSourceRuns = (pageData: PdfDocumentPage): SourceRun[] => {
@@ -285,17 +238,13 @@ export async function renderPdf(
         }
         return projected;
     };
-    const addReadingReturnLink = (page: ReturnType<typeof outputPdf.addPage>, source: ReturnType<typeof outputPdf.addPage>, width: number) =>
-        page.node.addAnnot(outputPdf.context.register(outputPdf.context.obj({Type: 'Annot', Subtype: 'Link',
-            Rect: [42, 17, 42 + width, 31], Border: [0, 0, 0], Dest: [source.ref, PDFName.of('Fit')]})));
-    const appendRasterReadingPages = async (pageData: PdfDocumentPage, plan: PdfReadingPlan,
-        settings: {requireText?: boolean; footerLabel?: string; layoutPage?: ReturnType<typeof outputPdf.addPage>} = {}) => {
+    const appendRasterReadingPages = async (pageData: PdfDocumentPage, plan: PdfReadingPlan, requireText = false) => {
         let generatedPages = 0;
         for await (const rendered of options.pdfReadingRasterizer!({...pageData, sourceBytes: binary.bytes, translations: visibleTranslations,
-            signal: options.signal, plan, imageFormat: 'png', footerLabel: settings.footerLabel})) {
+            signal: options.signal, plan, imageFormat: 'png'})) {
             options.signal?.throwIfAborted();
             const text = [...(rendered.textItems ?? []), ...readingRegionText(pageData, rendered.items ?? [])];
-            if (settings.requireText) {
+            if (requireText) {
                 const reported = (rendered.textItems ?? []).filter(item => validRasterTextItem(item, rendered.width, rendered.height));
                 const missingText = rendered.items?.some(item => item.kind === 'text' && item.text.trim()
                     && !reported.some(value => value.text === item.text));
@@ -309,60 +258,14 @@ export async function renderPdf(
             }
             const image = await embedImage(rendered.bytes, rendered.format);
             const page = outputPdf.addPage([rendered.width, rendered.height]);
-            if (!settings.layoutPage) outline.readingPage(pageData, page, rendered.items?.filter(item => item.kind === 'text') ?? rendered.textItems ?? []);
-            if (settings.layoutPage) labelLayoutPage(`${pageData.pageNumber} · 译文续页 ${generatedPages + 1}`);
+            outline.readingPage(pageData, page, rendered.items?.filter(item => item.kind === 'text') ?? rendered.textItems ?? []);
             page.drawImage(image, {x: 0, y: 0, width: rendered.width, height: rendered.height});
             if (text.length) await drawSelectableLayout(page, {...pageData, rotation: 0, width: rendered.width, height: rendered.height, blocks: []}, text, 0);
-            if (settings.layoutPage) addReadingReturnLink(page, settings.layoutPage, rendered.width - 84);
             generatedPages += 1;
             await yieldToBrowser();
             options.signal?.throwIfAborted();
         }
-        if (settings.requireText && !generatedPages) throw new Error('PDF 光栅端口没有生成完整译文续页，已停止不完整导出');
-    };
-    const appendOverflowPages = async (pageData: PdfDocumentPage, notes: PdfOverflowNote[], layoutPage: ReturnType<typeof outputPdf.addPage>) => {
-        const entries: PdfReadingTextEntry[] = [];
-        const seen = new Set<number>();
-        for (const note of notes) {
-            if (seen.has(note.segmentIndex)) continue;
-            seen.add(note.segmentIndex);
-            const ordinal = pageData.blocks.findIndex(block => block.segmentIndex === note.segmentIndex) + 1;
-            const sourceRect = {x: note.x, y: note.y, width: note.width, height: note.height};
-            for (const [suffix, text, role] of [['heading', `第 ${pageData.pageNumber} 页 · 段落 ${ordinal || note.segmentIndex + 1} · 完整译文`, 'heading'],
-                ['body', note.text, 'paragraph']] as const) {
-                entries.push({kind: 'text', id: `overflow-${pageData.pageNumber}-${note.segmentIndex}-${suffix}`, pageNumber: pageData.pageNumber,
-                    segmentIndex: note.segmentIndex, role, source: '', text, translated: true, sourceRect});
-            }
-        }
-        const plan: PdfReadingPlan = {pageNumber: pageData.pageNumber, entries, hasTranslation: true};
-        let embedded: Awaited<ReturnType<typeof prepareReadingFont>>;
-        try {
-            embedded = await prepareReadingFont();
-            for (const entry of entries) await embedded.prepareText(entry.text);
-        } catch (error) {
-            options.signal?.throwIfAborted();
-            if (!options.pdfReadingRasterizer) throw error;
-            // 操作系统 Canvas 保持缺字的可见外观；逐页图像仍加 CID 文字层，不让 emoji 或字体离线丢掉整份下载。
-            await appendRasterReadingPages(pageData, plan, {requireText: true, layoutPage, footerLabel: `原文第 ${pageData.pageNumber} 页 · 译文续页`});
-            return;
-        }
-        const pages = paginatePdfReadingPlan(plan, (text, font) => embedded.measureText(text.replace(/\t/gu, ' '), font.size),
-            {compactLastPage: true});
-        for (const [index, rendered] of pages.entries()) {
-            options.signal?.throwIfAborted();
-            const page = outputPdf.addPage([rendered.width, rendered.height]);
-            labelLayoutPage(`${pageData.pageNumber} · 译文续页 ${index + 1}`);
-            // 此私有计划只含文字；分页器不为其产生区域或空行绘制项。
-            for (const item of rendered.items as Array<Extract<PdfReadingOutputPage['items'][number], {kind: 'text'}>>) embedded.drawText(page, item.text.replace(/\t/gu, ' '), {size: item.font.size,
-                x: item.x, y: rendered.height - item.y - embedded.font.heightAtSize(item.font.size, {descender: false}), color: rgb(0.094, 0.129, 0.184)});
-            const footer = `原文第 ${pageData.pageNumber} 页 · 译文续页 ${index + 1}/${pages.length}`;
-            await embedded.prepareText(footer);
-            embedded.drawText(page, footer, {size: 9, x: 42, y: 20, color: rgb(0.35, 0.4, 0.48)});
-            // 每张续页都可返回对应原版页；点击区域在正文之外，打印不覆盖任何段落。
-            addReadingReturnLink(page, layoutPage, embedded.measureText(footer, 9));
-            await yieldToBrowser();
-            options.signal?.throwIfAborted();
-        }
+        if (requireText && !generatedPages) throw new Error('PDF 光栅端口没有生成完整译文续页，已停止不完整导出');
     };
     for (const [index, pageData] of binary.pages.entries()) {
         options.signal?.throwIfAborted();
@@ -391,7 +294,7 @@ export async function renderPdf(
             imageFormat: 'jpeg' as const,
         };
         if (readingExport) {
-            // 双语下载保留原页内容流，后接固定字号的完整译文续页。
+            // 双语重排下载保留原页内容流，后接固定字号的完整译文阅读页。
             if (mode === 'bilingual') {
                 const page = outputPdf.addPage([pageData.width, pageData.height]);
                 if (source) drawFormXObject(page, source.ref, source.box, pageData);
@@ -405,7 +308,7 @@ export async function renderPdf(
                 } catch (error) {
                     options.signal?.throwIfAborted();
                     if (!options.pdfReadingRasterizer) throw error;
-                    await appendRasterReadingPages(pageData, plan, {requireText: true});
+                    await appendRasterReadingPages(pageData, plan, true);
                     options.onPdfProgress?.({phase: 'rendering', completedPages: index + 1, totalPages});
                     await yieldToBrowser();
                     continue;
@@ -474,10 +377,6 @@ export async function renderPdf(
             if (vector.ok && vector.page) {
                 outline.layoutPage(pageData, vector.page, offsetX);
                 labelLayoutPage(String(pageData.pageNumber));
-                if (vector.overflowNotes.length) {
-                    addOverflowNotes(vector.page, pageData, vector.overflowNotes, offsetX);
-                    await appendOverflowPages(pageData, vector.overflowNotes, vector.page);
-                }
                 options.onPdfProgress?.({phase: 'rendering', completedPages: index + 1, totalPages});
                 await yieldToBrowser();
                 continue;
@@ -494,10 +393,8 @@ export async function renderPdf(
         labelLayoutPage(String(pageData.pageNumber));
         if (source && mode === 'bilingual') drawFormXObject(page, source.ref, source.box, pageData);
         page.drawImage(image, {x: offsetX, y: 0, width: pageData.width, height: pageData.height});
-        if ('overflowNotes' in encoded && encoded.overflowNotes?.length) addOverflowNotes(page, pageData, encoded.overflowNotes, offsetX);
         if ('textItems' in encoded && encoded.textItems) {
             await drawSelectableLayout(page, pageData, encoded.textItems, offsetX);
-            if (encoded.overflowNotes?.length) await appendOverflowPages(pageData, encoded.overflowNotes, page);
         }
         options.onPdfProgress?.({phase: 'rendering', completedPages: index + 1, totalPages});
         await yieldToBrowser();

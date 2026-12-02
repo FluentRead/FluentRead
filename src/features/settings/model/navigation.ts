@@ -207,7 +207,7 @@ export const navigationGroups = [
         id: 'settings-advanced', icon: '◇', label: '高级与隐私', description: '隐私防护、请求策略与缓存', group: '系统与数据',
         heading: '高级与隐私', summary: '管理翻译隐私脱敏、请求并发限流重试与本地缓存',
         kicker: '系统与数据', title: '高级与隐私', detail: '调整隐私防护、缓存、并发、限流和重试；不确定时建议保留默认值',
-        searchDescription: '隐私防护、脱敏、敏感信息、缓存、缓存容量、存储大小、缓存条数、缓存上限、缓存阈值、清空缓存、清除缓存、LRU、并发、限流、重试、超时、timeout、性能、资源占用、智能分级路由、复杂度、分级路由',
+        searchDescription: '隐私防护、脱敏、敏感信息、缓存、缓存容量、存储大小、缓存条数、缓存上限、缓存阈值、清空缓存、清除缓存、LRU、并发、限流、重试、超时、timeout、性能、资源占用',
       },
       {
         id: 'settings-data', icon: '⇅', label: '备份与恢复', description: '导出备份、云同步与历史', group: '系统与数据',

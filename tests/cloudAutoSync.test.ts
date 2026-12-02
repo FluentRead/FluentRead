@@ -93,6 +93,19 @@ describe('Optional Scheduled Auto-Sync', () => {
         expect(await f.autoSync.runScheduled()).toMatchObject({enabled: false, state: 'idle'});
         expect(f.ports.prepare).not.toHaveBeenCalled();
 
+        // Legacy persisted state with includeVocabulary: true and includeVocabularyContext: false upgrades to include context
+        f.store.set(CLOUD_AUTO_SYNC_STATE_KEY, {
+            enabled: true,
+            intervalMinutes: 60,
+            includeSensitive: false,
+            learningScope: {includeVocabulary: true, includeVocabularyContext: false, includePersonalCorrections: true, includeReadingMaterials: true},
+            state: 'idle',
+        });
+        expect(await f.autoSync.status()).toMatchObject({
+            enabled: true,
+            learningScope: {includeVocabulary: true, includeVocabularyContext: true, includePersonalCorrections: true, includeReadingMaterials: true},
+        });
+
         // Corrupt persisted state falls back safely
         f.store.set(CLOUD_AUTO_SYNC_STATE_KEY, {enabled: 'yes', intervalMinutes: 999, state: 'weird', learningScope: 'bad'});
         expect(await f.autoSync.status()).toMatchObject({enabled: false, intervalMinutes: 60, state: 'idle'});
@@ -105,7 +118,7 @@ describe('Optional Scheduled Auto-Sync', () => {
 
         // Enable -> creates alarm; install keeps existing alarm; disable -> clears alarm
         const enabled = await f.autoSync.configure({enabled: true, intervalMinutes: 30, includeSensitive: false, learningScope: {includeVocabulary: true}});
-        expect(enabled).toMatchObject({enabled: true, intervalMinutes: 30, learningScope: {includeVocabulary: true}});
+        expect(enabled).toMatchObject({enabled: true, intervalMinutes: 30, learningScope: {includeVocabulary: true, includeVocabularyContext: true}});
         expect(f.alarms.create).toHaveBeenCalledWith(CLOUD_AUTO_SYNC_ALARM, {delayInMinutes: 30, periodInMinutes: 30});
 
         await f.autoSync.install();

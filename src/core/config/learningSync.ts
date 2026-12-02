@@ -281,7 +281,7 @@ export function normalizeLearningSyncScope(input?: unknown): LearningSyncScope {
     const includeVocabulary = boolField('includeVocabulary');
     return {
         includeVocabulary,
-        includeVocabularyContext: includeVocabulary && boolField('includeVocabularyContext'),
+        includeVocabularyContext: includeVocabulary && (input.includeVocabularyContext === undefined ? true : boolField('includeVocabularyContext')),
         includePersonalCorrections: boolField('includePersonalCorrections'),
         includeReadingMaterials: boolField('includeReadingMaterials'),
     };

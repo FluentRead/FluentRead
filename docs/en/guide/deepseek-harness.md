@@ -39,7 +39,7 @@ Configure voices and playback speed (`0.5×–2.0×` with presets) under selecti
 
 | Speech source | Details |
 | --- | --- |
-| **Multi-source online TTS (auto-fallback)** | Supports **Edge Neural** (free natural voices), **Youdao** (fast word & phrase audio), **Google TTS** (broadest language coverage fallback), and **OpenAI / compatible TTS** (reuses configured key/proxy; supports `gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`) |
+| **Multi-source online TTS (auto-fallback)** | Supports **Edge Neural** (free natural voices), **Youdao** (fast word & phrase audio), **Google TTS** (broadest language coverage fallback), and **OpenAI / compatible TTS** (reuses configured key/proxy; defaults to OpenAI Realtime API with `gpt-realtime-2.1-mini` / `gpt-realtime-2.1`, and also supports compatible or self-hosted `/v1/audio/speech` and custom model IDs) |
 | **On-device local speech (Local only)** | Downloads local voice models to your browser; **Local only** never falls back to online sources |
 | **Browser system speech** | Uses OS-provided voices (5-second seek is unavailable for system speech) |
 

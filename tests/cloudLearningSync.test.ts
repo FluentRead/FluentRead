@@ -187,6 +187,18 @@ describe('Learning Sync Core Domain & Deterministic Merge', () => {
             includePersonalCorrections: false,
             includeReadingMaterials: false,
         });
+        expect(normalizeLearningSyncScope({includeVocabulary: true})).toEqual({
+            includeVocabulary: true,
+            includeVocabularyContext: true,
+            includePersonalCorrections: false,
+            includeReadingMaterials: false,
+        });
+        expect(normalizeLearningSyncScope({includeVocabulary: true, includeVocabularyContext: false})).toEqual({
+            includeVocabulary: true,
+            includeVocabularyContext: false,
+            includePersonalCorrections: false,
+            includeReadingMaterials: false,
+        });
         expect(normalizeLearningSyncScope({includeVocabulary: true, includeVocabularyContext: true, includePersonalCorrections: true, includeReadingMaterials: true})).toEqual({
             includeVocabulary: true,
             includeVocabularyContext: true,

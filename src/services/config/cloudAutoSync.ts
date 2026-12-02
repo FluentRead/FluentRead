@@ -84,13 +84,18 @@ function defaultStatus(): CloudAutoSyncStatus {
     };
 }
 
+function alignLearningSyncScope(input: unknown): LearningSyncScope {
+    const normalized = normalizeLearningSyncScope(input);
+    return {...normalized, includeVocabularyContext: normalized.includeVocabulary};
+}
+
 function readStoredStatus(raw: unknown): CloudAutoSyncStatus {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultStatus();
     const record = raw as Partial<CloudAutoSyncStatus>;
     const validStates: readonly CloudAutoSyncRunState[] = ['idle', 'synced', 'conflict', 'passphrase-locked', 'offline', 'error'];
     const state = validStates.includes(record.state as CloudAutoSyncRunState) ? record.state as CloudAutoSyncRunState : 'idle';
     let learningScope = {...DEFAULT_LEARNING_SYNC_SCOPE};
-    try {learningScope = normalizeLearningSyncScope(record.learningScope);} catch {learningScope = {...DEFAULT_LEARNING_SYNC_SCOPE};}
+    try {learningScope = alignLearningSyncScope(record.learningScope);} catch {learningScope = {...DEFAULT_LEARNING_SYNC_SCOPE};}
     return {
         enabled: record.enabled === true,
         intervalMinutes: isValidAutoSyncInterval(record.intervalMinutes) ? record.intervalMinutes : 60,
@@ -150,7 +155,7 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
         }
         const current = await load();
         const learningScope = patch.learningScope !== undefined
-            ? normalizeLearningSyncScope({...current.learningScope, ...patch.learningScope})
+            ? alignLearningSyncScope({...current.learningScope, ...patch.learningScope})
             : current.learningScope;
         const enabled = patch.enabled ?? current.enabled;
         const intervalMinutes = patch.intervalMinutes ?? current.intervalMinutes;

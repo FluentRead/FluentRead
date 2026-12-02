@@ -309,17 +309,17 @@ describe('RemoteConfigSync upgraded E2EE, learning sync, and auto-sync UI & clie
             'cloud-include-sensitive',
         ]);
 
-        // Merged learning toggle defaults OFF; enabling reveals vocabulary context sub-toggle and enables all 3 categories
+        // Merged learning toggle defaults OFF; enabling includes all 3 categories plus vocabulary contexts with no separate context sub-toggle
         expect(host.querySelector('[data-testid="cloud-include-vocabulary-context"]')).toBeNull();
         await click(host, '[data-testid="cloud-include-learning"]');
-        expect(host.querySelector('[data-testid="cloud-include-vocabulary-context"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-include-vocabulary-context"]')).toBeNull();
 
-        // Sync now sends all 3 learning categories enabled and shows per-category diff + E2EE upgrade banner in preview dialog
+        // Sync now sends all 3 learning categories plus vocabulary contexts enabled and shows per-category diff + E2EE upgrade banner in preview dialog
         await click(host, '[data-testid="webdav-sync-now"]');
         expect(client.prepare).toHaveBeenCalledWith(false, expect.objectContaining({
             learningScope: {
                 includeVocabulary: true,
-                includeVocabularyContext: false,
+                includeVocabularyContext: true,
                 includePersonalCorrections: true,
                 includeReadingMaterials: true,
             },
@@ -330,10 +330,35 @@ describe('RemoteConfigSync upgraded E2EE, learning sync, and auto-sync UI & clie
         await click(host, '[data-testid="webdav-confirm"]');
         expect(client.commit).toHaveBeenCalledWith('preview-upgrade-1', 'merge', {}, {keyMode: 'app'});
 
-        // Turning merged learning toggle off also clears vocabulary context sub-toggle
-        await click(host, '[data-testid="cloud-include-vocabulary-context"]');
+        // Turning merged learning toggle off clears all learning flags including vocabulary context
         await click(host, '[data-testid="cloud-include-learning"]');
-        expect(host.querySelector('[data-testid="cloud-include-vocabulary-context"]')).toBeNull();
+        expect(JSON.parse(storage.get('fluentread-cloud-backup-learning-scope')!)).toEqual({
+            includeVocabulary: false,
+            includeVocabularyContext: false,
+            includePersonalCorrections: false,
+            includeReadingMaterials: false,
+        });
+
+        // Legacy saved learning preference with includeVocabularyContext: false automatically enables context when learning is on
+        storage.set('fluentread-cloud-backup-learning-scope', JSON.stringify({
+            includeVocabulary: true,
+            includeVocabularyContext: false,
+            includePersonalCorrections: true,
+            includeReadingMaterials: true,
+        }));
+        const upgradedClient = fullClient();
+        const upgradedHost = await mountRemote(upgradedClient);
+        await click(upgradedHost, '[data-testid="webdav-sync-now"]');
+        expect(upgradedClient.prepare).toHaveBeenCalledWith(false, expect.objectContaining({
+            learningScope: {
+                includeVocabulary: true,
+                includeVocabularyContext: true,
+                includePersonalCorrections: true,
+                includeReadingMaterials: true,
+            },
+        }));
+        await click(upgradedHost, '[data-testid="webdav-confirm"]');
+        storage.delete('fluentread-cloud-backup-learning-scope');
 
         // WebDAV auto-sync toggle, segmented interval change, and manual safe merge trigger
         await click(host, '[data-testid="cloud-auto-sync-enabled"]');

@@ -299,7 +299,7 @@ function toggleGroup(index: number): void {
 }
 const extensionOnlyPanelAvailable = import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser !== 'userscript'
 const contextMenuAvailable = browserCapabilities.browser !== 'thunderbird'
-const isAvailableSettingsEntry = (entry: {id: string}) => ((entry.id !== 'information-highlight' && entry.id !== 'edge-ai') || extensionOnlyPanelAvailable)
+const isAvailableSettingsEntry = (entry: {id: string}) => ((entry.id !== 'information-highlight' && entry.id !== 'edge-ai' && entry.id !== 'scenario-presets') || extensionOnlyPanelAvailable)
   && (entry.id !== 'context-menu' || contextMenuAvailable)
 function resolveAvailablePanel(sectionId: string, panelOrTargetId?: string): string {
   const panel = resolveSettingsPanel(sectionId, panelOrTargetId)

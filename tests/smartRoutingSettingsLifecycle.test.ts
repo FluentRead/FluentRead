@@ -133,8 +133,11 @@ async function mountSettings(overrides: Partial<Config> = {}): Promise<void> {
 }
 
 describe('SmartRoutingSettings Vue lifecycle and live preview', () => {
-    it('stays compact when disabled, expands controls on opt-in, filters composite services, and updates config + live preview', async () => {
+    it('stays collapsed and compact when disabled, expands controls on opt-in, filters composite services, and updates config + live preview', async () => {
         await mountSettings();
+        const disclosure = root.querySelector('[data-testid="smart-routing-settings"]')!;
+        expect(disclosure.tagName).toBe('DETAILS');
+        expect(disclosure.hasAttribute('open')).toBe(false);
         expect(root.querySelector('[data-testid="smart-routing-thinking-matrix"]')).toBeNull();
 
         // Enable smart routing

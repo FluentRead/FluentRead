@@ -1,16 +1,20 @@
 <!--
  * @file src/features/settings/ui/services/SmartRoutingSettings.vue
- * 文件职责：在翻译服务设置中提供智能分级路由（Smart Tiered Routing）的配置界面与实时文本分级预览。
- * 主要内容：提供显式启停开关、仅思考/分级服务/混合三态策略分段切换、快速档与深度档非组合服务选择器及禁用/未配置一键重置回主服务提示、三档 Thinking Effort 矩阵与目标模型能力实时收敛徽章、失败回退主服务开关、折叠式字符阈值调优（含区间摘要、20 字符间隔夹紧提示与默认阈值一键复位），以及带三档一键示例、清空按钮、局部信号筹码与 250ms 防抖无障碍播报的实时复杂度与路由预览。
+ * 文件职责：在高级与隐私的请求策略分区中以默认折叠容器提供智能分级路由（Smart Tiered Routing）的配置界面与实时文本分级预览。
+ * 主要内容：未启用时默认折叠收起、摘要展示当前开关/策略状态；展开后提供显式启停开关、仅思考/分级服务/混合三态策略分段切换、快速档与深度档非组合服务选择器及禁用/未配置一键重置回主服务提示、三档 Thinking Effort 矩阵与目标模型能力实时收敛徽章、失败回退主服务开关、折叠式字符阈值调优（含区间摘要、20 字符间隔夹紧提示与默认阈值一键复位），以及带三档一键示例、清空按钮、局部信号筹码与 250ms 防抖无障碍播报的实时复杂度与路由预览。
  * 模块边界：本组件属于设置 UI 编排层，复用 core/config/smartRouting 与 services/translation/smartRouting 纯决策规则，仅消费 tokens.css 语义变量和 smartRouting 模块化多语言文案，不发起网络请求也不直接写浏览器存储。
  -->
 <template>
-  <SettingsGroup
+  <SettingsDisclosure
     id="smart-routing-settings"
     data-testid="smart-routing-settings"
+    class="smart-routing-disclosure"
     :title="t('smartRouting.title')"
     :description="t('smartRouting.description')"
+    :status="disclosureStatus"
+    :default-open="routing.enabled"
   >
+    <SettingsGroup>
     <SettingsItem
       :label="t('smartRouting.enabled')"
       :description="t('smartRouting.enabledDescription')"
@@ -263,7 +267,8 @@
         </span>
       </div>
     </template>
-  </SettingsGroup>
+    </SettingsGroup>
+  </SettingsDisclosure>
 </template>
 
 <script setup lang="ts">
@@ -293,6 +298,7 @@ import {createTranslationProviderConfigSnapshot} from '@/src/services/translatio
 import {clampTierThinkingForModel, resolveSmartRoutingPlan} from '@/src/services/translation/smartRouting';
 import {useUiI18n} from '@/src/ui/i18n';
 import SegmentedControl from '../components/SegmentedControl.vue';
+import SettingsDisclosure from '../components/SettingsDisclosure.vue';
 import SettingsGroup from '../components/SettingsGroup.vue';
 import SettingsItem from '../components/SettingsItem.vue';
 import SettingsNumberInput from '../components/SettingsNumberInput.vue';
@@ -335,6 +341,12 @@ const announcedPreview = ref('');
 let announceTimer: ReturnType<typeof setTimeout> | null = null;
 
 const routing = computed<SmartRoutingPreferences>(() => normalizeSmartRoutingPreferences(props.config.smartRouting));
+
+const disclosureStatus = computed(() =>
+  routing.value.enabled
+    ? t(`smartRouting.mode.${routing.value.mode}`)
+    : t('featureEnable.off'),
+);
 
 const thresholdsModified = computed(() =>
   routing.value.simpleMaxChars !== DEFAULT_SMART_ROUTING_SIMPLE_MAX_CHARS

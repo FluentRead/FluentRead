@@ -342,8 +342,11 @@ describe('expanded selection TTS config normalization and boundary tokens reuse'
         expect(normalizeSelectionTtsOnlineSources([])).toEqual(DEFAULT_SELECTION_TTS_ONLINE_SOURCES);
         expect(normalizeSelectionTtsOnlineSources(['openai', 'edge', 'edge', 'bad', 123])).toEqual(['openai', 'edge']);
 
-        expect(normalizeSelectionTtsOpenAiModel('tts-1-hd')).toBe('tts-1-hd');
-        expect(normalizeSelectionTtsOpenAiModel('invalid')).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+        expect(normalizeSelectionTtsOpenAiModel('invalid')).toBe('invalid');
+        expect(normalizeSelectionTtsOpenAiModel('Qwen3-TTS:12Hz-0.6B')).toBe('Qwen3-TTS:12Hz-0.6B');
+        expect(normalizeSelectionTtsOpenAiModel('has space')).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+        expect(normalizeSelectionTtsOpenAiModel('x'.repeat(129))).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
+        expect(normalizeSelectionTtsOpenAiModel(undefined)).toBe(DEFAULT_SELECTION_TTS_OPENAI_MODEL);
         expect(normalizeSelectionTtsOpenAiVoice('nova')).toBe('nova');
         expect(normalizeSelectionTtsOpenAiVoice('invalid')).toBe(DEFAULT_SELECTION_TTS_OPENAI_VOICE);
 

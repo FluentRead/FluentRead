@@ -629,7 +629,8 @@
       "tests/reencounterInlineSrs.test.ts",
       "tests/vocabularyExporters.test.ts",
       "tests/hotPathPerformance.test.ts",
-      "tests/freePublicWebProviders.test.ts"
+      "tests/freePublicWebProviders.test.ts",
+      "tests/openAiRealtimeTts.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

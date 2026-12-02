@@ -69,6 +69,8 @@ function audioBytes(bytes = [1, 2, 3, 4], contentType = 'audio/mpeg'): Response 
         headers: {'content-type': contentType},
     });
 }
+/** 非官方的兼容端点：仍按 /v1/audio/speech 协议合成。 */
+const COMPAT_OPENAI_TTS_BASE = 'https://proxy.example.com/v1';
 
 afterEach(() => {
     setRuntimeFetch(undefined);
@@ -365,24 +367,24 @@ describe('Youdao, Google and OpenAI TTS multi-source adapters', () => {
             response_format: 'mp3',
         });
 
-        // Remote with key sends Authorization Bearer.
-        await synthesizeOpenAiTts('Cloud', {apiKey: 'sk-test'});
+        // Remote compatible endpoint with key sends Authorization Bearer; the official endpoint is covered in openAiRealtimeTts.test.ts.
+        await synthesizeOpenAiTts('Cloud', {apiKey: 'sk-test', baseUrl: COMPAT_OPENAI_TTS_BASE});
         expect((requests[1]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer sk-test');
 
         setRuntimeFetch(async () => new Response('err', {status: 401}));
-        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-bad'})).rejects.toMatchObject({statusCode: 401});
+        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-bad', baseUrl: COMPAT_OPENAI_TTS_BASE})).rejects.toMatchObject({statusCode: 401});
 
         setRuntimeFetch(async () => new Response('{}', {status: 200, headers: {'content-type': 'application/json'}}));
-        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok'})).rejects.toThrow('non-audio');
+        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', baseUrl: COMPAT_OPENAI_TTS_BASE})).rejects.toThrow('non-audio');
 
         setRuntimeFetch(async () => new Response(new Uint8Array(0), {status: 200, headers: {'content-type': 'audio/mpeg'}}));
-        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok'})).rejects.toThrow('empty');
+        await expect(synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', baseUrl: COMPAT_OPENAI_TTS_BASE})).rejects.toThrow('empty');
 
         vi.useFakeTimers();
         setRuntimeFetch((_url, init) => new Promise((_resolve, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), {once: true});
         }));
-        const timedOut = synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', timeoutMs: 50});
+        const timedOut = synthesizeOpenAiTts('Cloud', {apiKey: 'sk-ok', baseUrl: COMPAT_OPENAI_TTS_BASE, timeoutMs: 50});
         const expectedTimeout = expect(timedOut).rejects.toMatchObject({name: 'TimeoutError'});
         await vi.advanceTimersByTimeAsync(60);
         await expectedTimeout;
@@ -715,14 +717,15 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
         expect(splitTtsTextByChars('😀😀', 1, 4, () => new Error('too long'))).toEqual(['😀', '😀']);
         expect(normalizeGoogleTtsLanguage('')).toBe('en');
         expect(normalizeGoogleTtsLanguage('---')).toBe('en');
+        // 兼容端点仍走 /v1/audio/speech；官方端点的 Realtime 路径见 tests/openAiRealtimeTts.test.ts。
         setRuntimeFetch(async () => new Response('{"error":"bad"}', {status: 200, headers: {'content-type': 'application/octet-stream'}}));
-        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test'})).rejects.toThrow('non-audio');
+        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test', baseUrl: COMPAT_OPENAI_TTS_BASE})).rejects.toThrow('non-audio');
         const abortOpenAi = new AbortController();
         setRuntimeFetch((_url, init) => new Promise((_resolve, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), {once: true});
             abortOpenAi.abort();
         }));
-        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test'}, abortOpenAi.signal)).rejects.toMatchObject({name: 'AbortError'});
+        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test', baseUrl: COMPAT_OPENAI_TTS_BASE}, abortOpenAi.signal)).rejects.toMatchObject({name: 'AbortError'});
         // OpenAI with missing content-type header still succeeds for valid binary audio.
         setRuntimeFetch(async () => ({
             ok: true,
@@ -730,7 +733,7 @@ describe('Multi-source orchestrator, audio cache, pause/resume/rate controls and
             headers: new Headers(),
             arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
         } as unknown as Response));
-        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test'})).resolves.toMatchObject({source: 'openai'});
+        await expect(synthesizeOpenAiTts('hi', {apiKey: 'sk-test', baseUrl: COMPAT_OPENAI_TTS_BASE})).resolves.toMatchObject({source: 'openai'});
         // Google & Youdao concurrent multi-chunk failures exercise hasError=true on 2nd worker.
         setRuntimeFetch(async () => new Response('err', {status: 500}));
         await expect(synthesizeGoogleTts(`${'sentence '.repeat(25)}end.`, 'en', undefined, {concurrency: 2})).rejects.toMatchObject({statusCode: 500});

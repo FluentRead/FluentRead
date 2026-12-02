@@ -31,6 +31,8 @@ import {
     type DocumentDownload,
     type DocumentFileLike,
     type ParseDocumentFileOptions,
+    type PdfBlockColorSample,
+    type PdfBlockColorSampler,
     type PdfExportProgress,
     type PdfOverflowNote,
     type PdfPageRasterizer,
@@ -91,6 +93,8 @@ export {
     type DocumentDownload,
     type DocumentFileLike,
     type ParseDocumentFileOptions,
+    type PdfBlockColorSample,
+    type PdfBlockColorSampler,
     type PdfExportProgress,
     type PdfOverflowNote,
     type PdfPageRasterizer,
@@ -179,7 +183,7 @@ export async function createDocumentDownload(
     let data: string | Uint8Array;
     if (document.format === 'pdf') {
         if (document.binary?.kind !== 'pdf') throw new Error('PDF 文档状态无效，请重新打开文件');
-        if (!options.pdfPageRasterizer && !options.pdfReadingRasterizer && !options.pdfReadingRenderer) {
+        if (!options.pdfVectorLayout && !options.pdfPageRasterizer && !options.pdfReadingRasterizer && !options.pdfReadingRenderer) {
             throw new Error('当前环境未提供 PDF 页面渲染器，请在浏览器扩展中下载');
         }
         data = await renderPdf(document, resolved, mode, options);

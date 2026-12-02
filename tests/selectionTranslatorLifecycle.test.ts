@@ -4707,6 +4707,33 @@ describe('selection translation authentication copy and request ownership', () =
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 
+    it('shows the original with an explanatory notice when the service returns the selection unchanged', async () => {
+        const fixture = mountSelection();
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const text = 'Kubernetes Operator';
+        const request = begin(fixture, text);
+        fixture.translateText.mockRejectedValueOnce(new translationErrors.TranslationRequestError(
+            translationErrors.serializeTranslationError({
+                message: '翻译服务连续返回未翻译的原文，请尝试切换服务；使用 AI 时也可调整提示词',
+                code: 'UNTRANSLATED_RESPONSE',
+            }),
+        ));
+
+        await fixture.state.requestTranslation(request);
+
+        expect(fixture.translateText).toHaveBeenCalledOnce();
+        // 夹具里的 t 返回键名；八语言文案由 i18n 目录用例校验。
+        expect(fixture.state.error).toBe('selection.untranslatedNotice');
+        expect(fixture.state.translationResult).toBe(text);
+        expect(fixture.state.translationParts).toEqual([{kind: 'text', text}]);
+        expect(fixture.state.translationAnswer).toMatchObject({answer: text});
+        expect(fixture.state.activeContentRequest).toEqual(request);
+        expect(fixture.state.translationAbortController).toBeNull();
+        expect(fixture.state.isLoading).toBe(false);
+        expect(logged).toHaveBeenCalledWith('Selection translation error:', expect.anything());
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
     it('ignores a late authentication failure while a replacement selection is still loading', async () => {
         const fixture = mountSelection();
         const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);

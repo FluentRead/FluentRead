@@ -1271,6 +1271,7 @@ export default defineConfig({
                 'src/core/i18n/messages/popupSponsor.ts',
                 'src/providers/translation/free-public-web.ts',
                 'src/core/config/promptFingerprint.ts',
+                'src/core/i18n/messages/selectionCard.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

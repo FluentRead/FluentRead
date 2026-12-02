@@ -15,6 +15,7 @@ Select any word or sentence on a webpage to translate, look up dictionary defini
 - **Move & resize freely:** Drag the header or blank margins around text to move the card (dragging across text still copies normally); drag edges to resize. Long content scrolls inside, and the next selection resets to default size near the new selection.
 - **Save & share:** Click the top-right buttons to save to [Learning Center](/en/guide/vocabulary-book) or create a [Bilingual share card](/en/guide/share-cards).
 - **“Invalid key or permission”:** Click **Configure service** in the card, check credentials under **General → Service assignments → Selection translation → Configure connection**, then return and retry manually.
+- **“The translation matches the original”:** When the selection needs no translation (names, code, or already in the target language) or the service returns it unchanged, the card shows the original with this note instead of a generic failure. Click **Retry** or switch the translation service from the card toolbar.
 
 ## On-demand AI explanations
 

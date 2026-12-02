@@ -41,6 +41,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
+import {selectionCardMessages} from './selectionCard';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {popupSponsorMessages} from './popupSponsor';
@@ -57,6 +58,7 @@ export const ruRUMessages = {
     "toolbar.openPopup": "Открыть быструю панель",
     ...toolbarActionMessages['ru-RU'],
     ...inputWritingMessages['ru-RU'],
+    ...selectionCardMessages['ru-RU'],
     ...translationLoadingStylesMessages['ru-RU'],
     ...documentLandingMessages['ru-RU'],
     ...popupSponsorMessages['ru-RU'],

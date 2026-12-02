@@ -37,6 +37,7 @@ import {task7ChineseMessages} from './task7Features';
 import {scenarioPresetsChineseMessages} from './scenarioPresets';
 import {toolbarActionChineseMessages} from './toolbarAction';
 import {inputWritingChineseMessages} from './inputWriting';
+import {selectionCardChineseMessages} from './selectionCard';
 import {translationLoadingStylesChineseMessages} from './translationLoadingStyles';
 import {documentLandingChineseMessages} from './documentLanding';
 import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
@@ -53,6 +54,7 @@ export const zhCNMessages = {
     "toolbar.openPopup": "打开快捷面板",
     ...toolbarActionChineseMessages,
     ...inputWritingChineseMessages,
+    ...selectionCardChineseMessages,
     ...translationLoadingStylesChineseMessages,
     ...documentLandingChineseMessages,
     ...interfaceSkinRandomChineseMessages,

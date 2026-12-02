@@ -433,7 +433,7 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
         return reactiveProps;
     }
 
-    it('卡片直接可见，支持单卡一键应用、已满足徽章、多选组合预览、通过 applyPatch 提交及清空重选', async () => {
+    it('默认折叠在 SettingsDisclosure 中并展示已启用计数，展开清单支持单点应用、静默已启用状态与一键撤销', async () => {
         const config = Vue.reactive(new Config());
         config.display = 0;
         config.glossaryEnabled = false;
@@ -449,14 +449,20 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
         });
 
         const reactiveProps = await mountComponent({config, applyPatch});
-        // 直接可见，无需先点展开按钮
+        const disclosure = document.querySelector('[data-testid="scenario-presets-settings"]')!;
+        expect(disclosure.tagName).toBe('DETAILS');
+        expect(disclosure.hasAttribute('open')).toBe(false);
         expect(document.querySelector('[data-testid="scenario-presets-panel"]')).not.toBeNull();
-        expect(document.querySelectorAll('.scenario-preset-card')).toHaveLength(5);
+        expect(document.querySelectorAll('.scenario-preset-row')).toHaveLength(5);
         expect(document.querySelectorAll('.scenario-preset-icon svg')).toHaveLength(5);
+        // 去掉冗余的组合选择与预览区
+        expect(document.querySelector('[data-scenario-select]')).toBeNull();
+        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).toBeNull();
 
-        // 单卡一键应用：漫画场景
-        const mangaCard = document.querySelector('[data-scenario-id="manga"]')!;
-        expect(mangaCard.getAttribute('data-satisfied')).toBe('false');
+        // 单点应用：漫画场景
+        const mangaRow = document.querySelector('[data-scenario-id="manga"]')!;
+        expect(mangaRow.getAttribute('data-satisfied')).toBe('false');
+        expect(mangaRow.querySelector('[data-testid="scenario-preset-active-badge"]')).toBeNull();
         await events.get(document.querySelector('[data-scenario-apply="manga"]')!)?.onClick();
         await settle();
         expect(applyPatch).toHaveBeenCalledTimes(1);
@@ -467,19 +473,12 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
             disableFloatingBall: false,
         });
         expect(elMessageSuccess).toHaveBeenCalledTimes(1);
-        expect(mangaCard.getAttribute('data-satisfied')).toBe('true');
-        expect(mangaCard.querySelector('[data-testid="scenario-preset-active-badge"]')).not.toBeNull();
+        expect(mangaRow.getAttribute('data-satisfied')).toBe('true');
+        // 已启用场景只展示单处静默状态，不再渲染重复应用按钮
+        expect(mangaRow.querySelector('[data-testid="scenario-preset-active-badge"]')).not.toBeNull();
+        expect(mangaRow.querySelector('[data-scenario-apply="manga"]')).toBeNull();
 
-        // 再次点击已满足卡片的一键应用 -> 按钮展示满足态图标并提示 alreadySatisfied，不重复调用 applyPatch
-        const satisfiedMangaBtn = document.querySelector('[data-scenario-apply="manga"]')!;
-        expect(satisfiedMangaBtn.className).toContain('is-satisfied');
-        expect(satisfiedMangaBtn.querySelector('svg')).not.toBeNull();
-        await events.get(satisfiedMangaBtn)?.onClick();
-        await settle();
-        expect(applyPatch).toHaveBeenCalledTimes(1);
-        expect(elMessageInfo).toHaveBeenCalledTimes(1);
-
-        // 单卡应用后出现内联撤销条，一键撤销恢复上次配置原值
+        // 应用后出现内联撤销条，一键撤销恢复上次配置原值并恢复应用按钮
         expect(document.querySelector('[data-testid="scenario-presets-undo"]')).not.toBeNull();
         await events.get(document.querySelector('[data-testid="scenario-presets-undo-btn"]')!)?.onClick();
         await settle();
@@ -489,24 +488,11 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
         expect(config.imageTranslationMangaEnabled).toBe(false);
         expect(config.disableFloatingBall).toBe(true);
         expect(document.querySelector('[data-testid="scenario-presets-undo"]')).toBeNull();
+        expect(mangaRow.querySelector('[data-scenario-apply="manga"]')).not.toBeNull();
         expect(elMessageInfo).toHaveBeenCalledWith('scenarioPresets.settings.undone');
 
-        // 多选组合：学术 + 技术文档，然后取消技术文档并提交；提交成功后自动清空选中并隐藏预览
-        const academicSelect = document.querySelector('[data-scenario-select="academic"]')!;
-        const developerSelect = document.querySelector('[data-scenario-select="developer"]')!;
-        events.get(academicSelect)?.onClick();
-        events.get(developerSelect)?.onClick();
-        await settle();
-        expect(academicSelect.getAttribute('aria-pressed')).toBe('true');
-        expect(developerSelect.getAttribute('aria-pressed')).toBe('true');
-        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).not.toBeNull();
-
-        events.get(developerSelect)?.onClick();
-        await settle();
-        expect(developerSelect.getAttribute('aria-pressed')).toBe('false');
-
-        const applyBtn = document.querySelector('[data-testid="scenario-presets-apply"]')!;
-        await events.get(applyBtn)?.onClick();
+        // 连续单点应用学术场景并关闭撤销提示条
+        await events.get(document.querySelector('[data-scenario-apply="academic"]')!)?.onClick();
         await settle();
         expect(applyPatch).toHaveBeenCalledTimes(3);
         expect(appliedPatches[2]).toMatchObject({
@@ -515,28 +501,17 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
             bilingualSentenceHighlightEnabled: true,
         });
         expect(elMessageSuccess).toHaveBeenCalledTimes(2);
-        expect(academicSelect.getAttribute('aria-pressed')).toBe('false');
-        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).toBeNull();
         expect(document.querySelector('[data-testid="scenario-presets-undo"]')).not.toBeNull();
 
-        // 关闭撤销提示条
         events.get(document.querySelector('[data-testid="scenario-presets-undo-dismiss"]')!)?.onClick();
         await settle();
         expect(document.querySelector('[data-testid="scenario-presets-undo"]')).toBeNull();
 
-        // 重新选择后，active=false 时不执行应用，再清空组合选择
-        events.get(developerSelect)?.onClick();
-        await settle();
-        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).not.toBeNull();
+        // active=false 时不执行应用
         reactiveProps.active = false;
         await settle();
-        await events.get(document.querySelector('[data-testid="scenario-presets-apply"]')!)?.onClick();
+        await events.get(document.querySelector('[data-scenario-apply="developer"]')!)?.onClick();
         expect(applyPatch).toHaveBeenCalledTimes(3);
-
-        const clearBtn = document.querySelector('[data-testid="scenario-presets-clear"]')!;
-        events.get(clearBtn)?.onClick();
-        await settle();
-        expect(document.querySelector('[data-testid="scenario-presets-preview"]')).toBeNull();
     });
 
     it('未传入 applyPatch 时直接写入绑定 config 对象，并支持直接撤销恢复', async () => {

@@ -79,8 +79,8 @@
       <ToolbarClickSetting v-if="ToolbarClickSetting" :config="config" />
     </SettingsGroup>
     <FeatureServiceSettings id="feature-services" data-settings-anchor="services" :data-settings-anchor-label="t('featureServices.assignments')" :active="viewActive && props.activeSection === 'settings-general'" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" />
-    <ScenarioPresetsSettings v-if="ScenarioPresetsSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" :apply-patch="persistConfigPatch" />
     <CommandPaletteSettings v-if="CommandPaletteSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" />
+    <ScenarioPresetsSettings v-if="ScenarioPresetsSettings" :config="config" :active="viewActive && props.activeSection === 'settings-general'" :apply-patch="persistConfigPatch" />
   </section>
 
   <!-- 网站规则 -->
@@ -247,7 +247,6 @@
         </template>
       </ServiceCatalog>
       </SettingsPanel>
-      <SettingsPanel name="smart-routing" :active="props.activePanel"><SmartRoutingSettings :config="config" :service-options="availableServiceOptions" /></SettingsPanel>
     </section>
 
     <!-- 外观与界面 -->
@@ -529,6 +528,7 @@
             </details>
           </div>
         </SettingsGroup>
+        <SmartRoutingSettings :config="config" :service-options="availableServiceOptions" />
       </SettingsPanel>
       <SettingsPanel name="cache" :active="props.activePanel">
         <TranslationCacheSettings :config="config" :active="viewActive && props.activeSection === 'settings-advanced' && (!props.activePanel || props.activePanel === 'cache')" />

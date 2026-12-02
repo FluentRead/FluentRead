@@ -20,6 +20,14 @@ Open **Document translation** from the extension menu, then drop a file or pick 
 
 You can also reopen **saved webpage articles** from Document History right where you left off, with existing translations and edits preserved; click **View original webpage** under the title to visit the source URL.
 
+## Reader mode: extract a web article to translate it {#reader-mode}
+
+Full-page translation has to preserve the host page structure, so it works paragraph by paragraph and often sends sidebars, tables of contents and subscribe buttons along. When you only want to read the article, open the [command palette](/en/guide/custom-hotkey) on the page and choose **Open this page in the reader**: the extension extracts the readable article (scripts and interactive elements removed) and opens it in the **Document translation** workspace, where it is translated as one article with bilingual reading, edits and export, free of the original site's layout.
+
+- The article is saved as a **webpage article** with its source URL, so it can be reopened from Document History at your last reading position, with **View original webpage** under the title.
+- Pages without a readable article (login walls, purely interactive apps or blank pages) do not open the workspace; the command is also unavailable when the extension is disabled on that site.
+- The article is extracted and saved in your own browser and only sent to the translation service you choose when you start translating, exactly like local documents.
+
 ## Translating, reading & session control
 
 1. Choose your **Translation provider** and **Target language** (plus model for AI providers) at the top; set **Source language & glossary** in the sidebar.

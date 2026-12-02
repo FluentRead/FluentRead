@@ -39,6 +39,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
+import {readerModeMessages} from './readerMode';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
@@ -68,6 +69,7 @@ export const zhTWMessages = {
     "toolbar.openPopup": "開啟快捷面板",
     ...toolbarActionMessages['zh-TW'],
     ...inputWritingMessages['zh-TW'],
+    ...readerModeMessages['zh-TW'],
     ...translationLoadingStylesMessages['zh-TW'],
     ...documentLandingMessages['zh-TW'],
     ...interfaceSkinRandomMessages['zh-TW'],

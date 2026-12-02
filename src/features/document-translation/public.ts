@@ -64,7 +64,16 @@ export async function loadDocxPartMetadata(
 }
 export * from './ui/richPreviewSync';
 export {trackWebArticleReading} from './ui/webArticleReading';
-export {normalizeWebArticleUrl, WEB_ARTICLE_PARAMETER} from './core/webArticle';
+export {
+    createReaderArticleFile,
+    isReaderArticleId,
+    normalizeReaderArticlePayload,
+    normalizeWebArticleUrl,
+    READER_ARTICLE_MAX_HTML_CHARACTERS,
+    READER_ARTICLE_PARAMETER,
+    WEB_ARTICLE_PARAMETER,
+    type ReaderArticlePayload,
+} from './core/webArticle';
 export {installDocumentZoomGestures} from './ui/documentZoom';
 export type {DocumentZoomOptions, DocumentZoomPoint} from './ui/documentZoom';
 export {
@@ -78,3 +87,4 @@ export type {DocumentQueueItem, DocumentTranslationUpdate} from './ui/useDocumen
 export {createDocumentImportWorkflow} from './services/importWorkflow';
 export {createDocumentRecognitionWorkflow} from './services/recognitionWorkflow';
 export {createDocumentExportWorkflow} from './services/exportWorkflow';
+export {captureReaderArticle} from './content/readerArticleCapture';

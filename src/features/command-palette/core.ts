@@ -15,6 +15,7 @@ export type CommandPaletteActionId =
     | 'start-area-translation'
     | 'open-sidepanel'
     | 'open-document-translation'
+    | 'open-reader-mode'
     | 'open-learning-center'
     | 'open-settings'
     | 'open-writing-assistant'
@@ -60,6 +61,8 @@ export interface CommandCatalogContext {
     readonly canAreaTranslate: boolean;
     readonly canOpenSidepanel: boolean;
     readonly canOpenDocument: boolean;
+    /** 阅读器模式只在可提取正文的顶层网页上提供。 */
+    readonly canOpenReaderMode?: boolean;
     readonly canSmartHighlight: boolean;
     readonly canSwitchVideoSubtitleMode?: boolean;
     readonly videoSubtitleModeLabel?: string;
@@ -308,6 +311,14 @@ export function buildDefaultCommandCatalog(context: CommandCatalogContext): Comm
             description: t('commandPalette.action.openDocumentDesc'),
             keywords: ['文档翻译', 'pdf', 'epub', 'docx', 'wendangfanyi', 'document', 'file', 'paper'],
             available: context.canOpenDocument,
+        },
+        {
+            id: 'open-reader-mode',
+            category: 'workspace',
+            title: t('commandPalette.action.openReader'),
+            description: t('commandPalette.action.openReaderDesc'),
+            keywords: ['阅读器', '正文', '提取', '翻译阅读', 'reader', 'article', 'extract', 'readable'],
+            available: context.canOpenReaderMode === true,
         },
         {
             id: 'open-learning-center',

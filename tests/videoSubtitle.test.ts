@@ -165,7 +165,10 @@ describe('YouTube 视频字幕识别', () => {
         expect(isSupportedVideoPage({ hostname: 'www.kuaishou.com', pathname: '/short-video/123' })).toBe(false);
         expect(isSupportedVideoPage({ hostname: 'www.xiaohongshu.com', pathname: '/explore/123' })).toBe(false);
         expect(isSupportedVideoPage({ hostname: 'live.bilibili.com', pathname: '/123' })).toBe(false);
+        expect(isSupportedVideoPage({ hostname: 'www.bilibili.com', pathname: '/' })).toBe(false);
         expect(isSupportedVideoPage({ hostname: 'www.bilibili.com', pathname: '/video/BV1xx411c7mD' })).toBe(true);
+        expect(isSupportedVideoPage({ hostname: 'www.bilibili.com', pathname: '/bangumi/play/ep12345' })).toBe(true);
+        expect(isSupportedVideoPage({ hostname: 'www.bilibili.com', pathname: '/cheese/play/ep456' })).toBe(true);
         expect(isSupportedVideoPage({ hostname: 'www.netflix.com', pathname: '/watch/12345' })).toBe(true);
         expect(isSupportedVideoPage({ hostname: 'player.vimeo.com', pathname: '/video/12345' })).toBe(true);
         expect(isSupportedVideoPage({ hostname: 'www.coursera.org', pathname: '/learn/python/lecture/Ab12/intro' })).toBe(true);

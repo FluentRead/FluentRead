@@ -20,6 +20,7 @@ import {
   isPointInFallbackCorner,
 } from '@/src/features/video-subtitle/content/videoPlayerBinding';
 import type {VideoPlayerLocator, VideoPlayerTarget} from '@/src/features/video-subtitle/content/videoPlayerLocator';
+import {createHtmlMediaHost} from '@/src/features/video-subtitle/content/htmlMedia';
 import {createVideoPlayerMenu, syncVideoPlayerMenuLayout} from '@/src/features/video-subtitle/content/playerMenu';
 
 function createFixture(markup = '<div class="player"><video></video><div class="ytp-right-controls"><button>settings</button><button>other</button></div></div>', fullDocument = false) {
@@ -2142,6 +2143,54 @@ describe('fallback bottom-right corner dwell and anti-flicker visibility', () =>
       expect(f.player.hasAttribute('data-fluent-read-fallback-visible')).toBe(false);
 
       binding.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps htmlMediaHost fallback hidden by default and reveals on bottom-right corner dwell just like YouTube', () => {
+    vi.useFakeTimers();
+    try {
+      const f = createFixture('<div class="player"><video id="coursera-video" controls></video></div>', true);
+      const video = f.video;
+      const mediaHost = createHtmlMediaHost(() => undefined, f.document);
+      const hostEl = mediaHost.getPlayer(video);
+      Object.defineProperty(hostEl, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({left: 100, top: 50, width: 400, height: 700, right: 500, bottom: 750, x: 100, y: 50, toJSON: () => ({})}),
+      });
+      const listeners = new Set<(target: VideoPlayerTarget | null) => void>();
+      const target: VideoPlayerTarget = {key: 'html-media:coursera', player: hostEl, video, fullscreen: false, interacting: false};
+      const locator: VideoPlayerLocator = {
+        getTarget: () => target,
+        sync: () => target,
+        subscribe: listener => {listeners.add(listener); return () => listeners.delete(listener);},
+        destroy: vi.fn(),
+      };
+      const button = f.document.createElement('button');
+      const binding = createVideoPlayerBinding({
+        document: f.document,
+        locator,
+        getState: () => ({enabled: true}),
+        createButton: () => button,
+      });
+
+      // 默认隐藏，不在右上角或右下角常驻显示。
+      expect(hostEl.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      // 指针停留在右下角热区满停留时长后显现，离开后按缓冲期隐藏。
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 485, clientY: 735, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS - 50);
+      expect(hostEl.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+      vi.advanceTimersByTime(50);
+      expect(hostEl.getAttribute('data-fluent-read-fallback-visible')).toBe('true');
+
+      f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 200, clientY: 200, pointerType: 'mouse'}));
+      vi.advanceTimersByTime(FALLBACK_HIDE_GRACE_MS);
+      expect(hostEl.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
+
+      binding.destroy();
+      mediaHost.destroy();
     } finally {
       vi.useRealTimers();
     }

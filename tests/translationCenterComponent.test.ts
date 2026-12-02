@@ -200,7 +200,7 @@ describe('translation center product workflow', () => {
     await vi.waitFor(() => expect(state.successfulCards).toHaveLength(16));await vue.nextTick();
     expect(host.querySelectorAll('.translation-result-card-header')).toHaveLength(16);
     expect(host.querySelector('[data-service="custom:team-16"] .translation-result-service-name small')?.textContent).toBe('unique-team-model-16');
-    host.querySelector<HTMLButtonElement>('[data-service="custom:team-16"] .translation-result-content footer button')!.click();
+    host.querySelector<HTMLButtonElement>('[data-service="custom:team-16"] .card-copy-button')!.click();
     await vue.nextTick();expect(copy).toHaveBeenCalledWith('Result from custom:team-16');
     config.model['custom:team-16'] = 'next-model';subscription(config);await vue.nextTick();
     expect(state.staleCount).toBe(1);
@@ -265,7 +265,8 @@ describe('translation center product workflow', () => {
     state.serviceSearchQuery = 'unique-search-model'; expect(state.filteredServiceGroups[0].items.map((item: any) => item.value)).toContain('custom:search');
     expect(state.serviceLabel('gone-service')).toBe('gone-service'); expect(state.languageLabel('gone-language')).toContain('gone-language');
     state.sourceText = 'Original'; state.runTranslation(); await vi.waitFor(() => expect(state.cards[0].status).toBe('success')); await vue.nextTick();
-    expect(host.querySelector('.translation-result-content footer')?.textContent).toContain('unique-search-model');
+    expect(host.querySelector('.translation-result-service-name small')?.textContent).toContain('unique-search-model');
+    expect(host.querySelector('.result-meta')?.getAttribute('title')).toContain('unique-search-model');
     state.sourceLanguage = state.targetLanguage; await vue.nextTick();
     expect(host.querySelector('.translate-primary-button')?.hasAttribute('disabled')).toBe(true);
     expect(host.querySelectorAll('.input-notice').length).toBeGreaterThan(0);
@@ -329,13 +330,14 @@ describe('translation center product workflow', () => {
     await click('.results-layout-control button:first-child'); expect(state.resultLayout).toBe('list');
     await click('.translate-primary-button'); await vi.waitFor(() => expect(state.successfulCards).toHaveLength(2)); await vue.nextTick();
     expect(host.querySelectorAll('.translation-result-content')).toHaveLength(2);
-    await click('.translation-result-content footer button:last-child'); expect(copy).toHaveBeenLastCalledWith('translated');
+    await click('.card-copy-button'); expect(copy).toHaveBeenLastCalledWith('translated');
     await click('.copy-all-button'); expect(copy.mock.lastCall?.[0]).toContain('translated');
     await input(editor, 'Edited source'); expect(host.querySelector('.results-stale-notice')).toBeTruthy();
-    await click('.translation-result-content footer button:first-child'); await vi.waitFor(() => expect(state.successfulCards).toHaveLength(1));
-    await click('.card-connection-footer button'); expect(emit).toHaveBeenCalled();
+    expect(host.querySelector('.stale-snapshot-meta')?.textContent).toContain('ms');
+    await click('.card-refresh-button'); await vi.waitFor(() => expect(state.successfulCards).toHaveLength(1));
+    await click('.card-configure-button'); expect(emit).toHaveBeenCalled();
     await click('.remove-service-button'); expect(state.cards).toHaveLength(1);
-    await click('.translation-input-panel .translation-panel-heading .text-button'); expect(state.sourceText).toBe('');
+    await click('.input-clear-button'); expect(state.sourceText).toBe('');
   });
 
   it('routes actual pointer and focus events to picker dismissal and card reordering, retaining the selected pointer owner', async () => {
@@ -605,5 +607,65 @@ describe('translation center product workflow', () => {
     expect(state.cardStatus(state.cards.find((card: any) => card.service === 'openai'))).toBe('stale');
     expect(state.cardStatus(state.cards.find((card: any) => card.service === 'google'))).toBe('success');
     expect(state.staleCount).toBe(1);
+  });
+
+  it('prevents grid row squashing on long translations and exposes iconized single-card refresh, toolbar retry, and stale refresh-all', async () => {
+    const css = compileStyle({source: descriptor.styles[0].content, filename, id: 'data-v-scroll-guard', scoped: true}).code;
+    expect(css).toContain('grid-auto-rows: max-content');
+    expect(css).not.toMatch(/\.translation-result-card\[[^\]]*\]\s*\{[^}]*overflow:\s*hidden/);
+
+    state.sourceText = 'Paragraph to translate';
+    translateText.mockResolvedValueOnce('First A').mockResolvedValueOnce('First B');
+    state.runTranslation();
+    await vi.waitFor(() => expect(state.successfulCards).toHaveLength(2));
+    await vue.nextTick();
+
+    // Fresh success card can be re-translated individually via the header refresh icon.
+    const refreshA = host.querySelector<HTMLButtonElement>('[data-service="freeTranslation"] .card-refresh-button')!;
+    expect(refreshA.getAttribute('aria-label')).toBe(state.ct('refresh'));
+    translateText.mockResolvedValueOnce('Refreshed A');
+    refreshA.click();
+    await vi.waitFor(() => expect(state.cards[0].result).toBe('Refreshed A'));
+    expect(state.cards[1].result).toBe('First B');
+
+    // Stale banner offers one-click refresh-all.
+    state.sourceText = 'Updated paragraph';
+    await vue.nextTick();
+    translateText.mockRejectedValueOnce(new Error('temporary error')).mockResolvedValueOnce('Updated B');
+    host.querySelector<HTMLButtonElement>('.stale-refresh-all')!.click();
+    await vi.waitFor(() => expect(state.cards[0].status).toBe('error'));
+    await vi.waitFor(() => expect(state.cards[1].result).toBe('Updated B'));
+    await vue.nextTick();
+
+    // Toolbar icon pill retries only incomplete cards.
+    translateText.mockResolvedValueOnce('Recovered A');
+    const retryPill = host.querySelector<HTMLButtonElement>('.retry-incomplete-button')!;
+    expect(retryPill.textContent).toContain('1');
+    retryPill.click();
+    await vi.waitFor(() => expect(state.cards[0].result).toBe('Recovered A'));
+    expect(state.cards[1].result).toBe('Updated B');
+  });
+
+  it('aborts stale in-flight requests when source changes mid-run while ignoring duplicate runs for unchanged input', async () => {
+    const slowA = deferred(), slowB = deferred();
+    translateText.mockReturnValueOnce(slowA.promise).mockReturnValueOnce(slowB.promise);
+    state.sourceText = 'Initial input';
+    state.runTranslation();
+    await vue.nextTick();
+    expect(translateText).toHaveBeenCalledTimes(2);
+
+    // Same input while running does not double-submit.
+    state.runTranslation();
+    expect(translateText).toHaveBeenCalledTimes(2);
+
+    // Editing input makes in-flight requests stale; running again aborts them and starts fresh immediately.
+    state.sourceText = 'Revised input';
+    translateText.mockResolvedValueOnce('Fresh A').mockResolvedValueOnce('Fresh B');
+    state.runTranslation();
+    expect(translateText.mock.calls[0][2].signal.aborted).toBe(true);
+    expect(translateText.mock.calls[1][2].signal.aborted).toBe(true);
+    slowA.resolve('Stale A'); slowB.resolve('Stale B');
+    await vi.waitFor(() => expect(state.cards[0].result).toBe('Fresh A'));
+    await vi.waitFor(() => expect(state.cards[1].result).toBe('Fresh B'));
   });
 });

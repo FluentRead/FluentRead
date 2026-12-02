@@ -87,4 +87,3 @@ export type {DocumentQueueItem, DocumentTranslationUpdate} from './ui/useDocumen
 export {createDocumentImportWorkflow} from './services/importWorkflow';
 export {createDocumentRecognitionWorkflow} from './services/recognitionWorkflow';
 export {createDocumentExportWorkflow} from './services/exportWorkflow';
-export {captureReaderArticle} from './content/readerArticleCapture';

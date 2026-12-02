@@ -20,7 +20,8 @@ import type {BrowserCapabilities} from '@/src/platform/browser/capabilities';
 import {requestConfigPatch} from '@/src/services/config/store';
 import {openLazyWritingAssistantForActiveEditor} from './learningFeatures';
 import type {ContentFeatureDefinition} from './featureRegistry';
-import {captureReaderArticle} from '@/src/features/document-translation/public';
+// 直接引用提取模块而不走功能桶文件：内容脚本包不能带入 PDF 阅读器等文档翻译的重依赖。
+import {captureReaderArticle} from '@/src/features/document-translation/content/readerArticleCapture';
 import type {InformationHighlightContentRuntime} from './informationHighlight';
 import {
     autoTranslateEnglishPage,

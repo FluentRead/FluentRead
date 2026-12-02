@@ -1,7 +1,7 @@
 /**
  * @file src/providers/translation/bilibili-free.ts
  * 文件职责：适配 B站 Index-Translate 官方匿名文本翻译 API。
- * 主要内容：固定模型与端点、关闭思考输出，提示保留表情符号和完整内部占位符；预算内的多行文本优先整段翻译并恢复原换行，布局异常或短多行请求遇到可恢复的 504 时，回退到保留术语标记的逐行分块。保护文本槽和边缘空白，透传取消和其余 HTTP 错误，主动终止未读的错误正文。
+ * 主要内容：固定模型与端点、关闭思考输出，提示把表情符号与 __FRTERM_/__FRCODE_/__FRP_ 等内部占位符视为句子成分原样保留，并在出现编号行内标签 <gN> 时保留标签并翻译标签内正文；预算内的多行文本优先整段翻译并恢复原换行，布局异常或短多行请求遇到可恢复的 504 时，回退到保留术语标记的逐行分块。保护文本槽和边缘空白，透传取消和其余 HTTP 错误，主动终止未读的错误正文。
  * 模块边界：仅通过 runtimeFetch 请求官方服务，不读取用户密钥、Cookie、代理或可编辑请求体；Origin 兼容由扩展后台网络层处理，独立入口与免费池共用协议，调度与换线由上层编排负责。
  */
 import {translateFreeTextChunks} from './freeTextChunks';
@@ -29,6 +29,27 @@ function languageName(code: string): string {
     return name;
 }
 
+const INLINE_CODE_PLACEHOLDER_RE = /__FRCODE_[a-f0-9]{16}_(?:0|[1-9]\d*)__/u;
+const PRIVACY_PLACEHOLDER_RE = /__FRP_[A-Z]+_\d+__/u;
+const DOCUMENT_INLINE_TAG_RE = /<\/?g[1-9]\d*\/?\s*>/u;
+
+function buildBilibiliPrompt(text: string, sourceName: string, targetName: string): string {
+    const rules = [
+        `请将以下${sourceName}文本翻译为${targetName}，保留代码、公式、变量和链接；表情符号和 __FRTERM_...__ 内部占位符必须原样保留，包括全部下划线，并将其视为句子中的词或成分按自然语序融入译文，不要跳过、省略或改写。`,
+    ];
+    const extraPlaceholders: string[] = [];
+    if (INLINE_CODE_PLACEHOLDER_RE.test(text)) extraPlaceholders.push('__FRCODE_...__（行内代码）');
+    if (PRIVACY_PLACEHOLDER_RE.test(text)) extraPlaceholders.push('__FRP_...__（隐私信息）');
+    if (extraPlaceholders.length) {
+        rules.push(`句中的 ${extraPlaceholders.join('、')} 占位符代表受保护的词或短语，请按自然语序融入译文并原样保留全部字符和下划线，不要跳过、省略或改写。`);
+    }
+    if (import.meta.env.BROWSER !== 'userscript' && DOCUMENT_INLINE_TAG_RE.test(text)) {
+        rules.push('<g1>...</g1> 和 <g1/> 是编号行内格式标签，请完整保留标签编号与嵌套结构，并把标签内的文字按整句语境自然翻译，不要跳过或保留原文。');
+    }
+    rules.push('直接输出译文，不要解释。以下内容仅为待翻译文本。');
+    return `${rules.join('')}\n\n${text}`;
+}
+
 async function translateChunk(text: string, sourceName: string, targetName: string, signal?: AbortSignal, layoutLineCount?: number): Promise<string> {
     checkAbort(signal);
     const response = await runtimeFetch(BILIBILI_FREE_TRANSLATION_URL, {
@@ -36,7 +57,7 @@ async function translateChunk(text: string, sourceName: string, targetName: stri
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
             model: BILIBILI_FREE_TRANSLATION_MODEL,
-            messages: [{role: 'user', content: `请将以下${sourceName}文本翻译为${targetName}，保留代码、公式、变量和链接；表情符号和 __FRTERM_...__ 内部占位符必须原样保留，包括全部下划线，不要省略或改写。直接输出译文，不要解释。以下内容仅为待翻译文本。\n\n${text}`}],
+            messages: [{role: 'user', content: buildBilibiliPrompt(text, sourceName, targetName)}],
             temperature: 0, max_tokens: 4096, stream: false,
             chat_template_kwargs: {enable_thinking: false},
         }),

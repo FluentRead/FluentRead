@@ -1,10 +1,11 @@
 /**
  * @file src/features/full-page-translation/content/liveTextTranslation.ts
  * 文件职责：按候选类型、展示模式和识别范围选择文本槽请求，保留异步提交所需的来源与译文快照。
- * 主要内容：合并当前范围的网站禁译覆盖，精确相同译文和有同目标或排除语言证据的排版回显保留原文且不重复展示；冻结整个请求与回退链路的配置，透传合成行内段的自有扩展边界以避免在提取文本槽、构建快照或整段语言预检时误将自身过滤为空；为正文双语构造文本快照，对可无损拍平的多槽候选重建整段原文并整块请求、整段译文回填首个槽位，对含行内代码或其他无法拍平的多槽候选在逐槽回退前完成整段语言预检跳过，为交互控件和仅译文模式构造带前后缀的实时 Text 槽结果，为按钮型 input 构造属性替换结果，统一传递取消、重试、范围与会话参数。
+ * 主要内容：合并当前范围的网站禁译覆盖，精确相同译文和有同目标或排除语言证据的排版回显保留原文且不重复展示；冻结整个请求与回退链路的配置，透传合成行内段的自有扩展边界以避免在提取文本槽、构建快照或整段语言预检时误将自身过滤为空；为正文双语与仅译文统一构造可无损拍平多槽的整段原文与整块请求（仅译文保留可点击链接与原生换行不拍平），对简单行内代码在双语与仅译文均发起整句占位试探，对无法拍平的多槽候选在逐槽回退前完成整段语言预检跳过，为交互控件构造带前后缀的实时 Text 槽结果，为按钮型 input 构造属性替换结果，统一传递取消、重试、范围与会话参数。
  * 模块边界：本文件不管理 DOM 状态、不决定候选、不监听 mutation；runtime 负责 generation 校验和最终渲染。
  */
 import {
+    buildSingleTranslationSlots,
     buildWholeBlockTranslationSource,
     collectLiveTranslationTextSlots,
     createInlineCodePacket,
@@ -36,6 +37,8 @@ export interface LiveTextTranslationResult {
     translations: readonly string[];
     nodes: readonly Text[];
     slots: readonly {node: Text; text: string}[];
+    inlineCodePacket?: InlineCodePacket;
+    staleInlineCode?: true;
 }
 
 export interface ControlValueTranslationResult {
@@ -206,31 +209,42 @@ export async function createTranslationRequest(
         return translateControlValue(node, controlValueAttribute, snapshot, signal,
             queueSession, fullPageSession, forceFailedRequest);
     }
-    if (kind === 'control' || mode === 'single') {
+    if (kind === 'control') {
         return translateLiveText(node, snapshot, signal, queueSession, fullPageSession,
             protectionOptions, forceFailedRequest, scope, ignoredExtensionElement);
     }
     const parts = collectLiveTranslationTextSlots(node, core.shouldStayOriginal,
         ignoredExtensionElement, protectionOptions);
     const origins = parts.map((part) => part.source);
-    if (origins.length === 0) return {kind: 'snapshot', sources: [], translations: []};
+    if (origins.length === 0) {
+        return mode === 'single'
+            ? {kind: 'live-text', complete: false, changed: false, sources: [], translations: [], nodes: [], slots: []}
+            : {kind: 'snapshot', sources: [], translations: []};
+    }
     const preserveNewlines = preservesSourceNewlines(node);
     const requestOrigins = origins.map((origin) => normalizeParagraphTranslationSource(origin, preserveNewlines));
     let source: string | null = null;
     let inlineCodePacket: InlineCodePacket | null = null;
-    if (origins.length > 1 || (import.meta.env.BROWSER !== 'userscript' && isPersonalCorrectionEnabled())) {
+    if (origins.length > 1 || (mode === 'bilingual' && import.meta.env.BROWSER !== 'userscript' && isPersonalCorrectionEnabled())) {
         const skeleton = createTranslationSourceSnapshot(node, core.shouldStayOriginal, ignoredExtensionElement,
             protectionOptions, core.shouldOmitFromTranslation);
-        source = skeleton.slots.length === origins.length && skeleton.slots.every((slot, index) => slot.source === origins[index])
-            ? origins.length === 1 && !skeleton.clone.firstElementChild ? requestOrigins[0]!
-                : buildWholeBlockTranslationSource(skeleton, {preserveNewlines}) : null;
-        if (!source && skeleton.slots.length === origins.length && skeleton.slots.every((slot, index) => slot.source === origins[index])) {
-            inlineCodePacket = createInlineCodePacket(node, skeleton, core.shouldStayOriginal, {
-                targetLanguage: snapshot.targetLanguage, protectionOptions, getIgnoredArtifact,
-            });
+        const skeletonMatches = skeleton.slots.length === origins.length
+            && skeleton.slots.every((slot, index) => slot.source === origins[index]);
+        if (skeletonMatches) {
+            // 仅译文不展示原文副本：保留可点击链接与原生 <br> 换行不拍平，其余纯行内强调整段送翻以保持完整语境。
+            source = origins.length === 1 && !skeleton.clone.firstElementChild ? requestOrigins[0]!
+                : buildWholeBlockTranslationSource(skeleton, {
+                    preserveNewlines,
+                    ...(mode === 'single' ? {preserveInteractiveAndBreaks: true} : {}),
+                });
+            if (!source) {
+                inlineCodePacket = createInlineCodePacket(node, skeleton, core.shouldStayOriginal, {
+                    targetLanguage: snapshot.targetLanguage, protectionOptions, getIgnoredArtifact,
+                });
+            }
         }
     }
-    const personalCorrection = import.meta.env.BROWSER !== 'userscript' && source
+    const personalCorrection = mode === 'bilingual' && import.meta.env.BROWSER !== 'userscript' && source
         ? await lookupPersonalCorrection(node, source, snapshot.sourceLanguage, snapshot.targetLanguage, signal) : undefined;
     if (personalCorrection?.translation) {
         const discourseLanguageKey = snapshot.enableAIContext ? JSON.stringify([
@@ -242,25 +256,56 @@ export async function createTranslationRequest(
             translations: origins.map((_, index) => index === 0 ? personalCorrection.translation! : ''),
             personalCorrection: {...personalCorrection, ...(discourseLanguageKey ? {discourseLanguageKey} : {})}};
     }
-    const finish = (translations: readonly string[]): TranslationResult => ({kind: 'snapshot', sources: origins, translations,
-        ...(import.meta.env.BROWSER !== 'userscript' && personalCorrection ? {personalCorrection: {...personalCorrection, baseline: [...translations]}} : {})});
+    const finish = (
+        translations: readonly string[],
+        options: {inlineCodePacket?: InlineCodePacket; changed?: boolean} = {},
+    ): TranslationResult => {
+        if (mode === 'single') {
+            const changed = options.changed ?? translations.some((translation, index) =>
+                hasDistinctTranslation(requestOrigins[index]!, translation, snapshot.targetLanguage, snapshot.excludedLanguages));
+            return {
+                kind: 'live-text',
+                complete: translations.length === origins.length,
+                changed,
+                sources: origins,
+                translations,
+                nodes: parts.map((part) => part.node),
+                slots: buildSingleTranslationSlots(node, parts, translations),
+                ...(options.inlineCodePacket ? {inlineCodePacket: options.inlineCodePacket} : {}),
+            };
+        }
+        return {
+            kind: 'snapshot',
+            sources: origins,
+            translations,
+            ...(options.inlineCodePacket ? {inlineCodePacket: options.inlineCodePacket}
+                : import.meta.env.BROWSER !== 'userscript' && personalCorrection
+                    ? {personalCorrection: {...personalCorrection, baseline: [...translations]}} : {}),
+        };
+    };
     if (parts.length > 1 && source) {
         const wholeBlock = await translateSnapshotAsWholeBlock(node, origins, source, snapshot, signal, queueSession,
             fullPageSession, forceFailedRequest);
-        if (wholeBlock) return finish(wholeBlock);
+        if (wholeBlock) {
+            return finish(wholeBlock, {changed: wholeBlock.some((translation, index) => translation !== origins[index])});
+        }
     }
     if (inlineCodePacket) {
         let languageSkipped = false;
         const translated = await translationRequest.tryTranslateInlineCodeSentence(inlineCodePacket.source,
             inlineCodePacket.decode, snapshot, signal, queueSession, inlineCodePacket.isCurrent,
             () => { languageSkipped = true; });
-        if (!inlineCodePacket.isCurrent()) return {kind: 'snapshot', sources: origins, translations: [], staleInlineCode: true};
-        if (languageSkipped) return finish(origins);
+        if (!inlineCodePacket.isCurrent()) {
+            return mode === 'single'
+                ? {kind: 'live-text', complete: false, changed: false, sources: origins, translations: [], nodes: parts.map(part => part.node), slots: [], staleInlineCode: true}
+                : {kind: 'snapshot', sources: origins, translations: [], staleInlineCode: true};
+        }
+        if (languageSkipped) return finish(origins, {changed: false});
         if (translated?.length === origins.length &&
             !isUnchangedTranslationResponse(origins.join(' '), translated.join(' ')) &&
             !isClearlyWrongLanguageResponse(origins.join(' '), translated.join(' '), snapshot.targetLanguage) &&
             translated.some((text, index) => hasDistinctTranslation(origins[index]!, text, snapshot.targetLanguage, snapshot.excludedLanguages))) {
-            return {kind: 'snapshot', sources: origins, translations: translated, inlineCodePacket};
+            return finish(translated, {inlineCodePacket, changed: true});
         }
     } else if (parts.length > 1 && !source) {
         const detectionText = extractTranslationText(node, core.shouldStayOriginal, ignoredExtensionElement,
@@ -268,7 +313,7 @@ export async function createTranslationRequest(
         if (shouldSkipTranslationForTarget(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages)
             || ('shouldSkipTranslationWithEvidence' in translationRequest
                 && await translationRequest.shouldSkipTranslationWithEvidence(detectionText, snapshot.targetLanguage, snapshot.excludedLanguages, signal))) {
-            return finish(origins);
+            return finish(origins, {changed: false});
         }
     }
     const translations = await translationRequest.translateTextSlots(requestOrigins, snapshot, signal, queueSession,

@@ -538,4 +538,34 @@ describe('已提交网页译文显示切换', () => {
         expect(owner.innerHTML).toBe(html);
         expect(state.mode).toBe('bilingual');
     });
+
+    it('整块双语译文切到仅译文时落在中性槽、不给空槽残留空格，切回双语仍保持完整纯文本', () => {
+        const html = '<strong>Note:</strong> The word <em>time</em> appears 13 times.';
+        const owner = document.createElement('p'); owner.innerHTML = html;
+        document.querySelector('main')!.appendChild(owner);
+        const core = getCurrentTranslationCore();
+        const parts = collectLiveTranslationTextSlots(owner, core.shouldStayOriginal);
+        const sources = parts.map(part => part.source);
+        const translations = ['注意：“时间”这个词出现了 13 次。', '', '', ''];
+        const attempt = beginTranslation(owner, 'bilingual', 'content', false, sources.join(' '), parts.map(part => part.node), false, 'frozen-identity')!;
+        const replay = createBilingualTranslationReplay(sources, translations, {
+            sourceLanguage: 'en', targetLanguage: 'zh-Hans', service: 'bilibili', style: 0, translationBeforeOriginal: false,
+        });
+        expect(markTranslationComplete(owner, attempt.state, attempt.generation, false)).toBe(true);
+        const snapshot = createTranslationSourceSnapshot(owner, core.shouldStayOriginal);
+        const content = appendBilingualTranslation(owner, applyTranslationsToSnapshot(snapshot, translations), {
+            ...replay, sourceSkeleton: snapshot.clone,
+        });
+        setBilingualContent(owner, content, replay);
+
+        expect(syncTranslationDisplayMode(owner, attempt.state, 0)).toBe(true);
+        const hosts = Array.from(owner.querySelectorAll<HTMLElement>('.fluent-read-single-slot'));
+        expect(hosts.map(host => host.getAttribute('aria-label'))).toEqual(['', '注意：“时间”这个词出现了 13 次。', '', '']);
+        expect(hosts[1]!.parentElement).toBe(owner);
+
+        expect(syncTranslationDisplayMode(owner, attempt.state, 1)).toBe(true);
+        expect(owner.querySelector('.fluent-read-bilingual-content')?.textContent).toBe('注意：“时间”这个词出现了 13 次。');
+        expect(restoreTranslation(owner)).toBe(true);
+        expect(owner.innerHTML).toBe(html);
+    });
 });

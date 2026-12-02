@@ -40,6 +40,7 @@ export {createTranslationLayoutMeasurements} from './layoutMeasurements';
 export type {TranslationLayoutMeasurements} from './layoutMeasurements';
 export {
     applyTranslationsToSnapshot,
+    buildSingleTranslationSlots,
     buildWholeBlockTranslationSource,
     collectLiveTranslationTextSlots,
     createTranslationSourceSnapshot,

@@ -19,6 +19,7 @@ import {mangaMaskBoxes as maskBoxes,createMangaMaskFontResolver} from '../mangaP
 import {isMangaAlphaProtected,type MangaAlphaProtection} from './mangaAlphaProtection';
 import {planImageGradientRepair} from './inpainting';
 import {planImageFlatTextRepair} from './flatTextRepair';
+import {planNearFlatOpaqueRepair} from './imageDenoisingRepair';
 
 export type {MangaPatch} from './mangaInferenceClient';
 interface PatchMapping {patch: MangaPatch; left: number; top: number; sourceWidth: number; sourceHeight: number; contentWidth: number; contentHeight: number; alpha?: number; protection?:MangaAlphaProtection}
@@ -56,28 +57,50 @@ export function createMangaPatch(pixels: Uint8ClampedArray, width: number, heigh
     const patchHeight = Math.ceil(contentHeight / 64) * 64;
     const count = patchWidth * patchHeight;
     const image = new Float32Array(count * 3), mask = new Float32Array(count);
+    const inv255 = 1 / 255, count2 = count * 2;
     let transparent = false;
-    for (let y = 0; y < contentHeight; y += 1) {
-        const y0 = y * sourceHeight / contentHeight, y1 = (y + 1) * sourceHeight / contentHeight;
-        for (let x = 0; x < contentWidth; x += 1) {
-            const output = y * patchWidth + x;
-            if (scale === 1) {
-                const input = ((top + y) * width + left + x) * 4;
-                for (let channel = 0; channel < 3; channel++) image[channel * count + output] = pixels[input + channel] / 255;
-                transparent ||= pixels[input + 3] !== 255;
-                continue;
+    if (scale === 1) {
+        for (let y = 0; y < contentHeight; y += 1) {
+            let input = ((top + y) * width + left) * 4;
+            let output = y * patchWidth;
+            for (let x = 0; x < contentWidth; x += 1) {
+                image[output] = pixels[input] * inv255;
+                image[count + output] = pixels[input + 1] * inv255;
+                image[count2 + output] = pixels[input + 2] * inv255;
+                if (pixels[input + 3] !== 255) transparent = true;
+                input += 4;
+                output += 1;
             }
-            // 面积平均抑制缩小后的条纹/棋盘混叠；每个源像素只参与相邻的有界输出格，不分配整页前缀表。
-            const x0 = x * sourceWidth / contentWidth, x1 = (x + 1) * sourceWidth / contentWidth;
-            let red = 0, green = 0, blue = 0;
-            for (let sy = Math.floor(y0); sy < Math.ceil(y1); sy++) for (let sx = Math.floor(x0); sx < Math.ceil(x1); sx++) {
-                const weight = (Math.min(sy + 1, y1) - Math.max(sy, y0)) * (Math.min(sx + 1, x1) - Math.max(sx, x0));
-                const input = ((top + sy) * width + left + sx) * 4;
-                red += pixels[input] * weight; green += pixels[input + 1] * weight; blue += pixels[input + 2] * weight;
-                transparent ||= pixels[input + 3] !== 255;
+        }
+    } else {
+        const yStep = sourceHeight / contentHeight, xStep = sourceWidth / contentWidth;
+        for (let y = 0; y < contentHeight; y += 1) {
+            const y0 = y * yStep, y1 = (y + 1) * yStep;
+            const sy0 = Math.floor(y0), sy1 = Math.ceil(y1);
+            const rowOut = y * patchWidth;
+            const ySpan = y1 - y0;
+            for (let x = 0; x < contentWidth; x += 1) {
+                const x0 = x * xStep, x1 = (x + 1) * xStep;
+                const sx0 = Math.floor(x0), sx1 = Math.ceil(x1);
+                let red = 0, green = 0, blue = 0;
+                for (let sy = sy0; sy < sy1; sy++) {
+                    const yWeight = Math.min(sy + 1, y1) - Math.max(sy, y0);
+                    const rowIn = ((top + sy) * width + left) * 4;
+                    for (let sx = sx0; sx < sx1; sx++) {
+                        const weight = yWeight * (Math.min(sx + 1, x1) - Math.max(sx, x0));
+                        const input = rowIn + sx * 4;
+                        red += pixels[input] * weight;
+                        green += pixels[input + 1] * weight;
+                        blue += pixels[input + 2] * weight;
+                        if (pixels[input + 3] !== 255) transparent = true;
+                    }
+                }
+                const output = rowOut + x;
+                const invDiv = inv255 / ((x1 - x0) * ySpan);
+                image[output] = red * invDiv;
+                image[count + output] = green * invDiv;
+                image[count2 + output] = blue * invDiv;
             }
-            const divisor = (x1 - x0) * (y1 - y0) * 255;
-            image[output] = red / divisor; image[count + output] = green / divisor; image[count * 2 + output] = blue / divisor;
         }
     }
     // 面积格只要与原字形框相交就进入蒙版；小于一个缩小像素的笔画也不能遗漏。
@@ -90,71 +113,215 @@ export function createMangaPatch(pixels: Uint8ClampedArray, width: number, heigh
         for (let y = y0; y < y1; y += 1) mask.fill(1,y*patchWidth+x0,y*patchWidth+x1);
     }
     const mirror = (position: number, size: number) => {const value = position % (size * 2); return Math.min(value, size * 2 - 1 - value);};
-    for (let y = 0; y < patchHeight; y++) for (let x = 0; x < patchWidth; x++) {
-        if (y < contentHeight && x < contentWidth) continue;
-        const input = mirror(y, contentHeight) * patchWidth + mirror(x, contentWidth), output = y * patchWidth + x;
-        for (let channel = 0; channel < 3; channel++) image[channel * count + output] = image[channel * count + input];
-        // 补齐区仅镜像 RGB 上下文；mask 保持 0，避免把洞镜像进模型边缘造成幻觉。
+    // 补齐区仅镜像 RGB 上下文；mask 保持 0，避免把洞镜像进模型边缘造成幻觉。仅遍历右侧与底侧补齐条。
+    for (let y = 0; y < contentHeight; y++) {
+        const row = y * patchWidth;
+        for (let x = contentWidth; x < patchWidth; x++) {
+            const input = row + mirror(x, contentWidth), output = row + x;
+            image[output] = image[input];
+            image[count + output] = image[count + input];
+            image[count2 + output] = image[count2 + input];
+        }
+    }
+    for (let y = contentHeight; y < patchHeight; y++) {
+        const srcRow = mirror(y, contentHeight) * patchWidth, dstRow = y * patchWidth;
+        for (let x = 0; x < patchWidth; x++) {
+            const input = srcRow + (x < contentWidth ? x : mirror(x, contentWidth)), output = dstRow + x;
+            image[output] = image[input];
+            image[count + output] = image[count + input];
+            image[count2 + output] = image[count2 + input];
+        }
     }
     // 不增加整页扫描或像素数组；采样已确认不透明的补丁沿用原路径。
     const alpha = transparent ? uniformMaskAlpha(pixels,width,height,boxes) : undefined;
     return {patch:{image,mask,width:patchWidth,height:patchHeight},left,top,sourceWidth,sourceHeight,contentWidth,contentHeight,alpha,protection};
 }
 
-/** 只回写字形及描边蒙版内的像素，蒙版以外始终使用原图；内侧 2 像素边界按色差门禁做保边羽化。 */
+/** 只回写字形及描边蒙版内的像素，蒙版以外始终使用原图；内侧 2 像素边界按色差门禁做保边羽化，并在单色语境抑制色噪与孤立脉冲噪点。 */
 export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region: MangaRegion, mapping: PatchMapping, output: Float32Array): void {
-    const {patch,left,top,sourceWidth,sourceHeight,contentWidth,contentHeight,alpha,protection} = mapping, count = patch.width * patch.height;
+    const {patch,left,top,sourceWidth,sourceHeight,contentWidth,contentHeight,alpha,protection} = mapping;
+    const patchWidth = patch.width, count = patchWidth * patch.height, count2 = count * 2;
     if (output.length !== count * 3) throw new Error('漫画背景修补结果无效');
     for (let index = 0; index < output.length; index++) {
         if (!Number.isFinite(output[index])) throw new Error('漫画背景修补结果无效');
     }
     const height = pixels.length / (width * 4), boxes = maskBoxes(region, width, height);
-    const insideAny = (px: number, py: number) => boxes.some(b => px >= b.x0 && px < b.x1 && py >= b.y0 && py < b.y1);
-    for (const box of boxes) {
-        for (let y = Math.floor(box.y0); y < box.y1; y += 1) for (let x = Math.floor(box.x0); x < box.x1; x += 1) {
-            if(protection&&isMangaAlphaProtected(protection,x,y))continue;
-            const px = Math.max(0, Math.min(contentWidth - 1, (x - left + .5) * contentWidth / sourceWidth - .5));
-            const py = Math.max(0, Math.min(contentHeight - 1, (y - top + .5) * contentHeight / sourceHeight - .5));
-            const x0 = Math.floor(px), y0 = Math.floor(py), x1 = Math.min(contentWidth - 1, x0 + 1), y1 = Math.min(contentHeight - 1, y0 + 1);
-            const tx = px - x0, ty = py - y0, destination = (y * width + x) * 4;
-            const sampleChannel = (channel: number) => {
-                const row0 = channel * count + y0 * patch.width, row1 = channel * count + y1 * patch.width;
-                const upper = output[row0 + x0] * (1 - tx) + output[row0 + x1] * tx;
-                const lower = output[row1 + x0] * (1 - tx) + output[row1 + x1] * tx;
-                return Math.max(0, Math.min(1, upper * (1 - ty) + lower * ty)) * 255;
-            };
-            let red = sampleChannel(0), green = sampleChannel(1), blue = sampleChannel(2);
-            const dLeft = x - box.x0, dRight = box.x1 - 1 - x, dTop = y - box.y0, dBottom = box.y1 - 1 - y;
-            if (Math.min(dLeft, dRight, dTop, dBottom) < 2) {
-                let bestDist = 3, borderR = 0, borderG = 0, borderB = 0, hits = 0;
-                const probe = (bx: number, by: number, dist: number) => {
-                    if (dist > bestDist || bx < 0 || bx >= width || by < 0 || by >= height) return;
-                    if (protection && isMangaAlphaProtected(protection, bx, by)) return;
-                    if (boxes.length > 1 && insideAny(bx, by)) return;
-                    const offset = (by * width + bx) * 4;
-                    if (pixels[offset + 3] === 0) return;
-                    if (dist < bestDist) { bestDist = dist; borderR = borderG = borderB = hits = 0; }
-                    borderR += pixels[offset]; borderG += pixels[offset + 1]; borderB += pixels[offset + 2]; hits++;
-                };
-                if (dLeft < 2) probe(box.x0 - 1, y, dLeft + 1);
-                if (dRight < 2) probe(box.x1, y, dRight + 1);
-                if (dTop < 2) probe(x, box.y0 - 1, dTop + 1);
-                if (dBottom < 2) probe(x, box.y1, dBottom + 1);
-                if (hits > 0) {
-                    borderR /= hits; borderG /= hits; borderB /= hits;
-                    // 仅对温和色差接缝羽化；硬边（如黑框/角色轮廓）不向内渗色，恒等往返保持零误差。
-                    if (Math.max(Math.abs(red - borderR), Math.abs(green - borderG), Math.abs(blue - borderB)) <= 48) {
-                        const weight = bestDist === 1 ? .65 : .85;
-                        red = red * weight + borderR * (1 - weight);
-                        green = green * weight + borderG * (1 - weight);
-                        blue = blue * weight + borderB * (1 - weight);
+    const multiBox = boxes.length > 1;
+    const insideAny = (px: number, py: number) => {
+        for (let i = 0; i < boxes.length; i++) {
+            const b = boxes[i];
+            if (px >= b.x0 && px < b.x1 && py >= b.y0 && py < b.y1) return true;
+        }
+        return false;
+    };
+
+    // 检查蒙版外 1px 语境是否单色（如黑白漫画）；单色语境且模型输出为低饱和度时投影至边界色偏以消除彩色噪点。
+    let borderSamples = 0, achromaticSamples = 0, tintR = 0, tintG = 0, tintB = 0;
+    const inspectBorder = (bx: number, by: number) => {
+        if (bx < 0 || bx >= width || by < 0 || by >= height) return;
+        if (multiBox && insideAny(bx, by)) return;
+        if (protection && isMangaAlphaProtected(protection, bx, by)) return;
+        const o = (by * width + bx) * 4;
+        if (pixels[o + 3] !== 255) return;
+        const r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
+        borderSamples++;
+        if (Math.max(r, g, b) - Math.min(r, g, b) <= 6) {
+            achromaticSamples++;
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            tintR += r - lum; tintG += g - lum; tintB += b - lum;
+        }
+    };
+    for (let i = 0; i < boxes.length; i++) {
+        const box = boxes[i];
+        const x0 = Math.floor(box.x0), y0 = Math.floor(box.y0), x1 = box.x1, y1 = box.y1;
+        for (let x = x0; x < x1; x++) { inspectBorder(x, y0 - 1); inspectBorder(x, y1); }
+        for (let y = y0; y < y1; y++) { inspectBorder(x0 - 1, y); inspectBorder(x1, y); }
+    }
+    let projectMonochrome = false;
+    if (borderSamples >= 16 && achromaticSamples >= borderSamples * 0.95) {
+        let maxOutChroma = 0;
+        const mask = patch.mask;
+        for (let idx = 0; idx < count; idx++) {
+            if (mask[idx] === 0) continue;
+            const r = Math.max(0, Math.min(1, output[idx])) * 255;
+            const g = Math.max(0, Math.min(1, output[count + idx])) * 255;
+            const b = Math.max(0, Math.min(1, output[count2 + idx])) * 255;
+            maxOutChroma = Math.max(maxOutChroma, Math.max(r, g, b) - Math.min(r, g, b));
+            if (maxOutChroma > 64) break;
+        }
+        if (maxOutChroma > 0 && maxOutChroma <= 64) {
+            projectMonochrome = true;
+            tintR /= achromaticSamples; tintG /= achromaticSamples; tintB /= achromaticSamples;
+        }
+    }
+
+    // 在补丁网格空间执行选择性 4 邻域脉冲去噪：仅在四邻域平滑 (spread <= 28/255) 且中心显著跳出包络 (> 12/255) 时以截尾均值替换，
+    // 懒拷贝避免污染调用方输入，同时兼顾 1px 蒙版边缘噪点且在双线性放大前消除脉冲，零影响恒等纹理与平滑渐变。
+    let cleanOut = output;
+    {
+        const mask = patch.mask;
+        const spreadLimit = 28 / 255, spikeLimit = 12 / 255;
+        for (let py = 1; py < contentHeight - 1; py++) {
+            const pRow = py * patchWidth;
+            for (let px = 1; px < contentWidth - 1; px++) {
+                const idx = pRow + px;
+                if (mask[idx] === 0) continue;
+                const iL = idx - 1, iR = idx + 1, iU = idx - patchWidth, iD = idx + patchWidth;
+                const rL = output[iL], rR = output[iR], rU = output[iU], rD = output[iD];
+                const rMin = Math.min(rL, rR, rU, rD), rMax = Math.max(rL, rR, rU, rD);
+                if (rMax - rMin > spreadLimit) continue;
+                const gL = output[count + iL], gR = output[count + iR], gU = output[count + iU], gD = output[count + iD];
+                const gMin = Math.min(gL, gR, gU, gD), gMax = Math.max(gL, gR, gU, gD);
+                if (gMax - gMin > spreadLimit) continue;
+                const bL = output[count2 + iL], bR = output[count2 + iR], bU = output[count2 + iU], bD = output[count2 + iD];
+                const bMin = Math.min(bL, bR, bU, bD), bMax = Math.max(bL, bR, bU, bD);
+                if (bMax - bMin > spreadLimit) continue;
+                const cr = output[idx], cg = output[count + idx], cb = output[count2 + idx];
+                if (cr >= rMin - spikeLimit && cr <= rMax + spikeLimit
+                    && cg >= gMin - spikeLimit && cg <= gMax + spikeLimit
+                    && cb >= bMin - spikeLimit && cb <= bMax + spikeLimit) continue;
+                if (cleanOut === output) cleanOut = output.slice();
+                cleanOut[idx] = (rL + rR + rU + rD - rMin - rMax) * 0.5;
+                cleanOut[count + idx] = (gL + gR + gU + gD - gMin - gMax) * 0.5;
+                cleanOut[count2 + idx] = (bL + bR + bU + bD - bMin - bMax) * 0.5;
+            }
+        }
+    }
+
+    const identityScale = contentWidth === sourceWidth && contentHeight === sourceHeight;
+    const scaleX = contentWidth / sourceWidth, scaleY = contentHeight / sourceHeight;
+    const maxCX = contentWidth - 1, maxCY = contentHeight - 1;
+    const clamp255 = (v: number) => Math.max(0, Math.min(255, v));
+
+    for (let bi = 0; bi < boxes.length; bi++) {
+        const box = boxes[bi];
+        const bx0 = Math.floor(box.x0), by0 = Math.floor(box.y0), bx1 = box.x1, by1 = box.y1;
+        let colX0: Int32Array | undefined, colX1: Int32Array | undefined, colTx: Float32Array | undefined;
+        if (!identityScale) {
+            const bw = bx1 - bx0;
+            colX0 = new Int32Array(bw);
+            colX1 = new Int32Array(bw);
+            colTx = new Float32Array(bw);
+            for (let i = 0; i < bw; i++) {
+                const px = Math.max(0, Math.min(maxCX, (bx0 + i - left + 0.5) * scaleX - 0.5));
+                const x0 = Math.floor(px);
+                colX0[i] = x0;
+                colX1[i] = Math.min(maxCX, x0 + 1);
+                colTx[i] = px - x0;
+            }
+        }
+        for (let y = by0; y < by1; y += 1) {
+            const dTop = y - box.y0, dBottom = box.y1 - 1 - y;
+            const nearY = dTop < 2 || dBottom < 2;
+            const rowDest = y * width * 4;
+            let ty = 0, mty = 1, patchRow0 = 0, patchRow1 = 0;
+            if (identityScale) {
+                patchRow0 = (y - top) * patchWidth;
+            } else {
+                const py = Math.max(0, Math.min(maxCY, (y - top + 0.5) * scaleY - 0.5));
+                const y0 = Math.floor(py), y1 = Math.min(maxCY, y0 + 1);
+                ty = py - y0; mty = 1 - ty;
+                patchRow0 = y0 * patchWidth; patchRow1 = y1 * patchWidth;
+            }
+            for (let x = bx0; x < bx1; x += 1) {
+                if (protection && isMangaAlphaProtected(protection, x, y)) continue;
+                let red: number, green: number, blue: number;
+                if (identityScale) {
+                    const idx = patchRow0 + (x - left);
+                    red = Math.max(0, Math.min(1, cleanOut[idx])) * 255;
+                    green = Math.max(0, Math.min(1, cleanOut[count + idx])) * 255;
+                    blue = Math.max(0, Math.min(1, cleanOut[count2 + idx])) * 255;
+                } else {
+                    const ci = x - bx0;
+                    const x0 = colX0![ci], x1 = colX1![ci], tx = colTx![ci], mtx = 1 - tx;
+                    const w00 = mtx * mty, w10 = tx * mty, w01 = mtx * ty, w11 = tx * ty;
+                    const i00 = patchRow0 + x0, i10 = patchRow0 + x1, i01 = patchRow1 + x0, i11 = patchRow1 + x1;
+                    const rv = cleanOut[i00] * w00 + cleanOut[i10] * w10 + cleanOut[i01] * w01 + cleanOut[i11] * w11;
+                    const gv = cleanOut[count + i00] * w00 + cleanOut[count + i10] * w10 + cleanOut[count + i01] * w01 + cleanOut[count + i11] * w11;
+                    const bv = cleanOut[count2 + i00] * w00 + cleanOut[count2 + i10] * w10 + cleanOut[count2 + i01] * w01 + cleanOut[count2 + i11] * w11;
+                    red = Math.max(0, Math.min(1, rv)) * 255;
+                    green = Math.max(0, Math.min(1, gv)) * 255;
+                    blue = Math.max(0, Math.min(1, bv)) * 255;
+                }
+                if (projectMonochrome) {
+                    const lum = 0.299 * red + 0.587 * green + 0.114 * blue;
+                    red = clamp255(lum + tintR);
+                    green = clamp255(lum + tintG);
+                    blue = clamp255(lum + tintB);
+                }
+                const dLeft = x - box.x0, dRight = box.x1 - 1 - x;
+                if (nearY || dLeft < 2 || dRight < 2) {
+                    let bestDist = 3, borderR = 0, borderG = 0, borderB = 0, hits = 0;
+                    const probe = (bx: number, by: number, dist: number) => {
+                        if (dist > bestDist || bx < 0 || bx >= width || by < 0 || by >= height) return;
+                        if (protection && isMangaAlphaProtected(protection, bx, by)) return;
+                        if (multiBox && insideAny(bx, by)) return;
+                        const offset = (by * width + bx) * 4;
+                        if (pixels[offset + 3] === 0) return;
+                        if (dist < bestDist) { bestDist = dist; borderR = borderG = borderB = hits = 0; }
+                        borderR += pixels[offset]; borderG += pixels[offset + 1]; borderB += pixels[offset + 2]; hits++;
+                    };
+                    if (dLeft < 2) probe(box.x0 - 1, y, dLeft + 1);
+                    if (dRight < 2) probe(box.x1, y, dRight + 1);
+                    if (dTop < 2) probe(x, box.y0 - 1, dTop + 1);
+                    if (dBottom < 2) probe(x, box.y1, dBottom + 1);
+                    if (hits > 0) {
+                        borderR /= hits; borderG /= hits; borderB /= hits;
+                        // 仅对温和色差接缝羽化；硬边（如黑框/角色轮廓）不向内渗色，恒等往返保持零误差。
+                        if (Math.max(Math.abs(red - borderR), Math.abs(green - borderG), Math.abs(blue - borderB)) <= 48) {
+                            const weight = bestDist === 1 ? 0.65 : 0.85;
+                            red = red * weight + borderR * (1 - weight);
+                            green = green * weight + borderG * (1 - weight);
+                            blue = blue * weight + borderB * (1 - weight);
+                        }
                     }
                 }
+                const destination = rowDest + x * 4;
+                pixels[destination] = Math.round(red);
+                pixels[destination + 1] = Math.round(green);
+                pixels[destination + 2] = Math.round(blue);
+                if (alpha !== undefined) pixels[destination + 3] = Math.min(pixels[destination + 3], alpha);
             }
-            pixels[destination] = Math.round(red);
-            pixels[destination + 1] = Math.round(green);
-            pixels[destination + 2] = Math.round(blue);
-            if (alpha !== undefined) pixels[destination+3] = Math.min(pixels[destination+3],alpha);
         }
     }
 }
@@ -166,91 +333,18 @@ function regionTouchesProtection(protection: MangaAlphaProtection | undefined, b
         && hole.y0 < box.y1 + border && box.y0 - border < hole.y1));
 }
 
-/** 容忍轻微 JPEG 压缩噪声的近纯色气泡快路径；要求完整不透明外周极差在 1..14、无明显梯度/纹理且内部含真实墨迹。 */
+/** 容忍轻微 JPEG 压缩噪声与少量孤立振铃噪点的近纯色气泡快路径；委派共享去噪修补规划，保证外周无梯度、无透明且内部含真实墨迹。 */
 function planNearFlatBubbleRepair(pixels: Uint8ClampedArray, width: number, height: number,
     boxes: ReturnType<typeof maskBoxes>, budget: {remaining: number}): ((target: Uint8ClampedArray) => void) | undefined {
-    const plans: Array<{
-        box: ReturnType<typeof maskBoxes>[number];
-        mean: [number, number, number];
-        top: Uint8Array; bottom: Uint8Array; left: Uint8Array; right: Uint8Array;
-    }> = [];
+    const plans: Array<(target: Uint8ClampedArray) => void> = [];
     for (const box of boxes) {
-        const w = box.x1 - box.x0, h = box.y1 - box.y0, area = (w + 2) * (h + 2);
-        if (box.x0 < 1 || box.y0 < 1 || box.x1 >= width || box.y1 >= height || area > 262_144 || budget.remaining < area) return undefined;
-        budget.remaining -= area;
-        let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
-        let sumR = 0, sumG = 0, sumB = 0, sqR = 0, sqG = 0, sqB = 0, count = 0;
-        const sideSum = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
-        const visit = (x: number, y: number, side: number) => {
-            const o = (y * width + x) * 4;
-            if (pixels[o + 3] !== 255) return false;
-            const r = pixels[o], g = pixels[o + 1], b = pixels[o + 2];
-            minR = Math.min(minR, r); maxR = Math.max(maxR, r);
-            minG = Math.min(minG, g); maxG = Math.max(maxG, g);
-            minB = Math.min(minB, b); maxB = Math.max(maxB, b);
-            sumR += r; sumG += g; sumB += b; sqR += r * r; sqG += g * g; sqB += b * b; count++;
-            sideSum[side][0] += r; sideSum[side][1] += g; sideSum[side][2] += b; sideSum[side][3]++;
-            return true;
-        };
-        const topStrip = new Uint8Array(w * 3), bottomStrip = new Uint8Array(w * 3);
-        const leftStrip = new Uint8Array(h * 3), rightStrip = new Uint8Array(h * 3);
-        for (let x = box.x0; x < box.x1; x++) {
-            if (!visit(x, box.y0 - 1, 0) || !visit(x, box.y1, 1)) return undefined;
-            const idx = (x - box.x0) * 3, to = ((box.y0 - 1) * width + x) * 4, bo = (box.y1 * width + x) * 4;
-            topStrip[idx] = pixels[to]; topStrip[idx + 1] = pixels[to + 1]; topStrip[idx + 2] = pixels[to + 2];
-            bottomStrip[idx] = pixels[bo]; bottomStrip[idx + 1] = pixels[bo + 1]; bottomStrip[idx + 2] = pixels[bo + 2];
-        }
-        for (let y = box.y0; y < box.y1; y++) {
-            if (!visit(box.x0 - 1, y, 2) || !visit(box.x1, y, 3)) return undefined;
-            const idx = (y - box.y0) * 3, lo = (y * width + box.x0 - 1) * 4, ro = (y * width + box.x1) * 4;
-            leftStrip[idx] = pixels[lo]; leftStrip[idx + 1] = pixels[lo + 1]; leftStrip[idx + 2] = pixels[lo + 2];
-            rightStrip[idx] = pixels[ro]; rightStrip[idx + 1] = pixels[ro + 1]; rightStrip[idx + 2] = pixels[ro + 2];
-        }
-        // 检查四角透明度和色域，防止角落带孔或突变边。
-        if (!visit(box.x0 - 1, box.y0 - 1, 0) || !visit(box.x1, box.y0 - 1, 0)
-            || !visit(box.x0 - 1, box.y1, 1) || !visit(box.x1, box.y1, 1)) return undefined;
-        const spread = Math.max(maxR - minR, maxG - minG, maxB - minB);
-        if (spread < 1 || spread > 14) return undefined;
-        const meanR = sumR / count, meanG = sumG / count, meanB = sumB / count;
-        if (Math.max(sqR / count - meanR * meanR, sqG / count - meanG * meanG, sqB / count - meanB * meanB) > 16) return undefined;
-        for (let c = 0; c < 3; c++) {
-            const diff = Math.max(
-                Math.abs(sideSum[0][c] / sideSum[0][3] - sideSum[1][c] / sideSum[1][3]),
-                Math.abs(sideSum[2][c] / sideSum[2][3] - sideSum[3][c] / sideSum[3][3]),
-            );
-            if (diff > 6) return undefined;
-        }
-        let hasInk = false;
-        for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) {
-            const o = (y * width + x) * 4;
-            if (pixels[o + 3] !== 255) return undefined;
-            if (Math.max(Math.abs(pixels[o] - meanR), Math.abs(pixels[o + 1] - meanG), Math.abs(pixels[o + 2] - meanB)) >= 24) hasInk = true;
-        }
-        if (!hasInk) return undefined;
-        plans.push({box, mean: [Math.round(meanR), Math.round(meanG), Math.round(meanB)], top: topStrip, bottom: bottomStrip, left: leftStrip, right: rightStrip});
+        const repair = planNearFlatOpaqueRepair(pixels, width, height, box, budget, {
+            minWidth: 1, minHeight: 1, maxOutlierRatio: 0.06, maxOutlierRun: 3,
+        });
+        if (!repair) return undefined;
+        plans.push(repair);
     }
-    return target => {
-        for (const {box, mean, top, bottom, left, right} of plans) {
-            const [mr, mg, mb] = mean;
-            for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) {
-                const o = (y * width + x) * 4;
-                const onTop = y === box.y0, onBottom = y === box.y1 - 1, onLeft = x === box.x0, onRight = x === box.x1 - 1;
-                if (onTop || onBottom || onLeft || onRight) {
-                    let br = 0, bg = 0, bb = 0, hits = 0;
-                    if (onTop) { const i = (x - box.x0) * 3; br += top[i]; bg += top[i + 1]; bb += top[i + 2]; hits++; }
-                    if (onBottom) { const i = (x - box.x0) * 3; br += bottom[i]; bg += bottom[i + 1]; bb += bottom[i + 2]; hits++; }
-                    if (onLeft) { const i = (y - box.y0) * 3; br += left[i]; bg += left[i + 1]; bb += left[i + 2]; hits++; }
-                    if (onRight) { const i = (y - box.y0) * 3; br += right[i]; bg += right[i + 1]; bb += right[i + 2]; hits++; }
-                    target[o] = Math.round(mr * .65 + (br / hits) * .35);
-                    target[o + 1] = Math.round(mg * .65 + (bg / hits) * .35);
-                    target[o + 2] = Math.round(mb * .65 + (bb / hits) * .35);
-                } else {
-                    target[o] = mr; target[o + 1] = mg; target[o + 2] = mb;
-                }
-                target[o + 3] = 255;
-            }
-        }
-    };
+    return target => { for (const repair of plans) repair(target); };
 }
 
 export function createMangaInpaintingRuntime(create: (signal?: AbortSignal,progress?:(percent?:number,initializing?:boolean)=>void) => Promise<InpaintPort>) {
@@ -375,6 +469,7 @@ export async function createBrowserMangaInpainter(signal?:AbortSignal,progress?:
         const bytes=await loadMangaInpaintAsset(activeSignal);assertMangaOcrActive(activeSignal);
         const cpu=await ort.InferenceSession.create(bytes,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
         try {assertMangaOcrActive(activeSignal);}catch(error){await Promise.resolve().then(()=>cpu.release()).catch(()=>undefined);throw error;}
+        usingGpu=false;
         return cpu;
     },()=>activeSignal,onBroken);
     try {assertMangaOcrActive(signal);} catch(error) {await Promise.resolve().then(()=>session.release()).catch(()=>undefined);throw error;}
@@ -383,7 +478,7 @@ export async function createBrowserMangaInpainter(signal?:AbortSignal,progress?:
         const image=new ort.Tensor('float32',patch.image,[1,3,patch.height,patch.width]);
         const mask=new ort.Tensor('float32',patch.mask,[1,1,patch.height,patch.width]);
         let output:Awaited<ReturnType<typeof session.run>>|undefined;
-        try {output=await paceLocalInference(()=>{assertMangaOcrActive(runSignal);return session.run({image,mask});});return new Float32Array(output.inpainted.data as Float32Array);}
+        try {output=await paceLocalInference(()=>{assertMangaOcrActive(runSignal);return session.run({image,mask});},usingGpu?{skipRest:true}:undefined);return new Float32Array(output.inpainted.data as Float32Array);}
         finally {image.dispose();mask.dispose();Object.values(output||{}).forEach(tensor=>tensor.dispose());}
     },release:()=>session.release()};
 }

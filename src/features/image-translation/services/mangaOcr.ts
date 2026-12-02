@@ -775,7 +775,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     try{return await service.recognizeManga(canvas,{flatten:true,noCache:true,strategy:'per-box'},deskewSource);}
                     finally{detectionObservation=undefined;}
                 };
-                const bitmap=options.decodedImage ?? await createImageBitmap(new Blob([await (await fetch(image)).arrayBuffer()]));
+                const bitmap=options.decodedImage ?? await createImageBitmap(await (await fetch(image)).blob());
                 try {
                 const canvas=createOcrCanvas();
                 try {

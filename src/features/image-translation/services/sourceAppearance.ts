@@ -22,13 +22,14 @@ const equalColor=(a:readonly number[],b:readonly number[])=>a[0]===b[0]&&a[1]===
 function flatBetweenSources(pixels:Uint8ClampedArray,width:number,box:Box,sources:Box[],background:readonly number[]):boolean {
     const left=Math.floor(box.x0),right=Math.ceil(box.x1);
     const b0=background[0],b1=background[1],b2=background[2],b3=background[3];
+    const sorted=sources.map(b=>({x0:Math.floor(b.x0),y0:Math.floor(b.y0),x1:Math.ceil(b.x1),y1:Math.ceil(b.y1)})).sort((a,b)=>a.x0-b.x0);
     for(let y=Math.floor(box.y0);y<Math.ceil(box.y1);y++){
-        const spans=sources.filter(b=>y>=Math.floor(b.y0)&&y<Math.ceil(b.y1)).map(b=>[Math.floor(b.x0),Math.ceil(b.x1)]).sort((a,b)=>a[0]-b[0]);
+        const rowOffset=y*width*4;
         let x=left,index=0;
         while(x<right){
-            while(index<spans.length&&spans[index][1]<=x)index++;
-            if(index<spans.length&&spans[index][0]<=x){x=Math.min(right,spans[index][1]);continue;}
-            const offset=(y*width+x)*4;
+            while(index<sorted.length&&(y<sorted[index].y0||y>=sorted[index].y1||sorted[index].x1<=x))index++;
+            if(index<sorted.length&&sorted[index].x0<=x){x=Math.min(right,sorted[index].x1);continue;}
+            const offset=rowOffset+x*4;
             if(pixels[offset]!==b0||pixels[offset+1]!==b1||pixels[offset+2]!==b2||pixels[offset+3]!==b3)return false;
             x++;
         }

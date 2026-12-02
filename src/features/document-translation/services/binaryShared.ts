@@ -140,6 +140,16 @@ export interface PdfReadingRenderedPage extends PdfReadingOutputPage {regionImag
 
 export type PdfReadingRenderer = (input: PdfRasterPageInput & {plan: PdfReadingPlan; measureText: PdfTextMeasure}) => AsyncIterable<PdfReadingRenderedPage>;
 
+export interface PdfBlockColorSample {
+    background: readonly [number, number, number];
+    foreground: readonly [number, number, number];
+}
+
+export type PdfBlockColorSampler = (
+    input: Pick<PdfRasterPageInput, 'pageNumber' | 'rotation' | 'width' | 'height' | 'sourceBytes' | 'signal'>
+        & {blocks: readonly {x: number; y: number; width: number; height: number}[]},
+) => Promise<PdfBlockColorSample[]>;
+
 export interface PdfExportProgress {
     phase: 'rendering' | 'saving';
     completedPages: number;
@@ -152,6 +162,10 @@ export interface CreateDocumentDownloadOptions {
     pdfReadingRenderer?: PdfReadingRenderer;
     pdfFontLoader?: (signal?: AbortSignal) => Promise<Uint8Array>;
     pdfPresentation?: PdfReadingPresentation;
+    /** 优先使用原生矢量 PDF 排版与矢量图表裁切，缺字、离线或复杂内容流时自动按页回退光栅。 */
+    pdfVectorLayout?: boolean;
+    /** 扫描版等需要像素取色的页面使用的轻量低分辨率取色端口。 */
+    pdfBlockColorSampler?: PdfBlockColorSampler;
     signal?: AbortSignal;
     onPdfProgress?: (progress: PdfExportProgress) => void;
     onArchiveProgress?: (percent: number) => void;

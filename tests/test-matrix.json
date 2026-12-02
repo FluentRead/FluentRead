@@ -633,6 +633,7 @@
       "tests/translationCenterWorkspace.test.ts",
       "tests/featureModels.test.ts",
       "tests/providerModelCatalog.test.ts",
+      "tests/pdfVectorExport.test.ts",
       "tests/imageDenoisingRepair.test.ts"
     ],
     "functional": [

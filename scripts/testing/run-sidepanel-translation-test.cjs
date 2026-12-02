@@ -381,7 +381,7 @@ async function main() {
             model: card.querySelector('.translation-result-service-name small').textContent,
         })));
         assert.deepEqual(attribution, compared.map(item => ({service: item.id, name: item.name, model: item.model})));
-        await nativeClick(`[data-service="${fixtures[15].id}"] .translation-result-content footer button`);
+        await nativeClick(`[data-service="${fixtures[15].id}"] .card-copy-button`);
         assert.equal(await native.evaluate(() => window.__copiedText), fixtures[15].translation);
         await native.evaluate(() => {document.querySelector('.translation-center').scrollTop = 0;});
         const comparisonStatuses = compared.map(() => 'success');

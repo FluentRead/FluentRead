@@ -2288,6 +2288,7 @@ describe('standard HTML media through the public subtitle mount', () => {
     expect(f.displayed()).toMatchObject({source: 'A standard media sentence.', translated: translation('A standard media sentence.'), kind: 'native'});
     expect(f.video.parentElement).toBe(originalParent);
     expect(f.document.querySelector('.fluent-read-html-media-host')).not.toBeNull();
+    expect(f.document.querySelector('.fluent-read-html-media-host')?.getAttribute('data-fluent-read-fallback-visible')).toBe('false');
     expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadTranscribeLocalVideoAudio')).toBe(false);
     const learningButton = f.document.querySelector<HTMLButtonElement>('[data-action="open-sentence-learning"]')!;
     expect(learningButton.disabled).toBe(false);

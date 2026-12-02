@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/videoSubtitleStyles.ts
  * 文件职责：集中维护视频双语字幕覆盖层、播放器控制按钮、交互菜单及 Shadow Root 复用的完整 CSS 样式表生成逻辑。
- * 主要内容：基于外部传入的 DOM 标识与状态类名令牌生成样式文本，覆盖逐字卡拉 OK、双语顺序切换、X 小框信息流视频专属超紧凑图标菜单、高对比度与移动端安全区。
+ * 主要内容：基于外部传入的 DOM 标识与状态类名令牌生成样式文本，覆盖逐字卡拉 OK、双语顺序切换、X 小框信息流视频专属超紧凑图标菜单、独立 fallback 控件默认隐藏并按显式状态或聚焦显现、高对比度与移动端安全区。
  * 模块边界：纯字符串构建模块，不直接访问 DOM、window 或配置状态，也不反向依赖 ui.ts，避免产生循环引用。
  */
 
@@ -363,10 +363,6 @@ pointer-events: auto !important;
 }
 .fluent-read-html-media-host[hidden] {
 display: none !important;
-}
-.fluent-read-html-media-host > .fluent-read-video-controls {
-top: 4px !important; bottom: auto !important; right: 4px !important;
-display: flex !important; opacity: 1 !important; visibility: visible !important; pointer-events: auto !important;
 }
 .fluent-read-html-media-host > #${translationMenuId} { pointer-events: auto !important; }
 #${translationMenuId}, #fluent-read-video-learning-panel {

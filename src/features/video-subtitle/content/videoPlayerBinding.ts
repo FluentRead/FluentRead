@@ -297,7 +297,7 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
   };
 
   const isFallbackEligible = (next: VideoPlayerTarget): boolean =>
-    !htmlMediaForPlayer(next.player) && !isXPlayer(next.player, view) && (!host || host === fallback);
+    !isXPlayer(next.player, view) && (!host || host === fallback);
 
   const isEventInFallbackUi = (node: EventTarget | null): boolean =>
     node instanceof Node && (Boolean(fallback?.contains(node)) || Boolean(menu && !menu.hidden && menu.contains(node)));

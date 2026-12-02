@@ -1797,5 +1797,7 @@ describe('video player menu composition', () => {
     expect(css).toContain('.z[fb="true"] .y');
     expect(css).not.toContain('.z[aa="true"] .y');
     expect(css).not.toContain('.z:fullscreen .y');
+    expect(css).not.toContain('.fluent-read-html-media-host > .fluent-read-video-controls');
+    expect(css).not.toContain('top: 4px !important; bottom: auto !important; right: 4px !important;');
   });
 });

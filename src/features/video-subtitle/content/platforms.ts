@@ -1,13 +1,19 @@
 /**
  * @file src/features/video-subtitle/content/platforms.ts
  * 文件职责：定义会议、课程及主流流媒体视频的站点边界、字幕节点与明确开启控件，并选择目标语言人工轨。
- * 主要内容：识别会议、上课与 Netflix/Prime Video/TED/Vimeo/Disney+ 等视频播放站点入口；规范化语言别名并排除自动生成或机器翻译轨。
+ * 主要内容：识别会议、上课（含 B 站视频/番剧/课程/播单播放页路径限定）与 Netflix/Prime Video/TED/Vimeo/Disney+ 等视频播放站点入口；规范化语言别名并排除自动生成或机器翻译轨。
  * 模块边界：只处理传入的位置、轨道和节点，不读取配置、请求网络或修改宿主页面。
  */
 export type CaptionPlatform =
     | 'meet' | 'teams' | 'zoom'
     | 'bilibili' | 'udemy' | 'edx' | 'coursera'
     | 'disney' | 'netflix' | 'primevideo' | 'ted' | 'vimeo';
+
+const BILIBILI_PLAYBACK_PATH_PATTERN = /^\/(?:[A-Za-z-]+\/)?(?:video|bangumi\/play|cheese\/play)\/|^\/list\//;
+
+export function isBilibiliPlaybackPath(pathname: string): boolean {
+    return BILIBILI_PLAYBACK_PATH_PATTERN.test(pathname);
+}
 
 export function getCourseraLectureId(pathname: string): string {
     return pathname.match(/^\/learn\/[\w%-]+\/lecture\/([\w-]{1,80})(?:\/[\w%-]+)?\/?$/u)?.[1] ?? '';
@@ -19,7 +25,7 @@ export function getCaptionPlatform(location: Pick<Location, 'hostname' | 'pathna
     if (['teams.microsoft.com', 'teams.live.com', 'teams.cloud.microsoft'].includes(host)) return 'teams';
     if (/(^|\.)zoom\.(us|com)$/.test(host) && /^\/wc(?:\/|$)/.test(location.pathname)) return 'zoom';
     if (/(^|\.)udemy\.com$/.test(host)) return 'udemy';
-    if (host === 'bilibili.com' || host === 'www.bilibili.com') return 'bilibili';
+    if ((host === 'bilibili.com' || host === 'www.bilibili.com') && isBilibiliPlaybackPath(location.pathname)) return 'bilibili';
     if (/(^|\.)edx\.org$/.test(host)) return 'edx';
     if (import.meta.env.BROWSER !== 'userscript' && (host === 'www.coursera.org' || host === 'coursera.org') && getCourseraLectureId(location.pathname)) return 'coursera';
     if (/(^|\.)disneyplus\.com$/.test(host)) return 'disney';

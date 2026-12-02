@@ -1,7 +1,7 @@
 /**
  * @file src/core/translation/resultValidation.ts
  * 文件职责：识别翻译服务误返原文或明显错语种的响应，避免将其当成成功译文。
- * 主要内容：复用语言识别副本排除纯符号、数字和技术标识，提供保持字词内容的原样响应比较，供图片入口接受空白、标点边界或 U+200B 包装的原文；仅在既有外语证据下识别原文回显，保留字词、大小写和符号差异，补足中文目标下短标签列表、运算符标签丢词或大小写回显、整段日文及有充分外语证据的长 Latin 正文错语种判定；文档行内正文可在完整原句的既有外语证据下识别普通多词标签原样返回，专名和单词仍保持保守。
+ * 主要内容：复用语言识别副本排除纯符号、数字和技术标识，并在回显校验副本中进一步遮蔽多段 kebab-case 话题/包名、命名空间及复合分隔符技术 slug，同时按独立词界（保留普通两词连字符词与外部冒号/句点，不把标识符内部 `-`/`.`/`/`/`:` 拆成多个正文词）统计英文正文词，避免无需翻译的技术名称原样返回时误报 UNTRANSLATED_RESPONSE；提供保持字词内容的原样响应比较，供图片入口接受空白、标点边界或 U+200B 包装的原文；仅在既有外语证据下识别原文回显，保留字词、大小写和符号差异，补足中文目标下短标签列表、运算符标签丢词或大小写回显、整段日文及有充分外语证据的长 Latin 正文错语种判定；文档行内正文可在完整原句的既有外语证据下识别普通多词标签原样返回，专名、技术 slug 和单词仍保持保守。
  * 补充边界：可信外语长正文中，少量汉字替换不能掩盖大量保留的 Latin 原词，阿拉伯正文丢空格也不能冒充中文译文；成对外语引文、短名称与完整槽标记代码不作为新增拒绝证据，标记之间的正文仍参与判定。
  * 模块边界：仅做保守的纯文本判定；不读取配置或缓存、不请求服务，也不改写原文与译文。
  */
@@ -93,7 +93,39 @@ function hasUntranslatedForeignScriptForChinese(copy: string): boolean {
         .some(passage => classifyChineseHan(passage) !== undefined);
 }
 
-/** 拒绝外语正文及英文标题的原文回显；缩写、代码与部分专名保持保守判定。 */
+const TECHNICAL_SLUG_TRIGGER = /[-/:]|__/u;
+const TECHNICAL_SLUG_CANDIDATE = /(?<![\p{L}\p{N}_-])(?:--?|\/)?[A-Za-z0-9]+(?:(?:--|__|::|[-/.:])[A-Za-z0-9]+)+(?![\p{L}\p{N}_-])/gu;
+const LOWERCASE_PROSE_WORD = /(?<![A-Za-z0-9_-])(?<![A-Za-z0-9][/.:])(?:[a-z]{3,}(?:-[a-z]{2,})?|[a-z]{2}-[a-z]{3,})(?![A-Za-z0-9_-])(?![/.:][A-Za-z0-9])/gu;
+const INLINE_ENGLISH_WORD = /(?<![A-Za-z0-9_-])(?<![A-Za-z0-9][/.:])(?:[A-Za-z]{3,}(?:-[A-Za-z]{2,})?|[A-Za-z]{2}-[A-Za-z]{3,})(?![A-Za-z0-9_-])(?![/.:][A-Za-z0-9])/gu;
+
+/** 仅识别多段 kebab-case、命名空间、BEM 及复合分隔符技术标识；普通两词连字符词与单冒号/单点误连正文保持原样。 */
+function isTechnicalSlugToken(token: string): boolean {
+    if (token.includes('::') || token.includes('__')) return true;
+    const core = token.replace(/^(?:--?|\/)/u, '');
+    let hyphens = 0;
+    let slashes = token.startsWith('/') ? 1 : 0;
+    let colons = 0;
+    let dots = 0;
+    for (let index = 0; index < core.length; index += 1) {
+        const char = core[index];
+        if (char === '-') {
+            hyphens += 1;
+            if (core[index + 1] === '-') index += 1;
+        } else if (char === '/') slashes += 1;
+        else if (char === ':') colons += 1;
+        else if (char === '.') dots += 1;
+    }
+    if (hyphens >= 2 || colons >= 2) return true;
+    return hyphens >= 1 && (slashes >= 1 || colons >= 1 || dots >= 1);
+}
+
+/** 仅在回显判定副本中遮蔽多段技术 slug，避免包名、话题标签、分支名与命名空间原样返回时误报未译。 */
+function maskTechnicalSlugs(copy: string): string {
+    if (!TECHNICAL_SLUG_TRIGGER.test(copy)) return copy;
+    return copy.replace(TECHNICAL_SLUG_CANDIDATE, token => (isTechnicalSlugToken(token) ? ' ' : token));
+}
+
+/** 拒绝外语正文及英文标题的原文回显；缩写、代码、技术 slug 与部分专名保持保守判定。 */
 export function isLikelyUntranslatedResponse(origin: string, result: string, targetLanguage: string): boolean {
     // 受保护的 inline code 不进入 provider 槽，标签经常以开括号结尾。
     // 中文目标下只剩括号或只改英文大小写不算完成，交由既有免费线路降级；
@@ -107,16 +139,18 @@ export function isLikelyUntranslatedResponse(origin: string, result: string, tar
         source.toLowerCase() === translated.toLowerCase() || /^[\p{P}\p{S}\s]+$/u.test(translated)
     )) return true;
     if (!origin.trim() || (source !== translated && echoComparable(origin) !== echoComparable(result))) return false;
-    if (!/\p{L}/u.test(detectionCopy())) return false;
+    const rawCopy = detectionCopy();
+    const echoCopy = maskTechnicalSlugs(rawCopy);
+    if (!/\p{L}/u.test(echoCopy)) return false;
     if (isChineseTarget && isPossiblyProperName(origin)) return false;
-    const identification = identifyTextLanguage(origin);
+    const identification = identifyTextLanguage(echoCopy === rawCopy ? origin : echoCopy);
     if (identification.status === 'identified') {
         return !identification.languages.some(language => isLanguageCodeMatch(language, targetLanguage));
     }
-    if (isChineseTarget && hasUntranslatedForeignScriptForChinese(detectionCopy())) return true;
+    if (isChineseTarget && hasUntranslatedForeignScriptForChinese(echoCopy)) return true;
     return isChineseTarget && !/[\u3400-\u9fff]/u.test(result) && (
         isLatinKeywordList(origin) || isLatinShortHeading(origin) ||
-        (detectionCopy().match(/\b[a-z]{3,}\b/gu) ?? []).length >= 3
+        (echoCopy.match(LOWERCASE_PROSE_WORD) ?? []).length >= 3
     );
 }
 
@@ -126,8 +160,8 @@ export function isLikelyUntranslatedInlineResponse(origin: string, result: strin
     // 短英文节点缺乏独立语言证据；中文目标和完整外语原句均明确时才补足，英文目标不误拒已是英文的标签。
     if (!getChineseScript(targetLanguage) || comparable(origin) !== comparable(result)
         || !isLikelyUntranslatedResponse(sourceContext, sourceContext, targetLanguage)) return false;
-    const words = createLanguageDetectionCopy(origin).text.match(/\b[A-Za-z]{3,}\b/gu) ?? [];
-    return words.length >= 2 && words.some(word => /^[a-z]+$/u.test(word))
+    const words = maskTechnicalSlugs(createLanguageDetectionCopy(origin).text).match(INLINE_ENGLISH_WORD) ?? [];
+    return words.length >= 2 && words.some(word => /^[a-z]+(?:-[a-z]+)?$/u.test(word))
         && words.slice(1).every(word => !/^[A-Z][a-z]/u.test(word));
 }
 

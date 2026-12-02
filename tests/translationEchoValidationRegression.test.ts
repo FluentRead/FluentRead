@@ -431,3 +431,129 @@ describe('已观察 AR/FR 残留正文的共享响应与缓存门禁', () => {
         expect(isClearlyWrongLanguageResponse(origin, observedResidue.pairs[0].result, 'zh-Hans')).toBe(false);
     });
 });
+
+describe('技术标识与多段 slug 原样返回不误报 UNTRANSLATED_RESPONSE (#1520)', () => {
+    const unchangedTechnicalCases = [
+        ['GitHub 话题标签 codex-computer-use', 'codex-computer-use'],
+        ['GitHub 话题标签 open-computer-use', 'open-computer-use'],
+        ['GitHub 话题标签 open-computer-use-mcp', 'open-computer-use-mcp'],
+        ['两段话题标签 claude-code', 'claude-code'],
+        ['两段话题标签 openai-codex', 'openai-codex'],
+        ['含英文功能词的连字符 slug out-of-the-box', 'out-of-the-box'],
+        ['含英文功能词的项目 slug open-computer-use-for-the-web', 'open-computer-use-for-the-web'],
+        ['含英文功能词的分支名 fix/the-issue-with-unchanged-tags', 'fix/the-issue-with-unchanged-tags'],
+        ['仓库路径 FluentRead/open-computer-use', 'FluentRead/open-computer-use'],
+        ['两段仓库路径 FluentRead/claude-code', 'FluentRead/claude-code'],
+        ['作用域包名 @modelcontextprotocol/server-filesystem', '@modelcontextprotocol/server-filesystem'],
+        ['ESLint 规则 react-hooks/exhaustive-deps', 'react-hooks/exhaustive-deps'],
+        ['标签前缀 area/full-page-translation', 'area/full-page-translation'],
+        ['冒号标签 type:bug-report', 'type:bug-report'],
+        ['Docker 镜像标签 node:lts-alpine-slim', 'node:lts-alpine-slim'],
+        ['坐标标识 org.example:open-computer-use', 'org.example:open-computer-use'],
+        ['URN 命名空间 urn:ietf:params:oauth:grant-type', 'urn:ietf:params:oauth:grant-type'],
+        ['多段冒号键 app:open:computer:use', 'app:open:computer:use'],
+        ['双冒号命名空间 std::collections::hash_map', 'std::collections::hash_map'],
+        ['点号连字符标识 app.open-computer-use', 'app.open-computer-use'],
+        ['非收录扩展名文件 my-service.production', 'my-service.production'],
+        ['BEM 样式类 block__element--modifier-active', 'block__element--modifier-active'],
+        ['双短横修饰符 btn--primary-large', 'btn--primary-large'],
+        ['长 CLI 选项 --enable-experimental-web-platform-features', '--enable-experimental-web-platform-features'],
+        ['CSS 属性名 grid-template-columns', 'grid-template-columns'],
+        ['CSS 属性与值 prefers-color-scheme: dark', 'prefers-color-scheme: dark'],
+        ['双连字符 CSS 属性值 justify-content: space-between', 'justify-content: space-between'],
+        ['品牌加技术 slug OpenAI codex-computer-use', 'OpenAI codex-computer-use'],
+        ['品牌加斜杠 slug Claude Code / open-computer-use-mcp', 'Claude Code / open-computer-use-mcp'],
+        ['技术 slug 加括号后缀 open-computer-use-mcp (beta)', 'open-computer-use-mcp (beta)'],
+        ['多段技术 slug 逗号列举', 'codex-computer-use, open-computer-use, open-computer-use-mcp'],
+        ['双仓库引用 owner/repo other/repo', 'owner/repo other/repo'],
+        ['双键值标签 type:bug status:open', 'type:bug status:open'],
+        ['井号标签 #open-computer-use-mcp', '#open-computer-use-mcp'],
+        ['反引号包裹的 slug', '`open-computer-use-mcp`'],
+        ['CLI 命令 git clone owner/open-computer-use', 'git clone owner/open-computer-use'],
+        ['CLI 命令 npm install -g open-computer-use-mcp', 'npm install -g open-computer-use-mcp'],
+        ['CLI 命令 pnpm add open-computer-use', 'pnpm add open-computer-use'],
+    ] as const;
+
+    it.each(unchangedTechnicalCases)('%s 原样返回在中文与非中文目标下均视为合法结果', (_label, text) => {
+        for (const target of ['zh-Hans', 'zh-Hant', 'ja', 'fr'] as const) {
+            expect(isLikelyUntranslatedResponse(text, text, target)).toBe(false);
+        }
+        expect(isLikelyUntranslatedResponse(text, `${text}\u200b`, 'zh-Hans')).toBe(false);
+    });
+
+    it('技术标识仍允许真实译文展示，如 computer-use-agent -> 计算机使用代理', () => {
+        expect(isLikelyUntranslatedResponse('computer-use-agent', '计算机使用代理', 'zh-Hans')).toBe(false);
+        expect(isLikelyUntranslatedResponse('codex-computer-use', 'codex-computer-use', 'zh-Hans')).toBe(false);
+    });
+
+    it.each([
+        ['正文包含多段 slug', 'This out-of-the-box feature works well.'],
+        ['完整英文句包含项目 slug', 'We built open-computer-use-mcp to automate desktop tasks on macOS.'],
+        ['提交标题包含项目 slug', 'feat: add open-computer-use support'],
+        ['两词连字符词夹在英文短语中', 'add cross-platform support'],
+        ['两字母前缀连字符词夹在英文短语中', 'add re-sign support'],
+        ['提交标题包含两词连字符词', 'feat: add cross-platform configuration sync'],
+        ['ASCII 双短横连接正文词', 'This feature works--please try it now'],
+        ['单冒号误连正文词', 'note:this is broken and fails now'],
+        ['单点号误连正文词', 'done.please check this now'],
+        ['单斜杠普通词加英文正文', 'read/write these files now'],
+        ['含变音符的外语连字符句', 'Ceci est un texte français très-bien-écrit.'],
+        ['日文正文夹带连字符', 'これはテスト-データ-確認です'],
+    ] as const)('不放过真正未翻译的外语正文：%s', (_label, text) => {
+        expect(isLikelyUntranslatedResponse(text, text, 'zh-Hans')).toBe(true);
+    });
+
+    it('真实 broker 单条与批量请求首次接受原样返回的技术 slug，不重试且写入缓存', async () => {
+        const harness = createHarness();
+        const tags = ['accessibility', 'codex-computer-use', 'computer-use-agent', 'open-computer-use', 'open-computer-use-mcp'];
+        const translated = ['可访问性', 'codex-computer-use', '计算机使用代理', 'open-computer-use', 'open-computer-use-mcp'];
+        harness.provider
+            .mockResolvedValueOnce(translated)
+            .mockResolvedValueOnce('open-computer-use-mcp');
+
+        await expect(harness.broker.translateWithCache({origin: tags})).resolves.toEqual(translated);
+        await expect(harness.broker.translateWithCache({origin: 'open-computer-use-mcp'})).resolves.toBe('open-computer-use-mcp');
+        await expect(harness.broker.translateWithCache({origin: 'open-computer-use-mcp'})).resolves.toBe('open-computer-use-mcp');
+        expect(harness.provider).toHaveBeenCalledTimes(2);
+        expect([...harness.store.values()]).toContain('open-computer-use-mcp');
+    });
+
+    it('AI 多段批次全部为合理原样返回的技术 slug 时，不触发批次降级或重试', async () => {
+        const config: TranslationConfigSource = {
+            service: 'openai', from: 'auto', to: 'zh-Hans', useCache: true, enableAIContext: false,
+            model: {openai: 'gpt-5-mini'}, customModel: {}, proxy: {}, custom: '', deeplx: '', newApiUrl: '',
+            minimaxBillingPlan: 'payg', minimaxRegion: 'cn', mimoBillingPlan: 'payg', mimoRegion: 'cn',
+            azureOpenaiEndpoint: '', customBody: {}, system_role: {}, user_role: {},
+            deepseekApiType: 'auto', deepseekThinkingMode: 'disabled',
+        };
+        const provider = vi.fn<TranslationProvider>(async message => {
+            expect(Array.isArray(message.origin)).toBe(true);
+            return message.origin;
+        });
+        const store = new Map<string, string>();
+        const broker = createTranslationBroker({
+            ready: Promise.resolve(),
+            getConfig: () => config,
+            providers: {openai: provider},
+            cache: {
+                get: async key => store.get(key) ?? null,
+                set: async (key, value) => { store.set(key, value); return true; },
+                clear: async () => { store.clear(); },
+                cleanup: async () => undefined,
+            },
+            serviceTypes: {machine: new Set(), isAI: () => true, isAiSdk: () => true, isUseAIContext: () => false},
+            endpointResolver: {
+                resolveOpenAICompatibleEndpoint: () => ({endpoint: 'https://unused.example.test'}),
+                aiSdkTransportProfile: 'unused',
+            },
+            promptBuilder: {buildPageSummaryPrompt: text => text, buildPageSummarySystemPrompt: () => ''},
+            getMissingCredentialMessage: () => null,
+            getTranslationLanguages: overrides => resolveTranslationLanguages(overrides, {sourceLanguage: 'auto', targetLanguage: 'zh-Hans'}),
+            resolveConfiguredModel: (selected, custom) => custom || selected || '',
+            buildTranslationCacheKey: identity => JSON.stringify(identity),
+        });
+        const slugs = ['codex-computer-use', 'open-computer-use', 'open-computer-use-mcp'];
+        await expect(broker.translateWithCache({origin: slugs, aiMultiSegment: true})).resolves.toEqual(slugs);
+        expect(provider).toHaveBeenCalledOnce();
+    });
+});

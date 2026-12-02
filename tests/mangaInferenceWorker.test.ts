@@ -777,4 +777,35 @@ describe('Worker 协作取消消息协议', () => {
         const quotaFail = await send({requestId: 502, type: 'prepare-ocr'});
         expect(quotaFail).toEqual({requestId: 502, success: false, error: '存储空间不足', errorKind: 'asset'});
     });
+
+    it('CTD 分割在 WebGPU 后端跳过节拍休眠，释放后切回 CPU 恢复节拍休眠', async () => {
+        const gpuSeg = segSession();
+        gpuSeg.run.mockImplementation(async () => {
+            vi.advanceTimersByTime(200);
+            return segOutput();
+        });
+        await prepareSeg(gpuSeg);
+        expect(await send({requestId: 601, type: 'segment', source: segSource()})).toMatchObject({success: true});
+        // GPU 后端未设置冷却窗口，紧接第二次 segment 在 0ms 内完成
+        expect(await send({requestId: 602, type: 'segment', source: segSource()})).toMatchObject({success: true});
+        expect(gpuSeg.run).toHaveBeenCalledTimes(2);
+
+        // 释放并重建为 CPU 后端：推理耗时后触发 3/7 冷却窗口
+        expect(await send({requestId: 603, type: 'dispose-seg'})).toMatchObject({success: true});
+        const cpuSeg = segSession();
+        cpuSeg.run.mockImplementation(async () => {
+            vi.advanceTimersByTime(200);
+            return segOutput();
+        });
+        mocks.loadSeg.mockResolvedValue(new ArrayBuffer(3));
+        mocks.create.mockResolvedValueOnce(cpuSeg);
+        expect(await send({requestId: 604, type: 'prepare-seg', cpu: true})).toMatchObject({success: true, result: true});
+        expect(await send({requestId: 605, type: 'segment', cpu: true, source: segSource()})).toMatchObject({success: true});
+        // 紧接第二次 CPU segment 被节拍器阻塞在 0ms，推进定时器后完成
+        scope.onmessage!({data: {requestId: 606, type: 'segment', cpu: true, source: segSource()}} as MessageEvent<MangaInferenceMessage>);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(terminal().find(r => r.requestId === 606)).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(terminal().find(r => r.requestId === 606)).toMatchObject({success: true});
+    });
 });

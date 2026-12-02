@@ -5,6 +5,7 @@ import {
     drawTranslatedImageText,
     canDrawTranslatedImageText,
     getImageTextBackgroundColor,
+    getImageTextBackgroundRgb,
     getImageTextColor,
     getImageTextDirection,
     getImageSourceFontLimit,
@@ -886,5 +887,41 @@ describe('完整译文字形使用实际绘制路径预检',()=>{
         const flakyInk = layoutImageTranslationText('one two three four five six', 8, 40, (t, s) => t.length * s, 1,
             () => (++inkCalls <= 4 ? {ascent: 0.7, descent: 0.2} : {ascent: NaN, descent: NaN}));
         expect(flakyInk.lines.join(' ')).toBe('one two three four five six');
+    });
+    it('getImageTextBackgroundRgb / Color 合并跨 16 级量化桶边界的近似底色，并处理全透明与远色不合并', () => {
+        const w = 60, h = 40;
+        const bbox = {x0: 10, y0: 10, x1: 50, y1: 30};
+        // 1. #efefef ± 1 跨 239/240 边界（8 个相邻 16 级桶）混入 18% 深色边框，合并后仍正确取浅灰底色
+        const splitPx = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const o = (y * w + x) * 4;
+                if (x < 10 && y < 22) { splitPx.set([40, 40, 40, 255], o); continue; }
+                const r = (x & 1) ? 240 : 239;
+                const g = (y & 1) ? 240 : 239;
+                const b = ((x + y) & 1) ? 240 : 239;
+                splitPx.set([r, g, b, 255], o);
+            }
+        }
+        const rgb = getImageTextBackgroundRgb(splitPx, w, h, bbox);
+        expect(rgb[0]).toBeGreaterThanOrEqual(239);
+        expect(rgb[1]).toBeGreaterThanOrEqual(239);
+        expect(rgb[2]).toBeGreaterThanOrEqual(239);
+        expect(getImageTextBackgroundColor(splitPx, w, h, bbox)).toBe(`rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
+
+        // 2. 全透明返回白色 [255,255,255]
+        expect(getImageTextBackgroundRgb(new Uint8ClampedArray(w * h * 4), w, h, bbox)).toEqual([255, 255, 255]);
+
+        // 3. 极暗与极亮边界桶（0 与 15 邻域越界判断）以及相邻桶但单通道色差 > 16 不合并
+        const edgeBin = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const o = (y * w + x) * 4;
+                if (x < 25) edgeBin.set([0, 0, 0, 255], o);       // bin (0,0,0)
+                else if (x < 42) edgeBin.set([255, 255, 255, 255], o); // bin (15,15,15)
+                else edgeBin.set([20, 0, 0, 255], o);            // bin (1,0,0), |20-0| > 16 不与 (0,0,0) 合并
+            }
+        }
+        expect(getImageTextBackgroundRgb(edgeBin, w, h, bbox)).toEqual([0, 0, 0]);
     });
 });

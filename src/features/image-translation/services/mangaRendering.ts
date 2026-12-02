@@ -12,7 +12,7 @@
  * 倾斜横排：仅在原字号证据不足时独立观察方向并核对原文尺度；同源原框及物理框绑定不变、未受透明孔洞影响时，按真实字形旋转后完整适配。原清字范围、透明裁剪与颜色证明保持独立。
  */
 import type {MangaRegion} from './mangaRegions';
-import {getImageTextColor, getImageTextBackgroundColor,getImageTextDirection,getImageSourceInkFontSize,getImageSourceTypographyStyle,
+import {getImageTextColor, getImageTextBackgroundRgb,getImageTextDirection,getImageSourceInkFontSize,getImageSourceTypographyStyle,
     drawTranslatedImageText,getImageSourceTextStyle,getImageRgbLuminance} from './rendering';
 import {observeImageSourceTypographyGeometry,type ImageSourceTypographyGeometry} from './sourceTypographyGeometry';
 import {createImageTypographyPlane} from './sourceTypographyPlane';
@@ -162,22 +162,25 @@ export function planMangaBlankTranslation(context:CanvasRenderingContext2D,regio
 }
 
 export function mangaRegionBackground(pixels: Uint8ClampedArray, width: number, height: number, box: MangaRegion['bbox']) {
-    const sampled = getImageTextBackgroundColor(pixels, width, height, box);
-    // 直接对照主桶样本的真实 RGB 均值，消除 16 级量化漂移导致米白/压缩气泡被误判复杂。
-    const channels = sampled.match(/\d+/g)!.map(Number);
+    const [r, g, b] = getImageTextBackgroundRgb(pixels, width, height, box);
+    const sampled = `rgb(${r},${g},${b})`;
     let matching = 0, samples = 0, opaque = true;
     const sample = (x: number, y: number) => {
         const offset = (y * width + x) * 4; samples += 1;
         const alpha = pixels[offset + 3];
         // RGB 的少量噪声容差不能用于透明度，否则 fillRect 会把半透明原图铺成不透明色块。
         if (alpha !== 255) opaque = false;
-        if (alpha === 255 && channels.every((value, index) => Math.abs(pixels[offset + index] - value) <= 20)) matching += 1;
+        if (alpha === 255 && Math.abs(pixels[offset] - r) <= 20 && Math.abs(pixels[offset + 1] - g) <= 20 && Math.abs(pixels[offset + 2] - b) <= 20) matching += 1;
     };
-    for (let x = Math.floor(box.x0); x < box.x1; x += Math.max(1, Math.floor((box.x1 - box.x0) / 32))) {
-        sample(x, Math.max(0, Math.floor(box.y0) - 1)); sample(x, Math.min(height - 1, Math.ceil(box.y1)));
+    const topY = Math.max(0, Math.floor(box.y0) - 1), bottomY = Math.min(height - 1, Math.ceil(box.y1));
+    const leftX = Math.max(0, Math.floor(box.x0) - 1), rightX = Math.min(width - 1, Math.ceil(box.x1));
+    const stepX = Math.max(1, Math.floor((box.x1 - box.x0) / 32));
+    const stepY = Math.max(1, Math.floor((box.y1 - box.y0) / 32));
+    for (let x = Math.floor(box.x0); x < box.x1; x += stepX) {
+        sample(x, topY); sample(x, bottomY);
     }
-    for (let y = Math.floor(box.y0); y < box.y1; y += Math.max(1, Math.floor((box.y1 - box.y0) / 32))) {
-        sample(Math.max(0, Math.floor(box.x0) - 1), y); sample(Math.min(width - 1, Math.ceil(box.x1)), y);
+    for (let y = Math.floor(box.y0); y < box.y1; y += stepY) {
+        sample(leftX, y); sample(rightX, y);
     }
     return {color: sampled, uniform: opaque && matching / samples >= 0.9};
 }

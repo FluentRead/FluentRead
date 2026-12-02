@@ -102,4 +102,18 @@ describe('OCR 独占像素的透明通道与文字对比', () => {
         expect(flattenOcrAlpha(pixels)).toBe(false);
         expect(pixels).toHaveLength(0);
     });
+
+    it('4 像素展开主循环与尾部余像素均能准确检出透明与全不透明输入', () => {
+        // 5 像素（1 个 4 像素块 + 1 个尾像素）：全部不透明
+        const opaque5 = new Uint8ClampedArray(5 * 4).fill(255);
+        expect(getOcrAlphaProfile(opaque5)).toEqual({background: undefined, transparentPixels: 0, totalPixels: 5});
+        // 5 像素：透明像素位于第 5 像素（尾部循环检出）
+        const tailAlpha5 = new Uint8ClampedArray(5 * 4).fill(255);
+        tailAlpha5[19] = 0;
+        expect(getOcrAlphaProfile(tailAlpha5)).toEqual({background: 0, transparentPixels: 1, totalPixels: 5});
+        // 8 像素：透明像素位于第 2 像素（展开主循环提前退出）
+        const fastAlpha8 = new Uint8ClampedArray(8 * 4).fill(255);
+        fastAlpha8[7] = 0;
+        expect(getOcrAlphaProfile(fastAlpha8)).toEqual({background: 0, transparentPixels: 1, totalPixels: 8});
+    });
 });

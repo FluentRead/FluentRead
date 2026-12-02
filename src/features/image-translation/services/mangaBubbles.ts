@@ -3,7 +3,7 @@
  * 普通图片分组前先登记已采用的词界来历，再衔接物理行的段落证据，避免可靠空格修正打断同一对白。
  * 文件职责：从漫画像素定位封闭浅色气泡，让小字以局部高分辨率识别并排除绘画噪声。
  * 注音归属：最多4096条原始识别结果复用唯一注音关系；浅底可信且未属其他气泡或白卡的读音，可跟随唯一正文进入大型气泡分组，原文、字号及清字物理框不变。
- * 主要内容：以扫描行四邻域填充亮色连通区域，按待处理行段增长轻量栈，不为整图预分配逐像素队列；最多二十四个小裁图参与局部识别，大型曲边浅底组件只提供保守内接区域且不增加推理；用上下边缘占比、行包络实心度、密度和面积界限排除大型矩形或多洞面板，行跨度数组按高度有界复用；同次扫描为大气泡记录最多一百二十八处内部独立浅色岛，超限撤回新增归属，仅排除完整落在岛内的物理框且不传输排除元数据；从已有原像素核对候选边缘浅底，成员绑定原 OCR 结果索引，角落与独立旁白维持原分组；按最小局部候选优先消除嵌套候选对同一物理行的重复，逐行以可靠局部识别替换重叠的全页结果，保留局部漏行与失败时的全页回退；漫画在最紧的所属气泡内合并局部及回退行并保留气泡外可靠旁白，整页仍按严格间距分组且只采纳同帧像素证实的额外续行；普通图片保留物理行供独立段落策略处理；漫画与图片均保留冲突数字证据并合并重复数字保护框。
+ * 主要内容：单次只读扫描区分纯白气泡与暖纸/浅灰/淡彩气泡，以扫描行四邻域填充亮色连通区域并按待处理行段增长轻量栈，不为整图预分配逐像素队列；最多二十四个小裁图参与局部识别，大型曲边浅底组件只提供保守内接区域且不增加推理；用上下边缘占比、行包络实心度、密度和面积界限排除大型矩形或多洞面板，行跨度数组按高度有界复用；同次扫描为大气泡记录最多一百二十八处内部独立浅色岛，超限撤回新增归属，仅排除完整落在岛内的物理框且不传输排除元数据；从已有原像素核对候选边缘浅底，成员绑定原 OCR 结果索引，大型气泡成员同步获得气泡语境以防漏译短对白，角落与独立旁白维持原分组；按最小局部候选优先消除嵌套候选对同一物理行的重复，逐行以可靠局部识别替换重叠的全页结果，保留局部漏行与失败时的全页回退；漫画在最紧的所属气泡内合并局部及回退行并保留气泡外可靠旁白，整页仍按严格间距分组且只采纳同帧像素证实的额外续行；普通图片保留物理行供独立段落策略处理；漫画与图片均保留冲突数字证据并合并重复数字保护框。
  * 模块边界：纯像素和坐标算法，不创建 Canvas、不访问网络、不运行模型；气泡本身不作为文字证据，只有后续识别出的有效文本进入翻译。
  * 视图边界：原图 owner 可提供有界词界证明；只选择两个已观测原文中的一个并保留局部几何，实际去重接受后确认采用，并按每次分组的实际对象及唯一源框记录内部来历，与原 SDK 观测分离。缺失或失效证明沿用原局部优先规则，不从空白推造字符。
  * 段落关系：只将本次实际采用的原始识别对象关联到物理行；词界改写、去重或数字合并后的替代对象不能继承关系。漫画只对仍保持单原框身份的未分组页面行采用证明；最终数组包含数值及保护框后才封存私有布局旁证，不向正文或阅读属性添加证明。
@@ -29,68 +29,84 @@ export function findMangaBubbles(pixels:Uint8ClampedArray,width:number,height:nu
 export function findMangaBubbleLayout(pixels:Uint8ClampedArray,width:number,height:number):{recognition:Box[];ownership:MangaLayoutOwner[]}{
     const count=width*height;
     if(![width,height].every(v=>Number.isSafeInteger(v)&&v>0&&v<=8192)||count>16_777_216||pixels.length<count*4)return {recognition:[],ownership:[]};
-    const white=new Uint8Array(count);
+    const mask=new Uint8Array(count);
     // 每行仅保留当前组件的跨度，复用两个高度数组；8192 高时合计 64KiB。
     const rowLeft=new Int32Array(height).fill(width),rowRight=new Int32Array(height).fill(-1);
-    let stack=new Uint32Array(Math.min(count,4096)),size=0;
-    for(let i=0;i<count;i++){const p=i*4;white[i]=Number(pixels[p]>235&&pixels[p+1]>235&&pixels[p+2]>235&&pixels[p+3]>=128);}
+    let stack=new Uint32Array(Math.min(count,4096)),size=0,tintedPixels=0;
+    // 单次读取 RGBA：状态 1 表示纯白，状态 3 表示暖纸/浅灰/低饱和淡彩气泡，确保每字节最多读取一次。
+    for(let i=0,p=0;i<count;i++,p+=4){
+        if(pixels[p+3]<128)continue;
+        const r=pixels[p],g=pixels[p+1],b=pixels[p+2];
+        if(r>235&&g>235&&b>235){mask[i]=1;}
+        else{
+            const lo=Math.min(r,g,b),hi=Math.max(r,g,b);
+            if(lo>205&&r*299+g*587+b*114>215_000&&hi-lo<=48){mask[i]=3;tintedPixels++;}
+        }
+    }
     const candidates:Array<{bbox:Box;area:number}>=[],ownership:MangaLayoutOwner[]=[];
     // 大组件面积必须超过整页 15%，故最多六个；原外接框只留在本次扫描，不进入返回元数据。
     const enclosures=new Map<MangaLayoutOwner,Box>();
-    // 每个相邻连续行段只压一个种子；状态 2 只表示已排队，横向扩张仍将其视为白色。
-    const addRow=(row:number,left:number,right:number)=>{
-        for(let x=left;x<=right;x++){
-            if(!white[row+x])continue;
-            if(white[row+x]===1){
-                if(size===stack.length){const expanded=new Uint32Array(Math.min(count,stack.length*2));expanded.set(stack);stack=expanded;}
-                stack[size++]=row+x;white[row+x]=2;
+    const scan=(target:number,trackOwnership:boolean)=>{
+        const queued=target+1;
+        // 每个相邻连续行段只压一个种子；queued 状态只表示已排队，横向扩张仍将其视为同层亮色。
+        const addRow=(row:number,left:number,right:number)=>{
+            for(let x=left;x<=right;x++){
+                const v=mask[row+x];
+                if(v!==target&&v!==queued)continue;
+                if(v===target){
+                    if(size===stack.length){const expanded=new Uint32Array(Math.min(count,stack.length*2));expanded.set(stack);stack=expanded;}
+                    stack[size++]=row+x;mask[row+x]=queued;
+                }
+                while(x<right&&(mask[row+x+1]===target||mask[row+x+1]===queued))x++;
             }
-            while(x<right&&white[row+x+1])x++;
+        };
+        for(let start=0;start<count;start++){
+            if(mask[start]!==target)continue;
+            let area=0,envelope=0,left=width,top=height,right=0,bottom=0,topCount=0,bottomCount=0;stack[0]=start;size=1;
+            while(size){
+                const index=stack[--size];
+                const state=mask[index];
+                if(state!==target&&state!==queued)continue;
+                const y=(index/width)|0,row=y*width,x=index-row;
+                let runLeft=x,runRight=x;
+                while(runLeft>0&&(mask[row+runLeft-1]===target||mask[row+runLeft-1]===queued))runLeft--;
+                while(runRight+1<width&&(mask[row+runRight+1]===target||mask[row+runRight+1]===queued))runRight++;
+                const length=runRight-runLeft+1;
+                mask.fill(0,row+runLeft,row+runRight+1);area+=length;
+                const previous=rowRight[y]<0?0:rowRight[y]-rowLeft[y]+1;
+                rowLeft[y]=Math.min(rowLeft[y],runLeft);rowRight[y]=Math.max(rowRight[y],runRight);
+                envelope+=rowRight[y]-rowLeft[y]+1-previous;
+                if(y<top)topCount=length;else if(y===top)topCount+=length;
+                if(y>bottom)bottomCount=length;else if(y===bottom)bottomCount+=length;
+                left=Math.min(left,runLeft);right=Math.max(right,runRight);top=Math.min(top,y);bottom=Math.max(bottom,y);
+                if(y>0)addRow(row-width,runLeft,runRight);if(y+1<height)addRow(row+width,runLeft,runRight);
+            }
+            const w=right-left+1,h=bottom-top+1;
+            const density=area/(w*h),bbox={x0:left,y0:top,x1:right+1,y1:bottom+1};
+            if(trackOwnership&&w>=5&&h>=5&&area>=25)for(let index=ownership.length-1;index>=0;index--){
+                const owner=ownership[index],enclosure=enclosures.get(owner)!;
+                // raster 起点按行递增，后发现组件的 top 不可能小于已记录大组件的 top。
+                if(left<enclosure.x0||right+1>enclosure.x1||bottom+1>enclosure.y1)continue;
+                // 独立白卡可能跨过保守内接框的上下边缘，仍须按原组件外接范围记录。
+                // 溢出时仅撤回新增大气泡归属，原有二十四个识别裁图仍按原规则选择。
+                if(owner.exclusions?.length===128){ownership.splice(index,1);enclosures.delete(owner);}
+                else(owner.exclusions??=[]).push(bbox);
+            }
+            if(left!==0&&top!==0&&right!==width-1&&bottom!==height-1&&w>=30&&h>=30&&area>=1000&&density>=.45){
+                if(area<=count*.15)candidates.push({bbox,area});
+                // 大面积闭合面板不能作为对白证据；曲边外接矩形的角落也不能代表真实内部。
+                else if(trackOwnership&&area<=count*.4&&density<=.9&&topCount<=w*.75&&bottomCount<=w*.75&&area/envelope>=.95){
+                    const inset=Math.ceil(h/4),y0=top+inset,y1=bottom+1-inset;
+                    let x0=left,x1=right+1;
+                    for(let y=y0;y<y1;y++){x0=Math.max(x0,rowLeft[y]);x1=Math.min(x1,rowRight[y]+1);}
+                    if(x1>x0){const owner={x0,y0,x1,y1};ownership.push(owner);enclosures.set(owner,bbox);}
+                }
+            }
+            rowLeft.fill(width,top,bottom+1);rowRight.fill(-1,top,bottom+1);
         }
     };
-    for(let start=0;start<count;start++){
-        if(!white[start])continue;
-        let area=0,envelope=0,left=width,top=height,right=0,bottom=0,topCount=0,bottomCount=0;stack[0]=start;size=1;
-        while(size){
-            const index=stack[--size];
-            if(!white[index])continue;
-            const x=index%width,y=Math.floor(index/width),row=y*width;
-            let runLeft=x,runRight=x;
-            while(runLeft>0&&white[row+runLeft-1])runLeft--;
-            while(runRight+1<width&&white[row+runRight+1])runRight++;
-            const length=runRight-runLeft+1;
-            white.fill(0,row+runLeft,row+runRight+1);area+=length;
-            const previous=rowRight[y]<0?0:rowRight[y]-rowLeft[y]+1;
-            rowLeft[y]=Math.min(rowLeft[y],runLeft);rowRight[y]=Math.max(rowRight[y],runRight);
-            envelope+=rowRight[y]-rowLeft[y]+1-previous;
-            if(y<top)topCount=length;else if(y===top)topCount+=length;
-            if(y>bottom)bottomCount=length;else if(y===bottom)bottomCount+=length;
-            left=Math.min(left,runLeft);right=Math.max(right,runRight);top=Math.min(top,y);bottom=Math.max(bottom,y);
-            if(y>0)addRow(row-width,runLeft,runRight);if(y+1<height)addRow(row+width,runLeft,runRight);
-        }
-        const w=right-left+1,h=bottom-top+1;
-        const density=area/(w*h),bbox={x0:left,y0:top,x1:right+1,y1:bottom+1};
-        if(w>=5&&h>=5&&area>=25)for(let index=ownership.length-1;index>=0;index--){
-            const owner=ownership[index],enclosure=enclosures.get(owner)!;
-            // raster 起点按行递增，后发现组件的 top 不可能小于已记录大组件的 top。
-            if(left<enclosure.x0||right+1>enclosure.x1||bottom+1>enclosure.y1)continue;
-            // 独立白卡可能跨过保守内接框的上下边缘，仍须按原组件外接范围记录。
-            // 溢出时仅撤回新增大气泡归属，原有二十四个识别裁图仍按原规则选择。
-            if(owner.exclusions?.length===128){ownership.splice(index,1);enclosures.delete(owner);}
-            else(owner.exclusions??=[]).push(bbox);
-        }
-        if(left!==0&&top!==0&&right!==width-1&&bottom!==height-1&&w>=30&&h>=30&&area>=1000&&density>=.45){
-            if(area<=count*.15)candidates.push({bbox,area});
-            // 大面积闭合面板不能作为对白证据；曲边外接矩形的角落也不能代表真实内部。
-            else if(area<=count*.4&&density<=.9&&topCount<=w*.75&&bottomCount<=w*.75&&area/envelope>=.95){
-                const inset=Math.ceil(h/4),y0=top+inset,y1=bottom+1-inset;
-                let x0=left,x1=right+1;
-                for(let y=y0;y<y1;y++){x0=Math.max(x0,rowLeft[y]);x1=Math.min(x1,rowRight[y]+1);}
-                if(x1>x0){const owner={x0,y0,x1,y1};ownership.push(owner);enclosures.set(owner,bbox);}
-            }
-        }
-        rowLeft.fill(width,top,bottom+1);rowRight.fill(-1,top,bottom+1);
-    }
+    scan(1,true);
+    if(tintedPixels>=1000)scan(3,false);
     return {recognition:candidates.sort((a,b)=>b.area-a.area).slice(0,24).map(item=>item.bbox),ownership};
 }
 
@@ -210,7 +226,7 @@ export function collectMangaRegions(page:MangaOcrPage,language:string,width:numb
         memberships.get(item)!.add(bubbles.length+index);
     }
     const inside=(item:MangaOcrItem,index:number)=>index<bubbles.length?itemCenterInside(item,owners[index]):memberships.get(item)?.has(index)===true;
-    const context = (item: MangaOcrItem) => bubbles.some(bubble => itemCenterInside(item,bubble.bbox)) ? 'bubble' as const : 'page' as const;
+    const context = (item: MangaOcrItem) => (bubbles.some(bubble => itemCenterInside(item,bubble.bbox)) || memberships.has(item)) ? 'bubble' as const : 'page' as const;
     const reliable = (item: MangaOcrItem) => groupMangaText([item], language, width, height, context(item)).length > 0;
     // 即使识别置信不足或孤字被过滤，也不让邻近译文擦掉疑似数值的物理区域。
     const guards:MangaRegion[]=[],guardEvidence=new Map<string,{text:string;uncertain:boolean}>();

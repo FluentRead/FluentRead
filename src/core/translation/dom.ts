@@ -103,6 +103,7 @@ export function isForeignTranslationBoundary(element: Element): boolean {
     return false;
 }
 
+const placeholderInputTypes = new Set(['', 'text', 'search', 'email', 'tel', 'url', 'password', 'number']);
 const valueControlInputTypes = new Set(['button', 'reset', 'submit']);
 
 /**
@@ -115,9 +116,11 @@ const valueControlInputTypes = new Set(['button', 'reset', 'submit']);
  *   改写会把"评论"变成服务端无法识别的动作，因此只翻译不参与表单数据的按钮标签。
  * - 空 value 由浏览器渲染本地化默认标签（提交/重置），写入译文反而制造不一致。
  */
-export function getTranslatableControlValueAttribute(element: Element): 'value' | null {
+export function getTranslatableControlValueAttribute(element: Element): 'value' | 'placeholder' | null {
     if (getElementTagName(element) !== 'input') return null;
     const type = (element.getAttribute('type') ?? '').trim().toLowerCase();
+    // 输入提示是网页提供的界面文案，仅读取 placeholder，不读取输入内容。
+    if (placeholderInputTypes.has(type)) return element.getAttribute('placeholder')?.trim() ? 'placeholder' : null;
     if (!valueControlInputTypes.has(type)) return null;
     if (type === 'submit' && (element.getAttribute('name') ?? '').trim() !== '') return null;
     return (element.getAttribute('value') ?? '').trim() === '' ? null : 'value';
@@ -190,6 +193,8 @@ export interface TranslationTextProtectionOptions {
     includeInlineCodeForLanguage?: boolean;
     /** 已有翻译的精确来源槽；只穿过真实 host 的扩展标记和自有 translate=no，其他保护仍生效。 */
     sourceTextSlotHosts?: ReadonlySet<Element>;
+    /** 已核验仍为本代译文的原位 Text 投影；只影响文字读取，不豁免实时 DOM 保护或节点身份检查。 */
+    sourceTextValues?: ReadonlyMap<Text, string>;
     /** 仅显式选中/悬浮翻译允许穿过 body 直接子级的应用外壳。 */
     allowTopLevelApplicationShell?: boolean;
     /** 显式命中的元素自身仍是保护边界，不能因为它的 marker 被放行。 */

@@ -11,7 +11,9 @@ const HORIZON=8,HALO=2,MAX_OBSERVATION=65_536,MAX_ATTEMPTS=128;
 const MAX_PROJECTED_PIXELS=2_097_152,MAX_PROJECTED_BYTES=262_144;
 const MAX_PROJECTION_SAMPLES=16_777_216;
 const PRECISION=4_194_304;
-interface Weight {start:number;values:number[]}
+const HALF_PRECISION=2_097_152;
+const INV255_LUT=Float32Array.from({length:256},(_,i)=>i/255);
+interface Weight {start:number;values:Int32Array}
 
 function validDimensions(width:number,height:number):boolean {
     return Number.isSafeInteger(width)&&Number.isSafeInteger(height)&&width>0&&height>0
@@ -38,50 +40,73 @@ function geometry(width:number,height:number):{width:number;height:number} {
 function weights(input:number,output:number,index:number):Weight {
     const scale=input/output,span=Math.max(1,scale),center=(index+.5)*scale;
     const start=Math.max(0,Math.floor(center-span+.5)),end=Math.min(input,Math.floor(center+span+.5));
-    const values:number[]=[];
+    const count=end-start,raw=new Float64Array(count),values=new Int32Array(count);
     let total=0;
-    for(let pixel=start;pixel<end;pixel++){
-        const weight=Math.max(0,1-Math.abs((pixel+.5-center)/span));
-        values.push(weight);total+=weight;
+    for(let i=0;i<count;i++){
+        const weight=Math.max(0,1-Math.abs((start+i+.5-center)/span));
+        raw[i]=weight;total+=weight;
     }
-    for(let i=0;i<values.length;i++)values[i]=Math.round(values[i]/total*PRECISION);
+    for(let i=0;i<count;i++)values[i]=Math.round(raw[i]/total*PRECISION);
     return {start,values};
 }
 
-function rounded(sum:number):number {return Math.max(0,Math.min(255,Math.floor((sum+PRECISION/2)/PRECISION)));}
+function rounded(sum:number):number {return Math.min(255,(sum+HALF_PRECISION)>>>22);}
 
 /** 在推理 Worker 内构造 12MiB 自有输入；缓存窗口最多覆盖一次垂直低通所需的源行。 */
 export function createImageTextSegmentationInput(pixels:Uint8ClampedArray,width:number,height:number):Float32Array {
     const size=geometry(width,height);
     if(!(pixels instanceof Uint8ClampedArray)||pixels.length!==width*height*4)throw new Error('文字分割原始像素无效');
-    const input=new Float32Array(PLANE*3),horizontal=Array.from({length:size.width},(_,x)=>weights(width,size.width,x));
+    const outW=size.width,outH=size.height,plane2=PLANE*2;
+    const input=new Float32Array(PLANE*3),horizontal=Array.from({length:outW},(_,x)=>weights(width,outW,x));
     const rows=new Map<number,Uint8Array>();
+    const pool:Uint8Array[]=[];
     const row=(y:number):Uint8Array=>{
         const cached=rows.get(y);
         if(cached)return cached;
-        const result=new Uint8Array(size.width*3);
-        for(let x=0;x<size.width;x++){
-            const kernel=horizontal[x];
-            for(let channel=0;channel<3;channel++){
-                let sum=0;
-                for(let k=0;k<kernel.values.length;k++){
-                    const offset=(y*width+kernel.start+k)*4,alpha=pixels[offset+3];
-                    const flat=Math.round((pixels[offset+channel]*alpha+255*(255-alpha))/255);
-                    sum+=flat*kernel.values[k];
+        const result=pool.pop()??new Uint8Array(outW*3);
+        const rowBase=y*width;
+        for(let x=0;x<outW;x++){
+            const kernel=horizontal[x],kVals=kernel.values,kLen=kVals.length;
+            let sumR=0,sumG=0,sumB=0,offset=(rowBase+kernel.start)*4;
+            for(let k=0;k<kLen;k++){
+                const w=kVals[k],alpha=pixels[offset+3];
+                if(alpha===255){
+                    sumR+=pixels[offset]*w;
+                    sumG+=pixels[offset+1]*w;
+                    sumB+=pixels[offset+2]*w;
+                }else{
+                    const white=255*(255-alpha);
+                    sumR+=Math.round((pixels[offset]*alpha+white)/255)*w;
+                    sumG+=Math.round((pixels[offset+1]*alpha+white)/255)*w;
+                    sumB+=Math.round((pixels[offset+2]*alpha+white)/255)*w;
                 }
-                result[x*3+channel]=rounded(sum);
+                offset+=4;
             }
+            const dst=x*3;
+            result[dst]=rounded(sumR);
+            result[dst+1]=rounded(sumG);
+            result[dst+2]=rounded(sumB);
         }
         rows.set(y,result);return result;
     };
-    for(let y=0;y<size.height;y++){
-        const vertical=weights(height,size.height,y);
-        for(const key of rows.keys())if(key<vertical.start)rows.delete(key);
-        const active=vertical.values.map((_,k)=>row(vertical.start+k));
-        for(let x=0;x<size.width;x++)for(let channel=0;channel<3;channel++){
-            let sum=0;
-            for(let k=0;k<active.length;k++)sum+=active[k][x*3+channel]*vertical.values[k];
-            input[channel*PLANE+y*SIDE+x]=rounded(sum)/255;
+    for(let y=0;y<outH;y++){
+        const vertical=weights(height,outH,y),vVals=vertical.values,vLen=vVals.length;
+        for(const [key,buf] of rows){if(key<vertical.start){rows.delete(key);pool.push(buf);}}
+        const active:Uint8Array[]=new Array(vLen);
+        for(let k=0;k<vLen;k++)active[k]=row(vertical.start+k);
+        const p0=y*SIDE,p1=PLANE+p0,p2=plane2+p0;
+        for(let x=0;x<outW;x++){
+            const srcX=x*3;
+            let sumR=0,sumG=0,sumB=0;
+            for(let k=0;k<vLen;k++){
+                const w=vVals[k],r=active[k];
+                sumR+=r[srcX]*w;
+                sumG+=r[srcX+1]*w;
+                sumB+=r[srcX+2]*w;
+            }
+            input[p0+x]=INV255_LUT[rounded(sumR)];
+            input[p1+x]=INV255_LUT[rounded(sumG)];
+            input[p2+x]=INV255_LUT[rounded(sumB)];
         }
     }
     return input;
@@ -122,22 +147,24 @@ export function createImageTextSegmentationSupport(seg:Uint8Array,width:number,h
             const rows=new Map<number,Uint8Array>();
             // 先水平整数重采样、再垂直整数重采样；缩小时同样低通，不先二值化。
             for(let y=0;y<rh;y++){
-                const kernel=vertical[y];
+                const kernel=vertical[y],vVals=kernel.values,vLen=vVals.length;
                 for(const key of rows.keys())if(key<kernel.start)rows.delete(key);
-                const activeRows=kernel.values.map((_,k)=>{
+                const activeRows:Uint8Array[]=new Array(vLen);
+                for(let k=0;k<vLen;k++){
                     const sourceY=kernel.start+k,cached=rows.get(sourceY);
-                    if(cached)return cached;
-                    const row=new Uint8Array(rw);
+                    if(cached){activeRows[k]=cached;continue;}
+                    const row=new Uint8Array(rw),srcRow=sourceY*SIDE;
                     for(let x=0;x<rw;x++){
-                        const wx=horizontal[x];let sum=0;
-                        for(let j=0;j<wx.values.length;j++)sum+=owned![sourceY*SIDE+wx.start+j]*wx.values[j];
+                        const wx=horizontal[x],wxVals=wx.values,wxLen=wxVals.length,wxBase=srcRow+wx.start;
+                        let sum=0;
+                        for(let j=0;j<wxLen;j++)sum+=owned![wxBase+j]*wxVals[j];
                         row[x]=rounded(sum);
                     }
-                    rows.set(sourceY,row);return row;
-                });
+                    rows.set(sourceY,row);activeRows[k]=row;
+                }
                 for(let x=0;x<rw;x++){
                     let sum=0;
-                    for(let k=0;k<activeRows.length;k++)sum+=activeRows[k][x]*kernel.values[k];
+                    for(let k=0;k<vLen;k++)sum+=activeRows[k][x]*vVals[k];
                     if(rounded(sum)>=128){const index=y*rw+x;bits[index>>>3]|=1<<(index&7);}
                 }
             }

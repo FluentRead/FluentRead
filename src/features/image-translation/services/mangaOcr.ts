@@ -2,7 +2,7 @@
  * @file src/features/image-translation/services/mangaOcr.ts
  * 文件职责：在扩展独立 Worker 中按需运行 PaddleOCR 漫画识别，并隔离排队、取消、失败和空闲释放。
  * 主要内容：延迟导入浏览器 OCR 和本地 ONNX WASM，用频繁读取的画布完成 OCR 预处理，透明像素仅在识别画布上按前景亮度合成对比底色，读取已校验模型并融合 ONNX 执行图，硬件可用时加速识别，GPU 故障有界切换 CPU；SVG 复用已解码原图异步转为无损 PNG 后进入 Worker，取消或失败释放自有画布且保留借用原图；大图以有重叠的原像素瓦片识别并按物理行去重，整页原文与放大的独立气泡共同参与可靠性回退，竖列与纯像素估角的浅底斜行共用每页四框复识别预算，斜行只以高置信且有增益的原框结果替换，预处理另有像素预算，普通图片保留物理行供严格段落策略使用；滚动取消保留轻量模型端口，Worker owner 有界收尾，GPU 挂起重建一次 CPU 后端，空闲三分钟释放会话，统一清理 OCR 与修补会话。
- * 检测裁切：通过 SDK 公开处理器入口按原始字行短边计算留白，小字号(<16px)保底垂直留白，同行邻框水平留白不过中点，不丢弃细小框；在原检测概率与同帧 RGBA 上拆分被弱尾迹误合并的水平 UI 边框、背景阶跃与宽表分栏，并在竖向边框后裁去紧邻居中的小型前导下拉箭头；普通图片(`profile==='image'`)跳过漫画气泡扫描、24 框放大复识、大曲边归属与日文注音救援，漫画模式亦跳过空白白框与高置信大字气泡；Worker 内禁用 `mainThreadYieldMs`，普通图片与 WebGPU 跳过人工推理休眠，不透明整图与瓦片直读 RGBA 零画布斜行估角；复用原会话和一次区域检测。低置信纯拉丁竖框用原配额尝试反向，CJK 保留原批次复识别，反向与斜行共用整页两百万预处理像素预算，超额框回原框识别；同一次气泡扫描额外输出大型曲边气泡的布局归属，不创建大型局部识别裁图。
+ * 检测裁切：通过 SDK 公开处理器入口按原始字行短边计算留白，小字号(<16px)保底垂直留白，同行邻框水平留白不过中点，不丢弃细小框；在原检测概率与同帧 RGBA 上拆分被弱尾迹误合并的水平 UI 边框、背景阶跃与宽表分栏，并在竖向边框后裁去紧邻居中的小型前导下拉箭头；普通图片(`profile==='image'`)跳过漫画气泡扫描、24 框放大复识、大曲边归属与日文注音救援，漫画模式跳过空白白框以及已高置信大字全覆盖且无遗留未覆盖深色墨迹的气泡，并保留后者气泡边界以维持对白归属；Worker 内禁用 `mainThreadYieldMs`，普通图片与 WebGPU 跳过人工推理休眠，不透明整图与瓦片直读 RGBA 零画布斜行估角；复用原会话和一次区域检测。低置信纯拉丁竖框用原配额尝试反向，CJK 保留原批次复识别，反向与斜行共用整页两百万预处理像素预算，超额框回原框识别；同一次气泡扫描额外输出大型曲边气泡的布局归属，不创建大型局部识别裁图。
  * 识别颜色：仅装饰原生识别缩放副本的一次既有读回，在完整不透明端点边缘和原页像素预算内补足红通道缺失对比；复用原会话，不改裁切、原图或检测输入，推理收尾恢复上下文，页级 finally 清理取消信号。
  * 模型形状：资源层仅在原文件完整校验与入库后生成固定识别图的内存副本，CPU 重载同样处理；本入口固定识别高度48，并在每次原生调用前核对正 batch、三通道和至少八像素宽度，不把未证明输入交给优化图。
  * 视图词界：所有局部框映回后，仅对同字符且空格边界不同的重叠拉丁行生成有界原像素证明；索引、比较和尝试均有限，保持最终页面与气泡对象引用，原文字、数字证据与几何不改；原图回读与已有方向和斜行预处理共用两百万像素余额，独立于既有识别颜色读回适配。
@@ -76,14 +76,7 @@ export function padMangaOcrDetectionBox(box:{x0:number;y0:number;x1:number;y1:nu
     return {x0,y0,x1,y1};
 }
 
-/** 漫画气泡若整页已高置信识别足够大字行，或空白区域内部几乎无深色笔画，则跳过冗余放大复识。 */
-export function shouldSkipMangaBubbleReOcr(
-    bbox:{x0:number;y0:number;x1:number;y1:number},
-    pageResults:readonly MangaOcrItem[],
-    pixels:Uint8ClampedArray,
-    pageWidth:number,
-    pageHeight:number,
-):boolean {
+function insideMangaBubbleItems(bbox:{x0:number;y0:number;x1:number;y1:number},pageResults:readonly MangaOcrItem[]):MangaOcrItem[] {
     const inside:MangaOcrItem[]=[];
     for(const item of pageResults){
         const b=item.box;
@@ -91,14 +84,29 @@ export function shouldSkipMangaBubbleReOcr(
         const cx=b.x+b.width/2,cy=b.y+b.height/2;
         if(cx>=bbox.x0&&cx<bbox.x1&&cy>=bbox.y0&&cy<bbox.y1)inside.push(item);
     }
-    if(inside.length)return inside.every(item=>item.confidence>=.95&&Math.min(item.box.width,item.box.height)>=24);
+    return inside;
+}
+
+/** 漫画气泡若整页已高置信识别足够大字行且内部无遗留未覆盖深色笔画，或空白区域内部几乎无深色笔画，则跳过冗余放大复识。 */
+export function shouldSkipMangaBubbleReOcr(
+    bbox:{x0:number;y0:number;x1:number;y1:number},
+    pageResults:readonly MangaOcrItem[],
+    pixels:Uint8ClampedArray,
+    pageWidth:number,
+    pageHeight:number,
+):boolean {
+    const inside=insideMangaBubbleItems(bbox,pageResults);
+    if(inside.length&&!inside.every(item=>item.confidence>=.95&&Math.min(item.box.width,item.box.height)>=24))return false;
     const ix0=Math.max(0,Math.floor(bbox.x0)+2),iy0=Math.max(0,Math.floor(bbox.y0)+2);
     const ix1=Math.min(pageWidth,Math.ceil(bbox.x1)-2),iy1=Math.min(pageHeight,Math.ceil(bbox.y1)-2);
+    const covered=inside.map(({box})=>({x0:box.x-4,y0:box.y-4,x1:box.x+box.width+4,y1:box.y+box.height+4}));
+    const threshold=inside.length?12:6;
     let inkPixels=0;
     for(let y=iy0;y<iy1;y++)for(let x=ix0;x<ix1;x++){
         const offset=(y*pageWidth+x)*4;
-        if(pixels[offset+3]<128)continue;
-        if(Math.min(pixels[offset],pixels[offset+1],pixels[offset+2])<180&&++inkPixels>=6)return false;
+        if(pixels[offset+3]<128||Math.min(pixels[offset],pixels[offset+1],pixels[offset+2])>=180)continue;
+        if(covered.some(box=>x>=box.x0&&x<box.x1&&y>=box.y0&&y<box.y1))continue;
+        if(++inkPixels>=threshold)return false;
     }
     return true;
 }
@@ -775,7 +783,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     try{return await service.recognizeManga(canvas,{flatten:true,noCache:true,strategy:'per-box'},deskewSource);}
                     finally{detectionObservation=undefined;}
                 };
-                const bitmap=options.decodedImage ?? await createImageBitmap(new Blob([await (await fetch(image)).arrayBuffer()]));
+                const bitmap=options.decodedImage ?? await createImageBitmap(await (await fetch(image)).blob());
                 try {
                 const canvas=createOcrCanvas();
                 try {
@@ -837,7 +845,10 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                     try {
                         for(const bbox of boxes){
                             assertMangaOcrActive(options.signal);
-                            if(shouldSkipMangaBubbleReOcr(bbox,page.results,pixels.data,canvas.width,canvas.height))continue;
+                            if(shouldSkipMangaBubbleReOcr(bbox,page.results,pixels.data,canvas.width,canvas.height)){
+                                if(insideMangaBubbleItems(bbox,page.results).length)bubbles.push({bbox,results:[]});
+                                continue;
+                            }
                             const width=bbox.x1-bbox.x0,height=bbox.y1-bbox.y0;
                             const scale=Math.min(3,1536/Math.max(width,height));
                             if(!bubbleCanvas){

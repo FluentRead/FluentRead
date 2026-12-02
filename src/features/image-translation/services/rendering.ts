@@ -23,37 +23,48 @@ import {bindImageTextPunctuation} from './imageTextPunctuation';
 import {IMAGE_TEXT_FONT} from './imageTextFont';
 export {getImageTextDirection} from '../textBoundary';
 
-/** 从 OCR 框外围采样主色，忽略透明像素且不遍历框内面积。 */
-export function getImageTextBackgroundColor(
+/** 从 OCR 框外围采样主色 RGB，忽略透明像素且合并相邻 16 级量化桶，消除 239/240 等色阶边界分裂。 */
+export function getImageTextBackgroundRgb(
     pixels: Uint8ClampedArray,
     imageWidth: number,
     imageHeight: number,
     bbox: OcrLine['bbox'],
-): string {
+): [number, number, number] {
     if (!Number.isSafeInteger(imageWidth) || !Number.isSafeInteger(imageHeight)
         || ![bbox.x0, bbox.y0, bbox.x1, bbox.y1].every(Number.isFinite)
         || imageWidth <= 0 || imageHeight <= 0 || pixels.length < imageWidth * imageHeight * 4) {
-        return 'rgb(255,255,255)';
+        return [255, 255, 255];
     }
     const x0 = Math.max(0, Math.min(imageWidth, Math.floor(bbox.x0)));
     const y0 = Math.max(0, Math.min(imageHeight, Math.floor(bbox.y0)));
     const x1 = Math.max(x0, Math.min(imageWidth, Math.ceil(bbox.x1)));
     const y1 = Math.max(y0, Math.min(imageHeight, Math.ceil(bbox.y1)));
-    const colors = new Map<number, [number, number, number, number]>();
+    const binIndex = new Map<number, number>();
+    const binKeys: number[] = [];
+    const sumR: number[] = [];
+    const sumG: number[] = [];
+    const sumB: number[] = [];
+    const counts: number[] = [];
     const sample = (x: number, y: number) => {
         const offset = (y * imageWidth + x) * 4;
         if (pixels[offset + 3] < 128) return;
         const r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
         const key = ((r & 0xf0) << 4) | (g & 0xf0) | (b >>> 4);
-        let group = colors.get(key);
-        if (!group) {
-            group = [0, 0, 0, 0];
-            colors.set(key, group);
+        let idx = binIndex.get(key);
+        if (idx === undefined) {
+            idx = binKeys.length;
+            binIndex.set(key, idx);
+            binKeys.push(key);
+            sumR.push(r);
+            sumG.push(g);
+            sumB.push(b);
+            counts.push(1);
+        } else {
+            sumR[idx] += r;
+            sumG[idx] += g;
+            sumB[idx] += b;
+            counts[idx]++;
         }
-        group[0] += r;
-        group[1] += g;
-        group[2] += b;
-        group[3]++;
     };
     const left = Math.max(0, x0 - 4);
     const right = Math.min(imageWidth, x1 + 4);
@@ -67,18 +78,62 @@ export function getImageTextBackgroundColor(
             for (let x = x1; x < right; x += 1) sample(x, y);
         }
     }
-    let bestR = 255, bestG = 255, bestB = 255;
-    let bestCount = 0;
-    colors.forEach(group => {
-        if (group[3] > bestCount) {
-            // 色阶只负责聚类；用实际样本均值填色，纯色图片不能凭空出现 8 级色差。
-            bestR = Math.round(group[0] / group[3]);
-            bestG = Math.round(group[1] / group[3]);
-            bestB = Math.round(group[2] / group[3]);
-            bestCount = group[3];
+    const totalBins = binKeys.length;
+    if (totalBins === 0) return [255, 255, 255];
+    if (totalBins === 1) {
+        const c = counts[0];
+        return [Math.round(sumR[0] / c), Math.round(sumG[0] / c), Math.round(sumB[0] / c)];
+    }
+    // 合并相邻 3×3×3 量化桶内色差温和的样本，避免如 #efefef±1 跨 239/240 边界分裂而输给小块深色边框。
+    let bestCount = 0, bestR = 255, bestG = 255, bestB = 255;
+    for (let i = 0; i < totalBins; i++) {
+        const key = binKeys[i];
+        const br = key >>> 8, bg = (key >>> 4) & 15, bb = key & 15;
+        const meanR = sumR[i] / counts[i], meanG = sumG[i] / counts[i], meanB = sumB[i] / counts[i];
+        let clusterCount = counts[i], clusterR = sumR[i], clusterG = sumG[i], clusterB = sumB[i];
+        for (let dr = -1; dr <= 1; dr++) {
+            const nr = br + dr;
+            if (nr < 0 || nr > 15) continue;
+            for (let dg = -1; dg <= 1; dg++) {
+                const ng = bg + dg;
+                if (ng < 0 || ng > 15) continue;
+                for (let db = -1; db <= 1; db++) {
+                    if (dr === 0 && dg === 0 && db === 0) continue;
+                    const nb = bb + db;
+                    if (nb < 0 || nb > 15) continue;
+                    const neighbor = binIndex.get((nr << 8) | (ng << 4) | nb);
+                    if (neighbor === undefined) continue;
+                    const nc = counts[neighbor];
+                    if (Math.abs(sumR[neighbor] / nc - meanR) <= 16
+                        && Math.abs(sumG[neighbor] / nc - meanG) <= 16
+                        && Math.abs(sumB[neighbor] / nc - meanB) <= 16) {
+                        clusterCount += nc;
+                        clusterR += sumR[neighbor];
+                        clusterG += sumG[neighbor];
+                        clusterB += sumB[neighbor];
+                    }
+                }
+            }
         }
-    });
-    return `rgb(${bestR},${bestG},${bestB})`;
+        if (clusterCount > bestCount) {
+            bestCount = clusterCount;
+            bestR = Math.round(clusterR / clusterCount);
+            bestG = Math.round(clusterG / clusterCount);
+            bestB = Math.round(clusterB / clusterCount);
+        }
+    }
+    return [bestR, bestG, bestB];
+}
+
+/** 从 OCR 框外围采样主色，忽略透明像素且不遍历框内面积。 */
+export function getImageTextBackgroundColor(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    imageHeight: number,
+    bbox: OcrLine['bbox'],
+): string {
+    const [r, g, b] = getImageTextBackgroundRgb(pixels, imageWidth, imageHeight, bbox);
+    return `rgb(${r},${g},${b})`;
 }
 
 const SRGB_LINEAR_LUT = new Float64Array(256);

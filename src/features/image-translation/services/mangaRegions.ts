@@ -2,7 +2,7 @@
  * @file src/features/image-translation/services/mangaRegions.ts
  * 文件职责：把漫画专用 OCR 和通用 OCR 行转换成可整段翻译与修补的气泡或旁白区域。
  * 合列输入：通用 OCR 已合并区域继续保留全部物理源框，并按各源列或源行的中位厚度估计字号，后续合段不能丢失这些擦除边界。明确附属的日文注音随正文修补，识别记录另存，避免将读音单独翻译和重复绘字。
- * 主要内容：校验并夹紧坐标，过滤纯符号和源语言不符的短片段，日文已定位气泡内保留高置信短大写拉丁感叹或游戏术语；对中日文及自动源语言清理相邻汉字、假名及中文标点前的多余空格并保留拉丁词界与数字；神经 OCR 保留置信度策略，语言无关地保留高置信多位数字、合法时间日期、货币金额、百分数、小数、分数和温度，只为判定执行 NFKC 而保留原文；仅独立气泡容许高置信度大单字与竖列标点续行间距，同列竖排碎片按水平中心归列；通用 OCR 保留连续合法韩文 Jamo，并从行框补足字号与原始修补框；按方向、字号、重叠与间距合并相邻行，并以确定性两步聚类扫描对组内成员和全页气泡执行严格可传递、排列无关的方向与行带阅读排序；按有界 Unicode 码点边界连接东亚文字，不插入原文没有的空格，保留硬连字符且只移除行末软连字符；仅明确归属的气泡使用较宽横排行距，整页横排行距保持严格、竖列间距上限为字宽的1.8倍，额外续行必须来自同帧像素对空隙与遮挡的有界证明。
+ * 主要内容：校验并夹紧坐标，过滤纯符号和源语言不符的短片段，日文已定位气泡内保留高置信短大写或首字母大写拉丁感叹与游戏术语；对中日文及自动源语言清理相邻汉字、假名及中文标点前的多余空格并保留拉丁词界与数字；神经 OCR 保留置信度策略，语言无关地保留高置信多位数字、合法时间日期、货币金额、百分数、小数、分数和温度，只为判定执行 NFKC 而保留原文；仅独立气泡容许置信度达 0.75 的单字对白、大单字与竖列标点续行间距，并支持英文单字母 I/A 携带连续标点，同列竖排碎片按水平中心归列；通用 OCR 保留连续合法韩文 Jamo，并从行框补足字号与原始修补框；按方向、字号、重叠与间距合并相邻行，并以确定性两步聚类扫描对组内成员和全页气泡执行严格可传递、排列无关的方向与行带阅读排序；按有界 Unicode 码点边界连接东亚文字，不插入原文没有的空格，保留硬连字符且只移除行末软连字符；仅明确归属的气泡使用较宽横排行距，整页横排行距保持严格、竖列间距上限为字宽的1.8倍，额外续行必须来自同帧像素对空隙与遮挡的有界证明。
  * 模块边界：纯数据算法，不运行模型、不读取 DOM 或配置，也不修补图片；只输出可核对的识别原文和区域，不推测缺失文字。
  */
 import type {OcrLine} from '@/src/shared/image/types';
@@ -71,7 +71,7 @@ export function groupMangaText(items: MangaOcrItem[], sourceLanguage: string, wi
         const numericSyntax=numericInformation(text);
         const numeric=item.confidence>=0.9&&numericSyntax;
         if (numericSyntax && !numeric) return [];
-        const bubbleLatinTerm = context === 'bubble' && item.confidence >= 0.9 && /^[A-Z]{2,3}[!?….]*$/u.test(text);
+        const bubbleLatinTerm = context === 'bubble' && item.confidence >= 0.9 && /^(?:[A-Z]{2,3}|[A-Z][a-z]{1,2})[!?….]*$/u.test(text);
         if ((!numeric && (!/\p{L}/u.test(text)
             || (english && (!/[a-z]/iu.test(text) || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u.test(text)))
             || (japanese && !item.quarterTurn && !bubbleLatinTerm && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3040-\u30ff\u3400-\u9fff]/u.test(text) && text.replace(/[^a-z]/giu,'').length < 4)))
@@ -81,9 +81,11 @@ export function groupMangaText(items: MangaOcrItem[], sourceLanguage: string, wi
         if (bbox.x1 <= bbox.x0 || bbox.y1 <= bbox.y0) return [];
         const vertical = !item.quarterTurn && !english && box.height > box.width * 1.8;
         const fontSize = vertical || item.quarterTurn ? box.width : box.height;
-        // 巨大拟声字和纹理中的孤字不作为对白；保留 I/A 等合法英语短句。
+        // 巨大拟声字和纹理中的孤字不作为对白；已定位气泡对常规尺寸单字放宽置信至 0.75，大单字仍要求 0.9，保留 I/A 及其标点短句。
+        const hugeSingle = Math.max(box.width, box.height) > width * 0.12;
+        const singleCharMinConfidence = context === 'bubble' && !hugeSingle ? 0.75 : 0.9;
         if (!numeric && Array.from(text.replace(/[^\p{L}\p{N}]/gu, '')).length < 2
-            && (english ? !/^[IA][.!?]?$/u.test(text) : item.confidence < 0.9 || (context !== 'bubble' && Math.max(box.width, box.height) > width * 0.12))) return [];
+            && (english ? !/^[IA](?:[.!?…—]+)?$/u.test(text) : item.confidence < singleCharMinConfidence || (context !== 'bubble' && hugeSingle))) return [];
         return [{text, bbox, fontSize, ...(vertical ? {vertical: true as const} : {}),
             ...(item.quarterTurn ? {quarterTurn:item.quarterTurn,textAlign:'center' as const} : {}),
             ...(item.preserveSource ? {preserveSource:true as const} : {})}];

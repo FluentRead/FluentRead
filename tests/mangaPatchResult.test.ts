@@ -1,5 +1,5 @@
 import {describe, it, expect, vi} from 'vitest';
-import {parseMangaPatchPacket, mangaPatchRects, mangaMaskBoxes, mangaMaskBoxIntersects, createMangaMaskFontResolver, compressMangaPage, createMangaLightCache} from '@/src/features/image-translation/mangaPatchResult';
+import {parseMangaPatchPacket, mangaPatchRects, mangaMaskBoxes, mangaMaskBoxIntersects, createMangaMaskFontResolver, setMangaMaskClamp, compressMangaPage, createMangaLightCache} from '@/src/features/image-translation/mangaPatchResult';
 import {normalizeMangaCachePages, mangaCachePixelBudget} from '@/src/core/config/manga';
 const region = (x0=10,y0=10,x1=20,y1=20,fontSize=10) => ({text:'Hello',bbox:{x0,y0,x1,y1},fontSize});
 const packet = () => ({width:100,height:100,patches:[{x:1,y:2,width:10,height:20,image:'data:image/png;base64,AQID'}]});
@@ -29,9 +29,15 @@ describe('漫画局部结果与有界轻量缓存',()=>{
     it.each([[undefined,12],[null,12],[NaN,12],[Infinity,12],['6',12],[0,1],[-2,1],[25,24],[3.9,3],[12,12]])('规范化快速容量 %s', (input,expected)=>{
         expect(normalizeMangaCachePages(input)).toBe(expected);expect(mangaCachePixelBudget(input)).toBe(Number(expected)*2_000_000);
     });
-    it('描边余量与源行蒙版一致，夹紧边缘且字号余量有上限',()=>{
+    it('描边余量与源行蒙版一致，夹紧边缘且字号余量有上限，并遵守数字保护夹紧范围',()=>{
         expect(mangaMaskBoxes(region(-1,-1,20,20,1000),25,25)).toEqual([{x0:0,y0:0,x1:25,y1:25}]);
         expect(mangaMaskBoxes({...region(),sourceBoxes:[{x0:1.2,y0:2.3,x1:8.1,y1:9.1}]},100,100)).toEqual([{x0:0,y0:0,x1:11,y1:12}]);
+        const clamped=region(100,100,160,220,32);
+        const clamp={x0:95,y0:95,x1:164,y1:225};
+        setMangaMaskClamp(clamped,clamp);
+        expect(mangaMaskBoxes(clamped,400,400)).toEqual([{x0:95,y0:95,x1:164,y1:225}]);
+        expect(mangaMaskBoxIntersects(clamped.bbox,clamped.fontSize,400,400,{x0:164,y0:110,x1:200,y1:140},clamp)).toBe(false);
+        expect(mangaMaskBoxIntersects(clamped.bbox,clamped.fontSize,400,400,{x0:164,y0:110,x1:200,y1:140})).toBe(true);
     });
     it('合并链式重叠并保留独立区域，包含整段译文和框外描边',()=>{
         const a=region(5,5,15,15), b=region(35,5,45,15), bridge=region(14,5,36,15), far=region(80,80,90,90);

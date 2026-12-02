@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/services/mangaOcrTiles.ts
  * 文件职责：为本地图片与漫画 OCR 规划原像素重叠瓦片，并把识别结果安全映回整图。
- * 主要内容：单边不超 1728 像素保持单瓦片以消除 Retina 截屏的四分悬崖；超界大图沿两轴均匀分配最长边 1536、至少 256 像素重叠的识别窗口；限制 8192 边长与 16MP 输入；合并重叠窗口中的同一物理行时优先保留未被内部边界裁切的完整结果，消除跨瓦片高覆盖碎片段并对同排双边裁切接缝执行坐标与重叠文本拼接，同时保留相邻独立文字。
+ * 主要内容：单边不超 1728 像素保持单瓦片以消除 Retina 截屏的四分悬崖；超界大图沿两轴均匀分配最长边 1536、至少 256 像素重叠的识别窗口；限制 8192 边长与 16MP 输入；合并重叠窗口中的同一物理行时优先保留未被内部边界裁切的完整结果，消除跨瓦片高覆盖碎片段并对同排左右及同列上下双边裁切接缝执行坐标与重叠文本拼接，同时保留相邻独立文字。
  * 模块边界：纯几何与数据算法，不读取像素、不创建 Canvas、不运行模型，不推测或拼接未识别出的文字。
  */
 import type {MangaOcrItem} from './mangaRegions';
@@ -137,9 +137,9 @@ export function mergeMangaOcrTiles(pages: MangaOcrTileResult[], width: number, h
         if (right <= x || bottom <= y) return [];
         const leftClipped = tile.x > 0 && box.x <= 2;
         const rightClipped = tile.x + tile.width < width && box.x + box.width >= tile.width - 2;
-        const verticalClipped = (tile.y > 0 && box.y <= 2)
-            || (tile.y + tile.height < height && box.y + box.height >= tile.height - 2);
-        const clipped = leftClipped || rightClipped || verticalClipped;
+        const topClipped = tile.y > 0 && box.y <= 2;
+        const bottomClipped = tile.y + tile.height < height && box.y + box.height >= tile.height - 2;
+        const clipped = leftClipped || rightClipped || topClipped || bottomClipped;
         return [{
             item: {...item, box: {x, y, width: right - x, height: bottom - y}},
             tileIndex,
@@ -147,7 +147,8 @@ export function mergeMangaOcrTiles(pages: MangaOcrTileResult[], width: number, h
             tile,
             leftClipped,
             rightClipped,
-            verticalClipped,
+            topClipped,
+            bottomClipped,
             edgeClipped: clipped,
             clipped,
         }];
@@ -173,25 +174,52 @@ export function mergeMangaOcrTiles(pages: MangaOcrTileResult[], width: number, h
         const a = other.item.box, b = target.item.box;
         const overlapX = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
         const overlapY = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
-        if (overlapX <= 0 || overlapY < Math.min(a.height, b.height) * 0.5) return false;
-        const [left, right] = b.x <= a.x ? [target, other] : [other, target];
-        const leftBox = left.item.box, rightBox = right.item.box;
-        if (!left.rightClipped || !right.leftClipped
-            || leftBox.x >= rightBox.x || rightBox.x + rightBox.width <= leftBox.x + leftBox.width) return false;
-        const top = Math.min(leftBox.y, rightBox.y);
-        const bottom = Math.max(leftBox.y + leftBox.height, rightBox.y + rightBox.height);
-        target.item = {
-            ...left.item,
-            text: stitchTileSeamText(left.item.text, right.item.text),
-            confidence: Math.max(left.item.confidence, right.item.confidence),
-            box: {x: leftBox.x, y: top, width: rightBox.x + rightBox.width - leftBox.x, height: bottom - top},
-        };
-        target.leftClipped = left.leftClipped;
-        target.rightClipped = right.rightClipped;
-        target.verticalClipped = left.verticalClipped || right.verticalClipped;
-        target.clipped = target.leftClipped || target.rightClipped || target.verticalClipped;
-        for (const index of other.tileIndices) target.tileIndices.add(index);
-        return true;
+        if (overlapX <= 0 || overlapY <= 0) return false;
+        if (overlapY >= Math.min(a.height, b.height) * 0.5) {
+            const [left, right] = b.x <= a.x ? [target, other] : [other, target];
+            const leftBox = left.item.box, rightBox = right.item.box;
+            if (left.rightClipped && right.leftClipped
+                && leftBox.x < rightBox.x && rightBox.x + rightBox.width > leftBox.x + leftBox.width) {
+                const top = Math.min(leftBox.y, rightBox.y);
+                const bottom = Math.max(leftBox.y + leftBox.height, rightBox.y + rightBox.height);
+                target.item = {
+                    ...left.item,
+                    text: stitchTileSeamText(left.item.text, right.item.text),
+                    confidence: Math.max(left.item.confidence, right.item.confidence),
+                    box: {x: leftBox.x, y: top, width: rightBox.x + rightBox.width - leftBox.x, height: bottom - top},
+                };
+                target.leftClipped = left.leftClipped;
+                target.rightClipped = right.rightClipped;
+                target.topClipped = left.topClipped || right.topClipped;
+                target.bottomClipped = left.bottomClipped || right.bottomClipped;
+                target.clipped = target.leftClipped || target.rightClipped || target.topClipped || target.bottomClipped;
+                for (const index of other.tileIndices) target.tileIndices.add(index);
+                return true;
+            }
+        }
+        if (overlapX >= Math.min(a.width, b.width) * 0.5) {
+            const [topSeg, bottomSeg] = b.y <= a.y ? [target, other] : [other, target];
+            const topBox = topSeg.item.box, bottomBox = bottomSeg.item.box;
+            if (topSeg.bottomClipped && bottomSeg.topClipped
+                && topBox.y < bottomBox.y && bottomBox.y + bottomBox.height > topBox.y + topBox.height) {
+                const left = Math.min(topBox.x, bottomBox.x);
+                const right = Math.max(topBox.x + topBox.width, bottomBox.x + bottomBox.width);
+                target.item = {
+                    ...topSeg.item,
+                    text: stitchTileSeamText(topSeg.item.text, bottomSeg.item.text),
+                    confidence: Math.max(topSeg.item.confidence, bottomSeg.item.confidence),
+                    box: {x: left, y: topBox.y, width: right - left, height: bottomBox.y + bottomBox.height - topBox.y},
+                };
+                target.topClipped = topSeg.topClipped;
+                target.bottomClipped = bottomSeg.bottomClipped;
+                target.leftClipped = topSeg.leftClipped || bottomSeg.leftClipped;
+                target.rightClipped = topSeg.rightClipped || bottomSeg.rightClipped;
+                target.clipped = target.leftClipped || target.rightClipped || target.topClipped || target.bottomClipped;
+                for (const index of other.tileIndices) target.tileIndices.add(index);
+                return true;
+            }
+        }
+        return false;
     };
     const selected: typeof candidates = [];
     for (const candidate of candidates) {

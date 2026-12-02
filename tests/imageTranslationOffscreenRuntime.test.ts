@@ -2282,4 +2282,29 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         expect(result.lines[0]).toMatchObject({sourceText:'BAD',text:'译文',renderSkipped:true});
         expect(mocks.repair).not.toHaveBeenCalled();
     });
+
+    it('漫画大字号气泡仅清字余量擦碰邻近数字保护框时安全夹紧蒙版并正常绘制，绝不触碰数字像素',async()=>{
+        ordinaryAlphaCanvas(400,300,new Uint8ClampedArray(400*300*4));
+        // fontSize=32 -> margin=7px -> 未夹紧蒙版 x1=167 擦碰 protectedBox.x0=164，但 rawUnion+2px(x1=162) 与保护框无交集
+        const bubble={text:'待ってくれ！',bbox:{x0:100,y0:100,x1:160,y1:220},fontSize:32,sourceBoxes:[{x0:100,y0:100,x1:160,y1:220}],vertical:true as const};
+        const numeric={text:'08:45',bbox:{x0:166,y0:120,x1:220,y1:144},fontSize:20,sourceBoxes:[{x0:166,y0:120,x1:220,y1:144}]};
+        mocks.mangaRecognize.mockResolvedValueOnce([bubble,numeric]);
+        sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'?{success:true,translations:['等等我！']}:undefined));
+        let raster:Uint8ClampedArray|undefined;
+        mocks.repair.mockImplementationOnce(async(pixels,width,height,regions)=>{
+            raster=pixels;
+            for(const region of regions)for(const b of mangaMaskBoxes(region,width,height)){
+                expect(b.x1).toBeLessThanOrEqual(164);
+                for(let y=b.y0;y<b.y1;y++)for(let x=b.x0;x<b.x1;x++)pixels[(y*width+x)*4]=255;
+            }
+            return pixels;
+        });
+        const result=await translateImageInOffscreen('manga-mask-clamp','ja','Page',undefined,'manga-mask-clamp',true,'paddle');
+        expect(result.lines[0]).toMatchObject({sourceText:'待ってくれ！',text:'等等我！'});
+        expect(result.lines[0].renderSkipped).toBeUndefined();
+        expect(mocks.mangaDraw).toHaveBeenCalledOnce();
+        expect(raster).toBeDefined();
+        for(let y=numeric.bbox.y0;y<numeric.bbox.y1;y++)for(let x=numeric.bbox.x0;x<numeric.bbox.x1;x++)
+            expect(raster![(y*400+x)*4]).toBe(0);
+    });
 });

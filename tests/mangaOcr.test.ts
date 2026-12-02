@@ -1345,6 +1345,35 @@ describe('漫画原像素瓦片几何',()=>{
             {text:'Thick heading',confidence:.98,box:{x:100,y:120,width:500,height:60}},
             {text:'Right footer',confidence:.94,box:{x:1000,y:190,width:220,height:24}},
         ]);
+
+        // 5. 长条竖排漫画跨上下瓦片接缝拼接（含高置信下段先入列、CJK 重叠字符去重及三瓦片链式拼接）
+        const stitchedVerticalTwo=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:900,height:1536},results:[{text:'絶対に負けら',confidence:.95,box:{x:400,y:1200,width:32,height:336}}]},
+            {tile:{x:0,y:1264,width:900,height:1536},results:[{text:'負けられないんだ！',confidence:.98,box:{x:400,y:0,width:32,height:356}}]},
+        ],900,2800);
+        expect(stitchedVerticalTwo).toEqual([{
+            text:'絶対に負けられないんだ！',
+            confidence:.98,
+            box:{x:400,y:1200,width:32,height:420},
+        }]);
+
+        const stitchedVerticalThree=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:400,height:600},results:[{text:'第一段文',confidence:.94,box:{x:100,y:200,width:28,height:400}}]},
+            {tile:{x:0,y:500,width:400,height:600},results:[{text:'文第二段',confidence:.82,box:{x:100,y:0,width:28,height:600}}]},
+            {tile:{x:0,y:1000,width:400,height:600},results:[{text:'段第三段',confidence:.97,box:{x:100,y:0,width:28,height:300}}]},
+        ],400,1600);
+        expect(stitchedVerticalThree).toEqual([{
+            text:'第一段文第二段第三段',
+            confidence:.97,
+            box:{x:100,y:200,width:28,height:1100},
+        }]);
+
+        // 不相交或不互补的上下裁切片段保持独立，不误拼
+        const nonComplementaryVertical=mergeMangaOcrTiles([
+            {tile:{x:0,y:0,width:400,height:600},results:[{text:'上段',confidence:.9,box:{x:100,y:200,width:28,height:400}}]},
+            {tile:{x:0,y:500,width:400,height:600},results:[{text:'旁列',confidence:.9,box:{x:200,y:0,width:28,height:300}}]},
+        ],400,1100);
+        expect(nonComplementaryVertical.map(item=>item.text)).toEqual(['上段','旁列']);
     });
 });
 
@@ -2299,8 +2328,12 @@ describe('普通图片跳过气泡复识、水平拆分与 Worker 性能优化',
         // 内部存在 >= 6 深色笔画像素 -> 不跳过
         for(let y=55;y<58;y++)for(let x=45;x<48;x++)pixels.set([0,0,0,255],(y*200+x)*4);
         expect(shouldSkipMangaBubbleReOcr(bbox,[],pixels,200,200)).toBe(false);
-        // 全部框内行已满足 confidence >= 0.95 && minSide >= 24 -> 跳过
+        // 全部框内行已满足 confidence >= 0.95 && minSide >= 24 且无遗留未覆盖深色墨迹 -> 跳过
         expect(shouldSkipMangaBubbleReOcr(bbox,[{text:'BIG',confidence:.96,box:{x:35,y:50,width:40,height:24}}],pixels,200,200)).toBe(true);
+        // 气泡内存在高置信大字行，但在其下方仍残留未识别的第二行深色墨迹 (>=12px) -> 不跳过，触发 3× 局部复识找回漏行
+        const missedSecondLine=pixels.slice();
+        for(let y=79;y<83;y++)for(let x=40;x<45;x++)missedSecondLine.set([0,0,0,255],(y*200+x)*4);
+        expect(shouldSkipMangaBubbleReOcr(bbox,[{text:'BIG',confidence:.96,box:{x:35,y:50,width:40,height:24}}],missedSecondLine,200,200)).toBe(false);
         // 存在小字 (<24) 或低置信 (<0.95) -> 不跳过
         expect(shouldSkipMangaBubbleReOcr(bbox,[{text:'small',confidence:.99,box:{x:35,y:50,width:40,height:18}}],pixels,200,200)).toBe(false);
         expect(shouldSkipMangaBubbleReOcr(bbox,[{text:'weak',confidence:.94,box:{x:35,y:50,width:40,height:28}}],pixels,200,200)).toBe(false);
@@ -2416,6 +2449,15 @@ describe('普通图片跳过气泡复识、水平拆分与 Worker 性能优化',
         expect(mocks.recognize).toHaveBeenCalledOnce();
         expect(blankPage.bubbles).toEqual([]);
 
+        // 整页已高置信完整覆盖的大字气泡跳过 3× 复识但仍保留气泡边界，以维持气泡语境与合段
+        vi.mocked(document.createElement).mockImplementationOnce(()=>{
+            const c=factory('canvas');mocks.contexts.at(-1).getImageData.mockReturnValue({data:blankBubble});return c;
+        });
+        mocks.recognize.mockResolvedValueOnce({results:[{text:'NO!',confidence:.97,box:{x:35,y:50,width:40,height:24}}]});
+        const coveredPage=await port.recognize('covered-bubble',{flatten:true,noCache:true,strategy:'per-box',profile:'manga'});
+        expect(mocks.recognize).toHaveBeenCalledTimes(2);
+        expect(coveredPage.bubbles).toEqual([{bbox:{x0:30,y0:40,x1:80,y1:90},results:[]}]);
+
         // 透明多瓦片路径 (tiles.length > 1 && alphaBackground !== undefined)
         const transparentTile=opaquePixels();transparentTile[3]=0;
         vi.mocked(document.createElement).mockImplementationOnce(()=>{
@@ -2424,7 +2466,7 @@ describe('普通图片跳过气泡复识、水平拆分与 Worker 性能优化',
         mocks.recognize.mockResolvedValueOnce(response).mockResolvedValueOnce(response);
         const wideSource={naturalWidth:2400,naturalHeight:200} as HTMLImageElement;
         await port.recognize('transparent-tiles',{flatten:true,noCache:true,strategy:'per-box',profile:'image',decodedImage:wideSource});
-        expect(mocks.recognize).toHaveBeenCalledTimes(3);
+        expect(mocks.recognize).toHaveBeenCalledTimes(4);
 
         // 不透明整图直读估角但旋转预算超限时，不分配任何临时画布直接跳过
         const slanted={text:'straight',confidence:.95,box:{x:10,y:10,width:160,height:40}};

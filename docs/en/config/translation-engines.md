@@ -50,7 +50,7 @@ Download and verify models under **Translation providers → Local model transla
 | Model | Download size | Best for |
 | --- | --- | --- |
 | **ZH–EN Lightweight** | ~239 MB | Quick everyday Chinese ↔ English sentences |
-| **Hunyuan Hy-MT2 1.8B** | ~1.13 GB | Multilingual & nuanced sentences (requires more RAM) |
+| **Hunyuan Hy-MT3 1.8B** | ~1.35 GB | Nuanced sentences across 102 languages (requires more RAM) |
 | **JA–EN Lightweight** | ~214 MB | Japanese → English (EN → JA quality is limited) |
 
 Downloads support pause/resume and mirror fallback, stay in local browser storage (excluded from backups), and release RAM automatically when idle. See [local model FAQ](/en/guide/faq#do-local-models-reload-on-every-request-or-stay-in-memory-forever).

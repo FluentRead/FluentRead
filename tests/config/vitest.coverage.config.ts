@@ -1284,6 +1284,7 @@ export default defineConfig({
                 'src/features/document-translation/services/pdfVectorLayout.ts',
                 'src/features/document-translation/core/pdfFigureText.ts',
                 'src/features/document-translation/core/pdfTableStructure.ts',
+                'src/core/i18n/messages/selectionCard.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

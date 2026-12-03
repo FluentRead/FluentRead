@@ -1,14 +1,14 @@
 /**
  * @file src/features/full-page-translation/content/translationRequest.ts
  * 文件职责：为单次全文翻译会话编排文本槽翻译主入口，协调公式保护、语言预检、篇章语境、合批队列与会话请求复用。
- * 主要内容：对外统一导出配置快照捕获、调用身份、行内代码整句试探、补充语言预检（shouldSkipTranslationWithEvidence）、请求缓存清理与 translateTextSlots 入口；在调用时保护三美元公式源码，先按本地纯识别过滤同目标槽并仅对本地未知且最佳猜测匹配目标/排除语言的槽触发补充语言证据预检与回填，再交由合批队列或单候选执行模块完成翻译。
+ * 主要内容：对外统一导出配置快照捕获、调用身份、行内代码整句试探、补充语言预检（shouldSkipTranslationWithEvidence）、请求缓存清理与 translateTextSlots 入口；在调用时保护三美元公式源码，先按本地纯识别过滤同目标槽并仅对本地未知且最佳猜测匹配目标/排除语言的槽触发补充语言证据预检与回填，再交由合批队列或单候选执行模块完成翻译；文本槽预检叠加中文目标段落规则，混合识别的中文槽保留原文。
  * 模块边界：本文件不发现候选、不持有 DOM 翻译状态也不渲染译文；快照与缓存归 requestCache，行内代码试探归 inlineCodeProbe，单候选执行归 slotExecution，跨候选合批归 batchQueue。
  */
 import {preparePageDiscourseContext} from '@/src/services/translation/context/pageDiscourse';
 import {invalidatePageTranslationSnapshotCache} from '@/src/services/translation/context/browser';
 import {servicesType} from '@/src/core/config/catalog';
 import {isLanguageCodeMatch} from '@/src/core/language/codes';
-import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
+import {shouldSkipChineseTargetParagraph, shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import {identifyTextLanguage} from '@/src/core/language/identify';
 import {getSupplementalLanguageCandidate} from '@/src/core/language/supplement';
 import {shouldSkipTranslationWithEvidence} from '@/src/services/translation/languagePreflight';
@@ -56,10 +56,12 @@ export {
     type FullPageTranslationSessionCache,
 };
 
-/** 文本槽与整段候选、标题使用同一目标/排除语言判断；是否配置排除语言不改变识别深度。 */
+/** 文本槽与整段候选、标题使用同一目标/排除语言判断；是否配置排除语言不改变识别深度。
+ *  中文目标下含连续汉字正文且无假名谚文的槽也保留原文，混合识别的中文段落不再送翻。 */
 function shouldKeepOriginalSlot(origin: string, snapshot: FullPageTranslationConfigSnapshot): boolean {
     return Boolean(origin.trim())
-        && shouldSkipTranslationForTarget(origin, snapshot.targetLanguage, snapshot.excludedLanguages);
+        && (shouldSkipTranslationForTarget(origin, snapshot.targetLanguage, snapshot.excludedLanguages)
+            || shouldSkipChineseTargetParagraph(origin, snapshot.targetLanguage));
 }
 
 function restoreSkippedSlots(

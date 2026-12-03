@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -11,6 +11,9 @@ import {
     applySafariBundleIdentifiers,
     applySafariMarketingVersions,
     buildSafariUnsigned,
+    readMacOSSafariXCProject,
+    resolveXcodeProjectFile,
+    updateMacOSSafariXCProject,
     verifySafariEntitlements,
     verifySafariXcodeProject,
 } from '../scripts/safari/package.mjs';
@@ -441,4 +444,174 @@ test('signing-preflight distinguishes CI non-macOS boundary, ready macOS signing
     // Pure helpers check
     assert.equal(parseCodeSigningIdentities('1) 0123456789ABCDEF0123456789ABCDEF01234567 "Apple Distribution: Test" (CSSMERR_TP_CERT_EXPIRED)')[0].status, 'CSSMERR_TP_CERT_EXPIRED');
     assert.throws(() => createExportOptionsPlist({teamId: 'bad', bundleId: 'org.example.App', platform: 'macos'}), /TEAM_ID/u);
+});
+
+function buildRealisticXCProject({
+    bundleId = 'org.example.FluentRead',
+    projectDeploymentTarget = '10.14',
+    extensionDeploymentTarget,
+    macAppEntitlements = 'FluentRead/FluentRead.entitlements',
+    macExtEntitlements = 'FluentRead Extension/FluentRead Extension.entitlements',
+    trailingCommas = true,
+} = {}) {
+    const extDeploy = extensionDeploymentTarget
+        ? `\n        "MACOSX_DEPLOYMENT_TARGET": "${extensionDeploymentTarget}",`
+        : '';
+    const comma = trailingCommas ? ',' : '';
+    return `{
+  "configurations": ["Debug", "Release"${comma}],
+  "default-configuration": "Release",
+  "build-settings": {
+    "SDKROOT": "macosx",
+    "MACOSX_DEPLOYMENT_TARGET": "${projectDeploymentTarget}"${comma}
+  },
+  "targets": [
+    {
+      "id": "MACOS-APP-01",
+      "name": "FluentRead",
+      "product-type": "application",
+      "build-settings": {
+        "PRODUCT_BUNDLE_IDENTIFIER": "${bundleId}",
+        "CODE_SIGN_ENTITLEMENTS": "${macAppEntitlements}"${comma}
+      }${comma}
+    },
+    {
+      "id": "MACOS-EXT-02",
+      "name": "FluentRead Extension",
+      "product-type": "app-extension",
+      "build-settings": {
+        "PRODUCT_BUNDLE_IDENTIFIER": "${bundleId}.Extension",${extDeploy}
+        "CODE_SIGN_ENTITLEMENTS": "${macExtEntitlements}"${comma}
+      }${comma}
+    }${comma}
+  ]${comma}
+}
+`;
+}
+
+async function createSafariXCProjectFixture(t, {
+    bundleId = 'org.example.FluentRead',
+    includeNetworkClient = true,
+    projectDeploymentTarget = '10.14',
+    extensionDeploymentTarget,
+} = {}) {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'fluentread-safari-xcproj-'));
+    t.after(() => rm(root, {recursive: true, force: true}));
+    const xcodeproj = path.join(root, 'FluentRead.xcodeproj');
+    const appDir = 'FluentRead';
+    const extDir = 'FluentRead Extension';
+
+    await mkdir(xcodeproj, {recursive: true});
+    await mkdir(path.join(root, appDir, 'Resources/Base.lproj'), {recursive: true});
+    await mkdir(path.join(root, extDir, 'Resources'), {recursive: true});
+    await writeFile(path.join(root, appDir, 'ViewController.swift'), 'class ViewController: NSObject {}');
+    await writeFile(path.join(root, appDir, 'Resources/Base.lproj/Main.html'), '<html></html>');
+    await writeFile(path.join(root, appDir, 'Resources/Style.css'), ':root {}');
+    await writeFile(path.join(root, appDir, 'Resources/Script.js'), 'function show() {}');
+    await writeFile(path.join(root, appDir, 'Info.plist'),
+        '<?xml version="1.0"?><plist><dict><key>SFSafariWebExtensionConverterVersion</key><string>27.2</string></dict></plist>\n');
+
+    const netClient = includeNetworkClient ? '\t<key>com.apple.security.network.client</key>\n\t<true/>\n' : '';
+    const entXml = `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<key>com.apple.security.app-sandbox</key>\n\t<true/>\n${netClient}</dict>\n</plist>\n`;
+    await writeFile(path.join(root, appDir, 'FluentRead.entitlements'), entXml);
+    await writeFile(path.join(root, extDir, 'FluentRead Extension.entitlements'), entXml);
+
+    await writeValidSafariExtension(path.join(root, extDir, 'Resources'));
+    const xcproj = buildRealisticXCProject({bundleId, projectDeploymentTarget, extensionDeploymentTarget});
+    await writeFile(path.join(xcodeproj, 'project.xcproj'), xcproj);
+    return {root, xcodeproj, appDir, extDir};
+}
+
+test('modern macOS Xcode project.xcproj pipeline applies deployment floor, bundle IDs, versions, privacy manifest, entitlements patch and passes verifySafariXcodeProject', async t => {
+    const {root, xcodeproj} = await createSafariXCProjectFixture(t, {
+        includeNetworkClient: false,
+        projectDeploymentTarget: '10.14',
+        extensionDeploymentTarget: '15.1',
+    });
+    const bundleId = 'org.fluentread.ModernMac';
+
+    const projectFile = await resolveXcodeProjectFile(xcodeproj);
+    assert.equal(projectFile.format, 'xcproj');
+
+    const updated = updateMacOSSafariXCProject(projectFile.contents, bundleId, {
+        marketingVersion: '0.0.44',
+        buildNumber: '44',
+    });
+    assert.deepEqual(updated.minimumOS, {macos: '15.1'});
+    assert.equal(updated.targets.length, 2);
+    await writeFile(projectFile.filePath, updated.contents);
+
+    const parsed = readMacOSSafariXCProject(await readFile(projectFile.filePath, 'utf8'));
+    assert.deepEqual(parsed.minimumOS, {macos: '15.1'});
+
+    await applyContainerGuide(xcodeproj, bundleId, 'macos');
+    const privacy = await applyPrivacyManifest(xcodeproj, 'macos');
+    assert.equal(privacy.registration, 'xcproj-filesystem-sync');
+    assert.equal(privacy.fileRefId, null);
+    assert.deepEqual(privacy.buildFileIds, []);
+
+    // Missing network.client fails read-only check; patch: true patches & verifies readback
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos', {patch: false}), /network\.client/u);
+    const patchedEnt = await verifySafariEntitlements(xcodeproj, 'macos', {patch: true});
+    assert.equal(patchedEnt.verified, true);
+    assert.ok(patchedEnt.files.every(f => f.appSandbox === true && f.networkClient === true && f.patched === true));
+
+    // Full audit with explicit platform and inferred platform both succeed
+    const audit = await verifySafariXcodeProject(root, {
+        platform: 'macos',
+        bundleId,
+        marketingVersion: '0.0.44',
+        buildNumber: '44',
+    });
+    assert.equal(audit.verified, true);
+    assert.equal(audit.projectFormat, 'xcproj');
+    assert.equal(audit.platform, 'macos');
+    assert.equal(audit.bundleId, bundleId);
+    assert.equal(audit.marketingVersion, '0.0.44');
+    assert.equal(audit.buildNumber, '44');
+    assert.deepEqual(audit.minimumOS, {macos: '15.1'});
+    assert.equal(audit.privacyManifest.registration, 'xcproj-filesystem-sync');
+    assert.equal(audit.signed, false);
+    assert.equal(audit.notarized, false);
+
+    const inferredAudit = await verifySafariXcodeProject(root);
+    assert.equal(inferredAudit.verified, true);
+    assert.equal(inferredAudit.projectFormat, 'xcproj');
+    assert.equal(inferredAudit.platform, 'macos');
+    assert.equal(inferredAudit.bundleId, bundleId);
+});
+
+test('modern macOS Xcode project.xcproj enforces macos-only boundary, rejects symlinks, conditional overrides, low deployment target, and missing project file', async t => {
+    const {root, xcodeproj} = await createSafariXCProjectFixture(t, {projectDeploymentTarget: '10.14'});
+    const xcprojPath = path.join(xcodeproj, 'project.xcproj');
+    const bundleId = 'org.fluentread.ModernMac';
+
+    // Non-macOS platform rejected on xcproj
+    await assert.rejects(applyPrivacyManifest(xcodeproj, 'ios'), /仅支持 --platform macos/u);
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'both'), /仅支持 --platform macos/u);
+    await assert.rejects(verifySafariXcodeProject(root, {platform: 'ios'}), /仅支持 --platform macos/u);
+
+    // Low deployment target (10.14) rejected by verifySafariXcodeProject if not bumped
+    await applyContainerGuide(xcodeproj, bundleId, 'macos');
+    await applyPrivacyManifest(xcodeproj, 'macos');
+    await assert.rejects(verifySafariXcodeProject(root, {platform: 'macos', bundleId: 'org.example.FluentRead'}), /deployment target 过低/u);
+
+    // Conditional CODE_SIGN_ENTITLEMENTS rejected in project.xcproj
+    const raw = await readFile(xcprojPath, 'utf8');
+    await writeFile(xcprojPath, raw.replace(
+        '"CODE_SIGN_ENTITLEMENTS": "FluentRead/FluentRead.entitlements",',
+        '"CODE_SIGN_ENTITLEMENTS": "FluentRead/FluentRead.entitlements",\n        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "override.entitlements",',
+    ));
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos'), /条件 CODE_SIGN_ENTITLEMENTS 覆盖/u);
+
+    // Symlinked project.xcproj rejected
+    const externalFile = path.join(root, 'external.xcproj');
+    await writeFile(externalFile, raw);
+    await rm(xcprojPath);
+    await symlink(externalFile, xcprojPath);
+    await assert.rejects(resolveXcodeProjectFile(xcodeproj), /符号链接/u);
+
+    // Missing both project.pbxproj and project.xcproj rejected
+    await rm(xcprojPath);
+    await assert.rejects(resolveXcodeProjectFile(xcodeproj), /缺少 project\.pbxproj 或 project\.xcproj/u);
 });

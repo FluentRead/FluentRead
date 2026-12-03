@@ -404,7 +404,7 @@ interface SharedContentBundleChunk {
     readonly fileName: string;
     readonly imports?: readonly string[];
     readonly dynamicImports?: readonly string[];
-    readonly viteMetadata?: {readonly importedCss?: ReadonlySet<string>};
+    readonly viteMetadata?: {readonly importedCss?: Set<string>};
 }
 
 interface SharedContentBundleAsset {
@@ -575,7 +575,8 @@ export function sharedContentScriptBuildPlugin(
             },
         },
         generateBundle: {
-            order: 'post' as const,
+            // 必须先于 Vite 的 import-analysis 消费 CSS 元数据，避免为已合并资产生成预加载。
+            order: 'pre' as const,
             handler(
                 this: {emitFile: (file: {type: 'asset'; fileName: string; source: string}) => void},
                 _options: unknown,
@@ -619,6 +620,9 @@ export function sharedContentScriptBuildPlugin(
                         source: buildClassicContentScriptLoader(entrypoint.name, esmFileName, isProduction),
                     });
                 }
+                // 全部同步与异步 CSS 已按依赖图合并到入口并由既有 Shadow UI 加载器消费。
+                // 清空导入元数据，让后续 Vite 预加载分析不再引用将被移除的临时 CSS，亦不向宿主注入样式。
+                for (const chunk of chunks.values()) chunk.viteMetadata?.importedCss?.clear();
                 for (const cssFile of intermediateCss.keys()) {
                     delete bundle[cssFile];
                 }

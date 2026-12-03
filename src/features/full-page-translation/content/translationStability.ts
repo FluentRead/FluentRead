@@ -17,6 +17,7 @@ import {
     getComposedParent,
     getCurrentTranslationCore,
     getTranslationCandidateKey,
+    getTranslatableControlValueAttribute,
     isProtectedDescendantElement,
     isTranslationTextElementProtected,
     type TranslationCandidate,
@@ -177,6 +178,7 @@ export function normalizeComparableText(text: string): string {
 }
 
 export function isTranslationStateSourceCurrent(node: HTMLElement, state: TranslationState): boolean {
+    if (state.controlValue && getTranslatableControlValueAttribute(node) !== state.controlValue.attribute) return false;
     return normalizeComparableText(getCurrentTranslationStateSourceText(node, state)) ===
         normalizeComparableText(state.sourceText);
 }
@@ -212,11 +214,30 @@ function sourceSlotHostSet(slots: NonNullable<TranslationState['singleTextSlotHo
     return new Set(slots.map(({host}) => host));
 }
 
-/** 已渲染 owner 的范围复验读取精确来源槽，其他站点与 DOM 保护边界保持有效。 */
+/** 只投影仍由本代持有且值未被宿主改写的原位 Text，不覆盖新增、换代或移动到外部的来源。 */
+function getStatefulSourceTextValues(owner: HTMLElement, state: TranslationState): ReadonlyMap<Text, string> | undefined {
+    if (!state.textSlotsApplied || state.singleTextSlotHosts || !state.translatedTextNodes?.length) return undefined;
+    const sourceNodes = new Set(state.translatedTextNodes);
+    const values = new Map<Text, string>();
+    for (const {node, value} of state.originalTextValues) {
+        if (sourceNodes.has(node) && owner.contains(node) && state.translatedTextValues?.get(node) === node.data) {
+            values.set(node, value);
+        }
+    }
+    return values;
+}
+
+/** 已渲染 owner 读取原文槽或精确原位文字投影，不将译文形态当成原文资格；实时 DOM 保护仍有效。 */
 function getStatefulCandidateTextProtectionOptions(
     candidate: TranslationCandidate,
     state: TranslationState | undefined,
 ): TranslationTextProtectionOptions | undefined {
+    if (state) {
+        const sourceTextValues = getStatefulSourceTextValues(candidate.element, state);
+        if (sourceTextValues && statefulSourceAndTextSlotsAreCurrent(candidate.element, state)) {
+            return {...getCandidateTranslationTextProtectionOptions(candidate), sourceTextValues};
+        }
+    }
     if (!state?.singleTextSlotHosts?.length ||
         !statefulSourceAndTextSlotsAreCurrent(candidate.element, state) ||
         !state.singleTextSlotHosts.every(({host, source}) => host.childNodes.length === 1 &&
@@ -320,14 +341,16 @@ export function getCurrentTranslationStateTextNodes(
 ): Text[] {
     if (!isTranslationApplicationShellPolicyCurrent(node, state)) return [];
     const core = getCurrentTranslationCore(state.scope);
-    const sharedCache = state.syntheticSegment || state.allowTopLevelApplicationShell === true
+    const sourceTextValues = getStatefulSourceTextValues(node, state);
+    const sharedCache = sourceTextValues || state.syntheticSegment || state.allowTopLevelApplicationShell === true
         ? undefined
         : protectionCache ?? core.getSynchronousTextProtectionCache?.();
     return collectLiveTranslationTextSlots(
         node,
         core.shouldStayOriginal,
         getTranslationStateProtectionBoundary(node, state),
-        getTranslationTextProtectionOptions(state.allowTopLevelApplicationShell, node, state.scope),
+        {...getTranslationTextProtectionOptions(state.allowTopLevelApplicationShell, node, state.scope),
+            ...(sourceTextValues ? {sourceTextValues} : {})},
         sharedCache,
     ).map((slot) => slot.node);
 }
@@ -436,6 +459,8 @@ function statefulSourceAndTextSlotsAreCurrentImpl(
     state: TranslationState,
 ): boolean {
     if (!isTranslationApplicationShellPolicyCurrent(node, state)) return false;
+    // type 或 name 可以让同一 input 切换标签来源，即使两个属性的文字完全相同。
+    if (state.controlValue && getTranslatableControlValueAttribute(node) !== state.controlValue.attribute) return false;
     if (!inlineCodeReplaySourceIsCurrent(node, state)) return false;
     // 双语模式不改写宿主 Text；保护区后代换代时保留已捕获来源，
     // 来源 Text 换代则只接受精确同构 HTML，避免误用旧链接或标签的译文。

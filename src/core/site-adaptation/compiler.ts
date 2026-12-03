@@ -18,7 +18,7 @@ import type {AdapterContext, TranslationSiteAdapter} from '@/src/core/translatio
 import type {SiteAdaptationSettings, SiteContentRule, SiteRecipe, SiteRule, SiteRulePack} from './types';
 
 /** 只提取 CSS 的属性依赖；无法准确读取的语法使用全属性观察，不猜测其含义。 */
-export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | null {
+export function getSiteRuleObservedAttributes(recipe: SiteRecipe, attributeDependenciesOnly = false): string[] | null {
     const attributes = new Set(['id', 'class']);
     if (recipe.literalLabels?.length) attributes.add('data-fr-translation-owned');
     const selectors = [
@@ -29,6 +29,7 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
     const structuralPseudos = new Set(['is', 'where', 'not', 'nth-child', 'nth-last-child',
         'nth-of-type', 'nth-last-of-type', 'first-child', 'last-child', 'only-child',
         'first-of-type', 'last-of-type', 'only-of-type', 'empty', 'root', 'scope']);
+    if (attributeDependenciesOnly) structuralPseudos.add('has');
     for (const selector of selectors) {
         // CSS 转义、注释与反向关系选择器可隐藏属性名或扩大依赖范围。
         if (selector.includes('\\') || selector.includes('/*')) return null;
@@ -57,11 +58,14 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
 export function getSiteAdapterAttributeFilter(
     adapters: readonly TranslationSiteAdapter[],
     defaults: readonly string[] = [],
+    attributeDependenciesOnly = false,
 ): string[] | null {
     const attributes = new Set(defaults);
     for (const adapter of adapters) {
-        if (adapter.observedAttributes === null) return null;
-        adapter.observedAttributes?.forEach((attribute) => attributes.add(attribute));
+        const observed = attributeDependenciesOnly && adapter.attributeDependencies !== undefined
+            ? adapter.attributeDependencies : adapter.observedAttributes;
+        if (observed === null) return null;
+        observed?.forEach((attribute) => attributes.add(attribute));
     }
     return [...attributes];
 }
@@ -138,6 +142,7 @@ function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter
     // 每个页面都会编译全部内置规则，但只有匹配当前 URL 的适配器会被 mutation 观察读取；
     // 选择器扫描延迟到首次读取，并缓存 null 这一“无法穷举属性”的合法结果。
     let observedAttributes: string[] | null | undefined;
+    let attributeDependencies: string[] | null | undefined;
     return {
         ...adapter,
         allScopes: rule.allScopes,
@@ -145,6 +150,11 @@ function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter
         get observedAttributes(): string[] | null {
             if (observedAttributes === undefined) observedAttributes = getSiteRuleObservedAttributes(recipe);
             return observedAttributes;
+        },
+        /** 关系选择器仍可能影响祖先与兄弟，但不依赖任意无关属性。 */
+        get attributeDependencies(): string[] | null {
+            if (attributeDependencies === undefined) attributeDependencies = getSiteRuleObservedAttributes(recipe, true);
+            return attributeDependencies;
         },
         decide(element, context) {
             return isLiteralLabel(element, recipe.literalLabels!)
@@ -202,6 +212,7 @@ export function composeSiteAdapters(builtinPack: SiteRulePack, settings: SiteAda
     if (!settings.enabled) return [];
     const disabled = new Set(settings.disabledRuleIds);
     const adapters = new Map(compileSiteRulePack(builtinPack).map((adapter) => [adapter.id, adapter]));
+    const declarativeAdapters = new Set(adapters.values());
     const mastodon = adapters.get('mastodon');
     if (mastodon) mastodon.discoverApplicationShellTargets = discoverMastodonApplicationShellTargets;
     const manpage = adapters.get('man7');
@@ -215,6 +226,10 @@ export function composeSiteAdapters(builtinPack: SiteRulePack, settings: SiteAda
     const facebook = adapters.get('facebook-public-post');
     if (facebook) adapters.set('facebook-public-post', withFacebookPublicPostControlsProtection(
         withFacebookPublicPostReplySummaryProtection(withFacebookPublicPostDialogLabelProtection(facebook))));
+    // 命令式保护器可读取 JSON 选择器之外的属性；没有显式依赖契约时保留全属性复验。
+    for (const adapter of adapters.values()) {
+        if (!declarativeAdapters.has(adapter)) Object.defineProperty(adapter, 'attributeDependencies', {value: null, configurable: true});
+    }
     compileSiteRulePack(settings.custom).forEach((adapter) => adapters.set(adapter.id, adapter));
     return [...adapters.values()].filter((adapter) => !disabled.has(adapter.id));
 }

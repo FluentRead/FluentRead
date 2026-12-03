@@ -13,6 +13,7 @@ import {
     clearPendingWritingOpenTarget,
     getLastFocusedWritingEditor,
     hasWritingPanelController,
+    isWritingPanelBusy,
     isWritingPanelOpen,
     registerGenericWritingReleaser,
     registerWritingPanelController,
@@ -52,10 +53,10 @@ export function releaseGenericWritingAssistant(href: string = window.location.hr
     }
 }
 
-/** 供内容功能注册表判断通用网站上的按需写作实例是否仍处于活跃打开状态。 */
+/** 供内容功能注册表判断通用网站上的按需写作实例是否仍处于活跃打开或后台生成保留状态。 */
 export function isWritingAssistantActiveOnGenericPage(): boolean {
     if (!isWritingAssistantMounted()) return false;
-    return hasWritingPanelController() ? isWritingPanelOpen() : true;
+    return hasWritingPanelController() ? (isWritingPanelOpen() || isWritingPanelBusy()) : true;
 }
 
 /** 针对当前聚焦、最近聚焦或一等站点的首个编辑框程序化打开写作助手面板。 */

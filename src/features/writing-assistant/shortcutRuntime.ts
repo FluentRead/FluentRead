@@ -11,6 +11,7 @@ import {deepActiveElement, findReplyEditors, isWritingEditor, resolveEditableTar
 
 export interface WritingPanelController {
     isOpen(): boolean;
+    isBusy?(): boolean;
     close(restoreFocus?: boolean): void;
 }
 
@@ -43,6 +44,10 @@ export function notifyGenericWritingClosed(href?: string): void {
 
 export function isWritingPanelOpen(): boolean {
     return panelController?.isOpen() ?? false;
+}
+
+export function isWritingPanelBusy(): boolean {
+    return panelController?.isBusy?.() ?? false;
 }
 
 export function hasWritingPanelController(): boolean {

@@ -21,6 +21,8 @@
   "inputWriting.input.tooltipCopied": "Translation copied",
   "inputWriting.input.tooltipCopyFailed": "Copy failed. Please copy manually.",
   "inputWriting.input.tooltipPreviewTitle": "This editor blocks automatic write-back. Copy and paste the translation.",
+  "inputWriting.input.tooltipReadyUnfocused": "Translation ready. Click Apply to insert or copy.",
+  "inputWriting.input.tooltipApply": "Apply",
   "inputWriting.input.tooltipCancel": "Cancel",
   "inputWriting.input.tooltipRestore": "Restore",
   "inputWriting.input.tooltipRetry": "Retry",

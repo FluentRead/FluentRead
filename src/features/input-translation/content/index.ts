@@ -1,7 +1,7 @@
 /**
  * @file src/features/input-translation/content/index.ts
  * 文件职责：实现网页输入框翻译 feature 的可注入生命周期，协调三连触发符（含中文输入法下的过程键、全角符号提交以及空行缩进/代码块护栏）与快捷键识别、局部选区翻译、冻结请求所有权、调用后台并把译文安全提交回原控件或富文本编辑器。
- * 主要内容：转发 configKey 的契约与写回工具，通过 tooltipUi 复用单一 closed Shadow 状态提示并附带本地化目标语言标签，维护按元素隔离的动画类/计时器、按 (targetLanguage, outputMode) 索引的双语去重表、编辑代次、三连击与中文 IME 状态机、分类错误文案映射以及安全取消/恢复原文事务（富文本双语优先局部区间移除以保留格式）。
+ * 主要内容：转发 configKey 的契约与写回工具，通过 tooltipUi 复用单一 closed Shadow 状态提示并附带本地化目标语言标签，维护按元素隔离的动画类/计时器、按 (targetLanguage, outputMode) 索引的双语去重表、编辑代次、三连击与中文 IME 状态机、分类错误文案映射、富文本失焦期间保留在途请求并在译文就绪后不抢夺焦点地提供一键应用/复制预览，以及安全取消/恢复原文事务（富文本双语优先局部区间移除以保留格式）。
  * 模块边界：本文件拥有内容页事件与请求编排，不直接调用 provider 或全局 browser API；配置键与底层写回由 configKey.ts 负责，Shadow 提示渲染由 tooltipUi.ts 负责，输入纯算法与上下文护栏来自 inputBox.ts，编辑宿主度量与写回来自 editableHost.ts。
  */
 
@@ -317,10 +317,9 @@ export function createInputTranslationContentFeature(
         const requestTimeoutMs = isAI ? normalizeAiRequestTimeoutMs(deps.config.aiRequestTimeoutMs) : INPUT_MACHINE_PROVIDER_TIMEOUT_MS;
         const responseTimeoutMs = isAI ? requestTimeoutMs + INPUT_TRANSLATION_RESPONSE_GRACE_MS : INPUT_TRANSLATION_TIMEOUT_MS;
 
-        const isCurrentAndUnchanged = () => requestId === activeInputTranslationRequestId
+        const isSessionUnchanged = () => requestId === activeInputTranslationRequestId
             && isInputElement(element)
             && element.isConnected !== false
-            && (isFormControl(element) || resolveInputTarget(getDeepActiveElement(rootDocument)) === element)
             && canCommitInputBoxTranslation({
                 signal: {aborted: signal.aborted || requestSignal.aborted} as AbortSignal,
                 expectedValue: inputSnapshot,
@@ -332,11 +331,125 @@ export function createInputTranslationContentFeature(
                 expectedEditGeneration: editGeneration,
                 currentEditGeneration: readEditGeneration(element),
             });
+        const canWriteDirectly = () => isSessionUnchanged()
+            && (isFormControl(element) || resolveInputTarget(getDeepActiveElement(rootDocument)) === element);
         const clearOwnedVisuals = () => {
             if (requestId !== activeInputTranslationRequestId) return;
             clearElementAnimation(element);
             activeInputTranslationElement = null;
             tooltip.remove(requestId);
+        };
+        const showPreviewFallback = async (translatedText: string): Promise<void> => {
+            addInputBoxAnimation(element, 'error');
+            // 宿主拒绝自动写入时保留可一键复制的译文预览区，避免强行写 DOM 或丢弃结果。
+            await tooltip.show(element, 'inputWriting.input.tooltipPreviewTitle', 'error', requestId, requestSignal, {
+                labelKey: 'inputWriting.input.tooltipClose',
+                action: 'close',
+                onAction: async () => tooltip.remove(requestId),
+            }, translatedText);
+        };
+        const finishAppliedTranslation = async (translatedText: string): Promise<void> => {
+            const translatedSnapshot = getInputBoxValueSnapshot(element);
+            if (bilingual && !selectionRange) {
+                bilingualOutputs.set(element, {text: getInputBoxText(element), targetLanguage, outputMode});
+            }
+            observedInputValues.set(element, translatedSnapshot);
+            const translatedEditGeneration = readEditGeneration(element);
+            const restoreSelectionRange: InputBoxSelection | undefined = selectionRange
+                ? {
+                    start: selectionRange.start,
+                    end: selectionRange.start + formatFormControlOutput(
+                        originalText,
+                        translatedText,
+                        outputMode,
+                        element.tagName.toLowerCase() === 'input',
+                    ).length,
+                }
+                : undefined;
+            const insertedEditableText = outputMode === 'append' ? `\n${translatedText}` : `${translatedText}\n`;
+            const canRestore = () => !signal.aborted
+                && !requestSignal.aborted
+                && requestId === activeInputTranslationRequestId
+                && isInputElement(element)
+                && element.isConnected !== false
+                && deps.readConfigGeneration() === configGeneration
+                && readEditGeneration(element) === translatedEditGeneration
+                && getInputBoxValueSnapshot(element) === translatedSnapshot
+                && isEnabled()
+                && !deps.isSiteDisabled();
+            addInputBoxAnimation(element, 'success');
+            await tooltip.show(element, 'inputWriting.input.tooltipTranslated', 'success', requestId, requestSignal, {
+                labelKey: 'inputWriting.input.tooltipRestore',
+                action: 'restore',
+                onAction: async () => {
+                    // 选区同步或宿主提交等待中重复点击，只保留一次恢复写入。
+                    if (activeRequestController) return;
+                    if (!canRestore()) return;
+                    let restored = false;
+                    if (!isFormControl(element) && bilingual) {
+                        const partialResult = await withOwnedWrite(element, (writeSignal) => replaceEditableText(
+                            element,
+                            '',
+                            canRestore,
+                            outputMode === 'prepend' ? 'prefix' : 'suffix',
+                            insertedEditableText,
+                            writeSignal,
+                        ));
+                        if (partialResult === 'replaced') restored = true;
+                        else if (partialResult === 'unsupported') {
+                            restored = await writeOwnedText(element, originalText, canRestore);
+                        }
+                    } else {
+                        restored = await writeOwnedText(element, originalText, canRestore, 'replace', restoreSelectionRange);
+                    }
+                    if (!restored) return;
+                    bilingualOutputs.delete(element);
+                    observedInputValues.set(element, getInputBoxValueSnapshot(element));
+                    tooltip.remove(requestId);
+                },
+            }, undefined, targetLanguageDetail);
+            tooltip.dismissLater(requestId);
+        };
+        const showUnfocusedReadyPreview = async (translatedText: string): Promise<void> => {
+            clearElementAnimation(element);
+            // 富文本失焦期间完成翻译：绝不抢夺焦点，保留译文预览并提供一键应用与复制。
+            await tooltip.show(element, 'inputWriting.input.tooltipReadyUnfocused', 'success', requestId, requestSignal, [
+                {
+                    labelKey: 'inputWriting.input.tooltipApply',
+                    action: 'apply',
+                    onAction: async () => {
+                        if (activeRequestController || !isSessionUnchanged()) return;
+                        element.focus?.();
+                        await applyTranslationText(translatedText);
+                    },
+                },
+                {
+                    labelKey: 'inputWriting.input.tooltipClose',
+                    action: 'close',
+                    onAction: async () => tooltip.remove(requestId),
+                },
+            ], translatedText, targetLanguageDetail);
+        };
+        const applyTranslationText = async (translatedText: string): Promise<void> => {
+            // 步骤 4：原生控件支持局部选区与单行空格双语拼接；富文本在首尾插入保留原文 DOM 与格式。
+            const written = await writeOwnedText(element, translatedText, canWriteDirectly, outputMode, selectionRange);
+            if (requestId !== activeInputTranslationRequestId
+                || deps.readConfigGeneration() !== configGeneration || !isEnabled() || deps.isSiteDisabled()
+                || !isInputElement(element) || element.isConnected === false
+                || (!written && !isSessionUnchanged())) {
+                clearOwnedVisuals();
+                return;
+            }
+            clearElementAnimation(element);
+            if (!written) {
+                if (!canWriteDirectly()) {
+                    await showUnfocusedReadyPreview(translatedText);
+                    return;
+                }
+                await showPreviewFallback(translatedText);
+                return;
+            }
+            await finishAppliedTranslation(translatedText);
         };
         const handleAbort = () => clearOwnedVisuals();
         const cancelRemote = () => {
@@ -350,7 +463,7 @@ export function createInputTranslationContentFeature(
 
         try {
             // 步骤 1：固定输入快照和配置 generation；空内容给出温和提示且不发请求。
-            if (!isCurrentAndUnchanged()) return;
+            if (!isSessionUnchanged()) return;
             if (!originalText.trim()) {
                 await tooltip.show(element, 'inputWriting.input.tooltipEmpty', 'info', requestId, requestSignal);
                 tooltip.dismissLater(requestId, 3500);
@@ -370,98 +483,24 @@ export function createInputTranslationContentFeature(
                 deps.sendMessage, originalText, targetLanguage, clientRequestId,
                 requestSignal, cancelRemote, requestTimeoutMs, responseTimeoutMs,
             );
-            if (!isCurrentAndUnchanged()) {
+            if (!isSessionUnchanged()) {
                 clearOwnedVisuals();
                 return;
             }
 
             if (hasDistinctTranslation(originalText, translatedText)) {
-                // 步骤 4：原生控件支持局部选区与单行空格双语拼接；富文本在首尾插入保留原文 DOM 与格式。
-                const written = await writeOwnedText(element, translatedText, isCurrentAndUnchanged, outputMode, selectionRange);
-                if (requestId !== activeInputTranslationRequestId
-                    || deps.readConfigGeneration() !== configGeneration || !isEnabled() || deps.isSiteDisabled()
-                    || !isInputElement(element) || element.isConnected === false
-                    || (!written && !isCurrentAndUnchanged())) {
-                    clearOwnedVisuals();
+                if (!canWriteDirectly()) {
+                    await showUnfocusedReadyPreview(translatedText);
                     return;
                 }
-                clearElementAnimation(element);
-                if (!written) {
-                    addInputBoxAnimation(element, 'error');
-                    // 宿主拒绝自动写入时保留可一键复制的译文预览区，避免强行写 DOM 或丢弃结果。
-                    await tooltip.show(element, 'inputWriting.input.tooltipPreviewTitle', 'error', requestId, requestSignal, {
-                        labelKey: 'inputWriting.input.tooltipClose',
-                        action: 'close',
-                        onAction: async () => tooltip.remove(requestId),
-                    }, translatedText);
-                    return;
-                }
-                const translatedSnapshot = getInputBoxValueSnapshot(element);
-                if (bilingual && !selectionRange) {
-                    bilingualOutputs.set(element, {text: getInputBoxText(element), targetLanguage, outputMode});
-                }
-                observedInputValues.set(element, translatedSnapshot);
-                const translatedEditGeneration = readEditGeneration(element);
-                const restoreSelectionRange: InputBoxSelection | undefined = selectionRange
-                    ? {
-                        start: selectionRange.start,
-                        end: selectionRange.start + formatFormControlOutput(
-                            originalText,
-                            translatedText,
-                            outputMode,
-                            element.tagName.toLowerCase() === 'input',
-                        ).length,
-                    }
-                    : undefined;
-                const insertedEditableText = outputMode === 'append' ? `\n${translatedText}` : `${translatedText}\n`;
-                const canRestore = () => !signal.aborted
-                    && !requestSignal.aborted
-                    && requestId === activeInputTranslationRequestId
-                    && isInputElement(element)
-                    && element.isConnected !== false
-                    && deps.readConfigGeneration() === configGeneration
-                    && readEditGeneration(element) === translatedEditGeneration
-                    && getInputBoxValueSnapshot(element) === translatedSnapshot
-                    && isEnabled()
-                    && !deps.isSiteDisabled();
-                addInputBoxAnimation(element, 'success');
-                await tooltip.show(element, 'inputWriting.input.tooltipTranslated', 'success', requestId, requestSignal, {
-                    labelKey: 'inputWriting.input.tooltipRestore',
-                    action: 'restore',
-                    onAction: async () => {
-                        // 选区同步或宿主提交等待中重复点击，只保留一次恢复写入。
-                        if (activeRequestController) return;
-                        if (!canRestore()) return;
-                        let restored = false;
-                        if (!isFormControl(element) && bilingual) {
-                            const partialResult = await withOwnedWrite(element, (writeSignal) => replaceEditableText(
-                                element,
-                                '',
-                                canRestore,
-                                outputMode === 'prepend' ? 'prefix' : 'suffix',
-                                insertedEditableText,
-                                writeSignal,
-                            ));
-                            if (partialResult === 'replaced') restored = true;
-                            else if (partialResult === 'unsupported') {
-                                restored = await writeOwnedText(element, originalText, canRestore);
-                            }
-                        } else {
-                            restored = await writeOwnedText(element, originalText, canRestore, 'replace', restoreSelectionRange);
-                        }
-                        if (!restored) return;
-                        bilingualOutputs.delete(element);
-                        observedInputValues.set(element, getInputBoxValueSnapshot(element));
-                        tooltip.remove(requestId);
-                    },
-                }, undefined, targetLanguageDetail);
+                await applyTranslationText(translatedText);
             } else {
                 clearElementAnimation(element);
                 await tooltip.show(element, 'inputWriting.input.tooltipNoChange', 'info', requestId, requestSignal);
+                tooltip.dismissLater(requestId);
             }
-            tooltip.dismissLater(requestId);
         } catch (translationError) {
-            if (!isCurrentAndUnchanged()) {
+            if (!isSessionUnchanged()) {
                 clearOwnedVisuals();
                 return;
             }
@@ -472,7 +511,7 @@ export function createInputTranslationContentFeature(
                 labelKey: 'inputWriting.input.tooltipRetry',
                 action: 'retry',
                 onAction: async () => {
-                    if (isCurrentAndUnchanged()) await handleInputBoxTranslation(element, signal, sourceTextOverride);
+                    if (isSessionUnchanged()) await handleInputBoxTranslation(element, signal, sourceTextOverride);
                 },
             });
             logger.error('输入框翻译失败:', translationError);
@@ -1122,13 +1161,7 @@ export function createInputTranslationContentFeature(
         rootDocument.addEventListener('cut', handleClipboardEdit, {capture: true, signal});
         rootDocument.addEventListener('compositionend', handleCompositionEnd, {capture: true, signal});
         rootDocument.addEventListener('focusin', clearInputSequence, {capture: true, signal});
-        rootDocument.addEventListener('focusout', (event: FocusEvent) => {
-            clearInputSequence();
-            // 仅富文本需要聚焦并改选区；离开编辑器后取消，避免迟到结果夺回用户焦点。
-            if (activeRequestController && activeInputTranslationElement
-                && !isFormControl(activeInputTranslationElement)
-                && activeEventElement(event) === activeInputTranslationElement) invalidate();
-        }, {capture: true, signal});
+        rootDocument.addEventListener('focusout', clearInputSequence, {capture: true, signal});
         rootDocument.addEventListener('selectionchange', handleSelectionChange, {capture: true, signal});
         signal.addEventListener('abort', () => {
             clearInputSequence();

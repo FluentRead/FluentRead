@@ -336,11 +336,12 @@ describe('input translation content feature', () => {
             clientRequestId: harness.sendMessage.mock.calls[0][0].clientRequestId});
     });
 
-    it.each([true, false])('富文本失焦后不抢回焦点或写入，focusout 事件=%s', async emitFocusOut => {
+    it.each([true, false])('富文本失焦后保留在途翻译，不抢回焦点或自动写入，并提供点击应用与恢复原文，focusout 事件=%s', async emitFocusOut => {
         let release!: (value: unknown) => void;
         const harness = mountHarness({sendMessage: () => new Promise(resolve => { release = resolve; })});
         const rich = fakeElement('div', {contenteditable: 'true'});
         rich.innerText = 'Hello';
+        rich.focus = vi.fn(() => { harness.fakeDocument.activeElement = rich; });
         harness.fakeDocument.activeElement = rich;
         const running = harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
         await vi.waitFor(() => expect(harness.sendMessage).toHaveBeenCalledOnce());
@@ -349,8 +350,101 @@ describe('input translation content feature', () => {
         if (emitFocusOut) await harness.fakeDocument.emit('focusout', {target: rich, relatedTarget: other});
         release({success: true, translatedText: '你好'});
         await running;
+        // 不发送取消、不抢焦点、不强行自动写入，但保留译文预览与「应用 / 复制 / 关闭」操作
+        expect(harness.sendMessage.mock.calls.some(([msg]) => msg.type === 'fluentReadTranslationCancel')).toBe(false);
         expect(editable.replaceEditableText).not.toHaveBeenCalled();
         expect(harness.fakeDocument.activeElement).toBe(other);
+        const mounted = harness.tooltipRecords.at(-1).ui.mounted;
+        expect(findTooltipText(mounted)).toContain('译文已就绪');
+        expect(findTooltipButton(mounted, 'copy')).toBeTruthy();
+        expect(findTooltipButton(mounted, 'close')).toBeTruthy();
+        const applyBtn = findTooltipButton(mounted, 'apply');
+        expect(applyBtn).toBeTruthy();
+
+        // 点击「应用」后聚焦原编辑器、写回译文并展示「恢复原文」按钮
+        await applyBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(editable.replaceEditableText).toHaveBeenCalledWith(
+            rich,
+            '你好',
+            expect.any(Function),
+            'all',
+            '',
+            expect.any(AbortSignal),
+        ));
+        expect(rich.focus).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'restore')).toBeTruthy());
+        harness.controller.abort();
+    });
+
+    it('富文本失焦期间切回原编辑器可直接写回；点击关闭或应用遇失焦/草稿已改/宿主拒绝均安全降级', async () => {
+        // 1. 失焦后在译文返回前重新聚焦原编辑器 -> 直接自动写回
+        let release!: (value: unknown) => void;
+        const harness = mountHarness({sendMessage: () => new Promise(resolve => { release = resolve; })});
+        const rich = fakeElement('div', {contenteditable: 'true'});
+        rich.innerText = 'Hello again';
+        rich.focus = vi.fn(() => { harness.fakeDocument.activeElement = rich; });
+        harness.fakeDocument.activeElement = rich;
+        const running1 = harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        await vi.waitFor(() => expect(harness.sendMessage).toHaveBeenCalledTimes(1));
+        const other = fakeElement('input');
+        harness.fakeDocument.activeElement = other;
+        await harness.fakeDocument.emit('focusout', {target: rich, relatedTarget: other});
+        harness.fakeDocument.activeElement = rich;
+        release({success: true, translatedText: '再次你好'});
+        await running1;
+        expect(editable.replaceEditableText).toHaveBeenCalledWith(
+            rich,
+            '再次你好',
+            expect.any(Function),
+            'all',
+            '',
+            expect.any(AbortSignal),
+        );
+
+        // 2. 失焦就绪提示点击关闭直接隐藏
+        rich.innerText = 'Block me';
+        harness.fakeDocument.activeElement = rich;
+        const running2 = harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        await vi.waitFor(() => expect(harness.sendMessage).toHaveBeenCalledTimes(2));
+        harness.fakeDocument.activeElement = other;
+        await harness.fakeDocument.emit('focusout', {target: rich, relatedTarget: other});
+        release({success: true, translatedText: '屏蔽测试'});
+        await running2;
+        const closeBtn = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'close');
+        closeBtn.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+
+        // 3. 写入中途失焦（writeOwnedText 返回 false 但会话未修改且已失焦）-> 展示失焦就绪预览
+        rich.innerText = 'Mid write blur';
+        harness.fakeDocument.activeElement = rich;
+        editable.replaceEditableText.mockImplementationOnce(async () => {
+            harness.fakeDocument.activeElement = other;
+            return 'unsupported';
+        });
+        const running3 = harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        await vi.waitFor(() => expect(harness.sendMessage).toHaveBeenCalledTimes(3));
+        release({success: true, translatedText: '中途失焦'});
+        await running3;
+        expect(findTooltipText(harness.tooltipRecords.at(-1).ui.mounted)).toContain('译文已就绪');
+
+        // 点击应用时若草稿已改动则安全跳过
+        const applyBtnStale = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'apply');
+        rich.innerText = 'User typed something else';
+        await applyBtnStale.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        expect(rich.innerText).toBe('User typed something else');
+
+        // 4. 聚焦后宿主仍拒绝写入 -> 回落 tooltipPreviewTitle
+        rich.innerText = 'Host blocks apply';
+        harness.fakeDocument.activeElement = rich;
+        const running4 = harness.fakeDocument.emit('keydown', trustedKey({key: 'Enter', ctrlKey: true}));
+        await vi.waitFor(() => expect(harness.sendMessage).toHaveBeenCalledTimes(4));
+        harness.fakeDocument.activeElement = other;
+        release({success: true, translatedText: '宿主拒绝'});
+        await running4;
+        editable.replaceEditableText.mockResolvedValueOnce('unsupported');
+        const applyBtnBlocked = findTooltipButton(harness.tooltipRecords.at(-1).ui.mounted, 'apply');
+        await applyBtnBlocked.listeners.get('click')[0]({isTrusted: true, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await vi.waitFor(() => expect(findTooltipText(harness.tooltipRecords.at(-1).ui.mounted)).toContain('限制自动写入'));
+        harness.controller.abort();
     });
 
     it('无关输入事件不读取完整编辑器快照，其他输入框的 Esc 不吞键', async () => {

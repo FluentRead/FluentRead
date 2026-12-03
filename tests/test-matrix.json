@@ -634,7 +634,8 @@
       "tests/featureModels.test.ts",
       "tests/providerModelCatalog.test.ts",
       "tests/pdfVectorExport.test.ts",
-      "tests/imageDenoisingRepair.test.ts"
+      "tests/imageDenoisingRepair.test.ts",
+      "tests/pdfLayoutQualityRegression.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

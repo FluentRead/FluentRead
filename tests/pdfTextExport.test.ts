@@ -302,7 +302,7 @@ describe('visible Unicode PDF reading export', () => {
         saveEvidence('layout-source-preservation.pdf', download.data as Uint8Array);
     });
 
-    it.each([['layout', 'missing-glyph'], ['layout', 'offline'], ['readable', 'missing-glyph'], ['readable', 'offline']] as const)
+    it.each([['readable', 'missing-glyph'], ['readable', 'offline']] as const)
     ('falls back to searchable raster pages for %s/%s without losing Unicode or the tail', async (presentation, failure) => {
         const document = await fixture(), full = '复杂字符 🦄 🔬 数学 𝒱︀ 中文尾部。'.repeat(90) + '最终完整尾部';
         const progress: Array<{phase: string; completedPages: number}> = [];
@@ -316,17 +316,14 @@ describe('visible Unicode PDF reading export', () => {
         const download = await createDocumentDownload(document, ['短标题', full], 'translated', {
             signal: new AbortController().signal,
             onPdfProgress: value => progress.push(value),
-            pdfPresentation: presentation, ...(presentation === 'readable' ? {pdfReadingRenderer: renderPdfReadingPages} : {}),
+            pdfPresentation: presentation, pdfReadingRenderer: renderPdfReadingPages,
             pdfFontLoader: async () => {if (failure === 'offline') throw new Error('Font unavailable offline'); return fontBytes;},
-            pdfPageRasterizer: async () => ({data: layoutPng, format: 'png', textItems: [],
-                overflowNotes: [{segmentIndex: 1, text: full, x: 42, y: 110, width: 500, height: 40}]}),
             pdfReadingRasterizer: rasterize,
         });
         const pages = await extract(download.data as Uint8Array);
-        const text = compact((presentation === 'layout' ? pages.slice(1) : pages).join(''));
-        expect(text.replace(compact(presentation === 'layout' ? '第 1 页 · 段落 2 · 完整译文' : '短标题'), '')).toBe(compact(full));
+        const text = compact(pages.join(''));
+        expect(text.replace(compact('短标题'), '')).toBe(compact(full));
         expect(rasterize).toHaveBeenCalledOnce();
-        expect(rasterize.mock.calls[0][0].footerLabel).toBe(presentation === 'layout' ? '原文第 1 页 · 译文续页' : undefined);
         expect(progress).toContainEqual({phase: 'rendering', completedPages: 1, totalPages: 1});
     });
 
@@ -351,7 +348,7 @@ describe('visible Unicode PDF reading export', () => {
         expect(pages.map(compact)).toEqual([translations.slice(0, 2).join(''), translations.slice(2).join('')]);
     });
 
-    it('attempts an unavailable continuation font only once per multi-page export and closes raster fallback on cancellation', async () => {
+    it('attempts an unavailable reading font only once per multi-page export and closes raster fallback on cancellation', async () => {
         const document = await fixture();
         if (document.binary?.kind !== 'pdf') throw new Error('PDF expected');
         const source = await PDFDocument.load(document.binary.bytes);
@@ -362,18 +359,15 @@ describe('visible Unicode PDF reading export', () => {
         const rasterize: PdfReadingRasterizer = async function* () {yield {bytes: layoutPng, width: 612, height: 792, textItems: [
             {segmentIndex: 1, text: '完整离线尾部', x: 42, y: 42, width: 140, fontSize: 12},
         ]};};
-        const raster = async () => ({data: layoutPng, format: 'png' as const, textItems: [],
-            overflowNotes: [{segmentIndex: 1, text: '完整离线尾部', x: 42, y: 110, width: 500, height: 40}]});
         const result = await createDocumentDownload(document, ['标题', '完整离线尾部'], 'translated', {
-            pdfFontLoader: loader, pdfPageRasterizer: raster, pdfReadingRasterizer: rasterize,
+            pdfPresentation: 'readable', pdfReadingRenderer: renderPdfReadingPages, pdfFontLoader: loader, pdfReadingRasterizer: rasterize,
         });
         expect(loader).toHaveBeenCalledOnce();
-        expect(await extract(result.data as Uint8Array)).toHaveLength(4);
-        expect(await pageLabels(result.data as Uint8Array)).toEqual(['1', '1 · 译文续页 1', '2', '2 · 译文续页 1']);
+        expect(await extract(result.data as Uint8Array)).toHaveLength(2);
         const controller = new AbortController();
         let released = false;
         await expect(createDocumentDownload(document, ['标题', '完整离线尾部'], 'translated', {
-            pdfFontLoader: loader, pdfPageRasterizer: raster, signal: controller.signal,
+            pdfPresentation: 'readable', pdfReadingRenderer: renderPdfReadingPages, pdfFontLoader: loader, signal: controller.signal,
             pdfReadingRasterizer: async function* (input) {
                 try {
                     for await (const page of rasterize(input)) yield page;
@@ -384,60 +378,35 @@ describe('visible Unicode PDF reading export', () => {
         })).rejects.toThrow('Fallback canceled');
         expect(released).toBe(true);
         await expect(createDocumentDownload(document, ['标题', '完整离线尾部'], 'translated', {
-            pdfFontLoader: loader, pdfPageRasterizer: raster,
+            pdfPresentation: 'readable', pdfReadingRenderer: renderPdfReadingPages, pdfFontLoader: loader,
             pdfReadingRasterizer: async function* () {yield {bytes: layoutPng, width: 612, height: 792};},
         })).rejects.toThrow('未提供可搜索文字');
         await expect(createDocumentDownload(document, ['标题', '完整离线尾部'], 'translated', {
-            pdfFontLoader: loader, pdfPageRasterizer: raster,
+            pdfPresentation: 'readable', pdfReadingRenderer: renderPdfReadingPages, pdfFontLoader: loader,
             pdfReadingRasterizer: async function* () {},
         })).rejects.toThrow('没有生成完整译文续页');
     });
 
-    it('appends only overflowing paragraphs as visible searchable continuations, preserving exact tail and source-page labels', async () => {
+    it.each(['translated', 'bilingual'] as const)('keeps strict 1-to-1 pages in %s layout export without inserting overflow continuation sheets or margin notes', async mode => {
         const document = await fixture();
-        const full = '长译文完整保留。Mixed English with search and copy 123。'.repeat(180) + '唯一尾部完整结束。';
+        const full = '长译文完整保留。Mixed English with search and copy 123。'.repeat(20) + '唯一尾部完整结束。';
         const loader = vi.fn(async () => fontBytes);
-        const download = await createDocumentDownload(document, ['短标题', full], 'translated', {pdfFontLoader: loader, signal: new AbortController().signal,
+        const download = await createDocumentDownload(document, ['短标题', full], mode, {pdfFontLoader: loader, signal: new AbortController().signal,
             pdfPageRasterizer: async () => ({data: layoutPng, format: 'png', textItems: [
                 {segmentIndex: 0, text: '短标题', x: 42, y: 50, width: 60, fontSize: 14},
                 {segmentIndex: 1, text: '长译文完整保留…', x: 42, y: 110, width: 140, fontSize: 8},
             ], overflowNotes: [{segmentIndex: 1, text: full, x: 42, y: 110, width: 500, height: 40}]}),
         });
-        const texts = await extract(download.data as Uint8Array);
-        expect(texts.length).toBeGreaterThan(3);
-        expect(texts[0]).toContain('长译文完整保留…');
-        expect(texts[1]).toContain('第 1 页 · 段落 2 · 完整译文');
-        expect(compact(texts.slice(1).join('').replace(/原文第 1 页 · 译文续页 \d+\/\d+/gu, '')).replace(compact('第 1 页 · 段落 2 · 完整译文'), '')).toBe(compact(full));
-        expect(texts.at(-1)).toContain('唯一尾部完整结束。');
-        expect(texts.slice(1).join('')).not.toContain('短标题');
-        expect(loader).toHaveBeenCalledOnce();
-        expect(await pageLabels(download.data as Uint8Array)).toEqual(['1', ...texts.slice(1).map((_page, index) => `1 · 译文续页 ${index + 1}`)]);
-        const pdf = await PDFDocument.load(download.data as Uint8Array);
-        for (const page of pdf.getPages().slice(1)) {
-            const link = page.node.Annots()!.lookup(0, PDFDict);
-            expect(link.get(PDFName.of('Subtype'))).toBe(PDFName.of('Link'));
-            expect(link.get(PDFName.of('Dest'))!.toString()).toContain(pdf.getPage(0).ref.toString());
-        }
-        saveEvidence('layout-overflow-searchable-continuations.pdf', download.data as Uint8Array);
-    });
-
-    it.each(['translated', 'bilingual'] as const)('sizes a short %s overflow sheet to its content and keeps the link to the source', async mode => {
-        const full = '短续页完整译文。';
-        const download = await createDocumentDownload(await fixture(), ['标题', full], mode, {
-            pdfFontLoader: async () => fontBytes,
-            pdfPageRasterizer: async () => ({data: layoutPng, format: 'png', textItems: [], overflowNotes: [
-                {segmentIndex: 1, text: full, x: 42, y: 110, width: 500, height: 40},
-            ]}),
-        });
         const bytes = download.data as Uint8Array;
         const pdf = await PDFDocument.load(bytes);
-        const [source, continuation] = pdf.getPages();
-        expect(source.getHeight()).toBe(800);
-        expect(continuation.getSize()).toEqual({width: 612, height: 139});
-        expect(await pageLabels(bytes)).toEqual(['1', '1 · 译文续页 1']);
-        expect((await extract(bytes))[1]).toContain(full);
-        const link = continuation.node.Annots()!.lookup(0, PDFDict);
-        expect(link.get(PDFName.of('Dest'))!.toString()).toContain(source.ref.toString());
+        expect(pdf.getPageCount()).toBe(1);
+        expect(pdf.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
+        expect(await pageLabels(bytes)).toEqual(['1']);
+        const texts = await extract(bytes);
+        expect(texts).toHaveLength(1);
+        expect(texts[0]).toContain('长译文完整保留…');
+        expect(texts[0]).not.toContain('译文续页');
+        expect(loader).not.toHaveBeenCalled();
     });
 
     it('keeps source line geometry, explicit order and source-only text after progress releases translation segments', async () => {
@@ -463,23 +432,23 @@ describe('visible Unicode PDF reading export', () => {
         saveEvidence('layout-source-lines-after-release.pdf', download.data as Uint8Array);
     });
 
-    it('uses the default font adapter, deduplicates overflow paragraphs and labels a port-supplied paragraph without a source block', async () => {
+    it('uses the default font adapter in readable export and rejects unsupported glyphs without raster fallback', async () => {
         const fontModule = await import('@/src/features/document-translation/services/pdfReadingFont');
         const loader = vi.spyOn(fontModule, 'loadPdfReadingFontBytes').mockResolvedValue(fontBytes);
-        const note = {segmentIndex: 8, text: '独立校订的完整尾部。\n\n第二段保留。', x: 42, y: 110, width: 500, height: 40};
         try {
-            const download = await createDocumentDownload(await fixture(), ['译文标题', '译文正文'], 'translated', {
+            const download = await createDocumentDownload(await fixture(), ['译文标题', '独立校订的完整尾部。\n\n第二段保留。'], 'translated', {
                 signal: new AbortController().signal,
-                pdfPageRasterizer: async () => ({data: layoutPng, format: 'png', textItems: [], overflowNotes: [note, note]}),
+                pdfPresentation: 'readable',
+                pdfReadingRenderer: renderPdfReadingPages,
             });
             const texts = await extract(download.data as Uint8Array);
-            expect(texts.slice(1).join('')).toContain('第 1 页 · 段落 9 · 完整译文');
-            expect(texts.join('').match(/独立校订的完整尾部。/gu)).toHaveLength(1);
+            expect(texts.join('')).toContain('独立校订的完整尾部。');
             expect(loader).toHaveBeenCalledOnce();
         } finally {loader.mockRestore();}
         await expect(createDocumentDownload(await fixture(), ['标题', '含🦄的完整尾部'], 'translated', {
             pdfFontLoader: async () => fontBytes, signal: new AbortController().signal,
-            pdfPageRasterizer: async () => ({data: layoutPng, format: 'png', textItems: [], overflowNotes: [{...note, text: '含🦄的完整尾部'}]}),
+            pdfPresentation: 'readable',
+            pdfReadingRenderer: renderPdfReadingPages,
         })).rejects.toThrow('U+1F984');
     });
 
@@ -705,15 +674,16 @@ describe('visible Unicode PDF reading export', () => {
         } finally {rmSync(directory, {recursive: true, force: true});}
     }, 60_000);
 
-    it('cancels visible overflow font work promptly and retries using unchanged model and translations', async () => {
+    it('cancels visible reading font work promptly and retries using unchanged model and translations', async () => {
         const document = await fixture(), translations = ['标题', '译文'];
         const controller = new AbortController();
-        const raster = vi.fn(async () => ({data: layoutPng, format: 'png' as const, textItems: [{segmentIndex: 0, text: translations[0], x: 42, y: 50, width: 60, fontSize: 14}],
-            overflowNotes: [{segmentIndex: 1, text: translations[1], x: 42, y: 110, width: 500, height: 40}]}));
-        await expect(createDocumentDownload(document, translations, 'translated', {pdfPageRasterizer: raster, signal: controller.signal,
-            pdfFontLoader: async () => {controller.abort(new Error('Layout font canceled')); return new Promise<Uint8Array>(() => {});},
-        })).rejects.toThrow('Layout font canceled');
-        const retry = await createDocumentDownload(document, translations, 'translated', {pdfPageRasterizer: raster, pdfFontLoader: async () => fontBytes});
+        await expect(createDocumentDownload(document, translations, 'translated', {
+            pdfPresentation: 'readable', pdfReadingRenderer: renderPdfReadingPages, signal: controller.signal,
+            pdfFontLoader: async () => {controller.abort(new Error('Reading font canceled')); return new Promise<Uint8Array>(() => {});},
+        })).rejects.toThrow('Reading font canceled');
+        const retry = await createDocumentDownload(document, translations, 'translated', {
+            pdfPresentation: 'readable', pdfReadingRenderer: renderPdfReadingPages, pdfFontLoader: async () => fontBytes,
+        });
         expect((await extract(retry.data as Uint8Array))[0]).toContain('标题');
         expect(document.segments[0].source).toBe('Original title');
         expect(translations).toEqual(['标题', '译文']);

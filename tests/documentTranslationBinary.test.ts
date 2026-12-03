@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 
 import JSZip from 'jszip';
 import {SaxesParser} from 'saxes';
-import {PDFArray, PDFDict, PDFDocument, PDFHexString, PDFImage, PDFName, PDFNumber, PDFRawStream} from 'pdf-lib';
+import {PDFDocument, PDFImage} from 'pdf-lib';
 import {describe, expect, it, vi} from 'vitest';
 
 import {
@@ -126,22 +126,14 @@ describe('binary document translation formats', () => {
             });
             expect(jpeg).toHaveBeenCalledOnce(); expect(png).not.toHaveBeenCalled();
             const result = await PDFDocument.load(download.data as Uint8Array);
+            // 原版排版导出保持严格一比一页数，不插入干扰阅读的页边黄色批注图标或译文续页。
             expect(result.getPageCount()).toBe(1);
             const page = result.getPage(0);
-            const annotation = page.node.Annots()!.lookup(0, PDFDict);
-            expect(annotation.lookup(PDFName.of('Subtype'), PDFName).asString()).toBe('/Text');
-            expect(annotation.lookup(PDFName.of('Contents'), PDFHexString).decodeText()).toBe(full);
-            expect(annotation.lookup(PDFName.of('F'), PDFNumber).asNumber()).toBe(0);
-            const rect = annotation.lookup(PDFName.of('Rect'), PDFArray).asArray().map(value => Number(value.toString()));
-            const offset = pageData.width + Math.max(8, Math.min(24, pageData.width * 0.025));
-            expect(rect[0]).toBeGreaterThanOrEqual(offset);
-            expect([offset + 4, offset + pageData.width - 18]).toContain(rect[0]);
-            expect(rect[2]).toBeLessThanOrEqual(page.getWidth());
-            expect(rect[1]).toBeGreaterThanOrEqual(0); expect(rect[3]).toBeLessThanOrEqual(page.getHeight());
+            expect(page.node.Annots()?.size() ?? 0).toBe(0);
         } finally {png.mockRestore(); jpeg.mockRestore();}
     });
 
-    it.each(['bilingual', 'translated'] as const)('keeps full-bleed overflow annotations accessible without painting icons on source content in %s output', async mode => {
+    it.each(['bilingual', 'translated'] as const)('keeps full-bleed layout %s output clean without margin comment icons or overflow continuation pages', async mode => {
         const source = await PDFDocument.create();
         source.addPage([400, 600]).drawText('Original', {x: 40, y: 300, size: 12});
         const parsed = await parseBinaryDocument('full-bleed.pdf', await source.save());
@@ -153,23 +145,8 @@ describe('binary document translation formats', () => {
             {segmentIndex: 0, text: full, x: 0, y: 0, width: 400, height: 600}, {segmentIndex: 1, text: full, x: 0, y: 0, width: 400, height: 600},
         ]})});
         const result = await PDFDocument.load(download.data as Uint8Array);
-        const annotations = result.getPage(0).node.Annots()!;
-        expect(annotations.size()).toBe(2);
-        const rectangles = [];
-        for (let index = 0; index < annotations.size(); index += 1) {
-            const note = annotations.lookup(index, PDFDict);
-            expect(note.lookup(PDFName.of('Contents'), PDFHexString).decodeText()).toBe(full);
-            expect(note.lookup(PDFName.of('F'), PDFNumber).asNumber() & 4).toBe(0);
-            const appearance = note.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'));
-            if (!(appearance instanceof PDFRawStream)) throw new Error('Appearance stream expected');
-            const rect = note.lookup(PDFName.of('Rect'), PDFArray).asArray().map(value => Number(value.toString()));
-            rectangles.push(rect);
-            if (mode === 'bilingual') {
-                expect(rect[0]).toBeGreaterThanOrEqual(400); expect(rect[2]).toBeLessThanOrEqual(410);
-                expect(appearance.getContentsSize()).toBeGreaterThan(0);
-            } else expect(appearance.getContentsSize()).toBe(0);
-        }
-        if (mode === 'bilingual') expect(Math.abs(rectangles[0][1] - rectangles[1][1])).toBeGreaterThanOrEqual(18);
+        expect(result.getPageCount()).toBe(1);
+        expect(result.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
     });
 
     it('cancels a pending custom rasterizer and an active PDF save promptly', async () => {

@@ -20,6 +20,7 @@ import {
     type Rectangle,
 } from './pdfLayoutGeometry';
 import {pdfLayoutLines} from './pdfLineGrouping';
+import {detectRuleTableRegions} from './pdfTableStructure';
 
 export interface TextPanel {
     box: PdfGraphicsShape;
@@ -51,58 +52,7 @@ export function mergedFigures(shapes: readonly PdfGraphicsShape[], container: (b
 }
 
 export function tableRegions(shapes: readonly PdfGraphicsShape[], width: number, figures: readonly Rectangle[]): Rectangle[] {
-    // Word 将同一横边按单元格分别绘制；先连接同基线的相接片段，再判断整条表线的宽度，不能丢掉狭窄的前几列。
-    const rows: Rectangle[] = [];
-    for (const shape of shapes.filter(shape => shape.kind === 'path' && shape.width >= 6 && shape.height <= 2 && !figures.some(figure => overlaps(shape, figure)))) {
-        let row: Rectangle = shape;
-        for (let index = rows.length - 1; index >= 0; index -= 1) {
-            const previous = rows[index];
-            if (Math.abs(previous.y - row.y) <= 1.5 && previous.x <= right(row) + 1.5 && right(previous) + 1.5 >= row.x) {
-                row = union(row, previous);
-                rows.splice(index, 1);
-            }
-        }
-        rows.push(row);
-    }
-    const wideRows = rows.filter(row => row.width >= width * .2).sort((a, b) => a.y - b.y);
-    const groups: Rectangle[][] = [];
-    let verticalEdges: readonly PdfGraphicsShape[] | undefined;
-    for (const row of wideRows) {
-        const group = groups.find(group => {
-            const last = group.at(-1)!;
-            if (row.y - last.y > 150 || Math.min(right(row), right(last)) - Math.max(row.x, last.x) < Math.min(row.width, last.width) * .7) return false;
-            if (Math.min(row.width, last.width) >= Math.max(row.width, last.width) * .7) return true;
-            // 不等宽的章节分隔线不能仅靠重叠并成表格；真正跨列的表头须有两条竖边连接上下横线。
-            verticalEdges ??= shapes.filter(shape => shape.kind === 'path' && shape.width <= 2 && shape.height >= 4);
-            let left = Infinity;
-            let farRight = -Infinity;
-            for (const edge of verticalEdges) {
-                if (edge.y > bottom(last) + 2 || bottom(edge) < row.y - 2
-                    || edge.x < Math.max(row.x, last.x) - 2 || right(edge) > Math.min(right(row), right(last)) + 2) continue;
-                left = Math.min(left, edge.x);
-                farRight = Math.max(farRight, edge.x);
-                if (farRight - left >= 6) return true;
-            }
-            return false;
-        });
-        if (group) group.push(row);
-        else groups.push([row]);
-    }
-    return groups.filter(group => group.length >= 2).map(group => {
-        const box = group.reduce(union);
-        // 有些网格省略最后一行的底横线；两条分列竖边在同一高度结束，仍能确定完整末行。
-        // 竖边必须穿过最后两条横线，单条装饰线和远处图形不能延伸表格。
-        const endings = shapes.filter(shape => shape.kind === 'path' && shape.width <= 2 && shape.height >= 4
-            && shape.x >= box.x - 2 && right(shape) <= right(box) + 2 && shape.y <= group.at(-2)!.y + 2
-            && bottom(shape) > bottom(box) + 2 && bottom(shape) <= bottom(box) + 150);
-        let end = bottom(box);
-        for (const edge of endings) {
-            if (endings.some(other => Math.abs(other.x - edge.x) >= 6 && Math.abs(bottom(other) - bottom(edge)) <= 1.5)) {
-                end = Math.max(end, bottom(edge));
-            }
-        }
-        return {...box, y: Math.max(0, box.y - 1), height: end - box.y + 2};
-    });
+    return detectRuleTableRegions(shapes, width, figures);
 }
 
 /** 相接且同宽的填色行，里面反复出现对齐的多个文字单元格，是表格底色而非插图。 */

@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/services/pdfVectorLayout.ts
  * 文件职责：在原版排版与阅读重排导出中直接以矢量 PDF 对象绘制译文与保留图表，避免整页光栅化导致的体积膨胀、模糊和性能瓶颈。
- * 主要内容：基于 pdfOverlayBlocks 与 fitPdfBlockText 在嵌入式子集字体上完成精确换行与溢出截断，对数字 PDF 剔除已替换原文算子并保留原版矢量图形与背景色，对扫描页按需调用低分辨率取色端口擦除像素后叠加矢量译文，并为阅读重排模式直接裁切矢量 Form XObject 区域。
+ * 主要内容：基于 pdfOverlayBlocks 与 fitPdfBlockText 在嵌入式子集字体上完成精确换行、轻度横向压缩、竖排坐标轴标题旋转绘制与安全降部裁切，对数字 PDF 剔除已替换原文算子并保留原版矢量图形与背景色，对扫描页按需调用低分辨率取色端口擦除像素后叠加矢量译文，并为阅读重排模式直接裁切矢量 Form XObject 区域。
  * 模块边界：属于 PDF 导出服务子模块，仅操作 pdf-lib 文档、字体端口与可选低分辨率取色端口，不直接访问 DOM、Canvas 或 PDF.js。
  */
 import {
@@ -31,7 +31,6 @@ import {
     awaitDocumentRead,
     type PdfBlockColorSample,
     type PdfBlockColorSampler,
-    type PdfOverflowNote,
 } from './binaryShared';
 import {
     drawCroppedRegionXObject,
@@ -87,6 +86,12 @@ function blockEraseRectangles(
     return out;
 }
 
+function blockMinFontSize(block: PdfDocumentPage['blocks'][number]): number {
+    if (block.kind === 'figure-text') return Math.max(3.2, block.fontSize * 0.55);
+    if (block.kind === 'table' || block.fontSize <= 8.5) return Math.max(3.8, block.fontSize * 0.45);
+    return Math.max(5, block.fontSize * 0.45);
+}
+
 export interface VectorLayoutPageRequest {
     outputPdf: PDFDocument;
     pageData: PdfDocumentPage;
@@ -106,7 +111,6 @@ export interface VectorLayoutPageRequest {
 export interface VectorLayoutPageResult {
     ok: boolean;
     page?: PDFPage;
-    overflowNotes: PdfOverflowNote[];
 }
 
 export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest): Promise<VectorLayoutPageResult> {
@@ -138,7 +142,7 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
             if (mode === 'bilingual') drawFormXObject(page, originalSource.ref, originalSource.box, pageData, 0);
             drawFormXObject(page, originalSource.ref, originalSource.box, pageData, offsetX);
         }
-        return {ok: true, page, overflowNotes: []};
+        return {ok: true, page};
     }
 
     let embedded: PdfReadingEmbeddedFont;
@@ -150,24 +154,27 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         }
     } catch {
         signal?.throwIfAborted();
-        return {ok: false, overflowNotes: []};
+        return {ok: false};
     }
 
+    // 按片段编号匹配已替换块：pdfOverlayBlocks 对贴近单元格边界的块会返回浅拷贝，不能仅靠对象引用排除。
     const overlaidBlocks = new Set(overlays.map(item => item.block));
+    const overlaidSegments = new Set(overlays.map(item => item.block.segmentIndex).filter(index => index >= 0));
     const eraseRects: PdfStripRect[] = [];
     overlays.forEach((item, overlayIndex) => {
         for (const rect of blockEraseRectangles(item.block, item.x, item.y, contentWidth, contentHeight, 0.8)) {
             eraseRects.push({...rect, blockIndex: overlayIndex});
         }
     });
-    // 只保护未替换的文本块（公式、图内标签、页眉页脚等）；大范围图形/表格包围盒可能包含可译单元格正文，不能屏蔽单元格剔除。
+    // 只保护未替换的文本块（公式、非可译图内标签、页眉页脚等）；大范围图形/表格包围盒可能包含可译单元格或图注正文，不能屏蔽剔除。
     const preservedRects: PdfStripRect[] = pageData.blocks
-        .filter(block => !overlaidBlocks.has(block) && block.width > 0 && block.height > 0)
+        .filter(block => !overlaidBlocks.has(block) && !(block.segmentIndex >= 0 && overlaidSegments.has(block.segmentIndex))
+            && block.width > 0 && block.height > 0)
         .map(block => ({x: block.x, y: block.y, width: block.width, height: block.height}));
 
     const stripped = sourceEmbedder.embedStrippedPage(pageData.pageNumber, pageData, eraseRects, preservedRects);
     if (!stripped || !stripped.ok || !stripped.ref || !stripped.result) {
-        return {ok: false, overflowNotes: []};
+        return {ok: false};
     }
 
     const strippedIndexes = stripped.result.strippedBlockIndexes;
@@ -199,43 +206,40 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         }
     }
 
-    const overflowNotes: PdfOverflowNote[] = [];
     const measure = (text: string, fontSize: number) => embedded.measureText(text.replace(/\t/gu, ' '), fontSize);
     const measuredLayouts = [];
     for (const [overlayIndex, item] of overlays.entries()) {
         signal?.throwIfAborted();
-        const maxWidth = Math.max(1, item.width * 0.985);
+        const vertical = item.block.textAngle === -90 || item.block.textAngle === 90;
+        // 竖排坐标轴标题的书写长度沿框高展开、行高受框宽约束，并留出少量上下延展余量避免短轴标题过度缩小。
+        const boxWidth = vertical ? Math.max(item.height, item.block.fontSize * 6) : item.width;
+        const boxHeight = vertical ? Math.max(item.width, item.block.fontSize * 1.1) : item.height;
+        const maxWidth = Math.max(1, boxWidth * 0.985);
         const fit = fitPdfBlockText({
             text: item.translation,
             width: maxWidth,
-            height: item.height,
+            height: boxHeight,
             fontSize: item.block.fontSize,
             lineHeight: item.block.lineCount <= 1 ? item.block.fontSize : item.block.lineHeight,
-            minFontSize: Math.max(6, item.block.fontSize * 0.5),
+            minFontSize: blockMinFontSize(item.block),
             weight: item.block.fontWeight,
+            minScaleX: 0.84,
         }, (text, size) => measure(text, size));
         let lines = fit.lines.map(line => line.replace(/\t/gu, ' '));
+        const scaleX = fit.scaleX ?? 1;
         if (fit.overflow) {
-            overflowNotes.push({
-                segmentIndex: item.block.segmentIndex,
-                text: item.translation,
-                x: item.block.x,
-                y: item.block.y,
-                width: item.width,
-                height: item.height,
-            });
-            const visibleLines = Math.max(1, Math.floor((item.height + fit.lineHeight * 0.25) / fit.lineHeight));
+            const visibleLines = Math.max(1, Math.floor((boxHeight + fit.lineHeight * 0.25) / fit.lineHeight));
             lines = lines.slice(0, visibleLines);
             const characters = Array.from(lines.at(-1)!);
             let low = 0, high = characters.length;
             while (low < high) {
                 const mid = Math.ceil((low + high) / 2);
-                if (measure(characters.slice(0, mid).join('') + '…', fit.fontSize) <= maxWidth) low = mid;
+                if (measure(characters.slice(0, mid).join('') + '…', fit.fontSize) * scaleX <= maxWidth) low = mid;
                 else high = mid - 1;
             }
             lines[lines.length - 1] = characters.slice(0, low).join('') + '…';
         }
-        measuredLayouts.push({overlayIndex, item, fontSize: fit.fontSize, lineHeight: fit.lineHeight, lines, maxWidth});
+        measuredLayouts.push({overlayIndex, item, fontSize: fit.fontSize, lineHeight: fit.lineHeight, lines, maxWidth, scaleX, vertical});
         await yieldIfNeeded();
     }
 
@@ -264,7 +268,7 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         page.pushOperators(popGraphicsState());
     }
 
-    for (const {overlayIndex, item, fontSize, lineHeight, lines, maxWidth} of measuredLayouts) {
+    for (const {overlayIndex, item, fontSize, lineHeight, lines, maxWidth, scaleX, vertical} of measuredLayouts) {
         signal?.throwIfAborted();
         const sample = sampledColors?.get(overlayIndex);
         const fg = stripped.result.blockColors.get(overlayIndex)
@@ -273,9 +277,33 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         const bold = item.block.fontWeight >= 600;
         const ascent = embedded.font.heightAtSize(fontSize, {descender: false});
 
+        if (vertical) {
+            const line = lines.join(' ').trim();
+            const rawWidth = measure(line, fontSize);
+            const effectiveScale = Math.min(scaleX, maxWidth / Math.max(0.01, rawWidth));
+            const drawWidth = rawWidth * effectiveScale;
+            const centerX = item.x + item.width / 2;
+            const centerY = contentHeight - (item.y + item.height / 2);
+            const neg90 = item.block.textAngle === -90;
+            // -90°（自下而上）对应 PDF Y 轴向上坐标系下的逆时针 90° [0, 1, -1, 0]；+90° 对应顺时针 90° [0, -1, 1, 0]。
+            const tx = neg90 ? centerX + ascent / 2 : centerX - ascent / 2;
+            const ty = neg90 ? centerY - drawWidth / 2 : centerY + drawWidth / 2;
+            page.pushOperators(
+                pushGraphicsState(),
+                concatTransformationMatrix(0, neg90 ? effectiveScale : -effectiveScale, neg90 ? -1 : 1, 0, tx, ty),
+            );
+            embedded.drawText(page, line, {size: fontSize, x: 0, y: 0, color});
+            page.pushOperators(popGraphicsState());
+            await yieldIfNeeded();
+            continue;
+        }
+
+        // 底部留出少量降部呼吸边距，防止末行汉字下沿或拉丁降部被裁切盒切掉半截。
+        const bottomPad = Math.min(1.8, fontSize * 0.22);
+        const clipHeight = Math.min(contentHeight - item.y, item.height + bottomPad);
         page.pushOperators(
             pushGraphicsState(),
-            rectangle(item.x, contentHeight - item.y - item.height, item.width, item.height),
+            rectangle(item.x, contentHeight - item.y - clipHeight, item.width, clipHeight),
             clip(),
             endPath(),
         );
@@ -290,18 +318,18 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         for (const line of lines) {
             if (line) {
                 const measuredWidth = measure(line, fontSize);
-                const drawWidth = Math.min(measuredWidth, maxWidth);
+                const effectiveScale = Math.min(scaleX, maxWidth / Math.max(0.01, measuredWidth));
+                const drawWidth = measuredWidth * effectiveScale;
                 const lineX = item.block.textAlign === 'center'
                     ? item.x + (item.width - drawWidth) / 2
                     : item.block.textAlign === 'right'
                         ? item.x + item.width - drawWidth
                         : item.x;
                 const baselineY = contentHeight - textY - ascent;
-                if (measuredWidth > maxWidth && measuredWidth > 0) {
-                    const squeeze = maxWidth / measuredWidth;
+                if (effectiveScale < 0.999) {
                     page.pushOperators(
                         pushGraphicsState(),
-                        concatTransformationMatrix(squeeze, 0, 0, 1, lineX * (1 - squeeze), 0),
+                        concatTransformationMatrix(effectiveScale, 0, 0, 1, lineX * (1 - effectiveScale), 0),
                     );
                     embedded.drawText(page, line, {size: fontSize, x: lineX, y: baselineY, color});
                     page.pushOperators(popGraphicsState());
@@ -316,7 +344,7 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
     }
 
     page.pushOperators(popGraphicsState());
-    return {ok: true, page, overflowNotes};
+    return {ok: true, page};
 }
 
 export interface VectorReadingPagesRequest {

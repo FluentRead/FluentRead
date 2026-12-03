@@ -155,11 +155,18 @@ describe('Writing mounting, programmatic open, generic release, and command cata
     expect(isWritingAssistantMounted()).toBe(true);
     expect(isWritingAssistantActiveOnGenericPage()).toBe(true);
 
-    // Panel controller controls generic active state
+    // Panel controller controls generic active state (open OR background busy keeps host alive)
     let panelOpen = true;
-    registerWritingPanelController({isOpen: () => panelOpen, close: () => { panelOpen = false; }});
+    let panelBusy = false;
+    registerWritingPanelController({isOpen: () => panelOpen, isBusy: () => panelBusy, close: () => { panelOpen = false; }});
     expect(isWritingAssistantActiveOnGenericPage()).toBe(true);
     panelOpen = false;
+    panelBusy = true;
+    expect(isWritingAssistantActiveOnGenericPage()).toBe(true);
+    panelBusy = false;
+    expect(isWritingAssistantActiveOnGenericPage()).toBe(false);
+    // Optional isBusy absent defaults to false
+    registerWritingPanelController({isOpen: () => false, close: () => {}});
     expect(isWritingAssistantActiveOnGenericPage()).toBe(false);
 
     // releaseGenericWritingAssistant keeps first-class pages mounted and unmounts generic pages

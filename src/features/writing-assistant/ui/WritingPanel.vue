@@ -97,7 +97,7 @@
             type="button"
             class="writing-icon-btn"
             :aria-label="t('inputWriting.writing.close')"
-            @click="emit('close')"
+            @click="handleCloseClick"
           >
             <Close />
           </button>
@@ -458,7 +458,7 @@ const props = withDefaults(defineProps<{
   canHideOnSite: true,
 });
 
-const emit = defineEmits<{close: []; hideOnSite: []}>();
+const emit = defineEmits<{close: []; hideOnSite: []; busyChange: [busy: boolean]}>();
 
 const {t, translateLegacy, language: uiLanguage} = useUiI18n();
 const config = shallowRef(initialConfig);
@@ -523,6 +523,9 @@ const lastFailedBilingual = ref(false);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 const busy = ref(false);
+watch(busy, value => {
+  emit('busyChange', value);
+});
 const result = ref('');
 const pending = ref('');
 const error = ref('');
@@ -940,6 +943,11 @@ function handleHeaderMenuKeydown(event: KeyboardEvent) {
     headerMenuOpen.value = false;
     moreTrigger.value?.focus({preventScroll: true});
   });
+}
+
+function handleCloseClick() {
+  stop();
+  emit('close');
 }
 
 function handleHideOnSite() {
@@ -1365,9 +1373,9 @@ watch(
       sessionTone.value = config.value.writing.tone;
       referenceOverride.value = null;
       void nextTick(resizeComposer);
-    }
-    if (!props.active) {
-      stop();
+    } else if (props.active && busy.value && bufferedPending && pending.value !== bufferedPending) {
+      pending.value = bufferedPending;
+      scrollPreviewToBottom();
     }
   },
   {immediate: true},
@@ -1396,7 +1404,7 @@ onBeforeUnmount(() => {
   stop();
 });
 
-defineExpose({openHeaderMenu});
+defineExpose({openHeaderMenu, stop, isBusy: () => busy.value});
 </script>
 <style scoped>
 .writing-panel {

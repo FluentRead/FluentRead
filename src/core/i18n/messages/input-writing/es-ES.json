@@ -21,6 +21,8 @@
   "inputWriting.input.tooltipCopied": "Traducción copiada",
   "inputWriting.input.tooltipCopyFailed": "Error al copiar. Copia manualmente.",
   "inputWriting.input.tooltipPreviewTitle": "Este editor bloquea la inserción automática. Copia y pega la traducción.",
+  "inputWriting.input.tooltipReadyUnfocused": "Traducción lista. Haz clic en Aplicar para insertar o copiar.",
+  "inputWriting.input.tooltipApply": "Aplicar",
   "inputWriting.input.tooltipCancel": "Cancelar",
   "inputWriting.input.tooltipRestore": "Restaurar",
   "inputWriting.input.tooltipRetry": "Reintentar",

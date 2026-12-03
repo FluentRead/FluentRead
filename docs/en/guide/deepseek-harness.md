@@ -16,6 +16,14 @@ Select any word or sentence on a webpage to translate, look up dictionary defini
 - **Save & share:** Click the top-right buttons to save to [Learning Center](/en/guide/vocabulary-book) or create a [Bilingual share card](/en/guide/share-cards).
 - **“Invalid key or permission”:** Click **Configure service** in the card, check credentials under **General → Service assignments → Selection translation → Configure connection**, then return and retry manually.
 
+## Selecting editable text
+
+Select text in a text input, textarea, rich-text editor or code editor and use your existing icon, direct translation, selection shortcut or context menu. Text controls translate only the selected substring. The card keeps its captured source after taking focus; editing that source discards stale results. Translation does not rewrite source content or editor attributes.
+
+Explicit selections may cross editing blocks and include text marked `translate="no"` or `notranslate`. Password fields, disabled controls, buttons, hidden document content and extension UI remain excluded. An active hidden textarea used by an editor can supply explicitly selected text. When a valid selection has no text rectangle, the icon uses the end of the same mouse selection gesture.
+
+The browser must expose a native text or text-control selection. Canvas-only text, closed components and child documents without an injected content script are not guaranteed to work.
+
 ## On-demand AI explanations
 
 Enable **AI explanations** in selection settings and choose a provider and model. Opening the card never calls AI automatically—choose an action when you want deeper insight:

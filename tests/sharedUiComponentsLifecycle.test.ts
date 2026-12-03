@@ -923,7 +923,7 @@ describe('shared UI actual client SFC lifecycle', () => {
   });
   it('renders service brands, builtin fallbacks, custom IDs and reactive tones as decoration', async () => {
     const mounted = await mount(ServiceIcon, {service: 'openai'});
-    const cases = [...Object.keys(brandPaths), 'azureOpenai', 'newapi', 'deepL', 'microsoft', 'freeTranslation', 'yandexFree', 'volcengineFree', 'youdaoFree', 'myMemory', 'google', 'deeplx', 'xiaoniu', 'youdao', 'transmart', 'chromeTranslator', 'localTranslation', 'azureTranslator', 'mistral', 'constructor', 'unknown', 'custom:test'];
+    const cases = [...Object.keys(brandPaths), 'azureOpenai', 'newapi', 'deepL', 'microsoft', 'freeTranslation', 'yandexFree', 'volcengineFree', 'youdaoFree', 'myMemory', 'google', 'deeplx', 'xiaoniu', 'youdao', 'transmart', 'chromeTranslator', 'localTranslation', 'rapidmlx', 'azureTranslator', 'mistral', 'constructor', 'unknown', 'custom:test'];
     for (const service of cases) {mounted.props.service = service;await settle();expect(mounted.root.querySelector('svg')).not.toBeNull();expect(mounted.root.querySelector('span')!.getAttribute('aria-hidden')).toBe('true');}
     mounted.props.label = 'Display label';mounted.props.size = 'small';await settle();expect(mounted.root.querySelector('span')!.getAttribute('title')).toBe('Display label');expect(mounted.root.querySelector('.service-brand-icon--small')).not.toBeNull();
   });

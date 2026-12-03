@@ -909,6 +909,11 @@ describe('actual service connection form fields',()=>{
       const next=clientField(h,'Ollama 服务地址').props['onUpdate:modelValue'] as (value:string)=>void;h.source.config.proxy={...h.source.config.proxy};await settle();next('https://obsolete.example.test/v1');expect(h.source.config.proxy.ollama).toBe('https://external.example.test/v1');
       await updateClientField(h,'Ollama 服务地址','http://localhost:11434/v1/chat/completions');expect(h.source.config.proxy.ollama).toBe('http://localhost:11434/v1/chat/completions');expect(h.source.config.proxy.deepseek).toBeUndefined();
     }finally{await h.finish()}
+    const rapid=await mountServiceClient('rapidmlx');try{
+      expect(clientField(rapid,'Rapid-MLX 服务地址').props.placeholder).toBe('http://127.0.0.1:8000/v1/chat/completions');
+      await updateClientField(rapid,'Rapid-MLX 服务地址','http://127.0.0.1:8012/v1/chat/completions');
+      expect(rapid.source.config.proxy.rapidmlx).toBe('http://127.0.0.1:8012/v1/chat/completions');
+    }finally{await rapid.finish()}
   })
   it('validates and commits MyMemory contact email only after valid widget changes',async()=>{
     const h=await mountServiceClient('myMemory');try{

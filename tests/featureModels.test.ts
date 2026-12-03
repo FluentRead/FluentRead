@@ -156,6 +156,7 @@ describe('core featureModels helpers & catalog ranking', () => {
         expect(supportsProviderModelCatalog(services.deepseek)).toBe(true);
         expect(supportsProviderModelCatalog(services.tongyi)).toBe(true);
         expect(supportsProviderModelCatalog(services.ollama)).toBe(true);
+        expect(supportsProviderModelCatalog(services.rapidmlx)).toBe(true);
         expect(supportsProviderModelCatalog('custom:gateway')).toBe(true);
 
         expect(supportsProviderModelCatalog('')).toBe(false);

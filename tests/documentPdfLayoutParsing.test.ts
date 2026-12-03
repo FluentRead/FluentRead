@@ -231,7 +231,8 @@ describe('real PDF structural parsing', () => {
         expect(segments).toContain('Table 1: unchanged measurements'); expect(segments).toContain('The prose after the table remains translatable.'); expect(segments).toContain('Figure 1: original diagram');
         const vector = parsed.binary.pages[2];
         expect(vector.preservedRegions?.find(region => region.kind === 'figure')).toMatchObject({x: 100, y: 192, width: 180, height: 100});
-        expect(vector.blocks.find(block => block.kind === 'figure-label')?.segmentIndex).toBe(-1);
+        // 矢量图内可读多词标注归类为可原位翻译的 figure-text，同时原矢量图形区域仍完整保留。
+        expect(vector.blocks.find(block => block.kind === 'figure-text')?.segmentIndex).toBeGreaterThanOrEqual(0);
         expect(vector.segmentIndexes.map(index => parsed.segments[index].source)).toContain('Figure 2: vector geometry is retained');
     });
     it('opens a valid math-only text layer for source reading without creating provider segments, and opens graphic-only scans with nothing to translate yet', async () => {

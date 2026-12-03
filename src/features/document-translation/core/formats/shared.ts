@@ -125,7 +125,9 @@ export interface PdfDocumentBlock {
     fontFamily: string;
     fontWeight: 400 | 600 | 700;
     textAlign: 'left' | 'center' | 'right';
-    kind?: 'text' | 'heading' | 'caption' | 'metadata' | 'formula' | 'table' | 'figure-label' | 'footer';
+    kind?: 'text' | 'heading' | 'caption' | 'metadata' | 'formula' | 'table' | 'figure-label' | 'figure-text' | 'footer';
+    /** 矢量图表内竖排坐标轴标题等旋转文字的绘制角度（度）；常规横排块省略该字段。 */
+    textAngle?: -90 | 90;
     column?: number;
     readingOrder?: number;
     preserveSource?: boolean;

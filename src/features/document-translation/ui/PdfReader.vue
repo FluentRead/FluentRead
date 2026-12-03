@@ -852,19 +852,24 @@ const overlayPages = computed(() => {
       };
       if (!translated) return entry;
       const singleLine = block.lineCount <= 1;
+      const vertical = block.textAngle === -90 || block.textAngle === 90;
       const width = block.width + (singleLine ? spaceRight : 0);
       const height = block.height + spaceBelow;
+      const fitWidth = vertical ? Math.max(height, block.fontSize * 6) : width;
+      const fitHeight = vertical ? Math.max(width, block.fontSize * 1.1) : height;
+      const minBase = block.kind === 'figure-text' ? 3.2 : block.kind === 'table' || block.fontSize <= 8.5 ? 3.8 : 5;
+      const minRatio = block.kind === 'figure-text' ? 0.55 : 0.45;
       const serif = textFont.value === 'auto' ? /serif|roman|times|song|ming/iu.test(block.fontFamily) && !/sans/iu.test(block.fontFamily) : textFont.value === 'serif';
       const family = serif ? SERIF_FAMILY : SANS_FAMILY;
       let cached = fitCache.get(geometry);
       if (!cached || cached.text !== value || cached.style !== styleKey) {
         const measure = measureText(family);
         const fit = fitPdfBlockText({
-          text: value, width: width * 0.985, height, fontSize: block.fontSize * textScale.value, lineHeight: (singleLine ? block.fontSize : block.lineHeight) * textScale.value,
-          minFontSize: Math.max(6, block.fontSize * 0.5), weight: block.fontWeight,
+          text: value, width: fitWidth * 0.985, height: fitHeight, fontSize: block.fontSize * textScale.value, lineHeight: (singleLine ? block.fontSize : block.lineHeight) * textScale.value,
+          minFontSize: Math.max(minBase, block.fontSize * minRatio), weight: block.fontWeight, minScaleX: 0.84,
         }, measure);
         // 提前折断的短行和段落末行保留自然字距；把测量结果和断行一起复用。
-        const justify = !singleLine && block.textAlign === 'left' && block.kind !== 'heading';
+        const justify = !singleLine && !vertical && block.textAlign === 'left' && block.kind !== 'heading';
         const fittedLines = fit.lines.map((text, at) => ({text, justified: justify && at < fit.lines.length - 1 && Boolean(fit.lines[at + 1]) && measure(text, fit.fontSize, block.fontWeight) >= width * 0.88}));
         cached = {text: value, style: styleKey, fit, lines: fittedLines};
         fitCache.set(geometry, cached);
@@ -873,7 +878,23 @@ const overlayPages = computed(() => {
       entry.lines = cached.lines;
       entry.overflow = fit.overflow;
       entry.boxStyle = {...entry.boxStyle, width: px(width), height: px(height), '--pdf-block-background': '#fff'};
-      entry.textStyle = {fontSize: px(fit.fontSize), lineHeight: px(fit.lineHeight), fontWeight: String(block.fontWeight), textAlign: block.textAlign, color: '#111827', fontFamily: family};
+      entry.textStyle = {
+        fontSize: px(fit.fontSize),
+        lineHeight: px(fit.lineHeight),
+        fontWeight: String(block.fontWeight),
+        textAlign: vertical ? 'center' : block.textAlign,
+        color: '#111827',
+        fontFamily: family,
+        ...(vertical ? {
+          position: 'absolute',
+          left: '50%',
+          top: '50%',
+          width: px(fitWidth),
+          transform: `translate(-50%, -50%) rotate(${block.textAngle}deg)${fit.scaleX ? ` scaleX(${fit.scaleX})` : ''}`,
+          transformOrigin: 'center center',
+          whiteSpace: 'nowrap',
+        } : fit.scaleX ? {transform: `scaleX(${fit.scaleX})`, transformOrigin: 'left top', width: `${(100 / fit.scaleX).toFixed(2)}%`} : {}),
+      };
       entry.eraseStyles = lines.flatMap(line => {
         // 擦除范围留在单元格或图文卡片内部，与导出画布一致。
         const boundary = block.cellBounds ?? block.panelBounds;

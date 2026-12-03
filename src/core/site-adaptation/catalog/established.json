@@ -298,8 +298,7 @@
     "exclude": [
       "[class*=\"PullsListItem-module__description__\"]",
       "main [data-listview-component=\"items-list\"] > li:has([data-testid=\"listitem-title-link\"]) [data-testid=\"timestamp-container\"]:not(.markdown-body):not(.markdown-body *):not([data-testid=\"listitem-title-link\"] *):not(:has([data-testid=\"listitem-title-link\"]))",
-      "dialog",
-      "[role=\"dialog\"]",
+      ":is(dialog,[role=\"dialog\"])[aria-label=\"Quick search\" i]",
       "[data-testid=\"search-modal\"]",
       "[data-target=\"query-builder.queryBuilder\"]",
       "[data-target=\"qbsearch-input.queryBuilder\"]",
@@ -343,8 +342,6 @@
       "main a[data-testid=\"issue-body-header-author\"][data-hovercard-type=\"user\"][href]:not(.markdown-body):not(.markdown-body *)",
       "main [data-testid=\"comment-header\"]:not(.markdown-body):not(.markdown-body *):not(:has(.markdown-body))",
       "main #issue-timeline a[data-testid=\"actor-link\"][href]:not(.markdown-body):not(.markdown-body *)",
-      "dialog",
-      "[role=\"dialog\"]",
       "form[role=\"search\"]",
       "[aria-live]",
       "[role=\"status\"]",

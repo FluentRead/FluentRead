@@ -1,4 +1,5 @@
 import {parseHTML} from 'linkedom';
+import * as translationText from '@/src/core/translation/text';
 import {describe, expect, it, vi} from 'vitest';
 
 import {
@@ -18,6 +19,27 @@ import {
 } from '@/src/core/translation/text';
 
 describe('translation snapshot mapping performance', () => {
+    it('百万字符可读正文只裁剪首尾空白，不运行扫描全文的槽位正则', () => {
+        const {document} = parseHTML('<html><body><p></p></body></html>');
+        const owner = document.querySelector('p')!;
+        const source = 'A readable long paragraph. '.repeat(40000).trimEnd();
+        const value = '\u00a0\t' + source + '\n\ufeff';
+        owner.textContent = value;
+        const match = String.prototype.match;
+        let fullScans = 0;
+        const identifiers = vi.spyOn(translationText, 'isIdentifierLikeText');
+        const spy = vi.spyOn(String.prototype, 'match').mockImplementation(function (this: string, pattern) {
+            if (String(this) === value && pattern instanceof RegExp && pattern.source === '^(\\s*)([\\s\\S]*?\\S)(\\s*)$') fullScans += 1;
+            return match.call(String(this), pattern as RegExp);
+        });
+        try {
+            expect(collectLiveTranslationTextSlots(owner as HTMLElement)[0]).toMatchObject({prefix: '\u00a0\t', source, suffix: '\n\ufeff'});
+            expect(createTranslationSourceSnapshot(owner as HTMLElement).slots[0]).toMatchObject({prefix: '\u00a0\t', source, suffix: '\n\ufeff'});
+            expect(fullScans).toBe(0);
+            expect(identifiers).not.toHaveBeenCalled();
+        } finally { spy.mockRestore(); identifiers.mockRestore(); }
+    });
+
     it('大段纯空白不运行可能反复回溯的文本槽正则，可读文本仍保留精确空白', () => {
         const {document} = parseHTML('<html><body><div id="root"></div></body></html>');
         const root = document.querySelector('#root')! as HTMLElement;

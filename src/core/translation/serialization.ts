@@ -2,11 +2,11 @@
  * @file src/core/translation/serialization.ts
  *
  * 文件职责：把候选 DOM 安全序列化为可翻译文本槽，并在异步请求后依据源快照恢复到仍然匹配的真实节点。
- * 主要内容：定义 TranslationTextSlot、TranslationSourceSnapshot 与样式覆盖规则，重导出独立的纯文本槽协议，负责活节点收集（排除候选内的独立 tooltip）、译文写入克隆、可无损拍平骨架的整段原文重建、整块译文纯文本降级与仅译文模式下的中性锚槽分配、隐藏/编辑/宿主 metadata 省略、链接实际颜色与可见公式骨架保全、译文产物过滤，以及支持同批样式/几何读数复用，识别 line-clamp 与溢出截断并提供临时解除截断的样式覆盖规则。 可核对的公开符号包括 TranslationTextSlot、TranslationSourceSnapshot、SerializedTranslationSlots、TranslationStyleOverride、translationTruncationStyleOverrides、serializeTranslationSlots、parseTranslationSlots、createTranslationSourceSnapshot、buildWholeBlockTranslationSource、buildSingleTranslationSlots。
+ * 主要内容：定义 TranslationTextSlot、TranslationSourceSnapshot 与样式覆盖规则，重导出独立的纯文本槽协议，负责以原生首尾裁剪保留精确空白的活节点收集（排除候选内的独立 tooltip）、译文写入克隆、可无损拍平骨架的整段原文重建、整块译文纯文本降级与仅译文模式下的中性锚槽分配、隐藏/编辑/宿主 metadata 省略、链接实际颜色与可见公式骨架保全、译文产物过滤，以及支持同批样式/几何读数复用，识别 line-clamp 与溢出截断并提供临时解除截断的样式覆盖规则。 可核对的公开符号包括 TranslationTextSlot、TranslationSourceSnapshot、SerializedTranslationSlots、TranslationStyleOverride、translationTruncationStyleOverrides、serializeTranslationSlots、parseTranslationSlots、createTranslationSourceSnapshot、buildWholeBlockTranslationSource、buildSingleTranslationSlots。
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 
-import {createTranslationTextProtectionCache, isIdentifierLikeText, isTranslationTextNodeProtected, normalizeTranslationText} from './text';
+import {createTranslationTextProtectionCache, isIdentifierLikeText, isTranslationTextNodeProtected, normalizeTranslationText, readTranslationTextNode} from './text';
 import {unwrapWrappedParagraphs} from './wrappedParagraphs';
 import type {TranslationTextProtectionCache} from './text';
 import type {TranslationLayoutMeasurements, TranslationLayoutStyle} from './layoutMeasurements';
@@ -145,11 +145,11 @@ function translationTextSlotParts(
     protectionOptions: TranslationTextProtectionOptions | undefined,
     protectionCache: TranslationTextProtectionCache,
 ): TranslationTextSlotParts | null {
-    const value = node.nodeValue ?? '';
-    // 纯空白会让槽位正则反复回溯；短文本沿用原路径，长文本先用同一 Unicode 空白规则快速排除。
-    if (value.length >= 64 && !/\S/u.test(value)) return null;
-    const match = value.match(/^(\s*)([\s\S]*?\S)(\s*)$/u);
-    if (!match || isTranslationTextNodeProtected(
+    const value = readTranslationTextNode(node, protectionOptions);
+    // trim 与原有 \s 使用同一空白集合，只读取首尾，避免为百万字符正文逐字正则回溯。
+    const leadingTrimmed = value.trimStart();
+    const source = leadingTrimmed.trimEnd();
+    if (!source || isTranslationTextNodeProtected(
         node,
         shouldStayOriginal,
         ignoredExtensionElement,
@@ -158,8 +158,9 @@ function translationTextSlotParts(
     )) return null;
     // 纯网址、域名及其他链接标识符只作为可见骨架保留。把它们逐槽发送给
     // 翻译服务既浪费请求，也会把正常的原样返回误判成翻译失败。
-    if (isIdentifierLikeText(match[2]) && node.parentElement?.closest('a[href]')) return null;
-    return {prefix: match[1], source: match[2], suffix: match[3]};
+    // 标识符保护仅针对链接，普通正文不必额外规范化整段文本。
+    if (node.parentElement?.closest('a[href]') && isIdentifierLikeText(source)) return null;
+    return {prefix: value.slice(0, value.length - leadingTrimmed.length), source, suffix: leadingTrimmed.slice(source.length)};
 }
 
 function collectSlots(

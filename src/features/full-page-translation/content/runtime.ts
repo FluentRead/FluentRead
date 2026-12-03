@@ -136,10 +136,10 @@ import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {createHoverRemountDispatch} from './hoverRemountDispatch';
 import {personalCorrectionIsCurrent, registerPersonalCorrectionResult} from './personalCorrections';
 import {getSiteAdapterAttributeFilter} from '@/src/core/site-adaptation/compiler';
-import {isElementNode, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, createTranslationMutationObserverOptions, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
+import {createScopeRevalidationRegistry, isElementNode, isNoopMutationRecord, asHTMLElement, mutationTargetElement, isConnectedMutationRoot, createMutationRescanSelector, createTranslationAttributeMutationFilter, createTranslationMutationObserverOptions, mutationRootContains as nodeContains, collapseMutationRescanRoot as broadRescanRoot} from './mutationObservation';
 import {isWithinTranslationModal, mayChangeTranslationModal} from './modalPriority';
 import {refreshModalSession} from './modalSession';
-import {createAttributeMutationBatch} from './attributeMutationBatch';
+import {createAttributeMutationBatch, createNonlocalAttributeRevalidation} from './attributeMutationBatch';
 import {prepareTranslationStyleRoot} from './styleRoots';
 import {createFullPageSessionState, type FullPageSession} from './fullPageSession';
 import {createFullPageDiagnosticTracker, scheduleFullPageProgressPublish as publishFullPageProgress} from './runtimeDiagnostics';
@@ -197,6 +197,19 @@ const hoverRemountDispatch = createHoverRemountDispatch({
     warn: error => console.warn('[FluentRead] hover translation failed:', error),
 });
 let fullPageSession: FullPageSession | null = null;
+const pendingScopeChecks = createScopeRevalidationRegistry<FullPageSession, HTMLElement>(session => ({
+    active: () => session.active && fullPageSession === session, now: () => performance.now(),
+    schedule: (run, delay) => window.setTimeout(run, delay), clear: timer => window.clearTimeout(timer),
+    withBatch: run => withCoreReadCache(getCurrentTranslationCore(session.scope), invalidateReadCache => {
+        const checks = createTranslationMutationStabilityChecks();
+        const reads = {...checks, invalidate: () => {invalidateReadCache();checks.invalidate();}};
+        run(createNonlocalAttributeRevalidation({readState: getTranslationState, sourceIsCurrent: reads.sourceIsCurrent,
+            restoreOutsideScope: target => restoreStatefulTargetOutsideScope(session, target, reads),
+            refreshSkeleton: (target, state) => withFullPageViewportAnchor(() =>
+                (reads.invalidate(), refreshBilingualTranslationSkeleton(target, state)), [target]),
+            restart: target => {reads.invalidate();restartStatefulTarget(session, target);}}));
+    }),
+}));
 const diagnosticTracker = createFullPageDiagnosticTracker();
 const isCurrentFullPageSession = (session: FullPageSession): boolean => fullPageSession === session;
 let hoverBilingualRemountCapitulations = createBilingualRemountCapitulationRegistry();
@@ -1521,16 +1534,12 @@ function restoreStatefulTargetOutsideScope(session: FullPageSession, target: HTM
     return true;
 }
 
-function createFullPageMutationObserver(
-    getSession: () => FullPageSession,
-): MutationObserver {
-    return new MutationObserver((mutations) => processFullPageMutations(getSession(), mutations));
-}
-
 function processFullPageMutations(session: FullPageSession, mutations: readonly MutationRecord[]): void {
     if (!session.active || fullPageSession !== session) return;
     const core = getCurrentTranslationCore(session.scope);
     const siteAttributes = getSiteAdapterAttributeFilter(core.adapters);
+    // :has 等关系选择器需要广域复验，但菜单展开/焦点属性不因此成为规则依赖。
+    const siteDependencies = getSiteAdapterAttributeFilter(core.adapters, [], true);
     // materialize 较宽行内段时，每个被移动来源节点都可能排入一条 childList 记录。
     // 精确快照在本次回调内稳定，因此每个 loading generation 只校验一次，
     // 避免进行 O(records) 次克隆。
@@ -1556,6 +1565,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
         },
         rescan: root => enqueueFullPageRescan(session, root),
         schedule: (target, boundary) => scheduleStatefulAttributeReevaluation(session, target, boundary),
+        deferNonlocal: targets => {reads.invalidate();pendingScopeChecks.enqueue(session, targets);},
         isActive: () => session.active && fullPageSession === session,
         hasTargetsOnlyAdapter: core.adapters.some(adapter => adapter.genericCandidatePolicy === 'targets-only'),
     });
@@ -1571,6 +1581,7 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
     const siteChildListRoots = siteChildListAdapters.length ? new WeakSet<Element>() : null;
     const adapterScopeRoots = new Set<Element>();
     for (const mutation of mutations) {
+        if (isNoopMutationRecord(mutation)) continue;
         if (isOwnTranslationMutation(mutation, loadingSyntheticChecks)) continue;
         const mutationElement = mutationTargetElement(mutation.target);
         if (mutation.type === 'attributes' && mutationElement && mutation.attributeName &&
@@ -1582,9 +1593,9 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
         }
         if (mayChangeTranslationModal(mutation, session.modal)) session.modalDirty = true;
         const siteAttributeMutation = mutation.type === 'attributes' && mutation.attributeName !== null &&
-            (siteAttributes === null || siteAttributes.includes(mutation.attributeName));
+            (siteDependencies === null || siteDependencies.includes(mutation.attributeName));
         const controlAttributeMutation = mutation.type === 'attributes' &&
-            (mutation.attributeName === 'value' || mutation.attributeName === 'type' || mutation.attributeName === 'name');
+            (mutation.attributeName === 'value' || mutation.attributeName === 'placeholder' || mutation.attributeName === 'type' || mutation.attributeName === 'name');
         // 默认新增观察的三个属性只影响 input；站点显式声明的依赖仍按其规则处理。
         if (controlAttributeMutation && mutationElement?.localName !== 'input' && !siteAttributeMutation) continue;
         if (!siteAttributeMutation && mutation.type === 'attributes' && (mutation.attributeName === 'aria-modal' ||
@@ -1689,8 +1700,11 @@ function processFullPageMutations(session: FullPageSession, mutations: readonly 
             attributeBatch.process(affectedRoot, mutationElement, mutation.target, mutation.attributeName, siteAttributeMutation);
         }
     }
-    for (const root of adapterScopeRoots.has(document.documentElement) ? [document.documentElement] : adapterScopeRoots) {
-        for (const target of resolveStatefulMutationTargets(session, root)) restoreStatefulTargetOutsideScope(session, target, reads);
+    if (adapterScopeRoots.size) {
+        // 首片也可能写入来源 DOM，不能继续复用本次 observer 的旧快照。
+        reads.invalidate();
+        const roots = adapterScopeRoots.has(document.documentElement) ? [document.documentElement] : [...adapterScopeRoots];
+        pendingScopeChecks.enqueue(session, roots.flatMap(root => resolveStatefulMutationTargets(session, root)));
     }
     refreshFullPageModal(session);
     attributeBatch.flush();
@@ -1728,7 +1742,7 @@ function createFullPageSession(
         rootMargin: `${FULL_PAGE_PREFETCH_MARGIN_PX}px 0px`,
         threshold: 0.01,
     });
-    const mutationObserver = createFullPageMutationObserver(() => session);
+    const mutationObserver = new MutationObserver(mutations => processFullPageMutations(session, mutations));
     const scrollController = createFullPageScrollController({
         isActive: () => session.active && fullPageSession === session,
         onIdle: (targets) => {
@@ -1749,7 +1763,7 @@ function createFullPageSession(
         progressSessionId, observer, mutationObserver, scrollController,
         createAbortError, clearTimeout: timer => window.clearTimeout(timer),
         clearModalPresentation: () => syncModalTranslationHint(null, 'none', false),
-        releaseSourceStability: current => translationSourceStability.dispose(current),
+        releaseSourceStability: current => {pendingScopeChecks.cancel(current);translationSourceStability.dispose(current);},
         finishProgress: finishFullPageTranslationProgress,
     });
     session.unsubscribeOutcomeChanges = bindFullPageOutcomeRecovery(session,

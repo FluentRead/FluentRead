@@ -180,7 +180,8 @@ const artifactBytes = Buffer.byteLength(source);
 // 修复 #1521（仅译文纯行内强调段落整块送翻与中性锚槽分配、仅译文行内代码整句试探，以及 B站/通用 AI 占位符与文档行内标签提示词约束；文档 <gN> 提示已在油猴构建期裁剪，无新增依赖）基于 origin/main 8c987e18f 实测 2,342,784 字节，相对基线 2,340,237 字节净增 2,547 字节（0.1088%）；按既有 1 KB 步长最小增加 2 KB 至 2,343,100，余 316 字节；保留全部协议、资源、排除项和 VM 断言。
 // 按功能独立选模型与已发现模型列表配置底座（#1525：config.featureModels / discoveredModels 规范化与悬停、划词、视频字幕、输入框等运行时按功能解析模型；扩展专属目录抓取 modelCatalog.ts 与 featureModels.* 词条已在油猴构建期完全裁剪，无新增依赖）合入最新 origin/main 5524af866 后实测 2,347,816 字节，相对基线 2,342,784 字节净增 5,032 字节（0.2148%）；按既有 1 KB 步长最小增加 5 KB 至 2,348,100，余 284 字节；保留全部协议、资源、排除项和 VM 断言。
 // 译文字体与原文字体对齐（#1442：新增 5 类宿主字体风格识别与目标书写体系字体栈对齐、跨 CJK 风格承接、配置项与实时切换刷新；扩展专属 settings.translationStyle.matchSourceFont*/pageFont* 词条已在油猴构建期裁剪，无新增依赖）基于 origin/main cbcae4f7e 实测 2,356,011 字节，相对基线 2,347,816 字节净增 8,195 字节（0.3490%）；按既有 1 KB 步长最小增加 8 KB 至 2,356,100，余 89 字节；保留全部协议、资源、排除项和 VM 断言。
-const MAX_USERSCRIPT_BYTES = 2_356_100;
+// 可编辑内容划词翻译（#1363：原生输入控件子串读取与冻结复核 selectionSource.ts、组合 DOM 显式选区跨宿主放行、隐藏文本代理指针锚点回退及来源编辑失效处理，无新增依赖）基于 origin/main 82a77e7e4 实测 2,357,852 字节，相对基线 2,356,011 字节净增 1,841 字节（0.0781%）；按既有 1 KB 步长最小增加 2 KB 至 2,358,100，余 248 字节；保留全部协议、资源、排除项和 VM 断言。
+const MAX_USERSCRIPT_BYTES = 2_358_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);

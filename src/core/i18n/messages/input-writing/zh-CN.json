@@ -21,6 +21,8 @@
   "inputWriting.input.tooltipCopied": "已复制译文",
   "inputWriting.input.tooltipCopyFailed": "复制失败，请手动复制",
   "inputWriting.input.tooltipPreviewTitle": "当前编辑器限制自动写入，请复制译文粘贴",
+  "inputWriting.input.tooltipReadyUnfocused": "译文已就绪，点击应用写入或复制",
+  "inputWriting.input.tooltipApply": "应用",
   "inputWriting.input.tooltipCancel": "取消",
   "inputWriting.input.tooltipRestore": "恢复原文",
   "inputWriting.input.tooltipRetry": "重试",

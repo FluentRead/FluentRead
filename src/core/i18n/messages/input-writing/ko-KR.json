@@ -21,6 +21,8 @@
   "inputWriting.input.tooltipCopied": "번역 복사됨",
   "inputWriting.input.tooltipCopyFailed": "복사에 실패했습니다. 직접 복사해 주세요.",
   "inputWriting.input.tooltipPreviewTitle": "이 편집기는 자동 입력을 제한합니다. 번역을 복사해 붙여넣으세요.",
+  "inputWriting.input.tooltipReadyUnfocused": "번역이 완료되었습니다. 적용하여 입력하거나 복사하세요.",
+  "inputWriting.input.tooltipApply": "적용",
   "inputWriting.input.tooltipCancel": "취소",
   "inputWriting.input.tooltipRestore": "원문 복원",
   "inputWriting.input.tooltipRetry": "다시 시도",

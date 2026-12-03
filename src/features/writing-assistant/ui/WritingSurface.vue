@@ -1,7 +1,7 @@
 <!--
  * @file src/features/writing-assistant/ui/WritingSurface.vue
  * 文件职责：在隔离层中为一等写作网站注入轻量单按钮入口，并承接全网页快捷键按需呼出的写作会话。
- * 主要内容：每个编辑区仅注入一枚轻量触发按钮（聊天类紧凑站点自动切换为纯图标，GitHub 自动匹配 Primer 圆角与 32px 高度融入原生按钮行，展开态与深浅色焦点环清晰区分并遵循减少动态效果），注册面板控制器以支持再次点击入口或重复快捷键收起并在通用网页收起时释放按需宿主；支持根据宿主背景亮度与系统主题响应式同步深浅色，分离 DOM 读写阶段且每轮仅查询一次锚点，在 document.body 上节流监听 childList 与结构可见性/可用性属性（含 disabled/aria-disabled）并在非一等站点收起时暂停观察；同时监听 DOMContentLoaded、load、pageshow 与 GitHub Turbo 渲染事件并配备有界首屏水合补扫，确保页面刷新与 SPA 切换后入口第一时间出现；当用户选中局部文本时将草稿限定为选区并将完整正文纳入上下文，通过 hasRichMediaContent 与 applyWritingDraftAsync 支持异步托管富文本粘贴与安全回退，关闭或写入时恢复焦点与选区。
+ * 主要内容：每个编辑区仅注入一枚轻量触发按钮（聊天类紧凑站点自动切换为纯图标，GitHub 自动匹配 Primer 圆角与 32px 高度融入原生按钮行，展开态与深浅色焦点环清晰区分并遵循减少动态效果），注册面板控制器以支持再次点击入口或重复快捷键临时收起且在生成中不中断后台流式请求（通用网页在生成中及后台完稿待查看期间延后释放按需宿主，主动关闭/离开页面/切路由时才停止生成并卸载）；支持根据宿主背景亮度与系统主题响应式同步深浅色，分离 DOM 读写阶段且每轮仅查询一次锚点，在 document.body 上节流监听 childList 与结构可见性/可用性属性（含 disabled/aria-disabled）并在非一等站点收起时暂停观察；同时监听 DOMContentLoaded、load、pageshow 与 GitHub Turbo 渲染事件并配备有界首屏水合补扫，确保页面刷新与 SPA 切换后入口第一时间出现；当用户选中局部文本时将草稿限定为选区并将完整正文纳入上下文，通过 hasRichMediaContent 与 applyWritingDraftAsync 支持异步托管富文本粘贴与安全回退，关闭或写入时恢复焦点与选区。
  * 模块边界：只拥有网页 DOM、编辑器快照与入口生命周期；配置持久化交由共享 store，不执行模型请求或自动发送操作。
  -->
 <template>
@@ -22,7 +22,8 @@
     :can-hide-on-site="canHideOnSite"
     :external-error="surfaceError"
     :apply-draft="snapshot ? fillDraft : undefined"
-    @close="close"
+    @close="close(true, true)"
+    @busy-change="onPanelBusyChange"
     @hide-on-site="hideOnSite"
   />
 </template>
@@ -97,10 +98,12 @@ const intent = ref<WritingIntent>('reply');
 const truncated = ref(false);
 const sessionKey = ref(0);
 const saving = ref(false);
+const panelBusy = ref(false);
 const surfaceError = ref('');
 const panel = shallowRef<InstanceType<typeof WritingPanel>>();
 const anchor = shallowRef<HTMLElement>();
 const snapshot = shallowRef<EditorSnapshot>();
+let genericKeepAlive = false;
 
 // 编辑区含链接/媒体/表格等富媒体节点时，保护原内容并默认仅提供安全追加模式。
 const richMediaProtected = computed(() => Boolean(snapshot.value && hasRichMediaContent(snapshot.value.element)));
@@ -191,15 +194,27 @@ function syncObservers() {
   docObserver!.observe(document.documentElement, {childList: true});
 }
 
-function close(restoreFocus = true) {
+function onPanelBusyChange(value: boolean) {
+  panelBusy.value = value;
+}
+
+function close(restoreFocus = true, stopGeneration = false) {
   const wasOpened = opened.value;
+  const hadBackgroundSession = panelBusy.value || genericKeepAlive;
   opened.value = false;
   surfaceError.value = '';
+  if (stopGeneration) {
+    panel.value?.stop?.();
+    panelBusy.value = false;
+    genericKeepAlive = false;
+  } else if (wasOpened && !isWritingPage(location.href) && panelBusy.value) {
+    genericKeepAlive = true;
+  }
   syncObservers();
   if (wasOpened && restoreFocus && snapshot.value?.element.isConnected) {
     restoreEditorSelection(snapshot.value);
   }
-  if (wasOpened && !isWritingPage(location.href)) {
+  if ((wasOpened || (stopGeneration && hadBackgroundSession)) && !isWritingPage(location.href) && !panelBusy.value && !genericKeepAlive) {
     notifyGenericWritingClosed(location.href);
   }
 }
@@ -239,7 +254,7 @@ async function hideOnSite() {
       message => browser.runtime.sendMessage(message),
     );
     writingEntrySaveFailure.value = false;
-    close(false);
+    close(false, true);
   } catch {
     writingEntrySaveFailure.value = true;
     if (!disposed) surfaceError.value = t('inputWriting.input.errorGeneric');
@@ -272,13 +287,13 @@ function scan() {
     currentUrl = location.href;
     clearRehydrate();
     rehydrateAttempt = 0;
-    close(false);
+    close(false, true);
     snapshot.value = undefined;
     sessionKey.value++;
   }
   if (!pageAllowed()) {
     clearRehydrate();
-    close(false);
+    close(false, true);
     snapshot.value = undefined;
     if (!saving.value) clearEntries();
     syncObservers();
@@ -288,7 +303,7 @@ function scan() {
     clearRehydrate();
     clearEntries();
     if (opened.value && (!snapshot.value?.element.isConnected || !isWritingEditor(snapshot.value.element, snapshot.value.site) || !visible(snapshot.value.element))) {
-      close(false);
+      close(false, true);
     }
     syncObservers();
     return;
@@ -333,7 +348,7 @@ function scan() {
     entry.host.remove();
     entries.delete(editor);
   }
-  if (activeEditorInvalid) close(false);
+  if (activeEditorInvalid) close(false, true);
 
   const label = t('inputWriting.writing.panelTitle');
   for (const {editor, action, dark: entryDark} of matched) {
@@ -461,6 +476,7 @@ function open(element: HTMLElement, fromShortcut = false, openMenuOnShow = false
     surfaceError.value = t('inputWriting.input.errorGeneric');
     writingEntrySaveFailure.value = false;
   }
+  genericKeepAlive = false;
   opened.value = true;
   syncObservers();
   if (openMenuOnShow) {
@@ -529,7 +545,7 @@ onMounted(() => {
 
   scan();
   registerWritingOpenHandler(element => open(element, true));
-  registerWritingPanelController({isOpen: () => opened.value, close});
+  registerWritingPanelController({isOpen: () => opened.value, isBusy: () => panelBusy.value || genericKeepAlive, close});
 
   document.addEventListener('focusin', schedule, {signal: abort.signal});
   document.addEventListener('pointerdown', event => {
@@ -554,7 +570,7 @@ onMounted(() => {
   window.addEventListener('resize', schedule, {signal: abort.signal});
   window.visualViewport?.addEventListener('resize', schedule, {signal: abort.signal});
   window.addEventListener('hashchange', onNavigationReady, {signal: abort.signal});
-  window.addEventListener('pagehide', () => { close(false); }, {signal: abort.signal});
+  window.addEventListener('pagehide', () => { close(false, true); }, {signal: abort.signal});
 });
 
 onBeforeUnmount(() => {

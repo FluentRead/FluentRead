@@ -47,6 +47,8 @@ const ports = vi.hoisted(() => ({
     releaseGeneric: vi.fn(),
     panelProps: null as Record<string, any> | null,
     openHeaderMenu: vi.fn(),
+    stopPanel: vi.fn(),
+    emitPanel: null as null | ((event: string, ...args: any[]) => void),
 }));
 
 vi.mock('webextension-polyfill', () => ({default: {runtime: {getURL: (path: string) => `chrome-extension://test${path}`, sendMessage: ports.send}}}));
@@ -79,9 +81,10 @@ vi.mock('@/src/features/writing-assistant/ui/WritingPanel.vue', async () => {
                 'sessionKey', 'plainTextOutput', 'site', 'hasSelection', 'richMediaProtected', 'truncated',
                 'dark', 'canHideOnSite', 'externalError', 'applyDraft',
             ],
-            emits: ['close', 'hideOnSite'],
-            setup(props, {expose}) {
-                expose({openHeaderMenu: ports.openHeaderMenu});
+            emits: ['close', 'hideOnSite', 'busyChange'],
+            setup(props, {expose, emit}) {
+                ports.emitPanel = emit as any;
+                expose({openHeaderMenu: ports.openHeaderMenu, stop: ports.stopPanel});
                 return () => {
                     ports.panelProps = {...props};
                     return h('section', {'data-writing-panel-fixture': ''}, [h('button', 'Panel action')]);
@@ -94,7 +97,7 @@ vi.mock('@/src/features/writing-assistant/ui/WritingPanel.vue', async () => {
 import {createApp, nextTick, type App} from 'vue';
 import WritingSurface from '@/src/features/writing-assistant/ui/WritingSurface.vue';
 import {dismissWritingForVisit, restoreWritingForVisit, writingEntrySaveFailure} from '@/src/features/writing-assistant/entrySession';
-import {hasWritingPanelController, isWritingPanelOpen, registerGenericWritingReleaser, requestOpenWritingForEditor} from '@/src/features/writing-assistant/shortcutRuntime';
+import {hasWritingPanelController, isWritingPanelBusy, isWritingPanelOpen, registerGenericWritingReleaser, requestOpenWritingForEditor} from '@/src/features/writing-assistant/shortcutRuntime';
 
 let app: App | undefined;
 const markup = '<main><form><textarea name="comment[body]">Draft</textarea><button type="submit">Comment</button></form></main>';
@@ -118,6 +121,8 @@ beforeEach(() => {
     ports.releaseGeneric.mockReset();
     registerGenericWritingReleaser(ports.releaseGeneric);
     ports.openHeaderMenu.mockReset();
+    ports.stopPanel.mockReset();
+    ports.emitPanel = null;
     ports.panelProps = null;
     restoreWritingForVisit();
     mediaState.mql.matches = false;
@@ -782,5 +787,66 @@ describe('写作入口真实组件生命周期', () => {
         expect(ports.panelProps?.site).toBe('x');
         expect(state.context).toContain('Shipping v2 today!');
         expect(entries()).toHaveLength(0);
+    });
+
+    it('keeps background generation alive when temporarily collapsing via outside click on both first-class and generic pages, and stops on explicit close or pagehide', async () => {
+        // First-class site: outside pointerdown collapses without calling panel.stop()
+        const state = mount();
+        const trigger = entries()[0].shadowRoot!.querySelector<HTMLButtonElement>('button')!;
+        trigger.click();
+        await settle();
+        ports.emitPanel!('busyChange', true);
+        await settle();
+        expect(isWritingPanelBusy()).toBe(true);
+
+        const outside = dom.document.createElement('button');
+        dom.document.body.append(outside);
+        const pointerEvent = new dom.window.Event('pointerdown', {bubbles: true, cancelable: true});
+        Object.defineProperty(pointerEvent, 'composedPath', {value: () => [outside, dom.document.body, dom.document]});
+        dom.document.dispatchEvent(pointerEvent);
+        await settle();
+        expect(state.opened).toBe(false);
+        expect(ports.stopPanel).not.toHaveBeenCalled();
+        expect(isWritingPanelBusy()).toBe(true);
+
+        // Explicit @close from panel header stops generation
+        trigger.click();
+        await settle();
+        ports.emitPanel!('close');
+        await settle();
+        expect(state.opened).toBe(false);
+        expect(ports.stopPanel).toHaveBeenCalledOnce();
+        expect(isWritingPanelBusy()).toBe(false);
+
+        // Generic site: collapsing while busy defers generic host release and preserves completed draft until reopened or terminal close
+        location.href = 'https://example.com/blog';
+        dom.document.body.innerHTML = '<article><textarea id="generic-ed">Hello world</textarea></article>';
+        state.scan();
+        ports.releaseGeneric.mockClear();
+        ports.stopPanel.mockClear();
+        const genericEd = dom.document.getElementById('generic-ed') as HTMLTextAreaElement;
+        requestOpenWritingForEditor(genericEd);
+        await settle();
+        ports.emitPanel!('busyChange', true);
+        await settle();
+        state.close(false);
+        await settle();
+        expect(state.opened).toBe(false);
+        expect(ports.stopPanel).not.toHaveBeenCalled();
+        expect(ports.releaseGeneric).not.toHaveBeenCalled();
+        expect(isWritingPanelBusy()).toBe(true);
+
+        // Generation completes while collapsed -> host still kept alive so shortcut reopen shows the completed draft
+        ports.emitPanel!('busyChange', false);
+        await settle();
+        expect(isWritingPanelBusy()).toBe(true);
+        expect(ports.releaseGeneric).not.toHaveBeenCalled();
+
+        // Terminal pagehide while collapsed with background session stops and releases generic host
+        dom.window.dispatchEvent(new dom.window.Event('pagehide'));
+        await settle();
+        expect(ports.stopPanel).toHaveBeenCalledOnce();
+        expect(ports.releaseGeneric).toHaveBeenCalledWith('https://example.com/blog');
+        expect(isWritingPanelBusy()).toBe(false);
     });
 });

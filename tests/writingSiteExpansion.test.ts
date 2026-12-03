@@ -317,6 +317,84 @@ describe('First-class writing site expansion (12 platforms)', () => {
         expect(context).toContain('Please review PR #42 before standup.');
     });
 
+    it('resolves independent anchors for both primary and secondary composers on Slack and multi-pane collaboration pages', () => {
+        // Slack real split-pane DOM: editor inside .c-texty_input_unstyled__container, send button in sibling footer inside .c-wysiwyg_container,
+        // and also fallback when editor & footer sit directly under .p-workspace__primary_view without <main>.
+        const slackSplit = page(`<div class="p-client_workspace">
+            <div class="p-workspace__primary_view">
+                <div data-qa="channel_name">#general</div>
+                <div data-qa="message-text">Main channel message.</div>
+                <div class="p-message_pane_input">
+                    <div class="c-wysiwyg_container">
+                        <div class="c-texty_input_unstyled__container" data-qa="message_input">
+                            <div class="ql-editor" contenteditable="true" role="textbox"></div>
+                        </div>
+                        <div class="c-wysiwyg_container__footer">
+                            <button data-qa="texty_send_button">Send main</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="p-workspace__secondary_view">
+                <div data-qa="message-text">Thread reply context.</div>
+                <div class="p-threads_flexpane__input">
+                    <div class="c-texty_input_unstyled__container" data-qa="message_input">
+                        <div class="ql-editor" contenteditable="true" role="textbox"></div>
+                    </div>
+                    <div class="c-wysiwyg_container__footer">
+                        <button data-qa="texty_send_button">Send thread</button>
+                    </div>
+                </div>
+            </div>
+        </div>`).doc;
+        const slackEditors = findReplyEditors(slackSplit, 'slack');
+        expect(slackEditors).toHaveLength(2);
+        expect(findReplyActionAnchor(slackEditors[0], 'slack')?.textContent).toBe('Send main');
+        expect(findReplyActionAnchor(slackEditors[1], 'slack')?.textContent).toBe('Send thread');
+        expect(collectReplyContext(slackSplit, 'slack', slackEditors[0])).toContain('Main channel message.');
+        expect(collectReplyContext(slackSplit, 'slack', slackEditors[0])).not.toContain('Thread reply context.');
+
+        // Slack primary view without .c-wysiwyg_container or <main> (even with sidebar open)
+        const slackPrimaryDirect = page(`<div class="p-workspace-layout">
+            <div class="p-workspace__primary_view">
+                <div class="c-texty_input_unstyled__container" data-qa="message_input">
+                    <div class="ql-editor" contenteditable="true" role="textbox"></div>
+                </div>
+                <div class="toolbar"><button data-qa="texty_send_button">Send primary</button></div>
+            </div>
+            <div class="p-workspace__secondary_view">
+                <div class="c-texty_input_unstyled__container" data-qa="message_input">
+                    <div class="ql-editor" contenteditable="true" role="textbox"></div>
+                </div>
+                <div class="toolbar"><button data-qa="texty_send_button">Send sidebar</button></div>
+            </div>
+        </div>`).doc;
+        const slackDirectEditors = findReplyEditors(slackPrimaryDirect, 'slack');
+        expect(slackDirectEditors).toHaveLength(2);
+        expect(findReplyActionAnchor(slackDirectEditors[0], 'slack')?.textContent).toBe('Send primary');
+        expect(findReplyActionAnchor(slackDirectEditors[1], 'slack')?.textContent).toBe('Send sidebar');
+
+        // Discord / Telegram / Feishu split-pane main + sidebar composers
+        const feishuSplit = page(`<main>
+            <div class="chat-window-main">
+                <div class="chat-input-wrapper">
+                    <div class="lark-editor"><div data-slate-editor="true" contenteditable="true"></div></div>
+                    <button data-testid="send-button">发送主消息</button>
+                </div>
+            </div>
+            <div class="thread-panel">
+                <div class="chat-input-wrapper">
+                    <div class="lark-editor"><div data-slate-editor="true" contenteditable="true"></div></div>
+                    <button data-testid="send-button">发送话题回复</button>
+                </div>
+            </div>
+        </main>`).doc;
+        const feishuEditors = findReplyEditors(feishuSplit, 'feishu');
+        expect(feishuEditors).toHaveLength(2);
+        expect(findReplyActionAnchor(feishuEditors[0], 'feishu')?.textContent).toBe('发送主消息');
+        expect(findReplyActionAnchor(feishuEditors[1], 'feishu')?.textContent).toBe('发送话题回复');
+    });
+
     it('supports Discord Slate composer without anchoring inside Nitro/GIF/Emoji icon bar buttons', () => {
         const {doc} = page(`<main>
             <h1>#general</h1>

@@ -4,7 +4,7 @@
  * 文件职责：对一段待翻译文本给出与目标语言无关的语言识别结论，是全文、悬浮、标题、划词和共享翻译客户端同目标跳过判断的统一纯文本证据来源。
  * 主要内容：规范空白后生成技术标识符遮蔽副本并按文字切词；纯非 Latin 文本与纯 Latin 文本走零冗余快路径，单次计算中文汉字归属与按句切分，避免重复切词与重复正则；通过统一内嵌 Latin 分类器以整块体量加同句附着识别多行帖文、标题、非引号成对包装、表情邻接、顿号/斜杠枚举、标签/股票代码、产品变体后缀、单全大写缩写、双词全大写硬件名及已确认中日韩正文中的一至二词小写术语，同时优先保护外语句子、功能词、引文与元语言提示；中日韩使用假名/谚文/汉字规则并检查中文反证；统计文字直接复用既有切词偏移与快速功能词领先检查完成逐句异语反证；结果以规范文本为键做有界 LRU 缓存并保留最近一次精确命中快路径。
  * 模块边界：本文件属于 core 纯算法，不比较目标语言、不读取配置或页面 lang、不修改原文与 DOM；配置语言匹配和各功能入口语义由 detect.ts 负责。
- * 判断限制：外语角色与元语言反证在有界同子句内生效；未覆盖角色标记的非中日韩文字保留多词普通 TitleCase 保守策略；不含同句本族正文附着的独立外语行和引文一律保留翻译。
+ * 判断限制：短中文标题依赖双侧汉字，中文中的并列工具名和括号术语依赖对应的并列或互注结构；外语角色与元语言反证在有界同子句内生效；未覆盖角色标记的非中日韩文字保留多词普通 TitleCase 保守策略；不含同句本族正文附着的独立外语行和引文一律保留翻译。
  */
 
 import {classifyChineseHan, hasSimplifiedChineseEvidence, hasTraditionalChineseEvidence} from './chineseText';
@@ -78,6 +78,10 @@ const CLAUSE_BEFORE_GAP = /^[ \t\p{Extended_Pictographic}\uFE0F\u200D]*[,，:：
 const CLAUSE_AFTER_GAP = /^[ \t\p{Extended_Pictographic}\uFE0F\u200D]*[,，;；：][ \t\p{Extended_Pictographic}\uFE0F\u200D]*$/u;
 const TITLE_WORD_PATTERN = /^[A-Z][a-z]{1,23}(?:['’]s)?$/u;
 const LOWER_TERM_PATTERN = /^[a-z]{2,20}$/u;
+const GLOSS_NAME_PATTERN = /^[A-Z][a-z]{1,23}(?:-[A-Z][a-z]{1,23})?(?:[ \t]+[A-Z][a-z]{1,23}(?:-[A-Z][a-z]{1,23})?){0,2}$/u;
+const CHINESE_GLOSS_AFTER = /^[ \t]*(?:（[\p{Script=Han}]{2,24}）|\([\p{Script=Han}]{2,24}\))/u;
+// 名称可直接跟在命名/使用动词后，也可以跟在该动词引出的中文术语后，作为它的括注。
+const CHINESE_TERM_INTRODUCTION = /(?:用|(?:[使采採选選运運利]用|[称稱][作为為]|名[为為]|叫(?:做|作)?)(?:\p{Script=Han}{2,12})?)$/u;
 const ASCII_TERM_PATTERN = /^[A-Za-z]{1,24}$/u;
 const ABBREVIATIONS_BEFORE_DOT = new Set('e.g i.e vs dr mr mrs ms st'.split(' '));
 const NON_QUOTE_WRAPPERS: ReadonlyArray<readonly [string, string]> = [
@@ -528,6 +532,14 @@ function analyzeEmbeddedLatin(
                 continue;
             }
 
+            // 短中文标题有明确中文证据且单个小写词两侧都是汉字时，也可确认它嵌在中文句架中。
+            if (hasChineseContext && sentence.hanCount >= 4 && sentence.hanCount < NATIVE_NAME_MIN_LETTERS
+                && run.length === 1 && nativeBefore && nativeAfter && LOWER_TERM_PATTERN.test(span)
+                && !BOUNDARY_PROSE_MARKERS.has(span) && !PROSE_IMPERATIVE_VETO.has(span)) {
+                embeddedNames.set(first, 1.5);
+                continue;
+            }
+
             // 没有整块正文基础或同句母语不足（除非满足中文技术角色且整块足够长）一律不接纳。
             if (blockNativeLetters < NATIVE_NAME_MIN_LETTERS || (sentenceNativeLetters < 2 && !technicalRole)) continue;
 
@@ -537,7 +549,21 @@ function analyzeEmbeddedLatin(
                 const hasDunhao = span.includes('、');
                 const hasSlash = span.includes('/');
                 const entries = (hasDunhao || hasSlash) ? splitRunEntries(copy, run, /[、/]/u) : [run];
+                const introducedChineseTerm = hasChineseContext && nativeBefore
+                    && (technicalRole || CHINESE_TERM_INTRODUCTION.test(beforeSnippet));
+                // 普通标题旁的括号可能只是排版备注；仅接纳中文命名/使用语境中的术语互注。
+                const hasChineseGloss = introducedChineseTerm && (CHINESE_GLOSS_AFTER.test(afterSnippet)
+                    || (peeled.wrapped && /^[（(]$/u.test(copy[peeled.start]!)));
+                if (hasChineseGloss && GLOSS_NAME_PATTERN.test(span)
+                    && run.every(word => !PROSE_IMPERATIVE_VETO.has(word.text.toLowerCase())
+                        && !BOUNDARY_PROSE_MARKERS.has(word.text.toLowerCase()))) {
+                    for (const word of run) embeddedNames.set(word, 2 / run.length);
+                    return true;
+                }
                 if (entries.some(entry => entry.length > 3)) return false;
+                // 双侧中文中的斜杠并列名允许一个「名称 + 小写词」与独立名称并列。
+                const hasNamedAlternative = introducedChineseTerm && nativeAfter && hasSlash
+                    && entries.some(entry => entry.length === 1 && isNameHead(entry[0]!));
 
                 // 非 CJK 文字缺少本族外语角色保护：多词条目必须逐项具备内部大写、缩写或连字符结构。
                 if (nativeGroup !== 'CJK' && entries.some(entry => {
@@ -551,6 +577,8 @@ function analyzeEmbeddedLatin(
                     if (classifyEmbeddedLatinWord(word.text).role !== 'prose') return true;
                     if (TITLE_WORD_PATTERN.test(word.text)) return true;
                     if (position > 0 && isNameVariantWord(word.text) && isNameHead(entry[0]!)) return true;
+                    if (hasNamedAlternative && entry.length === 2 && position === 1 && isNameHead(entry[0]!)
+                        && LOWER_TERM_PATTERN.test(word.text) && !PROSE_IMPERATIVE_VETO.has(word.text)) return true;
                     if (position > 0 && LOWER_TERM_PATTERN.test(word.text)
                         && copy.slice(entry[position - 1]!.end, word.start) === '-'
                         && isNameHead(entry[0]!)) return true;

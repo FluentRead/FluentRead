@@ -20,7 +20,10 @@ import {
     applySafariMarketingVersions,
     locateSafariTemplate,
     maximumDeploymentVersion,
+    readMacOSSafariXCProject,
     readSafariDeploymentRequirements,
+    resolveXcodeProjectFile,
+    updateMacOSSafariXCProject,
     verifySafariBuild,
     verifySafariBundleIdentifiers,
     verifySafariEntitlements,
@@ -35,7 +38,10 @@ export {
     applySafariBundleIdentifiers,
     applySafariMarketingVersions,
     locateSafariTemplate,
+    readMacOSSafariXCProject,
     readSafariDeploymentRequirements,
+    resolveXcodeProjectFile,
+    updateMacOSSafariXCProject,
     verifySafariBuild,
     verifySafariBundleIdentifiers,
     verifySafariEntitlements,
@@ -302,15 +308,27 @@ async function main() {
         const copied = await verifySafariBuild(template.extensionResources);
         assert(copied.buildSha256 === build.buildSha256, 'Apple 包装内的资源与已校验的 Safari 构建不一致');
         copiedExtensions.push(copied.extension);
-        const file = path.join(project, 'project.pbxproj');
-        const deploymentProject = applyDeploymentTargets(await readFile(file, 'utf8'), config.platform);
-        const bundledProject = applySafariBundleIdentifiers(deploymentProject, config.bundleId, config.platform);
-        const versionedProject = applySafariMarketingVersions(bundledProject, {
-            marketingVersion: build.version,
-            buildNumber: config.buildNumber,
-            platform: config.platform,
-        });
-        await writeFile(file, versionedProject);
+        const projectFile = await resolveXcodeProjectFile(project);
+        const modern = projectFile.format === 'xcproj';
+        assert(!modern || config.platform === 'macos', '新版 XCProject 格式目前仅支持 --platform macos');
+        if (modern) {
+            const updated = updateMacOSSafariXCProject(projectFile.contents, config.bundleId, {
+                marketingVersion: build.version,
+                buildNumber: config.buildNumber,
+            });
+            await writeFile(projectFile.filePath, updated.contents);
+            const finalProject = await readFile(projectFile.filePath, 'utf8');
+            assert(finalProject === updated.contents, 'XCProject 写回校验失败');
+        } else {
+            const deploymentProject = applyDeploymentTargets(projectFile.contents, config.platform);
+            const bundledProject = applySafariBundleIdentifiers(deploymentProject, config.bundleId, config.platform);
+            const versionedProject = applySafariMarketingVersions(bundledProject, {
+                marketingVersion: build.version,
+                buildNumber: config.buildNumber,
+                platform: config.platform,
+            });
+            await writeFile(projectFile.filePath, versionedProject);
+        }
         containerGuides.push(await applyContainerGuide(project, config.bundleId, config.platform));
         privacyManifests.push(await applyPrivacyManifest(project, config.platform));
         entitlementsReports.push(await verifySafariEntitlements(project, config.platform, {patch: true}));
@@ -322,7 +340,13 @@ async function main() {
             expectedBuildSha256: build.buildSha256,
         });
         targetBundleIdentifiers.push({project, targets: audited.targetBundleIdentifiers});
-        const deployment = readSafariDeploymentRequirements(await readFile(file, 'utf8'), config.platform);
+        const finalSource = await readFile(projectFile.filePath, 'utf8');
+        const deployment = modern
+            ? (() => {
+                const parsed = readMacOSSafariXCProject(finalSource);
+                return {minimumOS: parsed.minimumOS, targets: parsed.targets};
+            })()
+            : readSafariDeploymentRequirements(finalSource, config.platform);
         targetDeploymentRequirements.push({project, ...deployment});
         for (const [os, version] of Object.entries(deployment.minimumOS)) minimumOS[os] = maximumDeploymentVersion(minimumOS[os], version);
         if (config.buildUnsigned) {

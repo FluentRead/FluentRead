@@ -3,7 +3,7 @@
  协作共存：自动翻译卡给实际可见的 Hypothesis 选区工具栏预留上下空间，保留原有选区、事件和手动窗口几何。
  * 弹窗定位：自动卡片避开完整选区的纵向范围，优先放在其上方，必要时切换下方或按较大空间限高并保留滚动；仅在用户拖动或调整尺寸后固定手动位置。
  * 局部限高：整卡滚动跟随实际写入的 maxHeight，加载内容尚短时也保留后续滚动空间，不只依赖定位算法的可选限高结果。
- * 失败呈现：无结果时以简短原因、下一步提示和一个主操作展示；当前鉴权错误优先配置服务，重试按需展开，已有结果仍保留行内提示。
+ * 失败呈现：无结果时以简短原因、下一步提示和一个主操作展示；服务原样返回（UNTRANSLATED_RESPONSE）时展示原文并附说明文案与重试入口；当前鉴权错误优先配置服务，重试按需展开，已有结果仍保留行内提示。
  * 来源提交：只允许完整位于同一局部编辑宿主的用户文本选区；右键目标与编辑宿主保持一致。翻译与词典异步结果交付前复核已克隆选区的正文、连接和适配器边界，不依赖原生高亮仍然存在；来源失效时撤销旧卡片，词书保存仍保留失联上下文回退。
  * 两点选取：默认关闭及文档适配器跳过快捷键冲突计算，快捷键开启单次起终点选择并放行开放 Shadow DOM 编辑区；复用原生选区与现有划词入口，完成后的首次选区读取保留同轮延迟滚动，随后恢复普通滚动收起，取消、编辑与卸载撤销首帧保护；短状态提示不捕获页面指针，未命中文字或起终点重合时说明可继续操作，配置变更和卸载释放控制器。
  * 通知布局：收藏与语音设置通知沿用安全可见视口订阅，触摸动作保留完整命中区；通知不增加独立监听或请求。
@@ -1866,6 +1866,14 @@ async function requestTranslation(request: SelectionContentRequest): Promise<voi
     if (cause instanceof Error && cause.name === 'AbortError') return;
     console.error('Selection translation error:', cause);
     const {kind, code} = serializeTranslationError(cause);
+    // 服务原样返回所选文本：如实展示原文并说明原因，保留重试与切换服务入口，而不是只报“翻译失败”。
+    if (code === 'UNTRANSLATED_RESPONSE') {
+      translationParts.value = [{kind: 'text', text}];
+      translationResult.value = text;
+      translationAnswer.value = {...request, answer: text};
+      error.value = t('selection.untranslatedNotice');
+      return;
+    }
     error.value = code === BROWSER_TRANSLATION_PREPARATION_REQUIRED || code === BROWSER_TRANSLATION_UNAVAILABLE
       ? t(`diagnostics.${code}.detail`)
       : kind === 'authentication' ? '密钥或权限无效' : '翻译失败，请重试';

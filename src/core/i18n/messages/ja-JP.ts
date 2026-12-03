@@ -43,6 +43,7 @@ import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
 import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
+import {selectionCardMessages} from './selectionCard';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {popupSponsorMessages} from './popupSponsor';
@@ -59,6 +60,7 @@ export const jaJPMessages = {
     "toolbar.openPopup": "クイックパネルを開く",
     ...toolbarActionMessages['ja-JP'],
     ...inputWritingMessages['ja-JP'],
+    ...selectionCardMessages['ja-JP'],
     ...translationLoadingStylesMessages['ja-JP'],
     ...documentLandingMessages['ja-JP'],
     ...popupSponsorMessages['ja-JP'],

@@ -62,6 +62,11 @@
       <path d="M8 9h8M8 13h5M8 16h3" />
       <path d="m16 13 2 2-2 2" />
     </svg>
+    <svg v-else-if="service === 'rapidmlx'" viewBox="0 0 24 24" role="img">
+      <path d="M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" />
+      <path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3" />
+      <path d="m12.8 8.8-2.6 3.4h2.1l-.5 3 2.6-3.4h-2.1l.5-3Z" />
+    </svg>
     <svg v-else-if="isCustomOpenAIService" viewBox="0 0 24 24" role="img">
       <path d="M12 5v14M5 12h14" />
     </svg>
@@ -91,7 +96,7 @@ const tone = computed(() => {
   if (isCustomOpenAIService.value) return 'violet'
   if (['openai', 'chatgptPlan', 'azureOpenai', 'newapi'].includes(props.service)) return 'violet'
   if (['deepseek', 'deepL', 'deeplx', 'microsoft', 'freeTranslation', 'myMemory'].includes(props.service)) return 'blue'
-  if (['gemini', 'google', 'chromeTranslator', 'localTranslation', 'ollama', 'googleCloudTranslation'].includes(props.service)) return 'green'
+  if (['gemini', 'google', 'chromeTranslator', 'localTranslation', 'ollama', 'rapidmlx', 'googleCloudTranslation'].includes(props.service)) return 'green'
   if (['azureTranslator', 'tencent', 'baiduTranslation'].includes(props.service)) return 'blue'
   if (['mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel'].includes(props.service)) return 'violet'
   return 'rose'
@@ -200,7 +205,8 @@ const brandIcon = computed(() => {
   background: #fff0ec;
 }
 
-.service-brand-icon[data-service='ollama'] {
+.service-brand-icon[data-service='ollama'],
+.service-brand-icon[data-service='rapidmlx'] {
   color: #2f3a48;
   background: #eef1f5;
 }

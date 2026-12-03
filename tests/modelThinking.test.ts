@@ -478,6 +478,10 @@ describe('模型 Thinking 协议映射', () => {
             .toEqual({effect: 'toggle', payload: {model: 'private-reasoning', reasoning_effort: 'none'}});
         expect(applyPref(services.newapi, 'my-new-model', 'high'))
             .toEqual({effect: 'effort', payload: {model: 'my-new-model', reasoning_effort: 'high'}});
+        expect(applyPref(services.rapidmlx, 'mlx-community/Qwen3.5-4B-MLX-4bit', 'auto'))
+            .toEqual({effect: 'auto', payload: {model: 'mlx-community/Qwen3.5-4B-MLX-4bit'}});
+        expect(applyPref(services.rapidmlx, 'mlx-community/Qwen3.5-4B-MLX-4bit', 'low'))
+            .toEqual({effect: 'effort', payload: {model: 'mlx-community/Qwen3.5-4B-MLX-4bit', reasoning_effort: 'low'}});
         expect(applyPref(services.openai, 'gpt-7-future', 'max'))
             .toEqual({effect: 'effort', payload: {model: 'gpt-7-future', reasoning_effort: 'xhigh'}});
 

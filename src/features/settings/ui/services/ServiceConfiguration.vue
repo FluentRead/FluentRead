@@ -177,6 +177,22 @@
       </div>
     </div>
 
+    <div v-if="service === services.rapidmlx" class="connection-field" data-rapidmlx-endpoint>
+      <div class="connection-field-label">
+        <strong>服务地址</strong>
+        <FieldHelp :content="translateLegacy('留空时使用本机默认地址；局域网主机请填写完整的 Chat Completions 地址')">
+          <template #content>
+            <p>{{ translateLegacy('留空时使用本机默认地址；局域网主机请填写完整的 Chat Completions 地址') }}</p>
+            <code>{{ DEFAULT_RAPIDMLX_ENDPOINT }}</code>
+            <p>{{ translateLegacy('浏览器扩展访问 Rapid-MLX 前，需要在启动时通过 --cors-origins 允许当前扩展来源，否则会被跨域拒绝') }}</p>
+          </template>
+        </FieldHelp>
+      </div>
+      <div class="connection-field-control">
+        <el-input :model-value="config.proxy[service]" :onUpdate:modelValue="fieldActions.proxy" aria-label="Rapid-MLX 服务地址" :placeholder="DEFAULT_RAPIDMLX_ENDPOINT" />
+      </div>
+    </div>
+
     <div v-if="compute.showToken && compute.showServiceSecret" class="connection-field credential-field" :data-cloud-credential="compute.showCloudVendor ? 'token' : undefined">
       <div class="connection-field-label">
         <strong>{{ compute.showCloudVendor ? compute.cloudCredentialLabels.token : 'API Key' }}</strong>
@@ -531,7 +547,7 @@ import { getDeepLEndpoint } from '@/src/core/config/deepl'
 import browser from 'webextension-polyfill'
 import { normalizeDiagnostic, diagnoseFailure, type Diagnostic } from '@/src/services/diagnostics'
 import { requestConfigSave, waitForConfigPersistenceQueue } from '@/src/services/config/store'
-import { CONNECTION_TEST_MESSAGE, DEFAULT_OLLAMA_ENDPOINT, FETCH_PROVIDER_MODELS_MESSAGE, getAliyunTranslationEndpoint, getHuanYuanEndpoint, getMimoEndpoint, MINIMAX_ENDPOINTS } from '@/src/core/config/constants'
+import { CONNECTION_TEST_MESSAGE, DEFAULT_OLLAMA_ENDPOINT, DEFAULT_RAPIDMLX_ENDPOINT, FETCH_PROVIDER_MODELS_MESSAGE, getAliyunTranslationEndpoint, getHuanYuanEndpoint, getMimoEndpoint, MINIMAX_ENDPOINTS } from '@/src/core/config/constants'
 import { supportsProviderModelCatalog } from '@/src/core/config/featureModels'
 import { chromeTranslationPreparationStore } from '@/src/platform/browser/chromeTranslationPreparationRequest'
 import { getTranslationServiceUnavailableMessage } from '@/src/services/translation/capabilities'

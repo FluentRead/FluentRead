@@ -21,6 +21,8 @@
   "inputWriting.input.tooltipCopied": "Перевод скопирован",
   "inputWriting.input.tooltipCopyFailed": "Не удалось скопировать. Скопируйте вручную.",
   "inputWriting.input.tooltipPreviewTitle": "Этот редактор запрещает автовставку. Скопируйте перевод и вставьте вручную.",
+  "inputWriting.input.tooltipReadyUnfocused": "Перевод готов. Нажмите «Применить» для вставки или скопируйте.",
+  "inputWriting.input.tooltipApply": "Применить",
   "inputWriting.input.tooltipCancel": "Отмена",
   "inputWriting.input.tooltipRestore": "Вернуть оригинал",
   "inputWriting.input.tooltipRetry": "Повторить",

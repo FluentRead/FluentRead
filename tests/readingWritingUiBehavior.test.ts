@@ -1149,3 +1149,46 @@ it('clamps popovers to the visual viewport without 100vw and centers safely when
   viewport.dispatchEvent(new win.Event('resize'));viewport.dispatchEvent(new win.Event('scroll'));expect(frames.size).toBe(1);flushFrames();
   const immediate=mount(WritingPopover,{active:true,anchor});immediate.unmount();await flush();
 });
+
+it('keeps WritingPanel generation running across temporary collapse (active=false) while stopping on explicit close button',async()=>{
+  const anchor=doc.createElement('button');doc.body.append(anchor);
+  const close=vi.fn(),busyChange=vi.fn();
+
+  const ui=mount(WritingPanel,{
+    active:true,
+    anchor,
+    sessionKey:91,
+    initialDraft:'Draft for background generation',
+    onClose:close,
+    onBusyChange:busyChange,
+  });
+  await flush();
+  await click(ui.host.querySelector('[data-chip-id="polish"]')!);
+  expect(ports.streams).toHaveLength(1);
+  expect(busyChange).toHaveBeenCalledWith(true);
+
+  // Temporarily collapse panel (e.g. clicking outside) -> must NOT disconnect in-flight stream
+  ui.props.active=false;await flush();
+  expect(ports.streams[0].disconnected).toBe(false);
+
+  // Stream emits progress while collapsed (rAF throttled) -> reopening immediately flushes latest bufferedPending
+  sendStreamProgress(0,'Background streaming chunk...');
+  ui.props.active=true;await flush();
+  expect(ui.host.querySelector('.writing-preview')?.textContent).toContain('Background streaming chunk...');
+
+  // Collapse again and let stream finish in background -> reopening shows final completed result
+  ui.props.active=false;await flush();
+  sendStreamResult(0,{success:true,text:'Completed while collapsed',service:'openai',model:'gpt-5'});
+  await flush();
+  expect(busyChange).toHaveBeenCalledWith(false);
+  ui.props.active=true;await flush();
+  expect(ui.host.querySelector('.writing-preview')?.textContent).toContain('Completed while collapsed');
+
+  // Start a second stream and click explicit header Close (×) button -> MUST disconnect stream & emit close
+  await click(ui.host.querySelector('[data-chip-id="shorten"]')!);
+  expect(ports.streams).toHaveLength(2);
+  await click(ui.host.querySelector('[aria-label="inputWriting.writing.close"]')!);
+  expect(ports.streams[1].disconnected).toBe(true);
+  expect(close).toHaveBeenCalledOnce();
+  ui.unmount();
+});

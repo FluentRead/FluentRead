@@ -218,7 +218,7 @@ export interface InputTranslationTooltipController {
         type: InputTooltipType,
         requestId: number,
         signal: AbortSignal,
-        action?: InputTooltipAction,
+        action?: InputTooltipAction | readonly InputTooltipAction[],
         previewText?: string,
         detail?: string,
     ) => Promise<HTMLElement | null>;
@@ -380,12 +380,13 @@ export function createInputTranslationTooltipController(
         type: InputTooltipType,
         requestId: number,
         signal: AbortSignal,
-        action?: InputTooltipAction,
+        action?: InputTooltipAction | readonly InputTooltipAction[],
         previewText?: string,
         detail?: string,
     ): void => {
+        const actions = action ? (Array.isArray(action) ? action : [action]) : [];
         const hasPreview = Boolean(previewText);
-        const interactive = Boolean(action || hasPreview);
+        const interactive = Boolean(actions.length > 0 || hasPreview);
         // 重建子节点会移除已聚焦按钮且不派发 focusout；切换为不可交互态时同步重置悬停标志，避免自动消失被锁死。
         focusInside = false;
         if (!interactive) pointerInside = false;
@@ -439,12 +440,12 @@ export function createInputTranslationTooltipController(
                 });
                 actionsWrap.appendChild(copyBtn);
             }
-            if (action) {
+            for (const item of actions) {
                 const actionBtn = rootDocument.createElement('button');
                 actionBtn.type = 'button';
                 actionBtn.className = 'fluent-input-btn';
-                actionBtn.setAttribute('data-action', action.action);
-                actionBtn.textContent = t(action.labelKey);
+                actionBtn.setAttribute('data-action', item.action);
+                actionBtn.textContent = t(item.labelKey);
                 actionBtn.addEventListener('mousedown', (event: Event) => event.preventDefault());
                 actionBtn.addEventListener('click', (event: Event) => {
                     if (!(event as Event & {isTrusted?: boolean}).isTrusted) return;
@@ -455,7 +456,7 @@ export function createInputTranslationTooltipController(
                             logger.error('输入框翻译操作失败:', error);
                         }
                     };
-                    void Promise.resolve(action.onAction()).catch(reportFailure);
+                    void Promise.resolve(item.onAction()).catch(reportFailure);
                 });
                 actionsWrap.appendChild(actionBtn);
             }
@@ -640,7 +641,7 @@ export function createInputTranslationTooltipController(
         type: InputTooltipType,
         requestId: number,
         signal: AbortSignal,
-        action?: InputTooltipAction,
+        action?: InputTooltipAction | readonly InputTooltipAction[],
         previewText?: string,
         detail?: string,
     ): Promise<HTMLElement | null> => {

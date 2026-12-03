@@ -21,6 +21,8 @@
   "inputWriting.input.tooltipCopied": "Traduction copiée",
   "inputWriting.input.tooltipCopyFailed": "Échec de la copie. Copiez manuellement.",
   "inputWriting.input.tooltipPreviewTitle": "Cet éditeur bloque l'écriture automatique. Copiez puis collez la traduction.",
+  "inputWriting.input.tooltipReadyUnfocused": "Traduction prête. Cliquez sur Appliquer pour insérer ou copier.",
+  "inputWriting.input.tooltipApply": "Appliquer",
   "inputWriting.input.tooltipCancel": "Annuler",
   "inputWriting.input.tooltipRestore": "Restaurer",
   "inputWriting.input.tooltipRetry": "Réessayer",

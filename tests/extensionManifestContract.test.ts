@@ -989,6 +989,79 @@ describe('Safari unsigned delivery contract', () => {
         expect(node('status').textContent).toContain('enabled');
         expect(node('manual-path').textContent).toContain('Safari → Settings');
     });
+
+    it('新版 macOS Xcode project.xcproj 支持尾逗号 JSON、部署门槛、bundle ID、版本号与严格覆盖校验', async () => {
+        const {updateMacOSSafariXCProject, readMacOSSafariXCProject} = await safariTools();
+        const raw = `{
+  "configurations": ["Debug", "Release",],
+  "default-configuration": "Release",
+  "build-settings": {
+    "SDKROOT": "macosx",
+    "MACOSX_DEPLOYMENT_TARGET": "10.14",
+    "NOTE": "keep, comma inside string",
+  },
+  "targets": [
+    {
+      "id": "APP-TARGET-1",
+      "name": "FluentRead",
+      "product-type": "application",
+      "build-settings": {
+        "PRODUCT_BUNDLE_IDENTIFIER": "org.example.FluentRead",
+        "CODE_SIGN_ENTITLEMENTS": "FluentRead/FluentRead.entitlements",
+      },
+    },
+    {
+      "id": "EXT-TARGET-2",
+      "name": "FluentRead Extension",
+      "product-type": "app-extension",
+      "build-settings": {
+        "PRODUCT_BUNDLE_IDENTIFIER": "org.example.FluentRead.Extension",
+        "MACOSX_DEPLOYMENT_TARGET": "15.2",
+        "CODE_SIGN_ENTITLEMENTS": "FluentRead Extension/FluentRead Extension.entitlements",
+      },
+    },
+  ],
+}`;
+        // 兼容 PR #1519 双参数调用（仅更新部署门槛与 bundle ID）
+        const updatedBasic = updateMacOSSafariXCProject(raw, 'org.test.Reader');
+        expect(updatedBasic.minimumOS).toEqual({macos: '15.2'});
+        expect(updatedBasic.targets).toHaveLength(2);
+        expect(updatedBasic.targets[0].configurations.every((c: {bundleId: string; version: string; source: string}) =>
+            c.bundleId === 'org.test.Reader' && c.version === '14.0' && c.source === 'target')).toBe(true);
+        expect(updatedBasic.targets[1].configurations.every((c: {bundleId: string; version: string; source: string}) =>
+            c.bundleId === 'org.test.Reader.Extension' && c.version === '15.2' && c.source === 'target')).toBe(true);
+        expect(JSON.parse(updatedBasic.contents)['build-settings'].NOTE).toBe('keep, comma inside string');
+
+        // 继承项目层高版本时保留 source: 'project' 且不强制覆写 target
+        const inheritedRaw = raw.replace('"MACOSX_DEPLOYMENT_TARGET": "10.14",', '"MACOSX_DEPLOYMENT_TARGET": "15.0",');
+        const updatedInherited = updateMacOSSafariXCProject(inheritedRaw, 'org.test.Reader', {
+            marketingVersion: '0.0.44',
+            buildNumber: '44',
+        });
+        expect(updatedInherited.targets[0].configurations[0].source).toBe('project');
+        expect(updatedInherited.targets[0].configurations[0].version).toBe('15.0');
+        const readback = readMacOSSafariXCProject(updatedInherited.contents);
+        expect(readback.minimumOS).toEqual({macos: '15.2'});
+        expect(readback.rawTargets.every((t: {marketingVersion: string; buildNumber: string}) =>
+            t.marketingVersion === '0.0.44' && t.buildNumber === '44')).toBe(true);
+
+        // 拒绝非法身份、非 macOS SDK、配置覆盖及条件/Info.plist 覆盖
+        expect(() => updateMacOSSafariXCProject(raw, 'bad')).toThrow('bundle-id');
+        expect(() => updateMacOSSafariXCProject(raw, 'org.test.Reader', {marketingVersion: 'bad'})).toThrow('MARKETING_VERSION');
+        expect(() => updateMacOSSafariXCProject(raw, 'org.test.Reader', {buildNumber: 'bad'})).toThrow('CURRENT_PROJECT_VERSION');
+        for (const bad of [
+            raw.replace('"SDKROOT": "macosx",', '"SDKROOT": "iphoneos",'),
+            raw.replace('"default-configuration": "Release",', '"default-configuration": "Release", "xcconfig-file": "override.xcconfig",'),
+            raw.replace('"MACOSX_DEPLOYMENT_TARGET": "10.14",', '"MACOSX_DEPLOYMENT_TARGET": "10.14", "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "org.bad.Id",'),
+            raw.replace('"MACOSX_DEPLOYMENT_TARGET": "10.14",', '"MACOSX_DEPLOYMENT_TARGET": "10.14", "INFOPLIST_KEY_LSMinimumSystemVersion": "15.0",'),
+            raw.replace('"MACOSX_DEPLOYMENT_TARGET": "10.14",', '"MACOSX_DEPLOYMENT_TARGET": "10.14", "MARKETING_VERSION[sdk=macosx*]": "9.9.9",'),
+            raw.replace('"MACOSX_DEPLOYMENT_TARGET": "10.14",', '"MACOSX_DEPLOYMENT_TARGET": "10.14", "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": "bad.entitlements",'),
+            raw.replace('"Debug", "Release",', '"Debug",'),
+            raw.replace('"product-type": "app-extension",', '"product-type": "application",'),
+        ]) {
+            expect(() => updateMacOSSafariXCProject(bad, 'org.test.Reader')).toThrow('XCProject');
+        }
+    });
 });
 
 describe('Chrome unified ZIP packaging', () => {

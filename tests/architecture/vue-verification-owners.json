@@ -157,10 +157,11 @@
       "scenario": "实际录制设置、配置切换与KeepAlive"
     },
     "src/features/settings/ui/CloudConfigBackup.vue": {
-      "kind": "frozen-debt",
-      "sourceSha256": "e7ef7459852d2c0554c41d133bcaea321924038d4f21eae0d5f458de212c4dc9",
-      "reason": "将 Google Drive 与 WebDAV 归入同一个配置云备份入口。 当前尚未登记可确认的自动组件行为消费者；不把父组件mock或源码契约算作该组件行为证明。",
-      "exitCriteria": "修改此文件前，以真实SFC执行对应事件/异步/取消场景并登记消费者，或纳入正式逐文件严格覆盖；不得刷新冻结hash延续豁免。"
+      "kind": "behavior",
+      "tests": [
+        "tests/safariReadiness.test.ts"
+      ],
+      "scenario": "真实 SFC 挂载、Safari 默认 WebDAV、方式切换持久化与已保存偏好复原"
     },
     "src/features/settings/ui/ConfigManagement.vue": {
       "kind": "behavior",

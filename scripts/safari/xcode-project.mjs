@@ -3,6 +3,7 @@
  * @file scripts/safari/xcode-project.mjs
  * 跨平台（Linux/macOS）Safari Web Extension 与 Xcode 工程纯校验和确定性修补工具。
  * 提供清单校验、构建哈希、deployment target、bundle identifier、营销/构建版本号、
+ * App Store 元数据（LSApplicationCategoryType / ITSAppUsesNonExemptEncryption）、高清容器图标同步、
  * Apple PrivacyInfo.xcprivacy 隐私清单注册、macOS/iOS 权限文件（entitlements）审计修补及整工程静态审计。
  * 不调用 xcrun/xcodebuild，不执行真实签名、公证或 App Store 上传。
  */
@@ -18,6 +19,8 @@ const optionalProviderOrigins = Object.values(freeProviderOrigins).flat();
 export const BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9-]*){2,}$/u;
 export const MARKETING_VERSION_PATTERN = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 export const BUILD_NUMBER_PATTERN = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){0,2}$/u;
+export const DEFAULT_MACOS_APP_CATEGORY = 'public.app-category.productivity';
+export const MACOS_APP_CATEGORY_PATTERN = /^public\.app-category\.[a-z0-9-]+$/u;
 export const SAFARI_DEPLOYMENT_MINIMUMS = Object.freeze({
     IPHONEOS_DEPLOYMENT_TARGET: 26,
     MACOSX_DEPLOYMENT_TARGET: 14,
@@ -241,6 +244,202 @@ export function maximumDeploymentVersion(left, right) {
         if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) > (b[index] ?? 0) ? left : right;
     }
     return left;
+}
+
+function parseMacOSSafariXCProject(source) {
+    assert(typeof source === 'string', '无效的 XCProject 内容');
+    const project = JSON.parse(source.replace(/"(?:[^"\\]|\\[\s\S])*"|,(?=\s*[}\]])/gu,
+        token => token === ',' ? '' : token));
+    assert(project && typeof project === 'object' && !Array.isArray(project), 'XCProject 根结构无效');
+    const setting = 'MACOSX_DEPLOYMENT_TARGET';
+    const readSettings = owner => {
+        const settings = owner?.['build-settings'];
+        assert(settings && typeof settings === 'object' && !Array.isArray(settings), 'XCProject 缺少 build-settings');
+        assert(!Object.keys(owner).some(key => /configuration|xcconfig/iu.test(key)
+            && !(owner === project && ['configurations', 'default-configuration'].includes(key))), 'XCProject 包含未支持的配置覆盖');
+        assert(!Object.keys(settings).some(key => /^(?:(?:PRODUCT_BUNDLE_IDENTIFIER|MACOSX_DEPLOYMENT_TARGET|SDKROOT)\[|INFOPLIST_KEY_(?:MinimumOSVersion|LSMinimumSystemVersion|CFBundleIdentifier))/u.test(key)),
+        'XCProject 包含身份或部署版本覆盖');
+        assert(!Object.keys(settings).some(key => /^(?:(?:MARKETING_VERSION|CURRENT_PROJECT_VERSION)\[|INFOPLIST_KEY_CFBundle(?:ShortVersionString|Version))/u.test(key)),
+        'XCProject 包含条件或 Info.plist 版本覆盖');
+        assert(!Object.keys(settings).some(key => /^CODE_SIGN_ENTITLEMENTS\[/u.test(key)),
+        'XCProject 包含条件 CODE_SIGN_ENTITLEMENTS 覆盖');
+        return settings;
+    };
+    const base = readSettings(project);
+    assert(Array.isArray(project.configurations) && project.configurations.length === 2
+        && project.configurations.includes('Debug') && project.configurations.includes('Release')
+        && Array.isArray(project.targets) && project.targets.length === 2, 'XCProject 的 target 或配置布局已变化');
+    const kinds = new Set(), ids = new Set();
+    const targets = project.targets.map(target => {
+        const kind = target?.['product-type'];
+        assert(['application', 'app-extension'].includes(kind) && !kinds.has(kind)
+            && typeof target.name === 'string' && typeof target.id === 'string' && !ids.has(target.id), 'XCProject App/Extension target 布局已变化');
+        kinds.add(kind);
+        ids.add(target.id);
+        const settings = readSettings(target);
+        const sdk = settings.SDKROOT ?? base.SDKROOT;
+        assert(sdk === 'macosx', 'XCProject 仅支持 macOS target');
+        const inherited = !Object.hasOwn(settings, setting);
+        const current = inherited ? base[setting] : settings[setting];
+        deploymentVersionParts(current);
+        return {
+            raw: target,
+            id: target.id,
+            name: target.name,
+            kind,
+            productType: `com.apple.product-type.${kind}`,
+            settings,
+            sdk,
+            inheritedDeployment: inherited,
+            currentDeployment: current,
+        };
+    });
+    return {project, base, targets, setting};
+}
+
+/** 更新新版 macOS Xcode JSON 工程（project.xcproj）的部署门槛、bundle ID 与可选版本号。 */
+export function updateMacOSSafariXCProject(source, bundleId, {marketingVersion, buildNumber} = {}) {
+    assert(typeof bundleId === 'string' && BUNDLE_IDENTIFIER_PATTERN.test(bundleId), '无效的 Safari bundle-id');
+    if (marketingVersion !== undefined) {
+        assert(typeof marketingVersion === 'string' && MARKETING_VERSION_PATTERN.test(marketingVersion),
+            `无效的 Safari MARKETING_VERSION：${marketingVersion}`);
+    }
+    let normalizedBuild;
+    if (buildNumber !== undefined) {
+        normalizedBuild = String(buildNumber);
+        assert(BUILD_NUMBER_PATTERN.test(normalizedBuild), `无效的 Safari CURRENT_PROJECT_VERSION：${normalizedBuild}`);
+    }
+    const {project, targets: parsedTargets, setting} = parseMacOSSafariXCProject(source);
+    const floorVersion = `${SAFARI_DEPLOYMENT_MINIMUMS.MACOSX_DEPLOYMENT_TARGET}.0`;
+    const targets = parsedTargets.map(target => {
+        const version = maximumDeploymentVersion(target.currentDeployment, floorVersion);
+        if (version !== target.currentDeployment) target.settings[setting] = version;
+        const identity = target.kind === 'app-extension' ? `${bundleId}.Extension` : bundleId;
+        target.settings.PRODUCT_BUNDLE_IDENTIFIER = identity;
+        if (marketingVersion !== undefined) target.settings.MARKETING_VERSION = marketingVersion;
+        if (normalizedBuild !== undefined) target.settings.CURRENT_PROJECT_VERSION = normalizedBuild;
+        return {
+            id: target.id,
+            name: target.name,
+            productType: target.productType,
+            configurations: project.configurations.map(name => ({
+                name,
+                sdk: target.sdk,
+                bundleId: identity,
+                setting,
+                version,
+                source: target.inheritedDeployment && version === target.currentDeployment ? 'project' : 'target',
+            })),
+        };
+    });
+    const minimumOS = {
+        macos: targets.flatMap(target => target.configurations)
+            .reduce((max, config) => maximumDeploymentVersion(max, config.version), undefined),
+    };
+    return {contents: `${JSON.stringify(project, null, 2)}\n`, minimumOS, targets};
+}
+
+/** 从磁盘内容只读解析新版 macOS XCProject，供部署要求、bundle ID、entitlements 与静态审计复用。 */
+export function readMacOSSafariXCProject(source) {
+    const {project, base, targets: parsedTargets, setting} = parseMacOSSafariXCProject(source);
+    const targets = parsedTargets.map(target => {
+        const bundleId = target.settings.PRODUCT_BUNDLE_IDENTIFIER ?? base.PRODUCT_BUNDLE_IDENTIFIER;
+        assert(typeof bundleId === 'string' && BUNDLE_IDENTIFIER_PATTERN.test(bundleId),
+            'XCProject bundle identifier 不是确定的字面值');
+        const entitlements = target.settings.CODE_SIGN_ENTITLEMENTS ?? base.CODE_SIGN_ENTITLEMENTS ?? null;
+        assert(entitlements === null || typeof entitlements === 'string',
+            `XCProject target ${target.name} 的 CODE_SIGN_ENTITLEMENTS 不是有效字符串`);
+        const version = target.currentDeployment;
+        const deploymentSource = target.inheritedDeployment ? 'project' : 'target';
+        const marketingVersion = target.settings.MARKETING_VERSION ?? base.MARKETING_VERSION;
+        const buildNumber = target.settings.CURRENT_PROJECT_VERSION ?? base.CURRENT_PROJECT_VERSION;
+        return {
+            id: target.id,
+            name: target.name,
+            kind: target.kind,
+            productType: target.productType,
+            bundleId,
+            entitlements,
+            marketingVersion,
+            buildNumber,
+            configurations: project.configurations.map(name => ({
+                name,
+                sdk: target.sdk,
+                bundleId,
+                entitlements,
+                setting,
+                version,
+                source: deploymentSource,
+            })),
+        };
+    });
+    const minimumOS = {
+        macos: targets.flatMap(target => target.configurations)
+            .reduce((max, config) => maximumDeploymentVersion(max, config.version), undefined),
+    };
+    return {
+        minimumOS,
+        targets: targets.map(target => ({
+            id: target.id,
+            name: target.name,
+            productType: target.productType,
+            configurations: target.configurations.map(({name, sdk, bundleId, setting: key, version, source: depSource}) => ({
+                name,
+                sdk,
+                bundleId,
+                setting: key,
+                version,
+                source: depSource,
+            })),
+        })),
+        entitlementTargets: targets.map(target => ({
+            id: target.id,
+            name: target.name,
+            productType: target.productType,
+            configurations: target.configurations.map(({name, sdk, entitlements}) => ({name, sdk, entitlements})),
+        })),
+        rawTargets: targets,
+    };
+}
+
+function verifyMacOSSafariXCProjectBundleIdentifiers(parsed, bundleId) {
+    assert(typeof bundleId === 'string' && BUNDLE_IDENTIFIER_PATTERN.test(bundleId), '无效的 Safari bundle-id');
+    return parsed.rawTargets.map(target => ({
+        id: target.id,
+        name: target.name,
+        productType: target.productType,
+        configurations: target.configurations.map(config => {
+            const expected = `${bundleId}${target.productType === 'com.apple.product-type.app-extension' ? '.Extension' : ''}`;
+            assert(config.bundleId === expected, `Apple target ${target.name}/${config.name} 实际 bundle identifier 与请求不符`);
+            return {name: config.name, bundleId: config.bundleId, sdk: config.sdk};
+        }),
+    }));
+}
+
+function readMacOSSafariXCProjectMarketingVersions(parsed) {
+    const marketingSet = new Set();
+    const buildSet = new Set();
+    const details = [];
+    for (const target of parsed.rawTargets) {
+        const mv = target.marketingVersion;
+        const bn = target.buildNumber;
+        assert(typeof mv === 'string', 'Apple 工程缺少 MARKETING_VERSION');
+        assert(typeof bn === 'string', 'Apple 工程缺少 CURRENT_PROJECT_VERSION');
+        assert(MARKETING_VERSION_PATTERN.test(mv), `无效的 MARKETING_VERSION：${mv}`);
+        assert(BUILD_NUMBER_PATTERN.test(bn), `无效的 CURRENT_PROJECT_VERSION：${bn}`);
+        marketingSet.add(mv);
+        buildSet.add(bn);
+        for (const config of target.configurations) {
+            details.push({target: target.name, configuration: config.name, marketingVersion: mv, buildNumber: bn});
+        }
+    }
+    assert(marketingSet.size === 1, `不同 Safari target 的 MARKETING_VERSION 不一致：${[...marketingSet].join(', ')}`);
+    assert(buildSet.size === 1, `不同 Safari target 的 CURRENT_PROJECT_VERSION 不一致：${[...buildSet].join(', ')}`);
+    return {
+        marketingVersion: [...marketingSet][0],
+        buildNumber: [...buildSet][0],
+        configurations: details,
+    };
 }
 
 /** 按 productType → 配置列表 → 配置读取身份；同时拒绝共享配置、额外 target 和身份覆盖。 */
@@ -612,10 +811,42 @@ export function registerPrivacyManifestInPbxproj(project) {
     return {project: updated, fileRefId: privacyRef, buildFileIds: buildEntries.map(e => e.privacyBuildId)};
 }
 
-/** 复制 PrivacyInfo.xcprivacy 到容器资源目录并在 pbxproj 注册，返回确定性摘要与引用 ID。 */
+async function pathEntryExists(targetPath) {
+    try {
+        await lstat(targetPath);
+        return true;
+    } catch (error) {
+        if (error?.code === 'ENOENT') return false;
+        throw error;
+    }
+}
+
+/** 识别 .xcodeproj 内的旧版 project.pbxproj 或新版 project.xcproj，并拒绝符号链接。 */
+export async function resolveXcodeProjectFile(xcodeproj) {
+    const rootDir = path.dirname(xcodeproj);
+    const projectName = path.basename(xcodeproj);
+    const legacyRel = `${projectName}/project.pbxproj`;
+    const modernRel = `${projectName}/project.xcproj`;
+    if (await pathEntryExists(path.join(rootDir, legacyRel))) {
+        const filePath = await templatePath(rootDir, legacyRel);
+        return {format: 'pbxproj', filePath, contents: await readFile(filePath, 'utf8')};
+    }
+    if (await pathEntryExists(path.join(rootDir, modernRel))) {
+        const filePath = await templatePath(rootDir, modernRel);
+        return {format: 'xcproj', filePath, contents: await readFile(filePath, 'utf8')};
+    }
+    throw new Error(`Xcode 工程缺少 project.pbxproj 或 project.xcproj：${xcodeproj}`);
+}
+
+/** 复制 PrivacyInfo.xcprivacy 到容器资源目录并在 pbxproj（或新版文件夹同步 xcproj）登记，返回确定性摘要与引用 ID。 */
 export async function applyPrivacyManifest(project, platform = 'both', {
     sourcePath = path.join(root, 'scripts/safari/container/PrivacyInfo.xcprivacy'),
 } = {}) {
+    const projectFile = await resolveXcodeProjectFile(project);
+    if (projectFile.format === 'xcproj') {
+        assert(platform === 'macos', '新版 XCProject 格式目前仅支持 --platform macos');
+        readMacOSSafariXCProject(projectFile.contents);
+    }
     const {directory, app} = await locateSafariTemplate(project, platform);
     const xml = await readFile(sourcePath, 'utf8');
     validatePrivacyManifestXml(xml);
@@ -624,10 +855,19 @@ export async function applyPrivacyManifest(project, platform = 'both', {
     await mkdir(path.dirname(targetPath), {recursive: true});
     await writeFile(targetPath, xml);
 
-    const pbxprojPath = await templatePath(directory, `${path.basename(project)}/project.pbxproj`);
-    const pbxproj = await readFile(pbxprojPath, 'utf8');
-    const registered = registerPrivacyManifestInPbxproj(pbxproj);
-    await writeFile(pbxprojPath, registered.project);
+    if (projectFile.format === 'xcproj') {
+        return {
+            sha256: createHash('sha256').update(xml).digest('hex'),
+            relativePath,
+            registration: 'xcproj-filesystem-sync',
+            fileRefId: null,
+            buildFileIds: [],
+            platform,
+        };
+    }
+
+    const registered = registerPrivacyManifestInPbxproj(projectFile.contents);
+    await writeFile(projectFile.filePath, registered.project);
 
     return {
         sha256: createHash('sha256').update(xml).digest('hex'),
@@ -674,13 +914,205 @@ function parsePlistBooleans(xml) {
     return {entries, allKeys};
 }
 
+function readPlistStringValue(xml, key) {
+    const stripped = xml.replace(/<!--[\s\S]*?-->/gu, '');
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const matches = [...stripped.matchAll(new RegExp(`<key>${escaped}<\\/key>\\s*<string>([^<]*)<\\/string>`, 'gu'))];
+    assert(matches.length <= 1, `Info.plist 包含重复字符串键：${key}`);
+    return matches[0]?.[1]?.trim() ?? null;
+}
+
+function readPlistBooleanValue(xml, key) {
+    const stripped = xml.replace(/<!--[\s\S]*?-->/gu, '');
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const matches = [...stripped.matchAll(new RegExp(`<key>${escaped}<\\/key>\\s*<(true|false)\\s*\\/>`, 'gu'))];
+    assert(matches.length <= 1, `Info.plist 包含重复布尔键：${key}`);
+    return matches[0] ? matches[0][1] === 'true' : null;
+}
+
+function upsertPlistEntry(xml, key, valueXml) {
+    assert(typeof xml === 'string' && /<\/dict>\s*<\/plist>\s*$/u.test(xml), `Info.plist 布局无法安全写入键：${key}`);
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const existingPattern = new RegExp(`<key>${escaped}<\\/key>\\s*(?:<string>[^<]*<\\/string>|<(?:true|false)\\s*\\/>)`, 'gu');
+    const matches = [...xml.matchAll(existingPattern)];
+    assert(matches.length <= 1, `Info.plist 包含重复键：${key}`);
+    const replacement = `<key>${key}</key>\n\t${valueXml}`;
+    if (matches.length === 1) {
+        return xml.replace(existingPattern, replacement);
+    }
+    return xml.replace(/<\/dict>(\s*<\/plist>\s*)$/u, `\t${replacement}\n</dict>$1`);
+}
+
+function resolveAppInfoPlistPaths(template, platform) {
+    return {
+        macos: platform === 'ios' ? null : (platform === 'both' ? 'macOS (App)/Info.plist' : `${template.app}/Info.plist`),
+        ios: template.iosInfo,
+    };
+}
+
+/** 写入并读回验证 App Store 提交必需的 Info.plist 元数据（macOS 分类与出口合规加密声明）。 */
+export async function applySafariAppStoreMetadata(project, platform = 'both', {
+    category = DEFAULT_MACOS_APP_CATEGORY,
+    usesNonExemptEncryption = false,
+} = {}) {
+    assert(['both', 'ios', 'macos'].includes(platform), '未知 Apple 模板平台');
+    assert(typeof category === 'string' && MACOS_APP_CATEGORY_PATTERN.test(category),
+        `无效的 macOS LSApplicationCategoryType：${category}`);
+    assert(typeof usesNonExemptEncryption === 'boolean', 'ITSAppUsesNonExemptEncryption 必须为布尔值');
+    const xcodeproj = await resolveXcodeProjectPath(project);
+    const template = await locateSafariTemplate(xcodeproj, platform);
+    const plistPaths = resolveAppInfoPlistPaths(template, platform);
+    const encryptionXml = usesNonExemptEncryption ? '<true/>' : '<false/>';
+
+    if (plistPaths.macos) {
+        const abs = await templatePath(template.directory, plistPaths.macos);
+        let xml = await readFile(abs, 'utf8');
+        xml = upsertPlistEntry(xml, 'LSApplicationCategoryType', `<string>${category}</string>`);
+        xml = upsertPlistEntry(xml, 'ITSAppUsesNonExemptEncryption', encryptionXml);
+        await writeFile(abs, xml);
+    }
+    if (plistPaths.ios) {
+        const abs = await templatePath(template.directory, plistPaths.ios);
+        let xml = await readFile(abs, 'utf8');
+        xml = upsertPlistEntry(xml, 'ITSAppUsesNonExemptEncryption', encryptionXml);
+        await writeFile(abs, xml);
+    }
+
+    return verifySafariAppStoreMetadata(xcodeproj, platform, {
+        expectedCategory: platform === 'ios' ? undefined : category,
+        expectedUsesNonExemptEncryption: usesNonExemptEncryption,
+        strict: true,
+    });
+}
+
+/** 静态审计 macOS/iOS App Info.plist 的 App Store 分类与出口合规元数据。 */
+export async function verifySafariAppStoreMetadata(project, platform = 'both', {
+    expectedCategory,
+    expectedUsesNonExemptEncryption,
+    strict = true,
+} = {}) {
+    assert(['both', 'ios', 'macos'].includes(platform), '未知 Apple 模板平台');
+    if (expectedCategory !== undefined) {
+        assert(typeof expectedCategory === 'string' && MACOS_APP_CATEGORY_PATTERN.test(expectedCategory),
+            `无效的预期 LSApplicationCategoryType：${expectedCategory}`);
+    }
+    const xcodeproj = await resolveXcodeProjectPath(project);
+    const template = await locateSafariTemplate(xcodeproj, platform);
+    const plistPaths = resolveAppInfoPlistPaths(template, platform);
+    const issues = [];
+    const files = [];
+    let macosCategory = null;
+    const encryptionValues = new Set();
+
+    if (plistPaths.macos) {
+        const abs = await templatePath(template.directory, plistPaths.macos);
+        const xml = await readFile(abs, 'utf8');
+        macosCategory = readPlistStringValue(xml, 'LSApplicationCategoryType');
+        const encryption = readPlistBooleanValue(xml, 'ITSAppUsesNonExemptEncryption');
+        if (!macosCategory || !MACOS_APP_CATEGORY_PATTERN.test(macosCategory)) {
+            issues.push(`macOS Info.plist 缺少有效的 LSApplicationCategoryType（${plistPaths.macos}）`);
+        } else if (expectedCategory !== undefined && macosCategory !== expectedCategory) {
+            issues.push(`macOS LSApplicationCategoryType 不匹配：expected=${expectedCategory}, actual=${macosCategory}`);
+        }
+        if (encryption === null) {
+            issues.push(`macOS Info.plist 缺少 ITSAppUsesNonExemptEncryption（${plistPaths.macos}）`);
+        } else {
+            encryptionValues.add(encryption);
+            if (expectedUsesNonExemptEncryption !== undefined && encryption !== expectedUsesNonExemptEncryption) {
+                issues.push(`macOS ITSAppUsesNonExemptEncryption 不匹配：expected=${expectedUsesNonExemptEncryption}, actual=${encryption}`);
+            }
+        }
+        files.push({
+            platform: 'macos',
+            relativePath: plistPaths.macos,
+            category: macosCategory,
+            usesNonExemptEncryption: encryption,
+            sha256: createHash('sha256').update(xml).digest('hex'),
+        });
+    }
+
+    if (plistPaths.ios) {
+        const abs = await templatePath(template.directory, plistPaths.ios);
+        const xml = await readFile(abs, 'utf8');
+        const encryption = readPlistBooleanValue(xml, 'ITSAppUsesNonExemptEncryption');
+        if (encryption === null) {
+            issues.push(`iOS Info.plist 缺少 ITSAppUsesNonExemptEncryption（${plistPaths.ios}）`);
+        } else {
+            encryptionValues.add(encryption);
+            if (expectedUsesNonExemptEncryption !== undefined && encryption !== expectedUsesNonExemptEncryption) {
+                issues.push(`iOS ITSAppUsesNonExemptEncryption 不匹配：expected=${expectedUsesNonExemptEncryption}, actual=${encryption}`);
+            }
+        }
+        files.push({
+            platform: 'ios',
+            relativePath: plistPaths.ios,
+            usesNonExemptEncryption: encryption,
+            sha256: createHash('sha256').update(xml).digest('hex'),
+        });
+    }
+
+    if (encryptionValues.size > 1) {
+        issues.push('macOS 与 iOS Info.plist 的 ITSAppUsesNonExemptEncryption 声明不一致');
+    }
+    if (strict && issues.length > 0) {
+        throw new Error(`Safari App Store 元数据校验失败：${issues.join('；')}`);
+    }
+    return {
+        verified: issues.length === 0,
+        platform,
+        macosCategory,
+        usesNonExemptEncryption: encryptionValues.size === 1 ? [...encryptionValues][0] : null,
+        issues,
+        files,
+    };
+}
+
+function readPngDimensions(bytes) {
+    assert(bytes.length >= 24
+        && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+        && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+        && bytes.subarray(12, 16).toString('ascii') === 'IHDR',
+    '品牌图标必须是有效的 PNG 文件');
+    return {width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20)};
+}
+
+/** 用高清品牌图标替换容器模板默认缩略 Icon.png（若存在），确保 Retina 引导页清晰展示。 */
+export async function syncSafariContainerIcon(project, platform = 'both', {
+    sourcePath = path.join(root, 'assets/brand/icon-512.png'),
+} = {}) {
+    const xcodeproj = await resolveXcodeProjectPath(project);
+    const template = await locateSafariTemplate(xcodeproj, platform);
+    const relativePath = `${template.app}/Resources/Icon.png`;
+    const targetPath = path.join(template.directory, relativePath);
+    if (!await pathEntryExists(targetPath)) {
+        return {updated: false, relativePath, reason: 'not-present'};
+    }
+    await templatePath(template.directory, relativePath);
+    const bytes = await readFile(sourcePath);
+    const {width, height} = readPngDimensions(bytes);
+    assert(width >= 256 && height >= 256 && width === height, `Safari 容器品牌图标尺寸不足或非正方形：${width}x${height}`);
+    await writeFile(targetPath, bytes);
+    return {
+        updated: true,
+        relativePath,
+        width,
+        height,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+}
+
 /** 审计（并在 patch=true 时补齐并读回验证）Safari Xcode 工程中的 CODE_SIGN_ENTITLEMENTS。 */
 export async function verifySafariEntitlements(projectDir, platform = 'both', {patch = false} = {}) {
     const xcodeproj = await resolveXcodeProjectPath(projectDir);
     const rootDir = path.dirname(xcodeproj);
-    const pbxprojPath = await templatePath(rootDir, `${path.basename(xcodeproj)}/project.pbxproj`);
-    const pbxproj = await readFile(pbxprojPath, 'utf8');
-    const targets = safariTargetConfigurations(pbxproj, platform);
+    const projectFile = await resolveXcodeProjectFile(xcodeproj);
+    let targets;
+    if (projectFile.format === 'xcproj') {
+        assert(platform === 'macos', '新版 XCProject 格式目前仅支持 --platform macos');
+        targets = readMacOSSafariXCProject(projectFile.contents).entitlementTargets;
+    } else {
+        targets = safariTargetConfigurations(projectFile.contents, platform);
+    }
     const checked = [];
     const patchedSet = new Set();
 
@@ -760,7 +1192,7 @@ export async function verifySafariEntitlements(projectDir, platform = 'both', {p
     return {verified: true, platform, files: checked};
 }
 
-/** 跨平台静态审计整个 Safari Xcode 工程（不依赖 Xcode 或 macOS）。 */
+/** 跨平台静态审计整个 Safari Xcode 工程（不依赖 Xcode 或 macOS，兼容 project.pbxproj 与新版 macOS project.xcproj）。 */
 export async function verifySafariXcodeProject(projectDir, opts = {}) {
     const {
         platform,
@@ -769,34 +1201,59 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
         buildNumber,
         expectedExtensionDir,
         expectedBuildSha256,
+        requireAppStoreMetadata = false,
+        expectedCategory,
+        expectedUsesNonExemptEncryption,
     } = opts;
     const xcodeproj = await resolveXcodeProjectPath(projectDir);
     const rootDir = path.dirname(xcodeproj);
-    const pbxprojPath = await templatePath(rootDir, `${path.basename(xcodeproj)}/project.pbxproj`);
-    const pbxproj = await readFile(pbxprojPath, 'utf8');
-    const resolvedPlatform = platform ?? inferPlatformFromProject(pbxproj);
+    const projectFile = await resolveXcodeProjectFile(xcodeproj);
+    const modern = projectFile.format === 'xcproj';
+    const resolvedPlatform = modern ? (platform ?? 'macos') : (platform ?? inferPlatformFromProject(projectFile.contents));
+    if (modern) {
+        assert(resolvedPlatform === 'macos', '新版 XCProject 格式目前仅支持 --platform macos');
+    }
     const template = await locateSafariTemplate(xcodeproj, resolvedPlatform);
 
-    // 1. Bundle IDs
-    const allTargets = safariTargetConfigurations(pbxproj, resolvedPlatform);
-    const appTarget = allTargets.find(t => t.productType === 'com.apple.product-type.application');
-    assert(appTarget, 'Apple 工程缺少 application target');
-    const resolvedBundleId = bundleId ?? appTarget.configurations[0].bundleId;
-    const targetBundleIdentifiers = verifySafariBundleIdentifiers(pbxproj, resolvedBundleId, resolvedPlatform);
+    let resolvedBundleId;
+    let targetBundleIdentifiers;
+    let deployment;
+    let versions;
 
-    // 2. Deployment targets
-    const deployment = readSafariDeploymentRequirements(pbxproj, resolvedPlatform);
-    if (resolvedPlatform !== 'macos') {
-        assert(Number(deployment.minimumOS.ios.split('.')[0]) >= SAFARI_DEPLOYMENT_MINIMUMS.IPHONEOS_DEPLOYMENT_TARGET,
-            `Safari iOS deployment target 过低：${deployment.minimumOS.ios}`);
-    }
-    if (resolvedPlatform !== 'ios') {
+    if (modern) {
+        const parsed = readMacOSSafariXCProject(projectFile.contents);
+        const appTarget = parsed.rawTargets.find(t => t.productType === 'com.apple.product-type.application');
+        assert(appTarget, 'Apple 工程缺少 application target');
+        resolvedBundleId = bundleId ?? appTarget.bundleId;
+        targetBundleIdentifiers = verifyMacOSSafariXCProjectBundleIdentifiers(parsed, resolvedBundleId);
+        deployment = {minimumOS: parsed.minimumOS, targets: parsed.targets};
         assert(Number(deployment.minimumOS.macos.split('.')[0]) >= SAFARI_DEPLOYMENT_MINIMUMS.MACOSX_DEPLOYMENT_TARGET,
             `Safari macOS deployment target 过低：${deployment.minimumOS.macos}`);
+        versions = readMacOSSafariXCProjectMarketingVersions(parsed);
+    } else {
+        const pbxproj = projectFile.contents;
+        // 1. Bundle IDs
+        const allTargets = safariTargetConfigurations(pbxproj, resolvedPlatform);
+        const appTarget = allTargets.find(t => t.productType === 'com.apple.product-type.application');
+        assert(appTarget, 'Apple 工程缺少 application target');
+        resolvedBundleId = bundleId ?? appTarget.configurations[0].bundleId;
+        targetBundleIdentifiers = verifySafariBundleIdentifiers(pbxproj, resolvedBundleId, resolvedPlatform);
+
+        // 2. Deployment targets
+        deployment = readSafariDeploymentRequirements(pbxproj, resolvedPlatform);
+        if (resolvedPlatform !== 'macos') {
+            assert(Number(deployment.minimumOS.ios.split('.')[0]) >= SAFARI_DEPLOYMENT_MINIMUMS.IPHONEOS_DEPLOYMENT_TARGET,
+                `Safari iOS deployment target 过低：${deployment.minimumOS.ios}`);
+        }
+        if (resolvedPlatform !== 'ios') {
+            assert(Number(deployment.minimumOS.macos.split('.')[0]) >= SAFARI_DEPLOYMENT_MINIMUMS.MACOSX_DEPLOYMENT_TARGET,
+                `Safari macOS deployment target 过低：${deployment.minimumOS.macos}`);
+        }
+
+        // 3. Marketing & build versions
+        versions = readSafariMarketingVersions(pbxproj, resolvedPlatform);
     }
 
-    // 3. Marketing & build versions
-    const versions = readSafariMarketingVersions(pbxproj, resolvedPlatform);
     if (marketingVersion !== undefined) {
         assert(versions.marketingVersion === marketingVersion,
             `Safari MARKETING_VERSION 不匹配：expected=${marketingVersion}, actual=${versions.marketingVersion}`);
@@ -818,24 +1275,47 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
             `Safari 工程内嵌扩展与源目录 ${expectedExtensionDir} 不一致`);
     }
 
-    // 5. Info.plist (iOS team placeholder)
+    // 5. Info.plist (iOS team placeholder + App Store metadata)
     if (template.iosInfo) {
         const iosPlist = await readFile(await templatePath(rootDir, template.iosInfo), 'utf8');
         assert(iosPlist.includes('<key>FluentReadDevelopmentTeam</key>') && iosPlist.includes('$(DEVELOPMENT_TEAM)'),
             `iOS Info.plist 缺少 FluentReadDevelopmentTeam 配置：${template.iosInfo}`);
     }
+    const appStoreMetadata = await verifySafariAppStoreMetadata(xcodeproj, resolvedPlatform, {
+        expectedCategory,
+        expectedUsesNonExemptEncryption,
+        strict: Boolean(requireAppStoreMetadata || expectedCategory !== undefined || expectedUsesNonExemptEncryption !== undefined),
+    });
 
     // 6. Entitlements
     const entitlements = await verifySafariEntitlements(xcodeproj, resolvedPlatform, {patch: false});
 
-    // 7. PrivacyInfo.xcprivacy file + pbxproj registration
+    // 7. PrivacyInfo.xcprivacy file + project registration
     const privacyRelative = `${template.app}/Resources/PrivacyInfo.xcprivacy`;
     const privacyAbs = await templatePath(rootDir, privacyRelative);
     const privacyXml = await readFile(privacyAbs, 'utf8');
     validatePrivacyManifestXml(privacyXml);
-    assert(pbxproj.includes('path = PrivacyInfo.xcprivacy;') && pbxproj.includes('PrivacyInfo.xcprivacy in Resources'),
-        'project.pbxproj 缺少 PrivacyInfo.xcprivacy 文件或 Resources 构建引用');
-    const privacyRegistration = registerPrivacyManifestInPbxproj(pbxproj);
+    let privacyManifest;
+    if (modern) {
+        privacyManifest = {
+            relativePath: privacyRelative,
+            sha256: createHash('sha256').update(privacyXml).digest('hex'),
+            registration: 'xcproj-filesystem-sync',
+            fileRefId: null,
+            buildFileIds: [],
+        };
+    } else {
+        const pbxproj = projectFile.contents;
+        assert(pbxproj.includes('path = PrivacyInfo.xcprivacy;') && pbxproj.includes('PrivacyInfo.xcprivacy in Resources'),
+            'project.pbxproj 缺少 PrivacyInfo.xcprivacy 文件或 Resources 构建引用');
+        const privacyRegistration = registerPrivacyManifestInPbxproj(pbxproj);
+        privacyManifest = {
+            relativePath: privacyRelative,
+            sha256: createHash('sha256').update(privacyXml).digest('hex'),
+            fileRefId: privacyRegistration.fileRefId,
+            buildFileIds: privacyRegistration.buildFileIds,
+        };
+    }
 
     // 8. Container guide files
     const guideFiles = [
@@ -855,6 +1335,7 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
     return {
         verified: true,
         project: xcodeproj,
+        projectFormat: projectFile.format,
         platform: resolvedPlatform,
         bundleId: resolvedBundleId,
         marketingVersion: versions.marketingVersion,
@@ -864,13 +1345,9 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
         extensionVersion: embeddedExtension.version,
         extensionBuildSha256: embeddedExtension.buildSha256,
         targetBundleIdentifiers,
+        appStoreMetadata,
         entitlements,
-        privacyManifest: {
-            relativePath: privacyRelative,
-            sha256: createHash('sha256').update(privacyXml).digest('hex'),
-            fileRefId: privacyRegistration.fileRefId,
-            buildFileIds: privacyRegistration.buildFileIds,
-        },
+        privacyManifest,
         containerGuideFiles: guideFiles,
         signed: false,
         notarized: false,

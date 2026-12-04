@@ -17,7 +17,7 @@ const arg = (key, fallback) => {const i = process.argv.indexOf(`--${key}`); retu
 const extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-reading-layout-ui'));
 const {chromium} = require(path.join(arg('playwright-root'), 'playwright'));
-const helperPath = arg('focus-safe-helper', path.join(os.homedir(), '.codex/skills/fluentread-extension-ui-test/scripts/focus-safe-browser.cjs'));
+const helperPath = arg('focus-safe-helper', path.resolve(__dirname, 'focus-safe-browser.cjs'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} = require(helperPath);
 const {createRuntimeDiagnostics, finalizeRun} = require(path.join(path.dirname(helperPath), 'runtime-diagnostics.cjs'));
 const SOURCE = 'Reading should feel calm and effortless. Colors and lines should follow the page you are reading.';

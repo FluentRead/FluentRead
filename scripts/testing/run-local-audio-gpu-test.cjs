@@ -14,8 +14,8 @@ const source = path.resolve(arg('extension-dir', path.join(root, '.output/chrome
 const artifacts = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-local-audio-gpu'));
 const kinds = arg('kinds', 'tts,whisper').split(',');
 const installWithCdp = arg('extension-install', 'flags') === 'cdp';
-const {chromium} = require(path.join(arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'), 'playwright'));
-const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(arg('focus-safe-helper', '~/.codex/skills/fluentread-browser-translation-test/scripts/focus-safe-browser.cjs'));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
+const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(arg('focus-safe-helper', path.resolve(__dirname, 'focus-safe-browser.cjs')));
 const {measureBrowser} = require('./local-model-browser-helpers.cjs');
 const nativeTimeoutMs = Number(arg('native-timeout-ms', '30000'));
 assert.ok(Number.isSafeInteger(nativeTimeoutMs) && nativeTimeoutMs > 0, 'native-timeout-ms must be a positive integer');

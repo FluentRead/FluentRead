@@ -65,4 +65,4 @@ pnpm docs:preview
 
 ## 参考与来源
 
-展示顺序参考 [Read Frog Storybook](https://storybook.readfrog.app/?path=/docs/foundations-colors--docs)，组件和样式使用流畅阅读自身的 Vue、Element Plus 与 Vite 实现。工具说明见 [Storybook Vue 与 Vite 文档](https://storybook.js.org/docs/8/get-started/frameworks/vue3-vite)。
+组件和样式使用流畅阅读自身的 Vue、Element Plus 与 Vite 实现。工具说明见 [Storybook Vue 与 Vite 文档](https://storybook.js.org/docs/8/get-started/frameworks/vue3-vite)。

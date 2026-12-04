@@ -14,7 +14,7 @@ const helper = require('./focus-safe-browser.cjs');
 const {guardBrowserClose} = require('./owned-browser-close.cjs');
 const arg = (name, fallback) => {const i = process.argv.indexOf(`--${name}`);return i < 0 ? fallback : process.argv[i + 1];};
 const extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
-const playwrightRoot = arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules');
+const playwrightRoot = arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules')));
 const {chromium} = require(path.join(playwrightRoot, 'playwright'));
 assert.equal(process.platform, 'darwin', 'This driver requires the existing macOS background helper');
 assert(!process.env.PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK, 'Service-worker HTTP interception must remain enabled');

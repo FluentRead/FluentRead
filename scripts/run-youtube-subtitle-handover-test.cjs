@@ -21,7 +21,7 @@ if (!playwrightRoot) throw new Error('--playwright-root is required');
 const {chromium} = createRequire(path.join(playwrightRoot, 'youtube-handover.cjs'))('playwright');
 const helper = require(path.resolve(arg('focus-safe-helper', path.join(__dirname, 'testing/focus-safe-browser.cjs'))));
 const {createRuntimeDiagnostics} = require(path.resolve(arg('runtime-diagnostics-helper',
-  path.join(os.homedir(), '.codex/skills/fluentread-browser-translation-test/scripts/runtime-diagnostics.cjs'))));
+  path.resolve(__dirname, '../.agents/skills/fluentread-browser-translation-test/scripts/runtime-diagnostics.cjs'))));
 const diagnostics = createRuntimeDiagnostics();
 const phrase = "Hey, it doesn't matter as long as I get it done!";
 const repeatedCue = 'A whole sentence. A whole sentence.';

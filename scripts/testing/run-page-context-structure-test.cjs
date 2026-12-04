@@ -14,9 +14,9 @@ const arg = (name, fallback) => {
 const sourceRoot = path.resolve(arg('source-root', path.join(__dirname, '../..')));
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-page-context-structure'));
 const {chromium} = require(path.join(arg('playwright-root',
-  '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'), 'playwright'));
+  (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(arg('focus-safe-helper',
-  '~/.codex/skills/fluentread-extension-ui-test/scripts/focus-safe-browser.cjs'));
+  path.resolve(__dirname, 'focus-safe-browser.cjs')));
 const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild');
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-context-structure-'));
 const cases = [

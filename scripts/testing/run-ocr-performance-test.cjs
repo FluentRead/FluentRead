@@ -8,7 +8,7 @@ const extension = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 const artifacts = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-ocr-performance'));
 const label = arg('label', 'candidate');
 const imageFile = arg('image-file');
-const {chromium} = require(path.join(arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'), 'playwright'));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(arg('focus-safe-helper', path.join(__dirname, 'focus-safe-browser.cjs')));
 let profile, fixture;
 fs.mkdirSync(artifacts, {recursive: true});

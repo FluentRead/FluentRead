@@ -23,7 +23,7 @@ const baseline = process.argv.includes('--baseline');
 const allCases = ['pointer-performance', 'latest-point', 'repeat-loading', 'viewport-leave', 'hidden-tab', 'route-change', 'dom-replacement', 'failure-retry'];
 const selectedCases = arg('cases', allCases.join(',')).split(',').filter(Boolean);
 assert.ok(selectedCases.length && selectedCases.every(name => allCases.includes(name)), `--cases must use: ${allCases.join(',')}`);
-const {chromium} = require(path.join(arg('playwright-root', path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules')), 'playwright'));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
 // 使用 Playwright 公开的 noDefaults CDP 选项保留浏览器原生 focus/visibility。
 // 只代理本脚本的连接，不改变共享 helper 或 Playwright 的模块对象。
 const nativeFocusChromium = {

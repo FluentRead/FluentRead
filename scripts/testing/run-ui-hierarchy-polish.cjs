@@ -19,7 +19,7 @@ const extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-ui-hierarchy-polish'));
 const browserPath = arg('browser-path', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge');
 const helperPath = path.resolve(arg('focus-safe-helper', path.join(__dirname, 'focus-safe-browser.cjs')));
-const playwrightRoot = arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules');
+const playwrightRoot = arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules')));
 const auditSections = arg('audit-sections', 'false');
 
 async function until(check, label, duration = timeout) {

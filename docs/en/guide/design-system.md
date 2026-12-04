@@ -65,4 +65,4 @@ pnpm docs:preview
 
 ## References
 
-The order draws on [Read Frog Storybook](https://storybook.readfrog.app/?path=/docs/foundations-colors--docs). Components and styles use FluentRead’s own Vue, Element Plus, and Vite implementation. See the [Storybook Vue and Vite documentation](https://storybook.js.org/docs/8/get-started/frameworks/vue3-vite) for the tool itself.
+Components and styles use FluentRead’s own Vue, Element Plus, and Vite implementation. See the [Storybook Vue and Vite documentation](https://storybook.js.org/docs/8/get-started/frameworks/vue3-vite) for the tool itself.

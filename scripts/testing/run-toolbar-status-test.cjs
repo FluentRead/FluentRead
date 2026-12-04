@@ -3,7 +3,7 @@ const {guardBrowserClose} = require('./owned-browser-close.cjs');
 const argument=(name,fallback)=>{const i=process.argv.indexOf('--'+name);return i<0?fallback:process.argv[i+1]};
 const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('crypto'),assert=require('assert/strict');
 const {execFileSync}=require('child_process');
-const {chromium}=require(path.join(argument('playwright-root','~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'),'playwright'));
+const {chromium}=require(path.join(argument('playwright-root',(process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))),'playwright'));
 const helper=require(argument('focus-safe-helper',path.join(__dirname, 'focus-safe-browser.cjs')));
 const out=path.resolve(argument('artifacts-dir','/private/tmp/fluentread-toolbar-status')),ext=path.resolve(argument('extension-dir','.output/chrome-mv3'));fs.mkdirSync(out,{recursive:true});
 const windowQuery=argument('window-query',null);

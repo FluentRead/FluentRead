@@ -12,9 +12,9 @@ function arg(name, fallback) {
 const extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-interface-skin-keyboard'));
 const {chromium} = require(path.join(arg('playwright-root',
-  '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'), 'playwright'));
+  (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(arg('focus-safe-helper',
-  '~/.codex/skills/fluentread-extension-ui-test/scripts/focus-safe-browser.cjs'));
+  path.resolve(__dirname, 'focus-safe-browser.cjs')));
 const manifest = JSON.parse(fs.readFileSync(path.join(extensionDir, 'manifest.json'), 'utf8'));
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-skin-keyboard-'));
 const report = {extensionDir, scope: 'interface skin radio keyboard, quick close, cross-page update, dark and 390px layout', errors: [], checks: []};

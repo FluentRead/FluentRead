@@ -11,7 +11,7 @@ const arg=(name,fallback)=>{const i=process.argv.indexOf(`--${name}`);return i<0
 const suite=arg('suite');assert(['glossary','area'].includes(suite),'Pass --suite glossary or --suite area');
 const extensionDir=path.resolve(arg('extension-dir','.output/chrome-mv3'));
 const artifacts=path.resolve(arg('artifacts-dir'));fs.mkdirSync(artifacts,{recursive:true});
-const packages=arg('playwright-root',path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'));
+const packages=arg('playwright-root',(process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules')));
 const {chromium}=require(path.join(packages,'playwright'));
 const helper=require('./focus-safe-browser.cjs');
 const diagnostics=require(path.resolve(arg('runtime-diagnostics-helper'))).createRuntimeDiagnostics();

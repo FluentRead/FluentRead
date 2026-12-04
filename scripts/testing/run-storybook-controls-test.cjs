@@ -20,7 +20,7 @@ const extensionArg = arg('extension-dir', '.output/chrome-mv3');
 const extensionDir = extensionArg === 'none' ? null : path.resolve(extensionArg);
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-storybook-controls'));
 const helperPath = path.resolve(arg('focus-safe-helper', path.join(__dirname, 'focus-safe-browser.cjs')));
-const playwrightRoot = arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules');
+const playwrightRoot = arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules')));
 const browserPath = arg('browser-path', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, label) {

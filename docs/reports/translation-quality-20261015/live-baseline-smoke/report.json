@@ -1898,7 +1898,7 @@
   "environment": {
     "node": "v20.11.1",
     "platform": "darwin",
-    "sourceRoot": "workspace/FluentRead",
+    "sourceRoot": "FluentRead",
     "revision": "fa431a8459f3c1ddcd0c274d6c027cb8223b16c2",
     "sourceHashes": {
       "src/services/translation/types.ts": "74e3bf3405cc753308ec17fa3f3d691b4956f6e8ee8871c29e21757c77cc7966",

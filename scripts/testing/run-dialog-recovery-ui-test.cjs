@@ -11,7 +11,7 @@ const arg=(key,fallback)=>{const i=process.argv.indexOf('--'+key);return i<0?fal
 const suite=arg('suite');assert(['backup','dialogs','translation'].includes(suite),'Pass --suite backup, dialogs or translation');
 const extensionDir=path.resolve(arg('extension-dir','.output/chrome-mv3')),artifacts=path.resolve(arg('artifacts-dir'));
 fs.mkdirSync(artifacts,{recursive:true});
-const {chromium}=require(path.join(arg('playwright-root',path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules')),'playwright'));
+const {chromium}=require(path.join(arg('playwright-root',(process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))),'playwright'));
 const helper=require('./focus-safe-browser.cjs'),diagnostics=require(path.resolve(arg('runtime-diagnostics-helper'))).createRuntimeDiagnostics();
 const profileDir=fs.mkdtempSync(path.join(os.tmpdir(),'fluentread-dialog-recovery-'));
 const report={ok:false,suite,extensionDir,cases:[],screenshots:[],requests:[],cleanupErrors:[],limitations:['Isolated Edge production UI; no Firefox/native mobile acceptance.','Synthetic config and loopback provider responses; no live provider, cloud account or language-pack download validation.']};

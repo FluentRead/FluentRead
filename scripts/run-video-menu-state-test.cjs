@@ -20,7 +20,7 @@ if (!helperPath || !playwrightRoot) throw new Error('Explicit focus-safe helper 
 const helper = require(path.resolve(helperPath));
 // 图标可见性专项单独采集隔离世界、设置页与后台；完整菜单套件另含故意失败用例。
 const diagnostics = buttonVisibilityOnly ? require(path.resolve(arg('runtime-diagnostics-helper',
-  path.join(os.homedir(), '.codex/skills/fluentread-browser-translation-test/scripts/runtime-diagnostics.cjs')))).createRuntimeDiagnostics() : undefined;
+  path.resolve(__dirname, '../.agents/skills/fluentread-browser-translation-test/scripts/runtime-diagnostics.cjs')))).createRuntimeDiagnostics() : undefined;
 const {chromium} = createRequire(path.join(playwrightRoot, 'video-menu-proof.cjs'))('playwright');
 fs.mkdirSync(artifacts, {recursive: true});
 const mediaFile = path.join(artifacts, 'fixture.mp4');

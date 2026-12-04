@@ -22,7 +22,7 @@ const translationBefore = process.argv.includes('--translation-before');
 const repeated = process.argv.includes('--repeated-source');
 const allowChineseBaseline = process.argv.includes('--allow-chinese-baseline');
 const cpuRate = Number(arg('cpu-rate', '1'));
-const {chromium} = require(path.join(arg('playwright-root', path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules')), 'playwright'));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} = require(arg('focus-safe-helper', path.join(__dirname, 'focus-safe-browser.cjs')));
 assert.ok(Number.isInteger(paragraphs) && paragraphs>0, '--paragraphs must be a positive integer');
 assert.ok(Number.isFinite(cpuRate) && cpuRate>=1, '--cpu-rate must be at least 1');

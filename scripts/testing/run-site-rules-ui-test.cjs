@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 function arg(name, fallback) { const index = process.argv.indexOf('--' + name); return index < 0 ? fallback : process.argv[index + 1]; }
 const extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-site-rules-ui'));
-const {chromium} = require(path.join(arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'), 'playwright'));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} =
   require(arg('focus-safe-helper', path.join(__dirname, 'focus-safe-browser.cjs')));
 fs.mkdirSync(artifactsDir, {recursive: true});

@@ -21,11 +21,11 @@ function argument(name, fallback) {
 const extensionDir = path.resolve(argument('extension-dir', '.output/chrome-mv3'));
 const playwrightRoot = path.resolve(argument(
   'playwright-root',
-  '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+  (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules')),
 ));
 const focusHelper = path.resolve(argument(
   'focus-safe-helper',
-  '~/.codex/skills/fluentread-extension-ui-test/scripts/focus-safe-browser.cjs',
+  path.resolve(__dirname, 'focus-safe-browser.cjs'),
 ));
 const artifactsDir = path.resolve(argument('artifacts-dir', '/private/tmp/fluentread-loading-motion-ui'));
 const browserPath = argument('browser-path', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge');

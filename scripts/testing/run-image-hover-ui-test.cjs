@@ -15,8 +15,8 @@ function argument(name, fallback) {
 }
 const extensionDir = path.resolve(argument('extension-dir', '.output/chrome-mv3'));
 const artifactsDir = path.resolve(argument('artifacts-dir', path.join(os.tmpdir(), 'fluentread-image-hover-ui')));
-const {chromium} = require(path.join(argument('playwright-root', path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules')), 'playwright'));
-const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(argument('focus-safe-helper', path.join(os.homedir(), '.codex/skills/fluentread-browser-translation-test/scripts/focus-safe-browser.cjs')));
+const {chromium} = require(path.join(argument('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
+const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(argument('focus-safe-helper', path.resolve(__dirname, 'focus-safe-browser.cjs')));
 const browserPath = argument('browser-path', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const liveUrl = argument('live-url', '');
 const report = {cases: [], errors: []};

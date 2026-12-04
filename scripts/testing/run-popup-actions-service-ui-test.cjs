@@ -15,8 +15,8 @@ const browserPath = arg('browser-path', '/Applications/Microsoft Edge.app/Conten
 const loadViaCdp = process.argv.includes('--load-via-cdp');
 const headed = process.argv.includes('--headed'); // 仅在本次用户明确允许前台测试后传入。
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-popup-actions-service-ui'));
-const {chromium} = require(path.join(arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'), 'playwright'));
-const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} = require(arg('focus-safe-helper', '~/.codex/skills/fluentread-extension-ui-test/scripts/focus-safe-browser.cjs'));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
+const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} = require(arg('focus-safe-helper', path.resolve(__dirname, 'focus-safe-browser.cjs')));
 const timeout = 30000;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const report = {ok: false, artifact: 'production', extensionDir, browserPath, cases: [], persistenceCases: [], quickClose: false, latestWriteWins: false, crossPageSync: false, consoleErrors: [], screenshots: [], layout: {},

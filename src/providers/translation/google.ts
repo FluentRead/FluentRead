@@ -38,7 +38,6 @@ const GOOGLE_TRANSLATE_BATCH_URLS = [
 const GOOGLE_TRANSLATE_HTML_URL = 'https://translate-pa.googleapis.com/v1/translateHtml';
 const GOOGLE_TRANSLATE_LIST_URL = 'https://translate.googleapis.com/translate_a/t';
 // Google 网页组件随浏览器脚本分发的公开协议标识，不是用户的 Google Cloud 凭据。
-// Google 网页组件公开协议标识。
 const GOOGLE_BROWSER_PUBLIC_KEY = 'AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520';
 const GOOGLE_TRANSLATE_TOTAL_TIMEOUT_MS = 8_000;
 const GOOGLE_TRANSLATE_ATTEMPT_TIMEOUT_MS = 2_000;

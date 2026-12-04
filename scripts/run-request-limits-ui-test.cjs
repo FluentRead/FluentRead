@@ -19,7 +19,7 @@ function parseArgs() {
   const extensionDir = path.resolve(arg('extension-dir'));
   const playwrightRoot = path.resolve(arg('playwright-root'));
   const focusSafeHelper = path.resolve(arg('focus-safe-helper'));
-  const artifactsDir = path.resolve(arg('artifacts-dir', 'workspace/artifacts/issue-521-request-limits/browser-production'));
+  const artifactsDir = path.resolve(arg('artifacts-dir', path.join(os.tmpdir(), 'fluentread-request-limits-browser-production')));
   assert(fs.existsSync(path.join(extensionDir, 'manifest.json')), `缺少扩展构建产物: ${extensionDir}`);
   assert(fs.existsSync(focusSafeHelper), `缺少 focus-safe helper: ${focusSafeHelper}`);
   assert(fs.existsSync(playwrightRoot), `缺少 Playwright runtime: ${playwrightRoot}`);

@@ -35,7 +35,7 @@ const nestedScale = Number(arg('nested-scale','1'));
 assert.ok(Number.isFinite(nestedScale) && nestedScale>=0.25 && nestedScale<=2,'Nested scale must be from 0.25 to 2');
 const cpuSessions = new WeakMap();
 const metricSessions = new WeakMap();
-const {chromium} = require(path.join(arg('playwright-root', path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules')), 'playwright'));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
 // 连接临时浏览器时保留原生 tab 可见性，不启用 Playwright 默认的 focus/media 覆盖。
 const nativeContextChromium = {
   connectOverCDP: (endpoint, options) => chromium.connectOverCDP(endpoint, {...options, noDefaults: true}),

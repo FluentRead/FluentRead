@@ -22,7 +22,7 @@ const playwrightRoot = arg('playwright-root');
 if (!helperPath || !playwrightRoot) throw new Error('Explicit focus-safe helper and Playwright runtime are required');
 const helper = require(path.resolve(helperPath));
 const {createRuntimeDiagnostics} = require(path.resolve(arg('runtime-diagnostics-helper',
-  path.join(os.homedir(), '.codex/skills/fluentread-browser-translation-test/scripts/runtime-diagnostics.cjs'))));
+  path.resolve(__dirname, '../.agents/skills/fluentread-browser-translation-test/scripts/runtime-diagnostics.cjs'))));
 const diagnostics = createRuntimeDiagnostics();
 const {chromium} = createRequire(path.join(playwrightRoot, 'youtube-sync-proof.cjs'))('playwright');
 fs.mkdirSync(artifacts, {recursive: true});

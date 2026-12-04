@@ -20,7 +20,7 @@ assert(expectedServiceRules === undefined || ['present', 'absent'].includes(expe
 const promptDefaultsPath = arg('prompt-defaults', undefined);
 const promptDefaults = promptDefaultsPath === undefined ? undefined : JSON.parse(fs.readFileSync(path.resolve(promptDefaultsPath), 'utf8'));
 const helper = require(path.resolve(arg('focus-safe-helper', path.join(__dirname, 'focus-safe-browser.cjs'))));
-const {chromium} = require(path.join(arg('playwright-root', '~/.cache/playwright-runtimes/codex-primary-runtime/dependencies/node/node_modules'), 'playwright'));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
 const manifest = JSON.parse(fs.readFileSync(path.join(extensionDir, 'manifest.json'), 'utf8'));
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fluentread-onboarding-provider-'));
 const report = {ok: false, expected, extensionDir, scope: 'First-use language keyboard and first provider-dialog loading in owned background Edge. No live provider, API keys, model downloads or Firefox runtime.', keys: [], screenshots: [], scriptRequests: [], consoleErrors: [], externalRequests: [], cleanup: {profileRemoved: false}};

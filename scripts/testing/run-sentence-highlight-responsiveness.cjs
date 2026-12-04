@@ -18,8 +18,8 @@ const extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-sentence-responsiveness'));
 const baseline = process.argv.includes('--baseline');
 const traceBudget = process.argv.includes('--trace-budget');
-const {chromium} = require(path.join(arg('playwright-root', path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules')), 'playwright'));
-const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} = require(arg('focus-safe-helper', path.join(os.homedir(), '.codex/skills/fluentread-extension-ui-test/scripts/focus-safe-browser.cjs')));
+const {chromium} = require(path.join(arg('playwright-root', (process.env?.FLUENTREAD_PLAYWRIGHT_ROOT || path.resolve(__dirname, '../../node_modules'))), 'playwright'));
+const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} = require(arg('focus-safe-helper', path.resolve(__dirname, 'focus-safe-browser.cjs')));
 const alignmentStress = process.argv.includes('--alignment-stress');
 const cases = alignmentStress
   ? [{id: 'alignment-limit', emptyNodes: 0, sentences: 9000, sentence: 'Go!', expectedHighlight: false},

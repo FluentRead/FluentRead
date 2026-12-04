@@ -13,7 +13,7 @@ import {
 } from '../localTranslation';
 import {customModelString, services} from './services';
 
-// 2026-11-28 更新已核实的文本模型与默认档位，清理退役或过旧候选；历史选型依据见 docs/reports/model-catalog-20261103.md。
+// 2026-11-28 更新已核实的文本模型与默认档位，清理退役或过旧候选。
 // 当前官方模型编号的单一来源，同时供列表和旧配置迁移使用。
 export const currentModelIds = {
     openai: "gpt-5.6-luna",

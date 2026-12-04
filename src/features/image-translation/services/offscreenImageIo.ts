@@ -1,8 +1,8 @@
 /**
  * @file src/features/image-translation/services/offscreenImageIo.ts
  * 文件职责：封装 Offscreen 图片翻译的图像解码校验、取消信号让出、进度上报、跨上下文文本批译与选区裁剪 I/O 能力。
- * 主要内容：提供带尺寸和超时预算的图像加载器、事件循环取消检查、旁路进度通知、扩展后台文字翻译 RPC 及可取消的 Canvas 选区裁剪。
- * 模块边界：仅处理 Offscreen 侧基础图像与消息 I/O，不执行 OCR 推理、文本排版、Alpha 保护或像素修补算法。
+ * 主要内容：提供带尺寸和超时预算的图像加载器、事件循环取消检查、旁路进度通知、扩展后台文字翻译 RPC 及可取消的 Canvas 选区裁剪，并支持注入发往后台的 callback runtime。
+ * 模块边界：仅处理 Offscreen 侧基础图像与消息 I/O，不执行 OCR 推理、文本排版、Alpha 保护或像素修补算法；回传后台的 callback runtime 由组合根注入（Safari 为同源页面通道），未注入时回退 chrome.runtime。
  */
 import {createImageTranslationFailure} from '../failure';
 import {IMAGE_PROGRESS_MESSAGE_TYPE, type ImageTranslationStage} from '../progress';
@@ -77,10 +77,30 @@ export async function checkImageCancellation(signal?: AbortSignal): Promise<void
     throwIfImageOperationAborted(signal);
 }
 
+/** 发往后台的 callback runtime；Safari 后台 iframe 由组合根注入同源页面通道，其余容器使用 chrome.runtime。 */
+export interface ImageOffscreenBackgroundRuntime {
+    readonly lastError?: {readonly message?: string};
+    sendMessage(message: unknown, callback: (response: unknown) => void): void;
+}
+
+let backgroundRuntime: ImageOffscreenBackgroundRuntime | undefined;
+
+/** 由 app/offscreen 组合根在启动时注入，使文字翻译、取消与进度与其他离屏回传走同一通道。 */
+export function configureImageOffscreenBackgroundRuntime(runtime: ImageOffscreenBackgroundRuntime | undefined): void {
+    backgroundRuntime = runtime;
+}
+
+function getBackgroundRuntime(): ImageOffscreenBackgroundRuntime {
+    return backgroundRuntime ?? chrome.runtime as unknown as ImageOffscreenBackgroundRuntime;
+}
+
 export function reportProgress(requestId: string | undefined, stage: ImageTranslationStage, progress?: number): void {
     if (!requestId) return;
     // 进度是旁路；页面已关闭时不得影响取消与 OCR 主链。
-    try { chrome.runtime.sendMessage({type: IMAGE_PROGRESS_MESSAGE_TYPE, requestId, stage, progress}, () => void chrome.runtime.lastError); } catch { /* 扩展上下文可能已销毁。 */ }
+    try {
+        const runtime = getBackgroundRuntime();
+        runtime.sendMessage({type: IMAGE_PROGRESS_MESSAGE_TYPE, requestId, stage, progress}, () => void runtime.lastError);
+    } catch { /* 扩展上下文可能已销毁。 */ }
 }
 
 export async function translateImageTextsInExtension(
@@ -91,6 +111,7 @@ export async function translateImageTextsInExtension(
     imageLabelSlots?: number[],
 ): Promise<{translations: string[]; targetLanguage?: string}> {
     const operationId = requestId || `legacy-image-text-${++legacyImageTextRequestSequence}`;
+    const runtime = getBackgroundRuntime();
     const response = await new Promise<any>((resolve, reject) => {
         let settled = false;
         let timeout: ReturnType<typeof setTimeout>;
@@ -103,10 +124,10 @@ export async function translateImageTextsInExtension(
         };
         const notifyCancellation = () => {
             try {
-                chrome.runtime.sendMessage({
+                runtime.sendMessage({
                     type: 'fluentReadImageCancel',
                     requestId: operationId,
-                }, () => void chrome.runtime.lastError);
+                }, () => void runtime.lastError);
             } catch {
                 // Offscreen 正在销毁时取消消息可能无法投递；本地等待仍必须立即结束。
             }
@@ -125,7 +146,7 @@ export async function translateImageTextsInExtension(
             reject(new Error('图片文字翻译超时，请重试'));
         }), IMAGE_TEXT_TRANSLATION_TIMEOUT_MS);
         try {
-            chrome.runtime.sendMessage({
+            runtime.sendMessage({
                 type: 'fluentReadImageTranslateTexts',
                 texts,
                 ...(imageLabelSlots?.length ? {imageLabelSlots} : {}),
@@ -133,7 +154,8 @@ export async function translateImageTextsInExtension(
                 requestId: operationId,
                 timeoutMs: IMAGE_TEXT_TRANSLATION_TIMEOUT_MS,
             }, result => finish(() => {
-                if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+                const lastError = runtime.lastError;
+                if (lastError) reject(new Error(lastError.message));
                 else resolve(result);
             }));
         } catch (error) {

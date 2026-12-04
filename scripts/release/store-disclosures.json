@@ -186,6 +186,38 @@
     "https://translate.wmcloud.org/*": {
       "justification": "Built-in Wikimedia MinT free translation endpoint (Safari optional domain).",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://www.iflyrec.com/*": {
+      "justification": "Built-in iFLYREC free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://translator-api.glosbe.com/*": {
+      "justification": "Built-in Glosbe free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://lindat.mff.cuni.cz/*": {
+      "justification": "Built-in LINDAT (Charles University) free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://api.tartunlp.ai/*": {
+      "justification": "Built-in TartuNLP (University of Tartu) free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://mimir.vivaldi.com/*": {
+      "justification": "Built-in Vivaldi Translate free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://duckduckgo.com/*": {
+      "justification": "Built-in DuckDuckGo free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://miraitranslate.com/*": {
+      "justification": "Built-in Mirai Translate guest session bootstrap endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
+    "https://trial.miraitranslate.com/*": {
+      "justification": "Built-in Mirai Translate free translation endpoint (Safari optional domain).",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     }
   },
   "firefoxAmoDataCollection": {

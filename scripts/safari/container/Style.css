@@ -4,7 +4,10 @@ body { margin: 0; padding: max(24px, env(safe-area-inset-top)) max(20px, env(saf
 main { max-width: 440px; margin: 16px auto; }
 header { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
 header img { border-radius: 12px; flex: none; }
+.title-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 h1 { font-size: 24px; margin: 0 0 3px; }
+.version { font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 999px; color: light-dark(#475467, #c2cbd6); background: light-dark(#e9edf5, #272c36); }
+.version[hidden] { display: none; }
 header p { margin: 0; font-size: 14px; color: light-dark(#626b78, #b0b8c4); }
 h2 { font-size: 20px; line-height: 1.35; margin: 0 0 16px; }
 ol { padding-left: 26px; margin: 0 0 22px; line-height: 1.55; }

@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
 文件职责：将 Google Drive 与 WebDAV 归入同一个配置云备份入口。
-主要内容：统一备份范围说明，提供有主次的存储方式选择，记住本机选择并锁定操作中的切换。
+主要内容：统一备份范围说明，提供有主次的存储方式选择（Safari 默认选中可用的 WebDAV），记住本机选择并锁定操作中的切换。
 模块边界：只拥有 UI 选择状态；供应商连接和云备份事务交给各自客户端及共用预览界面。
 -->
 <template>
@@ -29,9 +29,12 @@ import WebDavBackup from './WebDavBackup.vue';
 const {t} = useUiI18n();
 const hasExtensionBackground = import.meta.env.BROWSER !== 'userscript';
 const methods = [{id: 'google-drive', name: 'Google Drive'}, {id: 'webdav', name: 'WebDAV'}] as const;
-const selected = ref<'google-drive' | 'webdav'>('google-drive');
+const selected = ref<'google-drive' | 'webdav'>(import.meta.env.BROWSER === 'safari' ? 'webdav' : 'google-drive');
 const busy = ref(false);
-try {if (localStorage.getItem('fluentread-cloud-backup-method') === 'webdav') selected.value = 'webdav';} catch { /* 存储受限时仍可使用默认选择。 */ }
+try {
+  const saved = localStorage.getItem('fluentread-cloud-backup-method');
+  if (saved === 'webdav' || saved === 'google-drive') selected.value = saved;
+} catch { /* 存储受限时仍可使用默认选择。 */ }
 watch(selected, value => {try {localStorage.setItem('fluentread-cloud-backup-method', value);} catch { /* 选择仍对本次页面有效。 */ }});
 </script>
 <style scoped>

@@ -4,20 +4,26 @@ import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {runInNewContext} from 'node:vm';
 import {
+    DEFAULT_MACOS_APP_CATEGORY,
     applyContainerGuide,
     applyDeploymentTargets,
     applyPrivacyManifest,
+    applySafariAppStoreMetadata,
     applySafariBundleIdentifiers,
     applySafariMarketingVersions,
     buildSafariUnsigned,
     readMacOSSafariXCProject,
     resolveXcodeProjectFile,
+    syncSafariContainerIcon,
     updateMacOSSafariXCProject,
+    verifySafariAppStoreMetadata,
     verifySafariEntitlements,
     verifySafariXcodeProject,
 } from '../scripts/safari/package.mjs';
 import {
+    classifyCodeSigningIdentity,
     createExportOptionsPlist,
     parseCodeSigningIdentities,
     runSafariSigningPreflight,
@@ -614,4 +620,164 @@ test('modern macOS Xcode project.xcproj enforces macos-only boundary, rejects sy
     // Missing both project.pbxproj and project.xcproj rejected
     await rm(xcprojPath);
     await assert.rejects(resolveXcodeProjectFile(xcodeproj), /缺少 project\.pbxproj 或 project\.xcproj/u);
+});
+
+test('applySafariAppStoreMetadata & verifySafariAppStoreMetadata enforce macOS category and export compliance across pbxproj and xcproj', async t => {
+    const {root, xcodeproj} = await createSafariXcodeFixture(t, {platform: 'both'});
+    const pbxPath = path.join(xcodeproj, 'project.pbxproj');
+    const bundleId = 'org.fluentread.ReleaseApp';
+    let pbx = await readFile(pbxPath, 'utf8');
+    pbx = applyDeploymentTargets(pbx, 'both');
+    pbx = applySafariBundleIdentifiers(pbx, bundleId, 'both');
+    pbx = applySafariMarketingVersions(pbx, {marketingVersion: '0.0.44', buildNumber: '44', platform: 'both'});
+    await writeFile(pbxPath, pbx);
+    await applyContainerGuide(xcodeproj, bundleId, 'both');
+    await applyPrivacyManifest(xcodeproj, 'both');
+
+    // Before applying metadata, strict audit fails while non-strict reports missing issues
+    await assert.rejects(
+        verifySafariXcodeProject(root, {platform: 'both', bundleId, requireAppStoreMetadata: true}),
+        /LSApplicationCategoryType/u,
+    );
+    const nonStrict = await verifySafariAppStoreMetadata(xcodeproj, 'both', {strict: false});
+    assert.equal(nonStrict.verified, false);
+    assert.ok(nonStrict.issues.length >= 2);
+
+    // Apply default metadata & verify idempotent upsert + readback
+    const applied = await applySafariAppStoreMetadata(xcodeproj, 'both');
+    assert.equal(applied.verified, true);
+    assert.equal(applied.macosCategory, DEFAULT_MACOS_APP_CATEGORY);
+    assert.equal(applied.usesNonExemptEncryption, false);
+
+    // Re-applying with custom category updates in-place cleanly without duplicate keys
+    const updated = await applySafariAppStoreMetadata(xcodeproj, 'both', {
+        category: 'public.app-category.utilities',
+        usesNonExemptEncryption: false,
+    });
+    assert.equal(updated.macosCategory, 'public.app-category.utilities');
+    const macPlist = await readFile(path.join(root, 'macOS (App)/Info.plist'), 'utf8');
+    assert.equal(macPlist.match(/<key>LSApplicationCategoryType<\/key>/gu)?.length, 1);
+    assert.equal(macPlist.match(/<key>ITSAppUsesNonExemptEncryption<\/key>/gu)?.length, 1);
+
+    const audited = await verifySafariXcodeProject(root, {
+        platform: 'both',
+        bundleId,
+        marketingVersion: '0.0.44',
+        buildNumber: '44',
+        requireAppStoreMetadata: true,
+        expectedCategory: 'public.app-category.utilities',
+        expectedUsesNonExemptEncryption: false,
+    });
+    assert.equal(audited.appStoreMetadata.verified, true);
+    assert.equal(audited.appStoreMetadata.macosCategory, 'public.app-category.utilities');
+
+    // Invalid category rejected
+    await assert.rejects(applySafariAppStoreMetadata(xcodeproj, 'both', {category: 'invalid'}), /LSApplicationCategoryType/u);
+
+    // Modern macOS xcproj also passes strict App Store metadata audit
+    const modern = await createSafariXCProjectFixture(t, {projectDeploymentTarget: '14.0'});
+    const modernFile = await resolveXcodeProjectFile(modern.xcodeproj);
+    const modernUpdated = updateMacOSSafariXCProject(modernFile.contents, bundleId, {marketingVersion: '0.0.44', buildNumber: '44'});
+    await writeFile(modernFile.filePath, modernUpdated.contents);
+    await applyContainerGuide(modern.xcodeproj, bundleId, 'macos');
+    await applyPrivacyManifest(modern.xcodeproj, 'macos');
+    await applySafariAppStoreMetadata(modern.xcodeproj, 'macos');
+    const modernAudit = await verifySafariXcodeProject(modern.root, {platform: 'macos', bundleId, requireAppStoreMetadata: true});
+    assert.equal(modernAudit.projectFormat, 'xcproj');
+    assert.equal(modernAudit.appStoreMetadata.verified, true);
+    assert.equal(modernAudit.appStoreMetadata.macosCategory, DEFAULT_MACOS_APP_CATEGORY);
+});
+
+test('syncSafariContainerIcon replaces Icon.png with high-res brand PNG, skips when absent, and rejects symlinks', async t => {
+    const {root, xcodeproj, appDir} = await createSafariXcodeFixture(t, {platform: 'macos'});
+    const skipped = await syncSafariContainerIcon(xcodeproj, 'macos');
+    assert.equal(skipped.updated, false);
+    assert.equal(skipped.reason, 'not-present');
+
+    const iconTarget = path.join(root, appDir, 'Resources/Icon.png');
+    await writeFile(iconTarget, Buffer.from('tiny-placeholder'));
+    const synced = await syncSafariContainerIcon(xcodeproj, 'macos');
+    assert.equal(synced.updated, true);
+    assert.equal(synced.width, 512);
+    assert.equal(synced.height, 512);
+    const written = await readFile(iconTarget);
+    assert.equal(written.readUInt32BE(16), 512);
+
+    // Symlink rejected
+    const outside = path.join(root, 'outside.png');
+    await writeFile(outside, written);
+    await rm(iconTarget);
+    await symlink(outside, iconTarget);
+    await assert.rejects(syncSafariContainerIcon(xcodeproj, 'macos'), /符号链接/u);
+});
+
+test('Safari container ViewController.swift dispatches iOS error UI on main thread, refreshes macOS state on activate, and Script.js supports all 8 locales', async () => {
+    const swift = await readFile(path.join(REPO_ROOT, 'scripts/safari/container/ViewController.swift'), 'utf8');
+    assert.match(swift, /SFSafariSettings\.openExtensionsSettings[\s\S]*DispatchQueue\.main\.async[\s\S]*settingsFailed\(\)/u);
+    assert.ok(swift.includes('NSApplication.didBecomeActiveNotification'));
+    assert.ok(swift.includes('NotificationCenter.default.removeObserver(observer)'));
+    assert.ok(swift.includes('CFBundleShortVersionString'));
+
+    const script = await readFile(path.join(REPO_ROOT, 'scripts/safari/container/Script.js'), 'utf8');
+    const checkLocale = (platform, lang, enabled, version) => {
+        const nodes = new Map();
+        const node = id => {
+            if (!nodes.has(id)) nodes.set(id, {textContent: '', hidden: false, addEventListener: () => {}});
+            return nodes.get(id);
+        };
+        const document = {documentElement: {lang: ''}, title: '', getElementById: node, querySelector: node};
+        const context = {document, window: {webkit: {messageHandlers: {controller: {postMessage: () => {}}}}}};
+        runInNewContext(`(() => {${script}\nshow(${JSON.stringify(platform)}, ${JSON.stringify(lang)}, true, ${JSON.stringify(enabled)}, ${JSON.stringify(version)});})();`, context);
+        return {document, node};
+    };
+
+    const expectations = [
+        ['en-US', 'en', 'FluentRead'],
+        ['zh-Hans-CN', 'zh-Hans', '流畅阅读'],
+        ['zh-Hant-TW', 'zh-Hant', '流暢閱讀'],
+        ['ja-JP', 'ja', 'FluentRead'],
+        ['ko-KR', 'ko', 'FluentRead'],
+        ['es-ES', 'es', 'FluentRead'],
+        ['fr-FR', 'fr', 'FluentRead'],
+        ['ru-RU', 'ru', 'FluentRead'],
+    ];
+    for (const [input, expectedLang, expectedTitle] of expectations) {
+        const {document, node} = checkLocale('mac', input, false, '0.0.44');
+        assert.equal(document.documentElement.lang, expectedLang);
+        assert.equal(document.title, expectedTitle);
+        assert.equal(node('app-version').textContent, 'v0.0.44');
+        assert.equal(node('app-version').hidden, false);
+        assert.ok(node('status').textContent.length > 0, `disabled status should render for ${input}`);
+    }
+});
+
+test('signing-preflight classifies certificate types, warns on method mismatch, and emits full developer-id ditto/notarytool/stapler sequence', async () => {
+    assert.equal(classifyCodeSigningIdentity('Developer ID Application: Acme (TEAM123456)'), 'developer-id');
+    assert.equal(classifyCodeSigningIdentity('Apple Distribution: Acme (TEAM123456)'), 'app-store-connect');
+    assert.equal(classifyCodeSigningIdentity('Apple Development: Dev (TEAM123456)'), 'development');
+
+    const devOnlyRun = (cmd, args) => {
+        if (cmd === 'xcrun' && args[0] === 'xcodebuild') return {status: 0, stdout: 'Xcode 26.0\n'};
+        if (cmd === 'xcrun' && args[0] === 'notarytool') return {status: 0, stdout: 'notarytool 1.0\n'};
+        if (cmd === 'security') {
+            return {status: 0, stdout: '  1) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Apple Development: Dev (TEAM123456)"\n'};
+        }
+        return {status: 1};
+    };
+    const report = await runSafariSigningPreflight({
+        hostPlatform: 'darwin',
+        teamId: 'TEAM123456',
+        bundleId: 'org.example.FluentRead',
+        platform: 'macos',
+        method: 'developer-id',
+        run: devOnlyRun,
+        env: {},
+    });
+    assert.equal(report.checks.codeSigningIdentities.validCount, 1);
+    assert.equal(report.checks.codeSigningIdentities.matchingMethodCount, 0);
+    assert.ok(report.warnings.some(w => w.includes('Developer ID Application')));
+    assert.ok(report.commands[0].packageZip.includes('ditto -c -k --keepParent'));
+    assert.ok(report.commands[0].notarize.includes('xcrun notarytool submit'));
+    assert.ok(report.commands[0].staple.includes('xcrun stapler staple'));
+    assert.ok(report.commands[0].assess.includes('spctl --assess'));
 });

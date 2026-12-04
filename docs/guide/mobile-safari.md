@@ -34,10 +34,11 @@ iOS 原生视频全屏不支持渲染网页浮层。Safari 原生开发预览会
 原生扩展面向 **Safari / iOS 26+**，与 Safari Userscripts 彼此独立，**切勿在同一网页同时启用**。
 
 - **分级授权**：首次使用需分别授予**网页访问权限**和**翻译服务访问权限**；免费翻译仅尝试已授权服务（拒绝后不会连续弹窗，后续可在完整设置逐条按需授权）。
-- **功能边界**：开发预览已接入图片识别/翻译、圈选翻译与扩展内朗读（仍待真机全面验证）；Chrome 内置翻译与 Chrome 专属 Google Drive 同步不可用。
+- **功能边界**：已接入图片识别/翻译（同源扩展页通道）、圈选翻译、扩展内朗读与 WebDAV 云备份（Safari 默认选中 WebDAV）；Chrome 内置翻译与 Chrome 专属 Google Drive 同步不可用。
+- **容器与商店元数据**：原生容器引导页已支持 8 种语言（中简/中繁/英/日/韩/西/法/俄）并同步高清品牌图标；Xcode 打包兼容传统 `project.pbxproj` 与新版 macOS `project.xcproj`，自动写入 `MARKETING_VERSION`、`CURRENT_PROJECT_VERSION`、`LSApplicationCategoryType`（默认 `public.app-category.productivity`）、`ITSAppUsesNonExemptEncryption = false`、符合 Apple ITMS-91053 的 `PrivacyInfo.xcprivacy` 以及 macOS App Sandbox / `network.client` entitlements。
 
 <details class="guide-details">
-<summary>从源码使用 Xcode 构建并安装 Safari 预览版</summary>
+<summary>从源码使用 Xcode 构建并准备 Safari 发布包</summary>
 
 需要 macOS、完整 Xcode 及仓库 `.nvmrc` / `package.json` 要求的 Node.js 与 pnpm 版本，在仓库根目录运行：
 
@@ -47,10 +48,11 @@ pnpm build:safari
 pnpm safari:verify
 pnpm safari:package --bundle-id org.example.FluentRead --build-number 1 --build-unsigned
 pnpm safari:verify-project .output/safari-xcode --bundle-id org.example.FluentRead --build-number 1
-pnpm safari:signing-preflight --team-id <YOUR_10_CHAR_TEAM_ID> --bundle-id org.example.FluentRead
+pnpm verify:store-preflight -- --target safari --safari-project .output/safari-xcode --out-dir reports/release/preflight
+pnpm safari:signing-preflight --team-id <YOUR_10_CHAR_TEAM_ID> --bundle-id org.example.FluentRead --emit-export-options .output/safari-export-options
 ```
 
-请将示例 bundle ID 替换为自己的标识。打包会自动写入营销版本号与构建号、注册符合 Apple ITMS-91053 的 `PrivacyInfo.xcprivacy` 并校验 macOS 沙盒与 `network.client` entitlements；`--build-unsigned` 仅在本地 macOS 上执行无签名 `xcodebuild` 编译校验（`signed: false, notarized: false`）。工程默认输出到 `.output/safari-xcode`（再次打包可加 `--project-location .output/safari-xcode-next`），真实签名、公证与上架仍由维护者使用自己的 Apple Developer 账号完成，安装后在 **设置 → App → Safari 浏览器 → 扩展 → 流畅阅读**（Mac 为 Safari 扩展设置）中启用授权。
+请将示例 bundle ID 与 `TEAM_ID` 替换为维护者自己的 Apple Developer 标识（可通过 `--category` 自定义 macOS 商店分类，通过 `--platform both|macos|ios` 限定平台）。`--build-unsigned` 仅在本地 macOS 上执行无签名 `xcodebuild` 编译校验（`signed: false, notarized: false`）；`safari:signing-preflight` 会核对本机签名证书类型（`Apple Distribution` / `Developer ID Application`）、生成 `ExportOptions-{macos,ios}.plist` 并输出精确的归档、导出与（Developer ID 模式下）`ditto` + `notarytool` + `stapler` + `spctl` 公证校验命令。工程默认输出到 `.output/safari-xcode`（再次打包可加 `--project-location .output/safari-xcode-next`），正式签名、1024×1024 AppIcon 终检、公证与 App Store Connect 上架仍由维护者使用自己的 Apple Developer 账号完成；安装后在 **设置 → App → Safari 浏览器 → 扩展 → 流畅阅读**（Mac 为 Safari 扩展设置）中启用授权。
 
 </details>
 

@@ -59,9 +59,9 @@ function installedVersion(name: string): string {
 }
 
 // 脚本管理器在安装时缓存固定版本的通用库；仓库资源固定到已发布提交，更新资源时同步换提交。
-const userscriptResourceCommit = '184a3d74f61b9d2a8d47080787f7e0180b98414d';
+const userscriptResourceCommit = 'b43682e165ae060b30e7e9d071dfdd5e48a5f295';
 // 语言文件的内容哈希来自合并后的消息目录，固定到首次包含这些文件的提交。
-const userscriptLanguageResourceCommit = 'f804e1b39dbd3313c8bdae9738ebd69a51ad2074';
+const userscriptLanguageResourceCommit = 'ccc3a07ac6b15059b581a042b259c98352c11396';
 const pinnedIconUrl = `https://cdn.jsdelivr.net/gh/FluentRead/FluentRead@${userscriptResourceCommit}/public/icon/64.png`;
 const iconMetaUrl = greasyForkSource ? pinnedIconUrl : bundleLibraries ? encodeUserscriptData(fs.readFileSync(resolve(root, 'public/icon/64.png'))) : iconDataUrl;
 const uiRequires = [

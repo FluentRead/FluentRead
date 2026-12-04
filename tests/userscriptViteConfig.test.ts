@@ -876,7 +876,7 @@ describe('userscript browser shim injection', () => {
                 expect(pinned).not.toBeNull();
                 // 固定公开资源不属于 main 的祖先，干净 CI 不必包含其旧 Git 对象；
                 // 对照已发布 PNG 的精确 pin 和 SHA256，继续拒绝图标漂移或非固定地址。
-                expect(pinned![1]).toBe('184a3d74f61b9d2a8d47080787f7e0180b98414d');
+                expect(pinned![1]).toBe('b43682e165ae060b30e7e9d071dfdd5e48a5f295');
                 expect(createHash('sha256').update(iconBytes).digest('hex')).toBe('4226fc057f80b2308a6153b3316bc02b31b74f1a7f92504e9f45f30d245b5535');
                 expect(metadataIcon).not.toBe(runtimeIcon);
             }
@@ -1089,7 +1089,7 @@ describe('userscript browser shim injection', () => {
         const defines = (userscriptConfig as {define: Record<string, string>}).define;
         const commit = JSON.parse(defines.__FLUENTREAD_USERSCRIPT_RESOURCE_COMMIT__);
         const bundles = JSON.parse(defines.__FLUENTREAD_USERSCRIPT_REMOTE_LANGUAGES__) as Record<string, string>;
-        expect(commit).toBe('f804e1b39dbd3313c8bdae9738ebd69a51ad2074');
+        expect(commit).toBe('ccc3a07ac6b15059b581a042b259c98352c11396');
         expect(bundles).toEqual(pinnedLanguageFiles);
         for (const file of Object.values(bundles)) {
             const path = `userscript/languages/${file}`;

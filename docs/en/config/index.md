@@ -57,3 +57,4 @@ You can also set overrides per **provider** or per **model** under **Translation
 - [Translation providers](/en/config/translation-engines)
 - [Appearance & reading aids](/en/config/appearance)
 - [Backup & sync](/en/config/backup-sync)
+- [GitHub Gist cloud sync guide](/en/config/github-gist-sync)

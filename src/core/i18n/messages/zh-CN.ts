@@ -45,6 +45,7 @@ import {pdfFigureTranslationChineseMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
 import {popupSponsorChineseMessages} from './popupSponsor';
 import {freePublicProvidersChineseMessages} from './freePublicProviders';
+import {cloudSyncHubChineseMessages} from './cloudSyncHub';
 
 import countForms from './count-forms.json';
 
@@ -62,6 +63,7 @@ export const zhCNMessages = {
     ...interfaceSkinRandomChineseMessages,
     ...popupSponsorChineseMessages,
     ...freePublicProvidersChineseMessages,
+    ...cloudSyncHubChineseMessages,
     "settings.backup.includeContext": "包含单词上下文",
     "feedback.serviceHint": "检查所选服务的连接或模型配置后再试。",
     "feedback.retryHint": "稍后重试，原文和当前选区会继续保留。",

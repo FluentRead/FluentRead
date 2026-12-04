@@ -1,59 +1,505 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
-文件职责：将 Google Drive 与 WebDAV 归入同一个配置云备份入口。
-主要内容：统一备份范围说明，提供有主次的存储方式选择（Safari 默认选中可用的 WebDAV），记住本机选择并锁定操作中的切换。
-模块边界：只拥有 UI 选择状态；供应商连接和云备份事务交给各自客户端及共用预览界面。
+文件职责：作为 FluentRead 六大云同步供应商（Google Drive、OneDrive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV）的统一入口中心，提供卡片式供应商切换、动态隐私安全说明与按需面板加载。
+主要内容：展示带品牌 SVG 图标、能力标签、状态圆点与推荐提示的 6 供应商网格；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；通过 defineAsyncComponent 延迟加载新增供应商面板并在油猴环境编译期裁剪，持久化上次选择的供应商（Safari 默认 WebDAV），并在操作进行中锁定切换。
+模块边界：只持有供应商选择、最近观测状态与忙碌锁状态；各供应商凭据、OAuth 授权与同步事务均由独立包装组件及后台客户端执行。
 -->
 <template>
   <section class="cloud-backup" aria-labelledby="cloud-backup-title" data-testid="cloud-config-backup">
-    <header class="settings-card-heading"><div class="settings-card-heading-copy"><h2 id="cloud-backup-title">{{ t('settings.cloud.title') }}</h2><p class="cloud-description">{{ t('settings.cloud.description') }}</p></div><el-tooltip effect="light" placement="bottom-end" :show-after="150" :trigger="['hover', 'focus']"><template #content><div class="cloud-privacy-help"><strong>{{ t('settings.drive.privacyTitle') }}</strong><ul><li>{{ t('settings.cloud.privacyEncryption') }}</li><li>{{ t(selected === 'google-drive' ? 'settings.drive.privacyStorage' : 'settings.cloud.privacyWebDavStorage') }}</li><li>{{ t(selected === 'google-drive' ? 'settings.drive.privacyAuthorization' : 'settings.cloud.privacyWebDavConnection') }}</li><li>{{ t('settings.drive.privacyExcluded') }}</li></ul></div></template><button type="button" class="cloud-privacy" :aria-label="t('settings.drive.privacyTitle')" data-testid="cloud-backup-privacy"><el-icon><Lock /></el-icon>{{ t('settings.drive.privacyBadge') }}</button></el-tooltip></header>
-    <div v-if="hasExtensionBackground" class="cloud-methods" role="radiogroup" :aria-label="t('settings.cloud.method')">
-      <label v-for="item in methods" :key="item.id" :class="{'is-selected': selected === item.id, 'is-disabled': busy}">
-        <input v-model="selected" type="radio" name="cloud-backup-method" :value="item.id" :disabled="busy" :data-testid="`cloud-method-${item.id}`" />{{ item.name }}
-      </label>
-    </div>
+    <header class="settings-card-heading">
+      <div class="settings-card-heading-copy">
+        <h2 id="cloud-backup-title">{{ t('settings.cloud.title') }}</h2>
+        <p class="cloud-description">{{ t('settings.cloud.description') }}</p>
+      </div>
+      <el-tooltip effect="light" placement="bottom-end" :show-after="150" :trigger="['hover', 'focus']">
+        <template #content>
+          <div class="cloud-privacy-help" data-testid="cloud-privacy-content">
+            <strong>{{ t('settings.drive.privacyTitle') }}</strong>
+            <ul>
+              <li>{{ t('settings.cloud.privacyEncryption') }}</li>
+              <li>{{ t(privacyStorageKey) }}</li>
+              <li>{{ t(privacyAuthKey) }}</li>
+              <li>{{ t('settings.drive.privacyExcluded') }}</li>
+            </ul>
+          </div>
+        </template>
+        <button type="button" class="cloud-privacy" :aria-label="t('settings.drive.privacyTitle')" data-testid="cloud-backup-privacy">
+          <el-icon><Lock /></el-icon>{{ t('settings.drive.privacyBadge') }}
+        </button>
+      </el-tooltip>
+    </header>
+
+    <template v-if="hasExtensionBackground">
+      <div class="cloud-methods" role="radiogroup" :aria-label="t('settings.cloud.method')" data-testid="cloud-provider-grid">
+        <label
+          v-for="item in providers"
+          :key="item.id"
+          class="cloud-provider-card"
+          :class="{'is-selected': selected === item.id, 'is-disabled': busy}"
+          :data-provider="item.id"
+        >
+          <input
+            v-model="selected"
+            type="radio"
+            name="cloud-backup-method"
+            :value="item.id"
+            :disabled="busy"
+            :data-testid="`cloud-method-${item.id}`"
+          />
+          <span class="cloud-provider-head">
+            <span class="cloud-provider-icon" aria-hidden="true">
+              <svg v-if="item.id === 'google-drive'" viewBox="0 0 20 20" fill="none">
+                <path d="M6.8 3.2h6.4l4.5 7.8-3.2 5.5H5.5l-3.2-5.5 4.5-7.8z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                <path d="M6.8 3.2l6.4 11.1M2.3 11h15.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+              <svg v-else-if="item.id === 'onedrive'" viewBox="0 0 20 20" fill="none">
+                <path d="M6.4 15.2h8.2a3.2 3.2 0 00.5-6.4A4.6 4.6 0 006.3 7.5a3.5 3.5 0 00.1 7.7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+              </svg>
+              <svg v-else-if="item.id === 'dropbox'" viewBox="0 0 20 20" fill="none">
+                <path d="M6 3.5L10 6l-4 2.5L2 6l4-2.5zm8 0L18 6l-4 2.5L10 6l4-2.5zM2 11l4-2.5L10 11l-4 2.5L2 11zm12-2.5L18 11l-4 2.5L10 11l4-2.5zM6 15.2l4-2.5 4 2.5-4 2.3-4-2.3z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+              </svg>
+              <svg v-else-if="item.id === 'github-gist'" viewBox="0 0 20 20" fill="none">
+                <path d="M7.2 6.5L3.5 10l3.7 3.5M12.8 6.5L16.5 10l-3.7 3.5M11.2 4.5L8.8 15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <svg v-else-if="item.id === 'browser-sync'" viewBox="0 0 20 20" fill="none">
+                <path d="M15.6 8.3A6 6 0 005.2 6.2M4.4 11.7a6 6 0 0010.4 2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                <path d="M15.8 5.2v3.2h-3.2M4.2 14.8v-3.2h3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <svg v-else viewBox="0 0 20 20" fill="none">
+                <rect x="3" y="4" width="14" height="4.8" rx="1.4" stroke="currentColor" stroke-width="1.5" />
+                <rect x="3" y="11.2" width="14" height="4.8" rx="1.4" stroke="currentColor" stroke-width="1.5" />
+                <circle cx="6.2" cy="6.4" r="0.8" fill="currentColor" />
+                <circle cx="6.2" cy="13.6" r="0.8" fill="currentColor" />
+              </svg>
+            </span>
+            <span class="cloud-provider-title">{{ item.label }}</span>
+            <span
+              class="cloud-provider-dot"
+              :class="providerDotClass(item.id)"
+              :aria-hidden="true"
+              :data-testid="`cloud-status-dot-${item.id}`"
+            />
+          </span>
+          <span class="cloud-provider-summary">{{ t(item.summaryKey) }}</span>
+          <span class="cloud-provider-pills">
+            <span v-for="pillKey in item.pills" :key="pillKey" class="cloud-pill">{{ t(pillKey) }}</span>
+            <span
+              v-if="providerLiveState(item.id)"
+              class="cloud-pill"
+              :class="providerLiveState(item.id)!.pillClass"
+              :data-testid="`cloud-status-pill-${item.id}`"
+            >{{ providerLiveState(item.id)!.label }}</span>
+          </span>
+        </label>
+      </div>
+      <p class="cloud-hub-recommendation" data-testid="cloud-hub-recommendation">{{ t('settings.cloudHub.recommendation') }}</p>
+    </template>
+
     <el-alert v-if="!hasExtensionBackground" :title="t('settings.cloud.unavailable')" type="info" :closable="false" show-icon />
-    <GoogleDriveSync v-else-if="selected === 'google-drive'" @busy="busy = $event" />
-    <WebDavBackup v-else @busy="busy = $event" />
+    <GoogleDriveSync v-else-if="selected === 'google-drive'" @busy="busy = $event" @status-updated="recordStatus('google-drive', $event)" />
+    <WebDavBackup v-else-if="selected === 'webdav'" @busy="busy = $event" @status-updated="recordStatus('webdav', $event)" />
+    <component
+      :is="activeLazyPanel"
+      v-else-if="activeLazyPanel"
+      @busy="busy = $event"
+      @status-updated="recordStatus(selected, $event)"
+    />
   </section>
 </template>
+
 <script setup lang="ts">
-import {ref, watch} from 'vue';
+import {computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch, type Component} from 'vue';
+import browser from 'webextension-polyfill';
 import {ElAlert, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
 import 'element-plus/es/components/tooltip/style/css';
 import {Lock} from '@element-plus/icons-vue';
+import {CLOUD_SYNC_PROVIDER_IDS, isCloudSyncProviderId, type CloudSyncProviderId} from '@/src/core/config/cloudSync';
+import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import {useUiI18n} from '@/src/ui/i18n';
 import GoogleDriveSync from './GoogleDriveSync.vue';
 import WebDavBackup from './WebDavBackup.vue';
+
 const {t} = useUiI18n();
 const hasExtensionBackground = import.meta.env.BROWSER !== 'userscript';
-const methods = [{id: 'google-drive', name: 'Google Drive'}, {id: 'webdav', name: 'WebDAV'}] as const;
-const selected = ref<'google-drive' | 'webdav'>(import.meta.env.BROWSER === 'safari' ? 'webdav' : 'google-drive');
+
+const lazyPanels: Partial<Record<CloudSyncProviderId, Component>> = hasExtensionBackground
+  ? {
+    onedrive: defineAsyncComponent(() => import('./OneDriveSync.vue')),
+    dropbox: defineAsyncComponent(() => import('./DropboxSync.vue')),
+    'github-gist': defineAsyncComponent(() => import('./GitHubGistSync.vue')),
+    'browser-sync': defineAsyncComponent(() => import('./BrowserSyncBackup.vue')),
+  }
+  : {};
+
+const providerBrandNames: Readonly<Record<CloudSyncProviderId, string>> = {
+  'google-drive': 'Google Drive',
+  onedrive: 'Microsoft OneDrive',
+  dropbox: 'Dropbox',
+  'github-gist': 'GitHub Gist',
+  'browser-sync': '',
+  webdav: 'WebDAV',
+};
+
+const providerPillsMap: Readonly<Record<CloudSyncProviderId, readonly string[]>> = {
+  'google-drive': ['settings.cloudHub.pill.chromiumDesktop'],
+  onedrive: ['settings.cloudHub.pill.crossBrowser'],
+  dropbox: ['settings.cloudHub.pill.crossBrowser'],
+  'github-gist': ['settings.cloudHub.pill.crossBrowser', 'settings.cloudHub.pill.autoSync'],
+  'browser-sync': ['settings.cloudHub.pill.zeroConfig', 'settings.cloudHub.pill.autoSync'],
+  webdav: ['settings.cloudHub.pill.crossBrowser', 'settings.cloudHub.pill.autoSync'],
+};
+
+const providerStatusMessageTypes: Readonly<Record<CloudSyncProviderId, string>> = {
+  'google-drive': 'googleDriveEncryptedSync',
+  onedrive: 'oneDriveEncryptedSync',
+  dropbox: 'dropboxEncryptedSync',
+  'github-gist': 'githubGistConfigSync',
+  'browser-sync': 'browserNativeConfigSync',
+  webdav: 'webDavConfigBackup',
+};
+
+const providers = computed(() => CLOUD_SYNC_PROVIDER_IDS.map(id => ({
+  id,
+  label: id === 'browser-sync' ? t('settings.cloudHub.provider.browser-sync.name') : providerBrandNames[id],
+  summaryKey: `settings.cloudHub.provider.${id}.summary`,
+  pills: providerPillsMap[id],
+})));
+
+const selected = ref<CloudSyncProviderId>(import.meta.env.BROWSER === 'safari' ? 'webdav' : 'google-drive');
 const busy = ref(false);
+const observedStatuses = reactive<Partial<Record<CloudSyncProviderId, DriveSyncStatus>>>({});
+
 try {
   const saved = localStorage.getItem('fluentread-cloud-backup-method');
-  if (saved === 'webdav' || saved === 'google-drive') selected.value = saved;
+  if (isCloudSyncProviderId(saved)) selected.value = saved;
 } catch { /* 存储受限时仍可使用默认选择。 */ }
-watch(selected, value => {try {localStorage.setItem('fluentread-cloud-backup-method', value);} catch { /* 选择仍对本次页面有效。 */ }});
+
+watch(selected, value => {
+  try {localStorage.setItem('fluentread-cloud-backup-method', value);} catch { /* 选择仍对本次页面有效。 */ }
+});
+
+const activeLazyPanel = computed(() => lazyPanels[selected.value] ?? null);
+const privacyStorageKey = computed(() => (
+  selected.value === 'google-drive'
+    ? 'settings.drive.privacyStorage'
+    : selected.value === 'webdav'
+      ? 'settings.cloud.privacyWebDavStorage'
+      : `settings.cloudHub.privacy.storage.${selected.value}`
+));
+const privacyAuthKey = computed(() => (
+  selected.value === 'google-drive'
+    ? 'settings.drive.privacyAuthorization'
+    : selected.value === 'webdav'
+      ? 'settings.cloud.privacyWebDavConnection'
+      : `settings.cloudHub.privacy.auth.${selected.value}`
+));
+
+function recordStatus(providerId: CloudSyncProviderId, nextStatus: DriveSyncStatus) {
+  observedStatuses[providerId] = nextStatus;
+}
+
+function isSetupNeededReason(providerId: CloudSyncProviderId, reason: string): boolean {
+  if (providerId === 'github-gist') {
+    return reason === 'settings.githubGist.error.missing' || reason.includes('GitHub');
+  }
+  if (providerId === 'webdav') {
+    return reason === 'settings.webdav.error.missing'
+      || reason === 'settings.webdav.notConfigured'
+      || reason.includes('WebDAV');
+  }
+  return false;
+}
+
+function isBuildUnconfiguredReason(reason: string): boolean {
+  return reason === 'settings.onedrive.error.notConfigured' || reason === 'settings.dropbox.error.notConfigured';
+}
+
+function providerDotClass(providerId: CloudSyncProviderId): string {
+  const state = observedStatuses[providerId];
+  if (!state) return '';
+  if (state.available) return 'is-ready';
+  if (isSetupNeededReason(providerId, state.reason) || isBuildUnconfiguredReason(state.reason)) return 'is-setup-needed';
+  return 'is-unavailable';
+}
+
+function providerLiveState(providerId: CloudSyncProviderId): {label: string; pillClass: string} | null {
+  const state = observedStatuses[providerId];
+  if (!state) return null;
+  if (!state.available) {
+    if (isSetupNeededReason(providerId, state.reason)) {
+      return {label: t('settings.cloudHub.pill.setupNeeded'), pillClass: 'is-muted'};
+    }
+    if (isBuildUnconfiguredReason(state.reason)) {
+      return {label: t('settings.cloudHub.pill.unconfigured'), pillClass: 'is-muted'};
+    }
+    return {label: t('settings.cloudHub.pill.unavailable'), pillClass: 'is-unavailable'};
+  }
+  if (state.account?.email || state.lastSyncedAt) {
+    return {label: t('settings.cloudHub.pill.connected'), pillClass: 'is-connected'};
+  }
+  return null;
+}
+
+let alive = true;
+onMounted(() => {
+  if (!hasExtensionBackground) return;
+  const sendMessage = browser?.runtime?.sendMessage;
+  if (typeof sendMessage !== 'function') return;
+  const probeClientId = typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : 'cloud-hub-probe';
+  void Promise.allSettled(CLOUD_SYNC_PROVIDER_IDS.map(async id => {
+    const response = await sendMessage.call(browser.runtime, {
+      type: providerStatusMessageTypes[id],
+      action: 'status',
+      clientId: probeClientId,
+    }) as {success?: boolean; data?: DriveSyncStatus} | undefined;
+    if (alive && !observedStatuses[id] && response?.success && response.data && typeof response.data.available === 'boolean') {
+      observedStatuses[id] = response.data;
+    }
+  }));
+});
+onUnmounted(() => {
+  alive = false;
+});
 </script>
+
 <style scoped>
-.cloud-backup {padding:24px; margin-bottom:24px; border:1px solid var(--el-border-color); border-radius:16px; background:var(--el-bg-color); color:var(--el-text-color-primary);}
-.cloud-backup>header {display:flex; align-items:center; justify-content:space-between; gap:12px; margin:-24px -24px 20px; padding:12px 24px; border-bottom:1px solid var(--line); border-radius:15px 15px 0 0;}
-.cloud-backup h2 {font-size:16px; margin:0;}
-.cloud-description {font-size:12px; line-height:1.55; color:var(--muted); margin:0;}
-.cloud-privacy {display:inline-flex; align-items:center; gap:5px; font:inherit; font-size:12px; color:var(--el-text-color-secondary); white-space:nowrap; border:0; border-radius:20px; padding:4px 10px; background:var(--el-fill-color-light); cursor:help;}
-.cloud-privacy:hover,.cloud-privacy:focus {color:var(--el-color-success); background:var(--el-color-success-light-9);}
-.cloud-privacy:focus-visible {outline:2px solid var(--el-color-success); outline-offset:3px;}
-.cloud-privacy-help {width:min(300px, calc(100vw - 64px)); font-size:13px; line-height:1.7; color:var(--el-text-color-regular);}
-.cloud-privacy-help strong {color:var(--el-text-color-primary);}
-.cloud-privacy-help ul {margin:8px 0 0; padding-left:18px;}
-.cloud-privacy-help li+li {margin-top:6px;}
-.cloud-methods {display:flex; flex-wrap:wrap; gap:8px; padding-bottom:20px; border-bottom:1px solid var(--el-border-color-lighter); margin-bottom:20px;}
-.cloud-methods label {display:flex; align-items:center; gap:8px; padding:9px 14px; border:1px solid var(--el-border-color); border-radius:8px; font-size:13px; cursor:pointer;}
-.cloud-methods label.is-selected {border-color:var(--el-color-primary); background:var(--el-color-primary-light-9);}
-.cloud-methods label:focus-within {outline:2px solid var(--el-color-primary); outline-offset:2px;}
-.cloud-methods input {accent-color:var(--el-color-primary); margin:0;}
-.cloud-methods .is-disabled {opacity:.65; cursor:wait;}
-@media(max-width:600px) {.cloud-backup {padding:16px;} .cloud-backup>header {margin:-16px -16px 16px; padding:12px 20px;}}
+.cloud-backup {
+  padding: var(--fr-space-6, 24px);
+  margin-bottom: var(--fr-space-6, 24px);
+  border: 1px solid var(--line, var(--el-border-color));
+  border-radius: 16px;
+  background: var(--surface, var(--el-bg-color));
+  color: var(--ink, var(--el-text-color-primary));
+}
+.cloud-backup > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -24px -24px 20px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 15px 15px 0 0;
+}
+.cloud-backup h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.cloud-description {
+  font-size: var(--fr-text-sm, 12px);
+  line-height: 1.55;
+  color: var(--muted);
+  margin: 0;
+}
+.cloud-privacy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: inherit;
+  font-size: var(--fr-text-sm, 12px);
+  color: var(--muted, var(--el-text-color-secondary));
+  white-space: nowrap;
+  border: 0;
+  border-radius: var(--fr-radius-full, 9999px);
+  padding: 5px 11px;
+  background: var(--surface-soft, var(--el-fill-color-light));
+  cursor: help;
+}
+.cloud-privacy:hover,
+.cloud-privacy:focus {
+  color: var(--fr-success, var(--el-color-success));
+  background: var(--fr-success-soft, var(--el-color-success-light-9));
+}
+.cloud-privacy:focus-visible {
+  outline: 2px solid var(--fr-success, var(--el-color-success));
+  outline-offset: 3px;
+}
+.cloud-privacy-help {
+  width: min(320px, calc(100vw - 64px));
+  font-size: var(--fr-text-base, 13px);
+  line-height: 1.7;
+  color: var(--ink, var(--el-text-color-regular));
+}
+.cloud-privacy-help strong {
+  color: var(--ink, var(--el-text-color-primary));
+}
+.cloud-privacy-help ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.cloud-privacy-help li + li {
+  margin-top: 6px;
+}
+.cloud-methods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.cloud-provider-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, var(--el-border-color));
+  border-radius: var(--fr-radius-md, 10px);
+  background: var(--surface, var(--el-bg-color));
+  cursor: pointer;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
+}
+.cloud-provider-card:hover:not(.is-disabled) {
+  border-color: var(--fr-color-line-strong, var(--el-border-color-darker));
+  background: var(--surface-soft, var(--el-fill-color-light));
+}
+.cloud-provider-card.is-selected {
+  border-color: var(--brand-strong, var(--el-color-primary));
+  background: var(--brand-soft, var(--el-color-primary-light-9));
+}
+.cloud-provider-card:focus-within {
+  outline: 2px solid var(--fr-focus-color, var(--el-color-primary));
+  outline-offset: 2px;
+}
+.cloud-provider-card input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+.cloud-provider-card.is-disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.cloud-provider-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cloud-provider-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--fr-radius-xs, 6px);
+  background: var(--surface-soft, var(--el-fill-color-light));
+  color: var(--ink, var(--el-text-color-primary));
+  flex-shrink: 0;
+}
+.cloud-provider-card.is-selected .cloud-provider-icon {
+  background: var(--surface, var(--el-bg-color));
+  color: var(--brand-strong, var(--el-color-primary));
+}
+.cloud-provider-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.cloud-provider-title {
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 600;
+  color: var(--ink, var(--el-text-color-primary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-provider-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--fr-radius-full, 9999px);
+  margin-inline-start: auto;
+  background: transparent;
+  flex-shrink: 0;
+}
+.cloud-provider-dot.is-ready {
+  background: var(--fr-success-indicator, var(--el-color-success));
+}
+.cloud-provider-dot.is-setup-needed {
+  background: var(--el-text-color-placeholder);
+}
+.cloud-provider-dot.is-unavailable {
+  background: var(--fr-danger, var(--el-color-danger));
+}
+.cloud-provider-summary {
+  font-size: var(--fr-text-xs, 11px);
+  line-height: 1.5;
+  color: var(--muted, var(--el-text-color-secondary));
+  overflow-wrap: anywhere;
+}
+.cloud-provider-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 20px;
+}
+.cloud-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--surface-soft, var(--el-fill-color-light));
+  color: var(--muted, var(--el-text-color-secondary));
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  line-height: 1.55;
+}
+.cloud-provider-card.is-selected .cloud-pill:not(.is-connected):not(.is-muted):not(.is-unavailable) {
+  background: var(--surface, var(--el-bg-color));
+  color: var(--ink, var(--el-text-color-regular));
+}
+.cloud-pill.is-connected {
+  background: var(--fr-success-soft, var(--el-color-success-light-9));
+  color: var(--fr-success, var(--el-color-success));
+}
+.cloud-pill.is-muted {
+  background: var(--surface-soft, var(--el-fill-color-light));
+  color: var(--muted, var(--el-text-color-secondary));
+}
+.cloud-pill.is-unavailable {
+  background: var(--fr-danger-soft, var(--el-color-danger-light-9));
+  color: var(--fr-danger, var(--el-color-danger));
+}
+.cloud-hub-recommendation {
+  margin: 0 0 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line, var(--el-border-color-lighter));
+  font-size: var(--fr-text-sm, 12px);
+  line-height: 1.55;
+  color: var(--muted, var(--el-text-color-secondary));
+}
+@media (max-width: 820px) {
+  .cloud-methods {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .cloud-backup {
+    padding: 16px;
+  }
+  .cloud-backup > header {
+    margin: -16px -16px 16px;
+    padding: 12px 16px;
+  }
+  .cloud-methods {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-provider-card {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .cloud-provider-card.is-selected {
+    border: 2px solid Highlight;
+  }
+}
+@media (any-pointer: coarse) {
+  .cloud-provider-card {
+    min-height: 44px;
+  }
+}
 </style>

@@ -48,6 +48,7 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -65,6 +66,7 @@ export const koKRMessages = {
     ...pdfFigureTranslationMessages['ko-KR'],
     ...popupSponsorMessages['ko-KR'],
     ...freePublicProvidersMessages['ko-KR'],
+    ...cloudSyncHubMessages['ko-KR'],
     ...interfaceSkinRandomMessages['ko-KR'],
     "settings.backup.includeContext": "단어 문맥 포함",
     "feedback.serviceHint": "선택한 서비스의 연결 또는 모델 설정을 확인한 후 다시 시도하세요.",

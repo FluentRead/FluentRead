@@ -85,7 +85,7 @@ async function createStoreFixture(t) {
         default_locale: 'en',
         minimum_chrome_version: '137',
         action: {default_title: '__MSG_extensionToolbarTitle__'},
-        permissions: ['scripting', 'storage', 'unlimitedStorage', 'alarms', 'contextMenus', 'declarativeNetRequestWithHostAccess', 'offscreen', 'sidePanel'],
+        permissions: ['scripting', 'storage', 'unlimitedStorage', 'alarms', 'contextMenus', 'declarativeNetRequestWithHostAccess', 'identity', 'offscreen', 'sidePanel'],
         host_permissions: ['<all_urls>'],
         content_security_policy: {extension_pages: CSP},
     }));
@@ -101,7 +101,7 @@ async function createStoreFixture(t) {
         description: '__MSG_extensionDescription__',
         default_locale: 'en',
         browser_action: {default_title: '__MSG_extensionToolbarTitle__'},
-        permissions: ['storage', 'unlimitedStorage', 'alarms', 'contextMenus', 'declarativeNetRequestWithHostAccess', '<all_urls>'],
+        permissions: ['storage', 'unlimitedStorage', 'alarms', 'contextMenus', 'declarativeNetRequestWithHostAccess', 'identity', '<all_urls>'],
         optional_permissions: ['downloads'],
         content_security_policy: CSP,
         browser_specific_settings: {
@@ -228,7 +228,7 @@ test('store review preflight catches undocumented permissions, Edge Chrome-field
         const manifestPath = path.join(root, '.output/edge-mv3/manifest.json');
         const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
         manifest.oauth2 = {client_id: 'leaked'};
-        manifest.permissions.push('identity');
+        manifest.permissions.push('messagesModify');
         await writeFile(manifestPath, JSON.stringify(manifest));
         const res = await runStoreReviewPreflight({root, targets: ['edge']});
         assert.equal(res.passed, false);

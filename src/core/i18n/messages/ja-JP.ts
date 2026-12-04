@@ -48,6 +48,7 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -65,6 +66,7 @@ export const jaJPMessages = {
     ...pdfFigureTranslationMessages['ja-JP'],
     ...popupSponsorMessages['ja-JP'],
     ...freePublicProvidersMessages['ja-JP'],
+    ...cloudSyncHubMessages['ja-JP'],
     ...interfaceSkinRandomMessages['ja-JP'],
     "settings.backup.includeContext": "単語の文脈を含める",
     "feedback.serviceHint": "選択したサービスの接続やモデル設定を確認して、もう一度お試しください。",

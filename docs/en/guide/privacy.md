@@ -1,10 +1,10 @@
 # Privacy policy
 
-Updated: October 25, 2026.
+Updated: December 4, 2026.
 
-This policy explains how the FluentRead browser extension handles translation content, local records, service credentials, and optional Google Drive and WebDAV backups. FluentRead is maintained by its open-source contributors. The website and policy require no sign-in, and translation does not require a Google account.
+This policy explains how the FluentRead browser extension handles translation content, local records, service credentials, and optional cloud backup & sync (Google Drive, Microsoft OneDrive, Dropbox, GitHub Gist, Browser Native Sync, and WebDAV). FluentRead is maintained by its open-source contributors. The website and policy require no sign-in, and translation does not require connecting any third-party cloud account.
 
-FluentRead does not run its own translation server. The features you enable and providers you choose determine what leaves the browser.
+FluentRead does not run its own translation server or configuration sync server. The features you enable and providers you choose determine what leaves the browser.
 
 <GuideVisual kind="privacy" en />
 
@@ -30,7 +30,11 @@ FluentRead does not run its own translation server. The features you enable and 
 | Video subtitles | Caption text to the subtitle translation provider; X local AI audio recognition runs on the device |
 | Dictionary and read-aloud | Requested words or text to the corresponding dictionary or voice provider |
 | Google Drive backup | Deliberate operations read or write your hidden application data within the confirmed scope, as explained below |
-| WebDAV backup | Connection credentials and backup requests go to your server, as explained below, without a developer server |
+| Microsoft OneDrive backup | Deliberate operations read or write your visible `Apps/FluentRead` app folder within the confirmed scope, as explained below |
+| Dropbox backup | Deliberate operations read or write your Scoped App Folder within the confirmed scope, as explained below |
+| GitHub Gist sync | Deliberate sync or opt-in scheduled auto-sync reads or writes a dedicated Secret Gist (`public: false`) using your minimal PAT, as explained below |
+| Browser Native Sync | Deliberate sync or opt-in scheduled auto-sync reads or writes compressed encrypted chunks in `browser.storage.sync`, as explained below |
+| WebDAV backup | Deliberate sync or opt-in scheduled auto-sync sends connection credentials and backup requests to your chosen server, without a developer server, as explained below |
 
 Input translation is off by default and processes only deliberately submitted ordinary input, not password fields. Sites configured for automatic translation can start requests automatically. Choosing local translation does not make dictionaries, read-aloud, or resource downloads offline.
 
@@ -53,21 +57,23 @@ The first translated PDF export downloads a fixed font of about 5 MB from JSDMir
 
 Delete individual or all recent documents on the document home page. They are excluded from configuration cloud backups. Download files you need to keep. Uninstalling or clearing browser data may remove local records. Clearing translation cache keeps learning collections.
 
-## Cloud backup scope and protection
+## Cloud backup scope, E2EE & protection boundaries
 
-Google Drive and WebDAV default to **Basic settings**: language, appearance, shortcuts, website rules, and other general settings. This excludes the entire sensitive connection configuration: API keys, configured service OAuth tokens, authentication headers, service URLs, service and model selections, custom request bodies, authentication parameters in URLs, private prompts, and unknown fields. Restoring or merging basic settings preserves local keys, services, URLs, and custom connections.
+All 6 cloud sync options (Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, and WebDAV) keep separate remote files, account records, merge baselines, and optional passphrase settings. FluentRead never automatically copies backups from one provider to another.
 
-Subsequent saves or merges include sensitive connections and private prompts only after you enable **Sensitive settings**, read the risk, and acknowledge consent. Restoration applies only what the file contains. The option is off by default. After confirmation, it stays saved in this browser until turned off, including after completion, failure, cancellation, reopening settings, or changing backup methods or accounts. Other devices need their own confirmation.
+- **Basic settings (always on):** Language, appearance, shortcuts, website rules, and general UI preferences. Excludes the entire sensitive connection configuration (API keys, configured service OAuth tokens, authentication headers, service URLs, provider/model selections, custom request bodies, URL auth parameters, private prompts, and unknown fields). Restoring or merging basic settings preserves local keys, services, URLs, and custom connections.
+- **Sensitive settings (off by default, opt-in consent):** Included only after you enable **Sensitive settings**, review the risk, and confirm consent. Consent stays saved per browser until disabled; other devices require separate confirmation. **For Browser Native Sync (`browser.storage.sync`), a Custom E2EE Passphrase is also strictly required—uploads of sensitive settings are blocked otherwise.**
+- **Learning assets (off by default, opt-in per category):** Optional toggles for **Wordbook** (entries, review schedules, mastery, notes, and a separate opt-in toggle for source webpage contexts), **Personal corrections**, and **Reading materials metadata** (excluding large local files). Cloud backups still **exclude** reading chats, usage statistics, and recent documents, and never scan webpages for backup content.
+- **Credential isolation:** Short-lived sync OAuth tokens, GitHub PATs, WebDAV URLs/usernames/app passwords/auth headers, and your Custom E2EE Passphrase are **never** included in cloud backups, config exports, or logs.
+- **Encryption modes & truthful threat boundaries:** Every upload is encrypted locally with `AES-256-GCM` derived via `PBKDF2-SHA256` (600,000 iterations) and authenticated additional data (AAD):
+  - **Legacy compatible mode (default public app passphrase, v1 envelope):** Requires no extra password, but **the passphrase is public in the open-source codebase—anyone obtaining the file can decrypt it**. It is not zero-knowledge protection; security relies on your cloud account, folder permissions, and device security.
+  - **Custom E2EE passphrase (zero-knowledge, v2 envelope):** Uses your own passphrase of at least 12 characters (`keyMode: "custom"` bound into AAD). Neither cloud providers, FluentRead maintainers, nor anyone obtaining a file copy can decrypt it without your passphrase, and forgotten passphrases cannot be recovered. Custom passphrases are never written to `browser.storage.sync`, exports, logs, or cloud files. If you choose “Keep on this device” to support scheduled auto-sync, the passphrase is stored in the extension’s encrypted background IndexedDB (the same local boundary as `local:credentials`; an attacker with full access to your local browser profile could still reach it—use per-sync or session-only retention for maximum isolation).
+- **Compatibility & scrubbing older files:** Turning off Sensitive settings or restoring Basic settings does not scrub keys from an older cloud file; perform a confirmed Basic save/merge to rewrite the current file and manage provider version history separately. Existing v1 backups are decrypted on read and upgraded to v2 on your next confirmed save/merge after enabling a custom passphrase.
+- **Optional scheduled auto-sync:** Available only on non-interactive providers (**GitHub Gist**, **Browser Native Sync**, and **WebDAV**; off by default). Runs safe three-way merges only and pauses cleanly on conflicts, missing baselines, or locked custom passphrases.
 
-Cloud backups exclude wordbooks, conversation history, usage statistics, and recent documents, and do not scan webpages for backup content. The current Google sync token and WebDAV connection URL, username, app password, and authentication header are always excluded. Optional backed-up OAuth tokens are credentials you configured for other services.
+## Google Drive configuration sync {#google-drive-configuration-sync}
 
-Uploads are encrypted locally with a fixed public application passphrase, without an extra password. **Anyone obtaining a file can decrypt it using that public passphrase.** It is not protection through a secret only you know. A compromised account, shared directory, or leaked file can expose API keys and other sensitive information. Prefer basic backups. Protect accounts, directories, browser profiles, and devices when moving keys; do not share backup files or complete configurations publicly.
-
-Current versions read complete v1 and basic v2 backups. Sensitive backups retain v1 for older extensions; basic v2 backups need an updated extension. Unconfirmed previews from before an upgrade need regeneration. Turning sensitive settings off, reading, or restoring an older backup does not remove its sensitive contents. Only a confirmed basic-settings save or merge removes them from the current file. Manage older files, provider-retained versions, and other copies separately.
-
-## Google Drive configuration sync
-
-Drive sync is currently being tested in the Chrome extension; availability depends on the installed version. It backs up and restores settings across your own devices without requiring a persistent connection.
+Supported on desktop Google Chrome (native authorization) and compatible desktop Chromium browsers (such as Dia, Brave, Vivaldi, Arc, Opera, and Edge, using standard web OAuth and sharing the same `appDataFolder` backup). It backs up and restores settings across your own devices on demand without requiring a persistent connection.
 
 ### When is data accessed, and what is accessed?
 
@@ -75,22 +81,22 @@ Starting Google Drive sync requests authorization and reads the backup for a pre
 
 | Data | Purpose |
 | --- | --- |
-| Configuration within the chosen scope; older files may still contain sensitive information | Upload, compare, restore, or merge within the confirmed scope |
+| Configuration and optional learning assets within the chosen scope | Upload, compare, restore, or merge within the confirmed scope |
 | Drive account identifier and email when Google returns it | Prevent mixing accounts, identify the current account, and retain the last successful sync locally; no separate email permission is requested, and sync works without an email response |
 | File ID, name, version, modification time, and version-check details | Locate the backup and detect changes before overwriting newer settings |
-| Temporary Google token managed by Chrome’s identity API | Authenticate the current Google API requests; never uploaded as configuration or supplied to translation services |
+| Temporary Google access token from browser identity or web OAuth | Authenticate the current Google API requests; no refresh token is requested; never uploaded as configuration or supplied to translation services |
 
 Only `drive.appdata` is requested for FluentRead’s hidden application data, without access to regular Drive files, Gmail, or contacts. See [Google’s documentation](https://developers.google.com/workspace/drive/api/guides/appdata).
 
 ### Storage and protection
 
-`fluentread-config.encrypted.json` is sent over HTTPS directly to your Drive hidden application data. It does not appear as a regular My Drive file or pass through a developer configuration server. Encryption limitations are described above.
+`fluentread-config.encrypted.json` is sent over HTTPS directly to your Drive hidden application data. It does not appear as a regular My Drive file or pass through a developer configuration server. Encryption modes and zero-knowledge passphrase details are described above.
 
 | Location | Retention |
 | --- | --- |
 | Your Google Drive | Current configuration file until deletion; successful uploads update it |
 | Local extension storage | Account identifier, email when returned, successful sync time, and encrypted comparison copy until successful cloud deletion, relevant browser-data clearing, or uninstalling. Changing accounts rebuilds the comparison baseline; cancellation and failure keep the last successful record |
-| Temporary operation state | Account and file details, preview, and encrypted snapshot; previews last ten minutes. Completion, failure, cancellation, or leaving settings clears pending state and identity cache |
+| Temporary operation state | Account and file details, preview, derived key, and encrypted snapshot; previews last ten minutes. Completion, failure, cancellation, or leaving settings clears pending state, derived keys, and identity cache |
 
 Clearing the identity cache neither revokes Google account permission nor deletes the backup.
 
@@ -110,17 +116,49 @@ Account identifiers and backups are used only for account checks, configuration 
 
 Use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including applicable Limited Use requirements. Google APIs support backup and restoration, not non-consensual intimate imagery. Google’s processing also follows [Google’s Privacy Policy](https://policies.google.com/privacy).
 
-## WebDAV cloud configuration backup
+## Microsoft OneDrive configuration sync {#onedrive-configuration-sync}
 
-Only testing or saving a connection or starting a backup operation contacts your chosen server. Opening settings reads a local summary. There is no polling or automatic backup, and records remain separate from Google Drive.
+Available in Chrome, Edge, and Firefox builds configured with a public `WXT_ONEDRIVE_CLIENT_ID`. Contacts Microsoft only when you deliberately start a sync or deletion—never polls in the background.
 
-- **Requests and destination:** the username and app password authenticate through Basic headers to your drive, NAS, or server. Connection testing and saving check directories read-only. Starting sync reads the fixed file; directory creation and writing follow confirmation of save or merge. Requests do not pass through a developer server or Google, include browser cookies, or forward passwords through redirects. Server logs and retention follow your provider’s policy. Operators and people with file access can read the backup.
-- **Scope and consent:** the basic and sensitive scopes, saved consent, v1/v2 compatibility, and older-file rules above apply. Connection credentials are always excluded from backups and exports and are not returned to the form.
-- **Storage and retention:** `FluentRead/fluentread-config.encrypted.json` under the chosen directory remains until deleted. Connection details and passwords stay in the device background’s private encrypted store. Successful account, time, and encrypted comparison copy remain until successful cloud deletion, clearing the connection or related browser data, or uninstalling. Previews last ten minutes, and pending snapshots are cleared on completion, failure, cancellation, leaving, or expiry.
-- **Protection:** the public-passphrase limitation above applies; file holders can decrypt the backup. HTTPS protects transport. HTTP leaves the username, password, and file unprotected in transit and requires explicit acknowledgement. Account security, directory permissions, and device security provide the main access protection.
-- **Stopping and deletion:** stop manual operations to stop new requests. **Delete cloud backup** displays the account and server, then deletes only the fixed file after confirmation. Local sync records and comparison data are cleared; local settings, API keys, connection details, and other files remain. Without a strong ETag, contents are checked again and deletion uses an available version or existence condition. Avoid simultaneous device operations. A changed version or HTTP 412 stops deletion without weaker retries. If verification is unavailable, delete through the provider. **Clear connection settings** removes only local connection details, app password, and sync records, leaving server files.
+- **Authorization & tokens:** Uses Microsoft Entra ID public-client Authorization Code + S256 PKCE with **no client secret, no `offline_access`, and no refresh token**. Requests only the minimal delegated scopes `Files.ReadWrite.AppFolder` and `User.Read` (never accesses your regular OneDrive files, mail, or contacts). Short-lived access tokens are held only in background `browser.storage.session` for the active transaction and cleared immediately on commit, cancel, error, or leaving settings.
+- **Storage & transport:** Saves `fluentread-config.encrypted.json` visibly inside your OneDrive `Apps/FluentRead` folder directly over HTTPS (signed transfer URLs are restricted to official Microsoft domains—`1drv.com`, `sharepoint.com`, `onedrive.com`, `storage.live.com`, `microsoftpersonalcontent.com`—and never receive the Graph Bearer token). Never passes through a developer server. Do not share the app folder; a Custom E2EE passphrase is recommended.
+- **Version locks, stopping & deletion:** Writes and deletes (`DELETE /me/drive/items/{id}`) enforce strong-ETag (`If-Match`) checks and abort if the remote file changed. Delete the remote file anytime via **Delete cloud backup** (preserving local settings and API keys) or revoke consent in [Microsoft Account App Permissions](https://account.live.com/consent/Manage). Microsoft’s processing follows the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement).
 
-Uninstalling or revoking an app password does not delete cloud files. Manage trash, retained versions, and copies on other devices separately. Later sync can recreate a backup. WebDAV data is used only for requested backup, restoration, and comparison, not sale, advertising, profiling, or model training. Restored credentials continue to authenticate selected services. See the [WebDAV guide](/en/guide/webdav).
+## Dropbox configuration sync {#dropbox-configuration-sync}
+
+Available in Chrome, Edge, and Firefox builds configured with a public `WXT_DROPBOX_APP_KEY`. Contacts Dropbox only when you deliberately start a sync or deletion—never polls in the background.
+
+- **Authorization & tokens:** Uses Scoped App Folder public-client Authorization Code + S256 PKCE with `token_access_type=online` (**no App secret and no refresh token**). Requests only four minimal scopes (`account_info.read`, `files.metadata.read`, `files.content.read`, `files.content.write`), strictly confined to FluentRead’s App Folder. Short-lived tokens live only in `browser.storage.session` and are wiped when the transaction ends.
+- **Storage & version locks:** Saves `fluentread-config.encrypted.json` visibly inside `Apps/<app>` (API path `/fluentread-config.encrypted.json`) directly over HTTPS without a developer server. Updates require a matching `rev`; deletions call `files/delete_v2` with `parent_rev` and abort on conflicts.
+- **Stopping & deletion:** Use **Delete cloud backup** to delete only the remote backup file and local sync metadata (keeping local settings and API keys), or revoke access in [Dropbox Connected Apps](https://www.dropbox.com/account/connected_apps). Dropbox’s processing follows the [Dropbox Privacy Policy](https://www.dropbox.com/privacy).
+
+## GitHub Gist cloud sync {#github-gist-cloud-sync}
+
+Available across Chrome, Edge, Firefox, Safari, and other desktop browsers. Contacts `https://api.github.com` only when testing/saving a connection, running manual sync, or running opt-in scheduled auto-sync—never passes through a developer server.
+
+- **Token & minimal scope:** Uses a Personal Access Token you supply (a classic `ghp_` token with **only the `gist` scope** is recommended). The PAT is stored solely in encrypted background storage (`local:githubGistConnection`), sent only to `https://api.github.com` (never to `gist.githubusercontent.com`), and never exported in backups, logged, or echoed in plaintext to the settings page. FluentRead inspects `X-OAuth-Scopes` on classic tokens and warns if overly broad scopes (such as `repo`, `admin:org`, `delete_repo`, or `workflow`) are present.
+- **Strict Secret Gist enforcement:** Creation always sends `public: false` with file `fluentread-config.encrypted.json`, and every read, write, and delete re-verifies `public === false`—**strictly refusing any Public Gist**. Note that GitHub Secret Gists are unlisted rather than access-controlled (anyone with the exact URL can view them), so enabling a **Custom E2EE Passphrase** (v2 zero-knowledge encryption) is strongly recommended.
+- **Stopping, clearing & deletion:** **Delete cloud backup** re-checks `public === false` and the Gist revision; it deletes the dedicated Secret Gist if it contains only the backup file, or removes only `fluentread-config.encrypted.json` via `PATCH` if other files exist, while keeping local settings and API keys. **Clear token & connection** deletes the locally stored PAT, sync metadata, and saved Gist passphrase and disables auto-sync without deleting the remote Gist; revoke the token in [GitHub Token Settings](https://github.com/settings/tokens). GitHub’s processing follows [GitHub’s Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). See the [GitHub Gist cloud sync guide](/en/config/github-gist-sync).
+
+## Browser Native Sync (`browser.storage.sync`) {#browser-native-sync}
+
+Requires no third-party credentials. Reads or writes your browser’s built-in `browser.storage.sync` storage only during manual sync or opt-in scheduled auto-sync, without passing through a developer server.
+
+- **Strict E2EE gate for sensitive credentials:** Uploading **Sensitive settings** (API keys and private prompts) to `browser.storage.sync` is **blocked at both preview and commit unless a Custom E2EE Passphrase (v2) is enabled**—preventing browser vendor sync servers from ever receiving credentials encrypted under the default public app passphrase.
+- **Compression, chunking & quota:** Encrypted envelopes are gzip-compressed and split into Base64URL chunks (`fluentreadSync:m` and `fluentreadSync:c:0..n`, `<= 7,400 B` per item, `<= 92,000 B` total) with SHA-256 verification and optimistic revision locking.
+- **Stopping & deletion:** Disable scheduled auto-sync to stop background writes. **Delete cloud backup** verifies the revision and deletes the manifest plus all chunks while keeping local settings and API keys. Browser-level sync storage follows your browser vendor’s privacy policy (e.g., Google, Microsoft, or Mozilla).
+
+## WebDAV cloud configuration backup {#webdav-cloud-configuration-backup}
+
+Only testing or saving a connection, starting a manual backup operation, or running opt-in scheduled auto-sync contacts your chosen server. Opening settings reads a local summary, and records remain separate from the other five cloud sync options.
+
+- **Requests and destination:** The username and app password authenticate through Basic headers to your drive, NAS, or server. Connection testing and saving check directories read-only. Starting sync reads the fixed file; directory creation and writing follow confirmation of save/merge (or safe automated three-way merge). Requests do not pass through a developer server or Google, include browser cookies, or forward passwords through redirects. Server logs and retention follow your provider’s policy. Operators and people with file access can read the backup.
+- **Scope and consent:** The basic, sensitive, and learning scopes, saved consent, E2EE v1/v2 compatibility, and older-file rules above apply. Connection credentials are always excluded from backups and exports and are not returned to the form.
+- **Storage and retention:** `FluentRead/fluentread-config.encrypted.json` under the chosen directory (or directly inside the directory when the subfolder is left blank) remains until deleted. Connection details and passwords stay in the device background’s private encrypted store. Successful account, time, and encrypted comparison copy remain until successful cloud deletion, clearing the connection or related browser data, or uninstalling. Previews last ten minutes, and pending snapshots are cleared on completion, failure, cancellation, leaving, or expiry.
+- **Protection:** Encryption modes and zero-knowledge passphrase details are described above. HTTPS protects transport; HTTP leaves the username, password, and file unprotected in transit and requires explicit acknowledgement. Without a custom E2EE passphrase, account security, directory permissions, and device security provide the main access protection.
+- **Stopping and deletion:** Stop manual operations and disable scheduled auto-sync to stop new requests. **Delete cloud backup** displays the account and server, then deletes only the fixed file after confirmation. Local sync records and comparison data are cleared; local settings, API keys, connection details, and other files remain. Without a strong ETag, contents are checked again and deletion uses an available version or existence condition. Avoid simultaneous device operations. A changed version or HTTP 412 stops deletion without weaker retries. If verification is unavailable, delete through the provider. **Clear connection settings** removes only local connection details, app password, and sync records, leaving server files.
+
+Uninstalling or revoking an app password does not delete cloud files. Manage trash, retained versions, and copies on other devices separately. Later sync can recreate a backup. Cloud backup data across all providers is used only for requested backup, restoration, and comparison—never for sale, advertising, profiling, or model training. Restored credentials continue to authenticate selected services. See the [WebDAV guide](/en/guide/webdav).
 
 ## Control and remove other data
 
@@ -132,7 +170,7 @@ Local full backups are unencrypted and can contain keys, source text, and source
 
 GitHub Pages hosts the website without registration. Chinese and English have separate URLs and switch only when you choose; the homepage does not redirect languages automatically. Preferences such as appearance stay in the browser and can be removed by clearing this site’s data. The website does not read extension backups or credentials.
 
-Hosting access requests follow [GitHub’s Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Extension stores, Google, and translation-provider websites apply their own policies.
+Hosting access requests follow [GitHub’s Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Extension stores, Google, Microsoft, Dropbox, and translation-provider websites apply their own policies.
 
 ## Policy updates and contact
 

@@ -44,9 +44,9 @@
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
     "identity": {
-      "targets": ["chrome"],
+      "targets": ["chrome", "edge", "firefox"],
       "optional": false,
-      "justification": "Authenticates optional Chrome-only Google Drive hidden appData configuration sync using the narrow drive.appdata OAuth scope.",
+      "justification": "Authenticates optional user-initiated OAuth 2.0 PKCE cloud backup providers (Google Drive, Microsoft OneDrive, and Dropbox) using narrow app-scoped permissions with zero persistent refresh tokens.",
       "privacySection": "docs/en/guide/privacy.md#google-drive-configuration-sync"
     },
     "offscreen": {

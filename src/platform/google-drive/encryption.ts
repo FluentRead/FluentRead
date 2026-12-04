@@ -2,7 +2,7 @@
  * @file src/platform/google-drive/encryption.ts
  * 文件职责：使用应用兼容口令或用户自定义端到端口令在本机生成可跨设备解密的云备份密文。
  * 主要内容：以 PBKDF2-SHA256 六十万次迭代派生不可导出的 AES-256-GCM 密钥，
- * 支持 v1 兼容信封与绑定 keyMode 的 v2 自定义口令认证数据，提供信封探测、强度评估、随机盐与 IV、配置与预览独立容量上限，并拒绝任意版本或模式降级。
+ * 支持 v1 兼容信封与绑定 keyMode 的 v2 自定义口令认证数据，提供信封探测、强度评估、单事务不可导出派生密钥复用、随机盐与 IV、配置与预览独立容量上限，并拒绝任意版本或模式降级。
  * 模块边界：只处理 Web Crypto、口令校验与 JSON 信封，不访问配置、浏览器身份、存储或网络；
  * 固定应用口令与自定义口令的持久化策略由调用方服务层管理。
  */
@@ -67,6 +67,13 @@ export interface DriveEncryptOptions {
 
 export interface DriveDecryptOptions {
     expectedKeyMode?: DriveEncryptionKeyMode;
+}
+
+export interface DerivedDriveEncryptionKey {
+    readonly key: CryptoKey;
+    readonly salt: Uint8Array<ArrayBuffer>;
+    readonly saltBase64: string;
+    readonly keyMode: DriveEncryptionKeyMode;
 }
 
 export function validateDrivePassphrase(value: unknown): asserts value is string {
@@ -150,31 +157,91 @@ export function inspectDriveEncryptedEnvelope(content: string): DriveEnvelopeMet
     return parseEnvelope(content).metadata;
 }
 
-async function encrypt(value: unknown, passphrase: string, maxPlaintextBytes: number, options?: DriveEncryptOptions): Promise<string> {
+/**
+ * 派生不可导出的事务级 AES-256-GCM 密钥，供同一次预览/提交事务内复用，避免重复执行 600,000 次 PBKDF2。
+ * 每次加密仍生成全新 96-bit 随机 IV，调用方必须在事务结束、取消或过期后立即丢弃引用。
+ */
+export async function deriveDriveEncryptionKey(
+    passphrase: string,
+    options?: DriveEncryptOptions & {salt?: Uint8Array<ArrayBuffer>},
+): Promise<DerivedDriveEncryptionKey> {
     const keyMode: DriveEncryptionKeyMode = options?.keyMode ?? 'app';
     if (keyMode !== 'app' && keyMode !== 'custom') throw new DriveEncryptionError('不支持的加密口令模式', 'unsupported');
     validateDrivePassphrase(passphrase);
+    const crypto = runtime();
+    let salt: Uint8Array<ArrayBuffer>;
+    if (options?.salt !== undefined) {
+        if (!(options.salt instanceof Uint8Array) || options.salt.byteLength !== 16) {
+            throw new DriveEncryptionError('加密盐长度无效', 'corrupted');
+        }
+        salt = new Uint8Array(options.salt);
+    } else {
+        salt = crypto.getRandomValues(new Uint8Array(16));
+    }
+    const key = await deriveKey(crypto, passphrase, salt);
+    return Object.freeze({
+        key,
+        salt,
+        saltBase64: encode(salt),
+        keyMode,
+    });
+}
+
+function encodePlaintext(value: unknown, maxPlaintextBytes: number): Uint8Array<ArrayBuffer> {
     const plaintext = new TextEncoder().encode(JSON.stringify(value));
     if (plaintext.length > maxPlaintextBytes) throw new DriveEncryptionError('同步配置过大，请减少自定义设置后重试', 'too-large');
+    return plaintext;
+}
+
+async function encryptWithKey(
+    plaintext: Uint8Array<ArrayBuffer>,
+    derivedKey: DerivedDriveEncryptionKey,
+): Promise<string> {
     const crypto = runtime();
-    const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const key = await deriveKey(crypto, passphrase, salt);
-    const aad = keyMode === 'custom' ? AAD_V2_CUSTOM : AAD_V1;
-    const encrypted = await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: aad, tagLength: 128}, key, plaintext);
+    const aad = derivedKey.keyMode === 'custom' ? AAD_V2_CUSTOM : AAD_V1;
+    const encrypted = await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: aad, tagLength: 128}, derivedKey.key, plaintext);
     const base = {
         format: DRIVE_ENCRYPTION_FORMAT as typeof DRIVE_ENCRYPTION_FORMAT,
         kdf: 'PBKDF2-SHA256' as const,
         iterations: DRIVE_ENCRYPTION_ITERATIONS as typeof DRIVE_ENCRYPTION_ITERATIONS,
         cipher: 'AES-256-GCM' as const,
-        salt: encode(salt),
+        salt: derivedKey.saltBase64,
         iv: encode(iv),
         ciphertext: encode(new Uint8Array(encrypted)),
     };
-    const envelope: DriveEncryptedEnvelope = keyMode === 'custom'
+    const envelope: DriveEncryptedEnvelope = derivedKey.keyMode === 'custom'
         ? {...base, version: 2, keyMode: 'custom'}
         : {...base, version: 1};
     return JSON.stringify(envelope);
+}
+
+async function encrypt(value: unknown, passphrase: string, maxPlaintextBytes: number, options?: DriveEncryptOptions): Promise<string> {
+    const keyMode: DriveEncryptionKeyMode = options?.keyMode ?? 'app';
+    if (keyMode !== 'app' && keyMode !== 'custom') throw new DriveEncryptionError('不支持的加密口令模式', 'unsupported');
+    validateDrivePassphrase(passphrase);
+    const plaintext = encodePlaintext(value, maxPlaintextBytes);
+    const derivedKey = await deriveDriveEncryptionKey(passphrase, {keyMode});
+    return encryptWithKey(plaintext, derivedKey);
+}
+
+async function decryptCiphertext(
+    crypto: Crypto,
+    key: CryptoKey,
+    iv: Uint8Array<ArrayBuffer>,
+    aad: Uint8Array<ArrayBuffer>,
+    ciphertext: Uint8Array<ArrayBuffer>,
+    maxPlaintextBytes: number,
+): Promise<unknown> {
+    let plaintext: ArrayBuffer;
+    try {
+        plaintext = await crypto.subtle.decrypt({name: 'AES-GCM', iv, additionalData: aad, tagLength: 128}, key, ciphertext);
+    } catch {
+        throw new DriveEncryptionError('同步口令不正确，或云端配置已损坏；本机配置未被修改', 'wrong-passphrase');
+    }
+    if (plaintext.byteLength > maxPlaintextBytes) throw new DriveEncryptionError('同步配置过大，请减少自定义设置后重试', 'too-large');
+    try {return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plaintext));}
+    catch {throw new DriveEncryptionError('解密后的配置不是有效 JSON', 'corrupted');}
 }
 
 async function decrypt(content: string, passphrase: string, maxPlaintextBytes: number, options?: DriveDecryptOptions): Promise<unknown> {
@@ -194,15 +261,7 @@ async function decrypt(content: string, passphrase: string, maxPlaintextBytes: n
     if (ciphertext.length < 16) throw new DriveEncryptionError('云端密文内容不完整', 'corrupted');
     const crypto = runtime();
     const key = await deriveKey(crypto, passphrase, salt);
-    let plaintext: ArrayBuffer;
-    try {
-        plaintext = await crypto.subtle.decrypt({name: 'AES-GCM', iv, additionalData: aad, tagLength: 128}, key, ciphertext);
-    } catch {
-        throw new DriveEncryptionError('同步口令不正确，或云端配置已损坏；本机配置未被修改', 'wrong-passphrase');
-    }
-    if (plaintext.byteLength > maxPlaintextBytes) throw new DriveEncryptionError('同步配置过大，请减少自定义设置后重试', 'too-large');
-    try {return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plaintext));}
-    catch {throw new DriveEncryptionError('解密后的配置不是有效 JSON', 'corrupted');}
+    return decryptCiphertext(crypto, key, iv, aad, ciphertext, maxPlaintextBytes);
 }
 
 export function encryptDriveConfig(value: unknown, passphrase: string, options?: DriveEncryptOptions): Promise<string> {
@@ -217,4 +276,41 @@ export function encryptDrivePreview(value: unknown, passphrase: string, options?
 }
 export function decryptDrivePreview(content: string, passphrase: string, options?: DriveDecryptOptions): Promise<unknown> {
     return decrypt(content, passphrase, GOOGLE_DRIVE_MAX_PREVIEW_BYTES, options);
+}
+/** 使用事务内预派生的不可导出密钥加密云端配置，每次调用均使用全新 96-bit 随机 IV。 */
+export async function encryptDriveConfigWithKey(value: unknown, derivedKey: DerivedDriveEncryptionKey): Promise<string> {
+    return encryptWithKey(encodePlaintext(value, GOOGLE_DRIVE_MAX_CONFIG_BYTES), derivedKey);
+}
+/** 使用事务内预派生的不可导出密钥加密本机预览事务，每次调用均使用全新 96-bit 随机 IV。 */
+export async function encryptDrivePreviewWithKey(value: unknown, derivedKey: DerivedDriveEncryptionKey): Promise<string> {
+    return encryptWithKey(encodePlaintext(value, GOOGLE_DRIVE_MAX_PREVIEW_BYTES), derivedKey);
+}
+/** 使用预派生的不可导出密钥解密匹配盐值与口令模式的密文信封。 */
+export async function decryptDriveConfigWithKey(
+    content: string,
+    derivedKey: DerivedDriveEncryptionKey,
+    options?: DriveDecryptOptions,
+): Promise<unknown> {
+    const {envelope, metadata, aad} = parseEnvelope(content);
+    if (options?.expectedKeyMode && options.expectedKeyMode !== metadata.keyMode) {
+        throw new DriveEncryptionError(
+            metadata.keyMode === 'custom'
+                ? '云端备份使用自定义端到端加密口令保护，请先输入同步口令。'
+                : '云端同步文件加密模式与预期不符',
+            metadata.keyMode === 'custom' ? 'passphrase-required' : 'unsupported',
+        );
+    }
+    if (metadata.keyMode !== derivedKey.keyMode || envelope.salt !== derivedKey.saltBase64) {
+        throw new DriveEncryptionError(
+            metadata.keyMode === 'custom' && derivedKey.keyMode !== 'custom'
+                ? '云端备份使用自定义端到端加密口令保护，请先输入同步口令。'
+                : '预派生密钥与云端密文信封参数不匹配',
+            metadata.keyMode === 'custom' && derivedKey.keyMode !== 'custom' ? 'passphrase-required' : 'unsupported',
+        );
+    }
+    decode(envelope.salt, 16);
+    const iv = decode(envelope.iv, 12);
+    const ciphertext = decode(envelope.ciphertext);
+    if (ciphertext.length < 16) throw new DriveEncryptionError('云端密文内容不完整', 'corrupted');
+    return decryptCiphertext(runtime(), derivedKey.key, iv, aad, ciphertext, GOOGLE_DRIVE_MAX_CONFIG_BYTES);
 }

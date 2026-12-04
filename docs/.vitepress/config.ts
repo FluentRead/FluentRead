@@ -77,6 +77,7 @@ const guide = (en = false): DefaultTheme.SidebarItem[] => {
       text: en ? 'Data, sync & analytics' : '备份、同步与统计',
       items: [
         item('备份与同步', 'Backup & sync', '/config/backup-sync'),
+        item('GitHub Gist 云同步', 'GitHub Gist sync', '/config/github-gist-sync'),
         item('WebDAV 云备份', 'WebDAV cloud backup', '/guide/webdav'),
         item('翻译统计', 'Translation statistics', '/guide/translation-stats'),
         item('模型用量', 'AI model usage', '/guide/model-usage'),

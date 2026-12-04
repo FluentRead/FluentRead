@@ -4,11 +4,12 @@
  * 主要内容：按存储提供商分别记录口令模式、支持单次不留存、浏览器会话内临时保持与经本机加密仓库显式留存以供自动同步使用，提供一键清除遗忘并绝不向界面返回明文口令。
  * 模块边界：仅操作后台注入的会话存储和本机加密配置存储端口，绝不写入 browser.storage.sync、普通配置导出或日志输出。
  */
+import type {CloudSyncProviderId} from '@/src/core/config/cloudSync';
 import {GOOGLE_DRIVE_APPLICATION_PASSPHRASE} from '@/src/platform/google-drive/constants';
 import {DriveEncryptionError, validateDrivePassphrase, type DriveEncryptionKeyMode} from '@/src/platform/google-drive/encryption';
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
 
-export type CloudPassphraseProvider = 'google-drive' | 'webdav';
+export type CloudPassphraseProvider = CloudSyncProviderId;
 export type CloudPassphraseRememberScope = 'none' | 'session' | 'device';
 
 export interface CloudPassphraseStatus {

@@ -5,7 +5,16 @@
 模块边界：只向可信后台发送连接参数，不直接请求 WebDAV；共用 RemoteConfigSync 的预览和确认流程。
 -->
 <template>
-  <RemoteConfigSync ref="syncUi" :client="client" provider="WebDAV" kind="webdav" @busy="setSyncBusy">
+  <RemoteConfigSync
+    ref="syncUi"
+    :client="client"
+    provider="WebDAV"
+    kind="webdav"
+    :account-display="connection?.username"
+    :location-display="backupDirectory"
+    @busy="setSyncBusy"
+    @status-updated="emit('statusUpdated', $event)"
+  >
     <template #delete-account>{{ connection?.username }}</template>
     <template #delete-location><p v-if="connection" data-testid="webdav-delete-server">{{ backupDirectory }}</p></template>
     <template #connection>
@@ -52,7 +61,8 @@ import {CloudBackupRequestError, type CloudBackupPrepareOptions} from '@/src/ser
 import {WEBDAV_DEFAULT_BACKUP_PATH, type WebDavConnectionSummary} from '@/src/platform/webdav/connection';
 import RemoteConfigSync from './RemoteConfigSync.vue';
 import {useSettingsActionContext} from '../model/useSettingsActionContext';
-const emit = defineEmits<{busy: [value: boolean]}>();
+import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
+const emit = defineEmits<{busy: [value: boolean]; statusUpdated: [status: DriveSyncStatus]}>();
 const {t, translateLegacy, language} = useUiI18n();
 const connection = ref<WebDavConnectionSummary | null>(null);
 const backupDirectory = computed(() => connection.value ? new URL(connection.value.backupPath ?? WEBDAV_DEFAULT_BACKUP_PATH, connection.value.url).href : '');

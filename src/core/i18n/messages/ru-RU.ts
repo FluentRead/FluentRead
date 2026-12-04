@@ -48,6 +48,7 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -65,6 +66,7 @@ export const ruRUMessages = {
     ...pdfFigureTranslationMessages['ru-RU'],
     ...popupSponsorMessages['ru-RU'],
     ...freePublicProvidersMessages['ru-RU'],
+    ...cloudSyncHubMessages['ru-RU'],
     ...interfaceSkinRandomMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение или модель выбранного сервиса и повторите попытку.",

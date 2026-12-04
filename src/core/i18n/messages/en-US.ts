@@ -49,6 +49,7 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -66,6 +67,7 @@ export const enUSMessages = {
     ...pdfFigureTranslationMessages['en-US'],
     ...popupSponsorMessages['en-US'],
     ...freePublicProvidersMessages['en-US'],
+    ...cloudSyncHubMessages['en-US'],
     ...interfaceSkinRandomMessages['en-US'],
     "settings.backup.includeContext": "Include vocabulary context",
     "feedback.serviceHint": "Check the selected service’s connection or model settings, then try again.",

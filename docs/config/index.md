@@ -57,3 +57,4 @@
 - [翻译服务与模型配置](/config/translation-engines)
 - [译文外观与阅读辅助](/config/appearance)
 - [备份与同步](/config/backup-sync)
+- [GitHub Gist 云同步指南](/config/github-gist-sync)

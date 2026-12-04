@@ -23,6 +23,10 @@ import {configStorage} from '@/src/platform/storage/configStorageRuntime';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 import {createGoogleDriveSyncRuntime} from './googleDriveSyncRuntime';
 import {createWebDavBackupRuntime} from './webDavBackupRuntime';
+import {createOneDriveSyncRuntime} from './oneDriveSyncRuntime';
+import {createDropboxSyncRuntime} from './dropboxSyncRuntime';
+import {createBrowserSyncRuntime} from './browserSyncRuntime';
+import {createGitHubGistSyncRuntime} from './githubGistSyncRuntime';
 import {createConfigAutoBackupRestoreHandler} from './handlers/configAutoBackup';
 import {createConfigStorageReadHandler, createPopupStartupHandler} from './handlers/configStorage';
 import {createConfigCountIncrementHandler} from './handlers/configCount';
@@ -55,6 +59,10 @@ export function createConfigBackgroundHandlers<TContext extends ConfigPersistenc
         ...createOfficialSiteRuleHandlers<TContext>(),
         createGoogleDriveSyncRuntime(mutations),
         createWebDavBackupRuntime(mutations),
+        createOneDriveSyncRuntime(mutations),
+        createDropboxSyncRuntime(mutations),
+        createBrowserSyncRuntime(mutations),
+        createGitHubGistSyncRuntime(mutations),
         createPopupStartupHandler({
             ready: configReady,
             getSetupCompleted: () => config.uiLanguageSetupCompleted,

@@ -1,13 +1,14 @@
 /**
  * @file src/app/selection/page.ts
- * 文件职责：在扩展独立窗口中领取原生 PDF 右键选区，并以真实本页 Range 复用既有划词翻译卡片。
- * 主要内容：等待配置水合、消费一次性令牌、显示紧凑只读来源，严格限定唯一原文节点及其文本身份；卡片继续使用现有翻译、词典、复制和朗读链路，观察自有卡片根的直接子节点，在已显示卡片自行收起时关闭结果窗口，关闭或离开页面时取消组件请求并释放选区。
- * 模块边界：不下载或解析 PDF、不修改来源页面、不放宽普通网页选区规则；后台负责令牌与窗口身份，当前页面只把已领取文本适配成自有 DOM 选区，并以独立定时器回收已启动但未领取的结果页；不保证脚本未加载或页面冻结时的墙钟期限。
+ * 文件职责：在浏览器原生侧边栏或兜底独立窗口中领取原生 PDF 右键选区，并以真实本页 Range 复用既有划词翻译卡片。
+ * 主要内容：等待配置水合、按侧边栏标签页或一次性令牌领取选区并在侧边栏内接收后续右键的原地更新，隐藏仅用于承载本页选区的只读原文节点；卡片继续使用现有翻译、词典、复制和朗读链路，观察自有卡片根的直接子节点，在已显示卡片自行收起时关闭视图，关闭或离开页面时取消组件请求并释放选区。
+ * 模块边界：不下载或解析 PDF、不修改来源页面、不放宽普通网页选区规则；后台负责令牌与发送方身份，当前页面只把已领取文本适配成自有 DOM 选区，并以独立定时器回收已启动但未领取的结果页；不保证脚本未加载或页面冻结时的墙钟期限。
  */
 import {createApp, nextTick, type Component} from 'vue';
 import browser from 'webextension-polyfill';
 import SelectionTranslator from '@/src/features/selection-translation/ui/SelectionTranslator.vue';
 import {translateSelectionFromContextMenu} from '@/src/features/selection-translation/content/contextMenuBridge';
+import {addRuntimeMessageListener} from '@/src/platform/browser/runtimeMessages';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
 import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
@@ -17,6 +18,7 @@ import './selection-page.css';
 export const NATIVE_PDF_SELECTION_PAGE_TIMEOUT_MS = 60_000;
 
 export interface NativePdfSelectionPayload {text: string; sourceUrl: string; title: string}
+export interface NativePdfSelectionUpdate {tabId: number; token: string}
 export type NativePdfSelectionAdapter = NonNullable<InstanceType<typeof SelectionTranslator>['$props']['selectionAdapter']>;
 export interface NativePdfSelectionCard {translate(text: string): boolean; focus(): Promise<void> | void; dispose(): void}
 export interface NativePdfSelectionPageDependencies {
@@ -24,6 +26,8 @@ export interface NativePdfSelectionPageDependencies {
     enabled(sourceUrl?: string): boolean;
     subscribe?(listener: () => void): () => void;
     claim(token: string): Promise<unknown>;
+    claimSidepanel?(tabId: number): Promise<unknown>;
+    subscribeUpdate?(tabId: number, listener: (update: NativePdfSelectionUpdate) => void): () => void;
     mountCard(host: HTMLElement, adapter: NativePdfSelectionAdapter, dismiss: () => void): NativePdfSelectionCard | Promise<NativePdfSelectionCard>;
     close(): void;
 }
@@ -33,6 +37,16 @@ export function readNativePdfSelectionToken(hash: string): string | null {
     const value = hash.replace(/^#/u, '');
     const token = new URLSearchParams(value).get('token') ?? value;
     return /^[A-Za-z0-9_-]{24,128}$/u.test(token) ? token : null;
+}
+
+/** 侧边栏通过固定路径与标签页标识复用当前视图，避免重复划词重载页面。 */
+export function readNativePdfSidepanelTabId(search: string): number | null {
+    const params = new URLSearchParams(search);
+    if (params.get('surface') !== 'sidepanel') return null;
+    const raw = params.get('tab');
+    if (!raw || !/^\d+$/u.test(raw)) return null;
+    const tabId = Number(raw);
+    return Number.isSafeInteger(tabId) && tabId >= 0 ? tabId : null;
 }
 
 /** 再次验证已领取的有限纯文本，来源上下文沿用文档页的去凭据、查询与片段规则。 */
@@ -66,6 +80,31 @@ export function createNativePdfSelectionAdapter(source: Text, payload: NativePdf
     };
 }
 
+/** 仅接收当前扩展后台发给本标签页侧边栏的新选区通知，拒绝网页或其他扩展页。 */
+export function subscribeNativePdfSelectionUpdates(
+    tabId: number,
+    listener: (update: NativePdfSelectionUpdate) => void,
+    runtime: {id?: string; getURL?(path: string): string; onMessage?: {addListener(cb: (...args: any[]) => any): void; removeListener(cb: (...args: any[]) => any): void}} | undefined = browser.runtime,
+): () => void {
+    if (!runtime?.id) return () => {};
+    return addRuntimeMessageListener(runtime, (message: unknown, sender: {id?: string; url?: string; tab?: unknown}) => {
+        if (!message || typeof message !== 'object') return undefined;
+        const update = message as {type?: unknown; tabId?: unknown; token?: unknown};
+        if (update.type !== 'nativePdfSelectionUpdated' || update.tabId !== tabId || typeof update.token !== 'string'
+            || sender?.id !== runtime.id || sender.tab !== undefined) return undefined;
+        if (sender.url !== undefined) {
+            try {
+                const url = new URL(sender.url);
+                const extensionUrl = new URL(runtime.getURL?.('/') || '');
+                if (url.origin !== extensionUrl.origin || url.host !== extensionUrl.host || url.protocol !== extensionUrl.protocol
+                    || !['/background.js', '/background.html', '/_generated_background_page.html'].includes(url.pathname)) return undefined;
+            } catch {return undefined;}
+        }
+        listener({tabId, token: update.token});
+        return undefined;
+    });
+}
+
 function mountExistingSelectionCard(host: HTMLElement, adapter: NativePdfSelectionAdapter, dismiss: () => void): NativePdfSelectionCard {
     const app = createApp(SelectionTranslator as Component, {selectionAdapter: adapter, onFocusedCardDismiss: dismiss});
     let stopVisibility: (() => void) | undefined;
@@ -89,14 +128,18 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
         && (!sourceUrl || !isExtensionDisabledOnSite(sourceUrl, config.disabledExtensionDomains)),
     subscribe: listener => subscribeConfig(listener),
     claim: token => browser.runtime.sendMessage({type: 'claimNativePdfSelection', token}),
+    claimSidepanel: tabId => browser.runtime.sendMessage({type: 'claimNativePdfSelection', tabId}),
+    subscribeUpdate: (tabId, listener) => subscribeNativePdfSelectionUpdates(tabId, listener),
     mountCard: mountExistingSelectionCard,
     close: () => window.close(),
 }): {ready: Promise<void>; dispose(): void} {
     const root = document.querySelector<HTMLElement>(selector);
     if (!root) throw new Error('找不到划词翻译窗口');
+    const sidepanelTabId = readNativePdfSidepanelTabId(window.location.search);
     root.classList.add('native-pdf-selection-page');
-    const token = readNativePdfSelectionToken(window.location.hash);
-    const tooLong = new URLSearchParams(window.location.hash.replace(/^#/u, '')).get('error') === 'too-long';
+    if (sidepanelTabId !== null) root.classList.add('native-pdf-selection-page--sidepanel');
+    const token = sidepanelTabId === null ? readNativePdfSelectionToken(window.location.hash) : null;
+    const tooLong = sidepanelTabId === null && new URLSearchParams(window.location.hash.replace(/^#/u, '')).get('error') === 'too-long';
     if (window.location.hash) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     let disposed = false;
     let receivedPayload = false;
@@ -109,7 +152,9 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
     let cardHost: HTMLElement | null = null;
     let sourceUrl: string | null = null;
     let generation = 0;
+    let loadGeneration = 0;
     let unsubscribe: (() => void) | undefined;
+    let unsubscribeUpdate: (() => void) | undefined;
     let range: Range | null = null;
     let source: Text | null = null;
     const releaseCard = () => {
@@ -128,6 +173,7 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
         document.removeEventListener('pointerdown', keepSourcePassive, true);
         document.removeEventListener('pointerup', keepSourcePassive, true);
         unsubscribe?.(); unsubscribe = undefined;
+        unsubscribeUpdate?.(); unsubscribeUpdate = undefined;
         releaseCard();
         root.replaceChildren();
     };
@@ -135,37 +181,37 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
     const showMessage = (message: string) => {
         releaseCard();
         const status = document.createElement('p'); status.className = 'native-pdf-selection-status'; status.setAttribute('role', 'status'); status.textContent = message;
-        const exit = document.createElement('button'); exit.className = 'native-pdf-selection-exit'; exit.type = 'button'; exit.textContent = '关闭窗口'; exit.addEventListener('click', close, {once: true});
+        const exit = document.createElement('button'); exit.className = 'native-pdf-selection-exit'; exit.type = 'button'; exit.textContent = sidepanelTabId !== null ? '关闭侧边栏' : '关闭窗口'; exit.addEventListener('click', close, {once: true});
         root.replaceChildren(status, exit);
     };
-    // 来源摘要仅提供本页 Range，不能让卡片的外部点击监听把独立窗口留成空白。
+    // 来源摘要仅提供本页 Range，不能让卡片的外部点击监听把结果视图留成空白。
     const keepSourcePassive = (event: Event) => {
         if (card && cardHost && !cardHost.contains(event.target as Node)) {event.preventDefault(); event.stopImmediatePropagation();}
     };
-    // 页面定时器独立于 MV3 后台；配置水合或 claim 卡住时也能退出。
-    // 不存正文或票据；已交付后的卡片生命周期仍由现有逻辑管理。
-    if (token && !tooLong) claimTimer = setTimeout(() => {
-        if (!receivedPayload) close();
-    }, NATIVE_PDF_SELECTION_PAGE_TIMEOUT_MS);
-    showMessage('正在打开划词翻译…');
-    window.addEventListener('pagehide', dispose);
-    document.addEventListener('pointerdown', keepSourcePassive, true);
-    document.addEventListener('pointerup', keepSourcePassive, true);
-    unsubscribe = dependencies.subscribe?.(() => {
-        if (!disposed && sourceUrl && !dependencies.enabled(sourceUrl)) showMessage('此页面的划词翻译已关闭，请启用后重新选择文字。');
-    });
-    const ready = (async () => {
-        if (!token) {showMessage(tooLong ? '单次最多翻译 4096 个字符，请缩小选区后重试。' : '选区已失效，请返回 PDF 重新选中文字并右键翻译。'); return;}
+    const loadSelection = async (claimPayload: () => Promise<unknown>, isLiveUpdate: boolean) => {
+        const currentLoad = ++loadGeneration;
         try {
             await dependencies.ready;
-            if (disposed) return;
+            if (disposed || currentLoad !== loadGeneration) return;
             if (!dependencies.enabled()) {showMessage('划词翻译已关闭，请启用后重新选择文字。'); return;}
-            const payload = parseNativePdfSelectionPayload(await dependencies.claim(token));
-            if (disposed) return;
-            if (!payload) {showMessage('选区已失效，请返回 PDF 重新选中文字并右键翻译。'); return;}
+            const claimed = await claimPayload();
+            if (disposed || currentLoad !== loadGeneration) return;
+            if (claimed && typeof claimed === 'object' && (claimed as {error?: unknown}).error === 'too-long') {
+                receivedPayload = true;
+                cancelClaimTimer();
+                showMessage('单次最多翻译 4096 个字符，请缩小选区后重试。');
+                return;
+            }
+            const payload = parseNativePdfSelectionPayload(claimed);
+            if (!payload) {
+                if (isLiveUpdate && card) return;
+                showMessage('选区已失效，请返回 PDF 重新选中文字并右键翻译。');
+                return;
+            }
             receivedPayload = true;
             cancelClaimTimer();
             if (!dependencies.enabled(payload.sourceUrl)) {showMessage('此页面的划词翻译已关闭，请启用后重新选择文字。'); return;}
+            releaseCard();
             const heading = document.createElement('header'); heading.className = 'native-pdf-selection-source'; heading.setAttribute('data-i18n-ignore', '');
             const origin = document.createElement('small'); origin.textContent = payload.title || new URL(payload.sourceUrl).hostname; origin.title = payload.sourceUrl;
             const quote = document.createElement('p'); quote.setAttribute('aria-label', '选中的原文'); quote.setAttribute('contenteditable', 'false');
@@ -173,10 +219,10 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
             const host = document.createElement('section'); host.id = 'fluent-read-selection-translator-container'; host.className = 'native-pdf-selection-card';
             root.replaceChildren(heading, host);
             cardHost = host; sourceUrl = payload.sourceUrl;
-            const adapter = createNativePdfSelectionAdapter(source, payload, () => !disposed);
+            const adapter = createNativePdfSelectionAdapter(source, payload, () => !disposed && currentLoad === loadGeneration);
             const requestGeneration = generation;
             const mounted = await dependencies.mountCard(host, adapter, close);
-            if (disposed || requestGeneration !== generation) {mounted.dispose(); return;}
+            if (disposed || requestGeneration !== generation || currentLoad !== loadGeneration) {mounted.dispose(); return;}
             card = mounted;
             if (!dependencies.enabled(payload.sourceUrl)) {showMessage('此页面的划词翻译已关闭，请启用后重新选择文字。'); return;}
             const selection = window.getSelection();
@@ -186,8 +232,34 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
             if (!card.translate(payload.text)) {showMessage('无法打开此选区，请返回 PDF 重新选中文字并右键翻译。'); return;}
             await card.focus();
         } catch {
-            if (!disposed) showMessage('无法打开划词翻译，请返回 PDF 重新选中文字并右键翻译。');
+            if (!disposed && currentLoad === loadGeneration) showMessage('无法打开划词翻译，请返回 PDF 重新选中文字并右键翻译。');
         }
+    };
+    // 页面定时器独立于 MV3 后台；配置水合或 claim 卡住时也能退出。
+    // 不存正文或票据；已交付后的卡片生命周期仍由现有逻辑管理。
+    if ((sidepanelTabId !== null || token) && !tooLong) claimTimer = setTimeout(() => {
+        if (!receivedPayload) close();
+    }, NATIVE_PDF_SELECTION_PAGE_TIMEOUT_MS);
+    showMessage('正在打开划词翻译…');
+    window.addEventListener('pagehide', dispose);
+    document.addEventListener('pointerdown', keepSourcePassive, true);
+    document.addEventListener('pointerup', keepSourcePassive, true);
+    unsubscribe = dependencies.subscribe?.(() => {
+        if (!disposed && sourceUrl && !dependencies.enabled(sourceUrl)) showMessage('此页面的划词翻译已关闭，请启用后重新选择文字。');
+    });
+    if (sidepanelTabId !== null) {
+        unsubscribeUpdate = dependencies.subscribeUpdate?.(sidepanelTabId, update => {
+            if (!disposed) void loadSelection(() => dependencies.claim(update.token), true);
+        });
+    }
+    const ready = (async () => {
+        if (sidepanelTabId !== null) {
+            const claimInitial = dependencies.claimSidepanel ?? ((tabId: number) => dependencies.claim(String(tabId)));
+            await loadSelection(() => claimInitial(sidepanelTabId), false);
+            return;
+        }
+        if (!token) {showMessage(tooLong ? '单次最多翻译 4096 个字符，请缩小选区后重试。' : '选区已失效，请返回 PDF 重新选中文字并右键翻译。'); return;}
+        await loadSelection(() => dependencies.claim(token), false);
     })();
     return {ready, dispose};
 }

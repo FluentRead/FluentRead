@@ -20,5 +20,18 @@
   "document.landing.workflowBilingual": "Lecture bilingue",
   "document.landing.workflowProofread": "Révision par segment",
   "document.landing.workflowExport": "Export fidèle",
-  "document.landing.samplesBadge": "3 exemples"
+  "document.landing.samplesBadge": "3 exemples",
+  "document.landing.translatedAt": "Traduit le {time}",
+  "document.landing.translatedWithServiceAt": "Traduit via {service} · {time}",
+  "document.landing.settingsChangedHint": "Paramètres modifiés. Les traductions existantes sont conservées ; traduire avec les nouveaux paramètres recommence depuis le début.",
+  "document.landing.settingsChangedWithServiceHint": "Traduit précédemment via {service}. Les traductions existantes sont conservées ; traduire avec les nouveaux paramètres recommence depuis le début.",
+  "document.landing.readyTitle": "Document prêt",
+  "document.landing.readyMultiCount": "{count} documents prêts",
+  "document.landing.readyPagesSegments": "{pages} pages · {segments} segments",
+  "document.landing.readySegments": "{segments} segments",
+  "document.landing.readyRestored": "Traduction précédente conservée ({completed}/{total})",
+  "document.landing.enterReader": "Ouvrir le lecteur",
+  "document.landing.enterReaderOnly": "Lire sans traduire",
+  "document.landing.reselectFile": "Choisir un autre fichier",
+  "document.landing.moreSettings": "Plus de réglages"
 }

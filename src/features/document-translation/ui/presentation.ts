@@ -298,3 +298,30 @@ const FORMAT_TONE_MAP: Readonly<Record<string, 'coral' | 'teal' | 'slate' | 'san
 export function getDocumentFormatTone(format: string): 'coral' | 'teal' | 'slate' | 'sand' | 'violet' {
     return FORMAT_TONE_MAP[format.toLowerCase()] ?? 'slate';
 }
+
+/** 将上次翻译时间戳格式化为紧凑的日期/时间，供文档顶栏与首页确认态展示。 */
+export function formatDocumentTranslatedTime(timestamp: number | undefined, locale: string, now = Date.now()): string {
+    if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return '';
+    const date = new Date(timestamp);
+    const current = new Date(now);
+    const sameYear = date.getFullYear() === current.getFullYear();
+    const sameDay = sameYear && date.getMonth() === current.getMonth() && date.getDate() === current.getDate();
+    if (sameDay) {
+        return date.toLocaleTimeString(locale, {hour: '2-digit', minute: '2-digit', hour12: false});
+    }
+    if (sameYear) {
+        return date.toLocaleString(locale, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false});
+    }
+    return date.toLocaleDateString(locale, {year: 'numeric', month: 'short', day: 'numeric'});
+}
+
+/** 从历史译文指纹中安全提取上次翻译使用的服务标识，无法解析时返回空串。 */
+export function readTranslatedServiceFromFingerprint(fingerprint: string | undefined): string {
+    if (!fingerprint) return '';
+    try {
+        const parsed = JSON.parse(fingerprint) as {service?: unknown} | null;
+        return parsed && typeof parsed === 'object' && typeof parsed.service === 'string' ? parsed.service : '';
+    } catch {
+        return '';
+    }
+}

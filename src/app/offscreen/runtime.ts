@@ -1,7 +1,7 @@
 /**
  * @file src/app/offscreen/runtime.ts
  * 文件职责：作为 Chrome Offscreen 与 Firefox/Safari MV2 后台 iframe 共用 DOM 页面的组合根，创建独占 TTS 播放器并安装一次 runtime 消息监听，把浏览器资源适配给各离屏用例。
- * 主要内容：装配按需创建、空闲释放的字幕读音 Worker；智能高亮消息携带所选模型，模型下载与状态互相独立、推理共用单 Worker 预算；将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 创建/释放和带 frame/page 路由的状态回传，向播放控制入口注入扩展 ID 校验，组合 Chrome Translation、OCR、图片/区域翻译与语言包下载依赖，把朗读模型、字幕模型和语言包的下载进度发布给后台，注册 message listener 并在 pagehide 时统一释放包括本地视频转写 Worker 在内的离屏资源。
+ * 主要内容：装配按需创建、空闲释放的字幕读音 Worker；智能高亮消息携带所选模型，模型下载与状态互相独立、推理共用单 Worker 预算；将 base64 音频解码为 Uint8Array，注入 Audio、Blob URL 创建/释放和带 frame/page 路由的状态回传，向图片离屏 I/O 注入后台回传通道（Safari 同源页面通道），向播放控制入口注入扩展 ID 校验，组合 Chrome Translation、OCR、图片/区域翻译与语言包下载依赖，把朗读模型、字幕模型和语言包的下载进度发布给后台，注册 message listener 并在 pagehide 时统一释放包括本地视频转写 Worker 在内的离屏资源。
  * 模块边界：本文件只负责 Web API 资源与用例装配，不解析业务消息、不实现 OCR/翻译，也不创建 Offscreen document；两种浏览器容器的文档生命周期均由 platform/offscreen client 和 WXT 入口管理。
  */
 import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
@@ -15,6 +15,7 @@ import {
     downloadImageOcrLanguages,
     removeImageOcrLanguages,
     disposeImageOcrWorker,
+    configureImageOffscreenBackgroundRuntime,
     fetchImageInOffscreen,
     translateAreaInOffscreen,
     cropAreaInOffscreen,
@@ -68,6 +69,8 @@ export function startOffscreenApp(): void {
     const runtime = browserCapabilities.browser === 'safari'
         ? createExtensionPageRuntime(() => chrome.runtime, () => window.parent === window ? undefined : window.parent as unknown as ExtensionPageMessageTarget, () => window.location.href)
         : chrome.runtime;
+    // 图片文字翻译、取消与进度也必须经同一通道；Safari 原生 runtime 不把子 iframe 消息交给后台页。
+    configureImageOffscreenBackgroundRuntime(runtime);
     const readingAnnotation = createReadingAnnotationRuntime({createWorker: () => new Worker(chrome.runtime.getURL('readingAnnotationWorker.js'), {type: 'module'})});
     const downloadNotifications = createCoalescedDownloadNotifier((snapshot) => new Promise<void>((resolve) => {
         try {
@@ -216,6 +219,7 @@ export function startOffscreenApp(): void {
         : undefined;
     window.addEventListener('pagehide', () => {
         removePageListener?.();
+        configureImageOffscreenBackgroundRuntime(undefined);
         downloadNotifications.dispose();
         readingAnnotation.dispose();
         ttsPlayer.dispose();

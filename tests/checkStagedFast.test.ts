@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {afterEach, describe, expect, it} from 'vitest';
 import {
+    checkAgentEnforcedRules,
     checkFiles,
     checkRawHexColors,
     checkSourceHeader,
@@ -97,6 +98,26 @@ describe('check-staged-fast rules', () => {
         ]);
         expect(checkRawHexColors('src/ui/SampleCard.vue', VALID_VUE_HEADER)[0]).not.toContain('#112233');
         expect(checkRawHexColors('src/features/settings/ui/Panel.css', '.panel { background: var(--fr-color-surface); }')).toEqual([]);
+    });
+
+    it('blocks monolithic i18n growth, UI direct fetch, global star transition, el-row, CTRL literal, secrets, and React imports', () => {
+        const ceilings = {'src/core/i18n/messages/zh-CN.ts': 1};
+        expect(checkAgentEnforcedRules('src/core/i18n/messages/zh-CN.ts', 'export const zhCNMessages = { a: "1", b: "2" };', ceilings))
+            .toEqual([expect.stringContaining('禁止向旧单体语言文件追加新键')]);
+        expect(checkAgentEnforcedRules('src/core/i18n/messages/zh-CN.ts', 'export const zhCNMessages = { a: "1" };', ceilings))
+            .toEqual([]);
+        expect(checkAgentEnforcedRules('src/ui/Bad.vue', '<script setup lang="ts">\nawait fetch("/api");\n</script>'))
+            .toEqual([expect.stringContaining('fetch/XMLHttpRequest')]);
+        expect(checkAgentEnforcedRules('src/ui/styles/bad.css', '* { transition: 0.2s; }'))
+            .toEqual([expect.stringContaining('* { transition }')]);
+        expect(checkAgentEnforcedRules('src/features/settings/ui/Old.vue', '<template><el-row /></template>'))
+            .toEqual([expect.stringContaining('<el-row>/<el-col>')]);
+        expect(checkAgentEnforcedRules('scripts/run-demo.cjs', "const key = 'CTRL';"))
+            .toEqual([expect.stringContaining('Control')]);
+        expect(checkAgentEnforcedRules('src/core/bad.ts', "import React from 'react';"))
+            .toEqual([expect.stringContaining('React')]);
+        expect(checkAgentEnforcedRules('src/core/leak.ts', `const k = '${'sk-proj-'}${'A'.repeat(24)}';`))
+            .toEqual([expect.stringContaining('秘钥字面量')]);
     });
 });
 

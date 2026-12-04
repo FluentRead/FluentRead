@@ -2,6 +2,7 @@
   "version": 1,
   "groups": {
     "architecture": [
+      "tests/architecture/agentRuleEnforcement.test.ts",
       "tests/architecture/moduleBoundaries.test.ts",
       "tests/architecture/providerBoundaries.test.ts",
       "tests/architecture/sourceFileHeaders.test.ts",
@@ -1044,7 +1045,8 @@
       "tests/dictionaryScriptInitialization.test.ts",
       "tests/scenarioPresets.test.ts",
       "tests/commandPalette.test.ts",
-      "tests/firefoxAndroidReadiness.test.ts"
+      "tests/firefoxAndroidReadiness.test.ts",
+      "tests/safariReadiness.test.ts"
     ],
     "regression": [
       "tests/discordInlineRunRegression.test.ts",

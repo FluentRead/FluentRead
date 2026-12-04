@@ -1,4 +1,4 @@
-// Safari 平台容器：使用公开系统 API 启用扩展；网页只呈现本地中英安装指引。
+// Safari 平台容器：使用公开系统 API 启用扩展；网页只呈现本地多语言安装指引。
 import WebKit
 import SafariServices
 
@@ -29,6 +29,11 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMessageHandler {
     @IBOutlet var webView: WKWebView!
 
+    #if os(macOS)
+    private var activeObserver: NSObjectProtocol?
+    private var pageLoaded = false
+    #endif
+
     #if os(iOS)
     private var extensionSettingsIdentifier: String? {
         #if targetEnvironment(simulator)
@@ -48,14 +53,30 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         webView.navigationDelegate = self
         webView.configuration.userContentController.add(WeakScriptMessageHandler(self), name: "controller")
         webView.loadFileURL(Bundle.main.url(forResource: "Main", withExtension: "html")!, allowingReadAccessTo: Bundle.main.resourceURL!)
+        #if os(macOS)
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, self.pageLoaded else { return }
+            self.refreshMacExtensionState()
+        }
+        #endif
     }
 
     deinit {
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "controller")
+        #if os(macOS)
+        if let observer = activeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        #endif
     }
 
     private func showGuide(enabled: Bool? = nil) {
         let language = Locale.preferredLanguages.first ?? "en"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         #if os(iOS)
         let platform = "ios"
         let canOpen: Bool
@@ -64,18 +85,27 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         let platform = "mac"
         let canOpen = true
         #endif
-        let arguments: [Any] = [platform, language, canOpen, enabled.map { $0 as Any } ?? NSNull()]
+        let arguments: [Any] = [platform, language, canOpen, enabled.map { $0 as Any } ?? NSNull(), version]
         guard let data = try? JSONSerialization.data(withJSONObject: arguments), let json = String(data: data, encoding: .utf8) else { return }
-        webView.evaluateJavaScript("show(...\(json))")
+        webView?.evaluateJavaScript("show(...\(json))")
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        showGuide()
-        #if os(macOS)
+    #if os(macOS)
+    private func refreshMacExtensionState() {
         SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionBundleIdentifier) { [weak self] state, error in
             guard let state = state, error == nil else { return }
             DispatchQueue.main.async { self?.showGuide(enabled: state.isEnabled) }
         }
+    }
+    #endif
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if os(macOS)
+        pageLoaded = true
+        showGuide()
+        refreshMacExtensionState()
+        #else
+        showGuide()
         #endif
     }
 
@@ -89,13 +119,16 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
         #if os(iOS)
         if #available(iOS 26.2, *), let identifier = extensionSettingsIdentifier {
             SFSafariSettings.openExtensionsSettings(forIdentifiers: [identifier]) { [weak self] error in
-                if error != nil { self?.webView.evaluateJavaScript("settingsFailed()") }
+                guard error != nil else { return }
+                DispatchQueue.main.async {
+                    self?.webView?.evaluateJavaScript("settingsFailed()")
+                }
             }
         }
         #elseif os(macOS)
         SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionBundleIdentifier) { [weak self] error in
             DispatchQueue.main.async {
-                if error != nil { self?.webView.evaluateJavaScript("settingsFailed()") }
+                if error != nil { self?.webView?.evaluateJavaScript("settingsFailed()") }
                 else { NSApp.terminate(self) }
             }
         }

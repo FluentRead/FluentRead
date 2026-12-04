@@ -27,8 +27,12 @@ const PLACEHOLDER_HEADER_PATTERN = /(?:TODO|待补充|此文件负责相关功�
 const TEST_GLOBALS = new Set(['describe', 'it', 'test']);
 const COVERAGE_IGNORE_PATTERN = /\b(?:v8|istanbul|c8|coverage)\s+ignore\b/iu;
 const UI_STYLE_PATH_PATTERN = /^(?:src\/ui\/|src\/features\/[^/]+\/ui\/).*\.(?:vue|css)$/u;
+const UI_CODE_PATH_PATTERN = /^(?:src\/ui\/|src\/features\/[^/]+\/ui\/|src\/app\/(?:popup|options)\/).*\.(?:vue|ts)$/u;
 const ALLOWED_TOKEN_FILES = /^src\/ui\/styles\/(?:tokens|skins)[^/]*\.css$/u;
 const RAW_HEX_PATTERN = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/gu;
+const SECRET_LITERAL_PATTERN = /\bsk-proj-(?!THIS_IS_A_SYNTHETIC_EXAMPLE)[A-Za-z0-9_-]{20,}|\bAIza[0-9A-Za-z_-]{35}\b|\bghp_[0-9A-Za-z]{36}\b/u;
+const FORBIDDEN_IMPORT_PATTERN = /(?:from|import\s*\()\s*['"](?:react|react-dom|preact|tailwindcss|.*references\/repos\/|.*read-frog|.*kiss-translator)/u;
+const ALLOWED_UI_FETCH_FILES = new Set(['src/ui/interfaceAppearance.ts']);
 
 export function parseArguments(argv) {
     const options = {
@@ -209,12 +213,91 @@ function loadRegisteredMatrixTests(root) {
     }
 }
 
+function loadMonolithicI18nCeilings(root) {
+    const baselinePath = path.join(root, 'tests/architecture/agent-rule-baselines.json');
+    if (!existsSync(baselinePath)) return null;
+    try {
+        const parsed = JSON.parse(readFileSync(baselinePath, 'utf8'));
+        return parsed.monolithicI18nMaxKeys ?? null;
+    } catch {
+        return null;
+    }
+}
+
+function countObjectLiteralKeys(filePath, source) {
+    const ast = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const keys = new Set();
+    const visit = node => {
+        if (ts.isPropertyAssignment(node) && (ts.isStringLiteralLike(node.name) || ts.isIdentifier(node.name))) {
+            keys.add(node.name.text);
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(ast);
+    return keys.size;
+}
+
+export function checkAgentEnforcedRules(filePath, source, monolithicI18nCeilings = null) {
+    const errors = [];
+
+    if (monolithicI18nCeilings && filePath in monolithicI18nCeilings) {
+        const ceiling = monolithicI18nCeilings[filePath];
+        const count = countObjectLiteralKeys(filePath, source);
+        if (count > ceiling) {
+            errors.push(`${filePath}: 禁止向旧单体语言文件追加新键（${count} > ${ceiling}），请改用 pnpm i18n:scaffold -- <feature>`);
+        }
+    }
+
+    if (filePath.startsWith('src/') && /\.(?:ts|tsx|mts|cts|vue)$/u.test(filePath) && FORBIDDEN_IMPORT_PATTERN.test(source)) {
+        errors.push(`${filePath}: 禁止引入 React、Tailwind 或跨参考仓库依赖`);
+    }
+
+    if (UI_CODE_PATH_PATTERN.test(filePath) && !ALLOWED_UI_FETCH_FILES.has(filePath)) {
+        const scriptOnly = filePath.endsWith('.vue')
+            ? [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/giu)].map(match => match[1]).join('\n')
+            : source;
+        if (/\b(?:window\.|globalThis\.)?fetch\s*\(/u.test(scriptOnly) || /\bnew\s+XMLHttpRequest\b/u.test(scriptOnly)) {
+            errors.push(`${filePath}: UI 组件禁止直接发起 fetch/XMLHttpRequest，请通过 src/providers/ 与 src/services/ 编排`);
+        }
+    }
+
+    if (filePath.startsWith('src/') && /\.(?:vue|css)$/u.test(filePath)) {
+        const blocks = filePath.endsWith('.vue')
+            ? [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/giu)].map(match => match[1])
+            : [source];
+        const css = blocks.join('\n').replace(/\/\*[\s\S]*?\*\//gu, '');
+        if (/\*\s*\{[^}]*transition\s*:/iu.test(css)) {
+            errors.push(`${filePath}: 禁止声明全局 * { transition }`);
+        }
+    }
+
+    if (filePath.startsWith('src/features/settings/ui/') && filePath.endsWith('.vue') && /<el-(?:row|col)\b/iu.test(source)) {
+        errors.push(`${filePath}: 设置中心禁止使用 <el-row>/<el-col>，请改用 SettingsGroup + SettingsItem`);
+    }
+
+    if (/^(?:scripts|tests)\/.*\.(?:ts|js|mjs|cjs)$/u.test(filePath)
+        && filePath !== 'tests/architecture/agentRuleEnforcement.test.ts'
+        && filePath !== 'tests/checkStagedFast.test.ts'
+        && /['"`]CTRL['"`]/u.test(source)) {
+        errors.push(`${filePath}: 自动化快捷键请使用标准 Control，禁止使用 CTRL`);
+    }
+
+    if (/^(?:src|tests|scripts)\/.*\.(?:ts|tsx|vue|js|mjs|cjs|json)$/u.test(filePath)
+        && filePath !== 'src/providers/translation/google.ts'
+        && SECRET_LITERAL_PATTERN.test(source)) {
+        errors.push(`${filePath}: 检测到疑似真实 API 秘钥字面量，禁止写入源码、测试夹具或脚本`);
+    }
+
+    return errors;
+}
+
 export function checkFiles(root, files) {
     const started = performance.now();
     const resolvedRoot = path.resolve(root);
     const normalized = [...new Set(files.map(normalizePath).filter(Boolean))].sort();
     const hasStagedTests = normalized.some(file => file.startsWith('tests/') && file.endsWith('.test.ts'));
     const registeredTests = hasStagedTests ? loadRegisteredMatrixTests(resolvedRoot) : null;
+    const monolithicI18nCeilings = loadMonolithicI18nCeilings(resolvedRoot);
 
     const errors = [];
     const warnings = [];
@@ -236,8 +319,9 @@ export function checkFiles(root, files) {
         const needsTestCheck = file.startsWith('tests/') && file.endsWith('.test.ts');
         const needsSourceIgnoreCheck = /^(?:entrypoints|scripts|src|userscript)\/.*\.(?:cjs|js|mjs|ts|vue)$/u.test(file);
         const needsHexCheck = UI_STYLE_PATH_PATTERN.test(file) && !ALLOWED_TOKEN_FILES.test(file);
+        const needsAgentRuleCheck = /^(?:src|tests|scripts)\/.*\.(?:ts|tsx|mts|cts|vue|css|js|mjs|cjs|json)$/u.test(file);
 
-        if (!needsSrcHeader && !needsTestCheck && !needsSourceIgnoreCheck && !needsHexCheck) continue;
+        if (!needsSrcHeader && !needsTestCheck && !needsSourceIgnoreCheck && !needsHexCheck && !needsAgentRuleCheck) continue;
 
         const source = readFileSync(absolute, 'utf8');
         if (needsSrcHeader) errors.push(...checkSourceHeader(file, source));
@@ -245,6 +329,7 @@ export function checkFiles(root, files) {
         if (needsSourceIgnoreCheck && COVERAGE_IGNORE_PATTERN.test(source)) {
             errors.push(`${file}: 禁止提交覆盖率忽略指令`);
         }
+        if (needsAgentRuleCheck) errors.push(...checkAgentEnforcedRules(file, source, monolithicI18nCeilings));
         if (needsHexCheck) warnings.push(...checkRawHexColors(file, source));
     }
 

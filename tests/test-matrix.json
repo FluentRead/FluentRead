@@ -2,6 +2,7 @@
   "version": 1,
   "groups": {
     "architecture": [
+      "tests/architecture/agentRuleEnforcement.test.ts",
       "tests/architecture/moduleBoundaries.test.ts",
       "tests/architecture/providerBoundaries.test.ts",
       "tests/architecture/sourceFileHeaders.test.ts",

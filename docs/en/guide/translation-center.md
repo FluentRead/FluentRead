@@ -1,39 +1,40 @@
-# Translation Center
+# Translation Center & sidebar
 
-Compare how several services translate the same text, then copy the wording you prefer.
+Compare multiple providers side by side, or paste quick snippets in the sidebar without altering page layout. Open **Settings → Rules & Tools → Translation center** or click the popup **sidebar icon**.
 
-<GuideVisual kind="compare" en />
+<LiveDemo kind="compare-live" en />
 
-## Compare a translation
+## Compare providers
 
-1. Open **Settings → Tools & learning → Translation Center**.
-2. Enter text, choose its languages, and add services or models in **Manage services**.
-3. Choose **Translate**, or press **⌘ + Enter** on Mac and **Ctrl + Enter** elsewhere.
-4. View results in a list or side by side, then copy the translation you need.
+1. Open **Settings → Rules & Tools → Translation center**.
+2. Paste or type text, pick languages, and click **Manage services** to add providers or models.
+3. Click **Translate**, or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> (<kbd>⌘</kbd> + <kbd>Enter</kbd> on Mac). Switch between list and side-by-side cards, then copy the best wording.
 
-Your selected services receive the text. Input and results remain in the current settings page only; copy what you need before closing or refreshing it.
+::: tip Leaves your default provider untouched
+Choosing or reordering providers here only affects the comparison panel. Drag card handles to reorder, or focus a handle and press <kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd>.
+:::
 
-## Sidebar translation
+- **Stop or retry individually**: Cancel pending requests without losing completed cards, and retry any failed card on its own.
+- **Fresh vs. previous results**: Editing text, language, or model marks older cards as previous results. **Copy current results** copies only the latest successful translations.
 
-In Chrome, Edge, and desktop Firefox, use the **sidebar translation** icon at the top of the extension popup. In desktop Firefox, you can also choose FluentRead from the browser's sidebar menu.
+## Sidebar & window
 
-In Chrome and Edge, **Current tab only** is the default. The panel hides when you switch tabs. Chrome restores the panel when you switch back. In Edge, you may need to reopen it manually. To share one panel across tabs in the same window, select **Entire window** in **Settings → Interface style → Menu layout → Sidebar scope**, then open the sidebar again from the popup.
+Translate ad-hoc snippets alongside any webpage without leaving your tab:
 
-In the sidebar, press **Enter** to translate and **Shift + Enter** for a new line. **⌘ + Enter** and **Ctrl + Enter** also work. The button at the top right opens Translation Center in settings. The sidebar and settings page share language and service choices; input and results stay in the current panel and are not saved to settings.
+- **Open the sidebar**: Click the **sidebar icon** in the popup header on Chrome, Edge, or desktop Firefox (in Firefox, you can also pick FluentRead from the browser sidebar menu). It shares language and provider choices with Translation Center.
+- **Quick keys**: Press <kbd>Enter</kbd> to translate and <kbd>Shift</kbd> + <kbd>Enter</kbd> for a newline (<kbd>⌘</kbd> + <kbd>Enter</kbd> and <kbd>Ctrl</kbd> + <kbd>Enter</kbd> also work). Use the top-right button to jump to full Translation Center.
+- **Sidebar scope**: Defaults to **Current tab only** in Chrome and Edge. To share one panel across tabs in the same window, switch **Settings → Basics → Appearance → Menu layout → Sidebar scope** to **Entire window**.
+- **Standalone window**: To keep webpage width unchanged, assign a browser extension shortcut to **Open translation window** in Chrome, Edge, or desktop Firefox.
 
-To keep the webpage at its current width, assign **Open translation window** a key combination in the browser's extension shortcuts settings in Chrome, Edge, or desktop Firefox. The shortcut opens the same translation panel in a separate window.
+## Privacy & session
 
-When you select several services, each has its own card with the service name, model when available, and translation or status. You can copy each translation separately.
+Translation Center and the sidebar never auto-read your clipboard. Inputs and results stay only in the current tab session and are never written to settings or cloud sync, so copy anything you need before closing.
 
-## Manage services and results
-
-**Manage services** lets you search and select several services or models. Saved credentials do not prove a connection works. Use **Configure** to check the connection and model; returning keeps your input and completed results. Adding a service does not translate. The comparison list leaves your default page service unchanged, while connection settings are shared with other features.
-
-Drag cards to reorder them, or focus a handle and press **Alt + ↑ / ↓**. Languages, order, and layout save automatically. Narrow screens use one column.
-
-Stop all unfinished requests or one service without losing completed results, then retry unfinished items when needed. Changing the source text, language, or model marks old results as previous results. **Copy current results** includes successful translations for the current choices; previous results can still be copied individually.
-
-## Related guides
-
-- [Provider connections](/en/config/translation-engines)
-- [Shortcuts and triggers](/en/guide/custom-hotkey)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/config/translation-engines">Providers &amp; models →</a>
+    <a href="/en/guide/custom-hotkey">Shortcuts →</a>
+    <a href="/en/guide/input-translation">Input field translation →</a>
+  </div>
+</div>

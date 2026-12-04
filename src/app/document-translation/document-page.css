@@ -695,6 +695,158 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 .document-taskbar .translation-actions { display: flex; flex: none; margin: 0; }
 .document-taskbar .pause-button .spinner { width: 11px; height: 11px; margin-right: 5px; border-width: 1.5px; vertical-align: -1px; }
 
+/* Unified Toolbar Split Action Buttons ([Download | v] & [Translate | v]) */
+.split-action-button {
+  position: relative; display: inline-flex; align-items: stretch; flex: none;
+  border-radius: var(--fr-radius-sm, 8px);
+}
+.split-action-button .split-action-primary {
+  border-top-right-radius: 0; border-bottom-right-radius: 0;
+  padding-inline: 11px 10px;
+}
+.split-action-button.is-translating .split-action-primary {
+  border-radius: var(--fr-radius-sm, 8px);
+  padding-inline: 11px;
+}
+.split-action-button .split-action-caret {
+  width: 26px; min-width: 26px; padding: 0;
+  border-top-left-radius: 0; border-bottom-left-radius: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.split-action-button .split-action-caret svg {
+  transition: transform var(--fr-duration-instant, 140ms) var(--fr-ease-out, ease);
+}
+.split-action-button.is-open .split-action-caret svg {
+  transform: rotate(180deg);
+}
+.split-action-button .split-action-divider {
+  position: relative; width: 1px; flex: none; align-self: stretch; pointer-events: none;
+}
+
+/* Outline split button (default Download; secondary Translate when downloadIsPrimary) */
+.split-action-download .split-action-primary,
+.document-taskbar [data-primary-action="download"] .split-action-translate .split-action-primary {
+  border-right: 0;
+}
+.split-action-download .split-action-caret,
+.document-taskbar [data-primary-action="download"] .split-action-translate .split-action-caret {
+  border-left: 0;
+}
+.split-action-download .split-action-divider,
+.document-taskbar [data-primary-action="download"] .split-action-translate .split-action-divider {
+  background: var(--line);
+}
+.split-action-download.is-open .split-action-caret:enabled {
+  border-color: var(--fr-color-brand-border, var(--brand));
+  color: var(--brand-strong);
+  background: var(--brand-soft);
+}
+
+/* Filled brand split button (primary Translate; primary Download when downloadIsPrimary) */
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating),
+.document-taskbar [data-primary-action="download"] .split-action-download {
+  box-shadow: var(--fr-shadow-brand-action, none);
+}
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating) .split-action-primary,
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating) .split-action-caret,
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-primary,
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-caret {
+  box-shadow: none;
+}
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating) .split-action-divider,
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-divider {
+  background: var(--brand);
+}
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating) .split-action-divider::after,
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-divider::after {
+  content: ''; position: absolute; inset: 5px 0;
+  background: rgba(255, 255, 255, .32);
+}
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-primary:disabled ~ .split-action-divider {
+  background: var(--line);
+}
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-primary:disabled ~ .split-action-divider::after {
+  display: none;
+}
+.document-taskbar [data-primary-action="translate"] .split-action-translate.is-open .split-action-caret:not(:disabled),
+.document-taskbar [data-primary-action="download"] .split-action-download.is-open .split-action-caret:enabled {
+  background-color: var(--brand-strong);
+  background-image: var(--fr-color-brand-action-gradient-hover, none);
+}
+.split-action-download .split-action-primary .spinner {
+  width: 11px; height: 11px; margin-right: 5px; border-width: 1.5px; vertical-align: -1px;
+}
+
+/* Split Button Dropdown Menu */
+.split-action-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 60;
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 236px; max-width: min(304px, calc(100vw - 24px));
+  padding: 6px;
+  border: 1px solid var(--line); border-radius: var(--fr-radius-md, 12px);
+  background: var(--surface); color: var(--ink);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06);
+}
+.document-app.dark .split-action-menu {
+  box-shadow: 0 16px 36px rgba(0, 0, 0, .48), 0 2px 8px rgba(0, 0, 0, .28);
+}
+.split-menu-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; min-height: 32px; padding: 6px 10px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--ink);
+  font-size: var(--fr-text-sm, 12.5px); font-weight: 500; text-align: left; cursor: pointer;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.split-menu-item--stacked {
+  flex-direction: column; align-items: flex-start; gap: 2px; padding-block: 7px;
+}
+.split-menu-item:hover:not(:disabled),
+.split-menu-item:focus-visible:not(:disabled) {
+  background: var(--brand-soft); color: var(--brand-strong); outline: none;
+}
+.split-menu-item.selected {
+  color: var(--brand-strong); font-weight: 600;
+}
+.split-menu-item:disabled {
+  cursor: not-allowed; opacity: .48;
+}
+.split-menu-item-label { flex: 1 1 auto; min-width: 0; }
+.split-menu-item-hint {
+  display: block; color: var(--muted); font-size: var(--fr-text-xs, 11px); font-weight: 400; line-height: 1.35;
+}
+.split-menu-badge {
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: var(--brand-soft); color: var(--brand-strong);
+  font-size: 10.5px; font-weight: 600; line-height: 1.5;
+}
+.split-menu-check { flex: none; color: var(--brand-strong); font-weight: 700; }
+.split-menu-separator { height: 1px; margin: 4px 6px; background: var(--line); }
+.split-menu-section { display: flex; flex-direction: column; gap: 5px; padding: 4px 6px 5px; }
+.split-menu-heading {
+  display: block; padding: 3px 10px 2px;
+  color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .01em;
+}
+.split-menu-section .split-menu-heading { padding: 0 2px; }
+.split-menu-pills { display: grid; gap: 4px; }
+.split-menu-pills--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.split-menu-pills--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.split-menu-pill {
+  min-height: 27px; padding: 0 7px;
+  border: 1px solid var(--line); border-radius: 7px;
+  background: var(--surface-subtle, transparent); color: var(--ink);
+  font-size: 11.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.split-menu-pill:hover:not(:disabled) {
+  border-color: var(--fr-color-brand-border, var(--brand)); color: var(--brand-strong);
+}
+.split-menu-pill.selected {
+  border-color: var(--fr-color-brand-border, var(--brand));
+  background: var(--brand-soft); color: var(--brand-strong); font-weight: 600;
+}
+.split-menu-pill:disabled { cursor: not-allowed; opacity: .5; }
+.split-menu-item--more { color: var(--muted); font-weight: 500; }
+
 /* Primary Action Hierarchy: Download Primary uses Scheme C Brand Gradient + solid brand fallback */
 .document-taskbar [data-primary-action="download"] .download-button:enabled {
   border-color: transparent; color: #ffffff;
@@ -1504,8 +1656,8 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   .document-taskbar .delimited-column-picker { flex: 1 1 100px; width: auto; min-width: 80px; max-width: 158px; }
   .document-taskbar .toolbar-settings-toggle { display: inline-flex; align-items: center; justify-content: center; margin-right: auto; }
   .document-taskbar .toolbar-primary-actions .translation-actions { flex: 0 1 auto; min-width: 0; }
-  .document-taskbar .toolbar-primary-actions button { overflow: hidden; text-overflow: ellipsis; }
-  .document-taskbar .toolbar-primary-actions .translation-actions button { max-width: 100%; }
+  .document-taskbar .toolbar-primary-actions .split-action-primary { overflow: hidden; text-overflow: ellipsis; }
+  .document-taskbar .toolbar-primary-actions .translation-actions .split-action-primary { max-width: 100%; }
   .document-taskbar .mode-buttons button { padding: 0 8px; }
 }
 
@@ -1600,6 +1752,7 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   .document-taskbar { padding-inline: 8px; }
   .document-taskbar .mode-buttons button { padding: 0 7px; font-size: var(--fr-text-xs, 11px); }
   .document-taskbar :is(.ghost-button, .translate-document-button, .download-button) { padding-inline: 8px; font-size: var(--fr-text-xs, 11px); }
+  .document-taskbar .split-action-button .split-action-caret { width: 24px; min-width: 24px; padding-inline: 0; }
   .toolbar-primary-actions { gap: 5px; }
   .format-bar-hint { margin-left: 0; }
 }

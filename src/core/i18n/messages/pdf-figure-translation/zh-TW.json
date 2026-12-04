@@ -23,5 +23,6 @@
   "document.pdfFigures.labelsEmpty": "此圖中未偵測到需要翻譯的文字。",
   "document.pdfFigures.copyLabel": "複製譯文",
   "document.pdfFigures.copied": "已複製",
+  "document.pdfFigures.zoomReset": "重設為適應視窗（100%）",
   "document.pdfFigures.downloadIncluded": "匯出檔案將嵌入 {count} 張已譯插圖"
 }

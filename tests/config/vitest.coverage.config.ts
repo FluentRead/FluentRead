@@ -1311,6 +1311,7 @@ export default defineConfig({
                 'src/features/image-translation/services/ocrPreprocess.ts',
                 'src/features/image-translation/services/recognitionPipeline.ts',
                 'src/features/image-translation/services/typographyCore.ts',
+                'src/features/document-translation/ui/pdfFigureLightbox.ts',
                 'src/core/i18n/messages/safariPermissions.ts',
                 'src/platform/browser/safariSitePermissions.ts',
             ],

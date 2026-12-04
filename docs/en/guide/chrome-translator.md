@@ -1,28 +1,36 @@
 # Built-in browser translation
 
-FluentRead can use the native Translator API built into desktop **Chrome 138+** and **Edge 148+** to translate webpages directly on your device—no API key required, and offline after language packs download. Availability depends on browser version, device, language pair, and enterprise policies.
+Translate webpages offline with zero API keys using the native Translator API in desktop Chrome 138+ and Edge 148+.
 
-<GuideVisual kind="chrome-local" en />
+Configure it under **Settings → Basics → Translation services → Built-in browser translation**.
 
-## Prepare & enable in 3 steps
+<LiveDemo kind="chrome-local-live" en />
 
-1. Open **Settings → Translation providers → Built-in browser translation** to inspect the current language pair and pack status (older configs labeled “Chrome built-in AI translation” migrate automatically).
-2. Click **Prepare language pack** to download and verify the model for that language pair, or **Check language pack** if already installed.
-3. Once marked **Ready**, click **Set as default translation provider** and return to your webpage. Repeat when adding new language pairs.
+## Quick setup
 
-## Note for Firefox users
+1. Open **Basics → Translation services → Built-in browser translation** to check the language pack status for your language pair. Older configs labeled "Chrome built-in AI translation" migrate automatically.
+2. Click **Prepare language pack** to download and verify the model, or click **Check language pack** if it is already installed.
+3. Once marked **Ready**, click **Set as default translation provider** and return to any webpage to translate offline. Repeat when switching to a new language pair.
 
-Firefox includes its own built-in on-device translation in the browser menu, but does not yet expose a translation API to extensions. To translate offline with FluentRead in Firefox, use [Built-in local models](/en/config/translation-engines#local-model-translation) or local Ollama.
+## Offline on Firefox
 
-## Availability & browser diagnostics
+Firefox provides on-device translation in its browser menu, but does not yet expose a translation API to extensions.
 
-Settings immediately indicates whether your browser exposes the Translator API. If a language pair is unavailable, check browser version, initial download network, or managed policies—or switch to another provider anytime.
+To keep translations offline inside FluentRead on Firefox, use [Built-in local models](/en/config/translation-engines#local-model-translation) or local Ollama instead.
+
+## Diagnostics
+
+Settings checks whether your browser exposes the Translator API right away. If a language pair is unavailable, check your browser version, network access during initial pack download, or enterprise policies—and switch back to another engine anytime.
 
 - [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api) · [Debug Chrome built-in models](https://developer.chrome.com/docs/ai/debug-built-in-model)
 - [Microsoft Edge Translator API](https://learn.microsoft.com/microsoft-edge/web-platform/translator-api)
 - [Firefox local translation help](https://support.mozilla.org/kb/website-translation)
 
-## Related guides
-
-- [Translation providers & local models](/en/config/translation-engines)
-- [Privacy policy](/en/guide/privacy)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/config/translation-engines#local-model-translation">On-device local models →</a>
+    <a href="/en/config/privacy-protection">Translation privacy →</a>
+    <a href="/en/guide/privacy">Privacy policy →</a>
+  </div>
+</div>

@@ -15,6 +15,8 @@ import {
     analyzePdfScanProfile,
     buildPdfExportExtraOptions,
     classifyPdfImportError,
+    deriveDownloadSplitMenuState,
+    deriveTranslateSplitMenuState,
     DOCUMENT_READER_REGISTRY,
     parsePdfPageRange,
     PDF_EXPORT_PRESETS,
@@ -264,5 +266,95 @@ describe('PDF 导出预设、阅读器能力描述符与解析错误分类', () 
         await workflow.loadFiles([new File(['%PDF-1.7'], 'locked.pdf', {type: 'application/pdf'})]);
         expect(tasks[0].error).toBe(pdfWorkspaceChineseMessages['pdf.error.passwordRequired']);
         workflow.dispose();
+    });
+});
+
+describe('工具栏拆分按钮菜单状态推导 (Split Action Menu State)', () => {
+    it('推导翻译拆分按钮在运行中、未开始、暂停、失败、完成与多页/扫描 PDF 下的菜单可见项', () => {
+        // 运行中或无可翻译内容时隐藏下拉入口
+        expect(deriveTranslateSplitMenuState({
+            translating: true, hasTranslatableContent: true, hasTranslation: true,
+            translationComplete: false, runState: 'ready', isPdf: true, pdfPageCount: 5, needsOcr: true,
+        })).toEqual({
+            showCaret: false, showResume: false, showRetryFailed: false,
+            showRetranslateAll: false, showPdfScope: false, showRerecognizePage: false,
+        });
+        expect(deriveTranslateSplitMenuState({
+            translating: false, hasTranslatableContent: false, hasTranslation: false,
+            translationComplete: false, runState: 'ready', isPdf: false, pdfPageCount: 0, needsOcr: false,
+        }).showCaret).toBe(false);
+
+        // 暂停且部分已译的多页原生 PDF：展示继续翻译、全文重译与 PDF 翻译范围，不展示 OCR 重识
+        expect(deriveTranslateSplitMenuState({
+            translating: false, hasTranslatableContent: true, hasTranslation: true,
+            translationComplete: false, runState: 'paused', isPdf: true, pdfPageCount: 4,
+            needsOcr: false, scanProfileKind: 'native', currentPageOcrRecognized: false,
+        })).toEqual({
+            showCaret: true, showResume: true, showRetryFailed: false,
+            showRetranslateAll: true, showPdfScope: true, showRerecognizePage: false,
+        });
+
+        // 失败且含混合/扫描/乱码/已 OCR 页：展示重试失败段落与重新识别当前页
+        expect(deriveTranslateSplitMenuState({
+            translating: false, hasTranslatableContent: true, hasTranslation: false,
+            translationComplete: false, runState: 'failed', isPdf: true, pdfPageCount: 1,
+            needsOcr: false, scanProfileKind: 'hybrid',
+        })).toEqual({
+            showCaret: true, showResume: false, showRetryFailed: true,
+            showRetranslateAll: true, showPdfScope: false, showRerecognizePage: true,
+        });
+        expect(deriveTranslateSplitMenuState({
+            translating: false, hasTranslatableContent: true, hasTranslation: true,
+            translationComplete: true, runState: 'ready', isPdf: true, pdfPageCount: 2,
+            needsOcr: false, scanProfileKind: 'garbled',
+        })).toMatchObject({showResume: false, showRerecognizePage: true});
+        expect(deriveTranslateSplitMenuState({
+            translating: false, hasTranslatableContent: true, hasTranslation: true,
+            translationComplete: true, runState: 'ready', isPdf: true, pdfPageCount: 2,
+            needsOcr: false, scanProfileKind: 'scanned',
+        }).showRerecognizePage).toBe(true);
+        expect(deriveTranslateSplitMenuState({
+            translating: false, hasTranslatableContent: true, hasTranslation: false,
+            translationComplete: false, runState: 'paused', isPdf: true, pdfPageCount: 1,
+            needsOcr: false, scanProfileKind: 'native', currentPageOcrRecognized: true,
+        })).toMatchObject({showResume: true, showRerecognizePage: true});
+    });
+
+    it('推导下载拆分按钮主按钮直达导出与菜单开启资格', () => {
+        // 已有译文且空闲：允许一键直达双语导出与下拉菜单
+        expect(deriveDownloadSplitMenuState({
+            hasTranslation: true, hasOriginalSource: true, queueBusy: false,
+            preparingDownload: false, isPdf: true, exportOptionsValid: true,
+        })).toEqual({
+            canDirectExport: true, canOpenMenu: true, showOriginalOption: true, showPdfOptions: true,
+        });
+
+        // 尚未翻译但持有原文件：禁主按钮直达双语，保留下拉菜单供下载原文/更多选项
+        expect(deriveDownloadSplitMenuState({
+            hasTranslation: false, hasOriginalSource: true, queueBusy: false,
+            preparingDownload: false, isPdf: false, exportOptionsValid: true,
+        })).toEqual({
+            canDirectExport: false, canOpenMenu: true, showOriginalOption: true, showPdfOptions: false,
+        });
+
+        // PDF 页码范围无效或正在导出：禁直达导出，仍允许菜单查看/调整选项
+        expect(deriveDownloadSplitMenuState({
+            hasTranslation: true, hasOriginalSource: false, queueBusy: false,
+            preparingDownload: false, isPdf: true, exportOptionsValid: false,
+        })).toEqual({
+            canDirectExport: false, canOpenMenu: true, showOriginalOption: false, showPdfOptions: true,
+        });
+        expect(deriveDownloadSplitMenuState({
+            hasTranslation: true, hasOriginalSource: false, queueBusy: true,
+            preparingDownload: true, isPdf: true, exportOptionsValid: true,
+        })).toEqual({
+            canDirectExport: false, canOpenMenu: true, showOriginalOption: false, showPdfOptions: true,
+        });
+        expect(deriveDownloadSplitMenuState({
+            hasTranslation: false, hasOriginalSource: false, queueBusy: true,
+            preparingDownload: false, isPdf: false, exportOptionsValid: true,
+        })).toEqual({
+            canDirectExport: false, canOpenMenu: false, showOriginalOption: false, showPdfOptions: false,
+        });
     });
 });

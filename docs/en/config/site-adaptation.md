@@ -1,48 +1,53 @@
 # Site rules & reading area
 
-Fix missed article text, automatically translate favorite sites, or disable FluentRead on specific domains using clear, predictable priority rules.
+Set auto-translate, translation-only, or disable rules per domain, or fix missed article text.
 
-<GuideVisual kind="rules" en />
+Quick toggles live in the popup. Full rules live under **Settings → Rules & Tools → Website rules** across three tabs: **Site preferences**, **Content rules**, and **Effective preview**.
 
-<DocDiagram kind="site-rules-priority" en />
+<LiveDemo kind="site-rules-live" en />
 
-## Step 1: Fix missed content {#missing-article-text}
+## Rule priority
 
-1. Refresh the webpage after installing or updating FluentRead.
-2. Scroll down—translations run progressively around your viewport by default.
-3. To include menus, buttons, and navigation, enable **Recognize all nodes** under **Advanced settings → Page recognition**, restore the page, and translate again.
-4. For non-selectable text inside images or charts, use [Image translation](/en/guide/image-translation) or [Area translation](/en/guide/area-translation).
+When multiple rules match the same page, FluentRead applies them from highest to lowest priority:
 
-### Built-in site protections
+| Priority | Rule source | Behavior |
+| --- | --- | --- |
+| **1 (Highest)** | Disable extension | Restores originals and disables all features on the domain |
+| **2** | Custom content rules | Applies your CSS selectors and `forceTranslate` overrides |
+| **3** | Built-in site adapters | Protects UI controls and handles on sites like GitHub and X |
+| **4** | General page detection | Progressively translates article paragraphs as you scroll |
 
-Common platforms include tailored rules so navigation and identifiers stay clean:
+## Site preferences {#always-translate-or-leave-a-site-untouched}
 
-- **Topic tags & Discourse badges:** Explicit tags such as `chatgpt`, `rate-limit`, and `API` stay untranslated (even with Recognize all nodes enabled) while titles and body text translate normally.
-- **GitHub:** Header breadcrumbs (usernames, orgs, repo names) and PR author handles stay original while PR titles and discussions translate.
-- **X / OpenAI Community / Google Search / Twitch / Llamaperf:** Preserves X “Show more” controls and OpenAI filters; translates Google AI Overviews, Llamaperf benchmark summaries, and Twitch chat messages & sidebar display names (preserving handles, `@` mentions, and emote buttons).
+Toggle **Always translate this website** or **Disable extension on this website** in the popup, or manage all domains under **Rules & Tools → Website rules → Site preferences**:
 
-## Step 2: Set per-site preferences {#always-translate-or-leave-a-site-untouched}
-
-Open **Settings → Tools & learning → Website rules → Site preferences** (or toggle directly in the extension popup):
-
-| Preference | Behavior |
+| Preference | Effect |
 | --- | --- |
-| **Always translate** | Automatically translates new pages on this site (manually restoring keeps the current page original until you open another article) |
-| **Disable extension** | Restores original text and stops all extension features on this domain—**overrides Always translate** |
-| **Hide floating ball** | Hides only the floating ball while shortcuts and menus remain active |
-| **Translation only** | Hides originals on this site without changing your global display mode; updates existing translations immediately |
+| **Always translate** | Translates new pages on this domain automatically; manual restore stays original on the current tab |
+| **Disable extension** | Restores originals and turns off all extension features (highest priority) |
+| **Hide floating ball** | Hides only the floating ball while keeping popup actions and shortcuts active |
+| **Translation only** | Hides original text on this domain only; applies immediately to translated paragraphs |
 
-::: info Domain matching
-Site preferences apply by **main domain** and cover all subdomains, regardless of path or port. Enabling **Auto-translate all sites** continues to respect sites marked as disabled.
+> Site preferences match by **registrable domain** (covering subdomains automatically) and ignore path and port.
+
+## Missed content {#missing-article-text}
+
+1. Refresh the page once after installing or updating the extension.
+2. Scroll down—FluentRead translates progressively as paragraphs enter the viewport.
+3. To include menus, sidebars, and buttons, turn on **Translate all nodes** under **Translation & Interaction → Web translation → Full page → Advanced**, then restore and translate again.
+4. For text inside images, charts, or manga panels, use [Image & manga translation](/en/guide/image-translation) or [Area crop translation](/en/guide/area-translation).
+
+::: info Built-in protection for popular sites
+GitHub usernames and repository slugs, hashtags, X expand buttons, Twitch logins, and `@` mentions stay untranslated by default so site controls keep working.
 :::
 
-## Step 3: Fine-tune content rules & `forceTranslate` {#still-not-matching-the-right-area}
+## Custom CSS rules {#still-not-matching-the-right-area}
 
-When a site still needs precise DOM targeting, open **Website rules → Content adaptation** and verify precedence in **Applied rules preview** (see [Custom site rules](/en/guide/custom-site-rules)).
+Everyday reading rarely needs custom rules. If a site still misses article blocks or translates menus, open **Rules & Tools → Website rules → Content rules**, follow [Custom site rules](/en/guide/custom-site-rules), and verify the match order in **Effective preview**.
 
-### Override `notranslate` wrappers (`forceTranslate`) {#a-section-is-blocked-by-no-translate-markers}
+### Override notranslate {#a-section-is-blocked-by-no-translate-markers}
 
-If a website wraps readable text with `translate="no"`, `.notranslate`, or `data-notranslate="true"`, add `forceTranslate` in advanced JSON targeting **the element carrying the marker itself** (already built in for itch.io comments):
+When a site wraps readable comments or prose in `translate="no"` or `.notranslate`, target that container with `forceTranslate` in the advanced JSON editor. Nested code blocks, inputs, and `protect` regions stay untouched:
 
 ```json
 {
@@ -57,13 +62,13 @@ If a website wraps readable text with `translate="no"`, `.notranslate`, or `data
 }
 ```
 
-- `forceTranslate` only overrides the marker on matched elements without modifying webpage DOM attributes; nested editors, code blocks, hidden elements, and `protect` / `exclude` rules remain protected.
-- Match each layer if multiple nested containers carry markers; add `allScopes: true` if it should also apply under Recognize all nodes.
+If CSS selectors are unfamiliar, share the public URL and a redacted screenshot in [GitHub Issues](https://github.com/FluentRead/FluentRead/issues). Full schema reference: [site adaptation spec](https://github.com/FluentRead/FluentRead/blob/main/docs/maintainers/product-reference/site-adaptation-20260906.md).
 
-Not familiar with CSS selectors? Open an issue on [GitHub Issues](https://github.com/FluentRead/FluentRead/issues) with a public URL, browser version, and redacted screenshot. Full schema reference: [site adaptation reference](https://github.com/FluentRead/FluentRead/blob/main/docs/maintainers/product-reference/site-adaptation-20260906.md).
-
-## Related guides
-
-- [Custom site rules](/en/guide/custom-site-rules)
-- [Page & section translation](/en/guide/webpage-translation)
-- [Troubleshooting & FAQ](/en/guide/faq)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/custom-site-rules">Custom site rules →</a>
+    <a href="/en/guide/webpage-translation">Page & section translation →</a>
+    <a href="/en/guide/faq">FAQ →</a>
+  </div>
+</div>

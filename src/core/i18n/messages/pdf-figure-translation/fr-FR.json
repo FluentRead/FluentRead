@@ -23,5 +23,6 @@
   "document.pdfFigures.labelsEmpty": "Aucun texte traduisible détecté dans cette figure.",
   "document.pdfFigures.copyLabel": "Copier la traduction",
   "document.pdfFigures.copied": "Copié",
+  "document.pdfFigures.zoomReset": "Réinitialiser le zoom à la fenêtre (100 %)",
   "document.pdfFigures.downloadIncluded": "L'export inclut {count} figures traduites"
 }

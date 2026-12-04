@@ -650,6 +650,7 @@
       "tests/pdfPipelineCore.test.ts",
       "tests/pdfPipelinePassword.test.ts",
       "tests/pdfWorkspaceModel.test.ts",
+      "tests/pdfFigureLightbox.test.ts",
       "tests/safariSitePermissions.test.ts"
     ],
     "functional": [

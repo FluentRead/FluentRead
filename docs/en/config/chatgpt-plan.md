@@ -4,8 +4,25 @@ title: ChatGPT plan availability
 
 # ChatGPT plan availability
 
-**ChatGPT sign-in is not available in current public FluentRead releases.** The service directory hides this entry because the required OpenAI application and approval are not complete.
+Sign in with ChatGPT is not yet open in public FluentRead releases. The entry remains hidden in **Settings → Basics → Translation services** while OpenAI app review and authorization are pending.
 
-Choose an available provider under **Settings → Translation services**. If you previously saved a ChatGPT plan service or model, select another service for the features you use. Existing configuration and completed translations are retained.
+<LiveDemo kind="engines-live" en />
 
-A ChatGPT Plus or Pro subscription does not enable this integration in FluentRead or provide OpenAI API allowance. See the [official sign-in guide](https://developers.openai.com/siwc/quickstart). Maintainers can use [Apply for ChatGPT access](/en/guide/chatgpt-application) for the application process.
+## Alternative services
+
+- **Everyday reading:** Open [Translation services](/en/config/translation-engines) and pick **Free translation combo**, a cloud API, your OpenAI API key, or a local offline model.
+- **Existing saved configs:** If you previously configured a ChatGPT plan service, switch your features to another service. You do not need to delete old settings, and completed translations stay intact.
+- **Subscription vs. API credits:** A ChatGPT Plus or Pro subscription does not enable this integration and does not include OpenAI API credits.
+
+## Maintainer links
+
+- Official OpenAI documentation: [Sign in with ChatGPT Quickstart](https://developers.openai.com/siwc/quickstart)
+- Maintainer walkthrough: [Apply for ChatGPT access](/en/guide/chatgpt-application)
+
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/config/translation-engines">Translation services →</a>
+    <a href="/en/guide/chatgpt-application">Apply for ChatGPT access →</a>
+  </div>
+</div>

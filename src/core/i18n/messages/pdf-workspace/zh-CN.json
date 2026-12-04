@@ -40,5 +40,22 @@
   "nativePdfSelection.localPdfHint": "浏览器限制直接读取本地 file:// PDF 链接。请打开 FluentRead 文档翻译页，将本地 PDF 文件拖入即可完整双语阅读和划词。",
   "nativePdfSelection.selectedSourceAria": "选中的原文",
   "nativePdfSelection.openInReader": "在双语 PDF 阅读器中打开",
-  "nativePdfSelection.openDocumentPage": "打开文档翻译页"
+  "nativePdfSelection.openDocumentPage": "打开文档翻译页",
+  "split.translate.moreActions": "更多翻译选项",
+  "split.translate.resume": "继续翻译",
+  "split.translate.retranslateAll": "重新翻译全文",
+  "split.translate.retranslateAllHint": "清空现有译文并按当前设置从头翻译",
+  "split.translate.retryFailed": "重试失败段落",
+  "split.translate.scopeHeading": "PDF 翻译范围",
+  "split.translate.scopeCustom": "自定义页码范围…",
+  "split.translate.rerecognizePage": "重新识别当前页 (OCR · 第 {page} 页)",
+  "split.download.moreActions": "更多下载选项",
+  "split.download.bilingual": "下载双语版",
+  "split.download.defaultBadge": "默认",
+  "split.download.translatedOnly": "下载仅译文版",
+  "split.download.originalFile": "下载原文",
+  "split.download.pdfPresentationHeading": "PDF 导出排版",
+  "split.download.pdfQualityHeading": "PDF 导出画质",
+  "split.download.moreOptions": "更多导出选项…",
+  "split.download.exporting": "导出中…"
 }

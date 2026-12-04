@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/ui/pdfWorkspaceModel.ts
- * 文件职责：为文档与 PDF 工作区提供可插拔的纯模型、策略描述符与状态推导，解耦 DocumentApp 的扫描画像、页码范围、导出预设、格式阅读器能力与结构化解析错误分类。
- * 主要内容：分析原生/扫描/混合/乱码 PDF 页面构成（同时兼容新 classification/ocrRegions 与旧 scanned 契约）；解析并校验自定义页码范围以复用现有 segmentIds/pageIndexes 翻译端口；提供可插拔的导出画质预设描述符与阅读器能力注册表；将密码保护、损坏与资源缺失等 PDF 异常归类为可本地化的用户提示键。
+ * 文件职责：为文档与 PDF 工作区提供可插拔的纯模型、策略描述符与状态推导，解耦 DocumentApp 的扫描画像、页码范围、导出预设、格式阅读器能力、结构化解析错误分类与工具栏拆分按钮菜单状态。
+ * 主要内容：分析原生/扫描/混合/乱码 PDF 页面构成（同时兼容新 classification/ocrRegions 与旧 scanned 契约）；解析并校验自定义页码范围以复用现有 segmentIds/pageIndexes 翻译端口；提供可插拔的导出画质预设描述符、阅读器能力注册表与翻译/下载拆分按钮菜单可见性与可用性推导；将密码保护、损坏与资源缺失等 PDF 异常归类为可本地化的用户提示键。
  * 模块边界：纯 TypeScript 推导与描述符注册表，不访问 DOM、Vue 响应式、存储、网络或二进制编码；文案通过 pdfWorkspace i18n 键输出，具体渲染与任务执行由上层组件和工作流负责。
  */
 import type {PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
@@ -303,4 +303,86 @@ export function classifyPdfImportError(error: unknown): PdfWorkspaceMessageKey |
         return 'pdf.error.assetUnavailable';
     }
     return null;
+}
+
+export interface TranslateSplitMenuInput {
+    readonly translating: boolean;
+    readonly hasTranslatableContent: boolean;
+    readonly hasTranslation: boolean;
+    readonly translationComplete: boolean;
+    readonly runState: 'ready' | 'paused' | 'failed';
+    readonly isPdf: boolean;
+    readonly pdfPageCount: number;
+    readonly needsOcr: boolean;
+    readonly scanProfileKind?: PdfScanProfile['kind'];
+    readonly currentPageOcrRecognized?: boolean;
+}
+
+export interface TranslateSplitMenuState {
+    readonly showCaret: boolean;
+    readonly showResume: boolean;
+    readonly showRetryFailed: boolean;
+    readonly showRetranslateAll: boolean;
+    readonly showPdfScope: boolean;
+    readonly showRerecognizePage: boolean;
+}
+
+/** 推导工具栏翻译拆分按钮下拉菜单的可见项，翻译运行中自动收起下拉入口避免状态竞态。 */
+export function deriveTranslateSplitMenuState(input: TranslateSplitMenuInput): TranslateSplitMenuState {
+    if (input.translating || !input.hasTranslatableContent) {
+        return {
+            showCaret: false,
+            showResume: false,
+            showRetryFailed: false,
+            showRetranslateAll: false,
+            showPdfScope: false,
+            showRerecognizePage: false,
+        };
+    }
+    const showRerecognizePage = input.isPdf && (
+        input.needsOcr
+        || input.scanProfileKind === 'scanned'
+        || input.scanProfileKind === 'hybrid'
+        || input.scanProfileKind === 'garbled'
+        || Boolean(input.currentPageOcrRecognized)
+    );
+    return {
+        showCaret: true,
+        showResume: !input.translationComplete && (input.hasTranslation || input.runState === 'paused'),
+        showRetryFailed: input.runState === 'failed',
+        showRetranslateAll: true,
+        showPdfScope: input.isPdf && input.pdfPageCount > 1,
+        showRerecognizePage,
+    };
+}
+
+export interface DownloadSplitMenuInput {
+    readonly hasTranslation: boolean;
+    readonly hasOriginalSource: boolean;
+    readonly queueBusy: boolean;
+    readonly preparingDownload: boolean;
+    readonly isPdf: boolean;
+    readonly exportOptionsValid: boolean;
+}
+
+export interface DownloadSplitMenuState {
+    readonly canDirectExport: boolean;
+    readonly canOpenMenu: boolean;
+    readonly showOriginalOption: boolean;
+    readonly showPdfOptions: boolean;
+}
+
+/** 推导工具栏下载拆分按钮主动作与下拉菜单的可用性：已有译文时一键直接导出双语，未译时保留菜单内原文下载与更多选项。 */
+export function deriveDownloadSplitMenuState(input: DownloadSplitMenuInput): DownloadSplitMenuState {
+    const canDirectExport = input.hasTranslation
+        && !input.queueBusy
+        && !input.preparingDownload
+        && (!input.isPdf || input.exportOptionsValid);
+    const canOpenMenu = input.hasOriginalSource || (input.hasTranslation && !input.queueBusy) || input.preparingDownload;
+    return {
+        canDirectExport,
+        canOpenMenu,
+        showOriginalOption: input.hasOriginalSource,
+        showPdfOptions: input.isPdf,
+    };
 }

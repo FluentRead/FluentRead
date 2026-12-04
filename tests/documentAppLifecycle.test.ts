@@ -1540,9 +1540,11 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.hasTranslation).toBe(false);
         expect(state.documentQueue[0].bytes).toBeUndefined();
         expect(state.originalDownloadSource.blob).toBe(input);
-        const open = walkHost(root).find(entry => entry.props.class === 'download-button')!;
-        expect(open.props.disabled).toBe(false);
-        open.props.onClick(); await flush();
+        const downloadCaret = walkHost(root).find(entry => entry.props['data-testid'] === 'download-split-caret')!;
+        expect(downloadCaret.props.disabled).toBe(false);
+        downloadCaret.props.onClick({stopPropagation() {}}); await flush();
+        const moreOptions = walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-more')!;
+        moreOptions.props.onClick(); await flush();
         const dialog = walkHost(root).find(entry => entry.props['aria-labelledby'] === 'download-document-heading')!;
         const original = walkHost(dialog).find(entry => entry.type === 'button' && hostText(entry) === '下载原文')!;
         expect(dialog.showModal).toHaveBeenCalledOnce();
@@ -3465,4 +3467,56 @@ it('streams newly OCR-recognized pages into translation while later scanned page
     expect(state.translatedSegments).toEqual(['译 Streamed page one', '译 Streamed page two']);
     // 第 1 页未重复翻译，总共只有两次批次调用（流式第 1 页 + 剩余第 2 页）
     expect(ports.batch).toHaveBeenCalledTimes(2);
+});
+
+it('wires PDF split-button menus: retranslate-from-scratch preserves OCR text, PDF scope/quality switches apply to direct bilingual export', async () => {
+    await state.loadFiles([file('split-pdf.pdf')]); await flush();
+    const base = state.parsedDocument;
+    const multiPdf = markRaw({
+        ...base,
+        segments: [{id: 0, source: 'OCR line one'}, {id: 1, source: 'Native line two'}],
+        binary: {
+            ...base.binary,
+            pages: [
+                {...base.binary.pages[0], pageNumber: 1, scanned: false, ocrRecognized: true, blocks: [{...base.binary.pages[0].blocks[0], segmentIndex: 0}], segmentIndexes: [0]},
+                {...base.binary.pages[0], pageNumber: 2, scanned: false, blocks: [{...base.binary.pages[0].blocks[0], segmentIndex: 1}], segmentIndexes: [1]},
+            ],
+        },
+    });
+    state.parsedDocument = multiPdf;
+    state.documentQueue[0].document = multiPdf;
+    state.editSegment(0, '旧译文一');
+    await flush();
+
+    // 在下载下拉菜单内切换为阅读重排 + 轻量体积，然后点击左侧“下载”一键导出双语（不改阅读视图的 pdfPresentation）
+    state.toggleActionMenu('download'); await flush();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-presentation-readable')!.props.onClick();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-quality-compact')!.props.onClick();
+    await flush();
+    expect(state.pdfPresentation).toBe('layout');
+    const downloadSpy = vi.spyOn(binaryService, 'createDocumentDownload').mockResolvedValueOnce({
+        data: new Uint8Array([37, 80, 68, 70]), fileName: 'split-pdf.bilingual.pdf', mimeType: 'application/pdf',
+    });
+    await state.directDownload('bilingual'); await flush();
+    expect(downloadSpy).toHaveBeenCalledWith(
+        multiPdf,
+        expect.any(Array),
+        'bilingual',
+        expect.objectContaining({pdfPresentation: 'readable', pdfQualityPreset: 'compact'}),
+    );
+
+    // 打开翻译下拉菜单：切换为“仅当前页”，再点击“重新翻译全文”重置范围、保留已解析 OCR 页面并清空旧译文从头翻译
+    state.toggleActionMenu('translate'); await flush();
+    expect(walkHost(root).some(entry => entry.props['data-testid'] === 'translate-menu-rerecognize-page')).toBe(true);
+    walkHost(root).find(entry => entry.props['data-testid'] === 'translate-menu-scope-current')!.props.onClick();
+    await flush();
+    expect(state.pdfScopeMode).toBe('current');
+
+    ports.batch.mockClear();
+    state.toggleActionMenu('translate'); await flush();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'translate-menu-retranslate-all')!.props.onClick();
+    await vi.waitFor(() => expect(state.translationComplete).toBe(true));
+    expect(state.pdfScopeMode).toBe('all');
+    expect(state.parsedDocument).toBe(multiPdf);
+    expect(state.translatedSegments).toEqual(['译 OCR line one', '译 Native line two']);
 });

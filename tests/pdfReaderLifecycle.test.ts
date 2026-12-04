@@ -691,13 +691,14 @@ describe('PDF reader actual PDF.js resource adapter', () => {
     });
 });
 
-function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings['mode'], translations: readonly string[] = [], options: {presentation?: 'readable' | 'layout'; translating?: boolean; outlineTarget?: HTMLElement; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; information?: {preferences: typeof DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES; scoreLocal: (text: string, signal: AbortSignal) => Promise<any>; available: boolean}} = {}) {
+function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings['mode'], translations: readonly string[] = [], options: {presentation?: 'readable' | 'layout'; translating?: boolean; outlineTarget?: HTMLElement; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; information?: {preferences: typeof DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES; scoreLocal: (text: string, signal: AbortSignal) => Promise<any>; available: boolean}; figureImages?: Record<string, any>; canTranslateFigures?: boolean} = {}) {
     const currentDocument = ref(value); const currentMode = ref(mode); const currentTranslations = ref(translations);
     // 不传 presentation 时使用组件默认的原版排版。
     const currentPresentation = ref<'readable' | 'layout' | undefined>(options.presentation); const presentations: string[] = [];
     const currentTranslating = ref(options.translating ?? false); const pageChanges: number[] = []; const sourceEdits: Array<number | undefined> = [];
     const currentInformation = ref(options.information);
     const currentOutlineTranslationKey = ref(options.outlineTranslationKey ?? '');
+    const currentFigureImages = ref(options.figureImages ?? {});
     const renderer = createRenderer<any, any>({
         querySelector: selector => document.querySelector(selector),
         createElement: tag => document.createElement(tag), createText: value => document.createTextNode(value), createComment: value => document.createComment(value),
@@ -715,6 +716,7 @@ function mountReader(value: ParsedDocument, mode = 'source' as PdfReaderSettings
     const root = document.createElement('div'); document.body.append(root);
     mountedApp = renderer.createApp({setup: () => () => h(PdfReader, {document: currentDocument.value, translations: currentTranslations.value, mode: currentMode.value, presentation: currentPresentation.value, translating: currentTranslating.value, outlineTarget: options.outlineTarget ?? null,
         translateOutlineTitles: options.translateOutlineTitles, outlineTranslationKey: currentOutlineTranslationKey.value,
+        figureImages: currentFigureImages.value, canTranslateFigures: options.canTranslateFigures ?? false,
         'onUpdate:presentation': (value: 'readable' | 'layout') => {presentations.push(value); currentPresentation.value = value;}, onPageChange: (page: number) => {pageChanges.push(page);}, onSourceEdit: (segmentIndex?: number) => {sourceEdits.push(segmentIndex);}, sourceUrl: 'https://arxiv.org/pdf/1706.03762', informationHighlight: currentInformation.value})});
     mountedApp.mount(root);
     const state = mountedApp._instance.subTree.component.setupState;
@@ -2780,5 +2782,178 @@ describe('PDF reader performance, blank-viewport fixes and UX upgrades', () => {
         await vi.waitFor(() => expect(denseReader.state.blockColors.size).toBe(200));
         expect(denseReader.state.blockColors.has('pdf-1-segment-0')).toBe(false);
         expect(denseReader.state.blockColors.has('pdf-1-segment-204')).toBe(true);
+    });
+});
+
+describe('PDF figure hover controls and lightbox comparison', () => {
+    it('places hover controls outside figures by default and flips inside only for figures near page top', async () => {
+        const doc = model(1);
+        if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        doc.binary.pages[0].preservedRegions = [
+            {id: 'fig-normal', kind: 'figure', x: 140, y: 92, width: 240, height: 340, hasRasterImage: true},
+            {id: 'fig-top', kind: 'figure', x: 140, y: 12, width: 240, height: 60, hasRasterImage: true},
+        ];
+        const {root} = mountReader(doc, 'bilingual', ['第一段译文'], {canTranslateFigures: true});
+        await componentFlush(); flushFrames(); await componentFlush();
+
+        const normalControls = root.querySelector('[data-pdf-figure-key="1:fig-normal"] .pdf-figure-controls');
+        const topControls = root.querySelector('[data-pdf-figure-key="1:fig-top"] .pdf-figure-controls');
+        expect(normalControls).toBeTruthy();
+        expect(topControls).toBeTruthy();
+        expect(classes(normalControls)).not.toContain('is-near-top');
+        expect(classes(topControls)).toContain('is-near-top');
+    });
+
+    it('fits tall figures without clipping at 100%, uses layout-box zoom with reset and Ctrl+Wheel, switches views, and syncs split scroll and drag pan', async () => {
+        const doc = model(1);
+        if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        doc.binary.pages[0].preservedRegions = [
+            {id: 'fig-transformer', kind: 'figure', x: 140, y: 92, width: 200, height: 450, hasRasterImage: true},
+        ];
+        const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1]);
+        const figureImages = {
+            '1:fig-transformer': {
+                key: '1:fig-transformer',
+                pageNumber: 1,
+                regionId: 'fig-transformer',
+                bytes: pngBytes,
+                format: 'png' as const,
+                width: 400,
+                height: 900,
+                unchanged: false,
+                lines: [
+                    {sourceText: 'Output Probabilities', translatedText: '输出概率', skipped: false},
+                    {sourceText: 'Softmax', translatedText: 'Softmax', skipped: true},
+                ],
+            },
+        };
+        const {root, state} = mountReader(doc, 'bilingual', ['译文'], {figureImages, canTranslateFigures: true});
+        await componentFlush(); flushFrames(); await componentFlush();
+
+        const inspectBtn = [...root.querySelectorAll('[data-pdf-figure-key="1:fig-transformer"] .pdf-figure-btn')].at(-1);
+        expect(inspectBtn).toBeTruthy();
+        click(inspectBtn);
+        await componentFlush();
+
+        const dialog = root.querySelector<HTMLDialogElement>('.pdf-figure-lightbox')!;
+        expect(dialog.hasAttribute('open')).toBe(true);
+        const origCanvas = root.querySelector<HTMLDivElement>('[data-testid="pdf-figure-lightbox-original-canvas"]')!;
+        const transCanvas = root.querySelector<HTMLDivElement>('[data-testid="pdf-figure-lightbox-translated-canvas"]')!;
+        expect(origCanvas).toBeTruthy();
+        expect(transCanvas).toBeTruthy();
+
+        // 模拟面板布局尺寸（420x600）与自然像素尺寸（400x900），验证 100% 完整自适应且不使用 CSS transform
+        Object.defineProperties(origCanvas, {
+            clientWidth: {value: 420, configurable: true, writable: true},
+            clientHeight: {value: 600, configurable: true, writable: true},
+            scrollWidth: {value: 420, configurable: true, writable: true},
+            scrollHeight: {value: 600, configurable: true, writable: true},
+            scrollLeft: {value: 0, configurable: true, writable: true},
+            scrollTop: {value: 0, configurable: true, writable: true},
+        });
+        Object.defineProperties(transCanvas, {
+            clientWidth: {value: 420, configurable: true, writable: true},
+            clientHeight: {value: 600, configurable: true, writable: true},
+            scrollWidth: {value: 420, configurable: true, writable: true},
+            scrollHeight: {value: 600, configurable: true, writable: true},
+            scrollLeft: {value: 0, configurable: true, writable: true},
+            scrollTop: {value: 0, configurable: true, writable: true},
+        });
+        const transImg = transCanvas.querySelector('img') as HTMLImageElement;
+        Object.defineProperties(transImg, {
+            naturalWidth: {value: 400, configurable: true},
+            naturalHeight: {value: 900, configurable: true},
+        });
+        transImg.dispatchEvent(new document.defaultView!.Event('load'));
+        await componentFlush();
+
+        expect(classes(transImg)).toContain('has-computed-size');
+        expect(transImg.style.getPropertyValue('width')).toBe('256px');
+        expect(transImg.style.getPropertyValue('height')).toBe('576px');
+        expect(transImg.style.getPropertyValue('transform') || '').toBe('');
+        expect(classes(origCanvas)).not.toContain('is-pannable');
+
+        // 点击 + 放大至 200%，验证真实布局盒双轴放大并开启拖拽平移
+        const zoomInBtn = root.querySelector('.pdf-figure-lightbox-zoom button[aria-label="document.pdfReading.zoomIn"]') as HTMLButtonElement;
+        const zoomOutBtn = root.querySelector('.pdf-figure-lightbox-zoom button[aria-label="document.pdfReading.zoomOut"]') as HTMLButtonElement;
+        const zoomResetBtn = root.querySelector('[data-testid="pdf-figure-lightbox-zoom-reset"]') as HTMLButtonElement;
+        for (let step = 0; step < 4; step += 1) click(zoomInBtn);
+        await componentFlush();
+        expect(zoomResetBtn.textContent?.trim()).toBe('200%');
+        expect(transImg.style.getPropertyValue('width')).toBe('512px');
+        expect(transImg.style.getPropertyValue('height')).toBe('1152px');
+        expect(classes(origCanvas)).toContain('is-pannable');
+
+        // Ctrl+Wheel 缩小一步（200% -> 175%）
+        const stage = root.querySelector('.pdf-figure-lightbox-stage')!;
+        const wheelEvent = Object.assign(new document.defaultView!.Event('wheel', {bubbles: true, cancelable: true}), {ctrlKey: true, metaKey: false, deltaY: 120});
+        stage.dispatchEvent(wheelEvent);
+        await componentFlush();
+        expect(wheelEvent.defaultPrevented).toBe(true);
+        expect(zoomResetBtn.textContent?.trim()).toBe('175%');
+
+        // 模拟放大后双栏同步滚动：滚动左栏同步右栏
+        Object.assign(origCanvas, {scrollWidth: 620, scrollHeight: 1200});
+        Object.assign(transCanvas, {scrollWidth: 620, scrollHeight: 1200});
+        origCanvas.scrollLeft = 100;
+        origCanvas.scrollTop = 300;
+        origCanvas.dispatchEvent(new document.defaultView!.Event('scroll'));
+        await componentFlush();
+        expect(transCanvas.scrollLeft).toBe(100);
+        expect(transCanvas.scrollTop).toBe(300);
+
+        // 拖拽平移左栏，同时同步右栏
+        const pointerDown = Object.assign(new document.defaultView!.Event('pointerdown', {bubbles: true}), {button: 0, clientX: 200, clientY: 200});
+        origCanvas.dispatchEvent(pointerDown);
+        await componentFlush();
+        expect(classes(origCanvas)).toContain('is-panning');
+        const pointerMove = Object.assign(new Event('pointermove', {bubbles: true}), {clientX: 160, clientY: 150});
+        win.dispatchEvent(pointerMove);
+        await componentFlush();
+        expect(origCanvas.scrollLeft).toBe(140);
+        expect(origCanvas.scrollTop).toBe(350);
+        expect(transCanvas.scrollLeft).toBe(140);
+        expect(transCanvas.scrollTop).toBe(350);
+        win.dispatchEvent(new Event('pointerup'));
+        await componentFlush();
+        expect(classes(origCanvas)).not.toContain('is-panning');
+
+        // 点击 175% 重置按钮恢复 100% 且滚动归零
+        click(zoomResetBtn);
+        await componentFlush();
+        expect(zoomResetBtn.textContent?.trim()).toBe('100%');
+        expect(origCanvas.scrollLeft).toBe(0);
+        expect(origCanvas.scrollTop).toBe(0);
+        expect(transCanvas.scrollLeft).toBe(0);
+        expect(transCanvas.scrollTop).toBe(0);
+
+        // 点击 − 缩小至最小 50% 后禁用 − 按钮
+        for (let step = 0; step < 3; step += 1) click(zoomOutBtn);
+        await componentFlush();
+        expect(zoomResetBtn.textContent?.trim()).toBe('50%');
+        expect(zoomOutBtn.hasAttribute('disabled')).toBe(true);
+
+        // 切换视图模式：译文插图 -> 原始插图 -> 并排对比
+        const viewButtons = [...root.querySelectorAll('.pdf-figure-lightbox-views button')];
+        expect(viewButtons).toHaveLength(3);
+        click(viewButtons[1]); // translated
+        await componentFlush();
+        expect(root.querySelector('[data-testid="pdf-figure-lightbox-original-canvas"]')).toBeNull();
+        expect(root.querySelector('[data-testid="pdf-figure-lightbox-translated-canvas"]')).toBeTruthy();
+
+        click(viewButtons[2]); // original
+        await componentFlush();
+        expect(root.querySelector('[data-testid="pdf-figure-lightbox-original-canvas"]')).toBeTruthy();
+        expect(root.querySelector('[data-testid="pdf-figure-lightbox-translated-canvas"]')).toBeNull();
+
+        click(viewButtons[0]); // split
+        await componentFlush();
+        expect(root.querySelector('[data-testid="pdf-figure-lightbox-original-canvas"]')).toBeTruthy();
+        expect(root.querySelector('[data-testid="pdf-figure-lightbox-translated-canvas"]')).toBeTruthy();
+
+        // 关闭弹窗释放状态与观察器
+        dialog.close();
+        await componentFlush();
+        expect(state.lightboxTarget).toBeUndefined();
     });
 });

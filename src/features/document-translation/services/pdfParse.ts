@@ -515,7 +515,7 @@ function pdfMathGlyphStyles(items: readonly PdfTextItem[], styles: Record<string
 }
 
 /** 剔除位于 Form XObject BBox 之外被 PDF 裁剪掉的不可见文字项，避免污染真实正文与标题。 */
-function filterClippedFormTextAtoms(atoms: PdfLayoutAtom[], clipped: readonly PdfClippedTextOccurrence[]): PdfLayoutAtom[] {
+export function filterClippedFormTextAtoms(atoms: PdfLayoutAtom[], clipped: readonly PdfClippedTextOccurrence[]): PdfLayoutAtom[] {
     if (!clipped.length) return atoms;
     const remaining = clipped.map(entry => ({
         compact: entry.text.replace(/\s+/gu, ''),

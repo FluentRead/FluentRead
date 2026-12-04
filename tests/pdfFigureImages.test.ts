@@ -17,6 +17,16 @@ import {
     pdfFigureTranslationChineseMessages,
     pdfFigureTranslationMessages,
 } from '@/src/core/i18n/messages/pdfFigureTranslation';
+import {analyzePdfPageLayout} from '@/src/features/document-translation/core/pdfLayoutAnalysis';
+import {
+    extractClippedFormTextPositions,
+    joinPdfSourceLines,
+    type PdfLayoutAtom,
+} from '@/src/features/document-translation/core/pdfLayoutGeometry';
+import {inferBooktabsColumnDividers} from '@/src/features/document-translation/core/pdfTableStructure';
+import {filterClippedFormTextAtoms} from '@/src/features/document-translation/services/pdfParse';
+import {createDocumentExportWorkflow} from '@/src/features/document-translation/services/exportWorkflow';
+import {createDocumentTaskState} from '@/src/features/document-translation/ui/useDocumentTasks';
 
 const ocrMocks = vi.hoisted(() => ({
     recognizeImage: vi.fn(),
@@ -1077,5 +1087,299 @@ describe('pdfFigureTranslation i18n bundle & PDF export integration', () => {
         expect(rasterCalls).toHaveLength(1);
         expect(rasterCalls[0].pdfFigureImages).toEqual(figureImages);
         expect(rasterExport.byteLength).toBeGreaterThan(sourceBytes.byteLength);
+
+        // 5. Multiple figures on same page + JPEG (explicit & magic-byte with non-zero byteOffset) + zero-size & unchanged figures + tight single-line table cell
+        const minimalJpeg = Uint8Array.from(
+            Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64'),
+        );
+        const paddedBuf = new ArrayBuffer(minimalJpeg.byteLength + 8);
+        new Uint8Array(paddedBuf, 4, minimalJpeg.byteLength).set(minimalJpeg);
+        const offsetJpegView = new Uint8Array(paddedBuf, 4, minimalJpeg.byteLength);
+
+        const pdfBinary = doc.binary as Extract<NonNullable<ParsedDocument['binary']>, {kind: 'pdf'}>;
+        const tightCellDoc: ParsedDocument = {
+            ...doc,
+            segments: [
+                {id: 0, source: 'Figure 2: Attention mechanism.'},
+                {id: 1, source: 'Tight cell'},
+            ],
+            binary: {
+                ...pdfBinary,
+                pages: [{
+                    ...pdfBinary.pages[0],
+                    segmentIndexes: [0, 1],
+                    blocks: [
+                        ...pdfBinary.pages[0].blocks,
+                        {
+                            segmentIndex: 1,
+                            kind: 'table',
+                            x: 40,
+                            y: 350,
+                            width: 120,
+                            height: 11,
+                            fontSize: 10,
+                            lineHeight: 11,
+                            lineCount: 1,
+                            fontFamily: 'sans',
+                            fontWeight: 400,
+                            textAlign: 'center',
+                            cellBounds: {x: 40, y: 349, width: 120, height: 12},
+                        },
+                    ],
+                }],
+            },
+        };
+        const multiFigures: Record<string, PdfTranslatedFigureImage> = {
+            '1:figure-1': {
+                key: '1:figure-1',
+                pageNumber: 1,
+                regionId: 'figure-1',
+                rect: {x: 160, y: 100, width: 220, height: 190},
+                bytes: offsetJpegView,
+                format: 'jpeg',
+                width: 220,
+                height: 190,
+                lines: [{sourceText: 'Scale', translatedText: '缩放', bbox: {x0: 10, y0: 10, x1: 80, y1: 30}}],
+            },
+            '1:figure-2': {
+                key: '1:figure-2',
+                pageNumber: 1,
+                regionId: 'figure-2',
+                rect: {x: 400, y: 400, width: 140, height: 100},
+                bytes: minimalJpeg,
+                format: 'png',
+                width: 140,
+                height: 100,
+                lines: [{sourceText: 'Concat', translatedText: '拼接', bbox: {x0: 5, y0: 5, x1: 60, y1: 25}}],
+            },
+            '1:fig-zero': {
+                key: '1:fig-zero',
+                pageNumber: 1,
+                regionId: 'fig-zero',
+                rect: {x: 40, y: 260, width: 80, height: 40},
+                bytes: MINIMAL_PNG,
+                format: 'png',
+                width: 0,
+                height: 0,
+                lines: [{sourceText: 'Zero', translatedText: '零', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}],
+            },
+            '1:fig-unchanged': {
+                key: '1:fig-unchanged',
+                pageNumber: 1,
+                regionId: 'fig-unchanged',
+                rect: {x: 40, y: 260, width: 80, height: 40},
+                bytes: MINIMAL_PNG,
+                format: 'png',
+                width: 80,
+                height: 40,
+                unchanged: true,
+                lines: [],
+            },
+        };
+        const multiVectorLayout = await renderPdf(tightCellDoc, ['图 2：注意力机制。', '紧凑单行'], 'translated', {
+            pdfPresentation: 'layout',
+            pdfVectorLayout: true,
+            pdfFontLoader: vectorFontLoader,
+            pdfFigureImages: multiFigures,
+        });
+        expect((await PDFDocument.load(multiVectorLayout)).getPageCount()).toBe(1);
+
+        // Vector readable export with both overlapping (fig-1) and non-overlapping (fig-2) figures
+        const multiReadable = await renderPdf(tightCellDoc, ['图 2：注意力机制。', '紧凑单行'], 'translated', {
+            pdfPresentation: 'readable',
+            pdfVectorLayout: true,
+            pdfFontLoader: vectorFontLoader,
+            pdfReadingRenderer: async function* () {},
+            pdfFigureImages: multiFigures,
+        });
+        expect((await PDFDocument.load(multiReadable)).getPageCount()).toBeGreaterThanOrEqual(1);
+    });
+
+    it('covers PDF layout geometry, table projection, clipped form text filtering, and export workflow figure snapshots', async () => {
+        // 1. joinPdfSourceLines empty & missing-runs line
+        expect(joinPdfSourceLines([])).toBe('');
+        expect(joinPdfSourceLines([{text: 'Standalone', x: 0, y: 0, width: 60, height: 10, baseline: 10, fontSize: 10, fontFamily: 'sans-serif'} as never])).toBe('Standalone');
+
+        // 2. extractClippedFormTextPositions: degenerate clip bbox, malformed matrices, 6-arg setTextMatrix, non-unicode glyph
+        const ops = {
+            save: 1,
+            restore: 2,
+            transform: 3,
+            paintFormXObjectBegin: 4,
+            paintFormXObjectEnd: 5,
+            beginText: 6,
+            setTextMatrix: 7,
+            setLeading: 8,
+            moveText: 9,
+            setLeadingMoveText: 10,
+            nextLine: 11,
+            showText: 12,
+            showSpacedText: 13,
+        };
+        const clipped = extractClippedFormTextPositions({
+            fnArray: [
+                ops.paintFormXObjectBegin,
+                ops.paintFormXObjectEnd,
+                ops.paintFormXObjectBegin,
+                ops.paintFormXObjectEnd,
+                ops.paintFormXObjectBegin,
+                ops.transform,
+                ops.transform,
+                ops.beginText,
+                ops.setTextMatrix,
+                ops.setTextMatrix,
+                ops.showText,
+                ops.paintFormXObjectEnd,
+            ],
+            argsArray: [
+                // Degenerate zero-width vertical clip (bounds[2] === bounds[0] && bounds[3] !== bounds[1])
+                [[1, 0, 0, 1, 0, 0], [10, 0, 10, 50]],
+                [],
+                // Zero-area point clip (both equal -> invalid)
+                [[1, 0, 0, 1, 0, 0], [10, 20, 10, 20]],
+                [],
+                // Valid clip box [0, 0, 100, 100]
+                [new Float32Array([1, 0, 0, 1, 0, 0]), new Float32Array([0, 0, 100, 100])],
+                // Malformed transform (too short -> tm undefined)
+                [1, 2],
+                // Nested typed-array transform
+                [new Float32Array([1, 0, 0, 1, 0, 0])],
+                [],
+                // Malformed setTextMatrix (too short -> tm undefined)
+                [1, 2],
+                // Flat 6-number setTextMatrix placing text outside clip (y=250 in PDF -> -150 in viewport)
+                [1, 0, 0, 1, 20, 250],
+                // Non-unicode glyphs + valid unicode glyph
+                [[null, {unicode: 42}, {unicode: 'Ghost'}]],
+                [],
+            ],
+        }, ops, {width: 600, height: 800, transform: [1, 0, 0, -1, 0, 800]});
+        expect(clipped).toHaveLength(1);
+        expect(clipped[0].text).toBe('Ghost');
+
+        // 3. filterClippedFormTextAtoms: empty, whitespace atom, match + duplicate reuse guard, non-match text/x/y
+        const makeAtom = (text: string, x: number, baseline: number): PdfLayoutAtom => ({
+            text, x, y: baseline - 10, width: 40, height: 10, baseline, fontSize: 10, fontFamily: 'sans-serif',
+        });
+        const sampleAtoms = [
+            makeAtom('   ', 20, 550),
+            makeAtom('Ghost', 20, 550),
+            makeAtom('Ghost', 20, 550),
+            makeAtom('Other', 20, 550),
+            makeAtom('Ghost', 90, 550),
+            makeAtom('Ghost', 20, 400),
+        ];
+        expect(filterClippedFormTextAtoms(sampleAtoms, [])).toBe(sampleAtoms);
+        const filtered = filterClippedFormTextAtoms(sampleAtoms, [{text: 'Ghost', x: 20, y: 550}]);
+        expect(filtered).toHaveLength(5);
+
+        // 4. inferBooktabsColumnDividers: isolated short vertical rule skip (L174) + denseRows & multiColumnRows fallbacks (L235)
+        const tableRegion = {x: 40, y: 100, width: 420, height: 120};
+        const shortVerticalEdges = [
+            {kind: 'path' as const, x: 40, y: 100, width: 420, height: 1},
+            {kind: 'path' as const, x: 40, y: 220, width: 420, height: 1},
+            {kind: 'path' as const, x: 200, y: 110, width: 1, height: 20},
+        ];
+        const tableAtomsBase = [
+            makeAtom('ColA', 50, 120), makeAtom('ColB', 160, 120), makeAtom('ColC', 280, 120), makeAtom('ColD', 390, 120),
+            makeAtom('R1A', 50, 145), makeAtom('R1B', 160, 145), makeAtom('R1C', 280, 145),
+            makeAtom('R2A', 50, 170), makeAtom('R2B', 160, 170), makeAtom('R2C', 280, 170),
+        ];
+        expect(inferBooktabsColumnDividers([tableRegion], tableAtomsBase, shortVerticalEdges)).toEqual([]);
+
+        const booktabsOnlyEdges = shortVerticalEdges.slice(0, 2);
+        // denseRows fallback (1 row with 4 spans -> fullRows.length=1, 2 rows with 3 spans -> denseRows.length=3)
+        expect(inferBooktabsColumnDividers([tableRegion], tableAtomsBase, booktabsOnlyEdges).length).toBeGreaterThan(0);
+        // multiColumnRows fallback (1 row with 3 spans -> fullRows.length=1, denseRows.length=1; 2 rows with 2 spans -> multiColumnRows.length=3)
+        const sparseAtoms = [
+            makeAtom('ColA', 50, 120), makeAtom('ColB', 200, 120), makeAtom('ColC', 360, 120),
+            makeAtom('R1A', 50, 145), makeAtom('R1B', 360, 145),
+            makeAtom('R2A', 50, 170), makeAtom('R2B', 360, 170),
+        ];
+        expect(inferBooktabsColumnDividers([tableRegion], sparseAtoms, booktabsOnlyEdges).length).toBeGreaterThan(0);
+
+        // 5. pdfLayoutAnalysis isPreservedTableCell single-token multi-run non-single-letter head (L843 false branch)
+        const tableAnalysis = analyzePdfPageLayout({
+            width: 600,
+            height: 800,
+            atoms: [
+                // Multi-run single token cell ("Model" + subscript "1") inside a table -> head is 5 letters (not single letter), translatable
+                {text: 'Model', x: 60, y: 120, width: 32, height: 10, baseline: 130, fontSize: 10, fontFamily: 'sans-serif'},
+                {text: '1', x: 92, y: 124, width: 6, height: 7, baseline: 132, fontSize: 7, fontFamily: 'sans-serif'},
+                {text: 'Score', x: 240, y: 120, width: 36, height: 10, baseline: 130, fontSize: 10, fontFamily: 'sans-serif'},
+                {text: 'Baseline', x: 60, y: 145, width: 42, height: 10, baseline: 155, fontSize: 10, fontFamily: 'sans-serif'},
+                {text: '27.3', x: 240, y: 145, width: 24, height: 10, baseline: 155, fontSize: 10, fontFamily: 'sans-serif'},
+            ],
+            graphics: [
+                {kind: 'path', x: 40, y: 112, width: 280, height: 1},
+                {kind: 'path', x: 40, y: 136, width: 280, height: 1},
+                {kind: 'path', x: 40, y: 164, width: 280, height: 1},
+                {kind: 'path', x: 40, y: 112, width: 1, height: 52},
+                {kind: 'path', x: 180, y: 112, width: 1, height: 52},
+                {kind: 'path', x: 320, y: 112, width: 1, height: 52},
+            ],
+        });
+        expect(tableAnalysis.blocks.some(block => block.source.includes('Model'))).toBe(true);
+
+        // 6. exportWorkflow single & batch with pdfFigureImages, Uint8Array payload, and post-cancel onPdfProgress
+        const progressEvents: unknown[] = [];
+        let cancelHook: (() => void) | undefined;
+        const sampleTask = {
+            ...createDocumentTaskState(),
+            id: 1,
+            name: 'paper.pdf',
+            document: makePdfDocument([{pageNumber: 1, width: 600, height: 800, blocks: [], segmentIndexes: []}]),
+            translations: [],
+            revision: 1,
+            pdfFigureImages: {
+                '1:fig-1': {
+                    key: '1:fig-1',
+                    pageNumber: 1,
+                    regionId: 'fig-1',
+                    rect: {x: 10, y: 10, width: 100, height: 80},
+                    bytes: MINIMAL_PNG,
+                    format: 'png' as const,
+                    width: 100,
+                    height: 80,
+                    lines: [],
+                },
+            },
+        };
+        const receivedFigureMaps: unknown[] = [];
+        const workflow = createDocumentExportWorkflow({
+            createDownload: async (_doc, _translations, _mode, options) => {
+                receivedFigureMaps.push(options?.pdfFigureImages);
+                options?.onPdfProgress?.({phase: 'rendering', completedPages: 1, totalPages: 2});
+                if (cancelHook) {
+                    cancelHook();
+                    options?.onPdfProgress?.({phase: 'rendering', completedPages: 2, totalPages: 2});
+                }
+                return {data: new Uint8Array([1, 2, 3]), mimeType: 'application/pdf', fileName: 'paper.translated.pdf'};
+            },
+            createArchive: async () => ({file: vi.fn()} as never),
+            generateArchive: async () => new Uint8Array([9, 8, 7]),
+            createUrl: () => 'blob:test',
+            revokeUrl: vi.fn(),
+            triggerDownload: vi.fn(),
+            isActiveTask: () => true,
+            containsTask: () => true,
+            onState: vi.fn(),
+            onStart: vi.fn(),
+            onProgress: event => progressEvents.push(event),
+            onComplete: vi.fn(),
+            onError: vi.fn(),
+            onNoticeExpired: vi.fn(),
+        });
+        await workflow.single(sampleTask, 'translated', 'layout');
+        cancelHook = () => workflow.cancel();
+        await workflow.single(sampleTask, 'translated', 'layout');
+        cancelHook = undefined;
+        await workflow.batch([sampleTask], 'translated');
+        cancelHook = () => workflow.cancel();
+        await workflow.batch([sampleTask], 'translated');
+        workflow.dispose();
+        expect(receivedFigureMaps).toHaveLength(4);
+        expect(receivedFigureMaps[0]).toEqual(sampleTask.pdfFigureImages);
+        expect(progressEvents.length).toBeGreaterThanOrEqual(4);
     });
 });

@@ -106,7 +106,7 @@ export interface VectorLayoutPageRequest {
     prepareFont: () => Promise<PdfReadingEmbeddedFont>;
     colorSampler?: PdfBlockColorSampler;
     /** 当前页已翻译且可嵌入的光栅插图列表（未旋转内容坐标系）。 */
-    figureImages?: readonly PdfTranslatedFigureImage[];
+    figureImages: readonly PdfTranslatedFigureImage[];
     signal?: AbortSignal;
     yieldIfNeeded: () => Promise<void>;
 }
@@ -139,7 +139,7 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
     const quarterTurn = rotation === 90 || rotation === 270;
     const contentWidth = quarterTurn ? pageData.height : pageData.width;
     const contentHeight = quarterTurn ? pageData.width : pageData.height;
-    const activeFigures = (figureImages ?? []).filter(fig => !fig.unchanged && fig.bytes.length > 0
+    const activeFigures = figureImages.filter(fig => !fig.unchanged && fig.bytes.length > 0
         && [fig.rect.x, fig.rect.y, fig.rect.width, fig.rect.height].every(Number.isFinite)
         && fig.rect.width > 0 && fig.rect.height > 0);
 
@@ -416,7 +416,7 @@ export interface VectorReadingPagesRequest {
     plan: PdfReadingPlan;
     sourceEmbedder: SourceEmbedder;
     embedded: PdfReadingEmbeddedFont;
-    figureImages?: readonly PdfTranslatedFigureImage[];
+    figureImages: readonly PdfTranslatedFigureImage[];
     onReadingPage: (page: PDFPage, textItems: Array<{segmentIndex: number; x: number; y: number}>) => void;
     signal?: AbortSignal;
     yieldIfNeeded: () => Promise<void>;
@@ -427,7 +427,7 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
     signal?.throwIfAborted();
     const pages = paginatePdfReadingPlan(plan, (text, font) => embedded.measureText(text.replace(/\t/gu, ' '), font.size));
     const regionRotation = pageData.rotation ? 0 : (pageData.sourceRotation ?? 0);
-    const activeFigures = (figureImages ?? []).filter(fig => !fig.unchanged && fig.bytes.length > 0);
+    const activeFigures = figureImages.filter(fig => !fig.unchanged && fig.bytes.length > 0);
     const croppedRegions = new Map<object, {ref: NonNullable<ReturnType<SourceEmbedder['embedCroppedRegion']>['ref']>; width: number; height: number}>();
 
     // 先验证该页所有原图区域都能无损矢量裁切，再向输出文档添加页面，失败时无副作用回退到光栅渲染器。

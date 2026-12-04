@@ -230,6 +230,9 @@ export function extractClippedFormTextPositions(
     };
     const isArrayLike = (value: unknown): value is ArrayLike<number> =>
         Array.isArray(value) || ArrayBuffer.isView(value);
+    const readMatrix = (args: readonly unknown[]): number[] | undefined =>
+        args.length >= 6 ? (args as number[])
+            : isArrayLike(args[0]) && args[0].length >= 6 ? Array.from(args[0]) : undefined;
     const isValidBbox = (bounds: unknown): bounds is ArrayLike<number> =>
         isArrayLike(bounds) && bounds.length >= 4
         && [bounds[0], bounds[1], bounds[2], bounds[3]].every(value => typeof value === 'number' && Number.isFinite(value))
@@ -252,13 +255,13 @@ export function extractClippedFormTextPositions(
             matrix = matrixStack.pop() || [...identity];
             formClip = clipStack.pop();
         } else if (fn === ops.transform && args) {
-            const tm = args.length >= 6 ? args : isArrayLike(args[0]) && args[0].length >= 6 ? Array.from(args[0]) : undefined;
+            const tm = readMatrix(args);
             if (tm) matrix = multiply(matrix, tm);
         } else if (fn === ops.beginText) {
             textMatrix = [...identity];
             textLineMatrix = [...identity];
         } else if (fn === ops.setTextMatrix && args) {
-            const tm = args.length >= 6 ? args : isArrayLike(args[0]) && args[0].length >= 6 ? Array.from(args[0]) : undefined;
+            const tm = readMatrix(args);
             if (tm) {
                 textMatrix = [tm[0], tm[1], tm[2], tm[3], tm[4], tm[5]];
                 textLineMatrix = [...textMatrix];

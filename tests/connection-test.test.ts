@@ -52,7 +52,13 @@ describe('翻译服务连接测试', () => {
         await expect(runTranslationServiceConnectionTest('demo', {configSnapshot: createTranslationProviderConfigSnapshot(source)})).rejects.toMatchObject({code: 'PRIVACY_CONTENT_BLOCKED'});
         expect(adapter).not.toHaveBeenCalled();
     });
-    it.each(['volcengineFree', 'alibabaFree'])('免费池 %s 直接调用匿名适配器，使用支持的固定语言对', async freeProviderId => {
+    it.each([
+        ['volcengineFree', 'zh-Hans'],
+        ['alibabaFree', 'zh-Hans'],
+        ['lindatFree', 'fr'],
+        ['tartuNlpFree', 'de'],
+        ['miraiFree', 'ja'],
+    ] as const)('免费池 %s 直接调用匿名适配器，使用支持的固定语言对', async (freeProviderId, targetLanguage) => {
         freeAdapter.mockResolvedValue('有效译文');
         const source = Object.assign(new Config(), {from: 'auto', to: 'en'});
         await expect(runTranslationServiceConnectionTest('freeTranslation', {
@@ -60,7 +66,7 @@ describe('翻译服务连接测试', () => {
         })).resolves.toEqual({durationMs: expect.any(Number)});
         expect(freeAdapter).toHaveBeenLastCalledWith(freeProviderId, expect.objectContaining({
             origin: CONNECTION_TEST_ORIGIN, sourceLanguage: 'en',
-            targetLanguage: 'zh-Hans',
+            targetLanguage,
             requestTimeoutMs: source.freeTranslationTimeoutMs, useCache: false,
         }));
         expect(source.to).toBe('en');

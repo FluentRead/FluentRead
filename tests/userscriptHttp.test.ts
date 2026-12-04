@@ -360,4 +360,79 @@ describe('userscript HTTP transport', () => {
         await userscriptFetch('https://api.example.test/anonymous', {credentials: 'omit'});
         expect(captured[0]?.anonymous).toBe(true);
     });
+
+    it('handles anonymous free guest requests only on desktop Tampermonkey 5.5+ and rejects unsafe environments', async () => {
+        const youdaoUrl = 'https://dict.youdao.com/webtranslate';
+        const miraiBootstrap = 'https://miraitranslate.com/trial/';
+        const miraiTranslate = 'https://trial.miraitranslate.com/trial/api/translate.php';
+        const guestHeaders = {'X-FluentRead-Youdao-Guest': '42@1.2.3.4'};
+
+        // Without GM_xmlhttpRequest, native fallback refuses to send internal guest header
+        globalThis.GM_xmlhttpRequest = undefined;
+        globalThis.GM = undefined;
+        await expect(userscriptFetch(youdaoUrl, {method: 'POST', headers: guestHeaders})).rejects.toMatchObject({freeGuestUnavailable: true});
+
+        const captured: UserscriptXmlHttpRequestDetails[] = [];
+        globalThis.GM_xmlhttpRequest = details => {
+            captured.push(details);
+            queueMicrotask(() => details.onload?.({status: 200, responseText: 'ok'}));
+            return {abort() {}};
+        };
+
+        // Unsupported manager / version / platform must fail closed
+        for (const info of [
+            undefined,
+            {scriptHandler: 'Violentmonkey', version: '2.31.0', platform: {browserName: 'chrome', os: 'mac'}},
+            {scriptHandler: 'Tampermonkey', version: '5.4.9', platform: {browserName: 'chrome', os: 'mac'}},
+            {scriptHandler: 'Tampermonkey', version: '5.5.0', platform: {}},
+            {scriptHandler: 'Tampermonkey', version: '5.5.0', platform: {browserName: 'safari', os: 'mac'}},
+            {scriptHandler: 'Tampermonkey', version: '5.5.0', platform: {browserName: 'chrome'}},
+            {scriptHandler: 'Tampermonkey', version: '5.5.0', platform: {browserName: 'chrome', os: 'android'}},
+        ]) {
+            (globalThis as Record<string, unknown>).GM_info = info;
+            await expect(userscriptFetch(youdaoUrl, {method: 'POST', headers: guestHeaders})).rejects.toMatchObject({freeGuestUnavailable: true});
+            await expect(userscriptFetch(miraiBootstrap)).rejects.toMatchObject({freeGuestUnavailable: true});
+        }
+
+        // Desktop Tampermonkey 5.5+ and 6.0+ succeed with anonymous: true and redirect: 'error'
+        (globalThis as Record<string, unknown>).GM_info = {
+            scriptHandler: 'Tampermonkey',
+            version: '5.5.0',
+            platform: {browserName: 'chrome', os: 'mac'},
+        };
+        await userscriptFetch(youdaoUrl, {method: 'POST', headers: guestHeaders});
+        await userscriptFetch(miraiBootstrap);
+        (globalThis as Record<string, unknown>).GM_info = undefined;
+        globalThis.GM = {
+            info: {
+                scriptHandler: 'Tampermonkey',
+                version: '6.0.1',
+                platform: {browserName: 'firefox', os: 'linux'},
+            },
+        };
+        await userscriptFetch(miraiTranslate, {
+            method: 'POST',
+            headers: {'X-FluentRead-Mirai-Session': 'abc123'},
+        });
+
+        expect(captured).toHaveLength(3);
+        expect(captured[0]?.anonymous).toBe(true);
+        expect(captured[0]?.redirect).toBe('error');
+        expect(captured[0]?.headers?.cookie).toBe('OUTFOX_SEARCH_USER_ID=42@1.2.3.4');
+        expect(captured[0]?.headers?.origin).toBe('https://fanyi.youdao.com');
+        expect(captured[0]?.headers?.referer).toBe('https://fanyi.youdao.com/');
+        expect(captured[0]?.headers?.['x-fluentread-youdao-guest']).toBeUndefined();
+
+        expect(captured[1]?.anonymous).toBe(true);
+        expect(captured[1]).not.toHaveProperty('redirect');
+
+        expect(captured[2]?.anonymous).toBe(true);
+        expect(captured[2]?.redirect).toBe('error');
+        expect(captured[2]?.headers?.cookie).toBe('translate_session=abc123');
+        expect(captured[2]?.headers?.origin).toBe('https://miraitranslate.com');
+        expect(captured[2]?.headers?.referer).toBe('https://miraitranslate.com/trial/');
+        expect(captured[2]?.headers?.['x-fluentread-mirai-session']).toBeUndefined();
+
+        delete (globalThis as Record<string, unknown>).GM_info;
+    });
 });

@@ -47,7 +47,7 @@ const expectedPlatformServices = [
   'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'ollama',
 ];
 const expectedFreeCandidates = [
-  'microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'yandexFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree',
+  'microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'yandexFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree', 'iflyrecFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree',
 ];
 const defaultDisabledFreeCandidates = [];
 const expectedEnabledFreeCandidates = expectedFreeCandidates.filter(id => !defaultDisabledFreeCandidates.includes(id));
@@ -278,7 +278,7 @@ async function main() {
     await modeRadio('sequential').check();
     await freeSettings.getByRole('button', {name: '上移 谷歌翻译', exact: true}).click();
     await freeSettings.locator('[data-fallback-provider="yandexFree"] .el-switch').click();
-    const expectedOrder = ['microsoft', 'google', 'bilibiliFree', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree'];
+    const expectedOrder = ['microsoft', 'google', 'bilibiliFree', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree', 'iflyrecFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree'];
     const sequentialCandidates = await readCandidates();
     assertSameOrder(sequentialCandidates.filter(row => row.enabled).map(row => row.id), expectedOrder, '优先顺序');
     assertSameOrder(sequentialCandidates.map(row => row.id).slice(0, expectedOrder.length), expectedOrder, '优先顺序中启用候选置顶');

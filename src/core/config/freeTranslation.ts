@@ -25,6 +25,13 @@ export const FREE_TRANSLATION_PROVIDERS = [
     {id: 'translateComFree', label: 'Translate.com', description: '官方网页接口，无需密钥', official: true, defaultWeight: 2},
     {id: 'ponsFree', label: 'PONS', description: '官方网页接口，无需密钥', official: true, defaultWeight: 2},
     {id: 'wikimediaMintFree', label: 'Wikimedia MinT', description: '维基媒体官方开放神经翻译，暂不支持繁体目标', official: true, defaultWeight: 2},
+    {id: 'iflyrecFree', label: '讯飞听见', description: '免密钥网页接口，支持 11 语种与简体中文互译及原生合批', official: true, defaultWeight: 3},
+    {id: 'glosbeFree', label: 'Glosbe', description: '官方网页接口，暂不支持繁体目标', official: true, defaultWeight: 2},
+    {id: 'lindatFree', label: 'LINDAT', description: '查理大学官方开放神经翻译，仅支持欧语与印地语，暂无中译', official: true, defaultWeight: 1},
+    {id: 'tartuNlpFree', label: 'TartuNLP', description: '塔尔图大学官方开放神经翻译，仅支持欧洲多语，暂无中译', official: true, defaultWeight: 1},
+    {id: 'vivaldiFree', label: 'Vivaldi 翻译', description: '实验性免密钥网页接口，支持多语种与原生合批', official: true, defaultWeight: 2},
+    {id: 'duckDuckGoFree', label: 'DuckDuckGo', description: '实验性免密钥网页接口，经微软上游提供备用线路', official: true, defaultWeight: 1},
+    {id: 'miraiFree', label: 'Mirai 翻译', description: '实验性 NTT 日语网页接口，支持日语多语互译', official: true, defaultWeight: 1},
 ] as const;
 
 export type FreeTranslationProviderId = typeof FREE_TRANSLATION_PROVIDERS[number]['id'];

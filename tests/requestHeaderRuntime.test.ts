@@ -76,11 +76,27 @@ it('Safari 26 的动态规则保留扩展发起方隔离条件', async () => {
     expect(fetch).toHaveBeenCalledOnce();
 });
 
-it('缺少 DNR 的运行环境不影响其他服务', async () => {
+it('缺少 DNR 的运行环境不影响其他服务，具备会话规则能力时按需装配免费访客临时规则', async () => {
     mocks.config.requestHeaderRules = [];
     vi.stubGlobal('browser', {runtime: {getURL: () => 'chrome-extension://own/'}});
     const fetch = vi.fn().mockResolvedValue(new Response('ok')); vi.stubGlobal('fetch', fetch);
     installRequestHeaderRuntime();
     await runtimeFetch('https://other.example/');
     expect(fetch).toHaveBeenCalledOnce();
+
+    const api = {
+        getDynamicRules: vi.fn().mockResolvedValue([]),
+        updateDynamicRules: vi.fn().mockResolvedValue(undefined),
+        updateSessionRules: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.stubGlobal('browser', {runtime: {getURL: () => 'chrome-extension://own/'}, declarativeNetRequest: api});
+    const guestFetch = vi.fn().mockResolvedValue(new Response('ok'));
+    vi.stubGlobal('fetch', guestFetch);
+    installRequestHeaderRuntime();
+    await runtimeFetch('https://dict.youdao.com/webtranslate', {
+        method: 'POST',
+        headers: {'X-FluentRead-Youdao-Guest': '123@1.2.3.4'},
+    });
+    expect(api.updateSessionRules).toHaveBeenCalledTimes(3);
+    expect(guestFetch).toHaveBeenCalledOnce();
 });

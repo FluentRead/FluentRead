@@ -10,7 +10,10 @@ import AES from 'crypto-js/aes';
 import encUtf8 from 'crypto-js/enc-utf8';
 import modeECB from 'crypto-js/mode-ecb';
 import padPkcs7 from 'crypto-js/pad-pkcs7';
+import {createCipheriv} from 'node:crypto';
 import {normalizeYoudaoProtectedTokens, translateFreeChineseWebText} from '@/src/providers/translation/free-chinese-web';
+import {md5Bytes} from '@/src/shared/crypto/lightCrypto';
+import {YOUDAO_GUEST_HEADER} from '@/src/platform/http/freeGuestHeaders';
 import {setRuntimeFetch} from '@/src/platform/http/runtime';
 import {serializeTranslationSlots, parseTranslationSlots} from '@/src/core/translation/serialization';
 import {detectChineseScript} from '@/src/core/language/detect';
@@ -327,10 +330,10 @@ describe('free Chinese web providers', () => {
         expect(parseTranslationSlots(slots, output.trim())).toEqual([' 译文  ', '译文']);
     });
 
-    it('rejects unsupported or implicit traditional directions before network', async () => {
+    it('rejects unsupported or same directions before network', async () => {
         expect(detectChineseScript('這是一個完整的繁體中文測試句子。')).toBe('Hant');
-        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'zh-Hant')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
-        await expect(translateFreeChineseWebText('icibaFree', '這是一個完整的繁體中文測試句子。', 'auto', 'zh-Hans')).rejects.toMatchObject({statusCode: 400});
+        await expect(translateFreeChineseWebText('icibaFree', 'Hello', 'en', 'zh-Hant')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
+        await expect(translateFreeChineseWebText('youdaoFree', '這是一個完整的繁體中文測試句子。', 'zh-Hant', 'auto')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
         await expect(translateFreeChineseWebText('icibaFree', 'Hello', 'en', 'en')).rejects.toMatchObject({statusCode: 400});
         expect(fetchMock).not.toHaveBeenCalled();
     });
@@ -492,85 +495,176 @@ describe('free Chinese web providers', () => {
 });
 
 
-describe.each(['youdaoFree', 'icibaFree'] as const)('%s auto 仅按实际正文决定支持范围', provider => {
-    it.each(observedResidue.pairs)('可信 $lang 在 HTTP 前退出，不把语种不支持当服务故障', async ({origin}) => {
-        await expect(translateFreeChineseWebText(provider, origin, 'auto', 'zh-Hans'))
-            .rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
-        expect(fetchMock).not.toHaveBeenCalled();
-    });
-    it.each(observedResidue.pairs)('多槽先验证全部正文，英文标记或首槽不掩盖 $lang', async ({origin}) => {
-        const packet = serializeTranslationSlots(['Hello, this is an English introduction.', origin], 'english_protocol');
-        await expect(translateFreeChineseWebText(provider, packet.payload, 'auto', 'zh-Hans'))
-            .rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
-        expect(fetchMock).not.toHaveBeenCalled();
-    });
-    it.each([
-        '東京近辺に住んでいたゲーマー女子高生。以降彼女は"JK勇者(とてもつよい)"と自称している。',
-        'Nagi-chan おはよ〜 また基地の建設に戻ったんだね',
-        '陵本なぎ',
-        'せなな_',
-        'Valorant 같이 할 사람',
-    ])('混合或短非中英文字体系（如含英文缩写的日文/韩文）在 HTTP 前退出，不退回英文方向：%s', async origin => {
-        await expect(translateFreeChineseWebText(provider, origin, 'auto', 'zh-Hans'))
-            .rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
-        expect(fetchMock).not.toHaveBeenCalled();
-    });
-    it.each(['Mary Jane', 'OpenAI API', 'GPT-6', 'Set α = 0.5 and β = 1.', 'This software keeps every reader preference available after the application restarts.'])('保守保留短名称、技术词和英文 auto：%s', async origin => {
-        fetchMock.mockImplementation(async () => provider === 'youdaoFree' ? Response.json({fanyi: {tran: '中文译文'}}) : icibaResponse({err_no: 0, out: '中文译文'}));
-        await expect(translateFreeChineseWebText(provider, origin, 'auto', 'zh-Hans')).resolves.toBe('中文译文');
-        const [url, init] = fetchMock.mock.calls[0];
-        const params = provider === 'youdaoFree' ? new URL(String(url)).searchParams : new URLSearchParams(String(init?.body));
-        expect(params.get('from')).toBe('en');
-        expect(params.get('q')).toBe(origin);
-    });
-    it('不支持的 auto 文本交回既有换线，线路不被冷却且下段英文仍可用', async () => {
-        const run = createFreeFallbackRunner(1);
-        const first = {identity: provider, label: provider, translate: (signal: AbortSignal) =>
-            translateFreeChineseWebText(provider, observedResidue.pairs[0].origin, 'auto', 'zh-Hans', signal)};
-        const options = {timeoutMs: 1_000, cooldownMs: 60_000, mode: 'sequential' as const};
-        await expect(run([first, {identity: 'fallback', label: 'fallback', translate: async () => '正常的中文译文。'}], options)).resolves.toBe('正常的中文译文。');
-        expect(fetchMock).not.toHaveBeenCalled();
-        const health = (await run.getHealthSnapshot()).find(entry => entry.identity === provider);
-        expect(health?.failures ?? 0).toBe(0);
-        expect(health?.retryAt ?? 0).toBe(0);
-        fetchMock.mockImplementation(async () => provider === 'youdaoFree' ? Response.json({fanyi: {tran: '下一段译文。'}}) : icibaResponse({err_no: 0, out: '下一段译文。'}));
-        await expect(run([{...first, translate: signal => translateFreeChineseWebText(provider, 'This paragraph describes the normal application settings for every reader.', 'auto', 'zh-Hans', signal)}], options)).resolves.toBe('下一段译文。');
-        expect(fetchMock).toHaveBeenCalledOnce();
-    });
-    it('源方向显式指定时不由语言识别偷偷改写', async () => {
-        const origin = observedResidue.pairs[1].origin;
-        fetchMock.mockImplementation(async () => provider === 'youdaoFree' ? Response.json({fanyi: {tran: '显式方向结果'}}) : icibaResponse({err_no: 0, out: '显式方向结果'}));
-        await expect(translateFreeChineseWebText(provider, origin, 'en', 'zh-Hans')).resolves.toBe('显式方向结果');
-        expect(fetchMock).toHaveBeenCalledOnce();
-    });
-    it('显式不支持及同方向保持请求分类，不发 HTTP', async () => {
-        await expect(translateFreeChineseWebText(provider, observedResidue.pairs[0].origin, 'ar', 'zh-Hans')).rejects.toMatchObject({freeFailure: 'request'});
-        await expect(translateFreeChineseWebText(provider, 'English words', 'en', 'en')).rejects.toMatchObject({freeFailure: 'request'});
-        expect(fetchMock).not.toHaveBeenCalled();
-    });
-    it('解码中文槽仍自动选择中译英，返回槽协议与字词边界不变', async () => {
-        const origin = '这是一个完整的中文测试句子。';
-        const packet = serializeTranslationSlots([origin], 'english_protocol');
-        fetchMock.mockImplementation(async () => provider === 'youdaoFree' ? Response.json({fanyi: {tran: 'A complete Chinese test sentence.'}}) : icibaResponse({err_no: 0, out: 'A complete Chinese test sentence.'}));
-        const output = await translateFreeChineseWebText(provider, packet.payload, 'auto', 'en');
-        expect(parseTranslationSlots(packet, output)).toEqual(['A complete Chinese test sentence.']);
-        const [url, init] = fetchMock.mock.calls[0];
-        const params = provider === 'youdaoFree' ? new URL(String(url)).searchParams : new URLSearchParams(String(init?.body));
-        expect(params.get('from')).toBe(provider === 'youdaoFree' ? 'zh-CHS' : 'zh');
-        expect(params.get('to')).toBe('en');
-        expect(params.get('q')).toBe(origin);
-    });
-    it('支持地区英文标签与大小写规范化（en-US、en-GB、EN、AUTO）并拒绝同语种方向', async () => {
-        fetchMock.mockImplementation(async () => provider === 'youdaoFree' ? Response.json({fanyi: {tran: '规范化译文'}}) : icibaResponse({err_no: 0, out: '规范化译文'}));
-        await expect(translateFreeChineseWebText(provider, 'Hello regional English', 'en-US', 'zh-CN')).resolves.toBe('规范化译文');
-        await expect(translateFreeChineseWebText(provider, '中文测试句子', 'zh-CN', 'en-GB')).resolves.toBe('规范化译文');
-        await expect(translateFreeChineseWebText(provider, 'Hello uppercase', 'EN', 'zh-Hans')).resolves.toBe('规范化译文');
-        await expect(translateFreeChineseWebText(provider, 'Hello auto uppercase', 'AUTO', 'zh-CN')).resolves.toBe('规范化译文');
-        expect(fetchMock).toHaveBeenCalledTimes(4);
+describe('free Chinese web providers multilingual & webtranslate upgrades', () => {
+    const keySecret = 'test-secret-key';
+    const aesKeyStr = 'ydsecret://query/key/test-key';
+    const aesIvStr = 'ydsecret://query/iv/test-iv';
+    const keyOk = () => Response.json({code: 0, data: {secretKey: keySecret, aesKey: aesKeyStr, aesIv: aesIvStr}});
+    const encryptYoudaoWeb = (payload: unknown) => {
+        const cipher = createCipheriv('aes-128-cbc', md5Bytes(aesKeyStr), md5Bytes(aesIvStr));
+        const raw = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]).toString('base64');
+        return raw.replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/gu, '');
+    };
 
-        const packet = serializeTranslationSlots(['English intro.', observedResidue.pairs[0].origin], 'auto_upper_check');
-        await expect(translateFreeChineseWebText(provider, packet.payload, 'AUTO', 'zh-Hans')).rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
-        await expect(translateFreeChineseWebText(provider, 'Same English', 'en-US', 'en-GB')).rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
-        expect(fetchMock).toHaveBeenCalledTimes(4);
+    it('icibaFree natively supports multilingual pairs and auto detection while rejecting zh-Hant targets and invalid/same directions', async () => {
+        fetchMock.mockImplementation(async () => icibaResponse({err_no: 0, out: 'おはようございます'}));
+        await expect(translateFreeChineseWebText('icibaFree', 'Good morning', 'en', 'ja')).resolves.toBe('おはようございます');
+        const params = new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body));
+        expect(params.get('from')).toBe('en');
+        expect(params.get('to')).toBe('ja');
+
+        fetchMock.mockResolvedValueOnce(icibaResponse({err_no: 0, out: '你好世界'}));
+        await expect(translateFreeChineseWebText('icibaFree', 'Bonjour le monde', 'auto', 'zh-Hans')).resolves.toBe('你好世界');
+        const autoParams = new URLSearchParams(String(fetchMock.mock.calls[1][1]?.body));
+        expect(autoParams.get('from')).toBe('auto');
+        expect(autoParams.get('to')).toBe('zh');
+
+        fetchMock.mockResolvedValueOnce(icibaResponse({err_no: 0, out: 'Hello world'}));
+        await expect(translateFreeChineseWebText('icibaFree', '繁體中文來源', 'zh-Hant', 'en')).resolves.toBe('Hello world');
+        expect(new URLSearchParams(String(fetchMock.mock.calls[2][1]?.body)).get('from')).toBe('zh');
+
+        await expect(translateFreeChineseWebText('icibaFree', 'Hello', 'en', 'zh-Hant')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
+        await expect(translateFreeChineseWebText('icibaFree', 'Hello', 'en', 'auto')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
+        await expect(translateFreeChineseWebText('icibaFree', 'Hello', 'en', 'en')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
+        await expect(translateFreeChineseWebText('icibaFree', 'Hello', 'bad!', 'en')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
+    });
+
+    it('youdaoFree keeps fast jsonapi_s for en<->zh-Hans and auto-upgrades multilingual, zh-Hant, and non-en/zh auto texts to AES-CBC webtranslate', async () => {
+        // Explicit en -> zh-Hant uses webtranslate with YOUDAO_GUEST_HEADER
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockResolvedValueOnce(new Response(encryptYoudaoWeb({code: 0, translateResult: [[{tgt: '現代瀏覽器'}]]})));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Modern browser', 'en', 'zh-Hant')).resolves.toBe('現代瀏覽器');
+        expect(String(fetchMock.mock.calls[0][0])).toContain('/webtranslate/key');
+        expect(String(fetchMock.mock.calls[1][0])).toBe('https://dict.youdao.com/webtranslate');
+        expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get(YOUDAO_GUEST_HEADER)).toMatch(/^-\d+@10\.108\.162\.139$/u);
+        const bodyParams = new URLSearchParams(String(fetchMock.mock.calls[1][1]?.body));
+        expect(bodyParams.get('from')).toBe('en');
+        expect(bodyParams.get('to')).toBe('zh-CHT');
+
+        // Auto with Japanese / Arabic / Traditional Chinese text routes to webtranslate
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockResolvedValueOnce(new Response(encryptYoudaoWeb({code: 0, translateResult: [[{tgt: '你好'}]]})));
+        await expect(translateFreeChineseWebText('youdaoFree', observedResidue.pairs[0].origin, 'auto', 'zh-Hans')).resolves.toBe('你好');
+
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockResolvedValueOnce(new Response(encryptYoudaoWeb({code: 0, translateResult: [[{tgt: '早安'}]]})));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Nagi-chan おはよ〜', 'auto', 'zh-Hans')).resolves.toBe('早安');
+
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockResolvedValueOnce(new Response(encryptYoudaoWeb({code: 0, translateResult: [[{tgt: 'Traditional'}]]})));
+        await expect(translateFreeChineseWebText('youdaoFree', '繁體中文內容測試', 'auto', 'en')).resolves.toBe('Traditional');
+
+        // Explicit same language or auto Chinese -> Chinese rejected without HTTP
+        fetchMock.mockClear();
+        await expect(translateFreeChineseWebText('youdaoFree', '这是一个完整的中文测试句子。', 'auto', 'zh-Hans')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
+        await expect(translateFreeChineseWebText('youdaoFree', 'English', 'en-US', 'en-GB')).rejects.toMatchObject({statusCode: 400, freeFailure: 'request'});
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        // Plain English (including single Greek math symbols) auto -> zh-Hans still uses zero-DNR jsonapi_s
+        fetchMock.mockResolvedValueOnce(Response.json({fanyi: {tran: '中文译文'}}));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Set α = 0.5 and β = 1.', 'auto', 'zh-Hans')).resolves.toBe('中文译文');
+        expect(String(fetchMock.mock.calls[0][0])).toContain('/jsonapi_s');
+
+        // Chinese auto -> en uses zero-DNR jsonapi_s
+        const packet = serializeTranslationSlots(['这是一个完整的中文测试句子。'], 'english_protocol');
+        fetchMock.mockResolvedValueOnce(Response.json({fanyi: {tran: 'A complete Chinese test sentence.'}}));
+        expect(parseTranslationSlots(packet, await translateFreeChineseWebText('youdaoFree', packet.payload, 'auto', 'en'))).toEqual(['A complete Chinese test sentence.']);
+    });
+
+    it('youdaoFree webtranslate handles key/HTTP/decrypt/business errors and aborts cleanly', async () => {
+        // Key fetch network failure & HTTP failure & invalid JSON
+        fetchMock.mockRejectedValueOnce(new TypeError('network down'));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja')).rejects.toMatchObject({freeFailure: 'unavailable'});
+
+        const preKeyAbort = new AbortController();
+        fetchMock.mockImplementationOnce(async () => { preKeyAbort.abort(); throw new TypeError('aborted'); });
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja', preKeyAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        fetchMock.mockResolvedValueOnce(new Response('err', {status: 503}));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja')).rejects.toMatchObject({statusCode: 503, freeFailure: 'unavailable'});
+
+        fetchMock.mockResolvedValueOnce(Response.json({code: 1, data: {}}));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja')).rejects.toMatchObject({freeFailure: 'unavailable'});
+
+        // Translate fetch: guest unavailable error passes through; generic network failure mapped; abort preserved
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockRejectedValueOnce(Object.assign(new Error('no dnr'), {freeFailure: 'unavailable', freeGuestUnavailable: true}));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja')).rejects.toMatchObject({freeGuestUnavailable: true});
+
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockRejectedValueOnce(new TypeError('socket closed'));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja')).rejects.toMatchObject({freeFailure: 'unavailable'});
+
+        const trAbort = new AbortController();
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockImplementationOnce(async () => { trAbort.abort(); throw new TypeError('aborted'); });
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja', trAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        // HTTP error on translate
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockResolvedValueOnce(new Response('rate limited', {status: 429}));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja')).rejects.toMatchObject({statusCode: 429, freeFailure: 'rate-limit'});
+
+        // Bad ciphertext, non-object JSON, business code 50 (blocked), business code 99 (unavailable), malformed translateResult
+        for (const [body, expectedFailure] of [
+            ['not-valid-cipher', 'unavailable'],
+            [encryptYoudaoWeb(['array']), 'unavailable'],
+            [encryptYoudaoWeb({code: 50}), 'blocked'],
+            [encryptYoudaoWeb({code: 99}), 'unavailable'],
+            [encryptYoudaoWeb({code: 0, translateResult: []}), 'unavailable'],
+            [encryptYoudaoWeb({code: 0, translateResult: ['bad-paragraph']}), 'unavailable'],
+            [encryptYoudaoWeb({code: 0, translateResult: [[{tgt: 123}]]}), 'unavailable'],
+            [encryptYoudaoWeb({code: 0, translateResult: [[{tgt: '   '}]]}), 'unavailable'],
+        ] as const) {
+            fetchMock.mockResolvedValueOnce(keyOk()).mockResolvedValueOnce(new Response(body));
+            await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja')).rejects.toMatchObject({freeFailure: expectedFailure});
+        }
+
+        // Mid-flight aborts after key/translate response headers and body read
+        const abortKeyHeaders = new AbortController();
+        fetchMock.mockImplementationOnce(async () => { abortKeyHeaders.abort(); return keyOk(); });
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja', abortKeyHeaders.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        const abortKeyJson = new AbortController();
+        const keyResp = keyOk();
+        keyResp.json = async () => { abortKeyJson.abort(); return {code: 0, data: {secretKey: keySecret, aesKey: aesKeyStr, aesIv: aesIvStr}}; };
+        fetchMock.mockResolvedValueOnce(keyResp);
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja', abortKeyJson.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        const abortTrHeaders = new AbortController();
+        fetchMock
+            .mockResolvedValueOnce(keyOk())
+            .mockImplementationOnce(async () => { abortTrHeaders.abort(); return new Response('cipher'); });
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja', abortTrHeaders.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        const abortTrText = new AbortController();
+        const trResp = new Response('cipher');
+        trResp.text = async () => { abortTrText.abort(); return 'cipher'; };
+        fetchMock.mockResolvedValueOnce(keyOk()).mockResolvedValueOnce(trResp);
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello', 'en', 'ja', abortTrText.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+        // Auto target with explicit zh-Hans source routes to en via jsonapi_s; invalid explicit language rejected
+        fetchMock.mockResolvedValueOnce(Response.json({fanyi: {tran: 'English output'}}));
+        await expect(translateFreeChineseWebText('youdaoFree', '中文内容', 'zh-Hans', 'auto')).resolves.toBe('English output');
+
+        // Regional English & uppercase AUTO normalization and same-language rejection
+        fetchMock.mockResolvedValueOnce(Response.json({fanyi: {tran: '规范化译文'}}));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello regional English', 'en-US', 'zh-CN')).resolves.toBe('规范化译文');
+        fetchMock.mockResolvedValueOnce(Response.json({fanyi: {tran: 'Normalized'}}));
+        await expect(translateFreeChineseWebText('youdaoFree', '中文测试句子', 'zh-CN', 'en-GB')).resolves.toBe('Normalized');
+        fetchMock.mockResolvedValueOnce(Response.json({fanyi: {tran: '规范化译文'}}));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello uppercase', 'EN', 'zh-Hans')).resolves.toBe('规范化译文');
+        fetchMock.mockResolvedValueOnce(Response.json({fanyi: {tran: '规范化译文'}}));
+        await expect(translateFreeChineseWebText('youdaoFree', 'Hello auto uppercase', 'AUTO', 'zh-CN')).resolves.toBe('规范化译文');
+        await expect(translateFreeChineseWebText('youdaoFree', 'Same English', 'en-US', 'en-GB')).rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
+        await expect(translateFreeChineseWebText('icibaFree', 'Same English', 'en-US', 'en-GB')).rejects.toMatchObject({freeFailure: 'request', statusCode: 400});
     });
 });

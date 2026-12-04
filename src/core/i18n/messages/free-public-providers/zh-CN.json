@@ -1,5 +1,15 @@
 {
   "freePublicProviders.so360.label": "360 翻译",
   "freePublicProviders.so360.description": "免密钥网页接口，仅支持中英互译",
-  "freePublicProviders.wikimediaMint.description": "维基媒体官方开放神经翻译，暂不支持繁体目标"
+  "freePublicProviders.wikimediaMint.description": "维基媒体官方开放神经翻译，暂不支持繁体目标",
+  "freePublicProviders.iflyrec.label": "讯飞听见",
+  "freePublicProviders.iflyrec.description": "免密钥网页接口，支持 11 语种与简体中文互译及原生合批",
+  "freePublicProviders.glosbe.description": "官方网页接口，暂不支持繁体目标",
+  "freePublicProviders.lindat.description": "查理大学官方开放神经翻译，仅支持欧语与印地语，暂无中译",
+  "freePublicProviders.tartuNlp.description": "塔尔图大学官方开放神经翻译，仅支持欧洲多语，暂无中译",
+  "freePublicProviders.vivaldi.label": "Vivaldi 翻译",
+  "freePublicProviders.vivaldi.description": "实验性免密钥网页接口，支持多语种与原生合批",
+  "freePublicProviders.duckDuckGo.description": "实验性免密钥网页接口，经微软上游提供备用线路",
+  "freePublicProviders.mirai.label": "Mirai 翻译",
+  "freePublicProviders.mirai.description": "实验性 NTT 日语网页接口，支持日语多语互译"
 }

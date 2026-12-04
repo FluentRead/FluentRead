@@ -1,5 +1,15 @@
 {
   "freePublicProviders.so360.label": "Traduction 360",
   "freePublicProviders.so360.description": "Interface Web sans clé, chinois-anglais uniquement",
-  "freePublicProviders.wikimediaMint.description": "Traduction neuronale ouverte officielle de Wikimedia, chinois traditionnel non pris en charge"
+  "freePublicProviders.wikimediaMint.description": "Traduction neuronale ouverte officielle de Wikimedia, chinois traditionnel non pris en charge",
+  "freePublicProviders.iflyrec.label": "Traduction iFLYREC",
+  "freePublicProviders.iflyrec.description": "Interface Web sans clé prenant en charge 11 langues avec le chinois simplifié et le traitement par lots natif",
+  "freePublicProviders.glosbe.description": "Interface Web officielle, chinois traditionnel non pris en charge",
+  "freePublicProviders.lindat.description": "Traduction neuronale ouverte de l'Université Charles pour les langues européennes et l'hindi, sans chinois",
+  "freePublicProviders.tartuNlp.description": "Traduction neuronale ouverte de l'Université de Tartu pour les langues européennes, sans chinois",
+  "freePublicProviders.vivaldi.label": "Traduction Vivaldi",
+  "freePublicProviders.vivaldi.description": "Interface Web expérimentale sans clé prenant en charge plusieurs langues et les lots natifs",
+  "freePublicProviders.duckDuckGo.description": "Interface Web expérimentale sans clé offrant une voie de secours via Microsoft",
+  "freePublicProviders.mirai.label": "Traduction Mirai",
+  "freePublicProviders.mirai.description": "Interface Web expérimentale japonaise de NTT pour la traduction multilingue avec le japonais"
 }

@@ -23,7 +23,7 @@ export function serializeDocumentFreeFirstSlot(sources: readonly string[], trans
 
 /** 统计候选实际收到的原文字符，不把尚未消费的槽算进单文本线路。 */
 export function documentFreeAttemptCharacters(provider: string, sources: readonly string[], scalarProviders: ReadonlySet<string>): number {
-    return (provider === 'microsoft' || provider === 'google') && !scalarProviders.has(provider)
+    return (provider === 'microsoft' || provider === 'google' || provider === 'iflyrecFree' || provider === 'vivaldiFree') && !scalarProviders.has(provider)
         ? sources.reduce((total, source) => total + source.length, 0) : sources[0]!.length;
 }
 

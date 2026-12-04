@@ -610,7 +610,7 @@ describe('Safari unsigned delivery contract', () => {
         const source = createExtensionManifest({browser: 'safari', manifestVersion: 2});
         const expected = Object.values(FREE_PROVIDER_ORIGINS).flat();
         expect(source.optional_permissions).toEqual(expected);
-        expect(expected).toHaveLength(18); expect(new Set(expected).size).toBe(18);
+        expect(expected).toHaveLength(26); expect(new Set(expected).size).toBe(26);
         expect(expected.every(origin => /^https:\/\/[a-z0-9.-]+\/\*$/u.test(origin))).toBe(true);
         expect(source.optional_host_permissions).toBeUndefined();
         expect(verifySafariManifest({...safariFixture(), optional_permissions: [...expected].reverse()})).toBeTruthy();

@@ -1,7 +1,7 @@
 /**
  * @file tests/freeProviderPermissions.test.ts
  * 文件职责：验证 Safari 免费池精确域授权端口及同步用户手势入口。
- * 主要内容：覆盖十六个 provider 的域范围、退役节点过滤、完整多域授权、拒绝与撤权、API 缺失或失败、非 Safari 旁路和请求顺序。
+ * 主要内容：覆盖二十二个 provider 的域范围、退役节点过滤、完整多域授权、拒绝与撤权、API 缺失或失败、非 Safari 旁路和请求顺序。
  * 模块边界：仅替换浏览器权限 API，不发起网络请求、不修改任何真实浏览器权限。
  */
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -21,10 +21,10 @@ function safari(permissions: unknown): void {
 }
 
 describe('Safari 免费池授权端口', () => {
-    it('目录完整且只列当前匿名请求的十八个精确 HTTPS 主机，含 bootstrap 和内部备用域', () => {
+    it('目录完整且只列当前匿名请求的二十六个精确 HTTPS 主机，含 bootstrap 和内部备用域', () => {
         expect(Object.keys(FREE_PROVIDER_ORIGINS).sort()).toEqual(FREE_TRANSLATION_PROVIDERS.map(item => item.id).sort());
         const origins = Object.values(FREE_PROVIDER_ORIGINS).flat();
-        expect(new Set(origins).size).toBe(18);
+        expect(new Set(origins).size).toBe(26);
         for (const retired of ['sogouFree', 'transmart', 'modernMtFree', 'doubaoWeb', 'reversoFree', 'apertiumFree', 'lingvanexFree']) {
             expect(FREE_PROVIDER_ORIGINS).not.toHaveProperty(retired);
         }
@@ -45,6 +45,7 @@ describe('Safari 免费池授权端口', () => {
             ['mymemory', ['myMemory']],
             ['free-official-web', ['alibabaFree', 'laraFree']],
             ['free-public-web', ['so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree']],
+            ['free-extended-web', ['iflyrecFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree']],
         ];
         for (const [file, ids] of groups) {
             const source = readFileSync(resolve(__dirname, `../src/providers/translation/${file}.ts`), 'utf8');

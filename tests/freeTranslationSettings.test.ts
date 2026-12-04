@@ -330,7 +330,7 @@ describe('free translation settings actual client component', () => {
     expect(elements.filter(element => element.tag === 'details')).toHaveLength(0);
     expect(elements.find(element => element.tag === 'section' && element.props['data-free-provider-panel'] !== undefined)).toBeDefined();
     expect(elements.find(element => element.props['data-free-provider-summary'] !== undefined)).toBeDefined();
-    expect(elements.find(element => element.props['data-provider-weight'] === 'microsoft')?.text).toBe('13.9%');
+    expect(elements.find(element => element.props['data-provider-weight'] === 'microsoft')?.text).toBe('10.6%');
     expect(control('启用 阿里翻译').props['model-value']).toBe(true);
     state.toggle('alibabaFree', false);
     await runtime.nextTick();
@@ -392,6 +392,14 @@ describe('free translation settings actual client component', () => {
     expect(config.myMemoryEmail).toBe('');
     email.props['onUpdate:modelValue']('contact@example.test'); email.props.onChange();
     expect(config.myMemoryEmail).toBe('contact@example.test');
+  });
+
+  it('无中文节点显示语言标记，并按服务显示对应连接测试语言对', async () => {
+    expect(elements.filter(element => element.props.class === 'provider-language')).toHaveLength(2);
+    expect(state.providerStateTitle('lindatFree')).toContain('en → fr');
+    expect(state.providerStateTitle('tartuNlpFree')).toContain('en → de');
+    expect(state.providerStateTitle('miraiFree')).toContain('en → ja');
+    expect(state.providerStateTitle('iflyrecFree')).toContain('en → zh-Hans');
   });
 
   it('updates the timeout through the advanced control', async () => {

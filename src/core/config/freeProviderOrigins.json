@@ -13,5 +13,12 @@
   "itranslateFree": ["https://web-api.itranslateapp.com/*"],
   "translateComFree": ["https://www.translate.com/*"],
   "ponsFree": ["https://api.pons.com/*"],
-  "wikimediaMintFree": ["https://translate.wmcloud.org/*"]
+  "wikimediaMintFree": ["https://translate.wmcloud.org/*"],
+  "iflyrecFree": ["https://www.iflyrec.com/*"],
+  "glosbeFree": ["https://translator-api.glosbe.com/*"],
+  "lindatFree": ["https://lindat.mff.cuni.cz/*"],
+  "tartuNlpFree": ["https://api.tartunlp.ai/*"],
+  "vivaldiFree": ["https://mimir.vivaldi.com/*"],
+  "duckDuckGoFree": ["https://duckduckgo.com/*"],
+  "miraiFree": ["https://miraitranslate.com/*", "https://trial.miraitranslate.com/*"]
 }

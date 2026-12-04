@@ -46,6 +46,7 @@
               </div>
             </div>
             <div class="provider-meta">
+              <span v-if="provider.id === 'lindatFree' || provider.id === 'tartuNlpFree'" class="provider-language">{{ t('settings.services.freeWeights.noChinese') }}</span>
               <span v-if="!isSequential && isEnabled(provider.id)" class="provider-allocation">{{ t('settings.services.freeWeights.share') }} <output class="provider-weight" :data-provider-weight="provider.id" :data-weight-status="weightStatus(provider.id)" :aria-label="weightAriaLabel(provider.id)">{{ formatProviderWeight(provider.id) }}</output></span>
             </div>
           </li>
@@ -229,7 +230,10 @@ function providerStateTitle(providerId: FreeTranslationProviderId): string {
   if (safariPermissions && !providerGranted(providerId)) return t('safari.freePool.permissionState')
   const check = props.checks?.[providerId]
   const duration = providerDuration(providerId)
-  return [check?.error || providerStateLabel(providerId), 'en → zh-Hans', duration === undefined ? '' : `${duration} ms`].filter(Boolean).join(' · ')
+  const testPair = providerId === 'lindatFree' ? 'en → fr'
+    : providerId === 'tartuNlpFree' ? 'en → de'
+      : providerId === 'miraiFree' ? 'en → ja' : 'en → zh-Hans'
+  return [check?.error || providerStateLabel(providerId), testPair, duration === undefined ? '' : `${duration} ms`].filter(Boolean).join(' · ')
 }
 function weightAriaLabel(providerId: string): string {
   return t('settings.services.freeWeights.aria', {

@@ -40,5 +40,22 @@
   "nativePdfSelection.localPdfHint": "瀏覽器限制直接讀取本機 file:// PDF 連結。請開啟 FluentRead 文件翻譯頁，將本機 PDF 檔案拖入即可進行雙語閱讀與劃詞。",
   "nativePdfSelection.selectedSourceAria": "選取的原文",
   "nativePdfSelection.openInReader": "在雙語 PDF 閱讀器中開啟",
-  "nativePdfSelection.openDocumentPage": "開啟文件翻譯頁"
+  "nativePdfSelection.openDocumentPage": "開啟文件翻譯頁",
+  "split.translate.moreActions": "更多翻譯選項",
+  "split.translate.resume": "繼續翻譯",
+  "split.translate.retranslateAll": "重新翻譯全文",
+  "split.translate.retranslateAllHint": "清空現有譯文並依目前設定從頭翻譯",
+  "split.translate.retryFailed": "重試失敗段落",
+  "split.translate.scopeHeading": "PDF 翻譯範圍",
+  "split.translate.scopeCustom": "自訂頁碼範圍…",
+  "split.translate.rerecognizePage": "重新辨識目前頁 (OCR · 第 {page} 頁)",
+  "split.download.moreActions": "更多下載選項",
+  "split.download.bilingual": "下載雙語版",
+  "split.download.defaultBadge": "預設",
+  "split.download.translatedOnly": "下載僅譯文版",
+  "split.download.originalFile": "下載原文",
+  "split.download.pdfPresentationHeading": "PDF 匯出排版",
+  "split.download.pdfQualityHeading": "PDF 匯出畫質",
+  "split.download.moreOptions": "更多匯出選項…",
+  "split.download.exporting": "匯出中…"
 }

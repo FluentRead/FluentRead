@@ -23,5 +23,6 @@
   "document.pdfFigures.labelsEmpty": "이 그림에서 번역할 텍스트를 찾지 못했습니다.",
   "document.pdfFigures.copyLabel": "번역 복사",
   "document.pdfFigures.copied": "복사됨",
+  "document.pdfFigures.zoomReset": "창에 맞게 배율 재설정 (100%)",
   "document.pdfFigures.downloadIncluded": "내보내기 파일에 번역된 도표 {count}개 포함"
 }

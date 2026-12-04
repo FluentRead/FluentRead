@@ -3,7 +3,7 @@
  协作入口：向已绑定标签页的弹窗公开 PDF 协作开关，回到阅读视图后复验文件身份，拒绝旧文件与卸载后的请求。
  PDF 批注：原文重排与标准 PDF 注释由阅读器呈现；本组合根把批注变更归入当前文件修订，沿用历史保存、冲突检测和隐私窗口边界，不另建存储。
  服务启用：关闭的服务不进入候选，保留独立选择并提示重新启用，翻译动作沿现有可用性检查阻止发送。
- 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、扫描/混合/乱码 PDF 画像横幅与一键识别当前页、多页 PDF 页码范围翻译、可插拔阅读器描述符、下载画质预设与页码/批注导出选项、结构化 PDF 解析错误提示、BFCache 友好的 pagehide 保活、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
+ 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、工具栏统一的「下载 | ▾」与「翻译/继续翻译 | ▾」拆分按钮（左侧直达主动作：一键双语下载或开始/继续/暂停翻译；右侧下拉菜单提供仅译文/原文导出、PDF 排版与画质快捷切换、重新翻译全文、重试失败段落、PDF 翻译范围与当前页重识 OCR 及更多选项弹窗）、扫描/混合/乱码 PDF 画像横幅与一键识别当前页、多页 PDF 页码范围翻译、可插拔阅读器描述符、下载画质预设与页码/批注导出选项、结构化 PDF 解析错误提示、BFCache 友好的 pagehide 保活、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
  主要内容：相同译文保留原文且不重复展示；文档打开后以紧凑工具栏承载返回首页、文件名、状态、阅读方式、页码缩放、翻译服务与目标语言、翻译与下载，窄窗口用翻译设置弹窗，移动端侧栏采用抽屉覆盖层保留正文高度；富文本（HTML/Markdown/纯文本/ePub）提供共享阅读外观栏（双栏/上下对照、五套阅读配色、字体切换）与基于 data-segment-id 的原位增量补丁、滚动目录高亮追踪，ePub 惰性加载嵌套目录、章节内嵌图片与净化样式表并提供上下章导航与内部链接跳转；CSV/TSV 提供二维电子表格网格（固定表头/行号、列翻译开关、数值对齐与按行分页）与单元格列表双视图；DOCX 渲染行内粗斜下划线/删除线/代码/超链接、H1-H6 标题层级、列表缩进、不拆表分页与暗色页面；JSON 提供命名空间侧栏目录、占位符高亮分组表格与可折叠语法树；字幕修复 LRC 单时间戳显示、支持 LRC 歌曲元信息、时长与说话人/样式徽章、安全富文本行内样式、叠排/表格双视图与长字幕时间轴目录；阅读与校订器支持双向段落跳转；批量提交译文与懒刷新本地历史减少重排与 IndexedDB 开销；导入、OCR、导出与 PDF 资源均具独立取消所有权与卸载清理。
  OCR 续译：逐页保存识别检查点，暂停或失败后只补剩余扫描页；空结果保留重试入口且不计为全文完成。混合 PDF 按原页和块身份迁移已有译文与人工确认；新增段落继续翻译，明确确认重译后才清空校订。PDF 提取文字含异常控制字符时只提示核对原文，不改写原文或译文；扫描页数字脚标未确认时提供定位原页的核对入口，切换文件后不执行迟到定位。
  原文校订：扫描段落对照原图逐行修改，只使改变的译文失效，旧原文和译文进入既有修订列表；显式重新识别当前页跳过 OCR 缓存，保留唯一同框人工校订与未改页，取消或切换任务拒绝迟到提交。
@@ -339,7 +339,125 @@
               <ElOption v-for="column in parsedDocument.delimitedColumns" :key="column.index" :value="column.index" :label="delimitedColumnLabel(column)" :disabled="selectedDelimitedColumns.length === 1 && selectedDelimitedColumns[0] === column.index" />
             </ElSelect>
             <button class="ghost-button toolbar-settings-toggle" type="button" :title="translationSettingsSummary" @click="openDocumentSettings">{{ translateLegacy('翻译设置') }}</button>
-            <button ref="downloadButton" class="download-button" type="button" aria-haspopup="dialog" aria-controls="document-download-panel" :aria-expanded="downloadOpen" :disabled="!originalDownloadSource && (!hasTranslation || queueBusy)" @click="openDownload">{{ downloadCopy.download }}<UiIcon name="chevron-down" :size="14" /></button>
+            <div
+              ref="downloadSplitRef"
+              class="split-action-button split-action-download"
+              :class="{ 'is-open': openActionMenu === 'download', 'is-busy': preparingDownload }"
+              data-testid="download-split-button"
+            >
+              <button
+                ref="downloadButton"
+                class="download-button split-action-primary"
+                type="button"
+                data-testid="download-split-primary"
+                :disabled="!downloadSplitMenu.canDirectExport"
+                @click="directDownload('bilingual')"
+              ><i v-show="preparingDownload" class="spinner" :class="{ 'dark-spinner': !downloadIsPrimary }" aria-hidden="true" />{{ preparingDownload ? wsText('split.download.exporting') : downloadCopy.download }}</button>
+              <span class="split-action-divider" aria-hidden="true" />
+              <button
+                class="download-button split-action-caret"
+                type="button"
+                data-testid="download-split-caret"
+                aria-haspopup="menu"
+                aria-controls="document-download-menu"
+                :aria-expanded="openActionMenu === 'download'"
+                :aria-label="wsText('split.download.moreActions')"
+                :disabled="!downloadSplitMenu.canOpenMenu"
+                @click.stop="toggleActionMenu('download')"
+              ><UiIcon name="chevron-down" :size="13" /></button>
+              <div
+                v-if="openActionMenu === 'download'"
+                id="document-download-menu"
+                class="split-action-menu split-action-menu--download"
+                role="menu"
+                data-testid="download-split-menu"
+                @keydown.esc.stop.prevent="closeActionMenus"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="split-menu-item"
+                  data-testid="download-menu-bilingual"
+                  :disabled="!downloadSplitMenu.canDirectExport"
+                  @click="directDownload('bilingual')"
+                >
+                  <span class="split-menu-item-label">{{ wsText('split.download.bilingual') }}</span>
+                  <span class="split-menu-badge">{{ wsText('split.download.defaultBadge') }}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="split-menu-item"
+                  data-testid="download-menu-translated"
+                  :disabled="!downloadSplitMenu.canDirectExport"
+                  @click="directDownload('translated')"
+                >
+                  <span class="split-menu-item-label">{{ wsText('split.download.translatedOnly') }}</span>
+                </button>
+                <button
+                  v-if="downloadSplitMenu.showOriginalOption"
+                  type="button"
+                  role="menuitem"
+                  class="split-menu-item"
+                  data-testid="download-menu-original"
+                  @click="closeActionMenus(); downloadOriginalDocument()"
+                >
+                  <span class="split-menu-item-label">{{ wsText('split.download.originalFile') }}</span>
+                </button>
+                <template v-if="downloadSplitMenu.showPdfOptions">
+                  <div class="split-menu-separator" role="separator" />
+                  <div class="split-menu-section">
+                    <span class="split-menu-heading">{{ wsText('split.download.pdfPresentationHeading') }}</span>
+                    <div class="split-menu-pills split-menu-pills--2" role="group" :aria-label="wsText('split.download.pdfPresentationHeading')">
+                      <button
+                        type="button"
+                        class="split-menu-pill"
+                        :class="{ selected: effectiveDownloadPdfPresentation === 'layout' }"
+                        :aria-pressed="effectiveDownloadPdfPresentation === 'layout'"
+                        :disabled="queueBusy"
+                        data-testid="download-menu-presentation-layout"
+                        @click="selectDownloadPdfPresentation('layout')"
+                      >{{ downloadCopy.layoutOriginal }}</button>
+                      <button
+                        type="button"
+                        class="split-menu-pill"
+                        :class="{ selected: effectiveDownloadPdfPresentation === 'readable' }"
+                        :aria-pressed="effectiveDownloadPdfPresentation === 'readable'"
+                        :disabled="queueBusy"
+                        data-testid="download-menu-presentation-readable"
+                        @click="selectDownloadPdfPresentation('readable')"
+                      >{{ downloadCopy.layoutReadable }}</button>
+                    </div>
+                  </div>
+                  <div class="split-menu-section">
+                    <span class="split-menu-heading">{{ wsText('split.download.pdfQualityHeading') }}</span>
+                    <div class="split-menu-pills split-menu-pills--3" role="group" :aria-label="wsText('split.download.pdfQualityHeading')">
+                      <button
+                        v-for="preset in downloadPdfPresetOptions"
+                        :key="preset.value"
+                        type="button"
+                        class="split-menu-pill"
+                        :class="{ selected: downloadPdfQualityPreset === preset.value }"
+                        :aria-pressed="downloadPdfQualityPreset === preset.value"
+                        :disabled="queueBusy"
+                        :data-testid="`download-menu-quality-${preset.value}`"
+                        @click="downloadPdfQualityPreset = preset.value as PdfExportQualityPreset"
+                      >{{ preset.label }}</button>
+                    </div>
+                  </div>
+                </template>
+                <div class="split-menu-separator" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="split-menu-item split-menu-item--more"
+                  data-testid="download-menu-more"
+                  @click="closeActionMenus(); openDownload()"
+                >
+                  <span class="split-menu-item-label">{{ wsText('split.download.moreOptions') }}</span>
+                </button>
+              </div>
+            </div>
             <div class="translation-actions">
               <span v-if="settingsChanged && !pendingGlossaryRetranslation && !translating" class="settings-changed-hint-wrap">
                 <button type="button" class="settings-changed-hint" data-testid="document-settings-changed-hint" :aria-label="settingsChangedTooltip" @click="openDocumentSettings">
@@ -347,8 +465,134 @@
                 </button>
                 <span class="settings-changed-popover" role="tooltip">{{ settingsChangedTooltip }}</span>
               </span>
-              <button v-if="translating" class="ghost-button pause-button" type="button" @click="pauseTranslation"><i class="spinner dark-spinner" aria-hidden="true" />暂停翻译</button>
-              <button v-else-if="activeSegments.length || needsOcr" class="translate-document-button" type="button" :disabled="!config.on || !hydrated || queueBusy || Boolean(credentialWarning)" @click="requestTranslation">{{ translationActionLabel }}</button>
+              <div
+                v-if="translating || activeSegments.length || needsOcr"
+                ref="translateSplitRef"
+                class="split-action-button split-action-translate"
+                :class="{ 'is-open': openActionMenu === 'translate', 'is-translating': translating }"
+                data-testid="translate-split-button"
+              >
+                <button
+                  v-if="translating"
+                  class="ghost-button pause-button split-action-primary"
+                  type="button"
+                  data-testid="translate-split-primary"
+                  @click="pauseTranslation"
+                ><i class="spinner dark-spinner" aria-hidden="true" />暂停翻译</button>
+                <button
+                  v-else
+                  class="translate-document-button split-action-primary"
+                  type="button"
+                  data-testid="translate-split-primary"
+                  :disabled="!config.on || !hydrated || queueBusy || Boolean(credentialWarning)"
+                  @click="requestTranslation"
+                >{{ translationActionLabel }}</button>
+                <span v-if="translateSplitMenu.showCaret" class="split-action-divider" aria-hidden="true" />
+                <button
+                  v-if="translateSplitMenu.showCaret"
+                  class="translate-document-button split-action-caret"
+                  type="button"
+                  data-testid="translate-split-caret"
+                  aria-haspopup="menu"
+                  aria-controls="document-translate-menu"
+                  :aria-expanded="openActionMenu === 'translate'"
+                  :aria-label="wsText('split.translate.moreActions')"
+                  :disabled="!config.on || !hydrated || queueBusy || Boolean(credentialWarning)"
+                  @click.stop="toggleActionMenu('translate')"
+                ><UiIcon name="chevron-down" :size="13" /></button>
+                <div
+                  v-if="openActionMenu === 'translate' && translateSplitMenu.showCaret"
+                  id="document-translate-menu"
+                  class="split-action-menu split-action-menu--translate"
+                  role="menu"
+                  data-testid="translate-split-menu"
+                  @keydown.esc.stop.prevent="closeActionMenus"
+                >
+                  <button
+                    v-if="translateSplitMenu.showResume"
+                    type="button"
+                    role="menuitem"
+                    class="split-menu-item"
+                    data-testid="translate-menu-resume"
+                    @click="resumeFromTranslateMenu"
+                  >
+                    <span class="split-menu-item-label">{{ wsText('split.translate.resume') }}</span>
+                  </button>
+                  <button
+                    v-if="translateSplitMenu.showRetryFailed"
+                    type="button"
+                    role="menuitem"
+                    class="split-menu-item"
+                    data-testid="translate-menu-retry-failed"
+                    @click="resumeFromTranslateMenu"
+                  >
+                    <span class="split-menu-item-label">{{ wsText('split.translate.retryFailed') }}</span>
+                  </button>
+                  <button
+                    v-if="translateSplitMenu.showRetranslateAll"
+                    type="button"
+                    role="menuitem"
+                    class="split-menu-item split-menu-item--stacked"
+                    data-testid="translate-menu-retranslate-all"
+                    @click="retranslateEntireDocument"
+                  >
+                    <span class="split-menu-item-label">{{ wsText('split.translate.retranslateAll') }}</span>
+                    <small class="split-menu-item-hint">{{ wsText('split.translate.retranslateAllHint') }}</small>
+                  </button>
+                  <template v-if="translateSplitMenu.showPdfScope">
+                    <div class="split-menu-separator" role="separator" />
+                    <span class="split-menu-heading">{{ wsText('split.translate.scopeHeading') }}</span>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      class="split-menu-item"
+                      :class="{ selected: pdfScopeMode === 'all' }"
+                      :aria-checked="pdfScopeMode === 'all'"
+                      data-testid="translate-menu-scope-all"
+                      @click="selectPdfScopeFromMenu('all')"
+                    >
+                      <span class="split-menu-item-label">{{ wsText('pdf.scope.all') }}</span>
+                      <span v-if="pdfScopeMode === 'all'" class="split-menu-check" aria-hidden="true">✓</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      class="split-menu-item"
+                      :class="{ selected: pdfScopeMode === 'current' }"
+                      :aria-checked="pdfScopeMode === 'current'"
+                      data-testid="translate-menu-scope-current"
+                      @click="selectPdfScopeFromMenu('current')"
+                    >
+                      <span class="split-menu-item-label">{{ wsText('pdf.scope.current', {page: pdfPage}) }}</span>
+                      <span v-if="pdfScopeMode === 'current'" class="split-menu-check" aria-hidden="true">✓</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      class="split-menu-item"
+                      :class="{ selected: pdfScopeMode === 'range' }"
+                      :aria-checked="pdfScopeMode === 'range'"
+                      data-testid="translate-menu-scope-custom"
+                      @click="openPdfScopeSettings"
+                    >
+                      <span class="split-menu-item-label">{{ wsText('split.translate.scopeCustom') }}</span>
+                      <span v-if="pdfScopeMode === 'range'" class="split-menu-check" aria-hidden="true">✓</span>
+                    </button>
+                  </template>
+                  <template v-if="translateSplitMenu.showRerecognizePage">
+                    <div class="split-menu-separator" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="split-menu-item"
+                      data-testid="translate-menu-rerecognize-page"
+                      @click="closeActionMenus(); rerecognizePdfPage()"
+                    >
+                      <span class="split-menu-item-label">{{ wsText('split.translate.rerecognizePage', {page: pdfPage}) }}</span>
+                    </button>
+                  </template>
+                </div>
+              </div>
             </div>
             </div>
           </div>
@@ -397,6 +641,7 @@
             </div>
           </details>
           <p v-if="downloadNotice" class="taskbar-toast" role="status">{{ downloadNotice }}</p>
+          <p v-if="!downloadOpen && !preparingDownload && downloadError" class="notice error task-notice" role="alert" data-testid="direct-download-error"><strong>{{ downloadCopy.failedTitle }}</strong>{{ getDocumentDownloadErrorCopy(language, downloadError) }} <button type="button" class="ghost-button" @click="openDownload(true)">{{ downloadCopy.retry }}</button></p>
           </div>
         </section>
         <article class="document-reading-pane" aria-label="文档内容">
@@ -1024,6 +1269,8 @@ import {
   analyzePdfScanProfile,
   buildPdfExportExtraOptions,
   classifyPdfImportError,
+  deriveDownloadSplitMenuState,
+  deriveTranslateSplitMenuState,
   PDF_EXPORT_PRESETS,
   resolveDocumentReaderDescriptor,
   resolvePdfTranslationScope,
@@ -1210,6 +1457,24 @@ const pdfScopeRangeInput = ref('');
 const downloadPdfQualityPreset = ref<PdfExportQualityPreset>('balanced');
 const downloadPdfPageRange = ref('');
 const downloadPdfIncludeAnnotations = ref(true);
+const downloadPdfPresentationOverride = ref<PdfReadingPresentation | null>(null);
+const openActionMenu = ref<'translate' | 'download' | null>(null);
+const translateSplitRef = ref<HTMLElement | null>(null);
+const downloadSplitRef = ref<HTMLElement | null>(null);
+function closeActionMenus(): void {openActionMenu.value = null;}
+function toggleActionMenu(menu: 'translate' | 'download'): void {
+  openActionMenu.value = openActionMenu.value === menu ? null : menu;
+}
+function handleActionMenuOutsidePointer(event: Event): void {
+  if (!openActionMenu.value) return;
+  const target = event.target as Node | null;
+  if (target && (translateSplitRef.value?.contains?.(target) || downloadSplitRef.value?.contains?.(target))) return;
+  closeActionMenus();
+}
+function selectDownloadPdfPresentation(value: PdfReadingPresentation): void {
+  downloadPdfPresentation.value = value;
+  downloadPdfPresentationOverride.value = value;
+}
 const readerControls = ref<HTMLElement | null>(null);
 const outlineHost = ref<HTMLElement | null>(null);
 const pdfOutlineRevision = ref(0);
@@ -1226,6 +1491,11 @@ function setFocusMode(value: boolean): void {
 }
 function leaveFocusOnEscape(event: KeyboardEvent): void {
   if (event.defaultPrevented) return;
+  if (event.key === 'Escape' && openActionMenu.value) {
+    event.preventDefault();
+    closeActionMenus();
+    return;
+  }
   if (event.key === 'Escape' && focusMode.value) {
     setFocusMode(false);
     return;
@@ -1505,6 +1775,8 @@ function activateDocument(item: DocumentQueueItem, holdOnLanding = false): void 
   pdfScopeMode.value = 'all';
   pdfScopeRangeInput.value = '';
   downloadPdfPageRange.value = '';
+  downloadPdfPresentationOverride.value = null;
+  closeActionMenus();
   epubChapterIndex.value = 0;
   docxPartIndex.value = 0;
   xlsxSheetIndex.value = 0;
@@ -2339,6 +2611,35 @@ const downloadPdfExportOptions = computed(() => buildPdfExportExtraOptions({
   includeAnnotations: downloadPdfIncludeAnnotations.value,
   annotationCount: activeTask.value?.pdfAnnotations?.length ?? 0,
 }));
+const effectiveDownloadPdfPresentation = computed<PdfReadingPresentation>(() =>
+  downloadOpen.value ? downloadPdfPresentation.value : (downloadPdfPresentationOverride.value ?? pdfPresentation.value),
+);
+const currentPdfPageOcrRecognized = computed(() => {
+  if (parsedDocument.value?.binary?.kind !== 'pdf') return false;
+  const page = parsedDocument.value.binary.pages[pdfPage.value - 1];
+  return Boolean(page?.ocrRecognized);
+});
+const translateSplitMenu = computed(() => deriveTranslateSplitMenuState({
+  translating: translating.value,
+  hasTranslatableContent: activeSegments.value.length > 0 || needsOcr.value,
+  hasTranslation: hasTranslation.value,
+  translationComplete: translationComplete.value,
+  runState: runState.value,
+  isPdf: isPdfDocument.value,
+  pdfPageCount: pdfPageCount.value,
+  needsOcr: needsOcr.value,
+  scanProfileKind: pdfScanProfile.value?.kind,
+  currentPageOcrRecognized: currentPdfPageOcrRecognized.value,
+}));
+const downloadSplitMenu = computed(() => deriveDownloadSplitMenuState({
+  hasTranslation: hasTranslation.value,
+  hasOriginalSource: Boolean(originalDownloadSource.value),
+  queueBusy: queueBusy.value,
+  preparingDownload: preparingDownload.value,
+  isPdf: isPdfDocument.value,
+  exportOptionsValid: downloadPdfExportOptions.value.valid,
+}));
+watch(translating, active => {if (active) closeActionMenus();});
 const isEpubDocument = computed(() => parsedDocument.value?.binary?.kind === 'epub');
 const isDocxDocument = computed(() => parsedDocument.value?.binary?.kind === 'docx');
 const isXlsxDocument = computed(() => parsedDocument.value?.binary?.kind === 'xlsx');
@@ -3348,6 +3649,8 @@ function resetDocument(): void {
   pdfScopeMode.value = 'all';
   pdfScopeRangeInput.value = '';
   downloadPdfPageRange.value = '';
+  downloadPdfPresentationOverride.value = null;
+  closeActionMenus();
   const hadDocument = Boolean(parsedDocument.value);
   pendingEpubFragment = '';
   pendingRichLocateSegmentId = null;
@@ -3401,7 +3704,39 @@ function changeDocument(): void {
 }
 
 function openDocumentSettings(): void {
+  closeActionMenus();
   if (parsedDocument.value) documentSettingsDialog.value?.showModal();
+}
+
+function selectPdfScopeFromMenu(mode: 'all' | 'current'): void {
+  pdfScopeMode.value = mode;
+  if (mode === 'all') pdfScopeRangeInput.value = '';
+  closeActionMenus();
+}
+
+function openPdfScopeSettings(): void {
+  closeActionMenus();
+  pdfScopeMode.value = 'range';
+  openDocumentSettings();
+  void nextTick(() => {
+    documentSettingsDialog.value?.querySelector?.<HTMLInputElement>('[data-testid="pdf-scope-range-input"]')?.focus();
+  });
+}
+
+function resumeFromTranslateMenu(): void {
+  closeActionMenus();
+  if (!config.on || !hydrated.value || queueBusy.value || Boolean(credentialWarning.value) || !(activeSegments.value.length || needsOcr.value)) return;
+  void startTranslation(false);
+}
+
+function retranslateEntireDocument(): void {
+  closeActionMenus();
+  if (!config.on || !hydrated.value || queueBusy.value || Boolean(credentialWarning.value) || !(activeSegments.value.length || needsOcr.value)) return;
+  if (isPdfDocument.value) {
+    pdfScopeMode.value = 'all';
+    pdfScopeRangeInput.value = '';
+  }
+  void startTranslation(true);
 }
 
 function openLandingSettings(): void {
@@ -4324,16 +4659,17 @@ watch(preparingDownload, busy => {void nextTick(() => {
   if (downloadOpen.value) downloadDialog.value?.querySelector?.<HTMLButtonElement>(busy ? '.download-cancel' : pendingDownloadMode.value ? '.download-confirmation .ghost-button' : '.download-submit')?.focus();
 });});
 
-function openDownload(): void {
+function openDownload(preserveError = false): void {
+  closeActionMenus();
   if (!parsedDocument.value || (!originalDownloadSource.value && (queueBusy.value || !hasTranslation.value))) return;
   if (downloadOpen.value) return;
   // 生成过程中仍可打开窗口保存原文，不能重置当前导出的选择、确认或进度。
   if (!preparingDownload.value) {
     downloadMode.value = outputMode.value;
-    downloadPdfPresentation.value = pdfPresentation.value;
+    downloadPdfPresentation.value = downloadPdfPresentationOverride.value ?? pdfPresentation.value;
     pendingDownloadMode.value = null;
     partialExportAcknowledged.value = false;
-    downloadError.value = '';
+    if (!preserveError) downloadError.value = '';
     downloadProgress.value = '';
     downloadPdfProgress.value = null;
   }
@@ -4341,6 +4677,22 @@ function openDownload(): void {
   downloadOpen.value = true;
   downloadDialog.value?.showModal();
   void nextTick(positionDownloadPanel);
+}
+
+async function directDownload(mode: DocumentRenderMode): Promise<void> {
+  closeActionMenus();
+  if (!hasTranslation.value || queueBusy.value || preparingDownload.value) return;
+  if (isPdfDocument.value && !downloadPdfExportOptions.value.valid) {
+    openDownload();
+    return;
+  }
+  outputMode.value = mode;
+  downloadMode.value = mode;
+  downloadError.value = '';
+  downloadProgress.value = '';
+  downloadPdfProgress.value = null;
+  partialExportAcknowledged.value = true;
+  await downloadDocument();
 }
 
 async function requestDownload(mode: DocumentRenderMode): Promise<void> {
@@ -4396,7 +4748,7 @@ async function downloadDocument(): Promise<void> {
   if (disposed || !task?.document || !hasTranslation.value || queueBusy.value || (!translationComplete.value && !partialExportAcknowledged.value)) return;
   if (task.document.binary?.kind === 'pdf' && !downloadPdfExportOptions.value.valid) return;
   const extra = task.document.binary?.kind === 'pdf' ? downloadPdfExportOptions.value.options : undefined;
-  await exportWorkflow.single(task, outputMode.value, downloadOpen.value ? downloadPdfPresentation.value : pdfPresentation.value, extra);
+  await exportWorkflow.single(task, outputMode.value, effectiveDownloadPdfPresentation.value, extra);
 }
 
 /** BFCache 挂起时保留已打开文档与译文，仅暂停在途任务并落盘历史；真正卸载时完整释放资源。 */
@@ -4429,6 +4781,7 @@ onMounted(() => {
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('beforeunload', guardBeforeUnload);
   window.addEventListener('keydown', leaveFocusOnEscape);
+  window.addEventListener('pointerdown', handleActionMenuOutsidePointer, true);
   window.document.addEventListener?.('fullscreenchange', leaveFocusWithFullscreen);
   stopPersonalCorrectionsSubscription = personalCorrections.subscribe(() => {void refreshDocumentReadingMemory();});
   void refreshHistory();
@@ -4469,6 +4822,7 @@ onUnmounted(() => {
   window.removeEventListener('pagehide', handlePageHide);
   window.removeEventListener('beforeunload', guardBeforeUnload);
   window.removeEventListener('keydown', leaveFocusOnEscape);
+  window.removeEventListener('pointerdown', handleActionMenuOutsidePointer, true);
   window.document.removeEventListener?.('fullscreenchange', leaveFocusWithFullscreen);
 });
 </script>

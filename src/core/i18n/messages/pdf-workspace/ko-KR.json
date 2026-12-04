@@ -40,5 +40,22 @@
   "nativePdfSelection.localPdfHint": "브라우저 정책상 로컬 file:// PDF 링크는 직접 읽을 수 없습니다. FluentRead 문서 번역 페이지로 PDF 파일을 끌어다 놓으세요.",
   "nativePdfSelection.selectedSourceAria": "선택한 원문",
   "nativePdfSelection.openInReader": "이중 언어 PDF 리더로 열기",
-  "nativePdfSelection.openDocumentPage": "문서 번역 페이지 열기"
+  "nativePdfSelection.openDocumentPage": "문서 번역 페이지 열기",
+  "split.translate.moreActions": "추가 번역 옵션",
+  "split.translate.resume": "번역 계속하기",
+  "split.translate.retranslateAll": "전체 다시 번역",
+  "split.translate.retranslateAllHint": "기존 번역문을 비우고 현재 설정으로 처음부터 번역",
+  "split.translate.retryFailed": "실패한 단락 다시 시도",
+  "split.translate.scopeHeading": "PDF 번역 범위",
+  "split.translate.scopeCustom": "페이지 범위 직접 지정…",
+  "split.translate.rerecognizePage": "현재 페이지 다시 인식 (OCR · {page}페이지)",
+  "split.download.moreActions": "추가 다운로드 옵션",
+  "split.download.bilingual": "이중 언어 버전 다운로드",
+  "split.download.defaultBadge": "기본",
+  "split.download.translatedOnly": "번역문만 다운로드",
+  "split.download.originalFile": "원본 파일 다운로드",
+  "split.download.pdfPresentationHeading": "PDF 내보내기 레이아웃",
+  "split.download.pdfQualityHeading": "PDF 내보내기 화질",
+  "split.download.moreOptions": "더 많은 내보내기 옵션…",
+  "split.download.exporting": "내보내는 중…"
 }

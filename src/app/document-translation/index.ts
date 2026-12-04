@@ -60,12 +60,16 @@ export {
     analyzePdfScanProfile,
     buildPdfExportExtraOptions,
     classifyPdfImportError,
+    deriveDownloadSplitMenuState,
+    deriveTranslateSplitMenuState,
     parsePdfPageRange,
     PDF_EXPORT_PRESETS,
     resolveDocumentReaderDescriptor,
     resolvePdfTranslationScope,
+    type DownloadSplitMenuState,
     type PdfExportQualityPreset,
     type PdfTranslationScopeMode,
+    type TranslateSplitMenuState,
 } from '@/src/features/document-translation/ui/pdfWorkspaceModel';
 export {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
 export {default as ElSelect} from '@/src/ui/components/UiSelect.vue';

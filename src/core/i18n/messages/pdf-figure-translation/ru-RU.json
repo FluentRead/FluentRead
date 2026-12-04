@@ -23,5 +23,6 @@
   "document.pdfFigures.labelsEmpty": "На этом рисунке не найден переводимый текст.",
   "document.pdfFigures.copyLabel": "Копировать перевод",
   "document.pdfFigures.copied": "Скопировано",
+  "document.pdfFigures.zoomReset": "Сбросить масштаб по окну (100%)",
   "document.pdfFigures.downloadIncluded": "Экспорт включает {count} переведённых рисунков"
 }

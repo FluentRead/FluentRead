@@ -40,5 +40,22 @@
   "nativePdfSelection.localPdfHint": "Le navigateur restreint l’accès aux PDF file:// locaux. Ouvrez le lecteur de documents FluentRead et déposez le fichier.",
   "nativePdfSelection.selectedSourceAria": "Texte source sélectionné",
   "nativePdfSelection.openInReader": "Ouvrir dans le lecteur PDF bilingue",
-  "nativePdfSelection.openDocumentPage": "Ouvrir le traducteur de documents"
+  "nativePdfSelection.openDocumentPage": "Ouvrir le traducteur de documents",
+  "split.translate.moreActions": "Plus d’options de traduction",
+  "split.translate.resume": "Reprendre la traduction",
+  "split.translate.retranslateAll": "Retraduire tout le document",
+  "split.translate.retranslateAllHint": "Effacer les traductions actuelles et recommencer",
+  "split.translate.retryFailed": "Réessayer les segments en échec",
+  "split.translate.scopeHeading": "Portée de traduction PDF",
+  "split.translate.scopeCustom": "Plage de pages personnalisée…",
+  "split.translate.rerecognizePage": "Reconnaître à nouveau cette page (OCR · p. {page})",
+  "split.download.moreActions": "Plus d’options de téléchargement",
+  "split.download.bilingual": "Télécharger en bilingue",
+  "split.download.defaultBadge": "Par défaut",
+  "split.download.translatedOnly": "Télécharger la traduction seule",
+  "split.download.originalFile": "Télécharger le fichier original",
+  "split.download.pdfPresentationHeading": "Mise en page PDF",
+  "split.download.pdfQualityHeading": "Qualité d’exportation PDF",
+  "split.download.moreOptions": "Plus d’options d’exportation…",
+  "split.download.exporting": "Exportation…"
 }

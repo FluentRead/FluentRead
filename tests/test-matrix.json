@@ -649,7 +649,8 @@
       "tests/pdfOcrPipeline.test.ts",
       "tests/pdfPipelineCore.test.ts",
       "tests/pdfPipelinePassword.test.ts",
-      "tests/pdfWorkspaceModel.test.ts"
+      "tests/pdfWorkspaceModel.test.ts",
+      "tests/pdfFigureLightbox.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

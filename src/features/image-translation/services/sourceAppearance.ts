@@ -5,6 +5,7 @@
  * 模块边界：只读像素和几何，不授权清字、不扩大擦除mask、不改变OCR或翻译，也不读取DOM；调色板不替代原透明保护和原文保护。对比度是局部采用门槛，不代表整页符合可访问性规范。
  * 渐变观察：原静区观察不足时，可在整段完整边界及物理字框内验证共同墨色；渐变只提供字色与细对比描边，不提供纯色背景或扩框权限，注音和已确认的混色/行间图案不进入此后备路径。
  * 字号旁证：保留每个已验证物理行的独立墨迹边界，复用本次调色板观察，不追加Canvas读回；它与颜色一起仅描述原图，不修改原OCR行高、清字掩码或绘字边界。
+ * JPEG 近纯色保色：当精确静区与双线性渐变观察均因 JPEG 压缩抖动未命中时，对不透明单段外周核验近纯色内点占比并采样核心墨迹色，保留合法深浅/彩色前景字色（如深色模式白字、浅灰账号句柄与蓝色链接），不授予背景或扩框权限。
  */
 import type {ImageTextRegion} from '../paragraphs';
 import {imageMatteObservationBox,observeImageMattePalette} from './imageMatteRepair';
@@ -37,6 +38,85 @@ function flatBetweenSources(pixels:Uint8ClampedArray,width:number,box:Box,source
     return true;
 }
 
+/** 为存在轻微 JPEG 压缩噪点的不透明平色背景采样合法源字色；仅返回前景色，不提供精确背景或扩框权限。 */
+function observeNearFlatSourceForeground(
+    pixels:Uint8ClampedArray,
+    width:number,
+    height:number,
+    sources:readonly Box[],
+):ImageSourceAppearance|undefined {
+    if(sources.length>64)return;
+    const buckets=new Map<number,[number,number,number,number]>();
+    let ringTotal=0;
+    const sampleRing=(x:number,y:number):boolean=>{
+        const o=(y*width+x)*4;
+        if(pixels[o+3]!==255)return false;
+        const r=pixels[o],g=pixels[o+1],b=pixels[o+2];
+        const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
+        let entry=buckets.get(key);
+        if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
+        entry[0]+=r;entry[1]+=g;entry[2]+=b;entry[3]+=1;ringTotal++;
+        return true;
+    };
+    for(const b of sources){
+        const x0=Math.max(0,Math.floor(b.x0)-2),y0=Math.max(0,Math.floor(b.y0)-2);
+        const x1=Math.min(width-1,Math.ceil(b.x1)+1),y1=Math.min(height-1,Math.ceil(b.y1)+1);
+        for(let x=x0;x<=x1;x++)if(!sampleRing(x,y0)||!sampleRing(x,y1))return;
+        for(let y=y0+1;y<y1;y++)if(!sampleRing(x0,y)||!sampleRing(x1,y))return;
+    }
+    if(ringTotal<8)return;
+    let best!:[number,number,number,number];
+    for(const entry of buckets.values())if(!best||entry[3]>best[3])best=entry;
+    if(best[3]<ringTotal*.8)return;
+    const bg:[number,number,number]=[Math.round(best[0]/best[3]),Math.round(best[1]/best[3]),Math.round(best[2]/best[3])];
+    let ringNoise=0,ringInliers=0;
+    for(const b of sources){
+        const x0=Math.max(0,Math.floor(b.x0)-2),y0=Math.max(0,Math.floor(b.y0)-2);
+        const x1=Math.min(width-1,Math.ceil(b.x1)+1),y1=Math.min(height-1,Math.ceil(b.y1)+1);
+        const checkRing=(x:number,y:number)=>{
+            const o=(y*width+x)*4;
+            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
+            if(d<=14){ringInliers++;if(d>0)ringNoise++;}
+        };
+        for(let x=x0;x<=x1;x++){checkRing(x,y0);checkRing(x,y1);}
+        for(let y=y0+1;y<y1;y++){checkRing(x0,y);checkRing(x1,y);}
+    }
+    if(ringNoise===0||ringInliers<ringTotal*.8)return;
+    let maxDiff=0,inkCount=0;
+    for(const b of sources){
+        const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
+        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+            const o=(y*width+x)*4;
+            if(pixels[o+3]!==255)return;
+            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
+            if(d>=36){inkCount++;if(d>maxDiff)maxDiff=d;}
+        }
+    }
+    if(inkCount<8)return;
+    const coreThreshold=Math.max(36,Math.round(maxDiff*.7));
+    let sr=0,sg=0,sb=0,coreCount=0;
+    for(const b of sources){
+        const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
+        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+            const o=(y*width+x)*4;
+            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
+            if(d>=coreThreshold){sr+=pixels[o];sg+=pixels[o+1];sb+=pixels[o+2];coreCount++;}
+        }
+    }
+    const ink:[number,number,number]=[Math.round(sr/coreCount),Math.round(sg/coreCount),Math.round(sb/coreCount)];
+    let consistent=0;
+    for(const b of sources){
+        const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
+        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+            const o=(y*width+x)*4;
+            const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
+            if(d>=coreThreshold&&Math.max(Math.abs(pixels[o]-ink[0]),Math.abs(pixels[o+1]-ink[1]),Math.abs(pixels[o+2]-ink[2]))<=36)consistent++;
+        }
+    }
+    if(consistent<coreCount*.85||!isAcceptableImageSourceInk(ink,bg))return;
+    return {foreground:`rgb(${ink[0]},${ink[1]},${ink[2]})`};
+}
+
 /** 同页预算先整体检查；分析失败仅撤回样式，不删除识别文本或中断原翻译流程。 */
 export function observeImageSourceAppearances(pixels:Uint8ClampedArray,width:number,height:number,regions:readonly ImageTextRegion[],drawBounds:(region:ImageTextRegion)=>Box=region=>region.bbox):Map<ImageTextRegion,ImageSourceAppearance> {
     const result=new Map<ImageTextRegion,ImageSourceAppearance>();
@@ -64,7 +144,11 @@ export function observeImageSourceAppearances(pixels:Uint8ClampedArray,width:num
     for(const {region,bounds,sources,main} of jobs){
         const palettes=main.map(b=>observeImageMattePalette(pixels,width,height,b,budget));
         if(palettes.some(p=>!p)){
-            if(!region.ruby?.length){const appearance=observeImageSourceInk(pixels,width,height,bounds,sources,region.quarterTurn!==undefined);if(appearance)result.set(region,appearance);}
+            if(!region.ruby?.length){
+                const appearance=observeImageSourceInk(pixels,width,height,bounds,sources,region.quarterTurn!==undefined)
+                    ??observeNearFlatSourceForeground(pixels,width,height,sources);
+                if(appearance)result.set(region,appearance);
+            }
             continue;
         }
         const first=palettes[0]!;

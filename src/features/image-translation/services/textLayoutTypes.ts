@@ -14,5 +14,7 @@ export interface ImageTranslationTextLayout {
 export interface ImageTextLayoutConstraints {
     sourceLineCount?:number;
     sourceLinePitch?:number;
+    /** 合并横排多行段落时参考的原图典型行距，在剩余高度充裕时平滑舒展行间距。 */
+    preferredLineHeight?:number;
     accept?:(layout:ImageTranslationTextLayout)=>boolean;
 }

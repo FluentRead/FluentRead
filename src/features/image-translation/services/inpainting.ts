@@ -6,6 +6,7 @@
  * 细线背景：在原纯色与渐变规则之后，按单次修补共享的预付面积预算验证细线背景；只在完整不透明蒙版内采用源线条与横截面计划，保留已确认背景，少量跨度外像素仍走原扩散；透明保护路径保持原样。
  * 旋转短标签：独立物理字框可先验证书脊的逐列底色和真实墨迹，原清字蒙版与保护规则继续生效。
  * 斜向背景：独立窄横排框中的不透明背景经原图四边确认方向后沿斜边修补，整图共享独立工作预算。
+ * 近纯色 JPEG 重建：常规精确纯色/渐变/细线/斜向规则未命中时，对不透明非保护簇调用 imageBackgroundRepair 验证单像素外周与二像素外环的近纯色统计，使用内点均值安全填平并对紧邻外周的孤立裁切残墨做有界连通清理；可选收集扩展脏矩形供 Canvas 局部上传。
  * 普通扩散：窄横排框外沿的突变色只在相邻三层底色一致、且突变未向框内连续延伸时用作替换采样候选。仅改变扩散读取的颜色，不写外沿，避免被识别框切到的描边在框内扩散成色带。
  * 压缩去噪：不透明区域依次支持压缩平滑渐变拟合、近纯色去噪羽化，以及复杂不透明簇的浮点四边离群种子去噪与对称 Jacobi 调和平滑，消除 JPEG/WebP 振铃噪点、扩散条纹与中轴接缝；半透明与透明保护路径保持原预乘扩散。
  */
@@ -22,6 +23,7 @@ import {
     repairOpaqueClusterDenoised,
     repairOpaqueRectTransfinite,
 } from './imageDenoisingRepair';
+import {repairNearFlatImageCluster} from './imageBackgroundRepair';
 
 interface MaskRectangle {
     left: number;
@@ -29,6 +31,7 @@ interface MaskRectangle {
     right: number;
     bottom: number;
     rotatedSource?: OcrLine['bbox'];
+    clamp?: OcrLine['bbox'];
 }
 
 interface BoundarySampleBudget {
@@ -71,7 +74,7 @@ function sampleBoundaryRow(pixels: Uint8ClampedArray, start: number, width: numb
 function planBoundarySampleRows(pixels: Uint8ClampedArray, imageWidth: number, imageHeight: number, box: MaskRectangle,
     budget: BoundarySampleBudget): BoundarySampleRows | undefined {
     const width = box.right - box.left, height = box.bottom - box.top;
-    if (width < 16 || width > 512 || height < 8 || height > 64 || width < height || width * height > 16_384) return;
+    if (width < 16 || width > 1536 || height < 8 || height > 96 || width < height || width * height > 98_304) return;
     const left = box.left - 4, top = box.top - 4, right = box.right + 4, bottom = box.bottom + 4;
     const area = (right - left) * (bottom - top);
     if (left < 0 || top < 0 || right > imageWidth || bottom > imageHeight || area > budget.pixels) return;
@@ -339,6 +342,15 @@ export function imageMaskBoxIntersects(box: OcrLine['bbox'], width: number, heig
         && rectangle.top < target.y1 && target.y0 < rectangle.bottom;
 }
 
+const lastExtraDirtyRects = new WeakMap<Uint8ClampedArray, OcrLine['bbox'][]>();
+
+/** 读取并清空最近一次近纯色残墨扫除扩展出的脏矩形集合，供 Canvas 局部上传补齐。 */
+export function consumeInpaintExtraDirtyRects(pixels: Uint8ClampedArray): OcrLine['bbox'][] {
+    const rects = lastExtraDirtyRects.get(pixels);
+    if (rects) lastExtraDirtyRects.delete(pixels);
+    return rects ?? [];
+}
+
 /** 使用八邻域边界扩散修复文字区域；默认不修改输入，inPlace 仅适用于调用方独占的缓冲。 */
 export function inpaintTextRegions(
     source: Uint8ClampedArray,
@@ -350,6 +362,7 @@ export function inpaintTextRegions(
     clamps?: ReadonlyMap<ImageTextRegion, OcrLine['bbox']>,
 ): Uint8ClampedArray {
     const result = inPlace ? source : new Uint8ClampedArray(source);
+    lastExtraDirtyRects.delete(result);
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)
         || width <= 0 || height <= 0 || source.length < width * height * 4 || lines.length === 0) return result;
 
@@ -363,6 +376,7 @@ export function inpaintTextRegions(
             const clamped=applyMaskClamp(rectangle,clamp);
             if(!clamped)return;
             rectangle=clamped;
+            if(clamp)rectangle.clamp=clamp;
             if(line.quarterTurn&&sources.length===1)rectangle.rotatedSource=bbox;
             return rectangle;
         });
@@ -374,7 +388,18 @@ export function inpaintTextRegions(
     const directionBudget={remaining:IMAGE_DIRECTIONAL_REPAIR_BUDGET};
     const denoiseBudget={remaining:IMAGE_DENOISING_REPAIR_BUDGET};
     const boundaryBudget: BoundarySampleBudget = {rectangles, pixels:262_144, comparisons:65_536};
-    for (const group of clusters(rectangles)) repairCluster(result, width, height, group, protection,ruleBudget,directionBudget,denoiseBudget,boundaryBudget);
+    const nearFlatBudget = {remaining: 2_097_152};
+    const collectedDirtyRects: OcrLine['bbox'][] = [];
+    const grouped = clusters(rectangles);
+    const groupBoxes = grouped.map(group => {
+        const b = group.reduce(union);
+        return {x0: b.left, y0: b.top, x1: b.right, y1: b.bottom};
+    });
+    for (let groupIndex = 0; groupIndex < grouped.length; groupIndex++) {
+        const forbidden = grouped.length > 1 ? groupBoxes.filter((_, idx) => idx !== groupIndex) : undefined;
+        repairCluster(result, width, height, grouped[groupIndex], protection, ruleBudget, directionBudget, denoiseBudget, boundaryBudget, nearFlatBudget, forbidden, collectedDirtyRects);
+    }
+    if (collectedDirtyRects.length) lastExtraDirtyRects.set(result, collectedDirtyRects);
     return result;
 }
 
@@ -390,8 +415,23 @@ function isClusterOpaque(pixels: Uint8ClampedArray, imageWidth: number, left: nu
     return true;
 }
 
+function intersectClamps(rectangles: readonly MaskRectangle[]): OcrLine['bbox'] | undefined {
+    let clamp: OcrLine['bbox'] | undefined;
+    for (const rect of rectangles) {
+        if (!rect.clamp) continue;
+        clamp = clamp ? {
+            x0: Math.max(clamp.x0, rect.clamp.x0),
+            y0: Math.max(clamp.y0, rect.clamp.y0),
+            x1: Math.min(clamp.x1, rect.clamp.x1),
+            y1: Math.min(clamp.y1, rect.clamp.y1),
+        } : {...rect.clamp};
+    }
+    return clamp;
+}
+
 function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeight: number, rectangles: MaskRectangle[],
-    protection: MangaAlphaProtection|undefined,ruleBudget:{remaining:number},directionBudget:{remaining:number},denoiseBudget:{remaining:number},boundaryBudget:BoundarySampleBudget): void {
+    protection: MangaAlphaProtection|undefined,ruleBudget:{remaining:number},directionBudget:{remaining:number},denoiseBudget:{remaining:number},boundaryBudget:BoundarySampleBudget,
+    nearFlatBudget:{remaining:number},forbiddenBoxes?:readonly OcrLine['bbox'][],extraDirtyRects?:OcrLine['bbox'][]): void {
     const bounds = rectangles.reduce(union);
     if(!protection&&rectangles.length===1&&bounds.rotatedSource){
         const source=bounds.rotatedSource,mask={x0:bounds.left,y0:bounds.top,x1:bounds.right,y1:bounds.bottom};
@@ -492,6 +532,15 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
                     return;
                 }
             }
+            const sweptNearFlat = repairNearFlatImageCluster(result, imageWidth, imageHeight, mask, left, top, width, height, rectangles, {
+                clamp: intersectClamps(rectangles),
+                forbiddenBoxes,
+                budget: nearFlatBudget,
+            });
+            if (sweptNearFlat) {
+                extraDirtyRects?.push(sweptNearFlat.dirtyBox);
+                return;
+            }
             const nearFlat = planNearFlatOpaqueRepair(result, imageWidth, imageHeight,
                 {x0: bounds.left, y0: bounds.top, x1: bounds.right, y1: bounds.bottom}, denoiseBudget);
             if (nearFlat) { nearFlat(result); return; }
@@ -501,6 +550,16 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
             if (isClusterOpaque(result, imageWidth, left, top, width, height)) {
                 const boundaryRows = planBoundarySampleRows(result,imageWidth,imageHeight,bounds,boundaryBudget);
                 repairOpaqueRectTransfinite(result, imageWidth, left, top, width, height, boundaryRows);
+                return;
+            }
+        } else {
+            const sweptNearFlat = repairNearFlatImageCluster(result, imageWidth, imageHeight, mask, left, top, width, height, rectangles, {
+                clamp: intersectClamps(rectangles),
+                forbiddenBoxes,
+                budget: nearFlatBudget,
+            });
+            if (sweptNearFlat) {
+                extraDirtyRects?.push(sweptNearFlat.dirtyBox);
                 return;
             }
         }

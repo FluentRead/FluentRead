@@ -303,6 +303,90 @@ describe('Zotero persistent document queue', () => {
         await vi.waitFor(() => expect(engine.release).toHaveBeenCalled());
         expect(saved.at(-1)?.[0].id).toBe('new-window-task');
     });
+    it('isolates throwing or dead-wrapper subscribers so final completed state always reaches live listeners', async () => {
+        const {queue} = harness();
+        const deadProxy = new Proxy(() => {}, {
+            get() {throw new TypeError("can't access dead object");},
+            apply() {throw new TypeError("can't access dead object");},
+        });
+        const throwingListener = vi.fn(() => {throw new Error('stale view error');});
+        const observedStates: string[] = [];
+        queue.subscribe(deadProxy);
+        queue.subscribe(throwingListener);
+        queue.subscribe(() => {
+            const state = queue.tasks[0]?.state;
+            if (state) observedStates.push(state);
+        });
+        await queue.initialize();
+        await queue.enqueue();
+        await done(queue);
+        expect(observedStates.at(-1)).toBe('completed');
+        expect(throwingListener).toHaveBeenCalled();
+        await queue.dispose();
+    });
+    it('does not stall completion or subsequent queued tasks when autoOpen hangs', async () => {
+        const {queue, host, current} = harness();
+        current.autoOpen = true;
+        vi.mocked(host.selectedAttachments).mockResolvedValue([source(), {...source(), id: 13, key: 'SECOND'}]);
+        vi.mocked(host.readAttachment).mockImplementation(async id => ({...source(), id, key: id === 12 ? 'PDFKEY' : 'SECOND'}));
+        vi.mocked(host.openAttachment).mockImplementation(() => new Promise<void>(() => {}));
+        await queue.initialize();
+        await queue.enqueue();
+        await done(queue);
+        expect(queue.tasks.map(t => t.state)).toEqual(['completed', 'completed']);
+        expect(host.openAttachment).toHaveBeenCalledTimes(2);
+        await queue.dispose();
+    });
+    it('supports per-task pageRange overrides and releases parsed PDF bytes before host.saveOutput completes', async () => {
+        const {queue, engine, host, current} = harness();
+        current.pdfQualityPreset = 'compact';
+        current.customPrompt = 'Keep equations intact';
+        const multiParsed: ParsedDocument = {
+            fileName: 'paper.pdf',
+            format: 'pdf',
+            label: 'PDF',
+            parts: [],
+            segments: [
+                {id: 0, source: 'P1'},
+                {id: 1, source: 'P2A'},
+                {id: 2, source: 'P2B'},
+            ],
+            binary: {
+                kind: 'pdf',
+                bytes: new Uint8Array([1, 2, 3]),
+                pages: [
+                    {pageNumber: 1, width: 600, height: 800, segmentIndexes: [0], blocks: [], scanned: false},
+                    {pageNumber: 2, width: 600, height: 800, segmentIndexes: [1, 2], blocks: [], scanned: false},
+                ],
+            },
+        };
+        vi.mocked(engine.parse).mockResolvedValueOnce(multiParsed);
+        vi.mocked(engine.translate).mockImplementationOnce(async (_doc, _settings, _signal, _existing, onSegment) => {
+            onSegment(1, '译2A');
+            onSegment(2, '译2B');
+            return ['', '译2A', '译2B'];
+        });
+        const events: string[] = [];
+        vi.mocked(engine.release).mockImplementation(() => {events.push('release');});
+        vi.mocked(host.saveOutput).mockImplementationOnce(async () => {
+            events.push('saveOutput');
+            return 88;
+        });
+
+        await queue.initialize();
+        await queue.enqueue(undefined, {pageRange: {start: 2, end: 2}});
+        await done(queue);
+
+        expect(queue.tasks[0].state).toBe('completed');
+        expect(queue.tasks[0].total).toBe(2);
+        expect(queue.tasks[0].completed).toBe(2);
+        expect(queue.tasks[0].settings.pageRange).toEqual({start: 2, end: 2});
+        expect(queue.tasks[0].settings.pdfQualityPreset).toBe('compact');
+        expect(queue.tasks[0].settings.customPrompt).toBe('Keep equations intact');
+        // Release must happen immediately after export and BEFORE saveOutput to halve peak PDF RAM!
+        expect(events).toEqual(['release', 'saveOutput']);
+        await queue.dispose();
+    });
 });
 
 describe('Zotero saved task and note boundaries', () => {
@@ -313,6 +397,17 @@ describe('Zotero saved task and note boundaries', () => {
             state: 'running', phase: 'running', createdAt: now, updatedAt: now, settings: taskSettings(h.current), translations: ['one'], total: 2, completed: 0};
         const restored = restoreTasks([{}, task, task, {...task, id: 'job-one'}, {...task, id: 'fr-bad-list', translations: [null]}]);
         expect(restored).toHaveLength(1); expect(restored[0]).toMatchObject({id: 'fr-job-one', state: 'paused', completed: 1});
+
+        // Restoring tasks created with newly supported services (free, deepseek, claude, deepl, ollama) must preserve them cleanly.
+        const multiService = (['free', 'deepseek', 'claude', 'deepl', 'ollama'] as const).map((service, i) => ({
+            ...task,
+            id: `fr-job-svc-${i}`,
+            state: 'completed' as const,
+            settings: taskSettings({...h.current, service, translationStyle: 'fluent', enableDiscourseContext: false, concurrency: 5}),
+        }));
+        const restoredMulti = restoreTasks(multiService);
+        expect(restoredMulti.map(t => t.settings.service)).toEqual(['free', 'deepseek', 'claude', 'deepl', 'ollama']);
+        expect(restoredMulti[0].settings).toMatchObject({translationStyle: 'fluent', enableDiscourseContext: false, concurrency: 5});
     });
     it('escapes HTML, extracts explicit page markers accurately, and emits clean h3 heading markup', () => {
         const doc = parsed();

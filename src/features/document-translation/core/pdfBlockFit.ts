@@ -139,7 +139,10 @@ export function fitPdfBlockText(input: PdfBlockFitInput, measure: PdfBlockMeasur
     const start = positive(input.fontSize, 12);
     const floor = Math.min(start, positive(input.minFontSize, 6));
     const explicitLeading = Number.isFinite(input.lineHeight) && input.lineHeight > start * 1.01;
-    const minBaseRatio = explicitLeading ? 1.12 : 1.25;
+    const hasCjk = /\p{Script=Han}/u.test(input.text);
+    const minBaseRatio = explicitLeading ? (hasCjk ? 1.24 : 1.12) : 1.25;
+    const shrunkLeadingFloor = hasCjk ? 1.18 : 1.12;
+    const squeezedLeadingFloor = hasCjk ? 1.14 : 1.08;
     const ratio = Math.min(1.6, Math.max(minBaseRatio, positive(input.lineHeight, start) / start));
 
     const evaluate = (fontSize: number, leadingRatio: number, scaleX = 1): PdfBlockFit & {needed: number; widest: number} => {
@@ -160,7 +163,7 @@ export function fitPdfBlockText(input: PdfBlockFitInput, measure: PdfBlockMeasur
     let overflowPreview: PdfBlockFit | undefined;
     for (let step = 0; ; step += 1) {
         // 字号已经明显缩小时收紧行距：原本一行高的位置可以排下两行小字，译文比原文长一倍的单行条目不必被截断。
-        const leadingRatio = fontSize < start * 0.75 ? Math.min(ratio, 1.12) : ratio;
+        const leadingRatio = fontSize < start * 0.75 ? Math.min(ratio, shrunkLeadingFloor) : ratio;
         const current = evaluate(fontSize, leadingRatio);
         const layout: PdfBlockFit = {fontSize: current.fontSize, lineHeight: current.lineHeight, lines: current.lines, overflow: current.overflow};
         // 保存首个能显示完整一行的布局；只有全文最终仍放不下时才使用，普通适配和表格边界不变。
@@ -174,7 +177,7 @@ export function fitPdfBlockText(input: PdfBlockFitInput, measure: PdfBlockMeasur
             if (minScale < 1 && fontSize <= floor && Number.isFinite(current.widest) && current.widest > 0 && height >= floor * 0.8) {
                 const midScale = Number(((1 + minScale) / 2).toFixed(2));
                 for (const squeeze of [midScale, minScale]) {
-                    const squeezed = evaluate(floor, Math.min(leadingRatio, 1.08), squeeze);
+                    const squeezed = evaluate(floor, Math.min(leadingRatio, squeezedLeadingFloor), squeeze);
                     if (!squeezed.overflow) {
                         return {fontSize: squeezed.fontSize, lineHeight: squeezed.lineHeight, lines: squeezed.lines, overflow: false, scaleX: squeeze};
                     }

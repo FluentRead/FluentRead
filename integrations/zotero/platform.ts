@@ -7,10 +7,62 @@
 import {sha256} from '@noble/hashes/sha256';
 import {getDocumentMaxBytes} from '../../src/features/document-translation/core/document';
 import {PDF_READING_FONT_SHA256} from '../../src/features/document-translation/services/pdfReadingFont';
-import type {AttachmentMeta, AttachmentSource, TranslationSettings, TranslationTask, ZoteroFontStorage, ZoteroHost} from './contracts';
-import {defaultSettings, defaultTargetLanguageForLocale, normalizeSettings} from './settings';
+import type {AttachmentMeta, AttachmentSource, TranslationSettings, TranslationTask, ZoteroFontStorage, ZoteroHost, ZoteroServiceId} from './contracts';
+import {defaultSettings, defaultTargetLanguageForLocale, normalizeServiceEndpoint, normalizeSettings} from './settings';
+import {isValidZoteroService} from './serviceCatalog';
 
 export const FLUENTREAD_OUTPUT_TAG = 'fluentread:output';
+export const FLUENTREAD_SOURCE_TAG_PREFIX = 'fluentread:source:';
+
+const GENERIC_ATTACHMENT_TITLE_RE = /^(?:full\s*text(?:\s*pdf)?|pdf|submitted\s*version|accepted\s*version|published\s*version|arxiv\s*full\s*text\s*pdf|全文(?:\s*pdf)?)$/iu;
+
+export function isGenericAttachmentTitle(title: string, fileName?: string): boolean {
+    const clean = title.trim();
+    if (!clean) return true;
+    if (GENERIC_ATTACHMENT_TITLE_RE.test(clean)) return true;
+    const normFile = String(fileName || '').trim();
+    if (normFile) {
+        const lowerClean = clean.toLowerCase();
+        const lowerFile = normFile.toLowerCase();
+        if (lowerClean === lowerFile || `${lowerClean}.pdf` === lowerFile) return true;
+    }
+    return false;
+}
+
+/** 优先解析父文献条目真实标题，避免 Zotero 子附件默认的 "Full Text PDF" 覆盖论文名称。 */
+export function resolveAttachmentDisplayTitle(
+    attachment: any,
+    parent?: any,
+    siblingPdfCount?: number,
+): string {
+    const attTitle = String(attachment?.getField?.('title') || '').trim();
+    const fileName = String(attachment?.attachmentFilename || '').trim();
+    const parentTitle = String(parent?.getField?.('title') || '').trim();
+    if (parentTitle) {
+        if (siblingPdfCount === 1 || isGenericAttachmentTitle(attTitle, fileName)) {
+            return parentTitle;
+        }
+        if (attTitle && attTitle.toLowerCase() !== parentTitle.toLowerCase()) {
+            return `${parentTitle} — ${attTitle}`;
+        }
+        return parentTitle;
+    }
+    return attTitle || fileName || (attachment?.id ? `PDF #${attachment.id}` : 'PDF');
+}
+
+export function extractSourceKeyTag(item: any): string | undefined {
+    const tags: Array<string | {tag?: string}> = typeof item?.getTags === 'function'
+        ? item.getTags()
+        : Array.isArray(item?.tags) ? item.tags : [];
+    for (const entry of tags) {
+        const raw = typeof entry === 'string' ? entry : entry?.tag;
+        if (typeof raw === 'string' && raw.startsWith(FLUENTREAD_SOURCE_TAG_PREFIX)) {
+            const key = raw.slice(FLUENTREAD_SOURCE_TAG_PREFIX.length).trim();
+            if (key) return key;
+        }
+    }
+    return undefined;
+}
 
 export interface NativeIO {
     readJSON(path: string): Promise<unknown>;
@@ -97,10 +149,14 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
     const settingsPath = paths.join(directory, 'settings.json');
     const credentialsPath = paths.join(directory, 'credentials.json');
     const tasksPath = paths.join(directory, 'tasks.json');
+    const cachePath = paths.join(directory, 'cache.json');
+    const MAX_CACHE_FILE_BYTES = 2 * 1024 * 1024;
     const locations = new WeakMap<AttachmentSource, {path: string; parentID: number | false}>();
     const commits = new Map<string, Promise<number>>();
+    const settingsListeners = new Set<(settings: TranslationSettings) => void>();
     let storageChain: Promise<unknown> = Promise.resolve();
     let currentAPIKey = '';
+    const knownSecrets = new Set<string>();
 
     const checkAbort = (signal: AbortSignal): void => {
         if (signal.aborted) {
@@ -305,8 +361,44 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
             return true;
         },
     };
-    const redactSecret = (text?: string): string | undefined =>
-        currentAPIKey && text ? text.split(currentAPIKey).join(msg('[已隐藏凭据]', '[redacted]')) : text;
+    const rememberSecret = (secret?: string) => {
+        if (typeof secret === 'string' && secret.trim()) knownSecrets.add(secret.trim());
+    };
+    const redactSecret = (text?: string): string | undefined => {
+        if (!text) return text;
+        let out = text;
+        const placeholder = msg('[已隐藏凭据]', '[redacted]');
+        if (currentAPIKey) out = out.split(currentAPIKey).join(placeholder);
+        for (const secret of knownSecrets) {
+            if (secret && secret !== currentAPIKey) out = out.split(secret).join(placeholder);
+        }
+        return out;
+    };
+    const parseSavedCredentialVault = (raw: unknown): Record<string, {apiKey: string; endpoint: string}> => {
+        const vault: Record<string, {apiKey: string; endpoint: string}> = {};
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return vault;
+        const record = raw as Record<string, unknown>;
+        if (record.keys && typeof record.keys === 'object' && !Array.isArray(record.keys)) {
+            for (const [service, value] of Object.entries(record.keys as Record<string, unknown>)) {
+                if (!isValidZoteroService(service) || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+                const entry = value as Record<string, unknown>;
+                const apiKey = typeof entry.apiKey === 'string' ? entry.apiKey.trim() : '';
+                const endpoint = typeof entry.endpoint === 'string' ? entry.endpoint : '';
+                if (apiKey) {
+                    vault[service] = {apiKey, endpoint};
+                    rememberSecret(apiKey);
+                }
+            }
+        }
+        const topService = record.service;
+        const topKey = typeof record.apiKey === 'string' ? record.apiKey.trim() : '';
+        const topEndpoint = typeof record.endpoint === 'string' ? record.endpoint : '';
+        if (isValidZoteroService(topService) && topKey) {
+            vault[topService] = {apiKey: topKey, endpoint: topEndpoint};
+            rememberSecret(topKey);
+        }
+        return vault;
+    };
 
     return {
         locale,
@@ -329,24 +421,100 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
                     : {...(record ?? defaultSettings), targetLanguage: defaultTargetLanguageForLocale(zotero.locale)},
             );
             const saved = credentials && typeof credentials === 'object' ? credentials as Record<string, unknown> : {};
-            const bindingMatches = saved.endpoint === normalized.endpoint && saved.service === normalized.service;
-            const key = bindingMatches && typeof saved.apiKey === 'string' ? saved.apiKey : '';
-            if (!bindingMatches && typeof saved.apiKey === 'string' && saved.apiKey) {
-                environment.notify?.(msg('翻译服务配置未完整保存，请重新填写 API 密钥；旧密钥没有发送给其他服务。', 'Translation service settings were not saved completely. Please re-enter your API key; the previous key was not sent to another service.'));
+            const vault = parseSavedCredentialVault(saved);
+            const topBindingMatches = saved.endpoint === normalized.endpoint && saved.service === normalized.service;
+            let key = '';
+            if (topBindingMatches && typeof saved.apiKey === 'string') {
+                key = saved.apiKey;
+            } else {
+                const vaulted = vault[normalized.service];
+                const topIsSameServiceMismatch = saved.service === normalized.service && saved.endpoint !== normalized.endpoint;
+                if (!topIsSameServiceMismatch && vaulted && vaulted.endpoint === normalized.endpoint) {
+                    key = vaulted.apiKey;
+                } else if (typeof saved.apiKey === 'string' && saved.apiKey && !topBindingMatches) {
+                    environment.notify?.(msg('翻译服务配置未完整保存，请重新填写 API 密钥；旧密钥没有发送给其他服务。', 'Translation service settings were not saved completely. Please re-enter your API key; the previous key was not sent to another service.'));
+                }
             }
             currentAPIKey = key;
+            rememberSecret(key);
             return {...normalized, apiKey: key};
         });},
+        loadServiceKey(service: ZoteroServiceId, endpoint = '') {
+            return storage(async () => {
+                if (!isValidZoteroService(service)) return '';
+                const credentials = await readJSON(credentialsPath, {});
+                const vault = parseSavedCredentialVault(credentials);
+                const entry = vault[service];
+                if (!entry) return '';
+                let normalizedEndpoint = '';
+                if (endpoint.trim()) {
+                    try {normalizedEndpoint = normalizeServiceEndpoint(service, endpoint);} catch {return '';}
+                }
+                return entry.endpoint === normalizedEndpoint ? entry.apiKey : '';
+            });
+        },
         saveSettings(settings: TranslationSettings) {
             const normalized = normalizeSettings(settings);
             const {apiKey, ...publicSettings} = normalized;
             return storage(async () => {
-                await writeJSON(credentialsPath, {apiKey, endpoint: normalized.endpoint, service: normalized.service});
+                const existing = await readJSON(credentialsPath, {});
+                const vault = parseSavedCredentialVault(existing);
+                if (apiKey) {
+                    vault[normalized.service] = {apiKey, endpoint: normalized.endpoint};
+                    rememberSecret(apiKey);
+                } else {
+                    delete vault[normalized.service];
+                }
+                const hasOtherServices = Object.keys(vault).some(key => key !== normalized.service);
+                const payload = hasOtherServices
+                    ? {apiKey, endpoint: normalized.endpoint, service: normalized.service, keys: vault}
+                    : {apiKey, endpoint: normalized.endpoint, service: normalized.service};
+                await writeJSON(credentialsPath, payload);
                 await writeJSON(settingsPath, publicSettings);
                 currentAPIKey = apiKey;
+                for (const listener of settingsListeners) {
+                    try {listener({...normalized});} catch { /* ignore settings subscriber error */ }
+                }
             });
         },
+        subscribeSettings(listener: (settings: TranslationSettings) => void) {
+            settingsListeners.add(listener);
+            return () => {settingsListeners.delete(listener);};
+        },
+        async fontCacheStatus() {
+            const exists = await io.exists(fontFilePath);
+            if (!exists) return {cached: false};
+            const info = await io.stat?.(fontFilePath).catch(() => undefined);
+            return {cached: true, bytes: info?.size};
+        },
+        clearFontCache() {
+            return fontStorage.remove();
+        },
         loadTasks() {return storage(() => readJSON(tasksPath, []));},
+        loadTranslationCache() {
+            return storage(async () => {
+                try {
+                    const info = await io.stat?.(cachePath).catch(() => undefined);
+                    if (info && info.size > MAX_CACHE_FILE_BYTES * 2) return [];
+                } catch { /* ignore stat error */ }
+                return await readJSON(cachePath, []);
+            });
+        },
+        saveTranslationCache(entries: unknown) {
+            return storage(async () => {
+                const safeEntries = Array.isArray(entries) ? entries : [];
+                const serialized = JSON.stringify(safeEntries);
+                if (serialized.length * 2 > MAX_CACHE_FILE_BYTES * 2) return;
+                await writeJSON(cachePath, safeEntries);
+            });
+        },
+        clearTranslationCache() {
+            return storage(async () => {
+                if (!await io.exists(cachePath)) return false;
+                await io.remove(cachePath, {ignoreAbsent: true});
+                return true;
+            });
+        },
         saveTasks(tasks) {
             // 白名单复制，避免未来对象扩展意外把凭据或宿主对象序列化进任务。
             const snapshot = tasks.map(task => ({
@@ -358,6 +526,12 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
                     glossary: task.settings.glossary, output: task.settings.output,
                     ...(task.settings.thinkingEffort !== undefined ? {thinkingEffort: task.settings.thinkingEffort} : {}),
                     ...(task.settings.pdfPresentation !== undefined ? {pdfPresentation: task.settings.pdfPresentation} : {}),
+                    ...(task.settings.pdfQualityPreset !== undefined ? {pdfQualityPreset: task.settings.pdfQualityPreset} : {}),
+                    ...(task.settings.translationStyle !== undefined ? {translationStyle: task.settings.translationStyle} : {}),
+                    ...(task.settings.customPrompt ? {customPrompt: task.settings.customPrompt} : {}),
+                    ...(task.settings.enableDiscourseContext !== undefined ? {enableDiscourseContext: task.settings.enableDiscourseContext} : {}),
+                    ...(task.settings.concurrency !== undefined ? {concurrency: task.settings.concurrency} : {}),
+                    ...(task.settings.pageRange ? {pageRange: {start: task.settings.pageRange.start, end: task.settings.pageRange.end}} : {}),
                 },
                 fingerprint: task.fingerprint, translations: [...task.translations], total: task.total, completed: task.completed,
                 outputAttachmentID: task.outputAttachmentID, noteID: task.noteID,
@@ -370,12 +544,53 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
             const activePane = (pane as any) || zotero.getActiveZoteroPane?.() || zotero.getMainWindow?.()?.ZoteroPane;
             const selected = activePane?.getSelectedItems?.() || [];
             const result = new Map<number, Pick<AttachmentSource, 'id' | 'libraryID' | 'key' | 'title'>>();
-            for (const selectedItem of selected) {
-                const items = selectedItem.isRegularItem?.() ? await zotero.Items.getAsync(selectedItem.getAttachments()) : [selectedItem];
-                for (const item of items) {
-                    if (item && !item.deleted && item.isPDFAttachment?.() && !isGeneratedAttachment(item)) {
-                        result.set(item.id, {id: item.id, libraryID: item.libraryID, key: item.key, title: item.getField('title') || item.attachmentFilename});
+            const parentCache = new Map<number, {parent: any; pdfCount?: number}>();
+            const getParentInfo = async (parentID: number): Promise<{parent: any; pdfCount?: number}> => {
+                const cached = parentCache.get(parentID);
+                if (cached) return cached;
+                const parent = await zotero.Items.getAsync(parentID).catch(() => undefined);
+                let pdfCount: number | undefined;
+                if (parent && !parent.deleted && typeof parent.getAttachments === 'function') {
+                    const ids: number[] = parent.getAttachments() || [];
+                    const children = ids.length ? await zotero.Items.getAsync(ids).catch(() => []) : [];
+                    if (Array.isArray(children)) {
+                        pdfCount = children.filter((c: any) => c && !c.deleted && c.isPDFAttachment?.() && !isGeneratedAttachment(c)).length;
                     }
+                }
+                const entry = {parent, pdfCount};
+                parentCache.set(parentID, entry);
+                return entry;
+            };
+
+            for (const selectedItem of selected) {
+                if (!selectedItem || selectedItem.deleted) continue;
+                if (selectedItem.isRegularItem?.()) {
+                    const ids: number[] = selectedItem.getAttachments?.() || [];
+                    const items = ids.length ? await zotero.Items.getAsync(ids) : [];
+                    const validPdfs = Array.isArray(items)
+                        ? items.filter((item: any) => item && !item.deleted && item.isPDFAttachment?.() && !isGeneratedAttachment(item))
+                        : [];
+                    if (selectedItem.id) {
+                        parentCache.set(selectedItem.id, {parent: selectedItem, pdfCount: validPdfs.length});
+                    }
+                    for (const item of validPdfs) {
+                        result.set(item.id, {
+                            id: item.id,
+                            libraryID: item.libraryID,
+                            key: item.key,
+                            title: resolveAttachmentDisplayTitle(item, selectedItem, validPdfs.length),
+                        });
+                    }
+                } else if (selectedItem.isPDFAttachment?.() && !isGeneratedAttachment(selectedItem)) {
+                    const info = selectedItem.parentID
+                        ? await getParentInfo(selectedItem.parentID)
+                        : {parent: undefined, pdfCount: undefined};
+                    result.set(selectedItem.id, {
+                        id: selectedItem.id,
+                        libraryID: selectedItem.libraryID,
+                        key: selectedItem.key,
+                        title: resolveAttachmentDisplayTitle(selectedItem, info.parent, info.pdfCount),
+                    });
                 }
             }
             return [...result.values()];
@@ -387,11 +602,27 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
             const fileName = item.isPDFAttachment?.()
                 ? normalizePdfFileName(item)
                 : String(item.attachmentFilename || item.getField?.('title') || `attachment-${item.id}`);
+            let parent: any;
+            let siblingPdfCount: number | undefined;
+            if (item.parentID) {
+                parent = await zotero.Items.getAsync(item.parentID).catch(() => undefined);
+                if (parent && !parent.deleted && typeof parent.getAttachments === 'function') {
+                    const ids: number[] = parent.getAttachments() || [];
+                    const children = ids.length ? await zotero.Items.getAsync(ids).catch(() => []) : [];
+                    if (Array.isArray(children)) {
+                        siblingPdfCount = children.filter((c: any) => c && !c.deleted && c.isPDFAttachment?.() && !isGeneratedAttachment(c)).length;
+                    }
+                }
+            }
+            checkAbort(signal);
+            const resolvedTitle = item.isPDFAttachment?.()
+                ? resolveAttachmentDisplayTitle(item, parent, siblingPdfCount)
+                : String(item.getField?.('title') || fileName);
             return {
                 id: item.id,
                 libraryID: item.libraryID,
                 key: item.key,
-                title: item.getField?.('title') || fileName,
+                title: resolvedTitle || fileName,
                 fileName,
                 sourceURI: sourceURI(item),
             };
@@ -445,6 +676,7 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
                     if (typeof imported.addTag === 'function') {
                         imported.addTag(marker, 1);
                         imported.addTag(FLUENTREAD_OUTPUT_TAG, 1);
+                        if (source.key) imported.addTag(`${FLUENTREAD_SOURCE_TAG_PREFIX}${source.key}`, 1);
                         if (typeof imported.saveTx === 'function') await imported.saveTx();
                     }
                     if (signal.aborted) {await imported.eraseTx(); checkAbort(signal);}
@@ -477,6 +709,112 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
                 return note.id;
             });
         },
+        async saveItemNote(itemID: number, html: string, tag = 'fluentread:abstract') {
+            if (!Number.isSafeInteger(itemID) || itemID <= 0) {
+                throw new Error(msg('无效的文献条目', 'Invalid library item'));
+            }
+            const raw = await zotero.Items.getAsync(itemID);
+            if (!raw || raw.deleted) throw new Error(msg('所选文献已删除或不可用', 'The selected item is deleted or unavailable'));
+            const target = raw.isRegularItem?.()
+                ? raw
+                : raw.parentID ? await zotero.Items.getAsync(raw.parentID) : raw;
+            if (!target || target.deleted) throw new Error(msg('所选文献已删除或不可用', 'The selected item is deleted or unavailable'));
+            await writable(target, false);
+            let note: any;
+            if (tag && target.isRegularItem?.() && typeof target.getNotes === 'function') {
+                const noteIDs: number[] = target.getNotes() || [];
+                if (noteIDs.length) {
+                    const existingNotes = await zotero.Items.getAsync(noteIDs);
+                    note = existingNotes.find((candidate: any) => candidate && !candidate.deleted && candidate.hasTag?.(tag));
+                }
+            }
+            if (!note) {
+                note = new zotero.Item('note');
+                note.libraryID = target.libraryID;
+                if (target.isRegularItem?.()) {
+                    note.parentID = target.id;
+                } else {
+                    note.parentID = target.parentID || false;
+                    if (!note.parentID && typeof target.getCollections === 'function') {
+                        note.setCollections(target.getCollections());
+                    }
+                }
+                if (tag && typeof note.addTag === 'function') note.addTag(tag, 1);
+            }
+            const safe = sanitizeNoteHTML(html, environment.DOMParser);
+            const body = /<h1>/iu.test(safe)
+                ? safe.replace(/<(\/?)h([1-3])>/giu, (_, close: string, level: string) => `<${close}h${Number(level) + 1}>`)
+                : safe;
+            const title = String(target.getField?.('title') || msg('文献摘要', 'Item Abstract')).trim();
+            note.setNote(`<div class="zotero-note znv1"><h1>${escapeHTML(title)} · ${escapeHTML(msg('流畅阅读', 'FluentRead'))}</h1>${body}</div>`);
+            await note.saveTx();
+            return note.id;
+        },
+        async findRelatedAttachment(id: number) {
+            const item = await zotero.Items.getAsync(id).catch(() => undefined);
+            if (!item || item.deleted || !item.isPDFAttachment?.()) {
+                return {isGenerated: false};
+            }
+            const generated = isGeneratedAttachment(item);
+            const collectSiblings = async (): Promise<any[]> => {
+                if (item.parentID) {
+                    const parent = await zotero.Items.getAsync(item.parentID).catch(() => undefined);
+                    if (!parent || parent.deleted) return [];
+                    const ids: number[] = parent.getAttachments?.() || [];
+                    return ids.length ? await zotero.Items.getAsync(ids) : [];
+                }
+                if (typeof zotero.Search === 'function' && !generated && item.key) {
+                    const search = new zotero.Search();
+                    search.libraryID = item.libraryID;
+                    search.addCondition('tag', 'is', `${FLUENTREAD_SOURCE_TAG_PREFIX}${item.key}`);
+                    const matchedIDs: number[] = await search.search();
+                    return matchedIDs?.length ? await zotero.Items.getAsync(matchedIDs) : [];
+                }
+                return [];
+            };
+            if (generated) {
+                const sourceKey = extractSourceKeyTag(item);
+                if (sourceKey && typeof zotero.Items?.getByLibraryAndKeyAsync === 'function') {
+                    const direct = await zotero.Items.getByLibraryAndKeyAsync(item.libraryID, sourceKey).catch(() => undefined);
+                    if (direct && !direct.deleted && direct.isPDFAttachment?.()) {
+                        return {isGenerated: true, sourceAttachmentID: direct.id};
+                    }
+                }
+                const siblings = await collectSiblings();
+                const byKey = sourceKey
+                    ? siblings.find(c => c && !c.deleted && c.id !== item.id && c.key === sourceKey && c.isPDFAttachment?.())
+                    : undefined;
+                const fallbackSource = byKey ?? siblings.find(c => c && !c.deleted && c.id !== item.id && c.isPDFAttachment?.() && !isGeneratedAttachment(c));
+                return {isGenerated: true, sourceAttachmentID: fallbackSource?.id};
+            }
+            const siblings = await collectSiblings();
+            const sourceTag = item.key ? `${FLUENTREAD_SOURCE_TAG_PREFIX}${item.key}` : '';
+            const candidates = siblings.filter(c => c && !c.deleted && c.id !== item.id && c.isPDFAttachment?.() && isGeneratedAttachment(c));
+            const exact = sourceTag ? candidates.filter(c => c.hasTag?.(sourceTag)) : [];
+            const chosen = (exact.length ? exact : candidates).sort((a, b) => (b.id ?? 0) - (a.id ?? 0))[0];
+            return {isGenerated: false, outputAttachmentID: chosen?.id};
+        },
+        async getItemSummary(itemID: number) {
+            const raw = await zotero.Items.getAsync(itemID).catch(() => undefined);
+            if (!raw || raw.deleted) return undefined;
+            const target = raw.isRegularItem?.()
+                ? raw
+                : raw.parentID ? await zotero.Items.getAsync(raw.parentID).catch(() => undefined) : undefined;
+            if (!target || target.deleted) return undefined;
+            const title = String(target.getField?.('title') || '').trim();
+            const abstractNote = String(target.getField?.('abstractNote') || '').trim();
+            const rawAttachments: number[] = target.getAttachments?.() || [];
+            const attachmentIDs: number[] = [];
+            if (rawAttachments.length) {
+                const loaded = await zotero.Items.getAsync(rawAttachments);
+                for (const att of loaded) {
+                    if (att && !att.deleted && att.isPDFAttachment?.() && !isGeneratedAttachment(att)) {
+                        attachmentIDs.push(att.id);
+                    }
+                }
+            }
+            return {id: target.id, title, abstractNote, attachmentIDs};
+        },
         async openAttachment(id) {
             const item = await attachment(id);
             await zotero.Reader.open(item.id);
@@ -484,6 +822,16 @@ export function createZoteroHost(environment: NativeEnvironment): ZoteroHost {
         async openSource(id, page) {
             await readableAttachment(id);
             await zotero.Reader.open(id, Number.isSafeInteger(page) && page! > 0 ? {pageIndex: page! - 1} : undefined);
+        },
+        async openPreferences() {
+            if (typeof zotero.Utilities?.Internal?.openPreferences === 'function') {
+                zotero.Utilities.Internal.openPreferences('fluentread-prefpane');
+                return;
+            }
+            const win = zotero.getMainWindow?.();
+            if (typeof win?.openPreferences === 'function') {
+                win.openPreferences('fluentread-prefpane');
+            }
         },
         notify(message) {environment.notify?.(message);},
     };

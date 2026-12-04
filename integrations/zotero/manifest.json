@@ -6,7 +6,10 @@
   "author": "FluentRead contributors",
   "homepage_url": "https://github.com/FluentRead/FluentRead",
   "icons": {
+    "16": "content/icons/16.png",
+    "32": "content/icons/32.png",
     "48": "content/icons/48.png",
+    "64": "content/icons/64.png",
     "128": "content/icons/128.png"
   },
   "applications": {

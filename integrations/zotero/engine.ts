@@ -7,10 +7,20 @@
 import {parseDocumentFile, createDocumentDownload} from '../../src/features/document-translation/services/binary';
 import {configurePdfResources, type PdfRuntimeResources} from '../../src/features/document-translation/services/pdfResources';
 import {createPdfReadingFontLoader} from '../../src/features/document-translation/services/pdfReadingFont';
-import {acquirePdfDocument, rasterizePdfReadingPages, rasterizePdfTranslationPage, releasePdfDocument} from '../../src/features/document-translation/ui/pdfPreview';
+import {
+    acquirePdfDocument,
+    rasterizePdfBlockPatch,
+    rasterizePdfReadingPages,
+    rasterizePdfTranslationPage,
+    releasePdfDocument,
+    renderPdfReadingPages,
+    samplePdfPageBlockColors,
+} from '../../src/features/document-translation/ui/pdfPreview';
 import {getErrorMessage, resolveZoteroLocale, zoteroText} from './compat';
 import type {ZoteroEngine} from './contracts';
-import {memoizeZoteroFontLoader} from './fontCache';
+import {memoizeZoteroFontLoader, zoteroSha256Digest} from './fontCache';
+import {getZoteroServiceDefinition, resolveEffectiveModel} from './serviceCatalog';
+import {normalizePdfPageRange} from './settings';
 import {createZoteroTranslator, type ZoteroTranslationOptions} from './translation';
 
 export interface ZoteroEngineOptions extends ZoteroTranslationOptions {
@@ -69,6 +79,7 @@ export function createZoteroEngine(options: ZoteroEngineOptions = {}): ZoteroEng
         workerUrl: 'chrome://fluentread/content/pdfjs/pdf.worker.min.mjs'});
     const fontLoader = options.pdfFontLoader ?? memoizeZoteroFontLoader(createPdfReadingFontLoader({
         fetch: options.fetch ?? ((...args) => globalThis.fetch(...args)),
+        digest: zoteroSha256Digest,
     }));
     return {
         async parse(source, signal, progress) {
@@ -100,10 +111,35 @@ export function createZoteroEngine(options: ZoteroEngineOptions = {}): ZoteroEng
             return parsed;
         },
         translate(document, settings, signal, initial, segment, progress) {
+            const def = getZoteroServiceDefinition(settings.service);
+            const batchConcurrency = typeof settings.concurrency === 'number'
+                ? settings.concurrency
+                : def.defaultConcurrency;
+            const effectiveModel = resolveEffectiveModel(settings.service, settings.model);
+            const pageRange = normalizePdfPageRange(settings.pageRange);
+            let segmentIds: Set<number> | undefined;
+            if (pageRange && document.binary?.kind === 'pdf' && document.binary.pages.length > 0) {
+                segmentIds = new Set<number>();
+                for (const page of document.binary.pages) {
+                    if (page.pageNumber >= pageRange.start && page.pageNumber <= pageRange.end) {
+                        for (const segIndex of page.segmentIndexes) segmentIds.add(segIndex);
+                    }
+                }
+            }
             return createZoteroTranslator(settings, options).segments(document.segments, {
-                fileName: document.fileName, sourceLanguage: settings.sourceLanguage, targetLanguage: settings.targetLanguage,
-                serviceOverride: settings.service, modelOverride: settings.model, signal, initialTranslations: initial,
-                batchConcurrency: 2, retryBackoff: {maxWaitMs: 60_000, maxDurationMs: 180_000},
+                fileName: document.fileName,
+                pageContext: document.fileName,
+                sourceLanguage: settings.sourceLanguage,
+                targetLanguage: settings.targetLanguage,
+                serviceOverride: settings.service,
+                modelOverride: effectiveModel,
+                enableAIContext: def.isAi && settings.enableDiscourseContext !== false,
+                ...(segmentIds ? {segmentIds} : {}),
+                signal,
+                initialTranslations: initial,
+                batchConcurrency,
+                ...(def.batchLimits ? {batchLimits: def.batchLimits} : {}),
+                retryBackoff: {maxWaitMs: 120_000, maxDurationMs: 360_000},
                 onSegment: value => segment(value.id, value.translation),
                 onProgress: value => progress({phase: t('正在翻译', 'Translating'), ...value}),
                 onRetry: value => progress({phase: t(
@@ -115,11 +151,38 @@ export function createZoteroEngine(options: ZoteroEngineOptions = {}): ZoteroEng
         async export(document, translations, settings, signal, progress) {
             signal.throwIfAborted();
             progress({phase: t('正在生成译文 PDF', 'Generating translated PDF')});
-            const lease = document.binary?.kind === 'pdf' ? acquirePdfDocument(document.binary.bytes) : undefined;
-            void lease?.promise.catch(() => undefined);
+            let lease: ReturnType<typeof acquirePdfDocument> | undefined;
+            const ensureLease = () => {
+                if (!lease && document.binary?.kind === 'pdf') {
+                    lease = acquirePdfDocument(document.binary.bytes);
+                    void lease.promise.catch(() => undefined);
+                }
+            };
+            const blockRasterizer = typeof globalThis.document === 'undefined' ? undefined : rasterizePdfBlockPatch;
+            const pageRange = normalizePdfPageRange(settings.pageRange);
             try {
                 const result = await createDocumentDownload(document, translations, settings.output, {
-                    signal, pdfPageRasterizer: rasterizePdfTranslationPage, pdfReadingRasterizer: rasterizePdfReadingPages,
+                    signal,
+                    pdfVectorLayout: true,
+                    pdfQualityPreset: settings.pdfQualityPreset ?? 'balanced',
+                    ...(pageRange ? {pdfPageRange: pageRange} : {}),
+                    pdfBlockColorSampler: async input => {
+                        ensureLease();
+                        return samplePdfPageBlockColors(input);
+                    },
+                    ...(blockRasterizer ? {pdfBlockRasterizer: blockRasterizer} : {}),
+                    pdfPageRasterizer: async input => {
+                        ensureLease();
+                        return rasterizePdfTranslationPage(input);
+                    },
+                    pdfReadingRenderer: async function* (input) {
+                        ensureLease();
+                        yield* renderPdfReadingPages(input);
+                    },
+                    pdfReadingRasterizer: async function* (input) {
+                        ensureLease();
+                        yield* rasterizePdfReadingPages(input);
+                    },
                     pdfFontLoader: fontLoader,
                     ...(settings.pdfPresentation ? {pdfPresentation: settings.pdfPresentation} : {}),
                     onPdfProgress: value => progress({
@@ -134,6 +197,11 @@ export function createZoteroEngine(options: ZoteroEngineOptions = {}): ZoteroEng
             } finally {lease?.release();}
         },
         selection(text, settings, signal) {return createZoteroTranslator(settings, options).selection(text, signal);},
-        release(document) {if (document.binary?.kind === 'pdf') releasePdfDocument(document.binary.bytes);},
+        release(document) {
+            if (document.binary?.kind === 'pdf') {
+                releasePdfDocument(document.binary.bytes);
+                document.binary.bytes = new Uint8Array(0);
+            }
+        },
     };
 }

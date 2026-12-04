@@ -84,6 +84,17 @@ describe('popup feature visibility', () => {
         const version = elements.find(node => node.props.some(prop => prop.type === 6 && prop.name === 'data-testid' && prop.value?.content === 'popup-version'))!;
         expect(directive(version, 'bind', 'title')).toBeUndefined();
         expect(version.props.some(prop => prop.type === 6 && prop.name === 'title')).toBe(false);
+        const translateAction = elements.find(node => node.tag === 'div'
+            && node.props.some(prop => prop.type === 6 && prop.name === 'class' && prop.value?.content === 'translate-action'))!;
+        const disabledTooltip = elements.find(node => node.tag === 'ElTooltip' && node.children.includes(translateAction))!;
+        const disabledTooltipGuard = directive(disabledTooltip, 'bind', 'disabled')!;
+        expect(runInNewContext(disabledTooltipGuard, {...tooltipReady, config: {on: false}})).toBe(false);
+        for (const blocked of [
+            tooltipReady,
+            {...tooltipReady, config: {on: false}, popupContext: {active: {value: false}}},
+            {...tooltipReady, config: {on: false}, drawerVisible: true},
+            {...tooltipReady, config: {on: false}, donationVisible: true},
+        ]) expect(runInNewContext(disabledTooltipGuard, blocked)).toBe(true);
 
         const displayButton = elements.find(node => node.tag === 'button'
             && node.props.some(prop => prop.type === 6 && prop.name === 'data-testid' && prop.value?.content === 'popup-display-mode'))!;
@@ -100,13 +111,15 @@ describe('popup feature visibility', () => {
         const featureCard = elements.find(node => node.tag === 'button'
             && node.props.some(prop => prop.type === 6 && prop.name === 'class' && prop.value?.content === 'feature-card'))!;
         const featureTitle = directive(featureCard, 'bind', 'title')!;
-        expect(runInNewContext(featureTitle, {config: {on: false}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s})).toBeUndefined();
-        expect(runInNewContext(featureTitle, {config: {on: true}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s})).toBe('A · B');
+        expect(runInNewContext(featureTitle, {config: {on: false}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s, pluginDisabledHint: 'OFF'})).toBe('OFF');
+        expect(runInNewContext(featureTitle, {config: {on: true}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s, pluginDisabledHint: 'OFF'})).toBe('A · B');
 
         const languageSelect = templateElements(source('src/app/popup/PopupLanguageSelect.vue')).find(node => node.tag === 'UiSelect')!;
         const languageTitle = directive(languageSelect, 'bind', 'title')!;
-        expect(runInNewContext(languageTitle, {context: {active: {value: false}}, selectedLabel: 'English'})).toBeUndefined();
-        expect(runInNewContext(languageTitle, {context: {active: {value: true}}, selectedLabel: 'English'})).toBe('English');
+        expect(runInNewContext(languageTitle, {context: {active: {value: false}}, pageExited: false, props: {}, selectedLabel: 'English'})).toBeUndefined();
+        expect(runInNewContext(languageTitle, {context: {active: {value: false}}, pageExited: false, props: {disabledTitle: 'OFF'}, selectedLabel: 'English'})).toBe('OFF');
+        expect(runInNewContext(languageTitle, {context: {active: {value: false}}, pageExited: true, props: {disabledTitle: 'OFF'}, selectedLabel: 'English'})).toBeUndefined();
+        expect(runInNewContext(languageTitle, {context: {active: {value: true}}, pageExited: false, props: {disabledTitle: 'OFF'}, selectedLabel: 'English'})).toBe('English');
     });
     it('keeps information highlight in settings with no Popup entry, drawer or messaging lifecycle', () => {
         const popup = source('src/app/popup/PopupApp.vue');

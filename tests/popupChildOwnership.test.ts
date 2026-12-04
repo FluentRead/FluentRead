@@ -183,6 +183,13 @@ describe('PopupLanguageSelect 实际事件归属', () => {
     fixture.language.value = 'en-US';await settle();expect(control.textContent).toContain('French');source.source = true;source.modelValue = 'auto';await settle();expect(document.querySelector('[data-select-port]')?.textContent).toContain('Detect language')
     await open();expect(document.querySelectorAll('[data-option]')).toHaveLength(options.from.length);expect(document.querySelectorAll('[data-option="auto"]')).toHaveLength(1)
   })
+  it('禁用态按需显示外部提示，页面退出失活后不保留悬停 title', async () => {
+    await mount(selectPath, {modelValue: 'en', disabled: true, disabledTitle: '插件已关闭，请在通用设置中启动插件。'})
+    const control = document.querySelector('[data-select-port]') as HTMLElement
+    expect(control.getAttribute('title')).toBe('插件已关闭，请在通用设置中启动插件。')
+    pageTransition('pagehide', false);await settle()
+    expect(control.hasAttribute('title')).toBe(false)
+  })
   it('开关菜单和选择值不重复翻译完整列表，界面语言变更才重算', async () => {
     await mount(selectPath, {modelValue: 'en'});fixture.label.mockClear();await open();expect(fixture.label).toHaveBeenCalledTimes(options.to.length)
     expect(handles(select())['popper-options']).toBeUndefined();expect(document.querySelector('.popup-language-close')).toBeNull();

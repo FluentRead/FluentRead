@@ -67,12 +67,14 @@ import {encodeImageCanvas} from './imageEncoding';
 import {mangaMaskBoxes, mangaMaskBoxIntersects, createMangaMaskFontResolver, mangaPatchRects, setMangaMaskClamp} from '../mangaPatchResult';
 import {
     checkImageCancellation,
+    configureImageOffscreenBackgroundRuntime,
     cropAreaInOffscreen,
     cropImageWithDimensions,
     loadImage,
     reportProgress,
     throwIfImageOperationAborted,
     translateImageTextsInExtension,
+    type ImageOffscreenBackgroundRuntime,
 } from './offscreenImageIo';
 import {
     boxesIntersect,
@@ -91,8 +93,8 @@ import {
     type OffscreenImageTranslationResult,
 } from './alphaMatteRenderer';
 
-export {cropAreaInOffscreen, translateImageTextsInExtension};
-export type {OffscreenImageTranslationLine, OffscreenImageTranslationResult};
+export {configureImageOffscreenBackgroundRuntime, cropAreaInOffscreen, translateImageTextsInExtension};
+export type {ImageOffscreenBackgroundRuntime, OffscreenImageTranslationLine, OffscreenImageTranslationResult};
 
 interface CandidateEntry {
     index: number;

@@ -29,6 +29,7 @@ export interface ImageParagraphContinuations {
 }
 const height = (line: ImageTextRegion) => line.fontSize ?? line.bbox.y1 - line.bbox.y0;
 const listStart = /^(?:[•●▪‣]|\d+[.)、]\s*|[-–—]\s|[A-Za-z][.)]\s)/u;
+const socialHandle = /^@[A-Za-z0-9_.-]{2,}$/u;
 function union(a: OcrLine['bbox'], b: OcrLine['bbox']): OcrLine['bbox'] {
     return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
 }
@@ -72,15 +73,17 @@ function beyondLineGap(previousEnd: number, nextStart: number, size: number): bo
     return Math.floor(nextStart - previousEnd + roundoff) > Math.floor(size * 0.65 + roundoff);
 }
 function continues(previous: ImageTextRegion, state: Metrics, next: ImageTextRegion,physical:Set<ImageTextRegion>,permitGap?:()=>boolean): Metrics | undefined {
-    if (next.vertical || (next.sourceBoxes&&!physical.has(next)) || listStart.test(next.text))
+    if (next.vertical || (next.sourceBoxes&&!physical.has(next)) || listStart.test(next.text)
+        || socialHandle.test(previous.text.trim()) || socialHandle.test(next.text.trim()))
         return;
     const size = height(next), small = Math.min(state.minHeight, size);
     if (Math.max(state.maxHeight, size) > small * 1.3)
         return;
+    const pairSmall = Math.min(height(previous), size);
     const gap = next.bbox.y0 - previous.bbox.y1;
     // 只连接下一物理行；同一行的控件、明显段间空白和重叠识别不参与合段。
-    if (gap < -small * 0.15 || (beyondLineGap(previous.bbox.y1, next.bbox.y0, small)&&!permitGap?.())
-        || next.bbox.y0 - previous.bbox.y0 < small * 0.7)
+    if (gap < -pairSmall * 0.15 || (beyondLineGap(previous.bbox.y1, next.bbox.y0, pairSmall)&&!permitGap?.())
+        || next.bbox.y0 - previous.bbox.y0 < pairSmall * 0.7)
         return;
     // 同行控件和不连续行先退出，不为无法合段的标签分配对齐统计对象。
     const proposed = extend(state, next, size);
@@ -271,8 +274,8 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
             obstructionIndex?.setIncluded(first, false);
             for (let cursor = index + 1; cursor < lines.length; cursor++) {
                 const next = lines[cursor], previous = members[members.length - 1];
-                // 已按 y0 排序，超过当前段落最远行距后所有后续行都不可能连续。
-                if (beyondLineGap(previous.bbox.y1, next.bbox.y0, state.minHeight)){
+                // 已按 y0 排序，超过当前相邻行最远行距后所有后续行都不可能连续。
+                if (beyondLineGap(previous.bbox.y1, next.bbox.y0, height(previous))){
                     const successor=continuations?.successor(previous);
                     if(!successor||!lineSet!.has(successor)||used.has(successor)||next.bbox.y0>successor.bbox.y0
                         ||!continues(previous,state,successor,physical,()=>true))break;

@@ -6,6 +6,7 @@
  * 原色与余量：接收调用方已验证的前景色与可选细对比描边，并提供局部RGB对比度、合法源字色核验与单行实际高度度量；描边仍在原布局留量之内，这些度量本身不授予新增像素或清字权限。
  * 行缘标点：在既有词界及可证明的字素边界上绑定开闭标点与日文行首禁排字符；长词拆分后重新绑定，保留显式换行和完整正文，不以删字或越框解决孤立标点。
  * 短末行：仅对有界短段落进行五次以内的行宽平衡，使用浏览器词边界与原字素/标点边界的交集，保留字号、行数和完整词；候选须重新通过实际墨迹高度及宽度检查，不扩大清字或绘字范围。
+ * 段落行距：合并横排多行段落提供 `preferredLineHeight` 时，在已适配字号与高度盈余范围内 O(1) 平滑舒展多行行距（上限 1.62 倍字号且不超过源行距），译文更长时自动回退至紧凑 1.18 倍而不压缩字号。
  * 原字尺度与位置：优先使用同帧观察到的逐行墨迹，独立核对原文字的参考宽度与字高；多行要求独立上下排列、相近字高及宽度区间同时吻合，未知断行空格不能人为提高字号。采用实测尺度时也保留墨迹位置，按源边线和垂直中心放置完整译文并夹紧到原绘字框；不改源框、字体族、字重、裁剪或修补范围。透视和混合字号无法一致解释时沿用原路径。
  * 倾斜译文：源方向须与原文字尺度分别核对；真实回退字形和描边旋转后仍须完整位于原框内，同行数参考源行距，只作最小整体平移。既有透明避让计划或缺失指标保持原布局，不新增清字权限。
  * 完整字形预检：复用绘字的实际字体、对齐、源墨迹锚点及倾角变换，在共享度量预算内检查描边与抗锯齿足迹，并可返回水平排版结果供紧邻的同步绘字直接复用；不绘字、不授权原图修补。
@@ -656,11 +657,36 @@ export function layoutImageTranslationText(
         return best;
     };
 
+    const expandLeading = (layout: ImageTranslationTextLayout): ImageTranslationTextLayout => {
+        const preferred = constraints?.preferredLineHeight;
+        if (preferred === undefined || !Number.isFinite(preferred) || preferred <= 0 || layout.lines.length < 2 || constraints?.accept) {
+            return layout;
+        }
+        const target = Math.min(layout.fontSize * 1.62, preferred);
+        if (target <= layout.lineHeight) return layout;
+        const usedHeight = layout.ink?.height ?? layout.lines.length * layout.lineHeight;
+        const slack = height - usedHeight;
+        if (slack <= 0) return layout;
+        const gaps = layout.lines.length - 1;
+        const extra = Math.min(target - layout.lineHeight, slack / gaps);
+        const nextLineHeight = layout.lineHeight + extra;
+        return layout.ink
+            ? {
+                ...layout,
+                lineHeight: nextLineHeight,
+                ink: {
+                    height: layout.ink.height + extra * gaps,
+                    baselines: layout.ink.baselines.map((baseline, index) => baseline + index * extra),
+                },
+            }
+            : {...layout, lineHeight: nextLineHeight};
+    };
+
     // 有真实墨迹时，外侧不需要额外占一个完整 CSS 行高；行距只用于多行之间。
     let high = Math.min(measureInk?Math.min(Number.MAX_VALUE,height*2):height/lineSpacing, maxFontSize);
     let largest = wrap(high);
     if(measureInk&&!largest.ink){high=Math.min(height/lineSpacing,maxFontSize);largest=wrap(high);}
-    if (fits(largest)) return balance(largest);
+    if (fits(largest)) return expandLeading(balance(largest));
     // 根据完整段落在 1px 字号的宽度推导可容纳下限；极长译文可缩小但始终保留全部文字。
     // 行数来自完整译文，不展开成函数参数，也不为取最大值另建宽度数组。
     let paragraphWidth = 1;
@@ -676,7 +702,7 @@ export function layoutImageTranslationText(
             high = candidate.fontSize;
         }
     }
-    return balance(best);
+    return expandLeading(balance(best));
 }
 
 /** 在原区域内绘制完整译文；使用真实字号适配而非 Canvas maxWidth 横向压扁。 */
@@ -696,9 +722,10 @@ export function drawTranslatedImageText(
     sourceInkBounds?: OcrLine['bbox'],
     orientation?:ImageSourceTypographyGeometry,
     background?:ImageTextBackground,
+    preferredLineHeight?:number,
 ): void {
     renderTranslatedImageText([context,text,left,top,width,height,backgroundColor,maxFontSize,textAlign,
-        prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background]);
+        prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background,preferredLineHeight]);
 }
 
 type ImageTextDrawing=Parameters<typeof drawTranslatedImageText>;
@@ -714,7 +741,7 @@ export function canDrawTranslatedImageText(budget:ImageTextMeasureBudget,...args
 
 function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMeasureBudget):boolean {
     const [context,text,left,top,width,height,backgroundColor,maxFontSize=Infinity,textAlign='center',
-        prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background]=args;
+        prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background,preferredLineHeight]=args;
     const rotated=orientation?.owner.quarterTurn;
     if(rotated&&(text.length>256||/[\r\n]/u.test(text)))return false;
     const charge=(value:string)=>{
@@ -770,7 +797,8 @@ function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMea
         const tilted=plane?layoutImageTranslationText(text,plane.width,plane.height,textWidth,maxFontSize,textInk,constraints):undefined;
         const placement=tilted&&plane!.plan(tilted);
         if(rotated&&(!placement||tilted!.lines.length!==1||tilted!.fontSize<labelMinimum))return false;
-        const layout = placement?tilted!:prepared ?? layoutImageTranslationText(text,width-paddingX*2,height-paddingY*2,textWidth,maxFontSize,textInk);
+        const layout = placement?tilted!:prepared ?? layoutImageTranslationText(text,width-paddingX*2,height-paddingY*2,textWidth,maxFontSize,textInk,
+            preferredLineHeight!==undefined?{preferredLineHeight}:undefined);
         if (layout.lines.length === 0) return false;
         if(!preflight){
             context.beginPath();

@@ -3756,3 +3756,41 @@ it('getImageData 对无需缩放的 data:/blob: 光栅图片走零 Canvas 直通
     unmountImageTranslator();
     expect(retryFailedMangaTranslation()).toBe(0);
 });
+
+it('普通单图翻译完成后支持按住无损对比原图与一键清除缓存重新翻译', async () => {
+    const env = setup();
+    mountImageTranslator();
+    env.dispatch(env.image, 'pointerover', true, {clientX: 40, clientY: 220});
+    vi.advanceTimersByTime(600);
+    env.dispatch(env.button(), 'click');
+    await flush(); env.runFrames(); await flush();
+    expect(client.translate).toHaveBeenCalledOnce();
+    expect((env.bitmap() as HTMLElement).style.visibility).toBe('visible');
+    expect(env.image.style.opacity).toBe('0');
+
+    // 按住原图按钮 >= 180ms 临时露出原图而不销毁译图，松开瞬间恢复译图且不触发点击还原
+    const button = env.button();
+    env.dispatch(button, 'pointerdown', true, {button: 0});
+    vi.advanceTimersByTime(200);
+    expect((env.bitmap() as HTMLElement).style.visibility).toBe('hidden');
+    expect(env.image.style.opacity).not.toBe('0');
+    env.dispatch(button, 'pointerup', true);
+    expect((env.bitmap() as HTMLElement).style.visibility).toBe('visible');
+    expect(env.image.style.opacity).toBe('0');
+    env.dispatch(button, 'click', true);
+    expect((env.bitmap() as HTMLElement).style.visibility).toBe('visible');
+
+    // 点击单图重新翻译按钮清空缓存并重新发起翻译
+    const retranslateBtn = env.roots[0].querySelector<HTMLButtonElement>('.fr-image-retranslate')!;
+    expect(retranslateBtn.hidden).toBe(false);
+    env.dispatch(retranslateBtn, 'click', true);
+    await flush(); env.runFrames(); await flush();
+    expect(client.translate).toHaveBeenCalledTimes(2);
+    expect(env.bitmap()).not.toBeNull();
+
+    // 禁用图片翻译后点击重新翻译安全忽略
+    settings.disableImageTranslator = true;
+    env.dispatch(retranslateBtn, 'click', true);
+    await flush();
+    expect(client.translate).toHaveBeenCalledTimes(2);
+});

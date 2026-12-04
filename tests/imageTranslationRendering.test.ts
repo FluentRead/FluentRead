@@ -887,6 +887,22 @@ describe('完整译文字形使用实际绘制路径预检',()=>{
         const flakyInk = layoutImageTranslationText('one two three four five six', 8, 40, (t, s) => t.length * s, 1,
             () => (++inkCalls <= 4 ? {ascent: 0.7, descent: 0.2} : {ascent: NaN, descent: NaN}));
         expect(flakyInk.lines.join(' ')).toBe('one two three four five six');
+
+        // preferredLineHeight：普通非 ink 展开、ink 基线展开、小于当前行高不缩、无余量不扩与绘制入口透传
+        const airyNoInk = layoutImageTranslationText('第一行文字第二行文字', 80, 120, (t, s) => t.length * s, 16, undefined, {preferredLineHeight: 30});
+        expect(airyNoInk.lines.length).toBeGreaterThanOrEqual(2);
+        expect(airyNoInk.lineHeight).toBeCloseTo(16 * 1.62, 4);
+        const airyInk = layoutImageTranslationText('第一行文字第二行文字', 80, 120, (t, s) => t.length * s, 16,
+            (_t, s) => ({ascent: s * 0.75, descent: s * 0.2}), {preferredLineHeight: 30});
+        expect(airyInk.lineHeight).toBeCloseTo(16 * 1.62, 4);
+        expect(airyInk.ink!.baselines[1] - airyInk.ink!.baselines[0]).toBeCloseTo(16 * 1.62, 4);
+        const smallerPref = layoutImageTranslationText('第一行文字第二行文字', 80, 120, (t, s) => t.length * s, 16, undefined, {preferredLineHeight: 12});
+        expect(smallerPref.lineHeight).toBeCloseTo(16 * 1.18, 4);
+        const tightNoSlack = layoutImageTranslationText('AA\nBB', 200, 118, (t, s) => t.length * s * 0.5, 50, undefined, {preferredLineHeight: 80});
+        expect(tightNoSlack.lineHeight).toBe(59);
+        const drawCtx = measured();
+        drawTranslatedImageText(drawCtx as never, '第一行\n第二行', 0, 0, 200, 120, 'rgb(255,255,255)', 20, 'left', undefined, undefined, undefined, undefined, undefined, undefined, 32);
+        expect(drawCtx.fillText).toHaveBeenCalledTimes(2);
     });
     it('getImageTextBackgroundRgb / Color 合并跨 16 级量化桶边界的近似底色，并处理全透明与远色不合并', () => {
         const w = 60, h = 40;

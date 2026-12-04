@@ -420,9 +420,15 @@
           :translate-outline-titles="translatePdfOutlineTitles"
           :outline-translation-key="pdfOutlineTranslationKey"
           :source-url="documentQueue.find(item => item.id === activeDocumentId)?.sourceUrl"
+          :figure-images="pdfFigureImages"
+          :figure-pending-keys="pdfFigurePendingKeys"
+          :figure-errors="pdfFigureErrors"
+          :can-translate-figures="canTranslatePdfFigures"
           @page-change="pdfPage = $event"
           @material-position-change="queueMaterialPositionCapture"
           @source-edit="openSourceEditor"
+          @translate-figure="handleTranslatePdfFigure"
+          @translate-all-figures="handleTranslateAllPdfFigures"
           :information-highlight="pdfInformationHighlight"
         />
 
@@ -760,6 +766,7 @@
           </label>
         </div>
         <label v-if="parsedDocument" class="document-batch-translation"><input v-model="documentBatchTranslation" type="checkbox" :disabled="queueBusy" /><span><strong>{{ t('document.batchTranslation.label') }}</strong><small>{{ t('document.batchTranslation.hint') }}</small></span></label>
+        <label v-if="!parsedDocument || isPdfDocument" class="document-batch-translation document-figure-translation" data-testid="document-translate-images-toggle"><input v-model="config.documentTranslateImages" type="checkbox" :disabled="queueBusy" /><span><strong>{{ t('document.pdfFigures.settingLabel') }}</strong><small>{{ t('document.pdfFigures.settingHint') }}</small></span></label>
         <div v-if="parsedDocument" class="document-context-choice">
           <label class="document-ai-context-toggle" data-testid="document-ai-context-toggle"><input v-model="documentAIContextPreference" type="checkbox" :disabled="queueBusy || !documentAIContextSupported" /><span><strong>{{ t('document.requestEvidence.contextToggle') }}</strong><small>{{ documentAIContextSupported ? t('document.requestEvidence.contextHint') : t('document.requestEvidence.contextUnavailable') }}</small></span></label>
           <button v-if="documentAIContextOverride !== null" class="document-context-inherit" type="button" :disabled="queueBusy" @click="documentAIContextOverride = null; requestEvidence = null">{{ t('document.requestEvidence.inheritGlobal') }}</button>
@@ -862,6 +869,7 @@
           <SegmentedControl class="download-layout-control" :label="downloadCopy.layoutLabel" :model-value="downloadPdfPresentation" :options="[{value: 'layout', label: downloadCopy.layoutOriginal}, {value: 'readable', label: downloadCopy.layoutReadable}]" :disabled="queueBusy" compact @update:model-value="downloadPdfPresentation = $event as PdfReadingPresentation" />
           <p class="download-layout-hint">{{ downloadPdfPresentation === 'layout' ? downloadCopy.layoutOriginalHint : downloadCopy.layoutReadableHint }}</p>
         </details>
+        <p v-if="isPdfDocument && translatedPdfFigureCount > 0" class="download-figure-badge" data-testid="download-figure-badge">{{ t('document.pdfFigures.downloadIncluded', {count: translatedPdfFigureCount}) }}</p>
       </template>
       <p v-if="hasTranslation && settingsChanged" class="notice warning">设置已更改，本次下载仍是当前保留的译文。</p>
       <p v-if="!preparingDownload && downloadProgress" class="notice" role="status">{{ downloadProgress }}</p>
@@ -967,6 +975,12 @@ import {
   getDocumentFormatTone,
   readTranslatedServiceFromFingerprint,
   createDocumentDownload,
+  createPdfFigureImagePorts,
+  createPdfFigureImageWorkflow,
+  collectPdfFigureImageTargets,
+  type PdfFigureImageTarget,
+  type PdfFigureProgress,
+  type PdfTranslatedFigureImage,
   asArrayBufferBytes,
   createPdfPageRecognizer,
   documentRetryBackoff,
@@ -1006,6 +1020,7 @@ import {
   servicesType,
   subscribeConfig,
   translateDocumentSegments,
+  translatePdfFigureLabels,
   withCustomOpenAIServiceOptions,
   getAvailableServiceModels,
   featureServiceDefinitions,
@@ -1050,7 +1065,7 @@ import {getDocumentGlossaryCopy} from './glossaryCopy';
 const READER_PAGE_SIZE = 80;
 
 type DocumentConfigPatch = Partial<Pick<Config,
-  'from' | 'to' | 'documentService' | 'documentModel' | 'documentCustomModel' | 'documentGlossaryIds' | 'featureModels'
+  'from' | 'to' | 'documentService' | 'documentModel' | 'documentCustomModel' | 'documentGlossaryIds' | 'documentTranslateImages' | 'featureModels'
 >>;
 type DocumentModelMapping = Config['documentModel'];
 const documentFeatureDefinition = featureServiceDefinitions.find((item) => item.id === 'document')!;
@@ -1115,7 +1130,7 @@ const {language, t, translateLegacy} = useUiI18n();
 const downloadCopy = computed(() => getDocumentDownloadCopy(language.value));
 const fileInput = ref<HTMLInputElement | null>(null);
 const documentTasks = useDocumentTasks();
-const {documentQueue, activeDocumentId, activeTask, parsedDocument, translatedSegments,
+const {documentQueue, activeDocumentId, activeTask, parsedDocument, translatedSegments, pdfFigureImages,
   completedCount: taskCompletedCount, hasTranslation: taskHasTranslation, setDocumentTranslationBatch,
   confirmedTranslationIds, taskFingerprint, runState, editRevision, downloadedRevision,
   errorMessage, documentBatchTranslation, bypassCache} = documentTasks;
@@ -1415,6 +1430,8 @@ function selectDocument(item: DocumentQueueItem): void {
   if (!item.document || item.id === activeDocumentId.value) return;
   importWorkflow.cancel();
   recognitionWorkflow.cancel();
+  pdfFigureWorkflow.cancel();
+  clearPdfFigureUiState();
   exportWorkflow.reset();
   if (translating.value) pauseTranslation();
   activateDocument(item);
@@ -1423,6 +1440,8 @@ function selectDocument(item: DocumentQueueItem): void {
 /** 导入控制器只交接当前代次的完整任务，不撤销同一次多文件读取。 */
 function activateDocument(item: DocumentQueueItem, holdOnLanding = false): void {
   if (!item.document || item.id === activeDocumentId.value) return;
+  pdfFigureWorkflow.cancel();
+  clearPdfFigureUiState();
   discardPendingTranslationBatch();
   releaseDocumentPreview(parsedDocument.value);
   recognitionProgress.value = '';
@@ -1646,8 +1665,8 @@ function scheduleHistorySave(): void {
 }
 // 刷新后回到正在阅读的文档：当前标签页记住它在本地历史里的标识，新开的标签页仍从首页开始。
 const SESSION_KEY = 'fluentread.document.open';
-/** PDF 署名识别变化后重解析旧快照，按原文及位置恢复校订。 */
-const PARSED_VERSION = 26;
+/** PDF 版面解析升级（含内嵌光栅插图边界、裁剪文本过滤与表格结构增强）后重解析旧快照，按原文及位置恢复校订。 */
+const PARSED_VERSION = 27;
 function rememberOpenDocument(id: string | undefined | null): void {
   try {
     if (id) globalThis.sessionStorage?.setItem(SESSION_KEY, id);
@@ -1761,6 +1780,30 @@ const recognitionWorkflow = createDocumentRecognitionWorkflow({
   createRecognizer: language => createPdfPageRecognizer(language),
   onProgress: progress => {recognitionProgress.value = progress ? t('document.pdfReading.recognizing', progress) : '';},
 });
+const pdfFigureWorkflow = createPdfFigureImageWorkflow(createPdfFigureImagePorts());
+const pdfFigurePendingKeys = ref<ReadonlySet<string>>(new Set());
+const pdfFigureErrors = ref<Readonly<Record<string, string>>>({});
+const pdfFigureProgress = ref<PdfFigureProgress | null>(null);
+function clearPdfFigureUiState(): void {
+  pdfFigurePendingKeys.value = new Set();
+  pdfFigureErrors.value = {};
+  pdfFigureProgress.value = null;
+}
+function setPdfFigurePending(key: string, pending: boolean): void {
+  const next = new Set(pdfFigurePendingKeys.value);
+  if (pending) next.add(key);
+  else next.delete(key);
+  pdfFigurePendingKeys.value = next;
+}
+function setPdfFigureError(key: string, message?: string): void {
+  if (!message) {
+    if (!(key in pdfFigureErrors.value)) return;
+    const {[key]: _cleared, ...rest} = pdfFigureErrors.value;
+    pdfFigureErrors.value = rest;
+    return;
+  }
+  pdfFigureErrors.value = {...pdfFigureErrors.value, [key]: message};
+}
 const exportWorkflow = createDocumentExportWorkflow({
   createDownload: (document, translations, mode, options) => createDocumentDownload(document, translations, mode, options),
   createArchive: async () => {const {default: JSZip} = await import('jszip');return new JSZip();},
@@ -2012,9 +2055,12 @@ const rowForSegment = (segment: ParsedDocument['segments'][number]) => ({
 });
 const pageRows = <T,>(rows: readonly T[]) => rows.slice((readerPage.value - 1) * READER_PAGE_SIZE, readerPage.value * READER_PAGE_SIZE);
 const previewRows = computed(() => pageRows(activeSegments.value).map(rowForSegment));
-const hasTranslation = computed(() => activeTask.value?.delimitedColumns
+const pdfFigureTargets = computed(() => collectPdfFigureImageTargets(parsedDocument.value));
+const translatedPdfFigureCount = computed(() => Object.values(pdfFigureImages.value).filter(figure => !figure.unchanged).length);
+const canTranslatePdfFigures = computed(() => Boolean(isPdfDocument.value && hydrated.value && config.on && !credentialWarning.value && !queueBusy.value && pdfFigureTargets.value.length > 0));
+const hasTranslation = computed(() => (activeTask.value?.delimitedColumns
   ? countCompletedTranslations(translatedSegments.value, activeSegments.value) > 0
-  : taskHasTranslation.value);
+  : taskHasTranslation.value) || translatedPdfFigureCount.value > 0);
 const completedSegments = computed(() => translating.value ? liveCompletedSegments.value
   : activeTask.value?.delimitedColumns
     ? countCompletedTranslations(translatedSegments.value, activeSegments.value)
@@ -2165,7 +2211,7 @@ const sameAsSource = computed(() => {
   const unchanged = segments.filter(segment => !hasDistinctTranslation(segment.source, translatedSegments.value[segment.id])).length;
   return unchanged >= segments.length * 0.9;
 });
-const statusLabel = computed(() => translating.value ? recognitionProgress.value || (runState.value === 'failed' ? t('document.translationProgress.collectingAfterFailure') : retryWaiting.value ? t('document.translationProgress.waitingRetry') : completedSegments.value === activeSegments.value.length ? t('document.translationProgress.finishing') : '正在翻译') : runState.value === 'paused' ? '已暂停' : runState.value === 'failed' ? '翻译中断' : needsOcr.value ? t('document.pdfReading.scanned') : isPdfDocument.value && !activeSegments.value.length ? t('document.pdfReading.selectableSource') : translationComplete.value ? (sameAsSource.value ? '译文与原文相同，可换目标语言' : '翻译完成') : hasTranslation.value ? '部分完成' : '准备就绪');
+const statusLabel = computed(() => translating.value ? recognitionProgress.value || (pdfFigureProgress.value ? t('document.pdfFigures.progress', pdfFigureProgress.value) : runState.value === 'failed' ? t('document.translationProgress.collectingAfterFailure') : retryWaiting.value ? t('document.translationProgress.waitingRetry') : completedSegments.value === activeSegments.value.length ? t('document.translationProgress.finishing') : '正在翻译') : pdfFigureProgress.value ? t('document.pdfFigures.progress', pdfFigureProgress.value) : runState.value === 'paused' ? '已暂停' : runState.value === 'failed' ? '翻译中断' : needsOcr.value ? t('document.pdfReading.scanned') : isPdfDocument.value && !activeSegments.value.length ? t('document.pdfReading.selectableSource') : translationComplete.value ? (sameAsSource.value ? '译文与原文相同，可换目标语言' : '翻译完成') : hasTranslation.value ? '部分完成' : '准备就绪');
 const hasUnsavedWork = computed(() => translating.value || batchRunning.value || openingFile.value || editRevision.value > downloadedRevision.value
   || documentQueue.value.some(item => item.id !== activeDocumentId.value && item.revision > item.downloaded));
 const isPdfDocument = computed(() => parsedDocument.value?.binary?.kind === 'pdf');
@@ -3067,6 +3113,9 @@ const configEditor = useConfigEditor({
     if (value.from !== previous.from) patch.from = value.from;
     if (value.to !== previous.to) patch.to = value.to;
     if (value.documentService !== previous.documentService) patch.documentService = value.documentService;
+    if (value.documentTranslateImages !== previous.documentTranslateImages) {
+      patch.documentTranslateImages = value.documentTranslateImages;
+    }
     if (JSON.stringify(value.documentGlossaryIds) !== JSON.stringify(previous.documentGlossaryIds)) {
       patch.documentGlossaryIds = value.documentGlossaryIds === null ? null : [...value.documentGlossaryIds];
     }
@@ -3190,6 +3239,8 @@ function resetDocument(): void {
   documentQueue.value.forEach(item => releaseDocumentPreview(item.document));
   exportWorkflow.reset();
   recognitionWorkflow.cancel();
+  pdfFigureWorkflow.cancel();
+  clearPdfFigureUiState();
   clearConfirmation();
   configEditor.invalidateFeedback();
   cancelingDownload.value = false;
@@ -3448,6 +3499,8 @@ function pauseTranslation(): void {
   abortController = null;
   activeGlossaryRetranslation = null;
   recognitionWorkflow.cancel();
+  pdfFigureWorkflow.cancel();
+  clearPdfFigureUiState();
   translating.value = false;
   runState.value = 'paused';
 }
@@ -3455,6 +3508,116 @@ function pauseTranslation(): void {
 function pauseAndChangeService(): void {
   pauseTranslation();
   openDocumentSettings();
+}
+
+function createPdfFigureTextTranslator(
+  document: ParsedDocument,
+  settings: {
+    serviceOverride: string;
+    modelOverride?: string;
+    sourceLanguage: string;
+    targetLanguage: string;
+    batchTranslation: boolean;
+    useCache?: boolean;
+  },
+  glossaryIds: string[] | null,
+  glossaryRevision: string,
+) {
+  return async (texts: readonly string[], signal?: AbortSignal): Promise<readonly string[]> => {
+    if (!texts.length) return [];
+    return translatePdfFigureLabels(texts, {
+      fileName: document.fileName,
+      serviceOverride: settings.serviceOverride,
+      modelOverride: settings.modelOverride,
+      sourceLanguage: settings.sourceLanguage,
+      targetLanguage: settings.targetLanguage,
+      glossaryIds,
+      glossaryRevision,
+      ...(settings.useCache === false ? {useCache: false} : {}),
+      signal,
+    });
+  };
+}
+
+function commitPdfFigureResult(document: ParsedDocument, figure: PdfTranslatedFigureImage): void {
+  if (disposed || parsedDocument.value !== document) return;
+  setPdfFigurePending(figure.key, false);
+  setPdfFigureError(figure.key);
+  pdfFigureImages.value = {...pdfFigureImages.value, [figure.key]: figure};
+  if (!taskFingerprint.value) taskFingerprint.value = currentFingerprint.value;
+  editRevision.value += 1;
+}
+
+async function handleTranslatePdfFigure(target: PdfFigureImageTarget): Promise<void> {
+  const document = parsedDocument.value;
+  if (disposed || !config.on || !hydrated.value || credentialWarning.value || queueBusy.value
+    || !document || document.binary?.kind !== 'pdf' || pdfFigurePendingKeys.value.has(target.key)) return;
+  const glossaryIds = config.documentGlossaryIds === null ? null : [...config.documentGlossaryIds];
+  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
+  const retranslate = Boolean(pdfFigureImages.value[target.key]);
+  const settings = {
+    serviceOverride: effectiveDocumentService.value,
+    ...(bypassCache.value || retranslate ? {useCache: false} : {}),
+    modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
+    sourceLanguage: config.from,
+    targetLanguage: config.to,
+    batchTranslation: documentBatchTranslation.value,
+  };
+  await pdfFigureWorkflow.translateSingle(document, target, {
+    sourceLanguage: settings.sourceLanguage,
+    targetLanguage: settings.targetLanguage,
+    translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
+    isCurrent: () => !disposed && parsedDocument.value === document,
+    onFigureStart: item => {
+      if (disposed || parsedDocument.value !== document) return;
+      setPdfFigurePending(item.key, true);
+      setPdfFigureError(item.key);
+    },
+    onFigureComplete: figure => commitPdfFigureResult(document, figure),
+    onFigureError: (item, error) => {
+      if (disposed || parsedDocument.value !== document) return;
+      setPdfFigurePending(item.key, false);
+      setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
+    },
+  });
+  if (!disposed && parsedDocument.value === document) setPdfFigurePending(target.key, false);
+}
+
+async function handleTranslateAllPdfFigures(): Promise<void> {
+  const document = parsedDocument.value;
+  if (disposed || !canTranslatePdfFigures.value || !document || document.binary?.kind !== 'pdf' || pdfFigurePendingKeys.value.size > 0) return;
+  const glossaryIds = config.documentGlossaryIds === null ? null : [...config.documentGlossaryIds];
+  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
+  const settings = {
+    serviceOverride: effectiveDocumentService.value,
+    ...(bypassCache.value ? {useCache: false} : {}),
+    modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
+    sourceLanguage: config.from,
+    targetLanguage: config.to,
+    batchTranslation: documentBatchTranslation.value,
+  };
+  await pdfFigureWorkflow.translateAll(document, {
+    sourceLanguage: settings.sourceLanguage,
+    targetLanguage: settings.targetLanguage,
+    currentPage: pdfPage.value,
+    existing: pdfFigureImages.value,
+    translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
+    isCurrent: () => !disposed && parsedDocument.value === document,
+    onProgress: value => {
+      if (!disposed && parsedDocument.value === document) pdfFigureProgress.value = value;
+    },
+    onFigureStart: item => {
+      if (disposed || parsedDocument.value !== document) return;
+      setPdfFigurePending(item.key, true);
+      setPdfFigureError(item.key);
+    },
+    onFigureComplete: figure => commitPdfFigureResult(document, figure),
+    onFigureError: (item, error) => {
+      if (disposed || parsedDocument.value !== document) return;
+      setPdfFigurePending(item.key, false);
+      setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
+    },
+  });
 }
 
 async function startTranslation(restart = false, glossaryTask?: GlossaryRetranslation): Promise<void> {
@@ -3473,6 +3636,8 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
       translatedSegments.value = [];
       confirmedTranslationIds.value = [];
       if (activeTask.value) activeTask.value.translatedAt = undefined;
+      pdfFigureImages.value = {};
+      clearPdfFigureUiState();
     }
     settledTranslations.value = [...translatedSegments.value];
     bypassCache.value = true;
@@ -3590,6 +3755,39 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
       },
     });
     flushTranslationBatch();
+    if (!glossaryTask
+      && current.binary?.kind === 'pdf'
+      && config.documentTranslateImages
+      && requestId === translationRequestId
+      && parsedDocument.value === current
+      && !controller.signal.aborted
+      && collectPdfFigureImageTargets(current).length > 0) {
+      await pdfFigureWorkflow.translateAll(current, {
+        sourceLanguage: settings.sourceLanguage,
+        targetLanguage: settings.targetLanguage,
+        currentPage: pdfPage.value,
+        existing: pdfFigureImages.value,
+        translateTexts: createPdfFigureTextTranslator(current, settings, glossaryIds, glossaryRevision),
+        signal: controller.signal,
+        isCurrent: () => !disposed && requestId === translationRequestId && parsedDocument.value === current && !controller.signal.aborted,
+        onProgress: value => {
+          if (!disposed && requestId === translationRequestId && parsedDocument.value === current) {
+            pdfFigureProgress.value = value;
+          }
+        },
+        onFigureStart: item => {
+          if (disposed || requestId !== translationRequestId || parsedDocument.value !== current) return;
+          setPdfFigurePending(item.key, true);
+          setPdfFigureError(item.key);
+        },
+        onFigureComplete: figure => commitPdfFigureResult(current, figure),
+        onFigureError: (item, error) => {
+          if (disposed || requestId !== translationRequestId || parsedDocument.value !== current) return;
+          setPdfFigurePending(item.key, false);
+          setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
+        },
+      });
+    }
     if (glossaryTask && !glossaryTask.pending.size && requestId === translationRequestId && parsedDocument.value === current) {
       taskFingerprint.value = glossaryTask.fingerprint;
       glossaryRetranslation.value = null;
@@ -3613,6 +3811,7 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
       retryNotice.value = '';
       retryWaiting.value = 0;
       recognitionProgress.value = '';
+      pdfFigureProgress.value = null;
       if (abortController === controller) abortController = null;
       persistHistory();
     }
@@ -3888,7 +4087,7 @@ function closeDownloadOnBackdrop(event: MouseEvent): void {
 }
 
 // 仅打开时订阅面板尺寸依赖，关闭后不为定位而逐段读取流式更新的译文。
-watch(() => downloadOpen.value ? [downloadMode.value, downloadPdfPresentation.value, pendingDownloadMode.value, preparingDownload.value, downloadProgress.value, downloadError.value, originalDownloadError.value, hasTranslation.value, settingsChanged.value, language.value] : null, () => {void nextTick(positionDownloadPanel);});
+watch(() => downloadOpen.value ? [downloadMode.value, downloadPdfPresentation.value, pendingDownloadMode.value, preparingDownload.value, downloadProgress.value, downloadError.value, originalDownloadError.value, hasTranslation.value, translatedPdfFigureCount.value, settingsChanged.value, language.value] : null, () => {void nextTick(positionDownloadPanel);});
 watch(preparingDownload, busy => {void nextTick(() => {
   if (downloadOpen.value) downloadDialog.value?.querySelector?.<HTMLButtonElement>(busy ? '.download-cancel' : pendingDownloadMode.value ? '.download-confirmation .ghost-button' : '.download-submit')?.focus();
 });});
@@ -4018,6 +4217,7 @@ onUnmounted(() => {
   configEditor.dispose();
   importWorkflow.dispose();
   recognitionWorkflow.dispose();
+  pdfFigureWorkflow.dispose();
   exportWorkflow.dispose();
   resetDocument();
   window.document?.documentElement?.classList?.remove('dark');

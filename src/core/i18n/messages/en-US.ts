@@ -46,6 +46,7 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
@@ -62,6 +63,7 @@ export const enUSMessages = {
     ...inputWritingMessages['en-US'],
     ...translationLoadingStylesMessages['en-US'],
     ...documentLandingMessages['en-US'],
+    ...pdfFigureTranslationMessages['en-US'],
     ...popupSponsorMessages['en-US'],
     ...freePublicProvidersMessages['en-US'],
     ...interfaceSkinRandomMessages['en-US'],

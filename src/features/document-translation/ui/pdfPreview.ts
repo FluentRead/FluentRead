@@ -29,6 +29,7 @@ import {paginatePdfReadingPlan, type PdfReadingRegionDraw} from '../core/pdfText
 import {fitPdfBlockText, pdfOverlayBlocks} from '../core/pdfBlockFit';
 import {readPdfScanGraphics, cropPdfScanRegions, type PdfScanRegionImage} from './pdfScanPreview';
 import type {PdfScanGraphic} from '../core/pdfScanGraphics';
+import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 
 export type {PdfPageRasterizer, PdfRasterPageInput};
 
@@ -584,6 +585,84 @@ export async function renderPdfPageImage(bytes: Uint8Array, pageNumber: number, 
     }
 }
 
+/**
+ * 仅以高分辨率渲染 PDF 单个嵌入插图区域（未旋转内容坐标），供图内文字 OCR 与原位重绘使用。
+ * 通过 PDF.js transform 平移直接裁切目标框，小架构图可放大至 6x（约 430 dpi）而不分配整页大画布。
+ */
+export async function renderPdfFigureImage(input: {
+    bytes: Uint8Array;
+    pageNumber: number;
+    rect: {x: number; y: number; width: number; height: number};
+    signal?: AbortSignal;
+}): Promise<{image: string; width: number; height: number}> {
+    if (typeof globalThis.document === 'undefined' || typeof globalThis.window === 'undefined') {
+        throw new Error('当前环境无法渲染 PDF 插图，请在浏览器扩展中打开');
+    }
+    input.signal?.throwIfAborted();
+    const {bytes, pageNumber, rect, signal} = input;
+    const resource = browserPdfDocument(bytes);
+    resource.users += 1;
+    const controller = new AbortController();
+    const cancelLoad = () => controller.abort(signal!.reason);
+    const unload = () => controller.abort(resource.controller.signal.reason);
+    signal?.addEventListener('abort', cancelLoad, {once: true});
+    resource.controller.signal.addEventListener('abort', unload, {once: true});
+    let page: PDFPageProxy | undefined;
+    let canvas: HTMLCanvasElement | undefined;
+    let failed = false;
+    try {
+        const pdf = await awaitPdfTask(resource.promise, controller.signal);
+        page = await awaitPdfTask(pdf.getPage(pageNumber), controller.signal, latePage => latePage.cleanup());
+        controller.signal.throwIfAborted();
+        const scale = Math.min(
+            6,
+            Math.max(3, 1200 / Math.max(1, rect.width, rect.height)),
+            Math.sqrt(4_000_000 / Math.max(1, rect.width * rect.height)),
+            2400 / Math.max(1, rect.width, rect.height),
+        );
+        const viewport = page.getViewport({scale, rotation: 0});
+        canvas = globalThis.document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(rect.width * scale));
+        canvas.height = Math.max(1, Math.round(rect.height * scale));
+        const context = canvas.getContext('2d', {alpha: false});
+        if (!context) throw new Error('浏览器 Canvas 初始化失败');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        const task = page.render({
+            canvas: null,
+            canvasContext: context,
+            viewport,
+            transform: [1, 0, 0, 1, -rect.x * scale, -rect.y * scale],
+        });
+        const cancel = () => task.cancel();
+        controller.signal.addEventListener('abort', cancel, {once: true});
+        if (controller.signal.aborted) cancel();
+        try {
+            await task.promise;
+            controller.signal.throwIfAborted();
+        } finally {
+            controller.signal.removeEventListener('abort', cancel);
+        }
+        return {image: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height};
+    } catch (error) {
+        failed = true;
+        throw error;
+    } finally {
+        if (canvas) canvas.width = canvas.height = 0;
+        try {
+            page?.cleanup();
+        } catch (error) {
+            releasePdfDocument(bytes, error);
+            if (!failed) throw error;
+        } finally {
+            signal?.removeEventListener('abort', cancelLoad);
+            resource.controller.signal.removeEventListener('abort', unload);
+            resource.users -= 1;
+            if (controller.signal.aborted && resource.users === 0 && browserPdfCache.get(bytes) === resource) releasePdfDocument(bytes);
+        }
+    }
+}
+
 /** 轻量低分辨率取色端口：仅用于扫描页或未剔除矢量文字块，像素预算限制在 40 万以内，避免全分辨率光栅化开销。 */
 export const samplePdfPageBlockColors: PdfBlockColorSampler = async (input) => {
     if (!input.blocks.length) return [];
@@ -627,6 +706,75 @@ export const samplePdfPageBlockColors: PdfBlockColorSampler = async (input) => {
     }
 };
 
+async function decodePdfFigureImagesForPage(
+    figureImages: Readonly<Record<string, PdfTranslatedFigureImage>> | undefined,
+    pageNumber: number,
+    signal?: AbortSignal,
+): Promise<Array<{figure: PdfTranslatedFigureImage; bitmap: HTMLImageElement; url: string}>> {
+    if (!figureImages || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return [];
+    const entries = Object.values(figureImages).filter(fig => fig.pageNumber === pageNumber && !fig.unchanged && fig.bytes.length > 0);
+    const decoded: Array<{figure: PdfTranslatedFigureImage; bitmap: HTMLImageElement; url: string}> = [];
+    for (const figure of entries) {
+        signal?.throwIfAborted();
+        const bytes = figure.bytes.byteOffset || figure.bytes.byteLength !== figure.bytes.buffer.byteLength
+            ? figure.bytes.slice()
+            : figure.bytes;
+        const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], {type: figure.format === 'jpeg' ? 'image/jpeg' : 'image/png'}));
+        try {
+            const bitmap = await new Promise<HTMLImageElement>((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error('无法解码翻译插图'));
+                img.src = url;
+            });
+            decoded.push({figure, bitmap, url});
+        } catch {
+            URL.revokeObjectURL(url);
+        }
+    }
+    return decoded;
+}
+
+async function overlayPdfFiguresOnSourceCanvas(
+    sourceCanvas: HTMLCanvasElement,
+    input: Pick<PdfRasterPageInput, 'pdfFigureImages' | 'pageNumber' | 'width' | 'height' | 'rotation' | 'signal'>,
+): Promise<void> {
+    const decodedFigures = await decodePdfFigureImagesForPage(input.pdfFigureImages, input.pageNumber, input.signal);
+    try {
+        if (!decodedFigures.length) return;
+        const context = sourceCanvas.getContext('2d', {alpha: false});
+        if (!context) return;
+        const rotation = input.rotation ?? 0;
+        const quarterTurn = rotation === 90 || rotation === 270;
+        const virtualWidth = quarterTurn ? sourceCanvas.height : sourceCanvas.width;
+        const virtualHeight = quarterTurn ? sourceCanvas.width : sourceCanvas.height;
+        const scaleX = virtualWidth / (quarterTurn ? input.height : input.width);
+        const scaleY = virtualHeight / (quarterTurn ? input.width : input.height);
+        context.save();
+        try {
+            if (rotation === 90) context.transform(0, 1, -1, 0, sourceCanvas.width, 0);
+            else if (rotation === 180) context.transform(-1, 0, 0, -1, sourceCanvas.width, sourceCanvas.height);
+            else if (rotation === 270) context.transform(0, -1, 1, 0, 0, sourceCanvas.height);
+            for (const {figure, bitmap} of decodedFigures) {
+                context.drawImage(
+                    bitmap,
+                    figure.rect.x * scaleX,
+                    figure.rect.y * scaleY,
+                    figure.rect.width * scaleX,
+                    figure.rect.height * scaleY,
+                );
+            }
+        } finally {
+            context.restore();
+        }
+    } finally {
+        for (const item of decodedFigures) {
+            item.bitmap.src = '';
+            URL.revokeObjectURL(item.url);
+        }
+    }
+}
+
 export async function rasterizePdfTranslationPage(input: PdfRasterPageInput): Promise<Uint8Array | PdfRasterPageResult> {
     if (typeof globalThis.document === 'undefined') {
         throw new Error('当前环境无法生成 PDF 译文页面，请在浏览器扩展中下载');
@@ -638,6 +786,7 @@ export async function rasterizePdfTranslationPage(input: PdfRasterPageInput): Pr
         maxPixels: 5_500_000,
         willReadFrequently: true,
     });
+    await overlayPdfFiguresOnSourceCanvas(sourceCanvas, input);
     const steps = paintPdfTranslationSteps(sourceCanvas, input);
     try {
         input.signal?.throwIfAborted();
@@ -684,6 +833,7 @@ export const rasterizePdfReadingPages: PdfReadingRasterizer = async function* (i
             // 外部自定义 renderer 也可能因缺字进入内建回退；回退自身必须持有并释放源文档，不能依赖组合根的默认租约。
             sourceLease = acquirePdfDocument(input.sourceBytes);
             source = await renderPdfSourceCanvas(input.sourceBytes, input.pageNumber, input.width, input.signal);
+            await overlayPdfFiguresOnSourceCanvas(source, input);
         }
         for (const [pageIndex, page] of pages.entries()) {
             input.signal?.throwIfAborted();

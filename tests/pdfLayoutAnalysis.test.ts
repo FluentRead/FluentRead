@@ -1140,8 +1140,8 @@ describe('PDF baseline and structural reading analysis', () => {
             {kind: 'image', x: 108, y: 250, width: 396, height: 70},
         ]);
         const left = result.preservedRegions.find(region => region.kind === 'figure' && region.x === 100)!;
-        expect(left).toMatchObject({y: 62, height: 122}); expect(left.source).toBe('Diagram title');
-        expect(result.blocks.find(block => block.source === 'Diagram title')?.kind).toBe('figure-label');
+        expect(left).toMatchObject({y: 62, height: 122, hasRasterImage: true, imageRect: {x: 100, y: 84, width: 100, height: 100}}); expect(left.source).toBe('Diagram title');
+        expect(result.blocks.find(block => block.source === 'Diagram title')).toMatchObject({kind: 'figure-text', preserveSource: false, textAlign: 'center'});
         expect(result.blocks.find(block => block.source === 'Figure 1: caption')?.kind).toBe('caption');
         expect(result.blocks.find(block => block.source === 'Ordinary prose.')?.preserveSource).toBe(false);
         expect(result.blocks.find(block => block.source === 'Full width body continues')?.preserveSource).toBe(false);

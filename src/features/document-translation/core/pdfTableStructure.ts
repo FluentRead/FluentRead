@@ -143,8 +143,8 @@ interface TableRowGroup {
 }
 
 /**
- * 为缺乏显式竖线的三线表（booktabs）推导列间距分隔线：
- * 基于表内多列行的横向投影留白识别稳定列缝，并在遇到跨列单行（如空右列的操作描述行）时分段避让，避免把单个长单元格腰斩。
+ * 为缺乏显式竖线的三线表（booktabs）及含分组竖线的宽子带推导列间距分隔线：
+ * 基于表内密集多列行的横向投影留白识别稳定列缝，并在遇到跨列单行或跨列多级表头时分段避让，避免把跨列单元格腰斩。
  */
 export function inferBooktabsColumnDividers(
     tables: readonly Rectangle[],
@@ -153,93 +153,123 @@ export function inferBooktabsColumnDividers(
 ): Rectangle[] {
     const dividers: Rectangle[] = [];
     for (const region of tables) {
-        // 含任意显式内部竖线（含按行分段绘制的竖边）的表格直接沿用真实竖线，不再重复推导虚拟列缝。
-        const hasInternalVertical = graphics.some(shape => shape.kind === 'path'
-            && shape.width <= 2 && shape.height >= 4
-            && shape.x > region.x + 4 && right(shape) < right(region) - 4
-            && shape.y <= bottom(region) && bottom(shape) >= region.y);
-        if (hasInternalVertical) continue;
-
-        const inside = atoms.filter(atom => {
-            const cx = atom.x + atom.width / 2;
-            return cx >= region.x - 1 && cx <= right(region) + 1
-                && atom.baseline >= region.y && atom.baseline <= bottom(region) + 2;
-        });
-        if (inside.length < 4 || inside.length > 512) continue;
-
-        const tableFont = median(inside.map(atom => atom.layoutFontSize ?? atom.fontSize));
-        const orderedAtoms = [...inside].sort((a, b) => a.baseline - b.baseline || a.x - b.x);
-        const rawRows: PdfLayoutAtom[][] = [];
-        for (const atom of orderedAtoms) {
-            const current = rawRows.at(-1);
-            if (current && Math.abs(atom.baseline - current[0].baseline) <= Math.max(2, tableFont * 0.5)) {
-                current.push(atom);
-            } else {
-                rawRows.push([atom]);
-            }
+        // 聚合共线的按行分段绘制竖线（如 LaTeX 表格的逐行竖边），识别贯穿多行的分组主竖线并切分为独立水平子带。
+        const internalVerticals = graphics
+            .filter(shape => shape.kind === 'path'
+                && shape.width <= 2 && shape.height >= 4
+                && shape.x > region.x + 4 && right(shape) < right(region) - 4
+                && shape.y <= bottom(region) && bottom(shape) >= region.y)
+            .sort((a, b) => a.x - b.x || a.y - b.y);
+        const verticalColumns: Array<{x: number; span: number}> = [];
+        for (const edge of internalVerticals) {
+            const existing = verticalColumns.find(col => Math.abs(col.x - edge.x) <= 1.5);
+            if (existing) existing.span += edge.height;
+            else verticalColumns.push({x: edge.x, span: edge.height});
         }
-        if (rawRows.length < 2) continue;
+        const fullVerticalXs = verticalColumns
+            .filter(col => col.span >= region.height * 0.4)
+            .map(col => col.x)
+            .sort((a, b) => a - b);
+        // 仅含零散短竖边（非分组主竖线）的网格表沿用真实竖线，不再重复推导虚拟列缝。
+        if (internalVerticals.length && !fullVerticalXs.length) continue;
 
-        const rows: TableRowGroup[] = rawRows.map(rowAtoms => {
-            rowAtoms.sort((a, b) => a.x - b.x);
-            const rowFont = median(rowAtoms.map(atom => atom.layoutFontSize ?? atom.fontSize));
-            const mergeGap = Math.max(2.5, rowFont * 0.55);
-            const spans: TableRowSpan[] = [];
-            for (const atom of rowAtoms) {
-                const prev = spans.at(-1);
-                if (prev && atom.x - prev.end <= mergeGap) {
-                    prev.end = Math.max(prev.end, right(atom));
+        const bandEdges = [region.x, ...fullVerticalXs, right(region)];
+        for (let bandIndex = 0; bandIndex < bandEdges.length - 1; bandIndex += 1) {
+            const bandLeft = bandEdges[bandIndex];
+            const bandRight = bandEdges[bandIndex + 1];
+            if (bandRight - bandLeft < 40) continue;
+
+            const inside = atoms.filter(atom => {
+                const cx = atom.x + atom.width / 2;
+                return cx >= bandLeft - 1 && cx <= bandRight + 1
+                    && atom.baseline >= region.y && atom.baseline <= bottom(region) + 2;
+            });
+            if (inside.length < 4 || inside.length > 512) continue;
+
+            const tableFont = median(inside.map(atom => atom.layoutFontSize ?? atom.fontSize));
+            const orderedAtoms = [...inside].sort((a, b) => a.baseline - b.baseline || a.x - b.x);
+            const rawRows: PdfLayoutAtom[][] = [];
+            for (const atom of orderedAtoms) {
+                const current = rawRows.at(-1);
+                if (current && Math.abs(atom.baseline - current[0].baseline) <= Math.max(2, tableFont * 0.5)) {
+                    current.push(atom);
                 } else {
-                    spans.push({start: atom.x, end: right(atom)});
+                    rawRows.push([atom]);
                 }
             }
-            return {
-                top: Math.min(...rowAtoms.map(atom => atom.y)),
-                bottom: Math.max(...rowAtoms.map(bottom)),
-                baseline: median(rowAtoms.map(atom => atom.baseline)),
-                font: rowFont,
-                spans,
-            };
-        });
+            if (rawRows.length < 2) continue;
 
-        const multiColumnRows = rows.filter(row => row.spans.length >= 2);
-        if (multiColumnRows.length < 2) continue;
-
-        // 合并所有多列行的横向占用区间，投影出零穿透的列间留白带。
-        const intervals = multiColumnRows.flatMap(row => row.spans).sort((a, b) => a.start - b.start || a.end - b.end);
-        const occupied: TableRowSpan[] = [];
-        for (const span of intervals) {
-            const prev = occupied.at(-1);
-            if (prev && span.start <= prev.end) {
-                prev.end = Math.max(prev.end, span.end);
-            } else {
-                occupied.push({...span});
-            }
-        }
-
-        const minGutterWidth = Math.max(4, tableFont * 0.55);
-        for (let index = 0; index < occupied.length - 1; index += 1) {
-            const gapStart = occupied[index].end;
-            const gapEnd = occupied[index + 1].start;
-            if (gapEnd - gapStart < minGutterWidth) continue;
-            const gutterX = (gapStart + gapEnd) / 2;
-
-            // 分段生成垂直分隔线：跳过被单跨度行文字横穿的行带，确保不误切跨列单元格。
-            const blockedRows = rows.filter(row => row.spans.some(span => span.start < gutterX - 0.5 && span.end > gutterX + 0.5));
-            if (!blockedRows.length) {
-                dividers.push({x: gutterX, y: region.y, width: 0, height: region.height});
-                continue;
-            }
-            let cursorY = region.y;
-            for (const blocked of blockedRows) {
-                const segEnd = Math.max(cursorY, blocked.top - 1);
-                if (segEnd - cursorY >= tableFont * 0.8) {
-                    dividers.push({x: gutterX, y: cursorY, width: 0, height: segEnd - cursorY});
+            const rows: TableRowGroup[] = rawRows.map(rowAtoms => {
+                rowAtoms.sort((a, b) => a.x - b.x);
+                const rowFont = median(rowAtoms.map(atom => atom.layoutFontSize ?? atom.fontSize));
+                const mergeGap = Math.max(2.5, rowFont * 0.55);
+                const spans: TableRowSpan[] = [];
+                for (const atom of rowAtoms) {
+                    const prev = spans.at(-1);
+                    if (prev && atom.x - prev.end <= mergeGap) {
+                        prev.end = Math.max(prev.end, right(atom));
+                    } else {
+                        spans.push({start: atom.x, end: right(atom)});
+                    }
                 }
-                cursorY = Math.max(cursorY, blocked.bottom + 1);
+                return {
+                    top: Math.min(...rowAtoms.map(atom => atom.y)),
+                    bottom: Math.max(...rowAtoms.map(bottom)),
+                    baseline: median(rowAtoms.map(atom => atom.baseline)),
+                    font: rowFont,
+                    spans,
+                };
+            });
+
+            const multiColumnRows = rows.filter(row => row.spans.length >= 2);
+            if (multiColumnRows.length < 2) continue;
+
+            // 多级表头或居中合并单元格跨度较少但会遮盖下方多列留白；优先从最满列数行提取列缝，再由 blockedRows 自动分段避让跨列行。
+            const maxSpanCount = multiColumnRows.reduce((max, row) => Math.max(max, row.spans.length), 0);
+            const fullRows = maxSpanCount >= 3
+                ? multiColumnRows.filter(row => row.spans.length === maxSpanCount)
+                : multiColumnRows;
+            const denseRows = maxSpanCount >= 3
+                ? multiColumnRows.filter(row => row.spans.length >= 3)
+                : multiColumnRows;
+            const projectionRows = fullRows.length >= 2 ? fullRows : denseRows.length >= 2 ? denseRows : multiColumnRows;
+
+            // 合并稳定多列行的横向占用区间，投影出零穿透的列间留白带。
+            const intervals = projectionRows.flatMap(row => row.spans).sort((a, b) => a.start - b.start || a.end - b.end);
+            const occupied: TableRowSpan[] = [];
+            for (const span of intervals) {
+                const prev = occupied.at(-1);
+                if (prev && span.start <= prev.end) {
+                    prev.end = Math.max(prev.end, span.end);
+                } else {
+                    occupied.push({...span});
+                }
             }
-            if (bottom(region) - cursorY >= tableFont * 0.8) {
-                dividers.push({x: gutterX, y: cursorY, width: 0, height: bottom(region) - cursorY});
+
+            const minGutterWidth = Math.max(4, tableFont * 0.55);
+            for (let index = 0; index < occupied.length - 1; index += 1) {
+                const gapStart = occupied[index].end;
+                const gapEnd = occupied[index + 1].start;
+                if (gapEnd - gapStart < minGutterWidth) continue;
+                const gutterX = (gapStart + gapEnd) / 2;
+
+                // 分段生成垂直分隔线：跳过被单跨度行或跨列分组表头横穿的行带，确保不误切跨列单元格。
+                const blockedRows = rows.filter(row => row.spans.some(span => span.start < gutterX - 0.5 && span.end > gutterX + 0.5));
+                if (!blockedRows.length) {
+                    dividers.push({x: gutterX, y: region.y, width: 0, height: region.height});
+                    continue;
+                }
+                let cursorY = region.y;
+                for (const blocked of blockedRows) {
+                    const segEnd = Math.max(cursorY, blocked.top - 1);
+                    if (segEnd - cursorY >= tableFont * 0.8) {
+                        dividers.push({x: gutterX, y: cursorY, width: 0, height: segEnd - cursorY});
+                    }
+                    cursorY = Math.max(cursorY, blocked.bottom + 1);
+                }
+                if (bottom(region) - cursorY >= tableFont * 0.8) {
+                    dividers.push({x: gutterX, y: cursorY, width: 0, height: bottom(region) - cursorY});
+                }
             }
         }
     }

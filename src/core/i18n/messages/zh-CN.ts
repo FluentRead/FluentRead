@@ -41,6 +41,7 @@ import {toolbarActionChineseMessages} from './toolbarAction';
 import {inputWritingChineseMessages} from './inputWriting';
 import {translationLoadingStylesChineseMessages} from './translationLoadingStyles';
 import {documentLandingChineseMessages} from './documentLanding';
+import {pdfFigureTranslationChineseMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
 import {popupSponsorChineseMessages} from './popupSponsor';
 import {freePublicProvidersChineseMessages} from './freePublicProviders';
@@ -57,6 +58,7 @@ export const zhCNMessages = {
     ...inputWritingChineseMessages,
     ...translationLoadingStylesChineseMessages,
     ...documentLandingChineseMessages,
+    ...pdfFigureTranslationChineseMessages,
     ...interfaceSkinRandomChineseMessages,
     ...popupSponsorChineseMessages,
     ...freePublicProvidersChineseMessages,

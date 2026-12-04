@@ -10,6 +10,7 @@ import {createRequire} from 'node:module';
 import {PDFDocument, StandardFonts, degrees, rgb} from 'pdf-lib';
 import {describe, expect, it, vi} from 'vitest';
 import {analyzePdfPageLayout, type PdfGraphicsShape, type PdfLayoutAtom} from '@/src/features/document-translation/core/pdfLayoutAnalysis';
+import {extractClippedFormTextPositions} from '@/src/features/document-translation/core/pdfLayoutGeometry';
 import {detectRuleTableRegions, inferBooktabsColumnDividers, sideBySideTableDividers} from '@/src/features/document-translation/core/pdfTableStructure';
 import {
     extractVerticalFigureLabels,
@@ -443,5 +444,187 @@ describe('bibliography hanging-indent, non-interleaving, tight fit and clean 1-t
         paintPdfTranslation(canvas, {...parsed.binary.pages[0], sourceBytes: parsed.binary.bytes, translations});
         expect(rotate).toHaveBeenCalled();
         expect(fillText).toHaveBeenCalled();
+    });
+
+    it('preserves Big-O complexity, splits booktabs \\cmidrule & segmented-vertical tables, keeps trailing assignments inline, and excludes clipped Form XObject text', async () => {
+        const pdf = await PDFDocument.create();
+        const font = await pdf.embedFont(StandardFonts.Helvetica);
+        const page = pdf.addPage([612, 792]);
+
+        // 1. Table 1 style booktabs with Big-O complexity rows
+        for (const y of [100, 118, 174]) {
+            page.drawLine({start: {x: 108, y: 792 - y}, end: {x: 504, y: 792 - y}, thickness: 0.7});
+        }
+        page.drawText('Layer Type', {x: 112, y: 792 - 113, size: 9, font});
+        page.drawText('Complexity per Layer', {x: 225, y: 792 - 113, size: 9, font});
+        page.drawText('Sequential Operations', {x: 345, y: 792 - 113, size: 9, font});
+        page.drawText('Self-Attention', {x: 112, y: 792 - 134, size: 9, font});
+        page.drawText('O(n^2 · d)', {x: 245, y: 792 - 134, size: 9, font});
+        page.drawText('O(1)', {x: 375, y: 792 - 134, size: 9, font});
+        page.drawText('Recurrent', {x: 112, y: 792 - 150, size: 9, font});
+        page.drawText('O(n · d^2)', {x: 245, y: 792 - 150, size: 9, font});
+        page.drawText('O(n)', {x: 375, y: 792 - 150, size: 9, font});
+        page.drawText('Convolutional', {x: 112, y: 792 - 166, size: 9, font});
+        page.drawText('O(k · n · d^2)', {x: 245, y: 792 - 166, size: 9, font});
+        page.drawText('O(1)', {x: 375, y: 792 - 166, size: 9, font});
+
+        // 2. Table 2 style multi-level header with partial \cmidrule and metric acronyms
+        page.drawLine({start: {x: 108, y: 792 - 210}, end: {x: 504, y: 792 - 210}, thickness: 0.7});
+        page.drawLine({start: {x: 270, y: 792 - 224}, end: {x: 372, y: 792 - 224}, thickness: 0.5});
+        page.drawLine({start: {x: 388, y: 792 - 224}, end: {x: 500, y: 792 - 224}, thickness: 0.5});
+        page.drawLine({start: {x: 108, y: 792 - 240}, end: {x: 504, y: 792 - 240}, thickness: 0.7});
+        page.drawLine({start: {x: 108, y: 792 - 274}, end: {x: 504, y: 792 - 274}, thickness: 0.7});
+        page.drawText('Model', {x: 112, y: 792 - 236, size: 9, font});
+        page.drawText('BLEU', {x: 308, y: 792 - 221, size: 9, font});
+        page.drawText('Training Cost', {x: 416, y: 792 - 221, size: 9, font});
+        page.drawText('EN-DE', {x: 274, y: 792 - 236, size: 9, font});
+        page.drawText('EN-FR', {x: 332, y: 792 - 236, size: 9, font});
+        page.drawText('EN-DE', {x: 392, y: 792 - 236, size: 9, font});
+        page.drawText('EN-FR', {x: 452, y: 792 - 236, size: 9, font});
+        page.drawText('Transformer (base)', {x: 112, y: 792 - 254, size: 9, font});
+        page.drawText('27.3', {x: 280, y: 792 - 254, size: 9, font});
+        page.drawText('38.1', {x: 338, y: 792 - 254, size: 9, font});
+        page.drawText('3.3e18', {x: 422, y: 792 - 254, size: 9, font});
+        page.drawText('Transformer (big)', {x: 112, y: 792 - 269, size: 9, font});
+        page.drawText('28.4', {x: 280, y: 792 - 269, size: 9, font});
+        page.drawText('41.8', {x: 338, y: 792 - 269, size: 9, font});
+        page.drawText('2.3e19', {x: 396, y: 792 - 269, size: 9, font});
+        page.drawText('2.3e19', {x: 456, y: 792 - 269, size: 9, font});
+
+        // 3. Prose with short trailing assignment (must not become a preserved display equation)
+        page.drawText('We use hidden dimension d_model = 512 and inner feed-forward dimension', {x: 108, y: 792 - 320, size: 10, font});
+        page.drawText('d_ff = 2048.', {x: 108, y: 792 - 332, size: 10, font});
+
+        // 4. Reference with trailing journal volume/pages line
+        page.drawText('[13] Sepp Hochreiter and Jurgen Schmidhuber. Long short-term memory. Neural computation,', {x: 108, y: 792 - 380, size: 9, font});
+        page.drawText('9(8):1735-1780, 1997.', {x: 126, y: 792 - 391, size: 9, font});
+
+        const parsed = await parseBinaryDocument('attention-regression.pdf', await pdf.save());
+        expect(parsed.binary?.kind).toBe('pdf');
+        if (parsed.binary?.kind !== 'pdf') throw new Error('Expected PDF');
+        const sources = parsed.segments.map(seg => seg.source);
+        const blocks = parsed.binary.pages[0].blocks;
+
+        // Table 1: row labels are separate segments and Big-O expressions are preserved
+        expect(sources).toContain('Self-Attention');
+        expect(sources).toContain('Recurrent');
+        expect(sources).toContain('Convolutional');
+        expect(sources.some(s => s.includes('Self-Attention') && s.includes('Recurrent'))).toBe(false);
+        expect(sources.some(s => s.includes('O(n^2'))).toBe(false);
+
+        // Table 2: BLEU / EN-DE / EN-FR metric acronyms preserved; model rows separated
+        expect(sources).not.toContain('BLEU');
+        expect(sources).not.toContain('EN-DE');
+        expect(sources).not.toContain('EN-FR');
+        expect(sources).toContain('Transformer (base)');
+        expect(sources).toContain('Transformer (big)');
+        expect(blocks.some(b => b.kind === 'table' && b.source === 'Training Cost' && b.textAlign === 'center')).toBe(true);
+
+        // Trailing assignment merged with prose, not isolated as preserved formula
+        expect(sources.some(s => s.includes('d_ff = 2048.'))).toBe(true);
+
+        // Bibliography journal tail merged into [13]
+        expect(sources.some(s => s.includes('Hochreiter') && s.includes('9(8):1735-1780, 1997.'))).toBe(true);
+    });
+
+    it('aggregates segmented per-row vertical dividers, preserves subscripted math table headers, and detects clipped Form XObject text', () => {
+        // 1. Segmented vertical rules (Table 3 style) + math variable header row + subscripted single variable
+        const analyzed = analyzePdfPageLayout({
+            width: 612,
+            height: 792,
+            graphics: [
+                {kind: 'path', x: 60, y: 100, width: 440, height: 0.5},
+                {kind: 'path', x: 60, y: 118, width: 440, height: 0.5},
+                {kind: 'path', x: 60, y: 162, width: 440, height: 0.5},
+                // Per-row vertical rule segments at x=120 summing > 40% table height
+                {kind: 'path', x: 120, y: 100, width: 0.5, height: 18},
+                {kind: 'path', x: 120, y: 118, width: 0.5, height: 14},
+                {kind: 'path', x: 120, y: 132, width: 0.5, height: 15},
+                {kind: 'path', x: 120, y: 147, width: 0.5, height: 15},
+                // Narrow band vertical rule near left edge (<40pt band skipped)
+                {kind: 'path', x: 80, y: 100, width: 0.5, height: 62},
+            ],
+            atoms: [
+                // Header row with subscripted d_model and multi-token math variable list
+                {text: 'ID', x: 64, y: 105, width: 10, height: 9, baseline: 113, fontSize: 9, fontFamily: 'sans'},
+                {text: 'N dmodel dff', x: 130, y: 105, width: 80, height: 9, baseline: 113, fontSize: 9, fontFamily: 'sans'},
+                {text: 'd', x: 260, y: 105, width: 6, height: 9, baseline: 113, fontSize: 9, fontFamily: 'sans'},
+                {text: 'ff', x: 266, y: 108, width: 8, height: 6, baseline: 115, fontSize: 6, fontFamily: 'sans'},
+                {text: 'Description', x: 350, y: 105, width: 70, height: 9, baseline: 113, fontSize: 9, fontFamily: 'sans'},
+                // Data rows inside right band (4 columns)
+                {text: 'A', x: 64, y: 122, width: 8, height: 9, baseline: 130, fontSize: 9, fontFamily: 'sans'},
+                {text: '6', x: 140, y: 122, width: 8, height: 9, baseline: 130, fontSize: 9, fontFamily: 'sans'},
+                {text: '2048', x: 256, y: 122, width: 22, height: 9, baseline: 130, fontSize: 9, fontFamily: 'sans'},
+                {text: 'Base model', x: 350, y: 122, width: 65, height: 9, baseline: 130, fontSize: 9, fontFamily: 'sans'},
+                {text: 'B', x: 64, y: 138, width: 8, height: 9, baseline: 146, fontSize: 9, fontFamily: 'sans'},
+                {text: '8', x: 140, y: 138, width: 8, height: 9, baseline: 146, fontSize: 9, fontFamily: 'sans'},
+                {text: '4096', x: 256, y: 138, width: 22, height: 9, baseline: 146, fontSize: 9, fontFamily: 'sans'},
+                {text: 'Large model', x: 350, y: 138, width: 68, height: 9, baseline: 146, fontSize: 9, fontFamily: 'sans'},
+            ],
+        });
+        const tableTexts = analyzed.blocks.filter(b => b.kind === 'table' && !b.preserveSource).map(b => b.source);
+        expect(tableTexts).toContain('Description');
+        expect(tableTexts).toContain('Base model');
+        expect(tableTexts).toContain('Large model');
+        expect(tableTexts).not.toContain('N dmodel dff');
+        expect(tableTexts).not.toContain('dff');
+
+        // 2. extractClippedFormTextPositions catches clipped-out Form XObject ghost text with TypedArray args
+        const OPS = {
+            save: 10,
+            restore: 11,
+            transform: 12,
+            paintFormXObjectBegin: 88,
+            paintFormXObjectEnd: 89,
+            beginText: 31,
+            setLeading: 35,
+            moveText: 40,
+            setLeadingMoveText: 41,
+            setTextMatrix: 42,
+            nextLine: 43,
+            showText: 44,
+            showSpacedText: 45,
+        };
+        const glyph = (text: string) => [...text].map(unicode => ({unicode}));
+        const clipped = extractClippedFormTextPositions(
+            {
+                fnArray: [
+                    OPS.paintFormXObjectBegin,
+                    OPS.transform,
+                    OPS.paintFormXObjectBegin,
+                    OPS.beginText,
+                    OPS.setTextMatrix,
+                    OPS.showText, // inside clip -> kept
+                    OPS.setLeading,
+                    OPS.moveText,
+                    OPS.setLeadingMoveText,
+                    OPS.nextLine,
+                    OPS.showSpacedText, // outside clip vertically -> flagged
+                    OPS.showText, // empty text -> ignored
+                    OPS.paintFormXObjectEnd,
+                    OPS.paintFormXObjectEnd,
+                ],
+                argsArray: [
+                    [new Float32Array([1, 0, 0, 1, 50, 50]), new Float32Array([0, 0, 200, 150])],
+                    [new Float32Array([1, 0, 0, 1, 0, 0])],
+                    [[1, 0, 0, 1, 0, 0], [0, 0, 200, 140]],
+                    [],
+                    [new Float32Array([1, 0, 0, 10, 10, 50])],
+                    [glyph('Visible')],
+                    [12],
+                    [0, 120],
+                    [0, 80],
+                    [],
+                    [glyph('Input-Input Layer5')],
+                    [[{unicode: '   '}]],
+                    [],
+                    [],
+                ],
+            },
+            OPS,
+            {width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792]},
+        );
+        expect(clipped).toHaveLength(1);
+        expect(clipped[0].text).toBe('Input-Input Layer5');
     });
 });

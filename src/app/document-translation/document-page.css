@@ -1395,6 +1395,13 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 .download-layout[open] > summary .fr-ui-icon { transform: rotate(180deg); }
 .download-layout-control { width: 100%; min-width: 0; margin-top: 8px; }
 .download-layout-hint { margin: 8px 0 0; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.65; }
+.download-figure-badge {
+  display: inline-flex; align-items: center; gap: 6px; margin: 12px 0 0; padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--brand) 28%, var(--line));
+  border-radius: var(--fr-radius-sm, 8px);
+  background: color-mix(in srgb, var(--brand-soft) 45%, var(--surface));
+  color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: 1.45;
+}
 .download-submit {
   display: block; width: 100%; min-height: 40px; margin-top: 16px; padding: 10px 14px;
   border: 0; border-radius: var(--fr-radius-sm, 8px); color: #ffffff;

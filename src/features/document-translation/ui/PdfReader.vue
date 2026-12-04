@@ -86,6 +86,10 @@
             </div>
           </template>
         </PdfAnnotations>
+        <button v-if="figureTargets.length && mode !== 'source'" class="pdf-figure-toolbar-toggle" type="button" data-testid="pdf-figures-toolbar-toggle" :aria-pressed="translatedFigureCount > 0 ? showTranslatedFigures : undefined" :disabled="translatedFigureCount === 0 && !canTranslateFigures" :title="translatedFigureCount > 0 ? t(showTranslatedFigures ? 'document.pdfFigures.toolbarShowOriginal' : 'document.pdfFigures.toolbarShowTranslated') : t('document.pdfFigures.toolbarTranslateAll', {total: figureTargets.length})" @click="handleToolbarFiguresAction">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" stroke="currentColor" stroke-width="1.4"/><circle cx="7" cy="8" r="1.4" fill="currentColor"/><path d="M3.5 14l4.2-4.2 3.1 3.1 2.2-2.2 3.5 3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>{{ translatedFigureCount > 0 ? t('document.pdfFigures.toolbarToggle', {translated: translatedFigureCount, total: figureTargets.length}) : t('document.pdfFigures.toolbarTranslateAll', {total: figureTargets.length}) }}</span>
+        </button>
         <button v-if="informationHighlight" class="pdf-information-highlight" type="button" :aria-pressed="informationState.enabled" :disabled="!informationHighlight.available" :title="informationState.enabled ? `${t(`informationHighlight.phase.${informationState.phase}`)} · ${t('informationHighlight.progress', {paragraphs: informationState.processedParagraphs, spans: informationState.highlightedSpans})}` : t('informationHighlight.title')" @click="informationController?.setEnabled(!informationState.enabled)">{{ t('informationHighlight.title') }}</button>
         <span v-if="informationState.enabled && informationState.phase === 'error'" class="pdf-information-status" role="status">{{ t('informationHighlight.phase.error') }} <button type="button" @click="informationController?.retry()">{{ t('informationHighlight.retry') }}</button></span>
       </div>
@@ -134,8 +138,22 @@
             <figure v-if="mode !== 'source' || readable" class="pdf-page-column" :class="{translated: mode !== 'source'}" :aria-label="t(mode === 'source' ? 'document.pdfReading.original' : 'document.pdfReading.translated')">
               <article v-if="presentation === 'readable'" :ref="element => setReadingHost(layout.page.pageNumber, element)" class="pdf-reading-sheet" :class="{'pdf-reflow-split': reflowSplitActive}" :data-page-number="layout.page.pageNumber" :data-pdf-reading-page="layout.page.pageNumber" :style="{'--pdf-reading-font-size': `${readingFontSize}px`}">
                 <template v-for="entry in readingPlans.get(layout.page.pageNumber)?.entries" :key="entry.id">
-                  <figure v-if="entry.kind === 'region'" class="pdf-reading-region" :data-pdf-region-id="entry.id" :data-pdf-region-kind="entry.role" :data-pdf-source-rect="JSON.stringify(entry.sourceRect)">
-                    <div :ref="element => setRegionHost(layout.page.pageNumber, entry.id, element)" class="pdf-region-canvas" :style="{width: `${entry.sourceRect.width * (entry.role === 'figure' ? 2 : 1.5) * readingFontSize / 16}px`, aspectRatio: `${entry.sourceRect.width} / ${entry.sourceRect.height}`}" :aria-label="t('document.pdfReading.preservedRegion')" />
+                  <figure v-if="entry.kind === 'region'" class="pdf-reading-region" :class="{'has-figure-controls': Boolean(regionFigureTarget(layout.page.pageNumber, entry))}" :data-pdf-region-id="entry.id" :data-pdf-region-kind="entry.role" :data-pdf-source-rect="JSON.stringify(entry.sourceRect)">
+                    <div class="pdf-region-stage">
+                      <div :ref="element => setRegionHost(layout.page.pageNumber, entry.id, element)" class="pdf-region-canvas" :style="{width: `${entry.sourceRect.width * (entry.role === 'figure' ? 2 : 1.5) * readingFontSize / 16}px`, aspectRatio: `${entry.sourceRect.width} / ${entry.sourceRect.height}`}" :aria-label="t('document.pdfReading.preservedRegion')" />
+                      <template v-for="target in regionFigureTargets(layout.page.pageNumber, entry)" :key="target.key">
+                        <img v-if="mode !== 'source' && isFigureShowingTranslation(target.key) && figureUrl(target.key)" class="pdf-reading-figure-overlay" :src="figureUrl(target.key)" :style="readingFigureSubRectStyle(entry.sourceRect, target.rect)" alt="" draggable="false" @dblclick.stop="openFigureLightbox(target)" />
+                        <div v-if="mode !== 'source'" class="pdf-figure-controls pdf-reading-figure-controls" :class="{visible: isFigurePending(target.key) || Boolean(figureErrors[target.key])}" data-fluentread-pdf-decoration>
+                          <span v-if="isFigurePending(target.key)" class="pdf-figure-pill is-pending" role="status"><i class="pdf-figure-spinner" aria-hidden="true" />{{ t('document.pdfFigures.translating') }}</span>
+                          <template v-else>
+                            <span v-if="figureErrors[target.key]" class="pdf-figure-pill is-error" role="alert" :title="figureErrors[target.key]">{{ t('document.pdfFigures.failed') }}</span>
+                            <button v-if="hasTranslatedFigure(target.key)" type="button" class="pdf-figure-btn" @click.stop="toggleFigureOriginal(target.key)">{{ isFigureShowingTranslation(target.key) ? t('document.pdfFigures.showOriginal') : t('document.pdfFigures.showTranslated') }}</button>
+                            <button v-if="canTranslateFigures" type="button" class="pdf-figure-btn" @click.stop="emit('translate-figure', target)">{{ figureErrors[target.key] ? t('document.pdfFigures.retry') : hasTranslatedFigure(target.key) ? t('document.pdfFigures.retranslate') : t('document.pdfFigures.translate') }}</button>
+                            <button type="button" class="pdf-figure-btn" @click.stop="openFigureLightbox(target)">{{ t('document.pdfFigures.inspect') }}</button>
+                          </template>
+                        </div>
+                      </template>
+                    </div>
                   </figure>
                   <p v-else class="pdf-reading-paragraph" :class="paragraphClasses(entry)" :style="paragraphAnnotationStyle(entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore><span v-if="mode === 'bilingual' && entry.translated" class="pdf-reflow-source" dir="auto">{{ entry.source }}</span><span class="pdf-reflow-target" dir="auto">{{ entry.text }}<span v-if="mode !== 'source' && translating && !entry.translated && isPending(entry.segmentIndex)" class="pdf-translation-spinner inline" :class="{animated}" :data-loading-style="loadingStyle" data-fluentread-pdf-decoration aria-hidden="true"><i class="pdf-spinner-glyph" /></span><button v-if="continuationBySegment.has(entry.segmentIndex)" type="button" class="pdf-cross-page-context" data-fluentread-pdf-decoration :aria-label="t('document.pdfReading.crossPageContext')" :title="t('document.pdfReading.crossPageContext')" @click="openFullPassage(layout.page.pageNumber, entry.segmentIndex)"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="m6 4-3 3 3 3M3 7h9a4 4 0 0 1 0 8H9m2-3-3 3 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button></span></p>
                 </template>
@@ -145,6 +163,18 @@
                   <div :ref="element => setPageHost(layout.page.pageNumber, 'translated', element)" class="pdf-canvas-host" />
                   <div class="pdf-translation-layer" data-fluentread-pdf-translation :data-pdf-reading-page="layout.page.pageNumber" :style="layerStyle(layout.page)" @pointerleave="highlight = undefined">
                     <i v-if="searchHighlight?.pageNumber === layout.page.pageNumber" class="pdf-source-highlight search" :style="searchHighlight.style" data-fluentread-pdf-decoration aria-hidden="true" />
+                    <div v-for="target in figureTargetsByPage.get(layout.page.pageNumber)" :key="target.key" class="pdf-figure-overlay" :class="{'is-translated': isFigureShowingTranslation(target.key), 'is-pending': isFigurePending(target.key)}" :data-pdf-figure-key="target.key" :style="{left: px(target.rect.x), top: px(target.rect.y), width: px(target.rect.width), height: px(target.rect.height)}" @pointerenter="showFigureHighlight(layout, target)" @dblclick.stop="openFigureLightbox(target)">
+                      <img v-if="isFigureShowingTranslation(target.key) && figureUrl(target.key)" class="pdf-figure-image-img" :src="figureUrl(target.key)" alt="" draggable="false" />
+                      <div class="pdf-figure-controls" :class="{visible: isFigurePending(target.key) || Boolean(figureErrors[target.key])}" data-fluentread-pdf-decoration @pointerdown.stop>
+                        <span v-if="isFigurePending(target.key)" class="pdf-figure-pill is-pending" role="status"><i class="pdf-figure-spinner" aria-hidden="true" />{{ t('document.pdfFigures.translating') }}</span>
+                        <template v-else>
+                          <span v-if="figureErrors[target.key]" class="pdf-figure-pill is-error" role="alert" :title="figureErrors[target.key]">{{ t('document.pdfFigures.failed') }}</span>
+                          <button v-if="hasTranslatedFigure(target.key)" type="button" class="pdf-figure-btn" @click.stop="toggleFigureOriginal(target.key)">{{ isFigureShowingTranslation(target.key) ? t('document.pdfFigures.showOriginal') : t('document.pdfFigures.showTranslated') }}</button>
+                          <button v-if="canTranslateFigures" type="button" class="pdf-figure-btn" @click.stop="emit('translate-figure', target)">{{ figureErrors[target.key] ? t('document.pdfFigures.retry') : hasTranslatedFigure(target.key) ? t('document.pdfFigures.retranslate') : t('document.pdfFigures.translate') }}</button>
+                          <button type="button" class="pdf-figure-btn" @click.stop="openFigureLightbox(target)">{{ t('document.pdfFigures.inspect') }}</button>
+                        </template>
+                      </div>
+                    </div>
                     <template v-for="entry in overlayPages.get(layout.page.pageNumber)" :key="entry.id">
                       <div v-if="entry.translated" class="pdf-translation-block" :class="{overflowing: entry.overflow, heading: entry.role === 'heading', 'selection-expanded': expandedSelectionBlocks.has(entry.id)}" :style="entryBoxStyle(entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore @pointerenter="showHighlight(layout, entry)">
                         <i v-for="(rect, index) in entry.eraseStyles" :key="index" class="pdf-translation-erase" :style="rect" aria-hidden="true" />
@@ -175,6 +205,54 @@
         </div>
       </div>
     </dialog>
+    <dialog ref="figureLightboxDialog" class="pdf-figure-lightbox" aria-labelledby="pdf-figure-lightbox-heading" @close="closeFigureLightboxState">
+      <header class="pdf-figure-lightbox-header">
+        <h2 id="pdf-figure-lightbox-heading">{{ t('document.pdfFigures.lightboxTitle') }}<small v-if="lightboxTarget">{{ t('document.pdfReading.pageNumber', {page: lightboxTarget.pageNumber}) }}</small></h2>
+        <div class="pdf-figure-lightbox-actions">
+          <div v-if="lightboxTarget && hasTranslatedFigure(lightboxTarget.key)" class="pdf-figure-lightbox-views" role="group">
+            <button type="button" :class="{selected: lightboxView === 'split'}" :aria-pressed="lightboxView === 'split'" @click="lightboxView = 'split'">{{ t('document.pdfFigures.viewSplit') }}</button>
+            <button type="button" :class="{selected: lightboxView === 'translated'}" :aria-pressed="lightboxView === 'translated'" @click="lightboxView = 'translated'">{{ t('document.pdfFigures.viewTranslated') }}</button>
+            <button type="button" :class="{selected: lightboxView === 'original'}" :aria-pressed="lightboxView === 'original'" @click="lightboxView = 'original'">{{ t('document.pdfFigures.viewOriginal') }}</button>
+          </div>
+          <div class="pdf-figure-lightbox-zoom">
+            <button type="button" :disabled="lightboxZoom <= 0.75" :aria-label="t('document.pdfReading.zoomOut')" @click="lightboxZoom = Math.max(0.75, Math.round((lightboxZoom - 0.25) * 100) / 100)">−</button>
+            <span>{{ Math.round(lightboxZoom * 100) }}%</span>
+            <button type="button" :disabled="lightboxZoom >= 2.5" :aria-label="t('document.pdfReading.zoomIn')" @click="lightboxZoom = Math.min(2.5, Math.round((lightboxZoom + 0.25) * 100) / 100)">+</button>
+          </div>
+          <button v-if="lightboxTarget && canTranslateFigures" type="button" class="pdf-figure-lightbox-retranslate" :disabled="isFigurePending(lightboxTarget.key)" @click="emit('translate-figure', lightboxTarget)">{{ isFigurePending(lightboxTarget.key) ? t('document.pdfFigures.translating') : hasTranslatedFigure(lightboxTarget.key) ? t('document.pdfFigures.retranslate') : t('document.pdfFigures.translate') }}</button>
+          <button type="button" class="pdf-figure-lightbox-close" autofocus :aria-label="t('document.pdfFigures.lightboxClose')" @click="figureLightboxDialog?.close()">×</button>
+        </div>
+      </header>
+      <div v-if="lightboxTarget" class="pdf-figure-lightbox-body">
+        <div class="pdf-figure-lightbox-stage" :class="`view-${lightboxEffectiveView}`">
+          <figure v-if="lightboxEffectiveView === 'split' || lightboxEffectiveView === 'original'" class="pdf-figure-lightbox-pane">
+            <figcaption>{{ t('document.pdfFigures.viewOriginal') }}</figcaption>
+            <div class="pdf-figure-lightbox-canvas">
+              <img v-if="lightboxOriginalUrl" :src="lightboxOriginalUrl" :style="{transform: `scale(${lightboxZoom})`}" alt="" />
+              <span v-else class="pdf-figure-lightbox-loading">{{ t('document.sourceEdit.loading') }}</span>
+            </div>
+          </figure>
+          <figure v-if="lightboxEffectiveView === 'split' || lightboxEffectiveView === 'translated'" class="pdf-figure-lightbox-pane">
+            <figcaption>{{ t('document.pdfFigures.viewTranslated') }}</figcaption>
+            <div class="pdf-figure-lightbox-canvas">
+              <img v-if="figureUrl(lightboxTarget.key)" :src="figureUrl(lightboxTarget.key)" :style="{transform: `scale(${lightboxZoom})`}" alt="" />
+              <span v-else class="pdf-figure-lightbox-loading">{{ t('document.pdfFigures.translating') }}</span>
+            </div>
+          </figure>
+        </div>
+        <aside v-if="lightboxFigure" class="pdf-figure-lightbox-labels">
+          <h3>{{ t('document.pdfFigures.labelsHeading', {count: lightboxTranslatableLines.length}) }}</h3>
+          <p v-if="!lightboxTranslatableLines.length" class="pdf-figure-lightbox-empty">{{ t('document.pdfFigures.labelsEmpty') }}</p>
+          <ul v-else>
+            <li v-for="(line, idx) in lightboxTranslatableLines" :key="idx">
+              <span class="pdf-figure-label-source" dir="auto" data-i18n-ignore>{{ line.sourceText }}</span>
+              <span class="pdf-figure-label-target" dir="auto" data-i18n-ignore>{{ line.translatedText }}</span>
+              <button type="button" class="pdf-figure-label-copy" @click="copyFigureLabel(line.translatedText, idx)">{{ copiedLabelIndex === idx ? t('document.pdfFigures.copied') : t('document.pdfFigures.copyLabel') }}</button>
+            </li>
+          </ul>
+        </aside>
+      </div>
+    </dialog>
   </section>
 </template>
 
@@ -191,7 +269,8 @@ import {matchPdfOutlineCandidate, resolvePdfOutlineTranslation} from '../core/pd
 import type {ParsedDocument, PdfDocumentBlock, PdfDocumentPage} from '@/src/features/document-translation/core/document';
 import {fitPdfBlockText, pdfOverlayBlocks, type PdfBlockFit, type PdfOverlayBlock} from '@/src/features/document-translation/core/pdfBlockFit';
 import {buildPdfReadingPlan, type PdfReadingPlan, type PdfReadingPresentation, type PdfReadingRegionEntry, type PdfReadingTextEntry} from '@/src/features/document-translation/core/pdfReadingPlan';
-import {sampledPdfBlockColors, acquirePdfDocument} from '@/src/features/document-translation/ui/pdfPreview';
+import {sampledPdfBlockColors, acquirePdfDocument, renderPdfFigureImage} from '@/src/features/document-translation/ui/pdfPreview';
+import {collectPdfFigureImageTargets, type PdfFigureImageTarget, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 import {createHypothesisClient, injectHypothesisDocumentScript} from '@/src/features/hypothesis/public';
 import {installPdfHypothesisAdapter} from './pdfHypothesis';
 import {createPdfReaderRenderPort, pdfReaderDisplayRect, pdfReaderPageKey, pdfReaderPageWindow, PdfReaderScheduler, type PdfReaderMode, type PdfReaderPageState} from '@/src/features/document-translation/ui/pdfReader';
@@ -205,8 +284,8 @@ import {installDocumentZoomGestures, type DocumentZoomPoint} from './documentZoo
 import {captureVisiblePdfMaterialLocation, createPdfMaterialNavigation, resolvePdfMaterialSelection, waitPdfMaterialFrame, type PdfMaterialLocation} from './pdfMaterialNavigation';
 
 const annotationControls = ref<{markSelection(range: Range, kind: 'highlight' | 'underline'): boolean}>();
-const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; scoreLocal(text: string, signal: AbortSignal, modelId?: InformationHighlightModelId): Promise<InformationHighlightResult>; available: boolean}}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: ''});
-const emit = defineEmits<{ 'update:presentation': [value: PdfReadingPresentation]; 'update:annotations': [value: PdfAnnotation[]]; 'page-change': [page: number]; 'material-position-change': []; 'source-edit': [segmentIndex?: number] }>();
+const props = withDefaults(defineProps<{document: ParsedDocument; translations?: readonly string[]; annotations?: readonly PdfAnnotation[]; annotationStorageUnavailable?: boolean; mode: PdfReaderMode; sourceUrl?: string; presentation?: PdfReadingPresentation; translating?: boolean; controlsTarget?: HTMLElement | null; outlineTarget?: HTMLElement | null; loadingStyle?: TranslationLoadingStyle; animated?: boolean; translateOutlineTitles?: (titles: readonly string[], signal: AbortSignal) => Promise<readonly string[]>; outlineTranslationKey?: string; informationHighlight?: {preferences: InformationHighlightPreferences; scoreLocal(text: string, signal: AbortSignal, modelId?: InformationHighlightModelId): Promise<InformationHighlightResult>; available: boolean}; figureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>; figurePendingKeys?: ReadonlySet<string>; figureErrors?: Readonly<Record<string, string>>; canTranslateFigures?: boolean}>(), {translations: () => [], annotations: () => [], annotationStorageUnavailable: false, sourceUrl: '', presentation: 'layout', translating: false, controlsTarget: null, outlineTarget: null, loadingStyle: DEFAULT_TRANSLATION_LOADING_STYLE, animated: true, outlineTranslationKey: '', figureImages: () => ({}), figurePendingKeys: () => new Set<string>(), figureErrors: () => ({}), canTranslateFigures: false});
+const emit = defineEmits<{ 'update:presentation': [value: PdfReadingPresentation]; 'update:annotations': [value: PdfAnnotation[]]; 'page-change': [page: number]; 'material-position-change': []; 'source-edit': [segmentIndex?: number]; 'translate-figure': [target: PdfFigureImageTarget]; 'translate-all-figures': [] }>();
 const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 const PRESENTATIONS: PdfReadingPresentation[] = ['layout', 'readable'];
 const PAGE_GUTTER = 12;
@@ -925,6 +1004,167 @@ function showHighlight(layout: PageLayout, entry: OverlayEntry): void {
   if (!hoverHighlight.value || props.mode !== 'bilingual' || layout.page.rotation) {highlight.value = undefined; return;}
   highlight.value = {pageNumber: layout.page.pageNumber, style: highlightStyle(entry.rect)};
 }
+function showFigureHighlight(layout: PageLayout, target: PdfFigureImageTarget): void {
+  if (!hoverHighlight.value || props.mode !== 'bilingual' || layout.page.rotation) {highlight.value = undefined; return;}
+  highlight.value = {pageNumber: layout.page.pageNumber, style: highlightStyle(target.rect)};
+}
+
+/** PDF 内嵌光栅插图叠加、对照切换与高清放大查看器状态。 */
+const figureTargets = computed(() => collectPdfFigureImageTargets(props.document));
+const figureTargetsByPage = computed(() => {
+  const map = new Map<number, PdfFigureImageTarget[]>();
+  for (const target of figureTargets.value) {
+    const list = map.get(target.pageNumber);
+    if (list) list.push(target);
+    else map.set(target.pageNumber, [target]);
+  }
+  return map;
+});
+const showTranslatedFigures = ref(true);
+const originalFigureOverrides = ref<Set<string>>(new Set());
+const figureUrlCache = new Map<string, {bytes: Uint8Array; url: string}>();
+const figureUrlVersion = ref(0);
+
+function syncFigureBlobUrls(): void {
+  const current = props.figureImages ?? {};
+  let changed = false;
+  for (const [key, entry] of [...figureUrlCache.entries()]) {
+    const latest = current[key];
+    if (!latest || latest.unchanged || !latest.bytes.length || latest.bytes !== entry.bytes) {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(entry.url);
+      figureUrlCache.delete(key);
+      changed = true;
+    }
+  }
+  for (const [key, fig] of Object.entries(current)) {
+    if (fig.unchanged || !fig.bytes.length || figureUrlCache.has(key)) continue;
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') continue;
+    const raw = fig.bytes.byteOffset || fig.bytes.byteLength !== fig.bytes.buffer.byteLength ? fig.bytes.slice() : fig.bytes;
+    const url = URL.createObjectURL(new Blob([raw.buffer as ArrayBuffer], {type: fig.format === 'jpeg' ? 'image/jpeg' : 'image/png'}));
+    figureUrlCache.set(key, {bytes: fig.bytes, url});
+    changed = true;
+  }
+  if (changed) figureUrlVersion.value += 1;
+}
+function clearFigureBlobUrls(): void {
+  for (const entry of figureUrlCache.values()) {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(entry.url);
+  }
+  figureUrlCache.clear();
+}
+watch(() => props.figureImages, syncFigureBlobUrls, {immediate: true, deep: false});
+watch(() => props.document, () => {
+  originalFigureOverrides.value = new Set();
+  showTranslatedFigures.value = true;
+  figureLightboxDialog.value?.close();
+});
+
+const translatedFigureCount = computed(() => figureTargets.value.filter(target => hasTranslatedFigure(target.key)).length);
+function hasTranslatedFigure(key: string): boolean {
+  const fig = props.figureImages?.[key];
+  return Boolean(fig && !fig.unchanged && fig.bytes.length > 0);
+}
+function isFigurePending(key: string): boolean {
+  return Boolean(props.figurePendingKeys?.has(key));
+}
+function isFigureShowingTranslation(key: string): boolean {
+  return hasTranslatedFigure(key) && showTranslatedFigures.value && !originalFigureOverrides.value.has(key);
+}
+function figureUrl(key: string): string {
+  void figureUrlVersion.value;
+  return figureUrlCache.get(key)?.url ?? '';
+}
+function toggleFigureOriginal(key: string): void {
+  const next = new Set(originalFigureOverrides.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  originalFigureOverrides.value = next;
+}
+function handleToolbarFiguresAction(): void {
+  if (translatedFigureCount.value > 0) {
+    showTranslatedFigures.value = !showTranslatedFigures.value;
+    if (showTranslatedFigures.value) originalFigureOverrides.value = new Set();
+  } else if (props.canTranslateFigures) {
+    emit('translate-all-figures');
+  }
+}
+function regionFigureTargets(pageNumber: number, entry: PdfReadingRegionEntry): PdfFigureImageTarget[] {
+  if (entry.role !== 'figure') return [];
+  const targets = figureTargetsByPage.value.get(pageNumber);
+  if (!targets?.length) return [];
+  const r = entry.sourceRect;
+  return targets.filter(target => {
+    const ox = Math.min(r.x + r.width, target.rect.x + target.rect.width) - Math.max(r.x, target.rect.x);
+    const oy = Math.min(r.y + r.height, target.rect.y + target.rect.height) - Math.max(r.y, target.rect.y);
+    return ox >= target.rect.width * 0.7 && oy >= target.rect.height * 0.7;
+  });
+}
+function regionFigureTarget(pageNumber: number, entry: PdfReadingRegionEntry): PdfFigureImageTarget | undefined {
+  return regionFigureTargets(pageNumber, entry)[0];
+}
+function readingFigureSubRectStyle(regionRect: {x: number; y: number; width: number; height: number}, figRect: {x: number; y: number; width: number; height: number}): Record<string, string> {
+  const left = Math.max(0, (figRect.x - regionRect.x) / Math.max(1, regionRect.width)) * 100;
+  const top = Math.max(0, (figRect.y - regionRect.y) / Math.max(1, regionRect.height)) * 100;
+  const width = Math.min(100 - left, (figRect.width / Math.max(1, regionRect.width)) * 100);
+  const height = Math.min(100 - top, (figRect.height / Math.max(1, regionRect.height)) * 100);
+  return {left: `${left.toFixed(3)}%`, top: `${top.toFixed(3)}%`, width: `${width.toFixed(3)}%`, height: `${height.toFixed(3)}%`};
+}
+
+const figureLightboxDialog = ref<HTMLDialogElement>();
+const lightboxTarget = ref<PdfFigureImageTarget>();
+const lightboxView = ref<'split' | 'translated' | 'original'>('split');
+const lightboxZoom = ref(1);
+const lightboxOriginalUrl = ref('');
+const copiedLabelIndex = ref<number | null>(null);
+let lightboxAbort: AbortController | undefined;
+let copiedLabelTimer: ReturnType<typeof setTimeout> | undefined;
+
+const lightboxFigure = computed(() => lightboxTarget.value ? props.figureImages?.[lightboxTarget.value.key] : undefined);
+const lightboxTranslatableLines = computed(() => (lightboxFigure.value?.lines ?? []).filter(line => !line.skipped));
+const lightboxEffectiveView = computed<'split' | 'translated' | 'original'>(() => {
+  if (!lightboxTarget.value || !hasTranslatedFigure(lightboxTarget.value.key)) return 'original';
+  return lightboxView.value;
+});
+async function openFigureLightbox(target: PdfFigureImageTarget): Promise<void> {
+  lightboxAbort?.abort();
+  lightboxTarget.value = target;
+  lightboxView.value = hasTranslatedFigure(target.key) ? 'split' : 'original';
+  lightboxZoom.value = 1;
+  lightboxOriginalUrl.value = '';
+  copiedLabelIndex.value = null;
+  await nextTick();
+  if (closed || !lightboxTarget.value) return;
+  figureLightboxDialog.value?.showModal();
+  if (props.document.binary?.kind !== 'pdf') return;
+  const controller = new AbortController();
+  lightboxAbort = controller;
+  try {
+    const cropped = await renderPdfFigureImage({
+      bytes: props.document.binary.bytes,
+      pageNumber: target.pageNumber,
+      rect: target.rect,
+      signal: controller.signal,
+    });
+    if (!closed && lightboxAbort === controller) lightboxOriginalUrl.value = cropped.image;
+  } catch { /* 原图加载取消或失败时保持空态 */ }
+}
+function closeFigureLightboxState(): void {
+  lightboxAbort?.abort();
+  lightboxAbort = undefined;
+  lightboxTarget.value = undefined;
+  lightboxOriginalUrl.value = '';
+  copiedLabelIndex.value = null;
+  clearTimeout(copiedLabelTimer);
+  copiedLabelTimer = undefined;
+}
+async function copyFigureLabel(text: string, index: number): Promise<void> {
+  try {
+    await navigator.clipboard?.writeText(text);
+    copiedLabelIndex.value = index;
+    clearTimeout(copiedLabelTimer);
+    copiedLabelTimer = setTimeout(() => {copiedLabelIndex.value = null;}, 1800);
+  } catch { /* 剪贴板不可用时静默忽略 */ }
+}
 /** 从原页像素取段落的底色与字色；每个段落只读回一次有界局部快照，不保留整页像素。 */
 function sampleBlockColors(): void {
   let next: Map<string, {background: string; foreground: string}> | undefined;
@@ -1626,6 +1866,9 @@ onBeforeUnmount(() => {
   releaseOutlineLease();
   resetOutlineTranslations();
   fullPassageDialog.value?.close();
+  figureLightboxDialog.value?.close();
+  closeFigureLightboxState();
+  clearFigureBlobUrls();
   disposeZoomGestures?.();
   clearTimeout(rasterTimer); rasterTimer = undefined; pendingZoomAnchor = undefined;
   clearTimeout(scrollSettleTimer); scrollSettleTimer = undefined;

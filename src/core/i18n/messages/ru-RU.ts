@@ -45,6 +45,7 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
@@ -61,6 +62,7 @@ export const ruRUMessages = {
     ...inputWritingMessages['ru-RU'],
     ...translationLoadingStylesMessages['ru-RU'],
     ...documentLandingMessages['ru-RU'],
+    ...pdfFigureTranslationMessages['ru-RU'],
     ...popupSponsorMessages['ru-RU'],
     ...freePublicProvidersMessages['ru-RU'],
     ...interfaceSkinRandomMessages['ru-RU'],

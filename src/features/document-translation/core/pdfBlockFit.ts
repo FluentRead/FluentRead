@@ -81,8 +81,19 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
                 ? Math.min(edge, other.x - 1.5) : edge;
         }, Math.min(right(sourceBlock), rightLimit));
         const clippedHeight = Math.max(1, Math.min(sourceBlock.height, bottomLimit - sourceBlock.y));
-        const block = rightInset < right(sourceBlock) || clippedHeight < sourceBlock.height
-            ? {...sourceBlock, width: Math.max(1, rightInset - sourceBlock.x), height: clippedHeight} : sourceBlock;
+        // 居中表格单元格使用单元格内部对称宽度，避免译文以原文左沿为锚向右冲出并撞上右竖线。
+        const centeredTableCell = sourceBlock.kind === 'table' && sourceBlock.textAlign === 'center' && sourceBlock.cellBounds
+            && sourceBlock.cellBounds.width > sourceBlock.width + 4;
+        const block = centeredTableCell
+            ? {
+                ...sourceBlock,
+                x: sourceBlock.cellBounds!.x + 2,
+                width: Math.max(sourceBlock.width, sourceBlock.cellBounds!.width - 4),
+                height: clippedHeight,
+            }
+            : rightInset < right(sourceBlock) || clippedHeight < sourceBlock.height
+                ? {...sourceBlock, width: Math.max(1, rightInset - sourceBlock.x), height: clippedHeight}
+                : sourceBlock;
         let limit = Math.min(contentHeight, bottomLimit);
         // 双栏右栏单行标题/短条目沿用同栏多行段落的右边界，不再被 contentWidth - block.x 误截为 0。
         const sameColumnRight = !boundary && !captionRegion && block.lineCount <= 1 && block.textAlign === 'left'

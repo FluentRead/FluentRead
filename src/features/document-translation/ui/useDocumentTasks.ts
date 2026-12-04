@@ -8,6 +8,7 @@
 import {computed, reactive, ref, toRaw, type WritableComputedRef} from 'vue';
 import type {ParsedDocument} from '../core/document';
 import type {PdfAnnotation} from '../core/pdfAnnotations';
+import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 import type {DocumentRetainedRevision} from '../services/history';
 
 export interface DocumentTranslationUpdate {
@@ -27,6 +28,8 @@ export interface DocumentTaskState {
     batchTranslation: boolean;
     /** 用户确认的重译持续跳过旧缓存，暂停、失败和切换文件时保留当前任务的选择。 */
     bypassCache: boolean;
+    /** 当前 PDF 已翻译的内嵌光栅插图映射（键为 `${pageNumber}:${regionId}`），用于阅读器叠层与导出嵌入。 */
+    pdfFigureImages: Record<string, PdfTranslatedFigureImage>;
 }
 
 export interface DocumentQueueItem extends DocumentTaskState {
@@ -53,6 +56,7 @@ export function createDocumentTaskState(): DocumentTaskState {
     return {
         document: null, translations: [], confirmedTranslationIds: [], fingerprint: '',
         state: 'ready', revision: 0, downloaded: 0, error: '', batchTranslation: true, bypassCache: false,
+        pdfFigureImages: {},
     };
 }
 
@@ -136,6 +140,6 @@ export function useDocumentTasks() {
         confirmedTranslationIds: field('confirmedTranslationIds'), taskFingerprint: field('fingerprint'),
         runState: field('state'), editRevision: field('revision'), downloadedRevision: field('downloaded'),
         errorMessage: field('error'), documentBatchTranslation: field('batchTranslation'),
-        bypassCache: field('bypassCache'),
+        bypassCache: field('bypassCache'), pdfFigureImages: field('pdfFigureImages'),
     };
 }

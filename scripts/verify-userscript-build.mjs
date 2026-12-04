@@ -20,7 +20,7 @@ const artifactPath = path.join(root, '.output/userscript/fluent-read.user.js');
 const source = fs.readFileSync(artifactPath, 'utf8');
 const artifactBytes = Buffer.byteLength(source);
 // 当前油猴脚本精简产物体积上限（保留全部协议、资源、排除项和 VM 断言，按 1 KB 步长递增）。
-const MAX_USERSCRIPT_BYTES = 2_379_100;
+const MAX_USERSCRIPT_BYTES = 2_380_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);
@@ -75,6 +75,7 @@ const assertions = [
   [!source.includes('fluent-read-background-dom-runtime'), 'Firefox background DOM host must be excluded from userscript'],
   [!source.includes('LOCAL_TRANSLATION_TRANSLATE'), 'local translation Offscreen transport must be excluded from userscript'],
   [!source.includes('edge-ai-resource-hub'), 'Edge AI Resource Hub must be excluded from userscript'],
+  [!source.includes('pdf-figure-lightbox'), 'PDF figure translation UI must be excluded from userscript'],
 ];
 
 const failure = assertions.find(([passed]) => !passed);

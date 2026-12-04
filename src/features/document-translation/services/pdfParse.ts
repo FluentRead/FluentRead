@@ -7,6 +7,7 @@
 import {getPdfResources, hasCustomPdfAssetRoot} from './pdfResources';
 import {createPdfBinaryDataFactory, type PdfBinaryDataFactoryConstructor} from './pdfBinaryDataFactory';
 import {analyzePdfPageLayout, extractPdfGraphicsShapes, type PdfGraphicsShape, type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
+import {extractClippedFormTextPositions, type PdfClippedTextOccurrence} from '../core/pdfLayoutGeometry';
 import {extractVerticalFigureLabels} from '../core/pdfFigureText';
 import {
     getDocumentFormatLabel,
@@ -513,6 +514,27 @@ function pdfMathGlyphStyles(items: readonly PdfTextItem[], styles: Record<string
     return result;
 }
 
+/** 剔除位于 Form XObject BBox 之外被 PDF 裁剪掉的不可见文字项，避免污染真实正文与标题。 */
+function filterClippedFormTextAtoms(atoms: PdfLayoutAtom[], clipped: readonly PdfClippedTextOccurrence[]): PdfLayoutAtom[] {
+    if (!clipped.length) return atoms;
+    const remaining = clipped.map(entry => ({
+        compact: entry.text.replace(/\s+/gu, ''),
+        x: entry.x,
+        y: entry.y,
+        used: false,
+    }));
+    return atoms.filter(atom => {
+        const compact = atom.text.replace(/\s+/gu, '');
+        if (!compact) return true;
+        const match = remaining.find(entry => !entry.used && entry.compact === compact
+            && Math.abs(entry.x - atom.x) <= Math.max(4, atom.fontSize * 0.5)
+            && Math.abs(entry.y - atom.baseline) <= Math.max(4, atom.fontSize * 0.5));
+        if (!match) return true;
+        match.used = true;
+        return false;
+    });
+}
+
 /**
  * 把一页的版面块登记为待翻译片段：表格里含词语的单元格作为独立片段翻译，数字、符号单元格与公式、图内文字保留原样；
  * 页眉页脚和作者信息在阅读与导出时都按原文显示，不占用翻译请求。片段追加到传入的列表末尾。
@@ -589,8 +611,10 @@ export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: Abo
                     displayViewport.rotation ? page.getViewport({scale: 1, rotation: 0}) : displayViewport,
                 );
                 const graphics = operators ? extractPdfGraphicsShapes(operators, pdfJs.OPS, viewport) : [];
+                const clippedFormText = operators ? extractClippedFormTextPositions(operators, pdfJs.OPS, viewport) : [];
+                const visibleAtoms = filterClippedFormTextAtoms(atoms, clippedFormText);
                 signal?.throwIfAborted();
-                const {blocks: horizontalBlocks, preservedRegions} = analyzePdfPageLayout({atoms, graphics, width: viewport.width, height: viewport.height});
+                const {blocks: horizontalBlocks, preservedRegions} = analyzePdfPageLayout({atoms: visibleAtoms, graphics, width: viewport.width, height: viewport.height});
                 const verticalFigureBlocks = !('sourceRotation' in orientation && orientation.sourceRotation)
                     ? extractVerticalFigureLabels(
                         items,

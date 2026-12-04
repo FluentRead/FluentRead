@@ -1287,6 +1287,10 @@ export default defineConfig({
                 'src/features/image-translation/services/imageBackgroundRepair.ts',
                 'src/platform/http/freeGuestHeaders.ts',
                 'src/providers/translation/free-extended-web.ts',
+                'src/core/i18n/messages/pdfFigureTranslation.ts',
+                'src/features/document-translation/core/pdfFigureImages.ts',
+                'src/features/document-translation/services/pdfFigureImageTranslate.ts',
+                'src/features/image-translation/services/documentFigureRender.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

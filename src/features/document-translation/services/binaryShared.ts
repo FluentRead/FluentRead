@@ -7,6 +7,7 @@
 import type JSZip from 'jszip';
 import type {PdfReadingPlan, PdfReadingPresentation} from '../core/pdfReadingPlan';
 import type {PdfReadingOutputPage, PdfTextMeasure} from '../core/pdfTextLayout';
+import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 import {
     getDocumentMaxBytes,
     type DocumentFormat,
@@ -86,6 +87,8 @@ export interface PdfRasterPageInput {
     preservedRegions?: PdfDocumentPage['preservedRegions'];
     layoutBoundaries?: PdfDocumentPage['layoutBoundaries'];
     translations: readonly string[];
+    /** 已翻译的 PDF 内嵌光栅插图映射（键为 `${pageNumber}:${regionId}`），用于原位替换译文页与重排图区。 */
+    pdfFigureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>;
     signal?: AbortSignal;
     /** 下载优先直接嵌入 JPEG；预览和自定义渲染器仍可使用 PNG。 */
     imageFormat?: 'png' | 'jpeg';
@@ -166,6 +169,8 @@ export interface CreateDocumentDownloadOptions {
     pdfVectorLayout?: boolean;
     /** 扫描版等需要像素取色的页面使用的轻量低分辨率取色端口。 */
     pdfBlockColorSampler?: PdfBlockColorSampler;
+    /** 已翻译的 PDF 内嵌光栅插图映射（键为 `${pageNumber}:${regionId}`），导出时原位嵌入译文页并补充检索文字层。 */
+    pdfFigureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>;
     signal?: AbortSignal;
     onPdfProgress?: (progress: PdfExportProgress) => void;
     onArchiveProgress?: (percent: number) => void;

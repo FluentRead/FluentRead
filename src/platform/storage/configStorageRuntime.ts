@@ -2,7 +2,7 @@
  * @file src/platform/storage/configStorageRuntime.ts
  *
  * 文件职责：按当前扩展运行上下文装配唯一配置存储端口，使后台持有加密 IndexedDB，其他页面只通过 runtime 代理访问。
- * 主要内容：识别 Chrome/Edge MV3 service worker 与 Firefox MV2 background page，收紧旧 storage 的 content 访问级别，连接会话随机材料与旧 Firefox 内存降级，并为非浏览器测试环境提供明确失败端口。
+ * 主要内容：识别 Chrome/Edge MV3 service worker 与 Firefox/Safari MV2 background page，收紧旧 storage 的 content 访问级别，连接会话随机材料与旧 Firefox/Safari 内存降级，并为非浏览器测试环境提供明确失败端口。
  * 模块边界：本文件是浏览器 composition glue，不实现加密、迁移、授权或消息处理；这些行为分别位于 configEncryption、configRepository、configStorage 与后台 handler。
  */
 
@@ -72,7 +72,8 @@ function createRuntimeConfigStorage(): ConfigStoragePort {
             // 后误删仍可恢复的会话密文。
             sessionStorageApiAvailable = true;
         }
-        const allowMemoryFallback = globalThis.location?.protocol === 'moz-extension:'
+        const allowMemoryFallback = (globalThis.location?.protocol === 'moz-extension:'
+                || globalThis.location?.protocol === 'safari-web-extension:')
             && typeof document !== 'undefined'
             && !sessionStorageApiAvailable;
         return createBackgroundConfigStorage({

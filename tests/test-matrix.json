@@ -1041,7 +1041,8 @@
       "tests/dictionaryScriptInitialization.test.ts",
       "tests/scenarioPresets.test.ts",
       "tests/commandPalette.test.ts",
-      "tests/firefoxAndroidReadiness.test.ts"
+      "tests/firefoxAndroidReadiness.test.ts",
+      "tests/safariReadiness.test.ts"
     ],
     "regression": [
       "tests/discordInlineRunRegression.test.ts",

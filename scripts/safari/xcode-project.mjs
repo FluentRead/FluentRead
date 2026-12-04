@@ -3,6 +3,7 @@
  * @file scripts/safari/xcode-project.mjs
  * 跨平台（Linux/macOS）Safari Web Extension 与 Xcode 工程纯校验和确定性修补工具。
  * 提供清单校验、构建哈希、deployment target、bundle identifier、营销/构建版本号、
+ * App Store 元数据（LSApplicationCategoryType / ITSAppUsesNonExemptEncryption）、高清容器图标同步、
  * Apple PrivacyInfo.xcprivacy 隐私清单注册、macOS/iOS 权限文件（entitlements）审计修补及整工程静态审计。
  * 不调用 xcrun/xcodebuild，不执行真实签名、公证或 App Store 上传。
  */
@@ -18,6 +19,8 @@ const optionalProviderOrigins = Object.values(freeProviderOrigins).flat();
 export const BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9-]*){2,}$/u;
 export const MARKETING_VERSION_PATTERN = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 export const BUILD_NUMBER_PATTERN = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){0,2}$/u;
+export const DEFAULT_MACOS_APP_CATEGORY = 'public.app-category.productivity';
+export const MACOS_APP_CATEGORY_PATTERN = /^public\.app-category\.[a-z0-9-]+$/u;
 export const SAFARI_DEPLOYMENT_MINIMUMS = Object.freeze({
     IPHONEOS_DEPLOYMENT_TARGET: 26,
     MACOSX_DEPLOYMENT_TARGET: 14,
@@ -911,6 +914,193 @@ function parsePlistBooleans(xml) {
     return {entries, allKeys};
 }
 
+function readPlistStringValue(xml, key) {
+    const stripped = xml.replace(/<!--[\s\S]*?-->/gu, '');
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const matches = [...stripped.matchAll(new RegExp(`<key>${escaped}<\\/key>\\s*<string>([^<]*)<\\/string>`, 'gu'))];
+    assert(matches.length <= 1, `Info.plist 包含重复字符串键：${key}`);
+    return matches[0]?.[1]?.trim() ?? null;
+}
+
+function readPlistBooleanValue(xml, key) {
+    const stripped = xml.replace(/<!--[\s\S]*?-->/gu, '');
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const matches = [...stripped.matchAll(new RegExp(`<key>${escaped}<\\/key>\\s*<(true|false)\\s*\\/>`, 'gu'))];
+    assert(matches.length <= 1, `Info.plist 包含重复布尔键：${key}`);
+    return matches[0] ? matches[0][1] === 'true' : null;
+}
+
+function upsertPlistEntry(xml, key, valueXml) {
+    assert(typeof xml === 'string' && /<\/dict>\s*<\/plist>\s*$/u.test(xml), `Info.plist 布局无法安全写入键：${key}`);
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const existingPattern = new RegExp(`<key>${escaped}<\\/key>\\s*(?:<string>[^<]*<\\/string>|<(?:true|false)\\s*\\/>)`, 'gu');
+    const matches = [...xml.matchAll(existingPattern)];
+    assert(matches.length <= 1, `Info.plist 包含重复键：${key}`);
+    const replacement = `<key>${key}</key>\n\t${valueXml}`;
+    if (matches.length === 1) {
+        return xml.replace(existingPattern, replacement);
+    }
+    return xml.replace(/<\/dict>(\s*<\/plist>\s*)$/u, `\t${replacement}\n</dict>$1`);
+}
+
+function resolveAppInfoPlistPaths(template, platform) {
+    return {
+        macos: platform === 'ios' ? null : (platform === 'both' ? 'macOS (App)/Info.plist' : `${template.app}/Info.plist`),
+        ios: template.iosInfo,
+    };
+}
+
+/** 写入并读回验证 App Store 提交必需的 Info.plist 元数据（macOS 分类与出口合规加密声明）。 */
+export async function applySafariAppStoreMetadata(project, platform = 'both', {
+    category = DEFAULT_MACOS_APP_CATEGORY,
+    usesNonExemptEncryption = false,
+} = {}) {
+    assert(['both', 'ios', 'macos'].includes(platform), '未知 Apple 模板平台');
+    assert(typeof category === 'string' && MACOS_APP_CATEGORY_PATTERN.test(category),
+        `无效的 macOS LSApplicationCategoryType：${category}`);
+    assert(typeof usesNonExemptEncryption === 'boolean', 'ITSAppUsesNonExemptEncryption 必须为布尔值');
+    const xcodeproj = await resolveXcodeProjectPath(project);
+    const template = await locateSafariTemplate(xcodeproj, platform);
+    const plistPaths = resolveAppInfoPlistPaths(template, platform);
+    const encryptionXml = usesNonExemptEncryption ? '<true/>' : '<false/>';
+
+    if (plistPaths.macos) {
+        const abs = await templatePath(template.directory, plistPaths.macos);
+        let xml = await readFile(abs, 'utf8');
+        xml = upsertPlistEntry(xml, 'LSApplicationCategoryType', `<string>${category}</string>`);
+        xml = upsertPlistEntry(xml, 'ITSAppUsesNonExemptEncryption', encryptionXml);
+        await writeFile(abs, xml);
+    }
+    if (plistPaths.ios) {
+        const abs = await templatePath(template.directory, plistPaths.ios);
+        let xml = await readFile(abs, 'utf8');
+        xml = upsertPlistEntry(xml, 'ITSAppUsesNonExemptEncryption', encryptionXml);
+        await writeFile(abs, xml);
+    }
+
+    return verifySafariAppStoreMetadata(xcodeproj, platform, {
+        expectedCategory: platform === 'ios' ? undefined : category,
+        expectedUsesNonExemptEncryption: usesNonExemptEncryption,
+        strict: true,
+    });
+}
+
+/** 静态审计 macOS/iOS App Info.plist 的 App Store 分类与出口合规元数据。 */
+export async function verifySafariAppStoreMetadata(project, platform = 'both', {
+    expectedCategory,
+    expectedUsesNonExemptEncryption,
+    strict = true,
+} = {}) {
+    assert(['both', 'ios', 'macos'].includes(platform), '未知 Apple 模板平台');
+    if (expectedCategory !== undefined) {
+        assert(typeof expectedCategory === 'string' && MACOS_APP_CATEGORY_PATTERN.test(expectedCategory),
+            `无效的预期 LSApplicationCategoryType：${expectedCategory}`);
+    }
+    const xcodeproj = await resolveXcodeProjectPath(project);
+    const template = await locateSafariTemplate(xcodeproj, platform);
+    const plistPaths = resolveAppInfoPlistPaths(template, platform);
+    const issues = [];
+    const files = [];
+    let macosCategory = null;
+    const encryptionValues = new Set();
+
+    if (plistPaths.macos) {
+        const abs = await templatePath(template.directory, plistPaths.macos);
+        const xml = await readFile(abs, 'utf8');
+        macosCategory = readPlistStringValue(xml, 'LSApplicationCategoryType');
+        const encryption = readPlistBooleanValue(xml, 'ITSAppUsesNonExemptEncryption');
+        if (!macosCategory || !MACOS_APP_CATEGORY_PATTERN.test(macosCategory)) {
+            issues.push(`macOS Info.plist 缺少有效的 LSApplicationCategoryType（${plistPaths.macos}）`);
+        } else if (expectedCategory !== undefined && macosCategory !== expectedCategory) {
+            issues.push(`macOS LSApplicationCategoryType 不匹配：expected=${expectedCategory}, actual=${macosCategory}`);
+        }
+        if (encryption === null) {
+            issues.push(`macOS Info.plist 缺少 ITSAppUsesNonExemptEncryption（${plistPaths.macos}）`);
+        } else {
+            encryptionValues.add(encryption);
+            if (expectedUsesNonExemptEncryption !== undefined && encryption !== expectedUsesNonExemptEncryption) {
+                issues.push(`macOS ITSAppUsesNonExemptEncryption 不匹配：expected=${expectedUsesNonExemptEncryption}, actual=${encryption}`);
+            }
+        }
+        files.push({
+            platform: 'macos',
+            relativePath: plistPaths.macos,
+            category: macosCategory,
+            usesNonExemptEncryption: encryption,
+            sha256: createHash('sha256').update(xml).digest('hex'),
+        });
+    }
+
+    if (plistPaths.ios) {
+        const abs = await templatePath(template.directory, plistPaths.ios);
+        const xml = await readFile(abs, 'utf8');
+        const encryption = readPlistBooleanValue(xml, 'ITSAppUsesNonExemptEncryption');
+        if (encryption === null) {
+            issues.push(`iOS Info.plist 缺少 ITSAppUsesNonExemptEncryption（${plistPaths.ios}）`);
+        } else {
+            encryptionValues.add(encryption);
+            if (expectedUsesNonExemptEncryption !== undefined && encryption !== expectedUsesNonExemptEncryption) {
+                issues.push(`iOS ITSAppUsesNonExemptEncryption 不匹配：expected=${expectedUsesNonExemptEncryption}, actual=${encryption}`);
+            }
+        }
+        files.push({
+            platform: 'ios',
+            relativePath: plistPaths.ios,
+            usesNonExemptEncryption: encryption,
+            sha256: createHash('sha256').update(xml).digest('hex'),
+        });
+    }
+
+    if (encryptionValues.size > 1) {
+        issues.push('macOS 与 iOS Info.plist 的 ITSAppUsesNonExemptEncryption 声明不一致');
+    }
+    if (strict && issues.length > 0) {
+        throw new Error(`Safari App Store 元数据校验失败：${issues.join('；')}`);
+    }
+    return {
+        verified: issues.length === 0,
+        platform,
+        macosCategory,
+        usesNonExemptEncryption: encryptionValues.size === 1 ? [...encryptionValues][0] : null,
+        issues,
+        files,
+    };
+}
+
+function readPngDimensions(bytes) {
+    assert(bytes.length >= 24
+        && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+        && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+        && bytes.subarray(12, 16).toString('ascii') === 'IHDR',
+    '品牌图标必须是有效的 PNG 文件');
+    return {width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20)};
+}
+
+/** 用高清品牌图标替换容器模板默认缩略 Icon.png（若存在），确保 Retina 引导页清晰展示。 */
+export async function syncSafariContainerIcon(project, platform = 'both', {
+    sourcePath = path.join(root, 'assets/brand/icon-512.png'),
+} = {}) {
+    const xcodeproj = await resolveXcodeProjectPath(project);
+    const template = await locateSafariTemplate(xcodeproj, platform);
+    const relativePath = `${template.app}/Resources/Icon.png`;
+    const targetPath = path.join(template.directory, relativePath);
+    if (!await pathEntryExists(targetPath)) {
+        return {updated: false, relativePath, reason: 'not-present'};
+    }
+    await templatePath(template.directory, relativePath);
+    const bytes = await readFile(sourcePath);
+    const {width, height} = readPngDimensions(bytes);
+    assert(width >= 256 && height >= 256 && width === height, `Safari 容器品牌图标尺寸不足或非正方形：${width}x${height}`);
+    await writeFile(targetPath, bytes);
+    return {
+        updated: true,
+        relativePath,
+        width,
+        height,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+}
+
 /** 审计（并在 patch=true 时补齐并读回验证）Safari Xcode 工程中的 CODE_SIGN_ENTITLEMENTS。 */
 export async function verifySafariEntitlements(projectDir, platform = 'both', {patch = false} = {}) {
     const xcodeproj = await resolveXcodeProjectPath(projectDir);
@@ -1011,6 +1201,9 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
         buildNumber,
         expectedExtensionDir,
         expectedBuildSha256,
+        requireAppStoreMetadata = false,
+        expectedCategory,
+        expectedUsesNonExemptEncryption,
     } = opts;
     const xcodeproj = await resolveXcodeProjectPath(projectDir);
     const rootDir = path.dirname(xcodeproj);
@@ -1082,12 +1275,17 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
             `Safari 工程内嵌扩展与源目录 ${expectedExtensionDir} 不一致`);
     }
 
-    // 5. Info.plist (iOS team placeholder)
+    // 5. Info.plist (iOS team placeholder + App Store metadata)
     if (template.iosInfo) {
         const iosPlist = await readFile(await templatePath(rootDir, template.iosInfo), 'utf8');
         assert(iosPlist.includes('<key>FluentReadDevelopmentTeam</key>') && iosPlist.includes('$(DEVELOPMENT_TEAM)'),
             `iOS Info.plist 缺少 FluentReadDevelopmentTeam 配置：${template.iosInfo}`);
     }
+    const appStoreMetadata = await verifySafariAppStoreMetadata(xcodeproj, resolvedPlatform, {
+        expectedCategory,
+        expectedUsesNonExemptEncryption,
+        strict: Boolean(requireAppStoreMetadata || expectedCategory !== undefined || expectedUsesNonExemptEncryption !== undefined),
+    });
 
     // 6. Entitlements
     const entitlements = await verifySafariEntitlements(xcodeproj, resolvedPlatform, {patch: false});
@@ -1147,6 +1345,7 @@ export async function verifySafariXcodeProject(projectDir, opts = {}) {
         extensionVersion: embeddedExtension.version,
         extensionBuildSha256: embeddedExtension.buildSha256,
         targetBundleIdentifiers,
+        appStoreMetadata,
         entitlements,
         privacyManifest,
         containerGuideFiles: guideFiles,

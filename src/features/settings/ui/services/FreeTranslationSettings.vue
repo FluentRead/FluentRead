@@ -2,7 +2,7 @@
  * @file src/features/settings/ui/services/FreeTranslationSettings.vue
  * 文件职责：编辑免费翻译服务组合的启停、选择策略、邮箱与等待时间。
  * 目录可用性：已从目录移除的线路隐藏并从界面分流和顺序中排除，保存的池成员和位置保留到加回时。
- * 主要内容：策略选择与启用数量默认可见，全部服务的启停、连接结果、耗时、分流参考和可选邮箱放在默认展开且可手动收起的设置卡片中，收起保留表单；B站翻译仅标注免费；Safari 单独呈现实际域授权并在真实点击中逐线路申请，权限查询有界且切换时取消等待；撤权与重新激活时复查域权限，自己授权后的事件不取消原点击；错误保留翻译键，等待上限以完整七语帮助说明逐服务与总预算，不承诺外部服务恢复时间；仅展开且活跃的分流视图合并读取后台快照，收起或切换时取消等待和旧事件，邮箱草稿只在所属配置提交。
+ * 主要内容：策略选择与启用数量默认可见，全部服务的启停、连接结果、耗时、分流参考和可选邮箱放在常驻展开、不可折叠的设置卡片中；B站翻译仅标注免费；Safari 单独呈现实际域授权并在真实点击中逐线路申请，权限查询有界且切换时取消等待；撤权与重新激活时复查域权限，自己授权后的事件不取消原点击；错误保留翻译键，等待上限以完整七语帮助说明逐服务与总预算，不承诺外部服务恢复时间；仅活跃的分流视图合并读取后台快照，隐藏或切换时取消等待和旧事件，邮箱草稿只在所属配置提交。
  * 模块边界：只修改传入的配置，由设置页统一持久化；通过平台端口管理 Safari 授权，只读取不含凭据的后台权重快照，不请求翻译或更改启用顺序。
  -->
 <template>
@@ -15,7 +15,10 @@
       </div>
       <p class="mode-help">{{ mode === 'balanced' ? t('settings.services.freeWeights.strategy') : translateLegacy('依次调用启用的免费接口；可使用上下按钮调整顺序') }}</p>
       <p v-if="!isSequential && displayedWeightSnapshot.total === 0 && (!safariPermissions || permissionAccess?.grantedIds.length)" class="service-unavailable" role="status">{{ t('settings.services.freeWeights.unavailable') }}</p>
-      <SettingsDisclosure class="free-provider-details" :title="t('settings.services.freeWeights.services')" :status="providerSummary" :status-tone="failedProviders.length ? 'warning' : 'neutral'" default-open data-free-provider-disclosure :onToggle="actions.toggleProviders">
+      <SettingsGroup class="free-provider-details" :title="t('settings.services.freeWeights.services')" data-free-provider-panel>
+        <template #heading-extra>
+          <span class="free-provider-status" :class="`is-${failedProviders.length ? 'warning' : 'neutral'}`" data-free-provider-summary>{{ providerSummary }}</span>
+        </template>
       <section class="provider-section" :aria-label="translateLegacy(isSequential ? '免费翻译优先顺序' : '免费翻译服务组合')">
         <div v-if="!isSequential" class="routing-summary" data-testid="free-translation-weight-summary" :data-weight-total="displayedWeightSnapshot.total" :data-weight-observed-at="displayedWeightSnapshot.observedAt">
           <span>{{ t('settings.services.freeWeights.description') }}</span>
@@ -57,7 +60,7 @@
         <p v-if="myMemoryEmailInvalid" class="provider-note" role="status">{{ translateLegacy('请输入有效邮箱，或留空') }}</p>
         <p>{{ translateLegacy('提供邮箱后可提升额度；邮箱会随请求发送给 MyMemory') }} <a href="https://mymemory.translated.net/doc/usagelimits.php" target="_blank" rel="noreferrer">{{ translateLegacy('官方额度说明') }}</a></p>
       </section>
-      </SettingsDisclosure>
+      </SettingsGroup>
     </template>
     <template v-if="advanced">
       <div class="timeout-field">
@@ -88,7 +91,7 @@ import { useUiI18n } from '@/src/ui/i18n'
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue'
 import ServiceNatureBadge from './ServiceNatureBadge.vue'
 import FieldHelp from '../components/FieldHelp.vue'
-import SettingsDisclosure from '../components/SettingsDisclosure.vue'
+import SettingsGroup from '../components/SettingsGroup.vue'
 import type { FreeTranslationChecks } from './freeTranslationChecks'
 
 type FreeTranslationMode = 'balanced' | 'sequential'
@@ -114,8 +117,6 @@ const providers = computed(() => isSequential.value ? [
   ...availableProviders.value.filter(provider => !order.value.includes(provider.id)),
 ] : availableProviders.value)
 const failedProviders = computed(() => providers.value.filter(provider => props.checks?.[provider.id]?.status === 'error' && props.checks[provider.id]?.error))
-const providerListOpen = ref(!advanced.value)
-watch(advanced, value => {providerListOpen.value = !value}, {flush: 'sync'})
 const providerSummary = computed(() => {
   const states = providers.value.map(provider => props.checks?.[provider.id]?.status)
   const enabled = t('settings.services.freeWeights.enabledCount', {count: order.value.length})
@@ -187,7 +188,7 @@ function allowProvider(id: string): Promise<void> | void {
     }}
   })()
 }
-const canReadWeights = computed(() => mounted.value && active.value && !advanced.value && providerListOpen.value && mode.value === 'balanced'
+const canReadWeights = computed(() => mounted.value && active.value && !advanced.value && mode.value === 'balanced'
   && (!safariPermissions || permissionAccess.value !== null))
 let weightRequest: {controller: AbortController; promise: Promise<void>} | undefined
 
@@ -302,7 +303,6 @@ function setDuration(seconds: number | undefined): void { if (active.value && ad
 const actions = computed(() => {
   const current = capture()
   return {
-    toggleProviders: (event: Event) => {if (current() && !advanced.value) providerListOpen.value = (event.currentTarget as HTMLDetailsElement).open},
     setMode: (value: FreeTranslationMode) => {if (current()) setMode(value)},
     toggle: (id: string, value: boolean) => {if (current()) toggle(id, value)},
     allow: (id: string) => {if (current()) return allowProvider(id)},
@@ -345,7 +345,10 @@ onBeforeUnmount(() => {
 .mode-help { margin-top: 7px; }
 .service-unavailable { color: var(--el-color-warning-dark-2); line-height: 1.6; }
 .free-provider-details { margin-top: 16px; }
-.free-provider-details :deep(.settings-disclosure-body) { padding: 0 18px 16px; }
+.free-provider-details :deep(.settings-card-heading h2) { font-size: 14px; font-weight: 600; line-height: 1.45; }
+.free-provider-details :deep(.settings-group-body) { padding: 0 18px 16px; }
+.free-provider-status { max-width: 100%; margin-inline-start: auto; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.5; text-align: end; overflow-wrap: anywhere; }
+.free-provider-status.is-warning { color: var(--fr-warning); }
 .provider-section { margin-top: 14px; }
 .routing-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-bottom: 9px; color: var(--el-text-color-secondary); font-size: 11px; line-height: 1.5; }
 .allocation-total { white-space: nowrap; }

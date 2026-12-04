@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/services/mangaDetectionHorizontalSplit.ts
  * 文件职责：在 DBNet 检测框后处理阶段，结合概率谷值与同帧 RGBA 像素证据拆分被弱尾迹误合并的水平控件与分栏框。
- * 主要内容：对宽长水平原始框逐列计算检测概率峰谷，仅在两侧均有强检测峰且谷内具备竖向 UI 边框线、背景色阶跃或宽死谷证据时拆分；在竖向边框或背景阶跃拆分后，仅当右侧紧邻边框存在垂直居中、高度显著低于正文且与正文按比例宽距隔离的小型下拉箭头或图标时才裁去前导图标，并输出左右硬边界供留白阶段夹紧，防止回扩吞入边框或箭头。
+ * 主要内容：对宽长水平原始框逐列计算检测概率峰谷，仅在两侧均有强检测峰且谷内具备竖向 UI 边框线、背景色阶跃或宽死谷证据时拆分；在竖向边框或背景阶跃拆分后，仅当右侧紧邻边框存在垂直居中、高度显著低于正文且与正文按比例宽距隔离的小型下拉箭头或图标时才裁去前导图标，并输出左右硬边界供留白阶段夹紧，防止回扩吞入边框或箭头；对尾部紧跟独立高饱和彩色认证徽章（如蓝标、粉标及紧随其后的附带徽章）的无彩正文框，裁去尾部徽章并设置右硬边界，避免擦字时抹掉认证标识。
  * 模块边界：纯几何与像素只读算法，不创建 Canvas、不调用模型、不改动输入概率或像素缓冲，不依赖站点特征或语言词表。
  */
 
@@ -347,6 +347,93 @@ function trimLeadingChevron(
     return {newRel, hardLeftRel};
 }
 
+/** 识别并裁去无彩正文右侧紧邻的独立彩色认证徽章（及位于其后的小附带徽章），保护头像栏认证标不被擦除。 */
+function trimTrailingChromaticBadge(
+    part: HorizontalSplitPart,
+    pixels: HorizontalSplitPixels,
+): HorizontalSplitPart {
+    const box = part.bbox;
+    const w = box.x1 - box.x0;
+    const h = box.y1 - box.y0;
+    if (h < 8 || w < h * 2.5) return part;
+    const offsetX = pixels.offsetX ?? 0;
+    const offsetY = pixels.offsetY ?? 0;
+    const scale = pixels.scale ?? 1;
+    const px0 = clampInt(offsetX + Math.round(box.x0 * scale), 0, pixels.width - 1);
+    const px1 = clampInt(offsetX + Math.round(box.x1 * scale), px0 + 1, pixels.width);
+    const py0 = clampInt(offsetY + Math.round(box.y0 * scale), 0, pixels.height - 1);
+    const py1 = clampInt(offsetY + Math.round(box.y1 * scale), py0 + 1, pixels.height);
+    const pw = px1 - px0;
+    const ph = py1 - py0;
+    if (pw < ph * 2.5 || ph < 8) return part;
+
+    const {data, width} = pixels;
+    const bg = regionBackgroundRgb(pixels, px0, px1, py0, py1);
+    const colHasInk = new Uint8Array(pw);
+    const colChromatic = new Uint16Array(pw);
+    const colTotalInk = new Uint16Array(pw);
+    for (let cx = 0; cx < pw; cx++) {
+        for (let cy = 0; cy < ph; cy++) {
+            const o = ((py0 + cy) * width + px0 + cx) * 4;
+            if (pixelRgbL1(data, o, bg) < 42) continue;
+            colHasInk[cx] = 1;
+            colTotalInk[cx]++;
+            const r = data[o], g = data[o + 1], b = data[o + 2];
+            if (Math.max(r, g, b) - Math.min(r, g, b) >= 48) colChromatic[cx]++;
+        }
+    }
+    // 将列连通段解析为 [start, end) 列表。
+    const runs: Array<{start: number; end: number; total: number; chromatic: number}> = [];
+    let cx = 0;
+    while (cx < pw) {
+        while (cx < pw && !colHasInk[cx]) cx++;
+        if (cx >= pw) break;
+        const start = cx;
+        let total = 0, chromatic = 0;
+        while (cx < pw && colHasInk[cx]) {
+            total += colTotalInk[cx];
+            chromatic += colChromatic[cx];
+            cx++;
+        }
+        runs.push({start, end: cx, total, chromatic});
+    }
+    if (runs.length < 3) return part;
+    // 在尾部最多 4 个独立窄段中寻找高饱和彩色徽章（如粉红/蓝色认证标及紧邻的附带徽章）。
+    const maxBadgeW = Math.round(ph * 2.4);
+    const minTailX = Math.floor(pw * 0.5);
+    let cutIndex = -1;
+    const minSearchIdx = Math.max(2, runs.length - 4);
+    for (let i = runs.length - 1; i >= minSearchIdx; i--) {
+        const run = runs[i];
+        const runW = run.end - run.start;
+        if (run.start < minTailX || runW < 4 || runW > maxBadgeW) continue;
+        const prev = runs[i - 1];
+        const gap = run.start - prev.end;
+        if (gap < Math.max(2, Math.round(ph * 0.1))) continue;
+        if (run.total >= 12 && run.chromatic * 4 >= run.total) {
+            cutIndex = i;
+        }
+    }
+    if (cutIndex < 0) return part;
+    // 确认左侧正文整体为无彩文字，防止把整行彩色正文或图标串误裁。
+    let bodyTotal = 0, bodyChromatic = 0;
+    for (let i = 0; i < cutIndex; i++) {
+        bodyTotal += runs[i].total;
+        bodyChromatic += runs[i].chromatic;
+    }
+    if (bodyTotal < 20 || bodyChromatic * 10 > bodyTotal) return part;
+
+    const textEndPx = runs[cutIndex - 1].end;
+    const badgeStartPx = runs[cutIndex].start;
+    const newX1 = Math.ceil((px0 + textEndPx - offsetX) / scale);
+    const hardRight = Math.max(newX1, Math.floor((px0 + badgeStartPx - 1 - offsetX) / scale));
+    if (newX1 <= box.x0 + h || newX1 >= box.x1) return part;
+    return {
+        bbox: {...box, x1: newX1},
+        hardBounds: {...part.hardBounds, right: part.hardBounds?.right !== undefined ? Math.min(part.hardBounds.right, hardRight) : hardRight},
+    };
+}
+
 function validPixels(pixels: HorizontalSplitPixels | undefined): HorizontalSplitPixels | undefined {
     if (!pixels || pixels.width <= 0 || pixels.height <= 0 || pixels.data.length !== pixels.width * pixels.height * 4) return;
     return pixels;
@@ -412,12 +499,15 @@ export function splitHorizontalDetectionBoxWithBounds(box: DetectionBBox, contex
         dx = Math.max(dx, segStart);
     }
 
-    if (!parts.length) return [{bbox: box}];
+    if (!parts.length) {
+        const single: HorizontalSplitPart = {bbox: box};
+        return [pixels ? trimTrailingChromaticBadge(single, pixels) : single];
+    }
     parts.push({
         bbox: {x0: box.x0 + segStart, y0: box.y0, x1: box.x1, y1: box.y1},
         ...(segHardLeft !== undefined ? {hardBounds: {left: box.x0 + segHardLeft}} : {}),
     });
-    return parts;
+    return pixels ? parts.map(part => trimTrailingChromaticBadge(part, pixels)) : parts;
 }
 
 /** 仅在有明确 UI 边框、背景阶跃或宽概率死谷支撑时拆分过宽的水平检测框。 */

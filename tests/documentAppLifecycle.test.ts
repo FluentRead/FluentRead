@@ -499,17 +499,40 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(session.get('fluentread.document.open')).toBe(id);
         expect((await history.load(id))?.translations).toEqual(['Previous correction']);
     });
-    it('consumes online URL input and PDF child navigation events without requesting translation', async () => {
+    it('consumes online URL input, waits on landing confirmation until entered, and handles PDF child navigation without requesting translation', async () => {
         const input = walkHost(root).find(entry => entry.props.id === 'online-pdf-url')! as any;
         input.value = 'https://example.test/paper.pdf'; input.dispatchEvent(new Event('input'));
         expect(state.onlinePdfUrl).toBe('https://example.test/paper.pdf');
         await walkHost(root).find(entry => entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
         expect(state.parsedDocument.format).toBe('pdf');
+        expect(state.awaitingImportConfirmation).toBe(true);
+        expect(walkHost(root).find(entry => entry.props['data-testid'] === 'landing-import-confirm')).toBeTruthy();
         walkHost(root).find(entry => entry.type === 'select' && entry.props['aria-label'] === '目标语言')!.props.onChange({target: {value: 'en'}});
         expect(state.config.to).toBe('en');
+        expect(walkHost(root).find(entry => entry.props['data-pdf-port'] === 'presentation')).toBeUndefined();
+        walkHost(root).find(entry => entry.props['data-testid'] === 'landing-confirm-enter')!.props.onClick(); await flush();
+        expect(state.awaitingImportConfirmation).toBe(false);
         walkHost(root).find(entry => entry.props['data-pdf-port'] === 'presentation')!.props.onClick();
         walkHost(root).find(entry => entry.props['data-pdf-port'] === 'page')!.props.onClick(); await flush();
         expect(state.pdfPresentation).toBe('readable'); expect(state.pdfPage).toBe(2); expect(ports.translate).not.toHaveBeenCalled();
+    });
+
+    it('lets landing confirmation either reselect files or confirm directly into translation', async () => {
+        const input = walkHost(root).find(entry => entry.props.id === 'online-pdf-url')! as any;
+        input.value = 'https://example.test/confirm.pdf'; input.dispatchEvent(new Event('input'));
+        await walkHost(root).find(entry => entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
+        expect(state.awaitingImportConfirmation).toBe(true);
+        walkHost(root).find(entry => entry.props['data-testid'] === 'landing-confirm-reselect')!.props.onClick(); await flush();
+        expect(state.awaitingImportConfirmation).toBe(false);
+        expect(state.parsedDocument).toBeNull();
+
+        input.value = 'https://example.test/confirm-start.pdf'; input.dispatchEvent(new Event('input'));
+        await walkHost(root).find(entry => entry.props.class === 'online-pdf-form')!.props.onSubmit({preventDefault() {}}); await flush();
+        expect(state.awaitingImportConfirmation).toBe(true);
+        await walkHost(root).find(entry => entry.props['data-testid'] === 'landing-confirm-translate')!.props.onClick();
+        await vi.waitFor(() => expect(state.translationComplete).toBe(true)); await flush();
+        expect(state.awaitingImportConfirmation).toBe(false);
+        expect(walkHost(root).find(entry => entry.props['data-testid'] === 'document-translated-meta')).toBeTruthy();
     });
 
     it('expires only the completed download notice while keeping the downloaded correction', async () => {
@@ -542,6 +565,9 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
     it('opens a bundled sample through its control, toggles focus and sidebar, and follows native fullscreen and theme events', async () => {
         const sample = walkHost(root).find(entry => entry.props.class === 'sample-buttons')!.children.find(entry => entry.type === 'button')!;
         await sample.props.onClick(); await flush(); expect(state.parsedDocument).toBeTruthy(); expect(state.parsedDocument.segments.length).toBeGreaterThan(0);
+        expect(state.awaitingImportConfirmation).toBe(true);
+        walkHost(root).find(entry => entry.props['data-testid'] === 'landing-confirm-enter')!.props.onClick(); await flush();
+        expect(state.awaitingImportConfirmation).toBe(false);
         win.document.documentElement = {requestFullscreen: vi.fn().mockResolvedValue(undefined)};
         win.document.exitFullscreen = vi.fn().mockResolvedValue(undefined);
         const button = (css: string) => walkHost(root).find(entry => entry.type === 'button' && String(entry.props.class).split(' ').includes(css))!;
@@ -695,8 +721,12 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         await flush();
         const notices = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-task-notices')!;
         const taskNotices = () => notices().children.filter(entry => entry.type !== '#comment' && entry.type !== '#text' && entry.props.class !== 'taskbar-toast');
-        expect(taskNotices()).toHaveLength(1);
-        expect(hostText(notices())).toContain('设置已更改');
+        expect(taskNotices()).toHaveLength(0);
+        expect(hostText(notices())).not.toContain('设置已更改');
+        const hintButton = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-settings-changed-hint');
+        expect(hintButton()).toBeTruthy();
+        expect(String(hintButton()!.props['aria-label'])).toContain('document.landing.settingsChanged');
+        expect(walkHost(root).find(entry => entry.props['data-testid'] === 'document-translated-meta')).toBeTruthy();
 
         state.errorMessage = '503 service temporarily unavailable'; state.runState = 'failed'; await flush();
         expect(taskNotices()).toHaveLength(1);
@@ -718,14 +748,14 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(hostText(taskNotices()[0])).not.toContain('503 service temporarily unavailable');
 
         state.errorMessage = ''; state.retryNotice = ''; await flush();
-        expect(taskNotices()).toHaveLength(1);
-        expect(hostText(taskNotices()[0])).toContain('设置已更改');
+        expect(taskNotices()).toHaveLength(0);
+        expect(hintButton()).toBeTruthy();
         expect(state.translatedSegments).toEqual(['译 Original']);
         expect(ports.batch).toHaveBeenCalledOnce();
         expect(taskButton('下载').props.disabled).toBe(false);
     });
 
-    it('dismisses the settings-changed taskbar notice per document without mutating retranslation state or dialog warnings', async () => {
+    it('shows compact settings-changed hint icon without monopolizing taskbar notices while preserving dialog warnings and restart confirm', async () => {
         state.config.from = 'en';
         state.config.to = 'zh-Hans';
         state.config.documentService = 'microsoft';
@@ -744,20 +774,10 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
 
         const notices = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-task-notices')!;
         const taskNotices = () => notices().children.filter(entry => entry.type !== '#comment' && entry.type !== '#text' && entry.props.class !== 'taskbar-toast');
-        const dismissButton = () => walkHost(notices()).find(entry => entry.props['data-testid'] === 'dismiss-settings-changed-notice');
+        const hintButton = () => walkHost(root).find(entry => entry.props['data-testid'] === 'document-settings-changed-hint');
 
-        expect(taskNotices()).toHaveLength(1);
-        expect(String(taskNotices()[0].props.class)).toContain('is-dismissible');
-        expect(taskNotices()[0].children.filter(child => child.type === 'span')).toHaveLength(1);
-        expect(hostText(taskNotices()[0])).toContain('设置已更改。现有译文保留，按新设置翻译会从头开始。');
-        expect(dismissButton()).toBeDefined();
-        expect(dismissButton()!.props.type).toBe('button');
-        expect(dismissButton()!.props['aria-label']).toBe('common.close');
-        expect(dismissButton()!.props.title).toBe('common.close');
-
-        // Dismissing hides the taskbar notice while preserving settingsChanged, primary action, restart confirm, and dialog warnings.
-        dismissButton()!.props.onClick(); await flush();
         expect(taskNotices()).toHaveLength(0);
+        expect(hintButton()).toBeDefined();
         expect(state.settingsChanged).toBe(true);
         expect(state.taskFingerprint).toBe(originalFingerprint);
         expect(state.translationActionLabel).toBe('按新设置翻译');
@@ -770,59 +790,9 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.confirmDialog.showModal).toHaveBeenCalledOnce();
         state.clearConfirmation();
 
-        // Higher-priority error/retry notices appear while dismissed, and clearing them keeps the notice dismissed.
-        state.errorMessage = '503 service temporarily unavailable'; state.runState = 'failed'; await flush();
-        expect(taskNotices()).toHaveLength(1);
-        expect(taskNotices()[0].props['data-testid']).toBe('document-translation-recovery');
-        state.errorMessage = ''; state.runState = 'ready'; await flush();
-        expect(taskNotices()).toHaveLength(0);
-
-        state.retryNotice = '503 retry pending'; await flush();
-        expect(taskNotices()).toHaveLength(1);
-        state.retryNotice = ''; await flush();
-        expect(taskNotices()).toHaveLength(0);
-
-        // Multi-document isolation: secondDoc still shows its notice while firstDoc stays dismissed.
-        state.selectDocument(secondDoc); await flush();
-        expect(taskNotices()).toHaveLength(1);
-        expect(dismissButton()).toBeDefined();
-        state.selectDocument(firstDoc); await flush();
-        expect(taskNotices()).toHaveLength(0);
-
-        // Changing to a different incompatible setting re-shows the notice.
-        state.config.to = 'ja'; await flush();
-        expect(taskNotices()).toHaveLength(1);
-        dismissButton()!.props.onClick(); await flush();
-        expect(taskNotices()).toHaveLength(0);
-
-        // Reverting to compatible clears the dismissed entry across ALL queued documents (even inactive ones) so changing back re-shows the notice.
-        state.selectDocument(secondDoc); await flush();
-        expect(taskNotices()).toHaveLength(1);
-        dismissButton()!.props.onClick(); await flush();
-        expect(state.dismissedSettingsChanged[firstDoc.id]).toBeTruthy();
-        expect(state.dismissedSettingsChanged[secondDoc.id]).toBeTruthy();
-
         state.config.to = 'zh-Hans'; await flush();
         expect(state.settingsChanged).toBe(false);
-        expect(state.dismissedSettingsChanged[firstDoc.id]).toBeUndefined();
-        expect(state.dismissedSettingsChanged[secondDoc.id]).toBeUndefined();
-
-        state.config.to = 'ja'; await flush();
-        expect(taskNotices()).toHaveLength(1);
-        state.selectDocument(firstDoc); await flush();
-        expect(taskNotices()).toHaveLength(1);
-        dismissButton()!.props.onClick(); await flush();
-        expect(state.dismissedSettingsChanged[firstDoc.id]).toBeTruthy();
-
-        // Removing a document cleans up its dismissed entry; resetDocument clears all remaining entries.
-        state.removeDocument(firstDoc, true); await flush();
-        expect(state.dismissedSettingsChanged[firstDoc.id]).toBeUndefined();
-        expect(state.activeDocumentId).toBe(secondDoc.id);
-        expect(taskNotices()).toHaveLength(1);
-        dismissButton()!.props.onClick(); await flush();
-        expect(state.dismissedSettingsChanged[secondDoc.id]).toBeTruthy();
-        state.resetDocument(); await flush();
-        expect(Object.keys(state.dismissedSettingsChanged)).toHaveLength(0);
+        expect(hintButton()).toBeUndefined();
     });
 
     it.each(['credentials', 'config-save', 'translation-failure'] as const)('keeps import cancellation independent of an existing %s notice and preserves the reviewed document', async condition => {

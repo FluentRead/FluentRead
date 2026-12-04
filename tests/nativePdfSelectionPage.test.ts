@@ -6,17 +6,18 @@
  */
 import {parseHTML} from 'linkedom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createNativePdfSelectionAdapter, mountNativePdfSelectionApp, parseNativePdfSelectionPayload, readNativePdfSelectionToken,
-    NATIVE_PDF_SELECTION_PAGE_TIMEOUT_MS, type NativePdfSelectionPageDependencies} from '@/src/app/selection/page';
+import {createNativePdfSelectionAdapter, mountNativePdfSelectionApp, parseNativePdfSelectionPayload, readNativePdfSelectionToken, readNativePdfSidepanelTabId, subscribeNativePdfSelectionUpdates,
+    NATIVE_PDF_SELECTION_PAGE_TIMEOUT_MS, type NativePdfSelectionPageDependencies, type NativePdfSelectionUpdate} from '@/src/app/selection/page';
 import {observeNativePdfSelectionCard} from '@/src/app/selection/cardVisibility';
 import {createNativePdfSelectionBridge, NATIVE_PDF_SELECTION_TTL_MS} from '@/src/features/selection-translation/background/nativePdfSelection';
 
 const ports = vi.hoisted(() => ({createApp: vi.fn(), plugin: vi.fn(), sendMessage: vi.fn(), translate: vi.fn(), subscribeConfig: vi.fn(),
+    addListener: vi.fn(), removeListener: vi.fn(),
     config: {on: true, disableSelectionTranslator: false, selectionTranslatorMode: 'bilingual', disabledExtensionDomains: [] as string[]}}));
 vi.mock('vue', async original => ({...await original<object>(), createApp: ports.createApp}));
 vi.mock('@/src/services/config/store', () => ({config: ports.config, configReady: Promise.resolve(), subscribeConfig: ports.subscribeConfig}));
 vi.mock('@/src/ui/i18n', () => ({createUiI18nPlugin: ports.plugin}));
-vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: ports.sendMessage}}}));
+vi.mock('webextension-polyfill', () => ({default: {runtime: {id: 'test-ext', getURL: (p: string) => `chrome-extension://test-ext${p}`, sendMessage: ports.sendMessage, onMessage: {addListener: ports.addListener, removeListener: ports.removeListener}}}}));
 vi.mock('@/src/features/selection-translation/ui/SelectionTranslator.vue', () => ({default: {name: 'ExistingSelectionTranslator'}}));
 vi.mock('@/src/features/selection-translation/content/contextMenuBridge', () => ({translateSelectionFromContextMenu: ports.translate}));
 
@@ -24,13 +25,14 @@ const token = 'f48feab4-089c-4b92-9bfb-516531f6fa37';
 const payload = {text: 'Selected PDF words', sourceUrl: 'https://papers.test/paper.pdf?signature=private#page=2', title: 'A paper'};
 const cleanups: Array<() => void> = [];
 beforeEach(() => {ports.createApp.mockReset(); ports.plugin.mockReset(); ports.sendMessage.mockReset(); ports.translate.mockReset();
+    ports.addListener.mockReset(); ports.removeListener.mockReset();
     ports.subscribeConfig.mockReset(); ports.subscribeConfig.mockReturnValue(() => {});
     Object.assign(ports.config, {on: true, disableSelectionTranslator: false, selectionTranslatorMode: 'bilingual', disabledExtensionDomains: []});});
 afterEach(() => {cleanups.splice(0).forEach(cleanup => cleanup()); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers();});
 const tick = async () => {for (let index = 0; index < 8; index++) await Promise.resolve();};
 function deferred<T>() {let resolve!: (value: T) => void, reject!: (error: unknown) => void;
     const promise = new Promise<T>((done, fail) => {resolve = done; reject = fail;}); return {promise, resolve, reject};}
-function fixture(hash = `#token=${token}`, selected = true) {
+function fixture(hash = `#token=${token}`, selected = true, search = '') {
     const {document} = parseHTML('<html><body><main id="app"></main><p id="other">Other text</p></body></html>');
     let activeRange: Range | null = null;
     const selection = {removeAllRanges: vi.fn(() => {activeRange = null;}), addRange: vi.fn((range: Range) => {activeRange = range;}),
@@ -42,7 +44,7 @@ function fixture(hash = `#token=${token}`, selected = true) {
             toString: () => value.startContainer?.textContent?.slice(value.startOffset, value.endOffset) ?? '', detach};
         return value;
     }) as unknown as typeof document.createRange;
-    const window = Object.assign(new EventTarget(), {location: {hash, pathname: '/selection.html', search: ''}, history: {replaceState: vi.fn()},
+    const window = Object.assign(new EventTarget(), {location: {hash, pathname: '/selection.html', search}, history: {replaceState: vi.fn()},
         getSelection: () => selected ? selection : null, close: vi.fn()});
     vi.stubGlobal('document', document); vi.stubGlobal('window', window);
     vi.stubGlobal('MutationObserver', document.defaultView!.MutationObserver);
@@ -382,5 +384,132 @@ describe('未领取结果页独立于后台的超时退出', () => {
         expect(vi.getTimerCount()).toBe(0);
         await vi.advanceTimersByTimeAsync(NATIVE_PDF_SELECTION_PAGE_TIMEOUT_MS * 2);
         expect(f.dependencies.close).not.toHaveBeenCalled();
+    });
+});
+
+describe('原生 PDF 侧边栏模式与原地更新', () => {
+    it('解析侧边栏 tabId 参数，非法值回落到独立窗口模式', () => {
+        expect(readNativePdfSidepanelTabId('?surface=sidepanel&tab=7')).toBe(7);
+        expect(readNativePdfSidepanelTabId('?surface=sidepanel&tab=0')).toBe(0);
+        for (const search of ['', '?surface=popup&tab=7', '?surface=sidepanel', '?surface=sidepanel&tab=-1', '?surface=sidepanel&tab=abc', '?surface=sidepanel&tab=99999999999999999999']) {
+            expect(readNativePdfSidepanelTabId(search)).toBeNull();
+        }
+    });
+
+    it('侧边栏通知监听仅接受同扩展后台发给当前标签页的更新消息', () => {
+        const listener = vi.fn();
+        subscribeNativePdfSelectionUpdates(7, listener, {})();
+        const noUrlRuntime = {id: 'ext', onMessage: {addListener: vi.fn(), removeListener: vi.fn()}};
+        const stopNoUrl = subscribeNativePdfSelectionUpdates(7, listener, noUrlRuntime);
+        noUrlRuntime.onMessage.addListener.mock.calls[0][0]({type: 'nativePdfSelectionUpdated', tabId: 7, token}, {id: 'ext', url: 'chrome-extension://ext/background.js'});
+        stopNoUrl();
+        const onMessage = {addListener: vi.fn(), removeListener: vi.fn()};
+        const runtime = {id: 'ext', getURL: (p: string) => `chrome-extension://ext${p}`, onMessage};
+        const stop = subscribeNativePdfSelectionUpdates(7, listener, runtime);
+        const handler = onMessage.addListener.mock.calls[0][0];
+        const validMsg = {type: 'nativePdfSelectionUpdated', tabId: 7, token};
+        const bgSender = {id: 'ext', url: 'chrome-extension://ext/background.js'};
+        handler(null, bgSender);
+        handler({type: 'other', tabId: 7, token}, bgSender);
+        handler({type: 'nativePdfSelectionUpdated', tabId: 8, token}, bgSender);
+        handler(validMsg, {id: 'foreign', url: 'chrome-extension://ext/background.js'});
+        handler(validMsg, {id: 'ext', tab: {id: 7}});
+        handler(validMsg, {id: 'ext', url: 'chrome-extension://ext/options.html'});
+        handler(validMsg, {id: 'ext', url: 'not-a-url'});
+        expect(listener).not.toHaveBeenCalled();
+        handler(validMsg, bgSender);
+        handler(validMsg, {id: 'ext'});
+        expect(listener).toHaveBeenCalledTimes(2);
+        expect(listener).toHaveBeenNthCalledWith(1, {tabId: 7, token});
+        stop();
+        expect(onMessage.removeListener).toHaveBeenCalledOnce();
+    });
+
+    it('侧边栏按 tabId 领取、支持原地刷新选区、超长提示与忽略重复空更新', async () => {
+        const f = fixture('', true, '?surface=sidepanel&tab=7');
+        let pushUpdate!: (update: NativePdfSelectionUpdate) => void;
+        const unsubscribeUpdate = vi.fn();
+        f.dependencies.claimSidepanel = vi.fn(async () => payload);
+        f.dependencies.subscribeUpdate = vi.fn((_tabId, cb) => {pushUpdate = cb; return unsubscribeUpdate;});
+        const card2 = {translate: vi.fn(() => true), focus: vi.fn(), dispose: vi.fn()};
+        f.dependencies.mountCard = vi.fn().mockReturnValueOnce(f.card).mockReturnValueOnce(card2);
+
+        const page = f.start();
+        await page.ready;
+        expect(f.document.querySelector('#app')!.classList.contains('native-pdf-selection-page--sidepanel')).toBe(true);
+        expect(f.dependencies.claimSidepanel).toHaveBeenCalledExactlyOnceWith(7);
+        expect(f.card.translate).toHaveBeenCalledWith(payload.text);
+
+        // 重复或已被首启消费的空更新不破坏当前卡片
+        f.dependencies.claim = vi.fn(async () => null);
+        pushUpdate({tabId: 7, token: 'already-consumed'});
+        await tick();
+        expect(f.card.dispose).not.toHaveBeenCalled();
+
+        // 收到新选区时原位替换卡片并释放旧卡片
+        const nextPayload = {...payload, text: 'Second paragraph'};
+        f.dependencies.claim = vi.fn(async () => nextPayload);
+        pushUpdate({tabId: 7, token: 'next-token'});
+        await tick();
+        expect(f.card.dispose).toHaveBeenCalledOnce();
+        expect(card2.translate).toHaveBeenCalledWith('Second paragraph');
+
+        // 超长选区在侧边栏展示错误提示与“关闭侧边栏”按钮
+        f.dependencies.claim = vi.fn(async () => ({error: 'too-long'}));
+        pushUpdate({tabId: 7, token: 'too-long-token'});
+        await tick();
+        expect(card2.dispose).toHaveBeenCalledOnce();
+        expect(f.document.querySelector('[role="status"]')!.textContent).toBe('单次最多翻译 4096 个字符，请缩小选区后重试。');
+        expect(f.document.querySelector('button')!.textContent).toBe('关闭侧边栏');
+
+        page.dispose();
+        expect(unsubscribeUpdate).toHaveBeenCalledOnce();
+        // 卸载后迟到更新不再触发领取
+        f.dependencies.claim = vi.fn();
+        pushUpdate({tabId: 7, token: 'after-dispose'});
+        await tick();
+        expect(f.dependencies.claim).not.toHaveBeenCalled();
+    });
+
+    it('侧边栏并发原地更新时新请求作废旧的在途挂载与等待', async () => {
+        const f = fixture('', true, '?surface=sidepanel&tab=7');
+        let pushUpdate!: (update: NativePdfSelectionUpdate) => void;
+        const slowClaim = deferred<unknown>();
+        f.dependencies.claimSidepanel = vi.fn(() => slowClaim.promise);
+        f.dependencies.subscribeUpdate = vi.fn((_tabId, cb) => {pushUpdate = cb; return () => {};});
+        const page = f.start();
+        await tick();
+
+        const fastPayload = {...payload, text: 'Fast newer text'};
+        f.dependencies.claim = vi.fn(async () => fastPayload);
+        pushUpdate({tabId: 7, token: 'fast-token'});
+        await tick();
+        slowClaim.resolve({...payload, text: 'Stale slower text'});
+        await page.ready;
+        expect(f.card.translate).toHaveBeenCalledExactlyOnceWith('Fast newer text');
+
+        // 缺少 claimSidepanel 时降级调用 claim(String(tabId))
+        const f2 = fixture('', true, '?surface=sidepanel&tab=11');
+        f2.dependencies.claim = vi.fn(async () => payload);
+        await f2.start().ready;
+        expect(f2.dependencies.claim).toHaveBeenCalledWith('11');
+    });
+
+    it('侧边栏默认生产装配经 runtime 发送 tabId 领取并注册后台更新监听', async () => {
+        fixture('', true, '?surface=sidepanel&tab=5');
+        const app = {use: vi.fn(), mount: vi.fn(), unmount: vi.fn()};
+        ports.createApp.mockReturnValue(app); ports.plugin.mockReturnValue({install() {}});
+        ports.sendMessage.mockResolvedValueOnce(payload).mockResolvedValueOnce({...payload, text: 'Updated text'});
+        ports.translate.mockReturnValue(true);
+        const page = mountNativePdfSelectionApp('#app'); cleanups.push(page.dispose);
+        await page.ready;
+        expect(ports.sendMessage).toHaveBeenCalledWith({type: 'claimNativePdfSelection', tabId: 5});
+        expect(ports.addListener).toHaveBeenCalledOnce();
+        const handler = ports.addListener.mock.calls[0][0];
+        handler({type: 'nativePdfSelectionUpdated', tabId: 5, token}, {id: 'test-ext', url: 'chrome-extension://test-ext/background.js'});
+        await tick();
+        expect(ports.sendMessage).toHaveBeenCalledWith({type: 'claimNativePdfSelection', token});
+        page.dispose();
+        expect(ports.removeListener).toHaveBeenCalledOnce();
     });
 });

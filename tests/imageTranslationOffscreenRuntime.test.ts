@@ -2342,4 +2342,50 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         for(let y=numeric.bbox.y0;y<numeric.bbox.y1;y++)for(let x=numeric.bbox.x0;x<numeric.bbox.x1;x++)
             expect(raster![(y*400+x)*4]).toBe(0);
     });
+
+    it('多行自然段锚定中位源行高与源行距，并兼容零行距、退化源框高度及旋转框',async()=>{
+        imageOptions.push({width:600,height:400});
+        const fourLinePara:MangaRegion={
+            text:'Line one line two line three line four',
+            bbox:{x0:20,y0:20,x1:560,y1:160},
+            fontSize:28,
+            sourceBoxes:[
+                {x0:20,y0:20,x1:560,y1:40},
+                {x0:20,y0:54,x1:560,y1:74},
+                {x0:20,y0:88,x1:560,y1:108},
+                {x0:20,y0:122,x1:560,y1:142},
+            ],
+        };
+        const zeroPitchDegenerate:MangaRegion={
+            text:'Same row degenerate heights',
+            bbox:{x0:20,y0:180,x1:560,y1:220},
+            fontSize:18,
+            sourceBoxes:[
+                {x0:20,y0:180,x1:140,y1:180},
+                {x0:150,y0:180,x1:260,y1:180},
+                {x0:270,y0:180,x1:380,y1:180},
+                {x0:390,y0:180,x1:500,y1:180},
+            ],
+        };
+        const rotatedPara:MangaRegion={
+            text:'Rotated four lines',
+            bbox:{x0:20,y0:240,x1:120,y1:380},
+            fontSize:20,
+            quarterTurn:1,
+            sourceBoxes:[
+                {x0:20,y0:240,x1:40,y1:380},
+                {x0:45,y0:240,x1:65,y1:380},
+                {x0:70,y0:240,x1:90,y1:380},
+                {x0:95,y0:240,x1:115,y1:380},
+            ],
+        };
+        mocks.mangaRecognize.mockResolvedValueOnce([fourLinePara,zeroPitchDegenerate,rotatedPara]);
+        sendMessage.mockImplementation((message,callback)=>callback(message.type==='fluentReadImageTranslateTexts'
+            ?{success:true,translations:['第一行第二行第三行第四行','同行退化高度','旋转多行']}:undefined));
+        const res=await translateImageInOffscreen('para-metrics','en','Page',undefined,'para-metrics',false,'paddle');
+        expect(res.lines).toHaveLength(3);
+        const firstDraw=mocks.draw.mock.calls.find(call=>call[1]==='第一行第二行第三行第四行')!;
+        expect(firstDraw[7]).toBeCloseTo(20.4,4);
+        expect(firstDraw[15]).toBe(34);
+    });
 });

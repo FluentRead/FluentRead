@@ -1374,5 +1374,80 @@ describe('漫画单页悬停微胶囊与深色样式', () => {
         expect(IMAGE_CONTROLS_CSS).toContain('@media (prefers-color-scheme: dark)');
         expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-feedback[data-manga=true][data-warning=true] .fr-image-warning-button');
         expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-manga-actions=true]');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls:not([data-manga-actions=true]) .fr-image-retranslate');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-peeking=true] .fluent-read-image-translation-button');
+    });
+
+    it('普通单图译后支持按住原图按钮无损对比原图、松开抑制点击恢复译图以及一键重新翻译', () => {
+        vi.useFakeTimers();
+        try {
+            const {document, window} = parseHTML('<html><body></body></html>');
+            vi.stubGlobal('document', document);
+            const onAction = vi.fn(), onRetranslate = vi.fn(), onPeekOriginal = vi.fn();
+            const ui = createImageControls({onAction, onPrepare() {}, onRetranslate, onPeekOriginal});
+            document.body.append(ui.element, ui.feedback);
+            ui.setLines([{text: '译文'}]);
+            ui.update('translated', '已翻译 · 点击恢复原图', {retranslate: true, peekable: true});
+
+            const retranslate = ui.element.querySelector<HTMLButtonElement>('.fr-image-retranslate')!;
+            expect(retranslate.hidden).toBe(false);
+            const fire = (target: Element, type: string, init: {trusted?: boolean; button?: number} = {}) => {
+                const event = new window.Event(type, {bubbles: true});
+                Object.defineProperty(event, 'isTrusted', {value: init.trusted ?? true});
+                if (init.button !== undefined) Object.defineProperty(event, 'button', {value: init.button});
+                target.dispatchEvent(event);
+            };
+
+            // 非可信、右键或不可 peek 时忽略按住事件
+            fire(ui.button, 'pointerdown', {trusted: false, button: 0});
+            fire(ui.button, 'pointerdown', {trusted: true, button: 2});
+            vi.advanceTimersByTime(200);
+            expect(onPeekOriginal).not.toHaveBeenCalled();
+
+            // 短按未达 180ms 提前松开，不触发对比且正常响应点击
+            fire(ui.button, 'pointerdown', {trusted: true, button: 0});
+            vi.advanceTimersByTime(80);
+            fire(ui.button, 'pointerup');
+            expect(onPeekOriginal).not.toHaveBeenCalled();
+            fire(ui.button, 'click');
+            expect(onAction).toHaveBeenCalledOnce();
+
+            // 长按 >= 180ms 进入对比态，重复 update 保持 peeking 标记，松开后退出对比并抑制紧随其后的 click
+            fire(ui.button, 'pointerdown', {trusted: true, button: 0});
+            vi.advanceTimersByTime(200);
+            expect(onPeekOriginal).toHaveBeenLastCalledWith(true);
+            expect(ui.element.dataset.peeking).toBe('true');
+            ui.update('translated', '已翻译 · 点击恢复原图', {retranslate: true, peekable: true});
+            expect(ui.element.dataset.peeking).toBe('true');
+            fire(ui.button, 'pointerup');
+            expect(onPeekOriginal).toHaveBeenLastCalledWith(false);
+            expect(ui.element.dataset.peeking).toBe('false');
+            fire(ui.button, 'click');
+            expect(onAction).toHaveBeenCalledOnce();
+
+            // 长按期间移出按钮（pointerleave）退出对比但不抑制后续正常点击
+            fire(ui.button, 'pointerdown', {trusted: true, button: 0});
+            vi.advanceTimersByTime(200);
+            fire(ui.button, 'pointerleave');
+            expect(ui.element.dataset.peeking).toBe('false');
+            fire(ui.button, 'click');
+            expect(onAction).toHaveBeenCalledTimes(2);
+
+            // 点击单图重新翻译
+            fire(retranslate, 'click');
+            expect(onRetranslate).toHaveBeenCalledOnce();
+
+            // 切到非 peekable 态自动取消对比态，dispose 后不再响应
+            fire(ui.button, 'pointerdown', {trusted: true, button: 0});
+            vi.advanceTimersByTime(200);
+            ui.update('idle', '翻译图片');
+            expect(ui.element.dataset.peeking).toBe('false');
+            expect(ui.element.querySelector('.fr-image-retranslate')).toBeNull();
+            fire(ui.button, 'pointerdown', {trusted: true, button: 0});
+            ui.dispose();
+            fire(ui.button, 'pointerdown', {trusted: true, button: 0});
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

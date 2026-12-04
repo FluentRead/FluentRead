@@ -25,8 +25,9 @@ export async function openToolbarQuickPanel(tabId: number): Promise<void> {
     await browser.tabs.create({url: url.href});
 }
 
-/** 与网页菜单共用重建周期，但仅显示在浏览器工具栏图标的右键菜单中。 */
+/** 与网页菜单共用重建周期，但仅显示在浏览器工具栏图标的右键菜单中；Safari MV2 不支持 browser_action 上下文。 */
 export async function createToolbarQuickPanelMenu(language: UiLanguage): Promise<void> {
+    if (browserCapabilities.browser === 'safari') return;
     await browser.contextMenus.create({id: TOOLBAR_QUICK_PANEL_MENU_ID,
         title: translate('toolbar.openPopup', language),
         contexts: [browser.runtime.getManifest().manifest_version === 3 ? 'action' : 'browser_action']});

@@ -13,14 +13,21 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {
     BUNDLE_IDENTIFIER_PATTERN,
+    DEFAULT_MACOS_APP_CATEGORY,
     addIOSGuideScriptReference,
     applyDeploymentTargets,
     applyPrivacyManifest,
+    applySafariAppStoreMetadata,
     applySafariBundleIdentifiers,
     applySafariMarketingVersions,
     locateSafariTemplate,
     maximumDeploymentVersion,
+    readMacOSSafariXCProject,
     readSafariDeploymentRequirements,
+    resolveXcodeProjectFile,
+    syncSafariContainerIcon,
+    updateMacOSSafariXCProject,
+    verifySafariAppStoreMetadata,
     verifySafariBuild,
     verifySafariBundleIdentifiers,
     verifySafariEntitlements,
@@ -29,13 +36,20 @@ import {
 } from './xcode-project.mjs';
 
 export {
+    DEFAULT_MACOS_APP_CATEGORY,
     addIOSGuideScriptReference,
     applyDeploymentTargets,
     applyPrivacyManifest,
+    applySafariAppStoreMetadata,
     applySafariBundleIdentifiers,
     applySafariMarketingVersions,
     locateSafariTemplate,
+    readMacOSSafariXCProject,
     readSafariDeploymentRequirements,
+    resolveXcodeProjectFile,
+    syncSafariContainerIcon,
+    updateMacOSSafariXCProject,
+    verifySafariAppStoreMetadata,
     verifySafariBuild,
     verifySafariBundleIdentifiers,
     verifySafariEntitlements,
@@ -164,7 +178,8 @@ export async function applyContainerGuide(project, bundleId, platform = 'both') 
         hash.update(`${relative}\0${Buffer.byteLength(contents)}\0`);
         hash.update(contents);
     }
-    return {sha256: hash.digest('hex'), files: replacements.map(file => file.relative), layout, locales: ['en', 'zh-Hans'], iosSettingsMinimum: '26.2',
+    return {sha256: hash.digest('hex'), files: replacements.map(file => file.relative), layout,
+        locales: ['en', 'zh-Hans', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'ru'], iosSettingsMinimum: '26.2',
         iosSettingsPolicy: 'physical device with actual DEVELOPMENT_TEAM only; Simulator and no-team builds use manual steps; physical-device API not accepted yet'};
 }
 
@@ -203,8 +218,10 @@ function options(args) {
         projectLocation: path.join(root, '.output/safari-xcode'),
         platform: 'both',
         buildNumber: '1',
+        category: DEFAULT_MACOS_APP_CATEGORY,
         platformExplicit: false,
         buildNumberExplicit: false,
+        categoryExplicit: false,
     };
     for (let index = 0; index < args.length; index++) {
         const arg = args[index];
@@ -222,11 +239,13 @@ function options(args) {
                 '--bundle-id': 'bundleId',
                 '--platform': 'platform',
                 '--build-number': 'buildNumber',
+                '--category': 'category',
             }[arg];
             assert(key && args[index + 1] && !args[index + 1].startsWith('--'), `未知参数或缺少值：${arg}`);
             result[key] = args[++index];
             if (key === 'platform') result.platformExplicit = true;
             if (key === 'buildNumber') result.buildNumberExplicit = true;
+            if (key === 'category') result.categoryExplicit = true;
         }
     }
     result.extension = path.resolve(result.extension);
@@ -251,9 +270,9 @@ async function main() {
         console.log('Safari 本地交付（不签名、不发布）\n'
             + '  pnpm build:safari\n'
             + '  pnpm safari:verify [--extension DIR]\n'
-            + '  pnpm safari:verify-project [PROJECT_DIR] [--platform both|macos|ios] [--bundle-id ID] [--build-number N]\n'
+            + '  pnpm safari:verify-project [PROJECT_DIR] [--platform both|macos|ios] [--bundle-id ID] [--build-number N] [--category public.app-category.productivity]\n'
             + '  pnpm safari:check\n'
-            + '  pnpm safari:package --bundle-id org.example.FluentRead [--platform both|macos|ios] [--build-number 1] [--build-unsigned] [--project-location NEW_DIR]');
+            + '  pnpm safari:package --bundle-id org.example.FluentRead [--platform both|macos|ios] [--build-number 1] [--category public.app-category.productivity] [--build-unsigned] [--project-location NEW_DIR]');
         return;
     }
     if (config.verify) {
@@ -265,6 +284,8 @@ async function main() {
             ...(config.platformExplicit ? {platform: config.platform} : {}),
             ...(config.bundleId ? {bundleId: config.bundleId} : {}),
             ...(config.buildNumberExplicit ? {buildNumber: config.buildNumber} : {}),
+            ...(config.categoryExplicit ? {expectedCategory: config.category} : {}),
+            requireAppStoreMetadata: true,
         });
         console.log(JSON.stringify(report, null, 2));
         return;
@@ -292,6 +313,8 @@ async function main() {
     assert(projects.length > 0, 'Apple 工具未生成 Xcode 工程，请检查上方输出');
     const copiedExtensions = [];
     const containerGuides = [];
+    const containerIcons = [];
+    const appStoreMetadataReports = [];
     const privacyManifests = [];
     const entitlementsReports = [];
     const targetBundleIdentifiers = [];
@@ -302,16 +325,33 @@ async function main() {
         const copied = await verifySafariBuild(template.extensionResources);
         assert(copied.buildSha256 === build.buildSha256, 'Apple 包装内的资源与已校验的 Safari 构建不一致');
         copiedExtensions.push(copied.extension);
-        const file = path.join(project, 'project.pbxproj');
-        const deploymentProject = applyDeploymentTargets(await readFile(file, 'utf8'), config.platform);
-        const bundledProject = applySafariBundleIdentifiers(deploymentProject, config.bundleId, config.platform);
-        const versionedProject = applySafariMarketingVersions(bundledProject, {
-            marketingVersion: build.version,
-            buildNumber: config.buildNumber,
-            platform: config.platform,
-        });
-        await writeFile(file, versionedProject);
+        const projectFile = await resolveXcodeProjectFile(project);
+        const modern = projectFile.format === 'xcproj';
+        assert(!modern || config.platform === 'macos', '新版 XCProject 格式目前仅支持 --platform macos');
+        if (modern) {
+            const updated = updateMacOSSafariXCProject(projectFile.contents, config.bundleId, {
+                marketingVersion: build.version,
+                buildNumber: config.buildNumber,
+            });
+            await writeFile(projectFile.filePath, updated.contents);
+            const finalProject = await readFile(projectFile.filePath, 'utf8');
+            assert(finalProject === updated.contents, 'XCProject 写回校验失败');
+        } else {
+            const deploymentProject = applyDeploymentTargets(projectFile.contents, config.platform);
+            const bundledProject = applySafariBundleIdentifiers(deploymentProject, config.bundleId, config.platform);
+            const versionedProject = applySafariMarketingVersions(bundledProject, {
+                marketingVersion: build.version,
+                buildNumber: config.buildNumber,
+                platform: config.platform,
+            });
+            await writeFile(projectFile.filePath, versionedProject);
+        }
         containerGuides.push(await applyContainerGuide(project, config.bundleId, config.platform));
+        containerIcons.push(await syncSafariContainerIcon(project, config.platform));
+        appStoreMetadataReports.push(await applySafariAppStoreMetadata(project, config.platform, {
+            category: config.category,
+            usesNonExemptEncryption: false,
+        }));
         privacyManifests.push(await applyPrivacyManifest(project, config.platform));
         entitlementsReports.push(await verifySafariEntitlements(project, config.platform, {patch: true}));
         const audited = await verifySafariXcodeProject(project, {
@@ -320,9 +360,18 @@ async function main() {
             marketingVersion: build.version,
             buildNumber: config.buildNumber,
             expectedBuildSha256: build.buildSha256,
+            requireAppStoreMetadata: true,
+            ...(config.platform === 'ios' ? {} : {expectedCategory: config.category}),
+            expectedUsesNonExemptEncryption: false,
         });
         targetBundleIdentifiers.push({project, targets: audited.targetBundleIdentifiers});
-        const deployment = readSafariDeploymentRequirements(await readFile(file, 'utf8'), config.platform);
+        const finalSource = await readFile(projectFile.filePath, 'utf8');
+        const deployment = modern
+            ? (() => {
+                const parsed = readMacOSSafariXCProject(finalSource);
+                return {minimumOS: parsed.minimumOS, targets: parsed.targets};
+            })()
+            : readSafariDeploymentRequirements(finalSource, config.platform);
         targetDeploymentRequirements.push({project, ...deployment});
         for (const [os, version] of Object.entries(deployment.minimumOS)) minimumOS[os] = maximumDeploymentVersion(minimumOS[os], version);
         if (config.buildUnsigned) {
@@ -335,11 +384,14 @@ async function main() {
         projects,
         copiedExtensions,
         containerGuides,
+        containerIcons,
+        appStoreMetadataReports,
         privacyManifests,
         entitlementsReports,
         targetBundleIdentifiers,
         targetDeploymentRequirements,
         bundleId: config.bundleId,
+        category: config.platform === 'ios' ? null : config.category,
         marketingVersion: build.version,
         buildNumber: config.buildNumber,
         platform: config.platform,

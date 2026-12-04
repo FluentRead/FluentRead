@@ -205,6 +205,10 @@ test('store review preflight validates all 5 targets and emits deterministic JSO
     const ffReport = JSON.parse(await readFile(path.join(outDir, 'firefox-amo-preflight.json'), 'utf8'));
     assert.equal(ffReport.amoLint.androidWarnings.count, 1);
     assert.deepEqual(ffReport.amoLint.undocumentedWarningCodes, []);
+    const safariNotes = await readFile(path.join(outDir, 'safari-review-notes.md'), 'utf8');
+    assert.ok(safariNotes.includes('LSApplicationCategoryType'));
+    assert.ok(safariNotes.includes('ITSAppUsesNonExemptEncryption'));
+    assert.ok(safariNotes.includes('Suggested App Store Reviewer Test Steps'));
 });
 
 test('store review preflight catches undocumented permissions, Edge Chrome-field leakage, AMO linter errors and Greasy Fork size/license violations', async t => {

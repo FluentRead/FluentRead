@@ -109,6 +109,11 @@ export function configureStableContentUiResources(
     });
 }
 
+/** 读取可选的跨 Chromium Web 授权公开 OAuth 客户端 ID（默认回退到官方同项目客户端）。 */
+export function resolveGoogleDriveWebClientId(processEnv: NodeJS.ProcessEnv = process.env): string {
+    return processEnv.WXT_GOOGLE_WEB_CLIENT_ID?.trim() || '';
+}
+
 /** 生成 Chrome 专属的 Google Drive OAuth 与固定扩展 ID 公钥字段。 */
 export function createGoogleDriveManifest(
     env: Pick<ConfigEnv, 'browser'>,

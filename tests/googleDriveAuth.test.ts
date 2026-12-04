@@ -1,9 +1,18 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {createDriveAuth, DriveError, type DriveAuthPorts} from '@/src/platform/google-drive/auth';
-import {GOOGLE_DRIVE_DEFAULT_CLIENT_ID, GOOGLE_DRIVE_EXTENSION_ID, GOOGLE_DRIVE_SCOPES} from '@/src/platform/google-drive/constants';
+import {createDriveAuth, DriveError, type DriveAuthPorts, type DriveSessionStorage} from '@/src/platform/google-drive/auth';
+import {
+    GOOGLE_DRIVE_DEFAULT_CLIENT_ID,
+    GOOGLE_DRIVE_DEFAULT_WEB_CLIENT_ID,
+    GOOGLE_DRIVE_EXTENSION_ID,
+    GOOGLE_DRIVE_SCOPES,
+    GOOGLE_DRIVE_WEB_AUTH_REDIRECT_PATH,
+    GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY,
+} from '@/src/platform/google-drive/constants';
 
 function fixture() {
-    const ports: DriveAuthPorts = {
+    const ports: Omit<DriveAuthPorts, 'identity'> & {
+        identity?: Required<Pick<NonNullable<DriveAuthPorts['identity']>, 'getAuthToken' | 'removeCachedAuthToken' | 'clearAllCachedAuthTokens'>>;
+    } = {
         userAgent: () => 'Chrome/142.0.0.0',
         userAgentData: () => ({brands: [{brand: 'Chromium'}, {brand: 'Not A;Brand'}, {brand: 'Google Chrome'}], mobile: false}),
         identity: {getAuthToken: vi.fn(async () => ({token: 'fixture-access', grantedScopes: [...GOOGLE_DRIVE_SCOPES]})), removeCachedAuthToken: vi.fn(async () => undefined), clearAllCachedAuthTokens: vi.fn(async () => undefined)},
@@ -59,7 +68,7 @@ describe('Chrome Google 身份边界', () => {
         const custom = fixture(); custom.ports.runtime.id = 'fixture-custom-id'; custom.ports.runtime.getManifest = () => ({oauth2: {client_id: 'fixture-custom-client', scopes: [...GOOGLE_DRIVE_SCOPES]}});
         expect(custom.auth.availability().available).toBe(true);
     });
-    it('Chrome UA 和同名 API 不足以证明支持；缺失、未知或移动端品牌不会触发授权或请求', async () => {
+    it('Chrome UA 和同名 API 不足以证明原生支持；缺少网页授权能力、未知或移动端品牌不会触发授权或请求', async () => {
         const data: ReturnType<DriveAuthPorts['userAgentData']>[] = [
             undefined, {brands: [], mobile: false},
             ...['Chromium', 'Aside', 'Ego', 'Ego Lite', 'Vivaldi', 'Brave', 'Google Chrome Canary-like'].map(brand => ({brands: [{brand: 'Not A;Brand'}, {brand}], mobile: false})),
@@ -68,7 +77,7 @@ describe('Chrome Google 身份边界', () => {
         for (const browserData of data) {
             const f = fixture();
             f.ports.userAgentData = () => browserData;
-            expect(f.auth.availability()).toMatchObject({available: false, reason: expect.stringContaining('桌面版 Google Chrome')});
+            expect(f.auth.availability()).toMatchObject({available: false, reason: expect.stringContaining('桌面版 Chrome 及 Chromium 浏览器')});
             await expect(f.auth.open(true)).rejects.toThrow('WebDAV 或本地备份');
             expect(f.ports.identity!.getAuthToken).not.toHaveBeenCalled();
             expect(f.ports.fetch).not.toHaveBeenCalled();
@@ -81,16 +90,16 @@ describe('Chrome Google 身份边界', () => {
     });
     it('拒绝取消、空 token 和未授予 Drive 范围；旧邮箱授权不能代替 Drive，兼容 Chrome 未返回 grantedScopes', async () => {
         const f = fixture();
-        vi.mocked(f.ports.identity!.getAuthToken).mockRejectedValueOnce(new Error('fixture provider private error'));
+        vi.mocked(f.ports.identity!.getAuthToken!).mockRejectedValueOnce(new Error('fixture provider private error'));
         const failure = await f.auth.open(true).catch(error => error);
         expect(failure.message).toContain('Google 授权未完成');
-        expect(failure.message).toContain('桌面版 Google Chrome');
+        expect(failure.message).toContain('弹出的 Google 页面');
         expect(failure.message).toContain('WebDAV 或本地备份');
         expect(failure.message).not.toContain('fixture provider private error');
         expect(f.auth.availability().available).toBe(true);
         for (const result of [{}, undefined, null]) {
-            vi.mocked(f.ports.identity!.getAuthToken).mockResolvedValueOnce(result as {token?: string});
-            await expect(f.auth.open()).rejects.toThrow('Google 授权未完成。请在桌面版 Google Chrome');
+            vi.mocked(f.ports.identity!.getAuthToken!).mockResolvedValueOnce(result as {token?: string});
+            await expect(f.auth.open()).rejects.toThrow('Google 授权未完成。请在弹出的 Google 页面');
         }
         vi.mocked(f.ports.identity!.getAuthToken).mockResolvedValueOnce({token: 'fixture-access', grantedScopes: []});
         await expect(f.auth.open()).rejects.toThrow('配置数据权限');
@@ -309,4 +318,316 @@ it('does not refresh after cancellation around a completed 401 eviction', async 
         if(result==='ok') expect(operation).toHaveBeenCalledTimes(2);
         else {expect(result).toMatchObject({name:'AbortError'});expect(operation).toHaveBeenCalledOnce();}
     }
+});
+
+function createMemorySessionStorage() {
+    const store = new Map<string, unknown>();
+    const storage: DriveSessionStorage = {
+        get: vi.fn(async (key: string) => (store.has(key) ? {[key]: store.get(key)} : {})),
+        set: vi.fn(async (items: Record<string, unknown>) => {for (const [k, v] of Object.entries(items)) store.set(k, v);}),
+        remove: vi.fn(async (key: string) => {store.delete(key);}),
+    };
+    return {store, storage};
+}
+
+function webFixture(overrides?: {
+    userAgent?: string;
+    brands?: readonly {brand: string}[];
+    mobile?: boolean;
+    webClientId?: string;
+    redirectUri?: string;
+    withSessionStorage?: boolean;
+    now?: () => number;
+}) {
+    const session = overrides?.withSessionStorage === false ? undefined : createMemorySessionStorage();
+    const redirectUri = overrides?.redirectUri ?? `https://${GOOGLE_DRIVE_EXTENSION_ID}.chromiumapp.org/${GOOGLE_DRIVE_WEB_AUTH_REDIRECT_PATH}`;
+    const launchWebAuthFlow = vi.fn<(details: {url: string; interactive: boolean}) => Promise<string | undefined>>(async ({url}) => {
+        const parsed = new URL(url);
+        const state = parsed.searchParams.get('state') ?? '';
+        const target = parsed.searchParams.get('redirect_uri') ?? redirectUri;
+        return `${target}#state=${encodeURIComponent(state)}&access_token=web-access-token&token_type=Bearer&expires_in=3600&scope=${encodeURIComponent(GOOGLE_DRIVE_SCOPES[0])}`;
+    });
+    const getRedirectURL = vi.fn((path?: string) => (overrides?.redirectUri ?? `https://${GOOGLE_DRIVE_EXTENSION_ID}.chromiumapp.org/${path ?? ''}`));
+    const getAuthToken = vi.fn(async () => ({token: 'native-should-not-run', grantedScopes: [...GOOGLE_DRIVE_SCOPES]}));
+    const clearAllCachedAuthTokens = vi.fn(async () => {throw new Error('unsupported native cache clear');});
+    const ports: DriveAuthPorts = {
+        userAgent: () => overrides?.userAgent ?? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36',
+        userAgentData: () => ({brands: overrides?.brands ?? [{brand: 'Chromium'}, {brand: 'Not A;Brand'}], mobile: overrides?.mobile ?? false}),
+        identity: {getAuthToken, clearAllCachedAuthTokens, launchWebAuthFlow, getRedirectURL},
+        runtime: {id: GOOGLE_DRIVE_EXTENSION_ID, getManifest: () => ({oauth2: {client_id: GOOGLE_DRIVE_DEFAULT_CLIENT_ID, scopes: [...GOOGLE_DRIVE_SCOPES]}})},
+        fetch: vi.fn(async () => new Response(JSON.stringify({user: {permissionId: 'dia-account', emailAddress: 'dia@fixture.invalid'}}))),
+        ...(overrides?.webClientId !== undefined ? {webClientId: overrides.webClientId} : {}),
+        ...(session ? {sessionStorage: session.storage} : {}),
+        ...(overrides?.now ? {now: overrides.now} : {}),
+    };
+    return {ports, session, launchWebAuthFlow, getRedirectURL, getAuthToken, clearAllCachedAuthTokens, auth: createDriveAuth(ports)};
+}
+
+describe('Dia 及桌面 Chromium Web OAuth 授权通道', () => {
+    it('Dia 与常见桌面 Chromium 浏览器改走 launchWebAuthFlow，共享同项目客户端且绝不调用 getAuthToken 或 clearAllCachedAuthTokens', async () => {
+        const browsers = [
+            {userAgent: 'Chrome/142.0.0.0', brands: [{brand: 'Chromium'}, {brand: 'Not A;Brand'}]}, // Dia
+            {userAgent: 'Chrome/142.0.0.0 Edg/142.0.0.0', brands: [{brand: 'Microsoft Edge'}, {brand: 'Chromium'}]},
+            {userAgent: 'Chrome/142.0.0.0 Vivaldi/7.0', brands: [{brand: 'Chromium'}]},
+            {userAgent: 'Chrome/142.0.0.0 OPR/114.0', brands: [{brand: 'Opera'}, {brand: 'Chromium'}]},
+            {userAgent: 'Chrome/157.0.0.0 Aside/1.0', brands: [{brand: 'Aside'}, {brand: 'Chromium'}]},
+            {userAgent: 'Chrome/157.0.0.0 EgoLite/0.6', brands: [{brand: 'Ego Lite'}, {brand: 'Chromium'}]},
+        ];
+        for (const browser of browsers) {
+            const f = webFixture(browser);
+            expect(f.auth.availability()).toEqual({available: true, reason: ''});
+            const session = await f.auth.open(true);
+            expect(session.account).toEqual({id: 'drive:dia-account', email: 'dia@fixture.invalid'});
+            expect(f.getAuthToken).not.toHaveBeenCalled();
+            expect(f.launchWebAuthFlow).toHaveBeenCalledOnce();
+            const launched = new URL(f.launchWebAuthFlow.mock.calls[0]![0].url);
+            expect(launched.origin + launched.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth');
+            expect(launched.searchParams.get('client_id')).toBe(GOOGLE_DRIVE_DEFAULT_WEB_CLIENT_ID);
+            expect(launched.searchParams.get('redirect_uri')).toBe(`https://${GOOGLE_DRIVE_EXTENSION_ID}.chromiumapp.org/${GOOGLE_DRIVE_WEB_AUTH_REDIRECT_PATH}`);
+            expect(launched.searchParams.get('response_type')).toBe('token');
+            expect(launched.searchParams.get('scope')).toBe(GOOGLE_DRIVE_SCOPES[0]);
+            expect(launched.searchParams.get('prompt')).toBe('select_account');
+            expect(launched.searchParams.get('state')).toMatch(/^[0-9a-f]{32}$/u);
+            expect(f.launchWebAuthFlow.mock.calls[0]![0].interactive).toBe(true);
+            expect(await session.request(async token => token)).toBe('web-access-token');
+            expect(JSON.stringify(session)).not.toContain('web-access-token');
+            // 同步结束后清理内存与会话令牌，绝不调用 Chrome 专有 clearAllCachedAuthTokens。
+            await f.auth.disconnect();
+            expect(f.clearAllCachedAuthTokens).not.toHaveBeenCalled();
+            expect(f.session!.store.has(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY)).toBe(false);
+        }
+    });
+
+    it('校验扩展 ID、重定向 URI、自定义 Web 客户端与缺失范围边界', () => {
+        const mismatch = webFixture();
+        mismatch.ports.runtime.id = 'wrong-extension-id';
+        expect(mismatch.auth.availability().available).toBe(false);
+        expect(mismatch.auth.availability().reason).toContain('ID');
+
+        const customDev = webFixture({webClientId: 'custom-dev-web-client.apps.googleusercontent.com'});
+        customDev.ports.runtime.id = 'custom-dev-extension-id';
+        expect(customDev.auth.availability()).toEqual({available: true, reason: ''});
+
+        const emptyWebClient = webFixture({webClientId: '   '});
+        expect(emptyWebClient.auth.availability().available).toBe(false);
+
+        const missingScopes = webFixture();
+        missingScopes.ports.runtime.getManifest = () => ({oauth2: {client_id: GOOGLE_DRIVE_DEFAULT_CLIENT_ID, scopes: []}});
+        expect(missingScopes.auth.availability().reason).toContain('范围');
+
+        const badRedirect = webFixture({redirectUri: 'http://insecure.example/google-drive'});
+        expect(badRedirect.auth.availability().available).toBe(false);
+
+        const malformedRedirect = webFixture({redirectUri: 'not-a-valid-url'});
+        expect(malformedRedirect.auth.availability().available).toBe(false);
+
+        const throwingRedirect = webFixture();
+        throwingRedirect.getRedirectURL.mockImplementationOnce(() => {throw new Error('redirect unavailable');});
+        expect(throwingRedirect.auth.availability().available).toBe(false);
+
+        const mobile = webFixture({mobile: true});
+        expect(mobile.auth.availability().available).toBe(false);
+    });
+
+    it('后台休眠重启后 commit(open(false)) 从 browser.storage.session 复用未过期令牌，不重复弹窗；过期或损坏条目自动清除', async () => {
+        let clock = 1_000_000;
+        const first = webFixture({now: () => clock});
+        await first.auth.open(true);
+        expect(first.launchWebAuthFlow).toHaveBeenCalledOnce();
+        expect(first.session!.store.has(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY)).toBe(true);
+
+        // 模拟 MV3 Service Worker 重启后的全新 auth 实例，共享同一份 sessionStorage。
+        const restarted = createDriveAuth({
+            ...first.ports,
+            now: () => clock + 60_000,
+        });
+        const resumed = await restarted.open(false);
+        expect(resumed.account.id).toBe('drive:dia-account');
+        expect(first.launchWebAuthFlow).toHaveBeenCalledOnce();
+
+        // 内存缓存过期后触发静默刷新。
+        clock += 4_000_000;
+        const refreshed = await restarted.open(false);
+        expect(refreshed.account.id).toBe('drive:dia-account');
+        expect(first.launchWebAuthFlow).toHaveBeenCalledTimes(2);
+        expect(first.launchWebAuthFlow.mock.calls[1]![0].interactive).toBe(false);
+        expect(new URL(first.launchWebAuthFlow.mock.calls[1]![0].url).searchParams.get('prompt')).toBe('none');
+
+        // 仅内存无 sessionStorage 时，无缓存先走静默授权，随后复用内存缓存并完成 disconnect。
+        const memoryOnly = webFixture({withSessionStorage: false, now: () => clock});
+        await memoryOnly.auth.open(false);
+        expect(memoryOnly.launchWebAuthFlow).toHaveBeenCalledOnce();
+        await memoryOnly.auth.open(false);
+        expect(memoryOnly.launchWebAuthFlow).toHaveBeenCalledOnce();
+        await memoryOnly.auth.disconnect();
+
+        // 损坏与过期的 sessionStorage 条目会被忽略并清理。
+        for (const broken of ['bad-string', {token: '', expiresAt: clock + 10_000}, {token: 'old', expiresAt: clock - 1}]) {
+            const f = webFixture({now: () => clock});
+            f.session!.store.set(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY, broken);
+            await f.auth.open(false);
+            expect(f.session!.storage.remove).toHaveBeenCalledWith(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY);
+            expect(f.launchWebAuthFlow).toHaveBeenCalledOnce();
+        }
+
+        // sessionStorage 读取或写入抛错时安全降级为内存模式，不阻断同步。
+        const flaky = webFixture({now: () => clock});
+        vi.mocked(flaky.session!.storage.get).mockRejectedValueOnce(new Error('session read error'));
+        vi.mocked(flaky.session!.storage.set).mockRejectedValueOnce(new Error('session write error'));
+        expect((await flaky.auth.open(false)).account.id).toBe('drive:dia-account');
+        expect(flaky.launchWebAuthFlow).toHaveBeenCalledOnce();
+    });
+
+    it('严格校验重定向来源、路径、state 防重放、错误响应、token 类型、Drive 范围与 expires_in 边界', async () => {
+        const cases: Array<{build: (state: string, redirectUri: string) => string | undefined; expectError: string}> = [
+            {build: () => undefined, expectError: 'Google 授权未完成'},
+            {build: () => 'not a url', expectError: 'Google 授权未完成'},
+            {build: (_state, uri) => uri, expectError: 'Google 授权未完成'},
+            {build: (state) => `https://evil.example/google-drive#state=${state}&access_token=tok`, expectError: 'Google 授权未完成'},
+            {build: (state) => `https://${GOOGLE_DRIVE_EXTENSION_ID}.chromiumapp.org/other#state=${state}&access_token=tok`, expectError: 'Google 授权未完成'},
+            {build: (_state, uri) => `${uri}#state=wrong-state&access_token=tok`, expectError: 'Google 授权未完成'},
+            {build: (state, uri) => `${uri}#state=${state}&error=access_denied`, expectError: 'Google 授权未完成'},
+            {build: (state, uri) => `${uri}?error=interaction_required#state=${state}&access_token=tok`, expectError: 'Google 授权未完成'},
+            {build: (state, uri) => `${uri}#state=${state}`, expectError: 'Google 授权未完成'},
+            {build: (state, uri) => `${uri}#state=${state}&access_token=tok&token_type=MAC`, expectError: 'Google 授权未完成'},
+            {build: (state, uri) => `${uri}#state=${state}&access_token=tok&scope=https://www.googleapis.com/auth/userinfo.email`, expectError: '配置数据权限'},
+        ];
+        for (const testCase of cases) {
+            const f = webFixture();
+            f.launchWebAuthFlow.mockImplementationOnce(async ({url}) => {
+                const parsed = new URL(url);
+                return testCase.build(parsed.searchParams.get('state')!, parsed.searchParams.get('redirect_uri')!);
+            });
+            await expect(f.auth.open(true)).rejects.toThrow(testCase.expectError);
+        }
+
+        // launchWebAuthFlow 抛错不泄露底层异常文本。
+        const rejected = webFixture();
+        rejected.launchWebAuthFlow.mockRejectedValueOnce(new Error('raw chromium popup error'));
+        const err = await rejected.auth.open(true).catch(e => e);
+        expect(err.message).toContain('Google 授权未完成');
+        expect(err.message).not.toContain('raw chromium popup error');
+
+        // 缺少 scope 与非法/缺失 expires_in 仍兼容并采用默认有效期。
+        const compat = webFixture({now: () => 50_000});
+        compat.launchWebAuthFlow.mockImplementationOnce(async ({url}) => {
+            const parsed = new URL(url);
+            return `${parsed.searchParams.get('redirect_uri')}#state=${parsed.searchParams.get('state')}&access_token=no-scope-tok&expires_in=invalid`;
+        });
+        expect((await compat.auth.open(true)).account.id).toBe('drive:dia-account');
+        expect(compat.session!.store.get(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY)).toEqual({token: 'no-scope-tok', expiresAt: 50_000 + 3_540_000});
+    });
+
+    it('Web 授权 401 时驱逐旧令牌并静默刷新一次；刷新后账号变化立即丢弃新令牌不留缓存', async () => {
+        const f = webFixture();
+        let tokenSeq = 0;
+        f.launchWebAuthFlow.mockImplementation(async ({url}) => {
+            tokenSeq++;
+            const parsed = new URL(url);
+            return `${parsed.searchParams.get('redirect_uri')}#state=${parsed.searchParams.get('state')}&access_token=web-token-${tokenSeq}&token_type=Bearer&expires_in=3600&scope=${encodeURIComponent(GOOGLE_DRIVE_SCOPES[0])}`;
+        });
+        const session = await f.auth.open(true);
+        const op = vi.fn().mockRejectedValueOnce(new DriveError('expired', 401)).mockResolvedValueOnce('synced');
+        expect(await session.request(op)).toBe('synced');
+        expect(op).toHaveBeenNthCalledWith(1, 'web-token-1');
+        expect(op).toHaveBeenNthCalledWith(2, 'web-token-2');
+        expect(f.session!.storage.remove).toHaveBeenCalledWith(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY);
+
+        // 刷新后账号变为其他账号，拒绝继续且新令牌被立即清理；清理异常不掩盖账号切换错误。
+        vi.mocked(f.ports.fetch).mockResolvedValueOnce(new Response(JSON.stringify({user: {permissionId: 'other-account', emailAddress: 'other@fixture.invalid'}})));
+        await expect(session.request(async () => {throw new DriveError('expired', 401);})).rejects.toThrow('账号已切换');
+        expect(f.session!.store.has(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY)).toBe(false);
+
+        // 并发 401 驱逐旧令牌时不覆盖已刷新的新令牌，且账号校验失败时清理抛错仍抛出原始错误。
+        const f2 = webFixture();
+        let seq2 = 0;
+        f2.launchWebAuthFlow.mockImplementation(async ({url}) => {
+            seq2++;
+            const parsed = new URL(url);
+            return `${parsed.searchParams.get('redirect_uri')}#state=${parsed.searchParams.get('state')}&access_token=concurrent-tok-${seq2}&token_type=Bearer&expires_in=3600&scope=${encodeURIComponent(GOOGLE_DRIVE_SCOPES[0])}`;
+        });
+        const s2 = await f2.auth.open(true);
+        let releaseFirst!: () => void;
+        const firstPending = s2.request(async tok => {
+            if (tok === 'concurrent-tok-1') {
+                await new Promise<void>(resolve => {releaseFirst = resolve;});
+                throw new DriveError('expired', 401);
+            }
+            return tok;
+        });
+        await vi.waitFor(() => expect(releaseFirst).toBeTypeOf('function'));
+        expect(await s2.request(async tok => {if (tok === 'concurrent-tok-1') throw new DriveError('expired', 401); return tok;})).toBe('concurrent-tok-2');
+        releaseFirst();
+        expect(await firstPending).toBe('concurrent-tok-2');
+        expect((f2.session!.store.get(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY) as {token: string} | undefined)?.token).toBe('concurrent-tok-2');
+
+        vi.mocked(f2.ports.fetch).mockResolvedValueOnce(new Response(JSON.stringify({user: {permissionId: 'other-account'}})));
+        vi.mocked(f2.session!.storage.remove).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('remove error'));
+        await expect(s2.request(async () => {throw new DriveError('expired', 401);})).rejects.toThrow('账号已切换');
+
+        // open() 获取 Web 令牌后账号查询失败（403 或 401 重试仍失败），不保留未核验会话令牌。
+        const f3 = webFixture();
+        vi.mocked(f3.ports.fetch).mockResolvedValueOnce(new Response('', {status: 403}));
+        await expect(f3.auth.open(true)).rejects.toThrow('403');
+        expect(f3.session!.store.has(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY)).toBe(false);
+
+        vi.mocked(f3.ports.fetch).mockResolvedValueOnce(new Response('', {status: 401})).mockResolvedValueOnce(new Response('', {status: 403}));
+        await expect(f3.auth.open(true)).rejects.toThrow('403');
+        expect(f3.session!.store.has(GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY)).toBe(false);
+    });
+
+    it('Web 授权取消时隔离未关闭的登录弹窗并丢弃迟到令牌；写入期间中止也会清理并恢复正常', async () => {
+        const f = webFixture();
+        let release!: (value: string | undefined) => void;
+        let capturedUrl = '';
+        f.launchWebAuthFlow.mockImplementationOnce(({url}) => {
+            capturedUrl = url;
+            return new Promise(resolve => {release = resolve;});
+        });
+        const controller = new AbortController();
+        const first = f.auth.open(true, controller.signal).catch(error => error);
+        await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+        controller.abort();
+        expect(await first).toMatchObject({name: 'AbortError'});
+        await expect(f.auth.open(true)).rejects.toThrow('上次 Google 授权');
+
+        // 迟到的回调返回有效重定向也不写入缓存，且释放隔离锁。
+        const parsed = new URL(capturedUrl);
+        release(`${parsed.searchParams.get('redirect_uri')}#state=${parsed.searchParams.get('state')}&access_token=late-web-token&token_type=Bearer&expires_in=3600`);
+        await vi.waitFor(async () => expect((await f.auth.open(true)).account.id).toBe('drive:dia-account'));
+
+        // 迟到回调返回空值（undefined）也不阻断后续重试。
+        const fEmpty = webFixture();
+        let releaseEmpty!: (value: string | undefined) => void;
+        fEmpty.launchWebAuthFlow.mockImplementationOnce(() => new Promise(resolve => {releaseEmpty = resolve;}));
+        const cEmpty = new AbortController();
+        const oldEmpty = fEmpty.auth.open(true, cEmpty.signal).catch(e => e);
+        await vi.waitFor(() => expect(releaseEmpty).toBeTypeOf('function'));
+        cEmpty.abort();
+        await oldEmpty;
+        releaseEmpty(undefined);
+        await vi.waitFor(async () => expect((await fEmpty.auth.open(true)).account.id).toBe('drive:dia-account'));
+
+        // 迟到回调返回空值或抛错也不阻断后续重试。
+        const f2 = webFixture();
+        let rejectFlow!: (error: Error) => void;
+        f2.launchWebAuthFlow.mockImplementationOnce(() => new Promise((_resolve, reject) => {rejectFlow = reject;}));
+        const c2 = new AbortController();
+        const old2 = f2.auth.open(true, c2.signal).catch(e => e);
+        await vi.waitFor(() => expect(rejectFlow).toBeTypeOf('function'));
+        c2.abort();
+        await old2;
+        rejectFlow(new Error('popup closed'));
+        await vi.waitFor(async () => expect((await f2.auth.open(true)).account.id).toBe('drive:dia-account'));
+
+        // 写入 sessionStorage 期间恰好中止，立即清理刚写入的令牌；若清理失败则保持门禁直到 disconnect 成功。
+        const f3 = webFixture();
+        const c3 = new AbortController();
+        vi.mocked(f3.session!.storage.set).mockImplementationOnce(async () => {c3.abort();});
+        vi.mocked(f3.session!.storage.remove).mockRejectedValueOnce(new Error('remove failed'));
+        await expect(f3.auth.open(true, c3.signal)).rejects.toMatchObject({name: 'AbortError'});
+        await expect(f3.auth.open(true)).rejects.toThrow('上次 Google 授权');
+        await f3.auth.disconnect();
+        expect((await f3.auth.open(true)).account.id).toBe('drive:dia-account');
+    });
 });

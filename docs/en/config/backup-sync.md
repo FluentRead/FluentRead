@@ -68,7 +68,7 @@ WebDAV supports optional **Scheduled auto-sync** (off by default) with configura
 
 ## 4. Google Drive configuration sync {#google-drive-configuration-sync}
 
-Currently available on **desktop Google Chrome only** (other Chromium browsers should use **WebDAV** or **Local backup**):
+Supported on **desktop Google Chrome** and compatible desktop Chromium browsers running the Chrome Web Store or official Chromium package (such as **Dia, Brave, Vivaldi, Arc, Opera, and Edge**—Chrome uses native authorization while other desktop Chromium browsers automatically use standard web OAuth and share the exact same `appDataFolder` backup; Firefox, Safari, and mobile browsers should use **WebDAV** or **Local backup**):
 
 1. Select **Google Drive** under **Cloud backup** and confirm sync scope.
 2. Click **Sync with Google Drive now** and authorize (`drive.appdata` hidden app-data scope only—never accesses regular Drive files, Gmail, or contacts).

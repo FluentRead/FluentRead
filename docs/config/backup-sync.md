@@ -68,7 +68,7 @@ WebDAV 备份支持可选的**定时自动同步**，默认关闭。你可以按
 
 ## 4. Google Drive 配置同步 {#google-drive-配置同步}
 
-目前仅支持**桌面版 Google Chrome**（其他 Chromium 衍生浏览器请使用 **WebDAV** 或**本地备份**）：
+支持**桌面版 Google Chrome** 及从 Chrome 商店或官方包安装的兼容桌面 Chromium 浏览器（如 **Dia、Brave、Vivaldi、Arc、Opera、Edge** 等，Chrome 走原生授权，其他桌面 Chromium 浏览器自动改走标准网页 OAuth 授权，并共享同一份云端 `appDataFolder` 备份；Firefox、Safari 及移动端请使用 **WebDAV** 或**本地备份**）：
 
 1. 在**云备份**选择 **Google Drive**，确认同步范围。
 2. 点击**立即与Google Drive同步**并完成 Google 授权（仅申请管理流畅阅读隐藏应用数据的 `drive.appdata` 权限，不访问普通文件、Gmail 或联系人）。

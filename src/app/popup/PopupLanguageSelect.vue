@@ -1,7 +1,7 @@
 <!--
  @file src/app/popup/PopupLanguageSelect.vue
  文件职责：隔离 Popup 语言选择器的渲染，使关闭的菜单不创建完整语言选项 DOM。
- 主要内容：关闭时显示已保存语言在当前界面语言中的主名称，菜单和启用态提示保留完整多语名称，禁用或失活时不展示悬停 title；触屏列表按实际可见视口限制内部滚动并保留独立关闭入口，只在所属菜单打开时订阅视口；配对往返缓存恢复后开启新的选择上下文，普通退出和卸载保持终止；保留 UiSelect 的搜索、键盘与定位及语言文案缓存，拒绝已关闭、禁用、失活或旧选择上下文的事件。
+ 主要内容：关闭时显示已保存语言在当前界面语言中的主名称，菜单和启用态提示保留完整多语名称，禁用时按需展示调用方传入的禁用说明 title、页面退出失活时不展示悬停 title；触屏列表按实际可见视口限制内部滚动并保留独立关闭入口，只在所属菜单打开时订阅视口；配对往返缓存恢复后开启新的选择上下文，普通退出和卸载保持终止；保留 UiSelect 的搜索、键盘与定位及语言文案缓存，拒绝已关闭、禁用、失活或旧选择上下文的事件。
  模块边界：不读写配置或浏览器状态，选择结果通过 v-model 交给 PopupApp 持久化。
 -->
 <template>
@@ -13,7 +13,7 @@
     :popper-options="touchPopperOptions"
     :model-value="modelValue"
     :disabled="!context.active.value"
-    :title="context.active.value ? selectedLabel : undefined"
+    :title="context.active.value ? selectedLabel : !pageExited ? props.disabledTitle : undefined"
     filterable
     :wrap-label="!props.singleLine"
     :show-search-icon="false"
@@ -37,7 +37,7 @@ import {useUiI18n} from '@/src/ui/i18n';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {getVisualViewportRect, observeVisualViewport, type VisualViewportRect} from '@/src/platform/dom/visualViewport';
 
-const props = defineProps<{modelValue: string; source?: boolean; disabled?: boolean; singleLine?: boolean}>();
+const props = defineProps<{modelValue: string; source?: boolean; disabled?: boolean; disabledTitle?: string; singleLine?: boolean}>();
 const emit = defineEmits<{(event: 'update:modelValue', value: string): void}>();
 const {language, t, translateLegacy} = useUiI18n();
 const menuOpen = ref(false);

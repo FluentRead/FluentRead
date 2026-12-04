@@ -439,43 +439,75 @@ describe('Popup 首页关键信息', () => {
     expect(document.querySelectorAll('[data-testid="page-translation"]')).toHaveLength(1);
   });
 
-  it('插件关闭、站点禁用或浮层打开时抑制冗余悬停提示，同时保留无障碍名称与站点仅译文说明', async () => {
+  it('插件关闭时在翻译操作区提供清晰的悬停提示与设置入口，站点禁用或浮层打开时抑制冗余提示，同时保留无障碍名称与站点仅译文说明', async () => {
     vi.stubGlobal('chrome', {sidePanel: {open: vi.fn(), setOptions: vi.fn(), getOptions: vi.fn()}});
     await mount();
+    const disabledHint = '插件已关闭，请在通用设置中启动插件。';
     const version = () => document.querySelector<HTMLElement>('[data-testid="popup-version"]')!;
+    const translateAction = () => document.querySelector<HTMLElement>('.translate-action')!;
     const pageButton = () => document.querySelector<HTMLButtonElement>('[data-testid="page-translation"]')!;
     const sectionButton = () => document.querySelector<HTMLButtonElement>('[data-testid="section-translation"]')!;
     const displayButton = () => document.querySelector<HTMLButtonElement>('[data-testid="popup-display-mode"]')!;
+    const fontButton = () => document.querySelector<HTMLButtonElement>('[data-testid="page-font-entry"]')!;
     const featureCards = () => [...document.querySelectorAll<HTMLButtonElement>('.feature-card')];
+    const languageSelects = () => [...document.querySelectorAll<HTMLElement>('.language-pair label > div')];
     const tooltipDisabledOf = (selector: string) => document.querySelector<HTMLElement>(selector)
       ?.nextElementSibling?.getAttribute('data-tooltip-disabled');
 
-    // Enabled baseline: version has no redundant title; active actions and tooltips are enabled.
+    // Enabled baseline: version shows v<version>; disabled tooltip on translate-action is suppressed; active actions and tooltips are enabled.
+    expect(version().textContent?.trim()).toMatch(/^v\d/u);
     expect(version().hasAttribute('title')).toBe(false);
+    expect(translateAction().classList.contains('is-plugin-disabled')).toBe(false);
+    expect(translateAction().hasAttribute('tabindex')).toBe(false);
+    expect(tooltipDisabledOf('.translate-action')).toBe('true');
     expect(pageButton().getAttribute('title')).toBe('翻译当前网页 · Alt+T');
     expect(pageButton().getAttribute('aria-label')).toBe('翻译当前网页');
+    expect(sectionButton().hasAttribute('title')).toBe(false);
+    expect(fontButton().hasAttribute('title')).toBe(false);
+    expect(displayButton().hasAttribute('title')).toBe(false);
     expect(tooltipDisabledOf('[data-testid="section-translation"]')).toBe('false');
     expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('false');
     expect(tooltipDisabledOf('[data-testid="page-font-entry"]')).toBe('false');
     expect(tooltipDisabledOf('.brand-icon-link')).toBe('false');
     expect(tooltipDisabledOf('[data-testid="sidebar-translation"]')).toBe('false');
     expect(featureCards().every(card => Boolean(card.getAttribute('title')) && Boolean(card.getAttribute('aria-label')))).toBe(true);
+    expect(languageSelects().every(node => !node.hasAttribute('disabled-title'))).toBe(true);
 
-    // Plugin disabled (!config.on): suppress redundant tooltips while keeping aria-label and visible text.
+    // Plugin disabled (!config.on): header shows concise disabled status without truncation;
+    // translate-action exposes the styled hover/focus tooltip with a direct General settings action (no duplicate native title on page/section buttons).
     publish(next => {next.on = false;});await settle();
-    expect(version().textContent).toContain('插件已关闭');
+    expect(version().textContent?.trim()).toBe('插件已关闭');
+    expect(version().classList.contains('is-disabled')).toBe(true);
     expect(version().hasAttribute('title')).toBe(false);
+    expect(translateAction().classList.contains('is-plugin-disabled')).toBe(true);
+    expect(translateAction().getAttribute('tabindex')).toBe('0');
+    expect(tooltipDisabledOf('.translate-action')).toBe('false');
+    expect(document.querySelector('[data-testid="popup-disabled-tooltip"]')?.textContent).toContain(disabledHint);
+    expect(document.querySelector('[data-testid="popup-disabled-settings"]')?.textContent).toContain('去设置');
     expect(pageButton().hasAttribute('title')).toBe(false);
     expect(pageButton().getAttribute('aria-label')).toBe('翻译当前网页');
+    expect(sectionButton().hasAttribute('title')).toBe(false);
+    expect(fontButton().getAttribute('title')).toBe(disabledHint);
+    expect(displayButton().getAttribute('title')).toBe(disabledHint);
     expect(tooltipDisabledOf('[data-testid="section-translation"]')).toBe('true');
     expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('true');
     expect(tooltipDisabledOf('[data-testid="page-font-entry"]')).toBe('true');
-    expect(featureCards().every(card => !card.hasAttribute('title') && Boolean(card.getAttribute('aria-label')))).toBe(true);
+    expect(featureCards().every(card => card.getAttribute('title') === disabledHint && Boolean(card.getAttribute('aria-label')))).toBe(true);
+    expect(languageSelects().every(node => node.getAttribute('disabled-title') === disabledHint)).toBe(true);
+
+    // Overlay while plugin disabled also suppresses the disabled-status tooltip.
+    document.querySelector<HTMLButtonElement>('.donation-button')!.dispatchEvent(new window.Event('click'));await settle();
+    expect(tooltipDisabledOf('.translate-action')).toBe('true');
+    document.querySelector<HTMLButtonElement>('.donation-close')!.dispatchEvent(new window.Event('click'));await settle();
+    expect(tooltipDisabledOf('.translate-action')).toBe('false');
 
     // Re-enable plugin, disable current site extension: page & section tooltips suppressed, display mode stays enabled.
     publish(next => {next.on = true;next.disabledExtensionDomains = ['example.test'];});await settle();
+    expect(version().textContent?.trim()).toMatch(/^v\d/u);
+    expect(tooltipDisabledOf('.translate-action')).toBe('true');
     expect(pageButton().hasAttribute('title')).toBe(false);
     expect(pageButton().getAttribute('aria-label')).toBe('翻译当前网页');
+    expect(sectionButton().hasAttribute('title')).toBe(false);
     expect(tooltipDisabledOf('[data-testid="section-translation"]')).toBe('true');
     expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('false');
     expect(sectionButton().hasAttribute('disabled')).toBe(true);
@@ -487,14 +519,15 @@ describe('Popup 首页关键信息', () => {
     expect(pageButton().getAttribute('title')).toBe('翻译当前网页 · Alt+T');
     expect(tooltipDisabledOf('[data-testid="section-translation"]')).toBe('false');
 
-    // Plugin disabled alongside site translation-only rule: display-mode tooltip suppressed.
+    // Plugin disabled alongside site translation-only rule: display-mode ElTooltip suppressed while disabled title explains plugin is off.
     publish(next => {next.on = false;});await settle();
     expect(tooltipDisabledOf('[data-testid="popup-display-mode"]')).toBe('true');
+    expect(displayButton().getAttribute('title')).toBe(disabledHint);
 
     // Overlay consistency: donation dialog disables header/card tooltips; closing restores them.
     publish(next => {next.on = true;next.translationOnlyDomains = [];});await settle();
     document.querySelector<HTMLButtonElement>('.donation-button')!.dispatchEvent(new window.Event('click'));await settle();
-    for (const selector of ['.brand-icon-link', '.donation-button', '[data-testid="sidebar-translation"]',
+    for (const selector of ['.brand-icon-link', '.translate-action', '.donation-button', '[data-testid="sidebar-translation"]',
       '[data-testid="popup-feature-services"]', '[data-testid="section-translation"]',
       '[data-testid="page-font-entry"]', '[data-testid="popup-display-mode"]']) {
       expect(tooltipDisabledOf(selector)).toBe('true');
@@ -507,7 +540,7 @@ describe('Popup 首页关键信息', () => {
 
     // Drawer consistency: opening services drawer disables header/card tooltips too.
     summary().dispatchEvent(new window.Event('click'));await settle();
-    for (const selector of ['.brand-icon-link', '.donation-button', '[data-testid="sidebar-translation"]',
+    for (const selector of ['.brand-icon-link', '.translate-action', '.donation-button', '[data-testid="sidebar-translation"]',
       '[data-testid="popup-feature-services"]', '[data-testid="section-translation"]',
       '[data-testid="page-font-entry"]', '[data-testid="popup-display-mode"]']) {
       expect(tooltipDisabledOf(selector)).toBe('true');

@@ -10,7 +10,14 @@ import {defineUnlistedScript} from 'wxt/utils/define-unlisted-script';
 import {createHash, generateKeyPairSync} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
 import {FREE_PROVIDER_ORIGINS} from '@/src/core/config/freeProviderOrigins';
-import {GOOGLE_DRIVE_DEFAULT_CLIENT_ID, GOOGLE_DRIVE_EXTENSION_ID, GOOGLE_DRIVE_EXTENSION_PUBLIC_KEY, GOOGLE_DRIVE_SCOPES} from '@/src/platform/google-drive/constants';
+import {
+    GOOGLE_DRIVE_DEFAULT_CLIENT_ID,
+    GOOGLE_DRIVE_DEFAULT_WEB_CLIENT_ID,
+    GOOGLE_DRIVE_EXTENSION_ID,
+    GOOGLE_DRIVE_EXTENSION_PUBLIC_KEY,
+    GOOGLE_DRIVE_SCOPES,
+    GOOGLE_DRIVE_WEB_AUTH_REDIRECT_PATH,
+} from '@/src/platform/google-drive/constants';
 import {createDriveAuth, type DriveAuthPorts} from '@/src/platform/google-drive/auth';
 import type {Entrypoint, EntrypointGroup, UserManifest} from 'wxt';
 import {remoteConfigStorageBuildPlugin, createExtensionManifest, extendRemoteConfigBuildConfig, subframePageContextBuildPlugin, extendSubframePageContextBuildConfig, pruneEntrypointVitePlugins, attachRolldownTransformFilters, groupModuleWorkers, finalizeExtensionZip, createSafariBackgroundPage, configureSafariBackgroundPage, configureStableContentUiResources, configureExtensionUiChunks} from '@/wxt.config';
@@ -1358,6 +1365,9 @@ describe('extension manifest capability contract', () => {
     it('Chrome 原生 OAuth 绑定公开商店身份；其他构建不声明 Chrome 客户端', () => {
         const chrome = createExtensionManifest({browser: 'chrome', manifestVersion: 3});
         expect(chrome.oauth2).toEqual({client_id: GOOGLE_DRIVE_DEFAULT_CLIENT_ID, scopes: GOOGLE_DRIVE_SCOPES});
+        expect(GOOGLE_DRIVE_DEFAULT_WEB_CLIENT_ID.split('-')[0]).toBe(GOOGLE_DRIVE_DEFAULT_CLIENT_ID.split('-')[0]);
+        expect(GOOGLE_DRIVE_DEFAULT_WEB_CLIENT_ID).not.toBe(GOOGLE_DRIVE_DEFAULT_CLIENT_ID);
+        expect(GOOGLE_DRIVE_WEB_AUTH_REDIRECT_PATH).toBe('google-drive');
         expect(chrome.key).toBe(GOOGLE_DRIVE_EXTENSION_PUBLIC_KEY);
         const digest = createHash('sha256').update(Buffer.from(GOOGLE_DRIVE_EXTENSION_PUBLIC_KEY, 'base64')).digest('hex').slice(0, 32);
         expect([...digest].map(value => String.fromCharCode(97 + parseInt(value, 16))).join('')).toBe(GOOGLE_DRIVE_EXTENSION_ID);

@@ -14,6 +14,7 @@ const extensionDir = path.resolve(arg('extension-dir', '.output/chrome-mv3'));
 const artifactsDir = path.resolve(arg('artifacts-dir', '/private/tmp/fluentread-drive-sync-ui'));
 const playwrightRoot = arg('playwright-root');
 const helperPath = arg('focus-safe-helper', path.join(__dirname, 'focus-safe-browser.cjs'));
+const browserPath = arg('browser-path', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge');
 if (!playwrightRoot || !helperPath) throw new Error('必须显式指定 Playwright 和 focus-safe helper');
 const {chromium} = require(path.join(playwrightRoot, 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground, activateExtensionTabWithoutForeground} = require(helperPath);
@@ -29,7 +30,7 @@ async function main() {
     let launchAttempted = false;
     try {
         launchAttempted = true;
-        launched = await launchFocusSafePersistentContext({chromium, profileDir, browserPath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', headless: false, background: true, displayTarget: 'secondary', browserArgs: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`, '--no-first-run', '--no-default-browser-check'], viewport: {width: 1440, height: 1000}, timeout: 30_000});
+        launched = await launchFocusSafePersistentContext({chromium, profileDir, browserPath, headless: false, background: true, displayTarget: 'secondary', browserArgs: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`, '--no-first-run', '--no-default-browser-check'], viewport: {width: 1440, height: 1000}, timeout: 30_000});
         guardBrowserClose(launched, profileDir);
         report.launchMode = launched.launchMode; report.focusPolicy = launched.focusPolicy; report.windowPlacement = launched.windowPlacement;
         const {context} = launched;
@@ -45,13 +46,73 @@ async function main() {
         await page.locator('button[data-section="settings-data"]').click();
         const card = page.locator('[data-testid="google-drive-sync"]');
         await card.waitFor({state: 'visible'});
-        await card.getByText('Google Drive 同步仅支持桌面版 Google Chrome', {exact: false}).waitFor();
-        check(await page.locator('[data-testid="google-drive-sync-now"]').count() === 0, 'Edge explicitly shows unsupported native OAuth');
+        await page.locator('[data-testid="google-drive-sync-now"]').waitFor();
+        check(await page.locator('[data-testid="google-drive-sync-now"]').isVisible(), 'Edge running Chrome build exposes Google Drive sync via web OAuth');
+
+        // 验证桌面 Chromium 衍生浏览器（Dia/Edge 等）的 launchWebAuthFlow 请求参数与不支持环境提示。
+        await worker.evaluate(() => {
+            Object.defineProperty(navigator, 'userAgentData', {configurable: true, get: () => ({brands: [{brand: 'Chromium'}, {brand: 'Not A;Brand'}], mobile: false})});
+            globalThis.__webAuthFixture = {urls: [], interactive: []};
+            chrome.identity.launchWebAuthFlow = async ({url, interactive}) => {
+                globalThis.__webAuthFixture.urls.push(url);
+                globalThis.__webAuthFixture.interactive.push(interactive);
+                const parsed = new URL(url);
+                const state = parsed.searchParams.get('state');
+                const redirectUri = parsed.searchParams.get('redirect_uri');
+                return `${redirectUri}#state=${encodeURIComponent(state)}&access_token=fixture-web-token&token_type=Bearer&expires_in=3600&scope=${encodeURIComponent('https://www.googleapis.com/auth/drive.appdata')}`;
+            };
+            const originalFetch = globalThis.fetch.bind(globalThis);
+            globalThis.__originalFetchForWebAuth = originalFetch;
+            globalThis.fetch = async (input, init = {}) => {
+                const url = new URL(String(input));
+                if (url.hostname !== 'www.googleapis.com') return originalFetch(input, init);
+                if (url.pathname === '/drive/v3/about') return new Response(JSON.stringify({user: {permissionId: 'web-account', emailAddress: 'dia-user@fixture.invalid'}}), {headers: {'content-type': 'application/json'}});
+                if (url.pathname === '/drive/v3/files') return new Response(JSON.stringify({files: []}), {headers: {'content-type': 'application/json'}});
+                throw new Error('unexpected web auth fixture endpoint');
+            };
+        });
+        await page.locator('[data-testid="google-drive-sync-now"]').click();
+        await page.locator('.drive-dialog').waitFor();
+        const webAuthCheck = await worker.evaluate(() => {
+            const url = new URL(globalThis.__webAuthFixture.urls[0]);
+            return {
+                origin: url.origin,
+                pathname: url.pathname,
+                clientId: url.searchParams.get('client_id'),
+                redirectUri: url.searchParams.get('redirect_uri'),
+                scope: url.searchParams.get('scope'),
+                responseType: url.searchParams.get('response_type'),
+                prompt: url.searchParams.get('prompt'),
+                hasState: Boolean(url.searchParams.get('state')),
+                interactive: globalThis.__webAuthFixture.interactive[0],
+            };
+        });
+        check(webAuthCheck.origin === 'https://accounts.google.com'
+            && webAuthCheck.pathname === '/o/oauth2/v2/auth'
+            && webAuthCheck.clientId === '474699705334-vu0pakkjgblfe5kjji6eccoubaajm9l3.apps.googleusercontent.com'
+            && webAuthCheck.redirectUri === 'https://djnlaiohfaaifbibleebjggkghlmcpcj.chromiumapp.org/google-drive'
+            && webAuthCheck.scope === 'https://www.googleapis.com/auth/drive.appdata'
+            && webAuthCheck.responseType === 'token'
+            && webAuthCheck.prompt === 'select_account'
+            && webAuthCheck.hasState
+            && webAuthCheck.interactive === true, 'web OAuth launches Google consent with same-project web client and fixed redirect URI');
+        await page.locator('.drive-dialog').getByText('dia-user@fixture.invalid', {exact: false}).waitFor();
+        await page.locator('.drive-dialog').getByRole('button', {name: '取消', exact: true}).click();
+        await page.locator('.drive-dialog').waitFor({state: 'hidden'});
+
+        // 模拟不支持的环境（移动端），验证清晰提示且隐藏同步入口。
+        await worker.evaluate(() => {
+            if (globalThis.__originalFetchForWebAuth) globalThis.fetch = globalThis.__originalFetchForWebAuth;
+            Object.defineProperty(navigator, 'userAgentData', {configurable: true, get: () => ({brands: [{brand: 'Chromium'}], mobile: true})});
+        });
+        await page.reload({waitUntil: 'domcontentloaded'});
+        await card.getByText('Google Drive 同步仅支持桌面版 Chrome 及 Chromium 浏览器', {exact: false}).waitFor();
+        check(await page.locator('[data-testid="google-drive-sync-now"]').count() === 0, 'unsupported mobile environment hides Google Drive sync action');
 
         // 夹具只修改本次临时 profile 的 worker，不授权或访问任何真实账号。
         await worker.evaluate(() => {
-            Object.defineProperty(navigator, 'userAgent', {get: () => 'Chrome/142.0.0.0 fixture'});
-            Object.defineProperty(navigator, 'userAgentData', {get: () => ({brands: [{brand: 'Google Chrome'}], mobile: false})});
+            Object.defineProperty(navigator, 'userAgent', {configurable: true, get: () => 'Chrome/142.0.0.0 fixture'});
+            Object.defineProperty(navigator, 'userAgentData', {configurable: true, get: () => ({brands: [{brand: 'Google Chrome'}], mobile: false})});
             globalThis.__driveFixture = {content: null, version: 0, authorizations: 0, clears: 0, requests: 0, uploads: 0, removes: 0, networkFailure: false, etagMode: 'v3', accountId: 'fixture-account', email: 'tester@fixture.invalid'};
             chrome.identity.getAuthToken = async ({interactive, scopes}) => {
                 if (JSON.stringify(scopes) !== JSON.stringify(['https://www.googleapis.com/auth/drive.appdata'])) throw new Error('fixture rejected extra OAuth scopes');

@@ -33,6 +33,7 @@ import {
     createSafariBackgroundPage,
     createSafariManifest,
     EXTENSION_HOST_PERMISSIONS,
+    resolveGoogleDriveWebClientId,
     resolveOnnxWasmVariant,
 } from './scripts/testing/wxt-manifest-helpers';
 import {
@@ -213,6 +214,7 @@ export default defineConfig({
             define: {
                 'process.env.VUE_APP_VERSION': JSON.stringify(packageJson.version),
                 '__FLUENTREAD_ONNX_WASM_VARIANT__': JSON.stringify(resolveOnnxWasmVariant(env.browser)),
+                '__FLUENTREAD_GOOGLE_WEB_CLIENT_ID__': JSON.stringify(resolveGoogleDriveWebClientId()),
             },
         };
     },

@@ -46,6 +46,7 @@ Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to chec
 ### Other offline engines
 
 - **Ollama (local):** Start Ollama locally, pull a model, and enter its name under **Aggregators & endpoints → Ollama (local)** (`http://127.0.0.1:11434`). On lower-spec machines, set concurrency to `1` under [Request limits](/en/config/#request-limits).
+- **Rapid-MLX (Apple Silicon):** Install with `pip install rapid-mlx`, then allow the extension origin: `rapid-mlx serve qwen3.5-4b-4bit --cors-origins chrome-extension://djnlaiohfaaifbibleebjggkghlmcpcj` (unpacked builds: use the ID from `chrome://extensions`; Firefox: `moz-extension://<uuid>`). Select **Rapid-MLX → Custom model** and enter an exact model ID from `curl http://127.0.0.1:8000/v1/models`; no key required. For another port, enter the full `/v1/chat/completions` URL in the proxy field.
 - **Built-in browser translation:** Desktop Chrome 138+ and Edge 148+ provide a native on-device Translator API—see [Built-in browser translation](/en/guide/chrome-translator).
 
 ## Advanced features

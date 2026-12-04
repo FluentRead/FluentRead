@@ -47,6 +47,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -63,6 +64,7 @@ export const jaJPMessages = {
     ...documentLandingMessages['ja-JP'],
     ...popupSponsorMessages['ja-JP'],
     ...freePublicProvidersMessages['ja-JP'],
+    ...safariPermissionsMessages['ja-JP'],
     ...interfaceSkinRandomMessages['ja-JP'],
     "settings.backup.includeContext": "単語の文脈を含める",
     "feedback.serviceHint": "選択したサービスの接続やモデル設定を確認して、もう一度お試しください。",

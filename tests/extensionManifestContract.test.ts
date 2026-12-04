@@ -27,6 +27,12 @@ describe('native translation sidepanel artifact contract', () => {
         }
         const safari = createExtensionManifest({browser: 'safari', manifestVersion: 2});
         expect(safari.commands?.['open-translation-window']).toBeUndefined();
+        expect(safari.commands).toEqual({
+            _execute_browser_action: {description: '__MSG_commandOpenPopup__'},
+            'toggle-page-translation': {description: '__MSG_commandTogglePageTranslation__'},
+        });
+        expect(safari.permissions).toContain('activeTab');
+        expect(safari.host_permissions).toEqual(['<all_urls>']);
         expect(safari.minimum_chrome_version).toBeUndefined();
     });
     it.each(['Chrome', 'Firefox'])('%s validates its own final native panel declaration', async browser => {
@@ -620,8 +626,15 @@ describe('Safari unsigned delivery contract', () => {
             const manifest = createExtensionManifest(env);
             expect(manifest.optional_permissions).toEqual(env.browser === 'firefox' ? ['downloads'] : undefined);
             expect(manifest.permissions).not.toContain('downloads'); expect(manifest.optional_host_permissions).toBeUndefined();
-            expect(manifest.host_permissions).toEqual(source.host_permissions);
+            if (env.browser === 'safari') {
+                expect(manifest.host_permissions).toEqual(['<all_urls>']);
+            } else {
+                expect(manifest.host_permissions).toContain('<all_urls>');
+                expect(manifest.host_permissions!.length).toBeGreaterThan(1);
+            }
         }
+        expect(source.host_permissions).toEqual(['<all_urls>']);
+        expect(source.host_permissions!.some(host => expected.includes(host))).toBe(false);
     });
 
     it('Safari verifier 拒绝缺域、额外宽域、重复项和 MV3 optional_host_permissions 错字段', async () => {

@@ -1,13 +1,13 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
 文件职责：将 Google Drive 与 WebDAV 归入同一个配置云备份入口。
-主要内容：统一备份范围说明，提供有主次的存储方式选择（Safari 默认选中可用的 WebDAV），记住本机选择并锁定操作中的切换。
+主要内容：统一备份范围说明，提供有主次的存储方式选择（Safari 隐藏仅限 Chrome 的 Google Drive，直接以 WebDAV 作为主方式），记住本机选择并锁定操作中的切换。
 模块边界：只拥有 UI 选择状态；供应商连接和云备份事务交给各自客户端及共用预览界面。
 -->
 <template>
   <section class="cloud-backup" aria-labelledby="cloud-backup-title" data-testid="cloud-config-backup">
     <header class="settings-card-heading"><div class="settings-card-heading-copy"><h2 id="cloud-backup-title">{{ t('settings.cloud.title') }}</h2><p class="cloud-description">{{ t('settings.cloud.description') }}</p></div><el-tooltip effect="light" placement="bottom-end" :show-after="150" :trigger="['hover', 'focus']"><template #content><div class="cloud-privacy-help"><strong>{{ t('settings.drive.privacyTitle') }}</strong><ul><li>{{ t('settings.cloud.privacyEncryption') }}</li><li>{{ t(selected === 'google-drive' ? 'settings.drive.privacyStorage' : 'settings.cloud.privacyWebDavStorage') }}</li><li>{{ t(selected === 'google-drive' ? 'settings.drive.privacyAuthorization' : 'settings.cloud.privacyWebDavConnection') }}</li><li>{{ t('settings.drive.privacyExcluded') }}</li></ul></div></template><button type="button" class="cloud-privacy" :aria-label="t('settings.drive.privacyTitle')" data-testid="cloud-backup-privacy"><el-icon><Lock /></el-icon>{{ t('settings.drive.privacyBadge') }}</button></el-tooltip></header>
-    <div v-if="hasExtensionBackground" class="cloud-methods" role="radiogroup" :aria-label="t('settings.cloud.method')">
+    <div v-if="hasExtensionBackground && methods.length > 1" class="cloud-methods" role="radiogroup" :aria-label="t('settings.cloud.method')">
       <label v-for="item in methods" :key="item.id" :class="{'is-selected': selected === item.id, 'is-disabled': busy}">
         <input v-model="selected" type="radio" name="cloud-backup-method" :value="item.id" :disabled="busy" :data-testid="`cloud-method-${item.id}`" />{{ item.name }}
       </label>
@@ -24,16 +24,20 @@ import 'element-plus/es/components/alert/style/css';
 import 'element-plus/es/components/tooltip/style/css';
 import {Lock} from '@element-plus/icons-vue';
 import {useUiI18n} from '@/src/ui/i18n';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import GoogleDriveSync from './GoogleDriveSync.vue';
 import WebDavBackup from './WebDavBackup.vue';
 const {t} = useUiI18n();
 const hasExtensionBackground = import.meta.env.BROWSER !== 'userscript';
-const methods = [{id: 'google-drive', name: 'Google Drive'}, {id: 'webdav', name: 'WebDAV'}] as const;
-const selected = ref<'google-drive' | 'webdav'>(import.meta.env.BROWSER === 'safari' ? 'webdav' : 'google-drive');
+const isSafari = browserCapabilities.browser === 'safari' || import.meta.env.BROWSER === 'safari';
+const methods = isSafari
+  ? ([{id: 'webdav', name: 'WebDAV'}] as const)
+  : ([{id: 'google-drive', name: 'Google Drive'}, {id: 'webdav', name: 'WebDAV'}] as const);
+const selected = ref<'google-drive' | 'webdav'>(isSafari ? 'webdav' : 'google-drive');
 const busy = ref(false);
 try {
   const saved = localStorage.getItem('fluentread-cloud-backup-method');
-  if (saved === 'webdav' || saved === 'google-drive') selected.value = saved;
+  if (!isSafari && (saved === 'webdav' || saved === 'google-drive')) selected.value = saved;
 } catch { /* 存储受限时仍可使用默认选择。 */ }
 watch(selected, value => {try {localStorage.setItem('fluentread-cloud-backup-method', value);} catch { /* 选择仍对本次页面有效。 */ }});
 </script>

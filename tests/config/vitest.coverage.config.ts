@@ -1287,6 +1287,8 @@ export default defineConfig({
                 'src/features/image-translation/services/imageBackgroundRepair.ts',
                 'src/platform/http/freeGuestHeaders.ts',
                 'src/providers/translation/free-extended-web.ts',
+                'src/core/i18n/messages/safariPermissions.ts',
+                'src/platform/browser/safariSitePermissions.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

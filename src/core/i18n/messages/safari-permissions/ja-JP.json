@@ -1,0 +1,12 @@
+{
+  "safari.permissions.siteTitle": "Safari のサイトアクセス権限が必要です",
+  "safari.permissions.sitePromptKnown": "Safari はまだ FluentRead に {host} へのアクセスを許可していません。許可するとこのページを翻訳できます。",
+  "safari.permissions.sitePromptRedacted": "Safari がこのタブへのアクセスを制限しています。Safari の「設定 → 機能拡張 → FluentRead」でこのサイト（またはすべてのサイト）へのアクセスを許可してから再度お試しください。",
+  "safari.permissions.allowThisSite": "このサイトを許可",
+  "safari.permissions.granting": "許可をリクエスト中…",
+  "safari.permissions.accessDenied": "アクセスが許可されませんでした。もう一度お試しいただくか、Safari の「設定 → 機能拡張 → FluentRead」で許可してください。",
+  "safari.permissions.siteGranted": "{host} へのアクセスを許可しました。翻訳が始まらない場合はページを再読み込みしてください。",
+  "safari.permissions.serviceAccessNeeded": "Safari はまだ {host} へのアクセスを許可していません。接続テストや翻訳リクエストが失敗する場合があります。",
+  "safari.permissions.grantServiceAccess": "{host} へのアクセスを許可",
+  "safari.permissions.dismiss": "閉じる"
+}

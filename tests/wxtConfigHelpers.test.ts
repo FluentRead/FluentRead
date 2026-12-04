@@ -33,6 +33,7 @@ describe('wxt.config extracted helpers', () => {
         expect(wxtConfig.resolveOnnxWasmVariant).toBe(manifestHelpers.resolveOnnxWasmVariant);
         expect(wxtConfig.createSafariBackgroundPage).toBe(manifestHelpers.createSafariBackgroundPage);
         expect(wxtConfig.configureSafariBackgroundPage).toBe(manifestHelpers.configureSafariBackgroundPage);
+        expect(wxtConfig.configureSafariManifest).toBe(manifestHelpers.configureSafariManifest);
         expect(wxtConfig.configureStableContentUiResources).toBe(manifestHelpers.configureStableContentUiResources);
         expect(wxtConfig.finalizeExtensionZip).toBe(assetHelpers.finalizeExtensionZip);
         expect(wxtConfig.isFastZipEnabled).toBe(assetHelpers.isFastZipEnabled);
@@ -96,12 +97,40 @@ describe('wxt.config extracted helpers', () => {
         expect(firefox.browser_specific_settings?.gecko?.strict_min_version).toBe('140.0');
 
         const safari = manifestHelpers.createSafariManifest({browser: 'safari', manifestVersion: 2}) as {
+            commands?: Record<string, {description: string}>;
             optional_permissions?: string[];
             browser_specific_settings?: {safari?: {strict_min_version?: string}};
         };
         expect(safari.browser_specific_settings?.safari?.strict_min_version).toBe('26.0');
+        expect(safari.commands).toEqual({
+            _execute_browser_action: {description: '__MSG_commandOpenPopup__'},
+            'toggle-page-translation': {description: '__MSG_commandTogglePageTranslation__'},
+        });
         expect(Array.isArray(safari.optional_permissions)).toBe(true);
         expect(safari.optional_permissions!.length).toBeGreaterThan(0);
+        expect(manifestHelpers.SAFARI_HOST_PERMISSIONS).toEqual(['<all_urls>']);
+
+        const safariPost = {
+            options_ui: {page: 'options.html', open_in_tab: true},
+            browser_action: {default_popup: 'popup.html', default_title: '__MSG_extensionToolbarTitle__'},
+            content_scripts: [
+                {matches: ['https://*.mail.163.com/*'], all_frames: true, match_about_blank: true, js: ['content-scripts/neteaseMailFrame.js']},
+                {matches: ['<all_urls>'], world: 'MAIN', js: ['content-scripts/shadowBridge.js']},
+            ],
+        };
+        manifestHelpers.configureSafariManifest({browser: 'safari', manifestVersion: 2}, safariPost);
+        expect(safariPost.options_ui).toEqual({page: 'options.html'});
+        expect(safariPost.browser_action).toMatchObject({
+            default_popup: 'popup.html',
+            default_icon: {'16': 'icon/16.png', '32': 'icon/32.png', '48': 'icon/48.png', '64': 'icon/64.png', '128': 'icon/128.png'},
+        });
+        expect(safariPost.content_scripts[0]).not.toHaveProperty('match_about_blank');
+        expect(safariPost.content_scripts[1]).toHaveProperty('world', 'MAIN');
+
+        const nonSafariPost = {options_ui: {page: 'options.html', open_in_tab: true}, content_scripts: [{match_about_blank: true}]};
+        manifestHelpers.configureSafariManifest({browser: 'firefox', manifestVersion: 2}, nonSafariPost);
+        expect(nonSafariPost.options_ui).toEqual({page: 'options.html', open_in_tab: true});
+        expect(nonSafariPost.content_scripts[0]).toHaveProperty('match_about_blank', true);
 
         const chromeResources = manifestHelpers.createExtensionWebAccessibleResources({browser: 'chrome'}) as Array<{resources: string[]; matches: string[]; use_dynamic_url?: boolean}>;
         const edgeResources = manifestHelpers.createExtensionWebAccessibleResources({browser: 'edge'}) as Array<{resources: string[]; matches: string[]; use_dynamic_url?: boolean}>;

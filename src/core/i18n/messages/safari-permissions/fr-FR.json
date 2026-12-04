@@ -1,0 +1,12 @@
+{
+  "safari.permissions.siteTitle": "Accès au site requis dans Safari",
+  "safari.permissions.sitePromptKnown": "Safari n'a pas encore autorisé FluentRead à accéder à {host}. Autorisez l'accès pour traduire cette page.",
+  "safari.permissions.sitePromptRedacted": "Safari limite l'accès à cet onglet. Ouvrez Safari « Réglages → Extensions → FluentRead » pour autoriser ce site (ou tous les sites), puis réessayez.",
+  "safari.permissions.allowThisSite": "Autoriser ce site",
+  "safari.permissions.granting": "Demande d'autorisation…",
+  "safari.permissions.accessDenied": "L'accès n'a pas été accordé. Vous pouvez réessayer ou l'autoriser dans Safari « Réglages → Extensions → FluentRead ».",
+  "safari.permissions.siteGranted": "Accès accordé pour {host}. Actualisez cette page si la traduction ne démarre pas.",
+  "safari.permissions.serviceAccessNeeded": "Safari n'a pas encore autorisé l'accès à {host}. Les tests de connexion et traductions peuvent échouer.",
+  "safari.permissions.grantServiceAccess": "Autoriser {host}",
+  "safari.permissions.dismiss": "Fermer"
+}

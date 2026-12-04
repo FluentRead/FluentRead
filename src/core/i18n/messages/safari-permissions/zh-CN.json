@@ -1,0 +1,12 @@
+{
+  "safari.permissions.siteTitle": "需要 Safari 网站访问权限",
+  "safari.permissions.sitePromptKnown": "Safari 尚未允许流畅阅读访问 {host}。授权后即可直接翻译当前网页。",
+  "safari.permissions.sitePromptRedacted": "Safari 当前限制了扩展读取此标签页。请前往 Safari「设置 → 扩展 → 流畅阅读」允许访问此网站（或所有网站），然后重新点击翻译。",
+  "safari.permissions.allowThisSite": "允许访问此网站",
+  "safari.permissions.granting": "正在请求授权…",
+  "safari.permissions.accessDenied": "未获得授权。你可以重试，或在 Safari「设置 → 扩展 → 流畅阅读」中允许访问。",
+  "safari.permissions.siteGranted": "已允许访问 {host}。若页面尚未就绪，刷新当前网页后即可翻译。",
+  "safari.permissions.serviceAccessNeeded": "Safari 尚未授权访问 {host}，测试连接和翻译请求可能会失败。",
+  "safari.permissions.grantServiceAccess": "授权访问 {host}",
+  "safari.permissions.dismiss": "关闭提示"
+}

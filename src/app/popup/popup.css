@@ -36,7 +36,7 @@ html, body, #app { min-width: 0; margin: 0; overflow-x: hidden; background: var(
 
 :root.dark body, :root.dark #app { background: var(--fr-color-canvas); }
 button, select, input { font: inherit; }
-button { color: inherit; }
+button { color: inherit; -webkit-appearance: none; appearance: none; }
 button:focus-visible, select:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
 
 .popup-shell {
@@ -229,13 +229,15 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: 1.35; le
 
 .translate-button {
   display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 40px; height: auto; padding: 6px 10px;
-  overflow: hidden; border: 1px solid transparent; border-radius: var(--fr-control-radius, 8px); color: #fff;
-  background: var(--fr-color-brand-action-gradient, var(--fr-color-brand-action, var(--brand-strong)));
+  overflow: hidden; -webkit-appearance: none; appearance: none; border: 1px solid transparent; border-radius: var(--fr-control-radius, 8px); color: #fff;
+  background-color: var(--fr-color-brand-action, var(--brand-strong));
+  background-image: var(--fr-color-brand-action-gradient);
   box-shadow: var(--fr-shadow-brand-action, none); font-size: var(--fr-text-base, 13px); font-weight: 600; cursor: pointer;
-  transition: background var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 .translate-button:hover:not(:disabled) {
-  background: var(--fr-color-brand-action-gradient-hover, var(--fr-color-brand-action-hover, var(--brand-strong)));
+  background-color: var(--fr-color-brand-action-hover, var(--brand-strong));
+  background-image: var(--fr-color-brand-action-gradient-hover);
   box-shadow: var(--fr-shadow-brand-action-hover, var(--fr-shadow-brand-action, none));
 }
 .translate-button:active:not(:disabled) { transform: scale(.985); }
@@ -323,6 +325,33 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: 1.35; le
 }
 .notice { margin: 10px 0 -2px; color: var(--fr-success); font-size: var(--fr-text-xs, 11px); text-align: center; }
 .notice.error { color: var(--fr-danger); }
+.safari-site-access-card {
+  display: grid; gap: 6px; margin-top: 8px; padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--fr-warning) 30%, var(--line));
+  border-radius: var(--fr-control-radius, 8px);
+  color: var(--ink); background: var(--fr-warning-soft);
+  font-size: var(--fr-text-xs, 11px); line-height: 1.5;
+}
+.safari-site-access-card.is-granted {
+  border-color: color-mix(in srgb, var(--fr-success) 30%, var(--line));
+  background: var(--fr-success-soft);
+}
+.safari-site-access-card strong { font-size: var(--fr-text-sm, 12px); font-weight: 600; color: var(--ink); }
+.safari-site-access-card p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.safari-site-access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.safari-site-access-primary {
+  min-height: 28px; padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--brand) 38%, var(--line));
+  border-radius: var(--fr-radius-xs, 6px); color: var(--brand-strong); background: var(--surface);
+  font-size: var(--fr-text-xs, 11px); font-weight: 600; cursor: pointer;
+}
+.safari-site-access-primary:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
+.safari-site-access-primary:disabled { opacity: .6; cursor: wait; }
+.safari-site-access-dismiss {
+  min-height: 28px; padding: 4px 8px; border: 1px solid var(--line);
+  border-radius: var(--fr-radius-xs, 6px); color: var(--muted); background: transparent;
+  font-size: var(--fr-text-xs, 11px); font-weight: 500; cursor: pointer;
+}
+.safari-site-access-dismiss:hover { color: var(--ink); background: var(--surface); }
 
 .features { margin-top: 10px; }
 .popup-content > [data-popup-module] + .hero-card { margin-top: 12px; }

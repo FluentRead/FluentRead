@@ -48,6 +48,7 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
 import countForms from './count-forms.json';
@@ -64,6 +65,7 @@ export const enUSMessages = {
     ...documentLandingMessages['en-US'],
     ...popupSponsorMessages['en-US'],
     ...freePublicProvidersMessages['en-US'],
+    ...safariPermissionsMessages['en-US'],
     ...interfaceSkinRandomMessages['en-US'],
     "settings.backup.includeContext": "Include vocabulary context",
     "feedback.serviceHint": "Check the selected service’s connection or model settings, then try again.",

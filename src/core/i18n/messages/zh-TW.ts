@@ -46,6 +46,7 @@ import {documentLandingMessages} from './documentLanding';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import countForms from './count-forms.json';
 import zhTWLegacyBase from './zh-tw-legacy/zh-TW.json';
 
@@ -75,6 +76,7 @@ export const zhTWMessages = {
     ...interfaceSkinRandomMessages['zh-TW'],
     ...popupSponsorMessages['zh-TW'],
     ...freePublicProvidersMessages['zh-TW'],
+    ...safariPermissionsMessages['zh-TW'],
     "settings.backup.includeContext": "包含單字上下文",
     "feedback.serviceHint": "檢查所選服務的連接或模型設定後再試。",
     "feedback.retryHint": "稍後重試，原文和當前選區會繼續保留。",

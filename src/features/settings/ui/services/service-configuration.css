@@ -64,6 +64,24 @@
 /* 连接字段紧接服务标题或模型行，上方已有分隔线：首行不再重复画线。 */
 .connection-card > :deep(.api-key-list:first-child) { border-top: 0; }
 .connection-card > .configuration-scope { padding: 14px 0 6px; }
+.safari-endpoint-permission {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px;
+  margin-bottom: 14px; padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--fr-warning) 30%, var(--line));
+  border-radius: var(--fr-control-radius, 8px);
+  color: var(--ink); background: var(--fr-warning-soft);
+  font-size: var(--fr-text-sm, 12px); line-height: 1.5;
+}
+.safari-endpoint-permission-copy { min-width: 0; flex: 1 1 200px; overflow-wrap: anywhere; }
+.safari-endpoint-permission-button {
+  flex: 0 0 auto; min-height: 32px; padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--brand) 38%, var(--line));
+  border-radius: var(--fr-control-radius, 8px);
+  color: var(--brand-strong); background: var(--surface);
+  font-size: var(--fr-text-sm, 12px); font-weight: 600; cursor: pointer;
+}
+.safari-endpoint-permission-button:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
+.safari-endpoint-permission-button:disabled { opacity: .6; cursor: wait; }
 .connection-test-inline { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap; margin: 14px 0; }
 .connection-test-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; max-width: 100%; min-height: 36px; padding: 7px 12px; border: 1px solid var(--brand-border, #f3c0ce); border-radius: 8px; color: var(--brand-strong, #bd2853); background: var(--brand-soft, #fff0f4); font-size: 12px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; cursor: pointer; }
 .connection-test-button:hover:not(:disabled) { border-color: var(--brand); }

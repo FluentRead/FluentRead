@@ -25,6 +25,7 @@ import {createReadingDictionaryAliases} from './scripts/testing/reading-annotati
 import {wllamaExtensionWorker} from './scripts/testing/wllama-extension-build';
 import {
     configureSafariBackgroundPage,
+    configureSafariManifest,
     configureStableContentUiResources,
     createChromiumManifest,
     createExtensionWebAccessibleResources,
@@ -34,6 +35,7 @@ import {
     createSafariManifest,
     EXTENSION_HOST_PERMISSIONS,
     resolveOnnxWasmVariant,
+    SAFARI_HOST_PERMISSIONS,
 } from './scripts/testing/wxt-manifest-helpers';
 import {
     aiSdkGatewayStubBuildPlugin,
@@ -66,6 +68,7 @@ export {
     resolveOnnxWasmVariant,
     createSafariBackgroundPage,
     configureSafariBackgroundPage,
+    configureSafariManifest,
     configureStableContentUiResources,
     finalizeExtensionZip,
     isFastZipEnabled,
@@ -112,6 +115,7 @@ export function createExtensionManifest(
             'alarms',
             'contextMenus',
             'declarativeNetRequestWithHostAccess',
+            ...(env.browser === 'safari' ? ['activeTab'] : []),
             ...(env.browser === 'chrome' ? ['identity'] : []),
             ...(capabilities.offscreenDocument ? ['offscreen'] : []),
         ],
@@ -120,7 +124,7 @@ export function createExtensionManifest(
             // 静态 MJS 与随包原始 CPU/WebGPU WASM（Edge 商店拒绝嵌套压缩文件），不放宽到 blob 脚本。
             extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
         },
-        host_permissions: [...EXTENSION_HOST_PERMISSIONS],
+        host_permissions: env.browser === 'safari' ? [...SAFARI_HOST_PERMISSIONS] : [...EXTENSION_HOST_PERMISSIONS],
         web_accessible_resources: createExtensionWebAccessibleResources(env),
         ...createChromiumManifest(env),
         ...createFirefoxManifest(env),
@@ -244,6 +248,7 @@ export default defineConfig({
     hooks: {
         'build:manifestGenerated': (wxt, manifest) => {
             configureSafariBackgroundPage(wxt.config, manifest);
+            configureSafariManifest(wxt.config, manifest);
             configureStableContentUiResources(wxt.config, manifest);
             // 保留 WXT 构建的侧边栏页面及权限，显示范围由打开操作注册。
             if (wxt.config.browser === 'chrome' || wxt.config.browser === 'edge') delete manifest.side_panel;

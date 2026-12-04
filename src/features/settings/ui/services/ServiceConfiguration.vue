@@ -80,6 +80,26 @@
       </div>
     </Teleport>
     <section v-if="service !== services.freeTranslation && service !== services.localTranslation && service !== services.chatgptPlan && !isCompositeService" class="connection-card" data-configuration-group="connection">
+      <div
+        v-if="isSafari && safariEndpointPattern && safariEndpointPermission === 'missing'"
+        class="safari-endpoint-permission"
+        data-testid="safari-service-permission"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="safari-endpoint-permission-copy">
+          <span>{{ safariEndpointDenied ? t('safari.permissions.accessDenied') : t('safari.permissions.serviceAccessNeeded', {host: safariEndpointHost}) }}</span>
+        </div>
+        <button
+          type="button"
+          class="safari-endpoint-permission-button"
+          data-testid="safari-service-permission-grant"
+          :disabled="safariEndpointGrantBusy"
+          :onClick="grantSafariEndpointAccess"
+        >
+          {{ safariEndpointGrantBusy ? t('safari.permissions.granting') : t('safari.permissions.grantServiceAccess', {host: safariEndpointHost}) }}
+        </button>
+      </div>
       <p v-if="service === services.microsoft || service === services.google || service === services.bilibili" class="configuration-scope" data-service-no-setup>{{ t('settings.organization.noSetup') }}</p>
     <template v-if="service === services.myMemory">
       <div class="connection-field" data-mymemory-email>
@@ -531,7 +551,10 @@ import { getDeepLEndpoint } from '@/src/core/config/deepl'
 import browser from 'webextension-polyfill'
 import { normalizeDiagnostic, diagnoseFailure, type Diagnostic } from '@/src/services/diagnostics'
 import { requestConfigSave, waitForConfigPersistenceQueue } from '@/src/services/config/store'
-import { CONNECTION_TEST_MESSAGE, DEFAULT_OLLAMA_ENDPOINT, FETCH_PROVIDER_MODELS_MESSAGE, getAliyunTranslationEndpoint, getHuanYuanEndpoint, getMimoEndpoint, MINIMAX_ENDPOINTS } from '@/src/core/config/constants'
+import { CONNECTION_TEST_MESSAGE, DEFAULT_OLLAMA_ENDPOINT, FETCH_PROVIDER_MODELS_MESSAGE, getAliyunTranslationEndpoint, getHuanYuanEndpoint, getMimoEndpoint, MINIMAX_ENDPOINTS, urls } from '@/src/core/config/constants'
+import { FREE_PROVIDER_ORIGINS } from '@/src/core/config/freeProviderOrigins'
+import { browserCapabilities } from '@/src/platform/browser/capabilities'
+import { getOriginDisplayHost, hasSafariOriginAccess, requestSafariOriginAccess, subscribeSafariOriginAccessChanges, toOriginMatchPattern, type SafariOriginAccessStatus } from '@/src/platform/browser/safariSitePermissions'
 import { supportsProviderModelCatalog } from '@/src/core/config/featureModels'
 import { chromeTranslationPreparationStore } from '@/src/platform/browser/chromeTranslationPreparationRequest'
 import { getTranslationServiceUnavailableMessage } from '@/src/services/translation/capabilities'
@@ -853,6 +876,108 @@ const mimoEndpoint = computed(() => {
   return getMimoEndpoint(config.value.mimoBillingPlan, config.value.mimoRegion)
 })
 
+const isSafari = computed(() => browserCapabilities.browser === 'safari')
+const safariEndpointUrl = computed(() => {
+  if (!isSafari.value) return ''
+  const currentService = service.value
+  if (
+    currentService === services.freeTranslation
+    || currentService === services.localTranslation
+    || currentService === services.chromeTranslator
+    || currentService === services.chatgptPlan
+    || isCompositeService.value
+  ) return ''
+  if (customProvider.value) return customProvider.value.endpoint?.trim() || ''
+  const proxy = config.value.proxy?.[currentService]?.trim() || ''
+  if (currentService === services.aliyunTranslation) return getAliyunTranslationEndpoint(config.value.serviceRegion?.[currentService])
+  if (proxy) return proxy
+  if (currentService === services.deepL) return deeplEndpoint.value
+  if (currentService === services.deeplx) return config.value.deeplx?.trim() || urls[services.deeplx] || ''
+  if (currentService === services.azureOpenai) return config.value.azureOpenaiEndpoint?.trim() || ''
+  if (currentService === services.newapi) return config.value.newApiUrl?.trim() || ''
+  if (currentService === services.ollama) return DEFAULT_OLLAMA_ENDPOINT
+  if (currentService === services.minimax) return minimaxEndpoint.value
+  if (currentService === services.mimo) return mimoEndpoint.value
+  if (currentService === services.huanYuan) return getHuanYuanEndpoint(config.value.serviceRegion?.[currentService])
+  if (currentService === services.custom) return config.value.custom?.trim() || urls[services.custom] || ''
+  if (typeof urls[currentService] === 'string') return urls[currentService]
+  const freeOrigins = (FREE_PROVIDER_ORIGINS as Record<string, readonly string[] | undefined>)[currentService]
+  return freeOrigins?.[0] || ''
+})
+const safariEndpointPattern = computed(() => toOriginMatchPattern(safariEndpointUrl.value))
+const safariEndpointHost = computed(() => getOriginDisplayHost(safariEndpointPattern.value))
+const safariEndpointPermission = ref<SafariOriginAccessStatus | 'idle'>('idle')
+const safariEndpointGrantBusy = ref(false)
+const safariEndpointDenied = ref(false)
+let safariEndpointCheckGeneration = 0
+let safariEndpointCheckController: AbortController | undefined
+let stopSafariEndpointSubscription: (() => void) | undefined
+
+function refreshSafariEndpointPermission(clearDenied = true): void {
+  const generation = ++safariEndpointCheckGeneration
+  safariEndpointCheckController?.abort()
+  safariEndpointCheckController = undefined
+  if (clearDenied) safariEndpointDenied.value = false
+  const pattern = safariEndpointPattern.value
+  if (!active.value || !isSafari.value || !pattern) {
+    safariEndpointPermission.value = 'idle'
+    return
+  }
+  const controller = new AbortController()
+  safariEndpointCheckController = controller
+  void hasSafariOriginAccess(pattern, {signal: controller.signal}).then(status => {
+    if (generation !== safariEndpointCheckGeneration || !active.value || safariEndpointPattern.value !== pattern) return
+    safariEndpointPermission.value = status
+    if (status === 'granted') safariEndpointDenied.value = false
+  }).catch(() => {
+    if (generation !== safariEndpointCheckGeneration) return
+    safariEndpointPermission.value = 'unavailable'
+  })
+}
+
+function grantSafariEndpointAccess(): Promise<void> | void {
+  const pattern = safariEndpointPattern.value
+  if (!active.value || !isSafari.value || !pattern || safariEndpointGrantBusy.value) return
+  const generation = ++safariEndpointCheckGeneration
+  safariEndpointCheckController?.abort()
+  safariEndpointCheckController = undefined
+  const owns = () => active.value && generation === safariEndpointCheckGeneration && safariEndpointPattern.value === pattern
+  safariEndpointGrantBusy.value = true
+  safariEndpointDenied.value = false
+  // 必须在 click 回调同步调用 browser.permissions.request，保留 Safari WebKit 用户激活手势。
+  const request = requestSafariOriginAccess(pattern)
+  return (async () => {
+    try {
+      const granted = await request
+      if (!owns()) return
+      const verified = granted ? await hasSafariOriginAccess(pattern) : 'missing'
+      if (!owns()) return
+      safariEndpointPermission.value = verified
+      safariEndpointDenied.value = verified !== 'granted'
+    } catch {
+      if (owns()) {
+        safariEndpointPermission.value = 'missing'
+        safariEndpointDenied.value = true
+      }
+    } finally {
+      if (generation === safariEndpointCheckGeneration) safariEndpointGrantBusy.value = false
+    }
+  })()
+}
+
+watch(() => [active.value, isSafari.value, safariEndpointPattern.value], () => {
+  refreshSafariEndpointPermission(true)
+}, {immediate: true, flush: 'sync'})
+
+watch(() => active.value && isSafari.value, enabled => {
+  stopSafariEndpointSubscription?.()
+  stopSafariEndpointSubscription = undefined
+  if (!enabled) return
+  stopSafariEndpointSubscription = subscribeSafariOriginAccessChanges(() => {
+    if (!safariEndpointGrantBusy.value) refreshSafariEndpointPermission(false)
+  })
+}, {immediate: true, flush: 'sync'})
+
 type ConnectionTestState = 'idle' | 'testing' | 'success' | 'error'
 type LocalizedConnectionTestMessage = {
   readonly key: string
@@ -962,6 +1087,11 @@ class ConnectionConfigurationError extends Error {}
 onBeforeUnmount(() => {
   clearConnectionDiagnostic()
   stopModelRefresh()
+  safariEndpointCheckGeneration += 1
+  safariEndpointCheckController?.abort()
+  safariEndpointCheckController = undefined
+  stopSafariEndpointSubscription?.()
+  stopSafariEndpointSubscription = undefined
 })
 // 浏览器回报 0 到 1 的下载比例；文字和进度条共用实际比例。
 const chromeDownloadFraction = ref<number>()

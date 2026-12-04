@@ -98,13 +98,25 @@ describe('界面语言注册表', () => {
         for (const {relativeDest, contents} of files) {
             const locale = relativeDest.split('/')[1] as keyof typeof languageByLocale;
             const message = JSON.parse(contents);
-            expect(Object.keys(message).sort()).toEqual(['extensionDescription', 'extensionName', 'extensionToolbarTitle']);
+            expect(Object.keys(message).sort()).toEqual([
+                'commandOpenPopup', 'commandTogglePageTranslation', 'extensionDescription', 'extensionName', 'extensionToolbarTitle',
+            ]);
             expect(message.extensionName).toEqual({message: i18n.translate('common.brand', languageByLocale[locale])});
             expect(message.extensionName.message).toBe(locale === 'zh_CN' ? '流畅阅读' : locale === 'zh_TW' ? '流暢閱讀' : 'FluentRead');
             expect(message.extensionToolbarTitle.message).toContain(`${message.extensionName.message} · `);
-            if (locale === 'zh_CN') expect(message.extensionToolbarTitle.message).toBe('流畅阅读 · 网页翻译、划词翻译');
+            expect(message.commandOpenPopup.message.trim().length).toBeGreaterThan(0);
+            expect(message.commandTogglePageTranslation.message.trim().length).toBeGreaterThan(0);
+            if (locale === 'zh_CN') {
+                expect(message.extensionToolbarTitle.message).toBe('流畅阅读 · 网页翻译、划词翻译');
+                expect(message.commandOpenPopup.message).toBe('打开流畅阅读快捷面板');
+                expect(message.commandTogglePageTranslation.message).toBe('双语翻译或还原当前网页');
+            }
             if (locale === 'zh_TW') expect(message.extensionToolbarTitle.message).toBe('流暢閱讀 · 網頁翻譯、劃詞翻譯');
-            if (locale === 'en') expect(message.extensionToolbarTitle.message).toBe('FluentRead · Translate pages and selected text');
+            if (locale === 'en') {
+                expect(message.extensionToolbarTitle.message).toBe('FluentRead · Translate pages and selected text');
+                expect(message.commandOpenPopup.message).toBe('Open FluentRead popup');
+                expect(message.commandTogglePageTranslation.message).toBe('Translate or restore current page');
+            }
             expect(contents).not.toContain('\n');
         }
         expect(files.filter(({relativeDest}) => relativeDest.startsWith('i18n/'))).toEqual([]);

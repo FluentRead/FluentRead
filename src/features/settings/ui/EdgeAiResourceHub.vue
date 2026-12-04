@@ -296,6 +296,7 @@ import {
   type EdgeResourceHubSnapshot,
 } from '@/src/core/edge-ai/types';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {useUiI18n} from '@/src/ui/i18n';
 import SegmentedControl from './components/SegmentedControl.vue';
 import SettingsGroup from './components/SettingsGroup.vue';
@@ -353,7 +354,7 @@ function formatBytes(bytes: number): string {
 const hardwareBadges = computed(() => {
   const hw = snapshot.value!.hardware;
   const statusLabel = (ready: boolean) => t(ready ? 'edgeAi.hardware.supported' : 'edgeAi.hardware.unsupported');
-  return [
+  const badges = [
     {id: 'webgpu', label: 'WebGPU', value: statusLabel(hw.webgpu), ready: hw.webgpu},
     {id: 'webgpu-f16', label: 'WebGPU FP16', value: statusLabel(hw.webgpuF16), ready: hw.webgpuF16},
     {id: 'wasm-simd', label: 'WASM SIMD', value: statusLabel(hw.wasmSimd), ready: hw.wasmSimd},
@@ -371,13 +372,16 @@ const hardwareBadges = computed(() => {
       value: hw.deviceMemoryGb === null ? t('edgeAi.hardware.unknownMemory') : `${hw.deviceMemoryGb} GB`,
       ready: hw.deviceMemoryGb !== null && hw.deviceMemoryGb >= 8,
     },
-    {
+  ];
+  if (browserCapabilities.browser !== 'safari') {
+    badges.push({
       id: 'chrome-builtin',
       label: t('edgeAi.hardware.chromeBuiltin'),
       value: statusLabel(hw.browserTranslationApi),
       ready: hw.browserTranslationApi,
-    },
-  ];
+    });
+  }
+  return badges;
 });
 
 const displayedMirrors = computed(() => {

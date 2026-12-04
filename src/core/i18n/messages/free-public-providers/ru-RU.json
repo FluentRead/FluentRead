@@ -1,5 +1,15 @@
 {
   "freePublicProviders.so360.label": "360 Переводчик",
   "freePublicProviders.so360.description": "Веб-интерфейс без ключа, только китайский и английский",
-  "freePublicProviders.wikimediaMint.description": "Официальный открытый нейронный перевод Wikimedia, традиционный китайский пока не поддерживается"
+  "freePublicProviders.wikimediaMint.description": "Официальный открытый нейронный перевод Wikimedia, традиционный китайский пока не поддерживается",
+  "freePublicProviders.iflyrec.label": "Переводчик iFLYREC",
+  "freePublicProviders.iflyrec.description": "Веб-интерфейс без ключа с поддержкой 11 языков в паре с упрощённым китайским и нативных пакетов",
+  "freePublicProviders.glosbe.description": "Официальный веб-интерфейс, традиционный китайский пока не поддерживается",
+  "freePublicProviders.lindat.description": "Открытый нейронный перевод Карлова университета для европейских языков и хинди, без китайского",
+  "freePublicProviders.tartuNlp.description": "Открытый нейронный перевод Тартуского университета для европейских языков, без китайского",
+  "freePublicProviders.vivaldi.label": "Переводчик Vivaldi",
+  "freePublicProviders.vivaldi.description": "Экспериментальный веб-интерфейс без ключа с поддержкой нескольких языков и нативных пакетов",
+  "freePublicProviders.duckDuckGo.description": "Экспериментальный веб-интерфейс без ключа с резервным маршрутом через Microsoft",
+  "freePublicProviders.mirai.label": "Переводчик Mirai",
+  "freePublicProviders.mirai.description": "Экспериментальный японский веб-интерфейс NTT для многоязычного перевода с японским"
 }

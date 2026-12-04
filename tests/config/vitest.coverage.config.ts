@@ -1285,6 +1285,8 @@ export default defineConfig({
                 'src/features/document-translation/core/pdfFigureText.ts',
                 'src/features/document-translation/core/pdfTableStructure.ts',
                 'src/features/image-translation/services/imageBackgroundRepair.ts',
+                'src/platform/http/freeGuestHeaders.ts',
+                'src/providers/translation/free-extended-web.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

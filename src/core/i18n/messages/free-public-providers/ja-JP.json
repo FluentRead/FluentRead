@@ -1,5 +1,15 @@
 {
   "freePublicProviders.so360.label": "360 翻訳",
   "freePublicProviders.so360.description": "キー不要の Web エンドポイント、中英翻訳のみ対応",
-  "freePublicProviders.wikimediaMint.description": "Wikimedia 公式のオープン神経機械翻訳（繁体字ターゲット非対応）"
+  "freePublicProviders.wikimediaMint.description": "Wikimedia 公式のオープン神経機械翻訳（繁体字ターゲット非対応）",
+  "freePublicProviders.iflyrec.label": "iFLYREC 翻訳",
+  "freePublicProviders.iflyrec.description": "キー不要の Web エンドポイント、11 言語と簡体字中国語の双方向・ネイティブ一括翻訳に対応",
+  "freePublicProviders.glosbe.description": "公式 Web エンドポイント（繁体字ターゲット非対応）",
+  "freePublicProviders.lindat.description": "カレル大学公式オープン神経機械翻訳（欧州言語・ヒンディー語のみ、中国語非対応）",
+  "freePublicProviders.tartuNlp.description": "タルトゥ大学公式オープン神経機械翻訳（欧州多言語のみ、中国語非対応）",
+  "freePublicProviders.vivaldi.label": "Vivaldi 翻訳",
+  "freePublicProviders.vivaldi.description": "実験的なキー不要 Web エンドポイント、多言語とネイティブ一括翻訳に対応",
+  "freePublicProviders.duckDuckGo.description": "実験的なキー不要 Web エンドポイント、Microsoft 経由のバックアップ経路を提供",
+  "freePublicProviders.mirai.label": "みらい翻訳",
+  "freePublicProviders.mirai.description": "実験的な NTT 日本語 Web エンドポイント、日本語中心の多言語翻訳に対応"
 }

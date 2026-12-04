@@ -1,5 +1,15 @@
 {
   "freePublicProviders.so360.label": "360 번역",
   "freePublicProviders.so360.description": "키 없는 웹 인터페이스, 중영 번역만 지원",
-  "freePublicProviders.wikimediaMint.description": "Wikimedia 공식 오픈 신경망 번역, 번체 목표 미지원"
+  "freePublicProviders.wikimediaMint.description": "Wikimedia 공식 오픈 신경망 번역, 번체 목표 미지원",
+  "freePublicProviders.iflyrec.label": "iFLYREC 번역",
+  "freePublicProviders.iflyrec.description": "키 없는 웹 인터페이스, 11개 언어와 중국어 간체 상호 번역 및 네이티브 일괄 처리 지원",
+  "freePublicProviders.glosbe.description": "공식 웹 인터페이스, 번체 목표 미지원",
+  "freePublicProviders.lindat.description": "카렐 대학교 공식 오픈 신경망 번역, 유럽 언어 및 힌디어만 지원(중국어 미지원)",
+  "freePublicProviders.tartuNlp.description": "타르투 대학교 공식 오픈 신경망 번역, 유럽 다국어만 지원(중국어 미지원)",
+  "freePublicProviders.vivaldi.label": "Vivaldi 번역",
+  "freePublicProviders.vivaldi.description": "실험적 키 없는 웹 인터페이스, 다국어 및 네이티브 일괄 처리 지원",
+  "freePublicProviders.duckDuckGo.description": "실험적 키 없는 웹 인터페이스, Microsoft 업스트림 기반 백업 경로 제공",
+  "freePublicProviders.mirai.label": "Mirai 번역",
+  "freePublicProviders.mirai.description": "실험적 NTT 일본어 웹 인터페이스, 일본어 중심 다국어 번역 지원"
 }

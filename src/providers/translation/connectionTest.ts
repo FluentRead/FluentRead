@@ -113,11 +113,14 @@ export async function runTranslationServiceConnectionTest(
     });
 
     try {
+        const freeTargetLanguage = freeProviderId === 'lindatFree' ? 'fr'
+            : freeProviderId === 'tartuNlpFree' ? 'de'
+                : freeProviderId === 'miraiFree' ? 'ja' : 'zh-Hans';
         const observedRequest = attachTranslationModelUsageObserver({
             origin: CONNECTION_TEST_ORIGIN,
             // 短英文不足以可靠检测语言；固定测试语言对也避免用户选择英文目标时变成同语种请求。
             ...(service === services.myMemory || freeProviderId !== undefined
-                ? {sourceLanguage: 'en', targetLanguage: 'zh-Hans'} : {}),
+                ? {sourceLanguage: 'en', targetLanguage: freeTargetLanguage} : {}),
             context: '',
             pageContext: '',
             summaryPrompt: '',

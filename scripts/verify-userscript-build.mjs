@@ -181,7 +181,8 @@ const artifactBytes = Buffer.byteLength(source);
 // 按功能独立选模型与已发现模型列表配置底座（#1525：config.featureModels / discoveredModels 规范化与悬停、划词、视频字幕、输入框等运行时按功能解析模型；扩展专属目录抓取 modelCatalog.ts 与 featureModels.* 词条已在油猴构建期完全裁剪，无新增依赖）合入最新 origin/main 5524af866 后实测 2,347,816 字节，相对基线 2,342,784 字节净增 5,032 字节（0.2148%）；按既有 1 KB 步长最小增加 5 KB 至 2,348,100，余 284 字节；保留全部协议、资源、排除项和 VM 断言。
 // 译文字体与原文字体对齐（#1442：新增 5 类宿主字体风格识别与目标书写体系字体栈对齐、跨 CJK 风格承接、配置项与实时切换刷新；扩展专属 settings.translationStyle.matchSourceFont*/pageFont* 词条已在油猴构建期裁剪，无新增依赖）基于 origin/main cbcae4f7e 实测 2,356,011 字节，相对基线 2,347,816 字节净增 8,195 字节（0.3490%）；按既有 1 KB 步长最小增加 8 KB 至 2,356,100，余 89 字节；保留全部协议、资源、排除项和 VM 断言。
 // 合入最新 origin/main 82a77e7e4（PR #1546 input-translation 后台生成保留与多面板焦点边界修复及 8 语言 input-writing 词条，本 PR 的 PDF 侧边栏与文档页改动对油猴净增 0 字节，无新增依赖）后实测 2,356,888 字节，相对 2,356,011 字节增加 877 字节，超出原预算 788 字节；按既有 1 KB 步长最小增加 1 KB 至 2,357,100，余 212 字节；保留全部协议、资源、排除项和 VM 断言。
-const MAX_USERSCRIPT_BYTES = 2_357_100;
+// 新增 7 个官方/开放免密钥直连免费翻译服务（free-extended-web.ts：讯飞听见、Glosbe、LINDAT、TartuNLP、Vivaldi、DuckDuckGo、Mirai）、有道多语/繁体 webtranslate AES-CBC 与词霸多语升级、轻量匿名访客头传输（freeGuestHeaders.ts）及 8 语言文案（无新增依赖）基于 origin/main ca8000da2 实测 2,378,952 字节，相对基线 2,356,888 字节净增 22,064 字节（0.9361%），超出原预算 21,852 字节；按既有 1 KB 步长最小增加 22 KB 至 2,379,100，余 148 字节；保留全部协议、资源、排除项和 VM 断言。
+const MAX_USERSCRIPT_BYTES = 2_379_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);

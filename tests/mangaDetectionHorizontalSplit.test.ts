@@ -404,4 +404,79 @@ describe('水平检测框的 UI 边框与分栏拆分', () => {
             pixels: {data: scaled.data, width: 300, height: 120, offsetX: 260, scale: 1},
         })).toEqual([box]);
     });
+
+    it('裁去无彩正文右侧紧邻的独立高饱和彩色认证徽章及附带徽章，同时不误裁彩色正文或过紧/过窄片段', () => {
+        // 1. 典型用户名 + 粉红认证徽章 + 附带深色徽章：裁去两个尾部徽章并保留右硬边界
+        const c = makeCanvas(220, 60, [255, 255, 255]);
+        // 无彩正文 "Donald J. Trump"（多个暗灰列段）
+        c.paintRect(16, 20, 32, 36, [25, 25, 25]);
+        c.paintRect(36, 20, 56, 36, [25, 25, 25]);
+        c.paintRect(62, 20, 96, 36, [25, 25, 25]);
+        // 粉红认证标（gap=6px，w=14px，高饱和）
+        c.paintRect(102, 21, 116, 35, [235, 58, 128]);
+        // 紧随其后的深色 "+" 附带徽章（w=12px）
+        c.paintRect(122, 21, 134, 35, [28, 30, 34]);
+        const box: DetectionBBox = {x0: 12, y0: 18, x1: 140, y1: 38};
+        const probs = makeProbMap(220, 60, box, () => 0.9);
+        const trimmed = splitHorizontalDetectionBoxWithBounds(box, {probabilities: probs, mapWidth: 220, mapHeight: 60, pixels: c.pixels});
+        expect(trimmed).toHaveLength(1);
+        expect(trimmed[0].bbox).toEqual({x0: 12, y0: 18, x1: 96, y1: 38});
+        expect(trimmed[0].hardBounds).toEqual({right: 101});
+
+        // 2. 多段竖边框拆分后，前段已自带 hardBounds.right，裁徽章后取较小右硬边界
+        const splitC = makeCanvas(260, 60, [255, 255, 255]);
+        splitC.paintRect(16, 20, 34, 36, [25, 25, 25]);
+        splitC.paintRect(38, 20, 66, 36, [25, 25, 25]);
+        splitC.paintRect(72, 21, 86, 35, [30, 144, 255]); // 蓝标
+        splitC.paintRect(110, 10, 111, 50, [120, 120, 120]); // 竖边框
+        splitC.paintRect(130, 20, 220, 36, [25, 25, 25]);
+        const splitBox: DetectionBBox = {x0: 12, y0: 18, x1: 230, y1: 38};
+        const splitProbs = makeProbMap(260, 60, splitBox, dx => {
+            const x = splitBox.x0 + dx;
+            return x >= 102 && x < 118 ? 0.2 : 0.9;
+        });
+        const splitParts = splitHorizontalDetectionBoxWithBounds(splitBox, {probabilities: splitProbs, mapWidth: 260, mapHeight: 60, pixels: splitC.pixels});
+        expect(splitParts[0].bbox.x1).toBe(66);
+        expect(splitParts[0].hardBounds?.right).toBe(71);
+
+        // 3. 边界守护：高饱和彩色正文不误裁、过小/过宽/过窄/过紧/墨迹不足/仅剩过短正文均保持原框
+        const coloredBody = makeCanvas(200, 60, [255, 255, 255]);
+        coloredBody.paintRect(16, 20, 42, 36, [220, 40, 60]);
+        coloredBody.paintRect(48, 20, 76, 36, [220, 40, 60]);
+        coloredBody.paintRect(84, 21, 96, 35, [30, 144, 255]);
+        const coloredBox: DetectionBBox = {x0: 12, y0: 18, x1: 110, y1: 38};
+        const coloredProbs = makeProbMap(200, 60, coloredBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(coloredBox, {probabilities: coloredProbs, mapWidth: 200, mapHeight: 60, pixels: coloredBody.pixels}))
+            .toEqual([{bbox: coloredBox}]);
+
+        // 细间距(gap=1)、墨迹过少(total<12)、窄段(runW<4)、宽段(runW>maxBadgeW) 均不触发裁剪
+        const edgeCases = makeCanvas(260, 60, [255, 255, 255]);
+        edgeCases.paintRect(16, 20, 44, 36, [25, 25, 25]);
+        edgeCases.paintRect(50, 20, 113, 36, [25, 25, 25]);
+        edgeCases.paintRect(114, 21, 126, 35, [235, 58, 128]); // gap=1 (<2) 且 run.start=102 >= minTailX=99
+        edgeCases.paintRect(131, 21, 137, 22, [235, 58, 128]); // total=6 (<12)
+        edgeCases.paintRect(143, 21, 145, 35, [235, 58, 128]); // runW=2 (<4)
+        edgeCases.paintRect(151, 21, 205, 35, [235, 58, 128]); // runW=54 (> maxBadgeW=48)
+        const edgeBox: DetectionBBox = {x0: 12, y0: 18, x1: 210, y1: 38};
+        const edgeProbs = makeProbMap(260, 60, edgeBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(edgeBox, {probabilities: edgeProbs, mapWidth: 260, mapHeight: 60, pixels: edgeCases.pixels}))
+            .toEqual([{bbox: edgeBox}]);
+
+        // 正文过短（newX1 <= box.x0 + h）或正文像素不足（bodyTotal < 20）不裁剪
+        const shortBody = makeCanvas(160, 60, [255, 255, 255]);
+        shortBody.paintRect(14, 20, 18, 24, [25, 25, 25]);
+        shortBody.paintRect(21, 20, 25, 24, [25, 25, 25]);
+        shortBody.paintRect(66, 21, 78, 35, [235, 58, 128]);
+        const shortBox: DetectionBBox = {x0: 12, y0: 18, x1: 86, y1: 38};
+        const shortProbs = makeProbMap(160, 60, shortBox, () => 0.9);
+        expect(splitHorizontalDetectionBoxWithBounds(shortBox, {probabilities: shortProbs, mapWidth: 160, mapHeight: 60, pixels: shortBody.pixels}))
+            .toEqual([{bbox: shortBox}]);
+
+        const shortX1Body = makeCanvas(160, 60, [255, 255, 255]);
+        shortX1Body.paintRect(14, 20, 20, 36, [25, 25, 25]);
+        shortX1Body.paintRect(22, 20, 28, 36, [25, 25, 25]);
+        shortX1Body.paintRect(66, 21, 78, 35, [235, 58, 128]);
+        expect(splitHorizontalDetectionBoxWithBounds(shortBox, {probabilities: shortProbs, mapWidth: 160, mapHeight: 60, pixels: shortX1Body.pixels}))
+            .toEqual([{bbox: shortBox}]);
+    });
 });

@@ -99,6 +99,44 @@ describe('只读取原图的文字色与背景证据',()=>{
         const large={...line(box(10,10,990,390)),sourceBoxes:[box(30,30,80,50)]};
         expect(observeImageSourceAppearances(rgba(1000,400),1000,400,[large]).size).toBe(0);
     });
+    it('JPEG 近纯色底色提取合法源字色并拒绝超限、透明、低对比、过少墨迹与多色混杂文字',()=>{
+        const jpegCanvas=()=>{
+            const pixels=rgba(160,120,[253,253,253,255]);
+            for(let y=0;y<120;y++)for(let x=0;x<160;x++){
+                const d=(x+y)%3-1;
+                pixels.set([253+d,253,253-d,255],(y*160+x)*4);
+            }
+            return pixels;
+        };
+        const region=line(box(30,30,130,50));
+        // 1. 合法深灰字色返回仅含 foreground 的结果
+        const valid=jpegCanvas();
+        paint(valid,160,box(38,34,74,46),[32,36,42,255]);
+        expect(observeImageSourceAppearances(valid,160,120,[region]).get(region)).toEqual({foreground:'rgb(32,36,42)'});
+        // 2. sources.length > 64 拒绝
+        const manySources={...line(box(10,10,150,110)),sourceBoxes:Array.from({length:65},(_,i)=>box(15+(i%8)*14,15+Math.floor(i/8)*10,25+(i%8)*14,22+Math.floor(i/8)*10))};
+        expect(observeImageSourceAppearances(valid,160,120,[manySources]).size).toBe(0);
+        // 3. 极小图 ringTotal < 8 拒绝
+        expect(observeImageSourceAppearances(rgba(2,2,[252,252,252,255]),2,2,[line(box(0,0,2,2))]).size).toBe(0);
+        // 4. 外周左右/上下透明像素与框内透明像素均拒绝
+        const sideAlpha=valid.slice();sideAlpha[(40*160+28)*4+3]=200;
+        expect(observeImageSourceAppearances(sideAlpha,160,120,[region]).size).toBe(0);
+        const insideAlpha=valid.slice();insideAlpha[(40*160+50)*4+3]=200;
+        expect(observeImageSourceAppearances(insideAlpha,160,120,[region]).size).toBe(0);
+        // 5. 外周同桶占比 >= 80% 但超过 ±14 容差导致 ringInliers < 0.8 拒绝（79% 为 255、2% 为 240、19% 为 100）
+        const noisyRing=rgba(160,120,[255,255,255,255]);paint(noisyRing,160,box(38,34,74,46),[32,36,42,255]);
+        // region ring: x0=28..131 (104px*2=208), y0=29..50 (22px*2=44) -> total=252, 80%=201.6
+        for(let x=28;x<76;x++)noisyRing.set([100,100,100,255],(28*160+x)*4); // 48px (19%) in 0x60 bucket
+        for(let x=76;x<82;x++)noisyRing.set([240,240,240,255],(28*160+x)*4); // 6px (2.4%) in 0xF0 bucket, diff from mean(255)=15 > 14
+        expect(observeImageSourceAppearances(noisyRing,160,120,[region]).size).toBe(0);
+        // 6. 墨迹像素不足 (<8) 或多色混杂 (consistent < 0.85) 或低对比度均拒绝
+        const tinyInk=jpegCanvas();paint(tinyInk,160,box(40,40,42,42),[20,20,20,255]);
+        expect(observeImageSourceAppearances(tinyInk,160,120,[region]).size).toBe(0);
+        const multiColor=valid.slice();paint(multiColor,160,box(80,34,116,46),[220,40,80,255]);
+        expect(observeImageSourceAppearances(multiColor,160,120,[region]).size).toBe(0);
+        const lowContrast=jpegCanvas();paint(lowContrast,160,box(38,34,74,46),[210,210,210,255]);
+        expect(observeImageSourceAppearances(lowContrast,160,120,[region]).size).toBe(0);
+    });
 });
 
 describe('新增绘字像素的空白与邻文验证',()=>{

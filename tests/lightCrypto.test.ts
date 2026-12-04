@@ -14,9 +14,11 @@ import MD5 from 'crypto-js/md5';
 import modeECB from 'crypto-js/mode-ecb';
 import padPkcs7 from 'crypto-js/pad-pkcs7';
 import {
+    aesCbcDecryptBase64UrlUtf8,
     aesEcbDecryptBase64Utf8,
     aesEcbEncryptUtf8Base64,
     hmacSha256Base64Url,
+    md5Bytes,
     md5Hex,
 } from '@/src/shared/crypto/lightCrypto';
 
@@ -182,6 +184,32 @@ describe('lightCrypto', () => {
             invalidUtf8[1] = 0xfe;
             expect(() => aesEcbDecryptBase64Utf8(encryptRawBlock(invalidUtf8, icibaResponseKey), icibaResponseKey))
                 .toThrow();
+        });
+    });
+
+    describe('AES-128-CBC / PKCS#7 & md5Bytes', () => {
+        it('decrypts Base64 and unpadded Base64URL ciphertexts identically to Node crypto across single and multi-block inputs', () => {
+            const key = md5Bytes('ydsecret://query/key/test-key');
+            const iv = md5Bytes('ydsecret://query/iv/test-iv');
+            expect(key).toHaveLength(16);
+            expect(iv).toHaveLength(16);
+            for (const plain of ['', 'short', 'exactly16bytes!!', '{"code":0,"msg":"你好世界，多块 AES-CBC 测试文本！"}']) {
+                const cipher = createCipheriv('aes-128-cbc', key, iv);
+                const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+                const base64 = encrypted.toString('base64');
+                const base64Url = base64.replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/gu, '');
+                expect(aesCbcDecryptBase64UrlUtf8(base64, key, iv)).toBe(plain);
+                expect(aesCbcDecryptBase64UrlUtf8(base64Url, key, iv)).toBe(plain);
+            }
+        });
+
+        it('rejects invalid key, IV, or ciphertext length in AES-128-CBC decryption', () => {
+            const key = md5Bytes('k');
+            const iv = md5Bytes('i');
+            expect(() => aesCbcDecryptBase64UrlUtf8('AAAAAAAAAAAAAAAAAAAAAA==', new Uint8Array(8), iv)).toThrow('AES-128 key must be 16 UTF-8 bytes');
+            expect(() => aesCbcDecryptBase64UrlUtf8('AAAAAAAAAAAAAAAAAAAAAA==', key, new Uint8Array(8))).toThrow('AES-128 IV must be 16 bytes');
+            expect(() => aesCbcDecryptBase64UrlUtf8('', key, iv)).toThrow('Invalid AES-CBC ciphertext length');
+            expect(() => aesCbcDecryptBase64UrlUtf8(btoa('short'), key, iv)).toThrow('Invalid AES-CBC ciphertext length');
         });
     });
 });

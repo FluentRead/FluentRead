@@ -1,8 +1,8 @@
 /**
  * @file src/shared/crypto/lightCrypto.ts
- * 文件职责：提供同步、零膨胀的轻量密码学原语（MD5、HMAC-SHA256 Base64URL 与 AES-128-ECB/PKCS#7），完全替代扩展源码中的 crypto-js 依赖。
- * 主要内容：实现 RFC 1321 UTF-8 MD5 十六进制摘要、基于项目已有 @noble/hashes 的同步 HMAC-SHA256 Base64URL 签名（用于智谱 JWT 鉴权），以及标准 FIPS-197 AES-128-ECB PKCS#7 UTF-8/Base64 加解密（用于金山词霸匿名网页协议签名与响应解码）。
- * 模块边界：位于 src/shared 无业务语义基础层，只处理传入字符串并返回编码结果；不缓存密钥、不发起网络请求、不依赖浏览器扩展 API 或业务配置。
+ * 文件职责：提供同步、零膨胀的轻量密码学原语（MD5、HMAC-SHA256 Base64URL 与 AES-128-ECB/CBC PKCS#7），完全替代扩展源码中的 crypto-js 依赖。
+ * 主要内容：实现 RFC 1321 UTF-8 MD5 字节与十六进制摘要、基于项目已有 @noble/hashes 的同步 HMAC-SHA256 Base64URL 签名（用于智谱 JWT 鉴权），以及标准 FIPS-197 AES-128-ECB/CBC PKCS#7 UTF-8/Base64 加解密（用于金山词霸与有道网页匿名协议签名及响应解码）。
+ * 模块边界：位于 src/shared 无业务语义基础层，只处理传入字符串或字节并返回编码结果；不缓存密钥、不发起网络请求、不依赖浏览器扩展 API 或业务配置。
  */
 import {hmac} from '@noble/hashes/hmac';
 import {sha256} from '@noble/hashes/sha2';
@@ -79,8 +79,7 @@ function gfMul(a: number, b: number): number {
     return result;
 }
 
-function expandAes128Key(utf8Key: string): Uint8Array {
-    const key = utf8Encoder.encode(utf8Key);
+function expandAes128KeyBytes(key: Uint8Array): Uint8Array {
     if (key.length !== 16) throw new Error('AES-128 key must be 16 UTF-8 bytes');
     const roundKeys = new Uint8Array(176);
     roundKeys.set(key);
@@ -104,6 +103,10 @@ function expandAes128Key(utf8Key: string): Uint8Array {
         roundKeys[offset + 3] = roundKeys[offset - 13]! ^ b3;
     }
     return roundKeys;
+}
+
+function expandAes128Key(utf8Key: string): Uint8Array {
+    return expandAes128KeyBytes(utf8Encoder.encode(utf8Key));
 }
 
 function addRoundKey(state: Uint8Array, roundKeys: Uint8Array, roundOffset: number): void {
@@ -201,8 +204,8 @@ function decryptAes128Block(input: Uint8Array, offset: number, roundKeys: Uint8A
     output.set(state, offset);
 }
 
-/** 计算 UTF-8 字符串的 RFC 1321 MD5 摘要，返回 32 位小写十六进制字符串。 */
-export function md5Hex(input: string): string {
+/** 计算 UTF-8 字符串的 RFC 1321 MD5 摘要，返回 16 字节原始摘要。 */
+export function md5Bytes(input: string): Uint8Array {
     const message = utf8Encoder.encode(input);
     const paddedLength = (message.length + 9 + 63) & ~63;
     const padded = new Uint8Array(paddedLength);
@@ -262,7 +265,12 @@ export function md5Hex(input: string): string {
     digestView.setUint32(4, b0, true);
     digestView.setUint32(8, c0, true);
     digestView.setUint32(12, d0, true);
-    return bytesToHex(digest);
+    return digest;
+}
+
+/** 计算 UTF-8 字符串的 RFC 1321 MD5 摘要，返回 32 位小写十六进制字符串。 */
+export function md5Hex(input: string): string {
+    return bytesToHex(md5Bytes(input));
 }
 
 /** 同步计算 UTF-8 字符串的 HMAC-SHA256，并返回无填充 Base64URL 编码结果。 */
@@ -286,6 +294,19 @@ export function aesEcbEncryptUtf8Base64(plaintext: string, utf8Key: string): str
     return bytesToBase64(output);
 }
 
+function unpadPkcs7Utf8(plain: Uint8Array): string {
+    const padLength = plain[plain.length - 1]!;
+    if (padLength < 1 || padLength > 16) {
+        throw new Error('Invalid PKCS#7 padding');
+    }
+    for (let index = plain.length - padLength; index < plain.length; index += 1) {
+        if (plain[index] !== padLength) {
+            throw new Error('Invalid PKCS#7 padding');
+        }
+    }
+    return utf8Decoder.decode(plain.subarray(0, plain.length - padLength));
+}
+
 /** 使用 AES-128-ECB + PKCS#7 解密标准 Base64 密文，校验填充与 UTF-8 合法性后返回明文。 */
 export function aesEcbDecryptBase64Utf8(ciphertextBase64: string, utf8Key: string): string {
     const roundKeys = expandAes128Key(utf8Key);
@@ -297,14 +318,26 @@ export function aesEcbDecryptBase64Utf8(ciphertextBase64: string, utf8Key: strin
     for (let offset = 0; offset < cipher.length; offset += 16) {
         decryptAes128Block(cipher, offset, roundKeys, plain);
     }
-    const padLength = plain[plain.length - 1]!;
-    if (padLength < 1 || padLength > 16) {
-        throw new Error('Invalid PKCS#7 padding');
+    return unpadPkcs7Utf8(plain);
+}
+
+/** 使用 AES-128-CBC + PKCS#7 解密 Base64 或 Base64URL 密文，校验 IV、填充与 UTF-8 合法性后返回明文。 */
+export function aesCbcDecryptBase64UrlUtf8(ciphertext: string, keyBytes: Uint8Array, ivBytes: Uint8Array): string {
+    const roundKeys = expandAes128KeyBytes(keyBytes);
+    if (ivBytes.length !== 16) throw new Error('AES-128 IV must be 16 bytes');
+    const normalized = ciphertext.trim().replace(/-/gu, '+').replace(/_/gu, '/');
+    const paddedBase64 = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const cipher = base64ToBytes(paddedBase64);
+    if (cipher.length === 0 || cipher.length % 16 !== 0) {
+        throw new Error('Invalid AES-CBC ciphertext length');
     }
-    for (let index = plain.length - padLength; index < plain.length; index += 1) {
-        if (plain[index] !== padLength) {
-            throw new Error('Invalid PKCS#7 padding');
+    const plain = new Uint8Array(cipher.length);
+    for (let offset = 0; offset < cipher.length; offset += 16) {
+        decryptAes128Block(cipher, offset, roundKeys, plain);
+        const previous = offset === 0 ? ivBytes : cipher.subarray(offset - 16, offset);
+        for (let index = 0; index < 16; index += 1) {
+            plain[offset + index] ^= previous[index]!;
         }
     }
-    return utf8Decoder.decode(plain.subarray(0, plain.length - padLength));
+    return unpadPkcs7Utf8(plain);
 }

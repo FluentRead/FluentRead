@@ -637,7 +637,9 @@
       "tests/pdfVectorExport.test.ts",
       "tests/imageDenoisingRepair.test.ts",
       "tests/pdfLayoutQualityRegression.test.ts",
-      "tests/imageBackgroundRepair.test.ts"
+      "tests/imageBackgroundRepair.test.ts",
+      "tests/freeExtendedWebProviders.test.ts",
+      "tests/freeGuestHeaders.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

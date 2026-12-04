@@ -1,5 +1,15 @@
 {
   "freePublicProviders.so360.label": "360 Translate",
   "freePublicProviders.so360.description": "Keyless web endpoint, Chinese–English only",
-  "freePublicProviders.wikimediaMint.description": "Wikimedia official open neural translation; Traditional Chinese target not yet supported"
+  "freePublicProviders.wikimediaMint.description": "Wikimedia official open neural translation; Traditional Chinese target not yet supported",
+  "freePublicProviders.iflyrec.label": "iFLYREC",
+  "freePublicProviders.iflyrec.description": "Keyless web endpoint supporting 11 languages with Simplified Chinese and native batching",
+  "freePublicProviders.glosbe.description": "Official web endpoint; Traditional Chinese target not yet supported",
+  "freePublicProviders.lindat.description": "Charles University open neural translation for European languages and Hindi; no Chinese",
+  "freePublicProviders.tartuNlp.description": "University of Tartu open neural translation for European languages; no Chinese",
+  "freePublicProviders.vivaldi.label": "Vivaldi Translate",
+  "freePublicProviders.vivaldi.description": "Experimental keyless web endpoint supporting multiple languages and native batching",
+  "freePublicProviders.duckDuckGo.description": "Experimental keyless web endpoint providing a backup route via Microsoft upstream",
+  "freePublicProviders.mirai.label": "Mirai Translate",
+  "freePublicProviders.mirai.description": "Experimental NTT Japanese web endpoint for multilingual Japanese translation"
 }

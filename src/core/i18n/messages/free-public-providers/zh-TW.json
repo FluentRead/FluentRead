@@ -1,5 +1,15 @@
 {
   "freePublicProviders.so360.label": "360 翻譯",
   "freePublicProviders.so360.description": "免金鑰網頁介面，僅支援中英互譯",
-  "freePublicProviders.wikimediaMint.description": "維基媒體官方開放神經翻譯，暫不支援繁體目標"
+  "freePublicProviders.wikimediaMint.description": "維基媒體官方開放神經翻譯，暫不支援繁體目標",
+  "freePublicProviders.iflyrec.label": "訊飛聽見",
+  "freePublicProviders.iflyrec.description": "免金鑰網頁介面，支援 11 語種與簡體中文互譯及原生合批",
+  "freePublicProviders.glosbe.description": "官方網頁介面，暫不支援繁體目標",
+  "freePublicProviders.lindat.description": "查理大學官方開放神經翻譯，僅支援歐語與印地語，暫無中譯",
+  "freePublicProviders.tartuNlp.description": "塔爾圖大學官方開放神經翻譯，僅支援歐洲多語，暫無中譯",
+  "freePublicProviders.vivaldi.label": "Vivaldi 翻譯",
+  "freePublicProviders.vivaldi.description": "實驗性免金鑰網頁介面，支援多語種與原生合批",
+  "freePublicProviders.duckDuckGo.description": "實驗性免金鑰網頁介面，經微軟上游提供備用線路",
+  "freePublicProviders.mirai.label": "Mirai 翻譯",
+  "freePublicProviders.mirai.description": "實驗性 NTT 日語網頁介面，支援日語多語互譯"
 }

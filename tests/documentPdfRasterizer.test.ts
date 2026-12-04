@@ -231,6 +231,33 @@ describe('PDF translation painter rotated geometry', () => {
             blocks: [{...block, ...geometry, height: 80}], translations: ['甲']});
         expect(context.fillText).toHaveBeenCalled(); expect(context.fillRect).toHaveBeenCalled();
     });
+    it('expands vertical clip headroom when CJK glyphs ascend above textBaseline=top (macOS Gecko CoreText) while keeping table cells bounded', () => {
+        const canvas = document.createElement('canvas'); canvas.width = 200; canvas.height = 200;
+        const context = canvases[0].getContext();
+        context.measureText.mockImplementation((value: string) => ({
+            width: value.length * 10,
+            actualBoundingBoxAscent: 3,
+            actualBoundingBoxDescent: 15,
+        }));
+        // Normal paragraph: clip rect expands upward by 4px so top strokes of Chinese glyphs are not sliced.
+        paintPdfTranslation(canvas, {...input(), width: 200, height: 200,
+            blocks: [{...block, x: 10, y: 20, width: 120, height: 12, fontSize: 12, lineHeight: 12, lineCount: 1}],
+            translations: ['注意力机制']});
+        const [, clipTop, , clipHeight] = context.rect.mock.calls[0];
+        expect(clipTop).toBeLessThan(20);
+        expect(clipTop + clipHeight).toBeGreaterThan(32);
+
+        // Table cell: clip stays strictly inside cell bounds and nudges textY downward instead of crossing borders.
+        context.rect.mockClear();
+        context.fillText.mockClear();
+        const cell = {...block, x: 10, y: 20, width: 120, height: 16, fontSize: 12, lineHeight: 14, lineCount: 1,
+            kind: 'table' as const, cellBounds: {x: 9, y: 19.5, width: 122, height: 17}};
+        paintPdfTranslation(canvas, {...input(), width: 200, height: 200, blocks: [cell], translations: ['注意力机制']});
+        expect(context.rect).toHaveBeenCalledWith(10, 20, 120, 16);
+        const fillY = context.fillText.mock.calls[0][2];
+        expect(fillY).toBeGreaterThan(20);
+        expect(fillY).toBeLessThanOrEqual(24);
+    });
 });
 
 describe('PDF readable export complete content and resource lifecycle', () => {

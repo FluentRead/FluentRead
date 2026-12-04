@@ -14,9 +14,17 @@ import {createPdfReaderBidiBuildPlugin} from '../../scripts/testing/pdfjs-bidi-b
 const integrationDir = dirname(fileURLToPath(import.meta.url));
 const repositoryDir = resolve(integrationDir, '../..');
 
+const VALID_MODES = {
+    native: 'FluentReadZotero',
+    runner: 'FluentReadZoteroRunner',
+    workspace: 'FluentReadZoteroWorkspace',
+    preferences: 'FluentReadZoteroPreferences',
+} as const;
+
 export default defineConfig(({mode}) => {
-    if (mode !== 'native' && mode !== 'workspace') throw new Error('Zotero 构建须指定 native 或 workspace 模式');
-    const native = mode === 'native';
+    if (!(mode in VALID_MODES)) throw new Error('Zotero 构建须指定 native、runner、workspace 或 preferences 模式');
+    const typedMode = mode as keyof typeof VALID_MODES;
+    const native = typedMode === 'native';
     return {
         base: './',
         publicDir: false,
@@ -40,7 +48,7 @@ export default defineConfig(({mode}) => {
             __VUE_OPTIONS_API__: true,
             __VUE_PROD_DEVTOOLS__: false,
             __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false,
-            'import.meta.url': JSON.stringify(`chrome://fluentread/content/${mode}.js`),
+            'import.meta.url': JSON.stringify(`chrome://fluentread/content/${typedMode}.js`),
         },
         build: {
             outDir: resolve(integrationDir, 'dist/plugin'),
@@ -49,10 +57,10 @@ export default defineConfig(({mode}) => {
             sourcemap: false,
             cssCodeSplit: false,
             lib: {
-                entry: resolve(integrationDir, `${mode}.ts`),
-                name: native ? 'FluentReadZotero' : 'FluentReadZoteroWorkspace',
+                entry: resolve(integrationDir, `${typedMode}.ts`),
+                name: VALID_MODES[typedMode],
                 formats: ['iife'],
-                fileName: () => `content/${mode}.js`,
+                fileName: () => `content/${typedMode}.js`,
             },
             rolldownOptions: {
                 output: {

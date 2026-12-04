@@ -35,7 +35,10 @@ async function createValidFixture() {
     const xpiPath = join(root, 'fluentread-zotero.xpi');
     const manifestSource = await readFile(join(zoteroDir, 'manifest.json'), 'utf8');
     const bootstrapSource = await readFile(join(zoteroDir, 'bootstrap.js'), 'utf8');
+    const runnerHtmlSource = await readFile(join(zoteroDir, 'runner.html'), 'utf8');
     const workspaceHtmlSource = await readFile(join(zoteroDir, 'workspace.html'), 'utf8');
+    const preferencesXhtmlSource = await readFile(join(zoteroDir, 'preferences.xhtml'), 'utf8');
+    const preferencesHtmlSource = await readFile(join(zoteroDir, 'preferences.html'), 'utf8');
 
     for (const file of REQUIRED_ZOTERO_FILES) {
         await writeText(pluginDir, file, 'placeholder-content');
@@ -43,8 +46,13 @@ async function createValidFixture() {
     await writeText(pluginDir, 'manifest.json', manifestSource);
     await writeText(pluginDir, 'bootstrap.js', bootstrapSource);
     await writeText(pluginDir, 'content/native.js', 'var FluentReadZotero = {startup(){}, shutdown(){}};');
+    await writeText(pluginDir, 'content/runner.js', 'var FluentReadZoteroRunner = {};');
     await writeText(pluginDir, 'content/workspace.js', 'var FluentReadZoteroWorkspace = {};');
+    await writeText(pluginDir, 'content/preferences.js', 'var FluentReadZoteroPreferences = {};');
+    await writeText(pluginDir, 'content/runner.html', runnerHtmlSource);
     await writeText(pluginDir, 'content/workspace.html', workspaceHtmlSource);
+    await writeText(pluginDir, 'content/preferences.xhtml', preferencesXhtmlSource);
+    await writeText(pluginDir, 'content/preferences.html', preferencesHtmlSource);
     await writeText(pluginDir, 'content/pdfjs/pdf.worker.min.mjs', patchPdfWorkerForZotero7('export const worker = true;\n'));
     await writeText(pluginDir, 'licenses/vue-MIT.txt', 'MIT License');
 
@@ -180,6 +188,15 @@ describe('Zotero packaging and verification', () => {
         const {pluginDir: pluginDir3, xpiPath: xpiPath3} = await createValidFixture();
         await rm(join(pluginDir3, 'licenses/vue-MIT.txt'));
         await expect(verifyZoteroPackage({pluginDir: pluginDir3, xpiPath: xpiPath3, checkArchive: false})).rejects.toThrow('licenses/');
+
+        // preferences.html must also carry strict CSP and preferences.xhtml must embed it via <html:iframe>.
+        const {pluginDir: pluginDir4, xpiPath: xpiPath4} = await createValidFixture();
+        await writeText(pluginDir4, 'content/preferences.html', '<link href="preferences.css"><script src="preferences.js"></script>');
+        await expect(verifyZoteroPackage({pluginDir: pluginDir4, xpiPath: xpiPath4, checkArchive: false})).rejects.toThrow('Content-Security-Policy');
+
+        const {pluginDir: pluginDir5, xpiPath: xpiPath5} = await createValidFixture();
+        await writeText(pluginDir5, 'content/preferences.xhtml', '<vbox xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"></vbox>');
+        await expect(verifyZoteroPackage({pluginDir: pluginDir5, xpiPath: xpiPath5, checkArchive: false})).rejects.toThrow('<html:iframe>');
     });
 
     it('rejects tampered XPI archives with parity mismatches, extra entries, path traversal, or CRC32 corruption', async () => {

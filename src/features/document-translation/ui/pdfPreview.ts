@@ -520,16 +520,36 @@ function* paintPdfTranslationSteps(
                     }
                 } else {
                     const maxWidth = Math.max(1, width * 0.985);
-                    context.beginPath();
-                    context.rect(x, y, width, height);
-                    context.clip();
                     context.fillStyle = foreground;
                     context.textBaseline = 'top';
                     if (direction) context.direction = direction;
                     context.textAlign = block.textAlign;
                     context.font = `${block.fontWeight} ${fontSize}px ${family}`;
+                    // macOS Gecko/CoreText 上 textBaseline='top' 的中文上沿字形可能高出 y（actualBoundingBoxAscent > 0），
+                    // 严格按 (x, y, width, height) 裁剪会水平截断首行字头；按实测上/下探扩展裁剪框，表格/面板内则轻微下移避免越界。
+                    const boundedContainer = Boolean(block.cellBounds || block.panelBounds);
+                    const firstMetrics = lines[0] ? context.measureText(lines[0]) : undefined;
+                    const rawAscent = firstMetrics && Number.isFinite(firstMetrics.actualBoundingBoxAscent)
+                        ? Math.max(0, firstMetrics.actualBoundingBoxAscent)
+                        : 0;
+                    const clipTopPad = !boundedContainer && rawAscent > 0
+                        ? Math.min(Math.ceil(rawAscent + 1), fontSize * 0.35, Math.max(0, y))
+                        : 0;
+                    const topNudge = rawAscent > clipTopPad
+                        ? Math.min(rawAscent - clipTopPad, Math.max(0, height - fontSize))
+                        : 0;
+                    const lastMetrics = lines.length > 0 ? context.measureText(lines[lines.length - 1]) : undefined;
+                    const lastBottom = lastMetrics && Number.isFinite(lastMetrics.actualBoundingBoxDescent)
+                        ? y + topNudge + (lines.length - 1) * lineHeight + Math.max(0, lastMetrics.actualBoundingBoxDescent)
+                        : 0;
+                    const clipBottomPad = !boundedContainer && lastBottom > y + height
+                        ? Math.min(Math.ceil(lastBottom - (y + height) + 1), fontSize * 0.35, Math.max(0, virtualHeight - (y + height)))
+                        : 0;
+                    context.beginPath();
+                    context.rect(x, y - clipTopPad, width, height + clipTopPad + clipBottomPad);
+                    context.clip();
                     const textX = block.textAlign === 'center' ? x + width / 2 : block.textAlign === 'right' ? x + width : x;
-                    let textY = y;
+                    let textY = y + topNudge;
                     lines.forEach((line) => {
                         const drawMax = fitScaleX < 1 ? Math.min(maxWidth, context.measureText(line).width * fitScaleX) : maxWidth;
                         context.fillText(line, textX, textY, drawMax);

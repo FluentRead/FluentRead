@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" width="880" height="340" role="img" aria-label="FluentRead for Zotero native integration preview">
+  <defs>
+    <style>
+      .bg { fill: #f6f7fa; }
+      .win { fill: #ffffff; stroke: #e7eaf1; stroke-width: 1.2; }
+      .chrome { fill: #f1f3f7; }
+      .bar { fill: #ffffff; stroke: #e7eaf1; stroke-width: 1; }
+      .card { fill: #f7f8fb; stroke: #e7eaf1; stroke-width: 1; }
+      .ink { fill: #172033; font-family: system-ui, -apple-system, "PingFang SC", sans-serif; }
+      .muted { fill: #5d6678; font-family: system-ui, -apple-system, "PingFang SC", sans-serif; }
+      .brand { fill: #ef4776; }
+      .brand-soft { fill: #fff0f5; stroke: #ef4776; stroke-width: 1; }
+      .ok { fill: #24b47e; }
+      .pulse { animation: frPulse 2.4s ease-in-out infinite; transform-origin: 184px 66px; }
+      .prog { animation: frProg 4.2s ease-in-out infinite; }
+      .pair { animation: frPair 3.2s ease-in-out infinite; }
+      @keyframes frPulse { 0%,100% { opacity: 0.25; transform: scale(1); } 50% { opacity: 0.65; transform: scale(1.22); } }
+      @keyframes frProg { 0% { width: 22px; } 65%,100% { width: 158px; } }
+      @keyframes frPair { 0%,20% { fill-opacity: 0.08; } 45%,75% { fill-opacity: 0.24; } 100% { fill-opacity: 0.08; } }
+      @media (prefers-reduced-motion: reduce) { .pulse, .prog, .pair { animation: none; } }
+    </style>
+  </defs>
+
+  <rect width="880" height="340" rx="16" class="bg"/>
+  <rect x="16" y="16" width="848" height="308" rx="12" class="win"/>
+  <path d="M16 28a12 12 0 0 1 12-12h824a12 12 0 0 1 12 12v22H16z" class="chrome"/>
+  <circle cx="36" cy="33" r="4.5" fill="#e57373"/>
+  <circle cx="51" cy="33" r="4.5" fill="#f5c249"/>
+  <circle cx="66" cy="33" r="4.5" fill="#6fcf97"/>
+  <rect x="92" y="23" width="110" height="20" rx="6" fill="#ffffff" stroke="#e7eaf1"/>
+  <text x="147" y="37" text-anchor="middle" font-size="11" font-weight="600" class="ink">我的文库</text>
+  <rect x="208" y="23" width="176" height="20" rx="6" fill="#fff0f5" stroke="#ef4776"/>
+  <text x="296" y="37" text-anchor="middle" font-size="11" font-weight="600" fill="#d4235a">Attention Is All You Need</text>
+  <text x="844" y="37" text-anchor="end" font-size="10.5" class="muted">Zotero 7–10 · Native Integration</text>
+
+  <!-- Toolbar -->
+  <rect x="28" y="54" width="824" height="26" rx="7" class="bar"/>
+  <rect x="40" y="60" width="18" height="14" rx="4" fill="#eef0f5"/>
+  <rect x="66" y="60" width="18" height="14" rx="4" fill="#eef0f5"/>
+  <rect x="92" y="60" width="18" height="14" rx="4" fill="#eef0f5"/>
+  <rect x="118" y="60" width="18" height="14" rx="4" fill="#eef0f5"/>
+  <circle cx="184" cy="67" r="13" fill="#ef4776" class="pulse"/>
+  <rect x="174" y="57" width="20" height="20" rx="5.5" class="brand"/>
+  <g fill="none" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M179.5 61.5a5.5 5.5 0 0 1 8.4 1"/>
+    <polyline points="188.2 60.4 188.2 62.7 185.9 62.7"/>
+    <path d="M188.5 72.5a5.5 5.5 0 0 1-8.4-1"/>
+    <polyline points="179.8 73.6 179.8 71.3 182.1 71.3"/>
+    <path d="M176.8 70.3l2.2-6 2.2 6M177.5 68.5h3"/>
+    <rect x="184.4" y="65.6" width="6.2" height="3.2" rx="0.5"/>
+    <line x1="187.5" y1="64" x2="187.5" y2="70.8"/>
+  </g>
+  <text x="204" y="71" font-size="11" class="muted">主工具栏一键后台翻译</text>
+  <rect x="760" y="58" width="22" height="18" rx="5" fill="#fff0f5"/>
+  <text x="771" y="71" text-anchor="middle" font-size="11" fill="#d4235a">⇄</text>
+  <rect x="788" y="58" width="22" height="18" rx="5" fill="#fff0f5"/>
+  <text x="799" y="71" text-anchor="middle" font-size="11" fill="#d4235a">✦</text>
+  <text x="818" y="71" font-size="10.5" class="muted">辅助</text>
+
+  <!-- Left: Bilingual PDF with Hover Sentence Sync & Info Highlight -->
+  <rect x="28" y="92" width="588" height="218" rx="9" class="card"/>
+  <rect x="40" y="104" width="276" height="194" rx="7" fill="#ffffff" stroke="#e7eaf1"/>
+  <text x="54" y="122" font-size="10" font-weight="600" class="muted">ORIGINAL · PAGE 1</text>
+  <text x="54" y="142" font-size="13" font-weight="700" class="ink">Attention Is All You Need</text>
+  <rect x="50" y="152" width="256" height="44" rx="5" fill="#ef4776" stroke="#ef4776" stroke-opacity="0.4" class="pair"/>
+  <text x="56" y="168" font-size="11" class="ink">We propose a new simple network architecture,</text>
+  <text x="56" y="185" font-size="11" class="ink">the Transformer, based solely on attention.</text>
+  <rect x="52" y="210" width="248" height="72" rx="7" fill="#f7f8fb" stroke="#e7eaf1"/>
+  <circle cx="64" cy="224" r="4" fill="#f5c249"/>
+  <circle cx="76" cy="224" r="4" fill="#74c97e"/>
+  <circle cx="88" cy="224" r="4" fill="#6fa8f5"/>
+  <text x="104" y="228" font-size="10.5" font-weight="700" fill="#ef4776">内联划词翻译 · 零弹窗</text>
+  <text x="60" y="248" font-size="11" class="ink">我们提出完全基于注意力机制的 Transformer。</text>
+  <text x="60" y="268" font-size="10" class="muted">⧉ 复制   ✎ 双语笔记   ↻ 重译</text>
+
+  <rect x="328" y="104" width="276" height="194" rx="7" fill="#ffffff" stroke="#ef4776" stroke-opacity="0.35"/>
+  <text x="342" y="122" font-size="10" font-weight="600" fill="#d4235a">双语对照 · 悬停逐句高亮</text>
+  <text x="342" y="142" font-size="13" font-weight="700" class="ink">注意力机制就是你所需的一切</text>
+  <rect x="338" y="152" width="256" height="44" rx="5" fill="#ef4776" stroke="#ef4776" stroke-opacity="0.4" class="pair"/>
+  <text x="344" y="168" font-size="11" class="ink">我们提出了一种全新的简洁网络架构，</text>
+  <text x="344" y="185" font-size="11" class="ink">即完全基于注意力机制的 Transformer。</text>
+  <rect x="342" y="212" width="74" height="18" rx="4" fill="#ef4776" fill-opacity="0.16"/>
+  <text x="348" y="225" font-size="10.5" font-weight="600" fill="#d4235a">✦ 智能高亮</text>
+  <rect x="424" y="212" width="84" height="18" rx="4" fill="#ef4776" fill-opacity="0.12"/>
+  <text x="430" y="225" font-size="10.5" font-weight="600" fill="#d4235a">▤ 阅读焦点尺</text>
+  <text x="342" y="255" font-size="10.5" class="muted">不修改 PDF.js 文本节点 · 保留原生批注</text>
+  <text x="342" y="274" font-size="10.5" class="muted">一键切换 原文 ↔ 双语 PDF</text>
+
+  <!-- Right: Native Item Pane Sidebar -->
+  <rect x="628" y="92" width="224" height="218" rx="9" class="bar"/>
+  <text x="642" y="114" font-size="12" font-weight="700" class="ink">流畅阅读</text>
+  <rect x="782" y="102" width="58" height="17" rx="8.5" fill="#f1f3f7"/>
+  <text x="811" y="114" text-anchor="middle" font-size="10" class="muted">微软翻译</text>
+
+  <rect x="640" y="128" width="200" height="72" rx="8" class="card"/>
+  <circle cx="654" cy="144" r="4" class="ok"/>
+  <text x="664" y="148" font-size="11.5" font-weight="600" class="ink">后台翻译中 · 实时同步</text>
+  <rect x="650" y="158" width="180" height="5" rx="2.5" fill="#e7eaf1"/>
+  <rect x="650" y="158" width="110" height="5" rx="2.5" class="brand prog"/>
+  <rect x="650" y="172" width="88" height="20" rx="6" class="brand"/>
+  <text x="694" y="186" text-anchor="middle" font-size="10.5" font-weight="600" fill="#ffffff">打开双语 PDF</text>
+  <rect x="744" y="172" width="86" height="20" rx="6" fill="#ffffff" stroke="#dce1eb"/>
+  <text x="787" y="186" text-anchor="middle" font-size="10.5" class="muted">速译摘要</text>
+
+  <rect x="640" y="210" width="200" height="52" rx="8" class="brand-soft"/>
+  <text x="652" y="229" font-size="11" font-weight="600" fill="#d4235a">阅读辅助快捷开关</text>
+  <text x="652" y="248" font-size="10.5" class="muted">逐句高亮 · 重点高亮 · 焦点尺</text>
+
+  <text x="642" y="294" font-size="10.5" class="muted">▤ 队列</text>
+  <text x="838" y="294" text-anchor="end" font-size="10.5" class="muted">⚙ 原生设置</text>
+</svg>

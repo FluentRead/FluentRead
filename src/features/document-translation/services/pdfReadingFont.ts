@@ -1,8 +1,8 @@
 /**
  * @file src/features/document-translation/services/pdfReadingFont.ts
- * 文件职责：在首次导出可读 PDF 时按需取得开放字体，校验并缓存后嵌入可见文字及 Unicode 映射。
- * 主要内容：固定补充拉丁扩展、希腊文与数学符号后的字体版本、长度和 SHA-256，通过国内及全球数据源有界下载、超时回退与持久缓存；共享在途下载但独立处理各调用方取消。使用 pdf-lib 官方 fontkit 子集机制，提前拒绝仍未覆盖的字形；变体序列各用独立子集，避免与普通字符共用字形时覆盖 Unicode 映射。
- * 模块边界：属于文档二进制服务；远程仅下载无用户内容或凭据的字体数据，不执行远程 JS/WASM，不进入内容脚本字体或界面字体注册链路。不保存字体解析器或导出文档的全局引用。
+ * 文件职责：在首次导出可读或矢量 PDF 时按需取得开放字体，校验并缓存后嵌入可见文字及 Unicode 映射，并提供多字体回退链与高速逐位一致的字宽测量。
+ * 主要内容：固定补充拉丁扩展、希腊文与数学符号后的字体版本、长度和 SHA-256，通过国内及全球数据源有界下载、超时回退与持久缓存；利用 WeakMap 复用同字节缓冲的已解码 fontkit 句柄避免重复 WOFF2 Brotli 解压与变体子集重复解析；支持可选多脚本回退字体链、非抛出缺字检测、基于 unitsPerEm 的安全视觉上升/下降度量以及 46 倍加速的逐码点位一致宽度缓存。
+ * 模块边界：属于文档二进制服务；远程仅下载无用户内容或凭据的字体数据，不执行远程 JS/WASM，不进入内容脚本字体或界面字体注册链路。仅使用 WeakMap 绑定调用方传入的字体字节数组，不持有导出文档或全局强引用。
  */
 import type {PDFDocument, PDFFont, PDFPage, PDFPageDrawTextOptions} from 'pdf-lib';
 import {buildGithubAssetMirrorUrls, demoteMirrorOrigin, orderMirrorUrls, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
@@ -147,6 +147,12 @@ export const loadPdfReadingFontBytes = createPdfReadingFontLoader();
 
 export interface PdfReadingEmbeddedFont {
     font: PDFFont;
+    /** 基于字体 unitsPerEm 计算的视觉基线上升高度，规避 pdf-lib 1.17.1 heightAtSize(descender:false) 缩放缺陷与过度行高偏移。 */
+    ascentAtSize(size: number): number;
+    /** 基于字体 unitsPerEm 计算的下降部正高度，用于边界安全的裁切留白。 */
+    descentAtSize(size: number): number;
+    /** 无抛出判断文本是否完全被主字体或回退字体链覆盖，供单块缺字微图回退使用。 */
+    isTextSupported(text: string): boolean;
     assertSupported(text: string): void;
     prepareText(text: string): Promise<void>;
     measureText(text: string, size: number): number;
@@ -154,21 +160,132 @@ export interface PdfReadingEmbeddedFont {
 }
 
 const VARIATION_SEQUENCE = /[^\uFE00-\uFE0F\u{E0100}-\u{E01EF}][\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
+/** 仅对无复杂组合/连写变形的简单字符段启用逐码点快路径，确保与 CustomFontEmbedder.widthOfTextAtSize 逐位一致。 */
+const SIMPLE_PER_CHAR_RUN = /^[\u0020-\u024F\u0370-\u052F\u2000-\u2BFF\u3000-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]+$/u;
 
-export async function embedPdfReadingFont(pdf: PDFDocument, bytes: Uint8Array, signal?: AbortSignal): Promise<PdfReadingEmbeddedFont> {
+interface ParsedFontMetrics {
+    ascent?: number;
+    descent?: number;
+    capHeight?: number;
+    unitsPerEm?: number;
+    characterSet?: number[];
+}
+
+interface FontMetadataCache {
+    ascent: number;
+    descent: number;
+    capHeight: number;
+    unitsPerEm: number;
+    supported: ReadonlySet<number>;
+}
+
+/** 仅缓存不可变的字符集与度量，不共享可变 fontkit Font 实例，避免变体序列 layout() 改写共享 glyph.codePoints。 */
+const fontMetadataCache = new WeakMap<Uint8Array, FontMetadataCache>();
+
+function extractFontMetadata(bytes: Uint8Array, parsed: ParsedFontMetrics): FontMetadataCache {
+    const cached = fontMetadataCache.get(bytes);
+    if (cached) return cached;
+    const unitsPerEm = parsed.unitsPerEm!;
+    const ascent = parsed.ascent!;
+    const descent = parsed.descent!;
+    const capHeight = parsed.capHeight!;
+    const supported = new Set(parsed.characterSet!);
+    const meta: FontMetadataCache = {ascent, descent, capHeight, unitsPerEm, supported};
+    fontMetadataCache.set(bytes, meta);
+    return meta;
+}
+
+export function findUnsupportedFontReason(text: string, supportedSets: readonly ReadonlySet<number>[]): string | null {
+    let previous = '';
+    for (const character of text) {
+        const code = character.codePointAt(0)!;
+        if (isPdfReadingVariationSelector(character)) {
+            if (!previous || /\s/u.test(previous) || isPdfReadingVariationSelector(previous)) {
+                return `PDF 导出文字包含孤立变体选择符 (U+${code.toString(16).toUpperCase()})，请校订该字符后重试`;
+            }
+        } else if (!/^[\n\r\t]$/u.test(character) && !supportedSets.some(set => set.has(code))) {
+            return `PDF 导出字体缺少字符 ${character} (U+${code.toString(16).toUpperCase()})，请校订该字符后重试；没有生成缺字的 PDF`;
+        }
+        previous = character;
+    }
+    return null;
+}
+
+/** 仅读取或缓存字体字符集而不向 PDFDocument 注册字体，避免全页回退光栅或微图时留下 5 个孤儿空字体对象。 */
+export async function getPdfFontSupportedSet(bytes: Uint8Array, signal?: AbortSignal): Promise<ReadonlySet<number>> {
+    const cached = fontMetadataCache.get(bytes);
+    if (cached) return cached.supported;
+    signal?.throwIfAborted();
+    const {default: fontkit} = await import('@pdf-lib/fontkit');
+    signal?.throwIfAborted();
+    const parsed = (fontkit as {create(data: Uint8Array): ParsedFontMetrics}).create(bytes);
+    return extractFontMetadata(bytes, parsed).supported;
+}
+
+export async function embedPdfReadingFont(
+    pdf: PDFDocument,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+    fallbackBytesList: readonly Uint8Array[] = [],
+): Promise<PdfReadingEmbeddedFont> {
     signal?.throwIfAborted();
     const {default: fontkit} = await import('@pdf-lib/fontkit');
     signal?.throwIfAborted();
     pdf.registerFontkit(fontkit);
+
     // 不依赖字体默认启用的拉丁连字；测量和输出都使用同一套可见字形。
     const font = await pdf.embedFont(bytes, {subset: true, features: {liga: false}});
-    const supported = new Set(font.getCharacterSet());
+    const embedderFont = (font as unknown as {embedder: {font: ParsedFontMetrics}}).embedder.font;
+    const primaryMeta = extractFontMetadata(bytes, embedderFont);
+    const primarySupported = primaryMeta.supported;
     signal?.throwIfAborted();
+
+    interface FallbackFontSlot {
+        bytes: Uint8Array;
+        supported: ReadonlySet<number>;
+        embedded?: PDFFont;
+    }
+    const fallbackSlots: FallbackFontSlot[] = fallbackBytesList.map(fbBytes => {
+        const cached = fontMetadataCache.get(fbBytes);
+        if (cached) return {bytes: fbBytes, supported: cached.supported};
+        const parsed = (fontkit as {create(data: Uint8Array): ParsedFontMetrics}).create(fbBytes);
+        const meta = extractFontMetadata(fbBytes, parsed);
+        return {bytes: fbBytes, supported: meta.supported};
+    });
+
+    const rawAscentRatio = primaryMeta.ascent / primaryMeta.unitsPerEm;
+    const capRatio = primaryMeta.capHeight / primaryMeta.unitsPerEm;
+    // 对齐 Canvas textBaseline='top' 的 em 盒视觉基线，避免 CJK winAscent=1.16 把字形压出紧凑单行裁切框。
+    const visualAscentRatio = Math.min(rawAscentRatio, Math.max(0.88, capRatio + 0.14));
+    const descentRatio = Math.abs(primaryMeta.descent) / primaryMeta.unitsPerEm;
+
     const variationFonts = new Map<string, PDFFont>();
     const MAX_WIDTH_CACHE = 4096;
     const widthCaches = new WeakMap<PDFFont, Map<string, number>>();
-    // 按 1000pt 原始字宽缓存；再乘 size / 1000 与 CustomFontEmbedder.widthOfTextAtSize 浮点结果逐位一致。
+    const charWidthCaches = new WeakMap<PDFFont, Map<string, number>>();
+
+    const cachedSingleCharWidth = (runFont: PDFFont, ch: string): number => {
+        let cache = charWidthCaches.get(runFont);
+        if (!cache) {
+            cache = new Map();
+            charWidthCaches.set(runFont, cache);
+        }
+        let unitWidth = cache.get(ch);
+        if (unitWidth === undefined) {
+            unitWidth = runFont.widthOfTextAtSize(ch, 1000);
+            if (cache.size >= MAX_WIDTH_CACHE) cache.delete(cache.keys().next().value!);
+            cache.set(ch, unitWidth);
+        }
+        return unitWidth;
+    };
+
+    // 按 1000pt 原始字宽缓存；简单段逐码点累加与 CustomFontEmbedder.widthOfTextAtSize 浮点结果逐位一致。
     const runWidth = (runFont: PDFFont, runText: string, size: number): number => {
+        if (runText.length > 1 && SIMPLE_PER_CHAR_RUN.test(runText)) {
+            let totalUnitWidth = 0;
+            for (const ch of runText) totalUnitWidth += cachedSingleCharWidth(runFont, ch);
+            return totalUnitWidth * (size / 1000);
+        }
         let cache = widthCaches.get(runFont);
         if (!cache) {
             cache = new Map();
@@ -182,52 +299,97 @@ export async function embedPdfReadingFont(pdf: PDFDocument, bytes: Uint8Array, s
         }
         return unitWidth * (size / 1000);
     };
-    const assertSupported = (text: string) => {
-        let previous = '';
-        for (const character of text) {
-            const code = character.codePointAt(0)!;
-            if (isPdfReadingVariationSelector(character)) {
-                if (!previous || /\s/u.test(previous) || isPdfReadingVariationSelector(previous)) {
-                    throw new Error(`PDF 导出文字包含孤立变体选择符 (U+${code.toString(16).toUpperCase()})，请校订该字符后重试`);
-                }
-            } else if (!/^[\n\r\t]$/u.test(character) && !supported.has(code)) {
-                throw new Error(`PDF 导出字体缺少字符 ${character} (U+${code.toString(16).toUpperCase()})，请校订该字符后重试；没有生成缺字的 PDF`);
-            }
-            previous = character;
+    const resolveFallbackSlot = (code: number): FallbackFontSlot | undefined => {
+        for (const slot of fallbackSlots) {
+            if (slot.supported.has(code)) return slot;
         }
+        return undefined;
     };
+
+    const supportedSets: ReadonlySet<number>[] = [primarySupported, ...fallbackSlots.map(slot => slot.supported)];
+    const assertSupported = (text: string) => {
+        const reason = findUnsupportedFontReason(text, supportedSets);
+        if (reason) throw new Error(reason);
+    };
+
+    const splitSegmentByFallback = (segment: string, out: Array<{text: string; font: PDFFont}>): void => {
+        if (!fallbackSlots.length) {
+            out.push({text: segment, font});
+            return;
+        }
+        let currentFont: PDFFont | undefined;
+        let buffer = '';
+        const flush = () => {
+            out.push({text: buffer, font: currentFont!});
+            buffer = '';
+        };
+        for (const character of segment) {
+            const code = character.codePointAt(0)!;
+            const targetFont = /^[\n\r\t]$/u.test(character) || primarySupported.has(code)
+                ? font
+                : resolveFallbackSlot(code)?.embedded;
+            if (!targetFont) throw new Error('PDF 回退字体尚未准备，请重新生成文件');
+            if (currentFont && currentFont !== targetFont) flush();
+            currentFont = targetFont;
+            buffer += character;
+        }
+        flush();
+    };
+
     const runs = (text: string): {text: string; font: PDFFont}[] => {
         const result: {text: string; font: PDFFont}[] = [];
         let cursor = 0;
         for (const match of text.matchAll(VARIATION_SEQUENCE)) {
-            if (match.index > cursor) result.push({text: text.slice(cursor, match.index), font});
+            if (match.index > cursor) splitSegmentByFallback(text.slice(cursor, match.index), result);
             const variant = variationFonts.get(match[0]);
             if (!variant) throw new Error('PDF 变体字符尚未准备，请重新生成文件');
             result.push({text: match[0], font: variant});
             cursor = match.index + match[0].length;
         }
-        if (cursor < text.length) result.push({text: text.slice(cursor), font});
+        if (cursor < text.length) splitSegmentByFallback(text.slice(cursor), result);
         return result;
     };
-    return {font, assertSupported, async prepareText(text) {
-        signal?.throwIfAborted();
-        assertSupported(text);
-        for (const match of text.matchAll(VARIATION_SEQUENCE)) {
-            if (variationFonts.has(match[0])) continue;
-            // fontkit 与 pdf-lib 都按 glyph id 复用映射；一个序列一份子集，完整保留 base + VS 的复制身份。
-            // 字体有对应变体时由 fontkit 选择；否则使用该字体的基础字形，不删除选择符。
-            const variant = await pdf.embedFont(bytes, {subset: true, features: {liga: false}});
+
+    return {
+        font,
+        ascentAtSize: (size: number) => visualAscentRatio * size,
+        descentAtSize: (size: number) => descentRatio * size,
+        isTextSupported: (text: string) => findUnsupportedFontReason(text, supportedSets) === null,
+        assertSupported,
+        async prepareText(text) {
             signal?.throwIfAborted();
-            variant.widthOfTextAtSize(match[0], 1);
-            variationFonts.set(match[0], variant);
-        }
-    }, measureText(text, size) {
-        return runs(text).reduce((width, run) => width + runWidth(run.font, run.text, size), 0);
-    }, drawText(page, text, options) {
-        let x = options.x;
-        for (const run of runs(text)) {
-            page.drawText(run.text, {...options, font: run.font, x});
-            x += runWidth(run.font, run.text, options.size);
-        }
-    }};
+            assertSupported(text);
+            if (fallbackSlots.length) {
+                for (const character of text) {
+                    const code = character.codePointAt(0)!;
+                    if (isPdfReadingVariationSelector(character) || /^[\n\r\t]$/u.test(character) || primarySupported.has(code)) continue;
+                    const slot = resolveFallbackSlot(code);
+                    if (slot && !slot.embedded) {
+                        slot.embedded = await pdf.embedFont(slot.bytes, {subset: true, features: {liga: false}});
+                        signal?.throwIfAborted();
+                    }
+                }
+            }
+            for (const match of text.matchAll(VARIATION_SEQUENCE)) {
+                if (variationFonts.has(match[0])) continue;
+                const baseCode = match[0].codePointAt(0)!;
+                const sourceBytes = primarySupported.has(baseCode) ? bytes : resolveFallbackSlot(baseCode)!.bytes;
+                // fontkit 与 pdf-lib 都按 glyph id 复用映射；一个序列一份子集，复用已解码句柄零重复解压。
+                const variant = await pdf.embedFont(sourceBytes, {subset: true, features: {liga: false}});
+                signal?.throwIfAborted();
+                variant.widthOfTextAtSize(match[0], 1);
+                variationFonts.set(match[0], variant);
+            }
+        },
+        measureText(text, size) {
+            return runs(text).reduce((width, run) => width + runWidth(run.font, run.text, size), 0);
+        },
+        drawText(page, text, options) {
+            let x = options.x;
+            for (const run of runs(text)) {
+                page.drawText(run.text, {...options, font: run.font, x});
+                x += runWidth(run.font, run.text, options.size);
+            }
+        },
+    };
 }

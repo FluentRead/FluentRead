@@ -1,0 +1,6 @@
+{
+  "engineCapabilityTitle": "本地 PaddleOCR · 扩展脚本支持 AI 视觉识别",
+  "engineCapabilityDescription": "中文、日文、英文及拉丁文字默认由本地 PaddleOCR ONNX 离线识别；韩语、俄语、阿拉伯语和希伯来语可自动路由至 AI 视觉模型。",
+  "visionLlmBadge": "AI 视觉路由",
+  "legacyPackHint": "以下语言包仅用于历史缓存清理与兼容管理。"
+}

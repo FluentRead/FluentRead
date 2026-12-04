@@ -88,6 +88,8 @@ describe('wxt.config extracted helpers', () => {
         expect(chromeDrive.oauth2?.client_id).toBe('custom-client-id');
         expect(chromeDrive.key).toBe('custom-key');
         expect(manifestHelpers.createGoogleDriveManifest({browser: 'firefox'})).toEqual({});
+        expect(manifestHelpers.resolveGoogleDriveWebClientId({WXT_GOOGLE_WEB_CLIENT_ID: '  custom-web-client  '})).toBe('custom-web-client');
+        expect(manifestHelpers.resolveGoogleDriveWebClientId({})).toBe('');
 
         const firefox = manifestHelpers.createFirefoxManifest({browser: 'firefox'}) as {
             optional_permissions?: string[];

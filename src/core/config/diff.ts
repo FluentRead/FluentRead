@@ -384,6 +384,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
 
     documentService: {group: 'tools', label: '文档翻译服务', format: formatService},
     documentGlossaryIds: {group: 'tools', label: '文档术语库', format: formatGlossarySelection},
+    documentTranslateImages: {group: 'tools', label: '文档内嵌图片翻译', format: formatBoolean},
     documentModel: {group: 'tools', label: '文档翻译模型', mapping: serviceMapping('文档模型')},
     documentCustomModel: {group: 'tools', label: '文档自定义模型', mapping: serviceMapping('文档自定义模型')},
     featureModels: {group: 'translation', label: '按功能模型覆盖', format: formatValue},

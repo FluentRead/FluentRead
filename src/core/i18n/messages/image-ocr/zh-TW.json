@@ -1,0 +1,6 @@
+{
+  "engineCapabilityTitle": "本地 PaddleOCR · 擴展腳本支援 AI 視覺辨識",
+  "engineCapabilityDescription": "中文、日文、英文及拉丁文字預設由本地 PaddleOCR ONNX 離線辨識；韓語、俄語、阿拉伯語與希伯來語可自動路由至 AI 視覺模型。",
+  "visionLlmBadge": "AI 視覺路由",
+  "legacyPackHint": "以下語言包僅用於歷史快取清理與相容性管理。"
+}

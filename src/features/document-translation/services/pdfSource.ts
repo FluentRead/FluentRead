@@ -5,6 +5,7 @@
  * 模块边界：仅负责文件获取，不解析 PDF、不发起翻译；URL 校验归 core/pdfSource，解析沿用 binary 服务。
  */
 import {PDF_MAX_BYTES} from '../core/document';
+import {findPdfHeaderOffset} from '../core/pdfErrors';
 import {normalizeOnlinePdfUrl} from '../core/pdfSource';
 import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
 
@@ -78,12 +79,15 @@ export async function fetchOnlinePdf(value: string, options: FetchPdfOptions = {
             chunks.push(bytes);
             options.onProgress?.({received, total});
         }
-        const prefix: number[] = [];
+        const headerProbe = new Uint8Array(Math.min(1024, received));
+        let headerOffset = 0;
         for (const chunk of chunks) {
-            for (let index = 0; index < chunk.length && prefix.length < 5; index += 1) prefix.push(chunk[index]);
-            if (prefix.length === 5) break;
+            const take = Math.min(chunk.length, headerProbe.length - headerOffset);
+            if (take <= 0) break;
+            headerProbe.set(chunk.subarray(0, take), headerOffset);
+            headerOffset += take;
         }
-        if (String.fromCharCode(...prefix) !== '%PDF-') throw new Error('链接未返回有效 PDF，可能需要登录；请下载文件后导入');
+        if (findPdfHeaderOffset(headerProbe) < 0) throw new Error('链接未返回有效 PDF，可能需要登录；请下载文件后导入');
         options.signal?.throwIfAborted();
         return new File(chunks as BlobPart[], fileNameFromUrl(response.url || url), {type: 'application/pdf'});
     } finally {

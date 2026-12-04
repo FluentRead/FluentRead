@@ -99,7 +99,13 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
                 message,
                 sendResponse,
                 (signal, requestId) => {
-                    if (message.ocrEngine !== undefined && message.ocrEngine !== 'tesseract' && message.ocrEngine !== 'paddle') {
+                    if (
+                        message.ocrEngine !== undefined
+                        && message.ocrEngine !== 'tesseract'
+                        && message.ocrEngine !== 'paddle'
+                        && message.ocrEngine !== 'auto'
+                        && message.ocrEngine !== 'vision'
+                    ) {
                         throw new Error('图片识别方式无效');
                     }
                     if (message.inferenceBackend !== undefined && message.inferenceBackend !== 'auto' && message.inferenceBackend !== 'cpu') {

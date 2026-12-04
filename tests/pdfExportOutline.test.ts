@@ -211,4 +211,43 @@ describe('downloaded PDF chapter outlines', () => {
         noBinaryOutline.write();
         expect((await readOutline(await noBinaryOutput.save())).items.map(item => item.title)).toEqual(['Introduction', 'Conclusion']);
     });
+    it('extracts /XYZ and /FitH targetY for duplicate-heading disambiguation, preserves unmatched Y, and guards missing segments', async () => {
+        const {source, document, pages} = await fixture();
+        pages[0].blocks = [
+            {segmentIndex: 0, kind: 'heading', x: 40, y: 100, width: 200, height: 24, fontSize: 16, lineHeight: 20, lineCount: 1, fontFamily: 'sans-serif', fontWeight: 700, textAlign: 'left'},
+            {segmentIndex: 1, kind: 'heading', x: 40, y: 500, width: 200, height: 24, fontSize: 16, lineHeight: 20, lineCount: 1, fontFamily: 'sans-serif', fontWeight: 700, textAlign: 'left'},
+        ];
+        document.segments = [
+            {id: 0, source: 'Overview'},
+            {id: 1, source: 'Overview'},
+            {id: 2, source: 'Conclusion'},
+        ];
+        const root = source.context.obj({Type: 'Outlines'}), rootRef = source.context.register(root);
+        // 两条同名原生书签分别通过 /XYZ（y=700 -> topDown=100）和 /FitH（y=300 -> topDown=500）消歧
+        const first = source.context.obj({Title: PDFString.of('Overview'), Parent: rootRef, Dest: [source.getPage(0).ref, name('XYZ'), 40, 700, null]}), firstRef = source.context.register(first);
+        const second = source.context.obj({Title: PDFString.of('Overview'), Parent: rootRef, Dest: [source.getPage(0).ref, name('FitH'), 300]}), secondRef = source.context.register(second);
+        // 无匹配正文块的书签通过 /FitBH 保留原始纵坐标
+        const third = source.context.obj({Title: PDFString.of('Unmatched Appendix'), Parent: rootRef, Dest: [source.getPage(1).ref, name('FitBH'), 450]}), thirdRef = source.context.register(third);
+        // 无目的地父组继承子项的 pageNumber 与 targetY
+        const group = source.context.obj({Title: PDFString.of('Group'), Parent: rootRef}), groupRef = source.context.register(group);
+        const groupChild = source.context.obj({Title: PDFString.of('Unmatched Child'), Parent: groupRef, Dest: [source.getPage(1).ref, name('XYZ'), 0, 600, null]}), groupChildRef = source.context.register(groupChild);
+        const shortDest = source.context.obj({Title: PDFString.of('Minimal Page Dest'), Parent: rootRef, Dest: [source.getPage(1).ref]}), shortDestRef = source.context.register(shortDest);
+        group.set(name('First'), groupChildRef); group.set(name('Last'), groupChildRef); group.set(name('Count'), PDFNumber.of(1));
+        first.set(name('Next'), secondRef); second.set(name('Next'), thirdRef); third.set(name('Next'), groupRef); group.set(name('Next'), shortDestRef);
+        root.set(name('First'), firstRef); root.set(name('Last'), shortDestRef); root.set(name('Count'), PDFNumber.of(6));
+        source.catalog.set(name('Outlines'), rootRef);
+
+        const output = await PDFDocument.create();
+        const outline = createPdfExportOutline(source, output, document, ['上部概览', '下部概览', '结论']);
+        // 模拟导出中途释放某个已匹配片段的防御边界
+        document.segments = [document.segments[0], undefined as any, document.segments[2]];
+        outline.layoutPage(pages[0], output.addPage([600, 800]));
+        outline.layoutPage(pages[1], output.addPage([600, 800]));
+        outline.write();
+        const items = (await readOutline(await output.save())).items;
+        expect(items[0]).toMatchObject({title: '上部概览', page: 1, y: 700});
+        expect(items[1]).toMatchObject({title: '下部概览', page: 1, y: 300});
+        expect(items[2]).toMatchObject({title: 'Unmatched Appendix', page: 2, y: 450});
+        expect(items[3]).toMatchObject({title: 'Group', page: 2, y: 600});
+    });
 });

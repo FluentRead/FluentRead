@@ -28,6 +28,7 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('writing.')
         && !key.startsWith('inputWriting.writing.')
         && !key.startsWith('document.xlsx.')
+        && !key.startsWith('document.pdfFigures.')
         && (!key.startsWith('video.modeShortcut.') || key === 'video.modeShortcut.title')
         && key !== 'video.nativeFullscreenHint'
         && !key.startsWith('diagnostics.')

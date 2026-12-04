@@ -3,7 +3,7 @@
  协作入口：向已绑定标签页的弹窗公开 PDF 协作开关，回到阅读视图后复验文件身份，拒绝旧文件与卸载后的请求。
  PDF 批注：原文重排与标准 PDF 注释由阅读器呈现；本组合根把批注变更归入当前文件修订，沿用历史保存、冲突检测和隐私窗口边界，不另建存储。
  服务启用：关闭的服务不进入候选，保留独立选择并提示重新启用，翻译动作沿现有可用性检查阻止发送。
- 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，设置变更提示支持按文档独立关闭而不改变待应用设置状态，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
+ 文件职责：实现独立文档翻译页面的完整 Vue 应用与 Scheme C 工作台界面，首页以双栏工作台组织文档导入（本地多文件拖放与在线 PDF 链接统一入口、紧凑格式能力条与本地隐私说明）、顶栏轻量翻译配置摘要（可原地打开设置弹窗调整语言/服务/模型/术语且首屏零冗余弹层挂载）以及带进度条、文件大小、来源域名与即时筛选的最近翻译库和折叠范例卡；打开文档后提供按已提交段落计算的实时数字与进度条、扫描/混合/乱码 PDF 画像横幅与一键识别当前页、多页 PDF 页码范围翻译、可插拔阅读器描述符、下载画质预设与页码/批注导出选项、结构化 PDF 解析错误提示、BFCache 友好的 pagehide 保活、暂停及等待重试状态、微任务批量提交译文、全局键盘快捷键与亮暗主题同步；服务或模型变更时取消旧任务并保留已有译文供续译；未完成或设置待应用时突出翻译，完成后突出下载并保留次级、经确认重新请求服务的重译入口；任务提示按处理优先级在工具栏内紧凑显示，材料恢复与下载反馈保留独立位置，不覆盖正文；承载文件导入、多格式结构化阅读预览、分段翻译、人工校订双向定位、原文结构变化后旧校订的独立保留、保存原文件和双语文件导出的用户流程。
  主要内容：相同译文保留原文且不重复展示；文档打开后以紧凑工具栏承载返回首页、文件名、状态、阅读方式、页码缩放、翻译服务与目标语言、翻译与下载，窄窗口用翻译设置弹窗，移动端侧栏采用抽屉覆盖层保留正文高度；富文本（HTML/Markdown/纯文本/ePub）提供共享阅读外观栏（双栏/上下对照、五套阅读配色、字体切换）与基于 data-segment-id 的原位增量补丁、滚动目录高亮追踪，ePub 惰性加载嵌套目录、章节内嵌图片与净化样式表并提供上下章导航与内部链接跳转；CSV/TSV 提供二维电子表格网格（固定表头/行号、列翻译开关、数值对齐与按行分页）与单元格列表双视图；DOCX 渲染行内粗斜下划线/删除线/代码/超链接、H1-H6 标题层级、列表缩进、不拆表分页与暗色页面；JSON 提供命名空间侧栏目录、占位符高亮分组表格与可折叠语法树；字幕修复 LRC 单时间戳显示、支持 LRC 歌曲元信息、时长与说话人/样式徽章、安全富文本行内样式、叠排/表格双视图与长字幕时间轴目录；阅读与校订器支持双向段落跳转；批量提交译文与懒刷新本地历史减少重排与 IndexedDB 开销；导入、OCR、导出与 PDF 资源均具独立取消所有权与卸载清理。
  OCR 续译：逐页保存识别检查点，暂停或失败后只补剩余扫描页；空结果保留重试入口且不计为全文完成。混合 PDF 按原页和块身份迁移已有译文与人工确认；新增段落继续翻译，明确确认重译后才清空校订。PDF 提取文字含异常控制字符时只提示核对原文，不改写原文或译文；扫描页数字脚标未确认时提供定位原页的核对入口，切换文件后不执行迟到定位。
  原文校订：扫描段落对照原图逐行修改，只使改变的译文失效，旧原文和译文进入既有修订列表；显式重新识别当前页跳过 OCR 缓存，保留唯一同框人工校订与未改页，取消或切换任务拒绝迟到提交。
@@ -56,7 +56,7 @@
           <button type="button" role="tab" :aria-selected="activeSidebarTab === 'files'" :class="{selected: activeSidebarTab === 'files'}" @click="sidebarTab = 'files'">{{ translateLegacy('文件') }}<small v-if="documentQueue.length > 1">{{ documentQueue.length }}</small></button>
           <button v-if="hasOutline" type="button" role="tab" :aria-selected="activeSidebarTab === 'outline'" :class="{selected: activeSidebarTab === 'outline'}" @click="sidebarTab = 'outline'">{{ t('document.pdfReading.outline') }}</button>
         </div>
-      <section v-if="inWorkspace || (!awaitingImportConfirmation && (documentQueue.length > 1 || documentQueue.some(item => item.error && !item.document)))" v-show="!inWorkspace || activeSidebarTab === 'files'" class="document-batch" :aria-label="t('document.batch.queue')" :aria-busy="openingFile">
+      <section v-if="inWorkspace || documentQueue.some(item => item.error && !item.document) || (!awaitingImportConfirmation && documentQueue.length > 1)" v-show="!inWorkspace || activeSidebarTab === 'files'" class="document-batch" :aria-label="t('document.batch.queue')" :aria-busy="openingFile">
           <div class="batch-toolbar">
           <button class="batch-toggle" type="button" :aria-expanded="queueExpanded" aria-controls="document-queue-files" @click="queueExpanded = !queueExpanded"><strong>{{ t('document.batch.queue') }} · {{ documentQueue.length }}</strong><span aria-hidden="true">{{ queueExpanded ? '−' : '+' }}</span></button>
           <span class="batch-status" :class="{idle: !batchRunning && !openingFile}" role="status">{{ batchRunning ? t('document.batch.running') : openingFile ? t('document.batch.importing') : t('document.batch.completed', {count: batchCompletedCount}) }}</span>
@@ -195,7 +195,7 @@
             </div>
 
             <div class="online-pdf-divider" aria-hidden="true"><span>{{ t('document.landing.onlineDivider') }}</span></div>
-            <form class="online-pdf-form" @submit.prevent="openOnlinePdf">
+            <form class="online-pdf-form" @submit.prevent="openOnlinePdf()">
               <label class="visually-hidden" for="online-pdf-url">{{ t('document.pdfReading.onlineLabel') }}</label>
               <div>
                 <input id="online-pdf-url" v-model="onlinePdfUrl" type="url" inputmode="url" required placeholder="https://arxiv.org/pdf/1706.03762" :disabled="queueBusy" />
@@ -360,6 +360,7 @@
           <p v-if="openingFile || downloadingPdf" class="document-import-progress" role="status">{{ importProgress }} <button class="ghost-button" type="button" @click="cancelImport">{{ t('document.pdfReading.cancelImport') }}</button></p>
           <p v-if="pdfSourceCharacterWarning" class="notice warning task-notice" role="status" data-testid="document-pdf-source-warning">{{ t('document.pdfReading.sourceCharacterWarning') }}</p>
           <p v-if="pdfOcrReviewPages.length" class="notice warning task-notice" role="status" data-testid="document-pdf-ocr-review">{{ t('document.pdfReading.ocrReview', {count: pdfOcrReviewPages.length}) }} <button type="button" class="ghost-button" @click="reviewPdfOcrSource">{{ t('document.pdfReading.reviewOriginal') }}</button></p>
+          <p v-if="isPdfDocument && pdfScanProfileMessage" class="notice task-notice pdf-scan-profile-banner" role="status" data-testid="pdf-scan-profile-banner"><span>{{ pdfScanProfileMessage }}</span><button type="button" class="ghost-button" data-testid="pdf-scan-ocr-current" :disabled="queueBusy || !hydrated || !config.on" @click="rerecognizePdfPage">{{ wsText('pdf.scanProfile.ocrCurrentPage') }}</button></p>
           <p v-if="configSaveError || credentialWarning" class="notice error task-notice" role="alert">{{ configSaveError || credentialWarning }} <button type="button" @click="documentSettingsDialog?.showModal()">调整设置</button></p>
           <div v-else-if="translationFailureVisible" class="translation-recovery" role="alert" data-testid="document-translation-recovery">
             <span class="recovery-message">{{ documentFailureSummary(errorMessage) }}</span>
@@ -400,7 +401,7 @@
         </section>
         <article class="document-reading-pane" aria-label="文档内容">
         <DocumentSegmentEditor v-if="editorRequested" :key="activeDocumentId ?? 0" v-show="readerTab === 'edit'" :active="readerTab === 'edit'" :focus-segment-id="editorFocusSegmentId" :document="parsedDocument" :translations="translatedSegments" :scope-ids="columnScope" :retained-revisions="documentQueue.find(item => item.id === activeDocumentId)?.retainedRevisions" :disabled="queueBusy" :can-save-memory="canSaveDocumentMemory" :can-promote-glossary="canPromoteDocumentGlossary" :busy-memory-segment-ids="busyMemorySegmentIds" :segment-memory-feedback="segmentMemoryFeedback" @update="editSegment" @source-edit="openSourceEditor" @locate-segment="locateSegmentInReader" @focus-handled="editorFocusSegmentId = null" @save-memory="saveSegmentToReadingMemory" @promote-glossary="promoteSegmentToGlossary" />
-        <div v-show="readerTab === 'read'" ref="readingContent" class="reading-content" :class="{'reading-pdf': isPdfDocument}" :data-fluentread-material-fingerprint="activeTask?.historyId || undefined" :data-fluentread-material-title="parsedDocument.fileName" :data-fluentread-material-source="activeTask?.sourceUrl || undefined" :data-fluentread-material-page="isPdfDocument ? pdfPage : readerPage" :data-fluentread-material-section="isEpubDocument ? `epub:${epubChapterIndex}` : isDocxDocument ? `docx:${docxPartIndex}` : isXlsxDocument ? `xlsx:${xlsxSheetIndex}` : undefined" :data-reader-zoom="isPdfDocument ? undefined : readerScale" :tabindex="isPdfDocument || isRichDocument ? undefined : 0" @pointerdown="materialReadingPointerDown" @wheel.passive="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent">
+        <div v-show="readerTab === 'read'" ref="readingContent" class="reading-content" :class="{'reading-pdf': isPdfDocument}" :data-reader-kind="readerDescriptor.kind" :data-fluentread-material-fingerprint="activeTask?.historyId || undefined" :data-fluentread-material-title="parsedDocument.fileName" :data-fluentread-material-source="activeTask?.sourceUrl || undefined" :data-fluentread-material-page="isPdfDocument ? pdfPage : readerPage" :data-fluentread-material-section="isEpubDocument ? `epub:${epubChapterIndex}` : isDocxDocument ? `docx:${docxPartIndex}` : isXlsxDocument ? `xlsx:${xlsxSheetIndex}` : undefined" :data-reader-zoom="isPdfDocument ? undefined : readerScale" :tabindex="isPdfDocument || isRichDocument ? undefined : 0" @pointerdown="materialReadingPointerDown" @wheel.passive="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent">
         <PdfReader
           ref="materialPdfReader"
           v-if="isPdfDocument"
@@ -420,9 +421,15 @@
           :translate-outline-titles="translatePdfOutlineTitles"
           :outline-translation-key="pdfOutlineTranslationKey"
           :source-url="documentQueue.find(item => item.id === activeDocumentId)?.sourceUrl"
+          :figure-images="pdfFigureImages"
+          :figure-pending-keys="pdfFigurePendingKeys"
+          :figure-errors="pdfFigureErrors"
+          :can-translate-figures="canTranslatePdfFigures"
           @page-change="pdfPage = $event"
           @material-position-change="queueMaterialPositionCapture"
           @source-edit="openSourceEditor"
+          @translate-figure="handleTranslatePdfFigure"
+          @translate-all-figures="handleTranslateAllPdfFigures"
           :information-highlight="pdfInformationHighlight"
         />
 
@@ -760,6 +767,7 @@
           </label>
         </div>
         <label v-if="parsedDocument" class="document-batch-translation"><input v-model="documentBatchTranslation" type="checkbox" :disabled="queueBusy" /><span><strong>{{ t('document.batchTranslation.label') }}</strong><small>{{ t('document.batchTranslation.hint') }}</small></span></label>
+        <label v-if="!parsedDocument || isPdfDocument" class="document-batch-translation document-figure-translation" data-testid="document-translate-images-toggle"><input v-model="config.documentTranslateImages" type="checkbox" :disabled="queueBusy" /><span><strong>{{ t('document.pdfFigures.settingLabel') }}</strong><small>{{ t('document.pdfFigures.settingHint') }}</small></span></label>
         <div v-if="parsedDocument" class="document-context-choice">
           <label class="document-ai-context-toggle" data-testid="document-ai-context-toggle"><input v-model="documentAIContextPreference" type="checkbox" :disabled="queueBusy || !documentAIContextSupported" /><span><strong>{{ t('document.requestEvidence.contextToggle') }}</strong><small>{{ documentAIContextSupported ? t('document.requestEvidence.contextHint') : t('document.requestEvidence.contextUnavailable') }}</small></span></label>
           <button v-if="documentAIContextOverride !== null" class="document-context-inherit" type="button" :disabled="queueBusy" @click="documentAIContextOverride = null; requestEvidence = null">{{ t('document.requestEvidence.inheritGlobal') }}</button>
@@ -782,6 +790,22 @@
         </GlossaryLibrarySelect>
         <button v-if="canExtractGlossary" ref="glossaryReviewButton" type="button" class="ghost-button document-glossary-extract" :disabled="queueBusy" @click="extractGlossaryCandidates">{{ glossaryCopy.extract }}</button>
         <div v-if="inWorkspace && isPdfDocument" class="pdf-source-actions">
+          <div v-if="pdfPageCount > 1" class="pdf-scope-control" data-testid="pdf-translation-scope">
+            <span class="pdf-scope-label">{{ wsText('pdf.scope.label') }}</span>
+            <SegmentedControl :label="wsText('pdf.scope.label')" :model-value="pdfScopeMode" :options="pdfScopeOptions" :disabled="queueBusy" compact @update:model-value="pdfScopeMode = $event as PdfTranslationScopeMode" />
+            <input
+              v-if="pdfScopeMode === 'range'"
+              v-model="pdfScopeRangeInput"
+              type="text"
+              class="pdf-scope-range-input"
+              data-testid="pdf-scope-range-input"
+              :placeholder="wsText('pdf.scope.rangePlaceholder')"
+              :aria-label="wsText('pdf.scope.range')"
+              :disabled="queueBusy"
+            />
+            <p v-if="pdfScopeMode === 'range' && !pdfTranslationScope.valid" class="notice warning" role="alert">{{ wsText('pdf.scope.rangeInvalid', {max: pdfPageCount}) }}</p>
+            <p v-else-if="pdfTranslationScope.restricted" class="setup-privacy">{{ wsText('pdf.scope.summary', {pages: pdfTranslationScope.pageNumbers.length, segments: pdfTranslationScope.segmentIds?.size ?? 0}) }}</p>
+          </div>
           <button v-if="canEditPdfSource" type="button" class="ghost-button" :disabled="queueBusy" @click="openSourceEditor()">{{ t('document.sourceEdit.open') }}</button>
           <button type="button" class="ghost-button" :disabled="queueBusy || !hydrated || !config.on" @click="rerecognizePdfPage">{{ t('document.sourceEdit.rerecognize', {page: pdfPage}) }}</button>
           <p class="setup-privacy">{{ t('document.sourceEdit.rerecognizeHint') }}</p>
@@ -861,12 +885,27 @@
           <summary><span>{{ downloadCopy.layoutLabel }}</span><span class="download-layout-value">{{ downloadPdfPresentation === 'layout' ? downloadCopy.layoutOriginal : downloadCopy.layoutReadable }}<UiIcon name="chevron-down" :size="14" /></span></summary>
           <SegmentedControl class="download-layout-control" :label="downloadCopy.layoutLabel" :model-value="downloadPdfPresentation" :options="[{value: 'layout', label: downloadCopy.layoutOriginal}, {value: 'readable', label: downloadCopy.layoutReadable}]" :disabled="queueBusy" compact @update:model-value="downloadPdfPresentation = $event as PdfReadingPresentation" />
           <p class="download-layout-hint">{{ downloadPdfPresentation === 'layout' ? downloadCopy.layoutOriginalHint : downloadCopy.layoutReadableHint }}</p>
+          <div class="download-pdf-extra" data-testid="download-pdf-extra">
+            <span class="download-pdf-extra-label">{{ wsText('pdf.export.presetLabel') }}</span>
+            <SegmentedControl class="download-layout-control" :label="wsText('pdf.export.presetLabel')" :model-value="downloadPdfQualityPreset" :options="downloadPdfPresetOptions" :disabled="queueBusy" compact @update:model-value="downloadPdfQualityPreset = $event as PdfExportQualityPreset" />
+            <p class="download-layout-hint">{{ downloadPdfPresetHint }}</p>
+            <label v-if="pdfPageCount > 1" class="download-pdf-range-field">
+              <span>{{ wsText('pdf.export.pageRangeLabel') }}</span>
+              <input v-model="downloadPdfPageRange" type="text" data-testid="download-pdf-page-range" :placeholder="wsText('pdf.scope.rangePlaceholder')" :disabled="queueBusy" />
+            </label>
+            <p v-if="downloadPdfPageRange.trim() && !downloadPdfExportOptions.valid" class="notice warning" role="alert">{{ wsText('pdf.scope.rangeInvalid', {max: pdfPageCount}) }}</p>
+            <label v-if="activeTask?.pdfAnnotations?.length" class="download-pdf-annotations-field">
+              <input v-model="downloadPdfIncludeAnnotations" type="checkbox" data-testid="download-pdf-annotations" :disabled="queueBusy" />
+              <span>{{ wsText('pdf.export.includeAnnotations', {count: activeTask.pdfAnnotations.length}) }}</span>
+            </label>
+          </div>
         </details>
+        <p v-if="isPdfDocument && translatedPdfFigureCount > 0" class="download-figure-badge" data-testid="download-figure-badge">{{ t('document.pdfFigures.downloadIncluded', {count: translatedPdfFigureCount}) }}</p>
       </template>
       <p v-if="hasTranslation && settingsChanged" class="notice warning">设置已更改，本次下载仍是当前保留的译文。</p>
       <p v-if="!preparingDownload && downloadProgress" class="notice" role="status">{{ downloadProgress }}</p>
       <div v-for="(failure, index) in [originalDownloadError, downloadError].filter(Boolean)" :key="index" class="download-failure"><p class="notice" role="alert"><strong>{{ downloadCopy.failedTitle }}</strong>{{ getDocumentDownloadErrorCopy(language, failure) }}</p><details @toggle="positionDownloadPanel"><summary>{{ downloadCopy.details }}</summary><pre data-i18n-ignore>{{ failure }}</pre></details></div>
-      <button v-if="!preparingDownload && !pendingDownloadMode" class="download-submit" type="button" :disabled="!hasTranslation || queueBusy" @click="requestDownload(downloadMode)">{{ downloadError ? downloadCopy.retry : downloadMode === 'bilingual' ? downloadCopy.bilingualAction : downloadCopy.translatedAction }}</button>
+      <button v-if="!preparingDownload && !pendingDownloadMode" class="download-submit" type="button" :disabled="!hasTranslation || queueBusy || (isPdfDocument && !downloadPdfExportOptions.valid)" @click="requestDownload(downloadMode)">{{ downloadError ? downloadCopy.retry : downloadMode === 'bilingual' ? downloadCopy.bilingualAction : downloadCopy.translatedAction }}</button>
       <footer class="download-original-row"><button class="download-original" type="button" :disabled="!originalDownloadSource" :title="downloadCopy.originalHint" @click="downloadOriginalDocument">{{ downloadCopy.original }}</button></footer>
     </dialog>
     <PdfSourceEditor v-if="sourceEditTarget && parsedDocument === sourceEditTarget.document" :document="sourceEditTarget.document" :page-number="sourceEditTarget.pageNumber" :block-index="sourceEditTarget.blockIndex" :disabled="queueBusy" @apply="applySourceEdit" @restore="restoreSourceEdit" @close="sourceEditTarget = null" />
@@ -967,13 +1006,31 @@ import {
   getDocumentFormatTone,
   readTranslatedServiceFromFingerprint,
   createDocumentDownload,
+  createPdfFigureImagePorts,
+  createPdfFigureImageWorkflow,
+  collectPdfFigureImageTargets,
+  type PdfFigureImageTarget,
+  type PdfFigureProgress,
+  type PdfTranslatedFigureImage,
   asArrayBufferBytes,
   createPdfPageRecognizer,
   documentRetryBackoff,
+  pdfPagesWithOcrRegions,
+  recognizeHybridPdfRegions,
   generateDocumentArchive,
   createDocumentImportWorkflow,
   createDocumentRecognitionWorkflow,
   createDocumentExportWorkflow,
+  analyzePdfScanProfile,
+  buildPdfExportExtraOptions,
+  classifyPdfImportError,
+  PDF_EXPORT_PRESETS,
+  resolveDocumentReaderDescriptor,
+  resolvePdfTranslationScope,
+  getPdfWorkspaceMessage,
+  type PdfExportQualityPreset,
+  type PdfTranslationScopeMode,
+  type PdfWorkspaceMessageKey,
   createDocumentHistory,
   createDocumentHistoryCommitter,
   createDocumentPreviewHtml,
@@ -1006,6 +1063,7 @@ import {
   servicesType,
   subscribeConfig,
   translateDocumentSegments,
+  translatePdfFigureLabels,
   withCustomOpenAIServiceOptions,
   getAvailableServiceModels,
   featureServiceDefinitions,
@@ -1050,7 +1108,7 @@ import {getDocumentGlossaryCopy} from './glossaryCopy';
 const READER_PAGE_SIZE = 80;
 
 type DocumentConfigPatch = Partial<Pick<Config,
-  'from' | 'to' | 'documentService' | 'documentModel' | 'documentCustomModel' | 'documentGlossaryIds' | 'featureModels'
+  'from' | 'to' | 'documentService' | 'documentModel' | 'documentCustomModel' | 'documentGlossaryIds' | 'documentTranslateImages' | 'featureModels'
 >>;
 type DocumentModelMapping = Config['documentModel'];
 const documentFeatureDefinition = featureServiceDefinitions.find((item) => item.id === 'document')!;
@@ -1115,7 +1173,7 @@ const {language, t, translateLegacy} = useUiI18n();
 const downloadCopy = computed(() => getDocumentDownloadCopy(language.value));
 const fileInput = ref<HTMLInputElement | null>(null);
 const documentTasks = useDocumentTasks();
-const {documentQueue, activeDocumentId, activeTask, parsedDocument, translatedSegments,
+const {documentQueue, activeDocumentId, activeTask, parsedDocument, translatedSegments, pdfFigureImages,
   completedCount: taskCompletedCount, hasTranslation: taskHasTranslation, setDocumentTranslationBatch,
   confirmedTranslationIds, taskFingerprint, runState, editRevision, downloadedRevision,
   errorMessage, documentBatchTranslation, bypassCache} = documentTasks;
@@ -1147,6 +1205,11 @@ function updateDelimitedColumns(values: unknown): void {
 const outputMode = ref<DocumentRenderMode>('bilingual');
 const previewMode = ref<'source' | DocumentRenderMode>('bilingual');
 const pdfPresentation = ref<PdfReadingPresentation>('layout');
+const pdfScopeMode = ref<PdfTranslationScopeMode>('all');
+const pdfScopeRangeInput = ref('');
+const downloadPdfQualityPreset = ref<PdfExportQualityPreset>('balanced');
+const downloadPdfPageRange = ref('');
+const downloadPdfIncludeAnnotations = ref(true);
 const readerControls = ref<HTMLElement | null>(null);
 const outlineHost = ref<HTMLElement | null>(null);
 const pdfOutlineRevision = ref(0);
@@ -1415,6 +1478,8 @@ function selectDocument(item: DocumentQueueItem): void {
   if (!item.document || item.id === activeDocumentId.value) return;
   importWorkflow.cancel();
   recognitionWorkflow.cancel();
+  pdfFigureWorkflow.cancel();
+  clearPdfFigureUiState();
   exportWorkflow.reset();
   if (translating.value) pauseTranslation();
   activateDocument(item);
@@ -1423,6 +1488,8 @@ function selectDocument(item: DocumentQueueItem): void {
 /** 导入控制器只交接当前代次的完整任务，不撤销同一次多文件读取。 */
 function activateDocument(item: DocumentQueueItem, holdOnLanding = false): void {
   if (!item.document || item.id === activeDocumentId.value) return;
+  pdfFigureWorkflow.cancel();
+  clearPdfFigureUiState();
   discardPendingTranslationBatch();
   releaseDocumentPreview(parsedDocument.value);
   recognitionProgress.value = '';
@@ -1435,6 +1502,9 @@ function activateDocument(item: DocumentQueueItem, holdOnLanding = false): void 
   originalDownloadError.value = '';
   readerPage.value = 1;
   readerTab.value = 'read';
+  pdfScopeMode.value = 'all';
+  pdfScopeRangeInput.value = '';
+  downloadPdfPageRange.value = '';
   epubChapterIndex.value = 0;
   docxPartIndex.value = 0;
   xlsxSheetIndex.value = 0;
@@ -1646,8 +1716,8 @@ function scheduleHistorySave(): void {
 }
 // 刷新后回到正在阅读的文档：当前标签页记住它在本地历史里的标识，新开的标签页仍从首页开始。
 const SESSION_KEY = 'fluentread.document.open';
-/** PDF 署名识别变化后重解析旧快照，按原文及位置恢复校订。 */
-const PARSED_VERSION = 26;
+/** PDF 版面解析升级（含内嵌光栅插图边界、裁剪文本过滤与表格结构增强）后重解析旧快照，按原文及位置恢复校订。 */
+const PARSED_VERSION = 27;
 function rememberOpenDocument(id: string | undefined | null): void {
   try {
     if (id) globalThis.sessionStorage?.setItem(SESSION_KEY, id);
@@ -1709,9 +1779,18 @@ const visibleHistoryItems = computed(() => filterDocumentHistory(historyEntries.
   };
 }));
 
+function wsText(key: PdfWorkspaceMessageKey, values?: Record<string, string | number>): string {
+  return getPdfWorkspaceMessage(language.value, key, values);
+}
+function formatPdfImportError(error: unknown): string {
+  const key = classifyPdfImportError(error);
+  if (key) return wsText(key);
+  return error instanceof Error ? error.message : String(error);
+}
 const importWorkflow = createDocumentImportWorkflow({
   parseFile: (file, options) => parseDocumentFile(file, options), fetchPdf: (url, options) => fetchOnlinePdf(url, options),
   history: historyAvailable ? history : null, parsedVersion: PARSED_VERSION,
+  formatError: formatPdfImportError,
   createTask: (file, sourceUrl) => ({...createDocumentTaskState(), id: ++nextDocumentId, name: file.name, sourceUrl}),
   appendTask: (item, select) => {
     if (item.document) item.document = markRaw(item.document);
@@ -1743,7 +1822,7 @@ const importWorkflow = createDocumentImportWorkflow({
     importProgress.value = total ? t('document.pdfReading.downloadProgress', {size, percent: Math.round(received / total * 100)})
       : t('document.pdfReading.downloadBytes', {size});
   },
-  onOnlineError: error => {pendingLandingConfirmation = false; importError.value = error instanceof Error ? error.message : String(error);},
+  onOnlineError: error => {pendingLandingConfirmation = false; importError.value = formatPdfImportError(error);},
   onHistoryUnavailable: () => {pendingLandingConfirmation = false; importError.value = t('document.historyOpenUnavailable');},
   onFinished: () => {pendingLandingConfirmation = false; persistHistory();},
   onHistoryMissing: refreshHistory,
@@ -1756,11 +1835,50 @@ async function retryDocumentHistory(): Promise<void> {
   // 保留当前任务和用户修改，重新读取的历史作为另一任务加入队列。
   await importWorkflow.loadFiles([file], item.sourceUrl);
 }
+let activeRecognitionStreamHooks: {
+  priorityPage?: () => number | undefined;
+  onPageRecognized?: (event: {
+    pageNumber: number;
+    document: ParsedDocument;
+    newSegmentIds: number[];
+    completedPages: number;
+    totalPages: number;
+    failedPageError?: string;
+  }) => void;
+} | null = null;
 const recognitionWorkflow = createDocumentRecognitionWorkflow({
-  recognize: (document, recognize, options) => recognizePdfDocument(document, recognize, options),
+  recognize: (document, recognize, options) => recognizePdfDocument(document, recognize, {
+    ...options,
+    ...(activeRecognitionStreamHooks?.priorityPage ? {priorityPage: activeRecognitionStreamHooks.priorityPage} : {}),
+    ...(activeRecognitionStreamHooks?.onPageRecognized ? {onPageRecognized: activeRecognitionStreamHooks.onPageRecognized} : {}),
+  }),
   createRecognizer: language => createPdfPageRecognizer(language),
   onProgress: progress => {recognitionProgress.value = progress ? t('document.pdfReading.recognizing', progress) : '';},
 });
+const pdfFigureWorkflow = createPdfFigureImageWorkflow(createPdfFigureImagePorts());
+const pdfFigurePendingKeys = ref<ReadonlySet<string>>(new Set());
+const pdfFigureErrors = ref<Readonly<Record<string, string>>>({});
+const pdfFigureProgress = ref<PdfFigureProgress | null>(null);
+function clearPdfFigureUiState(): void {
+  pdfFigurePendingKeys.value = new Set();
+  pdfFigureErrors.value = {};
+  pdfFigureProgress.value = null;
+}
+function setPdfFigurePending(key: string, pending: boolean): void {
+  const next = new Set(pdfFigurePendingKeys.value);
+  if (pending) next.add(key);
+  else next.delete(key);
+  pdfFigurePendingKeys.value = next;
+}
+function setPdfFigureError(key: string, message?: string): void {
+  if (!message) {
+    if (!(key in pdfFigureErrors.value)) return;
+    const {[key]: _cleared, ...rest} = pdfFigureErrors.value;
+    pdfFigureErrors.value = rest;
+    return;
+  }
+  pdfFigureErrors.value = {...pdfFigureErrors.value, [key]: message};
+}
 const exportWorkflow = createDocumentExportWorkflow({
   createDownload: (document, translations, mode, options) => createDocumentDownload(document, translations, mode, options),
   createArchive: async () => {const {default: JSZip} = await import('jszip');return new JSZip();},
@@ -1857,7 +1975,9 @@ function removeDocument(item: DocumentQueueItem, confirmed = false): void {
 
 async function downloadBatch(): Promise<void> {
   if (disposed || queueBusy.value) return;
-  await exportWorkflow.batch(documentQueue.value.filter(completeItem), outputMode.value);
+  const completed = documentQueue.value.filter(completeItem);
+  const hasPdf = completed.some(item => item.document?.binary?.kind === 'pdf');
+  await exportWorkflow.batch(completed, outputMode.value, 'layout', hasPdf ? {pdfQualityPreset: downloadPdfQualityPreset.value} : undefined);
 }
 
 const accept = getDocumentAcceptAttribute();
@@ -2012,9 +2132,12 @@ const rowForSegment = (segment: ParsedDocument['segments'][number]) => ({
 });
 const pageRows = <T,>(rows: readonly T[]) => rows.slice((readerPage.value - 1) * READER_PAGE_SIZE, readerPage.value * READER_PAGE_SIZE);
 const previewRows = computed(() => pageRows(activeSegments.value).map(rowForSegment));
-const hasTranslation = computed(() => activeTask.value?.delimitedColumns
+const pdfFigureTargets = computed(() => collectPdfFigureImageTargets(parsedDocument.value));
+const translatedPdfFigureCount = computed(() => Object.values(pdfFigureImages.value).filter(figure => !figure.unchanged).length);
+const canTranslatePdfFigures = computed(() => Boolean(isPdfDocument.value && hydrated.value && config.on && !credentialWarning.value && !queueBusy.value && pdfFigureTargets.value.length > 0));
+const hasTranslation = computed(() => (activeTask.value?.delimitedColumns
   ? countCompletedTranslations(translatedSegments.value, activeSegments.value) > 0
-  : taskHasTranslation.value);
+  : taskHasTranslation.value) || translatedPdfFigureCount.value > 0);
 const completedSegments = computed(() => translating.value ? liveCompletedSegments.value
   : activeTask.value?.delimitedColumns
     ? countCompletedTranslations(translatedSegments.value, activeSegments.value)
@@ -2165,10 +2288,57 @@ const sameAsSource = computed(() => {
   const unchanged = segments.filter(segment => !hasDistinctTranslation(segment.source, translatedSegments.value[segment.id])).length;
   return unchanged >= segments.length * 0.9;
 });
-const statusLabel = computed(() => translating.value ? recognitionProgress.value || (runState.value === 'failed' ? t('document.translationProgress.collectingAfterFailure') : retryWaiting.value ? t('document.translationProgress.waitingRetry') : completedSegments.value === activeSegments.value.length ? t('document.translationProgress.finishing') : '正在翻译') : runState.value === 'paused' ? '已暂停' : runState.value === 'failed' ? '翻译中断' : needsOcr.value ? t('document.pdfReading.scanned') : isPdfDocument.value && !activeSegments.value.length ? t('document.pdfReading.selectableSource') : translationComplete.value ? (sameAsSource.value ? '译文与原文相同，可换目标语言' : '翻译完成') : hasTranslation.value ? '部分完成' : '准备就绪');
+const statusLabel = computed(() => translating.value ? recognitionProgress.value || (pdfFigureProgress.value ? t('document.pdfFigures.progress', pdfFigureProgress.value) : runState.value === 'failed' ? t('document.translationProgress.collectingAfterFailure') : retryWaiting.value ? t('document.translationProgress.waitingRetry') : completedSegments.value === activeSegments.value.length ? t('document.translationProgress.finishing') : '正在翻译') : pdfFigureProgress.value ? t('document.pdfFigures.progress', pdfFigureProgress.value) : runState.value === 'paused' ? '已暂停' : runState.value === 'failed' ? '翻译中断' : needsOcr.value ? t('document.pdfReading.scanned') : isPdfDocument.value && !activeSegments.value.length ? t('document.pdfReading.selectableSource') : translationComplete.value ? (sameAsSource.value ? '译文与原文相同，可换目标语言' : '翻译完成') : hasTranslation.value ? '部分完成' : '准备就绪');
 const hasUnsavedWork = computed(() => translating.value || batchRunning.value || openingFile.value || editRevision.value > downloadedRevision.value
   || documentQueue.value.some(item => item.id !== activeDocumentId.value && item.revision > item.downloaded));
 const isPdfDocument = computed(() => parsedDocument.value?.binary?.kind === 'pdf');
+const readerDescriptor = computed(() => resolveDocumentReaderDescriptor(parsedDocument.value));
+const pdfPageCount = computed(() => parsedDocument.value?.binary?.kind === 'pdf' ? parsedDocument.value.binary.pages.length : 0);
+const pdfScanProfile = computed(() => analyzePdfScanProfile(parsedDocument.value));
+const pdfOcrEngineLabel = computed(() => wsText(config.imageTranslationInferenceBackend === 'cpu' ? 'pdf.scanProfile.engineCpu' : 'pdf.scanProfile.engineAuto'));
+const pdfScanProfileMessage = computed(() => {
+  const profile = pdfScanProfile.value;
+  if (!profile || profile.kind === 'native' || profile.kind === 'blank') return '';
+  const sourceLabel = options.from.find(item => item.value === config.from)?.label || config.from;
+  if (profile.kind === 'garbled') {
+    return wsText('pdf.scanProfile.garbled', {count: profile.garbledPages, engine: pdfOcrEngineLabel.value});
+  }
+  if (profile.kind === 'scanned') {
+    return wsText('pdf.scanProfile.scanned', {
+      scanned: profile.pendingOcrPages || profile.scannedPages,
+      total: profile.totalPages,
+      engine: pdfOcrEngineLabel.value,
+      language: translateLegacy(sourceLabel),
+    });
+  }
+  return wsText('pdf.scanProfile.hybrid', {
+    native: profile.nativePages,
+    scanned: profile.pendingOcrPages || (profile.scannedPages + profile.hybridPages + profile.garbledPages),
+    engine: pdfOcrEngineLabel.value,
+    language: translateLegacy(sourceLabel),
+  });
+});
+const pdfScopeOptions = computed(() => [
+  {value: 'all', label: wsText('pdf.scope.all')},
+  {value: 'current', label: wsText('pdf.scope.current', {page: pdfPage.value})},
+  {value: 'range', label: wsText('pdf.scope.range')},
+]);
+const pdfTranslationScope = computed(() => resolvePdfTranslationScope(parsedDocument.value, pdfScopeMode.value, pdfPage.value, pdfScopeRangeInput.value));
+const downloadPdfPresetOptions = computed(() => PDF_EXPORT_PRESETS.map(preset => ({
+  value: preset.id,
+  label: wsText(preset.labelKey),
+})));
+const downloadPdfPresetHint = computed(() => {
+  const descriptor = PDF_EXPORT_PRESETS.find(item => item.id === downloadPdfQualityPreset.value) ?? PDF_EXPORT_PRESETS[1];
+  return wsText(descriptor.hintKey);
+});
+const downloadPdfExportOptions = computed(() => buildPdfExportExtraOptions({
+  preset: downloadPdfQualityPreset.value,
+  pageRangeInput: downloadPdfPageRange.value,
+  totalPages: pdfPageCount.value,
+  includeAnnotations: downloadPdfIncludeAnnotations.value,
+  annotationCount: activeTask.value?.pdfAnnotations?.length ?? 0,
+}));
 const isEpubDocument = computed(() => parsedDocument.value?.binary?.kind === 'epub');
 const isDocxDocument = computed(() => parsedDocument.value?.binary?.kind === 'docx');
 const isXlsxDocument = computed(() => parsedDocument.value?.binary?.kind === 'xlsx');
@@ -3067,6 +3237,9 @@ const configEditor = useConfigEditor({
     if (value.from !== previous.from) patch.from = value.from;
     if (value.to !== previous.to) patch.to = value.to;
     if (value.documentService !== previous.documentService) patch.documentService = value.documentService;
+    if (value.documentTranslateImages !== previous.documentTranslateImages) {
+      patch.documentTranslateImages = value.documentTranslateImages;
+    }
     if (JSON.stringify(value.documentGlossaryIds) !== JSON.stringify(previous.documentGlossaryIds)) {
       patch.documentGlossaryIds = value.documentGlossaryIds === null ? null : [...value.documentGlossaryIds];
     }
@@ -3133,9 +3306,9 @@ async function loadFiles(files: File[], sourceUrl?: string, confirmOnLanding = f
 
 function cancelImport(): void {pendingLandingConfirmation = false; importWorkflow.cancel();}
 
-async function openOnlinePdf(): Promise<void> {
+async function openOnlinePdf(confirmOnLanding = !inWorkspace.value): Promise<void> {
   if (disposed || queueBusy.value) return;
-  pendingLandingConfirmation = !inWorkspace.value;
+  pendingLandingConfirmation = confirmOnLanding;
   await importWorkflow.openOnlinePdf(onlinePdfUrl.value);
 }
 
@@ -3172,6 +3345,9 @@ function cancelLandingConfirmation(): void {
 function resetDocument(): void {
   pendingLandingConfirmation = false;
   awaitingImportConfirmation.value = false;
+  pdfScopeMode.value = 'all';
+  pdfScopeRangeInput.value = '';
+  downloadPdfPageRange.value = '';
   const hadDocument = Boolean(parsedDocument.value);
   pendingEpubFragment = '';
   pendingRichLocateSegmentId = null;
@@ -3190,6 +3366,8 @@ function resetDocument(): void {
   documentQueue.value.forEach(item => releaseDocumentPreview(item.document));
   exportWorkflow.reset();
   recognitionWorkflow.cancel();
+  pdfFigureWorkflow.cancel();
+  clearPdfFigureUiState();
   clearConfirmation();
   configEditor.invalidateFeedback();
   cancelingDownload.value = false;
@@ -3448,6 +3626,8 @@ function pauseTranslation(): void {
   abortController = null;
   activeGlossaryRetranslation = null;
   recognitionWorkflow.cancel();
+  pdfFigureWorkflow.cancel();
+  clearPdfFigureUiState();
   translating.value = false;
   runState.value = 'paused';
 }
@@ -3457,22 +3637,140 @@ function pauseAndChangeService(): void {
   openDocumentSettings();
 }
 
+function createPdfFigureTextTranslator(
+  document: ParsedDocument,
+  settings: {
+    serviceOverride: string;
+    modelOverride?: string;
+    sourceLanguage: string;
+    targetLanguage: string;
+    batchTranslation: boolean;
+    useCache?: boolean;
+  },
+  glossaryIds: string[] | null,
+  glossaryRevision: string,
+) {
+  return async (texts: readonly string[], signal?: AbortSignal): Promise<readonly string[]> => {
+    if (!texts.length) return [];
+    return translatePdfFigureLabels(texts, {
+      fileName: document.fileName,
+      serviceOverride: settings.serviceOverride,
+      modelOverride: settings.modelOverride,
+      sourceLanguage: settings.sourceLanguage,
+      targetLanguage: settings.targetLanguage,
+      glossaryIds,
+      glossaryRevision,
+      ...(settings.useCache === false ? {useCache: false} : {}),
+      signal,
+    });
+  };
+}
+
+function commitPdfFigureResult(document: ParsedDocument, figure: PdfTranslatedFigureImage): void {
+  if (disposed || parsedDocument.value !== document) return;
+  setPdfFigurePending(figure.key, false);
+  setPdfFigureError(figure.key);
+  pdfFigureImages.value = {...pdfFigureImages.value, [figure.key]: figure};
+  if (!taskFingerprint.value) taskFingerprint.value = currentFingerprint.value;
+  editRevision.value += 1;
+}
+
+async function handleTranslatePdfFigure(target: PdfFigureImageTarget): Promise<void> {
+  const document = parsedDocument.value;
+  if (disposed || !config.on || !hydrated.value || credentialWarning.value || queueBusy.value
+    || !document || document.binary?.kind !== 'pdf' || pdfFigurePendingKeys.value.has(target.key)) return;
+  const glossaryIds = config.documentGlossaryIds === null ? null : [...config.documentGlossaryIds];
+  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
+  const retranslate = Boolean(pdfFigureImages.value[target.key]);
+  const settings = {
+    serviceOverride: effectiveDocumentService.value,
+    ...(bypassCache.value || retranslate ? {useCache: false} : {}),
+    modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
+    sourceLanguage: config.from,
+    targetLanguage: config.to,
+    batchTranslation: documentBatchTranslation.value,
+  };
+  await pdfFigureWorkflow.translateSingle(document, target, {
+    sourceLanguage: settings.sourceLanguage,
+    targetLanguage: settings.targetLanguage,
+    translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
+    isCurrent: () => !disposed && parsedDocument.value === document,
+    onFigureStart: item => {
+      if (disposed || parsedDocument.value !== document) return;
+      setPdfFigurePending(item.key, true);
+      setPdfFigureError(item.key);
+    },
+    onFigureComplete: figure => commitPdfFigureResult(document, figure),
+    onFigureError: (item, error) => {
+      if (disposed || parsedDocument.value !== document) return;
+      setPdfFigurePending(item.key, false);
+      setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
+    },
+  });
+  if (!disposed && parsedDocument.value === document) setPdfFigurePending(target.key, false);
+}
+
+async function handleTranslateAllPdfFigures(): Promise<void> {
+  const document = parsedDocument.value;
+  if (disposed || !canTranslatePdfFigures.value || !document || document.binary?.kind !== 'pdf' || pdfFigurePendingKeys.value.size > 0) return;
+  const glossaryIds = config.documentGlossaryIds === null ? null : [...config.documentGlossaryIds];
+  const glossaryRevision = buildGlossaryRevision(config.glossaryLibraries, config.glossaryEnabled);
+  const settings = {
+    serviceOverride: effectiveDocumentService.value,
+    ...(bypassCache.value ? {useCache: false} : {}),
+    modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
+    sourceLanguage: config.from,
+    targetLanguage: config.to,
+    batchTranslation: documentBatchTranslation.value,
+  };
+  await pdfFigureWorkflow.translateAll(document, {
+    sourceLanguage: settings.sourceLanguage,
+    targetLanguage: settings.targetLanguage,
+    currentPage: pdfPage.value,
+    existing: pdfFigureImages.value,
+    translateTexts: createPdfFigureTextTranslator(document, settings, glossaryIds, glossaryRevision),
+    isCurrent: () => !disposed && parsedDocument.value === document,
+    onProgress: value => {
+      if (!disposed && parsedDocument.value === document) pdfFigureProgress.value = value;
+    },
+    onFigureStart: item => {
+      if (disposed || parsedDocument.value !== document) return;
+      setPdfFigurePending(item.key, true);
+      setPdfFigureError(item.key);
+    },
+    onFigureComplete: figure => commitPdfFigureResult(document, figure),
+    onFigureError: (item, error) => {
+      if (disposed || parsedDocument.value !== document) return;
+      setPdfFigurePending(item.key, false);
+      setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
+    },
+  });
+}
+
 async function startTranslation(restart = false, glossaryTask?: GlossaryRetranslation): Promise<void> {
   let document = parsedDocument.value;
+  if (!glossaryTask && isPdfDocument.value && pdfScopeMode.value === 'range' && !pdfTranslationScope.value.valid) {
+    showError(wsText('pdf.scope.rangeInvalid', {max: pdfPageCount.value}));
+    return;
+  }
+  const activePdfScope = !glossaryTask && isPdfDocument.value && pdfTranslationScope.value.restricted ? pdfTranslationScope.value : null;
   // 扫描版 PDF 还没有任何文字：先逐页识别，再翻译识别出的段落。
-  const scanned = !glossaryTask && needsOcr.value;
+  const scanned = !glossaryTask && (activePdfScope ? activePdfScope.pendingOcrPageIndexes.length > 0 : needsOcr.value);
   if (!config.on || !document || !(activeSegments.value.length || scanned) || translating.value || !hydrated.value || preparingDownload.value || credentialWarning.value) return;
-  const segmentIds = columnScope.value;
+  let segmentIds: ReadonlySet<number> | undefined = columnScope.value ?? activePdfScope?.segmentIds;
   const retranslateIds = glossaryTask ? new Set([...glossaryTask.pending].filter(id => !segmentIds || segmentIds.has(id))) : undefined;
   if (retranslateIds?.size === 0) return;
   if (restart) {
-    if (segmentIds && !settingsChanged.value) {
-      translatedSegments.value = translatedSegments.value.map((text, id) => segmentIds.has(id) ? '' : text);
-      confirmedTranslationIds.value = confirmedTranslationIds.value.filter(id => !segmentIds.has(id));
+    const initialScope = segmentIds;
+    if (initialScope && !settingsChanged.value) {
+      translatedSegments.value = translatedSegments.value.map((text, id) => initialScope.has(id) ? '' : text);
+      confirmedTranslationIds.value = confirmedTranslationIds.value.filter(id => !initialScope.has(id));
     } else {
       translatedSegments.value = [];
       confirmedTranslationIds.value = [];
       if (activeTask.value) activeTask.value.translatedAt = undefined;
+      pdfFigureImages.value = {};
+      clearPdfFigureUiState();
     }
     settledTranslations.value = [...translatedSegments.value];
     bypassCache.value = true;
@@ -3509,34 +3807,130 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
   const controller = new AbortController();
   const requestId = ++translationRequestId;
   abortController = controller;
+  let ocrIncompleteCount = 0;
   try {
+    const commitRecognition = (recognized: ParsedDocument) => {
+      if (recognized === document) return;
+      // 必须先冲刷流式译文微任务批次，再按页块身份迁移译文，防止已译页在下一页检查点落地时丢字。
+      flushTranslationBatch();
+      const retained = remapPdfTranslationState(document!, recognized, translatedSegments.value, confirmedTranslationIds.value);
+      document = markRaw(recognized);
+      parsedDocument.value = document;
+      translatedSegments.value = retained.translations;
+      settledTranslations.value = [...retained.translations];
+      confirmedTranslationIds.value = retained.confirmedTranslationIds;
+      liveCompletedSegments.value = retained.translations.filter(value => value.trim()).length;
+      editRevision.value += 1;
+      scheduleHistorySave();
+    };
+    let streamingTranslationQueue = Promise.resolve();
+    const enqueueStreamedPageTranslation = (event: {
+      pageNumber: number;
+      document: ParsedDocument;
+      newSegmentIds: number[];
+      completedPages: number;
+      totalPages: number;
+    }) => {
+      if (requestId !== translationRequestId || controller.signal.aborted) return;
+      commitRecognition(event.document);
+      if (!event.newSegmentIds.length || event.completedPages >= event.totalPages) return;
+      const scopedIds = activePdfScope
+        ? resolvePdfTranslationScope(document!, pdfScopeMode.value, pdfPage.value, pdfScopeRangeInput.value).segmentIds
+        : undefined;
+      const targetIds = event.newSegmentIds.filter(id => (!scopedIds || scopedIds.has(id)) && !translatedSegments.value[id]?.trim());
+      if (!targetIds.length) return;
+      const pageSegmentSet = new Set(targetIds);
+      const snapshotDoc = document!;
+      streamingTranslationQueue = streamingTranslationQueue.then(async () => {
+        if (requestId !== translationRequestId || parsedDocument.value !== snapshotDoc || controller.signal.aborted) return;
+        await translateDocumentSegments(snapshotDoc.segments, {
+          fileName: snapshotDoc.fileName,
+          ...settings,
+          glossaryIds, glossaryRevision,
+          initialTranslations: [...translatedSegments.value],
+          segmentIds: pageSegmentSet,
+          confirmedTranslationIds: [...confirmedTranslationIds.value],
+          signal: controller.signal,
+          retryBackoff: documentRetryBackoff,
+          onFailure: ({reason}) => {
+            if (requestId !== translationRequestId || parsedDocument.value !== snapshotDoc || controller.signal.aborted) return;
+            runState.value = 'failed';
+            showError(reason);
+          },
+          onSegment: ({id, translation}) => {
+            if (requestId !== translationRequestId || parsedDocument.value !== snapshotDoc || controller.signal.aborted) return;
+            if (!retryWaiting.value) retryNotice.value = '';
+            enqueueTranslationSegment(id, translation, requestId);
+          },
+        });
+        flushTranslationBatch();
+      }).catch(() => { /* 单页流式翻译失败由最终翻译阶段或 onFailure 统一兜底 */ });
+    };
+
+    const hybridRegionPages = !glossaryTask && isPdfDocument.value
+      ? pdfPagesWithOcrRegions(document).filter(index => {
+        if (activePdfScope && !activePdfScope.pageIndexes.includes(index)) return false;
+        const page = document?.binary?.kind === 'pdf' ? document.binary.pages[index] : undefined;
+        return Boolean(page && !page.ocrRecognized);
+      })
+      : [];
+
     if (scanned) {
-      const commitRecognition = (recognized: ParsedDocument) => {
-        if (recognized === document) return;
-        const retained = remapPdfTranslationState(document!, recognized, translatedSegments.value, confirmedTranslationIds.value);
-        document = markRaw(recognized);
-        parsedDocument.value = document;
-        translatedSegments.value = retained.translations;
-        settledTranslations.value = [...retained.translations];
-        confirmedTranslationIds.value = retained.confirmedTranslationIds;
-        liveCompletedSegments.value = retained.translations.filter(value => value.trim()).length;
-        editRevision.value += 1;
-        scheduleHistorySave();
+      activeRecognitionStreamHooks = {
+        priorityPage: () => pdfPage.value,
+        onPageRecognized: enqueueStreamedPageTranslation,
       };
-      const recognized = await recognitionWorkflow.recognize(document, {
-        sourceLanguage: settings.sourceLanguage, signal: controller.signal, startPage: pdfPage.value - 1,
-        isCurrent: () => requestId === translationRequestId && parsedDocument.value === document,
-        onCheckpoint: commitRecognition,
-      });
+      let recognized: ParsedDocument | null = null;
+      try {
+        recognized = await recognitionWorkflow.recognize(document, {
+          sourceLanguage: settings.sourceLanguage, signal: controller.signal, startPage: pdfPage.value - 1,
+          ...(activePdfScope ? {pageIndexes: [...activePdfScope.pendingOcrPageIndexes]} : {}),
+          isCurrent: () => requestId === translationRequestId && parsedDocument.value === document,
+          onCheckpoint: commitRecognition,
+        });
+      } finally {
+        activeRecognitionStreamHooks = null;
+      }
       if (!recognized) return;
       recognitionProgress.value = '';
       commitRecognition(recognized);
+      await streamingTranslationQueue;
+      if (activePdfScope) {
+        segmentIds = resolvePdfTranslationScope(document, pdfScopeMode.value, pdfPage.value, pdfScopeRangeInput.value).segmentIds;
+      }
       if (!document.segments.length) {
         throw new Error(t('document.pdfReading.ocrEmpty'));
       }
-      if (pdfPagesNeedingOcr(document).length) {
-        runState.value = 'failed';
-        showError(t('document.pdfReading.ocrIncomplete', {count: pdfPagesNeedingOcr(document).length}));
+      const remainingOcrPages = activePdfScope
+        ? pdfPagesNeedingOcr(document).filter(index => activePdfScope.pageIndexes.includes(index))
+        : pdfPagesNeedingOcr(document);
+      if (remainingOcrPages.length) {
+        ocrIncompleteCount = remainingOcrPages.length;
+        showError(t('document.pdfReading.ocrIncomplete', {count: remainingOcrPages.length}));
+      }
+    } else if (hybridRegionPages.length) {
+      const hybridRecognized = await recognizeHybridPdfRegions(document, settings.sourceLanguage, {
+        signal: controller.signal,
+        startPage: pdfPage.value - 1,
+        pageIndexes: hybridRegionPages,
+        priorityPage: () => pdfPage.value,
+        continueOnError: true,
+        onProgress: progress => {
+          if (requestId === translationRequestId && !controller.signal.aborted) {
+            recognitionProgress.value = t('document.pdfReading.recognizing', progress);
+          }
+        },
+        onCheckpoint: checkpoint => {
+          if (requestId === translationRequestId && !controller.signal.aborted) commitRecognition(checkpoint);
+        },
+        onPageRecognized: enqueueStreamedPageTranslation,
+      });
+      if (requestId !== translationRequestId || controller.signal.aborted) return;
+      recognitionProgress.value = '';
+      commitRecognition(hybridRecognized);
+      await streamingTranslationQueue;
+      if (activePdfScope) {
+        segmentIds = resolvePdfTranslationScope(document, pdfScopeMode.value, pdfPage.value, pdfScopeRangeInput.value).segmentIds;
       }
     }
     const current = document;
@@ -3590,6 +3984,42 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
       },
     });
     flushTranslationBatch();
+    if (!glossaryTask
+      && current.binary?.kind === 'pdf'
+      && config.documentTranslateImages
+      && requestId === translationRequestId
+      && parsedDocument.value === current
+      && !controller.signal.aborted
+      && collectPdfFigureImageTargets(current).length > 0) {
+      await pdfFigureWorkflow.translateAll(current, {
+        sourceLanguage: settings.sourceLanguage,
+        targetLanguage: settings.targetLanguage,
+        currentPage: pdfPage.value,
+        existing: pdfFigureImages.value,
+        translateTexts: createPdfFigureTextTranslator(current, settings, glossaryIds, glossaryRevision),
+        signal: controller.signal,
+        isCurrent: () => !disposed && requestId === translationRequestId && parsedDocument.value === current && !controller.signal.aborted,
+        onProgress: value => {
+          if (!disposed && requestId === translationRequestId && parsedDocument.value === current) {
+            pdfFigureProgress.value = value;
+          }
+        },
+        onFigureStart: item => {
+          if (disposed || requestId !== translationRequestId || parsedDocument.value !== current) return;
+          setPdfFigurePending(item.key, true);
+          setPdfFigureError(item.key);
+        },
+        onFigureComplete: figure => commitPdfFigureResult(current, figure),
+        onFigureError: (item, error) => {
+          if (disposed || requestId !== translationRequestId || parsedDocument.value !== current) return;
+          setPdfFigurePending(item.key, false);
+          setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
+        },
+      });
+    }
+    if (ocrIncompleteCount > 0 && requestId === translationRequestId && parsedDocument.value === current && !controller.signal.aborted) {
+      runState.value = 'failed';
+    }
     if (glossaryTask && !glossaryTask.pending.size && requestId === translationRequestId && parsedDocument.value === current) {
       taskFingerprint.value = glossaryTask.fingerprint;
       glossaryRetranslation.value = null;
@@ -3613,6 +4043,7 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
       retryNotice.value = '';
       retryWaiting.value = 0;
       recognitionProgress.value = '';
+      pdfFigureProgress.value = null;
       if (abortController === controller) abortController = null;
       persistHistory();
     }
@@ -3888,7 +4319,7 @@ function closeDownloadOnBackdrop(event: MouseEvent): void {
 }
 
 // 仅打开时订阅面板尺寸依赖，关闭后不为定位而逐段读取流式更新的译文。
-watch(() => downloadOpen.value ? [downloadMode.value, downloadPdfPresentation.value, pendingDownloadMode.value, preparingDownload.value, downloadProgress.value, downloadError.value, originalDownloadError.value, hasTranslation.value, settingsChanged.value, language.value] : null, () => {void nextTick(positionDownloadPanel);});
+watch(() => downloadOpen.value ? [downloadMode.value, downloadPdfPresentation.value, pendingDownloadMode.value, preparingDownload.value, downloadProgress.value, downloadError.value, originalDownloadError.value, hasTranslation.value, translatedPdfFigureCount.value, settingsChanged.value, language.value] : null, () => {void nextTick(positionDownloadPanel);});
 watch(preparingDownload, busy => {void nextTick(() => {
   if (downloadOpen.value) downloadDialog.value?.querySelector?.<HTMLButtonElement>(busy ? '.download-cancel' : pendingDownloadMode.value ? '.download-confirmation .ghost-button' : '.download-submit')?.focus();
 });});
@@ -3963,7 +4394,19 @@ function cancelDownload(): void {exportWorkflow.cancel();}
 async function downloadDocument(): Promise<void> {
   const task = activeTask.value;
   if (disposed || !task?.document || !hasTranslation.value || queueBusy.value || (!translationComplete.value && !partialExportAcknowledged.value)) return;
-  await exportWorkflow.single(task, outputMode.value, downloadOpen.value ? downloadPdfPresentation.value : pdfPresentation.value);
+  if (task.document.binary?.kind === 'pdf' && !downloadPdfExportOptions.value.valid) return;
+  const extra = task.document.binary?.kind === 'pdf' ? downloadPdfExportOptions.value.options : undefined;
+  await exportWorkflow.single(task, outputMode.value, downloadOpen.value ? downloadPdfPresentation.value : pdfPresentation.value, extra);
+}
+
+/** BFCache 挂起时保留已打开文档与译文，仅暂停在途任务并落盘历史；真正卸载时完整释放资源。 */
+function handlePageHide(event: Event): void {
+  if ((event as PageTransitionEvent).persisted) {
+    if (translating.value || batchRunning.value) pauseTranslation();
+    persistHistory();
+    return;
+  }
+  resetDocument();
 }
 
 function guardBeforeUnload(event: BeforeUnloadEvent): void {
@@ -3983,7 +4426,7 @@ async function openSettings(): Promise<void> {
 onMounted(() => {
   window.addEventListener('resize', positionDownloadPanel);
   colorSchemeMedia.addEventListener?.('change', applyTheme);
-  window.addEventListener('pagehide', resetDocument);
+  window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('beforeunload', guardBeforeUnload);
   window.addEventListener('keydown', leaveFocusOnEscape);
   window.document.addEventListener?.('fullscreenchange', leaveFocusWithFullscreen);
@@ -4001,7 +4444,7 @@ onMounted(() => {
     return;
   }
   const source = readPdfSourceFragment(window.location.hash || '');
-  if (source) {onlinePdfUrl.value = source; void openOnlinePdf();}
+  if (source) {onlinePdfUrl.value = source; void openOnlinePdf(false);}
   else void restoreOpenDocument();
 });
 
@@ -4018,11 +4461,12 @@ onUnmounted(() => {
   configEditor.dispose();
   importWorkflow.dispose();
   recognitionWorkflow.dispose();
+  pdfFigureWorkflow.dispose();
   exportWorkflow.dispose();
   resetDocument();
   window.document?.documentElement?.classList?.remove('dark');
   colorSchemeMedia.removeEventListener?.('change', applyTheme);
-  window.removeEventListener('pagehide', resetDocument);
+  window.removeEventListener('pagehide', handlePageHide);
   window.removeEventListener('beforeunload', guardBeforeUnload);
   window.removeEventListener('keydown', leaveFocusOnEscape);
   window.document.removeEventListener?.('fullscreenchange', leaveFocusWithFullscreen);

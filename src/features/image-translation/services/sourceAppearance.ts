@@ -38,12 +38,13 @@ function flatBetweenSources(pixels:Uint8ClampedArray,width:number,box:Box,source
     return true;
 }
 
-/** 为存在轻微 JPEG 压缩噪点的不透明平色背景采样合法源字色；仅返回前景色，不提供精确背景或扩框权限。 */
+/** 为存在轻微 JPEG 压缩噪点的不透明平色背景采样合法源字色；可选同时输出近似背景色与逐行墨迹框。 */
 function observeNearFlatSourceForeground(
     pixels:Uint8ClampedArray,
     width:number,
     height:number,
     sources:readonly Box[],
+    includeMetrics = false,
 ):ImageSourceAppearance|undefined {
     if(sources.length>64)return;
     const buckets=new Map<number,[number,number,number,number]>();
@@ -105,20 +106,35 @@ function observeNearFlatSourceForeground(
     }
     const ink:[number,number,number]=[Math.round(sr/coreCount),Math.round(sg/coreCount),Math.round(sb/coreCount)];
     let consistent=0;
+    const inkBoxes:Box[]=[];
     for(const b of sources){
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
+        let ix0=x1,iy0=y1,ix1=x0,iy1=y0;
         for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
             const o=(y*width+x)*4;
             const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
-            if(d>=coreThreshold&&Math.max(Math.abs(pixels[o]-ink[0]),Math.abs(pixels[o+1]-ink[1]),Math.abs(pixels[o+2]-ink[2]))<=36)consistent++;
+            if(d>=coreThreshold&&Math.max(Math.abs(pixels[o]-ink[0]),Math.abs(pixels[o+1]-ink[1]),Math.abs(pixels[o+2]-ink[2]))<=36){
+                consistent++;
+                if(x<ix0)ix0=x;if(y<iy0)iy0=y;if(x+1>ix1)ix1=x+1;if(y+1>iy1)iy1=y+1;
+            }
         }
+        if(includeMetrics&&ix1>ix0&&iy1>iy0)inkBoxes.push({x0:ix0,y0:iy0,x1:ix1,y1:iy1});
     }
     if(consistent<coreCount*.85||!isAcceptableImageSourceInk(ink,bg))return;
-    return {foreground:`rgb(${ink[0]},${ink[1]},${ink[2]})`};
+    return includeMetrics&&inkBoxes.length===sources.length
+        ? {foreground:`rgb(${ink[0]},${ink[1]},${ink[2]})`,background:[bg[0],bg[1],bg[2],255] as const,inkBoxes}
+        : {foreground:`rgb(${ink[0]},${ink[1]},${ink[2]})`};
 }
 
 /** 同页预算先整体检查；分析失败仅撤回样式，不删除识别文本或中断原翻译流程。 */
-export function observeImageSourceAppearances(pixels:Uint8ClampedArray,width:number,height:number,regions:readonly ImageTextRegion[],drawBounds:(region:ImageTextRegion)=>Box=region=>region.bbox):Map<ImageTextRegion,ImageSourceAppearance> {
+export function observeImageSourceAppearances(
+    pixels:Uint8ClampedArray,
+    width:number,
+    height:number,
+    regions:readonly ImageTextRegion[],
+    drawBounds:(region:ImageTextRegion)=>Box=region=>region.bbox,
+    options?:{readonly includeNearFlatMetrics?:boolean},
+):Map<ImageTextRegion,ImageSourceAppearance> {
     const result=new Map<ImageTextRegion,ImageSourceAppearance>();
     if(![width,height].every(n=>Number.isSafeInteger(n)&&n>0&&n<=8192)||width*height>16_777_216||pixels.length<width*height*4||regions.length>4096)return result;
     const jobs:Array<{region:ImageTextRegion;bounds:Box;sources:Box[];main:Box[]}> = [];let cost=0,checks=0;
@@ -146,7 +162,7 @@ export function observeImageSourceAppearances(pixels:Uint8ClampedArray,width:num
         if(palettes.some(p=>!p)){
             if(!region.ruby?.length){
                 const appearance=observeImageSourceInk(pixels,width,height,bounds,sources,region.quarterTurn!==undefined)
-                    ??observeNearFlatSourceForeground(pixels,width,height,sources);
+                    ??observeNearFlatSourceForeground(pixels,width,height,sources,options?.includeNearFlatMetrics===true);
                 if(appearance)result.set(region,appearance);
             }
             continue;

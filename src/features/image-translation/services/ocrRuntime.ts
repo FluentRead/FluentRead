@@ -2,12 +2,14 @@
  * @file src/features/image-translation/services/ocrRuntime.ts
  * 文件职责：将基于共享 ONNX Runtime Web 的 PaddleOCR 推理运行时适配为图片、圈选与扫描文档统一调用的 OCR 服务。
  * 返回值隔离：缓存命中和在途共享均独立复制段落框及合并前的物理列框，调用方不能污染其他视图或后续清字坐标。
- * 主要内容：解码并校验图片尺寸（复用调用方已解码的 HTMLImageElement 或按超时/取消安全加载），委托 mangaOcrRuntime 在独立推理 Worker 中执行识别；按用途（image/area/document）和布局隔离有界 LRU 完成缓存与在途合并，支持显式跳过缓存重识别与独立取消；预下载入口准备 PaddleOCR 模型并回报真实字节进度，清除入口保留对历史 IndexedDB 缓存键的清理以回收旧版磁盘空间。
+ * 主要内容：解码并校验图片尺寸（复用调用方已解码的 HTMLImageElement 或按超时/取消安全加载），按 `image`/`area`/`document` 场景执行白边放大预处理与文档保真后处理，使用紧凑双通道 FNV-1a 指纹作为有界 LRU 完成缓存键并保留按原图长度的字节预算；同时导出 `recognizeDocumentImage` 供扫描 PDF 消费真实的 baseline、fontSize 与 documentReview；预下载入口准备 PaddleOCR 模型并回报真实字节进度，清除入口保留对历史 IndexedDB 缓存键的清理以回收旧版磁盘空间。
  * 模块边界：不直接引入 Tesseract.js 或访问扩展 storage，不翻译识别文本也不绘制图片；底层推理队列与会话生命周期归 mangaOcr，历史缓存清理归 ocrModelCache。
  */
 import type {NumericEvidenceOcrLine, OcrLine} from '@/src/features/image-translation/core';
 import {assertLocalOcrLanguageSupported, getImageOcrModelLanguages, type ImageOcrLanguageCode} from '@/src/features/image-translation/ocrLanguages';
 import type {DownloadProgress} from '@/src/core/download/progress';
+import type {DocumentOcrLayout} from './documentOcrPostProcess';
+import {hashOcrImageKey, preparePreprocessedOcrInput, restorePreprocessedOcrLines} from './ocrPreprocess';
 import {mangaOcrRuntime} from './mangaOcr';
 import {loadMangaOcrAssets, MANGA_OCR_MODEL_BYTES} from './mangaOcrAssets';
 import {removeOcrModelFiles} from './ocrModelCache';
@@ -45,9 +47,9 @@ function copyOcrLines(lines: NumericEvidenceOcrLine[]): NumericEvidenceOcrLine[]
     }));
 }
 
-function cacheRecognition(key: string, views: RecognitionViews): void {
+function cacheRecognition(key: string, views: RecognitionViews, sourceKeyChars: number): void {
     const lines: NumericEvidenceOcrLine[] = [...views.ordinary, ...views.manga];
-    const bytes = key.length * 2 + lines.reduce((total, line) => total + line.text.length * 2 + 64, 0);
+    const bytes = sourceKeyChars * 2 + lines.reduce((total, line) => total + line.text.length * 2 + 64, 0);
     if (bytes > MAX_CACHED_OCR_BYTES) return;
     // 同键在途任务已合并，完成缓存命中直接返回，因此这里只会写入新条目。
     completedRecognitionCache.set(key, {
@@ -101,9 +103,12 @@ export async function recognizeImage(
     if (signal?.aborted) throw abortRecognition();
     assertLocalOcrLanguageSupported(sourceLanguage);
     const profile = options.profile ?? 'image';
+    const documentLayout: DocumentOcrLayout = options.documentLayout ?? 'auto';
     const skipImageEvidence = options.skipImageEvidence ?? profile !== 'image';
-    const layoutSuffix = profile === 'document' ? `:${options.documentLayout ?? 'auto'}` : '';
-    const cacheKey = `${profile}${layoutSuffix}\0${sourceLanguage}\0${image}`;
+    const layoutSuffix = profile === 'document' ? `:${documentLayout}` : '';
+    const cachePrefix = `${profile}${layoutSuffix}\0${sourceLanguage}\0`;
+    const cacheKey = `${cachePrefix}${hashOcrImageKey(image)}`;
+    const sourceKeyChars = cachePrefix.length + image.length;
     const cached = options.useCache === false ? undefined : completedRecognitionCache.get(cacheKey);
     if (cached) {
         completedRecognitionCache.delete(cacheKey);
@@ -127,32 +132,58 @@ export async function recognizeImage(
             if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
                 throw new Error('图片尺寸无效');
             }
-            const regions = await mangaOcrRuntime.recognize(
-                image,
-                sourceLanguage,
-                sourceWidth,
-                sourceHeight,
-                taskSignal,
-                (_stage, percent) => {
-                    if (typeof percent === 'number') onProgress(percent);
-                },
-                source,
-                'image',
-                ...(skipImageEvidence ? [{skipImageEvidence: true}] : []),
-            );
-            if (taskSignal.aborted) throw abortRecognition();
-            const ordinary = regions.filter(line => !line.guardOnly);
-            const resultViews: RecognitionViews = {ordinary, manga: regions};
-            // 空结果不是稳定成功；用户重试时应重新识别，避免暂时失败被负缓存永久复用。
-            if (options.useCache !== false && ordinary.some(line => line.text.trim())) {
-                cacheRecognition(cacheKey, resultViews);
+            const preprocessed = preparePreprocessedOcrInput(image, source, sourceWidth, sourceHeight, profile, documentLayout);
+            try {
+                const mangaProfile: 'image' | 'document' = profile === 'document' ? 'document' : 'image';
+                const extraOptions = profile === 'document'
+                    ? {skipImageEvidence: true, documentLayout}
+                    : skipImageEvidence
+                        ? {skipImageEvidence: true}
+                        : undefined;
+                const rawRegions = await mangaOcrRuntime.recognize(
+                    preprocessed.image,
+                    sourceLanguage,
+                    preprocessed.width,
+                    preprocessed.height,
+                    taskSignal,
+                    (_stage, percent) => {
+                        if (typeof percent === 'number') onProgress(percent);
+                    },
+                    preprocessed.plan.needsTransform ? undefined : source,
+                    mangaProfile,
+                    ...(extraOptions ? [extraOptions] : []),
+                );
+                if (taskSignal.aborted) throw abortRecognition();
+                const regions = restorePreprocessedOcrLines(rawRegions, sourceWidth, sourceHeight, preprocessed.plan);
+                const ordinary = regions.filter(line => !line.guardOnly);
+                const resultViews: RecognitionViews = {ordinary, manga: regions};
+                // 空结果不是稳定成功；用户重试时应重新识别，避免暂时失败被负缓存永久复用。
+                if (options.useCache !== false && ordinary.some(line => line.text.trim())) {
+                    cacheRecognition(cacheKey, resultViews, sourceKeyChars);
+                }
+                return resultViews;
+            } finally {
+                preprocessed.dispose();
             }
-            return resultViews;
         } finally {
             if (source && !options.decodedImage) source.src = '';
         }
     }, signal, options.onProgress);
     return copyOcrLines(options.includeMangaNumericConfidence ? views.manga : views.ordinary);
+}
+
+/** 扫描文档专用公开识别入口：强制启用 document 保真管线，返回含 baseline、fontSize 与 documentReview 的行列表。 */
+export function recognizeDocumentImage(
+    image: string,
+    sourceLanguage: string,
+    signal?: AbortSignal,
+    options: Omit<OcrRecognitionOptions, 'profile' | 'includeMangaNumericConfidence'> = {},
+): Promise<OcrLine[]> {
+    return recognizeImage(image, sourceLanguage, signal, {
+        ...options,
+        profile: 'document',
+        documentLayout: options.documentLayout ?? 'auto',
+    });
 }
 
 export async function downloadImageOcrLanguages(

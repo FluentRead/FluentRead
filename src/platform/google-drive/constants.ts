@@ -1,10 +1,15 @@
 /**
  * @file src/platform/google-drive/constants.ts
  * 文件职责：定义 Google Drive 同步的公开应用身份、最小权限和文件协议标识。
- * 主要内容：集中商店扩展 ID、公开 OAuth Client ID、应用数据文件名与同步状态键。
- * 模块边界：只描述公开协议，不包含测试用户、登录令牌、用户口令或浏览器副作用。
+ * 主要内容：集中商店扩展 ID、桌面 Chrome 与跨 Chromium Web 授权的公开 OAuth Client ID、重定向路径、会话令牌键、应用数据文件名与同步状态键。
+ * 模块边界：只描述公开协议，不包含测试用户、登录令牌、客户端密钥、用户口令或浏览器副作用。
  */
 export const GOOGLE_DRIVE_DEFAULT_CLIENT_ID = '474699705334-7fua4hnkq1nmfu92cof0kdnmqsk5kth8.apps.googleusercontent.com';
+// 与上方 Chrome 扩展客户端位于同一 Google Cloud 项目（474699705334），共享同一个 Drive appDataFolder。
+export const GOOGLE_DRIVE_DEFAULT_WEB_CLIENT_ID = '474699705334-vu0pakkjgblfe5kjji6eccoubaajm9l3.apps.googleusercontent.com';
+export const GOOGLE_DRIVE_WEB_AUTH_REDIRECT_PATH = 'google-drive';
+export const GOOGLE_DRIVE_WEB_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
+export const GOOGLE_DRIVE_WEB_TOKEN_SESSION_KEY = 'fluentreadGoogleDriveWebAuthToken';
 export const GOOGLE_DRIVE_EXTENSION_ID = 'djnlaiohfaaifbibleebjggkghlmcpcj';
 export const GOOGLE_DRIVE_SCOPES = [
     'https://www.googleapis.com/auth/drive.appdata',

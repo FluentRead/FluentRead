@@ -57,6 +57,18 @@ import {
     pdfTextLines,
 } from './pdfParse';
 import {renderPdf} from './pdfExport';
+import type {
+    PdfBackgroundRepairInput,
+    PdfBackgroundRepairPatch,
+    PdfBackgroundRepairer,
+    PdfBlockRasterPatchInput,
+    PdfBlockRasterPatchResult,
+    PdfBlockRasterizer,
+    PdfExportExtendedOptions,
+    PdfExportQualityPreset,
+    PdfPageRange,
+    PdfReadingRegionCrop,
+} from './pdf-export/pdfExportPresets';
 import {chapterTitle, parseEpub, renderEpub} from './epubBinary';
 import {
     docxParagraphRole,
@@ -109,6 +121,16 @@ export {
     type PdfTextItem,
     type PdfTextLine,
     type PdfTextStyle,
+    type PdfBackgroundRepairInput,
+    type PdfBackgroundRepairPatch,
+    type PdfBackgroundRepairer,
+    type PdfBlockRasterPatchInput,
+    type PdfBlockRasterPatchResult,
+    type PdfBlockRasterizer,
+    type PdfExportExtendedOptions,
+    type PdfExportQualityPreset,
+    type PdfPageRange,
+    type PdfReadingRegionCrop,
 };
 
 export async function parseBinaryDocument(
@@ -171,7 +193,7 @@ export async function createDocumentDownload(
     document: ParsedDocument,
     translations: readonly string[],
     mode: DocumentRenderMode,
-    options: CreateDocumentDownloadOptions = {},
+    options: PdfExportExtendedOptions = {},
 ): Promise<DocumentDownload> {
     // 首次编码之前给下载进度、取消按钮和浏览器事件一个可执行的时间片。
     await yieldDocumentTask();

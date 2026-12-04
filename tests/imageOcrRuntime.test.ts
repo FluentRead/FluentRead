@@ -418,15 +418,38 @@ describe('基于共享 ONNX PaddleOCR 的统一 OCR 运行时', () => {
         expect(mocks.mangaRecognize).not.toHaveBeenCalled();
     });
 
-    it('area 与 document 识别默认跳过图片检测与段落间距侧车，单图及显式关闭时保留侧车', async () => {
+    it('area 与 document 识别默认跳过图片检测与段落间距侧车，document 走高保真文档 profile 且单图显式关闭时保留侧车', async () => {
         await recognizeImage('area-img', 'en', undefined, {profile: 'area'});
         expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
             'area-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'image', {skipImageEvidence: true},
         );
         await recognizeImage('doc-img', 'en', undefined, {profile: 'document'});
         expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
-            'doc-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'image', {skipImageEvidence: true},
+            'doc-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'document', {skipImageEvidence: true, documentLayout: 'auto'},
         );
+        const {recognizeDocumentImage} = await import('@/src/features/image-translation/services/ocrRuntime');
+        await recognizeDocumentImage('doc-default-img', 'en');
+        expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
+            'doc-default-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'document', {skipImageEvidence: true, documentLayout: 'auto'},
+        );
+        await recognizeDocumentImage('doc-sparse-img', 'en', undefined, {documentLayout: 'sparse'});
+        expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
+            'doc-sparse-img', 'en', 120, 60, expect.any(AbortSignal), expect.any(Function), expect.anything(), 'document', {skipImageEvidence: true, documentLayout: 'sparse'},
+        );
+        // 有 Canvas 2D 时，area 预处理将 2x+pad 图像交给识别器并把结果坐标映回原图
+        const fakeCanvas = {
+            width: 0, height: 0,
+            getContext: () => ({fillStyle: '', imageSmoothingEnabled: false, imageSmoothingQuality: '', fillRect: vi.fn(), drawImage: vi.fn()}),
+            toDataURL: () => 'data:image/png;base64,area-2x',
+        };
+        vi.stubGlobal('document', {createElement: () => fakeCanvas});
+        mocks.mangaRecognize.mockResolvedValueOnce([{text: 'hi', bbox: {x0: 30, y0: 20, x1: 110, y1: 50}}]);
+        const restoredArea = await recognizeImage('area-upscale', 'en', undefined, {profile: 'area'});
+        expect(mocks.mangaRecognize).toHaveBeenLastCalledWith(
+            'data:image/png;base64,area-2x', 'en', 260, 140, expect.any(AbortSignal), expect.any(Function), undefined, 'image', {skipImageEvidence: true},
+        );
+        expect(restoredArea).toEqual([{text: 'hi', bbox: {x0: 10, y0: 5, x1: 50, y1: 20}}]);
+        vi.stubGlobal('document', undefined);
         await recognizeImage('area-with-evidence', 'en', undefined, {profile: 'area', skipImageEvidence: false});
         expect(mocks.mangaRecognize.mock.calls.at(-1)).toHaveLength(8);
     });

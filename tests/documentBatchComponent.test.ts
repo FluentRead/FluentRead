@@ -17,6 +17,8 @@ import * as preview from '@/src/features/document-translation/core/preview';
 import * as richPreviewSync from '@/src/features/document-translation/ui/richPreviewSync';
 import * as pdfOcr from '@/src/features/document-translation/services/pdfOcr';
 import * as documentTasks from '@/src/features/document-translation/ui/useDocumentTasks';
+import * as pdfWorkspaceModel from '@/src/features/document-translation/ui/pdfWorkspaceModel';
+import {getPdfWorkspaceMessage} from '@/src/core/i18n/messages/pdfWorkspace';
 import * as downloadCopy from '@/src/app/document-translation/downloadCopy';
 import * as glossaryCopy from '@/src/app/document-translation/glossaryCopy';
 import * as materialResume from '@/src/app/document-translation/materialResume';
@@ -69,10 +71,10 @@ beforeEach(async () => {
   download = vi.fn(async (document, translations, mode) => ({data: documentCore.renderDocument(document, translations, mode),
     fileName: documentCore.createDocumentDownloadName(document.fileName, mode), mimeType: 'text/plain'}));
   persist = vi.fn().mockResolvedValue(undefined);
-  const api = {...materialPorts, ...catalog, ...featureModels, ...featureServices, ...compositeTranslation, ...serviceAvailability, ...documentCore, ...presentation, ...preview, ...richPreviewSync, ...pdfOcr, ...documentTasks, ...glossary, useConfigEditor, createPdfPageRecognizer: () => async () => [], hasDistinctTranslation, Config, TranslationRequestError, serializeTranslationError, createDocumentImportWorkflow, createDocumentRecognitionWorkflow, createDocumentExportWorkflow,
+  const api = {...materialPorts, ...catalog, ...featureModels, ...featureServices, ...compositeTranslation, ...serviceAvailability, ...documentCore, ...presentation, ...preview, ...richPreviewSync, ...pdfOcr, ...documentTasks, ...pdfWorkspaceModel, ...glossary, getPdfWorkspaceMessage, useConfigEditor, createPdfPageRecognizer: () => async () => [], recognizeHybridPdfRegions: async (doc: unknown) => doc, createPdfFigureImagePorts: () => ({cropFigure: async () => ({image: '', width: 1, height: 1}), recognizeAndRender: async () => ({bytes: new Uint8Array(), format: 'png' as const, width: 1, height: 1, lines: [], unchanged: true})}), createPdfFigureImageWorkflow: () => ({translateAll: async () => [], translateSingle: async () => null, cancel: () => {}, dispose: () => {}}), collectPdfFigureImageTargets: () => [], hasDistinctTranslation, Config, TranslationRequestError, serializeTranslationError, createDocumentImportWorkflow, createDocumentRecognitionWorkflow, createDocumentExportWorkflow,
     documentRetryBackoff: {maxWaitMs: 0}, createDocumentHistoryCommitter,
     createDocumentHistory: () => ({list: async () => [], listChecked: async () => ({status: 'ok', entries: []}), load: async () => null, loadChecked: async () => ({status: 'ok', record: null}), save: async () => false, saveChecked: async () => ({status: 'unavailable'}), remove: async () => false, removeChecked: async () => ({status: 'unavailable'}), clear: async () => false}), documentHistoryId: async () => '',
-    parseDocumentFile: parseFile, translateDocumentSegments: translate, createDocumentDownload: download, generateDocumentArchive, asArrayBufferBytes,
+    parseDocumentFile: parseFile, translateDocumentSegments: translate, translatePdfFigureLabels: async () => [], createDocumentDownload: download, generateDocumentArchive, asArrayBufferBytes,
     buildGlossaryRevision: () => '', runtimeConfig: new Config(), configReady: Promise.resolve(),
     subscribeConfig: () => () => {}, requestConfigPatch: persist,
     getMissingCredentialMessage: () => '', getTranslationServiceUnavailableMessage: () => '', supportsTranslationGlossary: () => false,

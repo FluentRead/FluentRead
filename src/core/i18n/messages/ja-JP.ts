@@ -45,6 +45,7 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
@@ -62,6 +63,7 @@ export const jaJPMessages = {
     ...inputWritingMessages['ja-JP'],
     ...translationLoadingStylesMessages['ja-JP'],
     ...documentLandingMessages['ja-JP'],
+    ...pdfFigureTranslationMessages['ja-JP'],
     ...popupSponsorMessages['ja-JP'],
     ...freePublicProvidersMessages['ja-JP'],
     ...safariPermissionsMessages['ja-JP'],

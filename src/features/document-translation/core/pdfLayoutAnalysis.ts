@@ -38,6 +38,12 @@ import {
 } from './pdfLayoutGeometry';
 import {pdfLayoutLines} from './pdfLineGrouping';
 import {
+    groupPdfLayoutLinesWithStrategies,
+    multiColumnRtlReadingOrder,
+    PdfSpatialGrid,
+    verticalRtlReadingOrder,
+} from './pdfLayoutPipeline';
+import {
     captionedTableGeometry,
     findTextPanels,
     formulaLine,
@@ -87,7 +93,7 @@ interface DraftBlock {
     panel?: TextPanel;
 }
 
-const CAPTION_START = /^(?:(?:[Ff]igure|FIGURE|[Tt]able|TABLE|[Ff]ig\.|FIG\.)\s+\d+[.:]|TABLE\s+[IVXLC]+$|[图表]\s*\d+(?:[-.．]\d+)*[\s:：.．])/u;
+const CAPTION_START = /^(?:(?:[Ff]igure|FIGURE|[Tt]able|TABLE|[Ff]ig\.|FIG\.|[Ll]isting|LISTING|[Aa]lgorithm|ALGORITHM|[Cc]hart|CHART|[Pp]late|PLATE|[Ss]cheme|SCHEME|[Dd]iagram|DIAGRAM|Abb\.|Tab\.|Tableau|Рис\.|Табл\.)\s+\d+[.:]?|TABLE\s+[IVXLC]+$|[图表圖図]\s*\d+(?:[-.．]\d+)*[\s:：.．]|(?:그림|표)\s*\d+(?:[-.．]\d+)*[\s:：.．])/u;
 
 function resolveCellDividers(input: PageLayoutInput, tableDividers: readonly Rectangle[]): {
     verticalDividers: Rectangle[];
@@ -239,11 +245,15 @@ function detectRegionsAndMath(
     ordinary: LayoutLine[];
     mathLabels: Set<LayoutLine>;
     sentenceLine: (line: LayoutLine) => boolean;
+    attachedFigureLabels: Set<LayoutLine>;
 } {
+    // 空间索引加速图形容器与图内行查询，避免大图元页面退化为 O(G*L)。
+    const lineGrid = new PdfSpatialGrid<LayoutLine>(Math.max(24, font * 4));
+    for (const line of lines) lineGrid.insert(line);
     // 幻灯片的内容框、笔记的段落底色和标题色带都是“装文字的容器”而不是插图：成句的文字占去框内三成以上面积，
     // 或者框占页面三分之一以上且框内多半是成句的行、或字号明显大于图内标注时，框内文字按正文处理。
     const container = (box: Rectangle) => {
-        const inside = lines.filter(line => coversLine(box, line) && readable(line.text));
+        const inside = lineGrid.query(box, 2).filter(line => coversLine(box, line) && readable(line.text));
         if (!inside.length) return false;
         const area = box.width * box.height;
         // 插图的包围盒也会圈入旁边的正文；图内若有成批小于正文字号的短标注，它仍是插图。
@@ -307,7 +317,18 @@ function detectRegionsAndMath(
     }
     const tables = [...tableRegions(input.graphics, input.width, figures), ...shadedTables, ...captionedTables.map(table => table.bounds)];
     const regions: PdfPreservedRegion[] = [
-        ...figures.map((box, index) => ({...box, id: `figure-${index + 1}`, kind: 'figure' as const})),
+        ...figures.map((box, index) => {
+            const rasterShapes = input.graphics.filter(shape => shape.kind === 'image' && overlaps(box, shape, 1));
+            const imageRect = rasterShapes.length
+                ? rasterShapes.reduce<Rectangle>((acc, shape) => union(acc, shape), rasterShapes[0])
+                : undefined;
+            return {
+                ...box,
+                id: `figure-${index + 1}`,
+                kind: 'figure' as const,
+                ...(imageRect ? {hasRasterImage: true, imageRect} : {}),
+            };
+        }),
         ...tables.map((box, index) => ({...box, id: `table-${index + 1}`, kind: 'table' as const})),
     ];
     // 图形包围盒可能跨栏并圈入下方的正文：图内只有小字短标签属于图形，题注、成句的行、紧随成句行的续行以及幻灯片这类大字号页面上 12 磅以上的图内文字（流程图里的文字）仍是正文；论文页眉图里的期刊名等大字仍属于图。
@@ -370,7 +391,7 @@ function detectRegionsAndMath(
     }
     // 记录原区域字形，阅读排版仍使用原页像素，不根据扁平字符串重建公式或表格。
     regions.forEach(region => {region.source = lines.filter(line => inRegion(region, line)).map(line => line.text).join(' ');});
-    return {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine};
+    return {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine, attachedFigureLabels};
 }
 
 function orderReadingBlocksAndRegions(
@@ -405,40 +426,48 @@ function orderReadingBlocksAndRegions(
         tableUnits.set(unit, cells);
         readingBlocks.push(unit);
     }
-    // 每个连续排版带先读左列再读右列；通栏标题/正文充当列带之间的分隔。
     let readingOrder = 0;
     const ordered: PdfLayoutBlock[] = [];
-    let band: PdfLayoutBlock[] = [];
-    const flush = () => {
-        const columns: Array<{start: number; end: number}> = [];
-        // 并排的两栏在水平方向互不重叠；同一栏里缩进不同的块（收窄的摘要、居中的小标题、悬挂缩进）彼此重叠，仍按上下顺序阅读。
-        // 先由多行的正文段落与题注确定各栏，再安放标题、单行文字和表格单元格（多行的单元格很窄，不能用来定栏）；每一组里从窄到宽，横跨两栏的块（居中的题注、跨栏的小标题）归入它碰到的最左一栏，但不把两栏连成一栏。
-        const seed = (block: PdfLayoutBlock) => Number(!(block.lineCount > 1 && (block.kind === 'text' || block.kind === 'caption')));
-        for (const block of [...band].sort((a, b) => seed(a) - seed(b) || a.width - b.width || a.x - b.x || a.y - b.y)) {
-            const touched = columns.flatMap((range, index) => Math.min(right(block), range.end) - Math.max(block.x, range.start) > Math.min(block.width, range.end - range.start) * 0.5 ? [index] : []);
-            if (!touched.length) {block.column = columns.length; columns.push({start: block.x, end: right(block)}); continue;}
-            const target = touched.reduce((leftmost, index) => columns[index].start < columns[leftmost].start ? index : leftmost);
-            block.column = target;
-            // 正文段落完全盖住的几个窄栏（图旁的两行小标注、缩进的短段）其实都在这一栏里，并入同一栏。
-            const absorbed = touched.length > 1 && !seed(block) && touched.every(index => columns[index].start >= block.x - 2 && columns[index].end <= right(block) + 2);
-            if (absorbed) for (const index of touched) if (index !== target) {band.forEach(other => {if (other.column === index) other.column = target;}); columns[index] = {start: Infinity, end: -Infinity};}
-            if (touched.length === 1 || absorbed) columns[target] = {start: Math.min(columns[target].start, block.x), end: Math.max(columns[target].end, right(block))};
+    const useVerticalRtl = verticalRtlReadingOrder.supports({blocks: readingBlocks, pageWidth, bodyFont: font});
+    const useHorizontalRtl = !useVerticalRtl && multiColumnRtlReadingOrder.supports({blocks: readingBlocks, pageWidth, bodyFont: font});
+    if (useVerticalRtl) {
+        ordered.push(...verticalRtlReadingOrder.order({blocks: readingBlocks, pageWidth, bodyFont: font}));
+    } else if (useHorizontalRtl) {
+        ordered.push(...multiColumnRtlReadingOrder.order({blocks: readingBlocks, pageWidth, bodyFont: font}));
+    } else {
+        // 每个连续排版带先读左列再读右列；通栏标题/正文充当列带之间的分隔。
+        let band: PdfLayoutBlock[] = [];
+        const flush = () => {
+            const columns: Array<{start: number; end: number}> = [];
+            // 并排的两栏在水平方向互不重叠；同一栏里缩进不同的块（收窄的摘要、居中的小标题、悬挂缩进）彼此重叠，仍按上下顺序阅读。
+            // 先由多行的正文段落与题注确定各栏，再安放标题、单行文字和表格单元格（多行的单元格很窄，不能用来定栏）；每一组里从窄到宽，横跨两栏的块（居中的题注、跨栏的小标题）归入它碰到的最左一栏，但不把两栏连成一栏。
+            const seed = (block: PdfLayoutBlock) => Number(!(block.lineCount > 1 && (block.kind === 'text' || block.kind === 'caption')));
+            for (const block of [...band].sort((a, b) => seed(a) - seed(b) || a.width - b.width || a.x - b.x || a.y - b.y)) {
+                const touched = columns.flatMap((range, index) => Math.min(right(block), range.end) - Math.max(block.x, range.start) > Math.min(block.width, range.end - range.start) * 0.5 ? [index] : []);
+                if (!touched.length) {block.column = columns.length; columns.push({start: block.x, end: right(block)}); continue;}
+                const target = touched.reduce((leftmost, index) => columns[index].start < columns[leftmost].start ? index : leftmost);
+                block.column = target;
+                // 正文段落完全盖住的几个窄栏（图旁的两行小标注、缩进的短段）其实都在这一栏里，并入同一栏。
+                const absorbed = touched.length > 1 && !seed(block) && touched.every(index => columns[index].start >= block.x - 2 && columns[index].end <= right(block) + 2);
+                if (absorbed) for (const index of touched) if (index !== target) {band.forEach(other => {if (other.column === index) other.column = target;}); columns[index] = {start: Infinity, end: -Infinity};}
+                if (touched.length === 1 || absorbed) columns[target] = {start: Math.min(columns[target].start, block.x), end: Math.max(columns[target].end, right(block))};
+            }
+            // 栏号按从左到右重排。
+            const rank = columns.map((_, index) => index).sort((a, b) => columns[a].start - columns[b].start);
+            band.forEach(block => {block.column = rank.indexOf(block.column!);});
+            // 真正的分栏是左右并排的；水平方向错开但一上一下的块（居中的题目与其下靠左的小标题）只是同一栏里的先后两块。
+            const extent = (index: number) => band.filter(block => block.column === index).reduce((range, block) => ({top: Math.min(range.top, block.y), bottom: Math.max(range.bottom, bottom(block))}), {top: Infinity, bottom: -Infinity});
+            const extents = columns.map((_, index) => extent(index)).filter(range => range.top < range.bottom);
+            if (!extents.some((one, index) => extents.some((other, otherIndex) => otherIndex > index && Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top) > font * 0.5))) band.forEach(block => {block.column = 0;});
+            ordered.push(...band.sort((a, b) => a.kind === 'metadata' && b.kind === 'metadata' ? a.y - b.y || a.x - b.x : a.column! - b.column! || a.y - b.y));
+            band = [];
+        };
+        for (const block of readingBlocks.sort((a, b) => a.y - b.y || a.x - b.x)) {
+            if (block.width > pageWidth * 0.58 || (block.kind === 'heading' && block.textAlign === 'center') || block.kind === 'footer') {flush(); block.column = 0; ordered.push(block);}
+            else band.push(block);
         }
-        // 栏号按从左到右重排。
-        const rank = columns.map((_, index) => index).sort((a, b) => columns[a].start - columns[b].start);
-        band.forEach(block => {block.column = rank.indexOf(block.column!);});
-        // 真正的分栏是左右并排的；水平方向错开但一上一下的块（居中的题目与其下靠左的小标题）只是同一栏里的先后两块。
-        const extent = (index: number) => band.filter(block => block.column === index).reduce((range, block) => ({top: Math.min(range.top, block.y), bottom: Math.max(range.bottom, bottom(block))}), {top: Infinity, bottom: -Infinity});
-        const extents = columns.map((_, index) => extent(index)).filter(range => range.top < range.bottom);
-        if (!extents.some((one, index) => extents.some((other, otherIndex) => otherIndex > index && Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top) > font * 0.5))) band.forEach(block => {block.column = 0;});
-        ordered.push(...band.sort((a, b) => a.kind === 'metadata' && b.kind === 'metadata' ? a.y - b.y || a.x - b.x : a.column! - b.column! || a.y - b.y));
-        band = [];
-    };
-    for (const block of readingBlocks.sort((a, b) => a.y - b.y || a.x - b.x)) {
-        if (block.width > pageWidth * 0.58 || (block.kind === 'heading' && block.textAlign === 'center') || block.kind === 'footer') {flush(); block.column = 0; ordered.push(block);}
-        else band.push(block);
+        flush();
     }
-    flush();
     const reading = ordered.flatMap(block => {
         const cells = tableUnits.get(block);
         if (!cells) return [block];
@@ -497,7 +526,11 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         for (const line of panel.lines) panelLines.set(line, panel);
     }
     const panelBackgrounds = new Set(panelCandidates.filter(panel => panel.atoms.every(atom => panelAtoms.has(atom))).map(panel => panel.box));
-    const rawLines = pdfLayoutLines(panelAtoms.size ? input.atoms.filter(atom => !panelAtoms.has(atom)) : input.atoms, verticalDividers, horizontalCellDividers);
+    const rawLines = groupPdfLayoutLinesWithStrategies({
+        atoms: panelAtoms.size ? input.atoms.filter(atom => !panelAtoms.has(atom)) : input.atoms,
+        verticalDividers,
+        horizontalCellDividers,
+    });
     if (panelLines.size) {
         rawLines.push(...panelLines.keys());
         rawLines.sort((a, b) => a.baseline - b.baseline || a.x - b.x);
@@ -522,7 +555,7 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
     const borderlessCaptions = new Set(lines.filter(line => borderlessTables.some(table => line.text === table.caption.text
         && Math.abs(line.x - table.caption.x) <= 1 && Math.abs(line.y - table.caption.y) <= 1)));
 
-    const {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine} = detectRegionsAndMath(
+    const {regions, shadedTables, inRegion, ordinary, mathLabels, sentenceLine, attachedFigureLabels} = detectRegionsAndMath(
         input, lines, font, wrappers, panelBackgrounds, panelLines, bulleted, captionedTables,
     );
     const vectorFigures = new Set(regions.filter(region => region.kind === 'figure' && isVectorFigureRegion(region, input.graphics)));
@@ -600,7 +633,8 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         if ((numbered && !/[-‐‑]$/u.test(line.text) && !midParagraph() && ((/^\d{1,2}(?:\.\d{1,2})*\s+[A-Z]/u.test(line.text) && !(line.text.split(/\s+/u).length > 6 && listItem())) || (/^\d{1,2}(?:\.\d{1,2})*\.\s+[A-Z]/u.test(line.text) && line.text.split(/\s+/u).length <= 9 && !/[.,;:]$/u.test(line.text) && !listItem())))
             || (line.text.length < 80 && sectionTitle.test(line.text))
             || (numbered && /^(?:[IVXLC]+|[A-Z])\.\s+[A-Z]/u.test(line.text) && line.text.split(/\s+/u).length <= 10 && !/[.,;:]$/u.test(line.text) && !/\s[A-Z]\.\s/u.test(line.text) && !midParagraph() && !listItem()) || (line.fontSize >= font * 1.32 && line.text.length < 100)) return 'heading';
-        if (line.text.includes('@') || (line.y >= authorStart && line.y <= authorEnd && line.width < input.width * 0.35 && line.text.length < 100)) return 'metadata';
+        if ((line.text.includes('@') && (line.y < input.height * 0.45 || /^(?:[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}(?:[\s,;]+|$))+$/u.test(line.text.trim())))
+            || (line.y >= authorStart && line.y <= authorEnd && line.width < input.width * 0.35 && line.text.length < 100)) return 'metadata';
         return 'text';
     };
 
@@ -664,6 +698,13 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
             && first.x === next.x && first.y === next.y && first.width === next.width && first.height === next.height;
     };
     const newTableRow = (last: LayoutLine, line: LayoutLine, region: PdfPreservedRegion) => {
+        // 局部跨列横线（如 LaTeX \cmidrule）分隔多级表头的上下两层，优先级高于相邻列短横线豁免。
+        const hasLocalHorizontalRule = input.graphics.some(shape => shape.kind === 'path'
+            && shape.x >= region.x - 2 && right(shape) <= right(region) + 2
+            && shape.height <= 2 && shape.width >= Math.max(12, Math.min(last.width, line.width) * 0.6)
+            && shape.x <= right(last) + 2 && right(shape) >= last.x - 2
+            && [shape.y, bottom(shape)].some(y => y > last.baseline + 1 && y < line.baseline - 1));
+        if (hasLocalHorizontalRule) return true;
         if (sameGridCell(last, line, region)) {
             const cell = singleLineCellBounds(last, region)!;
             if (tableEdges.get(region)!.rules.some(shape => shape.height <= 2 && shape.width >= 6
@@ -672,13 +713,16 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         }
         const shaded = shadedTables.some(table => Math.abs(table.x - region.x) < 1 && Math.abs(table.y - region.y) < 1);
         if (input.graphics.some(shape => shape.kind === 'path' && shape.x >= region.x - 2 && right(shape) <= right(region) + 2
-            && (shape.width >= region.width * 0.7 && (shape.height <= 2 || shaded) || shape.width <= 2 && shape.height <= line.fontSize * 1.5)
+            && (shape.width >= region.width * 0.7 && (shape.height <= 2 || shaded)
+                || shape.width <= 2 && shape.height <= line.fontSize * 1.5)
             && [shape.y, bottom(shape)].some(y => y > last.baseline + 1 && y < line.baseline - 1))) return true;
         const baselineSlack = captionedTables.some(table => Math.abs(table.bounds.x - region.x) < 1 && Math.abs(table.bounds.y - region.y) < 1) ? font * .35 : 1;
         return lines.some(other => coversLine(region, other) && Math.abs(other.baseline - line.baseline) <= baselineSlack
-            && !readable(other.text) && /\d/u.test(other.text)
-            && (!/\p{L}/u.test(other.text.replace(/(\d)[eE]([+\-−]?\d)/gu, '$1$2'))
-                || /^[+\-−]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+\-−]?\d+)?\s*°?\p{L}+\p{N}*(?:[\/·⋅*]°?\p{L}+\p{N}*)*$/u.test(other.text.trim())));
+            && !readable(other.text)
+            && ((/\d/u.test(other.text)
+                && (!/\p{L}/u.test(other.text.replace(/(\d)[eE]([+\-−]?\d)/gu, '$1$2'))
+                    || /^[+\-−]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+\-−]?\d+)?\s*°?\p{L}+\p{N}*(?:[\/·⋅*]°?\p{L}+\p{N}*)*$/u.test(other.text.trim())))
+                || /^[OΩΘo]\s*\(/u.test(other.text.trim())));
     };
 
     const drafts: DraftBlock[] = [];
@@ -700,7 +744,8 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         && !bulleted.has(draft.lines[0]) && !tocEntries.has(draft.lines[0])
         && !/^(?:[•●◦▪▫‣⁃]|\d+[.)])\s/u.test(draft.lines[0].text)
         && !/[.!?:;。！？：；]["')\]}]*$/u.test(draft.lines.at(-1)!.text);
-    const bibliographyTail = (text: string) => /^(?:\(\d{4}\)|\d+(?:\s*,\s*\d+)*\s*\(\d{4}\)|\d+[–\-—]\d+|\d+)\.?$/u.test(text.trim());
+    const bibliographyTail = (text: string) =>
+        /^(?:\(\d{4}\)|\d+(?:\s*,\s*\d+)*\s*\(\d{4}\)|\d+\s*\(\d+\)\s*:\s*\d+[–\-—]\d+(?:,\s*\d{4})?|\d+[–\-—]\d+|\d+|\[[\d,\s–\-—]+\])\.?$/u.test(text.trim());
     const hasInterveningDraft = (draft: DraftBlock, line: LayoutLine): boolean => {
         const lastBaseline = draft.lines.at(-1)!.baseline;
         const span = union(draft.bounds, line);
@@ -756,7 +801,10 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
                         && (tightHeading || (Math.abs(line.x - last.x) <= 1 && line.width < last.width * 0.9) || (kind === 'heading' && Math.abs(line.fontSize - last.fontSize) <= 0.2 && Math.abs(line.x + line.width / 2 - last.x - last.width / 2) <= 2))
                         && !/[.!?。！？]$/u.test(last.text) && !/^\d+(?:\.\d+)*\.?\s/u.test(line.text);
                     const attachedBibTail = isBibTail && draft.kind === 'text' && gap <= last.fontSize * 1.5;
-                    if (draft.region !== region || (kind === 'heading' ? !wrappedHeading : draft.kind !== kind && !(draft.kind === 'caption' && kind === 'text') && !wrappedHeading && !attachedBibTail)) continue;
+                    const attachedInlineTail = !region && kind === 'formula' && draft.kind === 'text' && unfinished(draft)
+                        && gap <= last.fontSize * 1.6 && Math.abs(line.fontSize - last.fontSize) <= 0.6
+                        && line.x >= last.x - font * 0.5 && line.x <= last.x + font * 3 && line.width < input.width * 0.5;
+                    if (draft.region !== region || (kind === 'heading' ? !wrappedHeading : draft.kind !== kind && !(draft.kind === 'caption' && kind === 'text') && !wrappedHeading && !attachedBibTail && !attachedInlineTail)) continue;
                     if (draft.lines.length >= 2 && line.x < last.x - font * 0.8) continue;
                     if (region?.kind === 'table' && (newTableRow(last, line, region) || !(/[-‐‑]$/u.test(last.text) || /^[\p{Ll}(]/u.test(line.text) || sameGridCell(last, line, region)))) continue;
                     if (Math.abs(line.fontSize - last.fontSize) > Math.max(0.6, last.fontSize * 0.18)) continue;
@@ -800,20 +848,56 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
             && centerX >= other.bounds.x && centerX <= right(other.bounds) && centerY >= other.bounds.y && centerY <= bottom(other.bounds))) draft.kind = 'formula';
     }
 
+    const isPreservedTableCell = (draft: DraftBlock, text: string): boolean => {
+        const trimmed = text.trim();
+        if (!readable(trimmed)) return true;
+        // 纯大写缩写指标/语言对（如 BLEU、EN-DE、EN-FR、PPL、WSJ 23 F1）保持原样，避免被误译成“蓝色”等词。
+        if (/^(?:[A-Z]{2,6}(?:[-/][A-Z]{2,6})?|(?:[A-Z]{2,5}\s+){1,2}\d+\s+[A-Z]\d?)$/u.test(trimmed)) return true;
+        // 表头纯数学变量符号列（如 N dmodel dff h dk dv Pdrop ϵls）保持原样。
+        const tokens = trimmed.split(/\s+/u).filter(Boolean);
+        if (tokens.length >= 2 && tokens.every(token => /^(?:[A-Za-z\p{Script=Greek}](?:[a-z]{1,6})?|[A-Za-z]\d+)$/u.test(token))
+            && tokens.some(token => /^[A-Za-z\p{Script=Greek}]$/u.test(token))) {
+            return true;
+        }
+        // 单枚带上下标小字号修饰的数学变量表头（如 d_model、d_ff、P_drop、ϵ_ls）保持原样。
+        if (tokens.length === 1 && draft.lines.length === 1 && draft.lines[0].runs.length >= 2) {
+            const [head, ...rest] = draft.lines[0].runs;
+            if (/^[A-Za-z\p{Script=Greek}]$/u.test(head.text.trim())
+                && rest.every(run => run.fontSize <= head.fontSize * 0.82 && Math.abs(run.baseline - head.baseline) >= head.fontSize * 0.1)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     const blockTables = new Map<PdfLayoutBlock, PdfPreservedRegion>();
     const blocks: PdfLayoutBlock[] = drafts.map(draft => {
         const first = draft.lines[0];
         const source = joinPdfSourceLines(draft.lines, draft.kind);
         const leading = draft.lines.slice(1).map((line, index) => line.baseline - draft.lines[index].baseline);
         const center = draft.bounds.x + draft.bounds.width / 2;
-        const centered = draft.panel?.centered || (draft.kind === 'heading' || draft.kind === 'metadata' || draft.kind === 'footer') && Math.abs(center - input.width / 2) <= input.width * 0.045;
         const cell = cellBounds(draft);
+        const centeredTableCell = Boolean(draft.region?.kind === 'table' && cell
+            && cell.width - draft.bounds.width >= 6
+            && Math.abs(center - (cell.x + cell.width / 2)) <= Math.max(3, cell.width * 0.06));
+        const attachedTitle = draft.region?.kind === 'figure' && draft.lines.every(line => attachedFigureLabels.has(line));
+        const centeredAttachedTitle = Boolean(attachedTitle && draft.region
+            && Math.abs(center - (draft.region.x + draft.region.width / 2)) <= font * 2);
+        const outsideRasterImage = Boolean(draft.region?.kind === 'figure' && draft.region.imageRect
+            && !overlaps(draft.bounds, draft.region.imageRect, 0));
+        const centered = Boolean(draft.panel?.centered
+            || centeredTableCell
+            || centeredAttachedTitle
+            || (draft.kind === 'heading' || draft.kind === 'metadata' || draft.kind === 'footer') && Math.abs(center - input.width / 2) <= input.width * 0.045);
         const panel = draft.panel?.box;
         const marker = listMarkers.get(first);
         const blockFontSize = median(draft.lines.map(line => line.fontSize));
-        const translatableFigureText = Boolean(draft.region?.kind === 'figure' && vectorFigures.has(draft.region)
+        const translatableFigureText = Boolean(draft.region?.kind === 'figure'
+            && (vectorFigures.has(draft.region) || attachedTitle || outsideRasterImage)
             && isTranslatableFigureText(source, blockFontSize));
         const finalKind = translatableFigureText ? 'figure-text' : draft.kind;
+        const blockDir = first.dir;
+        const textAlign: PdfLayoutBlock['textAlign'] = centered ? 'center' : blockDir === 'rtl' ? 'right' : 'left';
         const block: PdfLayoutBlock = {
             ...draft.bounds,
             source,
@@ -824,11 +908,13 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
             lineCount: draft.lines.length,
             fontFamily: first.fontFamily,
             fontWeight: draft.kind === 'heading' ? 700 : 400,
-            textAlign: centered ? 'center' : 'left',
+            textAlign,
+            ...(blockDir ? {dir: blockDir} : {}),
+            ...(first.rotationDeg ? {rotationDeg: first.rotationDeg} : {}),
             kind: finalKind,
             preserveSource: translatableFigureText
                 ? false
-                : (draft.region ? draft.region.kind !== 'table' || !readable(source) : false) || draft.kind === 'metadata' || draft.kind === 'footer' || draft.kind === 'formula',
+                : (draft.region ? draft.region.kind !== 'table' || isPreservedTableCell(draft, source) : false) || draft.kind === 'metadata' || draft.kind === 'footer' || draft.kind === 'formula',
             lines: draft.lines,
         };
         if (panel) block.panelBounds = union(panel, {x: block.x - 1.5, y: block.y - 1.5, width: block.width + 3, height: block.height + 4});

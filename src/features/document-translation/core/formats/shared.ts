@@ -88,6 +88,21 @@ export interface PdfDocumentRun {
     baseline?: number;
     fontSize?: number;
     fontFamily?: string;
+    /** 字形书写方向（取自 PDF.js TextItem.dir 或版面推导）；缺省按横向左到右处理。 */
+    dir?: 'ltr' | 'rtl' | 'ttb';
+    /** 正交旋转角度（仅保留 90/180/270 度非零旋转）；缺省表示 0 度水平排布。 */
+    rotationDeg?: 0 | 90 | 180 | 270;
+}
+
+export type PdfPageClassification = 'native' | 'scanned' | 'hybrid' | 'garbled-text' | 'blank';
+
+export interface PdfOcrRegionCandidate {
+    id: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    reason: 'embedded-image' | 'garbled-glyphs' | 'full-page';
 }
 
 export interface PdfDocumentLine extends PdfDocumentRun {
@@ -102,6 +117,10 @@ export interface PdfPreservedRegion {
     width: number;
     height: number;
     source?: string;
+    /** 插图区域是否包含嵌入光栅位图（如架构图、示意图、照片），供文档内嵌图片翻译识别与替换。 */
+    hasRasterImage?: boolean;
+    /** 插图区域内光栅位图的精确包围盒（不含外挂矢量标题），用于高分辨率裁剪与原位叠图。 */
+    imageRect?: Pick<PdfDocumentRun, 'x' | 'y' | 'width' | 'height'>;
 }
 
 export interface PdfDocumentBlock {
@@ -135,6 +154,10 @@ export interface PdfDocumentBlock {
     cellBounds?: Pick<PdfDocumentRun, 'x' | 'y' | 'width' | 'height'>;
     /** 图文卡片底框约束译文和遮罩范围；原文字形位置仍来自 lines。 */
     panelBounds?: Pick<PdfDocumentRun, 'x' | 'y' | 'width' | 'height'>;
+    /** 文字书写方向；缺省为横向左到右，供阅读排版与译文对齐复用。 */
+    dir?: 'ltr' | 'rtl' | 'ttb';
+    /** 非零正交旋转角度（如竖向表头或局部旋转表）；缺省表示水平块。 */
+    rotationDeg?: 0 | 90 | 180 | 270;
     lines?: PdfDocumentLine[];
     /** 用户逐行核对后的原文；备份最近一次未校订的识别文字、行位置及核对框，供显式撤销。 */
     sourceCorrection?: {source: string; lines: PdfDocumentLine[]; reviewRegions: Array<Pick<PdfDocumentRun, 'x' | 'y' | 'width' | 'height'>>};
@@ -156,6 +179,10 @@ export interface PdfDocumentPage {
     layoutBoundaries?: Array<Pick<PdfDocumentRun, 'x' | 'y' | 'width' | 'height'>>;
     /** 整页是一张图像且没有任何文字（扫描页），等待文字识别；成功识别后取消标记，空结果和失败仍保留以便重试。 */
     scanned?: boolean;
+    /** 页面内容分类：原生文字、纯扫描页、图文混合页、损坏 ToUnicode 乱码页或空白页。 */
+    classification?: PdfPageClassification;
+    /** 建议执行 OCR 的页面或局部图像区域（全页扫描、乱码回退或混合页内嵌大图）。 */
+    ocrRegions?: PdfOcrRegionCandidate[];
     /** 文字与版面来自扫描识别；用于原文选择和显式重新识别，原始 PDF bytes 仍保持不变。 */
     ocrRecognized?: boolean;
     /** 需要核对的脚标、低分数字或表格原图区域，使用页面展示坐标，供阅读时定位核对。 */

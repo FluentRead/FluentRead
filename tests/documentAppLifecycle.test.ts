@@ -449,7 +449,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         const bytes = new TextEncoder().encode('Source.'), id = await documentHistoryId(bytes), parsed = parseDocument('race.txt', 'Source.');
         await history.save({id, name: 'race.txt', format: 'txt', size: bytes.length, total: 1, completed: 1,
-            updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Original correction'], fingerprint: '', parsed, parsedVersion: 26});
+            updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Original correction'], fingerprint: '', parsed, parsedVersion: 27});
         app.unmount();vi.stubGlobal('indexedDB', factory);
         root = node('root');app = renderer.createApp(DocumentApp);app.mount(root);state = app._instance.setupState;
         const secondRoot = node('root'), secondApp = renderer.createApp(DocumentApp);secondApp.mount(secondRoot);
@@ -476,7 +476,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const bytes = new TextEncoder().encode('Source.'), id = await documentHistoryId(bytes);
         const parsed = parseDocument('retry.txt', 'Source.');
         await history.save({id, name: 'retry.txt', format: 'txt', size: bytes.length, total: 1, completed: 1,
-            updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Previous correction'], fingerprint: '', parsed, parsedVersion: 26});
+            updatedAt: 1, bytes, mimeType: 'text/plain', translations: ['Previous correction'], fingerprint: '', parsed, parsedVersion: 27});
         const session = new Map<string, string>();
         app.unmount();vi.stubGlobal('indexedDB', factory);
         vi.stubGlobal('sessionStorage', {getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value), removeItem: (key: string) => session.delete(key)});
@@ -587,7 +587,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         for (const [index, name] of ['first.txt', 'second.txt'].entries()) {
             const bytes = new TextEncoder().encode(`Original ${index}`), parsed = parseDocument(name, new TextDecoder().decode(bytes));
-            await history.save({id: await documentHistoryId(bytes), name, format: parsed.format, size: bytes.length, total: 1, completed: 0, updatedAt: index + 1, bytes, mimeType: 'text/plain', translations: [], fingerprint: '', parsed, parsedVersion: 26});
+            await history.save({id: await documentHistoryId(bytes), name, format: parsed.format, size: bytes.length, total: 1, completed: 0, updatedAt: index + 1, bytes, mimeType: 'text/plain', translations: [], fingerprint: '', parsed, parsedVersion: 27});
         }
         app.unmount(); vi.stubGlobal('indexedDB', factory); root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
         await vi.waitFor(() => expect(state.historyEntries).toHaveLength(2)); await flush();
@@ -991,7 +991,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const factory = new IDBFactory(), history = createDocumentHistory(factory);
         await history.save({id, name: parsed.fileName, format: 'pdf', size: bytes.length, total: parsed.segments.length,
             completed: parsed.segments.length, updatedAt: 1, bytes, mimeType: 'application/pdf', translations: ['历史完整译文'],
-            fingerprint: state.currentFingerprint, parsed, parsedVersion: 26});
+            fingerprint: state.currentFingerprint, parsed, parsedVersion: 27});
         app.unmount(); vi.stubGlobal('indexedDB', factory);
         root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = app._instance.setupState;
         await flush(); await state.openHistory({id}); await flush();
@@ -1588,7 +1588,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const factory = new IDBFactory();
         const history = createDocumentHistory(factory);
         await history.save({id, name: 'history.txt', format: parsed.format, size: bytes.length, total: parsed.segments.length,
-            completed: 0, updatedAt: 1, bytes, mimeType, translations: [], fingerprint: '', parsed, parsedVersion: 26});
+            completed: 0, updatedAt: 1, bytes, mimeType, translations: [], fingerprint: '', parsed, parsedVersion: 27});
         app.unmount();
         vi.stubGlobal('indexedDB', factory);
         root = node('root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
@@ -1753,7 +1753,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         }
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(26);
+            expect(saved?.parsedVersion).toBe(27);
             expect(saved?.translations).toEqual(expectedTranslations);
             expect((saved?.parsed as any).segments.map((segment: any) => segment.source)).toEqual(expectedSources);
             expect(saved?.parsed).not.toHaveProperty('segmentOrigins');
@@ -1770,7 +1770,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.batch).not.toHaveBeenCalled();
     });
 
-    it('reparses a version 20 overpainted source, preserves independent corrections and reuses the version 26 snapshot', async () => {
+    it('reparses a version 20 overpainted source, preserves independent corrections and reuses the version 27 snapshot', async () => {
         const items = [
             {str: 'Results', transform: [10, 0, 0, 10, 45, 50], width: 35, height: 10, fontName: 'body', dir: 'ltr', hasEOL: false},
             {str: 'Results', transform: [10.5, 0, 0, 10.5, 45, 50], width: 35, height: 10.5, fontName: 'body', dir: 'ltr', hasEOL: true},
@@ -1804,7 +1804,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.editSegment(0, 'Current correction'); state.persistHistory();
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(26); expect(saved?.translations).toEqual(['Current correction', 'Stable correction']);
+            expect(saved?.parsedVersion).toBe(27); expect(saved?.translations).toEqual(['Current correction', 'Stable correction']);
             expect(saved?.retainedRevisions).toEqual(retained); expect(saved?.bytes).toEqual(bytes);
         });
         const blocks = structuredClone(state.parsedDocument.binary.pages[0].blocks);
@@ -1814,7 +1814,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.recognize).not.toHaveBeenCalled(); expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
 
-    it('recovers two OpenStax callout headings from version 23 while retaining five existing corrections and reusing version 26', async () => {
+    it('recovers two OpenStax callout headings from version 23 while retaining five existing corrections and reusing version 27', async () => {
         const {atoms, graphics, width, height} = openstaxListCallout, {OPS} = await import('pdfjs-dist/legacy/build/pdf.mjs');
         // Controlled PDF.js inverse of the licensed canonical fixture, including both real vector frames.
         // This is not a whole-page PDF snapshot: each saved atom has independent metrics to retain its original bbox.
@@ -1880,7 +1880,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         state.editSegment(0, 'Units and Standards (confirmed)'); state.editSegment(1, 'Learning Objectives (confirmed)'); state.persistHistory();
         const edited = ['Units and Standards (confirmed)', 'Learning Objectives (confirmed)', ...previous];
         await vi.waitFor(async () => {
-            expect(await history.load(id)).toMatchObject({parsedVersion: 26, translations: edited, retainedRevisions: retained, bytes,
+            expect(await history.load(id)).toMatchObject({parsedVersion: 27, translations: edited, retainedRevisions: retained, bytes,
                 parsed: {binary: {pages: [{preservedRegions: []}]}}});
         });
         const blocks = structuredClone(page.blocks);
@@ -1892,7 +1892,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
 
-    it.each(['table', 'formula'] as const)('reparses a controlled version 22 %s tracked-Abstract cache, keeps corrections off the inserted heading and reuses version 26 after manual editing', async previousKind => {
+    it.each(['table', 'formula'] as const)('reparses a controlled version 22 %s tracked-Abstract cache, keeps corrections off the inserted heading and reuses version 27 after manual editing', async previousKind => {
         const title = 'a b s t r a c t';
         const body = 'This ordinary abstract paragraph explains the study and its main result.';
         const stable = 'Another independently translated paragraph remains available for review.';
@@ -1950,14 +1950,14 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.documentQueue[0].retainedRevisions).toEqual(retained);
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(26); expect(saved?.translations).toEqual(['', ...previous]);
+            expect(saved?.parsedVersion).toBe(27); expect(saved?.translations).toEqual(['', ...previous]);
             expect(saved?.total).toBe(3); expect(saved?.completed).toBe(2);
         });
         state.editSegment(0, '摘要（人工确认）'); state.editSegment(1, '迁移后摘要正文人工校订'); state.persistHistory();
         const edited = ['摘要（人工确认）', '迁移后摘要正文人工校订', previous[1]];
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(26); expect(saved?.translations).toEqual(edited);
+            expect(saved?.parsedVersion).toBe(27); expect(saved?.translations).toEqual(edited);
             expect(saved?.completed).toBe(3); expect(saved?.retainedRevisions).toEqual(retained);
         });
         state.resetDocument(); await flush(); await state.openHistory({id}); await flush();
@@ -1969,7 +1969,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(ports.translate).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
 
-    it.each(['separate', 'merged'] as const)('recovers %s prose hidden beside a formula in version 21, retains every correction and reuses version 26', async mode => {
+    it.each(['separate', 'merged'] as const)('recovers %s prose hidden beside a formula in version 21, retains every correction and reuses version 27', async mode => {
         const kept = 'The previously translated paragraph remains available.';
         const recovered = 'The next paragraph introduces a displayed equation.';
         ports.pageProvider = async (_pageNumber, page) => ({...page, getTextContent: async () => ({
@@ -2026,7 +2026,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.documentQueue[0].retainedRevisions).toEqual(mode === 'merged' ? [retained] : []);
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(26); expect(saved?.translations).toEqual([correction, '']);
+            expect(saved?.parsedVersion).toBe(27); expect(saved?.translations).toEqual([correction, '']);
             expect(saved?.total).toBe(2); expect(saved?.completed).toBe(1);
             expect(saved?.retainedRevisions).toEqual(mode === 'merged' ? [retained] : []);
         });
@@ -2082,7 +2082,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             .toBeLessThan(old.binary.pages[0].blocks[0].lines![0].runs![0].y);
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(26);
+            expect(saved?.parsedVersion).toBe(27);
             expect(saved?.completed).toBe(1); expect(saved?.total).toBe(2);
             expect(saved?.translations).toEqual(translations);
             expect((saved?.parsed as typeof fresh).binary).toEqual(fresh.binary);
@@ -2131,7 +2131,7 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(hostText(retained)).not.toContain(conditionRetained.translation);
         await vi.waitFor(async () => {
             const saved = await history.load(id);
-            expect(saved?.parsedVersion).toBe(26);
+            expect(saved?.parsedVersion).toBe(27);
             expect(saved?.translations).toEqual(['保留正文校订']);
             expect(saved?.retainedRevisions).toEqual([previousRetained, conditionRetained]);
             expect(saved?.completed).toBe(1); expect(saved?.total).toBe(1);
@@ -2352,7 +2352,8 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const checkpoint = state.parsedDocument;
         expect(checkpoint).not.toBe(extended);
         expect(checkpoint.binary.pages.map((page: PdfDocumentPage) => Boolean(page.scanned))).toEqual([false, false, true]);
-        expect(state.translatedSegments).toEqual(['', 'Human correction', '']);
+        // 流式 OCR -> 翻译管线在下一页尚未结束前即翻译已识别的第 1 页，同时保留原生页的人工校订。
+        await vi.waitFor(() => expect(state.translatedSegments).toEqual(['译 First scanned paragraph.', 'Human correction', '']));
         expect(state.confirmedTranslationIds).toEqual([1]);
         if (outcome === 'pause') {state.pauseTranslation(); gate.resolve([{text: 'Late page', x: 5, y: 5, width: 90, height: 12}]);}
         else gate.reject(new Error('Last page temporarily unavailable'));
@@ -3340,4 +3341,128 @@ it('renders rich appearance controls, CSV spreadsheet grid, JSON outline/tree, L
     expect(hostText(lrcTable)).not.toContain('→ —');
     state.subtitleViewMode = 'stacked'; await flush();
     expect(walkHost(root).some(entry => String(entry.props.class).includes('subtitle-cue-card'))).toBe(true);
+});
+
+it('supports direct #pdf workspace entry, scan profile banner, page-range translation, partial-OCR status, export presets, BFCache pagehide, and structured PDF errors', async () => {
+    // 1. #pdf=... 片段直接进入工作区（跳过首页确认）
+    app.unmount(); await flush();
+    const directUrl = 'https://arxiv.org/pdf/2401.00001';
+    win.location.hash = `#pdf=${encodeURIComponent(directUrl)}`;
+    ports.fetchPdf.mockResolvedValueOnce(file('2401.00001.pdf'));
+    root = node('direct-pdf-root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+    await vi.waitFor(() => expect(state.documentQueue).toHaveLength(1)); await flush();
+    expect(state.awaitingImportConfirmation).toBe(false);
+    expect(state.inWorkspace).toBe(true);
+    win.location.hash = '';
+
+    // 2. 扫描/混合/乱码画像横幅及一键识别当前页 + 页码范围翻译
+    const basePdf = state.parsedDocument;
+    const multiPagePdf = markRaw({
+        ...basePdf,
+        segments: [
+            {id: 0, source: 'Page 1 native'},
+            {id: 1, source: 'Page 2 native'},
+            {id: 2, source: 'Page 3 native'},
+        ],
+        binary: {
+            ...basePdf.binary,
+            pages: [
+                {...basePdf.binary.pages[0], pageNumber: 1, scanned: false, blocks: [{...basePdf.binary.pages[0].blocks[0], segmentIndex: 0}], segmentIndexes: [0]},
+                {...basePdf.binary.pages[0], pageNumber: 2, scanned: false, classification: 'hybrid', ocrRegions: [{id: 'r1', x: 5, y: 5, width: 40, height: 40, reason: 'embedded-image'}], blocks: [{...basePdf.binary.pages[0].blocks[0], segmentIndex: 1}], segmentIndexes: [1]},
+                {...basePdf.binary.pages[0], pageNumber: 3, scanned: false, blocks: [{...basePdf.binary.pages[0].blocks[0], segmentIndex: 2}], segmentIndexes: [2]},
+            ],
+        },
+    });
+    state.parsedDocument = multiPagePdf;
+    state.documentQueue[0].document = multiPagePdf;
+    await flush();
+    expect(walkHost(root).some(entry => entry.props['data-testid'] === 'pdf-scan-profile-banner')).toBe(true);
+    expect(state.readerDescriptor.kind).toBe('pdf');
+
+    // 非法页码范围阻止翻译并显示明确提示
+    state.pdfScopeMode = 'range';
+    state.pdfScopeRangeInput = '99';
+    await state.startTranslation();
+    expect(state.errorMessage).toContain('3');
+    expect(ports.batch).not.toHaveBeenCalled();
+
+    // 合法范围仅翻译选定页段落
+    state.pdfScopeRangeInput = '1,3';
+    await state.startTranslation(); await flush();
+    expect(state.translatedSegments).toEqual(['译 Page 1 native', undefined, '译 Page 3 native']);
+
+    // 3. 导出画质预设、页码范围和批注开关透传给 createDocumentDownload
+    state.downloadPdfQualityPreset = 'high-fidelity';
+    state.downloadPdfPageRange = '1-2';
+    state.downloadPdfIncludeAnnotations = true;
+    state.activeTask.pdfAnnotations = [{id: 'a1', pageNumber: 1, kind: 'highlight', quote: 'Page 1', rects: [{x: 1, y: 1, width: 10, height: 10}], createdAt: 1}];
+    const downloadSpy = vi.spyOn(binaryService, 'createDocumentDownload').mockResolvedValueOnce({
+        data: new Uint8Array([37, 80, 68, 70]), fileName: 'out.pdf', mimeType: 'application/pdf',
+    });
+    state.partialExportAcknowledged = true;
+    await state.downloadDocument(); await flush();
+    expect(downloadSpy).toHaveBeenCalledWith(
+        multiPagePdf,
+        expect.any(Array),
+        'bilingual',
+        expect.objectContaining({
+            pdfQualityPreset: 'high-fidelity',
+            pdfPageRange: {start: 1, end: 2},
+            pdfIncludeAnnotations: true,
+        }),
+    );
+
+    // 4. BFCache pagehide (persisted: true) 保留文档和译文，仅暂停在途任务并落盘
+    const persistedHide = new Event('pagehide');
+    Object.defineProperty(persistedHide, 'persisted', {value: true});
+    win.dispatchEvent(persistedHide);
+    await flush();
+    expect(state.parsedDocument).toBe(multiPagePdf);
+    expect(state.translatedSegments[0]).toBe('译 Page 1 native');
+
+    // 5. 结构化密码保护 PDF 错误被映射为本地化提示
+    const parseSpy = vi.spyOn(binaryService, 'parseDocumentFile').mockRejectedValueOnce({code: 'PASSWORD_REQUIRED'});
+    await state.loadFiles([file('encrypted.pdf')]); await flush();
+    expect(parseSpy).toHaveBeenCalledOnce();
+    expect(state.documentQueue.at(-1).error).toContain('密码保护');
+});
+
+it('streams newly OCR-recognized pages into translation while later scanned pages are still recognizing', async () => {
+    await state.loadFiles([file('streaming-scan.pdf')]); await flush();
+    const base = state.parsedDocument;
+    const scanned2p = markRaw({
+        ...base,
+        segments: [],
+        binary: {
+            ...base.binary,
+            pages: [
+                {...base.binary.pages[0], pageNumber: 1, scanned: true, blocks: [], segmentIndexes: []},
+                {...base.binary.pages[0], pageNumber: 2, scanned: true, blocks: [], segmentIndexes: []},
+            ],
+        },
+    });
+    state.parsedDocument = scanned2p;
+    state.documentQueue[0].document = scanned2p;
+    await flush();
+
+    const page2Gate = deferred<any>();
+    let page1TranslatedWhilePage2Blocked = false;
+    ports.createRecognizer.mockReturnValue(async ({pageNumber}: {pageNumber: number}) => {
+        if (pageNumber === 1) return [{text: 'Streamed page one', x: 5, y: 5, width: 90, height: 12}];
+        await page2Gate.promise;
+        return [{text: 'Streamed page two', x: 5, y: 5, width: 90, height: 12}];
+    });
+    ports.batch.mockImplementation(async (texts: string[]) => texts.map(text => `译 ${text}`));
+
+    const running = state.startTranslation();
+    // 在第 2 页 OCR 尚未解除阻塞前，第 1 页译文必须已经经由流式管道提前落盘！
+    await vi.waitFor(() => {
+        if (state.translatedSegments[0] === '译 Streamed page one') page1TranslatedWhilePage2Blocked = true;
+        expect(page1TranslatedWhilePage2Blocked).toBe(true);
+    });
+    page2Gate.resolve(undefined);
+    await running; await flush();
+    expect(state.translatedSegments).toEqual(['译 Streamed page one', '译 Streamed page two']);
+    // 第 1 页未重复翻译，总共只有两次批次调用（流式第 1 页 + 剩余第 2 页）
+    expect(ports.batch).toHaveBeenCalledTimes(2);
 });

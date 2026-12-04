@@ -104,15 +104,51 @@ export function findTextPanels(input: {atoms: readonly PdfLayoutAtom[]; graphics
     return candidates.sort((a, b) => b.atoms.length - a.atoms.length || a.box.width * a.box.height - b.box.width * b.box.height);
 }
 
+const MATH_FUNCTION_NAMES = new Set([
+    'softmax', 'concat', 'ffn', 'multihead', 'attention', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc',
+    'log', 'exp', 'min', 'max', 'arg', 'argmax', 'argmin', 'sup', 'inf', 'lim', 'det', 'dim', 'mod', 'iff', 'where',
+]);
+const PROSE_CJK_CHARS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/** 语言无关的自然语言正文判别：包含多个非数学函数词语或成段 CJK 正文时，含等号的行仍按正文翻译。 */
+function isNaturalLanguageProseWithMath(text: string): boolean {
+    // 传统 Symbol 字体把括号/等号编码成 ð…Þ 与 ¼，不能将其中的字母串误判为自然语言词语。
+    if (/¼|ð[^Þ]*Þ/u.test(text)) return false;
+    if ((text.match(PROSE_CJK_CHARS)?.length ?? 0) >= 4) return true;
+    const words = text.match(/\p{L}{3,}/gu);
+    if (!words) return false;
+    let proseWords = 0;
+    for (const word of words) {
+        if (!MATH_FUNCTION_NAMES.has(word.toLowerCase())) proseWords += 1;
+        if (proseWords >= 3) return true;
+    }
+    return false;
+}
+
 export function formulaLine(line: LayoutLine, pageWidth: number, lines: readonly LayoutLine[], font: number): boolean {
     // 先排除非数学文字，再检查几何相邻正文；否则每一行都会对全页正文重复分词。
-    return line.text.length < 150 && line.width < pageWidth * 0.75 && /[=≔∑∫√∈≃≅≈≡≤≥≠¼]|ð[^Þ]*Þ|(?:softmax|Concat|FFN|MultiHead)\s*\(/u.test(line.text)
+    if (!(line.text.length < 150 && line.width < pageWidth * 0.75 && /[=≔∑∫√∈≃≅≈≡≤≥≠¼]|ð[^Þ]*Þ|(?:softmax|Concat|FFN|MultiHead)\s*\(/u.test(line.text)
         && (Math.abs(line.x + line.width / 2 - pageWidth / 2) < pageWidth * 0.23 || /^[A-Za-z][\w (){},.]*\s*=/u.test(line.text) || /¼|ð[^Þ]*Þ/u.test(line.text))
-        && !/^(?:Figure|Table)\s+\d/iu.test(line.text)
+        && !/^(?:Figure|Table|Listing|Algorithm|[图表圖図]|그림)\s*\d/iu.test(line.text)
         && !/\b(?:the|we|our|of|to|and|is|in|this|with|for|that|use|each|are|from|used)\b/iu.test(line.text)
+        && !isNaturalLanguageProseWithMath(line.text)
         // 与上下行同栏等宽、行距正常的行是两端对齐的正文，即使含有等号也不是独立公式。
         && !lines.some(near => near !== line && Math.abs(near.x - line.x) <= 1 && Math.abs(near.width - line.width) <= 2
-            && Math.abs(near.baseline - line.baseline) <= font * 1.6 && near.text.split(/\s+/u).length >= 5);
+            && Math.abs(near.baseline - line.baseline) <= font * 1.6 && near.text.split(/\s+/u).length >= 5))) {
+        return false;
+    }
+    // 紧接未结束正文行的左对齐短赋值句尾（如 "We used\nwarmup_steps = 4000." 或 "a rate of\nPdrop = 0.1."）是正文折行续句，不是独立居中公式。
+    const centered = Math.abs(line.x + line.width / 2 - pageWidth / 2) < pageWidth * 0.12;
+    if (!centered && lines.some(above => above !== line
+        && line.baseline - above.baseline >= font * 0.6 && line.baseline - above.baseline <= font * 1.65
+        && Math.abs(above.fontSize - line.fontSize) <= 0.6
+        && Math.abs(line.x - above.x) <= font * 1.5
+        && above.width >= pageWidth * 0.35
+        && above.text.split(/\s+/u).length >= 5
+        && !/[.!?。！？:：]["')\]}]*$/u.test(above.text))) {
+        return false;
+    }
+    return true;
 }
 
 /**
@@ -253,7 +289,7 @@ export function captionedTableGeometry(
     shapes: readonly PdfGraphicsShape[],
     width: number,
 ): Array<{bounds: Rectangle; dividers: Rectangle[]}> {
-    const captions = atoms.filter(atom => /^Table\s+\d+[.．]\d+\s+\p{Lu}/u.test(atom.text));
+    const captions = atoms.filter(atom => /^(?:Table\s+\d+(?:[.．]\d+)?(?:\s+\p{Lu}|[:.])|[表]\s*\d+(?:[.．-]\d+)*[\s:：.．\p{Script=Han}]|[図]\s*\d+|그림\s*\d+)/u.test(atom.text));
     if (!captions.length) return [];
     const font = median(atoms.map(atom => atom.layoutFontSize ?? atom.fontSize));
     const headers = shapes.filter(shape => shape.kind === 'path' && shape.width >= font * 4 && shape.height >= font && shape.height <= font * 5);

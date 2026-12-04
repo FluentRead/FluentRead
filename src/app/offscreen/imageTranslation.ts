@@ -11,7 +11,11 @@ export {
     downloadImageOcrLanguages,
     removeImageOcrLanguages,
     disposeImageOcrWorker,
+    recognizeDocumentImage,
 } from '@/src/features/image-translation/services/ocrRuntime';
+export {
+    repairScannedDocumentRegion,
+} from '@/src/features/image-translation/services/backgroundRepairPipeline';
 export {
     configureImageOffscreenBackgroundRuntime,
     cropAreaInOffscreen,

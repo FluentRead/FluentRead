@@ -1,0 +1,6 @@
+{
+  "engineCapabilityTitle": "로컬 PaddleOCR · 확장 스크립트 AI 비전 지원",
+  "engineCapabilityDescription": "중국어·일본어·영어 및 라틴 문자는 PaddleOCR ONNX로 오프라인 인식하며, 한국어·러시아어·아랍어·히브리어는 AI 비전 모델로 라우팅됩니다.",
+  "visionLlmBadge": "AI 비전",
+  "legacyPackHint": "아래 기존 언어 팩은 캐시 정리 및 호환성 관리를 위해 유지됩니다."
+}

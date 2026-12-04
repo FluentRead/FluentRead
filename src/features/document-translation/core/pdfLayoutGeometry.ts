@@ -132,19 +132,23 @@ export function extractPdfGraphicsShapes(
             path = undefined;
         }
     }
+    // CAD/散点图页面可能产出数千条极微小矢量路径；保留全部图像/表单与有效线框，过滤超密微粒路径避免后续 O(G²) 退化。
+    if (shapes.length > 2000) {
+        return shapes.filter(shape => shape.kind !== 'path' || shape.width >= 3 || shape.height >= 3);
+    }
     return shapes;
 }
 
-export function joinRuns(runs: readonly PdfLayoutAtom[]): string {
+export function joinRuns(runs: readonly PdfLayoutAtom[], dir: 'ltr' | 'rtl' = 'ltr'): string {
     let text = '';
-    let end = -Infinity;
+    let edge = dir === 'rtl' ? Infinity : -Infinity;
     for (const run of runs) {
-        const gap = run.x - end;
+        const gap = dir === 'rtl' ? edge - right(run) : run.x - edge;
         if (text && gap > Math.max(1.1, run.fontSize * 0.1) && !/[\s\-–—/]$/u.test(text) && !/^[,.;:!?，。；：！？)\]}]/u.test(run.text)) {
             text += ' ';
         }
         text += run.text;
-        end = Math.max(end, right(run));
+        edge = dir === 'rtl' ? Math.min(edge, run.x) : Math.max(edge, right(run));
     }
     return text.replace(/\s+/gu, ' ').trim();
 }
@@ -199,10 +203,126 @@ const looseSymbols = (text: string) => {
     return tokens.length >= 3 && tokens.filter(token => /^[\p{Script=Latin}\d]$/u.test(token)).length >= tokens.length * 0.6;
 };
 
-/** 含有可读词语（至少三个连续字母或一个中日韩文字，数学函数名除外）的文字才值得翻译；根号横线在部分数学字体里被读成一串 ffi，不是词语。 */
+export interface PdfClippedTextOccurrence {
+    text: string;
+    x: number;
+    y: number;
+}
+
+/**
+ * 追踪 Form XObject 的 BBox 裁剪区域，识别被 Form BBox 完全裁掉的不可见文字项（如 matplotlib 越界标题）。
+ * 这类文字在 PDF 阅读器中不可见，但 PDF.js getTextContent 仍会返回，需在版面分析前剔除以防污染真实标题。
+ */
+export function extractClippedFormTextPositions(
+    list: PdfGraphicsOperators,
+    ops: Record<string, number>,
+    viewport: {width: number; height: number; transform: Matrix},
+): PdfClippedTextOccurrence[] {
+    let matrix = [...identity];
+    const matrixStack: number[][] = [];
+    let formClip: Rectangle | undefined;
+    const clipStack: Array<Rectangle | undefined> = [];
+    let textMatrix = [...identity];
+    let textLineMatrix = [...identity];
+    let leading = 0;
+    const clippedOut: PdfClippedTextOccurrence[] = [];
+
+    const intersect = (a: Rectangle, b: Rectangle): Rectangle => {
+        const x = Math.max(a.x, b.x);
+        const y = Math.max(a.y, b.y);
+        return {x, y, width: Math.max(0, Math.min(right(a), right(b)) - x), height: Math.max(0, Math.min(bottom(a), bottom(b)) - y)};
+    };
+    const isArrayLike = (value: unknown): value is ArrayLike<number> =>
+        Array.isArray(value) || ArrayBuffer.isView(value);
+    const readMatrix = (args: readonly unknown[]): number[] | undefined =>
+        args.length >= 6 ? (args as number[])
+            : isArrayLike(args[0]) && args[0].length >= 6 ? Array.from(args[0]) : undefined;
+    const isValidBbox = (bounds: unknown): bounds is ArrayLike<number> =>
+        isArrayLike(bounds) && bounds.length >= 4
+        && [bounds[0], bounds[1], bounds[2], bounds[3]].every(value => typeof value === 'number' && Number.isFinite(value))
+        && (bounds[2] !== bounds[0] || bounds[3] !== bounds[1]);
+
+    for (let index = 0; index < list.fnArray.length; index += 1) {
+        const fn = list.fnArray[index];
+        const args = list.argsArray[index] as any[] | null;
+        if (fn === ops.save || fn === ops.paintFormXObjectBegin) {
+            matrixStack.push([...matrix]);
+            clipStack.push(formClip);
+            if (fn === ops.paintFormXObjectBegin && args) {
+                if (args[0] && isArrayLike(args[0]) && args[0].length >= 6) matrix = multiply(matrix, Array.from(args[0]));
+                if (isValidBbox(args[1])) {
+                    const box = transformedBox(multiply(viewport.transform, matrix), [args[1][0], args[1][1], args[1][2], args[1][3]]);
+                    formClip = formClip ? intersect(formClip, box) : box;
+                }
+            }
+        } else if (fn === ops.restore || fn === ops.paintFormXObjectEnd) {
+            matrix = matrixStack.pop() || [...identity];
+            formClip = clipStack.pop();
+        } else if (fn === ops.transform && args) {
+            const tm = readMatrix(args);
+            if (tm) matrix = multiply(matrix, tm);
+        } else if (fn === ops.beginText) {
+            textMatrix = [...identity];
+            textLineMatrix = [...identity];
+        } else if (fn === ops.setTextMatrix && args) {
+            const tm = readMatrix(args);
+            if (tm) {
+                textMatrix = [tm[0], tm[1], tm[2], tm[3], tm[4], tm[5]];
+                textLineMatrix = [...textMatrix];
+            }
+        } else if (fn === ops.setLeading && args && typeof args[0] === 'number') {
+            leading = args[0];
+        } else if (fn === ops.moveText && args && args.length >= 2) {
+            const next = multiply(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
+            textLineMatrix = next;
+            textMatrix = [...next];
+        } else if (fn === ops.setLeadingMoveText && args && args.length >= 2) {
+            leading = -args[1];
+            const next = multiply(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
+            textLineMatrix = next;
+            textMatrix = [...next];
+        } else if (fn === ops.nextLine) {
+            const next = multiply(textLineMatrix, [1, 0, 0, 1, 0, -leading]);
+            textLineMatrix = next;
+            textMatrix = [...next];
+        } else if (formClip && (fn === ops.showText || fn === ops.showSpacedText) && args && Array.isArray(args[0])) {
+            const text = args[0]
+                .map((glyph: any) => (glyph && typeof glyph.unicode === 'string' ? glyph.unicode : ''))
+                .join('')
+                .replace(/\u0000/gu, '')
+                .replace(/[\t\u00a0 ]+/gu, ' ')
+                .trim();
+            if (!text) continue;
+            const full = multiply(viewport.transform, multiply(matrix, textMatrix));
+            const fontSize = Math.max(1, Math.hypot(full[2], full[3]));
+            const originX = full[4];
+            const originY = full[5];
+            const textTop = originY - fontSize;
+            const textBottom = originY + fontSize * 0.25;
+            const outsideVertical = textBottom < formClip.y - 2 || textTop > bottom(formClip) + 2;
+            const outsideHorizontal = originX > right(formClip) + 2 || originX + fontSize * text.length < formClip.x - 2;
+            if (outsideVertical || outsideHorizontal) {
+                clippedOut.push({text, x: originX, y: originY});
+            }
+        }
+    }
+    return clippedOut;
+}
+
+/** 含有可读词语（至少三个连续字母或一个中日韩文字，数学函数名与渐近复杂度记号除外）的文字才值得翻译；根号横线在部分数学字体里被读成一串 ffi，不是词语。 */
+const isComplexityExpression = (text: string): boolean => {
+    const trimmed = text.trim();
+    if (!/^[OΩΘo]\s*\(/u.test(trimmed)) return false;
+    const stripped = trimmed
+        .replace(/\b(?:log|ln|exp|poly|sqrt|min|max)[a-z0-9]?\b/giu, '')
+        .replace(/[OΩΘo]/gu, '');
+    return !/\p{L}{2,}/u.test(stripped);
+};
+
 export const readable = (text: string) =>
     !/(?:ffi){3,}/u.test(text)
     && !looseSymbols(text)
+    && !isComplexityExpression(text)
     && (/\p{L}{3,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
         text.replace(/\b(?:lim|min|max|log|exp|sin|cos|tan|arg|sup|inf)\b/giu, ''),
     ));

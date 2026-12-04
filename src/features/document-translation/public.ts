@@ -78,3 +78,20 @@ export type {DocumentQueueItem, DocumentTranslationUpdate} from './ui/useDocumen
 export {createDocumentImportWorkflow} from './services/importWorkflow';
 export {createDocumentRecognitionWorkflow} from './services/recognitionWorkflow';
 export {createDocumentExportWorkflow} from './services/exportWorkflow';
+export {
+    collectPdfFigureImageTargets,
+    groupDiagramOcrLines,
+    isTranslatableDiagramImageText,
+    pdfFigureImageKey,
+    prioritizePdfFigureTargets,
+    type PdfFigureGroupedBox,
+    type PdfFigureImageTarget,
+    type PdfFigureOcrBox,
+    type PdfTranslatedFigureImage,
+    type PdfTranslatedFigureLine,
+} from './core/pdfFigureImages';
+export {
+    createPdfFigureImageWorkflow,
+    type PdfFigureImageWorkflowPorts,
+    type PdfFigureProgress,
+} from './services/pdfFigureImageTranslate';

@@ -25,6 +25,8 @@ import { config, subscribeConfig } from '@/src/services/config/store';
 import {watch} from 'vue';
 import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compositeTranslation';
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
+import {buildGlossaryRevision} from '@/src/core/glossary';
+import {isFluentReadUiMutationRecord, releaseTranslatedSurfaceResources} from './imageMemoryCache';
 import {normalizeUiLanguage, translateLegacyText} from '@/src/core/i18n';
 import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {renderWithUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
@@ -215,9 +217,9 @@ function releaseSurface(state: ImageTranslationState): void {
     state.localBitmapFailure = undefined;
     state.localBitmapGeometry = undefined;
     state.layoutFallback = false;
-    if (surface?.tagName === 'CANVAS' && resultCache.get(state.image)?.translatedImage !== surface) {
-        (surface as HTMLCanvasElement).width = 0; (surface as HTMLCanvasElement).height = 0;
-    }
+    releaseTranslatedSurfaceResources(surface, {
+        stillReferenced: resultCache.get(state.image)?.translatedImage === surface,
+    });
 }
 function saveLightResult(state: ImageTranslationState, page: MangaCompressedPage, identity: string): void {
     forgetLightResult(state.image);
@@ -456,6 +458,8 @@ function configurationIdentity(manga = false): string {
     const service = config.imageTranslationService || config.service;
     const featureModel = getFeatureModelOverrideById(config, 'image', service);
     const sourceLanguage = manga ? mangaSourceLanguage() : config.from;
+    const glossaryLibraries = Array.isArray(config.glossaryLibraries) ? config.glossaryLibraries : [];
+    const glossaryRevision = buildGlossaryRevision(glossaryLibraries, Boolean(config.glossaryEnabled));
     // 只保留公开翻译语义；端点、请求体、凭据与完整 provider 对象不进入位图缓存键。
     return JSON.stringify([
         configurationRevision,
@@ -464,6 +468,8 @@ function configurationIdentity(manga = false): string {
         config.enableAIContext,
         config.minimaxBillingPlan, config.minimaxRegion, config.mimoBillingPlan, config.mimoRegion,
         config.serviceRegion?.[service],
+        Boolean(config.glossaryEnabled), glossaryRevision,
+        config.imageTranslationInferenceBackend,
         document.title,
         manga,
     ]);
@@ -474,6 +480,7 @@ function readTranslationConfigurationFingerprint(source = config): string {
     const featureModel = getFeatureModelOverrideById(source, 'image', service);
     const selectedModel = source.model?.[service];
     const customModel = source.customModel?.[service];
+    const glossaryLibraries = Array.isArray(source.glossaryLibraries) ? source.glossaryLibraries : [];
     return JSON.stringify([
         service,
         featureModel,
@@ -503,6 +510,10 @@ function readTranslationConfigurationFingerprint(source = config): string {
         source.mimoBillingPlan,
         source.mimoRegion,
         source.serviceRegion?.[service],
+        Boolean(source.glossaryEnabled),
+        buildGlossaryRevision(glossaryLibraries, Boolean(source.glossaryEnabled)),
+        source.imageTranslationInferenceBackend,
+        source.imageTranslationMangaSites,
     ]);
 }
 
@@ -540,9 +551,9 @@ function deleteCachedResult(image: HTMLImageElement): void {
     image.removeEventListener('load', cached.invalidate);
     resultCache.delete(image);
     const surface = cached.translatedImage;
-    if (surface?.tagName === 'CANVAS' && !Array.from(activeStates).some(state => state.translatedImage === surface)) {
-        (surface as HTMLCanvasElement).width = 0; (surface as HTMLCanvasElement).height = 0;
-    }
+    releaseTranslatedSurfaceResources(surface, {
+        stillReferenced: Array.from(activeStates).some(state => state.translatedImage === surface),
+    });
 }
 
 function trimFastCache(): void {
@@ -2290,6 +2301,7 @@ const scheduleViewportChange = () => scheduleViewportLayout(false);
 const scheduleViewportScroll = () => scheduleViewportLayout(true);
 
 function handleLayoutMutations(records: MutationRecord[]): void {
+    if (records.length > 0 && records.every(isFluentReadUiMutationRecord)) return;
     // 资源替换必须在下一次绘制之前撤下旧译图；一般布局变化合并到一帧。
     const sourceChanged = records.some(record => {
         if (record.type !== 'childList') return ['src', 'srcset', 'sizes', 'media', 'type'].includes(record.attributeName || '');

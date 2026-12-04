@@ -171,8 +171,70 @@
 .pdf-theme-definitions {position: absolute; pointer-events: none;}
 
 .pdf-reading-region {margin: 0 0 1.2em; width: 100%;}
-.pdf-region-canvas {max-width: 100%; margin-inline: auto; background: #fff;}
+.pdf-region-stage {position: relative; width: fit-content; max-width: 100%; margin-inline: auto;}
+.pdf-region-canvas {width: 100%; max-width: 100%; margin-inline: auto; background: #fff;}
 .pdf-region-canvas :deep(canvas) {display: block; width: 100%; height: auto;}
+.pdf-reading-figure-overlay {position: absolute; z-index: 2; display: block; object-fit: fill; pointer-events: auto; cursor: zoom-in;}
+/* PDF 内嵌插图原位译图叠加与悬浮微操作栏 */
+.pdf-viewer-toolbar .pdf-figure-toolbar-toggle {display: inline-flex; align-items: center; gap: 5px; width: auto; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; white-space: nowrap;}
+.pdf-viewer-toolbar .pdf-figure-toolbar-toggle[aria-pressed="true"] {border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft);}
+.pdf-figure-toolbar-toggle:focus-visible {outline: 2px solid var(--brand); outline-offset: 2px;}
+.pdf-figure-overlay {position: absolute; z-index: 0; pointer-events: auto; border-radius: 4px; transition: box-shadow .16s ease;}
+.pdf-figure-overlay:hover, .pdf-figure-overlay:focus-within {z-index: 4; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--brand), transparent 45%);}
+.pdf-figure-overlay.is-pending {box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--brand), transparent 40%);}
+.pdf-figure-image-img {display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; user-select: none;}
+.pdf-figure-controls {position: absolute; top: 4px; right: 4px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 8px; background: color-mix(in srgb, var(--surface), transparent 8%); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(16, 24, 40, .14); backdrop-filter: blur(6px); opacity: 0; pointer-events: none; transition: opacity .15s ease;}
+.pdf-figure-overlay:hover .pdf-figure-controls,
+.pdf-figure-overlay:focus-within .pdf-figure-controls,
+.pdf-reading-region:hover .pdf-reading-figure-controls,
+.pdf-reading-region:focus-within .pdf-reading-figure-controls,
+.pdf-figure-controls.visible {opacity: 1; pointer-events: auto;}
+.pdf-figure-btn {height: 22px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); font-size: 11px; line-height: 1; white-space: nowrap; cursor: pointer;}
+.pdf-figure-btn:hover, .pdf-figure-btn:focus-visible {background: var(--brand-soft); color: var(--brand-strong); outline: none;}
+.pdf-figure-pill {display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 5px; font-size: 11px; line-height: 1; white-space: nowrap;}
+.pdf-figure-pill.is-pending {color: var(--brand-strong); background: var(--brand-soft);}
+.pdf-figure-pill.is-error {color: var(--fr-danger, rgb(185, 28, 28)); background: color-mix(in srgb, var(--fr-danger, rgb(185, 28, 28)), transparent 90%);}
+.pdf-figure-spinner {display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--brand), transparent 70%); border-top-color: var(--brand); animation: pdf-spinner-rotate .85s linear infinite;}
+/* 高清插图对照放大查看器 */
+.pdf-figure-lightbox {padding: 0; width: min(1120px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 80px rgba(16, 24, 40, .28);}
+.pdf-figure-lightbox::backdrop {background: rgba(16, 24, 40, .47); backdrop-filter: blur(3px);}
+.pdf-figure-lightbox-header {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line);}
+.pdf-figure-lightbox-header h2 {margin: 0; font-size: 15px; display: flex; align-items: baseline; gap: 10px;}
+.pdf-figure-lightbox-header h2 small {font-size: 12px; font-weight: 400; color: var(--muted);}
+.pdf-figure-lightbox-actions {display: flex; flex-wrap: wrap; align-items: center; gap: 10px;}
+.pdf-figure-lightbox-views {display: inline-flex; padding: 2px; border-radius: 8px; background: var(--surface-soft); border: 1px solid var(--line);}
+.pdf-figure-lightbox-views button {height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;}
+.pdf-figure-lightbox-views button.selected {background: var(--surface); color: var(--brand-strong); font-weight: 600; box-shadow: 0 1px 3px rgba(16, 24, 40, .1);}
+.pdf-figure-lightbox-zoom {display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-variant-numeric: tabular-nums;}
+.pdf-figure-lightbox-zoom button {width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: inherit; font-size: 14px; cursor: pointer;}
+.pdf-figure-lightbox-zoom button:disabled {opacity: .35; cursor: default;}
+.pdf-figure-lightbox-retranslate {height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer;}
+.pdf-figure-lightbox-retranslate:hover:not(:disabled) {border-color: var(--brand); color: var(--brand-strong);}
+.pdf-figure-lightbox-close {width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: inherit; font-size: 22px; line-height: 1; cursor: pointer;}
+.pdf-figure-lightbox-close:hover {background: var(--surface-soft);}
+.pdf-figure-lightbox-body {display: grid; grid-template-columns: minmax(0, 1fr) 280px; max-height: calc(100dvh - 110px); min-height: 360px;}
+.pdf-figure-lightbox-stage {display: grid; gap: 16px; padding: 18px; overflow: auto; background: var(--surface-soft);}
+.pdf-figure-lightbox-stage.view-split {grid-template-columns: repeat(2, minmax(0, 1fr));}
+.pdf-figure-lightbox-stage.view-original, .pdf-figure-lightbox-stage.view-translated {grid-template-columns: minmax(0, 1fr);}
+.pdf-figure-lightbox-pane {margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0;}
+.pdf-figure-lightbox-pane figcaption {font-size: 12px; font-weight: 600; color: var(--muted);}
+.pdf-figure-lightbox-canvas {flex: 1; display: grid; place-items: center; overflow: auto; min-height: 240px; padding: 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line);}
+.pdf-figure-lightbox-canvas img {max-width: 100%; height: auto; transform-origin: center center; transition: transform .14s ease;}
+.pdf-figure-lightbox-loading {color: var(--muted); font-size: 12px;}
+.pdf-figure-lightbox-labels {border-left: 1px solid var(--line); padding: 16px; overflow: auto; background: var(--surface);}
+.pdf-figure-lightbox-labels h3 {margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--ink);}
+.pdf-figure-lightbox-empty {margin: 0; font-size: 12px; color: var(--muted); line-height: 1.6;}
+.pdf-figure-lightbox-labels ul {margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px;}
+.pdf-figure-lightbox-labels li {padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); display: flex; flex-direction: column; gap: 4px;}
+.pdf-figure-label-source {font-size: 12px; color: var(--muted); user-select: text;}
+.pdf-figure-label-target {font-size: 13px; font-weight: 600; color: var(--ink); user-select: text;}
+.pdf-figure-label-copy {align-self: flex-end; margin-top: 4px; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); font: inherit; font-size: 11px; cursor: pointer;}
+.pdf-figure-label-copy:hover {border-color: var(--brand); color: var(--brand-strong);}
+@media (max-width: 820px) {
+  .pdf-figure-lightbox-body {grid-template-columns: 1fr;}
+  .pdf-figure-lightbox-stage.view-split {grid-template-columns: 1fr;}
+  .pdf-figure-lightbox-labels {border-left: 0; border-top: 1px solid var(--line); max-height: 220px;}
+}
 /* PDF.js 6 TextLayer 将字号、水平缩放和旋转作为变量写入，几何规则只作用于本阅读器。 */
 .pdf-canvas-host :deep(.fluentread-pdf-text-layer) {
   position: absolute; text-align: initial; inset: 0; overflow: clip; line-height: 1; text-size-adjust: none;

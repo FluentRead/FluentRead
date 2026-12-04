@@ -1,13 +1,17 @@
 /**
  * @file src/features/document-translation/services/pdfParse.ts
- * 文件职责：负责 PDF 文档的可取消加载、字形与数学轮廓边界提取、矢量图表竖排坐标轴标题提取、文本行与段落空间索引聚类、扫描页判定及待翻译片段登记。
- * 主要内容：按需加载 PDF.js 并在未旋转与展示坐标间自动恢复有效字形，复用已加载数学字体轮廓收紧包围盒，补充提取矢量插图内的 ±90° 竖排坐标轴标题，基于扫描线精确计算扫描图面积并集并输出结构化 PdfDocumentPage。
+ * 文件职责：负责 PDF 文档的可取消加载、字形与数学轮廓边界提取、文本行与段落空间索引聚类、扫描页判定及待翻译片段登记。
+ * 主要内容：按需加载 PDF.js 并在未旋转与展示坐标间自动恢复有效字形，复用已加载数学字体轮廓收紧包围盒，基于扫描线精确计算扫描图面积并集并输出结构化 PdfDocumentPage。
  * 模块边界：仅承担 PDF 输入解析与页面几何提取，不执行 PDF 译文导出、光栅渲染或翻译服务请求。
  */
 import {getPdfResources, hasCustomPdfAssetRoot} from './pdfResources';
 import {createPdfBinaryDataFactory, type PdfBinaryDataFactoryConstructor} from './pdfBinaryDataFactory';
-import {analyzePdfPageLayout, extractPdfGraphicsShapes, type PdfGraphicsShape, type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
+import {analyzePdfPageLayout, extractPdfGraphicsShapes, type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
+import {extractClippedFormTextPositions, type PdfClippedTextOccurrence} from '../core/pdfLayoutGeometry';
 import {extractVerticalFigureLabels} from '../core/pdfFigureText';
+import {classifyPdfLoadError, findPdfHeaderOffset, PdfParseError} from '../core/pdfErrors';
+import {classifyPdfPage} from '../core/pdfPageClassifier';
+import {applyPdfDocumentPostPass} from '../core/pdfDocumentPostPass';
 import {
     getDocumentFormatLabel,
     type DocumentSegment,
@@ -25,6 +29,17 @@ import {
     type PdfTextStyle,
 } from './binaryShared';
 
+const MAX_LAYOUT_BOUNDARIES = 2048;
+
+function orthogonalRotationDeg(angle: number): 0 | 90 | 180 | 270 | undefined {
+    const degrees = ((angle * 180 / Math.PI) % 360 + 360) % 360;
+    for (const target of [0, 90, 180, 270] as const) {
+        const diff = Math.min(Math.abs(degrees - target), 360 - Math.abs(degrees - target));
+        if (diff <= 7) return target;
+    }
+    return undefined;
+}
+
 /** 数学字体常以整套字库极值声明 ascent/descent；短数学项使用已加载轮廓，普通长正文不额外解析路径。 */
 const MATH_GLYPH_TOKEN = /^[A-Za-z\d\p{Script=Greek}\p{Sm}\p{P}\s]{1,32}$/u;
 
@@ -33,6 +48,7 @@ export function pdfTextAtoms(
     styles: Record<string, PdfTextStyle>,
     viewport: {width: number; height: number; transform: number[]},
     includeLineDetails = false,
+    includeOrthogonalRotated = false,
 ): PdfTextAtom[] {
     return items.flatMap((item, index) => {
         const text = item.str.replace(/\u0000/gu, '').replace(/[\t\u00a0 ]+/gu, ' ').trim();
@@ -45,9 +61,13 @@ export function pdfTextAtoms(
             a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3],
             a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5],
         ];
-        const angle = Math.atan2(transform[1], transform[0]);
-        if (Math.abs(angle) > 0.12) return [];
         const style = styles[item.fontName] || {};
+        const angle = Math.atan2(transform[1], transform[0]);
+        const isVerticalText = item.dir === 'ttb' || style.vertical === true;
+        const snappedRotation = orthogonalRotationDeg(angle);
+        if (Math.abs(angle) > 0.12) {
+            if (!includeOrthogonalRotated || snappedRotation === undefined || snappedRotation === 0) return [];
+        }
         const fontHeight = Math.max(1, Math.hypot(transform[2], transform[3]) || item.height || 1);
         // Type 1 字体可能给出 NaN 或全零指标；零 ascent 会把字形顶部误放到基线，遮罩漏掉正文。
         // 保留数学字体合法的小正 ascent；仅无效时采用有限负 descent 或既有的 0.8em 回退。
@@ -96,6 +116,8 @@ export function pdfTextAtoms(
                 if (gap > fontHeight * 0.2 && gap < width && Math.abs(baseline - transform[5]) <= fontHeight * 0.6) width = gap;
             }
         }
+        const atomDir = isVerticalText ? 'ttb' as const : item.dir === 'rtl' ? 'rtl' as const : undefined;
+        const atomRotation = snappedRotation || undefined;
         return [{
             text,
             x,
@@ -103,6 +125,8 @@ export function pdfTextAtoms(
             width,
             height,
             fontFamily: style.fontFamily || 'sans-serif',
+            ...(atomDir ? {dir: atomDir} : {}),
+            ...(atomRotation ? {rotationDeg: atomRotation} : {}),
             ...(includeLineDetails ? {baseline: transform[5], fontSize: fontHeight, ...(layoutFontSize ? {layoutFontSize} : {})} : {}),
         }];
     }).filter((atom) => atom.x < viewport.width && atom.y < viewport.height && atom.x + atom.width > 0 && atom.y + atom.height > 0);
@@ -372,65 +396,6 @@ export function pdfTextBlocks(lines: PdfTextLine[], pageWidth: number): Array<Om
         .sort((left, right) => left.y - right.y || left.x - right.x);
 }
 
-/** 少量原生页眉页脚不代表扫描图内已有文字层；原生正文与图表题注仍优先保留，重叠图像只计一次面积。 */
-function isScannedPdfPage(atoms: readonly PdfLayoutAtom[], blocks: readonly PdfLayoutBlock[], graphics: readonly PdfGraphicsShape[], width: number, height: number): boolean {
-    const pageNumber = /^(?:\d{1,4}|(?:page\s+)?\d{1,4}\s*(?:\/|of)\s*\d{1,4})$/iu;
-    const images = graphics.filter(shape => shape.kind === 'image').map(shape => ({
-        left: Math.max(0, shape.x), right: Math.min(width, shape.x + shape.width),
-        top: Math.max(0, shape.y), bottom: Math.min(height, shape.y + shape.height),
-    })).filter(image => image.right > image.left && image.bottom > image.top);
-    const onlyPageNumbers = blocks.length > 0 && blocks.every(block => block.kind === 'footer'
-        && block.y > height * .92 && pageNumber.test(block.source.trim()));
-    if (atoms.length && !onlyPageNumbers) {
-        // 公报、合同等会在扫描附件外再排一个原生标题或发布页脚。只有边缘少量文字、且与图像完全分离时才放行；
-        // 不因一张大照片、图表的标题/题注，或被版面保护器归为 figure-label 的原生正文而覆盖现有文字层。
-        const nativeBodyKinds: readonly PdfLayoutBlock['kind'][] = ['caption', 'metadata', 'formula', 'table'];
-        if (!blocks.length || blocks.reduce((length, block) => length + block.source.length, 0) > 160
-            || blocks.some(block => nativeBodyKinds.includes(block.kind)
-                || /^(?:(?:fig(?:ure)?\.?|table|chart|plate|diagram|photo(?:graph)?|image)\s*(?:\d|[ivx]+\b|[:.])|[图表圖図]\s*[\d一二三四五六七八九十])/iu.test(block.source.trim()))) return false;
-        let headerLines = 0, footerLines = 0;
-        for (const block of blocks) {
-            if (block.y + block.height <= height * .15) headerLines += block.lineCount;
-            else if (block.y >= height * .85) footerLines += block.lineCount;
-            else return false;
-        }
-        if (headerLines > 2 || footerLines > 2 || atoms.some(atom =>
-            !(atom.y + atom.height <= height * .15 || atom.y >= height * .85)
-            || images.some(image => atom.x < image.right && atom.x + atom.width > image.left
-                && atom.y < image.bottom && atom.y + atom.height > image.top))) return false;
-    }
-
-    const target = width * height * .5;
-    if (images.some(image => (image.right - image.left) * (image.bottom - image.top) >= target)) return true;
-    if (images.length < 2) return false;
-
-    // 扫描线配合区间覆盖计数，精确求图像并集；分块扫描件不要求单张图达到半页，重叠水印不会重复累加。
-    const ys = [...new Set(images.flatMap(image => [image.top, image.bottom]))].sort((a, b) => a - b);
-    const positions = new Map(ys.map((y, index) => [y, index]));
-    const events = images.flatMap(image => [
-        {x: image.left, from: positions.get(image.top)!, to: positions.get(image.bottom)!, delta: 1},
-        {x: image.right, from: positions.get(image.top)!, to: positions.get(image.bottom)!, delta: -1},
-    ]).sort((a, b) => a.x - b.x);
-    const counts = new Int32Array(ys.length * 4), lengths = new Float64Array(ys.length * 4);
-    const update = (node: number, left: number, right: number, from: number, to: number, delta: number): void => {
-        if (from <= left && right <= to) counts[node] += delta;
-        else {
-            const middle = (left + right) >>> 1;
-            if (from < middle) update(node * 2, left, middle, from, to, delta);
-            if (to > middle) update(node * 2 + 1, middle, right, from, to, delta);
-        }
-        lengths[node] = counts[node] > 0 ? ys[right] - ys[left] : right - left > 1 ? lengths[node * 2] + lengths[node * 2 + 1] : 0;
-    };
-    let area = 0, previous = events[0].x;
-    for (const event of events) {
-        area += (event.x - previous) * lengths[1];
-        if (area >= target) return true;
-        update(1, 0, ys.length - 1, event.from, event.to, event.delta);
-        previous = event.x;
-    }
-    return false;
-}
-
 /** PDF.js 6 FontPathInfo.path 按 DrawOPS 交错操作码和绝对坐标；只读取有限的包围盒数据。 */
 function pdfGlyphYBounds(outline: unknown): readonly [number, number] | undefined {
     if (typeof outline !== 'object' || !outline || !('path' in outline)) return;
@@ -513,6 +478,27 @@ function pdfMathGlyphStyles(items: readonly PdfTextItem[], styles: Record<string
     return result;
 }
 
+/** 剔除位于 Form XObject BBox 之外被 PDF 裁剪掉的不可见文字项，避免污染真实正文与标题。 */
+export function filterClippedFormTextAtoms(atoms: PdfLayoutAtom[], clipped: readonly PdfClippedTextOccurrence[]): PdfLayoutAtom[] {
+    if (!clipped.length) return atoms;
+    const remaining = clipped.map(entry => ({
+        compact: entry.text.replace(/\s+/gu, ''),
+        x: entry.x,
+        y: entry.y,
+        used: false,
+    }));
+    return atoms.filter(atom => {
+        const compact = atom.text.replace(/\s+/gu, '');
+        if (!compact) return true;
+        const match = remaining.find(entry => !entry.used && entry.compact === compact
+            && Math.abs(entry.x - atom.x) <= Math.max(4, atom.fontSize * 0.5)
+            && Math.abs(entry.y - atom.baseline) <= Math.max(4, atom.fontSize * 0.5));
+        if (!match) return true;
+        match.used = true;
+        return false;
+    });
+}
+
 /**
  * 把一页的版面块登记为待翻译片段：表格里含词语的单元格作为独立片段翻译，数字、符号单元格与公式、图内文字保留原样；
  * 页眉页脚和作者信息在阅读与导出时都按原文显示，不占用翻译请求。片段追加到传入的列表末尾。
@@ -533,9 +519,15 @@ export function pdfPageSegments(layoutBlocks: readonly PdfLayoutBlock[], pageNum
     return {blocks, segmentIndexes};
 }
 
-export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: AbortSignal, onProgress?: ParseDocumentFileOptions['onPdfProgress']): Promise<ParsedDocument> {
-    if (new TextDecoder('latin1').decode(bytes.slice(0, 5)) !== '%PDF-') {
-        throw new Error('PDF 文件签名无效，文件可能已损坏或扩展名不正确');
+export async function parsePdf(
+    fileName: string,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+    onProgress?: ParseDocumentFileOptions['onPdfProgress'],
+    password?: ParseDocumentFileOptions['password'],
+): Promise<ParsedDocument> {
+    if (findPdfHeaderOffset(bytes) < 0) {
+        throw new PdfParseError('INVALID_SIGNATURE', 'PDF 文件签名无效，文件可能已损坏或扩展名不正确');
     }
 
     const segments: DocumentSegment[] = [];
@@ -549,7 +541,8 @@ export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: Abo
         ? {BinaryDataFactory: createPdfBinaryDataFactory({preferLocalDataAssets: hasCustomPdfAssetRoot()})}
         : {};
     const loadingTask = getPdfDocument({
-        data: new Uint8Array(bytes),
+        data: bytes.slice(),
+        ...(typeof password === 'string' ? {password} : {}),
         disableFontFace: true,
         disableWorkerRendering: true,
         useWorkerFetch: false,
@@ -561,10 +554,21 @@ export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: Abo
         } : {}),
         ...binaryDataFactoryOptions,
     } as Parameters<typeof getPdfDocument>[0]);
-
     let destruction: Promise<void> | undefined;
     const destroy = () => destruction ??= loadingTask.destroy();
     const cancel = () => { void destroy().catch(() => undefined); };
+    if (typeof password === 'function') {
+        loadingTask.onPassword = (updatePassword: (value: string) => void, reason: number) => {
+            const kind = reason === 2 ? 'incorrect-password' : 'need-password';
+            void Promise.resolve(password(kind)).then(
+                value => {
+                    if (typeof value === 'string' && value.length > 0) updatePassword(value);
+                    else cancel();
+                },
+                cancel,
+            );
+        };
+    }
     signal?.addEventListener('abort', cancel, {once: true});
     try {
         const pdf = await awaitDocumentRead(loadingTask.promise, signal);
@@ -589,8 +593,10 @@ export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: Abo
                     displayViewport.rotation ? page.getViewport({scale: 1, rotation: 0}) : displayViewport,
                 );
                 const graphics = operators ? extractPdfGraphicsShapes(operators, pdfJs.OPS, viewport) : [];
+                const clippedFormText = operators ? extractClippedFormTextPositions(operators, pdfJs.OPS, viewport) : [];
+                const visibleAtoms = filterClippedFormTextAtoms(atoms, clippedFormText);
                 signal?.throwIfAborted();
-                const {blocks: horizontalBlocks, preservedRegions} = analyzePdfPageLayout({atoms, graphics, width: viewport.width, height: viewport.height});
+                const {blocks: horizontalBlocks, preservedRegions} = analyzePdfPageLayout({atoms: visibleAtoms, graphics, width: viewport.width, height: viewport.height});
                 const verticalFigureBlocks = !('sourceRotation' in orientation && orientation.sourceRotation)
                     ? extractVerticalFigureLabels(
                         items,
@@ -607,6 +613,9 @@ export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: Abo
                     ]
                     : horizontalBlocks;
                 const {blocks, segmentIndexes} = pdfPageSegments(layoutBlocks, pageNumber, segments);
+                const classified = classifyPdfPage({atoms, blocks: layoutBlocks, graphics, width: viewport.width, height: viewport.height});
+                const layoutBoundaries = graphics.filter(shape => shape.kind === 'path' &&
+                    (shape.width >= 12 && shape.height <= 5 || shape.height >= 12 && shape.width <= 5)).slice(0, MAX_LAYOUT_BOUNDARIES);
                 pages.push({
                     pageNumber,
                     width: displayViewport.width,
@@ -615,10 +624,11 @@ export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: Abo
                     segmentIndexes,
                     blocks,
                     preservedRegions,
-                    layoutBoundaries: graphics.filter(shape => shape.kind === 'path' &&
-                        (shape.width >= 12 && shape.height <= 5 || shape.height >= 12 && shape.width <= 5)),
-                    // 至少半页的图像并集，且没有原生正文（容许独立页码及图像外少量边缘文字）；空白页与正文配图不算扫描页。
-                    ...(isScannedPdfPage(atoms, layoutBlocks, graphics, viewport.width, viewport.height) ? {scanned: true} : {}),
+                    layoutBoundaries,
+                    classification: classified.classification,
+                    ...(classified.ocrRegions.length ? {ocrRegions: classified.ocrRegions} : {}),
+                    // 至少半页的图像并集，且没有原生正文（容许独立页码及图像外少量边缘文字），或损坏 ToUnicode 乱码页。
+                    ...(classified.scanned ? {scanned: true} : {}),
                 });
                 onProgress?.({completed: pageNumber, total: pdf.numPages});
             } finally {
@@ -629,20 +639,23 @@ export async function parsePdf(fileName: string, bytes: Uint8Array, signal?: Abo
         }
     } catch (error) {
         signal?.throwIfAborted();
-        throw new Error(`PDF 解析失败：${String(error)}`);
+        throw classifyPdfLoadError(error);
     } finally {
         signal?.removeEventListener('abort', cancel);
         await destroy();
     }
 
-    // 没有文字层的扫描件照常打开：原页可以阅读，文字识别由页面在开始翻译时按页进行（见 services/pdfOcr）。
+    // 文档级跨页后处理：在 >=3 页文档中识别跨页重复页眉页脚并重编片段编号。
+    const postProcessed = applyPdfDocumentPostPass(pages, segments);
+
+    // 没有文字层的扫描件照常打开：原页可以阅读，文字识别由页面在开始翻译时按页进行（见 services/pdfOcr / services/pdfOcrPipeline）。
 
     return {
         fileName,
         format: 'pdf',
         label: getDocumentFormatLabel('pdf'),
         parts: [],
-        segments,
-        binary: {kind: 'pdf', bytes, pages},
+        segments: postProcessed.segments,
+        binary: {kind: 'pdf', bytes, pages: postProcessed.pages},
     };
 }

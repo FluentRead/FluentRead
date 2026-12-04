@@ -6,6 +6,7 @@
  * 模块边界：纯几何与文字分行，不创建 DOM 或 Canvas、不读取像素、不调用翻译；表格、图文卡片与矢量图表标注保留自身边界，字宽测量由调用方注入，页面旋转由展示层处理。
  */
 import type {PdfDocumentBlock, PdfDocumentPage} from './document';
+import {pdfContentDimensions} from './pdfCoordinates';
 import {wrapPdfReadingText} from './pdfTextLayout';
 
 export interface PdfOverlayBlock {
@@ -46,13 +47,10 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
     // 图内非可译标签、公式与数字单元格已由版面分析标记；图形包围盒常比可见图形大，不再按重叠面积排除正文。
     const regions = page.preservedRegions ?? [];
     const neighbours = [...page.blocks, ...regions, ...(page.layoutBoundaries ?? [])];
-    const quarterTurn = page.rotation === 90 || page.rotation === 270;
-    const contentHeight = quarterTurn ? page.width : page.height;
-    const contentWidth = quarterTurn ? page.height : page.width;
+    const {width: contentWidth, height: contentHeight} = pdfContentDimensions(page);
     const columnMargin = page.blocks.reduce((min, candidate) =>
         candidate.x > 0 && candidate.width > 0 ? Math.min(min, candidate.x) : min, contentWidth * 0.08);
     const maxContentRight = Math.max(contentWidth * 0.5, contentWidth - Math.min(columnMargin, contentWidth * 0.25));
-
     return page.blocks.flatMap(sourceBlock => {
         if (sourceBlock.preserveSource || PROTECTED_KINDS.has(sourceBlock.kind ?? '') || !(sourceBlock.width > 0) || !(sourceBlock.height > 0)) return [];
         const isFigureText = sourceBlock.kind === 'figure-text';
@@ -81,8 +79,19 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
                 ? Math.min(edge, other.x - 1.5) : edge;
         }, Math.min(right(sourceBlock), rightLimit));
         const clippedHeight = Math.max(1, Math.min(sourceBlock.height, bottomLimit - sourceBlock.y));
-        const block = rightInset < right(sourceBlock) || clippedHeight < sourceBlock.height
-            ? {...sourceBlock, width: Math.max(1, rightInset - sourceBlock.x), height: clippedHeight} : sourceBlock;
+        // 居中表格单元格使用单元格内部对称宽度，避免译文以原文左沿为锚向右冲出并撞上右竖线。
+        const centeredTableCell = sourceBlock.kind === 'table' && sourceBlock.textAlign === 'center' && sourceBlock.cellBounds
+            && sourceBlock.cellBounds.width > sourceBlock.width + 4;
+        const block = centeredTableCell
+            ? {
+                ...sourceBlock,
+                x: sourceBlock.cellBounds!.x + 2,
+                width: Math.max(sourceBlock.width, sourceBlock.cellBounds!.width - 4),
+                height: clippedHeight,
+            }
+            : rightInset < right(sourceBlock) || clippedHeight < sourceBlock.height
+                ? {...sourceBlock, width: Math.max(1, rightInset - sourceBlock.x), height: clippedHeight}
+                : sourceBlock;
         let limit = Math.min(contentHeight, bottomLimit);
         // 双栏右栏单行标题/短条目沿用同栏多行段落的右边界，不再被 contentWidth - block.x 误截为 0。
         const sameColumnRight = !boundary && !captionRegion && block.lineCount <= 1 && block.textAlign === 'left'

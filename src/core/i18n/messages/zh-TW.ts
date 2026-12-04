@@ -43,6 +43,7 @@ import {toolbarActionMessages} from './toolbarAction';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
+import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
@@ -73,6 +74,7 @@ export const zhTWMessages = {
     ...inputWritingMessages['zh-TW'],
     ...translationLoadingStylesMessages['zh-TW'],
     ...documentLandingMessages['zh-TW'],
+    ...pdfFigureTranslationMessages['zh-TW'],
     ...interfaceSkinRandomMessages['zh-TW'],
     ...popupSponsorMessages['zh-TW'],
     ...freePublicProvidersMessages['zh-TW'],

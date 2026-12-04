@@ -5,6 +5,7 @@
  * 模块边界：纯数据计算，不创建 Canvas、SVG、DOM 或网络请求，不修改原始 PDF 或导出配色。
  */
 import type {PdfDocumentPage} from './document';
+import {pdfContentDimensions} from './pdfCoordinates';
 import type {PdfReadingRect} from './pdfReadingPlan';
 
 export const PDF_READING_THEMES = ['auto', 'sepia', 'mint', 'dark', 'invert', 'custom'] as const;
@@ -32,8 +33,7 @@ export function pdfReadingThemeTransfer(colors: PdfReadingColors): Array<{slope:
 
 /** 原图坐标在 rotation=0 的内容空间中；渲染边界复用阅读器的统一旋转变换。 */
 export function pdfReadingThemeRegions(page: PdfDocumentPage): PdfReadingRect[] {
-    const quarterTurn = page.rotation === 90 || page.rotation === 270;
-    const width = quarterTurn ? page.height : page.width, height = quarterTurn ? page.width : page.height;
+    const {width, height} = pdfContentDimensions(page);
     const whole = {x: 0, y: 0, width, height};
     if (page.scanned || !page.blocks.length && !page.preservedRegions?.length) return [whole];
     const figures = (page.preservedRegions ?? []).filter(region => region.kind === 'figure');

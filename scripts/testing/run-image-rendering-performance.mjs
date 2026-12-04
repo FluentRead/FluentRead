@@ -2,7 +2,7 @@
  * 图片翻译纯算法性能对照：加载指定检出的真实模块，在固定样本上测量分组、修补和排版。
  * 只记录阶段耗时、输出摘要和测宽调用数；输入准备与结果校验不计入时间，不请求 OCR 或翻译服务。
  */
-import ts from 'typescript';
+import * as esbuild from 'esbuild';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -13,9 +13,17 @@ const arg = (name, fallback) => {
 };
 const root = resolve(arg('project-root', process.cwd()));
 const load = async (path) => {
-    const source = readFileSync(resolve(root, path), 'utf8');
-    const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-    return import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+    const result = await esbuild.build({
+        entryPoints: [resolve(root, path)],
+        bundle: true,
+        write: false,
+        format: 'esm',
+        platform: 'node',
+        target: 'es2022',
+        alias: { '@': root },
+    });
+    const code = result.outputFiles[0].text;
+    return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 };
 const digest = bytes => {
     let hash = 2166136261;

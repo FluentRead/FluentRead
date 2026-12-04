@@ -126,6 +126,7 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.glossaryEnabled = source.glossaryEnabled === true;
     normalized.glossaryLibraries = normalizeGlossaryLibraries(source.glossaryLibraries);
     normalized.documentGlossaryIds = normalizeGlossaryIds(source.documentGlossaryIds, normalized.glossaryLibraries);
+    normalized.documentTranslateImages = source.documentTranslateImages !== false;
     normalized.videoGlossaryIds = normalizeGlossaryIds(source.videoGlossaryIds, normalized.glossaryLibraries);
     normalized.enableAIMultiSegment = source.enableAIMultiSegment === true;
     normalized.aiMultiSegmentMaxSegments = normalizeAiMultiSegmentMaxSegments(source.aiMultiSegmentMaxSegments);

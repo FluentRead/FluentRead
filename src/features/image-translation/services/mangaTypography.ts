@@ -7,6 +7,7 @@
  * 可选几何约束：同样行数可采用已观察源行距，每个字号、平衡及椭圆塑形候选须同时通过调用方的完整字形变换检查；缺省调用仍保持原算法与返回布局。
  */
 import type {ImageTranslationTextLayout,ImageTextLayoutConstraints} from './textLayoutTypes';
+import {computeHorizontalLineBalanceStats} from './typographyCore';
 
 export {IMAGE_TEXT_FONT as MANGA_TEXT_FONT} from './imageTextFont';
 const OPEN = /^[（【「『《〈“‘(\[]+$/u;
@@ -249,13 +250,6 @@ function mangaLayoutFunctions(source:MangaTextSource,width:number,height:number,
     };
     const fits = (layout: MangaTextLayout) => (layout.ink?.height ?? layout.lines.length * layout.lineHeight) <= height
         && layout.lines.every(line => measure(line,layout.fontSize) <= width)&&(!constraints?.accept||constraints.accept(layout));
-    const lineStats = (widths: number[]) => {
-        let min = Infinity, max = -Infinity;
-        for (const value of widths) { if (value < min) min = value; if (value > max) max = value; }
-        const spread = max - min, last = widths[widths.length - 1];
-        const widowPenalty = last < max * .45 ? (max * .45 - last) * .5 : 0;
-        return {max, spread, score: spread + widowPenalty};
-    };
     // 保留字号与行数，逐段在行宽差异明显时仅采纳真正降低极差与孤字惩罚的平衡候选。
     const balance = (layout: MangaTextLayout): MangaTextLayout => {
         if (paragraphs.length > 4) return layout;
@@ -269,7 +263,7 @@ function mangaLayoutFunctions(source:MangaTextSource,width:number,height:number,
             if (currentLines.length < 2) continue;
             const currentWidths = currentLines.map(line => measure(line, size));
             if (currentLines.length > 6) continue;
-            const base = lineStats(currentWidths);
+            const base = computeHorizontalLineBalanceStats(currentWidths);
             const trigger = segmenter ? base.spread > base.max * .25 : currentWidths[currentWidths.length - 1] < base.max * .55;
             if (!(base.max > 0) || !trigger) continue;
             let low = 0, high = width, bestSpread = base.spread, bestScore = base.score;
@@ -285,7 +279,7 @@ function mangaLayoutFunctions(source:MangaTextSource,width:number,height:number,
                 const candidate = finalizeLayout(merged, size);
                 if (!fits(candidate)) { low = limit; continue; }
                 high = limit;
-                const next = lineStats(candWidths);
+                const next = computeHorizontalLineBalanceStats(candWidths);
                 if (next.spread < bestSpread && next.score < bestScore) {
                     paragraphLines[row] = candLines;
                     bestLayout = candidate;

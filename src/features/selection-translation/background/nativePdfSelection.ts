@@ -8,7 +8,7 @@ import {normalizeOnlinePdfUrl} from '@/src/features/document-translation/core/pu
 
 export interface NativePdfSelectionInput {text: string; sourceUrl: string; title: string;}
 export interface NativePdfSidepanelInput extends NativePdfSelectionInput {tabId: number;}
-export type NativePdfSelectionClaimResult = NativePdfSelectionInput | {error: 'too-long'};
+export type NativePdfSelectionClaimResult = NativePdfSelectionInput | {error: 'too-long' | 'local-pdf'};
 export interface NativePdfSelectionClaimRequest {token?: unknown; tabId?: unknown;}
 export interface NativePdfSelectionSender {id?: string; url?: string; frameId?: number; tab?: {id?: number; windowId?: number};}
 export interface NativePdfSidepanelOpenOptions {tabId: number; path: string; url: string; token: string;}
@@ -32,7 +32,7 @@ export function createNativePdfSelectionBridge(dependencies: NativePdfSelectionD
     interface Ticket {
         surface: 'popup' | 'sidepanel';
         input: NativePdfSelectionInput | null;
-        error?: 'too-long';
+        error?: 'too-long' | 'local-pdf';
         expiresAt: number;
         wallExpiresAt: number;
         ready: Promise<boolean>;

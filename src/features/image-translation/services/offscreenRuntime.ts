@@ -400,6 +400,7 @@ async function prepareTranslatedImage(
     placementImage?: string,
     placementBounds?: OcrLine['bbox'] | null,
     targetLanguage?: string,
+    sourceImageDataUrl?: string,
 ): Promise<OffscreenImageTranslationResult> {
     await checkImageCancellation(signal);
     const width = source.naturalWidth || source.width, height = source.naturalHeight || source.height;
@@ -464,7 +465,7 @@ async function prepareTranslatedImage(
                 (line, w, h) => imageAlphaSamplingAndWriteBoxes(line, w, h, clampedDrawBounds.get(translatedToOriginal.get(line)!), maskClamps.get(line)),
                 {requireConfirmedTransparency: true});
             const baseBounds = new Map(lines.map(line => [line, clampedDrawBounds.get(line) ?? imageDrawBounds(line, canvas.width, canvas.height)]));
-            const appearances = observeImageSourceAppearances(sourcePixels.data, canvas.width, canvas.height, selected.map(c => c.original), line => baseBounds.get(line)!);
+            const appearances = observeImageSourceAppearances(sourcePixels.data, canvas.width, canvas.height, selected.map(c => c.original), line => baseBounds.get(line)!, {includeNearFlatMetrics: true});
             const fontStyles = new Map(selected.map(candidate => {
                 const style = getImageSourceTextStyle(context, candidate.original, appearances.get(candidate.original)?.inkBoxes);
                 const fontSize = getParagraphFontCap(candidate.original, style);
@@ -668,13 +669,19 @@ async function prepareTranslatedImage(
                 throwIfImageOperationAborted(signal);
                 const plan = drawing.get(line)!, bounds = plan.bounds;
                 const color = plan.background ?? getImageTextBackgroundColor(pixels, canvas.width, canvas.height, line.bbox);
+                const extraArgs: [preferredLineHeight?: number, vertical?: boolean] = line.vertical
+                    ? [plan.preferredLineHeight, true]
+                    : plan.preferredLineHeight !== undefined ? [plan.preferredLineHeight] : [];
                 drawTranslatedImageText(context, line.text, bounds.x0, bounds.y0, bounds.x1 - bounds.x0, bounds.y1 - bounds.y0,
                     color, fontStyles.get(line)!.fontSize, plan.alignment, plan.prepared, plan.foreground, plan.outline, plan.sourceInkBounds, plan.orientation,
                     plan.background ? undefined : background,
-                    ...(plan.preferredLineHeight !== undefined ? [plan.preferredLineHeight] : []));
+                    ...extraArgs);
             }
             await checkImageCancellation(signal);
-            const image = await encodeImageCanvas(canvas, signal);
+            const useJpegOutput = !protection && typeof sourceImageDataUrl === 'string' && /^data:image\/(?:jpeg|jpg|webp);/i.test(sourceImageDataUrl);
+            const image = useJpegOutput
+                ? await encodeImageCanvas(canvas, signal, {timeoutMs: 30_000, message: '图片翻译超时', mimeType: 'image/jpeg', quality: 0.92})
+                : await encodeImageCanvas(canvas, signal);
             throwIfImageOperationAborted(signal);
             return {image, lines: readingLines};
         } catch (error) {
@@ -760,7 +767,7 @@ export async function translateImageInOffscreen(
         }
         throwIfImageOperationAborted(signal);
         reportProgress(requestId, manga ? 'cleaning' : 'rendering');
-        return await prepareTranslatedImage(source, lines, translations, signal, manga, requestId, detectionSupport, manga ? image : undefined, placementBounds, targetLanguage);
+        return await prepareTranslatedImage(source, lines, translations, signal, manga, requestId, detectionSupport, manga ? image : undefined, placementBounds, targetLanguage, image);
     } finally {
         source.src = '';
     }

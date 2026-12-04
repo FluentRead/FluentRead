@@ -1,0 +1,6 @@
+{
+  "engineCapabilityTitle": "PaddleOCR local · IA Visión para escrituras extendidas",
+  "engineCapabilityDescription": "Chino, japonés, inglés y escrituras latinas se reconocen localmente con PaddleOCR ONNX; coreano, ruso, árabe y hebreo se enrutan a IA Visión.",
+  "visionLlmBadge": "IA Visión",
+  "legacyPackHint": "Los paquetes heredados siguientes se conservan para limpieza de caché y compatibilidad."
+}

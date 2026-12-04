@@ -414,7 +414,6 @@ function isClusterOpaque(pixels: Uint8ClampedArray, imageWidth: number, left: nu
     }
     return true;
 }
-
 function intersectClamps(rectangles: readonly MaskRectangle[]): OcrLine['bbox'] | undefined {
     let clamp: OcrLine['bbox'] | undefined;
     for (const rect of rectangles) {
@@ -518,6 +517,11 @@ function repairCluster(result: Uint8ClampedArray, imageWidth: number, imageHeigh
             if(maskedCount===0)return;
         } else if (hasFullBorder) {
             if (!bounds.rotatedSource) {
+                const horizontalRules = planHorizontalRuledLineRepair(result, imageWidth, imageHeight, left, top, width, height);
+                if (horizontalRules) {
+                    horizontalRules(result);
+                    return;
+                }
                 const compactFill = planCompactInteriorFill(result, imageWidth, bounds);
                 if (compactFill) {
                     for (let y = bounds.top; y < bounds.bottom; y++) {
@@ -720,6 +724,214 @@ export function planImageGradientRepair(pixels: Uint8ClampedArray, imageWidth: n
                 target[index + 2] = Math.round(cb);
                 target[index + 3] = 255;
                 cr += dr; cg += dg; cb += db;
+            }
+        }
+    };
+}
+
+function medianChannelValue(values: number[]): number {
+    values.sort((a, b) => a - b);
+    return values[values.length >> 1];
+}
+
+function sampleCornerMedianRgb(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    imageHeight: number,
+    cx: number,
+    cy: number,
+): [number, number, number] | undefined {
+    const rs: number[] = [];
+    const gs: number[] = [];
+    const bs: number[] = [];
+    for (let dy = -1; dy <= 1; dy++) {
+        const y = cy + dy;
+        if (y < 0 || y >= imageHeight) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+            const x = cx + dx;
+            if (x < 0 || x >= imageWidth) continue;
+            const offset = (y * imageWidth + x) * 4;
+            if (pixels[offset + 3] !== 255) return undefined;
+            rs.push(pixels[offset]);
+            gs.push(pixels[offset + 1]);
+            bs.push(pixels[offset + 2]);
+        }
+    }
+    return [medianChannelValue(rs), medianChannelValue(gs), medianChannelValue(bs)];
+}
+
+/** 容忍 JPEG/扫描压缩抖动的双线性渐变重建：四角局部中位数拟合平面并校验外周 85% 内点占比与平均误差 <= 5。 */
+export function planNoiseTolerantGradientRepair(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    imageHeight: number,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+): ((target: Uint8ClampedArray) => void) | undefined {
+    if (![imageWidth, imageHeight, left, top, width, height].every(Number.isSafeInteger)
+        || imageWidth <= 0 || imageHeight <= 0 || left < 0 || top < 0
+        || width < 5 || height < 5 || left + width > imageWidth || top + height > imageHeight
+        || pixels.length < imageWidth * imageHeight * 4) {
+        return undefined;
+    }
+    const c00 = sampleCornerMedianRgb(pixels, imageWidth, imageHeight, left, top);
+    const c10 = sampleCornerMedianRgb(pixels, imageWidth, imageHeight, left + width - 1, top);
+    const c01 = sampleCornerMedianRgb(pixels, imageWidth, imageHeight, left, top + height - 1);
+    const c11 = sampleCornerMedianRgb(pixels, imageWidth, imageHeight, left + width - 1, top + height - 1);
+    if (!c00 || !c10 || !c01 || !c11) return undefined;
+
+    const corners = [c00, c10, c01, c11];
+    let maxSpan = 0;
+    for (let c = 0; c < 3; c++) {
+        const vals = corners.map(corner => corner[c]);
+        maxSpan = Math.max(maxSpan, Math.max(...vals) - Math.min(...vals));
+    }
+    if (maxSpan < 4) return undefined;
+
+    const predict = (x: number, y: number, c: number) => {
+        const u = x / (width - 1);
+        const v = y / (height - 1);
+        return (c00[c] * (1 - u) + c10[c] * u) * (1 - v)
+            + (c01[c] * (1 - u) + c11[c] * u) * v;
+    };
+
+    let perimeterTotal = 0;
+    let perimeterInliers = 0;
+    let totalError = 0;
+    const checkBorder = (x: number, y: number): boolean => {
+        const offset = ((top + y) * imageWidth + left + x) * 4;
+        if (pixels[offset + 3] !== 255) return false;
+        const err = Math.max(
+            Math.abs(pixels[offset] - predict(x, y, 0)),
+            Math.abs(pixels[offset + 1] - predict(x, y, 1)),
+            Math.abs(pixels[offset + 2] - predict(x, y, 2)),
+        );
+        perimeterTotal++;
+        if (err <= 10) {
+            perimeterInliers++;
+            totalError += err;
+        }
+        return true;
+    };
+
+    for (let x = 0; x < width; x++) {
+        if (!checkBorder(x, 0) || !checkBorder(x, height - 1)) return undefined;
+    }
+    for (let y = 1; y < height - 1; y++) {
+        if (!checkBorder(0, y) || !checkBorder(width - 1, y)) return undefined;
+    }
+    if (perimeterInliers < perimeterTotal * 0.85 || totalError / perimeterInliers > 5.0) return undefined;
+
+    for (let y = 1; y < height - 1; y++) {
+        for (let x = 1; x < width - 1; x++) {
+            if (pixels[((top + y) * imageWidth + left + x) * 4 + 3] !== 255) return undefined;
+        }
+    }
+
+    const expectedLength = pixels.length;
+    return target => {
+        if (target.length !== expectedLength) throw new RangeError('抗噪渐变修补缓冲尺寸不一致');
+        for (let y = 1; y < height - 1; y++) {
+            for (let x = 1; x < width - 1; x++) {
+                const offset = ((top + y) * imageWidth + left + x) * 4;
+                for (let c = 0; c < 3; c++) {
+                    target[offset + c] = Math.max(0, Math.min(255, Math.round(predict(x, y, c))));
+                }
+                target[offset + 3] = 255;
+            }
+        }
+    };
+}
+
+/** 核验单框左右外延至少 4px 连续延伸的薄横格线与均匀纸底，防止近纯色填充抹平笔记/表单横线。 */
+export function planHorizontalRuledLineRepair(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    imageHeight: number,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+): ((target: Uint8ClampedArray) => void) | undefined {
+    const extension = 4;
+    if (![imageWidth, imageHeight, left, top, width, height].every(Number.isSafeInteger)
+        || imageWidth <= 0 || imageHeight <= 0 || left < extension || top < 0
+        || width < 12 || height < 8 || left + width + extension > imageWidth || top + height > imageHeight
+        || pixels.length < imageWidth * imageHeight * 4) {
+        return undefined;
+    }
+    const rightX = left + width - 1;
+    const bottomY = top + height - 1;
+    // 用顶底两条水平边界验证均匀纸面底色。
+    const firstOff = (top * imageWidth + left) * 4;
+    if (pixels[firstOff + 3] !== 255) return undefined;
+    const seedR = pixels[firstOff], seedG = pixels[firstOff + 1], seedB = pixels[firstOff + 2];
+    let pSumR = 0, pSumG = 0, pSumB = 0, pCount = 0;
+    for (let x = left; x <= rightX; x++) {
+        for (const y of [top, bottomY]) {
+            const o = (y * imageWidth + x) * 4;
+            if (pixels[o + 3] !== 255) return undefined;
+            if (Math.max(Math.abs(pixels[o] - seedR), Math.abs(pixels[o + 1] - seedG), Math.abs(pixels[o + 2] - seedB)) > 8) {
+                return undefined;
+            }
+            pSumR += pixels[o]; pSumG += pixels[o + 1]; pSumB += pixels[o + 2]; pCount++;
+        }
+    }
+    const paperR = Math.round(pSumR / pCount);
+    const paperG = Math.round(pSumG / pCount);
+    const paperB = Math.round(pSumB / pCount);
+
+    const rowColors = new Map<number, [number, number, number]>();
+    for (let y = top + 1; y < bottomY; y++) {
+        const lo = (y * imageWidth + left) * 4;
+        const ro = (y * imageWidth + rightX) * 4;
+        if (pixels[lo + 3] !== 255 || pixels[ro + 3] !== 255) return undefined;
+        const lDiff = Math.max(Math.abs(pixels[lo] - paperR), Math.abs(pixels[lo + 1] - paperG), Math.abs(pixels[lo + 2] - paperB));
+        const rDiff = Math.max(Math.abs(pixels[ro] - paperR), Math.abs(pixels[ro + 1] - paperG), Math.abs(pixels[ro + 2] - paperB));
+        if (lDiff <= 10 && rDiff <= 10) continue;
+        if (lDiff < 16 || rDiff < 16) return undefined;
+        if (Math.max(Math.abs(pixels[lo] - pixels[ro]), Math.abs(pixels[lo + 1] - pixels[ro + 1]), Math.abs(pixels[lo + 2] - pixels[ro + 2])) > 6) {
+            return undefined;
+        }
+        const ruleR = Math.round((pixels[lo] + pixels[ro]) / 2);
+        const ruleG = Math.round((pixels[lo + 1] + pixels[ro + 1]) / 2);
+        const ruleB = Math.round((pixels[lo + 2] + pixels[ro + 2]) / 2);
+        for (let step = 1; step <= extension; step++) {
+            const extL = (y * imageWidth + left - step) * 4;
+            const extR = (y * imageWidth + rightX + step) * 4;
+            if (pixels[extL + 3] !== 255 || pixels[extR + 3] !== 255) return undefined;
+            if (Math.max(Math.abs(pixels[extL] - ruleR), Math.abs(pixels[extL + 1] - ruleG), Math.abs(pixels[extL + 2] - ruleB)) > 6
+                || Math.max(Math.abs(pixels[extR] - ruleR), Math.abs(pixels[extR + 1] - ruleG), Math.abs(pixels[extR + 2] - ruleB)) > 6) {
+                return undefined;
+            }
+        }
+        rowColors.set(y, [ruleR, ruleG, ruleB]);
+    }
+    const maxRuledRows = Math.max(2, Math.floor((height - 2) * 0.25));
+    if (rowColors.size === 0 || rowColors.size > maxRuledRows) return undefined;
+
+    for (let y = top + 1; y < bottomY; y++) {
+        for (let x = left + 1; x < rightX; x++) {
+            if (pixels[(y * imageWidth + x) * 4 + 3] !== 255) return undefined;
+        }
+    }
+
+    const expectedLength = pixels.length;
+    return target => {
+        if (target.length !== expectedLength) throw new RangeError('横格线修补缓冲尺寸不一致');
+        for (let y = top + 1; y < bottomY; y++) {
+            const color = rowColors.get(y);
+            const r = color ? color[0] : paperR;
+            const g = color ? color[1] : paperG;
+            const b = color ? color[2] : paperB;
+            for (let x = left + 1; x < rightX; x++) {
+                const offset = (y * imageWidth + x) * 4;
+                target[offset] = r;
+                target[offset + 1] = g;
+                target[offset + 2] = b;
+                target[offset + 3] = 255;
             }
         }
     };

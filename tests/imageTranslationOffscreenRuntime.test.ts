@@ -2342,7 +2342,6 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         for(let y=numeric.bbox.y0;y<numeric.bbox.y1;y++)for(let x=numeric.bbox.x0;x<numeric.bbox.x1;x++)
             expect(raster![(y*400+x)*4]).toBe(0);
     });
-
     it('多行自然段锚定中位源行高与源行距，并兼容零行距、退化源框高度及旋转框',async()=>{
         imageOptions.push({width:600,height:400});
         const fourLinePara:MangaRegion={
@@ -2387,5 +2386,18 @@ describe('Offscreen 性能与长图分段裁剪优化',()=>{
         const firstDraw=mocks.draw.mock.calls.find(call=>call[1]==='第一行第二行第三行第四行')!;
         expect(firstDraw[7]).toBeCloseTo(20.4,4);
         expect(firstDraw[15]).toBe(34);
+    });
+    it('不透明 JPEG/WebP 普通图输出优先使用高质量 JPEG 编码以减小载荷', async () => {
+        imageOptions.push({width: 200, height: 120});
+        mocks.mangaRecognize.mockResolvedValueOnce([{text: 'Hello JPEG', bbox: {x0: 20, y0: 20, x1: 140, y1: 44}}]);
+        sendMessage.mockImplementation((message, callback) => callback(message.type === 'fluentReadImageTranslateTexts'
+            ? {success: true, translations: ['你好 JPEG']} : undefined));
+        const res = await translateImageInOffscreen('data:image/jpeg;base64,/9j/4AAQ', 'en', 'Page', undefined, 'jpeg-out', false, 'paddle');
+        expect(res.image).toBeTruthy();
+        expect(mocks.encode).toHaveBeenLastCalledWith(
+            expect.anything(),
+            undefined,
+            {timeoutMs: 30_000, message: '图片翻译超时', mimeType: 'image/jpeg', quality: 0.92},
+        );
     });
 });

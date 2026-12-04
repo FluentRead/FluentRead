@@ -22,6 +22,7 @@ import {isSpaceGraphemeExtension, isSpaceGraphemePrepend} from '../graphemeSpace
 import {getImageTextDirection} from '../textBoundary';
 import {bindImageTextPunctuation} from './imageTextPunctuation';
 import {IMAGE_TEXT_FONT} from './imageTextFont';
+import {drawVerticalCjkText, layoutVerticalCjkText, shouldRenderVerticalCjk} from './typographyCore';
 export {getImageTextDirection} from '../textBoundary';
 
 /** 从 OCR 框外围采样主色 RGB，忽略透明像素且合并相邻 16 级量化桶，消除 239/240 等色阶边界分裂。 */
@@ -562,7 +563,7 @@ export function layoutImageTranslationText(
         return result;
     };
     const lineSpacing = 1.18;
-    const wrap = (fontSize: number, limit = width, sourceTokens = tokens): ImageTranslationTextLayout => {
+    const wrap = (fontSize: number, limit = width, sourceTokens = tokens, lineBudget = Infinity): ImageTranslationTextLayout => {
         const lines: string[] = [];
         for (const paragraph of sourceTokens) {
             let current = '';
@@ -580,6 +581,7 @@ export function layoutImageTranslationText(
                 }
                 if (current) {
                     lines.push(current);
+                    if (lines.length > lineBudget) return { lines, fontSize, lineHeight: fontSize * lineSpacing };
                     current = '';
                 }
                 if (textWidth(token, fontSize) <= width) {
@@ -595,12 +597,14 @@ export function layoutImageTranslationText(
                 for (const part of parts) {
                     if (current && textWidth(current + part, fontSize) > width) {
                         lines.push(current);
+                        if (lines.length > lineBudget) return { lines, fontSize, lineHeight: fontSize * lineSpacing };
                         current = '';
                     }
                     current += part;
                 }
             }
             lines.push(current);
+            if (lines.length > lineBudget) return { lines, fontSize, lineHeight: fontSize * lineSpacing };
         }
         const layout: ImageTranslationTextLayout = { lines, fontSize, lineHeight: fontSize * lineSpacing };
         if (measureInk) {
@@ -683,8 +687,11 @@ export function layoutImageTranslationText(
     };
 
     // 有真实墨迹时，外侧不需要额外占一个完整 CSS 行高；行距只用于多行之间。
+    const probeLineBudget = (size: number) => (!measureInk && !constraints?.accept && size > 0
+        ? Math.floor((height + 1e-6) / (size * lineSpacing))
+        : Infinity);
     let high = Math.min(measureInk?Math.min(Number.MAX_VALUE,height*2):height/lineSpacing, maxFontSize);
-    let largest = wrap(high);
+    let largest = wrap(high, width, tokens, probeLineBudget(high));
     if(measureInk&&!largest.ink){high=Math.min(height/lineSpacing,maxFontSize);largest=wrap(high);}
     if (fits(largest)) return expandLeading(balance(largest));
     // 根据完整段落在 1px 字号的宽度推导可容纳下限；极长译文可缩小但始终保留全部文字。
@@ -692,9 +699,10 @@ export function layoutImageTranslationText(
     let paragraphWidth = 1;
     for (const paragraph of paragraphs) paragraphWidth = Math.max(paragraphWidth, textWidth(paragraph, 1));
     let low = Math.min(1, width / paragraphWidth, height / (paragraphs.length * lineSpacing)) * 0.99;
-    let best = wrap(low);
+    let best: ImageTranslationTextLayout | undefined;
     for (let iteration = 0; iteration < 12; iteration += 1) {
-        const candidate = wrap((low + high) / 2);
+        const mid = (low + high) / 2;
+        const candidate = wrap(mid, width, tokens, probeLineBudget(mid));
         if (fits(candidate)) {
             best = candidate;
             low = candidate.fontSize;
@@ -702,10 +710,10 @@ export function layoutImageTranslationText(
             high = candidate.fontSize;
         }
     }
-    return expandLeading(balance(best));
+    return expandLeading(balance(best ?? wrap(low)));
 }
 
-/** 在原区域内绘制完整译文；使用真实字号适配而非 Canvas maxWidth 横向压扁。 */
+/** 在原区域内绘制完整译文；使用真实字号适配而非 Canvas maxWidth 横向压扁，东亚竖排框启用竖排两遍绘制。 */
 export function drawTranslatedImageText(
     context: CanvasRenderingContext2D,
     text: string,
@@ -723,9 +731,10 @@ export function drawTranslatedImageText(
     orientation?:ImageSourceTypographyGeometry,
     background?:ImageTextBackground,
     preferredLineHeight?:number,
+    vertical?:boolean,
 ): void {
     renderTranslatedImageText([context,text,left,top,width,height,backgroundColor,maxFontSize,textAlign,
-        prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background,preferredLineHeight]);
+        prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background,preferredLineHeight,vertical]);
 }
 
 type ImageTextDrawing=Parameters<typeof drawTranslatedImageText>;
@@ -741,7 +750,17 @@ export function canDrawTranslatedImageText(budget:ImageTextMeasureBudget,...args
 
 function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMeasureBudget):boolean {
     const [context,text,left,top,width,height,backgroundColor,maxFontSize=Infinity,textAlign='center',
-        prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background,preferredLineHeight]=args;
+        prepared,foregroundColor,outlineColor,sourceInkBounds,orientation,background,preferredLineHeight,vertical]=args;
+    if(!preflight&&!prepared&&!orientation&&maxFontSize>0&&shouldRenderVerticalCjk(text,width,height,vertical)){
+        const padX=Math.min(2,width*0.04),padY=Math.min(2,height*0.03);
+        const verticalLayout=layoutVerticalCjkText(text,width-padX*2,height-padY*2,maxFontSize);
+        const fill=foregroundColor??getImageTextColor(backgroundColor),stroke=outlineColor??backgroundColor;
+        drawVerticalCjkText(context,verticalLayout,{left:left+padX,top:top+padY,width:width-padX*2,height:height-padY*2},{
+            fontFamily:IMAGE_TEXT_FONT,fontWeight:400,fill,stroke,
+            lineWidth:Math.max(0.35,verticalLayout.fontSize*(outlineColor?0.025:0.06)),
+        });
+        return true;
+    }
     const rotated=orientation?.owner.quarterTurn;
     if(rotated&&(text.length>256||/[\r\n]/u.test(text)))return false;
     const charge=(value:string)=>{
@@ -815,8 +834,11 @@ function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMea
         context.strokeStyle = stroke;
         context.lineWidth = Math.max(0.35, layout.fontSize * (outlineColor ? 0.025 : 0.06));
         context.lineJoin = 'round';
+        const stagedDraws: Array<{line: string; x: number; y: number; fill: string; stroke: string}> = [];
         const paint=(line:string,x:number,y:number):boolean=>{
             if(!preflight){
+                let lineFill = fill;
+                let lineStroke = stroke;
                 if (sample) {
                     let style: ReturnType<typeof sampleImageTextStyle>;
                     if (background.remaining >= TEXT_COLOR_SAMPLES && line.length <= 4096) {
@@ -827,10 +849,11 @@ function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMea
                                 x1:x+m.actualBoundingBoxRight,y1:y+m.actualBoundingBoxDescent},
                             clip, placement?.transform, fill);
                     }
-                    context.fillStyle = style?.fill ?? fill;
-                    context.strokeStyle = style?.outline ?? stroke;
+                    lineFill = style?.fill ?? fill;
+                    lineStroke = style?.outline ?? stroke;
                 }
-                context.strokeText(line,x,y);context.fillText(line,x,y);return true;
+                stagedDraws.push({line, x, y, fill: lineFill, stroke: lineStroke});
+                return true;
             }
             if(!line.trim())return true;
             charge(line);
@@ -849,9 +872,23 @@ function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMea
             }
             return true;
         };
+        const flushStaged = () => {
+            // 两遍绘制（先全描边、再全填充），避免多行译文后行描边裁切前行下伸笔画。
+            for (const item of stagedDraws) {
+                context.strokeStyle = item.stroke;
+                context.strokeText(item.line, item.x, item.y);
+            }
+            for (const item of stagedDraws) {
+                context.fillStyle = item.fill;
+                context.strokeStyle = item.stroke;
+                context.fillText(item.line, item.x, item.y);
+            }
+        };
         if(placement){
             if(!preflight)context.transform(...placement.transform);
-            return layout.lines.every((line,index)=>{const {x,y}=placement.points[index];return paint(line,x,y);});
+            const ok = layout.lines.every((line,index)=>{const {x,y}=placement.points[index];return paint(line,x,y);});
+            if (!preflight) flushStaged();
+            return ok;
         }
         const firstLine = textAlign === 'center'
             ? top + (height - layout.lineHeight * layout.lines.length) / 2 + layout.lineHeight / 2
@@ -881,6 +918,7 @@ function renderTranslatedImageText(args:ImageTextDrawing,preflight?:ImageTextMea
             }
             return paint(line,inkX,y);
         });
+        if (!preflight) flushStaged();
         if (ok && preflight) preflight.layout = layout;
         return ok;
     } finally {

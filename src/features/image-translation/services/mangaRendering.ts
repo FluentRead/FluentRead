@@ -17,6 +17,7 @@ import {getImageTextColor, getImageTextBackgroundRgb,getImageTextDirection,getIm
 import {observeImageSourceTypographyGeometry,type ImageSourceTypographyGeometry} from './sourceTypographyGeometry';
 import {createImageTypographyPlane} from './sourceTypographyPlane';
 import {createMangaTranslationSearch, layoutMangaTranslationText, MANGA_TEXT_FONT, type MangaTypographyOptions} from './mangaTypography';
+import {drawVerticalCjkText, layoutVerticalCjkText, shouldRenderVerticalCjk} from './typographyCore';
 import {mangaMaskBoxes} from '../mangaPatchResult';
 import {isMangaAlphaProtected,mangaAlphaClearRects,type MangaAlphaProtection} from './mangaAlphaProtection';
 import {planMangaTextFlow} from './mangaTextFlow';
@@ -346,6 +347,22 @@ export function drawMangaTranslations(context: CanvasRenderingContext2D, pixels:
                         tilted.lines.forEach((text,line)=>{const {x,y}=placement.points[line];context.fillText(text,x,y);});
                         continue;
                     }
+                }
+            }
+            if (region.vertical && !affected && !orientation) {
+                const {w: vertW, h: vertH, inset: vertInset} = mangaTranslationSpace(bounds, maxSize, display);
+                const innerW = vertW - vertInset * 2;
+                if (shouldRenderVerticalCjk(region.text, innerW, vertH, true)) {
+                    const verticalLayout = layoutVerticalCjkText(region.text, innerW, vertH, maxSize);
+                    context.beginPath();context.rect(left,top,right-left,bottom-top);context.clip();
+                    drawVerticalCjkText(context, verticalLayout, {left: left + vertInset, top, width: innerW, height: vertH}, {
+                        fontFamily: MANGA_TEXT_FONT,
+                        fontWeight: weight,
+                        fill: fillInk,
+                        stroke: resolvedOutline,
+                        lineWidth: lineWidth(verticalLayout.fontSize),
+                    });
+                    continue;
                 }
             }
             // 只有实际受孔洞影响的短段进入额外路径；普通单框不分词、不建栅格画布。

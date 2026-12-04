@@ -1,14 +1,14 @@
 /**
  * @file src/features/document-translation/services/pdfOutline.ts
  * 文件职责：将原生 PDF 章节书签或阅读器识别的标题写入译文 PDF 的标准目录树。
- * 主要内容：有界读取原生书签及命名目的地，保留章节层级；按源页和实际绘制片段记录输出落点，兼容双语左右排版、重排分页与光栅回退；标题有明确片段对应时采用当前译文，否则保留原题。
+ * 主要内容：有界读取原生书签、命名目的地及 /XYZ /FitH 纵坐标，保留章节层级并在同页重复标题时利用纵坐标精确消歧；按源页和实际绘制片段记录输出落点，兼容双语左右排版、重排分页与光栅回退；标题有明确片段对应时采用当前译文，否则保留原题与原纵坐标。
  * 模块边界：只操作调用方拥有的 pdf-lib 文档和导出几何，不读取文件、网络或浏览器状态，不复制原 PDF 的外部动作；由二进制导出器按需加载。
  */
 import {PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString, type PDFDocument, type PDFPage} from 'pdf-lib';
 import type {ParsedDocument, PdfDocumentPage} from '../core/document';
 import {matchPdfOutlineCandidate, resolvePdfOutlineTranslation} from '../core/pdfOutlineMatch';
 
-interface OutlineEntry {title: string; level: number; pageNumber: number; segmentIndex?: number}
+interface OutlineEntry {title: string; level: number; pageNumber: number; targetY?: number; segmentIndex?: number}
 interface Destination {page: PDFPage; x: number; y: number}
 const MAX_OUTLINE_ITEMS = 10_000;
 const MAX_OUTLINE_DEPTH = 64;
@@ -24,7 +24,10 @@ function get(pdf: PDFDocument, dictionary: unknown, key: string): unknown {
 }
 
 function sourceOutline(pdf: PDFDocument): OutlineEntry[] {
-    const pages = new Map(pdf.getPages().map((page, index) => [page.ref.toString(), index + 1]));
+    const pages = new Map(pdf.getPages().map((page, index) => {
+        const box = page.getMediaBox();
+        return [page.ref.toString(), {pageNumber: index + 1, top: box.y + box.height, height: box.height}];
+    }));
     const destinations = new Map<string, unknown>();
     const legacy = get(pdf, pdf.catalog, 'Dests');
     if (legacy instanceof PDFDict) for (const [key, value] of legacy.entries().slice(0, MAX_OUTLINE_ITEMS)) destinations.set(key.decodeText(), value);
@@ -41,14 +44,24 @@ function sourceOutline(pdf: PDFDocument): OutlineEntry[] {
         }
         if (kids instanceof PDFArray) for (let index = kids.size() - 1; index >= 0 && pending.length < MAX_OUTLINE_ITEMS; index--) pending.push(lookup(pdf, kids.get(index)));
     }
-    const pageNumber = (value: unknown): number | undefined => {
+    const resolveTarget = (value: unknown): {pageNumber: number; targetY?: number} | undefined => {
         let destination = lookup(pdf, value);
         const key = text(destination);
         if (key !== undefined) destination = lookup(pdf, destinations.get(key));
         if (destination instanceof PDFDict) destination = get(pdf, destination, 'D');
         if (!(destination instanceof PDFArray) || !destination.size()) return undefined;
         const target = destination.get(0);
-        return target instanceof PDFRef ? pages.get(target.toString()) : undefined;
+        const pageInfo = target instanceof PDFRef ? pages.get(target.toString()) : undefined;
+        if (!pageInfo) return undefined;
+        const fitMode = destination.size() > 1 ? lookup(pdf, destination.get(1)) : undefined;
+        let rawY: unknown;
+        if (fitMode === name('XYZ') && destination.size() > 3) rawY = lookup(pdf, destination.get(3));
+        else if ((fitMode === name('FitH') || fitMode === name('FitBH')) && destination.size() > 2) rawY = lookup(pdf, destination.get(2));
+        if (rawY instanceof PDFNumber) {
+            const topDownY = Math.max(0, Math.min(pageInfo.height, pageInfo.top - rawY.asNumber()));
+            return {pageNumber: pageInfo.pageNumber, targetY: topDownY};
+        }
+        return {pageNumber: pageInfo.pageNumber};
     };
     const result: OutlineEntry[] = [];
     const ancestors: OutlineEntry[] = [];
@@ -62,11 +75,14 @@ function sourceOutline(pdf: PDFDocument): OutlineEntry[] {
         stack.push({node: get(pdf, node, 'Next'), level});
         if (level < MAX_OUTLINE_DEPTH) stack.push({node: get(pdf, node, 'First'), level: level + 1});
         const action = get(pdf, node, 'A');
-        const target = pageNumber(get(pdf, node, 'Dest')) ?? (get(pdf, action, 'S') === name('GoTo') ? pageNumber(get(pdf, action, 'D')) : undefined);
+        const target = resolveTarget(get(pdf, node, 'Dest')) ?? (get(pdf, action, 'S') === name('GoTo') ? resolveTarget(get(pdf, action, 'D')) : undefined);
         const title = text(get(pdf, node, 'Title'));
-        if (target !== undefined) for (const ancestor of ancestors) if (!ancestor.pageNumber) ancestor.pageNumber = target;
+        if (target !== undefined) for (const ancestor of ancestors) if (!ancestor.pageNumber) {
+            ancestor.pageNumber = target.pageNumber;
+            if (target.targetY !== undefined) ancestor.targetY = target.targetY;
+        }
         if (title?.trim()) {
-            const entry = {title, level, pageNumber: target ?? 0};
+            const entry: OutlineEntry = {title, level, pageNumber: target?.pageNumber ?? 0, ...(target?.targetY !== undefined ? {targetY: target.targetY} : {})};
             result.push(entry); ancestors.push(entry);
         }
     }
@@ -99,7 +115,10 @@ export function createPdfExportOutline(source: PDFDocument | undefined, output: 
         }
     }
     const entries = native.length ? native.map(entry => {
-        const matched = matchPdfOutlineCandidate(entry.title, pageCandidates.get(entry.pageNumber) ?? [], {rejectAmbiguous: true});
+        const matched = matchPdfOutlineCandidate(entry.title, pageCandidates.get(entry.pageNumber) ?? [], {
+            ...(entry.targetY !== undefined ? {targetY: entry.targetY} : {}),
+            rejectAmbiguous: true,
+        });
         return matched ? {...entry, segmentIndex: matched.segmentIndex} : entry;
     }) : headings;
     const pageDestinations = new Map<number, Destination>();
@@ -125,16 +144,25 @@ export function createPdfExportOutline(source: PDFDocument | undefined, output: 
             }
         },
         write() {
+            const resolvedEntries: Array<{entry: OutlineEntry; target: Destination}> = [];
+            for (const entry of entries) {
+                const matchedDest = entry.segmentIndex === undefined ? undefined : segmentDestinations.get(entry.segmentIndex);
+                const pageDest = pageDestinations.get(entry.pageNumber);
+                const target = matchedDest ?? (pageDest && entry.targetY !== undefined
+                    ? {page: pageDest.page, x: pageDest.x, y: pageDest.page.getHeight() - entry.targetY}
+                    : pageDest);
+                if (target) resolvedEntries.push({entry, target});
+            }
+            // 无有效目录项时不向 output.context 注册孤儿 /Outlines 根字典。
+            if (!resolvedEntries.length) return;
             const root = output.context.obj({Type: 'Outlines'}), rootRef = output.context.register(root);
             const parents: Array<{level: number; dict: PDFDict; ref: PDFRef; last?: {dict: PDFDict; ref: PDFRef}; count: number}> = [{level: 0, dict: root, ref: rootRef, count: 0}];
             const finish = () => {const parent = parents.pop()!; if (parent.count) parent.dict.set(name('Count'), PDFNumber.of(parent.count));};
-            for (const entry of entries) {
-                const target = (entry.segmentIndex === undefined ? undefined : segmentDestinations.get(entry.segmentIndex)) ?? pageDestinations.get(entry.pageNumber);
-                if (!target) continue;
+            for (const {entry, target} of resolvedEntries) {
                 while (parents.at(-1)!.level >= entry.level) finish();
                 const parent = parents.at(-1)!;
                 const translation = entry.segmentIndex === undefined ? undefined : translations[entry.segmentIndex];
-                const segmentSource = entry.segmentIndex === undefined ? entry.title : document.segments[entry.segmentIndex].source;
+                const segmentSource = entry.segmentIndex === undefined ? entry.title : (document.segments[entry.segmentIndex]?.source ?? entry.title);
                 const title = resolvePdfOutlineTranslation(entry.title, segmentSource, translation) ?? entry.title;
                 const dict = output.context.obj({Title: PDFHexString.fromText(title), Parent: parent.ref,
                     Dest: [target.page.ref, name('XYZ'), Math.max(0, Math.min(target.page.getWidth(), target.x)), Math.max(0, Math.min(target.page.getHeight(), target.y)), null]});
@@ -146,11 +174,9 @@ export function createPdfExportOutline(source: PDFDocument | undefined, output: 
                 parents.push({level: entry.level, dict, ref, count: 0});
             }
             while (parents.length > 1) finish();
-            if (parents[0].count) {
-                finish();
-                output.catalog.set(name('Outlines'), rootRef);
-                output.catalog.set(name('PageMode'), name('UseOutlines'));
-            }
+            finish();
+            output.catalog.set(name('Outlines'), rootRef);
+            output.catalog.set(name('PageMode'), name('UseOutlines'));
         },
     };
 }

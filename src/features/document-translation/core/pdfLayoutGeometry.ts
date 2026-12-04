@@ -132,19 +132,23 @@ export function extractPdfGraphicsShapes(
             path = undefined;
         }
     }
+    // CAD/散点图页面可能产出数千条极微小矢量路径；保留全部图像/表单与有效线框，过滤超密微粒路径避免后续 O(G²) 退化。
+    if (shapes.length > 2000) {
+        return shapes.filter(shape => shape.kind !== 'path' || shape.width >= 3 || shape.height >= 3);
+    }
     return shapes;
 }
 
-export function joinRuns(runs: readonly PdfLayoutAtom[]): string {
+export function joinRuns(runs: readonly PdfLayoutAtom[], dir: 'ltr' | 'rtl' = 'ltr'): string {
     let text = '';
-    let end = -Infinity;
+    let edge = dir === 'rtl' ? Infinity : -Infinity;
     for (const run of runs) {
-        const gap = run.x - end;
+        const gap = dir === 'rtl' ? edge - right(run) : run.x - edge;
         if (text && gap > Math.max(1.1, run.fontSize * 0.1) && !/[\s\-–—/]$/u.test(text) && !/^[,.;:!?，。；：！？)\]}]/u.test(run.text)) {
             text += ' ';
         }
         text += run.text;
-        end = Math.max(end, right(run));
+        edge = dir === 'rtl' ? Math.min(edge, run.x) : Math.max(edge, right(run));
     }
     return text.replace(/\s+/gu, ' ').trim();
 }

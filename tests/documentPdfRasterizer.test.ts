@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createPdfPagePreview, paintPdfTranslation, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfReadingPages, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
+import {createPdfPagePreview, paintPdfTranslation, rasterizePdfBlockPatch, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageBlob, renderPdfReadingPages, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import type {ParsedDocument} from '@/src/features/document-translation/core/document';
 
 const pdf = vi.hoisted(() => ({width: 600, height: 800, render: vi.fn(), cleanup: vi.fn()}));
@@ -88,12 +88,13 @@ describe('PDF visible-text renderer resource lifecycle', () => {
         const pages = [];
         for await (const page of renderPdfReadingPages(rendererInput())) pages.push(page);
         expect(pages.length).toBeGreaterThan(4);
-        expect(pages.some(page => page.regionImage)).toBe(true);
+        expect(pages.some(page => (page as {regionCrops?: unknown[]}).regionCrops?.length)).toBe(true);
         expect(pages.some(page => page.items.some(item => item.kind === 'text'))).toBe(true);
         expect(canvases).toHaveLength(2);
         expect(canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
         expect(paintedTextCountsAtEncoding.every(count => count === 0)).toBe(true);
-        expect(sizes.every(([width, height]) => width === 1224 && height === 1584)).toBe(true);
+        // 紧凑区域裁剪：仅编码每个区域自身 2× 包围盒，绝不分配 1224×1584 整页白底 PNG。
+        expect(sizes.every(([width, height]) => width === 300 && height > 0 && height < 1584)).toBe(true);
         expect(pdf.cleanup).toHaveBeenCalledOnce();
     });
 
@@ -471,5 +472,45 @@ describe('PDF searchable raster metadata', () => {
             return c;
         }});
         await expect(samplePdfPageBlockColors({...input(), blocks: [{x: 10, y: 10, width: 50, height: 20}]})).rejects.toThrow('Canvas 初始化失败');
+    });
+    it('renders non-blocking OCR page blobs, per-block missing-glyph patches, and quality preset budgets cleanly', async () => {
+        const blobResult = await renderPdfPageBlob(new Uint8Array([1]), 1, 600, undefined, 'jpeg');
+        expect(blobResult).toMatchObject({format: 'jpeg', width: 2500, height: 3333});
+        expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
+
+        const compact = await rasterizePdfTranslationPage({...input(), imageFormat: 'jpeg', pdfQualityPreset: 'compact'});
+        expect(compact).toMatchObject({format: 'jpeg'});
+        expect(encodings.at(-1)).toEqual({type: 'image/jpeg', quality: 0.75});
+
+        const patch = await rasterizePdfBlockPatch({
+            text: 'Emoji 🚀 ' + '溢出长文本测试'.repeat(20),
+            width: 80,
+            height: 20,
+            fontSize: 12,
+            lineHeight: 14,
+            fontWeight: 600,
+            fontFamily: 'serif',
+            textAlign: 'center',
+            foreground: [0.1, 0.2, 0.3],
+            background: [0.95, 0.95, 0.95],
+            qualityPreset: 'compact',
+        });
+        expect(patch.format).toBe('jpeg');
+        expect(patch.overflow).toBe(true);
+        expect(patch.textItems.length).toBeGreaterThan(0);
+
+        const transparentPatch = await rasterizePdfBlockPatch({
+            text: 'Right aligned 🦄',
+            width: 120,
+            height: 24,
+            fontSize: 12,
+            lineHeight: 14,
+            fontWeight: 400,
+            fontFamily: 'sans-serif',
+            textAlign: 'right',
+            foreground: [0, 0, 0],
+        });
+        expect(transparentPatch.format).toBe('png');
+        expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
     });
 });

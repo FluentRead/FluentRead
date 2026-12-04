@@ -16,6 +16,7 @@ import type {ImageDetectionFrame} from './imageDetectionEvidence';
 import {bindImageParagraphGapEvidence,consumeImageParagraphGapEvidence,createImageParagraphGapConsumer,type ImageParagraphGapProof} from './imageParagraphGapEvidence';
 import {recordMangaBubblePlacement} from './mangaBubblePlacement';
 import {findImageRubyOwners} from '../ruby';
+import {collectDocumentOcrLines, type DocumentOcrLayout} from './documentOcrPostProcess';
 type Box=MangaRegion['bbox'];
 export interface MangaLayoutOwner extends Box {exclusions?:Box[]}
 export interface MangaLayoutBubble {bbox:Box;members:number[]}
@@ -213,7 +214,14 @@ function removeOverlappingSpacedEchoes(regions:MangaRegion[]):MangaRegion[] {
 }
 
 /** 不跨气泡拼句；局部识别本身才是替代证据，气泡几何或其他对白的存在不能删除可靠原文。 */
-export function collectMangaRegions(page:MangaOcrPage,language:string,width:number,height:number,profile: 'manga' | 'image' = 'manga',image?:string):MangaRegion[]{
+export function collectMangaRegions(page:MangaOcrPage,language:string,width:number,height:number,profile: 'manga' | 'image' | 'document' = 'manga',image?:string,documentLayout?:DocumentOcrLayout):MangaRegion[]{
+    if (profile === 'document') {
+        const items = [...page.results, ...(page.bubbles?.flatMap(bubble => bubble.results) ?? [])];
+        return collectDocumentOcrLines(items, {language, width, height, layout: documentLayout}).map(line => ({
+            ...line,
+            fontSize: line.fontSize!,
+        }));
+    }
     const bubbles=page.bubbles??[];
     const paragraphGaps=createImageParagraphGapConsumer(page,width,height,language);
     const wordBoundaries=createMangaViewWordBoundaryConsumer(page.results,bubbles,page.wordBoundaryProofs,width,height);

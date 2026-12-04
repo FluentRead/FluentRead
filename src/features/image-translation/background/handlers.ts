@@ -9,10 +9,9 @@ import {normalizeRemoteImageUrl} from '../services/remoteImage';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {imageTranslationFailureCode, imageTranslationFailureResponse} from '../failure';
 import {IMAGE_PROGRESS_MESSAGE_TYPE, isImageTranslationStage, normalizeImageProgress, type ImageTranslationStage} from '../progress';
-import type {
-    ImageOcrLanguageCode,
-    ImageOcrDownloadState,
-} from '@/src/features/image-translation/ocrLanguages';
+import {getUnsupportedLocalOcrLanguageLabel, type ImageOcrLanguageCode, type ImageOcrDownloadState} from '@/src/features/image-translation/ocrLanguages';
+import type {TextRecognitionResult} from '../services/recognitionPipeline';
+import type {VisionOcrBridgeRequest} from './visionOcrBridge';
 import {
     IMAGE_OPERATION_TIMEOUT_MS,
     createImageOperationRegistry,
@@ -54,6 +53,7 @@ export const IMAGE_FETCH_MESSAGE_TYPE = 'fluentReadImageFetch' as const;
 export interface ImageTranslateMessage {
     manga?: unknown;
     mangaViewport?: ImageViewport;
+    ocrEngine?: unknown;
     type: typeof IMAGE_TRANSLATE_MESSAGE_TYPE;
     image?: unknown;
     sourceLanguage?: unknown;
@@ -93,8 +93,10 @@ export type ImageTranslationBackgroundMessage =
     | ImageCancelMessage;
 
 export interface ImageTranslationBackgroundDependencies extends ImageTextTranslationDependencies {
-    readonly getImageOcrEngine?: () => 'tesseract' | 'paddle';
+    readonly getImageOcrEngine?: () => 'tesseract' | 'paddle' | 'auto' | 'vision';
     readonly getImageInferenceBackend?: () => 'auto' | 'cpu';
+    readonly isVisionOcrConfigured?: () => boolean;
+    readonly recognizeWithVision?: (image: string, options: VisionOcrBridgeRequest) => Promise<TextRecognitionResult>;
     readonly getMangaModelStatus?: () => Promise<{ready: boolean; bytes: number; inpaintingReady: boolean; segmentationReady?: boolean}>;
     readonly removeMangaModels?: () => Promise<void>;
     readonly assertLanguagesDownloaded?: (sourceLanguage: string) => Promise<void>;
@@ -214,6 +216,49 @@ export function createImageTranslationBackgroundHandlers(
                             };
                             options.signal.addEventListener('abort', clearProgressOwner, {once: true});
                             try {
+                                const requestedEngine = message.ocrEngine === 'vision' || message.ocrEngine === 'auto'
+                                    ? message.ocrEngine
+                                    : dependencies.getImageOcrEngine?.();
+                                const unsupportedLocal = getUnsupportedLocalOcrLanguageLabel(sourceLanguage);
+                                const wantsVision = requestedEngine === 'vision' || Boolean(unsupportedLocal);
+                                if (wantsVision && dependencies.recognizeWithVision) {
+                                    if (dependencies.isVisionOcrConfigured?.()) {
+                                        const recognized = await dependencies.recognizeWithVision(image, {
+                                            sourceLanguage,
+                                            profile: message.manga ? 'manga' : 'image',
+                                            width: 1000,
+                                            height: 1000,
+                                            signal: options.signal,
+                                            timeoutMs: options.timeoutMs,
+                                            requestId: options.requestId,
+                                        });
+                                        if (!recognized.lines.length) {
+                                            return {image: '', imageUnchanged: true, ocrProvider: recognized.providerId, lines: []};
+                                        }
+                                        const translated = await translateImageTexts(
+                                            recognized.lines.map(line => line.text),
+                                            title,
+                                            dependencies,
+                                            options,
+                                            {type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE, sourceLanguage, manga: message.manga === true, allowPartialFailure: true},
+                                        );
+                                        return {
+                                            image: '',
+                                            imageUnchanged: true,
+                                            ocrProvider: recognized.providerId,
+                                            lines: recognized.lines.map((line, index) => ({
+                                                ...line,
+                                                sourceText: line.text,
+                                                text: translated.translations[index],
+                                                backgroundColor: 'transparent',
+                                                renderSkipped: true as const,
+                                            })),
+                                        };
+                                    }
+                                    if (requestedEngine === 'vision') {
+                                        throw new Error('当前图片翻译服务模型不支持 AI 视觉识图，请先配置支持识图的 AI 模型或切回本地识别');
+                                    }
+                                }
                                 const scopedOptions = message.manga
                                     ? {...options, manga: true as const, ocrEngine: 'paddle' as const}
                                     : {...options, ocrEngine: 'paddle' as const};

@@ -2,7 +2,7 @@
  * @file src/features/document-translation/ui/pdfReader.ts
  * 重排边界：原文、双语与译文统一使用计划中的原图区域；裁剪后释放整页栅格且不创建隐藏文字层，正文由响应式 HTML 提供。
  * 文件职责：为 PDF 阅读器提供有界页面调度和浏览器原页渲染，使用锁定版本的 PDF.js TextLayer 让文字选择与原版面一致。
- * 主要内容：按可见页优先维护五页窗口与两项并发，同源 OCR 检查点更新模型并复用底图；原版阅读的页面键与模式和缩放解耦，切换原文、双语与译文时复用已就绪的原页画布和文字层并按需复制或释放译文画布，可见页需要更高分辨率时在总像素预算内准备新画布并替换，像素预算紧张时优先保障未渲染页并回收低优先级预取或补绘；重排模式用结构指纹替代整页 JSON 序列化，原图区域变更才重裁剪；共享 PDF 加载租约，离屏和卸载释放资源，失败可重试。
+ * 主要内容：按可见页优先维护有界动态常驻窗口（默认 5 页、缩小时按视口可见页数动态扩展至最多 12 页且受总像素上限约束）与两项并发，同源 OCR 检查点更新模型并复用底图；原版阅读的页面键与模式和缩放解耦，切换原文、双语与译文时复用已就绪的原页画布和文字层并按需复制或释放译文画布，仅译文模式下遇像素预算压力或清晰度补绘时自动回收休眠的原页画布与文字层，像素预算紧张时优先保障未渲染页并回收低优先级预取或补绘；重排模式用结构指纹替代整页 JSON 序列化，原图区域变更才重裁剪；共享 PDF 加载租约，离屏和卸载释放资源，失败可重试。
  * 模块边界：调度器只调用注入的渲染端口；浏览器渲染端口依赖 PDF.js 和文档预览资源，不发起翻译请求、不修改原始文件或负责入口挂载。
  */
 import type {PDFPageProxy, TextLayer} from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -12,8 +12,11 @@ import {buildPdfReadingPlan, type PdfReadingPresentation, type PdfReadingRect, t
 
 export type PdfReaderMode = 'source' | DocumentRenderMode;
 export const PDF_READER_MAX_RESIDENT_PAGES = 5;
+export const PDF_READER_MAX_DYNAMIC_RESIDENT_PAGES = 12;
 /** 一页的全部画布（对照阅读时是原文与译文两张）合计的像素上限：足够在高分屏上按 2 倍像素比渲染整页，又只有 PDF.js 默认单页上限的一半。 */
 export const PDF_READER_MAX_PAGE_PIXELS = 8_000_000;
+/** 动态扩展常驻页时的全局画布像素硬上限，避免缩小视图导致内存飙升。 */
+export const PDF_READER_MAX_TOTAL_PIXELS = 48_000_000;
 export const PDF_READER_MAX_CANVAS_EDGE = 8192;
 export const PDF_READER_RENDER_CONCURRENCY = 2;
 /** 只补绘实际分辨率有明显提升的页面，微小捏合及达到像素上限后沿用旧图。 */
@@ -50,18 +53,29 @@ export interface PdfReaderRenderPort {
     dispose: () => void;
 }
 
-/** 把视口附近页按距离排序，可见页面始终排在预取页前。 */
-export function pdfReaderPageWindow(pageCount: number, currentIndex: number, visibleIndexes: readonly number[] = []): number[] {
+function clampResidentLimit(maxResident: number): number {
+    if (!Number.isFinite(maxResident)) return PDF_READER_MAX_RESIDENT_PAGES;
+    return Math.max(PDF_READER_MAX_RESIDENT_PAGES, Math.min(PDF_READER_MAX_DYNAMIC_RESIDENT_PAGES, Math.floor(maxResident)));
+}
+
+/** 把视口附近页按距离排序，可见页面始终排在预取页前；支持缩小视图按可见页数动态扩展上限。 */
+export function pdfReaderPageWindow(
+    pageCount: number,
+    currentIndex: number,
+    visibleIndexes: readonly number[] = [],
+    maxResident = PDF_READER_MAX_RESIDENT_PAGES,
+): number[] {
     if (pageCount <= 0) return [];
+    const limit = clampResidentLimit(maxResident);
     const current = Math.max(0, Math.min(pageCount - 1, currentIndex));
     const visible = [...new Set(visibleIndexes)].filter(index => index >= 0 && index < pageCount);
     visible.sort((left, right) => Math.abs(left - current) - Math.abs(right - current));
     const candidates = [...visible, current];
-    for (let distance = 1; distance <= PDF_READER_MAX_RESIDENT_PAGES; distance += 1) {
+    for (let distance = 1; distance <= limit; distance += 1) {
         if (current + distance < pageCount) candidates.push(current + distance);
         if (current - distance >= 0) candidates.push(current - distance);
     }
-    return [...new Set(candidates)].slice(0, PDF_READER_MAX_RESIDENT_PAGES);
+    return [...new Set(candidates)].slice(0, limit);
 }
 
 /** 画布像素限制在源文与译文的合计预算中；预算内固定按 2 倍像素比渲染，CSS 缩放与文本层不受影响。 */
@@ -350,7 +364,12 @@ export class PdfReaderScheduler {
         private readonly onChange: (pageNumber: number, state?: PdfReaderPageState) => void,
     ) {}
 
-    update(priorityIndexes: readonly number[], settings: (index: number) => PdfReaderSettings, pages = this.pages): void {
+    update(
+        priorityIndexes: readonly number[],
+        settings: (index: number) => PdfReaderSettings,
+        pages = this.pages,
+        maxResident = PDF_READER_MAX_RESIDENT_PAGES,
+    ): void {
         if (this.disposed) return;
         // 同一源文件的 OCR 检查点只更新页面模型；相同页的底图不因段落编号变化重绘。
         for (const [index, entry] of this.entries) {
@@ -358,7 +377,8 @@ export class PdfReaderScheduler {
             if (!next || previous.pageNumber !== next.pageNumber || previous.width !== next.width || previous.height !== next.height) this.evict(index, entry);
         }
         this.pages = pages;
-        this.wanted = new Map([...new Set(priorityIndexes)].filter(index => this.pages[index]).slice(0, PDF_READER_MAX_RESIDENT_PAGES).map(index => [index, settings(index)]));
+        const limit = clampResidentLimit(maxResident);
+        this.wanted = new Map([...new Set(priorityIndexes)].filter(index => this.pages[index]).slice(0, limit).map(index => [index, settings(index)]));
         // 第一遍先淘汰离窗或键已失效的条目以释放像素预算，再对留存页执行模式适配。
         for (const [index, entry] of this.entries) {
             const wanted = this.wanted.get(index);
@@ -435,7 +455,8 @@ export class PdfReaderScheduler {
 
     private availablePixels(): number {
         // 待替换的旧画布也计入预算。异步绘制先预留额度，释放或提交后再处理排队的页。
-        let available = PDF_READER_MAX_PAGE_PIXELS * PDF_READER_MAX_RESIDENT_PAGES - this.reservedPixels;
+        const totalPool = Math.min(PDF_READER_MAX_TOTAL_PIXELS, PDF_READER_MAX_PAGE_PIXELS * Math.max(PDF_READER_MAX_RESIDENT_PAGES, this.wanted.size));
+        let available = totalPool - this.reservedPixels;
         for (const entry of this.entries.values()) {
             if (entry.state.status !== 'ready') continue;
             const {sourceCanvas, translatedCanvas, regions} = entry.state.output;
@@ -446,6 +467,25 @@ export class PdfReaderScheduler {
         return Math.min(PDF_READER_MAX_PAGE_PIXELS, available);
     }
 
+    /** 仅译文模式下优先回收不再展示的原页画布与文字层，在不破坏快速双语往返复用的前提下释放像素预算。 */
+    private releaseDormantSourceResources(): boolean {
+        let released = false;
+        for (const entry of this.entries.values()) {
+            if (entry.mode !== 'translated' || entry.state.status !== 'ready') continue;
+            const output = entry.state.output;
+            if (!output.translatedCanvas || (!output.sourceCanvas && !output.sourceText)) continue;
+            if (output.sourceCanvas && output.sourceCanvas !== output.translatedCanvas) {
+                releaseCanvas(output.sourceCanvas);
+            }
+            output.sourceCanvas = undefined;
+            output.sourceText?.dispose();
+            output.sourceText = undefined;
+            entry.failedScale = undefined;
+            released = true;
+        }
+        return released;
+    }
+
     private minPixelsFor(settings: PdfReaderSettings): number {
         return settings.presentation === 'readable' ? (settings.regionEntries?.length ?? 0) + 1 : settings.mode === 'bilingual' ? 2 : 1;
     }
@@ -453,6 +493,10 @@ export class PdfReaderScheduler {
     private reclaimForUnrendered(neededIndex: number, minBudget: number, evicted: Set<number>): number {
         let budget = this.availablePixels();
         if (budget >= PDF_READER_MAX_PAGE_PIXELS) return budget;
+        if (this.releaseDormantSourceResources()) {
+            budget = this.availablePixels();
+            if (budget >= PDF_READER_MAX_PAGE_PIXELS) return budget;
+        }
         // 像素不足时先中止低优先级的在途清晰度补绘。
         for (const entry of this.entries.values()) {
             if (entry.state.status === 'ready' && entry.controller) {
@@ -493,7 +537,10 @@ export class PdfReaderScheduler {
             const entry = this.entries.get(index);
             if (!entry || entry.controller || entry.state.status !== 'ready' || !settings.refine || entry.failedScale === settings.scale) continue;
             const page = this.pages[index];
-            const budget = this.availablePixels();
+            let budget = this.availablePixels();
+            if (settings.mode === 'translated' && budget < PDF_READER_MAX_PAGE_PIXELS && this.releaseDormantSourceResources()) {
+                budget = this.availablePixels();
+            }
             const previous = entry.state.output;
             const canvas = previous.sourceCanvas ?? previous.translatedCanvas;
             const canvasCount = settings.mode === 'bilingual' ? 2 : 1;

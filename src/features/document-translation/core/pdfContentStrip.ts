@@ -1,12 +1,13 @@
 /**
  * @file src/features/document-translation/core/pdfContentStrip.ts
- * 文件职责：在纯字节层面解析 PDF 页面内容流，按目标区域精确剔除待替换或裁切区外的文本绘制算子，并从图形状态提取原文前景色。
- * 主要内容：实现符合 PDF 内容流语法的词法扫描、图形状态栈（q/Q/cm/颜色/文字状态）与文字矩阵推演；支持 Tj、TJ、'、" 算子的字节级原地替换与 TJ 逐项留白，按需递归处理与目标区域相交的 Form XObject，遇到内联图像或无法安全改写的内容流时显式返回失败供上层回退。
- * 模块边界：无浏览器、DOM、Canvas 或 pdf-lib 对象依赖的纯算法模块；字体字宽表和 Form XObject 解析由服务层注入。
+ * 文件职责：在纯字节层面解析 PDF 页面内容流，按目标区域精确剔除待替换或裁切区外的文本绘制算子，从图形状态提取可靠原文前景色，并扫描存活内容流实际引用的资源名称。
+ * 主要内容：实现符合 PDF 内容流语法的词法扫描（支持无压缩及 ASCIIHex/ASCII85 内联图像确定性跳过与字面字符串换行归一）、图形状态栈（q/Q/cm/Tr/cs/颜色/文字状态）与文字矩阵推演；支持 Tj、TJ、'、" 的防粘连原地替换、跨区字符串字符级拆分、3 Tr 不可见 OCR 层剔除不误标视觉擦除、4..7 Tr 裁切文字安全回退，以及资源引用收集。
+ * 模块边界：无浏览器、DOM、Canvas 或 pdf-lib 对象依赖的纯算法模块；字体字宽表、色彩空间类型和 Form XObject 解析由服务层注入。
  */
 
 export type PdfMat6 = readonly [number, number, number, number, number, number];
 export type PdfRgbColor = readonly [number, number, number];
+export type PdfColorSpaceKind = 'gray' | 'rgb' | 'cmyk' | 'other';
 
 export interface PdfStripRect {
     x: number;
@@ -19,6 +20,8 @@ export interface PdfStripRect {
 export interface PdfContentFontMetrics {
     twoByte: boolean;
     defaultWidth: number;
+    /** 字体宽度单位缩放因子；标准字体为 1/1000，Type 3 字体使用 FontMatrix[0] 绝对值。 */
+    unitScale?: number;
     widths?: ReadonlyMap<number, number>;
 }
 
@@ -27,6 +30,7 @@ export interface PdfContentFormInfo {
     matrix: PdfMat6;
     bbox?: readonly [number, number, number, number];
     fontMetrics: ReadonlyMap<string, PdfContentFontMetrics>;
+    colorSpaceKinds?: ReadonlyMap<string, PdfColorSpaceKind>;
     resolveForm?: (name: string) => PdfContentFormInfo | null;
 }
 
@@ -41,7 +45,9 @@ export interface StripPdfContentOptions {
     preservedRects?: readonly PdfStripRect[];
     toPageMatrix: PdfMat6;
     fontMetrics: ReadonlyMap<string, PdfContentFontMetrics>;
+    colorSpaceKinds?: ReadonlyMap<string, PdfColorSpaceKind>;
     resolveForm?: (name: string) => PdfContentFormInfo | null;
+    pretokenizedStatements?: readonly PdfContentStatement[];
     maxDepth?: number;
 }
 
@@ -54,6 +60,16 @@ export interface StripPdfContentResult {
     modifiedForms: ReadonlyMap<string, PdfStrippedFormPatch>;
 }
 
+export interface PdfContentResourceRefs {
+    fonts: Set<string>;
+    xObjects: Set<string>;
+    extGStates: Set<string>;
+    colorSpaces: Set<string>;
+    patterns: Set<string>;
+    shadings: Set<string>;
+    properties: Set<string>;
+}
+
 type StringToken = {kind: 'string' | 'hex'; start: number; end: number; text: string};
 
 type Token =
@@ -63,7 +79,7 @@ type Token =
     | {kind: 'array'; start: number; end: number; items: Token[]}
     | {kind: 'dict'; start: number; end: number};
 
-interface Statement {
+export interface PdfContentStatement {
     op: string;
     operands: Token[];
     start: number;
@@ -72,7 +88,10 @@ interface Statement {
 
 interface GraphicsState {
     ctm: PdfMat6;
+    fillColorSpace: PdfColorSpaceKind;
     fillColor: PdfRgbColor;
+    fillColorReliable: boolean;
+    textRenderingMode: number;
     fontName: string;
     fontSize: number;
     leading: number;
@@ -86,6 +105,13 @@ const IDENTITY: PdfMat6 = [1, 0, 0, 1, 0, 0];
 const DEFAULT_FONT: PdfContentFontMetrics = {twoByte: false, defaultWidth: 500};
 const REPOSITION_OPS = new Set(['Tm', 'Td', 'TD', 'T*', 'ET']);
 const TEXT_SHOW_OPS = new Set(['Tj', 'TJ', "'", '"']);
+const DEVICE_COLOR_SPACES: Readonly<Record<string, PdfColorSpaceKind>> = {
+    DeviceGray: 'gray',
+    CalGray: 'gray',
+    DeviceRGB: 'rgb',
+    CalRGB: 'rgb',
+    DeviceCMYK: 'cmyk',
+};
 
 export function multiplyPdfMatrix(a: PdfMat6, b: PdfMat6): PdfMat6 {
     return [
@@ -122,7 +148,22 @@ function cmykToRgb(c: number, m: number, y: number, k: number): PdfRgbColor {
     return [(1 - cc) * (1 - kk), (1 - mm) * (1 - kk), (1 - yy) * (1 - kk)];
 }
 
-function tokenizeContentStream(bytes: Uint8Array): Statement[] | null {
+function isEiBoundary(bytes: Uint8Array, position: number): boolean {
+    if (position + 2 > bytes.length || bytes[position] !== 0x45 || bytes[position + 1] !== 0x49) return false;
+    const after = position + 2;
+    return after === bytes.length || isWhitespace(bytes[after]) || isDelimiter(bytes[after]);
+}
+
+function inlineImageColorComponents(csToken: Token | undefined, imageMask: boolean): number | null {
+    if (imageMask) return 1;
+    if (!csToken || csToken.kind !== 'name') return null;
+    if (csToken.text === 'G' || csToken.text === 'DeviceGray') return 1;
+    if (csToken.text === 'RGB' || csToken.text === 'DeviceRGB') return 3;
+    if (csToken.text === 'CMYK' || csToken.text === 'DeviceCMYK') return 4;
+    return null;
+}
+
+export function tokenizePdfContentStream(bytes: Uint8Array): PdfContentStatement[] | null {
     const length = bytes.length;
     let position = 0;
 
@@ -199,7 +240,68 @@ function tokenizeContentStream(bytes: Uint8Array): Statement[] | null {
         return {kind: 'op', start, end: position, text};
     };
 
-    const statements: Statement[] = [];
+    /** 仅对长度确定（无压缩）或含明确 EOD 标记（ASCIIHex/ASCII85）的内联图像执行跳过，其余回退以防误切。 */
+    const skipDeterministicInlineImage = (): boolean => {
+        const entries = new Map<string, Token>();
+        while (true) {
+            skipIgnored();
+            if (position >= length) return false;
+            const key = readToken();
+            if (!key) return false;
+            if (key.kind === 'op' && key.text === 'ID') break;
+            if (key.kind !== 'name') return false;
+            skipIgnored();
+            if (position >= length) return false;
+            const value = readToken();
+            if (!value) return false;
+            entries.set(key.text, value);
+        }
+        if (position >= length || !isWhitespace(bytes[position])) return false;
+        if (bytes[position] === 0x0d && bytes[position + 1] === 0x0a) position += 2;
+        else position += 1;
+
+        const filterToken = entries.get('F') ?? entries.get('Filter');
+        const filterName = filterToken?.kind === 'name'
+            ? filterToken.text
+            : filterToken?.kind === 'array' && filterToken.items.length === 1 && filterToken.items[0].kind === 'name'
+                ? filterToken.items[0].text
+                : filterToken ? '__unsupported__' : undefined;
+
+        if (filterName === 'AHx' || filterName === 'ASCIIHexDecode') {
+            while (position < length && bytes[position] !== 0x3e) position += 1;
+            if (position >= length) return false;
+            position += 1;
+        } else if (filterName === 'A85' || filterName === 'ASCII85Decode') {
+            while (position + 1 < length && !(bytes[position] === 0x7e && bytes[position + 1] === 0x3e)) position += 1;
+            if (position + 1 >= length) return false;
+            position += 2;
+        } else if (!filterName) {
+            const widthToken = entries.get('W') ?? entries.get('Width');
+            const heightToken = entries.get('H') ?? entries.get('Height');
+            if (widthToken?.kind !== 'number' || heightToken?.kind !== 'number') return false;
+            const width = widthToken.value, height = heightToken.value;
+            if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return false;
+            const maskToken = entries.get('IM') ?? entries.get('ImageMask');
+            const imageMask = maskToken?.kind === 'op' && maskToken.text === 'true';
+            const bpcToken = entries.get('BPC') ?? entries.get('BitsPerComponent');
+            const bpc = bpcToken?.kind === 'number' ? bpcToken.value : (imageMask ? 1 : 8);
+            if (![1, 2, 4, 8, 16].includes(bpc)) return false;
+            const components = inlineImageColorComponents(entries.get('CS') ?? entries.get('ColorSpace'), imageMask);
+            if (!components) return false;
+            const dataBytes = Math.ceil((width * components * bpc) / 8) * height;
+            if (position + dataBytes > length) return false;
+            position += dataBytes;
+        } else {
+            return false;
+        }
+
+        while (position < length && isWhitespace(bytes[position])) position += 1;
+        if (!isEiBoundary(bytes, position)) return false;
+        position += 2;
+        return true;
+    };
+
+    const statements: PdfContentStatement[] = [];
     let operands: Token[] = [];
     while (true) {
         skipIgnored();
@@ -207,8 +309,13 @@ function tokenizeContentStream(bytes: Uint8Array): Statement[] | null {
         const token = readToken();
         if (!token) return null;
         if (token.kind === 'op' && token.text !== 'true' && token.text !== 'false' && token.text !== 'null') {
-            // 内联图像二进制段可能含任意 EI 字节序列，遇到时放弃原地改写，交由上层安全回退。
-            if (token.text === 'BI') return null;
+            if (token.text === 'BI') {
+                const start = operands.length ? operands[0].start : token.start;
+                operands = [];
+                if (!skipDeterministicInlineImage()) return null;
+                statements.push({op: 'BI', operands: [], start, end: position});
+                continue;
+            }
             statements.push({
                 op: token.text,
                 operands,
@@ -223,10 +330,82 @@ function tokenizeContentStream(bytes: Uint8Array): Statement[] | null {
     return statements;
 }
 
+/** 扫描已解析内容流语句中实际引用的 PDF 资源名称；仅当字体确实被文字绘制或子表单调用使用时才标记为存活。 */
+export function collectPdfContentResourceRefs(statements: readonly PdfContentStatement[]): PdfContentResourceRefs {
+    const refs: PdfContentResourceRefs = {
+        fonts: new Set(),
+        xObjects: new Set(),
+        extGStates: new Set(),
+        colorSpaces: new Set(),
+        patterns: new Set(),
+        shadings: new Set(),
+        properties: new Set(),
+    };
+    const fontStack: string[] = [];
+    let currentFont = '';
+    for (const {op, operands} of statements) {
+        if (op === 'q') {
+            fontStack.push(currentFont);
+        } else if (op === 'Q') {
+            currentFont = fontStack.pop() ?? '';
+        } else if (op === 'Tf') {
+            const first = operands[0];
+            if (first?.kind === 'name') currentFont = first.text;
+        } else if (TEXT_SHOW_OPS.has(op)) {
+            if (currentFont) refs.fonts.add(currentFont);
+        } else if (op === 'Do') {
+            const first = operands[0];
+            if (first?.kind === 'name') refs.xObjects.add(first.text);
+            // 子 Form XObject 可能继承当前图形状态中的字体。
+            if (currentFont) refs.fonts.add(currentFont);
+        } else if (op === 'gs') {
+            const first = operands[0];
+            if (first?.kind === 'name') refs.extGStates.add(first.text);
+        } else if (op === 'cs' || op === 'CS') {
+            const first = operands[0];
+            if (first?.kind === 'name' && !(first.text in DEVICE_COLOR_SPACES) && first.text !== 'Pattern') {
+                refs.colorSpaces.add(first.text);
+            }
+        } else if (op === 'scn' || op === 'SCN') {
+            const last = operands.at(-1);
+            if (last?.kind === 'name') refs.patterns.add(last.text);
+        } else if (op === 'sh') {
+            const first = operands[0];
+            if (first?.kind === 'name') refs.shadings.add(first.text);
+        } else if (op === 'BDC' || op === 'DP') {
+            const second = operands[1];
+            if (second?.kind === 'name') refs.properties.add(second.text);
+        }
+    }
+    return refs;
+}
+
+/** 移除内容流中已无任何存活文字绘制算子引用的死 Tf 语句，避免裁剪资源后产生悬空字体引用告警。 */
+export function stripUnusedFontOperators(
+    contentBytes: Uint8Array,
+    statements: readonly PdfContentStatement[],
+    liveFonts: ReadonlySet<string>,
+): Uint8Array {
+    const edits: Array<{start: number; end: number; replacement: string}> = [];
+    for (const statement of statements) {
+        if (statement.op !== 'Tf') continue;
+        const nameToken = statement.operands[0];
+        if (nameToken?.kind === 'name' && !liveFonts.has(nameToken.text)) {
+            edits.push({start: statement.start, end: statement.end, replacement: ''});
+        }
+    }
+    return applyByteEdits(contentBytes, edits);
+}
+
 function decodePdfLiteralString(text: string): Uint8Array {
     const out: number[] = [];
     for (let index = 0; index < text.length; index += 1) {
         const code = text.charCodeAt(index);
+        if (code === 0x0d) {
+            if (text.charCodeAt(index + 1) === 0x0a) index += 1;
+            out.push(0x0a);
+            continue;
+        }
         if (code !== 0x5c) {out.push(code & 0xff); continue;}
         index += 1;
         const next = text.charCodeAt(index);
@@ -268,6 +447,26 @@ function decodeStringToken(token: StringToken): Uint8Array {
     return token.kind === 'string' ? decodePdfLiteralString(token.text) : decodePdfHexString(token.text);
 }
 
+function encodePdfHexBytes(bytes: readonly number[]): string {
+    let hex = '<';
+    for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
+    return `${hex}>`;
+}
+
+function measureCodeAdvance(
+    code: number,
+    metrics: PdfContentFontMetrics,
+    state: GraphicsState,
+): {dx: number; tjOffset: number} {
+    const unitScale = metrics.unitScale ?? 0.001;
+    const rawWidth = metrics.widths?.get(code) ?? metrics.defaultWidth;
+    const widthThousand = rawWidth * (unitScale * 1000);
+    const spaceAdvance = state.charSpace + (!metrics.twoByte && code === 0x20 ? state.wordSpace : 0);
+    const dx = ((widthThousand / 1000) * state.fontSize + spaceAdvance) * state.hScale;
+    const tjOffset = state.fontSize !== 0 ? -(widthThousand + (spaceAdvance * 1000) / state.fontSize) : 0;
+    return {dx, tjOffset};
+}
+
 function measureStringAdvance(
     raw: Uint8Array,
     metrics: PdfContentFontMetrics,
@@ -275,18 +474,19 @@ function measureStringAdvance(
 ): {dx: number; tjOffset: number} {
     const fontSize = state.fontSize;
     const hScale = state.hScale;
+    const scaleFactor = (metrics.unitScale ?? 0.001) * 1000;
     let totalWidthThousand = 0;
     let totalSpaceAdvance = 0;
     if (metrics.twoByte) {
         for (let index = 0; index + 1 < raw.length; index += 2) {
             const code = (raw[index] << 8) | raw[index + 1];
-            totalWidthThousand += metrics.widths?.get(code) ?? metrics.defaultWidth;
+            totalWidthThousand += (metrics.widths?.get(code) ?? metrics.defaultWidth) * scaleFactor;
             totalSpaceAdvance += state.charSpace;
         }
     } else {
         for (let index = 0; index < raw.length; index += 1) {
             const code = raw[index];
-            totalWidthThousand += metrics.widths?.get(code) ?? metrics.defaultWidth;
+            totalWidthThousand += (metrics.widths?.get(code) ?? metrics.defaultWidth) * scaleFactor;
             totalSpaceAdvance += state.charSpace + (code === 0x20 ? state.wordSpace : 0);
         }
     }
@@ -324,10 +524,24 @@ function transformBBox(matrix: PdfMat6, bbox: readonly [number, number, number, 
     return {minX, minY, maxX, maxY};
 }
 
+function isTokenChar(byte: number): boolean {
+    return !isWhitespace(byte) && !isDelimiter(byte);
+}
+
+/** 边界安全拼接替换片段，避免紧凑内容流（如 [(Keep)50(Erase)-20]TJ 或 Tm(Erase)'）在原地替换后发生词法粘连。 */
 function applyByteEdits(source: Uint8Array, edits: readonly {start: number; end: number; replacement: string}[]): Uint8Array {
     if (!edits.length) return source;
     const encoder = new TextEncoder();
-    const encoded = edits.map(edit => ({...edit, bytes: encoder.encode(edit.replacement)}));
+    const encoded = edits.map(edit => {
+        const prevByte = edit.start > 0 ? source[edit.start - 1] : 0x20;
+        const nextByte = edit.end < source.length ? source[edit.end] : 0x20;
+        let text = edit.replacement;
+        if (text) {
+            if (isTokenChar(prevByte) && isTokenChar(text.charCodeAt(0))) text = ` ${text}`;
+            if (isTokenChar(nextByte) && isTokenChar(text.charCodeAt(text.length - 1))) text = `${text} `;
+        }
+        return {...edit, bytes: encoder.encode(text)};
+    });
     let total = source.length;
     for (const edit of encoded) total += edit.bytes.length - (edit.end - edit.start);
     const result = new Uint8Array(Math.max(0, total));
@@ -345,7 +559,7 @@ function applyByteEdits(source: Uint8Array, edits: readonly {start: number; end:
     return result;
 }
 
-function needsAdvancePreservation(statements: readonly Statement[], currentIndex: number): boolean {
+function needsAdvancePreservation(statements: readonly PdfContentStatement[], currentIndex: number): boolean {
     for (let next = currentIndex + 1; next < statements.length; next += 1) {
         const op = statements[next].op;
         if (REPOSITION_OPS.has(op)) return false;
@@ -385,7 +599,7 @@ export function stripPdfContentText(
     });
     const maxDepth = options.maxDepth ?? 8;
     if (depth > maxDepth) return empty(false);
-    const statements = tokenizeContentStream(contentBytes);
+    const statements = options.pretokenizedStatements ?? tokenizePdfContentStream(contentBytes);
     if (!statements) return empty(false);
 
     const preservedRects = options.preservedRects ?? [];
@@ -410,7 +624,10 @@ export function stripPdfContentText(
     const stack: GraphicsState[] = [];
     let state: GraphicsState = {
         ctm: IDENTITY,
+        fillColorSpace: 'gray',
         fillColor: [0, 0, 0],
+        fillColorReliable: true,
+        textRenderingMode: 0,
         fontName: '',
         fontSize: 0,
         leading: 0,
@@ -424,7 +641,26 @@ export function stripPdfContentText(
     let strippedCount = 0;
     const edits: Array<{start: number; end: number; replacement: string}> = [];
 
-    const classifyStringAtCurrentTm = (token: StringToken) => {
+    const recordStrip = (blockIndex?: number) => {
+        strippedCount += 1;
+        // 3 Tr（不可见 OCR 文字层）需清除幽灵文字，但不能标记视觉原文已被擦除，保证扫描页仍执行底色遮罩与取色。
+        if (state.textRenderingMode === 3) return;
+        if (blockIndex !== undefined) {
+            strippedBlockIndexes.add(blockIndex);
+            if (state.fillColorReliable && !blockColors.has(blockIndex)) {
+                blockColors.set(blockIndex, state.fillColor);
+            }
+        }
+    };
+
+    const classifyStringAtCurrentTm = (token: StringToken): {
+        dx: number;
+        tjOffset: number;
+        kind: 'keep' | 'strip' | 'split' | 'abort';
+        blockIndex?: number;
+        splitParts?: string[];
+        splitBlockIndexes?: number[];
+    } => {
         const metrics = options.fontMetrics.get(state.fontName) ?? DEFAULT_FONT;
         const raw = decodeStringToken(token);
         const {dx, tjOffset} = measureStringAdvance(raw, metrics, state);
@@ -436,18 +672,71 @@ export function stripPdfContentText(
         const ey = sy + combined[1] * dx;
         const mx = (sx + ex) / 2;
         const my = (sy + ey) / 2;
-        const match = matchTextSpan(mx, my);
+        const startMatch = matchTextSpan(sx, sy);
+        const endMatch = matchTextSpan(ex, ey);
+        const midMatch = matchTextSpan(mx, my);
         // 推进文字矩阵，使同一 TJ 或相邻 Tj 的后续字形起点精确对齐。
         tm = multiplyPdfMatrix(tm, [1, 0, 0, 1, dx, 0]);
-        return {dx, tjOffset, match};
-    };
 
-    const recordStrip = (blockIndex?: number) => {
-        strippedCount += 1;
-        if (blockIndex !== undefined) {
-            strippedBlockIndexes.add(blockIndex);
-            if (!blockColors.has(blockIndex)) blockColors.set(blockIndex, state.fillColor);
+        const step = metrics.twoByte ? 2 : 1;
+        const codeCount = Math.floor(raw.length / step);
+        if (codeCount >= 2 && (startMatch.strip !== endMatch.strip || startMatch.strip !== midMatch.strip)) {
+            // 跨界长串按字形逐个判定，避免同一行中半段正文半段公式被整体误删或漏删。
+            const splitParts: string[] = [];
+            const splitBlockIndexes: number[] = [];
+            let keptBytes: number[] = [];
+            let pendingOffset = 0;
+            let cursorDx = 0;
+            let anyStripped = false;
+            let anyKept = false;
+            const flushKept = () => {
+                if (keptBytes.length) {
+                    splitParts.push(encodePdfHexBytes(keptBytes));
+                    keptBytes = [];
+                }
+            };
+            const flushOffset = () => {
+                if (pendingOffset !== 0) {
+                    splitParts.push(formatNumber(pendingOffset));
+                    pendingOffset = 0;
+                }
+            };
+            for (let index = 0; index + step <= raw.length; index += step) {
+                const code = step === 2 ? (raw[index] << 8) | raw[index + 1] : raw[index];
+                const charAdvance = measureCodeAdvance(code, metrics, state);
+                const cx = sx + combined[0] * (cursorDx + charAdvance.dx / 2);
+                const cy = sy + combined[1] * (cursorDx + charAdvance.dx / 2);
+                const charMatch = matchTextSpan(cx, cy);
+                cursorDx += charAdvance.dx;
+                if (charMatch.strip) {
+                    if (state.textRenderingMode >= 4) return {dx, tjOffset, kind: 'abort'};
+                    anyStripped = true;
+                    flushKept();
+                    pendingOffset += charAdvance.tjOffset;
+                    if (charMatch.blockIndex !== undefined) splitBlockIndexes.push(charMatch.blockIndex);
+                } else {
+                    anyKept = true;
+                    flushOffset();
+                    if (step === 2) keptBytes.push(raw[index], raw[index + 1]);
+                    else keptBytes.push(raw[index]);
+                }
+            }
+            flushKept();
+            flushOffset();
+            if (anyStripped && anyKept) {
+                return {dx, tjOffset, kind: 'split', splitParts, splitBlockIndexes};
+            }
+            if (anyStripped) {
+                return {dx, tjOffset, kind: 'strip', blockIndex: splitBlockIndexes[0] ?? midMatch.blockIndex};
+            }
+            return {dx, tjOffset, kind: 'keep'};
         }
+
+        if (midMatch.strip) {
+            if (state.textRenderingMode >= 4) return {dx, tjOffset, kind: 'abort'};
+            return {dx, tjOffset, kind: 'strip', blockIndex: midMatch.blockIndex};
+        }
+        return {dx, tjOffset, kind: 'keep'};
     };
 
     for (let index = 0; index < statements.length; index += 1) {
@@ -463,18 +752,57 @@ export function stripPdfContentText(
             if (nums) state.ctm = multiplyPdfMatrix(state.ctm, nums as unknown as PdfMat6);
         } else if (op === 'g') {
             const nums = numberOperands(operands, 1);
-            if (nums) {const v = clamp01(nums[0]); state.fillColor = [v, v, v];}
+            if (nums) {
+                const v = clamp01(nums[0]);
+                state.fillColorSpace = 'gray';
+                state.fillColor = [v, v, v];
+                state.fillColorReliable = true;
+            }
         } else if (op === 'rg') {
             const nums = numberOperands(operands, 3);
-            if (nums) state.fillColor = [clamp01(nums[0]), clamp01(nums[1]), clamp01(nums[2])];
+            if (nums) {
+                state.fillColorSpace = 'rgb';
+                state.fillColor = [clamp01(nums[0]), clamp01(nums[1]), clamp01(nums[2])];
+                state.fillColorReliable = true;
+            }
         } else if (op === 'k') {
             const nums = numberOperands(operands, 4);
-            if (nums) state.fillColor = cmykToRgb(nums[0], nums[1], nums[2], nums[3]);
+            if (nums) {
+                state.fillColorSpace = 'cmyk';
+                state.fillColor = cmykToRgb(nums[0], nums[1], nums[2], nums[3]);
+                state.fillColorReliable = true;
+            }
+        } else if (op === 'cs') {
+            const nameToken = operands[0];
+            if (nameToken?.kind === 'name') {
+                state.fillColorSpace = DEVICE_COLOR_SPACES[nameToken.text]
+                    ?? options.colorSpaceKinds?.get(nameToken.text)
+                    ?? 'other';
+                state.fillColorReliable = state.fillColorSpace !== 'other';
+            }
         } else if (op === 'sc' || op === 'scn') {
-            const nums = operands.filter((token): token is Extract<Token, {kind: 'number'}> => token.kind === 'number').map(token => token.value);
-            if (nums.length === 1) {const v = clamp01(nums[0]); state.fillColor = [v, v, v];}
-            else if (nums.length === 3) state.fillColor = [clamp01(nums[0]), clamp01(nums[1]), clamp01(nums[2])];
-            else if (nums.length === 4) state.fillColor = cmykToRgb(nums[0], nums[1], nums[2], nums[3]);
+            const hasPatternName = operands.at(-1)?.kind === 'name';
+            if (hasPatternName || state.fillColorSpace === 'other') {
+                state.fillColorReliable = false;
+            } else {
+                const nums = operands.filter((token): token is Extract<Token, {kind: 'number'}> => token.kind === 'number').map(token => token.value);
+                if (nums.length === 1) {
+                    const v = clamp01(nums[0]);
+                    state.fillColor = [v, v, v];
+                    state.fillColorReliable = true;
+                } else if (nums.length === 3) {
+                    state.fillColor = [clamp01(nums[0]), clamp01(nums[1]), clamp01(nums[2])];
+                    state.fillColorReliable = true;
+                } else if (nums.length === 4) {
+                    state.fillColor = cmykToRgb(nums[0], nums[1], nums[2], nums[3]);
+                    state.fillColorReliable = true;
+                } else {
+                    state.fillColorReliable = false;
+                }
+            }
+        } else if (op === 'Tr') {
+            const nums = numberOperands(operands, 1);
+            if (nums) state.textRenderingMode = nums[0];
         } else if (op === 'BT') {
             tm = IDENTITY;
             tlm = IDENTITY;
@@ -518,16 +846,25 @@ export function stripPdfContentText(
                 tm = tlm;
             }
             if (stringToken && (stringToken.kind === 'string' || stringToken.kind === 'hex')) {
-                const {tjOffset, match} = classifyStringAtCurrentTm(stringToken);
-                if (match.strip) {
-                    recordStrip(match.blockIndex);
+                const classified = classifyStringAtCurrentTm(stringToken);
+                if (classified.kind === 'abort') return empty(false);
+                if (classified.kind === 'strip') {
+                    recordStrip(classified.blockIndex);
                     const prefix = op === '"'
                         ? `${formatNumber(state.wordSpace)} Tw ${formatNumber(state.charSpace)} Tc T*`
                         : op === "'" ? 'T*' : '';
-                    const advance = tjOffset !== 0 && needsAdvancePreservation(statements, index)
-                        ? `[${formatNumber(tjOffset)}] TJ` : '';
+                    const advance = classified.tjOffset !== 0 && needsAdvancePreservation(statements, index)
+                        ? `[${formatNumber(classified.tjOffset)}] TJ` : '';
                     const replacement = [prefix, advance].filter(Boolean).join(' ');
-                    edits.push({start: statement.start, end: statement.end, replacement: replacement ? ` ${replacement} ` : ' '});
+                    edits.push({start: statement.start, end: statement.end, replacement});
+                } else if (classified.kind === 'split') {
+                    for (const idx of classified.splitBlockIndexes!) recordStrip(idx);
+                    if (!classified.splitBlockIndexes!.length) recordStrip(undefined);
+                    const prefix = op === '"'
+                        ? `${formatNumber(state.wordSpace)} Tw ${formatNumber(state.charSpace)} Tc T*`
+                        : op === "'" ? 'T*' : '';
+                    const replacement = [prefix, `[${classified.splitParts!.join(' ')}] TJ`].filter(Boolean).join(' ');
+                    edits.push({start: statement.start, end: statement.end, replacement});
                 }
             }
         } else if (op === 'TJ') {
@@ -537,6 +874,7 @@ export function stripPdfContentText(
                 const itemEdits: Array<{start: number; end: number; replacement: string}> = [];
                 let stringCount = 0;
                 let strippedInArray = 0;
+                let partialInArray = 0;
                 let totalTjOffset = 0;
                 for (const item of items) {
                     if (item.kind === 'number') {
@@ -545,19 +883,25 @@ export function stripPdfContentText(
                         totalTjOffset += item.value;
                     } else if (item.kind === 'string' || item.kind === 'hex') {
                         stringCount += 1;
-                        const {tjOffset, match} = classifyStringAtCurrentTm(item);
-                        totalTjOffset += tjOffset;
-                        if (match.strip) {
+                        const classified = classifyStringAtCurrentTm(item);
+                        if (classified.kind === 'abort') return empty(false);
+                        totalTjOffset += classified.tjOffset;
+                        if (classified.kind === 'strip') {
                             strippedInArray += 1;
-                            recordStrip(match.blockIndex);
-                            itemEdits.push({start: item.start, end: item.end, replacement: ` ${formatNumber(tjOffset)} `});
+                            recordStrip(classified.blockIndex);
+                            itemEdits.push({start: item.start, end: item.end, replacement: formatNumber(classified.tjOffset)});
+                        } else if (classified.kind === 'split') {
+                            partialInArray += 1;
+                            for (const idx of classified.splitBlockIndexes!) recordStrip(idx);
+                            if (!classified.splitBlockIndexes!.length) recordStrip(undefined);
+                            itemEdits.push({start: item.start, end: item.end, replacement: classified.splitParts!.join(' ')});
                         }
                     }
                 }
-                if (strippedInArray > 0) {
-                    if (strippedInArray === stringCount) {
+                if (strippedInArray > 0 || partialInArray > 0) {
+                    if (strippedInArray === stringCount && partialInArray === 0) {
                         const replacement = totalTjOffset !== 0 && needsAdvancePreservation(statements, index)
-                            ? ` [${formatNumber(totalTjOffset)}] TJ ` : ' ';
+                            ? `[${formatNumber(totalTjOffset)}] TJ` : '';
                         edits.push({start: statement.start, end: statement.end, replacement});
                     } else {
                         edits.push(...itemEdits);
@@ -579,7 +923,9 @@ export function stripPdfContentText(
                             ...options,
                             toPageMatrix: formToPage,
                             fontMetrics: form.fontMetrics,
+                            colorSpaceKinds: form.colorSpaceKinds,
                             resolveForm: form.resolveForm,
+                            pretokenizedStatements: undefined,
                         }, depth + 1, visitedForms);
                         visitedForms.delete(nameToken.text);
                         if (!nested.ok) return empty(false);

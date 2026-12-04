@@ -550,3 +550,96 @@ it('routes annotation actions only for owned source or reflow ranges and preserv
     const translation=root.ownerDocument.createElement('p');translation.className='pdf-translation-text';translation.textContent='Translated quote';root.append(translation);
     expect(adapter.canMarkSelection?.(range(translation.firstChild!))).toBe(false);
 });
+
+describe('selection runtime mutation coalescing and style filtering', () => {
+    it('coalesces MutationObserver ticks via requestAnimationFrame, drops unrelated leaf style ticks, and cancels pending frame on dispose', async () => {
+        const {root, window} = dom('<div data-fluentread-pdf-text>Source text</div><div class="progress-bar"><i style="width: 10%"></i></div>');
+        const rafCallbacks: FrameRequestCallback[] = [];
+        const cancelAnimationFrame = vi.fn();
+        (window as unknown as Record<string, unknown>).requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {rafCallbacks.push(cb); return rafCallbacks.length;});
+        (window as unknown as Record<string, unknown>).cancelAnimationFrame = cancelAnimationFrame;
+        const ready = deferred<void>();
+        const mountOverlay = vi.fn((_options: Parameters<DocumentSelectionRuntimeDependencies['mountOverlay']>[0]) => Promise.resolve({dispose: vi.fn()}));
+        const runtime = mountDocumentSelectionTranslation({root}, {
+            ready: ready.promise,
+            enabled: () => true,
+            subscribe: () => () => {},
+            mountOverlay,
+            onError: vi.fn(),
+        });
+        cleanups.push(runtime.dispose);
+        ready.resolve();
+        await tick();
+        expect(mountOverlay).toHaveBeenCalledOnce();
+        const rafBefore = rafCallbacks.length;
+        // 非原文叶节点上的进度条 style 更新不应触发扫描调度
+        const bar = root.querySelector('.progress-bar i') as HTMLElement;
+        bar.setAttribute('style', 'width: 50%');
+        await tick();
+        expect(rafCallbacks.length).toBe(rafBefore);
+        // 连续多轮微任务中的相关变更在帧执行前合并进单次 RAF（命中 refreshQueued 早退）
+        const source = root.querySelector('[data-fluentread-pdf-text]') as HTMLElement;
+        source.setAttribute('style', 'opacity: 1');
+        await tick();
+        source.setAttribute('data-fluentread-pdf-document-id', 'doc-2');
+        await tick();
+        expect(rafCallbacks.length).toBe(rafBefore + 1);
+        // 执行合并后的 RAF 回调后清空待处理帧
+        rafCallbacks[rafCallbacks.length - 1](16);
+        // 再次触发调度并在帧执行前卸载，验证 cancelAnimationFrame 被调用
+        source.setAttribute('data-fluentread-pdf-document-id', 'doc-3');
+        await tick();
+        expect(rafCallbacks.length).toBe(rafBefore + 2);
+        runtime.dispose();
+        expect(cancelAnimationFrame).toHaveBeenCalledWith(rafCallbacks.length);
+        // 迟到的 RAF 回调在卸载后无副作用
+        rafCallbacks[rafCallbacks.length - 1](32);
+    });
+
+    it('falls back to later visible source when first source is hidden and wakes on active selection or hidden leaf style', async () => {
+        const {root, window} = dom('<div data-fluentread-pdf-text style="display:none">Hidden1</div><div data-fluentread-pdf-text style="display:none">Hidden2</div><div data-fluentread-pdf-text>Visible</div><span class="leaf"></span>');
+        const mountOverlay = vi.fn((_options: Parameters<DocumentSelectionRuntimeDependencies['mountOverlay']>[0]) => Promise.resolve({dispose: vi.fn()}));
+        (window as unknown as Record<string, unknown>).requestAnimationFrame = undefined;
+        const runtime = mountDocumentSelectionTranslation({root}, {
+            ready: Promise.resolve(),
+            enabled: () => true,
+            subscribe: () => () => {},
+            mountOverlay,
+            onError: vi.fn(),
+        });
+        cleanups.push(runtime.dispose);
+        await tick();
+        expect(mountOverlay).toHaveBeenCalledOnce();
+        // 叶子节点被设为 display:none、非 style 属性变化、以及存在活跃选区时均视为相关变更
+        const leaf = root.querySelector('.leaf') as HTMLElement;
+        leaf.setAttribute('style', 'display:none');
+        leaf.setAttribute('data-fluentread-pdf-document-id', 'x');
+        await tick();
+        const visible = root.querySelectorAll('[data-fluentread-pdf-text]')[2] as HTMLElement;
+        const selected = range(visible.firstChild!);
+        mountOverlay.mock.calls[0][0].onSelectionRangeChange(selected);
+        leaf.setAttribute('style', 'opacity:0.5');
+        await tick();
+    });
+
+    it('falls back to queueMicrotask coalescing when requestAnimationFrame is unavailable', async () => {
+        const {root, window} = dom('');
+        (window as unknown as Record<string, unknown>).requestAnimationFrame = undefined;
+        const mountOverlay = vi.fn((_options: Parameters<DocumentSelectionRuntimeDependencies['mountOverlay']>[0]) => Promise.resolve({dispose: vi.fn()}));
+        const runtime = mountDocumentSelectionTranslation({root}, {
+            ready: Promise.resolve(),
+            enabled: () => true,
+            subscribe: () => () => {},
+            mountOverlay,
+            onError: vi.fn(),
+        });
+        cleanups.push(runtime.dispose);
+        await tick();
+        expect(mountOverlay).not.toHaveBeenCalled();
+        const source = root.ownerDocument.createElement('div');
+        source.setAttribute('data-fluentread-pdf-text', '');
+        root.append(source);
+        await tick();
+        expect(mountOverlay).toHaveBeenCalledOnce();
+    });
+});

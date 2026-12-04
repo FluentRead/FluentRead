@@ -20,5 +20,18 @@
   "document.landing.workflowBilingual": "双语对照阅读",
   "document.landing.workflowProofread": "逐段人工校订",
   "document.landing.workflowExport": "保留版式导出",
-  "document.landing.samplesBadge": "3 份示例"
+  "document.landing.samplesBadge": "3 份示例",
+  "document.landing.translatedAt": "翻译于 {time}",
+  "document.landing.translatedWithServiceAt": "由 {service} 翻译于 {time}",
+  "document.landing.settingsChangedHint": "设置已更改。现有译文保留，按新设置翻译会从头开始。",
+  "document.landing.settingsChangedWithServiceHint": "上次由 {service} 翻译，当前设置已更改。现有译文保留，按新设置翻译会从头开始。",
+  "document.landing.readyTitle": "文档已就绪",
+  "document.landing.readyMultiCount": "共 {count} 份文档已就绪",
+  "document.landing.readyPagesSegments": "{pages} 页 · {segments} 个文本段落",
+  "document.landing.readySegments": "{segments} 个文本段落",
+  "document.landing.readyRestored": "已保留上次译文（{completed}/{total}）",
+  "document.landing.enterReader": "进入阅读",
+  "document.landing.enterReaderOnly": "仅进入阅读",
+  "document.landing.reselectFile": "重新选择",
+  "document.landing.moreSettings": "更多设置"
 }

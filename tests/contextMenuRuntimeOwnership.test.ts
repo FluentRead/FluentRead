@@ -6,11 +6,11 @@
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 const state = vi.hoisted(() => ({config: {} as Record<string, any>, listeners: [] as Array<() => void>,
-    ready: Promise.resolve(), language: vi.fn(), action: vi.fn(), feedback: vi.fn(), capabilities: {browser: 'chrome', imageTranslation: true, areaTranslation: true}}));
+    ready: Promise.resolve(), language: vi.fn(), action: vi.fn(), nativePdfClick: vi.fn(() => false), feedback: vi.fn(), capabilities: {browser: 'chrome', imageTranslation: true, areaTranslation: true}}));
 vi.mock('@/src/services/config/store', () => ({config: state.config, configReady: {then: (fn: () => void) => state.ready.then(fn)}, subscribeConfig: (fn: () => void) => {state.listeners.push(fn);return () => {};}}));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: state.capabilities}));
 vi.mock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: state.language}));
-vi.mock('@/src/app/background/contextMenuActions', () => ({runContextMenuAction: state.action}));
+vi.mock('@/src/app/background/contextMenuActions', () => ({handleNativePdfSelectionMenuClick: state.nativePdfClick, runContextMenuAction: state.action}));
 vi.mock('@/src/app/background/contextMenuFeedback', () => ({reportContextMenuFailure: state.feedback}));
 function deferred<T = unknown>() {let resolve!: (value: T) => void, reject!: (error: unknown) => void;const promise = new Promise<T>((yes, no) => {resolve = yes;reject = no;});return {promise, resolve, reject};}
 const neutral = {status: 'success', isTranslated: false, isSiteDisabled: false};
@@ -25,7 +25,7 @@ beforeEach(() => {
     vi.resetModules();vi.clearAllMocks();state.listeners.length = 0;state.ready = Promise.resolve();active = 9;
     for (const key of Reflect.ownKeys(state.config)) delete state.config[key as string];
     Object.assign(state.config, {on: true, uiLanguage: 'zh-CN', contextMenuEnabled: true, contextMenuEntries: {}, selectionTranslatorMode: 'bilingual', disableSelectionTranslator: false, disableImageTranslator: false, selectionAreaEnabled: true, imageTranslationContextMenuEnabled: true, disabledExtensionDomains: []});
-    state.language.mockResolvedValue(undefined);state.action.mockResolvedValue({handled: false});
+    state.language.mockResolvedValue(undefined);state.action.mockResolvedValue({handled: false});state.nativePdfClick.mockReturnValue(false);
     const event = () => ({addListener: vi.fn()});
     api = {contextMenus: {create: vi.fn().mockResolvedValue(undefined), removeAll: vi.fn().mockResolvedValue(undefined), update: vi.fn().mockResolvedValue(undefined), onClicked: event()},
         runtime: {getManifest: () => ({manifest_version: 3}), getURL: (path: string) => `chrome-extension://fixture${path}`},
@@ -108,6 +108,16 @@ describe('右键菜单原生写入的异步归属', () => {
         expect(state.action).toHaveBeenCalledTimes(2);
         expect(update).toHaveBeenCalledTimes(2);
         expect(state.feedback).not.toHaveBeenCalled();
+    });
+
+    it('原生 PDF 划词侧边栏在点击回调内同步接管时短路异步队列', async () => {
+        state.nativePdfClick.mockReturnValue(true);
+        await install();await settle();
+        const click = api.contextMenus.onClicked.addListener.mock.calls[0][0];
+        click({menuItemId: 'fluent-read:selection:translateSelection', selectionText: 'hello'}, {id: 9, url: 'https://arxiv.org/pdf/1706.03762.pdf'});
+        await settle();
+        expect(state.nativePdfClick).toHaveBeenCalledOnce();
+        expect(state.action).not.toHaveBeenCalled();
     });
 
     it('后台冷启动时到达的原生点击等待配置和菜单初始化后执行', async () => {

@@ -8,6 +8,7 @@ import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {relative, resolve, sep} from 'node:path';
 import ts from 'typescript';
 import {describe, expect, it} from 'vitest';
+import {referenceAiPlatformServices} from '@/src/core/config/catalog/services';
 import baselines from './agent-rule-baselines.json';
 
 const PROJECT_ROOT = resolve(__dirname, '../..');
@@ -244,5 +245,72 @@ describe('executable enforcement of former agent prose rules', () => {
 
         expect(ctrlViolations, '自动化按键名称必须使用标准 Control，不得使用 CTRL').toEqual([]);
         expect(bringToFrontViolations, '隔离后台浏览器脚本禁止调用 bringToFront()').toEqual([]);
+    });
+
+    it('平台型 AI 服务目录与 UI 测试脚本 expectedPlatformServices 保持同步', () => {
+        const scriptSource = readProject('scripts/testing/run-service-catalog-ui-test.cjs');
+        const listMatch = scriptSource.match(/expectedPlatformServices\s*=\s*\[([\s\S]*?)\]/u);
+        expect(listMatch, '缺少 expectedPlatformServices 定义').toBeTruthy();
+        const listed = new Set([...(listMatch?.[1] ?? '').matchAll(/['"]([^'"]+)['"]/gu)].map(m => m[1]));
+        const missing = referenceAiPlatformServices.filter(serviceId => !listed.has(serviceId));
+        expect(missing, '新增 referenceAiPlatformServices 必须同步更新 scripts/testing/run-service-catalog-ui-test.cjs').toEqual([]);
+    });
+
+    it('新增设置中心交互按钮组件必须内置焦点、降动效、高对比与粗指针无障碍契约', () => {
+        const legacyButtons = new Set(baselines.legacySettingsButtonComponents);
+        const components = walkFiles('src/features/settings/ui/components', rel => rel.endsWith('.vue'));
+        const violations: string[] = [];
+
+        for (const rel of components) {
+            if (legacyButtons.has(rel)) continue;
+            const source = readProject(rel);
+            if (!/<button\b/iu.test(source)) continue;
+            const css = extractCssFromFile(rel, source);
+            const missing: string[] = [];
+            if (!/:focus-visible\b/u.test(css)) missing.push(':focus-visible');
+            if (!/prefers-reduced-motion\s*:\s*reduce/u.test(css)) missing.push('prefers-reduced-motion: reduce');
+            if (!/forced-colors\s*:\s*active/u.test(css)) missing.push('forced-colors: active');
+            if (!/any-pointer\s*:\s*coarse/u.test(css)) missing.push('any-pointer: coarse');
+            if (missing.length) violations.push(`${rel}: missing ${missing.join(', ')}`);
+        }
+
+        expect(violations, '新增带交互按钮的设置组件必须声明完整键盘/动效/高对比/触屏 CSS 契约').toEqual([]);
+    });
+
+    it('新增模块化 i18n TS 封装必须使用强类型键集合，禁止退化为宽泛 Record<string, string>', () => {
+        const legacyLoose = new Set(baselines.legacyLooseModularI18nWrappers);
+        const wrappers = walkFiles('src/core/i18n/messages', rel =>
+            /^src\/core\/i18n\/messages\/[^/]+\.ts$/u.test(rel),
+        );
+        const violations: string[] = [];
+
+        for (const rel of wrappers) {
+            if (legacyLoose.has(rel)) continue;
+            const source = readProject(rel);
+            if (!/\.\/[^/]+\/zh-CN\.json/u.test(source)) continue;
+            if (/Record<\s*string\s*,\s*string\s*>/u.test(source)) {
+                violations.push(rel);
+            }
+        }
+
+        expect(violations, '新增模块化 i18n 封装须使用 keyof typeof 强类型键名，禁止 Record<string, string>').toEqual([]);
+    });
+
+    it('新增 UI 样式仅使用标准字重（400/500/600/700），锁定非标字重历史债务上限', () => {
+        const legacyNonStandard = new Set(baselines.legacyNonStandardFontWeightFiles);
+        const standardWeights = new Set(['400', '500', '600', '700']);
+        const uiStyles = walkFiles('src', rel => UI_STYLE_PATH.test(rel));
+        const violations: string[] = [];
+
+        for (const rel of uiStyles) {
+            if (legacyNonStandard.has(rel)) continue;
+            const css = extractCssFromFile(rel, readProject(rel));
+            const bad = [...css.matchAll(/font-weight\s*:\s*(\d{3})\b/giu)]
+                .map(m => m[1])
+                .filter(w => !standardWeights.has(w));
+            if (bad.length) violations.push(`${rel}: ${[...new Set(bad)].join(', ')}`);
+        }
+
+        expect(violations, '禁止新增非标准数值字重，请仅使用 400 / 500 / 600 / 700').toEqual([]);
     });
 });

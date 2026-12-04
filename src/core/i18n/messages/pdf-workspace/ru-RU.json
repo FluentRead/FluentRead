@@ -40,5 +40,22 @@
   "nativePdfSelection.localPdfHint": "Браузер ограничивает прямой доступ к локальным file:// PDF. Откройте страницу перевода документов FluentRead и перетащите туда файл.",
   "nativePdfSelection.selectedSourceAria": "Выделенный исходный текст",
   "nativePdfSelection.openInReader": "Открыть в двуязычном PDF-ридере",
-  "nativePdfSelection.openDocumentPage": "Открыть перевод документов"
+  "nativePdfSelection.openDocumentPage": "Открыть перевод документов",
+  "split.translate.moreActions": "Другие действия перевода",
+  "split.translate.resume": "Продолжить перевод",
+  "split.translate.retranslateAll": "Перевести документ заново",
+  "split.translate.retranslateAllHint": "Очистить текущие переводы и начать с нуля",
+  "split.translate.retryFailed": "Повторить неудачные фрагменты",
+  "split.translate.scopeHeading": "Диапазон перевода PDF",
+  "split.translate.scopeCustom": "Задать диапазон страниц…",
+  "split.translate.rerecognizePage": "Повторно распознать страницу (OCR · стр. {page})",
+  "split.download.moreActions": "Другие варианты скачивания",
+  "split.download.bilingual": "Скачать двуязычную версию",
+  "split.download.defaultBadge": "По умолчанию",
+  "split.download.translatedOnly": "Скачать только перевод",
+  "split.download.originalFile": "Скачать исходный файл",
+  "split.download.pdfPresentationHeading": "Макет экспорта PDF",
+  "split.download.pdfQualityHeading": "Качество экспорта PDF",
+  "split.download.moreOptions": "Дополнительные параметры…",
+  "split.download.exporting": "Экспорт…"
 }

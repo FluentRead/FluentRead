@@ -40,5 +40,22 @@
   "nativePdfSelection.localPdfHint": "Browsers restrict direct access to local file:// PDF URLs. Open the FluentRead Document Reader and drag in your local PDF for full bilingual reading and selection lookup.",
   "nativePdfSelection.selectedSourceAria": "Selected source text",
   "nativePdfSelection.openInReader": "Open in Bilingual PDF Reader",
-  "nativePdfSelection.openDocumentPage": "Open Document Translator"
+  "nativePdfSelection.openDocumentPage": "Open Document Translator",
+  "split.translate.moreActions": "More translation options",
+  "split.translate.resume": "Resume translation",
+  "split.translate.retranslateAll": "Retranslate entire document",
+  "split.translate.retranslateAllHint": "Clear existing translations and translate from scratch",
+  "split.translate.retryFailed": "Retry failed segments",
+  "split.translate.scopeHeading": "PDF translation scope",
+  "split.translate.scopeCustom": "Custom page range…",
+  "split.translate.rerecognizePage": "Re-recognize current page (OCR · Page {page})",
+  "split.download.moreActions": "More download options",
+  "split.download.bilingual": "Download bilingual",
+  "split.download.defaultBadge": "Default",
+  "split.download.translatedOnly": "Download translated only",
+  "split.download.originalFile": "Download original file",
+  "split.download.pdfPresentationHeading": "PDF export layout",
+  "split.download.pdfQualityHeading": "PDF export quality",
+  "split.download.moreOptions": "More export options…",
+  "split.download.exporting": "Exporting…"
 }

@@ -142,7 +142,7 @@ const labelled = (label: string, within = root) => find(node => node.props['aria
 const dialog = (heading: string) => find(node => node.tag === 'dialog' && node.props['aria-labelledby'] === heading);
 const button = (label: string, within = root) => find(node => node.tag === 'button' && (textOf(node) === label || node.props['aria-label'] === label), within);
 const taskbar = () => find(node => node.props['aria-label'] === '当前文档与翻译任务');
-const translateButton = () => find(node => node.tag === 'button' && String(node.props.class).includes('translate-document-button'), taskbar());
+const translateButton = () => find(node => node.tag === 'button' && node.props['data-testid'] === 'translate-split-primary', taskbar());
 const editor = () => labelled('全量译文校订');
 const textarea = (id: number) => find(node => node.tag === 'textarea', find(node => node.props['data-segment-id'] === id, editor()));
 const search = () => find(node => node.tag === 'input' && node.type === 'search', editor());
@@ -197,7 +197,8 @@ async function requestDownloadVersion(mode: 'bilingual' | 'translated', within: 
     await fire(find(node => node.props.class === 'download-submit', within), 'click');
 }
 async function downloadReady() {
-    await fire(button('下载'), 'click');
+    await fire(find(node => node.props['data-testid'] === 'download-split-caret', taskbar()), 'click');
+    await fire(find(node => node.props['data-testid'] === 'download-menu-more', taskbar()), 'click');
     return dialog('download-document-heading');
 }
 beforeEach(async () => {
@@ -449,7 +450,7 @@ describe('document user actions: download consumers', () => {
         expect(anchors[0].download).toBe('episode.translated.srt');
         expect(anchors[0].click).toHaveBeenCalledOnce();
         expect(download.open).toBe(false);
-        await fire(button('下载'), 'click');
+        await downloadReady();
         await requestDownloadVersion('bilingual', download);
         expect(ports.download).toHaveBeenCalledOnce();
         expect(button('下载当前结果', download).props.disabled).toBe(false);
@@ -1409,5 +1410,59 @@ describe('document user actions: confirmation and task consumers', () => {
         const errFeedback = find(node => node.props['data-testid'] === 'segment-memory-feedback', mountRoot);
         expect(errFeedback.props.role).toBe('alert');
         expect(textOf(errFeedback)).toBe('Failed');
+    });
+
+    it('supports unified split-button direct download, mutual menu exclusion, Escape/outside dismissal, and full retranslation', async () => {
+        await importFiles(file('split-demo.txt', 'First paragraph.\n\nSecond paragraph.'));
+        await fire(translateButton(), 'click');
+        await vi.waitFor(() => expect(ports.batch).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(find(node => node.props['data-testid'] === 'download-split-primary', taskbar()).props.disabled).toBe(false));
+
+        // 1. Direct click on Download split primary exports bilingual immediately without opening modal.
+        await fire(find(node => node.props['data-testid'] === 'download-split-primary', taskbar()), 'click');
+        await vi.waitFor(() => expect(blobs).toHaveLength(1));
+        expect(anchors[0].download).toBe('split-demo.bilingual.txt');
+        expect(dialog('download-document-heading').open).toBe(false);
+        const bilingualContent = await blobs[0].text();
+        expect(bilingualContent).toContain('First paragraph.');
+        expect(bilingualContent).toContain('T:First paragraph.');
+
+        // 2. Download caret opens menu; clicking Translate caret enforces mutual exclusion.
+        await fire(find(node => node.props['data-testid'] === 'download-split-caret', taskbar()), 'click');
+        expect(walk(root).some(node => node.props['data-testid'] === 'download-split-menu')).toBe(true);
+        await fire(find(node => node.props['data-testid'] === 'translate-split-caret', taskbar()), 'click');
+        expect(walk(root).some(node => node.props['data-testid'] === 'download-split-menu')).toBe(false);
+        expect(walk(root).some(node => node.props['data-testid'] === 'translate-split-menu')).toBe(true);
+
+        // 3. Escape dismisses open split menu without exiting focus mode.
+        win.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+        await flush();
+        expect(walk(root).some(node => node.props['data-testid'] === 'translate-split-menu')).toBe(false);
+
+        // 4. Outside pointerdown dismisses open split menu.
+        await fire(find(node => node.props['data-testid'] === 'download-split-caret', taskbar()), 'click');
+        expect(walk(root).some(node => node.props['data-testid'] === 'download-split-menu')).toBe(true);
+        win.dispatchEvent(new Event('pointerdown'));
+        await flush();
+        expect(walk(root).some(node => node.props['data-testid'] === 'download-split-menu')).toBe(false);
+
+        // 5. Download caret menu can export translated-only directly.
+        await fire(find(node => node.props['data-testid'] === 'download-split-caret', taskbar()), 'click');
+        await fire(find(node => node.props['data-testid'] === 'download-menu-translated', taskbar()), 'click');
+        await vi.waitFor(() => expect(blobs).toHaveLength(2));
+        expect(anchors[1].download).toBe('split-demo.translated.txt');
+        const translatedContent = await blobs[1].text();
+        expect(translatedContent).toContain('T:First paragraph.');
+        expect(translatedContent).not.toContain('\nFirst paragraph.');
+
+        // 6. Translate caret menu "retranslate all" clears old translations and starts fresh translation.
+        ports.batch.mockImplementationOnce(async (sources: string[]) => sources.map(source => `R:${source}`));
+        await fire(find(node => node.props['data-testid'] === 'translate-split-caret', taskbar()), 'click');
+        await fire(find(node => node.props['data-testid'] === 'translate-menu-retranslate-all', taskbar()), 'click');
+        await vi.waitFor(() => expect(ports.batch).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
+        await fire(button('校订译文'), 'click');
+        expect(textarea(0).value).toBe('R:First paragraph.');
+        expect(textarea(1).value).toBe('R:Second paragraph.');
     });
 });

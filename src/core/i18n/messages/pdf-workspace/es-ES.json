@@ -40,5 +40,22 @@
   "nativePdfSelection.localPdfHint": "El navegador restringe enlaces file:// locales. Abre el lector de documentos de FluentRead y arrastra el PDF local.",
   "nativePdfSelection.selectedSourceAria": "Texto original seleccionado",
   "nativePdfSelection.openInReader": "Abrir en lector PDF bilingüe",
-  "nativePdfSelection.openDocumentPage": "Abrir traductor de documentos"
+  "nativePdfSelection.openDocumentPage": "Abrir traductor de documentos",
+  "split.translate.moreActions": "Más opciones de traducción",
+  "split.translate.resume": "Continuar traducción",
+  "split.translate.retranslateAll": "Volver a traducir todo",
+  "split.translate.retranslateAllHint": "Borrar las traducciones actuales y empezar de cero",
+  "split.translate.retryFailed": "Reintentar segmentos fallidos",
+  "split.translate.scopeHeading": "Alcance de traducción PDF",
+  "split.translate.scopeCustom": "Rango de páginas personalizado…",
+  "split.translate.rerecognizePage": "Volver a reconocer página actual (OCR · pág. {page})",
+  "split.download.moreActions": "Más opciones de descarga",
+  "split.download.bilingual": "Descargar bilingüe",
+  "split.download.defaultBadge": "Predeterminado",
+  "split.download.translatedOnly": "Descargar solo traducción",
+  "split.download.originalFile": "Descargar archivo original",
+  "split.download.pdfPresentationHeading": "Diseño de exportación PDF",
+  "split.download.pdfQualityHeading": "Calidad de exportación PDF",
+  "split.download.moreOptions": "Más opciones de exportación…",
+  "split.download.exporting": "Exportando…"
 }

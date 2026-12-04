@@ -165,7 +165,7 @@
                     <i v-if="searchTranslatedHighlight?.pageNumber === layout.page.pageNumber" class="pdf-source-highlight search" :style="searchTranslatedHighlight.style" data-fluentread-pdf-decoration aria-hidden="true" />
                     <div v-for="target in figureTargetsByPage.get(layout.page.pageNumber)" :key="target.key" class="pdf-figure-overlay" :class="{'is-translated': isFigureShowingTranslation(target.key), 'is-pending': isFigurePending(target.key)}" :data-pdf-figure-key="target.key" :style="{left: px(target.rect.x), top: px(target.rect.y), width: px(target.rect.width), height: px(target.rect.height)}" @pointerenter="showFigureHighlight(layout, target)" @dblclick.stop="openFigureLightbox(target)">
                       <img v-if="isFigureShowingTranslation(target.key) && figureUrl(target.key)" class="pdf-figure-image-img" :src="figureUrl(target.key)" alt="" draggable="false" />
-                      <div class="pdf-figure-controls" :class="{visible: isFigurePending(target.key) || Boolean(figureErrors[target.key])}" data-fluentread-pdf-decoration @pointerdown.stop>
+                      <div class="pdf-figure-controls" :class="{visible: isFigurePending(target.key) || Boolean(figureErrors[target.key]), 'is-near-top': shouldPlaceFigureControlsInside(target.rect.y)}" data-fluentread-pdf-decoration @pointerdown.stop>
                         <span v-if="isFigurePending(target.key)" class="pdf-figure-pill is-pending" role="status"><i class="pdf-figure-spinner" aria-hidden="true" />{{ t('document.pdfFigures.translating') }}</span>
                         <template v-else>
                           <span v-if="figureErrors[target.key]" class="pdf-figure-pill is-error" role="alert" :title="figureErrors[target.key]">{{ t('document.pdfFigures.failed') }}</span>
@@ -215,27 +215,27 @@
             <button type="button" :class="{selected: lightboxView === 'original'}" :aria-pressed="lightboxView === 'original'" @click="lightboxView = 'original'">{{ t('document.pdfFigures.viewOriginal') }}</button>
           </div>
           <div class="pdf-figure-lightbox-zoom">
-            <button type="button" :disabled="lightboxZoom <= 0.75" :aria-label="t('document.pdfReading.zoomOut')" @click="lightboxZoom = Math.max(0.75, Math.round((lightboxZoom - 0.25) * 100) / 100)">−</button>
-            <span>{{ Math.round(lightboxZoom * 100) }}%</span>
-            <button type="button" :disabled="lightboxZoom >= 2.5" :aria-label="t('document.pdfReading.zoomIn')" @click="lightboxZoom = Math.min(2.5, Math.round((lightboxZoom + 0.25) * 100) / 100)">+</button>
+            <button type="button" :disabled="lightboxZoom <= FIGURE_LIGHTBOX_MIN_ZOOM" :aria-label="t('document.pdfReading.zoomOut')" @click="adjustLightboxZoom(-1)">−</button>
+            <button type="button" class="pdf-figure-lightbox-zoom-reset" data-testid="pdf-figure-lightbox-zoom-reset" :title="t('document.pdfFigures.zoomReset')" :aria-label="t('document.pdfFigures.zoomReset')" @click="resetLightboxZoom">{{ Math.round(lightboxZoom * 100) }}%</button>
+            <button type="button" :disabled="lightboxZoom >= FIGURE_LIGHTBOX_MAX_ZOOM" :aria-label="t('document.pdfReading.zoomIn')" @click="adjustLightboxZoom(1)">+</button>
           </div>
           <button v-if="lightboxTarget && canTranslateFigures" type="button" class="pdf-figure-lightbox-retranslate" :disabled="isFigurePending(lightboxTarget.key)" @click="emit('translate-figure', lightboxTarget)">{{ isFigurePending(lightboxTarget.key) ? t('document.pdfFigures.translating') : hasTranslatedFigure(lightboxTarget.key) ? t('document.pdfFigures.retranslate') : t('document.pdfFigures.translate') }}</button>
           <button type="button" class="pdf-figure-lightbox-close" autofocus :aria-label="t('document.pdfFigures.lightboxClose')" @click="figureLightboxDialog?.close()">×</button>
         </div>
       </header>
-      <div v-if="lightboxTarget" class="pdf-figure-lightbox-body">
-        <div class="pdf-figure-lightbox-stage" :class="`view-${lightboxEffectiveView}`">
+      <div v-if="lightboxTarget" class="pdf-figure-lightbox-body" :class="{'no-labels': !lightboxFigure}">
+        <div class="pdf-figure-lightbox-stage" :class="`view-${lightboxEffectiveView}`" @wheel="handleLightboxWheel">
           <figure v-if="lightboxEffectiveView === 'split' || lightboxEffectiveView === 'original'" class="pdf-figure-lightbox-pane">
             <figcaption>{{ t('document.pdfFigures.viewOriginal') }}</figcaption>
-            <div class="pdf-figure-lightbox-canvas">
-              <img v-if="lightboxOriginalUrl" :src="lightboxOriginalUrl" :style="{transform: `scale(${lightboxZoom})`}" alt="" />
+            <div ref="lightboxOriginalCanvas" class="pdf-figure-lightbox-canvas" :class="lightboxCanvasClasses" data-testid="pdf-figure-lightbox-original-canvas" @scroll.passive="syncLightboxScroll('original')" @pointerdown="startLightboxPan('original', $event)">
+              <img v-if="lightboxOriginalUrl" :src="lightboxOriginalUrl" :class="{'has-computed-size': Boolean(lightboxComputedSize)}" :style="lightboxImageStyle" alt="" draggable="false" @load="handleLightboxImageLoad" />
               <span v-else class="pdf-figure-lightbox-loading">{{ t('document.sourceEdit.loading') }}</span>
             </div>
           </figure>
           <figure v-if="lightboxEffectiveView === 'split' || lightboxEffectiveView === 'translated'" class="pdf-figure-lightbox-pane">
             <figcaption>{{ t('document.pdfFigures.viewTranslated') }}</figcaption>
-            <div class="pdf-figure-lightbox-canvas">
-              <img v-if="figureUrl(lightboxTarget.key)" :src="figureUrl(lightboxTarget.key)" :style="{transform: `scale(${lightboxZoom})`}" alt="" />
+            <div ref="lightboxTranslatedCanvas" class="pdf-figure-lightbox-canvas" :class="lightboxCanvasClasses" data-testid="pdf-figure-lightbox-translated-canvas" @scroll.passive="syncLightboxScroll('translated')" @pointerdown="startLightboxPan('translated', $event)">
+              <img v-if="figureUrl(lightboxTarget.key)" :src="figureUrl(lightboxTarget.key)" :class="{'has-computed-size': Boolean(lightboxComputedSize)}" :style="lightboxImageStyle" alt="" draggable="false" @load="handleLightboxImageLoad" />
               <span v-else class="pdf-figure-lightbox-loading">{{ t('document.pdfFigures.translating') }}</span>
             </div>
           </figure>
@@ -271,6 +271,14 @@ import {fitPdfBlockText, pdfOverlayBlocks, type PdfBlockFit, type PdfOverlayBloc
 import {buildPdfReadingPlan, type PdfReadingPlan, type PdfReadingPresentation, type PdfReadingRegionEntry, type PdfReadingTextEntry} from '@/src/features/document-translation/core/pdfReadingPlan';
 import {sampledPdfBlockColors, acquirePdfDocument, renderPdfFigureImage} from '@/src/features/document-translation/ui/pdfPreview';
 import {collectPdfFigureImageTargets, type PdfFigureImageTarget, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
+import {
+  FIGURE_LIGHTBOX_MAX_ZOOM,
+  FIGURE_LIGHTBOX_MIN_ZOOM,
+  computeFigureLightboxSize,
+  computeSynchronizedScrollPosition,
+  shouldPlaceFigureControlsInside,
+  stepFigureLightboxZoom,
+} from './pdfFigureLightbox';
 import {createHypothesisClient, injectHypothesisDocumentScript} from '@/src/features/hypothesis/public';
 import {installPdfHypothesisAdapter} from './pdfHypothesis';
 import {createPdfReaderRenderPort, PDF_READER_MAX_DYNAMIC_RESIDENT_PAGES, PDF_READER_MAX_RESIDENT_PAGES, pdfReaderDisplayRect, pdfReaderPageKey, pdfReaderPageWindow, PdfReaderScheduler, type PdfReaderMode, type PdfReaderPageState} from '@/src/features/document-translation/ui/pdfReader';
@@ -1139,13 +1147,22 @@ function readingFigureSubRectStyle(regionRect: {x: number; y: number; width: num
 }
 
 const figureLightboxDialog = ref<HTMLDialogElement>();
+const lightboxOriginalCanvas = ref<HTMLDivElement>();
+const lightboxTranslatedCanvas = ref<HTMLDivElement>();
 const lightboxTarget = ref<PdfFigureImageTarget>();
 const lightboxView = ref<'split' | 'translated' | 'original'>('split');
 const lightboxZoom = ref(1);
 const lightboxOriginalUrl = ref('');
+const lightboxPaneSize = ref<{width: number; height: number} | null>(null);
+const lightboxNaturalSize = ref<{width: number; height: number} | null>(null);
+const lightboxPanning = ref(false);
 const copiedLabelIndex = ref<number | null>(null);
 let lightboxAbort: AbortController | undefined;
 let copiedLabelTimer: ReturnType<typeof setTimeout> | undefined;
+let lightboxResizeObserver: ResizeObserver | undefined;
+let lightboxPanCleanup: (() => void) | undefined;
+let lightboxSyncGuardSide: 'original' | 'translated' | null = null;
+let lightboxSyncGuardTarget: {scrollLeft: number; scrollTop: number} | null = null;
 
 const lightboxFigure = computed(() => lightboxTarget.value ? props.figureImages?.[lightboxTarget.value.key] : undefined);
 const lightboxTranslatableLines = computed(() => (lightboxFigure.value?.lines ?? []).filter(line => !line.skipped));
@@ -1153,16 +1170,141 @@ const lightboxEffectiveView = computed<'split' | 'translated' | 'original'>(() =
   if (!lightboxTarget.value || !hasTranslatedFigure(lightboxTarget.value.key)) return 'original';
   return lightboxView.value;
 });
+const lightboxComputedSize = computed(() => {
+  const pane = lightboxPaneSize.value;
+  const natural = lightboxNaturalSize.value;
+  if (!pane || !natural) return null;
+  return computeFigureLightboxSize({
+    viewportWidth: pane.width,
+    viewportHeight: pane.height,
+    naturalWidth: natural.width,
+    naturalHeight: natural.height,
+    zoom: lightboxZoom.value,
+  });
+});
+const lightboxImageStyle = computed(() => {
+  const size = lightboxComputedSize.value;
+  if (size) return {width: `${size.width}px`, height: `${size.height}px`};
+  return lightboxZoom.value === 1 ? {} : {width: `${Math.round(lightboxZoom.value * 100)}%`, height: 'auto'};
+});
+const lightboxCanvasClasses = computed(() => {
+  const size = lightboxComputedSize.value;
+  const pannable = Boolean(size ? (size.overflowX || size.overflowY) : lightboxZoom.value > 1);
+  return {'is-pannable': pannable, 'is-panning': lightboxPanning.value};
+});
+
+function measureLightboxPane(): void {
+  const canvas = lightboxOriginalCanvas.value ?? lightboxTranslatedCanvas.value;
+  if (!canvas) {lightboxPaneSize.value = null; return;}
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (width > 0 && height > 0) lightboxPaneSize.value = {width, height};
+}
+function disconnectLightboxObserver(): void {
+  lightboxResizeObserver?.disconnect();
+  lightboxResizeObserver = undefined;
+}
+function observeLightboxPanes(): void {
+  disconnectLightboxObserver();
+  measureLightboxPane();
+  if (typeof ResizeObserver === 'undefined') return;
+  const targets = [lightboxOriginalCanvas.value, lightboxTranslatedCanvas.value].filter((el): el is HTMLDivElement => Boolean(el));
+  if (!targets.length) return;
+  lightboxResizeObserver = new ResizeObserver(() => measureLightboxPane());
+  for (const el of targets) lightboxResizeObserver.observe(el);
+}
+function handleLightboxImageLoad(event: Event): void {
+  const img = event.target as HTMLImageElement | null;
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+  lightboxNaturalSize.value = {width: img.naturalWidth, height: img.naturalHeight};
+  measureLightboxPane();
+}
+function adjustLightboxZoom(deltaSteps: number): void {
+  lightboxZoom.value = stepFigureLightboxZoom(lightboxZoom.value, deltaSteps);
+}
+function resetLightboxZoom(): void {
+  lightboxZoom.value = 1;
+  for (const el of [lightboxOriginalCanvas.value, lightboxTranslatedCanvas.value]) {
+    if (el) {el.scrollLeft = 0; el.scrollTop = 0;}
+  }
+}
+function handleLightboxWheel(event: WheelEvent): void {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  if (event.deltaY === 0) return;
+  adjustLightboxZoom(event.deltaY < 0 ? 1 : -1);
+}
+function syncLightboxScroll(sourceSide: 'original' | 'translated'): void {
+  if (lightboxEffectiveView.value !== 'split') return;
+  const sourceEl = sourceSide === 'original' ? lightboxOriginalCanvas.value : lightboxTranslatedCanvas.value;
+  const targetSide = sourceSide === 'original' ? 'translated' : 'original';
+  const targetEl = targetSide === 'original' ? lightboxOriginalCanvas.value : lightboxTranslatedCanvas.value;
+  if (!sourceEl || !targetEl) return;
+  if (
+    lightboxSyncGuardSide === sourceSide
+    && lightboxSyncGuardTarget
+    && Math.abs(sourceEl.scrollLeft - lightboxSyncGuardTarget.scrollLeft) <= 2
+    && Math.abs(sourceEl.scrollTop - lightboxSyncGuardTarget.scrollTop) <= 2
+  ) {
+    lightboxSyncGuardSide = null;
+    lightboxSyncGuardTarget = null;
+    return;
+  }
+  const mapped = computeSynchronizedScrollPosition(sourceEl, targetEl);
+  if (Math.abs(targetEl.scrollLeft - mapped.scrollLeft) <= 1 && Math.abs(targetEl.scrollTop - mapped.scrollTop) <= 1) return;
+  lightboxSyncGuardSide = targetSide;
+  lightboxSyncGuardTarget = mapped;
+  targetEl.scrollLeft = mapped.scrollLeft;
+  targetEl.scrollTop = mapped.scrollTop;
+}
+function stopLightboxPan(): void {
+  lightboxPanCleanup?.();
+  lightboxPanCleanup = undefined;
+  lightboxPanning.value = false;
+}
+function startLightboxPan(side: 'original' | 'translated', event: PointerEvent): void {
+  if (event.button !== 0 || !lightboxCanvasClasses.value['is-pannable']) return;
+  const container = side === 'original' ? lightboxOriginalCanvas.value : lightboxTranslatedCanvas.value;
+  if (!container) return;
+  stopLightboxPan();
+  const startX = event.clientX;
+  const startY = event.clientY;
+  const originLeft = container.scrollLeft;
+  const originTop = container.scrollTop;
+  lightboxPanning.value = true;
+  const onMove = (moveEvent: PointerEvent) => {
+    container.scrollLeft = originLeft - (moveEvent.clientX - startX);
+    container.scrollTop = originTop - (moveEvent.clientY - startY);
+    syncLightboxScroll(side);
+  };
+  const onUp = () => stopLightboxPan();
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  lightboxPanCleanup = () => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+  };
+}
+watch(lightboxEffectiveView, async () => {
+  if (!lightboxTarget.value) return;
+  await nextTick();
+  if (!closed && lightboxTarget.value) observeLightboxPanes();
+});
 async function openFigureLightbox(target: PdfFigureImageTarget): Promise<void> {
   lightboxAbort?.abort();
+  stopLightboxPan();
   lightboxTarget.value = target;
   lightboxView.value = hasTranslatedFigure(target.key) ? 'split' : 'original';
   lightboxZoom.value = 1;
   lightboxOriginalUrl.value = '';
+  lightboxNaturalSize.value = {width: Math.max(1, target.rect.width), height: Math.max(1, target.rect.height)};
   copiedLabelIndex.value = null;
   await nextTick();
   if (closed || !lightboxTarget.value) return;
   figureLightboxDialog.value?.showModal();
+  observeLightboxPanes();
   if (props.document.binary?.kind !== 'pdf') return;
   const controller = new AbortController();
   lightboxAbort = controller;
@@ -1173,14 +1315,25 @@ async function openFigureLightbox(target: PdfFigureImageTarget): Promise<void> {
       rect: target.rect,
       signal: controller.signal,
     });
-    if (!closed && lightboxAbort === controller) lightboxOriginalUrl.value = cropped.image;
+    if (!closed && lightboxAbort === controller) {
+      lightboxOriginalUrl.value = cropped.image;
+      if (cropped.width > 0 && cropped.height > 0) {
+        lightboxNaturalSize.value = {width: cropped.width, height: cropped.height};
+      }
+    }
   } catch { /* 原图加载取消或失败时保持空态 */ }
 }
 function closeFigureLightboxState(): void {
   lightboxAbort?.abort();
   lightboxAbort = undefined;
+  disconnectLightboxObserver();
+  stopLightboxPan();
+  lightboxSyncGuardSide = null;
+  lightboxSyncGuardTarget = null;
   lightboxTarget.value = undefined;
   lightboxOriginalUrl.value = '';
+  lightboxPaneSize.value = null;
+  lightboxNaturalSize.value = null;
   copiedLabelIndex.value = null;
   clearTimeout(copiedLabelTimer);
   copiedLabelTimer = undefined;

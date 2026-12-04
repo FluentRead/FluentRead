@@ -40,5 +40,22 @@
   "nativePdfSelection.localPdfHint": "ブラウザの制限によりローカルの file:// PDF は直接読み取れません。FluentRead ドキュメント翻訳ページにドラッグ＆ドロップしてご利用ください。",
   "nativePdfSelection.selectedSourceAria": "選択された原文",
   "nativePdfSelection.openInReader": "対訳 PDF リーダーで開く",
-  "nativePdfSelection.openDocumentPage": "ドキュメント翻訳ページを開く"
+  "nativePdfSelection.openDocumentPage": "ドキュメント翻訳ページを開く",
+  "split.translate.moreActions": "翻訳のその他の操作",
+  "split.translate.resume": "翻訳を続ける",
+  "split.translate.retranslateAll": "全文を再翻訳",
+  "split.translate.retranslateAllHint": "既存の訳文をクリアして現在の設定で最初から翻訳",
+  "split.translate.retryFailed": "失敗した段落を再試行",
+  "split.translate.scopeHeading": "PDF 翻訳範囲",
+  "split.translate.scopeCustom": "ページ範囲を指定…",
+  "split.translate.rerecognizePage": "現在のページを再認識 (OCR · {page} ページ)",
+  "split.download.moreActions": "ダウンロードのその他の操作",
+  "split.download.bilingual": "対訳版をダウンロード",
+  "split.download.defaultBadge": "デフォルト",
+  "split.download.translatedOnly": "訳文のみをダウンロード",
+  "split.download.originalFile": "原文ファイルをダウンロード",
+  "split.download.pdfPresentationHeading": "PDF 書き出しレイアウト",
+  "split.download.pdfQualityHeading": "PDF 書き出し品質",
+  "split.download.moreOptions": "その他の書き出し設定…",
+  "split.download.exporting": "書き出し中…"
 }

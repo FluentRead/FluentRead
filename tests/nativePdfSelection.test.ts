@@ -153,7 +153,7 @@ describe('原生 PDF 菜单选区的一次性窗口交付', () => {
             await run.bridge.open(INPUT);const stale = setTimer.mock.calls[0][0] as () => void;
             expect(await run.bridge.claim(TOKEN, SENDER)).not.toBeNull();
             await run.bridge.open({...INPUT, text:'new'});stale();
-            expect((await run.bridge.claim(TOKEN, SENDER))?.text).toBe('new');expect(vi.getTimerCount()).toBe(0);
+            expect(await run.bridge.claim(TOKEN, SENDER)).toMatchObject({text: 'new'});expect(vi.getTimerCount()).toBe(0);
         } finally {vi.restoreAllMocks();vi.useRealTimers();}
     });
 
@@ -192,7 +192,7 @@ describe('原生 PDF 菜单选区的一次性窗口交付', () => {
         const run = fixture();
         for (let at = 0; at < 17; at++) expect(await run.bridge.open({...INPUT, text: `selection ${at}`})).toBe(true);
          expect(await run.bridge.claim(TOKEN, SENDER)).toBeNull();
-        expect((await run.bridge.claim('00000000000000000000000000000011', SENDER))?.text).toBe('selection 16');
+        expect(await run.bridge.claim('00000000000000000000000000000011', SENDER)).toMatchObject({text: 'selection 16'});
     });
     it('并发超额时不再启动已淘汰票据的窗口创建', async () => {
         vi.useFakeTimers();
@@ -229,7 +229,7 @@ describe('原生 PDF 菜单选区的一次性窗口交付', () => {
     });
     it('随机票据碰撞不覆盖已等待领取的原文', async () => {
         const run = fixture({randomToken: () => TOKEN}); await run.bridge.open(INPUT); expect(await run.bridge.open({...INPUT, text: 'replacement'})).toBe(false);
-        expect((await run.bridge.claim(TOKEN, SENDER))?.text).toBe(INPUT.text);
+        expect(await run.bridge.claim(TOKEN, SENDER)).toMatchObject({text: INPUT.text});
     });
 });
 
@@ -304,5 +304,127 @@ describe('后台原生 PDF bridge 的懒加载装配', () => {
             await vi.advanceTimersByTimeAsync(NATIVE_PDF_SELECTION_TTL_MS);
             expect(api.windows.remove).not.toHaveBeenCalled();
         } finally {vi.useRealTimers();}
+    });
+});
+
+describe('原生 PDF 侧边栏同步交付与回退', () => {
+    const SIDEPANEL_SENDER: NativePdfSelectionSender = {id: 'test', url: `${PAGE}?surface=sidepanel&tab=7`, frameId: 0};
+    it('同步触发侧边栏打开与原地更新推送，支持按 tabId 和 token 一次性兑换', async () => {
+        let syncOpened = false;
+        const openSidepanel = vi.fn(async () => {syncOpened = true;});
+        const notifySidepanel = vi.fn();
+        const run = fixture({openSidepanel, notifySidepanel});
+        const opening = run.bridge.openSidepanel({...INPUT, tabId: 7});
+        expect(syncOpened).toBe(true);
+        expect(openSidepanel).toHaveBeenCalledExactlyOnceWith({
+            tabId: 7,
+            path: 'selection.html?surface=sidepanel&tab=7',
+            url: `${PAGE}?surface=sidepanel&tab=7`,
+            token: TOKEN,
+        });
+        expect(notifySidepanel).toHaveBeenCalledExactlyOnceWith({tabId: 7, token: TOKEN});
+        expect(await opening).toBe(true);
+        expect(await run.bridge.claim({tabId: 7}, {...SIDEPANEL_SENDER, frameId: undefined})).toEqual({...INPUT, sourceUrl: 'https://www.usenix.org/paper.pdf?download=1'});
+        expect(await run.bridge.claim({tabId: 7}, SIDEPANEL_SENDER)).toBeNull();
+
+        expect(await run.bridge.openSidepanel({...INPUT, text: 'second selection', tabId: 7})).toBe(true);
+        expect(await run.bridge.claim({token: '00000000000000000000000000000002'}, SIDEPANEL_SENDER)).toEqual({...INPUT, text: 'second selection', sourceUrl: 'https://www.usenix.org/paper.pdf?download=1'});
+    });
+
+    it('同标签页重复划词替换旧未领取票据，超长选区只交付 too-long 错误且不存正文', async () => {
+        const run = fixture({openSidepanel: vi.fn().mockResolvedValue(undefined)});
+        expect(await run.bridge.openSidepanel({...INPUT, text: 'stale', tabId: 7})).toBe(true);
+        expect(await run.bridge.openSidepanel({...INPUT, text: 'x'.repeat(4097), tabId: 7})).toBe(true);
+        expect(await run.bridge.claim(TOKEN, SIDEPANEL_SENDER)).toBeNull();
+        expect(await run.bridge.claim({tabId: 7}, SIDEPANEL_SENDER)).toEqual({error: 'too-long'});
+    });
+
+    it('拒绝非法侧边栏输入、发送方身份、同步抛错、容量与过期票据', async () => {
+        const noPort = fixture();
+        expect(await noPort.bridge.openSidepanel({...INPUT, tabId: 7})).toBe(false);
+
+        const openSidepanel = vi.fn().mockResolvedValue(undefined);
+        const run = fixture({openSidepanel});
+        for (const bad of [{tabId: -1}, {text: ''}, {text: undefined}, {sourceUrl: 'file:///a.pdf'}, {sourceUrl: undefined}, {title: undefined}]) {
+            expect(await run.bridge.openSidepanel({...INPUT, tabId: 7, ...bad} as any)).toBe(false);
+        }
+        expect(openSidepanel).not.toHaveBeenCalled();
+
+        await run.bridge.openSidepanel({...INPUT, tabId: 7});
+        for (const badSender of [{...SIDEPANEL_SENDER, tab: {id: 7, windowId: 1}}, {...SIDEPANEL_SENDER, frameId: 2}]) {
+            expect(await run.bridge.claim({tabId: 7}, badSender)).toBeNull();
+        }
+        expect(await run.bridge.claim({tabId: 99}, SIDEPANEL_SENDER)).toBeNull();
+        expect(await run.bridge.claim({}, SIDEPANEL_SENDER)).toBeNull();
+
+        const syncThrow = fixture({openSidepanel: () => {throw new Error('gesture lost');}});
+        expect(await syncThrow.bridge.openSidepanel({...INPUT, tabId: 7})).toBe(false);
+
+        const badToken = fixture({openSidepanel: vi.fn().mockResolvedValue(undefined), randomToken: () => 'invalid'});
+        expect(await badToken.bridge.openSidepanel({...INPUT, tabId: 7})).toBe(false);
+
+        const capRun = fixture({openSidepanel: vi.fn().mockResolvedValue(undefined)});
+        for (let i = 0; i < 17; i++) expect(await capRun.bridge.openSidepanel({...INPUT, tabId: i})).toBe(true);
+        expect(await capRun.bridge.claim({tabId: 0}, SIDEPANEL_SENDER)).toBeNull();
+        expect(await capRun.bridge.claim({tabId: 16}, SIDEPANEL_SENDER)).not.toBeNull();
+
+        const pending = Array.from({length: 16}, () => deferred<void>());
+        let idx = 0;
+        const busyRun = fixture({openSidepanel: vi.fn(() => pending[idx++].promise)});
+        const opening = pending.map((_, i) => busyRun.bridge.openSidepanel({...INPUT, tabId: i}));
+        expect(await busyRun.bridge.openSidepanel({...INPUT, tabId: 99})).toBe(false);
+        pending.forEach(item => item.resolve());
+        expect(await Promise.all(opening)).toEqual(Array(16).fill(true));
+    });
+
+    it('后台装配优先走 Chromium sidePanel，失败时自动回退独立小窗，并支持 Firefox sidebarAction', async () => {
+        vi.resetModules();
+        const setOptions = vi.fn().mockResolvedValue(undefined);
+        const open = vi.fn().mockResolvedValue(undefined);
+        const sendMessage = vi.fn().mockRejectedValue(new Error('no receiver'));
+        const create = vi.fn().mockResolvedValue({id: 12, tabs: [{id: 21}]});
+        vi.stubGlobal('chrome', {sidePanel: {setOptions, open}});
+        vi.stubGlobal('browser', {runtime: {id: 'test', getURL: () => PAGE, sendMessage}, windows: {create}});
+        let seq = 0;
+        vi.stubGlobal('crypto', {getRandomValues: (bytes: Uint8Array) => {bytes.fill(0); bytes[15] = ++seq; return bytes;}});
+        const mod = await import('@/src/app/background/nativePdfSelection');
+        expect(mod.canOpenNativePdfSidepanel()).toBe(true);
+        expect(await mod.openNativePdfSelection(INPUT, 7)).toBe(true);
+        expect(setOptions).toHaveBeenCalledWith({tabId: 7, path: 'selection.html?surface=sidepanel&tab=7', enabled: true});
+        expect(open).toHaveBeenCalledWith({tabId: 7});
+        expect(sendMessage).toHaveBeenCalledWith({type: 'nativePdfSelectionUpdated', tabId: 7, token: TOKEN});
+        expect(create).not.toHaveBeenCalled();
+
+        const handler = mod.createNativePdfSelectionHandler<{sender: NativePdfSelectionSender}>();
+        expect(await handler.handle({type: 'claimNativePdfSelection', tabId: 7} as any, {sender: SIDEPANEL_SENDER}))
+            .toEqual({...INPUT, sourceUrl: 'https://www.usenix.org/paper.pdf?download=1'});
+
+        // sidePanel 打开失败时回退到独立窗口
+        open.mockRejectedValueOnce(new Error('panel blocked'));
+        expect(await mod.openNativePdfSelection(INPUT, 7)).toBe(true);
+        expect(create).toHaveBeenCalledOnce();
+
+        // Firefox sidebarAction 路径（无 runtime.sendMessage 时也安全）
+        vi.resetModules();
+        const setPanel = vi.fn().mockResolvedValue(undefined);
+        const ffOpen = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('chrome', undefined);
+        vi.stubGlobal('browser', {runtime: {id: 'test', getURL: () => PAGE}, sidebarAction: {setPanel, open: ffOpen}, windows: {create}});
+        const ffMod = await import('@/src/app/background/nativePdfSelection');
+        expect(ffMod.canOpenNativePdfSidepanel()).toBe(true);
+        expect(await ffMod.openNativePdfSelection(INPUT, 9)).toBe(true);
+        expect(setPanel).toHaveBeenCalledWith({tabId: 9, panel: `${PAGE}?surface=sidepanel&tab=9`});
+        expect(ffOpen).toHaveBeenCalledOnce();
+
+        // 既无 sidePanel 也无 sidebarAction 时探测返回 false；无 windows.create 时回退普通标签页
+        const tabsCreate = vi.fn().mockResolvedValue({id: 31});
+        vi.stubGlobal('browser', {runtime: {id: 'test', getURL: () => PAGE}, tabs: {create: tabsCreate}});
+        expect(ffMod.canOpenNativePdfSidepanel()).toBe(false);
+        expect(await ffMod.openNativePdfSelection(INPUT)).toBe(true);
+        expect(tabsCreate).toHaveBeenCalledOnce();
+        expect(await ffMod.createNativePdfSelectionHandler<{sender: NativePdfSelectionSender}>().handle(
+            {type: 'claimNativePdfSelection', token: '00000000000000000000000000000005'} as any,
+            {sender: {id: 'test', url: PAGE, frameId: 0, tab: {id: 31}}},
+        )).toMatchObject({text: INPUT.text});
     });
 });

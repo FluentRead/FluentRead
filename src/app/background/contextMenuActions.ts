@@ -1,17 +1,17 @@
 /**
  * @file src/app/background/contextMenuActions.ts
  * 文件职责：执行右键菜单点击后的实际动作，把菜单语义翻译成发往对应 frame 的运行时消息或网站级配置写入。
- * 主要内容：转发划词、整页、圈选和图片四类翻译请求并回收全文翻译状态；原生在线 PDF 的划词保留浏览器查看器并在独立窗口展示本次选区，整页入口仍打开扩展阅读器；按基础域切换当前网站的扩展开关。
+ * 主要内容：转发划词、整页、圈选和图片四类翻译请求并回收全文翻译状态；原生在线 PDF 的划词优先在同一次点击手势内于当前标签页侧边栏展示并原地更新（不支持侧边栏时回退独立小窗），整页入口仍打开扩展阅读器；按基础域切换当前网站的扩展开关。
  * 模块边界：本文件只负责动作执行，不创建菜单、不计算标题、不缓存标签页状态；菜单结构归 core/context-menu，生命周期与状态同步归 contextMenuRuntime。
  */
-import type {ContextMenuActionId} from '@/src/core/context-menu/domain';
+import {contextMenuItemId, type ContextMenuActionId} from '@/src/core/context-menu/domain';
 import {getSiteBaseDomain, isExtensionDisabledOnSite, normalizeDisabledExtensionDomains} from '@/src/core/site-rules/domain';
 import {config, configReady, saveConfig} from '@/src/services/config/store';
 import {backgroundConfigMutations} from './configMutationQueue';
 import {createPdfReaderUrl, getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
 import type {FullPageStateResponse} from './tabTranslationQuery';
 import type {ContextMenuFailureReason} from '@/src/core/context-menu/feedback';
-import {openNativePdfSelection} from './nativePdfSelection';
+import {canOpenNativePdfSidepanel, openNativePdfSelection} from './nativePdfSelection';
 
 export interface ContextMenuClickInfo {
     readonly menuItemId?: unknown;
@@ -66,6 +66,27 @@ export async function toggleSiteExtensionDisabled(info: ContextMenuClickInfo, ta
     });
 }
 
+const NATIVE_PDF_SELECTION_MENU_ID = contextMenuItemId('selection', 'translateSelection');
+
+function isNativePdfSelectionDisabled(pdfSource: string): boolean {
+    return config.on === false || config.disableSelectionTranslator === true || config.selectionTranslatorMode === 'disabled'
+        || isExtensionDisabledOnSite(pdfSource, config.disabledExtensionDomains);
+}
+
+/** 在原生菜单点击的同步用户手势内直接打开当前标签页侧边栏，避免等待异步初始化丢失浏览器激活。 */
+export function handleNativePdfSelectionMenuClick(info: ContextMenuClickInfo, tab: ContextMenuClickTab | undefined): boolean {
+    const tabId = tab?.id;
+    if (info.menuItemId !== NATIVE_PDF_SELECTION_MENU_ID || typeof tabId !== 'number' || !Number.isSafeInteger(tabId) || tabId < 0) return false;
+    if (!canOpenNativePdfSidepanel()) return false;
+    const pdfSource = [info.frameUrl, info.pageUrl, tab?.url].map(url => getPdfSourceUrl(url || '')).find(url => url !== null);
+    if (!pdfSource || isNativePdfSelectionDisabled(pdfSource)) return false;
+    const text = typeof info.selectionText === 'string' ? info.selectionText : '';
+    if (!text.trim()) return false;
+    void openNativePdfSelection({text, sourceUrl: pdfSource, title: tab?.title || ''}, tabId)
+        .catch(error => console.error('[FluentRead] 原生 PDF 划词侧边栏打开失败', error));
+    return true;
+}
+
 /** 执行一次菜单动作；isTranslated 表示页面在动作之后的全文翻译状态，未知时返回 undefined。 */
 export async function runContextMenuAction(
     action: ContextMenuActionId,
@@ -87,9 +108,8 @@ export async function runContextMenuAction(
     const pdfSource = pdfCandidates.map(url => getPdfSourceUrl(url || '')).find(url => url !== null);
     if (pdfSource) {
         if (action === 'translateSelection') {
-            if (config.on === false || config.disableSelectionTranslator === true || config.selectionTranslatorMode === 'disabled'
-                || isExtensionDisabledOnSite(pdfSource, config.disabledExtensionDomains)) return {handled: false, reason: 'disabled'};
-            const handled = await openNativePdfSelection({text: info.selectionText || '', sourceUrl: pdfSource, title: tab.title || ''});
+            if (isNativePdfSelectionDisabled(pdfSource)) return {handled: false, reason: 'disabled'};
+            const handled = await openNativePdfSelection({text: info.selectionText || '', sourceUrl: pdfSource, title: tab.title || ''}, tabId);
             return handled ? {handled: true} : {handled: false, reason: 'selectionUnavailable'};
         }
         await browser.tabs.create({url: createPdfReaderUrl(browser.runtime.getURL('/document.html'), pdfSource)});

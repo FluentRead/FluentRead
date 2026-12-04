@@ -703,5 +703,32 @@ describe('图片文字背景修复', () => {
         const disjoint = new Map([[item, {x0: 40, y0: 40, x1: 50, y1: 50}]]);
         expect(getInpaintDirtyRects([item], 60, 40, disjoint)).toEqual([]);
         expect(inpaintTextRegions(solidPixels(60, 40), 60, 40, [item], false, undefined, disjoint)).toEqual(solidPixels(60, 40));
+
+        // 6. 多矩形合并簇带多个夹紧边界时，intersectClamps 取交集并透传给近纯色背景重建
+        const clampedImg = solidPixels(80, 60, [252, 252, 252, 255]);
+        for (let y = 0; y < 60; y++) for (let x = 0; x < 80; x++) {
+            const d = (x + y) % 3 - 1;
+            clampedImg.set([252 + d, 252, 252 - d, 255], (y * 80 + x) * 4);
+        }
+        for (let y = 14; y < 30; y++) for (let x = 14; x < 64; x++) clampedImg.set([30, 30, 30, 255], (y * 80 + x) * 4);
+        const topLine = line(14, 14, 64, 22);
+        const bottomLine = line(14, 21, 64, 30);
+        const clamps = new Map([
+            [topLine, {x0: 8, y0: 8, x1: 72, y1: 42}],
+            [bottomLine, {x0: 10, y0: 10, x1: 70, y1: 40}],
+        ]);
+        const clampedOut = inpaintTextRegions(clampedImg, 80, 60, [topLine, bottomLine], false, undefined, clamps);
+        expect(clampedOut[(20 * 80 + 30) * 4]).toBeGreaterThan(245);
+
+        // 7. 外扩二像素紧邻深色边框的 JPEG 卡片：二环核验退让后由 planNearFlatOpaqueRepair 安全填平内部且绝不触碰外框
+        const framedCard = solidPixels(70, 44, [30, 40, 50, 255]);
+        for (let y = 11; y <= 30; y++) for (let x = 11; x <= 56; x++) {
+            const n = ((x * 5 + y * 3) % 5) - 2;
+            framedCard.set([242 + n, 242 + n, 242 + n, 255], (y * 70 + x) * 4);
+        }
+        for (let y = 17; y < 25; y++) for (let x = 18; x < 48; x++) framedCard.set([20, 20, 20, 255], (y * 70 + x) * 4);
+        const framedOut = inpaintTextRegions(framedCard, 70, 44, [line(14, 14, 54, 28)]);
+        expect(framedOut[(20 * 70 + 30) * 4]).toBeGreaterThanOrEqual(238);
+        expect(Array.from(framedOut.slice((10 * 70 + 30) * 4, (10 * 70 + 30) * 4 + 4))).toEqual([30, 40, 50, 255]);
     });
 });

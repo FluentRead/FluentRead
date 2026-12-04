@@ -132,10 +132,6 @@ async function mount(name: string, values: Record<string, unknown>, listeners: R
   app.component('el-tooltip', {setup(_props: unknown, {slots}: any) {return () => runtime.h('span', null, slots.default?.())}})
   app.config.warnHandler = () => {};hostRoot = {tag: '#root', props: {}};app.mount(hostRoot);await settle()
 }
-async function openProviders(open: boolean) {
-  publicNode(n => n.props['data-free-provider-disclosure'] !== undefined).props.onToggle({currentTarget: {open}})
-  await settle()
-}
 async function mountFree(values: Record<string, unknown> = {}) {
   await mount('FreeTranslationSettings', {config: runtime.reactive(new Config()), ...values})
 }
@@ -153,18 +149,17 @@ function invalidate(reason: string) {
 }
 
 describe('免费设置的轮询和模板事件归属', () => {
-  it('默认展开即轮询，手动收起立即取消等待并拒绝迟到结果，再展开重新读取', async () => {
+  it('参与翻译的服务常驻展开不可折叠，挂载即轮询，停用立即取消等待并拒绝迟到结果，重新激活后恢复读取', async () => {
     const pending = deferred<unknown>();send.mockReturnValueOnce(pending.promise)
     await mountFree()
-    expect(publicNode(n => n.props['data-free-provider-disclosure'] !== undefined).props.open).toBe(true)
+    expect(publicNode(n => n.tag === 'section' && n.props['data-free-provider-panel'] !== undefined)).toBeDefined()
+    expect(descendants(hostRoot).some(n => n.tag === 'details')).toBe(false)
     expect(send).toHaveBeenCalledOnce();expect(timerCount()).toBe(2)
-    // 表单仍挂载，既有节点开关和邮箱草稿不因折叠丢失。
     expect(descendants(hostRoot).filter(n => n.props['data-fallback-provider'])).toHaveLength(FREE_TRANSLATION_PROVIDERS.length)
-    state.myMemoryEmailDraft = 'unsaved@example.test'
-    await openProviders(false);expect(timerCount()).toBe(0);expect(state.myMemoryEmailDraft).toBe('unsaved@example.test')
+    props.active = false;await settle();expect(timerCount()).toBe(0)
     pending.resolve(response());await settle();expect(state.weightSnapshot).toBeNull()
     await tickIntervals(2);expect(send).toHaveBeenCalledOnce()
-    send.mockResolvedValueOnce(response());await openProviders(true)
+    send.mockResolvedValueOnce(response());props.active = true;await settle()
     expect(send).toHaveBeenCalledTimes(2);expect(state.weightSnapshot.observedAt).toBe(123);expect(timerCount()).toBe(1)
     props.active = false;await settle();expect(timerCount()).toBe(0)
   })

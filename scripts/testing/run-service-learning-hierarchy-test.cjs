@@ -102,13 +102,9 @@ async function main() {
     await navigate(`${origin}/${optionsEntry}#${section}`, viewport);
     await page.locator('.settings-app').waitFor(); await page.locator(`#${section}`).waitFor({state: 'visible'}); await settle();
   }
-  const disclosure = () => page.locator('details[data-free-provider-disclosure]');
+  const providerPanel = () => page.locator('section[data-free-provider-panel]');
   const requestDisclosure = () => page.locator('details[data-service-request-disclosure]');
   const rows = () => page.locator('[data-fallback-provider]');
-  async function providerOpen(open) {
-    if ((await disclosure().getAttribute('open') !== null) !== open) await disclosure().locator(':scope > summary').click();
-    await until(async () => await page.locator('[data-fallback-provider]:visible').count() === (open ? 16 : 0), `provider rows ${open ? 'open' : 'closed'}`);
-  }
   async function selectService(id) {
     const toggle = page.locator('.mobile-directory-toggle');
     if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
@@ -189,21 +185,19 @@ async function main() {
     await until(async () => {try {return Boolean((await readConfig()).uiLanguage);} catch {return false;}}, 'configuration initialized');
     await patchFixture({uiLanguageSetupCompleted: true, uiLanguage: 'zh-CN', theme: 'light', interfaceSkin: 'default', interfaceFont: 'system', animations: false, service: 'freeTranslation', freeTranslationMode: 'balanced', freeTranslationOrder: PROVIDERS});
 
-    currentCase = 'provider-persistence'; await openOptions('settings-services'); await disclosure().waitFor(); await defaultAction('freeTranslation');
-    assert.notEqual(await disclosure().getAttribute('open'), null); assert.equal(await rows().count(), 16); assert.equal(await page.locator('[data-fallback-provider]:visible').count(), 16);
-    assert.match(await disclosure().locator(':scope > summary').textContent(), /参与翻译的服务/u);
-    await providerOpen(false);
-    await providerOpen(true);
+    currentCase = 'provider-persistence'; await openOptions('settings-services'); await providerPanel().waitFor(); await defaultAction('freeTranslation');
+    assert.equal(await providerPanel().locator('details, summary').count(), 0); assert.equal(await rows().count(), PROVIDERS.length); assert.equal(await page.locator('[data-fallback-provider]:visible').count(), PROVIDERS.length);
+    assert.match(await providerPanel().locator(':scope > header').textContent(), /参与翻译的服务/u);
     assert.deepEqual((await rows().evaluateAll(nodes => nodes.map(node => node.dataset.fallbackProvider))).sort(), [...PROVIDERS].sort());
     const targetSwitch = () => page.locator('[data-fallback-provider="microsoft"]').getByRole('switch');
     assert.equal(await targetSwitch().getAttribute('aria-checked'), 'true'); await page.locator('[data-fallback-provider="microsoft"] .el-switch').click();
     await until(async () => !(await readConfig()).freeTranslationOrder.includes('microsoft'), 'provider disable saved');
-    await openOptions('settings-services'); assert.notEqual(await disclosure().getAttribute('open'), null);
+    await openOptions('settings-services'); await providerPanel().waitFor();
     assert.equal(await targetSwitch().getAttribute('aria-checked'), 'false'); await shot('provider-disabled-reopened', 'light');
     await page.locator('[data-fallback-provider="microsoft"] .el-switch').click(); await until(async () => (await readConfig()).freeTranslationOrder.includes('microsoft'), 'provider enable saved');
-    await openOptions('settings-services'); await providerOpen(true); assert.equal(await targetSwitch().getAttribute('aria-checked'), 'true');
+    await openOptions('settings-services'); await providerPanel().waitFor(); assert.equal(await targetSwitch().getAttribute('aria-checked'), 'true');
     await selectService('microsoft'); await defaultAction('microsoft'); await selectService('freeTranslation'); await defaultAction('freeTranslation');
-    report.cases.push({name: 'provider-persistence', rows: 16, defaultExpanded: true, disabledAndEnabledReopened: true, defaultUnchangedByBrowsing: true});
+    report.cases.push({name: 'provider-persistence', rows: PROVIDERS.length, alwaysExpanded: true, disabledAndEnabledReopened: true, defaultUnchangedByBrowsing: true});
 
     currentCase = 'request-limit-disclosure';
     const limits = () => requestDisclosure().getByTestId('request-limit-settings');
@@ -264,11 +258,10 @@ async function main() {
 
     for (const theme of ['light', 'dark']) for (const width of [1440, 390]) {
       const suffix = `${theme}-${width}`, viewport = {width, height: width === 390 ? 844 : 960};
-      await patchFixture({theme}); await openOptions('settings-services', viewport); await disclosure().waitFor(); await defaultAction('freeTranslation');
+      await patchFixture({theme}); await openOptions('settings-services', viewport); await providerPanel().waitFor(); await defaultAction('freeTranslation');
       assert.notEqual(await requestDisclosure().getAttribute('open'), null); assert.match(await requestSummary().innerText(), /跟随全局设置/u);
-      assert.notEqual(await disclosure().getAttribute('open'), null); await providerOpen(false); await disclosure().scrollIntoViewIfNeeded(); await shot(`services-collapsed-${suffix}`, theme);
-      await providerOpen(true); await disclosure().locator(':scope > summary').scrollIntoViewIfNeeded(); await shot(`services-expanded-${suffix}`, theme);
-      await providerOpen(false); await requestSummary().scrollIntoViewIfNeeded();
+      await providerPanel().locator(':scope > header').scrollIntoViewIfNeeded(); await shot(`services-expanded-${suffix}`, theme);
+      await requestSummary().scrollIntoViewIfNeeded();
       await requestSummary().hover();
       const corners = await requestDisclosure().evaluate(element => {
         const card = getComputedStyle(element), summary = getComputedStyle(element.querySelector(':scope > summary'));

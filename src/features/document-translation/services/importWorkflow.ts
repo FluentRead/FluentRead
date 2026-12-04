@@ -86,8 +86,10 @@ export function createDocumentImportWorkflow(ports: DocumentImportPorts) {
                     if (saved) {
                         const restored = restoreDocumentHistoryPdfOcr(saved, parsed);
                         task.document = restored.document;
-                        Object.assign(task, restoreDocumentHistoryRevisions(saved, restored.document, ports.parsedVersion, restored.segmentOrigins),
-                            {fingerprint: saved.fingerprint, bypassCache: saved.bypassCache === true});
+                        const restoredRevisions = restoreDocumentHistoryRevisions(saved, restored.document, ports.parsedVersion, restored.segmentOrigins);
+                        Object.assign(task, restoredRevisions,
+                            {fingerprint: saved.fingerprint, bypassCache: saved.bypassCache === true,
+                                ...(restoredRevisions.translations.some(text => text?.trim()) && saved.updatedAt ? {translatedAt: saved.updatedAt} : {})});
                         task.delimitedColumns = normalizeDelimitedColumns(restored.document, saved.delimitedColumns);
                         // 同版本记录刚被读取，未经编辑不应立刻生成新写入身份干扰其他页面。
                         if (saved.parsedVersion === ports.parsedVersion) task.savedRevision = 0;
@@ -148,10 +150,12 @@ export function createDocumentImportWorkflow(ports: DocumentImportPorts) {
             const outdatedDocx = snapshot?.binary?.kind === 'docx' && snapshot.binary.inlineFormatting !== true;
             if (!snapshot?.segments || invalidPdf || outdatedMarkdown || outdatedDocx) {await readFiles([file], record.sourceUrl, operation);return;}
             const task = ports.createTask(file, record.sourceUrl);
+            const restoredRevisions = restoreDocumentHistoryRevisions(record, snapshot, ports.parsedVersion);
             Object.assign(task, {document: snapshot, historyId: record.id, historyVersion: result.version, bytes: record.bytes, mimeType: record.mimeType,
-                ...restoreDocumentHistoryRevisions(record, snapshot, ports.parsedVersion), fingerprint: record.fingerprint,
+                ...restoredRevisions, fingerprint: record.fingerprint,
                 delimitedColumns: normalizeDelimitedColumns(snapshot, record.delimitedColumns),
                 bypassCache: record.bypassCache === true,
+                ...(restoredRevisions.translations.some(text => text?.trim()) && record.updatedAt ? {translatedAt: record.updatedAt} : {}),
                 savedRevision: 0});
             ports.appendTask(task, true);
         }),

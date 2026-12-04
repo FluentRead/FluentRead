@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/content/controls.ts
  * 失败层级：错误时仅突出语言准备、模型、服务或重试中的一个主操作，其余动作放入默认收起的原生详情；状态变化仍由同一操作条承接。
- * 文件职责：创建图片翻译的极简纯图标角标操作条与居中毛玻璃旋转指示器，支持单图反馈、不遮挡阅读的漫画模式与单页悬停微胶囊，支持取消、重试、单页原图切换与重译以及首次语言准备和设置导航。
+ * 文件职责：创建图片翻译的极简纯图标角标操作条与居中毛玻璃旋转指示器，支持单图反馈、单图按住对比原图与一键重译、不遮挡阅读的漫画模式与单页悬停微胶囊，支持取消、重试、单页原图切换与重译以及首次语言准备和设置导航。
  * 主要内容：单图提供左下角无框低饱和图标入口、居中纯图标毛玻璃旋转加载球（悬停切换取消图标，首次下载资源时平滑展开百分比胶囊）、纯图标已译微胶囊与全文详情；支持按场景控制是否在文案旁显示百分比，避免常规翻译阶段文字抖动；缺资源回退的已有译文在状态探测或失败时保留可见主入口和展开面板，普通加载与错误仍默认隐藏旧阅读器；文字面板记录实际触发入口并按焦点所有权归还，入口消失时仅回退到同一结果的可见文字按钮，品牌提示沿用注入的界面本地化端口；漫画处理时在图片可见边缘延迟显示同质感极简圆环，暂停会话后的单页排队可取消，失败时在同一边缘提供紧凑的重试、详情及设置入口，恢复动作先于独立滚动的长错误详情，完成页在未悬停或聚焦时完全隐藏，悬停或键盘聚焦才按需显现轻量单页原图/译图切换与重新翻译微胶囊，不展开常驻阅读面板；任务旋转独立于装饰动画开关并保留系统减少动态效果偏好。
  * 模块边界：仅操作所属 Shadow DOM，不读取配置、不访问网络、不持有图片请求；业务动作及生命周期由 content/runtime 注入。
  */
@@ -34,7 +34,7 @@ function mayFocusReader(trigger: HTMLElement): boolean {
     }
 }
 
-export function createImageControls(actions: {onAction(): void; onPrepare(): void; onRetranslate?(): void; onDismiss?(): void; onInspect?(): void; onSettings?(section: ImageSettingsSection): void; translate?(source: string): string; onWarning?(event: MouseEvent): void}) {
+export function createImageControls(actions: {onAction(): void; onPrepare(): void; onRetranslate?(): void; onPeekOriginal?(peeking: boolean): void; onDismiss?(): void; onInspect?(): void; onSettings?(section: ImageSettingsSection): void; translate?(source: string): string; onWarning?(event: MouseEvent): void}) {
     const localize = (source: string) => actions.translate?.(source) ?? source;
     const element = document.createElement('div');
     element.className = 'fr-image-controls';
@@ -190,11 +190,37 @@ export function createImageControls(actions: {onAction(): void; onPrepare(): voi
         spinner.hidden = phase !== 'loading';
     };
     let disposed = false;
+    let peekable = false;
+    let peeking = false;
+    let suppressClick = false;
+    let peekTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelPeek = (suppress = false) => {
+        if (peekTimer !== null) {clearTimeout(peekTimer); peekTimer = null;}
+        if (peeking) {
+            peeking = false;
+            element.dataset.peeking = 'false';
+            actions.onPeekOriginal?.(false);
+            if (suppress) suppressClick = true;
+        }
+    };
+    const handleButtonPointerDown = (event: PointerEvent) => {
+        if (!event.isTrusted || disposed || !peekable || event.button !== 0) return;
+        cancelPeek(false);
+        peekTimer = setTimeout(() => {
+            peekTimer = null;
+            peeking = true;
+            element.dataset.peeking = 'true';
+            actions.onPeekOriginal?.(true);
+        }, 180);
+    };
+    const handleButtonPointerUp = () => cancelPeek(true);
+    const handleButtonPointerAbort = () => cancelPeek(false);
     const handleClick = (event: MouseEvent) => {
         if (!event.isTrusted || disposed) return;
         event.stopPropagation();
         const target = event.target;
         if (target === button) {
+            if (suppressClick) {suppressClick = false; return;}
             if (phase === 'error' && feedback.dataset.preparation === 'true') actions.onDismiss?.();
             else actions.onAction();
         }
@@ -227,6 +253,11 @@ export function createImageControls(actions: {onAction(): void; onPrepare(): voi
     // 只隔离本操作条的输入，绝不在 document 注册会影响宿主快捷键/滚轮的监听器。
     element.addEventListener('click', handleClick);
     row.addEventListener('click', handleClick);
+    button.addEventListener('pointerdown', handleButtonPointerDown);
+    button.addEventListener('pointerup', handleButtonPointerUp);
+    button.addEventListener('pointercancel', handleButtonPointerAbort);
+    button.addEventListener('pointerleave', handleButtonPointerAbort);
+    button.addEventListener('blur', handleButtonPointerAbort);
     for (const event of ['pointerdown', 'keydown', 'keyup', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel']) {
         element.addEventListener(event, isolate);
         row.addEventListener(event, isolate);
@@ -244,14 +275,17 @@ export function createImageControls(actions: {onAction(): void; onPrepare(): voi
     row.append(...actionButtons, more);
     feedback.append(heading, status, progressBar, errorDetails);
     element.append(details, row);
-    const update = (next: ImageControlPhase, message: string, options: {prepare?: boolean; animations?: boolean; progress?: number; showPercent?: boolean; quiet?: boolean; warning?: boolean; warningAction?: boolean; queued?: boolean; modelSettings?: boolean; serviceSettings?: boolean; errorDetails?: string; retainedReading?: boolean; mangaActions?: boolean; mangaOriginalShown?: boolean} = {}) => {
+    const update = (next: ImageControlPhase, message: string, options: {prepare?: boolean; animations?: boolean; progress?: number; showPercent?: boolean; quiet?: boolean; warning?: boolean; warningAction?: boolean; queued?: boolean; modelSettings?: boolean; serviceSettings?: boolean; errorDetails?: string; retainedReading?: boolean; mangaActions?: boolean; mangaOriginalShown?: boolean; retranslate?: boolean; peekable?: boolean} = {}) => {
         phase = next;
         retainedReading = options.retainedReading === true && (next === 'loading' || next === 'error');
         const mangaActions = options.quiet === true && next === 'translated' && options.mangaActions === true;
         const mangaOriginalShown = mangaActions && options.mangaOriginalShown === true;
+        peekable = next === 'translated' && options.quiet !== true && options.peekable === true;
+        if (!peekable) cancelPeek(false);
         element.dataset.phase = next;
         element.dataset.mangaActions = String(mangaActions);
         element.dataset.mangaOriginal = String(mangaOriginalShown);
+        element.dataset.peeking = String(peeking);
         button.dataset.phase = next;
         feedback.dataset.phase = next;
         feedback.dataset.manga = String(options.quiet === true);
@@ -270,7 +304,8 @@ export function createImageControls(actions: {onAction(): void; onPrepare(): voi
         refreshLanguage();
         warningButton.hidden = !(feedback.dataset.warning === 'true' && options.warningAction === true);
         if (warningButton.hidden) warningButton.remove();else if (warningButton.parentElement !== feedback) feedback.append(warningButton);
-        retranslate.hidden = !mangaActions;
+        const showRetranslate = mangaActions || (next === 'translated' && options.quiet !== true && options.retranslate === true);
+        retranslate.hidden = !showRetranslate;
         if (retranslate.hidden) retranslate.remove();else if (retranslate.parentElement !== row) row.insertBefore(retranslate, more);
         status.hidden = next === 'idle' || (next === 'translated' && (feedback.dataset.warning !== 'true' || !warningButton.hidden));
         feedback.hidden = feedback.dataset.warning === 'true' ? false : options.quiet === true ? next !== 'loading' && next !== 'error' : status.hidden;
@@ -324,6 +359,7 @@ export function createImageControls(actions: {onAction(): void; onPrepare(): voi
         },
         dispose() {
             disposed = true;
+            cancelPeek(false);
             reader.dispose();
             element.removeEventListener('focusin', focusIn);
             element.removeEventListener('focusout', focusOut);
@@ -331,6 +367,11 @@ export function createImageControls(actions: {onAction(): void; onPrepare(): voi
             details.removeEventListener('focusout', focusOut);
             element.removeEventListener('click', handleClick);
             row.removeEventListener('click', handleClick);
+            button.removeEventListener('pointerdown', handleButtonPointerDown);
+            button.removeEventListener('pointerup', handleButtonPointerUp);
+            button.removeEventListener('pointercancel', handleButtonPointerAbort);
+            button.removeEventListener('pointerleave', handleButtonPointerAbort);
+            button.removeEventListener('blur', handleButtonPointerAbort);
             for (const event of ['pointerdown', 'keydown', 'keyup', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel']) {
                 element.removeEventListener(event, isolate);
                 row.removeEventListener(event, isolate);

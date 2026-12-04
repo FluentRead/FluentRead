@@ -20,5 +20,18 @@
   "document.landing.workflowBilingual": "이중 언어 대조",
   "document.landing.workflowProofread": "문단별 교정",
   "document.landing.workflowExport": "서식 유지 내보내기",
-  "document.landing.samplesBadge": "샘플 3종"
+  "document.landing.samplesBadge": "샘플 3종",
+  "document.landing.translatedAt": "{time} 번역됨",
+  "document.landing.translatedWithServiceAt": "{service}로 {time} 번역됨",
+  "document.landing.settingsChangedHint": "설정이 변경되었습니다. 기존 번역은 유지되며 새 설정으로 번역하면 처음부터 다시 시작합니다.",
+  "document.landing.settingsChangedWithServiceHint": "이전에 {service}로 번역되었습니다. 기존 번역은 유지되며 새 설정으로 번역하면 처음부터 다시 시작합니다.",
+  "document.landing.readyTitle": "문서 준비 완료",
+  "document.landing.readyMultiCount": "{count}개 문서 준비 완료",
+  "document.landing.readyPagesSegments": "{pages}페이지 · {segments}개 문단",
+  "document.landing.readySegments": "{segments}개 문단",
+  "document.landing.readyRestored": "이전 번역 유지됨 ({completed}/{total})",
+  "document.landing.enterReader": "읽기 시작",
+  "document.landing.enterReaderOnly": "번역 없이 읽기",
+  "document.landing.reselectFile": "다시 선택",
+  "document.landing.moreSettings": "추가 설정"
 }

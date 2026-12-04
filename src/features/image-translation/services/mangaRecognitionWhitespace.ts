@@ -15,6 +15,7 @@
  * 彩底重叠字形：其他颜色投影没有词界时，最多在65536像素的单个裁图核对三层二维字形。强颜色变化、公共完整空列与更高的原模型空格分数同时通过才恢复词界，整页另计扫描、组件和模型时间步。
  * 紧裁彩字的单层投影：墨迹触及上下边缘时，断掉的横笔可能留下假的空列。已有空格与独立空列吻合时，借同一行的模型帧距离排除偏短的新增候选。
  * 浅有色底紧裁衬线：仅当最大的原底色间隙明显比其他空隙宽，并被同帧相邻字符和强空格峰共同确认时恢复单个词间空格；四种紧裁配色路径共享单次 4096 色直方图预筛，CTC 扫描避免每步临时数组分配。
+ * 伪空格抑制：针对 `ppu-paddle-ocr` 宽字符（如 `m`/`w`）在比例字体中触发的 `injectGapSpaces` 词内误插空格（如 `Blum enthal`/`remem ber`/`com plex`），在不透明近纯色裁图上记录列墨空隙并结合同帧 CTC 空格概率；仅当模型未输出空格、空格概率极低（<=0.05）且物理像素空隙远小于同行真实词距中位数（<=42%）时才移除该词内伪空格，保留所有真实词界。
  * 模块边界：只给锁定的 per-box、原比例 SDK 路径提供可选文字后处理，不导入 SDK 私有解码器，不修改概率或原像素；
  * CTC 横坐标只是空间候选，不是字形或擦除边界，物理空隙仍不能证明作者的语义空格，真实异常由调用方保留首因。
  */
@@ -33,6 +34,7 @@ export const MANGA_RECOGNITION_WHITESPACE_LIMITS=Object.freeze({
     lightColorPixels:262_144,lightColorRuns:512,lightColorSteps:512,
     connectedColorPixels:524_288,connectedColorRuns:512,connectedColorSteps:512,
     clippedTintedPixels:262_144,clippedTintedRuns:512,clippedTintedSteps:512,
+    spuriousSpaceSteps:16_384,
 });
 export interface MangaWhitespaceRun {
     boxes:readonly {width:number;height:number}[];batchSize:number;dictionary:readonly string[];
@@ -43,7 +45,7 @@ export interface MangaWhitespaceReceipt {
 }
 interface Gap {start:number;end:number;after?:number}
 export interface MangaTerminalPeriodEvidence {start:number;previousInkEnd:number}
-interface Projection {width:number;gaps:Gap[];characters?:number;neutral?:true;tinted?:true;dark?:true;lightColor?:true;connectedColor?:true;clippedTintedGap?:true;clippedInk?:true;terminalPeriod?:MangaTerminalPeriodEvidence}
+interface Projection {width:number;gaps:Gap[];nearFlatGaps?:Gap[];characters?:number;neutral?:true;tinted?:true;dark?:true;lightColor?:true;connectedColor?:true;clippedTintedGap?:true;clippedInk?:true;terminalPeriod?:MangaTerminalPeriodEvidence}
 interface Trace {indices:Uint32Array;spaces:Float32Array;valid:number;paddedWidth:number}
 
 function gapAt(gaps:readonly Gap[],x:number):Gap|undefined {
@@ -127,6 +129,117 @@ function inspectTightPaletteFlags(data:Uint8ClampedArray,width:number):TightPale
     };
 }
 
+/** 在不透明近纯色（含 JPEG 压缩）多词 48px 裁图上提取全部零墨列空隙，供词内伪空格抑制核验真实像素字距。 */
+function observeNearFlatColumnGaps(data:Uint8ClampedArray,width:number):Gap[]|undefined {
+    if(width<120)return;
+    const buckets=new Map<number,[number,number,number,number]>();
+    let borderCount=0;
+    const addBorder=(x:number,y:number)=>{
+        const o=(y*width+x)*4;
+        const r=data[o],g=data[o+1],b=data[o+2];
+        const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
+        let entry=buckets.get(key);
+        if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
+        entry[0]+=r;entry[1]+=g;entry[2]+=b;entry[3]+=1;
+        borderCount++;
+    };
+    for(let x=0;x<width;x++){addBorder(x,0);addBorder(x,47);}
+    let best!:[number,number,number,number];
+    for(const entry of buckets.values())if(!best||entry[3]>best[3])best=entry;
+    if(best[3]<borderCount*.75)return;
+    const bgR=Math.round(best[0]/best[3]),bgG=Math.round(best[1]/best[3]),bgB=Math.round(best[2]/best[3]);
+    const hasInk=new Uint8Array(width);
+    for(let y=2;y<46;y++){
+        for(let x=0;x<width;x++){
+            const o=(y*width+x)*4;
+            if(Math.max(Math.abs(data[o]-bgR),Math.abs(data[o+1]-bgG),Math.abs(data[o+2]-bgB))>=64)hasInk[x]=1;
+        }
+    }
+    const gaps:Gap[]=[];
+    let wideCount=0,narrowCount=0;
+    let x=0;
+    while(x<width&&!hasInk[x])x++;
+    while(x<width){
+        while(x<width&&hasInk[x])x++;
+        const start=x;
+        while(x<width&&!hasInk[x])x++;
+        if(x<width&&x>start){
+            const span=x-start;
+            gaps.push({start,end:x});
+            if(span>=6)wideCount++;
+            else if(span<=3)narrowCount++;
+        }
+    }
+    // 只有同时具备多处真实词距与词内字距的多词长行才读 CTC，避免短词与等距字跟踪触发额外扫描。
+    return wideCount>=2&&narrowCount>=2?gaps:undefined;
+}
+
+/** 结合同帧 CTC 空格概率与 48px 裁图列墨空隙，移除 `injectGapSpaces` 在宽字母后误插的词内空格。 */
+function pruneSpuriousInjectedSpaces(
+    text:string,
+    chars:readonly {character:string;t:number;index:number}[],
+    trace:Trace,
+    nearFlatGaps:readonly Gap[],
+    addedUnits:ReadonlySet<number>,
+    spaceClass:number,
+):string {
+    const frameWidth=trace.paddedWidth/trace.indices.length;
+    const widestGapBetween=(x0:number,x1:number):number=>{
+        let best=0;
+        for(let i=0;i<nearFlatGaps.length;i++){
+            const g=nearFlatGaps[i];
+            if(g.end<=x0)continue;
+            if(g.start>=x1)break;
+            const w=g.end-g.start;
+            if(w>best)best=w;
+        }
+        return best;
+    };
+    const existingSpaces=new Set<number>();
+    let units=0;
+    for(const ch of text){
+        if(ch===' ')existingSpaces.add(units);
+        else units+=ch.length;
+    }
+    const realGaps:number[]=[];
+    const suspects:Array<{units:number;gap:number}>=[];
+    units=0;
+    for(let i=0;i+1<chars.length;i++){
+        const left=chars[i],right=chars[i+1];
+        units+=left.character.length;
+        if(!existingSpaces.has(units)||addedUnits.has(units))continue;
+        const leftX=(left.t+.5)*frameWidth,rightX=(right.t+.5)*frameWidth;
+        const physGap=widestGapBetween(leftX,rightX);
+        let emittedSpace=false,maxSpaceProb=0;
+        for(let t=left.t;t<=right.t;t++){
+            if(trace.indices[t]===spaceClass)emittedSpace=true;
+            if(trace.spaces[t]>maxSpaceProb)maxSpaceProb=trace.spaces[t];
+        }
+        if(emittedSpace||maxSpaceProb>.05){
+            if(physGap>0)realGaps.push(physGap);
+        }else if(/^[A-Za-z]$/u.test(left.character)&&/^[a-z]$/u.test(right.character)){
+            suspects.push({units,gap:physGap});
+        }else if(physGap>0){
+            realGaps.push(physGap);
+        }
+    }
+    if(!suspects.length||realGaps.length<2)return text;
+    realGaps.sort((a,b)=>a-b);
+    const medianWordGap=realGaps[realGaps.length>>1];
+    if(medianWordGap<5)return text;
+    const maxKerningGap=Math.max(2,Math.floor(medianWordGap*.42));
+    const remove=new Set<number>();
+    for(const s of suspects)if(s.gap<=maxKerningGap)remove.add(s.units);
+    if(!remove.size)return text;
+    let out='';units=0;
+    for(const ch of text){
+        if(ch===' '&&remove.has(units))continue;
+        out+=ch;
+        if(ch!==' ')units+=ch.length;
+    }
+    return out;
+}
+
 /** 同宽同内容也不能替代原索引；所有可选状态只属于当前串行 run。 */
 export function createMangaRecognitionWhitespace(){
     const limits=MANGA_RECOGNITION_WHITESPACE_LIMITS;
@@ -139,6 +252,7 @@ export function createMangaRecognitionWhitespace(){
     let lightColorPixels=0,lightColorRuns=0,lightColorSteps=0;
     let connectedColorPixels=0,connectedColorRuns=0,connectedColorSteps=0;
     let clippedTintedPixels=0,clippedTintedRuns=0,clippedTintedSteps=0;
+    let spuriousSpaceSteps=0;
     const current=()=>{if(!active||signal?.aborted){scope=undefined;return;}return scope;};
     const disable=()=>{scope=undefined;};
     function withTerminalPeriod(text:string,position:number|undefined,projection:Projection):string {
@@ -240,36 +354,41 @@ export function createMangaRecognitionWhitespace(){
             if(runs>=limits.runs)return;
             runs++;edges.push(x);while(x<width&&counts[x]!==0)x++;edges.push(x);
         }
+        const withNearFlat=(projection:Projection|undefined):Projection|undefined=>{
+            const nearFlatGaps=observeNearFlatColumnGaps(data,width);
+            if(!nearFlatGaps)return projection;
+            return projection?{...projection,nearFlatGaps}:{width,gaps:[],nearFlatGaps};
+        };
         const gaps=Array.from({length:Math.max(0,edges.length/2-1)},(_,i)=>({start:edges[i*2+1],end:edges[i*2+2],index:i}));
         if(gaps.length<2){
             if(flatBorder&&edges.length&&inkPixels+width*48*2<=limits.inkPixels){
                 inkPixels+=width*48*2;const budget={remaining:limits.inkRuns-inkRuns};
                 const supplemental=observeMangaRecognitionInkProjection(data,width,budget);inkRuns=limits.inkRuns-budget.remaining;
                 // 恒色完整外周不含触碰右下边缘的裁切句点；保留非恒色分支原有句点处理。
-                if(supplemental)return{width,...supplemental};
+                if(supplemental)return withNearFlat({width,...supplemental});
             }
             if(!flatBorder&&!edges.length&&Math.max(baseR,baseG,baseB)-Math.min(baseR,baseG,baseB)<=16
                 &&neutralPixels+width*48*2<=limits.neutralPixels){
                 neutralPixels+=width*48*2;const budget={remaining:limits.neutralRuns-neutralRuns};
                 const supplemental=observeMangaRecognitionNeutralProjection(data,width,budget);neutralRuns=limits.neutralRuns-budget.remaining;
-                if(supplemental)return{width,...supplemental,neutral:true};
+                if(supplemental)return withNearFlat({width,...supplemental,neutral:true});
             }
             // 先按已读首像素筛掉原灰度背景，不让灰度反例消耗浅色底的独立余额。
             if(!flatBorder&&!edges.length&&Math.max(baseR,baseG,baseB)>=220&&Math.max(baseR,baseG,baseB)-Math.min(baseR,baseG,baseB)>16
                 &&tintedPixels+width*48*2<=limits.tintedPixels){
                 tintedPixels+=width*48*2;const budget={remaining:limits.tintedRuns-tintedRuns};
                 const supplemental=observeMangaRecognitionTintedProjection(data,width,budget);tintedRuns=limits.tintedRuns-budget.remaining;
-                if(supplemental)return{width,...supplemental,tinted:true};
+                if(supplemental)return withNearFlat({width,...supplemental,tinted:true});
             }
-            return terminalPeriod?{width,gaps:[],terminalPeriod}:tightProjection();
+            return withNearFlat(terminalPeriod?{width,gaps:[],terminalPeriod}:tightProjection());
         }
         const sorted=[...gaps].sort((a,b)=>(a.end-a.start)-(b.end-b.start)||a.index-b.index),rank=new Uint32Array(gaps.length);
         sorted.forEach((gap,index)=>{rank[gap.index]=index;});
         const mid=Math.floor((gaps.length-1)/2);
         const significant=gaps.filter(gap=>{const other=sorted[mid+(rank[gap.index]<=mid?1:0)];return gap.end-gap.start>=2*(other.end-other.start)+1;});
-        if(significant.length||terminalPeriod)return{width,gaps:significant.map(({start,end})=>({start,end})),
-            ...(clippedInk?{clippedInk:true}:{}),...(terminalPeriod?{terminalPeriod}:{})};
-        return tightProjection();
+        if(significant.length||terminalPeriod)return withNearFlat({width,gaps:significant.map(({start,end})=>({start,end})),
+            ...(clippedInk?{clippedInk:true}:{}),...(terminalPeriod?{terminalPeriod}:{})});
+        return withNearFlat(tightProjection());
     }
     function capture(data:Float32Array,row:number,T:number,width:number,paddedWidth:number):Trace|undefined {
         const indices=new Uint32Array(T),spaces=new Float32Array(T),C=limits.classes;
@@ -333,6 +452,9 @@ export function createMangaRecognitionWhitespace(){
         const at=new Set(candidates.filter(candidate=>uses.get(candidate.gap)===1&&candidate.frameSpan>=minimumWordSpan).map(candidate=>candidate.units));
         let output='';units=0;
         for(const char of text){output+=char;if(char!==' '){units+=char.length;if(at.has(units))output+=' ';}}
+        if(projection.nearFlatGaps?.length){
+            output=pruneSpuriousInjectedSpaces(output,chars,trace,projection.nearFlatGaps,at,limits.classes-1);
+        }
         const lastCharacter=chars.at(-1),position=lastCharacter&&output===output.trimEnd()&&/[A-Za-z]$/u.test(output)
             ?(lastCharacter.t+.5)/trace.valid:undefined;
         return withTerminalPeriod(output,position,projection);
@@ -343,6 +465,7 @@ export function createMangaRecognitionWhitespace(){
             crops=pixels=runs=steps=inkPixels=inkRuns=inkSteps=neutralPixels=neutralRuns=neutralSteps=tintedPixels=tintedRuns=tintedSteps=darkPixels=darkRuns=darkSteps=0;
             lightColorPixels=lightColorRuns=lightColorSteps=connectedColorPixels=connectedColorRuns=connectedColorSteps=0;
             clippedTintedPixels=clippedTintedRuns=clippedTintedSteps=0;
+            spuriousSpaceSteps=0;
         },
         beginRun(options:MangaWhitespaceRun){
             scope=undefined;
@@ -394,7 +517,8 @@ export function createMangaRecognitionWhitespace(){
             const T=dims[1];
             const canCapture=(index:number)=>{
                 const projection=run.projections.get(index);
-                if(!projection?.gaps.length)return false;
+                if(!projection?.gaps.length&&!projection?.nearFlatGaps?.length)return false;
+                if(!projection.gaps.length)return spuriousSpaceSteps+T<=limits.spuriousSpaceSteps;
                 if(projection.clippedTintedGap)return clippedTintedSteps+T<=limits.clippedTintedSteps;
                 if(projection.characters===undefined)return steps+T<=limits.steps;
                 if(projection.connectedColor)return connectedColorSteps+T<=limits.connectedColorSteps;
@@ -410,7 +534,8 @@ export function createMangaRecognitionWhitespace(){
             for(let row=0;row<batch.indices.length;row++){
                 const index=batch.indices[row];if(!canCapture(index))continue;
                 const projection=run.projections.get(index)!;
-                if(projection.clippedTintedGap)clippedTintedSteps+=T;
+                if(!projection.gaps.length)spuriousSpaceSteps+=T;
+                else if(projection.clippedTintedGap)clippedTintedSteps+=T;
                 else if(projection.characters===undefined)steps+=T;
                 else if(projection.connectedColor)connectedColorSteps+=T;
                 else if(projection.lightColor)lightColorSteps+=T;

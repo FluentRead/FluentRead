@@ -8,8 +8,10 @@ import {
     extractDocumentSourceHost,
     filterDocumentHistory,
     formatDocumentFileSize,
+    formatDocumentTranslatedTime,
     formatDocumentReaderText,
     getDocumentFormatTone,
+    readTranslatedServiceFromFingerprint,
     hasDocumentPlaceholder,
     DOCUMENT_QUICK_SAMPLES,
     getDocumentExportPreview,
@@ -212,6 +214,20 @@ describe('document translation presentation', () => {
         expect(getDocumentFormatTone('markdown')).toBe('sand');
         expect(getDocumentFormatTone('srt')).toBe('violet');
         expect(getDocumentFormatTone('unknown')).toBe('slate');
+
+        const now = new Date(2026, 11, 4, 15, 30).getTime();
+        expect(formatDocumentTranslatedTime(undefined, 'zh-CN', now)).toBe('');
+        expect(formatDocumentTranslatedTime(0, 'zh-CN', now)).toBe('');
+        expect(formatDocumentTranslatedTime(Number.NaN, 'zh-CN', now)).toBe('');
+        expect(formatDocumentTranslatedTime(new Date(2026, 11, 4, 9, 5).getTime(), 'zh-CN', now)).toMatch(/09:05/);
+        expect(formatDocumentTranslatedTime(new Date(2026, 9, 12, 14, 20).getTime(), 'en-US', now)).toMatch(/14:20/);
+        expect(formatDocumentTranslatedTime(new Date(2025, 4, 3, 8, 0).getTime(), 'en-US', now)).toMatch(/2025/);
+
+        expect(readTranslatedServiceFromFingerprint(undefined)).toBe('');
+        expect(readTranslatedServiceFromFingerprint('not-json')).toBe('');
+        expect(readTranslatedServiceFromFingerprint('null')).toBe('');
+        expect(readTranslatedServiceFromFingerprint(JSON.stringify({service: 123}))).toBe('');
+        expect(readTranslatedServiceFromFingerprint(JSON.stringify({service: 'microsoft'}))).toBe('microsoft');
     });
 
     it('文档首页八语文案键与占位符完全对齐且无中文回漏', () => {

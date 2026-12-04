@@ -169,6 +169,12 @@ async function importFiles(...inputs: File[]) {
     const input = find(node => node.tag === 'input' && node.type === 'file');
     await fire(input, 'change', {files: inputs, value: 'fake-path'});
     expect(input.value).toBe('');
+    await vi.waitFor(() => expect(
+        walk(root).some(node => node.tag === 'h1' && textOf(node) === inputs[0].name)
+        || walk(root).some(node => node.props['data-testid'] === 'landing-confirm-enter'),
+    ).toBe(true));
+    const enterButton = walk(root).find(node => node.props['data-testid'] === 'landing-confirm-enter');
+    if (enterButton) await fire(enterButton, 'click');
     await vi.waitFor(() => expect(walk(root).some(node => node.tag === 'h1' && textOf(node) === inputs[0].name)).toBe(true));
 }
 async function edit(id: number, value: string) {
@@ -1125,6 +1131,8 @@ describe('document user actions: confirmation and task consumers', () => {
         zone.props.onDrop(drop); await flush();
         await vi.waitFor(() => expect(textOf(root)).toContain('valid.txt'));
         expect(drop.defaultPrevented).toBe(true);
+        const enterButton = walk(root).find(node => node.props['data-testid'] === 'landing-confirm-enter');
+        if (enterButton) await fire(enterButton, 'click');
         expect(textOf(root)).toContain('暂不支持该文件格式');
         await fire(labelled('document.batch.remove invalid.exe'), 'click');
         expect(textOf(root)).not.toContain('invalid.exe');

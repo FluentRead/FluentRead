@@ -6,7 +6,7 @@
  */
 import {buildContextMenuPlan, resolveContextMenuPresentation, type ContextMenuPlanItem} from '@/src/core/context-menu/domain';
 import {configReady, subscribeConfig} from '@/src/services/config/store';
-import {type ContextMenuClickInfo, type ContextMenuClickTab} from './contextMenuActions';
+import {handleNativePdfSelectionMenuClick, type ContextMenuClickInfo, type ContextMenuClickTab} from './contextMenuActions';
 import {readContextMenuSettings, type ContextMenuSettingsSnapshot} from './contextMenuPreferences';
 import {renderContextMenuTitle} from '@/src/core/context-menu/presentation';
 import {isBrowserTabId, type TabTranslationState, TabTranslationStateStore} from './tabTranslationState';
@@ -133,6 +133,7 @@ export function installBackgroundContextMenus(
 
         browser.contextMenus.onClicked.addListener((info: any, tab: any) => {
             if (handleToolbarQuickPanelClick(info.menuItemId, tab)) return;
+            if (handleNativePdfSelectionMenuClick(info as ContextMenuClickInfo, (tab ?? {}) as ContextMenuClickTab)) return;
             void clicks.handleClick(info as ContextMenuClickInfo, (tab ?? {}) as ContextMenuClickTab);
         });
     }

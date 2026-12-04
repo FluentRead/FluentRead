@@ -171,8 +171,7 @@ const pages = computed(() =>
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--fr-line);
+  padding: 16px 20px 12px;
 }
 .dd-file-icon {
   display: grid;

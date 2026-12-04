@@ -687,4 +687,90 @@ describe('几何、预算与取消的保守失败',()=>{
         const edits:Array<(p:ImageParagraphGapProof)=>void>=[p=>p.version='wrong' as never,p=>p.width++,p=>p.height++,p=>p.ordinal=0,p=>p.ordinal=129,p=>p.ordinal=NaN,p=>p.pixels++,p=>p.previousSnapshot.text+='x',p=>p.nextSnapshot.confidence=.9,p=>p.previousGeometry.width++,p=>p.nextGeometry.background=[0,0,0,255],p=>p.previousGeometry.background=[24,44,68,254],p=>p.previousGeometry.supportBox.x0=-1];
         for(const edit of edits){const f=basic(),p=produceImageParagraphGapProofs(f.page,200,200,f.pixels)[0];edit(p);expect(adopt(f,[p]).support).toBeUndefined();}
     });
+    it('近纯色 JPEG 净廊证明合段，并严格拦截账号句柄、错位、段尾短行、透明、异物、无抖动纯色与异色墨迹',()=>{
+        const jpegFixture=(opts:{line1?:{text:string;x:number;y:number;w:number;h:number};line2?:{text:string;x:number;y:number;w:number;h:number};ink1?:number[];ink2?:number[];jitter?:boolean}={})=>{
+            const width=260,height=160,pixels=new Uint8ClampedArray(width*height*4);
+            for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+                // ±4 典型 JPEG DCT 波动（超出 tight-field maxStep<=2，精确进入 near-flat）
+                const d=opts.jitter===false?0:((x+y)%2===0?-4:3);
+                pixels.set([251+d,251,251-d,255],(y*width+x)*4);
+            }
+            const l1=opts.line1??{text:'First paragraph body line',x:20,y:20,w:200,h:20};
+            const l2=opts.line2??{text:'second paragraph body line',x:20,y:56,w:170,h:20};
+            const ink1=opts.ink1??[28,30,32,255],ink2=opts.ink2??[30,32,34,255];
+            const paint=(r:{x:number;y:number;w:number;h:number},c:number[])=>{
+                const padY=r.h>=8?2:1,padX=r.w>=16?4:2;
+                for(let y=r.y+padY;y<r.y+r.h-padY;y++)for(let x=r.x+padX;x<r.x+r.w-padX;x++)pixels.set(c,(y*width+x)*4);
+            };
+            paint(l1,ink1);paint(l2,ink2);
+            const set=(x:number,y:number,color=[251,251,251,255])=>{pixels.set(color,(y*width+x)*4);};
+            const page:MangaOcrPage={results:[
+                {text:l1.text,confidence:.98,box:{x:l1.x,y:l1.y,width:l1.w,height:l1.h}},
+                {text:l2.text,confidence:.98,box:{x:l2.x,y:l2.y,width:l2.w,height:l2.h}},
+            ]};
+            return {width,height,pixels,page,set};
+        };
+
+        // 1. 合法近纯色 JPEG 段落（h=20, gap=16 -> 0.8x）生成 near-flat 证明并通过 consumer 校验
+        const ok=jpegFixture();
+        const proofs=produceImageParagraphGapProofs(ok.page,ok.width,ok.height,ok.pixels);
+        expect(proofs).toHaveLength(1);
+        expect(proofs[0].mode).toBe('near-flat');
+        const adopted=adopt(ok,proofs);
+        expect(adopted.support?.successor(adopted.regions[0])).toBe(adopted.regions[1]);
+
+        // 2. consumer 拒绝伪造的 near-flat 证明（端点改为 @handle 破坏 nearFlatContinuation）
+        const fakeHandle=jpegFixture({line2:{text:'@realHandle',x:20,y:56,w:170,h:20}});
+        const tamperedProof:ImageParagraphGapProof={...proofs[0],previous:fakeHandle.page.results[0],next:fakeHandle.page.results[1],
+            previousSnapshot:{text:fakeHandle.page.results[0].text,confidence:.98,box:{...fakeHandle.page.results[0].box}},
+            nextSnapshot:{text:fakeHandle.page.results[1].text,confidence:.98,box:{...fakeHandle.page.results[1].box}}};
+        expect(adopt(fakeHandle,[tamperedProof]).support).toBeUndefined();
+
+        // 3. nearFlatContinuation 几何拦截：@handle、未对齐、段尾短行
+        expect(produceImageParagraphGapProofs(fakeHandle.page,fakeHandle.width,fakeHandle.height,fakeHandle.pixels)).toEqual([]);
+        const misaligned=jpegFixture({line1:{text:'Left line',x:20,y:20,w:200,h:20},line2:{text:'Shifted line',x:34,y:56,w:200,h:20}});
+        expect(produceImageParagraphGapProofs(misaligned.page,misaligned.width,misaligned.height,misaligned.pixels)).toEqual([]);
+        const shortEnd=jpegFixture({line1:{text:'Sentence ends here.',x:20,y:20,w:100,h:20},line2:{text:'Next paragraph begins cleanly here',x:20,y:56,w:200,h:20}});
+        expect(produceImageParagraphGapProofs(shortEnd.page,shortEnd.width,shortEnd.height,shortEnd.pixels)).toEqual([]);
+
+        // 4. 小高度间隙 (boxH=4..5 & boxH=2..3) 与过窄间隙 (w < 16) 分支（不等宽左对齐排除 tight-field）
+        // h=16, gap=14 -> clearance=5, boxH=4 (h>=4 && h<6); h=12, gap=12 -> clearance=5, boxH=2 (h<4)
+        const tinyGap5=jpegFixture({line1:{text:'Small line one',x:20,y:20,w:100,h:16},line2:{text:'Small line two',x:20,y:50,w:80,h:16}});
+        expect(produceImageParagraphGapProofs(tinyGap5.page,tinyGap5.width,tinyGap5.height,tinyGap5.pixels).map(p=>p.mode)).toEqual(['near-flat']);
+        const tinyGap3=jpegFixture({line1:{text:'Tiny one',x:20,y:20,w:80,h:12},line2:{text:'Tiny two',x:20,y:44,w:60,h:12}});
+        expect(produceImageParagraphGapProofs(tinyGap3.page,tinyGap3.width,tinyGap3.height,tinyGap3.pixels).map(p=>p.mode)).toEqual(['near-flat']);
+        const narrowGap=jpegFixture({line1:{text:'Narrow',x:20,y:20,w:14,h:10},line2:{text:'Column',x:20,y:40,w:12,h:10}});
+        expect(produceImageParagraphGapProofs(narrowGap.page,narrowGap.width,narrowGap.height,narrowGap.pixels)).toEqual([]);
+
+        // 5. 间隙透明像素、间隙 >4% 轻度离群（diff=20）、零抖动纯色、墨色区透明、无墨行与深浅异色对比 >=2.2 均拒绝
+        const gapAlpha=jpegFixture();gapAlpha.pixels[(48*260+80)*4+3]=128;
+        expect(produceImageParagraphGapProofs(gapAlpha.page,gapAlpha.width,gapAlpha.height,gapAlpha.pixels)).toEqual([]);
+        const gapNoisy=jpegFixture();
+        for(let x=20;x<220;x+=12){gapNoisy.pixels.set([233,233,233,255],(48*260+x)*4);gapNoisy.pixels.set([233,233,233,255],(48*260+x+1)*4);}
+        expect(produceImageParagraphGapProofs(gapNoisy.page,gapNoisy.width,gapNoisy.height,gapNoisy.pixels)).toEqual([]);
+        const noJitter=jpegFixture({jitter:false});
+        // 在 gap 顶沿 y=45（被 observeNearFlatGap yStart=2 略过）放单像素杂点阻止 flat-owner/tight-field，同时保持中段净廊 0 抖动以触发 jpegJitterPixels===0
+        noJitter.pixels.set([20,20,20,255],(45*260+80)*4);
+        noJitter.pixels.set([240,240,240,255],(19*260+20)*4);
+        expect(produceImageParagraphGapProofs(noJitter.page,noJitter.width,noJitter.height,noJitter.pixels).filter(p=>p.mode==='near-flat')).toEqual([]);
+        const inkAlpha=jpegFixture();inkAlpha.pixels[(28*260+20)*4+3]=200;
+        expect(produceImageParagraphGapProofs(inkAlpha.page,inkAlpha.width,inkAlpha.height,inkAlpha.pixels)).toEqual([]);
+        const emptyLine1=jpegFixture({ink1:[251,251,251,255]});
+        expect(produceImageParagraphGapProofs(emptyLine1.page,emptyLine1.width,emptyLine1.height,emptyLine1.pixels)).toEqual([]);
+        const diffInk=jpegFixture({ink1:[20,20,20,255],ink2:[180,180,180,255]});
+        expect(produceImageParagraphGapProofs(diffInk.page,diffInk.width,diffInk.height,diffInk.pixels)).toEqual([]);
+
+        // 6. nearFlat 墨色采样超出剩余页预算时返回 budget 中止枚举（每对 31,904px，32 对后剩 27,648px，通过端点+profile 24,224px 后被 7,680px 墨色采样拦截）
+        const tallW=300,tallH=2400,tallPixels=new Uint8ClampedArray(tallW*tallH*4);
+        for(let i=0;i<tallW*tallH;i++){const d=i%2===0?-4:3;tallPixels.set([251+d,251,251-d,255],i*4);}
+        const tallLines:MangaOcrPage['results']=[];
+        for(let i=0;i<40;i++){
+            const y=10+i*54;
+            const w=i%2===0?232:192;
+            tallLines.push({text:`Paragraph line number ${i}`,confidence:.98,box:{x:10,y,width:w,height:30}});
+            for(let yy=y+4;yy<y+26;yy++)for(let xx=14;xx<10+w-4;xx++)tallPixels.set([25,25,25,255],(yy*tallW+xx)*4);
+        }
+        const budgeted=produceImageParagraphGapProofs({results:tallLines},tallW,tallH,tallPixels);
+        expect(budgeted.length).toBe(32);
+    });
 });

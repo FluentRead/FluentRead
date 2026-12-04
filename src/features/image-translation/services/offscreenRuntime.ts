@@ -8,7 +8,7 @@
 import {selectChangedTranslations, type OcrLine} from '@/src/features/image-translation/core';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {assembleAreaOcrLines, type AreaTranslationSelection, type AreaRecognitionResult} from '@/src/features/area-translation/protocol';
-import {getInpaintDirtyRects, imageMaskBoxIntersects, inpaintTextRegions} from './inpainting';
+import {consumeInpaintExtraDirtyRects, getInpaintDirtyRects, imageMaskBoxIntersects, inpaintTextRegions} from './inpainting';
 import {
     proposeImageMattePage,
     getImageMatteProposalDrawings,
@@ -93,6 +93,31 @@ import {
 
 export {cropAreaInOffscreen, translateImageTextsInExtension};
 export type {OffscreenImageTranslationLine, OffscreenImageTranslationResult};
+
+function getParagraphLinePitch(region: ImageTextRegion): number | undefined {
+    const sources = region.sourceBoxes;
+    if (!sources || sources.length < 2 || region.vertical || region.quarterTurn) return undefined;
+    const sorted = [...sources].sort((a, b) => a.y0 - b.y0);
+    const pitches: number[] = [];
+    for (let i = 1; i < sorted.length; i++) {
+        const delta = sorted[i].y0 - sorted[i - 1].y0;
+        if (Number.isFinite(delta) && delta > 0) pitches.push(delta);
+    }
+    if (!pitches.length) return undefined;
+    pitches.sort((a, b) => a - b);
+    return pitches[pitches.length >> 1];
+}
+
+function getParagraphFontCap(region: ImageTextRegion, style: ReturnType<typeof getImageSourceTextStyle>): number {
+    const sources = region.sourceBoxes;
+    if (style.inkBounds || style.orientation || !sources || sources.length < 4 || region.vertical || region.quarterTurn) {
+        return style.fontSize;
+    }
+    const heights = sources.map(b => b.y1 - b.y0).filter(h => Number.isFinite(h) && h > 0).sort((a, b) => a - b);
+    if (!heights.length) return style.fontSize;
+    const medianHeight = heights[heights.length >> 1];
+    return Math.min(style.fontSize, medianHeight * 1.02);
+}
 
 interface CandidateEntry {
     index: number;
@@ -438,7 +463,11 @@ async function prepareTranslatedImage(
                 {requireConfirmedTransparency: true});
             const baseBounds = new Map(lines.map(line => [line, clampedDrawBounds.get(line) ?? imageDrawBounds(line, canvas.width, canvas.height)]));
             const appearances = observeImageSourceAppearances(sourcePixels.data, canvas.width, canvas.height, selected.map(c => c.original), line => baseBounds.get(line)!);
-            const fontStyles = new Map(selected.map(candidate => [candidate.translated, getImageSourceTextStyle(context, candidate.original, appearances.get(candidate.original)?.inkBoxes)]));
+            const fontStyles = new Map(selected.map(candidate => {
+                const style = getImageSourceTextStyle(context, candidate.original, appearances.get(candidate.original)?.inkBoxes);
+                const fontSize = getParagraphFontCap(candidate.original, style);
+                return [candidate.translated, fontSize < style.fontSize ? {...style, fontSize} : style];
+            }));
             const orientations = observeImageSourceTypographyGeometry(sourcePixels.data, canvas.width, canvas.height,
                 selected.filter(candidate => !candidate.original.quarterTurn && !fontStyles.get(candidate.translated)!.inkBounds).map(candidate => candidate.original));
             for (const candidate of selected) {
@@ -468,7 +497,7 @@ async function prepareTranslatedImage(
                     if (harmonized[idx] < style.fontSize) fontStyles.set(candidate.translated, {...style, fontSize: harmonized[idx]});
                 });
             }
-            const drawing = new Map<ImageTextRegion, {bounds: OcrLine['bbox']; alignment: 'left' | 'center' | 'right'; prepared?: ImageTranslationTextLayout; foreground?: string; background?: string; outline?: string; sourceInkBounds?: OcrLine['bbox']; orientation?: ImageSourceTypographyGeometry}>();
+            const drawing = new Map<ImageTextRegion, {bounds: OcrLine['bbox']; alignment: 'left' | 'center' | 'right'; prepared?: ImageTranslationTextLayout; foreground?: string; background?: string; outline?: string; sourceInkBounds?: OcrLine['bbox']; orientation?: ImageSourceTypographyGeometry; preferredLineHeight?: number}>();
             const expansionBudget = {remaining: 262_144};
             function* otherTextBoxes(owner: ImageTextRegion) {
                 for (const line of lines) if (line !== owner) {
@@ -496,8 +525,10 @@ async function prepareTranslatedImage(
                     ? detectImageSingleLineAlignment(sourcePixels.data, canvas.width, canvas.height, original.bbox) : undefined;
                 const alignment = candidate.translated.vertical ? 'center' : candidate.translated.textAlign ?? detectedAlign ?? 'left';
                 baseBounds.set(original, bounds);
+                const preferredLineHeight = !style.orientation ? getParagraphLinePitch(original) : undefined;
                 drawing.set(candidate.translated, {
                     bounds, alignment, sourceInkBounds: style.inkBounds, orientation: style.orientation,
+                    ...(preferredLineHeight !== undefined ? {preferredLineHeight} : {}),
                     ...(appearance?.background ? {background: `rgb(${appearance.background.slice(0, 3).join(',')})`} : {}),
                     ...(appearance?.foreground ? {foreground: appearance.foreground} : {}),
                     ...(appearance?.outline ? {outline: appearance.outline} : {}),
@@ -621,7 +652,8 @@ async function prepareTranslatedImage(
                 : protection ? inpaintTextRegions(sourcePixels.data, canvas.width, canvas.height, translatedLines, true, protection)
                 : inpaintTextRegions(sourcePixels.data, canvas.width, canvas.height, translatedLines, true);
             await checkImageCancellation(signal);
-            const dirtyRects = getInpaintDirtyRects(translatedLines, canvas.width, canvas.height, activeClamps);
+            const extraDirty = consumeInpaintExtraDirtyRects(pixels);
+            const dirtyRects = [...getInpaintDirtyRects(translatedLines, canvas.width, canvas.height, activeClamps), ...extraDirty];
             const dirtyArea = dirtyRects.reduce((sum, box) => sum + (box.x1 - box.x0) * (box.y1 - box.y0), 0);
             if (dirtyRects.length && dirtyArea < canvas.width * canvas.height * .5) {
                 for (const box of dirtyRects) context.putImageData(sourcePixels, 0, 0, box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
@@ -636,7 +668,8 @@ async function prepareTranslatedImage(
                 const color = plan.background ?? getImageTextBackgroundColor(pixels, canvas.width, canvas.height, line.bbox);
                 drawTranslatedImageText(context, line.text, bounds.x0, bounds.y0, bounds.x1 - bounds.x0, bounds.y1 - bounds.y0,
                     color, fontStyles.get(line)!.fontSize, plan.alignment, plan.prepared, plan.foreground, plan.outline, plan.sourceInkBounds, plan.orientation,
-                    plan.background ? undefined : background);
+                    plan.background ? undefined : background,
+                    ...(plan.preferredLineHeight !== undefined ? [plan.preferredLineHeight] : []));
             }
             await checkImageCancellation(signal);
             const image = await encodeImageCanvas(canvas, signal);

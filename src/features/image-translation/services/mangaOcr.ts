@@ -371,7 +371,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                                 mapHeight:activeDetectionMap!.height,
                                 pixels:activeDetectionPixels,
                             });
-                            return parts.length===1
+                            return parts.length===1&&parts[0].bbox===region.bbox&&!parts[0].hardBounds
                                 ?[{region,hardBounds:undefined as HorizontalSplitHardBounds|undefined}]
                                 :parts.map(part=>({
                                     region:{...region,bbox:part.bbox,area:(part.bbox.x1-part.bbox.x0)*(part.bbox.y1-part.bbox.y0)},

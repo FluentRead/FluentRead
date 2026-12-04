@@ -1,47 +1,52 @@
 # Zotero literature translation
 
-FluentRead provides a standalone Zotero desktop plugin compatible with **Zotero 7 and Zotero 8–10**, automatically matching `Zotero.locale` for Chinese and English interfaces. It batch-translates PDFs, translates reader selections, and saves translated PDF attachments or page-linked bilingual notes back into your Zotero library. Install and configure it separately from the browser extension; keys are never shared.
+A standalone desktop plugin for **Zotero 7 and 8–10** that batch-translates text-layer PDFs, translates reader selections, and saves bilingual attachments or notes right into your library.
 
-## Install
+## Install plugin
 
-### From GitHub Releases (recommended)
+### From Releases
 
 1. Download `fluent-read-<version>-zotero.xpi` from [FluentRead GitHub Releases](https://github.com/FluentRead/FluentRead/releases).
-2. In Zotero, open **Tools → Plugins**, choose **Install Plugin From File** from the gear menu, and select the XPI file.
+2. In Zotero, open **Tools → Plugins → gear menu → Install Plugin From File** and select the XPI.
 3. Open the FluentRead workspace to configure languages and your translation service.
 
 ### From source
 
-To build locally, run `pnpm build:zotero` in the [FluentRead](https://github.com/FluentRead/FluentRead) repository root to generate `integrations/zotero/dist/fluentread-zotero.xpi`. Try the plugin in a test library first.
+Run `pnpm build:zotero` in the [FluentRead](https://github.com/FluentRead/FluentRead) repository root to build `integrations/zotero/dist/fluentread-zotero.xpi`. Test in a scratch library first.
 
-## Configure translation
+## Engine & layout
 
-Toolbar changes to source language, target language, and output format are automatically saved. Available options:
+Toolbar changes to source language, target language, and output format save automatically:
 
-- **Microsoft Translator:** no API key required, with automatic single-segment fallback if a batch response is malformed.
-- **OpenAI-compatible services:** enter a Chat Completions endpoint (root URL or exact custom path), model name, and API key. Remote endpoints require HTTPS; local models may use HTTP loopback addresses (`localhost`, `127.0.0.1`, `[::1]`). Settings include an **API key show/hide toggle** and a **Test Connection** button to verify configuration before parsing a PDF.
-- **Thinking Effort:** choose `Auto`, `Off`, `Low`, `Medium`, or `High` for compatible reasoning models (`Auto` leaves the request body untouched).
-- **PDF Layout Mode:** choose **Preserve Layout** (keeps original page layout) or **Readable Reflow** (reflows translated paragraphs while preserving equations, tables, and figures).
-- **Glossary:** one rule per line (up to 500 entries; `#` lines are comments). Use `Source = Target` (or tab-separated) for fixed translations, or `Source =` with an empty target to keep terms untranslated (e.g. `BERT =`). Short all-caps acronyms (2–8 chars such as `LLM`, `BERT`, `CUDA`) match case-sensitively; regular terms match case-insensitively.
-- **Output:** choose a bilingual or translation-only PDF and whether to open it automatically when finished.
+- **Microsoft Translator:** Ready out of the box with no API key, automatically falling back per segment if a batch response fails.
+- **OpenAI-compatible services:** Enter a Chat Completions URL (root or exact custom path), model name, and API key. Remote endpoints require HTTPS; local models may use HTTP loopback (`localhost`, `127.0.0.1`, or `[::1]`). Includes key visibility toggle and **Test Connection**.
+- **Thinking Effort:** Choose `Auto`, `Off`, `Low`, `Medium`, or `High` for reasoning models (`Auto` leaves request payloads untouched).
+- **PDF Layout Mode:** Pick **Preserve Layout** (keeps page geometry, equations, and figures) or **Readable Reflow** (reflows paragraphs for long-form reading while preserving equations, tables, and figures).
+- **Glossary:** One rule per line (up to 500 entries; `#` comments). Use `Source = Target` (or tab-separated) to lock wording, or `Source =` with an empty target to preserve terms (e.g. `BERT =`). All-caps 2–8 character acronyms (`LLM`, `BERT`, `CUDA`) match case-sensitively; regular terms match case-insensitively.
+- **Output:** Choose bilingual or translation-only PDFs and whether finished files open automatically.
 
-Settings are stored independently from the browser extension; its keys are never read or synced.
+## Queue & selection
 
-## Translate and continue reading
+1. Select library items containing local PDFs—or PDF attachments directly—and queue them from the FluentRead menu.
+2. Track progress in the workspace: pause, resume, retry, **Retry with Current Settings**, or delete single tasks, or use **Pause All / Resume All / Retry Failed / Clear Finished**. HTTP 401/403 auth errors automatically pause remaining tasks to avoid wasted quota.
+3. Translated PDFs attach under the original item while keeping the original file and annotations intact; standalone PDFs stay in their original library and collections, and you can also save page-linked bilingual notes.
+4. **Reader selection:** Highlight any passage in Zotero's PDF reader and click the FluentRead action for quick translation (reads lightweight metadata without parsing the whole PDF), with one-click **Copy** and **Save Bilingual Note**.
 
-1. Select library items with local PDFs, or PDF attachments directly, and add them to the queue from the FluentRead menu.
-2. Track progress in the workspace. Documents run sequentially. Pause, resume, retry, **Retry with Current Settings**, or delete individual tasks, or use batch controls (**Pause All**, **Resume All**, **Retry Failed**, **Clear Finished**). If a service returns HTTP 401/403 authentication errors, remaining queued tasks pause automatically.
-3. Each translated PDF is saved as a new attachment under the original item, preserving the original file and annotations. Standalone PDF results remain in the original library and collections. You can also save page-linked bilingual notes.
+> Closing or disabling the plugin pauses active tasks until resumed. Changing language or provider affects new tasks only, and clearing history never deletes generated PDFs or notes.
 
-Closing or disabling the plugin pauses unfinished tasks; new requests start only when you resume. Changing language or service affects new tasks only, while existing tasks keep their captured settings. If the source PDF changes, create a new task. Clearing task records never deletes generated PDFs or notes.
+## Limits & storage
 
-For a short passage, select text in Zotero's PDF reader and click the FluentRead action. Selection translation uses lightweight metadata (without reading the entire PDF file), and supports one-click **Copy** and **Save Bilingual Note**.
+- **Supported files:** Desktop Zotero (7–10) PDFs with a text layer. Fully scanned PDFs require OCR first; mixed PDFs translate text pages and keep scanned pages with a warning; encrypted PDFs stop during preflight before using quota. EPUB, web library, and mobile apps are not supported.
+- **Local processing:** PDF parsing and export run locally. Only text segments and required prompts go to your provider—never full PDFs, with zero telemetry.
+- **Local files & fonts:** Settings and queue state live under `fluentread/` in your Zotero profile, and keys live in local `credentials.json` with restrictive permissions (excluded from tasks, errors, and notes, though not OS-keychain encrypted). The first reflow or overflow export downloads ~5 MB of openly licensed fonts verified by size and SHA-256 and cached locally; font downloads carry no paper text or keys.
 
-## Files and data
+If saving fails, confirm your library is writable; if a PDF is missing, download it in Zotero first. Source and build details live in the [Zotero plugin directory](https://github.com/FluentRead/FluentRead/tree/main/integrations/zotero).
 
-- Supports desktop Zotero (7–10) and PDFs with a text layer. **Fully scanned PDFs** require OCR first. **Mixed PDFs** with occasional image/scanned pages translate the text pages and preserve scanned pages as-is with a non-blocking warning. **Encrypted PDFs** fail fast during preflight before spending translation tokens. EPUB, the web library, and mobile apps are unsupported.
-- PDF parsing and export run locally. Translation sends only text and required prompt instructions to your chosen service, without uploading complete PDFs to FluentRead's cloud. No telemetry is collected.
-- Settings and task progress live in `fluentread/` inside your Zotero profile. API keys are stored separately in local `credentials.json` with restrictive permissions and are excluded from tasks, error messages, and notes; this file is not encrypted by an OS keychain.
-- The first reflow or overflow-page export may download about 5 MB of openly licensed fonts, verified by size and SHA-256 and cached locally for offline reuse. Font requests contain no paper text, translations, or keys.
-
-If saving fails, verify that the library is writable. If a PDF is missing, download or locate the attachment in Zotero first. See the [Zotero plugin directory](https://github.com/FluentRead/FluentRead/tree/main/integrations/zotero) for source and build details.
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/document-translation">Document translation →</a>
+    <a href="/en/config/translation-engines">Translation services →</a>
+    <a href="/en/guide/glossary">Glossaries →</a>
+  </div>
+</div>

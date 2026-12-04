@@ -1,47 +1,45 @@
 # Smart Highlighting
 
-Mark words in the text to help you scan and revisit a page. Text stays selectable and copyable, with its layout unchanged. This feature has separate settings from bilingual sentence highlighting.
+Highlight keywords or high-information terms on-device to skim long articles faster without layout shift (off by default). Configure under **Settings → Translation & Interaction → Web translation → Reading assistance → Smart Highlighting**, and toggle with <kbd>Alt</kbd> + <kbd>H</kbd> (<kbd>Option</kbd> + <kbd>H</kbd> on Mac) once enabled.
 
-<GuideVisual kind="highlight" en />
+<LiveDemo kind="highlight-live" en />
 
-## Use it
+::: info Smart Highlighting vs. Bilingual Sentence Highlight
+**Smart Highlighting** analyzes text locally to mark key terms for faster scanning; **Bilingual Sentence Highlight** lights up matching original and translated sentences on hover (see [Appearance](/en/config/appearance)). Both work independently.
+:::
 
-1. Open **Settings → Translation settings → Smart Highlighting**, choose a mode and appearance, and check the preview.
-2. Enable the shortcut, then press **Alt+H** (Option+H on Mac) on a webpage to turn highlighting on or off for that page. The shortcut is off by default and can be changed.
-3. To highlight all pages automatically, enable **Highlight every page automatically**. It applies to open pages and future visits; turn it off to clear the marks.
+## Quick start
 
-Enable **Click highlighted words to translate** to open the selection translation card by clicking a highlighted word in a webpage. Keep selection translation enabled.
+1. Open **Settings → Translation & Interaction → Web translation → Reading assistance → Smart Highlighting**, pick an analysis mode and style, and compare **Highlighted / Original** in the live preview.
+2. Enable the shortcut, then press <kbd>Alt</kbd> + <kbd>H</kbd> (<kbd>Option</kbd> + <kbd>H</kbd> on Mac) on any article to toggle marks for that page. Shortcut-only marks clear on refresh or navigation.
+3. To highlight articles automatically, turn on **Highlight every page automatically**. The FluentRead PDF reader follows this setting as well (scanned PDFs without a text layer cannot be highlighted).
 
-When enabled only by the shortcut, highlighting turns off after a refresh or navigation and does not affect other pages. The FluentRead PDF reader follows the automatic-highlighting setting and also offers the **Smart Highlighting** toolbar button for the current document. Scanned pages without selectable text cannot be highlighted.
+- **Click to look up**: Turn on **Click highlighted words to translate** (alongside [Selection translation](/en/guide/deepseek-harness)) to open the selection card whenever you click a highlighted word.
 
-## Modes
+## Analysis modes
 
-| Mode | Useful for | Model download |
+| Mode | Best for | Model download |
 | --- | --- | --- |
-| Keywords | Spot topic words, names and less common words | None |
-| Surprisal | Notice words that are harder to predict in context | Qwen2.5 0.5B Base, about 490 MB |
+| Keywords (recommended) | Spotting topic terms, names, and rarer words immediately | None |
+| Surprisal | Surfacing words that are harder to predict in context | Qwen2.5 0.5B Base (~490 MB, confirmation required) |
 
-Both modes analyze the text on your device. Downloading a model contacts its hosting service without sending webpage text there.
+Both modes analyze text locally in your browser—webpage text is never uploaded to model hosts or cloud services.
 
-A high surprisal score only means the model found a word harder to predict. It **does not establish importance or correctness**. Names, rare words and typos can all be highlighted; unmarked conditions and negations may still matter.
+::: tip How to read Surprisal scores
+A high surprisal score only means the model found a word harder to predict—it does not establish importance or correctness. Names, rare terms, and typos can all light up, while unmarked negations and conditions still matter.
+:::
 
-## Appearance and performance
+## Styles & local model
 
-The default **Gradient** style varies the color intensity by score. You can also use a soft background or underline, then adjust density, color and intensity. Switch between **Highlighted / Original** in the preview to compare the reading experience.
+- **Styles & exclusions**: Choose **Gradient (default)**, **Soft background**, or **Underline**, and tune density, color, and intensity. Visible paragraphs process first; code, forms, equations, and navigation are excluded automatically.
+- **Model downloads & fallback**: **Surprisal** downloads only after you click **Download model** and confirm, supports resuming interrupted downloads, and can be deleted anytime. If a device cannot run the local model, the page falls back to **Keywords** and explains why without uploading page text.
+- **Attribution**: Inspired by [InfoLens](https://github.com/dqy08/InfoLens/tree/205c45b8fac0b2ded7f8aac764fcba5f6b0719db), implemented independently inside FluentRead.
 
-Visible paragraphs are processed first; more are added as you scroll. Code, editors, forms, formulas and navigation are excluded. Turning highlighting off clears the marks and stops the analysis. Unsupported browsers keep the normal page and explain why highlighting is unavailable.
-
-<details class="guide-details">
-<summary>Download a local model and recover from errors</summary>
-
-Choose **Surprisal**, select **Download model**, then confirm to begin. Closing the confirmation does not download anything. Select **Resume download** and confirm after a pause or interruption. Analysis works offline after download; select **Remove model** and confirm to free its storage.
-
-Model mode needs a device and browser that can run the local model. If the model is missing or cannot run, the current page uses Keywords and explains the reason without changing your saved choice. Page text is not automatically uploaded to a cloud service.
-
-Follow the recovery message after a storage, verification or startup failure, or switch to **Keywords**. Complete model files are reused. The retired Qwen3 option returns to Qwen2.5 Base while keeping switches and appearance settings; downloading the new model still requires confirmation.
-
-</details>
-
-## Source
-
-The design draws on [InfoLens](https://github.com/dqy08/InfoLens/tree/205c45b8fac0b2ded7f8aac764fcba5f6b0719db). FluentRead implements it independently; you do not need to install the reference project.
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/deepseek-harness">Selection translation →</a>
+    <a href="/en/config/appearance">Appearance →</a>
+    <a href="/en/guide/document-translation">Document translation →</a>
+  </div>
+</div>

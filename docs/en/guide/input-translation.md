@@ -1,52 +1,42 @@
-# Input translation
+# Input field translation
 
-Write your message in a chat, email or other webpage, then translate it into the language you need. Replace the original or keep both languages. FluentRead does not send the reply for you.
+Write in your own language inside chats, emails, or comments, then tap <kbd>Space</kbd> three times to translate in place—it never auto-sends (off by default). Enable in **Settings → Translation & Interaction → Input & Writing → Input fields**.
 
-<GuideVisual kind="input" en />
+<LiveDemo kind="input-live" en />
 
-## Set up the feature
+## Quick start
 
-1. Open **Settings → Translation → Input translation** and enable it.
-2. Choose the target language, trigger and output mode. Triggers support pressing **Space, equals or hyphen three times** or a **Custom shortcut** (a modifier combination or function key F1–F12). The provider follows page translation unless you choose a separate one.
-3. Write in the input field, then press your chosen triple-key trigger or custom shortcut. Wait for the translation to appear. Existing **Ctrl+Enter** preferences also work.
+1. Open **Settings → Translation & Interaction → Input & Writing → Input fields** and turn it on.
+2. Pick your **target language**, **trigger**, and **output mode**. Unless customized, it uses your default webpage provider.
+3. Type your message, tap <kbd>Space</kbd> three times (or press your custom shortcut), review the result, and send when ready.
 
-Settings save automatically. Changing a language or provider does not enable the feature. Password fields and code editors are excluded.
+::: info Built-in safeguards
+Password inputs and code editors are excluded automatically. Press <kbd>Esc</kbd>, click **Cancel**, or keep typing to abort a pending translation.
+:::
 
-## Keep both languages
+## Output modes
 
-| Output | Result |
-| --- | --- |
-| Replace original (default) | Replace the input with the translation |
-| Original first | Keep the original and append the translation on a new line |
-| Translation first | Put the translation before the original |
+| Mode | Result inside the box | Best for |
+| --- | --- | --- |
+| Replace original (default) | Replaces your draft directly with the translation | Everyday chat, email, GitHub comments |
+| Original first, then translation | Keeps your original and appends the translation below | Cross-language collaboration |
+| Translation first, then original | Places the translation on top with your original below | Foreign readers first, original for reference |
 
-Bilingual output needs an input that supports multiple lines. A single-line input keeps the original and explains the limitation. Supported rich-text editors preserve formatting such as paragraphs, bold text and links where possible.
+- Bilingual output requires multi-line inputs; single-line boxes keep your original text and show why.
+- To undo, click **Restore original** in the toast before editing again. If a rich-text editor blocks direct writing, copy from the toast and paste.
 
-## Cancel or restore
+## Triggers & prompts
 
-Press **Esc** or select **Cancel** while translating. Editing also cancels the request. Leaving a rich-text editor prevents a late result from pulling focus back.
+- **Trigger & timing**: Supports triple <kbd>Space</kbd> / <kbd>=</kbd> / <kbd>-</kbd> or any custom shortcut (legacy <kbd>Ctrl</kbd> + <kbd>Enter</kbd> still works). Adjust **Triple-press speed** (`200–2000 ms`, default `600 ms`) to balance speed against accidental triggers; held keys and IME composition are ignored.
+- **Custom AI prompt**: When using an AI provider, click **Edit from default prompt** to tune tone with these placeholders:
+  - <code v-pre>{{origin}}</code> for your source text
+  - <code v-pre>{{to}}</code> for the target language
 
-After translation, select **Restore original** before editing again. Rich-text restoration recovers the text; use the editor's Undo to recover formatting such as links and mentions. If automatic insertion fails, copy the translation from the status message and paste it yourself.
-
-Select **Retry** after a failure. Old results cannot overwrite later edits, and characters inserted by the trigger are removed from the original.
-
-<details class="guide-details">
-<summary>Press speed and AI prompts</summary>
-
-## Translate what you type
-
-**Press speed** sets the longest gap between consecutive presses: 1,000 milliseconds by default, adjustable from 200 to 2,000. Shorten it if you trigger translation accidentally; lengthen it if triple presses are difficult. Holding a key and input-method composition do not count. Triggering the same content again while it is being translated keeps the current request.
-
-## AI prompts
-
-For a provider that supports prompts, set the tone or translation requirements. An empty model uses the provider's default. The prompt uses <code v-pre>{{origin}}</code> for the original text and <code v-pre>{{to}}</code> for the target language.
-
-An empty prompt uses the built-in default. Select **Start from the default prompt** to edit it; restoring the default affects only this prompt.
-
-</details>
-
-## Related guides
-
-- [Writing assistant](/en/guide/writing-assistant)
-- [Translation providers](/en/config/translation-engines)
-- [Shortcuts & triggers](/en/guide/custom-hotkey)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/writing-assistant">Writing assistant →</a>
+    <a href="/en/config/translation-engines">Providers &amp; models →</a>
+    <a href="/en/guide/custom-hotkey">Shortcuts →</a>
+  </div>
+</div>

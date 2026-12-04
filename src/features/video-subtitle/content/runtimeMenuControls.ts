@@ -77,6 +77,7 @@ export interface VideoRuntimeMenuPorts {
     config: Config;
     isDestroyed: () => boolean;
     isMediaSubtitlePage: () => boolean;
+    supportsAiAudio: (fresh?: boolean) => boolean;
     canReadVideo: () => boolean;
     canTranslateVideo: () => boolean;
     getObservedVideo: () => HTMLMediaElement | null;
@@ -235,8 +236,13 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
         }
         const cues = ports.getPretranslationCues();
         renderVideoSubtitleTiming(menu, ports.getSubtitleOffsetMs(), enabled && visible && cues.length > 0, language);
+        const localAudio = browserCapabilities.extensionDom && ports.supportsAiAudio();
+        if (import.meta.env.BROWSER !== 'userscript') {
+            const optionalAudio = menu.querySelector<HTMLElement>('[data-youtube-audio]');
+            if (optionalAudio) optionalAudio.hidden = !(localAudio || ai.fullActive);
+        }
         renderVideoAiMenu(menu, {
-            available: ports.isMediaSubtitlePage() && browserCapabilities.extensionDom,
+            available: localAudio || ai.fullActive,
             checking: ports.aiModelSetup.checking,
             downloading: ports.aiModelSetup.downloading,
             downloadProgress: ports.aiModelSetup.downloadProgress,
@@ -246,7 +252,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
             progress: ai.progress,
             error: ai.error,
         }, language);
-        const canChooseAiModel = enabled && visible && ports.isMediaSubtitlePage() && browserCapabilities.extensionDom && ai.provider !== 'native-qwen';
+        const canChooseAiModel = enabled && visible && localAudio && ai.provider !== 'native-qwen';
         renderVideoAiModelSelection(menu, {
             model: ai.model,
             available: canChooseAiModel,
@@ -420,7 +426,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
         const xPage = isXVideoPage();
         const menu = createVideoPlayerMenu(language, ports.isMediaSubtitlePage(), {
             allowSentenceLearning: !xPage,
-            ...(xPage ? {platform: 'x'} : {}),
+            platform: xPage ? 'x' : import.meta.env.BROWSER !== 'userscript' && isYouTubeVideoPage() && browserCapabilities.extensionDom ? 'youtube' : undefined,
         });
         renderedMenuTextLocale = '';
         player.appendChild(menu);
@@ -441,6 +447,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
             return;
         }
         menu.hidden = false;
+        if (import.meta.env.BROWSER !== 'userscript' && isYouTubeVideoPage() && browserCapabilities.extensionDom) ports.supportsAiAudio(true);
         ports.getPlayerBinding()?.syncMenuHost();
         renderPlayerUiState();
         syncTranslationOverlayPosition(findCaptionContainer());

@@ -118,9 +118,9 @@ export function createVideoSubtitleDownloads(ports: VideoDownloadPorts) {
         const requestController = controller, href = ports.location.href, context = ports.contextKey?.();
         const captured = ports.captured();
         const ai = ports.aiCues();
+        if (ports.isAiComplete?.() === false) throw new Error(ports.ui('video.sourcePreparing'));
+        if (ports.isAiActive() && ai.length) return {languageCode: 'ai', cues: ai};
         if (ports.isX()) {
-            if (ports.isAiComplete?.() === false) throw new Error(ports.ui('video.sourcePreparing'));
-            if (ports.isAiActive() && ai.length) return {languageCode: 'ai', cues: ai};
             const native = ports.nativeX();
             if (native?.cues.length) return native;
             const track = captured.find(entry => entry.cues.length > 0);

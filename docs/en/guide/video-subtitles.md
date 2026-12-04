@@ -62,6 +62,8 @@ When **X videos**, **Bilibili standard/multi-P videos**, or standard webpage `<a
 - **Playback capture (streams / >20 min):** HLS, MSE/blob, live streams, or longer media capture the active audio track on HTTPS/localhost in AudioWorklet-capable browsers. Play at **1× speed** (up to 20 minutes per run) and click **Stop** to finalize; seeking or changing speed ends the capture and exports are labeled `partial`.
 - **Protected media:** DRM-protected streams, CORS-blocked media, and closed Shadow DOM players cannot be transcribed; FluentRead does not bypass browser restrictions.
 
+**YouTube (extension only):** The menu offers manual transcription only when the page publishes a complete, directly readable default or sole AAC/Opus audio track for the current video (up to 20 minutes and 32 MiB). It does not follow the player's selected dub. Live, segmented, protected or unreadable tracks do not fall back to playback capture; native captions remain available.
+
 ## Styling, timing sync & subtitle export {#appearance-and-saving-captions}
 
 - **Live appearance preview:** Adjust font size, outline, color, width, position, bilingual order, and background visibility in **Video subtitle appearance**.

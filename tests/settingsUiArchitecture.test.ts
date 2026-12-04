@@ -581,7 +581,7 @@ describe('options UI composition architecture', () => {
     expect(videoRuntime).toContain("import {browserCapabilities} from '@/src/platform/browser/capabilities'")
     const playerMenu = source('src/features/video-subtitle/content/playerMenu.ts')
     const runtimeMenuControls = source('src/features/video-subtitle/content/runtimeMenuControls.ts')
-    expect(runtimeMenuControls).toContain('available: ports.isMediaSubtitlePage() && browserCapabilities.extensionDom')
+    expect(runtimeMenuControls).toContain('browserCapabilities.extensionDom && ports.supportsAiAudio()')
     expect(videoRuntime).toContain('const isMediaSubtitlePage = () => isXVideoPage() || isHtmlMediaPage()')
     expect(runtimeMenuControls).toContain('renderVideoAiMenu(menu,')
     expect(playerMenu).toContain('button.disabled = !state.available || state.checking || downloading')

@@ -148,9 +148,9 @@ describe('字幕下载与人工轨优先', () => {
         await vi.advanceTimersByTimeAsync(2200);
         expect(f.button.disabled).toBe(true); f.downloads.destroy();
     });
-    it('完整 AI 字幕的识别预览不导出，识别完成后才提供完整时间轴', async () => {
+    it.each(['x', 'youtube'])('%s 的 AI 预览不能导出；完成后优先导出 AI 而非原生轨', async platform => {
         let complete = false;
-        const f = fixture({isX: () => true, isAiActive: () => true, isAiComplete: () => complete, aiCues: () => [cue]});
+        const f = fixture({isX: () => platform === 'x', isAiActive: () => true, isAiComplete: () => complete, aiCues: () => [cue]});
         await expect(f.downloads.resolve()).rejects.toThrow('video.sourcePreparing');
         expect(f.save).not.toHaveBeenCalled();
         complete = true;

@@ -453,7 +453,7 @@ export interface VideoPlayerMenuOptions {
     /** 是否在菜单中提供完整句学习入口；默认开启，X 等不提供学习面板的站点传 false 省略该入口。 */
     allowSentenceLearning?: boolean;
     /** 站点特化标识；'x' 启用面向小框信息流视频的超紧凑图标布局并收纳低频设置。 */
-    platform?: 'x';
+    platform?: 'x' | 'youtube';
 }
 
 /** 菜单始终由同一组节点更新，避免进度变化时丢失焦点与键盘状态。 */
@@ -568,6 +568,18 @@ export function createVideoPlayerMenu(language: UiLanguage, withLocalGeneration:
     if (learning) body.append(learning);
     body.append(nativeHint);
     menu.appendChild(main);
+    if (import.meta.env.BROWSER !== 'userscript' && options.platform === 'youtube') {
+        const audio = document.createElement('div');
+        audio.dataset.youtubeAudio = 'true';
+        audio.hidden = true;
+        const hint = keyedText('p', 'fluent-read-video-menu-source-hint', 'video.aiYoutubeDefaultAudioHint', language);
+        hint.id = 'fluent-read-youtube-audio-hint';
+        const group = createAiGroup(language);
+        group.querySelector('button')!.setAttribute('aria-describedby', hint.id);
+        audio.append(group, hint, createAiModelSelection());
+        body.appendChild(audio);
+        menu.appendChild(createModelPrompt(language));
+    }
     return menu;
 }
 
@@ -898,8 +910,11 @@ export function renderVideoAiMenu(menu: HTMLElement, state: VideoAiMenuState, la
         } else if (ready) detail = translateVideoUi('video.aiReady', language);
         else detail = translateVideoUi('video.aiPreparing', language);
     }
-    if (state.error && !downloading && !state.checking) detail = localizeVideoUiText(state.error, language);
-    let title = state.error && !downloading ? localizeVideoUiText(state.error, language) : detail;
+    let title = detail;
+    if (state.error && !downloading) {
+        title = state.error.startsWith('video.') ? translateVideoUi(state.error, language) : localizeVideoUiText(state.error, language);
+        if (!state.checking) detail = title;
+    }
     if (downloading && state.downloadProgress) {
         // 菜单宽度有限：按钮上只写百分比（总量未知时写已下载体积），完整字节数放在悬停提示里。
         percent = downloadProgressPercent(state.downloadProgress);

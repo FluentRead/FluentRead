@@ -1,9 +1,10 @@
 /**
  * @file src/features/video-subtitle/content/transcriptionCacheClient.ts
- * 文件职责：从当前 X 或 HTML 媒体提取可跨刷新复用的身份，并通过后台消息读写完整识别字幕。
+ * 文件职责：从 YouTube 视频 ID、X 帖子或 HTML 媒体提取不含签名地址的缓存身份，并通过后台消息读写完整识别字幕。
  * 主要内容：使用视频所属帖子的链接、媒体缩略图和稳定源定位缓存；比较逐步补全的媒体身份，校验返回 cue，容忍存储暂时不可用。
  * 模块边界：内容页只传递文本和媒体身份，不直接打开数据库、不保存音频、不决定播放器会话的恢复时机。
  */
+import {youtubeAudioVideoId} from './youtubeAudio';
 import {sha256Hex} from '@/src/shared/function/sha256';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 import {buildVideoAiSubtitleVideoKey, normalizeCompletedVideoAiSubtitleCues, type VideoAiSubtitleCacheRequest, type VideoAiSubtitleCacheSource} from '../transcriptionCache';
@@ -58,6 +59,8 @@ export function getVideoTranscriptionCacheRequest(
   if (!video) return null;
   if (confirmedIdentity) return {source: confirmedIdentity, model, videoSourceLanguage: language};
   const page = new URL(href);
+  const youtubeId = import.meta.env.BROWSER === 'userscript' ? '' : youtubeAudioVideoId(page);
+  if (youtubeId) return {source: {directSource: `https://www.youtube.com/embed/${youtubeId}`}, model, videoSourceLanguage: language};
   if (!/(^|\.)(x|twitter)\.com$/i.test(page.hostname)) {
     const stream = video.srcObject;
     if (stream && !streamIds.has(stream)) streamIds.set(stream, `stream:${++streamSequence}`);

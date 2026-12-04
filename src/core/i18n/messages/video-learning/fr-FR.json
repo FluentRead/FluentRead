@@ -8,6 +8,8 @@
   "当前媒体没有可读取的音轨，请先播放后重试；受保护媒体无法生成本地字幕": "Aucune piste audio lisible. Lancez la lecture et réessayez ; les médias protégés ne peuvent pas être transcrits.",
   "本地识别速度跟不上播放，已停止以保护浏览器性能，请暂停后重试": "La reconnaissance ne suit pas la lecture. La capture a été arrêtée pour préserver les performances. Mettez en pause et réessayez.",
   "媒体位置或倍速已改变，请重新开始本地字幕": "La position ou la vitesse de lecture a changé. Relancez les sous-titres locaux.",
+  "video.aiYoutubeDefaultAudioHint": "La transcription locale utilise la piste audio par défaut ou unique, pas le doublage sélectionné dans le lecteur.",
+  "video.aiYoutubeAudioUnavailable": "Impossible de lire la piste audio YouTube complète. Actualisez la page et réessayez. La lecture reste inchangée.",
   "video.description": "Traduit les sous-titres des vidéos et réunions web, sans envoyer l’audio ni la vidéo.",
   "video.learning.title": "Apprendre par phrase",
   "video.learning.close": "Fermer",

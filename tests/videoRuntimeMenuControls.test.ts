@@ -83,6 +83,7 @@ function createPorts(overrides: Partial<VideoRuntimeMenuPorts> = {}): VideoRunti
         config,
         isDestroyed: () => false,
         isMediaSubtitlePage: () => false,
+        supportsAiAudio: overrides.isMediaSubtitlePage ?? (() => false),
         canReadVideo: () => true,
         canTranslateVideo: () => true,
         getObservedVideo: () => null,

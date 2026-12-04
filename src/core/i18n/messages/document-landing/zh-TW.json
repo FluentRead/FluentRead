@@ -20,5 +20,18 @@
   "document.landing.workflowBilingual": "雙語對照閱讀",
   "document.landing.workflowProofread": "逐段人工校訂",
   "document.landing.workflowExport": "保留版式匯出",
-  "document.landing.samplesBadge": "3 份範例"
+  "document.landing.samplesBadge": "3 份範例",
+  "document.landing.translatedAt": "翻譯於 {time}",
+  "document.landing.translatedWithServiceAt": "由 {service} 翻譯於 {time}",
+  "document.landing.settingsChangedHint": "設定已變更。現有譯文保留，按新設定翻譯會從頭開始。",
+  "document.landing.settingsChangedWithServiceHint": "上次由 {service} 翻譯，目前設定已變更。現有譯文保留，按新設定翻譯會從頭開始。",
+  "document.landing.readyTitle": "文件已就緒",
+  "document.landing.readyMultiCount": "共 {count} 份文件已就緒",
+  "document.landing.readyPagesSegments": "{pages} 頁 · {segments} 個文字段落",
+  "document.landing.readySegments": "{segments} 個文字段落",
+  "document.landing.readyRestored": "已保留上次譯文（{completed}/{total}）",
+  "document.landing.enterReader": "進入閱讀",
+  "document.landing.enterReaderOnly": "僅進入閱讀",
+  "document.landing.reselectFile": "重新選擇",
+  "document.landing.moreSettings": "更多設定"
 }

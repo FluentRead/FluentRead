@@ -45,6 +45,7 @@ export interface DocumentQueueItem extends DocumentTaskState {
     historyVersion?: string | null;
     historyConflict?: boolean;
     sourceUrl?: string;
+    translatedAt?: number;
     retainedRevisions?: DocumentRetainedRevision[];
 }
 

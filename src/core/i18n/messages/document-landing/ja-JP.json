@@ -20,5 +20,18 @@
   "document.landing.workflowBilingual": "対訳リーダー",
   "document.landing.workflowProofread": "段落ごとの校正",
   "document.landing.workflowExport": "書式維持の書き出し",
-  "document.landing.samplesBadge": "サンプル 3 件"
+  "document.landing.samplesBadge": "サンプル 3 件",
+  "document.landing.translatedAt": "{time} に翻訳",
+  "document.landing.translatedWithServiceAt": "{service} で {time} に翻訳",
+  "document.landing.settingsChangedHint": "設定が変更されました。既存の訳文は保持され、新しい設定で翻訳すると最初からやり直します。",
+  "document.landing.settingsChangedWithServiceHint": "前回は {service} で翻訳しました。既存の訳文は保持され、新しい設定で翻訳すると最初からやり直します。",
+  "document.landing.readyTitle": "ドキュメントの準備完了",
+  "document.landing.readyMultiCount": "{count} 件のドキュメントを準備完了",
+  "document.landing.readyPagesSegments": "{pages} ページ · {segments} 段落",
+  "document.landing.readySegments": "{segments} 段落",
+  "document.landing.readyRestored": "前回の訳文を保持中（{completed}/{total}）",
+  "document.landing.enterReader": "リーダーを開く",
+  "document.landing.enterReaderOnly": "翻訳せず読む",
+  "document.landing.reselectFile": "選び直す",
+  "document.landing.moreSettings": "詳細設定"
 }

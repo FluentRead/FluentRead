@@ -58,7 +58,7 @@ jobs:
           pnpm test:audit
           pnpm verify:declarations
           pnpm verify:ecosystem-matrix
-          node scripts/testing/run-resource-safe.mjs -- vitest run tests/architecture/agentRuleEnforcement.test.ts --reporter=dot
+          node scripts/testing/run-resource-safe.mjs -- ./node_modules/.bin/vitest run tests/architecture/agentRuleEnforcement.test.ts --reporter=dot
       - name: Check native bridge and verification fixture contracts
         run: node scripts/testing/run-resource-safe.mjs -- node --test --test-concurrency=1 tests/*.test.mjs
       - name: Plan affected test and build scope

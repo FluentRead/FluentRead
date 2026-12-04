@@ -34,10 +34,11 @@ iOS native fullscreen players hide webpage overlays. The Safari native preview p
 Targets **Safari / iOS 26+** and runs separately from Safari Userscripts—**do not enable both on the same webpage**.
 
 - **Explicit permissions:** Grant webpage access and translation-service host permissions separately; free translation only tries already-authorized hosts and never nags consecutively after a denial.
-- **Scope:** Image OCR/translation, area screenshot translation, and in-extension TTS are enabled in preview (pending full physical-device verification). Built-in Chrome translation and Chrome-only Google Drive sync are unavailable.
+- **Scope:** Image OCR/translation (routed through Safari's same-origin extension page channel), area screenshot translation, in-extension TTS, and WebDAV cloud backup (default on Safari) are supported. Built-in Chrome translation and Chrome-only Google Drive OAuth sync are unavailable.
+- **Container & App Store metadata:** The native container app supports all 8 FluentRead locales (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`, `ru`) with high-resolution brand icon syncing. Xcode packaging supports both legacy `project.pbxproj` and modern macOS `project.xcproj`, automatically injecting `MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`, `LSApplicationCategoryType` (default `public.app-category.productivity`), `ITSAppUsesNonExemptEncryption = false`, Apple ITMS-91053 `PrivacyInfo.xcprivacy`, and macOS App Sandbox + `com.apple.security.network.client` entitlements.
 
 <details class="guide-details">
-<summary>Build and install the Safari preview from source with Xcode</summary>
+<summary>Build and prepare a Safari release package with Xcode</summary>
 
 Requires macOS, full Xcode, and the Node.js / pnpm versions in `.nvmrc` and `package.json`:
 
@@ -45,16 +46,23 @@ Requires macOS, full Xcode, and the Node.js / pnpm versions in `.nvmrc` and `pac
 pnpm safari:check
 pnpm build:safari
 pnpm safari:verify
-pnpm safari:package --bundle-id org.example.FluentRead
+pnpm safari:package --bundle-id org.example.FluentRead --build-number 1 --build-unsigned
+pnpm safari:verify-project .output/safari-xcode --bundle-id org.example.FluentRead --build-number 1
+pnpm verify:store-preflight -- --target safari --safari-project .output/safari-xcode --out-dir reports/release/preflight
+pnpm safari:signing-preflight --team-id <YOUR_10_CHAR_TEAM_ID> --bundle-id org.example.FluentRead --emit-export-options .output/safari-export-options
 ```
 
-Replace the example bundle ID with your own. Open `.output/safari-xcode` in Xcode (pass `--project-location` for subsequent builds), configure signing, build to your device/simulator, and enable **FluentRead** under Safari Extensions settings.
+Replace the example bundle ID and `TEAM_ID` with your own Apple Developer credentials (pass `--category` to customize macOS category or `--platform both|macos|ios` to narrow platforms). `--build-unsigned` performs local macOS unsigned `xcodebuild` verification (`signed: false, notarized: false`); `safari:signing-preflight` classifies local keychain certificates (`Apple Distribution` / `Developer ID Application`), emits `ExportOptions-{macos,ios}.plist`, and prints exact archive, export, and (`developer-id`) `ditto` + `notarytool` + `stapler` + `spctl` commands. Pass `--project-location` for subsequent builds; final signing, 1024×1024 AppIcon check, notarization, and App Store Connect submission remain maintainer-executed with an Apple Developer account. After installation, enable **FluentRead** under Safari Extensions settings.
 
 </details>
 
 ## Verification status
 
-Automated checks cover Safari simulator settings, permissions, webpage translation/restore, and Android emulator core flows; full physical-device touch, fullscreen video, and background-resume testing remains ongoing.
+Automated checks are split into three distinct layers that do not substitute for one another:
+
+1. **Cross-platform unsigned CI verification:** Audits Safari WebExtension manifest/resource hashes, `PrivacyInfo.xcprivacy`, cross-platform Xcode project invariants (`pbxproj` and `xcproj`), Safari MV2 runtime readiness, and mobile viewport/touch regressions (`pnpm test:mobile:ui`).
+2. **Local macOS unsigned build & signing preflight:** Runs `--build-unsigned` `xcodebuild` verification and checks local `TEAM_ID`, signing identities, and `notarytool` via `pnpm safari:signing-preflight`.
+3. **Physical-device & store acceptance (maintainer-executed):** Real iOS/macOS device touch selection, native fullscreen captions, background resume, signing, and App Store review remain independent maintainer checks.
 
 ## Related guides
 

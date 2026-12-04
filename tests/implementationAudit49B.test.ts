@@ -891,12 +891,13 @@ describe('audit49B WritingPanel insertion and feedback', () => {
 
 
 describe('audit49B WritingPanel deferred drafting and interrupted output', () => {
-    it('stops hidden generation, retains the partial draft and instruction, and ignores late output when reopened', async () => {
+    it('stops closed generation, retains the partial draft and instruction, and ignores late output when reopened', async () => {
         const {host, props} = mount(WritingPanel, {active: true, sessionKey: 1, initialIntent: 'draft'});
         await flush(); await writingInput(host, 'inputWriting.writing.panelPlaceholder', 'Keep these requirements');
         host.querySelector('form')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})); await flush();
         const {port, request} = writingRequestAt();
         port.onMessage.fire({type: 'progress', requestId: request.requestId, progress: {kind: 'text', text: 'Partial reply'}}); flushFrames(); await flush();
+        await writingClick(host, 'inputWriting.writing.close');
         props.active = false; await flush();
         expect(port.disconnect).toHaveBeenCalledOnce();
         port.onMessage.fire({type: 'result', requestId: request.requestId, response: {...result, text: 'Late obsolete reply'}});

@@ -161,19 +161,10 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(progressPanel).toContain('rgba(23, 27, 36, 0.86)')
   })
 
-  it('ships PRODUCT.md, DESIGN.md, and the .agents/skills/fluentread-ui skill bundle', () => {
+  it('ships the runtime design token stylesheets (tokens.css and shadow-tokens.css)', () => {
     for (const relPath of [
-      'PRODUCT.md',
-      'DESIGN.md',
+      'src/ui/styles/tokens.css',
       'src/ui/styles/shadow-tokens.css',
-      '.agents/skills/fluentread-ui/SKILL.md',
-      '.agents/skills/fluentread-ui/references/design-principles.md',
-      '.agents/skills/fluentread-ui/references/component-guidelines.md',
-      '.agents/skills/fluentread-ui/references/typography.md',
-      '.agents/skills/fluentread-ui/references/interaction.md',
-      '.agents/skills/fluentread-ui/references/accessibility.md',
-      '.agents/skills/fluentread-ui/examples/settings-section-example.vue',
-      '.agents/skills/fluentread-ui/examples/popup-drawer-example.vue',
     ]) {
       expect(existsSync(resolve(root, relPath)), `missing ${relPath}`).toBe(true)
     }

@@ -20,6 +20,14 @@ function assert(condition, message) {
     if (!condition) throw new Error(message);
 }
 
+export function classifyCodeSigningIdentity(label) {
+    const text = String(label || '');
+    if (/^Developer ID Application:/u.test(text)) return 'developer-id';
+    if (/^(?:Apple Distribution|3rd Party Mac Developer Application|iPhone Distribution):/u.test(text)) return 'app-store-connect';
+    if (/^(?:Apple Development|Mac Developer|iPhone Developer):/u.test(text)) return 'development';
+    return 'other';
+}
+
 export function parseCodeSigningIdentities(output) {
     const identities = [];
     for (const line of String(output || '').split(/\r?\n/u)) {
@@ -28,6 +36,7 @@ export function parseCodeSigningIdentities(output) {
         identities.push({
             sha1Prefix: match[1].slice(0, 8),
             label: match[2],
+            kind: classifyCodeSigningIdentity(match[2]),
             status: match[3] ?? 'valid',
         });
     }
@@ -98,7 +107,10 @@ export function buildSigningCommands({
             export: `xcodebuild -exportArchive -archivePath .output/safari-archives/FluentRead-macos.xcarchive -exportOptionsPlist ${path.posix.join(exportOptionsDir, 'ExportOptions-macos.plist')} -exportPath .output/safari-exports/macos`,
         };
         if (method === 'developer-id') {
+            macEntry.packageZip = 'ditto -c -k --keepParent .output/safari-exports/macos/FluentRead.app .output/safari-exports/macos/FluentRead.zip';
             macEntry.notarize = 'xcrun notarytool submit .output/safari-exports/macos/FluentRead.zip --keychain-profile "<NOTARYTOOL_PROFILE>" --wait';
+            macEntry.staple = 'xcrun stapler staple .output/safari-exports/macos/FluentRead.app';
+            macEntry.assess = 'spctl --assess --type execute --verbose=4 .output/safari-exports/macos/FluentRead.app';
         } else {
             macEntry.upload = 'Upload exported macOS .pkg via Transporter or Xcode Organizer to App Store Connect (notarytool is only for Developer ID direct distribution).';
         }
@@ -142,9 +154,10 @@ export async function runSafariSigningPreflight({
         teamIdValid,
         xcodebuild: {available: false, version: null},
         notarytool: {available: false, required: notarytoolRequired, version: null},
-        codeSigningIdentities: {available: false, validCount: 0, identities: []},
+        codeSigningIdentities: {available: false, validCount: 0, matchingMethodCount: 0, identities: []},
     };
     const blockers = [];
+    const warnings = [];
 
     if (!checks.isMacOS) {
         blockers.push('Apple code signing and notarization require macOS with Xcode; CI runs unsigned verification only.');
@@ -169,13 +182,20 @@ export async function runSafariSigningPreflight({
         if (security.status === 0) {
             const parsed = parseCodeSigningIdentities(security.stdout);
             const validIdentities = parsed.filter(item => item.status === 'valid');
+            const matchingMethod = validIdentities.filter(item => item.kind === method);
             checks.codeSigningIdentities = {
                 available: validIdentities.length > 0,
                 validCount: validIdentities.length,
+                matchingMethodCount: matchingMethod.length,
                 identities: parsed,
             };
             if (validIdentities.length === 0) {
                 blockers.push('No valid Apple code signing identities found in keychain (security find-identity -v -p codesigning).');
+            } else if (matchingMethod.length === 0) {
+                const expectedLabel = method === 'developer-id'
+                    ? 'Developer ID Application'
+                    : 'Apple Distribution (or 3rd Party Mac Developer / iPhone Distribution)';
+                warnings.push(`Keychain has valid signing identities, but none matched "${expectedLabel}" for method=${method}. Verify distribution certificate before archive export.`);
             }
         } else {
             blockers.push('Unable to query macOS keychain signing identities.');
@@ -224,6 +244,7 @@ export async function runSafariSigningPreflight({
         teamId: teamIdValid ? resolvedTeamId : null,
         checks,
         blockers,
+        warnings,
         emittedExportOptions: emittedFiles,
         commands: buildSigningCommands({
             teamId: teamIdValid ? resolvedTeamId : undefined,

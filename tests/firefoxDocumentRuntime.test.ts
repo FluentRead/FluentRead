@@ -316,13 +316,15 @@ describe('shared offscreen composition through actual message routing', () => {
         Object.assign(windowPort, {parent: parentTarget, location: {href: offscreenUrl}});
         installExtensionPageMessageListener(parentTarget, (message, sender, reply) => {
             expect(sender).toEqual({id: runtimeId, url: offscreenUrl});
-            sent.push(message); reply(undefined);
+            sent.push(message);
+            reply((message as {type?: string})?.type === 'fluentReadImageTranslateTexts' ? {success: true, translations: ['你好']} : undefined);
         });
         vi.stubGlobal('chrome', {runtime: {id: runtimeId, getURL: (path: string) => `chrome-extension://fixture/${path}`,
             onMessage: {addListener: (value: typeof listener) => {listener = value;}},
-            sendMessage: (value: any, callback: () => void) => {
+            sendMessage: (value: any, callback: (response?: unknown) => void) => {
                 if (browser === 'safari') throw new Error('Safari 原生消息不会投递给同页 iframe');
-                sent.push(value); callback();
+                sent.push(value);
+                callback(value?.type === 'fluentReadImageTranslateTexts' ? {success: true, translations: ['你好']} : undefined);
             }, get lastError() {return readLastError();}}});
         (await import('@/src/app/offscreen/runtime')).startOffscreenApp();
         const pageRuntime = createExtensionPageRuntime(() => ({id: runtimeId}), () => windowPort as unknown as ExtensionPageMessageTarget, () => 'safari-web-extension://fixture/safari-background.html');
@@ -357,6 +359,9 @@ describe('shared offscreen composition through actual message routing', () => {
             expect(await send('VIDEO_AI_REMOVE_MODEL', {model: 'tiny'})).toMatchObject({success: true}); expect(video.removeLocalVideoTranscriptionModel).toHaveBeenCalledWith('tiny');
             expect(await send('FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN', {languages: ['eng']})).toMatchObject({success: true});
             expect(downloadOcr).toHaveBeenCalledWith(['eng'], undefined, expect.any(Function));
+            const {translateImageTextsInExtension} = await import('@/src/features/image-translation/services/offscreenImageIo');
+            expect(await translateImageTextsInExtension(['Hello'], 'Page', `img-${browser}`)).toEqual({translations: ['你好'], targetLanguage: undefined});
+            expect(sent).toContainEqual(expect.objectContaining({type: 'fluentReadImageTranslateTexts', requestId: `img-${browser}`}));
             for (const modelId of ['qwen2.5-0.5b']) expect(await send('INFORMATION_HIGHLIGHT_PREPARE_OFFSCREEN', {modelId})).toMatchObject({success: true});
             expect(workers.filter(worker => worker.url.endsWith('informationHighlightWorker.js'))).toHaveLength(1);
             expect(informationPorts.probe).toBeTypeOf('function'); expect(informationPorts.budget).toBeTypeOf('function');

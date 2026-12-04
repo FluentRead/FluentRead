@@ -6,7 +6,7 @@
  主要内容：Aa 按钮通过既有配置补丁保存全局译文字体偏好，以固定尺寸的衬线／无衬线图标、按下状态和紧凑操作提示反馈选择；保存失败时在翻译卡片内显示居中提示与重试按钮，重试时将焦点交回字体按钮；已有配置订阅同步其他页面的选择，导航不撤销已接受保存，关闭与失活只取消界面等待和迟到反馈；翻译卡片右下角的双语/仅译文图标与网站规则同行，两种按钮共用提示样式并支持 Escape 收起，模式回调随服务和操作变化失效；品牌官网入口保留稳定点击区域，内部图标在悬停和键盘聚焦时缓慢单次摇摆并遵循动画偏好，停留后显示可用 Escape 关闭的官网提示；全文翻译进度与完成状态由主按钮反馈，失败时在主操作内的预留区域呈现自助诊断入口，不挤动网站开关，配置修复定位当前服务，本地报告由用户预览并手动导出；翻译卡片底部不展示额外 `.notice` 提示行以避免撑动弹窗布局，仅抽屉内保留错误提示并在抽屉关闭时清理；在配置 hydration 后汇总翻译服务，直接展示网页默认服务与适用的配置模型；翻译与局部同排，主操作用短标题合并平台快捷键并保留加载状态，长组合在悬停提示中完整显示，站点开关保留独立按钮；赞赏码在当前弹窗内切换放大与还原，关闭后重置；悬停、划词与图片抽屉优先展示开关和操作示意，首次单屏语言选择独占内容，保存后立即显示主菜单；页面操作、抽屉和导航绑定活跃会话，等待期间独占请求，关闭和配置切换使旧回复失效；网站规则写前复验标签页，等待后台确认并通过开关自身状态反馈保存忙碌与结果；Safari 免费池精确授权，焦点复查保留已就绪按钮，点击接管旧读取并重新确认实际许可，撤权取消待发操作，授权事件合并刷新，错误随语言资源更新；打开的实际 teleport 抽屉复用平台可见视口订阅跟随键盘与缩放，极矮区域由同一订阅派生紧凑布局，整页遮罩保持背景拦截，可见高度扩大时仅修正当前聚焦服务搜索被吸顶标题遮住的外框，关闭、缓存失活和卸载立即释放，根画布保持固有尺寸。
  信息层级：服务摘要左侧保留网页默认服务与配置模型，右侧叠放所有已分配的去重服务图标（最多 4 个槽位，超出以 +N 表示），悬停提示同步列出全部已分配服务；悬停和划词的快捷开关与标题同排，独立快捷方案的作用范围仍明确说明，圈选快捷键只在操作示意中展示。
  缓存清理：每次清理拥有独立的可取消等待，失活或卸载释放旧等待，超时恢复按钮，后台完成或失败后恢复按钮状态，不在翻译卡片增加提示行；全局暂停不取消清理，旧回复不能覆盖新请求。
- 顶部入口：支持的浏览器提供带悬停和键盘提示的侧边栏图标，按配置从当前标签页或窗口打开 Chromium 面板，Firefox 直接使用原生侧栏；保留打开所需的用户手势，成功后关闭弹窗，失败保留重试入口；赞助按钮位于设置按钮左侧，以咖啡图标配“赞助”文字与完整支持提示呈现。插件关闭、站点禁用或抽屉/赞赏覆盖层打开时抑制冗余悬停提示，同时保留无障碍名称与站点级仅译文原因说明。
+ 顶部入口：支持的浏览器提供带悬停和键盘提示的侧边栏图标，按配置从当前标签页或窗口打开 Chromium 面板，Firefox 直接使用原生侧栏；保留打开所需的用户手势，成功后关闭弹窗，失败保留重试入口；赞助按钮位于设置按钮左侧，以咖啡图标配“赞助”文字与完整支持提示呈现。插件关闭时顶栏版本槽位直接展示“插件已关闭”以避免窄栏截断，翻译操作区在悬停或键盘聚焦时弹出带箭头与“去设置”快捷入口的定制提示卡片并支持 Escape 收起，同时为其余禁用控件提供统一的开启提示、抑制功能本身冗余 tooltip；站点禁用或抽屉/赞赏覆盖层打开时继续抑制冗余悬停提示，并保留无障碍名称与站点级仅译文原因说明。
  模块边界：组件编排 UI、浏览器导航事件与生命周期；页内面板通过授权来源固定发起网页，页面消息归属由 pageActions 管理，不实现翻译 provider、缓存存储或 content 挂载；公共配置由 services/config 管理；配置草稿复用共享编辑会话，保留 post 合并和关闭补丁交接。
 -->
 <!-- Popup 页面归 app 层所有；WXT 入口只负责调用挂载函数。 -->
@@ -67,8 +67,12 @@
         </ElTooltip>
         <div class="brand-copy">
           <strong>流畅阅读</strong>
-          <small class="brand-version" data-testid="popup-version"
-            >v{{ version }}<template v-if="!config.on"> · {{ t('popup.heroDisabled') }}</template></small>
+          <small
+            class="brand-version"
+            :class="{ 'is-disabled': !config.on }"
+            data-testid="popup-version"
+            data-i18n-ignore
+          ><template v-if="!config.on">{{ t('popup.heroDisabled') }}</template><template v-else>v{{ version }}</template></small>
         </div>
       </div>
       <div class="header-actions">
@@ -137,12 +141,12 @@
       <div class="language-pair">
         <label>
           <span>源语言</span>
-          <PopupLanguageSelect aria-label="源语言" source v-model="config.from" :disabled="!config.on" :single-line="activeInterfaceSkin === 'default'" />
+          <PopupLanguageSelect aria-label="源语言" source v-model="config.from" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
         </label>
         <span class="arrow">→</span>
         <label>
           <span>目标语言</span>
-          <PopupLanguageSelect aria-label="目标语言" v-model="config.to" :disabled="!config.on" :single-line="activeInterfaceSkin === 'default'" />
+          <PopupLanguageSelect aria-label="目标语言" v-model="config.to" :disabled="!config.on" :disabled-title="!config.on ? pluginDisabledHint : undefined" :single-line="activeInterfaceSkin === 'default'" />
         </label>
       </div>
 
@@ -178,27 +182,56 @@
         {{ t('safari.freePool.policy') }} · {{ freePoolStatus }}
       </p>
 
-      <div class="translate-action" :class="{'has-section-translation': !isThunderbird && !currentPdfSource, 'is-translated': pageTranslated}">
-        <button class="translate-button" :class="{ translated: pageTranslated }" type="button"
-          data-testid="page-translation" :aria-pressed="pageTranslated" :aria-busy="translationInProgress"
-          :aria-label="pageTranslationLabel" :title="pageTranslationTitle"
-          :disabled="!config.on || currentSiteExtensionDisabled || translating || pageState.savingRule || (!pageTranslated && !currentPdfSource && safariFreePool && (freePoolLoading || freePoolBusy))" :onClick="pageButtons.toggle">
-          <span v-if="translationInProgress" class="spinner" aria-hidden="true" />
-          <span class="translate-label">{{ pageTranslationButtonLabel }}</span>
-        </button>
-        <ElTooltip v-if="!isThunderbird && !currentPdfSource" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="400" :hide-after="0"
-          :persistent="false" :show-arrow="false" :enterable="false" :disabled="!popupContext.active.value || !config.on || currentSiteExtensionDisabled || drawerVisible || donationVisible"
-          placement="top" effect="light" popper-class="translation-tool-tooltip">
-          <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ sectionTranslationLabel }}</span></template>
-          <button class="section-translate-button" type="button" data-testid="section-translation"
-            :disabled="!config.on || currentSiteExtensionDisabled || translating || pageState.savingRule || (safariFreePool && (freePoolLoading || freePoolBusy))"
-            :aria-label="sectionTranslationLabel" :onClick="pageButtons.section">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M10 10l7 2.6-3 1.1-1.1 3z" /></svg>
-            <span>{{ t('popup.sectionTranslation') }}</span>
+      <ElTooltip
+        :ref="setDisabledStatusTooltip"
+        :trigger="['hover', 'focus']"
+        :trigger-keys="[]"
+        :disabled="!popupContext.active.value || config.on || drawerVisible || donationVisible"
+        :show-after="350"
+        :hide-after="0"
+        :persistent="false"
+        :enterable="true"
+        :show-arrow="true"
+        placement="top"
+        effect="light"
+        popper-class="popup-disabled-tooltip"
+      >
+        <template #content>
+          <span class="popup-disabled-tooltip-content" data-testid="popup-disabled-tooltip" data-i18n-ignore>
+            <svg class="popup-disabled-tooltip-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" />
+              <path d="M8 5v3.5M8 11h.01" />
+            </svg>
+            <span class="popup-disabled-tooltip-text">{{ pluginDisabledHint }}</span>
+            <button class="popup-disabled-tooltip-action" type="button" data-testid="popup-disabled-settings" :onClick="popupActions.generalSettings">{{ translateLegacy('去设置') }}</button>
+          </span>
+        </template>
+        <div
+          class="translate-action"
+          :class="{'has-section-translation': !isThunderbird && !currentPdfSource, 'is-translated': pageTranslated, 'is-plugin-disabled': !config.on}"
+          :tabindex="!config.on ? 0 : undefined"
+        >
+          <button class="translate-button" :class="{ translated: pageTranslated }" type="button"
+            data-testid="page-translation" :aria-pressed="pageTranslated" :aria-busy="translationInProgress"
+            :aria-label="pageTranslationLabel" :title="pageTranslationTitle"
+            :disabled="!config.on || currentSiteExtensionDisabled || translating || pageState.savingRule || (!pageTranslated && !currentPdfSource && safariFreePool && (freePoolLoading || freePoolBusy))" :onClick="pageButtons.toggle">
+            <span v-if="translationInProgress" class="spinner" aria-hidden="true" />
+            <span class="translate-label">{{ pageTranslationButtonLabel }}</span>
           </button>
-        </ElTooltip>
-        <DiagnosticNotice v-if="pageDiagnostic && !thunderbirdPageNotice" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
-      </div>
+          <ElTooltip v-if="!isThunderbird && !currentPdfSource" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="400" :hide-after="0"
+            :persistent="false" :show-arrow="false" :enterable="false" :disabled="!popupContext.active.value || !config.on || currentSiteExtensionDisabled || drawerVisible || donationVisible"
+            placement="top" effect="light" popper-class="translation-tool-tooltip">
+            <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ sectionTranslationLabel }}</span></template>
+            <button class="section-translate-button" type="button" data-testid="section-translation"
+              :disabled="!config.on || currentSiteExtensionDisabled || translating || pageState.savingRule || (safariFreePool && (freePoolLoading || freePoolBusy))"
+              :aria-label="sectionTranslationLabel" :onClick="pageButtons.section">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M10 10l7 2.6-3 1.1-1.1 3z" /></svg>
+              <span>{{ t('popup.sectionTranslation') }}</span>
+            </button>
+          </ElTooltip>
+          <DiagnosticNotice v-if="pageDiagnostic && !thunderbirdPageNotice" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
+        </div>
+      </ElTooltip>
       <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ notice }}</p>
 
       <div class="translation-meta">
@@ -218,6 +251,7 @@
               <button :ref="setPageFontEntry" class="display-mode-button page-font-entry" :class="{'is-browser-default': config.browserDefaultTranslationFont}" type="button" data-testid="page-font-entry"
                 :data-font-state="pageFontButton.state" :aria-label="pageFontButton.ariaLabel" :aria-pressed="config.browserDefaultTranslationFont"
                 :aria-description="pageFontState.error ? pageFontButton.label : undefined"
+                :title="!config.on ? pluginDisabledHint : undefined"
                 :aria-busy="pageFontState.busy" :disabled="pageFontButton.disabled" :onClick="pageFontButton.toggle">
                 <svg :data-font-style="config.browserDefaultTranslationFont ? 'sans' : 'serif'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path v-if="config.browserDefaultTranslationFont" d="m3 18 4.5-12L12 18M4.5 14h6M21 10v8M21 14a3.5 4 0 1 0-7 0 3.5 4 0 0 0 7 0" />
@@ -231,6 +265,7 @@
               <button class="display-mode-button" type="button" data-testid="popup-display-mode"
                 :data-display-mode="currentPageDisplay === 1 ? 'bilingual' : 'translation-only'"
                 :aria-label="t('popup.displayMode.translationOnly')" :aria-pressed="currentPageDisplay === 1" :aria-description="displayModeButton.disabled ? displayModeButton.label : undefined"
+                :title="!config.on ? pluginDisabledHint : undefined"
                 :disabled="displayModeButton.disabled" :onClick="displayModeButton.toggle">
                 <svg v-if="currentPageDisplay === 1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M9.5 17h-5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2H12a2 2 0 0 1 2 2v3M5.5 12.5l2-5.5 2 5.5M6.2 10.5h2.6"/>
@@ -280,7 +315,7 @@
           type="button"
           :disabled="!config.on"
           :aria-label="feature.ariaLabel || `${translateLegacy(feature.label)} · ${translateLegacy(feature.summary)}`"
-          :title="config.on ? `${translateLegacy(feature.label)} · ${translateLegacy(feature.summary)}` : undefined"
+          :title="config.on ? `${translateLegacy(feature.label)} · ${translateLegacy(feature.summary)}` : pluginDisabledHint"
           @click="feature.open()"
         >
           <span class="feature-icon" :class="feature.iconTone" aria-hidden="true">
@@ -548,11 +583,13 @@ interface PopupQuickFeatureViewModel {
 import {featureServiceDefinitions, getFeatureService} from '@/src/core/config/featureServices';
 const PopupServices = defineAsyncComponent(() => import('./PopupServices.vue'));
 const brandTooltip = ref<TooltipInstance>();
+const disabledStatusTooltip = ref<TooltipInstance>();
 const pageFontTooltip = ref<TooltipInstance>();
 const pageFontEntry = shallowRef<HTMLButtonElement>();
 const pageFontFocusAnchor = shallowRef<HTMLElement>();
 const displayModeTooltip = ref<TooltipInstance>();
 // 翻译卡片在模块顺序的 v-for 中，函数 ref 保留唯一实例，避免 Vue 将普通 ref 收集为数组。
+const setDisabledStatusTooltip = (tooltip: unknown) => {disabledStatusTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const setPageFontTooltip = (tooltip: unknown) => {pageFontTooltip.value = tooltip ? tooltip as TooltipInstance : undefined;};
 const setPageFontEntry = (element: unknown) => {pageFontEntry.value = element ? element as HTMLButtonElement : undefined;};
 const setPageFontFocusAnchor = (element: unknown) => {pageFontFocusAnchor.value = element ? element as HTMLElement : undefined;};
@@ -732,6 +769,7 @@ const pageTranslationButtonLabel = computed(() => {
   if (!shortcut || shortcut.length > 10) return action;
   return language.value === 'zh-CN' ? `${action}（${shortcut}）` : `${action} (${shortcut})`;
 });
+const pluginDisabledHint = computed(() => translateLegacy('插件已关闭，请在通用设置中启动插件。'));
 const pageTranslationTitle = computed(() => {
   if (!config.value.on || currentSiteExtensionDisabled.value) return undefined;
   return currentPdfSource.value || !pageTranslationHotkey.value
@@ -1036,7 +1074,7 @@ const donationActions = computed(() => {
 const popupActions = computed(() => {
   const current = popupContext.capture();
   const bind = (run: () => void | Promise<void>) => () => {if (current()) return run()};
-  return {settings: bind(() => openOptions()), siteSettings: bind(() => openOptions('settings-sites')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
+  return {settings: bind(() => openOptions()), generalSettings: bind(() => openOptions('settings-general')), siteSettings: bind(() => openOptions('settings-sites')), serviceSettings: bind(() => openOptions('settings-services', undefined, config.value.service)),
     services: bind(() => openDrawer('services')), sidebar: bind(openSidebarTranslation), cache: bind(clearCache)};
 });
 const sidepanelAvailable = canOpenTranslationSidepanel();
@@ -1277,6 +1315,8 @@ function handlePopupKeydown(event: KeyboardEvent) {
     }
     brandTooltip.value?.onClose();
     brandTooltip.value?.hide();
+    disabledStatusTooltip.value?.onClose();
+    disabledStatusTooltip.value?.hide();
     pageFontTooltip.value?.onClose();
     pageFontTooltip.value?.hide();
     displayModeTooltip.value?.onClose();

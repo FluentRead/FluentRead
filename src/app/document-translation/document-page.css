@@ -2,7 +2,7 @@
  * @file src/app/document-translation/document-page.css
  * PDF 窄屏工具：将批注与显示、搜索、阅读外观排在同一行，信息高亮使用保留可访问名称和提示的紧凑图标。
  * 文件职责：基于 FluentRead Scheme C 设计令牌定义文档翻译独立页面的完整布局、紧凑工作台工具栏、移动端抽屉侧栏与全格式阅读视图样式，覆盖导入首页、阅读工作区、全量译文校订、下载面板与设置弹窗。
- * 主要内容：消费 tokens.css 的语义色板、同心圆角阶梯、≥11px 排版字阶与标准字重，去除冗余遗留覆盖与硬编码反馈色；首页采用对齐双栏工作台（左侧统一承载多文件拖放卡、在线 PDF 链接与低噪格式能力条及本地隐私说明，右侧承载带进度条、文件大小、来源域名与即时筛选的最近翻译库及折叠范例卡，顶栏展示可原地打开设置弹窗的翻译配置摘要）；工作区工具栏保持紧凑高度，下载主态复用品牌渐变按钮，警告与错误提示收拢为单行紧凑条带并支持可关闭提示的无边框图标关闭按钮，进度条采用 2px 细线并保留零进度与完成态；侧栏目录提供紧凑行内语言切换与空目录提示，窄屏切换为抽屉浮层释放正文高度；为富文本外观栏、ePub 上下章导航、CSV/TSV 冻结表头二维表格、DOCX 暗色纸面与行内富文本/多级标题/表格、JSON 分组表格与可折叠语法树、字幕元信息/徽章/叠排视图提供无横向溢出的响应式排版。
+ * 主要内容：消费 tokens.css 的语义色板、同心圆角阶梯、≥11px 排版字阶与标准字重，去除冗余遗留覆盖与硬编码反馈色；首页采用对齐双栏工作台（左侧统一承载多文件拖放卡、在线 PDF 链接与低噪格式能力条及本地隐私说明，右侧承载带进度条、文件大小、来源域名与即时筛选的最近翻译库及折叠范例卡，顶栏展示可原地打开设置弹窗的翻译配置摘要）；工作区工具栏保持紧凑高度，下载主态复用品牌渐变按钮，警告与错误提示收拢为单行紧凑条带，进度条采用 2px 细线并保留零进度与完成态；侧栏目录提供紧凑行内语言切换与空目录提示，窄屏切换为抽屉浮层释放正文高度；为富文本外观栏、ePub 上下章导航、CSV/TSV 冻结表头二维表格、DOCX 暗色纸面与行内富文本/多级标题/表格、JSON 分组表格与可折叠语法树、字幕元信息/徽章/叠排视图提供无横向溢出的响应式排版。
  * 模块边界：样式仅服务 DocumentApp 与 DocumentSegmentEditor 的 class 结构，不解析文档、不控制翻译状态，也不污染 content 宿主页面；跨页面基础语义 token 仍由 src/ui/styles/tokens.css 统一维护。
  */
 @import "../../ui/styles/feedback.css";
@@ -1603,6 +1603,18 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   .toolbar-primary-actions { gap: 5px; }
   .format-bar-hint { margin-left: 0; }
 }
+
+.pdf-scan-profile-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.pdf-scope-control { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.pdf-scope-label, .download-pdf-extra-label { font-size: 12px; font-weight: 600; color: var(--doc-muted); }
+.pdf-scope-range-input, .download-pdf-range-field input {
+  width: 100%; min-height: 32px; padding: 4px 10px; border-radius: 8px;
+  border: 1px solid var(--doc-border); background: var(--doc-surface); color: var(--doc-text);
+  font-size: 13px;
+}
+.download-pdf-extra { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--doc-border); }
+.download-pdf-range-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--doc-muted); }
+.download-pdf-annotations-field { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--doc-text); cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

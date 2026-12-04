@@ -1,0 +1,6 @@
+{
+  "engineCapabilityTitle": "Локальный PaddleOCR · AI Vision для доп. письменностей",
+  "engineCapabilityDescription": "Китайский, японский, английский и латиница распознаются локально через PaddleOCR ONNX; корейский, русский, арабский и иврит направляются в AI Vision.",
+  "visionLlmBadge": "AI Vision",
+  "legacyPackHint": "Устаревшие языковые пакеты ниже сохранены для очистки кэша и совместимости."
+}

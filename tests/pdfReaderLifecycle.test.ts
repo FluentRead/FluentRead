@@ -870,16 +870,40 @@ describe('PDF reader color readback performance', () => {
         mountedApp.unmount(); mountedApp = undefined;
         expect(canvases.filter(canvas => canvas.getAttribute('data-pdf-resource')).every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
     });
-    it.each([90, 180, 270] as const)('旋转 %i 度页面保留默认配色，不从未旋转的段落坐标读取像素', async rotation => {
+    it.each([90, 180, 270] as const)('旋转 %i 度页面按旋转后显示坐标取色并支持悬停与搜索高亮', async rotation => {
         const doc = model();
         if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
         doc.binary.pages[0].rotation = rotation;
         const reader = mountReader(doc, 'bilingual', ['Translated paragraph']);
         await componentFlush(); flushFrames(); await componentFlush();
-        await vi.waitFor(() => expect(pdfPage.render).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(reader.state.blockColors.size).toBe(1));
         expect(reader.root.querySelector('.pdf-translation-block')).not.toBeNull();
-        expect(reader.state.blockColors.size).toBe(0);
-        expect(canvases.every(canvas => vi.mocked(canvas.getContext('2d').getImageData).mock.calls.length === 0)).toBe(true);
+        const sampledCanvas = canvases.find(canvas => vi.mocked(canvas.getContext('2d').getImageData).mock.calls.length > 0);
+        expect(sampledCanvas).toBeDefined();
+        const block = doc.binary.pages[0].blocks[0];
+        const expectedDisplay = pdfReaderDisplayRect(block, doc.binary.pages[0]);
+        const scaleX = sampledCanvas!.width / doc.binary.pages[0].width;
+        const scaleY = sampledCanvas!.height / doc.binary.pages[0].height;
+        const [sx, sy, sw, sh] = vi.mocked(sampledCanvas!.getContext('2d').getImageData).mock.calls[0];
+        const expectedLeft = expectedDisplay.x * scaleX;
+        const expectedTop = expectedDisplay.y * scaleY;
+        const expectedRight = (expectedDisplay.x + expectedDisplay.width) * scaleX;
+        const expectedBottom = (expectedDisplay.y + expectedDisplay.height) * scaleY;
+        // 局部取色窗口应包裹旋转后的显示矩形（含边界扩展），而非未旋转坐标
+        expect(sx).toBeLessThanOrEqual(Math.ceil(expectedLeft));
+        expect(sy).toBeLessThanOrEqual(Math.ceil(expectedTop));
+        expect(sx + sw).toBeGreaterThanOrEqual(Math.floor(expectedRight));
+        expect(sy + sh).toBeGreaterThanOrEqual(Math.floor(expectedBottom));
+        // 旋转页面悬停双语联动与搜索高亮同样生效
+        const layout0 = reader.state.layouts[0];
+        const entry0 = reader.state.overlayPages.get(1)![0];
+        reader.state.showHighlight(layout0, entry0);
+        await componentFlush();
+        expect(reader.state.highlight?.pageNumber).toBe(1);
+        expect(reader.state.highlight?.style.left).toBe(`${Math.round((expectedDisplay.x - 3) * 100) / 100}px`);
+        reader.state.searchQuery = 'Translated';
+        await componentFlush();
+        expect(reader.state.searchHits.length).toBe(1);
     });
 });
 
@@ -2671,5 +2695,90 @@ describe('PDF reader performance, blank-viewport fixes and UX upgrades', () => {
         click(root.querySelector('.pdf-outline-toggle')); await componentFlush();
         await vi.waitFor(() => expect(root.querySelectorAll('.pdf-outline-item')).toHaveLength(1));
         expect(root.querySelector('.pdf-outline-item span')?.textContent).toBe('Valid Chapter');
+    });
+
+    it('supports dynamic resident page limits up to 12, clamps non-finite caps, and reclaims dormant source canvases under pixel pressure in translated mode', async () => {
+        expect(pdfReaderPageWindow(20, 4, [2, 3, 4, 5, 6, 7, 8], 9)).toHaveLength(9);
+        expect(pdfReaderPageWindow(20, 4, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], 20)).toHaveLength(12);
+        expect(pdfReaderPageWindow(20, 4, [], Number.NaN)).toHaveLength(5);
+
+        const pages = Array.from({length: 8}, (_, index) => ({
+            pageNumber: index + 1, width: 600, height: 800, blocks: [], segmentIndexes: [],
+        }));
+        const createdSources: Array<{canvas: HTMLCanvasElement; textDispose: ReturnType<typeof vi.fn>}> = [];
+        const render = vi.fn(async (_page: PdfDocumentPage, current: PdfReaderSettings) => {
+            const makeCanvas = (w: number, h: number) => ({width: w, height: h, remove: vi.fn(), getContext: () => ({drawImage: vi.fn()})}) as unknown as HTMLCanvasElement;
+            const sourceCanvas = current.mode !== 'translated' ? makeCanvas(3000, 3000) : undefined;
+            const translatedCanvas = current.mode !== 'source' ? makeCanvas(3000, 3000) : undefined;
+            const textDispose = vi.fn();
+            if (sourceCanvas) createdSources.push({canvas: sourceCanvas, textDispose});
+            return {
+                ...(sourceCanvas ? {sourceCanvas, sourceText: {element: {} as HTMLElement, dispose: textDispose}} : {}),
+                ...(translatedCanvas ? {translatedCanvas} : {}),
+                pixels: (sourceCanvas ? 9_000_000 : 0) + (translatedCanvas ? 9_000_000 : 0),
+                dispose: vi.fn(),
+            };
+        });
+        const states = new Map<number, PdfReaderPageState | undefined>();
+        const scheduler = new PdfReaderScheduler(pages, {render, dispose: vi.fn()}, (p, st) => states.set(p, st));
+        // 先在 bilingual 渲染 2 页（共 36M 像素），再切到 translated 并扩展到 6 页（触发像素压力回收沉睡 sourceCanvas/sourceText）
+        scheduler.update([0, 1], () => settings('layout', 1, 'bilingual'), pages, 6);
+        await settle(); await settle();
+        expect(createdSources).toHaveLength(2);
+        scheduler.update([0, 1, 2, 3, 4, 5], () => settings('layout', 1, 'translated'), pages, 6);
+        await settle(); await settle(); await settle();
+        expect(createdSources.some(item => item.canvas.width === 0 && item.canvas.height === 0 && item.textDispose.mock.calls.length === 1)).toBe(true);
+        scheduler.dispose();
+
+        // 验证仅有 sourceText（无 sourceCanvas）且释放沉睡源后直接恢复满页预算的快速返回分支
+        const textOnlyDispose = vi.fn();
+        const renderTextOnly = vi.fn(async (page: PdfDocumentPage, current: PdfReaderSettings) => {
+            const makeCanvas = (w: number, h: number) => ({width: w, height: h, remove: vi.fn(), getContext: () => ({drawImage: vi.fn()})}) as unknown as HTMLCanvasElement;
+            const translatedCanvas = makeCanvas(3000, 3000);
+            const sourceCanvas = page.pageNumber === 1 && current.mode === 'bilingual' ? makeCanvas(3000, 3000) : undefined;
+            return {
+                ...(sourceCanvas ? {sourceCanvas} : {}),
+                ...(current.mode === 'bilingual' ? {sourceText: {element: {} as HTMLElement, dispose: textOnlyDispose}} : {}),
+                translatedCanvas,
+                pixels: (sourceCanvas ? 9_000_000 : 0) + 9_000_000,
+                dispose: vi.fn(),
+            };
+        });
+        const scheduler2 = new PdfReaderScheduler(pages, {render: renderTextOnly, dispose: vi.fn()}, () => {});
+        scheduler2.update([0, 1, 2, 3], () => settings('layout', 1, 'bilingual'), pages, 5);
+        await settle(); await settle();
+        scheduler2.update([0, 1, 2, 3, 4], () => settings('layout', 1, 'translated'), pages, 5);
+        await settle(); await settle();
+        expect(textOnlyDispose).toHaveBeenCalled();
+        scheduler2.dispose();
+    });
+
+    it('uses median page width for Fit Width on heterogeneous PDFs and caps blockColors at 200 entries via LRU', async () => {
+        const doc = model(3);
+        if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        // 第 1 页极宽（封面/展开图），第 2/3 页常规宽度 600 -> Fit Width 应按中位数 600 计算而非最大宽 1800
+        doc.binary.pages[0].width = 1800;
+        doc.binary.pages[1].width = 600;
+        doc.binary.pages[2].width = 600;
+        const reader = mountReader(doc, 'source');
+        await componentFlush(); flushFrames(); await componentFlush();
+        expect(reader.state.medianPageWidth).toBe(600);
+        expect(reader.state.scale).toBeGreaterThan(0.8);
+        mountedApp.unmount(); mountedApp = undefined;
+
+        // 构造含 205 个段落的单页 PDF，验证 blockColors LRU 严格封顶在 200 条
+        const denseDoc = model(1);
+        if (denseDoc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        denseDoc.segments = Array.from({length: 205}, (_, id) => ({id, source: `Line ${id}`}));
+        denseDoc.binary.pages[0].blocks = denseDoc.segments.map(seg => ({
+            segmentIndex: seg.id, x: 10, y: 10 + (seg.id % 40) * 16, width: 120, height: 14,
+            fontSize: 12, lineHeight: 14, lineCount: 1, fontFamily: 'sans-serif', fontWeight: 400 as const, textAlign: 'left' as const,
+        }));
+        denseDoc.binary.pages[0].segmentIndexes = denseDoc.segments.map(seg => seg.id);
+        const denseReader = mountReader(denseDoc, 'bilingual', denseDoc.segments.map(seg => `译文 ${seg.id}`));
+        await componentFlush(); flushFrames(); await componentFlush();
+        await vi.waitFor(() => expect(denseReader.state.blockColors.size).toBe(200));
+        expect(denseReader.state.blockColors.has('pdf-1-segment-0')).toBe(false);
+        expect(denseReader.state.blockColors.has('pdf-1-segment-204')).toBe(true);
     });
 });

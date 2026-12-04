@@ -1,8 +1,8 @@
 /**
  * @file src/features/document-translation/services/pdfVectorEmbed.ts
- * 文件职责：为 PDF 导出提供零冗余的源页 Form XObject 嵌入、字体字宽解析、内容流文本剔除及阅读重排矢量区域裁切。
- * 主要内容：使用单一共享 PDFObjectCopier 仅复制页面 /Resources，避免 pdf-lib embedPages 遗留重复 Contents、注释与缩略图孤儿对象；单流已压缩原页直接零解压复用，改写译页与裁切图表与原页共享同一份资源字典以消除字体和图片重复体积。
- * 模块边界：仅操作 pdf-lib 内存对象与纯算法模块 pdfContentStrip，不访问 DOM、Canvas、PDF.js 或网络。
+ * 文件职责：为 PDF 导出提供零冗余、零孤儿的源页 Form XObject 嵌入、字体字宽与色彩空间解析、内容流文本剔除及阅读重排矢量区域裁切。
+ * 主要内容：使用单一共享 PDFObjectCopier 与按需资源裁剪器（prunePdfResourcesForStream）仅复制存活内容流引用的资源，避免死字体与孤儿对象写入产物；支持单流零解压复用、页级解码与词法缓存、延迟提交裁切表单、Standard-14/Type 3 字体宽度与 FontMatrix 提取、Form XObject 资源继承及页面 /Group 透明组传递。
+ * 模块边界：仅操作 pdf-lib 内存对象与纯算法模块 pdfContentStrip/pdfResourcePruner，不访问 DOM、Canvas、PDF.js 或网络。
  */
 import {
     PDFArray,
@@ -26,13 +26,16 @@ import {
 import type {PdfDocumentPage} from '@/src/features/document-translation/core/document';
 import {
     stripPdfContentText,
+    tokenizePdfContentStream,
+    type PdfColorSpaceKind,
     type PdfContentFontMetrics,
     type PdfContentFormInfo,
+    type PdfContentStatement,
     type PdfMat6,
     type PdfStripRect,
-    type PdfStrippedFormPatch,
     type StripPdfContentResult,
 } from '../core/pdfContentStrip';
+import {prunePdfResourcesForStream} from './pdf-export/pdfResourcePruner';
 
 export interface PdfBoundingBox {
     left: number;
@@ -53,6 +56,15 @@ export interface StrippedSourceForm {
     result?: StripPdfContentResult;
 }
 
+export interface PreparedStrippedPage {
+    ok: boolean;
+    pageNumber: number;
+    box: PdfBoundingBox;
+    result?: StripPdfContentResult;
+    resources?: PDFDict;
+    group?: ReturnType<PDFDict['get']>;
+}
+
 export interface CroppedRegionForm {
     ok: boolean;
     ref?: PDFRef;
@@ -60,8 +72,33 @@ export interface CroppedRegionForm {
     height: number;
 }
 
+export interface PreparedCroppedRegion {
+    ok: boolean;
+    pageNumber: number;
+    rawCrop?: PdfBoundingBox;
+    width: number;
+    height: number;
+    result?: StripPdfContentResult;
+    resources?: PDFDict;
+    group?: ReturnType<PDFDict['get']>;
+}
+
 const name = (key: string) => PDFName.of(key);
 const IDENTITY: PdfMat6 = [1, 0, 0, 1, 0, 0];
+
+/** Standard-14 字体在无 /Widths 字典时的常用 ASCII 宽度近似，减少连续 Tj 的文字矩阵漂移。 */
+const HELVETICA_WIDTHS = new Map<number, number>([
+    [32, 278], [33, 278], [39, 191], [40, 333], [41, 333], [44, 278], [45, 333], [46, 278],
+    [47, 278], [58, 278], [59, 278], [73, 278], [77, 833], [87, 944], [102, 278], [105, 222],
+    [106, 222], [108, 222], [109, 833], [114, 333], [116, 278], [119, 722],
+]);
+
+function standard14Fallback(baseFont: string): {defaultWidth: number; widths?: ReadonlyMap<number, number>} {
+    if (/Courier/iu.test(baseFont)) return {defaultWidth: 600};
+    if (/Helvetica|Arial/iu.test(baseFont)) return {defaultWidth: 556, widths: HELVETICA_WIDTHS};
+    if (/Times/iu.test(baseFont)) return {defaultWidth: 500, widths: HELVETICA_WIDTHS};
+    return {defaultWidth: 500};
+}
 
 function normalizedBox(box: {x: number; y: number; width: number; height: number}): PdfBoundingBox {
     return {
@@ -116,6 +153,36 @@ function readNumberArray(value: unknown, length: number): number[] | undefined {
     return out;
 }
 
+function extractColorSpaceKinds(sourcePdf: PDFDocument, resources: PDFDict): ReadonlyMap<string, PdfColorSpaceKind> {
+    const kinds = new Map<string, PdfColorSpaceKind>();
+    const csDict = resources.lookupMaybe(name('ColorSpace'), PDFDict);
+    if (!csDict) return kinds;
+    for (const [key, rawRef] of csDict.entries()) {
+        const resolved = sourcePdf.context.lookup(rawRef);
+        let kind: PdfColorSpaceKind = 'other';
+        if (resolved instanceof PDFName) {
+            const label = resolved.decodeText();
+            if (label === 'DeviceGray') kind = 'gray';
+            else if (label === 'DeviceRGB') kind = 'rgb';
+            else if (label === 'DeviceCMYK') kind = 'cmyk';
+        } else if (resolved instanceof PDFArray && resolved.size() >= 1) {
+            const family = resolved.lookupMaybe(0, PDFName)?.decodeText();
+            if (family === 'DeviceGray' || family === 'CalGray') kind = 'gray';
+            else if (family === 'DeviceRGB' || family === 'CalRGB') kind = 'rgb';
+            else if (family === 'DeviceCMYK') kind = 'cmyk';
+            else if (family === 'ICCBased' && resolved.size() >= 2) {
+                const iccStream = resolved.lookupMaybe(1, PDFStream);
+                const components = iccStream?.dict.lookupMaybe(name('N'), PDFNumber)?.asNumber();
+                if (components === 1) kind = 'gray';
+                else if (components === 3) kind = 'rgb';
+                else if (components === 4) kind = 'cmyk';
+            }
+        }
+        kinds.set(key.decodeText(), kind);
+    }
+    return kinds;
+}
+
 function extractFontMetricsFromResources(sourcePdf: PDFDocument, resources: PDFDict): ReadonlyMap<string, PdfContentFontMetrics> {
     const metrics = new Map<string, PdfContentFontMetrics>();
     const fontDict = resources.lookupMaybe(name('Font'), PDFDict);
@@ -159,7 +226,9 @@ function extractFontMetricsFromResources(sourcePdf: PDFDocument, resources: PDFD
             metrics.set(key.decodeText(), {twoByte, defaultWidth, ...(widths.size ? {widths} : {})});
         } else {
             const descriptor = font.lookupMaybe(name('FontDescriptor'), PDFDict);
-            const defaultWidth = descriptor?.lookupMaybe(name('MissingWidth'), PDFNumber)?.asNumber() ?? 500;
+            const baseFont = font.lookupMaybe(name('BaseFont'), PDFName)?.decodeText() ?? '';
+            const stdFallback = standard14Fallback(baseFont);
+            const defaultWidth = descriptor?.lookupMaybe(name('MissingWidth'), PDFNumber)?.asNumber() ?? stdFallback.defaultWidth;
             const firstChar = font.lookupMaybe(name('FirstChar'), PDFNumber)?.asNumber();
             const widthsArray = font.lookupMaybe(name('Widths'), PDFArray);
             const widths = new Map<number, number>();
@@ -169,7 +238,15 @@ function extractFontMetricsFromResources(sourcePdf: PDFDocument, resources: PDFD
                     if (width instanceof PDFNumber) widths.set(firstChar + offset, width.asNumber());
                 }
             }
-            metrics.set(key.decodeText(), {twoByte: false, defaultWidth, ...(widths.size ? {widths} : {})});
+            const fontMatrix = subtype === name('Type3') ? readNumberArray(font.lookup(name('FontMatrix')), 6) : undefined;
+            const unitScale = fontMatrix && Math.abs(fontMatrix[0]) > 0 ? Math.abs(fontMatrix[0]) : undefined;
+            const resolvedWidths = widths.size ? widths : stdFallback.widths;
+            metrics.set(key.decodeText(), {
+                twoByte: false,
+                defaultWidth,
+                ...(unitScale !== undefined ? {unitScale} : {}),
+                ...(resolvedWidths ? {widths: resolvedWidths} : {}),
+            });
         }
     }
     return metrics;
@@ -190,7 +267,6 @@ export function buildRawToPageMatrix(box: PdfBoundingBox, pageData: Pick<PdfDocu
     if (displayRotation === 270) {
         return [0, -1, -1, 0, box.top, box.right];
     }
-    // 0 度：vx = px - left, vy = top - py（rawWidth/rawHeight 用于文档化尺寸一致性）
     void rawWidth;
     void rawHeight;
     return [1, 0, 0, -1, -box.left, box.top];
@@ -241,11 +317,11 @@ export function drawFormXObject(
     } else {
         matrix = [scaleX, 0, 0, scaleY, offsetX, 0];
     }
-    const name = target.node.newXObject('FluentReadSrc', formRef);
+    const formName = target.node.newXObject('FluentReadSrc', formRef);
     target.pushOperators(
         pushGraphicsState(),
         concatTransformationMatrix(...matrix),
-        drawObject(name),
+        drawObject(formName),
         popGraphicsState(),
     );
 }
@@ -271,11 +347,11 @@ export function drawCroppedRegionXObject(
     } else {
         matrix = [dest.width / rawWidth, 0, 0, dest.height / rawHeight, dest.x, pdfBottom];
     }
-    const name = target.node.newXObject('FluentReadRegion', formRef);
+    const regionName = target.node.newXObject('FluentReadRegion', formRef);
     target.pushOperators(
         pushGraphicsState(),
         concatTransformationMatrix(...matrix),
-        drawObject(name),
+        drawObject(regionName),
         popGraphicsState(),
     );
 }
@@ -284,31 +360,46 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
     const copier = PDFObjectCopier.for(sourcePdf.context, outputPdf.context);
     const sourcePages = sourcePdf.getPages();
     const originalCache = new Map<number, EmbeddedSourceForm | null>();
-    const copiedResourcesCache = new Map<number, PDFDict>();
     const fontMetricsCache = new WeakMap<PDFDict, ReadonlyMap<string, PdfContentFontMetrics>>();
+    const colorSpaceCache = new WeakMap<PDFDict, ReadonlyMap<string, PdfColorSpaceKind>>();
+    const decodedPageCache = new Map<number, {bytes: Uint8Array; statements: PdfContentStatement[] | null} | null>();
 
     const getSourcePageEntry = (pageNumber: number) => {
         const page = sourcePages[pageNumber - 1];
         const rawContents = page?.node.Contents();
         if (!page || !rawContents) return undefined;
         // 直接读取原始 Contents 而不调用 normalizedEntries()，避免 pdf-lib 注入额外 q/Q 包装流导致单流零解压复用失效。
-        const streams: PDFStream[] = rawContents instanceof PDFStream
-            ? [rawContents]
-            : Array.from({length: rawContents.size()}, (_, idx) => rawContents.lookup(idx, PDFStream));
+        let streams: PDFStream[];
+        if (rawContents instanceof PDFStream) {
+            streams = [rawContents];
+        } else {
+            streams = [];
+            for (let idx = 0; idx < rawContents.size(); idx += 1) {
+                const stream = rawContents.lookup(idx);
+                if (stream instanceof PDFStream) streams.push(stream);
+            }
+        }
         if (!streams.length) return undefined;
         const resourcesValue = page.node.getInheritableAttribute(name('Resources'));
         const resources = resourcesValue ? sourcePdf.context.lookupMaybe(resourcesValue, PDFDict) : undefined;
-        return {page, streams, resources, box: effectivePageBoundingBox(page)};
+        const group = page.node.get(name('Group'));
+        return {page, streams, resources, group, box: effectivePageBoundingBox(page)};
     };
 
-    const getCopiedResources = (pageNumber: number, sourceResources: PDFDict | undefined): PDFDict => {
-        let copied = copiedResourcesCache.get(pageNumber);
-        if (!copied) {
-            copied = sourceResources ? copier.copy(sourceResources) : outputPdf.context.obj({});
-            copiedResourcesCache.set(pageNumber, copied);
+    const getDecodedPageContent = (pageNumber: number, streams: readonly PDFStream[]) => {
+        if (decodedPageCache.has(pageNumber)) return decodedPageCache.get(pageNumber)!;
+        const bytes = decodePageContents(streams);
+        if (!bytes) {
+            decodedPageCache.set(pageNumber, null);
+            return null;
         }
-        return copied;
+        const entry = {bytes, statements: tokenizePdfContentStream(bytes)};
+        decodedPageCache.set(pageNumber, entry);
+        return entry;
     };
+
+    const copyPageResources = (sourceResources: PDFDict | undefined): PDFDict =>
+        sourceResources ? copier.copy(sourceResources) : outputPdf.context.obj({});
 
     const getFontMetrics = (resources: PDFDict | undefined): ReadonlyMap<string, PdfContentFontMetrics> => {
         if (!resources) return new Map();
@@ -320,7 +411,19 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
         return cached;
     };
 
-    const buildFormResolver = (resources: PDFDict | undefined): ((name: string) => PdfContentFormInfo | null) | undefined => {
+    const getColorSpaceKinds = (resources: PDFDict | undefined): ReadonlyMap<string, PdfColorSpaceKind> => {
+        if (!resources) return new Map();
+        let cached = colorSpaceCache.get(resources);
+        if (!cached) {
+            cached = extractColorSpaceKinds(sourcePdf, resources);
+            colorSpaceCache.set(resources, cached);
+        }
+        return cached;
+    };
+
+    const buildFormResolver = (
+        resources: PDFDict | undefined,
+    ): ((formName: string) => PdfContentFormInfo | null) | undefined => {
         const xObjects = resources?.lookupMaybe(name('XObject'), PDFDict);
         if (!xObjects) return undefined;
         return (formName: string) => {
@@ -328,7 +431,8 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
             if (!raw || raw.dict.lookupMaybe(name('Subtype'), PDFName) !== name('Form')) return null;
             const bytes = decodeStreamBytes(raw);
             if (!bytes) return null;
-            const formResources = raw.dict.lookupMaybe(name('Resources'), PDFDict);
+            // PDF 规范 §8.10.2：未显式声明 /Resources 的 Form XObject 继承父级页面资源字典。
+            const formResources = raw.dict.lookupMaybe(name('Resources'), PDFDict) ?? resources;
             const matrixArr = readNumberArray(raw.dict.lookup(name('Matrix')), 6);
             const bboxArr = readNumberArray(raw.dict.lookup(name('BBox')), 4);
             return {
@@ -336,53 +440,38 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
                 matrix: (matrixArr ?? IDENTITY) as PdfMat6,
                 ...(bboxArr ? {bbox: bboxArr as unknown as readonly [number, number, number, number]} : {}),
                 fontMetrics: getFontMetrics(formResources),
+                colorSpaceKinds: getColorSpaceKinds(formResources),
                 resolveForm: buildFormResolver(formResources),
             };
         };
     };
 
-    const cloneResourcesWithFormPatches = (
-        baseCopiedResources: PDFDict,
-        patches: ReadonlyMap<string, PdfStrippedFormPatch>,
-    ): PDFDict => {
-        if (!patches.size) return baseCopiedResources;
-        const clonedResources = baseCopiedResources.clone(outputPdf.context);
-        const clonedXObjects = clonedResources.lookup(name('XObject'), PDFDict).clone(outputPdf.context);
-        for (const [formName, patch] of patches) {
-            const key = name(formName);
-            const original = clonedXObjects.lookup(key, PDFStream);
-            const dict = original.dict.clone(outputPdf.context);
-            dict.delete(name('Filter'));
-            dict.delete(name('DecodeParms'));
-            if (patch.nestedForms.size) {
-                dict.set(name('Resources'), cloneResourcesWithFormPatches(dict.lookup(name('Resources'), PDFDict), patch.nestedForms));
-            }
-            const formRef = outputPdf.context.register(outputPdf.context.flateStream(patch.bytes, Object.fromEntries(dict.entries().map(([entryKey, value]) => [entryKey.decodeText(), value]))));
-            clonedXObjects.set(key, formRef);
-        }
-        clonedResources.set(name('XObject'), clonedXObjects);
-        return clonedResources;
-    };
+    const buildFormHeaderDict = (
+        box: PdfBoundingBox,
+        resources: PDFDict,
+        group: ReturnType<PDFDict['get']>,
+    ) => ({
+        Type: 'XObject',
+        Subtype: 'Form',
+        FormType: 1,
+        BBox: [box.left, box.bottom, box.right, box.top],
+        Matrix: [1, 0, 0, 1, -box.left, -box.bottom],
+        Resources: resources,
+        ...(group ? {Group: copier.copy(group)} : {}),
+    });
 
-    return {
+    const embedder = {
         embedOriginalPage(pageNumber: number): EmbeddedSourceForm | undefined {
             if (originalCache.has(pageNumber)) return originalCache.get(pageNumber) ?? undefined;
             const entry = getSourcePageEntry(pageNumber);
             if (!entry) {originalCache.set(pageNumber, null); return undefined;}
-            const {streams, resources, box} = entry;
-            const copiedResources = getCopiedResources(pageNumber, resources);
+            const {streams, resources, group, box} = entry;
+            const copiedResources = copyPageResources(resources);
             const single = streams.length === 1 ? streams[0] : undefined;
             const filter = single instanceof PDFRawStream ? single.dict.get(name('Filter')) : undefined;
             let formRef: PDFRef;
             if (single instanceof PDFRawStream && filter) {
-                const formDict = outputPdf.context.obj({
-                    Type: 'XObject',
-                    Subtype: 'Form',
-                    FormType: 1,
-                    BBox: [box.left, box.bottom, box.right, box.top],
-                    Matrix: [1, 0, 0, 1, -box.left, -box.bottom],
-                    Resources: copiedResources,
-                });
+                const formDict = outputPdf.context.obj(buildFormHeaderDict(box, copiedResources, group));
                 formDict.set(name('Filter'), copier.copy(filter));
                 const parms = single.dict.get(name('DecodeParms'));
                 if (parms) formDict.set(name('DecodeParms'), copier.copy(parms));
@@ -390,18 +479,63 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
             } else {
                 const decoded = decodePageContents(streams);
                 if (!decoded) {originalCache.set(pageNumber, null); return undefined;}
-                formRef = outputPdf.context.register(outputPdf.context.flateStream(decoded, {
-                    Type: 'XObject',
-                    Subtype: 'Form',
-                    FormType: 1,
-                    BBox: [box.left, box.bottom, box.right, box.top],
-                    Matrix: [1, 0, 0, 1, -box.left, -box.bottom],
-                    Resources: copiedResources,
-                }));
+                formRef = outputPdf.context.register(outputPdf.context.flateStream(
+                    decoded,
+                    buildFormHeaderDict(box, copiedResources, group),
+                ));
             }
             const embedded: EmbeddedSourceForm = {ref: formRef, box};
             originalCache.set(pageNumber, embedded);
             return embedded;
+        },
+
+        /** 仅在内存中完成内容流剔除与颜色提取，不向 outputPdf 注册对象，防止后续端口失败时留下孤儿流。 */
+        prepareStrippedPage(
+            pageNumber: number,
+            pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+            eraseRects: readonly PdfStripRect[],
+            preservedRects: readonly PdfStripRect[],
+        ): PreparedStrippedPage | undefined {
+            const entry = getSourcePageEntry(pageNumber);
+            if (!entry) return undefined;
+            const {streams, resources, group, box} = entry;
+            const decoded = getDecodedPageContent(pageNumber, streams);
+            if (!decoded || !decoded.statements) return {ok: false, pageNumber, box};
+            const result = stripPdfContentText(decoded.bytes, {
+                mode: 'erase-inside',
+                targetRects: eraseRects,
+                preservedRects,
+                toPageMatrix: buildRawToPageMatrix(box, pageData),
+                fontMetrics: getFontMetrics(resources),
+                colorSpaceKinds: getColorSpaceKinds(resources),
+                resolveForm: buildFormResolver(resources),
+                pretokenizedStatements: decoded.statements,
+            });
+            if (!result.ok) return {ok: false, pageNumber, box};
+            return {ok: true, pageNumber, box, result, resources, group};
+        },
+
+        commitStrippedPage(prepared: PreparedStrippedPage): StrippedSourceForm {
+            if (!prepared.ok || !prepared.result) return {ok: false, box: prepared.box};
+            // 无任何文本算子被剔除时直接复用原页 Form XObject（例如纯扫描版 PDF），避免写出第二份内容流。
+            if (prepared.result.strippedCount === 0 && prepared.result.modifiedForms.size === 0) {
+                const original = embedder.embedOriginalPage(prepared.pageNumber)!;
+                return {ok: true, ref: original.ref, box: prepared.box, result: prepared.result};
+            }
+            // 按存活内容流裁剪源资源字典（剔除已无绘制算子的死字体），同时通过共享 copier 复用双语模式已复制对象。
+            const pruned = prunePdfResourcesForStream(
+                sourcePdf,
+                outputPdf,
+                copier,
+                prepared.resources,
+                prepared.result.bytes,
+                prepared.result.modifiedForms,
+            );
+            const formRef = outputPdf.context.register(outputPdf.context.flateStream(
+                pruned.bytes,
+                buildFormHeaderDict(prepared.box, pruned.resources, prepared.group),
+            ));
+            return {ok: true, ref: formRef, box: prepared.box, result: prepared.result};
         },
 
         embedStrippedPage(
@@ -410,36 +544,55 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
             eraseRects: readonly PdfStripRect[],
             preservedRects: readonly PdfStripRect[],
         ): StrippedSourceForm | undefined {
+            const prepared = embedder.prepareStrippedPage(pageNumber, pageData, eraseRects, preservedRects);
+            return prepared ? embedder.commitStrippedPage(prepared) : undefined;
+        },
+
+        /** 仅在内存中验证并构建裁切后的区域流，不向 outputPdf 注册任何对象，防止回退时留下孤儿流。 */
+        prepareCroppedRegion(
+            pageNumber: number,
+            pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
+            sourceRect: {x: number; y: number; width: number; height: number},
+        ): PreparedCroppedRegion {
             const entry = getSourcePageEntry(pageNumber);
-            if (!entry) return undefined;
-            const {streams, resources, box} = entry;
-            const decoded = decodePageContents(streams);
-            if (!decoded) return {ok: false, box};
-            const result = stripPdfContentText(decoded, {
-                mode: 'erase-inside',
-                targetRects: eraseRects,
-                preservedRects,
+            if (!entry) return {ok: false, pageNumber, width: 0, height: 0};
+            const {streams, resources, group, box} = entry;
+            const decoded = getDecodedPageContent(pageNumber, streams);
+            if (!decoded || !decoded.statements) return {ok: false, pageNumber, width: 0, height: 0};
+            const result = stripPdfContentText(decoded.bytes, {
+                mode: 'keep-inside',
+                targetRects: [sourceRect],
                 toPageMatrix: buildRawToPageMatrix(box, pageData),
                 fontMetrics: getFontMetrics(resources),
+                colorSpaceKinds: getColorSpaceKinds(resources),
                 resolveForm: buildFormResolver(resources),
+                pretokenizedStatements: decoded.statements,
             });
-            if (!result.ok) return {ok: false, box};
-            // 无任何文本算子被剔除时直接复用已缓存的原页 Form XObject（例如扫描版 PDF），避免写出第二份内容流。
-            if (result.strippedCount === 0 && result.modifiedForms.size === 0) {
-                const original = this.embedOriginalPage(pageNumber)!;
-                return {ok: true, ref: original.ref, box, result};
+            if (!result.ok) return {ok: false, pageNumber, width: 0, height: 0};
+            const rawCrop = displayRectToRawBBox(box, pageData, sourceRect);
+            const width = rawCrop.right - rawCrop.left;
+            const height = rawCrop.top - rawCrop.bottom;
+            if (!(width > 0) || !(height > 0)) return {ok: false, pageNumber, width: 0, height: 0};
+            return {ok: true, pageNumber, rawCrop, width, height, result, resources, group};
+        },
+
+        commitCroppedRegion(prepared: PreparedCroppedRegion): CroppedRegionForm {
+            if (!prepared.ok || !prepared.rawCrop || !prepared.result) {
+                return {ok: false, width: 0, height: 0};
             }
-            const copiedResources = getCopiedResources(pageNumber, resources);
-            const strippedResources = cloneResourcesWithFormPatches(copiedResources, result.modifiedForms);
-            const formRef = outputPdf.context.register(outputPdf.context.flateStream(result.bytes, {
-                Type: 'XObject',
-                Subtype: 'Form',
-                FormType: 1,
-                BBox: [box.left, box.bottom, box.right, box.top],
-                Matrix: [1, 0, 0, 1, -box.left, -box.bottom],
-                Resources: strippedResources,
-            }));
-            return {ok: true, ref: formRef, box, result};
+            const pruned = prunePdfResourcesForStream(
+                sourcePdf,
+                outputPdf,
+                copier,
+                prepared.resources,
+                prepared.result.bytes,
+                prepared.result.modifiedForms,
+            );
+            const formRef = outputPdf.context.register(outputPdf.context.flateStream(
+                pruned.bytes,
+                buildFormHeaderDict(prepared.rawCrop, pruned.resources, prepared.group),
+            ));
+            return {ok: true, ref: formRef, width: prepared.width, height: prepared.height};
         },
 
         embedCroppedRegion(
@@ -447,34 +600,13 @@ export function createPdfSourceEmbedder(sourcePdf: PDFDocument, outputPdf: PDFDo
             pageData: Pick<PdfDocumentPage, 'rotation' | 'sourceRotation'>,
             sourceRect: {x: number; y: number; width: number; height: number},
         ): CroppedRegionForm {
-            const entry = getSourcePageEntry(pageNumber);
-            if (!entry) return {ok: false, width: 0, height: 0};
-            const {streams, resources, box} = entry;
-            const decoded = decodePageContents(streams);
-            if (!decoded) return {ok: false, width: 0, height: 0};
-            const result = stripPdfContentText(decoded, {
-                mode: 'keep-inside',
-                targetRects: [sourceRect],
-                toPageMatrix: buildRawToPageMatrix(box, pageData),
-                fontMetrics: getFontMetrics(resources),
-                resolveForm: buildFormResolver(resources),
-            });
-            if (!result.ok) return {ok: false, width: 0, height: 0};
-            const rawCrop = displayRectToRawBBox(box, pageData, sourceRect);
-            const width = rawCrop.right - rawCrop.left;
-            const height = rawCrop.top - rawCrop.bottom;
-            if (!(width > 0) || !(height > 0)) return {ok: false, width: 0, height: 0};
-            const copiedResources = getCopiedResources(pageNumber, resources);
-            const regionResources = cloneResourcesWithFormPatches(copiedResources, result.modifiedForms);
-            const formRef = outputPdf.context.register(outputPdf.context.flateStream(result.bytes, {
-                Type: 'XObject',
-                Subtype: 'Form',
-                FormType: 1,
-                BBox: [rawCrop.left, rawCrop.bottom, rawCrop.right, rawCrop.top],
-                Matrix: [1, 0, 0, 1, -rawCrop.left, -rawCrop.bottom],
-                Resources: regionResources,
-            }));
-            return {ok: true, ref: formRef, width, height};
+            return embedder.commitCroppedRegion(embedder.prepareCroppedRegion(pageNumber, pageData, sourceRect));
+        },
+
+        releasePageDecodeCache(pageNumber?: number): void {
+            if (pageNumber === undefined) decodedPageCache.clear();
+            else decodedPageCache.delete(pageNumber);
         },
     };
+    return embedder;
 }

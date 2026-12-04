@@ -6,10 +6,22 @@
  * 模块边界：该层不解析文件、不持久化配置，也不直接绑定具体 provider；上层负责冻结用户设置并注入 gateway，文档结构由 core 提供，网络和缓存语义由应用翻译客户端承担。
  */
 import {serializeTranslationError, TranslationRequestError} from '@/src/services/translation/errors';
-import {createDiscourseContext, discourseContextLimits, type DiscourseBlock} from '@/src/services/translation/context/discourse';
+import {createDiscourseContext, discourseContextLimits} from '@/src/services/translation/context/discourse';
 import type {DocumentSegment} from '@/src/features/document-translation/core/document';
+import {
+    applySegmentPriorityOrder,
+    boundedBatchLimit,
+    buildDocumentContext,
+    buildDocumentDiscourseBlocks,
+    computeRetryBackoffDelay,
+    extractPartialBatchTranslations,
+    stripInventedPictographs,
+    takeTranslationBatch,
+} from '@/src/features/document-translation/core/translationPolicies';
 import {buildSubtitleContext, isTimedSubtitleCue} from '@/src/core/translation/subtitleContext';
 import {createDocumentMaterialId, type CorrectionQuery} from '@/src/core/personal-corrections/public';
+
+export {stripInventedPictographs};
 
 export interface DocumentTranslationProgress {
     completed: number;
@@ -161,32 +173,6 @@ function throwIfAborted(signal?: AbortSignal): void {
     }
 }
 
-/** 从队首取出一批：至少一个片段，其后在数量与字符预算内尽量多取。 */
-function takeBatch(queue: readonly DocumentSegment[], start: number, itemLimit: number, characterLimit: number): DocumentSegment[] {
-    let end = start;
-    let characters = 0;
-    while (end < queue.length && (end === start || (end - start < itemLimit && characters + queue[end].source.length <= characterLimit))) {
-        characters += queue[end].source.length;
-        end += 1;
-    }
-    return queue.slice(start, end);
-}
-
-/** 重排结果只有在与待译片段一一对应时才采用，调用方的失误不能丢失或重复片段。 */
-function prioritized(queue: DocumentSegment[], prioritize: NonNullable<DocumentTranslationOptions['prioritize']>): DocumentSegment[] {
-    const ordered = prioritize(queue);
-    if (!ordered || ordered.length !== queue.length) return queue;
-    if (ordered === queue) return queue;
-    const known = new Set(queue);
-    const result = new Array<DocumentSegment>(queue.length);
-    for (let index = 0; index < ordered.length; index += 1) {
-        const segment = ordered[index];
-        if (!known.delete(segment)) return queue;
-        result[index] = segment;
-    }
-    return result;
-}
-
 /**
  * 专名、缩写、单位和表格里的短词译成目标语言后常与原文相同，翻译层会把“原样返回”报告为 UNTRANSLATED_RESPONSE。
  * 对整篇文档来说这不是故障：这类片段保留原文即可，不能让它中断其余几百段的翻译。
@@ -198,13 +184,6 @@ function untranslatedEcho(error: unknown): boolean {
 /** 多段槽格式不兼容时才降级；限流、认证与传输错误继续原请求的退避或停止策略。 */
 function invalidAIMultiSegment(error: unknown): boolean {
     return (error as {code?: unknown} | null)?.code === 'AI_MULTI_SEGMENT_RESPONSE_INVALID';
-}
-
-/** 批次异常若携带与本批等长的部分有效译文，则保留已译槽位，只重试未译或异常槽位。 */
-function extractPartialBatchTranslations(error: unknown, expectedLength: number): ReadonlyArray<string | undefined> | undefined {
-    const partial = (error as {partialTranslations?: unknown} | null)?.partialTranslations;
-    if (!Array.isArray(partial) || partial.length !== expectedLength) return undefined;
-    return partial.map(value => typeof value === 'string' && value.trim() ? value : undefined);
 }
 
 function abortableSleep(milliseconds: number, signal?: AbortSignal): Promise<void> {
@@ -306,7 +285,7 @@ async function withRetryBackoff<T>(work: (attempt: DocumentTranslationAttempt) =
         const temporaryCooldown = retryAfterMs > 0 && (details.code === 'FREE_TRANSLATION_TEMPORARILY_UNAVAILABLE'
             || (details.kind === 'rate-limit' && details.statusCode === 429));
         const remaining = Math.min(budget - waited, deadlineAt === undefined ? Infinity : deadlineAt - Date.now());
-        const delayMs = Math.min(Math.max(Math.min(60_000, 2_000 * 2 ** (attempt - 1)), retryAfterMs), remaining);
+        const delayMs = computeRetryBackoffDelay(attempt, retryAfterMs, remaining);
         if (delayMs <= 0 || untranslatedEcho(error) || invalidAIMultiSegment(error)
             || (error instanceof TranslationRequestError && error.code === 'TRANSLATION_DISABLED')
             || retryAfterMs > remaining || (!details.retryable && !temporaryCooldown)) throw error;
@@ -361,47 +340,6 @@ function createDocumentRetryCooldown(signal: AbortSignal): DocumentRetryCooldown
     };
 }
 
-const PICTOGRAPH = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
-
-/**
- * 翻译服务偶尔会把公式残片或乱码“译”成表情符号。原文没有的图形符号不属于译文，提交前移除；
- * 原文本身带有的符号（如 ©、™ 或作者写下的表情）原样保留，清理后为空时保留服务返回的内容。
- */
-export function stripInventedPictographs(source: string, translation: string): string {
-    const cleaned = translation.replace(PICTOGRAPH, match => source.includes(match) ? match : '');
-    return cleaned.trim() ? cleaned : translation;
-}
-
-function boundedLimit(value: number | undefined, fallback: number): number {
-    return Number.isFinite(value) && value! >= 1 ? Math.min(fallback, Math.floor(value!)) : fallback;
-}
-
-function buildDocumentContext(segments: readonly DocumentSegment[], fileName: string, supplied?: string): string {
-    if (supplied?.trim()) return supplied.trim().slice(0, 4_000);
-    const preview = segments
-        .slice(0, 24)
-        .map((segment) => segment.source)
-        .join('\n')
-        .trim();
-    return `Document: ${fileName}\n${preview}`.slice(0, 4_000);
-}
-
-/** 原生章节标签变化与显式标题形成局部作用域，以起始片段位置隔离；页码只提供位置，不猜测人物或缩写含义。 */
-function documentDiscourseBlocks(segments: readonly DocumentSegment[]): DiscourseBlock[] {
-    let section = 'document';
-    let chapterLabel: string | undefined;
-    return segments.map(segment => {
-        const label = segment.contextLabel;
-        // 页码只有位置语义：翻到下一页不能让同一人物突然丢掉前文；重复的章节标签也不重复切章。
-        const pageLabel = label && /^(?:第\s*\d+\s*页|Page\s+\d+)$/iu.test(label.trim());
-        const changedChapter = label && !pageLabel && label !== chapterLabel;
-        if (changedChapter || segment.role === 'title' || segment.role === 'heading') section = `section:${segment.id}`;
-        if (label && !pageLabel) chapterLabel = label;
-        return {id: String(segment.id), section, source: segment.source,
-            position: [segment.contextLabel, segment.pathLabel, segment.timeStart, `段落 ${segment.id + 1}`].filter(Boolean).join(' · ')};
-    });
-}
-
 export function createDocumentSegmentTranslator(
     gateway: DocumentTranslationGateway,
 ): TranslateDocumentSegments {
@@ -439,7 +377,7 @@ export function createDocumentSegmentTranslator(
         const singleRequestTimeout = gateway.getRequestTimeout?.(service, false);
         const batchRequestTimeout = gateway.getRequestTimeout?.(service, true);
         const enableAIContext = options.enableAIContext === true;
-        const blocks = Object.freeze(documentDiscourseBlocks(segments).map(block => Object.freeze(block)));
+        const blocks = Object.freeze(buildDocumentDiscourseBlocks(segments).map(block => Object.freeze(block)));
         const blockSections = new Map(blocks.map(block => [Number(block.id), block.section]));
         const reuseKeys = new Map(segments.map(segment => [segment.id, JSON.stringify([
             blockSections.get(segment.id), segment.source, subtitlePositions && isTimedSubtitleCue(segment) ? segment.id : '',
@@ -584,7 +522,7 @@ export function createDocumentSegmentTranslator(
                         const group = twins.get(source)!;
                         for (let index = 0; index < group.length; index += 1) remaining.push(group[index]);
                     }
-                    const ordered = prioritized(remaining, options.prioritize);
+                    const ordered = applySegmentPriorityOrder(remaining, options.prioritize);
                     if (remaining.length === queuedSources.size) {
                         queue = ordered;
                     } else {
@@ -600,7 +538,7 @@ export function createDocumentSegmentTranslator(
                     previousPriorityKey = priorityKey;
                     priorityInitialized = true;
                 }
-                const taken = takeBatch(queue, cursor, items, characters);
+                const taken = takeTranslationBatch(queue, cursor, items, characters);
                 cursor += taken.length;
                 for (const segment of taken) queuedSources.delete(reuseKey(segment));
                 return taken;
@@ -641,8 +579,8 @@ export function createDocumentSegmentTranslator(
             // AI 篇章模式保留逐段按序提交，后文才能使用当前任务已完成的前文译法。
             const aiMultiSegment = batchTranslation && !enableAIContext && Boolean(gateway.supportsAIMultiSegment?.(service, model));
             if (batchTranslation && (gateway.supportsBatch(service) || aiMultiSegment)) {
-                const itemLimit = boundedLimit(options.batchLimits?.items, BATCH_ITEM_LIMIT);
-                const characterLimit = boundedLimit(options.batchLimits?.characters, BATCH_CHARACTER_LIMIT);
+                const itemLimit = boundedBatchLimit(options.batchLimits?.items, BATCH_ITEM_LIMIT);
+                const characterLimit = boundedBatchLimit(options.batchLimits?.characters, BATCH_CHARACTER_LIMIT);
                 // 同时发出几批请求：先出结果的那一批先显示，整篇的等待时间按并发数缩短；任何一批失败后其余批次不再认领新片段。
                 // 从未成功过的服务不理解多段槽协议时立即降级逐段；已验证支持多段的服务允许偶发槽异常，连续失败达上限后再永久降级。
                 let singleFallback = false;
@@ -742,7 +680,7 @@ export function createDocumentSegmentTranslator(
                     }
                 }
                 };
-                await finishWorkers(Array.from({length: boundedLimit(options.batchConcurrency, BATCH_CONCURRENCY)}, () => batchWorker()));
+                await finishWorkers(Array.from({length: boundedBatchLimit(options.batchConcurrency, BATCH_CONCURRENCY)}, () => batchWorker()));
                 return translations;
             }
 

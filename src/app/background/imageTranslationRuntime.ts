@@ -11,21 +11,31 @@ import {getFeatureModelById, getFeatureModelOverrideById} from '@/src/core/confi
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
 import {supportsNativeTranslationBatch, supportsTranslationBatch} from '@/src/services/translation/capabilities';
 import {createImageTranslationBackgroundHandlers, type ImageOcrLanguageRepository} from './handlers/imageTranslation';
+import {createVisionLlmOcrBridge} from '@/src/features/image-translation/background/visionOcrBridge';
 import {imageTranslationOffscreenAdapter, imageTranslationProgressTransport, imageTranslationSourceTransport} from '@/src/features/image-translation/background/offscreenAdapter';
 
 export function createImageTranslationRuntime(languages: ImageOcrLanguageRepository) {
+    const getImageService = () => config.imageTranslationService || config.service;
     const isPromptBasedImageService = (service: string) => servicesType.isUseAIContext(
         service,
         getFeatureModelById(config, 'image', service),
     );
+    const visionOcrBridge = createVisionLlmOcrBridge({
+        getService: getImageService,
+        getModel: service => getFeatureModelById(config, 'image', service),
+        getModelVisionOverrides: () => config.modelVision,
+        translateWithImage: translateWithCache,
+    });
     return createImageTranslationBackgroundHandlers({
         assertLanguagesDownloaded: languages.assertDownloaded, getDownloadedLanguages: languages.getDownloaded,
         ...imageTranslationOffscreenAdapter, ...imageTranslationSourceTransport,
         translateTexts: translateWithCache,
-        getTranslationService: () => config.imageTranslationService || config.service,
+        getTranslationService: getImageService,
         getTranslationModel: (service) => getFeatureModelOverrideById(config, 'image', service) || undefined,
         getGlossaryConfig: () => config,
         getImageOcrEngine: () => config.imageTranslationOcrEngine, getImageInferenceBackend: () => config.imageTranslationInferenceBackend,
+        isVisionOcrConfigured: visionOcrBridge.isVisionAvailable,
+        recognizeWithVision: visionOcrBridge.recognize,
         supportsBatchTranslation: supportsTranslationBatch,
         supportsNativeBatch: service => supportsNativeTranslationBatch(service) || service === services.freeTranslation,
         supportsAIMultiSegment: isPromptBasedImageService,

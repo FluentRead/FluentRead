@@ -165,4 +165,49 @@ describe('document task state ownership', () => {
         expect(tasks.hasTranslation.value).toBe(false);
         stop();
     });
+
+    it('tracks O(1) incremental completedCount across batches, supports scopedSegmentIds, and falls back on direct mutation', () => {
+        const tasks = useDocumentTasks();
+        const multi = {
+            ...createDocumentTaskState(),
+            id: 10,
+            name: 'scoped.txt',
+            document: markRaw(parseDocument('scoped.txt', 'A\n\nB\n\nC')),
+        };
+        tasks.documentQueue.value.push(multi);
+        tasks.activeDocumentId.value = 10;
+
+        // First read initializes cache, subsequent batches update O(1) and bump batch version
+        expect(tasks.completedCount.value).toBe(0);
+        expect(tasks.translationBatchVersion.value).toBe(0);
+        expect(tasks.setDocumentTranslationBatch([{id: 0, translation: '一'}])).toBe(1);
+        // Second batch before reading completedCount coalesces pendingBatch delta in O(1)
+        expect(tasks.setDocumentTranslationBatch([{id: 2, translation: '三'}])).toBe(1);
+        expect(tasks.translationBatchVersion.value).toBe(2);
+        expect(tasks.lastBatchSegmentIds.value).toEqual([2]);
+        expect(tasks.completedCount.value).toBe(2);
+
+        // Replacing an already-filled translation keeps completedCount unchanged
+        expect(tasks.setDocumentTranslationBatch([{id: 0, translation: '壹'}])).toBe(0);
+        expect(tasks.completedCount.value).toBe(2);
+
+        // Direct index mutation without batching falls back accurately when array mutates
+        tasks.translatedSegments.value = ['壹', '二', '三'];
+        expect(tasks.completedCount.value).toBe(3);
+
+        // applyDocumentTranslations scopes returned delta to scopedSegmentIds while committing updates
+        const scopedDelta = applyDocumentTranslations(tasks.activeTask.value!, [
+            {id: 0, translation: ''},
+            {id: 1, translation: '二改'},
+            {id: 2, translation: ''},
+        ], new Set([1, 2]));
+        expect(scopedDelta).toBe(-1);
+        expect(tasks.activeTask.value!.translations).toEqual(['', '二改', '']);
+        expect(tasks.completedCount.value).toBe(1);
+
+        // Clearing resets batch metadata
+        tasks.clear();
+        expect(tasks.lastBatchSegmentIds.value).toEqual([]);
+        expect(tasks.completedCount.value).toBe(0);
+    });
 });

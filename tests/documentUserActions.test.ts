@@ -1136,6 +1136,8 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(textOf(root)).toContain('暂不支持该文件格式');
         await fire(labelled('document.batch.remove invalid.exe'), 'click');
         expect(textOf(root)).not.toContain('invalid.exe');
+        const confirmEnter = walk(root).find(node => node.props['data-testid'] === 'landing-confirm-enter');
+        if (confirmEnter) await fire(confirmEnter, 'click');
         expect(textOf(taskbar())).toContain('valid.txt');
         expect(translateButton().props.disabled).toBe(false);
     });

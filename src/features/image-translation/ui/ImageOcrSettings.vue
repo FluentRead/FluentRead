@@ -12,6 +12,10 @@
     </div>
     <template v-else>
       <MangaModelSettings v-if="props.showManga" />
+      <div class="image-ocr-capability-banner" data-testid="image-ocr-capability-banner" role="note">
+        <strong>{{ ocrText('engineCapabilityTitle') }}</strong>
+        <p>{{ ocrText('engineCapabilityDescription') }}</p>
+      </div>
       <component :is="props.embedded ? 'details' : 'div'" class="image-ocr-engine-details" :open="props.embedded ? engineExpanded : undefined" @toggle="engineExpanded = ($event.target as HTMLDetailsElement).open">
         <summary v-if="props.embedded" class="image-ocr-engine-summary">
           <div><strong :id="`${props.idPrefix}-ocr-pack-title`">{{ translateLegacy('轻量识别') }}</strong><small>Tesseract · {{ translateLegacy(activeEngine ? '当前使用' : '备用识别') }}</small></div>
@@ -46,11 +50,16 @@
         </div>
         <component :is="props.embedded ? 'details' : 'div'" class="image-ocr-language-details" :open="props.embedded ? languagesExpanded : undefined" @toggle="languagesExpanded = ($event.target as HTMLDetailsElement).open">
           <summary v-if="props.embedded">{{ translateLegacy('语言包管理') }}</summary>
+          <p class="image-ocr-legacy-hint">{{ ocrText('legacyPackHint') }}</p>
           <div class="image-ocr-pack-list" role="list">
             <article v-for="pack in visiblePacks" :key="pack.code" class="image-ocr-pack-card" role="listitem" :data-language="pack.code" :data-state="stateOf(pack.code)">
               <div class="image-ocr-pack-icon" data-i18n-ignore aria-hidden="true">{{ pack.icon }}</div>
               <div class="image-ocr-pack-copy">
-                <div class="image-ocr-pack-title"><strong data-i18n-ignore>{{ pack.label }}</strong><span v-if="requiredCodes.includes(pack.code)" class="image-ocr-required">{{ t('ocr.packs.inUse') }}</span></div>
+                <div class="image-ocr-pack-title">
+                  <strong data-i18n-ignore>{{ pack.label }}</strong>
+                  <span v-if="requiredCodes.includes(pack.code)" class="image-ocr-required">{{ t('ocr.packs.inUse') }}</span>
+                  <span v-if="isVisionRoutedPack(pack.code)" class="image-ocr-vision-badge" data-testid="image-ocr-vision-badge">{{ ocrText('visionLlmBadge') }}</span>
+                </div>
                 <small data-i18n-ignore>{{ pack.size }}<template v-if="pack.code === 'jpn'"> · {{ t('ocr.packs.vertical') }}</template></small>
                 <DownloadProgress v-if="stateOf(pack.code) === 'downloading' || progress[pack.code]" class="image-ocr-pack-progress" detail="percent" :progress="progress[pack.code]" :label="t('ocr.packs.downloadNamed', {name: pack.label})" />
                 <p v-if="states[pack.code]?.phase === 'error'" class="image-ocr-error" role="alert" data-i18n-ignore>{{ translateLegacy(states[pack.code]?.error || '语言包下载失败') }}</p>
@@ -83,6 +92,7 @@ import MangaModelSettings from './MangaModelSettings.vue';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {configStorage} from '@/src/platform/storage/configStorageRuntime';
 import {useUiI18n} from '@/src/ui/i18n';
+import {translateImageOcrMessage, type ImageOcrMessageKey} from '@/src/core/i18n/messages/image-ocr';
 import UiSelect from '@/src/ui/components/UiSelect.vue';
 import DownloadProgress from '@/src/ui/components/DownloadProgress.vue';
 import {ocrLanguageDownloadId, type DownloadProgress as DownloadProgressValue} from '@/src/core/download/progress';
@@ -94,7 +104,14 @@ import {
 
 const props = withDefaults(defineProps<{idPrefix?: string; sourceLanguage?: string; showManga?: boolean; compact?: boolean; embedded?: boolean; active?: boolean}>(), {idPrefix: 'image', sourceLanguage: 'auto', showManga: false, compact: false, embedded: false, active: true});
 const emit = defineEmits<{'update:sourceLanguage': [language: string]}>();
-const {t, translateLegacy} = useUiI18n();
+const {t, translateLegacy, language: uiLanguage} = useUiI18n();
+const VISION_ROUTED_PACK_CODES = new Set<ImageOcrLanguageCode>(['kor', 'rus', 'ara', 'heb']);
+function ocrText(key: ImageOcrMessageKey): string {
+  return translateImageOcrMessage(uiLanguage?.value, key);
+}
+function isVisionRoutedPack(code: ImageOcrLanguageCode): boolean {
+  return VISION_ROUTED_PACK_CODES.has(code);
+}
 const languagePacks = computed(() => IMAGE_OCR_LANGUAGE_PACKS.map(pack => ({...pack, label: translateLegacy(pack.label), size: translateLegacy(pack.size)})));
 const requiredCodes = computed(() => getRequiredImageOcrLanguages(props.sourceLanguage));
 const requiredLabels = computed(() => requiredCodes.value.map(code => languagePacks.value.find(pack => pack.code === code)!.label).join(' · '));

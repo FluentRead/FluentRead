@@ -13,7 +13,14 @@ import {
     type DocumentFormat,
     type PdfDocumentBlock,
     type PdfDocumentPage,
+    type PdfOcrRegionCandidate,
+    type PdfPageClassification,
 } from '@/src/features/document-translation/core/document';
+
+export type {PdfOcrRegionCandidate, PdfPageClassification};
+
+/** PDF 导出质量与体积预设：compact 偏小体积、balanced 均衡、high-fidelity 优先清晰度。 */
+export type PdfExportQualityPreset = 'compact' | 'balanced' | 'high-fidelity';
 
 const BINARY_DOCUMENT_FORMATS = new Set<DocumentFormat>(['pdf', 'epub', 'docx', 'pptx', 'xlsx']);
 const ARCHIVE_ENTRY_LIMIT = 4_000;
@@ -48,6 +55,8 @@ export interface PdfTextAtom {
     baseline?: number;
     fontSize?: number;
     layoutFontSize?: number;
+    dir?: 'ltr' | 'rtl' | 'ttb';
+    rotationDeg?: 0 | 90 | 180 | 270;
 }
 
 export interface PdfTextLine {
@@ -69,6 +78,8 @@ export interface DocumentFileLike {
 export interface ParseDocumentFileOptions {
     signal?: AbortSignal;
     onPdfProgress?: (progress: {completed: number; total: number}) => void;
+    /** 加密 PDF 的可选密码或按需获取回调；返回空值时触发 PASSWORD_REQUIRED。 */
+    password?: string | ((reason: 'need-password' | 'incorrect-password') => Promise<string | undefined> | string | undefined);
 }
 
 export interface DocumentDownload {
@@ -171,10 +182,18 @@ export interface CreateDocumentDownloadOptions {
     pdfBlockColorSampler?: PdfBlockColorSampler;
     /** 已翻译的 PDF 内嵌光栅插图映射（键为 `${pageNumber}:${regionId}`），导出时原位嵌入译文页并补充检索文字层。 */
     pdfFigureImages?: Readonly<Record<string, PdfTranslatedFigureImage>>;
+    /** 导出清晰度与体积权衡预设；未提供时保持默认均衡策略。 */
+    pdfQualityPreset?: PdfExportQualityPreset;
+    /** 可选导出页码范围（1 基闭区间），用于按需导出部分页面。 */
+    pdfPageRange?: {start: number; end: number};
+    /** 导出译文 PDF 时是否合并用户的原生高亮/下划线批注。 */
+    pdfIncludeAnnotations?: boolean;
     signal?: AbortSignal;
     onPdfProgress?: (progress: PdfExportProgress) => void;
     onArchiveProgress?: (percent: number) => void;
 }
+
+export type DocumentExportOptions = CreateDocumentDownloadOptions;
 
 /** 停止等待；File/JSZip 底层读取仍可能完成，PDF 迟到页由调用方释放。 */
 export function awaitDocumentRead<T>(promise: Promise<T>, signal?: AbortSignal, releaseLateValue?: (value: T) => void): Promise<T> {

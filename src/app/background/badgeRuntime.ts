@@ -1,14 +1,14 @@
 /**
  * @file src/app/background/badgeRuntime.ts
  * 文件职责：按标签页显示浏览器原生的三态翻译状态角标。
- * 主要内容：根据内容脚本真实结果显示蓝色省略号、绿色对勾或橙色感叹号，复用底图并合并在途同态写入；对缺失 setIcon 或配色接口的移动端部分 action API 逐项防护，在加载事件后回源校准顶层文档状态、关闭时清理，并忽略过期写入的失败。
+ * 主要内容：根据内容脚本真实结果显示蓝色省略号、绿色对勾或橙色感叹号，复用底图并合并在途同态写入；对缺失 setIcon 或配色接口的移动端及 Safari 部分 action API 逐项防护，在加载事件后回源校准顶层文档状态、关闭时清理，并忽略过期写入的失败。
  * 模块边界：只读取状态并调用 action/browserAction，不改页面 DOM、用户配置或翻译任务；角标尺寸由浏览器管理，不需要额外权限或后台 Canvas。
  */
 import {TabTranslationStateStore} from './tabTranslationState';
 import {createTabTranslationStateReader} from './tabTranslationQuery';
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
 import {setActionIcon} from '@/src/platform/browser/actionIcon';
-import {readRuntimeUserAgent} from '@/src/platform/browser/capabilities';
+import {browserCapabilities, readRuntimeUserAgent} from '@/src/platform/browser/capabilities';
 
 interface BadgeActionApi {
     setBadgeText(details: {tabId: number; text: string}): Promise<void> | void;
@@ -31,7 +31,7 @@ const badges = {
 const TRANSIENT_BADGE_DELAY_MS = 180;
 
 function isOptionalBadgeStyleUnsupported(error: unknown): boolean {
-    if (/\bAndroid\b/i.test(readRuntimeUserAgent(globalThis))) return true;
+    if (browserCapabilities.browser === 'safari' || /\bAndroid\b/i.test(readRuntimeUserAgent(globalThis))) return true;
     const message = error instanceof Error ? error.message : String(error ?? '');
     return /\b(?:not supported|not implemented|unsupported)\b/iu.test(message);
 }

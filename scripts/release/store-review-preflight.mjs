@@ -203,9 +203,20 @@ function buildReviewNotesMarkdown(target, result, disclosures) {
         }
     }
     if (target === 'safari') {
-        lines.push('## Safari Container Privacy & Signing Boundary', '');
-        lines.push('- Container `PrivacyInfo.xcprivacy` verified against Apple ITMS-91053 schema (`NSPrivacyTracking = false`, no container-level tracking or required-reason API usage).');
-        lines.push('- CI verifies unsigned web-extension assets and cross-platform Xcode project invariants only. Real Apple Developer signing, notarization, and App Store Connect upload remain maintainer-executed on macOS.');
+        lines.push('## Safari Container Privacy, Metadata & Signing Boundary', '');
+        lines.push(`- Container \`PrivacyInfo.xcprivacy\` verified against Apple ITMS-91053 schema (\`NSPrivacyTracking = false\`, SHA-256: \`${result.privacyManifestSha256 ?? 'n/a'}\`).`);
+        lines.push('- Container app supports 8 locales (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`, `ru`) matching `_locales/`.');
+        lines.push('- macOS/iOS packaging injects `LSApplicationCategoryType` (`public.app-category.productivity`) and `ITSAppUsesNonExemptEncryption = false` (HTTPS/TLS + open-source GPL-3.0 client-side user backup encryption), and verifies App Sandbox + `com.apple.security.network.client` entitlements.');
+        if (result.xcodeProjectAudit) {
+            lines.push(`- Audited Xcode project: format=\`${result.xcodeProjectAudit.projectFormat}\`, platform=\`${result.xcodeProjectAudit.platform}\`, bundleId=\`${result.xcodeProjectAudit.bundleId}\`, appStoreMetadataVerified=\`${result.xcodeProjectAudit.appStoreMetadata?.verified ?? false}\`.`);
+        } else {
+            lines.push('- CI verifies unsigned web-extension assets and cross-platform Xcode project invariants only. Real Apple Developer signing, AppIcon 1024×1024 review, notarization, and App Store Connect upload remain maintainer-executed on macOS.');
+        }
+        lines.push('', '### Suggested App Store Reviewer Test Steps', '');
+        lines.push('1. Launch the FluentRead container app and follow the on-screen guide to enable **FluentRead** in Safari Extensions settings (macOS: Safari → Settings → Extensions; iOS: Settings → Apps → Safari → Extensions).');
+        lines.push('2. Open any public HTTPS article (e.g., an English Wikipedia page), click the FluentRead toolbar/page-menu entry, and grant webpage access when Safari prompts.');
+        lines.push('3. Click **Translate**; if using the built-in free translation pool on Safari, allow the single prompted translation provider host and verify bilingual translation and **Restore original** toggle cleanly.');
+        lines.push('4. Optional: select a short sentence to verify selection translation, or open **Settings** to configure a custom provider or WebDAV cloud backup.');
         lines.push('');
     }
     if (target === 'greasyfork') {

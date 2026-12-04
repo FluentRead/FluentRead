@@ -1,30 +1,34 @@
-# AI usage
+# AI model usage
 
-Open **Translation statistics → Model usage** to see AI services and models, request counts, successes, and usage trends.
+Track per-model request volume, success rates, token trends, and output speed across AI services to estimate usage.
 
-<GuideVisual kind="stats" en />
+Open **Settings → Rules & Tools → Translation statistics → Model usage**.
 
-## Check usage
+<LiveDemo kind="stats-live" en />
 
-1. Choose a time range to view request and usage trends.
-2. Select a service or model to filter its records. Select it again to clear the filter.
-3. Filter request records by scenario, status, or cache to inspect failures and retries. You can also export them.
+## Inspect & filter
 
-A **token** is a unit of text processed by a model, not a character or word count. Input tokens come from the text sent; output tokens come from the response. Models can count them differently. When the service supplies details, the page separates input, output, and cache usage.
+1. Open **Rules & Tools → Translation statistics → Model usage** and pick a time range.
+2. Click any service or model row to filter its records, and click again to clear.
+3. Filter requests by scenario, status, or cache hit to spot retries and errors, or export records anytime.
 
-## Read the numbers
+> **What is a token?** A token is a unit of text processed by an AI model—not an exact character or word count. Input tokens cover source text and context, output tokens cover the response, and tokenization varies by model. When a provider returns usage fields, FluentRead separates input, output, and cached tokens.
 
-Records cover AI requests connected to usage tracking. Some connection checks, retries, and multi-part tasks also count. Missing provider reports, untracked features, and activity on other devices may be absent. Use your provider’s bill for actual charges.
+## Reading the metrics
 
-**Output speed (token/s)** uses successful requests’ output tokens and duration, including waiting and transfer time. Missing required data displays `—`; zero output displays `0`. Average duration still includes all calls.
+- **Coverage & billing:** Tracks AI calls wired into usage logging (including some connection checks, retries, and multi-segment batches). Calls without provider usage fields, untracked flows, or calls from other devices do not appear here—**always refer to your provider's billing dashboard for actual charges**.
+- **Output speed (token/s):** Computed from output tokens and total duration (including wait and transfer time) across successful calls. Shows `—` when data is missing and `0` when output is zero; average duration covers all calls.
 
-## Save or clear records
+## Storage & saving tokens
 
-Records stay in this browser and can be exported or cleared on the page. They are usage history, not a full translation backup. Clearing them does not reverse provider charges.
+- **Local storage:** Records stay locally in your browser and can be exported or cleared anytime. They are usage logs rather than translation backups, and clearing them does not affect provider charges.
+- **Reducing tokens:** Translate only what you need (using [Hover translation](/en/guide/hover-translation) or section translation), and keep optional AI Context or selection context narrow to cut input tokens.
 
-Translate only the text you need and limit optional AI context to reduce usage.
-
-## Related guides
-
-- [Translation statistics](/en/guide/translation-stats)
-- [Translation services](/en/config/translation-engines)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/translation-stats">Translation statistics →</a>
+    <a href="/en/config/translation-engines">Translation services →</a>
+    <a href="/en/config/backup-sync">Backup & sync →</a>
+  </div>
+</div>

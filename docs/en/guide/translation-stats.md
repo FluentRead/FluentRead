@@ -1,50 +1,50 @@
 # Translation statistics
 
-Open **Settings → Translation statistics** to see request volume, speed, and failures. Use these records to choose services and adjust request frequency.
+Inspect request volume, success rates, P95 latency, cache reuse, and failure causes across engines to tune speed and rate limits.
 
-<GuideVisual kind="stats" en />
+Open **Settings → Rules & Tools → Translation statistics**, which includes **Translation overview** and **Model usage** tabs.
 
-## Start with the overview
+<LiveDemo kind="stats-live" en />
 
-Choose today, 7 days, or 30 days, then filter by service or model.
+## Overview metrics
 
-| Metric | Meaning |
+Switch between **Today**, **7 days**, and **30 days**, and filter by service or model. Toggle the trend chart between request count, average duration, and text volume.
+
+| Metric | How to read it |
 | --- | --- |
-| Translation requests | Count and success rate; errors and timeouts are separate, and cancellation after leaving a page is not a failure |
-| Text translated | Source characters, segments, and data size in requests |
-| Average duration | Time from requesting to receiving a result, with P95, longest duration, and service waiting time |
-| Cache reuse | Share of segments returned from existing translations without another service call |
+| **Translation requests** | Total count and success rate; errors and timeouts track separately, and cancellations from leaving a page do not count as failures |
+| **Text translated** | Source characters, segments, and payload size sent in requests |
+| **Average duration** | End-to-end request time, alongside P95, max duration, and service wait time |
+| **Cache reuse** | Share of segments served directly from local cache without calling a provider |
 
-The trend chart switches between request count, average duration, and text volume.
+## Compare providers
 
-## Compare services
+- **Service performance table:** Click column headers to sort, or click a service row to filter its records (click again to clear). Durations measure successful external calls only and exclude cache hits.
+- **P95 & throughput:** **P95** shows the time within which 95% of requests finish. Batched requests carry more text and naturally take slightly longer per call—compare characters per second alongside latency.
+- **Free translation routes:** Select **Free translation combo** to inspect **Free translation routes**. Because failures retry backup routes, attempts can exceed total requests. Adjust enabled routes or priority under **Basics → Translation services → Free translation combo**.
 
-In **Service performance**, select a column header to sort or a service row to filter its records. Select the row again to clear the filter. Durations cover successful calls to services and exclude results returned directly from cache.
+## Latency & failures
 
-**P95** estimates the time within which about 95% of requests finish. Larger batches usually take longer; use each row’s characters-per-second figure to help compare services.
+Duration and size charts reveal whether a few oversized batches or a broader slowdown caused latency. Failure groups separate key/permission errors, rate/quota limits, timeouts, and network issues. When rate limits accumulate, lower concurrency or requests per second under [Request limits](/en/config/#request-limits).
 
-For free translation, select the free service and inspect **Free translation routes**. A request may try another route after a failure, so attempts can outnumber requests. Route durations count successful attempts only. Adjust enabled routes and their order under **Translation services → Free translation**.
-
-## Find slow requests and failures
-
-Duration and size distributions show whether a few long requests or a wider slowdown caused the delay. Failure groups distinguish key or permission issues, rate or quota limits, timeouts, and network problems. For frequent rate limits, lower concurrency or requests per second in **Advanced**.
-
-**Request history** shows time, service and model, size, status, and duration. Filter by status or sort by **Slowest** to find unusual requests.
+In **Request history**, filter by status or sort by **Slowest** to inspect individual outliers:
 
 | Source | Meaning |
 | --- | --- |
-| Service | Text was sent to a translation service |
-| Cache hit | All segments used existing translations |
-| Partly cached | Some segments used cache; the rest called a service |
-| Merged | Shared an identical request already in progress |
+| **Service** | Text was sent to the selected translation provider |
+| **Cache hit** | All segments reused existing local translations |
+| **Partly cached** | Some segments hit cache; the rest called the provider |
+| **Merged** | Reused the result of an identical request already in flight |
 
-## Storage and clearing
+## Storage & clearing
 
-Statistics stay in this browser: the latest 5,000 requests and 90 days of hourly summaries are retained. **Clear statistics** leaves the translation cache, model usage, and settings intact.
+All statistics stay locally in your browser, retaining the latest 5,000 requests and 90 days of hourly summaries. **Clear statistics** resets only this view without affecting translation cache, AI model usage, or settings.
 
-For AI token usage, see [AI usage](/en/guide/model-usage).
-
-## Related guides
-
-- [Translation services](/en/config/translation-engines)
-- [Troubleshooting](/en/guide/faq)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/model-usage">AI model usage →</a>
+    <a href="/en/config/translation-engines">Translation services →</a>
+    <a href="/en/config/#request-limits">Request limits →</a>
+  </div>
+</div>

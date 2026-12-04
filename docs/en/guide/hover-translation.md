@@ -1,33 +1,37 @@
-# Hover translation
+# Hover paragraph translation
 
-Point at a paragraph and press **Control** to show its translation below the original. Press again to restore the original.
+Point at any paragraph and press <kbd>Control</kbd> to translate it in place, then press again to restore. Enable under **toolbar popup → Hover translation**.
 
-<GuideVisual kind="hover" en />
+<LiveDemo kind="hover-live" en />
 
-## Translate one paragraph
+## Quick start
 
-1. Open **Hover translation** in the extension menu and enable the **Default hover shortcut**.
-2. Point at a paragraph and press **Control**.
-3. Hold the key and move to other paragraphs to translate them. Releasing the key keeps translations already shown.
+1. Open **toolbar popup → Hover translation** (or **Settings → Translation & Interaction → Web translation → Hover & section**) and verify that the toggle and default <kbd>Control</kbd> key are enabled.
+2. Rest your pointer over any paragraph and press <kbd>Control</kbd>.
+3. Hold <kbd>Control</kbd> while moving across nearby paragraphs to keep translating. Press <kbd>Control</kbd> again on a translated block to restore the original.
 
-Hover shortcuts, including the tilde key, let you type in inputs and editable areas or compose text with an input method, even while the pointer rests on a paragraph. A focus change or the start of text composition cancels pending hover translation. Leave the editor and press the shortcut again to resume. Change the key or trigger delay in [Shortcuts & triggers](/en/guide/custom-hotkey). The delay starts when you enter a paragraph; moving within it does not restart the wait. Set it to 0 for an immediate trigger.
+::: tip Yields while typing
+Hover hotkeys automatically step aside inside text fields, comment boxes, and active IME composition so your typing is never interrupted.
+:::
 
-## Retry or restart
+## Customizations
 
-Click an error indicator to retry, or focus it and press **Enter**. Moving the pointer does not repeatedly retry the same failed paragraph.
+| Goal | Where to configure |
+| --- | --- |
+| Change trigger key or delay | Adjust under [Shortcuts](/en/guide/custom-hotkey); set delay to `0` for instant response |
+| Copy hovered paragraph | Press <kbd>Alt</kbd> + <kbd>C</kbd> (<kbd>Option</kbd> + <kbd>C</kbd> on Mac, off by default); enable under **Settings → Translation & Interaction → Web translation → Reading assistance** and choose Original, Translation, or Both |
+| Extra shortcut profiles | Configure up to 8 independent hover profiles with separate keys, languages, and providers |
 
-Switching tabs, navigating away or scrolling cancels translation that has not started. Move the pointer and press the shortcut again to continue.
+## Troubleshooting
 
-<details class="guide-details">
-<summary>Paragraph copying and trigger settings</summary>
+- **Single paragraph failed**: Click the inline error hint beside the paragraph to retry, or focus it and press <kbd>Enter</kbd>.
+- **Skipped after scrolling or switching tabs**: Pending requests cancel when you scroll away or leave the tab—hover again and press <kbd>Control</kbd>.
 
-Press **Alt+C** (Option+C on Mac) to copy the paragraph under the pointer. By default, FluentRead follows the current display: a translated paragraph copies what is currently displayed; an untranslated paragraph copies the original.
-
-Change the shortcut and copied content in **Settings → Translation → Paragraph copy**.
-
-</details>
-
-## Related guides
-
-- [Shortcuts & triggers](/en/guide/custom-hotkey)
-- [Translation providers](/en/config/translation-engines)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/custom-hotkey">Shortcuts →</a>
+    <a href="/en/guide/webpage-translation">Page &amp; section translation →</a>
+    <a href="/en/config/translation-engines">Providers &amp; models →</a>
+  </div>
+</div>

@@ -1,68 +1,62 @@
-# Adjust a particular website
+# Custom site rules
 
-If a website consistently misses text or translates navigation you want kept original, first follow [Website reading area](/en/config/site-adaptation). Everyday automatic-translation and exclusion choices need only site preferences.
+Fine-tune which page regions translate or stay untouched using visual CSS selector rules.
 
-For precise areas, open **Settings → Tools & learning → Website rules → Content rules**. The visual editor still requires CSS selectors. If you do not know webpage structure, report the URL and the area you want changed.
+Open **Settings → Rules & Tools → Website rules → Content rules** to get started.
 
-<GuideVisual kind="rules" en />
+<LiveDemo kind="site-rules-live" en />
 
-<DocDiagram kind="site-rules-priority" en />
+## Create & edit rules
 
-## Start with an existing rule
+1. Export a rule backup first, then search by site name, domain, or rule ID.
+2. Open a rule and choose **Customize from this rule** or **Edit custom rule**, or create a new rule.
+3. Put one domain, path, or CSS selector per line (commas inside a CSS selector stay intact).
+4. Pick **Augment** (add regions to general detection) or **Focus** (translate only declared regions).
+5. Click **Save and apply**, then test on the live webpage. The editor stays open for quick edits; click **Finish editing** when done.
 
-1. Export a rule backup, then search by website name, domain, or rule ID.
-2. Open a rule and customize it, or create a new rule.
-3. Use one domain, path, or CSS selector per line. Commas within CSS remain intact.
-4. Choose augment to add areas to general recognition, or focus to translate only declared content.
-5. Select **Save and apply**, wait for success, then check the actual webpage.
+### Regions & drafts
 
-Switching settings categories retains the draft, but closing or refreshing can discard unsaved edits. Save or export first. Failed saves keep the form. Rule IDs are generated automatically and can be changed under advanced options.
+- **Region controls:** Each region holds a list of CSS selectors. **Atomic / translate as whole** treats each matched node as a separate unit (when off, FluentRead scans inside it); **Use matched node** targets the node itself; **Use nearest matching ancestor** climbs up to the first matching container (such as grouping a `span` inside `article p`); **Split on direct `<br>` children** splits only on direct `<br>` elements without breaking nested tags. The sticky save bar stays visible as you scroll.
+- **Drafts & saves:** Switching settings tabs keeps your draft, while refreshing or closing the page may discard unsaved edits; failed saves preserve your form. Rule IDs generate automatically and can be edited under advanced fields.
+- **Overrides & conflict safety:** A custom rule with the same ID replaces the built-in rule; deleting it and saving restores the built-in version while keeping its disabled state. If another settings tab updates rules, your draft will not silently overwrite newer changes—export the draft, reload, and merge.
 
-A custom rule with the same ID replaces the whole built-in rule. Removing the custom version and saving restores the built-in version while keeping its disabled state. If another settings page updates the rules, your draft cannot silently replace the newer configuration. Export the draft, load the latest rules, and merge your changes.
+## Verify changes
 
-## Check after saving
+Enter a full HTTP(S) URL in **Effective preview** to inspect site preferences, matched rules, and precedence. Preview does not fetch the webpage or test permissions, language filters, or provider connections.
 
-Enter a complete HTTP(S) URL in Effective preview to see site preferences, matched rules, and priority. Preview does not visit the website or check its content, permissions, language filters, or service connection.
+Then verify on the live site:
 
-1. Open the website, restore the original, and translate again.
-2. Check titles and article text, plus author names and buttons that should stay original.
-3. Scroll, expand comments, or change articles to check later content.
-4. If needed, disable the custom rule or restore your backup.
+1. Open the page, restore the original text, and translate again.
+2. Confirm headings and body text are complete while author names, buttons, and code remain untouched.
+3. Scroll, expand comments, or switch articles to verify dynamically loaded content.
+4. If anything looks wrong, disable the rule or restore your backup.
 
-With all-node recognition, only rules that declare support for that scope apply. The advanced field is `allScopes`.
+When **Translate all nodes** is on, only rules declaring `allScopes` support apply.
 
-## Official rule updates
+## Updates & backup
 
-Builds that support signed updates periodically check for official rules. Open **Site rules → Content rules** to see the release number or select **Check for rule updates**. Reopen a webpage to use the latest verified release. Custom rules and disabled entries still apply. Offline, the extension uses the last verified release or the rules bundled with a fresh installation.
+- **Official rule updates:** Builds with signed updates check for official rules periodically. Check the release number or click **Check for rule updates** under **Website rules → Content rules**. Reopen pages to apply updates while preserving your custom rules and disabled entries. Offline, FluentRead uses the last verified release or bundled rules.
+- **Import, export & cloud backup:** Expand **JSON & backup** to import, export, or edit raw JSON (changes stay in draft until **Save and apply**). Import merges by default (matching IDs replace whole rules; conflicting profile names must be renamed first), with an optional whole-draft replacement undoable before saving. Basic Google Drive and WebDAV backups include site rules, switches, disabled IDs, custom rules, and profiles.
 
-## Import and backup
+For the full schema and contribution workflow, see the [complete rule guide](https://github.com/FluentRead/FluentRead/blob/main/docs/contributing/site-adaptation.md).
 
-Expand **JSON & backup** to import, export, or open the advanced JSON editor. Edits remain a draft until **Save and apply** succeeds.
+## Report site issues
 
-Import merges by default: matching IDs replace whole rules and other rules remain. Conflicting profile definitions are rejected; rename one before merging. Whole-draft replacement is optional and can be undone before saving.
+Search lists, articles, comments, and signed-in feeds on the same site often use different layouts. A dedicated rule does not mean every page type is covered, and unmatched pages fall back to general detection.
 
-Basic Google Drive and WebDAV configuration backups include website rules, switches, disabled IDs, custom rules, and profiles. Restoring an older backup without rules keeps the device’s current rules. To migrate missing rules, create a new backup on the original device or import its separately exported rule JSON.
+Include the full URL, browser and extension versions, what should translate vs. stay original, and whether scrolling, expanding comments, or switching articles triggers the issue (never share credentials or private text). This lets maintainers verify translate → restore → re-translate behavior cleanly.
 
-## Detailed examples
+## Maintainer audit
 
-The [full rule guide](https://github.com/FluentRead/FluentRead/blob/main/docs/contributing/site-adaptation.md) provides selectors, fields, and validation examples, plus instructions for sharing tested rules with the project.
+Run `node scripts/site-translation/audit-site-coverage.cjs` in the repository root (add `--json` for structured output) to inspect current rule counts, categories, fixture evidence, page types needing separate review, registered browser contracts, and priority hosts without dedicated rules.
 
-## Report a compatibility problem
+Historical `scopeAudit`, public HTML probes, and browser records in `coverage.json` reflect their original scope rather than current live-site passes. Record semantic fixtures, site fixtures, live pages, and live providers separately.
 
-Search results, articles, comments, and signed-in feeds on the same website can use different structures. A dedicated rule does not mean every page type has been verified. Pages without one still use general content recognition. Public-page results also do not establish compatibility behind a login or challenge.
-
-Include the complete URL, browser and extension versions, the area that should be translated, and anything that should stay original. Explain whether scrolling, expanding comments, or changing articles triggers the problem. Do not include credentials or private content. A specific page and action can then be checked through translate, restore, and translate again, including content coverage, duplicate translations, and existing link behavior.
-
-<details class="guide-details">
-<summary>Maintainers: inspect the priority website review list</summary>
-
-Run `node scripts/site-translation/audit-site-coverage.cjs` in the repository, adding `--json` for structured output. It reads the current catalog to report declaration counts, categories, fixture evidence, page types to review separately, registered browser contracts, and priority hosts without dedicated rules. Contract registration and host declarations help schedule reviews; they do not establish full URL matching or DOM coverage.
-
-The `scopeAudit`, public HTML probes, and browser records in `coverage.json` retain their historical scope. Historical evidence is not a current live-site pass. Record semantic fixtures, site fixtures, actual pages, and actual translation services separately; rule counts cannot measure the percentage of popular websites that pass.
-
-</details>
-
-## Related guides
-
-- [All guides](/en/docs/)
-- [Troubleshooting](/en/guide/faq)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/config/site-adaptation">Site rules & reading area →</a>
+    <a href="/en/config/backup-sync">Backup & sync →</a>
+    <a href="/en/guide/faq">FAQ →</a>
+  </div>
+</div>

@@ -1,100 +1,83 @@
 # Backup & sync
 
-Protect your settings, API credentials, and learning data before switching browsers, moving devices, or reinstalling—with clear boundaries between local files, automatic snapshots, and optional cloud sync.
+Protect your settings and learning data under **Settings → System and data → Backup and restore**.
 
-<GuideVisual kind="backup" en />
+Use **Backup & import** for local JSON, WebDAV, and Google Drive, and **Settings history** for 6-hour automatic snapshots with diff restore. You decide which preferences sync to the cloud and which credentials stay local.
 
-<DocDiagram kind="backup-sync-compare" en />
+<LiveDemo kind="sync-live" en />
 
-## 1. Local full backup (Recommended for migration) {#local-full-backup}
+## Compare options
 
-Best for migrating all settings, vocabulary, and model usage together:
-
-1. Open **Settings → Backup & restore → Local backup** and click **Export backup**.
-2. Optionally check **Include word context** (off by default) and save the JSON file.
-3. On the destination browser, import the file, review the scope summary and diffs, and confirm restore.
-
-::: warning Keep full backup files private
-Local full backups are **unencrypted JSON** and may contain API keys, credentials, saved sentences, and source URLs. Never attach them to public bug reports. Legacy backups remain importable.
-:::
-
-For Anki flashcards alone, see [Export to Anki](/en/guide/vocabulary-book#data-and-migration).
-
-## 2. Settings history & 6-hour automatic snapshots {#recent-changes-and-automatic-snapshots}
-
-Undo accidental configuration tweaks instantly without needing a backup file:
-
-- **Settings history → Recent changes:** Lists changed keys, before/after values, timestamps, and a **Compare with current** preview.
-- **Automatic snapshots:** Captured every **6 hours** (up to **10 entries** each). Excludes vocabulary, usage stats, and API credentials.
-
-## 3. Cloud backup scope, E2EE passphrase & learning sync {#cloud-backup-scope-and-sensitive-settings}
-
-Google Drive and WebDAV backups are **manual by default** (WebDAV also supports optional scheduled auto-sync) and stay completely independent of each other.
-
-| Sync scope | Included data | Default |
+| Option | Best for | Scope & highlights |
 | --- | --- | --- |
-| **Basic settings (v2)** | Languages, appearance, shortcuts, site rules, UI preferences | **Always on** (restoring preserves local keys & connections) |
-| **Sensitive settings (v1)** | API keys, credentials, provider/model choices, endpoints, auth headers, custom bodies & private prompts | **Off by default** (requires reading risks & clicking **Agree and enable**) |
-| **Wordbook** | Saved entries, review schedules, mastery levels, and notes (source contexts have a separate opt-in toggle, off by default) | **Off by default** (confirmed in sync preview) |
-| **Personal corrections** | Confirmed translation correction rules and project assignments, merged deterministically by identity and latest version | **Off by default** (confirmed in sync preview) |
-| **Reading materials metadata** | Titles, source URLs, reading progress, topics, and personal notes without large local file blobs | **Off by default** (confirmed in sync preview) |
+| **Local full backup** | Moving computers or reinstalling browser | Exports all settings, glossaries, vocabulary, and stats (unencrypted JSON) |
+| **Google Drive** | Syncing across desktop Chrome & Chromium | Uses hidden app folder only; syncs basic settings by default |
+| **WebDAV** | Syncing across browsers (Nutstore / NAS) | Works with standard WebDAV servers; optional scheduled sync |
 
-All learning asset toggles are off by default; when enabled, the sync preview shows per-category local/cloud counts and incoming `+N / ~M` diffs before confirmation.
+## Local full backup {#local-full-backup}
 
-### End-to-end encryption (E2EE) passphrase
+1. Open **System and data → Backup and restore → Backup & import** and click **Export backup**.
+2. Optionally check **Include word context** (off by default) and save the JSON file.
+3. On your new browser, click **Import backup**, review the diff preview, and confirm.
 
-Cloud backups derive an `AES-256-GCM` key locally with `PBKDF2-SHA256` (600,000 iterations) and authenticated additional data (AAD) to prevent downgrade attacks:
-
-- **Legacy compatible mode (default app passphrase):** Uses the fixed public application passphrase (v1 envelope) for zero-password convenience, though **anyone obtaining the file can decrypt it**.
-- **Custom E2EE passphrase (zero-knowledge):** Protects cloud files with your own passphrase of at least 12 characters (v2 envelope binding `keyMode: "custom"` into AAD). Custom passphrases are never stored in `browser.storage.sync`, config exports, logs, or cloud files. You can keep the passphrase for a single sync, for the current browser session only, or saved on this device in the extension's background local storage (for scheduled WebDAV auto-sync), with one-click forget.
-  - **Device retention boundary:** When "Keep on this device" is selected, the passphrase is stored in the extension's background local encrypted IndexedDB using the same at-rest protection boundary as `local:credentials` — protecting against `browser.storage.sync`, config exports, logs, and web page / content-script access. However, anyone with full access to your local browser profile could still reach local extension storage; choose per-sync or session-only retention for maximum isolation.
-
-::: danger Zero-knowledge & encryption notice
-- In legacy compatible mode, files use a **fixed public application passphrase**—anyone who obtains the file can decrypt it. Enable a **custom E2EE passphrase** when syncing sensitive settings.
-- Under zero-knowledge encryption, forgetting your custom passphrase means remote backups cannot be recovered. Keep a safe copy of your passphrase.
+::: warning Keep full backups private
+Local full backups are unencrypted JSON and may contain API keys, credentials, and saved sentences. Never share them publicly. To export only vocabulary to Anki, use **Rules & Tools →** [Learning center](/en/guide/vocabulary-book).
 :::
 
-- Cloud backups exclude reading chats, usage statistics, and recent documents; sensitive and learning toggles are stored per browser.
-- Turning off Sensitive settings does not retroactively scrub older cloud files—perform a Basic save/merge to rewrite the current file and manage provider version history separately.
-- Current versions seamlessly read legacy-compatible (v1) backups: when you switch to a custom E2EE passphrase, an existing legacy backup is decrypted on read and re-encrypted with your custom passphrase (v2) when you save or merge. If a remote backup requires a custom passphrase and none (or the wrong one) is supplied, FluentRead prompts without modifying local data.
+## Settings history {#recent-changes-and-automatic-snapshots}
 
-### Optional scheduled auto-sync (WebDAV)
+Undo accidental changes without digging for backup files under **Backup and restore → Settings history**:
 
-WebDAV supports optional **Scheduled auto-sync** (off by default) with configurable intervals (30 minutes, 1 hour, 6 hours, or 24 hours):
+- **Recent changes:** Logs each setting edit with before/after comparison and one-click restore.
+- **Automatic snapshots:** Captures settings every 6 hours. Both lists keep the 10 most recent entries and exclude vocabulary, stats, and API keys.
 
-- Performs **safe three-way merges** only: never blindly overwrites local or remote data when there is no common baseline or when conflicts exist. Conflicts pause automatic writes and surface a clear status for manual review.
-- Pauses safely without data loss when a custom E2EE passphrase is locked.
-- Serializes with manual sync operations, skips cleanly while offline, and retries transient failures with exponential backoff.
+## Cloud sync scope {#cloud-backup-scope-and-sensitive-settings}
 
-## 4. Google Drive configuration sync {#google-drive-configuration-sync}
+Cloud sync is **manual by default** and always shows a diff preview before uploading or applying changes:
 
-Supported on **desktop Google Chrome** and compatible desktop Chromium browsers running the Chrome Web Store or official Chromium package (such as **Dia, Brave, Vivaldi, Arc, Opera, and Edge**—Chrome uses native authorization while other desktop Chromium browsers automatically use standard web OAuth and share the exact same `appDataFolder` backup; Firefox, Safari, and mobile browsers should use **WebDAV** or **Local backup**):
+| Sync category | Included data | Default |
+| --- | --- | --- |
+| **Basic settings (v2)** | Languages, appearance, shortcuts, site rules, and glossaries | Always on (no keys) |
+| **Sensitive settings (v1)** | API keys, credentials, custom endpoints, and private prompts | Off by default (requires consent) |
+| **Vocabulary / Personal edits / Material metadata** | Separate opt-in toggles with preview counts | Off by default |
 
-1. Select **Google Drive** under **Cloud backup** and confirm sync scope.
-2. Click **Sync with Google Drive now** and authorize (`drive.appdata` hidden app-data scope only—never accesses regular Drive files, Gmail, or contacts).
-3. Verify the account, choose **Save local**, **Restore cloud**, or **Merge item by item**, review diffs, and confirm.
+### Google Drive {#google-drive-configuration-sync}
 
-See [Privacy policy · Google Drive sync](/en/guide/privacy#google-drive-configuration-sync) for full permissions and retention details.
+Supported on **desktop Google Chrome** and compatible desktop Chromium browsers running the Chrome Web Store or official Chromium package (such as **Dia, Brave, Vivaldi, Arc, Opera, and Edge**—Chrome uses native auth while other desktop Chromium browsers automatically use standard web OAuth and share the same `appDataFolder` backup). Use WebDAV or local backup on Firefox, Safari, and mobile browsers.
 
-## 5. WebDAV cloud backup {#webdav-cloud-backup}
+1. Select **Google Drive** under **Backup & import → Cloud backup**, click **Sync with Google Drive now**, and grant `drive.appdata` permission. FluentRead accesses only its hidden app folder, never regular Drive files or Gmail.
+2. Choose **Save local**, **Restore cloud**, or **Merge item by item**, review the preview, and confirm. See [Privacy policy · Google Drive sync](/en/guide/privacy#google-drive-configuration-sync).
 
-Works with Nutstore, Koofr, Synology NAS, Nextcloud, and standard WebDAV servers. Enter directory URL, username, and app password, click **Test and save** (connection credentials never enter cloud backups), then run a manual sync and confirm upload.
+### WebDAV backup {#webdav-cloud-backup}
 
-Step-by-step setup: [WebDAV cloud backup guide](/en/guide/webdav).
+Works with Nutstore, Koofr, Synology NAS, Nextcloud, and any standard WebDAV server. Enter the directory URL, username, and app password, click **Test and save** (connection details stay strictly local), then sync on demand. See the [WebDAV cloud backup guide](/en/guide/webdav).
 
-## 6. Deleting a cloud backup {#delete-a-cloud-backup}
+## Delete cloud backup {#delete-a-cloud-backup}
 
-Choose your cloud service under **Cloud backup**, click **Delete cloud backup**, verify the account/server URL, type the confirmation phrase, and confirm:
+Select your cloud provider under **Backup & import → Cloud backup**, click **Delete cloud backup**, verify the account or server URL, and confirm. This deletes only the remote backup file while keeping local settings, API keys, and connection details intact.
 
-- Removes only the remote backup file and local sync record while **keeping local settings, API keys, and connection details**.
-- Revoking access, clearing a connection, or uninstalling does not delete cloud files; check your cloud provider’s trash/version history separately.
+## Encryption & schedule
 
-## Cache vs. backup {#how-cache-differs-from-backup}
+### E2EE passphrase
 
-The **translation cache** only speeds up repeated passages; clearing it never deletes vocabulary and cannot replace backups.
+Cloud backups encrypt locally using `PBKDF2-SHA256` (600,000 iterations) to derive an `AES-256-GCM` key:
 
-## Related guides
+- **Compatibility mode (default app passphrase):** Needs no extra password, though anyone holding the file can decrypt it with the public passphrase. Use a custom passphrase when syncing sensitive settings.
+- **Custom zero-knowledge passphrase:** Choose a 12+ character passphrase never written to browser sync storage or the cloud file, with lifetime options ("this operation only", "current session", or "encrypted local storage"). **Forgotten passphrases cannot be recovered.**
 
-- [WebDAV cloud backup guide](/en/guide/webdav)
-- [Learning center data & migration](/en/guide/vocabulary-book#data-and-migration)
-- [Privacy policy](/en/guide/privacy)
+### Scheduled sync
+
+Scheduled WebDAV sync is off by default and supports 30-minute, 1-hour, 6-hour, or 24-hour intervals. It uses safe three-way merge and pauses for manual review on conflicts or a locked passphrase—never overwriting changes silently.
+
+### Cache vs. backup {#how-cache-differs-from-backup}
+
+**Translation cache** (under **Advanced & Privacy → Translation cache**) only speeds up repeated paragraphs and saves quota. Clearing it never deletes vocabulary collections and cannot restore settings.
+
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/webdav">WebDAV cloud backup guide →</a>
+    <a href="/en/guide/vocabulary-book">Learning center →</a>
+    <a href="/en/guide/privacy">Privacy policy →</a>
+  </div>
+</div>

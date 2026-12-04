@@ -1,33 +1,41 @@
 # 词典与学习卡
 
-在扩展的 **专项翻译 → 划词翻译 → 词典与学习卡** 中管理来源。添加或导入后，在上方 **词典来源** 中选用；没有选择自定义来源时，继续使用原来的自动策略。内置来源已包含 Wiktionary，可直接选择。
+导入 MDict、StarDict、DSL 或 Yomitan 离线词典，自定义查词接口并一键推送 Anki。入口在**设置 → 翻译与交互 → 划词翻译 → 词典与学习卡**。
 
-## 离线词典
+<LiveDemo kind="selection-live" />
 
-点击 **导入离线词典**，一起选择同一词典的相关文件：
+## 导入离线词典
 
-| 格式 | 选择的文件 |
+点击**导入离线词典**，一次性多选同一本词典的相关文件：
+
+| 词典格式 | 需要选择的文件 |
 | --- | --- |
-| MDict | `.mdx`，可附 `.mdd`、`.css` 与媒体文件 |
-| StarDict | `.ifo`、`.idx` 或 `.idx.gz`、`.dict` 或 `.dict.dz` / `.dict.gz` |
-| DSL | UTF-8 或带 BOM 的 UTF-16 `.dsl`，也支持 `.dsl.dz` / `.dsl.gz` |
-| Yomitan | 含 `index.json` 和 `term_bank_*.json` 的 ZIP |
+| MDict | `.mdx`（可附选 `.mdd`、`.css` 与媒体文件） |
+| StarDict | `.ifo`、`.idx`（或 `.idx.gz`）、`.dict`（或 `.dict.dz` / `.dict.gz`） |
+| DSL | `.dsl`（UTF-8 / 带 BOM 的 UTF-16，支持 `.dz` / `.gz` 压缩） |
+| Yomitan | 包含 `index.json` 与 `term_bank_*.json` 的 ZIP 包 |
 
-一次导入最多 128 MiB，解压后最多 256 MiB、50 万条索引。解析与索引在独立 Worker 中处理；查词只读取当前来源的匹配项。取消会停止本次 Worker，原文件保持原样。
+- **本地索引与上限**：单次选择上限 128 MiB（解压后 256 MiB、50 万词条），在独立 Worker 中建索引。词库仅存当前浏览器本地，不进入配置备份或配方导出，换设备重新导入即可。
+- **原版排版展示**：展开**词典原版排版**可查看原 HTML、样式与本地音图；脚本、表单与外部资源默认禁用。支持 MDict 1.x / 2.x 与 `Encrypted=2` 索引，不支持密码加密正文和 DRM。
 
-MDict 支持 1.x / 2.x、未压缩 / zlib / LZO，以及 `Encrypted=2` 的索引混淆；不支持受密码保护的正文或 DRM。StarDict 的二进制字段不转成释义；DSL 保留常用文字标签，复杂排版可能简化。展开 **词典原版排版** 可查看 HTML、样式及引用的本地媒体。脚本、表单、外部资源与主动内容不执行；大媒体有展示容量限制。
+## 制卡与 Anki
 
-词库只保存在当前浏览器，不随配置备份或配方分享。换设备需重新导入。删除离线来源会同时删除对应索引和媒体，不删除原文件或词书收藏。
+在划词卡片中展开**学习卡预览与导出**，核对正反面后即可导出 **CSV / Markdown**，或一键推送至 Anki：
 
-## JSON API 与脚本配方
+- **AnkiConnect 配置**：本机打开 Anki 并安装 AnkiConnect 插件，填入已有牌组名、笔记类型与正反面字段（默认 `Basic` / `Front` / `Back`）。仅接受本机回环地址，不自动新建牌组，默认开启防重。
+- **可用占位符**：`{{word}}`、`{{phonetic}}`、`{{definition}}`、`{{example}}`、`{{audio}}`、`{{etymology}}`、`{{inflections}}`、`{{ai_explanation}}`、`{{context_sentence}}`、`{{source}}`、`{{source_url}}`。缺失字段自动留空，`ai_explanation` 仅复用当前卡片已完成的讲解，不会额外调 AI。
 
-点击 **添加来源**，输入名称和带 `{{word}}` 的查询地址，例如：
+## 自定义查词来源
+
+### JSON 配方
+
+点击**添加来源**，填写含 `{{word}}` 的查询地址（仅限 HTTPS 或本机 `localhost` / `127.0.0.1` / `[::1]`）：
 
 ```text
 https://api.dictionaryapi.dev/api/v2/entries/en/{{word}}
 ```
 
-在字段映射中填写：
+随后按返回结构填写字段路径（支持点号、数组下标、`[*]` 与开头 `$`）：
 
 ```text
 释义：[0].meanings[*].definitions[*].definition
@@ -36,31 +44,17 @@ https://api.dictionaryapi.dev/api/v2/entries/en/{{word}}
 例句：[0].meanings[*].definitions[*].example
 ```
 
-支持点号、数字数组下标、`[*]` 和开头的 `$`，不支持执行表达式的 JSONPath 过滤器。空字段不展示。鉴权请求头可填写 JSON；它们通过现有本地配置保存，分享导出时去除。地址使用 HTTPS，或 `localhost` / `127.0.0.1` / `[::1]` 的 HTTP 服务；本地词典服务器应提供 JSON 接口，按实际返回结构映射字段。
+### 脚本与网页词典
 
-选择 **JavaScript** 时，后台先请求所填地址，再把单词 `word` 和 JSON 响应 `data` 交给脚本。脚本返回 JSON，随后应用同一套字段映射：
+- **JavaScript 配方**：后台抓取接口后把 `word` 和 JSON `data` 交给内置 QuickJS 沙箱整理成标准对象，再按字段路径提取。脚本无网络、文件与网页读写权限。
+- **网页词典来源**：填写含 `{{word}}` 的词典网址，划词后点击**加载词典网页**才会请求目标站；若站点禁止 iframe 嵌入，点击**在新标签页打开**即可。
+- **配方导出与分享**：**导出配方**仅含来源、字段路径与脚本，自动剔除鉴权请求头与离线词库。此工作区仅在浏览器扩展中提供，油猴脚本保持原有在线查词流程。
 
-```js
-return {
-  definition: data[0].meanings.flatMap(m => m.definitions.map(d => d.definition)).join('\n'),
-  phonetic: data[0].phonetic || ''
-};
-```
-
-将释义路径设为 `definition`、音标路径设为 `phonetic`。脚本在随包 QuickJS 虚拟机中有界运行，不能读取网页、配置或文件，也没有网络和扩展 API；异步网络脚本可改为声明式请求，或放到自己的本地服务器。未选用配方时不查询，关闭或切换后旧结果不会覆盖当前单词。
-
-**导出配方** 包含来源、路径与脚本，不含请求头或离线词库。地址和脚本可能含有自行填写的敏感信息，分享前请检查。导入同 ID 的配方保留已有配置。
-
-## 网页来源
-
-选择 **网页**，输入带 `{{word}}` 的地址。划词后点击 **加载词典网页** 才会向站点发送单词。页面在隔离 iframe 中打开；登录、嵌入限制或同源要求可能导致不可用，届时使用 **在新标签页打开**。
-
-## 卡片模板与导出
-
-模板支持 `{{word}}`、`{{phonetic}}`、`{{definition}}`、`{{example}}`、`{{audio}}`、`{{etymology}}`、`{{inflections}}`、`{{ai_explanation}}`、`{{context_sentence}}`、`{{source}}`、`{{source_url}}`。模板以纯文本显示，缺少的字段留空。
-
-划词卡展开 **学习卡预览与导出**，确认正反面内容后导出 CSV / Markdown，或点击 **Anki**。`context_sentence` 来自当前选词附近的有限原句；`ai_explanation` 只使用已完成的当前 AI 讲解，不会自动调用模型。
-
-Anki 需要先启动本机 AnkiConnect，并填写已有牌组、笔记类型及正反面字段（默认 `Basic` / `Front` / `Back`）。只允许回环地址，不自动创建牌组，默认拒绝重复。未确认保存时，先在 Anki 核对卡片再重试。导出可能含原句或个人解释，请按预览内容决定是否分享。
-
-此工作区用于浏览器扩展；油猴版保留原有在线查词流程。[词书与复习](./vocabulary-book.md) 继续独立使用。
+<div class="doc-next">
+  <p class="doc-next-label">继续阅读</p>
+  <div class="doc-next-links">
+    <a href="/guide/deepseek-harness">划词翻译 →</a>
+    <a href="/guide/vocabulary-book">学习中心与词书 →</a>
+    <a href="/guide/share-cards">双语分享卡片 →</a>
+  </div>
+</div>

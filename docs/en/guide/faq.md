@@ -1,93 +1,58 @@
 # Troubleshooting & FAQ
 
-Before diving in, verify two basics: (1) the master extension toggle is on, and (2) you refreshed the webpage after installing or updating FluentRead. Browse common solutions by topic below.
+Before troubleshooting, confirm the master switch under **Settings → Basics → General settings** is on and refresh your tab after installing or updating. Then check the symptom below.
 
-## 1. Basics & webpage translation
+## Webpage translation
 
-### Nothing happens when clicking “Translate”
+| Symptom | Quick fix |
+| --- | --- |
+| **Clicking Translate does nothing** | Test on a normal `http(s)://` page (browser internal pages and stores are restricted); confirm target language differs from the page; run **Check connection** under **Basics → Translation services** |
+| **Only the top section translated** | FluentRead translates progressively as you scroll; if content is still missed, review [Site rules & reading area](/en/config/site-adaptation) |
+| **Selection works, full page fails** | Hover one paragraph with <kbd>Control</kbd>; if full-page calls hit rate limits, lower concurrency under [Request limits](/en/config/#request-limits) or check site rules |
+| **Language or service change didn't apply** | Click **Restore** (<kbd>Alt</kbd> + <kbd>T</kbd> / Mac <kbd>Option</kbd> + <kbd>T</kbd>) first, then translate again |
+| **Occasional mixed-language phrases** | Confirm target language, restore, and re-translate; whole-segment wrong-language replies retry automatically, while brand names stay original |
+| **Webmail message bodies** | Supports QQ Mail classic and NetEase 163/126/yeah JS6 reading panes while leaving compose editors untouched |
 
-1. Verify the master switch is on and your **target language** differs from the page language.
-2. Browser settings pages (`chrome://`, `edge://`) and extension stores block scripts—test on a normal article.
-3. Run **Check connection** under **Settings → Translation providers**, or [switch providers](/en/config/translation-engines) if a free node is busy.
+## Selection & sites
 
-### Only part of the page translates
+- **Selection not firing on DeepSeek:** Confirm **Selection translation** is on, update FluentRead, refresh DeepSeek, and highlight regular response text.
+- **No AI explanation on the selection card:** Selection cards show translation and dictionary by default so they do not spend AI tokens. Enable **AI deep explanation** in [Selection translation](/en/guide/deepseek-harness), or click **Free AI explanation** to try without a key.
 
-Translation runs progressively as you scroll by default. If menus, buttons, or main content are still skipped, check [Site rules & reading area](/en/config/site-adaptation); for text inside images or charts, use [Image translation](/en/guide/image-translation) or [Area translation](/en/guide/area-translation).
+## Media & local models
 
-### Selection works, but full-page translation does not
+- **Image translation stuck preparing:** First use downloads the ~30 MB local PaddleOCR model—confirm the prompt, or enable **Prefer Vision AI** in [Area crop translation](/en/guide/area-translation) on restricted networks.
+- **No bilingual captions on video:** Confirm native captions are on in the player. For uncaptioned videos on X, Bilibili, or standard HTML players, click **Generate AI captions** in the player menu (see [Video & meeting captions](/en/guide/video-subtitles)).
 
-Test a single paragraph with hover translation, then check [Site rules & reading area](/en/config/site-adaptation) and provider rate limits under [Request limits](/en/config/#request-limits).
+### Local model memory {#do-local-models-reload-on-every-request-or-stay-in-memory-forever}
 
-### How do I restore the original or apply a new language/provider?
+- **On disk:** Saved in the browser's extension cache (delete anytime in model management). When **Cross-browser shared folder** is enabled, files live in your chosen directory and remain even after uninstalling the extension.
+- **In memory:** Loaded local translation, read-aloud, speech recognition, and OCR instances reuse active memory and **automatically unload after 1–3 minutes of idle time**. Running tasks are never interrupted, and cached disk files reload in seconds.
 
-Click **Restore** in the popup (or press `Alt+T` / `Option+T`). After changing target language, provider, or base style, restore original first and translate again.
+## Keys & connection
 
-### Why did Japanese appear inside a Chinese translation?
+1. **HTTP 404 returning an HTML page:** Almost always a wrong endpoint URL path rather than a bad API key.
+2. **Quota or permission errors:** Consumer chat subscriptions (such as ChatGPT Plus or Claude Pro) typically do not include API credits—check your developer billing console.
+3. **Local Ollama cannot connect:** Confirm Ollama is running, the model is pulled, and extension origins are allowed (see [Translation services](/en/config/translation-engines)).
 
-Verify your target language, restore, and retry. When a provider returns the wrong language for an entire passage, FluentRead retries or switches free candidates without caching broken output; short brand names or quotes may stay in their original script.
+## Layout & backups
 
-### Can FluentRead translate webmail bodies?
+- **Duplicate translations or broken layout:** Restore the page, turn off built-in browser translation or other translation extensions, and try again.
+- **Conflict with Font Rendering userscript:** Update FluentRead and refresh; if it persists, turn off that script's bold-fix option temporarily.
+- **Importing older backups:** Supported directly under **System and data → Backup and restore → Backup & import**. Review the JSON preview before confirming (local full backups are unencrypted; keep them private). See [Backup & sync](/en/config/backup-sync).
 
-Yes—legacy QQ Mail reading views and NetEase 163 / 126 / yeah JS6 reading views are supported (compose editors are left alone). Open an individual message and trigger full-page or selection translation.
+## Report an issue
 
-## 2. Selection, AI explanations & specific sites
+If the problem remains, open a [GitHub Issue](https://github.com/FluentRead/FluentRead/issues) with:
 
-### Selection does not respond on DeepSeek pages
+1. Your browser name and FluentRead version;
+2. A public reproduction URL and exact steps;
+3. Redacted error codes or screenshots without private text, cookies, or API keys.
 
-Confirm **Selection translation** is enabled, update FluentRead, refresh DeepSeek, and select ordinary text inside an answer. FluentRead allows explicit user selections inside DeepSeek’s page-level `notranslate` wrapper while keeping inputs and hidden elements protected.
-
-### Why aren’t AI explanations showing in the selection card?
-
-Selection cards default to fast translation and dictionary lookup without calling AI automatically. Enable **AI explanations** under [Selection translation settings](/en/guide/deepseek-harness), or click **Free AI explanations** in the card to try the keyless Bilibili option.
-
-## 3. Images, video & local models
-
-### Image translation stays on “Preparing”
-
-Local OCR downloads model files on first use (PaddleOCR ~30 MB by default). Confirm the prompt and verify your source language, or enable **Prefer model vision** in [Area translation](/en/guide/area-translation).
-
-### Video captions do not appear
-
-Verify **Video subtitle translation** is enabled and the video provides native captions. For captionless X, Bilibili, or HTML media, trigger local AI transcription manually from the player menu (see [Video & meeting captions](/en/guide/video-subtitles)).
-
-### Where are local models stored? Does uninstalling delete them?
-
-- By default, models stay in your browser’s extension cache and can be deleted individually in model settings.
-- If **Share models across browsers** is enabled, files live in your chosen local folder and are **not** deleted when uninstalling or disconnecting.
-- Chrome/Edge built-in language packs are managed by the browser; manually extracted offline extension folders must be removed manually.
-
-### Do local models reload on every request or stay in memory forever? {#do-local-models-reload-on-every-request-or-stay-in-memory-forever}
-
-Disk storage is separate from runtime RAM. Local translation, TTS, Whisper ASR, and OCR reuse loaded instances and **automatically unload when idle** (~1 minute on low-memory devices, ~3 minutes on standard devices, ~2 minutes when memory info is unavailable; active jobs are never interrupted). Unloading memory never deletes downloaded files. Built-in browser models and Ollama manage their own memory lifecycle.
-
-## 4. API keys & connection errors
-
-### Where do I enter API keys, and why does connection fail?
-
-Open **Settings → Translation providers**, pick your provider, enter endpoint/key/model, and run **Check connection**:
-
-- Consumer chat plans rarely include API credits—verify billing in the provider’s API console.
-- An HTTP 404 returning an HTML page usually means an incorrect endpoint path rather than an invalid key.
-- Ollama requires running locally with pulled models and allowed extension origin. See [Translation providers](/en/config/translation-engines).
-
-## 5. Layout conflicts & backups
-
-### Duplicate translations or broken layout
-
-Restore the original, disable built-in browser translation and other translation extensions so only FluentRead translates the page, then retry.
-
-### Translations disappear when using Font Rendering scripts
-
-Update FluentRead and refresh. If conflicts persist, temporarily disable bold-correction in the font script and report both versions with a public test URL.
-
-### Can I still import older backups?
-
-Import legacy JSON configs or backups under **Settings → Backup & restore → Local backup** and review the preview first (full backups are unencrypted and may contain API keys—keep them private). See [Backup & sync](/en/config/backup-sync).
-
-## Still stuck?
-
-Open an issue on [GitHub Issues](https://github.com/FluentRead/FluentRead/issues) with:
-
-1. Browser and FluentRead version numbers;
-2. A public URL and clear reproduction steps;
-3. Error codes or screenshots with all private data, cookies, and API keys removed.
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/translation-stats">Translation statistics →</a>
+    <a href="/en/config/site-adaptation">Site rules & reading area →</a>
+    <a href="/en/config/">Settings overview →</a>
+  </div>
+</div>

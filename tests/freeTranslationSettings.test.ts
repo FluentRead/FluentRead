@@ -49,8 +49,9 @@ async function mountComponent(advanced: boolean): Promise<void> {
   app.mount({tag: '#root', props: {}});
   await runtime.nextTick();
   if (!advanced) {
-    const disclosure = elements.find(node => node.tag === 'details' && node.props['data-free-provider-disclosure'] !== undefined)!;
-    expect(disclosure.props.open).toBe(true);
+    const panel = elements.find(node => node.tag === 'section' && node.props['data-free-provider-panel'] !== undefined);
+    expect(panel).toBeDefined();
+    expect(elements.some(node => node.tag === 'details')).toBe(false);
   }
 }
 
@@ -326,8 +327,9 @@ describe('free translation settings actual client component', () => {
     expect(elements.filter(element => element.props['data-provider-weight'])).toHaveLength(config.freeTranslationOrder.length);
     const details = elements.find(element => element.props['data-testid'] === 'free-routing-details');
     expect(details).toBeUndefined();
-    expect(elements.filter(element => element.tag === 'details')).toHaveLength(1);
-    expect(elements.find(element => element.tag === 'details')?.props['data-free-provider-disclosure']).toBeDefined();
+    expect(elements.filter(element => element.tag === 'details')).toHaveLength(0);
+    expect(elements.find(element => element.tag === 'section' && element.props['data-free-provider-panel'] !== undefined)).toBeDefined();
+    expect(elements.find(element => element.props['data-free-provider-summary'] !== undefined)).toBeDefined();
     expect(elements.find(element => element.props['data-provider-weight'] === 'microsoft')?.text).toBe('13.9%');
     expect(control('启用 阿里翻译').props['model-value']).toBe(true);
     state.toggle('alibabaFree', false);

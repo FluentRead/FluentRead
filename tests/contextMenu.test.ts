@@ -3,6 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 const state = vi.hoisted(() => ({
     config: {} as Record<string, unknown>,
     capability: {browser: 'chrome', imageTranslation: true, areaTranslation: true},
+    canOpenSidepanel: vi.fn(() => false),
     openPdfSelection: vi.fn(),
     saveConfig: vi.fn(async (value: Record<string, unknown>) => {Object.assign(state.config, value);}),
 }));
@@ -18,7 +19,7 @@ vi.mock('@/src/services/config/store', () => ({
     },
 }));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: state.capability}));
-vi.mock('@/src/app/background/nativePdfSelection', () => ({openNativePdfSelection: state.openPdfSelection}));
+vi.mock('@/src/app/background/nativePdfSelection', () => ({canOpenNativePdfSidepanel: state.canOpenSidepanel, openNativePdfSelection: state.openPdfSelection}));
 
 import {
     buildContextMenuPlan,
@@ -33,7 +34,7 @@ import {
 import {renderContextMenuTitle} from '@/src/core/context-menu/presentation';
 import {imageMenuEnabled} from '@/src/app/background/imageContextMenu';
 import {readContextMenuSettings} from '@/src/app/background/contextMenuPreferences';
-import {runContextMenuAction, toggleSiteExtensionDisabled} from '@/src/app/background/contextMenuActions';
+import {handleNativePdfSelectionMenuClick, runContextMenuAction, toggleSiteExtensionDisabled} from '@/src/app/background/contextMenuActions';
 import {reportContextMenuFailure} from '@/src/app/background/contextMenuFeedback';
 import {withContextMenuDeadline} from '@/src/app/background/contextMenuDelivery';
 import {isContextMenuFailureReason} from '@/src/core/context-menu/feedback';
@@ -94,6 +95,7 @@ beforeEach(() => {
     state.capability.imageTranslation = true;
     state.capability.areaTranslation = true;
     state.capability.browser = 'chrome';
+    state.canOpenSidepanel.mockReset().mockReturnValue(false);
     state.openPdfSelection.mockReset().mockResolvedValue(true);
 });
 
@@ -342,7 +344,7 @@ describe('右键菜单动作执行', () => {
         const text = 'Time series databases (TSDBs) are crucial for performance';
         expect(await runContextMenuAction('translateSelection', 7, {pageUrl: 'chrome-extension://native-pdf/index.html', selectionText: text}, {id: 7, url: source, title: 'PromTCS'}, false))
             .toEqual(handled ? {handled: true} : {handled: false, reason: 'selectionUnavailable'});
-        expect(state.openPdfSelection).toHaveBeenCalledWith({text, sourceUrl: source, title: 'PromTCS'});
+        expect(state.openPdfSelection).toHaveBeenCalledWith({text, sourceUrl: source, title: 'PromTCS'}, 7);
         expect(sendMessage).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled();
     });
 
@@ -350,7 +352,7 @@ describe('右键菜单动作执行', () => {
         const create = vi.fn(); vi.stubGlobal('browser', {tabs: {create}});
         state.openPdfSelection.mockResolvedValue(false);
         expect(await runContextMenuAction('translateSelection', 7, {pageUrl: 'https://example.com/paper.pdf'}, {}, false)).toEqual({handled: false, reason: 'selectionUnavailable'});
-        expect(state.openPdfSelection).toHaveBeenCalledWith({text: '', sourceUrl: 'https://example.com/paper.pdf', title: ''});
+        expect(state.openPdfSelection).toHaveBeenCalledWith({text: '', sourceUrl: 'https://example.com/paper.pdf', title: ''}, 7);
         expect(create).not.toHaveBeenCalled();
     });
 
@@ -367,12 +369,40 @@ describe('右键菜单动作执行', () => {
         vi.stubGlobal('browser', {tabs: {sendMessage, create}, runtime: {getURL: () => 'chrome-extension://test/document.html'}});
         const source = 'https://cdn.example.com/book.pdf?download=1', pageUrl = 'https://example.com/article';
         await runContextMenuAction('translateSelection', 7, {frameId: 3, frameUrl: source, pageUrl, selectionText: 'selected PDF text'}, {id: 7, url: pageUrl}, false);
-        expect(state.openPdfSelection).toHaveBeenCalledWith({text: 'selected PDF text', sourceUrl: source, title: ''});
+        expect(state.openPdfSelection).toHaveBeenCalledWith({text: 'selected PDF text', sourceUrl: source, title: ''}, 7);
         expect(create).not.toHaveBeenCalled();
         expect(sendMessage).not.toHaveBeenCalled();
         await runContextMenuAction('translatePage', 7, {frameId: 3, frameUrl: source, pageUrl}, {id: 7, url: pageUrl}, false);
         expect(create).not.toHaveBeenCalled();
         expect(sendMessage).toHaveBeenCalledWith(7, {type: 'contextMenuTranslate', action: 'fullPage'}, {frameId: 0});
+    });
+
+    it('原生 PDF 右键在支持侧边栏时同步直接触发侧边栏打开并记录异常，不支持或无效时回落常规流程', async () => {
+        const menuId = contextMenuItemId('selection', 'translateSelection');
+        const source = 'https://arxiv.org/pdf/1706.03762v7.pdf';
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId, selectionText: 'hello'}, {id: 7, url: source})).toBe(false);
+
+        state.canOpenSidepanel.mockReturnValue(true);
+        expect(handleNativePdfSelectionMenuClick({menuItemId: contextMenuItemId('page', 'translatePage'), selectionText: 'hello'}, {id: 7, url: source})).toBe(false);
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId, selectionText: 'hello'}, undefined)).toBe(false);
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId, selectionText: 'hello'}, {id: -1, url: source})).toBe(false);
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId, selectionText: 'hello'}, {id: 7, url: 'https://example.com/article'})).toBe(false);
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId, selectionText: '   '}, {id: 7, url: source})).toBe(false);
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId}, {id: 7, url: source})).toBe(false);
+
+        state.config.disabledExtensionDomains = ['arxiv.org'];
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId, selectionText: 'hello'}, {id: 7, url: source})).toBe(false);
+        state.config.disabledExtensionDomains = [];
+
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId, selectionText: 'hello', pageUrl: 'chrome-extension://pdf/index.html'}, {id: 7, url: source, title: 'Attention'})).toBe(true);
+        expect(state.openPdfSelection).toHaveBeenCalledWith({text: 'hello', sourceUrl: source, title: 'Attention'}, 7);
+
+        const error = new Error('sidepanel failed');
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        state.openPdfSelection.mockRejectedValueOnce(error);
+        expect(handleNativePdfSelectionMenuClick({menuItemId: menuId, selectionText: 'hello'}, {id: 7, url: source})).toBe(true);
+        await Promise.resolve();
+        expect(log).toHaveBeenCalledWith('[FluentRead] 原生 PDF 划词侧边栏打开失败', error);
     });
 
     it('图片、圈选和本地 file PDF 不借原生 PDF 分流发起跨域加载', async () => {

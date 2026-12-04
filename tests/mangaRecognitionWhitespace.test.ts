@@ -413,4 +413,88 @@ describe('共享页累计工作量不因run结束退款',()=>{
         const last=next(controller,160);borrowed(controller,0,darkFail,160);
         expect(finish(controller,last,noRead()).result[0].text).toBe('AB12CD');
     });
+    it('近纯色长行结合 CTC 空格概率与像素字距移除词内伪空格，并受独立步骤预算与透明守卫保护',()=>{
+        // 构造 200x48 JPEG 轻噪微暖底裁图（±4 噪声且色度 18 避开精确色桶与中性投影，精确进入 nearFlatGaps + spuriousSpaceSteps）
+        const makeNearFlatCrop=(width:number,blocks:Array<[number,number]>,opts?:{borderAlpha?:boolean;innerAlpha?:boolean})=>{
+            const data=new Uint8ClampedArray(width*48*4);
+            for(let y=0;y<48;y++)for(let x=0;x<width;x++){
+                const d=((x*5+y*7)%9)-4;
+                data.set([250+d,244,232-d,255],(y*width+x)*4);
+            }
+            for(const [x0,x1] of blocks){
+                for(let y=10;y<38;y++)for(let x=x0;x<x1;x++)data.set([20,20,20,255],(y*width+x)*4);
+            }
+            if(opts?.borderAlpha)data[4*4+3]=128;
+            if(opts?.innerAlpha)data[(20*width+20)*4+3]=128;
+            return data;
+        };
+        const width=200;
+        // T=50, frameWidth=200/50=4px, dictionary 使用文件顶部完整 18385 词表 (C-1 为空格类)
+        const blocks:Array<[number,number]>=[[8,14],[16,22],[32,38],[40,46],[56,62],[64,70],[80,86],[88,94],[104,110],[112,118]];
+        const crop=makeNearFlatCrop(width,blocks);
+        const buildOut=(opts:{spaceProbAtBC?:number;emitSpaceAtBC?:boolean;spaceProbAt2E?:number;T?:number}={})=>{
+            const T=opts.T??50,data=new Float32Array(T*C);
+            for(let t=0;t<T;t++)data[t*C]=0.9;
+            const emit=(t:number,ch:string)=>{data[t*C]=0.01;data[t*C+ch.charCodeAt(0)]=0.99;};
+            emit(2,'a');emit(4,'b');
+            if(opts.emitSpaceAtBC){data[6*C]=0.01;data[6*C+C-1]=0.99;}
+            else if(opts.spaceProbAtBC)data[6*C+C-1]=opts.spaceProbAtBC;
+            emit(8,'c');emit(10,'d');
+            emit(14,'1');emit(16,'2');
+            if(opts.spaceProbAt2E)data[18*C+C-1]=opts.spaceProbAt2E;
+            emit(20,'e');emit(22,'f');
+            emit(26,'a');emit(28,'b');
+            return {dims:[1,T,C] as const,data};
+        };
+        const runCase=(text:string,cropData:Uint8ClampedArray,out:{dims:readonly number[];data:Float32Array}|ReturnType<typeof noRead>)=>{
+            const controller=create();controller.beginPage();
+            const boxes=[{width,height:48}];
+            controller.beginRun({boxes,batchSize:1,dictionary,supportedPerBox:true,sourceRatioOne:true});
+            controller.observeBorrowedRead(0,width,48,cropData);
+            const input={};controller.bindInput(input,{readIndices:[0],resizedWidths:[width],paddedWidth:width,height:48});
+            controller.observeOutput(input,out);
+            const res=controller.applyToSdkResults([{text,box:boxes[0]}]);
+            controller.endRun();controller.endPage();
+            return res[0].text;
+        };
+
+        // 1. 伪空格 "a b"（CTC 未发空格且概率=0，物理空隙=2px <= 0.42*10=4px）被移除；真实空格 "b c"(emittedSpace)、"d 1"(非小写字母右邻)、"2 e"(maxSpaceProb>0.05) 均保留
+        expect(runCase('a b cd 12 ef ab',crop,buildOut({emitSpaceAtBC:true,spaceProbAt2E:0.2}))).toBe('ab cd 12 ef ab');
+
+        // 2. suspect 物理空隙大于阈值时不移除 (!remove.size)（'f a' 间隙 10px，CTC 未发空格且概率=0，作为 suspect 但 gap=10 > 4 不移除）
+        expect(runCase('ab cd 12 ef ab',crop,buildOut({emitSpaceAtBC:true,spaceProbAt2E:0.2}))).toBe('ab cd 12 ef ab');
+
+        // 3. 混合保留与移除：'a b' 被删，'e f'（窄隙 2px）被删，'b c'/'d 1'/'2 e'/'f a'（宽隙 10px）保留
+        expect(runCase('a b cd 12 e f ab',crop,buildOut({emitSpaceAtBC:true,spaceProbAt2E:0.2}))).toBe('ab cd 12 ef ab');
+
+        // 4. realGaps < 2 时直接返回原文（仅 1 个真实词隙 + 1 个 suspect）
+        expect(runCase('a b cd12efab',crop,buildOut({emitSpaceAtBC:true}))).toBe('a b cd12efab');
+
+        // 5. 透明边框/内部透明像素直接拒绝 nearFlatGaps，不读 logits
+        expect(runCase('a b cd 12 ef ab',makeNearFlatCrop(width,blocks,{borderAlpha:true}),noRead())).toBe('a b cd 12 ef ab');
+        expect(runCase('a b cd 12 ef ab',makeNearFlatCrop(width,blocks,{innerAlpha:true}),noRead())).toBe('a b cd 12 ef ab');
+
+        // 6. 词距全部过窄（medianWordGap < 5）时不删任何空格，覆盖 physGap === 0 与多空隙比较 w <= best
+        const smallRealGapOut=buildOut({emitSpaceAtBC:false});
+        const sData=smallRealGapOut.data;
+        sData[3*C]=0.01;sData[3*C+C-1]=0.99;
+        sData[15*C]=0.01;sData[15*C+C-1]=0.99;
+        sData[21*C]=0.01;sData[21*C+C-1]=0.99;
+        // 'a'与'b'合并触发 emittedSpace 的 physGap===0；'1 2'(2px)与'e f'(2px)使 realGaps=[2,2], medianWordGap=2<5，'c d' 为 suspect 不被删
+        const zeroGapCrop=makeNearFlatCrop(width,[[8,22],[32,38],[40,46],[56,62],[64,70],[80,86],[88,94],[104,110],[112,118]]);
+        expect(runCase('a b c d1 2e f ab',zeroGapCrop,smallRealGapOut)).toBe('a b c d1 2e f ab');
+        // 非小写字母对 'd 1' 落入无空隙块触发 else if (physGap > 0) 假分支；b..c 间放 [22,28](6px) + [28,29] + [29,32](3px) 覆盖 widestGapBetween w<=best
+        const mergedD1Crop=makeNearFlatCrop(width,[[8,14],[16,22],[28,29],[32,38],[40,62],[64,70],[80,86],[88,94],[104,110],[112,118]]);
+        expect(runCase('a b cd 12 ef ab',mergedD1Crop,buildOut({emitSpaceAtBC:true,spaceProbAt2E:0.2}))).toBe('ab cd 12 ef ab');
+
+        // 7. spuriousSpaceSteps 超出上限时不再读取 logits
+        const controller=create();controller.beginPage();
+        const boxes=[{width,height:48}];
+        controller.beginRun({boxes,batchSize:1,dictionary,supportedPerBox:true,sourceRatioOne:true});
+        controller.observeBorrowedRead(0,width,48,crop);
+        const input={};controller.bindInput(input,{readIndices:[0],resizedWidths:[width],paddedWidth:width,height:48});
+        controller.observeOutput(input,{dims:[1,17_000,C],get data(){throw new Error('must not read over budget');}});
+        expect(controller.applyToSdkResults([{text:'a b cd 12 ef ab',box:boxes[0]}])[0].text).toBe('a b cd 12 ef ab');
+        controller.endRun();controller.endPage();
+    });
 });

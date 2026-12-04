@@ -20,5 +20,18 @@
   "document.landing.workflowBilingual": "Параллельное чтение",
   "document.landing.workflowProofread": "Построчная редактура",
   "document.landing.workflowExport": "Экспорт с вёрсткой",
-  "document.landing.samplesBadge": "3 примера"
+  "document.landing.samplesBadge": "3 примера",
+  "document.landing.translatedAt": "Переведено {time}",
+  "document.landing.translatedWithServiceAt": "Переведено ({service}) · {time}",
+  "document.landing.settingsChangedHint": "Настройки изменены. Текущий перевод сохранён; перевод с новыми настройками начнётся сначала.",
+  "document.landing.settingsChangedWithServiceHint": "Ранее переведено через {service}. Текущий перевод сохранён; перевод с новыми настройками начнётся сначала.",
+  "document.landing.readyTitle": "Документ готов",
+  "document.landing.readyMultiCount": "Готово документов: {count}",
+  "document.landing.readyPagesSegments": "{pages} стр. · {segments} сегм.",
+  "document.landing.readySegments": "{segments} сегм.",
+  "document.landing.readyRestored": "Сохранён прошлый перевод ({completed}/{total})",
+  "document.landing.enterReader": "Открыть чтение",
+  "document.landing.enterReaderOnly": "Читать без перевода",
+  "document.landing.reselectFile": "Выбрать другой файл",
+  "document.landing.moreSettings": "Ещё настройки"
 }

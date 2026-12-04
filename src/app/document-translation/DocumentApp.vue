@@ -15,10 +15,10 @@
 -->
 <!-- 文档页面归 app 层所有；WXT 入口只负责启动。 -->
 <template>
-  <div class="document-app" :class="{ dark: isDark, 'is-workspace': parsedDocument, 'is-restoring': restoring && !parsedDocument, 'is-focus': parsedDocument && focusMode }">
+  <div class="document-app" :class="{ dark: isDark, 'is-workspace': inWorkspace, 'is-restoring': restoring && !inWorkspace, 'is-focus': inWorkspace && focusMode }">
     <!-- 专注阅读：隐藏工具栏与侧栏，只留下文档；指针移到顶部边缘或按 Esc 退出。 -->
-    <button v-if="parsedDocument && focusMode" class="focus-exit" type="button" @click="setFocusMode(false)">{{ translateLegacy('退出专注阅读') }}<kbd>Esc</kbd></button>
-    <header v-if="!parsedDocument && !restoring" class="document-header">
+    <button v-if="inWorkspace && focusMode" class="focus-exit" type="button" @click="setFocusMode(false)">{{ translateLegacy('退出专注阅读') }}<kbd>Esc</kbd></button>
+    <header v-if="!inWorkspace && !restoring" class="document-header">
       <div class="document-brand" aria-label="流畅阅读文档翻译">
         <img src="/icon/128.png" alt="" />
         <span>
@@ -51,20 +51,20 @@
       <p v-if="hydrated && !config.on" class="notice" role="status" data-testid="document-translation-paused">{{ t('popup.heroDisabled') }} · <button type="button" @click="openGeneralSettings">通用设置</button></p>
       <!-- 打开文档后，文件与目录收进左侧可折叠的侧栏；未打开文档时这里只显示导入失败的文件。 -->
       <div class="document-layout">
-      <aside v-show="!parsedDocument || sidebarOpen" class="document-sidebar" :aria-label="parsedDocument ? translateLegacy('文件与目录') : undefined">
-        <div v-if="parsedDocument" class="sidebar-tabs" role="tablist">
+      <aside v-show="!inWorkspace || sidebarOpen" class="document-sidebar" :aria-label="inWorkspace ? translateLegacy('文件与目录') : undefined">
+        <div v-if="inWorkspace" class="sidebar-tabs" role="tablist">
           <button type="button" role="tab" :aria-selected="activeSidebarTab === 'files'" :class="{selected: activeSidebarTab === 'files'}" @click="sidebarTab = 'files'">{{ translateLegacy('文件') }}<small v-if="documentQueue.length > 1">{{ documentQueue.length }}</small></button>
           <button v-if="hasOutline" type="button" role="tab" :aria-selected="activeSidebarTab === 'outline'" :class="{selected: activeSidebarTab === 'outline'}" @click="sidebarTab = 'outline'">{{ t('document.pdfReading.outline') }}</button>
         </div>
-      <section v-if="parsedDocument || documentQueue.length > 1 || documentQueue.some(item => item.error && !item.document)" v-show="!parsedDocument || activeSidebarTab === 'files'" class="document-batch" :aria-label="t('document.batch.queue')" :aria-busy="openingFile">
+      <section v-if="inWorkspace || (!awaitingImportConfirmation && (documentQueue.length > 1 || documentQueue.some(item => item.error && !item.document)))" v-show="!inWorkspace || activeSidebarTab === 'files'" class="document-batch" :aria-label="t('document.batch.queue')" :aria-busy="openingFile">
           <div class="batch-toolbar">
           <button class="batch-toggle" type="button" :aria-expanded="queueExpanded" aria-controls="document-queue-files" @click="queueExpanded = !queueExpanded"><strong>{{ t('document.batch.queue') }} · {{ documentQueue.length }}</strong><span aria-hidden="true">{{ queueExpanded ? '−' : '+' }}</span></button>
           <span class="batch-status" :class="{idle: !batchRunning && !openingFile}" role="status">{{ batchRunning ? t('document.batch.running') : openingFile ? t('document.batch.importing') : t('document.batch.completed', {count: batchCompletedCount}) }}</span>
           <button v-if="batchRunning" type="button" @click="pauseTranslation">{{ t('document.batch.pause') }}</button>
-          <button v-else-if="batchPendingCount && (!parsedDocument || documentQueue.length > 1)" class="batch-start" type="button" :disabled="!config.on || queueBusy || !hydrated || Boolean(credentialWarning)" @click="startBatch">{{ t('document.batch.start') }}</button>
+          <button v-else-if="batchPendingCount && (!inWorkspace || documentQueue.length > 1)" class="batch-start" type="button" :disabled="!config.on || queueBusy || !hydrated || Boolean(credentialWarning)" @click="startBatch">{{ t('document.batch.start') }}</button>
           <span v-if="!queueExpanded && documentQueue.some(item => !item.document)" class="queue-error">有文件导入失败，请展开查看</span>
-          <label v-if="(queueExpanded || (parsedDocument && documentQueue.length > 1)) && batchCompletedCount">{{ t('document.batch.output') }}<ElSelect class="batch-output" v-model="outputMode" :disabled="queueBusy" :aria-label="t('document.batch.output')" append-to=".document-app"><ElOption value="bilingual" :label="translateLegacy('双语')" /><ElOption value="translated" :label="translateLegacy('仅译文')" /></ElSelect></label>
-          <button v-if="(queueExpanded || (parsedDocument && documentQueue.length > 1)) && batchCompletedCount" type="button" :disabled="queueBusy" @click="downloadBatch">{{ t('document.batch.zip') }}</button>
+          <label v-if="(queueExpanded || (inWorkspace && documentQueue.length > 1)) && batchCompletedCount">{{ t('document.batch.output') }}<ElSelect class="batch-output" v-model="outputMode" :disabled="queueBusy" :aria-label="t('document.batch.output')" append-to=".document-app"><ElOption value="bilingual" :label="translateLegacy('双语')" /><ElOption value="translated" :label="translateLegacy('仅译文')" /></ElSelect></label>
+          <button v-if="(queueExpanded || (inWorkspace && documentQueue.length > 1)) && batchCompletedCount" type="button" :disabled="queueBusy" @click="downloadBatch">{{ t('document.batch.zip') }}</button>
           <button v-if="preparingDownload && !downloadOpen" type="button" :disabled="cancelingDownload" @click="cancelDownload">{{ t(cancelingDownload ? 'document.export.canceling' : 'document.export.cancel') }}</button>
         </div>
         <ul v-show="queueExpanded" id="document-queue-files" class="batch-files">
@@ -77,24 +77,24 @@
               <p v-if="item.error" class="notice error" role="alert" data-i18n-ignore>{{ item.error }}</p>
             </li>
           </ul>
-          <button v-if="parsedDocument" class="ghost-button sidebar-add-file" type="button" :disabled="queueBusy" @click="openFilePicker">添加文件</button>
+          <button v-if="inWorkspace" class="ghost-button sidebar-add-file" type="button" :disabled="queueBusy" @click="openFilePicker">添加文件</button>
           <p v-if="batchNotice" class="notice" role="status">{{ batchNotice }}</p>
         </section>
-        <div v-if="parsedDocument" v-show="activeSidebarTab === 'outline' && isPdfDocument" ref="outlineHost" class="sidebar-outline" @pointerdown.capture="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent" />
-        <p v-if="parsedDocument && isPdfDocument" v-show="activeSidebarTab === 'outline'" class="sidebar-outline-empty sidebar-outline-pdf-empty">{{ t('document.pdfReading.outlineEmpty') }}</p>
-        <nav v-if="parsedDocument && !isPdfDocument && outlineRows.length" v-show="activeSidebarTab === 'outline'" class="sidebar-outline document-outline" @pointerdown.capture="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent" :aria-label="t('document.pdfReading.outline')">
+        <div v-if="inWorkspace" v-show="activeSidebarTab === 'outline' && isPdfDocument" ref="outlineHost" class="sidebar-outline" @pointerdown.capture="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent" />
+        <p v-if="inWorkspace && isPdfDocument" v-show="activeSidebarTab === 'outline'" class="sidebar-outline-empty sidebar-outline-pdf-empty">{{ t('document.pdfReading.outlineEmpty') }}</p>
+        <nav v-if="inWorkspace && !isPdfDocument && outlineRows.length" v-show="activeSidebarTab === 'outline'" class="sidebar-outline document-outline" @pointerdown.capture="markMaterialReadingIntent" @keydown.capture="markMaterialReadingIntent" :aria-label="t('document.pdfReading.outline')">
           <div v-if="outlineHasLanguageToggle" class="document-outline-language" role="group" :aria-label="t('document.pdfReading.outlineLanguageToggle')">
             <button type="button" :class="{selected: richOutlineLanguage === 'source'}" :aria-pressed="richOutlineLanguage === 'source'" @click="richOutlineLanguage = 'source'">{{ t('document.pdfReading.original') }}</button>
             <button type="button" :class="{selected: richOutlineLanguage === 'translated'}" :aria-pressed="richOutlineLanguage === 'translated'" @click="richOutlineLanguage = 'translated'">{{ t('document.pdfReading.translated') }}</button>
           </div>
           <button v-for="row in outlineRows" :key="row.key" type="button" class="document-outline-item" :class="{chapter: row.isChapter, current: row.current}" :aria-current="row.current ? 'location' : undefined" :aria-label="row.coverage ? `${row.label}, ${t('document.progressSegments', row.coverage)}` : undefined" :style="{paddingLeft: `${12 + (row.level - 1) * 14}px`}" :title="row.title" data-i18n-ignore @click="activateOutlineRow(row)"><span class="document-outline-label">{{ row.label }}</span><small :hidden="!row.coverage" class="document-outline-progress" aria-hidden="true">{{ row.coverage ? `${row.coverage.completed}/${row.coverage.total}` : '' }}</small></button>
         </nav>
-        <p v-if="parsedDocument && !isPdfDocument && !outlineRows.length" v-show="activeSidebarTab === 'outline'" class="sidebar-outline-empty">{{ t('document.pdfReading.outlineEmpty') }}</p>
-        <button v-if="parsedDocument" class="document-settings-button" type="button" aria-label="调整文档翻译设置" @click="openDocumentSettings"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 3-1 3-3 1-2 3 2 2-1 3 3 2 2-1 2 3h3l1-3 3-1 2-3-2-2 1-3-3-2-2 1-2-3H9Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="11.5" cy="11" r="3" stroke="currentColor" stroke-width="1.5"/></svg><strong>{{ translateLegacy('源语言与术语库') }}</strong><span data-i18n-ignore>{{ translationSettingsSummary }}</span><small>调整设置</small></button>
+        <p v-if="inWorkspace && !isPdfDocument && !outlineRows.length" v-show="activeSidebarTab === 'outline'" class="sidebar-outline-empty">{{ t('document.pdfReading.outlineEmpty') }}</p>
+        <button v-if="inWorkspace" class="document-settings-button" type="button" aria-label="调整文档翻译设置" @click="openDocumentSettings"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 3-1 3-3 1-2 3 2 2-1 3 3 2 2-1 2 3h3l1-3 3-1 2-3-2-2 1-3-3-2-2 1-2-3H9Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="11.5" cy="11" r="3" stroke="currentColor" stroke-width="1.5"/></svg><strong>{{ translateLegacy('源语言与术语库') }}</strong><span data-i18n-ignore>{{ translationSettingsSummary }}</span><small>调整设置</small></button>
       </aside>
       <div class="document-content">
-      <section v-if="!parsedDocument && restoring" class="restoring-section" role="status" aria-live="polite"><i class="spinner dark-spinner" aria-hidden="true" /></section>
-      <section v-else-if="!parsedDocument" class="landing-section">
+      <section v-if="!inWorkspace && restoring" class="restoring-section" role="status" aria-live="polite"><i class="spinner dark-spinner" aria-hidden="true" /></section>
+      <section v-else-if="!parsedDocument || awaitingImportConfirmation" class="landing-section">
         <div v-if="hydrated && config.on && credentialWarning" class="landing-credential-banner" role="alert" data-testid="landing-credential-warning">
           <span>{{ credentialWarning }}</span>
           <div class="landing-credential-actions">
@@ -110,6 +110,64 @@
               <p>{{ t('document.landing.subtitle') }}</p>
             </div>
 
+            <div v-if="parsedDocument && awaitingImportConfirmation" class="landing-confirm-card" data-testid="landing-import-confirm">
+              <div class="landing-confirm-file">
+                <b class="landing-confirm-badge" :class="landingReadyFormatTone">{{ landingReadyFormatLabel }}</b>
+                <div class="landing-confirm-meta">
+                  <span class="landing-confirm-eyebrow">{{ documentQueue.length > 1 ? t('document.landing.readyMultiCount', {count: documentQueue.length}) : t('document.landing.readyTitle') }}</span>
+                  <strong data-i18n-ignore :title="parsedDocument.fileName">{{ parsedDocument.fileName }}</strong>
+                  <small data-i18n-ignore>{{ landingReadyMetaLine }}</small>
+                  <p v-if="hasTranslation" class="landing-confirm-restored" data-testid="landing-confirm-restored">
+                    <span>{{ t('document.landing.readyRestored', {completed: completedSegments, total: activeSegments.length}) }}</span>
+                    <span v-if="translatedMetaLabel" class="landing-confirm-restored-time" :title="translatedMetaTooltip"> · {{ translatedMetaLabel }}</span>
+                    <span v-if="settingsChanged" class="settings-changed-hint-wrap">
+                      <button type="button" class="settings-changed-hint is-inline" :aria-label="settingsChangedTooltip" @click="openLandingSettings">
+                        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 9v4.5M10 6.5h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                      </button>
+                      <span class="settings-changed-popover" role="tooltip">{{ settingsChangedTooltip }}</span>
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div class="landing-confirm-settings">
+                <label class="landing-confirm-field">
+                  <span>翻译服务</span>
+                  <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="config.documentService" :empty-values="[null, undefined]" :disabled="queueBusy" aria-label="翻译服务" filterable>
+                    <ElOption :label="followDefaultLabel" value="" />
+                    <ElOption v-if="config.documentService && documentServiceUnavailableMessage" :value="config.documentService" disabled :label="unavailableDocumentServiceLabel" />
+                    <ElOption v-for="item in serviceOptions" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
+                  </ElSelect>
+                </label>
+                <label class="landing-confirm-field">
+                  <span>目标语言</span>
+                  <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="config.to" :disabled="queueBusy" aria-label="目标语言" filterable>
+                    <ElOption v-for="item in options.to" :key="item.value" :value="item.value" :label="translateLegacy(item.label)" />
+                  </ElSelect>
+                </label>
+                <label v-if="documentUsesModel" class="landing-confirm-field">
+                  <span>模型</span>
+                  <ElSelect class="document-select" :wrap-label="false" :show-search-icon="false" append-to=".document-app" v-model="selectedDocumentModel" :disabled="queueBusy" aria-label="模型" filterable>
+                    <ElOption v-for="model in documentModelOptions" :key="model" :value="model" data-i18n-ignore :label="model" />
+                  </ElSelect>
+                </label>
+              </div>
+
+              <div class="landing-confirm-actions">
+                <template v-if="hasTranslation && (translationComplete || settingsChanged)">
+                  <button type="button" class="open-file-button" data-testid="landing-confirm-enter" @click="confirmEnterReader">{{ t('document.landing.enterReader') }}</button>
+                  <button v-if="activeSegments.length || needsOcr" type="button" class="ghost-button" data-testid="landing-confirm-translate" :disabled="!config.on || !hydrated || queueBusy || Boolean(credentialWarning)" @click="confirmStartTranslation">{{ translationActionLabel }}</button>
+                </template>
+                <template v-else>
+                  <button v-if="activeSegments.length || needsOcr" type="button" class="open-file-button" data-testid="landing-confirm-translate" :disabled="!config.on || !hydrated || queueBusy || Boolean(credentialWarning)" @click="confirmStartTranslation">{{ translationActionLabel }}</button>
+                  <button type="button" class="ghost-button" data-testid="landing-confirm-enter" @click="confirmEnterReader">{{ hasTranslation ? t('document.landing.enterReader') : t('document.landing.enterReaderOnly') }}</button>
+                </template>
+                <button type="button" class="landing-confirm-link" @click="openLandingSettings">{{ t('document.landing.moreSettings') }}</button>
+                <button type="button" class="landing-confirm-link" data-testid="landing-confirm-reselect" @click="cancelLandingConfirmation">{{ t('document.landing.reselectFile') }}</button>
+              </div>
+            </div>
+
+            <template v-else>
             <div
               class="file-drop-zone"
               :class="{ dragging: isDragging }"
@@ -144,6 +202,7 @@
                 <button class="ghost-button" type="submit" :disabled="queueBusy">{{ t('document.pdfReading.openOnline') }}</button>
               </div>
             </form>
+            </template>
 
             <p v-if="importError || errorMessage" class="notice error landing-error" role="alert">{{ importError || errorMessage }}</p>
 
@@ -234,7 +293,7 @@
           <div class="workspace-heading">
             <button class="sidebar-toggle" type="button" :class="{active: sidebarOpen}" :aria-expanded="sidebarOpen" :aria-label="translateLegacy('文件与目录')" :title="translateLegacy('文件与目录')" @click="sidebarOpen = !sidebarOpen"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M7.5 3.5v13" stroke="currentColor" stroke-width="1.4"/></svg><small v-if="documentQueue.length > 1">{{ documentQueue.length }}</small></button>
             <button class="taskbar-home-button" type="button" :aria-label="t('document.pdfReading.homeBack')" :title="t('document.pdfReading.homeBack')" :disabled="openingFile || preparingDownload || batchRunning" @click="requestReset"><img class="taskbar-logo" src="/icon/128.png" alt="" /></button>
-            <div class="file-heading"><div><h1 data-i18n-ignore :title="documentHeading">{{ documentHeading }}</h1><p class="document-status" role="status">{{ statusLabel }}<span v-if="showTranslationProgress" class="document-translation-count" data-testid="document-translation-count">{{ translationProgressLabel }}</span></p>
+            <div class="file-heading"><div><h1 data-i18n-ignore :title="documentHeading">{{ documentHeading }}</h1><p class="document-status" role="status">{{ statusLabel }}<span v-if="showTranslationProgress" class="document-translation-count" data-testid="document-translation-count">{{ translationProgressLabel }}</span><span v-if="translatedMetaLabel" class="document-translated-meta" data-testid="document-translated-meta" :title="translatedMetaTooltip"> · {{ translatedMetaLabel }}</span></p>
               <a v-if="articleSourceUrl" class="article-source-link" :href="articleSourceUrl" target="_blank" rel="noopener noreferrer" data-testid="web-article-source">{{ translateLegacy('查看原网页') }}</a>
             </div></div>
           </div>
@@ -282,6 +341,12 @@
             <button class="ghost-button toolbar-settings-toggle" type="button" :title="translationSettingsSummary" @click="openDocumentSettings">{{ translateLegacy('翻译设置') }}</button>
             <button ref="downloadButton" class="download-button" type="button" aria-haspopup="dialog" aria-controls="document-download-panel" :aria-expanded="downloadOpen" :disabled="!originalDownloadSource && (!hasTranslation || queueBusy)" @click="openDownload">{{ downloadCopy.download }}<UiIcon name="chevron-down" :size="14" /></button>
             <div class="translation-actions">
+              <span v-if="settingsChanged && !pendingGlossaryRetranslation && !translating" class="settings-changed-hint-wrap">
+                <button type="button" class="settings-changed-hint" data-testid="document-settings-changed-hint" :aria-label="settingsChangedTooltip" @click="openDocumentSettings">
+                  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 9v4.5M10 6.5h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                </button>
+                <span class="settings-changed-popover" role="tooltip">{{ settingsChangedTooltip }}</span>
+              </span>
               <button v-if="translating" class="ghost-button pause-button" type="button" @click="pauseTranslation"><i class="spinner dark-spinner" aria-hidden="true" />暂停翻译</button>
               <button v-else-if="activeSegments.length || needsOcr" class="translate-document-button" type="button" :disabled="!config.on || !hydrated || queueBusy || Boolean(credentialWarning)" @click="requestTranslation">{{ translationActionLabel }}</button>
             </div>
@@ -307,19 +372,6 @@
             <details :key="retryNotice" class="recovery-details"><summary>{{ t('document.translationRecovery.details') }}</summary><p class="recovery-error-detail" data-i18n-ignore>{{ retryNotice }}</p></details>
           </div>
           <p v-else-if="errorMessage" class="notice error task-notice" role="alert">{{ errorMessage }}</p>
-          <p v-else-if="settingsChangedNoticeVisible" class="notice warning task-notice is-dismissible" role="status">
-            <span>设置已更改。现有译文保留，按新设置翻译会从头开始。</span>
-            <button
-              type="button"
-              class="notice-dismiss"
-              data-testid="dismiss-settings-changed-notice"
-              :aria-label="t('common.close')"
-              :title="t('common.close')"
-              @click="dismissSettingsChangedNotice"
-            >
-              <UiIcon name="close" :size="12" />
-            </button>
-          </p>
           <button v-if="pendingGlossaryRetranslation && !queueBusy" class="ghost-button task-notice" type="button" @click="resumeGlossaryRetranslation">{{ glossaryCopy.retry }}</button>
           <p v-if="glossaryNotice" class="notice task-notice" role="status">{{ glossaryNotice }}</p>
           <details v-if="requestEvidence" class="document-request-evidence" data-testid="document-request-evidence">
@@ -729,7 +781,7 @@
           </template>
         </GlossaryLibrarySelect>
         <button v-if="canExtractGlossary" ref="glossaryReviewButton" type="button" class="ghost-button document-glossary-extract" :disabled="queueBusy" @click="extractGlossaryCandidates">{{ glossaryCopy.extract }}</button>
-        <div v-if="parsedDocument && isPdfDocument" class="pdf-source-actions">
+        <div v-if="inWorkspace && isPdfDocument" class="pdf-source-actions">
           <button v-if="canEditPdfSource" type="button" class="ghost-button" :disabled="queueBusy" @click="openSourceEditor()">{{ t('document.sourceEdit.open') }}</button>
           <button type="button" class="ghost-button" :disabled="queueBusy || !hydrated || !config.on" @click="rerecognizePdfPage">{{ t('document.sourceEdit.rerecognize', {page: pdfPage}) }}</button>
           <p class="setup-privacy">{{ t('document.sourceEdit.rerecognizeHint') }}</p>
@@ -911,7 +963,9 @@ import {
   extractDocumentSourceHost,
   filterDocumentHistory,
   formatDocumentFileSize,
+  formatDocumentTranslatedTime,
   getDocumentFormatTone,
+  readTranslatedServiceFromFingerprint,
   createDocumentDownload,
   asArrayBufferBytes,
   createPdfPageRecognizer,
@@ -1065,6 +1119,9 @@ const {documentQueue, activeDocumentId, activeTask, parsedDocument, translatedSe
   completedCount: taskCompletedCount, hasTranslation: taskHasTranslation, setDocumentTranslationBatch,
   confirmedTranslationIds, taskFingerprint, runState, editRevision, downloadedRevision,
   errorMessage, documentBatchTranslation, bypassCache} = documentTasks;
+const awaitingImportConfirmation = ref(false);
+let pendingLandingConfirmation = false;
+const inWorkspace = computed(() => Boolean(parsedDocument.value) && !awaitingImportConfirmation.value);
 const taskSegments = (item: DocumentQueueItem) => item.document ? documentSegmentsInColumns(item.document, item.delimitedColumns) : [];
 const activeSegments = computed(() => activeTask.value ? taskSegments(activeTask.value) : []);
 const columnScope = computed(() => activeTask.value?.delimitedColumns ? new Set(activeSegments.value.map(segment => segment.id)) : undefined);
@@ -1364,7 +1421,7 @@ function selectDocument(item: DocumentQueueItem): void {
 }
 
 /** 导入控制器只交接当前代次的完整任务，不撤销同一次多文件读取。 */
-function activateDocument(item: DocumentQueueItem): void {
+function activateDocument(item: DocumentQueueItem, holdOnLanding = false): void {
   if (!item.document || item.id === activeDocumentId.value) return;
   discardPendingTranslationBatch();
   releaseDocumentPreview(parsedDocument.value);
@@ -1372,7 +1429,7 @@ function activateDocument(item: DocumentQueueItem): void {
   activeDocumentId.value = item.id;
   documentAIContextOverride.value = null;
   requestEvidence.value = null;
-  rememberOpenDocument(item.historyReadUnavailable || item.historyConflict ? null : item.historyId);
+  if (!holdOnLanding) rememberOpenDocument(item.historyReadUnavailable || item.historyConflict ? null : item.historyId);
   settledTranslations.value = [...item.translations];
   downloadNotice.value = '';
   originalDownloadError.value = '';
@@ -1610,6 +1667,8 @@ async function restoreOpenDocument(): Promise<void> {
 }
 async function openHistory(entry: DocumentHistorySummary): Promise<void> {
   if (disposed || queueBusy.value) return;
+  pendingLandingConfirmation = false;
+  awaitingImportConfirmation.value = false;
   await importWorkflow.openHistory(entry.id);
 }
 async function changeHistory(operation: () => Promise<boolean | {status: 'removed' | 'conflict' | 'unavailable'}>): Promise<void> {
@@ -1660,7 +1719,14 @@ const importWorkflow = createDocumentImportWorkflow({
     documentQueue.value.push(item);
     if (item.error) queueExpanded.value = true;
     if (item.error || documentQueue.value.length > 1) {sidebarOpen.value = true;sidebarTab.value = 'files';}
-    if (select) activateDocument(documentQueue.value[documentQueue.value.length - 1]);
+    if (select) {
+      const holdOnLanding = pendingLandingConfirmation;
+      activateDocument(documentQueue.value[documentQueue.value.length - 1], holdOnLanding);
+      if (holdOnLanding) {
+        awaitingImportConfirmation.value = true;
+        pendingLandingConfirmation = false;
+      }
+    }
   },
   releaseDocument: releaseDocumentPreview,
   onStart: () => {batchNotice.value = '';importError.value = '';importProgress.value = '';importRatio.value = 0;},
@@ -1677,9 +1743,9 @@ const importWorkflow = createDocumentImportWorkflow({
     importProgress.value = total ? t('document.pdfReading.downloadProgress', {size, percent: Math.round(received / total * 100)})
       : t('document.pdfReading.downloadBytes', {size});
   },
-  onOnlineError: error => {importError.value = error instanceof Error ? error.message : String(error);},
-  onHistoryUnavailable: () => {importError.value = t('document.historyOpenUnavailable');},
-  onFinished: persistHistory,
+  onOnlineError: error => {pendingLandingConfirmation = false; importError.value = error instanceof Error ? error.message : String(error);},
+  onHistoryUnavailable: () => {pendingLandingConfirmation = false; importError.value = t('document.historyOpenUnavailable');},
+  onFinished: () => {pendingLandingConfirmation = false; persistHistory();},
   onHistoryMissing: refreshHistory,
 });
 async function retryDocumentHistory(): Promise<void> {
@@ -1777,7 +1843,6 @@ function removeDocument(item: DocumentQueueItem, confirmed = false): void {
     return;
   }
   releaseDocumentPreview(item.document);
-  clearDismissedSettingsChanged(item.id);
   documentQueue.value = documentQueue.value.filter(entry => entry.id !== item.id);
   if (item.id === activeDocumentId.value) {
     const next = documentQueue.value.find(entry => entry.document);
@@ -2001,33 +2066,6 @@ function compatibleTranslationSettings(previous: string, current: string): boole
     && (before.service !== after.service || before.compositeConnection === after.compositeConnection);
 }
 const settingsChanged = computed(() => Boolean(taskFingerprint.value && !compatibleTranslationSettings(taskFingerprint.value, currentFingerprint.value)));
-const dismissedSettingsChanged = reactive<Record<number, string>>({});
-const settingsChangedNoticeKey = computed(() => `${taskFingerprint.value}|${currentFingerprint.value}`);
-const settingsChangedNoticeVisible = computed(() => Boolean(
-  settingsChanged.value
-  && !pendingGlossaryRetranslation.value
-  && dismissedSettingsChanged[activeDocumentId.value ?? -1] !== settingsChangedNoticeKey.value,
-));
-function dismissSettingsChangedNotice(): void {
-  dismissedSettingsChanged[activeDocumentId.value ?? -1] = settingsChangedNoticeKey.value;
-}
-function clearDismissedSettingsChanged(documentId?: number): void {
-  if (documentId === undefined) {
-    for (const key of Object.keys(dismissedSettingsChanged)) delete dismissedSettingsChanged[Number(key)];
-    return;
-  }
-  delete dismissedSettingsChanged[documentId];
-}
-watch([settingsChanged, activeDocumentId], ([changed, documentId]) => {
-  if (!changed) clearDismissedSettingsChanged(documentId ?? -1);
-}, {flush: 'sync'});
-watch(currentFingerprint, fingerprint => {
-  for (const item of documentQueue.value) {
-    if (!item.fingerprint || compatibleTranslationSettings(item.fingerprint, fingerprint)) {
-      clearDismissedSettingsChanged(item.id);
-    }
-  }
-}, {flush: 'sync'});
 const pdfOutlineTranslationKey = computed(() => `${activeDocumentId.value ?? ''}|${taskFingerprint.value || currentFingerprint.value}|${pdfOutlineRevision.value}`);
 async function translatePdfOutlineTitles(titles: readonly string[], signal: AbortSignal): Promise<readonly string[]> {
   const document = parsedDocument.value;
@@ -2079,6 +2117,44 @@ watch([effectiveDocumentService, selectedDocumentModel], () => {
   if (translating.value || batchRunning.value) pauseTranslation();
 }, {flush: 'sync'});
 const translationActionLabel = computed(() => settingsChanged.value ? '按新设置翻译' : translationComplete.value ? '重新翻译' : runState.value === 'failed' ? t('document.translationRecovery.retry') : hasTranslation.value || runState.value === 'paused' ? '继续翻译' : '开始翻译');
+const previousTranslatedServiceLabel = computed(() => {
+  const serviceId = readTranslatedServiceFromFingerprint(taskFingerprint.value);
+  if (!serviceId) return '';
+  const option = serviceOptions.value.find(item => item.value === serviceId);
+  return option ? translateLegacy(option.label) : serviceId;
+});
+const translatedMetaTime = computed(() => hasTranslation.value && !translating.value
+  ? formatDocumentTranslatedTime(activeTask.value?.translatedAt, language.value) : '');
+const translatedMetaLabel = computed(() => translatedMetaTime.value
+  ? t('document.landing.translatedAt', {time: translatedMetaTime.value}) : '');
+const translatedMetaTooltip = computed(() => {
+  const timestamp = activeTask.value?.translatedAt;
+  if (!translatedMetaTime.value || !timestamp) return '';
+  const exactTime = new Date(timestamp).toLocaleString(language.value, {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false});
+  return previousTranslatedServiceLabel.value
+    ? t('document.landing.translatedWithServiceAt', {service: previousTranslatedServiceLabel.value, time: exactTime})
+    : t('document.landing.translatedAt', {time: exactTime});
+});
+const settingsChangedTooltip = computed(() => previousTranslatedServiceLabel.value
+  ? t('document.landing.settingsChangedWithServiceHint', {service: previousTranslatedServiceLabel.value})
+  : t('document.landing.settingsChangedHint'));
+const landingReadyFormatLabel = computed(() => {
+  const format = parsedDocument.value?.format;
+  return !format ? '' : format === 'markdown' ? 'MD' : format.toUpperCase();
+});
+const landingReadyFormatTone = computed(() => getDocumentFormatTone(parsedDocument.value?.format ?? 'txt'));
+const landingReadyMetaLine = computed(() => {
+  const doc = parsedDocument.value;
+  if (!doc) return '';
+  const size = formatDocumentFileSize(activeTask.value?.bytes?.byteLength ?? activeTask.value?.originalFile?.size ?? 0);
+  const host = extractDocumentSourceHost(activeTask.value?.sourceUrl);
+  const structure = needsOcr.value
+    ? t('document.pdfReading.scanned')
+    : doc.binary?.kind === 'pdf'
+      ? t('document.landing.readyPagesSegments', {pages: doc.binary.pages.length, segments: activeSegments.value.length})
+      : t('document.landing.readySegments', {segments: activeSegments.value.length});
+  return [structure, size, host].filter(Boolean).join(' · ');
+});
 /**
  * 整篇译完、译文却几乎都和原文一样：多半是文档本来就是目标语言。状态里直接说明，读者不必对着没有变化的页面猜原因。
  * 片段太少时不下这个判断（专名、数字本来就会原样返回）。
@@ -3041,7 +3117,7 @@ function openFilePicker(): void {
 }
 
 async function loadSample(sample: typeof DOCUMENT_QUICK_SAMPLES[number]): Promise<void> {
-  await loadFiles([new File([sample.content], sample.name, {type: 'text/plain;charset=utf-8'})]);
+  await loadFiles([new File([sample.content], sample.name, {type: 'text/plain;charset=utf-8'})], undefined, !inWorkspace.value);
 }
 
 function showError(message: string): void {
@@ -3049,30 +3125,53 @@ function showError(message: string): void {
 
 }
 
-async function loadFiles(files: File[], sourceUrl?: string): Promise<void> {
+async function loadFiles(files: File[], sourceUrl?: string, confirmOnLanding = false): Promise<void> {
   if (disposed || queueBusy.value || !files.length) return;
+  pendingLandingConfirmation = confirmOnLanding;
   await importWorkflow.loadFiles(files, sourceUrl);
 }
 
-function cancelImport(): void {importWorkflow.cancel();}
+function cancelImport(): void {pendingLandingConfirmation = false; importWorkflow.cancel();}
 
 async function openOnlinePdf(): Promise<void> {
   if (disposed || queueBusy.value) return;
+  pendingLandingConfirmation = !inWorkspace.value;
   await importWorkflow.openOnlinePdf(onlinePdfUrl.value);
 }
 
 function handleFileInput(event: Event): void {
   const input = event.target as HTMLInputElement;
-  void loadFiles(Array.from(input.files || []));
+  void loadFiles(Array.from(input.files || []), undefined, !inWorkspace.value);
   input.value = '';
 }
 
 function handleDrop(event: DragEvent): void {
   isDragging.value = false;
-  void loadFiles(Array.from(event.dataTransfer?.files || []));
+  void loadFiles(Array.from(event.dataTransfer?.files || []), undefined, !inWorkspace.value);
+}
+
+function confirmEnterReader(): void {
+  awaitingImportConfirmation.value = false;
+  const item = activeTask.value;
+  if (item) rememberOpenDocument(item.historyReadUnavailable || item.historyConflict ? null : item.historyId);
+}
+
+async function confirmStartTranslation(): Promise<void> {
+  confirmEnterReader();
+  await nextTick();
+  requestTranslation();
+}
+
+function cancelLandingConfirmation(): void {
+  pendingLandingConfirmation = false;
+  awaitingImportConfirmation.value = false;
+  rememberOpenDocument(null);
+  resetDocument();
 }
 
 function resetDocument(): void {
+  pendingLandingConfirmation = false;
+  awaitingImportConfirmation.value = false;
   const hadDocument = Boolean(parsedDocument.value);
   pendingEpubFragment = '';
   pendingRichLocateSegmentId = null;
@@ -3102,7 +3201,6 @@ function resetDocument(): void {
   batchGeneration += 1;
   batchRunning.value = false;
   documentTasks.clear();
-  clearDismissedSettingsChanged();
   batchNotice.value = '';
   translationRequestId += 1;
   abortController?.abort();
@@ -3312,6 +3410,7 @@ function flushTranslationBatch(): void {
   translationBatchRequestId = 0;
   if ((ownerId !== null && ownerId !== activeDocumentId.value) || (batchRequestId !== 0 && batchRequestId !== translationRequestId)) return;
   setDocumentTranslationBatch(batch);
+  if (activeTask.value && batch.some(entry => entry.translation.trim())) activeTask.value.translatedAt = Date.now();
   scheduleHistorySave();
   scheduleRichPreview();
 }
@@ -3373,6 +3472,7 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
     } else {
       translatedSegments.value = [];
       confirmedTranslationIds.value = [];
+      if (activeTask.value) activeTask.value.translatedAt = undefined;
     }
     settledTranslations.value = [...translatedSegments.value];
     bypassCache.value = true;
@@ -3597,6 +3697,7 @@ function editSegment(index: number, value: string): void {
   if (queueBusy.value || !activeSegments.value.some(segment => segment.id === index)) return;
   if (!taskFingerprint.value) taskFingerprint.value = currentFingerprint.value;
   setDocumentTranslationBatch([{id: index, translation: value}]);
+  if (activeTask.value && value.trim()) activeTask.value.translatedAt = Date.now();
   if (richPreviewDocument.value) pendingRichSegmentIds.add(index);
   confirmedTranslationIds.value = confirmedTranslationIds.value.filter(id => id !== index);
   if (value.trim()) confirmedTranslationIds.value.push(index);

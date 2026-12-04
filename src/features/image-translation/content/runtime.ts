@@ -92,6 +92,7 @@ interface ImageTranslationState {
     manga?: boolean;
     mangaOriginalShown?: boolean;
     mangaQueuedRetry?: boolean;
+    peekingOriginal?: boolean;
     image: HTMLImageElement;
     presentation: ImagePresentation;
     localFailure?: ImageLocalFailure;
@@ -731,6 +732,7 @@ function invalidateSource(state: ImageTranslationState): void {
     state.imageUnchanged = false;
     state.mangaOriginalShown = false;
     state.mangaQueuedRetry = false;
+    state.peekingOriginal = false;
     state.controls.setLines([]);
     setButtonState(state, 'idle', '翻译图片');
     scheduleIdleStateRemoval(state);
@@ -1130,7 +1132,7 @@ function updateOverlayPosition(state: ImageTranslationState, scrollOnly = false)
     updateImageStyle(feedbackStyle, 'max-height', `${Math.max(0, bottom - top - 16) / hostScaleY}px`);
     updateImageStyle(feedbackStyle, 'max-width', `${Math.max(0, right - left - 16) / hostScaleX}px`);
     if (!bitmap) return;
-    if (state.manga && (mangaPeekingOriginal || state.mangaOriginalShown)) {
+    if ((state.manga && (mangaPeekingOriginal || state.mangaOriginalShown)) || (!state.manga && state.peekingOriginal)) {
         updateImageStyle(bitmap.style, 'visibility', 'hidden');
         restoreOriginalImage(state);
         return;
@@ -1190,18 +1192,41 @@ function createState(image: HTMLImageElement, hoverEntry = false): ImageTranslat
             if (state.phase === 'translated' || state.phase === 'loading') restoreImageTranslation(state);
             else requestImageTranslation(state);
         },
+        onPeekOriginal: (peeking) => {
+            const state = states.get(image);
+            if (!state || state.manga || state.phase !== 'translated' || !state.translatedImage) return;
+            if (Boolean(state.peekingOriginal) === peeking) return;
+            state.peekingOriginal = peeking;
+            updateOverlayPosition(state);
+        },
         onRetranslate: () => {
             const state = states.get(image);
-            if (!state || !state.manga || !imageTranslationAllowed(true) || (mangaReader?.status().active && document.hidden)) return;
-            state.mangaOriginalShown = false;
-            forgetLightResult(state.image);
+            if (!state) return;
+            if (state.manga) {
+                if (!imageTranslationAllowed(true) || (mangaReader?.status().active && document.hidden)) return;
+                state.mangaOriginalShown = false;
+                forgetLightResult(state.image);
+                deleteCachedResult(state.image);
+                state.resultIdentity = null;
+                state.imageUnchanged = false;
+                restoreOriginalImage(state);
+                releaseSurface(state);
+                state.mangaQueuedRetry = true;
+                setButtonState(state, 'loading', IMAGE_QUEUED_MESSAGE, undefined, undefined, false);
+                requestImageTranslation(state);
+                return;
+            }
+            if (!imageTranslationAllowed(false)) return;
+            state.peekingOriginal = false;
             deleteCachedResult(state.image);
             state.resultIdentity = null;
             state.imageUnchanged = false;
+            state.retryWhenSegmentationReady = undefined;
             restoreOriginalImage(state);
             releaseSurface(state);
-            state.mangaQueuedRetry = true;
-            setButtonState(state, 'loading', IMAGE_QUEUED_MESSAGE, undefined, undefined, false);
+            state.lines = [];
+            state.controls.setLines([]);
+            setButtonState(state, 'idle', '翻译图片');
             requestImageTranslation(state);
         },
         onDismiss: () => { const state = states.get(image); if (state) removeState(state); },
@@ -1524,6 +1549,8 @@ function setButtonState(
         prepare: false, animations: config.animations, progress, showPercent, quiet: state.manga === true,
         mangaActions,
         mangaOriginalShown: mangaActions && state.mangaOriginalShown === true,
+        retranslate: state.manga !== true && phase === 'translated' && Boolean(state.translatedImage || state.imageUnchanged),
+        peekable: state.manga !== true && phase === 'translated' && Boolean(state.translatedImage),
         warning: phase === 'translated' && (state.layoutFallback || nonMangaWarning),
         warningAction: phase === 'translated' && (state.layoutFallback || nonMangaWarning),
         queued: phase === 'loading' && Boolean(state.queuedTranslation),
@@ -1626,6 +1653,7 @@ function restoreImageTranslation(state: ImageTranslationState): void {
     state.imageUnchanged = false;
     state.mangaOriginalShown = false;
     state.mangaQueuedRetry = false;
+    state.peekingOriginal = false;
     state.retryWhenSegmentationReady = undefined;
     warming.get(state.image)?.controller.abort();
     state.abortController?.abort();

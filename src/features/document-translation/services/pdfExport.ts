@@ -8,6 +8,7 @@ import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {pdfFallbackBidiLine} from '../core/pdfFallbackBidi';
 import type {PDFDict, PDFDocument} from 'pdf-lib';
 import {buildPdfReadingPlan, type PdfReadingPlan} from '../core/pdfReadingPlan';
+import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 import type {PdfReadingOutputPage} from '../core/pdfTextLayout';
 import type {
     DocumentRenderMode,
@@ -63,8 +64,40 @@ export async function renderPdf(
         && (options.pdfPresentation === 'readable' || (!options.pdfPageRasterizer && !options.pdfVectorLayout)));
     const layoutPageLabels: Array<number | PDFDict> = [];
     const labelLayoutPage = (label: string) => layoutPageLabels.push(outputPdf.getPageCount() - 1, outputPdf.context.obj({P: PDFHexString.fromText(label)}));
-    const changedPages = binary.pages.map(page => page.segmentIndexes.some(segmentIndex =>
-        hasDistinctTranslation(document.segments[segmentIndex]?.source ?? '', translations[segmentIndex])));
+    const figuresByPage = new Map<number, PdfTranslatedFigureImage[]>();
+    for (const figure of Object.values(options.pdfFigureImages ?? {})) {
+        if (figure.unchanged || !figure.bytes.length) continue;
+        const list = figuresByPage.get(figure.pageNumber);
+        if (list) list.push(figure);
+        else figuresByPage.set(figure.pageNumber, [figure]);
+    }
+    const figureSearchTextItems = (figures: readonly PdfTranslatedFigureImage[]): PdfRasterTextItem[] => {
+        const items: PdfRasterTextItem[] = [];
+        for (const figure of figures) {
+            if (!(figure.width > 0) || !(figure.height > 0)) continue;
+            const scaleX = figure.rect.width / figure.width;
+            const scaleY = figure.rect.height / figure.height;
+            for (const line of figure.lines) {
+                const text = line.translatedText.trim();
+                if (line.skipped || !text) continue;
+                const width = Math.max(1, (line.bbox.x1 - line.bbox.x0) * scaleX);
+                const height = Math.max(1, (line.bbox.y1 - line.bbox.y0) * scaleY);
+                items.push({
+                    segmentIndex: -1,
+                    text,
+                    x: figure.rect.x + line.bbox.x0 * scaleX,
+                    y: figure.rect.y + line.bbox.y0 * scaleY,
+                    width,
+                    fontSize: Math.max(3, Math.min(24, height * 0.85)),
+                });
+            }
+        }
+        return items;
+    };
+    const changedPages = binary.pages.map(page =>
+        (figuresByPage.get(page.pageNumber)?.length ?? 0) > 0
+        || page.segmentIndexes.some(segmentIndex =>
+            hasDistinctTranslation(document.segments[segmentIndex]?.source ?? '', translations[segmentIndex])));
     const needsSource = mode === 'bilingual' || changedPages.some(changed => !changed);
     let sourcePdf: PDFDocument | undefined;
     try {sourcePdf = await awaitDocumentRead(PDFDocument.load(binary.bytes), options.signal);}
@@ -286,10 +319,12 @@ export async function renderPdf(
             await yieldToBrowser();
             continue;
         }
+        const pageFigures = figuresByPage.get(pageData.pageNumber) ?? [];
         const rasterInput = {
             ...pageData,
             sourceBytes: binary.bytes,
             translations: visibleTranslations,
+            ...(options.pdfFigureImages ? {pdfFigureImages: options.pdfFigureImages} : {}),
             signal: options.signal,
             imageFormat: 'jpeg' as const,
         };
@@ -319,6 +354,7 @@ export async function renderPdf(
                     plan,
                     sourceEmbedder,
                     embedded,
+                    figureImages: pageFigures,
                     onReadingPage: (page, textItems) => outline.readingPage(pageData, page, textItems),
                     signal: options.signal,
                     yieldIfNeeded: yieldToBrowser,
@@ -371,10 +407,15 @@ export async function renderPdf(
                 originalSource: source,
                 prepareFont: prepareReadingFont,
                 colorSampler: options.pdfBlockColorSampler,
+                figureImages: pageFigures,
                 signal: options.signal,
                 yieldIfNeeded: yieldToBrowser,
             });
             if (vector.ok && vector.page) {
+                const figureTextItems = figureSearchTextItems(pageFigures);
+                if (figureTextItems.length) {
+                    await drawSelectableLayout(vector.page, {...pageData, blocks: []}, figureTextItems, offsetX);
+                }
                 outline.layoutPage(pageData, vector.page, offsetX);
                 labelLayoutPage(String(pageData.pageNumber));
                 options.onPdfProgress?.({phase: 'rendering', completedPages: index + 1, totalPages});
@@ -393,8 +434,12 @@ export async function renderPdf(
         labelLayoutPage(String(pageData.pageNumber));
         if (source && mode === 'bilingual') drawFormXObject(page, source.ref, source.box, pageData);
         page.drawImage(image, {x: offsetX, y: 0, width: pageData.width, height: pageData.height});
-        if ('textItems' in encoded && encoded.textItems) {
-            await drawSelectableLayout(page, pageData, encoded.textItems, offsetX);
+        const rasterTextItems = [
+            ...('textItems' in encoded && encoded.textItems ? encoded.textItems : []),
+            ...figureSearchTextItems(pageFigures),
+        ];
+        if (rasterTextItems.length) {
+            await drawSelectableLayout(page, pageData, rasterTextItems, offsetX);
         }
         options.onPdfProgress?.({phase: 'rendering', completedPages: index + 1, totalPages});
         await yieldToBrowser();

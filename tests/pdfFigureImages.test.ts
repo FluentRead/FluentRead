@@ -1,0 +1,1385 @@
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {PDFDocument} from 'pdf-lib';
+import type {ParsedDocument} from '@/src/features/document-translation/core/document';
+import {
+    collectPdfFigureImageTargets,
+    groupDiagramOcrLines,
+    isTranslatableDiagramImageText,
+    pdfFigureImageKey,
+    prioritizePdfFigureTargets,
+    type PdfTranslatedFigureImage,
+} from '@/src/features/document-translation/core/pdfFigureImages';
+import {createPdfFigureImageWorkflow} from '@/src/features/document-translation/services/pdfFigureImageTranslate';
+import {renderPdf} from '@/src/features/document-translation/services/pdfExport';
+import {
+    pdfFigureTranslationChineseMessages,
+    pdfFigureTranslationMessages,
+} from '@/src/core/i18n/messages/pdfFigureTranslation';
+import {analyzePdfPageLayout} from '@/src/features/document-translation/core/pdfLayoutAnalysis';
+import {
+    extractClippedFormTextPositions,
+    joinPdfSourceLines,
+    type PdfLayoutAtom,
+} from '@/src/features/document-translation/core/pdfLayoutGeometry';
+import {inferBooktabsColumnDividers} from '@/src/features/document-translation/core/pdfTableStructure';
+import {filterClippedFormTextAtoms} from '@/src/features/document-translation/services/pdfParse';
+import {createDocumentExportWorkflow} from '@/src/features/document-translation/services/exportWorkflow';
+import {createDocumentTaskState} from '@/src/features/document-translation/ui/useDocumentTasks';
+
+const ocrMocks = vi.hoisted(() => ({
+    recognizeImage: vi.fn(),
+    inpaintTextRegions: vi.fn(),
+    observeImageSourceAppearances: vi.fn(),
+    drawTranslatedImageText: vi.fn(),
+    getImageSourceTextStyle: vi.fn(),
+    getImageTextBackgroundColor: vi.fn(),
+    harmonizeImageSiblingFontSizes: vi.fn(),
+    mightNeedRareImageFont: vi.fn(),
+    prepareRareImageFont: vi.fn(),
+    detectImageSingleLineAlignment: vi.fn(),
+}));
+
+vi.mock('@/src/features/image-translation/services/ocrRuntime', () => ({
+    recognizeImage: ocrMocks.recognizeImage,
+}));
+vi.mock('@/src/features/image-translation/services/inpainting', () => ({
+    inpaintTextRegions: ocrMocks.inpaintTextRegions,
+}));
+vi.mock('@/src/features/image-translation/services/sourceAppearance', () => ({
+    observeImageSourceAppearances: ocrMocks.observeImageSourceAppearances,
+}));
+vi.mock('@/src/features/image-translation/services/rendering', () => ({
+    drawTranslatedImageText: ocrMocks.drawTranslatedImageText,
+    getImageSourceTextStyle: ocrMocks.getImageSourceTextStyle,
+    getImageTextBackgroundColor: ocrMocks.getImageTextBackgroundColor,
+    harmonizeImageSiblingFontSizes: ocrMocks.harmonizeImageSiblingFontSizes,
+}));
+vi.mock('@/src/features/image-translation/services/imageTextFont', () => ({
+    IMAGE_TEXT_FONT: 'sans-serif',
+    mightNeedRareImageFont: ocrMocks.mightNeedRareImageFont,
+    prepareRareImageFont: ocrMocks.prepareRareImageFont,
+}));
+vi.mock('@/src/features/image-translation/services/sourceAlignment', () => ({
+    detectImageSingleLineAlignment: ocrMocks.detectImageSingleLineAlignment,
+}));
+
+import {
+    hasDiagramVisualBarrier,
+    renderTranslatedDocumentFigure,
+} from '@/src/features/image-translation/services/documentFigureRender';
+
+// Valid minimal 1x1 white PNG for PDF embedding tests.
+const MINIMAL_PNG = Uint8Array.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41,
+    0x54, 0x08, 0xd7, 0x63, 0xf8, 0xff, 0xff, 0x3f,
+    0x00, 0x05, 0xfe, 0x02, 0xfe, 0xdc, 0xcc, 0x59,
+    0xe7, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+function makePdfDocument(pages: NonNullable<Extract<ParsedDocument['binary'], {kind: 'pdf'}>['pages']>): ParsedDocument {
+    return {
+        fileName: 'attention.pdf',
+        format: 'pdf',
+        label: 'PDF',
+        parts: [],
+        segments: [{id: 0, source: 'Hello world'}],
+        binary: {
+            kind: 'pdf',
+            bytes: new Uint8Array([1, 2, 3]),
+            pages,
+        },
+    };
+}
+
+function makeSolidPixels(width: number, height: number, rgba: [number, number, number, number]): Uint8ClampedArray {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < data.length; i += 4) {
+        data[i] = rgba[0];
+        data[i + 1] = rgba[1];
+        data[i + 2] = rgba[2];
+        data[i + 3] = rgba[3];
+    }
+    return data;
+}
+
+function paintRect(
+    data: Uint8ClampedArray,
+    width: number,
+    rect: {x0: number; y0: number; x1: number; y1: number},
+    rgba: [number, number, number, number],
+): void {
+    for (let y = rect.y0; y < rect.y1; y += 1) {
+        for (let x = rect.x0; x < rect.x1; x += 1) {
+            const offset = (y * width + x) * 4;
+            data[offset] = rgba[0];
+            data[offset + 1] = rgba[1];
+            data[offset + 2] = rgba[2];
+            data[offset + 3] = rgba[3];
+        }
+    }
+}
+
+describe('pdfFigureImages core', () => {
+    it('builds stable keys and collects valid embedded raster figure targets across normal and rotated pages', () => {
+        expect(pdfFigureImageKey(4, 'figure-2')).toBe('4:figure-2');
+        expect(collectPdfFigureImageTargets(null)).toEqual([]);
+        expect(collectPdfFigureImageTargets({
+            fileName: 'note.txt',
+            format: 'txt',
+            label: 'TXT',
+            parts: [],
+            segments: [],
+        })).toEqual([]);
+
+        const doc = makePdfDocument([
+            {
+                pageNumber: 1,
+                width: 600,
+                height: 800,
+                scanned: true,
+                blocks: [],
+                segmentIndexes: [],
+                preservedRegions: [
+                    {id: 'figure-scan', kind: 'figure', x: 50, y: 50, width: 200, height: 200, hasRasterImage: true},
+                ],
+            },
+            {
+                pageNumber: 2,
+                width: 600,
+                height: 800,
+                blocks: [],
+                segmentIndexes: [],
+            },
+            {
+                pageNumber: 3,
+                width: 600,
+                height: 800,
+                blocks: [],
+                segmentIndexes: [],
+                preservedRegions: [
+                    {id: 'table-1', kind: 'table', x: 50, y: 50, width: 300, height: 200, hasRasterImage: true},
+                    {id: 'figure-vector', kind: 'figure', x: 50, y: 50, width: 300, height: 200},
+                    {id: 'figure-nan', kind: 'figure', x: Number.NaN, y: 50, width: 100, height: 100, hasRasterImage: true},
+                    {id: 'figure-tiny', kind: 'figure', x: 10, y: 10, width: 20, height: 18, hasRasterImage: true},
+                    {id: 'figure-bg', kind: 'figure', x: 0, y: 0, width: 590, height: 790, hasRasterImage: true},
+                    {
+                        id: 'figure-1',
+                        kind: 'figure',
+                        x: 100,
+                        y: 60,
+                        width: 240,
+                        height: 360,
+                        hasRasterImage: true,
+                        imageRect: {x: -5, y: 80, width: 230, height: 320},
+                    },
+                    {
+                        id: 'figure-2',
+                        kind: 'figure',
+                        x: 350,
+                        y: 100,
+                        width: 120,
+                        height: 180,
+                        hasRasterImage: true,
+                    },
+                ],
+            },
+            {
+                pageNumber: 4,
+                width: 800,
+                height: 600,
+                rotation: 90,
+                blocks: [],
+                segmentIndexes: [],
+                preservedRegions: [
+                    {id: 'figure-rot', kind: 'figure', x: 40, y: 50, width: 500, height: 200, hasRasterImage: true},
+                ],
+            },
+        ]);
+
+        const targets = collectPdfFigureImageTargets(doc);
+        expect(targets).toEqual([
+            {key: '3:figure-1', pageNumber: 3, regionId: 'figure-1', rect: {x: 0, y: 80, width: 225, height: 320}},
+            {key: '3:figure-2', pageNumber: 3, regionId: 'figure-2', rect: {x: 350, y: 100, width: 120, height: 180}},
+            {key: '4:figure-rot', pageNumber: 4, regionId: 'figure-rot', rect: {x: 40, y: 50, width: 500, height: 200}},
+        ]);
+    });
+
+    it('prioritizes targets from the active reading page forward and wraps earlier pages to the end', () => {
+        const single = [{key: '3:figure-1', pageNumber: 3, regionId: 'figure-1', rect: {x: 0, y: 0, width: 100, height: 100}}];
+        expect(prioritizePdfFigureTargets(single, 1)).toEqual(single);
+
+        const targets = [
+            {key: '1:f1', pageNumber: 1, regionId: 'f1', rect: {x: 0, y: 0, width: 100, height: 100}},
+            {key: '3:f1', pageNumber: 3, regionId: 'f1', rect: {x: 0, y: 0, width: 100, height: 100}},
+            {key: '4:f1', pageNumber: 4, regionId: 'f1', rect: {x: 0, y: 0, width: 100, height: 100}},
+            {key: '6:f1', pageNumber: 6, regionId: 'f1', rect: {x: 0, y: 0, width: 100, height: 100}},
+        ];
+        expect(prioritizePdfFigureTargets(targets, 4).map(item => item.key)).toEqual(['4:f1', '6:f1', '1:f1', '3:f1']);
+        expect(prioritizePdfFigureTargets(targets, Number.NaN).map(item => item.key)).toEqual(['1:f1', '3:f1', '4:f1', '6:f1']);
+    });
+
+    it('distinguishes diagram node labels from math variables, multipliers, numbers, and tokens', () => {
+        expect(isTranslatableDiagramImageText('   ')).toBe(false);
+        expect(isTranslatableDiagramImageText('缩放点积注意力')).toBe(true);
+        expect(isTranslatableDiagramImageText('12.5%')).toBe(false);
+        expect(isTranslatableDiagramImageText('N×')).toBe(false);
+        expect(isTranslatableDiagramImageText('Nx')).toBe(false);
+        expect(isTranslatableDiagramImageText('<EOS>')).toBe(false);
+        expect(isTranslatableDiagramImageText('https://arxiv.org/abs/1706.03762')).toBe(false);
+        expect(isTranslatableDiagramImageText('A1')).toBe(false);
+        expect(isTranslatableDiagramImageText('Q')).toBe(false);
+        expect(isTranslatableDiagramImageText('K')).toBe(false);
+        expect(isTranslatableDiagramImageText('V')).toBe(false);
+        expect(isTranslatableDiagramImageText('h')).toBe(false);
+        expect(isTranslatableDiagramImageText('(ms)')).toBe(false);
+        expect(isTranslatableDiagramImageText('---')).toBe(false);
+        expect(isTranslatableDiagramImageText('MatMul')).toBe(true);
+        expect(isTranslatableDiagramImageText('SoftMax')).toBe(true);
+        expect(isTranslatableDiagramImageText('Scale')).toBe(true);
+        expect(isTranslatableDiagramImageText('Linear')).toBe(true);
+        expect(isTranslatableDiagramImageText('Concat')).toBe(true);
+        expect(isTranslatableDiagramImageText('Mask (opt.)')).toBe(true);
+        expect(isTranslatableDiagramImageText('Add & Norm')).toBe(true);
+        expect(isTranslatableDiagramImageText('Feed Forward')).toBe(true);
+        expect(isTranslatableDiagramImageText('Q K V')).toBe(false);
+    });
+
+    it('groups multi-line diagram box labels while honoring visual barriers, alignment, CJK, hyphens, and geometry guards', () => {
+        const groups = groupDiagramOcrLines([
+            // Invalid lines filtered out
+            {text: '   ', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}},
+            {text: 'Bad', bbox: {x0: Number.NaN, y0: 0, x1: 10, y1: 10}},
+            {text: 'Zero', bbox: {x0: 10, y0: 10, x1: 10, y1: 20}},
+            // Centered multi-line box
+            {text: 'Scaled Dot-Product', bbox: {x0: 20, y0: 100, x1: 180, y1: 120}},
+            {text: 'VertInside', bbox: {x0: 90, y0: 122, x1: 110, y1: 142}, vertical: true},
+            {text: 'Attention', bbox: {x0: 60, y0: 124, x1: 140, y1: 144}},
+            // Blocked by barrier callback
+            {text: 'MatMul', bbox: {x0: 65, y0: 150, x1: 135, y1: 170}},
+            // Left-aligned multi-line with hyphenation
+            {text: 'Multi-', bbox: {x0: 220, y0: 100, x1: 270, y1: 120}},
+            {text: 'Head Attention', bbox: {x0: 221, y0: 124, x1: 350, y1: 144}},
+            // Overlapping negative gap (same row neighbor) & mismatched height & non-translatable & misaligned
+            {text: 'Side', bbox: {x0: 230, y0: 105, x1: 260, y1: 125}},
+            {text: 'Tall', bbox: {x0: 220, y0: 148, x1: 280, y1: 190}},
+            {text: 'Q', bbox: {x0: 220, y0: 150, x1: 240, y1: 170}},
+            {text: 'FarRight', bbox: {x0: 420, y0: 150, x1: 500, y1: 170}},
+            // CJK multi-line box
+            {text: '缩放点积', bbox: {x0: 20, y0: 260, x1: 120, y1: 280}},
+            {text: '注意力机制', bbox: {x0: 20, y0: 284, x1: 130, y1: 304}},
+            // Moderate gap (between 1.05*H and 2.2*H) followed by large gap (>2.2*H)
+            {text: 'MiddleGap', bbox: {x0: 20, y0: 332, x1: 120, y1: 352}},
+            {text: 'FarBelow', bbox: {x0: 20, y0: 410, x1: 120, y1: 430}},
+            // Vertical & rotated labels never merge
+            {text: 'AxisLabel', bbox: {x0: 5, y0: 20, x1: 25, y1: 90}, vertical: true, quarterTurn: -1},
+            {text: 'AxisSub', bbox: {x0: 30, y0: 20, x1: 50, y1: 90}, vertical: true},
+            // Same y0 tie-breaker sorting by x0
+            {text: 'LinearB', bbox: {x0: 300, y0: 500, x1: 360, y1: 520}},
+            {text: 'LinearA', bbox: {x0: 200, y0: 500, x1: 260, y1: 520}},
+        ], (upper, lower) => upper.text === 'Attention' && lower.text === 'MatMul');
+
+        const byText = new Map(groups.map(group => [group.text, group]));
+        expect(byText.get('Scaled Dot-Product Attention')).toMatchObject({
+            translatable: true,
+            textAlign: 'center',
+        });
+        expect(byText.get('MatMul')).toBeDefined();
+        expect(byText.get('Multi-Head Attention')).toMatchObject({
+            translatable: true,
+            textAlign: 'left',
+        });
+        expect(byText.get('缩放点积注意力机制')).toBeDefined();
+        expect(byText.get('AxisLabel')).toMatchObject({vertical: true, quarterTurn: -1});
+        expect(byText.get('Q')).toMatchObject({translatable: false});
+        expect(groups.findIndex(g => g.text === 'LinearA')).toBeLessThan(groups.findIndex(g => g.text === 'LinearB'));
+    });
+});
+
+describe('pdfFigureImageTranslate workflow', () => {
+    const baseDoc = makePdfDocument([
+        {
+            pageNumber: 3,
+            width: 600,
+            height: 800,
+            blocks: [],
+            segmentIndexes: [],
+            preservedRegions: [
+                {id: 'figure-1', kind: 'figure', x: 50, y: 50, width: 200, height: 300, hasRasterImage: true},
+            ],
+        },
+        {
+            pageNumber: 4,
+            width: 600,
+            height: 800,
+            blocks: [],
+            segmentIndexes: [],
+            preservedRegions: [
+                {id: 'figure-1', kind: 'figure', x: 50, y: 50, width: 100, height: 150, hasRasterImage: true},
+                {id: 'figure-2', kind: 'figure', x: 250, y: 50, width: 140, height: 180, hasRasterImage: true},
+            ],
+        },
+    ]);
+
+    it('translates pending figures in reading-page order, skips cached entries, and isolates per-figure failures', async () => {
+        const order: string[] = [];
+        const started: string[] = [];
+        const completed: string[] = [];
+        const errors: Array<{key: string; error: unknown}> = [];
+        const progressLog: Array<unknown> = [];
+
+        const workflow = createPdfFigureImageWorkflow({
+            cropFigure: async (input) => {
+                order.push(`${input.pageNumber}:${input.rect.x}`);
+                if (input.pageNumber === 4 && input.rect.x === 250) {
+                    throw new Error('crop failed');
+                }
+                return {image: 'data:image/png;base64,AAA', width: 200, height: 300};
+            },
+            recognizeAndRender: async (input) => ({
+                bytes: MINIMAL_PNG,
+                format: 'png',
+                width: input.width,
+                height: input.height,
+                lines: [{sourceText: 'Scale', translatedText: '缩放', bbox: {x0: 1, y0: 1, x1: 10, y1: 10}}],
+                ...(input.width === 200 && order[order.length - 1] === '3:50' ? {unchanged: true} : {}),
+            }),
+        });
+
+        const existing: Record<string, PdfTranslatedFigureImage> = {
+            '4:figure-1': {
+                key: '4:figure-1',
+                pageNumber: 4,
+                regionId: 'figure-1',
+                rect: {x: 50, y: 50, width: 100, height: 150},
+                bytes: MINIMAL_PNG,
+                format: 'png',
+                width: 100,
+                height: 150,
+                lines: [],
+            },
+        };
+
+        const results = await workflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 4,
+            existing,
+            translateTexts: async texts => texts,
+            isCurrent: () => true,
+            onProgress: value => progressLog.push(value),
+            onFigureStart: target => started.push(target.key),
+            onFigureComplete: figure => completed.push(figure.key),
+            onFigureError: (target, error) => errors.push({key: target.key, error}),
+        });
+
+        expect(started).toEqual(['4:figure-2', '3:figure-1']);
+        expect(errors).toHaveLength(1);
+        expect(errors[0].key).toBe('4:figure-2');
+        expect(completed).toEqual(['3:figure-1']);
+        expect(results).toHaveLength(1);
+        expect(results[0].unchanged).toBe(true);
+        expect(progressLog[progressLog.length - 1]).toBeNull();
+
+        // Returns [] immediately when all targets already exist
+        const fullExisting = {...existing, '4:figure-2': existing['4:figure-1'], '3:figure-1': existing['4:figure-1']};
+        expect(await workflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            existing: fullExisting,
+            translateTexts: async texts => texts,
+            isCurrent: () => true,
+        })).toEqual([]);
+    });
+
+    it('handles single-figure translation, error reporting, stale checks, external abort, cancel, and dispose', async () => {
+        const targets = collectPdfFigureImageTargets(baseDoc);
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>(resolve => {releaseFirst = resolve;});
+
+        const workflow = createPdfFigureImageWorkflow({
+            cropFigure: async () => ({image: 'data:image/png;base64,AAA', width: 100, height: 100}),
+            recognizeAndRender: async () => {
+                await firstGate;
+                return {bytes: MINIMAL_PNG, format: 'png', width: 100, height: 100, lines: []};
+            },
+        });
+
+        // Pre-aborted or stale calls return empty/null immediately
+        const aborted = new AbortController();
+        aborted.abort();
+        expect(await workflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            signal: aborted.signal,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        })).toEqual([]);
+        expect(await workflow.translateSingle(baseDoc, targets[0], {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            signal: aborted.signal,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        })).toBeNull();
+
+        // Cancel in-flight translateSingle prevents late commit
+        const singleComplete = vi.fn();
+        const singlePromise = workflow.translateSingle(baseDoc, targets[0], {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            translateTexts: async t => t,
+            isCurrent: () => true,
+            onFigureComplete: singleComplete,
+        });
+        workflow.cancel();
+        releaseFirst();
+        expect(await singlePromise).toBeNull();
+        expect(singleComplete).not.toHaveBeenCalled();
+
+        // Error on non-PDF or missing page via translateSingle
+        const onErr = vi.fn();
+        const textDoc: ParsedDocument = {fileName: 'a.txt', format: 'txt', label: 'TXT', parts: [], segments: []};
+        expect(await workflow.translateSingle(textDoc, targets[0], {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            translateTexts: async t => t,
+            isCurrent: () => true,
+            onFigureError: onErr,
+        })).toBeNull();
+        expect(onErr).toHaveBeenCalledTimes(1);
+
+        expect(await workflow.translateSingle(baseDoc, {...targets[0], pageNumber: 99}, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            translateTexts: async t => t,
+            isCurrent: () => true,
+            onFigureError: onErr,
+        })).toBeNull();
+        expect(onErr).toHaveBeenCalledTimes(2);
+
+        // Happy path translateSingle + external abort during translateAll + late isCurrent=false
+        let step = 0;
+        let currentFlag = true;
+        const fastWorkflow = createPdfFigureImageWorkflow({
+            cropFigure: async (input) => {
+                input.signal?.throwIfAborted();
+                return {image: 'data:image/png;base64,BBB', width: 120, height: 140};
+            },
+            recognizeAndRender: async (input) => {
+                step += 1;
+                if (step === 2) currentFlag = false;
+                if (step === 3) throw new Error('late boom');
+                return {bytes: MINIMAL_PNG, format: 'png', width: input.width, height: input.height, lines: []};
+            },
+        });
+        const ok = await fastWorkflow.translateSingle(baseDoc, targets[0], {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        });
+        expect(ok?.key).toBe('3:figure-1');
+
+        // Stale isCurrent flipped during translateSingle runOne
+        let singleCurrent = true;
+        const staleSingleWorkflow = createPdfFigureImageWorkflow({
+            cropFigure: async () => {singleCurrent = false; return {image: 'data:image/png;base64,STALE', width: 100, height: 100};},
+            recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 100, height: 100, lines: []}),
+        });
+        expect(await staleSingleWorkflow.translateSingle(baseDoc, targets[0], {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            translateTexts: async t => t,
+            isCurrent: () => singleCurrent,
+        })).toBeNull();
+
+        // Stale after runOne inside translateAll, and stale between iterations (top-of-loop break)
+        const partial = await fastWorkflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            translateTexts: async t => t,
+            isCurrent: () => currentFlag,
+        });
+        expect(partial).toEqual([]);
+
+        let iterCurrent = true;
+        const loopBreakWorkflow = createPdfFigureImageWorkflow({
+            cropFigure: async () => ({image: 'data:image/png;base64,LOOP', width: 100, height: 100}),
+            recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 100, height: 100, lines: []}),
+        });
+        const oneResult = await loopBreakWorkflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            translateTexts: async t => t,
+            isCurrent: () => iterCurrent,
+            onFigureComplete: () => {iterCurrent = false;},
+        });
+        expect(oneResult).toHaveLength(1);
+
+        // Concurrent second translateAll supersedes first (active !== controller in finally) + dispose mid-run
+        let releaseSuperseded!: () => void;
+        const supersededGate = new Promise<void>(resolve => {releaseSuperseded = resolve;});
+        let firstCall = true;
+        const supersedeWorkflow = createPdfFigureImageWorkflow({
+            cropFigure: async () => {
+                if (firstCall) {firstCall = false; await supersededGate;}
+                return {image: 'data:image/png;base64,SUP', width: 100, height: 100};
+            },
+            recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 100, height: 100, lines: []}),
+        });
+        const firstRun = supersedeWorkflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        });
+        const secondRun = supersedeWorkflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+            onFigureStart: () => {supersedeWorkflow.dispose();},
+        });
+        releaseSuperseded();
+        expect(await firstRun).toEqual([]);
+        expect(await secondRun).toEqual([]);
+
+        // External signal abort mid-loop (both normal return and thrown error)
+        const ext = new AbortController();
+        const abortWorkflow = createPdfFigureImageWorkflow({
+            cropFigure: async () => {
+                ext.abort();
+                return {image: 'data:image/png;base64,CCC', width: 100, height: 100};
+            },
+            recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 100, height: 100, lines: []}),
+        });
+        expect(await abortWorkflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            signal: ext.signal,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        })).toEqual([]);
+
+        // External signal abort on translateSingle when runOne throws
+        const ext2 = new AbortController();
+        const singleAbort = createPdfFigureImageWorkflow({
+            cropFigure: async () => {
+                ext2.abort();
+                throw new Error('aborted-during-crop');
+            },
+            recognizeAndRender: async () => ({bytes: MINIMAL_PNG, format: 'png', width: 100, height: 100, lines: []}),
+        });
+        const abortSingleErr = vi.fn();
+        expect(await singleAbort.translateSingle(baseDoc, targets[0], {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            signal: ext2.signal,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+            onFigureError: abortSingleErr,
+        })).toBeNull();
+        expect(abortSingleErr).not.toHaveBeenCalled();
+
+        // Dispose blocks future calls
+        fastWorkflow.dispose();
+        expect(await fastWorkflow.translateAll(baseDoc, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            currentPage: 1,
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        })).toEqual([]);
+        expect(await fastWorkflow.translateSingle(baseDoc, targets[0], {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            translateTexts: async t => t,
+            isCurrent: () => true,
+        })).toBeNull();
+    });
+});
+
+describe('documentFigureRender', () => {
+    const originalImage = globalThis.Image;
+    const originalDocument = globalThis.document;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        ocrMocks.mightNeedRareImageFont.mockReturnValue(false);
+        ocrMocks.prepareRareImageFont.mockResolvedValue(undefined);
+        ocrMocks.inpaintTextRegions.mockImplementation((pixels: Uint8ClampedArray) => new Uint8ClampedArray(pixels));
+        ocrMocks.observeImageSourceAppearances.mockReturnValue(new Map());
+        ocrMocks.getImageSourceTextStyle.mockReturnValue({fontSize: 16, inkBounds: undefined, orientation: 'horizontal'});
+        ocrMocks.getImageTextBackgroundColor.mockReturnValue('rgb(255,255,255)');
+        ocrMocks.harmonizeImageSiblingFontSizes.mockImplementation((items: Array<{effectiveFontSize: number}>) =>
+            items.map(item => item.effectiveFontSize));
+        ocrMocks.detectImageSingleLineAlignment.mockReturnValue('center');
+    });
+
+    afterEach(() => {
+        globalThis.Image = originalImage;
+        if (originalDocument === undefined) {
+            delete (globalThis as {document?: Document}).document;
+        } else {
+            globalThis.document = originalDocument;
+        }
+        vi.restoreAllMocks();
+    });
+
+    function installMockImageAndCanvas(options: {
+        width?: number;
+        height?: number;
+        pixels?: Uint8ClampedArray;
+        imageMode?: 'load' | 'error' | 'hang';
+        noContext?: boolean;
+        blobNull?: boolean;
+        onToBlob?: (cb: (blob: Blob | null) => void) => void;
+        measureWidth?: number;
+        naturalSize?: boolean;
+    } = {}) {
+        const width = options.width ?? 200;
+        const height = options.height ?? 160;
+        const pixels = options.pixels ?? makeSolidPixels(width, height, [235, 225, 248, 255]);
+
+        class MockImage {
+            naturalWidth = options.naturalSize === false ? 0 : width;
+            naturalHeight = options.naturalSize === false ? 0 : height;
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            private _src = '';
+            get src() {return this._src;}
+            set src(value: string) {
+                this._src = value;
+                if (!value) return;
+                if (options.imageMode === 'hang') return;
+                queueMicrotask(() => {
+                    if (options.imageMode === 'error') this.onerror?.();
+                    else this.onload?.();
+                });
+            }
+        }
+        globalThis.Image = MockImage as unknown as typeof Image;
+
+        const mockCtx = {
+            font: '',
+            drawImage: vi.fn(),
+            getImageData: vi.fn(() => ({data: new Uint8ClampedArray(pixels), width, height})),
+            putImageData: vi.fn(),
+            save: vi.fn(),
+            restore: vi.fn(),
+            measureText: vi.fn((_text: string) => ({width: options.measureWidth ?? 40})),
+        };
+        const createElement = vi.fn(() => ({
+            width: 0,
+            height: 0,
+            lang: '',
+            getContext: vi.fn(() => (options.noContext ? null : mockCtx)),
+            toBlob: vi.fn((cb: (blob: Blob | null) => void) => {
+                if (options.onToBlob) {options.onToBlob(cb); return;}
+                if (options.blobNull) {cb(null); return;}
+                cb(new Blob([MINIMAL_PNG], {type: 'image/png'}));
+            }),
+        }));
+        globalThis.document = {createElement} as unknown as Document;
+        return {mockCtx, createElement};
+    }
+
+    it('detects visual barriers from color jumps, dark borders, uniform interiors, and transparent/narrow edge cases', () => {
+        const w = 120;
+        const h = 100;
+        // 1. Color jump between purple top box and green bottom box
+        const colorJump = makeSolidPixels(w, h, [230, 215, 245, 255]);
+        paintRect(colorJump, w, {x0: 0, y0: 50, x1: w, y1: h}, [210, 240, 215, 255]);
+        expect(hasDiagramVisualBarrier(
+            colorJump,
+            w,
+            h,
+            {text: 'SoftMax', bbox: {x0: 20, y0: 15, x1: 90, y1: 35}},
+            {text: 'Mask', bbox: {x0: 20, y0: 60, x1: 90, y1: 80}},
+        )).toBe(true);
+
+        // 2. Same background color with dark box border line between rows
+        const withBorder = makeSolidPixels(w, h, [240, 240, 240, 255]);
+        paintRect(withBorder, w, {x0: 10, y0: 45, x1: 110, y1: 47}, [20, 20, 20, 255]);
+        expect(hasDiagramVisualBarrier(
+            withBorder,
+            w,
+            h,
+            {text: 'Top', bbox: {x0: 20, y0: 20, x1: 90, y1: 38}},
+            {text: 'Bottom', bbox: {x0: 20, y0: 52, x1: 90, y1: 70}},
+        )).toBe(true);
+
+        // 3. Same background with no border -> no barrier
+        const uniform = makeSolidPixels(w, h, [240, 240, 240, 255]);
+        expect(hasDiagramVisualBarrier(
+            uniform,
+            w,
+            h,
+            {text: 'Scaled Dot-Product', bbox: {x0: 20, y0: 20, x1: 90, y1: 38}},
+            {text: 'Attention', bbox: {x0: 20, y0: 44, x1: 90, y1: 62}},
+        )).toBe(false);
+
+        // 4. Narrow/overlapping gap & transparent fallback
+        const transparent = makeSolidPixels(w, h, [0, 0, 0, 0]);
+        expect(hasDiagramVisualBarrier(
+            transparent,
+            w,
+            h,
+            {text: 'A', bbox: {x0: 20, y0: 20, x1: 24, y1: 38}},
+            {text: 'B', bbox: {x0: 20, y0: 38, x1: 24, y1: 56}},
+        )).toBe(false);
+    });
+
+    it('renders translated diagram figures with box expansion, border guards, sibling harmonization, and rare fonts', async () => {
+        const w = 220;
+        const h = 160;
+        const pixels = makeSolidPixels(w, h, [230, 220, 245, 255]);
+        // Paint dark vertical box walls at x=36 and x=182 within maxExpand so expandDiagramDrawBox hits both borders
+        paintRect(pixels, w, {x0: 36, y0: 0, x1: 38, y1: h}, [20, 20, 20, 255]);
+        paintRect(pixels, w, {x0: 182, y0: 0, x1: 184, y1: h}, [20, 20, 20, 255]);
+        // Paint tight borders around SoftMax (60..150, 70..90) so expandSourceBoxForInpaint stops on all 4 sides
+        paintRect(pixels, w, {x0: 58, y0: 69, x1: 152, y1: 70}, [20, 20, 20, 255]);
+        paintRect(pixels, w, {x0: 58, y0: 91, x1: 152, y1: 92}, [20, 20, 20, 255]);
+        paintRect(pixels, w, {x0: 59, y0: 70, x1: 60, y1: 91}, [20, 20, 20, 255]);
+        paintRect(pixels, w, {x0: 151, y0: 70, x1: 152, y1: 91}, [20, 20, 20, 255]);
+
+        const {mockCtx} = installMockImageAndCanvas({width: w, height: h, pixels, measureWidth: 260, naturalSize: false});
+        mockCtx.measureText.mockImplementation((text: string) => ({width: text === '矩阵乘法运算' ? 260 : 30}));
+        ocrMocks.mightNeedRareImageFont.mockReturnValue(true);
+        ocrMocks.detectImageSingleLineAlignment.mockReturnValue(undefined);
+        ocrMocks.recognizeImage.mockResolvedValue([
+            {text: '', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}},
+            {text: 'guard', guardOnly: true, bbox: {x0: 0, y0: 0, x1: 10, y1: 10}},
+            {text: 'MatMul', bbox: {x0: 60, y0: 20, x1: 150, y1: 40}},
+            {text: 'SoftMax', bbox: {x0: 60, y0: 70, x1: 150, y1: 90}},
+            {text: 'KeepSame', bbox: {x0: 60, y0: 115, x1: 140, y1: 135}},
+            {text: 'Q', bbox: {x0: 42, y0: 20, x1: 52, y1: 40}},
+            {text: 'h', bbox: {x0: 158, y0: 20, x1: 168, y1: 40}},
+            {text: 'Vert', bbox: {x0: 188, y0: 105, x1: 208, y1: 150}, vertical: true},
+            {text: 'MissingTranslation', bbox: {x0: 60, y0: 138, x1: 140, y1: 155}},
+        ]);
+        ocrMocks.observeImageSourceAppearances.mockImplementation((_p, _w, _h, regions, getBounds) => {
+            const map = new Map();
+            regions.forEach((region: {text: string}, idx: number) => {
+                getBounds(region);
+                if (idx === 0) {
+                    map.set(region, {background: [230, 220, 245, 255], foreground: '#111111', outline: undefined});
+                }
+            });
+            return map;
+        });
+
+        const result = await renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: w,
+            height: h,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: (lines, barrier) => {
+                barrier(lines[0], lines[1]);
+                return [
+                    {text: 'MatMul', bbox: lines[0].bbox, sourceBoxes: [lines[0].bbox], translatable: true, fontSize: 16},
+                    {text: 'SoftMax', bbox: lines[1].bbox, sourceBoxes: [lines[1].bbox], translatable: true, textAlign: 'left', fontSize: 16},
+                    {text: 'KeepSame', bbox: lines[2].bbox, sourceBoxes: [lines[2].bbox], translatable: true, fontSize: 16},
+                    {text: 'Q', bbox: lines[3].bbox, sourceBoxes: [lines[3].bbox], translatable: false, fontSize: 16},
+                    {text: 'h', bbox: lines[4].bbox, sourceBoxes: [lines[4].bbox], translatable: false, fontSize: 16},
+                    {text: 'Vert', bbox: lines[5].bbox, sourceBoxes: [lines[5].bbox], translatable: true, vertical: true, quarterTurn: 1, fontSize: 16},
+                    {text: 'MissingTranslation', bbox: lines[6].bbox, sourceBoxes: [lines[6].bbox], translatable: true, fontSize: 16},
+                ];
+            },
+            // Intentionally return fewer translations than inputs to cover `translatedTexts[pos] ?? ''`
+            translateTexts: async () => ['矩阵乘法运算', '归一化指数', 'KeepSame', '纵轴'],
+        });
+
+        expect(result.unchanged).toBeUndefined();
+        expect(result.bytes.byteLength).toBeGreaterThan(0);
+        expect(ocrMocks.prepareRareImageFont).toHaveBeenCalledTimes(1);
+        expect(ocrMocks.harmonizeImageSiblingFontSizes).toHaveBeenCalledTimes(1);
+        expect(ocrMocks.detectImageSingleLineAlignment).toHaveBeenCalledTimes(1);
+        expect(ocrMocks.drawTranslatedImageText).toHaveBeenCalledTimes(3);
+        expect(result.lines.filter(line => !line.skipped).map(line => line.translatedText)).toEqual([
+            '矩阵乘法运算',
+            '归一化指数',
+            '纵轴',
+        ]);
+    });
+
+    it('handles unchanged short-circuits, abort errors, image decode failure, missing context, and PNG encode failure', async () => {
+        // Pre-aborted signal
+        const preAborted = new AbortController();
+        preAborted.abort(new Error('stopped'));
+        await expect(renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: '',
+            groupLines: () => [],
+            translateTexts: async t => t,
+            signal: preAborted.signal,
+        })).rejects.toThrow('stopped');
+
+        // Image load error
+        installMockImageAndCanvas({imageMode: 'error'});
+        await expect(renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,BAD',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [],
+            translateTexts: async t => t,
+        })).rejects.toThrow('无法解码 PDF 插图图像');
+
+        // Abort while image is loading
+        installMockImageAndCanvas({imageMode: 'hang'});
+        const loadAbort = new AbortController();
+        const loadingPromise = renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,HANG',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [],
+            translateTexts: async t => t,
+            signal: loadAbort.signal,
+        });
+        loadAbort.abort(new Error('cancel-load'));
+        await expect(loadingPromise).rejects.toThrow('cancel-load');
+
+        // Missing 2D context
+        installMockImageAndCanvas({noContext: true});
+        await expect(renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [],
+            translateTexts: async t => t,
+        })).rejects.toThrow('浏览器 Canvas 初始化失败');
+
+        // Empty OCR lines -> unchanged
+        installMockImageAndCanvas();
+        ocrMocks.recognizeImage.mockResolvedValue([]);
+        const emptyRes = await renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [],
+            translateTexts: async t => t,
+        });
+        expect(emptyRes.unchanged).toBe(true);
+
+        // No translatable lines -> unchanged
+        ocrMocks.recognizeImage.mockResolvedValue([{text: 'Q', bbox: {x0: 10, y0: 10, x1: 20, y1: 20}}]);
+        const nonTransRes = await renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [{text: 'Q', bbox: {x0: 10, y0: 10, x1: 20, y1: 20}, sourceBoxes: [{x0: 10, y0: 10, x1: 20, y1: 20}], translatable: false, fontSize: 12}],
+            translateTexts: async t => t,
+        });
+        expect(nonTransRes.unchanged).toBe(true);
+        expect(nonTransRes.lines[0].skipped).toBe(true);
+
+        // All translations identical to source -> unchanged
+        ocrMocks.recognizeImage.mockResolvedValue([{text: 'MatMul', bbox: {x0: 10, y0: 10, x1: 60, y1: 30}}]);
+        const sameRes = await renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [{text: 'MatMul', bbox: {x0: 10, y0: 10, x1: 60, y1: 30}, sourceBoxes: [{x0: 10, y0: 10, x1: 60, y1: 30}], translatable: true, fontSize: 14}],
+            translateTexts: async () => [''],
+        });
+        expect(sameRes.unchanged).toBe(true);
+
+        // toBlob returns null -> rejects
+        installMockImageAndCanvas({blobNull: true});
+        ocrMocks.recognizeImage.mockResolvedValue([{text: 'Scale', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}}]);
+        await expect(renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [{text: 'Scale', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}, sourceBoxes: [{x0: 20, y0: 20, x1: 70, y1: 40}], translatable: true, fontSize: 14}],
+            translateTexts: async () => ['缩放'],
+        })).rejects.toThrow('无法编码翻译后的插图图像');
+
+        // Abort right inside toBlob callback
+        const blobAbort = new AbortController();
+        installMockImageAndCanvas({
+            onToBlob: (cb) => {
+                blobAbort.abort(new Error('blob-abort'));
+                cb(new Blob([MINIMAL_PNG], {type: 'image/png'}));
+            },
+        });
+        await expect(renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [{text: 'Scale', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}, sourceBoxes: [{x0: 20, y0: 20, x1: 70, y1: 40}], translatable: true, fontSize: 14}],
+            translateTexts: async () => ['缩放'],
+            signal: blobAbort.signal,
+        })).rejects.toThrow('blob-abort');
+    });
+});
+
+describe('pdfFigureTranslation i18n bundle & PDF export integration', () => {
+    it('exports complete, aligned translations across all 8 UI locales', () => {
+        const baseKeys = Object.keys(pdfFigureTranslationChineseMessages).sort();
+        expect(baseKeys.length).toBeGreaterThan(15);
+        for (const [locale, messages] of Object.entries(pdfFigureTranslationMessages)) {
+            expect(Object.keys(messages).sort(), `locale ${locale}`).toEqual(baseKeys);
+            for (const [key, value] of Object.entries(messages)) {
+                expect(value.trim().length, `${locale}:${key}`).toBeGreaterThan(0);
+            }
+        }
+    });
+
+    it('embeds translated figure PNGs and searchable text into exported layout and readable PDFs', async () => {
+        const pdf = await PDFDocument.create();
+        const sourcePage = pdf.addPage([600, 800]);
+        sourcePage.drawText('Figure 2: Attention mechanism.', {x: 72, y: 420, size: 12});
+        const sourceBytes = await pdf.save();
+
+        const doc: ParsedDocument = {
+            fileName: 'diagram.pdf',
+            format: 'pdf',
+            label: 'PDF',
+            parts: [],
+            segments: [{id: 0, source: 'Figure 2: Attention mechanism.'}],
+            binary: {
+                kind: 'pdf',
+                bytes: sourceBytes,
+                pages: [{
+                    pageNumber: 1,
+                    width: 600,
+                    height: 800,
+                    blocks: [{
+                        x: 72,
+                        y: 360,
+                        width: 300,
+                        height: 20,
+                        fontSize: 12,
+                        lineHeight: 15,
+                        lineCount: 1,
+                        fontFamily: 'sans',
+                        fontWeight: 400,
+                        textAlign: 'left',
+                        segmentIndex: 0,
+                        kind: 'text',
+                    }],
+                    segmentIndexes: [0],
+                    preservedRegions: [{
+                        id: 'figure-1',
+                        kind: 'figure',
+                        x: 150,
+                        y: 80,
+                        width: 240,
+                        height: 220,
+                        hasRasterImage: true,
+                        imageRect: {x: 160, y: 100, width: 220, height: 190},
+                    }],
+                }],
+            },
+        };
+
+        const figureImages: Record<string, PdfTranslatedFigureImage> = {
+            '1:figure-1': {
+                key: '1:figure-1',
+                pageNumber: 1,
+                regionId: 'figure-1',
+                rect: {x: 160, y: 100, width: 220, height: 190},
+                bytes: MINIMAL_PNG,
+                format: 'png',
+                width: 220,
+                height: 190,
+                lines: [
+                    {sourceText: 'MatMul', translatedText: 'MatMul', bbox: {x0: 10, y0: 10, x1: 80, y1: 30}, skipped: true},
+                    {sourceText: 'Scale', translatedText: 'ScaleOut', bbox: {x0: 10, y0: 40, x1: 80, y1: 60}},
+                ],
+            },
+            '1:figure-unchanged': {
+                key: '1:figure-unchanged',
+                pageNumber: 1,
+                regionId: 'figure-unchanged',
+                rect: {x: 10, y: 10, width: 50, height: 50},
+                bytes: MINIMAL_PNG,
+                format: 'png',
+                width: 50,
+                height: 50,
+                lines: [],
+                unchanged: true,
+            },
+        };
+
+        const fontBytes = new Uint8Array(
+            readFileSync(resolve(process.cwd(), 'assets/pdf-fonts/FluentReadNotoSansSC-Regular.woff2')),
+        );
+        const vectorFontLoader = async () => fontBytes;
+
+        // 1. Vector layout mode export with figure-only translation (segment untranslated still triggers pageChanged!)
+        const layoutOnlyFigure = await renderPdf(doc, [''], 'translated', {
+            pdfPresentation: 'layout',
+            pdfVectorLayout: true,
+            pdfFontLoader: vectorFontLoader,
+            pdfFigureImages: figureImages,
+        });
+        expect(layoutOnlyFigure.byteLength).toBeGreaterThan(sourceBytes.byteLength);
+        const parsedLayout = await PDFDocument.load(layoutOnlyFigure);
+        expect(parsedLayout.getPageCount()).toBe(1);
+
+        // 2. Bilingual vector layout mode export with Chinese translation + translated figure
+        const bilingualLayout = await renderPdf(doc, ['图 2：注意力机制。'], 'bilingual', {
+            pdfPresentation: 'layout',
+            pdfVectorLayout: true,
+            pdfFontLoader: vectorFontLoader,
+            pdfFigureImages: figureImages,
+        });
+        const parsedBilingual = await PDFDocument.load(bilingualLayout);
+        expect(parsedBilingual.getPageCount()).toBe(1);
+
+        // 3. Vector readable / reflow mode export with translated figure
+        const readableExport = await renderPdf(doc, ['图 2：注意力机制。'], 'translated', {
+            pdfPresentation: 'readable',
+            pdfVectorLayout: true,
+            pdfFontLoader: vectorFontLoader,
+            pdfReadingRenderer: async function* () {},
+            pdfFigureImages: figureImages,
+        });
+        const parsedReadable = await PDFDocument.load(readableExport);
+        expect(parsedReadable.getPageCount()).toBeGreaterThanOrEqual(1);
+
+        // 4. Raster fallback receives pdfFigureImages and writes figure search text
+        const rasterCalls: Array<Record<string, unknown>> = [];
+        const rasterExport = await renderPdf(doc, ['图 2：注意力机制。'], 'translated', {
+            pdfPresentation: 'layout',
+            pdfFigureImages: figureImages,
+            pdfPageRasterizer: async (input) => {
+                rasterCalls.push(input as unknown as Record<string, unknown>);
+                return {data: MINIMAL_PNG, format: 'png', textItems: []};
+            },
+        });
+        expect(rasterCalls).toHaveLength(1);
+        expect(rasterCalls[0].pdfFigureImages).toEqual(figureImages);
+        expect(rasterExport.byteLength).toBeGreaterThan(sourceBytes.byteLength);
+
+        // 5. Multiple figures on same page + JPEG (explicit & magic-byte with non-zero byteOffset) + zero-size & unchanged figures + tight single-line table cell
+        const minimalJpeg = Uint8Array.from(
+            Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64'),
+        );
+        const paddedBuf = new ArrayBuffer(minimalJpeg.byteLength + 8);
+        new Uint8Array(paddedBuf, 4, minimalJpeg.byteLength).set(minimalJpeg);
+        const offsetJpegView = new Uint8Array(paddedBuf, 4, minimalJpeg.byteLength);
+
+        const pdfBinary = doc.binary as Extract<NonNullable<ParsedDocument['binary']>, {kind: 'pdf'}>;
+        const tightCellDoc: ParsedDocument = {
+            ...doc,
+            segments: [
+                {id: 0, source: 'Figure 2: Attention mechanism.'},
+                {id: 1, source: 'Tight cell'},
+            ],
+            binary: {
+                ...pdfBinary,
+                pages: [{
+                    ...pdfBinary.pages[0],
+                    segmentIndexes: [0, 1],
+                    blocks: [
+                        ...pdfBinary.pages[0].blocks,
+                        {
+                            segmentIndex: 1,
+                            kind: 'table',
+                            x: 40,
+                            y: 350,
+                            width: 120,
+                            height: 11,
+                            fontSize: 10,
+                            lineHeight: 11,
+                            lineCount: 1,
+                            fontFamily: 'sans',
+                            fontWeight: 400,
+                            textAlign: 'center',
+                            cellBounds: {x: 40, y: 349, width: 120, height: 12},
+                        },
+                    ],
+                }],
+            },
+        };
+        const multiFigures: Record<string, PdfTranslatedFigureImage> = {
+            '1:figure-1': {
+                key: '1:figure-1',
+                pageNumber: 1,
+                regionId: 'figure-1',
+                rect: {x: 160, y: 100, width: 220, height: 190},
+                bytes: offsetJpegView,
+                format: 'jpeg',
+                width: 220,
+                height: 190,
+                lines: [{sourceText: 'Scale', translatedText: '缩放', bbox: {x0: 10, y0: 10, x1: 80, y1: 30}}],
+            },
+            '1:figure-2': {
+                key: '1:figure-2',
+                pageNumber: 1,
+                regionId: 'figure-2',
+                rect: {x: 400, y: 400, width: 140, height: 100},
+                bytes: minimalJpeg,
+                format: 'png',
+                width: 140,
+                height: 100,
+                lines: [{sourceText: 'Concat', translatedText: '拼接', bbox: {x0: 5, y0: 5, x1: 60, y1: 25}}],
+            },
+            '1:fig-zero': {
+                key: '1:fig-zero',
+                pageNumber: 1,
+                regionId: 'fig-zero',
+                rect: {x: 40, y: 260, width: 80, height: 40},
+                bytes: MINIMAL_PNG,
+                format: 'png',
+                width: 0,
+                height: 0,
+                lines: [{sourceText: 'Zero', translatedText: '零', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}],
+            },
+            '1:fig-unchanged': {
+                key: '1:fig-unchanged',
+                pageNumber: 1,
+                regionId: 'fig-unchanged',
+                rect: {x: 40, y: 260, width: 80, height: 40},
+                bytes: MINIMAL_PNG,
+                format: 'png',
+                width: 80,
+                height: 40,
+                unchanged: true,
+                lines: [],
+            },
+        };
+        const multiVectorLayout = await renderPdf(tightCellDoc, ['图 2：注意力机制。', '紧凑单行'], 'translated', {
+            pdfPresentation: 'layout',
+            pdfVectorLayout: true,
+            pdfFontLoader: vectorFontLoader,
+            pdfFigureImages: multiFigures,
+        });
+        expect((await PDFDocument.load(multiVectorLayout)).getPageCount()).toBe(1);
+
+        // Vector readable export with both overlapping (fig-1) and non-overlapping (fig-2) figures
+        const multiReadable = await renderPdf(tightCellDoc, ['图 2：注意力机制。', '紧凑单行'], 'translated', {
+            pdfPresentation: 'readable',
+            pdfVectorLayout: true,
+            pdfFontLoader: vectorFontLoader,
+            pdfReadingRenderer: async function* () {},
+            pdfFigureImages: multiFigures,
+        });
+        expect((await PDFDocument.load(multiReadable)).getPageCount()).toBeGreaterThanOrEqual(1);
+    });
+
+    it('covers PDF layout geometry, table projection, clipped form text filtering, and export workflow figure snapshots', async () => {
+        // 1. joinPdfSourceLines empty & missing-runs line
+        expect(joinPdfSourceLines([])).toBe('');
+        expect(joinPdfSourceLines([{text: 'Standalone', x: 0, y: 0, width: 60, height: 10, baseline: 10, fontSize: 10, fontFamily: 'sans-serif'} as never])).toBe('Standalone');
+
+        // 2. extractClippedFormTextPositions: degenerate clip bbox, malformed matrices, 6-arg setTextMatrix, non-unicode glyph
+        const ops = {
+            save: 1,
+            restore: 2,
+            transform: 3,
+            paintFormXObjectBegin: 4,
+            paintFormXObjectEnd: 5,
+            beginText: 6,
+            setTextMatrix: 7,
+            setLeading: 8,
+            moveText: 9,
+            setLeadingMoveText: 10,
+            nextLine: 11,
+            showText: 12,
+            showSpacedText: 13,
+        };
+        const clipped = extractClippedFormTextPositions({
+            fnArray: [
+                ops.paintFormXObjectBegin,
+                ops.paintFormXObjectEnd,
+                ops.paintFormXObjectBegin,
+                ops.paintFormXObjectEnd,
+                ops.paintFormXObjectBegin,
+                ops.transform,
+                ops.transform,
+                ops.beginText,
+                ops.setTextMatrix,
+                ops.setTextMatrix,
+                ops.showText,
+                ops.paintFormXObjectEnd,
+            ],
+            argsArray: [
+                // Degenerate zero-width vertical clip (bounds[2] === bounds[0] && bounds[3] !== bounds[1])
+                [[1, 0, 0, 1, 0, 0], [10, 0, 10, 50]],
+                [],
+                // Zero-area point clip (both equal -> invalid)
+                [[1, 0, 0, 1, 0, 0], [10, 20, 10, 20]],
+                [],
+                // Valid clip box [0, 0, 100, 100]
+                [new Float32Array([1, 0, 0, 1, 0, 0]), new Float32Array([0, 0, 100, 100])],
+                // Malformed transform (too short -> tm undefined)
+                [1, 2],
+                // Nested typed-array transform
+                [new Float32Array([1, 0, 0, 1, 0, 0])],
+                [],
+                // Malformed setTextMatrix (too short -> tm undefined)
+                [1, 2],
+                // Flat 6-number setTextMatrix placing text outside clip (y=250 in PDF -> -150 in viewport)
+                [1, 0, 0, 1, 20, 250],
+                // Non-unicode glyphs + valid unicode glyph
+                [[null, {unicode: 42}, {unicode: 'Ghost'}]],
+                [],
+            ],
+        }, ops, {width: 600, height: 800, transform: [1, 0, 0, -1, 0, 800]});
+        expect(clipped).toHaveLength(1);
+        expect(clipped[0].text).toBe('Ghost');
+
+        // 3. filterClippedFormTextAtoms: empty, whitespace atom, match + duplicate reuse guard, non-match text/x/y
+        const makeAtom = (text: string, x: number, baseline: number): PdfLayoutAtom => ({
+            text, x, y: baseline - 10, width: 40, height: 10, baseline, fontSize: 10, fontFamily: 'sans-serif',
+        });
+        const sampleAtoms = [
+            makeAtom('   ', 20, 550),
+            makeAtom('Ghost', 20, 550),
+            makeAtom('Ghost', 20, 550),
+            makeAtom('Other', 20, 550),
+            makeAtom('Ghost', 90, 550),
+            makeAtom('Ghost', 20, 400),
+        ];
+        expect(filterClippedFormTextAtoms(sampleAtoms, [])).toBe(sampleAtoms);
+        const filtered = filterClippedFormTextAtoms(sampleAtoms, [{text: 'Ghost', x: 20, y: 550}]);
+        expect(filtered).toHaveLength(5);
+
+        // 4. inferBooktabsColumnDividers: isolated short vertical rule skip (L174) + denseRows & multiColumnRows fallbacks (L235)
+        const tableRegion = {x: 40, y: 100, width: 420, height: 120};
+        const shortVerticalEdges = [
+            {kind: 'path' as const, x: 40, y: 100, width: 420, height: 1},
+            {kind: 'path' as const, x: 40, y: 220, width: 420, height: 1},
+            {kind: 'path' as const, x: 200, y: 110, width: 1, height: 20},
+        ];
+        const tableAtomsBase = [
+            makeAtom('ColA', 50, 120), makeAtom('ColB', 160, 120), makeAtom('ColC', 280, 120), makeAtom('ColD', 390, 120),
+            makeAtom('R1A', 50, 145), makeAtom('R1B', 160, 145), makeAtom('R1C', 280, 145),
+            makeAtom('R2A', 50, 170), makeAtom('R2B', 160, 170), makeAtom('R2C', 280, 170),
+        ];
+        expect(inferBooktabsColumnDividers([tableRegion], tableAtomsBase, shortVerticalEdges)).toEqual([]);
+
+        const booktabsOnlyEdges = shortVerticalEdges.slice(0, 2);
+        // denseRows fallback (1 row with 4 spans -> fullRows.length=1, 2 rows with 3 spans -> denseRows.length=3)
+        expect(inferBooktabsColumnDividers([tableRegion], tableAtomsBase, booktabsOnlyEdges).length).toBeGreaterThan(0);
+        // multiColumnRows fallback (1 row with 3 spans -> fullRows.length=1, denseRows.length=1; 2 rows with 2 spans -> multiColumnRows.length=3)
+        const sparseAtoms = [
+            makeAtom('ColA', 50, 120), makeAtom('ColB', 200, 120), makeAtom('ColC', 360, 120),
+            makeAtom('R1A', 50, 145), makeAtom('R1B', 360, 145),
+            makeAtom('R2A', 50, 170), makeAtom('R2B', 360, 170),
+        ];
+        expect(inferBooktabsColumnDividers([tableRegion], sparseAtoms, booktabsOnlyEdges).length).toBeGreaterThan(0);
+
+        // 5. pdfLayoutAnalysis isPreservedTableCell single-token multi-run non-single-letter head (L843 false branch)
+        const tableAnalysis = analyzePdfPageLayout({
+            width: 600,
+            height: 800,
+            atoms: [
+                // Multi-run single token cell ("Model" + subscript "1") inside a table -> head is 5 letters (not single letter), translatable
+                {text: 'Model', x: 60, y: 120, width: 32, height: 10, baseline: 130, fontSize: 10, fontFamily: 'sans-serif'},
+                {text: '1', x: 92, y: 124, width: 6, height: 7, baseline: 132, fontSize: 7, fontFamily: 'sans-serif'},
+                {text: 'Score', x: 240, y: 120, width: 36, height: 10, baseline: 130, fontSize: 10, fontFamily: 'sans-serif'},
+                {text: 'Baseline', x: 60, y: 145, width: 42, height: 10, baseline: 155, fontSize: 10, fontFamily: 'sans-serif'},
+                {text: '27.3', x: 240, y: 145, width: 24, height: 10, baseline: 155, fontSize: 10, fontFamily: 'sans-serif'},
+            ],
+            graphics: [
+                {kind: 'path', x: 40, y: 112, width: 280, height: 1},
+                {kind: 'path', x: 40, y: 136, width: 280, height: 1},
+                {kind: 'path', x: 40, y: 164, width: 280, height: 1},
+                {kind: 'path', x: 40, y: 112, width: 1, height: 52},
+                {kind: 'path', x: 180, y: 112, width: 1, height: 52},
+                {kind: 'path', x: 320, y: 112, width: 1, height: 52},
+            ],
+        });
+        expect(tableAnalysis.blocks.some(block => block.source.includes('Model'))).toBe(true);
+
+        // 6. exportWorkflow single & batch with pdfFigureImages, Uint8Array payload, and post-cancel onPdfProgress
+        const progressEvents: unknown[] = [];
+        let cancelHook: (() => void) | undefined;
+        const sampleTask = {
+            ...createDocumentTaskState(),
+            id: 1,
+            name: 'paper.pdf',
+            document: makePdfDocument([{pageNumber: 1, width: 600, height: 800, blocks: [], segmentIndexes: []}]),
+            translations: [],
+            revision: 1,
+            pdfFigureImages: {
+                '1:fig-1': {
+                    key: '1:fig-1',
+                    pageNumber: 1,
+                    regionId: 'fig-1',
+                    rect: {x: 10, y: 10, width: 100, height: 80},
+                    bytes: MINIMAL_PNG,
+                    format: 'png' as const,
+                    width: 100,
+                    height: 80,
+                    lines: [],
+                },
+            },
+        };
+        const receivedFigureMaps: unknown[] = [];
+        const workflow = createDocumentExportWorkflow({
+            createDownload: async (_doc, _translations, _mode, options) => {
+                receivedFigureMaps.push(options?.pdfFigureImages);
+                options?.onPdfProgress?.({phase: 'rendering', completedPages: 1, totalPages: 2});
+                if (cancelHook) {
+                    cancelHook();
+                    options?.onPdfProgress?.({phase: 'rendering', completedPages: 2, totalPages: 2});
+                }
+                return {data: new Uint8Array([1, 2, 3]), mimeType: 'application/pdf', fileName: 'paper.translated.pdf'};
+            },
+            createArchive: async () => ({file: vi.fn()} as never),
+            generateArchive: async () => new Uint8Array([9, 8, 7]),
+            createUrl: () => 'blob:test',
+            revokeUrl: vi.fn(),
+            triggerDownload: vi.fn(),
+            isActiveTask: () => true,
+            containsTask: () => true,
+            onState: vi.fn(),
+            onStart: vi.fn(),
+            onProgress: event => progressEvents.push(event),
+            onComplete: vi.fn(),
+            onError: vi.fn(),
+            onNoticeExpired: vi.fn(),
+        });
+        await workflow.single(sampleTask, 'translated', 'layout');
+        cancelHook = () => workflow.cancel();
+        await workflow.single(sampleTask, 'translated', 'layout');
+        cancelHook = undefined;
+        await workflow.batch([sampleTask], 'translated');
+        cancelHook = () => workflow.cancel();
+        await workflow.batch([sampleTask], 'translated');
+        workflow.dispose();
+        expect(receivedFigureMaps).toHaveLength(4);
+        expect(receivedFigureMaps[0]).toEqual(sampleTask.pdfFigureImages);
+        expect(progressEvents.length).toBeGreaterThanOrEqual(4);
+    });
+});

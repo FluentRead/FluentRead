@@ -22,6 +22,7 @@ import {
     type PDFPage,
 } from 'pdf-lib';
 import type {PdfDocumentPage} from '@/src/features/document-translation/core/document';
+import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 import {fitPdfBlockText, pdfOverlayBlocks} from '../core/pdfBlockFit';
 import type {PdfMat6, PdfRgbColor, PdfStripRect} from '../core/pdfContentStrip';
 import type {PdfReadingPlan} from '../core/pdfReadingPlan';
@@ -104,8 +105,23 @@ export interface VectorLayoutPageRequest {
     originalSource?: EmbeddedSourceForm;
     prepareFont: () => Promise<PdfReadingEmbeddedFont>;
     colorSampler?: PdfBlockColorSampler;
+    /** 当前页已翻译且可嵌入的光栅插图列表（未旋转内容坐标系）。 */
+    figureImages: readonly PdfTranslatedFigureImage[];
     signal?: AbortSignal;
     yieldIfNeeded: () => Promise<void>;
+}
+
+async function embedFigurePdfImage(outputPdf: PDFDocument, figure: PdfTranslatedFigureImage, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const isJpeg = figure.format === 'jpeg' || (figure.bytes[0] === 0xff && figure.bytes[1] === 0xd8);
+    const bytes = isJpeg && (figure.bytes.byteOffset || figure.bytes.byteLength !== figure.bytes.buffer.byteLength)
+        ? figure.bytes.slice()
+        : figure.bytes;
+    const embedded = await (isJpeg ? outputPdf.embedJpg(bytes) : outputPdf.embedPng(bytes));
+    signal?.throwIfAborted();
+    await embedded.embed();
+    signal?.throwIfAborted();
+    return embedded;
 }
 
 export interface VectorLayoutPageResult {
@@ -116,13 +132,16 @@ export interface VectorLayoutPageResult {
 export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest): Promise<VectorLayoutPageResult> {
     const {
         outputPdf, pageData, sourceBytes, visibleTranslations, mode, offsetX, gap,
-        sourceEmbedder, originalSource, prepareFont, colorSampler, signal, yieldIfNeeded,
+        sourceEmbedder, originalSource, prepareFont, colorSampler, figureImages, signal, yieldIfNeeded,
     } = request;
     signal?.throwIfAborted();
     const rotation = pageData.rotation ?? 0;
     const quarterTurn = rotation === 90 || rotation === 270;
     const contentWidth = quarterTurn ? pageData.height : pageData.width;
     const contentHeight = quarterTurn ? pageData.width : pageData.height;
+    const activeFigures = figureImages.filter(fig => !fig.unchanged && fig.bytes.length > 0
+        && [fig.rect.x, fig.rect.y, fig.rect.width, fig.rect.height].every(Number.isFinite)
+        && fig.rect.width > 0 && fig.rect.height > 0);
 
     const overlays = pdfOverlayBlocks({...pageData, segmentIndexes: pageData.blocks.map(block => block.segmentIndex)})
         .flatMap(entry => {
@@ -137,10 +156,29 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         });
 
     if (!overlays.length) {
+        const embeddedFigures = [];
+        for (const fig of activeFigures) {
+            embeddedFigures.push({fig, image: await embedFigurePdfImage(outputPdf, fig, signal)});
+        }
         const page = outputPdf.addPage([offsetX ? pageData.width * 2 + gap : pageData.width, pageData.height]);
         if (originalSource) {
             if (mode === 'bilingual') drawFormXObject(page, originalSource.ref, originalSource.box, pageData, 0);
             drawFormXObject(page, originalSource.ref, originalSource.box, pageData, offsetX);
+        }
+        if (embeddedFigures.length) {
+            page.pushOperators(
+                pushGraphicsState(),
+                concatTransformationMatrix(...rotationContentMatrix(rotation, pageData.width, pageData.height, offsetX)),
+            );
+            for (const {fig, image} of embeddedFigures) {
+                page.drawImage(image, {
+                    x: fig.rect.x,
+                    y: contentHeight - fig.rect.y - fig.rect.height,
+                    width: fig.rect.width,
+                    height: fig.rect.height,
+                });
+            }
+            page.pushOperators(popGraphicsState());
         }
         return {ok: true, page};
     }
@@ -243,6 +281,11 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         await yieldIfNeeded();
     }
 
+    const embeddedFigures = [];
+    for (const fig of activeFigures) {
+        embeddedFigures.push({fig, image: await embedFigurePdfImage(outputPdf, fig, signal)});
+    }
+
     const page = outputPdf.addPage([offsetX ? pageData.width * 2 + gap : pageData.width, pageData.height]);
     if (originalSource && mode === 'bilingual') {
         drawFormXObject(page, originalSource.ref, originalSource.box, pageData, 0);
@@ -253,6 +296,16 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         pushGraphicsState(),
         concatTransformationMatrix(...rotationContentMatrix(rotation, pageData.width, pageData.height, offsetX)),
     );
+
+    // 将已翻译的嵌入光栅插图绘制在原图精确位置，随后再绘制矢量文字层以保持图外副标题与正文清晰位于上层。
+    for (const {fig, image} of embeddedFigures) {
+        page.drawImage(image, {
+            x: fig.rect.x,
+            y: contentHeight - fig.rect.y - fig.rect.height,
+            width: fig.rect.width,
+            height: fig.rect.height,
+        });
+    }
 
     // 仅对内容流中未剔除矢量文字的块（如扫描图或轮廓化文字）绘制背景遮罩，数字原页底色与渐变保持完整。
     for (const {overlayIndex, item} of measuredLayouts) {
@@ -298,12 +351,18 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
             continue;
         }
 
-        // 底部留出少量降部呼吸边距，防止末行汉字下沿或拉丁降部被裁切盒切掉半截。
-        const bottomPad = Math.min(1.8, fontSize * 0.22);
-        const clipHeight = Math.min(contentHeight - item.y, item.height + bottomPad);
+        // 底部留出少量降部呼吸边距，防止末行汉字下沿或拉丁降部被裁切盒切掉半截；紧凑单行表格单元按全字高垂直居中并保留降部余量。
+        const cell = item.block.cellBounds;
+        const fullGlyphHeight = embedded.font.heightAtSize(fontSize);
+        const tightSingleLineCell = !vertical && item.block.kind === 'table' && lines.length === 1 && cell && cell.height <= item.block.fontSize * 1.45;
+        const bottomPad = tightSingleLineCell ? 0 : Math.min(1.8, fontSize * 0.22);
+        const clipTop = tightSingleLineCell ? Math.max(0, cell.y - 0.5) : item.y;
+        const clipHeight = tightSingleLineCell
+            ? Math.min(contentHeight - clipTop, Math.max(cell.height + 1.5, fullGlyphHeight + 1.5))
+            : Math.min(contentHeight - item.y, item.height + bottomPad);
         page.pushOperators(
             pushGraphicsState(),
-            rectangle(item.x, contentHeight - item.y - clipHeight, item.width, clipHeight),
+            rectangle(item.x, contentHeight - clipTop - clipHeight, item.width, clipHeight),
             clip(),
             endPath(),
         );
@@ -314,7 +373,11 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
                 setStrokingRgbColor(fg[0], fg[1], fg[2]),
             );
         }
-        let textY = item.y;
+        const totalTextHeight = lines.length * lineHeight;
+        let textY = tightSingleLineCell ? cell.y + (cell.height - fullGlyphHeight) / 2 : item.y;
+        if (!tightSingleLineCell && cell && item.block.kind === 'table' && totalTextHeight < cell.height - 2 && item.y + totalTextHeight > cell.y + cell.height - 0.5) {
+            textY = Math.max(cell.y + 0.8, cell.y + cell.height - totalTextHeight - 0.8);
+        }
         for (const line of lines) {
             if (line) {
                 const measuredWidth = measure(line, fontSize);
@@ -353,16 +416,18 @@ export interface VectorReadingPagesRequest {
     plan: PdfReadingPlan;
     sourceEmbedder: SourceEmbedder;
     embedded: PdfReadingEmbeddedFont;
+    figureImages: readonly PdfTranslatedFigureImage[];
     onReadingPage: (page: PDFPage, textItems: Array<{segmentIndex: number; x: number; y: number}>) => void;
     signal?: AbortSignal;
     yieldIfNeeded: () => Promise<void>;
 }
 
 export async function tryRenderVectorReadingPages(request: VectorReadingPagesRequest): Promise<boolean> {
-    const {outputPdf, pageData, plan, sourceEmbedder, embedded, onReadingPage, signal, yieldIfNeeded} = request;
+    const {outputPdf, pageData, plan, sourceEmbedder, embedded, figureImages, onReadingPage, signal, yieldIfNeeded} = request;
     signal?.throwIfAborted();
     const pages = paginatePdfReadingPlan(plan, (text, font) => embedded.measureText(text.replace(/\t/gu, ' '), font.size));
     const regionRotation = pageData.rotation ? 0 : (pageData.sourceRotation ?? 0);
+    const activeFigures = figureImages.filter(fig => !fig.unchanged && fig.bytes.length > 0);
     const croppedRegions = new Map<object, {ref: NonNullable<ReturnType<SourceEmbedder['embedCroppedRegion']>['ref']>; width: number; height: number}>();
 
     // 先验证该页所有原图区域都能无损矢量裁切，再向输出文档添加页面，失败时无副作用回退到光栅渲染器。
@@ -376,6 +441,11 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
         }
     }
 
+    const embeddedFigureMap = new Map<PdfTranslatedFigureImage, Awaited<ReturnType<typeof embedFigurePdfImage>>>();
+    for (const fig of activeFigures) {
+        embeddedFigureMap.set(fig, await embedFigurePdfImage(outputPdf, fig, signal));
+    }
+
     for (const rendered of pages) {
         signal?.throwIfAborted();
         const page = outputPdf.addPage([rendered.width, rendered.height]);
@@ -385,6 +455,25 @@ export async function tryRenderVectorReadingPages(request: VectorReadingPagesReq
             if (item.kind === 'region') {
                 const cropped = croppedRegions.get(item)!;
                 drawCroppedRegionXObject(page, cropped.ref, cropped, item, rendered.height, regionRotation);
+                if (!regionRotation && activeFigures.length && item.sourceRect.width > 0 && item.sourceRect.height > 0) {
+                    const scaleX = item.width / item.sourceRect.width;
+                    const scaleY = item.height / item.sourceRect.height;
+                    for (const fig of activeFigures) {
+                        const overlapX = Math.min(item.sourceRect.x + item.sourceRect.width, fig.rect.x + fig.rect.width) - Math.max(item.sourceRect.x, fig.rect.x);
+                        const overlapY = Math.min(item.sourceRect.y + item.sourceRect.height, fig.rect.y + fig.rect.height) - Math.max(item.sourceRect.y, fig.rect.y);
+                        if (overlapX < fig.rect.width * 0.7 || overlapY < fig.rect.height * 0.7) continue;
+                        const drawX = item.x + (fig.rect.x - item.sourceRect.x) * scaleX;
+                        const drawYTop = item.y + (fig.rect.y - item.sourceRect.y) * scaleY;
+                        const drawW = fig.rect.width * scaleX;
+                        const drawH = fig.rect.height * scaleY;
+                        page.drawImage(embeddedFigureMap.get(fig)!, {
+                            x: drawX,
+                            y: rendered.height - drawYTop - drawH,
+                            width: drawW,
+                            height: drawH,
+                        });
+                    }
+                }
             } else {
                 const bold = item.font.weight >= 600;
                 if (bold) {

@@ -106,13 +106,27 @@ export function findTextPanels(input: {atoms: readonly PdfLayoutAtom[]; graphics
 
 export function formulaLine(line: LayoutLine, pageWidth: number, lines: readonly LayoutLine[], font: number): boolean {
     // 先排除非数学文字，再检查几何相邻正文；否则每一行都会对全页正文重复分词。
-    return line.text.length < 150 && line.width < pageWidth * 0.75 && /[=≔∑∫√∈≃≅≈≡≤≥≠¼]|ð[^Þ]*Þ|(?:softmax|Concat|FFN|MultiHead)\s*\(/u.test(line.text)
+    if (!(line.text.length < 150 && line.width < pageWidth * 0.75 && /[=≔∑∫√∈≃≅≈≡≤≥≠¼]|ð[^Þ]*Þ|(?:softmax|Concat|FFN|MultiHead)\s*\(/u.test(line.text)
         && (Math.abs(line.x + line.width / 2 - pageWidth / 2) < pageWidth * 0.23 || /^[A-Za-z][\w (){},.]*\s*=/u.test(line.text) || /¼|ð[^Þ]*Þ/u.test(line.text))
         && !/^(?:Figure|Table)\s+\d/iu.test(line.text)
         && !/\b(?:the|we|our|of|to|and|is|in|this|with|for|that|use|each|are|from|used)\b/iu.test(line.text)
         // 与上下行同栏等宽、行距正常的行是两端对齐的正文，即使含有等号也不是独立公式。
         && !lines.some(near => near !== line && Math.abs(near.x - line.x) <= 1 && Math.abs(near.width - line.width) <= 2
-            && Math.abs(near.baseline - line.baseline) <= font * 1.6 && near.text.split(/\s+/u).length >= 5);
+            && Math.abs(near.baseline - line.baseline) <= font * 1.6 && near.text.split(/\s+/u).length >= 5))) {
+        return false;
+    }
+    // 紧接未结束正文行的左对齐短赋值句尾（如 "We used\nwarmup_steps = 4000." 或 "a rate of\nPdrop = 0.1."）是正文折行续句，不是独立居中公式。
+    const centered = Math.abs(line.x + line.width / 2 - pageWidth / 2) < pageWidth * 0.12;
+    if (!centered && lines.some(above => above !== line
+        && line.baseline - above.baseline >= font * 0.6 && line.baseline - above.baseline <= font * 1.65
+        && Math.abs(above.fontSize - line.fontSize) <= 0.6
+        && Math.abs(line.x - above.x) <= font * 1.5
+        && above.width >= pageWidth * 0.35
+        && above.text.split(/\s+/u).length >= 5
+        && !/[.!?。！？:：]["')\]}]*$/u.test(above.text))) {
+        return false;
+    }
+    return true;
 }
 
 /**

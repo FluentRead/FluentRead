@@ -102,6 +102,10 @@ export interface PdfPreservedRegion {
     width: number;
     height: number;
     source?: string;
+    /** 插图区域是否包含嵌入光栅位图（如架构图、示意图、照片），供文档内嵌图片翻译识别与替换。 */
+    hasRasterImage?: boolean;
+    /** 插图区域内光栅位图的精确包围盒（不含外挂矢量标题），用于高分辨率裁剪与原位叠图。 */
+    imageRect?: Pick<PdfDocumentRun, 'x' | 'y' | 'width' | 'height'>;
 }
 
 export interface PdfDocumentBlock {

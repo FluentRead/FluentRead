@@ -44,7 +44,7 @@ export {
     requestConfigPatch,
     subscribeConfig,
 } from '@/src/services/config/store';
-export {createDocumentDownload, createPdfPageRecognizer, documentRetryBackoff, translateDocumentSegments} from './runtime';
+export {createDocumentDownload, createPdfFigureImagePorts, createPdfPageRecognizer, documentRetryBackoff, translateDocumentSegments, translatePdfFigureLabels} from './runtime';
 export {mountDocumentReencounter} from './reencounterRuntime';
 export {scoreDocumentInformation} from './informationHighlight';
 export {useUiI18n} from '@/src/ui/i18n';

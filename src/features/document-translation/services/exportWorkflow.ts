@@ -70,7 +70,10 @@ export function createDocumentExportWorkflow(ports: DocumentExportPorts) {
     }
     function snapshot(task: DocumentQueueItem) {
         const document = task.document!;
-        return {task, document, translations: [...documentTranslationsInColumns(document, task.translations, task.delimitedColumns)], revision: task.revision};
+        const pdfFigureImages = task.pdfFigureImages && Object.keys(task.pdfFigureImages).length
+            ? {...task.pdfFigureImages}
+            : undefined;
+        return {task, document, translations: [...documentTranslationsInColumns(document, task.translations, task.delimitedColumns)], revision: task.revision, pdfFigureImages};
     }
     type Snapshot = ReturnType<typeof snapshot>;
     function validSnapshot(value: Snapshot, kind: ExportKind): boolean {
@@ -113,6 +116,7 @@ export function createDocumentExportWorkflow(ports: DocumentExportPorts) {
             const value = snapshot(task);
             return run('single', [value], async (signal, current) => {
                 const download = await ports.createDownload(value.document, value.translations, mode, {signal, pdfPresentation: presentation,
+                    ...(value.pdfFigureImages ? {pdfFigureImages: value.pdfFigureImages} : {}),
                     onPdfProgress: pdf => {if (current()) ports.onProgress({kind: 'single', pdf});},
                     onArchiveProgress: percent => {if (current()) ports.onProgress({kind: 'single', percent});},
                 });
@@ -126,6 +130,7 @@ export function createDocumentExportWorkflow(ports: DocumentExportPorts) {
                 for (const [index, value] of values.entries()) {
                     if (!current()) return null;
                     const download = await ports.createDownload(value.document, value.translations, mode, {signal, pdfPresentation: 'layout',
+                        ...(value.pdfFigureImages ? {pdfFigureImages: value.pdfFigureImages} : {}),
                         onPdfProgress: pdf => {if (current()) ports.onProgress({kind: 'batch', name: value.task.name, pdf});},
                         onArchiveProgress: percent => {if (current()) ports.onProgress({kind: 'batch', name: value.task.name, percent});},
                     });

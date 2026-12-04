@@ -13,7 +13,9 @@ import {
     type CreateDocumentDownloadOptions,
 } from '@/src/features/document-translation/services/binary';
 import {createDocumentSegmentTranslator} from '@/src/features/document-translation/services/translation';
-import {acquirePdfDocument, renderPdfReadingPages, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
+import {acquirePdfDocument, renderPdfFigureImage, renderPdfReadingPages, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
+import {groupDiagramOcrLines} from '@/src/features/document-translation/core/pdfFigureImages';
+import type {PdfFigureImageWorkflowPorts} from '@/src/features/document-translation/services/pdfFigureImageTranslate';
 import type {PdfPageRecognition, PdfPageRecognitionInput, PdfRegionRecognition} from '@/src/features/document-translation/services/pdfOcr';
 import {config, configReady} from '@/src/services/config/store';
 import {isReadingMemoryEnabled, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
@@ -133,5 +135,71 @@ export function createPdfPageRecognizer(sourceLanguage: string): (input: PdfPage
             regions.push({graphicIndex:region.graphicIndex,...(recognized ? {lines:mapLines(recognized,region.x,region.y)} : {})});
         }
         return {graphics: rendered.graphics.map(({rules, ...box}) => ({...toPage(box), rules: rules.map(toPage)})), lines:mapLines(lines),regions};
+    };
+}
+
+/**
+ * PDF 内嵌插图短标签专用翻译入口：沿用当前文档服务、模型与用户术语库，不启用文档级 CamelCase 代码字面量锁定，
+ * 确保 MatMul、SoftMax、LayerNorm 等架构图节点词与单语词条都能正常译出。
+ */
+export async function translatePdfFigureLabels(
+    texts: readonly string[],
+    options: {
+        fileName: string;
+        serviceOverride?: string;
+        modelOverride?: string;
+        sourceLanguage?: string;
+        targetLanguage?: string;
+        glossaryIds?: readonly string[] | null;
+        glossaryRevision?: string;
+        useCache?: boolean;
+        signal?: AbortSignal;
+    },
+): Promise<readonly string[]> {
+    if (!texts.length) return [];
+    await configReady;
+    const results: string[] = [];
+    for (const text of texts) {
+        options.signal?.throwIfAborted();
+        const translated = await translateText(text, options.fileName, {
+            serviceOverride: options.serviceOverride,
+            modelOverride: options.modelOverride,
+            sourceLanguage: options.sourceLanguage,
+            targetLanguage: options.targetLanguage,
+            glossaryIds: options.glossaryIds,
+            glossaryRevision: options.glossaryRevision,
+            useCache: options.useCache,
+            skipLanguageDetection: true,
+            signal: options.signal,
+        });
+        results.push(translated);
+    }
+    return results;
+}
+
+/**
+ * PDF 内嵌光栅插图翻译适配器：高分辨率裁切 PDF 局部插图，按当前图片推理后端调用本地 PaddleOCR 与原位保边重绘管线。
+ * OCR 与重绘模块体积较大，仅在实际开始翻译插图时按需动态载入。
+ */
+export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
+    return {
+        cropFigure: ({bytes, pageNumber, rect, signal}) => renderPdfFigureImage({bytes, pageNumber, rect, signal}),
+        recognizeAndRender: async ({image, width, height, sourceLanguage, targetLanguage, translateTexts, signal}) => {
+            if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
+                const {mangaInferenceClient} = await import('@/src/features/image-translation/services/mangaInferenceClient');
+                mangaInferenceClient.setBackend(config.imageTranslationInferenceBackend);
+            }
+            const {renderTranslatedDocumentFigure} = await import('@/src/features/image-translation/services/documentFigureRender');
+            return renderTranslatedDocumentFigure({
+                image,
+                width,
+                height,
+                sourceLanguage,
+                targetLanguage,
+                groupLines: (lines, hasBarrier) => groupDiagramOcrLines(lines, hasBarrier),
+                translateTexts,
+                signal,
+            });
+        },
     };
 }

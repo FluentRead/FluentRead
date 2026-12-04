@@ -273,6 +273,7 @@ export class Config {
     glossaryEnabled: boolean; // 是否在支持的翻译服务中使用本地术语库
     glossaryLibraries: GlossaryLibrary[]; // 有序术语库；首个匹配译名优先
     documentGlossaryIds: string[] | null; // 文档术语选择；null 跟随全局，空数组停用
+    documentTranslateImages: boolean; // 是否自动识别并原位翻译 PDF 文档中的内嵌光栅插图
     videoGlossaryIds: string[] | null; // 字幕术语选择；null 跟随全局，空数组停用
     enableAIMultiSegment: boolean; // 是否把相邻全文段落合并为一次 AI 翻译请求
     aiMultiSegmentMaxSegments: number; // 一批 AI 多段请求最多包含的可翻译文本片段数
@@ -521,6 +522,7 @@ export class Config {
         this.glossaryEnabled = false;
         this.glossaryLibraries = [];
         this.documentGlossaryIds = null;
+        this.documentTranslateImages = true;
         this.videoGlossaryIds = null;
         this.enableAIMultiSegment = false; // 默认逐段请求，由用户按需开启 AI 多段翻译
         this.aiMultiSegmentMaxSegments = DEFAULT_AI_MULTI_SEGMENT_MAX_SEGMENTS;

@@ -35,7 +35,7 @@ FluentRead offers **6 independent cloud sync providers**. Each keeps its own rem
 | --- | --- | --- | --- | --- | --- |
 | **Google Drive** | Google OAuth (no refresh token) | Chrome (native) & desktop Chromium (Dia, Brave, Vivaldi, Arc, Opera, Edge via web OAuth) | Hidden `appDataFolder` (not listed in My Drive) | Manual only | Custom E2EE passphrase supported & recommended |
 | **Microsoft OneDrive** | Entra ID OAuth 2.0 + S256 PKCE (no refresh token) | Chrome, Edge, Firefox (when build includes `WXT_ONEDRIVE_CLIENT_ID`) | Visible `Apps/FluentRead` folder | Manual only | Custom E2EE passphrase supported & recommended |
-| **Dropbox** | Scoped App Folder OAuth 2.0 + S256 PKCE (no refresh token) | Chrome, Edge, Firefox (when build includes `WXT_DROPBOX_APP_KEY`) | Visible `Apps/<app>` folder | Manual only | Custom E2EE passphrase supported & recommended |
+| **Dropbox** | Scoped App Folder OAuth 2.0 + S256 PKCE (no refresh token) | Chrome, Edge, Firefox (built-in official public App key by default; public availability depends on Production Approval) | Visible `Apps/<app>` folder | Manual only | Custom E2EE passphrase supported & recommended |
 | **GitHub Gist** | Minimal `gist`-only PAT (zero OAuth approval) | **All browsers** (Chrome, Edge, Firefox, Safari) | Strictly **Secret Gist (`public: false`)** | **Supported** (opt-in) | Secret Gists are URL-readable; Custom E2EE strongly recommended |
 | **Browser Native Sync** | **Zero config** (uses browser account `browser.storage.sync`) | Chrome, Edge, Firefox & browsers with `storage.sync` | Browser account extension sync (~**92 KB** compressed cap) | **Supported** (opt-in) | **Strict E2EE gate:** Custom E2EE passphrase is **required** to upload Sensitive settings / API keys |
 | **WebDAV** | Server URL + username + app password | **All browsers** (Nutstore, Koofr, Synology NAS, Nextcloud, etc.) | Chosen folder `FluentRead/fluentread-config.encrypted.json` | **Supported** (opt-in) | Custom E2EE passphrase supported & recommended |
@@ -109,7 +109,7 @@ See [Privacy policy · Microsoft OneDrive sync](/en/guide/privacy#onedrive-confi
 
 ### Dropbox {#dropbox-configuration-sync}
 
-Supported on **Chrome, Edge, and Firefox** when the build includes a configured public `WXT_DROPBOX_APP_KEY`:
+Supported on **Chrome, Edge, and Firefox** (uses the built-in official public App key by default, overridable via `WXT_DROPBOX_APP_KEY`; wide public availability depends on Dropbox Production Approval):
 
 1. Select **Dropbox** under **Cloud backup** and confirm sync scope & E2EE settings.
 2. Start sync and authorize (Scoped App Folder + S256 PKCE with `token_access_type=online`, minimal scopes `account_info.read`, `files.metadata.read`, `files.content.read`, `files.content.write`, no refresh token).

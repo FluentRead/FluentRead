@@ -126,7 +126,7 @@ Google 账号标识与备份只用于账号核对、配置比较、同步和恢�
 
 ## Dropbox 配置同步 {#dropbox-配置同步}
 
-在已配置公开 `WXT_DROPBOX_APP_KEY` 的 Chrome、Edge、Firefox 构建中可用，仅在你主动发起同步或删除操作时连接 Dropbox，不做后台轮询。
+在 Chrome、Edge、Firefox 扩展构建中可用（默认内置官方公开 App Key，面向全部公开用户开放以 Dropbox 生产审批状态为准），仅在你主动发起同步或删除操作时连接 Dropbox，不做后台轮询。
 
 - **授权与令牌**：采用 Scoped App Folder 公开客户端授权码 + S256 PKCE 与在线模式（`token_access_type=online`），**不使用 App Secret，不请求也不保存刷新令牌**。仅申请 `account_info.read`、`files.metadata.read`、`files.content.read`、`files.content.write` 4 项最小权限，全部受限于 FluentRead 专属应用目录，不访问你 Dropbox 中的其他文件。短期令牌仅暂存于 `browser.storage.session`，事务结束后立即清除。
 - **存储与版本锁**：加密文件保存在可见应用目录 `Apps/<应用名>/fluentread-config.encrypted.json`（API 路径 `/fluentread-config.encrypted.json`），经 HTTPS 直连 Dropbox，不经过开发者服务器。更新按 `rev` 条件写入，删除调用 `files/delete_v2` 并校验 `parent_rev`，版本不一致时立即中止。

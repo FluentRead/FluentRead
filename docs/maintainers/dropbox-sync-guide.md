@@ -1,10 +1,19 @@
 # Dropbox 配置同步：从创建应用到生产审批
 
-核对日期：2026-12-04。适用于 FluentRead 重新设计的云同步架构中的 Dropbox 集成（基于 Dropbox OAuth 2.0 授权码 + S256 PKCE、`token_access_type=online`、Scoped App Folder 与共享 `src/platform/oauth/pkceSession.ts` 会话层）。
+核对日期：2026-12-05。适用于 FluentRead 重新设计的云同步架构中的 Dropbox 集成（基于 Dropbox OAuth 2.0 授权码 + S256 PKCE、`token_access_type=online`、Scoped App Folder 与共享 `src/platform/oauth/pkceSession.ts` 会话层）。
 
-> 面向维护者：你只需在 Dropbox App Console 创建一次 **Scoped access + App folder** 应用，并在构建时注入公开的 `WXT_DROPBOX_APP_KEY`（**绝不需要也不得打包 App secret**）。最终用户在 **设置 → 备份与恢复 → 云备份 → Dropbox** 中点击同步并授权即可完成预览、保存、恢复、合并或安全删除，无需自建应用。
+> 面向维护者：当前仓库已内置 FluentRead 官方公开 Dropbox App key（`j4xsci8j10d7j53`，Scoped access + App folder，**不含 App secret**），默认构建即可用于开发与测试账号联调；如需对接独立开发应用，可通过环境变量 `WXT_DROPBOX_APP_KEY` 覆盖。**面向所有公开用户开放前，仍须在 Dropbox App Console 完成 Production Approval（生产审批）。**
 
-未配置 `WXT_DROPBOX_APP_KEY` 的构建会安全降级并提示“当前构建未配置 Dropbox App Key”（`settings.dropbox.error.notConfigured`），不会打开注定失败的授权窗口。本页为维护者文档（位于 `docs/maintainers/`，不进入 VitePress 官网输出）；面向用户的数据处理说明见[隐私政策](../guide/privacy.md)与 [Privacy policy](../en/guide/privacy.md)。
+若通过自定义构建显式覆盖为空值（未配置 App key），扩展会安全降级并提示“当前构建未配置 Dropbox App Key”（`settings.dropbox.error.notConfigured`），不会打开注定失败的授权窗口。本页为维护者文档（位于 `docs/maintainers/`，不进入 VitePress 官网输出）；面向用户的数据处理说明见[隐私政策](../guide/privacy.md)与 [Privacy policy](../en/guide/privacy.md)。
+
+## 当前官方应用配置状态
+
+| 配置项 | 当前值 / 状态 |
+| --- | --- |
+| 公开 App key（默认常量） | `j4xsci8j10d7j53`（`DROPBOX_DEFAULT_APP_KEY`，公开标识，非密钥） |
+| 访问类型 | **Scoped access** + **App folder**（绝不使用 Full Dropbox 或 App secret） |
+| 官方 Chrome Web Store 回调 URI | `https://djnlaiohfaaifbibleebjggkghlmcpcj.chromiumapp.org/dropbox` |
+| 审批状态 | **开发模式测试可直接联调**；面向全体公开用户正式开放前，**仍需在 Dropbox App Console 完成 Production Approval** |
 
 ## 1. 架构升级与能力范围
 
@@ -120,13 +129,13 @@ sequenceDiagram
 
 ## 4. 注入构建变量与代码模块对照
 
-复制 `docs/development/.env.example` 为 `.env.local`（或在 CI 构建环境变量中设置）：
+默认构建已回退至 `src/platform/dropbox/constants.ts` 中的官方公开 App key（`DROPBOX_DEFAULT_APP_KEY = 'j4xsci8j10d7j53'`），**直接构建即可开始开发测试**。仅当需要替换为独立开发 Dropbox 应用时，再复制 `docs/development/.env.example` 为 `.env.local`（或在 CI 构建环境变量中设置）：
 
 ```dotenv
-WXT_DROPBOX_APP_KEY=你的公开AppKey
+WXT_DROPBOX_APP_KEY=你的独立开发公开AppKey
 ```
 
-重新构建并加载扩展（当前仓库锁定 **WXT 0.21.5**，通过 Vite `define` 注入 `__FLUENTREAD_DROPBOX_APP_KEY__`）：
+重新构建并加载扩展（当前仓库锁定 **WXT 0.21.5**，通过 Vite `define` 注入 `__FLUENTREAD_DROPBOX_APP_KEY__`，未设置时由 `dropboxSyncRuntime.ts` 自动回退到 `DROPBOX_DEFAULT_APP_KEY`）：
 
 ```bash
 pnpm compile
@@ -139,7 +148,7 @@ pnpm build:firefox
 | 模块 | 职责 |
 | --- | --- |
 | `src/platform/oauth/pkceSession.ts` | 共享 S256 PKCE、`state`、HTTPS 回调校验、`browser.storage.session` 短期会话与 `AbortSignal` 取消 |
-| `src/platform/dropbox/constants.ts` | Dropbox OAuth / RPC / Content 端点、4 项最小 scope、`/fluentread-config.encrypted.json` 路径与消息类型 `dropboxEncryptedSync` |
+| `src/platform/dropbox/constants.ts` | 默认官方公开 App key（`DROPBOX_DEFAULT_APP_KEY`）、Dropbox OAuth / RPC / Content 端点、4 项最小 scope、`/fluentread-config.encrypted.json` 路径与消息类型 `dropboxEncryptedSync` |
 | `src/platform/dropbox/auth.ts` | 可用性检测、PKCE 在线授权（`token_access_type=online`）、scope 与账号一致性核验 |
 | `src/platform/dropbox/api.ts` | 文件读取/条件写入（`rev` 锁与 `conditionalVersion: true`）、`files/delete_v2`（带 `parent_rev` 安全删除）、字节上限与流释放 |
 | `src/services/config/dropboxSync.ts` | 复用 `remoteConfigSync`、`cloudPassphraseStore('dropbox')` 与 `learningCloudSync` |

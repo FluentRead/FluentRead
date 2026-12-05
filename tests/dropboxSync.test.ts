@@ -119,6 +119,7 @@ import {createDropboxSync} from '@/src/services/config/dropboxSync';
 import {createDropboxSyncRuntime} from '@/src/app/background/dropboxSyncRuntime';
 import type {ConfigMutationCoordinator} from '@/src/app/background/handlers/configPersistence';
 import {
+    DROPBOX_DEFAULT_APP_KEY,
     DROPBOX_SCOPES,
     DROPBOX_SYNC_MESSAGE_TYPE,
     DROPBOX_TOKEN_ENDPOINT,
@@ -186,12 +187,53 @@ describe('Dropbox sync service and background runtime', () => {
             .rejects.toThrow('Dropbox 账号已切换');
     });
 
-    it('reports unconfigured state gracefully and reads build-time __FLUENTREAD_DROPBOX_APP_KEY__', async () => {
+    it('defaults to the official public App key, supports build-time override, and reports unconfigured state when explicitly emptied', async () => {
         const runSpy = vi.fn(async <T>(task: () => Promise<T>) => task());
         const mutations: ConfigMutationCoordinator = {run: runSpy as ConfigMutationCoordinator['run']};
 
-        const unconfigured = createDropboxSyncRuntime(mutations);
-        expect(unconfigured.type).toBe(DROPBOX_SYNC_MESSAGE_TYPE);
+        // Defaults to official DROPBOX_DEFAULT_APP_KEY when __FLUENTREAD_DROPBOX_APP_KEY__ is absent
+        const defaultRuntime = createDropboxSyncRuntime(mutations);
+        expect(defaultRuntime.type).toBe(DROPBOX_SYNC_MESSAGE_TYPE);
+        const statusDefault = await defaultRuntime.handle(
+            {type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'status'},
+            trustedContext,
+        );
+        expect(statusDefault).toEqual({
+            success: true,
+            data: {
+                available: true,
+                reason: '',
+                account: null,
+                lastSyncedAt: null,
+            },
+        });
+
+        // Falls back to DROPBOX_DEFAULT_APP_KEY when __FLUENTREAD_DROPBOX_APP_KEY__ is empty string (default WXT build)
+        vi.stubGlobal('__FLUENTREAD_DROPBOX_APP_KEY__', '   ');
+        const emptyEnvRuntime = createDropboxSyncRuntime(mutations);
+        mocks.identity.launchWebAuthFlow.mockImplementationOnce(async ({url}: {url: string}) => {
+            expect(new URL(url).searchParams.get('client_id')).toBe(DROPBOX_DEFAULT_APP_KEY);
+            return undefined as never;
+        });
+        await emptyEnvRuntime.handle(
+            {type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'prepare', clientId: 'client-default', includeSensitive: false},
+            trustedContext,
+        );
+
+        // Build-time override takes precedence when non-empty
+        vi.stubGlobal('__FLUENTREAD_DROPBOX_APP_KEY__', ` ${validAppKey} `);
+        const configured = createDropboxSyncRuntime(mutations);
+        mocks.identity.launchWebAuthFlow.mockImplementationOnce(async ({url}: {url: string}) => {
+            expect(new URL(url).searchParams.get('client_id')).toBe(validAppKey);
+            return undefined as never;
+        });
+        await configured.handle(
+            {type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'prepare', clientId: 'client-override', includeSensitive: false},
+            trustedContext,
+        );
+
+        // Explicit empty option override reports graceful unconfigured state
+        const unconfigured = createDropboxSyncRuntime(mutations, {appKey: ''});
         const statusUnconfigured = await unconfigured.handle(
             {type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'status'},
             trustedContext,
@@ -204,17 +246,6 @@ describe('Dropbox sync service and background runtime', () => {
                 account: null,
                 lastSyncedAt: null,
             },
-        });
-
-        vi.stubGlobal('__FLUENTREAD_DROPBOX_APP_KEY__', ` ${validAppKey} `);
-        const configured = createDropboxSyncRuntime(mutations);
-        const statusConfigured = await configured.handle(
-            {type: DROPBOX_SYNC_MESSAGE_TYPE, action: 'status'},
-            trustedContext,
-        );
-        expect(statusConfigured).toMatchObject({
-            success: true,
-            data: {available: true, reason: ''},
         });
     });
 

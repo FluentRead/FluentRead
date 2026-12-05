@@ -13,7 +13,7 @@ import {vocabularyBook} from '@/src/features/vocabulary/repository';
 import {MaterialRepository} from '@/src/features/vocabulary/materialRepository';
 import {createDropboxAuth, DropboxError, type DropboxIdentity} from '@/src/platform/dropbox/auth';
 import {createDropboxApi} from '@/src/platform/dropbox/api';
-import {DROPBOX_SYNC_MESSAGE_TYPE, DROPBOX_SYNC_STATE_KEY} from '@/src/platform/dropbox/constants';
+import {DROPBOX_DEFAULT_APP_KEY, DROPBOX_SYNC_MESSAGE_TYPE, DROPBOX_SYNC_STATE_KEY} from '@/src/platform/dropbox/constants';
 import {createDropboxSync} from '@/src/services/config/dropboxSync';
 import {createLearningCloudSync} from '@/src/services/config/learningCloudSync';
 import {createCloudPassphraseStore, type CloudPassphraseSessionStorage} from '@/src/services/config/cloudPassphraseStore';
@@ -35,11 +35,12 @@ export function createDropboxSyncRuntime(
     mutations: ConfigMutationCoordinator,
     options?: DropboxSyncRuntimeOptions,
 ) {
+    const envAppKey = typeof __FLUENTREAD_DROPBOX_APP_KEY__ === 'string'
+        ? __FLUENTREAD_DROPBOX_APP_KEY__.trim()
+        : '';
     const configuredAppKey = options?.appKey !== undefined
         ? options.appKey.trim()
-        : typeof __FLUENTREAD_DROPBOX_APP_KEY__ === 'string'
-            ? __FLUENTREAD_DROPBOX_APP_KEY__.trim()
-            : '';
+        : (envAppKey || DROPBOX_DEFAULT_APP_KEY);
     const sessionStorage = (browser.storage as unknown as {session?: CloudPassphraseSessionStorage}).session;
     const identity = (browser as unknown as {identity?: DropboxIdentity}).identity;
     const passphrases = createCloudPassphraseStore({

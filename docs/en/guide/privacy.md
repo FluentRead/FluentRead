@@ -126,7 +126,7 @@ Available in Chrome, Edge, and Firefox builds configured with a public `WXT_ONED
 
 ## Dropbox configuration sync {#dropbox-configuration-sync}
 
-Available in Chrome, Edge, and Firefox builds configured with a public `WXT_DROPBOX_APP_KEY`. Contacts Dropbox only when you deliberately start a sync or deletion—never polls in the background.
+Available in Chrome, Edge, and Firefox builds (uses the built-in official public App key by default; wide public availability depends on Dropbox Production Approval). Contacts Dropbox only when you deliberately start a sync or deletion—never polls in the background.
 
 - **Authorization & tokens:** Uses Scoped App Folder public-client Authorization Code + S256 PKCE with `token_access_type=online` (**no App secret and no refresh token**). Requests only four minimal scopes (`account_info.read`, `files.metadata.read`, `files.content.read`, `files.content.write`), strictly confined to FluentRead’s App Folder. Short-lived tokens live only in `browser.storage.session` and are wiped when the transaction ends.
 - **Storage & version locks:** Saves `fluentread-config.encrypted.json` visibly inside `Apps/<app>` (API path `/fluentread-config.encrypted.json`) directly over HTTPS without a developer server. Updates require a matching `rev`; deletions call `files/delete_v2` with `parent_rev` and abort on conflicts.

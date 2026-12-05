@@ -35,7 +35,7 @@ FluentRead 提供 **6 种相互独立的云同步后端**，各自独立保存�
 | --- | --- | --- | --- | --- | --- |
 | **Google Drive** | Google OAuth（无刷新令牌） | Chrome（原生授权）及桌面 Chromium（Dia / Brave / Vivaldi / Arc / Opera / Edge 网页授权） | 隐藏应用数据区 `appDataFolder`（普通云盘不可见） | 仅手动 | 支持自定义 E2EE 口令（强烈建议开启） |
 | **Microsoft OneDrive** | Entra ID OAuth 2.0 + S256 PKCE（无刷新令牌） | Chrome、Edge、Firefox（需构建配置 `WXT_ONEDRIVE_CLIENT_ID`） | 可见应用文件夹 `Apps/FluentRead` | 仅手动 | 支持自定义 E2EE 口令（强烈建议开启） |
-| **Dropbox** | Scoped App Folder OAuth 2.0 + S256 PKCE（无刷新令牌） | Chrome、Edge、Firefox（需构建配置 `WXT_DROPBOX_APP_KEY`） | 可见应用文件夹 `Apps/<应用名>` | 仅手动 | 支持自定义 E2EE 口令（强烈建议开启） |
+| **Dropbox** | Scoped App Folder OAuth 2.0 + S256 PKCE（无刷新令牌） | Chrome、Edge、Firefox（默认内置官方公开 App Key，公开开放以生产审批状态为准） | 可见应用文件夹 `Apps/<应用名>` | 仅手动 | 支持自定义 E2EE 口令（强烈建议开启） |
 | **GitHub Gist** | 最小 `gist`-only PAT（无 OAuth 审批） | **全浏览器**（含 Chrome、Edge、Firefox、Safari） | 严格 **Secret Gist（`public: false`）** | **支持**（可选） | Secret Gist 凭链接可读，强烈建议开启自定义 E2EE 口令 |
 | **浏览器原生同步** | **零配置**（复用浏览器账号 `browser.storage.sync`） | 支持 `storage.sync` 的 Chrome、Edge、Firefox 等 | 浏览器账号扩展同步空间（约 **92 KB** 压缩上限） | **支持**（可选） | **强门禁**：上传敏感配置/API Key **必须**启用自定义 E2EE 口令 |
 | **WebDAV** | 服务器地址 + 用户名 + 应用密码 | **全浏览器**（坚果云、Koofr、群晖 NAS、Nextcloud 等） | 自选目录 `FluentRead/fluentread-config.encrypted.json` | **支持**（可选） | 支持自定义 E2EE 口令（强烈建议开启） |
@@ -109,7 +109,7 @@ FluentRead 提供 **6 种相互独立的云同步后端**，各自独立保存�
 
 ### Dropbox {#dropbox-配置同步}
 
-支持 **Chrome、Edge、Firefox**（仅在发行构建注入公开 `WXT_DROPBOX_APP_KEY` 时启用）：
+支持 **Chrome、Edge、Firefox**（默认内置官方公开 App Key，也可通过 `WXT_DROPBOX_APP_KEY` 覆盖；面向全部公开用户开放以 Dropbox 生产审批状态为准）：
 
 1. 在**云备份**选择 **Dropbox**，确认同步范围与 E2EE 口令。
 2. 点击同步并完成授权（采用 Scoped App Folder + S256 PKCE 在线模式 `token_access_type=online`，仅申请 `account_info.read`、`files.metadata.read`、`files.content.read`、`files.content.write` 4 项最小权限，不保存刷新令牌）。

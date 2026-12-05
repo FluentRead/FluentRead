@@ -2117,7 +2117,6 @@ function createScheduler(): void {
   void loadNativeOutline();
   const workbench = ensurePaperWorkbench();
   workbench.loadDocument(props.document, props.translations);
-  workbench.syncResidentPages(residentLayouts.value.map(layout => layout.page.pageNumber));
 }
 watch(() => props.document, (document, previous) => {
   fullPassageDialog.value?.close(); fullPassage.value = undefined;
@@ -2134,9 +2133,12 @@ watch(() => props.document, (document, previous) => {
 // 原版缩放保留文字节点与 Range；重排阅读或切换视图时再重新扫描正文。
 watch([() => readable.value ? zoom.value : undefined, presentation, () => props.mode], () => informationController?.refresh(), {flush: 'pre'});
 watch([presentation, () => props.mode, outlineOpen], () => {highlight.value = undefined; if (mounted) scheduleViewport();}, {flush: 'post'});
-watch(residentLayouts, next => {
+watch([residentLayouts, states], () => {
   if (!mounted || closed || !paperWorkbench) return;
-  paperWorkbench.syncResidentPages(next.map(layout => layout.page.pageNumber));
+  const readyPages = residentLayouts.value
+    .filter(layout => states.value.get(layout.page.pageNumber)?.status === 'ready')
+    .map(layout => layout.page.pageNumber);
+  paperWorkbench.syncResidentPages(readyPages);
 }, {flush: 'post'});
 watch(() => props.outlineTranslationKey, () => {
   resetOutlineTranslations();

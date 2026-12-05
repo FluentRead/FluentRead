@@ -6,8 +6,8 @@ Refresh any regular webpage after installation and tap the floating ball to star
 
 ## Quick install
 
-1. Install and enable a compatible userscript manager such as Tampermonkey or Violentmonkey.
-2. Download the latest `fluent-read-*-userscript.user.js` standalone file from [FluentRead GitHub Releases](https://github.com/FluentRead/FluentRead/releases) and confirm installation in your manager.
+1. Install and enable a compatible userscript manager such as Tampermonkey, Violentmonkey, ScriptCat, or Safari Userscripts.
+2. Open the stable direct-install link **[Install latest Userscript (`fluent-read.user.js`)](https://github.com/FluentRead/FluentRead/releases/latest/download/fluent-read.user.js)**, or pick a versioned `fluent-read-*-userscript.user.js` file from [FluentRead GitHub Releases](https://github.com/FluentRead/FluentRead/releases). The script declares `@updateURL` (pointing to lightweight `fluent-read.meta.js`) and `@downloadURL` so your manager checks and applies updates automatically.
 3. Keep only **one** FluentRead script enabled. Refresh any regular HTTP(S) page and click the floating ball to translate, open the Quick Panel, or open the full Settings Center.
 
 ::: tip Chromium user-script permission
@@ -39,7 +39,7 @@ Install dependencies in the repository root and run the unified standalone build
 
 | Command | Output file | Notes |
 | --- | --- | --- |
-| `pnpm test:userscript` | `.output/userscript/fluent-read.user.js` | **Unified standalone build (all managers):** zero external `@require` dependencies, with Quick Panel and full Settings Center built in |
+| `pnpm test:userscript` | `.output/userscript/fluent-read.user.js` & `.output/userscript/fluent-read.meta.js` | **Unified standalone build (all managers):** zero external `@require` dependencies, with Quick Panel, full Settings Center, and lightweight auto-update metadata |
 
 <div class="doc-next">
   <p class="doc-next-label">Continue reading</p>

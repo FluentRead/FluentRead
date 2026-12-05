@@ -40,7 +40,7 @@ Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to chec
 | Model | Download size | Best for |
 | --- | --- | --- |
 | **ZH ↔ EN lightweight pack** | ~239 MB | Fast everyday Chinese–English reading |
-| **Hunyuan Hy-MT2 1.8B** | ~1.13 GB | Stronger multilingual & complex phrasing (uses more RAM) |
+| **Hunyuan Hy-MT3 1.8B** | ~1.35 GB | Nuanced sentences across 102 languages (uses more RAM) |
 | **JA ↔ EN lightweight pack** | ~214 MB | Japanese-to-English reading |
 
 ### Other offline engines

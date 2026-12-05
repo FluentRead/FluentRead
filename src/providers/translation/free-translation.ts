@@ -45,7 +45,7 @@ import {isFreeProviderAllowed, readFreePoolAccess, requireFreeProviderAccess, ty
 import {freeTranslationHealthStorage} from '@/src/platform/storage/freeTranslationHealthStorage';
 import {freeTranslationStrategyStorage} from '@/src/platform/storage/freeTranslationStrategyStorage';
 import {createFreeFallbackRunner, UntranslatedFreeResultError, WrongLanguageFreeResultError, type FreeFallbackCandidate, type FreeFallbackLease} from '@/src/services/translation/freeFallback';
-import {createFreeStrategyMemory, type FreeBatchStrategyMode, type PersistedFreeStrategyEntry} from '@/src/services/translation/freeStrategyMemory';
+import {createFreeStrategyMemory, type FreeBatchStrategyMode, type FreeStrategyMemory, type PersistedFreeStrategyEntry} from '@/src/services/translation/freeStrategyMemory';
 import {isClearlyWrongLanguageResponse, isLikelyUntranslatedResponse, isUnchangedTranslationResponse} from '@/src/core/translation/resultValidation';
 import {hasTranslationContent} from '@/src/core/translation/result';
 import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/translation/slotProtocol';
@@ -66,7 +66,6 @@ import {
     getFreeImagePackLimits,
     groupFreeImageBackupIndices,
     groupPackedImageSources,
-    PackedImageBatchAlignmentError,
     parsePackedImageChunk,
     reduceFreeImagePackLimits,
     runProbedBoundedChunks,
@@ -97,22 +96,19 @@ const HIGH_INTERVAL_FREE_PROVIDERS = new Set<string>([
     'myMemory', 'laraFree', 'wikimediaMintFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree',
 ]);
 const runFallback = createFreeFallbackRunner(FREE_TRANSLATION_BATCH_CONCURRENCY, {persistence: freeTranslationHealthStorage});
-const strategyMemory = import.meta.env.BROWSER === 'userscript'
-    ? null
-    : createFreeStrategyMemory({persistence: freeTranslationStrategyStorage});
+let strategyMemoryInstance: FreeStrategyMemory | undefined;
+function getStrategyMemory(): FreeStrategyMemory {
+    return (strategyMemoryInstance ??= createFreeStrategyMemory({persistence: freeTranslationStrategyStorage}));
+}
 
 /** 读取当前本地记住的免费线路合批降级策略快照（不含用户原文或凭据）。 */
 export function getFreeTranslationStrategySnapshot(): Promise<readonly PersistedFreeStrategyEntry[]> {
-    return import.meta.env.BROWSER === 'userscript' || !strategyMemory
-        ? Promise.resolve([])
-        : strategyMemory.getSnapshot();
+    return import.meta.env.BROWSER === 'userscript' ? Promise.resolve([]) : getStrategyMemory().getSnapshot();
 }
 
 /** 立即重置单条或全部免费线路的本地合批降级策略，供手动恢复或排障使用。 */
 export function resetFreeTranslationStrategy(providerId?: string): Promise<void> {
-    return import.meta.env.BROWSER === 'userscript' || !strategyMemory
-        ? Promise.resolve()
-        : strategyMemory.reset(providerId);
+    return import.meta.env.BROWSER === 'userscript' ? Promise.resolve() : getStrategyMemory().reset(providerId);
 }
 const providerTranslators: Record<FreeProviderId, (request: TranslationProviderRequest<string>, lease?: FreeFallbackLease) => Promise<unknown>> = {
     microsoft: async (request, lease) => {
@@ -150,27 +146,21 @@ const providerTranslators: Record<FreeProviderId, (request: TranslationProviderR
     duckDuckGoFree: request => translateExtendedFreeWebProvider('duckDuckGoFree', request),
     miraiFree: request => translateExtendedFreeWebProvider('miraiFree', request),
 };
-const packedProviderTranslators: Partial<Record<FreeProviderId, (request: TranslationProviderRequest<string>) => Promise<unknown>>> = import.meta.env.BROWSER === 'userscript'
-    ? {}
-    : {
-        bilibiliFree: request => translateBilibiliFree(request, {strictLines: true}),
-        yandexFree: request => translateFreeWebText('yandexFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
-        volcengineFree: request => translateFreeWebText('volcengineFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
-        youdaoFree: request => translateFreeChineseWebText('youdaoFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
-        icibaFree: request => translateFreeChineseWebText('icibaFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
-        alibabaFree: request => translateOfficialFreeWebProvider('alibabaFree', request, {splitLines: false}),
-        laraFree: request => translateOfficialFreeWebProvider('laraFree', request, {splitLines: false}),
-        so360Free: request => translatePublicFreeWebProvider('so360Free', request, {splitLines: false}),
-        itranslateFree: request => translatePublicFreeWebProvider('itranslateFree', request, {splitLines: false}),
-        translateComFree: request => translatePublicFreeWebProvider('translateComFree', request, {splitLines: false}),
-        ponsFree: request => translatePublicFreeWebProvider('ponsFree', request, {splitLines: false}),
-        wikimediaMintFree: request => translatePublicFreeWebProvider('wikimediaMintFree', request, {splitLines: false}),
-        glosbeFree: request => translateExtendedFreeWebProvider('glosbeFree', request, {splitLines: false}),
-        lindatFree: request => translateExtendedFreeWebProvider('lindatFree', request, {splitLines: false}),
-        tartuNlpFree: request => translateExtendedFreeWebProvider('tartuNlpFree', request, {splitLines: false}),
-        duckDuckGoFree: request => translateExtendedFreeWebProvider('duckDuckGoFree', request, {splitLines: false}),
-        miraiFree: request => translateExtendedFreeWebProvider('miraiFree', request, {splitLines: false}),
-    };
+
+function translatePackedProviderText(id: FreeProviderId, request: TranslationProviderRequest<string>): Promise<unknown> {
+    if (id === 'bilibiliFree') return translateBilibiliFree(request, {strictLines: true});
+    if (id === 'yandexFree' || id === 'volcengineFree') {
+        return translateFreeWebText(id, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false});
+    }
+    if (id === 'youdaoFree' || id === 'icibaFree') {
+        return translateFreeChineseWebText(id, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false});
+    }
+    if (id === 'alibabaFree' || id === 'laraFree') return translateOfficialFreeWebProvider(id, request, {splitLines: false});
+    if (id === 'so360Free' || id === 'itranslateFree' || id === 'translateComFree' || id === 'ponsFree' || id === 'wikimediaMintFree') {
+        return translatePublicFreeWebProvider(id, request, {splitLines: false});
+    }
+    return translateExtendedFreeWebProvider(id as Parameters<typeof translateExtendedFreeWebProvider>[0], request, {splitLines: false});
+}
 
 async function translateProviderText(id: FreeProviderId, message: TranslationProviderRequest<string>, lease?: FreeFallbackLease): Promise<unknown> {
     const request = {...message, serviceOverride: id};
@@ -272,41 +262,41 @@ function coherentImageChunkConcurrency(id: FreeProviderId): number {
 }
 
 function isPackedImageCompatibilityError(error: unknown): boolean {
-    return error instanceof PackedImageBatchAlignmentError
-        || error instanceof InvalidFreeGroupResultError
-        || error instanceof UntranslatedFreeResultError
-        || error instanceof WrongLanguageFreeResultError
-        || Boolean(error && typeof error === 'object' && (error as {freeFailure?: unknown}).freeFailure === 'request');
+    return Boolean(error && typeof error === 'object' && (error as {freeFailure?: unknown}).freeFailure === 'request');
 }
 
 function isAttemptTimeoutFailure(error: unknown, signal: AbortSignal, callerSignal: AbortSignal | undefined, attemptDeadline: number): boolean {
     if (callerSignal?.aborted) return false;
     if (signal.aborted && Date.now() >= attemptDeadline - 50) return true;
-    if (!error || typeof error !== 'object') return false;
-    const record = error as {kind?: unknown; statusCode?: unknown; status?: unknown};
-    return record.kind === 'timeout' || record.statusCode === 408 || record.status === 408
-        || record.statusCode === 504 || record.status === 504;
+    const record = error && typeof error === 'object' ? error as {kind?: unknown; statusCode?: unknown} : undefined;
+    return record?.kind === 'timeout' || record?.statusCode === 408 || record?.statusCode === 504;
 }
 
 /** 同图多行批次留在单条健康线路上完成，按本地策略记忆自动缩块或跳过不兼容合批，并实时保留已完成槽位供二层兜底复用。 */
 async function translateCoherentImageProvider(
     id: FreeProviderId, message: PreparedRequest & {origin: string}, sources: readonly string[],
     signal: AbortSignal, attemptDeadline: number, callerSignal: AbortSignal | undefined,
-    lease?: FreeFallbackLease, scalarProviders?: Set<string>, salvaged?: Map<number, string>,
+    lease: FreeFallbackLease, scalarProviders: Set<string>, salvaged: Map<number, string>,
 ): Promise<string> {
     const current = requireTranslationProviderConfig(message);
     const packet = serializeTranslationSlots(sources);
     const baseConcurrency = coherentImageChunkConcurrency(id);
-    const strategy = strategyMemory!.acquireStrategy(id);
-    const effectiveMode: FreeBatchStrategyMode = scalarProviders?.has(id) ? 'disabled' : strategy.mode;
+    const memory = getStrategyMemory();
+    const strategy = memory.acquireStrategy(id);
+    const effectiveMode: FreeBatchStrategyMode = scalarProviders.has(id) ? 'disabled' : strategy.mode;
     const makeChunkRequest = (chunkSignal: AbortSignal): TranslationProviderRequest<string> => ({
         ...message,
         abortSignal: chunkSignal,
         requestTimeoutMs: Math.max(0, Math.min(attemptDeadline - Date.now(), message[FREE_TRANSLATION_DEADLINE] - Date.now())),
     });
     const recordSalvaged = (indexes: readonly number[], values: readonly string[]) => {
-        if (!salvaged) return;
         indexes.forEach((slotIndex, offset) => { salvaged.set(slotIndex, values[offset]!); });
+    };
+    const translateScalarItem = async (source: string, slotIndex: number, chunkSignal: AbortSignal): Promise<string[]> => {
+        const value = await translateProviderText(id, {...makeChunkRequest(chunkSignal), origin: source}, lease);
+        if (typeof value !== 'string' || !value.trim()) throw new InvalidFreeGroupResultError();
+        recordSalvaged([slotIndex], [value]);
+        return [value];
     };
     try {
         if (isNativeFreeBatchEnabledFor(id, current) && effectiveMode !== 'disabled') {
@@ -321,67 +311,57 @@ async function translateCoherentImageProvider(
                     return values;
                 });
                 const packed = packFreeGroupTranslations(packet, translations);
-                strategyMemory!.recordSuccess(id, effectiveMode);
+                memory.recordSuccess(id, effectiveMode);
                 return packed;
             } catch (error) {
                 if (!callerSignal?.aborted) {
                     if (sources.length > 1 && isAttemptTimeoutFailure(error, signal, callerSignal, attemptDeadline)) {
-                        strategyMemory!.recordFailure(id, 'timeout');
+                        memory.recordFailure(id, 'timeout');
                     } else if (error instanceof InvalidFreeGroupResultError) {
-                        strategyMemory!.recordFailure(id, 'protocol');
-                        scalarProviders?.add(id);
+                        memory.recordFailure(id, 'protocol');
+                        scalarProviders.add(id);
                     }
                 }
                 throw error;
             }
         }
         const basePackLimits = effectiveMode !== 'disabled' ? getFreeImagePackLimits(id) : undefined;
-        const packedTranslator = basePackLimits ? packedProviderTranslators[id] : undefined;
-        if (basePackLimits && packedTranslator && sources.length > 1) {
+        if (basePackLimits && sources.length > 1) {
             const packLimits = effectiveMode === 'reduced' ? reduceFreeImagePackLimits(basePackLimits) : basePackLimits;
             const chunks = groupPackedImageSources(sources, packLimits);
             const concurrency = effectiveMode === 'reduced' ? 1 : baseConcurrency;
             const hasPackedChunk = chunks.some(chunk => chunk.packed);
             try {
                 const translations = await runProbedBoundedChunks(chunks, concurrency, signal, async (chunk, _index, chunkSignal) => {
+                    if (!chunk.packed) return translateScalarItem(chunk.sources[0]!, chunk.indexes[0]!, chunkSignal);
                     const chunkMessage = makeChunkRequest(chunkSignal);
-                    if (!chunk.packed) {
-                        const value = await translateProviderText(id, {...chunkMessage, origin: chunk.sources[0]!}, lease);
-                        if (typeof value !== 'string' || !value.trim()) throw new InvalidFreeGroupResultError();
-                        recordSalvaged(chunk.indexes, [value]);
-                        return [value];
-                    }
                     const joined = serializePackedImageChunk(chunk.sources);
                     try {
-                        const raw = await packedTranslator({...chunkMessage, origin: joined, serviceOverride: id});
+                        const raw = await translatePackedProviderText(id, {...chunkMessage, origin: joined, serviceOverride: id});
                         const lines = parsePackedImageChunk(raw, chunk.sources.length);
                         const values = chunk.sources.map((source, offset) => validateFreeGroupSlot(source, lines[offset], chunkMessage));
                         recordSalvaged(chunk.indexes, values);
                         return values;
                     } catch (error) {
                         if (!signal.aborted && !callerSignal?.aborted && isPackedImageCompatibilityError(error)) {
-                            scalarProviders?.add(id);
-                            strategyMemory!.recordFailure(id, 'alignment');
+                            scalarProviders.add(id);
+                            memory.recordFailure(id, 'alignment');
                         }
                         throw error;
                     }
                 });
                 const packed = packFreeGroupTranslations(packet, translations);
-                if (hasPackedChunk) strategyMemory!.recordSuccess(id, effectiveMode);
+                if (hasPackedChunk) memory.recordSuccess(id, effectiveMode);
                 return packed;
             } catch (error) {
                 if (hasPackedChunk && isAttemptTimeoutFailure(error, signal, callerSignal, attemptDeadline)) {
-                    strategyMemory!.recordFailure(id, 'timeout');
+                    memory.recordFailure(id, 'timeout');
                 }
                 throw error;
             }
         }
-        const translations = await runProbedBoundedChunks(sources, baseConcurrency, signal, async (source, index, chunkSignal) => {
-            const value = await translateProviderText(id, {...makeChunkRequest(chunkSignal), origin: source}, lease);
-            if (typeof value !== 'string' || !value.trim()) throw new InvalidFreeGroupResultError();
-            recordSalvaged([index], [value]);
-            return [value];
-        });
+        const translations = await runProbedBoundedChunks(sources, baseConcurrency, signal, (source, index, chunkSignal) =>
+            translateScalarItem(source, index, chunkSignal));
         return packFreeGroupTranslations(packet, translations);
     } finally {
         strategy.releaseProbe();
@@ -509,7 +489,7 @@ function candidatesFor(
         routeByIdentity.set(identity, id);
         let candidateWeight: number = provider.defaultWeight;
         if (import.meta.env.BROWSER !== 'userscript' && coherentImageBatch && groupSources && groupSources.length > 1) {
-            const rememberedMode = scalarProviders?.has(id) ? 'disabled' : strategyMemory!.peekMode(id);
+            const rememberedMode = scalarProviders!.has(id) ? 'disabled' : getStrategyMemory().peekMode(id);
             if (groupSources.length > 3 && id === 'myMemory') candidateWeight = 0.1;
             else if (rememberedMode === 'disabled') candidateWeight = Math.min(candidateWeight, 0.25);
             else if (rememberedMode === 'reduced') candidateWeight = Math.max(0.5, candidateWeight * 0.6);
@@ -530,7 +510,7 @@ function candidatesFor(
                 );
                 if (import.meta.env.BROWSER !== 'userscript' && coherentImageBatch && groupSources) {
                     return translateCoherentImageProvider(
-                        provider.id, request, groupSources, signal, attemptDeadline, message.abortSignal, lease, scalarProviders, salvaged,
+                        provider.id, request, groupSources, signal, attemptDeadline, message.abortSignal, lease, scalarProviders!, salvaged!,
                     );
                 }
                 if (groupSources && isNativeFreeBatchProvider(provider.id)
@@ -618,17 +598,16 @@ function groupFreeSlots(
 }
 
 function readShortBackupRetryDelayMs(error: unknown, backupDeadline: number): number | undefined {
-    if (!error || typeof error !== 'object') return undefined;
-    const record = error as {code?: unknown; retryAfterMs?: unknown};
-    if (record.code !== 'FREE_TRANSLATION_TEMPORARILY_UNAVAILABLE') return undefined;
-    const delay = record.retryAfterMs;
-    if (typeof delay !== 'number' || !Number.isFinite(delay) || delay <= 0) return undefined;
-    if (delay > FREE_TRANSLATION_IMAGE_BACKUP_MAX_COOLDOWN_WAIT_MS) return undefined;
-    return Date.now() + delay < backupDeadline - 500 ? Math.ceil(delay) : undefined;
+    const {code, retryAfterMs} = error as {code?: unknown; retryAfterMs?: unknown};
+    if (code !== 'FREE_TRANSLATION_TEMPORARILY_UNAVAILABLE'
+        || typeof retryAfterMs !== 'number' || !Number.isFinite(retryAfterMs)
+        || retryAfterMs <= 0 || retryAfterMs > FREE_TRANSLATION_IMAGE_BACKUP_MAX_COOLDOWN_WAIT_MS) {
+        return undefined;
+    }
+    return Date.now() + retryAfterMs < backupDeadline - 500 ? Math.ceil(retryAfterMs) : undefined;
 }
 
 async function waitForBackupCooldown(delayMs: number, signal: AbortSignal): Promise<void> {
-    if (signal.aborted) throw abortErrorFromSignal(signal);
     await new Promise<void>((resolve, reject) => {
         const onAbort = () => {
             clearTimeout(timer);
@@ -651,7 +630,6 @@ async function translateImageBackupSlots(
     scalarProviders: Set<string>,
     backupDeadline: number,
 ): Promise<void> {
-    if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
     const groups = groupFreeImageBackupIndices(missingOrdinals, sources);
     const controller = new AbortController();
     const onCallerAbort = () => controller.abort(message.abortSignal?.reason);
@@ -677,13 +655,11 @@ async function translateImageBackupSlots(
 
     const translateSingleSlot = async (ordinal: number): Promise<void> => {
         const value = await withShortCooldownRetry(() => translatePreparedText(sources[ordinal]!, backupMessage));
-        if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
         salvaged.set(ordinal, value);
     };
 
     const worker = async () => {
         while (!stopped) {
-            if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
             const groupIndex = nextIndex++;
             if (groupIndex >= groups.length) return;
             const group = groups[groupIndex]!;
@@ -698,7 +674,6 @@ async function translateImageBackupSlots(
                     const translated = await withShortCooldownRetry(() => translatePreparedText(
                         groupPacket.payload, backupMessage, group.sources, scalarProviders, true, groupSalvaged,
                     ));
-                    if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
                     const values = parseTranslationSlots(groupPacket, translated)!;
                     group.ordinals.forEach((ordinal, offset) => {
                         salvaged.set(ordinal, values[offset]!);
@@ -708,9 +683,8 @@ async function translateImageBackupSlots(
                     groupSalvaged.forEach((value, offset) => {
                         salvaged.set(group.ordinals[offset]!, value);
                     });
-                    const remaining = group.ordinals.filter(ordinal => !salvaged.has(ordinal));
-                    for (const ordinal of remaining) {
-                        if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
+                    for (const ordinal of group.ordinals) {
+                        if (salvaged.has(ordinal)) continue;
                         await translateSingleSlot(ordinal);
                     }
                 }
@@ -748,7 +722,7 @@ async function translateFreeBatch(texts: string[], message: PreparedRequest, ima
             });
     }
     if (import.meta.env.BROWSER !== 'userscript' && imageBatch && texts.length > 1) {
-        await strategyMemory!.ensureLoaded(message.abortSignal);
+        await getStrategyMemory().ensureLoaded(message.abortSignal);
         const entries = texts.flatMap((source, index) => source.trim() ? [{index, source}] : []);
         const sources = entries.map(entry => entry.source);
         const packet = serializeTranslationSlots(sources);

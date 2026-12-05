@@ -73,7 +73,6 @@ const VALID_REASONS = new Set<string>(['alignment', 'timeout', 'protocol']);
 const NOOP = () => undefined;
 
 async function boundedLoad<T>(request: Promise<T>, limitMs: number, signal?: AbortSignal): Promise<T | undefined> {
-    if (signal?.aborted) throw abortErrorFromSignal(signal);
     let timer: ReturnType<typeof setTimeout>;
     let onAbort!: () => void;
     try {
@@ -228,26 +227,13 @@ export function createFreeStrategyMemory(dependencies: FreeStrategyMemoryDepende
         };
         entries.delete(providerId);
         entries.set(providerId, next);
-        if (entries.size > MAX_PERSISTED_STRATEGY_ENTRIES) {
-            const oldest = [...entries.entries()].find(([key, item]) => key !== providerId && !item.probing);
-            if (oldest) entries.delete(oldest[0]);
-        }
         void persist();
     }
 
     function recordSuccess(providerId: string, usedMode: FreeBatchStrategyMode): void {
-        const existing = entries.get(providerId);
-        if (!existing) return;
-        if (usedMode === 'normal') {
-            entries.delete(providerId);
-            void persist();
-            return;
-        }
-        if (usedMode === 'reduced' && existing.mode === 'disabled') {
-            existing.mode = 'reduced';
-            existing.updatedAt = now();
-            void persist();
-        }
+        if (usedMode !== 'normal' || !entries.has(providerId)) return;
+        entries.delete(providerId);
+        void persist();
     }
 
     async function getSnapshot(): Promise<readonly PersistedFreeStrategyEntry[]> {

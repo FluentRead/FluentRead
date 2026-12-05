@@ -188,7 +188,6 @@ export async function runProbedBoundedChunks<TChunk, TResult>(
 
     const worker = async () => {
         while (!stopped) {
-            if (controller.signal.aborted) throw abortErrorFromSignal(controller.signal);
             const chunkIndex = nextIndex++;
             if (chunkIndex >= chunks.length) return;
             try {
@@ -206,7 +205,6 @@ export async function runProbedBoundedChunks<TChunk, TResult>(
     try {
         const workerCount = Math.min(Math.max(1, Math.floor(concurrency)), chunks.length - 1);
         await Promise.all(Array.from({length: workerCount}, () => worker()));
-        if (signal.aborted) throw abortErrorFromSignal(signal);
         return results.flat();
     } finally {
         signal.removeEventListener('abort', onParentAbort);

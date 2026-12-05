@@ -17,6 +17,7 @@ import {translateFreeWebText} from '@/src/providers/translation/free-web';
 import {resetAlibabaCsrfCache, translateOfficialFreeWebText} from '@/src/providers/translation/free-official-web';
 import {translateFreeChineseWebText} from '@/src/providers/translation/free-chinese-web';
 import {translatePublicFreeWebText} from '@/src/providers/translation/free-public-web';
+import {translateExtendedFreeWebText} from '@/src/providers/translation/free-extended-web';
 import {translateBilibiliFree} from '@/src/providers/translation/bilibili-free';
 
 describe('freeImageBatch 纯分块与探测并发调度', () => {
@@ -82,6 +83,29 @@ describe('freeImageBatch 纯分块与探测并发调度', () => {
         })).rejects.toThrow('chunk-1 failed');
         expect(started).toEqual([0, 1, 2]);
         expect(siblingAborted).toBe(true);
+
+        // 空分块、预取消、执行中父信号取消（含返回后取消与最终取消）边界
+        expect(await runProbedBoundedChunks([], 2, new AbortController().signal, async () => [])).toEqual([]);
+        const preAborted = new AbortController();
+        preAborted.abort(new Error('pre aborted'));
+        await expect(runProbedBoundedChunks([1], 2, preAborted.signal, async () => ['x'])).rejects.toThrow('pre aborted');
+
+        const midAbort = new AbortController();
+        await expect(runProbedBoundedChunks([0, 1, 2], 1, midAbort.signal, async chunk => {
+            if (chunk === 1) midAbort.abort(new Error('parent aborted mid chunk'));
+            return [`r-${chunk}`];
+        })).rejects.toThrow('parent aborted mid chunk');
+
+        const loopAbort = new AbortController();
+        await expect(runProbedBoundedChunks([0, 1, 2, 3], 2, loopAbort.signal, async chunk => {
+            if (chunk === 0) return ['r-0'];
+            if (chunk === 1) {
+                await new Promise(resolve => setTimeout(resolve, 10));
+                return ['r-1'];
+            }
+            loopAbort.abort(new Error('loop aborted'));
+            return ['r-2'];
+        })).rejects.toThrow('loop aborted');
     });
 });
 
@@ -150,5 +174,15 @@ describe('单文本免费适配器多句合批单请求传输', () => {
         await expect(translateBilibiliFree({origin: packed, sourceLanguage: 'en', targetLanguage: 'zh-Hans'}, {strictLines: true}))
             .resolves.toBe('单行错位结果');
         expect(biliFetch).toHaveBeenCalledOnce();
+
+        // 6. 扩展免费适配器（glosbeFree 单次 POST）
+        const glosbeFetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+            expect(init?.body).toBe(packed);
+            return Response.json({translation: translated});
+        });
+        vi.stubGlobal('fetch', glosbeFetch);
+        await expect(translateExtendedFreeWebText('glosbeFree', packed, 'en', 'zh-Hans', undefined, {splitLines: false}))
+            .resolves.toBe(translated);
+        expect(glosbeFetch).toHaveBeenCalledOnce();
     });
 });

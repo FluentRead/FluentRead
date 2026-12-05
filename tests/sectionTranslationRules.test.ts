@@ -98,4 +98,11 @@ describe('局部区域规则的输入与迁移边界', () => {
         expect(JSON.stringify(buildConfigDiff(new Config(), config))).toContain('记住的翻译区域');
         expect(JSON.stringify(buildConfigDiff(new Config(), config))).toContain('提醒');
     });
+
+    it('有界缓存作用域解析在超过容量后自动重置并维持精确匹配', () => {
+        for (let index = 0; index < 270; index += 1) {
+            expect(normalizeSectionRuleSite(`site-${index}.example.com/docs`)).toBe(`site-${index}.example.com/docs/`);
+        }
+        expect(matchesSectionTranslationRule(rule({site: 'site-269.example.com/docs/'}), 'https://site-269.example.com/docs/a')).toBe(true);
+    });
 });

@@ -31,8 +31,20 @@ interface RuleSite {
     site: string;
 }
 
+const RULE_SITE_CACHE_MAX = 256;
+const ruleSiteCache = new Map<string, RuleSite | null>();
+
 function parseRuleSite(value: unknown): RuleSite | null {
     if (typeof value !== 'string') return null;
+    const cached = ruleSiteCache.get(value);
+    if (cached !== undefined) return cached;
+    const result = parseRuleSiteUncached(value);
+    if (ruleSiteCache.size >= RULE_SITE_CACHE_MAX) ruleSiteCache.clear();
+    ruleSiteCache.set(value, result);
+    return result;
+}
+
+function parseRuleSiteUncached(value: string): RuleSite | null {
     const input = value.trim();
     // 作用域不是任意 URL：不保存凭据、查询、锚点或通配路径，避免访问令牌意外进入配置。
     if (!input || input.length > 512 || /[\s\\?#@]/u.test(input) || /^[a-z][a-z\d+.-]*:\/\//iu.test(input)) return null;

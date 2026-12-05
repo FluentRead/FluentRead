@@ -1,10 +1,11 @@
 /**
  * @file src/core/site-adaptation/compiler.ts
  * 文件职责：将网站适配 JSON 编译为既有候选引擎使用的适配器，并组合内置与用户规则。
- * 主要内容：编译精确元素禁译覆盖及其动态属性依赖，展开单层模板、匹配域名和路径并执行自定义整条覆盖；内置 Mastodon 发现应用外壳正文，man7 授予手册准备能力，BBC 保护纯署名图注，Facebook 核验帖子控件，X 保护 GIF 播放器标签以及跨正文与全节点范围的侧边栏/用户名/@handle/时间戳/浏览量；用户覆盖与停用会撤销内置能力。
+ * 主要内容：编译精确元素禁译覆盖及其动态属性依赖，展开单层模板、预编译域名与路径索引并缓存冻结规则包的编译结果，执行自定义整条覆盖；内置 Mastodon 发现应用外壳正文，man7 授予手册准备能力，BBC 保护纯署名图注，Facebook 核验帖子控件，X 保护 GIF 播放器标签以及跨正文与全节点范围的侧边栏/用户名/@handle/时间戳/浏览量；用户覆盖与停用会撤销内置能力。
  * 模块边界：仅匹配 URL 与声明内容边界，不注入脚本或样式，不监听页面生命周期。
  */
 
+import {builtinSiteRulePack} from './catalog';
 import {isLiteralLabel, isLiteralToken} from './literalLabel';
 import {withBbcCreditCaptionProtection} from './bbcCreditCaption';
 import {withXGifLabelProtection} from './xGifLabel';
@@ -102,11 +103,14 @@ export function resolveSiteRule(pack: SiteRulePack, rule: SiteRule): SiteRule {
     return JSON.parse(JSON.stringify(resolved)) as SiteRule;
 }
 
-/** 仅 * 具有特殊含义；其他字符按字面匹配，不构造用户提供的正则表达式。 */
-function matchesPath(pathname: string, pattern: string): boolean {
-    const parts = pattern.split('*');
+/** 仅 * 具有特殊含义；预拆分静态片段，避免每次匹配重复切分路径或构造正则。 */
+function compilePathPatterns(patterns: readonly string[] | undefined): readonly (readonly string[])[] {
+    return patterns?.length ? patterns.map((pattern) => pattern.split('*')) : [];
+}
+
+function matchesCompiledPath(pathname: string, parts: readonly string[]): boolean {
     if (!pathname.startsWith(parts[0]!)) return false;
-    if (parts.length === 1) return pathname === pattern;
+    if (parts.length === 1) return pathname === parts[0]!;
     let offset = parts[0]!.length;
     for (let index = 1; index < parts.length - 1; index += 1) {
         const position = pathname.indexOf(parts[index]!, offset);
@@ -117,8 +121,105 @@ function matchesPath(pathname: string, pattern: string): boolean {
     return pathname.length - suffix.length >= offset && pathname.endsWith(suffix);
 }
 
+function matchesRulePaths(
+    pathname: string,
+    includePaths: readonly (readonly string[])[],
+    excludePaths: readonly (readonly string[])[],
+): boolean {
+    return (!includePaths.length || includePaths.some((parts) => matchesCompiledPath(pathname, parts)))
+        && !excludePaths.some((parts) => matchesCompiledPath(pathname, parts));
+}
+
+interface IndexedSiteRuleEntry {
+    index: number;
+    rule: SiteRule;
+    includePaths: readonly (readonly string[])[];
+    excludePaths: readonly (readonly string[])[];
+}
+
+interface SiteRuleHostIndex {
+    exact: Map<string, IndexedSiteRuleEntry[]>;
+    wildcard: Map<string, IndexedSiteRuleEntry[]>;
+}
+
+const frozenHostIndexCache = new WeakMap<SiteRulePack, SiteRuleHostIndex>();
+
+function normalizeMatchHost(host: string): string {
+    return host.toLowerCase().replace(/\.$/u, '');
+}
+
+function buildSiteRuleHostIndex(pack: SiteRulePack): SiteRuleHostIndex {
+    const exact = new Map<string, IndexedSiteRuleEntry[]>();
+    const wildcard = new Map<string, IndexedSiteRuleEntry[]>();
+    const add = (bucket: Map<string, IndexedSiteRuleEntry[]>, key: string, entry: IndexedSiteRuleEntry) => {
+        const list = bucket.get(key);
+        if (list) list.push(entry);
+        else bucket.set(key, [entry]);
+    };
+    pack.rules.forEach((rule, index) => {
+        const entry: IndexedSiteRuleEntry = {
+            index,
+            rule,
+            includePaths: compilePathPatterns(rule.match.paths),
+            excludePaths: compilePathPatterns(rule.match.excludePaths),
+        };
+        for (const rawHost of rule.match.hosts) {
+            const normalized = normalizeMatchHost(rawHost);
+            if (normalized.startsWith('*.')) add(wildcard, normalized.slice(2), entry);
+            else if (normalized) add(exact, normalized, entry);
+        }
+    });
+    return {exact, wildcard};
+}
+
+function isDeeplyFrozen(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null) return true;
+    if (!Object.isFrozen(value)) return false;
+    return Object.values(value).every(isDeeplyFrozen);
+}
+
+function isCacheableRulePack(pack: SiteRulePack): boolean {
+    return pack === builtinSiteRulePack || isDeeplyFrozen(pack);
+}
+
+function getSiteRuleHostIndex(pack: SiteRulePack): SiteRuleHostIndex {
+    if (!isCacheableRulePack(pack)) return buildSiteRuleHostIndex(pack);
+    let cached = frozenHostIndexCache.get(pack);
+    if (!cached) {
+        cached = buildSiteRuleHostIndex(pack);
+        frozenHostIndexCache.set(pack, cached);
+    }
+    return cached;
+}
+
+/** 按主机名哈希索引与预编译路径片段快速查找命中 URL 的规则，避免为预览全量编译 200+ 适配器。 */
+export function matchSiteRulesForUrl(pack: SiteRulePack, url: URL): SiteRule[] {
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return [];
+    const hostname = normalizeMatchHost(url.hostname);
+    if (!hostname) return [];
+    const index = getSiteRuleHostIndex(pack);
+    const matched = new Map<number, IndexedSiteRuleEntry>();
+    const collect = (entries: readonly IndexedSiteRuleEntry[] | undefined) => {
+        if (!entries) return;
+        for (const entry of entries) matched.set(entry.index, entry);
+    };
+    collect(index.exact.get(hostname));
+    collect(index.wildcard.get(hostname));
+    let dot = hostname.indexOf('.');
+    while (dot >= 0) {
+        collect(index.wildcard.get(hostname.slice(dot + 1)));
+        dot = hostname.indexOf('.', dot + 1);
+    }
+    return [...matched.values()]
+        .sort((left, right) => left.index - right.index)
+        .filter((entry) => matchesRulePaths(url.pathname, entry.includePaths, entry.excludePaths))
+        .map((entry) => entry.rule);
+}
+
 function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter {
     const recipe = resolveRecipe(pack, rule);
+    const includePaths = compilePathPatterns(rule.match.paths);
+    const excludePaths = compilePathPatterns(rule.match.excludePaths);
     const adapter = createDeclarativeAdapter({
         id: rule.id,
         priority: rule.priority,
@@ -163,8 +264,7 @@ function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter
         },
         matches(url: URL): boolean {
             return (url.protocol === 'https:' || url.protocol === 'http:') && adapter.matches(url)
-                && (!rule.match.paths?.length || rule.match.paths.some((path) => matchesPath(url.pathname, path)))
-                && !rule.match.excludePaths?.some((path) => matchesPath(url.pathname, path));
+                && matchesRulePaths(url.pathname, includePaths, excludePaths);
         },
     };
 }
@@ -197,10 +297,9 @@ function* discoverMastodonApplicationShellTargets(root: Node, {url}: AdapterCont
     }
 }
 
-/** 用户同名规则整条替换，保留内置位置；新增规则按声明顺序追加。 */
-export function composeSiteAdapters(builtinPack: SiteRulePack, settings: SiteAdaptationSettings): TranslationSiteAdapter[] {
-    if (!settings.enabled) return [];
-    const disabled = new Set(settings.disabledRuleIds);
+const frozenBuiltinAdapterCache = new WeakMap<SiteRulePack, ReadonlyMap<string, TranslationSiteAdapter>>();
+
+function buildBuiltinAdapterMap(builtinPack: SiteRulePack): Map<string, TranslationSiteAdapter> {
     const adapters = new Map(compileSiteRulePack(builtinPack).map((adapter) => [adapter.id, adapter]));
     const mastodon = adapters.get('mastodon');
     if (mastodon) mastodon.discoverApplicationShellTargets = discoverMastodonApplicationShellTargets;
@@ -215,6 +314,29 @@ export function composeSiteAdapters(builtinPack: SiteRulePack, settings: SiteAda
     const facebook = adapters.get('facebook-public-post');
     if (facebook) adapters.set('facebook-public-post', withFacebookPublicPostControlsProtection(
         withFacebookPublicPostReplySummaryProtection(withFacebookPublicPostDialogLabelProtection(facebook))));
+    return adapters;
+}
+
+function getBuiltinAdapterMap(builtinPack: SiteRulePack): ReadonlyMap<string, TranslationSiteAdapter> {
+    if (!isCacheableRulePack(builtinPack)) return buildBuiltinAdapterMap(builtinPack);
+    let cached = frozenBuiltinAdapterCache.get(builtinPack);
+    if (!cached) {
+        cached = buildBuiltinAdapterMap(builtinPack);
+        frozenBuiltinAdapterCache.set(builtinPack, cached);
+    }
+    return cached;
+}
+
+/** 用户同名规则整条替换，保留内置位置；新增规则按声明顺序追加。 */
+export function composeSiteAdapters(builtinPack: SiteRulePack, settings: SiteAdaptationSettings): TranslationSiteAdapter[] {
+    if (!settings.enabled) return [];
+    const disabled = new Set(settings.disabledRuleIds);
+    const baseAdapters = getBuiltinAdapterMap(builtinPack);
+    if (settings.custom.rules.length === 0) {
+        const values = [...baseAdapters.values()];
+        return disabled.size === 0 ? values : values.filter((adapter) => !disabled.has(adapter.id));
+    }
+    const adapters = new Map(baseAdapters);
     compileSiteRulePack(settings.custom).forEach((adapter) => adapters.set(adapter.id, adapter));
     return [...adapters.values()].filter((adapter) => !disabled.has(adapter.id));
 }

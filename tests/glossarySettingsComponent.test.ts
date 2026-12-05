@@ -5,6 +5,12 @@ import * as runtime from 'vue';
 import {parseHTML} from 'linkedom';
 import GlossarySettings from '@/src/features/glossary/ui/GlossarySettings.vue';
 import BuiltinGlossaries from '@/src/features/glossary/ui/BuiltinGlossaries.vue';
+import GlossaryEntryWorkspace from '@/src/features/glossary/ui/GlossaryEntryWorkspace.vue';
+import GlossaryHelpTip from '@/src/features/glossary/ui/GlossaryHelpTip.vue';
+import GlossaryImportDialog from '@/src/features/glossary/ui/GlossaryImportDialog.vue';
+import GlossaryLibraryRail from '@/src/features/glossary/ui/GlossaryLibraryRail.vue';
+import GlossaryLibrarySettingsDialog from '@/src/features/glossary/ui/GlossaryLibrarySettingsDialog.vue';
+import GlossaryPreviewDialog from '@/src/features/glossary/ui/GlossaryPreviewDialog.vue';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {translate} from '@/src/core/i18n';
 import {GLOSSARY_LIMITS, createGlossaryLibrary, normalizeGlossaryLibraries, type GlossaryLibrary} from '@/src/core/glossary';
@@ -40,6 +46,10 @@ vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: async 
 vi.mock('element-plus/es/components/select/style/css', () => ({}));
 vi.mock('element-plus', () => ({
   ElOption: {props: ['value', 'label'], setup: (props: any) => () => runtime.h('option', {value: props.value}, props.label)},
+  ElTooltip: {props: ['content', 'placement', 'teleported', 'trigger', 'showAfter', 'hideAfter', 'enterable', 'popperClass'], setup: (_props: any, {slots, expose}: any) => {
+    expose({onOpen: () => {}, onClose: () => {}, hide: () => {}});
+    return () => runtime.h('span', {'data-tooltip-port': ''}, [slots.default?.(), slots.content?.()]);
+  }},
   ElMessageBox: {confirm: (...args: unknown[]) => (globalThis as any).__fluentReadGlossarySettingsTest.confirm(...args)},
 }));
 vi.mock('@/src/ui/components/UiSelect.vue', () => ({default: {inheritAttrs: false, props: ['modelValue', 'disabled'], emits: ['update:modelValue', 'change'], setup(props: any, {attrs, slots, emit}: any) {
@@ -74,7 +84,7 @@ function mountComponent(component: import('vue').Component | undefined = undefin
   app.mount(dom.document.querySelector('main')!);
 }
 async function mountMetadataRender(): Promise<RenderElement[]> {
-  app.unmount();mountComponent();await settle();return elements;
+  app.unmount();mountComponent();await settle();state.settingsOpen = true;await settle();return elements;
 }
 
 function typeMetadataInput(input: RenderElement, value: string): void {
@@ -203,13 +213,14 @@ describe('GlossarySettings compiled component', () => {
     config.glossaryLibraries=[fixture('deleted')];app.unmount();const props=runtime.reactive({active:true});mountComponent(GlossarySettings,props);await settle();
     if(mode==='import'){state.openImport();state.importText='source,target\nimported-term,导入';await settle();}
     else {
+      state.activeTab='builtins';await settle();
       const card=dom.document.querySelector('[data-testid="builtin-ai-en-zh-hans"]')!;
-      [...card.querySelectorAll('button')].find(button=>button.textContent===translate('glossary.builtin.preview','zh-CN'))!.dispatchEvent(new dom.window.Event('click',{bubbles:true}));await settle();
+      [...card.querySelectorAll('button')].find(button=>button.textContent?.trim()===translate('glossary.builtin.preview','zh-CN'))!.dispatchEvent(new dom.window.Event('click',{bubbles:true}));await settle();
     }
     props.active=false;config.glossaryLibraries=[fixture('remote')];listeners.forEach(listener=>listener({...config,glossaryLibraries:[...config.glossaryLibraries]}));await settle();
     const dialog=dom.document.querySelector('[role="dialog"]')!;expect(dialog).toBeTruthy();
     const label=translate(mode==='import'?'glossary.confirmImport':'glossary.builtin.add','zh-CN');
-    [...dialog.querySelectorAll('button')].find(button=>button.textContent===label)!.dispatchEvent(new dom.window.Event('click',{bubbles:true}));await settle();
+    [...dialog.querySelectorAll('button')].find(button=>button.textContent?.trim()===label)!.dispatchEvent(new dom.window.Event('click',{bubbles:true}));await settle();
     expect(config.glossaryLibraries.some(library=>library.id==='deleted')).toBe(false);expect(config.glossaryLibraries.some(library=>library.id==='remote')).toBe(true);
     expect(config.glossaryLibraries).toHaveLength(2);expect(config.glossaryLibraries[1].entries.some(entry=>entry.source===(mode==='import'?'imported-term':'artificial intelligence'))).toBe(true);
   });
@@ -230,10 +241,13 @@ describe('GlossarySettings compiled component', () => {
   it('starts empty and disabled without saving defaults, and explains service support and local preview', () => {
     expect(state.ready).toBe(true); expect(state.enabled).toBe(false); expect(state.libraries).toEqual([]);
     expect(state.selected).toBeUndefined(); expect(state.preview.terms).toEqual([]);
+    expect(state.activeTab).toBe('libraries');
+    expect(dom.document.querySelector('[data-testid="builtin-glossaries"]')).toBeNull();
     expect(requestConfigPatch).not.toHaveBeenCalled();
     const component = readFileSync(resolve(process.cwd(), 'src/features/glossary/ui/GlossarySettings.vue'), 'utf8');
+    expect(component).toContain("t('glossary.emptyTitle')");
+    expect(component).toContain("ws('emptyQuickHint')");
     for (const key of ['glossary.emptyTitle', 'glossary.startHelp']) {
-      expect(component).toContain(`t('${key}')`);
       for (const language of ['zh-CN', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) expect(translate(key, language)).not.toBe(key);
     }
     expect(translate('glossary.services', 'zh-CN')).toContain('机器翻译和 AI 翻译');
@@ -420,7 +434,10 @@ describe('GlossarySettings compiled component', () => {
     if (deletion) {
       config.glossaryLibraries = config.glossaryLibraries.filter(library => library.id !== 'first');
       listeners.forEach(listener => listener(config));
-    } else state.selectLibrary('second');
+    } else {
+      state.selectLibrary('second');
+      state.settingsOpen = true;
+    }
     await settle();
     const second = metadataElement(elements, field);
     expect(second.value).toBe(field === 'name' ? 'second' : '');
@@ -676,9 +693,9 @@ describe('GlossarySettings search workload and reactive semantics', () => {
       const cached=state.searchTexts as string[]|undefined;
       reportOperations('fixed-library-500-entries-20-queries',{libraries:10,totalEntries:5000,selectedEntries:500,mounted,firstInput:first,following19Inputs:following,totalInputs:total,repeatedSameInput:repeated,cachedEntries:cached?.length??null,cachedCharacters:cached?.reduce((count,text)=>count+text.length,0)??null});
       expect(mounted.joinedLower).toBe(0);
-      expect(first).toEqual({joinedLower:500,sourceLower:0,targetLower:0,queryLower:1,queryTrim:2});
-      expect(following).toEqual({joinedLower:0,sourceLower:0,targetLower:0,queryLower:19,queryTrim:38});
-      expect(total).toEqual({joinedLower:500,sourceLower:0,targetLower:0,queryLower:20,queryTrim:40});
+      expect(first).toEqual({joinedLower:500,sourceLower:0,targetLower:0,queryLower:1,queryTrim:1});
+      expect(following).toEqual({joinedLower:0,sourceLower:0,targetLower:0,queryLower:19,queryTrim:19});
+      expect(total).toEqual({joinedLower:500,sourceLower:0,targetLower:0,queryLower:20,queryTrim:20});
       expect(repeated).toEqual(emptyOperations());expect(probe.localeArguments.every(args=>args.length===0)).toBe(true);
       expect(state.filteredEntries).toEqual([]);expect(requestConfigPatch).not.toHaveBeenCalled();
     }finally{probe.restore();}
@@ -695,8 +712,8 @@ describe('GlossarySettings search workload and reactive semantics', () => {
         perLibrary.push(difference(probe.snapshot(),before));queryInputs.push(difference(probe.snapshot(),afterSelection));
       }
       reportOperations('rotating-10-libraries-5000-entries-20-queries',{libraries:10,totalEntries:5000,queriesPerLibrary:2,perLibrary,selectionTransitions,queryInputs,total:probe.snapshot()});
-      expect(perLibrary).toEqual(Array.from({length:10},()=>({joinedLower:500,sourceLower:0,targetLower:0,queryLower:2,queryTrim:4})));
-      expect(probe.operations).toEqual({joinedLower:5000,sourceLower:0,targetLower:0,queryLower:20,queryTrim:40});
+      expect(perLibrary).toEqual(Array.from({length:10},()=>({joinedLower:500,sourceLower:0,targetLower:0,queryLower:2,queryTrim:2})));
+      expect(probe.operations).toEqual({joinedLower:5000,sourceLower:0,targetLower:0,queryLower:20,queryTrim:20});
       expect(state.searchTexts).toHaveLength(500);expect(probe.localeArguments.every(args=>args.length===0)).toBe(true);
       expect(requestConfigPatch).not.toHaveBeenCalled();
     }finally{probe.restore();}
@@ -824,14 +841,14 @@ describe('GlossarySettings queued library mutation intents', () => {
     {mode:'delete-other',remote:['a','b'],expected:['b','a']},
     {mode:'new-neighbor',remote:['a','remote','b','c'],expected:['a','b','remote','c']},
   ])('moves the accepted library identity one current step after external $mode',async({remote,expected})=>{
-    await mountLibraries([fixture('a'),fixture('b'),fixture('c')]);moveByButton('b',-1);expect(state.busy).toBe(true);expect(requestConfigPatch).not.toHaveBeenCalled();
+    await mountLibraries([fixture('a'),fixture('b'),fixture('c')]);state.priorityOpen=true;await settle();moveByButton('b',-1);expect(state.busy).toBe(true);expect(requestConfigPatch).not.toHaveBeenCalled();
     publishLibraries(remote.map(id=>fixture(id)));await settle();expect(libraryIds()).toEqual(expected);expect(state.busy).toBe(false);
   });
   it.each([
     {mode:'removed',remote:['a','c','remote']},
     {mode:'already at boundary',remote:['b','a','c','remote']},
   ])('treats an accepted move as a successful no-op when its library is $mode',async({remote})=>{
-    await mountLibraries([fixture('a'),fixture('b'),fixture('c')]);moveByButton('b',-1);publishLibraries(remote.map(id=>fixture(id)));await settle();
+    await mountLibraries([fixture('a'),fixture('b'),fixture('c')]);state.priorityOpen=true;await settle();moveByButton('b',-1);publishLibraries(remote.map(id=>fixture(id)));await settle();
     expect(libraryIds()).toEqual(remote);expect(requestConfigPatch).not.toHaveBeenCalled();expect(state.error).toBe('');expect(state.saved).toBe(false);expect(state.busy).toBe(false);
   });
   it.each(['delete','insert','id-collision'])('merges accepted import content with external %s and regenerates conflicting library identities',async mode=>{
@@ -922,16 +939,25 @@ describe('GlossarySettings queued library mutation intents', () => {
 
 describe('Glossary integration and user-content boundaries', () => {
   it('gives every branded select and pagination control an exact accessible name', () => {
-    const component = readFileSync(resolve(process.cwd(), 'src/features/glossary/ui/GlossarySettings.vue'), 'utf8');
-    const selects = component.match(/<ElSelect\b[^>]*>/gu) || [];
-    expect(selects).toHaveLength(7);
+    const readUi = (name: string) => readFileSync(resolve(process.cwd(), `src/features/glossary/ui/${name}`), 'utf8');
+    const allUi = [
+      'GlossarySettings.vue',
+      'GlossaryEntryWorkspace.vue',
+      'GlossaryLibrarySettingsDialog.vue',
+      'GlossaryPreviewDialog.vue',
+      'GlossaryImportDialog.vue',
+    ].map(readUi).join('\n');
+    const selects = allUi.match(/<ElSelect\b[\s\S]*?>/gu) || [];
+    expect(selects).toHaveLength(6);
     for (const select of selects) expect(select).toContain(':aria-label="t(\'glossary.');
     expect(selects.filter(select => select.includes("t('glossary.sourceLanguage')"))).toHaveLength(2);
     expect(selects.filter(select => select.includes("t('glossary.targetLanguage')"))).toHaveLength(2);
-    expect(selects.find(select => select.includes('v-model="importFormat"'))).toContain(':aria-label="t(\'glossary.format\')"');
-    expect(component.match(/<textarea\b[^>]*@change="updateDomains"[^>]*>/u)?.[0]).toContain(':aria-label="t(\'glossary.domains\')"');
+    expect(selects.find(select => select.includes("t('glossary.format')"))).toBeTruthy();
+    expect(selects.find(select => select.includes("t('glossary.exportFormat')"))).toBeTruthy();
+    expect(readUi('GlossaryLibrarySettingsDialog.vue').match(/<textarea\b[\s\S]*?@change="\$emit\('update-domains', \$event\)"[\s\S]*?>/u)?.[0])
+      .toContain(':aria-label="t(\'glossary.domains\')"');
     for (const key of ['glossary.previousPage', 'glossary.nextPage']) {
-      expect(component).toContain(`:aria-label="t('${key}')"`);
+      expect(readUi('GlossaryEntryWorkspace.vue')).toContain(`:aria-label="t('${key}')"`);
       for (const language of ['zh-CN', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) expect(translate(key, language)).not.toBe(key);
     }
   });
@@ -990,6 +1016,7 @@ describe('Glossary real template workflows', () => {
   });
 
   it('previews bundled terms, filters locally, closes and adds an editable copy through its actual parent event', async () => {
+    await click(document.querySelector('[data-testid="glossary-tab-builtins"]'));
     const card = document.querySelector('[data-testid="builtin-ai-en-zh-hans"]')!;
     await click(button('glossary.builtin.preview', card));
     const preview = () => document.querySelector('[data-testid="builtin-glossary-preview"]');
@@ -1005,6 +1032,7 @@ describe('Glossary real template workflows', () => {
     expect(preview()).toBeNull();expect(config.glossaryLibraries[0].preset?.id).toBe('ai-en-zh-hans');expect(config.glossaryEnabled).toBe(false);
     await click(button('glossary.builtin.preview', card));await click(document.querySelector('[data-dialog-close]'));expect(preview()).toBeNull();
     await click(button('glossary.builtin.manage', card));expect(config.glossaryLibraries).toHaveLength(1);
+    expect(state.activeTab).toBe('libraries');
     await click(document.querySelector('[role="switch"]'));expect(config.glossaryEnabled).toBe(true);
   });
 
@@ -1013,7 +1041,7 @@ describe('Glossary real template workflows', () => {
     await state.persist({glossaryLibraries: [library, fixture('second')]});
     const libraryId = config.glossaryLibraries[0].id;
     await click(document.querySelector(`[aria-label="${tr('glossary.nextPage')}"]`));expect(document.querySelector('.glossary-table tbody')!.textContent).toContain('source-31');
-    await click(document.querySelector(`[aria-label="${tr('glossary.previousPage')}"]`));expect(document.querySelector('.glossary-pagination')!.textContent).toContain('1/2');
+    await click(document.querySelector(`[aria-label="${tr('glossary.previousPage')}"]`));expect(document.querySelector('.glossary-pagination')!.textContent).toContain('1 / 2');
     await input(document.querySelector('.glossary-search input'), 'no-match');await click(button('glossary.clearSearch'));
     await click(button('glossary.addEntry'));
     await input(document.querySelector('.glossary-entry-form input[required]'), 'from-dom');
@@ -1026,15 +1054,22 @@ describe('Glossary real template workflows', () => {
     await input(document.querySelector(`#glossary-library-settings [aria-label="${tr('glossary.targetLanguage')}"]`), 'zh-hant');
     expect(config.glossaryLibraries[0]).toMatchObject({sourceLanguage: 'en', targetLanguage: 'zh-hant'});
     const enabled = document.querySelector('#glossary-library-settings input[type="checkbox"]') as HTMLInputElement;enabled.checked = false;enabled.dispatchEvent(new dom.window.Event('change', {bubbles: true}));await settle();
-    await click(button('glossary.libraryEnabled'));expect(config.glossaryLibraries[0].enabled).toBe(true);
-    await input(document.querySelector('.glossary-library-picker input'), 'second');expect(state.selectedId).toBe('second');
+    expect(config.glossaryLibraries[0].enabled).toBe(false);
+    await click(document.querySelector('[data-dialog-close]'));
+    await click(document.querySelector(`.glossary-inline-switch[aria-label="${tr('glossary.libraryEnabled')}"]`));
+    expect(config.glossaryLibraries[0].enabled).toBe(true);
+    const railPills = document.querySelectorAll('.glossary-rail-pill');
+    await click(railPills[1]);expect(state.selectedId).toBe('second');
+    await click(document.querySelector(`[aria-label="${tr('glossary.manageOrder')}"]`));
     await click(document.querySelector('.glossary-library-name'));expect(state.selectedId).toBe(libraryId);
+    await click(document.querySelector(`[aria-label="${tr('glossary.manageOrder')}"]`));
     const order = document.querySelectorAll('.glossary-library-order button');await click(order[1]);expect(config.glossaryLibraries[1].id).toBe(libraryId);
     await click(document.querySelectorAll('.glossary-library-order button')[2]);expect(config.glossaryLibraries[0].id).toBe(libraryId);
   });
 
   it.each(['CSV','TSV','JSON'])('exports a real library as %s and always releases the object URL', async format => {
     await state.persist({glossaryLibraries: [fixture('a/b')]});
+    await click(document.querySelector('.glossary-settings-toggle'));
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glossary-export');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const anchorClick = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(function (this: HTMLElement) {
@@ -1049,6 +1084,7 @@ describe('Glossary real template workflows', () => {
 
   it('releases the glossary download URL when the click fails', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
+    await click(document.querySelector('.glossary-settings-toggle'));
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glossary-sensitive');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {throw new Error('download failed');});
@@ -1064,6 +1100,7 @@ describe('Glossary real template workflows', () => {
 
   it('shows a recoverable fixed error when creating the glossary URL fails', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
+    await click(document.querySelector('.glossary-settings-toggle'));
     const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {throw new Error('sensitive detail');});
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     try {
@@ -1076,6 +1113,7 @@ describe('Glossary real template workflows', () => {
 
   it('attempts cleanup after a synchronous unmount without publishing a stale export error', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
+    await click(document.querySelector('.glossary-settings-toggle'));
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glossary-sensitive');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {app.unmount();throw new Error('late');});
@@ -1087,6 +1125,7 @@ describe('Glossary real template workflows', () => {
 
   it('does not turn a successful glossary download into an error when cleanup throws', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
+    await click(document.querySelector('.glossary-settings-toggle'));
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glossary-sensitive');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {throw new Error('cleanup');});
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {});
@@ -1098,6 +1137,7 @@ describe('Glossary real template workflows', () => {
 
   it('keeps a newer synchronously reentered export success when the older click fails', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
+    await click(document.querySelector('.glossary-settings-toggle'));
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:old').mockReturnValueOnce('blob:new');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});let nested = false;
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {
@@ -1112,6 +1152,7 @@ describe('Glossary real template workflows', () => {
 
   it('keeps a newer synchronously reentered export failure when the older click succeeds', async () => {
     await state.persist({glossaryLibraries: [fixture('private')]});
+    await click(document.querySelector('.glossary-settings-toggle'));
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:old').mockReturnValueOnce('blob:new');
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});let nested = false;
     const anchor = vi.spyOn(dom.window.HTMLElement.prototype, 'click').mockImplementation(() => {
@@ -1143,17 +1184,19 @@ describe('Glossary real template workflows', () => {
     await click(button('glossary.preview'));
     const panel = () => document.querySelector('[data-testid="glossary-preview"]')!;
     await input(panel().querySelector('textarea'), 'token');expect(panel().querySelectorAll('tbody tr')).toHaveLength(1);expect(panel().textContent).toContain(tr('glossary.conflicts'));
+    await click(button('glossary.checkScope', panel()));
     await input(panel().querySelector(`[aria-label="${tr('glossary.sourceLanguage')}"]`), 'en');
     await input(panel().querySelector(`[aria-label="${tr('glossary.targetLanguage')}"]`), 'ja');
     await input(panel().querySelector('input[type="url"]'), 'https://example.com/article');
     expect(panel().querySelectorAll('tbody tr')).toHaveLength(0);
+    await click(button('glossary.checkReasons', panel()));
     await click(panel().querySelector('.glossary-diagnostics button'));expect(panel()).toBeNull();
     await click(button('glossary.preview'));await input(panel().querySelector('textarea'), 'new-example');await click(button('glossary.addFromPreview', panel()));
     expect(document.querySelector('input[required]')).toHaveProperty('value', 'new-example');await click(button('common.cancel'));
     await click(button('glossary.preview'));await click(document.querySelector('[data-dialog-close]'));expect(panel()).toBeNull();
     await click(button('glossary.preview'));
     config.glossaryLibraries = [];listeners.forEach(listener=>listener(config));await settle();
-    await click(button('glossary.builtin.title', panel()));expect(dom.window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
+    await click(button('glossary.builtin.title', panel()));expect(state.activeTab).toBe('builtins');
   });
 
   it('imports through the actual text, format and warning controls, and closes both cancel routes', async () => {
@@ -1183,7 +1226,7 @@ describe('Glossary real template workflows', () => {
     finish('source,target\nlate,旧内容');await reading;await settle();
     expect(state.importText).toBe(text);expect(state.readingImportFile).toBe(false);
     expect(panel().querySelectorAll('.glossary-import-sample tbody tr')).toHaveLength(3);
-    expect(panel().querySelector('.glossary-import-preview')?.hasAttribute('open')).toBe(false);
+    expect(panel().querySelector('.glossary-import-full-list')).toBeNull();
     expect(config.glossaryLibraries).toHaveLength(0);
     await method('file');expect(state.importText).toBe('');expect(state.importFileName).toBe('');
     await method('text');expect(state.importText).toBe(text);
@@ -1233,12 +1276,180 @@ describe('Glossary real template workflows', () => {
     const list=Array.from({length:mode==='libraries'?20:10},(_,i)=>({...fixture(`capacity-${i}`),entries:mode==='libraries'?[]:Array.from({length:500},(_,j)=>({id:`term-${j}`,source:`term-${j}`,target:'译',caseSensitive:false}))}));
     list[0]={...list[0],preset:{id:'ai-en-zh-hans',version:2}} as typeof list[number];
     await state.persist({glossaryLibraries:list});
+    await click(document.querySelector('[data-testid="glossary-tab-builtins"]'));
     const missing=document.querySelector('[data-testid="builtin-software-en-zh-hans"]')!;
     const add=button('glossary.builtin.add',missing)!;expect(add.hasAttribute('disabled')).toBe(true);
     const installed=document.querySelector('[data-testid="builtin-ai-en-zh-hans"]')!;
     await click(button('glossary.builtin.manage',installed));expect(config.glossaryLibraries).toHaveLength(list.length);
-    await click(button('glossary.builtin.preview',missing));
+    await click(document.querySelector('[data-testid="glossary-tab-builtins"]'));
+    const missingAgain=document.querySelector('[data-testid="builtin-software-en-zh-hans"]')!;
+    await click(button('glossary.builtin.preview',missingAgain));
     const preview=document.querySelector('[data-testid="builtin-glossary-preview"]')!;expect(button('glossary.builtin.add',preview)!.hasAttribute('disabled')).toBe(true);
+  });
+
+  it('supports keyboard tab navigation, builtin catalog filtering, and scope-chip settings trigger', async () => {
+    const tablist = document.querySelector('[role="tablist"]')!;
+    tablist.dispatchEvent(Object.assign(new dom.window.Event('keydown', {bubbles: true, cancelable: true}), {key: 'ArrowRight'}));
+    await settle();
+    expect(state.activeTab).toBe('builtins');
+    await input(document.querySelector('.builtin-catalog-search input'), 'PyTorch');
+    expect(document.querySelectorAll('.builtin-card')).toHaveLength(1);
+    expect(document.querySelector('[data-testid="builtin-product-names"]')).toBeTruthy();
+    await input(document.querySelector('.builtin-catalog-search input'), 'nonexistent-pack-xyz');
+    expect(document.querySelectorAll('.builtin-card')).toHaveLength(0);
+    await click(document.querySelector('.builtin-empty-search button'));
+    expect(document.querySelectorAll('.builtin-card').length).toBeGreaterThan(1);
+    tablist.dispatchEvent(Object.assign(new dom.window.Event('keydown', {bubbles: true, cancelable: true}), {key: 'Home'}));
+    await settle();
+    expect(state.activeTab).toBe('libraries');
+    tablist.dispatchEvent(Object.assign(new dom.window.Event('keydown', {bubbles: true, cancelable: true}), {key: 'End'}));
+    await settle();
+    expect(state.activeTab).toBe('builtins');
+    tablist.dispatchEvent(Object.assign(new dom.window.Event('keydown', {bubbles: true, cancelable: true}), {key: 'ArrowLeft'}));
+    await settle();
+    expect(state.activeTab).toBe('libraries');
+    await state.persist({glossaryLibraries: [fixture('tech'), fixture('second')]});
+    await click(document.querySelector('.glossary-scope-chip'));
+    expect(state.settingsOpen).toBe(true);
+    // Scope chip and Aa badge use ElTooltip without redundant native title attribute
+    expect(document.querySelectorAll('.glossary-scope-chip')[1]?.hasAttribute('title')).toBe(false);
+    // Deleting one of multiple libraries closes the settings dialog instead of showing another library's settings
+    requestConfigPatch.mockRejectedValueOnce(new Error('delete fail'));
+    await state.deleteLibrary();
+    expect(state.settingsOpen).toBe(true);
+    await state.deleteLibrary();
+    expect(state.settingsOpen).toBe(false);
+    expect(config.glossaryLibraries).toHaveLength(1);
+    expect(state.selectedId).toBe('second');
+  });
+
+  it('mounts and verifies all modular glossary child SFCs directly', async () => {
+    // 1. GlossaryHelpTip: focus, blur, Esc, hover
+    app.unmount();
+    mountComponent(GlossaryHelpTip, {content: '提示内容', label: '帮助提示'});
+    await settle();
+    const tipBtn = document.querySelector('.glossary-help-tip')!;
+    expect(tipBtn.getAttribute('aria-label')).toBe('帮助提示');
+    tipBtn.dispatchEvent(new dom.window.Event('focus', {bubbles: true}));
+    tipBtn.dispatchEvent(new dom.window.Event('blur', {bubbles: true}));
+    tipBtn.dispatchEvent(Object.assign(new dom.window.Event('keydown', {bubbles: true}), {key: 'Escape'}));
+
+    // 2. GlossaryLibraryRail: selection, priority dialog open & move emit
+    const onSelect = vi.fn();
+    const onMove = vi.fn();
+    const onPriorityOpen = vi.fn();
+    app.unmount();
+    mountComponent(GlossaryLibraryRail, {
+      libraries: [fixture('lib-a'), fixture('lib-b')],
+      selectedId: 'lib-a',
+      priorityOpen: true,
+      busy: false,
+      onSelect,
+      onMove,
+      'onUpdate:priorityOpen': onPriorityOpen,
+    });
+    await settle();
+    await click(document.querySelectorAll('.glossary-rail-pill')[1]);
+    expect(onSelect).toHaveBeenCalledWith('lib-b');
+    await click(document.querySelector(`[aria-label="${translate('glossary.moveDown', 'zh-CN', {name: 'lib-a'})}"]`));
+    expect(onMove).toHaveBeenCalledWith('lib-a', 1);
+
+    // 3. GlossaryEntryWorkspace: header chips, toggle switch, settings button
+    const onOpenSettings = vi.fn();
+    const onToggleEnabled = vi.fn();
+    app.unmount();
+    mountComponent(GlossaryEntryWorkspace, {
+      library: fixture('work'),
+      baseLanguageOptions: [{value: 'zh-hans', label: '简体中文 / Simplified Chinese'}],
+      ready: true,
+      busy: false,
+      settingsOpen: false,
+      atEntryLimit: false,
+      query: '',
+      searchActive: false,
+      entryPage: 0,
+      pageSize: 30,
+      entryDraft: null,
+      duplicateEntry: null,
+      filteredEntries: fixture('work').entries,
+      visibleEntries: fixture('work').entries,
+      onOpenSettings,
+      onToggleEnabled,
+    });
+    await settle();
+    await click(document.querySelector('.glossary-settings-toggle'));
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+    await click(document.querySelector('.glossary-inline-switch'));
+    expect(onToggleEnabled).toHaveBeenCalledWith(false);
+
+    // 4. GlossaryLibrarySettingsDialog: rename, export, delete emit
+    const onDownload = vi.fn();
+    const onDeleteLibrary = vi.fn();
+    app.unmount();
+    mountComponent(GlossaryLibrarySettingsDialog, {
+      open: true,
+      library: fixture('cfg'),
+      ready: true,
+      busy: false,
+      viewRevision: 0,
+      exportFormat: 'CSV',
+      metadataValue: (field: 'name' | 'domains') => field === 'name' ? 'cfg' : '',
+      languageOptions: () => [{value: 'zh-hans', label: '简体中文 / Simplified Chinese'}],
+      onDownload,
+      onDeleteLibrary,
+    });
+    await settle();
+    await click(button('glossary.export'));
+    expect(onDownload).toHaveBeenCalledOnce();
+    await click(button('glossary.deleteLibrary'));
+    expect(onDeleteLibrary).toHaveBeenCalledOnce();
+
+    // 5. GlossaryPreviewDialog: matches display & empty action
+    const onShowBuiltins = vi.fn();
+    app.unmount();
+    mountComponent(GlossaryPreviewDialog, {
+      open: true,
+      ready: true,
+      busy: false,
+      totalEntries: 0,
+      atEntryLimit: false,
+      libraries: [],
+      previewText: '',
+      previewSource: '',
+      previewTarget: 'zh-hans',
+      previewUrl: '',
+      preview: {terms: [], conflicts: []},
+      previewLibraries: [],
+      languageOptions: () => [],
+      onShowBuiltins,
+    });
+    await settle();
+    await click(button('glossary.builtin.title'));
+    expect(onShowBuiltins).toHaveBeenCalledOnce();
+
+    // 6. GlossaryImportDialog: method switch & confirm emit
+    const onConfirm = vi.fn();
+    app.unmount();
+    mountComponent(GlossaryImportDialog, {
+      open: true,
+      busy: false,
+      importMethod: 'text',
+      importFileName: '',
+      readingImportFile: false,
+      importText: 'source,target\nAPI,接口',
+      importFormat: 'csv',
+      acceptWarnings: false,
+      fileError: '',
+      importSaveError: '',
+      importPreview: {libraries: [fixture('imp')], warnings: [], errors: [], totalEntries: 1, acceptedEntries: 1},
+      importSample: fixture('imp').entries,
+      importErrors: [],
+      canImport: true,
+      onConfirm,
+    });
+    await settle();
+    await click(button('glossary.confirmImport'));
+    expect(onConfirm).toHaveBeenCalledOnce();
   });
 
 
@@ -1256,6 +1467,231 @@ describe('Glossary real template workflows', () => {
     props.disabled=false;await settle();await click(button('glossary.builtin.add',preview));expect(add).toHaveBeenCalledOnce();expect(add).toHaveBeenCalledWith('ai-en-zh-hans');
     props.enabled=true;props.libraries=[{...fixture('copy'),preset:{id:'ai-en-zh-hans',version:2}}];await settle();
     expect(document.querySelector('.builtin-disabled-note')).toBeNull();expect(button('glossary.builtin.manage',card)).toBeTruthy();
+  });
+
+  it('covers store validation guards, configReady rejection, file decoding/limits, and disposed edge paths', async () => {
+    // configReady rejection & pre-ready persist / addLibrary / startEntry / moveLibrary / patchLibrary / metadata / download guards
+    app.unmount();
+    let rejectReady!: (err: Error) => void;
+    const failingReady = new Promise<void>((_res, rej) => {rejectReady = rej;});
+    (globalThis as any)[stateKey].configReady = failingReady;
+    mountComponent();
+    expect(await state.persist({glossaryEnabled: true})).toBe(false);
+    expect(state.error).toBe(tr('glossary.loadFailed'));
+    expect(await state.addLibrary()).toBeUndefined();
+    await state.startEntry('blocked');
+    state.moveLibrary('missing', 1);
+    expect(await state.patchLibrary({enabled: false})).toBe(false);
+    state.editMetadata('name', event('ignored'));
+    await state.saveMetadata('name', {name: 'ignored'});
+    expect(state.metadataValue('name')).toBe('');
+    state.downloadLibrary();
+    rejectReady(new Error('boot failure'));
+    await settle();
+    expect(state.error).toBe(tr('glossary.loadFailed'));
+
+    // Reset with normal ready store
+    app.unmount();
+    (globalThis as any)[stateKey].configReady = Promise.resolve();
+    config.glossaryLibraries = [fixture('alpha')];
+    mountComponent();
+    await settle();
+
+    // updateName blank validation
+    state.settingsOpen = true;
+    await settle();
+    state.updateName(event('   '));
+    expect(state.error).toBe(tr('glossary.nameRequired'));
+
+    // saveEntry guards: no draft, blank source, duplicate entry, entryDirty with existing entry & target/caseSensitive
+    await state.saveEntry();
+    await state.editEntry();
+    state.entryDraft.source = '   ';
+    await state.saveEntry();
+    expect(state.error).toBe(tr('glossary.sourceRequired'));
+    state.entryDraft.source = 'token';
+    await state.saveEntry();
+    expect(state.error).toBe(tr('glossary.duplicateHelp'));
+    state.cancelEntry();
+    await state.editEntry(state.selected.entries[0]);
+    expect(state.entryDirty).toBe(false);
+    state.entryDraft.target = '改译';
+    expect(state.entryDirty).toBe(true);
+    state.cancelEntry();
+    await state.editEntry();
+    state.entryDraft.caseSensitive = true;
+    expect(state.entryDirty).toBe(true);
+    state.cancelEntry();
+
+    // startEntry blocked by existing error, then succeeds with over-length source (leaving source blank)
+    await state.startEntry('blocked-by-error');
+    expect(state.entryDraft).toBeNull();
+    state.error = '';
+    await state.startEntry('x'.repeat(GLOSSARY_LIMITS.termLength + 5));
+    expect(state.entryDraft.source).toBe('');
+    state.cancelEntry();
+
+    // moveLibrary invalid direction / unknown id
+    state.moveLibrary('alpha', 2);
+    state.moveLibrary('unknown', -1);
+
+    // Import file branches: empty file list, too large, .json / .tsv detection, arrayBuffer decode, decode error, same method no-op
+    state.openImport();
+    state.changeImportMethod('file');
+    await state.readImportFile({target: {files: [], value: ''}} as unknown as Event);
+    await state.readImportFile({target: {files: [{name: 'huge.csv', size: GLOSSARY_LIMITS.importBytes + 1}], value: 'huge.csv'}} as unknown as Event);
+    expect(state.fileError).toBe(tr('glossary.fileTooLarge'));
+
+    const jsonBytes = new TextEncoder().encode(JSON.stringify({entries: [{source: 'buf', target: '缓冲'}]}));
+    await state.readImportFile({target: {files: [{name: 'terms.json', size: jsonBytes.byteLength, arrayBuffer: async () => jsonBytes.buffer}], value: 'terms.json'}} as unknown as Event);
+    expect(state.importFormat).toBe('json');
+    expect(state.importText).toContain('buf');
+
+    const tsvBytes = new TextEncoder().encode('source\ttarget\nfoo\tbar');
+    await state.readImportFile({target: {files: [{name: 'terms.tsv', size: tsvBytes.byteLength, arrayBuffer: async () => tsvBytes.buffer}], value: 'terms.tsv'}} as unknown as Event);
+    expect(state.importFormat).toBe('tsv');
+    expect(state.importText).toContain('foo');
+
+    await state.readImportFile({target: {files: [{name: 'broken.csv', size: 10, arrayBuffer: async () => {throw new Error('corrupt');}}], value: 'broken.csv'}} as unknown as Event);
+    expect(state.fileError).toBe(tr('glossary.fileFailed'));
+
+    // patchLibrary / deleteLibrary / deleteEntry no-op when library removed externally before persist runs
+    await state.persist(() => null);
+    const pendingPatch = state.patchLibrary({name: 'gone'});
+    const pendingDelete = state.deleteLibrary();
+    config.glossaryLibraries = [];
+    listeners.forEach(listener => listener(config));
+    await pendingPatch;
+    await pendingDelete;
+    expect(config.glossaryLibraries).toEqual([]);
+
+    // confirmImport when selection changed during persist and error fallback
+    state.openImport();
+    state.changeImportMethod('text');
+    state.importText = 'source,target\nok,好';
+    await settle();
+    await state.confirmImport();
+    expect(config.glossaryLibraries).toHaveLength(1);
+
+    // Disposed guards (selectLibrary, editEntry, saveEntry after unmount, hidden subscriber after unmount)
+    await state.editEntry();
+    state.entryDraft.source = 'disposed-term';
+    let releaseSave!: () => void;
+    requestConfigPatch.mockImplementationOnce(async () => {await new Promise<void>(resolve => {releaseSave = resolve;}); throw new Error('late fail');});
+    const savingBeforeUnmount = state.saveEntry();
+    await settle();
+    app.unmount();
+    state.selectLibrary('any');
+    expect(await state.editEntry()).toBeUndefined();
+    await state.confirmImport();
+    releaseSave();
+    await savingBeforeUnmount;
+
+    // Unmount before configReady resolves AND before configReady rejects + subscriber fires after unmount
+    app.unmount();
+    let resolveDelayed!: () => void;
+    let rejectDelayed!: (err: Error) => void;
+    (globalThis as any)[stateKey].configReady = new Promise<void>(resolve => {resolveDelayed = resolve;});
+    let capturedListener: ((v: unknown) => void) | undefined;
+    const origSub = (globalThis as any)[stateKey].subscribeConfig;
+    (globalThis as any)[stateKey].subscribeConfig = (fn: (v: unknown) => void) => {capturedListener = fn; return origSub(fn);};
+    mountComponent();
+    app.unmount();
+    capturedListener?.(config);
+    resolveDelayed();
+    await settle();
+
+    (globalThis as any)[stateKey].configReady = new Promise<void>((_res, rej) => {rejectDelayed = rej;});
+    mountComponent();
+    app.unmount();
+    rejectDelayed(new Error('late reject'));
+    await settle();
+
+    // Inactive focus paths, empty editEntry, draft cleared mid-save, deleteEntry guards, stale file error, import selection race
+    (globalThis as any)[stateKey].configReady = Promise.resolve();
+    (globalThis as any)[stateKey].subscribeConfig = origSub;
+    config.glossaryLibraries = [];
+    const inactiveProps = runtime.reactive({active: false});
+    mountComponent(GlossarySettings, inactiveProps);
+    await settle();
+    await state.deleteEntry({id: 'none', source: 'x', target: '', caseSensitive: false});
+    await state.editEntry();
+    state.cancelEntry();
+    config.glossaryLibraries = [fixture('one'), fixture('two')];
+    listeners.forEach(listener => listener(config));
+    inactiveProps.active = true;
+    await settle();
+
+    // editEntry same entry & new entry while inactive + startEntry becoming inactive before focus
+    inactiveProps.active = false;
+    await settle();
+    await state.editEntry(state.selected.entries[0]);
+    await state.editEntry(state.selected.entries[0]);
+    state.cancelEntry();
+    await state.startEntry('inactive-source');
+    state.cancelEntry();
+    inactiveProps.active = true;
+    await settle();
+
+    // addLibrary cancelled mid-nextTick via selection switch right after settingsOpen flips true
+    const stopWatch = runtime.watch(() => state.settingsOpen, open => {
+      if (open) {stopWatch(); state.selectLibrary('two');}
+    }, {flush: 'sync'});
+    expect(await state.addLibrary()).toBeUndefined();
+
+    // saveEntry where user cancels draft while persist is in flight
+    await state.editEntry();
+    state.entryDraft.source = 'cancel-mid-save';
+    let releaseMidSave!: () => void;
+    requestConfigPatch.mockImplementationOnce(async patch => {
+      await new Promise<void>(resolve => {releaseMidSave = resolve;});
+      Object.assign(config, patch);
+      listeners.forEach(listener => listener(config));
+    });
+    const midSave = state.saveEntry();
+    await settle();
+    state.cancelEntry();
+    releaseMidSave();
+    await midSave;
+
+    // deleteEntry where entry is removed externally before persist runs
+    const targetEntry = state.selected.entries[0];
+    let releaseConfirm!: () => void;
+    confirm.mockImplementationOnce(() => new Promise<void>(resolve => {releaseConfirm = resolve;}));
+    const deletingMissing = state.deleteEntry(targetEntry);
+    config.glossaryLibraries = config.glossaryLibraries.map(lib => ({...lib, entries: []}));
+    listeners.forEach(listener => listener(config));
+    releaseConfirm();
+    await deletingMissing;
+
+    // readImportFile failing after dialog closed
+    state.openImport();
+    let rejectRead!: (err: Error) => void;
+    const staleRead = state.readImportFile({
+      target: {files: [{name: 'stale.csv', size: 10, arrayBuffer: () => new Promise((_r, rej) => {rejectRead = rej;})}], value: 'stale.csv'},
+    } as unknown as Event);
+    state.importOpen = false;
+    rejectRead(new Error('late read fail'));
+    await staleRead;
+    expect(state.fileError).toBe('');
+
+    // confirmImport when selection changes while saving
+    state.openImport();
+    state.changeImportMethod('text');
+    state.importText = 'source,target\nrace,竞态';
+    await settle();
+    let releaseImport!: () => void;
+    requestConfigPatch.mockImplementationOnce(async patch => {
+      await new Promise<void>(resolve => {releaseImport = resolve;});
+      Object.assign(config, patch);
+      listeners.forEach(listener => listener(config));
+    });
+    const importing = state.confirmImport();
+    await settle();
+    state.selectLibrary(config.glossaryLibraries[0].id === state.selectedId ? config.glossaryLibraries[1].id : config.glossaryLibraries[0].id);
+    releaseImport();
+    await importing;
+    expect(state.importOpen).toBe(false);
   });
 
 });

@@ -13,8 +13,13 @@ const ports = vi.hoisted(() => ({success:vi.fn(), errors:[] as unknown[]}));
 import * as Vue from 'vue';
 import RemoteConfigSync from '@/src/features/settings/ui/RemoteConfigSync.vue';
 import SiteAdaptationSettings from '@/src/features/settings/ui/SiteAdaptationSettings.vue';
+import SiteRuleBackupDialog from '@/src/features/settings/ui/site-rules/SiteRuleBackupDialog.vue';
+import SiteRuleCatalog from '@/src/features/settings/ui/site-rules/SiteRuleCatalog.vue';
+import SiteRuleDetail from '@/src/features/settings/ui/site-rules/SiteRuleDetail.vue';
+import SiteRuleEditorForm from '@/src/features/settings/ui/site-rules/SiteRuleEditorForm.vue';
 import {CloudBackupRequestError} from '@/src/services/config/cloudBackupClient';
-import {SITE_ADAPTATION_EXAMPLE} from '@/src/features/settings/model/siteAdaptationEditor';
+import {createSiteRuleForm, SITE_ADAPTATION_EXAMPLE} from '@/src/features/settings/model/siteAdaptationEditor';
+import {indexSiteRuleCatalog, paginateItems, summarizeSiteRuleCatalog} from '@/src/features/settings/model/siteRuleWorkspace';
 vi.mock('webextension-polyfill',()=>({default:{runtime:{sendMessage:vi.fn()}}}));
 vi.mock('@/src/ui/i18n',()=>({useUiI18n:()=>({t:(key:string)=>key,translateLegacy:(text:string)=>text,language:Vue.ref('zh-CN')})}));
 vi.mock('@element-plus/icons-vue',()=>Object.fromEntries(['ArrowDown','ArrowLeft','ArrowRight','ArrowUp','CircleCheck','Delete','Download','Switch','Upload','User','Warning'].map(name=>[name,{render:()=>null}])));
@@ -31,6 +36,7 @@ vi.mock('element-plus',()=>({
   ElSwitch:{props:['modelValue','disabled'],emits:['update:modelValue','change'],setup:(props:any,{attrs,emit}:any)=>()=>Vue.h('button',{...attrs,type:'button',role:'switch',disabled:props.disabled,'aria-checked':String(props.modelValue),onClick:()=>{emit('update:modelValue',!props.modelValue);emit('change',!props.modelValue)}})},
   ElPopover:{props:['visible'],emits:['update:visible'],setup:(props:any,{slots,emit}:any)=>()=>Vue.h('div',{'data-popover-visible':String(props.visible)},[slots.reference?.(),Vue.h('button',{'data-popover-visibility':'',onClick:()=>emit('update:visible',!props.visible)},'Toggle details'),slots.default?.()])},
   ElPagination:{props:['currentPage'],emits:['update:currentPage'],setup:(props:any,{emit}:any)=>()=>Vue.h('button',{'data-next-page':'',onClick:()=>emit('update:currentPage',props.currentPage+1)},'Next page')},
+  ElTooltip:{props:['content'],setup:(props:any,{slots,expose}:any)=>{expose({onOpen(){},onClose(){},hide(){}});return()=>Vue.h('span',{'data-tooltip-content':props.content},[slots.default?.(),slots.content?.()])}},
 }));
 vi.mock('@/src/ui/components/UiSelect.vue',()=>({default:{props:['modelValue'],emits:['update:modelValue'],setup:(props:any,{attrs,slots,emit}:any)=>()=>Vue.h('select',{...attrs,'data-model-value':props.modelValue,onChange:(event:Event)=>emit('update:modelValue',(event.target as HTMLSelectElement).value)},slots.default?.())}}));
 const apps=new Set<App>();const storage=new Map<string,string>();
@@ -50,15 +56,17 @@ async function mount(component:Vue.Component,props:Record<string,unknown>){
   app.component('el-button',{props:['disabled'],setup:(props:any,{attrs,slots}:any)=>()=>Vue.h('button',{...attrs,type:'button',disabled:props.disabled},slots.default?.())});
   // 锁定 Element Plus use-dialog.afterLeave：外部 modelValue 关闭后依次回报 closed、update:modelValue(false)。
   app.component('el-dialog',{props:['modelValue','beforeClose','showClose'],emits:['closed','update:modelValue'],setup:(props:any,{attrs,slots,emit}:any)=>{Vue.watch(()=>props.modelValue,(value,previous)=>{if(previous&&!value){emit('closed');emit('update:modelValue',false)}});const close=()=>{const done=()=>emit('update:modelValue',false);if(props.beforeClose)props.beforeClose(done);else done();};return()=>props.modelValue?Vue.h('section',{...attrs,role:'dialog'},[props.showClose!==false?Vue.h('button',{'data-dialog-close':'',onClick:close},'Close dialog'):null,slots.default?.(),slots.footer?.()]):null}});
-  const {ElSwitch}=await import('element-plus');app.component('el-switch',ElSwitch);
+  const {ElSwitch, ElTooltip}=await import('element-plus');app.component('el-switch',ElSwitch);app.component('el-tooltip',ElTooltip);
   app.component('el-option',{props:['value','label'],setup:(props:any)=>()=>Vue.h('option',{value:props.value},props.label)});
   app.config.warnHandler=()=>{};app.config.errorHandler=error=>ports.errors.push(error);app.mount(host);apps.add(app);await settle();
   return {host,get exposed(){return exposed},stop:()=>{app.unmount();apps.delete(app)}};
 }
 async function click(host:HTMLElement,selector:string){const element=host.querySelector<HTMLButtonElement>(selector);expect(element,selector).not.toBeNull();expect(element!.disabled).toBe(false);element!.click();await settle();}
 async function input(host:HTMLElement,selector:string,value:string){const element=host.querySelector<HTMLInputElement>(selector);expect(element,selector).not.toBeNull();element!.value=value;element!.dispatchEvent(new dom.window.Event('input',{bubbles:true}));await settle();}
-function button(host:HTMLElement,text:string){const target=[...host.querySelectorAll('button')].find(node=>node.textContent?.trim()===text);expect(target,text).toBeDefined();return target!;}
+function button(host:HTMLElement,text:string){const target=[...host.querySelectorAll('button')].find(node=>node.textContent?.trim()===text || node.getAttribute('aria-label')===text);expect(target,text).toBeDefined();return target!;}
 async function textClick(host:HTMLElement,text:string){button(host,text).click();await settle();}
+async function openBackup(host:HTMLElement){if(!host.querySelector('[data-testid="site-rule-backup-dialog"]')) await click(host,'[data-testid="open-site-rule-backup"]');}
+async function openBuiltins(host:HTMLElement){const tab=[...host.querySelectorAll<HTMLButtonElement>('.catalog-filters button')].find(node=>node.textContent?.includes('内置规则'));expect(tab,'内置规则 tab').toBeDefined();tab!.click();await settle();}
 const account={id:'synthetic',email:'example@example.test'};
 const status:DriveSyncStatus={available:true,reason:'',account,lastSyncedAt:1};
 function preview(patch:Partial<DriveSyncPreview>={}):DriveSyncPreview{return {id:'preview-1',account,hasRemote:false,includeSensitive:false,remoteIncludesSensitive:false,hasBaseline:false,changes:[],expiresAt:Date.now()+60_000,...patch};}
@@ -205,7 +213,7 @@ describe('SiteAdaptationSettings actual client form and draft',()=>{
     await textClick(view.host,'结束编辑');expect(dom.window.confirm).not.toHaveBeenCalled();expect(view.host.querySelector('form')).toBeNull();
   });
   it('keeps built-in overrides editable and blocks concurrent updates after the first save',async()=>{
-    const view=await site();await click(view.host,'.catalog-name');await textClick(view.host,'基于此规则自定义');
+    const view=await site();await openBuiltins(view.host);await click(view.host,'.catalog-name');await textClick(view.host,'基于此规则自定义');
     const id=view.host.querySelector<HTMLInputElement>('[aria-label="规则标识"]')!.value;
     const submit=async()=>{view.host.querySelector('form')!.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await settle();};
     await input(view.host,'[aria-label="规则名称"]','Custom revision');await submit();
@@ -222,10 +230,11 @@ describe('SiteAdaptationSettings actual client form and draft',()=>{
     const rows=[...view.host.querySelectorAll('.content-row')];
     expect(rows.every(row=>row.querySelector('details')===null)).toBe(true);
     expect(rows[0].querySelector('h5')?.textContent).toContain('区域 1');expect(rows[1].querySelector('h5')?.textContent).toContain('区域 2');
-    expect(rows[1].querySelector('header [aria-label="移除正文区域 2"]')?.textContent).toBe('移除区域');
-    expect(rows[0].textContent).toContain('一行一个 CSS 选择器');expect(rows[0].textContent).toContain('每个匹配节点分别作为一个翻译单元');
+    expect(rows[1].querySelector('header [aria-label="移除正文区域 2"]')?.textContent?.trim()).toBe('移除区域');
+    expect(rows[0].textContent).toContain('一行一个 CSS 选择器');
+    expect(rows[0].innerHTML).toContain('每个匹配节点分别作为一个翻译单元');
     const select=rows[0].querySelector('select')!;Object.defineProperty(select,'value',{configurable:true,value:'closest'});select.dispatchEvent(new dom.window.Event('change',{bubbles:true}));await settle();
-    expect(rows[0].textContent).toContain('含自身');expect(rows[0].textContent).toContain('直接子级 <br>');
+    expect(rows[0].innerHTML).toContain('含自身');expect(rows[0].innerHTML).toContain('直接子级 &lt;br&gt;');
     await input(view.host,'[aria-label="区域描述 2"]','Second region');await click(view.host,'[aria-label="移除正文区域 1"]');
     expect(view.host.querySelectorAll('.content-row')).toHaveLength(1);expect(view.host.querySelector<HTMLInputElement>('[aria-label="区域描述 1"]')!.value).toBe('Second region');
   });
@@ -237,10 +246,11 @@ describe('SiteAdaptationSettings actual client form and draft',()=>{
     await textClick(view.host,'从草稿移除');expect(view.state.modelValue.custom.rules).toHaveLength(1);await textClick(view.host,'撤销草稿替换');expect(view.host.textContent).toContain('Fixture article');
   });
   it('edits, validates, restores and imports JSON through real input handlers without saving a partial draft',async()=>{
-    const view=await site();await textClick(view.host,'插入示例');await textClick(view.host,'插入示例');expect(view.host.textContent).toContain('示例已存在');expect(view.save).not.toHaveBeenCalled();await textClick(view.host,'校验草稿');expect(view.host.textContent).toContain('草稿校验通过');
+    const view=await site();await openBackup(view.host);await textClick(view.host,'插入示例');await textClick(view.host,'插入示例');expect(view.host.textContent).toContain('示例已存在');expect(view.save).not.toHaveBeenCalled();await textClick(view.host,'校验草稿');expect(view.host.textContent).toContain('草稿校验通过');
     await input(view.host,'textarea[aria-label="JSON 编辑草稿"]','{broken');await textClick(view.host,'校验草稿');expect(view.host.querySelector('[role="alert"]')).not.toBeNull();await textClick(view.host,'恢复已保存草稿');
     const picker=view.host.querySelector<HTMLInputElement>('input[type="file"]')!;Object.defineProperty(picker,'files',{configurable:true,value:[{size:200,text:async()=>JSON.stringify(SITE_ADAPTATION_EXAMPLE)}]});picker.dispatchEvent(new dom.window.Event('change',{bubbles:true}));await settle();expect(view.host.textContent).toContain('已导入草稿');
     await textClick(view.host,'保存并应用');expect(view.save).toHaveBeenCalledOnce();expect(view.state.modelValue.custom.rules).toHaveLength(1);
+    await click(view.host,'.site-rule-backup-dialog [data-dialog-close]');
     await input(view.host,'input[type="search"]','no matching fixture');expect(view.host.textContent).toContain('没有匹配的网站规则');
   });
 });
@@ -269,21 +279,23 @@ it('preserves local sensitive-data consent when storage fails and lets an explic
   const change=new dom.window.Event('storage');Object.assign(change,{storageArea:localStorage,key:null,newValue:'true'});dom.window.dispatchEvent(change);await settle();await click(view.host,'[data-testid="cloud-include-sensitive"]');expect(storage.get('fluentread-cloud-backup-include-sensitive')).toBe('false');
 });
 it('keeps failed site-rule saves editable, retries the same draft and toggles only the chosen saved rule',async()=>{
-  const view=await site();view.save.mockRejectedValueOnce(new Error('storage failure'));await textClick(view.host,'插入示例');await textClick(view.host,'保存并应用');expect(view.host.textContent).toContain('保存失败');expect(view.state.modelValue.custom.rules).toEqual([]);
+  const view=await site();view.save.mockRejectedValueOnce(new Error('storage failure'));await openBackup(view.host);await textClick(view.host,'插入示例');await textClick(view.host,'保存并应用');expect(view.host.textContent).toContain('保存失败');expect(view.state.modelValue.custom.rules).toEqual([]);
   await textClick(view.host,'保存并应用');expect(view.state.modelValue.custom.rules).toHaveLength(1);const id=view.state.modelValue.custom.rules[0].id;
+  await click(view.host,'.site-rule-backup-dialog [data-dialog-close]');
   await click(view.host,`[data-adaptation-rule="${id}"] [role="switch"]`);expect(view.state.modelValue.disabledRuleIds).toEqual([id]);
   await click(view.host,'.rule-toggle-row [role="switch"]');expect(view.state.modelValue.enabled).toBe(false);expect(view.state.modelValue.custom.rules).toHaveLength(1);
 });
 it('warns about edited site-rule forms, honours cancellation and restores the saved draft after an import race',async()=>{
   const view=await site();await textClick(view.host,'新建规则');await input(view.host,'input[aria-label="规则名称"]','Unsaved draft');const unload=new dom.window.Event('beforeunload',{cancelable:true});dom.window.dispatchEvent(unload);expect(unload.defaultPrevented).toBe(true);
   (dom.window.confirm as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);await textClick(view.host,'结束编辑');expect(view.host.querySelector('form')).not.toBeNull();await textClick(view.host,'结束编辑');expect(view.host.querySelector('form')).toBeNull();
+  await openBackup(view.host);
   const pending=deferred<string>(),picker=view.host.querySelector<HTMLInputElement>('input[type="file"]')!;Object.defineProperty(picker,'files',{configurable:true,value:[{size:100,text:()=>pending.promise}]});picker.dispatchEvent(new dom.window.Event('change',{bubbles:true}));await settle();
   await textClick(view.host,'插入示例');pending.resolve(JSON.stringify({version:1,rules:[]}));await settle();expect(view.host.textContent).toContain('读取文件期间草稿已更改');expect(view.save).not.toHaveBeenCalled();
   await textClick(view.host,'清空自定义草稿');await textClick(view.host,'撤销草稿替换');await textClick(view.host,'恢复已保存草稿');expect(view.state.modelValue.custom.rules).toEqual([]);
   const safe=new dom.window.Event('beforeunload',{cancelable:true});dom.window.dispatchEvent(safe);expect(safe.defaultPrevented).toBe(false);
 });
 it('opens a built-in rule, prepares a custom override, and exports the selected rule without saving it',async()=>{
-  const view=await site();await click(view.host,'.catalog-name');expect(view.host.querySelector('[data-rule-detail]')).not.toBeNull();
+  const view=await site();await openBuiltins(view.host);await click(view.host,'.catalog-name');expect(view.host.querySelector('[data-rule-detail]')).not.toBeNull();
   await textClick(view.host,'基于此规则自定义');expect(view.host.querySelector('input[aria-label="规则标识"]')?.hasAttribute('disabled')).toBe(true);await textClick(view.host,'结束编辑');expect(view.save).not.toHaveBeenCalled();
   vi.useFakeTimers();try {await textClick(view.host,'导出此规则');expect(URL.createObjectURL).toHaveBeenCalledOnce();const blob=(URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls[0][0] as Blob;expect(JSON.parse(await blob.text()).rules).toHaveLength(1);await vi.advanceTimersByTimeAsync(1000);expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:controlled-export');}finally{vi.useRealTimers()}
   await textClick(view.host,'关闭详情');expect(view.host.querySelector('[data-rule-detail]')).toBeNull();
@@ -291,7 +303,7 @@ it('opens a built-in rule, prepares a custom override, and exports the selected 
 
 it('releases a private site-rule export URL when the anchor click throws',async()=>{
   vi.useFakeTimers();
-  const view=await site();const nativeClick=dom.window.HTMLElement.prototype.click;
+  const view=await site();await openBackup(view.host);const nativeClick=dom.window.HTMLElement.prototype.click;
   const anchor=vi.spyOn(dom.window.HTMLElement.prototype,'click').mockImplementation(function(this:HTMLElement){
     if(this.tagName==='A')throw new Error('private transport detail');return nativeClick.call(this);
   });
@@ -307,7 +319,7 @@ it('releases a private site-rule export URL when the anchor click throws',async(
 });
 
 it.each(['old-fails','new-fails'] as const)('keeps the newer export status under synchronous reentry: %s',async mode=>{
-  vi.useFakeTimers();const view=await site();const nativeClick=dom.window.HTMLElement.prototype.click;let nested=false;
+  vi.useFakeTimers();const view=await site();await openBackup(view.host);const nativeClick=dom.window.HTMLElement.prototype.click;let nested=false;
   vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:old').mockReturnValueOnce('blob:new');
   const anchor=vi.spyOn(dom.window.HTMLElement.prototype,'click').mockImplementation(function(this:HTMLElement){
     if(this.tagName!=='A')return nativeClick.call(this);
@@ -323,7 +335,7 @@ it.each(['old-fails','new-fails'] as const)('keeps the newer export status under
 });
 
 it('cleans the export URL without reporting a stale failure after synchronous unmount',async()=>{
-  const view=await site(),nativeClick=dom.window.HTMLElement.prototype.click;
+  const view=await site();await openBackup(view.host);const nativeClick=dom.window.HTMLElement.prototype.click;
   const anchor=vi.spyOn(dom.window.HTMLElement.prototype,'click').mockImplementation(function(this:HTMLElement){
     if(this.tagName==='A'){view.stop();throw new Error('late');}return nativeClick.call(this);
   });
@@ -336,14 +348,14 @@ it('does not revive a stale export failure after synchronous KeepAlive deactivat
   const Other={render:()=>null};
   const Shell=Vue.defineComponent({setup:()=>()=>Vue.h(Vue.KeepAlive,null,{default:()=>shown.value
     ? Vue.h(SiteAdaptationSettings,{modelValue:settings,saveSettings:async()=>{}}) : Vue.h(Other,{key:'other'})})});
-  const view=await mount(Shell,{}),nativeClick=dom.window.HTMLElement.prototype.click;
+  const view=await mount(Shell,{});await openBackup(view.host);const nativeClick=dom.window.HTMLElement.prototype.click;
   const anchor=vi.spyOn(dom.window.HTMLElement.prototype,'click').mockImplementation(function(this:HTMLElement){
     if(this.tagName==='A'){shown.value=false;throw new Error('late');}return nativeClick.call(this);
   });
   try {
     await textClick(view.host,'导出已保存规则');expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:controlled-export');
     shown.value=true;await settle();expect(view.host.querySelector('[role="alert"]')).toBeNull();
-    anchor.mockRestore();await textClick(view.host,'导出已保存规则');expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+    anchor.mockRestore();await openBackup(view.host);await textClick(view.host,'导出已保存规则');expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1000);expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
   } finally {anchor.mockRestore();vi.useRealTimers();}
 });
@@ -351,14 +363,14 @@ it('does not revive a stale export failure after synchronous KeepAlive deactivat
 it('does not revive a stale export failure after the parent hides the settings section',async()=>{
   vi.useFakeTimers();const active=Vue.ref(true),settings=Vue.reactive({enabled:true,disabledRuleIds:[],custom:{version:1,rules:[]}} as Settings);
   const Shell=Vue.defineComponent({setup:()=>()=>Vue.h(SiteAdaptationSettings,{active:active.value,modelValue:settings,saveSettings:async()=>{}})});
-  const view=await mount(Shell,{}),nativeClick=dom.window.HTMLElement.prototype.click;
+  const view=await mount(Shell,{});await openBackup(view.host);const nativeClick=dom.window.HTMLElement.prototype.click;
   const anchor=vi.spyOn(dom.window.HTMLElement.prototype,'click').mockImplementation(function(this:HTMLElement){
     if(this.tagName==='A'){active.value=false;throw new Error('late');}return nativeClick.call(this);
   });
   try {
     await textClick(view.host,'导出已保存规则');expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:controlled-export');
     active.value=true;await settle();expect(view.host.querySelector('[role="alert"]')).toBeNull();
-    anchor.mockRestore();await textClick(view.host,'导出已保存规则');expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+    anchor.mockRestore();await openBackup(view.host);await textClick(view.host,'导出已保存规则');expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1000);expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
   } finally {anchor.mockRestore();vi.useRealTimers();}
 });
@@ -376,15 +388,18 @@ it('round-trips advanced visual rule controls into the saved scope and preserves
 });
 
 it('opens invalid JSON for correction and blocks stale form saves after settings change elsewhere',async()=>{
-  const view=await site();await input(view.host,'textarea[aria-label="JSON 编辑草稿"]','{broken');await textClick(view.host,'保存并应用');expect(view.save).not.toHaveBeenCalled();expect(view.host.querySelector<HTMLDetailsElement>('.backup-tools')!.open).toBe(true);expect(view.host.querySelector<HTMLDetailsElement>('.json-editor')!.hasAttribute('open')).toBe(true);
-  await textClick(view.host,'新建规则');expect(view.host.querySelector('form')).toBeNull();await textClick(view.host,'恢复已保存草稿');await textClick(view.host,'新建规则');await input(view.host,'[aria-label="匹配域名"]','example.test');
+  const view=await site();await openBackup(view.host);await input(view.host,'textarea[aria-label="JSON 编辑草稿"]','{broken');await textClick(view.host,'保存并应用');expect(view.save).not.toHaveBeenCalled();expect(view.host.querySelector('[data-testid="site-rule-backup-dialog"]')).not.toBeNull();
+  await click(view.host,'.site-rule-backup-dialog [data-dialog-close]');
+  await textClick(view.host,'新建规则');expect(view.host.querySelector('form')).toBeNull();expect(view.host.querySelector('[data-testid="site-rule-backup-dialog"]')).not.toBeNull();
+  await textClick(view.host,'恢复已保存草稿');await click(view.host,'.site-rule-backup-dialog [data-dialog-close]');
+  await textClick(view.host,'新建规则');await input(view.host,'[aria-label="匹配域名"]','example.test');
   view.state.modelValue={...view.state.modelValue,custom:structuredClone(SITE_ADAPTATION_EXAMPLE)};await settle();expect(view.host.textContent).toContain('规则已从其他页面更新');expect(view.host.querySelector('button[type="submit"]')!.hasAttribute('disabled')).toBe(true);
   await textClick(view.host,'结束编辑');expect(view.save).not.toHaveBeenCalled();expect(view.state.modelValue.custom.rules[0].id).toBe(SITE_ADAPTATION_EXAMPLE.rules[0].id);
 });
 
 it('uses replacement import, rejects oversized or unreadable files and exports the chosen saved or draft pack',async()=>{
   vi.useFakeTimers();try{
-    const view=await site();await textClick(view.host,'插入示例');
+    const view=await site();await openBackup(view.host);await textClick(view.host,'插入示例');
     const select=view.host.querySelector<HTMLSelectElement>('[aria-label="导入方式"]')!;Object.defineProperty(select,'value',{configurable:true,value:'replace'});select.dispatchEvent(new dom.window.Event('change',{bubbles:true}));await settle();
     const picker=view.host.querySelector<HTMLInputElement>('input[type="file"]')!;const choose=async(file:any)=>{Object.defineProperty(picker,'files',{configurable:true,value:[file]});picker.dispatchEvent(new dom.window.Event('change',{bubbles:true}));await settle()};
     await choose({size:2*1024*1024+1,text:vi.fn()});expect(view.host.textContent).toContain('2 MB');
@@ -397,13 +412,110 @@ it('uses replacement import, rejects oversized or unreadable files and exports t
 
 
 it('navigates the catalog and incoming rule inspection without discarding a dirty editor or reusing built-in identifiers',async()=>{
-  const view=await site();const first=view.host.querySelector<HTMLElement>('[data-adaptation-rule]')!.dataset.adaptationRule!;
-  expect(view.host.querySelectorAll('[data-adaptation-rule]')).toHaveLength(30);await click(view.host,'.catalog-more');expect(view.host.querySelectorAll('[data-adaptation-rule]')).toHaveLength(60);
-  const filter=[...view.host.querySelectorAll<HTMLButtonElement>('.catalog-filters button')].find(node=>node.textContent!.startsWith('自定义'))!;filter.click();await settle();expect(view.host.querySelectorAll('[data-adaptation-rule]')).toHaveLength(0);
-  view.state.inspectRuleId=first;await settle();expect(view.host.querySelector('[data-rule-detail]')).not.toBeNull();expect(view.host.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe(first);
+  const view=await site();
+  // 默认展示“我的规则”空态，并提供一键浏览内置规则入口与跨源自动搜索。
+  expect(view.host.querySelectorAll('[data-adaptation-rule]')).toHaveLength(0);
+  await openBuiltins(view.host);
+  const first=view.host.querySelector<HTMLElement>('[data-adaptation-rule]')!.dataset.adaptationRule!;
+  expect(view.host.querySelectorAll('[data-adaptation-rule]')).toHaveLength(20);
+  await textClick(view.host,'下一页');expect(view.host.querySelectorAll('[data-adaptation-rule]')).toHaveLength(20);
+  expect(view.host.querySelector<HTMLElement>('[data-adaptation-rule]')!.dataset.adaptationRule).not.toBe(first);
+  await textClick(view.host,'上一页');expect(view.host.querySelector<HTMLElement>('[data-adaptation-rule]')!.dataset.adaptationRule).toBe(first);
+  const customTab=[...view.host.querySelectorAll<HTMLButtonElement>('.catalog-filters button')].find(node=>node.textContent!.includes('我的规则'))!;
+  customTab.click();await settle();expect(view.host.querySelectorAll('[data-adaptation-rule]')).toHaveLength(0);
+  // 搜索时自动跨全部内置规则检索。
+  await input(view.host,'input[type="search"]','Reddit');expect(view.host.querySelector('[data-adaptation-rule="reddit"]')).not.toBeNull();
+  await input(view.host,'input[type="search"]','');
+  view.state.inspectRuleId=first;await settle();expect(view.host.querySelector('[data-rule-detail]')).not.toBeNull();
   await textClick(view.host,'新建规则');await input(view.host,'[aria-label="规则标识"]',first);await input(view.host,'[aria-label="匹配域名"]','example.test');view.host.querySelector('form')!.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await settle();expect(view.save).not.toHaveBeenCalled();expect(view.host.textContent).toContain('该标识属于内置规则');
   (dom.window.confirm as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);view.state.inspectRuleId='different-request';await settle();expect(view.host.querySelector('form')).not.toBeNull();
   view.state.inspectRuleId=first;await settle();expect(view.host.querySelector('form')).toBeNull();expect(view.host.querySelector('[data-rule-detail]')).not.toBeNull();expect(view.save).not.toHaveBeenCalled();
+  await openBackup(view.host);
   const picker=view.host.querySelector<HTMLInputElement>('input[type="file"]')!;const open=vi.spyOn(picker,'click');await textClick(view.host,'导入 JSON');expect(open).toHaveBeenCalledOnce();
-  const editor=view.host.querySelector<HTMLDetailsElement>('.json-editor')!;Object.defineProperty(editor,'open',{configurable:true,get:()=>editor.hasAttribute('open'),set:(value:boolean)=>{if(value)editor.setAttribute('open','');else editor.removeAttribute('open')}});editor.open=true;editor.dispatchEvent(new dom.window.Event('toggle'));await settle();expect(editor.hasAttribute('open')).toBe(true);editor.open=false;editor.dispatchEvent(new dom.window.Event('toggle'));await settle();expect(editor.hasAttribute('open')).toBe(false);
+});
+
+describe('SiteRule child SFCs direct behavior', () => {
+  it('mounts SiteRuleCatalog, SiteRuleDetail, SiteRuleEditorForm and SiteRuleBackupDialog directly and emits actions', async () => {
+    const sampleRule = SITE_ADAPTATION_EXAMPLE.rules[0]!;
+    const rawItems = [{
+      rule: sampleRule,
+      pack: SITE_ADAPTATION_EXAMPLE,
+      source: 'custom' as const,
+      enabled: true,
+      overridesBuiltin: false,
+    }];
+    const indexed = indexSiteRuleCatalog(rawItems);
+    const onSelect = vi.fn();
+    const onToggle = vi.fn();
+    const catalogView = await mount(SiteRuleCatalog, {
+      search: '',
+      filter: 'custom',
+      summary: summarizeSiteRuleCatalog(rawItems),
+      pagination: paginateItems(indexed, 1, 20),
+      selectedId: '',
+      saving: false,
+      switchDisabled: false,
+      onSelect,
+      'onToggle-rule': onToggle,
+    });
+    catalogView.host.querySelector<HTMLButtonElement>('.catalog-name')!.click();
+    await settle();
+    expect(onSelect).toHaveBeenCalledWith(sampleRule.id);
+
+    const onEdit = vi.fn();
+    const onCloseDetail = vi.fn();
+    const detailView = await mount(SiteRuleDetail, {
+      item: rawItems[0],
+      resolved: sampleRule,
+      disabled: false,
+      onEdit,
+      onClose: onCloseDetail,
+    });
+    await textClick(detailView.host, '编辑自定义规则');
+    expect(onEdit).toHaveBeenCalledOnce();
+    await textClick(detailView.host, '关闭详情');
+    expect(onCloseDetail).toHaveBeenCalledOnce();
+
+    const onSaveForm = vi.fn();
+    const onCancelForm = vi.fn();
+    const formView = await mount(SiteRuleEditorForm, {
+      form: Vue.reactive(createSiteRuleForm()),
+      editingId: null,
+      hasOriginalRule: false,
+      saving: false,
+      formIsDirty: true,
+      formConflict: false,
+      draftConflict: false,
+      issues: [],
+      status: '',
+      maxContentRegions: 12,
+      onSave: onSaveForm,
+      onCancel: onCancelForm,
+    });
+    formView.host.querySelector('form')!.dispatchEvent(new dom.window.Event('submit', {bubbles: true, cancelable: true}));
+    await settle();
+    expect(onSaveForm).toHaveBeenCalledOnce();
+
+    const onCloseBackup = vi.fn();
+    const onSaveBackup = vi.fn();
+    const backupView = await mount(SiteRuleBackupDialog, {
+      open: true,
+      draft: JSON.stringify(SITE_ADAPTATION_EXAMPLE),
+      importMode: 'merge',
+      isDirty: true,
+      canExportDraft: true,
+      canUndo: false,
+      saving: false,
+      disabled: false,
+      draftConflict: false,
+      issues: [],
+      status: '',
+      'onUpdate:open': onCloseBackup,
+      onSave: onSaveBackup,
+    });
+    await textClick(backupView.host, 'common.close');
+    expect(onCloseBackup).toHaveBeenCalledWith(false);
+    await textClick(backupView.host, '保存并应用');
+    expect(onSaveBackup).toHaveBeenCalledOnce();
+  });
 });

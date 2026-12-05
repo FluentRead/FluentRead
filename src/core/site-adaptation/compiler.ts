@@ -6,6 +6,7 @@
  */
 
 import {builtinSiteRulePack} from './catalog';
+import {HostnameSuffixIndex, type IndexedSiteRuleEntry} from './hostIndex';
 import {isLiteralLabel, isLiteralToken} from './literalLabel';
 import {withBbcCreditCaptionProtection} from './bbcCreditCaption';
 import {withXGifLabelProtection} from './xGifLabel';
@@ -30,6 +31,21 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
     const structuralPseudos = new Set(['is', 'where', 'not', 'nth-child', 'nth-last-child',
         'nth-of-type', 'nth-last-of-type', 'first-child', 'last-child', 'only-child',
         'first-of-type', 'last-of-type', 'only-of-type', 'empty', 'root', 'scope']);
+    // 仅对纯属性驱动且无反向祖先依赖的状态伪类收敛属性依赖；:checked（受实时 DOM 属性驱动）与 :has(...)（反向关系选择器）必须保守退化为全属性观察防漏扫。
+    const statePseudoAttributes: Readonly<Record<string, readonly string[]>> = {
+        lang: ['lang'],
+        dir: ['dir'],
+        disabled: ['disabled'],
+        enabled: ['disabled'],
+        open: ['open'],
+        required: ['required'],
+        optional: ['required'],
+        'read-only': ['readonly', 'contenteditable'],
+        'read-write': ['readonly', 'contenteditable'],
+        'placeholder-shown': ['placeholder', 'value'],
+        'any-link': ['href'],
+        link: ['href'],
+    };
     for (const selector of selectors) {
         // CSS 转义、注释与反向关系选择器可隐藏属性名或扩大依赖范围。
         if (selector.includes('\\') || selector.includes('/*')) return null;
@@ -45,8 +61,13 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
                 const pseudo = /^:([a-z-]+)/iu.exec(selector.slice(index));
                 if (!pseudo) return null;
                 const name = pseudo[1]!.toLowerCase();
-                if (name === 'lang' || name === 'dir') attributes.add(name);
-                else if (!structuralPseudos.has(name)) return null;
+                if (name === 'has') return null;
+                const mapped = statePseudoAttributes[name];
+                if (mapped) {
+                    mapped.forEach((attribute) => attributes.add(attribute));
+                } else if (!structuralPseudos.has(name)) {
+                    return null;
+                }
                 index += pseudo[0].length - 1;
             }
         }
@@ -130,7 +151,7 @@ function matchesRulePaths(
         && !excludePaths.some((parts) => matchesCompiledPath(pathname, parts));
 }
 
-interface IndexedSiteRuleEntry {
+interface HostPreviewRuleEntry {
     index: number;
     rule: SiteRule;
     includePaths: readonly (readonly string[])[];
@@ -138,8 +159,8 @@ interface IndexedSiteRuleEntry {
 }
 
 interface SiteRuleHostIndex {
-    exact: Map<string, IndexedSiteRuleEntry[]>;
-    wildcard: Map<string, IndexedSiteRuleEntry[]>;
+    exact: Map<string, HostPreviewRuleEntry[]>;
+    wildcard: Map<string, HostPreviewRuleEntry[]>;
 }
 
 const frozenHostIndexCache = new WeakMap<SiteRulePack, SiteRuleHostIndex>();
@@ -149,15 +170,15 @@ function normalizeMatchHost(host: string): string {
 }
 
 function buildSiteRuleHostIndex(pack: SiteRulePack): SiteRuleHostIndex {
-    const exact = new Map<string, IndexedSiteRuleEntry[]>();
-    const wildcard = new Map<string, IndexedSiteRuleEntry[]>();
-    const add = (bucket: Map<string, IndexedSiteRuleEntry[]>, key: string, entry: IndexedSiteRuleEntry) => {
+    const exact = new Map<string, HostPreviewRuleEntry[]>();
+    const wildcard = new Map<string, HostPreviewRuleEntry[]>();
+    const add = (bucket: Map<string, HostPreviewRuleEntry[]>, key: string, entry: HostPreviewRuleEntry) => {
         const list = bucket.get(key);
         if (list) list.push(entry);
         else bucket.set(key, [entry]);
     };
     pack.rules.forEach((rule, index) => {
-        const entry: IndexedSiteRuleEntry = {
+        const entry: HostPreviewRuleEntry = {
             index,
             rule,
             includePaths: compilePathPatterns(rule.match.paths),
@@ -198,8 +219,8 @@ export function matchSiteRulesForUrl(pack: SiteRulePack, url: URL): SiteRule[] {
     const hostname = normalizeMatchHost(url.hostname);
     if (!hostname) return [];
     const index = getSiteRuleHostIndex(pack);
-    const matched = new Map<number, IndexedSiteRuleEntry>();
-    const collect = (entries: readonly IndexedSiteRuleEntry[] | undefined) => {
+    const matched = new Map<number, HostPreviewRuleEntry>();
+    const collect = (entries: readonly HostPreviewRuleEntry[] | undefined) => {
         if (!entries) return;
         for (const entry of entries) matched.set(entry.index, entry);
     };
@@ -216,7 +237,8 @@ export function matchSiteRulesForUrl(pack: SiteRulePack, url: URL): SiteRule[] {
         .map((entry) => entry.rule);
 }
 
-function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter {
+/** 编译单条站点适配规则；供全量编译与 HostnameSuffixIndex 按需惰性编译共用。 */
+export function compileSiteRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter {
     const recipe = resolveRecipe(pack, rule);
     const includePaths = compilePathPatterns(rule.match.paths);
     const excludePaths = compilePathPatterns(rule.match.excludePaths);
@@ -236,7 +258,6 @@ function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter
         omitFromTranslation: [{selector: recipe.omit!, reason: `${rule.id}:omit`}],
         mutationExclude: [{selector: recipe.watchIgnore!, reason: `${rule.id}:watch-ignore`}],
     });
-    // 每个页面都会编译全部内置规则，但只有匹配当前 URL 的适配器会被 mutation 观察读取；
     // 选择器扫描延迟到首次读取，并缓存 null 这一“无法穷举属性”的合法结果。
     let observedAttributes: string[] | null | undefined;
     return {
@@ -270,7 +291,7 @@ function compileRule(pack: SiteRulePack, rule: SiteRule): TranslationSiteAdapter
 }
 
 export function compileSiteRulePack(pack: SiteRulePack): TranslationSiteAdapter[] {
-    return pack.rules.map((rule) => compileRule(pack, rule));
+    return pack.rules.map((rule) => compileSiteRule(pack, rule));
 }
 
 /** 公开页实测结构的窄例外；通用规则只通过 forceTranslate 显式覆盖指定元素的禁译标记。 */
@@ -297,46 +318,58 @@ function* discoverMastodonApplicationShellTargets(root: Node, {url}: AdapterCont
     }
 }
 
-const frozenBuiltinAdapterCache = new WeakMap<SiteRulePack, ReadonlyMap<string, TranslationSiteAdapter>>();
-
-function buildBuiltinAdapterMap(builtinPack: SiteRulePack): Map<string, TranslationSiteAdapter> {
-    const adapters = new Map(compileSiteRulePack(builtinPack).map((adapter) => [adapter.id, adapter]));
-    const mastodon = adapters.get('mastodon');
-    if (mastodon) mastodon.discoverApplicationShellTargets = discoverMastodonApplicationShellTargets;
-    const manpage = adapters.get('man7');
-    if (manpage) manpage.preformattedProse = 'manpage';
-    const bbc = adapters.get('bbc-news');
-    if (bbc) adapters.set('bbc-news', withBbcCreditCaptionProtection(bbc));
-    const x = adapters.get('x');
-    if (x) adapters.set('x', withXGifLabelProtection(x));
-    const xChrome = adapters.get('x-protected-chrome');
-    if (xChrome) adapters.set('x-protected-chrome', withXProtectedChrome(xChrome));
-    const facebook = adapters.get('facebook-public-post');
-    if (facebook) adapters.set('facebook-public-post', withFacebookPublicPostControlsProtection(
-        withFacebookPublicPostReplySummaryProtection(withFacebookPublicPostDialogLabelProtection(facebook))));
-    return adapters;
+function decorateBuiltinAdapter(adapter: TranslationSiteAdapter): TranslationSiteAdapter {
+    if (adapter.id === 'mastodon') {
+        adapter.discoverApplicationShellTargets = discoverMastodonApplicationShellTargets;
+        return adapter;
+    }
+    if (adapter.id === 'man7') {
+        adapter.preformattedProse = 'manpage';
+        return adapter;
+    }
+    if (adapter.id === 'bbc-news') return withBbcCreditCaptionProtection(adapter);
+    if (adapter.id === 'x') return withXGifLabelProtection(adapter);
+    if (adapter.id === 'x-protected-chrome') return withXProtectedChrome(adapter);
+    if (adapter.id === 'facebook-public-post') {
+        return withFacebookPublicPostControlsProtection(
+            withFacebookPublicPostReplySummaryProtection(withFacebookPublicPostDialogLabelProtection(adapter)));
+    }
+    return adapter;
 }
 
-function getBuiltinAdapterMap(builtinPack: SiteRulePack): ReadonlyMap<string, TranslationSiteAdapter> {
-    if (!isCacheableRulePack(builtinPack)) return buildBuiltinAdapterMap(builtinPack);
-    let cached = frozenBuiltinAdapterCache.get(builtinPack);
-    if (!cached) {
-        cached = buildBuiltinAdapterMap(builtinPack);
-        frozenBuiltinAdapterCache.set(builtinPack, cached);
+function compileIndexedEntry(entry: IndexedSiteRuleEntry): TranslationSiteAdapter {
+    const adapter = compileSiteRule(entry.pack, entry.rule);
+    return entry.isBuiltin ? decorateBuiltinAdapter(adapter) : adapter;
+}
+
+/** 构造按主机名后缀倒排的惰性编译索引；同名用户规则整条替换并自动撤销内置专站能力。 */
+export function createComposedSiteRuleIndex(
+    builtinPack: SiteRulePack,
+    settings: SiteAdaptationSettings,
+): HostnameSuffixIndex {
+    if (!settings.enabled) {
+        return new HostnameSuffixIndex([], compileIndexedEntry);
     }
-    return cached;
+    const disabled = new Set(settings.disabledRuleIds);
+    const merged = new Map<string, {rule: SiteRule; pack: SiteRulePack; isBuiltin: boolean}>();
+    for (const rule of builtinPack.rules) {
+        merged.set(rule.id, {rule, pack: builtinPack, isBuiltin: true});
+    }
+    for (const rule of settings.custom.rules) {
+        merged.set(rule.id, {rule, pack: settings.custom, isBuiltin: false});
+    }
+    const entries: IndexedSiteRuleEntry[] = [];
+    let order = 0;
+    for (const item of merged.values()) {
+        if (disabled.has(item.rule.id)) continue;
+        entries.push({order, rule: item.rule, pack: item.pack, isBuiltin: item.isBuiltin});
+        order += 1;
+    }
+    return new HostnameSuffixIndex(entries, compileIndexedEntry);
 }
 
 /** 用户同名规则整条替换，保留内置位置；新增规则按声明顺序追加。 */
 export function composeSiteAdapters(builtinPack: SiteRulePack, settings: SiteAdaptationSettings): TranslationSiteAdapter[] {
-    if (!settings.enabled) return [];
-    const disabled = new Set(settings.disabledRuleIds);
-    const baseAdapters = getBuiltinAdapterMap(builtinPack);
-    if (settings.custom.rules.length === 0) {
-        const values = [...baseAdapters.values()];
-        return disabled.size === 0 ? values : values.filter((adapter) => !disabled.has(adapter.id));
-    }
-    const adapters = new Map(baseAdapters);
-    compileSiteRulePack(settings.custom).forEach((adapter) => adapters.set(adapter.id, adapter));
-    return [...adapters.values()].filter((adapter) => !disabled.has(adapter.id));
+    const index = createComposedSiteRuleIndex(builtinPack, settings);
+    return index.getEntries().map((entry) => index.getOrCompile(entry));
 }

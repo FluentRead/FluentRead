@@ -10,7 +10,7 @@ import videoLearningText from './video-learning/ko-KR.json';
 import selfHelpText from './self-help/ko-KR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
-import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
 import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
@@ -624,7 +624,7 @@ export const koKRMessages = {
     ...aiRequestTimeoutMessages["ko-KR"],
     ...privacyProtectionMessages["ko-KR"],
     ...selectionDictionaryMessages["ko-KR"],
-    ...dictionaryWorkspaceMessages["ko-KR"],
+    ...dictionaryWorkspaceMessages["ko-KR"], ...evolutionFeaturesMessages["ko-KR"],
     ...featureModelsMessages["ko-KR"],
     ...translationFontAlignmentMessages["ko-KR"],
     ...edgeAiMessages["ko-KR"],

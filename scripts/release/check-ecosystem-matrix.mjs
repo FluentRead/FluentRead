@@ -2,7 +2,7 @@
 /**
  * @file scripts/release/check-ecosystem-matrix.mjs
  * 校验 scripts/release/ecosystem-compatibility.json 与仓库实际源码、清单、工具链和协议版本是否一致。
- * 覆盖全部 8 个分发目标、9 组共享协议/数据结构版本与工具链锁定基线；不构建产物、不执行签名或网络访问。
+ * 覆盖全部 8 个分发目标、10 组共享协议/数据结构版本与工具链锁定基线；不构建产物、不执行签名或网络访问。
  */
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -27,6 +27,7 @@ export const REQUIRED_PROTOCOLS = [
     'personalCorrections',
     'glossaryTransfer',
     'siteRulePack',
+    'siteRuleManifest',
     'localTranslationSnapshot',
     'releaseManifest',
     'chatgptPlanBridge',
@@ -272,6 +273,12 @@ export async function checkEcosystemMatrix({
             const match = /export interface SiteRulePack\s*\{[\s\S]*?\bversion:\s*(\d+);/u.exec(src);
             assert(match && Number(match[1]) === entry.version,
                 `Protocol siteRulePack drift: matrix=${entry.version}, source=${match?.[1]}`);
+        }],
+        ['siteRuleManifest', async (entry) => {
+            const src = await readText(root, entry.source);
+            const match = /export const SITE_RULE_MANIFEST_FORMAT\s*=\s*(\d+)/u.exec(src);
+            assert(match && Number(match[1]) === entry.version,
+                `Protocol siteRuleManifest drift: matrix=${entry.version}, source=${match?.[1]}`);
         }],
         ['localTranslationSnapshot', async (entry) => {
             const src = await readText(root, entry.source);

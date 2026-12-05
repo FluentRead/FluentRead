@@ -10,7 +10,7 @@ import videoLearningText from './video-learning/fr-FR.json';
 import selfHelpText from './self-help/fr-FR.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
-import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
 import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
@@ -624,7 +624,7 @@ export const frFRMessages = {
     ...aiRequestTimeoutMessages["fr-FR"],
     ...privacyProtectionMessages["fr-FR"],
     ...selectionDictionaryMessages["fr-FR"],
-    ...dictionaryWorkspaceMessages["fr-FR"],
+    ...dictionaryWorkspaceMessages["fr-FR"], ...evolutionFeaturesMessages["fr-FR"],
     ...featureModelsMessages["fr-FR"],
     ...translationFontAlignmentMessages["fr-FR"],
     ...edgeAiMessages["fr-FR"],

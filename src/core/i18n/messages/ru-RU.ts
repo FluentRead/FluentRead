@@ -10,7 +10,7 @@ import videoLearningText from './video-learning/ru-RU.json';
 import selfHelpText from './self-help/ru-RU.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
-import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
 import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
@@ -624,7 +624,7 @@ export const ruRUMessages = {
     ...aiRequestTimeoutMessages["ru-RU"],
     ...privacyProtectionMessages["ru-RU"],
     ...selectionDictionaryMessages["ru-RU"],
-    ...dictionaryWorkspaceMessages["ru-RU"],
+    ...dictionaryWorkspaceMessages["ru-RU"], ...evolutionFeaturesMessages["ru-RU"],
     ...featureModelsMessages["ru-RU"],
     ...translationFontAlignmentMessages["ru-RU"],
     ...edgeAiMessages["ru-RU"],

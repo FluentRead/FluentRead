@@ -50,7 +50,8 @@
       "tests/extensionSizeBudget.test.ts",
       "tests/repoBloatGuard.test.ts",
       "tests/chatgptPlanBridgeClient.test.ts",
-      "tests/testConfiguration.test.ts"
+      "tests/testConfiguration.test.ts",
+      "tests/architecture/siteAdaptationQuickjsBoundary.test.ts"
     ],
     "unit": [
       "tests/fullPageRuntimeHelpers.test.ts",
@@ -680,7 +681,12 @@
       "tests/useVocabularySpeech.test.ts",
       "tests/vocabularySubcomponents.test.ts",
       "tests/vocabularyViewModel.test.ts",
-      "tests/glossaryViewModel.test.ts"
+      "tests/glossaryViewModel.test.ts",
+      "tests/adoptedStyleSheetPool.test.ts",
+      "tests/siteAdaptationDomSnapshot.test.ts",
+      "tests/siteAdaptationHostIndex.test.ts",
+      "tests/siteAdaptationManifestAndRollback.test.ts",
+      "tests/siteDiagnosticSnapshotModal.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

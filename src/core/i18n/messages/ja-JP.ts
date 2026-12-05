@@ -10,7 +10,7 @@ import videoLearningText from './video-learning/ja-JP.json';
 import selfHelpText from './self-help/ja-JP.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
-import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
+import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
 import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
@@ -624,7 +624,7 @@ export const jaJPMessages = {
     ...aiRequestTimeoutMessages["ja-JP"],
     ...privacyProtectionMessages["ja-JP"],
     ...selectionDictionaryMessages["ja-JP"],
-    ...dictionaryWorkspaceMessages["ja-JP"],
+    ...dictionaryWorkspaceMessages["ja-JP"], ...evolutionFeaturesMessages["ja-JP"],
     ...featureModelsMessages["ja-JP"],
     ...translationFontAlignmentMessages["ja-JP"],
     ...edgeAiMessages["ja-JP"],

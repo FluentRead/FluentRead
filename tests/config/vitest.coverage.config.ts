@@ -1380,6 +1380,7 @@ export default defineConfig({
                 'src/features/glossary/model/useGlossaryStore.ts',
                 'src/features/settings/model/siteRuleWorkspace.ts',
                 'src/app/content/adoptedStyleSheetPool.ts',
+                'src/core/i18n/messages/evolutionFeatures.ts',
                 'src/core/i18n/messages/siteDiagnostic.ts',
                 'src/core/site-adaptation/deltaPatch.ts',
                 'src/core/site-adaptation/domSnapshot.ts',

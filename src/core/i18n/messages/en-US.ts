@@ -11,8 +11,7 @@ import videoLearningText from './video-learning/en-US.json';
 import selfHelpText from './self-help/en-US.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
-import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
-import {siteDiagnosticMessages} from './siteDiagnostic';
+import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
 import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
@@ -626,8 +625,7 @@ export const enUSMessages = {
     ...aiRequestTimeoutMessages["en-US"],
     ...privacyProtectionEnglishMessages,
     ...selectionDictionaryMessages["en-US"],
-    ...dictionaryWorkspaceMessages["en-US"],
-    ...siteDiagnosticMessages["en-US"],
+    ...dictionaryWorkspaceMessages["en-US"], ...evolutionFeaturesMessages["en-US"],
     ...featureModelsMessages["en-US"],
     ...edgeAiMessages["en-US"],
     ...smartRoutingMessages["en-US"],

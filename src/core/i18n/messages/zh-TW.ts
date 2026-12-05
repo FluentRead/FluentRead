@@ -10,8 +10,7 @@ import videoLearningText from './video-learning/zh-TW.json';
 import selfHelpText from './self-help/zh-TW.json';
 import {compositeTranslationMessages, compositeTranslationLegacyText} from './compositeTranslation';
 import {aiRequestTimeoutMessages} from './aiRequestTimeout';
-import {dictionaryWorkspaceMessages} from './dictionaryWorkspace';
-import {siteDiagnosticMessages} from './siteDiagnostic';
+import {dictionaryWorkspaceMessages} from './dictionaryWorkspace'; import {evolutionFeaturesMessages} from './evolutionFeatures';
 import {featureModelsMessages} from './featureModels';
 import {translationFontAlignmentMessages} from './translationFontAlignment';
 import {edgeAiMessages} from './edgeAi';
@@ -636,8 +635,7 @@ export const zhTWMessages = {
     ...aiRequestTimeoutMessages['zh-TW'],
     ...privacyProtectionTraditionalChineseMessages,
     ...selectionDictionaryMessages['zh-TW'],
-    ...dictionaryWorkspaceMessages['zh-TW'],
-    ...siteDiagnosticMessages['zh-TW'],
+    ...dictionaryWorkspaceMessages['zh-TW'], ...evolutionFeaturesMessages['zh-TW'],
     ...featureModelsMessages['zh-TW'],
     ...translationFontAlignmentMessages['zh-TW'],
     ...edgeAiMessages['zh-TW'],

@@ -31,13 +31,12 @@ export function getSiteRuleObservedAttributes(recipe: SiteRecipe): string[] | nu
     const structuralPseudos = new Set(['is', 'where', 'not', 'nth-child', 'nth-last-child',
         'nth-of-type', 'nth-last-of-type', 'first-child', 'last-child', 'only-child',
         'first-of-type', 'last-of-type', 'only-of-type', 'empty', 'root', 'scope']);
-    // 仅对无反向祖先依赖的状态伪类收敛属性依赖；:has(...) 属于反向关系选择器，必须保守退化为全属性观察防漏扫。
+    // 仅对纯属性驱动且无反向祖先依赖的状态伪类收敛属性依赖；:checked（受实时 DOM 属性驱动）与 :has(...)（反向关系选择器）必须保守退化为全属性观察防漏扫。
     const statePseudoAttributes: Readonly<Record<string, readonly string[]>> = {
         lang: ['lang'],
         dir: ['dir'],
         disabled: ['disabled'],
         enabled: ['disabled'],
-        checked: ['checked', 'selected'],
         open: ['open'],
         required: ['required'],
         optional: ['required'],

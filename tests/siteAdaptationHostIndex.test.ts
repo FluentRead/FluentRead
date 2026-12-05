@@ -158,17 +158,18 @@ describe('HostnameSuffixIndex & lazy site-adaptation compiler', () => {
         expect(syntheticIndex.getCompiledCount()).toBe(1);
     });
 
-    it('converges attributeFilter safely for non-relational state pseudos while keeping :has(...) strictly conservative', () => {
+    it('converges attributeFilter safely for non-relational state pseudos while keeping :checked and :has(...) strictly conservative', () => {
         expect(getSiteRuleObservedAttributes({
-            protect: ['button:disabled', 'input:checked', 'details:open', 'input:required', 'textarea:read-only', 'input:placeholder-shown', 'a:any-link', ':lang(en)', ':dir(rtl)'],
+            protect: ['button:disabled', 'details:open', 'input:required', 'textarea:read-only', 'input:placeholder-shown', 'a:any-link', ':lang(en)', ':dir(rtl)'],
             exclude: [':is([data-state="hidden"]):not([aria-hidden="true"])'],
         })).toEqual(expect.arrayContaining([
-            'id', 'class', 'disabled', 'checked', 'selected', 'open', 'required',
+            'id', 'class', 'disabled', 'open', 'required',
             'readonly', 'contenteditable', 'placeholder', 'value', 'href', 'lang', 'dir',
             'data-state', 'aria-hidden',
         ]));
 
-        // Reverse-relational :has(...) MUST degrade conservatively to null (full attribute observation).
+        // Live-property :checked and reverse-relational :has(...) MUST degrade conservatively to null.
+        expect(getSiteRuleObservedAttributes({protect: ['input:checked']})).toBeNull();
         expect(getSiteRuleObservedAttributes({protect: ['article:has([data-ad="1"])']})).toBeNull();
         expect(getSiteRuleObservedAttributes({content: [{css: ['div:has(> .badge) p']}]})).toBeNull();
 

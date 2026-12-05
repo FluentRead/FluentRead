@@ -616,9 +616,9 @@ h1 small {
   border-radius: var(--fr-radius-full, 9999px);
   background: var(--fr-color-surface-soft, var(--surface-soft));
   color: var(--fr-color-muted, var(--muted));
-  font-size: 10px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.35;
 }
 .onboarding-default-card.selected .onboarding-default-badge {
   background: color-mix(in srgb, var(--fr-color-brand, var(--brand)) 14%, transparent);

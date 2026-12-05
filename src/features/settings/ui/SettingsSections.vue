@@ -775,9 +775,7 @@ const props = withDefaults(defineProps<{
   activeSection: 'settings-general',
 })
 const optionsUiRoot = inject<HTMLElement | null | undefined>('fluentread:options-ui-root', undefined);
-const showWarningMessage = (message: string) => {
-  ElMessage.warning(optionsUiRoot ? {message, appendTo: optionsUiRoot} : message);
-};
+const showWarningMessage = (message: string) => ElMessage.warning(optionsUiRoot ? {message, appendTo: optionsUiRoot} : message);
 // 分区首次访问后继续保留实例，避免切换菜单时销毁未保存的编辑副本或异步组件状态。
 const visitedSections = ref(new Set<string>())
 const hasVisitedSection = (section: string): boolean => visitedSections.value.has(section)
@@ -1235,9 +1233,7 @@ const hoverDelayContext = useSettingsActionContext(
 );
 const hoverDelayChange = computed(() => {
   const owns = hoverDelayContext.capture();
-  return (value: number | undefined) => {
-    if (owns()) config.value.mouseHoverTranslationDelay = normalizeMouseHoverTranslationDelay(value);
-  };
+  return (value: number | undefined) => { if (owns()) config.value.mouseHoverTranslationDelay = normalizeMouseHoverTranslationDelay(value); };
 });
 const selectionDelayContext = useSettingsActionContext(
   () => !disposed && viewActive.value && props.activeSection === 'settings-selection'
@@ -1246,14 +1242,10 @@ const selectionDelayContext = useSettingsActionContext(
 );
 const selectionDelayChange = computed(() => {
   const owns = selectionDelayContext.capture();
-  return (value: number | undefined) => {
-    if (owns()) config.value.selectionTranslatorDelay = normalizeSelectionTranslatorDelay(value);
-  };
+  return (value: number | undefined) => { if (owns()) config.value.selectionTranslatorDelay = normalizeSelectionTranslatorDelay(value); };
 });
 
-const apiKeyRecoveryMinutes = computed(() => Math.round(
-  normalizeApiKeyRecoveryMs(config.value.apiKeyRecoveryMs) / API_KEY_RECOVERY_MINUTE_MS,
-));
+const apiKeyRecoveryMinutes = computed(() => Math.round(normalizeApiKeyRecoveryMs(config.value.apiKeyRecoveryMs) / API_KEY_RECOVERY_MINUTE_MS));
 
 const aiRequestTimeoutSeconds = computed(() => normalizeAiRequestTimeoutMs(config.value.aiRequestTimeoutMs) / 1000);
 const requestSettingsContext = useSettingsActionContext(

@@ -483,7 +483,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
         mocks.createMessageHandler.mockReturnValue(vi.fn());
         invalidated = vi.fn();
         context = {isInvalid: false, onInvalidated: callback => { invalidated = callback; }};
-        page = Object.assign(new EventTarget(), {location: {href: 'https://example.com/article'}});
+        page = Object.assign(new EventTarget(), {location: {href: 'https://example.com/article'}, getSelection: () => null});
         vi.stubGlobal('window', page);
         vi.stubGlobal('document', Object.assign(new EventTarget(), {contentType: 'text/html', getElementById: () => null}));
         vi.stubGlobal('navigator', {});
@@ -520,19 +520,42 @@ describe('content composition root 冷启动与暂停恢复', () => {
         vi.stubEnv('BROWSER', 'userscript');
         const features = await import('@/src/app/content/features');
         let finish!: () => void; const gate = new Promise<void>(resolve => {finish = resolve;});
-        vi.mocked(features.mountSelectionTranslator).mockReturnValueOnce(gate as never);
+        vi.mocked(features.mountFloatingBall).mockReturnValueOnce(gate as never);
         const {startContentApp} = await import('@/src/app/content/runtime');
         const starting = startContentApp(context as never); ready(); await starting;
         const state = mocks.createMessageHandler.mock.calls[0]![1] as {reconcileUserscriptPage(): Promise<boolean>};
         mocks.config.disableSelectionTranslator = false;
+        mocks.config.disableFloatingBall = false;
         mocks.subscribeConfig.mock.calls[0]![0](mocks.config);
-        await vi.waitFor(() => expect(features.mountSelectionTranslator).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(features.mountFloatingBall).toHaveBeenCalledOnce());
+        expect(features.mountSelectionTranslator).not.toHaveBeenCalled();
         const pending = state.reconcileUserscriptPage();
         mocks.config.on = false; mocks.subscribeConfig.mock.calls[0]![0](mocks.config);
         expect(mocks.removeStyles).toHaveBeenCalledOnce();
         finish(); expect(await pending).toBe(true); // 最新配置已停用并完成同步清理。
-        expect(features.mountSelectionTranslator).toHaveBeenCalledOnce();
+        expect(features.mountFloatingBall).toHaveBeenCalledOnce();
+        expect(features.mountSelectionTranslator).not.toHaveBeenCalled();
         expect(mocks.installPageStyles).toHaveBeenCalledOnce();
+        const range = {cloneRange: () => ({cloned: true})};
+        Object.assign(page, {getSelection: () => ({toString: () => 'hello', rangeCount: 1, getRangeAt: () => range})});
+        document.dispatchEvent(new Event('mouseup'));
+        await Promise.resolve();
+        expect(features.mountSelectionTranslator).not.toHaveBeenCalled();
+    });
+
+    it('userscript 划词翻译被动启动时只装配延迟触发，首次选中文本后再挂载并传递选区', async () => {
+        vi.stubEnv('BROWSER', 'userscript');
+        mocks.config.disableSelectionTranslator = false;
+        const features = await import('@/src/app/content/features');
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const starting = startContentApp(context as never); ready(); await starting;
+        expect(features.mountSelectionTranslator).not.toHaveBeenCalled();
+        const cloned = {cloned: true};
+        const range = {cloneRange: () => cloned};
+        Object.assign(page, {getSelection: () => ({toString: () => 'hello', rangeCount: 1, getRangeAt: () => range})});
+        document.dispatchEvent(new Event('mouseup'));
+        await vi.waitFor(() => expect(features.mountSelectionTranslator).toHaveBeenCalledOnce());
+        expect(features.translateSelectionFromRange).toHaveBeenCalledWith(cloned);
     });
 
     it('全局字体在水合后启用并跨锚点和文章路由保留，停用与 BFCache 暂停撤样式后按原偏好恢复', async () => {

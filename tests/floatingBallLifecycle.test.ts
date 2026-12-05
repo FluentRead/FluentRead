@@ -525,17 +525,25 @@ describe('FloatingBall actual SFC lifecycle', () => {
     expect(port.ball().classList.contains('floating-ball-expanded')).toBe(false);
   });
 
-  it('hides until reload directly in the userscript', async () => {
+  it('opens the 3-scope hide menu and executes hide scopes in the userscript', async () => {
     vi.stubEnv('BROWSER', 'userscript');
     const onHide = vi.fn();
     const port = mountBall({onHide, canHideOnSite: true});
     await flush();
     const button = port.ball().querySelector<HTMLButtonElement>('.floating-ball-hide')!;
-    expect(button.getAttribute('aria-label')).toBe('floatingBall.hide.page');
-    port.click(button);
-    await flush();
-    expect(onHide).toHaveBeenCalledExactlyOnceWith('page', expect.anything());
-    expect(port.ball().querySelector('.floating-ball-hide-panel')).toBeNull();
+    const panel = () => port.ball().querySelector('.floating-ball-hide-panel');
+    expect(button.getAttribute('aria-label')).toBe('floatingBall.hide.title');
+    for (const [index, scope] of (['page', 'site', 'global'] as const).entries()) {
+      port.click(button);
+      await flush();
+      const choices = panel()?.querySelectorAll('button');
+      expect(choices).toHaveLength(3);
+      port.click(choices![index]);
+      await flush();
+      expect(panel()).toBeNull();
+      expect(onHide).toHaveBeenLastCalledWith(scope, expect.anything());
+    }
+    expect(onHide).toHaveBeenCalledTimes(3);
   });
   it('keeps manga controls available to keyboard users and preserves their status and anchor', async () => {
     const port = mountBall({manga: {available: true, active: false, pending: false, errors: 0}, onMangaReading: vi.fn()});

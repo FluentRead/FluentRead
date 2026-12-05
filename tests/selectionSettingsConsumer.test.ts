@@ -111,11 +111,12 @@ function snapshot(config: Config): Record<string, unknown> {return JSON.parse(JS
 const switchSelector = '.feature-enable-card button[role="switch"][aria-label="启用划词翻译"]';
 
 describe('SelectionSettings 真实模板消费者', () => {
-    it('脚本版保留在线来源并禁用没有打包的本地词库', async () => {
+    it('脚本版保留在线来源并隐藏没有打包的本地词库', async () => {
         browserCapabilities.browser = 'userscript';
         await mount(Object.assign(new Config(), {selectionTranslatorMode: 'bilingual', disableSelectionTranslator: false}));
-        expect(control<HTMLOptionElement>('option[value="ecdict-local"]').hasAttribute('disabled')).toBe(true);
+        expect(root.querySelector('option[value="ecdict-local"]')).toBeNull();
         expect(control<HTMLOptionElement>('option[value="free-dictionary"]').hasAttribute('disabled')).toBe(false);
+        expect(control<HTMLOptionElement>('option[value="auto"]').hasAttribute('disabled')).toBe(false);
     });
     it('默认自动来源可切换全部词典，关闭重开和父级配置替换保留选择', async () => {
         await mount(Object.assign(new Config(), {selectionTranslatorMode: 'bilingual', disableSelectionTranslator: false}));

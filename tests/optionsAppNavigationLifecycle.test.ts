@@ -145,6 +145,7 @@ async function mountOptions(hash = '#settings-selection', ready = Promise.resolv
 
 describe('OptionsApp language recovery search with actual UI messages', () => {
   const englishLanguageSuffix = ['settings-translation/excluded-languages', 'settings-translation', 'settings-writing', 'settings-image-translation', 'settings-glossary'];
+  const userscriptEnglishLanguageSuffix = englishLanguageSuffix.filter(id => id !== 'settings-image-translation');
 
   it.each(['chrome', 'userscript'])('shares query work within each actual search evaluation in %s', async browser => {
     const {state} = await mountOptions('#settings-selection', Promise.resolve(), undefined, undefined, browser, 'en-US');
@@ -173,13 +174,17 @@ describe('OptionsApp language recovery search with actual UI messages', () => {
         normalizeSpy.mockRestore();
       }
     };
+    const languageSuffix = browser === 'userscript' ? userscriptEnglishLanguageSuffix : englishLanguageSuffix;
+    const trimmedLanguageIds = browser === 'userscript'
+      ? ['settings-general', 'settings-translation', 'settings-writing', 'settings-glossary']
+      : ['settings-general', 'settings-translation', 'settings-writing', 'settings-image-translation', 'settings-glossary'];
     for (const [query, expectedIds] of [
-      ['Language', ['settings-general', ...englishLanguageSuffix]],
+      ['Language', ['settings-general', ...languageSuffix]],
       ['OpenAI', ['settings-services']],
       ['Ｌａｎｇｕａｇｅ', ['settings-general']],
-      [' language ', ['settings-general', 'settings-translation', 'settings-writing', 'settings-image-translation', 'settings-glossary']],
+      [' language ', trimmedLanguageIds],
       ['UnmatchedAbC'.repeat(10_000), []],
-      ['Language', ['settings-general', ...englishLanguageSuffix]],
+      ['Language', ['settings-general', ...languageSuffix]],
     ] as const) {
       const {results, repeatedResults, lowercaseCalls, normalizationCalls} = readSearch(query);
       expect(results.map(result => result.id)).toEqual(expectedIds);
@@ -193,7 +198,7 @@ describe('OptionsApp language recovery search with actual UI messages', () => {
     expect(empty.normalizationCalls).toBe(1);
     // Panels deliberately match the raw query, unlike trimmed navigation/control helpers.
     const space = readSearch(' ');
-    expect(space.results[0].id).toBe('settings-translation-stats/overview');
+    expect(space.results[0].id).toBe(browser === 'userscript' ? 'settings-services/connections' : 'settings-translation-stats/overview');
     expect(space.results.at(-1)?.id).toBe('settings-data/history');
     expect(space.results.every(result => result.panelId)).toBe(true);
     expect(space.results.some(result => result.panelId === 'reading')).toBe(true);
@@ -313,7 +318,7 @@ describe('OptionsApp language recovery search with actual UI messages', () => {
   it('keeps language recovery available while filtering unsupported userscript controls', async () => {
     const {state, i18n} = await mountOptions('#settings-selection', Promise.resolve(), undefined, undefined, 'userscript', 'en-US');
     state.query = 'lang';
-    expect(state.filteredResults.map(result => result.id)).toEqual(['settings-general', ...englishLanguageSuffix]);
+    expect(state.filteredResults.map(result => result.id)).toEqual(['settings-general', ...userscriptEnglishLanguageSuffix]);
     for (const language of ['en-US', 'zh-CN'] as const) {
       i18n!.language.value = language;
       for (const query of ['智能高亮', 'Smart Highlighting', '意外度', 'surprisal', '关键词']) {
@@ -870,15 +875,15 @@ describe('OptionsApp actual client standalone capability navigation', () => {
       expect(notice).not.toBeNull();expect(notice.id).toBe(canonical);
       expect(notice.querySelector('h2')!.textContent).toBe(h.t('options.userscriptUnavailableTitle'));
       expect(notice.querySelector('p')!.textContent).toBe(h.t('options.userscriptUnavailableDescription'));
-      expect(h.rail(canonical).getAttribute('aria-current')).toBe('page');
+      expect(h.rail(canonical)).toBeNull();
       expect(h.loads.settings).not.toHaveBeenCalled();expect(h.loads.learning).not.toHaveBeenCalled();
     }
     expect(h.location.hash).toBe(`${h.prefix}/${requested === 'settings-area-translation' ? canonical : requested}`);
-    const label = h.rail(canonical).querySelector('strong')!.textContent!;
-    h.search.value = label;h.search.dispatchEvent(new Event('input', {bubbles: true}));await h.settle();
-    const result = [...h.host.querySelectorAll<HTMLButtonElement>('.search-results button')].find(button => button.querySelector('strong')?.textContent === label)!;
-    expect(result).toBeDefined();result.click();await h.settle();
-    expect(h.search.value).toBe('');expect(h.host.querySelector('.userscript-unavailable')).not.toBeNull();
+    const excludedQuery = {'settings-image-translation': 'PaddleOCR', 'settings-video': 'YouTube', 'settings-translation-stats': '成功率'}[canonical]!;
+    h.search.value = excludedQuery;h.search.dispatchEvent(new Event('input', {bubbles: true}));await h.settle();
+    expect([...h.host.querySelectorAll<HTMLButtonElement>('.search-results button')]).toEqual([]);
+    h.search.value = '';h.search.dispatchEvent(new Event('input', {bubbles: true}));await h.settle();
+    expect(h.host.querySelector('.userscript-unavailable')).not.toBeNull();
     expect(h.loads.settings).not.toHaveBeenCalled();expect(h.loads.learning).not.toHaveBeenCalled();
     await h.choose('settings-general');
     expect(h.host.querySelector('[data-settings-child="settings"]')?.getAttribute('data-active-section')).toBe('settings-general');

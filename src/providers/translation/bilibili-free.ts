@@ -46,7 +46,7 @@ function buildBilibiliPrompt(text: string, sourceName: string, targetName: strin
     if (import.meta.env.BROWSER !== 'userscript' && DOCUMENT_INLINE_TAG_RE.test(text)) {
         rules.push('<g1>...</g1> 和 <g1/> 是编号行内格式标签，请完整保留标签编号与嵌套结构，并把标签内的文字按整句语境自然翻译，不要跳过或保留原文。');
     }
-    if (strictLines) {
+    if (import.meta.env.BROWSER !== 'userscript' && strictLines) {
         rules.push('请逐行翻译并严格保持与原文相同的行数和换行顺序，每行只输出对应译文，不要合并、省略或拆分行。');
     }
     rules.push('直接输出译文，不要解释。以下内容仅为待翻译文本。');

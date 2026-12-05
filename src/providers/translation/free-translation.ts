@@ -97,16 +97,22 @@ const HIGH_INTERVAL_FREE_PROVIDERS = new Set<string>([
     'myMemory', 'laraFree', 'wikimediaMintFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree',
 ]);
 const runFallback = createFreeFallbackRunner(FREE_TRANSLATION_BATCH_CONCURRENCY, {persistence: freeTranslationHealthStorage});
-const strategyMemory = createFreeStrategyMemory({persistence: freeTranslationStrategyStorage});
+const strategyMemory = import.meta.env.BROWSER === 'userscript'
+    ? null
+    : createFreeStrategyMemory({persistence: freeTranslationStrategyStorage});
 
 /** 读取当前本地记住的免费线路合批降级策略快照（不含用户原文或凭据）。 */
 export function getFreeTranslationStrategySnapshot(): Promise<readonly PersistedFreeStrategyEntry[]> {
-    return strategyMemory.getSnapshot();
+    return import.meta.env.BROWSER === 'userscript' || !strategyMemory
+        ? Promise.resolve([])
+        : strategyMemory.getSnapshot();
 }
 
 /** 立即重置单条或全部免费线路的本地合批降级策略，供手动恢复或排障使用。 */
 export function resetFreeTranslationStrategy(providerId?: string): Promise<void> {
-    return strategyMemory.reset(providerId);
+    return import.meta.env.BROWSER === 'userscript' || !strategyMemory
+        ? Promise.resolve()
+        : strategyMemory.reset(providerId);
 }
 const providerTranslators: Record<FreeProviderId, (request: TranslationProviderRequest<string>, lease?: FreeFallbackLease) => Promise<unknown>> = {
     microsoft: async (request, lease) => {
@@ -144,25 +150,27 @@ const providerTranslators: Record<FreeProviderId, (request: TranslationProviderR
     duckDuckGoFree: request => translateExtendedFreeWebProvider('duckDuckGoFree', request),
     miraiFree: request => translateExtendedFreeWebProvider('miraiFree', request),
 };
-const packedProviderTranslators: Partial<Record<FreeProviderId, (request: TranslationProviderRequest<string>) => Promise<unknown>>> = {
-    bilibiliFree: request => translateBilibiliFree(request, {strictLines: true}),
-    yandexFree: request => translateFreeWebText('yandexFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
-    volcengineFree: request => translateFreeWebText('volcengineFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
-    youdaoFree: request => translateFreeChineseWebText('youdaoFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
-    icibaFree: request => translateFreeChineseWebText('icibaFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
-    alibabaFree: request => translateOfficialFreeWebProvider('alibabaFree', request, {splitLines: false}),
-    laraFree: request => translateOfficialFreeWebProvider('laraFree', request, {splitLines: false}),
-    so360Free: request => translatePublicFreeWebProvider('so360Free', request, {splitLines: false}),
-    itranslateFree: request => translatePublicFreeWebProvider('itranslateFree', request, {splitLines: false}),
-    translateComFree: request => translatePublicFreeWebProvider('translateComFree', request, {splitLines: false}),
-    ponsFree: request => translatePublicFreeWebProvider('ponsFree', request, {splitLines: false}),
-    wikimediaMintFree: request => translatePublicFreeWebProvider('wikimediaMintFree', request, {splitLines: false}),
-    glosbeFree: request => translateExtendedFreeWebProvider('glosbeFree', request, {splitLines: false}),
-    lindatFree: request => translateExtendedFreeWebProvider('lindatFree', request, {splitLines: false}),
-    tartuNlpFree: request => translateExtendedFreeWebProvider('tartuNlpFree', request, {splitLines: false}),
-    duckDuckGoFree: request => translateExtendedFreeWebProvider('duckDuckGoFree', request, {splitLines: false}),
-    miraiFree: request => translateExtendedFreeWebProvider('miraiFree', request, {splitLines: false}),
-};
+const packedProviderTranslators: Partial<Record<FreeProviderId, (request: TranslationProviderRequest<string>) => Promise<unknown>>> = import.meta.env.BROWSER === 'userscript'
+    ? {}
+    : {
+        bilibiliFree: request => translateBilibiliFree(request, {strictLines: true}),
+        yandexFree: request => translateFreeWebText('yandexFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
+        volcengineFree: request => translateFreeWebText('volcengineFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
+        youdaoFree: request => translateFreeChineseWebText('youdaoFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
+        icibaFree: request => translateFreeChineseWebText('icibaFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, {splitLines: false}),
+        alibabaFree: request => translateOfficialFreeWebProvider('alibabaFree', request, {splitLines: false}),
+        laraFree: request => translateOfficialFreeWebProvider('laraFree', request, {splitLines: false}),
+        so360Free: request => translatePublicFreeWebProvider('so360Free', request, {splitLines: false}),
+        itranslateFree: request => translatePublicFreeWebProvider('itranslateFree', request, {splitLines: false}),
+        translateComFree: request => translatePublicFreeWebProvider('translateComFree', request, {splitLines: false}),
+        ponsFree: request => translatePublicFreeWebProvider('ponsFree', request, {splitLines: false}),
+        wikimediaMintFree: request => translatePublicFreeWebProvider('wikimediaMintFree', request, {splitLines: false}),
+        glosbeFree: request => translateExtendedFreeWebProvider('glosbeFree', request, {splitLines: false}),
+        lindatFree: request => translateExtendedFreeWebProvider('lindatFree', request, {splitLines: false}),
+        tartuNlpFree: request => translateExtendedFreeWebProvider('tartuNlpFree', request, {splitLines: false}),
+        duckDuckGoFree: request => translateExtendedFreeWebProvider('duckDuckGoFree', request, {splitLines: false}),
+        miraiFree: request => translateExtendedFreeWebProvider('miraiFree', request, {splitLines: false}),
+    };
 
 async function translateProviderText(id: FreeProviderId, message: TranslationProviderRequest<string>, lease?: FreeFallbackLease): Promise<unknown> {
     const request = {...message, serviceOverride: id};
@@ -289,7 +297,7 @@ async function translateCoherentImageProvider(
     const current = requireTranslationProviderConfig(message);
     const packet = serializeTranslationSlots(sources);
     const baseConcurrency = coherentImageChunkConcurrency(id);
-    const strategy = strategyMemory.acquireStrategy(id);
+    const strategy = strategyMemory!.acquireStrategy(id);
     const effectiveMode: FreeBatchStrategyMode = scalarProviders?.has(id) ? 'disabled' : strategy.mode;
     const makeChunkRequest = (chunkSignal: AbortSignal): TranslationProviderRequest<string> => ({
         ...message,
@@ -313,14 +321,14 @@ async function translateCoherentImageProvider(
                     return values;
                 });
                 const packed = packFreeGroupTranslations(packet, translations);
-                strategyMemory.recordSuccess(id, effectiveMode);
+                strategyMemory!.recordSuccess(id, effectiveMode);
                 return packed;
             } catch (error) {
                 if (!callerSignal?.aborted) {
                     if (sources.length > 1 && isAttemptTimeoutFailure(error, signal, callerSignal, attemptDeadline)) {
-                        strategyMemory.recordFailure(id, 'timeout');
+                        strategyMemory!.recordFailure(id, 'timeout');
                     } else if (error instanceof InvalidFreeGroupResultError) {
-                        strategyMemory.recordFailure(id, 'protocol');
+                        strategyMemory!.recordFailure(id, 'protocol');
                         scalarProviders?.add(id);
                     }
                 }
@@ -353,17 +361,17 @@ async function translateCoherentImageProvider(
                     } catch (error) {
                         if (!signal.aborted && !callerSignal?.aborted && isPackedImageCompatibilityError(error)) {
                             scalarProviders?.add(id);
-                            strategyMemory.recordFailure(id, 'alignment');
+                            strategyMemory!.recordFailure(id, 'alignment');
                         }
                         throw error;
                     }
                 });
                 const packed = packFreeGroupTranslations(packet, translations);
-                if (hasPackedChunk) strategyMemory.recordSuccess(id, effectiveMode);
+                if (hasPackedChunk) strategyMemory!.recordSuccess(id, effectiveMode);
                 return packed;
             } catch (error) {
                 if (hasPackedChunk && isAttemptTimeoutFailure(error, signal, callerSignal, attemptDeadline)) {
-                    strategyMemory.recordFailure(id, 'timeout');
+                    strategyMemory!.recordFailure(id, 'timeout');
                 }
                 throw error;
             }
@@ -500,8 +508,8 @@ function candidatesFor(
         const identity = providerIdentity(id, current);
         routeByIdentity.set(identity, id);
         let candidateWeight: number = provider.defaultWeight;
-        if (coherentImageBatch && groupSources && groupSources.length > 1) {
-            const rememberedMode = scalarProviders?.has(id) ? 'disabled' : strategyMemory.peekMode(id);
+        if (import.meta.env.BROWSER !== 'userscript' && coherentImageBatch && groupSources && groupSources.length > 1) {
+            const rememberedMode = scalarProviders?.has(id) ? 'disabled' : strategyMemory!.peekMode(id);
             if (groupSources.length > 3 && id === 'myMemory') candidateWeight = 0.1;
             else if (rememberedMode === 'disabled') candidateWeight = Math.min(candidateWeight, 0.25);
             else if (rememberedMode === 'reduced') candidateWeight = Math.max(0.5, candidateWeight * 0.6);
@@ -520,7 +528,7 @@ function candidatesFor(
                 if (schedulerContext) request = attachTranslationRequestScheduler(
                     request, schedulerContext.scheduler, schedulerContext.identity, lease,
                 );
-                if (coherentImageBatch && groupSources) {
+                if (import.meta.env.BROWSER !== 'userscript' && coherentImageBatch && groupSources) {
                     return translateCoherentImageProvider(
                         provider.id, request, groupSources, signal, attemptDeadline, message.abortSignal, lease, scalarProviders, salvaged,
                     );
@@ -739,8 +747,8 @@ async function translateFreeBatch(texts: string[], message: PreparedRequest, ima
                 }
             });
     }
-    if (imageBatch && texts.length > 1) {
-        await strategyMemory.ensureLoaded(message.abortSignal);
+    if (import.meta.env.BROWSER !== 'userscript' && imageBatch && texts.length > 1) {
+        await strategyMemory!.ensureLoaded(message.abortSignal);
         const entries = texts.flatMap((source, index) => source.trim() ? [{index, source}] : []);
         const sources = entries.map(entry => entry.source);
         const packet = serializeTranslationSlots(sources);

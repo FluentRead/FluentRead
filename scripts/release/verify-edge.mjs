@@ -47,9 +47,10 @@ export function verifyEdgeManifest(manifest, expectedVersion) {
   assert(manifest.minimum_chrome_version === '137', 'Edge MV3 必须声明 minimum_chrome_version 为 137 以匹配 ONNX JSPI 变体');
   assert(manifest.version === expectedVersion, 'Edge 清单版本必须与根 package.json 一致');
   assert(!Object.hasOwn(manifest, 'oauth2') && !Object.hasOwn(manifest, 'key'), 'Edge 清单不得包含 Chrome OAuth 或固定 key');
-  assert(Array.isArray(manifest.permissions) && !manifest.permissions.includes('identity')
+  assert(Array.isArray(manifest.permissions)
+    && manifest.permissions.filter(permission => permission === 'identity').length === 1
     && manifest.permissions.filter(permission => permission === 'offscreen').length === 1,
-  'Edge 必须仅声明一次 offscreen，且不得声明 Chrome identity 权限');
+  'Edge 必须仅声明一次 offscreen 与 identity 权限');
   assert(!manifest.browser_specific_settings?.gecko && !manifest.browser_specific_settings?.safari,
     'Edge 清单不得包含 Firefox 或 Safari 身份字段');
   assert(validRelativePath(manifest.background?.service_worker), 'Edge MV3 必须声明包内后台 service_worker');

@@ -160,6 +160,16 @@ export function resolveGoogleDriveWebClientId(processEnv: NodeJS.ProcessEnv = pr
     return processEnv.WXT_GOOGLE_WEB_CLIENT_ID?.trim() || '';
 }
 
+/** 读取可选的 Microsoft OneDrive 公开 OAuth 客户端 ID（未配置时 OneDrive 同步保持禁用提示）。 */
+export function resolveOneDriveClientId(processEnv: NodeJS.ProcessEnv = process.env): string {
+    return processEnv.WXT_ONEDRIVE_CLIENT_ID?.trim() || '';
+}
+
+/** 读取可选的 Dropbox 公开 App Key（未配置时 Dropbox 同步保持禁用提示）。 */
+export function resolveDropboxAppKey(processEnv: NodeJS.ProcessEnv = process.env): string {
+    return processEnv.WXT_DROPBOX_APP_KEY?.trim() || '';
+}
+
 /** 生成 Chrome 专属的 Google Drive OAuth 与固定扩展 ID 公钥字段。 */
 export function createGoogleDriveManifest(
     env: Pick<ConfigEnv, 'browser'>,

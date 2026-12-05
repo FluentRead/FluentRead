@@ -4,7 +4,7 @@
  * 主要内容：支持可配置同步周期、MV3 闹钟注册与注销、与手动预览事务串行互斥、离线跳过、指数退避重试，以及遇冲突或自定义口令未解锁时暂停写入并记录待用户审阅状态。
  * 模块边界：通过依赖注入消费云同步端口、口令解析器与闹钟接口，不直接访问浏览器全局对象、凭据存储或网络实现。
  */
-import {CloudSyncError} from '@/src/core/config/cloudSync';
+import {CloudSyncError, type CloudSyncProviderId} from '@/src/core/config/cloudSync';
 import {DEFAULT_LEARNING_SYNC_SCOPE, normalizeLearningSyncScope, type LearningSyncScope} from '@/src/core/config/learningSync';
 import {DriveEncryptionError} from '@/src/platform/google-drive/encryption';
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage';
@@ -15,6 +15,19 @@ export const CLOUD_AUTO_SYNC_ALARM = 'fluentread-cloud-auto-sync' as const;
 export const CLOUD_AUTO_SYNC_STATE_KEY = 'local:cloudAutoSyncState' as const;
 export const CLOUD_AUTO_SYNC_CLIENT_ID = 'cloud-auto-sync-scheduler' as const;
 export const CLOUD_AUTO_SYNC_INTERVALS = [30, 60, 360, 1440] as const;
+
+/** 为不同非交互云同步供应商生成隔离的闹钟、状态键和调度客户端标识，同时 100% 保留 WebDAV 历史键名。 */
+export function cloudAutoSyncAlarmName(provider: CloudSyncProviderId): string {
+    return provider === 'webdav' ? CLOUD_AUTO_SYNC_ALARM : `${CLOUD_AUTO_SYNC_ALARM}:${provider}`;
+}
+
+export function cloudAutoSyncStateKey(provider: CloudSyncProviderId): string {
+    return provider === 'webdav' ? CLOUD_AUTO_SYNC_STATE_KEY : `${CLOUD_AUTO_SYNC_STATE_KEY}:${provider}`;
+}
+
+export function cloudAutoSyncClientId(provider: CloudSyncProviderId): string {
+    return provider === 'webdav' ? CLOUD_AUTO_SYNC_CLIENT_ID : `${CLOUD_AUTO_SYNC_CLIENT_ID}:${provider}`;
+}
 export type CloudAutoSyncIntervalMinutes = (typeof CLOUD_AUTO_SYNC_INTERVALS)[number];
 export type CloudAutoSyncRunState = 'idle' | 'synced' | 'conflict' | 'passphrase-locked' | 'offline' | 'error';
 
@@ -54,6 +67,10 @@ export interface CloudAutoSyncAlarmApi {
 export interface CloudAutoSyncPorts {
     storage: Pick<ConfigStoragePort, 'getItem' | 'setItem'>;
     alarms?: CloudAutoSyncAlarmApi;
+    /** 可选隔离闹钟名；默认使用 CLOUD_AUTO_SYNC_ALARM 兼容已有 WebDAV 状态。 */
+    alarmName?: string;
+    /** 可选隔离状态存储键；默认使用 CLOUD_AUTO_SYNC_STATE_KEY 兼容已有 WebDAV 状态。 */
+    stateKey?: string;
     isAvailable(): Promise<boolean>;
     resolvePassphrase(): Promise<ResolvedCloudPassphrase>;
     prepare(passphrase: string, includeSensitive: boolean, options: RemoteSyncPrepareOptions): Promise<DriveSyncPreview>;
@@ -112,6 +129,8 @@ function readStoredStatus(raw: unknown): CloudAutoSyncStatus {
 }
 
 export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
+    const alarmName = ports.alarmName || CLOUD_AUTO_SYNC_ALARM;
+    const stateKey = ports.stateKey || CLOUD_AUTO_SYNC_STATE_KEY;
     let queue: Promise<unknown> = Promise.resolve();
     function exclusive<T>(operation: () => Promise<T>): Promise<T> {
         const result = queue.then(operation);
@@ -120,21 +139,21 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
     }
 
     async function load(): Promise<CloudAutoSyncStatus> {
-        return readStoredStatus(await ports.storage.getItem(CLOUD_AUTO_SYNC_STATE_KEY));
+        return readStoredStatus(await ports.storage.getItem(stateKey));
     }
 
     async function save(next: CloudAutoSyncStatus): Promise<CloudAutoSyncStatus> {
-        await ports.storage.setItem(CLOUD_AUTO_SYNC_STATE_KEY, next);
+        await ports.storage.setItem(stateKey, next);
         return next;
     }
 
     async function syncAlarm(current: CloudAutoSyncStatus): Promise<void> {
         if (!ports.alarms) return;
         if (!current.enabled) {
-            await ports.alarms.clear(CLOUD_AUTO_SYNC_ALARM);
+            await ports.alarms.clear(alarmName);
             return;
         }
-        await ports.alarms.create(CLOUD_AUTO_SYNC_ALARM, {
+        await ports.alarms.create(alarmName, {
             delayInMinutes: current.intervalMinutes,
             periodInMinutes: current.intervalMinutes,
         });
@@ -326,17 +345,17 @@ export function createCloudAutoSync(ports: CloudAutoSyncPorts) {
 
     function install(): Promise<void> {
         ports.alarms?.onAlarm.addListener(alarm => {
-            if (alarm.name !== CLOUD_AUTO_SYNC_ALARM) return;
+            if (alarm.name !== alarmName) return;
             void exclusive(() => runOnce()).catch(() => undefined);
         });
         return exclusive(async () => {
             const current = await load();
             if (!ports.alarms) return;
             if (!current.enabled) {
-                await ports.alarms.clear(CLOUD_AUTO_SYNC_ALARM);
+                await ports.alarms.clear(alarmName);
                 return;
             }
-            const existing = await ports.alarms.get(CLOUD_AUTO_SYNC_ALARM);
+            const existing = await ports.alarms.get(alarmName);
             if (!existing || (existing.periodInMinutes !== undefined && existing.periodInMinutes !== current.intervalMinutes)) {
                 await syncAlarm(current);
             }

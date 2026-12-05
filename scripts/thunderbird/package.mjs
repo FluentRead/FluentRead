@@ -22,7 +22,7 @@ const REQUIRED_RUNTIME_ASSETS = [
     'popup.html',
     'options.html',
 ];
-const REMOVED_PERMISSIONS = new Set(['contextMenus', 'declarativeNetRequestWithHostAccess']);
+const REMOVED_PERMISSIONS = new Set(['contextMenus', 'declarativeNetRequestWithHostAccess', 'identity']);
 
 function filterWebAccessibleResources(resources, prunedSet) {
     if (!Array.isArray(resources)) return undefined;

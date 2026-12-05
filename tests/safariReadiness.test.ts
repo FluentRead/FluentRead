@@ -204,6 +204,18 @@ describe('Safari MV2 运行时发布就绪契约', () => {
         vi.doMock('@/src/features/settings/ui/WebDavBackup.vue', () => ({
             default: defineComponent({name: 'WebDavBackupStub', render: () => h('div', {'data-testid': 'stub-webdav'})}),
         }));
+        vi.doMock('@/src/features/settings/ui/OneDriveSync.vue', () => ({
+            default: defineComponent({name: 'OneDriveSyncStub', render: () => h('div', {'data-testid': 'stub-onedrive'})}),
+        }));
+        vi.doMock('@/src/features/settings/ui/DropboxSync.vue', () => ({
+            default: defineComponent({name: 'DropboxSyncStub', render: () => h('div', {'data-testid': 'stub-dropbox'})}),
+        }));
+        vi.doMock('@/src/features/settings/ui/GitHubGistSync.vue', () => ({
+            default: defineComponent({name: 'GitHubGistSyncStub', render: () => h('div', {'data-testid': 'stub-github-gist'})}),
+        }));
+        vi.doMock('@/src/features/settings/ui/BrowserSyncBackup.vue', () => ({
+            default: defineComponent({name: 'BrowserSyncBackupStub', render: () => h('div', {'data-testid': 'stub-browser-sync'})}),
+        }));
 
         const mountCloud = async () => {
             const {default: CloudConfigBackup} = await import('@/src/features/settings/ui/CloudConfigBackup.vue');
@@ -250,5 +262,9 @@ describe('Safari MV2 运行时发布就绪契约', () => {
         vi.doUnmock('@element-plus/icons-vue');
         vi.doUnmock('@/src/features/settings/ui/GoogleDriveSync.vue');
         vi.doUnmock('@/src/features/settings/ui/WebDavBackup.vue');
+        vi.doUnmock('@/src/features/settings/ui/OneDriveSync.vue');
+        vi.doUnmock('@/src/features/settings/ui/DropboxSync.vue');
+        vi.doUnmock('@/src/features/settings/ui/GitHubGistSync.vue');
+        vi.doUnmock('@/src/features/settings/ui/BrowserSyncBackup.vue');
     });
 });

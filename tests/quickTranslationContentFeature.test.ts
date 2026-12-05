@@ -1165,4 +1165,15 @@ describe('局部快捷方案的容器选择路由', () => {
         expect(deps.runSection).not.toHaveBeenCalled();
         expect(event.preventDefault).not.toHaveBeenCalled();
     });
+
+    it('同键不同修饰键不匹配方案，按键按下期间松开未知键安全忽略', () => {
+        const {deps, windowTarget} = mountHarness({
+            config: {on: true, quickTranslationProfiles: [profile('hover-ctrl-t', 'hover', 'Ctrl+T')]},
+        });
+        windowTarget.emit('keydown', keyboardEvent({key: 'Alt', code: 'AltLeft', ctrlKey: false, altKey: true}));
+        windowTarget.emit('keydown', keyboardEvent({key: 't', code: 'KeyT', ctrlKey: false, altKey: true}));
+        windowTarget.emit('keyup', keyboardEvent({key: '', code: '', ctrlKey: false, altKey: true}));
+        windowTarget.emit('keyup', keyboardEvent({key: 't', code: 'KeyT', ctrlKey: false, altKey: false}));
+        expect(deps.runHover).not.toHaveBeenCalled();
+    });
 });

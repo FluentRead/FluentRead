@@ -149,6 +149,7 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
         }));
         vi.doMock('@/src/services/config/autoBackupStore', () => ({
             configAutoBackupsReady: Promise.resolve(),
+            getConfigAutoBackupsLastSavedAt: vi.fn(() => undefined),
             getConfigAutoBackupsSnapshot: vi.fn(() => ({entries: []})),
             captureConfigAutoBackup: vi.fn(async () => undefined),
         }));

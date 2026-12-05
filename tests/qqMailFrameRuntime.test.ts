@@ -21,7 +21,10 @@ const mocks = vi.hoisted(() => ({
     subscribeConfig: vi.fn(), installStyles: vi.fn(), removeStyles: vi.fn(), syncHighlight: vi.fn(),
     mountSelection: vi.fn(), unmountSelection: vi.fn(),
     fontSet: vi.fn(), fontReset: vi.fn(), fontDispose: vi.fn(),
-    mountHover: vi.fn(), mountQuick: vi.fn(), invalidateCache: vi.fn(),
+    mountHover: vi.fn((..._args: any[]) => vi.fn()), mountQuick: vi.fn(), invalidateCache: vi.fn(),
+    createSiteAdaptation: vi.fn(),
+    officialSiteRuleUpdatesEnabled: false,
+    readOfficialSiteRuleRelease: vi.fn(async () => null),
 }));
 
 vi.mock('@/src/services/config/store', () => ({
@@ -58,8 +61,15 @@ vi.mock('@/src/app/content/pageTranslationFont', () => ({createPageTranslationFo
     read: () => false, set: mocks.fontSet, reset: mocks.fontReset, dispose: mocks.fontDispose,
 })}));
 vi.mock('@/src/app/content/siteAdaptationRuntime', () => ({
-    createContentSiteAdaptationRuntime: () => ({routeChanged: mocks.routeChanged, update: vi.fn()}),
+    createContentSiteAdaptationRuntime: (...args: unknown[]) => {
+        mocks.createSiteAdaptation(...args);
+        return {routeChanged: mocks.routeChanged, update: vi.fn()};
+    },
     applyCoreTranslationPreferences: vi.fn(() => false),
+}));
+vi.mock('@/src/services/site-adaptation/officialClient', () => ({
+    get officialSiteRuleUpdatesEnabled() { return mocks.officialSiteRuleUpdatesEnabled; },
+    readOfficialSiteRuleRelease: () => mocks.readOfficialSiteRuleRelease(),
 }));
 
 const topUrl = 'https://mail.qq.com/cgi-bin/frame_html?legacy=1';
@@ -1182,5 +1192,98 @@ describe('expired-frame language initialization', () => {
             expect(f.fetch).toHaveBeenCalledOnce();expect(f.json).toHaveBeenCalledOnce();
             expect(mocks.sendMessage).not.toHaveBeenCalled();expect(mocks.installStyles).not.toHaveBeenCalled();expect(mocks.mountSelection).not.toHaveBeenCalled();
         } finally {release();invalidate?.();}
+    });
+});
+
+describe('syncedSubframeRuntime callback coverage', () => {
+    it('透传快捷翻译停用判定、手势重置与站点适配失效挂起回调，且官方规则读取与幂等清理生效', async () => {
+        const resetHover = vi.fn();
+        mocks.mountHover.mockReturnValueOnce(resetHover);
+        mocks.officialSiteRuleUpdatesEnabled = true;
+        mocks.readOfficialSiteRuleRelease.mockResolvedValueOnce({revision: 1, pack: {}} as any);
+        const {window} = installGlobals('https://mail.qq.com/cgi-bin/readmail?mailid=ok');
+        window.top = {} as Window;
+        mocks.sendMessage.mockResolvedValue({enabled: true, revision: 1, sessionId: null});
+        let invalidate: (() => void) | undefined;
+        const ctx = {isInvalid: false, onInvalidated: (cb: () => void) => { invalidate = cb; return vi.fn(); }} as any;
+        const {startQqMailFrameApp} = await load();
+        try {
+            await startQqMailFrameApp(ctx);
+            expect(mocks.readOfficialSiteRuleRelease).toHaveBeenCalledOnce();
+            expect(mocks.mountQuick).toHaveBeenCalledOnce();
+            const [, , isSiteDisabled, , resetLegacy] = mocks.mountQuick.mock.calls[0];
+            expect(isSiteDisabled()).toBe(false);
+            resetLegacy();
+            expect(resetHover).toHaveBeenCalledOnce();
+            const onSiteAdaptationInvalidate = mocks.createSiteAdaptation.mock.calls.at(-1)?.[2] as (() => void) | undefined;
+            expect(typeof onSiteAdaptationInvalidate).toBe('function');
+            onSiteAdaptationInvalidate!();
+            expect(mocks.removeStyles).toHaveBeenCalledOnce();
+        } finally {
+            mocks.officialSiteRuleUpdatesEnabled = false;
+            invalidate?.();
+            invalidate?.();
+        }
+    });
+
+    it('忽略未知顶层命令动作，并在切换刷新抛错且代次已过期时不误挂起新会话', async () => {
+        installGlobals('https://mail.qq.com/cgi-bin/frame_html?sid=1');
+        const {installQqMailTopFrameBridge, startQqMailFrameApp} = await load();
+        mocks.sendMessage.mockRejectedValueOnce(new Error('top notify rejected'));
+        const abort = new AbortController();
+        installQqMailTopFrameBridge(() => true, abort.signal);
+        await Promise.resolve();
+        const topListener = mocks.addRuntimeListener.mock.calls[0][0];
+        const respond = vi.fn();
+        expect(topListener({type: 'qqMailFrameCommand', action: 'unknown'}, {id: 'extension-id'}, respond)).toBe(false);
+        expect(respond).not.toHaveBeenCalled();
+        abort.abort();
+
+        const {window} = installGlobals('https://mail.qq.com/cgi-bin/readmail?mailid=ok');
+        window.top = {} as Window;
+
+        let toggleCount = 0;
+        mocks.sendMessage.mockImplementation(message => {
+            if (message.action === 'toggle') {
+                toggleCount += 1;
+                return Promise.resolve();
+            }
+            return Promise.resolve({
+                enabled: true,
+                revision: toggleCount,
+                sessionId: toggleCount === 1 ? 1 : null,
+                fullPageMode: 'all',
+                translationConfig: {
+                    service: 's',
+                    model: 'm',
+                    sourceLanguage: 'auto',
+                    targetLanguage: 'zh-Hans',
+                    thinking: false,
+                    useCache: true,
+                    enableAIContext: false,
+                    enableAIMultiSegment: false,
+                    displayMode: 'bilingual',
+                    style: 1,
+                },
+            });
+        });
+        let invalidate: (() => void) | undefined;
+        const ctx = {isInvalid: false, onInvalidated: (cb: () => void) => { invalidate = cb; return vi.fn(); }} as any;
+        try {
+            await startQqMailFrameApp(ctx);
+            const toggle = mocks.mountQuick.mock.calls.at(-1)?.[5] as ((invocation?: unknown) => void);
+            mocks.autoTranslateEnglishPage.mockImplementationOnce(() => {
+                // 在第一次切换触发 refresh 抛错之前再切一次，使前一次 refreshAfterToggle 代次过期
+                toggle();
+                throw new Error('stale refresh failure');
+            });
+            toggle();
+            await vi.waitFor(() => expect(toggleCount).toBe(2));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(mocks.removeStyles).not.toHaveBeenCalled();
+        } finally {
+            invalidate?.();
+        }
     });
 });

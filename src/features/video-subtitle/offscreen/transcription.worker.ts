@@ -5,6 +5,7 @@
  * 模块边界：只运行模型与 Worker 消息循环，入站先经唯一 Worker 协议校验；不访问页面 DOM、后台消息或共享 Offscreen 业务状态。
  */
 import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import { env, InterruptableStoppingCriteria, pipeline, Tensor } from '@huggingface/transformers';
 import {
   getVideoLocalTranscriptionModelId,
@@ -115,12 +116,7 @@ async function configureModelCache(): Promise<void> {
   env.useBrowserCache = true;
 }
 
-function extensionUrl(path: string): string {
-  const getUrl = (globalThis as typeof globalThis & {
-    chrome?: {runtime?: {getURL?: (value: string) => string}};
-  }).chrome?.runtime?.getURL;
-  return getUrl?.(path) || new URL(path, self.location.href).toString();
-}
+const extensionUrl = (path: string) => resolveExtensionAssetUrl(path, self.location.href);
 
 function configureWasmThreads(_model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): number {
   // ORT initializes one thread pool per worker lifetime. The offscreen owner

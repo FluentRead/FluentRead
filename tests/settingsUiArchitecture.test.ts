@@ -151,7 +151,7 @@ describe('options UI composition architecture', () => {
     const optionsEntry = source('src/app/options/index.ts')
     const requiredOptionsStyles = [
       'base', 'button', 'dialog', 'icon', 'input', 'input-number', 'option', 'option-group',
-      'popover', 'select', 'switch', 'tooltip', 'message', 'message-box', 'color-picker',
+      'popover', 'select', 'switch', 'tooltip', 'message', 'message-box',
     ]
 
     expect(popupEntry).not.toContain('element-plus/dist/index.css')
@@ -159,6 +159,7 @@ describe('options UI composition architecture', () => {
     for (const component of requiredOptionsStyles) {
       expect(optionsEntry).toContain(`element-plus/es/components/${component}/style/css`)
     }
+    expect(source('src/features/settings/ui/components/TranslationColorField.vue')).toContain('element-plus/es/components/color-picker/style/css')
     for (const component of ['base']) {
       expect(popupEntry).toContain(`element-plus/es/components/${component}/style/css`)
     }
@@ -343,7 +344,9 @@ describe('options UI composition architecture', () => {
     expect(popupLayoutReorder).toContain('event.dataTransfer')
     expect(popupSiteRule).toContain('data-popup-module="siteRule"')
     expect(popupEntry).toContain("@/src/ui/styles/interface-skins.css")
-    expect(optionsEntry).toContain("@/src/ui/styles/interface-skins.css")
+    expect(optionsEntry).toContain("@/src/ui/styles/interface-font.css")
+    expect(optionsEntry).not.toContain("@/src/ui/styles/interface-skins.css")
+    expect(interfaceSettings).toContain("@/src/ui/styles/interface-skins.css")
     expect(popupHtml).toContain('data-popup-root')
     expect(popupHtml).toContain('class="popup-page"')
     expect(skinStyles).toContain('body.popup-page')

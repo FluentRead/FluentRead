@@ -31,13 +31,15 @@
               <template #label>
                 <span data-i18n-ignore>{{ sourceMenuOpen ? t('select.search') : languageLabel(sourceLanguage).split(' / ')[0] }}</span>
               </template>
-              <ElOption
-                v-for="item in sourceLanguageOptions"
-                :key="item.value"
-                :value="item.value"
-                data-i18n-ignore
-                :label="languageLabel(item.value)"
-              />
+              <template v-if="sourceMenuOpen">
+                <ElOption
+                  v-for="item in sourceLanguageOptions"
+                  :key="item.value"
+                  :value="item.value"
+                  data-i18n-ignore
+                  :label="languageLabel(item.value)"
+                />
+              </template>
             </UiSelect>
           </div>
           <button
@@ -65,13 +67,15 @@
               <template #label>
                 <span data-i18n-ignore>{{ targetMenuOpen ? t('select.search') : languageLabel(targetLanguage).split(' / ')[0] }}</span>
               </template>
-              <ElOption
-                v-for="item in targetLanguageOptions"
-                :key="item.value"
-                :value="item.value"
-                data-i18n-ignore
-                :label="getMultilingualTargetLanguageLabel(item.value, item.label, language)"
-              />
+              <template v-if="targetMenuOpen">
+                <ElOption
+                  v-for="item in targetLanguageOptions"
+                  :key="item.value"
+                  :value="item.value"
+                  data-i18n-ignore
+                  :label="getMultilingualTargetLanguageLabel(item.value, item.label, language)"
+                />
+              </template>
             </UiSelect>
           </div>
           <button
@@ -296,12 +300,12 @@
                         <ServiceIcon :service="item.value" :label="item.label" size="small" />
                         <span class="service-picker-option-copy">
                           <strong data-i18n-ignore>{{ item.label }}</strong>
-                          <small data-i18n-ignore>{{ serviceModel(item.value) || serviceCategory(item.value) }}</small>
+                          <small data-i18n-ignore>{{ item.model || serviceCategory(item.value) }}</small>
                         </span>
                         <UiIcon :name="selectedServiceValues.has(item.value) ? 'check' : 'plus'" :size="16" />
                       </button>
                       <button
-                        v-if="credentialWarning(item.value)"
+                        v-if="item.warning"
                         class="picker-configure text-button"
                         type="button"
                         :aria-label="ct('configureNamed', {service: item.label})"
@@ -338,16 +342,16 @@
 
         <div class="translation-result-list" :class="{'is-grid': surface !== 'sidebar' && resultLayout === 'grid'}">
           <article
-            v-for="card in visibleCards"
+            v-for="{card, warning, stale, status, label, model} in visibleCardViews"
             :key="card.service"
             class="translation-result-card"
             :data-service="card.service"
             :data-status="card.status"
-            :data-stale="isStale(card)"
+            :data-stale="stale"
             :class="{
               'is-dragging': draggingService === card.service,
               'is-drag-over': dragOverService === card.service,
-              'is-stale': isStale(card),
+              'is-stale': stale,
             }"
           >
             <header v-if="surface !== 'sidebar' || cards.length > 1" class="translation-result-card-header">
@@ -356,7 +360,7 @@
                   v-if="surface !== 'sidebar'"
                   class="drag-handle icon-button"
                   type="button"
-                  :aria-label="ct('reorder', {service: serviceLabel(card.service)})"
+                  :aria-label="ct('reorder', {service: label})"
                   :title="ct('reorderHint')"
                   @pointerdown.prevent.stop="startPointerDrag(card.service, $event)"
                   @keydown.alt.arrow-up.prevent="moveCard(card.service, -1)"
@@ -367,30 +371,30 @@
                 <ServiceIcon
                   v-if="surface !== 'sidebar'"
                   :service="card.service"
-                  :label="serviceLabel(card.service)"
+                  :label="label"
                   size="small"
                 />
                 <div class="service-identity">
-                  <strong data-i18n-ignore :title="serviceLabel(card.service)">{{ serviceLabel(card.service) }}</strong>
-                  <small v-if="cardModel(card)" data-i18n-ignore :title="cardModel(card)">{{ cardModel(card) }}</small>
+                  <strong data-i18n-ignore :title="label">{{ label }}</strong>
+                  <small v-if="model" data-i18n-ignore :title="model">{{ model }}</small>
                 </div>
               </div>
 
               <div class="translation-result-card-actions">
                 <span
-                  v-if="surface !== 'sidebar' && card.status === 'success' && !isStale(card)"
+                  v-if="surface !== 'sidebar' && card.status === 'success' && !stale"
                   class="result-meta"
                   :title="cardMetaTitle(card)"
                 >
                   {{ formatLatency(card.duration) }}
                 </span>
                 <span
-                  v-else-if="surface !== 'sidebar' && cardStatus(card) !== 'ready'"
+                  v-else-if="surface !== 'sidebar' && status !== 'ready'"
                   class="result-state"
-                  :class="cardStatus(card)"
+                  :class="status"
                   :title="card.input ? cardMetaTitle(card) : undefined"
                 >
-                  {{ ct(cardStatus(card)) }}
+                  {{ ct(status) }}
                 </span>
 
                 <button
@@ -405,7 +409,7 @@
                   <UiIcon :name="copiedService === card.service ? 'check' : 'copy'" :size="14" />
                 </button>
                 <button
-                  v-if="surface !== 'sidebar' && card.status === 'success' && !credentialWarning(card.service)"
+                  v-if="surface !== 'sidebar' && card.status === 'success' && !warning"
                   class="card-refresh-button icon-button"
                   type="button"
                   :aria-label="ct('refresh')"
@@ -419,8 +423,8 @@
                   v-if="surface !== 'sidebar'"
                   class="card-configure-button icon-button card-secondary-action"
                   type="button"
-                  :aria-label="ct('configureNamed', {service: serviceLabel(card.service)})"
-                  :title="ct('configureNamed', {service: serviceLabel(card.service)})"
+                  :aria-label="ct('configureNamed', {service: label})"
+                  :title="ct('configureNamed', {service: label})"
                   @click="configureService(card.service)"
                 >
                   <UiIcon name="sliders" :size="14" />
@@ -428,8 +432,8 @@
                 <button
                   class="remove-service-button icon-button card-secondary-action"
                   type="button"
-                  :aria-label="ct('remove', {service: serviceLabel(card.service)})"
-                  :title="ct('remove', {service: serviceLabel(card.service)})"
+                  :aria-label="ct('remove', {service: label})"
+                  :title="ct('remove', {service: label})"
                   :disabled="cards.length <= 1"
                   @click="removeService(card.service)"
                 >
@@ -455,13 +459,13 @@
 
             <div v-else-if="card.status === 'success'" class="translation-result-content">
               <p data-i18n-ignore>{{ card.result }}</p>
-              <div v-if="surface !== 'sidebar' && isStale(card) && card.input" class="stale-snapshot-meta">
+              <div v-if="surface !== 'sidebar' && stale && card.input" class="stale-snapshot-meta">
                 <span>{{ cardMetaTitle(card) }}</span>
               </div>
             </div>
 
-            <div v-else-if="credentialWarning(card.service)" class="translation-result-placeholder needs-configuration">
-              <p>{{ translateLegacy(credentialWarning(card.service)!) }}</p>
+            <div v-else-if="warning" class="translation-result-placeholder needs-configuration">
+              <p>{{ translateLegacy(warning) }}</p>
               <button class="text-button" type="button" @click="configureService(card.service)">
                 {{ ct('configure') }}<UiIcon name="external" :size="12" />
               </button>
@@ -664,8 +668,9 @@ function serviceCategory(service: string): string {
     : ct(servicesType.isCloudVendor(service) ? 'cloud' : servicesType.isMachine(service) ? 'machine' : 'ai');
 }
 
+const serviceLabelMap = computed(() => new Map(serviceOptions.value.map(item => [item.value, item.label])));
 function serviceLabel(service: string): string {
-  return serviceOptions.value.find(item => item.value === service)?.label || service;
+  return serviceLabelMap.value.get(service) || service;
 }
 
 // 旧译文始终标识发起请求时的模型，避免连接配置变化后归属被新模型覆盖。
@@ -673,10 +678,12 @@ function cardModel(card: ComparisonCard): string {
   return card.input ? card.input.model : serviceModel(card.service);
 }
 
+const languageLabelMap = computed(() => new Map<string, string>([
+  ['auto', translateLegacy('自动检测')],
+  ...targetLanguageOptions.value.map(item => [item.value, getMultilingualTargetLanguageLabel(item.value, item.label, language.value)] as const),
+]));
 function languageLabel(value: string): string {
-  if (value === 'auto') return translateLegacy('自动检测');
-  const option = targetLanguageOptions.value.find(item => item.value === value);
-  return getMultilingualTargetLanguageLabel(value, option?.label || value, language.value);
+  return languageLabelMap.value.get(value) ?? getMultilingualTargetLanguageLabel(value, value, language.value);
 }
 
 function cardMetaTitle(card: ComparisonCard): string {
@@ -701,9 +708,22 @@ function isStale(card: ComparisonCard): boolean {
   return isComparisonStale(card, currentInput(card.service));
 }
 
-function cardStatus(card: ComparisonCard): string {
-  return resolveCardStatus(card, isStale(card), !!credentialWarning(card.service));
+function cardStatus(card: ComparisonCard, stale = isStale(card), warning = credentialWarning(card.service)): string {
+  return resolveCardStatus(card, stale, !!warning);
 }
+
+const visibleCardViews = computed(() => visibleCards.value.map(card => {
+  const warning = credentialWarning(card.service);
+  const stale = isStale(card);
+  return {
+    card,
+    warning,
+    stale,
+    status: cardStatus(card, stale, warning),
+    label: serviceLabel(card.service),
+    model: cardModel(card),
+  };
+}));
 
 const filteredServiceGroups = computed(() => filterAndGroupServices(
   serviceOptions.value,
@@ -717,7 +737,14 @@ const filteredServiceGroups = computed(() => filterAndGroupServices(
   },
   service => !!credentialWarning(service),
   {ready: ct('configuredGroup'), configure: ct('configureGroup')},
-));
+).map(group => ({
+  ...group,
+  items: group.items.map(item => ({
+    ...item,
+    model: serviceModel(item.value),
+    warning: group.key === 'configure',
+  })),
+})));
 
 function getCurrentServiceOrder(): string[] {
   return cards.value.map(card => card.service);

@@ -8,6 +8,7 @@
 import type {SpeechCue} from '@/src/core/tts/speechProgress';
 import {isModelCacheSource} from '@/src/platform/http/modelDownloads';
 import {forceSingleThreadInference, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import {KokoroTTS, env as kokoroEnv} from '@uzen/kokoro-js';
 import {env as kokoroTransformersEnv} from '@huggingface/transformers-kokoro';
 import {
@@ -52,12 +53,7 @@ function shouldRetryWithCpu(error: unknown): error is {retryWithCpu: true} {
     return typeof error === 'object' && error !== null && (error as {retryWithCpu?: unknown}).retryWithCpu === true;
 }
 
-function extensionUrl(path: string): string {
-    const getUrl = (globalThis as typeof globalThis & {
-        chrome?: {runtime?: {getURL?: (value: string) => string}};
-    }).chrome?.runtime?.getURL;
-    return getUrl?.(path) || new URL(path, self.location.href).toString();
-}
+const extensionUrl = (path: string) => resolveExtensionAssetUrl(path, self.location.href);
 
 function requestUrl(input: RequestInfo | URL): string {
     return typeof input === 'string'

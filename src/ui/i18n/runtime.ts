@@ -2,7 +2,7 @@
  * @file src/ui/i18n/runtime.ts
  *
  * 文件职责：装配接入共享配置存储、按需语言资源包与旧文案 DOM 扫描的 Vue i18n 运行时上下文和插件。
- * 主要内容：提供 createUiI18nContext、createUiI18nPlugin 与 UiI18nPluginOptions，在模块加载时向 useUiI18n 注册配置驱动的回退工厂；串行提交语言字段补丁、去重挂起语言包回调、同步授权 document 元信息，并在卸载或安装异常时幂等释放订阅与 observer。
+ * 主要内容：提供 createUiI18nContext、createUiI18nPlugin 与 UiI18nPluginOptions，在安装插件时按需向 useUiI18n 注册配置驱动的回退工厂（避免纯组件导入 src/ui/i18n 门面时触发模块级副作用）；串行提交语言字段补丁、去重挂起语言包回调、同步授权 document 元信息，并在卸载或安装异常时幂等释放订阅与 observer。
  * 模块边界：这是 src/ui/i18n 下唯一依赖 services/config/store、webextension-polyfill 与 platform/i18n/uiLanguageBundles 的运行装配模块；普通 Vue 组件只通过 src/ui/i18n 门面消费 useUiI18n，不静态拉入本模块。
  */
 
@@ -203,8 +203,6 @@ export function createUiI18nContext(): UiI18nContext {
     };
 }
 
-registerUiI18nFallbackFactory(createUiI18nContext);
-
 export interface UiI18nPluginOptions {
     /** 仅用于扩展专属 document 页面；不要传入宿主网页的 body。 */
     documentRoot?: HTMLElement | null;
@@ -215,6 +213,7 @@ export interface UiI18nPluginOptions {
 }
 
 export function createUiI18nPlugin(options: UiI18nPluginOptions = {}): Plugin {
+    registerUiI18nFallbackFactory(createUiI18nContext);
     return {
         install(app: App) {
             const context = createUiI18nContext();

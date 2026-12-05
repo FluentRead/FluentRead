@@ -6,10 +6,10 @@
  */
 import {normalizeChineseLanguageCode} from '@/src/core/language/chinese';
 import {translateFreeTextChunks} from './freeTextChunks';
-import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {getTranslationGlossarySourceSlots} from '@/src/services/translation/requestSnapshot';
 import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import {createHttpStatusError, readJsonResponse} from '@/src/platform/http/errors';
+import {assertFreeWebNotAborted, translateFreeGlossarySlots} from './freeWebCommon';
 
 export type FreeWebProvider = 'yandexFree' | 'volcengineFree';
 const endpoints: Record<FreeWebProvider, string> = {
@@ -98,8 +98,7 @@ export async function translateFreeWebText(
     signal?: AbortSignal,
     options?: {splitLines?: boolean},
 ): Promise<string> {
-    const check = () => { if (signal?.aborted) throw abortErrorFromSignal(signal); };
-    check();
+    assertFreeWebNotAborted(signal);
     if (typeof text !== 'string') throw failure(400);
     if (!text.trim()) return text;
     const from = language(provider, source, false);
@@ -108,10 +107,5 @@ export async function translateFreeWebText(
     const translatePlain = (plain: string) => translateFreeTextChunks(plain, MAX_CHUNK_CODEPOINTS,
         chunk => translateChunk(provider, chunk, from, to, signal), signal, true, chunkOptions);
     const slots = getTranslationGlossarySourceSlots(text);
-    if (!slots) return translatePlain(text);
-    const translated: string[] = [];
-    for (const slot of slots.texts) translated.push(await translatePlain(slot));
-    const result = rebuildTranslationSlots(slots.packet, translated);
-    if (result === null) throw failure();
-    return result;
+    return translateFreeGlossarySlots(text, slots, translatePlain, () => failure());
 }

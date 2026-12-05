@@ -35,7 +35,11 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
     const binary = atob(value);
-    return Uint8Array.from(binary, character => character.charCodeAt(0));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
 }
 
 export function isEncryptedConfigPayload(value: unknown): value is EncryptedConfigPayload {
@@ -50,21 +54,48 @@ export function isEncryptedConfigPayload(value: unknown): value is EncryptedConf
         && candidate.ciphertext.length > 0;
 }
 
+const DEFAULT_TEXT_ENCODER = new TextEncoder();
+const DEFAULT_TEXT_DECODER = new TextDecoder();
+const DERIVED_KEY_CACHE_LIMIT = 16;
+const DECRYPTED_JSON_CACHE_LIMIT = 8;
+const derivedKeyCache = new WeakMap<Crypto, Map<string, Promise<CryptoKey>>>();
+const decryptedJsonCache = new WeakMap<Crypto, Map<string, string>>();
+
 function createDefaultRuntime(): ConfigCryptoRuntime {
     if (!globalThis.crypto?.subtle) throw new Error('当前浏览器不支持配置加密');
     return {
         crypto: globalThis.crypto,
-        encoder: new TextEncoder(),
-        decoder: new TextDecoder(),
+        encoder: DEFAULT_TEXT_ENCODER,
+        decoder: DEFAULT_TEXT_DECODER,
     };
 }
 
-async function deriveEncryptionKey(runtime: ConfigCryptoRuntime, keyMaterial: string): Promise<CryptoKey> {
-    const digest = await runtime.crypto.subtle.digest(
-        'SHA-256',
-        runtime.encoder.encode(keyMaterial),
-    );
-    return runtime.crypto.subtle.importKey('raw', digest, CONFIG_ENCRYPTION_ALGORITHM, false, ['encrypt', 'decrypt']);
+function getCacheBucket<T>(store: WeakMap<Crypto, Map<string, T>>, cryptoInstance: Crypto): Map<string, T> {
+    let bucket = store.get(cryptoInstance);
+    if (!bucket) {
+        bucket = new Map();
+        store.set(cryptoInstance, bucket);
+    }
+    return bucket;
+}
+
+function deriveEncryptionKey(runtime: ConfigCryptoRuntime, keyMaterial: string): Promise<CryptoKey> {
+    const bucket = getCacheBucket(derivedKeyCache, runtime.crypto);
+    const cached = bucket.get(keyMaterial);
+    if (cached) return cached;
+    const pending = Promise.resolve().then(async () => {
+        const digest = await runtime.crypto.subtle.digest(
+            'SHA-256',
+            runtime.encoder.encode(keyMaterial),
+        );
+        return runtime.crypto.subtle.importKey('raw', digest, CONFIG_ENCRYPTION_ALGORITHM, false, ['encrypt', 'decrypt']);
+    });
+    if (bucket.size >= DERIVED_KEY_CACHE_LIMIT) bucket.delete(bucket.keys().next().value!);
+    bucket.set(keyMaterial, pending);
+    void pending.catch(() => {
+        bucket.delete(keyMaterial);
+    });
+    return pending;
 }
 
 export async function encryptConfigValue(
@@ -103,6 +134,14 @@ export async function decryptConfigValue(
     additionalData = '',
 ): Promise<unknown> {
     if (!isEncryptedConfigPayload(value)) throw new TypeError('配置密文格式无效或版本不受支持');
+    // 每次 AES-GCM 写入都生成随机 IV；(keyMaterial, additionalData, iv, ciphertext) 唯一确定明文，
+    // 多标签页并发读取未变记录时跳过重复 WebCrypto 解密与 Base64 解码，返回新解析副本避免共享可变对象。
+    const cacheKey = `${keyMaterial}\0${additionalData}\0${value.iv}\0${value.ciphertext}`;
+    const plaintextBucket = getCacheBucket(decryptedJsonCache, runtime.crypto);
+    const cachedJson = plaintextBucket.get(cacheKey);
+    if (cachedJson !== undefined) {
+        return JSON.parse(cachedJson);
+    }
     const key = await deriveEncryptionKey(runtime, keyMaterial);
     let plaintext: ArrayBuffer;
     try {
@@ -118,8 +157,12 @@ export async function decryptConfigValue(
     } catch {
         throw new Error('配置密文校验失败');
     }
+    const decoded = runtime.decoder.decode(plaintext);
     try {
-        return JSON.parse(runtime.decoder.decode(plaintext));
+        const parsed = JSON.parse(decoded);
+        if (plaintextBucket.size >= DECRYPTED_JSON_CACHE_LIMIT) plaintextBucket.delete(plaintextBucket.keys().next().value!);
+        plaintextBucket.set(cacheKey, decoded);
+        return parsed;
     } catch {
         throw new Error('配置明文不是有效 JSON');
     }

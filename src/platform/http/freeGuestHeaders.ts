@@ -88,20 +88,48 @@ export function readFreeGuestRequest(url: string, method: string, headers: Heade
     };
 }
 
+const FREE_GUEST_HEADER_NAMES: ReadonlySet<string> = new Set([
+    YOUDAO_GUEST_HEADER.toLowerCase(),
+    MIRAI_GUEST_HEADER.toLowerCase(),
+]);
+
+/** 不构造完整 Headers 实例即快速判断原始请求头是否携带任一内部访客标记，消除 99% 普通 HTTP 请求的额外分配。 */
+export function hasAnyRawHeader(
+    headersInit: HeadersInit | undefined,
+    lowerNames: ReadonlySet<string>,
+): boolean {
+    if (!headersInit) return false;
+    if (headersInit instanceof Headers) {
+        for (const name of lowerNames) {
+            if (headersInit.has(name)) return true;
+        }
+        return false;
+    }
+    if (Array.isArray(headersInit)) {
+        return headersInit.some(([key]) => lowerNames.has(key.toLowerCase()));
+    }
+    for (const key in headersInit) {
+        if (Object.prototype.hasOwnProperty.call(headersInit, key) && lowerNames.has(key.toLowerCase())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** 仅在单次请求期间安装内存会话规则，不写入动态规则或浏览器 Cookie 存储。 */
 export function createFreeGuestFetch(api: GuestRulesPort | undefined, extensionDomain: string, fetcher: RuntimeFetch): RuntimeFetch {
     let tail = api?.updateSessionRules
         ? api.updateSessionRules({removeRuleIds: [FREE_GUEST_RULE_ID], addRules: []}).catch(() => undefined)
         : Promise.resolve();
     return (input, init) => {
+        const rawHeaders = init?.headers ?? (input instanceof Request ? input.headers : undefined);
+        if (!hasAnyRawHeader(rawHeaders, FREE_GUEST_HEADER_NAMES)) return fetcher(input, init);
         const url = input instanceof Request ? input.url : String(input);
-        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+        const headers = new Headers(rawHeaders);
         const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-        let guest: FreeGuestRequest | undefined;
-        try { guest = readFreeGuestRequest(url, method, headers); }
+        let activeGuest: FreeGuestRequest;
+        try { activeGuest = readFreeGuestRequest(url, method, headers)!; }
         catch (error) { return Promise.reject(error); }
-        if (!guest) return fetcher(input, init);
-        const activeGuest = guest;
         const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
         const checkAbort = () => { if (signal?.aborted) throw abortErrorFromSignal(signal); };
         let started = false;

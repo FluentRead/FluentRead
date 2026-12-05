@@ -16,6 +16,7 @@ import {
 import {
     captureConfigAutoBackup,
     configAutoBackupsReady,
+    getConfigAutoBackupsLastSavedAt,
     getConfigAutoBackupsSnapshot,
 } from '@/src/services/config/autoBackupStore';
 import {
@@ -23,6 +24,47 @@ import {
     type RetiredContentScriptsPort,
 } from './retiredContentScripts';
 import {cleanupLegacyTesseractArtifacts} from '@/src/features/image-translation/services/legacyOcrCleanup';
+
+const LEGACY_MAINTENANCE_DONE_KEY = 'fluentread:legacyMaintenanceDone:v1' as const;
+
+interface LocalMaintenanceFlagStorage {
+    get?(key: string): Promise<Record<string, unknown>>;
+    set?(items: Record<string, unknown>): Promise<void>;
+}
+
+/** 一次性升级清理完成后在 storage.local 写入轻量标记，避免每次 MV3 冷启动重复扫描退役脚本与旧 OCR 缓存。 */
+async function runOneTimeLegacyCleanup(
+    scripting: Partial<RetiredContentScriptsPort> | undefined,
+    localStorage: LocalMaintenanceFlagStorage | undefined,
+): Promise<void> {
+    const canPersistFlag = typeof localStorage?.get === 'function' && typeof localStorage?.set === 'function';
+    if (canPersistFlag) {
+        try {
+            const stored = await localStorage.get!(LEGACY_MAINTENANCE_DONE_KEY);
+            if (stored?.[LEGACY_MAINTENANCE_DONE_KEY] === true) return;
+        } catch {
+            // 读取标记失败时降级执行幂等清理。
+        }
+    }
+    let retiredOk = true;
+    if (typeof scripting?.getRegisteredContentScripts === 'function'
+        && typeof scripting?.unregisterContentScripts === 'function') {
+        try {
+            await unregisterRetiredContentScripts(scripting as RetiredContentScriptsPort);
+        } catch (error) {
+            retiredOk = false;
+            console.warn('[FluentRead] 清理退役动态内容脚本失败', error);
+        }
+    }
+    await cleanupLegacyTesseractArtifacts();
+    if (canPersistFlag && retiredOk) {
+        try {
+            await localStorage.set!({[LEGACY_MAINTENANCE_DONE_KEY]: true});
+        } catch {
+            // 标记写入失败不影响功能，下次唤醒仍可安全幂等重试。
+        }
+    }
+}
 
 /** 把浏览器 alarm/storage 适配到可独立测试的后台维护任务。 */
 export function installBackgroundMaintenance(): void {
@@ -33,6 +75,7 @@ export function installBackgroundMaintenance(): void {
             alarms: browser.alarms as unknown as ConfigAutoBackupAlarmApi,
             ready: configAutoBackupsReady,
             getSnapshot: getConfigAutoBackupsSnapshot,
+            getLastSavedAt: getConfigAutoBackupsLastSavedAt,
             capture: (options) => captureConfigAutoBackup(options),
             now: () => Date.now(),
             warn: (message, error) => console.warn(message, error),
@@ -41,11 +84,6 @@ export function installBackgroundMaintenance(): void {
         installOfficialSiteRuleMaintenance();
     }
     const scripting = (browser as unknown as {scripting?: Partial<RetiredContentScriptsPort>}).scripting;
-    if (typeof scripting?.getRegisteredContentScripts === 'function'
-        && typeof scripting?.unregisterContentScripts === 'function') {
-        void unregisterRetiredContentScripts(scripting as RetiredContentScriptsPort).catch((error) => {
-            console.warn('[FluentRead] 清理退役动态内容脚本失败', error);
-        });
-    }
-    void cleanupLegacyTesseractArtifacts();
+    const localStorage = (browser as unknown as {storage?: {local?: LocalMaintenanceFlagStorage}}).storage?.local;
+    void runOneTimeLegacyCleanup(scripting, localStorage);
 }

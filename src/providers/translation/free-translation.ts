@@ -53,7 +53,7 @@ import {calculateFreeTranslationWeightSnapshot, type FreeTranslationWeightSnapsh
 import {
     attachTranslationProviderConfig,
     attachTranslationRequestScheduler,
-    createTranslationProviderConfigSnapshot,
+    createAnonymousFreeConfigSnapshot,
     requireTranslationProviderConfig,
     getTranslationRequestScheduler,
     reportTranslationRoute,
@@ -95,6 +95,16 @@ const FREE_TRANSLATION_IMAGE_BACKUP_MAX_COOLDOWN_WAIT_MS = 5_000;
 const HIGH_INTERVAL_FREE_PROVIDERS = new Set<string>([
     'myMemory', 'laraFree', 'wikimediaMintFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree',
 ]);
+const FREE_PROVIDER_BY_ID = new Map<string, typeof FREE_TRANSLATION_PROVIDERS[number]>(
+    FREE_TRANSLATION_PROVIDERS.map(item => [item.id, item]),
+);
+const STATIC_FREE_PROVIDER_IDENTITIES = new Map<string, string>(
+    FREE_TRANSLATION_PROVIDERS
+        .filter(item => item.id !== services.myMemory)
+        .map(item => [item.id, `${item.id}:${sha256Hex(JSON.stringify([item.id]))}`]),
+);
+let cachedMyMemoryEmail: string | undefined | null = null;
+let cachedMyMemoryIdentity = '';
 const runFallback = createFreeFallbackRunner(FREE_TRANSLATION_BATCH_CONCURRENCY, {persistence: freeTranslationHealthStorage});
 let strategyMemoryInstance: FreeStrategyMemory | undefined;
 function getStrategyMemory(): FreeStrategyMemory {
@@ -110,6 +120,18 @@ export function getFreeTranslationStrategySnapshot(): Promise<readonly Persisted
 export function resetFreeTranslationStrategy(providerId?: string): Promise<void> {
     return import.meta.env.BROWSER === 'userscript' ? Promise.resolve() : getStrategyMemory().reset(providerId);
 }
+const textTranslator = <T extends string>(
+    translate: (id: T, text: string, source: string, target: string, signal?: AbortSignal) => Promise<string>,
+    ids: readonly T[],
+): Array<[T, (request: TranslationProviderRequest<string>) => Promise<string>]> => ids.map(
+    id => [id, request => translate(id, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal)],
+);
+const providerTranslator = <T extends string>(
+    translate: (id: T, request: TranslationProviderRequest<string>) => Promise<string>,
+    ids: readonly T[],
+): Array<[T, (request: TranslationProviderRequest<string>) => Promise<string>]> => ids.map(
+    id => [id, request => translate(id, request)],
+);
 const providerTranslators: Record<FreeProviderId, (request: TranslationProviderRequest<string>, lease?: FreeFallbackLease) => Promise<unknown>> = {
     microsoft: async (request, lease) => {
         const results = await translateMicrosoftTexts([request.origin], request.sourceLanguage!, request.targetLanguage!, request.abortSignal,
@@ -127,25 +149,14 @@ const providerTranslators: Record<FreeProviderId, (request: TranslationProviderR
     },
     myMemory,
     bilibiliFree: request => translateBilibiliFree(request),
-    yandexFree: request => translateFreeWebText('yandexFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal),
-    volcengineFree: request => translateFreeWebText('volcengineFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal),
-    youdaoFree: request => translateFreeChineseWebText('youdaoFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal),
-    icibaFree: request => translateFreeChineseWebText('icibaFree', request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal),
-    alibabaFree: request => translateOfficialFreeWebProvider('alibabaFree', request),
-    laraFree: request => translateOfficialFreeWebProvider('laraFree', request),
-    so360Free: request => translatePublicFreeWebProvider('so360Free', request),
-    itranslateFree: request => translatePublicFreeWebProvider('itranslateFree', request),
-    translateComFree: request => translatePublicFreeWebProvider('translateComFree', request),
-    ponsFree: request => translatePublicFreeWebProvider('ponsFree', request),
-    wikimediaMintFree: request => translatePublicFreeWebProvider('wikimediaMintFree', request),
-    iflyrecFree: request => translateExtendedFreeWebProvider('iflyrecFree', request),
-    glosbeFree: request => translateExtendedFreeWebProvider('glosbeFree', request),
-    lindatFree: request => translateExtendedFreeWebProvider('lindatFree', request),
-    tartuNlpFree: request => translateExtendedFreeWebProvider('tartuNlpFree', request),
-    vivaldiFree: request => translateExtendedFreeWebProvider('vivaldiFree', request),
-    duckDuckGoFree: request => translateExtendedFreeWebProvider('duckDuckGoFree', request),
-    miraiFree: request => translateExtendedFreeWebProvider('miraiFree', request),
-};
+    ...Object.fromEntries([
+        ...textTranslator(translateFreeWebText, ['yandexFree', 'volcengineFree'] as const),
+        ...textTranslator(translateFreeChineseWebText, ['youdaoFree', 'icibaFree'] as const),
+        ...providerTranslator(translateOfficialFreeWebProvider, ['alibabaFree', 'laraFree'] as const),
+        ...providerTranslator(translatePublicFreeWebProvider, ['so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree'] as const),
+        ...providerTranslator(translateExtendedFreeWebProvider, ['iflyrecFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree'] as const),
+    ]),
+} as Record<FreeProviderId, (request: TranslationProviderRequest<string>, lease?: FreeFallbackLease) => Promise<unknown>>;
 
 function translatePackedProviderText(id: FreeProviderId, request: TranslationProviderRequest<string>): Promise<unknown> {
     if (id === 'bilibiliFree') return translateBilibiliFree(request, {strictLines: true});
@@ -222,18 +233,28 @@ function validateFreeGroupSlot(
     return prefix + value.trim() + suffix;
 }
 
+function callNativeFreeBatch(
+    id: NativeFreeBatchProviderId, message: TranslationProviderRequest<string>, sources: readonly string[],
+    lease?: FreeFallbackLease,
+): Promise<string[]> {
+    if (id === 'microsoft') {
+        return translateMicrosoftTexts([...sources], message.sourceLanguage!, message.targetLanguage!, message.abortSignal, true, lease);
+    }
+    if (id === 'google') {
+        return translateGoogleOwnerTexts(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal!, lease, message.requestTimeoutMs);
+    }
+    if (id === 'iflyrecFree') {
+        return translateIflyrecBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal);
+    }
+    return translateVivaldiBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal);
+}
+
 async function translateNativeProviderTexts(
     id: NativeFreeBatchProviderId, message: TranslationProviderRequest<string>, sources: readonly string[],
     lease?: FreeFallbackLease,
 ): Promise<string[]> {
     // 只接原生数组 transport；不把文本适配器的串行 HTTP 压进同一 attempt。
-    const result = await (id === 'microsoft'
-        ? translateMicrosoftTexts([...sources], message.sourceLanguage!, message.targetLanguage!, message.abortSignal, true, lease)
-        : id === 'google'
-            ? translateGoogleOwnerTexts(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal!, lease, message.requestTimeoutMs)
-            : id === 'iflyrecFree'
-                ? translateIflyrecBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal)
-                : translateVivaldiBatch(sources, message.sourceLanguage!, message.targetLanguage!, message.abortSignal));
+    const result = await callNativeFreeBatch(id, message, sources, lease);
     if (!Array.isArray(result) || result.length !== sources.length) throw new InvalidFreeGroupResultError();
     return sources.map((source, index) => validateFreeGroupSlot(source, result[index], message));
 }
@@ -382,21 +403,12 @@ export async function translateFreeTranslationProvider(providerId: string, messa
 function prepareRequest(message: FreeTranslationRequest): FrozenRequest {
     // provider 直调也在第一次 await 之前冻结；批量中的所有文本共享该副本与截止时间。
     if (message.abortSignal?.aborted) throw abortErrorFromSignal(message.abortSignal);
-    const current = createTranslationProviderConfigSnapshot({
-        ...requireTranslationProviderConfig(message),
-        // 免费链仅使用匿名公共服务，不能沿用独立 provider 已保存的 Key 或代理。
-        // 独立服务的凭据和代理不进入免费池，DeepLX 只保留独立服务用途。
-        token: {},
-        secret: {},
-        customHeaders: {},
-        proxy: {},
-        requireApiKey: {},
-        youdaoAppKey: '',
-        youdaoAppSecret: '',
-        tencentSecretId: '',
-        tencentSecretKey: '',
-        deeplx: DEFAULT_DEEPLX_ENDPOINT,
-    });
+    // 免费链仅使用匿名公共服务，不能沿用独立 provider 已保存的 Key 或代理。
+    // 独立服务的凭据和代理不进入免费池，DeepLX 只保留独立服务用途。
+    const current = createAnonymousFreeConfigSnapshot(
+        requireTranslationProviderConfig(message),
+        DEFAULT_DEEPLX_ENDPOINT,
+    );
     const budget = message.requestTimeoutMs;
     const startedAt = Date.now();
     return attachTranslationProviderConfig({
@@ -422,8 +434,13 @@ async function prepareAuthorizedRequest(message: FrozenRequest, order: readonly 
 function providerIdentity(id: string, current: TranslationProviderConfigSnapshot): string {
     // 微软/谷歌 ID 唯一对应固定匿名接口；只哈希公共端点及 MyMemory 可选邮箱。
     // 已保存的 Key、代理和独立 DeepLX 地址均不能改变免费链的连接或冷却身份。
-    const connection = id === services.myMemory ? [urls[id], current.myMemoryEmail] : [id];
-    return `${id}:${sha256Hex(JSON.stringify(connection))}`;
+    const staticIdentity = STATIC_FREE_PROVIDER_IDENTITIES.get(id);
+    if (staticIdentity) return staticIdentity;
+    const email = current.myMemoryEmail;
+    if (email === cachedMyMemoryEmail) return cachedMyMemoryIdentity;
+    cachedMyMemoryEmail = email;
+    cachedMyMemoryIdentity = `${id}:${sha256Hex(JSON.stringify([urls[id], email]))}`;
+    return cachedMyMemoryIdentity;
 }
 
 function enabledFreeProviders(current: TranslationProviderConfigSnapshot): string[] {
@@ -484,7 +501,7 @@ function candidatesFor(
     // 多线路时预过滤已知不支持的语言方向；若全部允许线路都被排除则保留 allowed，让 provider 返回准确的语言方向错误。
     const supported = allowed.filter(id => !isKnownUnsupportedFreeDirection(id, message.sourceLanguage!, message.targetLanguage!));
     const candidates = (supported.length > 0 ? supported : allowed).map(id => {
-        const provider = FREE_TRANSLATION_PROVIDERS.find(item => item.id === id)!;
+        const provider = FREE_PROVIDER_BY_ID.get(id)!;
         const identity = providerIdentity(id, current);
         routeByIdentity.set(identity, id);
         let candidateWeight: number = provider.defaultWeight;

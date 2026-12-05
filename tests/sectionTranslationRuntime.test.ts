@@ -131,6 +131,7 @@ describe('局部翻译入口', () => {
 
     it('保存选择委托权威配置端口，失败保留选择并说明原因，路由使旧确认失效', async () => {
         const controller = mount(); startSectionTranslationPicker();
+        await vi.waitFor(() => expect(harness.startPicker).toHaveBeenCalled());
         const options = lastPickerOptions();
         expect(options.rememberScopes).toEqual({site: 'example.com', path: 'example.com/docs/'});
         harness.save.mockResolvedValueOnce(true);
@@ -461,5 +462,36 @@ describe('局部入口挂载所有权和迟到提示', () => {
     it('退场后的旧回调不会再发出区域翻译请求', () => {
         const current = mount(); startSectionTranslationPicker(); const options = lastPickerOptions(); current.abort();
         options.onPick('detached-section'); expect(harness.toggle).not.toHaveBeenCalled();
+    });
+
+    it('首次动态导入 picker 期间卸载或导入失败时不挂载旧选择浮层', async () => {
+        vi.resetModules();
+        const fresh = await import('@/src/features/section-translation/public');
+        const controller = new AbortController();
+        fresh.mountSectionTranslationContentFeature({isSiteDisabled: () => false}, controller.signal);
+        harness.startPicker.mockClear();
+        expect(fresh.startSectionTranslationPicker()).toBe(true);
+        controller.abort();
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+        expect(harness.startPicker).not.toHaveBeenCalled();
+
+        vi.resetModules();
+        vi.doMock('@/src/features/section-translation/content/picker', () => {
+            throw new Error('picker chunk failed');
+        });
+        try {
+            const failing = await import('@/src/features/section-translation/public');
+            const c2 = new AbortController();
+            failing.mountSectionTranslationContentFeature({isSiteDisabled: () => false}, c2.signal);
+            expect(failing.startSectionTranslationPicker()).toBe(true);
+            for (let i = 0; i < 4; i++) await Promise.resolve();
+            c2.abort();
+        } finally {
+            vi.doMock('@/src/features/section-translation/content/picker', () => ({
+                startSectionPicker: harness.startPicker,
+                stopSectionPicker: harness.stopPicker,
+                isSectionPickerActive: harness.pickerActive,
+            }));
+        }
     });
 });

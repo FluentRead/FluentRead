@@ -2,7 +2,7 @@
  * @file src/app/offscreen/routes/shared.ts
  *
  * 文件职责：定义 Offscreen 消息路由共享依赖契约、字段校验守卫、统一响应包装与可取消请求生命周期管理工具。
- * 主要内容：导出 OffscreenMessageDependencies、OffscreenRouteMap、基础字段与 OCR/选区解析器、respondWith、runCancellableRequest 和 cancelRequest。
+ * 主要内容：导出 OffscreenMessageDependencies、OffscreenRouteMap、基础字段与 OCR/选区解析器、respondWith、createCancellableRequestTracker、runCancellableRequest 和 cancelRequest。
  * 模块边界：仅服务于 src/app/offscreen/messageRouter.ts 及同目录 routes/* 子路由器，不直接创建 Audio/Worker 或调用 browser.offscreen API。
  */
 
@@ -212,6 +212,31 @@ export function respondWith<T>(
         .then(operation)
         .then((result) => sendResponse(shape(result)))
         .catch((error) => sendResponse({success: false, error: errorMessage(error)}));
+}
+
+export interface CancellableRequestTracker {
+    readonly active: Map<string, AbortController>;
+    rememberCancellation(requestId: string): void;
+    consumeCancellation(requestId: string): boolean;
+}
+
+/** 维护有界在途与先取消后启动队列，避免已消费 ID 误删后续取消或不同路由各自复制上限逻辑。 */
+export function createCancellableRequestTracker(maxRememberedCancellations = 512): CancellableRequestTracker {
+    const active = new Map<string, AbortController>();
+    const cancelledBeforeStart = new Set<string>();
+    return {
+        active,
+        rememberCancellation(requestId: string) {
+            if (cancelledBeforeStart.has(requestId)) return;
+            cancelledBeforeStart.add(requestId);
+            if (cancelledBeforeStart.size > maxRememberedCancellations) {
+                cancelledBeforeStart.delete(cancelledBeforeStart.values().next().value!);
+            }
+        },
+        consumeCancellation(requestId: string) {
+            return cancelledBeforeStart.delete(requestId);
+        },
+    };
 }
 
 /**

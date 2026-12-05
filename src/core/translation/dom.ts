@@ -196,6 +196,23 @@ export interface TranslationTextProtectionOptions {
     protectedElement?: Element;
 }
 
+const ICON_FONT_FAMILY_PATTERN = /^(?:google symbols|fontawesome|(?:material (?:icons|symbols)|font awesome)(?: .+)?)$/;
+let lastCheckedFontFamily: string | undefined;
+let lastCheckedIsIconFont = false;
+
+function isIconFontFamily(fontFamily: string): boolean {
+    if (!fontFamily) return false;
+    if (fontFamily === lastCheckedFontFamily) return lastCheckedIsIconFont;
+    const comma = fontFamily.indexOf(',');
+    const primaryFamily = (comma === -1 ? fontFamily : fontFamily.slice(0, comma))
+        .trim()
+        .replace(/^(['"])(.*)\1$/, '$2')
+        .toLowerCase();
+    lastCheckedFontFamily = fontFamily;
+    lastCheckedIsIconFont = ICON_FONT_FAMILY_PATTERN.test(primaryFamily);
+    return lastCheckedIsIconFont;
+}
+
 /** 同一次样式读取同时识别不可见节点和以连字作为字形索引的图标，避免候选热路径重复查询样式。 */
 function getPresentationProtection(element: Element): 'hidden' | 'icon-font' | undefined {
     const htmlElement = element as HTMLElement;
@@ -222,9 +239,7 @@ function getPresentationProtection(element: Element): 'hidden' | 'icon-font' | u
         }
         // 只检查首选字体；正文把图标字体列为 fallback 时仍需翻译。字体家族而非文本内容
         // 决定 settings 等词是字形索引，不能按单词或宽泛的 class 名裁剪正文。
-        const primaryFamily = (style.fontFamily || '').split(',')[0]!.trim()
-            .replace(/^(['"])(.*)\1$/, '$2').toLowerCase();
-        if (/^(?:google symbols|fontawesome|(?:material (?:icons|symbols)|font awesome)(?: .+)?)$/.test(primaryFamily)) {
+        if (isIconFontFamily(style.fontFamily || '')) {
             return 'icon-font';
         }
         return undefined;
@@ -427,9 +442,12 @@ export function findNodeAtPoint(root: Document | ShadowRoot, x: number, y: numbe
 
 /** tooltip 是独立临时阅读面；不能参与外层按钮的来源或几何所有权。 */
 export function isTranslationTooltip(element: Element): boolean {
-    return element.getAttribute('role') === 'tooltip' ||
-        (element.classList.contains('tooltip') && Array.from(element.children)
-            .some(child => child.classList.contains('tooltip-inner')));
+    if (element.getAttribute('role') === 'tooltip') return true;
+    if (!element.classList.contains('tooltip')) return false;
+    for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+        if (child.classList.contains('tooltip-inner')) return true;
+    }
+    return false;
 }
 
 /** 相对于本次候选，排除嵌套 tooltip 的文本，仍允许 tooltip 自身独立翻译。 */

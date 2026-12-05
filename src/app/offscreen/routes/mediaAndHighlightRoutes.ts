@@ -18,6 +18,7 @@ import {
 import {isReadingAnnotationResult} from '@/src/core/messaging/readingAnnotation';
 import {
     cancelRequest,
+    createCancellableRequestTracker,
     errorMessage,
     isRecord,
     requiredRequestId,
@@ -32,8 +33,8 @@ import {
 export function createInformationHighlightHandler(
     dependencies: OffscreenMessageDependencies,
 ): OffscreenRouteHandler {
-    const activeInformationHighlights = new Map<string, AbortController>();
-    const cancelledInformationHighlights = new Set<string>();
+    const highlightRequests = createCancellableRequestTracker(512);
+    const activeInformationHighlights = highlightRequests.active;
 
     return (message, sender, sendResponse) => {
         const source = sender as {id?: string; tab?: unknown};
@@ -68,12 +69,7 @@ export function createInformationHighlightHandler(
             return true;
         }
         if (type === 'INFORMATION_HIGHLIGHT_CANCEL_OFFSCREEN') {
-            cancelRequest(activeInformationHighlights, message, sendResponse, id => {
-                cancelledInformationHighlights.add(id);
-                if (cancelledInformationHighlights.size > 512) {
-                    cancelledInformationHighlights.delete(cancelledInformationHighlights.values().next().value!);
-                }
-            });
+            cancelRequest(activeInformationHighlights, message, sendResponse, highlightRequests.rememberCancellation);
             return true;
         }
         if (type !== 'INFORMATION_HIGHLIGHT_SCORE_OFFSCREEN'
@@ -84,7 +80,7 @@ export function createInformationHighlightHandler(
             sendResponse({success: false, error: 'INFORMATION_HIGHLIGHT_INVALID_REQUEST'});
             return true;
         }
-        if (cancelledInformationHighlights.delete(requestId)) {
+        if (highlightRequests.consumeCancellation(requestId)) {
             sendResponse({success: false, error: '信息高亮已取消'});
             return true;
         }
@@ -102,8 +98,8 @@ export function createInformationHighlightHandler(
 }
 
 export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
-    const activeReadingAnnotations = new Map<string, AbortController>();
-    const cancelledReadingAnnotations = new Set<string>();
+    const readingRequests = createCancellableRequestTracker(256);
+    const activeReadingAnnotations = readingRequests.active;
 
     const readingAnnotationGuard = (handler: OffscreenRouteHandler): OffscreenRouteHandler =>
         (message, sender, sendResponse) => {
@@ -116,18 +112,13 @@ export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDepe
 
     return {
         READING_ANNOTATION_CANCEL: readingAnnotationGuard((message, _sender, sendResponse) => {
-            cancelRequest(activeReadingAnnotations, message, sendResponse, id => {
-                cancelledReadingAnnotations.add(id);
-                if (cancelledReadingAnnotations.size > 256) {
-                    cancelledReadingAnnotations.delete(cancelledReadingAnnotations.values().next().value!);
-                }
-            });
+            cancelRequest(activeReadingAnnotations, message, sendResponse, readingRequests.rememberCancellation);
             return true;
         }),
         READING_ANNOTATION: readingAnnotationGuard((message, _sender, sendResponse) => {
             try {
                 const request = parseOffscreenRequest('READING_ANNOTATION', message);
-                if (cancelledReadingAnnotations.delete(request.requestId)) {
+                if (readingRequests.consumeCancellation(request.requestId)) {
                     sendResponse({success: false, error: '读音标注已取消'});
                     return true;
                 }

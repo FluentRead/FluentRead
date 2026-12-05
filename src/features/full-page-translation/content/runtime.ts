@@ -36,7 +36,6 @@ import type {
 } from "@/src/core/translation/public";
 import {shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import { config } from "@/src/services/config/store";
-import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
 import type { FullPageTranslationMode } from "@/src/core/config/model";
 import { consumeEagerTranslationBudget } from "@/src/features/full-page-translation/content/eagerTranslation";
 import {cancelTranslationQueueSession, createTranslationQueueSession} from "@/src/services/translation/queue";
@@ -57,7 +56,7 @@ import {blocksBilingualRemountCandidate, createBilingualRemountCapitulationRegis
     createRemovedTranslationOwnerResolver, createBilingualRemountPreparationBatch, forgetBilingualRemountCandidate, stabilizeBilingualArtifact,
     transferEquivalentBilingualOwners as adoptEquivalentBilingualOwners, type RemovedTranslationOwnerResolver}
     from '@/src/features/full-page-translation/content/bilingualRemount';
-import {refreshTranslationDisplayMode as refreshBilingualTranslationSkeleton, syncTranslationDisplayMode} from './displayMode';
+import {refreshTranslationDisplayMode as refreshBilingualTranslationSkeleton, resolveCurrentSiteTranslationDisplay, syncTranslationDisplayMode} from './displayMode';
 import {isAnchorNearViewport, TranslationSourceStabilityGate} from './sourceStabilityGate';
 import {transferEquivalentSyntheticBilingualSegments} from
     '@/src/features/full-page-translation/content/syntheticRemount';
@@ -298,7 +297,7 @@ function markFailedTranslation(
             () => { scheduleFullPageProgressPublish(owner); scheduleFullPageDrain(owner); }, retryIsCurrent);
         const retrySnapshot = snapshot?.requestOverridesApplied ? snapshot : undefined;
         void translateTarget(candidate,
-            retrySnapshot?.displayMode ?? (resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href) === styles.bilingualTranslation ? "bilingual" : "single"),
+            retrySnapshot?.displayMode ?? (resolveCurrentSiteTranslationDisplay(config) === styles.bilingualTranslation ? "bilingual" : "single"),
             false, undefined, retrySnapshot, true);
         return true;
     };
@@ -382,7 +381,7 @@ async function renderTranslation(
                         inlineCodeClasses: inlineCodePacket?.codeClasses,
                         inlineCodeSourceTexts: inlineCodePacket?.sourceTexts,
                     });
-                    syncTranslationDisplayMode(node, state, resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href), false, config.translationBeforeOriginal);
+                    syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
                 }
                 return {status: "committed"};
             }
@@ -446,7 +445,7 @@ async function renderTranslation(
                 inlineCodeSourceTexts: result.inlineCodePacket?.sourceTexts}));
         setRenderedStyleAttribute(node);
         if (import.meta.env.BROWSER !== 'userscript') registerPersonalCorrectionResult(node, state, result.personalCorrection);
-        syncTranslationDisplayMode(node, state, resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href), false, config.translationBeforeOriginal);
+        syncTranslationDisplayMode(node, state, resolveCurrentSiteTranslationDisplay(config), false, config.translationBeforeOriginal);
         return {status: "committed"};
         };
         return owner ? await runInFullPageCommitBatch(node, commit) : commit();

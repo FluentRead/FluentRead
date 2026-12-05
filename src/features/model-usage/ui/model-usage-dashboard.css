@@ -279,36 +279,6 @@
   font-weight: 500;
 }
 
-.usage-periods {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
-}
-
-.usage-periods > div {
-  display: flex;
-  min-width: 0;
-  padding: 10px 11px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface-soft);
-  flex-direction: column;
-}
-
-.usage-periods span {
-  color: var(--muted);
-  font-size: 9.5px;
-  font-weight: 700;
-}
-
-.usage-periods strong {
-  overflow: hidden;
-  margin-top: 5px;
-  color: var(--ink);
-  font-size: 16px;
-  text-overflow: ellipsis;
-}
-
 .usage-compact-card {
   display: flex;
   min-height: 160px;
@@ -426,16 +396,6 @@
   text-align: right;
 }
 
-.usage-split-total {
-  white-space: nowrap;
-}
-
-.usage-split-total i {
-  color: var(--muted);
-  font-style: normal;
-  font-weight: 500;
-}
-
 .usage-ratio {
   display: flex;
   width: 100%;
@@ -445,9 +405,6 @@
   border-radius: 999px;
   background: var(--surface-soft);
 }
-
-.usage-ratio-input { background: var(--usage-input); }
-.usage-ratio-output { background: var(--usage-output); }
 
 .usage-coverage-note,
 .usage-inline-error {
@@ -524,26 +481,6 @@
   font-size: 14px;
 }
 
-.usage-legend {
-  display: flex;
-  gap: 10px;
-}
-
-.usage-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.usage-legend i {
-  width: 8px;
-  height: 8px;
-  border-radius: 3px;
-}
-
-.usage-legend i.input { background: var(--usage-input); }
-.usage-legend i.output { background: var(--usage-output); }
-
 .usage-trend-plot {
   display: grid;
   align-items: stretch;
@@ -584,9 +521,6 @@
   border-radius: 5px 5px 2px 2px;
   flex-direction: column;
 }
-
-.usage-bar-output { background: var(--usage-output); }
-.usage-bar-input { background: var(--usage-input); }
 
 .usage-trend-plot li > span {
   overflow: hidden;
@@ -796,16 +730,6 @@
 .usage-request-filters select:focus-visible {
   border-color: var(--brand);
   box-shadow: 0 0 0 3px rgba(239, 71, 118, .1);
-}
-
-.usage-request-privacy {
-  margin: 13px 0 12px;
-  padding: 9px 11px;
-  border-radius: 10px;
-  color: var(--muted);
-  background: var(--surface-soft);
-  font-size: 10px;
-  line-height: 1.55;
 }
 
 .usage-request-table-wrap {
@@ -1288,23 +1212,12 @@
     width: 100%;
   }
 
-  .usage-local-notice {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .usage-local-notice p { flex-basis: calc(100% - 56px); }
-  .usage-local-notice small { flex-basis: 100%; }
-
   .usage-summary-grid { grid-template-columns: 1fr; }
   .usage-token-card { grid-column: auto; padding: 17px 17px 16px 19px; }
   .usage-average-footnote { align-items: flex-start; flex-direction: column; gap: 3px; }
   .usage-average-footnote span { text-align: left; }
   .usage-card-heading { gap: 8px; }
   .usage-card-badge { padding-right: 6px; padding-left: 6px; }
-  .usage-periods { gap: 5px; }
-  .usage-periods > div { padding: 9px; }
-  .usage-periods strong { font-size: 13px; }
   .usage-trend-card,
   .usage-breakdown-card { padding: 14px 12px; }
   .usage-trend-plot { height: 190px; gap: 2px; }
@@ -1341,7 +1254,6 @@
   background: var(--surface);
 }
 
-:root.dark .usage-periods > div,
 :root.dark .usage-average-value,
 :root.dark .usage-request-tokens > span {
   background: rgba(28, 31, 39, .72);
@@ -1434,7 +1346,7 @@
 .usage-segment-error { background: var(--usage-output); }
 .usage-segment-cancelled { background: var(--usage-unknown); }
 .usage-missing-label { color: var(--muted); }
-.usage-chart-hint, .usage-composition-note { margin: 12px 0 0; font-size: 10px; line-height: 1.7; color: var(--muted); }
+.usage-composition-note { margin: 12px 0 0; font-size: 10px; line-height: 1.7; color: var(--muted); }
 .usage-composition-card { display: flex; flex-direction: column; padding: 20px; }
 .usage-composition-card header { display: grid; gap: 5px; }
 .usage-composition-card header span { color: var(--muted); font-size: 10.5px; font-weight: 700; }
@@ -1495,15 +1407,12 @@
   .usage-toolbar-actions { justify-content: flex-end; }
   .usage-reset-button { width: auto; min-height: 38px; }
   .usage-refresh-button { min-height: 38px; }
-  .usage-local-notice small { flex-basis: auto; }
-  .usage-local-notice p { font-size: 10px; }
   .usage-trend-card, .usage-composition-card { padding: 16px 12px; }
   .usage-trend-card figcaption { align-items: flex-start; gap: 8px; }
   .usage-trend-card figcaption > div:first-child { min-width: 0; }
   .usage-trend-card figcaption > div:first-child > span { overflow-wrap: anywhere; }
   .usage-metric-toggle button { padding: 0 7px; }
   .usage-trend-plot { gap: 1px; }
-  .usage-request-summary > span:last-child { white-space: nowrap; }
 }
 
 

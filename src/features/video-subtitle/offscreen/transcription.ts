@@ -7,6 +7,12 @@
 import {withLocalInferenceBudget} from '@/src/shared/onnx/resources';
 import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 import {
+  createWorkerLifecycleError,
+  isWorkerLifecycleError,
+  resolveExtensionAssetUrl,
+  toWorkerError,
+} from '@/src/shared/onnx/workerHelpers';
+import {
   normalizeVideoLocalTranscriptionModel,
   getVideoLocalTranscriptionWorkerTimeoutMs,
   VIDEO_LOCAL_TRANSCRIPTION_MODELS,
@@ -62,8 +68,6 @@ interface PendingPrepareJob {
   reject: (error: unknown) => void;
 }
 
-type WorkerLifecycleError = Error & {retryableWorkerFailure?: true};
-
 // 覆盖 X 的 5 秒媒体发现、60 秒独立读取和 8 秒解码，首窗提交即消费。
 const MODEL_FIRST_AUDIO_WARM_LEASE_MS = 90_000;
 const MAX_WHISPER_AUDIO_SECONDS = 30;
@@ -90,20 +94,6 @@ let currentTranscriptionStreamId = '';
 let transcriptionCancellationVersion = 0;
 let preferredDevice: 'auto' | 'wasm' = 'auto';
 
-function createWorkerLifecycleError(message: string): WorkerLifecycleError {
-  const error = new Error(message) as WorkerLifecycleError;
-  error.retryableWorkerFailure = true;
-  return error;
-}
-
-function isWorkerLifecycleError(error: unknown): error is WorkerLifecycleError {
-  return error instanceof Error && (error as WorkerLifecycleError).retryableWorkerFailure === true;
-}
-
-function toError(value: unknown, fallback: string): Error {
-  return value instanceof Error ? value : new Error(typeof value === 'string' ? value : fallback);
-}
-
 function terminateWorker(error = new Error('本地视频 AI 字幕已取消'), releaseStream = false): void {
   firstAudioWarmLease = null;
   clearIdleDisposal();
@@ -123,11 +113,7 @@ function terminateWorker(error = new Error('本地视频 AI 字幕已取消'), r
 
 function getWorker(): Worker {
   if (transcriptionWorker) return transcriptionWorker;
-  const runtimeGetUrl = (globalThis as typeof globalThis & {
-    chrome?: { runtime?: { getURL?: (path: string) => string } };
-  }).chrome?.runtime?.getURL;
-  const workerUrl = runtimeGetUrl?.('videoTranscriptionWorker.js')
-    || new URL('videoTranscriptionWorker.js', window.location.href).toString();
+  const workerUrl = resolveExtensionAssetUrl('videoTranscriptionWorker.js', window.location.href);
   const worker = new Worker(workerUrl, { type: 'module' });
   worker.onmessage = (event: MessageEvent<unknown>) => {
     if (transcriptionWorker !== worker) return;
@@ -191,7 +177,7 @@ function requestWorkerNow(
       worker.postMessage({ ...message, requestId }, transfer);
     } catch (error) {
       window.clearTimeout(timeout);
-      const workerError = toError(error, '无法启动本地视频 AI Worker');
+      const workerError = toWorkerError(error, '无法启动本地视频 AI Worker');
       terminateWorker(workerError, true);
       reject(workerError);
     }
@@ -315,7 +301,7 @@ async function decodeAudioToWhisperAudio(
       throw new Error('本地视频 AI 字幕已取消');
     }
     await closeDecodeAudioContext();
-    decodeError = new Error(`音频解码失败：${toError(error, '未知解码错误').message}`);
+    decodeError = new Error(`音频解码失败：${toWorkerError(error, '未知解码错误').message}`);
   } finally {
     if (decodeTimeout !== undefined) window.clearTimeout(decodeTimeout);
   }

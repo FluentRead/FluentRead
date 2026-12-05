@@ -8,7 +8,7 @@ import {createApp, type App} from 'vue';
 import SidepanelApp from './SidepanelApp.vue';
 import './sidepanel.css';
 import 'element-plus/es/components/base/style/css';
-import '@/src/ui/styles/interface-skins.css';
+import '@/src/ui/styles/interface-font.css';
 import {config, configReady, getConfigHydrationStatus} from '@/src/services/config/store';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
 import {prepareUiLanguageBundleForBoot} from '@/src/platform/i18n/uiLanguageBundles';

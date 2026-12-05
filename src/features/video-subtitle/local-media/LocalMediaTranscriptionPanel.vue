@@ -928,6 +928,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 6px;
 }
+.fr-local-media-sentence-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
+}
 .fr-local-media-sentence-item.is-current .fr-local-media-sentence-btn {
   border-color: var(--fr-color-brand, var(--brand, #ef4776));
   background: var(--fr-color-brand-soft, var(--brand-soft, #fff0f5));

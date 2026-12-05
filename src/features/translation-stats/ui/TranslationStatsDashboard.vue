@@ -645,9 +645,9 @@ function formatAverage(value: number | null): string {
   return value === null ? '—' : t('translationStats.charsValue', {value: formatNumber(Math.round(value))})
 }
 
-function formatDateTime(timestamp: number): string {
-  return new Intl.DateTimeFormat(language.value, {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false}).format(timestamp)
-}
+const formatDateTime = useRenderDateFormatter({
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+}, () => language.value)
 
 const formatRequestTime = useRenderDateFormatter({
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,

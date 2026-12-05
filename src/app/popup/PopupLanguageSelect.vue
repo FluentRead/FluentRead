@@ -22,7 +22,9 @@
     :onVisibleChange="selectActions.visible"
   >
     <template #label><span data-i18n-ignore>{{ menuOpen ? t('select.search') : selectedLabel.split(' / ')[0] }}</span></template>
-    <ElOption v-for="item in languageOptions" :key="item.value" :value="item.value" :label="item.label" data-i18n-ignore />
+    <template v-if="menuOpen">
+      <ElOption v-for="item in languageOptions" :key="item.value" :value="item.value" :label="item.label" data-i18n-ignore />
+    </template>
     <template v-if="touchViewport" #footer>
       <button type="button" class="popup-language-close" :onClick="selectActions.close">{{ t('common.close') }}</button>
     </template>
@@ -30,7 +32,7 @@
 </template>
 <script setup lang="ts">
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
-import {ElOption} from 'element-plus';
+import {ElOption} from 'element-plus/es/components/select/index';
 import UiSelect from '@/src/ui/components/UiSelect.vue';
 import {getMultilingualTargetLanguageLabel, options} from '@/src/core/config/catalog';
 import {useUiI18n} from '@/src/ui/i18n';

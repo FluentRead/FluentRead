@@ -158,19 +158,22 @@ function syncPendingLimits(): void {
   draftEntries.value = props.config.translationCacheMaxEntries;
 }
 
+const countFormatter = computed(() => new Intl.NumberFormat(language.value));
+const decimalFormatter = computed(() => new Intl.NumberFormat(language.value, {maximumFractionDigits: 2}));
+
 function formatCount(value: number): string {
-  return new Intl.NumberFormat(language.value).format(value);
+  return countFormatter.value.format(value);
 }
 
 function formatEstimate(value: number): string {
-  return new Intl.NumberFormat(language.value, {maximumFractionDigits: 2}).format(value);
+  return decimalFormatter.value.format(value);
 }
 
 function formatBytes(value: number): string {
   if (value < 1024) return `${formatCount(value)} B`;
   const unit = value < MIB ? 'KiB' : 'MiB';
   const amount = value / (value < MIB ? 1024 : MIB);
-  return `${new Intl.NumberFormat(language.value, {maximumFractionDigits: 2}).format(amount)} ${unit}`;
+  return `${decimalFormatter.value.format(amount)} ${unit}`;
 }
 
 async function runCacheRequest(operation: (options: CacheRequestOptions, current: () => boolean) => Promise<void>): Promise<void> {

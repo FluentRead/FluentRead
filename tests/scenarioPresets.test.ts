@@ -78,11 +78,18 @@ describe('scenarioPresets 纯配置领域逻辑', () => {
         }
         for (const preset of SCENARIO_PRESETS) {
             expect(scenarioPresetsChineseMessages).toHaveProperty(preset.titleKey);
+            expect(scenarioPresetsChineseMessages).toHaveProperty(preset.shortHintKey);
             expect(scenarioPresetsChineseMessages).toHaveProperty(preset.descriptionKey);
             for (const key of [...preset.chipKeys, ...preset.highlightKeys]) {
                 expect(scenarioPresetsChineseMessages, key).toHaveProperty(key);
             }
         }
+        expect(scenarioPresetsChineseMessages).toHaveProperty('scenarioPresets.onboarding.defaultTitle');
+        expect(scenarioPresetsChineseMessages).toHaveProperty('scenarioPresets.onboarding.defaultHint');
+        expect(scenarioPresetsChineseMessages).toHaveProperty('scenarioPresets.onboarding.recommendedBadge');
+        expect(scenarioPresetsChineseMessages).toHaveProperty('scenarioPresets.onboarding.scenariosDivider');
+        expect(scenarioPresetsChineseMessages).toHaveProperty('scenarioPresets.onboarding.multiSummary');
+        expect(scenarioPresetsChineseMessages).toHaveProperty('scenarioPresets.onboarding.startNow');
     });
 
     it('空选或全非法输入返回空补丁且不标记为已满足', () => {

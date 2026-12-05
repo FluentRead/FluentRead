@@ -1,33 +1,41 @@
 # Translate email in Thunderbird
 
-FluentRead ships a dedicated Thunderbird MailExtension (for Thunderbird 140 ESR and later) that translates both HTML and plain-text email bodies you are reading. It uses its own add-on ID and stores settings separately from the Firefox extension.
+A dedicated MailExtension for **Thunderbird 140 ESR+** that translates HTML and plain-text email bodies inline while skipping signatures and reply headers.
 
-<GuideVisual kind="email" en />
+## Install
 
-## Download and install
+### Prebuilt XPI
 
-### Option 1: Install the prebuilt XPI (recommended)
+1. Download `fluent-read-<version>-thunderbird.xpi` from the [latest GitHub Releases](https://github.com/FluentRead/FluentRead/releases/latest).
+2. In Thunderbird 140+, open **Add-ons and Themes → gear menu → Install Add-on From File** and select the XPI.
+3. Click the **FluentRead** button on the main toolbar to choose your service, languages, and display mode.
 
-1. Download `fluent-read-<version>-thunderbird.xpi` from the GitHub Releases page.
-2. In Thunderbird 140 ESR or later, open **Add-ons and Themes**, open the gear menu, choose **Install Add-on From File**, and select the downloaded XPI.
-3. Click the FluentRead button on the main toolbar to configure your translation service, languages, and display mode.
+### Build from source
 
-### Option 2: Build and verify from source
+Run these commands in the repository root to build `.output/fluent-read-<version>-thunderbird.xpi` and verify manifest, assets, and byte-for-byte parity, then install from file:
 
-1. Run `pnpm build:thunderbird` in the FluentRead source directory to build `.output/fluent-read-<version>-thunderbird.xpi`.
-2. Run `pnpm verify:thunderbird` to verify the manifest, required runtime assets, and byte-for-byte XPI parity.
-3. Install the generated XPI in Thunderbird 140+ via **Install Add-on From File**.
+```sh
+pnpm build:thunderbird
+pnpm verify:thunderbird
+```
 
-## Reading and translating email
+## Reading email
 
-- **One-click translate and restore**: Open any message and click **FluentRead** (Translate / Restore current message) on the message display toolbar to toggle between original and translated views. The button badge reflects live progress (`…`), completion (`✓`), and errors (`!`).
-- **Works on already-open messages**: On startup, FluentRead automatically injects into already-open mail tabs with a displayed message; if a message still lacks a content receiver, clicking the message toolbar button injects on demand without requiring you to reopen the email.
-- **Plain-text and HTML email**: Supports both HTML emails and Thunderbird plain-text / flowed (`text/plain`) message bodies while automatically skipping email signatures (`.moz-signature` / `.moz-txt-sig`) and reply attribution prefixes (`.moz-cite-prefix`).
-- **3-pane message switching**: Switching messages in a 3-pane mail tab automatically resets the translation state and toolbar badge. When global auto-translation is enabled, newly displayed messages translate automatically.
+- **One-click translate & restore:** Open any message and click **FluentRead** on the message toolbar to translate or restore. The badge shows live status: translating (`…`), done (`✓`), and error (`!`).
+- **Works on open tabs:** Injects into open mail tabs at startup, or injects on demand when you click the toolbar button—no need to reopen messages.
+- **HTML & plain-text:** Translates both HTML and `text/plain` messages while skipping signatures (`.moz-signature`, `.moz-txt-sig`) and reply lines (`.moz-cite-prefix`).
+- **3-pane switching & auto-translate:** Switching messages resets translation state and badge automatically. When global auto-translate is on, newly opened messages translate right away.
 
-Translation sends the message body text to your selected provider, so choose a provider appropriate for private mail (such as a local or self-hosted endpoint). The add-on only runs on displayed message bodies, not compose windows. Image OCR, area translation, translation sidepanel, document translation, and local speech playback are currently unavailable in Thunderbird.
+## Scope & privacy
 
-## Related guides
+- **Scope:** Applies only to displayed message bodies, never compose windows. Image OCR, area translation, sidepanel, document reader, and local read-aloud are not included in Thunderbird.
+- **Confidential mail:** Translation sends email text to your chosen service. Pick a local or self-hosted endpoint for sensitive correspondence.
 
-- [Choose a translation service](/en/config/translation-engines)
-- [Data and privacy](/en/guide/privacy)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/config/translation-engines">Translation services →</a>
+    <a href="/en/guide/privacy">Privacy policy →</a>
+    <a href="/en/guide/offline-install">Offline installation →</a>
+  </div>
+</div>

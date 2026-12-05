@@ -1,9 +1,9 @@
 /**
  * @file src/app/document-translation/runtime.ts
  * 字幕能力：通用提示词模型及含已启用 AI 成员的组合可消费相邻 cue；专用 MT 模型沿用原协议。
- * 文件职责：把通用翻译客户端、配置 store 与文档 feature 的纯服务连接起来，为页面提供可直接调用的分段翻译和文件下载适配器。
- * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；为扫描版 PDF 组装“渲染页面 → 文字识别 → 换算坐标”的页面识别器，图形候选按序串行复核，文字、图形边界与区域读数共同回映到页面；默认原版与重排导出优先启用矢量 PDF 管线，仅在扫描取色或光栅回退实际触发时按需借用并释放 PDF.js 租约。
- * 模块边界：本文件是 app adapter，不解析源文件、不维护页面进度，也不实现 PDF/EPUB/DOCX 编码；业务算法归 document-translation feature，网络请求归 translation client。
+ * 文件职责：把通用翻译客户端、配置 store、图片翻译公开 OCR/背景修复契约与文档 feature 的纯服务连接起来，为页面提供可直接调用的分段翻译、扫描/混合 PDF 识别和文件下载适配器。
+ * 主要内容：按固定服务和模型提供文档默认批量、可关闭的翻译流程，注入客户端原有单次超时和文档总预算，不改写全局 AI 多段开关；通过 image-translation 公开端口 recognizeDocumentImage 组装“渲染页面 → 文档保真文字识别 → 换算坐标”的扫描与混合区域识别器，输出真实的 baseline、fontSize 与复核框；默认原版与重排导出优先启用矢量 PDF 管线，接入 rasterizePdfBlockPatch 单块缺字微图回退与基于 repairScannedDocumentRegion 的扫描页纹理背景修复，仅在实际触发时按需借用并释放 PDF.js 租约。
+ * 模块边界：本文件是 app adapter，不解析源文件、不维护页面进度，也不直接引入 image-translation 内部 Worker 实现；业务算法归 document-translation 与 image-translation 各自 feature，网络请求归 translation client。
  */
 import {getTranslationTimeout, translateText, translateTextBatch} from '@/src/services/translation/client';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
@@ -12,15 +12,41 @@ import {
     createDocumentDownload as createDocumentDownloadWithAdapters,
     type CreateDocumentDownloadOptions,
 } from '@/src/features/document-translation/services/binary';
+import {
+    resolvePdfExportRasterBudget,
+    type PdfBackgroundRepairer,
+    type PdfBackgroundRepairPatch,
+    type PdfExportExtendedOptions,
+} from '@/src/features/document-translation/services/pdf-export/pdfExportPresets';
+import {normalizePdfRotation} from '@/src/features/document-translation/core/pdfCoordinates';
 import {createDocumentSegmentTranslator} from '@/src/features/document-translation/services/translation';
-import {acquirePdfDocument, renderPdfFigureImage, renderPdfReadingPages, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
+import {
+    acquirePdfDocument,
+    canvasToImageBytes,
+    rasterizePdfBlockPatch,
+    rasterizePdfReadingPages,
+    rasterizePdfTranslationPage,
+    renderPdfFigureImage,
+    renderPdfPageImage,
+    renderPdfReadingPages,
+    renderPdfSourceCanvas,
+    sampledBackgroundRgb,
+    sampledForegroundRgb,
+    samplePdfPageBlockColors,
+} from '@/src/features/document-translation/ui/pdfPreview';
 import {groupDiagramOcrLines} from '@/src/features/document-translation/core/pdfFigureImages';
 import type {PdfFigureImageWorkflowPorts} from '@/src/features/document-translation/services/pdfFigureImageTranslate';
-import type {PdfPageRecognition, PdfPageRecognitionInput, PdfRegionRecognition} from '@/src/features/document-translation/services/pdfOcr';
+import type {PdfOcrLine, PdfPageRecognition, PdfPageRecognitionInput, PdfRegionRecognition} from '@/src/features/document-translation/services/pdfOcr';
+import {
+    streamRecognizePdfDocument,
+    type PdfOcrEngine,
+    type PdfRegionOcrInput,
+    type StreamRecognizePdfOptions,
+} from '@/src/features/document-translation/services/pdfOcrPipeline';
 import {config, configReady} from '@/src/services/config/store';
-import {isReadingMemoryEnabled, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
 import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
+import {isReadingMemoryEnabled, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
 import type {
     DocumentRenderMode,
     ParsedDocument,
@@ -55,12 +81,97 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
  */
 export const documentRetryBackoff: {maxWaitMs: number; maxDurationMs: number; sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>} = {maxWaitMs: 600_000, maxDurationMs: 600_000};
 
-/** 默认原版与重排导出优先走原生矢量 PDF 管线；缺字、离线或扫描取色时按需借用 PDF.js 租约并释放。 */
+/** 使用 image-translation 公开背景修补端口为扫描页构造紧凑局部修补贴片，保留纸张底纹与渐变。 */
+export function createPdfBackgroundRepairer(ensureLease: () => void): PdfBackgroundRepairer {
+    return async (input) => {
+        if (typeof globalThis.document === 'undefined' || !input.blocks.length || normalizePdfRotation(input.rotation) !== 0) {
+            return [];
+        }
+        input.signal?.throwIfAborted();
+        ensureLease();
+        const budget = resolvePdfExportRasterBudget(input.qualityPreset);
+        const canvas = await renderPdfSourceCanvas(input.sourceBytes, input.pageNumber, input.width, input.signal, false, {
+            maxScale: budget.maxScale,
+            minScale: budget.minScale,
+            targetWidth: budget.targetWidth,
+            maxPixels: budget.maxPixels,
+            willReadFrequently: true,
+        });
+        try {
+            input.signal?.throwIfAborted();
+            const context = canvas.getContext('2d', {willReadFrequently: true});
+            if (!context || canvas.width <= 0 || canvas.height <= 0) return [];
+            const {repairScannedDocumentRegion} = await import('@/src/features/image-translation/ocr');
+            input.signal?.throwIfAborted();
+            const scaleX = canvas.width / Math.max(1, input.width);
+            const scaleY = canvas.height / Math.max(1, input.height);
+            const patches: PdfBackgroundRepairPatch[] = [];
+            for (const block of input.blocks) {
+                input.signal?.throwIfAborted();
+                const bx = Math.max(0, Math.floor(block.x * scaleX));
+                const by = Math.max(0, Math.floor(block.y * scaleY));
+                const bw = Math.max(1, Math.min(canvas.width - bx, Math.ceil(block.width * scaleX)));
+                const bh = Math.max(1, Math.min(canvas.height - by, Math.ceil(block.height * scaleY)));
+                const pad = Math.max(6, Math.min(20, Math.round(Math.min(bw, bh) * 0.25)));
+                const cropX = Math.max(0, bx - pad);
+                const cropY = Math.max(0, by - pad);
+                const cropW = Math.min(canvas.width - cropX, bx + bw + pad - cropX);
+                const cropH = Math.min(canvas.height - cropY, by + bh + pad - cropY);
+                if (cropW < 2 || cropH < 2) return [];
+                const snapshot = context.getImageData(cropX, cropY, cropW, cropH);
+                const rgba = snapshot.data as Uint8ClampedArray;
+                const relX = bx - cropX;
+                const relY = by - cropY;
+                const pixelView = {data: rgba, width: cropW, height: cropH, x: cropX, y: cropY};
+                const bg = sampledBackgroundRgb(context, bx, by, bw, bh, pixelView);
+                const fg = sampledForegroundRgb(context, bx, by, bw, bh, bg, pixelView);
+                const repaired = repairScannedDocumentRegion(
+                    rgba,
+                    cropW,
+                    cropH,
+                    [{x: relX, y: relY, width: bw, height: bh}],
+                    {inPlace: true},
+                );
+                if (repaired.repairedBoxes <= 0) return [];
+                const patchCanvas = globalThis.document.createElement('canvas');
+                patchCanvas.width = bw;
+                patchCanvas.height = bh;
+                try {
+                    const patchCtx = patchCanvas.getContext('2d');
+                    if (!patchCtx) return [];
+                    const cropped = new Uint8ClampedArray(bw * bh * 4);
+                    for (let row = 0; row < bh; row += 1) {
+                        const srcOffset = ((relY + row) * cropW + relX) * 4;
+                        cropped.set(repaired.pixels.subarray(srcOffset, srcOffset + bw * 4), row * bw * 4);
+                    }
+                    patchCtx.putImageData(new ImageData(cropped, bw, bh), 0, 0);
+                    const data = await canvasToImageBytes(patchCanvas, input.signal, 'jpeg', budget.jpegQuality);
+                    patches.push({
+                        x: block.x,
+                        y: block.y,
+                        width: block.width,
+                        height: block.height,
+                        data,
+                        format: 'jpeg',
+                        foreground: fg,
+                    });
+                } finally {
+                    patchCanvas.width = patchCanvas.height = 0;
+                }
+            }
+            return patches;
+        } finally {
+            canvas.width = canvas.height = 0;
+        }
+    };
+}
+
+/** 默认原版与重排导出优先走原生矢量 PDF 管线；缺字微图、扫描纹理修复与光栅回退按需借用并释放 PDF.js 租约。 */
 export async function createDocumentDownload(
     document: ParsedDocument,
     translations: readonly string[],
     mode: DocumentRenderMode,
-    options: CreateDocumentDownloadOptions = {},
+    options: CreateDocumentDownloadOptions & PdfExportExtendedOptions = {},
 ) {
     let lease: ReturnType<typeof acquirePdfDocument> | undefined;
     const ensureLease = () => {
@@ -91,11 +202,15 @@ export async function createDocumentDownload(
         ensureLease();
         return samplePdfPageBlockColors(input);
     });
+    const blockRasterizer = options.pdfBlockRasterizer ?? (typeof globalThis.document === 'undefined' ? undefined : rasterizePdfBlockPatch);
+    const backgroundRepairer = options.pdfBackgroundRepairer ?? (typeof globalThis.document === 'undefined' ? undefined : createPdfBackgroundRepairer(ensureLease));
     try {
         return await createDocumentDownloadWithAdapters(document, translations, mode, {
             ...options,
             pdfVectorLayout: defaultVectorLayout,
             pdfBlockColorSampler: colorSampler,
+            ...(blockRasterizer ? {pdfBlockRasterizer: blockRasterizer} : {}),
+            ...(backgroundRepairer ? {pdfBackgroundRepairer: backgroundRepairer} : {}),
             pdfPageRasterizer: rasterizer,
             pdfReadingRenderer: readingRenderer,
             pdfReadingRasterizer: readingRasterizer,
@@ -105,36 +220,61 @@ export async function createDocumentDownload(
     }
 }
 
+function mapRecognizedDocumentLines(
+    values: ReadonlyArray<{text: string; bbox: {x0: number; y0: number; x1: number; y1: number}; baseline?: number; fontSize?: number; documentReview?: boolean}>,
+    scaleX: number,
+    scaleY: number,
+    offsetX = 0,
+    offsetY = 0,
+): PdfOcrLine[] {
+    return values.map(line => ({
+        text: line.text,
+        x: (line.bbox.x0 + offsetX) * scaleX,
+        y: (line.bbox.y0 + offsetY) * scaleY,
+        width: (line.bbox.x1 - line.bbox.x0) * scaleX,
+        height: (line.bbox.y1 - line.bbox.y0) * scaleY,
+        ...(line.baseline === undefined ? {} : {baseline: (line.baseline + offsetY) * scaleY}),
+        ...(line.fontSize === undefined ? {} : {fontSize: line.fontSize * scaleY}),
+        ...(line.documentReview ? {needsReview: true} : {}),
+    }));
+}
+
 /**
- * 扫描版 PDF 的页面识别器：把一页渲染成图像，交给图片翻译已有的文字识别运行时，再把识别框从图像像素换算回页面坐标。
- * 识别引擎体积较大，只在真正需要识别时才载入。
+ * 扫描版 PDF 的页面识别器：把一页渲染成图像，经 image-translation 公开的 recognizeDocumentImage 入口执行文档保真识别，
+ * 再把识别框、基线、字号与复核标记换算回页面坐标。识别引擎体积较大，只在真正需要识别时才按需载入。
  */
 export function createPdfPageRecognizer(sourceLanguage: string): (input: PdfPageRecognitionInput) => Promise<PdfPageRecognition> {
     return async ({bytes, pageNumber, width, height, signal, useCache}) => {
         const rendered = await renderPdfPageImage(bytes, pageNumber, width, signal);
-        const {recognizeImageText} = await import('@/src/features/image-translation/ocr');
+        const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr');
         signal?.throwIfAborted();
-        if (config.imageTranslationInferenceBackend === 'cpu' || config.imageTranslationInferenceBackend === 'auto') {
-            const {mangaInferenceClient} = await import('@/src/features/image-translation/services/mangaInferenceClient');
-            mangaInferenceClient.setBackend(config.imageTranslationInferenceBackend);
-        }
-        const lines = await recognizeImageText(rendered.image, sourceLanguage, signal, {profile: 'document', ...(useCache === false ? {useCache: false} : {})});
+        const lines = await recognizeDocumentImage(rendered.image, sourceLanguage, signal, {
+            documentLayout: 'auto',
+            ...(useCache === false ? {useCache: false} : {}),
+        });
         const scaleX = width / rendered.width, scaleY = height / rendered.height;
         const toPage = <T extends {x: number; y: number; width: number; height: number}>(box: T): T => ({...box,
             x: box.x * scaleX, y: box.y * scaleY, width: box.width * scaleX, height: box.height * scaleY});
-        const mapLines = (values: typeof lines, x=0, y=0) => values.map(line => ({text: line.text, x: (line.bbox.x0+x) * scaleX, y: (line.bbox.y0+y) * scaleY, width: (line.bbox.x1 - line.bbox.x0) * scaleX, height: (line.bbox.y1 - line.bbox.y0) * scaleY,
-            ...(line.baseline === undefined ? {} : {baseline: (line.baseline+y) * scaleY}),
-            ...(line.fontSize === undefined ? {} : {fontSize: line.fontSize * scaleY}),
-            ...(line.documentReview ? {needsReview: true} : {}),
-        }));
         const regions: PdfRegionRecognition[] = [];
         for (const region of rendered.regions) {
             signal?.throwIfAborted();
-            const recognized = region.image ? await recognizeImageText(region.image, sourceLanguage, signal, {profile:'document',documentLayout:'sparse', ...(useCache === false ? {useCache: false} : {})}) : undefined;
+            const recognized = region.image
+                ? await recognizeDocumentImage(region.image, sourceLanguage, signal, {
+                    documentLayout: 'sparse',
+                    ...(useCache === false ? {useCache: false} : {}),
+                })
+                : undefined;
             signal?.throwIfAborted();
-            regions.push({graphicIndex:region.graphicIndex,...(recognized ? {lines:mapLines(recognized,region.x,region.y)} : {})});
+            regions.push({
+                graphicIndex: region.graphicIndex,
+                ...(recognized ? {lines: mapRecognizedDocumentLines(recognized, scaleX, scaleY, region.x, region.y)} : {}),
+            });
         }
-        return {graphics: rendered.graphics.map(({rules, ...box}) => ({...toPage(box), rules: rules.map(toPage)})), lines:mapLines(lines),regions};
+        return {
+            graphics: rendered.graphics.map(({rules, ...box}) => ({...toPage(box), rules: rules.map(toPage)})),
+            lines: mapRecognizedDocumentLines(lines, scaleX, scaleY),
+            regions,
+        };
     };
 }
 
@@ -202,4 +342,69 @@ export function createPdfFigureImagePorts(): PdfFigureImageWorkflowPorts {
             });
         },
     };
+}
+
+/** 构造支持整页扫描识别与混合页内嵌图像区域补识的可插拔 OCR 引擎。 */
+export function createPdfHybridOcrEngine(sourceLanguage: string): PdfOcrEngine {
+    const pageRecognizer = createPdfPageRecognizer(sourceLanguage);
+    return {
+        id: 'document-hybrid-ocr',
+        supports: () => true,
+        recognizePage: input => pageRecognizer(input),
+        async recognizeRegion(input: PdfRegionOcrInput): Promise<readonly PdfOcrLine[]> {
+            if (typeof globalThis.document === 'undefined') return [];
+            input.signal?.throwIfAborted();
+            const lease = acquirePdfDocument(input.bytes);
+            void lease.promise.catch(() => undefined);
+            try {
+                const canvas = await renderPdfSourceCanvas(input.bytes, input.pageNumber, input.pageWidth, input.signal, true);
+                try {
+                    input.signal?.throwIfAborted();
+                    const scaleX = canvas.width / Math.max(1, input.pageWidth);
+                    const scaleY = canvas.height / Math.max(1, input.pageHeight);
+                    const cropX = Math.max(0, Math.floor(input.region.x * scaleX));
+                    const cropY = Math.max(0, Math.floor(input.region.y * scaleY));
+                    const cropW = Math.max(1, Math.min(canvas.width - cropX, Math.ceil(input.region.width * scaleX)));
+                    const cropH = Math.max(1, Math.min(canvas.height - cropY, Math.ceil(input.region.height * scaleY)));
+                    const cropCanvas = globalThis.document.createElement('canvas');
+                    cropCanvas.width = cropW;
+                    cropCanvas.height = cropH;
+                    let cropDataUrl = '';
+                    try {
+                        const cropCtx = cropCanvas.getContext('2d');
+                        if (!cropCtx) return [];
+                        cropCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+                        cropDataUrl = cropCanvas.toDataURL('image/png');
+                    } finally {
+                        cropCanvas.width = cropCanvas.height = 0;
+                    }
+                    const {recognizeDocumentImage} = await import('@/src/features/image-translation/ocr');
+                    input.signal?.throwIfAborted();
+                    const lines = await recognizeDocumentImage(cropDataUrl, sourceLanguage, input.signal, {
+                        documentLayout: 'sparse',
+                        ...(input.useCache === false ? {useCache: false} : {}),
+                    });
+                    input.signal?.throwIfAborted();
+                    return mapRecognizedDocumentLines(lines, input.pageWidth / canvas.width, input.pageHeight / canvas.height, cropX, cropY);
+                } finally {
+                    canvas.width = canvas.height = 0;
+                }
+            } finally {
+                lease.release();
+            }
+        },
+    };
+}
+
+/** 对含内嵌大图区域的混合 PDF 执行按阅读位置优先的流式局部区域 OCR。 */
+export function recognizeHybridPdfRegions(
+    document: ParsedDocument,
+    sourceLanguage: string,
+    options: StreamRecognizePdfOptions = {},
+): Promise<ParsedDocument> {
+    return streamRecognizePdfDocument(document, createPdfHybridOcrEngine(sourceLanguage), {
+        ...options,
+        includeHybridRegions: true,
+        sourceLanguage,
+    });
 }

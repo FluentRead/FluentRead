@@ -207,4 +207,14 @@ describe('PDF layout overlay text fitting', () => {
         const roomy = fitPdfBlockText({text: 'short', width: 200, height: 40, fontSize: 20, lineHeight: 30, minFontSize: 10, weight: 400}, measure);
         expect(roomy.lineHeight / roomy.fontSize).toBeCloseTo(1.5, 5);
     });
+    it('maintains comfortable vertical leading floors for CJK paragraphs on tight English source leading', () => {
+        // 英文紧凑原文 10pt 字号 / 11pt 行距（1.1x）：中文译文应抬高到至少 1.24x，避免汉字上下贴行。
+        const fit = fitPdfBlockText({
+            text: '基于自注意力机制的神经网络架构能够显著提升序列建模的并行化效率与翻译质量。',
+            width: 180, height: 60, fontSize: 10, lineHeight: 11, minFontSize: 6, weight: 400,
+        }, monospace);
+        expect(fit.overflow).toBe(false);
+        expect(fit.lines.length).toBeGreaterThanOrEqual(2);
+        expect(fit.lineHeight / fit.fontSize).toBeGreaterThanOrEqual(1.24);
+    });
 });

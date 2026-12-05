@@ -1540,9 +1540,11 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         expect(state.hasTranslation).toBe(false);
         expect(state.documentQueue[0].bytes).toBeUndefined();
         expect(state.originalDownloadSource.blob).toBe(input);
-        const open = walkHost(root).find(entry => entry.props.class === 'download-button')!;
-        expect(open.props.disabled).toBe(false);
-        open.props.onClick(); await flush();
+        const downloadCaret = walkHost(root).find(entry => entry.props['data-testid'] === 'download-split-caret')!;
+        expect(downloadCaret.props.disabled).toBe(false);
+        downloadCaret.props.onClick({stopPropagation() {}}); await flush();
+        const moreOptions = walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-more')!;
+        moreOptions.props.onClick(); await flush();
         const dialog = walkHost(root).find(entry => entry.props['aria-labelledby'] === 'download-document-heading')!;
         const original = walkHost(dialog).find(entry => entry.type === 'button' && hostText(entry) === '下载原文')!;
         expect(dialog.showModal).toHaveBeenCalledOnce();
@@ -2352,7 +2354,8 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         const checkpoint = state.parsedDocument;
         expect(checkpoint).not.toBe(extended);
         expect(checkpoint.binary.pages.map((page: PdfDocumentPage) => Boolean(page.scanned))).toEqual([false, false, true]);
-        expect(state.translatedSegments).toEqual(['', 'Human correction', '']);
+        // 流式 OCR -> 翻译管线在下一页尚未结束前即翻译已识别的第 1 页，同时保留原生页的人工校订。
+        await vi.waitFor(() => expect(state.translatedSegments).toEqual(['译 First scanned paragraph.', 'Human correction', '']));
         expect(state.confirmedTranslationIds).toEqual([1]);
         if (outcome === 'pause') {state.pauseTranslation(); gate.resolve([{text: 'Late page', x: 5, y: 5, width: 90, height: 12}]);}
         else gate.reject(new Error('Last page temporarily unavailable'));
@@ -3340,4 +3343,180 @@ it('renders rich appearance controls, CSV spreadsheet grid, JSON outline/tree, L
     expect(hostText(lrcTable)).not.toContain('→ —');
     state.subtitleViewMode = 'stacked'; await flush();
     expect(walkHost(root).some(entry => String(entry.props.class).includes('subtitle-cue-card'))).toBe(true);
+});
+
+it('supports direct #pdf workspace entry, scan profile banner, page-range translation, partial-OCR status, export presets, BFCache pagehide, and structured PDF errors', async () => {
+    // 1. #pdf=... 片段直接进入工作区（跳过首页确认）
+    app.unmount(); await flush();
+    const directUrl = 'https://arxiv.org/pdf/2401.00001';
+    win.location.hash = `#pdf=${encodeURIComponent(directUrl)}`;
+    ports.fetchPdf.mockResolvedValueOnce(file('2401.00001.pdf'));
+    root = node('direct-pdf-root'); app = renderer.createApp(DocumentApp); app.mount(root); state = (app._instance as any).setupState;
+    await vi.waitFor(() => expect(state.documentQueue).toHaveLength(1)); await flush();
+    expect(state.awaitingImportConfirmation).toBe(false);
+    expect(state.inWorkspace).toBe(true);
+    win.location.hash = '';
+
+    // 2. 扫描/混合/乱码画像横幅及一键识别当前页 + 页码范围翻译
+    const basePdf = state.parsedDocument;
+    const multiPagePdf = markRaw({
+        ...basePdf,
+        segments: [
+            {id: 0, source: 'Page 1 native'},
+            {id: 1, source: 'Page 2 native'},
+            {id: 2, source: 'Page 3 native'},
+        ],
+        binary: {
+            ...basePdf.binary,
+            pages: [
+                {...basePdf.binary.pages[0], pageNumber: 1, scanned: false, blocks: [{...basePdf.binary.pages[0].blocks[0], segmentIndex: 0}], segmentIndexes: [0]},
+                {...basePdf.binary.pages[0], pageNumber: 2, scanned: false, classification: 'hybrid', ocrRegions: [{id: 'r1', x: 5, y: 5, width: 40, height: 40, reason: 'embedded-image'}], blocks: [{...basePdf.binary.pages[0].blocks[0], segmentIndex: 1}], segmentIndexes: [1]},
+                {...basePdf.binary.pages[0], pageNumber: 3, scanned: false, blocks: [{...basePdf.binary.pages[0].blocks[0], segmentIndex: 2}], segmentIndexes: [2]},
+            ],
+        },
+    });
+    state.parsedDocument = multiPagePdf;
+    state.documentQueue[0].document = multiPagePdf;
+    await flush();
+    expect(walkHost(root).some(entry => entry.props['data-testid'] === 'pdf-scan-profile-banner')).toBe(true);
+    expect(state.readerDescriptor.kind).toBe('pdf');
+
+    // 非法页码范围阻止翻译并显示明确提示
+    state.pdfScopeMode = 'range';
+    state.pdfScopeRangeInput = '99';
+    await state.startTranslation();
+    expect(state.errorMessage).toContain('3');
+    expect(ports.batch).not.toHaveBeenCalled();
+
+    // 合法范围仅翻译选定页段落
+    state.pdfScopeRangeInput = '1,3';
+    await state.startTranslation(); await flush();
+    expect(state.translatedSegments).toEqual(['译 Page 1 native', undefined, '译 Page 3 native']);
+
+    // 3. 导出画质预设、页码范围和批注开关透传给 createDocumentDownload
+    state.downloadPdfQualityPreset = 'high-fidelity';
+    state.downloadPdfPageRange = '1-2';
+    state.downloadPdfIncludeAnnotations = true;
+    state.activeTask.pdfAnnotations = [{id: 'a1', pageNumber: 1, kind: 'highlight', quote: 'Page 1', rects: [{x: 1, y: 1, width: 10, height: 10}], createdAt: 1}];
+    const downloadSpy = vi.spyOn(binaryService, 'createDocumentDownload').mockResolvedValueOnce({
+        data: new Uint8Array([37, 80, 68, 70]), fileName: 'out.pdf', mimeType: 'application/pdf',
+    });
+    state.partialExportAcknowledged = true;
+    await state.downloadDocument(); await flush();
+    expect(downloadSpy).toHaveBeenCalledWith(
+        multiPagePdf,
+        expect.any(Array),
+        'bilingual',
+        expect.objectContaining({
+            pdfQualityPreset: 'high-fidelity',
+            pdfPageRange: {start: 1, end: 2},
+            pdfIncludeAnnotations: true,
+        }),
+    );
+
+    // 4. BFCache pagehide (persisted: true) 保留文档和译文，仅暂停在途任务并落盘
+    const persistedHide = new Event('pagehide');
+    Object.defineProperty(persistedHide, 'persisted', {value: true});
+    win.dispatchEvent(persistedHide);
+    await flush();
+    expect(state.parsedDocument).toBe(multiPagePdf);
+    expect(state.translatedSegments[0]).toBe('译 Page 1 native');
+
+    // 5. 结构化密码保护 PDF 错误被映射为本地化提示
+    const parseSpy = vi.spyOn(binaryService, 'parseDocumentFile').mockRejectedValueOnce({code: 'PASSWORD_REQUIRED'});
+    await state.loadFiles([file('encrypted.pdf')]); await flush();
+    expect(parseSpy).toHaveBeenCalledOnce();
+    expect(state.documentQueue.at(-1).error).toContain('密码保护');
+});
+
+it('streams newly OCR-recognized pages into translation while later scanned pages are still recognizing', async () => {
+    await state.loadFiles([file('streaming-scan.pdf')]); await flush();
+    const base = state.parsedDocument;
+    const scanned2p = markRaw({
+        ...base,
+        segments: [],
+        binary: {
+            ...base.binary,
+            pages: [
+                {...base.binary.pages[0], pageNumber: 1, scanned: true, blocks: [], segmentIndexes: []},
+                {...base.binary.pages[0], pageNumber: 2, scanned: true, blocks: [], segmentIndexes: []},
+            ],
+        },
+    });
+    state.parsedDocument = scanned2p;
+    state.documentQueue[0].document = scanned2p;
+    await flush();
+
+    const page2Gate = deferred<any>();
+    let page1TranslatedWhilePage2Blocked = false;
+    ports.createRecognizer.mockReturnValue(async ({pageNumber}: {pageNumber: number}) => {
+        if (pageNumber === 1) return [{text: 'Streamed page one', x: 5, y: 5, width: 90, height: 12}];
+        await page2Gate.promise;
+        return [{text: 'Streamed page two', x: 5, y: 5, width: 90, height: 12}];
+    });
+    ports.batch.mockImplementation(async (texts: string[]) => texts.map(text => `译 ${text}`));
+
+    const running = state.startTranslation();
+    // 在第 2 页 OCR 尚未解除阻塞前，第 1 页译文必须已经经由流式管道提前落盘！
+    await vi.waitFor(() => {
+        if (state.translatedSegments[0] === '译 Streamed page one') page1TranslatedWhilePage2Blocked = true;
+        expect(page1TranslatedWhilePage2Blocked).toBe(true);
+    });
+    page2Gate.resolve(undefined);
+    await running; await flush();
+    expect(state.translatedSegments).toEqual(['译 Streamed page one', '译 Streamed page two']);
+    // 第 1 页未重复翻译，总共只有两次批次调用（流式第 1 页 + 剩余第 2 页）
+    expect(ports.batch).toHaveBeenCalledTimes(2);
+});
+
+it('wires PDF split-button menus: retranslate-from-scratch preserves OCR text, PDF scope/quality switches apply to direct bilingual export', async () => {
+    await state.loadFiles([file('split-pdf.pdf')]); await flush();
+    const base = state.parsedDocument;
+    const multiPdf = markRaw({
+        ...base,
+        segments: [{id: 0, source: 'OCR line one'}, {id: 1, source: 'Native line two'}],
+        binary: {
+            ...base.binary,
+            pages: [
+                {...base.binary.pages[0], pageNumber: 1, scanned: false, ocrRecognized: true, blocks: [{...base.binary.pages[0].blocks[0], segmentIndex: 0}], segmentIndexes: [0]},
+                {...base.binary.pages[0], pageNumber: 2, scanned: false, blocks: [{...base.binary.pages[0].blocks[0], segmentIndex: 1}], segmentIndexes: [1]},
+            ],
+        },
+    });
+    state.parsedDocument = multiPdf;
+    state.documentQueue[0].document = multiPdf;
+    state.editSegment(0, '旧译文一');
+    await flush();
+
+    // 在下载下拉菜单内切换为阅读重排 + 轻量体积，然后点击左侧“下载”一键导出双语（不改阅读视图的 pdfPresentation）
+    state.toggleActionMenu('download'); await flush();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-presentation-readable')!.props.onClick();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'download-menu-quality-compact')!.props.onClick();
+    await flush();
+    expect(state.pdfPresentation).toBe('layout');
+    const downloadSpy = vi.spyOn(binaryService, 'createDocumentDownload').mockResolvedValueOnce({
+        data: new Uint8Array([37, 80, 68, 70]), fileName: 'split-pdf.bilingual.pdf', mimeType: 'application/pdf',
+    });
+    await state.directDownload('bilingual'); await flush();
+    expect(downloadSpy).toHaveBeenCalledWith(
+        multiPdf,
+        expect.any(Array),
+        'bilingual',
+        expect.objectContaining({pdfPresentation: 'readable', pdfQualityPreset: 'compact'}),
+    );
+
+    // 打开翻译下拉菜单：切换为“仅当前页”，再点击“重新翻译全文”重置范围、保留已解析 OCR 页面并清空旧译文从头翻译
+    state.toggleActionMenu('translate'); await flush();
+    expect(walkHost(root).some(entry => entry.props['data-testid'] === 'translate-menu-rerecognize-page')).toBe(true);
+    walkHost(root).find(entry => entry.props['data-testid'] === 'translate-menu-scope-current')!.props.onClick();
+    await flush();
+    expect(state.pdfScopeMode).toBe('current');
+
+    ports.batch.mockClear();
+    state.toggleActionMenu('translate'); await flush();
+    walkHost(root).find(entry => entry.props['data-testid'] === 'translate-menu-retranslate-all')!.props.onClick();
+    await vi.waitFor(() => expect(state.translationComplete).toBe(true));
+    expect(state.pdfScopeMode).toBe('all');
+    expect(state.parsedDocument).toBe(multiPdf);
+    expect(state.translatedSegments).toEqual(['译 OCR line one', '译 Native line two']);
 });

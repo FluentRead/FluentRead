@@ -1,56 +1,49 @@
 # Glossaries
 
-Set consistent translations for names, products, and technical terms in machine and AI translation. To save expressions for learning, use the [Learning center](/en/guide/vocabulary-book).
+Lock preferred translations for names, products, and technical terms—or keep them untranslated—across machine and AI providers.
 
-<GuideVisual kind="glossary" en />
+Manage them under **Settings → Rules & Tools → Glossaries**.
 
-## Common terms on web pages
+<LiveDemo kind="glossary-live" en />
 
-Web and plain-text translation preserve the original spelling of common technical terms such as `API`, `SDK`, `JSON`, `HTML`, and `ChatGPT` by default. Standalone labels stay in the original text, and terms in sentences carry over into the translation. Matching is case-sensitive across websites and treats names such as `myAPI` as separate identifiers. When glossaries are enabled, matching custom entries take precedence.
+> Glossaries keep translation wording consistent. To save words and sentences for review, use the [Learning center](/en/guide/vocabulary-book).
 
-## Add your first term
+## Add a term
 
-1. Open **Tools & learning → Glossaries** and choose **Add entry**. A glossary is created if needed.
-2. Enter the source and translation, then **Save**. Leave the translation blank to preserve the spelling in the source.
-3. Enable the master switch and translate. For an already translated page, restore the original first.
+1. Open **Rules & Tools → Glossaries** and click **Add entry** (a glossary is created automatically if none exists).
+2. Enter the source term and preferred translation, then click **Save**. Leave the translation blank to keep the original spelling (for example, `FluentRead`).
+3. Turn on the top **Glossary master switch** and translate. For already-translated pages, restore original text first.
 
-You can also add a **Built-in glossary** as an editable copy. Adding it neither enables the master switch nor overwrites your edits. Existing copies do not update automatically when the built-in list changes.
+> Glossary settings save automatically, while entry edits require clicking **Save**. Switching glossaries keeps drafts on the current page—save before leaving Settings.
 
-The catalog includes **AI and machine learning, software development, finance and financial reports, academic research, computer hardware, networking and cloud, mathematics**, and **product names kept in the original language**. Domain glossaries apply to English → Simplified Chinese; the product-name glossary applies across languages. Preview these starting translations and adjust them after adding a copy.
+::: tip Built-in technical protection & 8 starter glossaries
+Web and plain-text translation automatically preserve common abbreviations like `API`, `SDK`, `JSON`, `HTML`, and `ChatGPT` (case-sensitive, so `myAPI` stays untouched), with custom entries taking priority. You can also add editable copies from **8 built-in glossaries** (AI & machine learning, software development, finance & reports, academic research, computer hardware, networking & cloud, mathematics, and product names kept original) without overwriting existing edits.
+:::
 
-To keep a particular word untranslated, add it as an entry and leave its translation blank. For example, enter `FluentRead` as the source with no translation, then enable the master switch. Surrounding text is still translated. Set case sensitivity or a website scope when needed.
+## Extract from papers
 
-Glossary settings save automatically; entry edits require **Save**. Switching glossaries keeps drafts within the current page, but save them before closing it.
+Open an English PDF with a text layer or a saved webpage article in [Document translation](/en/guide/document-translation), then open its translation settings and choose **Find glossary candidates**:
 
-## Find glossary candidates in a document
+1. FluentRead scans locally for defined abbreviations, full forms, and recurring proper names alongside their original sentences.
+2. Candidates are sent to your current engine for suggested translations. Pick the terms to lock, adjust wording, and save them to a glossary.
+3. Confirm to retranslate only the paragraphs affected by changed terms. Existing edits are replaced only after a request succeeds, and you can resume paused runs with **Resume glossary retranslation**.
 
-Open an English paper with a text layer in the document workspace, or open a saved webpage article from document history. In the document's translation settings, select **Find glossary candidates**. The workspace looks for defined English abbreviations, their full forms and recurring proper names locally. It sends the candidate terms to your current translation service for suggestions and shows the original sentence alongside each suggestion.
+## Scope & preview
 
-Select the entries you want, edit the suggested translations and choose a compatible glossary or create one for the language pair. Confirm to save the terms and retranslate the paragraphs where glossary matches changed. Each new translation replaces the existing translation and its edits only after the request succeeds. If you pause, use **Resume glossary retranslation** in the current workspace.
+- **Website, language, or document scope:** Set language direction and website filters in **Glossary settings**. Leave websites blank to apply everywhere; website-scoped glossaries do not apply to local documents without a URL. Documents and video captions can pick their own glossaries.
+- **Conflict priority:** Longer overlapping phrases beat shorter terms. When multiple glossaries define the same term, the earlier one in **Glossary priority** wins. Case sensitivity is configurable per entry.
+- **Local match preview:** Click **Match preview** after saving and paste sample text to inspect matched terms and counts offline—even with the master switch off.
 
-## Set the scope
+## Import, export & data
 
-Use **Glossary settings** to change its name, languages, and websites. An empty website scope applies everywhere. Website-specific glossaries do not apply to local documents without a URL. Documents and videos can also select their own glossaries.
+- **Import & export:** Click **Import glossaries** to upload or paste **CSV, TSV, or JSON** (supports UTF-8, BOM-marked UTF-16, and GB18030) with a preview before confirming. Importing always creates a new glossary. Export as JSON (full settings) or CSV/TSV (spreadsheet editing); configuration backups also include glossaries.
+- **Data handling:** Editing and matching run locally. Translation sends only protected text and matched term instructions—never your whole glossary.
 
-Longer overlapping phrases take priority. If several glossaries define the same source term, the earlier one in **Glossary priority** wins. Enable case sensitivity on an entry when spelling case matters.
-
-## Check matches
-
-After saving entries, open **Match preview** and paste source text. Check the matched terms, translations, and counts. If nothing matches, inspect the language, website conditions, and conflict guidance.
-
-Preview runs locally even with the master switch off; actual translation respects that switch. Fixed wording can affect surrounding grammar, so use it for names and stable terms. If a service cannot preserve term markers, retry or switch services.
-
-## Import, export, and backup
-
-Open **Import glossaries**, then choose **Select file** or **Paste text**. Expand **File format** to change CSV, TSV, or JSON. Review the first three entries and import counts; expand **View all entries** for the rest, then choose **Confirm import**. Each method keeps its own draft when you switch. If saving fails, the dialog shows the error and keeps your input for another attempt. Import creates a new glossary without replacing existing ones. Files support UTF-8, BOM-marked UTF-16, and common GB18030 encodings.
-
-Export in **Glossary settings**. JSON retains all settings; CSV and TSV suit spreadsheet editing. Configuration backups also include glossaries.
-
-## How your data is used
-
-Editing and matching run locally. Translation sends protected source text and necessary instructions, not the entire glossary. Surrounding text, permitted page context, and custom request content can still reach your selected service. Term protection does not anonymize the whole request.
-
-## Related guides
-
-- [Translation services](/en/config/translation-engines)
-- [Data and privacy](/en/guide/privacy)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/document-translation">Document translation →</a>
+    <a href="/en/config/translation-engines">Translation services →</a>
+    <a href="/en/guide/privacy">Privacy policy →</a>
+  </div>
+</div>

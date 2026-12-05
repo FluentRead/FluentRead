@@ -1,42 +1,53 @@
 ---
 title: Offline download & installation
-description: Install FluentRead through an official ZIP package or CRXSOso when the extension store is unavailable.
+description: Install and safely update FluentRead manually via official ZIP packages when the extension store is unavailable.
 ---
 
 # Offline download & installation
 
-If the extension store is unavailable, download a ZIP and install it manually in desktop Chrome or Edge. Offline installation does not make online translation services work without an internet connection.
+When extension stores are unavailable, download an official ZIP package and load it manually at `chrome://extensions` or `edge://extensions`.
 
-## Download the official offline package
+<LiveDemo kind="pin-toolbar" en />
 
-Open the [official release page](https://github.com/FluentRead/FluentRead/releases/latest) and expand **Assets**:
+> Note: "Offline install" installs without a store. For offline translation itself, configure [on-device local models](/en/config/translation-engines#local-model-translation) or [built-in browser translation](/en/guide/chrome-translator).
 
-- Choose `-chrome.zip` for Chrome.
-- Choose `-edge.zip` for Edge. Older releases without it can use the Chrome package.
-- Choose `-thunderbird.xpi` for Thunderbird (see the [Thunderbird guide](/en/guide/thunderbird)).
-- Choose `-zotero.xpi` for Zotero (see the [Zotero guide](/en/guide/zotero)).
-- For checksums, download `SHA256SUMS.txt` from the same release.
+## Download package
 
-`-sources.zip` and GitHub’s automatic **Source code** downloads contain source code and cannot be installed directly.
+Open the [latest GitHub Releases page](https://github.com/FluentRead/FluentRead/releases/latest), expand **Assets**, and pick the package for your platform:
 
-You can also follow the instructions on [CRXSOso](https://www.crxsoso.com/webstore/detail/djnlaiohfaaifbibleebjggkghlmcpcj). It is a third-party distributor, so check its version before downloading.
+| Platform | File | Notes |
+| --- | --- | --- |
+| **Chrome** | `*-chrome.zip` | Desktop Chrome and Chromium-based browsers |
+| **Edge** | `*-edge.zip` | Desktop Edge (older releases can use the Chrome ZIP) |
+| **Thunderbird** | `*-thunderbird.xpi` | See [Thunderbird email translation](/en/guide/thunderbird) |
+| **Zotero** | `*-zotero.xpi` | See [Zotero literature translation](/en/guide/zotero) |
 
-## Install in Chrome / Edge
+- Do not download `-sources.zip` or GitHub's **Source code** archives—those cannot be loaded directly. Download `SHA256SUMS.txt` from the same release if you want to verify checksums.
+- You can also use the third-party mirror [CRXSOso](https://www.crxsoso.com/webstore/detail/djnlaiohfaaifbibleebjggkghlmcpcj); verify the version number before downloading.
 
-1. Extract the ZIP into a folder you intend to keep.
-2. Enter `chrome://extensions` in the address bar, or `edge://extensions` in Edge.
-3. Enable **Developer mode**, then choose **Load unpacked**.
-4. Select the folder that directly contains `manifest.json`.
-5. Pin FluentRead to the toolbar and refresh webpages that were already open.
+## Load unpacked
 
-Keep the extracted folder after installation. Copy browser internal addresses into the address bar; websites cannot open them directly.
+1. Extract the ZIP into a **permanent folder** you will not accidentally delete.
+2. Enter `chrome://extensions` (or `edge://extensions` in Edge) in your address bar and press <kbd>Enter</kbd>. Webpages cannot open internal browser URLs directly.
+3. Turn on **Developer mode** at the top right.
+4. Click **Load unpacked** and select the folder that directly contains `manifest.json`.
+5. Pin FluentRead to your toolbar and refresh any already-open webpages.
 
-## Update an offline installation
+## Update safely {#update-an-offline-installation}
 
-Manual installations do not receive store updates automatically. Export your data under **Backup & restore** and back up the installation folder first.
+Unpacked builds do not auto-update from stores. Follow these three steps to upgrade without losing settings or vocabulary:
 
-Download the new package for your browser, replace the contents of the **original installation folder**, and choose FluentRead’s **Reload** button on the extensions page. Refresh your webpages. Reusing the folder avoids duplicate installations. Update store installations through their store.
+1. Export a [local full backup](/en/config/backup-sync#local-full-backup) under **Settings → System and data → Backup and restore** and back up your install folder.
+2. Download the new ZIP and **replace the contents of your original install folder** so browser data stays linked and no duplicate extension appears.
+3. Return to `chrome://extensions` (or `edge://extensions`), click **Reload** on the FluentRead card, and refresh open tabs.
 
-If two copies appear, disable the new one first and keep the original extension and its data. Export any data you need before deciding which copy to keep. An older package with a different extension ID does not migrate its data automatically. Keep the only copy with complete data installed until you have a usable backup.
+> If two copies ever appear, disable the new copy first and verify your data is exported from the original before removing either (different extension IDs do not migrate data automatically). Store installs update automatically.
 
-Follow [Quick start](/en/guide/getting-started) to translate your first page.
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/getting-started">Quick start →</a>
+    <a href="/en/config/translation-engines#local-model-translation">On-device local models →</a>
+    <a href="/en/config/backup-sync">Backup & sync →</a>
+  </div>
+</div>

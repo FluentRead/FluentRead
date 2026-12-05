@@ -4,10 +4,12 @@ import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
 import {parseHTML} from 'linkedom';
 import {describe, expect, it, vi} from 'vitest';
-import {createZoteroHost, contentFingerprint, FLUENTREAD_OUTPUT_TAG, isGeneratedAttachment, sanitizeNoteHTML} from '../integrations/zotero/platform';
+import {createZoteroHost, contentFingerprint, FLUENTREAD_OUTPUT_TAG, FLUENTREAD_SOURCE_TAG_PREFIX, isGeneratedAttachment, sanitizeNoteHTML} from '../integrations/zotero/platform';
 import {createNativeIntegration} from '../integrations/zotero/native';
+import {buildInlineSelectionWidget, buildReaderToolbarControls} from '../integrations/zotero/nativeReaderUI';
+import {renderNativeItemPane} from '../integrations/zotero/nativeItemPane';
 import {defaultSettings} from '../integrations/zotero/settings';
-import type {AttachmentSource, TranslationTask} from '../integrations/zotero/contracts';
+import type {AttachmentSource, LiveQueueBridge, TranslationSettings, TranslationTask} from '../integrations/zotero/contracts';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const bootstrapPath = resolve(testDir, '../integrations/zotero/bootstrap.js');
@@ -119,6 +121,34 @@ describe('Zotero native storage and attachment ownership', () => {
         const restored = await createZoteroHost(f.environment).loadSettings();
         expect(restored.endpoint).toBe('https://a.example/v1/chat/completions');
         expect(restored.apiKey).toBe('');
+    });
+    it('retains per-service keys in multi-service credential vault, enforces endpoint binding, and redacts all saved keys', async () => {
+        const f = fixture();
+        await f.host.saveSettings({...defaultSettings, service: 'deepseek', model: 'deepseek-chat', apiKey: 'sk-deepseek-secret'});
+        await f.host.saveSettings({...defaultSettings, service: 'claude', model: 'claude-sonnet-5-5', apiKey: 'sk-claude-secret'});
+        await f.host.saveSettings({...defaultSettings, service: 'free', apiKey: ''});
+
+        // Both provider keys stay retained and bound to their respective endpoints without leaking across endpoints.
+        expect(await f.host.loadServiceKey!('deepseek', '')).toBe('sk-deepseek-secret');
+        expect(await f.host.loadServiceKey!('claude', '')).toBe('sk-claude-secret');
+        expect(await f.host.loadServiceKey!('deepseek', 'https://other-proxy.example/v1')).toBe('');
+
+        // Restarting host and switching back to deepseek restores its vaulted key cleanly while keeping credentials out of settings.json.
+        expect(JSON.stringify(f.files.get('/profile/fluentread/settings.json'))).not.toMatch(/sk-deepseek-secret|sk-claude-secret/);
+        const restarted = createZoteroHost(f.environment);
+        expect((await restarted.loadSettings()).service).toBe('free');
+        expect(await restarted.loadServiceKey!('deepseek')).toBe('sk-deepseek-secret');
+
+        // Task persistence redacts ALL vaulted keys (even when currently on keyless 'free' service).
+        const source = await restarted.readAttachment(2, signal());
+        await restarted.saveTasks([Object.assign(task(source), {
+            error: 'leaked sk-deepseek-secret and sk-claude-secret',
+            warnings: ['warn sk-claude-secret'],
+        })]);
+        const savedTasks = await restarted.loadTasks() as any[];
+        expect(JSON.stringify(savedTasks)).not.toMatch(/sk-deepseek-secret|sk-claude-secret/);
+        expect(savedTasks[0].error).toBe('leaked [已隐藏凭据] and [已隐藏凭据]');
+        expect(savedTasks[0].warnings).toEqual(['warn [已隐藏凭据]']);
     });
     it('backs up and recovers from corrupted JSON config files without bricking startup', async () => {
         const f = fixture();
@@ -363,6 +393,38 @@ describe('Zotero native storage and attachment ownership', () => {
     it('removes all external attributes and active XML/HTML content from notes', () => {
         expect(sanitizeNoteHTML('<svg><script>bad</script></svg><iframe>bad</iframe><p style="x"><b>okay</b></p>', Parser)).toBe('<p><b>okay</b></p>');
     });
+    it('persists bounded translation cache in cache.json with 0o600 permissions and clears cleanly', async () => {
+        const f = fixture();
+        expect(await f.host.loadTranslationCache!()).toEqual([]);
+        await f.host.saveTranslationCache!([['k1', '译文一'], ['k2', '译文二']]);
+        expect(f.io.writeJSON).toHaveBeenCalledWith(
+            '/profile/fluentread/cache.json',
+            [['k1', '译文一'], ['k2', '译文二']],
+            expect.objectContaining({tmpPath: expect.stringMatching(/^\/profile\/fluentread\/cache\.json\..+\.tmp$/u), flush: true}),
+        );
+        expect(f.io.setPermissions).toHaveBeenCalledWith('/profile/fluentread/cache.json', 0o600);
+        expect(await f.host.loadTranslationCache!()).toEqual([
+            ['k1', '译文一'],
+            ['k2', '译文二'],
+        ]);
+        await f.host.clearTranslationCache!();
+        expect(await f.host.loadTranslationCache!()).toEqual([]);
+    });
+    it('saves and updates sanitized item-level notes on regular items even without PDF attachments', async () => {
+        const f = fixture();
+        // Regular item #1 has parent item semantics; works directly AND via child attachment #2.
+        const noteId1 = await f.host.saveItemNote!(1, '<h3>摘要翻译</h3><p onclick="x()">译文<script>bad()</script></p>', 'fluentread:abstract');
+        const note1 = f.records.get(noteId1);
+        expect(note1.parentID).toBe(1);
+        expect(note1.note).toContain('<h3>摘要翻译</h3><p>译文</p>');
+        expect(note1.note).not.toMatch(/onclick|<script|bad\(\)/);
+        expect(note1.tags).toContain('fluentread:abstract');
+
+        // Re-saving with same tag updates the existing note idempotently (no duplicate note created).
+        const noteId2 = await f.host.saveItemNote!(2, '<p>更新后的摘要译文</p>', 'fluentread:abstract');
+        expect(noteId2).toBe(noteId1);
+        expect(f.records.get(noteId1).note).toContain('更新后的摘要译文');
+    });
 });
 
 describe('Zotero native lifecycle', () => {
@@ -483,20 +545,23 @@ describe('Zotero native lifecycle', () => {
         expect(win.openDialog).toHaveBeenCalledOnce();
         expect(workspace.FluentReadWorkspace.receive).toHaveBeenCalledWith({selection: {attachmentID: 2, text: 'selected'}});
 
-        // Reader selection listener works for PDF and EPUB and passes autoTranslate: true.
+        // Reader selection listener renders inline translation widget (no forced popup) for PDF and EPUB.
         const selectionListener = (f.zotero.Reader as any).registerEventListener.mock.calls.find((c: any[]) => c[0] === 'renderTextSelectionPopup')[1];
         const popup = document.createElement('div'); document.body.append(popup);
         selectionListener({reader: {itemID: 11}, doc: document, params: {annotation: {text: 'epub text', position: {pageIndex: 2}}}, append: (node: Element) => popup.append(node)});
-        (popup.querySelector('button') as HTMLButtonElement).click();
-        expect(workspace.FluentReadWorkspace.receive).toHaveBeenLastCalledWith({selection: {attachmentID: 11, text: 'epub text', page: 3}, autoTranslate: true});
+        expect(popup.querySelector('.fluentread-zotero-selection')).not.toBeNull();
+        expect(popup.querySelector('.fr-z-sel-card')).not.toBeNull();
 
-        // Reader toolbar listener renders button for original PDF, skips generated PDF.
+        // Reader toolbar listener renders icon buttons for both original and generated PDFs (to allow 1-click source switch).
         const toolbarListener = (f.zotero.Reader as any).registerEventListener.mock.calls.find((c: any[]) => c[0] === 'renderToolbar')[1];
         const toolbar = document.createElement('div'); document.body.append(toolbar);
         toolbarListener({reader: {itemID: 12}, doc: document, append: (node: Element) => toolbar.append(node)});
-        expect(toolbar.querySelector('.fluentread-zotero-toolbar')).toBeNull();
-        toolbarListener({reader: {itemID: 2}, doc: document, append: (node: Element) => toolbar.append(node)});
-        (toolbar.querySelector('.fluentread-zotero-toolbar') as HTMLButtonElement).click();
+        expect(toolbar.querySelector('.fluentread-zotero-toolbar')).not.toBeNull();
+        expect(toolbar.querySelector('.fluentread-zotero-assist-btn')).not.toBeNull();
+        const origToolbar = document.createElement('div'); document.body.append(origToolbar);
+        toolbarListener({reader: {itemID: 2}, doc: document, append: (node: Element) => origToolbar.append(node)});
+        (origToolbar.querySelector('.fluentread-zotero-toolbar') as HTMLButtonElement).click();
+        await new Promise(resolve => setImmediate(resolve));
         expect(workspace.FluentReadWorkspace.receive).toHaveBeenLastCalledWith(expect.objectContaining({
             initialSelection: true,
             attachments: [expect.objectContaining({id: 2, key: 'PDFABCDE'})],
@@ -531,9 +596,11 @@ describe('Zotero native lifecycle', () => {
         expect(registered[0]).toMatchObject({target: 'main/library/item', pluginID: 'fluentread@fluentread.app'});
         expect(registered[1]).toMatchObject({target: 'main/menubar/tools', pluginID: 'fluentread@fluentread.app'});
         const setEnabled = vi.fn(); const setVisible = vi.fn();
-        registered[0].menus[0].onShowing({}, {window: win2, setEnabled, setVisible});
+        const submenu = registered[0].menus[0];
+        expect(submenu.menuType).toBe('submenu');
+        submenu.menus[0].onShowing({}, {window: win2, setEnabled, setVisible});
         expect(setEnabled).toHaveBeenCalledWith(true);
-        registered[0].menus[0].onCommand({}, {window: win2});
+        submenu.menus[0].onCommand({}, {window: win2});
         await new Promise(resolve => setImmediate(resolve));
         expect(win2.openDialog).toHaveBeenCalledOnce();
         await native.shutdown();
@@ -616,6 +683,706 @@ describe('Zotero native lifecycle', () => {
             expect(workspace.close).toHaveBeenCalledOnce();
             expect(vi.getTimerCount()).toBe(0);
         } finally {vi.useRealTimers();}
+    });
+
+    it('uses .tooltiptext on fluentread-pane-sidenav in both FTL files and omits stray sidenav label', async () => {
+        const zhFtl = await readFile(resolve(testDir, '../integrations/zotero/locale/zh-CN/fluentread.ftl'), 'utf8');
+        const enFtl = await readFile(resolve(testDir, '../integrations/zotero/locale/en-US/fluentread.ftl'), 'utf8');
+        expect(zhFtl).toMatch(/^fluentread-pane-sidenav[ \t]*=[ \t]*\n[ \t]+\.tooltiptext[ \t]*=[ \t]*流畅阅读/mu);
+        expect(enFtl).toMatch(/^fluentread-pane-sidenav[ \t]*=[ \t]*\n[ \t]+\.tooltiptext[ \t]*=[ \t]*FluentRead/mu);
+        expect(zhFtl).not.toMatch(/^fluentread-pane-sidenav[ \t]*=[ \t]*\S/mu);
+        expect(enFtl).not.toMatch(/^fluentread-pane-sidenav[ \t]*=[ \t]*\S/mu);
+        expect(zhFtl).toMatch(/^fluentread-menu-abstract[ \t]*=\s*\n[ \t]+\.label[ \t]*=[ \t]*翻译标题与摘要/mu);
+        expect(enFtl).toMatch(/^fluentread-menu-abstract[ \t]*=\s*\n[ \t]+\.label[ \t]*=[ \t]*Translate Title & Abstract/mu);
+
+        const f = fixture();
+        const registerSection = vi.fn((_cfg: any) => 'sec-sidenav');
+        const registerMenu = vi.fn((cfg: any) => cfg.menuID);
+        let bridgeReadyDuringPrefRegister = false;
+        const registerPrefPane = vi.fn((_cfg: any) => {
+            bridgeReadyDuringPrefRegister = Boolean(zotero.FluentReadBridge?.host);
+            return 'pref-fr';
+        });
+        const zotero = Object.assign(f.zotero, {
+            locale: 'zh-CN',
+            getMainWindow: () => undefined,
+            getMainWindows: () => [],
+            ItemPaneManager: {registerSection, unregisterSection: vi.fn()},
+            PreferencePanes: {register: registerPrefPane, unregister: vi.fn()},
+            MenuManager: {registerMenu, unregisterMenu: vi.fn()},
+        });
+        Object.assign(zotero.Reader, {registerEventListener: vi.fn(), unregisterEventListener: vi.fn()});
+        const native = createNativeIntegration({...f.environment, Zotero: zotero, Services: {dirsvc: {get: () => ({path: '/profile'})}}, Components: {interfaces: {nsIFile: {}}}});
+        await native.startup({id: 'fluentread@fluentread.app', version: '0.0.40', rootURI: 'file:///plugin/'});
+
+        expect(registerSection).toHaveBeenCalledOnce();
+        const sectionConfig = registerSection.mock.calls[0][0];
+        expect(sectionConfig.sidenav).toEqual({
+            l10nID: 'fluentread-pane-sidenav',
+            icon: 'chrome://fluentread/content/icons/fluentread-20.svg',
+        });
+        expect('label' in sectionConfig.sidenav).toBe(false);
+        const rootSubmenu = registerMenu.mock.calls[0][0].menus[0];
+        expect(rootSubmenu.icon).toBe('chrome://fluentread/content/icons/16.png');
+        expect(rootSubmenu.menus.some((m: any) => m.l10nID === 'fluentread-menu-abstract')).toBe(true);
+
+        // FluentReadBridge exposes cache stats, clearTranslationCache, and testConnection for Preferences pane.
+        expect(typeof zotero.FluentReadBridge.getCacheStats).toBe('function');
+        expect(typeof zotero.FluentReadBridge.clearTranslationCache).toBe('function');
+        expect(typeof zotero.FluentReadBridge.testConnection).toBe('function');
+        expect(zotero.FluentReadBridge.getCacheStats()).toEqual({entries: 0});
+        expect(await zotero.FluentReadBridge.clearTranslationCache()).toBe(false);
+
+        // PreferencePanes.register uses rootURI + content/preferences.xhtml with NO XUL scripts/stylesheets and bridge already published.
+        expect(bridgeReadyDuringPrefRegister).toBe(true);
+        expect(registerPrefPane).toHaveBeenCalledOnce();
+        const prefConfig = registerPrefPane.mock.calls[0][0];
+        expect(prefConfig).toEqual({
+            pluginID: 'fluentread@fluentread.app',
+            src: 'file:///plugin/content/preferences.xhtml',
+            label: '流畅阅读',
+            image: 'chrome://fluentread/content/icons/48.png',
+        });
+        expect('scripts' in prefConfig).toBe(false);
+        expect('stylesheets' in prefConfig).toBe(false);
+        await native.shutdown();
+    });
+
+    it('defaults all 3 Reading Assist toggles to OFF when undefined/false in reader UI and item pane', async () => {
+        const parsed = parseHTML('<!doctype html><html><head></head><body></body></html>');
+        const readerDoc = parsed.window.document;
+        let current: TranslationSettings = {...defaultSettings, hoverSentenceHighlight: undefined, informationHighlight: false, readingRuler: false};
+        const controls = buildReaderToolbarControls(readerDoc, 2, false, {
+            label: zh => zh,
+            getSettings: () => current,
+            updateSettings: async patch => {current = {...current, ...patch};},
+            getTaskForAttachment: () => undefined,
+            findRelation: async () => ({isGenerated: false}),
+            onTranslateClick: vi.fn(),
+            openQueue: vi.fn(),
+            openPreferences: vi.fn(),
+        });
+        for (const btn of controls.buttons) readerDoc.body.appendChild(btn);
+        const assistBtn = controls.buttons[1];
+        expect(assistBtn.classList.contains('is-active')).toBe(false);
+        expect(assistBtn.querySelector('.fr-z-tb-dot')).toBeNull();
+
+        assistBtn.click();
+        const switches = Array.from(readerDoc.querySelectorAll('.fr-z-popover [role="switch"]'));
+        expect(switches.map(sw => sw.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false']);
+
+        // Toggling hoverSentenceHighlight ON activates the reader assist button indicator.
+        (switches[0] as HTMLElement).click();
+        await Promise.resolve();
+        expect(current.hoverSentenceHighlight).toBe(true);
+        expect(assistBtn.classList.contains('is-active')).toBe(true);
+        controls.cleanup();
+
+        const paneBody = readerDoc.createElement('div');
+        readerDoc.body.appendChild(paneBody);
+        await renderNativeItemPane(
+            {body: paneBody, item: {id: 2, deleted: false, isPDFAttachment: () => true}, tabType: 'library'},
+            {
+                label: zh => zh,
+                getSettings: () => ({...defaultSettings, hoverSentenceHighlight: undefined, informationHighlight: false, readingRuler: false}),
+                updateReadingAssist: async () => {},
+                getTaskForAttachment: () => undefined,
+                getActiveCount: () => 0,
+                findRelation: async () => ({isGenerated: false}),
+                getItemSummary: async () => undefined,
+                translatePDF: async () => {},
+                openAttachment: async () => {},
+                pauseTask: async () => {},
+                resumeTask: async () => {},
+                cancelTask: async () => {},
+                saveBilingualNote: async () => {},
+                translateText: async () => '',
+                getLastSelection: () => undefined,
+                copyText: async () => true,
+                openQueue: vi.fn(),
+                openPreferences: vi.fn(),
+            },
+            () => false,
+        );
+        expect(paneBody.querySelectorAll('.fr-pane-btn.is-active')).toHaveLength(0);
+
+        // Right Item Pane engine chip formats all curated Zotero services cleanly via serviceCatalog.
+        for (const [service, expectedZh] of [
+            ['free', '免费加速池'],
+            ['bilibili', 'B站翻译'],
+            ['deepseek', 'DeepSeek'],
+            ['claude', 'Claude'],
+            ['deepl', 'DeepL'],
+            ['ollama', 'Ollama'],
+        ] as const) {
+            const chipPane = readerDoc.createElement('div');
+            readerDoc.body.appendChild(chipPane);
+            await renderNativeItemPane(
+                {body: chipPane, item: {id: 2, deleted: false, isPDFAttachment: () => true}, tabType: 'library'},
+                {
+                    label: zh => zh,
+                    getSettings: () => ({...defaultSettings, service}),
+                    updateReadingAssist: async () => {},
+                    getTaskForAttachment: () => undefined,
+                    getActiveCount: () => 0,
+                    findRelation: async () => ({isGenerated: false}),
+                    getItemSummary: async () => undefined,
+                    translatePDF: async () => {},
+                    openAttachment: async () => {},
+                    pauseTask: async () => {},
+                    resumeTask: async () => {},
+                    cancelTask: async () => {},
+                    saveBilingualNote: async () => {},
+                    translateText: async () => '',
+                    getLastSelection: () => undefined,
+                    copyText: async () => true,
+                    openQueue: vi.fn(),
+                    openPreferences: vi.fn(),
+                },
+                () => false,
+            );
+            expect(chipPane.querySelector('.fr-pane-chip')?.textContent).toBe(expectedZh);
+            chipPane.remove();
+        }
+    });
+
+    it('renders pure inline brand SVG in reader toolbar/selection, caps active pct at 99%, and clamps assist popover inside viewport', async () => {
+        const parsed = parseHTML('<!doctype html><html><head></head><body></body></html>');
+        const readerDoc = parsed.window.document;
+        Object.defineProperty(parsed.window, 'innerWidth', {value: 520, configurable: true});
+        Object.defineProperty(parsed.window, 'innerHeight', {value: 460, configurable: true});
+
+        let activeTask: TranslationTask | undefined = {
+            ...task(await fixture().host.readAttachment(2, signal())),
+            state: 'running',
+            total: 20,
+            completed: 20,
+        };
+        const findRelation = vi.fn(async () => ({isGenerated: false, outputAttachmentID: activeTask?.state === 'completed' ? 99 : undefined}));
+        const controls = buildReaderToolbarControls(readerDoc, 2, false, {
+            label: zh => zh,
+            getSettings: () => ({...defaultSettings}),
+            updateSettings: async () => {},
+            getTaskForAttachment: () => activeTask,
+            findRelation,
+            onTranslateClick: vi.fn(),
+            openQueue: vi.fn(),
+            openPreferences: vi.fn(),
+        });
+        for (const btn of controls.buttons) readerDoc.body.appendChild(btn);
+        await Promise.resolve();
+
+        const [translateBtn, assistBtn] = controls.buttons;
+        // Zero chrome:// <img> inside reader iframe; inline brand SVG badge instead.
+        expect(translateBtn.querySelector('img')).toBeNull();
+        expect(translateBtn.querySelector('svg.fr-z-brand-svg rect[fill="#ef4776"]')).not.toBeNull();
+        // Never displays misleading stuck 100% while still running/exporting.
+        expect(translateBtn.querySelector('.fr-z-tb-pct')?.textContent).toBe('99%');
+
+        // Repeated progress ticks do not spam findRelation until terminal state transition.
+        expect(findRelation).toHaveBeenCalledTimes(1);
+        controls.refresh();
+        expect(findRelation).toHaveBeenCalledTimes(1);
+
+        // Transitioning to completed immediately clears active styling & percentage and refreshes relation.
+        activeTask = {...activeTask, state: 'completed', outputAttachmentID: 99};
+        controls.refresh();
+        await Promise.resolve();
+        expect(translateBtn.classList.contains('is-active')).toBe(false);
+        expect(translateBtn.querySelector('.fr-z-tb-pct')).toBeNull();
+        expect(translateBtn.querySelector('.fr-z-tb-dot')).not.toBeNull();
+        expect(findRelation).toHaveBeenCalledTimes(2);
+
+        // Popover clamping: even with tiny/zero anchor bottom or near-bottom anchor, top stays safely >= 40 and inside viewport.
+        assistBtn.getBoundingClientRect = () => ({left: 20, right: 48, top: 2, bottom: 10, width: 28, height: 8, x: 20, y: 2, toJSON: () => ({})});
+        assistBtn.click();
+        const popover = readerDoc.querySelector('.fr-z-popover') as HTMLElement;
+        expect(popover).not.toBeNull();
+        expect(Number.parseInt(popover.style.top, 10)).toBeGreaterThanOrEqual(40);
+        expect(Number.parseInt(popover.style.left, 10)).toBeGreaterThanOrEqual(8);
+        expect(Number.parseInt(popover.style.left, 10)).toBeLessThanOrEqual(520 - 256 - 8);
+        controls.cleanup();
+
+        // Inline selection widget also uses pure inline brand SVG with zero <img>.
+        const sel = buildInlineSelectionWidget(readerDoc, 2, '[1]', 1, {
+            label: zh => zh,
+            getSettings: () => ({...defaultSettings}),
+            translateSelection: async () => '1',
+            saveSelectionNote: async () => {},
+            copyText: async () => true,
+            onSelectionStateChange: vi.fn(),
+            openWorkspaceSelection: vi.fn(),
+        });
+        expect(sel.element.querySelector('img')).toBeNull();
+        expect(sel.element.querySelector('svg.fr-z-brand-svg rect[fill="#ef4776"]')).not.toBeNull();
+        sel.cleanup();
+
+        // Item pane never displays misleading 100% while a task is still running/exporting.
+        const paneBody = readerDoc.createElement('div');
+        readerDoc.body.appendChild(paneBody);
+        const exportingTask: TranslationTask = {
+            ...task(await fixture().host.readAttachment(2, signal())),
+            state: 'running',
+            total: 10,
+            completed: 10,
+        };
+        await renderNativeItemPane(
+            {body: paneBody, item: {id: 2, deleted: false, isPDFAttachment: () => true}, tabType: 'library'},
+            {
+                label: zh => zh,
+                getSettings: () => ({...defaultSettings}),
+                updateReadingAssist: async () => {},
+                getTaskForAttachment: () => exportingTask,
+                getActiveCount: () => 1,
+                findRelation: async () => ({isGenerated: false}),
+                getItemSummary: async () => undefined,
+                translatePDF: async () => {},
+                openAttachment: async () => {},
+                pauseTask: async () => {},
+                resumeTask: async () => {},
+                cancelTask: async () => {},
+                saveBilingualNote: async () => {},
+                translateText: async () => '',
+                getLastSelection: () => undefined,
+                copyText: async () => true,
+                openQueue: vi.fn(),
+                openPreferences: vi.fn(),
+            },
+            () => false,
+        );
+        expect(paneBody.textContent).toContain('导出保存中…');
+        expect(paneBody.textContent).not.toContain('100%');
+    });
+
+    it('resolves parent paper title instead of generic Full Text PDF in selectedAttachments and readAttachmentMeta', async () => {
+        const f = fixture();
+        (f.parent as any).getField = (field: string) => field === 'title' ? 'Attention Is All You Need' : '';
+        f.original.getField = () => 'Full Text PDF';
+        f.original.attachmentFilename = 'vaswani2017.pdf';
+
+        // Selecting parent regular item resolves parent paper title.
+        f.zotero.getActiveZoteroPane = () => ({getSelectedItems: () => [f.parent]});
+        expect((await f.host.selectedAttachments()).map(a => a.title)).toEqual(['Attention Is All You Need']);
+
+        // Selecting child PDF directly also resolves parent paper title via Items.getAsync(parentID).
+        f.zotero.getActiveZoteroPane = () => ({getSelectedItems: () => [f.original]});
+        expect((await f.host.selectedAttachments()).map(a => a.title)).toEqual(['Attention Is All You Need']);
+
+        // readAttachmentMeta also resolves parent paper title.
+        expect((await f.host.readAttachmentMeta!(2, signal())).title).toBe('Attention Is All You Need');
+
+        // Multiple PDF attachments under one parent: generic child uses parentTitle, distinct child uses "parentTitle — childTitle".
+        const supplement = {
+            id: 3, libraryID: 4, key: 'SUPP0001', parentID: 1,
+            attachmentFilename: 'appendix.pdf', tags: [] as string[],
+            isPDFAttachment: () => true, isRegularItem: () => false,
+            hasTag: () => false,
+            getField: () => 'Supplementary Material',
+        };
+        f.records.set(3, supplement);
+        f.zotero.getActiveZoteroPane = () => ({getSelectedItems: () => [f.parent]});
+        expect((await f.host.selectedAttachments()).map(a => a.title)).toEqual([
+            'Attention Is All You Need',
+            'Attention Is All You Need — Supplementary Material',
+        ]);
+    });
+
+    it('requires confirmation via anchored XUL menupopup on main toolbar clicks, handles all states, and cleans up popup on unload', async () => {
+        const f = fixture();
+        (f.parent as any).getField = (field: string) => field === 'title' ? 'Attention Is All You Need' : '';
+        f.original.getField = () => 'Full Text PDF';
+        const parsed = parseHTML('<!doctype html><html><head></head><body><div id="mainPopupSet"></div><div id="zotero-items-toolbar"><button id="zotero-tb-note-add"></button></div></body></html>');
+        const mainDoc = parsed.window.document;
+        const openPopupMock = vi.fn();
+        const hidePopupMock = vi.fn();
+        (mainDoc as any).createXULElement = (name: string) => {
+            const el: any = mainDoc.createElement(name);
+            if (name === 'menupopup') {
+                el.openPopup = openPopupMock;
+                el.hidePopup = hidePopupMock;
+            }
+            return el;
+        };
+
+        const bridgeListeners = new Set<() => void>();
+        const bridgeTasks: TranslationTask[] = [];
+        const enqueueMock = vi.fn(async (atts?: any[], override?: any) => {
+            const target = atts?.[0];
+            if (!target) return 0;
+            const baseSettings = task(await f.host.readAttachment(2, signal())).settings;
+            bridgeTasks.push({
+                id: `fr-live-task-${bridgeTasks.length + 1}`,
+                attachmentID: target.id,
+                libraryID: target.libraryID,
+                attachmentKey: target.key,
+                title: target.title,
+                state: 'running',
+                phase: 'translating',
+                createdAt: 1,
+                updatedAt: 1,
+                settings: {...baseSettings, ...(override?.output ? {output: override.output} : {})},
+                translations: [],
+                completed: 1,
+                total: 2,
+            });
+            for (const fn of bridgeListeners) fn();
+            return 1;
+        });
+        const mockBridge: LiveQueueBridge = {
+            get tasks() {return bridgeTasks;},
+            subscribe: fn => {bridgeListeners.add(fn); return () => bridgeListeners.delete(fn);},
+            enqueue: enqueueMock,
+            pause: vi.fn(async () => {}),
+            pauseAll: vi.fn(async () => 0),
+            resume: vi.fn(async () => {}),
+            resumeAll: vi.fn(async () => 0),
+            retryFailed: vi.fn(async () => 0),
+            retryWithCurrentSettings: vi.fn(async () => true),
+            cancel: vi.fn(async () => {}),
+            removeTask: vi.fn(async () => true),
+            clearFinished: vi.fn(async () => {}),
+            saveBilingualNote: vi.fn(async () => {}),
+            isSavingNote: () => false,
+            getTaskForAttachment: id => [...bridgeTasks].reverse().find(t => t.attachmentID === id),
+        };
+
+        // Intercept runner browser mount and trigger load with FluentReadRunner mock.
+        const origAppend = mainDoc.documentElement.appendChild.bind(mainDoc.documentElement);
+        mainDoc.documentElement.appendChild = ((node: any) => {
+            const res = origAppend(node);
+            if (node?.id === 'fluentread-zotero-bg-runner') {
+                node.contentWindow = {
+                    FluentReadRunner: {
+                        start: vi.fn(async () => ({bridge: mockBridge, dispose: vi.fn(async () => {})})),
+                    },
+                };
+                queueMicrotask(() => node.dispatchEvent(new parsed.window.Event('load')));
+            }
+            return res;
+        }) as any;
+
+        let selectedItems: any[] = [f.original];
+        const openDialog = vi.fn(() => ({
+            closed: false,
+            location: {href: 'chrome://fluentread/content/workspace.html'},
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            focus: vi.fn(),
+            close: vi.fn(),
+            FluentReadWorkspace: {receive: vi.fn(), dispose: vi.fn(async () => {})},
+        }));
+        const openPreferences = vi.fn();
+        const win: any = {
+            document: mainDoc,
+            location: {href: 'chrome://zotero/content/zoteroPane.xhtml'},
+            ZoteroPane: {getSelectedItems: () => selectedItems},
+            openDialog,
+        };
+        const zotero = Object.assign(f.zotero, {
+            locale: 'zh-CN',
+            getMainWindow: () => win,
+            getMainWindows: () => [win],
+            PreferencePanes: {register: vi.fn(() => 'pref-fr'), unregister: vi.fn()},
+            Utilities: {Internal: {openPreferences}},
+            ProgressWindow: class {
+                changeHeadline = vi.fn(); addDescription = vi.fn(); show = vi.fn(); startCloseTimer = vi.fn(); close = vi.fn();
+                ItemProgress = class {setProgress = vi.fn(); setText = vi.fn();};
+            },
+        });
+        Object.assign(zotero.Reader, {registerEventListener: vi.fn(), unregisterEventListener: vi.fn()});
+        const native = createNativeIntegration({...f.environment, Zotero: zotero, Services: {dirsvc: {get: () => ({path: '/profile'})}}, Components: {interfaces: {nsIFile: {}}}});
+        await native.startup({id: 'fluentread@fluentread.app', version: '0.0.40', rootURI: 'file:///plugin/'});
+        await vi.waitFor(() => expect(bridgeListeners.size).toBe(1));
+
+        const tbBtn = mainDoc.getElementById('fluentread-zotero-main-toolbar-btn')!;
+        const popup = mainDoc.getElementById('fluentread-zotero-main-toolbar-popup')!;
+        expect(tbBtn).not.toBeNull();
+        expect(popup).not.toBeNull();
+        expect(popup.parentElement?.id).toBe('mainPopupSet');
+        expect(tbBtn.getAttribute('tooltiptext')).toContain('点击确认翻译');
+
+        const menuLabels = () => Array.from(popup.querySelectorAll('menuitem')).map(el => el.getAttribute('label') || '');
+        const findMenuItem = (substr: string) => Array.from(popup.querySelectorAll('menuitem')).find(el => (el.getAttribute('label') || '').includes(substr))!;
+        const assertFlushAligned = () => {
+            for (const item of Array.from(popup.querySelectorAll('menuitem'))) {
+                expect(item.hasAttribute('image')).toBe(false);
+                expect(item.getAttribute('class')).not.toBe('menuitem-iconic');
+            }
+        };
+
+        // 1. Untranslated PDF: clicking toolbar button MUST NOT enqueue immediately; opens clear 2-line header + separator + actions using real paper title.
+        tbBtn.dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(openPopupMock).toHaveBeenCalledTimes(1));
+        expect(openPopupMock).toHaveBeenLastCalledWith(tbBtn, 'after_start', 0, 4, false, false);
+        expect(enqueueMock).not.toHaveBeenCalled();
+        assertFlushAligned();
+        expect(popup.querySelectorAll('menuseparator')).toHaveLength(2);
+        expect(menuLabels()).toEqual([
+            '已选文献：Attention Is All You Need',
+            '微软翻译 · 保持原版式 · 译至简体中文',
+            '翻译该文献（双语对照 PDF · 默认）',
+            '翻译该文献（仅译文 PDF）',
+            '打开流畅阅读工作台',
+            '修改翻译设置…',
+        ]);
+        expect(findMenuItem('已选文献：').getAttribute('disabled')).toBe('true');
+        expect(findMenuItem('微软翻译').getAttribute('disabled')).toBe('true');
+
+        // Confirming in the menu starts background translation with real paper title and shows badge "1".
+        findMenuItem('翻译该文献（双语对照 PDF · 默认）').dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(enqueueMock).toHaveBeenCalledTimes(1));
+        expect(enqueueMock).toHaveBeenLastCalledWith(
+            [expect.objectContaining({id: 2, title: 'Attention Is All You Need'})],
+            {output: 'bilingual'},
+        );
+        expect(tbBtn.getAttribute('data-fr-active')).toBe('1');
+        expect(openDialog).not.toHaveBeenCalled();
+
+        // 2. Active task in queue: popup offers "查看该文献翻译进度" and workspace count without re-enqueuing.
+        tbBtn.dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(openPopupMock).toHaveBeenCalledTimes(2));
+        assertFlushAligned();
+        expect(popup.querySelectorAll('menuseparator')).toHaveLength(2);
+        expect(menuLabels()).toEqual([
+            '已选文献：Attention Is All You Need（翻译中）',
+            '查看该文献翻译进度',
+            '打开流畅阅读工作台（1 项进行中）',
+            '修改翻译设置…',
+        ]);
+        findMenuItem('查看该文献翻译进度').dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(openDialog).toHaveBeenCalledTimes(1));
+        expect(enqueueMock).toHaveBeenCalledTimes(1);
+
+        // 3. Task completes -> badge "1" clears immediately!
+        bridgeTasks[0].state = 'completed';
+        bridgeTasks[0].outputAttachmentID = 88;
+        for (const fn of bridgeListeners) fn();
+        expect(tbBtn.hasAttribute('data-fr-active')).toBe(false);
+
+        // 4. Single selected PDF with generated translated output: popup offers open + retranslate options.
+        const generated = {
+            id: 88, libraryID: 4, key: 'OUT88KEY', parentID: 1,
+            attachmentFilename: 'fluentread-task-bilingual.pdf',
+            tags: [FLUENTREAD_OUTPUT_TAG, `${FLUENTREAD_SOURCE_TAG_PREFIX}PDFABCDE`],
+            isPDFAttachment: () => true, isRegularItem: () => false,
+            hasTag(t: string) {return this.tags.includes(t);},
+            getField: () => 'Paper · 双语',
+        };
+        f.records.set(88, generated);
+        tbBtn.dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(openPopupMock).toHaveBeenCalledTimes(3));
+        assertFlushAligned();
+        expect(popup.querySelectorAll('menuseparator')).toHaveLength(2);
+        expect(menuLabels()).toEqual([
+            '已选文献：Attention Is All You Need（已有译文）',
+            '微软翻译 · 保持原版式 · 译至简体中文',
+            '打开该文献译文 PDF',
+            '重新翻译该文献（双语对照 PDF）',
+            '重新翻译该文献（仅译文 PDF）',
+            '打开流畅阅读工作台',
+            '修改翻译设置…',
+        ]);
+        expect(f.zotero.Reader.open).not.toHaveBeenCalled();
+        findMenuItem('打开该文献译文 PDF').dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(f.zotero.Reader.open).toHaveBeenCalledWith(88));
+        expect(enqueueMock).toHaveBeenCalledTimes(1);
+
+        // Clicking retranslate confirmation enqueues with requested mode.
+        findMenuItem('重新翻译该文献（仅译文 PDF）').dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(enqueueMock).toHaveBeenCalledTimes(2));
+        expect(enqueueMock).toHaveBeenLastCalledWith([expect.objectContaining({id: 2})], {output: 'translated'});
+        bridgeTasks[1].state = 'completed';
+        for (const fn of bridgeListeners) fn();
+
+        // 5. Multiple untranslated PDFs selected: batch confirmation labels.
+        const secondPdf = {
+            id: 20, libraryID: 4, key: 'PDFSECOND', parentID: false as const,
+            attachmentFilename: 'bert.pdf', tags: [] as string[],
+            isPDFAttachment: () => true, isRegularItem: () => false,
+            hasTag: () => false,
+            getField: () => 'BERT Pre-training',
+        };
+        f.records.set(20, secondPdf);
+        selectedItems = [f.original, secondPdf];
+        tbBtn.dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(openPopupMock).toHaveBeenCalledTimes(4));
+        assertFlushAligned();
+        expect(menuLabels()).toEqual([
+            '已选 2 篇文献：Attention Is All You … 等',
+            '微软翻译 · 保持原版式 · 译至简体中文',
+            '批量翻译这 2 篇文献（双语对照 PDF · 默认）',
+            '批量翻译这 2 篇文献（仅译文 PDF）',
+            '打开流畅阅读工作台',
+            '修改翻译设置…',
+        ]);
+
+        // 6. Switching to another curated service updates the confirmation header dynamically via serviceCatalog.
+        selectedItems = [f.original];
+        await native.getHost()!.saveSettings({...defaultSettings, service: 'deepseek', model: 'deepseek-chat', apiKey: 'sk-ds'});
+        tbBtn.dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(openPopupMock).toHaveBeenCalledTimes(5));
+        expect(menuLabels()[1]).toBe('DeepSeek · 保持原版式 · 译至简体中文');
+
+        await native.getHost()!.saveSettings({...defaultSettings, service: 'free'});
+        tbBtn.dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(openPopupMock).toHaveBeenCalledTimes(6));
+        expect(menuLabels()[1]).toBe('免费加速池 · 保持原版式 · 译至简体中文');
+
+        // 7. Nothing selected: disabled status + workspace + preferences.
+        selectedItems = [];
+        tbBtn.dispatchEvent(new parsed.window.Event('command'));
+        await vi.waitFor(() => expect(openPopupMock).toHaveBeenCalledTimes(7));
+        assertFlushAligned();
+        expect(menuLabels()).toEqual([
+            '请先选中一篇 PDF 文献',
+            '打开流畅阅读工作台',
+            '修改翻译设置…',
+        ]);
+        expect(findMenuItem('请先选中一篇 PDF 文献').getAttribute('disabled')).toBe('true');
+        findMenuItem('修改翻译设置…').dispatchEvent(new parsed.window.Event('command'));
+        expect(openPreferences).toHaveBeenCalledWith('pref-fr');
+
+        // 8. Right-click shortcut opens/focuses workspace directly.
+        tbBtn.dispatchEvent(new parsed.window.Event('contextmenu'));
+        await vi.waitFor(() => expect(openDialog.mock.results[0].value.focus).toHaveBeenCalled());
+
+        // 9. Unload cleans up the created menupopup.
+        native.onMainWindowUnload({window: win});
+        expect(mainDoc.getElementById('fluentread-zotero-main-toolbar-popup')).toBeNull();
+        expect(mainDoc.getElementById('fluentread-zotero-main-toolbar-btn')).toBeNull();
+        await native.shutdown();
+    });
+
+    it('translates title & abstract via fluentread-menu-abstract menu item using runnerBridge cache and notifies user', async () => {
+        const f = fixture();
+        (f.parent as any).getField = (field: string) => {
+            if (field === 'title') return 'Attention Is All You Need';
+            if (field === 'abstractNote') return 'We propose a new simple network architecture.';
+            return '';
+        };
+        const parsed = parseHTML('<!doctype html><html><head></head><body><div id="zotero-items-toolbar"></div></body></html>');
+        const mainDoc = parsed.window.document;
+        (mainDoc as any).createXULElement = (name: string) => mainDoc.createElement(name);
+
+        const translateSelection = vi.fn(async (raw: string) =>
+            raw.includes('Attention') ? '注意力机制就是你所需的一切' : '我们提出了一种全新的简洁网络架构。');
+        const mockBridge: LiveQueueBridge = {
+            tasks: [],
+            subscribe: () => () => {},
+            enqueue: vi.fn(async () => 0),
+            pause: vi.fn(async () => {}),
+            pauseAll: vi.fn(async () => 0),
+            resume: vi.fn(async () => {}),
+            resumeAll: vi.fn(async () => 0),
+            retryFailed: vi.fn(async () => 0),
+            retryWithCurrentSettings: vi.fn(async () => true),
+            cancel: vi.fn(async () => {}),
+            removeTask: vi.fn(async () => true),
+            clearFinished: vi.fn(async () => {}),
+            saveBilingualNote: vi.fn(async () => {}),
+            isSavingNote: () => false,
+            getTaskForAttachment: () => undefined,
+            translateSelection,
+            getCacheStats: () => ({entries: 2}),
+            clearTranslationCache: vi.fn(async () => true),
+        };
+        const origAppend = mainDoc.documentElement.appendChild.bind(mainDoc.documentElement);
+        mainDoc.documentElement.appendChild = ((node: any) => {
+            const res = origAppend(node);
+            if (node?.id === 'fluentread-zotero-bg-runner') {
+                node.contentWindow = {
+                    FluentReadRunner: {
+                        start: vi.fn(async () => ({bridge: mockBridge, dispose: vi.fn(async () => {})})),
+                    },
+                };
+                queueMicrotask(() => node.dispatchEvent(new parsed.window.Event('load')));
+            }
+            return res;
+        }) as any;
+
+        const registeredMenus: any[] = [];
+        const descriptions: string[] = [];
+        const win: any = {
+            document: mainDoc,
+            location: {href: 'chrome://zotero/content/zoteroPane.xhtml'},
+            ZoteroPane: {getSelectedItems: () => [f.parent]},
+            openDialog: vi.fn(),
+        };
+        const zotero = Object.assign(f.zotero, {
+            locale: 'zh-CN',
+            getMainWindow: () => win,
+            getMainWindows: () => [win],
+            MenuManager: {
+                registerMenu: vi.fn((cfg: any) => {registeredMenus.push(cfg); return cfg.menuID;}),
+                unregisterMenu: vi.fn(),
+            },
+            ProgressWindow: class {
+                changeHeadline = vi.fn();
+                addDescription = (text: string) => {descriptions.push(text);};
+                show = vi.fn();
+                startCloseTimer = vi.fn();
+                close = vi.fn();
+            },
+        });
+        Object.assign(zotero.Reader, {registerEventListener: vi.fn(), unregisterEventListener: vi.fn()});
+        const native = createNativeIntegration({...f.environment, Zotero: zotero, Services: {dirsvc: {get: () => ({path: '/profile'})}}, Components: {interfaces: {nsIFile: {}}}});
+        await native.startup({id: 'fluentread@fluentread.app', version: '0.0.40', rootURI: 'file:///plugin/'});
+        await vi.waitFor(() => expect(zotero.FluentReadBridge.getCacheStats()).toEqual({entries: 2}));
+
+        const abstractMenu = registeredMenus[0].menus[0].menus.find((m: any) => m.l10nID === 'fluentread-menu-abstract');
+        expect(abstractMenu).toBeDefined();
+        const setEnabled = vi.fn();
+        abstractMenu.onShowing({}, {window: win, setEnabled, setVisible: vi.fn()});
+        expect(setEnabled).toHaveBeenCalledWith(true);
+
+        abstractMenu.onCommand({}, {window: win});
+        await vi.waitFor(() => expect(translateSelection).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(descriptions.some(d => d.includes('注意力机制就是你所需的一切'))).toBe(true));
+
+        expect(await zotero.FluentReadBridge.clearTranslationCache()).toBe(true);
+        expect(mockBridge.clearTranslationCache).toHaveBeenCalledOnce();
+        await native.shutdown();
+    });
+
+    it('falls back to opening workspace (never auto-translating) when non-XUL host lacks menupopup.openPopup', async () => {
+        const f = fixture();
+        const parsed = parseHTML('<!doctype html><html><head></head><body><div id="zotero-items-toolbar"><button id="zotero-tb-note-add"></button></div></body></html>');
+        const mainDoc = parsed.window.document;
+        const openDialog = vi.fn(() => ({
+            closed: false,
+            location: {href: 'chrome://fluentread/content/workspace.html'},
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            focus: vi.fn(),
+            close: vi.fn(),
+            FluentReadWorkspace: {receive: vi.fn(), dispose: vi.fn(async () => {})},
+        }));
+        const win: any = {
+            document: mainDoc,
+            ZoteroPane: {getSelectedItems: () => [f.original]},
+            openDialog,
+        };
+        const zotero = Object.assign(f.zotero, {
+            locale: 'zh-CN',
+            getMainWindow: () => win,
+            getMainWindows: () => [win],
+        });
+        Object.assign(zotero.Reader, {registerEventListener: vi.fn(), unregisterEventListener: vi.fn()});
+        const native = createNativeIntegration({...f.environment, Zotero: zotero, Services: {dirsvc: {get: () => ({path: '/profile'})}}, Components: {interfaces: {nsIFile: {}}}});
+        await native.startup({id: 'fluentread@fluentread.app', version: '0.0.40', rootURI: 'file:///plugin/'});
+
+        const tbBtn = mainDoc.getElementById('fluentread-zotero-main-toolbar-btn')!;
+        expect(tbBtn).not.toBeNull();
+        tbBtn.click();
+        await vi.waitFor(() => expect(openDialog).toHaveBeenCalledOnce());
+        // Workspace opened cleanly without initialSelection/auto-enqueue payload.
+        expect(openDialog).toHaveBeenCalledWith(
+            'chrome://fluentread/content/workspace.html',
+            'fluentread-zotero',
+            expect.any(String),
+            expect.not.objectContaining({initialSelection: true}),
+        );
+        await native.shutdown();
     });
 });
 

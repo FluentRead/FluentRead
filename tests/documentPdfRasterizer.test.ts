@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createPdfPagePreview, paintPdfTranslation, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfReadingPages, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
+import {createPdfPagePreview, paintPdfTranslation, rasterizePdfBlockPatch, rasterizePdfReadingPages, rasterizePdfTranslationPage, renderPdfPageBlob, renderPdfReadingPages, renderPdfPageImage, samplePdfPageBlockColors} from '@/src/features/document-translation/ui/pdfPreview';
 import type {ParsedDocument} from '@/src/features/document-translation/core/document';
 
 const pdf = vi.hoisted(() => ({width: 600, height: 800, render: vi.fn(), cleanup: vi.fn()}));
@@ -88,12 +88,13 @@ describe('PDF visible-text renderer resource lifecycle', () => {
         const pages = [];
         for await (const page of renderPdfReadingPages(rendererInput())) pages.push(page);
         expect(pages.length).toBeGreaterThan(4);
-        expect(pages.some(page => page.regionImage)).toBe(true);
+        expect(pages.some(page => (page as {regionCrops?: unknown[]}).regionCrops?.length)).toBe(true);
         expect(pages.some(page => page.items.some(item => item.kind === 'text'))).toBe(true);
         expect(canvases).toHaveLength(2);
         expect(canvases.every(canvas => canvas.width === 0 && canvas.height === 0)).toBe(true);
         expect(paintedTextCountsAtEncoding.every(count => count === 0)).toBe(true);
-        expect(sizes.every(([width, height]) => width === 1224 && height === 1584)).toBe(true);
+        // 紧凑区域裁剪：仅编码每个区域自身 2× 包围盒，绝不分配 1224×1584 整页白底 PNG。
+        expect(sizes.every(([width, height]) => width === 300 && height > 0 && height < 1584)).toBe(true);
         expect(pdf.cleanup).toHaveBeenCalledOnce();
     });
 
@@ -229,6 +230,33 @@ describe('PDF translation painter rotated geometry', () => {
         paintPdfTranslation(canvas, {...input(), width: 100, height: 200,
             blocks: [{...block, ...geometry, height: 80}], translations: ['甲']});
         expect(context.fillText).toHaveBeenCalled(); expect(context.fillRect).toHaveBeenCalled();
+    });
+    it('expands vertical clip headroom when CJK glyphs ascend above textBaseline=top (macOS Gecko CoreText) while keeping table cells bounded', () => {
+        const canvas = document.createElement('canvas'); canvas.width = 200; canvas.height = 200;
+        const context = canvases[0].getContext();
+        context.measureText.mockImplementation((value: string) => ({
+            width: value.length * 10,
+            actualBoundingBoxAscent: 3,
+            actualBoundingBoxDescent: 15,
+        }));
+        // Normal paragraph: clip rect expands upward by 4px so top strokes of Chinese glyphs are not sliced.
+        paintPdfTranslation(canvas, {...input(), width: 200, height: 200,
+            blocks: [{...block, x: 10, y: 20, width: 120, height: 12, fontSize: 12, lineHeight: 12, lineCount: 1}],
+            translations: ['注意力机制']});
+        const [, clipTop, , clipHeight] = context.rect.mock.calls[0];
+        expect(clipTop).toBeLessThan(20);
+        expect(clipTop + clipHeight).toBeGreaterThan(32);
+
+        // Table cell: clip stays strictly inside cell bounds and nudges textY downward instead of crossing borders.
+        context.rect.mockClear();
+        context.fillText.mockClear();
+        const cell = {...block, x: 10, y: 20, width: 120, height: 16, fontSize: 12, lineHeight: 14, lineCount: 1,
+            kind: 'table' as const, cellBounds: {x: 9, y: 19.5, width: 122, height: 17}};
+        paintPdfTranslation(canvas, {...input(), width: 200, height: 200, blocks: [cell], translations: ['注意力机制']});
+        expect(context.rect).toHaveBeenCalledWith(10, 20, 120, 16);
+        const fillY = context.fillText.mock.calls[0][2];
+        expect(fillY).toBeGreaterThan(20);
+        expect(fillY).toBeLessThanOrEqual(24);
     });
 });
 
@@ -471,5 +499,45 @@ describe('PDF searchable raster metadata', () => {
             return c;
         }});
         await expect(samplePdfPageBlockColors({...input(), blocks: [{x: 10, y: 10, width: 50, height: 20}]})).rejects.toThrow('Canvas 初始化失败');
+    });
+    it('renders non-blocking OCR page blobs, per-block missing-glyph patches, and quality preset budgets cleanly', async () => {
+        const blobResult = await renderPdfPageBlob(new Uint8Array([1]), 1, 600, undefined, 'jpeg');
+        expect(blobResult).toMatchObject({format: 'jpeg', width: 2500, height: 3333});
+        expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
+
+        const compact = await rasterizePdfTranslationPage({...input(), imageFormat: 'jpeg', pdfQualityPreset: 'compact'});
+        expect(compact).toMatchObject({format: 'jpeg'});
+        expect(encodings.at(-1)).toEqual({type: 'image/jpeg', quality: 0.75});
+
+        const patch = await rasterizePdfBlockPatch({
+            text: 'Emoji 🚀 ' + '溢出长文本测试'.repeat(20),
+            width: 80,
+            height: 20,
+            fontSize: 12,
+            lineHeight: 14,
+            fontWeight: 600,
+            fontFamily: 'serif',
+            textAlign: 'center',
+            foreground: [0.1, 0.2, 0.3],
+            background: [0.95, 0.95, 0.95],
+            qualityPreset: 'compact',
+        });
+        expect(patch.format).toBe('jpeg');
+        expect(patch.overflow).toBe(true);
+        expect(patch.textItems.length).toBeGreaterThan(0);
+
+        const transparentPatch = await rasterizePdfBlockPatch({
+            text: 'Right aligned 🦄',
+            width: 120,
+            height: 24,
+            fontSize: 12,
+            lineHeight: 14,
+            fontWeight: 400,
+            fontFamily: 'sans-serif',
+            textAlign: 'right',
+            foreground: [0, 0, 0],
+        });
+        expect(transparentPatch.format).toBe('png');
+        expect(canvases.every(c => c.width === 0 && c.height === 0)).toBe(true);
     });
 });

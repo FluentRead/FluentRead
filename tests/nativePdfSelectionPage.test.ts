@@ -512,4 +512,73 @@ describe('原生 PDF 侧边栏模式与原地更新', () => {
         page.dispose();
         expect(ports.removeListener).toHaveBeenCalledOnce();
     });
+    it('支持多语言提示、本地 file:// PDF 引导以及“在双语 PDF 阅读器中打开”按钮', async () => {
+        // 1. 英文界面与在 PDF 阅读器中打开按钮（不被 keepSourcePassive 拦截）
+        const f = fixture();
+        const openInReader = vi.fn();
+        f.dependencies.language = () => 'en-US';
+        f.dependencies.openInReader = openInReader;
+        const page = f.start();
+        await page.ready;
+        const openBtn = f.document.querySelector<HTMLButtonElement>('.native-pdf-selection-open-reader');
+        expect(openBtn).not.toBeNull();
+        expect(openBtn!.textContent).toContain('PDF Reader');
+        const ptrDown = new f.document.defaultView!.Event('pointerdown', {bubbles: true, cancelable: true});
+        openBtn!.dispatchEvent(ptrDown);
+        expect(ptrDown.defaultPrevented).toBe(false);
+        openBtn!.click();
+        expect(openInReader).toHaveBeenCalledExactlyOnceWith('https://papers.test/paper.pdf');
+        page.dispose();
+
+        // 2. #error=local-pdf 与侧边栏 {error: 'local-pdf'} 展示友好引导并可打开文档翻译页，且不安装超时定时器
+        vi.useFakeTimers();
+        const fLocal = fixture('#error=local-pdf');
+        const openDoc = vi.fn();
+        fLocal.dependencies.openInReader = openDoc;
+        await fLocal.start().ready;
+        expect(vi.getTimerCount()).toBe(0);
+        expect(fLocal.document.querySelector('[role="status"]')!.textContent).toContain('file://');
+        fLocal.document.querySelector<HTMLButtonElement>('.native-pdf-selection-open-reader')!.click();
+        expect(openDoc).toHaveBeenCalledExactlyOnceWith(undefined);
+        vi.useRealTimers();
+
+        const fSidepanelLocal = fixture('', true, '?surface=sidepanel&tab=8');
+        const openDocSidepanel = vi.fn();
+        fSidepanelLocal.dependencies.openInReader = openDocSidepanel;
+        fSidepanelLocal.dependencies.claimSidepanel = vi.fn(async () => ({error: 'local-pdf'}));
+        await fSidepanelLocal.start().ready;
+        expect(fSidepanelLocal.document.querySelector('[role="status"]')!.textContent).toContain('file://');
+        fSidepanelLocal.document.querySelector<HTMLButtonElement>('.native-pdf-selection-open-reader')!.click();
+        expect(openDocSidepanel).toHaveBeenCalledExactlyOnceWith(undefined);
+
+        // 3. 默认生产装配在无 browser.tabs.create 时回退到 window.open，有 browser.tabs.create 时调用 tabs.create
+        const fDefault = fixture();
+        const openSpy = vi.fn();
+        (fDefault.window as any).open = openSpy;
+        ports.sendMessage.mockResolvedValueOnce(payload);
+        ports.translate.mockReturnValue(true);
+        const app = {use: vi.fn(), mount: vi.fn(), unmount: vi.fn()};
+        ports.createApp.mockReturnValue(app);
+        const defaultPage = mountNativePdfSelectionApp('#app');
+        cleanups.push(defaultPage.dispose);
+        await defaultPage.ready;
+        fDefault.document.querySelector<HTMLButtonElement>('.native-pdf-selection-open-reader')!.click();
+        expect(openSpy).toHaveBeenCalledWith(
+            expect.stringContaining('chrome-extension://test-ext/document.html#pdf='),
+            '_blank',
+            'noopener,noreferrer',
+        );
+        // 省略 openInReader 端口且提供 browser.tabs.create 时走 tabs.create 打开文档页
+        const tabsCreate = vi.fn();
+        const webext = (await import('webextension-polyfill')).default as any;
+        webext.tabs = {create: tabsCreate};
+        try {
+            const fTabs = fixture('#error=local-pdf');
+            await fTabs.start().ready;
+            fTabs.document.querySelector<HTMLButtonElement>('.native-pdf-selection-open-reader')!.click();
+            expect(tabsCreate).toHaveBeenCalledWith({url: 'chrome-extension://test-ext/document.html'});
+        } finally {
+            delete webext.tabs;
+        }
+    });
 });

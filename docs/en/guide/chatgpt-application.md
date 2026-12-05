@@ -4,48 +4,59 @@ title: Maintainers — apply for ChatGPT access
 
 # Maintainers — apply for ChatGPT access
 
-**As checked on October 14, 2026, FluentRead had not submitted an application or received public integration approval, and its hosted backend was not deployed.** This page is for maintainers. Users should see [ChatGPT plan availability](/en/config/chatgpt-plan). The links, fields, and requirements below record that date.
+Maintainer reference for submitting OpenAI's **Sign in with ChatGPT** interest form. Everyday users should see [ChatGPT plan availability](/en/config/chatgpt-plan).
 
-## 1. Open the official interest form
+> **Status as of October 14, 2026:** FluentRead had not submitted an application or received public approval, and no hosted backend was deployed. Links and fields below record that date.
 
-Open [Request a client ID](https://developers.openai.com/siwc/request-client-id) and choose **Sign in with ChatGPT interest form**, or open the [English](https://openai.com/form/sign-in-with-chatgpt-interest/) or [Chinese form](https://openai.com/zh-Hans-CN/form/sign-in-with-chatgpt-interest/) directly. Completing this form does not immediately create a client ID.
+## Open interest form
 
-<img src="/guides/chatgpt-application/01-request-client-id.jpg" alt="Interest form link on the official OpenAI page" width="1280" height="720" loading="lazy" />
+Open [Request a client ID](https://developers.openai.com/siwc/request-client-id) and click **Sign in with ChatGPT interest form**, or open the [English form](https://openai.com/form/sign-in-with-chatgpt-interest/) / [Chinese form](https://openai.com/zh-Hans-CN/form/sign-in-with-chatgpt-interest/) directly. Submitting this form does not issue a client ID right away.
 
-Screenshot: [OpenAI Developers](https://developers.openai.com/siwc/request-client-id), October 14, 2026; actual page, unmodified.
+<figure class="doc-figure">
+  <a href="/guides/chatgpt-application/01-request-client-id.jpg" target="_blank" rel="noopener">
+    <img class="doc-screenshot" src="/guides/chatgpt-application/01-request-client-id.jpg" alt="Interest form link on the official OpenAI page" width="1280" height="720" loading="lazy" />
+  </a>
+  <figcaption>OpenAI Developers (October 14, 2026; actual page, unmodified).</figcaption>
+</figure>
 
-At that check, OpenAI described a limited trial for selected commercial partners and directed open-source developers to documentation. Individual maintainers can describe their project truthfully, but acceptance and a review timeline were not promised. If you have an OpenAI representative, follow the [website guide](https://developers.openai.com/siwc/website) to contact them.
+At that check, OpenAI described a limited trial for selected commercial partners and directed open-source developers to docs. Individual maintainers can present their project truthfully, though acceptance and review timelines were not guaranteed. If you have an OpenAI representative, contact them per the [website guide](https://developers.openai.com/siwc/website).
 
-FluentRead seeks a public extension flow using ChatGPT plans. The [open-source plan documentation](https://developers.openai.com/siwc/token-sharing-open-source) directs paid or remotely hosted apps to the interest form. Open-source status alone does not grant public hosting permission.
+FluentRead aims to provide a public extension flow using ChatGPT plans. The [open-source plan documentation](https://developers.openai.com/siwc/token-sharing-open-source) directs paid or remotely hosted apps to the interest form; open-source status alone does not grant public hosting permission.
 
-<img src="/guides/chatgpt-application/02-interest-form-top.jpg" alt="Commercial partner and open-source guidance on the Chinese form" width="1280" height="720" loading="lazy" />
+<figure class="doc-figure">
+  <a href="/guides/chatgpt-application/02-interest-form-top.jpg" target="_blank" rel="noopener">
+    <img class="doc-screenshot" src="/guides/chatgpt-application/02-interest-form-top.jpg" alt="Commercial partner and open-source guidance on the Chinese interest form" width="1280" height="720" loading="lazy" />
+  </a>
+  <figcaption>OpenAI Chinese interest form header (October 14, 2026; fields empty, not submitted).</figcaption>
+</figure>
 
-Screenshot: [OpenAI Chinese interest form](https://openai.com/zh-Hans-CN/form/sign-in-with-chatgpt-interest/), October 14, 2026; fields empty, not submitted.
+## Project details
 
-## 2. Complete the project information
-
-These eight fields were recorded on that date. Asterisks mark required fields. Use your actual details without inventing a company or identity.
+These eight fields were recorded on that date (`*` marks required fields). Enter accurate details without inventing a company or role:
 
 | Field | Information |
 | --- | --- |
-| Work email * | A real address where you can receive a response |
+| Work email * | A real address that can receive review replies |
 | Last name * | Your family name |
 | First name * | Your given name |
-| Company name * | Your actual company; for a personal project, explain truthfully, for example `Independent open-source developer / FluentRead project`. This wording does not guarantee eligibility |
-| Website URL * | `https://read.thinkstu.com/`, with the repository in the product description |
-| Job title | Your actual role, such as `Open-source maintainer`; optional |
+| Company name * | Your real company; for personal projects, state e.g. `Independent open-source developer / FluentRead project` (does not guarantee eligibility) |
+| Website URL * | `https://read.thinkstu.com/`, with the repository URL in the product description |
+| Job title | Your actual role, e.g. `Open-source maintainer` (optional) |
 | Capabilities * | The second option: sign-in and ChatGPT plan AI requests |
-| Products * | Features, open-source status, extension use case, and planned hosting; see the draft below |
+| Products * | Features, open-source status, extension flow, and planned hosting (see draft below) |
 
-<img src="/guides/chatgpt-application/03-interest-form-fields.jpg" alt="Personal, project, and capability fields in the Chinese form" width="1280" height="720" loading="lazy" />
+<figure class="doc-figure">
+  <a href="/guides/chatgpt-application/03-interest-form-fields.jpg" target="_blank" rel="noopener">
+    <img class="doc-screenshot" src="/guides/chatgpt-application/03-interest-form-fields.jpg" alt="Personal, project, and capability fields in the interest form" width="1280" height="720" loading="lazy" />
+  </a>
+  <figcaption>Personal, project, and capability fields in the OpenAI interest form (October 14, 2026; not submitted).</figcaption>
+</figure>
 
-Screenshot: [OpenAI Chinese interest form](https://openai.com/zh-Hans-CN/form/sign-in-with-chatgpt-interest/), October 14, 2026; fields empty, not submitted.
+Identity sign-in alone does not permit plan AI requests. The [official quickstart](https://developers.openai.com/siwc/quickstart) separates both capabilities, and users must also meet account eligibility and authorize plan usage.
 
-Identity sign-in alone does not enable plan AI requests. The [official quickstart](https://developers.openai.com/siwc/quickstart) separates these capabilities. Users must also meet account requirements and authorize plan use.
+## Description draft
 
-## 3. Copyable product description
-
-Check the actual project status before copying. This draft describes the request without claiming approval or a deployed backend.
+Verify current project status before copying. This draft describes the request accurately without claiming approval or a deployed backend:
 
 ```text
 FluentRead is an open-source browser extension for bilingual webpage translation, reading assistance, and writing. We would like eligible users to sign in with ChatGPT and authorize ChatGPT plan usage for these AI features.
@@ -58,21 +69,33 @@ Project: https://github.com/FluentRead/FluentRead
 Website: https://read.thinkstu.com/
 ```
 
-<img src="/guides/chatgpt-application/04-interest-form-plan-and-product.jpg" alt="Plan permissions, product description, and submit action in the Chinese form" width="1280" height="720" loading="lazy" />
+<figure class="doc-figure">
+  <a href="/guides/chatgpt-application/04-interest-form-plan-and-product.jpg" target="_blank" rel="noopener">
+    <img class="doc-screenshot" src="/guides/chatgpt-application/04-interest-form-plan-and-product.jpg" alt="Plan permissions, product description, and submit action in the interest form" width="1280" height="720" loading="lazy" />
+  </a>
+  <figcaption>Plan permissions, product description, and submit section (October 14, 2026; not submitted).</figcaption>
+</figure>
 
-Screenshot: [OpenAI Chinese interest form](https://openai.com/zh-Hans-CN/form/sign-in-with-chatgpt-interest/), October 14, 2026; fields empty, Submit not clicked.
+The initial form on that date did not ask for a callback URL, client ID, or live OAuth server. These screenshots are not a submission; submitting still requires eligibility and permission confirmation.
 
-The initial form on that date did not request a callback URL, client ID, or completed OAuth server. Describe the real project and plan first. These screenshots are not an application; submission still requires confirmation of eligibility and permissions.
+## Confirm after reply
 
-## 4. Confirm the integration conditions
+Before designing or deploying, confirm four requirements with OpenAI:
 
-Before designing or deploying the flow, confirm with OpenAI:
+- **Application & client type:** Approval for the extension and hosted backend, public vs. confidential client type, and assigned client ID.
+- **Callbacks:** Exact dev and production callback URLs and supported return flow to the extension (FluentRead has no approved public callback).
+- **Plan usage:** Confirmation that approval covers plan AI requests, plus scopes, account rules, models, and limits.
+- **Hosting rules:** Requirements for token exchange, storage protection, refresh, and inference.
 
-- **Application and client type:** approval for the extension and backend, public or confidential client type, and assigned client ID.
-- **Callbacks:** exact development and production URLs and the supported return to the extension. FluentRead has no approved public callback.
-- **Plan usage:** approval for plan AI requests, scopes, account requirements, models, and limits.
-- **Hosting:** permission and requirements for token exchange, protection, refresh, and inference.
+At that check, the [website guide](https://developers.openai.com/siwc/website) covered identity only, and the [open-source plan sign-in guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) used an HTTP `127.0.0.1` callback without documenting extension `chrome.identity` or HTTPS plan callbacks. Public extension support still requires official confirmation.
 
-At that check, the [website guide](https://developers.openai.com/siwc/website) covered identity only. The [open-source plan registration guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) used an HTTP callback on `127.0.0.1`, without documenting extension `chrome.identity` or HTTPS callbacks for plan use. A public extension flow still needs official confirmation.
+A hosted backend would change the data flows in the current [privacy policy](/en/guide/privacy). After approval and before launch, update disclosures for credential storage, content forwarding, revocation/deletion, and retention, and complete approval, deployment, and live-account verification before opening to users.
 
-A planned backend would change the data flow described in the current [privacy policy](/en/guide/privacy). Before implementation and launch after approval, disclose actual credential storage, content forwarding, revocation and deletion, and retention. Approval, deployment, and real-account authorization checks must precede a public release.
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/config/chatgpt-plan">ChatGPT plan availability →</a>
+    <a href="/en/config/translation-engines">Translation services →</a>
+    <a href="/en/guide/privacy">Privacy policy →</a>
+  </div>
+</div>

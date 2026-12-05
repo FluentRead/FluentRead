@@ -198,40 +198,43 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
         }
     });
 
-    it('createPdfPageRecognizer 根据 config.imageTranslationInferenceBackend 同步推理后端', async () => {
+    it('createPdfPageRecognizer 经 image-translation 公开端口 recognizeDocumentImage 执行文档保真识别，不直接依赖内部推理客户端', async () => {
         vi.resetModules();
         const mockConfig = {service: 'microsoft', imageTranslationInferenceBackend: 'cpu' as 'auto' | 'cpu'};
-        const setBackend = vi.fn();
-        const recognize = vi.fn(async () => []);
+        const recognizeDocumentImage = vi.fn(async () => [{text: 'Line', bbox: {x0: 10, y0: 20, x1: 110, y1: 40}, baseline: 36, fontSize: 16, documentReview: true}]);
         const render = vi.fn(async () => ({image: 'data:image/png,page', width: 600, height: 800, graphics: [], regions: []}));
 
         vi.doMock('@/src/services/config/store', () => ({config: mockConfig, configReady: Promise.resolve()}));
         vi.doMock('@/src/core/config/catalog', () => ({services: {microsoft: 'microsoft', freeTranslation: 'freeTranslation'}}));
         vi.doMock('@/src/services/translation/client', () => ({translateText: vi.fn(), translateTextBatch: vi.fn()}));
         vi.doMock('@/src/features/document-translation/ui/pdfPreview', () => ({
+            acquirePdfDocument: vi.fn(() => ({promise: Promise.resolve(), release: vi.fn()})),
+            canvasToImageBytes: vi.fn(),
+            rasterizePdfBlockPatch: vi.fn(),
             rasterizePdfReadingPages: vi.fn(),
             rasterizePdfTranslationPage: vi.fn(),
             renderPdfPageImage: render,
+            renderPdfReadingPages: vi.fn(),
+            renderPdfSourceCanvas: vi.fn(),
+            sampledBackgroundRgb: vi.fn(),
+            sampledForegroundRgb: vi.fn(),
+            samplePdfPageBlockColors: vi.fn(),
         }));
-        vi.doMock('@/src/features/image-translation/ocr', () => ({recognizeImageText: recognize}));
-        vi.doMock('@/src/features/image-translation/services/mangaInferenceClient', () => ({
-            mangaInferenceClient: {setBackend},
+        vi.doMock('@/src/features/image-translation/ocr', () => ({
+            recognizeDocumentImage,
+            repairScannedDocumentRegion: vi.fn(),
         }));
         try {
             const {createPdfPageRecognizer} = await import('@/src/app/document-translation/runtime');
-            await createPdfPageRecognizer('en')({bytes: new Uint8Array([1]), pageNumber: 1, width: 600, height: 800});
-            expect(setBackend).toHaveBeenLastCalledWith('cpu');
-
-            mockConfig.imageTranslationInferenceBackend = 'auto';
-            await createPdfPageRecognizer('en')({bytes: new Uint8Array([1]), pageNumber: 2, width: 600, height: 800});
-            expect(setBackend).toHaveBeenLastCalledWith('auto');
+            const result = await createPdfPageRecognizer('en')({bytes: new Uint8Array([1]), pageNumber: 1, width: 600, height: 800});
+            expect(recognizeDocumentImage).toHaveBeenCalledWith('data:image/png,page', 'en', undefined, {documentLayout: 'auto'});
+            expect(result.lines).toEqual([{text: 'Line', x: 10, y: 20, width: 100, height: 20, baseline: 36, fontSize: 16, needsReview: true}]);
         } finally {
             vi.doUnmock('@/src/services/config/store');
             vi.doUnmock('@/src/core/config/catalog');
             vi.doUnmock('@/src/services/translation/client');
             vi.doUnmock('@/src/features/document-translation/ui/pdfPreview');
             vi.doUnmock('@/src/features/image-translation/ocr');
-            vi.doUnmock('@/src/features/image-translation/services/mangaInferenceClient');
             vi.resetModules();
         }
     });

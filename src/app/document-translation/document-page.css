@@ -2,7 +2,7 @@
  * @file src/app/document-translation/document-page.css
  * PDF 窄屏工具：将批注与显示、搜索、阅读外观排在同一行，信息高亮使用保留可访问名称和提示的紧凑图标。
  * 文件职责：基于 FluentRead Scheme C 设计令牌定义文档翻译独立页面的完整布局、紧凑工作台工具栏、移动端抽屉侧栏与全格式阅读视图样式，覆盖导入首页、阅读工作区、全量译文校订、下载面板与设置弹窗。
- * 主要内容：消费 tokens.css 的语义色板、同心圆角阶梯、≥11px 排版字阶与标准字重，去除冗余遗留覆盖与硬编码反馈色；首页采用对齐双栏工作台（左侧统一承载多文件拖放卡、在线 PDF 链接与低噪格式能力条及本地隐私说明，右侧承载带进度条、文件大小、来源域名与即时筛选的最近翻译库及折叠范例卡，顶栏展示可原地打开设置弹窗的翻译配置摘要）；工作区工具栏保持紧凑高度，下载主态复用品牌渐变按钮，警告与错误提示收拢为单行紧凑条带并支持可关闭提示的无边框图标关闭按钮，进度条采用 2px 细线并保留零进度与完成态；侧栏目录提供紧凑行内语言切换与空目录提示，窄屏切换为抽屉浮层释放正文高度；为富文本外观栏、ePub 上下章导航、CSV/TSV 冻结表头二维表格、DOCX 暗色纸面与行内富文本/多级标题/表格、JSON 分组表格与可折叠语法树、字幕元信息/徽章/叠排视图提供无横向溢出的响应式排版。
+ * 主要内容：消费 tokens.css 的语义色板、同心圆角阶梯、≥11px 排版字阶与标准字重，去除冗余遗留覆盖与硬编码反馈色；首页采用对齐双栏工作台（左侧统一承载多文件拖放卡、在线 PDF 链接与低噪格式能力条及本地隐私说明，右侧承载带进度条、文件大小、来源域名与即时筛选的最近翻译库及折叠范例卡，顶栏展示可原地打开设置弹窗的翻译配置摘要）；工作区工具栏保持紧凑高度，下载主态复用品牌渐变按钮，警告与错误提示收拢为单行紧凑条带，进度条采用 2px 细线并保留零进度与完成态；侧栏目录提供紧凑行内语言切换与空目录提示，窄屏切换为抽屉浮层释放正文高度；为富文本外观栏、ePub 上下章导航、CSV/TSV 冻结表头二维表格、DOCX 暗色纸面与行内富文本/多级标题/表格、JSON 分组表格与可折叠语法树、字幕元信息/徽章/叠排视图提供无横向溢出的响应式排版。
  * 模块边界：样式仅服务 DocumentApp 与 DocumentSegmentEditor 的 class 结构，不解析文档、不控制翻译状态，也不污染 content 宿主页面；跨页面基础语义 token 仍由 src/ui/styles/tokens.css 统一维护。
  */
 @import "../../ui/styles/feedback.css";
@@ -694,6 +694,158 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 }
 .document-taskbar .translation-actions { display: flex; flex: none; margin: 0; }
 .document-taskbar .pause-button .spinner { width: 11px; height: 11px; margin-right: 5px; border-width: 1.5px; vertical-align: -1px; }
+
+/* Unified Toolbar Split Action Buttons ([Download | v] & [Translate | v]) */
+.split-action-button {
+  position: relative; display: inline-flex; align-items: stretch; flex: none;
+  border-radius: var(--fr-radius-sm, 8px);
+}
+.split-action-button .split-action-primary {
+  border-top-right-radius: 0; border-bottom-right-radius: 0;
+  padding-inline: 11px 10px;
+}
+.split-action-button.is-translating .split-action-primary {
+  border-radius: var(--fr-radius-sm, 8px);
+  padding-inline: 11px;
+}
+.split-action-button .split-action-caret {
+  width: 26px; min-width: 26px; padding: 0;
+  border-top-left-radius: 0; border-bottom-left-radius: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.split-action-button .split-action-caret svg {
+  transition: transform var(--fr-duration-instant, 140ms) var(--fr-ease-out, ease);
+}
+.split-action-button.is-open .split-action-caret svg {
+  transform: rotate(180deg);
+}
+.split-action-button .split-action-divider {
+  position: relative; width: 1px; flex: none; align-self: stretch; pointer-events: none;
+}
+
+/* Outline split button (default Download; secondary Translate when downloadIsPrimary) */
+.split-action-download .split-action-primary,
+.document-taskbar [data-primary-action="download"] .split-action-translate .split-action-primary {
+  border-right: 0;
+}
+.split-action-download .split-action-caret,
+.document-taskbar [data-primary-action="download"] .split-action-translate .split-action-caret {
+  border-left: 0;
+}
+.split-action-download .split-action-divider,
+.document-taskbar [data-primary-action="download"] .split-action-translate .split-action-divider {
+  background: var(--line);
+}
+.split-action-download.is-open .split-action-caret:enabled {
+  border-color: var(--fr-color-brand-border, var(--brand));
+  color: var(--brand-strong);
+  background: var(--brand-soft);
+}
+
+/* Filled brand split button (primary Translate; primary Download when downloadIsPrimary) */
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating),
+.document-taskbar [data-primary-action="download"] .split-action-download {
+  box-shadow: var(--fr-shadow-brand-action, none);
+}
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating) .split-action-primary,
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating) .split-action-caret,
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-primary,
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-caret {
+  box-shadow: none;
+}
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating) .split-action-divider,
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-divider {
+  background: var(--brand);
+}
+.document-taskbar [data-primary-action="translate"] .split-action-translate:not(.is-translating) .split-action-divider::after,
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-divider::after {
+  content: ''; position: absolute; inset: 5px 0;
+  background: rgba(255, 255, 255, .32);
+}
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-primary:disabled ~ .split-action-divider {
+  background: var(--line);
+}
+.document-taskbar [data-primary-action="download"] .split-action-download .split-action-primary:disabled ~ .split-action-divider::after {
+  display: none;
+}
+.document-taskbar [data-primary-action="translate"] .split-action-translate.is-open .split-action-caret:not(:disabled),
+.document-taskbar [data-primary-action="download"] .split-action-download.is-open .split-action-caret:enabled {
+  background-color: var(--brand-strong);
+  background-image: var(--fr-color-brand-action-gradient-hover, none);
+}
+.split-action-download .split-action-primary .spinner {
+  width: 11px; height: 11px; margin-right: 5px; border-width: 1.5px; vertical-align: -1px;
+}
+
+/* Split Button Dropdown Menu */
+.split-action-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 60;
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 236px; max-width: min(304px, calc(100vw - 24px));
+  padding: 6px;
+  border: 1px solid var(--line); border-radius: var(--fr-radius-md, 12px);
+  background: var(--surface); color: var(--ink);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06);
+}
+.document-app.dark .split-action-menu {
+  box-shadow: 0 16px 36px rgba(0, 0, 0, .48), 0 2px 8px rgba(0, 0, 0, .28);
+}
+.split-menu-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; min-height: 32px; padding: 6px 10px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--ink);
+  font-size: var(--fr-text-sm, 12.5px); font-weight: 500; text-align: left; cursor: pointer;
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.split-menu-item--stacked {
+  flex-direction: column; align-items: flex-start; gap: 2px; padding-block: 7px;
+}
+.split-menu-item:hover:not(:disabled),
+.split-menu-item:focus-visible:not(:disabled) {
+  background: var(--brand-soft); color: var(--brand-strong); outline: none;
+}
+.split-menu-item.selected {
+  color: var(--brand-strong); font-weight: 600;
+}
+.split-menu-item:disabled {
+  cursor: not-allowed; opacity: .48;
+}
+.split-menu-item-label { flex: 1 1 auto; min-width: 0; }
+.split-menu-item-hint {
+  display: block; color: var(--muted); font-size: var(--fr-text-xs, 11px); font-weight: 400; line-height: 1.35;
+}
+.split-menu-badge {
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: var(--brand-soft); color: var(--brand-strong);
+  font-size: 10.5px; font-weight: 600; line-height: 1.5;
+}
+.split-menu-check { flex: none; color: var(--brand-strong); font-weight: 700; }
+.split-menu-separator { height: 1px; margin: 4px 6px; background: var(--line); }
+.split-menu-section { display: flex; flex-direction: column; gap: 5px; padding: 4px 6px 5px; }
+.split-menu-heading {
+  display: block; padding: 3px 10px 2px;
+  color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .01em;
+}
+.split-menu-section .split-menu-heading { padding: 0 2px; }
+.split-menu-pills { display: grid; gap: 4px; }
+.split-menu-pills--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.split-menu-pills--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.split-menu-pill {
+  min-height: 27px; padding: 0 7px;
+  border: 1px solid var(--line); border-radius: 7px;
+  background: var(--surface-subtle, transparent); color: var(--ink);
+  font-size: 11.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.split-menu-pill:hover:not(:disabled) {
+  border-color: var(--fr-color-brand-border, var(--brand)); color: var(--brand-strong);
+}
+.split-menu-pill.selected {
+  border-color: var(--fr-color-brand-border, var(--brand));
+  background: var(--brand-soft); color: var(--brand-strong); font-weight: 600;
+}
+.split-menu-pill:disabled { cursor: not-allowed; opacity: .5; }
+.split-menu-item--more { color: var(--muted); font-weight: 500; }
 
 /* Primary Action Hierarchy: Download Primary uses Scheme C Brand Gradient + solid brand fallback */
 .document-taskbar [data-primary-action="download"] .download-button:enabled {
@@ -1504,8 +1656,8 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   .document-taskbar .delimited-column-picker { flex: 1 1 100px; width: auto; min-width: 80px; max-width: 158px; }
   .document-taskbar .toolbar-settings-toggle { display: inline-flex; align-items: center; justify-content: center; margin-right: auto; }
   .document-taskbar .toolbar-primary-actions .translation-actions { flex: 0 1 auto; min-width: 0; }
-  .document-taskbar .toolbar-primary-actions button { overflow: hidden; text-overflow: ellipsis; }
-  .document-taskbar .toolbar-primary-actions .translation-actions button { max-width: 100%; }
+  .document-taskbar .toolbar-primary-actions .split-action-primary { overflow: hidden; text-overflow: ellipsis; }
+  .document-taskbar .toolbar-primary-actions .translation-actions .split-action-primary { max-width: 100%; }
   .document-taskbar .mode-buttons button { padding: 0 8px; }
 }
 
@@ -1600,9 +1752,22 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
   .document-taskbar { padding-inline: 8px; }
   .document-taskbar .mode-buttons button { padding: 0 7px; font-size: var(--fr-text-xs, 11px); }
   .document-taskbar :is(.ghost-button, .translate-document-button, .download-button) { padding-inline: 8px; font-size: var(--fr-text-xs, 11px); }
+  .document-taskbar .split-action-button .split-action-caret { width: 24px; min-width: 24px; padding-inline: 0; }
   .toolbar-primary-actions { gap: 5px; }
   .format-bar-hint { margin-left: 0; }
 }
+
+.pdf-scan-profile-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.pdf-scope-control { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.pdf-scope-label, .download-pdf-extra-label { font-size: 12px; font-weight: 600; color: var(--doc-muted); }
+.pdf-scope-range-input, .download-pdf-range-field input {
+  width: 100%; min-height: 32px; padding: 4px 10px; border-radius: 8px;
+  border: 1px solid var(--doc-border); background: var(--doc-surface); color: var(--doc-text);
+  font-size: 13px;
+}
+.download-pdf-extra { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--doc-border); }
+.download-pdf-range-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--doc-muted); }
+.download-pdf-annotations-field { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--doc-text); cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

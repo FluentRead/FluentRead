@@ -5,6 +5,7 @@
  * 模块边界：只读 ParsedDocument 的纯算法，不拼接或重译段落、不猜断词、不修改人工校订，不操作 DOM、存储、网络或导出；界面按返回定位提供可选上下文查看。
  */
 import type {ParsedDocument, PdfDocumentBlock, PdfDocumentPage} from './document';
+import {pdfContentDimensions} from './pdfCoordinates';
 
 export interface PdfContinuationPoint {pageNumber: number; segmentIndex: number}
 export interface PdfContinuation {
@@ -33,8 +34,10 @@ function bodyFont(blocks: readonly BodyBlock[]): number {
     let remaining = sized.reduce((sum, entry) => sum + entry.source.length, 0) / 2;
     return sized.find(entry => (remaining -= entry.source.length) <= 0)!.block.fontSize;
 }
-const pageHeight = (page: PdfDocumentPage) => page.rotation === 90 || page.rotation === 270 ? page.width : page.height;
+const pageHeight = (page: PdfDocumentPage) => pdfContentDimensions(page).height;
 const normalSize = (entry: BodyBlock, font: number) => entry.block.fontSize >= font * .9 && entry.block.fontSize <= font * 1.12;
+const CJK_CONTINUATION_END = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，、；：]$/u;
+const CJK_CONTINUATION_START = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 /** 返回查看提示；连字符和段落边界始终属于各自原片段，不在此处进行任何合并。 */
 export function findPdfContinuations(document: ParsedDocument): PdfContinuation[] {
@@ -54,7 +57,9 @@ export function findPdfContinuations(document: ParsedDocument): PdfContinuation[
         if (Math.abs(from.block.fontSize - to.block.fontSize) > Math.max(.6, from.block.fontSize * .08)
             || from.block.fontFamily !== to.block.fontFamily) continue;
         if (next.blocks.some((block, position) => block.kind === 'heading' && (block.readingOrder ?? position) < to.order)) continue;
-        if (/[.!?。！？][\p{Pe}"'”’]*$/u.test(from.source) || !/^\p{Ll}/u.test(to.source)
+        const isLatinContinuation = /^\p{Ll}/u.test(to.source);
+        const isCjkContinuation = CJK_CONTINUATION_END.test(from.source) && CJK_CONTINUATION_START.test(to.source);
+        if (/[.!?。！？][\p{Pe}"'”’]*$/u.test(from.source) || (!isLatinContinuation && !isCjkContinuation)
             || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u.test(from.source + to.source)) continue;
         result.push({id: `pdf-continuation-${previous.pageNumber}-${from.block.segmentIndex}-${next.pageNumber}-${to.block.segmentIndex}`,
             kind: /[-‐‑\u00AD]$/u.test(from.source) ? 'word-break' : 'paragraph',

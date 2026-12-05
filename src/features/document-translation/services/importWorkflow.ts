@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/services/importWorkflow.ts
  * 文件职责：拥有文档文件、在线 PDF 与本地历史重新打开的导入生命周期。
- * 主要内容：在同一取消代次中校验格式和大小、读取格式、恢复 OCR 与人工校订历史以及当前任务的重译缓存策略；历史重开采用字宽级 bytesEqual 校验原文件字节并直接复用当前版本快照，历史不可读取时标记任务以阻止旧记录被自动覆盖；取消后丢弃迟到读取，失败文件独立入队，不改写已有文档的译文或翻译错误。
+ * 主要内容：在同一取消代次中校验格式和大小、读取格式、按可选错误格式化端口转换结构化 PDF 解析失败文案、恢复 OCR 与人工校订历史以及当前任务的重译缓存策略；历史重开采用字宽级 bytesEqual 校验原文件字节并直接复用当前版本快照，历史不可读取时标记任务以阻止旧记录被自动覆盖；取消后丢弃迟到读取，失败文件独立入队，不改写已有文档的译文或翻译错误。
  * 旧 Markdown 和 Word 快照从原文件恢复格式标记，按原文回填仍能匹配的校订；表格文件恢复上次选择的列。
  * 模块边界：不持有任务队列、当前选择、进度或历史提交副本；读取、任务提交和展示均经显式端口，历史保存仍由页面的 historyCommitter 负责。
  */
@@ -29,6 +29,7 @@ export interface DocumentImportPorts {
     onHistoryUnavailable(): void;
     onFinished(): void;
     onHistoryMissing(): Promise<void>;
+    formatError?(error: unknown): string;
 }
 
 export function createDocumentImportWorkflow(ports: DocumentImportPorts) {
@@ -97,7 +98,7 @@ export function createDocumentImportWorkflow(ports: DocumentImportPorts) {
                 }
             } catch (error) {
                 if (!operation.current()) return;
-                task.error = error instanceof Error ? error.message : String(error);
+                task.error = ports.formatError ? ports.formatError(error) : (error instanceof Error ? error.message : String(error));
             } finally {
                 // 未交给任务模型的解析结果没有新的所有者，迟到 PDF 资源必须在此释放。
                 if (parsed && !operation.current()) ports.releaseDocument(parsed);

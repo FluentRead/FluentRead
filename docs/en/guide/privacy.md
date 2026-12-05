@@ -6,29 +6,29 @@ This policy explains how the FluentRead browser extension handles translation co
 
 FluentRead does not run its own translation server or configuration sync server. The features you enable and providers you choose determine what leaves the browser.
 
-<GuideVisual kind="privacy" en />
+<LiveDemo kind="privacy-live" en />
 
-## Optional translation privacy
+## Translation privacy
 
-[Translation privacy](/en/config/privacy-protection) can locally mask detected sensitive values before text translation and restore them afterwards, or block matching requests. Custom phrases use local credential storage, and protected requests skip persistent translation caching. Detection is limited and does not replace the separate data-handling rules for features such as the reading assistant or cloud OCR.
+Under **Settings → System and data → Advanced & Privacy →** [Translation privacy](/en/config/privacy-protection), you can locally redact detected sensitive values before translation and restore them afterwards, or block matching requests completely.
 
-<DocDiagram kind="privacy-shield" en />
+Custom secret phrases stay in local credential storage, and protected requests bypass persistent translation caching. Pattern detection has scope limits and does not replace the separate data-handling rules for features such as the reading assistant or cloud OCR.
 
-## What gets sent?
+## What gets sent
 
 | Feature | Content and destination |
 | --- | --- |
-| Page, hover, selection, and input translation | Text and language details to the selected provider |
-| Free translation | Text to enabled candidates selected by success rate, response time, and recent errors; failure may send the same text to another candidate |
-| Extra AI context | Page title, description, article excerpts, chapter definitions, and completed translations to the AI provider; off by default, with references kept only in current-session memory |
-| Reading card and explanations | Submitted expressions, permitted source context, necessary conversation, and enabled memories used for the response, to the selected AI provider |
-| Glossaries | Only matched terms and preferred translations attached to supported AI requests, not the full glossary |
-| Images and local OCR area capture | Images recognized locally; recognized text to the translation provider |
-| Area capture with model recognition | When enabled and supported, the cropped selection goes to the area provider for recognition, followed by text translation; the full screen is not uploaded |
-| Documents | Files parsed in the browser; text to translate sent to the chosen provider |
-| Hypothesis collaboration | After you enable Hypothesis in the FluentRead PDF reader, the official service receives the PDF fingerprint, document title, selected text and annotations. An eligible public PDF URL can identify a PDF without a fingerprint. The official sidebar handles login and account data. PDF files are not uploaded. Local paths, recognized local hosts and PDF URLs with query parameters are withheld |
-| Video subtitles | Caption text to the subtitle translation provider; X local AI audio recognition runs on the device |
-| Dictionary and read-aloud | Requested words or text to the corresponding dictionary or voice provider |
+| Page, hover, selection, and input translation | Text and language details sent to your selected provider |
+| Free translation combo | Text sent to enabled candidates chosen by success rate, latency, and recent errors; retries on failure may send the same text to another candidate |
+| AI Context | Page title, description, article excerpts, section definitions, and completed translations sent to the AI provider; off by default, with references kept only in current-session memory |
+| Reading card and explanations | Submitted expressions, permitted source context, necessary conversation, and enabled memories used for the reply, sent to your chosen AI provider |
+| Glossaries | Only matched terms and preferred translations attached to supported AI requests—never your entire glossary |
+| Images and local OCR area capture | Images recognized locally; recognized text sent to the translation provider |
+| Area capture with model recognition | When enabled and supported, the cropped region goes to the area provider for recognition, then text translation; full screens are never uploaded |
+| Documents | Files parsed in the browser; text segments sent to your chosen provider |
+| Hypothesis collaboration | After enabling Hypothesis in the PDF reader, the official service receives the PDF fingerprint, document title, selected text, and annotations (or an eligible public PDF URL when no fingerprint exists). The official sidebar handles accounts; PDFs are not uploaded, and local paths, local hosts, and URLs with query parameters are withheld |
+| Video subtitles | Caption text sent to the subtitle provider; X local AI audio recognition runs on your device |
+| Dictionary and read-aloud | Queried words or spoken text sent to the corresponding dictionary or voice provider |
 | Google Drive backup | Deliberate operations read or write your hidden application data within the confirmed scope, as explained below |
 | Microsoft OneDrive backup | Deliberate operations read or write your visible `Apps/FluentRead` app folder within the confirmed scope, as explained below |
 | Dropbox backup | Deliberate operations read or write your Scoped App Folder within the confirmed scope, as explained below |
@@ -36,26 +36,26 @@ FluentRead does not run its own translation server or configuration sync server.
 | Browser Native Sync | Deliberate sync or opt-in scheduled auto-sync reads or writes compressed encrypted chunks in `browser.storage.sync`, as explained below |
 | WebDAV backup | Deliberate sync or opt-in scheduled auto-sync sends connection credentials and backup requests to your chosen server, without a developer server, as explained below |
 
-Input translation is off by default and processes only deliberately submitted ordinary input, not password fields. Sites configured for automatic translation can start requests automatically. Choosing local translation does not make dictionaries, read-aloud, or resource downloads offline.
+Input translation is off by default and processes only deliberately triggered ordinary inputs, never password fields. Sites set to auto-translate may send requests automatically. Choosing a local translation model changes only translation requests—online dictionaries, read-aloud, and static asset downloads may still access the network.
 
-OCR language packs and local models need an initial download. Looking up words missing from the included English dictionary may download and cache a fixed full dictionary of about 3.9 MB from JSDMirror, GitHub Raw, or jsDelivr. That static request does not include the queried word. An online dictionary may still receive it.
+OCR language packs and local models require an initial download. Looking up words absent from the bundled English dictionary may download and cache a fixed ~3.9 MB full dictionary from JSDMirror, GitHub Raw, or jsDelivr. That static request never contains your queried word, though an online dictionary may still receive it.
 
-The first translated PDF export downloads a fixed font of about 5 MB from JSDMirror, an onmicrosoft mirror, jsDelivr, or GitHub Raw, verifies it, and caches it. Failed sources fall back to another source. This retrieves only font data, without sending documents, translations, API keys, or other service credentials.
+The first translated PDF export downloads a fixed ~5 MB font from JSDMirror, an onmicrosoft mirror, jsDelivr, or GitHub Raw, verifies it, and caches it (falling back across mirrors if needed). That request fetches font data only and sends no documents, translations, API keys, or credentials.
 
-## What stays in the browser?
+## What stays local
 
 | Local data | Storage and removal |
 | --- | --- |
-| Settings, website rules, glossaries, collections, and review records | This browser’s extension storage; manage them in their respective pages |
-| Free-provider health, errors, and performance | Local records for routing, cooldowns, and recovery |
-| API keys and service credentials | Local by default for the chosen service; people with access to the browser profile or backups may still read them |
-| Reading-card conversations | Regular-window history retained for 30 days and available to view or delete; private windows neither read nor save it and do not provide persistent learning collections |
-| Translation cache | Defaults to at most 5 MiB or 2,000 entries, for up to 24 hours; adjustable and clearable |
-| English dictionary and PDF font | Verified files in browser CacheStorage for reuse, including offline use; excluded from configuration cloud backup. Clearing browser data or uninstalling may remove them and require a new download |
-| X recognition transcripts | Text and timing for at most 32 videos and seven days, without recognition audio; clear in video settings |
-| Recent documents | Local IndexedDB stores original files, parsed content, translations, edits, progress, and the translation-settings fingerprint; at most 20 documents and 80 MiB of original files, evicting the least recently updated when full, without time-based expiry |
+| Settings, site rules, glossaries, collections, and review records | Stored in this browser's extension storage; manage each on its own page |
+| Free-provider health, errors, and performance | Local records used for routing, cooldowns, and recovery |
+| API keys and service credentials | Stored locally by default for chosen services; anyone with access to your browser profile or backups may still read them |
+| Reading-card conversations | Regular windows retain history for 30 days (view or delete anytime); private windows neither read nor save history and do not store persistent collections |
+| Translation cache | Defaults to at most 5 MiB or 2,000 entries for up to 24 hours; adjustable and clearable |
+| English dictionary and PDF font | Verified files cached in browser CacheStorage for reuse, excluded from cloud backups; clearing browser data or uninstalling may require re-downloading |
+| X recognition transcripts | Text and timing for up to 32 videos and 7 days, with no saved audio; clearable in video settings |
+| Recent documents | Local IndexedDB holds original files, parsed content, translations, edits, progress, and settings fingerprint; up to 20 documents and 80 MiB of originals, evicting least-recently-updated items with no time expiry |
 
-Delete individual or all recent documents on the document home page. They are excluded from configuration cloud backups. Download files you need to keep. Uninstalling or clearing browser data may remove local records. Clearing translation cache keeps learning collections.
+Delete individual or all recent documents from the document home page; they never enter cloud backups. Download files you want to keep. Uninstalling or clearing browser data may remove local records. Clearing translation cache preserves learning collections.
 
 ## Cloud backup scope, key encryption & protection boundaries
 
@@ -75,9 +75,9 @@ All 6 cloud sync options (Google Drive, OneDrive, Dropbox, GitHub Gist, Browser 
 
 Supported on desktop Google Chrome (native authorization) and compatible desktop Chromium browsers (such as Dia, Brave, Vivaldi, Arc, Opera, and Edge, using standard web OAuth and sharing the same `appDataFolder` backup). It backs up and restores settings across your own devices on demand without requiring a persistent connection.
 
-### When is data accessed, and what is accessed?
+### Data accessed
 
-Starting Google Drive sync requests authorization and reads the backup for a preview. Uploading or applying settings requires confirmation of the direction and changes. Opening settings does not access Drive. Google authorization and sensitive-settings consent are separate steps.
+Starting Google Drive sync requests authorization and reads the backup to build a preview. Uploading or applying settings requires confirming the direction and diff. Opening settings never contacts Drive, and Google authorization is separate from sensitive-settings consent.
 
 | Data | Purpose |
 | --- | --- |
@@ -86,11 +86,11 @@ Starting Google Drive sync requests authorization and reads the backup for a pre
 | File ID, name, version, modification time, and version-check details | Locate the backup and detect changes before overwriting newer settings |
 | Temporary Google access token from browser identity or web OAuth | Authenticate the current Google API requests; no refresh token is requested; never uploaded as configuration or supplied to translation services |
 
-Only `drive.appdata` is requested for FluentRead’s hidden application data, without access to regular Drive files, Gmail, or contacts. See [Google’s documentation](https://developers.google.com/workspace/drive/api/guides/appdata).
+FluentRead requests only `drive.appdata` for its hidden application folder, with zero access to regular Drive files, Gmail, or contacts. See [Google's documentation](https://developers.google.com/workspace/drive/api/guides/appdata).
 
-### Storage and protection
+### Storage & retention
 
-`fluentread-config.encrypted.json` is sent over HTTPS directly to your Drive hidden application data. It does not appear as a regular My Drive file or pass through a developer configuration server. Encryption modes and zero-knowledge passphrase details are described above.
+`fluentread-config.encrypted.json` is sent over HTTPS directly to your Drive hidden application data. It does not appear as a regular My Drive file or pass through a developer configuration server. Key encryption details are described above.
 
 | Location | Retention |
 | --- | --- |
@@ -98,23 +98,23 @@ Only `drive.appdata` is requested for FluentRead’s hidden application data, wi
 | Local extension storage | Account identifier, email when returned, successful sync time, and encrypted comparison copy until successful cloud deletion, relevant browser-data clearing, or uninstalling. Changing accounts rebuilds the comparison baseline; cancellation and failure keep the last successful record |
 | Temporary operation state | Account and file details, preview, derived key, and encrypted snapshot; previews last ten minutes. Completion, failure, cancellation, or leaving settings clears pending state, derived keys, and identity cache |
 
-Clearing the identity cache neither revokes Google account permission nor deletes the backup.
+Clearing the identity cache does not revoke Google account permission or delete your backup.
 
-### Stop access and delete data
+### Stop & delete
 
-Stop initiating sync to stop new operations. To revoke permission, remove FluentRead from [Google third-party connections](https://myaccount.google.com/connections). Future sync needs authorization again.
+Stop running manual syncs to stop new requests. To revoke permission, remove FluentRead in [Google third-party connections](https://myaccount.google.com/connections); future syncs will request authorization again.
 
-**Change Google account** cancels the current preview, clears identity cache, and requests authorization again. **Cancel** ends only the current operation. Neither signs you out of Google in the browser, deletes a backup, or removes the last successful record.
+**Change Google account** cancels the current preview, clears identity cache, and requests authorization again; **Cancel** ends only the current operation. Neither signs you out of Google in the browser, deletes a backup, or clears your last sync record.
 
-Use **Cloud backup → Google Drive → Delete cloud backup**, check the actual account, and confirm. You can also delete hidden app data in Drive under **Settings → Manage apps → FluentRead → Options**. The extension deletes only the confirmed file version with a condition; account or file changes require another check, and cancellation keeps it. Deletion does not need decryption. Success clears local sync records and the comparison copy, keeping local settings and API keys.
+Use **Cloud backup → Google Drive → Delete cloud backup**, confirm the account, and delete—or delete hidden app data in Drive under **Settings → Manage apps → FluentRead → Options**. The extension deletes only the confirmed file version conditionally; account or file changes require re-checking, and cancel keeps the file. Deletion needs no decryption, clears local sync records and comparison data, and keeps local settings and API keys.
 
-Revoking access, uninstalling, or clearing local records does not remove the Drive backup. Manage copies on other devices separately. Later sync may upload a new backup.
+Revoking permission, uninstalling, or clearing local records does not delete the Drive backup. Manage copies on other devices separately; future syncs may recreate a backup.
 
 ### Use of Google data
 
-Account identifiers and backups are used only for account checks, configuration comparison, sync, and restoration. The sync operation does not send account identifiers or complete backups to third parties other than Google. FluentRead does not sell this data or use it for advertising, profiling, or unrelated content generation. Google Workspace API data is not used to develop, improve, or train non-personalized AI or machine-learning models. Developers do not inspect backups through the sync service. Reports are voluntary; remove credentials and private content first. Restored credentials authenticate your chosen providers, whose request scope is described in the first section.
+Account identifiers and backups are used strictly for account checks, configuration comparison, sync, and restoration. Sync never sends account identifiers or complete backups to third parties other than Google. FluentRead does not sell this data or use it for advertising, profiling, or unrelated content generation, and Google Workspace API data is never used to develop, improve, or train non-personalized AI or machine-learning models. Developers cannot inspect backups through sync. Bug reports are voluntary—remove credentials and private content first. Restored credentials authenticate your chosen providers as covered under "What gets sent".
 
-Use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including applicable Limited Use requirements. Google APIs support backup and restoration, not non-consensual intimate imagery. Google’s processing also follows [Google’s Privacy Policy](https://policies.google.com/privacy).
+Use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. Google APIs are used solely for backup and restoration, never for non-consensual intimate imagery. Google's own handling follows [Google's Privacy Policy](https://policies.google.com/privacy).
 
 ## Microsoft OneDrive configuration sync {#onedrive-configuration-sync}
 
@@ -160,20 +160,29 @@ Only testing or saving a connection, starting a manual backup operation, or runn
 
 Uninstalling or revoking an app password does not delete cloud files. Manage trash, retained versions, and copies on other devices separately. Later sync can recreate a backup. Cloud backup data across all providers is used only for requested backup, restoration, and comparison—never for sale, advertising, profiling, or model training. Restored credentials continue to authenticate selected services. See the [WebDAV guide](/en/guide/webdav).
 
-## Control and remove other data
+## Manage other data
 
-Disable automatic translation, extra AI context, learning memories, or collection controls you do not need. Restricting reading-card context to the current selection reduces submitted context. Manage collections, reading history, and memories in their respective pages; clearing translation cache keeps them.
+Turn off automatic translation, AI Context, learning memories, or collection controls you do not need. Setting reading-card context to the current selection reduces submitted context. Manage collections, history, and memories on their respective pages; clearing translation cache keeps them intact.
 
-Local full backups are unencrypted and can contain keys, source text, and source information. Check scope before export and contents before sharing. Third-party translation services apply their own retention and use policies to submitted requests.
+Local full backups are unencrypted and can contain keys, source text, and metadata. Check scope before exporting and review contents before sharing. Third-party translation services govern requests under their own policies.
 
-## Website and external links
+## Website & links
 
-GitHub Pages hosts the website without registration. Chinese and English have separate URLs and switch only when you choose; the homepage does not redirect languages automatically. Preferences such as appearance stay in the browser and can be removed by clearing this site’s data. The website does not read extension backups or credentials.
+GitHub Pages hosts this website. Chinese and English live at separate URLs and switch only when you choose—the homepage never auto-redirects by language. Site preferences such as theme stay in your browser and clear with site data; the website never reads extension backups or credentials.
 
 Hosting access requests follow [GitHub’s Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Extension stores, Google, Microsoft, Dropbox, and translation-provider websites apply their own policies.
 
-## Policy updates and contact
+## Updates & contact
 
-The policy changes with features and data handling; its date appears above. Changes to Google data purposes or access scope will be disclosed and consent requested before the new access or use.
+This policy updates alongside features and data flows; check the date at the top. If Google data purposes or access scopes change, we will update this notice and request consent before any new use.
 
-For privacy questions or deletion help, contact maintainers through [GitHub Issues](https://github.com/FluentRead/FluentRead/issues) or [email](mailto:a1914493943@gmail.com). Remove credentials, account information, and private text from public reports.
+For privacy or deletion inquiries, contact maintainers via [GitHub Issues](https://github.com/FluentRead/FluentRead/issues) or [email](mailto:a1914493943@gmail.com). Remove credentials, account details, and private text before posting publicly.
+
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/config/privacy-protection">Translation privacy →</a>
+    <a href="/en/config/backup-sync">Backup & sync →</a>
+    <a href="/en/config/translation-engines#local-model-translation">On-device local models →</a>
+  </div>
+</div>

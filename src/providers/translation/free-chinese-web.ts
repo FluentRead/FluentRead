@@ -388,23 +388,31 @@ async function fetchJson(provider: FreeChineseWebProvider, query: string, from: 
     }
 }
 
-export async function translateFreeChineseWebText(provider: FreeChineseWebProvider, text: string, source: string, target: string, signal?: AbortSignal): Promise<string> {
+export async function translateFreeChineseWebText(
+    provider: FreeChineseWebProvider,
+    text: string,
+    source: string,
+    target: string,
+    signal?: AbortSignal,
+    options?: {splitLines?: boolean},
+): Promise<string> {
     if (signal?.aborted) throw abortErrorFromSignal(signal);
     if (typeof text !== 'string') throw failure('免费网页翻译仅支持文本输入', 'request', 400);
     if (!text.trim()) return text;
     const slots = getTranslationGlossarySourceSlots(text);
     const sourceTexts = slots ? slots.texts : [text];
+    const chunkOptions = options?.splitLines === false ? {splitLines: false} : undefined;
     let translatePlain: (plain: string) => Promise<string>;
     if (provider === 'icibaFree') {
         const {from, to} = resolveIcibaDirection(source, target);
-        translatePlain = plain => translateFreeTextChunks(plain, MULTILANG_MAX_CHUNK_CODEPOINTS, chunk => fetchJson('icibaFree', chunk, from, to, signal), signal);
+        translatePlain = plain => translateFreeTextChunks(plain, MULTILANG_MAX_CHUNK_CODEPOINTS, chunk => fetchJson('icibaFree', chunk, from, to, signal), signal, true, chunkOptions);
     } else {
         const route = resolveYoudaoRoute(source, target, sourceTexts);
         if (route.protocol === 'jsonapi') {
-            translatePlain = plain => translateFreeTextChunks(plain, YOUDAO_MAX_CHUNK_CODEPOINTS, chunk => fetchJson('youdaoFree', chunk, route.from, route.to, signal), signal);
+            translatePlain = plain => translateFreeTextChunks(plain, YOUDAO_MAX_CHUNK_CODEPOINTS, chunk => fetchJson('youdaoFree', chunk, route.from, route.to, signal), signal, true, chunkOptions);
         } else {
             const key = await fetchYoudaoWebKey(signal);
-            translatePlain = plain => translateFreeTextChunks(plain, MULTILANG_MAX_CHUNK_CODEPOINTS, chunk => fetchYoudaoWebTranslate(chunk, route.from, route.to, key, signal), signal);
+            translatePlain = plain => translateFreeTextChunks(plain, MULTILANG_MAX_CHUNK_CODEPOINTS, chunk => fetchYoudaoWebTranslate(chunk, route.from, route.to, key, signal), signal, true, chunkOptions);
         }
     }
     if (!slots) return translatePlain(text);

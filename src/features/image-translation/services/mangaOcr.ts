@@ -15,7 +15,9 @@
  * 模块边界：不访问宿主 DOM、不翻译文本、不处理译图；统一承担漫画、普通图片、圈选区域及扫描文档的本地 PaddleOCR ONNX 识别。
  */
 import {localWasmThreads, paceLocalInference} from '@/src/shared/onnx/resources';
+import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 import {assertLocalOcrLanguageSupported} from '../ocrLanguages';
+import type {DocumentOcrLayout} from './documentOcrPostProcess';
 import {mangaInferenceClient, mangaExtensionUrl, type MangaInferenceProgress} from './mangaInferenceClient';
 import {probeWebGpu} from '@/src/shared/onnx/webgpu';
 import {protectMangaSession} from './mangaSessionFallback';
@@ -213,7 +215,7 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
         return result;
     }
     return {
-        recognize(image: string, language: string, width: number, height: number, signal?: AbortSignal, progress?: Progress, decodedImage?: HTMLImageElement, profile: 'manga' | 'image' = 'manga', options?: {skipImageEvidence?: boolean}): Promise<MangaRegion[]> {
+        recognize(image: string, language: string, width: number, height: number, signal?: AbortSignal, progress?: Progress, decodedImage?: HTMLImageElement, profile: 'manga' | 'image' | 'document' = 'manga', options?: {skipImageEvidence?: boolean; documentLayout?: DocumentOcrLayout}): Promise<MangaRegion[]> {
             const result = withMangaModelAdmission(() => queue(async () => {
                 assertMangaOcrActive(signal); assertLocalOcrLanguageSupported(language); clearIdle();
                 try {
@@ -223,11 +225,12 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
                             service = await create(signal, progress);
                         }
                         assertMangaOcrActive(signal); progress?.('recognizing');
+                        const workerProfile: 'manga' | 'image' = profile === 'manga' ? 'manga' : 'image';
                         const includeImageEvidence=profile==='image'&&options?.skipImageEvidence!==true;
-                        const response = await service.recognize(image, {flatten: true, noCache: true, strategy: 'per-box',signal, decodedImage, progress, profile,
+                        const response = await service.recognize(image, {flatten: true, noCache: true, strategy: 'per-box',signal, decodedImage, progress, profile: workerProfile,
                             ...(includeImageEvidence?{imageDetectionEvidence:true as const}:profile==='manga'?{mangaParagraphGapEvidence:true as const}:{})});
                         assertMangaOcrActive(signal);
-                        const regions=collectMangaRegions(response, language, width, height, profile,profile==='manga'?image:undefined);
+                        const regions=collectMangaRegions(response, language, width, height, profile, profile==='manga'?image:undefined, options?.documentLayout);
                         if(profile==='manga')bindMangaBubblePlacements(regions,image,width,height);
                         if(includeImageEvidence&&response.imageDetectionFrames)bindImageDetectionEvidence(regions,image,width,height,response.imageDetectionFrames);
                         if(includeImageEvidence)bindImageParagraphGapEvidence(regions,image,width,height);
@@ -241,7 +244,8 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
                     });
                 } finally {
                     // 不把输入图或结果缓存在库内；跨页结果缓存仍由 content 的像素预算管理。
-                    idle = setTimeout(() => { void queue(release).catch(() => undefined); }, 180_000);
+                    const idleMs = localModelIdleMs((globalThis.navigator as {deviceMemory?: number} | undefined)?.deviceMemory ?? 8);
+                    idle = setTimeout(() => { void queue(release).catch(() => undefined); }, idleMs);
                 }
             }));
             if (!signal) return result;

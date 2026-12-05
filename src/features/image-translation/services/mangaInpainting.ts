@@ -8,6 +8,7 @@
  * 模块边界：不读取网页 DOM、不上传图像、不翻译文字；均匀气泡无需加载模型，最后的译文排版由 mangaRendering 处理，模型生成内容始终局限于检测文字蒙版。
  */
 import {localWasmThreads, paceLocalInference} from '@/src/shared/onnx/resources';
+import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 import {mangaInferenceClient, mangaExtensionUrl, type MangaPatch} from './mangaInferenceClient';
 import {probeWebGpu} from '@/src/shared/onnx/webgpu';
 import {protectMangaSession} from './mangaSessionFallback';
@@ -482,7 +483,7 @@ export function createMangaInpaintingRuntime(create: (signal?: AbortSignal,progr
                         await Promise.resolve().then(()=>current?.release()).catch(()=>undefined);
                         throw error;
                     });
-                } finally {stopListening?.();idle=setTimeout(()=>{void queue(release).catch(()=>undefined);},180000);}
+                } finally {stopListening?.();const idleMs=localModelIdleMs((globalThis.navigator as {deviceMemory?: number} | undefined)?.deviceMemory ?? 8);idle=setTimeout(()=>{void queue(release).catch(()=>undefined);},idleMs);}
                 });
             });
         },

@@ -606,6 +606,9 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
         vi.doMock('@/src/platform/storage/freeTranslationHealthStorage', () => ({
             freeTranslationHealthStorage: {load: async () => null, save: async () => undefined},
         }));
+        vi.doMock('@/src/platform/storage/freeTranslationStrategyStorage', () => ({
+            freeTranslationStrategyStorage: {load: async () => null, save: async () => undefined},
+        }));
         vi.doMock('@/src/providers/translation/microsoft', () => ({translateMicrosoftTexts: microsoftMock}));
         vi.doMock('@/src/providers/translation/google', () => ({translateGoogleText: googleMock, translateGoogleOwnerTexts: googleOwnerMock}));
         vi.doMock('@/src/providers/translation/free-official-web', () => ({translateOfficialFreeWebProvider: officialMock}));
@@ -619,6 +622,7 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
 
     afterEach(() => {
         vi.doUnmock('@/src/platform/storage/freeTranslationHealthStorage');
+        vi.doUnmock('@/src/platform/storage/freeTranslationStrategyStorage');
         vi.doUnmock('@/src/providers/translation/microsoft');
         vi.doUnmock('@/src/providers/translation/google');
         vi.doUnmock('@/src/providers/translation/free-official-web');
@@ -655,13 +659,16 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
         expect(googleOwnerMock).toHaveBeenCalledOnce();
     });
 
-    it('单条线路（或关闭原生合批的线路）逐条完成整图且在取消时立即中止，纯空白图片批次本地返回', async () => {
+    it('单文本免费线路优先按换行组装多句合批，取消时立即中止，纯空白图片批次本地返回', async () => {
         mockConfig.freeTranslationMode = 'sequential';
         mockConfig.freeTranslationOrder = ['alibabaFree', 'microsoft'];
-        officialMock.mockImplementation(async (_id: string, req: {origin: string}) => `阿里:${req.origin}`);
+        officialMock.mockImplementation(async (_id: string, req: {origin: string}, options?: {splitLines?: boolean}) => {
+            expect(options).toEqual({splitLines: false});
+            return req.origin.split('\n').map(line => `阿里:${line}`).join('\n');
+        });
         const labels = ['Plate Settings', 'Plate type', 'Print sequence'];
         await expect(freeTranslation(createImageFreeRequest(labels))).resolves.toEqual(labels.map(label => `阿里:${label}`));
-        expect(officialMock).toHaveBeenCalledTimes(3);
+        expect(officialMock).toHaveBeenCalledOnce();
         expect(microsoftMock).not.toHaveBeenCalled();
 
         // 纯空白图片批次直接返回不发请求
@@ -669,14 +676,16 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
         await expect(freeTranslation(createImageFreeRequest([' ', '\t']))).resolves.toEqual([' ', '\t']);
         expect(officialMock).not.toHaveBeenCalled();
 
-        // 单条循环中途取消
-        const singleAbort = new AbortController();
-        officialMock.mockImplementationOnce(async (_id: string, req: {origin: string}) => {
-            singleAbort.abort(new Error('stop single'));
-            return `阿里:${req.origin}`;
+        // 打包多块中途取消：首块探测后取消，不再发起后续块
+        const packedAbort = new AbortController();
+        officialMock.mockReset().mockImplementationOnce(async (_id: string, req: {origin: string}) => {
+            packedAbort.abort(new Error('stop packed'));
+            return req.origin.split('\n').map(line => `阿里:${line}`).join('\n');
         });
-        await expect(freeTranslation(createImageFreeRequest(['First label', 'Second label'], {abortSignal: singleAbort.signal})))
+        const tenPackedLabels = Array.from({length: 10}, (_, index) => `Packed label ${index + 1}`);
+        await expect(freeTranslation(createImageFreeRequest(tenPackedLabels, {abortSignal: packedAbort.signal})))
             .rejects.toThrow();
+        expect(officialMock).toHaveBeenCalledOnce();
 
         // 原生分块中途取消
         mockConfig.freeTranslationOrder = ['microsoft'];
@@ -688,6 +697,388 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
         const tenLabels = Array.from({length: 10}, (_, index) => `Label ${index + 1}`);
         await expect(freeTranslation(createImageFreeRequest(tenLabels, {abortSignal: nativeAbort.signal})))
             .rejects.toThrow();
+    });
+
+    it('单文本免费线路返回错行合并时优先换线并本地记住降级策略，单线路跳过无效探测并在 TTL 到期后自动重置恢复', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-05T00:00:00Z'));
+        mockConfig.freeTranslationMode = 'sequential';
+        mockConfig.freeTranslationOrder = ['alibabaFree', 'google'];
+        // 多线路池：首路把 3 行合并成 1 行 -> 首块失败后立即换线并本地记住 disabled
+        officialMock.mockResolvedValueOnce('合并成单行的错位译文');
+        googleOwnerMock.mockImplementation(async (texts: string[]) => texts.map(text => `谷歌:${text}`));
+        const labels = ['Plate Settings', 'Plate type', 'Print sequence'];
+        await expect(freeTranslation(createImageFreeRequest(labels))).resolves.toEqual(labels.map(label => `谷歌:${label}`));
+        expect(officialMock).toHaveBeenCalledOnce();
+        expect(googleOwnerMock).toHaveBeenCalledOnce();
+
+        // 单线路池：因前一次已记住 disabled，本次直接跳过打包探测走逐段（3 次调用，不浪费打包请求）
+        vi.advanceTimersByTime(500);
+        mockConfig.freeTranslationOrder = ['alibabaFree'];
+        officialMock.mockReset().mockImplementation(async (_id: string, req: {origin: string}, options?: {splitLines?: boolean}) => {
+            if (options?.splitLines === false) return req.origin.split('\n').map(line => `阿里合批:${line}`).join('\n');
+            return `阿里单段:${req.origin}`;
+        });
+        await expect(freeTranslation(createImageFreeRequest(labels))).resolves.toEqual(labels.map(label => `阿里单段:${label}`));
+        expect(officialMock).toHaveBeenCalledTimes(3);
+
+        // 超过 6 小时重置窗口后自动单探测恢复为合批模式，仅需 1 次请求
+        vi.advanceTimersByTime(6 * 3_600_000 + 1);
+        officialMock.mockClear();
+        await expect(freeTranslation(createImageFreeRequest(labels))).resolves.toEqual(labels.map(label => `阿里合批:${label}`));
+        expect(officialMock).toHaveBeenCalledOnce();
+    });
+
+    it('首层单线路中途失败时保留已完成分块，二层按小组跨池仅补齐缺失槽位，且超时后记住缩块策略', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-05T01:00:00Z'));
+        mockConfig.freeTranslationMode = 'sequential';
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
+        mockConfig.freeTranslationTimeoutMs = 2_000;
+        const labels = Array.from({length: 12}, (_, index) => `Dialog row ${index + 1}`);
+        // 首层：microsoft 完成块 0（0..7），块 1（8..11）返回 503；alibabaFree 在 8 句大块上挂起触发尝试超时
+        let msCalls = 0;
+        microsoftMock.mockImplementation(async (texts: string[]) => {
+            msCalls += 1;
+            if (msCalls === 1) return texts.map(text => `微软:${text}`);
+            throw Object.assign(new Error('ms chunk 2 failed'), {statusCode: 503});
+        });
+        const aliBatchSizes: number[] = [];
+        officialMock.mockImplementation((_id: string, req: {origin: string; abortSignal?: AbortSignal}) => {
+            const lines = req.origin.split('\n');
+            aliBatchSizes.push(lines.length);
+            if (lines.length > 4) {
+                return new Promise((_resolve, reject) => {
+                    req.abortSignal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), {name: 'AbortError'})), {once: true});
+                });
+            }
+            return Promise.resolve(lines.map(line => `阿里兜底:${line}`).join('\n'));
+        });
+
+        const pending = freeTranslation(createImageFreeRequest(labels, {requestTimeoutMs: 40_000}));
+        // 推进 4s 触发 alibabaFree 首层超时（2000ms * 2 = 4000ms）进入二层兜底，再推进短冷却窗口 2.5s 让阿里小组补齐剩余 4 条
+        await vi.advanceTimersByTimeAsync(6_500);
+        const result = await pending;
+        expect(result.slice(0, 8)).toEqual(labels.slice(0, 8).map(label => `微软:${label}`));
+        expect(result.slice(8)).toEqual(labels.slice(8).map(label => `阿里兜底:${label}`));
+        // 确认二层只发送了缺失的 4 条，没有重译已完成的 0..7
+        expect(aliBatchSizes).toEqual([8, 4]);
+
+        // 下一张 8 行图片进入 alibabaFree 时，记住的 reduced 策略自动把块大小从 8 缩减为 4+4
+        mockConfig.freeTranslationOrder = ['alibabaFree'];
+        aliBatchSizes.length = 0;
+        vi.advanceTimersByTime(500);
+        const eightLabels = Array.from({length: 8}, (_, index) => `Compact item ${index + 1}`);
+        const secondPending = freeTranslation(createImageFreeRequest(eightLabels));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(secondPending).resolves.toEqual(eightLabels.map(label => `阿里兜底:${label}`));
+        expect(aliBatchSizes).toEqual([4, 4]);
+    });
+
+    it('覆盖各单文本家族合批分发、多行段混排、高间隔单并发、原生降级、策略快照重置及三层逐句兜底边界', async () => {
+        vi.resetModules();
+        const webMock = vi.fn(async (_id: string, text: string) => text.split('\n').map(line => `网:${line}`).join('\n'));
+        const cnMock = vi.fn(async (_id: string, text: string) => text.split('\n').map(line => `中:${line}`).join('\n'));
+        const pubMock = vi.fn(async (_id: string, text: {origin: string}) => text.origin.split('\n').map(line => `公:${line}`).join('\n'));
+        const extMock = vi.fn(async (_id: string, text: {origin: string}) => text.origin.split('\n').map(line => `扩:${line}`).join('\n'));
+        const biliMock = vi.fn(async (req: {origin: string}) => req.origin.split('\n').map(line => `B:${line}`).join('\n'));
+        const memMock = vi.fn(async (req: {origin: string}) => `记:${req.origin}`);
+        const msMock = vi.fn(async (texts: string[]) => texts.map(t => `微:${t}`));
+        const googleBatchMock = vi.fn(async (texts: string[]) => texts.map(t => `谷:${t}`));
+        const offMock = vi.fn(async (_id: string, req: {origin: string}) => req.origin.split('\n').map(line => `官:${line}`).join('\n'));
+        vi.doMock('@/src/platform/storage/freeTranslationHealthStorage', () => ({
+            freeTranslationHealthStorage: {load: async () => null, save: async () => undefined},
+        }));
+        vi.doMock('@/src/platform/storage/freeTranslationStrategyStorage', () => ({
+            freeTranslationStrategyStorage: {load: async () => null, save: async () => undefined},
+        }));
+        vi.doMock('@/src/providers/translation/microsoft', () => ({translateMicrosoftTexts: msMock}));
+        vi.doMock('@/src/providers/translation/google', () => ({translateGoogleText: vi.fn(), translateGoogleOwnerTexts: googleBatchMock}));
+        vi.doMock('@/src/providers/translation/free-web', () => ({translateFreeWebText: webMock}));
+        vi.doMock('@/src/providers/translation/free-chinese-web', () => ({translateFreeChineseWebText: cnMock}));
+        vi.doMock('@/src/providers/translation/free-official-web', () => ({translateOfficialFreeWebProvider: offMock}));
+        vi.doMock('@/src/providers/translation/free-public-web', () => ({translatePublicFreeWebProvider: pubMock}));
+        vi.doMock('@/src/providers/translation/free-extended-web', () => ({
+            isKnownUnsupportedIflyrecDirection: () => false,
+            isKnownUnsupportedLindatDirection: () => false,
+            isKnownUnsupportedMiraiDirection: () => false,
+            isKnownUnsupportedTartuNlpDirection: () => false,
+            translateExtendedFreeWebProvider: extMock,
+            translateIflyrecBatch: vi.fn(),
+            translateVivaldiBatch: vi.fn(),
+        }));
+        vi.doMock('@/src/providers/translation/bilibili-free', () => ({translateBilibiliFree: biliMock}));
+        vi.doMock('@/src/providers/translation/mymemory', () => ({default: memMock}));
+
+        try {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-12-05T02:00:00Z'));
+            const runWithClock = async <T>(promise: Promise<T>, stepMs = 15_000): Promise<T> => {
+                let settled = false;
+                let value!: T;
+                let failure: unknown;
+                let failed = false;
+                void promise.then(v => { settled = true; value = v; }, e => { settled = true; failed = true; failure = e; });
+                await vi.advanceTimersByTimeAsync(stepMs);
+                expect(settled).toBe(true);
+                if (failed) throw failure;
+                return value;
+            };
+            const mod = await import('@/src/providers/translation/free-translation');
+            const snap = await import('@/src/services/translation/requestSnapshot');
+            const makeReq = (origin: string[], order: string[], extra: Record<string, unknown> = {}) => {
+                const cfg = snap.createTranslationProviderConfigSnapshot(providerConfigFixture({
+                    service: 'freeTranslation',
+                    from: 'en',
+                    to: 'zh-Hans',
+                    freeTranslationTimeoutMs: 2_000,
+                    freeTranslationCooldownMs: 1_000,
+                    freeTranslationMode: 'sequential',
+                    freeTranslationOrder: order,
+                    nativeBatchTranslationEnabled: {},
+                    ...extra,
+                }));
+                return snap.attachTranslationProviderConfig(
+                    snap.markImageTextBatch({origin, sourceLanguage: 'en', targetLanguage: 'zh-Hans', ...extra}),
+                    cfg,
+                );
+            };
+
+            // 1. 各单文本家族合批分发 + 高间隔线路（laraFree）+ 多行段混排（!chunk.packed）+ myMemory 降权
+            for (const [id, prefix] of [
+                ['bilibiliFree', 'B'],
+                ['volcengineFree', '网'],
+                ['youdaoFree', '中'],
+                ['laraFree', '官'],
+                ['so360Free', '公'],
+                ['glosbeFree', '扩'],
+            ] as const) {
+                const res = await runWithClock(mod.default(makeReq(['Alpha', 'Beta', 'Multi\nLine'], [id])), 1_500);
+                expect(res).toEqual([`${prefix}:Alpha`, `${prefix}:Beta`, `${prefix}:Multi\n${prefix}:Line`]);
+            }
+            // myMemory 大图（>3 行）降权且直走单句
+            await expect(runWithClock(mod.default(makeReq(['One', 'Two', 'Three', 'Four'], ['myMemory'], {freeTranslationMode: 'balanced'})), 2_000))
+                .resolves.toEqual(['记:One', '记:Two', '记:Three', '记:Four']);
+
+            // 2. userscript 下策略快照/重置无副作用；扩展下可读可清空
+            vi.stubEnv('BROWSER', 'userscript');
+            expect(await mod.getFreeTranslationStrategySnapshot()).toEqual([]);
+            await mod.resetFreeTranslationStrategy();
+            vi.unstubAllEnvs();
+
+            // 3. 原生线路协议错位 + 原生线路超时触发 reduced 缩块（4+4）
+            msMock.mockResolvedValueOnce(['缺槽']);
+            await expect(runWithClock(mod.default(makeReq(['A1', 'A2'], ['microsoft', 'bilibiliFree'])), 2_000))
+                .resolves.toEqual(['B:A1', 'B:A2']);
+            expect((await mod.getFreeTranslationStrategySnapshot()).some(e => e.providerId === 'microsoft' && e.mode === 'disabled')).toBe(true);
+            await mod.resetFreeTranslationStrategy('microsoft');
+            expect(await mod.getFreeTranslationStrategySnapshot()).toEqual([]);
+
+            // 原生线路显式 504 超时 -> 记录 reduced -> 下次 8 条按 4+4 缩块
+            vi.advanceTimersByTime(1_000);
+            msMock.mockRejectedValueOnce(Object.assign(new Error('gateway timeout'), {statusCode: 504}));
+            await expect(runWithClock(mod.default(makeReq(['T1', 'T2'], ['microsoft', 'bilibiliFree'])), 2_000))
+                .resolves.toEqual(['B:T1', 'B:T2']);
+            expect((await mod.getFreeTranslationStrategySnapshot()).find(e => e.providerId === 'microsoft')?.mode).toBe('reduced');
+            const msSizes: number[] = [];
+            msMock.mockImplementation(async (texts: string[]) => {
+                msSizes.push(texts.length);
+                return texts.map(t => `微:${t}`);
+            });
+            vi.advanceTimersByTime(5_000);
+            await expect(runWithClock(mod.default(makeReq(Array.from({length: 8}, (_, i) => `R${i}`), ['microsoft'])), 2_000))
+                .resolves.toEqual(Array.from({length: 8}, (_, i) => `微:R${i}`));
+            expect(msSizes).toEqual([4, 4]);
+            await mod.resetFreeTranslationStrategy();
+
+            // 4. 二层小组失败触发三层逐句兜底（含单元素组 group.sources.length === 1 与多元素组部分保留）
+            vi.advanceTimersByTime(10_000);
+            await mod.resetFreeTranslationStrategy();
+            msMock.mockReset().mockImplementation(async (texts: string[]) => {
+                if (texts.length === 8) return texts.map(t => `微:${t}`); // 0..7 成功
+                throw Object.assign(new Error('ms fail tail'), {statusCode: 503});
+            });
+            // 9 条：ms 完成 0..7（salvaged 8 条），仅剩 1 条（index 8）-> 二层走 group.sources.length === 1
+            biliMock.mockReset().mockImplementationOnce(async () => { throw Object.assign(new Error('bili 503'), {statusCode: 503}); })
+                .mockImplementation(async (req: {origin: string}) => `B单:${req.origin}`);
+            const nine = Array.from({length: 9}, (_, i) => `N${i}`);
+            const resSingle = await runWithClock(mod.default(makeReq(nine, ['microsoft', 'bilibiliFree'], {requestTimeoutMs: 40_000})), 5_000);
+            expect(resSingle.slice(0, 8)).toEqual(nine.slice(0, 8).map(t => `微:${t}`));
+            expect(resSingle[8]).toBe('B单:N8');
+
+            // 5. 二层小组仍失败 -> 降级三层逐句（含小组内部分保留）
+            vi.advanceTimersByTime(10_000);
+            await mod.resetFreeTranslationStrategy();
+            msMock.mockReset().mockImplementation(async (texts: string[]) => {
+                if (texts.length === 8) return texts.map(t => `微:${t}`);
+                throw Object.assign(new Error('ms 503'), {statusCode: 503});
+            });
+            let offScalarCount = 0;
+            offMock.mockReset().mockImplementation(async (_id: string, req: {origin: string}, opts?: {splitLines?: boolean}) => {
+                if (opts?.splitLines === false) return '错行';
+                offScalarCount += 1;
+                if (offScalarCount === 1) return `官保:${req.origin}`;
+                return '   '; // 触发 InvalidFreeGroupResultError（空白单句）
+            });
+            biliMock.mockReset().mockImplementation(async (req: {origin: string}, opts?: {strictLines?: boolean}) => {
+                if (opts?.strictLines) return '单行错位';
+                if (req.origin === 'E8') return '   ';
+                return `B三层:${req.origin}`;
+            });
+            const eleven = Array.from({length: 11}, (_, i) => `E${i}`);
+            const resTier3 = await runWithClock(mod.default(makeReq(eleven, ['microsoft', 'alibabaFree', 'bilibiliFree'], {requestTimeoutMs: 40_000})), 10_000);
+            expect(resTier3.slice(0, 8)).toEqual(eleven.slice(0, 8).map(t => `微:${t}`));
+            expect(resTier3.slice(8)).toEqual(['官保:E8', 'B三层:E9', 'B三层:E10']);
+
+            // 6. 全池 503 且长冷却（>5s）时二层不等待并保留首层真实 503 错误；以及短冷却等待中被用户取消
+            vi.advanceTimersByTime(10_000);
+            await mod.resetFreeTranslationStrategy();
+            msMock.mockReset().mockRejectedValue(Object.assign(new Error('hard 503'), {statusCode: 503}));
+            await expect(runWithClock(mod.default(makeReq(['F1', 'F2'], ['microsoft'], {freeTranslationCooldownMs: 60_000})), 2_000))
+                .rejects.toThrow('HTTP 503');
+
+            vi.advanceTimersByTime(70_000);
+            const abortCtrl = new AbortController();
+            googleBatchMock.mockReset().mockRejectedValue(Object.assign(new Error('transient 503'), {statusCode: 503}));
+            const pAbortWait = mod.default(makeReq(['W1', 'W2'], ['google'], {
+                freeTranslationCooldownMs: 3_000,
+                requestTimeoutMs: 40_000,
+                abortSignal: abortCtrl.signal,
+            }));
+            const abortExpect = expect(pAbortWait).rejects.toThrow('cancel cooldown wait');
+            await vi.advanceTimersByTimeAsync(200);
+            abortCtrl.abort(new Error('cancel cooldown wait'));
+            await abortExpect;
+
+            // 7. 预算到期直接返回首层错误（Date.now() >= backupDeadline）
+            vi.advanceTimersByTime(3_600_000);
+            msMock.mockReset().mockImplementation((_texts: string[], _from?: string, _to?: string, signal?: AbortSignal) => new Promise((_, reject) => {
+                signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), {once: true});
+            }));
+            await expect(runWithClock(mod.default(makeReq(['B1', 'B2'], ['microsoft'], {requestTimeoutMs: 1_000})), 1_500))
+                .rejects.toThrow('超时');
+
+            // 8. 无打包块时（全部为多行段）不调用 recordSuccess
+            vi.advanceTimersByTime(10_000);
+            await mod.resetFreeTranslationStrategy();
+            offMock.mockReset().mockImplementation(async (_id: string, req: {origin: string}) => `官多:${req.origin}`);
+            await expect(runWithClock(mod.default(makeReq(['M1\nL2', 'M2\nL2'], ['alibabaFree'])), 2_000))
+                .resolves.toEqual(['官多:M1\nL2', '官多:M2\nL2']);
+
+            // 9. 补充剩余边界：非对象异常、原生块中途取消、首层跨路互补已全齐、短冷却超预算、非冷却错误传播、二层在途取消
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            // 9a. 原生线路抛出非对象字符串错误，切换到 google 完成
+            msMock.mockReset().mockRejectedValueOnce('raw non-object failure');
+            googleBatchMock.mockReset().mockImplementation(async (texts: string[]) => texts.map(t => `谷:${t}`));
+            await expect(runWithClock(mod.default(makeReq(['X1', 'X2'], ['microsoft', 'google'])), 2_000))
+                .resolves.toEqual(['谷:X1', '谷:X2']);
+
+            // 9b. 原生线路执行中途被调用方取消
+            vi.advanceTimersByTime(3_600_000);
+            const nativeAbort = new AbortController();
+            msMock.mockReset().mockImplementation((_texts: string[], _from?: string, _to?: string, signal?: AbortSignal) => new Promise((_, reject) => {
+                signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), {once: true});
+            }));
+            const pNativeAbort = mod.default(makeReq(['C1', 'C2'], ['microsoft'], {abortSignal: nativeAbort.signal}));
+            const nativeAbortExpect = expect(pNativeAbort).rejects.toThrow();
+            await vi.advanceTimersByTimeAsync(100);
+            nativeAbort.abort(new Error('cancel native'));
+            await nativeAbortExpect;
+
+            // 9c. 首层两条候选分别在并发分块中补齐不同区间，全部槽位已齐（missingOrdinals.length === 0）直接收口
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            msMock.mockReset().mockImplementation(async (texts: string[]) => {
+                if (texts[0] === 'P0') return texts.map(t => `微0:${t}`);
+                if (texts[0] === 'P16') return texts.map(t => `微2:${t}`);
+                await new Promise(resolve => setTimeout(resolve, 20));
+                throw Object.assign(new Error('ms chunk1 503'), {statusCode: 503});
+            });
+            googleBatchMock.mockReset().mockImplementation(async (texts: string[]) => {
+                if (texts[0] === 'P0' || texts[0] === 'P8') return texts.map(t => `谷:${t}`);
+                throw Object.assign(new Error('google chunk2 503'), {statusCode: 503});
+            });
+            const twentyFour = Array.from({length: 24}, (_, i) => `P${i}`);
+            const mergedTier1 = await runWithClock(mod.default(makeReq(twentyFour, ['microsoft', 'google'])), 5_000);
+            expect(mergedTier1.slice(0, 8)).toEqual(twentyFour.slice(0, 8).map(t => `谷:${t}`));
+            expect(mergedTier1.slice(8, 16)).toEqual(twentyFour.slice(8, 16).map(t => `谷:${t}`));
+            expect(mergedTier1.slice(16, 24)).toEqual(twentyFour.slice(16, 24).map(t => `微2:${t}`));
+
+            // 9d. 短冷却（3s）超过剩余兜底预算（<3.5s）时不等待，直接透传首层错误
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            cnMock.mockReset().mockRejectedValue(Object.assign(new Error('short 503'), {statusCode: 503}));
+            await expect(runWithClock(mod.default(makeReq(['D1', 'D2'], ['icibaFree'], {
+                freeTranslationCooldownMs: 3_000,
+                requestTimeoutMs: 2_500,
+            })), 4_000)).rejects.toThrow('HTTP 503');
+
+            // 9e. 非冷却错误（无 code）导致二/三层失败时，直接抛出 tier2Error
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            offMock.mockReset().mockResolvedValue('   ');
+            await expect(runWithClock(mod.default(makeReq(['K1', 'K2'], ['alibabaFree'], {requestTimeoutMs: 40_000})), 5_000))
+                .rejects.toThrow('未返回有效译文');
+
+            // 9f. 二层小组在途请求执行中被调用方取消（命中 !controller.signal.aborted 假分支）
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            const tier2Abort = new AbortController();
+            let offCalls = 0;
+            offMock.mockReset().mockImplementation(async (_id: string, req: {origin: string; abortSignal?: AbortSignal}) => {
+                offCalls += 1;
+                if (offCalls === 1) return '单行错位'; // 首层快速失败进入二层
+                return new Promise<string>((_, reject) => {
+                    req.abortSignal?.addEventListener('abort', () => reject(req.abortSignal?.reason ?? new Error('tier2 aborted')), {once: true});
+                });
+            });
+            const pTier2Abort = mod.default(makeReq(['Q1', 'Q2'], ['alibabaFree'], {
+                requestTimeoutMs: 40_000,
+                abortSignal: tier2Abort.signal,
+            }));
+            const tier2AbortExpect = expect(pTier2Abort).rejects.toThrow();
+            await vi.advanceTimersByTimeAsync(100);
+            tier2Abort.abort(new Error('abort tier2 inflight'));
+            await tier2AbortExpect;
+        } finally {
+            vi.unstubAllEnvs();
+            vi.useRealTimers();
+            vi.doUnmock('@/src/platform/storage/freeTranslationHealthStorage');
+            vi.doUnmock('@/src/platform/storage/freeTranslationStrategyStorage');
+            vi.doUnmock('@/src/providers/translation/microsoft');
+            vi.doUnmock('@/src/providers/translation/google');
+            vi.doUnmock('@/src/providers/translation/free-web');
+            vi.doUnmock('@/src/providers/translation/free-chinese-web');
+            vi.doUnmock('@/src/providers/translation/free-official-web');
+            vi.doUnmock('@/src/providers/translation/free-public-web');
+            vi.doUnmock('@/src/providers/translation/free-extended-web');
+            vi.doUnmock('@/src/providers/translation/bilibili-free');
+            vi.doUnmock('@/src/providers/translation/mymemory');
+        }
+    });
+
+    it('多块图片合批先探测首块再并发执行余块，大幅减少串行往返且保持原顺序', async () => {
+        mockConfig.freeTranslationMode = 'sequential';
+        mockConfig.freeTranslationOrder = ['alibabaFree'];
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const callSizes: number[] = [];
+        officialMock.mockImplementation(async (_id: string, req: {origin: string}) => {
+            const lines = req.origin.split('\n');
+            callSizes.push(lines.length);
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, 15));
+            inFlight -= 1;
+            return lines.map(line => `阿里:${line}`).join('\n');
+        });
+        // 24 行拆为 3 块（8 + 8 + 8）：块 0 先探测，随后块 1 与块 2 并发（concurrency = 2）
+        const labels = Array.from({length: 24}, (_, index) => `Region label ${index + 1}`);
+        const result = await freeTranslation(createImageFreeRequest(labels));
+        expect(result).toEqual(labels.map(label => `阿里:${label}`));
+        expect(callSizes).toEqual([8, 8, 8]);
+        expect(maxInFlight).toBe(2);
     });
 
     it('同图多行单线路超时上限封顶 10s（总预算一半），首路挂起后仍为第二路保留充足换线窗口', async () => {

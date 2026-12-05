@@ -62,9 +62,13 @@ export const ZOTERO7_WORKER_POLYFILL = [
 ].join('\n');
 
 export const REQUIRED_ZOTERO_FILES = [
-    'manifest.json', 'bootstrap.js', 'content/native.js', 'content/workspace.js',
-    'content/workspace.html', 'content/workspace.css',
-    'content/icons/48.png', 'content/icons/128.png',
+    'manifest.json', 'bootstrap.js',
+    'content/native.js', 'content/runner.js', 'content/workspace.js', 'content/preferences.js',
+    'content/runner.html', 'content/workspace.html', 'content/workspace.css',
+    'content/preferences.xhtml', 'content/preferences.html', 'content/preferences.css',
+    'content/icons/16.png', 'content/icons/32.png', 'content/icons/48.png', 'content/icons/64.png', 'content/icons/128.png',
+    'content/icons/fluentread-16.svg', 'content/icons/fluentread-20.svg',
+    'locale/zh-CN/fluentread.ftl', 'locale/en-US/fluentread.ftl',
     'content/pdfjs/pdf.worker.min.mjs',
     'content/pdfjs/cmaps/UniGB-UCS2-H.bcmap', 'content/pdfjs/standard_fonts/LiberationSans-Regular.ttf',
     ...PDFJS_DECODER_FILES.map(file => `content/pdfjs/wasm/${file}`),
@@ -128,16 +132,50 @@ async function copyDependencyLicenses(noticesDir) {
 
 async function assemble() {
     await mkdir(outputDir, {recursive: true});
-    for (const stale of ['licenses', 'content/pdfjs', 'content/icons']) {
+    for (const stale of ['licenses', 'content/pdfjs', 'content/icons', 'locale']) {
         await rm(join(outputDir, stale), {recursive: true, force: true});
     }
     const manifest = JSON.parse(await readFile(join(integrationDir, 'manifest.json'), 'utf8'));
     await writeFile(join(outputDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-    for (const file of ['bootstrap.js', 'workspace.html', 'workspace.css']) {
+    for (const file of ['bootstrap.js', 'runner.html', 'workspace.html', 'workspace.css', 'preferences.xhtml', 'preferences.html', 'preferences.css']) {
         await copyFile(join(integrationDir, file), join(outputDir, file === 'bootstrap.js' ? file : `content/${file}`));
     }
-    for (const icon of ['48.png', '128.png']) {
+    // 为 workspace.html、runner.html、preferences.html 与 preferences.xhtml 注入基于内容摘要的查询串，彻底杜绝 Zotero 同版本重装命中旧 CSS/JS/HTML 缓存。
+    const [wsCss, wsJs, runnerJs, prefCss, prefJs] = await Promise.all([
+        readFile(join(outputDir, 'content/workspace.css')),
+        readFile(join(outputDir, 'content/workspace.js')),
+        readFile(join(outputDir, 'content/runner.js')),
+        readFile(join(outputDir, 'content/preferences.css')),
+        readFile(join(outputDir, 'content/preferences.js')),
+    ]);
+    const cssHash = createHash('sha256').update(wsCss).digest('hex').slice(0, 8);
+    const jsHash = createHash('sha256').update(wsJs).digest('hex').slice(0, 8);
+    const runnerHash = createHash('sha256').update(runnerJs).digest('hex').slice(0, 8);
+    const prefCssHash = createHash('sha256').update(prefCss).digest('hex').slice(0, 8);
+    const prefJsHash = createHash('sha256').update(prefJs).digest('hex').slice(0, 8);
+    const wsHtml = (await readFile(join(outputDir, 'content/workspace.html'), 'utf8'))
+        .replace('chrome://fluentread/content/workspace.css', `chrome://fluentread/content/workspace.css?v=${cssHash}`)
+        .replace('chrome://fluentread/content/workspace.js', `chrome://fluentread/content/workspace.js?v=${jsHash}`);
+    await writeFile(join(outputDir, 'content/workspace.html'), wsHtml, 'utf8');
+    const rHtml = (await readFile(join(outputDir, 'content/runner.html'), 'utf8'))
+        .replace('chrome://fluentread/content/runner.js', `chrome://fluentread/content/runner.js?v=${runnerHash}`);
+    await writeFile(join(outputDir, 'content/runner.html'), rHtml, 'utf8');
+    const prefHtml = (await readFile(join(outputDir, 'content/preferences.html'), 'utf8'))
+        .replace(/((?:chrome:\/\/fluentread\/content\/)?preferences\.css)(?!\?v=)/gu, `$1?v=${prefCssHash}`)
+        .replace(/((?:chrome:\/\/fluentread\/content\/)?preferences\.js)(?!\?v=)/gu, `$1?v=${prefJsHash}`);
+    await writeFile(join(outputDir, 'content/preferences.html'), prefHtml, 'utf8');
+    const prefHtmlHash = createHash('sha256').update(prefHtml).digest('hex').slice(0, 8);
+    const prefXhtml = (await readFile(join(outputDir, 'content/preferences.xhtml'), 'utf8'))
+        .replace(/((?:chrome:\/\/fluentread\/content\/)?preferences\.html)(?!\?v=)/gu, `$1?v=${prefHtmlHash}`);
+    await writeFile(join(outputDir, 'content/preferences.xhtml'), prefXhtml, 'utf8');
+    for (const icon of ['16.png', '32.png', '48.png', '64.png', '128.png']) {
         await copyFile(join(repositoryDir, 'public/icon', icon), join(outputDir, 'content/icons', icon));
+    }
+    for (const svgIcon of ['fluentread-16.svg', 'fluentread-20.svg']) {
+        await copyFile(join(integrationDir, 'icons', svgIcon), join(outputDir, 'content/icons', svgIcon));
+    }
+    for (const loc of ['zh-CN', 'en-US']) {
+        await copyFile(join(integrationDir, 'locale', loc, 'fluentread.ftl'), join(outputDir, 'locale', loc, 'fluentread.ftl'));
     }
     await copyFile(join(repositoryDir, 'LICENSE'), join(outputDir, 'LICENSE'));
     const pdfDir = join(repositoryDir, 'node_modules/pdfjs-dist');
@@ -227,7 +265,7 @@ export async function verifyZoteroPackage({pluginDir = outputDir, xpiPath = arch
         catch {throw new Error(`Zotero manifest 引用的图标不存在：${iconPath}`);}
         if (!info.isFile() || info.size === 0) throw new Error(`Zotero manifest 引用的图标为空：${iconPath}`);
     }
-    for (const file of ['bootstrap.js', 'content/native.js', 'content/workspace.js']) {
+    for (const file of ['bootstrap.js', 'content/native.js', 'content/runner.js', 'content/workspace.js', 'content/preferences.js']) {
         const source = await readFile(join(pluginDir, file), 'utf8');
         new Script(source, {filename: file});
         if (/\bprocess\.env\.NODE_ENV\b/u.test(source)) throw new Error(`浏览器产物残留未替换的 Node 环境变量：${file}`);
@@ -239,30 +277,46 @@ export async function verifyZoteroPackage({pluginDir = outputDir, xpiPath = arch
             throw new Error(`bootstrap.js 缺少生命周期函数：${hook}`);
         }
     }
+    const runnerHtml = await readFile(join(pluginDir, 'content/runner.html'), 'utf8');
+    if (!runnerHtml.includes('runner.js')) throw new Error('后台 runner 页面缺少 runner.js');
+    if (!/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/iu.test(runnerHtml)) {
+        throw new Error('后台 runner 页面缺少 Content-Security-Policy meta 声明');
+    }
+    const verifyStrictHtmlCsp = (html, pageLabel) => {
+        const cspMetaMatch = html.match(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/iu);
+        if (!cspMetaMatch) {
+            throw new Error(`${pageLabel}缺少 Content-Security-Policy meta 声明`);
+        }
+        const cspContentMatch = cspMetaMatch[0].match(/\bcontent=(?:"([^"]*)"|'([^']*)')/iu);
+        const cspContent = (cspContentMatch?.[1] ?? cspContentMatch?.[2] ?? '').trim();
+        if (!cspContent) {
+            throw new Error(`${pageLabel} Content-Security-Policy 缺少 content 属性`);
+        }
+        const cspDirectives = new Map();
+        for (const directive of cspContent.split(';')) {
+            const tokens = directive.trim().split(/\s+/u).filter(Boolean);
+            if (tokens.length) cspDirectives.set(tokens[0].toLowerCase(), tokens.slice(1));
+        }
+        const connectSrc = cspDirectives.get('connect-src') ?? [];
+        if (!connectSrc.includes("'self'")) {
+            throw new Error(`${pageLabel} Content-Security-Policy 必须包含 connect-src 'self' 以允许加载本地资源`);
+        }
+        const fontSrc = cspDirectives.get('font-src') ?? [];
+        if (!fontSrc.includes('data:')) {
+            throw new Error(`${pageLabel} Content-Security-Policy 必须包含允许 data: 的 font-src`);
+        }
+    };
     const workspace = await readFile(join(pluginDir, 'content/workspace.html'), 'utf8');
     if (!workspace.includes('workspace.js')) throw new Error('工作台页面缺少 workspace.js');
     if (!workspace.includes('workspace.css')) throw new Error('工作台页面缺少 workspace.css');
-    const cspMetaMatch = workspace.match(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/iu);
-    if (!cspMetaMatch) {
-        throw new Error('工作台页面缺少 Content-Security-Policy meta 声明');
-    }
-    const cspContentMatch = cspMetaMatch[0].match(/\bcontent=(?:"([^"]*)"|'([^']*)')/iu);
-    const cspContent = (cspContentMatch?.[1] ?? cspContentMatch?.[2] ?? '').trim();
-    if (!cspContent) {
-        throw new Error('工作台页面 Content-Security-Policy 缺少 content 属性');
-    }
-    const cspDirectives = new Map();
-    for (const directive of cspContent.split(';')) {
-        const tokens = directive.trim().split(/\s+/u).filter(Boolean);
-        if (tokens.length) cspDirectives.set(tokens[0].toLowerCase(), tokens.slice(1));
-    }
-    const connectSrc = cspDirectives.get('connect-src') ?? [];
-    if (!connectSrc.includes("'self'")) {
-        throw new Error("工作台页面 Content-Security-Policy 必须包含 connect-src 'self' 以允许加载本地 PDF.js 资源");
-    }
-    const fontSrc = cspDirectives.get('font-src') ?? [];
-    if (!fontSrc.includes('data:')) {
-        throw new Error('工作台页面 Content-Security-Policy 必须包含允许 data: 的 font-src 以支持 PDF.js 嵌入字体');
+    verifyStrictHtmlCsp(workspace, '工作台页面');
+    const preferencesHtml = await readFile(join(pluginDir, 'content/preferences.html'), 'utf8');
+    if (!preferencesHtml.includes('preferences.js')) throw new Error('偏好设置页面缺少 preferences.js');
+    if (!preferencesHtml.includes('preferences.css')) throw new Error('偏好设置页面缺少 preferences.css');
+    verifyStrictHtmlCsp(preferencesHtml, '偏好设置页面');
+    const preferencesXhtml = await readFile(join(pluginDir, 'content/preferences.xhtml'), 'utf8');
+    if (!preferencesXhtml.includes('<html:iframe') || !preferencesXhtml.includes('preferences.html')) {
+        throw new Error('偏好设置 XUL 包装页必须通过 <html:iframe> 加载 preferences.html');
     }
     const worker = await readFile(join(pluginDir, 'content/pdfjs/pdf.worker.min.mjs'), 'utf8');
     if (!worker.includes(ZOTERO7_WORKER_POLYFILL_MARKER) || !worker.includes('Promise.withResolvers')) {

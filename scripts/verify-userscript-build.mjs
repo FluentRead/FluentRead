@@ -20,7 +20,8 @@ const artifactPath = path.join(root, '.output/userscript/fluent-read.user.js');
 const source = fs.readFileSync(artifactPath, 'utf8');
 const artifactBytes = Buffer.byteLength(source);
 // 当前油猴脚本精简产物体积上限（保留全部协议、资源、排除项和 VM 断言，按 1 KB 步长递增）。
-const MAX_USERSCRIPT_BYTES = 2_380_100;
+// 新增翻译加载样式每日随机/每次随机、8 语言文案、离屏动画暂停与界面与弹窗滚动优化，实测 2,382,456 字节，按 1 KB 步长最小增至 2,383,100。
+const MAX_USERSCRIPT_BYTES = 2_383_100;
 const preludeStartMarker = '/* FluentRead userscript compatibility prelude:start */';
 const preludeEndMarker = '/* FluentRead userscript compatibility prelude:end */';
 const preludeStart = source.indexOf(preludeStartMarker);

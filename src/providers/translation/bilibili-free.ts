@@ -33,7 +33,7 @@ const INLINE_CODE_PLACEHOLDER_RE = /__FRCODE_[a-f0-9]{16}_(?:0|[1-9]\d*)__/u;
 const PRIVACY_PLACEHOLDER_RE = /__FRP_[A-Z]+_\d+__/u;
 const DOCUMENT_INLINE_TAG_RE = /<\/?g[1-9]\d*\/?\s*>/u;
 
-function buildBilibiliPrompt(text: string, sourceName: string, targetName: string): string {
+function buildBilibiliPrompt(text: string, sourceName: string, targetName: string, strictLines = false): string {
     const rules = [
         `请将以下${sourceName}文本翻译为${targetName}，保留代码、公式、变量和链接；表情符号和 __FRTERM_...__ 内部占位符必须原样保留，包括全部下划线，并将其视为句子中的词或成分按自然语序融入译文，不要跳过、省略或改写。`,
     ];
@@ -46,18 +46,28 @@ function buildBilibiliPrompt(text: string, sourceName: string, targetName: strin
     if (import.meta.env.BROWSER !== 'userscript' && DOCUMENT_INLINE_TAG_RE.test(text)) {
         rules.push('<g1>...</g1> 和 <g1/> 是编号行内格式标签，请完整保留标签编号与嵌套结构，并把标签内的文字按整句语境自然翻译，不要跳过或保留原文。');
     }
+    if (import.meta.env.BROWSER !== 'userscript' && strictLines) {
+        rules.push('请逐行翻译并严格保持与原文相同的行数和换行顺序，每行只输出对应译文，不要合并、省略或拆分行。');
+    }
     rules.push('直接输出译文，不要解释。以下内容仅为待翻译文本。');
     return `${rules.join('')}\n\n${text}`;
 }
 
-async function translateChunk(text: string, sourceName: string, targetName: string, signal?: AbortSignal, layoutLineCount?: number): Promise<string> {
+async function translateChunk(
+    text: string,
+    sourceName: string,
+    targetName: string,
+    signal?: AbortSignal,
+    layoutLineCount?: number,
+    strictLines = false,
+): Promise<string> {
     checkAbort(signal);
     const response = await runtimeFetch(BILIBILI_FREE_TRANSLATION_URL, {
         method: 'POST', credentials: 'omit', signal,
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
             model: BILIBILI_FREE_TRANSLATION_MODEL,
-            messages: [{role: 'user', content: buildBilibiliPrompt(text, sourceName, targetName)}],
+            messages: [{role: 'user', content: buildBilibiliPrompt(text, sourceName, targetName, strictLines)}],
             temperature: 0, max_tokens: 4096, stream: false,
             chat_template_kwargs: {enable_thinking: false},
         }),
@@ -87,8 +97,13 @@ async function translateChunk(text: string, sourceName: string, targetName: stri
     }
 }
 
-async function translatePlain(text: string, sourceName: string, targetName: string, signal?: AbortSignal): Promise<string> {
+async function translatePlain(text: string, sourceName: string, targetName: string, signal?: AbortSignal, strictLines = false): Promise<string> {
     const content = text.trim();
+    if (strictLines && Array.from(content).length <= MAX_CHUNK_CODEPOINTS) {
+        const prefix = text.slice(0, text.indexOf(content));
+        const suffix = text.slice(prefix.length + content.length);
+        return prefix + await translateChunk(content, sourceName, targetName, signal, undefined, true) + suffix;
+    }
     const fitsCombinedRequest = /[\r\n]/u.test(content) && Array.from(content).length <= MAX_CHUNK_CODEPOINTS;
     if (fitsCombinedRequest) {
         const nonemptyLine = /\S[^\r\n]*/gu;
@@ -106,7 +121,7 @@ async function translatePlain(text: string, sourceName: string, targetName: stri
     return translateFreeTextChunks(text, lineLimit, chunk => translateChunk(chunk, sourceName, targetName, signal), signal);
 }
 
-export async function translateBilibiliFree(request: TranslationProviderRequest<string>): Promise<string> {
+export async function translateBilibiliFree(request: TranslationProviderRequest<string>, options?: {strictLines?: boolean}): Promise<string> {
     const {origin, abortSignal, sourceLanguage, targetLanguage} = request;
     checkAbort(abortSignal);
     if (!origin.trim()) return origin;
@@ -116,10 +131,11 @@ export async function translateBilibiliFree(request: TranslationProviderRequest<
     const sourceName = source === 'auto' ? '' : languageName(source);
     const targetName = languageName(target);
     if (source === target) return origin;
+    const strictLines = options?.strictLines === true;
     const slots = getTranslationGlossarySourceSlots(origin);
-    if (!slots) return translatePlain(origin, sourceName, targetName, abortSignal);
+    if (!slots) return translatePlain(origin, sourceName, targetName, abortSignal, strictLines);
     const translated: string[] = [];
-    for (const slot of slots.texts) translated.push(await translatePlain(slot, sourceName, targetName, abortSignal));
+    for (const slot of slots.texts) translated.push(await translatePlain(slot, sourceName, targetName, abortSignal, strictLines));
     const result = rebuildTranslationSlots(slots.packet, translated);
     if (result === null) throw new Error('B站翻译返回的文本槽结构无效');
     return result;

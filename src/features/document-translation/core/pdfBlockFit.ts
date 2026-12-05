@@ -6,6 +6,7 @@
  * 模块边界：纯几何与文字分行，不创建 DOM 或 Canvas、不读取像素、不调用翻译；表格、图文卡片与矢量图表标注保留自身边界，字宽测量由调用方注入，页面旋转由展示层处理。
  */
 import type {PdfDocumentBlock, PdfDocumentPage} from './document';
+import {pdfContentDimensions} from './pdfCoordinates';
 import {wrapPdfReadingText} from './pdfTextLayout';
 
 export interface PdfOverlayBlock {
@@ -46,13 +47,10 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
     // 图内非可译标签、公式与数字单元格已由版面分析标记；图形包围盒常比可见图形大，不再按重叠面积排除正文。
     const regions = page.preservedRegions ?? [];
     const neighbours = [...page.blocks, ...regions, ...(page.layoutBoundaries ?? [])];
-    const quarterTurn = page.rotation === 90 || page.rotation === 270;
-    const contentHeight = quarterTurn ? page.width : page.height;
-    const contentWidth = quarterTurn ? page.height : page.width;
+    const {width: contentWidth, height: contentHeight} = pdfContentDimensions(page);
     const columnMargin = page.blocks.reduce((min, candidate) =>
         candidate.x > 0 && candidate.width > 0 ? Math.min(min, candidate.x) : min, contentWidth * 0.08);
     const maxContentRight = Math.max(contentWidth * 0.5, contentWidth - Math.min(columnMargin, contentWidth * 0.25));
-
     return page.blocks.flatMap(sourceBlock => {
         if (sourceBlock.preserveSource || PROTECTED_KINDS.has(sourceBlock.kind ?? '') || !(sourceBlock.width > 0) || !(sourceBlock.height > 0)) return [];
         const isFigureText = sourceBlock.kind === 'figure-text';
@@ -141,7 +139,10 @@ export function fitPdfBlockText(input: PdfBlockFitInput, measure: PdfBlockMeasur
     const start = positive(input.fontSize, 12);
     const floor = Math.min(start, positive(input.minFontSize, 6));
     const explicitLeading = Number.isFinite(input.lineHeight) && input.lineHeight > start * 1.01;
-    const minBaseRatio = explicitLeading ? 1.12 : 1.25;
+    const hasCjk = /\p{Script=Han}/u.test(input.text);
+    const minBaseRatio = explicitLeading ? (hasCjk ? 1.24 : 1.12) : 1.25;
+    const shrunkLeadingFloor = hasCjk ? 1.18 : 1.12;
+    const squeezedLeadingFloor = hasCjk ? 1.14 : 1.08;
     const ratio = Math.min(1.6, Math.max(minBaseRatio, positive(input.lineHeight, start) / start));
 
     const evaluate = (fontSize: number, leadingRatio: number, scaleX = 1): PdfBlockFit & {needed: number; widest: number} => {
@@ -162,7 +163,7 @@ export function fitPdfBlockText(input: PdfBlockFitInput, measure: PdfBlockMeasur
     let overflowPreview: PdfBlockFit | undefined;
     for (let step = 0; ; step += 1) {
         // 字号已经明显缩小时收紧行距：原本一行高的位置可以排下两行小字，译文比原文长一倍的单行条目不必被截断。
-        const leadingRatio = fontSize < start * 0.75 ? Math.min(ratio, 1.12) : ratio;
+        const leadingRatio = fontSize < start * 0.75 ? Math.min(ratio, shrunkLeadingFloor) : ratio;
         const current = evaluate(fontSize, leadingRatio);
         const layout: PdfBlockFit = {fontSize: current.fontSize, lineHeight: current.lineHeight, lines: current.lines, overflow: current.overflow};
         // 保存首个能显示完整一行的布局；只有全文最终仍放不下时才使用，普通适配和表格边界不变。
@@ -176,7 +177,7 @@ export function fitPdfBlockText(input: PdfBlockFitInput, measure: PdfBlockMeasur
             if (minScale < 1 && fontSize <= floor && Number.isFinite(current.widest) && current.widest > 0 && height >= floor * 0.8) {
                 const midScale = Number(((1 + minScale) / 2).toFixed(2));
                 for (const squeeze of [midScale, minScale]) {
-                    const squeezed = evaluate(floor, Math.min(leadingRatio, 1.08), squeeze);
+                    const squeezed = evaluate(floor, Math.min(leadingRatio, squeezedLeadingFloor), squeeze);
                     if (!squeezed.overflow) {
                         return {fontSize: squeezed.fontSize, lineHeight: squeezed.lineHeight, lines: squeezed.lines, overflow: false, scaleX: squeeze};
                     }

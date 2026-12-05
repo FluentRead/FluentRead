@@ -1,8 +1,8 @@
 /**
  * @file src/core/config/translationLoadingStyle.ts
- * 文件职责：定义网页段落翻译加载指示器的可选视觉样式、默认值与配置归一化规则。
- * 主要内容：维护动画预设与默认值；设置中的末尾“无”映射到现有动画开关，保留上次加载样式并兼容已保存配置。
- * 模块边界：本文件只描述纯配置与展示元数据，不创建 DOM、不运行动画，也不读写浏览器存储。
+ * 文件职责：定义网页段落翻译加载指示器的可选视觉样式、每日/每次随机模式、默认值、配置归一化与运行时解析规则。
+ * 主要内容：维护 23 种具象动画预设、每日随机/每次随机动态模式与默认值；设置中的末尾“无”映射到现有动画开关，保留上次加载样式并兼容已保存配置。
+ * 模块边界：本文件只描述纯配置、展示元数据与确定性/随机解析算法，不创建 DOM、不运行动画，也不读写浏览器存储。
  */
 
 export const translationLoadingStyleOptions = [
@@ -169,12 +169,35 @@ export const translationLoadingStyleOptions = [
   },
 ] as const
 
-export type TranslationLoadingStyle = typeof translationLoadingStyleOptions[number]['value']
+export type ConcreteTranslationLoadingStyle = typeof translationLoadingStyleOptions[number]['value']
 
-export const DEFAULT_TRANSLATION_LOADING_STYLE: TranslationLoadingStyle = 'ring'
+/** 动态随机模式写入配置，在真正渲染加载指示器时解析为 23 种具象样式之一。 */
+export const translationLoadingRandomStyleOptions = [
+  {
+    value: 'daily-random',
+    label: '每日随机',
+    description: '每天自动切换一款加载样式，当天所有页面保持一致',
+    labelKey: 'settings.advanced.translationLoadingStyle.dailyRandom.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.dailyRandom.description',
+  },
+  {
+    value: 'each-random',
+    label: '每次随机',
+    description: '每次翻译随机展示一款加载样式，每次都有新鲜感',
+    labelKey: 'settings.advanced.translationLoadingStyle.eachRandom.label',
+    descriptionKey: 'settings.advanced.translationLoadingStyle.eachRandom.description',
+  },
+] as const
+
+export type TranslationLoadingRandomStyle = typeof translationLoadingRandomStyleOptions[number]['value']
+
+export type TranslationLoadingStyle = ConcreteTranslationLoadingStyle | TranslationLoadingRandomStyle
+
+export const DEFAULT_TRANSLATION_LOADING_STYLE: ConcreteTranslationLoadingStyle = 'ring'
 
 /** “无”是动画关闭状态的设置入口，不作为新的网页加载样式写入配置。 */
 export const translationLoadingStyleChoices = [
+  ...translationLoadingRandomStyleOptions,
   ...translationLoadingStyleOptions,
   {
     value: 'none',
@@ -189,20 +212,87 @@ export type TranslationLoadingStyleChoice = typeof translationLoadingStyleChoice
 
 type AnimationSettings = {animations: boolean; translationLoadingStyle: TranslationLoadingStyle}
 
+export function isConcreteTranslationLoadingStyle(value: unknown): value is ConcreteTranslationLoadingStyle {
+  return translationLoadingStyleOptions.some(option => option.value === value)
+}
+
+export function isRandomTranslationLoadingStyle(value: unknown): value is TranslationLoadingRandomStyle {
+  return translationLoadingRandomStyleOptions.some(option => option.value === value)
+}
+
 /** 旧配置关闭动画时也在选择器中显示“无”，而不是误标记上一次的动画样式。 */
 export function getTranslationLoadingStyleChoice(config: AnimationSettings): TranslationLoadingStyleChoice {
   return config.animations ? config.translationLoadingStyle : 'none'
 }
 
-/** 任一动画预设直接开启动画；关闭只修改原开关，保留用于静态反馈的样式。 */
+/** 任一动画预设或随机模式直接开启动画；关闭只修改原开关，保留用于静态反馈的样式。 */
 export function applyTranslationLoadingStyleChoice(config: AnimationSettings, choice: TranslationLoadingStyleChoice): void {
   if (choice !== 'none') config.translationLoadingStyle = choice
   config.animations = choice !== 'none'
 }
 
-/** 未知或缺失配置回到柔和圆环；已保存的合法样式保持不变。 */
+/** 未知或缺失配置回到柔和圆环；已保存的具象样式与随机模式保持不变。 */
 export function normalizeTranslationLoadingStyle(value: unknown): TranslationLoadingStyle {
-  return translationLoadingStyleOptions.some(option => option.value === value)
-    ? value as TranslationLoadingStyle
+  return isConcreteTranslationLoadingStyle(value) || isRandomTranslationLoadingStyle(value)
+    ? value
     : DEFAULT_TRANSLATION_LOADING_STYLE
+}
+
+function getLocalDayNumber(date: Date): number {
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000)
+}
+
+function mixUint32(seed: number): number {
+  let value = seed >>> 0
+  value = Math.imul(value ^ (value >>> 16), 0x85ebca6b) >>> 0
+  value = Math.imul(value ^ (value >>> 13), 0xc2b2ae35) >>> 0
+  return (value ^ (value >>> 16)) >>> 0
+}
+
+/** 按本地自然日在 23 种具象样式中做确定性洗牌轮换，同一天跨页一致且每周期不重复。 */
+export function pickDailyTranslationLoadingStyle(date: Date = new Date()): ConcreteTranslationLoadingStyle {
+  const count = translationLoadingStyleOptions.length
+  const dayNumber = getLocalDayNumber(date)
+  const cycle = Math.floor(dayNumber / count)
+  const offset = ((dayNumber % count) + count) % count
+  const indices = Array.from({length: count}, (_, index) => index)
+  let state = mixUint32(cycle ^ 0x9e3779b9)
+  for (let index = count - 1; index > 0; index -= 1) {
+    state = mixUint32(state + index)
+    const swapIndex = state % (index + 1)
+    const current = indices[index]
+    indices[index] = indices[swapIndex]
+    indices[swapIndex] = current
+  }
+  return translationLoadingStyleOptions[indices[offset]].value
+}
+
+/** 从 23 种具象样式中随机挑选一款；提供上次样式时避免连续两次完全重复。 */
+export function pickRandomTranslationLoadingStyle(
+  random: () => number = Math.random,
+  exclude?: ConcreteTranslationLoadingStyle,
+): ConcreteTranslationLoadingStyle {
+  const pool = exclude
+    ? translationLoadingStyleOptions.filter(option => option.value !== exclude)
+    : translationLoadingStyleOptions
+  const raw = random()
+  const clamped = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999999999) : 0
+  return pool[Math.floor(clamped * pool.length)].value
+}
+
+export interface ResolveTranslationLoadingStyleOptions {
+  date?: Date
+  random?: () => number
+  previousStyle?: ConcreteTranslationLoadingStyle
+}
+
+/** 将配置样式解析为可直接渲染的具象样式；动态模式按每日或每次策略解析。 */
+export function resolveTranslationLoadingStyle(
+  value: unknown,
+  options: ResolveTranslationLoadingStyleOptions = {},
+): ConcreteTranslationLoadingStyle {
+  const normalized = normalizeTranslationLoadingStyle(value)
+  if (normalized === 'daily-random') return pickDailyTranslationLoadingStyle(options.date)
+  if (normalized === 'each-random') return pickRandomTranslationLoadingStyle(options.random, options.previousStyle)
+  return normalized
 }

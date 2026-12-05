@@ -1,143 +1,112 @@
-# Translation providers
+# Translation services
 
-FluentRead sends text to whichever provider you choose—use the zero-setup **Free translation pool** right away, or assign **cloud APIs**, **AI models**, **combo fallbacks**, or **offline local models** independently per feature.
+Manage all translation engines under **Settings → Basics → Translation services**.
 
-<GuideVisual kind="provider" en />
+FluentRead starts with **Free translation combo** out of the box. You can assign different services across 9 features from the popup provider strip or **Basics → General settings → Translation service selection**.
 
-<DocDiagram kind="provider-routing" en />
+<LiveDemo kind="engines-live" en />
 
-## How to choose {#how-to-choose}
+## Choose a service {#how-to-choose}
 
-| Your goal | Recommended option | Key needed? |
+| Category | Recommended option & best use | API key |
 | --- | --- | --- |
-| Start translating immediately | **Free Translation Combo** (auto-balanced free nodes) | No |
-| Fast, stable long articles & documents | **DeepL / Microsoft / Google** or **Cloud vendor APIs** | Yes |
-| Nuanced prose, papers & AI explanations | **OpenAI / DeepSeek / Claude / Gemini** or **OpenAI-compatible** | Yes |
-| Keep text on-device or work offline | **Built-in local models**, **Ollama**, or [Built-in browser translation](/en/guide/chrome-translator) | No |
-| Automatic failover across providers | **Combo translation provider** (Round-robin / Random / Smart) | Per member |
+| **Free combo** | **Free translation combo** — 22 built-in free providers with auto-balancing and cooldown fallback | No |
+| **Cloud APIs** | **DeepL / Microsoft / Google** & cloud vendors — fast and steady for long articles and docs | Yes |
+| **AI models** | **DeepSeek / OpenAI / Claude / Gemini** — nuanced papers, reading, selection AI, and writing | Yes |
+| **On-device** | **Built-in local models / Ollama** or [Built-in browser translation](/en/guide/chrome-translator) — offline, zero cloud upload | No |
+| **Combo failover** | **Combo translation providers** — automatic failover across multiple engines | Depends |
 
-::: warning Chat subscriptions ≠ API credits
-FluentRead is free and open source, while third-party providers bill independently. Consumer chat plans (such as ChatGPT Plus or Claude Pro) rarely include API quota—check your provider’s developer console for pricing and limits.
+::: warning Web subscriptions do not include API credits
+FluentRead is free and open source, while third-party services bill separately. Consumer chat plans such as ChatGPT Plus or Claude Pro usually do **not** include API credits—check your provider's developer console.
 :::
 
-## Configure & assign in 4 steps {#configure-and-start}
+## Quick setup {#configure-and-start}
 
-1. Open **Settings → Translation providers** and select a provider (clicking an item opens its credential form without changing your active default).
-2. Enter the required API key, endpoint, or region. For AI services, pick a model (or enter the exact API model ID under **Custom model**; Azure uses your **deployment name**).
-3. Click **Check connection** (sends one short test request that may consume minimal quota).
-4. Click **Set as default translation provider**, or assign providers per feature in the popup’s **Translation services** menu or **General → Service assignments**.
+1. Open **Settings → Basics → Translation services** and click a service. Viewing its form never changes your current default.
+2. Enter your API key, endpoint URL, or region. For AI services, pick a model (use **Custom model** for unlisted IDs, enter the **deployment name** for Azure, and set Thinking toggles per model if needed).
+3. Click **Check connection** to verify credentials and endpoint access.
+4. Click **Set as default service**, or assign per feature in **General settings → Translation service selection**. Unassigned features inherit **Follow default**.
 
-<figure class="doc-figure"><a href="/screenshots/ui/en-US/settings-services.webp" target="_blank" rel="noopener"><img class="doc-screenshot" src="/screenshots/ui/en-US/settings-services.webp" width="2560" height="1600" alt="FluentRead translation service directory and connection settings" loading="lazy" /></a><figcaption>Configure and verify a provider first, then set it as default or assign it to a feature.</figcaption></figure>
+Click **×** on any row to hide engines you do not use. Restore them anytime under **Custom providers → Restore removed providers** with keys and models intact.
 
-### Removing & restoring providers
+## Offline models {#local-model-translation}
 
-Click **×** on a provider row to hide it from the directory (at least one provider must stay active). Restore any hidden provider anytime under **Custom providers → Restore removed providers** with all saved keys, models, and assignments intact.
+### Built-in local models
 
-## Free pool & batching reliability {#how-free-translation-works}
+Download language packs under **Basics → Translation services → Local model translation**. Once a model reads **Ready offline**, you can translate without internet.
 
-- **Auto-balance vs. priority:** Free translation balances across enabled candidates by availability and speed (falling back on errors), or tries them in strict priority order. Health stats stay local.
-- **Experimental nodes & Bilibili:** Doubao web (anonymous, never reads personal cookies or Doubao API keys) and Reverso are experimental; Bilibili batches multi-line blocks and falls back line by line on mismatch.
-- **Machine-translation batching:** Google, Microsoft, DeepL, Azure, and Google Cloud enable **Request limits → Merge translation requests** by default to cut request count (character billing stays unchanged) and fall back per segment on malformed responses without caching broken output.
-
-## On-device offline translation {#local-model-translation}
-
-No API key required—translation text never leaves your machine:
-
-### Built-in local models (Browser extension only)
-
-Download and verify models under **Translation providers → Local model translation**:
+Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to check WebGPU/SIMD hardware, benchmark mirrors, and manage storage quota. Downloads support pause/resume and release idle RAM automatically (see [local model memory FAQ](/en/guide/faq#do-local-models-reload-on-every-request-or-stay-in-memory-forever)).
 
 | Model | Download size | Best for |
 | --- | --- | --- |
-| **ZH–EN Lightweight** | ~239 MB | Quick everyday Chinese ↔ English sentences |
-| **Hunyuan Hy-MT2 1.8B** | ~1.13 GB | Multilingual & nuanced sentences (requires more RAM) |
-| **JA–EN Lightweight** | ~214 MB | Japanese → English (EN → JA quality is limited) |
+| **Hunyuan Hy-MT3 1.8B** | ~1.32 GB | 102 languages with stronger accuracy, terminology, and formatting fidelity; supports GPU acceleration (uses more RAM) |
+| **ZH ↔ EN lightweight pack** | ~239 MB | Fast everyday Chinese–English reading |
+| **JA / FR / DE / ES / RU ↔ EN packs** | ~214–239 MB | Lightweight bidirectional reading with English |
 
-Downloads support pause/resume and mirror fallback, stay in local browser storage (excluded from backups), and release RAM automatically when idle. See [local model FAQ](/en/guide/faq#do-local-models-reload-on-every-request-or-stay-in-memory-forever).
+### Other offline engines
 
-### Ollama & Built-in browser translation
+- **Ollama (local):** Start Ollama locally, pull a model, and enter its name under **Aggregators & endpoints → Ollama (local)** (`http://127.0.0.1:11434`). On lower-spec machines, set concurrency to `1` under [Request limits](/en/config/#request-limits).
+- **Built-in browser translation:** Desktop Chrome 138+ and Edge 148+ provide a native on-device Translator API—see [Built-in browser translation](/en/guide/chrome-translator).
 
-- **Ollama (Local):** Start Ollama and pull a model, then select **Aggregators & endpoints → Ollama (Local)** (`http://127.0.0.1:11434`, no key required). On slower hardware, set service concurrency to `1` under **Request limits**.
-- **Built-in browser translation:** Desktop Chrome 138+ and Edge 148+ support the native Translator API—see [Built-in browser translation](/en/guide/chrome-translator).
+## Advanced features
 
-## Classic & cloud vendor APIs {#using-cloud-providers}
+### Free combo & batching {#how-free-translation-works}
 
-| Provider | Required credentials | Notes |
+- **Free translation combo** bundles 22 built-in free providers (including Microsoft, Bilibili Index-Translate, Google, Volcengine, Alibaba, Youdao Web, iCIBA, iFlyRec, 360, Lara, Yandex, MyMemory, Wikimedia MinT, and Vivaldi). It defaults to **Auto-balance** with automatic cooldown fallback, or you can switch to **Priority order** or lock one route.
+- Google, Microsoft, DeepL, Azure, and Google Cloud batch short segments by default to reduce rate-limit pressure, falling back per segment if a batch response looks off.
+
+### Cloud vendor APIs {#using-cloud-providers}
+
+| Provider | Required fields | Notes |
 | --- | --- | --- |
-| **DeepL** | API Key (Free or Pro) | Web subscriptions cannot be used as API keys |
-| **DeepLX** | Optional URL & Token | Empty config tries anonymous DeepL then public DeepLX; custom URLs need the full path (e.g. `https://deeplx.example.com/translate`) and support literal <code v-pre>{{apiKey}}</code> placeholders (<code v-pre>?token={{apiKey}}</code> or <code v-pre>/{{apiKey}}/translate</code>) |
-| **MyMemory** | Email (optional) | Specify source language manually if short text misdetects |
-| **Google Cloud Translation** | API Key | Enable Cloud Translation API in Google Cloud Console |
-| **Azure Translator** | Key, Region | Region must match your Azure resource |
-| **Alibaba Cloud MT** | AccessKey ID, Secret, Region | Credentials stay local and out of public shares |
-| **Tencent Cloud TMT** | SecretId, SecretKey | Check IAM permissions and system clock on signature errors |
-| **Baidu Translate** | APP ID, Key | Expand **Setup guide** in settings for console steps |
-| **Volcengine Translate** | Access Key ID, Secret, Region | Region must match your console resource |
+| **DeepL** | API key (Free or Pro) | Separate from DeepL web subscriptions |
+| **DeepLX** | Optional URL & token | URL auth supports <code v-pre>{{apiKey}}</code> (e.g. <code v-pre>?token={{apiKey}}</code>) |
+| **Google Cloud / Azure** | API key (+ Region for Azure) | Region must match your cloud resource |
+| **Alibaba / Tencent / Baidu / Volcengine** | Console credentials & region | Stored locally; excluded from public shares |
+| **MyMemory** | Optional contact email | Set source language manually for very short text |
 
-## AI models, combo fallback & multi-key rotation {#using-ai-providers}
+### AI routing & keys {#using-ai-providers}
 
-### AI context & multi-segment translation {#ai-context-and-multi-segment-translation}
+<span id="ai-context-and-multi-segment-translation"></span>
+<span id="combo-translation-providers"></span>
+<span id="using-multiple-api-keys"></span>
 
-Both options are off by default and toggle independently (restore original and re-translate to apply):
+- **AI context & multi-segment translation:** Located under **Translation & Interaction → Web translation → Full page** (off by default). AI Context sends page title and nearby paragraphs for disambiguation; AI Multi-segment (under **Advanced**) batches up to 8 paragraphs or 2,000 characters with per-segment fallback.
+- **Smart Tiered Routing:** Located under **Advanced & Privacy → Requests & retries**. Routes simple and complex segments across fast/deep tiers or adjusts thinking budgets dynamically based on length, code/math, and terminology density.
+- **Combo translation providers:** Group 2+ configured engines under **Translation services → Custom providers → Combo translation** with **Round-robin**, **Random**, or **Smart** failover. Failover uses backup member quota.
+- **Multiple API keys:** Enter one key per line under **Key management** to distribute concurrency and cool down rate-limited keys automatically.
+- **Usage visibility:** Open **Rules & Tools → Translation statistics** to inspect [AI model usage](/en/guide/model-usage) and [Translation statistics](/en/guide/translation-stats).
 
-- **AI refined translation (Context):** Includes title, section headings, nearby passages, and completed translations for better terminology and pronouns (kept per session).
-- **AI multi-segment translation:** Combines adjacent sibling paragraphs (default **8 segments / 2,000 chars**, tunable `2–32` / `500–12,000`, fixed `32 ms` collection window). OpenAI-compatible services with default prompts validate compact JSON IDs, retry missing slots, and fall back to per-segment mode if a batch fails validation.
-- **Claude & DeepSeek Responses:** Always await full non-streaming responses and surface truncation, refusal, or incomplete tool calls as failures instead of rendering partial output.
+## Custom endpoints
 
-### Combo translation providers {#combo-translation-providers}
+### Base URL rules
 
-Under **Custom providers → Combo translation**, combine at least two configured providers (no nesting) with a per-member timeout (default `12 s`, range `1–45 s`):
-
-- **Round-robin:** Rotates primary provider across requests and falls back on failure.
-- **Random:** Shuffles candidate order per request.
-- **Smart:** Prefers members with higher recent success rates and lower latency (does not judge translation quality).
-
-::: note Billing & privacy note
-Fallback retries send the same source text to backup members and consume their quotas—review each provider’s pricing and privacy policy.
-:::
-
-### Multiple API keys {#using-multiple-api-keys}
-
-Enable rotation under **Key management** and add one key per line (shared endpoint, model, and headers). Failed, rate-limited, or exhausted keys cool down automatically; **Check connection** tests each unique key cleanly.
-
-<details class="guide-details">
-<summary>Custom compatible endpoints, headers, proxies & ACP bridge (Advanced)</summary>
-
-### Custom provider Base URL
-
-**Custom providers → Compatible API** uses OpenAI Chat Completions:
-
-| Entered URL | Actual request target |
+| Input | Resolved request URL |
 | --- | --- |
 | `https://api.example.com` | Appends `/v1/chat/completions` |
 | `https://api.example.com/v1` | Appends `/chat/completions` |
-| Full endpoint / proxy URL | Used verbatim (keeps query parameters) |
+| Full endpoint or proxy URL | Sent as-is without modification |
 
-For example, [OpenCode Zen](https://opencode.ai/docs/zen/) uses `https://opencode.ai/zen/v1` with the bare API model ID (without `opencode/` prefix; see [Go docs](https://opencode.ai/docs/go/)). Endpoints requiring `/responses`, `/messages`, or native Gemini protocols cannot use this generic adapter.
+For example, [OpenCode Zen](https://opencode.ai/docs/zen/) uses `https://opencode.ai/zen/v1` with the model ID minus the `opencode/` prefix. Endpoints speaking only `/responses`, `/messages`, or native Gemini protocols cannot be used as OpenAI-compatible URLs.
 
-### Custom headers & stripping Origin / Referer
+### Headers & proxies
 
-- **Custom headers:** Enter a flat string JSON object (e.g. `{"X-Title": "My client"}`) under **API compatibility → Custom headers** (stored as credentials). Disable API key requirement if using custom auth headers.
-- **Strip Origin / Referer:** If a self-hosted API rejects extension origins, add its exact hostname (no scheme/port/wildcard) under **API compatibility → Strip origin headers**.
+- **Custom headers:** Enter JSON under **Endpoint compatibility → Custom headers** (e.g. `{"X-Title": "My client"}`). Stored as credentials and excluded from public shares.
+- **Strip origin headers:** Add exact hostnames when a self-hosted endpoint rejects browser origins. Removes `Origin` by default, with `Referer` optional.
+- **Gemini proxy:** Supports templates such as `https://myproxy.example/v1beta/models/{model}:generateContent?key={key}`.
+- **Tencent Hunyuan models:** Migrated to [TokenHub](https://console.cloud.tencent.com/tokenhub/) with regional domains (international and South China keys are separate); **Tencent Hunyuan Translate** still uses SecretId / SecretKey.
+- **Local ACP bridge (experimental):** Run `node scripts/agent-bridge/bridge.mjs --agent=copilot` (or `--agent=opencode`) and paste the loopback URL and temporary token into an OpenAI-compatible provider (non-streaming text only).
 
-### Gemini proxy & Tencent Hunyuan TokenHub
+## Troubleshooting
 
-- **Gemini proxy URL:** Supports full template `https://myproxy.example/v1beta/models/{model}:generateContent?key={key}` (only use trusted proxies).
-- **Tencent Hunyuan:** **Hunyuan LLM** moved to Tencent Cloud [TokenHub](https://console.cloud.tencent.com/tokenhub/) with region-specific keys (Global `tokenhub-intl.tencentmaas.com` vs. Guangzhou `tokenhub.tencentmaas.com`); **Hunyuan MT** still uses SecretId/SecretKey ([official docs](https://cloud.tencent.com/document/product/1823/132252)).
+- **ChatGPT plan:** Sign in with ChatGPT is not yet open in public releases—see [ChatGPT plan availability](/en/config/chatgpt-plan) or the maintainer [ChatGPT access application](/en/guide/chatgpt-application).
+- **Connection check failed:** Check the endpoint path first (an HTML 404 usually means the URL is wrong), then check balance and region. If short text works while full pages fail, lower concurrency under [Request limits](/en/config/#request-limits).
 
-### Local Agent ACP bridge (Experimental)
-
-Run the local [ACP bridge](https://github.com/FluentRead/FluentRead/blob/main/scripts/agent-bridge/bridge.mjs) for authenticated GitHub Copilot CLI or OpenCode:
-
-```sh
-node scripts/agent-bridge/bridge.mjs --agent=copilot
-```
-
-Use `--agent=opencode` for OpenCode, then enter the printed loopback URL and session token in a Compatible API provider (never share tokens). Supports non-streaming text only, with all agent tools disabled.
-
-</details>
-
-## ChatGPT plan status & connection troubleshooting
-
-- **ChatGPT plan:** Not yet open in public builds—see [ChatGPT plan availability](/en/config/chatgpt-plan).
-- **Connection errors:** Verify endpoint path/protocol (an HTML 404 usually means wrong URL, not invalid key), API balance, region, and lower concurrency under [Request limits](/en/config/#request-limits) if long pages fail while short tests pass. Never share real keys in bug reports.
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/chrome-translator">Built-in browser translation →</a>
+    <a href="/en/config/privacy-protection">Translation privacy →</a>
+    <a href="/en/guide/model-usage">AI model usage →</a>
+  </div>
+</div>

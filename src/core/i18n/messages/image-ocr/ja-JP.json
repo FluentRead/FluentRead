@@ -1,0 +1,6 @@
+{
+  "engineCapabilityTitle": "ローカル PaddleOCR・拡張文字は AI ビジョン対応",
+  "engineCapabilityDescription": "中国語・日本語・英語およびラテン文字は PaddleOCR ONNX でオフライン認識し、韓国語・ロシア語・アラビア語・ヘブライ語は AI ビジョンへルーティングします。",
+  "visionLlmBadge": "AI ビジョン",
+  "legacyPackHint": "以下の旧言語パックはキャッシュ削除と互換管理のために保持されています。"
+}

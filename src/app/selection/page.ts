@@ -1,7 +1,7 @@
 /**
  * @file src/app/selection/page.ts
  * 文件职责：在浏览器原生侧边栏或兜底独立窗口中领取原生 PDF 右键选区，并以真实本页 Range 复用既有划词翻译卡片。
- * 主要内容：等待配置水合、按侧边栏标签页或一次性令牌领取选区并在侧边栏内接收后续右键的原地更新，隐藏仅用于承载本页选区的只读原文节点；卡片继续使用现有翻译、词典、复制和朗读链路，观察自有卡片根的直接子节点，在已显示卡片自行收起时关闭视图，关闭或离开页面时取消组件请求并释放选区。
+ * 主要内容：等待配置水合、按侧边栏标签页或一次性令牌领取选区并在侧边栏内接收后续右键的原地更新，使用模块化多语言文案展示提示与本地 file:// PDF 引导，提供一键在双语 PDF 阅读器或文档翻译页打开的动作，隐藏仅用于承载本页选区的只读原文节点；卡片继续使用现有翻译、词典、复制和朗读链路，观察自有卡片根的直接子节点，在已显示卡片自行收起时关闭视图，关闭或离开页面时取消组件请求并释放选区。
  * 模块边界：不下载或解析 PDF、不修改来源页面、不放宽普通网页选区规则；后台负责令牌与发送方身份，当前页面只把已领取文本适配成自有 DOM 选区，并以独立定时器回收已启动但未领取的结果页；不保证脚本未加载或页面冻结时的墙钟期限。
  */
 import {createApp, nextTick, type Component} from 'vue';
@@ -11,6 +11,8 @@ import {translateSelectionFromContextMenu} from '@/src/features/selection-transl
 import {addRuntimeMessageListener} from '@/src/platform/browser/runtimeMessages';
 import {config, configReady, subscribeConfig} from '@/src/services/config/store';
 import {isExtensionDisabledOnSite} from '@/src/core/site-rules/domain';
+import {createPdfReaderUrl} from '@/src/features/document-translation/core/public';
+import {getPdfWorkspaceMessage, type PdfWorkspaceMessageKey} from '@/src/core/i18n/messages/pdfWorkspace';
 import {createUiI18nPlugin} from '@/src/ui/i18n';
 import {observeNativePdfSelectionCard} from './cardVisibility';
 import './selection-page.css';
@@ -24,6 +26,8 @@ export interface NativePdfSelectionCard {translate(text: string): boolean; focus
 export interface NativePdfSelectionPageDependencies {
     ready: Promise<unknown>;
     enabled(sourceUrl?: string): boolean;
+    language?(): string | undefined;
+    openInReader?(sourceUrl?: string): void;
     subscribe?(listener: () => void): () => void;
     claim(token: string): Promise<unknown>;
     claimSidepanel?(tabId: number): Promise<unknown>;
@@ -121,11 +125,20 @@ function mountExistingSelectionCard(host: HTMLElement, adapter: NativePdfSelecti
     }, dispose: () => {stopVisibility?.(); app.unmount();}};
 }
 
+function defaultOpenInReader(url?: string): void {
+    const documentUrl = browser.runtime.getURL('/document.html');
+    const targetUrl = url ? createPdfReaderUrl(documentUrl, url) : documentUrl;
+    if (typeof browser.tabs?.create === 'function') void browser.tabs.create({url: targetUrl});
+    else window.open?.(targetUrl, '_blank', 'noopener,noreferrer');
+}
+
 /** 依赖端口仅用于页面生命周期验证；生产始终装配同一配置客户端与 SelectionTranslator。 */
 export function mountNativePdfSelectionApp(selector: string, dependencies: NativePdfSelectionPageDependencies = {
     ready: configReady,
     enabled: sourceUrl => config.on !== false && config.disableSelectionTranslator !== true && config.selectionTranslatorMode !== 'disabled'
         && (!sourceUrl || !isExtensionDisabledOnSite(sourceUrl, config.disabledExtensionDomains)),
+    language: () => config.uiLanguage,
+    openInReader: defaultOpenInReader,
     subscribe: listener => subscribeConfig(listener),
     claim: token => browser.runtime.sendMessage({type: 'claimNativePdfSelection', token}),
     claimSidepanel: tabId => browser.runtime.sendMessage({type: 'claimNativePdfSelection', tabId}),
@@ -139,8 +152,11 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
     root.classList.add('native-pdf-selection-page');
     if (sidepanelTabId !== null) root.classList.add('native-pdf-selection-page--sidepanel');
     const token = sidepanelTabId === null ? readNativePdfSelectionToken(window.location.hash) : null;
-    const tooLong = sidepanelTabId === null && new URLSearchParams(window.location.hash.replace(/^#/u, '')).get('error') === 'too-long';
+    const hashError = sidepanelTabId === null ? new URLSearchParams(window.location.hash.replace(/^#/u, '')).get('error') : null;
+    const tooLong = hashError === 'too-long';
+    const localPdf = hashError === 'local-pdf';
     if (window.location.hash) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    const messageText = (key: PdfWorkspaceMessageKey) => getPdfWorkspaceMessage(dependencies.language?.() ?? config.uiLanguage, key);
     let disposed = false;
     let receivedPayload = false;
     let claimTimer: ReturnType<typeof setTimeout> | undefined;
@@ -150,6 +166,7 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
     };
     let card: NativePdfSelectionCard | null = null;
     let cardHost: HTMLElement | null = null;
+    let openReaderButton: HTMLButtonElement | null = null;
     let sourceUrl: string | null = null;
     let generation = 0;
     let loadGeneration = 0;
@@ -160,7 +177,7 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
     const releaseCard = () => {
         generation += 1;
         card?.dispose(); card = null;
-        cardHost = null; sourceUrl = null;
+        cardHost = null; openReaderButton = null; sourceUrl = null;
         const selection = window.getSelection();
         if (source && selection?.containsNode(source, true)) selection.removeAllRanges();
         range?.detach(); range = null; source = null;
@@ -178,44 +195,72 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
         root.replaceChildren();
     };
     const close = () => {if (disposed) return; dispose(); dependencies.close();};
-    const showMessage = (message: string) => {
+    const openDocumentReader = (url?: string) => {
+        (dependencies.openInReader ?? defaultOpenInReader)(url);
+    };
+    const showMessage = (message: string, options?: {showOpenDocumentPage?: boolean}) => {
         releaseCard();
         const status = document.createElement('p'); status.className = 'native-pdf-selection-status'; status.setAttribute('role', 'status'); status.textContent = message;
-        const exit = document.createElement('button'); exit.className = 'native-pdf-selection-exit'; exit.type = 'button'; exit.textContent = sidepanelTabId !== null ? '关闭侧边栏' : '关闭窗口'; exit.addEventListener('click', close, {once: true});
-        root.replaceChildren(status, exit);
+        const nodes: HTMLElement[] = [status];
+        if (options?.showOpenDocumentPage) {
+            const openDoc = document.createElement('button');
+            openDoc.className = 'native-pdf-selection-open-reader';
+            openDoc.type = 'button';
+            openDoc.textContent = messageText('nativePdfSelection.openDocumentPage');
+            openDoc.addEventListener('click', () => openDocumentReader());
+            nodes.push(openDoc);
+        }
+        const exit = document.createElement('button'); exit.className = 'native-pdf-selection-exit'; exit.type = 'button'; exit.textContent = messageText(sidepanelTabId !== null ? 'nativePdfSelection.closeSidepanel' : 'nativePdfSelection.closeWindow'); exit.addEventListener('click', close, {once: true});
+        nodes.push(exit);
+        root.replaceChildren(...nodes);
     };
-    // 来源摘要仅提供本页 Range，不能让卡片的外部点击监听把结果视图留成空白。
+    // 来源摘要仅提供本页 Range，不能让卡片的外部点击监听把结果视图留成空白；显式打开阅读器按钮保持可点击。
     const keepSourcePassive = (event: Event) => {
-        if (card && cardHost && !cardHost.contains(event.target as Node)) {event.preventDefault(); event.stopImmediatePropagation();}
+        const target = event.target as Node | null;
+        if (openReaderButton && target && openReaderButton.contains(target)) return;
+        if (card && cardHost && !cardHost.contains(target)) {event.preventDefault(); event.stopImmediatePropagation();}
     };
     const loadSelection = async (claimPayload: () => Promise<unknown>, isLiveUpdate: boolean) => {
         const currentLoad = ++loadGeneration;
         try {
             await dependencies.ready;
             if (disposed || currentLoad !== loadGeneration) return;
-            if (!dependencies.enabled()) {showMessage('划词翻译已关闭，请启用后重新选择文字。'); return;}
+            if (!dependencies.enabled()) {showMessage(messageText('nativePdfSelection.disabled')); return;}
             const claimed = await claimPayload();
             if (disposed || currentLoad !== loadGeneration) return;
-            if (claimed && typeof claimed === 'object' && (claimed as {error?: unknown}).error === 'too-long') {
+            const claimedError = claimed && typeof claimed === 'object' ? (claimed as {error?: unknown}).error : undefined;
+            if (claimedError === 'too-long') {
                 receivedPayload = true;
                 cancelClaimTimer();
-                showMessage('单次最多翻译 4096 个字符，请缩小选区后重试。');
+                showMessage(messageText('nativePdfSelection.tooLong'));
+                return;
+            }
+            if (claimedError === 'local-pdf') {
+                receivedPayload = true;
+                cancelClaimTimer();
+                showMessage(messageText('nativePdfSelection.localPdfHint'), {showOpenDocumentPage: true});
                 return;
             }
             const payload = parseNativePdfSelectionPayload(claimed);
             if (!payload) {
                 if (isLiveUpdate && card) return;
-                showMessage('选区已失效，请返回 PDF 重新选中文字并右键翻译。');
+                showMessage(messageText('nativePdfSelection.expired'));
                 return;
             }
             receivedPayload = true;
             cancelClaimTimer();
-            if (!dependencies.enabled(payload.sourceUrl)) {showMessage('此页面的划词翻译已关闭，请启用后重新选择文字。'); return;}
+            if (!dependencies.enabled(payload.sourceUrl)) {showMessage(messageText('nativePdfSelection.siteDisabled')); return;}
             releaseCard();
             const heading = document.createElement('header'); heading.className = 'native-pdf-selection-source'; heading.setAttribute('data-i18n-ignore', '');
             const origin = document.createElement('small'); origin.textContent = payload.title || new URL(payload.sourceUrl).hostname; origin.title = payload.sourceUrl;
-            const quote = document.createElement('p'); quote.setAttribute('aria-label', '选中的原文'); quote.setAttribute('contenteditable', 'false');
-            source = document.createTextNode(payload.text); quote.append(source); heading.append(origin, quote);
+            const openReader = document.createElement('button');
+            openReader.className = 'native-pdf-selection-open-reader';
+            openReader.type = 'button';
+            openReader.textContent = messageText('nativePdfSelection.openInReader');
+            openReader.addEventListener('click', () => openDocumentReader(payload.sourceUrl));
+            openReaderButton = openReader;
+            const quote = document.createElement('p'); quote.setAttribute('aria-label', messageText('nativePdfSelection.selectedSourceAria')); quote.setAttribute('contenteditable', 'false');
+            source = document.createTextNode(payload.text); quote.append(source); heading.append(origin, openReader, quote);
             const host = document.createElement('section'); host.id = 'fluent-read-selection-translator-container'; host.className = 'native-pdf-selection-card';
             root.replaceChildren(heading, host);
             cardHost = host; sourceUrl = payload.sourceUrl;
@@ -224,28 +269,28 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
             const mounted = await dependencies.mountCard(host, adapter, close);
             if (disposed || requestGeneration !== generation || currentLoad !== loadGeneration) {mounted.dispose(); return;}
             card = mounted;
-            if (!dependencies.enabled(payload.sourceUrl)) {showMessage('此页面的划词翻译已关闭，请启用后重新选择文字。'); return;}
+            if (!dependencies.enabled(payload.sourceUrl)) {showMessage(messageText('nativePdfSelection.siteDisabled')); return;}
             const selection = window.getSelection();
-            if (!selection) {showMessage('无法打开此选区，请返回 PDF 重新选中文字并右键翻译。'); return;}
+            if (!selection) {showMessage(messageText('nativePdfSelection.cannotOpenSelection')); return;}
             range = document.createRange(); range.selectNodeContents(source);
             selection.removeAllRanges(); selection.addRange(range);
-            if (!card.translate(payload.text)) {showMessage('无法打开此选区，请返回 PDF 重新选中文字并右键翻译。'); return;}
+            if (!card.translate(payload.text)) {showMessage(messageText('nativePdfSelection.cannotOpenSelection')); return;}
             await card.focus();
         } catch {
-            if (!disposed && currentLoad === loadGeneration) showMessage('无法打开划词翻译，请返回 PDF 重新选中文字并右键翻译。');
+            if (!disposed && currentLoad === loadGeneration) showMessage(messageText('nativePdfSelection.cannotOpenGeneric'));
         }
     };
     // 页面定时器独立于 MV3 后台；配置水合或 claim 卡住时也能退出。
     // 不存正文或票据；已交付后的卡片生命周期仍由现有逻辑管理。
-    if ((sidepanelTabId !== null || token) && !tooLong) claimTimer = setTimeout(() => {
+    if ((sidepanelTabId !== null || token) && !tooLong && !localPdf) claimTimer = setTimeout(() => {
         if (!receivedPayload) close();
     }, NATIVE_PDF_SELECTION_PAGE_TIMEOUT_MS);
-    showMessage('正在打开划词翻译…');
+    showMessage(messageText('nativePdfSelection.opening'));
     window.addEventListener('pagehide', dispose);
     document.addEventListener('pointerdown', keepSourcePassive, true);
     document.addEventListener('pointerup', keepSourcePassive, true);
     unsubscribe = dependencies.subscribe?.(() => {
-        if (!disposed && sourceUrl && !dependencies.enabled(sourceUrl)) showMessage('此页面的划词翻译已关闭，请启用后重新选择文字。');
+        if (!disposed && sourceUrl && !dependencies.enabled(sourceUrl)) showMessage(messageText('nativePdfSelection.siteDisabled'));
     });
     if (sidepanelTabId !== null) {
         unsubscribeUpdate = dependencies.subscribeUpdate?.(sidepanelTabId, update => {
@@ -258,7 +303,11 @@ export function mountNativePdfSelectionApp(selector: string, dependencies: Nativ
             await loadSelection(() => claimInitial(sidepanelTabId), false);
             return;
         }
-        if (!token) {showMessage(tooLong ? '单次最多翻译 4096 个字符，请缩小选区后重试。' : '选区已失效，请返回 PDF 重新选中文字并右键翻译。'); return;}
+        if (!token) {
+            if (localPdf) {showMessage(messageText('nativePdfSelection.localPdfHint'), {showOpenDocumentPage: true}); return;}
+            showMessage(messageText(tooLong ? 'nativePdfSelection.tooLong' : 'nativePdfSelection.expired'));
+            return;
+        }
         await loadSelection(() => dependencies.claim(token), false);
     })();
     return {ready, dispose};

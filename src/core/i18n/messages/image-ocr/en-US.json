@@ -1,0 +1,6 @@
+{
+  "engineCapabilityTitle": "Local PaddleOCR · AI Vision for Extended Scripts",
+  "engineCapabilityDescription": "Chinese, Japanese, English, and Latin scripts run locally via PaddleOCR ONNX; Korean, Russian, Arabic, and Hebrew route to AI Vision LLM.",
+  "visionLlmBadge": "AI Vision",
+  "legacyPackHint": "Legacy language packs below are retained for cache cleanup and compatibility."
+}

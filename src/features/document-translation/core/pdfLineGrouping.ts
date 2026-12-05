@@ -156,18 +156,42 @@ export function pdfLayoutLines(
     const rows: Array<{runs: PdfLayoutAtom[]; font: number; baseline: number; samples: number; first: number}> = [];
     const rowMembership = new Map<PdfLayoutAtom, (typeof rows)[number]>();
     const unique = uniquePaintAtoms(atoms);
+    // 为向量重音与根号建立空间桶，避免在重数学页上退化为 O(N²) 全表扫描。
+    const mathAccentBuckets = new Map<string, PdfLayoutAtom[]>();
+    const accentScale = Math.max(1, unique.reduce((max, atom) => Math.max(max, atom.fontSize), 0));
+    const hasAccentOrSqrt = unique.some(atom => /^[→^√]$/u.test(atom.text));
+    if (hasAccentOrSqrt) {
+        for (const atom of unique) {
+            const key = `${Math.floor(atom.x / accentScale)}:${Math.floor(atom.baseline / accentScale)}`;
+            const bucket = mathAccentBuckets.get(key);
+            if (bucket) bucket.push(atom);
+            else mathAccentBuckets.set(key, [atom]);
+        }
+    }
+    const nearbyAccentTargets = (x: number, baseline: number): PdfLayoutAtom[] => {
+        const col = Math.floor(x / accentScale);
+        const row = Math.floor(baseline / accentScale);
+        const hits: PdfLayoutAtom[] = [];
+        for (let dx = -1; dx <= 1; dx += 1) {
+            for (let dy = -1; dy <= 1; dy += 1) {
+                const bucket = mathAccentBuckets.get(`${col + dx}:${row + dy}`);
+                if (bucket) hits.push(...bucket);
+            }
+        }
+        return hits;
+    };
     // TeX 根号字形的基线可能抬高到上一行；被开方字形紧贴根号右端，按它的基线归行。
     const associated = unique.map(atom => {
         // 向量箭头、单位向量帽号与主字形重叠且位于其上方，先归到主字形基线。
         // 否则一排重音符会成为稀疏的独立行，并被误用作正文中的栏间留白证据。
         if (/^[→^]$/u.test(atom.text)) {
-            const base = unique.find(other => /^[\p{L}]$/u.test(other.text) && other.fontSize >= atom.fontSize * 0.85 && other.fontSize <= atom.fontSize * 1.2
+            const base = nearbyAccentTargets(atom.x, atom.baseline).find(other => /^[\p{L}]$/u.test(other.text) && other.fontSize >= atom.fontSize * 0.85 && other.fontSize <= atom.fontSize * 1.2
                 && other.baseline - atom.baseline >= atom.fontSize * 0.4 && other.baseline - atom.baseline <= atom.fontSize
                 && Math.abs(other.x + other.width / 2 - atom.x - atom.width / 2) <= atom.fontSize * 0.25);
             if (base) return {...atom, baseline: base.baseline};
         }
         if (atom.text !== '√') return atom;
-        const next = unique.filter(other => other !== atom && /^[\p{L}\d(]/u.test(other.text)
+        const next = nearbyAccentTargets(right(atom), atom.baseline).filter(other => other !== atom && /^[\p{L}\d(]/u.test(other.text)
             && Math.abs(other.x - right(atom)) <= atom.fontSize * 0.35 && other.fontSize >= atom.fontSize * 0.8
             && other.baseline - atom.baseline > atom.fontSize * 0.35 && other.baseline - atom.baseline <= atom.fontSize)
             .sort((a, b) => Math.abs(a.x - right(atom)) - Math.abs(b.x - right(atom)) || a.baseline - b.baseline)[0];
@@ -388,12 +412,17 @@ export function pdfLayoutLines(
             const bounds = runs.reduce<Rectangle>((box, run) => union(box, run), runs[0]);
             const dominant = [...runs].sort((a, b) => b.width - a.width)[0];
             const fontSize = median(runs.filter(run => layoutFont(run) >= layoutFont(dominant) * 0.85).map(run => layoutFont(run)));
+            const rtlRuns = runs.filter(run => run.dir === 'rtl').length;
+            const lineDir = rtlRuns > 0 && rtlRuns * 2 >= runs.length ? 'rtl' as const : undefined;
+            const rotationDeg = dominant.rotationDeg;
             result.push({
                 ...bounds,
                 text: joinRuns(runs),
                 baseline: median(runs.filter(run => layoutFont(run) >= fontSize * 0.85).map(run => run.baseline)),
                 fontSize,
                 fontFamily: dominant.fontFamily,
+                ...(lineDir ? {dir: lineDir} : {}),
+                ...(rotationDeg ? {rotationDeg} : {}),
                 runs: runs.map(run => ({...run})),
             });
         }

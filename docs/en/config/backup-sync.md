@@ -1,18 +1,18 @@
 # Backup & sync
 
-Protect your settings, API credentials, and learning data before switching browsers, moving devices, or reinstalling—with clear boundaries between local files, automatic snapshots, and optional cloud sync.
+Protect your settings and learning data under **Settings → System and data → Backup and restore**.
 
-<GuideVisual kind="backup" en />
+Use **Backup & import** for local JSON and cloud sync providers, and **Settings history** for 6-hour automatic snapshots with diff restore. You decide which preferences sync to the cloud and which credentials stay local.
 
-<DocDiagram kind="backup-sync-compare" en />
+<LiveDemo kind="sync-live" en />
 
-## 1. Local full backup (Recommended for migration) {#local-full-backup}
+## 1. Local full backup {#local-full-backup}
 
 Best for migrating all settings, vocabulary, and model usage together:
 
-1. Open **Settings → Backup & restore → Local backup** and click **Export backup**.
+1. Open **Settings → System and data → Backup and restore → Backup & import** and click **Export backup**.
 2. Optionally check **Include word context** (off by default) and save the JSON file.
-3. On the destination browser, import the file, review the scope summary and diffs, and confirm restore.
+3. On the destination browser, click **Import backup**, review the scope summary and diffs, and confirm restore.
 
 ::: warning Keep full backup files private
 Local full backups are **unencrypted JSON** and may contain API keys, credentials, saved sentences, and source URLs. Never attach them to public bug reports. Legacy backups remain importable.
@@ -56,8 +56,6 @@ All 6 cloud sync options share the same scope controls, two-step diff preview, a
 | **Personal corrections** | Confirmed translation correction rules and project assignments, merged deterministically by identity and latest version | **Off by default** (confirmed in sync preview) |
 | **Reading materials metadata** | Titles, source URLs, reading progress, topics, and personal notes without large local file blobs | **Off by default** (confirmed in sync preview) |
 
-All learning asset toggles are off by default; when enabled, the sync preview shows per-category local/cloud counts and incoming `+N / ~M` diffs before confirmation.
-
 ### Key encryption (Default key / Personal key)
 
 Every cloud backup follows a strict **local encryption before upload** flow: data is encrypted on your device before leaving the browser so remote storage holds ciphertext only. Under the hood, FluentRead uses **`AES-256-GCM`** with keys derived via **`PBKDF2-SHA256` (600,000 iterations)**, a fresh random 16-byte salt and 12-byte IV per upload, and authenticated additional data (AAD) to prevent tampering or downgrade attacks (end-to-end / zero-knowledge encryption technical details below):
@@ -99,7 +97,7 @@ Supported on **desktop Google Chrome** and compatible desktop Chromium browsers 
 2. Start sync and authorize (`drive.appdata` hidden app-data scope only—never accesses regular Drive files, Gmail, or contacts, and never stores a refresh token).
 3. Verify the account, choose **Save local**, **Restore cloud**, or **Smart merge**, review diffs, and confirm.
 
-See [Privacy policy · Google Drive sync](/en/guide/privacy#google-drive-configuration-sync) for full permissions and retention details.
+See [Privacy policy · Google Drive sync](/en/guide/privacy#google-drive-configuration-sync).
 
 ### Microsoft OneDrive {#onedrive-configuration-sync}
 
@@ -141,11 +139,9 @@ Ideal for **zero-config** syncing across devices signed into the same browser pr
 
 ### WebDAV cloud backup {#webdav-cloud-backup}
 
-Works with Nutstore, Koofr, Synology NAS, Nextcloud, and standard WebDAV servers. Enter directory URL, username, and app password, click **Test and save** (connection credentials never enter cloud backups), then run a manual sync and confirm upload—or enable optional scheduled auto-sync.
+Works with Nutstore, Koofr, Synology NAS, Nextcloud, and standard WebDAV servers. Enter directory URL, username, and app password, click **Test and save** (connection credentials never enter cloud backups), then run a manual sync and confirm upload—or enable optional scheduled auto-sync. See the [WebDAV cloud backup guide](/en/guide/webdav).
 
-Step-by-step setup: [WebDAV cloud backup guide](/en/guide/webdav).
-
-## 6. Deleting a cloud backup {#delete-a-cloud-backup}
+## 6. Delete cloud backup {#delete-a-cloud-backup}
 
 Choose your cloud service under **Cloud backup**, click **Delete cloud backup**, verify the account/server/storage target, type the confirmation phrase, and confirm:
 
@@ -153,13 +149,16 @@ Choose your cloud service under **Cloud backup**, click **Delete cloud backup**,
 - Every provider enforces conditional version verification before deleting and aborts safely if another device updated the backup.
 - Revoking access, clearing a connection, or uninstalling does not delete cloud files; check your cloud provider’s trash/version history separately.
 
-## Cache vs. backup {#how-cache-differs-from-backup}
+## 7. Cache vs. backup {#how-cache-differs-from-backup}
 
-The **translation cache** only speeds up repeated passages; clearing it never deletes vocabulary and cannot replace backups.
+**Translation cache** (under **Advanced & Privacy → Translation cache**) only speeds up repeated paragraphs and saves quota. Clearing it never deletes vocabulary collections and cannot restore settings.
 
-## Related guides
-
-- [GitHub Gist cloud sync guide](/en/config/github-gist-sync)
-- [WebDAV cloud backup guide](/en/guide/webdav)
-- [Learning center data & migration](/en/guide/vocabulary-book#data-and-migration)
-- [Privacy policy](/en/guide/privacy)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/config/github-gist-sync">GitHub Gist cloud sync guide →</a>
+    <a href="/en/guide/webdav">WebDAV cloud backup guide →</a>
+    <a href="/en/guide/vocabulary-book">Learning center →</a>
+    <a href="/en/guide/privacy">Privacy policy →</a>
+  </div>
+</div>

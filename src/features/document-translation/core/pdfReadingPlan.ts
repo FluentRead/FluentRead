@@ -7,6 +7,7 @@
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import type {ParsedDocument, PdfDocumentPage} from '@/src/features/document-translation/core/document';
+import {pdfClipPageRect, pdfContentDimensions} from './pdfCoordinates';
 import {groupPdfReadingRegions} from './pdfReadingRegions';
 import type {PdfReadingEntry, PdfReadingRect, PdfReadingRegionEntry, PdfReadingTextEntry} from './pdfReadingRegions';
 export type {PdfReadingEntry, PdfReadingRect, PdfReadingRegionEntry, PdfReadingTextEntry} from './pdfReadingRegions';
@@ -20,14 +21,7 @@ const SOURCE_CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u;
 
 /** 区域始终采用 rotation=0 的内容坐标，展示和导出在各自边界处理页面旋转。 */
 function boundedRect(rect: PdfReadingRect, page: PdfDocumentPage): PdfReadingRect | undefined {
-    if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return;
-    const rotated = page.rotation === 90 || page.rotation === 270;
-    const pageWidth = rotated ? page.height : page.width;
-    const pageHeight = rotated ? page.width : page.height;
-    const x = Math.max(0, rect.x), y = Math.max(0, rect.y);
-    const right = Math.min(pageWidth, rect.x + rect.width), bottom = Math.min(pageHeight, rect.y + rect.height);
-    if (right <= x || bottom <= y) return;
-    return {x, y, width: right - x, height: bottom - y};
+    return pdfClipPageRect(rect, page);
 }
 
 function containsRect(container: PdfReadingRect, rect: PdfReadingRect): boolean {
@@ -82,8 +76,10 @@ export function buildPdfReadingPlan(document: ParsedDocument, page: PdfDocumentP
     // 原保护规则先确定全部文字；合并后的图片范围不能再参与文字删减。
     const entries = groupPdfReadingRegions(page, [...regions, ...text].sort((left, right) => left.order - right.order).map(({entry}) => entry), sourceControlIndexes);
     // 扫描页或没有可提取内容的页面仍可先读原图，不能在原文重排时变成空白页。
-    if (!entries.length) entries.push({kind: 'region', id: `pdf-${page.pageNumber}-region-page`, pageNumber: page.pageNumber, role: 'figure', segmentIndexes: [],
-        sourceRect: {x: 0, y: 0, width: page.rotation === 90 || page.rotation === 270 ? page.height : page.width,
-            height: page.rotation === 90 || page.rotation === 270 ? page.width : page.height}});
+    if (!entries.length) {
+        const {width, height} = pdfContentDimensions(page);
+        entries.push({kind: 'region', id: `pdf-${page.pageNumber}-region-page`, pageNumber: page.pageNumber, role: 'figure', segmentIndexes: [],
+            sourceRect: {x: 0, y: 0, width, height}});
+    }
     return {pageNumber: page.pageNumber, entries, hasTranslation};
 }

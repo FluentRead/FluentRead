@@ -1,28 +1,31 @@
 # Bilingual share cards
 
-Turn a selection and its translation into an image to save or share. Cards are generated locally without another translation request or text upload.
+Turn any selection excerpt and translation into a clean bilingual image locally, with zero extra API calls or uploads. Open **Selection card top-right → Create card**.
 
-<GuideVisual kind="share" en />
+<LiveDemo kind="share-card-live" en />
 
-## Make a card
+## Quick start
 
-1. Select text, open its translation card, and choose **Create card**.
-2. Pick a style. Use **Edit excerpt** to change the text, or **More options** for size, font size, and bilingual order.
-3. Check the preview, then choose **Save image** or **Copy image**.
+1. Select a passage on any webpage, open its selection card, and click **Create card**.
+2. Pick a visual theme. Click **Edit excerpt** to refine wording for this card only, or **More options** to change canvas size, font size, and bilingual order.
+3. Check the preview, then click **Copy image** or **Save image**.
 
-This entry is available in selection translation results. Hover and full-page translation do not have a card button. Editing an excerpt changes this card only.
+## Styles & privacy
 
-## Adjust and export
+| Option | Details |
+| --- | --- |
+| 8 visual themes | Coral, Sky, Prism, Pearl, Matcha, Linen, Sunset, Blueprint |
+| Canvas size | **Adaptive height** fits longer passages, while **Square** suits short quotes; switch back to adaptive if text overflows |
+| Source & credit | Starts with the site domain; rename to an author, hide it, or toggle the brand credit |
 
-- **Style:** choose Coral, Sky, Prism, Pearl, Matcha, Linen, Sunset, or Blueprint.
-- **Size:** use adaptive height for longer excerpts and a square for short ones. If a square overflows, shorten the text or switch to adaptive height.
-- **Source and credit:** the source starts with the website domain. Change it to an author or hide it, and adjust the brand credit if needed.
+- **Generated locally**: Style preferences are saved, while excerpts and rendered images are never written to extension settings (rich text and math render as plain text).
+- **Copy image failed**: Click **Save image** instead and open the file from your browser's download list.
 
-The preview uses the export layout. Style preferences are retained; excerpts and images are not stored in extension settings. Rich text and formulas become plain text.
-
-If copying fails, choose **Save image**. A download message means the download has started; check the browser’s download list for the file.
-
-## Related guides
-
-- [Selection translation](/en/guide/deepseek-harness)
-- [Data and privacy](/en/guide/privacy)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/deepseek-harness">Selection translation →</a>
+    <a href="/en/guide/vocabulary-book">Learning center →</a>
+    <a href="/en/guide/privacy">Privacy policy →</a>
+  </div>
+</div>

@@ -1,0 +1,267 @@
+/* Shared FluentRead docs live-demo shell, crisp SVG pointer cursors, click ripples, and tactile keycaps. */
+
+.ld {
+  container-type: inline-size;
+  margin: 24px 0 28px;
+}
+
+/* Pre-reserved zero-layout-shift stage wrapper:
+   .ld-sizer stays in normal flow to reserve exact tallest natural height;
+   .ld-live overlays via absolute positioning so inner animations can NEVER shift outer layout (0.00px CLS). */
+.ld-lock {
+  position: relative;
+}
+
+.ld-lock > .ld-sizer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ld-lock > .ld-live {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+}
+
+.ld-sizer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.vp-doc .ld p,
+.vp-doc .ld h4,
+.vp-doc .ld h5,
+.ld p,
+.ld h4,
+.ld h5 {
+  margin: 0;
+}
+
+.ld-frame {
+  position: relative;
+  border: 1px solid var(--fr-docs-line, #e7eaf1);
+  border-radius: 12px;
+  background: var(--fr-docs-surface, #ffffff);
+  color: var(--fr-docs-ink, #172033);
+  overflow: hidden;
+  box-shadow: 0 4px 18px rgba(22, 27, 38, 0.05);
+  font-family: var(--vp-font-family-base, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+}
+
+.dark .ld-frame {
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28);
+}
+
+.ld-chrome-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--fr-docs-line, #e7eaf1);
+  background: var(--fr-docs-surface-soft, #f7f8fb);
+  font-size: 12px;
+  color: var(--fr-docs-muted, #5d6678);
+}
+
+.ld-dots {
+  display: inline-flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ld-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fr-docs-line-strong, #d2d7e2);
+  opacity: 0.82;
+}
+
+.ld-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--fr-docs-muted, #5d6678);
+}
+
+/* Bilingual reading typography shared across demos */
+.ld-orig {
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--fr-docs-ink, #172033);
+}
+
+.ld-tr {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--vp-c-brand-1, #d4235a);
+  padding-left: 10px;
+  border-left: 2px solid var(--fr-docs-brand, #ef4776);
+}
+
+/* Crisp SVG pointer cursors (arrow / I-beam / crosshair) */
+.ld-ptr {
+  position: absolute;
+  pointer-events: none;
+  z-index: 20;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.34));
+}
+
+.dark .ld-ptr {
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.65));
+}
+
+.ld-ptr-arrow {
+  width: 20px;
+  height: 22px;
+  transform-origin: 2px 2px;
+}
+
+.ld-ptr-arrow svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ld-ptr-ibeam {
+  width: 14px;
+  height: 20px;
+  transform-origin: center center;
+}
+
+.ld-ptr-ibeam svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ld-ptr-crosshair {
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  margin-top: -11px;
+  transform-origin: center center;
+}
+
+.ld-ptr-crosshair svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Expanding click ripple ring */
+.ld-ripple {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
+  margin-top: -13px;
+  border-radius: 50%;
+  border: 2px solid var(--fr-docs-brand, #ef4776);
+  background: rgba(239, 71, 118, 0.16);
+  pointer-events: none;
+  z-index: 18;
+  opacity: 0;
+  transform: scale(0.35);
+  will-change: transform, opacity;
+}
+
+/* Tactile physical keycaps */
+.ld-keycap-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.ld-keycap-plus {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fr-docs-muted, #5d6678);
+}
+
+.ld-keycap {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--fr-docs-line-strong, #d2d7e2);
+  border-bottom-width: 3px;
+  background: var(--fr-docs-surface, #ffffff);
+  color: var(--fr-docs-ink, #172033);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  transition: transform 120ms ease, border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.dark .ld-keycap {
+  background: var(--fr-docs-surface-soft, #232833);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* Status pills */
+.ld-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ld-pill-success {
+  background: var(--fr-docs-success-soft, #eaf7f3);
+  color: var(--fr-docs-success, #147e5c);
+  border: 1px solid var(--fr-docs-success-border, #c7e6e0);
+}
+
+.ld-pill-brand {
+  background: var(--fr-docs-brand-soft, #fff0f5);
+  color: var(--vp-c-brand-1, #d4235a);
+  border: 1px solid var(--fr-docs-brand-border, #f3cdd9);
+}
+
+.ld-pill-neutral {
+  background: var(--fr-docs-surface, #ffffff);
+  color: var(--fr-docs-muted, #5d6678);
+  border: 1px solid var(--fr-docs-line, #e7eaf1);
+}
+
+@container (max-width: 560px) {
+  .ld-chrome-bar {
+    padding: 8px 11px;
+    gap: 7px;
+  }
+
+  .ld-orig {
+    font-size: 13px;
+  }
+
+  .ld-tr {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ld .ld-ptr,
+  .ld .ld-ripple {
+    display: none !important;
+  }
+}

@@ -4,6 +4,7 @@
  * 主要内容：同时支持窄存储桥接（ZoteroFontStorage）与旧式文件 IO 端口，把固定摘要字体映射为 Cache 的响应端口并移除无效写入权限参数；离线缓存未命中时快速失败；下载、大小限制、摘要校验、损坏修复和取消仍由共享字体加载器处理，已验证字节只以副本交给调用方。
  * 模块边界：不访问 Zotero 全局、文献内容或凭据；宿主显式注入窄存储或文件 API，缓存不可用时仍可使用经过校验的会话字体。
  */
+import {sha256} from '@noble/hashes/sha256';
 import {asArrayBufferBytes} from '../../src/shared/function/arrayBufferBytes';
 import {createPdfReadingFontLoader, PDF_READING_FONT_BYTES, PDF_READING_FONT_CACHE_KEY,
     PDF_READING_FONT_SHA256} from '../../src/features/document-translation/services/pdfReadingFont';
@@ -25,6 +26,17 @@ export interface ZoteroFontIO {
 export type ZoteroFontCacheOptions =
     | {storage: ZoteroFontStorage; fetch?: typeof globalThis.fetch}
     | {io: ZoteroFontIO; directory: string; join?: (...parts: string[]) => string; fetch?: typeof globalThis.fetch};
+
+/** 优先使用 WebCrypto，在受限 Zotero 内容帧回退到纯 JS SHA-256，确保字体校验稳定成功。 */
+export async function zoteroSha256Digest(data: ArrayBuffer): Promise<ArrayBuffer> {
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+        try {
+            return await crypto.subtle.digest('SHA-256', data);
+        } catch { /* fall back to pure-JS sha256 */ }
+    }
+    const hash = sha256(new Uint8Array(data));
+    return asArrayBufferBytes(hash).buffer;
+}
 
 /** 只缓存底层完整性校验成功的结果；副本防止 PDF 导出器或调用方修改下一份文档使用的字体。 */
 export function memoizeZoteroFontLoader(load: ZoteroFontLoader): ZoteroFontLoader {
@@ -111,5 +123,6 @@ export function createZoteroFontLoader(options: ZoteroFontCacheOptions): ZoteroF
     return memoizeZoteroFontLoader(createPdfReadingFontLoader({
         openCache: async () => cache,
         fetch: offlineAwareFetch,
+        digest: zoteroSha256Digest,
     }));
 }

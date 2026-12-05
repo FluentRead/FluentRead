@@ -1,7 +1,7 @@
 /**
  * @file src/features/document-translation/services/exportWorkflow.ts
  * 文件职责：拥有单文档与批量文档导出的操作资格、取消和下载资源生命周期。
- * 主要内容：调用时捕获任务、原文、译文和修订；编码与归档结束后再次检查任务身份，取消或切换后拒绝下载旧内容；仅确认已导出的修订，集中清理对象 URL 与成功提示计时器。
+ * 主要内容：调用时捕获任务、原文、译文、修订与导出预设；编码与归档结束后再次检查任务身份，取消或切换后拒绝下载旧内容；批量导出同样遵循调用方传入的 PDF 展示形态与质量预设，仅确认已导出的修订，集中清理对象 URL 与成功提示计时器。
  * 模块边界：不保存第二份任务状态、不实现格式编码或历史提交；任务资格、编码、展示事件与浏览器下载通过显式端口连接。
  */
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
@@ -11,11 +11,17 @@ import type {PdfReadingPresentation} from '../core/pdfReadingPlan';
 import type {createDocumentDownload, PdfExportProgress} from './binary';
 import type {generateDocumentArchive} from './archive';
 import type {DocumentQueueItem} from '../ui/useDocumentTasks';
+import type {PdfExportQualityPreset, PdfPageRange} from './pdf-export/pdfExportPresets';
 
 type ExportKind = 'single' | 'batch';
 export type DocumentExportProgress = {kind: ExportKind; name?: string} & (
     {pdf: PdfExportProgress} | {percent: number} | {saving: true}
 );
+export interface DocumentExportExtraOptions {
+    pdfQualityPreset?: PdfExportQualityPreset;
+    pdfPageRange?: PdfPageRange;
+    pdfIncludeAnnotations?: boolean;
+}
 export interface DocumentExportPorts {
     createDownload: typeof createDocumentDownload;
     createArchive(): Promise<JSZip>;
@@ -111,26 +117,32 @@ export function createDocumentExportWorkflow(ports: DocumentExportPorts) {
     }
 
     return {
-        single(task: DocumentQueueItem, mode: DocumentRenderMode, presentation: PdfReadingPresentation): Promise<void> {
+        single(task: DocumentQueueItem, mode: DocumentRenderMode, presentation: PdfReadingPresentation, extra?: DocumentExportExtraOptions): Promise<void> {
             if (!task.document) return Promise.resolve();
             const value = snapshot(task);
             return run('single', [value], async (signal, current) => {
-                const download = await ports.createDownload(value.document, value.translations, mode, {signal, pdfPresentation: presentation,
+                const download = await ports.createDownload(value.document, value.translations, mode, {
+                    signal,
+                    pdfPresentation: presentation,
                     ...(value.pdfFigureImages ? {pdfFigureImages: value.pdfFigureImages} : {}),
+                    ...extra,
                     onPdfProgress: pdf => {if (current()) ports.onProgress({kind: 'single', pdf});},
                     onArchiveProgress: percent => {if (current()) ports.onProgress({kind: 'single', percent});},
                 });
                 return {blob: new Blob([typeof download.data === 'string' ? download.data : asArrayBufferBytes(download.data)], {type: download.mimeType}), fileName: download.fileName};
             });
         },
-        batch(tasks: readonly DocumentQueueItem[], mode: DocumentRenderMode): Promise<void> {
+        batch(tasks: readonly DocumentQueueItem[], mode: DocumentRenderMode, presentation: PdfReadingPresentation = 'layout', extra?: DocumentExportExtraOptions): Promise<void> {
             const values = tasks.filter(task => task.document).map(snapshot);
             return run('batch', values, async (signal, current) => {
                 const zip = await ports.createArchive();
                 for (const [index, value] of values.entries()) {
                     if (!current()) return null;
-                    const download = await ports.createDownload(value.document, value.translations, mode, {signal, pdfPresentation: 'layout',
+                    const download = await ports.createDownload(value.document, value.translations, mode, {
+                        signal,
+                        pdfPresentation: presentation,
                         ...(value.pdfFigureImages ? {pdfFigureImages: value.pdfFigureImages} : {}),
+                        ...extra,
                         onPdfProgress: pdf => {if (current()) ports.onProgress({kind: 'batch', name: value.task.name, pdf});},
                         onArchiveProgress: percent => {if (current()) ports.onProgress({kind: 'batch', name: value.task.name, percent});},
                     });

@@ -8,6 +8,7 @@ import TransferFlow from './TransferFlow.vue'
 import DemoSteps from './DemoSteps.vue'
 import SettingsGuide from './SettingsGuide.vue'
 import HighlightGuide from './HighlightGuide.vue'
+import ZoteroGuide from './ZoteroGuide.vue'
 import { useDemoPlayback } from './useDemoPlayback'
 const props = defineProps<{ kind: string; en?: boolean; compact?: boolean }>()
 const { lang } = useData()
@@ -239,6 +240,12 @@ const activeStage = computed(() => (step.value === 0 ? 0 : step.value < 3 ? 1 : 
     :en="english"
   />
   <HighlightGuide v-else-if="kind === 'highlight'" :en="english" />
+  <ZoteroGuide
+    v-else-if="kind === 'zotero-install' || kind === 'zotero-workflow' || kind === 'zotero-reading'"
+    :key="kind"
+    :kind="kind"
+    :en="english"
+  />
   <BrandReader v-else-if="kind === 'webpage'" :en="english" />
   <FeatureDemo v-else-if="kind === 'document'" kind="document" :en="english" />
   <SettingsGuide

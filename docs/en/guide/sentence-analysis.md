@@ -1,26 +1,29 @@
 # Sentence structure
 
-See the role of each phrase to make a long sentence easier to understand.
+Break complex sentences into color-coded clause roles and parts of speech so nested grammar makes sense at a glance. Open from **Selection card header → Structure**.
 
 <GrammarDemo en />
 
-## Use it on a webpage
+## Quick start
 
-1. Enable **Selection translation** and choose **Card view**.
-2. Configure a service and model under **AI explanations**.
-3. Select a sentence, open its translation card, and choose **Structure**.
-4. Choose a phrase, or use the left and right arrow keys, to read its explanation.
+1. Open **Settings → Translation & Interaction → Selection translation**, enable selection (Card view), and configure an AI provider and model under **AI deep explanation**.
+2. Highlight a complex sentence on any webpage, open its selection card, and click **Structure**.
+3. Click any phrase, or use <kbd>←</kbd> / <kbd>→</kbd> to step through its meaning and grammatical role.
 
-The top line keeps the original word order. Labels below it show sentence roles and parts of speech. These differ: a noun can be a subject in one sentence and an object in another.
+::: tip Sentence role vs. part of speech
+The top line keeps the original word order while labels underneath show both **sentence role** (subject, predicate, object, modifier) and **part of speech** (noun phrase, verb, infinitive). A noun phrase can serve as a subject in one clause and an object in another.
+:::
 
-## When labels are unavailable
+## Usage & fallback
 
-Your selected AI generates the analysis, so treat it as a learning reference. If its response cannot be aligned with the sentence or uses an unsupported format, the card keeps the text explanation. You can retry or choose another model.
+- **On-demand AI calls**: Opening a selection card never spends tokens. Requests run only when you click **Structure**, sending only your selection and permitted snippet context.
+- **Alignment fallback**: Annotations are AI-generated for study reference. If a model's output cannot align cleanly to exact spans, the card keeps the full text explanation so you can retry or try a stronger model.
 
-Opening a card does not call AI. A deliberate learning action sends the selection and only the context you permitted to the configured service.
-
-## Related guides
-
-- [Selection and AI explanations](/en/guide/deepseek-harness)
-- [Save and learn expressions](/en/guide/vocabulary-book)
-- [Data and privacy](/en/guide/privacy)
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/deepseek-harness">Selection translation →</a>
+    <a href="/en/guide/vocabulary-book">Learning center →</a>
+    <a href="/en/config/translation-engines">Providers &amp; models →</a>
+  </div>
+</div>

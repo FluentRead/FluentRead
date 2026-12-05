@@ -23,5 +23,6 @@
   "document.pdfFigures.labelsEmpty": "この図版には翻訳対象のテキストが見つかりませんでした。",
   "document.pdfFigures.copyLabel": "訳文をコピー",
   "document.pdfFigures.copied": "コピーしました",
+  "document.pdfFigures.zoomReset": "表示倍率をリセット（100%）",
   "document.pdfFigures.downloadIncluded": "書き出しファイルに翻訳済み図版 {count} 点を含めます"
 }

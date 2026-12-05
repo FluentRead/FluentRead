@@ -90,15 +90,23 @@ async function translateChunk(provider: FreeWebProvider, text: string, from: str
     }
 }
 
-export async function translateFreeWebText(provider: FreeWebProvider, text: string, source: string, target: string, signal?: AbortSignal): Promise<string> {
+export async function translateFreeWebText(
+    provider: FreeWebProvider,
+    text: string,
+    source: string,
+    target: string,
+    signal?: AbortSignal,
+    options?: {splitLines?: boolean},
+): Promise<string> {
     const check = () => { if (signal?.aborted) throw abortErrorFromSignal(signal); };
     check();
     if (typeof text !== 'string') throw failure(400);
     if (!text.trim()) return text;
     const from = language(provider, source, false);
     const to = language(provider, target, true);
+    const chunkOptions = options?.splitLines === false ? {splitLines: false} : undefined;
     const translatePlain = (plain: string) => translateFreeTextChunks(plain, MAX_CHUNK_CODEPOINTS,
-        chunk => translateChunk(provider, chunk, from, to, signal), signal);
+        chunk => translateChunk(provider, chunk, from, to, signal), signal, true, chunkOptions);
     const slots = getTranslationGlossarySourceSlots(text);
     if (!slots) return translatePlain(text);
     const translated: string[] = [];

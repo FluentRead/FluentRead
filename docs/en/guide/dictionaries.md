@@ -1,33 +1,41 @@
-# Dictionaries and study cards
+# Dictionaries & study cards
 
-Open **Selection translation → Dictionaries & study cards** in the extension to manage sources. Add or import a source, then select it in **Dictionary source** above. Without a custom source selected, lookups keep using the existing automatic strategy. Wiktionary is already available as a built-in source.
+Import offline MDict, StarDict, DSL, or Yomitan dictionaries, add custom lookup APIs, and push cards directly to Anki. Open **Settings → Translation & Interaction → Selection translation → Dictionaries & study cards**.
+
+<LiveDemo kind="selection-live" en />
 
 ## Offline dictionaries
 
-Choose **Import offline dictionary** and select the related files together:
+Click **Import offline dictionary** and select all related files for a dictionary together:
 
 | Format | Files to select |
 | --- | --- |
-| MDict | `.mdx`, optionally with `.mdd`, `.css`, and media files |
-| StarDict | `.ifo`, `.idx` or `.idx.gz`, and `.dict` or `.dict.dz` / `.dict.gz` |
-| DSL | UTF-8 or BOM-marked UTF-16 `.dsl`; `.dsl.dz` / `.dsl.gz` also work |
-| Yomitan | A ZIP containing `index.json` and `term_bank_*.json` |
+| MDict | `.mdx` (optionally with `.mdd`, `.css`, and media files) |
+| StarDict | `.ifo`, `.idx` (or `.idx.gz`), and `.dict` (or `.dict.dz` / `.dict.gz`) |
+| DSL | UTF-8 or BOM UTF-16 `.dsl` (`.dsl.dz` / `.dsl.gz` supported) |
+| Yomitan | ZIP archive containing `index.json` and `term_bank_*.json` |
 
-An import accepts up to 128 MiB of selected files, 256 MiB after expansion, and 500,000 indexed entries. A separate Worker parses and indexes the files. Lookups read matching entries from the selected source only. Canceling stops that Worker and leaves the original files untouched.
+- **Local indexing & limits**: Accepts up to 128 MiB selected (256 MiB expanded, 500,000 entries) indexed in a background Worker. Offline dictionaries stay in the current browser and are excluded from backups or exported recipes.
+- **Safe original layout**: Expand **Original dictionary layout** to view HTML, CSS, and local media; scripts, forms, and external resources never run. Supports MDict 1.x / 2.x and `Encrypted=2` indexes (password-encrypted bodies and DRM are unsupported).
 
-MDict supports versions 1.x / 2.x, raw / zlib / LZO blocks, and `Encrypted=2` index obfuscation. Password-protected bodies and DRM are not supported. StarDict binary fields are not converted into definitions. DSL preserves common text tags; complex layouts may be simplified. Expand **Original dictionary layout** to view HTML, styles, and referenced local media. Scripts, forms, external resources, and active content do not run. Large media has a display size limit.
+## Cards & AnkiConnect
 
-Dictionaries stay in the current browser and are not included in configuration backups or shared recipes. Import them again on another device. Deleting an offline source removes its index and media, while keeping the original files and saved vocabulary.
+Expand **Preview & export card** inside any selection card to check front and back fields, export **CSV / Markdown**, or push directly to Anki:
 
-## JSON APIs and script recipes
+- **AnkiConnect setup**: Run Anki locally with the AnkiConnect add-on and enter an existing deck, note type, and field names (defaults: `Basic` / `Front` / `Back`). Loopback addresses only; never creates decks and prevents duplicates by default.
+- **Template placeholders**: `{{word}}`, `{{phonetic}}`, `{{definition}}`, `{{example}}`, `{{audio}}`, `{{etymology}}`, `{{inflections}}`, `{{ai_explanation}}`, `{{context_sentence}}`, `{{source}}`, and `{{source_url}}`. Missing fields stay blank, and `ai_explanation` reuses a completed explanation without triggering a new AI call.
 
-Choose **Add source**, enter a name, and use a lookup URL containing `{{word}}`, for example:
+## Custom sources
+
+### JSON API recipe
+
+Click **Add source** and enter a lookup URL containing `{{word}}` (HTTPS, or HTTP on `localhost` / `127.0.0.1` / `[::1]`):
 
 ```text
 https://api.dictionaryapi.dev/api/v2/entries/en/{{word}}
 ```
 
-Enter these field paths:
+Map response fields with dot paths, numeric indexes, `[*]`, and optional leading `$`:
 
 ```text
 Definition: [0].meanings[*].definitions[*].definition
@@ -36,31 +44,17 @@ Audio: [0].phonetics[0].audio
 Example: [0].meanings[*].definitions[*].example
 ```
 
-Paths support dots, numeric array indexes, `[*]`, and an initial `$`. JSONPath filters that execute expressions are not supported. Empty fields are hidden. Optional authentication headers use JSON and the existing local configuration storage; exported recipes omit them. URLs must use HTTPS, or HTTP on `localhost`, `127.0.0.1`, or `[::1]`. A local dictionary server needs a JSON endpoint with field paths matching its response.
+### JS & web sources
 
-For a **JavaScript** source, the background first requests the declared URL, then passes `word` and the JSON response `data` to the script. The returned JSON uses the same field mapping:
+- **JavaScript recipe**: The background fetches your declared URL and passes `word` and JSON `data` to a sandboxed QuickJS script that returns a normalized JSON object, with no page, file, or network access inside the script.
+- **Website source**: Enter a URL containing `{{word}}`. The card contacts the site only when you click **Load dictionary website** in a sandboxed iframe; if embedding is blocked, click **Open in new tab**.
+- **Export recipes**: Exports sources, field paths, and scripts while stripping auth headers and offline dictionaries. Available in the browser extension (the userscript retains its standard online lookup flow).
 
-```js
-return {
-  definition: data[0].meanings.flatMap(m => m.definitions.map(d => d.definition)).join('\n'),
-  phonetic: data[0].phonetic || ''
-};
-```
-
-Set the definition path to `definition` and the phonetic path to `phonetic`. Scripts run with limits inside the bundled QuickJS virtual machine. They cannot read pages, configuration, or files, and have no network or extension APIs. Use the declared request or your own local server for network operations. Unselected recipes do not run. Closing or switching sources prevents old results from replacing the current word.
-
-**Export recipes** includes sources, paths, and scripts, without headers or offline dictionaries. Review URLs and scripts for information you entered before sharing. Importing a recipe with an existing ID keeps the existing configuration.
-
-## Website sources
-
-Choose **Website** and enter a URL containing `{{word}}`. The selection card sends the word to the site only after you choose **Load dictionary website**. The site opens in a sandboxed iframe. Login requirements, embedding restrictions, or same-origin requirements may prevent it from working; use **Open in new tab** if needed.
-
-## Card templates and export
-
-Templates support `{{word}}`, `{{phonetic}}`, `{{definition}}`, `{{example}}`, `{{audio}}`, `{{etymology}}`, `{{inflections}}`, `{{ai_explanation}}`, `{{context_sentence}}`, `{{source}}`, and `{{source_url}}`. Templates render as plain text, with missing fields left empty.
-
-Expand **Preview & export card** in the selection card, check both sides, then export CSV / Markdown or choose **Anki**. `context_sentence` uses a limited sentence near the selected word. `ai_explanation` uses only a completed AI explanation for the current selection and does not make another model request.
-
-Start AnkiConnect locally and enter an existing deck, note type, and front/back field names. The defaults are `Basic` / `Front` / `Back`. Only loopback addresses are accepted. Export does not create decks and rejects duplicates by default. If saving is not confirmed, check Anki before retrying. Review the preview before sharing exports that contain source sentences or personal explanations.
-
-This workspace is available in the browser extension. The userscript keeps its existing online lookup flow. The [learning center](./vocabulary-book.md) remains available separately.
+<div class="doc-next">
+  <p class="doc-next-label">Continue reading</p>
+  <div class="doc-next-links">
+    <a href="/en/guide/deepseek-harness">Selection translation →</a>
+    <a href="/en/guide/vocabulary-book">Learning center →</a>
+    <a href="/en/guide/share-cards">Bilingual share cards →</a>
+  </div>
+</div>

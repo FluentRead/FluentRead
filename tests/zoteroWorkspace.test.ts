@@ -12,7 +12,6 @@ import {createZoteroHost} from '../integrations/zotero/platform';
 import type {AttachmentMeta, AttachmentSource, TranslationSettings, ZoteroEngine, ZoteroHost} from '../integrations/zotero/contracts';
 
 const fixture = vi.hoisted(() => ({engine: undefined as ZoteroEngine | undefined, testConnection: vi.fn()}));
-vi.mock('../integrations/zotero/engine', () => ({createZoteroEngine: () => fixture.engine}));
 vi.mock('../integrations/zotero/translation', async importOriginal => {
     const actual = await importOriginal<typeof import('../integrations/zotero/translation')>();
     return {...actual, testZoteroTranslationConnection: fixture.testConnection};
@@ -56,7 +55,9 @@ async function select(label: string, optionLabel: string) {
     click(control);
     await settle();
     const menu = doc.getElementById(control.getAttribute('aria-controls')!)!;
-    const option = Array.from(menu.querySelectorAll('[role="option"]')).find(element => element.textContent === optionLabel);
+    const option = Array.from(menu.querySelectorAll('[role="option"]')).find(
+        element => (element.querySelector('.dropdown-option-label')?.textContent ?? element.textContent) === optionLabel,
+    );
     expect(option, optionLabel).toBeDefined();
     click(option!);
     await settle();
@@ -74,7 +75,7 @@ function input(label: string, value: string) {
     element!.dispatchEvent(new win.Event('input', {bubbles: true}));
 }
 async function attach(options: Record<string, unknown> = {}) {
-    win.arguments = [{host, ...options}];
+    win.arguments = [{host, engine: fixture.engine, ...options}];
     runtime = await import('vue');
     await import('../integrations/zotero/workspace'); await settle();
     await vi.waitFor(() => expect(win.FluentReadWorkspace).toBeDefined());
@@ -220,7 +221,7 @@ describe('Zotero Vue workspace user flows', () => {
     it('supports API key visibility toggle, thinkingEffort, pdfPresentation, and test connection in Settings', async () => {
         await attach();
         click(namedButton('翻译设置')); await settle();
-        await select('翻译服务', '自定义兼容模型');
+        await select('翻译服务', '自定义模型接口');
         await select('PDF 排版模式', '流畅重排');
         await select('思考深度', '高');
         input('模型服务地址', 'https://model.example/v1');
@@ -370,9 +371,10 @@ describe('Zotero Vue workspace user flows', () => {
         await attach();
         await select('原文', 'English'); await select('译文', '日本語');
         click(namedButton('翻译设置')); await settle();
-        await select('翻译服务', '自定义兼容模型');
+        await select('翻译服务', '自定义模型接口');
         input('模型服务地址', 'https://model.example/v1'); input('模型名称', 'academic-model');
         input('API 密钥（仅保存在本机）', 'workspace-test-key');
+        click(namedButton('← 返回')); await settle();
         const saving = deferred<void>(); vi.mocked(host.saveSettings).mockReturnValueOnce(saving.promise);
         click(namedButton('翻译所选文献')); await settle();
         expect(host.saveSettings).toHaveBeenCalledWith(expect.objectContaining({sourceLanguage: 'en', targetLanguage: 'ja',
@@ -527,6 +529,7 @@ describe('Zotero Vue workspace user flows', () => {
         const workspace = await attach();
         click(namedButton('翻译设置')); await settle();
         input('模型服务地址', 'http://insecure.example/v1');
+        click(namedButton('← 返回')); await settle();
         await select('译文', '日本語');
         expect(host.saveSettings).not.toHaveBeenCalled();
         await workspace.dispose();
@@ -629,5 +632,333 @@ describe('Zotero Vue workspace user flows', () => {
         expect(allNotes[1].note).toContain('zotero://select/library/items/EPUBKEY1');
         expect(allNotes[1].note).not.toContain('?page=1');
         expect(allNotes[1].note).toContain('查看原文');
+    });
+
+    it('closes an open dropdown cleanly on second mouse click without re-opening and reserves .focused ring for keyboard nav', async () => {
+        await attach();
+        const output = selectControl('输出');
+
+        // Mouse click #1 opens dropdown without harsh keyboard focus ring on toggle or first option.
+        const down1 = new win.Event('mousedown', {bubbles: true, cancelable: true});
+        output.dispatchEvent(down1);
+        expect(down1.defaultPrevented).toBe(true);
+        const click1 = new win.Event('click', {bubbles: true});
+        Object.defineProperty(click1, 'detail', {value: 1});
+        output.dispatchEvent(click1);
+        await settle();
+        expect(output.getAttribute('aria-expanded')).toBe('true');
+        expect(output.classList.contains('is-pointer-focus')).toBe(true);
+        const menu1 = doc.getElementById(output.getAttribute('aria-controls')!)!;
+        expect(menu1.querySelector('li.focused')).toBeNull();
+        expect(menu1.querySelector('li.active')?.textContent).toBe('双语 PDF');
+
+        // Mouse click #2 closes cleanly even if Gecko fires blur between mousedown and click.
+        const down2 = new win.Event('mousedown', {bubbles: true, cancelable: true});
+        output.dispatchEvent(down2);
+        expect(down2.defaultPrevented).toBe(true);
+        output.dispatchEvent(new win.Event('blur'));
+        const click2 = new win.Event('click', {bubbles: true});
+        Object.defineProperty(click2, 'detail', {value: 1});
+        output.dispatchEvent(click2);
+        await settle();
+        expect(output.getAttribute('aria-expanded')).toBe('false');
+        expect(doc.querySelector('[role="listbox"]')).toBeNull();
+
+        // Keyboard navigation restores .focused ring and clears pointer-focus suppression.
+        await press(output, 'ArrowDown');
+        expect(output.getAttribute('aria-expanded')).toBe('true');
+        expect(output.classList.contains('is-pointer-focus')).toBe(false);
+        const menu2 = doc.getElementById(output.getAttribute('aria-controls')!)!;
+        expect(menu2.querySelector('li.focused')?.textContent).toBe('双语 PDF');
+    });
+
+    it('renders clean Back navigation, grouped Engine/Layout/Glossary settings, and auto-dismissing status notices', async () => {
+        vi.useFakeTimers();
+        await attach();
+
+        // Enter Settings view: clear ← 返回 button + 翻译设置 title, no 翻译所选文献 in Settings header.
+        click(namedButton('翻译设置')); await settle();
+        expect(doc.querySelector('header h1')?.textContent).toBe('翻译设置');
+        expect(namedButton('← 返回')).toBeDefined();
+        expect(Array.from(doc.querySelectorAll('button')).some(b => b.textContent === '翻译所选文献')).toBe(false);
+        expect(Array.from(doc.querySelectorAll('button')).some(b => b.textContent === '翻译设置')).toBe(false);
+        expect(doc.body.textContent).not.toContain('仅发送待译文字');
+
+        // Verify clean 4-section grouping: PDF 排版模式 is under 排版与阅读辅助, not 翻译引擎.
+        const groups = Array.from(doc.querySelectorAll('.settings-group'));
+        expect(groups).toHaveLength(4);
+        expect(groups[0].textContent).toContain('翻译引擎');
+        expect(groups[0].textContent).not.toContain('PDF 排版模式');
+        expect(groups[1].textContent).toContain('学术翻译优化');
+        expect(groups[2].textContent).toContain('排版与阅读辅助');
+        expect(groups[2].textContent).toContain('PDF 排版模式');
+        expect(groups[3].textContent).toContain('学术术语表');
+
+        // Saving engine settings shows status notice that auto-dismisses after 2.5s.
+        click(namedButton('保存设置')); await settle();
+        expect(doc.querySelector('[role="status"]')?.textContent).toContain('设置已保存');
+        await vi.advanceTimersByTimeAsync(2600);
+        await settle();
+        expect(doc.querySelector('[role="status"]')).toBeNull();
+
+        // Glossary has its own independent save button with inline saved feedback.
+        const textarea = groups[3].querySelector('textarea')!;
+        textarea.value = 'attention = 注意力';
+        textarea.dispatchEvent(new win.Event('input', {bubbles: true}));
+        await settle();
+        click(namedButton('保存术语表')); await settle();
+        expect(host.saveSettings).toHaveBeenCalledWith(expect.objectContaining({glossary: 'attention = 注意力'}));
+        expect(groups[3].querySelector('.glossary-status')?.textContent).toContain('术语表已保存');
+
+        // Error alerts stay visible and do not auto-dismiss.
+        vi.mocked(host.saveSettings).mockRejectedValueOnce(new Error('Disk full'));
+        click(namedButton('保存设置')); await settle();
+        expect(doc.querySelector('[role="alert"]')?.textContent).toBe('Disk full');
+        await vi.advanceTimersByTimeAsync(5000);
+        await settle();
+        expect(doc.querySelector('[role="alert"]')?.textContent).toBe('Disk full');
+
+        // Clicking ← 返回 goes back to Main View cleanly.
+        click(namedButton('← 返回')); await settle();
+        expect(doc.querySelector('header h1')?.textContent).toBe('流畅阅读');
+        expect(namedButton('翻译所选文献')).toBeDefined();
+    });
+
+    it('keeps all 3 Reading Assist quick cards OFF when hoverSentenceHighlight is false and toggles cleanly', async () => {
+        vi.mocked(host.loadSettings).mockResolvedValueOnce({
+            ...defaultSettings,
+            autoOpen: false,
+            hoverSentenceHighlight: false,
+            informationHighlight: false,
+            readingRuler: false,
+        });
+        await attach();
+
+        const cards = Array.from(doc.querySelectorAll<HTMLButtonElement>('.feature-card'));
+        expect(cards).toHaveLength(3);
+        expect(cards.every(card => card.getAttribute('aria-pressed') === 'false')).toBe(true);
+        expect(cards.every(card => !card.classList.contains('is-on'))).toBe(true);
+
+        // Toggle 双语高亮 ON
+        click(cards[0]); await settle();
+        expect(cards[0].getAttribute('aria-pressed')).toBe('true');
+        expect(cards[0].classList.contains('is-on')).toBe(true);
+
+        // Toggle 双语高亮 OFF again
+        click(cards[0]); await settle();
+        expect(cards[0].getAttribute('aria-pressed')).toBe('false');
+        expect(cards[0].classList.contains('is-on')).toBe(false);
+    });
+
+    it('renders cohesive custom rose/emerald progress bar, ghost-pill batch header actions, and balanced task action row', async () => {
+        const exporting = deferred<Uint8Array>();
+        vi.mocked(fixture.engine!.export).mockReturnValueOnce(exporting.promise);
+        await attach();
+
+        click(namedButton('翻译所选文献')); await settle();
+        await vi.waitFor(() => expect(doc.querySelector('[role="progressbar"]')).not.toBeNull());
+
+        // Active task uses rose running fill and ghost-pill batch header button (zero native <progress>).
+        expect(doc.querySelector('progress')).toBeNull();
+        expect(doc.querySelector('.task-progress-fill.is-running')).not.toBeNull();
+        expect(doc.querySelector('.header-batch-actions .ghost-pill')?.textContent).toBe('全部暂停');
+
+        // Completing transitions fill to emerald, renders primary pill 打开译文, and right-aligns 删除.
+        exporting.resolve(new Uint8Array([37, 80, 68, 70]));
+        await vi.waitFor(() => expect(doc.querySelector('.task-progress-fill.is-completed')).not.toBeNull());
+        expect(doc.querySelector('.task-actions .task-primary-pill')?.textContent).toBe('打开译文');
+        expect(doc.querySelector('.task-actions-end button')?.textContent).toBe('删除');
+        expect(doc.querySelector('.header-batch-actions .ghost-pill')?.textContent).toBe('清理已结束记录');
+    });
+
+    it('mounts Zotero Preferences inside an HTML5 iframe by resolving Zotero.FluentReadBridge from window.parent', async () => {
+        vi.mocked(host.loadSettings).mockResolvedValueOnce({
+            ...defaultSettings,
+            hoverSentenceHighlight: false,
+            informationHighlight: false,
+            readingRuler: false,
+        });
+        win.parent = {Zotero: {FluentReadBridge: {host, locale: 'zh-CN', openQueue: vi.fn()}}};
+        const {mountZoteroPreferences} = await import('../integrations/zotero/preferences');
+        const mountEl = doc.createElement('div');
+        doc.body.appendChild(mountEl);
+        const handle = await mountZoteroPreferences(mountEl);
+        expect(handle).toBeDefined();
+        expect(mountEl.textContent).toContain('翻译引擎');
+        expect(mountEl.textContent).toContain('阅读辅助与无障碍');
+        const hoverToggle = Array.from(mountEl.querySelectorAll('.fr-pref-toggle'))
+            .find(el => el.textContent?.includes('双语对照悬停逐句高亮'))
+            ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        const selectionToggle = Array.from(mountEl.querySelectorAll('.fr-pref-toggle'))
+            .find(el => el.textContent?.includes('阅读器划词时自动内联翻译'))
+            ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        expect(hoverToggle).toBeDefined();
+        expect(selectionToggle).toBeDefined();
+        expect(hoverToggle!.checked ?? hoverToggle!.getAttribute('checked') === 'true').toBe(false);
+        expect(selectionToggle!.checked ?? selectionToggle!.getAttribute('checked') === 'true').toBe(true);
+        expect(mountEl.querySelectorAll('optgroup')).toHaveLength(3);
+        expect(mountEl.textContent).toContain('学术翻译优化');
+        handle!.unmount();
+    });
+
+    it('renders 3-group 24-service selector with dynamic fields, profile/key retention, and academic optimization controls', async () => {
+        vi.useFakeTimers();
+        host.loadServiceKey = vi.fn(async service => (service === 'claude' ? 'sk-claude-vault' : ''));
+        await attach();
+
+        click(namedButton('翻译设置')); await settle();
+        const serviceControl = selectControl('翻译服务');
+        click(serviceControl); await settle();
+        const menu = doc.getElementById(serviceControl.getAttribute('aria-controls')!)!;
+        expect(Array.from(menu.querySelectorAll('.dropdown-group-label')).map(el => el.textContent))
+            .toEqual(['免费免密钥', '主流大模型', '专业引擎与本地']);
+        expect(menu.querySelectorAll('[role="option"]')).toHaveLength(24);
+        // Close menu before using select() helper
+        click(serviceControl); await settle();
+
+        // Keyless free pool hides API key, model, and discourse context switch.
+        await select('翻译服务', '智能免费加速池');
+        expect(doc.body.textContent).not.toContain('API 密钥');
+        expect(doc.body.textContent).not.toContain('篇章术语一致性');
+
+        // Selecting DeepSeek reveals model + chips + thinking effort + API key + collapsed custom proxy + discourse context.
+        await select('翻译服务', 'DeepSeek');
+        expect(doc.querySelectorAll('.model-chip').length).toBeGreaterThan(0);
+        expect(doc.body.textContent).toContain('篇章术语一致性');
+        expect(doc.querySelector('.proxy-toggle-btn')?.getAttribute('aria-expanded')).toBe('false');
+        input('API 密钥（仅保存在本机）', 'sk-deepseek-demo');
+        click(doc.querySelector('.model-chip:last-child')!); await settle();
+        const chosenChipModel = doc.querySelector('.model-chip.is-active')!.textContent!;
+
+        // Expanding custom proxy reveals optional proxy endpoint input.
+        click(doc.querySelector('.proxy-toggle-btn')!); await settle();
+        expect(doc.querySelector('.proxy-toggle-btn')?.getAttribute('aria-expanded')).toBe('true');
+
+        // Switching to Claude loads saved key from host.loadServiceKey, and switching back restores DeepSeek model & key.
+        await select('翻译服务', 'Claude (Anthropic)');
+        await vi.waitFor(() => expect(host.loadServiceKey).toHaveBeenCalledWith('claude', undefined));
+        await settle();
+        const claudeKeyInput = Array.from(doc.querySelectorAll('label'))
+            .find(el => el.querySelector('span')?.textContent === 'API 密钥（仅保存在本机）')!.querySelector('input')!;
+        expect(claudeKeyInput.value).toBe('sk-claude-vault');
+
+        await select('翻译服务', 'DeepSeek');
+        const restoredModelInput = Array.from(doc.querySelectorAll('label'))
+            .find(el => el.querySelector('span')?.textContent === '模型名称')!.querySelector('input')!;
+        const restoredKeyInput = Array.from(doc.querySelectorAll('label'))
+            .find(el => el.querySelector('span')?.textContent === 'API 密钥（仅保存在本机）')!.querySelector('input')!;
+        expect(restoredModelInput.value).toBe(chosenChipModel);
+        expect(restoredKeyInput.value).toBe('sk-deepseek-demo');
+
+        // Academic optimization controls auto-persist cleanly.
+        await select('翻译风格', '忠实直译');
+        await select('并发速度', '5 路 · 极速');
+        await vi.advanceTimersByTimeAsync(450);
+        await settle();
+        expect(host.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+            service: 'deepseek',
+            model: chosenChipModel,
+            translationStyle: 'faithful',
+            concurrency: 5,
+        }));
+
+        // Main View Hero provider-strip reflects compact formatted service + model name.
+        click(namedButton('← 返回')); await settle();
+        expect(doc.querySelector('.provider-strip-copy')?.textContent).toContain(`DeepSeek · ${chosenChipModel}`);
+    });
+
+    it('validates per-task pageRange override, displays it on task card, and never persists it globally', async () => {
+        await attach();
+        const rangeInput = doc.querySelector<HTMLInputElement>('.page-range-input')!;
+        expect(rangeInput).not.toBeNull();
+
+        // Invalid range blocks enqueue and surfaces inline error.
+        rangeInput.value = '8-2';
+        rangeInput.dispatchEvent(new win.Event('input', {bubbles: true}));
+        await settle();
+        click(namedButton('翻译所选文献')); await settle();
+        expect(doc.querySelector('.page-range-error')?.textContent).toContain('页码范围');
+        expect(host.selectedAttachments).not.toHaveBeenCalled();
+
+        // Valid range enqueues with per-task pageRange override without persisting globally.
+        rangeInput.value = '1-5';
+        rangeInput.dispatchEvent(new win.Event('input', {bubbles: true}));
+        await settle();
+        click(namedButton('翻译所选文献')); await settle();
+        await vi.waitFor(() => expect(host.saveOutput).toHaveBeenCalledOnce());
+        expect(vi.mocked(fixture.engine!.translate).mock.calls[0][1].pageRange).toEqual({start: 1, end: 5});
+        expect(vi.mocked(fixture.engine!.export).mock.calls[0][2].pageRange).toEqual({start: 1, end: 5});
+        expect((vi.mocked(host.saveSettings).mock.calls[0][0] as any).pageRange).toBeUndefined();
+        expect(doc.querySelector('.task-meta')?.textContent).toContain('第 1–5 页');
+    });
+
+    it('supports pdfQualityPreset, AI customPrompt, deduped glossary domain presets, and batch retryFailed', async () => {
+        vi.useFakeTimers();
+        vi.mocked(fixture.engine!.translate)
+            .mockRejectedValueOnce(new Error('Temporary 503'))
+            .mockImplementationOnce(async (_doc, _settings, _sig, _init, commit) => {commit(0, '译文'); return ['译文'];});
+        await attach();
+
+        // Trigger a failed task, then verify 重试失败项 header button retries it cleanly.
+        click(namedButton('翻译所选文献')); await settle();
+        await vi.waitFor(() => expect(doc.querySelector('.badge.is-failed')).not.toBeNull());
+        const retryAllBtn = namedButton('重试失败项');
+        click(retryAllBtn); await settle();
+        await vi.waitFor(() => expect(host.saveOutput).toHaveBeenCalledOnce());
+
+        // Enter Settings: test pdfQualityPreset, AI customPrompt, and glossary domain presets.
+        click(namedButton('翻译设置')); await settle();
+        await select('PDF 导出质量', '高保真');
+        await select('翻译服务', 'DeepSeek');
+        input('API 密钥（仅保存在本机）', 'sk-prompt-test');
+        const promptToggle = Array.from(doc.querySelectorAll<HTMLButtonElement>('.proxy-toggle-btn'))
+            .find(btn => btn.textContent?.includes('自定义学术提示词'))!;
+        click(promptToggle); await settle();
+        const promptArea = doc.querySelector<HTMLTextAreaElement>('textarea[maxlength="1000"]')!;
+        promptArea.value = '保留所有数学符号原貌';
+        promptArea.dispatchEvent(new win.Event('input', {bubbles: true}));
+        await vi.advanceTimersByTimeAsync(450);
+        await settle();
+        expect(host.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+            pdfQualityPreset: 'high-fidelity',
+            customPrompt: '保留所有数学符号原貌',
+        }));
+
+        // Click + 计算机与 AI preset chip once -> appends 12 terms; click again -> 0 duplicates.
+        const csChip = Array.from(doc.querySelectorAll<HTMLButtonElement>('.glossary-presets button'))
+            .find(btn => btn.textContent?.includes('计算机与 AI'))!;
+        click(csChip); await settle();
+        expect(doc.querySelector('[role="status"]')?.textContent).toContain('已追加 12 条');
+        click(csChip); await settle();
+        expect(doc.querySelector('[role="status"]')?.textContent).toContain('已全部存在');
+    });
+
+    it('mounts cleanly in read-only fallback mode when neither bridge nor engine is provided and clears Preferences translation cache', async () => {
+        await attach({engine: undefined, bridge: undefined});
+        expect(doc.querySelector('[role="status"]')?.textContent).toContain('后台翻译引擎正在初始化');
+        expect(namedButton('翻译所选文献').disabled).toBe(true);
+        // Settings remain fully accessible even without an active runner.
+        click(namedButton('翻译设置')); await settle();
+        expect(doc.querySelector('header h1')?.textContent).toBe('翻译设置');
+
+        // Preferences pane renders translation cache count & clear button + pdfQualityPreset + glossary presets.
+        const clearCache = vi.fn(async () => true);
+        const mountEl = doc.createElement('div');
+        doc.body.appendChild(mountEl);
+        const {mountZoteroPreferences} = await import('../integrations/zotero/preferences');
+        const handle = await mountZoteroPreferences(mountEl, {
+            host,
+            locale: 'zh-CN',
+            getCacheStats: () => ({entries: 18}),
+            clearTranslationCache: clearCache,
+        });
+        expect(handle).toBeDefined();
+        expect(mountEl.textContent).toContain('18 条');
+        expect(mountEl.textContent).toContain('PDF 导出质量');
+        const clearBtn = Array.from(mountEl.querySelectorAll('button')).find(b => b.textContent === '清理翻译缓存')!;
+        click(clearBtn); await settle();
+        expect(clearCache).toHaveBeenCalledOnce();
+        expect(mountEl.textContent).toContain('已清理本地翻译缓存');
+        handle!.unmount();
     });
 });

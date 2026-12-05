@@ -1,5 +1,79 @@
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import brandTaglines from '../../src/core/i18n/messages/brand-taglines.json'
 import { defineConfig, type DefaultTheme } from 'vitepress'
+
+const DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const REPO_ROOT = path.resolve(DOCS_DIR, '..')
+const HUB_RELATIVE_PATHS = new Set([
+  'docs/index.md',
+  'en/docs/index.md',
+  'guide/index.md',
+  'en/guide/index.md',
+])
+
+function readGitTimestampMs(paths: string[]): number {
+  try {
+    const out = execFileSync('git', ['log', '-1', '--format=%at', '--', ...paths], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    const sec = Number(out)
+    return Number.isFinite(sec) && sec > 0 ? sec * 1000 : 0
+  } catch {
+    return 0
+  }
+}
+
+function readDirtyFilesMtimeMs(prefix: string): Map<string, number> {
+  const dirty = new Map<string, number>()
+  try {
+    const out = execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', prefix], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    for (const line of out.split(/\r?\n/)) {
+      if (!line.trim()) continue
+      const status = line.slice(0, 2)
+      if (status.includes('D')) continue
+      const rel = line.slice(3).replace(/^"|"$/g, '')
+      try {
+        const stat = fs.statSync(path.join(REPO_ROOT, rel))
+        dirty.set(rel, Math.floor(stat.mtimeMs))
+      } catch {
+        // Ignore deleted or transient files.
+      }
+    }
+  } catch {
+    // Ignore when git metadata is unavailable.
+  }
+  return dirty
+}
+
+let cachedTimestamps: {
+  docsLatestMs: number
+  themeLatestMs: number
+  dirtyDocs: Map<string, number>
+} | null = null
+
+function getRealtimeTimestamps() {
+  if (cachedTimestamps) return cachedTimestamps
+  const dirtyDocs = readDirtyFilesMtimeMs('docs/')
+  let docsLatestMs = readGitTimestampMs(['docs/'])
+  let themeLatestMs = readGitTimestampMs(['docs/.vitepress/theme/'])
+  for (const [rel, mtime] of dirtyDocs.entries()) {
+    if (mtime > docsLatestMs) docsLatestMs = mtime
+    if (rel.startsWith('docs/.vitepress/theme/') && mtime > themeLatestMs) {
+      themeLatestMs = mtime
+    }
+  }
+  cachedTimestamps = { docsLatestMs, themeLatestMs, dirtyDocs }
+  return cachedTimestamps
+}
 
 const guide = (en = false): DefaultTheme.SidebarItem[] => {
   const p = en ? '/en' : ''
@@ -9,99 +83,78 @@ const guide = (en = false): DefaultTheme.SidebarItem[] => {
   })
   return [
     {
-      text: en ? 'Getting started' : '入门与安装',
+      collapsed: false,
+      text: en ? 'Getting started' : '入门导览',
       items: [
-        item('文档首页', 'Documentation hub', '/docs/'),
+        item('文档首页', 'Overview', '/docs/'),
         item('快速开始', 'Quick start', '/guide/getting-started'),
-        item('功能全景', 'Feature overview', '/guide/features'),
-        item('离线下载与安装', 'Offline download & installation', '/guide/offline-install'),
+        item('功能全景', 'All features', '/guide/features'),
+        item('设置中心导览', 'Settings overview', '/config/'),
       ],
     },
     {
       collapsed: false,
-      text: en ? 'Webpage & daily reading' : '网页与日常翻译',
+      text: en ? 'Webpage reading' : '网页阅读',
       items: [
-        item('全文与局部翻译', 'Page & section translation', '/guide/webpage-translation'),
-        item('划词翻译', 'Selection translation', '/guide/deepseek-harness'),
-        item('悬浮段落翻译', 'Hover translation', '/guide/hover-translation'),
-        item('输入框翻译', 'Input translation', '/guide/input-translation'),
-        item('翻译中心与侧边栏', 'Translation Center & sidebar', '/guide/translation-center'),
-        item('智能高亮', 'Smart Highlighting', '/guide/information-highlight'),
+        item('全文与局部翻译', 'Page & section', '/guide/webpage-translation'),
+        item('划词翻译', 'Selection', '/guide/deepseek-harness'),
+        item('悬浮段落翻译', 'Hover paragraph', '/guide/hover-translation'),
+        item('输入框翻译', 'Input field', '/guide/input-translation'),
+        item('翻译中心', 'Translation center', '/guide/translation-center'),
+        item('智能高亮', 'Smart highlighting', '/guide/information-highlight'),
       ],
     },
     {
       collapsed: true,
-      text: en ? 'Images, documents & video' : '图片、文档与视频',
+      text: en ? 'Docs & media' : '文档与多媒体',
       items: [
-        item('图片与漫画翻译', 'Image & manga translation', '/guide/image-translation'),
-        item('圈选翻译', 'Area translation', '/guide/area-translation'),
-        item('文档翻译（PDF / EPUB / Office）', 'Document translation', '/guide/document-translation'),
-        item('视频与会议字幕', 'Video & meeting captions', '/guide/video-subtitles'),
+        item('文档翻译', 'Documents', '/guide/document-translation'),
+        item('图片与漫画翻译', 'Images & manga', '/guide/image-translation'),
+        item('圈选翻译', 'Area crop', '/guide/area-translation'),
+        item('视频与会议字幕', 'Video & meetings', '/guide/video-subtitles'),
       ],
     },
     {
       collapsed: true,
-      text: en ? 'Learning & expression' : '学习与表达',
+      text: en ? 'Learning & writing' : '学习与写作',
       items: [
         item('学习中心与词书', 'Learning center', '/guide/vocabulary-book'),
-        item('词典与学习卡', 'Dictionaries & study cards', '/guide/dictionaries'),
+        item('词典与学习卡', 'Dictionaries', '/guide/dictionaries'),
         item('词性与句法', 'Sentence structure', '/guide/sentence-analysis'),
-        item('双语分享卡片', 'Bilingual share cards', '/guide/share-cards'),
+        item('双语分享卡片', 'Share cards', '/guide/share-cards'),
         item('写作助手', 'Writing assistant', '/guide/writing-assistant'),
       ],
     },
     {
       collapsed: true,
-      text: en ? 'Providers & privacy' : '翻译服务与隐私',
+      text: en ? 'Providers & rules' : '服务与规则',
       items: [
-        item('翻译服务与模型配置', 'Translation providers', '/config/translation-engines'),
-        item('浏览器内置翻译', 'Built-in browser translation', '/guide/chrome-translator'),
-        item('翻译隐私防护', 'Translation privacy shield', '/config/privacy-protection'),
-        item('ChatGPT 套餐接入状态', 'ChatGPT plan availability', '/config/chatgpt-plan'),
-      ],
-    },
-    {
-      collapsed: true,
-      text: en ? 'Customization & rules' : '个性化与网站规则',
-      items: [
-        item('设置中心概览', 'Settings overview', '/config/'),
-        item('译文外观与阅读辅助', 'Appearance & reading aids', '/config/appearance'),
-        item('快捷键与触发方式', 'Shortcuts & triggers', '/guide/custom-hotkey'),
+        item('翻译服务与模型', 'Providers', '/config/translation-engines'),
+        item('浏览器内置翻译', 'Browser built-in', '/guide/chrome-translator'),
+        item('翻译隐私防护', 'Privacy shield', '/config/privacy-protection'),
+        item('译文外观', 'Appearance', '/config/appearance'),
+        item('快捷键', 'Shortcuts', '/guide/custom-hotkey'),
         item('术语库', 'Glossaries', '/guide/glossary'),
-        item('网站阅读范围与偏好', 'Site rules & reading area', '/config/site-adaptation'),
-        item('自定义网站正文规则', 'Custom site rules', '/guide/custom-site-rules'),
+        item('网站规则', 'Site rules', '/config/site-adaptation'),
+        item('自定义正文规则', 'Custom CSS rules', '/guide/custom-site-rules'),
       ],
     },
     {
       collapsed: true,
-      text: en ? 'Data, sync & analytics' : '备份、同步与统计',
+      text: en ? 'Sync, apps & help' : '多平台与帮助',
       items: [
         item('备份与同步', 'Backup & sync', '/config/backup-sync'),
         item('GitHub Gist 云同步', 'GitHub Gist sync', '/config/github-gist-sync'),
-        item('WebDAV 云备份', 'WebDAV cloud backup', '/guide/webdav'),
-        item('翻译统计', 'Translation statistics', '/guide/translation-stats'),
-        item('模型用量', 'AI model usage', '/guide/model-usage'),
-      ],
-    },
-    {
-      collapsed: true,
-      text: en ? 'More platforms' : '更多平台与集成',
-      items: [
+        item('WebDAV 备份', 'WebDAV', '/guide/webdav'),
+        item('翻译统计', 'Statistics', '/guide/translation-stats'),
+        item('离线安装', 'Offline install', '/guide/offline-install'),
         item('移动端与 Safari', 'Mobile & Safari', '/guide/mobile-safari'),
         item('油猴脚本', 'Userscript', '/guide/userscript'),
-        item('Thunderbird 邮件翻译', 'Thunderbird email translation', '/guide/thunderbird'),
-        item('Zotero 文献翻译', 'Zotero literature translation', '/guide/zotero'),
-      ],
-    },
-    {
-      collapsed: true,
-      text: en ? 'Help & community' : '帮助与参与',
-      items: [
-        item('常见问题与排查', 'Troubleshooting & FAQ', '/guide/faq'),
+        item('Thunderbird', 'Thunderbird', '/guide/thunderbird'),
+        item('Zotero', 'Zotero', '/guide/zotero'),
+        item('常见问题', 'FAQ', '/guide/faq'),
         item('隐私政策', 'Privacy policy', '/guide/privacy'),
-        item('设计系统与组件预览', 'Design system & components', '/guide/design-system'),
-        item('维护者：ChatGPT 接入申请', 'Maintainers: ChatGPT application', '/guide/chatgpt-application'),
-        item('赞助与支持', 'Sponsorship & support', '/guide/support'),
+        item('赞助与支持', 'Support', '/guide/support'),
       ],
     },
   ]
@@ -110,17 +163,18 @@ const guide = (en = false): DefaultTheme.SidebarItem[] => {
 const theme = (en = false): DefaultTheme.Config => ({
   siteTitle: false,
   nav: [
-    { text: en ? 'Features' : '功能', link: en ? '/en/#features' : '/#features' },
     {
       text: en ? 'Documentation' : '使用文档',
       link: en ? '/en/docs/' : '/docs/',
-      activeMatch: '^/(en/)?(docs|guide|config)/',
+      activeMatch: '^/(en/)?(docs/|guide/(?!faq(?:\\.html)?$)|config/(?!translation-engines(?:\\.html)?$))',
     },
-    { text: en ? 'Providers' : '翻译服务', link: en ? '/en/config/translation-engines' : '/config/translation-engines' },
-    { text: en ? 'Help' : '常见问题', link: en ? '/en/guide/faq' : '/guide/faq' },
     {
-      text: en ? 'Install' : '安装',
-      link: en ? '/en/guide/getting-started#install' : '/guide/getting-started#安装',
+      text: en ? 'Providers' : '翻译服务',
+      link: en ? '/en/config/translation-engines' : '/config/translation-engines',
+    },
+    {
+      text: en ? 'FAQ' : '常见问题',
+      link: en ? '/en/guide/faq' : '/guide/faq',
     },
   ],
   sidebar: en
@@ -152,6 +206,13 @@ export default defineConfig({
   lang: 'zh-CN',
   appearance: true,
   base: '/',
+  vite: {
+    css: {
+      postcss: {
+        plugins: [],
+      },
+    },
+  },
   sitemap: { hostname: 'https://read.thinkstu.com' },
   transformHead({ pageData }) {
     if (pageData.relativePath === '404.md') {
@@ -182,6 +243,32 @@ export default defineConfig({
     ]
   },
   lastUpdated: true,
+  transformPageData(pageData) {
+    if (!pageData.relativePath || pageData.relativePath === '404.md') return
+    const { docsLatestMs, themeLatestMs, dirtyDocs } = getRealtimeTimestamps()
+    let latest = pageData.lastUpdated ?? 0
+
+    if (HUB_RELATIVE_PATHS.has(pageData.relativePath)) {
+      latest = Math.max(latest, docsLatestMs)
+    } else {
+      const repoRel = `docs/${pageData.relativePath}`
+      const dirtyMtime = dirtyDocs.get(repoRel)
+      if (dirtyMtime) latest = Math.max(latest, dirtyMtime)
+
+      try {
+        const content = fs.readFileSync(path.join(DOCS_DIR, pageData.relativePath), 'utf8')
+        if (content.includes('<LiveDemo') || content.includes('<DocDiagram') || content.includes('<DocsHome')) {
+          latest = Math.max(latest, themeLatestMs)
+        }
+      } catch {
+        // Ignore synthetic test paths.
+      }
+    }
+
+    if (latest > 0) {
+      pageData.lastUpdated = latest
+    }
+  },
   cleanUrls: true,
   srcExclude: [
     'architecture.md',

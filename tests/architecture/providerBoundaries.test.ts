@@ -38,6 +38,7 @@ const EXPECTED_PROVIDER_FILES = [
     'doubao.ts',
     'doubao-seed-translation.ts',
     'documentFreeBatch.ts',
+    'freeImageBatch.ts',
     'free-translation.ts',
     'free-web.ts',
     'free-chinese-web.ts',

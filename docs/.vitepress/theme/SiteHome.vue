@@ -68,8 +68,8 @@ const faqs = [
   [
     t('免费开源', 'Free and open source'),
     t(
-      '流畅阅读是一款免费的开源插件，安装后即可使用，无需注册流畅阅读账户。内置免费翻译服务可直接使用；连接其他服务时，账户、费用与额度以相应服务商的要求为准。',
-      'FluentRead is free and open source, and you do not need a FluentRead account. Built-in free translation services are ready to use; other providers may require an account and apply their own fees and usage limits.'
+      '流畅阅读是一款免费开源的浏览器插件，安装后即可使用内置免费翻译服务；连接其他服务时，费用与额度以对应服务商的要求为准。',
+      'FluentRead is free and open source with built-in free translation services ready to use; third-party providers apply their own fees and usage limits.'
     ),
     '/config/translation-engines',
     t('选择翻译服务', 'Choose a provider'),

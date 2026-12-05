@@ -23,5 +23,6 @@
   "document.pdfFigures.labelsEmpty": "此图中未检测到需要翻译的文字。",
   "document.pdfFigures.copyLabel": "复制译文",
   "document.pdfFigures.copied": "已复制",
+  "document.pdfFigures.zoomReset": "重置为适应窗口（100%）",
   "document.pdfFigures.downloadIncluded": "导出文件将嵌入 {count} 张已译插图"
 }

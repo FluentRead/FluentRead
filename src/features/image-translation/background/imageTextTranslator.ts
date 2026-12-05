@@ -42,6 +42,8 @@ export interface ImageTranslateTextsMessage {
     glossaryRevision?: unknown;
     sourceLanguage?: unknown;
     manga?: unknown;
+    /** 显式启用单段容错：多段工作池模式下单段非超时/非取消错误保留原文并汇总 failedRegions，仅全部失败时抛错。 */
+    allowPartialFailure?: unknown;
 }
 
 type ImageTextTranslationRequestBase = {
@@ -222,13 +224,18 @@ function detectImageSourceLanguage(
     return {identified: false, pinned};
 }
 
+export interface ImageTextTranslationRegionFailure {
+    index: number;
+    error: string;
+}
+
 export async function translateImageTexts(
     texts: string[],
     title: string,
     dependencies: ImageTextTranslationDependencies,
     options: ImageOperationOptions,
     message: ImageTranslateTextsMessage,
-): Promise<{translations: string[]; targetLanguage?: string}> {
+): Promise<{translations: string[]; targetLanguage?: string; failedRegions?: ImageTextTranslationRegionFailure[]}> {
     if (options.signal.aborted) throw imageAbortError(false);
     const glossaryContext = getTranslationGlossaryContext(message);
     const isManga = Boolean(glossaryContext) && message.manga === true;
@@ -315,11 +322,15 @@ export async function translateImageTexts(
         });
         return glossaryContext ? attachTranslationGlossaryContext(controlled, glossaryContext) : controlled;
     };
+    const allowPartialFailure = message.allowPartialFailure === true;
+    const partialFailures: ImageTextTranslationRegionFailure[] = [];
     const translateRegionsWithWorkers = async (
         regionIndexes: readonly number[], target: string[], withDiscourseContext: boolean,
     ) => {
         let cursor = 0;
         let failed = false;
+        let succeededCount = 0;
+        let firstIsolatedError: {sourceIndex: number; error: unknown} | undefined;
         // 并发窗口受限于 workerConcurrency，实际供应商并发仍由共享 broker 限流；有语境的重复文本按位置处理。
         const worker = async () => {
             while (cursor < regionIndexes.length && !failed) {
@@ -341,14 +352,31 @@ export async function translateImageTexts(
                     if (typeof translation !== 'string') throw new Error('provider 未返回字符串译文');
                     if (!translation.trim()) throw new Error('provider 返回空白译文');
                     target[index] = translation;
+                    succeededCount++;
                 } catch (error) {
+                    const messageText = getErrorMessage(error);
+                    const isAbortOrBudget = controller.signal.aborted
+                        || (error as {name?: unknown} | undefined)?.name === 'AbortError'
+                        || messageText === '图片文字翻译总时间已耗尽';
+                    if (allowPartialFailure && regionIndexes.length > 1 && !isAbortOrBudget) {
+                        target[index] = requestTexts[index];
+                        partialFailures.push({index: sourceIndex, error: messageText});
+                        firstIsolatedError ??= {sourceIndex, error};
+                        continue;
+                    }
                     failed = true;
                     controller.abort();
-                    throw createImageTranslationFailure(`图片第 ${sourceIndex + 1} 段文字翻译失败：${getErrorMessage(error)}`, error);
+                    throw createImageTranslationFailure(`图片第 ${sourceIndex + 1} 段文字翻译失败：${messageText}`, error);
                 }
             }
         };
         await Promise.all(Array.from({length: Math.min(workerConcurrency, regionIndexes.length)}, worker));
+        if (firstIsolatedError && succeededCount === 0) {
+            throw createImageTranslationFailure(
+                `图片第 ${firstIsolatedError.sourceIndex + 1} 段文字翻译失败：${getErrorMessage(firstIsolatedError.error)}`,
+                firstIsolatedError.error,
+            );
+        }
     };
     try {
         let translations: string[];
@@ -397,13 +425,14 @@ export async function translateImageTexts(
             await translateRegionsWithWorkers(allIndexes, translations, useImageContext);
         }
         if (controller.signal.aborted) throw imageAbortError(false);
+        const failureSummary = partialFailures.length ? {failedRegions: partialFailures} : {};
         if (orderedRegions) {
             const result = [...texts];
             sourceIndexes.forEach((sourceIndex, index) => {result[sourceIndex] = translations[index];});
-            return {translations: result, ...language};
+            return {translations: result, ...language, ...failureSummary};
         }
         const byText = new Map(uniqueTexts.map((text, index) => [text, translations[index]]));
-        return {translations: texts.map(text => byText.get(text) ?? text), ...language};
+        return {translations: texts.map(text => byText.get(text) ?? text), ...language, ...failureSummary};
     } finally {
         options.signal.removeEventListener('abort', abort);
     }

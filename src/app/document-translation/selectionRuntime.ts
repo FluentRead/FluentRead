@@ -1,7 +1,7 @@
 /**
  * @file src/app/document-translation/selectionRuntime.ts
  * 文件职责：在扩展自有文档页中按需复用划词卡片，接受 PDF.js 原文选区；存在文档模型适配器时也接受当前原版译文与重排段落选区。
- * 主要内容：等待配置水合和首个 PDF 文字层再加载卡片，提供跨页来源校验、排版换行清理、文件标题与页内上下文；在 closed Shadow Root 中复用 Vue、i18n 和构建样式，并在禁用、原文视图消失、页面卸载或异步挂载过期时释放所有资源。
+ * 主要内容：等待配置水合和首个 PDF 文字层再加载卡片，提供跨页来源校验、排版换行清理、文件标题与页内上下文；使用首个命中短路的源查找、无关叶子样式变更过滤与微任务/动画帧合并避免全页 DOM 抖动；在 closed Shadow Root 中复用 Vue、i18n 和构建样式，并在禁用、原文视图消失、页面卸载或异步挂载过期时释放所有资源。
  * 模块边界：本文件是扩展页面组合适配器，不伪造 ContentScriptContext、不实现翻译或朗读协议、不读取或转发凭据；原生批注动作经组合层回调交给文档阅读器，不修改 PDF 原文与浏览器原生选区。
  */
 import {createApp, type App, type Component} from 'vue';
@@ -128,7 +128,33 @@ function sourceForNode(node: Node, root: HTMLElement, translated = false): HTMLE
 }
 
 function firstSource(root: HTMLElement, translated = false): HTMLElement | null {
-    return Array.from(root.querySelectorAll<HTMLElement>(selectionSelector(translated))).find(source => sourceForNode(source, root, translated)) ?? null;
+    const selector = selectionSelector(translated);
+    const first = root.querySelector<HTMLElement>(selector);
+    if (!first) return null;
+    if (sourceForNode(first, root, translated)) return first;
+    const candidates = root.querySelectorAll<HTMLElement>(selector);
+    for (let index = 1; index < candidates.length; index += 1) {
+        if (sourceForNode(candidates[index], root, translated)) return candidates[index];
+    }
+    return null;
+}
+
+function isRelevantSelectionMutation(
+    records: readonly MutationRecord[],
+    translated: boolean,
+    hasActiveSelection: boolean,
+): boolean {
+    if (hasActiveSelection) return true;
+    const selector = selectionSelector(translated);
+    for (const record of records) {
+        if (record.type !== 'attributes') return true;
+        if (record.attributeName !== 'style') return true;
+        const target = record.target as HTMLElement;
+        // 进度条、加载指示器等不含 PDF 文字节点的叶子样式变化无需重新扫描整页。
+        if (target.childElementCount > 0 || target.matches(selector) || Boolean(target.closest(selector))) return true;
+        if (target.style?.display === 'none' || target.style?.visibility === 'hidden') return true;
+    }
+    return false;
 }
 
 function sourceOwner(source: HTMLElement | null): {element: Element | null; identity: string} {
@@ -346,7 +372,35 @@ export function mountDocumentSelectionTranslation(
         }).catch(error => {if (isCurrent()) dependencies.onError(error);})
             .finally(() => {if (generation === owner) pending = null;});
     };
-    const observer = new MutationObserver(refresh);
+    let refreshFrame: number | undefined;
+    let refreshQueued = false;
+    const view = options.root.ownerDocument.defaultView;
+    const cancelScheduledRefresh = () => {
+        if (refreshFrame !== undefined) {
+            view?.cancelAnimationFrame?.(refreshFrame);
+            refreshFrame = undefined;
+        }
+        refreshQueued = false;
+    };
+    const scheduleRefresh = () => {
+        if (disposed || refreshQueued) return;
+        refreshQueued = true;
+        if (typeof view?.requestAnimationFrame === 'function') {
+            refreshFrame = view.requestAnimationFrame(() => {
+                refreshFrame = undefined;
+                refreshQueued = false;
+                refresh();
+            });
+            return;
+        }
+        queueMicrotask(() => {
+            refreshQueued = false;
+            refresh();
+        });
+    };
+    const observer = new MutationObserver(records => {
+        if (!disposed && isRelevantSelectionMutation(records, translated, Boolean(selectedRange))) scheduleRefresh();
+    });
     observer.observe(options.root, {childList: true, subtree: true, characterData: true, attributes: true,
         attributeFilter: ['data-pdf-source-text', 'data-pdf-segment-index', 'data-fluentread-pdf-text', 'data-fluentread-pdf-document-id', 'data-fluentread-pdf-title', 'data-fluentread-pdf-source-url', 'style', 'hidden', 'inert']});
     const unsubscribe = dependencies.subscribe(refresh);
@@ -357,11 +411,11 @@ export function mountDocumentSelectionTranslation(
         return !disposed && dependencies.enabled() && overlay?.translateSelection?.() === true;
     });
     const onPageHide = () => dispose();
-    const view = options.root.ownerDocument.defaultView;
     view?.addEventListener('pagehide', onPageHide, {once: true});
     const dispose = () => {
         if (disposed) return;
         disposed = true;
+        cancelScheduledRefresh();
         observer.disconnect();
         unsubscribe();
         stopContextMenu?.();

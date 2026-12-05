@@ -171,6 +171,10 @@ describe('clean-room zero-script bilingual HTML archiver', () => {
         expect(css).toContain('#fr-mode-translated:checked');
         expect(css).toContain('@media (prefers-color-scheme: dark)');
         expect(css).toContain('@media print');
+        expect(css).toContain('flex-wrap: nowrap;');
+        expect(css).toContain('text-overflow: ellipsis; white-space: nowrap;');
+        expect(css).toContain('flex-shrink: 0;');
+        expect(css).toContain('@page { margin: 16mm 14mm; }');
 
         const built = buildBilingualArchiveHtml({
             title: 'Attention </script> Paper.pdf',

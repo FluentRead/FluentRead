@@ -148,6 +148,24 @@ describe('Read-Along queue builder and sentence utilities', () => {
         });
         expect(pdfQueue[0]).toMatchObject({pageNumber: 3, role: 'translated', text: '你好世界。'});
 
+        // 合并孤立序号与纯标点分片（如 "1."、"1. 2."、尾随 "..." 与纯数字段），防止朗读与预览条出现无意义断片。
+        expect(splitTextIntoReadAlongSentences('1. Introduction: Sequence Transduction Without Recurrence', 'en-US')).toEqual([
+            {text: '1. Introduction: Sequence Transduction Without Recurrence', offset: 0},
+        ]);
+        expect(splitTextIntoReadAlongSentences('1. 2. Method overview. Next sentence.', 'en-US').map(s => s.text)).toEqual([
+            '1. 2. Method overview.',
+            'Next sentence.',
+        ]);
+        expect(splitTextIntoReadAlongSentences('Hello world. 2026.', 'en-US').map(s => s.text)).toEqual([
+            'Hello world. 2026.',
+        ]);
+        expect(splitTextIntoReadAlongSentences('1. 2.', 'en-US').map(s => s.text)).toEqual([
+            '1. 2.',
+        ]);
+        expect(splitTextIntoReadAlongSentences('2026.', 'en-US').map(s => s.text)).toEqual([
+            '2026.',
+        ]);
+
         // Intl.Segmenter 覆盖空语言回退 'en'、含纯空白分片跳过与非法 locale 异常回退正则。
         expect(splitTextIntoReadAlongSentences('Hello.\n   \nWorld!', '').map(s => s.text)).toEqual(['Hello.', 'World!']);
         expect(splitTextIntoReadAlongSentences('Hello! World?', 'invalid___locale').map(s => s.text)).toEqual(['Hello!', 'World?']);
@@ -673,6 +691,25 @@ describe('ReadAlongBar.vue real SFC UI & 8-language i18n', () => {
             state.value = {...state.value, phase, errorMessage: phase === 'error' ? 'Failed' : undefined, backendLabel: undefined};
             await nextTick();
         }
+        // 纯序号/标点片段（如 "1."）自动过滤并平滑回退为快捷键提示，不向用户展示孤立断片。
+        state.value = {
+            ...state.value,
+            phase: 'idle',
+            totalCount: 3,
+            activeIndex: 0,
+            activeUtterance: {
+                utteranceId: '0:0:source',
+                segmentIndex: 0,
+                role: 'source',
+                text: ' 1. ',
+                language: 'en-US',
+                charOffsetInSegment: 0,
+            },
+            errorMessage: undefined,
+        };
+        await nextTick();
+        expect(host.querySelector('.read-along-preview')?.textContent?.trim()).toBe('readAlong.shortcutsHint');
+
         state.value = {...state.value, phase: 'idle', totalCount: 3, activeIndex: 0, activeUtterance: undefined, errorMessage: undefined};
         await nextTick();
         key('ArrowLeft'); // 首句时 ArrowLeft 不触发 prev

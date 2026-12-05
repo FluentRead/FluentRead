@@ -96,6 +96,9 @@
         <p v-else-if="!hasItems" class="read-along-preview is-muted">
           {{ t('readAlong.empty') }}
         </p>
+        <p v-else class="read-along-preview is-muted" :title="t('readAlong.shortcutsHint')">
+          {{ t('readAlong.shortcutsHint') }}
+        </p>
         <div
           v-if="hasItems"
           class="read-along-progress-track"
@@ -249,7 +252,13 @@ const overallPercent = computed(() => {
     return Math.min(100, Math.max(0, Math.round(((base + intra) / Math.max(1, props.state.totalCount)) * 100)));
 });
 
-const activeSentencePreview = computed(() => props.state.activeUtterance?.text ?? '');
+const NON_READABLE_FRAGMENT_RE = /^[\d\s.,;:!?。，；：！？()[\]{}<>«»"'“”‘’·•—–\-/\\]+$/u;
+
+const activeSentencePreview = computed(() => {
+    const raw = props.state.activeUtterance?.text?.replace(/\s+/gu, ' ').trim() ?? '';
+    if (!raw || NON_READABLE_FRAGMENT_RE.test(raw)) return '';
+    return raw;
+});
 
 const trackOptions = computed<Array<{value: ReadAlongTrack; label: string; requiresTranslation: boolean}>>(() => [
     {value: 'source', label: t('readAlong.track.source'), requiresTranslation: false},
@@ -311,14 +320,14 @@ onUnmounted(() => {
 
 <style scoped>
 .read-along-bar {
-  position: sticky;
-  bottom: var(--fr-space-3, 12px);
+  position: relative;
   z-index: 24;
-  margin: var(--fr-space-3, 12px) auto 0;
-  width: min(980px, calc(100% - 24px));
+  margin: 0 auto;
+  width: min(1040px, 100%);
   border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-lg, 12px);
-  background: var(--fr-color-surface, var(--surface));
+  background: color-mix(in srgb, var(--fr-color-surface, var(--surface)) 96%, var(--fr-color-canvas, var(--surface-soft)));
+  backdrop-filter: blur(10px);
   color: var(--fr-color-ink, var(--ink));
   box-shadow: var(--fr-shadow-md);
   padding: var(--fr-space-2, 8px) var(--fr-space-3, 12px);
@@ -327,36 +336,46 @@ onUnmounted(() => {
 
 .read-along-main {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--fr-space-3, 12px);
+  min-height: 44px;
 }
 
 .read-along-transport {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: var(--fr-space-1, 4px);
+  gap: 6px;
 }
 
 .read-along-primary-btn {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: var(--fr-space-1, 4px);
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
   min-height: 32px;
   padding: 0 var(--fr-space-3, 12px);
-  border: 1px solid var(--fr-color-brand-action, var(--brand));
+  border: 1px solid transparent;
   border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-color-brand-action-gradient, var(--fr-color-brand-action, var(--brand)));
-  color: var(--fr-color-surface, var(--surface));
-  font-size: var(--fr-text-base, 13px);
+  color: var(--fr-color-on-brand, var(--skin-action-text, white));
+  box-shadow: var(--fr-shadow-brand-action, none);
+  font-size: var(--fr-text-sm, 12px);
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
+    box-shadow var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
 
 .read-along-primary-btn:hover:not(:disabled) {
   background: var(--fr-color-brand-action-gradient-hover, var(--fr-color-brand-action-hover, var(--brand-strong)));
+  box-shadow: var(--fr-shadow-brand-action-hover, var(--fr-shadow-brand-action, none));
 }
 
 .read-along-primary-btn:active:not(:disabled),
@@ -376,10 +395,12 @@ onUnmounted(() => {
 
 .read-along-icon-btn {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 32px;
   height: 32px;
+  padding: 0;
   border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-color-surface-soft, var(--surface-soft));
@@ -387,12 +408,14 @@ onUnmounted(() => {
   cursor: pointer;
   transition: background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
+    color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
 
 .read-along-icon-btn:hover:not(:disabled) {
   background: var(--fr-color-surface-hover, var(--surface-soft));
   border-color: var(--fr-color-line-strong, var(--line));
+  color: var(--fr-color-brand-strong, var(--brand-strong));
 }
 
 .read-along-primary-btn:disabled,
@@ -403,23 +426,29 @@ onUnmounted(() => {
 }
 
 .read-along-info {
-  flex: 1 1 220px;
+  flex: 1 1 200px;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  justify-content: center;
+  gap: 4px;
 }
 
 .read-along-meta {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--fr-space-2, 8px);
-  font-size: var(--fr-text-sm, 12px);
+  min-width: 0;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: 1.3;
   color: var(--fr-color-muted, var(--muted));
 }
 
 .read-along-status {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: var(--fr-text-sm, 12px);
   font-weight: 600;
   color: var(--fr-color-ink, var(--ink));
 }
@@ -429,10 +458,14 @@ onUnmounted(() => {
 }
 
 .read-along-counter {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .read-along-backend {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 1px 6px;
   border-radius: var(--fr-radius-xs, 6px);
   background: var(--fr-color-surface-soft, var(--surface-soft));
@@ -444,6 +477,7 @@ onUnmounted(() => {
 .read-along-preview {
   margin: 0;
   font-size: var(--fr-text-sm, 12px);
+  line-height: 1.35;
   color: var(--fr-color-ink, var(--ink));
   white-space: nowrap;
   overflow: hidden;
@@ -457,14 +491,18 @@ onUnmounted(() => {
 .read-along-error {
   margin: 0;
   font-size: var(--fr-text-sm, 12px);
-  color: var(--fr-color-brand-strong, var(--brand-strong));
+  line-height: 1.35;
+  color: var(--fr-danger, var(--fr-color-brand-strong, var(--brand-strong)));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .read-along-progress-track {
   height: 3px;
   width: 100%;
   border-radius: var(--fr-radius-full, 9999px);
-  background: var(--fr-color-surface-soft, var(--surface-soft));
+  background: var(--fr-color-line, var(--line));
   overflow: hidden;
 }
 
@@ -477,33 +515,45 @@ onUnmounted(() => {
 }
 
 .read-along-controls {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: var(--fr-space-2, 8px);
+  gap: 6px;
 }
 
 .read-along-segmented {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
+  height: 32px;
   padding: 2px;
+  gap: 2px;
   border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-color-surface-soft, var(--surface-soft));
 }
 
 .read-along-seg-btn {
-  min-height: 26px;
-  padding: 0 var(--fr-space-2, 8px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
   border: 0;
   border-radius: var(--fr-radius-xs, 6px);
   background: transparent;
   color: var(--fr-color-muted, var(--muted));
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
+}
+
+.read-along-seg-btn:hover:not(:disabled):not(.selected) {
+  color: var(--fr-color-ink, var(--ink));
 }
 
 .read-along-seg-btn.selected {
@@ -513,8 +563,15 @@ onUnmounted(() => {
   box-shadow: var(--fr-shadow-xs);
 }
 
+.read-along-rate-control {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
 .read-along-rate-select {
-  min-height: 30px;
+  height: 32px;
+  min-height: 32px;
   padding: 0 var(--fr-space-2, 8px);
   border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-sm, 8px);
@@ -523,29 +580,51 @@ onUnmounted(() => {
   font-size: var(--fr-text-sm, 12px);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+  transition: border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
+    background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
+}
+
+.read-along-rate-select:hover {
+  border-color: var(--fr-color-line-strong, var(--line));
+  background: var(--fr-color-surface-hover, var(--surface-soft));
 }
 
 .read-along-follow-btn,
 .read-along-return-btn {
-  min-height: 30px;
-  padding: 0 var(--fr-space-2, 8px);
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
   border: 1px solid var(--fr-color-line, var(--line));
   border-radius: var(--fr-radius-sm, 8px);
   background: var(--fr-color-surface-soft, var(--surface-soft));
   color: var(--fr-color-muted, var(--muted));
   font-size: var(--fr-text-sm, 12px);
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out),
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease-out);
 }
 
+.read-along-follow-btn:hover:not(.active) {
+  border-color: var(--fr-color-line-strong, var(--line));
+  background: var(--fr-color-surface-hover, var(--surface-soft));
+  color: var(--fr-color-ink, var(--ink));
+}
+
 .read-along-follow-btn.active {
   border-color: var(--fr-color-brand-border, var(--line));
   background: var(--fr-color-brand-soft, var(--brand-soft));
   color: var(--fr-color-brand-strong, var(--brand-strong));
+  font-weight: 600;
 }
 
 .read-along-return-btn {
@@ -571,6 +650,33 @@ onUnmounted(() => {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+@media (max-width: 900px) {
+  .read-along-main {
+    flex-wrap: wrap;
+    gap: var(--fr-space-2, 8px);
+  }
+
+  .read-along-info {
+    order: -1;
+    flex: 1 1 100%;
+  }
+
+  .read-along-controls {
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .read-along-backend {
+    display: none;
+  }
+
+  .read-along-controls {
+    margin-left: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

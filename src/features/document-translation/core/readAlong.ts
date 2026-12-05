@@ -49,6 +49,7 @@ export interface BuildReadAlongQueueOptions {
 }
 
 const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const READABLE_LETTER_RE = /\p{L}/u;
 const SENTENCE_FALLBACK_RE = /[^.!?。！？\n]+(?:[.!?。！？]+["”’)\]]*|\n|$)/gu;
 
 /** 规范化听读倍速并钳制在 0.75x–2.0x 合法区间内。 */
@@ -70,7 +71,43 @@ interface SplitSentenceSlice {
     readonly offset: number;
 }
 
-/** 优先使用原生 Intl.Segmenter 分句，低环境自动退回标点正则分句；保留精确段内字符偏移。 */
+/** 合并仅含序号或标点的孤立分片（如 `1.`、`2.1.`），避免朗读队列与预览条出现无意义断片。 */
+function mergeNonReadableSentenceFragments(slices: readonly SplitSentenceSlice[], sourceText: string): SplitSentenceSlice[] {
+    if (slices.length <= 1) return [...slices];
+    const merged: SplitSentenceSlice[] = [];
+    let pending: SplitSentenceSlice | null = null;
+    for (const slice of slices) {
+        if (!READABLE_LETTER_RE.test(slice.text)) {
+            pending = pending
+                ? {text: sourceText.slice(pending.offset, slice.offset + slice.text.length).trim(), offset: pending.offset}
+                : slice;
+            continue;
+        }
+        if (pending) {
+            merged.push({
+                text: sourceText.slice(pending.offset, slice.offset + slice.text.length).trim(),
+                offset: pending.offset,
+            });
+            pending = null;
+        } else {
+            merged.push(slice);
+        }
+    }
+    if (pending) {
+        if (merged.length > 0) {
+            const last = merged[merged.length - 1]!;
+            merged[merged.length - 1] = {
+                text: sourceText.slice(last.offset, pending.offset + pending.text.length).trim(),
+                offset: last.offset,
+            };
+        } else {
+            merged.push(pending);
+        }
+    }
+    return merged;
+}
+
+/** 优先使用原生 Intl.Segmenter 分句，低环境自动退回标点正则分句；保留精确段内字符偏移并合并孤立序号分片。 */
 export function splitTextIntoReadAlongSentences(text: string, language: string): SplitSentenceSlice[] {
     if (!text.trim()) return [];
     const results: SplitSentenceSlice[] = [];
@@ -85,7 +122,7 @@ export function splitTextIntoReadAlongSentences(text: string, language: string):
                 const leading = raw.indexOf(trimmed);
                 results.push({text: trimmed, offset: item.index + leading});
             }
-            if (results.length > 0) return results;
+            if (results.length > 0) return mergeNonReadableSentenceFragments(results, text);
         } catch {
             // 非法 locale 时退回正则分句。
         }
@@ -97,7 +134,7 @@ export function splitTextIntoReadAlongSentences(text: string, language: string):
         const leading = raw.indexOf(trimmed);
         results.push({text: trimmed, offset: match.index + leading});
     }
-    return results;
+    return mergeNonReadableSentenceFragments(results, text);
 }
 
 function stripReadableMarkers(text: string): string {

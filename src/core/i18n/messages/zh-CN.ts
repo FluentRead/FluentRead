@@ -43,7 +43,6 @@ import {documentLandingChineseMessages} from './documentLanding';
 import {pdfFigureTranslationChineseMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
 import {popupSponsorChineseMessages} from './popupSponsor';
-import {thunderbirdPopupChineseMessages} from './thunderbirdPopup';
 import {freePublicProvidersChineseMessages} from './freePublicProviders';
 import {userscriptChineseMessages} from './userscript';
 import {safariPermissionsChineseMessages} from './safariPermissions';
@@ -63,7 +62,6 @@ export const zhCNMessages = {
     ...pdfFigureTranslationChineseMessages,
     ...interfaceSkinRandomChineseMessages,
     ...popupSponsorChineseMessages,
-    ...thunderbirdPopupChineseMessages,
     ...freePublicProvidersChineseMessages,
     ...userscriptChineseMessages,
     ...safariPermissionsChineseMessages,

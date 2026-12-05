@@ -256,6 +256,17 @@ export function createThunderbirdPopupTranslateHandler<TContext extends Thunderb
     };
 }
 
+/** 按浏览器能力按需装配 Thunderbird 后台消息处理器，避免非 Thunderbird 环境注册冗余路由。 */
+export function createThunderbirdBackgroundHandlers<TContext extends ThunderbirdPopupTranslateContext>(
+    capabilities: {browser: string},
+    api: ThunderbirdMessageApi,
+    options: ThunderbirdPopupTranslateOptions,
+): Array<BackgroundMessageHandler<TContext>> {
+    return capabilities.browser === 'thunderbird'
+        ? [createThunderbirdPopupTranslateHandler<TContext>(api, options) as BackgroundMessageHandler<TContext>]
+        : [];
+}
+
 /** 邮件正文脚本与按钮使用同一份 FluentRead 消息协议，浏览器版无额外副作用。 */
 export function installThunderbirdMessageRuntime(
     api: ThunderbirdMessageApi,

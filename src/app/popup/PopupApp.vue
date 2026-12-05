@@ -289,12 +289,12 @@
             type="button"
             data-testid="thunderbird-auto-translate"
             :aria-pressed="config.autoTranslate"
-            :aria-label="t('popup.quickSettings.autoTranslateEmails')"
-            :title="t('popup.quickSettings.autoTranslateEmailsHint')"
+            :aria-label="thunderbirdPopupCopy['popup.quickSettings.autoTranslateEmails']"
+            :title="thunderbirdPopupCopy['popup.quickSettings.autoTranslateEmailsHint']"
             :disabled="thunderbirdAutoTranslateButton.disabled"
             :onClick="thunderbirdAutoTranslateButton.toggle"
           >
-            <span>{{ t('popup.quickSettings.autoTranslateEmails') }}</span>
+            <span>{{ thunderbirdPopupCopy['popup.quickSettings.autoTranslateEmails'] }}</span>
             <i aria-hidden="true" />
           </button>
         </div>
@@ -610,6 +610,7 @@ import {TranslationCacheRequestTimeoutError} from '@/src/services/translation/ca
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import {popupQuickFeatureIconPaths, popupQuickFeatureIconTones, type PopupQuickFeatureIconTone} from '@/src/ui/popupQuickFeatureIcons';
 import {useUiI18n} from '@/src/ui/i18n';
+import {getThunderbirdPopupMessages} from '@/src/core/i18n/messages/thunderbirdPopup';
 import PopupSiteRule from './PopupSiteRule.vue';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {isBrowserTabId} from '@/src/platform/browser/ids';
@@ -800,6 +801,7 @@ const canUseAIContext = computed(() => servicesType.isUseAIContext(
 const missingCredentialMessage = computed(() => getMissingCredentialMessage(config.value.service, config.value));
 const credentialWarning = computed(() => selectedServiceUnavailableMessage.value || missingCredentialMessage.value);
 const isThunderbird = browserCapabilities.browser === 'thunderbird';
+const thunderbirdPopupCopy = computed(() => getThunderbirdPopupMessages(language.value));
 const thunderbirdPageNotice = computed(() => isThunderbird && !drawerVisible.value && Boolean(notice.value) && noticeType.value === 'error');
 const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url));
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));

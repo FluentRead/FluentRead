@@ -46,7 +46,6 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
-import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -66,7 +65,6 @@ export const jaJPMessages = {
     ...documentLandingMessages['ja-JP'],
     ...pdfFigureTranslationMessages['ja-JP'],
     ...popupSponsorMessages['ja-JP'],
-    ...thunderbirdPopupMessages['ja-JP'],
     ...freePublicProvidersMessages['ja-JP'],
     ...safariPermissionsMessages['ja-JP'],
     ...cloudSyncHubMessages['ja-JP'],

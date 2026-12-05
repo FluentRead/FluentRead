@@ -9,6 +9,7 @@ import {parseHTML} from 'linkedom'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {Config, normalizeConfig} from '@/src/core/config/model'
 import {zhCNMessages} from '@/src/core/i18n/messages/zh-CN'
+import {getThunderbirdPopupMessages, thunderbirdPopupMessages} from '@/src/core/i18n/messages/thunderbirdPopup'
 import {enUSMessages} from '@/src/core/i18n/messages/en-US'
 import {extractConfigCredentials, sanitizeConfigCredentials} from '@/src/core/config/credentials'
 import type {ConfigStoragePort} from '@/src/platform/storage/configStorage'
@@ -1371,7 +1372,8 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(autoButton().classList.contains('site-rule-button')).toBe(true)
     expect(autoButton().getAttribute('aria-pressed')).toBe('false')
     expect(autoButton().classList.contains('enabled')).toBe(false)
-    expect(autoButton().textContent?.trim()).toBe(zhCNMessages['popup.quickSettings.autoTranslateEmails'])
+    expect(autoButton().textContent?.trim()).toBe(thunderbirdPopupMessages['zh-CN']['popup.quickSettings.autoTranslateEmails'])
+    expect(getThunderbirdPopupMessages('unknown-locale')).toBe(thunderbirdPopupMessages['zh-CN'])
 
     // 主按钮文案与 title 均省略（⌥+T）快捷键后缀（翻译/还原两态均省略）。
     expect(translateButton().querySelector('.translate-label')?.textContent).toBe(zhCNMessages['popup.compact.translate'])
@@ -1392,7 +1394,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
 
     // 切换英文界面时胶囊文案随之更新，再次点击关闭自动翻译邮件并保存。
     locale.value='en-US';await drain()
-    expect(autoButton().textContent?.trim()).toBe(enUSMessages['popup.quickSettings.autoTranslateEmails'])
+    expect(autoButton().textContent?.trim()).toBe(thunderbirdPopupMessages['en-US']['popup.quickSettings.autoTranslateEmails'])
     eventOf(autoButton())();await drain();await persistenceStore!.waitForConfigPersistenceQueue();await drain()
     expect(state.config.autoTranslate).toBe(false)
     expect(autoButton().getAttribute('aria-pressed')).toBe('false')

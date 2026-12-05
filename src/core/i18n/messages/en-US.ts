@@ -47,7 +47,6 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
-import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -67,7 +66,6 @@ export const enUSMessages = {
     ...documentLandingMessages['en-US'],
     ...pdfFigureTranslationMessages['en-US'],
     ...popupSponsorMessages['en-US'],
-    ...thunderbirdPopupMessages['en-US'],
     ...freePublicProvidersMessages['en-US'],
     ...safariPermissionsMessages['en-US'],
     ...cloudSyncHubMessages['en-US'],

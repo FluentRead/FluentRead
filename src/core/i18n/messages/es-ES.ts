@@ -46,7 +46,6 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
-import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -66,7 +65,6 @@ export const esESMessages = {
     ...documentLandingMessages['es-ES'],
     ...pdfFigureTranslationMessages['es-ES'],
     ...popupSponsorMessages['es-ES'],
-    ...thunderbirdPopupMessages['es-ES'],
     ...freePublicProvidersMessages['es-ES'],
     ...safariPermissionsMessages['es-ES'],
     ...cloudSyncHubMessages['es-ES'],

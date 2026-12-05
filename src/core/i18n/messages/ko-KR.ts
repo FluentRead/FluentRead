@@ -46,7 +46,6 @@ import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
-import {thunderbirdPopupMessages} from './thunderbirdPopup';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
@@ -66,7 +65,6 @@ export const koKRMessages = {
     ...documentLandingMessages['ko-KR'],
     ...pdfFigureTranslationMessages['ko-KR'],
     ...popupSponsorMessages['ko-KR'],
-    ...thunderbirdPopupMessages['ko-KR'],
     ...freePublicProvidersMessages['ko-KR'],
     ...safariPermissionsMessages['ko-KR'],
     ...cloudSyncHubMessages['ko-KR'],

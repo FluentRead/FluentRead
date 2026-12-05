@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+    createThunderbirdBackgroundHandlers,
     createThunderbirdPopupTranslateHandler,
     installThunderbirdMessageRuntime,
     THUNDERBIRD_MESSAGE_CONTENT_SCRIPT,
@@ -708,5 +709,9 @@ describe('Thunderbird message display runtime', () => {
         await expect(unsupportedHandler.handle({type: THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE, tabId: 7, action: 'fullPage'}, {sender: trustedSender}))
             .resolves.toEqual({status: 'unavailable', reason: 'unsupported'});
         expect(warn).not.toHaveBeenCalled();
+
+        expect(createThunderbirdBackgroundHandlers({browser: 'chrome'}, api, {runtimeId: 'ext-tb'})).toEqual([]);
+        expect(createThunderbirdBackgroundHandlers({browser: 'thunderbird'}, api, {runtimeId: 'ext-tb'}).map(item => item.type))
+            .toEqual([THUNDERBIRD_TRANSLATE_MESSAGE_TAB_TYPE]);
     });
 });

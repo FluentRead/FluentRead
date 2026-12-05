@@ -216,13 +216,18 @@ describe('SiteDiagnosticSnapshotModal & 8-locale site-diagnostic i18n', () => {
             createBundle({textMode, symptom}));
         const m = await mountModal({rebuild});
 
-        // Renders dialog with ARIA, matched rules, degraded rules, PII counts, and DOM preview.
+        // Renders dialog with ARIA, 4-column redaction KPI strip, URL/decision tooltips, matched/degraded rules, and DOM preview.
         const dialog = m.findByAttr('data-site-diagnostic-modal')!;
         expect(dialog.props.role).toBe('dialog');
         expect(dialog.props['aria-modal']).toBe('true');
+        expect(m.findByAttr('data-snapshot-url')!.props.title).toBe('https://example.com/articles/:id');
+        expect(m.findByAttr('data-snapshot-decision')!.props.title).toBe('prune-subtree · example-news:exclude');
+        expect(contents(m.findByAttr('data-snapshot-pii-count')!)).toContain('敏感信息 3 处');
+        expect(contents(m.findByAttr('data-snapshot-attrs-count')!)).toContain('已移除属性 4 项');
+        expect(contents(m.findByAttr('data-snapshot-url-count')!)).toContain('已清洗路径 2 段');
+        expect(contents(m.findByAttr('data-snapshot-nodes-count')!)).toContain('已裁剪节点 2 个');
         expect(contents(m.root)).toContain('example-news');
         expect(contents(m.root)).toContain('legacy-card');
-        expect(contents(m.root)).toContain('敏感信息 3 处');
         expect(contents(m.root)).toContain('Lorem ipsum dolor');
 
         // Clicking already-active mode is a no-op; switching mode invokes rebuild and updates DOM preview.

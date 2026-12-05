@@ -1,7 +1,7 @@
 <!--
  * @file src/features/self-help/ui/SiteDiagnosticSnapshotModal.vue
  * 文件职责：为用户提供站点适配四重本地脱敏 DOM 故障快照的可视化预览、模式切换、敏感项核验与一键导出弹窗。
- * 主要内容：展示命中规则、已降级规则、四重脱敏统计徽章与白名单计算样式；支持即时切换“假文模式 / 原始结构脱敏”及问题现象标签，提供脱敏 DOM 骨架与完整 JSON 双视图预览、一键复制 JSON、复制 GitHub Issue 模板与安全 Blob 下载，全部消费 DESIGN.md 语义 Token 并遵守无障碍与降噪动效规范。
+ * 主要内容：以纵向均衡层次呈现四列等宽本地脱敏 KPI 横条、单行不劈词 URL 与克制规则命中摘要、紧凑横向表单控制区（假文模式 / 原始结构脱敏与问题现象）以及高可读脱敏 DOM 骨架 / 完整 JSON 双视图预览与白名单计算样式；支持一键复制 JSON、复制 GitHub Issue 模板与安全 Blob 下载，全部消费 DESIGN.md 语义 Token，遵守无障碍与降噪动效规范。
  * 模块边界：仅在本地呈现与导出已脱敏快照，不发起任何网络请求、不读取或修改扩展配置存储，不直接采集宿主页面 DOM；卸载时清理所有临时 Blob URL 与状态提示计时器。
 -->
 <template>
@@ -25,13 +25,13 @@
         <div class="fr-snapshot-heading-group">
           <div class="fr-snapshot-title-row">
             <span class="fr-snapshot-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M10 2.5 16.5 5v4.5c0 4.2-2.7 7.2-6.5 8.5-3.8-1.3-6.5-4.3-6.5-8.5V5L10 2.5Z" />
                 <path d="m7.3 10.2 1.8 1.8 3.7-3.9" />
               </svg>
             </span>
             <h2 :id="titleId" class="fr-snapshot-title">{{ text('siteDiagnostic.title') }}</h2>
-            <span class="fr-snapshot-pill fr-snapshot-pill--success">{{ text('siteDiagnostic.localOnlyBadge') }}</span>
+            <span class="fr-snapshot-badge fr-snapshot-badge--local">{{ text('siteDiagnostic.localOnlyBadge') }}</span>
           </div>
           <p :id="descId" class="fr-snapshot-subtitle">{{ text('siteDiagnostic.subtitle') }}</p>
         </div>
@@ -43,79 +43,87 @@
           :aria-label="text('siteDiagnostic.close')"
           @click="requestClose"
         >
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
             <path d="m4 4 8 8M12 4l-8 8" />
           </svg>
         </button>
       </header>
 
       <div class="fr-snapshot-body">
-        <div class="fr-snapshot-summary-grid">
-          <div class="fr-snapshot-card" data-snapshot-rules-card>
-            <div class="fr-snapshot-card-head">
-              <span class="fr-snapshot-card-label">{{ text('siteDiagnostic.matchedRules') }}</span>
-              <span class="fr-snapshot-meta-tag">{{ revisionLabel }}</span>
+        <section class="fr-snapshot-kpi-panel" data-snapshot-privacy-card>
+          <div class="fr-snapshot-kpi-head">
+            <span class="fr-snapshot-kpi-title">
+              <svg class="fr-snapshot-kpi-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 2 13 4v3.6c0 3.3-2.1 5.6-5 6.6-2.9-1-5-3.3-5-6.6V4l5-2Z" />
+                <path d="m5.8 8.1 1.5 1.5 2.9-3" />
+              </svg>
+              <span>{{ text('siteDiagnostic.privacySummaryTitle') }}</span>
+            </span>
+            <span class="fr-snapshot-meta-tag fr-snapshot-tabular">{{ text('siteDiagnostic.sizeBytes', {bytes: jsonByteLength}) }}</span>
+          </div>
+          <div class="fr-snapshot-kpi-grid fr-snapshot-tabular">
+            <div
+              v-for="metric in redactionMetrics"
+              :key="metric.id"
+              class="fr-snapshot-kpi-cell"
+              v-bind="{[metric.testAttr]: ''}"
+            >
+              <span class="fr-snapshot-kpi-text">{{ metric.prefix }}<strong :class="['fr-snapshot-kpi-value', {'is-accent': metric.accent}]">{{ metric.count }}</strong>{{ metric.suffix }}</span>
             </div>
-            <div class="fr-snapshot-site-line">
-              <code class="fr-snapshot-url">{{ siteDisplay }}</code>
-              <span v-if="activeBundle.page.isInOpenShadowDom" class="fr-snapshot-pill fr-snapshot-pill--info" data-snapshot-shadow-badge>
+          </div>
+        </section>
+
+        <section class="fr-snapshot-rules-panel" data-snapshot-rules-card>
+          <div class="fr-snapshot-site-row">
+            <div class="fr-snapshot-site-main">
+              <svg class="fr-snapshot-site-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="5.8" />
+                <path d="M2.6 8h10.8M8 2.2c1.6 1.6 2.4 3.6 2.4 5.8S9.6 12.2 8 13.8C6.4 12.2 5.6 10.2 5.6 8S6.4 3.8 8 2.2Z" />
+              </svg>
+              <code class="fr-snapshot-url" data-snapshot-url :title="siteDisplay">{{ siteDisplay }}</code>
+              <span v-if="activeBundle.page.isInOpenShadowDom" class="fr-snapshot-tag fr-snapshot-tag--neutral" data-snapshot-shadow-badge>
                 {{ text('siteDiagnostic.shadowDomBadge') }}
               </span>
             </div>
-            <div class="fr-snapshot-pills">
+            <span class="fr-snapshot-meta-tag fr-snapshot-tabular">{{ revisionLabel }}</span>
+          </div>
+
+          <div class="fr-snapshot-trace-row">
+            <span class="fr-snapshot-inline-label">{{ text('siteDiagnostic.matchedRules') }}</span>
+            <div class="fr-snapshot-tags">
               <template v-if="activeBundle.adaptationTrace.matchedRuleIds.length">
-                <span
+                <code
                   v-for="ruleId in activeBundle.adaptationTrace.matchedRuleIds"
                   :key="ruleId"
-                  class="fr-snapshot-pill fr-snapshot-pill--brand"
+                  class="fr-snapshot-tag fr-snapshot-tag--rule"
                   data-snapshot-matched-rule
                 >
                   {{ ruleId }}
-                </span>
+                </code>
               </template>
               <span v-else class="fr-snapshot-muted-note">{{ text('siteDiagnostic.noMatchedRules') }}</span>
               <span
                 v-for="ruleId in activeBundle.adaptationTrace.degradedRuleIds"
                 :key="`degraded-${ruleId}`"
-                class="fr-snapshot-pill fr-snapshot-pill--warning"
+                class="fr-snapshot-tag fr-snapshot-tag--warning"
                 data-snapshot-degraded-rule
               >
                 {{ text('siteDiagnostic.degradedRules') }}: {{ ruleId }}
               </span>
             </div>
-            <div class="fr-snapshot-decision">
-              <span class="fr-snapshot-muted-note">{{ text('siteDiagnostic.targetDecision') }}:</span>
-              <code class="fr-snapshot-decision-code">
-                {{ activeBundle.adaptationTrace.targetDecision.kind }} · {{ activeBundle.adaptationTrace.targetDecision.reason }}
-              </code>
-            </div>
           </div>
 
-          <div class="fr-snapshot-card" data-snapshot-privacy-card>
-            <div class="fr-snapshot-card-head">
-              <span class="fr-snapshot-card-label">{{ text('siteDiagnostic.privacySummaryTitle') }}</span>
-              <span class="fr-snapshot-meta-tag fr-snapshot-tabular">{{ text('siteDiagnostic.sizeBytes', {bytes: jsonByteLength}) }}</span>
-            </div>
-            <div class="fr-snapshot-pills fr-snapshot-tabular">
-              <span class="fr-snapshot-pill fr-snapshot-pill--success" data-snapshot-pii-count>
-                {{ text('siteDiagnostic.piiBlocked', {count: redactionSummary.piiHits}) }}
-              </span>
-              <span class="fr-snapshot-pill fr-snapshot-pill--info" data-snapshot-attrs-count>
-                {{ text('siteDiagnostic.attrsDropped', {count: redactionSummary.droppedAttributes}) }}
-              </span>
-              <span class="fr-snapshot-pill fr-snapshot-pill--neutral" data-snapshot-url-count>
-                {{ text('siteDiagnostic.urlSanitized', {count: redactionSummary.urlSegmentsRedacted}) }}
-              </span>
-              <span class="fr-snapshot-pill fr-snapshot-pill--neutral" data-snapshot-nodes-count>
-                {{ text('siteDiagnostic.nodesTruncated', {count: redactionSummary.truncatedNodes}) }}
-              </span>
-            </div>
+          <div class="fr-snapshot-decision-row">
+            <span class="fr-snapshot-inline-label">{{ text('siteDiagnostic.targetDecision') }}</span>
+            <code class="fr-snapshot-decision-code" data-snapshot-decision :title="targetDecisionText">
+              {{ targetDecisionText }}
+            </code>
           </div>
-        </div>
+        </section>
 
         <div class="fr-snapshot-controls">
-          <div class="fr-snapshot-control-block">
-            <span class="fr-snapshot-control-label">{{ text('siteDiagnostic.modeLabel') }}</span>
+          <span class="fr-snapshot-control-label fr-snapshot-control-label--mode">{{ text('siteDiagnostic.modeLabel') }}</span>
+          <div class="fr-snapshot-mode-group">
             <div class="fr-snapshot-segmented" role="radiogroup" :aria-label="text('siteDiagnostic.modeLabel')">
               <button
                 type="button"
@@ -143,21 +151,19 @@
             </p>
           </div>
 
-          <div class="fr-snapshot-control-block">
-            <span class="fr-snapshot-control-label">{{ text('siteDiagnostic.symptomLabel') }}</span>
-            <div class="fr-snapshot-symptom-row" role="group" :aria-label="text('siteDiagnostic.symptomLabel')">
-              <button
-                v-for="item in symptomOptions"
-                :key="item.value"
-                type="button"
-                :data-snapshot-symptom="item.value"
-                :aria-pressed="currentSymptom === item.value"
-                :class="['fr-snapshot-chip', {'is-active': currentSymptom === item.value}]"
-                @click="selectSymptom(item.value)"
-              >
-                {{ text(item.labelKey) }}
-              </button>
-            </div>
+          <span class="fr-snapshot-control-label fr-snapshot-control-label--symptom">{{ text('siteDiagnostic.symptomLabel') }}</span>
+          <div class="fr-snapshot-symptom-row" role="group" :aria-label="text('siteDiagnostic.symptomLabel')">
+            <button
+              v-for="item in symptomOptions"
+              :key="item.value"
+              type="button"
+              :data-snapshot-symptom="item.value"
+              :aria-pressed="currentSymptom === item.value"
+              :class="['fr-snapshot-chip', {'is-active': currentSymptom === item.value}]"
+              @click="selectSymptom(item.value)"
+            >
+              {{ text(item.labelKey) }}
+            </button>
           </div>
         </div>
 
@@ -193,8 +199,8 @@
               :aria-label="text('siteDiagnostic.previewDomLabel')"
             >{{ activeBundle.sanitizedDom.minimalHtml }}</pre>
             <div v-if="computedStyleEntries.length" class="fr-snapshot-styles-strip">
-              <span class="fr-snapshot-card-label">{{ text('siteDiagnostic.computedStyles') }}</span>
-              <div class="fr-snapshot-pills">
+              <span class="fr-snapshot-inline-label">{{ text('siteDiagnostic.computedStyles') }}</span>
+              <div class="fr-snapshot-tags">
                 <code v-for="[prop, val] in computedStyleEntries" :key="prop" class="fr-snapshot-style-chip">
                   {{ prop }}: {{ val }}
                 </code>
@@ -249,6 +255,8 @@ import {
     type SiteDiagnosticSymptom,
 } from '@/src/services/diagnostics/siteSnapshotReport';
 
+const COUNT_SENTINEL = '\u0000';
+
 const props = withDefaults(defineProps<{
     open: boolean;
     bundle: SiteAdaptationDiagnosticBundle | null;
@@ -292,6 +300,11 @@ watch(displayLanguage, (language, _previous, onCleanup) => {
 function text(key: string, params?: TranslationParams): string {
     void messageRevision.value;
     return translate(key, displayLanguage.value, params);
+}
+
+function formatMetricParts(key: string, count: number): {prefix: string; count: number; suffix: string} {
+    const [prefix, suffix] = text(key, {count: COUNT_SENTINEL}).split(COUNT_SENTINEL);
+    return {prefix, count, suffix};
 }
 
 const activeTab = ref<'dom' | 'json'>('dom');
@@ -355,9 +368,22 @@ const activeBundle = computed<SiteAdaptationDiagnosticBundle | null>(() => {
 });
 
 const redactionSummary = computed(() => activeBundle.value!.sanitizedDom.redactionSummary);
+const redactionMetrics = computed(() => {
+    const summary = redactionSummary.value;
+    return [
+        {id: 'pii', testAttr: 'data-snapshot-pii-count', accent: true, ...formatMetricParts('siteDiagnostic.piiBlocked', summary.piiHits)},
+        {id: 'attrs', testAttr: 'data-snapshot-attrs-count', accent: false, ...formatMetricParts('siteDiagnostic.attrsDropped', summary.droppedAttributes)},
+        {id: 'url', testAttr: 'data-snapshot-url-count', accent: false, ...formatMetricParts('siteDiagnostic.urlSanitized', summary.urlSegmentsRedacted)},
+        {id: 'nodes', testAttr: 'data-snapshot-nodes-count', accent: false, ...formatMetricParts('siteDiagnostic.nodesTruncated', summary.truncatedNodes)},
+    ];
+});
 const siteDisplay = computed(() => {
     const page = activeBundle.value!.page;
     return `${page.sanitizedOrigin}${page.sanitizedPathname}`;
+});
+const targetDecisionText = computed(() => {
+    const decision = activeBundle.value!.adaptationTrace.targetDecision;
+    return `${decision.kind} · ${decision.reason}`;
 });
 const revisionLabel = computed(() => {
     const rev = activeBundle.value!.environment.officialRuleRevision;
@@ -465,12 +491,18 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
+:global(:root.dark) .fr-snapshot-backdrop,
+:global([data-theme="dark"]) .fr-snapshot-backdrop,
+:global(.fr-dark-theme) .fr-snapshot-backdrop {
+  background: color-mix(in srgb, var(--fr-color-canvas) 78%, transparent);
+}
+
 .fr-snapshot-dialog {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(680px, 100%);
-  max-height: min(86vh, 720px);
+  width: min(740px, 100%);
+  max-height: min(90vh, 760px);
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-lg);
   background: var(--fr-color-surface);
@@ -484,7 +516,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--fr-space-3);
-  padding: var(--fr-space-4) var(--fr-space-5);
+  padding: var(--fr-space-3) var(--fr-space-5);
   border-bottom: 1px solid var(--fr-color-line);
 }
 
@@ -512,22 +544,39 @@ onBeforeUnmount(() => {
 }
 
 .fr-snapshot-icon svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .fr-snapshot-title {
   margin: 0;
   font-size: var(--fr-text-lg);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.35;
   color: var(--fr-color-ink);
   overflow-wrap: anywhere;
 }
 
+.fr-snapshot-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--fr-space-2);
+  border-radius: var(--fr-radius-full);
+  font-size: var(--fr-text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.fr-snapshot-badge--local {
+  background: var(--fr-success-soft);
+  color: var(--fr-success);
+}
+
 .fr-snapshot-subtitle {
-  margin: var(--fr-space-1) 0 0;
+  margin: 2px 0 0;
   font-size: var(--fr-text-sm);
+  line-height: 1.45;
   color: var(--fr-color-muted);
   overflow-wrap: anywhere;
 }
@@ -535,15 +584,15 @@ onBeforeUnmount(() => {
 .fr-snapshot-close {
   display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   border: 1px solid transparent;
-  border-radius: var(--fr-radius-sm);
+  border-radius: var(--fr-radius-xs);
   background: transparent;
   color: var(--fr-color-muted);
   cursor: pointer;
-  transition: background-color var(--fr-duration-fast) var(--fr-ease-out), color var(--fr-duration-fast) var(--fr-ease-out);
+  transition: background-color var(--fr-duration-instant) var(--fr-ease-out), color var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-snapshot-close:hover {
@@ -552,154 +601,270 @@ onBeforeUnmount(() => {
 }
 
 .fr-snapshot-close svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .fr-snapshot-body {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-4);
-  padding: var(--fr-space-4) var(--fr-space-5);
+  gap: 10px;
+  min-height: 0;
+  padding: var(--fr-space-3) var(--fr-space-5);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-.fr-snapshot-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--fr-space-3);
+/* 区块 A：本地四重脱敏 4 列等宽 KPI 紧凑横条 */
+.fr-snapshot-kpi-panel {
+  flex-shrink: 0;
+  border: 1px solid var(--fr-color-line);
+  border-radius: var(--fr-radius-md);
+  background: var(--fr-color-surface-soft);
+  overflow: hidden;
 }
 
-.fr-snapshot-card {
+.fr-snapshot-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fr-space-2);
+  padding: 7px var(--fr-space-3);
+  border-bottom: 1px solid var(--fr-color-line);
+}
+
+.fr-snapshot-kpi-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fr-text-sm);
+  font-weight: 600;
+  color: var(--fr-color-ink);
+}
+
+.fr-snapshot-kpi-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--fr-success);
+}
+
+.fr-snapshot-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--fr-color-surface);
+}
+
+.fr-snapshot-kpi-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: var(--fr-space-2) 10px;
+  text-align: center;
+}
+
+.fr-snapshot-kpi-cell + .fr-snapshot-kpi-cell {
+  border-left: 1px solid var(--fr-color-line);
+}
+
+.fr-snapshot-kpi-text {
+  font-size: var(--fr-text-sm);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--fr-color-muted);
+  overflow-wrap: break-word;
+}
+
+.fr-snapshot-kpi-value {
+  font-size: var(--fr-text-lg);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--fr-color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.fr-snapshot-kpi-value.is-accent {
+  color: var(--fr-success);
+}
+
+/* 区块 B：页面 URL 与规则命中紧凑单条卡片 */
+.fr-snapshot-rules-panel {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-2);
+  gap: 7px;
   min-width: 0;
-  padding: var(--fr-space-3);
+  padding: 9px var(--fr-space-3);
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-md);
   background: var(--fr-color-surface-soft);
 }
 
-.fr-snapshot-card-head {
+.fr-snapshot-site-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--fr-space-2);
+  min-width: 0;
 }
 
-.fr-snapshot-card-label {
+.fr-snapshot-site-main {
+  display: flex;
+  align-items: center;
+  gap: var(--fr-space-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.fr-snapshot-site-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--fr-color-muted);
+}
+
+.fr-snapshot-url {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--fr-font-mono);
   font-size: var(--fr-text-sm);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--fr-color-ink);
 }
 
 .fr-snapshot-meta-tag {
+  flex-shrink: 0;
   font-size: var(--fr-text-xs);
   font-weight: 500;
   color: var(--fr-color-muted);
+  white-space: nowrap;
 }
 
-.fr-snapshot-site-line {
+.fr-snapshot-trace-row {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 6px var(--fr-space-2);
+  padding-top: 7px;
+  border-top: 1px solid var(--fr-color-line);
+}
+
+.fr-snapshot-decision-row {
+  display: flex;
   align-items: center;
   gap: var(--fr-space-2);
+  min-width: 0;
 }
 
-.fr-snapshot-url,
-.fr-snapshot-decision-code,
-.fr-snapshot-style-chip {
-  font-family: var(--fr-font-mono);
-  font-size: var(--fr-text-xs);
-  color: var(--fr-color-ink);
-  overflow-wrap: anywhere;
-}
-
-.fr-snapshot-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--fr-space-1);
-}
-
-.fr-snapshot-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px var(--fr-space-2);
-  border-radius: var(--fr-radius-full);
+.fr-snapshot-inline-label {
+  flex-shrink: 0;
   font-size: var(--fr-text-xs);
   font-weight: 600;
-  line-height: 1.4;
+  color: var(--fr-color-muted);
+  white-space: nowrap;
 }
 
-.fr-snapshot-pill--success {
-  background: var(--fr-success-soft);
-  color: var(--fr-success);
+.fr-snapshot-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
-.fr-snapshot-pill--brand {
-  background: var(--fr-color-brand-soft);
-  color: var(--fr-color-brand-strong);
+.fr-snapshot-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--fr-radius-xs);
+  font-size: var(--fr-text-xs);
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
-.fr-snapshot-pill--warning {
-  background: var(--fr-warning-soft);
-  color: var(--fr-warning);
-}
-
-.fr-snapshot-pill--info {
-  background: var(--fr-info-soft);
-  color: var(--fr-info);
-}
-
-.fr-snapshot-pill--neutral {
+.fr-snapshot-tag--neutral {
+  flex-shrink: 0;
   border: 1px solid var(--fr-color-line);
   background: var(--fr-color-surface);
   color: var(--fr-color-muted);
+  font-weight: 500;
+}
+
+.fr-snapshot-tag--rule {
+  border: 1px solid var(--fr-color-line);
+  background: var(--fr-color-surface);
+  color: var(--fr-color-ink);
+  font-family: var(--fr-font-mono);
+  font-weight: 500;
+}
+
+.fr-snapshot-tag--warning {
+  border: 1px solid color-mix(in srgb, var(--fr-warning) 28%, var(--fr-color-line));
+  background: var(--fr-warning-soft);
+  color: var(--fr-warning);
+  font-weight: 600;
 }
 
 .fr-snapshot-muted-note {
-  font-size: var(--fr-text-sm);
+  font-size: var(--fr-text-xs);
   color: var(--fr-color-muted);
 }
 
-.fr-snapshot-decision {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--fr-space-1);
-  padding-top: var(--fr-space-1);
-  border-top: 1px solid var(--fr-color-line);
+.fr-snapshot-decision-code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--fr-font-mono);
+  font-size: var(--fr-text-xs);
+  color: var(--fr-color-ink);
 }
 
 .fr-snapshot-tabular {
   font-variant-numeric: tabular-nums;
 }
 
+/* 区块 C：紧凑双行横向表单控制区 */
 .fr-snapshot-controls {
-  display: flex;
-  flex-direction: column;
-  gap: var(--fr-space-3);
-}
-
-.fr-snapshot-control-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--fr-space-2);
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  gap: var(--fr-space-2) var(--fr-space-3);
 }
 
 .fr-snapshot-control-label {
   font-size: var(--fr-text-sm);
   font-weight: 600;
   color: var(--fr-color-ink);
+  white-space: nowrap;
+}
+
+.fr-snapshot-control-label--mode {
+  padding-top: 7px;
+}
+
+.fr-snapshot-control-label--symptom {
+  padding-top: 5px;
+}
+
+.fr-snapshot-mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fr-space-1);
+  min-width: 0;
 }
 
 .fr-snapshot-segmented {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: var(--fr-space-1);
-  padding: var(--fr-space-1);
+  gap: 3px;
+  padding: 3px;
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-sm);
   background: var(--fr-color-surface-soft);
@@ -708,8 +873,11 @@ onBeforeUnmount(() => {
 }
 
 .fr-snapshot-segment {
-  min-height: 30px;
-  padding: var(--fr-space-1) var(--fr-space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 3px var(--fr-space-3);
   border: 1px solid transparent;
   border-radius: var(--fr-radius-xs);
   background: transparent;
@@ -717,8 +885,17 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: var(--fr-text-sm);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--fr-duration-fast) var(--fr-ease-out), color var(--fr-duration-fast) var(--fr-ease-out);
+  transition: background-color var(--fr-duration-fast) var(--fr-ease-out), color var(--fr-duration-fast) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out);
+}
+
+.fr-snapshot-segment:hover:not(.is-active) {
+  color: var(--fr-color-ink);
+}
+
+.fr-snapshot-segment:active {
+  transform: scale(0.985);
 }
 
 .fr-snapshot-segment.is-active {
@@ -732,18 +909,23 @@ onBeforeUnmount(() => {
 .fr-snapshot-mode-hint {
   margin: 0;
   font-size: var(--fr-text-sm);
+  line-height: 1.45;
   color: var(--fr-color-muted);
 }
 
 .fr-snapshot-symptom-row {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--fr-space-2);
+  gap: 6px;
+  min-width: 0;
 }
 
 .fr-snapshot-chip {
-  min-height: 30px;
-  padding: var(--fr-space-1) var(--fr-space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 3px 11px;
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-full);
   background: var(--fr-color-surface);
@@ -751,13 +933,18 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: var(--fr-text-sm);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  transition: border-color var(--fr-duration-fast) var(--fr-ease-out), background-color var(--fr-duration-fast) var(--fr-ease-out), color var(--fr-duration-fast) var(--fr-ease-out);
+  transition: border-color var(--fr-duration-fast) var(--fr-ease-out), background-color var(--fr-duration-fast) var(--fr-ease-out), color var(--fr-duration-fast) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-snapshot-chip:hover {
   border-color: var(--fr-color-line-strong);
   color: var(--fr-color-ink);
+}
+
+.fr-snapshot-chip:active {
+  transform: scale(0.985);
 }
 
 .fr-snapshot-chip.is-active {
@@ -767,7 +954,9 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
+/* 区块 D：代码预览壳（释放垂直空间，默认可见 6–8 行完整脱敏 DOM 代码） */
 .fr-snapshot-preview-shell {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--fr-color-line);
@@ -778,8 +967,9 @@ onBeforeUnmount(() => {
 
 .fr-snapshot-tabs {
   display: flex;
+  align-items: center;
   gap: var(--fr-space-1);
-  padding: var(--fr-space-2) var(--fr-space-3) 0;
+  padding: 0 var(--fr-space-3);
   border-bottom: 1px solid var(--fr-color-line);
   background: var(--fr-color-surface);
 }
@@ -793,8 +983,13 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: var(--fr-text-sm);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: color var(--fr-duration-fast) var(--fr-ease-out), border-color var(--fr-duration-fast) var(--fr-ease-out);
+}
+
+.fr-snapshot-tab:hover:not(.is-active) {
+  color: var(--fr-color-ink);
 }
 
 .fr-snapshot-tab.is-active {
@@ -807,20 +1002,22 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-2);
-  padding: var(--fr-space-3);
+  padding: 10px var(--fr-space-3);
 }
 
 .fr-snapshot-code {
+  box-sizing: border-box;
   margin: 0;
-  max-height: 200px;
-  padding: var(--fr-space-3);
+  min-height: 170px;
+  max-height: 240px;
+  padding: 10px var(--fr-space-3);
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-sm);
   background: var(--fr-color-surface);
   color: var(--fr-color-ink);
   font-family: var(--fr-font-mono);
   font-size: var(--fr-text-sm);
-  line-height: 1.5;
+  line-height: 1.55;
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
@@ -828,17 +1025,24 @@ onBeforeUnmount(() => {
 
 .fr-snapshot-styles-strip {
   display: flex;
-  flex-direction: column;
-  gap: var(--fr-space-1);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--fr-space-2);
 }
 
 .fr-snapshot-style-chip {
-  padding: 2px var(--fr-space-2);
+  padding: 1px 6px;
   border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-xs);
   background: var(--fr-color-surface);
+  color: var(--fr-color-muted);
+  font-family: var(--fr-font-mono);
+  font-size: var(--fr-text-xs);
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
+/* 底部操作栏 */
 .fr-snapshot-footer {
   display: flex;
   flex-wrap: wrap;
@@ -852,7 +1056,7 @@ onBeforeUnmount(() => {
 
 .fr-snapshot-feedback {
   flex: 1;
-  min-width: 160px;
+  min-width: 140px;
   font-size: var(--fr-text-sm);
 }
 
@@ -870,16 +1074,22 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--fr-space-2);
 }
 
 .fr-snapshot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 36px;
-  padding: var(--fr-space-2) var(--fr-space-3);
+  padding: 7px 14px;
   border-radius: var(--fr-radius-sm);
   font: inherit;
   font-size: var(--fr-text-base);
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--fr-duration-instant) var(--fr-ease-out), border-color var(--fr-duration-instant) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out);
 }
@@ -916,6 +1126,30 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 
+@media (max-width: 560px) {
+  .fr-snapshot-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fr-snapshot-kpi-cell:nth-child(odd) {
+    border-left: 0;
+  }
+
+  .fr-snapshot-kpi-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--fr-color-line);
+  }
+
+  .fr-snapshot-controls {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .fr-snapshot-control-label--mode,
+  .fr-snapshot-control-label--symptom {
+    padding-top: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fr-snapshot-dialog,
   .fr-snapshot-close,
@@ -926,6 +1160,8 @@ onBeforeUnmount(() => {
     transition: none;
   }
 
+  .fr-snapshot-segment:active,
+  .fr-snapshot-chip:active,
   .fr-snapshot-btn:active:not(:disabled) {
     transform: none;
   }

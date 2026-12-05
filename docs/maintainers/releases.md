@@ -14,7 +14,7 @@
 | Thunderbird | `fluent-read-X.Y.Z-thunderbird.xpi` | 从同一次 Firefox 构建生成，未签名 |
 | Zotero | `fluent-read-X.Y.Z-zotero.xpi` | 校验并保留 Zotero 自身 manifest 版本 |
 | Obsidian | `fluent-read-X.Y.Z-obsidian.zip` | 含 `main.js` 和 `manifest.json`，解压至 Obsidian 插件目录；保留独立插件版本 |
-| 油猴脚本 | `fluent-read-U.V.W-userscript.user.js` | `U.V.W` 来自 `userscriptVersion`，统一自包含独立版（零远程 `@require` 依赖，内置快捷面板与完整设置中心） |
+| 油猴脚本 | `fluent-read-U.V.W-userscript.user.js`、`fluent-read.user.js` 与 `fluent-read.meta.js` | `U.V.W` 来自 `userscriptVersion`，统一自包含独立版（零远程 `@require` 依赖，内置快捷面板与完整设置中心；固定名 `.user.js` / `.meta.js` 供 `@downloadURL` / `@updateURL` 自动更新） |
 | Safari | `fluent-read-X.Y.Z-safari-webextension-unsigned.zip` | 网页扩展资源包，仍需 Apple 工具包装和签名，不是已签名 Safari App |
 
 附件另含 `release-manifest.json` 和 `SHA256SUMS.txt`。清单记录源提交、目标、实际内部版本、未签名状态、文件大小和 SHA-256；校验和同时覆盖安装包与清单自身。发布说明包括安装边界及 GitHub 自动生成的变更记录。

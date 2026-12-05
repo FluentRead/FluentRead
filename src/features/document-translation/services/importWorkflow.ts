@@ -10,7 +10,7 @@ import {getDocumentFormat, getDocumentMaxBytes, normalizeDelimitedColumns, type 
 import {webArticleIdentityBytes} from '../core/webArticle';
 import type {parseDocumentFile} from './binary';
 import type {fetchOnlinePdf, PdfDownloadProgress} from './pdfSource';
-import {bytesEqual, documentHistoryId, restoreDocumentHistoryPdfOcr, restoreDocumentHistoryRevisions, type DocumentHistory} from './history';
+import {bytesEqual, documentHistoryId, DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES, restoreDocumentHistoryPdfOcr, restoreDocumentHistoryRevisions, type DocumentHistory} from './history';
 import type {DocumentQueueItem} from '../ui/useDocumentTasks';
 
 export interface DocumentImportPorts {
@@ -65,14 +65,16 @@ export function createDocumentImportWorkflow(ports: DocumentImportPorts) {
                 if (!getDocumentFormat(file.name)) throw new Error('暂不支持该文件格式，请选择 PDF、ePub、HTML、JSON、TXT、DOCX、Markdown 或字幕文件。');
                 const maximum = getDocumentMaxBytes(file.name);
                 if (file.size > maximum) throw new Error(`文件大小超过 ${Math.round(maximum / 1024 / 1024)} MB，请先拆分文件后再翻译。`);
+                let sourceBytes: Uint8Array | undefined;
                 parsed = await ports.parseFile(file, {signal: operation.controller.signal,
+                    onSourceBytes: bytes => {sourceBytes = bytes;},
                     onPdfProgress: progress => {if (operation.current()) ports.onReadProgress(progress);}});
                 if (!operation.current()) return;
                 if (!parsed.segments.length && parsed.binary?.kind !== 'pdf') throw new Error('文件中没有找到可翻译的文本片段。');
                 task.document = parsed;
                 task.originalFile = file;
                 if (ports.history) {
-                    const bytes = parsed.binary?.bytes ?? new Uint8Array(await file.arrayBuffer());
+                    const bytes = parsed.binary?.bytes ?? sourceBytes ?? new Uint8Array(await file.arrayBuffer());
                     if (!operation.current()) return;
                     const historyId = await documentHistoryId(
                         parsed.format === 'html' && sourceUrl ? webArticleIdentityBytes(sourceUrl, bytes) : bytes,
@@ -80,7 +82,8 @@ export function createDocumentImportWorkflow(ports: DocumentImportPorts) {
                     if (!operation.current()) return;
                     const result = historyId ? await ports.history.loadChecked(historyId) : {status: 'unavailable' as const};
                     if (!operation.current()) return;
-                    Object.assign(task, {historyId, bytes, mimeType: file.type});
+                    const retainBytes = parsed.binary?.bytes === bytes || bytes.byteLength <= DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES;
+                    Object.assign(task, {historyId, ...(retainBytes ? {bytes} : {}), mimeType: file.type});
                     if (!historyId || result.status === 'unavailable') task.historyReadUnavailable = true;
                     const saved = result.status === 'ok' ? result.record : null;
                     if (result.status === 'ok') task.historyVersion = result.version;
@@ -138,7 +141,7 @@ export function createDocumentImportWorkflow(ports: DocumentImportPorts) {
             if (result?.status === 'unavailable') {ports.onHistoryUnavailable();return;}
             if (!result || result.status !== 'ok') {await ports.onHistoryMissing();return;}
             const record = result.record;
-            if (!record) {await ports.onHistoryMissing();return;}
+            if (!record || record.hasPayload === false) {await ports.onHistoryMissing();return;}
             const snapshot = record.parsedVersion === ports.parsedVersion ? record.parsed as ParsedDocument | undefined : undefined;
             const file = new File([asArrayBufferBytes(record.bytes)], record.name, {type: record.mimeType});
             const pdf = snapshot?.binary?.kind === 'pdf' ? snapshot.binary : undefined;

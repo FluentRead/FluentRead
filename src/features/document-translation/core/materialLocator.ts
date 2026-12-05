@@ -70,7 +70,9 @@ const locatorCache = new WeakMap<SourceSnapshot, LocatorCacheEntry>();
 function binaryStructureOf(binary: ParsedDocument['binary']): unknown {
     if (binary?.kind === 'pdf') return binary.pages;
     if (binary?.kind === 'epub') return binary.chapters;
-    if (binary?.kind === 'docx') return binary.parts;
+    if (binary?.kind === 'docx' || binary?.kind === 'doc') return binary.parts;
+    if (binary?.kind === 'pptx' || binary?.kind === 'ppt') return binary.parts;
+    if (binary?.kind === 'xlsx' || binary?.kind === 'xls') return binary.sheets;
     return undefined;
 }
 
@@ -128,7 +130,7 @@ export function documentSourceLocators(snapshot: SourceSnapshot): readonly (Docu
                 || chapter.segmentOffset < 0 || chapter.segmentCount < 0) continue;
             for (let index = chapter.segmentOffset; index < Math.min(segments.length, chapter.segmentOffset + chapter.segmentCount); index += 1) assign(index, `epub:${chapter.path}`);
         }
-    } else if (binary?.kind === 'docx' && Array.isArray(binary.parts)) {
+    } else if ((binary?.kind === 'docx' || binary?.kind === 'doc') && Array.isArray(binary.parts)) {
         for (const part of binary.parts) {
             if (!part || typeof part.path !== 'string' || !Array.isArray(part.paragraphSegments)) continue;
             for (const paragraph of part.paragraphSegments) {
@@ -136,7 +138,7 @@ export function documentSourceLocators(snapshot: SourceSnapshot): readonly (Docu
                 assign(paragraph.segmentIndex, `docx:${part.path}`, `paragraph:${paragraph.paragraphIndex}`);
             }
         }
-    } else if (binary?.kind === 'pptx' && Array.isArray(binary.parts)) {
+    } else if ((binary?.kind === 'pptx' || binary?.kind === 'ppt') && Array.isArray(binary.parts)) {
         for (const part of binary.parts) {
             if (!part || typeof part.path !== 'string' || !Array.isArray(part.paragraphSegments)) continue;
             for (const paragraph of part.paragraphSegments) {
@@ -144,7 +146,7 @@ export function documentSourceLocators(snapshot: SourceSnapshot): readonly (Docu
                 assign(paragraph.segmentIndex, `pptx:${part.path}`, `paragraph:${paragraph.paragraphIndex}`);
             }
         }
-    } else if (binary?.kind === 'xlsx' && Array.isArray(binary.sheets)) {
+    } else if ((binary?.kind === 'xlsx' || binary?.kind === 'xls') && Array.isArray(binary.sheets)) {
         for (const sheet of binary.sheets) {
             if (!sheet || typeof sheet.path !== 'string' || !Array.isArray(sheet.cellSegments)) continue;
             for (const cell of sheet.cellSegments) {

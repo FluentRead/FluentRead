@@ -2,7 +2,7 @@
  * @file src/features/document-translation/ui/readers/docxReader.ts
  *
  * 文件职责：解析 DOCX XML 的外链关系、有序列表编号、标题层级、行内格式 runs 与合并单元格表格，提供不拆表分页与多级目录构造器。
- * 主要内容：导出 parseDocxRelationshipsXml、parseDocxOrderedNumberingXml、buildDocxRichBlocks、paginateDocxBlocks、findDocxBlockPage 与 buildDocxOutline，将 DOCX 文档部件转换为富文本阅读块。
+ * 主要内容：基于 WeakMap 缓存单次提取的段落 XML、表格元数据、行内解析结果与分页范围，导出 parseDocxRelationshipsXml、parseDocxOrderedNumberingXml、buildDocxRichBlocks、支持按页增量叠加译文的 paginateDocxBlocks、findDocxBlockPage 与 buildDocxOutline，将 DOCX 文档部件转换为富文本阅读块。
  * 模块边界：无浏览器副作用的纯数据转换模块，不解压 ZIP 压缩包、不操作 DOM，仅消费已解析的 DocxDocumentPart 与片段译文数组。
  */
 
@@ -205,62 +205,100 @@ function pushDocxRun(runs: DocxInlineRun[], text: string, style: DocxRunStyle): 
     runs.push({text, ...style});
 }
 
+interface CachedDocxPartXml {
+    source: string;
+    paragraphXmlList: string[];
+    tableMeta: DocxTableXmlMeta;
+    inlineByParagraph: Map<number, ReturnType<typeof analyzeDocxInlineParagraph>>;
+}
+
+const docxPartXmlCache = new WeakMap<DocxDocumentPart, CachedDocxPartXml>();
+const docxBlocksMetaCache = new WeakMap<readonly DocxRichBlock[], {
+    part: DocxDocumentPart;
+    xmlCache: CachedDocxPartXml;
+    rels?: DocxRelationshipMap;
+    pageRangesBySize: Map<number, Array<{page: number; startBlock: number; endBlock: number}>>;
+}>();
+
+function getCachedDocxPartXml(part: DocxDocumentPart): CachedDocxPartXml {
+    const cached = docxPartXmlCache.get(part);
+    if (cached && cached.source === part.source) return cached;
+    const next: CachedDocxPartXml = {
+        source: part.source,
+        paragraphXmlList: extractDocxParagraphXmlList(part.source),
+        tableMeta: parseDocxTableXmlMeta(part.source),
+        inlineByParagraph: new Map(),
+    };
+    docxPartXmlCache.set(part, next);
+    return next;
+}
+
+function getCachedDocxInline(
+    xmlCache: CachedDocxPartXml,
+    paragraphIndex: number,
+    paragraphXml: string,
+): ReturnType<typeof analyzeDocxInlineParagraph> {
+    let analyzed = xmlCache.inlineByParagraph.get(paragraphIndex);
+    if (!analyzed) {
+        analyzed = analyzeDocxInlineParagraph(paragraphXml);
+        xmlCache.inlineByParagraph.set(paragraphIndex, analyzed);
+    }
+    return analyzed;
+}
+
 function buildDocxRuns(
-    paragraphXml: string | undefined,
+    inline: ReturnType<typeof analyzeDocxInlineParagraph> | undefined,
     text: string,
     isTranslated: boolean,
     rels?: DocxRelationshipMap,
 ): DocxInlineRun[] {
     if (!text.trim()) return [];
-    if (paragraphXml) {
-        const inline = analyzeDocxInlineParagraph(paragraphXml);
-        if (inline.kind === 'free') {
-            const baseStyle = parseDocxRunStyle(inline.properties);
-            if (!inline.spans.length) {
-                return [{text: stripDocumentInlineMarkers(text).trim(), ...baseStyle}];
-            }
-            let marked: string | undefined;
-            if (!isTranslated) {
-                marked = inline.source;
-            } else {
-                try {
-                    marked = validateDocumentInlineMarkers(inline.source, text, {}) as string;
-                } catch {
-                    marked = undefined;
-                }
-            }
-            if (!marked) {
-                return [{text: stripDocumentInlineMarkers(text).trim(), ...baseStyle}];
-            }
-            const runs: DocxInlineRun[] = [];
-            const stack: Array<{style: DocxRunStyle; href?: string}> = [];
-            const activeStyle = (): DocxRunStyle => {
-                const top = stack.at(-1);
-                const merged: DocxRunStyle = top ? {...top.style} : {...baseStyle};
-                for (let idx = stack.length - 1; idx >= 0; idx -= 1) {
-                    if (stack[idx].href) {
-                        merged.href = stack[idx].href;
-                        break;
-                    }
-                }
-                return merged;
-            };
-            let cursor = 0;
-            for (const match of marked.matchAll(/<(\/?)g(\d+)>/gu)) {
-                pushDocxRun(runs, marked.slice(cursor, match.index), activeStyle());
-                cursor = match.index + match[0].length;
-                if (match[1]) {
-                    stack.pop();
-                } else {
-                    const span = inline.spans[Number(match[2]) - 1];
-                    const style = parseDocxRunStyle(span.properties || inline.properties);
-                    const href = span.kind === 'link' ? extractDocxHyperlinkHref(span.open, rels) : undefined;
-                    stack.push({style, href});
-                }
-            }
-            pushDocxRun(runs, marked.slice(cursor), activeStyle());
-            return runs;
+    if (inline?.kind === 'free') {
+        const baseStyle = parseDocxRunStyle(inline.properties);
+        if (!inline.spans.length) {
+            return [{text: stripDocumentInlineMarkers(text).trim(), ...baseStyle}];
         }
+        let marked: string | undefined;
+        if (!isTranslated) {
+            marked = inline.source;
+        } else {
+            try {
+                marked = validateDocumentInlineMarkers(inline.source, text, {}) as string;
+            } catch {
+                marked = undefined;
+            }
+        }
+        if (!marked) {
+            return [{text: stripDocumentInlineMarkers(text).trim(), ...baseStyle}];
+        }
+        const runs: DocxInlineRun[] = [];
+        const stack: Array<{style: DocxRunStyle; href?: string}> = [];
+        const activeStyle = (): DocxRunStyle => {
+            const top = stack.at(-1);
+            const merged: DocxRunStyle = top ? {...top.style} : {...baseStyle};
+            for (let idx = stack.length - 1; idx >= 0; idx -= 1) {
+                if (stack[idx].href) {
+                    merged.href = stack[idx].href;
+                    break;
+                }
+            }
+            return merged;
+        };
+        let cursor = 0;
+        for (const match of marked.matchAll(/<(\/?)g(\d+)>/gu)) {
+            pushDocxRun(runs, marked.slice(cursor, match.index), activeStyle());
+            cursor = match.index + match[0].length;
+            if (match[1]) {
+                stack.pop();
+            } else {
+                const span = inline.spans[Number(match[2]) - 1];
+                const style = parseDocxRunStyle(span.properties || inline.properties);
+                const href = span.kind === 'link' ? extractDocxHyperlinkHref(span.open, rels) : undefined;
+                stack.push({style, href});
+            }
+        }
+        pushDocxRun(runs, marked.slice(cursor), activeStyle());
+        return runs;
     }
     return [{text: stripDocumentInlineMarkers(text).trim()}];
 }
@@ -353,14 +391,58 @@ function parseDocxTableXmlMeta(source: string): DocxTableXmlMeta {
     return {headerRows, colspans, tablesWithExplicitHeader};
 }
 
+function overlayDocxParagraphTranslation(
+    paragraph: DocxRichParagraph,
+    translations: readonly string[],
+    xmlCache: CachedDocxPartXml,
+    rels?: DocxRelationshipMap,
+): DocxRichParagraph {
+    const rawTranslation = translations[paragraph.segmentIndex] ?? '';
+    const translationText = stripDocumentInlineMarkers(rawTranslation).trim();
+    const distinct = hasDistinctTranslation(paragraph.sourceText, translationText);
+    if (!distinct && !paragraph.hasDistinctTranslation && !paragraph.translationText) {
+        return paragraph;
+    }
+    const xml = xmlCache.paragraphXmlList[paragraph.paragraphIndex];
+    const cachedInline = xml ? getCachedDocxInline(xmlCache, paragraph.paragraphIndex, xml) : undefined;
+    return {
+        ...paragraph,
+        translationText: distinct ? translationText : '',
+        hasDistinctTranslation: distinct,
+        translationRuns: distinct ? buildDocxRuns(cachedInline, rawTranslation, true, rels) : [],
+    };
+}
+
+function overlayDocxBlockTranslations(
+    block: DocxRichBlock,
+    translations: readonly string[],
+    xmlCache: CachedDocxPartXml,
+    rels?: DocxRelationshipMap,
+): DocxRichBlock {
+    if (block.kind === 'paragraph') {
+        const nextParagraph = overlayDocxParagraphTranslation(block.paragraph, translations, xmlCache, rels);
+        return nextParagraph === block.paragraph ? block : {...block, paragraph: nextParagraph};
+    }
+    return {
+        ...block,
+        rows: block.rows.map((row) => ({
+            ...row,
+            cells: row.cells.map((cell) => ({
+                ...cell,
+                paragraphs: cell.paragraphs.map((p) => overlayDocxParagraphTranslation(p, translations, xmlCache, rels)),
+            })),
+        })),
+    };
+}
+
 export function buildDocxRichBlocks(
     part: DocxDocumentPart,
     segments: readonly DocumentSegment[],
     translations: readonly string[],
     options?: BuildDocxRichBlocksOptions,
 ): DocxRichBlock[] {
-    const paragraphXmlList = extractDocxParagraphXmlList(part.source);
-    const tableMeta = parseDocxTableXmlMeta(part.source);
+    const xmlCache = getCachedDocxPartXml(part);
+    const {paragraphXmlList, tableMeta} = xmlCache;
     const blocks: DocxRichBlock[] = [];
     const tableStates: Array<{
         tableIdx: number;
@@ -372,6 +454,7 @@ export function buildDocxRichBlocks(
         const segment = segments[entry.segmentIndex];
         if (!segment) continue;
         const xml = paragraphXmlList[entry.paragraphIndex];
+        const cachedInline = xml ? getCachedDocxInline(xmlCache, entry.paragraphIndex, xml) : undefined;
         const rawTranslation = translations[entry.segmentIndex] ?? '';
         const sourceText = stripDocumentInlineMarkers(segment.source).trim();
         const translationText = stripDocumentInlineMarkers(rawTranslation).trim();
@@ -388,8 +471,8 @@ export function buildDocxRichBlocks(
             sourceText,
             translationText: distinct ? translationText : '',
             hasDistinctTranslation: distinct,
-            sourceRuns: buildDocxRuns(xml, segment.source, false, options?.rels),
-            translationRuns: distinct ? buildDocxRuns(xml, rawTranslation, true, options?.rels) : [],
+            sourceRuns: buildDocxRuns(cachedInline, segment.source, false, options?.rels),
+            translationRuns: distinct ? buildDocxRuns(cachedInline, rawTranslation, true, options?.rels) : [],
         };
 
         if (!entry.table) {
@@ -436,6 +519,7 @@ export function buildDocxRichBlocks(
         }));
     }
 
+    docxBlocksMetaCache.set(blocks, {part, xmlCache, rels: options?.rels, pageRangesBySize: new Map()});
     return blocks;
 }
 
@@ -463,23 +547,45 @@ function computeDocxPageRanges(
     return ranges;
 }
 
-/** 按逻辑块分页：整张表格作为原子块绝不跨页截断。 */
+function getCachedDocxPageRanges(
+    blocks: readonly DocxRichBlock[],
+    safeSize: number,
+): Array<{page: number; startBlock: number; endBlock: number}> {
+    const meta = docxBlocksMetaCache.get(blocks);
+    if (meta) {
+        let ranges = meta.pageRangesBySize.get(safeSize);
+        if (!ranges) {
+            ranges = computeDocxPageRanges(blocks, safeSize);
+            meta.pageRangesBySize.set(safeSize, ranges);
+        }
+        return ranges;
+    }
+    return computeDocxPageRanges(blocks, safeSize);
+}
+
+/** 按逻辑块分页：整张表格作为原子块绝不跨页截断；传入实时译文时仅对当前可见页的块增量叠加译文 runs。 */
 export function paginateDocxBlocks(
     blocks: readonly DocxRichBlock[],
     page: number,
     pageSize: number,
+    translations?: readonly string[],
 ): PaginatedDocxBlocks {
     const safeSize = clampPositiveInt(pageSize, 50);
-    const pageRanges = computeDocxPageRanges(blocks, safeSize);
+    const pageRanges = getCachedDocxPageRanges(blocks, safeSize);
     const totalPages = pageRanges.length;
     const clampedPage = Math.min(totalPages, clampPositiveInt(page, 1));
     const range = pageRanges[clampedPage - 1];
+    const sliced = blocks.slice(range.startBlock, range.endBlock);
+    const meta = translations ? docxBlocksMetaCache.get(blocks) : undefined;
+    const visibleBlocks = meta && translations
+        ? sliced.map((block) => overlayDocxBlockTranslations(block, translations, meta.xmlCache, meta.rels))
+        : sliced;
     return {
         page: clampedPage,
         pageSize: safeSize,
         totalPages,
         totalBlocks: blocks.length,
-        blocks: blocks.slice(range.startBlock, range.endBlock),
+        blocks: visibleBlocks,
         pageRanges,
     };
 }
@@ -497,7 +603,8 @@ export function findDocxBlockPage(
 ): number {
     const blockIndex = blocks.findIndex((block) => docxBlockContainsSegment(block, segmentIndex));
     if (blockIndex < 0) return 1;
-    const ranges = computeDocxPageRanges(blocks, pageSize);
+    const safeSize = clampPositiveInt(pageSize, 50);
+    const ranges = getCachedDocxPageRanges(blocks, safeSize);
     return ranges.find((range) => blockIndex >= range.startBlock && blockIndex < range.endBlock)!.page;
 }
 
@@ -508,7 +615,7 @@ export function buildDocxOutline(
 ): DocxOutlineItem[] {
     const items: DocxOutlineItem[] = [];
     parts.forEach((part, partIndex) => {
-        const paragraphXmlList = extractDocxParagraphXmlList(part.source);
+        const {paragraphXmlList} = getCachedDocxPartXml(part);
         for (const {paragraphIndex, segmentIndex} of part.paragraphSegments) {
             const segment = segments[segmentIndex];
             if (!segment) continue;

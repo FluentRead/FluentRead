@@ -24,11 +24,11 @@ function segmentLocation(document: ParsedDocument, index: number, pageSize: numb
         const chapters = binary.chapters.flatMap((chapter, at) => index >= chapter.segmentOffset && index < chapter.segmentOffset + chapter.segmentCount ? [at] : []);
         return chapters.length === 1 ? {page: 1, section: `epub:${chapters[0]}`} : undefined;
     }
-    if (binary?.kind === 'docx') {
+    if (binary?.kind === 'docx' || binary?.kind === 'doc') {
         const paragraphs = binary.parts.flatMap((part, at) => part.paragraphSegments.flatMap((paragraph, paragraphIndex) => paragraph.segmentIndex === index ? [{at, paragraphIndex}] : []));
         return paragraphs.length === 1 ? {page: Math.floor(paragraphs[0].paragraphIndex / pageSize) + 1, section: `docx:${paragraphs[0].at}`} : undefined;
     }
-    if (binary?.kind === 'xlsx') {
+    if (binary?.kind === 'xlsx' || binary?.kind === 'xls') {
         const cells = binary.sheets.flatMap((sheet, at) => sheet.cellSegments.flatMap((cell, cellIndex) => cell.segmentIndex === index ? [{at, cellIndex}] : []));
         return cells.length === 1 ? {page: Math.floor(cells[0].cellIndex / pageSize) + 1, section: `xlsx:${cells[0].at}`} : undefined;
     }
@@ -62,19 +62,19 @@ export function resolveMaterialDocumentResume(locator: MaterialLocator | undefin
     if (!locator || locator.page === undefined && locator.section === undefined) return unlocated('no-position');
     const binary = document.binary;
     let section: string | undefined, maxPage: number;
-    if (binary?.kind === 'epub' || binary?.kind === 'docx' || binary?.kind === 'xlsx') {
-        const prefix = binary.kind;
+    if (binary?.kind === 'epub' || binary?.kind === 'docx' || binary?.kind === 'doc' || binary?.kind === 'xlsx' || binary?.kind === 'xls') {
+        const prefix = binary.kind === 'doc' ? 'docx' : binary.kind === 'xls' ? 'xlsx' : binary.kind;
         const input = locator.section;
         const pattern = prefix === 'epub' ? /^(?:epub:)?(\d+)$/u : prefix === 'docx' ? /^docx:(\d+)$/u : /^xlsx:(\d+)$/u;
         const match = typeof input === 'string' ? pattern.exec(input) : undefined;
         if (!match) return unlocated('invalid-position');
         const at = Number(match[1]);
-        const count = binary.kind === 'epub' ? binary.chapters.length : binary.kind === 'docx' ? binary.parts.length : binary.sheets.length;
+        const count = binary.kind === 'epub' ? binary.chapters.length : binary.kind === 'docx' || binary.kind === 'doc' ? binary.parts.length : binary.sheets.length;
         if (!Number.isSafeInteger(at) || at >= count) return unlocated('invalid-position');
         section = `${prefix}:${at}`;
         maxPage = binary.kind === 'epub'
             ? 1
-            : binary.kind === 'docx'
+            : binary.kind === 'docx' || binary.kind === 'doc'
                 ? Math.max(1, Math.ceil(binary.parts[at].paragraphSegments.length / pageSize))
                 : Math.max(1, Math.ceil(binary.sheets[at].cellSegments.length / pageSize));
     } else {

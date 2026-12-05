@@ -74,7 +74,7 @@ export function getDocumentGeneratedPositionLabels(
                 if (segment) labels.set(segment.id, label);
             }
         }
-    } else if (document.binary?.kind === 'docx') {
+    } else if (document.binary?.kind === 'docx' || document.binary?.kind === 'doc') {
         for (const part of document.binary.parts) {
             const label = localize(getDocxPartLabel(part.path));
             for (const {segmentIndex} of part.paragraphSegments) {
@@ -277,13 +277,16 @@ export function filterDocumentHistory<T extends {name: string; format: string; s
 const FORMAT_TONE_MAP: Readonly<Record<string, 'coral' | 'teal' | 'slate' | 'sand' | 'violet'>> = {
     pdf: 'coral',
     pptx: 'coral',
+    ppt: 'coral',
     html: 'coral',
     epub: 'teal',
     xlsx: 'teal',
+    xls: 'teal',
     json: 'teal',
     csv: 'teal',
     tsv: 'teal',
     docx: 'slate',
+    doc: 'slate',
     txt: 'slate',
     markdown: 'sand',
     md: 'sand',

@@ -153,6 +153,12 @@
                 </label>
               </div>
 
+              <div v-if="historyPayloadSkippedNotice || largeFileNoticeMessage || legacyOfficeExportNotice" class="landing-confirm-notices" data-testid="landing-confirm-notices">
+                <p v-if="historyPayloadSkippedNotice" class="notice task-notice" role="status">{{ historyPayloadSkippedNotice }}</p>
+                <p v-if="largeFileNoticeMessage" class="notice task-notice" role="status">{{ largeFileNoticeMessage }}</p>
+                <p v-if="legacyOfficeExportNotice" class="notice task-notice" role="status">{{ legacyOfficeExportNotice }}</p>
+              </div>
+
               <div class="landing-confirm-actions">
                 <template v-if="hasTranslation && (translationComplete || settingsChanged)">
                   <button type="button" class="open-file-button" data-testid="landing-confirm-enter" @click="confirmEnterReader">{{ t('document.landing.enterReader') }}</button>
@@ -191,7 +197,7 @@
               <!-- 导入中用进度条代替按钮；取消是次要操作，只留一个文字链接。 -->
               <div v-if="openingFile || downloadingPdf" class="import-progress" :class="{indeterminate: !importRatio}" role="progressbar" :aria-valuenow="Math.round(importRatio * 100)" aria-valuemin="0" aria-valuemax="100"><i :style="{width: `${Math.max(4, importRatio * 100)}%`}" /></div>
               <button v-if="openingFile || downloadingPdf" class="import-cancel" type="button" @click.stop="cancelImport">{{ t('document.pdfReading.cancelImport') }}</button>
-              <small>{{ t('document.landing.sizeLimit', {size: maxFileSizeLabel}) }}</small>
+              <small>{{ landingSizeLimitText }}</small>
             </div>
 
             <div class="online-pdf-divider" aria-hidden="true"><span>{{ t('document.landing.onlineDivider') }}</span></div>
@@ -601,6 +607,9 @@
           <div class="taskbar-notices" data-testid="document-task-notices">
           <p v-if="importError" class="notice error task-notice" role="alert">{{ importError }}</p>
           <p v-if="activeTask?.historyReadUnavailable || activeTask?.historyConflict" class="notice warning task-notice" role="alert" data-testid="document-history-unavailable">{{ t(activeTask.historyConflict ? 'document.historyConflict' : 'document.historyReadUnavailable') }} <button type="button" :disabled="queueBusy" @click="retryDocumentHistory">{{ t('document.historyRetry') }}</button></p>
+          <p v-if="historyPayloadSkippedNotice" class="notice task-notice" role="status" data-testid="document-history-payload-skipped">{{ historyPayloadSkippedNotice }}</p>
+          <p v-if="largeFileNoticeMessage" class="notice task-notice" role="status" data-testid="document-large-file-notice">{{ largeFileNoticeMessage }}</p>
+          <p v-if="legacyOfficeExportNotice" class="notice task-notice" role="status" data-testid="document-legacy-office-notice">{{ legacyOfficeExportNotice }}</p>
           <p v-if="openingFile || downloadingPdf" class="document-import-progress" role="status">{{ importProgress }} <button class="ghost-button" type="button" @click="cancelImport">{{ t('document.pdfReading.cancelImport') }}</button></p>
           <p v-if="pdfSourceCharacterWarning" class="notice warning task-notice" role="status" data-testid="document-pdf-source-warning">{{ t('document.pdfReading.sourceCharacterWarning') }}</p>
           <p v-if="pdfOcrReviewPages.length" class="notice warning task-notice" role="status" data-testid="document-pdf-ocr-review">{{ t('document.pdfReading.ocrReview', {count: pdfOcrReviewPages.length}) }} <button type="button" class="ghost-button" @click="reviewPdfOcrSource">{{ t('document.pdfReading.reviewOriginal') }}</button></p>
@@ -957,7 +966,7 @@
           </div>
         </section>
 
-        <div v-else class="document-reader" data-document-reader="generic" :data-segment-count="parsedDocument.segments.length" :class="`reader-${parsedDocument.format}`" :style="readerZoomStyle" data-native-zoom-content aria-label="文档双语阅读预览">
+        <div v-else class="document-reader" :data-document-reader="isPptxDocument ? 'pptx' : 'generic'" :data-segment-count="parsedDocument.segments.length" :class="`reader-${parsedDocument.format}`" :style="readerZoomStyle" data-native-zoom-content aria-label="文档双语阅读预览">
           <article v-for="row in previewRows" :key="row.index" class="reader-block">
             <span v-if="row.contextLabel" class="reader-context">{{ row.contextLabel }}</span>
             <div v-if="effectivePreviewMode !== 'translated' || (row.translation && !hasDistinctTranslation(row.source, row.translation))" class="reader-source document-source" data-i18n-ignore>
@@ -1241,7 +1250,16 @@ import {
   getGlossaryScopeReason,
   resolveGlossaryEntries,
   DOCUMENT_MAX_BYTES,
+  RICH_DOCUMENT_MAX_BYTES,
+  PPTX_MAX_BYTES,
   PDF_MAX_BYTES,
+  LARGE_DOCUMENT_WARNING_BYTES,
+  LARGE_TEXT_WARNING_BYTES,
+  LARGE_DOCUMENT_WARNING_SEGMENTS,
+  DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES,
+  RICH_PREVIEW_PAGINATION_THRESHOLD,
+  RICH_PREVIEW_PAGE_SIZE,
+  renderInlineMarkdownPreviewHtml,
   DOCUMENT_QUICK_SAMPLES,
   computeHistoryProgress,
   extractDocumentSourceHost,
@@ -1664,7 +1682,8 @@ const readingContent = ref<HTMLElement | null>(null);
 const readerScale = ref(1);
 const readerZoomStyle = computed(() => ({zoom: String(readerScale.value)}));
 const readerPage = ref(1);
-const settledTranslations = ref<string[]>([]);
+const EMPTY_TRANSLATIONS: readonly string[] = Object.freeze([]);
+const settledTranslations = shallowRef<string[]>([]);
 const confirmDialog = ref<HTMLDialogElement | null>(null);
 const downloadDialog = ref<HTMLDialogElement | null>(null);
 const downloadButton = ref<HTMLButtonElement | null>(null);
@@ -1766,8 +1785,8 @@ function activateDocument(item: DocumentQueueItem, holdOnLanding = false): void 
   activeDocumentId.value = item.id;
   documentAIContextOverride.value = null;
   requestEvidence.value = null;
-  if (!holdOnLanding) rememberOpenDocument(item.historyReadUnavailable || item.historyConflict ? null : item.historyId);
-  settledTranslations.value = [...item.translations];
+  if (!holdOnLanding) rememberOpenDocument(item.historyReadUnavailable || item.historyConflict || item.historyPayloadSkipped ? null : item.historyId);
+  settledTranslations.value = [...toRaw(item.translations)];
   downloadNotice.value = '';
   originalDownloadError.value = '';
   readerPage.value = 1;
@@ -1805,6 +1824,8 @@ const historyCommitter = createDocumentHistoryCommitter<DocumentQueueItem>(async
     return false;
   }
   owner.historyVersion = result.version;
+  owner.historyPayloadSkipped = result.payloadSkipped === true;
+  if (result.payloadSkipped && activeDocumentId.value === owner.id) rememberOpenDocument(null);
   return true;
 });
 const historyEntries = ref<DocumentHistorySummary[]>([]);
@@ -1966,11 +1987,17 @@ function persistHistory(): void {
   if (historyTimer !== undefined) {clearTimeout(historyTimer); historyTimer = undefined;}
   if (!historyAvailable) return;
   for (const item of documentQueue.value) {
-    if (!item.document || !item.historyId || !item.bytes || item.historyReadUnavailable || item.historyConflict || item.revision === item.savedRevision) continue;
+    if (!item.document || !item.historyId || item.historyReadUnavailable || item.historyConflict || item.revision === item.savedRevision) continue;
+    const rawSize = item.bytes?.byteLength ?? item.originalFile?.size ?? 0;
+    if (!item.bytes && rawSize > DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES) {
+      item.historyPayloadSkipped = true;
+      continue;
+    }
+    if (!item.bytes) continue;
     const segments = taskSegments(item);
     const completed = countCompletedTranslations(item.translations, segments);
-    void historyCommitter.save(item, {id: item.historyId, name: item.name, format: item.document.format, size: item.bytes.byteLength, sourceUrl: item.sourceUrl, mimeType: item.mimeType || '',
-      total: segments.length, completed, updatedAt: Date.now(), bytes: item.bytes, translations: [...item.translations],
+    void historyCommitter.save(item, {id: item.historyId, name: item.name, format: item.document.format, size: rawSize, sourceUrl: item.sourceUrl, mimeType: item.mimeType || '',
+      total: segments.length, completed, updatedAt: Date.now(), bytes: item.bytes, translations: [...toRaw(item.translations)],
       ...(item.delimitedColumns ? {delimitedColumns: [...item.delimitedColumns]} : {}), ...(item.bypassCache ? {bypassCache: true} : {}), ...(item.pdfAnnotations ? {pdfAnnotations: toRaw(item.pdfAnnotations)} : {}), retainedRevisions: item.retainedRevisions ? toRaw(item.retainedRevisions) : undefined, fingerprint: item.fingerprint, parsed: toRaw(item.document), parsedVersion: PARSED_VERSION}).then(written => {if (written && !parsedDocument.value) void refreshHistory();});
   }
 }
@@ -2254,7 +2281,38 @@ async function downloadBatch(): Promise<void> {
 
 const accept = getDocumentAcceptAttribute();
 const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
-const maxFileSizeLabel = `${megabytes(DOCUMENT_MAX_BYTES)} (PDF / PPTX ${megabytes(PDF_MAX_BYTES)})`;
+const landingSizeLimitText = computed(() => t('document.landing.sizeLimitTiered', {
+  pdf: megabytes(PDF_MAX_BYTES),
+  presentation: megabytes(PPTX_MAX_BYTES),
+  rich: megabytes(RICH_DOCUMENT_MAX_BYTES),
+  text: megabytes(DOCUMENT_MAX_BYTES),
+}));
+const activeFileSizeBytes = computed(() => activeTask.value?.bytes?.byteLength ?? activeTask.value?.originalFile?.size ?? 0);
+const historyPayloadSkippedNotice = computed(() => {
+  const item = activeTask.value;
+  if (!item?.document) return '';
+  if (!item.historyPayloadSkipped && activeFileSizeBytes.value <= DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES) return '';
+  return t('document.landing.largeFileHistorySkip', {limit: megabytes(DOCUMENT_HISTORY_MAX_SINGLE_FILE_BYTES)});
+});
+const largeFileNoticeMessage = computed(() => {
+  const doc = parsedDocument.value;
+  if (!doc) return '';
+  const sizeBytes = activeFileSizeBytes.value;
+  const isBinary = Boolean(doc.binary);
+  const exceedsSize = isBinary ? sizeBytes >= LARGE_DOCUMENT_WARNING_BYTES : sizeBytes >= LARGE_TEXT_WARNING_BYTES;
+  const exceedsSegments = activeSegments.value.length > LARGE_DOCUMENT_WARNING_SEGMENTS;
+  if (!exceedsSize && !exceedsSegments) return '';
+  return t('document.landing.largeFileNotice', {
+    size: formatDocumentFileSize(sizeBytes),
+    segments: activeSegments.value.length,
+  });
+});
+const legacyOfficeExportNotice = computed(() => {
+  const format = parsedDocument.value?.format;
+  if (format !== 'doc' && format !== 'ppt' && format !== 'xls') return '';
+  const target = format === 'doc' ? 'docx' : format === 'ppt' ? 'pptx' : 'xlsx';
+  return t('document.landing.legacyOfficeExportNote', {target});
+});
 const sourceLanguageOptions = options.from;
 const waitingTranslationLabel = computed(() => {
   void language.value;
@@ -2316,25 +2374,25 @@ const originalDownloadSource = computed<OriginalDocumentDownloadSource | null>((
   return item.bytes ? {fileName: item.name, bytes: item.bytes, mimeType: item.mimeType || getDocumentMimeType(item.document.format)} : null;
 });
 const formatCards = [
-  {code: 'PDF', label: '论文 / 资料', tone: 'coral'},
-  {code: 'EPUB', label: '电子书', tone: 'teal'},
-  {code: 'DOCX', label: 'Word 文档', tone: 'slate'},
-  {code: 'PPTX', label: 'PowerPoint', tone: 'coral'},
-  {code: 'XLSX', label: 'Excel', tone: 'teal'},
-  {code: 'HTML', label: '网页', tone: 'coral'},
-  {code: 'JSON', label: '语言文件', tone: 'teal'},
-  {code: 'CSV', label: 'CSV / TSV', tone: 'teal'},
-  {code: 'TXT', label: '纯文本', tone: 'slate'},
-  {code: 'MD', label: 'Markdown', tone: 'sand'},
-  {code: 'TEX', label: 'LaTeX', tone: 'sand'},
-  {code: 'SUB', label: '字幕 / 歌词', tone: 'violet'},
+  {code: 'PDF', label: '论文 / 资料', tone: 'coral', maxBytes: PDF_MAX_BYTES},
+  {code: 'EPUB', label: '电子书', tone: 'teal', maxBytes: RICH_DOCUMENT_MAX_BYTES},
+  {code: 'DOC/DOCX', label: 'Word 文档', tone: 'slate', maxBytes: RICH_DOCUMENT_MAX_BYTES},
+  {code: 'PPT/PPTX', label: 'PowerPoint', tone: 'coral', maxBytes: PPTX_MAX_BYTES},
+  {code: 'XLS/XLSX', label: 'Excel', tone: 'teal', maxBytes: RICH_DOCUMENT_MAX_BYTES},
+  {code: 'HTML', label: '网页', tone: 'coral', maxBytes: DOCUMENT_MAX_BYTES},
+  {code: 'JSON', label: '语言文件', tone: 'teal', maxBytes: DOCUMENT_MAX_BYTES},
+  {code: 'CSV', label: 'CSV / TSV', tone: 'teal', maxBytes: DOCUMENT_MAX_BYTES},
+  {code: 'TXT', label: '纯文本', tone: 'slate', maxBytes: DOCUMENT_MAX_BYTES},
+  {code: 'MD', label: 'Markdown', tone: 'sand', maxBytes: DOCUMENT_MAX_BYTES},
+  {code: 'TEX', label: 'LaTeX', tone: 'sand', maxBytes: DOCUMENT_MAX_BYTES},
+  {code: 'SUB', label: '字幕 / 歌词', tone: 'violet', maxBytes: DOCUMENT_MAX_BYTES},
 ];
 const localizedFormatCards = computed(() => {
   void language.value;
   return formatCards.map(item => ({
     code: item.code,
     tone: item.tone,
-    title: `${item.code} · ${translateLegacy(item.label)}`,
+    title: `${item.code} · ${translateLegacy(item.label)} · ≤ ${megabytes(item.maxBytes)}`,
   }));
 });
 
@@ -2671,8 +2729,9 @@ const downloadSplitMenu = computed(() => deriveDownloadSplitMenuState({
 }));
 watch(translating, active => {if (active) closeActionMenus();});
 const isEpubDocument = computed(() => parsedDocument.value?.binary?.kind === 'epub');
-const isDocxDocument = computed(() => parsedDocument.value?.binary?.kind === 'docx');
-const isXlsxDocument = computed(() => parsedDocument.value?.binary?.kind === 'xlsx');
+const isDocxDocument = computed(() => parsedDocument.value?.binary?.kind === 'docx' || parsedDocument.value?.binary?.kind === 'doc');
+const isXlsxDocument = computed(() => parsedDocument.value?.binary?.kind === 'xlsx' || parsedDocument.value?.binary?.kind === 'xls');
+const isPptxDocument = computed(() => parsedDocument.value?.binary?.kind === 'pptx' || parsedDocument.value?.binary?.kind === 'ppt');
 const isSubtitleDocument = computed(() => isSubtitleDocumentFormat(parsedDocument.value?.format));
 const isJsonDocument = computed(() => parsedDocument.value?.format === 'json');
 const isRichDocument = computed(() => isRichDocumentFormat(parsedDocument.value?.format));
@@ -2770,7 +2829,13 @@ const richPreviewDocument = computed<ParsedDocument | null>(() => {
   }
   return ['html', 'markdown', 'txt', 'tex'].includes(document.format) ? document : null;
 });
-/** 富文本预览的完整 HTML：直接读取逐段写入的译文，翻译进行中也能反映最新进度。 */
+const richPaginated = computed(() => isRichDocument.value && !isEpubDocument.value && (parsedDocument.value?.segments.length ?? 0) > RICH_PREVIEW_PAGINATION_THRESHOLD);
+const richSegmentRange = computed(() => {
+  if (!richPaginated.value) return undefined;
+  const start = (readerPage.value - 1) * RICH_PREVIEW_PAGE_SIZE;
+  return {start, end: start + RICH_PREVIEW_PAGE_SIZE};
+});
+/** 富文本预览的完整 HTML：直接读取逐段写入的译文，翻译进行中也能反映最新进度；超大文档按页切片避免挂载数万 DOM 节点。 */
 function buildRichPreview(): string {
   const document = richPreviewDocument.value;
   if (!document) return '';
@@ -2784,6 +2849,7 @@ function buildRichPreview(): string {
       bilingualLayout: richBilingualLayout.value,
       readingTheme: richReadingTheme.value,
       fontFamily: richFontFamily.value,
+      ...(richSegmentRange.value ? {segmentRange: richSegmentRange.value} : {}),
     },
   );
   // 跟随界面且暗色时保留原有暗色阅读底色（#202632），同时覆写全部 --reader-* 语义变量，不改变原文件或导出内容。
@@ -3024,6 +3090,7 @@ function refreshRichPreview(forceFull = false): void {
   if (!doc) return;
   if (!forceFull && pendingRichSegmentIds.size > 0) {
     const chapter = currentEpubChapter.value;
+    const range = richSegmentRange.value;
     const rawTranslations = toRaw(translatedSegments.value);
     const updates: Array<{id: number; source?: string; translation: string}> = [];
     for (const globalId of pendingRichSegmentIds) {
@@ -3032,6 +3099,7 @@ function refreshRichPreview(forceFull = false): void {
         const localId = globalId - chapter.segmentOffset;
         updates.push({id: localId, source: doc.segments[localId]?.source, translation: rawTranslations[globalId] || ''});
       } else {
+        if (range && (globalId < range.start || globalId >= range.end)) continue;
         updates.push({id: globalId, source: doc.segments[globalId]?.source, translation: rawTranslations[globalId] || ''});
       }
     }
@@ -3044,6 +3112,7 @@ function refreshRichPreview(forceFull = false): void {
     if (patchRichPreviewSegments(richFrame.value, updates, {
       mode: effectivePreviewMode.value,
       format: format === 'markdown' || format === 'txt' || format === 'html' || format === 'epub' ? format : undefined,
+      ...(format === 'markdown' ? {renderInlineMarkdown: renderInlineMarkdownPreviewHtml} : {}),
     })) {
       markRichPreviewBusy(richFrame.value, translating.value);
       return;
@@ -3062,8 +3131,8 @@ function scheduleRichPreview(): void {
   if (richPreviewTimer !== undefined || !richPreviewDocument.value) return;
   richPreviewTimer = setTimeout(() => refreshRichPreview(false), richPreviewInterval(richPreviewDocument.value.segments.length));
 }
-// 换文档、换章节、换主题或阅读外观时整页载入一次；之后的译文与阅读方式变化都原位更新。
-watch([richPreviewDocument, isDark, richBilingualLayout, richReadingTheme, richFontFamily], () => {
+// 换文档、换章节、超大富文档翻页、换主题或阅读外观时整页载入一次；之后的译文与阅读方式变化都原位更新。
+watch([richPreviewDocument, richSegmentRange, isDark, richBilingualLayout, richReadingTheme, richFontFamily], () => {
   clearTimeout(richPreviewTimer);
   richPreviewTimer = undefined;
   stopRichFrameListeners?.();
@@ -3081,7 +3150,7 @@ watch(settledTranslations, () => {
 /** Word 文档的多级目录取自标题样式与大纲层级；翻译停下后显示它们的译文。 */
 const docxOutline = computed<RichOutlineItem[]>(() => {
   const document = parsedDocument.value;
-  if (document?.binary?.kind !== 'docx') return [];
+  if (document?.binary?.kind !== 'docx' && document?.binary?.kind !== 'doc') return [];
   return buildDocxOutline(document.binary.parts, document.segments, settledTranslations.value).map(item => ({
     index: item.segmentIndex,
     level: item.level,
@@ -3254,7 +3323,7 @@ const hasOutline = computed(() => isPdfDocument.value || outlineRows.value.lengt
 const activeSidebarTab = computed(() => hasOutline.value ? sidebarTab.value : 'files');
 onUnmounted(() => clearTimeout(richPreviewTimer));
 
-const docxParts = computed(() => parsedDocument.value?.binary?.kind === 'docx'
+const docxParts = computed(() => parsedDocument.value?.binary?.kind === 'docx' || parsedDocument.value?.binary?.kind === 'doc'
   ? parsedDocument.value.binary.parts
   : []);
 const currentDocxPart = computed(() => docxParts.value[docxPartIndex.value]);
@@ -3269,10 +3338,11 @@ watch([parsedDocument, currentDocxPart], ([doc, part]) => {
     currentDocxPartMeta.value = meta;
   }).catch(() => {});
 }, {immediate: true});
+// 仅按结构与元数据构建一次全量 DOCX 块；流式译文更新只在 paginateDocxBlocks 对当前可见页增量叠加译文 runs。
 const currentDocxAllBlocks = computed(() => isDocxDocument.value && readerTab.value === 'read' && parsedDocument.value && currentDocxPart.value && typeof buildDocxRichBlocks === 'function'
-  ? buildDocxRichBlocks(currentDocxPart.value, parsedDocument.value.segments, translatedSegments.value, currentDocxPartMeta.value ?? undefined) : []);
+  ? buildDocxRichBlocks(currentDocxPart.value, parsedDocument.value.segments, EMPTY_TRANSLATIONS, currentDocxPartMeta.value ?? undefined) : []);
 const currentDocxPaginated = computed(() => typeof paginateDocxBlocks === 'function'
-  ? paginateDocxBlocks(currentDocxAllBlocks.value, readerPage.value, READER_PAGE_SIZE)
+  ? paginateDocxBlocks(currentDocxAllBlocks.value, readerPage.value, READER_PAGE_SIZE, translatedSegments.value)
   : {page: 1, pageSize: READER_PAGE_SIZE, totalPages: 1, totalBlocks: 0, blocks: [], pageRanges: []});
 const docxParagraphShowsSource = (paragraph: DocxRichParagraph) => effectivePreviewMode.value !== 'translated' || Boolean(paragraph.translationText && !paragraph.hasDistinctTranslation);
 const docxParagraphShowsTranslation = (paragraph: DocxRichParagraph) => effectivePreviewMode.value !== 'source' && (!paragraph.translationText || paragraph.hasDistinctTranslation);
@@ -3312,14 +3382,16 @@ const DocxRunList = defineComponent({
   },
 });
 
+// 仅按文档与选列构建静态表格结构；流式译文只在当前可见页（50 行）上叠加，避免大 CSV 每批翻译重建整表。
 const delimitedGrid = computed(() => parsedDocument.value?.delimitedColumns && delimitedViewMode.value === 'grid' && readerTab.value === 'read' && typeof buildDelimitedGrid === 'function'
-  ? buildDelimitedGrid(parsedDocument.value, translatedSegments.value, {selectedColumns: selectedDelimitedColumns.value}) : null);
+  ? buildDelimitedGrid(parsedDocument.value, EMPTY_TRANSLATIONS, {selectedColumns: selectedDelimitedColumns.value}) : null);
 const delimitedPaginated = computed(() => delimitedGrid.value && typeof paginateDelimitedRows === 'function'
-  ? paginateDelimitedRows(delimitedGrid.value, readerPage.value, DELIMITED_PAGE_SIZE) : null);
+  ? paginateDelimitedRows(delimitedGrid.value, readerPage.value, DELIMITED_PAGE_SIZE, translatedSegments.value) : null);
 const delimitedVisibleRows = computed(() => {
   const grid = delimitedGrid.value, paged = delimitedPaginated.value;
   if (!grid || !paged) return [];
-  return paged.page === 1 && grid.headerRow ? [grid.headerRow, ...paged.rows] : paged.rows;
+  const header = paged.headerRow ?? grid.headerRow;
+  return paged.page === 1 && header ? [header, ...paged.rows] : paged.rows;
 });
 function delimitedCellCoord(cell: DelimitedGridCell): string {
   return `R${cell.row + 1}C${cell.column + 1}`;
@@ -3433,6 +3505,14 @@ async function locateSegmentInReader(segmentId: number): Promise<void> {
     return;
   }
   if (isRichDocument.value) {
+    if (richPaginated.value) {
+      const targetPage = Math.floor(segmentId / RICH_PREVIEW_PAGE_SIZE) + 1;
+      if (targetPage !== readerPage.value) {
+        pendingRichLocateSegmentId = segmentId;
+        readerPage.value = targetPage;
+        return;
+      }
+    }
     scrollRichSegment(segmentId);
     return;
   }
@@ -3480,7 +3560,7 @@ async function locateSegmentInReader(segmentId: number): Promise<void> {
   }
 }
 
-const xlsxSheets = computed(() => parsedDocument.value?.binary?.kind === 'xlsx'
+const xlsxSheets = computed(() => parsedDocument.value?.binary?.kind === 'xlsx' || parsedDocument.value?.binary?.kind === 'xls'
   ? parsedDocument.value.binary.sheets
   : []);
 const currentXlsxSheet = computed(() => xlsxSheets.value[xlsxSheetIndex.value]);
@@ -3501,7 +3581,10 @@ const currentXlsxRows = computed(() => {
 
 const emptyReaderHint = computed(() => isPdfDocument.value ? t(parsedDocument.value?.segments.length ? 'document.pdfReading.startHint' : 'document.pdfReading.selectableSource') : getDocumentEmptyReaderHint(parsedDocument.value));
 const readerPageCount = computed(() => {
-  if (isPdfDocument.value || isRichDocument.value) return 1;
+  if (isPdfDocument.value) return 1;
+  if (isRichDocument.value) {
+    return richPaginated.value ? Math.max(1, Math.ceil((parsedDocument.value?.segments.length ?? 0) / RICH_PREVIEW_PAGE_SIZE)) : 1;
+  }
   if (isDocxDocument.value) return currentDocxPaginated.value.totalPages;
   if (isXlsxDocument.value) return Math.max(1, Math.ceil((currentXlsxSheet.value?.cellSegments.length || 0) / READER_PAGE_SIZE));
   if (parsedDocument.value?.delimitedColumns && delimitedViewMode.value === 'grid') return delimitedPaginated.value?.totalPages ?? 1;
@@ -3553,6 +3636,21 @@ function prioritizeReadingPosition<T extends {id: number}>(pending: readonly T[]
     return [...pending].sort((left, right) => rank(left) - rank(right) || left.id - right.id);
   }
   if (!start) return [...pending];
+  // 待译队列通常按 id 递增；单趟 O(N) 切分 [id >= start, id < start] 避免对数万片段执行 O(N log N) 排序。
+  let ascending = true;
+  for (let i = 1; i < pending.length; i += 1) {
+    if (pending[i].id < pending[i - 1].id) {ascending = false; break;}
+  }
+  if (ascending) {
+    const tail: T[] = [];
+    const head: T[] = [];
+    for (let i = 0; i < pending.length; i += 1) {
+      const item = pending[i];
+      if (item.id >= start) tail.push(item);
+      else head.push(item);
+    }
+    return [...tail, ...head];
+  }
   const rank = (segment: T) => (segment.id - start + total) % total;
   return [...pending].sort((left, right) => rank(left) - rank(right));
 }
@@ -3683,7 +3781,7 @@ function handleDrop(event: DragEvent): void {
 function confirmEnterReader(): void {
   awaitingImportConfirmation.value = false;
   const item = activeTask.value;
-  if (item) rememberOpenDocument(item.historyReadUnavailable || item.historyConflict ? null : item.historyId);
+  if (item) rememberOpenDocument(item.historyReadUnavailable || item.historyConflict || item.historyPayloadSkipped ? null : item.historyId);
 }
 
 async function confirmStartTranslation(): Promise<void> {
@@ -3954,21 +4052,33 @@ function clearConfirmation(): void {
 
 let pendingTranslationBatch: DocumentTranslationUpdate[] = [];
 let pendingTranslationById = new Map<number, string>();
-let translationFlushQueued = false;
+let translationFlushRaf: number | undefined;
+let translationFlushTimer: ReturnType<typeof setTimeout> | undefined;
 let translationBatchOwnerId: number | null = null;
 let translationBatchRequestId = 0;
 
+function cancelScheduledTranslationFlush(): void {
+  if (translationFlushRaf !== undefined) {
+    window.cancelAnimationFrame?.(translationFlushRaf);
+    translationFlushRaf = undefined;
+  }
+  if (translationFlushTimer !== undefined) {
+    clearTimeout(translationFlushTimer);
+    translationFlushTimer = undefined;
+  }
+}
+
 function discardPendingTranslationBatch(): void {
+  cancelScheduledTranslationFlush();
   pendingTranslationBatch = [];
   pendingTranslationById.clear();
   pendingRichSegmentIds.clear();
-  translationFlushQueued = false;
   translationBatchOwnerId = null;
   translationBatchRequestId = 0;
 }
 
 function flushTranslationBatch(): void {
-  translationFlushQueued = false;
+  cancelScheduledTranslationFlush();
   if (disposed || !pendingTranslationBatch.length) return;
   const ownerId = translationBatchOwnerId;
   const batchRequestId = translationBatchRequestId;
@@ -3999,9 +4109,12 @@ function enqueueTranslationSegment(id: number, translation: string, requestId: n
   pendingTranslationBatch.push({id, translation});
   if (richPreviewDocument.value) pendingRichSegmentIds.add(id);
   editRevision.value += 1;
-  if (!translationFlushQueued) {
-    translationFlushQueued = true;
-    queueMicrotask(flushTranslationBatch);
+  if (translationFlushRaf === undefined && translationFlushTimer === undefined) {
+    const hidden = window.document?.visibilityState === 'hidden';
+    if (!hidden && typeof window.requestAnimationFrame === 'function') {
+      translationFlushRaf = window.requestAnimationFrame(flushTranslationBatch);
+    }
+    translationFlushTimer = setTimeout(flushTranslationBatch, 32);
   }
 }
 
@@ -4210,7 +4323,7 @@ async function startTranslation(restart = false, glossaryTask?: GlossaryRetransl
       translatedSegments.value = retained.translations;
       settledTranslations.value = [...retained.translations];
       confirmedTranslationIds.value = retained.confirmedTranslationIds;
-      liveCompletedSegments.value = retained.translations.filter(value => value.trim()).length;
+      liveCompletedSegments.value = countCompletedTranslations(retained.translations);
       editRevision.value += 1;
       scheduleHistorySave();
     };
@@ -4464,7 +4577,7 @@ function commitPdfSourceResult(result: PdfSourceEditResult): void {
   settledTranslations.value = [...result.translations];
   confirmedTranslationIds.value = result.confirmedTranslationIds;
   task.retainedRevisions = result.retainedRevisions;
-  liveCompletedSegments.value = result.translations.filter(value => value?.trim()).length;
+  liveCompletedSegments.value = countCompletedTranslations(result.translations);
   editRevision.value += 1;
   errorMessage.value = '';
   scheduleHistorySave();

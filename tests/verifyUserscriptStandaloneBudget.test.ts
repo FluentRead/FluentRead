@@ -39,6 +39,8 @@ function buildValidStandaloneFixture(targetBytes: number, extraChunk = ''): stri
     const base = [
         '// ==UserScript==',
         `// @version      ${userscriptVersion}`,
+        '// @updateURL    https://github.com/FluentRead/FluentRead/releases/latest/download/fluent-read.meta.js',
+        '// @downloadURL  https://github.com/FluentRead/FluentRead/releases/latest/download/fluent-read.user.js',
         '// @inject-into  content',
         '// @connect      *',
         '// @grant        GM.getValue',
@@ -189,7 +191,20 @@ describe('userscript standalone size budget', () => {
         await expect(verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath]))
             .rejects.toThrow(/Writing assistant runtime must be excluded/u);
 
-        // 5. --update-baseline 在断言通过后刷新基线
+        // 5. 同目录存在 fluent-read.meta.js 时校验与脚本头部逐字节一致
+        const validFixture = buildValidStandaloneFixture(3_300);
+        const metaHeader = `${validFixture.slice(0, validFixture.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length)}\n`;
+        const metaPath = join(dir, 'fluent-read.meta.js');
+        writeFileSync(artifactPath, validFixture, 'utf8');
+        writeFileSync(metaPath, metaHeader, 'utf8');
+        const metaOk = await verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath]);
+        expect(metaOk.status).toBe('ok');
+        writeFileSync(metaPath, metaHeader.replace('@version', '@version // drifted'), 'utf8');
+        await expect(verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath]))
+            .rejects.toThrow(/fluent-read\.meta\.js must match/u);
+        writeFileSync(metaPath, metaHeader, 'utf8');
+
+        // 6. --update-baseline 在断言通过后刷新基线
         const updateFixture = buildValidStandaloneFixture(3_800);
         writeFileSync(artifactPath, updateFixture, 'utf8');
         await verifyUserscriptBuild(['--artifact', artifactPath, '--budget', budgetPath, '--update-baseline', '--commit', 'abc1234']);

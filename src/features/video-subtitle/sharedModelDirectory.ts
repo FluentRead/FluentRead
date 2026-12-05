@@ -72,15 +72,8 @@ const ALLOWED_FILES = new Set<string>([
 
 function requestResult<T>(request: IDBRequest<T>, timeoutMs = IDB_OPERATION_TIMEOUT_MS): Promise<T> {
   return new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error('读取共享模型目录授权超时，请重试'));
-    }, timeoutMs);
+    const timer = setTimeout(() => reject(new Error('读取共享模型目录授权超时，请重试')), timeoutMs);
     const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
       clearTimeout(timer);
       callback();
     };
@@ -92,15 +85,12 @@ function requestResult<T>(request: IDBRequest<T>, timeoutMs = IDB_OPERATION_TIME
 function openDirectoryDatabase(timeoutMs = IDB_OPERATION_TIMEOUT_MS): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') return Promise.reject(new Error('当前浏览器不支持保存共享目录授权'));
   return new Promise((resolve, reject) => {
-    let settled = false;
+    let timedOut = false;
     const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
+      timedOut = true;
       reject(new Error('打开共享模型目录授权超时，请重试'));
     }, timeoutMs);
     const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
       clearTimeout(timer);
       callback();
     };
@@ -111,13 +101,11 @@ function openDirectoryDatabase(timeoutMs = IDB_OPERATION_TIMEOUT_MS): Promise<ID
     request.onblocked = () => finish(() => reject(new Error('共享模型目录授权数据库被占用，请重试')));
     request.onsuccess = () => {
       const database = request.result;
-      if (settled) {
-        try { database.close(); } catch { /* 超时后到达的连接立即关闭。 */ }
+      if (timedOut) {
+        database.close();
         return;
       }
-      database.onversionchange = () => {
-        try { database.close(); } catch { /* 释放连接避免阻塞升级。 */ }
-      };
+      database.onversionchange = () => database.close();
       finish(() => resolve(database));
     };
     request.onerror = () => finish(() => reject(request.error || new Error('无法打开共享模型目录授权')));

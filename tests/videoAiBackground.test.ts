@@ -426,9 +426,42 @@ describe('video subtitle background ownership', () => {
                 {type: 'VIDEO_AI_CANCEL_PREPARE', model: 'small'},
                 {timeoutMs: 5_000},
             );
-            f.offscreen.sendIfPresent.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'));
-            await expect(cancelPrepare.handle({type: cancelPrepare.type, model: 'small'}, context(1)))
+            f.offscreen.sendIfPresent.mockResolvedValueOnce(undefined);
+            await expect(cancelPrepare.handle({type: cancelPrepare.type}, context(1)))
                 .resolves.toEqual({success: true, cancelled: false});
+            f.offscreen.sendIfPresent.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'));
+            await expect(cancelPrepare.handle({type: cancelPrepare.type}, context(1)))
+                .resolves.toEqual({success: true, cancelled: false});
+            expect(f.offscreen.sendIfPresent).toHaveBeenLastCalledWith(
+                {type: 'VIDEO_AI_CANCEL_PREPARE'},
+                {timeoutMs: 5_000},
+            );
+            f.offscreen.sendIfPresent.mockRejectedValueOnce(new Error('offscreen busy'));
+            await expect(cancelPrepare.handle({type: cancelPrepare.type, model: 'small'}, context(1)))
+                .rejects.toThrow('offscreen busy');
+
+            // storage 写入在途时 modelState 等待 stateWriteQueue 完成后再读取。
+            installModelKeys(['tiny']);
+            const writeGate = deferred<void>();
+            const stored: Record<string, unknown> = {fluentReadVideoLocalTranscriptionModels: []};
+            const queuedStorage = {
+                get: vi.fn(async () => ({...stored})),
+                set: vi.fn(async (next: Record<string, unknown>) => {
+                    await writeGate.promise;
+                    Object.assign(stored, next);
+                }),
+            };
+            const queuedHandlers = createVideoSubtitleBackgroundHandlers({offscreen: f.offscreen as any, storage: queuedStorage});
+            const prepare = find(queuedHandlers, 'fluentReadPrepareLocalVideoModel');
+            const queuedModelState = find(queuedHandlers, 'fluentReadGetLocalVideoModelState');
+            const preparing = prepare.handle({type: prepare.type, model: 'tiny'}, context(1));
+            for (let n = 0; n < 8; n++) await Promise.resolve();
+            expect(queuedStorage.set).toHaveBeenCalledOnce();
+            const queuedState = queuedModelState.handle({type: queuedModelState.type}, context(1));
+            writeGate.resolve();
+            await preparing;
+            await expect(queuedState).resolves.toMatchObject({success: true, models: ['tiny']});
+            expect(vi.getTimerCount()).toBe(0);
         } finally {
             vi.useRealTimers();
         }

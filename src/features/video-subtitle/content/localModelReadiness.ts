@@ -26,26 +26,15 @@ export const LOCAL_VIDEO_MODEL_DOWNLOAD_TIMEOUT_MS = 645_000;
 
 function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error(message));
-    }, timeoutMs);
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
     const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
       clearTimeout(timer);
       callback();
     };
-    try {
-      void operation().then(
-        value => finish(() => resolve(value)),
-        error => finish(() => reject(error)),
-      );
-    } catch (error) {
-      finish(() => reject(error));
-    }
+    void Promise.resolve().then(operation).then(
+      value => finish(() => resolve(value)),
+      error => finish(() => reject(error)),
+    );
   });
 }
 

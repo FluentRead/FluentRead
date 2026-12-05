@@ -105,20 +105,17 @@ export class VideoTranscriptionCacheClient {
     this.pendingCancels.clear();
   }
   async get(request: VideoAiSubtitleCacheRequest): Promise<VideoSubtitleCue[] | null> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let cancel: (() => void) | undefined;
+    let timer!: ReturnType<typeof setTimeout>;
+    let cancel!: () => void;
+    const timeout = new Promise<undefined>(resolve => {
+      cancel = () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      };
+      timer = setTimeout(cancel, VIDEO_AI_CACHE_GET_TIMEOUT_MS);
+      this.pendingCancels.add(cancel);
+    });
     try {
-      const timeout = new Promise<undefined>(resolve => {
-        cancel = () => {
-          if (timer !== undefined) {
-            clearTimeout(timer);
-            timer = undefined;
-          }
-          resolve(undefined);
-        };
-        timer = setTimeout(() => cancel?.(), VIDEO_AI_CACHE_GET_TIMEOUT_MS);
-        this.pendingCancels.add(cancel);
-      });
       const pending = this.send({type: 'fluentReadGetVideoAiSubtitleCache', ...request});
       void pending.catch(() => undefined);
       const result = await Promise.race([
@@ -130,8 +127,8 @@ export class VideoTranscriptionCacheClient {
       return cues.length ? cues : null;
     } catch { return null; }
     finally {
-      if (timer !== undefined) clearTimeout(timer);
-      if (cancel) this.pendingCancels.delete(cancel);
+      clearTimeout(timer);
+      this.pendingCancels.delete(cancel);
     }
   }
   async set(request: VideoAiSubtitleCacheRequest, cues: readonly VideoSubtitleCue[]): Promise<void> {

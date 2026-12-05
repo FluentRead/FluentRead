@@ -70,16 +70,15 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
     const readStore = dependencies.storage;
     let stateWriteQueue: Promise<void> = Promise.resolve();
     let stateWriteDepth = 0;
-    const rememberDownloadedModel = async (model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): Promise<ReturnType<typeof normalizeVideoLocalTranscriptionModels>> => {
+    const mutateDownloadedModels = async (
+        update: (current: ReturnType<typeof normalizeVideoLocalTranscriptionModels>) => ReturnType<typeof normalizeVideoLocalTranscriptionModels>,
+    ): Promise<ReturnType<typeof normalizeVideoLocalTranscriptionModels>> => {
         let models: ReturnType<typeof normalizeVideoLocalTranscriptionModels> = [];
         stateWriteDepth += 1;
         const write = stateWriteQueue.then(async () => {
             try {
                 const stored = await readStore.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
-                models = normalizeVideoLocalTranscriptionModels([
-                    ...normalizeVideoLocalTranscriptionModels(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]),
-                    model,
-                ]);
+                models = update(normalizeVideoLocalTranscriptionModels(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]));
                 await readStore.set({[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]: models});
             } finally {
                 stateWriteDepth -= 1;
@@ -89,23 +88,10 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
         await write;
         return models;
     };
-
-    const forgetDownloadedModel = async (model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): Promise<ReturnType<typeof normalizeVideoLocalTranscriptionModels>> => {
-        let models: ReturnType<typeof normalizeVideoLocalTranscriptionModels> = [];
-        stateWriteDepth += 1;
-        const write = stateWriteQueue.then(async () => {
-            try {
-                const stored = await readStore.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
-                models = normalizeVideoLocalTranscriptionModels(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]).filter(item => item !== model);
-                await readStore.set({[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]: models});
-            } finally {
-                stateWriteDepth -= 1;
-            }
-        });
-        stateWriteQueue = write.then(() => undefined, () => undefined);
-        await write;
-        return models;
-    };
+    const rememberDownloadedModel = (model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>) =>
+        mutateDownloadedModels(current => normalizeVideoLocalTranscriptionModels([...current, model]));
+    const forgetDownloadedModel = (model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>) =>
+        mutateDownloadedModels(current => current.filter(item => item !== model));
 
     const assertOwner = (next: Owner) => {
         if (cancelled.has(next)) throw new Error('本地视频 AI 字幕 generation 已取消');
@@ -277,15 +263,8 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
         type: VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE,
         handle() {
             return new Promise((resolve, reject) => {
-                let settled = false;
-                const timer = setTimeout(() => {
-                    if (settled) return;
-                    settled = true;
-                    reject(new Error('无法读取模型缓存（读取超时），请重试'));
-                }, MODEL_STATE_READ_TIMEOUT_MS);
+                const timer = setTimeout(() => reject(new Error('无法读取模型缓存（读取超时），请重试')), MODEL_STATE_READ_TIMEOUT_MS);
                 const finish = (callback: () => void) => {
-                    if (settled) return;
-                    settled = true;
                     clearTimeout(timer);
                     callback();
                 };

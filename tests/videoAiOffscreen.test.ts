@@ -795,8 +795,13 @@ describe('模型预热的有界首音频租期', () => {
         });
         try {
             const firstReports: import('@/src/core/download/progress').DownloadProgress[] = [];
+            const earlyReports: import('@/src/core/download/progress').DownloadProgress[] = [];
             const secondReports: import('@/src/core/download/progress').DownloadProgress[] = [];
             const first = prepareLocalVideoTranscriptionModel('small', {onProgress: p => firstReports.push(p)});
+            // 首次进度尚未上报前合并的调用方不会收到空回放，但仍接收后续全部进度。
+            const early = prepareLocalVideoTranscriptionModel('small', {onProgress: p => earlyReports.push(p)});
+            expect(early).toBe(first);
+            expect(earlyReports).toHaveLength(0);
             await drain();
             const second = prepareLocalVideoTranscriptionModel('small', {onProgress: p => secondReports.push(p)});
             expect(second).toBe(first);
@@ -804,8 +809,13 @@ describe('模型预热的有界首音频租期', () => {
             expect(secondReports[0]).toMatchObject({loaded: 0, total: 590_000_000, transfer: {state: 'connecting'}});
             expect(emitProgress).toBeDefined();
             gate.resolve();
-            await expect(Promise.all([first, second])).resolves.toEqual([{model: 'small', dtype: 'q4'}, {model: 'small', dtype: 'q4'}]);
+            await expect(Promise.all([first, early, second])).resolves.toEqual([
+                {model: 'small', dtype: 'q4'},
+                {model: 'small', dtype: 'q4'},
+                {model: 'small', dtype: 'q4'},
+            ]);
             expect(firstReports.at(-1)).toMatchObject({loaded: 590_000_000, total: 590_000_000});
+            expect(earlyReports).toHaveLength(2);
             expect(secondReports.at(-1)).toMatchObject({loaded: 590_000_000, total: 590_000_000});
         } finally {
             gate.resolve();

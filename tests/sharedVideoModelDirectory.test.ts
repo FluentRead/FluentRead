@@ -224,17 +224,19 @@ describe('user-authorized shared Whisper directory', () => {
             expect(lateClose).toHaveBeenCalledOnce();
             expect(vi.getTimerCount()).toBe(0);
 
-            // 数据库存在但缺少 directories 存储区时安全返回 undefined。
+            // 数据库存在但缺少 directories 存储区时安全返回 undefined，并在 versionchange 时关闭连接。
             const closeMissing = vi.fn();
+            let openedDb: Record<string, any> | undefined;
             vi.stubGlobal('indexedDB', {
                 open: () => {
                     const req: Record<string, any> = {};
                     queueMicrotask(() => {
-                        req.result = {
+                        openedDb = {
                             objectStoreNames: {contains: () => false},
                             transaction: () => {throw new DOMException('missing store', 'NotFoundError');},
                             close: closeMissing,
                         };
+                        req.result = openedDb;
                         req.onsuccess?.();
                     });
                     return req;
@@ -242,6 +244,48 @@ describe('user-authorized shared Whisper directory', () => {
             });
             await expect(createSharedVideoAiModelCache()).resolves.toBeUndefined();
             expect(closeMissing).toHaveBeenCalledOnce();
+            openedDb!.onversionchange?.();
+            expect(closeMissing).toHaveBeenCalledTimes(2);
+
+            // 非 NotFoundError 事务异常必须透传。
+            vi.stubGlobal('indexedDB', {
+                open: () => {
+                    const req: Record<string, any> = {};
+                    queueMicrotask(() => {
+                        req.result = {
+                            objectStoreNames: {contains: () => true},
+                            transaction: () => {throw new Error('transaction failed');},
+                            close: vi.fn(),
+                        };
+                        req.onsuccess?.();
+                    });
+                    return req;
+                },
+            });
+            await expect(createSharedVideoAiModelCache()).rejects.toThrow('transaction failed');
+
+            // IndexedDB get 请求挂起时必须在超时后失败并清理定时器。
+            const closeHung = vi.fn();
+            vi.stubGlobal('indexedDB', {
+                open: () => {
+                    const req: Record<string, any> = {};
+                    queueMicrotask(() => {
+                        req.result = {
+                            objectStoreNames: {contains: () => true},
+                            transaction: () => ({objectStore: () => ({get: () => ({})})}),
+                            close: closeHung,
+                        };
+                        req.onsuccess?.();
+                    });
+                    return req;
+                },
+            });
+            const hungGet = createSharedVideoAiModelCache();
+            const hungChecked = expect(hungGet).rejects.toThrow('读取共享模型目录授权超时');
+            await vi.advanceTimersByTimeAsync(5_001);
+            await hungChecked;
+            expect(closeHung).toHaveBeenCalledOnce();
+            expect(vi.getTimerCount()).toBe(0);
         } finally {
             vi.useRealTimers();
         }

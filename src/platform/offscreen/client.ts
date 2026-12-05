@@ -410,9 +410,7 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
             if (state.checkingExistingReceiver && !forceRecreate
                 && typeof offscreen?.closeDocument === 'function'
                 && error instanceof Error && !isAbortError(error) && !isMissingReceiverError(error)
-                && (error.message === 'Offscreen 消息响应超时'
-                    || error.message === 'Offscreen 文档准备超时'
-                    || error.message === 'Offscreen 文档未确认接收端就绪')) {
+                && new Set(['Offscreen 消息响应超时', 'Offscreen 文档准备超时', 'Offscreen 文档未确认接收端就绪']).has(error.message)) {
                 (error as RecoverableOffscreenError).unresponsiveExistingDocument = true;
             }
             throw error;

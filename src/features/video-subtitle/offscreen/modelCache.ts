@@ -49,14 +49,9 @@ const SHARED_CACHE_STATE_TIMEOUT_MS = 4_000;
 const STORAGE_ESTIMATE_TIMEOUT_MS = 3_000;
 
 function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
-  let pending: Promise<T>;
-  try {
-    pending = operation();
-  } catch (error) {
-    return Promise.reject(error);
-  }
+  const pending = operation();
   void pending.catch(() => undefined);
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer!: ReturnType<typeof setTimeout>;
   const raced = Promise.race([
     pending,
     new Promise<never>((_, reject) => {
@@ -67,7 +62,7 @@ function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number, timeoutM
       }, timeoutMs);
     }),
   ]);
-  const clear = () => { if (timer !== undefined) clearTimeout(timer); };
+  const clear = () => clearTimeout(timer);
   void raced.then(clear, clear);
   return raced;
 }
@@ -137,17 +132,12 @@ export async function readCachedVideoAiModelState(receipts: unknown): Promise<{
   try {
     if (models.length) {
       localModels = await new Promise<VideoLocalTranscriptionModel[]>((resolve, reject) => {
-        let settled = false;
         const timer = setTimeout(() => {
-          if (settled) return;
-          settled = true;
           const error = new Error('读取本地模型缓存超时');
           error.name = 'TimeoutError';
           reject(error);
         }, LOCAL_CACHE_STATE_TIMEOUT_MS);
         const finish = (callback: () => void) => {
-          if (settled) return;
-          settled = true;
           clearTimeout(timer);
           callback();
         };

@@ -336,6 +336,7 @@ describe('video AI model cache', () => {
                 entries.set(url, new Response('ok', {headers: {'Content-Length': '2'}}));
             }),
         };
+        cache.match.mockRejectedValueOnce(new Error('cache busy'));
         vi.stubGlobal('caches', {open: async () => cache});
         vi.stubGlobal('indexedDB', {open: () => ({})});
         vi.stubGlobal('navigator', {

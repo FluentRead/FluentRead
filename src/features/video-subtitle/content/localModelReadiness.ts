@@ -26,12 +26,13 @@ export const LOCAL_VIDEO_MODEL_DOWNLOAD_TIMEOUT_MS = 645_000;
 
 function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
+    const pending = operation();
     const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
     const finish = (callback: () => void) => {
       clearTimeout(timer);
       callback();
     };
-    void Promise.resolve().then(operation).then(
+    void pending.then(
       value => finish(() => resolve(value)),
       error => finish(() => reject(error)),
     );

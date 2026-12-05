@@ -1053,9 +1053,9 @@ describe('userscript browser shim injection', () => {
         const encoded = JSON.parse(moduleSource.match(/decodeUserscriptData\(("[^"\n]+")\)/u)![1]) as string;
         const {restoreDefaultMessageColumns} = await import('@/userscript/defaultMessageData');
         const restored = restoreDefaultMessageColumns(JSON.parse(gunzipSync(decodeUserscriptData(encoded)).toString('utf8')));
-        const readerOnly = Object.keys(zhCNMessages).filter(key => (key.startsWith('document.') || key.startsWith('translationStats.')));
+        const readerOnly = Object.keys(zhCNMessages).filter(key => (key.startsWith('document.') || key.startsWith('translationStats.') || key.startsWith('modelUsage.')));
         expect(readerOnly.length).toBeGreaterThan(0);
-        const embedded = Object.fromEntries(Object.entries(zhCNMessages).filter(([key]) => !(key.startsWith('document.') || key.startsWith('translationStats.'))));
+        const embedded = Object.fromEntries(Object.entries(zhCNMessages).filter(([key]) => !(key.startsWith('document.') || key.startsWith('translationStats.') || key.startsWith('modelUsage.'))));
         expect(Object.keys(embedded)).toHaveLength(Object.keys(zhCNMessages).length - readerOnly.length);
         expect(restored).toEqual(embedded);
         expect(restoreDefaultMessageColumns(JSON.parse(inflateWithPako(decodeUserscriptData(encoded))))).toEqual(embedded);
@@ -1067,12 +1067,12 @@ describe('userscript browser shim injection', () => {
         const compressed = JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__) as Record<string, string>;
         expect(Object.keys(compressed)).toEqual(['en-US']);
         const original = UI_LANGUAGE_BUNDLES['en-US'];
-        const readerOnly = Object.keys(original.messages).filter(key => (key.startsWith('document.') || key.startsWith('translationStats.')));
+        const readerOnly = Object.keys(original.messages).filter(key => (key.startsWith('document.') || key.startsWith('translationStats.') || key.startsWith('modelUsage.')));
         expect(readerOnly.length).toBeGreaterThan(0);
         const messages = Object.fromEntries(Object.entries(original.messages).filter(([key]) => !readerOnly.includes(key)));
         const expected = {...original, messages};
         const bytes = decodeUserscriptData(compressed['en-US']);
-        const defaultKeys = Object.keys(zhCNMessages).filter(key => !key.startsWith('document.') && !key.startsWith('translationStats.')).sort();
+        const defaultKeys = Object.keys(zhCNMessages).filter(key => !key.startsWith('document.') && !key.startsWith('translationStats.') && !key.startsWith('modelUsage.')).sort();
         const restored = unpackUiLanguageBundle(JSON.parse(gunzipSync(bytes).toString('utf8')), defaultKeys);
         expect(restored).toEqual(expected);
         expect(Object.keys(restored.messages)).toHaveLength(Object.keys(original.messages).length - readerOnly.length);
@@ -1114,10 +1114,10 @@ describe('userscript browser shim injection', () => {
         const chinese = realm.module.exports.zhCNMessages;
         const english = unpackUiLanguageBundle(JSON.parse(gunzipSync(decodeUserscriptData(JSON.parse(defines.__FLUENTREAD_USERSCRIPT_LANGUAGE_BUNDLES__)['en-US'])).toString('utf8')), provider.readDefaultMessageKeys());
         for (const [original, restored] of [[UI_LANGUAGE_BUNDLES['en-US'].messages, english.messages], [zhCNMessages, chinese]]) {
-            const keys = Object.keys(original).filter(key => key.startsWith('translationStats.'));
+            const keys = Object.keys(original).filter(key => key.startsWith('translationStats.') || key.startsWith('modelUsage.'));
             expect(keys.length).toBeGreaterThan(100);
             for (const key of keys) expect(restored).not.toHaveProperty(key);
-            expect(restored).toEqual(Object.fromEntries(Object.entries(original).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.'))));
+            expect(restored).toEqual(Object.fromEntries(Object.entries(original).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.') && !key.startsWith('modelUsage.'))));
             expect(Object.keys(restored).some(key => key.startsWith('document.'))).toBe(false);
         }
     }, 30_000);
@@ -1168,12 +1168,12 @@ describe('userscript browser shim injection', () => {
                 DecompressionStream: undefined, GM: {xmlHttpRequest: request}};
             runInNewContext(chunk.code, realm, {timeout: 5000});
             const api = realm.languageOwner;
-            const expectedChinese = Object.fromEntries(Object.entries(zhCNMessages).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.')));
+            const expectedChinese = Object.fromEntries(Object.entries(zhCNMessages).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.') && !key.startsWith('modelUsage.')));
             expect(Array.from(api.readDefaultMessageKeys())).toEqual(Object.keys(expectedChinese).sort());
             expect(api.hasUiLanguageBundle('en-US')).toBe(false);
             for (const [key, text] of Object.entries(expectedChinese)) expect(api.translate(key, 'zh-CN')).toBe(text);
             await expect(api.ensureUiLanguageBundle('en-US')).resolves.toBe(true);
-            const expectedEnglish = Object.fromEntries(Object.entries(UI_LANGUAGE_BUNDLES['en-US'].messages).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.')));
+            const expectedEnglish = Object.fromEntries(Object.entries(UI_LANGUAGE_BUNDLES['en-US'].messages).filter(([key]) => !key.startsWith('document.') && !key.startsWith('translationStats.') && !key.startsWith('modelUsage.')));
             for (const [key, text] of Object.entries(expectedEnglish)) expect(api.translate(key, 'en-US')).toBe(text);
             expect(api.translateLegacyText('翻译连接：Google；自定义服务：2；凭据和地址已隐藏', 'en-US'))
                 .toBe('Connection: Google; custom services: 2; credentials and addresses hidden');

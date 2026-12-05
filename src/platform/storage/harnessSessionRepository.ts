@@ -13,6 +13,12 @@ interface StoredHarnessSession extends HarnessSession { oldestTurnAt?: number }
 export const HARNESS_SESSION_DATABASE_NAME = 'FluentReadHarnessSessions' as const;
 export const HARNESS_SESSION_DATABASE_VERSION = 2 as const;
 export const HARNESS_SESSION_DEFAULT_PAGE_SIZE = 20 as const;
+export const HARNESS_SESSION_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
+
+export interface HarnessSessionRepositoryOptions {
+    readonly now?: () => number;
+    readonly pruneIntervalMs?: number;
+}
 
 export class FluentReadHarnessSessionDatabase extends Dexie {
     sessions!: Table<StoredHarnessSession, string>;
@@ -58,8 +64,26 @@ function summary(session: HarnessSession): HarnessSessionSummary {
 export class HarnessSessionRepository implements HarnessSessionStore {
     private epoch = 0;
     private readonly sessionGenerations = new Map<string, number>();
+    private readonly now: () => number;
+    private readonly pruneIntervalMs: number;
+    private lastPruneAt = Number.NEGATIVE_INFINITY;
 
-    constructor(readonly database: FluentReadHarnessSessionDatabase = new FluentReadHarnessSessionDatabase()) {}
+    constructor(
+        readonly database: FluentReadHarnessSessionDatabase = new FluentReadHarnessSessionDatabase(),
+        options: HarnessSessionRepositoryOptions = {},
+    ) {
+        this.now = options.now ?? Date.now;
+        this.pruneIntervalMs = options.pruneIntervalMs ?? HARNESS_SESSION_PRUNE_INTERVAL_MS;
+    }
+
+    /** 重置清理冷却时间，便于测试或显式强制下一次读取执行持久化清理。 */
+    resetPruneCooldown(): void {
+        this.lastPruneAt = Number.NEGATIVE_INFINITY;
+    }
+
+    private isPruneDue(now: number): boolean {
+        return now - this.lastPruneAt >= this.pruneIntervalMs;
+    }
 
     captureGeneration(sessionId: string): HarnessSessionGenerationToken {
         return {epoch: this.epoch, sessionId, generation: this.sessionGenerations.get(sessionId) || 0};
@@ -77,7 +101,7 @@ export class HarnessSessionRepository implements HarnessSessionStore {
         this.epoch += 1;
     }
 
-    private async cleanExpired(now = Date.now()): Promise<number> {
+    private async cleanExpired(now = this.now()): Promise<number> {
         const cutoff = now - 30 * 24 * 60 * 60 * 1000;
         const all = await this.database.sessions.where('oldestTurnAt').belowOrEqual(cutoff).toArray();
         let removed = 0;
@@ -91,6 +115,7 @@ export class HarnessSessionRepository implements HarnessSessionStore {
                 removed += cleaned.removed;
             }
         }
+        this.lastPruneAt = now;
         return removed;
     }
 
@@ -98,7 +123,7 @@ export class HarnessSessionRepository implements HarnessSessionStore {
         const session = normalizeHarnessSession({...sessionInput, turns: []});
         const turn = normalizeHarnessStoredTurn(turnInput);
         if (!this.tokenCurrent(token, session.id)) return false;
-        const now = Date.now();
+        const now = this.now();
         return this.database.transaction('rw', this.database.sessions, async () => {
             if (!this.tokenCurrent(token, session.id)) return false;
             await this.cleanExpired(now);
@@ -121,18 +146,65 @@ export class HarnessSessionRepository implements HarnessSessionStore {
     }
 
     async get(id: string): Promise<HarnessSession | null> {
-        return this.database.transaction('rw', this.database.sessions, async () => {
-            await this.cleanExpired();
+        const now = this.now();
+        if (this.isPruneDue(now)) {
+            return this.database.transaction('rw', this.database.sessions, async () => {
+                await this.cleanExpired(now);
+                const session = await this.database.sessions.get(id);
+                return session ? cloneSession(session) : null;
+            });
+        }
+        return this.database.transaction('r', this.database.sessions, async () => {
             const session = await this.database.sessions.get(id);
-            return session ? cloneSession(session) : null;
+            if (!session) return null;
+            const cleaned = cleanSession(session, now);
+            return cleaned.session ? cloneSession(cleaned.session) : null;
+        });
+    }
+
+    async getBatch(ids: readonly string[]): Promise<Record<string, HarnessSession>> {
+        const uniqueIds = [...new Set(ids)];
+        if (uniqueIds.length === 0) return {};
+        const now = this.now();
+        if (this.isPruneDue(now)) {
+            return this.database.transaction('rw', this.database.sessions, async () => {
+                await this.cleanExpired(now);
+                const records = await this.database.sessions.bulkGet(uniqueIds);
+                const sessions: Record<string, HarnessSession> = {};
+                for (const record of records) {
+                    if (record) sessions[record.id] = cloneSession(record);
+                }
+                return sessions;
+            });
+        }
+        return this.database.transaction('r', this.database.sessions, async () => {
+            const records = await this.database.sessions.bulkGet(uniqueIds);
+            const sessions: Record<string, HarnessSession> = {};
+            for (const record of records) {
+                if (!record) continue;
+                const cleaned = cleanSession(record, now);
+                if (cleaned.session) sessions[record.id] = cloneSession(cleaned.session);
+            }
+            return sessions;
         });
     }
 
     async list(offset: number = 0, limit: number = HARNESS_SESSION_DEFAULT_PAGE_SIZE): Promise<{sessions: HarnessSessionSummary[]; hasMore: boolean}> {
+        const start = validOffset(offset);
+        const size = validLimit(limit);
+        const now = this.now();
+        if (!this.isPruneDue(now)) {
+            const cutoff = now - 30 * 24 * 60 * 60 * 1000;
+            const fastResult = await this.database.transaction('r', this.database.sessions, async () => {
+                const expiredCount = await this.database.sessions.where('oldestTurnAt').belowOrEqual(cutoff).limit(1).count();
+                if (expiredCount > 0) return null;
+                const page = await this.database.sessions.orderBy('updatedAt').reverse().offset(start).limit(size + 1).toArray();
+                return {sessions: page.slice(0, size).map(summary), hasMore: page.length > size};
+            });
+            if (fastResult) return fastResult;
+        }
         return this.database.transaction('rw', this.database.sessions, async () => {
-            await this.cleanExpired();
-            const start = validOffset(offset);
-            const size = validLimit(limit);
+            await this.cleanExpired(now);
             const page = await this.database.sessions.orderBy('updatedAt').reverse().offset(start).limit(size + 1).toArray();
             return {sessions: page.slice(0, size).map(summary), hasMore: page.length > size};
         });
@@ -150,14 +222,14 @@ export class HarnessSessionRepository implements HarnessSessionStore {
     }
 
     async prune(): Promise<number> {
-        return this.database.transaction('rw', this.database.sessions, () => this.cleanExpired(Date.now()));
+        return this.database.transaction('rw', this.database.sessions, () => this.cleanExpired(this.now()));
     }
 
     /** Service worker 重启后，所有仍处于 streaming 的 turn 都已失去执行者。 */
     async recoverInterrupted(): Promise<void> {
         await this.database.transaction('rw', this.database.sessions, async () => {
             const sessions = await this.database.sessions.toArray();
-            const now = Date.now();
+            const now = this.now();
             for (const original of sessions) {
                 const cleaned = cleanSession(original, now);
                 if (!cleaned.session) {
@@ -167,6 +239,7 @@ export class HarnessSessionRepository implements HarnessSessionStore {
                 const turns = cleaned.session.turns.map(turn => turn.status === 'streaming' ? {...turn, status: 'stopped' as const} : turn);
                 await this.database.sessions.put({...cleaned.session, turns, oldestTurnAt: turns.reduce((oldest, turn) => Math.min(oldest, turn.createdAt), Number.MAX_SAFE_INTEGER)});
             }
+            this.lastPruneAt = now;
         });
     }
 }

@@ -16,6 +16,23 @@ interface SessionHandlerDependencies {
     privateContext(): boolean;
 }
 const ERROR = {success: false, error: '无法访问阅读会话'} as const;
+const SESSION_ID_PATTERN = /^[\w.:-]{1,128}$/u;
+export const HARNESS_SESSION_BATCH_MAX_IDS = 100 as const;
+
+function parseSessionBatchIds(value: unknown): string[] | null {
+    if (!Array.isArray(value)) return null;
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+        if (typeof item !== 'string' || !SESSION_ID_PATTERN.test(item)) return null;
+        if (seen.has(item)) continue;
+        seen.add(item);
+        unique.push(item);
+        if (unique.length > HARNESS_SESSION_BATCH_MAX_IDS) return null;
+    }
+    return unique;
+}
+
 export function createReadingSessionHandler(deps: SessionHandlerDependencies) {
     return async (message: unknown, sender: ReadingSender) => {
         if (sender.id !== deps.extensionId || deps.privateContext() || sender.tab?.incognito
@@ -33,10 +50,25 @@ export function createReadingSessionHandler(deps: SessionHandlerDependencies) {
                 }
                 case 'sessions-get':
                 case 'sessions-delete': {
-                    if (!('sessionId' in message) || typeof message.sessionId !== 'string' || !/^[\w.:-]{1,128}$/u.test(message.sessionId)) return ERROR;
+                    if (!('sessionId' in message) || typeof message.sessionId !== 'string' || !SESSION_ID_PATTERN.test(message.sessionId)) return ERROR;
                     if (message.action === 'sessions-get') return {success: true, session: await deps.store.get(message.sessionId)};
                     await deps.store.delete(message.sessionId);
                     return {success: true};
+                }
+                case 'sessions-get-batch': {
+                    const sessionIds = 'sessionIds' in message ? parseSessionBatchIds(message.sessionIds) : null;
+                    if (!sessionIds) return ERROR;
+                    if (sessionIds.length === 0) return {success: true, sessions: {}};
+                    if (deps.store.getBatch) {
+                        return {success: true, sessions: await deps.store.getBatch(sessionIds)};
+                    }
+                    const records = await Promise.all(sessionIds.map(id => deps.store.get(id)));
+                    const sessions: Record<string, unknown> = {};
+                    for (let index = 0; index < sessionIds.length; index += 1) {
+                        const record = records[index];
+                        if (record) sessions[sessionIds[index]] = record;
+                    }
+                    return {success: true, sessions};
                 }
                 case 'sessions-clear': await deps.store.clear(); return {success: true};
                 default: return ERROR;

@@ -14,6 +14,9 @@
   --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #eb4677, #d6265c);
   --fr-color-brand-strong: #d4235a;
   --fr-color-brand-soft: #fff0f5;
+  --fr-color-brand-soft-strong: #ffe2ec;
+  --fr-color-brand-on-soft: #b81d4e;
+  --fr-on-brand: #ffffff;
   --fr-color-brand-border: color-mix(in srgb, var(--fr-color-brand) 32%, var(--fr-color-line));
 
   /* 中性阅读表面与文字阶梯（亮色：ink 16.27:1，muted 5.77:1 / 5.44:1） */
@@ -21,6 +24,10 @@
   --fr-color-surface: #ffffff;
   --fr-color-surface-soft: #f7f8fb;
   --fr-color-surface-hover: #eff1f6;
+  --fr-surface-elevated: #ffffff;
+  --fr-border-subtle: #eef0f6;
+  --fr-neutral-badge-bg: #f1f3f8;
+  --fr-neutral-badge-ink: #4b5568;
   --fr-color-ink: #172033;
   --fr-color-muted: #5d6678;
   --fr-color-line: #e7eaf1;
@@ -115,12 +122,18 @@
   --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #f66591, #e83b6e);
   --fr-color-brand-strong: #ff85ab;
   --fr-color-brand-soft: rgba(244, 101, 144, .16);
+  --fr-color-brand-soft-strong: rgba(244, 101, 144, .24);
+  --fr-color-brand-on-soft: #ffb3cc;
   --fr-color-canvas: #14171c;
   --fr-color-surface: #1c2028;
   --fr-color-surface-soft: #232833;
   --fr-color-surface-hover: #2b313e;
+  --fr-surface-elevated: #232833;
+  --fr-border-subtle: #2a303d;
+  --fr-neutral-badge-bg: #282e3b;
+  --fr-neutral-badge-ink: #c8d0de;
   --fr-color-ink: #f1f3f7;
-  --fr-color-muted: #a5aebf;
+  --fr-color-muted: #b0b9ca;
   --fr-color-line: #2f3542;
   --fr-color-line-strong: #434b5c;
   --fr-shadow-xs: 0 1px 3px rgba(0, 0, 0, .24);

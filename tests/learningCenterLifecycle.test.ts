@@ -18,9 +18,11 @@ afterEach(async () => {
 })
 
 // 直接导入实际客户端 SFC，覆盖率归因到生产源码；只替换浏览器、配置、展示与异步模块边界。
-async function mountLearning(initialTab?: string, options: {listGate?: Tab; browser?: string; parentGate?: Promise<void>; parentVisibility?: boolean; configReady?: Promise<void>; useMaterialLoader?: boolean} = {}) {
+async function mountLearning(initialTab?: string, options: {listGate?: Tab; browser?: string; parentGate?: Promise<void>; parentVisibility?: boolean; configReady?: Promise<void>; useMaterialLoader?: boolean; floatingTooltip?: boolean} = {}) {
   const {window, document} = parseHTML('<html><body></body></html>')
-  for (const key of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGElement', 'Event'])
+  if (options.floatingTooltip) (window as unknown as Record<string, unknown>).getComputedStyle = () => ({})
+  else delete (window as unknown as Record<string, unknown>).getComputedStyle
+  for (const key of ['window', 'document', 'Document', 'Node', 'Element', 'HTMLElement', 'SVGElement', 'Event'])
     vi.stubGlobal(key, key === 'window' ? window : window[key as keyof typeof window])
   let focused: Element = document.body
   Object.defineProperty(document, 'activeElement', {configurable: true, get: () => focused})
@@ -93,7 +95,7 @@ async function mountLearning(initialTab?: string, options: {listGate?: Tab; brow
   vi.doMock('../src/features/reading-assistant/public', () => client)
   vi.doMock('element-plus/es/components/message-box/style/css', () => ({}))
   const confirm = vi.fn(async (): Promise<void> => undefined)
-  vi.doMock('element-plus', () => ({ElMessageBox: {confirm}, ElOption: display}))
+  vi.doMock('element-plus', () => ({ElMessageBox: {confirm}, ElOption: display, ElTooltip: display}))
   vi.doMock('../src/ui/components/UiIcon.vue', () => ({default: display}))
   vi.doMock('../src/ui/components/UiSelect.vue', () => ({default: runtime.defineComponent({props: ['modelValue'], emits: ['update:modelValue'],
     setup: (props, {emit, attrs, slots}) => () => runtime.h('span', [runtime.h('input', {...attrs, value: props.modelValue,
@@ -139,7 +141,7 @@ async function mountLearning(initialTab?: string, options: {listGate?: Tab; brow
   app.component('el-dialog', runtime.defineComponent({props:['modelValue'],emits:['update:modelValue'],setup:(props,{slots})=>()=>props.modelValue ? runtime.h('div',{'data-confirm-dialog':''},[...slots.default?.() ?? [], ...slots.footer?.() ?? []]) : null}))
   app.component('el-button', runtime.defineComponent({setup:(_,{attrs,slots})=>()=>runtime.h('button',attrs,slots.default?.())}))
   app.config.errorHandler = error => clientErrors.push(error);app.config.warnHandler = message => warnings.push(message)
-  const settle = async () => {for (let i = 0; i < 12; i++) {await Promise.resolve();await runtime.nextTick()}}
+  const settle = async () => {for (let i = 0; i < 24; i++) {await Promise.resolve();await runtime.nextTick()}}
   function stop() {if (!stopped) {stopped = true;app.unmount()}}
   disposers.push(async () => {stop();for (const tab of ['history', 'memory'] as const) for (const gate of gates[tab]) gate.resolve(namespaces[tab])
     listGate.resolve({success: true, memories: [], sessions: [], hasMore: false});writeGate.resolve({success: true, memory})
@@ -166,7 +168,7 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
   })
   it.each(['history','memory'] as const)('propagates live navigation ownership to %s clear confirmation', async tab => {
     const h=await mountLearning(tab);await h.resolvePanel(tab)
-    const clear=tab==='history'?'.harness-history-toolbar .harness-text-button':'.fr-memory-bottom button'
+    const clear=tab==='history'?'[data-history-action="clear"]':'[data-memory-action="clear"]'
     h.host.querySelector<HTMLButtonElement>(clear)!.click();await h.settle();
     const old=[...h.host.querySelectorAll<HTMLButtonElement>('[data-confirm-dialog] button')].find(button=>button.textContent?.includes('common.confirm'))!
     expect(old).toBeDefined();h.paneVisible.value=false;h.paneVisible.value=true;await h.settle()
@@ -247,8 +249,8 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
   })
   it('passes latest false memory reference preference while pending and preserves actual note CRUD', async () => {
     const h = await mountLearning();await h.choose('memory');h.notifyMemory(false);await h.settle();await h.resolvePanel('memory')
-    expect(h.host.querySelector('.fr-memory-options')!.textContent).toContain('learning.memoryDisabled')
-    h.host.querySelector<HTMLButtonElement>('.fr-memory-heading button')!.click();await h.settle()
+    expect(h.host.querySelector('[data-memory-action="ai-settings"]')!.textContent).toContain('AI 参考已关闭')
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="add"]')!.click();await h.settle()
     const textarea = h.host.querySelector<HTMLTextAreaElement>('textarea')!;textarea.value = 'Explicit local note'
     textarea.dispatchEvent(new Event('input', {bubbles: true}));await h.settle()
     h.host.querySelector('form')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));await h.settle()
@@ -258,25 +260,28 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
   it.each([
     {label: 'long', content: 'Long original note with a complete explanation. '.repeat(10) + 'End of saved note.'},
     {label: 'short four-line', content: 'First line.\nSecond line.\nThird line.\nEnd of saved note.'},
-  ])('keeps $label notes readable after search, and preserves them when editing is canceled', async ({content}) => {
+  ])('keeps $label notes readable in one DOM node after debounced search, and preserves them when modal editing is canceled', async ({content}) => {
     const h = await mountLearning('memory')
     h.memories[0].content = content;await h.resolvePanel('memory')
-    const search = h.host.querySelector<HTMLInputElement>('.fr-memory-toolbar input')!
-    search.value = 'End of saved note';search.dispatchEvent(new Event('input', {bubbles: true}));await h.settle()
-    const details = h.host.querySelector<HTMLDetailsElement>('.fr-memory-content')!
-    expect(details).not.toBeNull();expect(details.hasAttribute('open')).toBe(false)
-    expect(details.querySelector('p')!.textContent).toBe(content)
-    details.querySelector<HTMLElement>('summary')!.click();await h.settle()
+    const search = h.host.querySelector<HTMLInputElement>('.fr-memory-search input')!
+    search.value = 'End of saved note';search.dispatchEvent(new Event('input', {bubbles: true}));vi.advanceTimersByTime(160);await h.settle()
+    const bodies = h.host.querySelectorAll('.fr-memory-body')
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0].textContent?.trim()).toBe(content)
+    expect(bodies[0].getAttribute('class')).toContain('is-clamped')
+    const toggle = h.host.querySelector<HTMLButtonElement>('[data-memory-action="toggle-expand"]')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    toggle.click();await h.settle()
     expect(h.host.querySelector('textarea')).toBeNull();expect(h.actions('memory-save')).toHaveLength(0)
-    // Linkedom does not implement native details disclosure; the browser owns open state.
-    details.setAttribute('open', '');expect(details.querySelector('p')!.textContent).toBe(content)
-    h.host.querySelector<HTMLButtonElement>('.fr-memory-item footer button')!.click();await h.settle()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(bodies[0].getAttribute('class')).not.toContain('is-clamped')
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="edit"]')!.click();await h.settle()
     expect(h.host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(content)
     expect(h.actions('memory-save')).toHaveLength(0)
-    h.host.querySelectorAll<HTMLButtonElement>('.fr-memory-editor-actions button')[1].click();await h.settle()
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="editor-cancel"]')!.click();await h.settle()
     expect(h.host.querySelector('textarea')).toBeNull()
-    expect(h.host.querySelector<HTMLInputElement>('.fr-memory-toolbar input')!.value).toBe('End of saved note')
-    expect(h.host.querySelector('.fr-memory-content p')!.textContent).toBe(content)
+    expect(h.host.querySelector<HTMLInputElement>('.fr-memory-search input')!.value).toBe('End of saved note')
+    expect(h.host.querySelector('.fr-memory-body')!.textContent?.trim()).toBe(content)
     expect(h.actions('memory-save')).toHaveLength(0)
   })
   it.each(['history', 'memory'] as const)('keeps late %s list and accepted writes with their real child owner', async tab => {
@@ -286,10 +291,10 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     expect(h.host.querySelector('.saved-display-port')).not.toBeNull();expect(h.host.textContent).not.toContain('Synthetic retained')
     await h.choose(tab);await h.resolvePanel(tab);h.pendingWrite()
     if (tab === 'memory') {
-      h.host.querySelector<HTMLButtonElement>('.fr-memory-heading button')!.click();await h.settle()
+      h.host.querySelector<HTMLButtonElement>('[data-memory-action="add"]')!.click();await h.settle()
       const input = h.host.querySelector<HTMLTextAreaElement>('textarea')!;input.value = 'Accepted local note';input.dispatchEvent(new Event('input', {bubbles: true}));await h.settle()
       h.host.querySelector('form')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))
-    } else h.host.querySelector<HTMLButtonElement>('.harness-history-row [aria-label="删除这条阅读记录"]')!.click()
+    } else h.host.querySelector<HTMLButtonElement>('[data-history-action="delete"]')!.click()
     await h.settle();expect(h.actions(tab === 'memory' ? 'memory-save' : 'sessions-delete')).toHaveLength(1)
     await h.choose('saved');h.writeGate.resolve({success: true, memory: h.memories[0]});await h.settle()
     expect(h.host.querySelector('.saved-display-port')).not.toBeNull();expect(h.host.querySelector('[role="alert"]')).toBeNull()
@@ -305,7 +310,7 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     expect(h.host.querySelector(tab === 'memory' ? '.fr-learning-memory' : '.harness-history')).toBeNull()
     h.shown.value = true;await h.settle()
     expect(h.host.querySelector(tab === 'memory' ? '.fr-learning-memory' : '.harness-history')).not.toBeNull()
-    if (tab === 'memory') expect(h.host.querySelector('.fr-memory-options')!.textContent).toContain('learning.memoryDisabled')
+    if (tab === 'memory') expect(h.host.querySelector('[data-memory-action="ai-settings"]')!.textContent).toContain('AI 参考已关闭')
     expect(h.clientErrors).toEqual([])
   })
   it.each(['history', 'memory'] as const)('shows %s delayed loading/error in current language and emits the current pane reload request', async tab => {
@@ -316,7 +321,7 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     h.language.value = 'en';await h.settle();expect(h.host.querySelector('.fr-learning-load[role="status"]')!.textContent).toContain('en:common.loading')
     const failure = new Error('Owned synthetic module rejection');h.gates[tab].at(-1)!.reject(failure);await h.settle()
     expect(h.host.querySelector('.fr-learning-load[role="alert"]')!.textContent).toContain('en:learning.panelLoadError')
-    expect(h.host.querySelector('.fr-learning-center-header')).not.toBeNull();expect(h.host.querySelector('.fr-learning-local')).not.toBeNull()
+    expect(h.host.querySelector('.fr-learning-center-header')).not.toBeNull();expect(h.host.querySelector('.fr-learning-utilities')).not.toBeNull()
     h.host.querySelector<HTMLButtonElement>('.fr-learning-load[role="alert"] button')!.click()
     expect(h.reloads).toEqual([tab])
     // Document routing/reload and the browser's ESM failure cache are parent/native boundaries.
@@ -324,59 +329,75 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     // Vitest 的异步模块 mock 给原始加载失败加一层 cause，仍核对同一个失败对象。
     expect((h.clientErrors[0] as Error & {cause?: unknown}).cause).toBe(failure);await h.choose('saved');expect(h.host.querySelector('.fr-learning-load')).toBeNull()
   })
-  it('keeps public header/footer navigation available and releases its config subscription on unmount', async () => {
-    const h = await mountLearning();expect(h.configListeners.size).toBe(1)
-    h.host.querySelector<HTMLButtonElement>('.fr-learning-local > button')!.click();expect(h.navigations).toEqual(['settings-data'])
+  it('keeps public header/utility navigation available and releases its config subscription on unmount', async () => {
+    const h = await mountLearning(undefined, {floatingTooltip: true});expect(h.configListeners.size).toBe(1)
+    expect(h.host.querySelector('[data-learning-utility="storage"]')).not.toBeNull()
+    h.host.querySelector<HTMLButtonElement>('[data-learning-utility="backup"]')!.click();expect(h.navigations).toEqual(['settings-data'])
+    // Cover ArrowLeft, Home, End, non-navigation key, RAF focus sync, and focus-lost guard
+    const savedTab = h.host.querySelector<HTMLElement>('[data-option-index="0"]')!
+    const tabList = h.host.querySelector<HTMLElement>('.fr-learning-tabs')!
+    vi.spyOn(tabList, 'getRootNode').mockReturnValue(h.host.ownerDocument)
+    h.key(savedTab, 'Enter');await h.settle()
+    h.key(savedTab, 'End');h.key(savedTab, 'Home');vi.advanceTimersByTime(20);await h.settle()
+    h.key(savedTab, 'ArrowLeft');vi.advanceTimersByTime(20);await h.settle()
+    expect(h.host.querySelector('[data-option-index="3"][aria-checked="true"]')).not.toBeNull()
+    const memoryTab = h.host.querySelector<HTMLElement>('[data-option-index="3"]')!
+    h.key(memoryTab, 'ArrowRight');memoryTab.blur();vi.advanceTimersByTime(20);await h.settle()
+    expect(h.host.querySelector('[data-option-index="0"][aria-checked="true"]')).not.toBeNull()
     h.stop();expect(h.configListeners.size).toBe(0)
   })
 
-  it('forwards material and note settings navigation and displays concise local storage status', async () => {
+  it('forwards material and note AI-reference pill navigation', async () => {
     const h = await mountLearning('materials')
     h.host.querySelector<HTMLButtonElement>('.material-display-port button')!.click()
     h.host.querySelector<HTMLButtonElement>('.material-display-port button:last-child')!.click();await h.settle();await h.resolvePanel('memory')
-    h.host.querySelector<HTMLButtonElement>('.fr-memory-options button')!.click()
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="ai-settings"]')!.click()
     expect(h.navigations).toEqual(['settings-data', 'settings-selection'])
-    expect(h.host.querySelector('.fr-learning-local-note')!.textContent).toContain('learning.localStorage')
-    expect(h.host.querySelector('.fr-learning-local-note')!.textContent).toContain('learning.retention')
   })
 
   it('filters, edits, cancels and deletes existing notes through their actual controls', async () => {
     const h = await mountLearning('memory');await h.resolvePanel('memory')
     const search = h.host.querySelector<HTMLInputElement>('input[type="search"]')!
-    search.value = 'does not match';search.dispatchEvent(new Event('input'));await h.settle()
-    expect(h.host.textContent).toContain('learning.memoryNoMatches');expect(h.host.querySelector('.fr-memory-item')).toBeNull()
-    search.value = 'synthetic';search.dispatchEvent(new Event('input'));await h.settle()
-    h.host.querySelector<HTMLButtonElement>('.fr-memory-item footer button')!.click();await h.settle()
+    search.value = 'does not match';search.dispatchEvent(new Event('input'));vi.advanceTimersByTime(160);await h.settle()
+    expect(h.host.textContent).toContain('没有匹配的笔记');expect(h.host.querySelector('.fr-memory-item')).toBeNull()
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="reset-filters"]')!.click();await h.settle()
+    expect(h.host.querySelectorAll('.fr-memory-item')).toHaveLength(1)
+    search.value = 'synthetic';search.dispatchEvent(new Event('input'));vi.advanceTimersByTime(160);await h.settle()
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="edit"]')!.click();await h.settle()
     expect(h.host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Synthetic retained note')
-    h.host.querySelector<HTMLButtonElement>('.fr-memory-editor-actions button:last-child')!.click();await h.settle()
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="editor-cancel"]')!.click();await h.settle()
     expect(h.actions('memory-save')).toHaveLength(0)
-    h.host.querySelector<HTMLButtonElement>('.fr-memory-item footer button:last-child')!.click();await h.settle()
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="delete"]')!.click();await h.settle()
     expect(h.actions('memory-delete')).toHaveLength(1);expect(h.host.textContent).toContain('learning.memoryDeleted')
     expect(h.host.querySelector('.fr-memory-item')).toBeNull();expect(h.clientErrors).toEqual([])
   })
 
-  it('sorts tied note timestamps by id, searches by kind, and saves the selected kind without losing the id', async () => {
+  it('sorts tied note timestamps by id, filters by kind chips, and saves the selected kind without losing the id', async () => {
     const h = await mountLearning('memory')
     h.memories.push({...h.memory, id: '00000000-1234-4234-8234-123456789abc', content: 'Earlier identifier'})
     await h.resolvePanel('memory')
-    expect(h.host.querySelector('.fr-memory-item p')!.textContent).toBe('Earlier identifier')
-    const search = h.host.querySelector<HTMLInputElement>('input[type="search"]')!;search.value = 'memoryNote'
-    search.dispatchEvent(new Event('input'));await h.settle();expect(h.host.querySelectorAll('.fr-memory-item')).toHaveLength(2)
-    h.host.querySelector<HTMLButtonElement>('.fr-memory-item footer button')!.click();await h.settle()
+    expect(h.host.querySelector('.fr-memory-body')!.textContent?.trim()).toBe('Earlier identifier')
+    const search = h.host.querySelector<HTMLInputElement>('input[type="search"]')!;search.value = '笔记'
+    search.dispatchEvent(new Event('input'));vi.advanceTimersByTime(160);await h.settle();expect(h.host.querySelectorAll('.fr-memory-item')).toHaveLength(2)
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="edit"]')!.click();await h.settle()
     const kind = h.host.querySelector<HTMLInputElement>('.fr-memory-editor input')!;kind.value = 'lesson';kind.dispatchEvent(new Event('input'));await h.settle()
     h.host.querySelector('form')!.dispatchEvent(new Event('submit', {cancelable: true}));await h.settle()
     expect(h.actions('memory-save').at(-1)![0].input).toEqual({id: '00000000-1234-4234-8234-123456789abc', kind: 'lesson', content: 'Earlier identifier'})
-    expect(h.host.querySelector('.fr-memory-item header')!.textContent).toContain('learning.memoryLesson')
+    expect(h.host.querySelector('.fr-memory-kind-badge')!.textContent?.trim()).toBe('学习要点')
+    h.host.querySelector<HTMLButtonElement>('[data-memory-kind="lesson"]')!.click();await h.settle()
+    expect(h.host.querySelectorAll('.fr-memory-item')).toHaveLength(1)
   })
 
-  it('reports non-Error note failures with the translated fallback and disables adding at capacity', async () => {
+  it('reports non-Error note failures, paginates 200 notes incrementally, and disables adding at capacity', async () => {
     const h = await mountLearning('memory');h.send.mockRejectedValueOnce('offline');await h.resolvePanel('memory')
     expect(h.host.querySelector('[role="alert"]')!.textContent).toContain('learning.memoryError')
     h.memories.splice(0, 1, ...Array.from({length: 200}, (_, index) => ({...h.memory, id: `note-${index}`, updatedAt: index})))
     h.host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();await h.settle()
-    expect(h.host.querySelectorAll('.fr-memory-item')).toHaveLength(200)
-    expect(h.host.querySelector<HTMLButtonElement>('.fr-memory-heading button')!.hasAttribute('disabled')).toBe(true)
-    expect(h.host.querySelector('.fr-memory-bottom')!.textContent).toContain('learning.memoryLimit')
+    expect(h.host.querySelectorAll('.fr-memory-item')).toHaveLength(30)
+    h.host.querySelector<HTMLButtonElement>('[data-memory-action="load-more"]')!.click();await h.settle()
+    expect(h.host.querySelectorAll('.fr-memory-item')).toHaveLength(60)
+    expect(h.host.querySelector<HTMLButtonElement>('[data-memory-action="add"]')!.hasAttribute('disabled')).toBe(true)
+    expect(h.host.querySelector('.fr-memory-limit-note')!.textContent).toContain('learning.memoryLimit')
   })
 
   it.each(['read', 'save', 'delete', 'clear'] as const)('shows note %s failure and permits a successful retry', async operation => {
@@ -386,10 +407,10 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     const perform = async () => {
       if (operation === 'read') h.host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
       else if (operation === 'save') {
-        if (!h.host.querySelector('textarea')) {h.host.querySelector<HTMLButtonElement>('.fr-memory-item footer button')!.click();await h.settle()}
+        if (!h.host.querySelector('textarea')) {h.host.querySelector<HTMLButtonElement>('[data-memory-action="edit"]')!.click();await h.settle()}
         const textarea = h.host.querySelector<HTMLTextAreaElement>('textarea')!;textarea.value = 'Edited note';textarea.dispatchEvent(new Event('input'));await h.settle()
         h.host.querySelector('form')!.dispatchEvent(new Event('submit', {cancelable: true}))
-      } else h.host.querySelector<HTMLButtonElement>(operation === 'delete' ? '.fr-memory-item footer button:last-child' : '.fr-memory-bottom button')!.click()
+      } else h.host.querySelector<HTMLButtonElement>(operation === 'delete' ? '[data-memory-action="delete"]' : '[data-memory-action="clear"]')!.click()
       await h.settle()
       if (operation === 'clear') {h.host.querySelectorAll<HTMLButtonElement>('[data-confirm-dialog] button')[1]!.click();await h.settle()}
     }
@@ -401,8 +422,19 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     expect(h.clientErrors).toEqual([])
   })
 
-  it('opens history detail with all turn states, returns to the list and removes the selected record', async () => {
-    const h = await mountLearning('history');await h.resolvePanel('history')
+  it('filters history by debounced search and intent chips, opens detail with all turn states, and removes selected record', async () => {
+    const h = await mountLearning('history')
+    h.sessions.push({id: 'grammar-session', text: 'Grammar breakdown sentence', intent: 'grammar', updatedAt: 2, turnCount: 2})
+    await h.resolvePanel('history')
+    expect(h.host.querySelectorAll('.harness-history-row')).toHaveLength(2)
+    h.host.querySelector<HTMLButtonElement>('[data-history-intent="grammar"]')!.click();await h.settle()
+    expect(h.host.querySelectorAll('.harness-history-row')).toHaveLength(1)
+    const search = h.host.querySelector<HTMLInputElement>('.harness-search-field input')!
+    search.value = 'no-match-query';search.dispatchEvent(new Event('input'));vi.advanceTimersByTime(150);await h.settle()
+    expect(h.host.querySelectorAll('.harness-history-row')).toHaveLength(0)
+    h.host.querySelector<HTMLButtonElement>('[data-history-action="reset-filters"]')!.click();await h.settle()
+    expect(h.host.querySelectorAll('.harness-history-row')).toHaveLength(2)
+    h.sessions.pop();h.host.querySelector<HTMLButtonElement>('[data-history-action="refresh"]')!.click();await h.settle()
     h.send.mockResolvedValueOnce({success: true, session: {...h.session, turns: ['meaning', 'grammar', 'usage', 'practice', 'unknown'].map((intent, index) => ({
       id: `turn-${index}`, intent, question: index === 0 ? 'Explicit question' : '', answer: index === 0 ? 'Saved answer' : '',
       status: ['completed', 'streaming', 'stopped', 'error', 'unknown'][index], createdAt: index + 1,
@@ -410,10 +442,10 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     h.host.querySelector<HTMLButtonElement>('.harness-history-open')!.click();await h.settle()
     expect(h.host.querySelectorAll('.harness-history-turn')).toHaveLength(5)
     for (const text of ['Explicit question', '拆句', '用法', '练习', '学习', '生成中', '已停止', '未完成']) expect(h.host.textContent).toContain(text)
-    h.host.querySelector<HTMLButtonElement>('.harness-history-toolbar button')!.click();await h.settle()
+    h.host.querySelector<HTMLButtonElement>('[data-history-action="back"]')!.click();await h.settle()
     expect(h.host.querySelector('.harness-history-list')).not.toBeNull()
     h.host.querySelector<HTMLButtonElement>('.harness-history-open')!.click();await h.settle()
-    h.host.querySelector<HTMLButtonElement>('.harness-history-toolbar button:last-child')!.click();await h.settle()
+    h.host.querySelector<HTMLButtonElement>('[data-history-action="delete-selected"]')!.click();await h.settle()
     expect(h.actions('sessions-delete')).toHaveLength(1);expect(h.host.querySelector('.harness-history-detail')).toBeNull()
     expect(h.host.querySelector('.harness-history-empty')).not.toBeNull()
   })
@@ -423,8 +455,8 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     if (operation === 'list') h.send.mockRejectedValueOnce(new Error('controlled list failure'))
     await h.resolvePanel('history')
     const perform = async () => {
-      const selector = operation === 'list' ? '.harness-history-heading button' : operation === 'detail' ? '.harness-history-open'
-        : operation === 'delete' ? '.harness-history-row > button:last-child' : '.harness-history-toolbar button:last-child'
+      const selector = operation === 'list' ? '[data-history-action="refresh"]' : operation === 'detail' ? '.harness-history-open'
+        : operation === 'delete' ? '[data-history-action="delete"]' : '[data-history-action="clear"]'
       h.host.querySelector<HTMLButtonElement>(selector)!.click();await h.settle()
       if (operation === 'clear') {h.host.querySelectorAll<HTMLButtonElement>('[data-confirm-dialog] button')[1]!.click();await h.settle()}
     }
@@ -442,10 +474,10 @@ describe('LearningCenter actual client pane loading and lifetime', () => {
     h.host.querySelector<HTMLButtonElement>('.harness-history-open')!.click();await h.settle()
     expect(h.host.querySelector('[role="alert"]')!.textContent).toContain('已过期或已被删除')
     expect(h.host.querySelector('.harness-history-row')).toBeNull()
-    h.host.querySelector<HTMLButtonElement>('.harness-history-heading button')!.click();await h.settle()
+    h.host.querySelector<HTMLButtonElement>('[data-history-action="refresh"]')!.click();await h.settle()
     const pending = deferred<any>();h.send.mockImplementationOnce(() => pending.promise)
     h.host.querySelector<HTMLButtonElement>('.harness-history-open')!.click();await h.settle()
-    h.host.querySelector<HTMLButtonElement>('.harness-history-heading button')!.click();await h.settle()
+    h.host.querySelector<HTMLButtonElement>('[data-history-action="refresh"]')!.click();await h.settle()
     pending.resolve({success: true, session: {...h.session, turns: []}});await h.settle()
     expect(h.host.querySelector('.harness-history-detail')).toBeNull();expect(h.host.querySelector('.harness-history-row')).not.toBeNull()
   })

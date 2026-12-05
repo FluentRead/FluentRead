@@ -62,6 +62,12 @@ export async function getHarnessSession(sessionId: string): Promise<HarnessSessi
     const response = await sessionMessage<{session: HarnessSession | null}>({action: 'sessions-get', sessionId});
     return response.session;
 }
+export async function getHarnessSessionsBatch(sessionIds: readonly string[]): Promise<Record<string, HarnessSession>> {
+    const uniqueIds = [...new Set(sessionIds)];
+    if (uniqueIds.length === 0) return {};
+    const response = await sessionMessage<{sessions: Record<string, HarnessSession>}>({action: 'sessions-get-batch', sessionIds: uniqueIds});
+    return response.sessions;
+}
 export async function deleteHarnessSession(sessionId: string): Promise<void> { await sessionMessage({action: 'sessions-delete', sessionId}); }
 export async function clearHarnessSessions(): Promise<void> { await sessionMessage({action: 'sessions-clear'}); }
 

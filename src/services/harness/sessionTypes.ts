@@ -47,6 +47,7 @@ export interface HarnessSessionStore {
     captureGeneration(sessionId: string): HarnessSessionGenerationToken;
     upsertTurn(session: Omit<HarnessSession, 'turns'>, turn: HarnessStoredTurn, token: HarnessSessionGenerationToken): Promise<boolean>;
     get(id: string): Promise<HarnessSession | null>;
+    getBatch?(ids: readonly string[]): Promise<Record<string, HarnessSession>>;
     list(offset?: number, limit?: number): Promise<{sessions: HarnessSessionSummary[]; hasMore: boolean}>;
     delete(id: string): Promise<void>;
     clear(): Promise<void>;

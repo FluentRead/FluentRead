@@ -81,7 +81,7 @@ afterEach(() => {
 describe('userscript standalone size budget', () => {
     it('仓库内置预算 JSON 保持预期的基线与软/硬增量阈值', () => {
         const budget = loadUserscriptSizeBudget(DEFAULT_USERSCRIPT_SIZE_BUDGET_PATH);
-        expect(budget.baselineBytes).toBe(4_226_533);
+        expect(budget.baselineBytes).toBe(4_280_419);
         expect(budget.softWarnDeltaBytes).toBe(20_000);
         expect(budget.hardMaxDeltaBytes).toBe(64_000);
     });

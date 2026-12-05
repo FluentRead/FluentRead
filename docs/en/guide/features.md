@@ -48,7 +48,7 @@ Select any word or sentence for a lightweight card with definitions, audio, gram
 
 ## Document translation
 
-Parse and export 16 formats (19 file extensions) locally in your browser. PDF reading includes side-by-side original layout, embedded image OCR translation, reflow view, scanned OCR, and annotations.
+Parse and export 19 formats (22 file extensions, including native `.doc`/`.ppt`/`.xls` and up to 300 MB PDFs) locally in your browser. PDF reading includes side-by-side original layout, embedded image OCR translation, reflow view, scanned OCR, and annotations.
 
 <LiveDemo kind="document-live" en />
 

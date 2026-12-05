@@ -14,6 +14,7 @@ export interface FetchPdfOptions {
     signal?: AbortSignal;
     onProgress?: (progress: PdfDownloadProgress) => void;
     fetch?: typeof fetch;
+    maxBytes?: number;
 }
 
 function fileNameFromUrl(url: string): string {
@@ -50,10 +51,11 @@ export async function fetchOnlinePdf(value: string, options: FetchPdfOptions = {
         cancelUnreadResponseBody(response);
         throw new Error(`PDF 下载失败（HTTP ${response.status}），可下载文件后导入`);
     }
+    const maxBytes = options.maxBytes ?? PDF_MAX_BYTES;
     const size = Number(response.headers.get('content-length'));
     const total = Number.isFinite(size) && size > 0 ? size : undefined;
-    const sizeError = () => new Error(`PDF 超过 ${Math.round(PDF_MAX_BYTES / 1024 / 1024)} MB，请先拆分后导入`);
-    if (total && total > PDF_MAX_BYTES) {cancelUnreadResponseBody(response); throw sizeError();}
+    const sizeError = () => new Error(`PDF 超过 ${Math.round(maxBytes / 1024 / 1024)} MB，请先拆分后导入`);
+    if (total && total > maxBytes) {cancelUnreadResponseBody(response); throw sizeError();}
     const reader = response.body?.getReader();
     const chunks: Uint8Array[] = [];
     let received = 0;
@@ -67,7 +69,7 @@ export async function fetchOnlinePdf(value: string, options: FetchPdfOptions = {
                 options.signal?.throwIfAborted();
                 if (result.done) break;
                 received += result.value.byteLength;
-                if (received > PDF_MAX_BYTES) throw sizeError();
+                if (received > maxBytes) throw sizeError();
                 chunks.push(result.value);
                 options.onProgress?.({received, total});
             }
@@ -75,7 +77,7 @@ export async function fetchOnlinePdf(value: string, options: FetchPdfOptions = {
             const bytes = new Uint8Array(await awaitPdfDownloadRead(response.arrayBuffer(), options.signal));
             options.signal?.throwIfAborted();
             received = bytes.byteLength;
-            if (received > PDF_MAX_BYTES) throw sizeError();
+            if (received > maxBytes) throw sizeError();
             chunks.push(bytes);
             options.onProgress?.({received, total});
         }

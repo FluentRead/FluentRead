@@ -5,8 +5,8 @@
  * 模块边界：只读取构建产物、本地包版本和预算文件，不安装脚本、不访问外部页面或修改运行配置。
  */
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
-import path, {resolve} from 'node:path';
+import {existsSync, readFileSync} from 'node:fs';
+import path, {dirname, resolve} from 'node:path';
 import process from 'node:process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import vm from 'node:vm';
@@ -65,7 +65,22 @@ export async function verifyUserscriptBuild(argv = process.argv.slice(2)) {
     const source = readFileSync(artifact, 'utf8');
     const metadataEnd = source.indexOf('// ==/UserScript==');
     if (metadataEnd < 0) throw new Error('Userscript verification failed: metadata is missing');
+    const metadataHeader = `${source.slice(0, metadataEnd + '// ==/UserScript=='.length)}\n`;
     const metadata = source.slice(0, metadataEnd);
+    const metaArtifact = resolve(dirname(artifact), 'fluent-read.meta.js');
+    const shouldVerifyMeta = artifact === defaultArtifact || existsSync(metaArtifact);
+    if (shouldVerifyMeta) {
+        if (!existsSync(metaArtifact)) {
+            throw new Error(`Userscript verification failed: missing sidecar metadata file ${metaArtifact}`);
+        }
+        const metaSource = readFileSync(metaArtifact, 'utf8');
+        if (metaSource !== metadataHeader) {
+            throw new Error('Userscript verification failed: fluent-read.meta.js must match fluent-read.user.js metadata header byte-for-byte');
+        }
+        if (Buffer.byteLength(metaSource) > 16_384) {
+            throw new Error(`Userscript verification failed: fluent-read.meta.js is unexpectedly large (${Buffer.byteLength(metaSource)} bytes)`);
+        }
+    }
     const {userscriptVersion} = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
     const {version: vueVersion} = JSON.parse(readFileSync(resolve(root, 'node_modules/vue/package.json'), 'utf8'));
     const {version: elementPlusVersion} = JSON.parse(readFileSync(resolve(root, 'node_modules/element-plus/package.json'), 'utf8'));
@@ -89,6 +104,8 @@ export async function verifyUserscriptBuild(argv = process.argv.slice(2)) {
         [source.startsWith('// ==UserScript==\n'), 'Metadata must be the first bytes'],
         [source.split('// ==UserScript==').length === 2, 'Metadata header must occur exactly once'],
         [metadata.includes(`// @version      ${userscriptVersion}`), 'Userscript version is stale'],
+        [/^\/\/ @updateURL\s+https:\/\/[^\s]+$/mu.test(metadata), 'Userscript @updateURL must be an HTTPS URL'],
+        [/^\/\/ @downloadURL\s+https:\/\/[^\s]+$/mu.test(metadata), 'Userscript @downloadURL must be an HTTPS URL'],
         [metadata.includes('// @inject-into  content'), 'GM APIs require content-world injection'],
         [metadata.includes('// @connect      *'), 'Provider requests require @connect'],
         [metadata.includes('// @grant        GM.getValue') && metadata.includes('// @grant        GM.setValue'), 'Safari GM storage grants are required'],

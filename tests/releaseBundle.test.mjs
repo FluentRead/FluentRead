@@ -11,7 +11,8 @@ import {bundleRelease, parseBundleArgs, RELEASE_TARGETS} from '../scripts/releas
 const productVersion = '0.0.40';
 const userscriptVersion = '2.0.2';
 const prefix = `fluent-read-${productVersion}`;
-const userscript = (version = userscriptVersion) => `// ==UserScript==\n// @name FluentRead\n// @version ${version}\n// ==/UserScript==\nconsole.log('fixture');\n`;
+const userscriptMeta = (version = userscriptVersion) => `// ==UserScript==\n// @name FluentRead\n// @version ${version}\n// ==/UserScript==\n`;
+const userscript = (version = userscriptVersion) => `${userscriptMeta(version)}console.log('fixture');\n`;
 
 async function write(root, path, content) {
     const target = join(root, path);
@@ -110,6 +111,7 @@ async function fixture(t) {
     await write(root, '.output/safari-mv2/background.js', 'console.log("safari");');
     await write(root, '.output/safari-mv2/icon/16.png', 'fixture-icon');
     await write(root, '.output/userscript/fluent-read.user.js', userscript());
+    await write(root, '.output/userscript/fluent-read.meta.js', userscriptMeta());
     return root;
 }
 
@@ -127,15 +129,17 @@ test('all standard release targets preserve built archives, independent versions
     const result = await bundleRelease({root});
     assert.equal(result.productVersion, productVersion);
     assert.equal(result.userscriptVersion, userscriptVersion);
-    assert.equal(result.assets.length, 9);
+    assert.equal(result.assets.length, 11);
     assert.deepEqual([...new Set(result.assets.map(asset => asset.target))], RELEASE_TARGETS);
     assert.equal(result.assets.find(asset => asset.target === 'obsidian').version, '0.0.1');
     assert.equal(result.assets.find(asset => asset.target === 'zotero').version, '3.1.4');
-    assert.equal(result.assets.find(asset => asset.target === 'userscript').fileName,
-        'fluent-read-2.0.2-userscript.user.js');
+    assert.deepEqual(
+        result.assets.filter(asset => asset.target === 'userscript').map(asset => asset.fileName),
+        ['fluent-read-2.0.2-userscript.user.js', 'fluent-read.user.js', 'fluent-read.meta.js'],
+    );
     assert.equal(result.assets.find(asset => asset.target === 'safari').fileName,
         `${prefix}-safari-webextension-unsigned.zip`);
-    assert.equal(new Set(result.assets.map(asset => asset.fileName)).size, 9);
+    assert.equal(new Set(result.assets.map(asset => asset.fileName)).size, 11);
     for (const asset of result.assets) {
         assert.equal(asset.signed, false);
         assert((await readFile(asset.path)).length > 0);
@@ -213,12 +217,17 @@ test('additional userscript resources keep installable script separate from side
     const root = await fixture(t);
     await write(root, '.output/userscript/resources/example.json', {value: true});
     const {assets} = await bundleRelease({root, targets: ['userscript']});
-    assert.equal(assets.length, 2);
+    assert.equal(assets.length, 4);
     assert.equal(assets[0].fileName, 'fluent-read-2.0.2-userscript.user.js');
     assert.equal((await readFile(assets[0].path)).toString(), userscript());
-    const resources = await JSZip.loadAsync(await readFile(assets[1].path));
+    assert.equal(assets[1].fileName, 'fluent-read.user.js');
+    assert.equal((await readFile(assets[1].path)).toString(), userscript());
+    assert.equal(assets[2].fileName, 'fluent-read.meta.js');
+    assert.equal((await readFile(assets[2].path)).toString(), userscriptMeta());
+    const resources = await JSZip.loadAsync(await readFile(assets[3].path));
     assert.equal(await resources.file('resources/example.json').async('string'), '{"value":true}');
     assert(!resources.file('fluent-read.user.js'));
+    assert(!resources.file('fluent-read.meta.js'));
 });
 
 test('stale product, source, plugin and userscript versions fail before writing a target fragment', async t => {
@@ -340,6 +349,9 @@ test('plugin IDs, required files and userscript headers are checked independentl
     await assert.rejects(bundleRelease({root, targets: ['userscript']}), /metadata header/u);
     await write(root, '.output/userscript/fluent-read.user.js', userscript().replace("console.log('fixture');", ''));
     await assert.rejects(bundleRelease({root, targets: ['userscript']}), /no script body/u);
+    await write(root, '.output/userscript/fluent-read.user.js', userscript());
+    await write(root, '.output/userscript/fluent-read.meta.js', userscriptMeta('2.0.1'));
+    await assert.rejects(bundleRelease({root, targets: ['userscript']}), /fluent-read\.meta\.js does not match/u);
 });
 
 test('directory packaging rejects linked input files and output paths inside the build', async t => {

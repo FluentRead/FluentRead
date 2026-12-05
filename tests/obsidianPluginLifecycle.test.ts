@@ -1,6 +1,5 @@
 import {beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {TFile as ObsidianFile} from 'obsidian';
-import {DOCUMENT_MAX_BYTES} from '../src/features/document-translation/core/document';
 
 class TFile {}
 class Dropdown {
@@ -41,13 +40,16 @@ const state = {
     },
 };
 let ObsidianPlugin: new () => InspectablePlugin;
+let OBSIDIAN_DOCUMENT_MAX_BYTES: number;
 
 // 正常加载实际插件入口，仅替换 Obsidian 应用 API、PDF 和翻译端口。
 vi.mock('obsidian', () => ({...state, requestUrl: () => {throw new Error('Unexpected real HTTP request');}}));
 vi.mock('../integrations/obsidian/pdf', () => ({extractPdfSegments: (...args: unknown[]) => state.pdf(...args), disposePdfWorker: () => state.dispose()}));
 vi.mock('../integrations/obsidian/translation', () => ({createObsidianTranslator: () => (...args: unknown[]) => state.translator(...args)}));
 beforeAll(async () => {
-    ObsidianPlugin = (await import('../integrations/obsidian/main')).default as unknown as new () => InspectablePlugin;
+    const mod = await import('../integrations/obsidian/main');
+    ObsidianPlugin = mod.default as unknown as new () => InspectablePlugin;
+    OBSIDIAN_DOCUMENT_MAX_BYTES = mod.OBSIDIAN_DOCUMENT_MAX_BYTES;
 });
 
 type InspectablePlugin = Omit<import('../integrations/obsidian/main').default, 'translateFile'> & {
@@ -166,7 +168,7 @@ describe('Obsidian plugin job ownership', () => {
     it('rejects oversized PDF bytes even when the earlier file stat was small', async () => {
         const {plugin, file, vault, create} = fixture();
         file.extension = 'pdf'; file.name = 'source.pdf';
-        vault.readBinary.mockResolvedValue(new ArrayBuffer(DOCUMENT_MAX_BYTES + 1));
+        vault.readBinary.mockResolvedValue(new ArrayBuffer(OBSIDIAN_DOCUMENT_MAX_BYTES + 1));
         await plugin.onload();
         await plugin.translateFile(file);
         expect(state.pdf).not.toHaveBeenCalled();
@@ -353,11 +355,11 @@ describe('Obsidian plugin job ownership', () => {
         expect(state.notices.at(-1)?.message).toContain('No translatable text');
         file.extension = 'png';
         await plugin.translateFile(file);
-        file.extension = 'md'; file.stat.size = DOCUMENT_MAX_BYTES + 1;
+        file.extension = 'md'; file.stat.size = OBSIDIAN_DOCUMENT_MAX_BYTES + 1;
         await plugin.translateFile(file);
-        file.stat.size = 1; read.mockResolvedValue('A'.repeat(DOCUMENT_MAX_BYTES + 1));
+        file.stat.size = 1; read.mockResolvedValue('A'.repeat(OBSIDIAN_DOCUMENT_MAX_BYTES + 1));
         await plugin.translateFile(file);
-        file.stat.size = 1; read.mockResolvedValue('文'.repeat(Math.floor(DOCUMENT_MAX_BYTES / 3) + 1));
+        file.stat.size = 1; read.mockResolvedValue('文'.repeat(Math.floor(OBSIDIAN_DOCUMENT_MAX_BYTES / 3) + 1));
         await plugin.translateFile(file);
         expect(state.notices.at(-1)?.message).toContain('10 MB');
         expect(state.translator).not.toHaveBeenCalled();

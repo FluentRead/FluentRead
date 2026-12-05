@@ -9,7 +9,7 @@ import type JSZip from 'jszip';
 import {documentTranslationsInColumns, type DocumentRenderMode} from '../core/document';
 import type {PdfReadingPresentation} from '../core/pdfReadingPlan';
 import type {createDocumentDownload, PdfExportProgress} from './binary';
-import type {generateDocumentArchive} from './archive';
+import {isCompressedArchiveMedia, type generateDocumentArchive, type generateDocumentArchiveBlob} from './archive';
 import type {DocumentQueueItem} from '../ui/useDocumentTasks';
 import type {PdfExportQualityPreset, PdfPageRange} from './pdf-export/pdfExportPresets';
 
@@ -26,6 +26,7 @@ export interface DocumentExportPorts {
     createDownload: typeof createDocumentDownload;
     createArchive(): Promise<JSZip>;
     generateArchive: typeof generateDocumentArchive;
+    generateArchiveBlob?: typeof generateDocumentArchiveBlob;
     isActiveTask(task: DocumentQueueItem): boolean;
     containsTask(task: DocumentQueueItem): boolean;
     createUrl(blob: Blob): string;
@@ -148,13 +149,16 @@ export function createDocumentExportWorkflow(ports: DocumentExportPorts) {
                     });
                     if (!current()) return null;
                     const name = download.fileName.replace(/[\\/\x00-\x1f]/g, '_');
-                    zip.file(`${index + 1}/${name}`, download.data);
+                    zip.file(`${index + 1}/${name}`, download.data, {
+                        compression: isCompressedArchiveMedia(name) ? 'STORE' : 'DEFLATE',
+                    });
                 }
                 ports.onProgress({kind: 'batch', saving: true});
-                const bytes = await ports.generateArchive(zip, {streamFiles: true}, {signal,
-                    onProgress: percent => {if (current()) ports.onProgress({kind: 'batch', percent});},
-                });
-                return {blob: new Blob([asArrayBufferBytes(bytes)], {type: 'application/zip'}), fileName: 'FluentRead-documents.zip'};
+                const controls = {signal, onProgress: (percent: number) => {if (current()) ports.onProgress({kind: 'batch', percent});}};
+                const blob = ports.generateArchiveBlob
+                    ? await ports.generateArchiveBlob(zip, {streamFiles: true, mimeType: 'application/zip'}, controls)
+                    : new Blob([asArrayBufferBytes(await ports.generateArchive(zip, {streamFiles: true}, controls))], {type: 'application/zip'});
+                return {blob, fileName: 'FluentRead-documents.zip'};
             });
         },
         saveBlob,

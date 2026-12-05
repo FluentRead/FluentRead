@@ -1,5 +1,79 @@
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import brandTaglines from '../../src/core/i18n/messages/brand-taglines.json'
 import { defineConfig, type DefaultTheme } from 'vitepress'
+
+const DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const REPO_ROOT = path.resolve(DOCS_DIR, '..')
+const HUB_RELATIVE_PATHS = new Set([
+  'docs/index.md',
+  'en/docs/index.md',
+  'guide/index.md',
+  'en/guide/index.md',
+])
+
+function readGitTimestampMs(paths: string[]): number {
+  try {
+    const out = execFileSync('git', ['log', '-1', '--format=%at', '--', ...paths], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    const sec = Number(out)
+    return Number.isFinite(sec) && sec > 0 ? sec * 1000 : 0
+  } catch {
+    return 0
+  }
+}
+
+function readDirtyFilesMtimeMs(prefix: string): Map<string, number> {
+  const dirty = new Map<string, number>()
+  try {
+    const out = execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', prefix], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    for (const line of out.split(/\r?\n/)) {
+      if (!line.trim()) continue
+      const status = line.slice(0, 2)
+      if (status.includes('D')) continue
+      const rel = line.slice(3).replace(/^"|"$/g, '')
+      try {
+        const stat = fs.statSync(path.join(REPO_ROOT, rel))
+        dirty.set(rel, Math.floor(stat.mtimeMs))
+      } catch {
+        // Ignore deleted or transient files.
+      }
+    }
+  } catch {
+    // Ignore when git metadata is unavailable.
+  }
+  return dirty
+}
+
+let cachedTimestamps: {
+  docsLatestMs: number
+  themeLatestMs: number
+  dirtyDocs: Map<string, number>
+} | null = null
+
+function getRealtimeTimestamps() {
+  if (cachedTimestamps) return cachedTimestamps
+  const dirtyDocs = readDirtyFilesMtimeMs('docs/')
+  let docsLatestMs = readGitTimestampMs(['docs/'])
+  let themeLatestMs = readGitTimestampMs(['docs/.vitepress/theme/'])
+  for (const [rel, mtime] of dirtyDocs.entries()) {
+    if (mtime > docsLatestMs) docsLatestMs = mtime
+    if (rel.startsWith('docs/.vitepress/theme/') && mtime > themeLatestMs) {
+      themeLatestMs = mtime
+    }
+  }
+  cachedTimestamps = { docsLatestMs, themeLatestMs, dirtyDocs }
+  return cachedTimestamps
+}
 
 const guide = (en = false): DefaultTheme.SidebarItem[] => {
   const p = en ? '/en' : ''
@@ -168,6 +242,32 @@ export default defineConfig({
     ]
   },
   lastUpdated: true,
+  transformPageData(pageData) {
+    if (!pageData.relativePath || pageData.relativePath === '404.md') return
+    const { docsLatestMs, themeLatestMs, dirtyDocs } = getRealtimeTimestamps()
+    let latest = pageData.lastUpdated ?? 0
+
+    if (HUB_RELATIVE_PATHS.has(pageData.relativePath)) {
+      latest = Math.max(latest, docsLatestMs)
+    } else {
+      const repoRel = `docs/${pageData.relativePath}`
+      const dirtyMtime = dirtyDocs.get(repoRel)
+      if (dirtyMtime) latest = Math.max(latest, dirtyMtime)
+
+      try {
+        const content = fs.readFileSync(path.join(DOCS_DIR, pageData.relativePath), 'utf8')
+        if (content.includes('<LiveDemo') || content.includes('<DocDiagram') || content.includes('<DocsHome')) {
+          latest = Math.max(latest, themeLatestMs)
+        }
+      } catch {
+        // Ignore synthetic test paths.
+      }
+    }
+
+    if (latest > 0) {
+      pageData.lastUpdated = latest
+    }
+  },
   cleanUrls: true,
   srcExclude: [
     'architecture.md',

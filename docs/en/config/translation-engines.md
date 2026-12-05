@@ -10,7 +10,7 @@ FluentRead starts with **Free translation combo** out of the box. You can assign
 
 | Category | Recommended option & best use | API key |
 | --- | --- | --- |
-| **Free combo** | **Free translation combo** — 15 built-in free providers with auto-balancing and cooldown fallback | No |
+| **Free combo** | **Free translation combo** — 22 built-in free providers with auto-balancing and cooldown fallback | No |
 | **Cloud APIs** | **DeepL / Microsoft / Google** & cloud vendors — fast and steady for long articles and docs | Yes |
 | **AI models** | **DeepSeek / OpenAI / Claude / Gemini** — nuanced papers, reading, selection AI, and writing | Yes |
 | **On-device** | **Built-in local models / Ollama** or [Built-in browser translation](/en/guide/chrome-translator) — offline, zero cloud upload | No |
@@ -39,9 +39,9 @@ Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to chec
 
 | Model | Download size | Best for |
 | --- | --- | --- |
+| **Hunyuan Hy-MT3 1.8B** | ~1.32 GB | 102 languages with stronger accuracy, terminology, and formatting fidelity; supports GPU acceleration (uses more RAM) |
 | **ZH ↔ EN lightweight pack** | ~239 MB | Fast everyday Chinese–English reading |
-| **Hunyuan Hy-MT2 1.8B** | ~1.13 GB | Stronger multilingual & complex phrasing (uses more RAM) |
-| **JA ↔ EN lightweight pack** | ~214 MB | Japanese-to-English reading |
+| **JA / FR / DE / ES / RU ↔ EN packs** | ~214–239 MB | Lightweight bidirectional reading with English |
 
 ### Other offline engines
 
@@ -52,7 +52,7 @@ Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to chec
 
 ### Free combo & batching {#how-free-translation-works}
 
-- **Free translation combo** bundles 15 built-in free providers (including Microsoft, Bilibili Index-Translate, Google, Volcengine, Alibaba, Youdao Web, iCIBA, Lara, Yandex, and MyMemory). It defaults to **Auto-balance** with automatic cooldown fallback, or you can switch to **Priority order** or lock one route.
+- **Free translation combo** bundles 22 built-in free providers (including Microsoft, Bilibili Index-Translate, Google, Volcengine, Alibaba, Youdao Web, iCIBA, iFlyRec, 360, Lara, Yandex, MyMemory, Wikimedia MinT, and Vivaldi). It defaults to **Auto-balance** with automatic cooldown fallback, or you can switch to **Priority order** or lock one route.
 - Google, Microsoft, DeepL, Azure, and Google Cloud batch short segments by default to reduce rate-limit pressure, falling back per segment if a batch response looks off.
 
 ### Cloud vendor APIs {#using-cloud-providers}

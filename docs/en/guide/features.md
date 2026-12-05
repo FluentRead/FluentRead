@@ -66,7 +66,7 @@ On-device OCR, inpainting, and offline speech transcription keep pixels and audi
 
 ## Providers & privacy
 
-Start with **Free translation combo** (15 built-in free providers), or route features to cloud APIs, AI models, and offline packs alongside local privacy redaction and site rules.
+Start with **Free translation combo** (22 built-in free providers), or route features to cloud APIs, AI models, and offline packs alongside local privacy redaction and site rules.
 
 <LiveDemo kind="engines-live" en />
 

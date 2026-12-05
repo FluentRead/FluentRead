@@ -25,6 +25,7 @@ import {createReadingDictionaryAliases} from './scripts/testing/reading-annotati
 import {wllamaExtensionWorker} from './scripts/testing/wllama-extension-build';
 import {
     configureSafariBackgroundPage,
+    configureSafariManifest,
     configureStableContentUiResources,
     createChromiumManifest,
     createExtensionWebAccessibleResources,
@@ -35,6 +36,7 @@ import {
     EXTENSION_HOST_PERMISSIONS,
     resolveGoogleDriveWebClientId,
     resolveOnnxWasmVariant,
+    SAFARI_HOST_PERMISSIONS,
 } from './scripts/testing/wxt-manifest-helpers';
 import {
     aiSdkGatewayStubBuildPlugin,
@@ -56,20 +58,27 @@ import {
     subframeSiteRulesBuildPlugin,
 } from './scripts/testing/wxt-vite-helpers';
 import {
+    assertNoSafariDisallowedOutputAssets,
     collectStaticExtensionPublicAssets,
     escapeExtensionNoncharacters,
     finalizeExtensionZip,
     isFastZipEnabled,
+    pruneSafariDisallowedPublicAssets,
     resolveExtensionBuildBudget,
+    safariAboutImagesStubBuildPlugin,
 } from './scripts/testing/wxt-asset-helpers';
 
 export {
     resolveOnnxWasmVariant,
     createSafariBackgroundPage,
     configureSafariBackgroundPage,
+    configureSafariManifest,
     configureStableContentUiResources,
+    assertNoSafariDisallowedOutputAssets,
     finalizeExtensionZip,
     isFastZipEnabled,
+    pruneSafariDisallowedPublicAssets,
+    safariAboutImagesStubBuildPlugin,
     aiSdkGatewayStubBuildPlugin,
     remoteConfigStorageBuildPlugin,
     extendRemoteConfigBuildConfig,
@@ -113,6 +122,7 @@ export function createExtensionManifest(
             'alarms',
             'contextMenus',
             'declarativeNetRequestWithHostAccess',
+            ...(env.browser === 'safari' ? ['activeTab'] : []),
             ...(env.browser === 'chrome' ? ['identity'] : []),
             ...(capabilities.offscreenDocument ? ['offscreen'] : []),
         ],
@@ -121,7 +131,7 @@ export function createExtensionManifest(
             // 静态 MJS 与随包原始 CPU/WebGPU WASM（Edge 商店拒绝嵌套压缩文件），不放宽到 blob 脚本。
             extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
         },
-        host_permissions: [...EXTENSION_HOST_PERMISSIONS],
+        host_permissions: env.browser === 'safari' ? [...SAFARI_HOST_PERMISSIONS] : [...EXTENSION_HOST_PERMISSIONS],
         web_accessible_resources: createExtensionWebAccessibleResources(env),
         ...createChromiumManifest(env),
         ...createFirefoxManifest(env),
@@ -200,7 +210,11 @@ export default defineConfig({
         return {
             // 固定版本的本地分词算法通过缓存适配器读取纯数据，不采用供应商自带的网络加载器。
             resolve: {alias: staticSetup.alias},
-            plugins: [...staticSetup.plugins, vue()],
+            plugins: [
+                ...staticSetup.plugins,
+                ...(env.browser === 'safari' ? [safariAboutImagesStubBuildPlugin()] : []),
+                vue(),
+            ],
             // WXT 默认在每个开发脚本中内联源码与 sourcemap；需要源码调试时显式开启。
             build: {
                 // WXT 不展示 Vite 的 gzip 统计；实际产物和安装包继续由独立体积门禁校验。
@@ -246,6 +260,7 @@ export default defineConfig({
     hooks: {
         'build:manifestGenerated': (wxt, manifest) => {
             configureSafariBackgroundPage(wxt.config, manifest);
+            configureSafariManifest(wxt.config, manifest);
             configureStableContentUiResources(wxt.config, manifest);
             // 保留 WXT 构建的侧边栏页面及权限，显示范围由打开操作注册。
             if (wxt.config.browser === 'chrome' || wxt.config.browser === 'edge') delete manifest.side_panel;
@@ -262,6 +277,7 @@ export default defineConfig({
         'build:done': async (wxt) => {
             // 可选词典按需下载，不再为离线读音放宽安装包体积预算。
             if (fs.existsSync(resolve(wxt.config.outDir, 'reading-annotation'))) throw new Error('读音离线数据不得随扩展打包');
+            assertNoSafariDisallowedOutputAssets(wxt.config.browser, wxt.config.outDir);
             const maxBytes = resolveExtensionBuildBudget(wxt.config.browser, wxt.config.command === 'serve');
             await checkExtensionSize(wxt.config.outDir, maxBytes);
         },
@@ -286,6 +302,7 @@ export default defineConfig({
             }
         },
         'build:publicAssets': (wxt, files) => {
+            pruneSafariDisallowedPublicAssets(wxt.config.browser, files);
             files.push(...createSafariBackgroundPage(wxt.config));
             files.push(...collectStaticExtensionPublicAssets(__dirname));
             // JS 和 WASM 来自同一锁定版本（或通过 FLUENTREAD_MINIMAL_ORT_WASM_DIR 指定的同 ABI 最小化构建）；模型数据继续按需下载，执行代码只用包内资源。

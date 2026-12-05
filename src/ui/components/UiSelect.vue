@@ -8,7 +8,7 @@
   <ElSelect
     ref="select"
     class="fluentread-select"
-    :class="{'fluentread-select--wrap-label': wrapLabel && !multiple && !menuOpen}"
+    :class="{'fluentread-select--wrap-label': wrapLabel && !multiple && !menuOpen, 'fluentread-select--menu-open': menuOpen}"
     :show-arrow="false"
     :offset="6"
     :fit-input-width="true"
@@ -129,8 +129,9 @@ defineExpose({
 .fluentread-select .el-select__wrapper.is-disabled { opacity: .6; cursor: not-allowed; }
 .fluentread-select .el-select__selected-item,
 .fluentread-select .el-select__input { color: var(--ink, #172033); font-size: 13px; }
-/* 焦点由外层完整控件显示；皮肤的全局输入焦点规则也不能在内部重复绘制矩形。 */
+/* 焦点由外层完整控件显示；皮肤的全局输入焦点规则也不能在内部重复绘制矩形；菜单关闭时隐藏筛选输入光标避免遮挡当前选项。 */
 .fluentread-select .el-select__input:focus-visible { outline: none !important; }
+.fluentread-select:not(.fluentread-select--menu-open) .el-select__input { caret-color: transparent; }
 .fluentread-select .el-select__placeholder.is-transparent { color: var(--muted, #737c8f); }
 .fluentread-select .el-select__caret { color: var(--muted, #737c8f); font-size: 14px; }
 .fluentread-select--wrap-label .el-select__selection { align-items: center; }

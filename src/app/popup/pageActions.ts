@@ -38,6 +38,11 @@ function isSupportedTargetUrl(url: string, thunderbird: boolean): boolean {
   return thunderbird && THUNDERBIRD_MAIL_URL_PATTERN.test(url)
 }
 
+/** Safari 在默认“询问”权限下未注入内容脚本或遮蔽 tab.url 时，普通网页会命中 page-unavailable。 */
+export function isSafariSiteAccessDiagnostic(url: string, diagnostic: Pick<Diagnostic, 'code'> | undefined): boolean {
+  return diagnostic?.code === 'page-unavailable' && (url === '' || /^https?:/iu.test(url))
+}
+
 export function createPopupPageActions(ports: PopupPagePorts) {
   const {state} = ports
   let revision = 0, readSequence = 0, stateSequence = 0, operation: symbol | null = null

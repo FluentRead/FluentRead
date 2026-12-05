@@ -520,7 +520,8 @@ describe('popup feature visibility', () => {
         expect(popup).toContain('selectedServiceUnavailableMessage');
         expect(popup).not.toContain("activeDrawer === 'video'");
         expect(source('src/features/settings/ui/SettingsSections.vue')).toContain('<el-option v-if="selectedTextServiceUnavailableMessage" :label="defaultTextServiceLabel" :value="config.service" disabled />');
-        expect(popup).toContain('原有开关偏好已保留');
+        expect(popup).toContain("t('ocr.packs.unavailable')");
+        expect(popup).toContain("t('area.settings.unavailable')");
     });
 
     it('opens a lazy per-feature provider panel with service and model search', () => {

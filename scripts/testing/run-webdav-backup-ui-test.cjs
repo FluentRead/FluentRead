@@ -97,10 +97,21 @@ async function main() {
             for (const width of [1440,390]) {
                 await page.setViewportSize({width,height:1000});
                 const layout=await page.locator('[data-testid="webdav-setup"]').evaluate(el=>{
-                    const button=el.getBoundingClientRect(),scope=document.querySelector('[data-testid="cloud-sync-scope"]').getBoundingClientRect();
-                    return {inActions:Boolean(el.closest('.drive-actions')),primary:el.classList.contains('el-button--primary'),left:button.left,scopeLeft:scope.left,top:button.top,scopeBottom:scope.bottom,overflow:document.documentElement.scrollWidth>innerWidth};
+                    const button=el.getBoundingClientRect(),connection=document.querySelector('.webdav-connection').getBoundingClientRect();
+                    return {
+                        inActions:Boolean(el.closest('.drive-actions')),
+                        primary:el.classList.contains('el-button--primary'),
+                        left:button.left,
+                        connectionLeft:connection.left,
+                        top:button.top,
+                        connectionBottom:connection.bottom,
+                        hasScope:Boolean(document.querySelector('[data-testid="cloud-sync-scope"]')),
+                        hasE2ee:Boolean(document.querySelector('[data-testid="cloud-e2ee-section"]')),
+                        hasFallbackRecord:Boolean(document.querySelector('.drive-record')),
+                        overflow:document.documentElement.scrollWidth>innerWidth,
+                    };
                 });
-                check(layout.inActions&&layout.primary&&Math.abs(layout.left-layout.scopeLeft)<2&&layout.top>=layout.scopeBottom&&!layout.overflow,`unconfigured WebDAV has one primary setup button below scope at left: ${width}px`);
+                check(layout.inActions&&layout.primary&&Math.abs(layout.left-layout.connectionLeft)<2&&layout.top>=layout.connectionBottom&&!layout.hasScope&&!layout.hasE2ee&&!layout.hasFallbackRecord&&!layout.overflow,`unconfigured WebDAV hides sync toggles/redundant hint and shows one primary setup button below guidance at left: ${width}px`);
                 check(await page.locator('[data-testid="webdav-setup"]').count()===1&&await page.locator('[data-testid="webdav-sync-now"]').count()===0,'unconfigured state offers setup directly');
                 await shot(`webdav-setup-left-${width}`);
             }

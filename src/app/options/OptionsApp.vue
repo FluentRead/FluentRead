@@ -104,7 +104,7 @@
               <h2 data-i18n-ignore>{{ t('brand.tagline') }}</h2>
             </div>
           </header>
-          <div class="about-grid">
+          <div class="about-grid" :class="{ 'about-grid-single': !sponsorEnabled }">
             <section class="about-panel about-links-panel" :aria-label="t('options.aboutLearnMore')">
               <h3>{{ t('options.aboutLearnMore') }}</h3>
               <p class="about-panel-description">{{ t('options.aboutLinksDescription') }}</p>
@@ -115,6 +115,7 @@
                   <UiIcon name="external" :size="16" />
                 </a>
                 <button
+                  v-if="sponsorEnabled"
                   ref="wechatContactTrigger"
                   class="about-wechat-contact"
                   type="button"
@@ -127,7 +128,7 @@
                 </button>
               </div>
             </section>
-            <article class="about-panel about-support-panel">
+            <article v-if="sponsorEnabled" class="about-panel about-support-panel">
               <h3>{{ t('popup.donationTitle') }}</h3>
               <p class="about-panel-description">{{ t('options.aboutThanks') }}</p>
               <div class="about-support-options">
@@ -164,6 +165,7 @@
 
     </main>
     <el-dialog
+      v-if="sponsorEnabled"
       v-model="approvePreviewVisible"
       class="about-qr-dialog"
       :class="qrPreviewKind === 'contact' ? 'about-wechat-contact-dialog' : 'about-approve-dialog'"
@@ -227,6 +229,7 @@ const props = defineProps<{
 }>()
 let disposed = false
 const version = process.env.VUE_APP_VERSION
+const sponsorEnabled = computed(() => browserCapabilities.browser !== 'safari')
 const websiteUrl = 'https://read.thinkstu.com'
 const iconUrl = globalThis.__FLUENTREAD_ICON_DATA__ || '/icon/128.png'
 const approveUrl = globalThis.__FLUENTREAD_APPROVE_DATA__ || '/misc/approve.jpg'
@@ -236,6 +239,7 @@ const approvePreviewTrigger = ref<HTMLButtonElement | null>(null)
 const wechatContactTrigger = ref<HTMLButtonElement | null>(null)
 const qrPreviewKind = ref<'contact' | 'support'>('support')
 function openQrPreview(kind: 'contact' | 'support') {
+  if (!sponsorEnabled.value) return
   const nextUrl = kind === 'contact' ? getContactImageUrl() : getSupportImageUrl(approveUrl)
   qrPreviewKind.value = kind
   qrPreviewUrl.value = nextUrl
@@ -248,7 +252,7 @@ function restoreApprovePreviewFocus() {
 }
 const aboutLinks = [
   {href: websiteUrl, icon: 'globe', label: 'options.aboutWebsite', description: 'options.aboutWebsiteDescription'},
-  {href: 'https://read.thinkstu.com/', icon: 'book', label: 'options.aboutDocs', description: 'options.aboutDocsDescription'},
+  {href: 'https://read.thinkstu.com/guide/getting-started', icon: 'book', label: 'options.aboutDocs', description: 'options.aboutDocsDescription'},
   {href: 'https://github.com/Bistutu/FluentRead', icon: 'card', label: 'options.aboutProject', description: 'options.aboutProjectDescription'},
   {href: 'https://github.com/Bistutu/FluentRead/issues', icon: 'info', label: 'options.aboutFeedback', description: 'options.aboutFeedbackDescription'},
 ]

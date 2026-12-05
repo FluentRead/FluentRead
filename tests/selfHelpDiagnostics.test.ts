@@ -58,6 +58,8 @@ describe('self help diagnosis', () => {
     ['请求超时', 'timeout'],
     [{name: 'TimeoutError'}, 'timeout'],
     ['Failed to fetch', 'network'],
+    ['Load failed', 'network'],
+    [new TypeError('Load failed'), 'network'],
     ['服务暂时不可用', 'provider'],
     ['Unexpected error with private text', 'unknown'],
     [null, 'unknown'],
@@ -68,6 +70,7 @@ describe('self help diagnosis', () => {
 
   it('reports offline only when it is relevant and never hides known credentials or quota errors', () => {
     expect(diagnoseFailure(new Error('network error'), {online: false}).code).toBe('offline');
+    expect(diagnoseFailure(new TypeError('Load failed'), {online: false}).code).toBe('offline');
     expect(diagnoseFailure({kind: 'network'}, {online: false}).code).toBe('offline');
     expect(diagnoseFailure({kind: 'authentication'}, {online: false}).code).toBe('authentication');
     expect(diagnoseFailure({statusCode: 429}, {online: false}).code).toBe('rate-limit');

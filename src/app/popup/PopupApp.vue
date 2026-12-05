@@ -85,7 +85,7 @@
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M12.5 3.5v13M5.5 8h4M5.5 11h4"/></svg>
           </button>
         </ElTooltip>
-        <ElTooltip :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+        <ElTooltip v-if="sponsorEnabled" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
           :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
           <template #content><span class="translation-tool-tooltip-copy">{{ t('popup.donationTitle') }}</span></template>
           <button ref="donationTrigger" class="donation-button" type="button" :aria-label="t('popup.donationTitle')" :onClick="donationActions.open">
@@ -102,7 +102,7 @@
 
     <Transition name="donation-fade">
       <div
-        v-if="donationVisible"
+        v-if="sponsorEnabled && donationVisible"
         class="donation-overlay"
         role="dialog"
         aria-modal="true"
@@ -178,7 +178,7 @@
             :onClick="popupActions.serviceSettings"><span>去设置</span></button>
         </div>
       </div>
-      <p v-if="safariFreePool" class="safari-free-pool-note" data-testid="safari-free-pool" role="status">
+      <p v-if="safariFreePoolNoticeVisible" class="safari-free-pool-note" data-testid="safari-free-pool" role="status">
         {{ t('safari.freePool.policy') }} · {{ freePoolStatus }}
       </p>
 
@@ -229,10 +229,51 @@
               <span>{{ t('popup.sectionTranslation') }}</span>
             </button>
           </ElTooltip>
-          <DiagnosticNotice v-if="pageDiagnostic && !thunderbirdPageNotice" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
+          <DiagnosticNotice v-if="pageDiagnostic && !thunderbirdPageNotice && !safariSiteAccessPromptVisible" :diagnostic="pageDiagnostic" :language="config.uiLanguage" :busy="translating" :version="version" @action="diagnosticAction" />
         </div>
       </ElTooltip>
       <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ notice }}</p>
+      <div
+        v-if="safariSiteAccessPromptVisible"
+        class="safari-site-access-card"
+        :class="{ 'is-granted': safariSiteAccessFeedback === 'granted' }"
+        data-testid="safari-site-access"
+        data-i18n-ignore
+        role="status"
+      >
+        <strong>{{ t('safari.permissions.siteTitle') }}</strong>
+        <p data-testid="safari-site-access-message">
+          <template v-if="safariSiteOriginPattern">
+            <template v-if="safariSiteAccessFeedback === 'granted'">{{ t('safari.permissions.siteGranted', {host: safariSiteOriginHost}) }}</template>
+            <template v-else-if="safariSiteAccessFeedback === 'denied'">{{ t('safari.permissions.accessDenied') }}</template>
+            <template v-else>{{ t('safari.permissions.sitePromptKnown', {host: safariSiteOriginHost}) }}</template>
+          </template>
+          <template v-else>{{ t('safari.permissions.sitePromptRedacted') }}</template>
+        </p>
+        <div class="safari-site-access-actions">
+          <button
+            v-if="safariSiteOriginPattern && safariSiteAccessFeedback !== 'granted'"
+            class="safari-site-access-primary"
+            type="button"
+            data-testid="safari-site-allow"
+            :disabled="safariSiteAccessBusy"
+            :onClick="grantSafariSiteAccess"
+          >{{ safariSiteAccessBusy ? t('safari.permissions.granting') : t('safari.permissions.allowThisSite') }}</button>
+          <button
+            v-if="safariSiteOriginPattern && safariSiteAccessFeedback === 'granted'"
+            class="safari-site-access-primary"
+            type="button"
+            data-testid="safari-site-refresh"
+            :onClick="() => diagnosticAction('refresh')"
+          >{{ t('diagnostics.action.refresh') }}</button>
+          <button
+            class="safari-site-access-dismiss"
+            type="button"
+            data-testid="safari-site-dismiss"
+            :onClick="() => diagnosticAction('dismiss')"
+          >{{ t('safari.permissions.dismiss') }}</button>
+        </div>
+      </div>
 
       <div class="translation-meta">
         <PopupSiteRule
@@ -445,7 +486,7 @@
       <div v-else-if="activeDrawer === 'image'" class="drawer-content image-methods">
         <div v-if="!browserCapabilities.imageTranslation" class="capability-unavailable" role="status">
           <strong>当前浏览器暂不支持图片翻译与 OCR</strong>
-          <small>原有开关偏好已保留；请在 Chrome 中使用此功能。</small>
+          <small>{{ t('ocr.packs.unavailable') }}</small>
         </div>
         <button v-if="browserCapabilities.imageTranslation" class="image-method" :class="{enabled: !config.disableImageTranslator}" type="button" role="switch" :aria-checked="!config.disableImageTranslator" aria-label="启用或关闭图片翻译" :onClick="drawerActions.image">
           <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>
@@ -454,7 +495,7 @@
         </button>
         <div v-if="!browserCapabilities.areaTranslation" class="capability-unavailable" role="status">
           <strong>当前浏览器暂不支持圈选翻译</strong>
-          <small>原有开关偏好已保留；回到 Chrome 后仍会按原设置生效。</small>
+          <small>{{ t('area.settings.unavailable') }}</small>
         </div>
         <button v-else class="image-method" :class="{enabled: config.selectionAreaEnabled}" type="button" role="switch" :aria-checked="config.selectionAreaEnabled" aria-label="启用或关闭圈选翻译" :onClick="drawerActions.area">
           <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
@@ -541,7 +582,7 @@ import {
 } from '@/src/core/config/interfaceAppearance';
 import { resolveAIContextPresentation } from '@/src/ui/view-model/aiContext';
 import {resolveSiteTranslationDisplay} from '@/src/core/site-rules/domain';
-import {createPopupPageActions, type PopupPageState, type PopupSiteRulePatch} from './pageActions';
+import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupPageState, type PopupSiteRulePatch} from './pageActions';
 import {createPopupTabSource} from './sourceTab';
 import {createPopupPageFontActions, type PopupPageFontState} from './pageFontActions';
 import {getEmbeddedPopupTabId, closePopupSurface} from './embedded';
@@ -559,6 +600,7 @@ import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {isBrowserTabId} from '@/src/platform/browser/ids';
 import {canOpenTranslationSidepanel, openTranslationSidepanel} from '@/src/platform/browser/translationSidepanel';
 import {readFreePoolAccess, requestFreeProviderAccess, subscribeFreeProviderAccessChanges, type FreePoolAccess} from '@/src/platform/browser/freeProviderPermissions';
+import {getOriginDisplayHost, hasSafariOriginAccess, requestSafariOriginAccess, toOriginMatchPattern} from '@/src/platform/browser/safariSitePermissions';
 import {FREE_TRANSLATION_PROVIDERS} from '@/src/core/config/freeTranslation';
 import {createPdfReaderUrl, getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
 import {
@@ -935,6 +977,45 @@ const pageConfigurationIdentity = computed(() => JSON.stringify([config.value.on
   config.value.autoTranslate, credentialWarning.value, createApiKeyCheckRevision(config.value, config.value.service)]));
 const pageContext = useSettingsActionContext(() => popupContext.active.value, () => [pageConfigurationIdentity.value]);
 const safariFreePool = computed(() => browserCapabilities.browser === 'safari' && config.value.service === services.freeTranslation);
+const isSafari = computed(() => browserCapabilities.browser === 'safari');
+const sponsorEnabled = computed(() => !isSafari.value);
+const safariSiteOriginPattern = computed(() => toOriginMatchPattern(pageState.url));
+const safariSiteOriginHost = computed(() => getOriginDisplayHost(pageState.url));
+const safariSiteAccessPromptVisible = computed(() => isSafari.value && isSafariSiteAccessDiagnostic(pageState.url, pageDiagnostic.value));
+const safariSiteAccessBusy = ref(false);
+const safariSiteAccessFeedback = ref<'' | 'granted' | 'denied'>('');
+let safariSiteAccessGeneration = 0;
+watch(() => [pageContext.revision.value, pageState.tabId, pageState.url, pageDiagnostic.value?.code], () => {
+  safariSiteAccessGeneration += 1;
+  safariSiteAccessBusy.value = false;
+  safariSiteAccessFeedback.value = '';
+}, {flush: 'sync'});
+function grantSafariSiteAccess(): Promise<void> | void {
+  const origin = safariSiteOriginPattern.value;
+  if (!popupContext.active.value || !isSafari.value || !origin || safariSiteAccessBusy.value) return;
+  const current = pageContext.capture();
+  const tabId = pageState.tabId;
+  const url = pageState.url;
+  const generation = ++safariSiteAccessGeneration;
+  const owns = () => current() && generation === safariSiteAccessGeneration && pageState.tabId === tabId && pageState.url === url;
+  safariSiteAccessBusy.value = true;
+  safariSiteAccessFeedback.value = '';
+  // 必须在 click 回调同步调用 browser.permissions.request，保留 Safari WebKit 用户激活手势。
+  const request = requestSafariOriginAccess(origin);
+  return (async () => {
+    try {
+      const granted = await request;
+      if (!owns()) return;
+      const verified = granted ? await hasSafariOriginAccess(origin) : 'missing';
+      if (!owns()) return;
+      safariSiteAccessFeedback.value = verified === 'granted' ? 'granted' : 'denied';
+    } catch {
+      if (owns()) safariSiteAccessFeedback.value = 'denied';
+    } finally {
+      if (generation === safariSiteAccessGeneration) safariSiteAccessBusy.value = false;
+    }
+  })();
+}
 const freePoolAccess = shallowRef<FreePoolAccess | null>(null);
 const freePoolLoading = ref(false), freePoolBusy = ref(false), freePoolError = ref<'' | 'safari.freePool.error' | 'safari.freePool.requestDenied'>('');
 let freePoolGeneration = 0;
@@ -949,6 +1030,11 @@ const freePoolStatus = computed(() => {
   const provider = FREE_TRANSLATION_PROVIDERS.find(item => item.id === access?.preferredGrant?.id);
   return t('safari.freePool.needsAccess', {provider: provider ? translateLegacy(provider.label) : ''});
 });
+// 仅在无可用授权线路或权限异常/拒绝时提示；已有可用线路时保持与其他浏览器一致的简洁主界面。
+const safariFreePoolNoticeVisible = computed(() => safariFreePool.value && (
+  Boolean(freePoolError.value)
+  || (freePoolAccess.value !== null && freePoolAccess.value.grantedIds.length === 0)
+));
 function refreshFreePoolAccess(clearError = true, preserveReady = false): void {
   const generation = ++freePoolGeneration, current = popupContext.capture();
   const shouldRead = popupContext.active.value && safariFreePool.value;
@@ -1222,6 +1308,10 @@ async function hydrate() {
   applyInterfaceFont(config.value.interfaceFont);
   applyPopupHeightMode(popupUsesContentHeight.value);
   hydrated.value = true;
+  if (isSafari.value && !showLanguageOnboarding.value) {
+    await nextTick();
+    blurInitialSafariSelectFocus();
+  }
   if (!showLanguageOnboarding.value) await hydrateCurrentSite();
 }
 void hydrate();
@@ -1271,7 +1361,7 @@ watch(popupUsesContentHeight, applyPopupHeightMode, {immediate: true});
 darkMode.onchange = () => { if (config.value.theme === 'auto') applyTheme('auto'); };
 
 async function openDonation() {
-  if (!popupContext.active.value || donationVisible.value) return;
+  if (!sponsorEnabled.value || !popupContext.active.value || donationVisible.value) return;
   const current = popupContext.capture(), before = document.activeElement;
   donationQrEnlarged.value = false;
   donationVisible.value = true;const sequence = donationRevision.value;
@@ -1384,12 +1474,37 @@ function handlePageResultMessage(message: unknown, sender: {id?: string; url?: s
 function handleTabRemoved(tabId: number) {
   if (popupContext.active.value && tabId === (tabSource.fixed ? tabSource.sourceTabId : currentTabId.value)) void hydrateCurrentSite();
 }
+let userInteractedWithPopup = false;
+function markPopupUserInteraction(): void {
+  userInteractedWithPopup = true;
+  document.removeEventListener('pointerdown', markPopupUserInteraction, true);
+  document.removeEventListener('keydown', markPopupUserInteraction, true);
+  document.removeEventListener('focusin', handleInitialSafariFocusIn, true);
+}
+function isInitialSafariSelectInput(target: EventTarget | null): target is HTMLElement {
+  return target instanceof HTMLElement && typeof target.matches === 'function'
+    && target.matches('.popup-language-select .el-select__input');
+}
+function blurInitialSafariSelectFocus(): void {
+  if (!isSafari.value || userInteractedWithPopup) return;
+  if (isInitialSafariSelectInput(document.activeElement)) document.activeElement.blur();
+}
+function handleInitialSafariFocusIn(event: FocusEvent): void {
+  if (!isSafari.value || userInteractedWithPopup) return;
+  if (isInitialSafariSelectInput(event.target)) event.target.blur();
+}
 onMounted(() => {
   browser.runtime.onMessage.addListener(handlePageResultMessage);
   document.addEventListener('keydown', handlePopupKeydown);
   browser.tabs.onUpdated.addListener(handleTabUpdated);
   browser.tabs.onActivated.addListener(handleTabActivated);
   browser.tabs.onRemoved.addListener(handleTabRemoved);
+  if (isSafari.value) {
+    document.addEventListener('pointerdown', markPopupUserInteraction, true);
+    document.addEventListener('keydown', markPopupUserInteraction, true);
+    document.addEventListener('focusin', handleInitialSafariFocusIn, true);
+    blurInitialSafariSelectFocus();
+  }
 });
 onUnmounted(() => {
   releaseDrawerViewport?.();
@@ -1401,6 +1516,9 @@ onUnmounted(() => {
   configEditor.dispose();
   browser.runtime.onMessage.removeListener(handlePageResultMessage);
   document.removeEventListener('keydown', handlePopupKeydown);
+  document.removeEventListener('pointerdown', markPopupUserInteraction, true);
+  document.removeEventListener('keydown', markPopupUserInteraction, true);
+  document.removeEventListener('focusin', handleInitialSafariFocusIn, true);
   browser.tabs.onUpdated.removeListener(handleTabUpdated);
   browser.tabs.onActivated.removeListener(handleTabActivated);
   browser.tabs.onRemoved.removeListener(handleTabRemoved);
@@ -1475,8 +1593,17 @@ async function openOptions(section?: SettingsSection, target?: string, service?:
       if ((service || repairSource || section === 'settings-selection') && currentTabId.value !== null) query.set('returnTabId', String(currentTabId.value));
       const search = query.toString();
       await browser.tabs.create({url: `${browser.runtime.getURL('options.html')}${search ? `?${search}` : ''}#${section}`});
+    } else if (typeof browser.runtime.openOptionsPage === 'function') {
+      try {
+        await browser.runtime.openOptionsPage();
+      } catch (error) {
+        if (!isSafari.value) throw error;
+        await browser.tabs.create({url: browser.runtime.getURL('options.html')});
+      }
+    } else if (isSafari.value) {
+      await browser.tabs.create({url: browser.runtime.getURL('options.html')});
     } else {
-      await browser.runtime.openOptionsPage();
+      throw new Error('openOptionsPage unavailable');
     }
     if (current()) closePopupSurface();
   } catch {

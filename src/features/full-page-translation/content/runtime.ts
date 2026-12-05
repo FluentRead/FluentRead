@@ -98,6 +98,7 @@ import {
 } from '@/src/features/full-page-translation/content/titleTranslation';
 import {
     createFullPageScrollController,
+    runInFullPageCommitBatch,
     withFullPageViewportAnchor,
 } from '@/src/features/full-page-translation/content/viewportStability';
 import {queueFullPageCandidate, queueFullPageFailedCandidate, removeFullPagePending, createFullPageDispatchPlan, type FullPageDispatchPlan} from '@/src/features/full-page-translation/content/fullPageQueue';
@@ -339,9 +340,6 @@ async function renderTranslation(
 
     try {
         const result = await request;
-        // 缓存命中/批量响应会在同一个微任务检查点完成很多段。给每个全文提交独立的
-        // 浏览器任务，让输入与绘制能够穿插；让出后仍须复验取消、generation 和宿主节点。
-        if (owner) await new Promise<void>(resolve => window.setTimeout(resolve, 0));
         if (state.controller.signal.aborted) return staleOutcome(detachedLayoutAttempt());
         if (import.meta.env.BROWSER !== 'userscript' && !await waitForCaller(
             personalCorrectionIsCurrent(result.personalCorrection, node), state.controller.signal,
@@ -351,6 +349,8 @@ async function renderTranslation(
                 (state.layoutDetachedDiscard === true || (!state.controller.signal.aborted && getTranslationState(node) === state));
             return staleOutcome(detached);
         }
+        // 缓存命中/批量响应会在同一帧完成多段；全文提交按帧合并到单次锚点事务中，减少 WebKit 同步重排。
+        const commit = (): TranslationTargetOutcome => {
         if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return staleOutcome(
             detachedLayoutAttempt());
         if ((requestSession.renderCommitGeneration ?? 0) !== requestCommitGeneration) return staleOutcome();
@@ -448,6 +448,8 @@ async function renderTranslation(
         if (import.meta.env.BROWSER !== 'userscript') registerPersonalCorrectionResult(node, state, result.personalCorrection);
         syncTranslationDisplayMode(node, state, resolveSiteTranslationDisplay(config, typeof location === 'undefined' ? '' : location.href), false, config.translationBeforeOriginal);
         return {status: "committed"};
+        };
+        return owner ? await runInFullPageCommitBatch(node, commit) : commit();
     } catch (error) {
         if (state.controller.signal.aborted || getTranslationState(node) !== state || (owner && !owner.active)) return staleOutcome(detachedLayoutAttempt());
         if ((requestSession.renderCommitGeneration ?? 0) !== requestCommitGeneration) return staleOutcome();

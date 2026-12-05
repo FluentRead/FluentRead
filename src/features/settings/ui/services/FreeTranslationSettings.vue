@@ -8,7 +8,7 @@
 <template>
   <div class="free-translation-settings" :class="{'is-advanced': advanced}" data-free-translation-settings>
     <template v-if="!advanced">
-      <p v-if="safariPermissions" class="mode-help" data-safari-free-pool role="status">{{ t('safari.freePool.policy') }} · {{ permissionSummary }}</p>
+      <p v-if="safariPermissionBannerVisible" class="mode-help" data-safari-free-pool role="status">{{ t('safari.freePool.policy') }} · {{ permissionSummary }}</p>
       <div class="mode-picker" role="radiogroup" :aria-label="translateLegacy('免费翻译选择模式')">
         <label class="mode-option" :class="{ 'is-selected': mode === 'balanced' }"><input type="radio" name="free-translation-mode" value="balanced" :checked="mode === 'balanced'" :aria-label="t('settings.services.freeWeights.mode')" :disabled="!active" :onChange="actions.setMode.bind(null, 'balanced')" /><span>{{ t('settings.services.freeWeights.mode') }}</span></label>
         <label class="mode-option" :class="{ 'is-selected': mode === 'sequential' }"><input type="radio" name="free-translation-mode" value="sequential" :checked="mode === 'sequential'" :aria-label="translateLegacy('优先顺序')" :disabled="!active" :onChange="actions.setMode.bind(null, 'sequential')" /><span>{{ translateLegacy('优先顺序') }}</span></label>
@@ -142,6 +142,11 @@ let stopPermissionEvents: (() => void) | undefined
 const providerGranted = (id: string) => permissionAccess.value?.grantedIds.some(value => value === id) === true
 const permissionSummary = computed(() => permissionLoading.value || grantingProvider.value ? t('safari.freePool.loading')
   : permissionError.value ? t(permissionError.value) : t('safari.freePool.availableCount', {count: order.value.filter(providerGranted).length, total: order.value.length}))
+// 全部已启用线路均已授权且无异常时隐藏 Safari 专属提示，保持与其他浏览器一致。
+const safariPermissionBannerVisible = computed(() => safariPermissions && (
+  Boolean(permissionError.value)
+  || (permissionAccess.value !== null && order.value.some(id => !providerGranted(id)))
+))
 function refreshPermissionAccess(clearError = true): void {
   const generation = ++permissionGeneration, current = capture()
   permissionReadController?.abort();permissionReadController = undefined

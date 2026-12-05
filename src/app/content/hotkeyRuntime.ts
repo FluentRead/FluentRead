@@ -32,6 +32,7 @@ export interface SelectionShortcutPorts {
     hasActiveSelectionTranslationCandidate(): boolean;
     matchesSelectionTranslatorShortcut(event: KeyboardEvent): boolean;
     shouldReserveSelectionShortcut(event: KeyboardEvent): boolean;
+    shouldAllowModifierPropagation?(event: KeyboardEvent): boolean;
 }
 export interface ContentHotkeyRuntime {readonly selectionShortcutPorts: SelectionShortcutPorts; installFloatingBallHotkey(signal: AbortSignal): () => void}
 
@@ -87,28 +88,27 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
     };
 
     const matchesSelectionTranslatorShortcut = (event: KeyboardEvent): boolean => (isSelectionTranslatorEnabled() && matchesConfiguredHotkey(event, getConfiguredSelectionHotkey(), config.customSelectionTranslatorHotkey));
+    const shouldAllowModifierPropagation = (event: KeyboardEvent): boolean => {
+        const mod = normalizeHotkeyEventKey(event);
+        if (mod !== 'ctrl' && mod !== 'alt' && mod !== 'shift') return false;
+        const parsed = parseHotkey(resolveConfiguredHotkey(config.floatingBallHotkey, config.customFloatingBallHotkey));
+        return parsed.isValid && parsed.modifiers.includes(mod);
+    };
 
     const toggleFullPageTranslation = options.toggleFullPage ?? (() => {
         // 快捷键必须读取全文会话真值，不能把悬浮球组件的局部状态当成另一份真源。
-        // 否则快捷键触发后，右键菜单和 Popup 仍可能认为页面未翻译并再次启动会话。
-        if (isFullPageTranslationActive()) restoreOriginalContent();
-        else autoTranslateEnglishPage();
+        if (isFullPageTranslationActive()) restoreOriginalContent(); else autoTranslateEnglishPage();
     });
 
     const installFloatingBallHotkey = (signal: AbortSignal): (() => void) => {
-        const hotkeysPressed = new Set<string>();
-        const hotkeyByCode = new Map<string, string>();
+        const hotkeysPressed = new Set<string>(), hotkeyByCode = new Map<string, string>();
         let pendingFullPageToggle: {key: string; code: string; shortcuts: readonly [string, string, string]} | undefined;
         const resetKeyboardGesture = () => { pendingFullPageToggle = undefined; hotkeysPressed.clear(); hotkeyByCode.clear(); };
-        const isDev = process.env.NODE_ENV === 'development';
-        const isMac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-
+        const isDev = process.env.NODE_ENV === 'development', isMac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
         const configuredParts = (): string[] => {
             const parsed = parseHotkey(resolveConfiguredHotkey(config.floatingBallHotkey, config.customFloatingBallHotkey));
-            if (!parsed.isValid) return [];
-            return [...parsed.modifiers.map((key) => key === 'ctrl' ? 'control' : key), parsed.key];
+            return parsed.isValid ? [...parsed.modifiers.map((key) => key === 'ctrl' ? 'control' : key), parsed.key] : [];
         };
-
         const shortcutIdentity = (configured: string | undefined, custom?: string): string => {
             const resolved = resolveConfiguredHotkey(configured, custom);
             return !resolved || resolved === 'none' ? '' : canonicalizeHotkey(resolved) || resolved;
@@ -119,80 +119,57 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
             shortcutIdentity(config.hotkey, config.customHotkey),
         ];
         const discardUnavailableGesture = (event: KeyboardEvent): boolean => {
-            if (!config.on || isSiteDisabled()
-                || event.metaKey || normalizeHotkeyEventKey(event) === 'meta') {
-                resetKeyboardGesture();
-                return true;
+            if (!config.on || isSiteDisabled() || event.metaKey || normalizeHotkeyEventKey(event) === 'meta') {
+                resetKeyboardGesture(); return true;
             }
             if (pendingFullPageToggle) {
                 const identities = configuredIdentities();
                 if (pendingFullPageToggle.shortcuts.some((shortcut, index) => shortcut !== identities[index])) {
-                    resetKeyboardGesture();
-                    return true;
+                    resetKeyboardGesture(); return true;
                 }
             }
             return false;
         };
-
-        if (isDev) {
-            console.log(`[FluentRead] 设置悬浮球快捷键: ${config.floatingBallHotkey}, 系统: ${isMac ? 'macOS' : '其他'}`);
-        }
+        if (isDev) console.log(`[FluentRead] 设置悬浮球快捷键: ${config.floatingBallHotkey}, 系统: ${isMac ? 'macOS' : '其他'}`);
 
         document.addEventListener('keydown', (event) => {
-            if (!event.isTrusted) return;
-            if (discardUnavailableGesture(event) || event.repeat) return;
-
+            if (!event.isTrusted || discardUnavailableGesture(event) || event.repeat) return;
             // 输入框内的字符按键（如 Shift+1）让行给输入；划词与全文快捷键冲突时，有有效选区的划词翻译拥有本次按键。
-            if (isTypingKeystroke(event, document) || shouldReserveSelectionShortcut(event)) {
-                resetKeyboardGesture();
-                return;
-            }
+            if (isTypingKeystroke(event, document) || shouldReserveSelectionShortcut(event)) { resetKeyboardGesture(); return; }
 
-            if (event.altKey) hotkeysPressed.add('alt');
-            if (event.ctrlKey) hotkeysPressed.add('control');
-            if (event.shiftKey) hotkeysPressed.add('shift');
+            if (event.altKey) hotkeysPressed.add('alt'); else hotkeysPressed.delete('alt');
+            if (event.ctrlKey) hotkeysPressed.add('control'); else hotkeysPressed.delete('control');
+            if (event.shiftKey) hotkeysPressed.add('shift'); else hotkeysPressed.delete('shift');
             addPressedHotkeyEventKey(event, hotkeysPressed, hotkeyByCode);
 
             const parts = configuredParts();
-            if (parts.length === 0
-                || !parts.every((key) => hotkeysPressed.has(key))
-                || parts.length !== hotkeysPressed.size) {
+            if (parts.length === 0 || !parts.every((key) => hotkeysPressed.has(key)) || parts.length !== hotkeysPressed.size) {
                 // 额外可信非重复按键作废整轮回退，不能让它自己的 keyup 消费主键手势。
-                pendingFullPageToggle = undefined;
-                return;
+                pendingFullPageToggle = undefined; return;
             }
-
-            event.preventDefault();
-            event.stopPropagation();
+            event.preventDefault(); event.stopPropagation();
             if (matchesSelectionTranslatorShortcut(event)) {
                 pendingFullPageToggle = matchesConfiguredHotkey(event, config.hotkey, config.customHotkey)
                     ? undefined
                     : {key: normalizeHotkeyEventKey(event), code: event.code || '', shortcuts: configuredIdentities()};
                 return;
             }
-
             toggleFullPageTranslation();
             if (isDev) {
-                const activeHotkey = config.floatingBallHotkey === 'custom'
-                    ? config.customFloatingBallHotkey
-                    : config.floatingBallHotkey;
+                const activeHotkey = config.floatingBallHotkey === 'custom' ? config.customFloatingBallHotkey : config.floatingBallHotkey;
                 console.log(`[FluentRead] 触发悬浮球翻译，快捷键: ${activeHotkey}`);
             }
         }, {signal, capture: true});
 
         document.addEventListener('keyup', (event) => {
-            if (!event.isTrusted) return;
-            if (discardUnavailableGesture(event)) return;
+            if (!event.isTrusted || discardUnavailableGesture(event)) return;
             const pending = pendingFullPageToggle;
             // 同一物理主键优先；无 code 时才退回 core 保存/归一化的逻辑键。
-            // Shift/Option 先释放会改变 key 和修饰标志，不能重新匹配原组合来消费 pending。
             const releasedKey = (event.code && hotkeyByCode.get(event.code)) || normalizeHotkeyEventKey(event);
             if (pending && (pending.code && event.code ? pending.code === event.code : pending.key === releasedKey)) {
                 pendingFullPageToggle = undefined;
                 if (!hasActiveSelectionTranslationCandidate()) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    toggleFullPageTranslation();
+                    event.preventDefault(); event.stopPropagation(); toggleFullPageTranslation();
                 }
             }
             deletePressedHotkeyEventKey(event, hotkeysPressed, hotkeyByCode);
@@ -202,12 +179,16 @@ export function createContentHotkeyRuntime(isSiteDisabled: () => boolean,
         }, {signal, capture: true});
 
         document.addEventListener('fluentread-route-change', resetKeyboardGesture, {signal});
+        document.addEventListener('visibilitychange', () => { if (document.hidden) resetKeyboardGesture(); }, {signal});
+        document.addEventListener('contextmenu', resetKeyboardGesture, {signal, capture: true});
         window.addEventListener('blur', resetKeyboardGesture, {signal});
+        window.addEventListener('pagehide', resetKeyboardGesture, {signal});
         signal.addEventListener('abort', resetKeyboardGesture, {once: true});
         return resetKeyboardGesture;
     };
 
     const selectionShortcutPorts: SelectionShortcutPorts = {getConfiguredSelectionHotkey, hasActiveSelectionTranslationCandidate,
-        getCustomSelectionHotkey: () => config.customSelectionTranslatorHotkey, matchesSelectionTranslatorShortcut, shouldReserveSelectionShortcut};
+        getCustomSelectionHotkey: () => config.customSelectionTranslatorHotkey, matchesSelectionTranslatorShortcut,
+        shouldReserveSelectionShortcut, shouldAllowModifierPropagation};
     return {selectionShortcutPorts, installFloatingBallHotkey};
 }

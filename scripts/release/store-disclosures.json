@@ -43,6 +43,12 @@
       "justification": "Adjusts forbidden request headers (such as stripping the extension Origin header on specific free translation APIs or user-defined header rules) strictly for extension-originated requests.",
       "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
     },
+    "activeTab": {
+      "targets": ["safari"],
+      "optional": false,
+      "justification": "Grants temporary access to the active webpage when the user explicitly clicks the FluentRead toolbar icon or invokes a Safari keyboard shortcut while site access is set to Ask.",
+      "privacySection": "docs/en/guide/privacy.md#what-gets-sent"
+    },
     "identity": {
       "targets": ["chrome"],
       "optional": false,

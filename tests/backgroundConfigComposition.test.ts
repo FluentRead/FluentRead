@@ -125,4 +125,29 @@ describe('background config message composition', () => {
         expect(warn).toHaveBeenCalledWith('[FluentRead] 网页配置通知登记失败');
         expect(await harness().send({type: 'configStorageRead', key: 'local:config'}, web)).toMatchObject({success: true});
     });
+    it.each(['safari', 'firefox', 'edge'] as const)('uses a static unsupported Google Drive handler on %s builds without instantiating Drive runtime', async browserName => {
+        vi.stubEnv('BROWSER', browserName);
+        vi.stubGlobal('browser', {runtime: {id: 'extension-id', getURL: (path: string) => `safari-web-extension://extension-id/${path.replace(/^\/+/u, '')}`}});
+        const optionsSender = {id: 'extension-id', url: 'safari-web-extension://extension-id/options.html'};
+        try {
+            const h = harness();
+            expect(ports.coordinators).toHaveLength(1);
+            expect(await h.send({type: 'googleDriveEncryptedSync', action: 'status'}, web)).toEqual({
+                success: false, error: 'Google Drive 同步仅允许从扩展设置页面操作。',
+            });
+            expect(await h.send({type: 'googleDriveEncryptedSync', action: 'status'}, optionsSender)).toEqual({
+                success: true,
+                data: {available: false, reason: 'Google Drive 同步仅支持桌面版 Google Chrome；请改用 WebDAV 或本地备份。', account: null, lastSyncedAt: null},
+            });
+            expect(await h.send({type: 'googleDriveEncryptedSync', action: 'passphraseStatus'}, optionsSender)).toEqual({
+                success: true,
+                data: {mode: 'app', hasStoredPassphrase: false, storageScope: 'none'},
+            });
+            expect(await h.send({type: 'googleDriveEncryptedSync', action: 'prepare'}, optionsSender)).toEqual({
+                success: false, error: 'Google Drive 同步仅支持桌面版 Google Chrome；请改用 WebDAV 或本地备份。',
+            });
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
 });

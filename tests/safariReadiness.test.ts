@@ -182,12 +182,12 @@ describe('Safari MV2 运行时发布就绪契约', () => {
         vi.doUnmock('@wxt-dev/storage');
     });
 
-    it('Safari 云备份界面默认选中可用的 WebDAV，并尊重已保存的本机选择', async () => {
+    it('Safari 云备份界面隐藏仅限 Chrome 的 Google Drive 并固定以 WebDAV 作为主方式，非 Safari 仍支持双向切换与记忆', async () => {
         const {dom, localStorageStub} = installDomGlobals();
         vi.stubEnv('BROWSER', 'safari');
         vi.stubEnv('MANIFEST_VERSION', '2');
 
-        const {createApp, defineComponent, h} = await import('vue');
+        const {createApp, defineComponent, h, nextTick} = await import('vue');
         vi.doMock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string) => key})}));
         vi.doMock('element-plus/es/components/alert/style/css', () => ({}));
         vi.doMock('element-plus/es/components/tooltip/style/css', () => ({}));
@@ -205,9 +205,8 @@ describe('Safari MV2 运行时发布就绪契约', () => {
             default: defineComponent({name: 'WebDavBackupStub', render: () => h('div', {'data-testid': 'stub-webdav'})}),
         }));
 
-        const {default: CloudConfigBackup} = await import('@/src/features/settings/ui/CloudConfigBackup.vue');
-        const {nextTick} = await import('vue');
-        const mountCloud = () => {
+        const mountCloud = async () => {
+            const {default: CloudConfigBackup} = await import('@/src/features/settings/ui/CloudConfigBackup.vue');
             const host = dom.document.createElement('div');
             dom.document.body.appendChild(host);
             const app = createApp(CloudConfigBackup);
@@ -216,21 +215,33 @@ describe('Safari MV2 运行时发布就绪契约', () => {
             return {host, unmount: () => app.unmount()};
         };
 
-        const first = mountCloud();
-        expect(first.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
-        expect(first.host.querySelector('[data-testid="stub-google-drive"]')).toBeNull();
-        const driveRadio = first.host.querySelector('[data-testid="cloud-method-google-drive"]') as HTMLInputElement;
-        driveRadio.checked = true;
-        driveRadio.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
-        await nextTick();
-        expect(first.host.querySelector('[data-testid="stub-google-drive"]')).not.toBeNull();
-        expect(localStorageStub.getItem('fluentread-cloud-backup-method')).toBe('google-drive');
-        first.unmount();
+        // Safari hides Google Drive and ignores any stale saved google-drive value.
+        localStorageStub.setItem('fluentread-cloud-backup-method', 'google-drive');
+        const safariMount = await mountCloud();
+        expect(safariMount.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        expect(safariMount.host.querySelector('[data-testid="stub-google-drive"]')).toBeNull();
+        expect(safariMount.host.querySelector('[data-testid="cloud-method-google-drive"]')).toBeNull();
+        safariMount.unmount();
 
-        // Explicitly saved google-drive choice is still honored on remount
-        const second = mountCloud();
-        expect(second.host.querySelector('[data-testid="stub-google-drive"]')).not.toBeNull();
-        second.unmount();
+        // Chrome keeps both options, defaults to Google Drive, and persists WebDAV switch.
+        vi.resetModules();
+        vi.stubEnv('BROWSER', 'chrome');
+        vi.stubEnv('MANIFEST_VERSION', '3');
+        localStorageStub.clear();
+        const chromeFirst = await mountCloud();
+        expect(chromeFirst.host.querySelector('[data-testid="stub-google-drive"]')).not.toBeNull();
+        const webdavRadio = chromeFirst.host.querySelector('[data-testid="cloud-method-webdav"]') as HTMLInputElement;
+        expect(webdavRadio).not.toBeNull();
+        webdavRadio.checked = true;
+        webdavRadio.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+        await nextTick();
+        expect(chromeFirst.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        expect(localStorageStub.getItem('fluentread-cloud-backup-method')).toBe('webdav');
+        chromeFirst.unmount();
+
+        const chromeSecond = await mountCloud();
+        expect(chromeSecond.host.querySelector('[data-testid="stub-webdav"]')).not.toBeNull();
+        chromeSecond.unmount();
 
         vi.doUnmock('@/src/ui/i18n');
         vi.doUnmock('element-plus/es/components/alert/style/css');

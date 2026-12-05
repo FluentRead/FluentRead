@@ -66,5 +66,6 @@ If an engine hits rate limits or long pages time out, tune concurrency, rate cap
     <a href="/en/config/translation-engines">Translation services →</a>
     <a href="/en/config/appearance">Appearance & reading assistance →</a>
     <a href="/en/config/backup-sync">Backup & sync →</a>
+    <a href="/en/config/github-gist-sync">GitHub Gist cloud sync →</a>
   </div>
 </div>

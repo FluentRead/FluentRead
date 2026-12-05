@@ -12,6 +12,7 @@ import {
 } from '@/src/features/document-translation/core/document';
 import {createDocumentPreviewHtml} from '@/src/features/document-translation/core/preview';
 import {readDelimitedCells} from '@/src/features/document-translation/core/delimited';
+import {splitWithEndings} from '@/src/features/document-translation/core/formats/shared';
 
 describe('document translation parser', () => {
     it('识别首批支持的文件格式并生成下载文件名', () => {
@@ -19,6 +20,9 @@ describe('document translation parser', () => {
         expect(getDocumentFormat('paper.PDF')).toBe('pdf');
         expect(getDocumentFormat('book.epub')).toBe('epub');
         expect(getDocumentFormat('brief.docx')).toBe('docx');
+        expect(getDocumentFormat('legacy.DOC')).toBe('doc');
+        expect(getDocumentFormat('deck.PPT')).toBe('ppt');
+        expect(getDocumentFormat('sheet.XLS')).toBe('xls');
         expect(getDocumentFormat('notes.markdown')).toBe('markdown');
         expect(getDocumentFormat('episode.ass')).toBe('ass');
         expect(getDocumentFormat('lyrics.lrc')).toBe('lrc');
@@ -33,6 +37,14 @@ describe('document translation parser', () => {
         expect(getDocumentMimeType('tsv')).toBe('text/tab-separated-values;charset=utf-8');
         expect(getDocumentMimeType('markdown')).toBe('text/plain;charset=utf-8');
         expect(() => parseDocument('paper.pdf', '%PDF-')).toThrow('需要按二进制文件解析');
+        expect(splitWithEndings('')).toEqual([]);
+        expect(splitWithEndings('a\r\nb\rc\nd')).toEqual([
+            {start: 0, end: 3, textEnd: 1, text: 'a'},
+            {start: 3, end: 5, textEnd: 4, text: 'b'},
+            {start: 5, end: 7, textEnd: 6, text: 'c'},
+            {start: 7, end: 8, textEnd: 8, text: 'd'},
+        ]);
+        expect(splitWithEndings('only-cr\r')).toEqual([{start: 0, end: 8, textEnd: 7, text: 'only-cr'}]);
     });
 
     it('preserves CSV field positions, quotes, embedded line breaks, protected values, and original row endings', () => {

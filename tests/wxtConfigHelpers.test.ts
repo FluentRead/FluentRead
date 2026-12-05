@@ -93,6 +93,10 @@ describe('wxt.config extracted helpers', () => {
         expect(manifestHelpers.createGoogleDriveManifest({browser: 'firefox'})).toEqual({});
         expect(manifestHelpers.resolveGoogleDriveWebClientId({WXT_GOOGLE_WEB_CLIENT_ID: '  custom-web-client  '})).toBe('custom-web-client');
         expect(manifestHelpers.resolveGoogleDriveWebClientId({})).toBe('');
+        expect(manifestHelpers.resolveOneDriveClientId({WXT_ONEDRIVE_CLIENT_ID: '  onedrive-client-id  '})).toBe('onedrive-client-id');
+        expect(manifestHelpers.resolveOneDriveClientId({})).toBe('');
+        expect(manifestHelpers.resolveDropboxAppKey({WXT_DROPBOX_APP_KEY: '  dropbox-app-key  '})).toBe('dropbox-app-key');
+        expect(manifestHelpers.resolveDropboxAppKey({})).toBe('');
 
         const firefox = manifestHelpers.createFirefoxManifest({browser: 'firefox'}) as {
             optional_permissions?: string[];

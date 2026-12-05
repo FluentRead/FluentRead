@@ -21,8 +21,8 @@ describe('Google Drive 本机认证加密', () => {
         await expect(decryptDriveConfig(JSON.stringify(tampered), password)).rejects.toThrow('已损坏');
     });
     it('拒绝短口令、空格、超长口令和非字符串，保留合法口令的空格', async () => {
-        for (const invalid of [null, 12, '', '12345678901', '            ', 'a'.repeat(1025)]) expect(() => validateDrivePassphrase(invalid)).toThrow('12');
-        validateDrivePassphrase('123456789012');
+        for (const invalid of [null, 12, '', '12345', '      ', 'a'.repeat(1025)]) expect(() => validateDrivePassphrase(invalid)).toThrow('6');
+        validateDrivePassphrase('123456');
         const content = await encryptDriveConfig({a: 1}, `  ${password}  `);
         await expect(decryptDriveConfig(content, password)).rejects.toThrow('口令不正确');
     });

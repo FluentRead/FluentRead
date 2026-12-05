@@ -54,6 +54,12 @@ export function userscriptMessages<T extends Record<string, string>>(messages: T
         && !key.startsWith('settings.cloud.e2ee.')
         && !key.startsWith('settings.cloud.learning.')
         && !key.startsWith('settings.cloud.autoSync.')
+        && !key.startsWith('settings.cloud.privacy')
+        && !key.startsWith('settings.cloudHub.')
+        && !key.startsWith('settings.onedrive.error.')
+        && !key.startsWith('settings.dropbox.error.')
+        && !key.startsWith('settings.browserSync.error.')
+        && !key.startsWith('settings.githubGist.error.')
         && !key.startsWith('edgeAi.')
         && !key.startsWith('readingMemory.')
         && !key.startsWith('privacy.log.')
@@ -90,6 +96,7 @@ const nativeOnlyLegacySources = new Set([
     '同步口令不正确，或云端配置已损坏；本机配置未被修改',
     '加密口令模式无效',
     '同步口令至少需要 12 个字符，最多 1024 个字符',
+    '同步口令至少需要 6 个字符，最多 1024 个字符',
     '本机学习数据已变化，请重新生成同步预览。',
     '本机学习数据写入和配置恢复失败，请重新打开设置检查；云端保留本次加密快照。',
     '合并后的单词本超出 5000 条上限，请清理后再同步',

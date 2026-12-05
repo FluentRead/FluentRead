@@ -6,7 +6,11 @@ import vue from '@vitejs/plugin-vue';
 import ts from 'typescript';
 import {defineConfig, normalizePath, type Plugin} from 'vite';
 import {transformWithEsbuild} from 'vite-userscript';
-import {createUserscriptMetadata} from './metadata';
+import {
+    createUserscriptMetadata,
+    DEFAULT_USERSCRIPT_DOWNLOAD_URL,
+    DEFAULT_USERSCRIPT_UPDATE_URL,
+} from './metadata';
 import {createUserscriptCharacterDataCompressionPlugin} from './characterDataPlugin';
 import {createUserscriptFrancDataCompressionPlugin} from './francDataPlugin';
 import {francRuntimeBuildPlugin} from '../scripts/testing/franc-runtime-build';
@@ -32,11 +36,32 @@ const iconDataUrl = `data:image/png;base64,${fs.readFileSync(resolve(root, 'publ
 // 语言文件的内容哈希来自合并后的消息目录，固定到首次包含这些文件的提交。
 const userscriptLanguageResourceCommit = 'ccc3a07ac6b15059b581a042b259c98352c11396';
 const iconMetaUrl = encodeUserscriptData(fs.readFileSync(resolve(root, 'public/icon/64.png')));
-// 统一独立版零远程 @require，元数据图标与运行时图标均保持离线内嵌。
+function resolveHttpsReleaseUrl(envValue: string | undefined, fallback: string, label: string): string {
+    const trimmed = envValue?.trim();
+    if (!trimmed) return fallback;
+    if (!/^https:\/\/[^\s]+$/u.test(trimmed)) {
+        throw new Error(`${label} must be a valid https:// URL: ${trimmed}`);
+    }
+    return trimmed;
+}
+
+const updateUrl = resolveHttpsReleaseUrl(
+    process.env.FLUENTREAD_USERSCRIPT_UPDATE_URL,
+    DEFAULT_USERSCRIPT_UPDATE_URL,
+    'FLUENTREAD_USERSCRIPT_UPDATE_URL',
+);
+const downloadUrl = resolveHttpsReleaseUrl(
+    process.env.FLUENTREAD_USERSCRIPT_DOWNLOAD_URL,
+    DEFAULT_USERSCRIPT_DOWNLOAD_URL,
+    'FLUENTREAD_USERSCRIPT_DOWNLOAD_URL',
+);
+// 统一独立版零远程 @require，元数据图标与运行时图标均保持离线内嵌，并附带固定自动更新元信息。
 const metadata = createUserscriptMetadata({
     version: packageJson.userscriptVersion,
     iconDataUrl,
     requires: [],
+    updateUrl,
+    downloadUrl,
 });
 
 // 界面词典只按 key 查询，稳定排序把相似 key 聚在一起，提高静态 JSON 压缩率；数组顺序保持原样。
@@ -572,11 +597,19 @@ function bundleUserscriptCss(): Plugin {
                         + 'so a host page carrying another Dexie version cannot abort the script (issue #524)',
                     );
                 }
+
+                if (typeof this?.emitFile === 'function') {
+                    this.emitFile({
+                        type: 'asset',
+                        fileName: 'fluent-read.meta.js',
+                        source: metadata,
+                    });
+                }
             },
         },
         writeBundle(_options, bundle) {
             const files = Object.values(bundle).map((item) => item.fileName).sort();
-            const expected = ['fluent-read.user.js'];
+            const expected = ['fluent-read.meta.js', 'fluent-read.user.js'];
             if (JSON.stringify(files) !== JSON.stringify(expected)) {
                 throw new Error(`Userscript build emitted unexpected files: ${files.join(', ')}`);
             }
@@ -620,8 +653,7 @@ export const userscriptAliases = [
     {find: /^\.\/DictionaryCardTools\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/EdgeAiResourceHub\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/CloudConfigBackup\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
-    {find: /^\.\/GoogleDriveSync\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
-    {find: /^\.\/WebDavBackup\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
+    {find: /^\.\/(?:GoogleDriveSync|WebDavBackup|OneDriveSync|DropboxSync|GitHubGistSync|BrowserSyncBackup)\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/components\/PopupLayoutPreview\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/PopupLayoutEditor\.vue$/u, replacement: resolve(root, 'userscript/dictionaryUi.ts')},
     {find: /^\.\/ecdictAsset$/u, replacement: resolve(root, 'userscript/ecdictAsset.ts')},

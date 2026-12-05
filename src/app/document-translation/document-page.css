@@ -190,6 +190,8 @@ input:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--brand-stro
 }
 .landing-confirm-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .landing-confirm-field > span { font-size: var(--fr-text-xs, 11px); font-weight: 600; color: var(--muted); }
+.landing-confirm-notices { display: flex; flex-direction: column; gap: 6px; }
+.landing-confirm-notices > .notice { margin: 0; font-size: var(--fr-text-sm, 12px); line-height: 1.5; }
 .landing-confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 2px; }
 .landing-confirm-link {
   border: 0; padding: 6px 8px; background: transparent; color: var(--muted);

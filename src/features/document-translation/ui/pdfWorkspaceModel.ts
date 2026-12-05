@@ -272,8 +272,8 @@ export const DOCUMENT_READER_REGISTRY: Readonly<Record<DocumentReaderKind, Docum
 export function resolveDocumentReaderDescriptor(document: ParsedDocument | null | undefined): DocumentReaderDescriptor {
     if (!document) return DOCUMENT_READER_REGISTRY.generic;
     if (document.binary?.kind === 'pdf') return DOCUMENT_READER_REGISTRY.pdf;
-    if (document.binary?.kind === 'docx') return DOCUMENT_READER_REGISTRY.docx;
-    if (document.binary?.kind === 'xlsx') return DOCUMENT_READER_REGISTRY.xlsx;
+    if (document.binary?.kind === 'docx' || document.binary?.kind === 'doc') return DOCUMENT_READER_REGISTRY.docx;
+    if (document.binary?.kind === 'xlsx' || document.binary?.kind === 'xls') return DOCUMENT_READER_REGISTRY.xlsx;
     if (document.delimitedColumns) return DOCUMENT_READER_REGISTRY.delimited;
     if (isRichDocumentFormat(document.format as DocumentFormat)) return DOCUMENT_READER_REGISTRY.rich;
     if (isSubtitleDocumentFormat(document.format as DocumentFormat)) return DOCUMENT_READER_REGISTRY.subtitle;

@@ -21,6 +21,7 @@ const PROTECTED_HTML_TAGS = new Set(['head', 'script', 'style', 'pre', 'code', '
 /** 不打断句子的行内标签：它们两侧的文字属于同一句话，应当作为一个片段整体翻译。 */
 const INLINE_HTML_TAGS = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'cite', 'del', 'dfn', 'em', 'font', 'i', 'ins', 'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'u', 'var']);
 const HTML_PLACEHOLDER = /<\s*(\/?)\s*g\s*(\d+)\s*>/giu;
+const HTML_CODE_CLOSE_PATTERN = /<\s*\/\s*code\s*>/giu;
 
 const HTML_ENTITY_FALLBACKS: Record<string, string> = {
     amp: '&',
@@ -140,13 +141,18 @@ export function parseHtmlDocument(content: string): Pick<ParsedDocument, 'parts'
         const opening = closing ? undefined : tag.match(/^<\s*([a-z0-9-]+)/iu)?.[1]?.toLowerCase();
         const name = closing ?? opening;
         // 行内标签留在当前这句话里；其余标签（块级、换行、图片、注释）结束这句话。
-        // 句子里的行内代码（不在 pre 里的 code）整个留在这句话里，文字不翻译。
-        const codeEnd = !protectedTag && opening === 'code' && !/\/\s*>$/u.test(tag) ? /<\s*\/\s*code\s*>/iu.exec(content.slice(match.index + tag.length)) : null;
+        // 句子里的行内代码（不在 pre 里的 code）整个留在这句话里，文字不翻译；用 lastIndex 原位查找避免 O(N×K) 切片。
+        let codeEnd: RegExpExecArray | null = null;
+        if (!protectedTag && opening === 'code' && !/\/\s*>$/u.test(tag)) {
+            HTML_CODE_CLOSE_PATTERN.lastIndex = match.index + tag.length;
+            codeEnd = HTML_CODE_CLOSE_PATTERN.exec(content);
+        }
         if (codeEnd) {
-            const inner = content.slice(match.index + tag.length, match.index + tag.length + codeEnd.index);
+            const innerStart = match.index + tag.length;
+            const inner = content.slice(innerStart, codeEnd.index);
             const whole = tag + inner + codeEnd[0];
             run.push({atom: whole, text: inner.replace(/<[^>]*>/gu, '')});
-            cursor = match.index + whole.length;
+            cursor = codeEnd.index + codeEnd[0].length;
             match = findNextHtmlToken(content, cursor);
             continue;
         }

@@ -1,15 +1,15 @@
 <!--
  @file src/app/document-translation/DocumentSegmentEditor.vue
  文件职责：提供覆盖整份文档的译文校订视图，使长文档、章节、字幕与结构化文件都可以查找和修改任意片段。
- 主要内容：相同译文默认折叠为带统一按钮样式的校订入口，用户主动编辑后保留人工校订能力；支持通过 active 属性在隐藏时跳过搜索与统计重算，并预计算静态原文与位置索引加速筛选；提供清空搜索、已译进度胶囊、按 focusSegmentId 跳页聚焦（含去重、过期保护与 focus-handled 通知）以及回到阅读器定位事件；修复 LRC 仅有开始时间戳时的位置展示，超大文档下收敛页码下拉选项数量；每页 40 段限制 DOM 数量，旧校订以收起的只读区保留，展开后每次展示 40 条供复制；原文、译文、旧校订和搜索词各自自动确定文字方向，不改变列顺序；切换文档时清除旧校订焦点与展开状态，页码与筛选联动，通过事件向页面提交人工校订。
+ 主要内容：相同译文默认折叠为带统一按钮样式的校订入口，用户主动编辑后保留人工校订能力；支持通过 active 属性在隐藏时跳过搜索与统计重算，搜索输入 150ms 防抖并按需惰性构建原文/位置索引与小写译文缓存，避免超大文档挂载和流式翻译时 O(N) 扫描；提供清空搜索、已译进度胶囊、按 focusSegmentId 跳页聚焦（含去重、过期保护与 focus-handled 通知）以及回到阅读器定位事件；修复 LRC 仅有开始时间戳时的位置展示，超大文档下收敛页码下拉选项数量；每页 40 段限制 DOM 数量，旧校订以收起的只读区保留，展开后每次展示 40 条供复制；原文、译文、旧校订和搜索词各自自动确定文字方向，不改变列顺序；切换文档时清除旧校订焦点与展开状态，页码与筛选联动，通过事件向页面提交人工校订。
  模块边界：只消费文档模型与译文，不调用翻译服务、不保存配置、不直接修改父级数据；任务所有权和导出由 DocumentApp 管理。
 -->
 <template>
   <section class="segment-editor" aria-label="全量译文校订">
     <div class="editor-toolbar">
       <div class="editor-search">
-        <label class="editor-search-label"><span class="visually-hidden">搜索原文、译文或位置</span><input v-model="query" dir="auto" type="search" placeholder="搜索原文、译文或位置" /></label>
-        <button v-if="query" type="button" class="editor-search-clear" :aria-label="t('document.pdfReading.clearSearch')" :title="t('document.pdfReading.clearSearch')" @click="query = ''">×</button>
+        <label class="editor-search-label"><span class="visually-hidden">搜索原文、译文或位置</span><input v-model="queryModel" dir="auto" type="search" placeholder="搜索原文、译文或位置" /></label>
+        <button v-if="queryInput" type="button" class="editor-search-clear" :aria-label="t('document.pdfReading.clearSearch')" :title="t('document.pdfReading.clearSearch')" @click="clearQuery">×</button>
       </div>
       <label class="editor-filter"><input v-model="onlyPending" type="checkbox" />只看未翻译</label>
       <span class="editor-progress-pill">{{ t('document.pdfReading.editorSummary', {completed: completedCount, total: scopedSegments.length}) }}</span>
@@ -57,7 +57,7 @@ import {ElOption} from 'element-plus';
 import 'element-plus/es/components/select/style/css';
 import {useUiI18n} from "@/src/ui/i18n";
 const {t, translateLegacy} = useUiI18n();
-import {computed, nextTick, ref, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
 import {canPromoteToGlossary} from '@/src/services/reading-memory/public';
 import {documentSegmentMarkupSources, formatDocumentReaderText, hasDocumentPlaceholder, type DocumentSegment, type DocumentRetainedRevision, type ParsedDocument} from '@/src/features/document-translation/public';
 import {getDocumentGeneratedPositionLabels} from '@/src/features/document-translation/ui/presentation';
@@ -72,16 +72,70 @@ const editableSourceIds = computed(() => new Set(props.document.binary?.kind ===
 const markupSources = computed(() => documentSegmentMarkupSources(props.document));
 const generatedPositionLabels = computed(() => getDocumentGeneratedPositionLabels(props.document, page => t('document.pageNumber', {page}), translateLegacy));
 const sourceText = (segment: DocumentSegment) => formatDocumentReaderText(props.document.format, markupSources.value.get(segment.id) ?? segment.source, segment.docxInline);
-const staticHaystacks = computed(() => {
-  const map = new Map<number, string>();
-  for (const segment of props.document.segments) {
-    map.set(
-      segment.id,
-      [segment.source, segment.pathLabel, segment.contextLabel, segment.timeStart, String(segment.id + 1)].join('\n').toLocaleLowerCase(),
-    );
+const SEARCH_DEBOUNCE_THRESHOLD = 200;
+const SEARCH_DEBOUNCE_MS = 150;
+const queryInput = ref('');
+const query = ref('');
+let queryDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+function setQueryImmediate(value: string): void {
+  clearTimeout(queryDebounceTimer);
+  queryDebounceTimer = undefined;
+  queryInput.value = value;
+  query.value = value;
+}
+function onQueryInput(value: string): void {
+  queryInput.value = value;
+  clearTimeout(queryDebounceTimer);
+  if (!value.trim() || props.document.segments.length <= SEARCH_DEBOUNCE_THRESHOLD) {
+    queryDebounceTimer = undefined;
+    query.value = value;
+    return;
   }
-  return map;
+  queryDebounceTimer = setTimeout(() => {
+    queryDebounceTimer = undefined;
+    query.value = queryInput.value;
+  }, SEARCH_DEBOUNCE_MS);
+}
+function clearQuery(): void {
+  setQueryImmediate('');
+}
+const queryModel = computed({
+  get: () => queryInput.value,
+  set: (value: string) => onQueryInput(value),
 });
+watch(query, value => {
+  if (queryInput.value !== value) queryInput.value = value;
+});
+onBeforeUnmount(() => {
+  clearTimeout(queryDebounceTimer);
+  queryDebounceTimer = undefined;
+});
+
+const staticHaystackCache = new WeakMap<readonly DocumentSegment[], Map<number, string>>();
+function getStaticHaystacks(): Map<number, string> {
+  const segments = props.document.segments;
+  let cached = staticHaystackCache.get(segments);
+  if (!cached) {
+    cached = new Map<number, string>();
+    for (const segment of segments) {
+      cached.set(
+        segment.id,
+        [segment.source, segment.pathLabel, segment.contextLabel, segment.timeStart, String(segment.id + 1)].join('\n').toLocaleLowerCase(),
+      );
+    }
+    staticHaystackCache.set(segments, cached);
+  }
+  return cached;
+}
+const translationLowerCache = new Map<number, {raw: string; lower: string}>();
+function cachedTranslationLower(segmentId: number, raw: string): string {
+  if (!raw) return '';
+  const cached = translationLowerCache.get(segmentId);
+  if (cached && cached.raw === raw) return cached.lower;
+  const lower = raw.toLocaleLowerCase();
+  translationLowerCache.set(segmentId, {raw, lower});
+  return lower;
+}
 function segmentPositionLabel(segment: DocumentSegment): string {
   const generated = generatedPositionLabels.value.get(segment.id);
   if (generated) return generated;
@@ -90,7 +144,6 @@ function segmentPositionLabel(segment: DocumentSegment): string {
   if (segment.timeStart) return segment.timeEnd ? `${segment.timeStart} → ${segment.timeEnd}` : segment.timeStart;
   return translateLegacy('正文');
 }
-const query = ref('');
 const onlyPending = ref(false);
 const page = ref(1);
 const editingId = ref<number | null>(null);
@@ -115,12 +168,12 @@ const filteredSegments = computed(() => {
   if (!isActive.value) return [];
   const search = query.value.trim().toLocaleLowerCase();
   if (!search && !onlyPending.value) return scopedSegments.value;
-  const haystacks = staticHaystacks.value;
+  const haystacks = search ? getStaticHaystacks() : null;
   return scopedSegments.value.filter((segment) => {
     if (segment.id === editingId.value) return true;
     const translation = props.translations[segment.id] || '';
     if (onlyPending.value && translation.trim()) return false;
-    return !search || haystacks.get(segment.id)!.includes(search) || translation.toLocaleLowerCase().includes(search);
+    return !search || haystacks!.get(segment.id)!.includes(search) || cachedTranslationLower(segment.id, translation).includes(search);
   });
 });
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredSegments.value.length / 40)));
@@ -138,8 +191,9 @@ let focusRun = 0;
 const staleFocus = (run: number) => run !== focusRun || !isActive.value;
 async function focusSegment(targetId: number): Promise<void> {
   const run = ++focusRun;
+  if (queryDebounceTimer !== undefined) setQueryImmediate(queryInput.value);
   if (!filteredSegments.value.some(segment => segment.id === targetId)) {
-    query.value = '';
+    setQueryImmediate('');
     onlyPending.value = false;
   }
   await nextTick();
@@ -154,7 +208,7 @@ async function focusSegment(targetId: number): Promise<void> {
   if (field && typeof field.focus === 'function') field.focus();
 }
 watch([query, onlyPending, () => props.document, () => props.scopeIds], () => { page.value = 1; editingSameId.value = null; });
-watch(() => props.document, () => { editingId.value = null; retainedOpen.value = false; retainedLimit.value = 40; lastHandledFocusId = null; });
+watch(() => props.document, () => { editingId.value = null; retainedOpen.value = false; retainedLimit.value = 40; lastHandledFocusId = null; translationLowerCache.clear(); });
 watch([pageCount, isActive], ([count, active]) => { if (active) page.value = Math.min(page.value, count); });
 watch([() => props.focusSegmentId, isActive], async ([targetId, active]) => {
   if (targetId == null) {

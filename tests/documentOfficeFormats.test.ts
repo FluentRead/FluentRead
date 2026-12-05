@@ -5,6 +5,8 @@ import {describe, expect, it} from 'vitest';
 import {
     DOCUMENT_MAX_BYTES,
     PPTX_MAX_BYTES,
+    PRESENTATION_MAX_BYTES,
+    RICH_DOCUMENT_MAX_BYTES,
     getDocumentAcceptAttribute,
     getDocumentFormat,
     getDocumentFormatLabel,
@@ -211,13 +213,23 @@ describe('PowerPoint (.pptx) and Excel (.xlsx) document translation', () => {
         expect(getDocumentMimeType('pptx')).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation');
         expect(getDocumentMimeType('xlsx')).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         expect(getDocumentMaxBytes('deck.pptx')).toBe(PPTX_MAX_BYTES);
-        expect(getDocumentMaxBytes('report.xlsx')).toBe(DOCUMENT_MAX_BYTES);
+        expect(getDocumentMaxBytes('deck.ppt')).toBe(PRESENTATION_MAX_BYTES);
+        expect(getDocumentMaxBytes('report.xlsx')).toBe(RICH_DOCUMENT_MAX_BYTES);
+        expect(getDocumentMaxBytes('report.xls')).toBe(RICH_DOCUMENT_MAX_BYTES);
+        expect(getDocumentMaxBytes('draft.doc')).toBe(RICH_DOCUMENT_MAX_BYTES);
+        expect(getDocumentMaxBytes('notes.txt')).toBe(DOCUMENT_MAX_BYTES);
         expect(getDocumentAcceptAttribute()).toContain('.pptx');
+        expect(getDocumentAcceptAttribute()).toContain('.ppt');
         expect(getDocumentAcceptAttribute()).toContain('.xlsx');
+        expect(getDocumentAcceptAttribute()).toContain('.xls');
+        expect(getDocumentAcceptAttribute()).toContain('.doc');
         expect(isBinaryDocumentFormat('pptx')).toBe(true);
         expect(isBinaryDocumentFormat('xlsx')).toBe(true);
         expect(() => parseDocument('deck.pptx', '')).toThrow('需要按二进制文件解析');
+        expect(() => parseDocument('deck.ppt', '')).toThrow('需要按二进制文件解析');
         expect(() => parseDocument('report.xlsx', '')).toThrow('需要按二进制文件解析');
+        expect(() => parseDocument('report.xls', '')).toThrow('需要按二进制文件解析');
+        expect(() => parseDocument('draft.doc', '')).toThrow('需要按二进制文件解析');
     });
 
     it('parses slides numerically with speaker notes, preserves formatting/fields, and round-trips bilingual & translated PPTX', async () => {

@@ -16,7 +16,12 @@ import {hasAnyLearningSyncScope, LearningSyncError, normalizeLearningSyncScope} 
 import {PersonalCorrectionError} from '@/src/core/personal-corrections/public';
 import {MaterialError} from '@/src/features/vocabulary/materialModel';
 import {VocabularyBookError} from '@/src/features/vocabulary/repository';
-import {DriveEncryptionError, type DriveEncryptionKeyMode} from '@/src/platform/google-drive/encryption';
+import {
+    DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH,
+    DRIVE_PASSPHRASE_MAX_LENGTH,
+    DriveEncryptionError,
+    type DriveEncryptionKeyMode,
+} from '@/src/platform/google-drive/encryption';
 import {GOOGLE_DRIVE_APPLICATION_PASSPHRASE} from '@/src/platform/google-drive/constants';
 
 export const WEBDAV_BACKUP_MESSAGE_TYPE = 'webDavConfigBackup';
@@ -47,7 +52,7 @@ function parseKeyMode(value: unknown): DriveEncryptionKeyMode | undefined {
 }
 function parseOptionalPassphrase(value: unknown): string | undefined {
     if (value === undefined) return undefined;
-    if (typeof value !== 'string') throw new DriveEncryptionError('同步口令至少需要 12 个字符，最多 1024 个字符', 'invalid-passphrase');
+    if (typeof value !== 'string') throw new DriveEncryptionError(`同步口令至少需要 ${DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH} 个字符，最多 ${DRIVE_PASSPHRASE_MAX_LENGTH} 个字符`, 'invalid-passphrase');
     return value;
 }
 export function createWebDavBackupHandler(

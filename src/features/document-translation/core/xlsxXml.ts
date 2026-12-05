@@ -6,6 +6,9 @@
  */
 import {SaxesParser} from 'saxes';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
+import {isTranslatableXlsxText} from './officeTextFilter';
+
+export {isTranslatableXlsxText};
 
 export interface XlsxSheetDescriptor {
     name: string;
@@ -38,13 +41,6 @@ function xmlEscape(value: string): string {
         .replace(/>/gu, '&gt;')
         .replace(/"/gu, '&quot;')
         .replace(/'/gu, '&apos;');
-}
-
-/** Excel 中不含 `<f>` 的字符串单元格不会被当作公式求值，因此保留 `-`、`+`、`@` 开头的普通文本，只跳过非文字与纯链接/邮箱。 */
-export function isTranslatableXlsxText(value: string): boolean {
-    return /\p{L}/u.test(value)
-        && !/^(?:true|false|null|NaN|[\d.]+e[+-]?\d+|\d{4}-\d{2}-\d{2}[Tt]\d.*|[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/iu.test(value)
-        && !/^(?:[a-z][\w+.-]*:\/\/|mailto:|www\.)\S+$|^[^@\s]+@[^@\s]+\.[^@\s]+$/iu.test(value);
 }
 
 export function resolveXlsxTargetPath(baseFile: string, target: string): string {

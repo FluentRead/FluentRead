@@ -49,6 +49,7 @@ import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
+import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
@@ -67,6 +68,7 @@ export const enUSMessages = {
     ...popupSponsorMessages['en-US'],
     ...freePublicProvidersMessages['en-US'],
     ...safariPermissionsMessages['en-US'],
+    ...cloudSyncHubMessages['en-US'],
     ...interfaceSkinRandomMessages['en-US'],
     ...userscriptMessages['en-US'],
     "settings.backup.includeContext": "Include vocabulary context",
@@ -409,7 +411,6 @@ export const enUSMessages = {
     "writing.experience.suggestionThanks": "Thank and follow up",
     "writing.experience.suggestionProgress": "Share an update",
     "writing.experience.suggestionDecline": "Politely decline",
-
     "glossary.serviceReady": "Your web translation service supports glossaries within their language and website scope.",
     "glossary.serviceUnavailable": "Your current web translation service or model does not support glossaries. You can still edit them.",
     "glossary.configureService": "Choose a translation service",
@@ -522,7 +523,6 @@ export const enUSMessages = {
     "settings.services.freeWeights.aria": "{service} current weight {weight}",
     "settings.services.freeWeights.unavailable": "Services are temporarily busy. Please try again shortly.",
     "settings.services.freeWeights.sequential": "Priority order mode tries services in list order and does not use weights.",
-
     "inputTranslation.systemRoleLabel": "Role",
     "inputTranslation.userRoleLabel": "Task",
     "inputTranslation.editDefaultPrompt": "Start editing the default prompt",
@@ -532,7 +532,6 @@ export const enUSMessages = {
     "inputTranslation.historyModel": "Input translation model",
     "inputTranslation.historyPrompt": "Input translation prompt",
     "inputTranslation.historySystemPrompt": "Input translation system prompt",
-
     "inputTranslation.systemPromptDescription": "Define the translation role, tone, and output rules.",
     "inputTranslation.userPromptDescription": "Describe the translation task and refer to the source text or target language.",
     "inputTranslation.promptLimit": "Up to {count} characters",

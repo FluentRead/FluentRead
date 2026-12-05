@@ -2,7 +2,7 @@
  * @file src/features/document-translation/ui/readers/jsonReader.ts
  *
  * 文件职责：为 JSON 结构化翻译文档提供占位符分词、顶层命名空间目录、按父路径分组分页表格及迭代式可折叠语法树节点构造器。
- * 主要内容：导出 tokenizeJsonInterpolation、buildJsonOutline、buildJsonGroupedRows 与 buildJsonTreeNodes，支持按需节点上限裁剪避免超大 JSON 树卡顿。
+ * 主要内容：基于 WeakMap 缓存 jsonEntries 的片段路径与字符串路径反查索引，导出 tokenizeJsonInterpolation、buildJsonOutline、buildJsonGroupedRows 与 buildJsonTreeNodes，避免大 JSON 翻译期间每批重建全量路径映射。
  * 模块边界：无副作用的纯数据模型层，仅读取 ParsedDocument 与译文数组，不触碰浏览器 DOM 或修改原始 JSON 数据。
  */
 
@@ -159,6 +159,33 @@ export function buildJsonOutline(
     return entries;
 }
 
+const jsonEntryPathCache = new WeakMap<readonly NonNullable<ParsedDocument['jsonEntries']>[number][], Map<number, readonly (string | number)[]>>();
+const jsonSegmentByPathCache = new WeakMap<readonly NonNullable<ParsedDocument['jsonEntries']>[number][], Map<string, number>>();
+
+function getJsonEntryPathBySegment(document: ParsedDocument): Map<number, readonly (string | number)[]> {
+    const entries = document.jsonEntries;
+    if (!entries?.length) return new Map();
+    let cached = jsonEntryPathCache.get(entries);
+    if (!cached) {
+        cached = new Map();
+        for (const entry of entries) cached.set(entry.segmentIndex, entry.path);
+        jsonEntryPathCache.set(entries, cached);
+    }
+    return cached;
+}
+
+function getJsonSegmentByPath(document: ParsedDocument): Map<string, number> {
+    const entries = document.jsonEntries;
+    if (!entries?.length) return new Map();
+    let cached = jsonSegmentByPathCache.get(entries);
+    if (!cached) {
+        cached = new Map();
+        for (const entry of entries) cached.set(formatJsonPath(entry.path), entry.segmentIndex);
+        jsonSegmentByPathCache.set(entries, cached);
+    }
+    return cached;
+}
+
 export function buildJsonGroupedRows(
     document: ParsedDocument,
     translations: readonly string[],
@@ -171,11 +198,7 @@ export function buildJsonGroupedRows(
     const clampedPage = Math.min(totalPages, clampPositiveInt(page, 1));
     const start = (clampedPage - 1) * safeSize;
     const slice = document.segments.slice(start, start + safeSize);
-
-    const entryPathBySegment = new Map<number, readonly (string | number)[]>();
-    for (const entry of document.jsonEntries ?? []) {
-        entryPathBySegment.set(entry.segmentIndex, entry.path);
-    }
+    const entryPathBySegment = getJsonEntryPathBySegment(document);
 
     const groups: JsonRowGroup[] = [];
     for (const segment of slice) {
@@ -238,10 +261,7 @@ export function buildJsonTreeNodes(
     const limit = options?.maxNodes !== undefined
         ? clampPositiveInt(options.maxNodes, Number.MAX_SAFE_INTEGER)
         : Number.MAX_SAFE_INTEGER;
-    const segmentByPath = new Map<string, number>();
-    for (const entry of document.jsonEntries ?? []) {
-        segmentByPath.set(formatJsonPath(entry.path), entry.segmentIndex);
-    }
+    const segmentByPath = getJsonSegmentByPath(document);
 
     const nodes: JsonTreeNode[] = [];
     const stack: Array<{value: unknown; key: string; path: Array<string | number>; depth: number}> = [

@@ -18,8 +18,8 @@ import {
 import {
     assertArchiveSafety,
     awaitDocumentRead,
+    createTimeSlicer,
     readArchiveText,
-    yieldDocumentTask,
     type CreateDocumentDownloadOptions,
 } from './binaryShared';
 
@@ -33,7 +33,7 @@ export async function parsePptx(fileName: string, bytes: Uint8Array, signal?: Ab
         throw new Error(`PPTX 解析失败：${String(error)}`);
     }
     signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'PPTX');
+    assertArchiveSafety(zip, 'PPTX', bytes.byteLength);
 
     const availablePaths = Object.entries(zip.files).filter(([, entry]) => !entry.dir).map(([path]) => path);
     const hasSlide = availablePaths.some(path => /^ppt\/slides\/slide\d+\.xml$/iu.test(path));
@@ -91,6 +91,7 @@ export async function parsePptx(fileName: string, bytes: Uint8Array, signal?: Ab
 
     const segments: DocumentSegment[] = [];
     const parts: PptxDocumentPart[] = [];
+    const yieldIfNeeded = createTimeSlicer();
     for (const entry of orderedParts) {
         signal?.throwIfAborted();
         const source = await readArchiveText(zip.file(entry.path)!, signal);
@@ -110,6 +111,7 @@ export async function parsePptx(fileName: string, bytes: Uint8Array, signal?: Ab
             paragraphSegments.push({paragraphIndex: paragraph.paragraphIndex, segmentIndex});
         });
         parts.push({path: entry.path, source, kind: entry.kind, slideNumber: entry.slideNumber, paragraphSegments});
+        await yieldIfNeeded();
     }
 
     if (segments.length === 0) throw new Error('PPTX 中没有找到可翻译的幻灯片文字');
@@ -133,7 +135,7 @@ export async function parseXlsx(fileName: string, bytes: Uint8Array, signal?: Ab
         throw new Error(`XLSX 解析失败：${String(error)}`);
     }
     signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'XLSX');
+    assertArchiveSafety(zip, 'XLSX', bytes.byteLength);
 
     const availablePaths = Object.entries(zip.files).filter(([, entry]) => !entry.dir).map(([path]) => path);
     const hasWorksheet = availablePaths.some(path => /^xl\/worksheets\/sheet\d+\.xml$/iu.test(path));
@@ -154,6 +156,7 @@ export async function parseXlsx(fileName: string, bytes: Uint8Array, signal?: Ab
 
     const segments: DocumentSegment[] = [];
     const sheets: XlsxDocumentSheet[] = [];
+    const yieldIfNeeded = createTimeSlicer();
     for (const descriptor of descriptors) {
         signal?.throwIfAborted();
         const source = await readArchiveText(zip.file(descriptor.path)!, signal);
@@ -177,6 +180,7 @@ export async function parseXlsx(fileName: string, bytes: Uint8Array, signal?: Ab
             });
         }
         sheets.push({name: descriptor.name, path: descriptor.path, source, cellSegments});
+        await yieldIfNeeded();
     }
 
     if (segments.length === 0) throw new Error('XLSX 中没有找到可翻译的单元格文字');
@@ -206,11 +210,12 @@ export async function renderPptx(
     options.signal?.throwIfAborted();
     const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
     options.signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'PPTX');
+    assertArchiveSafety(zip, 'PPTX', document.binary.bytes.byteLength);
     const {renderPptxPartXml} = await import('../core/pptxXml');
     preserveStoredDocumentEntries(zip, document.binary.bytes, new Set(document.binary.parts.map(part => part.path)));
+    const yieldIfNeeded = createTimeSlicer();
     for (const part of document.binary.parts) {
-        await yieldDocumentTask();
+        await yieldIfNeeded();
         options.signal?.throwIfAborted();
         const updated = renderPptxPartXml(part.source, part.paragraphSegments, document.segments, translations, mode);
         zip.file(part.path, updated, {createFolders: false});
@@ -233,7 +238,7 @@ export async function renderXlsx(
     options.signal?.throwIfAborted();
     const zip = await awaitDocumentRead(JSZip.loadAsync(document.binary.bytes), options.signal);
     options.signal?.throwIfAborted();
-    assertArchiveSafety(zip, 'XLSX');
+    assertArchiveSafety(zip, 'XLSX', document.binary.bytes.byteLength);
     const {appendXlsxSharedStringsXml, parseXlsxSharedStrings, renderXlsxWorksheetXml} = await import('../core/xlsxXml');
     const sharedStringsSource = document.binary.sharedStringsSource;
     const sharedStrings = sharedStringsSource ? parseXlsxSharedStrings(sharedStringsSource) : [];
@@ -249,8 +254,9 @@ export async function renderXlsx(
     };
 
     const changedPaths = new Set<string>();
+    const yieldIfNeeded = createTimeSlicer();
     for (const sheet of document.binary.sheets) {
-        await yieldDocumentTask();
+        await yieldIfNeeded();
         options.signal?.throwIfAborted();
         const updated = renderXlsxWorksheetXml(
             sheet.source,

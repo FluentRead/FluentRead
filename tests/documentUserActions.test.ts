@@ -936,7 +936,9 @@ describe('document user actions: real editor events and parent consumers', () =>
 
         // Focus an identical-translation segment while a filter hides it (covers filter reset + reveal + focus without DOM focus fn).
         await fire(search(), 'input', {value: 'Item 0'});
-        expect(walk(editor()).filter(node => node.props['data-segment-id'] !== undefined)).toHaveLength(1);
+        await vi.waitFor(() => {
+            expect(walk(editor()).filter(node => node.props['data-segment-id'] !== undefined)).toHaveLength(1);
+        });
         focusSegmentId.value = 45;
         await flush();
         expect(search().value).toBe('');

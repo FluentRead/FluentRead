@@ -49,6 +49,7 @@ import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {userscriptMessages} from './userscript';
 import {safariPermissionsMessages} from './safariPermissions';
+import {cloudSyncHubMessages} from './cloudSyncHub';
 import countForms from './count-forms.json';
 import zhTWLegacyBase from './zh-tw-legacy/zh-TW.json';
 const onboardingTraditionalChineseMessages = {
@@ -79,6 +80,7 @@ export const zhTWMessages = {
     ...freePublicProvidersMessages['zh-TW'],
     ...userscriptMessages['zh-TW'],
     ...safariPermissionsMessages['zh-TW'],
+    ...cloudSyncHubMessages['zh-TW'],
     "settings.backup.includeContext": "包含單字上下文",
     "feedback.serviceHint": "檢查所選服務的連接或模型設定後再試。",
     "feedback.retryHint": "稍後重試，原文和當前選區會繼續保留。",
@@ -419,7 +421,6 @@ export const zhTWMessages = {
     "writing.hotkey.requireModifier": "請選擇帶 Ctrl、Alt 或 Shift 的組合鍵",
     "writing.hotkey.conflict": "此快速鍵已用於 {feature}，請更換組合鍵",
     "writing.hotkey.entryHint": "任意網頁聚焦編輯框按 {shortcut} 也可呼出寫作助手",
-
     "glossary.serviceReady": "當前網頁翻譯服務支援術語庫；按語言和網站範圍應用",
     "glossary.serviceUnavailable": "當前網頁翻譯服務或模型不支援術語庫，詞庫仍可編輯",
     "glossary.configureService": "選擇翻譯服務",
@@ -532,7 +533,6 @@ export const zhTWMessages = {
     "settings.services.freeWeights.aria": "{service} 當前權重 {weight}",
     "settings.services.freeWeights.unavailable": "服務暫時繁忙，請稍後再試",
     "settings.services.freeWeights.sequential": "優先順序模式按清單依次嘗試，不使用權重",
-
     "inputTranslation.systemRoleLabel": "角色",
     "inputTranslation.userRoleLabel": "任務",
     "inputTranslation.editDefaultPrompt": "從預設提示詞開始編輯",
@@ -542,7 +542,6 @@ export const zhTWMessages = {
     "inputTranslation.historyModel": "輸入框翻譯模型",
     "inputTranslation.historyPrompt": "輸入框翻譯提示詞",
     "inputTranslation.historySystemPrompt": "輸入框翻譯系統提示詞",
-
     "inputTranslation.systemPromptDescription": "定義翻譯角色、語氣與輸出規則",
     "inputTranslation.userPromptDescription": "描述翻譯任務，可引用原文和目標語言",
     "inputTranslation.promptLimit": "最多 {count} 字元",

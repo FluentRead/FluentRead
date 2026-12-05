@@ -37,7 +37,7 @@ const sections = computed<GuideSection[]>(() => [
     id: 'media',
     title: t('文档与多媒体', 'Docs & media'),
     items: [
-      { title: t('文档翻译', 'Documents'), desc: t('PDF / EPUB / Office 等 16 种格式', '16 formats with dual PDF views & OCR'), path: '/guide/document-translation' },
+      { title: t('文档翻译', 'Documents'), desc: t('PDF / EPUB / Office 等 19 种格式（最高 300 MB）', '19 formats (up to 300 MB PDF, native .doc/.ppt/.xls)'), path: '/guide/document-translation' },
       { title: t('图片与漫画翻译', 'Images & manga'), desc: t('本机 OCR 擦字排版与漫画预译', 'Local OCR, inpainting & manga prefetch'), path: '/guide/image-translation' },
       { title: t('圈选翻译', 'Area crop'), desc: t('Shift+Z 框选图表或视频画面', 'Shift+Z to crop any screen region'), path: '/guide/area-translation' },
       { title: t('视频与会议字幕', 'Video & meetings'), desc: t('双语字幕、听力切换与本地转写', 'Bilingual captions & local Whisper ASR'), path: '/guide/video-subtitles' },

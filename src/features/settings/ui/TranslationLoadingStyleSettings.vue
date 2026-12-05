@@ -252,7 +252,7 @@ const selectedStyle = computed({
   border-radius: 4px;
   color: var(--brand-strong);
   background: var(--brand-soft);
-  font-size: 9px;
+  font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
   line-height: 1.35;
 }

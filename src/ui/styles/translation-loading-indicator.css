@@ -800,6 +800,15 @@
   animation: none !important;
 }
 
+:host([data-fr-paused="true"]) .fr-loading-visual,
+:host([data-fr-paused="true"]) .fr-loading-visual::before,
+:host([data-fr-paused="true"]) .fr-loading-visual::after,
+:host([data-fr-paused="true"]) .fr-loading-visual > i,
+:host([data-fr-paused="true"]) .fr-loading-visual > i::before,
+:host([data-fr-paused="true"]) .fr-loading-visual > i::after {
+  animation-play-state: paused !important;
+}
+
 :host([data-fr-motion="static"][data-fr-loading-style="minimal"]) .fr-loading-visual > i:first-child {
   opacity: .55;
   transform: none;

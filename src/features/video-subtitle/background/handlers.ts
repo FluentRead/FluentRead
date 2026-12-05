@@ -47,6 +47,8 @@ function isMissingOffscreenReceiverError(error: unknown): boolean {
         || message.includes('message port closed before a response was received');
 }
 
+const MODEL_STATE_READ_TIMEOUT_MS = 10_000;
+
 function parseVideoBackgroundMessage(value: unknown): VideoBackgroundInput {
     return parseMessage(value, isVideoBackgroundInput, '本地视频 AI');
 }
@@ -67,20 +69,29 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
     };
     const readStore = dependencies.storage;
     let stateWriteQueue: Promise<void> = Promise.resolve();
-    const rememberDownloadedModel = async (model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): Promise<ReturnType<typeof normalizeVideoLocalTranscriptionModels>> => {
+    let stateWriteDepth = 0;
+    const mutateDownloadedModels = async (
+        update: (current: ReturnType<typeof normalizeVideoLocalTranscriptionModels>) => ReturnType<typeof normalizeVideoLocalTranscriptionModels>,
+    ): Promise<ReturnType<typeof normalizeVideoLocalTranscriptionModels>> => {
         let models: ReturnType<typeof normalizeVideoLocalTranscriptionModels> = [];
+        stateWriteDepth += 1;
         const write = stateWriteQueue.then(async () => {
-            const stored = await readStore.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
-            models = normalizeVideoLocalTranscriptionModels([
-                ...normalizeVideoLocalTranscriptionModels(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]),
-                model,
-            ]);
-            await readStore.set({[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]: models});
+            try {
+                const stored = await readStore.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
+                models = update(normalizeVideoLocalTranscriptionModels(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]));
+                await readStore.set({[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]: models});
+            } finally {
+                stateWriteDepth -= 1;
+            }
         });
         stateWriteQueue = write.then(() => undefined, () => undefined);
         await write;
         return models;
     };
+    const rememberDownloadedModel = (model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>) =>
+        mutateDownloadedModels(current => normalizeVideoLocalTranscriptionModels([...current, model]));
+    const forgetDownloadedModel = (model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>) =>
+        mutateDownloadedModels(current => current.filter(item => item !== model));
 
     const assertOwner = (next: Owner) => {
         if (cancelled.has(next)) throw new Error('本地视频 AI 字幕 generation 已取消');
@@ -250,18 +261,44 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
     };
     const modelState: BackgroundMessageHandler<Context> = {
         type: VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE,
-        async handle() {
-            await stateWriteQueue;
-            const stored = await readStore.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
-            const state = await readCachedVideoAiModelState(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]);
-            const models = state.models;
-            return {
-                success: true,
-                models,
-                localModels: state.localModels,
-                sharedModels: state.sharedModels,
-                available: Object.fromEntries(VIDEO_LOCAL_TRANSCRIPTION_MODELS.map(({value}) => [value, models.includes(value)])),
-            };
+        handle() {
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error('无法读取模型缓存（读取超时），请重试')), MODEL_STATE_READ_TIMEOUT_MS);
+                const finish = (callback: () => void) => {
+                    clearTimeout(timer);
+                    callback();
+                };
+                void (async () => {
+                    if (stateWriteDepth > 0) await stateWriteQueue;
+                    const stored = await readStore.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
+                    const state = await readCachedVideoAiModelState(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]);
+                    const models = state.models;
+                    finish(() => resolve({
+                        success: true,
+                        models,
+                        localModels: state.localModels,
+                        sharedModels: state.sharedModels,
+                        available: Object.fromEntries(VIDEO_LOCAL_TRANSCRIPTION_MODELS.map(({value}) => [value, models.includes(value)])),
+                    }));
+                })().catch(error => finish(() => reject(error)));
+            });
+        },
+    };
+    const cancelPrepare: BackgroundMessageHandler<Context> = {
+        type: 'fluentReadCancelLocalVideoModelPrepare',
+        async handle(input: unknown) {
+            const message = parseVideoBackgroundMessage(input);
+            const model = message.model === undefined ? undefined : normalizeVideoLocalTranscriptionModel(message.model);
+            try {
+                const response = await offscreen.sendIfPresent<{success?: boolean; cancelled?: boolean}>(
+                    {type: 'VIDEO_AI_CANCEL_PREPARE', ...(model ? {model} : {})},
+                    {timeoutMs: 5_000},
+                );
+                return {success: true, cancelled: Boolean(response?.cancelled)};
+            } catch (error) {
+                if (isMissingOffscreenReceiverError(error)) return {success: true, cancelled: false};
+                throw error;
+            }
         },
     };
     const removeModel: BackgroundMessageHandler<Context> = {
@@ -272,17 +309,14 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             if (owner || activeModelRequests || removingModel) throw new Error('模型正在使用或下载，请结束后再清除');
             removingModel = true;
             const model = normalizeVideoLocalTranscriptionModel(message.model);
-            let models: ReturnType<typeof normalizeVideoLocalTranscriptionModels> = [];
-            const write = stateWriteQueue.then(async () => {
+            try {
+                // 只把轻量存储写入放进 stateWriteQueue，避免长时间 Offscreen 清理阻塞模型状态读取。
+                await stateWriteQueue;
                 const response = await sendOffscreenRequest(offscreen, {type: 'VIDEO_AI_REMOVE_MODEL', model}, {timeoutMs: 30_000});
                 if (!response?.success) throw new Error(response?.error || '模型清除失败');
-                const stored = await readStore.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
-                models = normalizeVideoLocalTranscriptionModels(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]).filter(item => item !== model);
-                await readStore.set({[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]: models});
-            });
-            stateWriteQueue = write.then(() => undefined, () => undefined);
-            try { await write; return {success: true, models}; }
-            finally { removingModel = false; }
+                const models = await forgetDownloadedModel(model);
+                return {success: true, models};
+            } finally { removingModel = false; }
         },
     };
     const moveModelToShared: BackgroundMessageHandler<Context> = {
@@ -293,17 +327,14 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             if (owner || activeModelRequests || removingModel) throw new Error('模型正在使用或下载，请结束后再迁移');
             removingModel = true;
             const model = normalizeVideoLocalTranscriptionModel(message.model);
-            let models: ReturnType<typeof normalizeVideoLocalTranscriptionModels> = [];
-            const write = stateWriteQueue.then(async () => {
+            try {
+                // 迁移可达数分钟，不得占用 stateWriteQueue 阻断设置页和 X 播放器的模型状态读取。
+                await stateWriteQueue;
                 const response = await sendOffscreenRequest(offscreen, {type: 'VIDEO_AI_SHARE_MODEL', model}, {timeoutMs: 630_000});
                 if (!response.success) throw new Error(response.error);
-                const stored = await readStore.get(VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY);
-                models = normalizeVideoLocalTranscriptionModels(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]).filter(item => item !== model);
-                await readStore.set({[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]: models});
-            });
-            stateWriteQueue = write.then(() => undefined, () => undefined);
-            try { await write; return {success: true, models}; }
-            finally { removingModel = false; }
+                const models = await forgetDownloadedModel(model);
+                return {success: true, models};
+            } finally { removingModel = false; }
         },
     };
     const guardModelRequest = (handler: BackgroundMessageHandler<Context>): BackgroundMessageHandler<Context> => ({
@@ -315,7 +346,7 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             finally { activeModelRequests -= 1; }
         },
     });
-    return [guardModelRequest(transcribe), guardModelRequest(prepare), cancel, modelState, removeModel, moveModelToShared];
+    return [guardModelRequest(transcribe), guardModelRequest(prepare), cancel, cancelPrepare, modelState, removeModel, moveModelToShared];
 }
 
 export function releaseVideoSubtitleOwnerForTab(tabId: number): void {

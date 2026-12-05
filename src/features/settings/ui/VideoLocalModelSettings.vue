@@ -53,10 +53,18 @@
             <component :is="isDownloading(item.value) ? Loading : Download" :class="{ 'is-loading': isDownloading(item.value) }" aria-hidden="true" />
             {{ isDownloading(item.value) ? '下载中…' : failedDownloads.includes(item.value) ? t('video.downloadRetry') : sharedDirectory.configured ? translateLegacy('下载到共享目录') : '下载模型' }}
           </button>
+          <button v-if="isDownloading(item.value) && !isMigrating(item.value)" type="button" class="video-model-download-button" :data-video-model-cancel="item.value" :disabled="!active || cancelling.includes(item.value)" @click.stop="item.cancel()">
+            {{ cancelling.includes(item.value) ? translateLegacy('取消中…') : translateLegacy('取消') }}
+          </button>
         </div>
       </article>
     </div>
-    <p v-if="downloadError || modelReadError" class="video-model-error" role="alert">{{ downloadError || modelReadError }}</p>
+    <div v-if="downloadError || modelReadError" class="video-model-error-row">
+      <p class="video-model-error" role="alert">{{ downloadError || modelReadError }}</p>
+      <button v-if="modelReadError && !downloadError" type="button" class="video-model-download-button" data-video-model-retry-state :disabled="!active || refreshingModelState" :onClick="retryModelStateAction">
+        {{ refreshingModelState ? translateLegacy('读取中…') : translateLegacy('重试') }}
+      </button>
+    </div>
   </section>
   <section class="video-ai-shared-model-panel" data-video-ai-shared-models aria-labelledby="video-ai-shared-model-title">
     <div class="video-ai-shared-model-copy">
@@ -164,6 +172,7 @@ const modelCards = computed(() => {
       selectModel(item.value, current, target);
       return download(item.value, current);
     },
+    cancel: () => cancelDownload(item.value, current),
     remove: () => removeModel(item.value, current),
     move: () => moveToShared(item.value, current),
   }));
@@ -180,11 +189,17 @@ const sharedModels = ref<VideoLocalTranscriptionModel[]>([]);
 const modelStateLoaded = ref(false);
 // 本页发起的请求与播放器里发起、仍在进行的下载都算“下载中”；后者只能从实时进度事件得知。
 const downloading = ref<VideoLocalTranscriptionModel[]>([]);
+const cancelling = ref<VideoLocalTranscriptionModel[]>([]);
 const observedDownloads = ref<VideoLocalTranscriptionModel[]>([]);
 const progress = ref<Partial<Record<VideoLocalTranscriptionModel, DownloadProgressValue>>>({});
 const downloadError = ref('');
 const failedDownloads = ref<VideoLocalTranscriptionModel[]>([]);
 const migrating = ref<VideoLocalTranscriptionModel[]>([]);
+const refreshingModelState = ref(false);
+const MODEL_STATE_READ_TIMEOUT_MS = 12_000;
+const CACHE_STATS_READ_TIMEOUT_MS = 10_000;
+const MODEL_DOWNLOAD_TIMEOUT_MS = 645_000;
+const SHARE_PERMISSION_ERROR = '共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹';
 const sharedDirectory = ref<SharedVideoAiDirectoryStatus>({supported: supportsSharedVideoAiDirectory(), configured: false, read: 'unavailable', write: 'unavailable'});
 const sharedDirectoryError = ref('');
 const sharedDirectoryBusy = ref(false);
@@ -254,26 +269,126 @@ function handleDownloadProgress(id: string, next: DownloadProgressValue | undefi
   if (external) void refresh();
 }
 
+const retryModelStateAction = computed(() => {
+  const current = capture();
+  return () => {
+    if (!current()) return;
+    modelReadError.value = '';
+    void refresh(true);
+  };
+});
+
+const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function clearActiveTimers(): void {
+  for (const timer of activeTimers) clearTimeout(timer);
+  activeTimers.clear();
+}
+
+function sendWithTimeout<T>(message: Record<string, unknown>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  let pending: Promise<T>;
+  try {
+    pending = browser.runtime.sendMessage(message) as Promise<T>;
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  void pending.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const raced = Promise.race([
+    pending,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        if (timer !== undefined) activeTimers.delete(timer);
+        reject(new Error(timeoutMessage));
+      }, timeoutMs);
+      activeTimers.add(timer);
+    }),
+  ]);
+  const clear = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      activeTimers.delete(timer);
+    }
+  };
+  void raced.then(clear, clear);
+  return raced;
+}
+
+function formatModelReadError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (/超时|timeout/iu.test(raw)) return '无法读取模型缓存（读取超时），请重试';
+  if (raw.includes('不支持本地模型缓存')) return '当前浏览器不支持本地模型缓存';
+  if (/无法读取模型缓存/u.test(raw) && !/https?:\/\/|huggingface|hf-mirror|modelscope/iu.test(raw)) return raw;
+  return '无法读取模型缓存，请重试';
+}
+
+function formatModelDownloadError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (raw === SHARE_PERMISSION_ERROR) return translateLegacy(SHARE_PERMISSION_ERROR);
+  if (/模型存储空间不足|QuotaExceeded/iu.test(raw)) return translateLegacy('模型存储空间不足，请清理缓存后重试');
+  if (/模型下载超过总等待时限/u.test(raw)) return translateLegacy('模型下载超时，请检查网络后重试');
+  if (/模型下载已取消/u.test(raw)) return translateLegacy('模型下载已取消');
+  if (/正在清除模型/u.test(raw)) return translateLegacy('正在清除模型，请稍后重试');
+  if (/无法创建 Offscreen 文档|Offscreen/iu.test(raw)) return translateLegacy('本地模型运行时启动失败，请重试');
+  if (/当前浏览器不支持/u.test(raw)) return translateLegacy(raw);
+  return translateLegacy('模型下载失败，请检查网络后重试');
+}
+
 async function refresh(force = false): Promise<void> {
   const current = capture();
   if (!current() || props.config.videoTranscriptionProvider === 'native-qwen' || !force && (downloading.value.length || migrating.value.length || removing.value.length)) return;
   const request = ++modelGeneration;
+  refreshingModelState.value = true;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    activeTimers.delete(timer);
+    timedOut = true;
+    if (current() && request === modelGeneration) {
+      modelReadError.value = '无法读取模型缓存（读取超时），请重试';
+      refreshingModelState.value = false;
+      modelStateLoaded.value = true;
+    }
+  }, MODEL_STATE_READ_TIMEOUT_MS);
+  activeTimers.add(timer);
   try {
-    const response = await browser.runtime.sendMessage({type: VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE}) as {success?: boolean; models?: unknown; localModels?: unknown; sharedModels?: unknown} | undefined;
-    if (!current() || request !== modelGeneration) return;
-    if (response?.success !== true || !Array.isArray(response.models)) throw new Error('无法读取模型缓存，请重试');
+    const response = await browser.runtime.sendMessage({type: VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE}) as {success?: boolean; models?: unknown; localModels?: unknown; sharedModels?: unknown; error?: string} | undefined;
+    if (timedOut || !current() || request !== modelGeneration) return;
+    if (response?.success !== true || !Array.isArray(response.models)) {
+      throw new Error(typeof response?.error === 'string' && response.error.trim() ? response.error : '无法读取模型缓存，请重试');
+    }
     downloaded.value = normalizeVideoLocalTranscriptionModels(response.models);
     sharedModels.value = normalizeVideoLocalTranscriptionModels(response.sharedModels);
     localModels.value = Array.isArray(response.localModels)
       ? normalizeVideoLocalTranscriptionModels(response.localModels)
       : downloaded.value.filter(model => !sharedModels.value.includes(model));
     modelReadError.value = '';
-  } catch {
-    if (current() && request === modelGeneration) {
-      modelReadError.value = '无法读取模型缓存，请重试';
+  } catch (error) {
+    if (!timedOut && current() && request === modelGeneration) {
+      modelReadError.value = formatModelReadError(error);
     }
   } finally {
-    if (current() && request === modelGeneration) modelStateLoaded.value = true;
+    clearTimeout(timer);
+    activeTimers.delete(timer);
+    if (!timedOut && current() && request === modelGeneration) {
+      refreshingModelState.value = false;
+      modelStateLoaded.value = true;
+    }
+  }
+}
+
+async function cancelDownload(model: VideoLocalTranscriptionModel, current = capture()): Promise<void> {
+  if (!current() || !isDownloading(model) || isMigrating(model) || cancelling.value.includes(model)) return;
+  cancelling.value = [...cancelling.value, model];
+  try {
+    await sendWithTimeout(
+      {type: 'fluentReadCancelLocalVideoModelPrepare', model},
+      5_000,
+      '取消下载超时',
+    ).catch(() => undefined);
+  } finally {
+    if (current()) {
+      cancelling.value = cancelling.value.filter(item => item !== model);
+    }
   }
 }
 
@@ -291,20 +406,23 @@ async function download(model: VideoLocalTranscriptionModel, current = capture()
   downloading.value = [...downloading.value, model];
   pendingDownloads.value.add(model);
   try {
-    const response = await browser.runtime.sendMessage({type: 'fluentReadPrepareLocalVideoModel', model, preference: 'auto'}) as {success?: boolean; models?: unknown; error?: string} | undefined;
+    const response = await sendWithTimeout<{success?: boolean; models?: unknown; error?: string} | undefined>(
+      {type: 'fluentReadPrepareLocalVideoModel', model, preference: 'auto'},
+      MODEL_DOWNLOAD_TIMEOUT_MS,
+      '模型下载超过总等待时限',
+    );
     if (!current()) return;
     if (!response?.success) throw new Error(response?.error || '模型下载失败');
   } catch (error) {
     if (current()) {
       failedDownloads.value = [...failedDownloads.value, model];
-      const permissionError = '共享模型目录需要重新授权，请在本地 AI 字幕设置中重新选择同一文件夹';
-      downloadError.value = translateLegacy(error instanceof Error && error.message === permissionError
-        ? permissionError : '模型下载失败，请检查网络后重试');
+      downloadError.value = formatModelDownloadError(error);
     }
   } finally {
     pendingDownloads.value.delete(model);
     if (current()) {
       downloading.value = downloading.value.filter(item => item !== model);
+      cancelling.value = cancelling.value.filter(item => item !== model);
       observedDownloads.value = observedDownloads.value.filter(item => item !== model);
     }
     // 命令结算后新视图独立重读权威状态，不移交旧回包或错误。
@@ -392,7 +510,11 @@ async function refreshCacheStats(): Promise<void> {
   const current = capture();
   const request = ++cacheGeneration;
   try {
-    const response = await browser.runtime.sendMessage({type: VIDEO_AI_SUBTITLE_CACHE_STATS_MESSAGE}) as {success?: boolean; stats?: typeof cacheStats.value} | undefined;
+    const response = await sendWithTimeout<{success?: boolean; stats?: typeof cacheStats.value} | undefined>(
+      {type: VIDEO_AI_SUBTITLE_CACHE_STATS_MESSAGE},
+      CACHE_STATS_READ_TIMEOUT_MS,
+      '无法读取已识别字幕缓存，请重试',
+    );
     if (!current() || request !== cacheGeneration) return;
     if (!response?.success || !response.stats) throw new Error('无法读取已识别字幕缓存，请重试');
     cacheStats.value = response.stats;
@@ -422,11 +544,13 @@ async function clearVideoAiCache(current = capture()): Promise<void> {
 watch(() => [mounted.value, revision.value], () => {
   stopObserving?.();
   stopObserving = undefined;
+  clearActiveTimers();
   modelGeneration++;
   cacheGeneration++;
   directoryGeneration++;
   sharedDirectoryBusy.value = false;
   downloading.value = [];
+  cancelling.value = [];
   removing.value = [];
   observedDownloads.value = [];
   progress.value = {};
@@ -434,6 +558,7 @@ watch(() => [mounted.value, revision.value], () => {
   failedDownloads.value = [];
   migrating.value = [];
   modelReadError.value = '';
+  refreshingModelState.value = false;
   modelStateLoaded.value = false;
   clearingCache.value = false;
   cacheError.value = '';
@@ -519,6 +644,7 @@ svg { width: 15px; height: 15px; flex: none; }
 .video-model-download-button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 .video-model-download-button:disabled { color: var(--muted); border-color: var(--line); background: var(--surface-soft); opacity: .65; cursor: default; }
 .video-model-remove { width: 32px; padding: 0; border-color: transparent; color: var(--muted); background: transparent; }
+.video-model-error-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .video-model-error, .capability-warning { margin: 0; color: var(--el-color-danger); font-size: 12px; line-height: 1.55; }
 .video-ai-cache-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 16px 20px; border-top: 1px solid var(--line); }
 .video-ai-shared-model-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 16px 20px; border-top: 1px solid var(--line); }

@@ -1,6 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
-const {cacheVideoAiQ4ModelFiles} = vi.hoisted(() => ({cacheVideoAiQ4ModelFiles: vi.fn(async () => undefined)}));
+const {cacheVideoAiQ4ModelFiles} = vi.hoisted(() => ({
+  cacheVideoAiQ4ModelFiles: vi.fn<
+    (model?: unknown, onProgress?: (progress: {loaded: number; total: number}) => void, options?: unknown) => Promise<void>
+  >(async () => undefined),
+}));
 vi.mock('@/src/features/video-subtitle/offscreen/modelCache', () => ({cacheVideoAiQ4ModelFiles}));
 
 import {
@@ -282,11 +286,15 @@ describe('video transcription offscreen transport branches', () => {
   it('caches cold models, rejects stream conflicts, and cancels queued prepare jobs', async () => {
     installWorker();
     await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q4'});
-    expect(cacheVideoAiQ4ModelFiles).toHaveBeenCalledWith('base', undefined, {preference: 'auto', signal: expect.any(AbortSignal)});
-    // 预下载把调用方的进度回调原样交给模型缓存。
+    expect(cacheVideoAiQ4ModelFiles).toHaveBeenCalledWith('base', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    // 预下载通过进度分发器向调用方透传模型缓存的真实字节进度。
     const onProgress = vi.fn();
+    cacheVideoAiQ4ModelFiles.mockImplementationOnce(async (_model, report) => {
+      report?.({loaded: 42, total: 100});
+    });
     await prepareLocalVideoTranscriptionModel('tiny', {onProgress});
-    expect(cacheVideoAiQ4ModelFiles).toHaveBeenLastCalledWith('tiny', onProgress, {preference: 'auto', signal: expect.any(AbortSignal)});
+    expect(cacheVideoAiQ4ModelFiles).toHaveBeenLastCalledWith('tiny', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
+    expect(onProgress).toHaveBeenCalledWith({loaded: 42, total: 100});
 
     const warm = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'warm-stream'});
     await tick();

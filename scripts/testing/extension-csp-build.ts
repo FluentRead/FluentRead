@@ -15,6 +15,7 @@ const SOURCE_SHA256 = {
     'lodash-root': 'df58ff96c454ca91ace20d20e6af49b354c70dfba7e737adc00cd23e8ff77168',
     'onnx-asyncify': '5959c6733039619c9af710d8e1bae8d6e84402787990637be987c2b1bd6c5fa9',
     'onnx-jspi': '0cc011001c75c3d5dfdabbd1e1377d1968fa9759afd20729032e229433df5cd8',
+    'vue-runtime-dom': '2508d0da22861932935411af6e455270459cbcf2f54f450a5b47e4fad22ddf8c',
 } as const;
 export type ExtensionVendorSource = keyof typeof SOURCE_SHA256;
 
@@ -91,6 +92,26 @@ export function patchExtensionVendorSource(kind: ExtensionVendorSource, original
             if (start < 0 || end < 0) throw new Error('Missing pinned ONNX JSPI method invoker');
             return source.slice(0, start) + ONNX_JSPI_INVOKER + source.slice(end);
         }
+        case 'vue-runtime-dom':
+            // 宿主页面配置 strict trusted-types 白名单时（如 Outlook/YouTube/Google 应用），
+            // 内容脚本导入 Vue 运行时即调用 window.trustedTypes.createPolicy('vue') 会向 chrome://extensions
+            // 记录硬性 CSP 违规错误；移除该模块初始化调用，同时内容脚本侧禁用 hoistStatic 字符串化以杜绝 innerHTML 写入。
+            return replaceOnce(
+                source,
+                'let policy = void 0;\n'
+                + 'const tt = typeof window !== "undefined" && window.trustedTypes;\n'
+                + 'if (tt) {\n'
+                + '  try {\n'
+                + '    policy = /* @__PURE__ */ tt.createPolicy("vue", {\n'
+                + '      createHTML: (val) => val\n'
+                + '    });\n'
+                + '  } catch (e) {\n'
+                + '    !!(process.env.NODE_ENV !== "production") && warn(`Error creating trusted types policy: ${e}`);\n'
+                + '  }\n'
+                + '}\n'
+                + 'const unsafeToTrustedHTML = policy ? (val) => policy.createHTML(val) : (val) => val;',
+                'const unsafeToTrustedHTML = (val) => val;',
+            );
     }
 }
 
@@ -134,6 +155,7 @@ export function extensionCspBuildPlugin(): Plugin {
                 [/(?:^|\/)pdfjs-dist\/legacy\/build\/pdf\.mjs$/, 'pdfjs-main'],
                 [/(?:^|\/)@pdf-lib\/fontkit\/dist\/fontkit\.es\.js$/, 'fontkit'],
                 [/(?:^|\/)lodash-es\/_root\.js$/, 'lodash-root'],
+                [/(?:^|\/)@vue\/runtime-dom\/dist\/runtime-dom\.esm-bundler\.js$/, 'vue-runtime-dom'],
             ];
             const match = modules.find(([pattern]) => pattern.test(file));
             if (match) return {code: patchExtensionVendorSource(match[1], source), map: null};

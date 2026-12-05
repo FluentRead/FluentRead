@@ -8,6 +8,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync}
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import JSZip from 'jszip';
+import {build as viteBuild, type Plugin} from 'vite';
 import {afterEach, describe, expect, it} from 'vitest';
 import * as wxtConfig from '@/wxt.config';
 import * as manifestHelpers from '@/scripts/testing/wxt-manifest-helpers';
@@ -51,6 +52,7 @@ describe('wxt.config extracted helpers', () => {
         expect(wxtConfig.extendSubframeSiteRulesBuildConfig).toBe(viteHelpers.extendSubframeSiteRulesBuildConfig);
         expect(wxtConfig.extendScopedChineseCatalogBuildConfig).toBe(viteHelpers.extendScopedChineseCatalogBuildConfig);
         expect(wxtConfig.pruneEntrypointVitePlugins).toBe(viteHelpers.pruneEntrypointVitePlugins);
+        expect(wxtConfig.configureContentScriptVuePlugin).toBe(viteHelpers.configureContentScriptVuePlugin);
         expect(wxtConfig.attachRolldownTransformFilters).toBe(viteHelpers.attachRolldownTransformFilters);
         expect(wxtConfig.groupModuleWorkers).toBe(viteHelpers.groupModuleWorkers);
         expect(wxtConfig.groupContentScriptRuntimes).toBe(viteHelpers.groupContentScriptRuntimes);
@@ -318,8 +320,25 @@ describe('wxt.config extracted helpers', () => {
         const transformedCsp = filterTarget.plugins[1] as unknown as {transform: {filter: {id: RegExp}; handler: unknown}};
         expect(transformedCsp.transform.filter.id.test('/app/node_modules/pdfjs-dist/legacy/build/pdf.mjs')).toBe(true);
         expect(transformedCsp.transform.filter.id.test('/app/node_modules/jszip/dist/jszip.min.js')).toBe(true);
+        expect(transformedCsp.transform.filter.id.test('/app/node_modules/@vue/runtime-dom/dist/runtime-dom.esm-bundler.js')).toBe(true);
         expect(transformedCsp.transform.filter.id.test('/app/node_modules/zod/v4/core/schemas.js')).toBe(false);
         expect(transformedCsp.transform.filter.id.test('/app/src/app/popup/main.ts')).toBe(false);
+
+        const originalVuePlugin = {name: 'vite:vue', api: {options: {template: undefined}}};
+        const contentVueCfg: {plugins?: unknown[]} = {plugins: [{name: 'keep'}, originalVuePlugin]};
+        viteHelpers.configureContentScriptVuePlugin([{type: 'content-script', name: 'content'}], contentVueCfg);
+        expect(contentVueCfg.plugins![0]).toEqual({name: 'keep'});
+        expect(contentVueCfg.plugins![1]).not.toBe(originalVuePlugin);
+        expect((contentVueCfg.plugins![1] as {name: string; api: {options: {template?: {compilerOptions?: {hoistStatic?: boolean}}}}}).name).toBe('vite:vue');
+        expect((contentVueCfg.plugins![1] as {api: {options: {template?: {compilerOptions?: {hoistStatic?: boolean}}}}}).api.options.template?.compilerOptions?.hoistStatic).toBe(false);
+
+        const popupVueCfg: {plugins?: unknown[]} = {plugins: [originalVuePlugin]};
+        viteHelpers.configureContentScriptVuePlugin([{type: 'popup', name: 'popup'}], popupVueCfg);
+        expect(popupVueCfg.plugins![0]).toBe(originalVuePlugin);
+
+        const prunedBridgeCfg: {plugins?: unknown[]} = {plugins: [{name: 'keep'}]};
+        viteHelpers.configureContentScriptVuePlugin([{type: 'content-script', name: 'youtubeBridge'}], prunedBridgeCfg);
+        expect(prunedBridgeCfg.plugins).toEqual([{name: 'keep'}]);
 
         const uiChunkConfig: {build?: {rolldownOptions?: {output?: {codeSplitting?: {groups: {name: string; test: RegExp}[]}}}}} = {};
         viteHelpers.configureExtensionUiChunks([{type: 'popup'}, {type: 'options'}], uiChunkConfig);
@@ -414,6 +433,7 @@ describe('wxt.config extracted helpers', () => {
         expect(plugin.resolveId.handler('vite/preload-helper.js')).toBe('\0vite/preload-helper.js');
         expect(plugin.resolveId.handler('./other.js')).toBeNull();
         expect(plugin.load.handler('\0vite/preload-helper.js')).toBe('export const __vitePreload = (baseModule) => baseModule();\n');
+        expect(plugin.load.handler('vite/preload-helper.js')).toBe('export const __vitePreload = (baseModule) => baseModule();\n');
         expect(plugin.load.handler('./other.js')).toBeNull();
         const virtualEntrySource = readFileSync(
             join(process.cwd(), 'node_modules/wxt/dist/virtual/content-script-isolated-world-entrypoint.mjs'),
@@ -585,4 +605,57 @@ describe('wxt.config extracted helpers', () => {
         expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {}))
             .toThrow(/ESM 入口缺失/u);
     });
+
+    it('共享内容脚本真实动态导入带 CSS 模块时不向宿主文档注入 <link> 预加载助手', async () => {
+        const virtualEntry = '\0test-cs-preload-entry.js';
+        const virtualLazy = '\0test-cs-preload-lazy.js';
+        const virtualCss = '\0test-cs-preload-lazy.css';
+        const harness: Plugin = {
+            name: 'test-cs-preload-harness',
+            enforce: 'pre',
+            resolveId(id) {
+                if (id === virtualEntry || id === virtualLazy || id === virtualCss) return id;
+                return null;
+            },
+            load(id) {
+                if (id === virtualEntry) return `export const openPanel = () => import(${JSON.stringify(virtualLazy)});`;
+                if (id === virtualLazy) return `import ${JSON.stringify(virtualCss)}; export const panel = "ready";`;
+                if (id === virtualCss) return '.fr-lazy-panel{color:red;}';
+                return null;
+            },
+        };
+        const csPlugin = viteHelpers.sharedContentScriptBuildPlugin([], true);
+        const result = await viteBuild({
+            configFile: false,
+            logLevel: 'error',
+            plugins: [
+                harness,
+                {
+                    name: csPlugin.name,
+                    resolveId: csPlugin.resolveId,
+                    load: csPlugin.load,
+                } as Plugin,
+            ],
+            build: {
+                write: false,
+                target: 'chrome137',
+                minify: false,
+                modulePreload: false,
+                rolldownOptions: {
+                    input: virtualEntry,
+                    preserveEntrySignatures: 'strict',
+                    output: {format: 'es'},
+                },
+            },
+        });
+        const first = Array.isArray(result) ? result[0]! : result;
+        if (!('output' in first)) throw new Error('Expected RollupOutput');
+        const bundledJs = first.output
+            .filter((item): item is Extract<typeof item, {type: 'chunk'}> => item.type === 'chunk')
+            .map((chunk) => chunk.code)
+            .join('\n');
+        expect(bundledJs).not.toContain('modulepreload');
+        expect(bundledJs).not.toContain('vite:preloadError');
+        expect(bundledJs).not.toContain('document.head.appendChild');
+    }, 20_000);
 });

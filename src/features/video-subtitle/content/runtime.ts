@@ -1548,6 +1548,7 @@ function mountVideoSubtitleRuntime(): () => void {
     downloads.destroy();
     nativeFullscreen.destroy();
     aiSubtitleSession.dispose();
+    transcriptCache.dispose();
     aiRequests.dispose();
     unsubscribePlayer();
     const activeMenu = menuControls.getMenuElement();

@@ -613,4 +613,48 @@ describe('automatic video model download through the mounted public UI', () => {
         expect(h.host.querySelector('[role="alert"]')).toBeNull();
         expect(downloadButton(h.host, 'video', 'small').textContent).not.toBe('video.downloadRetry');
     });
+    it('times out a hung model state read, unlocks controls, and recovers cleanly via the inline retry button', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.stubGlobal('browser', browser);
+            fixture = backend(); renderedEvents.length = 0;
+            const hungRead = fixture.holdRead('video');
+            const state = Vue.reactive({config: normalizeConfig({videoTranslationEnabled: true, videoLocalModel: 'small'}), active: true});
+            const host = dom.document.createElement('div'); dom.document.body.append(host);
+            const app = Vue.createApp({setup: () => () => Vue.h(VideoLocalModelSettings, {config: state.config, active: state.active, context: state.config})});
+            app.component('el-select', Select); app.component('el-option', Option); app.config.warnHandler = () => {};
+            apps.add(app); app.mount(host);
+            await Vue.nextTick();
+            expect(downloadButton(host, 'video', 'small').disabled).toBe(true);
+            await vi.advanceTimersByTimeAsync(12_001);
+            await settle();
+            expect(host.querySelector('[role="alert"]')!.textContent).toContain('读取超时');
+            expect(downloadButton(host, 'video', 'small').disabled).toBe(false);
+            const retry = host.querySelector<HTMLButtonElement>('[data-video-model-retry-state]')!;
+            expect(retry).not.toBeNull();
+            retry.click();
+            await settle();
+            expect(host.querySelector('[role="alert"]')).toBeNull();
+            expect(host.querySelector('[data-video-model-retry-state]')).toBeNull();
+            hungRead.resolve({success: false});
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    it('surfaces safe actionable local download failures and cancels an in-progress download cleanly', async () => {
+        const h = await mount('video'), id = videoModelDownloadId('small');
+        downloadButton(h.host, 'video', 'small').click(); await settle();
+        const cancel = h.host.querySelector<HTMLButtonElement>('[data-video-model-cancel="small"]')!;
+        expect(cancel).not.toBeNull();
+        cancel.click(); await settle();
+        expect(ports.send.mock.calls.some(([message]) => message.type === 'fluentReadCancelLocalVideoModelPrepare' && message.model === 'small')).toBe(true);
+        await h.backend.finish(id, {success: false, error: '模型下载已取消'});
+        expect(h.host.querySelector('[role="alert"]')!.textContent).toBe('模型下载已取消');
+        expectSourcesHidden(h.host);
+
+        downloadButton(h.host, 'video', 'small').click(); await settle();
+        await h.backend.finish(id, {success: false, error: '模型存储空间不足'});
+        expect(h.host.querySelector('[role="alert"]')!.textContent).toContain('模型存储空间不足');
+        expectSourcesHidden(h.host);
+    });
 });

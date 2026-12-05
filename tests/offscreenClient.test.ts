@@ -1323,4 +1323,69 @@ describe('Offscreen platform client', () => {
         expect(abortClose).not.toHaveBeenCalled();
         expect(abortCreate).not.toHaveBeenCalled();
     });
+
+    it('rebuilds an unresponsive existing offscreen document whose READY ping hangs until timeout', async () => {
+        vi.useFakeTimers();
+        let rebuilt = false;
+        const closeDocument = vi.fn(async () => undefined);
+        const createDocument = vi.fn(async () => { rebuilt = true; });
+        const runtime: OffscreenRuntimeApi = {
+            getContexts: vi.fn(async () => [{}]),
+            sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                const type = (message as {type?: unknown})?.type;
+                if (!rebuilt) {
+                    // 现有离屏文档卡死：READY 永远不调用 callback，不触发 Receiving end does not exist。
+                    return;
+                }
+                if (type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    callback({success: true, ready: true});
+                    return;
+                }
+                callback({success: true, recovered: true});
+            }),
+        };
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({closeDocument, createDocument}),
+            preparationTimeoutMs: 50,
+            readyRetryAttempts: 2,
+        });
+
+        const pending = client.send<{success: boolean; recovered: boolean}>(
+            {type: 'VIDEO_AI_PREPARE', model: 'small', keepWarm: false},
+            {timeoutMs: 630_000},
+        );
+        await vi.advanceTimersByTimeAsync(60);
+        await expect(pending).resolves.toEqual({success: true, recovered: true});
+        expect(closeDocument).toHaveBeenCalledOnce();
+        expect(createDocument).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('rebuilds an existing offscreen document whose READY ping returns unready', async () => {
+        let rebuilt = false;
+        const closeDocument = vi.fn(async () => undefined);
+        const createDocument = vi.fn(async () => { rebuilt = true; });
+        const runtime: OffscreenRuntimeApi = {
+            getContexts: vi.fn(async () => [{}]),
+            sendMessage: vi.fn((message: unknown, callback: (response: unknown) => void) => {
+                const type = (message as {type?: unknown})?.type;
+                if (type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    callback(rebuilt ? {success: true, ready: true} : {success: false, ready: false});
+                    return;
+                }
+                callback({success: true, recovered: true});
+            }),
+        };
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({closeDocument, createDocument}),
+            readyRetryAttempts: 1,
+        });
+
+        await expect(client.send<{success: boolean; recovered: boolean}>({type: 'VIDEO_AI_PREPARE', model: 'small', keepWarm: false}))
+            .resolves.toEqual({success: true, recovered: true});
+        expect(closeDocument).toHaveBeenCalledOnce();
+        expect(createDocument).toHaveBeenCalledOnce();
+    });
 });

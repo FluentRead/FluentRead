@@ -783,4 +783,44 @@ describe('模型预热的有界首音频租期', () => {
         await vi.advanceTimersByTimeAsync(120_000);
         expect(vi.getTimerCount()).toBe(0);
     });
+    it('delivers and replays download progress to coalesced cache-prepare callers', async () => {
+        installWorker();
+        const gate = deferred();
+        let emitProgress: ((progress: import('@/src/core/download/progress').DownloadProgress) => void) | undefined;
+        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiQ4ModelFiles').mockImplementationOnce(async (_model, onProgress) => {
+            emitProgress = onProgress;
+            await gate.promise;
+        });
+        try {
+            const firstReports: import('@/src/core/download/progress').DownloadProgress[] = [];
+            const earlyReports: import('@/src/core/download/progress').DownloadProgress[] = [];
+            const secondReports: import('@/src/core/download/progress').DownloadProgress[] = [];
+            const first = prepareLocalVideoTranscriptionModel('small', {onProgress: p => firstReports.push(p)});
+            // 首次进度尚未上报前合并的调用方不会收到空回放，但仍接收后续全部进度。
+            const early = prepareLocalVideoTranscriptionModel('small', {onProgress: p => earlyReports.push(p)});
+            expect(early).toBe(first);
+            expect(earlyReports).toHaveLength(0);
+            expect(emitProgress).toBeDefined();
+            emitProgress!({loaded: 0, total: 590_000_000, transfer: {source: 'modelscope', state: 'connecting', attempt: 1, attempts: 3}});
+            const second = prepareLocalVideoTranscriptionModel('small', {onProgress: p => secondReports.push(p)});
+            expect(second).toBe(first);
+            expect(secondReports).toHaveLength(1);
+            expect(secondReports[0]).toMatchObject({loaded: 0, total: 590_000_000, transfer: {state: 'connecting'}});
+            emitProgress!({loaded: 590_000_000, total: 590_000_000, transfer: {source: 'modelscope', state: 'receiving', attempt: 1, attempts: 3}});
+            gate.resolve();
+            await expect(Promise.all([first, early, second])).resolves.toEqual([
+                {model: 'small', dtype: 'q4'},
+                {model: 'small', dtype: 'q4'},
+                {model: 'small', dtype: 'q4'},
+            ]);
+            expect(firstReports).toHaveLength(2);
+            expect(firstReports.at(-1)).toMatchObject({loaded: 590_000_000, total: 590_000_000});
+            expect(earlyReports).toHaveLength(2);
+            expect(secondReports).toHaveLength(2);
+            expect(secondReports.at(-1)).toMatchObject({loaded: 590_000_000, total: 590_000_000});
+        } finally {
+            gate.resolve();
+            cacheSpy.mockRestore();
+        }
+    });
 });

@@ -194,8 +194,6 @@ const wt = (key: SiteRulesWorkspaceMessageKey, values?: Readonly<Record<string, 
 </script>
 
 <style scoped>
-@import '../site-rule-workspace.css';
-
 .backup-dialog-body {
   display: grid;
   gap: var(--fr-space-3, 12px);

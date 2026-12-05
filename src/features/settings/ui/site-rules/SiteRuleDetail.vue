@@ -145,8 +145,6 @@ const formattedJson = computed(() => JSON.stringify(props.resolved, null, 2));
 </script>
 
 <style scoped>
-@import '../site-rule-workspace.css';
-
 .rule-detail {
   position: sticky;
   top: 12px;

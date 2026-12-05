@@ -327,8 +327,6 @@ const wt = (key: SiteRulesWorkspaceMessageKey, values?: Readonly<Record<string, 
 </script>
 
 <style scoped>
-@import '../site-rule-workspace.css';
-
 .visual-editor {
   border: 1px solid var(--line);
   border-radius: var(--fr-radius-lg, 12px);

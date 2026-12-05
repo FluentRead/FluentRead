@@ -232,8 +232,6 @@ function selectFilter(id: SiteRuleFilterId) {
 </script>
 
 <style scoped>
-@import '../site-rule-workspace.css';
-
 .catalog-directory {
   min-width: 0;
 }

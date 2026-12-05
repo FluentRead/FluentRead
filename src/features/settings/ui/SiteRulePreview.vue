@@ -224,9 +224,8 @@ const ballLabels = {
 };
 </script>
 
+<style src="./site-rule-workspace.css"></style>
 <style scoped>
-@import './site-rule-workspace.css';
-
 .preview-form {
   display: flex;
   align-items: end;

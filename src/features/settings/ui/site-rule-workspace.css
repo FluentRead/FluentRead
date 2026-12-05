@@ -2,7 +2,7 @@
  * @file src/features/settings/ui/site-rule-workspace.css
  * 文件职责：为网站偏好、正文适配工作区（目录/详情/编辑器/备份弹窗）与生效预览提供统一且严格遵循 FluentRead Design Tokens 的视觉基线。
  * 主要内容：消费 tokens.css 中的色彩、字号（不低于 11px）、圆角、阴影、语义状态色与动效曲线；提供卡片容器、标题栏、开关行、主次按钮、语义徽章、表单字段、提示/告警反馈、紧凑分页与响应式栅格；彻底移除旧版 280px 嵌套滚动盒，避免列表首行裁切。
- * 模块边界：仅被网站规则相关组件的 scoped 样式导入，不污染宿主网页，不定义全局主题或业务交互状态。
+ * 模块边界：所有选择器均收敛于 .rule-workspace / .rule-* 命名空间，由网站规则面板共享单份引入以消除 7 次重复编译，不污染宿主网页，不定义全局主题或业务交互状态。
  */
 .rule-workspace {
   width: 100%;
@@ -85,7 +85,7 @@
   overflow-wrap: anywhere;
 }
 
-.rule-toggle-row :deep(.el-switch) {
+.rule-toggle-row .el-switch {
   flex-shrink: 0;
 }
 
@@ -430,7 +430,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.sr-only {
+.rule-workspace .sr-only {
   position: absolute;
   width: 1px;
   height: 1px;

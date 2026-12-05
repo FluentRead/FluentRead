@@ -352,9 +352,8 @@ async function undoRemove() {
 }
 </script>
 
+<style src="./site-rule-workspace.css"></style>
 <style scoped>
-@import './site-rule-workspace.css';
-
 .preference-add {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 168px auto;

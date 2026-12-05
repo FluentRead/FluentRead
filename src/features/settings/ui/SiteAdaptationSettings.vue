@@ -621,9 +621,8 @@ function downloadPack(pack: SiteRulePack, filename: string) {
 }
 </script>
 
+<style src="./site-rule-workspace.css"></style>
 <style scoped>
-@import './site-rule-workspace.css';
-
 .adaptation-summary-pills {
   display: inline-flex;
   align-items: center;

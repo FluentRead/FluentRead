@@ -282,6 +282,22 @@
         :onSetAlwaysTranslated="pageButtons.always"
         :onSetExtensionDisabled="pageButtons.disabled"
         />
+        <div v-else-if="isThunderbird" class="thunderbird-auto-translate-row" data-i18n-ignore>
+          <button
+            class="site-rule-button thunderbird-auto-translate-button"
+            :class="{ enabled: config.autoTranslate }"
+            type="button"
+            data-testid="thunderbird-auto-translate"
+            :aria-pressed="config.autoTranslate"
+            :aria-label="thunderbirdPopupCopy['popup.quickSettings.autoTranslateEmails']"
+            :title="thunderbirdPopupCopy['popup.quickSettings.autoTranslateEmailsHint']"
+            :disabled="thunderbirdAutoTranslateButton.disabled"
+            :onClick="thunderbirdAutoTranslateButton.toggle"
+          >
+            <span>{{ thunderbirdPopupCopy['popup.quickSettings.autoTranslateEmails'] }}</span>
+            <i aria-hidden="true" />
+          </button>
+        </div>
         <div :ref="setPageFontFocusAnchor" class="translation-tools" tabindex="-1">
           <span class="display-mode-slot" :class="{'with-page-font': pageFontEntryVisible}" data-i18n-ignore>
             <ElTooltip v-if="pageFontEntryVisible" :ref="setPageFontTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
@@ -594,6 +610,7 @@ import {TranslationCacheRequestTimeoutError} from '@/src/services/translation/ca
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import {popupQuickFeatureIconPaths, popupQuickFeatureIconTones, type PopupQuickFeatureIconTone} from '@/src/ui/popupQuickFeatureIcons';
 import {useUiI18n} from '@/src/ui/i18n';
+import {getThunderbirdPopupMessages} from '@/src/core/i18n/messages/thunderbirdPopup';
 import PopupSiteRule from './PopupSiteRule.vue';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {isBrowserTabId} from '@/src/platform/browser/ids';
@@ -784,6 +801,7 @@ const canUseAIContext = computed(() => servicesType.isUseAIContext(
 const missingCredentialMessage = computed(() => getMissingCredentialMessage(config.value.service, config.value));
 const credentialWarning = computed(() => selectedServiceUnavailableMessage.value || missingCredentialMessage.value);
 const isThunderbird = browserCapabilities.browser === 'thunderbird';
+const thunderbirdPopupCopy = computed(() => getThunderbirdPopupMessages(language.value));
 const thunderbirdPageNotice = computed(() => isThunderbird && !drawerVisible.value && Boolean(notice.value) && noticeType.value === 'error');
 const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url));
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));
@@ -804,6 +822,7 @@ const aiContextPresentation = computed(() => resolveAIContextPresentation({
 }));
 const isSiteModuleVisible = computed(() => config.value.interfaceVisibility.popupSiteRule && !isThunderbird);
 const pageTranslationHotkey = computed(() => {
+  if (isThunderbird) return '';
   const shortcut = resolveConfiguredHotkey(config.value.floatingBallHotkey, config.value.customFloatingBallHotkey);
   if (!shortcut || shortcut === 'none') return '';
   let displayName = parseHotkey(shortcut).displayName;
@@ -1126,6 +1145,13 @@ const displayModeButton = computed(() => {
   return {disabled, label: currentSiteTranslationOnly.value ? translateLegacy('此网站已设为仅译文，可在网站偏好中修改')
     : t(config.value.display === 1 ? 'popup.displayMode.bilingual' : 'popup.displayMode.translationOnly'),
     toggle: () => {if (current() && !disabled) config.value.display = next}};
+});
+const thunderbirdAutoTranslateContext = useSettingsActionContext(() => popupContext.active.value && isThunderbird,
+  () => [config.value, config.value.on, config.value.autoTranslate, translating.value]);
+const thunderbirdAutoTranslateButton = computed(() => {
+  const current = thunderbirdAutoTranslateContext.capture(), next = !config.value.autoTranslate;
+  const disabled = !config.value.on || translating.value;
+  return {disabled, toggle: () => {if (current() && !disabled) config.value.autoTranslate = next}};
 });
 const drawerContext = useSettingsActionContext(() => popupContext.active.value && drawerVisible.value,
   () => [config.value, activeDrawer.value, config.value.on, config.value.hotkey, config.value.customHotkey,

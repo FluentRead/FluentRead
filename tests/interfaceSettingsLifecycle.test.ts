@@ -680,3 +680,34 @@ it('InterfaceSkinPreview 在非悬停时优先显示自定义随机状态标签�
     previewApp.unmount()
   }
 })
+
+it('Thunderbird 环境下菜单栏布局设置隐藏 siteRule、image 与 document，并保持默认顺序状态正确', async () => {
+  capabilities.browser = 'thunderbird'
+  props.activePanel = 'layout'
+  await settle()
+
+  const modules = host.querySelector('.popup-layout-editor--popupModule')!
+  expect([...modules.querySelectorAll('[data-popup-layout-module]')].map((el) => el.getAttribute('data-popup-layout-module')))
+    .toEqual(['translation', 'quickFeatures', 'footer'])
+  expect(modules.querySelector('[data-popup-layout-module="siteRule"]')).toBeNull()
+  expect(modules.querySelector<HTMLButtonElement>('.popup-layout-toolbar button')?.disabled).toBe(true)
+
+  // 调整模块顺序后可恢复默认顺序，且不会在编辑器中暴露 siteRule。
+  await dispatchUi(modules.querySelector('[data-popup-layout-module="translation"] .popup-layout-handle')!, 'keydown', {key: 'ArrowDown'})
+  expect(modules.querySelector<HTMLButtonElement>('.popup-layout-toolbar button')?.disabled).toBe(false)
+  await dispatchUi(modules.querySelector('.popup-layout-toolbar button')!, 'click')
+  expect(modules.querySelector<HTMLButtonElement>('.popup-layout-toolbar button')?.disabled).toBe(true)
+  expect([...modules.querySelectorAll('[data-popup-layout-module]')].map((el) => el.getAttribute('data-popup-layout-module')))
+    .toEqual(['translation', 'quickFeatures', 'footer'])
+
+  await dispatchUi(host.querySelector('#popup-layout-features-tab')!, 'click')
+  const features = host.querySelector('.popup-layout-editor--quickFeature')!
+  expect([...features.querySelectorAll('[data-popup-quick-feature-layout]')].map((el) => el.getAttribute('data-popup-quick-feature-layout')))
+    .toEqual(['hover', 'selection'])
+  expect(features.querySelector('[data-popup-quick-feature-layout="image"]')).toBeNull()
+  expect(features.querySelector('[data-popup-quick-feature-layout="document"]')).toBeNull()
+  expect(features.textContent).not.toContain('settings.interface.popupQuickFeatures.modules.image.label')
+  expect(features.textContent).not.toContain('settings.interface.popupQuickFeatures.modules.document.label')
+  expect(features.textContent).toContain('settings.interface.popupQuickFeatures.modules.appearance.label')
+  expect(features.querySelector<HTMLButtonElement>('.popup-layout-toolbar button')?.disabled).toBe(true)
+})

@@ -27,6 +27,7 @@ import {createPrivacyActivityHandler} from './handlers/privacyActivity';
 import {getPrivacyActivityRepository} from '@/src/platform/storage/privacyActivityRepository';
 import {createFreeTranslationWeightsHandler} from './handlers/freeTranslationWeights';
 import {createPopupNavigationHandlers} from './popupNavigation';
+import * as thunderbirdMessageRuntime from './thunderbirdMessageRuntime';
 import {createDownloadProgressHandler, createDownloadProgressQueryHandler} from './handlers/downloadProgress';
 import {createUiLanguageBaseHandler} from './handlers/uiLanguageBase';
 import {createContentUiCssHandler} from './handlers/contentUiCss';
@@ -106,6 +107,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             requestRegistry: translationRequestRegistry,
         }),
         ...createPopupNavigationHandlers(capabilities),
+        ...(capabilities.browser === 'thunderbird' && typeof thunderbirdMessageRuntime.createThunderbirdBackgroundHandlers === 'function' ? thunderbirdMessageRuntime.createThunderbirdBackgroundHandlers<BackgroundRuntimeContext>(capabilities, browser as unknown as thunderbirdMessageRuntime.ThunderbirdMessageApi, {runtimeId: browser.runtime.id, extensionOrigin: browser.runtime.getURL('/'), tabTranslationStates: options.tabTranslationStates, onStateChanged: options.onFullPageStateChanged}) : []),
         ...createFullPageTranslationStateHandlers({
             stateStore: options.tabTranslationStates,
             isTabId: isBrowserTabId,

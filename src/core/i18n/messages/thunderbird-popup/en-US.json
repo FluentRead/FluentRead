@@ -1,0 +1,4 @@
+{
+  "popup.quickSettings.autoTranslateEmails": "Auto-translate emails",
+  "popup.quickSettings.autoTranslateEmailsHint": "Automatically translate email bodies when opened"
+}

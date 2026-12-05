@@ -629,7 +629,7 @@ describe('cloudprovidersAudit advanced body and key rotation boundaries', () => 
         expect(await b.translateWithCache(request)).toBe('确定的译文');
         expect(transport.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-goog-api-key'))).toEqual(keys);
         expect(config.apiKeys.googleCloudTranslation).toEqual(keys);
-        expect(b.stats[0]).toMatchObject({outcome: 'success', upstreamCalls: 2});
+        expect(b.stats[0]).toMatchObject({outcome: 'success', source: 'network'});
         expect(b.cache.size).toBe(1);
     });
 });

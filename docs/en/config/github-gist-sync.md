@@ -31,17 +31,17 @@ FluentRead accepts classic PATs (`ghp_`) as well as fine-grained tokens (`github
 
 Your PAT is stored strictly in the extension’s encrypted background store (`local:githubGistConnection`). It is **never exported in backups, never logged, and never echoed back** in plaintext to the settings page.
 
-## 3. Secret Gist guarantees & E2EE passphrase
+## 3. Secret Gist guarantees & key encryption
 
 - **Single encrypted file:** FluentRead encrypts your payload locally and stores it in `fluentread-config.encrypted.json` inside your Secret Gist (description: `FluentRead Encrypted Config Backup (Secret)`).
 - **Public Gists strictly blocked:** Creation always sends `public: false`. Every read, write, and delete re-verifies `gist.public === false` and immediately aborts if the target Gist is public.
 - **Optimistic version locking:** Writes and deletes check the Gist commit version (`history[0].version` / `updated_at`); if another device updated the Gist while you reviewed the preview, FluentRead aborts safely and asks you to preview again.
 
-::: warning Important: Secret Gist ≠ private access control — use a Custom E2EE Passphrase
+::: warning Important: Secret Gist ≠ private access control — set a Personal encryption key
 On GitHub, a **Secret Gist** is unlisted (not indexed in search), **not** access-controlled to your account alone—anyone who obtains the exact URL can read its raw contents.
 
-- **Default encryption** uses the built-in public application passphrase (v1), which anyone holding the file can decrypt.
-- **Strongly recommended** (especially when syncing **Sensitive settings** / API keys): configure a **Custom passphrase** of **at least 6 characters** (v3 zero-knowledge app-bound envelope using `PBKDF2-SHA256` with 600,000 iterations + `AES-256-GCM` + AAD). Even if the Secret Gist URL is leaked, the file cannot be decrypted without your passphrase (longer mixed passphrases resist offline brute-force better; forgotten passphrases cannot be recovered).
+- **Default key** uses the built-in public application key (v1), which anyone holding the file can decrypt.
+- **Strongly recommended** (especially when syncing **Sensitive settings** / API keys): set a **Personal encryption key** of **at least 6 characters** (v3 zero-knowledge E2EE app-bound envelope using **`PBKDF2-SHA256` with 600,000 iterations + `AES-256-GCM` + AAD** encrypted locally before upload). Even if the Secret Gist URL is leaked, the file cannot be decrypted without your personal key (longer mixed keys resist offline brute-force better; forgotten keys cannot be recovered).
 :::
 
 ## 4. First sync, scopes & scheduled auto-sync
@@ -50,8 +50,8 @@ On GitHub, a **Secret Gist** is unlisted (not indexed in search), **not** access
 2. **Manual sync & diff preview:** Trigger sync, verify the GitHub username and masked diffs, choose **Save local**, **Restore cloud**, or **Smart merge**, and confirm.
 3. **Optional scheduled auto-sync:**
    - Off by default; enable with intervals of 30 minutes, 1 hour, 6 hours, or 24 hours, plus an on-demand **Run now** trigger.
-   - Runs **safe three-way merges** only: pauses cleanly without overwriting whenever a conflict occurs, no common baseline exists, or your custom E2EE passphrase is locked.
-   - To combine custom E2EE with unattended scheduled auto-sync, choose device-local passphrase retention.
+   - Runs **safe three-way merges** only: pauses cleanly without overwriting whenever a conflict occurs, no common baseline exists, or your personal encryption key is locked.
+   - To combine a personal encryption key with unattended scheduled auto-sync, choose device-local key retention.
 
 ## 5. Deleting a cloud backup & clearing the connection
 

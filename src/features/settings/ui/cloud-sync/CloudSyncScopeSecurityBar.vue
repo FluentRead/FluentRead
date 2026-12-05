@@ -100,7 +100,20 @@
             </label>
             <el-tooltip effect="light" placement="top" :show-after="200">
               <template #content>
-                <div class="cloud-tooltip-copy">{{ t('settings.cloudHub.e2ee.helpTooltip') }}</div>
+                <div class="cloud-tooltip-spec" data-testid="cloud-e2ee-help-content">
+                  <div class="cloud-tooltip-item">
+                    <strong>{{ t('settings.cloudHub.e2ee.helpLocalTitle') }}</strong>
+                    <p>{{ t('settings.cloudHub.e2ee.helpLocalBody') }}</p>
+                  </div>
+                  <div class="cloud-tooltip-item">
+                    <strong>{{ t('settings.cloudHub.e2ee.helpAlgoTitle') }}</strong>
+                    <p>{{ t('settings.cloudHub.e2ee.helpAlgoBody') }}</p>
+                  </div>
+                  <div class="cloud-tooltip-item">
+                    <strong>{{ t('settings.cloudHub.e2ee.helpModeTitle') }}</strong>
+                    <p>{{ t('settings.cloudHub.e2ee.helpModeBody') }}</p>
+                  </div>
+                </div>
               </template>
               <button
                 type="button"
@@ -120,6 +133,9 @@
             <span class="e2ee-badge" :class="`is-${e2eeStatusTone}`" role="status" data-testid="cloud-e2ee-status">{{ e2eeStatusText }}</span>
             <span v-if="!e2eeEnabled" class="cloud-utility-caption" data-testid="cloud-e2ee-default-hint">
               {{ t('settings.cloudHub.e2ee.defaultSubtleHint') }}
+            </span>
+            <span v-else class="cloud-utility-caption" data-testid="cloud-e2ee-custom-hint">
+              {{ t('settings.cloudHub.e2ee.customSubtleHint') }}
             </span>
           </div>
           <span :id="`${kind}-e2ee-description`" class="cloud-sr-only">{{ t('settings.cloudHub.e2ee.helpTooltip') }}</span>
@@ -270,7 +286,20 @@
         <span class="el-dialog__title">{{ t('settings.cloud.e2ee.switchTitle') }}</span>
         <el-tooltip effect="light" placement="bottom" :show-after="200">
           <template #content>
-            <div class="cloud-tooltip-copy">{{ t('settings.cloudHub.e2ee.helpTooltip') }}</div>
+            <div class="cloud-tooltip-spec" data-testid="cloud-e2ee-modal-help-content">
+              <div class="cloud-tooltip-item">
+                <strong>{{ t('settings.cloudHub.e2ee.helpLocalTitle') }}</strong>
+                <p>{{ t('settings.cloudHub.e2ee.helpLocalBody') }}</p>
+              </div>
+              <div class="cloud-tooltip-item">
+                <strong>{{ t('settings.cloudHub.e2ee.helpAlgoTitle') }}</strong>
+                <p>{{ t('settings.cloudHub.e2ee.helpAlgoBody') }}</p>
+              </div>
+              <div class="cloud-tooltip-item">
+                <strong>{{ t('settings.cloudHub.e2ee.helpModeTitle') }}</strong>
+                <p>{{ t('settings.cloudHub.e2ee.helpModeBody') }}</p>
+              </div>
+            </div>
           </template>
           <button
             type="button"
@@ -415,7 +444,7 @@
           {{ t('settings.drive.cancelSync') }}
         </el-button>
         <el-button type="primary" :loading="busy" :disabled="busy || !canSubmitSetup" data-testid="cloud-e2ee-setup-confirm-btn" @click="emit('confirmSetupE2ee')">
-          {{ t('settings.cloud.consentConfirm') }}
+          {{ t('settings.cloudHub.e2ee.saveConfirm') }}
         </el-button>
       </div>
     </template>

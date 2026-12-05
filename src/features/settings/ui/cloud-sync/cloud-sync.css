@@ -166,6 +166,29 @@
   line-height: 1.55;
   color: var(--ink, var(--el-text-color-regular));
 }
+.cloud-tooltip-spec {
+  display: grid;
+  gap: 8px;
+  max-width: 316px;
+  font-size: var(--fr-text-sm, 12px);
+  line-height: 1.55;
+  color: var(--ink, var(--el-text-color-regular));
+}
+.cloud-tooltip-item {
+  display: grid;
+  gap: 2px;
+}
+.cloud-tooltip-item strong {
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
+  color: var(--ink, var(--el-text-color-primary));
+}
+.cloud-tooltip-item p {
+  margin: 0;
+  font-size: var(--fr-text-xs, 11px);
+  line-height: 1.55;
+  color: var(--muted, var(--el-text-color-secondary));
+}
 .cloud-dialog-header-row {
   display: inline-flex;
   align-items: center;

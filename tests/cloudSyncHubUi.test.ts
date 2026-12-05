@@ -345,6 +345,7 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(host.querySelector('[data-testid="cloud-action-footer"] [data-testid="google-drive-sync-now"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="cloud-e2ee-default-hint"]')?.textContent).toContain('settings.cloudHub.e2ee.defaultSubtleHint');
         expect(host.querySelector('[data-testid="cloud-e2ee-help"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-e2ee-help-content"]')?.textContent).toContain('settings.cloudHub.e2ee.helpAlgoBody');
 
         const switchTo = async (id: string) => {
             const radio = host.querySelector<HTMLInputElement>(`[data-testid="cloud-method-${id}"]`)!;

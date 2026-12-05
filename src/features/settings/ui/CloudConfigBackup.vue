@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
-文件职责：作为 FluentRead 多供应商云同步（Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 及按构建开启的 OneDrive）的紧凑统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
-主要内容：展示紧凑定高的供应商图标瓷砖网格（含品牌 SVG 图标、状态圆点、精简能力徽章与悬停说明提示）；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建通过别名编译期裁剪全部同步面板，持久化上次选择（Safari 默认 WebDAV）并在忙碌时锁定切换。
+文件职责：作为 FluentRead 多供应商云同步（Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 及按构建开启的 OneDrive）的克制统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
+主要内容：展示极简定高的供应商图标瓷砖网格（品牌 SVG 图标、名称、状态圆点与单行克制状态文案），完整能力标签与简介收敛至悬停气泡；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建编译期裁剪全部同步面板，持久化上次选择并在忙碌时锁定切换。
 模块边界：只持有供应商选择、最近观测状态缓存与忙碌锁状态；各供应商凭据、OAuth 授权与同步事务均由独立包装组件及后台客户端执行。
 -->
 <template>
@@ -31,66 +31,74 @@
 
     <template v-if="hasExtensionBackground">
       <div class="cloud-methods" role="radiogroup" :aria-label="t('settings.cloud.method')" data-testid="cloud-provider-grid">
-        <label
+        <el-tooltip
           v-for="item in providers"
           :key="item.id"
-          class="cloud-provider-card"
-          :class="{'is-selected': selected === item.id, 'is-disabled': busy}"
-          :data-provider="item.id"
-          :title="t(item.summaryKey)"
+          effect="light"
+          placement="top"
+          :show-after="200"
         >
-          <input
-            v-model="selected"
-            type="radio"
-            name="cloud-backup-method"
-            :value="item.id"
-            :disabled="busy"
-            :data-testid="`cloud-method-${item.id}`"
-          />
-          <span class="cloud-provider-head">
-            <span class="cloud-provider-icon" aria-hidden="true">
-              <svg v-if="item.id === 'google-drive'" viewBox="0 0 20 20" fill="none">
-                <path d="M6.8 3.2h6.4l4.5 7.8-3.2 5.5H5.5l-3.2-5.5 4.5-7.8z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-                <path d="M6.8 3.2l6.4 11.1M2.3 11h15.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-              </svg>
-              <svg v-else-if="item.id === 'onedrive'" viewBox="0 0 20 20" fill="none">
-                <path d="M6.4 15.2h8.2a3.2 3.2 0 00.5-6.4A4.6 4.6 0 006.3 7.5a3.5 3.5 0 00.1 7.7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-              </svg>
-              <svg v-else-if="item.id === 'dropbox'" viewBox="0 0 20 20" fill="none">
-                <path d="M6 3.5L10 6l-4 2.5L2 6l4-2.5zm8 0L18 6l-4 2.5L10 6l4-2.5zM2 11l4-2.5L10 11l-4 2.5L2 11zm12-2.5L18 11l-4 2.5L10 11l4-2.5zM6 15.2l4-2.5 4 2.5-4 2.3-4-2.3z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
-              </svg>
-              <svg v-else-if="item.id === 'github-gist'" viewBox="0 0 20 20" fill="none">
-                <path d="M7.2 6.5L3.5 10l3.7 3.5M12.8 6.5L16.5 10l-3.7 3.5M11.2 4.5L8.8 15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <svg v-else-if="item.id === 'browser-sync'" viewBox="0 0 20 20" fill="none">
-                <path d="M15.6 8.3A6 6 0 005.2 6.2M4.4 11.7a6 6 0 0010.4 2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                <path d="M15.8 5.2v3.2h-3.2M4.2 14.8v-3.2h3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <svg v-else viewBox="0 0 20 20" fill="none">
-                <rect x="3" y="4" width="14" height="4.8" rx="1.4" stroke="currentColor" stroke-width="1.5" />
-                <rect x="3" y="11.2" width="14" height="4.8" rx="1.4" stroke="currentColor" stroke-width="1.5" />
-                <circle cx="6.2" cy="6.4" r="0.8" fill="currentColor" />
-                <circle cx="6.2" cy="13.6" r="0.8" fill="currentColor" />
-              </svg>
-            </span>
-            <span class="cloud-provider-title">{{ item.label }}</span>
-            <span
-              class="cloud-provider-dot"
-              :class="providerDotClass(item.id)"
-              :aria-hidden="true"
-              :data-testid="`cloud-status-dot-${item.id}`"
+          <template #content>
+            <div class="cloud-provider-tooltip" :data-testid="`cloud-provider-tooltip-${item.id}`">
+              <strong>{{ item.label }}</strong>
+              <p>{{ t(item.summaryKey) }}</p>
+              <span class="cloud-provider-tooltip-tags">{{ item.pills.map(pill => t(pill)).join(' · ') }}</span>
+            </div>
+          </template>
+          <label
+            class="cloud-provider-card"
+            :class="{'is-selected': selected === item.id, 'is-disabled': busy}"
+            :data-provider="item.id"
+          >
+            <input
+              v-model="selected"
+              type="radio"
+              name="cloud-backup-method"
+              :value="item.id"
+              :disabled="busy"
+              :data-testid="`cloud-method-${item.id}`"
             />
-          </span>
-          <span class="cloud-provider-pills">
-            <span v-for="pillKey in item.pills" :key="pillKey" class="cloud-pill">{{ t(pillKey) }}</span>
+            <span class="cloud-provider-head">
+              <span class="cloud-provider-icon" aria-hidden="true">
+                <svg v-if="item.id === 'google-drive'" viewBox="0 0 20 20" fill="none">
+                  <path d="M6.8 3.2h6.4l4.5 7.8-3.2 5.5H5.5l-3.2-5.5 4.5-7.8z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                  <path d="M6.8 3.2l6.4 11.1M2.3 11h15.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                </svg>
+                <svg v-else-if="item.id === 'onedrive'" viewBox="0 0 20 20" fill="none">
+                  <path d="M6.4 15.2h8.2a3.2 3.2 0 00.5-6.4A4.6 4.6 0 006.3 7.5a3.5 3.5 0 00.1 7.7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                </svg>
+                <svg v-else-if="item.id === 'dropbox'" viewBox="0 0 20 20" fill="none">
+                  <path d="M6 3.5L10 6l-4 2.5L2 6l4-2.5zm8 0L18 6l-4 2.5L10 6l4-2.5zM2 11l4-2.5L10 11l-4 2.5L2 11zm12-2.5L18 11l-4 2.5L10 11l4-2.5zM6 15.2l4-2.5 4 2.5-4 2.3-4-2.3z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                </svg>
+                <svg v-else-if="item.id === 'github-gist'" viewBox="0 0 20 20" fill="none">
+                  <path d="M7.2 6.5L3.5 10l3.7 3.5M12.8 6.5L16.5 10l-3.7 3.5M11.2 4.5L8.8 15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg v-else-if="item.id === 'browser-sync'" viewBox="0 0 20 20" fill="none">
+                  <path d="M15.6 8.3A6 6 0 005.2 6.2M4.4 11.7a6 6 0 0010.4 2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  <path d="M15.8 5.2v3.2h-3.2M4.2 14.8v-3.2h3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg v-else viewBox="0 0 20 20" fill="none">
+                  <rect x="3" y="4" width="14" height="4.8" rx="1.4" stroke="currentColor" stroke-width="1.5" />
+                  <rect x="3" y="11.2" width="14" height="4.8" rx="1.4" stroke="currentColor" stroke-width="1.5" />
+                  <circle cx="6.2" cy="6.4" r="0.8" fill="currentColor" />
+                  <circle cx="6.2" cy="13.6" r="0.8" fill="currentColor" />
+                </svg>
+              </span>
+              <span class="cloud-provider-title">{{ item.label }}</span>
+              <span
+                class="cloud-provider-dot"
+                :class="providerDotClass(item.id)"
+                :aria-hidden="true"
+                :data-testid="`cloud-status-dot-${item.id}`"
+              />
+            </span>
             <span
-              v-if="providerLiveState(item.id)"
-              class="cloud-pill"
-              :class="providerLiveState(item.id)!.pillClass"
+              class="cloud-provider-caption"
+              :class="providerCaption(item.id).toneClass"
               :data-testid="`cloud-status-pill-${item.id}`"
-            >{{ providerLiveState(item.id)!.label }}</span>
-          </span>
-        </label>
+            >{{ providerCaption(item.id).label }}</span>
+          </label>
+        </el-tooltip>
       </div>
     </template>
 
@@ -236,22 +244,33 @@ function providerDotClass(providerId: CloudSyncProviderId): string {
   return 'is-unavailable';
 }
 
-function providerLiveState(providerId: CloudSyncProviderId): {label: string; pillClass: string} | null {
+function providerCaption(providerId: CloudSyncProviderId): {label: string; toneClass: string} {
   const state = observedStatuses[providerId];
-  if (!state) return null;
-  if (!state.available) {
-    if (isSetupNeededReason(providerId, state.reason)) {
-      return {label: t('settings.cloudHub.pill.setupNeeded'), pillClass: 'is-muted'};
+  if (state) {
+    if (!state.available) {
+      if (isSetupNeededReason(providerId, state.reason)) {
+        return {label: t('settings.cloudHub.pill.setupNeeded'), toneClass: ''};
+      }
+      if (isBuildUnconfiguredReason(state.reason)) {
+        return {label: t('settings.cloudHub.pill.unconfigured'), toneClass: ''};
+      }
+      return {label: t('settings.cloudHub.pill.unavailable'), toneClass: 'is-unavailable'};
     }
-    if (isBuildUnconfiguredReason(state.reason)) {
-      return {label: t('settings.cloudHub.pill.unconfigured'), pillClass: 'is-muted'};
+    if (state.account?.email || state.lastSyncedAt) {
+      return {label: t('settings.cloudHub.pill.connected'), toneClass: 'is-connected'};
     }
-    return {label: t('settings.cloudHub.pill.unavailable'), pillClass: 'is-unavailable'};
+    return {
+      label: t(providerId === 'browser-sync' ? 'settings.cloudHub.pill.zeroConfig' : 'settings.cloudHub.provider.statusReady'),
+      toneClass: '',
+    };
   }
-  if (state.account?.email || state.lastSyncedAt) {
-    return {label: t('settings.cloudHub.pill.connected'), pillClass: 'is-connected'};
+  if (providerId === 'browser-sync') {
+    return {label: t('settings.cloudHub.pill.zeroConfig'), toneClass: ''};
   }
-  return null;
+  if (providerId === 'github-gist' || providerId === 'webdav') {
+    return {label: t('settings.cloudHub.pill.setupNeeded'), toneClass: ''};
+  }
+  return {label: t('settings.cloudHub.provider.statusReady'), toneClass: ''};
 }
 
 let alive = true;
@@ -344,9 +363,29 @@ onUnmounted(() => {
 .cloud-privacy-help li + li {
   margin-top: 6px;
 }
+.cloud-provider-tooltip {
+  display: grid;
+  gap: 3px;
+  max-width: 240px;
+  font-size: var(--fr-text-sm, 12px);
+  line-height: 1.5;
+  color: var(--ink, var(--el-text-color-regular));
+}
+.cloud-provider-tooltip strong {
+  font-weight: 600;
+  color: var(--ink, var(--el-text-color-primary));
+}
+.cloud-provider-tooltip p {
+  margin: 0;
+  color: var(--muted, var(--el-text-color-secondary));
+}
+.cloud-provider-tooltip-tags {
+  font-size: var(--fr-text-xs, 11px);
+  color: var(--brand-strong, var(--el-color-primary));
+}
 .cloud-methods {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
   gap: 8px;
   padding-bottom: 14px;
   margin-bottom: 14px;
@@ -356,8 +395,8 @@ onUnmounted(() => {
   position: relative;
   display: grid;
   align-content: space-between;
-  gap: 6px;
-  min-height: 64px;
+  gap: 5px;
+  min-height: 58px;
   padding: 9px 11px;
   border: 1px solid var(--line, var(--el-border-color));
   border-radius: var(--fr-radius-md, 10px);
@@ -439,43 +478,24 @@ onUnmounted(() => {
 .cloud-provider-dot.is-unavailable {
   background: var(--fr-danger, var(--el-color-danger));
 }
-.cloud-provider-pills {
-  display: flex;
-  flex-wrap: nowrap;
-  overflow: hidden;
-  gap: 4px;
-  min-height: 18px;
-}
-.cloud-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--fr-radius-full, 9999px);
-  background: var(--surface-soft, var(--el-fill-color-light));
-  color: var(--muted, var(--el-text-color-secondary));
+.cloud-provider-caption {
+  padding-inline-start: 29px;
   font-size: var(--fr-text-xs, 11px);
-  font-weight: 500;
-  line-height: 1.45;
-  white-space: nowrap;
-}
-.cloud-provider-card.is-selected .cloud-pill:not(.is-connected):not(.is-muted):not(.is-unavailable) {
-  background: var(--surface, var(--el-bg-color));
-  color: var(--ink, var(--el-text-color-regular));
-}
-.cloud-pill.is-connected {
-  background: var(--fr-success-soft, var(--el-color-success-light-9));
-  color: var(--fr-success, var(--el-color-success));
-}
-.cloud-pill.is-muted {
-  background: var(--surface-soft, var(--el-fill-color-light));
+  line-height: 1.4;
   color: var(--muted, var(--el-text-color-secondary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.cloud-pill.is-unavailable {
-  background: var(--fr-danger-soft, var(--el-color-danger-light-9));
+.cloud-provider-caption.is-connected {
+  color: var(--fr-success, var(--el-color-success));
+  font-weight: 500;
+}
+.cloud-provider-caption.is-unavailable {
   color: var(--fr-danger, var(--el-color-danger));
 }
 .cloud-workspace {
-  min-height: 220px;
+  min-height: 240px;
 }
 @media (max-width: 600px) {
   .cloud-backup {

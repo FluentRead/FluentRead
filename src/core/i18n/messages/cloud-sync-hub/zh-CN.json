@@ -169,5 +169,14 @@
   "settings.cloudHub.e2ee.appBoundNote": "口令将与流畅阅读应用标识结合后在本地完成加密，不会上传明文。",
   "settings.cloudHub.scope.requiredBadge": "必选",
   "settings.cloudHub.autoSync.manualTitle": "手动按次同步",
-  "settings.cloudHub.autoSync.manualHint": "不保存长期令牌，每次操作按需授权，退出即清除临时会话。"
+  "settings.cloudHub.autoSync.manualHint": "不保存长期令牌，每次操作按需授权，退出即清除临时会话。",
+  "settings.cloudHub.e2ee.cardTitle": "端到端加密",
+  "settings.cloudHub.e2ee.helpTooltip": "默认已使用内置默认口令本地加密（免记密码）；如需更高隐私保护，可自行设置至少 6 位个人口令与默认标识联合加密，仅你可解，遗忘无法恢复。",
+  "settings.cloudHub.e2ee.defaultStatus": "当前：默认口令加密",
+  "settings.cloudHub.e2ee.defaultSubtleHint": "免记密码，可按需设置个人口令",
+  "settings.cloudHub.e2ee.customStatus": "当前：个人口令保护",
+  "settings.cloudHub.e2ee.modalIntro": "默认使用内置口令加密；设置至少 6 位个人口令后将与应用标识联合本地加密，仅你可解。",
+  "settings.cloudHub.e2ee.passphraseTooltip": "支持 6 位以上数字或字母；本地派生密钥，绝不上传明文。",
+  "settings.cloudHub.e2ee.retentionTooltip": "仅本次：同步后即清除；会话保持：关闭浏览器后清除；本机留存：存于本机加密存储以支持自动同步。",
+  "settings.cloudHub.provider.statusReady": "已就绪"
 }

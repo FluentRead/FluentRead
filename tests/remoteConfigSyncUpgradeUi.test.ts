@@ -29,6 +29,7 @@ vi.mock('element-plus/es/components/input/style/css', () => ({}));
 vi.mock('element-plus/es/components/pagination/style/css', () => ({}));
 vi.mock('element-plus/es/components/popover/style/css', () => ({}));
 vi.mock('element-plus/es/components/switch/style/css', () => ({}));
+vi.mock('element-plus/es/components/tooltip/style/css', () => ({}));
 vi.mock('element-plus', () => ({
     ElMessage: {success: (...args: unknown[]) => mocks.success(...args)},
     ElAlert: {props: ['title', 'description'], setup: (props: Record<string, unknown>) => () => Vue.h('div', {role: 'alert'}, [props.title as string, props.description as string])},
@@ -56,6 +57,7 @@ vi.mock('element-plus', () => ({
         }),
     },
     ElPopover: {setup: (_: unknown, {slots}: any) => () => Vue.h('div', [slots.reference?.(), slots.default?.()])},
+    ElTooltip: {props: ['content'], setup: (props: any, {slots}: any) => () => Vue.h('div', {'data-tooltip-content': props.content}, [slots.default?.(), slots.content?.()])},
     ElPagination: {setup: () => () => Vue.h('div')},
 }));
 

@@ -169,5 +169,14 @@
   "settings.cloudHub.e2ee.appBoundNote": "Фраза объединяется с идентификатором FluentRead для локального шифрования перед загрузкой и никогда не отправляется в открытом виде.",
   "settings.cloudHub.scope.requiredBadge": "Обязательно",
   "settings.cloudHub.autoSync.manualTitle": "Ручная синхронизация по запросу",
-  "settings.cloudHub.autoSync.manualHint": "Долгосрочные токены не сохраняются; доступ выдаётся на одну операцию и сразу очищается."
+  "settings.cloudHub.autoSync.manualHint": "Долгосрочные токены не сохраняются; доступ выдаётся на одну операцию и сразу очищается.",
+  "settings.cloudHub.e2ee.cardTitle": "Сквозное шифрование",
+  "settings.cloudHub.e2ee.helpTooltip": "По умолчанию данные шифруются локально встроенным ключом (без пароля). Для максимальной приватности задайте личную фразу (от 6 символов) — при утере восстановление невозможно.",
+  "settings.cloudHub.e2ee.defaultStatus": "Режим: Ключ по умолчанию",
+  "settings.cloudHub.e2ee.defaultSubtleHint": "Без пароля · личная фраза по желанию",
+  "settings.cloudHub.e2ee.customStatus": "Режим: Личная фраза",
+  "settings.cloudHub.e2ee.modalIntro": "По умолчанию используется встроенный ключ; личная фраза от 6 символов шифрует данные локально вместе с идентификатором приложения.",
+  "settings.cloudHub.e2ee.passphraseTooltip": "От 6 букв или цифр; ключ вычисляется локально, открытый текст не передаётся.",
+  "settings.cloudHub.e2ee.retentionTooltip": "Только сейчас: очистка после синхронизации. Сессия: до закрытия браузера. Это устройство: локальное шифрование для автосинхронизации.",
+  "settings.cloudHub.provider.statusReady": "Готово"
 }

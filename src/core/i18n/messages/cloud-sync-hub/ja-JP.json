@@ -169,5 +169,14 @@
   "settings.cloudHub.e2ee.appBoundNote": "パスフレーズは FluentRead のアプリ識別子と結合して端末内で暗号化され、平文は送信されません。",
   "settings.cloudHub.scope.requiredBadge": "必須",
   "settings.cloudHub.autoSync.manualTitle": "手動オンデマンド同期",
-  "settings.cloudHub.autoSync.manualHint": "長期トークンは保存せず、同期ごとに認証して終了後に一時セッションを消去します。"
+  "settings.cloudHub.autoSync.manualHint": "長期トークンは保存せず、同期ごとに認証して終了後に一時セッションを消去します。",
+  "settings.cloudHub.e2ee.cardTitle": "エンドツーエンド暗号化",
+  "settings.cloudHub.e2ee.helpTooltip": "標準では内蔵キーで端末内暗号化されます（パスワード不要）。より高いプライバシーが必要な場合は 6 文字以上の個人パスフレーズを設定できますが、忘れると復元できません。",
+  "settings.cloudHub.e2ee.defaultStatus": "現在：標準キー暗号化",
+  "settings.cloudHub.e2ee.defaultSubtleHint": "パスワード不要・必要に応じて個人設定可",
+  "settings.cloudHub.e2ee.customStatus": "現在：個人パスフレーズ保護",
+  "settings.cloudHub.e2ee.modalIntro": "標準では内蔵キーで暗号化します。6 文字以上の個人パスフレーズを設定するとアプリ識別子と結合して端末内暗号化します。",
+  "settings.cloudHub.e2ee.passphraseTooltip": "6 文字以上の英数字に対応。鍵は端末内で派生され平文は送信されません。",
+  "settings.cloudHub.e2ee.retentionTooltip": "今回のみ：同期後に消去。セッション：ブラウザ終了時に消去。この端末：自動同期用に端末へ暗号化保存。",
+  "settings.cloudHub.provider.statusReady": "利用可能"
 }

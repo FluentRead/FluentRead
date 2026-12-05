@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/RemoteConfigSync.vue
-文件职责：作为六类云同步供应商共用的配置云备份编排界面，协调统一首屏状态与主操作横幅、紧凑图标化范围与双列端到端加密/自动同步工具区、两步差异预览及安全删除流程。
-主要内容：支持通过 initialStatus 在首帧零闪烁渲染已缓存状态，将同步、配置与删除入口收拢至 CloudSyncStatusHero 首屏操作区；采用 DRIVE_CUSTOM_PASSPHRASE_MIN_LENGTH（6 位）校验个人同步口令；通过 CloudSyncScopeSecurityBar 与 CloudSyncAutoSyncCard 组成等高双列工具区，保留全部既有 data-testid、脱敏预览、两步确认与安全删除契约。
+文件职责：作为六类云同步供应商共用的配置云备份编排界面，按自上而下的自然阅读流依次组织轻量状态横条、同步范围与加密/自动同步配置区及底部统一操作栏。
+主要内容：顶部 CloudSyncStatusHero 仅展示连接状态与右侧内联遥测；中部组合紧凑图标化 CloudSyncScopeSecurityBar 与等高 CloudSyncAutoSyncCard；底部统一操作栏左置次要管理与删除入口、右置唯一主视觉同步/配置按钮，支持 initialStatus 首帧零闪烁与 6 位应用绑定自定义口令校验，保留全部既有 data-testid、脱敏预览、两步确认与安全删除契约。
 模块边界：只消费后台脱敏预览、口令状态、自动同步状态与同步记录，不直接发起云端网络请求或读写扩展敏感凭据；单次自定义口令仅在组件内存短暂持有并随取消或卸载立即清空。
 -->
 <template>
@@ -24,37 +24,8 @@
         </slot>
       </template>
 
-      <template #actions>
-        <div class="drive-action-buttons">
-          <slot name="actions" :available="status?.available === true" :busy="busy" :sync="prepare">
-            <el-button
-              v-if="status?.available"
-              type="primary"
-              :loading="busy"
-              :disabled="busy"
-              :aria-label="t('settings.cloud.syncNow', {provider})"
-              :data-testid="`${kind}-sync-now`"
-              @click="prepare"
-            >
-              {{ t('settings.cloudHub.hero.syncAction') }}
-            </el-button>
-          </slot>
-          <el-button
-            v-if="status?.available"
-            class="cloud-hero-delete"
-            link
-            type="danger"
-            :loading="deleting"
-            :aria-busy="deleting"
-            :disabled="busy || previewVisible || consentVisible || deleteVisible"
-            :title="t('settings.cloud.deleteBackup')"
-            :aria-label="t('settings.cloud.deleteBackup')"
-            :data-testid="`${kind}-delete-backup`"
-            @click="prepareDeletion"
-          >
-            <el-icon v-if="!deleting"><Delete /></el-icon>
-          </el-button>
-        </div>
+      <template v-if="$slots['hero-right']" #right>
+        <slot name="hero-right" :status="status" :busy="busy" />
       </template>
 
       <template v-if="$slots.telemetry" #telemetry>
@@ -134,6 +105,44 @@
         />
       </template>
     </CloudSyncScopeSecurityBar>
+
+    <footer class="cloud-action-footer" data-testid="cloud-action-footer">
+      <div class="cloud-footer-secondary">
+        <el-button
+          v-if="status?.available"
+          class="cloud-footer-delete"
+          link
+          type="danger"
+          :loading="deleting"
+          :aria-busy="deleting"
+          :disabled="busy || previewVisible || consentVisible || deleteVisible"
+          :title="t('settings.cloud.deleteBackup')"
+          :aria-label="t('settings.cloud.deleteBackup')"
+          :data-testid="`${kind}-delete-backup`"
+          @click="prepareDeletion"
+        >
+          <el-icon v-if="!deleting"><Delete /></el-icon>
+          <span>{{ t('settings.cloud.deleteBackup') }}</span>
+        </el-button>
+      </div>
+      <div class="cloud-footer-primary">
+        <div class="drive-action-buttons">
+          <slot name="actions" :available="status?.available === true" :busy="busy" :sync="prepare">
+            <el-button
+              v-if="status?.available"
+              type="primary"
+              :loading="busy"
+              :disabled="busy"
+              :aria-label="t('settings.cloud.syncNow', {provider})"
+              :data-testid="`${kind}-sync-now`"
+              @click="prepare"
+            >
+              {{ t('settings.cloudHub.hero.syncAction') }}
+            </el-button>
+          </slot>
+        </div>
+      </div>
+    </footer>
 
     <el-dialog
       v-model="deleteVisible"

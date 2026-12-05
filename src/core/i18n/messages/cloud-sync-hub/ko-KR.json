@@ -169,5 +169,14 @@
   "settings.cloudHub.e2ee.appBoundNote": "암호는 FluentRead 앱 식별자와 결합해 로컬에서 암호화되며 평문은 업로드되지 않습니다.",
   "settings.cloudHub.scope.requiredBadge": "필수",
   "settings.cloudHub.autoSync.manualTitle": "수동 요청 동기화",
-  "settings.cloudHub.autoSync.manualHint": "장기 토큰을 저장하지 않고 동기화 시에만 인증하며 종료 후 임시 세션을 지웁니다."
+  "settings.cloudHub.autoSync.manualHint": "장기 토큰을 저장하지 않고 동기화 시에만 인증하며 종료 후 임시 세션을 지웁니다.",
+  "settings.cloudHub.e2ee.cardTitle": "종단간 암호화",
+  "settings.cloudHub.e2ee.helpTooltip": "기본적으로 내장 키로 로컬 암호화됩니다(비밀번호 불필요). 더 강력한 보호를 원하면 6자 이상의 개인 암호를 설정할 수 있으며 분실 시 복구할 수 없습니다.",
+  "settings.cloudHub.e2ee.defaultStatus": "현재: 기본 키 암호화",
+  "settings.cloudHub.e2ee.defaultSubtleHint": "비밀번호 불필요 · 개인 암호 선택 설정",
+  "settings.cloudHub.e2ee.customStatus": "현재: 개인 암호 보호",
+  "settings.cloudHub.e2ee.modalIntro": "기본 내장 키로 암호화됩니다. 6자 이상 개인 암호를 설정하면 앱 식별자와 결합해 로컬 암호화하며 본인만 복호화할 수 있습니다.",
+  "settings.cloudHub.e2ee.passphraseTooltip": "6자 이상의 숫자나 문자 지원. 키는 로컬에서 파생되며 평문은 업로드되지 않습니다.",
+  "settings.cloudHub.e2ee.retentionTooltip": "이번만: 동기화 후 삭제. 세션 유지: 브라우저 종료 시 삭제. 기기 저장: 자동 동기화용으로 로컬 암호화 보관.",
+  "settings.cloudHub.provider.statusReady": "준비됨"
 }

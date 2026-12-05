@@ -1,8 +1,8 @@
 <!--
 @file src/features/settings/ui/cloud-sync/CloudSyncStatusHero.vue
-文件职责：在当前云同步供应商面板顶部呈现紧凑统一的状态与主操作横幅，集中展示供应商标识、连接与同步状态、默认加密/个人口令保护徽章、内联主次操作区与遥测配额条。
-主要内容：将状态圆点、供应商名称、加密模式徽章、账号/目录/最近同步元信息与主要操作按钮收拢至首屏横幅内；支持通过具名插槽注入供应商自定义记录元信息、主次操作按钮（含删除备份快捷入口）与浏览器配额内联进度条。
-模块边界：纯展示型横幅布局组件，不发起后台消息或读写本地配置，所有状态与操作回调均由父级 RemoteConfigSync 与供应商包装组件注入。
+文件职责：在云同步供应商面板顶部呈现轻量级状态遥测横条，展示供应商连接状态、账号与最近同步时间及右侧内联配额或快捷链接，不放置主操作按钮以保持自上而下的自然阅读流。
+主要内容：左侧展示状态圆点、供应商名称与紧凑单行连接/同步元信息；右侧具名插槽承载浏览器原生同步内联配额胶囊或私密 Gist 直达链接；底部可选遥测插槽仅在存在配额预警或令牌权限告警时展开。
+模块边界：纯展示型顶部状态横条，不发起后台消息或读写本地配置，所有状态数据均由父级 RemoteConfigSync 与供应商包装组件注入。
 -->
 <template>
   <div class="cloud-hero" data-testid="cloud-sync-hero">
@@ -27,8 +27,8 @@
           </slot>
         </div>
       </div>
-      <div v-if="$slots.actions" class="cloud-hero-actions" data-testid="cloud-hero-actions">
-        <slot name="actions" />
+      <div v-if="$slots.right" class="cloud-hero-right" data-testid="cloud-hero-right">
+        <slot name="right" />
       </div>
     </div>
     <div v-if="$slots.telemetry" class="cloud-hero-telemetry" data-testid="cloud-hero-telemetry">

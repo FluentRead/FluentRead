@@ -169,5 +169,14 @@
   "settings.cloudHub.e2ee.appBoundNote": "Combinée à l'identifiant FluentRead pour chiffrer en local avant l'envoi ; aucun texte clair n'est transmis.",
   "settings.cloudHub.scope.requiredBadge": "Requis",
   "settings.cloudHub.autoSync.manualTitle": "Synchronisation manuelle à la demande",
-  "settings.cloudHub.autoSync.manualHint": "Aucun jeton persistant enregistré ; autorisation ponctuelle puis effacement de la session temporaire."
+  "settings.cloudHub.autoSync.manualHint": "Aucun jeton persistant enregistré ; autorisation ponctuelle puis effacement de la session temporaire.",
+  "settings.cloudHub.e2ee.cardTitle": "Chiffrement de bout en bout",
+  "settings.cloudHub.e2ee.helpTooltip": "Chiffré localement avec la clé intégrée (sans mot de passe). Pour plus de confidentialité, définissez une phrase personnelle (6+ caractères) combinée à l'identifiant de l'app ; impossible à récupérer en cas d'oubli.",
+  "settings.cloudHub.e2ee.defaultStatus": "Actif : Chiffrement par défaut",
+  "settings.cloudHub.e2ee.defaultSubtleHint": "Sans mot de passe · phrase personnelle facultative",
+  "settings.cloudHub.e2ee.customStatus": "Actif : Phrase personnelle",
+  "settings.cloudHub.e2ee.modalIntro": "Utilise la clé intégrée par défaut ; une phrase personnelle de 6+ caractères chiffre en local avec l'identifiant de l'app.",
+  "settings.cloudHub.e2ee.passphraseTooltip": "6+ lettres ou chiffres ; clé dérivée en local, aucun texte clair envoyé.",
+  "settings.cloudHub.e2ee.retentionTooltip": "Cette fois uniquement : effacée après synchro. Session : effacée à la fermeture. Cet appareil : stockée chiffrée pour la synchro auto.",
+  "settings.cloudHub.provider.statusReady": "Prêt"
 }

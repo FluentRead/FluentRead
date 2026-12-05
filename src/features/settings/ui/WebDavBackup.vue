@@ -25,8 +25,8 @@
       <el-alert v-if="error && !settingsVisible" :title="error" type="error" :closable="false" show-icon />
     </template>
     <template #actions="{available, sync}">
-      <el-button v-if="connection && available" type="primary" :loading="syncBusy" :disabled="busy" :aria-label="t('settings.cloud.syncNow', {provider: 'WebDAV'})" data-testid="webdav-sync-now" @click="sync">{{ t('settings.cloudHub.hero.syncAction') }}</el-button>
       <el-button :type="connection ? 'default' : 'primary'" :loading="settingsBusy && action === 'load'" :disabled="busy" data-testid="webdav-setup" @click="openSettings">{{ t(connection ? 'settings.webdav.editConnection' : 'settings.webdav.setup') }}</el-button>
+      <el-button v-if="connection && available" type="primary" :loading="syncBusy" :disabled="busy" :aria-label="t('settings.cloud.syncNow', {provider: 'WebDAV'})" data-testid="webdav-sync-now" @click="sync">{{ t('settings.cloudHub.hero.syncAction') }}</el-button>
     </template>
     <template #record="{status, statusText}">
       <template v-if="connection">

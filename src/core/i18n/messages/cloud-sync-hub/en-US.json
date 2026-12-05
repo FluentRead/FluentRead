@@ -169,5 +169,14 @@
   "settings.cloudHub.e2ee.appBoundNote": "Combined with FluentRead's app identifier for local encryption before upload; plaintext is never sent.",
   "settings.cloudHub.scope.requiredBadge": "Required",
   "settings.cloudHub.autoSync.manualTitle": "On-demand manual sync",
-  "settings.cloudHub.autoSync.manualHint": "No long-lived tokens stored; authorizes per sync and clears the temporary session afterward."
+  "settings.cloudHub.autoSync.manualHint": "No long-lived tokens stored; authorizes per sync and clears the temporary session afterward.",
+  "settings.cloudHub.e2ee.cardTitle": "End-to-end encryption",
+  "settings.cloudHub.e2ee.helpTooltip": "Encrypted locally with the built-in default key (no password needed). For stronger privacy, set a personal passphrase (6+ chars) combined with FluentRead's app identifier — only you can decrypt and forgotten passphrases cannot be recovered.",
+  "settings.cloudHub.e2ee.defaultStatus": "Active: Default key encryption",
+  "settings.cloudHub.e2ee.defaultSubtleHint": "No password needed · optional personal passphrase",
+  "settings.cloudHub.e2ee.customStatus": "Active: Personal passphrase",
+  "settings.cloudHub.e2ee.modalIntro": "Uses the built-in key by default; a 6+ char personal passphrase combines with the app identifier locally so only you can decrypt.",
+  "settings.cloudHub.e2ee.passphraseTooltip": "6+ letters or digits; key is derived locally and plaintext is never uploaded.",
+  "settings.cloudHub.e2ee.retentionTooltip": "This sync only: cleared right after sync. Session: cleared when browser closes. This device: stored encrypted locally for auto-sync.",
+  "settings.cloudHub.provider.statusReady": "Ready"
 }

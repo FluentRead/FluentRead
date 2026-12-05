@@ -16,23 +16,22 @@
     @busy="setSyncBusy"
     @status-updated="emit('statusUpdated', $event)"
   >
-    <template v-if="connection && (safeGistUrl || connection.scopeWarning)" #telemetry>
-      <div class="gist-telemetry" data-testid="github-gist-telemetry">
-        <div v-if="safeGistUrl" class="gist-link-row">
-          <a
-            :href="safeGistUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="gist-open-link"
-            data-testid="github-gist-open-link"
-          >
-            {{ t('settings.cloudHub.gist.openGist') }}
-          </a>
-        </div>
-        <div v-if="connection.scopeWarning" class="gist-scope-warning" role="status" data-testid="github-gist-scope-warning">
-          <span class="e2ee-badge is-locked">{{ t('settings.cloudHub.gist.scopeWarningBadge') }}</span>
-          <p>{{ t('settings.cloudHub.gist.scopeWarningText') }}</p>
-        </div>
+    <template v-if="connection && safeGistUrl" #hero-right>
+      <a
+        :href="safeGistUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="gist-open-link"
+        data-testid="github-gist-open-link"
+      >
+        {{ t('settings.cloudHub.gist.openGist') }}
+      </a>
+    </template>
+
+    <template v-if="connection?.scopeWarning" #telemetry>
+      <div class="gist-scope-warning" role="status" data-testid="github-gist-scope-warning">
+        <span class="e2ee-badge is-locked">{{ t('settings.cloudHub.gist.scopeWarningBadge') }}</span>
+        <p>{{ t('settings.cloudHub.gist.scopeWarningText') }}</p>
       </div>
     </template>
 
@@ -51,6 +50,15 @@
 
     <template #actions="{available, sync}">
       <el-button
+        :type="connection ? 'default' : 'primary'"
+        :loading="settingsBusy && action === 'load'"
+        :disabled="busy"
+        data-testid="github-gist-setup"
+        @click="openSettings"
+      >
+        {{ t(connection ? 'settings.cloudHub.gist.editConnection' : 'settings.cloudHub.gist.setup') }}
+      </el-button>
+      <el-button
         v-if="connection && available"
         type="primary"
         :loading="syncBusy"
@@ -60,15 +68,6 @@
         @click="sync"
       >
         {{ t('settings.cloudHub.hero.syncAction') }}
-      </el-button>
-      <el-button
-        :type="connection ? 'default' : 'primary'"
-        :loading="settingsBusy && action === 'load'"
-        :disabled="busy"
-        data-testid="github-gist-setup"
-        @click="openSettings"
-      >
-        {{ t(connection ? 'settings.cloudHub.gist.editConnection' : 'settings.cloudHub.gist.setup') }}
       </el-button>
     </template>
 

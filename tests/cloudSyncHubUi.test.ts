@@ -334,13 +334,17 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']) {
             expect(host.querySelector(`[data-testid="cloud-method-${id}"]`), id).not.toBeNull();
         }
-        expect(host.querySelector('[data-provider="google-drive"]')?.textContent).toContain('settings.cloudHub.pill.chromiumDesktop');
-        expect(host.querySelector('[data-provider="google-drive"]')?.getAttribute('title')).toBe('settings.cloudHub.provider.google-drive.summary');
+        expect(host.querySelector('[data-testid="cloud-provider-tooltip-google-drive"]')?.textContent).toContain('settings.cloudHub.pill.chromiumDesktop');
         expect(host.querySelector('.cloud-provider-summary')).toBeNull();
+        expect(host.querySelector('.cloud-pill')).toBeNull();
         expect(host.querySelector('[data-testid="cloud-hub-recommendation"]')).toBeNull();
         expect(host.querySelector('[data-testid="cloud-privacy-content"]')?.textContent).toContain('settings.drive.privacyStorage');
         expect(host.querySelector('[data-testid="google-drive-sync"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="cloud-auto-sync-manual"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-sync-hero"] [data-testid="google-drive-sync-now"]')).toBeNull();
+        expect(host.querySelector('[data-testid="cloud-action-footer"] [data-testid="google-drive-sync-now"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-e2ee-default-hint"]')?.textContent).toContain('settings.cloudHub.e2ee.defaultSubtleHint');
+        expect(host.querySelector('[data-testid="cloud-e2ee-help"]')).not.toBeNull();
 
         const switchTo = async (id: string) => {
             const radio = host.querySelector<HTMLInputElement>(`[data-testid="cloud-method-${id}"]`)!;
@@ -425,22 +429,25 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         await settle();
 
         expect(host.querySelector('[data-testid="browser-sync-quota-text"]')?.textContent).toBe('84.0 / 90 KB');
-        expect(host.querySelector('.browser-quota-inline')?.getAttribute('title')).toContain('chunks=12');
+        expect(host.querySelector('[data-testid="browser-sync-quota-help"]')?.getAttribute('aria-label')).toContain('chunks=12');
         expect(host.querySelector('[data-testid="browser-sync-quota-bar"]')?.getAttribute('aria-valuenow')).toBe('94');
         expect(host.querySelector('[data-testid="browser-sync-quota-warning"]')).not.toBeNull();
         expect(host.querySelector('[data-testid="browser-sync-hint"]')).toBeNull();
 
         // E2EE gate banner appears because sensitive is enabled while in default encryption mode
         expect(host.querySelector('[data-testid="cloud-e2ee-sensitive-gate"]')).not.toBeNull();
-        // Clicking sync blocks before calling client.prepare
+        // Clicking sync in bottom action footer blocks before calling client.prepare
+        expect(host.querySelector('[data-testid="cloud-action-footer"] [data-testid="browser-sync-sync-now"]')).not.toBeNull();
         await click(host, '[data-testid="browser-sync-sync-now"]');
         expect(mocks.browserSyncPrepare).not.toHaveBeenCalled();
         expect(host.textContent).toContain('settings.cloudHub.e2eeGate.title');
 
-        // Clicking one-click setup opens E2EE passphrase dialog with Default vs Custom comparison and 6-char min validation
+        // Clicking one-click setup opens streamlined E2EE passphrase dialog with 6-char min validation and hover help tooltips
         await click(host, '[data-testid="cloud-e2ee-gate-setup"]');
-        expect(host.querySelector('[data-testid="cloud-e2ee-compare"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="cloud-e2ee-app-bound-note"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-e2ee-modal-intro"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-e2ee-passphrase-help"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-e2ee-retention-help"]')).not.toBeNull();
+        expect(host.querySelector('.e2ee-compare')).toBeNull();
         expect(host.querySelector('[data-testid="cloud-e2ee-setup-passphrase"]')).not.toBeNull();
 
         // 5-char passphrase is rejected as too-short

@@ -1,4 +1,10 @@
 {
+  "settings.advanced.translationLoadingStyle.dailyRandom.label": "毎日ランダム",
+  "settings.advanced.translationLoadingStyle.dailyRandom.description": "毎日自動で別の読み込みスタイルに切り替わり、その日はすべてのページで統一されます。",
+  "settings.advanced.translationLoadingStyle.dailyRandom.todayBadge": "今日 · {style}",
+  "settings.advanced.translationLoadingStyle.eachRandom.label": "毎回ランダム",
+  "settings.advanced.translationLoadingStyle.eachRandom.description": "翻訳するたびに読み込みスタイルをランダムに選び、毎回新鮮な見た目を楽しめます。",
+  "settings.advanced.translationLoadingStyle.eachRandom.badge": "毎回変化",
   "settings.advanced.translationLoadingStyle.star.label": "きらめく星",
   "settings.advanced.translationLoadingStyle.star.description": "金色の五芒星が小さな光と揺れながら輝き、待ち時間を楽しく彩ります。",
   "settings.advanced.translationLoadingStyle.rainbow.label": "虹のアーチ",

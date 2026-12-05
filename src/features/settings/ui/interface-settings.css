@@ -72,6 +72,7 @@
   min-width: 0;
   align-content: start;
   gap: 14px;
+  contain: layout style;
 }
 
 .skin-mode-panel {
@@ -1078,6 +1079,7 @@
   background: var(--surface);
   text-align: left;
   cursor: pointer;
+  contain: layout style paint;
   transition: border-color 150ms ease, background 150ms ease;
 }
 

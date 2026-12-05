@@ -15,7 +15,10 @@ import {
     popupQuickFeatureOptions,
 } from './interfaceAppearance';
 import {LOCAL_TTS_MODE_OPTIONS} from './localTts';
-import {translationLoadingStyleOptions} from './translationLoadingStyle';
+import {
+    translationLoadingRandomStyleOptions,
+    translationLoadingStyleOptions,
+} from './translationLoadingStyle';
 
 export type DiffLabelOption = {value: unknown; label: string};
 
@@ -69,7 +72,10 @@ export const INTERFACE_FONT_LABELS = new Map<unknown, string>([
     ['lxgw-wenkai', '霞鹜文楷 · 手写'],
     ['noto-serif-sc', 'Noto Serif SC · 书卷'],
 ]);
-export const TRANSLATION_LOADING_STYLE_LABELS = labelsFor(translationLoadingStyleOptions);
+export const TRANSLATION_LOADING_STYLE_LABELS = labelsFor([
+    ...translationLoadingRandomStyleOptions,
+    ...translationLoadingStyleOptions,
+]);
 export const TRANSLATION_SCOPE_LABELS = new Map<unknown, string>([['content', '关闭'], ['all', '开启']]);
 export const POPUP_MODULE_LABELS = new Map<string, string>(popupModuleOptions.map((item) => [item.id, item.label]));
 export const POPUP_QUICK_FEATURE_LABELS = new Map<string, string>(

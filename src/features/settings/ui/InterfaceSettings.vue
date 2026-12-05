@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/InterfaceSettings.vue
  * 文件职责：组织译文样式、Popup 专属皮肤展台（含固定皮肤、每日随机、每次随机切换）、动画加载效果、菜单栏布局与界面字体及逐句高亮、完整句学习外观分组，其中网页译文样式排在第一位，完整句学习外观紧随菜单栏布局。
- * 主要内容：Popup 皮肤面板采用双栏 Studio 展台：左侧粘性 1:1 实时 Popup 舞台（支持浅/深/跟随预览切换、随机模式状态徽标与悬停即时预演且零配置污染），右侧提供皮肤切换方式分段单选（固定皮肤/每日随机/每次随机与随机预览换款）、系列筛选与纯 CSS 微缩弹窗卡片网格（支持鼠标悬停零闪烁预览、键盘二维方向导航与 Home/End、一键恢复默认），并确保皮肤仅作用于 Popup 与局部 `.popup-skin-scope` 预览容器而不影响设置页本体；菜单栏布局与字体下载、重试、确认清除均保留完整生命周期保护。
+ * 主要内容：Popup 皮肤面板采用双栏 Studio 展台：左侧粘性 1:1 实时 Popup 舞台（支持浅/深/跟随预览切换、随机模式状态徽标与悬停即时预演且零配置污染），右侧提供皮肤切换方式分段单选（固定皮肤/每日随机/每次随机与随机预览换款）、系列筛选与纯 CSS 微缩弹窗卡片网格（支持滚动期抑制悬停抖动、按明暗极性缓存卡片样式对象、键盘二维方向导航与 Home/End、一键恢复默认），并确保皮肤仅作用于 Popup 与局部 `.popup-skin-scope` 预览容器而不影响设置页本体；菜单栏布局与字体下载、重试、确认清除均保留完整生命周期保护。
  * 侧边栏：在菜单栏布局中为支持原生侧边栏的 Chromium 宿主提供显示范围选择。
  * 模块边界：本组件只负责界面配置的展示与双向绑定，不直接读写浏览器存储、不负责全局主题切换，也不关闭翻译功能本身；译文样式细节由 TranslationStyleSettings 负责。
 -->
@@ -41,7 +41,7 @@
           @update:theme-mode="previewThemeMode = $event"
         />
 
-        <div class="skin-gallery" @pointerleave="clearGalleryHover">
+        <div ref="skinGalleryElement" class="skin-gallery" @pointerleave="clearGalleryHover">
           <div class="skin-mode-panel">
             <div class="skin-mode-row">
               <span id="skin-mode-label" class="skin-mode-label">{{ t('settings.interface.skinRandom.modeLabel') }}</span>
@@ -85,7 +85,6 @@
               </button>
             </div>
           </div>
-
           <div class="skin-filter-bar" role="group" :aria-label="translateLegacy('弹窗风格')">
             <button
               type="button"
@@ -154,8 +153,8 @@
                   <span
                     class="skin-card-stage"
                     :data-card-style="skin.preview.cardStyle"
-                    :data-card-dark="skin.toneMode === 'dark' || effectiveStudioTheme === 'dark' ? 'true' : 'false'"
-                    :style="getCardPreviewVars(skin)"
+                    :data-card-dark="cardPreviewMeta[skin.value].dark ? 'true' : 'false'"
+                    :style="cardPreviewMeta[skin.value].vars"
                     aria-hidden="true"
                   >
                     <span
@@ -195,9 +194,9 @@
                     </span>
                     <span class="skin-card-meta-row">
                       <span class="skin-card-swatches" aria-hidden="true">
-                        <i :style="{ background: getCardTone(skin).swatches[0] }" />
-                        <i :style="{ background: getCardTone(skin).swatches[1] }" />
-                        <i :style="{ background: getCardTone(skin).swatches[2] }" />
+                        <i :style="cardPreviewMeta[skin.value].swatchStyles[0]" />
+                        <i :style="cardPreviewMeta[skin.value].swatchStyles[1]" />
+                        <i :style="cardPreviewMeta[skin.value].swatchStyles[2]" />
                       </span>
                       <span class="skin-card-tag">{{ translateLegacy(skin.badge) }}</span>
                     </span>
@@ -413,7 +412,7 @@
 <script lang="ts" setup>
 import './interface-font-previews.css'
 import SettingsPanel from './components/SettingsPanel.vue'
-import {computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, ref, watch} from 'vue'
+import {computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import type {Config} from '@/src/core/config/model'
 import {
@@ -437,7 +436,6 @@ import {
   type InterfaceSkin,
   type InterfaceSkinGroupId,
   type InterfaceSkinMode,
-  type InterfaceSkinOption,
 } from '@/src/core/config/interfaceAppearance'
 import {
   formatLocalDateKey,
@@ -485,10 +483,26 @@ const previewThemeMode = ref<SkinPreviewThemeMode>('auto')
 const effectiveStudioTheme = computed<'light' | 'dark'>(() => previewThemeMode.value === 'auto' ? (appDark.value ? 'dark' : 'light') : previewThemeMode.value)
 
 const activeCollection = ref<'all' | InterfaceSkinGroupId>('all')
+const skinGalleryElement = shallowRef<HTMLElement | null>(null)
 const hoveredSkinId = ref<InterfaceSkin | null>(null)
 const focusedSkinId = ref<InterfaceSkin | null>(null)
 const skinAnnouncement = ref('')
+const SKIN_HOVER_ENTER_DELAY_MS = 48
+const SKIN_HOVER_LEAVE_DELAY_MS = 80
+const SKIN_SCROLL_SUPPRESS_MS = 160
+let hoverEnterTimer: ReturnType<typeof setTimeout> | null = null
 let hoverLeaveTimer: ReturnType<typeof setTimeout> | null = null
+let scrollCooldownTimer: ReturnType<typeof setTimeout> | null = null
+let scrollHoverSuppressed = false
+let scrollContainer: HTMLElement | null = null
+let wheelHost: HTMLElement | null = null
+
+function cancelHoverEnter(): void {
+  if (hoverEnterTimer !== null) {
+    clearTimeout(hoverEnterTimer)
+    hoverEnterTimer = null
+  }
+}
 
 function cancelHoverLeave(): void {
   if (hoverLeaveTimer !== null) {
@@ -497,24 +511,49 @@ function cancelHoverLeave(): void {
   }
 }
 
+function cancelScrollCooldown(): void {
+  if (scrollCooldownTimer !== null) {
+    clearTimeout(scrollCooldownTimer)
+    scrollCooldownTimer = null
+  }
+  scrollHoverSuppressed = false
+}
+
+function markSkinGalleryScrolling(): void {
+  cancelHoverEnter()
+  scrollHoverSuppressed = true
+  if (scrollCooldownTimer !== null) clearTimeout(scrollCooldownTimer)
+  scrollCooldownTimer = setTimeout(() => {
+    scrollCooldownTimer = null
+    scrollHoverSuppressed = false
+  }, SKIN_SCROLL_SUPPRESS_MS)
+}
+
 function clearGalleryHover(): void {
+  cancelHoverEnter()
   cancelHoverLeave()
   hoveredSkinId.value = null
 }
 
 function handleSkinPointerEnter(event: PointerEvent, skin: InterfaceSkin): void {
-  if (event.pointerType !== 'mouse' || !skinEditorActive.value) return
+  if (event.pointerType !== 'mouse' || !skinEditorActive.value || scrollHoverSuppressed) return
   cancelHoverLeave()
-  hoveredSkinId.value = skin
+  cancelHoverEnter()
+  if (hoveredSkinId.value === skin) return
+  hoverEnterTimer = setTimeout(() => {
+    hoverEnterTimer = null
+    if (!scrollHoverSuppressed && skinEditorActive.value) hoveredSkinId.value = skin
+  }, SKIN_HOVER_ENTER_DELAY_MS)
 }
 
 function handleSkinPointerLeave(skin: InterfaceSkin): void {
+  cancelHoverEnter()
   if (hoveredSkinId.value !== skin) return
   cancelHoverLeave()
   hoverLeaveTimer = setTimeout(() => {
     hoverLeaveTimer = null
     if (hoveredSkinId.value === skin) hoveredSkinId.value = null
-  }, 80)
+  }, SKIN_HOVER_LEAVE_DELAY_MS)
 }
 
 function handleSkinFocus(skin: InterfaceSkin): void {
@@ -617,28 +656,44 @@ function handleSkinModeKeydown(event: KeyboardEvent): void {
   target?.focus()
 }
 
-function getCardTone(skin: InterfaceSkinOption) {
-  return skin.toneMode === 'dark' || effectiveStudioTheme.value === 'dark' ? skin.preview.dark : skin.preview.light
+type SkinCardPreviewMeta = {
+  dark: boolean
+  vars: Record<string, string>
+  swatchStyles: readonly [{background: string}, {background: string}, {background: string}]
 }
 
-function getCardPreviewVars(skin: InterfaceSkinOption): Record<string, string> {
-  const tone = getCardTone(skin)
-  return {
-    '--mini-mat': tone.mat,
-    '--mini-canvas': tone.canvas,
-    '--mini-surface': tone.surface,
-    '--mini-soft': tone.surfaceSoft,
-    '--mini-border': tone.border,
-    '--mini-ink': tone.ink,
-    '--mini-accent': tone.accent,
-    '--mini-action': tone.actionBg,
-    '--mini-action-ink': tone.actionInk,
-    '--mini-icon-fg': tone.iconFg,
-    '--mini-panel-radius': `${skin.preview.panelRadius}px`,
-    '--mini-control-radius': `${skin.preview.controlRadius}px`,
-    '--mini-border-width': `${skin.preview.borderWidth}px`,
+const cardPreviewMeta = computed<Record<InterfaceSkin, SkinCardPreviewMeta>>(() => {
+  const studioDark = effectiveStudioTheme.value === 'dark'
+  const entries = {} as Record<InterfaceSkin, SkinCardPreviewMeta>
+  for (const skin of interfaceSkinOptions) {
+    const dark = skin.toneMode === 'dark' || studioDark
+    const tone = dark ? skin.preview.dark : skin.preview.light
+    entries[skin.value] = {
+      dark,
+      vars: {
+        '--mini-mat': tone.mat,
+        '--mini-canvas': tone.canvas,
+        '--mini-surface': tone.surface,
+        '--mini-soft': tone.surfaceSoft,
+        '--mini-border': tone.border,
+        '--mini-ink': tone.ink,
+        '--mini-accent': tone.accent,
+        '--mini-action': tone.actionBg,
+        '--mini-action-ink': tone.actionInk,
+        '--mini-icon-fg': tone.iconFg,
+        '--mini-panel-radius': `${skin.preview.panelRadius}px`,
+        '--mini-control-radius': `${skin.preview.controlRadius}px`,
+        '--mini-border-width': `${skin.preview.borderWidth}px`,
+      },
+      swatchStyles: [
+        {background: tone.swatches[0]},
+        {background: tone.swatches[1]},
+        {background: tone.swatches[2]},
+      ],
+    }
   }
-}
+  return entries
+})
 
 function selectInterfaceSkin(skin: string): void {
   if (!skinEditorActive.value) return
@@ -748,11 +803,35 @@ watch(() => [fontEditorActive.value, props.config, props.config.interfaceFont], 
 }, {flush: 'sync'})
 watch(fontClearDialogOpen, open => {if (!open) pendingClear.value = null}, {flush: 'sync'})
 watch(fontEditorActive, active => {if (active) void refreshInterfaceFontAvailability()}, {immediate: true})
-onActivated(() => {viewActive.value = true;syncCurrentDateKey()})
-onDeactivated(() => {viewActive.value = false;clearGalleryHover();focusedSkinId.value = null})
+function detachScrollSuppression(): void {
+  scrollContainer?.removeEventListener('scroll', markSkinGalleryScrolling)
+  scrollContainer = null
+  wheelHost?.removeEventListener('wheel', markSkinGalleryScrolling)
+  wheelHost = null
+}
+
+function attachScrollSuppression(): void {
+  detachScrollSuppression()
+  const gallery = skinGalleryElement.value
+  if (gallery) {
+    wheelHost = gallery
+    wheelHost.addEventListener('wheel', markSkinGalleryScrolling, {passive: true})
+  }
+  const container = gallery?.closest<HTMLElement>('.settings-card') ?? null
+  if (container) {
+    scrollContainer = container
+    scrollContainer.addEventListener('scroll', markSkinGalleryScrolling, {passive: true})
+  }
+}
+
+onMounted(attachScrollSuppression)
+onActivated(() => {viewActive.value = true;syncCurrentDateKey();attachScrollSuppression()})
+onDeactivated(() => {viewActive.value = false;clearGalleryHover();cancelScrollCooldown();detachScrollSuppression();focusedSkinId.value = null})
 onBeforeUnmount(() => {
   viewActive.value = false
   clearGalleryHover()
+  cancelScrollCooldown()
+  detachScrollSuppression()
   focusedSkinId.value = null
   systemThemeMedia?.removeEventListener('change', handleSystemThemeChange)
   if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', syncCurrentDateKey)

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import pkg from '../../../../package.json'
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue'
 import UiIcon from '@/src/ui/components/UiIcon.vue'
+
+const appVersion = `v${pkg.version}`
 
 const translated = ref(false)
 const alwaysSite = ref(false)
@@ -20,7 +23,7 @@ const features = [
         <span class="fr-popup-spec-logo" aria-hidden="true">A中</span>
         <div>
           <strong>流畅阅读</strong>
-          <small>v0.0.44</small>
+          <small>{{ appVersion }}</small>
         </div>
       </div>
       <div class="fr-popup-spec-actions">

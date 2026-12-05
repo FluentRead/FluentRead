@@ -49,65 +49,130 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
         </div>
       </div>
 
-      <div class="adv-doc-stage">
-        <div class="adv-doc-pane adv-doc-orig">
-          <div class="adv-doc-orig-inner">
-            <span class="adv-doc-tag">{{ t('原文版面 · PDF', 'Original · PDF') }}</span>
-            <h4 class="adv-doc-h">{{ t('2.1 Mass–Energy Equivalence', '2.1 质能等价关系') }}</h4>
-            <p class="adv-doc-p">
+      <div class="adv-doc-stage-wrap ld-lock">
+        <!-- Invisible 50/50 split sizer locks document frame height to 0px shift -->
+        <div class="ld-sizer adv-doc-stage adv-doc-sizer" aria-hidden="true">
+          <div class="adv-doc-pane adv-doc-orig adv-doc-orig-static">
+            <div class="adv-doc-orig-inner">
+              <span class="adv-doc-tag">{{ t('原文版面 · PDF', 'Original · PDF') }}</span>
+              <h4 class="adv-doc-h">{{ t('2.1 Mass–Energy Equivalence', '2.1 质能等价关系') }}</h4>
+              <p class="adv-doc-p">
+                {{
+                  t(
+                    'Rest energy is directly proportional to invariant mass in any inertial frame.',
+                    '在任意惯性参考系中，静止能量与不变质量成严格正比。'
+                  )
+                }}
+              </p>
+              <div class="adv-doc-formula">
+                <span>E = mc²</span>
+                <em>Eq. (1)</em>
+              </div>
+              <p class="adv-doc-p">
+                {{
+                  t(
+                    'Equations, headings, and citations remain anchored in place.',
+                    '公式、标题与文献编号均完整保留原有排版位置。'
+                  )
+                }}
+              </p>
+            </div>
+          </div>
+
+          <div class="adv-doc-pane adv-doc-tr">
+            <div class="adv-doc-tr-head">
+              <span class="adv-doc-tag adv-doc-tag-tr">
+                <span class="adv-doc-t-bi-static">{{ t('译文对照 · 保留公式', 'Translated · Formulas kept') }}</span>
+                <span class="adv-doc-t-single-static">{{ t('单栏译文视图 · 沉浸阅读', 'Translation-only view · Focused') }}</span>
+              </span>
+              <span class="adv-doc-eq-badge">{{ t('公式已锁定', 'Eq. locked') }}</span>
+            </div>
+            <h4 class="adv-doc-h adv-doc-h-tr">
+              {{ t('2.1 质能等价关系', '2.1 Mass–Energy Equivalence') }}
+            </h4>
+            <p class="adv-doc-p adv-doc-p-tr">
               {{
                 t(
-                  'Rest energy is directly proportional to invariant mass in any inertial frame.',
-                  '在任意惯性参考系中，静止能量与不变质量成严格正比。'
+                  '在任意惯性参考系中，静止能量与不变质量成严格正比。',
+                  'Rest energy is directly proportional to invariant mass in any inertial frame.'
                 )
               }}
             </p>
-            <div class="adv-doc-formula">
+            <div class="adv-doc-formula adv-doc-formula-tr">
               <span>E = mc²</span>
               <em>Eq. (1)</em>
             </div>
-            <p class="adv-doc-p">
+            <p class="adv-doc-p adv-doc-p-tr">
               {{
                 t(
-                  'Equations, headings, and citations remain anchored in place.',
-                  '公式、标题与文献编号均完整保留原有排版位置。'
+                  '公式、标题与文献编号均完整保留原有排版位置。',
+                  'Equations, headings, and citations remain anchored in place.'
                 )
               }}
             </p>
           </div>
         </div>
 
-        <div class="adv-doc-pane adv-doc-tr">
-          <div class="adv-doc-tr-head">
-            <span class="adv-doc-tag adv-doc-tag-tr">
-              <span class="adv-doc-t-bi">{{ t('译文对照 · 保留公式', 'Translated · Formulas kept') }}</span>
-              <span class="adv-doc-t-single">{{ t('单栏译文视图 · 沉浸阅读', 'Translation-only view · Focused') }}</span>
-            </span>
-            <span class="adv-doc-eq-badge">{{ t('公式已锁定', 'Eq. locked') }}</span>
+        <div class="ld-live adv-doc-stage">
+          <div class="adv-doc-pane adv-doc-orig">
+            <div class="adv-doc-orig-inner">
+              <span class="adv-doc-tag">{{ t('原文版面 · PDF', 'Original · PDF') }}</span>
+              <h4 class="adv-doc-h">{{ t('2.1 Mass–Energy Equivalence', '2.1 质能等价关系') }}</h4>
+              <p class="adv-doc-p">
+                {{
+                  t(
+                    'Rest energy is directly proportional to invariant mass in any inertial frame.',
+                    '在任意惯性参考系中，静止能量与不变质量成严格正比。'
+                  )
+                }}
+              </p>
+              <div class="adv-doc-formula">
+                <span>E = mc²</span>
+                <em>Eq. (1)</em>
+              </div>
+              <p class="adv-doc-p">
+                {{
+                  t(
+                    'Equations, headings, and citations remain anchored in place.',
+                    '公式、标题与文献编号均完整保留原有排版位置。'
+                  )
+                }}
+              </p>
+            </div>
           </div>
-          <h4 class="adv-doc-h adv-doc-h-tr adv-doc-rv1">
-            {{ t('2.1 质能等价关系', '2.1 Mass–Energy Equivalence') }}
-          </h4>
-          <p class="adv-doc-p adv-doc-p-tr adv-doc-rv2">
-            {{
-              t(
-                '在任意惯性参考系中，静止能量与不变质量成严格正比。',
-                'Rest energy is directly proportional to invariant mass in any inertial frame.'
-              )
-            }}
-          </p>
-          <div class="adv-doc-formula adv-doc-formula-tr adv-doc-rv2">
-            <span>E = mc²</span>
-            <em>Eq. (1)</em>
+
+          <div class="adv-doc-pane adv-doc-tr">
+            <div class="adv-doc-tr-head">
+              <span class="adv-doc-tag adv-doc-tag-tr">
+                <span class="adv-doc-t-bi">{{ t('译文对照 · 保留公式', 'Translated · Formulas kept') }}</span>
+                <span class="adv-doc-t-single">{{ t('单栏译文视图 · 沉浸阅读', 'Translation-only view · Focused') }}</span>
+              </span>
+              <span class="adv-doc-eq-badge">{{ t('公式已锁定', 'Eq. locked') }}</span>
+            </div>
+            <h4 class="adv-doc-h adv-doc-h-tr adv-doc-rv1">
+              {{ t('2.1 质能等价关系', '2.1 Mass–Energy Equivalence') }}
+            </h4>
+            <p class="adv-doc-p adv-doc-p-tr adv-doc-rv2">
+              {{
+                t(
+                  '在任意惯性参考系中，静止能量与不变质量成严格正比。',
+                  'Rest energy is directly proportional to invariant mass in any inertial frame.'
+                )
+              }}
+            </p>
+            <div class="adv-doc-formula adv-doc-formula-tr adv-doc-rv2">
+              <span>E = mc²</span>
+              <em>Eq. (1)</em>
+            </div>
+            <p class="adv-doc-p adv-doc-p-tr adv-doc-rv3">
+              {{
+                t(
+                  '公式、标题与文献编号均完整保留原有排版位置。',
+                  'Equations, headings, and citations remain anchored in place.'
+                )
+              }}
+            </p>
           </div>
-          <p class="adv-doc-p adv-doc-p-tr adv-doc-rv3">
-            {{
-              t(
-                '公式、标题与文献编号均完整保留原有排版位置。',
-                'Equations, headings, and citations remain anchored in place.'
-              )
-            }}
-          </p>
         </div>
       </div>
     </div>
@@ -964,10 +1029,16 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   left: 16%;
   animation: adv-doc-ptr 9.6s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
 }
+.adv-doc-stage-wrap {
+  align-items: stretch;
+}
 .adv-doc-stage {
   display: flex;
   align-items: stretch;
   min-height: 196px;
+}
+.adv-doc-orig-static {
+  animation: none !important;
 }
 .adv-doc-pane {
   padding: 15px 16px;
@@ -1011,7 +1082,9 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   color: var(--vp-c-brand-1, #d4235a);
 }
 .adv-doc-t-bi,
-.adv-doc-t-single {
+.adv-doc-t-single,
+.adv-doc-t-bi-static,
+.adv-doc-t-single-static {
   grid-area: 1 / 1;
 }
 .adv-doc-t-bi {

@@ -48,6 +48,8 @@ const {chromium} = require(path.join(playwrightRoot, 'playwright'));
 const {launchFocusSafePersistentContext, newPageWithoutForeground} = require(focusHelper);
 
 const EXPECTED_STYLE_COUNT = 23;
+const EXPECTED_RANDOM_MODE_COUNT = 2;
+const EXPECTED_PREVIEW_COUNT = EXPECTED_STYLE_COUNT + EXPECTED_RANDOM_MODE_COUNT;
 const STYLE_MARKER_RULE = '.fr-loading-visual { outline: 0.123px solid rgb(1, 2, 3); }';
 
 function sleep(milliseconds) {
@@ -160,6 +162,7 @@ async function readProbe(page) {
       }
       return {
         style: entry.host.getAttribute('data-fr-loading-style') || '',
+        randomMode: entry.host.parentElement?.getAttribute('data-random-preview') || '',
         motion: entry.host.getAttribute('data-fr-motion') || '',
         rootGetAnimationsSupported: animated.supported,
         animationSource: animated.source,
@@ -184,16 +187,20 @@ async function readProbe(page) {
 }
 
 function assertPreviewCount(state, phase) {
-  if (!state || state.totalClosedRoots !== EXPECTED_STYLE_COUNT || state.previews.length !== EXPECTED_STYLE_COUNT) {
-    throw new Error(`${phase} 没有唯一的 ${EXPECTED_STYLE_COUNT} 个 closed ShadowRoot 预览：${JSON.stringify({
+  if (!state || state.totalClosedRoots !== EXPECTED_PREVIEW_COUNT || state.previews.length !== EXPECTED_PREVIEW_COUNT) {
+    throw new Error(`${phase} 没有唯一的 ${EXPECTED_PREVIEW_COUNT} 个 closed ShadowRoot 预览：${JSON.stringify({
       totalClosedRoots: state?.totalClosedRoots,
       previewCount: state?.previews?.length,
       attachShadowCalls: state?.attachShadowCalls,
     })}`);
   }
-  const styles = state.previews.map(item => item.style);
-  if (new Set(styles).size !== EXPECTED_STYLE_COUNT || styles.some(value => !value)) {
-    throw new Error(`${phase} ${EXPECTED_STYLE_COUNT} 种预览样式标识不唯一：${JSON.stringify(styles)}`);
+  const concreteStyles = state.previews.filter(item => !item.randomMode).map(item => item.style);
+  if (concreteStyles.length !== EXPECTED_STYLE_COUNT || new Set(concreteStyles).size !== EXPECTED_STYLE_COUNT || concreteStyles.some(value => !value)) {
+    throw new Error(`${phase} ${EXPECTED_STYLE_COUNT} 种具象预览样式标识不唯一：${JSON.stringify(concreteStyles)}`);
+  }
+  const randomModes = state.previews.filter(item => item.randomMode).map(item => item.randomMode).sort();
+  if (JSON.stringify(randomModes) !== JSON.stringify(['daily-random', 'each-random'])) {
+    throw new Error(`${phase} 缺少每日随机或每次随机预览：${JSON.stringify(randomModes)}`);
   }
 }
 
@@ -256,7 +263,7 @@ async function selectInterfacePage(page, timeoutMs) {
   await picker.waitFor({state: 'visible', timeout: timeoutMs});
   await picker.scrollIntoViewIfNeeded();
   await page.waitForFunction(expected => document.querySelectorAll('.loading-style-picker .fluent-read-loading').length === expected,
-    EXPECTED_STYLE_COUNT, {timeout: timeoutMs});
+    EXPECTED_PREVIEW_COUNT, {timeout: timeoutMs});
   return {section, picker};
 }
 
@@ -405,7 +412,7 @@ async function main() {
     await page.goto(pageUrl.toString(), {waitUntil: 'domcontentloaded', timeout});
     let {section, picker} = await selectInterfacePage(page, timeout);
     const choices = await picker.locator('input[type="radio"]').evaluateAll(inputs => inputs.map(input => ({value: input.value, disabled: input.disabled})));
-    if (choices.length !== EXPECTED_STYLE_COUNT + 1 || choices.at(-1).value !== 'none' || choices.some(item => item.disabled)) throw new Error(`动画选择器必须有 ${EXPECTED_STYLE_COUNT + 1} 项，最后为可操作的“无”`);
+    if (choices.length !== EXPECTED_PREVIEW_COUNT + 1 || choices.at(-1).value !== 'none' || choices.some(item => item.disabled)) throw new Error(`动画选择器必须有 ${EXPECTED_PREVIEW_COUNT + 1} 项，最后为可操作的“无”`);
     if (await section.locator('[data-settings-panel="motion"] .el-switch').count()) throw new Error('动画样式仍有冗余开关');
     report.choices = choices;
     const motionPanel = section.locator('[data-settings-panel="motion"]');

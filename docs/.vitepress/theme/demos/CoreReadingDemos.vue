@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { withBase } from 'vitepress'
+import pkg from '../../../../package.json'
+
+const appVersion = `v${pkg.version}`
 
 export type CoreReadingDemoKind =
   | 'pin-toolbar'
@@ -87,47 +90,96 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
     </div>
 
     <div class="ld-pop-stage">
-      <!-- Webpage preview behind / left -->
-      <div class="ld-pop-page">
-        <span class="ld-pop-page-kicker">{{ t('ARTICLE · EN → ZH', '文章 · 中文 → EN') }}</span>
-        <h4 class="ld-pop-page-h">
-          {{ t('Calm bilingual reading', '跨语言阅读，不再打断思绪') }}
-        </h4>
-        <div class="ld-pop-para">
-          <p class="ld-orig">
-            {{
-              t(
-                'Good translation tools stay out of the way until you click translate.',
-                '克制的双语排版完整保留原有节奏，让你专注在内容本身。'
-              )
-            }}
-          </p>
-          <p class="ld-tr ld-pop-tr ld-pop-tr-1">
-            {{
-              t(
-                '好的翻译工具平时悄然退场，点击翻译后才清晰呈现。',
-                'A calm bilingual layout keeps the original rhythm intact so you stay focused.'
-              )
-            }}
-          </p>
+      <!-- Webpage preview behind / left (locked to full bilingual height) -->
+      <div class="ld-pop-page ld-lock">
+        <div class="ld-sizer ld-pop-page-inner" aria-hidden="true">
+          <span class="ld-pop-page-kicker">{{ t('ARTICLE · EN → ZH', '文章 · 中文 → EN') }}</span>
+          <h4 class="ld-pop-page-h">
+            {{ t('Calm bilingual reading', '跨语言阅读，不再打断思绪') }}
+          </h4>
+          <div class="ld-pop-para">
+            <p class="ld-orig">
+              {{
+                t(
+                  'Good translation tools stay out of the way until you click translate.',
+                  '克制的双语排版完整保留原有节奏，让你专注在内容本身。'
+                )
+              }}
+            </p>
+            <p class="ld-tr">
+              {{
+                t(
+                  '好的翻译工具平时悄然退场，点击翻译后才清晰呈现。',
+                  'A calm bilingual layout keeps the original rhythm intact so you stay focused.'
+                )
+              }}
+            </p>
+          </div>
+          <div class="ld-pop-para">
+            <p class="ld-orig">
+              {{
+                t(
+                  'Click once to compare both languages side by side, or restore anytime.',
+                  '点击一次即可展开对照，随时一键还原原文。'
+                )
+              }}
+            </p>
+            <p class="ld-tr">
+              {{
+                t(
+                  '点击一次即可逐段双语对照，随时一键还原原文。',
+                  'Click once to read side by side, or restore the original anytime.'
+                )
+              }}
+            </p>
+          </div>
         </div>
-        <div class="ld-pop-para">
-          <p class="ld-orig">
-            {{
-              t(
-                'Click once to compare both languages side by side, or restore anytime.',
-                '点击一次即可展开对照，随时一键还原原文。'
-              )
-            }}
-          </p>
-          <p class="ld-tr ld-pop-tr ld-pop-tr-2">
-            {{
-              t(
-                '点击一次即可逐段双语对照，随时一键还原原文。',
-                'Click once to read side by side, or restore the original anytime.'
-              )
-            }}
-          </p>
+
+        <div class="ld-live ld-pop-page-inner">
+          <span class="ld-pop-page-kicker">{{ t('ARTICLE · EN → ZH', '文章 · 中文 → EN') }}</span>
+          <h4 class="ld-pop-page-h">
+            {{ t('Calm bilingual reading', '跨语言阅读，不再打断思绪') }}
+          </h4>
+          <div class="ld-pop-para">
+            <p class="ld-orig">
+              {{
+                t(
+                  'Good translation tools stay out of the way until you click translate.',
+                  '克制的双语排版完整保留原有节奏，让你专注在内容本身。'
+                )
+              }}
+            </p>
+            <div class="ld-pop-tr-wrap ld-pop-tr-1">
+              <p class="ld-tr ld-collapse-inner">
+                {{
+                  t(
+                    '好的翻译工具平时悄然退场，点击翻译后才清晰呈现。',
+                    'A calm bilingual layout keeps the original rhythm intact so you stay focused.'
+                  )
+                }}
+              </p>
+            </div>
+          </div>
+          <div class="ld-pop-para">
+            <p class="ld-orig">
+              {{
+                t(
+                  'Click once to compare both languages side by side, or restore anytime.',
+                  '点击一次即可展开对照，随时一键还原原文。'
+                )
+              }}
+            </p>
+            <div class="ld-pop-tr-wrap ld-pop-tr-2">
+              <p class="ld-tr ld-collapse-inner">
+                {{
+                  t(
+                    '点击一次即可逐段双语对照，随时一键还原原文。',
+                    'Click once to read side by side, or restore the original anytime.'
+                  )
+                }}
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -138,7 +190,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
             <img :src="withBase('/brand-icon.webp')" width="18" height="18" alt="" />
             <div class="ld-pop-brand-text">
               <strong>{{ t('流畅阅读', 'FluentRead') }}</strong>
-              <small>v0.0.44</small>
+              <small>{{ appVersion }}</small>
             </div>
           </div>
           <div class="ld-pop-hactions">
@@ -260,13 +312,14 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
       </span>
     </div>
 
-    <div class="ld-web-body">
-      <div class="ld-web-article">
+    <div class="ld-web-body ld-lock">
+      <!-- Invisible bilingual sizer locks frame height to 0px shift across all modes -->
+      <div class="ld-sizer ld-web-article" aria-hidden="true">
         <h4 class="ld-web-h">
           {{ t('Reading across languages without losing your place.', '跨语言阅读，不再打断思绪。') }}
         </h4>
         <div class="ld-web-para">
-          <p class="ld-orig ld-web-orig">
+          <p class="ld-orig ld-web-orig-static">
             {{
               t(
                 'A calm bilingual layout keeps the original rhythm intact while translations appear right underneath.',
@@ -274,7 +327,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
               )
             }}
           </p>
-          <p class="ld-tr ld-web-tr ld-web-tr-1">
+          <p class="ld-tr">
             {{
               t(
                 '克制的双语排版完整保留原有节奏，译文自然出现在每段下方。',
@@ -284,7 +337,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
           </p>
         </div>
         <div class="ld-web-para">
-          <p class="ld-orig ld-web-orig">
+          <p class="ld-orig ld-web-orig-static">
             {{
               t(
                 'Switch between bilingual and translation-only mode anytime with a single click.',
@@ -292,7 +345,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
               )
             }}
           </p>
-          <p class="ld-tr ld-web-tr ld-web-tr-2">
+          <p class="ld-tr">
             {{
               t(
                 '随时一键在「双语对照」和「仅译文」之间切换，无需重新请求。',
@@ -300,6 +353,56 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
               )
             }}
           </p>
+        </div>
+      </div>
+
+      <div class="ld-live ld-web-article">
+        <h4 class="ld-web-h">
+          {{ t('Reading across languages without losing your place.', '跨语言阅读，不再打断思绪。') }}
+        </h4>
+        <div class="ld-web-para">
+          <div class="ld-web-orig-wrap">
+            <p class="ld-orig ld-collapse-inner">
+              {{
+                t(
+                  'A calm bilingual layout keeps the original rhythm intact while translations appear right underneath.',
+                  '克制的双语排版完整保留原有节奏，译文自然出现在每段下方。'
+                )
+              }}
+            </p>
+          </div>
+          <div class="ld-web-tr-wrap ld-web-tr-1">
+            <p class="ld-tr ld-collapse-inner">
+              {{
+                t(
+                  '克制的双语排版完整保留原有节奏，译文自然出现在每段下方。',
+                  'A calm bilingual layout keeps the original rhythm intact while translations appear right underneath.'
+                )
+              }}
+            </p>
+          </div>
+        </div>
+        <div class="ld-web-para">
+          <div class="ld-web-orig-wrap">
+            <p class="ld-orig ld-collapse-inner">
+              {{
+                t(
+                  'Switch between bilingual and translation-only mode anytime with a single click.',
+                  '随时一键在「双语对照」和「仅译文」之间切换，无需重新请求。'
+                )
+              }}
+            </p>
+          </div>
+          <div class="ld-web-tr-wrap ld-web-tr-2">
+            <p class="ld-tr ld-collapse-inner">
+              {{
+                t(
+                  '随时一键在「双语对照」和「仅译文」之间切换，无需重新请求。',
+                  'Switch between bilingual and translation-only mode anytime with a single click.'
+                )
+              }}
+            </p>
+          </div>
         </div>
       </div>
     </div>
@@ -366,43 +469,89 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 
   <!-- 5. hover-live: Real arrow glides onto P1 -> Control keycap presses -> P1 highlights & translates -> glides to P2 -> focus transfers -->
   <div v-else-if="kind === 'hover-live'" class="ld-frame ld-hover">
-    <div class="ld-hover-stage">
-      <div class="ld-hover-p ld-hp-1">
-        <p class="ld-orig">
-          {{
-            t(
-              'Hover over any unfamiliar paragraph and press Control to see its translation immediately.',
-              '把鼠标停在任意看不懂的段落上，轻按 Control 就能立刻展开这一段的译文。'
-            )
-          }}
-        </p>
-        <p class="ld-tr ld-htr-1">
-          {{
-            t(
-              '把鼠标停在任意看不懂的段落上，轻按 Control 就能立刻看到译文。',
-              'Hover over any unfamiliar paragraph and press Control to see its translation immediately.'
-            )
-          }}
-        </p>
+    <div class="ld-hover-stage ld-lock">
+      <!-- Invisible expanded sizer locks stage height to 0px shift -->
+      <div class="ld-sizer ld-hover-list" aria-hidden="true">
+        <div class="ld-hover-p">
+          <p class="ld-orig">
+            {{
+              t(
+                'Hover over any unfamiliar paragraph and press Control to see its translation immediately.',
+                '把鼠标停在任意看不懂的段落上，轻按 Control 就能立刻展开这一段的译文。'
+              )
+            }}
+          </p>
+          <p class="ld-tr">
+            {{
+              t(
+                '把鼠标停在任意看不懂的段落上，轻按 Control 就能立刻看到译文。',
+                'Hover over any unfamiliar paragraph and press Control to see its translation immediately.'
+              )
+            }}
+          </p>
+        </div>
+        <div class="ld-hover-p">
+          <p class="ld-orig">
+            {{
+              t(
+                'Keep holding Control as you glide down to translate the next paragraph effortlessly.',
+                '顺手把鼠标移到下一段再按 Control，焦点随之切换并流畅译出。'
+              )
+            }}
+          </p>
+          <p class="ld-tr">
+            {{
+              t(
+                '按住 Control 顺手往下移，焦点自然切到下一段并流畅译出。',
+                'Move down to the next paragraph with Control — focus transfers cleanly and translates on the spot.'
+              )
+            }}
+          </p>
+        </div>
       </div>
 
-      <div class="ld-hover-p ld-hp-2">
-        <p class="ld-orig">
-          {{
-            t(
-              'Keep holding Control as you glide down to translate the next paragraph effortlessly.',
-              '顺手把鼠标移到下一段再按 Control，焦点随之切换并流畅译出。'
-            )
-          }}
-        </p>
-        <p class="ld-tr ld-htr-2">
-          {{
-            t(
-              '按住 Control 顺手往下移，焦点自然切到下一段并流畅译出。',
-              'Move down to the next paragraph with Control — focus transfers cleanly and translates on the spot.'
-            )
-          }}
-        </p>
+      <div class="ld-live ld-hover-list">
+        <div class="ld-hover-p ld-hp-1">
+          <p class="ld-orig">
+            {{
+              t(
+                'Hover over any unfamiliar paragraph and press Control to see its translation immediately.',
+                '把鼠标停在任意看不懂的段落上，轻按 Control 就能立刻展开这一段的译文。'
+              )
+            }}
+          </p>
+          <div class="ld-htr-wrap ld-htr-1">
+            <p class="ld-tr ld-collapse-inner">
+              {{
+                t(
+                  '把鼠标停在任意看不懂的段落上，轻按 Control 就能立刻看到译文。',
+                  'Hover over any unfamiliar paragraph and press Control to see its translation immediately.'
+                )
+              }}
+            </p>
+          </div>
+        </div>
+
+        <div class="ld-hover-p ld-hp-2">
+          <p class="ld-orig">
+            {{
+              t(
+                'Keep holding Control as you glide down to translate the next paragraph effortlessly.',
+                '顺手把鼠标移到下一段再按 Control，焦点随之切换并流畅译出。'
+              )
+            }}
+          </p>
+          <div class="ld-htr-wrap ld-htr-2">
+            <p class="ld-tr ld-collapse-inner">
+              {{
+                t(
+                  '按住 Control 顺手往下移，焦点自然切到下一段并流畅译出。',
+                  'Move down to the next paragraph with Control — focus transfers cleanly and translates on the spot.'
+                )
+              }}
+            </p>
+          </div>
+        </div>
       </div>
 
       <!-- Pointer + paired tactile Control keycap moving together -->
@@ -576,13 +725,25 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
         </span>
       </div>
 
-      <div class="ld-video-subs">
-        <p class="ld-sub-orig">
-          {{ t('When language gets out of the way, ideas travel faster.', '言葉の壁が消えると、思考はもっと速く届く。') }}
-        </p>
-        <p class="ld-sub-tr">
-          {{ t('当语言不再成为障碍，思想传播得更快。', 'When language barriers fade, ideas travel faster.') }}
-        </p>
+      <div class="ld-video-subs-slot ld-lock">
+        <div class="ld-sizer ld-video-subs" aria-hidden="true">
+          <p class="ld-sub-orig">
+            {{ t('When language gets out of the way, ideas travel faster.', '言葉の壁が消えると、思考はもっと速く届く。') }}
+          </p>
+          <p class="ld-sub-tr-static">
+            {{ t('当语言不再成为障碍，思想传播得更快。', 'When language barriers fade, ideas travel faster.') }}
+          </p>
+        </div>
+        <div class="ld-live ld-video-subs">
+          <p class="ld-sub-orig">
+            {{ t('When language gets out of the way, ideas travel faster.', '言葉の壁が消えると、思考はもっと速く届く。') }}
+          </p>
+          <div class="ld-sub-tr-wrap">
+            <p class="ld-sub-tr ld-collapse-inner">
+              {{ t('当语言不再成为障碍，思想传播得更快。', 'When language barriers fade, ideas travel faster.') }}
+            </p>
+          </div>
+        </div>
       </div>
 
       <div class="ld-video-bar" aria-hidden="true">
@@ -702,20 +863,53 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
     </div>
 
     <div class="ld-hk-stage">
-      <!-- Scene 1: Alt/⌥ + T -> Full page bilingual -->
-      <div class="ld-hk-scene ld-hk-s1">
+      <!-- Invisible expanded sizers lock stage height to max(Scene1, Scene2, Scene3) -->
+      <div class="ld-sizer ld-hk-scene" aria-hidden="true">
         <p class="ld-orig">
           {{ t('Design systems keep interfaces calm and predictable across screens.', '设计系统让界面在不同屏幕下都保持克制、可预期。') }}
         </p>
-        <p class="ld-tr ld-hk-tr-1">
+        <p class="ld-tr">
           {{ t('设计系统让界面在不同屏幕下都保持克制、可预期。', 'Design systems keep interfaces calm and predictable across screens.') }}
         </p>
         <p class="ld-orig ld-hk-gap">
           {{ t('Press once to translate the page, and press again to restore.', '按一次开始全文对照，再按一次立即还原原文。') }}
         </p>
-        <p class="ld-tr ld-hk-tr-2">
+        <p class="ld-tr">
           {{ t('按一次开始全文对照，再按一次立即还原原文。', 'Press once to translate the page, and press again to restore.') }}
         </p>
+      </div>
+      <div class="ld-sizer ld-hk-scene" aria-hidden="true">
+        <p class="ld-orig ld-hk-muted">
+          {{ t('Most paragraphs are easy enough to read in the original language.', '大多数段落直接看原文就能顺利理解。') }}
+        </p>
+        <div class="ld-hk-focus">
+          <p class="ld-orig">
+            {{ t('Point at one tricky paragraph and tap Control to reveal only that block.', '把鼠标停在卡壳的那一段，轻按 Control 只译这一段。') }}
+          </p>
+          <p class="ld-tr">
+            {{ t('把鼠标停在卡壳的那一段，轻按 Control 只译这一段。', 'Point at one tricky paragraph and tap Control to reveal only that block.') }}
+          </p>
+        </div>
+      </div>
+
+      <!-- Scene 1: Alt/⌥ + T -> Full page bilingual -->
+      <div class="ld-hk-scene ld-hk-s1">
+        <p class="ld-orig">
+          {{ t('Design systems keep interfaces calm and predictable across screens.', '设计系统让界面在不同屏幕下都保持克制、可预期。') }}
+        </p>
+        <div class="ld-hk-tr-wrap ld-hk-tr-1">
+          <p class="ld-tr ld-collapse-inner">
+            {{ t('设计系统让界面在不同屏幕下都保持克制、可预期。', 'Design systems keep interfaces calm and predictable across screens.') }}
+          </p>
+        </div>
+        <p class="ld-orig ld-hk-gap">
+          {{ t('Press once to translate the page, and press again to restore.', '按一次开始全文对照，再按一次立即还原原文。') }}
+        </p>
+        <div class="ld-hk-tr-wrap ld-hk-tr-2">
+          <p class="ld-tr ld-collapse-inner">
+            {{ t('按一次开始全文对照，再按一次立即还原原文。', 'Press once to translate the page, and press again to restore.') }}
+          </p>
+        </div>
       </div>
 
       <!-- Scene 2: Control + Arrow hover -> Single paragraph -->
@@ -727,9 +921,11 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
           <p class="ld-orig">
             {{ t('Point at one tricky paragraph and tap Control to reveal only that block.', '把鼠标停在卡壳的那一段，轻按 Control 只译这一段。') }}
           </p>
-          <p class="ld-tr ld-hk-tr-focus">
-            {{ t('把鼠标停在卡壳的那一段，轻按 Control 只译这一段。', 'Point at one tricky paragraph and tap Control to reveal only that block.') }}
-          </p>
+          <div class="ld-hk-tr-wrap ld-hk-tr-focus">
+            <p class="ld-tr ld-collapse-inner">
+              {{ t('把鼠标停在卡壳的那一段，轻按 Control 只译这一段。', 'Point at one tricky paragraph and tap Control to reveal only that block.') }}
+            </p>
+          </div>
           <span class="ld-ptr ld-ptr-arrow ld-hk-ptr" aria-hidden="true">
             <svg viewBox="0 0 20 22">
               <path d="M2 1.8v16.4l4.1-3.9 2.7 5.7 2.5-1.2-2.7-5.6 5.6-.3Z" fill="#172033" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round" />
@@ -1079,10 +1275,18 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   align-items: start;
 }
 
+.ld-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
 .ld-pop-page {
   background: var(--fr-docs-surface, #ffffff);
   border: 1px solid var(--fr-docs-line, #e7eaf1);
   border-radius: 10px;
+}
+
+.ld-pop-page-inner {
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -1109,8 +1313,9 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   gap: 5px;
 }
 
-.ld-pop-tr {
-  overflow: hidden;
+.ld-pop-tr-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
   animation: ld-pop-tr-reveal 7.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
@@ -1508,17 +1713,17 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 
 @keyframes ld-pop-tr-reveal {
   0%, 28% {
-    max-height: 0;
+    grid-template-rows: 0fr;
     opacity: 0;
     transform: translateY(-4px);
   }
   37%, 84% {
-    max-height: 84px;
+    grid-template-rows: 1fr;
     opacity: 1;
     transform: translateY(0);
   }
   93%, 100% {
-    max-height: 0;
+    grid-template-rows: 0fr;
     opacity: 0;
     transform: translateY(-4px);
   }
@@ -1579,10 +1784,11 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 }
 
 .ld-web-body {
-  padding: 18px 22px 20px;
+  background: var(--fr-docs-surface, #ffffff);
 }
 
 .ld-web-article {
+  padding: 18px 22px 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1600,13 +1806,19 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   flex-direction: column;
 }
 
-.ld-web-orig {
-  overflow: hidden;
+.ld-web-orig-static {
+  margin-bottom: 6px;
+}
+
+.ld-web-orig-wrap {
+  display: grid;
+  grid-template-rows: 1fr;
   animation: ld-web-orig-collapse 8.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-.ld-web-tr {
-  overflow: hidden;
+.ld-web-tr-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
   animation: ld-web-tr-show 8.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
@@ -1705,17 +1917,17 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 
 @keyframes ld-web-orig-collapse {
   0%, 55% {
-    max-height: 76px;
+    grid-template-rows: 1fr;
     opacity: 1;
     margin-bottom: 6px;
   }
   63%, 84% {
-    max-height: 0;
+    grid-template-rows: 0fr;
     opacity: 0;
     margin-bottom: 0;
   }
   93%, 100% {
-    max-height: 76px;
+    grid-template-rows: 1fr;
     opacity: 1;
     margin-bottom: 6px;
   }
@@ -1723,17 +1935,17 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 
 @keyframes ld-web-tr-show {
   0%, 16% {
-    max-height: 0;
+    grid-template-rows: 0fr;
     opacity: 0;
     transform: translateY(-4px);
   }
   25%, 85% {
-    max-height: 82px;
+    grid-template-rows: 1fr;
     opacity: 1;
     transform: translateY(0);
   }
   94%, 100% {
-    max-height: 0;
+    grid-template-rows: 0fr;
     opacity: 0;
     transform: translateY(-4px);
   }
@@ -1939,6 +2151,9 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
    ========================================================================== */
 .ld-hover-stage {
   position: relative;
+}
+
+.ld-hover-list {
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
@@ -1963,13 +2178,16 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   animation: ld-hp2-focus 8s ease-in-out infinite;
 }
 
+.ld-htr-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+}
+
 .ld-htr-1 {
-  overflow: hidden;
   animation: ld-htr1-reveal 8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .ld-htr-2 {
-  overflow: hidden;
   animation: ld-htr2-reveal 8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
@@ -2070,15 +2288,15 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 }
 
 @keyframes ld-htr1-reveal {
-  0%, 18% { max-height: 0; opacity: 0; transform: translateY(-4px); }
-  26%, 88% { max-height: 76px; opacity: 1; transform: translateY(0); }
-  95%, 100% { max-height: 0; opacity: 0; transform: translateY(-4px); }
+  0%, 18% { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); }
+  26%, 88% { grid-template-rows: 1fr; opacity: 1; transform: translateY(0); }
+  95%, 100% { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); }
 }
 
 @keyframes ld-htr2-reveal {
-  0%, 57% { max-height: 0; opacity: 0; transform: translateY(-4px); }
-  65%, 88% { max-height: 76px; opacity: 1; transform: translateY(0); }
-  95%, 100% { max-height: 0; opacity: 0; transform: translateY(-4px); }
+  0%, 57% { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); }
+  65%, 88% { grid-template-rows: 1fr; opacity: 1; transform: translateY(0); }
+  95%, 100% { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); }
 }
 
 /* ==========================================================================
@@ -2811,10 +3029,22 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 .ld-video-wave i:nth-child(4) { animation-delay: 0.45s; height: 10px; }
 .ld-video-wave i:nth-child(5) { animation-delay: 0.6s; height: 6px; }
 
-.ld-video-subs {
+.ld-video-subs-slot {
   position: relative;
   z-index: 2;
-  align-self: center;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.ld-video-subs-slot > .ld-live {
+  inset: auto auto 0 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 92%;
+}
+
+.ld-video-subs {
   text-align: center;
   padding: 9px 16px;
   border-radius: 9px;
@@ -2833,12 +3063,23 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   line-height: 1.45;
 }
 
+.ld-sub-tr-static {
+  font-size: 13px;
+  color: #ff9abb;
+  line-height: 1.45;
+  margin-top: 2px;
+}
+
+.ld-sub-tr-wrap {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: ld-sub-tr-toggle 8.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
 .ld-sub-tr {
   font-size: 13px;
   color: #ff9abb;
   line-height: 1.45;
-  overflow: hidden;
-  animation: ld-sub-tr-toggle 8.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 .ld-video-bar {
@@ -2919,9 +3160,9 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 }
 
 @keyframes ld-sub-tr-toggle {
-  0%, 45% { max-height: 44px; opacity: 1; margin-top: 2px; }
-  51%, 79% { max-height: 0; opacity: 0; margin-top: 0; }
-  85%, 100% { max-height: 44px; opacity: 1; margin-top: 2px; }
+  0%, 45% { grid-template-rows: 1fr; opacity: 1; margin-top: 2px; }
+  51%, 79% { grid-template-rows: 0fr; opacity: 0; margin-top: 0; }
+  85%, 100% { grid-template-rows: 1fr; opacity: 1; margin-top: 2px; }
 }
 
 @keyframes ld-vprogress {
@@ -3334,9 +3575,13 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   margin-top: 6px;
 }
 
+.ld-hk-tr-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+}
+
 .ld-hk-tr-1,
 .ld-hk-tr-2 {
-  overflow: hidden;
   animation: ld-hk-s1-tr 9.6s ease-out infinite;
 }
 
@@ -3360,7 +3605,6 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 }
 
 .ld-hk-tr-focus {
-  overflow: hidden;
   animation: ld-hk-s2-tr 9.6s ease-out infinite;
 }
 
@@ -3488,15 +3732,15 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 }
 
 @keyframes ld-hk-s1-tr {
-  0%, 7% { max-height: 0; opacity: 0; }
-  14%, 30% { max-height: 48px; opacity: 1; }
-  34%, 100% { max-height: 0; opacity: 0; }
+  0%, 7% { grid-template-rows: 0fr; opacity: 0; }
+  14%, 30% { grid-template-rows: 1fr; opacity: 1; }
+  34%, 100% { grid-template-rows: 0fr; opacity: 0; }
 }
 
 @keyframes ld-hk-s2-tr {
-  0%, 40% { max-height: 0; opacity: 0; }
-  47%, 63% { max-height: 48px; opacity: 1; }
-  67%, 100% { max-height: 0; opacity: 0; }
+  0%, 40% { grid-template-rows: 0fr; opacity: 0; }
+  47%, 63% { grid-template-rows: 1fr; opacity: 1; }
+  67%, 100% { grid-template-rows: 0fr; opacity: 0; }
 }
 
 @keyframes ld-hk-s2-ptr {
@@ -3576,7 +3820,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   .ld-ext-popover,
   .ld-ext-pin-btn,
   .ld-ext-pin-btn svg,
-  .ld-pop-tr,
+  .ld-pop-tr-wrap,
   .ld-pop-cta,
   .ld-pop-cta-a,
   .ld-pop-cta-b,
@@ -3585,8 +3829,8 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   .ld-web-mode-btn,
   .ld-web-mode-a,
   .ld-web-mode-b,
-  .ld-web-orig,
-  .ld-web-tr,
+  .ld-web-orig-wrap,
+  .ld-web-tr-wrap,
   .ld-sel-hl,
   .ld-sel-trigger,
   .ld-sel-card,
@@ -3624,7 +3868,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   .ld-vid-mode-a,
   .ld-vid-mode-b,
   .ld-video-wave i,
-  .ld-sub-tr,
+  .ld-sub-tr-wrap,
   .ld-vtrack i,
   .ld-write-empty,
   .ld-write-draft-out,
@@ -3665,13 +3909,13 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   .ld-ext-pin-btn { border-color: var(--fr-docs-brand-border, #f3cdd9); background: var(--fr-docs-brand-soft, #fff0f5); color: var(--vp-c-brand-1, #d4235a); }
   .ld-ext-pin-btn svg { fill: var(--fr-docs-brand, #ef4776); }
 
-  .ld-pop-tr { max-height: none; opacity: 1; }
+  .ld-pop-tr-wrap { grid-template-rows: 1fr; opacity: 1; }
   .ld-pop-cta-a { opacity: 0; }
   .ld-pop-cta-b { opacity: 1; }
   .ld-pop-cta { background: var(--fr-docs-brand-soft, #fff0f5); color: var(--vp-c-brand-1, #d4235a); box-shadow: inset 0 0 0 1px var(--fr-docs-brand-border, #f3cdd9); }
 
-  .ld-web-orig { max-height: none; opacity: 1; margin-bottom: 6px; }
-  .ld-web-tr { max-height: none; opacity: 1; }
+  .ld-web-orig-wrap { grid-template-rows: 1fr; opacity: 1; margin-bottom: 6px; }
+  .ld-web-tr-wrap { grid-template-rows: 1fr; opacity: 1; }
   .ld-web-mode-a { opacity: 1; }
   .ld-web-mode-b { opacity: 0; }
 
@@ -3681,7 +3925,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 
   .ld-hover-cursor-rig { display: none; }
   .ld-hp-1 { background: var(--fr-docs-brand-soft, #fff0f5); border-color: var(--fr-docs-brand-border, #f3cdd9); }
-  .ld-htr-1, .ld-htr-2 { max-height: none; opacity: 1; }
+  .ld-htr-1, .ld-htr-2 { grid-template-rows: 1fr; opacity: 1; }
 
   .ld-typed-src { opacity: 0; }
   .ld-typed-dst { opacity: 1; }
@@ -3699,7 +3943,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 
   .ld-vid-mode-a { opacity: 1; }
   .ld-vid-mode-b { opacity: 0; }
-  .ld-sub-tr { max-height: none; opacity: 1; }
+  .ld-sub-tr-wrap { grid-template-rows: 1fr; opacity: 1; margin-top: 2px; }
   .ld-vtrack i { width: 58%; }
 
   .ld-write-empty { opacity: 0; }
@@ -3713,6 +3957,6 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
   .ld-hk-c1 { background: var(--fr-docs-brand-soft, #fff0f5); border-color: var(--fr-docs-brand-border, #f3cdd9); color: var(--vp-c-brand-1, #d4235a); }
   .ld-hk-s1 { opacity: 1; }
   .ld-hk-s2, .ld-hk-s3 { opacity: 0; }
-  .ld-hk-tr-1, .ld-hk-tr-2 { max-height: none; opacity: 1; }
+  .ld-hk-tr-1, .ld-hk-tr-2 { grid-template-rows: 1fr; opacity: 1; }
 }
 </style>

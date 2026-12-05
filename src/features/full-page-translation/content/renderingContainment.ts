@@ -12,6 +12,21 @@ const COMPLEX_CONTENT_SELECTOR = [
     'img', 'svg', 'ruby', 'sub', 'sup', 'div', 'table', 'iframe', 'canvas', 'video',
 ].join(',');
 const PAINT_DECORATIONS = ['filter', 'backdrop-filter', 'transform', 'perspective', 'text-shadow', 'box-shadow'];
+const containmentSupportByFunction = new WeakMap<typeof CSS.supports, boolean>();
+
+function supportsRenderingContainment(view: Window): boolean {
+    const css = (view as Window & {CSS?: typeof CSS}).CSS;
+    const supports = css?.supports;
+    if (typeof supports !== 'function') return false;
+    const cached = containmentSupportByFunction.get(supports);
+    if (cached !== undefined) return cached;
+    const supported = Boolean(
+        css!.supports('content-visibility', 'auto')
+        && css!.supports('contain-intrinsic-block-size', 'auto 1px'),
+    );
+    containmentSupportByFunction.set(supports, supported);
+    return supported;
+}
 
 function pixels(value: string): number {
     return /^(?:\d+(?:\.\d+)?|\.\d+)px$/u.test(value) ? Number.parseFloat(value) : Number.NaN;
@@ -30,8 +45,7 @@ export function enableBilingualRenderingContainment(content: HTMLElement): boole
 
         const document = content.ownerDocument;
         const view = document.defaultView;
-        if (!view || !view.CSS?.supports('content-visibility', 'auto') ||
-            !view.CSS.supports('contain-intrinsic-block-size', 'auto 1px')) return false;
+        if (!view || !supportsRenderingContainment(view)) return false;
 
         // 短页面不为每个译文读取计算样式；阈值只读取所在文档的默认滚动面。
         const scrollingElement = document.scrollingElement ?? document.documentElement;

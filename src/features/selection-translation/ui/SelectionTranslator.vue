@@ -370,7 +370,10 @@ const props = defineProps<{
 }>();
 const uiI18n = useUiI18n();
 const {t, translateLegacy} = uiI18n;
-const shareCardAvailable = isShareCardMounted();
+const shareCardAvailable = computed(() => {
+  void selectionConfigVersion.value;
+  return showTooltip.value && isShareCardMounted();
+});
 
 type SelectionTrigger = 'direct' | 'icon' | 'dot' | 'shortcut' | 'contextMenu';
 type AudioKind = 'source' | 'translation' | 'word';
@@ -1108,6 +1111,7 @@ function applySelection(next: SelectionSnapshot | null, shortcutTriggered = fals
   resetPopupGeometry();
   snapshot.value = next;
   selectedText.value = next.text;
+  ensurePageZoomSynced();
   const waitingForManualTrigger = !shortcutTriggered && (triggerMode.value === 'shortcut' || triggerMode.value === 'contextMenu' || selectionSettings.value.mode === 'disabled');
   showIndicator.value = false;
   showTooltip.value = false;
@@ -1406,6 +1410,13 @@ function applyPageZoom(value: unknown): void {
   schedulePositionUpdate(true, true);
 }
 
+let pageZoomSynced = false;
+function ensurePageZoomSynced(): void {
+  if (pageZoomSynced) return;
+  pageZoomSynced = true;
+  void requestPageZoom();
+}
+
 async function requestPageZoom(): Promise<void> {
   const generation = ++zoomRequestGeneration;
   try {
@@ -1418,6 +1429,7 @@ async function requestPageZoom(): Promise<void> {
 
 function handlePageZoomChanged(message: unknown): undefined {
   if (!message || typeof message !== 'object' || (message as {type?: unknown}).type !== SELECTION_PAGE_ZOOM_CHANGED) return undefined;
+  pageZoomSynced = true;
   zoomRequestGeneration += 1;
   applyPageZoom((message as {zoom?: unknown}).zoom);
   return undefined;
@@ -1437,7 +1449,12 @@ function handleViewportResize(): void {
       && (['width', 'height', 'top', 'left'] as const).some(key => previous[key] !== viewportSize.value[key])) focus.reveal = true;
   }
   schedulePositionUpdate(true, true);
-  void requestPageZoom();
+  if (showTooltip.value || showIndicator.value || snapshot.value) {
+    pageZoomSynced = true;
+    void requestPageZoom();
+  } else {
+    pageZoomSynced = false;
+  }
 }
 
 function openTooltip(forced = false): void {
@@ -3369,6 +3386,12 @@ function handleUiWheel(event: WheelEvent): void {
   if (event.cancelable) event.preventDefault();
 }
 function handleScroll(event: Event): void {
+  if (!showTooltip.value && !showIndicator.value && !snapshot.value && selectionFrame === null
+    && !clickSelectionFirstReadPending
+    && (import.meta.env.BROWSER === 'userscript' || (!contextMenuSelection && !contextMenuSourceRejected))
+    && Date.now() - lastTrustedSelectionInteractionAt > TRUSTED_SELECTION_INTERACTION_GRACE_MS) {
+    return;
+  }
   if (isInsideUi(event.target)) {
     suppressSelectionRead();
     return;
@@ -3431,9 +3454,9 @@ function handleKeydown(event: KeyboardEvent): void {
     if (!['Control', 'Alt', 'Shift', 'Meta', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) clickSelection.cancel();
     return;
   }
-  rememberEventShadowRoots(event);
   const matchesSelectionShortcut = matchesConfiguredHotkey(event, selectionShortcutConfig.value, selectionSettings.value.customHotkey);
   if (!matchesSelectionShortcut) return;
+  rememberEventShadowRoots(event);
   selectionShortcutHeld = true;
   const currentSelection = readSelectionSnapshot(undefined, event);
   if (currentSelection) {
@@ -3531,6 +3554,11 @@ function handleVocabularyBookChanged(message: unknown): undefined {
   return undefined;
 }
 
+function handleVisibilityChange(): void {
+  handlePageVisibility();
+  restoreSelectionSource();
+}
+
 onMounted(() => {
   updateTheme();
   systemThemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
@@ -3540,7 +3568,6 @@ onMounted(() => {
     addRuntimeMessageListener(browser.runtime, handleVocabularyBookChanged),
     addRuntimeMessageListener(browser.runtime, handlePageZoomChanged),
   );
-  void requestPageZoom();
   releaseContextMenuHandler = setSelectionContextMenuHandler(translateSelectionFromContextMenu);
   unsubscribeConfig = subscribeConfig(() => { selectionConfigVersion.value += 1; });
   unsubscribeSelectionSource = props.selectionAdapter?.subscribeInvalidation?.(hideAll) ?? null;
@@ -3555,10 +3582,9 @@ onMounted(() => {
   document.addEventListener('keyup', handleKeyup, true);
   window.addEventListener('blur', handleWindowBlur);
   runtimeMessageUnsubscribers.push(addRuntimeMessageListener(browser.runtime, handleSelectionTtsState));
-  window.addEventListener('scroll', handleScroll, true);
+  window.addEventListener('scroll', handleScroll, {capture: true, passive: true});
   unsubscribeVisualViewport = observeVisualViewport(handleViewportResize);
-  document.addEventListener('visibilitychange', handlePageVisibility);
-  document.addEventListener('visibilitychange', restoreSelectionSource);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('pageshow', restoreSelectionSource);
   watch(tooltipRef, (tooltip) => {
@@ -3701,8 +3727,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('keyup', handleKeyup, true);
   window.removeEventListener('blur', handleWindowBlur);
   window.removeEventListener('scroll', handleScroll, true);
-  document.removeEventListener('visibilitychange', handlePageVisibility);
-  document.removeEventListener('visibilitychange', restoreSelectionSource);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
   window.removeEventListener('pagehide', handlePageHide);
   window.removeEventListener('pageshow', restoreSelectionSource);
   resetSelectionContentState(true);

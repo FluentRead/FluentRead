@@ -35,7 +35,7 @@ import {translationStatsChineseMessages} from './translationStats';
 import {localTranslationChineseMessages} from './localTranslation';
 
 import {personalCorrectionChineseMessages} from './personalCorrections';
-import {task7ChineseMessages} from './task7Features';
+import task7ChineseMessages from './task7-features/zh-CN.json';
 import {scenarioPresetsChineseMessages} from './scenarioPresets';
 import {toolbarActionChineseMessages} from './toolbarAction';
 import {inputWritingChineseMessages} from './inputWriting';
@@ -46,7 +46,7 @@ import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
 import {popupSponsorChineseMessages} from './popupSponsor';
 import {freePublicProvidersChineseMessages} from './freePublicProviders';
 
-import countForms from './count-forms.json';
+import zhCNCountForms from './count-forms/zh-CN.json';
 
 export const zhCNMessages = {
     "toolbar.click.label": "工具栏图标点击行为",
@@ -65,7 +65,7 @@ export const zhCNMessages = {
     "settings.backup.includeContext": "包含单词上下文",
     "feedback.serviceHint": "检查所选服务的连接或模型配置后再试。",
     "feedback.retryHint": "稍后重试，原文和当前选区会继续保留。",
-    ...countForms['zh-CN'],
+    ...zhCNCountForms,
     ...personalCorrectionChineseMessages,
     ...task7ChineseMessages,
     ...scenarioPresetsChineseMessages,

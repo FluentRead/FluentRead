@@ -20,6 +20,10 @@ export const TRANSLATION_CACHE_MAX_ENTRY_BYTES = 256 * 1024;
 export const TRANSLATION_CACHE_MEMORY_ENTRIES = 384;
 /** 命中后访问时间只是 LRU 排序提示；短窗口内合并为一次读写事务，避免整页命中逐条排队写库。 */
 export const TRANSLATION_CACHE_TOUCH_FLUSH_MS = 32;
+/** 常规写入且未超容量时，过期索引全扫按短周期节流；读取路径仍逐条校验 TTL，保证不返回过期译文。 */
+const TRANSLATION_CACHE_EXPIRED_SWEEP_INTERVAL_MS = 60_000;
+/** 启动期 setLimits 与 cleanup 紧邻触发时跳过重复维护事务，避免 SW 冷启动多跑一次整库扫表。 */
+const TRANSLATION_CACHE_CLEANUP_COALESCE_MS = 2_000;
 
 export interface TranslationCacheIdentity {
   [key: string]: unknown;
@@ -121,6 +125,19 @@ function isExpired(record: TranslationCacheRecord, now: number): boolean {
   return record.expiresAt <= now || record.createdAt + TRANSLATION_CACHE_TTL_MS <= now;
 }
 
+function shouldPruneOnWrite(
+  totals: TranslationCacheTotals,
+  limits: TranslationCacheLimits,
+  lastExpiredSweepAt: number | null,
+  now: number,
+): boolean {
+  return totals.entries > limits.maxEntries
+    || totals.bytes > limits.maxBytes
+    || lastExpiredSweepAt === null
+    || now < lastExpiredSweepAt
+    || now - lastExpiredSweepAt >= TRANSLATION_CACHE_EXPIRED_SWEEP_INTERVAL_MS;
+}
+
 /**
  * 翻译缓存由后台统一持有，IndexedDB 之外再保留一层小型热数据内存缓存。
  * 读取、写入和维护失败会降级为未命中，使无痕模式、禁用 IndexedDB 或配额不足时仍能翻译。
@@ -134,6 +151,9 @@ class TranslationCache {
   private clearEpoch = 0;
   private contentRevision = 0;
   private pruneRevision = 0;
+  private lastExpiredSweepAt: number | null = null;
+  private lastMaintainedAt: number | null = null;
+  private lastMaintainedEpoch = -1;
   private readonly keyRevisions = new Map<string, number>();
 
   private bumpKeyRevision(key: string): void {
@@ -202,15 +222,19 @@ class TranslationCache {
       await this.deleteRecords(evictedKeys, totals);
       expiredKeys.push(...evictedKeys);
     }
+    this.lastExpiredSweepAt = now;
     return new Set(expiredKeys);
   }
 
   private async maintain(now: number): Promise<TranslationCacheStats> {
     await this.flushPendingTouches();
+    const epoch = this.clearEpoch;
     return translationCacheDb.transaction('rw', translationCacheDb.entries, translationCacheDb.totals, async () => {
       const totals = await this.readTotals();
       await this.prune(totals, now);
       await translationCacheDb.totals.put(totals);
+      this.lastMaintainedAt = now;
+      this.lastMaintainedEpoch = epoch;
       return { bytes: totals.bytes, entries: totals.entries, ...this.limits };
     });
   }
@@ -324,10 +348,11 @@ class TranslationCache {
         this.bumpKeyRevision(key);
         // 新值提交后若被其他写入推进修订号而跳过晋升，也不能留下同 key 的旧热值。
         this.memory.delete(key);
-        const removed = await this.prune(totals, now);
+        const removed = shouldPruneOnWrite(totals, this.limits, this.lastExpiredSweepAt, now)
+          ? await this.prune(totals, now) : null;
         await translationCacheDb.totals.put(totals);
         // 调用方时钟回退时新值也可能成为 LRU 候选；被逐出的写入不能重新进入热层。
-        persisted = !removed.has(key);
+        persisted = removed === null || !removed.has(key);
         writeRevision = this.contentRevision;
       });
       if (!persisted || epoch !== this.clearEpoch || writeRevision !== this.contentRevision) return false;
@@ -470,9 +495,10 @@ class TranslationCache {
           this.bumpKeyRevision(key);
           this.memory.delete(key);
         }
-        const removed = await this.prune(totals, now);
+        const removed = shouldPruneOnWrite(totals, this.limits, this.lastExpiredSweepAt, now)
+          ? await this.prune(totals, now) : null;
         await translationCacheDb.totals.put(totals);
-        persistedRecords = records.filter((record) => !removed.has(record.key));
+        persistedRecords = removed === null ? records : records.filter((record) => !removed.has(record.key));
         writeRevision = this.contentRevision;
       });
       if (epoch !== this.clearEpoch || writeRevision !== this.contentRevision) return 0;
@@ -495,6 +521,12 @@ class TranslationCache {
   }
 
   async cleanup(now = Date.now()): Promise<void> {
+    if (this.lastMaintainedAt !== null
+      && this.lastMaintainedEpoch === this.clearEpoch
+      && now >= this.lastMaintainedAt
+      && now - this.lastMaintainedAt < TRANSLATION_CACHE_CLEANUP_COALESCE_MS) {
+      return;
+    }
     try {
       await this.maintain(now);
     } catch (error) {
@@ -506,6 +538,9 @@ class TranslationCache {
     this.clearEpoch += 1;
     this.contentRevision += 1;
     this.pruneRevision += 1;
+    this.lastExpiredSweepAt = null;
+    this.lastMaintainedAt = null;
+    this.lastMaintainedEpoch = -1;
     this.keyRevisions.clear();
     this.memory.clear();
     this.pendingTouches.clear();

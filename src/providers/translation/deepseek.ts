@@ -15,17 +15,10 @@ import {
 } from '@/src/services/translation/templates';
 import {stripTranslationReasoning as contentPostHandler} from '@/src/core/translation/prompts';
 import { appendOptionalBearer } from './auth';
-import {createHttpStatusError, createImageInputHttpError, readJsonResponse} from '@/src/platform/http/errors';
-import {abortErrorFromSignal, cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
-import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
-import {
-    requireTranslationProviderConfig,
-    observeTranslationHttpResponse,
-    getTranslationImageInput,
-    reportTranslationModelUsage,
-    reportTranslationModelUsageFailure,
-} from '@/src/services/translation/requestSnapshot';
+import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
+import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest, type TranslationProviderConfigSnapshot} from '@/src/services/translation/types';
+import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest} from './aiHttp';
 import {normalizeDeepSeekResponsesUsage, normalizeOpenAICompatibleUsage} from './usage';
 import {buildOpenAIApiEndpoint, isIncompleteResponsesApiPayload, readResponsesApiText} from './responses-api';
 
@@ -47,119 +40,45 @@ async function deepseek(message: TranslationProviderRequest<string>) {
     const isResponses = useResponsesApi(current);
     const url = buildDeepSeekEndpoint(endpoint, isResponses);
     const configuredModel = getCurrentModel({serviceOverride: service, modelOverride: message.modelOverride, current});
-    const imageInput = getTranslationImageInput(message);
-
+    const templateParams = buildAiTemplateInput(message, message.origin, service, current);
     const body = isResponses
-        ? deepseekResponsesMsgTemplate({
-            origin: message.origin,
-            context: message.pageContext,
-            subtitleContext: message.subtitleContext,
-            prompt: message.summaryPrompt,
-            systemPrompt: message.summarySystemPrompt,
-            serviceOverride: service,
-            targetLanguage: message.targetLanguage,
-            modelOverride: message.modelOverride,
-            current,
-            thinkingOverride: message.thinkingOverride,
-            imageInput,
-        })
-        : deepseekMsgTemplate({
-            origin: message.origin,
-            context: message.pageContext,
-            subtitleContext: message.subtitleContext,
-            prompt: message.summaryPrompt,
-            systemPrompt: message.summarySystemPrompt,
-            serviceOverride: service,
-            targetLanguage: message.targetLanguage,
-            modelOverride: message.modelOverride,
-            current,
-            thinkingOverride: message.thinkingOverride,
-            imageInput,
-        });
-    // broker 数值是扣除排队/摘要后的预算；直接 provider 调用才使用冻结配置默认值。
-    const timeoutMs = typeof message.requestTimeoutMs === 'number' && Number.isFinite(message.requestTimeoutMs)
-        ? Math.max(1, Math.floor(message.requestTimeoutMs)) : normalizeAiRequestTimeoutMs(current.aiRequestTimeoutMs);
-    const abortContext = createRuntimeAbortContext(timeoutMs, message.abortSignal);
-    const startedAt = Date.now();
-    let attemptReported = false;
-    try {
-        const resp = await runtimeFetch(url, {
+        ? deepseekResponsesMsgTemplate(templateParams)
+        : deepseekMsgTemplate(templateParams);
+
+    return executeAiJsonRequest({
+        message,
+        current,
+        configuredModel,
+        httpErrorLabel: '翻译失败',
+        invalidJsonMessage: 'DeepSeek 返回的不是有效 JSON',
+        fetch: (abortSignal) => runtimeFetch(url, {
             method: method.POST,
             headers,
             body,
-            signal: abortContext.signal,
-        });
-        observeTranslationHttpResponse(message, resp);
-        if (!resp.ok) {
-            reportTranslationModelUsageFailure(message, undefined, startedAt, configuredModel, resp.status);
-            attemptReported = true;
-            const error = getTranslationImageInput(message) ? await createImageInputHttpError(resp, '翻译失败') : createHttpStatusError(resp, '翻译失败');
-            cancelUnreadResponseBody(resp);
-            throw error;
-        }
-
-        const result = await readJsonResponse<any>(resp, 'DeepSeek 返回的不是有效 JSON', abortContext.signal);
-        if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal);
-        const actualModel = typeof result?.model === 'string' && result.model.trim()
-            ? result.model
-            : configuredModel;
-        // 兼容省略 status 的旧代理；显式非完成状态或错误不能作为部分译文成功返回。
-        const incompleteResponse = isResponses && isIncompleteResponsesApiPayload(result);
-        if (incompleteResponse) {
-            const error = Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
-                kind: 'response', retryable: false, statusCode: resp.status,
-            });
-            attemptReported = true;
-            reportTranslationModelUsage(message, {
-                ...normalizeDeepSeekResponsesUsage(result?.usage, actualModel),
-                startedAt,
-                durationMs: Math.max(0, Date.now() - startedAt),
-                outcome: 'error',
-                statusCode: resp.status,
-            });
-            throw error;
-        }
-
-        const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
-        if (!isResponses && compactBatch && result?.choices?.[0]?.finish_reason === 'length') {
-            const error = Object.assign(new Error('批量翻译返回格式异常'), {
-                kind: 'response', retryable: false, code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID', statusCode: resp.status,
-            });
-            attemptReported = true;
-            reportTranslationModelUsage(message, {
-                ...normalizeOpenAICompatibleUsage(result?.usage, actualModel),
-                startedAt,
-                durationMs: Math.max(0, Date.now() - startedAt),
-                outcome: 'error',
-                statusCode: resp.status,
-            });
-            throw error;
-        }
-        const translatedText = isResponses
-            ? extractResponsesContent(result, compactBatch)
-            : extractChatContent(result, compactBatch);
-        reportTranslationModelUsage(message, {
-            ...(isResponses
+            signal: abortSignal,
+        }),
+        resolveUsage: (result, actualModel) => (
+            isResponses
                 ? normalizeDeepSeekResponsesUsage(result?.usage, actualModel)
-                : normalizeOpenAICompatibleUsage(result?.usage, actualModel)),
-            startedAt,
-            durationMs: Math.max(0, Date.now() - startedAt),
-            outcome: 'success',
-            statusCode: resp.status,
-        });
-        attemptReported = true;
-        return translatedText;
-    } catch (error) {
-        const failure = abortContext.didTimeout()
-            ? Object.assign(new Error('当前翻译服务请求超时，请稍后重试。'), {name: 'TimeoutError', kind: 'timeout', retryable: true})
-            : error;
-        if (!attemptReported) {
-            reportTranslationModelUsageFailure(message, failure, startedAt, configuredModel);
-        }
-        throw failure;
-    } finally {
-        abortContext.cleanup();
-    }
+                : normalizeOpenAICompatibleUsage(result?.usage, actualModel)
+        ),
+        parseResult: (result, status) => {
+            // 兼容省略 status 的旧代理；显式非完成状态或错误不能作为部分译文成功返回。
+            if (isResponses && isIncompleteResponsesApiPayload(result)) {
+                throw Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
+                    kind: 'response', retryable: false, statusCode: status,
+                });
+            }
+
+            const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
+            if (!isResponses && compactBatch && result?.choices?.[0]?.finish_reason === 'length') {
+                throw createCompactBatchTruncatedError(status);
+            }
+            return isResponses
+                ? extractResponsesContent(result, compactBatch)
+                : extractChatContent(result, compactBatch);
+        },
+    });
 }
 
 function extractChatContent(result: any, compactBatch = false): string {

@@ -11,7 +11,7 @@ vi.mock('@/src/core/config/catalog', () => ({options: {styles: []}}));
 import {applyTranslationsToSnapshot, collectLiveTranslationTextSlots, createTranslationSourceSnapshot,
     getCurrentTranslationCore} from '@/src/core/translation/public';
 import {appendBilingualTranslation, appendSingleTranslationSlots} from '@/src/features/full-page-translation/content/renderer';
-import {createPageTranslationDisplayModeSync, refreshTranslationDisplayMode, refreshTranslationPresentation, syncPageTranslationDisplayMode, syncTranslationDisplayMode} from '@/src/features/full-page-translation/content/displayMode';
+import {createPageTranslationDisplayModeSync, refreshTranslationDisplayMode, refreshTranslationPresentation, resolveCurrentSiteTranslationDisplay, syncPageTranslationDisplayMode, syncTranslationDisplayMode} from '@/src/features/full-page-translation/content/displayMode';
 import {createMaterialId} from '@/src/core/personal-corrections/public';
 import {disableVisiblePersonalCorrections, invalidateStalePersonalCorrectionContexts, readPersonalCorrectionPair,
     refreshVisiblePersonalCorrections, registerPersonalCorrectionResult, watchPersonalCorrectionContext} from '@/src/features/full-page-translation/content/personalCorrections';
@@ -96,6 +96,9 @@ describe('已提交网页译文显示切换', () => {
         const apply = vi.fn(), sync = createPageTranslationDisplayModeSync(preferences, apply);
         sync({...preferences, display: 1}); expect(state.mode).toBe('bilingual');
         expect(apply).toHaveBeenCalledOnce();
+        expect(resolveCurrentSiteTranslationDisplay({display: 1, translationOnlyDomains: ['example.com']}, 'https://example.com/a')).toBe(0);
+        expect(resolveCurrentSiteTranslationDisplay({display: 1, translationOnlyDomains: ['example.com']}, 'https://example.com/a')).toBe(0);
+        expect(resolveCurrentSiteTranslationDisplay({display: 1, translationOnlyDomains: ['other.com']}, 'https://example.com/a')).toBe(1);
     });
     it('网站偏好切换立即复用已有译文，忽略无关网站变化，移除后恢复全局模式与原文身份', () => {
         const {owner, state, nodes, sourceHTML} = committed();

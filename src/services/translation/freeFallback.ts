@@ -169,6 +169,8 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
     let loaded: Promise<void> | undefined;
     let saving: Promise<void> | undefined;
     let pendingSave: readonly PersistedFreeHealth[] | undefined;
+    let lastSuccessPersistAt = -Infinity;
+    const SUCCESS_PERSIST_MIN_INTERVAL_MS = 5_000;
 
     function getHealth(identity: string): Health {
         let state = health.get(identity);
@@ -215,9 +217,12 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
         await loaded;
     }
 
-    function persistHealth(): void {
+    function persistHealth(immediate = true, now = Date.now()): void {
         const persistence = dependencies.persistence;
         if (!persistence) return;
+        // 连续健康成功只更新平滑性能指标；按无定时器节流窗口落盘，避免整页 60 段触发 60 次 storage.local 写入。
+        if (!immediate && now >= lastSuccessPersistAt && now - lastSuccessPersistAt < SUCCESS_PERSIST_MIN_INTERVAL_MS) return;
+        lastSuccessPersistAt = now;
         pendingSave = [...health].filter(([, item]) => item.failures > 0 || item.performance).slice(-128)
             .map(([identity, item]) => ({identity, retryAt: item.retryAt, failures: item.failures, category: item.category,
                 ...(item.performance ? {performance: {...item.performance}} : {}),
@@ -372,14 +377,16 @@ export function createFreeFallbackRunner(maxConcurrency = 3, dependencies: FreeF
                     const result = await work.result;
                     if (signal.aborted) throw abortErrorFromSignal(signal);
                     observe({identity: candidate.identity, outcome: 'success', durationMs: Date.now() - startedAt});
+                    const recoveredFromFailure = state.generation === generation && state.failures > 0;
                     // 更早发出的请求可能在新一轮限流后才成功；它可交付译文，不能解除新冷却。
                     if (state.generation === generation) {
                         state.generation += 1;
                         state.retryAt = 0;
                         state.failures = 0;
                     }
-                    state.performance = observeFreeProviderPerformance(state.performance, true, Date.now() - startedAt, Date.now());
-                    persistHealth();
+                    const finishedAt = Date.now();
+                    state.performance = observeFreeProviderPerformance(state.performance, true, finishedAt - startedAt, finishedAt);
+                    persistHealth(recoveredFromFailure, finishedAt);
                     outcome = {value: result};
                 } catch (error) {
                     observe({identity: candidate.identity, outcome: attemptOutcome(error, signal), durationMs: Date.now() - startedAt});

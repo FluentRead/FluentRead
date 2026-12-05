@@ -292,6 +292,7 @@ describe('subframe site rules and scoped Chinese catalog plugins', () => {
             'https://a.user.github.io/x',
             'https://other.github.io/x',
             'http://localhost:5173/',
+            'http://sub.localhost:5173/',
             'http://127.0.0.1/path',
             'http://127.0.0.2/path',
         ];
@@ -309,6 +310,7 @@ describe('subframe site rules and scoped Chinese catalog plugins', () => {
         expect(matcher.isExtensionDisabled('https://mail.163.com/x')).toBe(true);
         expect(matcher.shouldAutoTranslate('https://mail.163.com/x')).toBe(false);
         expect(matcher.shouldAutoTranslate('https://docs.example.co.uk/x')).toBe(true);
+        expect(matcher.shouldAutoTranslate('http://sub.localhost/x')).toBe(false);
         expect(matcher.shouldAutoTranslate('https://unrelated.org/x')).toBe(false);
     });
 
@@ -326,14 +328,29 @@ describe('subframe site rules and scoped Chinese catalog plugins', () => {
         expect(Object.keys(selected).length).toBeLessThan(100);
     });
 
-    it('attaches subframe site rules only to subframe scripts and scoped zh-CN only to content/background', () => {
+    it('attaches lightweight site rules to content scripts (top and subframe) and scoped zh-CN only to content/background', () => {
         const subConfig: {plugins?: unknown[]} = {};
         extendSubframeSiteRulesBuildConfig([{type: 'content-script', name: 'youtubeEmbed'}], subConfig);
         expect(subConfig.plugins).toHaveLength(1);
 
         const topConfig: {plugins?: unknown[]} = {};
         extendSubframeSiteRulesBuildConfig([{type: 'content-script', name: 'content'}], topConfig);
-        expect(topConfig.plugins).toBeUndefined();
+        expect(topConfig.plugins).toHaveLength(1);
+
+        const sharedConfig: {plugins?: unknown[]} = {};
+        extendSubframeSiteRulesBuildConfig([
+            {type: 'content-script', name: 'content'},
+            {type: 'content-script', name: 'supportedFrame'},
+        ], sharedConfig);
+        expect(sharedConfig.plugins).toHaveLength(1);
+
+        const bgSiteRulesConfig: {plugins?: unknown[]} = {};
+        extendSubframeSiteRulesBuildConfig([{type: 'background'}], bgSiteRulesConfig);
+        expect(bgSiteRulesConfig.plugins).toBeUndefined();
+
+        const bridgeSiteRulesConfig: {plugins?: unknown[]} = {};
+        extendSubframeSiteRulesBuildConfig([{type: 'content-script', name: 'youtubeBridge'}], bridgeSiteRulesConfig);
+        expect(bridgeSiteRulesConfig.plugins).toBeUndefined();
 
         const plugin = subframeSiteRulesBuildPlugin();
         expect(plugin.resolveId('@/src/core/site-rules/domain')).toContain('subframeDomain.ts');

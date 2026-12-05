@@ -202,7 +202,7 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
         vi.resetModules();
         const mockConfig = {service: 'microsoft', imageTranslationInferenceBackend: 'cpu' as 'auto' | 'cpu'};
         const recognizeDocumentImage = vi.fn(async () => [{text: 'Line', bbox: {x0: 10, y0: 20, x1: 110, y1: 40}, baseline: 36, fontSize: 16, documentReview: true}]);
-        const render = vi.fn(async () => ({image: 'data:image/png,page', width: 600, height: 800, graphics: [], regions: []}));
+        const render = vi.fn(async () => ({bytes: new Uint8Array([137, 80, 78, 71]), format: 'png' as const, width: 600, height: 800, graphics: [], regions: []}));
 
         vi.doMock('@/src/services/config/store', () => ({config: mockConfig, configReady: Promise.resolve()}));
         vi.doMock('@/src/core/config/catalog', () => ({services: {microsoft: 'microsoft', freeTranslation: 'freeTranslation'}}));
@@ -213,7 +213,7 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
             rasterizePdfBlockPatch: vi.fn(),
             rasterizePdfReadingPages: vi.fn(),
             rasterizePdfTranslationPage: vi.fn(),
-            renderPdfPageImage: render,
+            renderPdfPageBlob: render,
             renderPdfReadingPages: vi.fn(),
             renderPdfSourceCanvas: vi.fn(),
             sampledBackgroundRgb: vi.fn(),
@@ -225,10 +225,18 @@ describe('圈选与扫描 PDF OCR 后端转发', () => {
             repairScannedDocumentRegion: vi.fn(),
         }));
         try {
-            const {createPdfPageRecognizer} = await import('@/src/app/document-translation/runtime');
-            const result = await createPdfPageRecognizer('en')({bytes: new Uint8Array([1]), pageNumber: 1, width: 600, height: 800});
-            expect(recognizeDocumentImage).toHaveBeenCalledWith('data:image/png,page', 'en', undefined, {documentLayout: 'auto'});
-            expect(result.lines).toEqual([{text: 'Line', x: 10, y: 20, width: 100, height: 20, baseline: 36, fontSize: 16, needsReview: true}]);
+            const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:worker-resilience-page');
+            const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+            try {
+                const {createPdfPageRecognizer} = await import('@/src/app/document-translation/runtime');
+                const result = await createPdfPageRecognizer('en')({bytes: new Uint8Array([1]), pageNumber: 1, width: 600, height: 800});
+                expect(recognizeDocumentImage).toHaveBeenCalledWith('blob:worker-resilience-page', 'en', undefined, {documentLayout: 'auto'});
+                expect(revokeObjectURL).toHaveBeenCalledWith('blob:worker-resilience-page');
+                expect(result.lines).toEqual([{text: 'Line', x: 10, y: 20, width: 100, height: 20, baseline: 36, fontSize: 16, needsReview: true}]);
+            } finally {
+                createObjectURL.mockRestore();
+                revokeObjectURL.mockRestore();
+            }
         } finally {
             vi.doUnmock('@/src/services/config/store');
             vi.doUnmock('@/src/core/config/catalog');

@@ -51,6 +51,7 @@ const dom = await vi.hoisted(async () => {
 const ports = vi.hoisted(() => ({selects: [] as any[], pickers: [] as any[], tooltips: [] as any[], locale: null as any, mouseSelect: false, actualSelect: null as any, clickOutside: null as any, resetOutside: null as (() => void) | null, colorLocale: false, uiLanguage: null as Ref<UiLanguage> | null, colorUiKey: Symbol('color-ui-context-port')}));
 // 外部 UI port 的 CSS 入口在 Node 中不能由原生 ESM 加载；组件样式仍由 Vue plugin 编译。
 vi.mock('element-plus/es/components/select/style/css', () => ({}));
+vi.mock('element-plus/es/components/color-picker/style/css', () => ({}));
 vi.mock('@/src/ui/i18n', async () => {
   const {ref, inject} = await import('vue'); ports.locale = ref(''); ports.uiLanguage = ref('zh-CN');
   return {useUiI18n: () => inject(ports.colorUiKey, {language: ports.uiLanguage!, t: (key: string, values?: object) => ports.locale.value + key + (values ? JSON.stringify(values) : ''),

@@ -10,6 +10,8 @@ import type {OpenAICompatibleCall, OpenAICompatibleExecution} from './openai-tra
 import {readOpenAICompatibleText, type OpenAICompatibleMessageContent} from './openai-response-text';
 import {normalizeLlmTransportError, type LlmHttpFailure} from './transport-errors';
 
+const DEFAULT_TEXT_DECODER = new TextDecoder();
+
 class HttpFailure extends Error implements LlmHttpFailure {
   constructor(
     message: string,
@@ -60,7 +62,7 @@ async function readBody(response: Response): Promise<string> {
   const bytes = new Uint8Array(length);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-  return new TextDecoder().decode(bytes);
+  return DEFAULT_TEXT_DECODER.decode(bytes);
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -129,6 +131,8 @@ async function attempt(call: OpenAICompatibleCall, url: string, headers: Record<
         .includes((error as Error & {code: string}).code)) throw new HttpFailure(`Cannot connect to API: ${error.message}`, true);
     throw error;
   }
+  const preNormalizedText = call.consumeNormalizedText?.(response);
+  if (preNormalizedText !== undefined) return preNormalizedText;
   let body: string;
   try { body = await readBody(response); }
   catch (error) {

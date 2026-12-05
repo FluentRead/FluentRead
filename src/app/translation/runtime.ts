@@ -19,6 +19,8 @@ import {getTranslationStatsRepository} from '@/src/platform/storage/translationS
 import {getPrivacyActivityRepository} from '@/src/platform/storage/privacyActivityRepository';
 import {createTranslationRequestScheduler} from '@/src/services/translation/requestScheduler';
 import {createTranslationAvailability} from '@/src/services/translation/availability';
+import {createTranslationProviderConfigSnapshot} from '@/src/services/translation/requestSnapshot';
+import type {TranslationProviderConfigSnapshot} from '@/src/services/translation/types';
 
 function isExtensionModelUsageRuntime(): boolean {
     const protocol = globalThis.location?.protocol;
@@ -40,9 +42,15 @@ export const translationRequestScheduler = createTranslationRequestScheduler(
     () => config,
 );
 
+let cachedConfigSnapshot: TranslationProviderConfigSnapshot | undefined;
+subscribeConfig(() => { cachedConfigSnapshot = undefined; });
+function getConfigSnapshot(): TranslationProviderConfigSnapshot {
+    return cachedConfigSnapshot ??= createTranslationProviderConfigSnapshot(config);
+}
+
 const broker = createTranslationBroker({
     ready: cachePolicy.ready,
-    getConfig: () => config,
+    getConfig: getConfigSnapshot,
     providers: translationProviderRegistry,
     cache: translationCache,
     serviceTypes: servicesType,

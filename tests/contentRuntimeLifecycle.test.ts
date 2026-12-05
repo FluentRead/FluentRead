@@ -78,7 +78,7 @@ vi.mock('@/src/app/content/features', async () => {
         'inputBoxTranslationConfigKey', 'isAreaTranslatorMounted', 'isFullPageTranslationActive',
         'mountAreaTranslator', 'startAreaTranslationFromContextMenu', 'mountFloatingBall', 'mountImageTranslator', 'mountSelectionTranslator',
         'isImageTranslatorNeeded', 'isImageTranslatorMounted', 'isMangaReaderPage', 'mountMangaEntry', 'setMangaPeekOriginal', 'unmountMangaEntry',
-        'mountTranslationProgressPanel', 'mountVideoSubtitleTranslation', 'isSupportedVideoPage',
+        'mountTranslationProgressPanel', 'isTranslationProgressPanelMounted', 'mountVideoSubtitleTranslation', 'isSupportedVideoPage',
         'mountParagraphCopyContentFeature', 'mountSectionTranslationContentFeature',
         'mountCommandPalette', 'unmountCommandPalette', 'isCommandPaletteMounted',
         'readVisibleTranslationRoot',
@@ -909,9 +909,10 @@ describe('content composition root 冷启动与暂停恢复', () => {
         const rows = [
             [features.mountFloatingBall, features.unmountFloatingBall, 'fluent-read-floating-ball-container'],
             [features.mountSelectionTranslator, features.unmountSelectionTranslator, 'fluent-read-selection-translator-container'],
-            [features.mountTranslationProgressPanel, features.unmountTranslationProgressPanel, 'fluent-read-translation-status-container'],
         ] as const;
         for (const [mount, unmount, id] of rows) {vi.mocked(mount).mockImplementation((() => {hosts.add(id);}) as never);vi.mocked(unmount).mockImplementation(() => {hosts.delete(id);});}
+        let progressMounted = false;vi.mocked(features.mountTranslationProgressPanel).mockImplementation((() => {progressMounted = true;}) as never);
+        vi.mocked(features.unmountTranslationProgressPanel).mockImplementation(() => {progressMounted = false;});vi.mocked(features.isTranslationProgressPanelMounted).mockImplementation(() => progressMounted);
         let areaMounted = false;vi.mocked(features.mountAreaTranslator).mockImplementation((() => {areaMounted = true;}) as never);
         vi.mocked(features.unmountAreaTranslator).mockImplementation(() => {areaMounted = false;});vi.mocked(features.isAreaTranslatorMounted).mockImplementation(() => areaMounted);
         let imageMounted = false;vi.mocked(features.mountImageTranslator).mockImplementation((() => {imageMounted = true;}) as never);
@@ -927,7 +928,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(features.mountFloatingBall).toHaveBeenCalledOnce();expect(features.mountImageTranslator).toHaveBeenCalledOnce();
         Object.assign(mocks.config, {disableFloatingBall: true, disableSelectionTranslator: true, selectionAreaEnabled: false, translationProgressPanelEnabled: false, imageTranslationMangaEnabled: false});
         vi.mocked(features.isImageTranslatorNeeded).mockReturnValue(false);mocks.subscribeConfig.mock.calls[0][0](mocks.config);
-        for (const [, unmount] of rows) expect(unmount).toHaveBeenCalled();expect(features.unmountAreaTranslator).toHaveBeenCalledOnce();expect(features.unmountImageTranslator).toHaveBeenCalledOnce();expect(features.unmountMangaEntry).toHaveBeenCalledOnce();expect(hosts.size).toBe(0);
+        for (const [, unmount] of rows) expect(unmount).toHaveBeenCalled();expect(features.unmountAreaTranslator).toHaveBeenCalledOnce();expect(features.unmountImageTranslator).toHaveBeenCalledOnce();expect(features.unmountMangaEntry).toHaveBeenCalledOnce();expect(features.unmountTranslationProgressPanel).toHaveBeenCalledOnce();expect(progressMounted).toBe(false);expect(hosts.size).toBe(0);
         invalidated();diagnostic.mockRestore();
     });
     it('keeps image, manga and area feature entry points disabled for a browser without their capabilities', async () => {

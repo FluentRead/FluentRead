@@ -7,6 +7,7 @@
  */
 import {createLocalInferenceBudget, withLocalInferenceBudget} from '@/src/shared/onnx/resources';
 import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
+import {createWorkerAbortError, resolveExtensionAssetUrl, toWorkerError} from '@/src/shared/onnx/workerHelpers';
 import {
     LOCAL_TRANSLATION_MODELS,
     normalizeLocalTranslationModel,
@@ -61,11 +62,7 @@ export function configureLocalTranslationDownloadNotifications(notify: (state: L
     notifyDownloads = notify;
 }
 
-function createAbortError(): Error {
-    const error = new Error('本地翻译请求已取消');
-    error.name = 'AbortError';
-    return error;
-}
+const createAbortError = () => createWorkerAbortError('本地翻译请求已取消');
 
 /** 状态读取不拥有 Worker；取消时释放串行槽，但不声称中止底层 Cache Storage。 */
 function readStatus(signal: AbortSignal | undefined, lifetime: AbortSignal): Promise<LocalTranslationDownloadSnapshot> {
@@ -87,10 +84,6 @@ function readStatus(signal: AbortSignal | undefined, lifetime: AbortSignal): Pro
             return downloads.status();
         }).then(value => finish(() => resolve(value)), error => finish(() => reject(error)));
     });
-}
-
-function toError(value: unknown, fallback: string): Error {
-    return value instanceof Error ? value : new Error(typeof value === 'string' ? value : fallback);
 }
 
 function clearIdleDispose(): void {
@@ -130,11 +123,7 @@ function scheduleIdleDispose(): void {
 
 function getWorker(): Worker {
     if (translationWorker) return translationWorker;
-    const getUrl = (globalThis as typeof globalThis & {
-        chrome?: {runtime?: {getURL?: (value: string) => string}};
-    }).chrome?.runtime?.getURL;
-    const workerUrl = getUrl?.('localTranslationWorker.js')
-        || new URL('localTranslationWorker.js', window.location.href).toString();
+    const workerUrl = resolveExtensionAssetUrl('localTranslationWorker.js', window.location.href);
     const worker = new Worker(workerUrl, {type: 'module'});
     worker.onmessage = (event: MessageEvent<unknown>) => {
         if (translationWorker !== worker) return;
@@ -213,7 +202,7 @@ function requestWorkerNow(
             window.clearTimeout(timeout);
             if (signal) signal.removeEventListener('abort', onAbort);
             pendingWorkerRequests.delete(requestId);
-            const workerError = toError(error, '无法启动本地翻译 Worker');
+            const workerError = toWorkerError(error, '无法启动本地翻译 Worker');
             terminateWorker(workerError);
             reject(workerError);
         }

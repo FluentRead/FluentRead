@@ -189,8 +189,8 @@ describe('OptionsApp language recovery search with actual UI messages', () => {
     }
     const empty = readSearch('');
     expect(empty.results).toEqual([]);
-    expect(empty.lowercaseCalls).toBe(3);
-    expect(empty.normalizationCalls).toBe(1);
+    expect(empty.lowercaseCalls).toBe(0);
+    expect(empty.normalizationCalls).toBe(0);
     // Panels deliberately match the raw query, unlike trimmed navigation/control helpers.
     const space = readSearch(' ');
     expect(space.results[0].id).toBe('settings-translation-stats/overview');
@@ -1043,5 +1043,38 @@ describe('OptionsApp actual client lazy About image ownership', () => {
     expect(h.images.contact).toHaveBeenCalledTimes(contactCalls);
     expect(h.hostDocumentState()).toEqual(h.initialHostDocumentState);
     expect(h.errors).toEqual([]);
+  });
+
+  it('deduplicates same-destination search hits and navigates listbox results with arrow/Home/End keys', async () => {
+    const h = await mountAbout('settings-general');
+    const searchInput = h.search;
+    searchInput.value = '逐句高亮';
+    searchInput.dispatchEvent(new Event('input', {bubbles: true}));
+    await h.settle();
+    const list = h.host.querySelector<HTMLElement>('.search-results')!;
+    expect(list.getAttribute('role')).toBe('listbox');
+    const highlightLabels = [...list.querySelectorAll<HTMLButtonElement>('button[role="option"] strong')].map(node => node.textContent);
+    expect(highlightLabels).toContain('双语逐句高亮');
+    expect(highlightLabels).not.toContain('逐句高亮样式');
+
+    searchInput.value = '翻译';
+    searchInput.dispatchEvent(new Event('input', {bubbles: true}));
+    await h.settle();
+    const options = [...h.host.querySelectorAll<HTMLButtonElement>('.search-results button[role="option"]')];
+    expect(options.length).toBeGreaterThan(2);
+    const focused: HTMLElement[] = [];
+    for (const element of [searchInput, ...options]) {
+      vi.spyOn(element, 'focus').mockImplementation(() => {focused.push(element);});
+    }
+    const sendKey = (target: HTMLElement, key: string) => {
+      const event = new Event('keydown', {bubbles: true, cancelable: true});
+      Object.assign(event, {key, isComposing: false});
+      target.dispatchEvent(event);
+    };
+    sendKey(options[0], 'ArrowDown');
+    sendKey(options[1], 'End');
+    sendKey(options.at(-1)!, 'Home');
+    sendKey(options[0], 'ArrowUp');
+    expect(focused).toEqual([options[1], options.at(-1)!, options[0], searchInput]);
   });
 });

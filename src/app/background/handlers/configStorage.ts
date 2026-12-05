@@ -47,6 +47,12 @@ function parseKey(value: unknown): ConfigIndexedDbKey {
 export function createConfigStorageReadHandler(
     dependencies: ConfigStorageReadDependencies,
 ): BackgroundMessageHandler<ConfigPersistenceContext, ConfigStorageReadMessage, ConfigStorageReadResponse> {
+    // 合并并发广播引发的同键在途回读，并在同批网页读取间复用一次脱敏投影，避免 30+ 标签页同时重复读库与深克隆。
+    const inFlightReads = new Map<ConfigIndexedDbKey, {
+        promise: Promise<unknown>;
+        publicValue?: unknown;
+        hasPublicValue: boolean;
+    }>();
     return {
         type: CONFIG_STORAGE_READ_MESSAGE,
         async handle(message, context) {
@@ -63,11 +69,24 @@ export function createConfigStorageReadHandler(
                 try {await dependencies.registerContentReceiver?.(context.sender);}
                 catch {console.warn('[FluentRead] 网页配置通知登记失败');}
             }
-            const value = await dependencies.read(key);
-            return {
-                success: true,
-                value: trustedExtensionPage ? value : omitCountOperationLog(sanitizeConfigCredentials(value)),
-            };
+            let active = inFlightReads.get(key);
+            if (!active) {
+                const entry = {
+                    promise: Promise.resolve().then(() => dependencies.read(key)),
+                    hasPublicValue: false,
+                };
+                active = entry;
+                inFlightReads.set(key, entry);
+                const cleanup = () => { inFlightReads.delete(key); };
+                void entry.promise.then(cleanup, cleanup);
+            }
+            const value = await active.promise;
+            if (trustedExtensionPage) return {success: true, value};
+            if (!active.hasPublicValue) {
+                active.publicValue = omitCountOperationLog(sanitizeConfigCredentials(value));
+                active.hasPublicValue = true;
+            }
+            return {success: true, value: active.publicValue};
         },
     };
 }

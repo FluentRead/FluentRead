@@ -145,4 +145,47 @@ describe('配置 AES-GCM 加密', () => {
             if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor);
         }
     });
+
+    it('按密钥材料与密文内容缓存派生密钥与解密结果，并支持上限淘汰与失败清理', async () => {
+        let decryptCalls = 0;
+        let failFirstDigest = true;
+        const runtime = {
+            crypto: {
+                getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+                subtle: {
+                    digest: async (algo: AlgorithmIdentifier, data: BufferSource) => {
+                        if (failFirstDigest) {
+                            failFirstDigest = false;
+                            throw new Error('transient digest failure');
+                        }
+                        return globalThis.crypto.subtle.digest(algo, data);
+                    },
+                    importKey: globalThis.crypto.subtle.importKey.bind(globalThis.crypto.subtle),
+                    encrypt: globalThis.crypto.subtle.encrypt.bind(globalThis.crypto.subtle),
+                    decrypt: async (algo: AlgorithmIdentifier, key: CryptoKey, data: BufferSource) => {
+                        decryptCalls += 1;
+                        return globalThis.crypto.subtle.decrypt(algo, key, data);
+                    },
+                },
+            },
+            encoder: new TextEncoder(),
+            decoder: new TextDecoder(),
+        } as unknown as Parameters<typeof encryptConfigValue>[1];
+
+        // 首次派生失败应自动驱逐缓存，后续使用同一密钥材料能够恢复成功。
+        await expect(encryptConfigValue(undefined)).rejects.toThrow('可序列化 JSON');
+        await expect(encryptConfigValue({ok: true}, runtime, 'recover-key')).rejects.toThrow('transient digest failure');
+        const encrypted = await encryptConfigValue({nested: {flag: true}}, runtime, 'recover-key');
+        const first = await decryptConfigValue(encrypted, runtime, 'recover-key') as {nested: {flag: boolean}};
+        first.nested.flag = false;
+        const second = await decryptConfigValue(encrypted, runtime, 'recover-key') as {nested: {flag: boolean}};
+        expect(second).toEqual({nested: {flag: true}});
+        expect(decryptCalls).toBe(1);
+
+        // 超过明文缓存上限与派生密钥缓存上限时按 FIFO 淘汰且保持正确解密。
+        for (let i = 0; i < 18; i += 1) {
+            const payload = await encryptConfigValue({index: i}, runtime, `key-${i}`);
+            await expect(decryptConfigValue(payload, runtime, `key-${i}`)).resolves.toEqual({index: i});
+        }
+    });
 });

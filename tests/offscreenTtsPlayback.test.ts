@@ -380,7 +380,13 @@ describe('Offscreen TTS media progress', () => {
         expect(vi.getTimerCount()).toBe(action === 'replace' ? 1 : 0);
         await vi.advanceTimersByTimeAsync(500);
         expect(state.progressNotifications.every(({request}) => request.clientRequestId === 'replacement')).toBe(true);
-        if (action === 'replace') expect(state.notifyProgress).toHaveBeenCalledTimes(6);
+        if (action === 'replace') {
+            // 相同 currentTime 周期内去重，避免每 100ms 发送重复进度 IPC。
+            expect(state.notifyProgress).toHaveBeenCalledTimes(1);
+            state.audios[1].currentTime = 1;
+            await vi.advanceTimersByTimeAsync(100);
+            expect(state.notifyProgress).toHaveBeenCalledTimes(2);
+        }
         else expect(state.notifyProgress).not.toHaveBeenCalled();
     });
 

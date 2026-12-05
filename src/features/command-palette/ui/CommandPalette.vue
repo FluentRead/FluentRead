@@ -1,13 +1,14 @@
 <!--
  * @file src/features/command-palette/ui/CommandPalette.vue
  * 文件职责：在封闭 Shadow DOM 中渲染全局命令面板对话框，提供实时搜索过滤、键盘导航、分组展示与动作执行反馈。
- * 主要内容：遵循 Calm Reading 语义设计令牌与无障碍对话框规范（dialog/combobox/listbox），支持上下方向键、Home/End、Enter 与 Esc 操作，关闭时自动归还打开前的页面焦点，并隔离宿主页面点击与滚轮事件。
+ * 主要内容：遵循 Calm Reading 语义设计令牌与无障碍对话框规范（dialog/combobox/listbox），跟随扩展主题与系统深浅色偏好，支持上下方向键/Home/End 导航并自动滚动激活项入视口、Dialog 内 Tab 焦点闭环、Enter 执行与 Esc 关闭，关闭时通过穿透 Shadow DOM 的深层焦点记录自动归还打开前的页面焦点，并隔离宿主页面点击与滚轮事件。
  * 模块边界：组件不直接调用翻译或导航服务，也不持久化配置；所有命令目录与动作执行均通过运行时传入的回调和快照驱动。
 -->
 <template>
   <div
     v-if="opened"
     class="fr-palette-backdrop"
+    :class="{ 'fr-palette-dark': isDark }"
     :lang="language"
     data-testid="command-palette-backdrop"
     @pointerdown.stop
@@ -46,6 +47,7 @@
         />
         <kbd v-if="shortcutHint" class="fr-palette-kbd">{{ shortcutHint }}</kbd>
         <button
+          ref="closeBtnRef"
           type="button"
           class="fr-palette-close"
           :aria-label="t('common.close')"
@@ -58,6 +60,7 @@
 
       <div
         id="fr-command-palette-listbox"
+        ref="listboxRef"
         class="fr-palette-list"
         role="listbox"
         :aria-label="t('commandPalette.listLabel')"
@@ -103,7 +106,8 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {deepActiveElement} from '@/src/shared/dom/editingTarget';
 import {useUiI18n} from '@/src/ui/i18n';
 import {
     filterAndGroupCommands,
@@ -116,6 +120,7 @@ export interface CommandPaletteOpenPayload {
     readonly commands: readonly CommandPaletteItem[];
     readonly recentIds: readonly CommandPaletteActionId[];
     readonly shortcutHint: string;
+    readonly theme?: string;
     readonly onExecute: (id: CommandPaletteActionId) => void | Promise<void>;
 }
 
@@ -126,14 +131,32 @@ const activeIndex = ref(0);
 const commands = ref<readonly CommandPaletteItem[]>([]);
 const recentIds = ref<readonly CommandPaletteActionId[]>([]);
 const shortcutHint = ref('');
+const configuredTheme = ref('auto');
+const prefersDark = ref(false);
 const inputRef = ref<HTMLInputElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
+const listboxRef = ref<HTMLElement | null>(null);
+let darkModeMediaQuery: MediaQueryList | null = null;
 let executeHandler: ((id: CommandPaletteActionId) => void | Promise<void>) | null = null;
 let previousFocused: HTMLElement | null = null;
 
+const isDark = computed(() => configuredTheme.value === 'dark'
+    || (configuredTheme.value !== 'light' && prefersDark.value));
 const projection = computed(() => filterAndGroupCommands(commands.value, query.value, recentIds.value));
 const activeItem = computed(() => projection.value.flatItems[activeIndex.value]);
 const activeId = computed(() => activeItem.value?.id ?? '');
 const activeOptionId = computed(() => activeId.value ? `fr-cmd-opt-${activeId.value}` : undefined);
+
+function updatePreferredTheme(event?: MediaQueryListEvent): void {
+    prefersDark.value = event?.matches ?? darkModeMediaQuery?.matches ?? false;
+}
+
+function scrollActiveOptionIntoView(): void {
+    const id = activeId.value;
+    if (!id || !listboxRef.value) return;
+    const option = listboxRef.value.querySelector(`[data-command-id="${id}"]`) as HTMLElement | null;
+    if (typeof option?.scrollIntoView === 'function') option.scrollIntoView({block: 'nearest'});
+}
 
 watch(() => projection.value.flatItems.length, (count) => {
     if (count === 0) activeIndex.value = -1;
@@ -162,11 +185,14 @@ function setActiveById(id: CommandPaletteActionId): void {
 
 function open(payload: CommandPaletteOpenPayload): void {
     if (!opened.value) {
-        previousFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const active = deepActiveElement(document);
+        previousFocused = active instanceof HTMLElement ? active : null;
     }
     commands.value = payload.commands;
     recentIds.value = payload.recentIds;
     shortcutHint.value = payload.shortcutHint;
+    configuredTheme.value = payload.theme || 'auto';
+    updatePreferredTheme();
     executeHandler = payload.onExecute;
     query.value = '';
     opened.value = true;
@@ -193,6 +219,12 @@ function executeItem(item: CommandPaletteItem): void {
 
 function handleKeydown(event: KeyboardEvent): void {
     if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Tab') {
+        event.preventDefault();
+        const nextTarget = deepActiveElement(document) === inputRef.value ? closeBtnRef.value : inputRef.value;
+        nextTarget!.focus({preventScroll: true});
+        return;
+    }
     const action = resolvePaletteKeyAction(event.key, activeIndex.value, projection.value.flatItems.length);
     if (action.type === 'noop') return;
     event.preventDefault();
@@ -202,12 +234,23 @@ function handleKeydown(event: KeyboardEvent): void {
     }
     if (action.type === 'move') {
         activeIndex.value = action.nextIndex;
+        void nextTick(scrollActiveOptionIntoView);
         return;
     }
     executeItem(projection.value.flatItems[action.index]);
 }
 
+onMounted(() => {
+    if (typeof window.matchMedia === 'function') {
+        darkModeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+        updatePreferredTheme();
+        darkModeMediaQuery.addEventListener?.('change', updatePreferredTheme);
+    }
+});
+
 onBeforeUnmount(() => {
+    darkModeMediaQuery?.removeEventListener?.('change', updatePreferredTheme);
+    darkModeMediaQuery = null;
     opened.value = false;
     executeHandler = null;
     previousFocused = null;
@@ -401,34 +444,36 @@ defineExpose({
   border: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-  .fr-palette-dialog {
-    background: var(--fr-surface-elevated, #151b26);
-    border-color: var(--fr-border-subtle, #293245);
-    color: var(--fr-text-primary, #e6edf7);
-  }
-  .fr-palette-header,
-  .fr-palette-footer {
-    border-color: var(--fr-border-subtle, #293245);
-  }
-  .fr-palette-option.is-active {
-    background: var(--fr-brand-soft, rgba(59, 130, 246, 0.18));
-    border-color: var(--fr-brand-border, rgba(96, 165, 250, 0.4));
-  }
-  .fr-palette-option-title {
-    color: var(--fr-text-primary, #e6edf7);
-  }
-  .fr-palette-option-desc,
-  .fr-palette-group-label,
-  .fr-palette-footer,
-  .fr-palette-empty {
-    color: var(--fr-text-muted, #94a3b8);
-  }
-  .fr-palette-badge,
-  .fr-palette-kbd {
-    background: var(--fr-surface-soft, #1f2937);
-    border-color: var(--fr-border-subtle, #334155);
-    color: var(--fr-text-secondary, #cbd5e1);
-  }
+.fr-palette-backdrop.fr-palette-dark .fr-palette-dialog {
+  background: var(--fr-surface-elevated, #151b26);
+  border-color: var(--fr-border-subtle, #293245);
+  color: var(--fr-text-primary, #e6edf7);
+}
+.fr-palette-backdrop.fr-palette-dark .fr-palette-header,
+.fr-palette-backdrop.fr-palette-dark .fr-palette-footer {
+  border-color: var(--fr-border-subtle, #293245);
+}
+.fr-palette-backdrop.fr-palette-dark .fr-palette-close:hover {
+  background: var(--fr-surface-soft);
+  color: var(--fr-text-primary);
+}
+.fr-palette-backdrop.fr-palette-dark .fr-palette-option.is-active {
+  background: var(--fr-brand-soft, rgba(59, 130, 246, 0.18));
+  border-color: var(--fr-brand-border, rgba(96, 165, 250, 0.4));
+}
+.fr-palette-backdrop.fr-palette-dark .fr-palette-option-title {
+  color: var(--fr-text-primary, #e6edf7);
+}
+.fr-palette-backdrop.fr-palette-dark .fr-palette-option-desc,
+.fr-palette-backdrop.fr-palette-dark .fr-palette-group-label,
+.fr-palette-backdrop.fr-palette-dark .fr-palette-footer,
+.fr-palette-backdrop.fr-palette-dark .fr-palette-empty {
+  color: var(--fr-text-muted, #94a3b8);
+}
+.fr-palette-backdrop.fr-palette-dark .fr-palette-badge,
+.fr-palette-backdrop.fr-palette-dark .fr-palette-kbd {
+  background: var(--fr-surface-soft, #1f2937);
+  border-color: var(--fr-border-subtle, #334155);
+  color: var(--fr-text-secondary, #cbd5e1);
 }
 </style>

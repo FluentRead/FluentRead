@@ -15,11 +15,15 @@ import type {UiI18nContext} from './types';
 interface TrackedText {
     source: string;
     lastRendered: string;
+    version: string;
+    translator: UiI18nContext['translateLegacy'];
 }
 
 interface TrackedAttribute {
     source: string;
     lastRendered: string;
+    version: string;
+    translator: UiI18nContext['translateLegacy'];
 }
 
 interface UiI18nDirectiveState {
@@ -38,6 +42,7 @@ interface UiI18nDirectiveState {
 }
 
 const TRANSLATABLE_ATTRIBUTES = ['aria-label', 'aria-description', 'placeholder', 'title', 'alt'] as const;
+const TRANSLATABLE_ATTRIBUTE_SELECTOR = '[aria-label],[aria-description],[placeholder],[title],[alt]';
 const NON_UI_TEXT_SELECTOR = '[data-i18n-ignore], code, pre, script, style, textarea';
 const NON_UI_ELEMENT_TAGS = new Set(['SCRIPT', 'STYLE']);
 
@@ -115,9 +120,12 @@ function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDire
     if (isIgnoredElement(root)) return;
     // 模板的旧文案本身就是简体中文；冷启动与普通中文交互无需遍历整个 DOM。
     // 非中文切回中文必须扫描一次，恢复之前由此 observer 翻译的文本和属性。
-    if (context.language.value === DEFAULT_UI_LANGUAGE
+    const language = context.language.value;
+    if (language === DEFAULT_UI_LANGUAGE
         && (!state.lastScanLanguage || state.lastScanLanguage === DEFAULT_UI_LANGUAGE)) return;
-    state.lastScanLanguage = context.language.value;
+    state.lastScanLanguage = language;
+    const version = `${language}:${context.bundleRevision.value}`;
+    const translator = context.translateLegacy;
 
     const document = root.ownerDocument;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -129,16 +137,19 @@ function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDire
             const current = textNode.data;
             if (current.trim()) {
                 const tracked = state.text.get(textNode);
-                const source = tracked && current === tracked.lastRendered ? tracked.source : current;
-                const translated = context.translateLegacy(source);
-                if (translated !== current) textNode.data = translated;
-                state.text.set(textNode, {source, lastRendered: translated});
+                const sameRendered = Boolean(tracked && current === tracked.lastRendered);
+                if (!sameRendered || tracked!.version !== version || tracked!.translator !== translator) {
+                    const source = sameRendered ? tracked!.source : current;
+                    const translated = translator(source);
+                    if (translated !== current) textNode.data = translated;
+                    state.text.set(textNode, {source, lastRendered: translated, version, translator});
+                }
             }
         }
         node = walker.nextNode();
     }
 
-    const elements = [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))];
+    const elements = [root, ...Array.from(root.querySelectorAll<HTMLElement>(TRANSLATABLE_ATTRIBUTE_SELECTOR))];
     for (const element of elements) {
         if (isIgnoredElement(element)) continue;
         for (const attribute of TRANSLATABLE_ATTRIBUTES) {
@@ -150,10 +161,12 @@ function scanUiRoot(root: HTMLElement, context: UiI18nContext, state: UiI18nDire
                 state.attributes.set(element, trackedAttributes);
             }
             const tracked = trackedAttributes.get(attribute);
-            const source = tracked && current === tracked.lastRendered ? tracked.source : current;
-            const translated = context.translateLegacy(source);
+            const sameRendered = Boolean(tracked && current === tracked.lastRendered);
+            if (sameRendered && tracked!.version === version && tracked!.translator === translator) continue;
+            const source = sameRendered ? tracked!.source : current;
+            const translated = translator(source);
             if (translated !== current) element.setAttribute(attribute, translated);
-            trackedAttributes.set(attribute, {source, lastRendered: translated});
+            trackedAttributes.set(attribute, {source, lastRendered: translated, version, translator});
         }
     }
 }

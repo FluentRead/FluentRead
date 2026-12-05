@@ -238,7 +238,16 @@ describe('wxt.config extracted helpers', () => {
         const choose = (id: string) => groups.find(group => group.test.test(id))?.name;
         expect(choose('/app/src/core/i18n/messages/zh-CN.ts')).toBe('zh-cn-catalog');
         expect(choose(String.raw`C:\app\src\core\i18n\messages\settings-copy\zh-CN.json`)).toBe('zh-cn-catalog');
+        expect(choose('/app/src/core/i18n/messages/pdfWorkspace.ts')).toBeUndefined();
         expect(choose('/app/src/core/i18n/index.ts')).toBeUndefined();
+
+        const tldtsPlugin = viteHelpers.tldtsLabelTextNoInlineBuildPlugin();
+        expect(tldtsPlugin.name).toBe('fluentread-tldts-no-inline');
+        const tldtsId = '/app/node_modules/tldts/dist/es6/src/data/trie.js';
+        const transformedTrie = tldtsPlugin.transform.handler('export const labelText = "orgcom";\n', tldtsId);
+        expect(transformedTrie?.code).toContain('export let labelText = "orgcom";');
+        expect(tldtsPlugin.transform.handler('export const other = "x";', tldtsId)).toBeNull();
+        expect(tldtsPlugin.transform.handler('export const labelText = "orgcom";', '/app/src/other.ts')).toBeNull();
 
         const gatewayPlugin = viteHelpers.aiSdkGatewayStubBuildPlugin();
         expect(gatewayPlugin.name).toBe('fluentread-ai-sdk-gateway-stub');
@@ -311,6 +320,11 @@ describe('wxt.config extracted helpers', () => {
         expect(viteCfg.plugins).toHaveLength(1);
 
         const plugin = viteHelpers.sharedContentScriptBuildPlugin(entries, true);
+        expect(plugin.resolveId.handler('\0vite/preload-helper.js')).toBe('\0vite/preload-helper.js');
+        expect(plugin.resolveId.handler('vite/preload-helper.js')).toBe('\0vite/preload-helper.js');
+        expect(plugin.resolveId.handler('./other.js')).toBeNull();
+        expect(plugin.load.handler('\0vite/preload-helper.js')).toBe('export const __vitePreload = (baseModule) => baseModule();\n');
+        expect(plugin.load.handler('./other.js')).toBeNull();
         const virtualEntrySource = readFileSync(
             join(process.cwd(), 'node_modules/wxt/dist/virtual/content-script-isolated-world-entrypoint.mjs'),
             'utf8',
@@ -402,6 +416,7 @@ describe('wxt.config extracted helpers', () => {
             'content-scripts/chunks/content.esm.js': {
                 type: 'chunk',
                 fileName: 'content-scripts/chunks/content.esm.js',
+                code: 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/cs-writing.css","assets/cs-content.css"])))=>i.map(i=>d[i]);',
                 imports: ['content-scripts/chunks/shared.js'],
                 dynamicImports: ['content-scripts/chunks/writing.js'],
                 viteMetadata: {importedCss: new Set(['assets/cs-content.css'])},
@@ -475,6 +490,7 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('content-scripts/chunks/videoSubtitleFrame.esm.js');
         expect(emittedByName['content-scripts/videoSubtitleFrame.js']).toContain('__fluentReadBoot');
         expect(Object.keys(bundle).filter((name) => name.startsWith('assets/cs-'))).toEqual([]);
+        expect((bundle['content-scripts/chunks/content.esm.js'] as {code?: string}).code).not.toContain('assets/cs-');
 
         expect(() => plugin.generateBundle.handler.call({emitFile: () => undefined}, {}, {}))
             .toThrow(/ESM 入口缺失/u);

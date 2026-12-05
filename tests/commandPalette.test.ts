@@ -530,13 +530,35 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(keypressEv.stopPropagation).toHaveBeenCalledOnce();
 
         const downEv = makeKey('ArrowDown');
+        const secondOption = document.querySelectorAll('[role="option"]')[1] as HTMLElement | undefined;
+        const scrollIntoViewMock = vi.fn();
+        if (secondOption) secondOption.scrollIntoView = scrollIntoViewMock;
         keydown(downEv);
         expect(downEv.preventDefault).toHaveBeenCalledOnce();
+        await settle();
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({block: 'nearest'});
         keydown(makeKey('End'));
+        await settle();
         keydown(makeKey('Home'));
-        const noopEv = makeKey('Tab');
+        await settle();
+        // Tab 在对话框内（输入框 <-> 关闭按钮）循环焦点，不逃逸到宿主页
+        const tabEv = makeKey('Tab');
+        keydown(tabEv);
+        expect(tabEv.preventDefault).toHaveBeenCalledOnce();
+        expect(focused).toBe(document.querySelector('[data-testid="command-palette-close"]'));
+        keydown(makeKey('Tab'));
+        expect(focused).toBe(input);
+        const noopEv = makeKey('a');
         keydown(noopEv);
         expect(noopEv.preventDefault).not.toHaveBeenCalled();
+
+        // 显式深色/浅色主题同步到 backdrop class
+        exposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', theme: 'dark', onExecute});
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-backdrop"]')?.classList.contains('fr-palette-dark')).toBe(true);
+        exposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', theme: 'light', onExecute});
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-backdrop"]')?.classList.contains('fr-palette-dark')).toBe(false);
 
         // 输入过滤 -> 无结果 -> 清空恢复
         input.value = 'zzzz-no-match';
@@ -571,11 +593,17 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
             focused = trigger;
         }) as typeof trigger.focus;
 
-        // 立即打开后同步关闭（覆盖 nextTick 中 !opened.value 分支）
+        // 立即打开后同步关闭（覆盖 nextTick 中 !opened.value 与 scrollActiveOptionIntoView 缺 listbox 分支）
         exposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', onExecute});
+        await settle();
+        events.get(document.querySelector('[data-testid="command-palette-dialog"]')!)!.onKeydown(makeKey('ArrowDown'));
         exposed.close();
         await settle();
         expect(focusCalls).toHaveLength(2);
+        exposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', onExecute});
+        exposed.close();
+        await settle();
+        expect(focusCalls).toHaveLength(3);
 
         // 非 HTMLElement 的 activeElement + Escape 关闭
         focused = null;
@@ -615,6 +643,28 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         // 卸载清理
         app?.unmount();
         app = undefined;
+
+        // 跟随系统深浅色偏好并在卸载时注销 matchMedia 监听
+        let themeChangeListener: ((event: MediaQueryListEvent) => void) | undefined;
+        const removeMediaListener = vi.fn();
+        const mediaQuery = {
+            matches: true,
+            addEventListener: vi.fn((_event: string, cb: (event: MediaQueryListEvent) => void) => {
+                themeChangeListener = cb;
+            }),
+            removeEventListener: removeMediaListener,
+        };
+        (win as unknown as {matchMedia?: unknown}).matchMedia = vi.fn(() => mediaQuery);
+        const autoExposed = await mountPaletteComponent();
+        autoExposed.open({commands, recentIds: [], shortcutHint: 'Alt+K', theme: 'auto', onExecute});
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-backdrop"]')?.classList.contains('fr-palette-dark')).toBe(true);
+        themeChangeListener?.({matches: false} as MediaQueryListEvent);
+        await settle();
+        expect(document.querySelector('[data-testid="command-palette-backdrop"]')?.classList.contains('fr-palette-dark')).toBe(false);
+        (app as Vue.App | undefined)?.unmount();
+        app = undefined;
+        expect(removeMediaListener).toHaveBeenCalledOnce();
     });
 
     it('runtime 快捷键避让输入框、惰性 Shadow 挂载、11 项动作执行与卸载清理', async () => {
@@ -824,6 +874,18 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         await runtime.openCommandPalette();
         expect(runtime.isCommandPaletteMounted()).toBe(true);
         runtime.unmountCommandPalette();
+
+        // 首次动态导入面板组件期间卸载，导入完成后不再创建 Shadow UI
+        vi.resetModules();
+        const freshRuntime = await import('@/src/features/command-palette/content/runtime');
+        const freshConfig = (await import('@/src/services/config/store')).config;
+        freshConfig.on = true;
+        createVueShadowUiMock.mockClear();
+        freshRuntime.mountCommandPalette(validCtx, ports);
+        const abortedDuringImport = freshRuntime.openCommandPalette();
+        freshRuntime.unmountCommandPalette();
+        await abortedDuringImport;
+        expect(createVueShadowUiMock).not.toHaveBeenCalled();
     });
 
     it('createCommandPaletteContentFeature 完整连接 11 个动作、开关与快捷键显示', async () => {

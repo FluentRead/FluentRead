@@ -272,4 +272,18 @@ describe('自动配置备份 store', () => {
         )).resolves.toEqual(expect.objectContaining({backups: expect.any(Object)}));
         expect(configHarness.saveConfig).toHaveBeenCalledOnce();
     });
+
+    it('通过 getConfigAutoBackupsLastSavedAt 直接暴露最近检查点时间', async () => {
+        storageHarness.values.set('local:configAutoBackups', {
+            schemaVersion: 1,
+            entries: [{
+                version: 7,
+                savedAt: '2026-04-12T08:00:00.000Z',
+                config: {on: true, service: 'openai', from: 'auto', to: 'zh-Hans'},
+            }],
+            nextVersion: 8,
+        });
+        const store = await loadStore();
+        expect(store.getConfigAutoBackupsLastSavedAt()).toBe('2026-04-12T08:00:00.000Z');
+    });
 });

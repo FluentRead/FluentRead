@@ -636,30 +636,38 @@ describe('同次批译复制快照的 slot key 复用', () => {
             allowNativeBatch: false,
         };
         const serialize = JSON.stringify;
-        const slotKeys: string[] = [];
+        const serializedOrigins: string[] = [];
+        let prefixSerializations = 0;
         const stringify = vi.spyOn(JSON, 'stringify').mockImplementation((value, replacer, space) => {
             const key = serialize(value, replacer, space);
-            // 观察生产模块实际构造的逐槽键；不在测试中重写缓存键算法。
-            if (value && typeof value === 'object' && 'origin' in value
-                && 'glossaryRevision' in value && 'excludedLanguages' in value) slotKeys.push(key);
+            // 观察生产模块实际构造的逐槽键：快照前缀按引用缓存，每条原文仅序列化一次。
+            if (typeof value === 'string') {
+                serializedOrigins.push(value);
+            } else if (value && typeof value === 'object' && 'glossaryRevision' in value
+                && 'excludedLanguages' in value && !('useCache' in value)) {
+                prefixSerializations += 1;
+            }
             return key;
         });
         try {
             if (settled) {
                 await expect(translateTextSlots(distinct.slice(0, settled), snapshot, undefined, undefined, session))
                     .resolves.toEqual(distinct.slice(0, settled).map(origin => `T:${origin}`));
-                expect(new Set(slotKeys).size).toBe(settled);
+                expect(new Set(serializedOrigins).size).toBe(settled);
+                expect(prefixSerializations).toBe(1);
                 expect([...session.translationSlotCache.values()].every(entry => entry.settled)).toBe(true);
             }
             const cachedKeys = [...session.translationSlotCache.keys()];
-            slotKeys.length = 0;
+            serializedOrigins.length = 0;
+            prefixSerializations = 0;
             runtime.requests = [];
 
             await expect(translateTextSlots(inputs, snapshot, undefined, undefined, session))
                 .resolves.toEqual(inputs.map(origin => `T:${origin}`));
-            expect(slotKeys).toHaveLength(100);
-            expect(slotKeys.map(key => JSON.parse(key).origin)).toEqual(inputs);
-            expect([...session.translationSlotCache.keys()]).toEqual([...new Set([...cachedKeys, ...slotKeys])]);
+            expect(serializedOrigins).toEqual(inputs);
+            expect(prefixSerializations).toBe(1);
+            expect([...session.translationSlotCache.keys()].map(key => JSON.parse(key).origin))
+                .toEqual([...new Set([...cachedKeys.map(key => JSON.parse(key).origin), ...inputs])]);
             expect(submitted()).toEqual(distinct.slice(settled, repeated ? 50 : 100));
             expect(runtime.requests).toHaveLength(1);
             expect(runtime.requests[0]?.kind).toBe('batch');

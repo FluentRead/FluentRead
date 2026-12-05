@@ -127,4 +127,15 @@ describe('分享卡片按需挂载所有权', () => {
         mocks.config.on = true; mocks.create.mockRejectedValue(new Error('mount failed'));
         await openShareCard({original: 'first', translation: '第一'}); expect(mocks.notice).toHaveBeenCalledOnce();
     });
+
+    it('首次动态导入卡片组件期间卸载时取消挂载，不创建 Shadow UI', async () => {
+        vi.resetModules();
+        const fresh = await import('@/src/features/share-card/content/runtime');
+        fresh.mountShareCard(ctx);
+        const opening = fresh.openShareCard({original: 'first', translation: '第一'});
+        fresh.unmountShareCard();
+        await opening;
+        expect(mocks.create).not.toHaveBeenCalled();
+        expect(mocks.notice).not.toHaveBeenCalled();
+    });
 });

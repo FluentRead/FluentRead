@@ -6,6 +6,7 @@
  */
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {stripDocumentInlineMarkers} from '@/src/core/translation/documentInlineMarkers';
+import {analyzeDocxInlineParagraph, renderDocxInlineRuns} from '../core/docxInline';
 import type JSZip from 'jszip';
 import {generateDocumentArchive, preserveStoredDocumentEntries} from './archive';
 import {
@@ -92,7 +93,6 @@ export async function parseDocx(fileName: string, bytes: Uint8Array, signal?: Ab
     if (!zip.file('[Content_Types].xml') || !zip.file('word/document.xml')) {
         throw new Error('DOCX 文件结构无效，文件可能已损坏或扩展名不正确');
     }
-    const {analyzeDocxInlineParagraph} = await import('../core/docxInline');
 
     const partPaths = Object.keys(zip.files)
         .filter((path) => /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/u.test(path))
@@ -170,7 +170,6 @@ export async function renderDocxPart(
     translations: readonly string[],
     mode: DocumentRenderMode,
 ): Promise<string> {
-    const {analyzeDocxInlineParagraph, renderDocxInlineRuns} = await import('../core/docxInline');
     const segmentByParagraph = new Map(part.paragraphSegments.map((entry) => [entry.paragraphIndex, entry.segmentIndex]));
     let paragraphIndex = 0;
     DOCX_PARAGRAPH_PATTERN.lastIndex = 0;

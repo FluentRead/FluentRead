@@ -23,9 +23,8 @@ import {
     filterPdfPagesByRange,
     type PdfExportExtendedOptions,
 } from './pdf-export/pdfExportPresets';
-import {
-    createPdfPageStrategyRegistry,
-    type PdfPageExportStrategy,
+import type {
+    PdfPageExportStrategy,
 } from './pdf-export/pdfExportStrategy';
 
 export async function renderPdf(
@@ -42,10 +41,10 @@ export async function renderPdf(
             pushGraphicsState, popGraphicsState, setTextRenderingMode, setTextMatrix,
             TextRenderingMode, beginText, endText, setFontAndSize, showText,
         },
-        {createPdfSourceEmbedder},
+        {createPdfPageStrategyRegistry, createPdfSourceEmbedder},
     ] = await Promise.all([
         import('pdf-lib'),
-        import('./pdfVectorEmbed'),
+        import('./pdf-export/pdfExportStrategy'),
     ]);
     options.signal?.throwIfAborted();
     const outputPdf = await PDFDocument.create();

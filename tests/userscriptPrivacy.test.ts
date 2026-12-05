@@ -204,9 +204,14 @@ describe('standalone userscript privacy boundaries', () => {
     });
 
     it('uses the safe, abort-aware JSON reader for successful Gemini responses', () => {
-        expect(gemini).toContain("readJsonResponse<any>(resp, 'Gemini 返回的不是有效 JSON', abortContext.signal)");
-        expect(gemini).toContain('if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal)');
+        const aiHttp = readFileSync(resolve(process.cwd(), 'src/providers/translation/aiHttp.ts'), 'utf8');
+        expect(gemini).toContain('executeAiJsonRequest(');
+        expect(gemini).toContain("invalidJsonMessage: 'Gemini 返回的不是有效 JSON'");
         expect(gemini).not.toMatch(/JSON\.parse\(/);
+        expect(aiHttp).toContain('readJsonResponse<TResult>(resp, invalidJsonMessage, abortContext.signal)');
+        expect(aiHttp).toContain('if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal)');
+        expect(aiHttp).not.toMatch(/JSON\.parse\(/);
+        expect(aiHttp).not.toMatch(/console\.(?:log|debug|info|warn|error)\(/);
         expect(httpError).toContain('catch {');
     });
 

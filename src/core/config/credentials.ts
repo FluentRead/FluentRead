@@ -39,6 +39,7 @@ export const CONFIG_CREDENTIAL_FIELDS = [
 ] as const;
 
 export type ConfigCredentialField = typeof CONFIG_CREDENTIAL_FIELDS[number];
+const CONFIG_CREDENTIAL_FIELD_SET: ReadonlySet<string> = new Set(CONFIG_CREDENTIAL_FIELDS);
 export type PublicConfig = Omit<Config, ConfigCredentialField>;
 
 export interface ConfigCredentials {
@@ -75,7 +76,7 @@ function cloneValue(value: unknown, stripSensitive = false): unknown {
             // 数组的自定义属性不属于原先 Array.map 复制的配置值。
             if (Array.isArray(source) && (!/^(?:0|[1-9]\d*)$/u.test(key) || Number(key) >= source.length)) continue;
             if (!Array.isArray(source) && stripSensitive
-                && (CONFIG_CREDENTIAL_FIELDS.includes(key as ConfigCredentialField) || isSensitiveConfigKey(key))) continue;
+                && (CONFIG_CREDENTIAL_FIELD_SET.has(key) || isSensitiveConfigKey(key))) continue;
             const item = (source as Record<string, unknown>)[key];
             let copy = item;
             if (item !== null && typeof item === 'object') {

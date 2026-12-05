@@ -46,7 +46,7 @@
       <div v-if="phase === 'loading'" class="fr-area-loading" role="status" aria-live="polite">
         <div class="fr-area-loading-row">
           <span class="fr-area-spinner" :class="{'fr-area-static': !animationsEnabled}" aria-hidden="true" />
-          <span class="fr-area-loading-text">{{ preparingLanguages ? '下载中…' : progressStage === 'translating' ? '正在翻译选区文字…' : '正在识别选区文字…' }}</span>
+          <span class="fr-area-loading-text">{{ preparingLanguages ? '下载中…' : progressStage === 'translating' ? '正在翻译选区文字…' : progressStage === 'preparing' || progressStage === 'initializing' ? '首次准备中…' : '正在识别选区文字…' }}</span>
           <button class="fr-area-ghost-btn" type="button" @click="clearResult">取消</button>
         </div>
         <DownloadProgress v-if="preparingLanguages" class="fr-area-download" detail="percent" :progress="languagePercent === undefined ? undefined : {loaded: languagePercent, total: 100}" :label="translateLegacy('下载中…')" />

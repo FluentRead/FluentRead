@@ -88,6 +88,17 @@ describe('hotkey parsing', () => {
         expect(canonicalizeHotkey('Cmd+Y')).toBe('');
         expect(canonicalizeHotkey('y')).toBe('');
     });
+
+    it('按平台隔离缓存并在超过容量上限时安全清空重建', () => {
+        for (let index = 0; index < 140; index += 1) {
+            const parsed = parseHotkey(`Ctrl+Alt+unknown_${index}`);
+            expect(parsed.isValid).toBe(false);
+        }
+        const first = parseHotkey('Ctrl+Alt+T');
+        first.modifiers.push('mutated');
+        const second = parseHotkey('Ctrl+Alt+T');
+        expect(second.modifiers).toEqual(['ctrl', 'alt']);
+    });
 });
 
 describe('hotkey matching', () => {

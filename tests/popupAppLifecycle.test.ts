@@ -643,7 +643,37 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
   it('P2 native event absence still refreshes on focus and visible return',async()=>{
     await safariFree(['microsoft']);readAccess.mockResolvedValue({supported:true,grantedIds:[],preferredGrant:{id:'microsoft',origins:[]}})
     win.dispatchEvent(new win.Event('focus'));await drain();expect(state.freePoolAccess.grantedIds).toEqual([])
+    const readsBeforeHidden=readAccess.mock.calls.length
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new win.Event('visibilitychange'));await drain();expect(readAccess).toHaveBeenCalledTimes(readsBeforeHidden)
     readAccess.mockResolvedValue({supported:true,grantedIds:['microsoft'],preferredGrant:null});Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});document.dispatchEvent(new win.Event('visibilitychange'));await drain();expect(state.freePoolAccess.grantedIds).toEqual(['microsoft'])
+  })
+  it('P2 stale Safari free-pool settlements after invalidation never overwrite current state',async()=>{
+    await safariFree(['microsoft'])
+    const staleRefresh=deferred<any>();readAccess.mockReturnValueOnce(staleRefresh.promise)
+    win.dispatchEvent(new win.Event('focus'))
+    staleRefresh.resolve({supported:true,grantedIds:['google'],preferredGrant:null})
+    readAccess.mockResolvedValue({supported:true,grantedIds:[],preferredGrant:{id:'microsoft',origins:[]}})
+    permissionEvent('removed');await drain();expect(state.freePoolAccess.grantedIds).toEqual([])
+
+    requestAccess.mockImplementationOnce(()=>{permissionEvent('removed');throw Error('sync request throw')})
+    await eventOf(button('page-translation'))();await drain();expect(state.freePoolError).toBe('');expect(commands()).toHaveLength(0)
+
+    const deniedGate=deferred<boolean>();requestAccess.mockReturnValueOnce(deniedGate.promise)
+    const deniedPending=eventOf(button('page-translation'))();permissionEvent('removed');deniedGate.resolve(false);await deniedPending;await drain()
+    expect(state.freePoolError).toBe('');expect(commands()).toHaveLength(0)
+
+    const rejectedGate=deferred<boolean>();requestAccess.mockReturnValueOnce(rejectedGate.promise)
+    const rejectedPending=eventOf(button('page-translation'))();permissionEvent('removed');rejectedGate.reject(Error('late request error'));await rejectedPending;await drain()
+    expect(state.freePoolError).toBe('');expect(commands()).toHaveLength(0)
+
+    readAccess.mockResolvedValue({supported:true,grantedIds:['microsoft'],preferredGrant:null})
+    permissionEvent('added');await drain();expect(state.freePoolAccess.grantedIds).toEqual(['microsoft'])
+    const stalePostRead=deferred<any>();readAccess.mockReturnValueOnce(stalePostRead.promise)
+    const postPending=eventOf(button('page-translation'))()
+    stalePostRead.resolve({supported:true,grantedIds:['microsoft'],preferredGrant:null})
+    readAccess.mockResolvedValue({supported:true,grantedIds:[],preferredGrant:{id:'microsoft',origins:[]}})
+    permissionEvent('removed');await postPending;await drain()
+    expect(state.freePoolAccess.grantedIds).toEqual([]);expect(commands()).toHaveLength(0)
   })
   it('P2 cached inactive popup rechecks on reactivation and releases event listener on close',async()=>{
     await safariFree(['microsoft']);shown.value=false;await drain();const before=readAccess.mock.calls.length

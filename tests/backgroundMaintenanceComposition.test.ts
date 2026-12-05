@@ -3,7 +3,10 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const ports = vi.hoisted(() => ({ready: Promise.resolve(), snapshot: vi.fn(), capture: vi.fn(), cleanup: vi.fn()}));
 vi.mock('@/src/services/config/autoBackupStore', () => ({
-    get configAutoBackupsReady() {return ports.ready;}, getConfigAutoBackupsSnapshot: ports.snapshot, captureConfigAutoBackup: ports.capture,
+    get configAutoBackupsReady() {return ports.ready;},
+    getConfigAutoBackupsSnapshot: ports.snapshot,
+    getConfigAutoBackupsLastSavedAt: () => ports.snapshot().entries.at(-1)?.savedAt,
+    captureConfigAutoBackup: ports.capture,
 }));
 vi.mock('@/src/app/translation/runtime', () => ({cleanupTranslationCache: ports.cleanup}));
 import {installBackgroundMaintenance} from '@/src/app/background/maintenanceRuntime';
@@ -111,5 +114,33 @@ describe('background maintenance composition', () => {
         vi.stubGlobal('browser', {alarms: {}, scripting: {unregisterContentScripts: vi.fn()}});
         expect(() => installBackgroundMaintenance()).not.toThrow();
         expect(ports.cleanup).not.toHaveBeenCalled();
+    });
+
+    it('persists one-time legacy cleanup completion flag in storage.local and skips repeat scans on subsequent wakeups', async () => {
+        const stored: Record<string, unknown> = {};
+        const local = {
+            get: vi.fn(async (key: string) => ({[key]: stored[key]})),
+            set: vi.fn(async (items: Record<string, unknown>) => { Object.assign(stored, items); }),
+        };
+        const scripting = {
+            getRegisteredContentScripts: vi.fn(async () => []),
+            unregisterContentScripts: vi.fn(async () => undefined),
+        };
+        vi.stubGlobal('browser', {scripting, storage: {local}});
+
+        installBackgroundMaintenance();
+        await vi.waitFor(() => expect(local.set).toHaveBeenCalledOnce());
+        expect(scripting.getRegisteredContentScripts).toHaveBeenCalledOnce();
+
+        // Subsequent cold start hits cached completion marker and skips scripting scan
+        installBackgroundMaintenance();
+        await vi.waitFor(() => expect(local.get).toHaveBeenCalledTimes(2));
+        expect(scripting.getRegisteredContentScripts).toHaveBeenCalledOnce();
+
+        // Storage get/set failure degrades gracefully without throwing
+        local.get.mockRejectedValueOnce(new Error('storage get failed'));
+        local.set.mockRejectedValueOnce(new Error('storage set failed'));
+        installBackgroundMaintenance();
+        await vi.waitFor(() => expect(scripting.getRegisteredContentScripts).toHaveBeenCalledTimes(2));
     });
 });

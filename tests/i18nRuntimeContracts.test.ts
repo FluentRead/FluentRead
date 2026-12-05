@@ -201,9 +201,13 @@ describe('旧文案扫描资源与更新边界', () => {
     it('属性和文本变更重扫自有 UI，忽略正文变更，移除节点的迟到文本记录不触发扫描', async () => {
         vi.useFakeTimers();
         const fixture = legacyDomFixture();
+        const blank = fixture.document.createTextNode('   ');
+        fixture.root.appendChild(blank);
         fixture.hook('mounted');
         await vi.runAllTimersAsync();
         expect(fixture.root.querySelector('button')?.textContent).toBe('Settings');
+        expect(blank.data).toBe('   ');
+        expect(fixture.value.translateLegacy).not.toHaveBeenCalledWith('   ');
         const button = fixture.root.querySelector('button')!;
         const ignored = fixture.root.querySelector('p')!;
         fixture.notify({type: 'attributes', target: ignored});

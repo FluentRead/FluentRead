@@ -127,12 +127,19 @@ function hasMainAncestor(element: Element): boolean {
         ancestor.getAttribute('role')?.trim().toLowerCase() === 'main');
 }
 
+function hasClassTokenInSet(classList: DOMTokenList, tokens: ReadonlySet<string>): boolean {
+    if (classList.length === 0) return false;
+    for (const token of classList) {
+        if (tokens.has(token.toLowerCase())) return true;
+    }
+    return false;
+}
+
 function isEmbeddedContentAside(element: Element): boolean {
     if (hasArticleAncestor(element)) return true;
     if (!hasMainAncestor(element)) return false;
     if (element.getAttribute('role')?.trim().toLowerCase() === 'note') return true;
-    return Array.from(element.classList).some((token) =>
-        embeddedAsideClassTokens.has(token.toLowerCase()));
+    return hasClassTokenInSet(element.classList, embeddedAsideClassTokens);
 }
 
 /** 侧边栏翻译开启后，aside 与 nav 不再被当作只读页面框架。 */
@@ -206,8 +213,7 @@ const nativeControlRoles = new Set([
 const buttonClassTokens = new Set(['btn', 'button']);
 
 function hasButtonClassToken(element: Element): boolean {
-    return Array.from(element.classList)
-        .some((token) => buttonClassTokens.has(token.toLowerCase()));
+    return hasClassTokenInSet(element.classList, buttonClassTokens);
 }
 
 export function isTranslationControlElement(element: Element): boolean {

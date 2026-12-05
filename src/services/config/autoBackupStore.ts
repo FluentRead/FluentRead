@@ -167,7 +167,11 @@ async function initializeConfigAutoBackups(): Promise<void> {
     }
 }
 
-export const configAutoBackupsReady = initializeConfigAutoBackups();
+export const configAutoBackupsReady: Promise<void> = initializeConfigAutoBackups();
+
+export function getConfigAutoBackupsLastSavedAt(): string | undefined {
+    return backupState?.entries.at(-1)?.savedAt;
+}
 
 export function getConfigAutoBackupsSnapshot(): ConfigAutoBackupState {
     return cloneConfigAutoBackups(backupState || createBaselineConfigAutoBackups(config));

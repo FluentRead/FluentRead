@@ -86,23 +86,13 @@ function removeReleasedKey(
     return key;
 }
 
-const parsedHotkeyKeysCache = new Map<string, ReadonlySet<string> | null>();
-
-function getExpectedHotkeyKeys(hotkey: string): ReadonlySet<string> | null {
-    const cached = parsedHotkeyKeysCache.get(hotkey);
-    if (cached !== undefined) return cached;
-    const parsed = parseHotkey(hotkey);
-    const result = parsed.isValid ? new Set([...parsed.modifiers, parsed.key]) : null;
-    if (parsedHotkeyKeysCache.size >= 128) parsedHotkeyKeysCache.clear();
-    parsedHotkeyKeysCache.set(hotkey, result);
-    return result;
-}
-
 function pressedKeysExactlyMatchHotkey(pressedKeys: ReadonlySet<string>, hotkey: string): boolean {
-    const expectedKeys = getExpectedHotkeyKeys(hotkey);
-    if (!expectedKeys || expectedKeys.size !== pressedKeys.size) return false;
-    for (const key of expectedKeys) {
-        if (!pressedKeys.has(key)) return false;
+    const parsed = parseHotkey(hotkey);
+    if (!parsed.isValid || pressedKeys.size !== parsed.modifiers.length + 1 || !pressedKeys.has(parsed.key)) {
+        return false;
+    }
+    for (const modifier of parsed.modifiers) {
+        if (!pressedKeys.has(modifier)) return false;
     }
     return true;
 }
@@ -128,8 +118,21 @@ function profileIdentity(profile: QuickTranslationProfile): string {
         profile.service, profile.model, profile.targetLanguage, profile.displayMode, profile.fullPageMode, profile.glossaryIds]);
 }
 
-function enabledProfiles(config: QuickTranslationContentConfig): readonly QuickTranslationProfile[] {
-    return config.quickTranslationProfiles.filter((profile) => profile.enabled && Boolean(profile.hotkey));
+function hasEnabledProfiles(config: QuickTranslationContentConfig): boolean {
+    for (const profile of config.quickTranslationProfiles) {
+        if (profile.enabled && Boolean(profile.hotkey)) return true;
+    }
+    return false;
+}
+
+function findMatchingProfile(
+    config: QuickTranslationContentConfig,
+    predicate: (profile: QuickTranslationProfile) => boolean,
+): QuickTranslationProfile | undefined {
+    for (const profile of config.quickTranslationProfiles) {
+        if (profile.enabled && Boolean(profile.hotkey) && predicate(profile)) return profile;
+    }
+    return undefined;
 }
 
 function claimKeyboardEvent(event: KeyboardEvent): void {
@@ -221,7 +224,7 @@ export function mountQuickTranslationContentFeature(
             return;
         }
         if (event.repeat) return;
-        if (!isAvailable()) {
+        if (!isAvailable() || !hasEnabledProfiles(deps.config)) {
             pressedKeys.clear();
             pressedKeyByCode.clear();
             selectionShortcutReserved = false;
@@ -232,7 +235,7 @@ export function mountQuickTranslationContentFeature(
         const reservedByCurrentEvent = deps.shouldReserveSelectionShortcut(event);
         if (reservedByCurrentEvent) selectionShortcutReserved = true;
 
-        const profile = enabledProfiles(deps.config).find((candidate) => deps.isProfileAvailable(candidate)
+        const profile = findMatchingProfile(deps.config, (candidate) => deps.isProfileAvailable(candidate)
             && (
             pressedKeysExactlyMatchHotkey(pressedKeys, candidate.hotkey)
             && matchesConfiguredHotkey(event, candidate.hotkey)
@@ -292,6 +295,7 @@ export function mountQuickTranslationContentFeature(
             cancelGestureAndPressedKeys();
             return;
         }
+        if (!claimedHotkey && !suppressedSelectionPrefixGesture && !selectionShortcutReserved && pressedKeys.size === 0) return;
         const releasedKey = removeReleasedKey(event, pressedKeys, pressedKeyByCode);
         if (suppressedSelectionPrefixGesture) {
             const selectionModifier = configuredSelectionModifier(

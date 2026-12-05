@@ -7,7 +7,7 @@
  */
 import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import type {TranslationBrokerDependencies, TranslationProviderConfigSnapshot} from './types';
-import {getTranslationGlossaryTerms} from './requestSnapshot';
+import {getTranslationGlossaryTerms, getTranslationSnapshotBase} from './requestSnapshot';
 import {getGlossaryProtectionEntries} from './glossaryProtection';
 import {supportsNativeTranslationBatch} from './capabilities';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
@@ -108,10 +108,11 @@ export function createTranslationIdentityPolicy(deps: TranslationIdentityPorts) 
     }
 
     function getProviderEndpoint(current: TranslationProviderConfigSnapshot, service: string): string {
-        let byService = endpointMemo.get(current);
+        const cacheOwner = getTranslationSnapshotBase(current);
+        let byService = endpointMemo.get(cacheOwner);
         if (!byService) {
             byService = new Map();
-            endpointMemo.set(current, byService);
+            endpointMemo.set(cacheOwner, byService);
         }
         const cached = byService.get(service);
         if (cached !== undefined) return cached;

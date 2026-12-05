@@ -147,10 +147,9 @@ export function mountHoverTranslationContentFeature(
     let gestureStartX = 0;
     let gestureStartY = 0;
     const isMac = /Mac|iPod|iPhone|iPad/.test(runtimeNavigator.platform);
-    const noteExternalHostGesture = (event: Event) => {
-        if (!signal.aborted && event.isTrusted) deps.noteBilingualHostGesture();
+    const noteExternalHostGesture = () => {
+        deps.noteBilingualHostGesture();
     };
-    rootDocument.addEventListener('scroll', noteExternalHostGesture, {signal, capture: true, passive: true});
 
     let mouseShortcutRaw: string | undefined;
     let mouseShortcut = {parts: [] as string[], identity: ''};
@@ -292,6 +291,7 @@ export function mountHoverTranslationContentFeature(
     }, { signal });
     rootDocument.addEventListener('scroll', event => {
         if (!event.isTrusted) return;
+        noteExternalHostGesture();
         cancelLongPress();
         if (hoverFrame !== undefined || hasHoverWork) cancelHoverWork();
         // 坐标仍属于当前视口，但滚动已经换掉其下方内容；下一次移动或单次热键须重新识别目标。
@@ -418,7 +418,7 @@ export function mountHoverTranslationContentFeature(
     rootDocument.addEventListener('mousemove', event => {
         if (!event.isTrusted) return;
         if (signal.aborted) return;
-        noteExternalHostGesture(event);
+        noteExternalHostGesture();
         rememberMousePosition(event);
         // 完全空闲时仅记录位置与宿主交互；已有手势或待工作才需要读取页面/配置状态并执行取消。
         if (!hasHoverGestureOrWork()) return;

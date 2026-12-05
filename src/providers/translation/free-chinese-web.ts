@@ -9,19 +9,22 @@ import {translateFreeTextChunks} from './freeTextChunks';
 import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {detectChineseScript} from '@/src/core/language/detect';
 import {identifyTextLanguage} from '@/src/core/language/identify';
-import {segmentScriptWords} from '@/src/core/language/scripts';
-import {createLanguageDetectionCopy} from '@/src/core/language/technicalTokens';
-import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
 import {getTranslationGlossarySourceSlots} from '@/src/services/translation/requestSnapshot';
 import {abortErrorFromSignal, cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
 import {createHttpStatusError, readJsonResponse} from '@/src/platform/http/errors';
 import {YOUDAO_GUEST_HEADER} from '@/src/platform/http/freeGuestHeaders';
 import {GlossaryPlaceholderError, validateGlossaryProtectedTokens} from '@/src/core/glossary/protection';
+import {
+    assertFreeWebNotAborted,
+    classifyFreeHttpFailure,
+    hasNonLatinHanScript,
+    translateFreeGlossarySlots,
+    type FreeWebFailureKind,
+} from './freeWebCommon';
 
 export type FreeChineseWebProvider = 'youdaoFree' | 'icibaFree';
 
-type FreeFailure = 'rate-limit' | 'quota' | 'blocked' | 'unavailable' | 'request';
-type FreeError = Error & {statusCode?: number; freeFailure?: FreeFailure; retryAfterMs?: number};
+type FreeError = Error & {statusCode?: number; freeFailure?: FreeWebFailureKind; retryAfterMs?: number};
 type YoudaoWebKey = {secretKey: string; aesKey: Uint8Array; aesIv: Uint8Array; guestId: string};
 
 const YOUDAO_URL = 'https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4';
@@ -42,16 +45,8 @@ const YOUDAO_MAX_CHUNK_CODEPOINTS = 500;
 const MULTILANG_MAX_CHUNK_CODEPOINTS = 1000;
 const LANGUAGE_CODE_PATTERN = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/u;
 
-function failure(message: string, freeFailure: FreeFailure, statusCode?: number): FreeError {
+function failure(message: string, freeFailure: FreeWebFailureKind, statusCode?: number): FreeError {
     return Object.assign(new Error(message), {freeFailure, ...(statusCode === undefined ? {} : {statusCode})});
-}
-
-function classifyStatus(statusCode: number): FreeFailure {
-    if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) return 'blocked';
-    if (statusCode === 402 || statusCode === 456) return 'quota';
-    if (statusCode === 429) return 'rate-limit';
-    if (statusCode >= 500 || statusCode === 408) return 'unavailable';
-    return 'request';
 }
 
 function normalizeChineseWebLanguage(value: string): string {
@@ -70,16 +65,6 @@ function normalizeLanguageTag(value: string, target: boolean): string {
     return lower;
 }
 
-/** 有道 jsonapi_s 仅支持中英互译；夹带假名、谚文等其他文字体系时转交多语 webtranslate。 */
-function hasUnsupportedJsonApiScript(text: string): boolean {
-    const words = segmentScriptWords(createLanguageDetectionCopy(text).text);
-    return words.some(word =>
-        word.script !== 'Latin'
-        && word.script !== 'Han'
-        && !(word.script === 'Greek' && word.letters === 1),
-    );
-}
-
 function resolveJsonApiSlotLanguage(text: string): 'en' | 'zh-CHS' | null {
     const script = detectChineseScript(text);
     if (script === 'Hans') return 'zh-CHS';
@@ -87,7 +72,7 @@ function resolveJsonApiSlotLanguage(text: string): 'en' | 'zh-CHS' | null {
     const identification = identifyTextLanguage(text);
     if ((identification.status === 'identified'
         && identification.languages.some(language => !['en', 'zh-Hans', 'zh-Hant'].includes(language)))
-        || hasUnsupportedJsonApiScript(text)) {
+        || hasNonLatinHanScript(text)) {
         return null;
     }
     return 'en';
@@ -221,7 +206,7 @@ async function fetchYoudaoWebKey(signal?: AbortSignal): Promise<YoudaoWebKey> {
         if (signal?.aborted) throw abortErrorFromSignal(signal);
         if (!response.ok) {
             const statusError = createHttpStatusError(response, '有道多语密钥初始化失败');
-            throw Object.assign(statusError, {freeFailure: classifyStatus(response.status)});
+            throw Object.assign(statusError, {freeFailure: classifyFreeHttpFailure(response.status)});
         }
         const body = await readJsonResponse<{code?: unknown; data?: {secretKey?: unknown; aesKey?: unknown; aesIv?: unknown}} | null>(response, '有道密钥返回不是有效 JSON');
         if (signal?.aborted) throw abortErrorFromSignal(signal);
@@ -287,7 +272,7 @@ async function fetchYoudaoWebTranslate(query: string, from: string, to: string, 
         if (signal?.aborted) throw abortErrorFromSignal(signal);
         if (!response.ok) {
             const statusError = createHttpStatusError(response, '有道多语网页翻译请求失败');
-            throw Object.assign(statusError, {freeFailure: classifyStatus(response.status)});
+            throw Object.assign(statusError, {freeFailure: classifyFreeHttpFailure(response.status)});
         }
         const ciphertext = await response.text();
         if (signal?.aborted) throw abortErrorFromSignal(signal);
@@ -353,7 +338,7 @@ async function fetchJson(provider: FreeChineseWebProvider, query: string, from: 
         if (signal?.aborted) throw abortErrorFromSignal(signal);
         if (!response.ok) {
             const statusError = createHttpStatusError(response, '免费网页翻译请求失败');
-            throw Object.assign(statusError, {freeFailure: classifyStatus(response.status)});
+            throw Object.assign(statusError, {freeFailure: classifyFreeHttpFailure(response.status)});
         }
         if (provider === 'youdaoFree') {
             const result = await readJsonResponse<{fanyi?: {tran?: unknown; type?: unknown}} | null>(response, '有道返回的不是有效 JSON');
@@ -378,7 +363,7 @@ async function fetchJson(provider: FreeChineseWebProvider, query: string, from: 
         const result = decryptIciba(envelope?.content);
         if (result.err_no !== 0) {
             const code = Number(result.err_no);
-            const kind: FreeFailure = code === 429 ? 'rate-limit' : code === 403 ? 'blocked' : code === 402 ? 'quota' : 'request';
+            const kind: FreeWebFailureKind = code === 429 ? 'rate-limit' : code === 403 ? 'blocked' : code === 402 ? 'quota' : 'request';
             throw failure('词霸翻译业务请求失败', kind, Number.isInteger(code) ? code : undefined);
         }
         if (typeof result.out !== 'string' || !result.out.trim()) throw failure('词霸返回内容无效', 'unavailable');
@@ -396,7 +381,7 @@ export async function translateFreeChineseWebText(
     signal?: AbortSignal,
     options?: {splitLines?: boolean},
 ): Promise<string> {
-    if (signal?.aborted) throw abortErrorFromSignal(signal);
+    assertFreeWebNotAborted(signal);
     if (typeof text !== 'string') throw failure('免费网页翻译仅支持文本输入', 'request', 400);
     if (!text.trim()) return text;
     const slots = getTranslationGlossarySourceSlots(text);
@@ -415,10 +400,5 @@ export async function translateFreeChineseWebText(
             translatePlain = plain => translateFreeTextChunks(plain, MULTILANG_MAX_CHUNK_CODEPOINTS, chunk => fetchYoudaoWebTranslate(chunk, route.from, route.to, key, signal), signal, true, chunkOptions);
         }
     }
-    if (!slots) return translatePlain(text);
-    const translated: string[] = [];
-    for (const slot of slots.texts) translated.push(await translatePlain(slot));
-    const result = rebuildTranslationSlots(slots.packet, translated);
-    if (result === null) throw failure('免费网页翻译返回的文本槽结构无效', 'request');
-    return result;
+    return translateFreeGlossarySlots(text, slots, translatePlain, () => failure('免费网页翻译返回的文本槽结构无效', 'request'));
 }

@@ -37,7 +37,6 @@ import {createRuntimeFeedbackLegacyText} from './runtime-feedback';
 import {localTtsJapaneseMessages} from './localTts';
 import {translationStatsJapaneseMessages} from './translationStats';
 import {localTranslationJapaneseMessages} from './localTranslation';
-
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
@@ -51,7 +50,6 @@ import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
-
 import countForms from './count-forms.json';
 
 export const jaJPMessages = {

@@ -33,7 +33,6 @@ import type {MessageCatalog} from '../types';
 import {localTtsChineseMessages} from './localTts';
 import {translationStatsChineseMessages} from './translationStats';
 import {localTranslationChineseMessages} from './localTranslation';
-
 import {personalCorrectionChineseMessages} from './personalCorrections';
 import {task7ChineseMessages} from './task7Features';
 import {scenarioPresetsChineseMessages} from './scenarioPresets';
@@ -47,7 +46,6 @@ import {popupSponsorChineseMessages} from './popupSponsor';
 import {freePublicProvidersChineseMessages} from './freePublicProviders';
 import {safariPermissionsChineseMessages} from './safariPermissions';
 import {cloudSyncHubChineseMessages} from './cloudSyncHub';
-
 import countForms from './count-forms.json';
 
 export const zhCNMessages = {

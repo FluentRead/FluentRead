@@ -51,7 +51,6 @@ import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import countForms from './count-forms.json';
 import zhTWLegacyBase from './zh-tw-legacy/zh-TW.json';
-
 const onboardingTraditionalChineseMessages = {
     'language.saveFailed': '無法切換介面語言，請重試。',
     'language.onboardingWelcomeEyebrow': '歡迎使用',
@@ -64,7 +63,6 @@ const onboardingTraditionalChineseMessages = {
     'common.loading': '載入中…',
     'common.retry': '重試',
 } as const;
-
 export const zhTWMessages = {
     "toolbar.click.label": "工具列圖示點擊行為",
     "toolbar.click.description": "一鍵翻譯時，右鍵圖示可開啟快捷面板。",

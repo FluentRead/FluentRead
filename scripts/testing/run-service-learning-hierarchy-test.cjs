@@ -125,19 +125,19 @@ async function main() {
     assert.equal(await page.locator('[data-service-value="freeTranslation"] .library-default').count(), 1);
     assert.equal((await readConfig()).service, 'freeTranslation', 'Browsing services must not change default');
   }
-  async function learningTab(name) {
-    await page.locator('.fr-learning-center-header').getByRole('radio', {name, exact: true}).click(); await settle();
+  async function learningTab(tabId) {
+    await page.locator(`.fr-learning-center-header [data-learning-tab="${tabId}"]`).click(); await settle();
   }
   async function materialEmpty() {
-    await learningTab('阅读材料'); await page.getByRole('heading', {name: '从一段值得留下的原文开始', exact: true}).waitFor();
+    await learningTab('materials'); await page.getByRole('heading', {name: '从一段值得留下的原文开始', exact: true}).waitFor();
     assert.equal(await page.locator('.fr-material-search').count(), 0);
-    assert.equal(await page.locator('.fr-material-toolbar select').count(), 0);
+    assert.equal(await page.locator('.fr-material-topic-filter').count(), 0);
     assert.equal(await page.getByRole('button', {name: '查看我的收藏', exact: true}).isEnabled(), true);
   }
   async function memoryReady() {
-    await learningTab('学习笔记'); await page.locator('.fr-memory-item').waitFor();
+    await learningTab('memory'); await page.locator('.fr-memory-item').waitFor();
     assert.equal(await page.locator('.fr-memory-item').count(), 1);
-    assert.equal(await page.locator('.fr-memory-content > p').textContent(), NOTE);
+    assert.equal(await page.locator('.fr-memory-body').textContent(), NOTE);
     assert.equal(await page.locator('.fr-memory-editor').count(), 0);
   }
   try {
@@ -227,30 +227,44 @@ async function main() {
 
     currentCase = 'empty-material-management'; await openOptions('settings-vocabulary'); await materialEmpty();
     await page.locator('.fr-material-menu > summary').click();
-    const restore = page.getByRole('button', {name: '恢复材料备份', exact: true});
+    await page.getByRole('button', {name: '备份与恢复材料', exact: true}).click();
+    const backupDialog = page.locator('.fr-material-dialog');
+    await backupDialog.waitFor();
+    const restore = backupDialog.getByRole('button', {name: '恢复材料备份', exact: true});
     assert.equal(await restore.isEnabled(), true); await shot('material-empty-management', 'light');
     const chooserPromise = page.waitForEvent('filechooser'); await restore.click(); const chooser = await chooserPromise;
     assert.equal(await chooser.element().getAttribute('aria-label'), '恢复材料备份'); await chooser.setFiles([]);
+    await page.keyboard.press('Escape'); await backupDialog.waitFor({state: 'detached'});
     await page.locator('.fr-material-menu > summary').click(); await page.getByRole('button', {name: '查看已移除材料', exact: true}).click();
     await page.getByRole('heading', {name: '没有已移除的材料', exact: true}).waitFor();
-    await page.getByRole('button', {name: '返回材料', exact: true}).click(); await page.getByRole('heading', {name: '从一段值得留下的原文开始', exact: true}).waitFor();
-    report.cases.push({name: 'empty-material-management', searchHidden: true, topicHidden: true, restoreFileChooserReached: true, archivedViewReachable: true});
+    await page.getByRole('button', {name: '返回阅读材料', exact: true}).click(); await page.getByRole('heading', {name: '从一段值得留下的原文开始', exact: true}).waitFor();
+    report.cases.push({name: 'empty-material-management', searchHidden: true, topicHidden: true, backupDialogEscapeClosed: true, restoreFileChooserReached: true, archivedViewReachable: true});
 
-    currentCase = 'memory-real-ui'; await learningTab('学习笔记');
-    await page.getByText('还没有学习笔记', {exact: true}).waitFor(); await page.getByRole('button', {name: '添加笔记', exact: true}).click();
+    currentCase = 'memory-real-ui'; await learningTab('memory');
+    await page.getByText('还没有学习笔记', {exact: true}).waitFor(); await page.locator('[data-memory-action="add"]').click();
     await page.getByRole('textbox', {name: '笔记内容', exact: true}).fill(NOTE);
-    await page.locator('.fr-memory-editor').getByRole('button', {name: '保存', exact: true}).click(); await page.getByText('笔记已保存', {exact: true}).waitFor();
-    await page.locator('.fr-memory-item').waitFor(); await page.getByRole('searchbox', {name: '搜索笔记', exact: true}).fill('第八行');
-    const content = () => page.locator('.fr-memory-content');
+    await page.locator('[data-memory-action="editor-save"]').click(); await page.getByText('笔记已保存', {exact: true}).waitFor();
+    await page.locator('.fr-memory-item').waitFor();
+    const memorySearch = page.locator('.fr-memory-search input[type="search"]');
+    await memorySearch.fill('第八行'); await settle();
+    const body = () => page.locator('.fr-memory-body');
+    const toggleExpand = () => page.locator('[data-memory-action="toggle-expand"]');
     const savedRequests = () => page.evaluate(() => globalThis.__frServiceLearningActions.filter(item => item.action === 'memory-save').length);
     assert.equal(await savedRequests(), 1, 'Fixture was created once through real UI');
-    assert.equal(await content().getAttribute('open'), null); await content().locator(':scope > summary').click();
-    assert.notEqual(await content().getAttribute('open'), null); assert.equal(await content().locator(':scope > p').textContent(), NOTE); assert.equal(await page.locator('.fr-memory-editor').count(), 0);
-    await content().locator(':scope > summary').click(); assert.equal(await content().getAttribute('open'), null); assert.equal(await page.locator('.fr-memory-editor').count(), 0);
-    await page.locator('.fr-memory-item').getByRole('button', {name: '编辑', exact: true}).click();
+    assert.equal(await toggleExpand().getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('.fr-memory-body.is-clamped').count(), 1);
+    await toggleExpand().click();
+    assert.equal(await toggleExpand().getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.locator('.fr-memory-body.is-clamped').count(), 0);
+    assert.equal(await body().textContent(), NOTE); assert.equal(await page.locator('.fr-memory-editor').count(), 0);
+    await toggleExpand().click();
+    assert.equal(await toggleExpand().getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('.fr-memory-body.is-clamped').count(), 1);
+    assert.equal(await page.locator('.fr-memory-editor').count(), 0);
+    await page.locator('.fr-memory-item [data-memory-action="edit"]').click();
     const textarea = page.getByRole('textbox', {name: '笔记内容', exact: true}); assert.equal(await textarea.inputValue(), NOTE); await textarea.fill('这次编辑应被取消');
-    await page.locator('.fr-memory-editor').getByRole('button', {name: '取消', exact: true}).click();
-    assert.equal(await page.getByRole('searchbox', {name: '搜索笔记', exact: true}).inputValue(), '第八行'); assert.equal(await content().locator(':scope > p').textContent(), NOTE);
+    await page.locator('[data-memory-action="editor-cancel"]').click();
+    assert.equal(await memorySearch.inputValue(), '第八行'); assert.equal(await body().textContent(), NOTE);
     assert.equal(await savedRequests(), 1, 'Read and edit-cancel never send memory-save');
     await shot('memory-cancelled-search-preserved', 'light');
     await openOptions('settings-vocabulary'); await memoryReady();
@@ -270,10 +284,10 @@ async function main() {
       assert.deepEqual(corners.summary, corners.card, `Expanded hovered request summary must keep card top corners: ${JSON.stringify(corners)}`);
       await shot(`request-limits-expanded-${suffix}`, theme);
       await openOptions('settings-vocabulary', viewport); await materialEmpty(); await page.locator('.fr-materials').scrollIntoViewIfNeeded(); await shot(`materials-empty-${suffix}`, theme);
-      await memoryReady(); await content().scrollIntoViewIfNeeded(); await shot(`memory-collapsed-${suffix}`, theme);
-      await content().locator(':scope > summary').click(); assert.equal(await content().locator(':scope > p').isVisible(), true); assert.equal(await page.locator('.fr-memory-editor').count(), 0); await shot(`memory-expanded-${suffix}`, theme);
-      await content().locator(':scope > summary').press('Escape'); assert.equal(await content().getAttribute('open'), null);
-      report.cases.push({name: `responsive-${suffix}`, services: true, materials: true, memory: true, escapeCollapses: true});
+      await memoryReady(); await body().scrollIntoViewIfNeeded(); await shot(`memory-collapsed-${suffix}`, theme);
+      await toggleExpand().click(); assert.equal(await toggleExpand().getAttribute('aria-expanded'), 'true'); assert.equal(await body().isVisible(), true); assert.equal(await page.locator('.fr-memory-editor').count(), 0); await shot(`memory-expanded-${suffix}`, theme);
+      await toggleExpand().click(); assert.equal(await toggleExpand().getAttribute('aria-expanded'), 'false');
+      report.cases.push({name: `responsive-${suffix}`, services: true, materials: true, memory: true, expandCollapseVerified: true});
     }
     report.workerRequests = await worker.evaluate(() => globalThis.__frServiceLearningRemote);
     assert.deepEqual(report.pageRequests, [], 'No external page request'); assert.deepEqual(report.workerRequests, [], 'No external worker request');

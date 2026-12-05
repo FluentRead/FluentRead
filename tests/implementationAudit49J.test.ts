@@ -507,8 +507,8 @@ const state = {config:{service:'deeplx'}, service:'', source:'', status:'', sort
 async function setupIDB() {
  const {IDBFactory,IDBDatabase} = require(process.env.AUDIT_WORKSPACE+'/node_modules/fake-indexeddb');
  global.indexedDB = new IDBFactory();
- db = await new Promise((resolve,reject)=>{const req=indexedDB.open('FluentReadTranslationStats',1);req.onupgradeneeded=()=>{for(const name of ['requests','rollups','routes'])req.result.createObjectStore(name,{keyPath:'id',autoIncrement:true});};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
- await new Promise((resolve,reject)=>{const tx=db.transaction(['requests','rollups'],'readwrite');for(let i=0;i<10;i++)tx.objectStore('requests').put({id:'record-'+i,serviceId:i<7?'deeplx':'custom:stats-fixture',model:i<7?'':'stats-model',source:'network',startedAt:Date.now()-i*1000,durationMs:1300-i*100});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});db.close();
+ db = await new Promise((resolve,reject)=>{const req=indexedDB.open('FluentReadTranslationStats',1);req.onupgradeneeded=()=>{req.result.createObjectStore('requests',{keyPath:'id',autoIncrement:true});for(const name of ['hourly','daily','routeHourly','routeDaily'])req.result.createObjectStore(name,{autoIncrement:true});};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+ await new Promise((resolve,reject)=>{const tx=db.transaction(['requests'],'readwrite');for(let i=0;i<10;i++)tx.objectStore('requests').put({id:'record-'+i,s:i<7?'deeplx':'custom:stats-fixture',m:i<7?'':'stats-model',src:0,t:Date.now()-i*1000,d:1300-i*100});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});db.close();
  const transact=IDBDatabase.prototype.transaction, closeDb=IDBDatabase.prototype.close;
  IDBDatabase.prototype.close=function(...args){if(abortEnabled)console.log('IDB_CLOSE');return closeDb.apply(this,args);};
  IDBDatabase.prototype.transaction=function(stores,kind,...args){
@@ -537,30 +537,30 @@ global.chrome={runtime:{sendMessage:async message=>{
  throw new Error('unsupported controlled runtime message');
 }}};
 function logRecords(){
- if(state.status==='失败')return [{text:'频率或额度受限 · HTTP 429',source:'network',duration:'300 毫秒'}];
- if(state.source==='部分缓存')return [{text:'Stats fixture 2 段',source:'is-partial',duration:'300 毫秒'}];
+ if(state.status==='失败')return [{text:'频率或额度受限 · HTTP 429',source:'网络请求',duration:'300 毫秒'}];
+ if(state.source==='部分缓存')return [{text:'Stats fixture 2 段',source:'部分缓存',duration:'300 毫秒'}];
  const count=state.service==='Stats fixture'?3:state.service==='DeepLX'?7:10;
- return Array.from({length:count},(_,i)=>({text:'DeepLX controlled metadata',source:i===1?'is-cache':i===2?'is-partial':i===3?'is-shared':'network',duration:(1300-i*100)+' 毫秒'}));
+ return Array.from({length:count},(_,i)=>({text:'DeepLX controlled metadata',source:i===1?'缓存命中':i===2?'部分缓存':i===3?'复用请求':'网络请求',duration:(1300-i*100)+' 毫秒'}));
 }
 function locator(selector,index=0){return {
  first(){return locator(selector,0);},last(){return locator(selector,99);},nth(n){return locator(selector,n);},locator(child){return locator(selector+' '+child,index);},filter(value){return locator(selector+' FILTER '+value.hasText,index);},
  getByRole(role,options){return locator(selector+' OPTION '+options.name,index);},
- async waitFor(){},async scrollIntoViewIfNeeded(){},async click(){
+ async waitFor(){},async scrollIntoViewIfNeeded(){},async focus(){},async press(){},async click(){
   const option=/OPTION (.+)$/.exec(selector);if(option){if(['失败','全部状态'].includes(option[1]))state.status=option[1];else state.source=option[1];}
   const service=/FILTER (.+)$/.exec(selector);if(service)state.service=state.service===service[1]?'':service[1];
-  if(selector.includes('.stats-log .stats-toggle')&&index===1)state.sorted=true;
-  if(selector.includes('.stats-service-table thead .stats-sort'))state.order++;
+  if(selector.includes('#stats-log-panel .fr-stats-toggle')&&index===1)state.sorted=true;
+  if(selector.includes('.fr-stats-table--clickable thead .fr-stats-sort'))state.order++;
  },
- async count(){if(selector.includes('.stats-service-table tbody'))return 2;if(selector.includes('.stats-routes'))return state.service==='免费翻译'?1:0;if(selector.includes('.stats-route-table'))return 3;if(selector.includes('.stats-trend-bar'))return 24;throw new Error('unexpected fixture count '+selector);},
- async allTextContents(){return ['成功率 90%','300 毫秒','最长 1.3 秒','25%'];},
- async textContent(){if(selector.includes('[data-section='))return '翻译统计';if(selector.includes('.stats-failures'))return '频率或额度受限 1';if(selector.includes('.stats-summary .stats-card-value'))return '300 毫秒';if(selector.includes('.stats-route-table'))return index===2?'DeepLX':'微软翻译 83.3%';if(selector.includes('.stats-service-table'))return state.order?'Stats fixture stats-model':'DeepLX';throw new Error('unexpected fixture text '+selector);},
- async getAttribute(){return selector.includes('aria-pressed')?'true':selector.includes('.stats-trend .stats-toggle')?'true':'ascending';},
- async evaluateAll(){return logRecords();},async evaluate(){if(selector.includes('.stats-routes'))return true;throw new Error('unexpected fixture evaluate '+selector);}
+ async count(){if(selector.includes('.stats-failures-card'))return 0;if(selector.includes('.fr-stats-table--clickable tbody'))return 2;if(selector.includes('stats-routes-title')&&selector.includes('tbody'))return 3;if(selector.includes('stats-routes-title'))return state.service==='免费翻译'?1:0;if(selector.includes('.fr-stats-chart-bar'))return 24;throw new Error('unexpected fixture count '+selector);},
+ async allTextContents(){return ['成功率 90%','300 毫秒','最长耗时 1.3 秒','25%'];},
+ async textContent(){if(selector.includes('[data-section='))return '翻译统计';if(selector.includes('.fr-stats-tooltip-popper'))return '频率或额度受限 1';if(selector.includes('.fr-stats-kpi-value'))return '300 毫秒';if(selector.includes('stats-routes-title'))return index===2?'DeepLX':'微软翻译 83.3%';if(selector.includes('.fr-stats-table--clickable'))return state.order?'Stats fixture stats-model':'DeepLX';throw new Error('unexpected fixture text '+selector);},
+ async getAttribute(name){return name==='aria-pressed'||name==='aria-expanded'?'true':'ascending';},
+ async evaluateAll(){return logRecords();},async evaluate(){if(selector.includes('stats-routes-title'))return true;throw new Error('unexpected fixture evaluate '+selector);}
 };}
 const page={on(){},async goto(){},async setViewportSize(){},async screenshot(){},locator,
  async waitForFunction(){},
  async evaluate(fn,arg){
-  if(arg&&Array.isArray(arg.routes)&&Array.isArray(arg.freeRequests)){abortEnabled=true;console.log('PUBLIC_IDB_SEED_CALLBACK');}
+  if(arg&&arg.routes&&Array.isArray(arg.routes.hourly)&&Array.isArray(arg.routes.daily)&&Array.isArray(arg.freeRequests)){abortEnabled=true;console.log('PUBLIC_IDB_SEED_CALLBACK');}
   // The actual callback provided by the unchanged public CLI runs against the
   // controlled browser-global ports and real IndexedDB implementation.
   return await Reflect.apply(fn,undefined,[arg]);
@@ -948,7 +948,7 @@ describe('audit49 J continuation2 public stats callback and native error paths',
         const abort = JSON.parse(/IDB_ABORT_ONLY (.+)/.exec(result.stdout)![1]);
         expect(abort.completed).toBe(abort.issued);
         expect(abort.requestErrors).toBe(0);
-        expect(abort.issued).toBe(mode === 'idb-seed' ? 10 : 53);
+        expect(abort.issued).toBe(mode === 'idb-seed' ? 13 : 53);
         expect(result.stdout).toContain('IDB_CLOSE');
         expect(result.stdout).toContain('SESSION_CLOSE');
         expect(result.stdout).toContain('OWNED_HTTP_SERVER_CLOSED');

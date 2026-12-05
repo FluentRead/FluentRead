@@ -1,0 +1,4 @@
+{
+  "popup.quickSettings.autoTranslateEmails": "이메일 자동 번역",
+  "popup.quickSettings.autoTranslateEmailsHint": "이메일을 열 때 본문을 자동으로 번역합니다"
+}

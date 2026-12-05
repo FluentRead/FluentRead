@@ -6,6 +6,7 @@
  */
 export const VOCABULARY_BOOK_MESSAGE = 'fluentReadVocabularyBook' as const;
 export const VOCABULARY_BOOK_CHANGED_MESSAGE = 'fluentReadVocabularyBookChanged' as const;
+export const VOCABULARY_BATCH_MAX_IDS = 100 as const;
 
 export type VocabularyStatus = 'new' | 'learning' | 'familiar' | 'mastered';
 export type VocabularyReviewRating = 'again' | 'good' | 'manual-mastered' | 'relearn';
@@ -74,6 +75,8 @@ export type VocabularyBookErrorCode =
 export type VocabularyBookAction =
     | 'reencounterList'
     | 'reencounterGet'
+    | 'getRevision'
+    | 'getBatch'
     | 'list'
     | 'get'
     | 'getByTerm'
@@ -96,6 +99,7 @@ export interface VocabularyBookRuntimeMessage {
     type: typeof VOCABULARY_BOOK_MESSAGE;
     action?: unknown;
     entryId?: unknown;
+    ids?: unknown;
     undoId?: unknown;
     term?: unknown;
     word?: unknown;

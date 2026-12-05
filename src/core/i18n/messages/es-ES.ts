@@ -40,7 +40,7 @@ import {localTranslationSpanishMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
-import {toolbarActionMessages} from './toolbarAction';
+import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
@@ -59,7 +59,7 @@ export const esESMessages = {
     "toolbar.click.popup": "Abrir panel rápido",
     "toolbar.click.translate": "Traducir / Restaurar",
     "toolbar.openPopup": "Abrir panel rápido",
-    ...toolbarActionMessages['es-ES'],
+    ...toolbarActionMessages['es-ES'], ...contextMenuAdaptiveMessages['es-ES'],
     ...inputWritingMessages['es-ES'],
     ...translationLoadingStylesMessages['es-ES'],
     ...documentLandingMessages['es-ES'],
@@ -1008,13 +1008,13 @@ export const esESMessages = {
     'contextMenuSettings.masterDescription': "Al desactivarlo, FluentRead desaparece del menú contextual de la página. Los atajos, la bola flotante y la entrada al pasar sobre imágenes no cambian.",
     'contextMenuSettings.selectionDescription': "Aparece al hacer clic derecho sobre texto seleccionado y abre la tarjeta de traducción sin modificar la página.",
     'contextMenuSettings.selectionUnavailable': "activa antes la traducción de selección",
-    'contextMenuSettings.pageDescription': "Aparece al hacer clic derecho en una zona normal de la página; cambia a mostrar el original tras traducir.",
+    'contextMenuSettings.pageDescription': "Se adapta a la página: «Detener la traducción» durante el proceso, mostrar el original al terminar y lector PDF en archivos PDF.",
     'contextMenuSettings.imageDescription': "Aparece al hacer clic derecho sobre una imagen, lee el texto que contiene y lo traduce; al volver a pulsar se restaura la imagen ya traducida.",
     'contextMenuSettings.imageUnavailable': "activa antes la traducción de imágenes",
-    'contextMenuSettings.areaDescription': "Disponible en la página cuando la entrada de traducción de página está desactivada. Arrastra para elegir una zona.",
+    'contextMenuSettings.areaDescription': "Arrastra para traducir una zona. Varias opciones activas en el mismo contexto se agrupan en un submenú.",
     'contextMenuSettings.areaUnavailable': "activa la traducción de área en un navegador compatible",
     'contextMenuSettings.siteToggle': "Activar o desactivar este sitio",
-    'contextMenuSettings.siteToggleDescription': "Aparece si las entradas de traducción del mismo contexto están desactivadas. En sitios desactivados, las entradas de texto y página permiten reactivarlos.",
+    'contextMenuSettings.siteToggleDescription': "Añade el interruptor del sitio a texto y página; se agrupa en submenú junto a otras entradas y permite reactivar sitios desactivados.",
     'contextMenuSettings.showLanguage': "Indicar el idioma de destino",
     'contextMenuSettings.showLanguageDescription': "Nombra el idioma en el menú, por ejemplo «Traducir toda la página (chino simplificado)».",
     'contextMenuSettings.showShortcut': "Indicar el atajo",

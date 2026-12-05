@@ -36,7 +36,7 @@ import {localTranslationChineseMessages} from './localTranslation';
 import {personalCorrectionChineseMessages} from './personalCorrections';
 import task7ChineseMessages from './task7-features/zh-CN.json';
 import {scenarioPresetsChineseMessages} from './scenarioPresets';
-import {toolbarActionChineseMessages} from './toolbarAction';
+import {toolbarActionChineseMessages} from './toolbarAction'; import {contextMenuAdaptiveChineseMessages} from './contextMenuAdaptive';
 import {inputWritingChineseMessages} from './inputWriting';
 import {translationLoadingStylesChineseMessages} from './translationLoadingStyles';
 import {documentLandingChineseMessages} from './documentLanding';
@@ -55,7 +55,7 @@ export const zhCNMessages = {
     "toolbar.click.popup": "打开快捷面板",
     "toolbar.click.translate": "翻译 / 显示原文",
     "toolbar.openPopup": "打开快捷面板",
-    ...toolbarActionChineseMessages,
+    ...toolbarActionChineseMessages, ...contextMenuAdaptiveChineseMessages,
     ...inputWritingChineseMessages,
     ...translationLoadingStylesChineseMessages,
     ...documentLandingChineseMessages,
@@ -1262,13 +1262,13 @@ export const zhCNMessages = {
     'contextMenuSettings.masterDescription': "关闭后网页右键不再出现流畅阅读入口，快捷键、悬浮球和图片悬浮入口不受影响",
     'contextMenuSettings.selectionDescription': "选中文字后右键出现，直接弹出划词翻译卡片，不改动网页本身",
     'contextMenuSettings.selectionUnavailable': "需要先开启划词翻译",
-    'contextMenuSettings.pageDescription': "右键网页普通位置时出现；页面已翻译时变成“显示页面原文”",
+    'contextMenuSettings.pageDescription': "右键网页普通位置时出现；翻译中变为“停止翻译”，完成后变为“显示页面原文”，PDF 页变为“在阅读器中翻译 PDF”",
     'contextMenuSettings.imageDescription': "右键图片时出现，识别图中文字并译成目标语言；对已翻译的图片再次点击即还原",
     'contextMenuSettings.imageUnavailable': "需要先开启网页图片翻译",
-    'contextMenuSettings.areaDescription': "关闭全文翻译入口后，可在网页普通位置右键选择区域翻译",
+    'contextMenuSettings.areaDescription': "右键网页普通位置框选区域翻译；同场景开启多项时自动收进“流畅阅读”子菜单",
     'contextMenuSettings.areaUnavailable': "需要先开启圈选翻译，且当前浏览器支持该功能",
     'contextMenuSettings.siteToggle': "此网站开关",
-    'contextMenuSettings.siteToggleDescription': "关闭同场景的翻译入口后显示网站开关；网站停用时，已有的文本和页面入口会变为恢复使用",
+    'contextMenuSettings.siteToggleDescription': "在文本和页面右键提供停用开关；同场景开启多项时自动收进子菜单，网站停用后变为恢复入口",
     'contextMenuSettings.showLanguage': "标题显示译入语言",
     'contextMenuSettings.showLanguageDescription': "在菜单里标出会翻译成哪种语言，例如“翻译全文（简体中文）”",
     'contextMenuSettings.showShortcut': "标题显示快捷键",

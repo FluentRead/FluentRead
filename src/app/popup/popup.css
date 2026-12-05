@@ -818,6 +818,8 @@ footer button { font-weight: 500; color: var(--muted); }
 
 .translation-meta { display: flex; align-items: center; gap: 4px; margin-top: 8px; min-width: 0; }
 :root .popup-shell[data-interface-skin] .translation-meta > .site-rule-row[data-popup-module="siteRule"] { flex: 1; min-width: 0; margin-top: 0; }
+.translation-meta > .thunderbird-auto-translate-row { display: flex; flex: 1; align-items: center; min-width: 0; }
+.thunderbird-auto-translate-button { flex: 0 1 auto; gap: 6px; padding: 0 9px; }
 /* 显示模式常驻局部按钮下方；网站规则可换行，右侧工具独立对齐，不增加默认中文弹窗高度。 */
 .translation-tools { position: relative; display: flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
 .display-mode-slot { display: grid; place-items: center; flex: 0 0 var(--popup-secondary-action-width); width: var(--popup-secondary-action-width); }

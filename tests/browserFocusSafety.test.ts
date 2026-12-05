@@ -1007,12 +1007,11 @@ describe('browser regression focus safety', () => {
         expect(source).toContain('importPreviewText.includes(sentinels.proxy)');
         expect(source).toContain("value.format !== 'fluentread-data-backup'");
         expect(source).toContain("value.configCredentialMode !== 'exact-replace'");
-        expect(source).toContain("['服务 / 模型', '输入', '缓存', '输出', '次数', '总计']");
-        expect(source).toContain('index % 5 === 0');
-        expect(source).toContain('index % 5 === 2');
+        expect(source).toContain("['服务 / 模型', '总 Token', '缓存读取', '调用次数']");
+        expect(source).toContain("thead button', {hasText: '调用次数'}");
+        expect(source).toContain("thead button', {hasText: '总 Token'}");
         expect(source).toContain('流畅阅读 译文缓存或配置历史');
-        expect(source).toContain("getByText('缓存读取未上报'");
-        expect(source).toContain("getByText('暂时无法拆分输入与缓存构成'");
+        expect(source).toContain("getByText('服务商未上报缓存明细'");
         expect(source).toContain("mode: 'patch'");
         expect(source).toContain('expected: {vocabularyBookEnabled: previousBetaEnabled}');
         expect(source).toContain('vocabularyBookEnabled: true');

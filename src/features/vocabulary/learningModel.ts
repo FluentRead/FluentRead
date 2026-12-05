@@ -371,6 +371,8 @@ export type VocabularyGetByTermRequest = {
 } & ({ term: string; word?: never } | { word: string; term?: never });
 
 export type VocabularyBookRequest =
+  | { type: typeof VOCABULARY_BOOK_MESSAGE; action: 'getRevision' }
+  | { type: typeof VOCABULARY_BOOK_MESSAGE; action: 'getBatch'; ids: string[] }
   | { type: typeof VOCABULARY_BOOK_MESSAGE; action: 'list'; options?: VocabularyListOptions }
   | { type: typeof VOCABULARY_BOOK_MESSAGE; action: 'get'; entryId: string }
   | VocabularyGetByTermRequest

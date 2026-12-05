@@ -39,7 +39,7 @@ import {localTranslationTraditionalChineseMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
-import {toolbarActionMessages} from './toolbarAction';
+import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
@@ -70,7 +70,7 @@ export const zhTWMessages = {
     "toolbar.click.popup": "開啟快捷面板",
     "toolbar.click.translate": "翻譯 / 顯示原文",
     "toolbar.openPopup": "開啟快捷面板",
-    ...toolbarActionMessages['zh-TW'],
+    ...toolbarActionMessages['zh-TW'], ...contextMenuAdaptiveMessages['zh-TW'],
     ...inputWritingMessages['zh-TW'],
     ...translationLoadingStylesMessages['zh-TW'],
     ...documentLandingMessages['zh-TW'],
@@ -1277,13 +1277,13 @@ export const zhTWMessages = {
     'contextMenuSettings.masterDescription': "關閉後網頁右鍵不再出現流暢閱讀入口，快速鍵、懸浮球和圖片懸浮入口不受影響",
     'contextMenuSettings.selectionDescription': "選取文字後右鍵出現，直接彈出劃詞翻譯卡片，不改動網頁本身",
     'contextMenuSettings.selectionUnavailable': "需要先開啟劃詞翻譯",
-    'contextMenuSettings.pageDescription': "右鍵網頁普通位置時出現；頁面已翻譯時變成“顯示頁面原文”",
+    'contextMenuSettings.pageDescription': "右鍵網頁普通位置時出現；翻譯中變為“停止翻譯”，完成後變為“顯示頁面原文”，PDF 頁變為“在閱讀器中翻譯 PDF”",
     'contextMenuSettings.imageDescription': "右鍵圖片時出現，辨識圖中文字並譯成目標語言；對已翻譯的圖片再次點擊即還原",
     'contextMenuSettings.imageUnavailable': "需要先開啟網頁圖片翻譯",
-    'contextMenuSettings.areaDescription': "關閉全文翻譯入口後，可在網頁普通位置右鍵選擇區域翻譯",
+    'contextMenuSettings.areaDescription': "右鍵網頁普通位置框選區域翻譯；同場景開啟多項時自動收進“流暢閱讀”子選單",
     'contextMenuSettings.areaUnavailable': "需要先開啟圈選翻譯，且當前瀏覽器支援該功能",
     'contextMenuSettings.siteToggle': "此網站開關",
-    'contextMenuSettings.siteToggleDescription': "關閉同場景的翻譯入口後顯示網站開關；網站停用時，已有的文本和頁面入口會變為還原使用",
+    'contextMenuSettings.siteToggleDescription': "在文字和頁面右鍵提供停用開關；同場景開啟多項時自動收進子選單，網站停用後變為還原入口",
     'contextMenuSettings.showLanguage': "標題顯示譯入語言",
     'contextMenuSettings.showLanguageDescription': "在選單里標出會翻譯成哪種語言，例如“翻譯全文（簡體中文）”",
     'contextMenuSettings.showShortcut': "標題顯示快速鍵",

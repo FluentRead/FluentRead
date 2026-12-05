@@ -1,5 +1,5 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {clearHarnessSessions, deleteHarnessSession, getHarnessSession, listHarnessSessions, streamReading, clearLearningMemories, deleteLearningMemory, listLearningMemories, saveLearningMemory} from '@/src/features/reading-assistant/client';
+import {clearHarnessSessions, deleteHarnessSession, getHarnessSession, getHarnessSessionsBatch, listHarnessSessions, streamReading, clearLearningMemories, deleteLearningMemory, listLearningMemories, saveLearningMemory} from '@/src/features/reading-assistant/client';
 
 const state = vi.hoisted(() => ({
   message: vi.fn(), connect: vi.fn(), port: null as any,
@@ -66,6 +66,10 @@ describe('reading assistant client', () => {
     await expect(listHarnessSessions(20)).resolves.toEqual({success: true, sessions: [], hasMore: true});
     await expect(getHarnessSession('s')).resolves.toBeNull(); await expect(deleteHarnessSession('s')).resolves.toBeUndefined(); await expect(clearHarnessSessions()).resolves.toBeUndefined();
     expect(state.message).toHaveBeenNthCalledWith(1, {type: 'fluentReadHarness', action: 'sessions-list', offset: 20});
+    expect(await getHarnessSessionsBatch([])).toEqual({});
+    state.message.mockResolvedValueOnce({success: true, sessions: {s1: {id: 's1'}}});
+    expect(await getHarnessSessionsBatch(['s1', 's1', 's2'])).toEqual({s1: {id: 's1'}});
+    expect(state.message).toHaveBeenLastCalledWith({type: 'fluentReadHarness', action: 'sessions-get-batch', sessionIds: ['s1', 's2']});
     state.message.mockResolvedValueOnce({success: false, error: 'denied'}); await expect(listHarnessSessions()).rejects.toThrow('denied');
     state.message.mockResolvedValueOnce({success: false}); await expect(listHarnessSessions()).rejects.toThrow('会话操作失败');
   });

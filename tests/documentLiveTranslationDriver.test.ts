@@ -229,7 +229,13 @@ const builtinUiPort = (enabled = false) => {
     const master = {getAttribute: async (attribute: string) => {
         expect(attribute).toBe('aria-checked'); return String(port.config.glossaryEnabled);
     }, focus: async () => {interactions.push('master-focus');}};
-    const glossary = {waitFor, getByTestId(id: string) {expect(id).toBe('builtin-ai-en-zh-hans'); interactions.push(id); return card;},
+    const builtinsTab = {click: async () => {interactions.push('click-glossary-tab-builtins');}};
+    const glossary = {waitFor, getByTestId(id: string) {
+        interactions.push(id);
+        if (id === 'glossary-tab-builtins') return builtinsTab;
+        expect(id).toBe('builtin-ai-en-zh-hans');
+        return card;
+    },
         locator(selector: string) {expect(selector).toBe('.feature-enable-card [role="switch"]'); return master;}};
     const page = {
         goto: vi.fn(async (url: string) => {interactions.push(url);}),

@@ -10,16 +10,16 @@ import {createPopupPageActions, isSafariSiteAccessDiagnostic, type PopupActiveTa
 
 function deferred<T=unknown>() {let resolve!: (value:T)=>void,reject!: (error:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}}
 async function settle() {for(let i=0;i<10;i++)await Promise.resolve()}
-function setup(pdfEnabled = true) {
+function setup(pdfEnabled = true, sendRuntime?: (message: {type: string; tabId: number; action: 'fullPage' | 'restore'}) => Promise<unknown>) {
   const cfg=new Config();cfg.on=true;cfg.autoTranslate=false;cfg.alwaysTranslateDomains=[];cfg.disabledExtensionDomains=[]
   const state:PopupPageState={tabId:7,url:'https://example.com/a',domain:'example.com',translated:false,busy:false,savingRule:false}
   let active=true,warning='',thunderbird=false
   const getTab=vi.fn(async():Promise<PopupActiveTab|undefined>=>({id:7,url:'https://example.com/a'})),send=vi.fn(async(_id:number,_message:{type:string;action?:string}):Promise<unknown>=>({status:'success',isTranslated:true})),notice=vi.fn(),close=vi.fn()
   const openPdf=vi.fn(async(_sourceUrl:string):Promise<unknown>=>undefined),persistRule=vi.fn(async():Promise<void>=>undefined),failure=vi.fn(),status=vi.fn()
-  const actions=createPopupPageActions({state,config:()=>cfg,active:()=>active,warning:()=>warning,getTab,send,persistRule,openPdf:pdfEnabled?openPdf:undefined,notice,close,translate:key=>key,onFailure:failure,onStatus:status,get thunderbird(){return thunderbird}})
+  const actions=createPopupPageActions({state,config:()=>cfg,active:()=>active,warning:()=>warning,getTab,send,sendRuntime,persistRule,openPdf:pdfEnabled?openPdf:undefined,notice,close,translate:key=>key,onFailure:failure,onStatus:status,get thunderbird(){return thunderbird}})
   return {cfg,state,getTab,send,openPdf,persistRule,notice,close,actions,failure,status,setActive:(value:boolean)=>{active=value},setWarning:(value:string)=>{warning=value},setThunderbird:()=>{thunderbird=true}}
 }
-afterEach(()=>vi.restoreAllMocks())
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
 describe('Popup 来源关闭诊断与读取归属',()=>{
   it.each([undefined,{id:-1}])('当前来源不存在 %j 时立即解释，不发送或转移操作',async tab=>{
     const f=setup();f.getTab.mockResolvedValueOnce(tab);await f.actions.hydrate()
@@ -87,6 +87,52 @@ describe('Popup 来源关闭诊断与读取归属',()=>{
     live.actions.receiveStatus(7,'imap://user@host/fetch>UID>1',{isTranslated:true,documentToken:'mail-doc-1',toolbarStatus:'translated'})
     expect(live.state.translated).toBe(true)
     expect(live.status).toHaveBeenLastCalledWith(expect.objectContaining({isTranslated:true,toolbarStatus:'translated'}))
+  })
+  it('Thunderbird 接收端缺失时经后台按需注入翻译/恢复，无邮件或失败时回退到打开邮件提示或真实诊断',async()=>{
+    const sendRuntime=vi.fn()
+      .mockResolvedValueOnce({status:'success',isTranslated:true,toolbarStatus:'translating',documentToken:'tb-doc-1'})
+      .mockResolvedValueOnce({status:'success',isTranslated:false,toolbarStatus:'idle',documentToken:'tb-doc-1'})
+      .mockResolvedValueOnce({status:'failed',isTranslated:false,diagnostic:{code:'no-content',titleKey:'diagnostics.no-content.title',detailKey:'diagnostics.no-content.detail',actions:['dismiss']}})
+      .mockResolvedValueOnce({status:'unavailable',reason:'no-displayed-message'})
+      .mockRejectedValueOnce(new Error('background disconnected'))
+    const tb=setup(true,sendRuntime);tb.setThunderbird();tb.state.url='about:3pane';tb.getTab.mockResolvedValue({id:7,url:'about:3pane'})
+    tb.send.mockRejectedValue(new Error('Could not establish connection. Receiving end does not exist.'))
+
+    await tb.actions.toggle()
+    expect(sendRuntime).toHaveBeenNthCalledWith(1,{type:'thunderbirdTranslateMessageTab',tabId:7,action:'fullPage'})
+    expect(tb.state.translated).toBe(true);expect(tb.notice).not.toHaveBeenCalled();expect(tb.failure).not.toHaveBeenCalled()
+    expect(tb.status).toHaveBeenLastCalledWith(expect.objectContaining({isTranslated:true,toolbarStatus:'translating',documentToken:'tb-doc-1'}))
+
+    await tb.actions.toggle()
+    expect(sendRuntime).toHaveBeenNthCalledWith(2,{type:'thunderbirdTranslateMessageTab',tabId:7,action:'restore'})
+    expect(tb.state.translated).toBe(false);expect(tb.notice).not.toHaveBeenCalled()
+
+    await tb.actions.toggle()
+    expect(tb.failure).toHaveBeenLastCalledWith(expect.objectContaining({code:'no-content'}))
+    expect(tb.notice).not.toHaveBeenCalled()
+
+    await tb.actions.toggle()
+    expect(tb.failure).toHaveBeenLastCalledWith(expect.objectContaining({code:'page-unavailable'}))
+    expect(tb.notice).toHaveBeenLastCalledWith('diagnostics.thunderbird.openEmailFirst','error')
+
+    tb.notice.mockClear()
+    await tb.actions.toggle()
+    expect(tb.failure).toHaveBeenLastCalledWith(expect.objectContaining({code:'page-unavailable'}))
+    expect(tb.notice).toHaveBeenLastCalledWith('diagnostics.thunderbird.openEmailFirst','error')
+
+    // 未显式注入 sendRuntime 时自动复用全局 browser.runtime.sendMessage，并保留 runtime 作为调用接收者。
+    const runtime: {sendMessage?: (message: unknown) => Promise<unknown>} = {}
+    const globalSendMessage=vi.fn(function (this: unknown, _message: unknown) {
+      expect(this).toBe(runtime)
+      return Promise.resolve({status:'success',isTranslated:true,toolbarStatus:'translating',documentToken:'tb-doc-2'})
+    })
+    runtime.sendMessage=globalSendMessage
+    vi.stubGlobal('browser',{runtime})
+    const tbGlobal=setup();tbGlobal.setThunderbird();tbGlobal.state.tabId=9;tbGlobal.state.url='about:3pane';tbGlobal.getTab.mockResolvedValue({id:9,url:'about:3pane'})
+    tbGlobal.send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await tbGlobal.actions.toggle()
+    expect(globalSendMessage).toHaveBeenCalledWith({type:'thunderbirdTranslateMessageTab',tabId:9,action:'fullPage'})
+    expect(tbGlobal.state.translated).toBe(true)
   })
   it('来源读取失败时不借用旧内部页URL归因，也不发送给另一个标签页',async()=>{
     const f=setup();f.state.url='chrome://extensions';f.getTab.mockRejectedValueOnce(Error('temporary lookup failure'));await f.actions.toggle()

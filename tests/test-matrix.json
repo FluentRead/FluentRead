@@ -673,7 +673,14 @@
       "tests/oneDriveSync.test.ts",
       "tests/oneDriveSyncClient.test.ts",
       "tests/pkceSession.test.ts",
-      "tests/modelUsageI18n.test.ts"
+      "tests/modelUsageI18n.test.ts",
+      "tests/iconActionButton.test.ts",
+      "tests/learningCenterI18n.test.ts",
+      "tests/materialWorkspaceSubcomponents.test.ts",
+      "tests/useVocabularySpeech.test.ts",
+      "tests/vocabularySubcomponents.test.ts",
+      "tests/vocabularyViewModel.test.ts",
+      "tests/glossaryViewModel.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

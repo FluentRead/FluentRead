@@ -198,9 +198,11 @@ async function main() {
 
     await page.goto(`${origin}/options.html#settings-glossary`);
     const glossary = page.getByTestId('glossary-settings'); await glossary.waitFor();
+    await glossary.getByTestId('glossary-tab-builtins').click();
     const builtinCards = glossary.locator('.builtin-card');
     assert(await builtinCards.count() > 0);
     assert.equal(await builtinCards.first().evaluate(e => Boolean(e.closest('details:not([open])'))), false);
+    await glossary.getByTestId('glossary-tab-libraries').click();
     const master = glossary.getByRole('switch', {name: '启用术语库', exact: true});
     const bounds = await master.evaluate(e => ({copy: e.querySelector('.feature-enable-copy').getBoundingClientRect().right, knob: e.querySelector('.feature-enable-control').getBoundingClientRect().left}));
     assert(bounds.knob > bounds.copy);
@@ -213,9 +215,10 @@ async function main() {
     await untilConfig(config => config.glossaryLibraries.some(library => library.entries.some(entry => entry.source === 'FluentRead' && entry.target === '流畅阅读')));
     await page.reload(); await glossary.locator('.glossary-table tbody').getByText('FluentRead', {exact: true}).waitFor();
     await shot(page, 'glossary-with-entry');
-    await glossary.locator('.glossary-builtins-page').scrollIntoViewIfNeeded();
+    await glossary.getByTestId('glossary-tab-builtins').click();
+    await glossary.locator('.glossary-builtins-page').waitFor({state: 'visible'});
     await shot(page, 'glossary-builtins-visible');
-    report.checks.push('glossary has right-aligned keyboard-operable switch, direct builtin cards after editor, and saved entries survive reload');
+    report.checks.push('glossary has right-aligned keyboard-operable switch, tabbed builtin catalog, and saved entries survive reload');
 
     await page.goto(`${origin}/options.html#settings-model-usage`);
     await page.locator('#settings-model-usage').waitFor();

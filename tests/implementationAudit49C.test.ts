@@ -301,6 +301,7 @@ describe('audit49C glossary metadata in the real client template', () => {
     });
     it.each(['name', 'domains'] as const)('keeps a newer %s draft when an older submission rejects', async field => {
         const {host} = await mount(GlossarySettings); const save = deferred<void>();
+        host.querySelector<HTMLButtonElement>('.glossary-settings-toggle')!.click(); await settle();
         ports.patch.mockImplementationOnce(() => save.promise);
         const selector = field === 'name' ? '.glossary-metadata input' : '.glossary-metadata textarea';
         input(host, selector, field === 'name' ? 'Submitted' : 'submitted.example'); await settle();
@@ -311,6 +312,7 @@ describe('audit49C glossary metadata in the real client template', () => {
     });
     it('keeps newer typed text when an older successful save returns', async () => {
         const {host} = await mount(GlossarySettings); const save = deferred<void>();
+        host.querySelector<HTMLButtonElement>('.glossary-settings-toggle')!.click(); await settle();
         ports.patch.mockImplementationOnce(async (patch: any) => {await save.promise; Object.assign(ports.config, patch);});
         input(host, '.glossary-metadata input', 'Submitted'); await settle();
         input(host, '.glossary-metadata input', 'Still typing', false); save.resolve(); await settle();
@@ -319,9 +321,14 @@ describe('audit49C glossary metadata in the real client template', () => {
     it('binds failure drafts to the library and unsubscribes on repeated mounts', async () => {
         ports.config.glossaryLibraries.push({...createGlossaryLibrary(ports.config.glossaryLibraries), name: 'Second'});
         const first = await mount(GlossarySettings); ports.patch.mockRejectedValueOnce(new Error('fixture'));
+        first.host.querySelector<HTMLButtonElement>('.glossary-settings-toggle')!.click(); await settle();
         input(first.host, '.glossary-metadata input', 'First draft'); await settle();
-        const other = Array.from(first.host.querySelectorAll<HTMLButtonElement>('.glossary-library-name')).find(button => button.textContent?.includes('Second'))!;
-        other.click(); await settle(); expect(first.host.querySelector<HTMLInputElement>('.glossary-metadata input')!.value).toBe('Second');
+        const other = Array.from(first.host.querySelectorAll<HTMLButtonElement>('.glossary-rail-pill')).find(button => button.textContent?.includes('Second'))!;
+        other.click(); await settle();
+        if (!first.host.querySelector('.glossary-metadata input')) {
+            first.host.querySelector<HTMLButtonElement>('.glossary-settings-toggle')!.click(); await settle();
+        }
+        expect(first.host.querySelector<HTMLInputElement>('.glossary-metadata input')!.value).toBe('Second');
         first.stop(); expect(ports.listeners.size).toBe(0);
         const second = await mount(GlossarySettings); expect(ports.listeners.size).toBe(1); second.stop(); expect(ports.listeners.size).toBe(0);
     });
@@ -386,7 +393,7 @@ describe.each(['history','memory'] as const)('audit49C %s 清空确认归属', k
         ? {success:true,sessions:[{id:'session-fixture',text:'Retained reading fixture',intent:'meaning',updatedAt:1,turnCount:1}],hasMore:false}
         : {success:true,memories:[{id:'12345678-1234-4234-8234-123456789abc',kind:'note',content:'Retained fixture',updatedAt:1,createdAt:1}]};
     const action = () => kind==='history'?'sessions-clear':'memory-clear';
-    const clearButton = (host:HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent===(kind==='history'?'清空记录':'learning.memoryClear'))!;
+    const clearButton = (host:HTMLElement) => host.querySelector<HTMLButtonElement>(kind==='history'?'[data-history-action="clear"]':'[data-memory-action="clear"]')!;
     const dialog = (host:HTMLElement) => host.querySelector<HTMLElement>('[data-dialog-visible="true"]');
     const button = (host:HTMLElement, label:string) => [...dialog(host)!.querySelectorAll<HTMLButtonElement>('button')].find(item=>item.textContent===label)!;
     const calls = () => ports.send.mock.calls.filter(([message])=>message.action===action());

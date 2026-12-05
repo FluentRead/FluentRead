@@ -332,7 +332,12 @@ it('renders the direct collection entry and dispatches bilingual copy, learning 
     const app = ctx.renderer.createApp(CollectionEntry, {entry: ctx.entry, translation: '艺术', playing: false, speechPhase: 'idle', busy: false, status: '新词', review: '现在可以复习', onCopy: copy, onStudy: study, onMastery: mastery});
     apps.push(app); app.mount(host); await settle();
     expect(host.querySelector('.entry-open')?.textContent).toBe('art');
-    const byText = (text: string) => {const button = [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === text); expect(button).toBeTruthy(); return button!;};
-    ctx.click(byText('复制双语')); ctx.click(byText('复制原文')); ctx.click(host.querySelector('.entry-open')!); ctx.click(byText('标记掌握'));
+    const byControl = (text: string) => {const button = [...host.querySelectorAll('button')].find(node => node.textContent?.trim() === text || node.getAttribute('aria-label') === text); expect(button, text).toBeTruthy(); return button!;};
+    ctx.click(byControl('复制双语'));
+    ctx.click(host.querySelector('.entry-more > summary')!);
+    await settle();
+    ctx.click(byControl('复制原文'));
+    ctx.click(host.querySelector('.entry-open')!);
+    ctx.click(byControl('标记为已掌握'));
     expect(copy.mock.calls).toEqual([[true],[false]]); expect(study).toHaveBeenCalledOnce(); expect(mastery).toHaveBeenCalledOnce();
 });

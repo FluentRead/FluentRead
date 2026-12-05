@@ -1,11 +1,11 @@
 /**
  * @file src/core/context-menu/domain.ts
- * 文件职责：定义右键菜单的产品模型，把“用户右键了什么”映射为可创建的菜单结构，并按页面状态解析每一项的显示文案与点击动作。
- * 主要内容：声明选区、页面和图片三类右键场景的入口目录与出现条件，每个场景只选择一个启用的直达操作，并在网站被关闭时改写入口，让菜单始终留有一个可执行的出口。 可核对的公开符号包括 ContextMenuBucket、ContextMenuActionId、CONTEXT_MENU_ENTRIES、CONTEXT_MENU_BUCKET_CONTEXTS、resolveContextMenuEntryToggles、buildContextMenuPlan、resolveContextMenuPresentation。
+ * 文件职责：定义右键菜单的产品模型，把“用户右键了什么”映射为可创建的菜单结构，并按页面类型与翻译状态解析每一项的显示文案、可见性与点击动作。
+ * 主要内容：声明选区、页面和图片三类右键场景的入口目录与出现条件；单入口保持一级直达，多入口自动收进品牌分组；按普通网页、PDF、扩展阅读页、不可翻译页及停用/翻译中/已翻译状态推导展示。 可核对的公开符号包括 ContextMenuBucket、ContextMenuActionId、ContextMenuPageKind、CONTEXT_MENU_ENTRIES、CONTEXT_MENU_BUCKET_CONTEXTS、resolveContextMenuEntryToggles、buildContextMenuPlan、resolveContextMenuPresentation。
  * 模块边界：本文件是纯数据推导，不调用 browser.contextMenus、不读取配置存储、不生成本地化文案；菜单生命周期由 app/background 编排，标题渲染由 presentation.ts 完成。
  */
 
-/** 右键场景：每个场景只提供一个直达操作，避免浏览器自动创建品牌子菜单。 */
+/** 右键场景：每个场景单入口直达，多入口自动收进品牌子菜单。 */
 export type ContextMenuBucket = 'selection' | 'page' | 'image';
 
 export type ContextMenuActionId =
@@ -15,12 +15,19 @@ export type ContextMenuActionId =
     | 'translateImage'
     | 'toggleSite';
 
-export type ContextMenuItemRole = 'standalone';
+export type ContextMenuItemRole = 'standalone' | 'group' | 'child';
 
-/** 直达操作的文案状态：翻译、恢复原文或切换当前网站。 */
+/** 页面能力分类：普通网页、在线 PDF、扩展文档阅读页或浏览器内部/不可翻译页。 */
+export type ContextMenuPageKind = 'web' | 'pdf' | 'documentReader' | 'unsupported';
+
+/** 菜单项文案状态：分组、翻译、翻译中停止、恢复原文、打开 PDF 阅读器或切换当前网站。 */
 export type ContextMenuTitleState =
+    | 'group'
+    | 'siteDisabled'
     | 'translate'
+    | 'translating'
     | 'restore'
+    | 'openPdf'
     | 'disableSite'
     | 'enableSite';
 
@@ -87,14 +94,19 @@ export interface ContextMenuDisplayOptions {
 export interface ContextMenuPageState {
     readonly isTranslated: boolean;
     readonly isSiteDisabled: boolean;
+    /** 当前页全文翻译是否正在进行中；为 true 时将整页入口切换为“停止翻译”。 */
+    readonly isTranslating?: boolean;
+    /** 当前活动页的能力分类；缺省按普通网页处理。 */
+    readonly pageKind?: ContextMenuPageKind;
 }
 
 export interface ContextMenuPlanItem {
     readonly menuItemId: string;
     readonly bucket: ContextMenuBucket;
     readonly role: ContextMenuItemRole;
-    readonly action: ContextMenuActionId;
-    /** 每个场景直接注册一级入口，不生成子菜单。 */
+    readonly action: ContextMenuActionId | null;
+    /** 子菜单项所属的分组 ID；一级直达项与分组自身不包含此字段。 */
+    readonly parentId?: string;
     readonly contexts: readonly string[];
 }
 
@@ -150,15 +162,37 @@ function entriesInBucket(bucket: ContextMenuBucket): readonly ContextMenuEntryDe
 }
 
 function buildBucketPlan(bucket: ContextMenuBucket, toggles: ContextMenuEntryToggles): ContextMenuPlanItem[] {
-    // 原生菜单同时命中多个条目时，Chrome 会自动折叠为带扩展名的子菜单。
-    // 按目录优先选择与当前对象最相关的操作；保留已保存的其他偏好作为后备。
-    const entry = entriesInBucket(bucket).find((entry) => toggles[entry.id]);
-    if (!entry) return [];
-    return [Object.freeze({
-        menuItemId: contextMenuItemId(bucket, entry.id),
-        bucket, role: 'standalone', action: entry.id,
-        contexts: CONTEXT_MENU_BUCKET_CONTEXTS[bucket],
-    })];
+    const enabled = entriesInBucket(bucket).filter((entry) => toggles[entry.id]);
+    if (enabled.length === 0) return [];
+    const contexts = CONTEXT_MENU_BUCKET_CONTEXTS[bucket];
+    if (enabled.length === 1) {
+        const entry = enabled[0];
+        return [Object.freeze({
+            menuItemId: contextMenuItemId(bucket, entry.id),
+            bucket,
+            role: 'standalone',
+            action: entry.id,
+            contexts,
+        })];
+    }
+    const groupId = contextMenuItemId(bucket, 'group');
+    return [
+        Object.freeze({
+            menuItemId: groupId,
+            bucket,
+            role: 'group',
+            action: null,
+            contexts,
+        }),
+        ...enabled.map((entry) => Object.freeze({
+            menuItemId: contextMenuItemId(bucket, entry.id),
+            bucket,
+            role: 'child' as const,
+            action: entry.id,
+            parentId: groupId,
+            contexts,
+        })),
+    ];
 }
 
 /** 依据启用项生成菜单结构；结构在设置变化时重建，页面状态变化只更新标题与可见性。 */
@@ -174,43 +208,73 @@ function definitionOf(action: ContextMenuActionId): ContextMenuEntryDefinition {
     return CONTEXT_MENU_ENTRIES.find((entry) => entry.id === action)!;
 }
 
-type ActionPresentation = ContextMenuItemPresentation & {readonly action: ContextMenuActionId};
-
-function resolveTranslateState(action: ContextMenuActionId, state: ContextMenuPageState): ContextMenuTitleState {
-    if (action === 'toggleSite') return 'disableSite';
-    return action === 'translatePage' && state.isTranslated ? 'restore' : 'translate';
+function isActionSupportedOnPage(action: ContextMenuActionId, pageKind: ContextMenuPageKind): boolean {
+    if (pageKind === 'unsupported') return false;
+    if (pageKind === 'documentReader') return action === 'translateSelection';
+    if (pageKind === 'pdf') return action === 'translatePage' || action === 'translateSelection' || action === 'toggleSite';
+    return true;
 }
 
-function resolveStandalone(
+function resolveActionTitleState(
+    action: ContextMenuActionId,
+    state: ContextMenuPageState,
+    pageKind: ContextMenuPageKind,
+): ContextMenuTitleState {
+    if (action === 'toggleSite') return 'disableSite';
+    if (action === 'translatePage') {
+        if (pageKind === 'pdf') return 'openPdf';
+        if (state.isTranslated) return state.isTranslating ? 'translating' : 'restore';
+    }
+    return 'translate';
+}
+
+function resolveActionItem(
     item: ContextMenuPlanItem,
     state: ContextMenuPageState,
     options: ContextMenuDisplayOptions,
-): ActionPresentation {
-    const action = item.action;
-    if (state.isSiteDisabled) {
-        // 网站被关闭时不留死入口：能承载网站开关的场景改写为恢复，其余场景直接隐藏。
-        const canRecover = bucketHasSiteToggle(item.bucket);
-        return Object.freeze<ActionPresentation>({
+    pageKind: ContextMenuPageKind,
+    siteRecoveryMenuItemId: string | null,
+): ContextMenuItemPresentation {
+    const action = item.action!;
+    if (!isActionSupportedOnPage(action, pageKind)) {
+        return Object.freeze<ContextMenuItemPresentation>({
+            menuItemId: item.menuItemId,
+            visible: false,
+            title: {role: item.role, state: resolveActionTitleState(action, state, pageKind), withTargetLanguage: false, withShortcut: false},
+            action,
+        });
+    }
+    if (state.isSiteDisabled && (pageKind === 'web' || pageKind === 'pdf')) {
+        // 网站被关闭时不留死入口：优先复用已有网站开关，否则改写该场景首个入口为恢复使用，其余项隐藏。
+        const canRecover = bucketHasSiteToggle(item.bucket)
+            && (item.role === 'standalone' || item.menuItemId === siteRecoveryMenuItemId);
+        return Object.freeze<ContextMenuItemPresentation>({
             menuItemId: item.menuItemId,
             visible: canRecover,
-            title: {role: 'standalone', state: 'enableSite', withTargetLanguage: false, withShortcut: false},
+            title: {role: item.role, state: 'enableSite', withTargetLanguage: false, withShortcut: false},
             action: canRecover ? 'toggleSite' : action,
         });
     }
     const definition = definitionOf(action);
-    const titleState = resolveTranslateState(action, state);
-    return Object.freeze<ActionPresentation>({
+    const titleState = resolveActionTitleState(action, state, pageKind);
+    return Object.freeze<ContextMenuItemPresentation>({
         menuItemId: item.menuItemId,
         visible: true,
         title: {
-            role: 'standalone',
+            role: item.role,
             state: titleState,
-            // 恢复原文不会译出新内容，标题里不应再出现译入语言。
-            withTargetLanguage: options.showTargetLanguage && definition.translatesIntoTarget && titleState === 'translate',
-            withShortcut: options.showShortcut && definition.hasShortcut,
+            withTargetLanguage: false,
+            // PDF 入口跳转阅读器而非页面快捷键触发，不附带页面快捷键提示。
+            withShortcut: options.showShortcut && definition.hasShortcut && titleState !== 'openPdf',
         },
         action,
     });
+}
+
+function resolveRecoveryChildId(plan: readonly ContextMenuPlanItem[], bucket: ContextMenuBucket): string | null {
+    const children = plan.filter((entry) => entry.bucket === bucket && entry.role === 'child');
+    const explicitToggle = children.find((entry) => entry.action === 'toggleSite');
+    return explicitToggle?.menuItemId ?? children[0]?.menuItemId ?? null;
 }
 
 /** 把页面状态映射为每个菜单项的标题描述与可见性；结构保持不变，只做就地更新。 */
@@ -218,6 +282,36 @@ export function resolveContextMenuPresentation(
     plan: readonly ContextMenuPlanItem[],
     state: ContextMenuPageState,
     options: ContextMenuDisplayOptions,
-): readonly ActionPresentation[] {
-    return plan.map((item) => resolveStandalone(item, state, options));
+): readonly ContextMenuItemPresentation[] {
+    const pageKind: ContextMenuPageKind = state.pageKind ?? 'web';
+    const recoveryByBucket = new Map<ContextMenuBucket, string | null>();
+    for (const bucket of BUCKET_ORDER) {
+        recoveryByBucket.set(bucket, resolveRecoveryChildId(plan, bucket));
+    }
+    const resolved = new Map<string, ContextMenuItemPresentation>();
+    for (const item of plan) {
+        if (item.role === 'group') continue;
+        resolved.set(
+            item.menuItemId,
+            resolveActionItem(item, state, options, pageKind, recoveryByBucket.get(item.bucket) ?? null),
+        );
+    }
+    return plan.map((item) => {
+        if (item.role !== 'group') return resolved.get(item.menuItemId)!;
+        const hasVisibleChild = plan.some(
+            (child) => child.parentId === item.menuItemId && resolved.get(child.menuItemId)?.visible === true,
+        );
+        const siteDisabled = state.isSiteDisabled && (pageKind === 'web' || pageKind === 'pdf');
+        return Object.freeze<ContextMenuItemPresentation>({
+            menuItemId: item.menuItemId,
+            visible: hasVisibleChild,
+            title: {
+                role: 'group',
+                state: siteDisabled ? 'siteDisabled' : 'group',
+                withTargetLanguage: false,
+                withShortcut: false,
+            },
+            action: null,
+        });
+    });
 }

@@ -7,10 +7,19 @@
 <template>
   <div v-if="returnTarget" class="fr-paper-return-pill" role="status" data-fluentread-pdf-decoration data-fr-paper-return-pill>
     <button type="button" class="fr-paper-return-trigger" data-testid="paper-return-jump" @click="emit('return-back')">
+      <svg class="fr-paper-return-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+        <path d="M6.5 4L2.5 8L6.5 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M3 8H10.5A3 3 0 0 1 13.5 11V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
       <span>{{ returnTarget.pageNumber > 0 ? t('paperIndex.returnPill.label', {page: returnTarget.pageNumber}) : t('paperIndex.returnPill.section') }}</span>
       <kbd>{{ t('paperIndex.returnPill.shortcut') }}</kbd>
     </button>
-    <button type="button" class="fr-paper-return-dismiss" data-testid="paper-return-dismiss" :aria-label="t('paperIndex.returnPill.dismiss')" :title="t('paperIndex.returnPill.dismiss')" @click="emit('dismiss-return')">×</button>
+    <span class="fr-paper-return-divider" aria-hidden="true" />
+    <button type="button" class="fr-paper-return-dismiss" data-testid="paper-return-dismiss" :aria-label="t('paperIndex.returnPill.dismiss')" :title="t('paperIndex.returnPill.dismiss')" @click="emit('dismiss-return')">
+      <svg class="fr-paper-icon-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
+        <path d="M4.25 4.25L11.75 11.75M11.75 4.25L4.25 11.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+    </button>
   </div>
 
   <section
@@ -32,7 +41,7 @@
     <header class="fr-paper-popover-header">
       <div class="fr-paper-popover-title-group">
         <span class="fr-paper-kind-badge" :class="`is-${entity.kind}`">{{ kindLabel }}</span>
-        <span class="fr-paper-entity-label" :class="{'is-mono': entity.kind === 'symbol'}" data-i18n-ignore>{{ entityLabel }}</span>
+        <span class="fr-paper-entity-label" :class="{'is-math': entity.kind === 'symbol'}" :title="symbolLatexTitle" data-i18n-ignore>{{ entityLabel }}</span>
         <span v-if="sourcePageNumber !== undefined" class="fr-paper-page-meta" :class="{'is-later': resolvedDefinition?.definedLater}">
           {{ resolvedDefinition?.definedLater ? t('paperIndex.meta.definedLater', {page: sourcePageNumber}) : t('paperIndex.meta.page', {page: sourcePageNumber}) }}
         </span>
@@ -47,7 +56,16 @@
           :title="pinned ? t('paperIndex.action.unpin') : t('paperIndex.action.pin')"
           @click="emit('toggle-pin')"
         >
-          {{ pinned ? '●' : '○' }}
+          <svg class="fr-paper-icon-svg" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <path
+              d="M9.5 2.2L13.8 6.5L12.8 7.5L11.9 7.1L9.4 9.6L9.8 11.6L8.7 12.7L3.3 7.3L4.4 6.2L6.4 6.6L8.9 4.1L8.5 3.2Z"
+              :fill="pinned ? 'currentColor' : 'none'"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            />
+            <path d="M6 10L2.5 13.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+          </svg>
         </button>
         <button
           type="button"
@@ -57,7 +75,9 @@
           :title="t('paperIndex.action.close')"
           @click="emit('close')"
         >
-          ×
+          <svg class="fr-paper-icon-svg" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+            <path d="M4.25 4.25L11.75 11.75M11.75 4.25L4.25 11.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
         </button>
       </div>
     </header>
@@ -145,6 +165,7 @@
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {
   formatEntityCopyText,
+  formatPaperSymbolDisplay,
   resolveNearestDefinition,
   type PaperAnchor,
   type PaperEntityEntry,
@@ -204,7 +225,12 @@ const entityLabel = computed(() => {
   const entry = props.entity!;
   if (entry.kind === 'citation') return entry.citeKey;
   if (entry.kind === 'acronym') return entry.acronym;
-  return entry.displayLatex ?? entry.displayText;
+  return formatPaperSymbolDisplay(entry.displayText, entry.displayLatex);
+});
+
+const symbolLatexTitle = computed(() => {
+  const entry = props.entity!;
+  return entry.kind === 'symbol' ? entry.displayLatex : undefined;
 });
 
 const citationMeta = computed(() => {

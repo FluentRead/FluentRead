@@ -249,8 +249,14 @@ describe('paperPopoverPosition geometry', () => {
         const tiny = {width: 300, height: 260};
         const tinyBottom = computePaperPopoverPosition({left: 50, top: 40, width: 20, height: 20}, size, tiny);
         expect(tinyBottom.placement).toBe('bottom');
+        expect(tinyBottom.top).toBeGreaterThanOrEqual(12);
         const tinyTop = computePaperPopoverPosition({left: 50, top: 200, width: 20, height: 20}, size, tiny);
         expect(tinyTop.placement).toBe('top');
+        expect(tinyTop.top).toBeGreaterThanOrEqual(12);
+
+        const withTopBar = computePaperPopoverPosition({left: 300, top: 260, width: 40, height: 20}, size, {width: 1000, height: 420}, {topMargin: 58});
+        expect(withTopBar.placement).toBe('right');
+        expect(withTopBar.top).toBeGreaterThanOrEqual(58);
     });
 });
 
@@ -279,9 +285,28 @@ describe('paperSymbolHighlight CSS.highlights controller', () => {
         expect(styleEl?.textContent).toContain(`::highlight(${PAPER_SYMBOL_HIGHLIGHT_NAME})`);
         expect(styleEl?.textContent).not.toMatch(/#[0-9a-f]{3,6}/iu);
 
-        // 符号与上限裁剪（命中内层与外层 cap break）
+        // 符号与上限裁剪（命中内层与外层 cap break，并支持 MathML 拆分元素高亮与去重）
         const symRes = controller.highlight('θ_t', ['\\theta_t']);
         expect(symRes.count).toBe(2);
+        const mathWrap = document.createElement('p');
+        const mathEl1 = document.createElement('math');
+        mathEl1.innerHTML = '<msub><mi>θ</mi><mi>t</mi></msub>';
+        const mathEl2 = document.createElement('math');
+        mathEl2.innerHTML = '<msub><mi>θ</mi><mi>t</mi></msub>';
+        const emptyMath = document.createElement('math');
+        const detachedMath = document.createElement('math');
+        detachedMath.textContent = 'θt';
+        const ignoredEl = document.createElement('script');
+        ignoredEl.textContent = 'θt';
+        mathWrap.append(mathEl1, mathEl2, emptyMath, ignoredEl);
+        document.querySelector('main')!.appendChild(mathWrap);
+        const elemRes = controller.highlight('θ_t', ['\\theta_t'], [detachedMath, ignoredEl, emptyMath, mathEl1, mathEl2, mathEl1]);
+        expect(elemRes.count).toBe(2); // capped at maxRanges=2 across elements
+        const dedupeController = createPaperSymbolHighlightController(doc, () => document.querySelector('main'), 10);
+        const dedupeRes = dedupeController.highlight('θ_t', ['\\theta_t'], [mathEl1]);
+        expect(dedupeRes.count).toBe(4); // 1 mathEl1 + 3 plain-text θ_t (inner text inside mathEl1 not double-counted)
+        dedupeController.dispose();
+        mathWrap.remove();
         // 触发内层 break（同一节点内 3 个匹配但 maxRanges=2）
         const singleNodeController = createPaperSymbolHighlightController(doc, () => document.querySelector('main'), 1);
         expect(singleNodeController.highlight('θ_t').count).toBe(1);
@@ -445,7 +470,9 @@ describe('PaperEntityPopover Vue component', () => {
         app.mount(root);
         await nextTick();
 
-        // 返回胶囊交互
+        // 返回胶囊交互与 SVG 图标
+        expect(root.querySelector('[data-testid="paper-return-jump"] svg')).not.toBeNull();
+        expect(root.querySelector('[data-testid="paper-return-dismiss"] svg')).not.toBeNull();
         root.querySelector<HTMLButtonElement>('[data-testid="paper-return-jump"]')?.click();
         expect(onReturnBack).toHaveBeenCalledTimes(1);
         root.querySelector<HTMLButtonElement>('[data-testid="paper-return-dismiss"]')?.click();
@@ -466,11 +493,16 @@ describe('PaperEntityPopover Vue component', () => {
         await nextTick();
         expect(root.querySelector('[data-testid="paper-popover-copy"]')?.textContent?.trim()).toBe('paperIndex.action.copyCitation');
 
-        root.querySelector<HTMLButtonElement>('[data-testid="paper-popover-pin"]')?.click();
+        const pinBtn = root.querySelector<HTMLButtonElement>('[data-testid="paper-popover-pin"]')!;
+        expect(pinBtn.querySelector('svg path')?.getAttribute('fill')).toBe('none');
+        expect(pinBtn.textContent?.trim()).toBe('');
+        pinBtn.click();
         expect(onTogglePin).toHaveBeenCalledTimes(1);
         pinned.value = true;
         await nextTick();
-        expect(root.querySelector('[data-testid="paper-popover-pin"]')?.getAttribute('aria-pressed')).toBe('true');
+        expect(pinBtn.getAttribute('aria-pressed')).toBe('true');
+        expect(pinBtn.querySelector('svg path')?.getAttribute('fill')).toBe('currentColor');
+        expect(root.querySelector('[data-testid="paper-popover-close"] svg')).not.toBeNull();
 
         const card = root.querySelector<HTMLElement>('[data-fr-paper-popover]')!;
         card.dispatchEvent(new win.Event('pointerenter'));
@@ -569,6 +601,8 @@ describe('PaperEntityPopover Vue component', () => {
             occurrences: [{surface: 'pdf-layout', pageNumber: 1}],
         };
         await nextTick();
+        expect(root.querySelector('.fr-paper-entity-label.is-math')?.textContent).toBe('W_Q⁽ˡ⁾');
+        expect(root.querySelector('.fr-paper-entity-label.is-math')?.getAttribute('title')).toBe('W_Q^{(l)}');
         expect(root.querySelector('.fr-paper-page-meta.is-later')).not.toBeNull();
         expect(root.querySelectorAll('.fr-paper-chip')).toHaveLength(3);
         const altBtns = root.querySelectorAll<HTMLButtonElement>('.fr-paper-alt-def-btn');
@@ -795,10 +829,13 @@ describe('pdfPaperWorkbench controller', () => {
         workbench.clearHighlight();
         workbench.clearHighlight();
 
-        // 定位出处压栈 + returnBack + dismissReturnPill
+        // 定位出处压栈 + returnTarget 存在时再次打开浮卡避让顶栏 + returnBack + dismissReturnPill
         workbench.jumpToAnchor({surface: 'pdf-layout', pageNumber: 2, rect: {x: 0.1, y: 0.1, width: 0.8, height: 0.05}});
         expect(jumpToAnchor).toHaveBeenCalledTimes(1);
         expect(workbench.getState().returnTarget).toEqual({pageNumber: 1, scrollTop: 150});
+        workbench.openHitPinned(acrHit, anchorRect);
+        expect(workbench.getState().position?.top).toBeGreaterThanOrEqual(58);
+        workbench.closePopover();
         expect(workbench.returnBack()).toBe(true);
         expect(restoreReadingPosition).toHaveBeenCalledWith({pageNumber: 1, scrollTop: 150});
         expect(workbench.returnBack()).toBe(false);

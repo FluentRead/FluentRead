@@ -1,7 +1,7 @@
 /**
  * @file src/core/paper-index/symbols.ts
- * 文件职责：实现学术论文数学符号归一化、复合上下标拆解、首次定义启发式抽取与全文符号出现点匹配。
- * 主要内容：支持 LaTeX 数学命令与 Unicode 希腊字母互转，解析如 W_Q^(l) 与 θ_t 的基底符号及子成分；通过英中文显式定义句模板与赋值/集合归属启发式提取符号释义，并输出有界定义句与符号出现区间。
+ * 文件职责：实现学术论文数学符号归一化、优雅可读排版格式化、复合上下标拆解、首次定义启发式抽取与全文符号出现点匹配。
+ * 主要内容：支持 LaTeX 数学命令与 Unicode 希腊/花体/黑板粗体/上下标互转，提供 formatPaperSymbolDisplay 将裸 LaTeX（如 \theta_t、\mathcal{L}_{\text{cal}}）转为可读符号（θₜ、ℒ_cal），解析如 W_Q^(l) 与 θ_t 的基底符号及子成分；通过英中文显式定义句模板与赋值/集合归属启发式提取符号释义，并输出有界定义句与符号出现区间。
  * 模块边界：纯字符串与词法解析算法，无 DOM、MathML 渲染器或外部数学库依赖。
  */
 
@@ -66,8 +66,51 @@ const LATEX_GREEK_TO_UNICODE: Readonly<Record<string, string>> = {
     '\\Omega': 'Ω',
 };
 
-const MATH_DECORATION_PATTERN = /\\(?:mathcal|mathbf|boldsymbol|mathrm|text|operatorname|hat|tilde|bar|vec|overline|underline)\{([^{}]+)\}/gu;
-const SYMBOL_TOKEN_SOURCE = '(?:\\\\(?:alpha|beta|gamma|delta|varepsilon|epsilon|zeta|eta|vartheta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|varphi|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega)|\\\\(?:mathcal|mathbf|boldsymbol|mathrm)\\{[A-Za-z]\\}|[α-ωΑ-Ω]|[A-Za-z])(?:(?:_\\{[A-Za-z0-9,+-]{1,12}\\}|_[A-Za-z0-9]{1,6})|(?:\\^\\{[A-Za-z0-9()+,*-]{1,12}\\}|\\^[A-Za-z0-9*′\']{1,4})){0,2}';
+const LATEX_MATHCAL_TO_UNICODE: Readonly<Record<string, string>> = {
+    A: '𝒜', B: 'ℬ', C: '𝒞', D: '𝒟', E: 'ℰ', F: 'ℱ', G: '𝒢', H: 'ℋ', I: 'ℐ',
+    J: '𝒥', K: '𝒦', L: 'ℒ', M: 'ℳ', N: '𝒩', O: '𝒪', P: '𝒫', Q: '𝒬', R: 'ℛ',
+    S: '𝒮', T: '𝒯', U: '𝒰', V: '𝒱', W: '𝒲', X: '𝒳', Y: '𝒴', Z: '𝒵',
+};
+
+const LATEX_MATHBB_TO_UNICODE: Readonly<Record<string, string>> = {
+    C: 'ℂ', E: '𝔼', H: 'ℍ', I: '𝕀', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ',
+};
+
+const LATEX_MISC_TO_UNICODE: Readonly<Record<string, string>> = {
+    '\\ell': 'ℓ',
+    '\\infty': '∞',
+    '\\prime': '′',
+    '\\ast': '∗',
+    '\\star': '⋆',
+    '\\times': '×',
+    '\\cdot': '·',
+};
+
+const LATEX_ACCENT_COMBINING: Readonly<Record<string, string>> = {
+    hat: '\u0302',
+    tilde: '\u0303',
+    bar: '\u0304',
+    overline: '\u0304',
+    vec: '\u20D7',
+};
+
+const UNICODE_SUBSCRIPT_MAP: Readonly<Record<string, string>> = {
+    '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉',
+    '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎',
+    a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ', o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ',
+    β: 'ᵦ', γ: 'ᵧ', ρ: 'ᵨ', φ: 'ᵩ', χ: 'ᵪ',
+};
+
+const UNICODE_SUPERSCRIPT_MAP: Readonly<Record<string, string>> = {
+    '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+    '+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', "'": '′',
+    a: 'ᵃ', b: 'ᵇ', c: 'ᶜ', d: 'ᵈ', e: 'ᵉ', f: 'ᶠ', g: 'ᵍ', h: 'ʰ', i: 'ⁱ', j: 'ʲ', k: 'ᵏ', l: 'ˡ', m: 'ᵐ', n: 'ⁿ', o: 'ᵒ', p: 'ᵖ', r: 'ʳ', s: 'ˢ', t: 'ᵗ', u: 'ᵘ', v: 'ᵛ', w: 'ʷ', x: 'ˣ', y: 'ʸ', z: 'ᶻ',
+    H: 'ᴴ', I: 'ᴵ', K: 'ᴷ', L: 'ᴸ', M: 'ᴹ', N: 'ᴺ', P: 'ᴾ', R: 'ᴿ', T: 'ᵀ', V: 'ⱽ', W: 'ᵂ',
+};
+
+const MATH_DECORATION_PATTERN = /\\(?:mathcal|mathbb|mathbf|boldsymbol|mathrm|mathit|text|operatorname|hat|tilde|bar|vec|overline|underline)\{([^{}]+)\}/gu;
+const DISPLAY_UNWRAP_PATTERN = /\\(?:mathbf|boldsymbol|mathrm|mathit|text|operatorname|underline)\{([^{}]+)\}/gu;
+const SYMBOL_TOKEN_SOURCE = '(?:\\\\(?:alpha|beta|gamma|delta|varepsilon|epsilon|zeta|eta|vartheta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|varphi|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega)|\\\\(?:mathcal|mathbb|mathbf|boldsymbol|mathrm)\\{[A-Za-z]\\}|[α-ωΑ-Ω]|[A-Za-z])(?:(?:_\\{(?:\\\\(?:text|mathrm)\\{[A-Za-z0-9,+-]{1,12}\\}|[A-Za-z0-9,+-]{1,12})\\}|_[A-Za-z0-9]{1,6})|(?:\\^\\{(?:\\\\(?:text|mathrm)\\{[A-Za-z0-9()+,*-]{1,12}\\}|[A-Za-z0-9()+,*-]{1,12})\\}|\\^[A-Za-z0-9*′\']{1,4})){0,2}';
 const EXPLICIT_SYMBOL_DEFINITION_PATTERNS: readonly RegExp[] = [
     new RegExp(`\\b(?:[Ww]here|[Hh]ere)\\s+\\$?(${SYMBOL_TOKEN_SOURCE})\\$?\\s+(?:denotes|represents|is|stands\\s+for|refers\\s+to|means|indicates|parameterizes|controls)\\s+([^.!?;\\n]{4,240})`, 'gu'),
     new RegExp(`\\b(?:[Ll]et|[Ss]uppose|[Aa]ssume)\\s+\\$?(${SYMBOL_TOKEN_SOURCE})\\$?\\s+(?:be|denote|represent)\\s+([^.!?;\\n]{4,240})`, 'gu'),
@@ -84,6 +127,70 @@ function clampSentence(sentence: string, maxChars: number): string {
     return compact.length <= maxChars ? compact : `${compact.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
 }
 
+function replaceLatexCommands(input: string): string {
+    let current = input;
+    for (const [cmd, glyph] of Object.entries(LATEX_GREEK_TO_UNICODE)) {
+        if (current.includes(cmd)) {
+            current = current.replace(new RegExp(`${cmd.replace('\\', '\\\\')}(?![A-Za-z])`, 'gu'), glyph);
+        }
+    }
+    for (const [cmd, glyph] of Object.entries(LATEX_MISC_TO_UNICODE)) {
+        if (current.includes(cmd)) {
+            current = current.replace(new RegExp(`${cmd.replace('\\', '\\\\')}(?![A-Za-z])`, 'gu'), glyph);
+        }
+    }
+    return current;
+}
+
+function mapScriptChars(content: string, table: Readonly<Record<string, string>>, maxLength: number): string | null {
+    const chars = [...content];
+    if (!chars.length || chars.length > maxLength) return null;
+    let mapped = '';
+    for (const ch of chars) {
+        const glyph = table[ch];
+        if (!glyph) return null;
+        mapped += glyph;
+    }
+    return mapped;
+}
+
+/**
+ * 将数学符号格式化为清晰优雅的可读排版文本（避免直接将裸 LaTeX 源码如 `\theta_t` 当主标题）。
+ * 例如：`\theta_t` -> `θₜ`、`\mathcal{L}_{\text{cal}}` -> `ℒ_cal`、`W_Q^{(l)}` -> `W_Q⁽ˡ⁾`。
+ */
+export function formatPaperSymbolDisplay(displayText: string, displayLatex?: string): string {
+    const raw = (displayLatex?.trim() || displayText.trim()).replace(/^\$+|\$+$/gu, '').trim();
+    if (!raw) return '';
+
+    let current = raw;
+    current = current.replace(/\\mathcal\{([A-Z])\}/gu, (_, letter: string) => LATEX_MATHCAL_TO_UNICODE[letter]!);
+    current = current.replace(/\\mathbb\{([A-Z])\}/gu, (_, letter: string) => LATEX_MATHBB_TO_UNICODE[letter] ?? letter);
+
+    let previous = '';
+    while (current !== previous) {
+        previous = current;
+        current = current.replace(DISPLAY_UNWRAP_PATTERN, '$1');
+    }
+
+    current = replaceLatexCommands(current);
+    current = current.replace(/\\(hat|tilde|bar|overline|vec)\{([^{}]+)\}/gu, (_, kind: string, inner: string) => {
+        const mark = LATEX_ACCENT_COMBINING[kind]!;
+        return `${inner.trim()}${mark}`;
+    });
+
+    current = current.replace(/_(?:\{([^{}]+)\}|([A-Za-z0-9α-ωΑ-Ω]))/gu, (_, braced?: string, single?: string) => {
+        const content = (braced ?? single)!.replace(/\s+/gu, '');
+        return mapScriptChars(content, UNICODE_SUBSCRIPT_MAP, 4) ?? `_${content}`;
+    });
+
+    current = current.replace(/\^(?:\{([^{}]+)\}|([A-Za-z0-9*′']))/gu, (_, braced?: string, single?: string) => {
+        const content = (braced ?? single)!.replace(/\s+/gu, '');
+        return mapScriptChars(content, UNICODE_SUPERSCRIPT_MAP, 6) ?? `^${content}`;
+    });
+
+    return current.replace(/[{}]/gu, '').replace(/\s+/gu, '');
+}
+
 function stripMathFormatting(raw: string): string {
     let current = raw.replace(/^\$+|\$+$/gu, '').trim();
     let previous = '';
@@ -91,12 +198,7 @@ function stripMathFormatting(raw: string): string {
         previous = current;
         current = current.replace(MATH_DECORATION_PATTERN, '$1');
     }
-    for (const [cmd, glyph] of Object.entries(LATEX_GREEK_TO_UNICODE)) {
-        if (current.includes(cmd)) {
-            current = current.replace(new RegExp(`${cmd.replace('\\', '\\\\')}(?![A-Za-z])`, 'gu'), glyph);
-        }
-    }
-    return current.replace(/\s+/gu, '');
+    return replaceLatexCommands(current).replace(/\s+/gu, '');
 }
 
 /** 将 LaTeX 或 Unicode 数学符号归一化为唯一键、可读展示文本、原子基底与子符号列表。 */

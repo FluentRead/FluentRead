@@ -50,6 +50,7 @@ export {
 export {
     extractSymbolDefinitions,
     findSymbolOccurrences,
+    formatPaperSymbolDisplay,
     normalizeSymbolKey,
     type ExtractedSymbolDefinition,
     type NormalizedPaperSymbol,

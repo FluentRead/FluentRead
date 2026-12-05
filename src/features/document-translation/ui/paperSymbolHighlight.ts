@@ -23,7 +23,7 @@ export interface PaperSymbolHighlightResult {
 
 export interface PaperSymbolHighlightController {
     isSupported(): boolean;
-    highlight(term: string, variants?: readonly string[]): PaperSymbolHighlightResult;
+    highlight(term: string, variants?: readonly string[], elements?: readonly Element[]): PaperSymbolHighlightResult;
     getActiveTerm(): string | undefined;
     clear(): void;
     dispose(): void;
@@ -45,10 +45,11 @@ function buildTermPattern(terms: readonly string[]): RegExp {
     return new RegExp(parts.join('|'), 'gu');
 }
 
+const IGNORED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'ANNOTATION', 'ANNOTATION-XML']);
+
 function isIgnoredElement(element: Element | null): boolean {
     if (!element) return false;
-    const tag = element.tagName.toUpperCase();
-    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEXTAREA' || tag === 'INPUT') return true;
+    if (IGNORED_TAGS.has(element.tagName.toUpperCase())) return true;
     return Boolean(element.closest('[data-fluent-read-ui],[data-fluentread-pdf-decoration],[data-fr-paper-popover]'));
 }
 
@@ -132,7 +133,11 @@ export function createPaperSymbolHighlightController(
         }
     };
 
-    const highlight = (term: string, variants: readonly string[] = []): PaperSymbolHighlightResult => {
+    const highlight = (
+        term: string,
+        variants: readonly string[] = [],
+        elements: readonly Element[] = [],
+    ): PaperSymbolHighlightResult => {
         const trimmed = term.trim();
         if (disposed || !trimmed) {
             clear();
@@ -143,7 +148,7 @@ export function createPaperSymbolHighlightController(
             return {supported: false, count: 0, term: trimmed};
         }
         const scope = resolveScope();
-        const pattern = buildTermPattern([trimmed, ...variants])!;
+        const pattern = buildTermPattern([trimmed, ...variants]);
         if (!scope) {
             clear();
             return {supported: true, count: 0, term: trimmed};
@@ -151,11 +156,36 @@ export function createPaperSymbolHighlightController(
 
         ensureStyle();
         const ranges: Range[] = [];
-        const nodes = collectTextNodes(scope, doc, view);
+        const coveredElements = new Set<Element>();
         const cap = Math.max(1, maxRanges);
+
+        for (const element of elements) {
+            if (ranges.length >= cap) break;
+            if (!element.isConnected || isIgnoredElement(element)) continue;
+            const innerTexts = collectTextNodes(element, doc, view);
+            if (!innerTexts.length) continue;
+            const firstText = innerTexts[0]!;
+            const lastText = innerTexts[innerTexts.length - 1]!;
+            const range = doc.createRange();
+            range.setStart(firstText, 0);
+            range.setEnd(lastText, lastText.data.length);
+            ranges.push(range);
+            coveredElements.add(element);
+        }
+
+        const nodes = collectTextNodes(scope, doc, view);
+        const isInsideCovered = (node: Text): boolean => {
+            let parent = node.parentElement;
+            while (parent) {
+                if (coveredElements.has(parent)) return true;
+                parent = parent.parentElement;
+            }
+            return false;
+        };
 
         for (const node of nodes) {
             if (ranges.length >= cap) break;
+            if (coveredElements.size && isInsideCovered(node)) continue;
             const text = node.data;
             pattern.lastIndex = 0;
             for (const match of text.matchAll(pattern)) {

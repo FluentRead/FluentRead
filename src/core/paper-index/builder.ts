@@ -269,7 +269,9 @@ export function createIncrementalPaperIndexer(
             }
             for (const token of block.latexTokens ?? []) {
                 const normalized = normalizeSymbolKey(token);
-                if (normalized && !symbolsByKey.has(normalized.canonicalKey)) {
+                if (!normalized) continue;
+                const existing = symbolsByKey.get(normalized.canonicalKey);
+                if (!existing) {
                     registerSymbolDefinition(normalized, {
                         anchor,
                         sentence: text.slice(0, limits.maxSentenceChars),
@@ -277,6 +279,8 @@ export function createIncrementalPaperIndexer(
                         confidence: 'heuristic',
                         orderKey,
                     });
+                } else if (normalized.displayLatex && (!existing.displayLatex || (!existing.displayLatex.includes('\\') && normalized.displayLatex.includes('\\')))) {
+                    existing.displayLatex = normalized.displayLatex;
                 }
             }
         }

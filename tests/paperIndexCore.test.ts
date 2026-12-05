@@ -12,6 +12,7 @@ import {
     findSymbolOccurrences,
     formatCitationCopyText,
     formatEntityCopyText,
+    formatPaperSymbolDisplay,
     getPaperEntity,
     isReferencesHeading,
     matchLinkToBibliography,
@@ -231,6 +232,21 @@ describe('paper-index acronyms & symbols', () => {
             baseSymbol: 'L',
             parts: ['L', 'CE'],
         });
+        expect(formatPaperSymbolDisplay('θ_t', '\\theta_t')).toBe('θₜ');
+        expect(formatPaperSymbolDisplay('L_cal', '\\mathcal{L}_{\\text{cal}}')).toBe('ℒ_cal');
+        expect(formatPaperSymbolDisplay('W_Q^(l)', 'W_Q^{(l)}')).toBe('W_Q⁽ˡ⁾');
+        expect(formatPaperSymbolDisplay('R^d', '\\mathbb{R}^d')).toBe('ℝᵈ');
+        expect(formatPaperSymbolDisplay('X', '\\mathbb{X}')).toBe('X');
+        expect(formatPaperSymbolDisplay('x', '\\hat{x}')).toBe('x\u0302');
+        expect(formatPaperSymbolDisplay('θ', '\\tilde{\\theta}')).toBe('θ\u0303');
+        expect(formatPaperSymbolDisplay('v', '\\vec{v}')).toBe('v\u20D7');
+        expect(formatPaperSymbolDisplay('l', '\\ell')).toBe('ℓ');
+        expect(formatPaperSymbolDisplay('x', '$x_{i+1}^{T}$')).toBe('xᵢ₊₁ᵀ');
+        expect(formatPaperSymbolDisplay('x', 'x_{12345}^{abcdefg}')).toBe('x_12345^abcdefg');
+        expect(formatPaperSymbolDisplay('x', 'x_{  }^{@}')).toBe('x_^@');
+        expect(formatPaperSymbolDisplay('θ_t')).toBe('θₜ');
+        expect(formatPaperSymbolDisplay('α')).toBe('α');
+        expect(formatPaperSymbolDisplay('   ', '   ')).toBe('');
         expect(normalizeSymbolKey('x_x')).toMatchObject({baseSymbol: 'x', parts: ['x']});
         expect(normalizeSymbolKey('')).toBeNull();
         expect(normalizeSymbolKey('$$')).toBeNull();
@@ -245,7 +261,7 @@ describe('paper-index acronyms & symbols', () => {
         const text = [
             'Let $\\theta_t$ be the state where $\\theta_t$ denotes the model parameters at step t.',
             'Where a denotes noise.',
-            'Let $W_Q^{(l)}$ be the query projection matrix. We define $\\alpha$ as the learning rate. Where θ denotes base angle.',
+            'Let $W_Q^{(l)}$ be the query projection matrix. We define $\\alpha$ as the learning rate. Where θ denotes base angle. Let $\\mathcal{L}_{\\text{cal}}$ denote the calibration loss.',
             '其中 $\\lambda$ 表示正则化权重。',
             'Also $Q_k \\in \\mathbb{R}^d$. Also $x \\in \\mathbb{R}$.',
             '   ',
@@ -256,6 +272,7 @@ describe('paper-index acronyms & symbols', () => {
             ['W_Q^(l)', 'explicit'],
             ['α', 'explicit'],
             ['θ', 'explicit'],
+            ['L_cal', 'explicit'],
             ['λ', 'explicit'],
             ['Q_k', 'heuristic'],
         ]);
@@ -295,10 +312,10 @@ describe('paper-index incremental builder, limits, and query helpers', () => {
                 pageNumber: 2,
                 blocks: [
                     {
-                        text: 'where $\\theta_t$ denotes the hidden state. Where $\\theta$ denotes base angle. Retrieval-Augmented Generation (RAG) retrieves documents [1].',
+                        text: 'where $\\theta_t$ denotes the hidden state. Where $\\theta$ denotes base angle. Let L_cal denote loss. Let γ denote rate. Retrieval-Augmented Generation (RAG) retrieves documents [1].',
                         segmentIndex: 1,
                         rect: {x: 0.1, y: 0.3, width: 0.7, height: 0.08},
-                        latexTokens: ['\\theta_t', '123'],
+                        latexTokens: ['\\theta_t', '\\mathcal{L}_{\\text{cal}}', '\\gamma', '123'],
                     },
                 ],
             },
@@ -332,6 +349,8 @@ describe('paper-index incremental builder, limits, and query helpers', () => {
         expect(getPaperEntity(index, 'acr:RAG')?.kind).toBe('acronym');
         expect(getPaperEntity(index, 'sym:θ_t')?.kind).toBe('symbol');
         expect(index.symbols.get('sym:θ')?.displayLatex).toBe('\\theta');
+        expect(index.symbols.get('sym:L_cal')?.displayLatex).toBe('\\mathcal{L}_{\\text{cal}}');
+        expect(index.symbols.get('sym:γ')?.displayLatex).toBe('\\gamma');
         expect(getPaperEntity(index, 'missing')).toBeUndefined();
 
         // 热区面积更小的精确 PDF Link 应排在整块之前；同面积按 orderKey 排序

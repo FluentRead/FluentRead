@@ -44,17 +44,18 @@ export function computePaperPopoverPosition(
     anchor: PopoverAnchorRect,
     popover: PopoverSize,
     viewport: PopoverViewportSize,
-    options: {readonly margin?: number; readonly gap?: number} = {},
+    options: {readonly margin?: number; readonly topMargin?: number; readonly gap?: number} = {},
 ): PopoverPositionResult {
     const margin = options.margin ?? 12;
-    const gap = options.gap ?? 10;
+    const topMargin = options.topMargin ?? margin;
+    const gap = options.gap ?? 12;
     const anchorBottom = anchor.top + anchor.height;
     const anchorRight = anchor.left + anchor.width;
     const anchorCenterX = anchor.left + anchor.width / 2;
     const anchorCenterY = anchor.top + anchor.height / 2;
 
     const spaceBelow = viewport.height - anchorBottom - gap - margin;
-    const spaceAbove = anchor.top - gap - margin;
+    const spaceAbove = anchor.top - gap - topMargin;
     const spaceRight = viewport.width - anchorRight - gap - margin;
     const spaceLeft = anchor.left - gap - margin;
 
@@ -78,14 +79,14 @@ export function computePaperPopoverPosition(
             placement = 'left';
             left = Math.max(margin, anchor.left - gap - popover.width);
         }
-        top = clamp(anchorCenterY - popover.height / 2, margin, viewport.height - popover.height - margin);
+        top = clamp(anchorCenterY - popover.height / 2, topMargin, viewport.height - popover.height - margin);
     } else if (spaceBelow >= spaceAbove) {
         placement = 'bottom';
-        top = Math.min(viewport.height - popover.height - margin, anchorBottom + gap);
+        top = clamp(anchorBottom + gap, topMargin, viewport.height - popover.height - margin);
         left = clamp(anchorCenterX - popover.width / 2, margin, viewport.width - popover.width - margin);
     } else {
         placement = 'top';
-        top = Math.max(margin, anchor.top - gap - popover.height);
+        top = clamp(anchor.top - gap - popover.height, topMargin, viewport.height - popover.height - margin);
         left = clamp(anchorCenterX - popover.width / 2, margin, viewport.width - popover.width - margin);
     }
 

@@ -8,6 +8,7 @@
 import {
     createIncrementalPaperIndexer,
     createReadingPositionStack,
+    formatPaperSymbolDisplay,
     getPaperEntity,
     type IncrementalPaperIndexer,
     type PaperAnchor,
@@ -135,7 +136,12 @@ export function createPdfPaperWorkbench(ports: PdfPaperWorkbenchPorts): PdfPaper
         activeEntity = entity;
         activeOrderKey = hit.orderKey;
         pinned = pin;
-        position = computePaperPopoverPosition(anchorRect, ESTIMATED_POPOVER_SIZE, ports.resolveViewportSize());
+        position = computePaperPopoverPosition(
+            anchorRect,
+            ESTIMATED_POPOVER_SIZE,
+            ports.resolveViewportSize(),
+            returnTarget ? {topMargin: 58} : undefined,
+        );
         emitState();
     };
 
@@ -309,7 +315,11 @@ export function createPdfPaperWorkbench(ports: PdfPaperWorkbenchPorts): PdfPaper
             clearHighlight();
             return;
         }
-        const variants = entity.kind === 'symbol' && entity.displayLatex ? [entity.displayLatex] : [];
+        const variants: string[] = [];
+        if (entity.kind === 'symbol') {
+            variants.push(formatPaperSymbolDisplay(entity.displayText, entity.displayLatex));
+            if (entity.displayLatex) variants.push(entity.displayLatex);
+        }
         const result = highlighter.highlight(term, variants);
         highlightedTerm = result.supported && result.count > 0 ? term : undefined;
         highlightCount = result.count;

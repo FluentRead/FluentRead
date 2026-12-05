@@ -360,6 +360,8 @@
       "tests/imageUiLayoutRegression.test.ts",
       "tests/imageUiRenderingRegression.test.ts",
       "tests/imageTranslationContextQuality.test.ts",
+      "tests/freeImageBatch.test.ts",
+      "tests/freeStrategyMemory.test.ts",
       "tests/imageTextFont.test.ts",
       "tests/imageEraseCoverage.test.ts",
       "tests/imageMatteRepair.test.ts",

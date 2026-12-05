@@ -302,10 +302,14 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(button('[data-testid="onboarding-scenario-apply"]').hasAttribute('disabled')).toBe(false)
     expect(button('[data-testid="onboarding-scenario-apply"]').textContent?.trim()).toBe('scenarioPresets.onboarding.startNow')
 
-    // 悬停预览某专项场景说明，移开后恢复静默
+    // 悬停或键盘聚焦预览某专项场景说明，移开/失焦后恢复静默
     callback(button('[data-scenario="developer"]'), 'onMouseenter')();await settle()
     expect(button('[data-testid="onboarding-scenario-summary"]').textContent).toContain('scenarioPresets.developer.shortHint')
     callback(button('[data-scenario="developer"]'), 'onMouseleave')();await settle()
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent?.trim()).toBe('')
+    callback(button('[data-scenario="academic"]'), 'onFocus')();await settle()
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent).toContain('scenarioPresets.academic.shortHint')
+    callback(button('[data-scenario="academic"]'), 'onBlur')();await settle()
     expect(button('[data-testid="onboarding-scenario-summary"]').textContent?.trim()).toBe('')
 
     // 支持从第二步返回第一步重新调整语言（并恢复已选语言焦点），再回到第二步
@@ -366,15 +370,16 @@ describe('UiLanguageOnboarding 实际保存与生命周期', () => {
     expect(applyScenarioPatch).not.toHaveBeenCalled();expect(confirmed).toHaveBeenCalledOnce();expect(confirmed).toHaveBeenCalledWith('en-US')
 
     // 二次触发在 committed 后被忽略
-    await state.finishScenario(true);state.toggleScenario('academic')
+    await state.finishScenario(true);state.toggleScenario('academic');state.previewScenario('developer')
     expect(applyScenarioPatch).not.toHaveBeenCalled()
 
-    // 异步应用补丁期间卸载，不触发 confirmed
+    // 非 CJK 语言多选使用英文逗号分隔组合说明
     app?.unmount();app = undefined;await settle();saved.mockClear();confirmed.mockClear()
     const freshConfig = new Config();freshConfig.display = 0
     await mount({initialLanguage: 'en-US', enableScenarioStep: true, currentConfig: freshConfig, applyScenarioPatch})
     const langPending = confirmAction()();requests[1].gate.resolve();await langPending;await settle()
-    callback(button('[data-scenario="academic"]'))();await settle()
+    callback(button('[data-scenario="academic"]'))();callback(button('[data-scenario="developer"]'))();await settle()
+    expect(button('[data-testid="onboarding-scenario-summary"]').textContent).toContain('scenarioPresets.onboarding.multiSummary')
     const applyPending = callback(button('[data-testid="onboarding-scenario-apply"]'))()
     invalidate('unmount');releasePatch();await applyPending;await settle()
     expect(confirmed).not.toHaveBeenCalled()

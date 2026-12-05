@@ -176,15 +176,11 @@ const specializedScenarioOptions = computed<readonly SpecializedScenarioOption[]
 );
 const activeScenarioDetail = computed(() => {
   const options = specializedScenarioOptions.value;
-  if (previewedScenario.value) {
-    return options.find(item => item.id === previewedScenario.value)?.summary ?? '';
-  }
+  const singleId = previewedScenario.value ?? (selectedScenarios.value.length === 1 ? selectedScenarios.value[0] : null);
+  if (singleId) return options.find(item => item.id === singleId)!.summary;
   if (selectedScenarios.value.length === 0) return '';
-  if (selectedScenarios.value.length === 1) {
-    return options.find(item => item.id === selectedScenarios.value[0])?.summary ?? '';
-  }
   const chosen = options.filter(item => selectedScenarios.value.includes(item.id));
-  const sep = selectedLanguage.value === 'zh-CN' || selectedLanguage.value === 'zh-TW' || selectedLanguage.value === 'ja-JP' ? '、' : ', ';
+  const sep = ['zh-CN', 'zh-TW', 'ja-JP'].includes(selectedLanguage.value) ? '、' : ', ';
   return t('scenarioPresets.onboarding.multiSummary', {names: chosen.map(item => item.title).join(sep)});
 });
 const scenarioApplyLabel = computed(() => {
@@ -253,7 +249,7 @@ function bilingualMessage(key: OnboardingMessageKey): string {
 function queueOnboardingFocus(
   isActive: () => boolean,
   capture: () => () => boolean,
-  getTarget: () => HTMLButtonElement | undefined,
+  getTarget: () => HTMLButtonElement | null | undefined,
   revealInScrollOwner: boolean,
 ): void {
   if (!isActive()) return;
@@ -292,7 +288,7 @@ function focusFirstScenario(): void {
   queueOnboardingFocus(
     () => scenarioInteractionActive.value,
     () => context.capture(),
-    () => defaultScenarioButton.value ?? undefined,
+    () => defaultScenarioButton.value,
     false,
   );
 }

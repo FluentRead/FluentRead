@@ -1,6 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
-const {cacheVideoAiQ4ModelFiles} = vi.hoisted(() => ({cacheVideoAiQ4ModelFiles: vi.fn(async () => undefined)}));
+const {cacheVideoAiQ4ModelFiles} = vi.hoisted(() => ({
+  cacheVideoAiQ4ModelFiles: vi.fn<
+    (model?: unknown, onProgress?: (progress: {loaded: number; total: number}) => void, options?: unknown) => Promise<void>
+  >(async () => undefined),
+}));
 vi.mock('@/src/features/video-subtitle/offscreen/modelCache', () => ({cacheVideoAiQ4ModelFiles}));
 
 import {

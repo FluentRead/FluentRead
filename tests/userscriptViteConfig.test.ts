@@ -978,6 +978,7 @@ describe('userscript browser shim injection', () => {
         const cloudUpgradeKeys = Object.keys(extension).filter(key => key.startsWith('settings.cloud.e2ee.')
             || key.startsWith('settings.cloud.learning.')
             || key.startsWith('settings.cloud.autoSync.')
+            || key.startsWith('settings.cloud.privacy')
             || key.startsWith('settings.cloudHub.')
             || key.startsWith('settings.onedrive.error.')
             || key.startsWith('settings.dropbox.error.')

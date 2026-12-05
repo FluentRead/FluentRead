@@ -1,7 +1,7 @@
 /**
  * @file src/ui/translationLoadingIndicator.ts
  * 文件职责：创建不受宿主网页 CSS 与同名关键帧影响的段落翻译加载指示器。
- * 主要内容：以固定尺寸的 light-DOM 宿主保留翻译状态标记，在独立 Shadow Root 内渲染 23 种反馈；同一 Document 共享解析后的样式表，不支持时安全回退，并统一处理缓存色与减少动态效果。
+ * 主要内容：以固定尺寸的 light-DOM 宿主保留翻译状态标记，在独立 Shadow Root 内渲染 23 种具象反馈并解析每日/每次随机模式；同一 Document 共享解析后的样式表，不支持时安全回退，支持离屏暂停与缓存色及减少动态效果。
  * 模块边界：本文件只负责指示器 DOM 与视觉隔离，不读取配置仓库、不插入目标段落，也不管理翻译请求生命周期。
  */
 
@@ -9,6 +9,8 @@ import LOADING_INDICATOR_STYLES from './styles/translation-loading-indicator.css
 
 import {
   normalizeTranslationLoadingStyle,
+  resolveTranslationLoadingStyle,
+  type ConcreteTranslationLoadingStyle,
   type TranslationLoadingStyle,
 } from '@/src/core/config/translationLoadingStyle'
 
@@ -16,7 +18,12 @@ export interface TranslationLoadingIndicatorOptions {
   style: TranslationLoadingStyle
   animated: boolean
   cacheHit?: boolean
+  paused?: boolean
+  date?: Date
+  random?: () => number
 }
+
+let lastEachRandomStyle: ConcreteTranslationLoadingStyle | undefined
 
 const HOST_IMPORTANT_STYLES: ReadonlyArray<readonly [string, string]> = [
   ['all', 'initial'],
@@ -108,12 +115,19 @@ export function createTranslationLoadingIndicator(
   options: TranslationLoadingIndicatorOptions,
 ): HTMLElement {
   const host = document.createElement('span')
-  const style = normalizeTranslationLoadingStyle(options.style)
+  const normalized = normalizeTranslationLoadingStyle(options.style)
+  const style = resolveTranslationLoadingStyle(normalized, {
+    date: options.date,
+    random: options.random,
+    previousStyle: normalized === 'each-random' ? lastEachRandomStyle : undefined,
+  })
+  if (normalized === 'each-random') lastEachRandomStyle = style
   host.className = 'fluent-read-loading'
   host.setAttribute('aria-hidden', 'true')
   host.setAttribute('translate', 'no')
   host.setAttribute('data-fr-loading-style', style)
   host.setAttribute('data-fr-motion', options.animated ? 'animated' : 'static')
+  if (options.paused) host.setAttribute('data-fr-paused', 'true')
   if (options.cacheHit) host.setAttribute('data-fr-cache', 'true')
   for (const [property, value] of HOST_IMPORTANT_STYLES) {
     host.style.setProperty(property, value, 'important')

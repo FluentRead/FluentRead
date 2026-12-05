@@ -160,6 +160,9 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   border: 1px solid var(--line);
   border-radius: var(--fr-radius-lg, 12px);
   background: var(--surface);
+  contain: layout style paint;
+  isolation: isolate;
+  will-change: transform;
 }
 
 .skin-stage-bar {
@@ -277,6 +280,7 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   background-color: #eceff4;
   background-image: radial-gradient(circle, rgba(23, 32, 51, 0.14) 1px, transparent 1px);
   background-size: 14px 14px;
+  contain: layout style paint;
   transition: background-color 180ms var(--fr-ease-out, ease);
 }
 
@@ -380,6 +384,8 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   --preview-popup-width: var(--interface-popup-width, 320px);
   width: var(--preview-popup-width);
   max-width: 100%;
+  contain: layout style paint;
+  isolation: isolate;
   transition: width 180ms var(--fr-ease-out, ease);
 }
 
@@ -439,7 +445,7 @@ function handleThemeKeydown(event: KeyboardEvent): void {
 }
 
 @media (max-width: 820px) {
-  .popup-skin-stage { position: static; }
+  .popup-skin-stage { position: static; will-change: auto; }
   .skin-stage-canvas { min-height: 452px; padding: 16px 12px; }
 }
 

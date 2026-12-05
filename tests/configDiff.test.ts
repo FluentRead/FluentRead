@@ -294,6 +294,17 @@ describe('配置差异预览', () => {
             before: '简洁',
             after: '星光',
         });
+
+        const randomDiff = buildConfigDiff(
+            {translationLoadingStyle: 'daily-random'},
+            {translationLoadingStyle: 'each-random'},
+        );
+        expect(group(randomDiff, 'advanced')?.changes).toContainEqual({
+            key: 'translationLoadingStyle',
+            label: '段落加载样式',
+            before: '每日随机',
+            after: '每次随机',
+        });
     });
 
     it('预览双语逐句高亮开关', () => {

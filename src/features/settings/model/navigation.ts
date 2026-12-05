@@ -319,7 +319,7 @@ export const settingsPagePanels: Readonly<Record<string, readonly SettingsPagePa
   'settings-interface': [
     {id: 'translation', labelKey: 'options.panel.translation', searchTerms: '译文 样式 颜色 字号 双语上下顺序 原文在上 译文在上', targetIds: ['translation-appearance-panel']},
     {id: 'skin', labelKey: 'options.panel.skin', searchTerms: '弹窗 皮肤 界面风格', targetIds: []},
-    {id: 'motion', labelKey: 'options.panel.motion', searchTerms: '动画 加载 星星 闪耀星星 彩虹 彩虹桥 彩虹光环 彩色风车 樱花 樱花旋转 心动节拍 心跳 糖果彩豆 极光流转 star rainbow prism windmill sakura heart candy aurora', targetIds: []},
+    {id: 'motion', labelKey: 'options.panel.motion', searchTerms: '动画 加载 每日随机 每次随机 随机 星星 闪耀星星 彩虹 彩虹桥 彩虹光环 彩色风车 樱花 樱花旋转 心动节拍 心跳 糖果彩豆 极光流转 daily random each star rainbow prism windmill sakura heart candy aurora', targetIds: []},
     {id: 'layout', labelKey: 'options.panel.layout', searchTerms: '菜单栏 布局 栏目 排序 侧边栏显示范围 sidebar scope', targetIds: []},
     {id: 'font', labelKey: 'options.panel.font', searchTerms: '字体 font Inter Noto Sans Roboto Manrope WenKai', targetIds: []},
   ],

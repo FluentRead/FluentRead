@@ -57,6 +57,13 @@ export function installBackgroundContextMenus(
     });
 
     const isSafari = browserCapabilities.browser === 'safari';
+    const refreshActiveTab = (requested?: ContextMenuSettingsSnapshot): void => {
+        void browser.tabs.query({active: true, lastFocusedWindow: true}).then(async (tabs: ContextMenuClickTab[]) => {
+            if (requested && requested !== settings) return;
+            const active = tabs.find(tab => isBrowserTabId(tab.id));
+            if (active?.id !== undefined) await update(active.id);
+        }).catch((error: unknown) => console.error('Error querying context menu active tab:', error));
+    };
     const createItems = async (snapshot: ContextMenuSettingsSnapshot): Promise<ContextMenuPlanItem[]> => {
         if (snapshot.toolbarQuickPanel) await createToolbarQuickPanelMenu(snapshot.titleContext.language);
         const items = snapshot.enabled ? [...buildContextMenuPlan(snapshot.toggles)] : [], created: ContextMenuPlanItem[] = [];
@@ -64,7 +71,7 @@ export function installBackgroundContextMenus(
         for (const [index, item] of items.entries()) {
             if (snapshot !== settings) break;
             const properties = {title: renderContextMenuTitle(initial[index], snapshot.titleContext), visible: initial[index].visible};
-            const descriptor = {id: item.menuItemId, title: properties.title, ...(isSafari ? {} : {visible: properties.visible}), contexts: [...item.contexts]};
+            const descriptor = {id: item.menuItemId, ...(item.parentId ? {parentId: item.parentId} : {}), title: properties.title, ...(isSafari ? {} : {visible: properties.visible}), contexts: [...item.contexts]};
             if (isSafari) {
                 try { await menus.create(descriptor); } catch (error) { console.warn('[FluentRead] Safari 右键菜单项创建失败，已跳过:', item.menuItemId, error); continue; }
             } else await menus.create(descriptor);
@@ -76,38 +83,21 @@ export function installBackgroundContextMenus(
 
     const sync = (): Promise<void> => {
         const requested = settings;
-        syncQueue = syncQueue
-            .then(async () => {
+        syncQueue = syncQueue.then(async () => {
+            if (requested !== settings) return;
+            await ensureUiLanguageBundle(requested.titleContext.language);
+            if (requested !== settings) return;
+            await mutate(async () => {
                 if (requested !== settings) return;
-                // 菜单标题是一次性写入的原生文案；先取得界面语言资源，避免非中文用户看到中文回退。
-                await ensureUiLanguageBundle(requested.titleContext.language);
-                if (requested !== settings) return;
-                await mutate(async () => {
-                    if (requested !== settings) return;
-                    plan = [];
-                    appliedPresentations.clear();
-                    await menus.removeAll();
-                    const items = await createItems(requested);
-                    // 重建期间设置又变了：撤掉本轮已创建项，让后一次同步重新生成。
-                    if (requested !== settings) {
-                        appliedPresentations.clear();
-                        await menus.removeAll();
-                        return;
-                    }
-                    plan = items;
-                });
-                if (requested !== settings) return;
-                // 已创建的菜单即可响应点击；活动页状态查询不能拖住冷启动首击或下一轮设置同步。
-                void browser.tabs.query({active: true, lastFocusedWindow: true}).then(async (tabs: ContextMenuClickTab[]) => {
-                    if (requested !== settings) return;
-                    const active = (tabs as ContextMenuClickTab[]).find(tab => isBrowserTabId(tab.id));
-                    if (active?.id !== undefined) await update(active.id);
-                }).catch((error: unknown) => console.error('Error querying context menu active tab:', error));
-            })
-            .catch((error) => {
-                // 结构写入前已清空 plan；活动页查询失败则保留已创建的有效路由。
-                console.error('Error syncing context menu:', error);
+                plan = []; appliedPresentations.clear();
+                await menus.removeAll();
+                const items = await createItems(requested);
+                if (requested !== settings) { appliedPresentations.clear(); await menus.removeAll(); return; }
+                plan = items;
             });
+            if (requested !== settings) return;
+            refreshActiveTab(requested);
+        }).catch((error) => { console.error('Error syncing context menu:', error); });
         return syncQueue;
     };
 
@@ -122,9 +112,8 @@ export function installBackgroundContextMenus(
             const initialSync = sync();
             subscribeConfig(() => {
                 const next = readContextMenuSettings();
-                if (next.signature === settings.signature) return;
-                settings = next;
-                void sync();
+                if (next.signature !== settings.signature) { settings = next; void sync(); return; }
+                if (next.disabledDomainsSignature !== settings.disabledDomainsSignature) { settings = next; refreshActiveTab(next); }
             });
             return initialSync;
         }).catch(error => console.error('Error initializing context menu:', error));
@@ -137,8 +126,12 @@ export function installBackgroundContextMenus(
     }
 
     browser.tabs.onActivated.addListener((activeInfo: any) => { if (isSupported) void update(activeInfo.tabId); });
-    browser.tabs.onUpdated.addListener((tabId: any, changeInfo: any) => { if (changeInfo.status !== 'loading') return; clicks.reset(tabId); tabTranslationStates.reset(tabId); if (isSupported) void update(tabId); });
+    browser.tabs.onUpdated.addListener((tabId: any, changeInfo: any) => {
+        if (changeInfo.status === 'loading') { clicks.reset(tabId); tabTranslationStates.reset(tabId); if (isSupported) void update(tabId); return; }
+        if (isSupported && (changeInfo.status === 'complete' || typeof changeInfo.url === 'string')) void update(tabId);
+    });
     browser.tabs.onRemoved.addListener((tabId: any) => {clicks.reset(tabId); tabTranslationStates.delete(tabId);});
+    browser.windows?.onFocusChanged?.addListener((windowId: number) => { if (isSupported && windowId >= 0) refreshActiveTab(); });
 
     return {isSupported, update};
 }

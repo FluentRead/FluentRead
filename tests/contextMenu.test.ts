@@ -30,10 +30,12 @@ import {
     resolveContextMenuPresentation,
     type ContextMenuEntryPreferences,
     type ContextMenuItemPresentation,
+    type ContextMenuPageState,
 } from '@/src/core/context-menu/domain';
 import {renderContextMenuTitle} from '@/src/core/context-menu/presentation';
 import {imageMenuEnabled} from '@/src/app/background/imageContextMenu';
 import {readContextMenuSettings} from '@/src/app/background/contextMenuPreferences';
+import {classifyContextMenuPageKind, resolveContextMenuSiteDisabled} from '@/src/app/background/contextMenuPageContext';
 import {handleNativePdfSelectionMenuClick, runContextMenuAction, toggleSiteExtensionDisabled} from '@/src/app/background/contextMenuActions';
 import {reportContextMenuFailure} from '@/src/app/background/contextMenuFeedback';
 import {withContextMenuDeadline} from '@/src/app/background/contextMenuDelivery';
@@ -76,12 +78,13 @@ function toggles(preferences: ContextMenuEntryPreferences, availability = ALL_AV
     return resolveContextMenuEntryToggles(preferences, availability);
 }
 
-function titlesFor(preferences: ContextMenuEntryPreferences, pageState = NEUTRAL, availability = ALL_AVAILABLE) {
+function titlesFor(preferences: ContextMenuEntryPreferences, pageState: ContextMenuPageState = NEUTRAL, availability = ALL_AVAILABLE) {
     const plan = buildContextMenuPlan(toggles(preferences, availability));
     return resolveContextMenuPresentation(plan, pageState, SHOW_ALL).map((item, index) => ({
         id: plan[index].menuItemId,
         bucket: plan[index].bucket,
         role: plan[index].role,
+        ...(plan[index].parentId ? {parentId: plan[index].parentId} : {}),
         visible: item.visible,
         action: item.action,
         title: renderContextMenuTitle(item, ZH_CONTEXT),
@@ -141,21 +144,29 @@ describe('右键菜单入口偏好', () => {
 });
 
 describe('右键菜单结构', () => {
-    it('默认三个场景各有一个不带品牌前缀的直达入口', () => {
+    it('默认三个场景各有一个不带品牌前缀的直达入口，全文入口附带快捷键提示', () => {
         expect(titlesFor({})).toEqual([
             {id: contextMenuItemId('selection', 'translateSelection'), bucket: 'selection', role: 'standalone', visible: true, action: 'translateSelection', title: '翻译选中文本'},
-            {id: contextMenuItemId('page', 'translatePage'), bucket: 'page', role: 'standalone', visible: true, action: 'translatePage', title: '翻译全文'},
+            {id: contextMenuItemId('page', 'translatePage'), bucket: 'page', role: 'standalone', visible: true, action: 'translatePage', title: '翻译全文 · Option+T'},
             {id: contextMenuItemId('image', 'translateImage'), bucket: 'image', role: 'standalone', visible: true, action: 'translateImage', title: '翻译这张图片'},
         ]);
     });
 
-    it('所有旧入口都启用时仍然不生成子菜单，链接图片不会命中全文入口', () => {
+    it('同一场景开启多项时自动收进流畅阅读子菜单，单入口场景仍保持直达且页面不包含链接', () => {
         const plan = buildContextMenuPlan(toggles({translateArea: true, toggleSite: true}));
-        expect(plan).toHaveLength(3);
-        expect(plan.every((item) => item.role === 'standalone' && !Object.hasOwn(item, 'parentId') && !Object.hasOwn(item, 'fallbackOnly'))).toBe(true);
-        expect(plan.find((item) => item.bucket === 'selection')!.contexts).toEqual(['selection']);
-        expect(plan.find((item) => item.bucket === 'page')!.contexts).toEqual(['page']);
-        expect(plan.find((item) => item.bucket === 'image')!.contexts).toEqual(['image']);
+        const selectionGroup = contextMenuItemId('selection', 'group');
+        const pageGroup = contextMenuItemId('page', 'group');
+        expect(plan.map(item => ({id: item.menuItemId, role: item.role, parentId: item.parentId}))).toEqual([
+            {id: selectionGroup, role: 'group', parentId: undefined},
+            {id: contextMenuItemId('selection', 'translateSelection'), role: 'child', parentId: selectionGroup},
+            {id: contextMenuItemId('selection', 'toggleSite'), role: 'child', parentId: selectionGroup},
+            {id: pageGroup, role: 'group', parentId: undefined},
+            {id: contextMenuItemId('page', 'translatePage'), role: 'child', parentId: pageGroup},
+            {id: contextMenuItemId('page', 'translateArea'), role: 'child', parentId: pageGroup},
+            {id: contextMenuItemId('page', 'toggleSite'), role: 'child', parentId: pageGroup},
+            {id: contextMenuItemId('image', 'translateImage'), role: 'standalone', parentId: undefined},
+        ]);
+        expect(CONTEXT_MENU_BUCKET_CONTEXTS.page).toEqual(['page']);
         expect(CONTEXT_MENU_BUCKET_CONTEXTS.page).not.toContain('link');
     });
 
@@ -166,11 +177,32 @@ describe('右键菜单结构', () => {
             .some((item) => item.bucket === 'image')).toBe(false);
     });
 
-    it('页面已翻译时整页入口改为显示原文', () => {
-        const items = titlesFor({}, {isTranslated: true, isSiteDisabled: false});
-        expect(items.find((item) => item.id === contextMenuItemId('page', 'translatePage'))!.title)
-            .toBe('显示页面原文');
-        expect(items.some((item) => item.id === contextMenuItemId('selection', 'translatePage'))).toBe(false);
+    it('页面翻译中显示停止翻译，已翻译时改为显示页面原文，均保留快捷键提示', () => {
+        const translating = titlesFor({}, {isTranslated: true, isTranslating: true, isSiteDisabled: false});
+        expect(translating.find((item) => item.id === contextMenuItemId('page', 'translatePage'))!.title)
+            .toBe('停止翻译 · Option+T');
+        const translated = titlesFor({}, {isTranslated: true, isTranslating: false, isSiteDisabled: false});
+        expect(translated.find((item) => item.id === contextMenuItemId('page', 'translatePage'))!.title)
+            .toBe('显示页面原文 · Option+T');
+        expect(translated.some((item) => item.id === contextMenuItemId('selection', 'translatePage'))).toBe(false);
+    });
+
+    it('PDF 页显示阅读器入口并隐藏图片与区域翻译，不可翻译页自动隐藏全部入口，文档阅读页仅保留选区翻译', () => {
+        const pdf = titlesFor({translateArea: true, toggleSite: true}, {isTranslated: false, isSiteDisabled: false, pageKind: 'pdf'});
+        expect(pdf.find(item => item.id === contextMenuItemId('page', 'translatePage'))).toMatchObject({visible: true, title: '在阅读器中翻译 PDF'});
+        expect(pdf.find(item => item.id === contextMenuItemId('page', 'translateArea'))!.visible).toBe(false);
+        expect(pdf.find(item => item.id === contextMenuItemId('page', 'toggleSite'))!.visible).toBe(true);
+        expect(pdf.find(item => item.id === contextMenuItemId('image', 'translateImage'))!.visible).toBe(false);
+        expect(pdf.find(item => item.id === contextMenuItemId('selection', 'translateSelection'))!.visible).toBe(true);
+
+        const unsupported = titlesFor({translateArea: true}, {isTranslated: false, isSiteDisabled: false, pageKind: 'unsupported'});
+        expect(unsupported.every(item => item.visible === false)).toBe(true);
+
+        const reader = titlesFor({translateArea: true, toggleSite: true}, {isTranslated: false, isSiteDisabled: false, pageKind: 'documentReader'});
+        expect(reader.filter(item => item.visible).map(item => item.id)).toEqual([
+            contextMenuItemId('selection', 'group'),
+            contextMenuItemId('selection', 'translateSelection'),
+        ]);
     });
 
     it('只启用网站开关时它作为一级入口，文案说明会停用当前网站', () => {
@@ -211,6 +243,19 @@ describe('网站被关闭时的菜单出口', () => {
         expect(image.action).toBe('translateImage');
     });
 
+    it('多入口分组在网站停用时折叠为停用标题与单一恢复子项', () => {
+        const withExplicitToggle = titlesFor({translateArea: true, toggleSite: true}, disabled);
+        expect(withExplicitToggle.filter(item => item.bucket === 'page' && item.visible).map(item => ({id: item.id, title: item.title, action: item.action}))).toEqual([
+            {id: contextMenuItemId('page', 'group'), title: '流畅阅读（此网站已关闭）', action: null},
+            {id: contextMenuItemId('page', 'toggleSite'), title: '恢复在此网站使用', action: 'toggleSite'},
+        ]);
+        const withoutExplicitToggle = titlesFor({translateArea: true}, disabled);
+        expect(withoutExplicitToggle.filter(item => item.bucket === 'page' && item.visible).map(item => ({id: item.id, title: item.title, action: item.action}))).toEqual([
+            {id: contextMenuItemId('page', 'group'), title: '流畅阅读（此网站已关闭）', action: null},
+            {id: contextMenuItemId('page', 'translatePage'), title: '恢复在此网站使用', action: 'toggleSite'},
+        ]);
+    });
+
     it('用户已启用网站开关时它保持可见，不因兜底而重复出现', () => {
         const items = titlesFor({translatePage: false, toggleSite: true}, NEUTRAL);
         const pageToggle = items.filter((item) => item.bucket === 'page' && item.action === 'toggleSite');
@@ -225,13 +270,13 @@ describe('右键菜单标题渲染', () => {
             menuItemId: 'preview',
             visible: true,
             action: 'translatePage',
-            title: {role: 'standalone', state: 'translate', withTargetLanguage: true, withShortcut: true},
+            title: {role: 'standalone', state: 'translate', withTargetLanguage: false, withShortcut: true},
             ...overrides,
         } as ContextMenuItemPresentation;
     }
 
-    it('旧配置启用语言和快捷键时仍然只显示动作名称', () => {
-        expect(renderContextMenuTitle(presentation(), ZH_CONTEXT)).toBe('翻译全文');
+    it('启用快捷键提示时仅拼接快捷键，不拼接目标语言与品牌前缀', () => {
+        expect(renderContextMenuTitle(presentation(), ZH_CONTEXT)).toBe('翻译全文 · Option+T');
         expect(renderContextMenuTitle(presentation(), {...ZH_CONTEXT, targetLanguage: '', shortcut: ''}))
             .toBe('翻译全文');
         expect(renderContextMenuTitle(presentation({
@@ -240,24 +285,66 @@ describe('右键菜单标题渲染', () => {
         }), ZH_CONTEXT)).toBe('截图翻译屏幕区域');
     });
 
-    it('缺少动作时按整页翻译兜底', () => {
+    it('缺少动作时按整页翻译兜底，并正确渲染分组与状态文案', () => {
         expect(renderContextMenuTitle(presentation({
             action: null,
             title: {role: 'standalone', state: 'translate', withTargetLanguage: false, withShortcut: false},
         }), ZH_CONTEXT)).toBe('翻译全文');
+        expect(renderContextMenuTitle(presentation({
+            action: null,
+            title: {role: 'group', state: 'group', withTargetLanguage: false, withShortcut: false},
+        }), ZH_CONTEXT)).toBe('流畅阅读');
+        expect(renderContextMenuTitle(presentation({
+            title: {role: 'standalone', state: 'openPdf', withTargetLanguage: false, withShortcut: false},
+        }), ZH_CONTEXT)).toBe('在阅读器中翻译 PDF');
     });
 
-    it('旧附加字段任意变化也只输出当前动作标题', () => {
-        expect(renderContextMenuTitle(presentation(), {...ZH_CONTEXT, targetLanguage: 'Deutsch', shortcut: 'Control+P'})).toBe('翻译全文');
+    it('目标语言变化不影响标题，快捷键变化即时体现', () => {
+        expect(renderContextMenuTitle(presentation(), {...ZH_CONTEXT, targetLanguage: 'Deutsch', shortcut: '⌃P'})).toBe('翻译全文 · ⌃P');
+    });
+});
+
+describe('页面类型分类与站点停用判断', () => {
+    it('准确区分普通网页、在线 PDF、扩展阅读页与浏览器内部/商店页', () => {
+        const reader = 'chrome-extension://ext/document.html';
+        expect(classifyContextMenuPageKind(undefined, reader)).toBe('web');
+        expect(classifyContextMenuPageKind('https://example.com/article', reader)).toBe('web');
+        expect(classifyContextMenuPageKind('file:///Users/test/demo.html', reader)).toBe('web');
+        expect(classifyContextMenuPageKind('https://arxiv.org/pdf/1706.03762', reader)).toBe('pdf');
+        expect(classifyContextMenuPageKind('https://example.com/paper.pdf?download=1', reader)).toBe('pdf');
+        expect(classifyContextMenuPageKind(`${reader}#pdf=https://example.com/a.pdf`, reader)).toBe('documentReader');
+        for (const url of [
+            'chrome://extensions',
+            'edge://settings',
+            'about:blank',
+            'chrome-extension://ext/options.html',
+            'view-source:https://example.com/',
+            'https://chromewebstore.google.com/detail/abc',
+            'https://chrome.google.com/webstore/category/extensions',
+            'https://microsoftedge.microsoft.com/addons/detail/abc',
+            'https://addons.mozilla.org/en-US/firefox/',
+            'not a url',
+        ]) {
+            expect(classifyContextMenuPageKind(url, reader), url).toBe('unsupported');
+        }
+    });
+
+    it('存在站点域名时以禁用名单为准，无域名时沿用回退状态', () => {
+        expect(resolveContextMenuSiteDisabled('https://sub.example.com/', false, ['example.com'])).toBe(true);
+        expect(resolveContextMenuSiteDisabled('https://sub.example.com/', true, [])).toBe(false);
+        expect(resolveContextMenuSiteDisabled(undefined, true, [])).toBe(true);
+        expect(resolveContextMenuSiteDisabled('file:///tmp/a.html', true, [])).toBe(true);
     });
 });
 
 describe('右键菜单设置快照', () => {
-    it('汇总入口开关和界面语言，不计算未展示的附加文案', () => {
+    it('汇总入口开关、界面语言和快捷键提示，不计算目标语言', () => {
         const snapshot = readContextMenuSettings();
         expect(snapshot.enabled).toBe(true);
         expect(snapshot.toggles.translateSelection).toBe(true);
-        expect(snapshot.titleContext).toEqual({language: 'zh-CN', targetLanguage: '', shortcut: ''});
+        expect(snapshot.titleContext.language).toBe('zh-CN');
+        expect(snapshot.titleContext.targetLanguage).toBe('');
+        expect(snapshot.titleContext.shortcut).toMatch(/^(?:Alt\+T|⌥T)$/u);
         expect(snapshot.signature).toBe(readContextMenuSettings().signature);
     });
 
@@ -585,7 +672,7 @@ describe('后台右键菜单生命周期', () => {
         expect(api.tabs.sendMessage).toHaveBeenCalledWith(9, {type: 'contextMenuTranslate', action: 'fullPage'}, {frameId: 0});
         expect(api.contextMenus.update).toHaveBeenCalledWith(
             contextMenuItemId('page', 'translatePage'),
-            {title: expect.stringMatching(/^显示页面原文$/u), visible: true},
+            {title: expect.stringMatching(/^显示页面原文 · (?:Alt\+T|⌥T)$/u), visible: true},
         );
     });
 
@@ -731,13 +818,16 @@ describe('右键消息等待期限', () => {
 });
 
 
-it('右键操作反馈在六种非中文界面中完整本地化', async () => {
+it('右键操作反馈与动态状态文案在六种非中文界面中完整本地化', async () => {
     const {UI_LANGUAGE_BUNDLES, registerAllUiLanguageBundles} = await import('./helpers/uiLanguageBundles');
     const {translate} = await import('@/src/core/i18n');
     registerAllUiLanguageBundles();
     for (const [language, bundle] of Object.entries(UI_LANGUAGE_BUNDLES)) {
-        for (const reason of ['selectionUnavailable', 'imageUnavailable', 'areaUnavailable', 'disabled', 'unavailable', 'failed']) {
-            const key = `contextMenu.notice.${reason}`;
+        for (const key of [
+            'contextMenu.stopTranslating',
+            'contextMenu.translatePdf',
+            ...['selectionUnavailable', 'imageUnavailable', 'areaUnavailable', 'disabled', 'unavailable', 'failed'].map(r => `contextMenu.notice.${r}`),
+        ]) {
             expect(bundle.messages[key], `${language} ${key}`).toBeTruthy();
             expect(translate(key, language as never)).toBe(bundle.messages[key]);
         }

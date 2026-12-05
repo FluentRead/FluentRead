@@ -34,6 +34,21 @@
           :onUpdate:modelValue="entry.update"
         />
       </SettingsItem>
+      <SettingsItem
+        class="context-menu-entry"
+        data-context-menu-option="showShortcut"
+        :label="t('contextMenuSettings.showShortcut')"
+        :description="t('contextMenuSettings.showShortcutDescription')"
+        :disabled="!active || !config.contextMenuEnabled"
+      >
+        <el-switch
+          :model-value="config.contextMenuShowShortcut !== false"
+          class="settings-toggle"
+          :aria-label="t('contextMenuSettings.showShortcut')"
+          :disabled="!active || !config.contextMenuEnabled"
+          :onUpdate:modelValue="shortcutChange"
+        />
+      </SettingsItem>
     </template>
   </SettingsGroup>
 </template>
@@ -52,8 +67,9 @@ import type { Config } from '@/src/core/config/model';
 import { useUiI18n } from '@/src/ui/i18n';
 
 const props = withDefaults(defineProps<{config: Config; active?: boolean}>(), {active: true});
-const {active, capture} = useSettingsActionContext(() => props.active, () => [props.config, props.config.contextMenuEnabled, props.config.selectionTranslatorMode, props.config.disableSelectionTranslator, props.config.selectionAreaEnabled, props.config.disableImageTranslator, browserCapabilities.imageTranslation, browserCapabilities.areaTranslation]);
+const {active, capture} = useSettingsActionContext(() => props.active, () => [props.config, props.config.contextMenuEnabled, props.config.contextMenuShowShortcut, props.config.selectionTranslatorMode, props.config.disableSelectionTranslator, props.config.selectionAreaEnabled, props.config.disableImageTranslator, browserCapabilities.imageTranslation, browserCapabilities.areaTranslation]);
 const masterChange = computed(() => {const current = capture();return (value: unknown) => {if (current() && typeof value === 'boolean') props.config.contextMenuEnabled = value};});
+const shortcutChange = computed(() => {const current = capture();return (value: unknown) => {if (current() && props.config.contextMenuEnabled && typeof value === 'boolean') props.config.contextMenuShowShortcut = value};});
 const config = computed(() => props.config);
 const { t } = useUiI18n();
 

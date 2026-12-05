@@ -9,6 +9,7 @@ import {getSiteBaseDomain, isExtensionDisabledOnSite, normalizeDisabledExtension
 import {config, configReady, saveConfig} from '@/src/services/config/store';
 import {backgroundConfigMutations} from './configMutationQueue';
 import {createPdfReaderUrl, getPdfSourceUrl} from '@/src/features/document-translation/core/pdfSource';
+import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
 import type {FullPageStateResponse} from './tabTranslationQuery';
 import type {ContextMenuFailureReason} from '@/src/core/context-menu/feedback';
 import {canOpenNativePdfSidepanel, openNativePdfSelection} from './nativePdfSelection';
@@ -25,13 +26,15 @@ export interface ContextMenuClickInfo {
 export interface ContextMenuClickTab {
     readonly id?: number;
     readonly url?: string;
+    readonly pendingUrl?: string;
     readonly title?: string;
 }
 
-/** 点击结果：翻译类动作回传新的全文翻译状态，网站开关回传该网站之后的禁用状态。 */
+/** 点击结果：翻译类动作回传新的全文翻译与进度状态，网站开关回传该网站之后的禁用状态。 */
 export interface ContextMenuActionResult {
     readonly handled: boolean;
     readonly isTranslated?: boolean;
+    readonly toolbarStatus?: TranslationToolbarStatus;
     readonly isSiteDisabled?: boolean;
     readonly reason?: ContextMenuFailureReason;
 }
@@ -138,8 +141,12 @@ export async function runContextMenuAction(
         action: wasTranslated ? 'restore' : 'fullPage',
     }, {frameId: 0}) as FullPageStateResponse | undefined;
     if (response?.status !== 'success') return {handled: false};
+    const isTranslated = typeof response.isTranslated === 'boolean' ? response.isTranslated : !wasTranslated;
     return {
         handled: true,
-        isTranslated: typeof response.isTranslated === 'boolean' ? response.isTranslated : !wasTranslated,
+        isTranslated,
+        ...(response.toolbarStatus !== undefined
+            ? {toolbarStatus: normalizeTranslationToolbarStatus(response.toolbarStatus)}
+            : {}),
     };
 }

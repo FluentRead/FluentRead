@@ -40,7 +40,7 @@ import {localTranslationKoreanMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
-import {toolbarActionMessages} from './toolbarAction';
+import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
@@ -59,7 +59,7 @@ export const koKRMessages = {
     "toolbar.click.popup": "빠른 패널 열기",
     "toolbar.click.translate": "번역 / 원문 보기",
     "toolbar.openPopup": "빠른 패널 열기",
-    ...toolbarActionMessages['ko-KR'],
+    ...toolbarActionMessages['ko-KR'], ...contextMenuAdaptiveMessages['ko-KR'],
     ...inputWritingMessages['ko-KR'],
     ...translationLoadingStylesMessages['ko-KR'],
     ...documentLandingMessages['ko-KR'],
@@ -1008,13 +1008,13 @@ export const koKRMessages = {
     'contextMenuSettings.masterDescription': "끄면 페이지 우클릭에서 FluentRead 항목이 사라집니다. 단축키, 플로팅 볼, 이미지 호버 입구에는 영향을 주지 않습니다.",
     'contextMenuSettings.selectionDescription': "텍스트를 선택한 뒤 우클릭하면 나타나며, 페이지를 바꾸지 않고 번역 카드를 엽니다.",
     'contextMenuSettings.selectionUnavailable': "먼저 선택 번역을 켜세요",
-    'contextMenuSettings.pageDescription': "페이지의 일반 영역을 우클릭하면 나타나며 번역 후에는 원문 보기로 바뀝니다.",
+    'contextMenuSettings.pageDescription': "페이지 상태에 맞게 바뀝니다: 번역 중에는 ‘번역 중지’, 완료 후 ‘원문 보기’, PDF에서는 리더 실행.",
     'contextMenuSettings.imageDescription': "이미지를 우클릭하면 나타나 이미지 속 글자를 읽어 번역합니다. 이미 번역된 이미지는 다시 누르면 원래대로 돌아갑니다.",
     'contextMenuSettings.imageUnavailable': "먼저 이미지 번역을 켜세요",
-    'contextMenuSettings.areaDescription': "전체 페이지 번역 항목을 끄면 페이지 우클릭에서 영역 번역을 시작할 수 있습니다.",
+    'contextMenuSettings.areaDescription': "페이지에서 영역 번역을 시작합니다. 같은 상황에서 여러 항목을 켜면 하위 메뉴로 묶입니다.",
     'contextMenuSettings.areaUnavailable': "지원되는 브라우저에서 영역 번역을 먼저 켜세요",
     'contextMenuSettings.siteToggle': "이 사이트 사용 여부",
-    'contextMenuSettings.siteToggleDescription': "같은 상황의 번역 항목이 꺼져 있을 때 표시됩니다. 사이트가 중지되면 텍스트와 페이지 항목이 복구 동작으로 바뀝니다.",
+    'contextMenuSettings.siteToggleDescription': "텍스트·페이지 메뉴에 사이트 전환을 추가합니다. 다른 항목과 함께 켜면 하위 메뉴로 묶이며, 중지 중에는 복구 동작이 됩니다.",
     'contextMenuSettings.showLanguage': "제목에 번역 언어 표시",
     'contextMenuSettings.showLanguageDescription': "어떤 언어로 번역할지 메뉴에 표시합니다. 예: “페이지 전체 번역(간체 중국어)”.",
     'contextMenuSettings.showShortcut': "제목에 단축키 표시",

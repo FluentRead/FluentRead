@@ -41,7 +41,7 @@ import {localTranslationEnglishMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
-import {toolbarActionMessages} from './toolbarAction';
+import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
@@ -60,7 +60,7 @@ export const enUSMessages = {
     "toolbar.click.popup": "Open quick panel",
     "toolbar.click.translate": "Translate / Restore",
     "toolbar.openPopup": "Open quick panel",
-    ...toolbarActionMessages['en-US'],
+    ...toolbarActionMessages['en-US'], ...contextMenuAdaptiveMessages['en-US'],
     ...inputWritingMessages['en-US'],
     ...translationLoadingStylesMessages['en-US'],
     ...documentLandingMessages['en-US'],
@@ -1267,13 +1267,13 @@ export const enUSMessages = {
     'contextMenuSettings.masterDescription': "Turning this off removes FluentRead from the page context menu. Shortcuts, the floating ball and the image hover entry are unaffected.",
     'contextMenuSettings.selectionDescription': "Appears when you right-click selected text and opens the selection card without changing the page.",
     'contextMenuSettings.selectionUnavailable': "turn on selection translation first",
-    'contextMenuSettings.pageDescription': "Appears when right-clicking an ordinary part of the page; changes to “Show the original page” after translation.",
+    'contextMenuSettings.pageDescription': "Adapts to the page: “Stop translating” while translating, “Show the original page” after translation, and PDF reader on PDF pages.",
     'contextMenuSettings.imageDescription': "Appears when you right-click an image, reads the text inside it and translates it; clicking again restores an already translated image.",
     'contextMenuSettings.imageUnavailable': "turn on image translation first",
-    'contextMenuSettings.areaDescription': "Available on the page when the full-page translation entry is off. Drag to select a screen area.",
+    'contextMenuSettings.areaDescription': "Drag to select a screen area on the page. Multiple enabled actions in the same context group into a FluentRead submenu.",
     'contextMenuSettings.areaUnavailable': "turn on area translation first, in a browser that supports it",
     'contextMenuSettings.siteToggle': "This site on or off",
-    'contextMenuSettings.siteToggleDescription': "Shown when translation entries for that context are off. On disabled sites, text and page entries become a restore action.",
+    'contextMenuSettings.siteToggleDescription': "Adds a site toggle to text and page menus; groups into a submenu when combined with other items, and switches to restore on disabled sites.",
     'contextMenuSettings.showLanguage': "Name the target language",
     'contextMenuSettings.showLanguageDescription': "Names the language in the menu, for example “Translate the whole page (Simplified Chinese)”.",
     'contextMenuSettings.showShortcut': "Name the shortcut",

@@ -29,6 +29,7 @@ beforeEach(() => {
     const event = () => ({addListener: vi.fn()});
     api = {contextMenus: {create: vi.fn().mockResolvedValue(undefined), removeAll: vi.fn().mockResolvedValue(undefined), update: vi.fn().mockResolvedValue(undefined), onClicked: event()},
         runtime: {getManifest: () => ({manifest_version: 3}), getURL: (path: string) => `chrome-extension://fixture${path}`},
+        windows: {WINDOW_ID_NONE: -1, onFocusChanged: event()},
         tabs: {create: vi.fn().mockResolvedValue({id: 100}), query: vi.fn(async () => [{id: active}]), sendMessage: vi.fn().mockResolvedValue(neutral), onActivated: event(), onUpdated: event(), onRemoved: event()}};
     vi.stubGlobal('browser', api);
 });
@@ -220,9 +221,16 @@ describe('右键菜单原生写入的异步归属', () => {
         api.contextMenus.onClicked.addListener.mock.calls[0][0]({menuItemId: pageId}, {id: 9});await settle();change({uiLanguage: 'en-US'});await settle();reply.resolve(neutral);await settle();
         expect(state.action).not.toHaveBeenCalled();
     });
-    it('目标语言、快捷键和旧附加显示偏好改变不重建菜单', async () => {
-        await start();change({to: 'en', floatingBallHotkey: 'Alt+P', contextMenuShowTargetLanguage: false, contextMenuShowShortcut: false});await settle();
+    it('目标语言改变不重建菜单，快捷键或显示开关改变重建菜单', async () => {
+        await start();change({to: 'en', contextMenuShowTargetLanguage: false});await settle();
         expect(api.contextMenus.create).not.toHaveBeenCalled();expect(api.contextMenus.removeAll).not.toHaveBeenCalled();
+        change({floatingBallHotkey: 'Alt+P'});await settle();
+        expect(api.contextMenus.removeAll).toHaveBeenCalledTimes(1);
+        expect(api.contextMenus.create).toHaveBeenCalledTimes(3);
+        api.contextMenus.create.mockClear();api.contextMenus.removeAll.mockClear();
+        change({contextMenuShowShortcut: false});await settle();
+        expect(api.contextMenus.removeAll).toHaveBeenCalledTimes(1);
+        expect(api.contextMenus.create).toHaveBeenCalledTimes(3);
     });
     it('状态不变只查询一次页面真值且不重复原生写入，变化只写对应项', async () => {
         const runtime = await start();api.tabs.query.mockClear();await runtime.update(9);
@@ -291,9 +299,9 @@ describe('右键菜单原生写入的异步归属', () => {
         const source = {...state.config, disableImageTranslator: true};expect(readContextMenuSettings(source as any).toggles.translateImage).toBe(false);
         state.config.disableImageTranslator = true;source.disableImageTranslator = false;expect(readContextMenuSettings(source as any).toggles.translateImage).toBe(true);
     });
-    it('不读取菜单不展示的目标语言与快捷键字段', async () => {
+    it('不读取菜单不展示的目标语言字段', async () => {
         const {readContextMenuSettings} = await import('@/src/app/background/contextMenuPreferences');let reads = 0;
-        for(const key of ['to','floatingBallHotkey','customFloatingBallHotkey']) Object.defineProperty(state.config,key,{configurable:true,get:()=>{reads++;return 'Alt+T';}});
+        Object.defineProperty(state.config,'to',{configurable:true,get:()=>{reads++;return 'en';}});
         readContextMenuSettings();expect(reads).toBe(0);
     });
     it('配置就绪失败被接住，不订阅、不创建菜单', async () => {
@@ -421,5 +429,53 @@ describe('右键菜单原生写入的异步归属', () => {
         expect(state.action).toHaveBeenCalledTimes(phase==='query'?0:1);expect(vi.getTimerCount()).toBe(0);
         click({menuItemId:pageId},{id:9});await settle();expect(state.action).toHaveBeenCalledTimes(phase==='query'?1:2);
         pending.resolve(phase==='query'?{...neutral,isTranslated:true}:{handled:true,isTranslated:true});await settle();expect(api.contextMenus.update).not.toHaveBeenCalled();
+    });
+
+    it('页面完成加载、URL 变化、窗口焦点切换与站点停用名单变更都会同步活动页菜单', async () => {
+        await start();
+        api.tabs.query.mockResolvedValue([{id: 9, url: 'https://example.com/article'}]);
+        api.tabs.sendMessage.mockResolvedValue({...neutral, isTranslated: true, toolbarStatus: 'translating'});
+        api.tabs.onUpdated.addListener.mock.calls[0][0](9, {status: 'complete'});await settle();
+        expect(pageTitles()).toEqual(['停止翻译']);
+
+        api.tabs.sendMessage.mockResolvedValue({...neutral, isTranslated: true, toolbarStatus: 'translated'});
+        api.tabs.onUpdated.addListener.mock.calls[0][0](9, {url: 'https://example.com/article#sec'});await settle();
+        expect(pageTitles()).toEqual(['停止翻译', '显示页面原文']);
+
+        api.tabs.query.mockResolvedValue([{id: 9, url: 'https://arxiv.org/pdf/1706.03762'}]);
+        api.windows.onFocusChanged.addListener.mock.calls[0][0](-1);await settle();
+        expect(pageTitles()).toHaveLength(2);
+        api.windows.onFocusChanged.addListener.mock.calls[0][0](2);await settle();
+        expect(pageTitles().at(-1)).toBe('在阅读器中翻译 PDF');
+
+        api.contextMenus.removeAll.mockClear();
+        change({disabledExtensionDomains: ['arxiv.org']});await settle();
+        expect(api.contextMenus.removeAll).not.toHaveBeenCalled();
+        expect(pageTitles().at(-1)).toBe('恢复在此网站使用');
+
+        api.tabs.sendMessage.mockClear();
+        api.tabs.query.mockResolvedValue([{id: 9, url: 'chrome://extensions'}]);
+        api.tabs.onActivated.addListener.mock.calls[0][0]({tabId: 9});await settle();
+        expect(api.tabs.sendMessage).not.toHaveBeenCalled();
+        expect(api.contextMenus.update).toHaveBeenCalledWith(pageId, expect.objectContaining({visible: false}));
+    });
+
+    it('点击整页翻译回传 translating 状态后立即变为停止翻译，不受同态广播取消', async () => {
+        await start();
+        state.action.mockResolvedValueOnce({handled: true, isTranslated: true, toolbarStatus: 'translating'});
+        api.contextMenus.onClicked.addListener.mock.calls[0][0]({menuItemId: pageId}, {id: 9, url: 'https://example.com/'});
+        await settle();
+        expect(pageTitles()).toEqual(['停止翻译']);
+    });
+
+    it('同一场景启用多项时创建父分组和带 parentId 的子项', async () => {
+        await start();
+        change({contextMenuEntries: {translateArea: true, toggleSite: true}});await settle();
+        const created = api.contextMenus.create.mock.calls.map(([item]: any[]) => item);
+        const pageGroup = 'fluent-read:page:group';
+        expect(created.find((item: any) => item.id === pageGroup)).toMatchObject({title: '流畅阅读', contexts: ['page']});
+        expect(created.filter((item: any) => item.parentId === pageGroup).map((item: any) => item.id)).toEqual([
+            pageId, 'fluent-read:page:translateArea', 'fluent-read:page:toggleSite',
+        ]);
     });
 });

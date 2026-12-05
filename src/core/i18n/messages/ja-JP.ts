@@ -40,7 +40,7 @@ import {localTranslationJapaneseMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
-import {toolbarActionMessages} from './toolbarAction';
+import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
@@ -59,7 +59,7 @@ export const jaJPMessages = {
     "toolbar.click.popup": "クイックパネルを開く",
     "toolbar.click.translate": "翻訳 / 原文を表示",
     "toolbar.openPopup": "クイックパネルを開く",
-    ...toolbarActionMessages['ja-JP'],
+    ...toolbarActionMessages['ja-JP'], ...contextMenuAdaptiveMessages['ja-JP'],
     ...inputWritingMessages['ja-JP'],
     ...translationLoadingStylesMessages['ja-JP'],
     ...documentLandingMessages['ja-JP'],
@@ -1008,13 +1008,13 @@ export const jaJPMessages = {
     'contextMenuSettings.masterDescription': "オフにするとページの右クリックから FluentRead の項目が消えます。ショートカット、フローティングボール、画像のホバー入口には影響しません。",
     'contextMenuSettings.selectionDescription': "テキストを選択して右クリックすると表示され、ページを書き換えずに翻訳カードを開きます。",
     'contextMenuSettings.selectionUnavailable': "先に選択翻訳を有効にしてください",
-    'contextMenuSettings.pageDescription': "ページの通常の場所で右クリックすると表示され、翻訳後は「原文を表示」に変わります。",
+    'contextMenuSettings.pageDescription': "ページ状態に合わせて変化：翻訳中は「翻訳を停止」、完了後は「原文を表示」、PDF ではリーダー起動になります。",
     'contextMenuSettings.imageDescription': "画像を右クリックすると表示され、画像内の文字を読み取って翻訳します。翻訳済みの画像はもう一度押すと元に戻ります。",
     'contextMenuSettings.imageUnavailable': "先に画像翻訳を有効にしてください",
-    'contextMenuSettings.areaDescription': "全文翻訳の項目をオフにすると、ページの右クリックから範囲翻訳を開始できます。",
+    'contextMenuSettings.areaDescription': "ページ上で範囲翻訳を開始します。同じ場面で複数項目を有効にするとサブメニューにまとまります。",
     'contextMenuSettings.areaUnavailable': "対応ブラウザーで範囲翻訳を有効にしてください",
     'contextMenuSettings.siteToggle': "このサイトの有効・無効",
-    'contextMenuSettings.siteToggleDescription': "同じ場面の翻訳項目がオフのときに表示されます。サイト停止中はテキストとページの項目が再開操作になります。",
+    'contextMenuSettings.siteToggleDescription': "テキスト・ページメニューにサイト切替を追加。他項目と併用時はサブメニューに入り、停止中は再開操作になります。",
     'contextMenuSettings.showLanguage': "タイトルに翻訳先の言語を出す",
     'contextMenuSettings.showLanguageDescription': "どの言語に訳すかをメニューに示します。例：「ページ全体を翻訳（簡体字中国語）」。",
     'contextMenuSettings.showShortcut': "タイトルにショートカットを出す",

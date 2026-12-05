@@ -441,9 +441,9 @@ describe('界面 i18n 契约', () => {
     expect(translate('contextMenu.translatePage', 'en-US')).toBe('Translate the whole page');
     expect(renderContextMenuTitle(
         {menuItemId: 'preview', visible: true, action: 'translatePage',
-            title: {role: 'standalone', state: 'translate', withTargetLanguage: true, withShortcut: true}},
+            title: {role: 'standalone', state: 'translate', withTargetLanguage: false, withShortcut: true}},
         {language: 'en-US', targetLanguage: 'Simplified Chinese', shortcut: 'Alt+T'},
-    )).toBe('Translate the whole page');
+    )).toBe('Translate the whole page · Alt+T');
     expect(renderContextMenuTitle(
         {menuItemId: 'preview', visible: true, action: null,
             title: {role: 'standalone', state: 'enableSite', withTargetLanguage: false, withShortcut: false}},

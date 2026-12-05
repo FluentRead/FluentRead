@@ -876,9 +876,9 @@ const mimoEndpoint = computed(() => {
   return getMimoEndpoint(config.value.mimoBillingPlan, config.value.mimoRegion)
 })
 
-const isSafari = computed(() => browserCapabilities.browser === 'safari')
+const isSafari = computed(() => import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser === 'safari')
 const safariEndpointUrl = computed(() => {
-  if (!isSafari.value) return ''
+  if (import.meta.env.BROWSER === 'userscript' || !isSafari.value) return ''
   const currentService = service.value
   if (
     currentService === services.freeTranslation
@@ -914,6 +914,7 @@ let safariEndpointCheckController: AbortController | undefined
 let stopSafariEndpointSubscription: (() => void) | undefined
 
 function refreshSafariEndpointPermission(clearDenied = true): void {
+  if (import.meta.env.BROWSER === 'userscript') return
   const generation = ++safariEndpointCheckGeneration
   safariEndpointCheckController?.abort()
   safariEndpointCheckController = undefined
@@ -936,6 +937,7 @@ function refreshSafariEndpointPermission(clearDenied = true): void {
 }
 
 function grantSafariEndpointAccess(): Promise<void> | void {
+  if (import.meta.env.BROWSER === 'userscript') return
   const pattern = safariEndpointPattern.value
   if (!active.value || !isSafari.value || !pattern || safariEndpointGrantBusy.value) return
   const generation = ++safariEndpointCheckGeneration
@@ -965,18 +967,20 @@ function grantSafariEndpointAccess(): Promise<void> | void {
   })()
 }
 
-watch(() => [active.value, isSafari.value, safariEndpointPattern.value], () => {
-  refreshSafariEndpointPermission(true)
-}, {immediate: true, flush: 'sync'})
+if (import.meta.env.BROWSER !== 'userscript') {
+  watch(() => [active.value, isSafari.value, safariEndpointPattern.value], () => {
+    refreshSafariEndpointPermission(true)
+  }, {immediate: true, flush: 'sync'})
 
-watch(() => active.value && isSafari.value, enabled => {
-  stopSafariEndpointSubscription?.()
-  stopSafariEndpointSubscription = undefined
-  if (!enabled) return
-  stopSafariEndpointSubscription = subscribeSafariOriginAccessChanges(() => {
-    if (!safariEndpointGrantBusy.value) refreshSafariEndpointPermission(false)
-  })
-}, {immediate: true, flush: 'sync'})
+  watch(() => active.value && isSafari.value, enabled => {
+    stopSafariEndpointSubscription?.()
+    stopSafariEndpointSubscription = undefined
+    if (!enabled) return
+    stopSafariEndpointSubscription = subscribeSafariOriginAccessChanges(() => {
+      if (!safariEndpointGrantBusy.value) refreshSafariEndpointPermission(false)
+    })
+  }, {immediate: true, flush: 'sync'})
+}
 
 type ConnectionTestState = 'idle' | 'testing' | 'success' | 'error'
 type LocalizedConnectionTestMessage = {

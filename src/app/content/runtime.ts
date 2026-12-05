@@ -204,7 +204,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         applySiteDisabledState, pageAvailability,
         reconcileFeatures: () => { void activePageFeatureRegistry?.reconcileEnabled(); },
     }), {signal: pageEventController.signal});
-    if (capabilities.browser === 'safari') installSafariRouteWatcher(window, document, pageEventController.signal);
+    if (import.meta.env.BROWSER !== 'userscript' && capabilities.browser === 'safari') installSafariRouteWatcher(window, document, pageEventController.signal);
     const runtimeMessageListener: ContentRuntimeMessageHandler = createContentRuntimeMessageHandler(ctx, {
         ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont}), isSiteDisabled: () => currentPageSiteDisabled, updateSiteDisabled: applySiteDisabledState,
         isPageSuspended: pageLifecycle.isSuspended, ...(import.meta.env.BROWSER === 'userscript' ? {reconcileUserscriptPage: () => reconcileCurrentContentPage(

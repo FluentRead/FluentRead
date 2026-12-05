@@ -1279,4 +1279,39 @@ describe('Popup 快捷键提示与能力边界',()=>{
     input.dispatchEvent(new win.Event('focusin',{bubbles:true}))
     expect(blurSpy).toHaveBeenCalledTimes(1)
   })
+  it('Safari 隐藏顶部赞助按钮与赞赏弹窗，非 Safari 浏览器保持原样',async()=>{
+    fixture.capabilities.browser='safari'
+    await mount();await drain()
+    expect(document.querySelector('.donation-button')).toBeNull()
+    expect(document.querySelector('.donation-overlay')).toBeNull()
+    expect(document.querySelector('a[href*="ko-fi"]')).toBeNull()
+    expect(document.querySelector('img[src*="approve.jpg"]')).toBeNull()
+    expect(document.querySelector('.settings-button')).not.toBeNull()
+    await state.donationActions.open()
+    await drain()
+    expect(state.donationVisible).toBe(false)
+    expect(document.querySelector('.donation-overlay')).toBeNull()
+    // Even if donationVisible were flipped directly, the overlay must never mount on Safari.
+    state.donationVisible=true
+    await drain()
+    expect(document.querySelector('.donation-overlay')).toBeNull()
+
+    // Image/area capability-unavailable notices use browser-neutral copy without mentioning Chrome.
+    fixture.capabilities.imageTranslation=false
+    fixture.capabilities.areaTranslation=false
+    state.donationVisible=false
+    await openFeature('image')
+    const imageDrawerText=document.querySelector('.image-methods')?.textContent ?? ''
+    expect(imageDrawerText).toContain('ocr.packs.unavailable')
+    expect(imageDrawerText).toContain('area.settings.unavailable')
+    expect(imageDrawerText).not.toMatch(/Chrome/i)
+
+    // Non-Safari (Chrome / Firefox) retains the sponsor button as before.
+    fixture.capabilities.browser='chrome'
+    await drain()
+    expect(document.querySelector('.donation-button')).not.toBeNull()
+    fixture.capabilities.browser='firefox'
+    await drain()
+    expect(document.querySelector('.donation-button')).not.toBeNull()
+  })
 })

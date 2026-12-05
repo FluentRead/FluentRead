@@ -89,7 +89,7 @@ export function installToolbarActionRuntime(states: TabTranslationStateStore): v
     };
     if ((hasOpenWindowCommand || hasTogglePageCommand) && browser.commands?.onCommand) {
         let opening = false;
-        browser.commands.onCommand.addListener(async (command: string) => {
+        browser.commands.onCommand.addListener(async (command: string, tab?: ContextMenuClickTab) => {
             if (command === 'open-translation-window' && hasOpenWindowCommand) {
                 if (opening) return;
                 opening = true;
@@ -104,8 +104,15 @@ export function installToolbarActionRuntime(states: TabTranslationStateStore): v
             }
             if (command === 'toggle-page-translation' && hasTogglePageCommand) {
                 try {
-                    const tabs = await browser.tabs.query({active: true, lastFocusedWindow: true}) as ContextMenuClickTab[];
-                    const active = tabs.find(tab => isBrowserTabId(tab.id));
+                    let active = isBrowserTabId(tab?.id) ? tab : undefined;
+                    if (!active) {
+                        const focused = await browser.tabs.query({active: true, lastFocusedWindow: true}) as ContextMenuClickTab[];
+                        active = focused.find(item => isBrowserTabId(item.id));
+                    }
+                    if (!active) {
+                        const current = await browser.tabs.query({active: true, currentWindow: true}) as ContextMenuClickTab[];
+                        active = current.find(item => isBrowserTabId(item.id));
+                    }
                     if (active) enqueueTabTranslation(active, current => current());
                 } catch (error) {
                     console.error('[FluentRead] 快捷键翻译活动标签页查询失败', error);

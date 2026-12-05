@@ -4,7 +4,7 @@
  * 主要内容：覆盖 Safari/Firefox/Chrome 清单片段、ONNX 变体、非字符转义、Chrome ZIP 校验、体积预算精确值与所有 wxt.config.ts 重导出标识。
  * 模块边界：纯构建配置辅助模块单测，不启动完整 WXT/Vite 扩展打包流程。
  */
-import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import JSZip from 'jszip';
@@ -35,8 +35,11 @@ describe('wxt.config extracted helpers', () => {
         expect(wxtConfig.configureSafariBackgroundPage).toBe(manifestHelpers.configureSafariBackgroundPage);
         expect(wxtConfig.configureSafariManifest).toBe(manifestHelpers.configureSafariManifest);
         expect(wxtConfig.configureStableContentUiResources).toBe(manifestHelpers.configureStableContentUiResources);
+        expect(wxtConfig.assertNoSafariDisallowedOutputAssets).toBe(assetHelpers.assertNoSafariDisallowedOutputAssets);
         expect(wxtConfig.finalizeExtensionZip).toBe(assetHelpers.finalizeExtensionZip);
         expect(wxtConfig.isFastZipEnabled).toBe(assetHelpers.isFastZipEnabled);
+        expect(wxtConfig.pruneSafariDisallowedPublicAssets).toBe(assetHelpers.pruneSafariDisallowedPublicAssets);
+        expect(wxtConfig.safariAboutImagesStubBuildPlugin).toBe(assetHelpers.safariAboutImagesStubBuildPlugin);
         expect(wxtConfig.aiSdkGatewayStubBuildPlugin).toBe(viteHelpers.aiSdkGatewayStubBuildPlugin);
         expect(wxtConfig.remoteConfigStorageBuildPlugin).toBe(viteHelpers.remoteConfigStorageBuildPlugin);
         expect(wxtConfig.extendRemoteConfigBuildConfig).toBe(viteHelpers.extendRemoteConfigBuildConfig);
@@ -167,6 +170,60 @@ describe('wxt.config extracted helpers', () => {
         expect(assetHelpers.resolveExtensionBuildBudget('edge', false)).toBe(50_839_250);
         expect(assetHelpers.resolveExtensionBuildBudget('firefox', false)).toBe(59_899_250);
         expect(assetHelpers.resolveExtensionBuildBudget('safari', false)).toBe(59_905_250);
+    });
+
+    it('pruneSafariDisallowedPublicAssets 仅在 Safari 构建中剔除赞赏二维码 misc/approve.jpg，保留其他平台', () => {
+        const safariFiles = [
+            {relativeDest: 'icon/128.png'},
+            {relativeDest: 'misc/approve.jpg'},
+            {relativeDest: 'misc\\approve.jpg'},
+            {relativeDest: '/misc/approve.jpg'},
+            {relativeDest: 'misc/other.png'},
+        ];
+        assetHelpers.pruneSafariDisallowedPublicAssets('safari', safariFiles);
+        expect(safariFiles.map(file => file.relativeDest)).toEqual(['icon/128.png', 'misc/other.png']);
+
+        for (const browser of ['chrome', 'edge', 'firefox']) {
+            const otherFiles = [
+                {relativeDest: 'icon/128.png'},
+                {relativeDest: 'misc/approve.jpg'},
+            ];
+            assetHelpers.pruneSafariDisallowedPublicAssets(browser, otherFiles);
+            expect(otherFiles.map(file => file.relativeDest)).toEqual(['icon/128.png', 'misc/approve.jpg']);
+        }
+    });
+
+    it('safariAboutImagesStubBuildPlugin 与 assertNoSafariDisallowedOutputAssets 阻止赞赏与微信二维码进入 Safari 产物', () => {
+        const stubPlugin = assetHelpers.safariAboutImagesStubBuildPlugin();
+        expect(stubPlugin.name).toBe('fluentread-safari-about-images-stub');
+        const resolvedRel = stubPlugin.resolveId('./aboutImages', '/repo/src/app/options/OptionsApp.vue?vue&type=script');
+        expect(resolvedRel).toBe('\0fluentread-safari-about-images-stub');
+        expect(stubPlugin.resolveId('@/src/app/options/aboutImages')).toBe('\0fluentread-safari-about-images-stub');
+        expect(stubPlugin.resolveId('./aboutImages', '/repo/src/app/popup/PopupApp.vue')).toBeNull();
+        expect(stubPlugin.resolveId('./other', '/repo/src/app/options/OptionsApp.vue')).toBeNull();
+        const stubCode = stubPlugin.load(resolvedRel!);
+        expect(stubCode).toContain('export function getSupportImageUrl() { return ""; }');
+        expect(stubCode).toContain('export function getContactImageUrl() { return ""; }');
+        expect(stubPlugin.load('\0other')).toBeNull();
+
+        const cleanDir = createTempDir('fluentread-safari-clean-');
+        mkdirSync(join(cleanDir, 'assets'), {recursive: true});
+        writeFileSync(join(cleanDir, 'assets', 'icon.png'), 'ok');
+        expect(() => assetHelpers.assertNoSafariDisallowedOutputAssets('safari', cleanDir)).not.toThrow();
+
+        const leakedContactDir = createTempDir('fluentread-safari-contact-');
+        mkdirSync(join(leakedContactDir, 'assets'), {recursive: true});
+        writeFileSync(join(leakedContactDir, 'assets', 'wechat-contact-4zAM1Vue.jpg'), 'qr');
+        expect(() => assetHelpers.assertNoSafariDisallowedOutputAssets('safari', leakedContactDir))
+            .toThrow(/wechat-contact-4zAM1Vue\.jpg/u);
+        // 非 Safari 平台允许保留联系与赞赏二维码
+        expect(() => assetHelpers.assertNoSafariDisallowedOutputAssets('chrome', leakedContactDir)).not.toThrow();
+
+        const leakedApproveDir = createTempDir('fluentread-safari-approve-');
+        mkdirSync(join(leakedApproveDir, 'misc'), {recursive: true});
+        writeFileSync(join(leakedApproveDir, 'misc', 'approve.jpg'), 'qr');
+        expect(() => assetHelpers.assertNoSafariDisallowedOutputAssets('safari', leakedApproveDir))
+            .toThrow(/misc\/approve\.jpg/u);
     });
 
     it('finalizeExtensionZip 验证 Chrome ZIP 固定身份并清理旧 store 包', async () => {

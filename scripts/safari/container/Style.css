@@ -98,22 +98,24 @@ body {
     border: 0;
 }
 
+/* Stable top-anchored column: prevents vertical jump when inline feedback appears */
 .shell {
     max-width: 440px;
     min-height: 100%;
     margin: 0 auto;
-    padding: 34px 28px 22px;
+    padding: 36px 26px 18px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 16px;
+    justify-content: flex-start;
+    gap: 12px;
 }
 
 html[data-platform="ios"] .shell {
     max-width: 460px;
+    justify-content: center;
     padding: max(28px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
-    gap: 18px;
+    gap: 16px;
 }
 
 /* Centered Hero */
@@ -123,12 +125,13 @@ html[data-platform="ios"] .shell {
     align-items: center;
     text-align: center;
     width: 100%;
+    flex: none;
 }
 
 .brand-icon {
-    width: 56px;
-    height: 56px;
-    border-radius: 14px;
+    width: 52px;
+    height: 52px;
+    border-radius: 13px;
     border: 1px solid var(--fr-color-line);
     display: block;
 }
@@ -138,12 +141,12 @@ html[data-platform="ios"] .shell {
     align-items: center;
     justify-content: center;
     gap: 7px;
-    margin-top: 10px;
+    margin-top: 8px;
 }
 
 h1 {
     margin: 0;
-    font-size: 20px;
+    font-size: 19px;
     line-height: 1.25;
     font-weight: 700;
     letter-spacing: -0.015em;
@@ -153,7 +156,7 @@ h1 {
 .version {
     display: inline-flex;
     align-items: center;
-    height: 20px;
+    height: 19px;
     padding: 0 7px;
     border-radius: var(--fr-radius-full);
     border: 1px solid var(--fr-color-line);
@@ -173,8 +176,8 @@ h1 {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    margin-top: 9px;
-    height: 26px;
+    margin-top: 7px;
+    height: 24px;
     padding: 0 11px;
     border-radius: var(--fr-radius-full);
     border: 1px solid var(--fr-color-line);
@@ -243,6 +246,7 @@ h1 {
 .ready-view {
     width: 100%;
     text-align: center;
+    padding: 14px 4px 10px;
 }
 
 .ready-view[hidden] {
@@ -263,7 +267,7 @@ h1 {
     background: var(--fr-color-surface);
     border: 1px solid var(--fr-color-line);
     border-radius: var(--fr-radius-lg);
-    padding: 6px 16px;
+    padding: 5px 15px;
     box-shadow: var(--fr-shadow-xs);
 }
 
@@ -281,7 +285,7 @@ h1 {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 9px 0;
+    padding: 8px 0;
     border-top: 1px solid var(--fr-color-line);
 }
 
@@ -318,7 +322,7 @@ h1 {
     border: 1px solid var(--fr-warning-line);
     background: var(--fr-warning-bg);
     color: var(--fr-warning-text);
-    padding: 12px 14px;
+    padding: 10px 14px;
 }
 
 .dev-card[hidden] {
@@ -332,7 +336,7 @@ h1 {
     font-size: 12.5px;
     font-weight: 600;
     line-height: 1.3;
-    margin-bottom: 7px;
+    margin-bottom: 5px;
 }
 
 .dev-icon {
@@ -345,19 +349,19 @@ h1 {
     margin: 0;
     padding-left: 18px;
     font-size: 12px;
-    line-height: 1.48;
+    line-height: 1.45;
 }
 
 .dev-steps li + li {
-    margin-top: 3px;
+    margin-top: 2px;
 }
 
 .dev-path {
-    margin: 7px 0 0;
-    padding-top: 6px;
+    margin: 6px 0 0;
+    padding-top: 5px;
     border-top: 1px dashed var(--fr-warning-line);
     font-size: 11px;
-    line-height: 1.4;
+    line-height: 1.35;
     opacity: 0.92;
 }
 
@@ -371,7 +375,8 @@ h1 {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    margin-top: 2px;
 }
 
 .btn {
@@ -407,7 +412,7 @@ h1 {
 .btn-primary {
     order: -1;
     width: 100%;
-    min-height: 42px;
+    min-height: 40px;
     padding: 0 18px;
     background: var(--fr-color-brand-action-gradient);
     border-color: var(--fr-color-brand-action);
@@ -422,7 +427,7 @@ h1 {
 
 .btn-link {
     width: auto;
-    min-height: 26px;
+    min-height: 24px;
     padding: 2px 10px;
     background: transparent;
     border-color: transparent;
@@ -440,9 +445,8 @@ html[data-platform="ios"] .btn-primary {
     font-size: 15px;
 }
 
-/* Conditional Footnote & Error Fallback */
-.footnote,
-.status-note {
+/* Footnote (iOS only) + Fixed-Height Zero-Shift Feedback Slot */
+.footnote {
     margin: 0;
     text-align: center;
     font-size: 12px;
@@ -456,45 +460,85 @@ html[data-platform="ios"] .btn-primary {
     display: none;
 }
 
-.status-note[data-visible="true"] {
-    position: static;
-    width: auto;
-    height: auto;
+.status-note {
+    width: 100%;
+    height: 34px;
     margin: 0;
-    overflow: visible;
-    clip: auto;
-    white-space: normal;
-    color: var(--fr-color-brand-strong);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--fr-color-muted);
+    opacity: 0;
+    pointer-events: none;
+    overflow: hidden;
+    user-select: text;
+    -webkit-user-select: text;
+    transition: opacity var(--fr-duration-fast) var(--fr-ease-out);
 }
 
-.status-note:empty {
-    display: none;
+.status-note[data-visible="true"] {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.status-note[data-tone="info"] {
+    color: var(--fr-warning-text);
+}
+
+.status-note[data-tone="error"] {
+    color: var(--fr-color-brand-strong);
 }
 
 @media (max-height: 400px) {
     .shell {
-        padding: 26px 22px 14px;
-        gap: 12px;
+        padding: 24px 20px 14px;
+        gap: 8px;
     }
 
     .brand-icon {
-        width: 48px;
-        height: 48px;
-        border-radius: 12px;
+        width: 44px;
+        height: 44px;
+        border-radius: 11px;
+    }
+
+    .title-row {
+        margin-top: 6px;
+    }
+
+    h1 {
+        font-size: 17px;
+    }
+
+    .status-pill {
+        margin-top: 5px;
+        height: 22px;
+        font-size: 11.5px;
     }
 
     .step-item {
-        padding: 7px 0;
+        padding: 6px 0;
+    }
+
+    .dev-card {
+        padding: 8px 12px;
     }
 
     .btn-primary {
-        min-height: 38px;
+        min-height: 36px;
+    }
+
+    .status-note {
+        height: 30px;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .status-pill,
-    .btn {
+    .btn,
+    .status-note {
         transition: none;
     }
 

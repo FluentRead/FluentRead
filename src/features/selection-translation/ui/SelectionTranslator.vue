@@ -314,7 +314,7 @@ import {hypothesisSelectionAnchor} from '@/src/features/hypothesis/public';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import browser from 'webextension-polyfill';
 import {addRuntimeMessageListener} from '@/src/platform/browser/runtimeMessages';
-import {getSafeVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
+import {getSafeVisualViewportRect, getVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 import {openShareCard, isShareCardMounted} from '@/src/features/share-card/public';
 import {createClickSelectionController} from '@/src/features/selection-translation/content/clickSelection';
 import {findClickSelectionHotkeyConflict, isClickSelectionAvailable, matchesClickSelectionShortcut} from '@/src/core/config/clickSelection';
@@ -329,7 +329,7 @@ import DictionaryCardTools from './DictionaryCardTools.vue';
 import {EMPTY_DICTIONARY_FIELDS} from '@/src/core/config/dictionaryWorkspace';
 import {normalizeDictionaryWord} from '../dictionary/model';
 import { isSingleEnglishWord, normalizeEnglishWord } from '@/src/features/selection-translation/services/wordNormalization';
-import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
+import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, filterSelectionClientRects, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
 import {
   createSelectionTtsClientRequestId,
 } from '@/src/features/selection-translation/protocol';
@@ -445,7 +445,33 @@ const indicatorStyle = ref<Record<string, string>>({});
 const tooltipStyle = ref<Record<string, string>>({});
 const popupPlacement = ref<'top' | 'bottom'>('bottom');
 const pageZoom = ref(1);
-const viewportSize = ref(getSafeVisualViewportRect());
+const viewportKey = (rect: {left: number; top: number; right: number; bottom: number}) => `${rect.left},${rect.top},${rect.right},${rect.bottom}`;
+let safeViewportInsets = {left: 0, top: 0, right: 0, bottom: 0};
+let lastRawViewportKey = '';
+function readSafeViewportAndCacheInsets() {
+  const raw = getVisualViewportRect();
+  lastRawViewportKey = viewportKey(raw);
+  const safe = getSafeVisualViewportRect();
+  safeViewportInsets = {
+    left: Math.max(0, safe.left - raw.left),
+    top: Math.max(0, safe.top - raw.top),
+    right: Math.max(0, raw.right - safe.right),
+    bottom: Math.max(0, raw.bottom - safe.bottom),
+  };
+  return safe;
+}
+function refreshViewportSize(): void {
+  const raw = getVisualViewportRect();
+  const key = viewportKey(raw);
+  if (key === lastRawViewportKey) return;
+  lastRawViewportKey = key;
+  const left = raw.left + safeViewportInsets.left;
+  const top = raw.top + safeViewportInsets.top;
+  const right = Math.max(left + 1, raw.right - safeViewportInsets.right);
+  const bottom = Math.max(top + 1, raw.bottom - safeViewportInsets.bottom);
+  viewportSize.value = {left, top, right, bottom, width: right - left, height: bottom - top};
+}
+const viewportSize = ref(readSafeViewportAndCacheInsets());
 const touchInteraction = ref(false);
 const px = (value: number) => value + 'px';
 const noticeViewportStyle = computed(() => {
@@ -862,7 +888,7 @@ function readSelectionSnapshot(explicitRange?: Range, event?: Event): SelectionS
     const text = parts.map(part => part.text).join('');
     if (!text || text.length > 4096) return null;
 
-    const rects = Array.from(range.getClientRects()).map(toSelectionRect).filter(rect => rect.width > 0 || rect.height > 0);
+    const rects = filterSelectionClientRects(Array.from(range.getClientRects()).map(toSelectionRect));
     const visualRects = rects.length > 0 ? rects : [toSelectionRect(range.getBoundingClientRect())];
     const isForward = resolved ? resolved.isForward : true;
     const anchor = chooseSelectionRect(visualRects, isForward);
@@ -1271,11 +1297,12 @@ function flushPopupGesture(gesture: NonNullable<typeof popupGesture>): void {
 function updatePosition(refreshSelection = true, refreshAnchor = false): void {
   const current = snapshot.value;
   if (!current) return;
+  refreshViewportSize();
   const revision = positionRevision;
   // 内容尺寸变化复用选区缓存；视口和缩放变化只合帧重测自动卡，手动卡始终保留用户几何。
   if (showTooltip.value && manualPopupPosition && (popupPositionManuallyAdjusted || manualPopupSize || refreshSelection && !refreshAnchor || !current.anchor)) { applyManualPopupGeometry(); return; }
   const rects = refreshSelection
-    ? Array.from(current.range.getClientRects()).map(toSelectionRect).filter(rect => rect.width > 0 || rect.height > 0)
+    ? filterSelectionClientRects(Array.from(current.range.getClientRects()).map(toSelectionRect))
     : [];
   const anchor = refreshSelection
     ? chooseSelectionRect(rects.length > 0 ? rects : [current.anchor], current.isForward)
@@ -1402,7 +1429,7 @@ function applyPageZoom(value: unknown): void {
   }
   if (anchoredPopupMaxHeight.value !== null) anchoredPopupMaxHeight.value *= ratio;
   pageZoom.value = nextZoom;
-  viewportSize.value = getSafeVisualViewportRect();
+  viewportSize.value = readSafeViewportAndCacheInsets();
   schedulePositionUpdate(true, true);
 }
 
@@ -1429,7 +1456,7 @@ function handleViewportResize(): void {
   readingPanelRef.value?.closeTools();
   // 视口宽度会改变自动卡片的真实宽度，不能继续用按下时的旧矩形夹边。
   stopPopupGesture();
-  viewportSize.value = getSafeVisualViewportRect();
+  viewportSize.value = readSafeViewportAndCacheInsets();
   if (import.meta.env.BROWSER === 'safari' && readingKeyboardFocus) {
     const focus = readingKeyboardFocus, previous = focus.revealViewport;
     focus.revealViewport = viewportSize.value;
@@ -2978,6 +3005,9 @@ function matchesSelectionModifierOnPointer(event: PointerEvent): boolean {
   };
   return matchesModifierOnlyHotkey(modifierState, shortcut);
 }
+function isSelectionShortcutActive(event: PointerEvent): boolean {
+  return matchesSelectionModifierOnPointer(event) || selectionShortcutHeld;
+}
 function handlePointerDown(event: PointerEvent): void {
   if (!event.isTrusted) return;
   clickSelectionNotice.value = '';
@@ -3049,7 +3079,7 @@ function handlePointerUp(event: PointerEvent): void {
   if (!completedSelectionGesture || event.button !== 0) return;
   rememberEventShadowRoots(event);
   if (event.pointerType === 'touch') scheduleTouchSelectionRead();
-  else scheduleSelectionRead(matchesSelectionModifierOnPointer(event) || selectionShortcutHeld);
+  else scheduleSelectionRead(isSelectionShortcutActive(event));
 }
 function handlePointerCancel(event: PointerEvent): void {
   if (!event.isTrusted) return;
@@ -3075,6 +3105,12 @@ function cancelEntryDismiss(): void {
 }
 function handlePointerMove(event: PointerEvent): void {
   if (clickSelection.active) return;
+  if (event.isTrusted && event.pointerType === 'mouse' && isSelecting && event.buttons === 0) {
+    // 鼠标拖选在窗口外/滚动条/iframe 上松开时会错过 document pointerup，回到页面后恢复选区读取。
+    isSelecting = false;
+    scheduleSelectionRead(isSelectionShortcutActive(event));
+    return;
+  }
   if (event.isTrusted && event.pointerType === 'touch'
     && (import.meta.env.BROWSER !== 'safari' || !moveReadingCardPan(event))) clearReadingKeyboardFocus();
   trackIndicatorTouch(event);
@@ -3368,11 +3404,19 @@ function handleUiWheel(event: WheelEvent): void {
   }
   if (event.cancelable) event.preventDefault();
 }
+function isUnrelatedScrollContainer(target: EventTarget | null): boolean {
+  const anchorNode = snapshot.value?.range.commonAncestorContainer;
+  if (!anchorNode || !(target instanceof Element)) return false;
+  if (target.contains(anchorNode)) return false;
+  const root = anchorNode.getRootNode();
+  return !('host' in root && target.contains((root as ShadowRoot).host));
+}
 function handleScroll(event: Event): void {
   if (isInsideUi(event.target)) {
     suppressSelectionRead();
     return;
   }
+  if (!showTooltip.value && isUnrelatedScrollContainer(event.target)) return;
   if (import.meta.env.BROWSER !== 'userscript') clearContextMenuSelection();
   // 页面或其滚动容器移动后，未打开的入口不再跟随旧选区。
   // 选区读取可能还在下一帧或 selectionchange 队列中；连同显示计时器一起清理，
@@ -3461,6 +3505,8 @@ function handleWindowBlur(): void {
   cancelIndicatorTouch();
   stopPopupGesture();
   cancelReadingHover();
+  isSelecting = false;
+  uiPointerInteraction = false;
   selectionShortcutHeld = false;
   pendingSelectionShortcutUntil = 0;
   if (!showTooltip.value && !isTouchSelectionActive()

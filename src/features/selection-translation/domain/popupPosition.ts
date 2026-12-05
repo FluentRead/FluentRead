@@ -2,7 +2,7 @@
  * @file src/features/selection-translation/domain/popupPosition.ts
  *
  * 文件职责：计算划词翻译卡片的锚点矩形与视口内避让定位，支持多行选区完整避让、方向锁定滞回与上侧粘性顶边约束。
- * 主要内容：导出 SelectionRect、PopupSize、ViewportSize、PopupPosition、chooseSelectionRect、getSelectionPopupAnchor 与 calculateSelectionPopupPosition。
+ * 主要内容：导出 SelectionRect、PopupSize、ViewportSize、PopupPosition、filterSelectionClientRects、chooseSelectionRect、getSelectionPopupAnchor 与 calculateSelectionPopupPosition。
  * 模块边界：完全独立的纯几何定位算法，不依赖 DOM 或 Vue 组件实例。
  */
 
@@ -52,6 +52,16 @@ const FLIP_HYSTERESIS = 48;
 
 function clamp(value: number, min: number, max: number): number {
     return Math.min(Math.max(value, min), max);
+}
+
+/**
+ * 过滤 WebKit 等浏览器在换行、段尾或跨块选区中产生的零宽/零高退化客户端矩形。
+ * 优先保留具备正面积（width > 0 && height > 0）的可见矩形，仅在全部退化时回退到单边非零矩形。
+ */
+export function filterSelectionClientRects(rects: readonly SelectionRect[]): SelectionRect[] {
+    const positiveArea = rects.filter(rect => rect.width > 0 && rect.height > 0);
+    if (positiveArea.length > 0) return positiveArea;
+    return rects.filter(rect => rect.width > 0 || rect.height > 0);
 }
 
 /**

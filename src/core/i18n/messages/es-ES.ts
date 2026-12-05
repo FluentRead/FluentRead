@@ -1169,7 +1169,7 @@ export const esESMessages = {
     'video.modelSmallName': 'Small · Calidad',
     'video.modelSmallHint': 'Más fiable entre idiomas, utiliza más memoria',
     'video.modelChoiceHint': 'Se recomienda Small para varios idiomas; elige Tiny o Base en equipos menos potentes',
-    'video.modelDeviceHint': 'Compatible con Chrome, Edge y Firefox de escritorio. La primera descarga requiere internet; Small ocupa unos 590 MB. La velocidad depende de la GPU, la CPU y la memoria.',
+    'video.modelDeviceHint': 'Compatible con navegadores de escritorio modernos. La primera descarga requiere internet; Small ocupa unos 590 MB. La velocidad depende de la GPU, la CPU y la memoria.',
     'video.modelSize': 'Unos {size} MB',
     'video.modelRecommended': 'Recomendado',
     'video.modelDownloaded': 'Descargado',

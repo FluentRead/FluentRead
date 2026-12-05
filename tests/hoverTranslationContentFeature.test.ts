@@ -596,17 +596,14 @@ describe('hover translation content feature', () => {
         expect(deps.handleTranslation).toHaveBeenCalledOnce();
     });
 
-    it.each(['blur', 'hidden', 'pagehide', 'mouseleave', 'mouseout', 'popstate', 'hashchange', 'route-change', 'pointercancel', 'touchcancel'])(
+    it.each(['pagehide', 'mouseleave', 'mouseout', 'popstate', 'hashchange', 'route-change', 'pointercancel', 'touchcancel'])(
         '%s 取消帧和待执行翻译、废弃坐标，下一轮须取得新的可信指针', reason => {
             const {deps, documentTarget, windowTarget} = mountHarness();
             windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
             documentTarget.emit('mousemove', trustedEvent({clientX: 10, clientY: 20}));
             documentTarget.emit('mousemove', trustedEvent({clientX: 30, clientY: 40}));
             const obsoleteFrame = [...windowTarget.animationFrames.values()][0];
-            if (reason === 'hidden') {
-                documentTarget.hidden = true;
-                documentTarget.emit('visibilitychange');
-            } else if (reason === 'popstate' || reason === 'hashchange' || reason === 'route-change') {
+            if (reason === 'popstate' || reason === 'hashchange' || reason === 'route-change') {
                 windowTarget.location.href = 'https://fixture.test/other';
                 if (reason === 'route-change') documentTarget.emit('fluentread-route-change');
                 else windowTarget.emit(reason);
@@ -622,13 +619,91 @@ describe('hover translation content feature', () => {
             obsoleteFrame(0);
             windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
             expect(deps.handleTranslation).toHaveBeenCalledOnce();
-            documentTarget.hidden = false;
             documentTarget.emit('mousemove', trustedEvent({clientX: 50, clientY: 60}));
             windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
             windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
             expect(deps.handleTranslation).toHaveBeenLastCalledWith(50, 60, {inputSource: 'mouse-shortcut'});
         },
     );
+
+    it.each(['blur', 'hidden'] as const)(
+        '%s 取消活动帧与手势但保留静止指针坐标，切回标签或关闭弹窗后可直接单次触发', reason => {
+            const {deps, documentTarget, windowTarget} = mountHarness();
+            windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+            documentTarget.emit('mousemove', trustedEvent({clientX: 10, clientY: 20}));
+            documentTarget.emit('mousemove', trustedEvent({clientX: 30, clientY: 40}));
+            const obsoleteFrame = [...windowTarget.animationFrames.values()][0];
+            if (reason === 'hidden') {
+                documentTarget.hidden = true;
+                documentTarget.emit('visibilitychange');
+            } else {
+                windowTarget.emit('blur');
+            }
+            expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
+            expect(windowTarget.animationFrames.size).toBe(0);
+            windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
+            obsoleteFrame(0);
+            documentTarget.hidden = false;
+            windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+            windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
+            expect(deps.handleTranslation).toHaveBeenCalledTimes(2);
+            expect(deps.handleTranslation).toHaveBeenLastCalledWith(30, 40, {inputSource: 'mouse-shortcut'});
+        },
+    );
+
+    it('Safari macOS 恢复场景：过期修饰键自愈、Control+Click 与 contextmenu 复位、pointerenter 恢复坐标、焦点在输入或组件时纯 Control/Alt 仍可悬浮且共享修饰键允许传播', () => {
+        const {document} = parseHTML('<html><body><input id="search"><custom-feed id="feed"></custom-feed></body></html>');
+        const allowMod = vi.fn(() => true);
+        const {deps, documentTarget, windowTarget, controller} = mountHarness({
+            getConfiguredSelectionHotkey: () => 'none',
+            shouldAllowModifierPropagation: allowMod,
+        }, false);
+
+        // pointerenter 仅采纳可信鼠标指针
+        documentTarget.emit('pointerenter', trustedEvent({isTrusted: false, pointerType: 'mouse', clientX: 1, clientY: 2}));
+        documentTarget.emit('pointerenter', trustedEvent({pointerType: 'touch', clientX: 3, clientY: 4}));
+        documentTarget.emit('pointerenter', trustedEvent({pointerType: 'mouse', clientX: 77, clientY: 88}));
+
+        // 焦点位于输入框且 Safari CJK IME 设置 keyCode=229 时，纯 Control 悬浮仍可用；真实 isComposing 仍让行
+        documentTarget.activeElement = document.getElementById('search');
+        windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true, isComposing: true}));
+        windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft', isComposing: true}));
+        expect(deps.handleTranslation).not.toHaveBeenCalled();
+
+        // 遗留 Alt 修饰键在后续 keydown 时被自愈清理，同时 shouldAllowModifierPropagation 放行传播给 hotkeyRuntime
+        windowTarget.emit('keydown', trustedEvent({key: 'Alt', code: 'AltLeft', altKey: true}));
+        const ctrlDown = trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true, keyCode: 229});
+        windowTarget.emit('keydown', ctrlDown);
+        expect(ctrlDown.stopPropagation).not.toHaveBeenCalled();
+        const ctrlUp = trustedEvent({key: 'Control', code: 'ControlLeft', keyCode: 229});
+        windowTarget.emit('keyup', ctrlUp);
+        expect(ctrlUp.stopPropagation).not.toHaveBeenCalled();
+        expect(deps.handleTranslation).toHaveBeenCalledExactlyOnceWith(77, 88, {inputSource: 'mouse-shortcut'});
+
+        // macOS Control+Click（即使划词已关闭）和 contextmenu 复位悬浮状态，不误触也不卡死；普通未按 Ctrl 的点击不误取消
+        windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        documentTarget.emit('pointerdown', trustedEvent({pointerType: 'mouse', ctrlKey: false, button: 0, clientX: 77, clientY: 88}));
+        expect(deps.cancelPendingHoverTranslation).not.toHaveBeenCalled();
+        documentTarget.emit('pointerdown', trustedEvent({pointerType: 'mouse', ctrlKey: true, button: 0, clientX: 77, clientY: 88}));
+        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledOnce();
+        documentTarget.emit('contextmenu', trustedEvent({isTrusted: false}));
+        documentTarget.emit('contextmenu', trustedEvent());
+        expect(deps.cancelPendingHoverTranslation).toHaveBeenCalledTimes(2);
+        windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
+        expect(deps.handleTranslation).toHaveBeenCalledOnce();
+
+        // 焦点位于自定义组件时，普通非修饰键仍被输入框守卫拦下，而纯 Control / Alt 恢复正常工作
+        documentTarget.activeElement = document.getElementById('feed');
+        windowTarget.emit('keydown', trustedEvent({key: 'a', code: 'KeyA'}));
+        windowTarget.emit('keydown', trustedEvent({key: 'Control', code: 'ControlLeft', ctrlKey: true}));
+        windowTarget.emit('keyup', trustedEvent({key: 'Control', code: 'ControlLeft'}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(2);
+        deps.config.hotkey = 'Alt';
+        windowTarget.emit('keydown', trustedEvent({key: 'Alt', code: 'AltLeft', altKey: true}));
+        windowTarget.emit('keyup', trustedEvent({key: 'Alt', code: 'AltLeft'}));
+        expect(deps.handleTranslation).toHaveBeenCalledTimes(3);
+        controller.abort();
+    });
 
     it('页面仍可见、路由地址未变及不可信离开事件不作废有效手势', () => {
         const {deps, documentTarget, windowTarget} = mountHarness();

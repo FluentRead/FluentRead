@@ -85,7 +85,7 @@
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M12.5 3.5v13M5.5 8h4M5.5 11h4"/></svg>
           </button>
         </ElTooltip>
-        <ElTooltip :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+        <ElTooltip v-if="sponsorEnabled" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
           :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible" placement="bottom" effect="light" popper-class="translation-tool-tooltip">
           <template #content><span class="translation-tool-tooltip-copy">{{ t('popup.donationTitle') }}</span></template>
           <button ref="donationTrigger" class="donation-button" type="button" :aria-label="t('popup.donationTitle')" :onClick="donationActions.open">
@@ -102,7 +102,7 @@
 
     <Transition name="donation-fade">
       <div
-        v-if="donationVisible"
+        v-if="sponsorEnabled && donationVisible"
         class="donation-overlay"
         role="dialog"
         aria-modal="true"
@@ -486,7 +486,7 @@
       <div v-else-if="activeDrawer === 'image'" class="drawer-content image-methods">
         <div v-if="!browserCapabilities.imageTranslation" class="capability-unavailable" role="status">
           <strong>当前浏览器暂不支持图片翻译与 OCR</strong>
-          <small>原有开关偏好已保留；请在 Chrome 中使用此功能。</small>
+          <small>{{ t('ocr.packs.unavailable') }}</small>
         </div>
         <button v-if="browserCapabilities.imageTranslation" class="image-method" :class="{enabled: !config.disableImageTranslator}" type="button" role="switch" :aria-checked="!config.disableImageTranslator" aria-label="启用或关闭图片翻译" :onClick="drawerActions.image">
           <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg>
@@ -495,7 +495,7 @@
         </button>
         <div v-if="!browserCapabilities.areaTranslation" class="capability-unavailable" role="status">
           <strong>当前浏览器暂不支持圈选翻译</strong>
-          <small>原有开关偏好已保留；回到 Chrome 后仍会按原设置生效。</small>
+          <small>{{ t('area.settings.unavailable') }}</small>
         </div>
         <button v-else class="image-method" :class="{enabled: config.selectionAreaEnabled}" type="button" role="switch" :aria-checked="config.selectionAreaEnabled" aria-label="启用或关闭圈选翻译" :onClick="drawerActions.area">
           <svg class="image-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
@@ -978,6 +978,7 @@ const pageConfigurationIdentity = computed(() => JSON.stringify([config.value.on
 const pageContext = useSettingsActionContext(() => popupContext.active.value, () => [pageConfigurationIdentity.value]);
 const safariFreePool = computed(() => browserCapabilities.browser === 'safari' && config.value.service === services.freeTranslation);
 const isSafari = computed(() => browserCapabilities.browser === 'safari');
+const sponsorEnabled = computed(() => !isSafari.value);
 const safariSiteOriginPattern = computed(() => toOriginMatchPattern(pageState.url));
 const safariSiteOriginHost = computed(() => getOriginDisplayHost(pageState.url));
 const safariSiteAccessPromptVisible = computed(() => isSafari.value && isSafariSiteAccessDiagnostic(pageState.url, pageDiagnostic.value));
@@ -1307,13 +1308,11 @@ async function hydrate() {
   applyInterfaceFont(config.value.interfaceFont);
   applyPopupHeightMode(popupUsesContentHeight.value);
   hydrated.value = true;
-  if (!showLanguageOnboarding.value) {
-    if (isSafari.value) {
-      await nextTick();
-      blurInitialSafariSelectFocus();
-    }
-    await hydrateCurrentSite();
+  if (isSafari.value && !showLanguageOnboarding.value) {
+    await nextTick();
+    blurInitialSafariSelectFocus();
   }
+  if (!showLanguageOnboarding.value) await hydrateCurrentSite();
 }
 void hydrate();
 
@@ -1362,7 +1361,7 @@ watch(popupUsesContentHeight, applyPopupHeightMode, {immediate: true});
 darkMode.onchange = () => { if (config.value.theme === 'auto') applyTheme('auto'); };
 
 async function openDonation() {
-  if (!popupContext.active.value || donationVisible.value) return;
+  if (!sponsorEnabled.value || !popupContext.active.value || donationVisible.value) return;
   const current = popupContext.capture(), before = document.activeElement;
   donationQrEnlarged.value = false;
   donationVisible.value = true;const sequence = donationRevision.value;

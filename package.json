@@ -34,6 +34,7 @@
     "safari:verify-project": "node scripts/safari/package.mjs --verify-project",
     "safari:signing-preflight": "node scripts/safari/signing-preflight.mjs",
     "safari:package": "node scripts/safari/package.mjs",
+    "test:safari:webkit": "node scripts/testing/run-safari-webkit-functional-test.mjs",
     "build:thunderbird": "pnpm build:firefox && node scripts/thunderbird/package.mjs",
     "verify:thunderbird": "node scripts/thunderbird/package.mjs --verify",
     "zip": "node scripts/testing/run-resource-safe.mjs -- wxt zip",

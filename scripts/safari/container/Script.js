@@ -1,5 +1,6 @@
 // Safari 容器仅负责系统扩展启用指引与实时状态展示，不读取扩展配置或重复全局首次引导。
 let currentLanguage = 'en';
+let currentPlatform = 'mac';
 
 const messages = {
     en: {
@@ -29,6 +30,7 @@ const messages = {
         enabled: 'FluentRead is enabled. You can adjust website access in Safari.',
         disabled: 'FluentRead is currently turned off. Enable it in Safari Settings to begin.',
         unregistered: 'Safari has not activated this extension yet. Enable unsigned extensions in Develop first.',
+        fallbackOpened: 'Safari opened. Complete the steps above, then enable FluentRead in Settings → Extensions.',
         failed: 'Settings could not be opened. Follow the manual path above.',
     },
     'zh-Hans': {
@@ -58,6 +60,7 @@ const messages = {
         enabled: '流畅阅读已启用，可在 Safari 中调整网站访问权限。',
         disabled: '流畅阅读当前未启用，请在 Safari 扩展设置中勾选开启。',
         unregistered: 'Safari 尚未识别此扩展，请先在开发菜单勾选「允许未签名的扩展」。',
+        fallbackOpened: '已打开 Safari，请按上方步骤开启后前往「设置 → 扩展」启用。',
         failed: '暂时无法打开设置，请按上方路径手动启用。',
     },
     'zh-Hant': {
@@ -87,6 +90,7 @@ const messages = {
         enabled: '流暢閱讀已啟用，可在 Safari 中調整網站存取權限。',
         disabled: '流暢閱讀目前未啟用，請在 Safari 延伸功能設定中勾選開啟。',
         unregistered: 'Safari 尚未辨識此延伸功能，請先於開發選單允許未簽署延伸功能。',
+        fallbackOpened: '已開啟 Safari，請依上方步驟開啟後至「設定 → 延伸功能」啟用。',
         failed: '暫時無法開啟設定，請依照上方路徑手動啟用。',
     },
     ja: {
@@ -116,6 +120,7 @@ const messages = {
         enabled: 'FluentRead は有効です。Safari で Web サイトごとの権限を調整できます。',
         disabled: 'FluentRead は現在オフです。Safari の設定で有効にしてください。',
         unregistered: 'Safari がまだ機能拡張を認識していません。開発メニューで許可してください。',
+        fallbackOpened: 'Safari を開きました。上記手順の後、設定 → 機能拡張で有効にしてください。',
         failed: '設定を開けませんでした。上の手順に沿って手動で有効にしてください。',
     },
     ko: {
@@ -145,6 +150,7 @@ const messages = {
         enabled: 'FluentRead가 활성화되었습니다. Safari에서 웹사이트 접근 권한을 조정할 수 있습니다.',
         disabled: 'FluentRead가 현재 꺼져 있습니다. Safari 설정에서 활성화하세요.',
         unregistered: 'Safari가 확장 프로그램을 인식하지 못했습니다. 개발자용 메뉴를 확인하세요.',
+        fallbackOpened: 'Safari를 열었습니다. 위 단계 후 설정 → 확장 프로그램에서 활성화하세요.',
         failed: '설정을 열 수 없습니다. 위의 수동 경로를 따라 활성화하세요.',
     },
     es: {
@@ -174,6 +180,7 @@ const messages = {
         enabled: 'FluentRead está activada. Puedes ajustar el acceso a sitios web en Safari.',
         disabled: 'FluentRead está desactivada actualmente. Actívala en los ajustes de Safari.',
         unregistered: 'Safari aún no ha detectado esta extensión. Activa extensiones sin firmar en Desarrollo.',
+        fallbackOpened: 'Safari abierto. Completa los pasos y activa FluentRead en Ajustes → Extensiones.',
         failed: 'No se pudieron abrir los ajustes. Sigue la ruta manual indicada arriba.',
     },
     fr: {
@@ -203,6 +210,7 @@ const messages = {
         enabled: 'FluentRead est activée. Vous pouvez ajuster l’accès aux sites web dans Safari.',
         disabled: 'FluentRead est actuellement désactivée. Activez-la dans les réglages de Safari.',
         unregistered: 'Safari n’a pas encore détecté l’extension. Activez les extensions non signées.',
+        fallbackOpened: 'Safari ouvert. Suivez les étapes puis activez FluentRead dans Réglages → Extensions.',
         failed: 'Impossible d’ouvrir les réglages. Suivez le chemin manuel ci-dessus.',
     },
     ru: {
@@ -232,6 +240,7 @@ const messages = {
         enabled: 'Расширение FluentRead включено. Доступ к сайтам можно настроить в Safari.',
         disabled: 'Расширение FluentRead сейчас выключено. Включите его в настройках Safari.',
         unregistered: 'Safari еще не распознал расширение. Разрешите неподписанные расширения.',
+        fallbackOpened: 'Safari открыт. Выполните шаги выше и включите FluentRead в Настройки → Расширения.',
         failed: 'Не удалось открыть настройки. Выполните шаги вручную по пути выше.',
     },
 };
@@ -293,6 +302,7 @@ function show(platform, language, canOpenSettings, enabled, version, options) {
     currentLanguage = resolveLocale(language);
     const copy = messages[currentLanguage];
     const resolvedPlatform = platform === 'ios' ? 'ios' : 'mac';
+    currentPlatform = resolvedPlatform;
     const state = resolveState(resolvedPlatform, enabled, options);
     const signingMode = options && options.signingMode === 'local-unsigned' ? 'local-unsigned' : 'signed';
     const inHiddenPath = Boolean(options && options.inHiddenPath);
@@ -391,10 +401,11 @@ function show(platform, language, canOpenSettings, enabled, version, options) {
         manualPath.hidden = resolvedPlatform === 'mac';
     }
 
-    // Screen-reader status text (visually hidden unless settingsFailed fires)
+    // Fixed-height reserved feedback slot (opacity 0 in normal states → zero layout shift on click)
     const statusNode = document.getElementById('status');
     if (statusNode) {
-        setAttr(statusNode, 'data-visible', false);
+        setAttr(statusNode, 'data-visible', 'false');
+        setAttr(statusNode, 'data-tone', false);
         if (state === 'enabled') {
             statusNode.textContent = copy.enabled;
         } else if (state === 'unregistered') {
@@ -407,13 +418,17 @@ function show(platform, language, canOpenSettings, enabled, version, options) {
     }
 }
 
-function settingsFailed() {
+function settingsFailed(openedSafari) {
+    const copy = messages[currentLanguage];
     const statusNode = document.getElementById('status');
     if (statusNode) {
-        statusNode.textContent = messages[currentLanguage].failed;
+        statusNode.textContent = openedSafari ? copy.fallbackOpened : copy.failed;
         setAttr(statusNode, 'data-visible', 'true');
+        setAttr(statusNode, 'data-tone', openedSafari ? 'info' : 'error');
     }
-    setHidden('manual-path', false);
+    if (currentPlatform === 'ios') {
+        setHidden('manual-path', false);
+    }
 }
 
 const openSettingsButton = document.getElementById('open-settings');

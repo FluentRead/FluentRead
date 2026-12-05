@@ -264,12 +264,12 @@ class ViewController: PlatformViewController, WKNavigationDelegate, WKScriptMess
                 }
             }
             #elseif os(macOS)
-            // 保留容器窗口，用户在 Safari 启用扩展后切回可自动刷新为就绪态。
+            // 保留容器窗口，用户在 Safari 启用扩展后切回可自动刷新为就绪态；未注册时自动唤起 Safari 并平静提示。
             SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionBundleIdentifier) { [weak self] error in
                 guard error != nil else { return }
                 DispatchQueue.main.async {
-                    self?.webView?.evaluateJavaScript("settingsFailed()")
                     self?.openSafariApp()
+                    self?.webView?.evaluateJavaScript("settingsFailed(true)")
                 }
             }
             #endif

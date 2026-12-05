@@ -1169,7 +1169,7 @@ export const frFRMessages = {
     'video.modelSmallName': 'Small · Qualité',
     'video.modelSmallHint': 'Plus fiable dans plusieurs langues, utilise plus de mémoire',
     'video.modelChoiceHint': 'Small est recommandé pour plusieurs langues ; choisissez Tiny ou Base sur un appareil moins puissant',
-    'video.modelDeviceHint': 'Chrome, Edge et Firefox pour ordinateur sont compatibles. Le premier téléchargement nécessite internet ; Small fait environ 590 Mo. La vitesse dépend du GPU, du CPU et de la mémoire.',
+    'video.modelDeviceHint': 'Compatible avec les navigateurs de bureau modernes. Le premier téléchargement nécessite internet ; Small fait environ 590 Mo. La vitesse dépend du GPU, du CPU et de la mémoire.',
     'video.modelSize': '~{size} Mo',
     'video.modelRecommended': 'Recommandé',
     'video.modelDownloaded': 'Téléchargé',

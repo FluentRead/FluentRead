@@ -1169,7 +1169,7 @@ export const jaJPMessages = {
     'video.modelSmallName': 'Small · 高品質',
     'video.modelSmallHint': '多言語でより安定、メモリ使用量は多め',
     'video.modelChoiceHint': '多言語には Small を推奨します。軽量な端末では Tiny または Base を選べます',
-    'video.modelDeviceHint': 'デスクトップ版 Chrome、Edge、Firefox に対応。初回はネット接続が必要です。Small は約 590 MB。速度は GPU、CPU、メモリによって異なります。',
+    'video.modelDeviceHint': 'デスクトップ版モダンブラウザに対応。初回はネット接続が必要です。Small は約 590 MB。速度は GPU、CPU、メモリによって異なります。',
     'video.modelSize': '約 {size} MB',
     'video.modelRecommended': 'おすすめ',
     'video.modelDownloaded': 'ダウンロード済み',

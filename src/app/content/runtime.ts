@@ -41,6 +41,7 @@ import {
     type ContentPageAvailabilityRuntime,
 } from './pageAvailability';
 import {installContentPageLifecycle, waitForContentDocument} from './pageLifecycle';
+import {installSafariRouteWatcher} from './safariRouteWatcher';
 import {syncBilingualSentenceHighlight} from './bilingualSentenceHighlight';
 import {applyCoreTranslationPreferences, createContentSiteAdaptationRuntime} from './siteAdaptationRuntime';
 import {officialSiteRuleUpdatesEnabled, readOfficialSiteRuleRelease} from '@/src/services/site-adaptation/officialClient';
@@ -203,6 +204,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         applySiteDisabledState, pageAvailability,
         reconcileFeatures: () => { void activePageFeatureRegistry?.reconcileEnabled(); },
     }), {signal: pageEventController.signal});
+    if (capabilities.browser === 'safari') installSafariRouteWatcher(window, document, pageEventController.signal);
     const runtimeMessageListener: ContentRuntimeMessageHandler = createContentRuntimeMessageHandler(ctx, {
         ...(import.meta.env.BROWSER === 'userscript' ? {} : {pageTranslationFont}), isSiteDisabled: () => currentPageSiteDisabled, updateSiteDisabled: applySiteDisabledState,
         isPageSuspended: pageLifecycle.isSuspended, ...(import.meta.env.BROWSER === 'userscript' ? {reconcileUserscriptPage: () => reconcileCurrentContentPage(

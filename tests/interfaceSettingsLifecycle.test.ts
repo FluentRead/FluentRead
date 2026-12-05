@@ -356,6 +356,30 @@ describe('实际界面字体设置与所属确认', () => {
     expect(new Set(gradIds).size).toBe(2)
     pairApp.unmount()
   })
+  it('Safari 下 PopupPreview 隐藏顶部赞助按钮并保留设置按钮，Chrome/Firefox 保持显示', async () => {
+    const component = PopupPreview as runtime.Component
+    const previewApp = createTestRenderer().createApp({render: () => runtime.h(component, {skin: interfaceSkinOptions[0]})})
+    previewApp.config.warnHandler = () => {}
+    const root = mountPoint()
+    try {
+      capabilities.browser = 'chrome'
+      previewApp.mount(root)
+      await settle()
+      expect(root.querySelector('.preview-donation')).not.toBeNull()
+      expect(root.querySelector('.preview-settings')).not.toBeNull()
+
+      capabilities.browser = 'safari'
+      await settle()
+      expect(root.querySelector('.preview-donation')).toBeNull()
+      expect(root.querySelector('.preview-settings')).not.toBeNull()
+
+      capabilities.browser = 'firefox'
+      await settle()
+      expect(root.querySelector('.preview-donation')).not.toBeNull()
+    } finally {
+      previewApp.unmount()
+    }
+  })
 })
 
 async function dispatchUi(node: Element, type: string, values: Record<string, unknown> = {}) {

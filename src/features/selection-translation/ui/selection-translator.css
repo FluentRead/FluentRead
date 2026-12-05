@@ -87,10 +87,12 @@
   width: 24px;
   height: 24px;
   padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
   border: 1px solid color-mix(in srgb, var(--fr-color-brand) 32%, var(--fr-color-line));
   border-radius: var(--fr-radius-sm);
   transform: translate(-50%, -50%);
-  background: var(--fr-color-surface);
+  background-color: var(--fr-color-surface);
   color: var(--fr-color-brand-strong);
   box-shadow: var(--fr-shadow-md);
   cursor: pointer;
@@ -526,9 +528,9 @@
 .fr-error-state h3 { margin: 0; font-size: var(--fr-text-lg); font-weight: 600; line-height: 1.5; }
 .fr-error-state p { margin: 9px 0 0; color: var(--fr-card-muted); font-size: var(--fr-text-base); line-height: 1.65; }
 .fr-recovery-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-top: 20px; }
-.fr-error-state button { min-height: 36px; border: 0; border-radius: var(--fr-radius-sm); padding: 8px 14px; background: transparent; color: inherit; font: inherit; font-size: var(--fr-text-sm); cursor: pointer; transition: background-color var(--fr-duration-instant) var(--fr-card-ease), transform var(--fr-duration-instant) var(--fr-card-ease); }
-.fr-error-state .fr-recovery-primary { color: var(--fr-color-on-brand); background: var(--fr-color-brand-action-gradient); box-shadow: var(--fr-shadow-brand-action); font-weight: 600; }
-.fr-error-state .fr-recovery-primary:hover:not(:disabled) { background: var(--fr-color-brand-action-gradient-hover); box-shadow: var(--fr-shadow-brand-action-hover); }
+.fr-error-state button { min-height: 36px; border: 0; border-radius: var(--fr-radius-sm); padding: 8px 14px; -webkit-appearance: none; appearance: none; background: transparent; color: inherit; font: inherit; font-size: var(--fr-text-sm); cursor: pointer; transition: background-color var(--fr-duration-instant) var(--fr-card-ease), transform var(--fr-duration-instant) var(--fr-card-ease); }
+.fr-error-state .fr-recovery-primary { color: var(--fr-color-on-brand); background-color: var(--fr-color-brand-action); background-image: var(--fr-color-brand-action-gradient); box-shadow: var(--fr-shadow-brand-action); font-weight: 600; }
+.fr-error-state .fr-recovery-primary:hover:not(:disabled) { background-color: var(--fr-color-brand-action-hover); background-image: var(--fr-color-brand-action-gradient-hover); box-shadow: var(--fr-shadow-brand-action-hover); }
 .fr-error-state .fr-recovery-primary:active:not(:disabled) { transform: scale(.985); }
 .fr-error-state .fr-recovery-primary:disabled { opacity: .55; cursor: default; }
 .fr-recovery-more > summary { display: flex; align-items: center; gap: 6px; min-height: 36px; color: var(--fr-card-muted); font-size: var(--fr-text-sm); list-style: none; cursor: pointer; }

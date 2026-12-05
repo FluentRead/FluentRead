@@ -51,6 +51,7 @@ export interface HoverTranslationContentDependencies {
     getCustomSelectionHotkey: () => string | undefined;
     matchesSelectionTranslatorShortcut: (event: KeyboardEvent) => boolean;
     shouldReserveSelectionShortcut: (event: KeyboardEvent) => boolean;
+    shouldAllowModifierPropagation?: (event: KeyboardEvent) => boolean;
     subscribeConfig?: (listener: () => void) => () => void;
 }
 
@@ -92,10 +93,9 @@ export function matchesPressedHotkeyParts(
 }
 
 function addPressedKey(event: KeyboardEvent, pressed: Set<string>, keyByCode: Map<string, string>, isMac: boolean): void {
-    if (event.altKey) pressed.add('alt');
-    if (event.ctrlKey) pressed.add('control');
-    if (event.metaKey && !isMac) pressed.add('control');
-    if (event.shiftKey) pressed.add('shift');
+    if (event.altKey) pressed.add('alt'); else pressed.delete('alt');
+    if (event.ctrlKey || (event.metaKey && !isMac)) pressed.add('control'); else pressed.delete('control');
+    if (event.shiftKey) pressed.add('shift'); else pressed.delete('shift');
     addPressedHotkeyEventKey(event, pressed, keyByCode);
 }
 
@@ -229,9 +229,20 @@ export function mountHoverTranslationContentFeature(
         cancelAndResetHoverHotkeyState();
         screen.pointerKnown = false;
     };
+    const isModifierOnlyHoverShortcut = (): boolean => {
+        const parts = getConfiguredMouseShortcut().parts;
+        return parts.length > 0 && parts.every(part => part === 'control' || part === 'alt');
+    };
+    const isHoverModifierKeyEvent = (event: KeyboardEvent): boolean =>
+        event.ctrlKey || event.altKey || event.key === 'Control' || event.key === 'Alt';
     const discardTypingGesture = (event: KeyboardEvent): boolean => {
-        // 在记录/拦截快捷键之前让行输入；229 兼容部分输入法首尾事件未设置 isComposing 的情况。
-        if (!event.isComposing && event.keyCode !== 229 && !isEditingInPage(event, rootDocument)) return false;
+        // 输入法正在组词时始终让行；纯 Control/Alt 悬浮热键不产生字符输入，允许焦点停留在搜索框或自定义组件时继续悬浮翻译非输入正文。
+        if (event.isComposing) {
+            cancelAndResetHoverHotkeyState();
+            return true;
+        }
+        if (isModifierOnlyHoverShortcut() && isHoverModifierKeyEvent(event)) return false;
+        if (event.keyCode !== 229 && !isEditingInPage(event, rootDocument)) return false;
         cancelAndResetHoverHotkeyState();
         return true;
     };
@@ -264,26 +275,32 @@ export function mountHoverTranslationContentFeature(
     rootDocument.addEventListener('focusin', cancelAndResetHoverHotkeyState, { signal, capture: true });
     rootDocument.addEventListener('compositionstart', cancelAndResetHoverHotkeyState, { signal, capture: true });
 
-    rootWindow.addEventListener('blur', invalidatePointerGesture, { signal });
+    rootWindow.addEventListener('blur', cancelAndResetHoverHotkeyState, { signal });
     rootWindow.addEventListener('pagehide', invalidatePointerGesture, { signal });
     rootWindow.addEventListener('popstate', invalidateRouteGesture, { signal });
     rootWindow.addEventListener('hashchange', invalidateRouteGesture, { signal });
     rootDocument.addEventListener('fluentread-route-change', invalidateRouteGesture, { signal });
     rootDocument.addEventListener('visibilitychange', () => {
-        if (rootDocument.hidden) invalidatePointerGesture();
+        if (rootDocument.hidden) cancelAndResetHoverHotkeyState();
     }, { signal });
+    rootDocument.addEventListener('contextmenu', event => {
+        if (event.isTrusted) cancelAndResetHoverHotkeyState();
+    }, { signal, capture: true });
+    rootDocument.addEventListener('pointerenter', event => {
+        if (event.isTrusted && event.pointerType === 'mouse') rememberMousePosition(event);
+    }, { signal, passive: true });
     rootDocument.addEventListener('mouseover', event => {
         if (signal.aborted || !event.isTrusted) return;
         if (screen.hotkeyPressed && gestureStartKnown
             && (event.clientX !== gestureStartX || event.clientY !== gestureStartY)) gestureObservedMovement = true;
         rememberMousePosition(event);
-    }, { signal });
+    }, { signal, passive: true });
     rootDocument.addEventListener('mouseout', event => {
         if (event.isTrusted && event.relatedTarget === null) invalidatePointerGesture();
-    }, { signal });
+    }, { signal, passive: true });
     rootDocument.addEventListener('mouseleave', event => {
         if (event.isTrusted) invalidatePointerGesture();
-    }, { signal });
+    }, { signal, passive: true });
     rootDocument.addEventListener('pointercancel', event => {
         if (event.isTrusted) invalidatePointerGesture();
     }, { signal });
@@ -322,7 +339,8 @@ export function mountHoverTranslationContentFeature(
         const wasShortcutComplete = matchesPressed(getConfiguredMouseShortcut().parts);
         addPressedKey(event, mouseHotkeysPressed, mouseHotkeyByCode, isMac);
         if (matchesPressed(getConfiguredMouseShortcut().parts) && !screen.otherKeyPressed) {
-            if (!screen.hotkeyPressed) screen.gestureSharedWithSelection = matchesSelectionShortcut;
+            const allowPropagation = matchesSelectionShortcut || Boolean(deps.shouldAllowModifierPropagation?.(event));
+            if (!screen.hotkeyPressed) screen.gestureSharedWithSelection = allowPropagation;
             // 部分松键再按回时，完整组合重新生效，但旧滑动态仍保持至所有键松开。
             if (!wasShortcutComplete) {
                 gestureStartKnown = screen.pointerKnown;
@@ -335,7 +353,7 @@ export function mountHoverTranslationContentFeature(
             screen.gestureHotkey = getConfiguredMouseShortcut().identity;
             if (deps.config.on) {
                 event.preventDefault();
-                if (!matchesSelectionShortcut) event.stopPropagation();
+                if (!allowPropagation) event.stopPropagation();
             }
         } else if (screen.hotkeyPressed) {
             // 步骤 2：Ctrl+C 等额外组合键会作废已排队的悬浮翻译。
@@ -349,8 +367,10 @@ export function mountHoverTranslationContentFeature(
         if (discardUnavailableHoverGesture()) return;
         // 内容脚本可能在鼠标静止时挂载。可信鼠标点击也提供位置；触摸/笔输入不能借用鼠标快捷键。
         if (event.pointerType === 'mouse') rememberMousePosition(event);
-        if (!screen.hotkeyPressed || !matchesPressed(getConfiguredSelectionHotkeyParts())) return;
-        // 步骤 1：pointerdown 发生在新选区形成之前；共享划词快捷键已按下时先把拖选手势交给划词功能。
+        if (!screen.hotkeyPressed) return;
+        const cancelForMacContextClick = isMac && event.ctrlKey && event.button === 0;
+        if (!cancelForMacContextClick && !matchesPressed(getConfiguredSelectionHotkeyParts())) return;
+        // 步骤 1：pointerdown 发生在新选区或 macOS Control+Click 右键菜单形成之前；先取消悬浮手势避免误触或卡死。
         screen.hotkeyPressed = false;
         screen.otherKeyPressed = true;
         screen.hasSlideTranslation = false;

@@ -111,11 +111,13 @@ test('ViewController.swift configures compact macOS window, pins WKWebView, dete
     assert.match(swift, /SFSafariSettings\.openExtensionsSettings[\s\S]*DispatchQueue\.main\.async[\s\S]*settingsFailed\(\)/u);
     assert.ok(!swift.includes('NSApp.terminate'), 'must keep macOS container open so didBecomeActive refreshes status');
 
-    // Allowlisted actions gated by main frame & file URL
+    // Allowlisted actions gated by main frame & file URL + calm macOS fallback opening Safari
     assert.ok(swift.includes('message.frameInfo.isMainFrame'));
     assert.ok(swift.includes('message.frameInfo.request.url?.isFileURL == true'));
     assert.ok(swift.includes('case "open-settings":'));
     assert.ok(swift.includes('case "open-safari":'));
+    assert.match(swift, /self\?\.openSafariApp\(\)[\s\S]*settingsFailed\(true\)/u);
+    assert.ok(swift.includes('guard !didConfigureWindow, let window = view.window else { return }'));
 });
 
 test('Main.html and Style.css enforce strict CSP, minimal single-column layout, and DESIGN.md tokens', async () => {
@@ -145,10 +147,12 @@ test('Main.html and Style.css enforce strict CSP, minimal single-column layout, 
         assert.ok(html.includes(`id="${id}"`), `Main.html missing required id="${id}"`);
     }
 
-    // DESIGN.md tokens, macOS 14.0 compatibility (no light-dark()), reduced motion
+    // DESIGN.md tokens, macOS 14.0 compatibility (no light-dark()), top-anchored zero-shift feedback slot, reduced motion
     assert.ok(css.startsWith(':root'), 'Style.css must start with :root marker');
     assert.ok(css.includes('@media (prefers-color-scheme: dark)'));
     assert.ok(!css.includes('light-dark('), 'use CSS variables + prefers-color-scheme for macOS 14.0 compatibility');
+    assert.match(css, /\.shell\s*\{[^}]*justify-content:\s*flex-start;/u, 'macOS shell must be top-anchored to prevent vertical jump');
+    assert.match(css, /\.status-note\s*\{[^}]*height:\s*34px;[^}]*opacity:\s*0;/u, 'status-note must reserve fixed height with opacity-only reveal');
     assert.ok(css.includes('#ef4776'));
     assert.ok(css.includes('#f6f7fa'));
     assert.ok(css.includes('#14171c'));
@@ -199,7 +203,7 @@ test('Script.js supports all 8 locales, mutually exclusive contextual views, and
         assert.equal(getNode('setup-card').hidden, true);
         assert.equal(getNode('local-dev-tip').hidden, true);
         assert.equal(getNode('manual-path').hidden, true);
-        assert.equal(getNode('status').getAttribute('data-visible'), null);
+        assert.equal(getNode('status').getAttribute('data-visible'), 'false');
         assert.equal(getNode('open-safari').hidden, false);
         assert.equal(getNode('open-safari').className, 'btn btn-primary');
         assert.equal(getNode('open-settings').hidden, false);
@@ -260,17 +264,28 @@ test('Script.js supports all 8 locales, mutually exclusive contextual views, and
         assert.equal(getNode('manual-path').hidden, false);
     }
 
-    // 7. settingsFailed reveals visible error status & manual path; buttons post exact Swift messages
+    // 7. macOS settingsFailed(true) keeps manual-path hidden (zero layout shift) and shows calm info note; iOS settingsFailed() shows manual path
     {
-        const {listeners, posted, getNode} = runScript(
+        const macFallback = runScript(
             script,
-            `show('mac', 'zh-Hans-CN', true, false, '0.0.44'); settingsFailed();`,
+            `show('mac', 'zh-Hans-CN', true, false, '0.0.44', {state: 'unregistered', signingMode: 'local-unsigned'}); settingsFailed(true);`,
         );
-        listeners.get('open-settings:click')();
-        listeners.get('open-safari:click')();
-        assert.deepEqual(posted, ['open-settings', 'open-safari']);
-        assert.equal(getNode('status').getAttribute('data-visible'), 'true');
-        assert.equal(getNode('manual-path').hidden, false);
+        macFallback.listeners.get('open-settings:click')();
+        macFallback.listeners.get('open-safari:click')();
+        assert.deepEqual(macFallback.posted, ['open-settings', 'open-safari']);
+        assert.equal(macFallback.getNode('status').getAttribute('data-visible'), 'true');
+        assert.equal(macFallback.getNode('status').getAttribute('data-tone'), 'info');
+        assert.ok(macFallback.getNode('status').textContent.includes('已打开 Safari'));
+        assert.equal(macFallback.getNode('manual-path').hidden, true, 'macOS must not unhide manual-path on fallback');
+
+        const iosFallback = runScript(
+            script,
+            `show('ios', 'en-US', true, null, '0.0.44'); settingsFailed();`,
+        );
+        assert.equal(iosFallback.getNode('status').getAttribute('data-visible'), 'true');
+        assert.equal(iosFallback.getNode('status').getAttribute('data-tone'), 'error');
+        assert.ok(iosFallback.getNode('status').textContent.includes('manual path'));
+        assert.equal(iosFallback.getNode('manual-path').hidden, false);
     }
 
     // 8. Backward-compatible 5-arg call works with minimal mock DOM (releaseSafariProject & extensionManifestContract)

@@ -324,11 +324,14 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(JSON.stringify(cloudSyncHubMessages['en-US'])).not.toMatch(/[\u3400-\u9fff]/u);
     });
 
-    it('renders all 6 providers in CloudConfigBackup, switches panels cleanly, persists selection, and updates privacy shield per provider', async () => {
+    it('renders the 5 active providers in CloudConfigBackup (hiding unconfigured OneDrive), switches panels cleanly, persists selection, and updates privacy shield per provider', async () => {
+        // Previously saved 'onedrive' selection safely falls back to default when OneDrive is hidden
+        storage.set('fluentread-cloud-backup-method', 'onedrive');
         const host = mountComponent(CloudConfigBackup);
         await settle();
 
-        for (const id of ['google-drive', 'onedrive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']) {
+        expect(host.querySelector('[data-testid="cloud-method-onedrive"]')).toBeNull();
+        for (const id of ['google-drive', 'dropbox', 'github-gist', 'browser-sync', 'webdav']) {
             expect(host.querySelector(`[data-testid="cloud-method-${id}"]`), id).not.toBeNull();
         }
         expect(host.querySelector('[data-provider="google-drive"]')?.textContent).toContain('settings.cloudHub.pill.chromiumDesktop');
@@ -351,10 +354,6 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(host.querySelector('[data-testid="cloud-privacy-content"]')?.textContent).toContain('settings.cloudHub.privacy.storage.github-gist');
         expect(host.querySelector('[data-testid="github-gist-sync"]')).not.toBeNull();
 
-        await switchTo('onedrive');
-        expect(host.querySelector('[data-testid="cloud-privacy-content"]')?.textContent).toContain('settings.cloudHub.privacy.storage.onedrive');
-        expect(host.querySelector('[data-testid="onedrive-unavailable"]')).not.toBeNull();
-
         await switchTo('dropbox');
         expect(host.querySelector('[data-testid="cloud-privacy-content"]')?.textContent).toContain('settings.cloudHub.privacy.storage.dropbox');
         expect(host.querySelector('[data-testid="dropbox-unavailable"]')).not.toBeNull();
@@ -364,14 +363,12 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         expect(host.querySelector('[data-testid="webdav-sync"]')).not.toBeNull();
     });
 
-    it('hydrates all 6 provider status dots and badges on initial mount and distinguishes setup-needed from unavailable', async () => {
+    it('hydrates all 5 active provider status dots and badges on initial mount, skips polling hidden OneDrive, and distinguishes setup-needed from unavailable', async () => {
         mocks.send.mockImplementation(async (message: {type?: string; action?: string}) => {
             if (message.action !== 'status') return {success: false};
             switch (message.type) {
                 case 'googleDriveEncryptedSync':
                     return {success: true, data: {available: true, reason: '', account: {id: 'g:1', email: 'drive@example.test'}, lastSyncedAt: 1000}};
-                case 'oneDriveEncryptedSync':
-                    return {success: true, data: {available: false, reason: 'settings.onedrive.error.notConfigured', account: null, lastSyncedAt: null}};
                 case 'dropboxEncryptedSync':
                     return {success: true, data: {available: false, reason: 'settings.dropbox.error.unsupported', account: null, lastSyncedAt: null}};
                 case 'githubGistConfigSync':
@@ -388,12 +385,11 @@ describe('Cloud Sync Hub 6-provider UI & modular i18n contracts', () => {
         const host = mountComponent(CloudConfigBackup);
         await settle();
 
-        // All 6 status dots and semantic pills populated on initial mount without clicking other cards
+        expect(mocks.send.mock.calls.some(([msg]) => (msg as {type?: string})?.type === 'oneDriveEncryptedSync')).toBe(false);
+
+        // All 5 active status dots and semantic pills populated on initial mount without clicking other cards
         expect(host.querySelector('[data-testid="cloud-status-dot-google-drive"]')?.className).toContain('is-ready');
         expect(host.querySelector('[data-testid="cloud-status-pill-google-drive"]')?.textContent).toBe('settings.cloudHub.pill.connected');
-
-        expect(host.querySelector('[data-testid="cloud-status-dot-onedrive"]')?.className).toContain('is-setup-needed');
-        expect(host.querySelector('[data-testid="cloud-status-pill-onedrive"]')?.textContent).toBe('settings.cloudHub.pill.unconfigured');
 
         expect(host.querySelector('[data-testid="cloud-status-dot-dropbox"]')?.className).toContain('is-unavailable');
         expect(host.querySelector('[data-testid="cloud-status-pill-dropbox"]')?.textContent).toBe('settings.cloudHub.pill.unavailable');

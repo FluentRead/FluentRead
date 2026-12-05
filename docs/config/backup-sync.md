@@ -27,22 +27,22 @@
 - **设置历史 → 最近修改**：记录每次改动的设置名、前后值与时间，支持点击并切换**与当前比较**检查恢复影响。
 - **自动设置快照**：每 **6 小时**自动保留一份配置快照。两类记录各保留最近 **10 份**，不含词书、模型用量与 API 凭据。
 
-## 3. 6 种云同步方式一览 {#云同步方式对比}
+## 3. 云同步方式一览 {#云同步方式对比}
 
-FluentRead 提供 **6 种相互独立的云同步后端**，各自独立保存备份文件、账号记录、合并基线与自定义 E2EE 口令，互不自动转存。你可以按浏览器环境、免配置诉求与隐私边界任选其一：
+FluentRead 默认在设置页提供 **5 种即用型云同步后端**（**Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV**），此外还内置可选的 **Microsoft OneDrive** 同步（当构建未注入 `WXT_ONEDRIVE_CLIENT_ID` 时在设置页默认隐藏，注入后自动显示）。各后端独立保存备份文件、账号记录、合并基线与自定义 E2EE 口令，互不自动转存：
 
-| 云同步方式 | 鉴权与配置 | 浏览器支持 | 云端存储位置与可见性 | 定时自动同步 | 敏感配置加密要求与备注 |
+| 云同步方式 | 鉴权与配置 | 浏览器支持与显示条件 | 云端存储位置与可见性 | 定时自动同步 | 敏感配置加密要求与备注 |
 | --- | --- | --- | --- | --- | --- |
 | **Google Drive** | Google OAuth（无刷新令牌） | Chrome（原生授权）及桌面 Chromium（Dia / Brave / Vivaldi / Arc / Opera / Edge 网页授权） | 隐藏应用数据区 `appDataFolder`（普通云盘不可见） | 仅手动 | 支持自定义 E2EE 口令（强烈建议开启） |
-| **Microsoft OneDrive** | Entra ID OAuth 2.0 + S256 PKCE（无刷新令牌） | Chrome、Edge、Firefox（需构建配置 `WXT_ONEDRIVE_CLIENT_ID`） | 可见应用文件夹 `Apps/FluentRead` | 仅手动 | 支持自定义 E2EE 口令（强烈建议开启） |
 | **Dropbox** | Scoped App Folder OAuth 2.0 + S256 PKCE（无刷新令牌） | Chrome、Edge、Firefox（默认内置官方公开 App Key，公开开放以生产审批状态为准） | 可见应用文件夹 `Apps/<应用名>` | 仅手动 | 支持自定义 E2EE 口令（强烈建议开启） |
 | **GitHub Gist** | 最小 `gist`-only PAT（无 OAuth 审批） | **全浏览器**（含 Chrome、Edge、Firefox、Safari） | 严格 **Secret Gist（`public: false`）** | **支持**（可选） | Secret Gist 凭链接可读，强烈建议开启自定义 E2EE 口令 |
 | **浏览器原生同步** | **零配置**（复用浏览器账号 `browser.storage.sync`） | 支持 `storage.sync` 的 Chrome、Edge、Firefox 等 | 浏览器账号扩展同步空间（约 **92 KB** 压缩上限） | **支持**（可选） | **强门禁**：上传敏感配置/API Key **必须**启用自定义 E2EE 口令 |
 | **WebDAV** | 服务器地址 + 用户名 + 应用密码 | **全浏览器**（坚果云、Koofr、群晖 NAS、Nextcloud 等） | 自选目录 `FluentRead/fluentread-config.encrypted.json` | **支持**（可选） | 支持自定义 E2EE 口令（强烈建议开启） |
+| **Microsoft OneDrive** *(可选构建)* | Entra ID OAuth 2.0 + S256 PKCE（无刷新令牌） | Chrome、Edge、Firefox（未配置 `WXT_ONEDRIVE_CLIENT_ID` 时默认隐藏，配置后自动显示） | 可见应用文件夹 `Apps/FluentRead` | 仅手动 | 支持自定义 E2EE 口令（强烈建议开启） |
 
 - **想零配置快速同步普通设置**：首选**浏览器原生同步**（同一浏览器体系内自动漫游，配合自定义 E2EE 口令也可安全同步 API Key）。
 - **跨 Chrome / Firefox / Safari 全平台同步**：首选 **GitHub Gist** 或 **WebDAV**（均支持定时自动同步与完整容量）。
-- **偏好主流个人云盘一键授权**：选择 **Google Drive**、**Microsoft OneDrive** 或 **Dropbox**。
+- **偏好主流个人云盘一键授权**：选择 **Google Drive** 或 **Dropbox**（若使用注入了 `WXT_ONEDRIVE_CLIENT_ID` 的构建，也可选 **Microsoft OneDrive**）。
 
 ## 4. 云备份范围、端到端加密与学习资产同步 {#云备份的范围与敏感配置选择}
 
@@ -99,7 +99,7 @@ FluentRead 提供 **6 种相互独立的云同步后端**，各自独立保存�
 
 ### Microsoft OneDrive {#onedrive-配置同步}
 
-支持 **Chrome、Edge、Firefox**（仅在发行构建注入公开 `WXT_ONEDRIVE_CLIENT_ID` 时启用；未配置的构建会清晰提示，不会弹出无效授权窗口）：
+支持 **Chrome、Edge、Firefox**，但**默认在未配置 `WXT_ONEDRIVE_CLIENT_ID` 的构建中隐藏**；当发行或自定义构建注入公开 `WXT_ONEDRIVE_CLIENT_ID` 后，Microsoft OneDrive 会自动出现在设置页云备份列表中：
 
 1. 在**云备份**选择 **Microsoft OneDrive**，确认同步范围与 E2EE 口令。
 2. 点击同步并登录个人微软账号或允许应用授权的工作/学校账号（采用 Entra ID 授权码 + S256 PKCE，仅申请 `Files.ReadWrite.AppFolder` 与 `User.Read` 最小委托权限，不请求 `offline_access`，短期令牌仅暂存于 `browser.storage.session` 并在事务结束立即清除）。

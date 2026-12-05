@@ -27,22 +27,22 @@ Undo accidental configuration tweaks instantly without needing a backup file:
 - **Settings history → Recent changes:** Lists changed keys, before/after values, timestamps, and a **Compare with current** preview.
 - **Automatic snapshots:** Captured every **6 hours** (up to **10 entries** each). Excludes vocabulary, usage stats, and API credentials.
 
-## 3. Comparing all 6 cloud sync options {#cloud-sync-comparison}
+## 3. Comparing cloud sync options {#cloud-sync-comparison}
 
-FluentRead offers **6 independent cloud sync providers**. Each keeps its own remote file, account metadata, merge baseline, and optional E2EE passphrase—data is never automatically transferred between providers:
+FluentRead shows **5 ready-to-use cloud sync providers** in Settings by default (**Google Drive, Dropbox, GitHub Gist, Browser Sync, and WebDAV**), plus optional **Microsoft OneDrive** support (hidden from the Settings UI by default when `WXT_ONEDRIVE_CLIENT_ID` is not configured at build time, and automatically revealed once a build provides it). Each provider keeps its own remote file, account metadata, merge baseline, and optional E2EE passphrase—data is never automatically transferred between providers:
 
-| Cloud sync provider | Auth & setup | Browser support | Storage location & visibility | Scheduled auto-sync | Encryption & sensitive-data notes |
+| Cloud sync provider | Auth & setup | Browser support & availability | Storage location & visibility | Scheduled auto-sync | Encryption & sensitive-data notes |
 | --- | --- | --- | --- | --- | --- |
 | **Google Drive** | Google OAuth (no refresh token) | Chrome (native) & desktop Chromium (Dia, Brave, Vivaldi, Arc, Opera, Edge via web OAuth) | Hidden `appDataFolder` (not listed in My Drive) | Manual only | Custom E2EE passphrase supported & recommended |
-| **Microsoft OneDrive** | Entra ID OAuth 2.0 + S256 PKCE (no refresh token) | Chrome, Edge, Firefox (when build includes `WXT_ONEDRIVE_CLIENT_ID`) | Visible `Apps/FluentRead` folder | Manual only | Custom E2EE passphrase supported & recommended |
 | **Dropbox** | Scoped App Folder OAuth 2.0 + S256 PKCE (no refresh token) | Chrome, Edge, Firefox (built-in official public App key by default; public availability depends on Production Approval) | Visible `Apps/<app>` folder | Manual only | Custom E2EE passphrase supported & recommended |
 | **GitHub Gist** | Minimal `gist`-only PAT (zero OAuth approval) | **All browsers** (Chrome, Edge, Firefox, Safari) | Strictly **Secret Gist (`public: false`)** | **Supported** (opt-in) | Secret Gists are URL-readable; Custom E2EE strongly recommended |
 | **Browser Native Sync** | **Zero config** (uses browser account `browser.storage.sync`) | Chrome, Edge, Firefox & browsers with `storage.sync` | Browser account extension sync (~**92 KB** compressed cap) | **Supported** (opt-in) | **Strict E2EE gate:** Custom E2EE passphrase is **required** to upload Sensitive settings / API keys |
 | **WebDAV** | Server URL + username + app password | **All browsers** (Nutstore, Koofr, Synology NAS, Nextcloud, etc.) | Chosen folder `FluentRead/fluentread-config.encrypted.json` | **Supported** (opt-in) | Custom E2EE passphrase supported & recommended |
+| **Microsoft OneDrive** *(optional build)* | Entra ID OAuth 2.0 + S256 PKCE (no refresh token) | Chrome, Edge, Firefox (hidden by default when `WXT_ONEDRIVE_CLIENT_ID` is unset; auto-shown once configured) | Visible `Apps/FluentRead` folder | Manual only | Custom E2EE passphrase supported & recommended |
 
 - **Zero-config everyday settings sync:** Pick **Browser Native Sync** (add a Custom E2EE passphrase if you also want to sync API keys).
 - **Cross-browser sync including Safari & Firefox with auto-sync:** Pick **GitHub Gist** or **WebDAV**.
-- **One-click OAuth with major cloud drives:** Pick **Google Drive**, **Microsoft OneDrive**, or **Dropbox**.
+- **One-click OAuth with major cloud drives:** Pick **Google Drive** or **Dropbox** (plus **Microsoft OneDrive** on builds configured with `WXT_ONEDRIVE_CLIENT_ID`).
 
 ## 4. Cloud backup scope, E2EE passphrase & learning sync {#cloud-backup-scope-and-sensitive-settings}
 
@@ -99,7 +99,7 @@ See [Privacy policy · Google Drive sync](/en/guide/privacy#google-drive-configu
 
 ### Microsoft OneDrive {#onedrive-configuration-sync}
 
-Supported on **Chrome, Edge, and Firefox** when the build includes a configured public `WXT_ONEDRIVE_CLIENT_ID` (unconfigured builds display a clear unavailable notice without launching a failing OAuth popup):
+Supported on **Chrome, Edge, and Firefox**, **hidden from the Settings UI by default when `WXT_ONEDRIVE_CLIENT_ID` is not set at build time**, and automatically revealed once a build includes a valid public `WXT_ONEDRIVE_CLIENT_ID`:
 
 1. Select **Microsoft OneDrive** under **Cloud backup** and confirm sync scope & E2EE settings.
 2. Start sync and sign in with a personal Microsoft account or permitted work/school account (Entra ID Authorization Code + S256 PKCE, minimal delegated scopes `Files.ReadWrite.AppFolder` and `User.Read`, no `offline_access` / refresh token; short-lived token lives only in `browser.storage.session` for the active transaction).

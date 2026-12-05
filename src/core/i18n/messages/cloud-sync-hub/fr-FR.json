@@ -1,5 +1,5 @@
 {
-  "settings.cloudHub.recommendation": "Conseil : la synchronisation du navigateur ne nécessite aucune configuration, GitHub Gist fonctionne sur tous les navigateurs et Google Drive / OneDrive / Dropbox conviennent aux disques cloud.",
+  "settings.cloudHub.recommendation": "Conseil : la synchronisation du navigateur ne nécessite aucune configuration, GitHub Gist fonctionne sur tous les navigateurs et Google Drive / Dropbox conviennent aux disques cloud.",
   "settings.cloudHub.provider.google-drive.summary": "Espace app masqué · Chrome / Edge",
   "settings.cloudHub.provider.onedrive.summary": "Dossier d'application · Multi-navigateurs",
   "settings.cloudHub.provider.dropbox.summary": "Dossier app isolé · Multi-navigateurs",

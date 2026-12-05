@@ -1,10 +1,10 @@
 # OneDrive 配置同步：原理、申请与接入教程
 
-核对日期：2026-12-04。适用于 FluentRead 重新设计的云同步架构中的 OneDrive 集成（基于 Microsoft Graph、`browser.identity.launchWebAuthFlow`、OAuth 2.0 授权码 + S256 PKCE，以及共享的 `src/platform/oauth/pkceSession.ts` 会话层）。
+核对日期：2026-12-05。适用于 FluentRead 重新设计的云同步架构中的 OneDrive 集成（基于 Microsoft Graph、`browser.identity.launchWebAuthFlow`、OAuth 2.0 授权码 + S256 PKCE，以及共享的 `src/platform/oauth/pkceSession.ts` 会话层）。
 
 > 面向维护者：你只需在 Microsoft Entra 管理中心创建一次公开客户端应用，并在构建时注入公开的 `WXT_ONEDRIVE_CLIENT_ID`。最终用户只需在 **设置 → 备份与恢复 → 云备份 → Microsoft OneDrive** 中点击同步，登录自己的微软账号并确认保存、恢复或逐项合并，无需注册应用或填写 Client ID。
 
-未配置 `WXT_ONEDRIVE_CLIENT_ID` 的构建会优雅降级并显示“当前构建未配置 Microsoft OneDrive 客户端标识”（`settings.onedrive.error.notConfigured`），不会打开注定失败的授权窗口。本页属于维护者文档（位于 `docs/maintainers/`，不进入 VitePress 官网输出）；面向用户的数据处理说明见[隐私政策](../guide/privacy.md)与 [Privacy policy](../en/guide/privacy.md)。
+当构建未配置合法的 `WXT_ONEDRIVE_CLIENT_ID`（当前默认构建状态）时，**设置页云同步中心会自动隐藏 Microsoft OneDrive 入口**（展示 Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 共 5 项，且不轮询 OneDrive 状态）；后台同步模块亦会返回 `settings.onedrive.error.notConfigured`，绝不打开无效授权窗口。一旦构建注入合法 UUID 格式的 `WXT_ONEDRIVE_CLIENT_ID`，OneDrive 卡片会自动显示并启用。本页属于维护者文档（位于 `docs/maintainers/`，不进入 VitePress 官网输出）；面向用户的数据处理说明见[隐私政策](../guide/privacy.md)与 [Privacy policy](../en/guide/privacy.md)。
 
 ## 1. 架构升级与能力范围
 
@@ -187,7 +187,7 @@ pnpm build:firefox
 
 | 现象或错误 | 优先检查 |
 | --- | --- |
-| 提示“未配置 Microsoft OneDrive 客户端标识” | 核对 `WXT_ONEDRIVE_CLIENT_ID` 是否为合法 UUID 且重新执行了构建与扩展重载 |
+| 设置页看不到 OneDrive 入口 / 提示未配置客户端标识 | 核对 `WXT_ONEDRIVE_CLIENT_ID` 是否为合法 UUID（留空或无效时设置页默认隐藏 OneDrive）并确认已重新构建与重载扩展 |
 | `AADSTS50011` / 回调地址不匹配 | 检查 Entra SPA 平台的 Redirect URI 是否与当前浏览器的 `identity.getRedirectURL('onedrive')` 一字不差 |
 | `AADSTS9002326` / 跨域换码被拒 | 平台类型误选 Web 或 Desktop；必须改为 **Single-page application (SPA)** |
 | 个人账号无法登录 | 应用注册的“支持的账号类型”需选“任何组织目录 + 个人 Microsoft 账号” |

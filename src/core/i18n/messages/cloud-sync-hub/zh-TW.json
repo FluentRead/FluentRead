@@ -1,5 +1,5 @@
 {
-  "settings.cloudHub.recommendation": "推薦：瀏覽器原生同步免設定，GitHub Gist 支援全瀏覽器，Google Drive / OneDrive / Dropbox 適合雲端硬碟使用者。",
+  "settings.cloudHub.recommendation": "推薦：瀏覽器原生同步免設定，GitHub Gist 支援全瀏覽器，Google Drive / Dropbox 適合雲端硬碟使用者。",
   "settings.cloudHub.provider.google-drive.summary": "隱藏應用程式資料區 · Chrome / Edge",
   "settings.cloudHub.provider.onedrive.summary": "應用程式資料夾 · 跨瀏覽器",
   "settings.cloudHub.provider.dropbox.summary": "獨立應用程式目錄 · 跨瀏覽器",

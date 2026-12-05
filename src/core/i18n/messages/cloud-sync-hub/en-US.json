@@ -1,5 +1,5 @@
 {
-  "settings.cloudHub.recommendation": "Tip: Browser Sync needs zero setup, GitHub Gist works across all browsers, and Google Drive / OneDrive / Dropbox fit cloud-drive workflows.",
+  "settings.cloudHub.recommendation": "Tip: Browser Sync needs zero setup, GitHub Gist works across all browsers, and Google Drive / Dropbox fit cloud-drive workflows.",
   "settings.cloudHub.provider.google-drive.summary": "Hidden app data · Chrome / Edge",
   "settings.cloudHub.provider.onedrive.summary": "App folder · Cross-browser",
   "settings.cloudHub.provider.dropbox.summary": "Scoped app folder · Cross-browser",

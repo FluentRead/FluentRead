@@ -1,5 +1,5 @@
 {
-  "settings.cloudHub.recommendation": "추천: 브라우저 동기화는 별도 설정이 필요 없고, GitHub Gist는 모든 브라우저를 지원하며, Google Drive / OneDrive / Dropbox는 클라우드 드라이브 사용자에게 적합합니다.",
+  "settings.cloudHub.recommendation": "추천: 브라우저 동기화는 별도 설정이 필요 없고, GitHub Gist는 모든 브라우저를 지원하며, Google Drive / Dropbox는 클라우드 드라이브 사용자에게 적합합니다.",
   "settings.cloudHub.provider.google-drive.summary": "숨김 앱 데이터 영역 · Chrome / Edge",
   "settings.cloudHub.provider.onedrive.summary": "앱 폴더 · 크로스 브라우저",
   "settings.cloudHub.provider.dropbox.summary": "격리된 앱 폴더 · 크로스 브라우저",

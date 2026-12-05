@@ -115,17 +115,22 @@ import 'element-plus/es/components/alert/style/css';
 import 'element-plus/es/components/tooltip/style/css';
 import {Lock} from '@element-plus/icons-vue';
 import {CLOUD_SYNC_PROVIDER_IDS, isCloudSyncProviderId, type CloudSyncProviderId} from '@/src/core/config/cloudSync';
+import {ONEDRIVE_CLIENT_ID_PATTERN} from '@/src/platform/onedrive/constants';
 import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import {useUiI18n} from '@/src/ui/i18n';
 import GoogleDriveSync from './GoogleDriveSync.vue';
 import WebDavBackup from './WebDavBackup.vue';
 
+declare const __FLUENTREAD_ONEDRIVE_CLIENT_ID__: string | undefined;
+
 const {t} = useUiI18n();
 const hasExtensionBackground = import.meta.env.BROWSER !== 'userscript';
+const oneDriveEnabled = typeof __FLUENTREAD_ONEDRIVE_CLIENT_ID__ === 'string'
+  && ONEDRIVE_CLIENT_ID_PATTERN.test(__FLUENTREAD_ONEDRIVE_CLIENT_ID__.trim());
 
 const lazyPanels: Partial<Record<CloudSyncProviderId, Component>> = hasExtensionBackground
   ? {
-    onedrive: defineAsyncComponent(() => import('./OneDriveSync.vue')),
+    ...(oneDriveEnabled ? {onedrive: defineAsyncComponent(() => import('./OneDriveSync.vue'))} : {}),
     dropbox: defineAsyncComponent(() => import('./DropboxSync.vue')),
     'github-gist': defineAsyncComponent(() => import('./GitHubGistSync.vue')),
     'browser-sync': defineAsyncComponent(() => import('./BrowserSyncBackup.vue')),
@@ -159,7 +164,9 @@ const providerStatusMessageTypes: Readonly<Record<CloudSyncProviderId, string>> 
   webdav: 'webDavConfigBackup',
 };
 
-const providers = computed(() => CLOUD_SYNC_PROVIDER_IDS.map(id => ({
+const visibleProviderIds = CLOUD_SYNC_PROVIDER_IDS.filter(id => id !== 'onedrive' || oneDriveEnabled);
+
+const providers = computed(() => visibleProviderIds.map(id => ({
   id,
   label: id === 'browser-sync' ? t('settings.cloudHub.provider.browser-sync.name') : providerBrandNames[id],
   summaryKey: `settings.cloudHub.provider.${id}.summary`,
@@ -172,7 +179,7 @@ const observedStatuses = reactive<Partial<Record<CloudSyncProviderId, DriveSyncS
 
 try {
   const saved = localStorage.getItem('fluentread-cloud-backup-method');
-  if (isCloudSyncProviderId(saved)) selected.value = saved;
+  if (isCloudSyncProviderId(saved) && (saved !== 'onedrive' || oneDriveEnabled)) selected.value = saved;
 } catch { /* 存储受限时仍可使用默认选择。 */ }
 
 watch(selected, value => {
@@ -247,7 +254,7 @@ onMounted(() => {
   const sendMessage = browser?.runtime?.sendMessage;
   if (typeof sendMessage !== 'function') return;
   const probeClientId = typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : 'cloud-hub-probe';
-  void Promise.allSettled(CLOUD_SYNC_PROVIDER_IDS.map(async id => {
+  void Promise.allSettled(visibleProviderIds.map(async id => {
     const response = await sendMessage.call(browser.runtime, {
       type: providerStatusMessageTypes[id],
       action: 'status',

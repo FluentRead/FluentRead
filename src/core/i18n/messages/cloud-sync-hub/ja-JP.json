@@ -1,5 +1,5 @@
 {
-  "settings.cloudHub.recommendation": "おすすめ：ブラウザ同期は設定不要、GitHub Gist は全ブラウザ対応、Google Drive / OneDrive / Dropbox はクラウドストレージ派に最適です。",
+  "settings.cloudHub.recommendation": "おすすめ：ブラウザ同期は設定不要、GitHub Gist は全ブラウザ対応、Google Drive / Dropbox はクラウドストレージ派に最適です。",
   "settings.cloudHub.provider.google-drive.summary": "非公開アプリ領域 · Chrome / Edge",
   "settings.cloudHub.provider.onedrive.summary": "アプリフォルダ · クロスブラウザ",
   "settings.cloudHub.provider.dropbox.summary": "専用アプリフォルダ · クロスブラウザ",

@@ -1,5 +1,5 @@
 {
-  "settings.cloudHub.recommendation": "推荐：浏览器原生同步免配置，GitHub Gist 支持全浏览器，Google Drive / OneDrive / Dropbox 适合云盘用户。",
+  "settings.cloudHub.recommendation": "推荐：浏览器原生同步免配置，GitHub Gist 支持全浏览器，Google Drive / Dropbox 适合云盘用户。",
   "settings.cloudHub.provider.google-drive.summary": "隐藏应用数据区 · Chrome / Edge",
   "settings.cloudHub.provider.onedrive.summary": "应用文件夹 · 跨浏览器",
   "settings.cloudHub.provider.dropbox.summary": "独立应用目录 · 跨浏览器",

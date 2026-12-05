@@ -1,5 +1,5 @@
 {
-  "settings.cloudHub.recommendation": "Совет: синхронизация браузера не требует настройки, GitHub Gist работает во всех браузерах, а Google Drive / OneDrive / Dropbox удобны для облачных дисков.",
+  "settings.cloudHub.recommendation": "Совет: синхронизация браузера не требует настройки, GitHub Gist работает во всех браузерах, а Google Drive / Dropbox удобны для облачных дисков.",
   "settings.cloudHub.provider.google-drive.summary": "Скрытая область · Chrome / Edge",
   "settings.cloudHub.provider.onedrive.summary": "Папка приложения · Кроссбраузерно",
   "settings.cloudHub.provider.dropbox.summary": "Изолированная папка · Кроссбраузерно",

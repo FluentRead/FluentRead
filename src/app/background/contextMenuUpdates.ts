@@ -1,11 +1,13 @@
 /**
  * @file src/app/background/contextMenuUpdates.ts
- * 文件职责：按活动标签页的真实状态更新全局右键菜单，并保证迟到查询不会覆盖当前菜单。
- * 主要内容：提供文档和快照归属捕获工厂，捕获设置与结构身份，按接受顺序屏蔽旧请求，复用点击结果快照或只读取一次页面真值，仅为标题或可见性发生变化的条目写入原生菜单；在原生队列内再次确认活动页，查询或单项写入失败受控结束且可重试。
+ * 文件职责：按活动标签页的页面类型与真实翻译状态更新全局右键菜单，并保证迟到查询不会覆盖当前菜单。
+ * 主要内容：提供文档和快照归属捕获工厂，识别普通网页、PDF、扩展阅读页与不可翻译页，按接受顺序屏蔽旧请求，复用点击结果快照或只读取一次页面真值，仅为标题或可见性发生变化的条目写入原生菜单。
  * 模块边界：只处理菜单标题与可见性的异步更新，不创建或删除菜单、不订阅配置、不执行点击；原生串行队列及结构生命周期由安装模块持有。
  */
-import {resolveContextMenuPresentation, type ContextMenuPlanItem} from '@/src/core/context-menu/domain';
+import {resolveContextMenuPresentation, type ContextMenuPageState, type ContextMenuPlanItem} from '@/src/core/context-menu/domain';
 import {renderContextMenuTitle} from '@/src/core/context-menu/presentation';
+import {config} from '@/src/services/config/store';
+import {classifyContextMenuPageKind, resolveContextMenuSiteDisabled} from './contextMenuPageContext';
 import {isBrowserTabId, type TabTranslationState, type TabTranslationStateStore} from './tabTranslationState';
 import type {TabTranslationStateReader} from './tabTranslationQuery';
 import type {ContextMenuClickTab} from './contextMenuActions';
@@ -61,11 +63,32 @@ export function createContextMenuUpdater({isSupported, getSettings, getPlan, mut
         try {
             // 只接受当前活动页；忽略后台页请求时，不取消已接受的活动页更新。
             const activeTabs = await browser.tabs.query({active: true, lastFocusedWindow: true}) as ContextMenuClickTab[];
-            if (!ownsMenu() || request < acceptedUpdate || !activeTabs.some(tab => tab.id === tabId)) return;
+            const activeTab = activeTabs.find(tab => tab.id === tabId);
+            if (!ownsMenu() || request < acceptedUpdate || !activeTab) return;
             acceptedUpdate = request;
-            const state = known ?? await readTabTranslationState(tabId, true);
-            if (!current()) return;
-            const presentations = resolveContextMenuPresentation(items, state, snapshot.display).map(item => ({
+            const tabUrl = activeTab.url || activeTab.pendingUrl;
+            const pageKind = classifyContextMenuPageKind(tabUrl);
+            let pageState: ContextMenuPageState;
+            if (pageKind === 'unsupported' || pageKind === 'documentReader') {
+                pageState = {isTranslated: false, isSiteDisabled: false, isTranslating: false, pageKind};
+            } else if (pageKind === 'pdf') {
+                pageState = {
+                    isTranslated: false,
+                    isSiteDisabled: resolveContextMenuSiteDisabled(tabUrl, false, config.disabledExtensionDomains),
+                    isTranslating: false,
+                    pageKind,
+                };
+            } else {
+                const state = known ?? await readTabTranslationState(tabId, true);
+                if (!current()) return;
+                pageState = {
+                    isTranslated: state.isTranslated,
+                    isSiteDisabled: resolveContextMenuSiteDisabled(tabUrl, state.isSiteDisabled, config.disabledExtensionDomains),
+                    isTranslating: state.isTranslated && state.toolbarStatus === 'translating',
+                    pageKind,
+                };
+            }
+            const presentations = resolveContextMenuPresentation(items, pageState, snapshot.display).map(item => ({
                 menuItemId: item.menuItemId,
                 properties: {title: renderContextMenuTitle(item, snapshot.titleContext), visible: item.visible},
             }));
@@ -92,5 +115,4 @@ export function createContextMenuUpdater({isSupported, getSettings, getPlan, mut
             console.error('Failed to update context menu:', error);
         }
     };
-
 }

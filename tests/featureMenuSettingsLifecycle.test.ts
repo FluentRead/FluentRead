@@ -252,4 +252,12 @@ describe('右键入口实际缓存模板与能力门禁', () => {
   it('入口名全部保留，普通默认调用允许开关且前置不可用时保留用户偏好', async () => {
     const config = runtime.reactive(new Config());config.selectionAreaEnabled = true;await mountMenu(config,{active:undefined});eventOf(menuControl('translateArea'))(true);await settle();expect(config.contextMenuEntries.translateArea).toBe(true);expect(menuControl('translateArea').hasAttribute('disabled')).toBe(false);config.selectionAreaEnabled = false;await settle();expect(config.contextMenuEntries.translateArea).toBe(true);expect(menuControl('translateArea').hasAttribute('disabled')).toBe(true)
   })
+  it('标题显示快捷键开关遵守活跃态与总开关门禁，拒绝非布尔写入', async () => {
+    await mountMenu();const toggle = () => document.querySelector('[data-context-menu-option="showShortcut"] input')!
+    expect(toggle().getAttribute('data-model-value')).toBe('true')
+    eventOf(toggle())('false');expect(props.config.contextMenuShowShortcut).toBe(true)
+    const old = eventOf(toggle());eventOf(toggle())(false);await settle();expect(props.config.contextMenuShowShortcut).toBe(false);expect(toggle().getAttribute('data-model-value')).toBe('false')
+    old(true);expect(props.config.contextMenuShowShortcut).toBe(false)
+    const beforeDisable = eventOf(toggle());eventOf(master())(false);await settle();expect(document.querySelector('[data-context-menu-option="showShortcut"]')).toBeNull();beforeDisable(true);expect(props.config.contextMenuShowShortcut).toBe(false)
+  })
 })

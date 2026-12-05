@@ -40,7 +40,7 @@ import {localTranslationRussianMessages} from './localTranslation';
 import {personalCorrectionMessages} from './personalCorrections';
 import {task7Messages, task7LegacyText} from './task7Features';
 import {scenarioPresetsMessages} from './scenarioPresets';
-import {toolbarActionMessages} from './toolbarAction';
+import {toolbarActionMessages} from './toolbarAction'; import {contextMenuAdaptiveMessages} from './contextMenuAdaptive';
 import {inputWritingMessages} from './inputWriting';
 import {translationLoadingStylesMessages} from './translationLoadingStyles';
 import {documentLandingMessages} from './documentLanding';
@@ -59,7 +59,7 @@ export const ruRUMessages = {
     "toolbar.click.popup": "Открыть быструю панель",
     "toolbar.click.translate": "Перевести / Оригинал",
     "toolbar.openPopup": "Открыть быструю панель",
-    ...toolbarActionMessages['ru-RU'],
+    ...toolbarActionMessages['ru-RU'], ...contextMenuAdaptiveMessages['ru-RU'],
     ...inputWritingMessages['ru-RU'],
     ...translationLoadingStylesMessages['ru-RU'],
     ...documentLandingMessages['ru-RU'],
@@ -1008,13 +1008,13 @@ export const ruRUMessages = {
     'contextMenuSettings.masterDescription': "После отключения FluentRead исчезает из контекстного меню страницы. Горячие клавиши, плавающая кнопка и вход при наведении на изображение не меняются.",
     'contextMenuSettings.selectionDescription': "Появляется при клике правой кнопкой по выделенному тексту и открывает карточку перевода, не изменяя страницу.",
     'contextMenuSettings.selectionUnavailable': "сначала включите перевод выделения",
-    'contextMenuSettings.pageDescription': "Появляется при клике правой кнопкой по обычной области страницы; после перевода позволяет показать оригинал.",
+    'contextMenuSettings.pageDescription': "Меняется по состоянию страницы: «Остановить перевод» в процессе, показ оригинала после и PDF-читалка на PDF.",
     'contextMenuSettings.imageDescription': "Появляется при клике правой кнопкой по изображению, распознаёт текст на нём и переводит; повторный клик возвращает уже переведённое изображение.",
     'contextMenuSettings.imageUnavailable': "сначала включите перевод изображений",
-    'contextMenuSettings.areaDescription': "Доступно на странице, когда пункт перевода всей страницы выключен. Выделите область перетаскиванием.",
+    'contextMenuSettings.areaDescription': "Выделите область для перевода. Несколько пунктов в одном контексте автоматически объединяются в подменю.",
     'contextMenuSettings.areaUnavailable': "включите перевод области в поддерживаемом браузере",
     'contextMenuSettings.siteToggle': "Включение сайта",
-    'contextMenuSettings.siteToggleDescription': "Показывается, если пункты перевода для этого контекста выключены. На отключённом сайте пункты текста и страницы позволяют включить его снова.",
+    'contextMenuSettings.siteToggleDescription': "Добавляет переключатель сайта в меню текста и страницы; с другими пунктами уходит в подменю, а на отключённом сайте включает его снова.",
     'contextMenuSettings.showLanguage': "Указывать язык перевода",
     'contextMenuSettings.showLanguageDescription': "Называет язык прямо в меню, например «Перевести всю страницу (китайский упрощённый)».",
     'contextMenuSettings.showShortcut': "Указывать сочетание клавиш",

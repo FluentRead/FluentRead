@@ -673,6 +673,8 @@ export default defineConfig({
                 'src/app/background/contextMenuDelivery.ts',
                 'src/app/background/contextMenuClicks.ts',
                 'src/core/context-menu/feedback.ts',
+                'src/core/i18n/messages/contextMenuAdaptive.ts',
+                'src/app/background/contextMenuPageContext.ts',
                 'src/app/background/contextMenuPreferences.ts',
                 'src/features/selection-translation/content/contextMenuBridge.ts',
                 'src/features/area-translation/content/contextMenuBridge.ts',

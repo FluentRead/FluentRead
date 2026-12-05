@@ -70,7 +70,7 @@ describe('audit48 A controlled public boundaries', () => {
         vi.stubGlobal('browser', {tabs: {sendMessage}});
         const result = await runContextMenuAction('translatePage', 4, {frameId: 2}, {id: 4}, translated);
         if (process.env.AUDIT48_FRAME_PROOF) writeFileSync(`${process.env.AUDIT48_FRAME_PROOF}.${translated ? 'restore' : 'translate'}.json`, JSON.stringify({entry: 'runContextMenuAction', consumer: 'createContentRuntimeMessageHandler', clickedFrame: 2, translatedBefore: translated, transportCalls: sendMessage.mock.calls, deliveries, featureActions: state.frameActions, responses, finalFrames: [...frames], result}, null, 2));
-        expect(result).toEqual({handled: true, isTranslated: !translated});
+        expect(result).toEqual({handled: true, isTranslated: !translated, toolbarStatus: 'idle'});
         expect(deliveries).toEqual([0]);
         expect(frames.get(2)).toBe(false);
         expect(state.frameActions).toEqual([{frameId: 0, action: translated ? 'restore' : 'fullPage'}]);

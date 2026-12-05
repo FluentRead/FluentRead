@@ -20,11 +20,12 @@
           </span>
         </div>
         <div class="cloud-hero-meta" role="status">
-          <slot name="meta">
+          <slot v-if="$slots.meta" name="meta" />
+          <template v-else>
             <span v-if="accountLabel" data-testid="cloud-hero-account">{{ accountLabel }}</span>
             <span v-if="locationLabel" data-testid="cloud-hero-location">{{ locationLabel }}</span>
             <span data-testid="cloud-hero-last-sync">{{ lastSyncedLabel }}</span>
-          </slot>
+          </template>
         </div>
       </div>
       <div v-if="$slots.right" class="cloud-hero-right" data-testid="cloud-hero-right">

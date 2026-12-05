@@ -7,19 +7,28 @@ import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import {
     DEFAULT_MACOS_APP_CATEGORY,
+    SAFARI_LOCALIZED_DISPLAY_NAMES,
     applyContainerGuide,
     applyDeploymentTargets,
     applyPrivacyManifest,
     applySafariAppStoreMetadata,
     applySafariBundleIdentifiers,
+    applySafariLocalizedDisplayNames,
     applySafariMarketingVersions,
     buildSafariUnsigned,
     readMacOSSafariXCProject,
+    readSafariXCProject,
+    registerLocalizedInfoPlistInPbxproj,
+    registerLocalizedInfoPlistInXCProject,
+    registerPrivacyManifestInXCProject,
     resolveXcodeProjectFile,
     syncSafariContainerIcon,
     updateMacOSSafariXCProject,
+    updateSafariXCProject,
     verifySafariAppStoreMetadata,
     verifySafariEntitlements,
+    verifySafariLocalizedDisplayNames,
+    verifySafariManifest,
     verifySafariXcodeProject,
 } from '../scripts/safari/package.mjs';
 import {
@@ -592,10 +601,10 @@ test('modern macOS Xcode project.xcproj enforces macos-only boundary, rejects sy
     const xcprojPath = path.join(xcodeproj, 'project.xcproj');
     const bundleId = 'org.fluentread.ModernMac';
 
-    // Non-macOS platform rejected on xcproj
-    await assert.rejects(applyPrivacyManifest(xcodeproj, 'ios'), /仅支持 --platform macos/u);
-    await assert.rejects(verifySafariEntitlements(xcodeproj, 'both'), /仅支持 --platform macos/u);
-    await assert.rejects(verifySafariXcodeProject(root, {platform: 'ios'}), /仅支持 --platform macos/u);
+    // Mismatched platform on a macOS-only xcproj is rejected by XCProject/template validation
+    await assert.rejects(applyPrivacyManifest(xcodeproj, 'ios'), /XCProject/u);
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'both'), /XCProject/u);
+    await assert.rejects(verifySafariXcodeProject(root, {platform: 'ios'}), /平台不匹配|XCProject/u);
 
     // Low deployment target (10.14) rejected by verifySafariXcodeProject if not bumped
     await applyContainerGuide(xcodeproj, bundleId, 'macos');
@@ -780,4 +789,526 @@ test('signing-preflight classifies certificate types, warns on method mismatch, 
     assert.ok(report.commands[0].notarize.includes('xcrun notarytool submit'));
     assert.ok(report.commands[0].staple.includes('xcrun stapler staple'));
     assert.ok(report.commands[0].assess.includes('spctl --assess'));
+});
+
+function buildXcode26BuildSettingsPbxproj(platform, {
+    bundleId = 'org.example.FluentRead',
+    includeExtOutgoing = false,
+    includeManifestResourceAnchor = true,
+} = {}) {
+    let seq = 0;
+    const id = () => (++seq).toString(16).toUpperCase().padStart(24, '0');
+    const obj = (key, type, body) => `\t\t${key} /* ${type} */ = {\n\t\t\tisa = ${type};\n${body}\t\t};`;
+    const section = (type, entries) => `/* Begin ${type} section */\n${entries.join('\n')}\n/* End ${type} section */`;
+
+    const styleRefId = id();
+    const manifestRefId = id();
+    const styleBuildIds = (platform === 'both' ? [id(), id()] : [id()]);
+    const manifestBuildIds = includeManifestResourceAnchor ? (platform === 'both' ? [id(), id()] : [id()]) : [];
+    const fileRefs = [
+        `\t\t${styleRefId} /* Style.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = Style.css; sourceTree = "<group>"; };`,
+        ...(includeManifestResourceAnchor
+            ? [`\t\t${manifestRefId} /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = manifest.json; path = Resources/manifest.json; sourceTree = "<group>"; };`]
+            : []),
+    ];
+    const buildFiles = [
+        ...styleBuildIds.map(bid => `\t\t${bid} /* Style.css in Resources */ = {isa = PBXBuildFile; fileRef = ${styleRefId} /* Style.css */; };`),
+        ...manifestBuildIds.map(bid => `\t\t${bid} /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = ${manifestRefId} /* manifest.json */; };`),
+    ];
+    const groupId = id();
+    const groups = [
+        obj(groupId, 'PBXGroup', `\t\t\tchildren = (\n\t\t\t\t${styleRefId} /* Style.css */,\n\t\t\t);\n\t\t\tpath = Resources;\n`),
+    ];
+    const resourcePhases = [
+        ...styleBuildIds.map(bid => obj(id(), 'PBXResourcesBuildPhase', `\t\t\tfiles = (\n\t\t\t\t${bid} /* Style.css in Resources */,\n\t\t\t);\n`)),
+        ...manifestBuildIds.map(bid => obj(id(), 'PBXResourcesBuildPhase', `\t\t\tfiles = (\n\t\t\t\t${bid} /* manifest.json in Resources */,\n\t\t\t);\n`)),
+    ];
+
+    const configs = [], lists = [], targets = [], targetIds = [];
+    const makeConfigs = (sdk, bId, extraLines = '') => {
+        const listId = id();
+        const ids = ['Debug', 'Release'].map(name => {
+            const cid = id();
+            const deployLines = '\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 15.0;\n\t\t\t\tMACOSX_DEPLOYMENT_TARGET = 10.14;\n';
+            configs.push(obj(cid, 'XCBuildConfiguration',
+                `\t\t\tbuildSettings = {\n${extraLines}${deployLines}\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = ${bId};\n\t\t\t\tSDKROOT = ${sdk};\n\t\t\t};\n\t\t\tname = ${name};\n`));
+            return `\t\t\t\t${cid} /* ${name} */,`;
+        });
+        lists.push(obj(listId, 'XCConfigurationList', `\t\t\tbuildConfigurations = (\n${ids.join('\n')}\n\t\t\t);\n`));
+        return listId;
+    };
+
+    const projectId = id();
+    const projectList = makeConfigs(platform === 'macos' ? 'macosx' : 'iphoneos', bundleId);
+    for (const sdk of platform === 'both' ? ['macosx', 'iphoneos'] : [platform === 'ios' ? 'iphoneos' : 'macosx']) {
+        for (const kind of ['application', 'app-extension']) {
+            const tid = id();
+            let extra = '';
+            if (sdk === 'macosx') {
+                extra += '\t\t\t\tENABLE_APP_SANDBOX = YES;\n\t\t\t\tENABLE_HARDENED_RUNTIME = YES;\n';
+                if (kind === 'application' || includeExtOutgoing) {
+                    extra += '\t\t\t\tENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;\n';
+                }
+            }
+            const lid = makeConfigs(sdk, `${bundleId}${kind === 'app-extension' ? '.Extension' : ''}`, extra);
+            targetIds.push(tid);
+            targets.push(obj(tid, 'PBXNativeTarget',
+                `\t\t\tbuildConfigurationList = ${lid} /* configurations */;\n\t\t\tname = "FluentRead ${kind} ${sdk}";\n\t\t\tproductType = "com.apple.product-type.${kind}";\n`));
+        }
+    }
+    const project = obj(projectId, 'PBXProject',
+        `\t\t\tbuildConfigurationList = ${projectList} /* configurations */;\n\t\t\tknownRegions = (\n\t\t\t\ten,\n\t\t\t\tBase,\n\t\t\t);\n\t\t\ttargets = (\n${targetIds.map(k => `\t\t\t\t${k} /* target */,`).join('\n')}\n\t\t\t);\n`);
+
+    return [
+        section('PBXBuildFile', buildFiles),
+        section('PBXFileReference', fileRefs),
+        section('PBXGroup', groups),
+        section('PBXNativeTarget', targets),
+        section('PBXProject', [project]),
+        section('PBXResourcesBuildPhase', resourcePhases),
+        section('XCBuildConfiguration', configs),
+        section('XCConfigurationList', lists),
+    ].join('\n\n');
+}
+
+async function createXcode26BuildSettingsFixture(t, {platform = 'both', bundleId = 'org.example.FluentRead', includeExtOutgoing = false} = {}) {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'fluentread-safari-xcode26-'));
+    t.after(() => rm(root, {recursive: true, force: true}));
+    const xcodeproj = path.join(root, 'FluentRead.xcodeproj');
+    const appDir = platform === 'both' ? 'Shared (App)' : 'FluentRead';
+    const extDir = platform === 'both' ? 'Shared (Extension)' : 'FluentRead Extension';
+
+    await mkdir(xcodeproj, {recursive: true});
+    await mkdir(path.join(root, appDir, 'Resources/Base.lproj'), {recursive: true});
+    await writeFile(path.join(root, appDir, 'ViewController.swift'), 'class ViewController: NSObject {}');
+    await writeFile(path.join(root, appDir, 'Resources/Base.lproj/Main.html'), '<html></html>');
+    await writeFile(path.join(root, appDir, 'Resources/Style.css'), ':root {}');
+    await writeFile(path.join(root, appDir, 'Resources/Script.js'), 'function show() {}');
+
+    const iosPlist = '<?xml version="1.0"?><plist><dict><key>SFSafariWebExtensionConverterVersion</key><string>26.2</string><key>UIApplicationSceneManifest</key><dict/></dict></plist>\n';
+    const macPlist = '<?xml version="1.0"?><plist><dict><key>SFSafariWebExtensionConverterVersion</key><string>26.2</string></dict></plist>\n';
+    if (platform === 'both') {
+        await mkdir(path.join(root, 'iOS (App)'), {recursive: true});
+        await mkdir(path.join(root, 'macOS (App)'), {recursive: true});
+        await writeFile(path.join(root, 'iOS (App)/Info.plist'), iosPlist);
+        await writeFile(path.join(root, 'macOS (App)/Info.plist'), macPlist);
+    } else {
+        await writeFile(path.join(root, appDir, 'Info.plist'), macPlist);
+    }
+
+    await writeValidSafariExtension(path.join(root, extDir, 'Resources'));
+    await writeFile(path.join(xcodeproj, 'project.pbxproj'), buildXcode26BuildSettingsPbxproj(platform, {bundleId, includeExtOutgoing}));
+    return {root, xcodeproj, appDir, extDir};
+}
+
+test('Xcode 26.2 build-settings entitlements mode patches missing ENABLE_OUTGOING_NETWORK_CONNECTIONS, rejects unsafe settings, and passes verifySafariXcodeProject', async t => {
+    const {root, xcodeproj} = await createXcode26BuildSettingsFixture(t, {platform: 'both', includeExtOutgoing: false});
+    const pbxPath = path.join(xcodeproj, 'project.pbxproj');
+    const bundleId = 'org.fluentread.Xcode26';
+
+    let pbx = await readFile(pbxPath, 'utf8');
+    pbx = applyDeploymentTargets(pbx, 'both');
+    pbx = applySafariBundleIdentifiers(pbx, bundleId, 'both');
+    pbx = applySafariMarketingVersions(pbx, {marketingVersion: '0.0.44', buildNumber: '44', platform: 'both'});
+    await writeFile(pbxPath, pbx);
+    await applyContainerGuide(xcodeproj, bundleId, 'both');
+    await applySafariAppStoreMetadata(xcodeproj, 'both');
+    await applySafariLocalizedDisplayNames(xcodeproj, 'both');
+    await applyPrivacyManifest(xcodeproj, 'both');
+
+    // Without patch, Extension missing ENABLE_OUTGOING_NETWORK_CONNECTIONS fails
+    await assert.rejects(
+        verifySafariEntitlements(xcodeproj, 'both', {patch: false}),
+        /ENABLE_OUTGOING_NETWORK_CONNECTIONS/u,
+    );
+
+    // With patch: true, patches Extension Debug/Release deterministically and verifies readback
+    const patched = await verifySafariEntitlements(xcodeproj, 'both', {patch: true});
+    assert.equal(patched.verified, true);
+    assert.equal(patched.mode, 'xcode26-build-settings');
+    assert.equal(patched.files.length, 4);
+    assert.ok(patched.files.every(f => f.mode === 'xcode26-build-settings' && f.appSandbox === true && f.networkClient === true && f.hardenedRuntime === true));
+    assert.equal(patched.files.filter(f => f.patched).length, 2);
+
+    // Subsequent read-only audit & full verifySafariXcodeProject pass cleanly
+    const audit = await verifySafariXcodeProject(root, {
+        platform: 'both',
+        bundleId,
+        marketingVersion: '0.0.44',
+        buildNumber: '44',
+        requireAppStoreMetadata: true,
+        requireLocalizedDisplayNames: true,
+    });
+    assert.equal(audit.verified, true);
+    assert.equal(audit.entitlements.mode, 'xcode26-build-settings');
+    assert.equal(audit.localizedDisplayNames.verified, true);
+    assert.deepEqual(audit.localizedDisplayNames.locales, ['en', 'zh-Hans', 'zh-Hant']);
+
+    // Reject dangerous ENABLE_INCOMING_NETWORK_CONNECTIONS = YES
+    const patchedPbx = await readFile(pbxPath, 'utf8');
+    await writeFile(pbxPath, patchedPbx.replace(
+        'ENABLE_APP_SANDBOX = YES;',
+        'ENABLE_APP_SANDBOX = YES;\n\t\t\t\tENABLE_INCOMING_NETWORK_CONNECTIONS = YES;',
+    ));
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'both'), /ENABLE_INCOMING_NETWORK_CONNECTIONS/u);
+
+    // Reject explicit ENABLE_APP_SANDBOX = NO
+    await writeFile(pbxPath, patchedPbx.replace('ENABLE_APP_SANDBOX = YES;', 'ENABLE_APP_SANDBOX = NO;'));
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'both'), /显式禁用了 ENABLE_APP_SANDBOX/u);
+
+    // Reject conditional ENABLE_APP_SANDBOX[...] override
+    await writeFile(pbxPath, patchedPbx.replace(
+        'ENABLE_APP_SANDBOX = YES;',
+        'ENABLE_APP_SANDBOX = YES;\n\t\t\t\t"ENABLE_APP_SANDBOX[sdk=macosx*]" = NO;',
+    ));
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'both'), /条件 entitlement 构建设置覆盖/u);
+});
+
+test('Xcode 26.2 build-settings entitlements mode works for modern macOS project.xcproj', async t => {
+    const {root, xcodeproj, appDir, extDir} = await createSafariXCProjectFixture(t, {projectDeploymentTarget: '14.0'});
+    const xcprojPath = path.join(xcodeproj, 'project.xcproj');
+    const bundleId = 'org.fluentread.ModernXcode26';
+
+    // Replace CODE_SIGN_ENTITLEMENTS with Xcode 26 build settings (Extension missing outgoing network)
+    const xcproj = JSON.stringify({
+        configurations: ['Debug', 'Release'],
+        'default-configuration': 'Release',
+        'build-settings': {
+            SDKROOT: 'macosx',
+            MACOSX_DEPLOYMENT_TARGET: '14.0',
+        },
+        targets: [
+            {
+                id: 'MACOS-APP-01',
+                name: 'FluentRead',
+                'product-type': 'application',
+                'build-settings': {
+                    PRODUCT_BUNDLE_IDENTIFIER: bundleId,
+                    MARKETING_VERSION: '0.0.44',
+                    CURRENT_PROJECT_VERSION: '44',
+                    ENABLE_APP_SANDBOX: 'YES',
+                    ENABLE_HARDENED_RUNTIME: 'YES',
+                    ENABLE_OUTGOING_NETWORK_CONNECTIONS: 'YES',
+                },
+            },
+            {
+                id: 'MACOS-EXT-02',
+                name: 'FluentRead Extension',
+                'product-type': 'app-extension',
+                'build-settings': {
+                    PRODUCT_BUNDLE_IDENTIFIER: `${bundleId}.Extension`,
+                    MARKETING_VERSION: '0.0.44',
+                    CURRENT_PROJECT_VERSION: '44',
+                    ENABLE_APP_SANDBOX: 'YES',
+                    ENABLE_HARDENED_RUNTIME: 'YES',
+                },
+            },
+        ],
+    }, null, 2);
+    await writeFile(xcprojPath, `${xcproj}\n`);
+    await rm(path.join(root, appDir, 'FluentRead.entitlements'));
+    await rm(path.join(root, extDir, 'FluentRead Extension.entitlements'));
+
+    await applyContainerGuide(xcodeproj, bundleId, 'macos');
+    await applySafariAppStoreMetadata(xcodeproj, 'macos');
+    await applySafariLocalizedDisplayNames(xcodeproj, 'macos');
+    await applyPrivacyManifest(xcodeproj, 'macos');
+
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'macos', {patch: false}), /ENABLE_OUTGOING_NETWORK_CONNECTIONS/u);
+    const patched = await verifySafariEntitlements(xcodeproj, 'macos', {patch: true});
+    assert.equal(patched.verified, true);
+    assert.equal(patched.mode, 'xcode26-build-settings');
+
+    const audit = await verifySafariXcodeProject(root, {
+        platform: 'macos',
+        bundleId,
+        requireAppStoreMetadata: true,
+        requireLocalizedDisplayNames: true,
+    });
+    assert.equal(audit.verified, true);
+    assert.equal(audit.entitlements.mode, 'xcode26-build-settings');
+    assert.equal(audit.localizedDisplayNames.registration, 'xcproj-filesystem-sync');
+});
+
+test('applySafariLocalizedDisplayNames & registerLocalizedInfoPlistInPbxproj write deterministic InfoPlist.strings for App and Extension targets', async t => {
+    const {root, xcodeproj, appDir} = await createXcode26BuildSettingsFixture(t, {platform: 'both', includeExtOutgoing: true});
+    const pbxPath = path.join(xcodeproj, 'project.pbxproj');
+
+    // Strict verification fails before applying
+    await assert.rejects(verifySafariLocalizedDisplayNames(xcodeproj, 'both', {strict: true}), /缺少本地化显示名称文件/u);
+
+    const first = await applySafariLocalizedDisplayNames(xcodeproj, 'both');
+    assert.equal(first.verified, true);
+    assert.equal(first.registration, 'pbxproj');
+    assert.match(first.variantGroupId, /^[A-F0-9]{24}$/u);
+    // 2 App targets (Style.css) + 2 Extension targets (manifest.json) = 4 build file entries
+    assert.equal(first.buildFileIds.length, 4);
+
+    // Check written UTF-8 .strings content & knownRegions update
+    const zhHans = await readFile(path.join(root, appDir, 'Resources/zh-Hans.lproj/InfoPlist.strings'), 'utf8');
+    const zhHant = await readFile(path.join(root, appDir, 'Resources/zh-Hant.lproj/InfoPlist.strings'), 'utf8');
+    const en = await readFile(path.join(root, appDir, 'Resources/en.lproj/InfoPlist.strings'), 'utf8');
+    assert.ok(zhHans.includes(`"CFBundleDisplayName" = "${SAFARI_LOCALIZED_DISPLAY_NAMES['zh-Hans']}";`));
+    assert.ok(zhHant.includes(`"CFBundleDisplayName" = "${SAFARI_LOCALIZED_DISPLAY_NAMES['zh-Hant']}";`));
+    assert.ok(en.includes(`"CFBundleDisplayName" = "${SAFARI_LOCALIZED_DISPLAY_NAMES.en}";`));
+
+    const pbxAfter = await readFile(pbxPath, 'utf8');
+    assert.ok(pbxAfter.includes('"zh-Hans",') && pbxAfter.includes('"zh-Hant",'));
+    assert.ok(pbxAfter.includes('/* Begin PBXVariantGroup section */'));
+
+    // Idempotent second call preserves exact IDs
+    const second = await applySafariLocalizedDisplayNames(xcodeproj, 'both');
+    assert.equal(second.variantGroupId, first.variantGroupId);
+    assert.deepEqual(second.fileRefIds, first.fileRefIds);
+    assert.deepEqual(second.buildFileIds, first.buildFileIds);
+
+    // Missing PBXGroup entry rejected by registerLocalizedInfoPlistInPbxproj
+    const brokenGroup = pbxAfter.replace(`\t\t\t\t${first.variantGroupId} /* InfoPlist.strings */,\n`, '');
+    assert.throws(() => registerLocalizedInfoPlistInPbxproj(brokenGroup), /PBXGroup 子项缺失或重复/u);
+});
+
+test('verifySafariManifest aligns with Safari Slice A manifest (activeTab, commands, icons, open_in_tab) and rejects match_about_blank or duplicate permissions', () => {
+    const validManifest = {
+        manifest_version: 2,
+        name: '__MSG_extensionName__',
+        description: '__MSG_extensionDescription__',
+        default_locale: 'en',
+        version: '0.0.44',
+        permissions: ['storage', 'unlimitedStorage', 'alarms', 'contextMenus', 'declarativeNetRequestWithHostAccess', 'activeTab', '<all_urls>'],
+        optional_permissions: Object.values(FREE_PROVIDER_ORIGINS).flat(),
+        background: {page: 'safari-background.html', persistent: false},
+        browser_action: {
+            default_popup: 'popup.html',
+            default_title: '__MSG_extensionToolbarTitle__',
+            default_icon: {16: 'icon/16.png', 32: 'icon/32.png', 128: 'icon/128.png'},
+        },
+        icons: {16: 'icon/16.png', 32: 'icon/32.png', 128: 'icon/128.png'},
+        options_ui: {page: 'options.html', open_in_tab: true},
+        commands: {
+            _execute_browser_action: {description: '__MSG_commandOpenPopup__'},
+            'toggle-page-translation': {description: '__MSG_commandTogglePageTranslation__'},
+        },
+        browser_specific_settings: {safari: {strict_min_version: '26.0'}},
+        content_scripts: [
+            {matches: ['<all_urls>'], js: ['content-scripts/content.js']},
+            {matches: ['<all_urls>'], js: ['content-scripts/shadowBridge.js'], world: 'MAIN'},
+        ],
+        web_accessible_resources: ['content-scripts/chunks/*.js'],
+    };
+
+    assert.equal(verifySafariManifest(validManifest), validManifest);
+    assert.throws(
+        () => verifySafariManifest({
+            ...validManifest,
+            content_scripts: [{matches: ['https://mail.163.com/*'], match_about_blank: true, js: ['content-scripts/neteaseMailFrame.js']}],
+        }),
+        /match_about_blank/u,
+    );
+    assert.throws(
+        () => verifySafariManifest({
+            ...validManifest,
+            permissions: [...validManifest.permissions, 'activeTab'],
+        }),
+        /重复项/u,
+    );
+    assert.throws(
+        () => verifySafariManifest({
+            ...validManifest,
+            commands: {'toggle-page-translation': {description: ''}},
+        }),
+        /description/u,
+    );
+    assert.throws(
+        () => verifySafariManifest({
+            ...validManifest,
+            browser_action: {...validManifest.browser_action, default_icon: '../outside.png'},
+        }),
+        /default_icon/u,
+    );
+});
+
+test('Xcode 27.2 cross-platform (both) project.xcproj updates 4 targets, registers PrivacyInfo.xcprivacy & InfoPlist.strings in files/localizations, patches macOS Extension entitlements, and passes verifySafariXcodeProject', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'fluentread-safari-xcode27-both-'));
+    t.after(() => rm(root, {recursive: true, force: true}));
+    const xcodeproj = path.join(root, 'FluentRead.xcodeproj');
+    const bundleId = 'org.fluentread.Xcode27Both';
+
+    await mkdir(xcodeproj, {recursive: true});
+    await mkdir(path.join(root, 'Shared (App)/Resources/Base.lproj'), {recursive: true});
+    await mkdir(path.join(root, 'Shared (Extension)/Resources'), {recursive: true});
+    await mkdir(path.join(root, 'iOS (App)'), {recursive: true});
+    await mkdir(path.join(root, 'macOS (App)'), {recursive: true});
+    await writeFile(path.join(root, 'Shared (App)/ViewController.swift'), 'class ViewController: NSObject {}');
+    await writeFile(path.join(root, 'Shared (App)/Resources/Base.lproj/Main.html'), '<html></html>');
+    await writeFile(path.join(root, 'Shared (App)/Resources/Style.css'), ':root {}');
+    await writeFile(path.join(root, 'Shared (App)/Resources/Script.js'), 'function show() {}');
+    await writeFile(path.join(root, 'iOS (App)/Info.plist'),
+        '<?xml version="1.0"?><plist><dict><key>SFSafariWebExtensionConverterVersion</key><string>27.2</string><key>UIApplicationSceneManifest</key><dict/></dict></plist>\n');
+    await writeFile(path.join(root, 'macOS (App)/Info.plist'),
+        '<?xml version="1.0"?><plist><dict><key>SFSafariWebExtensionConverterVersion</key><string>27.2</string></dict></plist>\n');
+    await writeValidSafariExtension(path.join(root, 'Shared (Extension)/Resources'));
+
+    const xcprojRaw = `{
+  "default-configuration": "Release",
+  "configurations": ["Debug", "Release",],
+  "localizations": {
+    "development": "en",
+    "supported": ["Base",],
+  },
+  "files": [
+    {
+      "kind": "group",
+      "path": "Shared (App)",
+      "children": [
+        {
+          "kind": "group",
+          "path": "Resources",
+          "children": [
+            {
+              "kind": "variant-group",
+              "name": "Main.html",
+              "target-membership": ["FluentRead (iOS)/resources", "FluentRead (macOS)/resources",],
+              "children": [{ "path": "Base.lproj/Main.html", },],
+            },
+            {
+              "path": "Style.css",
+              "target-membership": ["FluentRead (iOS)/resources", "FluentRead (macOS)/resources",],
+            },
+            {
+              "path": "Script.js",
+              "target-membership": ["FluentRead (iOS)/resources", "FluentRead (macOS)/resources",],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+  "targets": [
+    {
+      "name": "FluentRead (iOS)",
+      "id": "IOS-APP-01",
+      "product-type": "application",
+      "build-settings": {
+        "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
+        "MARKETING_VERSION": "1.0",
+        "CURRENT_PROJECT_VERSION": "1",
+        "PRODUCT_BUNDLE_IDENTIFIER": "org.example.FluentRead",
+        "SDKROOT": "iphoneos",
+        "VALIDATE_PRODUCT[config=Release]": "YES",
+      },
+    },
+    {
+      "name": "FluentRead (macOS)",
+      "id": "MAC-APP-02",
+      "product-type": "application",
+      "build-settings": {
+        "ENABLE_APP_SANDBOX": "YES",
+        "ENABLE_HARDENED_RUNTIME": "YES",
+        "ENABLE_OUTGOING_NETWORK_CONNECTIONS": "YES",
+        "MACOSX_DEPLOYMENT_TARGET": "12.0",
+        "MARKETING_VERSION": "1.0",
+        "CURRENT_PROJECT_VERSION": "1",
+        "PRODUCT_BUNDLE_IDENTIFIER": "org.example.FluentRead",
+        "SDKROOT": "macosx",
+      },
+    },
+    {
+      "name": "FluentRead Extension (iOS)",
+      "id": "IOS-EXT-03",
+      "product-type": "app-extension",
+      "build-settings": {
+        "IPHONEOS_DEPLOYMENT_TARGET": "15.0",
+        "MARKETING_VERSION": "1.0",
+        "CURRENT_PROJECT_VERSION": "1",
+        "PRODUCT_BUNDLE_IDENTIFIER": "org.example.FluentRead.Extension",
+        "SDKROOT": "iphoneos",
+      },
+    },
+    {
+      "name": "FluentRead Extension (macOS)",
+      "id": "MAC-EXT-04",
+      "product-type": "app-extension",
+      "build-settings": {
+        "ENABLE_APP_SANDBOX": "YES",
+        "ENABLE_HARDENED_RUNTIME": "YES",
+        "MACOSX_DEPLOYMENT_TARGET": "12.0",
+        "MARKETING_VERSION": "1.0",
+        "CURRENT_PROJECT_VERSION": "1",
+        "PRODUCT_BUNDLE_IDENTIFIER": "org.example.FluentRead.Extension",
+        "SDKROOT": "macosx",
+      },
+    },
+  ],
+  "build-settings": {
+    "ALWAYS_SEARCH_USER_PATHS": "NO",
+    "ONLY_ACTIVE_ARCH[config=Debug]": "YES",
+  },
+  "last-upgrade": "27.2",
+}
+`;
+    const xcprojPath = path.join(xcodeproj, 'project.xcproj');
+    await writeFile(xcprojPath, xcprojRaw);
+
+    const updated = updateSafariXCProject(xcprojRaw, bundleId, {
+        platform: 'both',
+        marketingVersion: '0.0.44',
+        buildNumber: '44',
+    });
+    assert.deepEqual(updated.minimumOS, {ios: '26.0', macos: '14.0'});
+    assert.equal(updated.targets.length, 4);
+    await writeFile(xcprojPath, updated.contents);
+
+    await applyContainerGuide(xcodeproj, bundleId, 'both');
+    await applySafariAppStoreMetadata(xcodeproj, 'both');
+    const localized = await applySafariLocalizedDisplayNames(xcodeproj, 'both');
+    assert.equal(localized.verified, true);
+    assert.equal(localized.registration, 'xcproj-files');
+    assert.deepEqual(localized.targetMembership, [
+        'FluentRead (iOS)/resources',
+        'FluentRead (macOS)/resources',
+        'FluentRead Extension (iOS)/resources',
+        'FluentRead Extension (macOS)/resources',
+    ]);
+    // Idempotent second call
+    const localizedAgain = await applySafariLocalizedDisplayNames(xcodeproj, 'both');
+    assert.equal(localizedAgain.verified, true);
+
+    const privacy = await applyPrivacyManifest(xcodeproj, 'both');
+    assert.equal(privacy.registration, 'xcproj-files');
+    assert.deepEqual(privacy.targetMembership, ['FluentRead (iOS)/resources', 'FluentRead (macOS)/resources']);
+    assert.equal(registerPrivacyManifestInXCProject(await readFile(xcprojPath, 'utf8')).registration, 'xcproj-files');
+    assert.equal(registerLocalizedInfoPlistInXCProject(await readFile(xcprojPath, 'utf8')).registration, 'xcproj-files');
+
+    // macOS Extension missing ENABLE_OUTGOING_NETWORK_CONNECTIONS fails before patch, succeeds after patch
+    await assert.rejects(verifySafariEntitlements(xcodeproj, 'both', {patch: false}), /ENABLE_OUTGOING_NETWORK_CONNECTIONS/u);
+    const patchedEnt = await verifySafariEntitlements(xcodeproj, 'both', {patch: true});
+    assert.equal(patchedEnt.verified, true);
+    assert.equal(patchedEnt.mode, 'xcode26-build-settings');
+
+    const finalParsed = JSON.parse(await readFile(xcprojPath, 'utf8'));
+    assert.ok(finalParsed.localizations.supported.includes('zh-Hans'));
+    assert.ok(finalParsed.localizations.supported.includes('zh-Hant'));
+    assert.ok(finalParsed.localizations.supported.includes('en'));
+    assert.equal(readSafariXCProject(await readFile(xcprojPath, 'utf8'), 'both').rawTargets.length, 4);
+
+    // Full verifySafariXcodeProject passes with both explicit and inferred platform
+    const audit = await verifySafariXcodeProject(root, {
+        platform: 'both',
+        bundleId,
+        marketingVersion: '0.0.44',
+        buildNumber: '44',
+        requireAppStoreMetadata: true,
+        requireLocalizedDisplayNames: true,
+    });
+    assert.equal(audit.verified, true);
+    assert.equal(audit.projectFormat, 'xcproj');
+    assert.equal(audit.platform, 'both');
+    assert.deepEqual(audit.minimumOS, {ios: '26.0', macos: '14.0'});
+    assert.equal(audit.entitlements.mode, 'xcode26-build-settings');
+    assert.equal(audit.privacyManifest.registration, 'xcproj-files');
+    assert.equal(audit.localizedDisplayNames.registration, 'xcproj-files');
+
+    const inferred = await verifySafariXcodeProject(root, {requireAppStoreMetadata: true, requireLocalizedDisplayNames: true});
+    assert.equal(inferred.verified, true);
+    assert.equal(inferred.platform, 'both');
 });

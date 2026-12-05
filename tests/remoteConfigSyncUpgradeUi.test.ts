@@ -93,10 +93,26 @@ afterEach(async () => {
     vi.unstubAllGlobals();
 });
 
-async function mountRemote(client: Record<string, unknown>, kind: 'webdav' | 'google-drive' = 'webdav') {
+async function mountRemote(
+    client: Record<string, unknown>,
+    kind: 'webdav' | 'google-drive' = 'webdav',
+    slots?: Record<string, (...args: unknown[]) => unknown>,
+) {
     const host = dom.document.createElement('main');
     dom.document.body.append(host);
-    const app = Vue.createApp({render: () => Vue.h(RemoteConfigSync, {client: client as never, kind, provider: kind === 'webdav' ? 'WebDAV' : 'Google Drive'})});
+    let exposed: {refreshStatus?: () => Promise<void>} | null = null;
+    const app = Vue.createApp({
+        render: () => Vue.h(
+            RemoteConfigSync,
+            {
+                client: client as never,
+                kind,
+                provider: kind === 'webdav' ? 'WebDAV' : 'Google Drive',
+                ref: (value: unknown) => {exposed = value as {refreshStatus?: () => Promise<void>} | null;},
+            },
+            slots,
+        ),
+    });
     app.component('el-button', {props: ['disabled'], setup: (props: any, {attrs, slots}: any) => () => Vue.h('button', {...attrs, type: 'button', disabled: props.disabled}, slots.default?.())});
     app.component('el-dialog', {
         props: ['modelValue'],
@@ -111,7 +127,8 @@ async function mountRemote(client: Record<string, unknown>, kind: 'webdav' | 'go
     apps.add(app);
     await settle();
     expect(mocks.errors).toEqual([]);
-    return host;
+    Object.defineProperty(host, '__exposed', {configurable: true, value: () => exposed});
+    return host as HTMLElement & {__exposed: () => {refreshStatus?: () => Promise<void>} | null};
 }
 
 async function click(host: HTMLElement, selector: string) {
@@ -391,6 +408,49 @@ describe('RemoteConfigSync upgraded E2EE, learning sync, and auto-sync UI & clie
         expect(driveClient.configurePassphrase).toHaveBeenCalledWith({mode: 'custom', rememberScope: 'none'});
         expect(driveHost.querySelector('[data-testid="cloud-e2ee-ephemeral-ready"]')).not.toBeNull();
         expect(driveHost.querySelector('[data-testid="cloud-e2ee-status"]')?.textContent).toBe('settings.cloud.e2ee.rememberNoneTitle');
+    });
+
+    it('hides scope, E2EE, and auto-sync switches before storage is configured and omits redundant record fallback for custom record slots', async () => {
+        const client = fullClient();
+        let configured = false;
+        client.status.mockImplementation(async () => (
+            configured
+                ? {available: true, reason: '', account: {id: 'webdav:rev-1', email: 'u · dav.example.test'}, lastSyncedAt: 1000}
+                : {available: false, reason: '请先设置 WebDAV 服务器和应用密码。', account: null, lastSyncedAt: null}
+        ));
+
+        // WebDAV-style consumer supplies an empty #record slot while unconfigured:
+        // no scope switches, no E2EE switch, no auto-sync switch, no delete entry, and no fallback reason text next to setup button.
+        const host = await mountRemote(client, 'webdav', {
+            connection: () => (configured ? null : Vue.h('div', {class: 'webdav-connection'}, '尚未设置 WebDAV')),
+            actions: () => Vue.h('button', {type: 'button', 'data-testid': 'webdav-setup'}, '设置 WebDAV'),
+            record: () => (configured ? Vue.h('div', {class: 'webdav-record'}, 'u') : null),
+        });
+        expect(host.querySelector('[data-testid="cloud-sync-scope"]')).toBeNull();
+        expect(host.querySelector('[data-testid="cloud-e2ee-section"]')).toBeNull();
+        expect(host.querySelector('[data-testid="cloud-auto-sync-enabled"]')).toBeNull();
+        expect(host.querySelector('[data-testid="webdav-delete-backup"]')).toBeNull();
+        expect(host.querySelector('.drive-record')).toBeNull();
+        expect(host.textContent).not.toContain('请先设置 WebDAV 服务器和应用密码。');
+        expect(host.querySelector('[data-testid="webdav-setup"]')).not.toBeNull();
+
+        // Once WebDAV is configured and status refreshes, all sync controls and switches appear cleanly.
+        configured = true;
+        await host.__exposed()?.refreshStatus?.();
+        await settle();
+        expect(host.querySelector('[data-testid="cloud-sync-scope"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-e2ee-section"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="cloud-auto-sync-enabled"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="webdav-delete-backup"]')).not.toBeNull();
+        expect(host.querySelector('.webdav-record')?.textContent).toBe('u');
+
+        // Without a custom #record slot (e.g. unavailable Google Drive), switches stay hidden while the unavailability reason remains visible.
+        const unavailableDrive = fullClient();
+        unavailableDrive.status.mockResolvedValue({available: false, reason: '当前浏览器暂不支持 Google Drive 授权', account: null, lastSyncedAt: null});
+        const driveHost = await mountRemote(unavailableDrive, 'google-drive');
+        expect(driveHost.querySelector('[data-testid="cloud-sync-scope"]')).toBeNull();
+        expect(driveHost.querySelector('[data-testid="cloud-e2ee-section"]')).toBeNull();
+        expect(driveHost.querySelector('.drive-record')?.textContent).toContain('当前浏览器暂不支持 Google Drive 授权');
     });
 
     it('sends extended passphrase, learningScope, and autoSync messages from typed clients', async () => {

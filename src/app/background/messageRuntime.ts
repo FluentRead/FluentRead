@@ -29,6 +29,7 @@ import {createFreeTranslationWeightsHandler} from './handlers/freeTranslationWei
 import {createPopupNavigationHandlers} from './popupNavigation';
 import {createDownloadProgressHandler, createDownloadProgressQueryHandler} from './handlers/downloadProgress';
 import {createUiLanguageBaseHandler} from './handlers/uiLanguageBase';
+import {createContentUiCssHandler} from './handlers/contentUiCss';
 import {createBrowserVideoSubtitleFrameExecutor, createVideoSubtitleFrameHandler} from './handlers/videoSubtitleFrame';
 import {createTranslationCancelHandler, createTranslationRequestFallback, createTranslationRequestRegistry} from './handlers/translation';
 import {createSelectionWordLookupHandler} from './handlers/selectionWordLookup';
@@ -90,10 +91,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             warn: (message, error) => console.warn(message, error),
         })),
         ...createLocalInsightsHandlers<BackgroundRuntimeContext>((url) => url.startsWith(browser.runtime.getURL('/options.html'))),
-        createPrivacyActivityHandler(
-            getPrivacyActivityRepository(),
-            (url) => url.startsWith(browser.runtime.getURL('/options.html')),
-        ),
+        createPrivacyActivityHandler(getPrivacyActivityRepository(), (url) => url.startsWith(browser.runtime.getURL('/options.html'))),
         createFreeTranslationWeightsHandler({
             ready: configReady,
             getSnapshot: getFreeTranslationWeightSnapshot,
@@ -145,7 +143,7 @@ export function installBackgroundMessageRuntime(options: BackgroundMessageRuntim
             executeScript: createBrowserVideoSubtitleFrameExecutor(browser as unknown as Parameters<typeof createBrowserVideoSubtitleFrameExecutor>[0]),
         }),
         ...createLocalModelMessageHandlers<BackgroundRuntimeContext>(),
-        createDownloadProgressHandler({runtimeId: browser.runtime.id, offscreenUrl: browser.runtime.getURL('/offscreen.html'), storage: browser.storage.local}), createDownloadProgressQueryHandler({runtimeId: browser.runtime.id, storage: browser.storage.local}), createUiLanguageBaseHandler({runtimeId: browser.runtime.id}),
+        createDownloadProgressHandler({runtimeId: browser.runtime.id, offscreenUrl: browser.runtime.getURL('/offscreen.html'), storage: browser.storage.local}), createDownloadProgressQueryHandler({runtimeId: browser.runtime.id, storage: browser.storage.local}), createUiLanguageBaseHandler({runtimeId: browser.runtime.id}), createContentUiCssHandler({runtimeId: browser.runtime.id}),
     ];
     const router = createBackgroundMessageRouter(handlers,
         createTranslationRequestFallback({

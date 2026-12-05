@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/CloudConfigBackup.vue
 文件职责：作为 FluentRead 多供应商云同步（Google Drive、Dropbox、GitHub Gist、浏览器原生同步、WebDAV 及按构建开启的 OneDrive）的克制统一入口中心，提供零抖动卡片切换与动态隐私安全说明。
-主要内容：展示极简定高的供应商图标瓷砖网格（品牌 SVG 图标、名称、状态圆点与单行克制状态文案），完整能力标签与简介收敛至悬停气泡；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建编译期裁剪全部同步面板，持久化上次选择并在忙碌时锁定切换。
+主要内容：展示极简定高的供应商图标瓷砖网格（品牌 SVG 图标、名称、状态圆点与单行克制状态文案），Safari 隐藏依赖浏览器 OAuth 的供应商并默认选中 WebDAV，完整能力标签与简介收敛至悬停气泡；顶部隐私盾牌浮层随所选供应商动态说明加密保障、存储位置与权限边界；静态导入全部供应商面板并通过 KeepAlive 与预探测状态缓存消除切换闪烁与高度抖动，油猴构建编译期裁剪全部同步面板，持久化上次选择并在忙碌时锁定切换。
 模块边界：只持有供应商选择、最近观测状态缓存与忙碌锁状态；各供应商凭据、OAuth 授权与同步事务均由独立包装组件及后台客户端执行。
 -->
 <template>
@@ -29,7 +29,7 @@
       </el-tooltip>
     </header>
 
-    <template v-if="hasExtensionBackground">
+    <template v-if="hasExtensionBackground && providers.length > 1">
       <div class="cloud-methods" role="radiogroup" :aria-label="t('settings.cloud.method')" data-testid="cloud-provider-grid">
         <el-tooltip
           v-for="item in providers"
@@ -101,7 +101,6 @@
         </el-tooltip>
       </div>
     </template>
-
     <el-alert v-if="!hasExtensionBackground" :title="t('settings.cloud.unavailable')" type="info" :closable="false" show-icon />
     <div v-else class="cloud-workspace" data-testid="cloud-provider-workspace">
       <KeepAlive>
@@ -128,6 +127,7 @@ import {CLOUD_SYNC_PROVIDER_IDS, isCloudSyncProviderId, type CloudSyncProviderId
 import {ONEDRIVE_CLIENT_ID_PATTERN} from '@/src/platform/onedrive/constants';
 import type {DriveSyncStatus} from '@/src/services/config/remoteConfigSync';
 import {useUiI18n} from '@/src/ui/i18n';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import GoogleDriveSync from './GoogleDriveSync.vue';
 import WebDavBackup from './WebDavBackup.vue';
 import OneDriveSync from './OneDriveSync.vue';
@@ -139,8 +139,10 @@ declare const __FLUENTREAD_ONEDRIVE_CLIENT_ID__: string | undefined;
 
 const {t} = useUiI18n();
 const hasExtensionBackground = import.meta.env.BROWSER !== 'userscript';
+const isSafari = browserCapabilities.browser === 'safari' || import.meta.env.BROWSER === 'safari';
 const oneDriveEnabled = typeof __FLUENTREAD_ONEDRIVE_CLIENT_ID__ === 'string'
   && ONEDRIVE_CLIENT_ID_PATTERN.test(__FLUENTREAD_ONEDRIVE_CLIENT_ID__.trim());
+const safariUnsupportedProviders = new Set<CloudSyncProviderId>(['google-drive', 'onedrive', 'dropbox']);
 
 const panelComponents: Readonly<Record<CloudSyncProviderId, Component>> = {
   'google-drive': GoogleDriveSync,
@@ -178,7 +180,10 @@ const providerStatusMessageTypes: Readonly<Record<CloudSyncProviderId, string>> 
   webdav: 'webDavConfigBackup',
 };
 
-const visibleProviderIds = CLOUD_SYNC_PROVIDER_IDS.filter(id => id !== 'onedrive' || oneDriveEnabled);
+const visibleProviderIds = CLOUD_SYNC_PROVIDER_IDS.filter(id => (
+  (id !== 'onedrive' || oneDriveEnabled)
+  && (!isSafari || !safariUnsupportedProviders.has(id))
+));
 
 const providers = computed(() => visibleProviderIds.map(id => ({
   id,
@@ -187,13 +192,13 @@ const providers = computed(() => visibleProviderIds.map(id => ({
   pills: providerPillsMap[id],
 })));
 
-const selected = ref<CloudSyncProviderId>(import.meta.env.BROWSER === 'safari' ? 'webdav' : 'google-drive');
+const selected = ref<CloudSyncProviderId>(isSafari ? 'webdav' : 'google-drive');
 const busy = ref(false);
 const observedStatuses = reactive<Partial<Record<CloudSyncProviderId, DriveSyncStatus>>>({});
 
 try {
   const saved = localStorage.getItem('fluentread-cloud-backup-method');
-  if (isCloudSyncProviderId(saved) && (saved !== 'onedrive' || oneDriveEnabled)) selected.value = saved;
+  if (isCloudSyncProviderId(saved) && visibleProviderIds.includes(saved)) selected.value = saved;
 } catch { /* 存储受限时仍可使用默认选择。 */ }
 
 watch(selected, value => {

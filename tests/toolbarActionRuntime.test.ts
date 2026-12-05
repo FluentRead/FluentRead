@@ -54,6 +54,7 @@ describe('工具栏一键翻译', () => {
         const log = vi.spyOn(console, 'error').mockImplementation(() => {});
         installToolbarActionRuntime(states);
         command.emit('other');
+        command.emit('toggle-page-translation');
         command.emit('open-translation-window');
         command.emit('open-translation-window');
         expect(api.windows.create).toHaveBeenCalledExactlyOnceWith({
@@ -67,6 +68,51 @@ describe('工具栏一键翻译', () => {
         command.emit('open-translation-window');
         expect(api.windows.create).toHaveBeenCalledTimes(3);
         expect(api.tabs.create).not.toHaveBeenCalled();
+    });
+    it('supports toggle-page-translation keyboard command on Safari/MV2 regardless of toolbar click mode', async () => {
+        const command = event();
+        api.commands = {onCommand: command};
+        api.tabs.query = vi.fn()
+            .mockResolvedValueOnce([{id: 9, url: 'https://example.com/article'}])
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([{id: 9, url: 'https://example.com/article'}])
+            .mockResolvedValueOnce([{}])
+            .mockResolvedValueOnce([])
+            .mockRejectedValueOnce(new Error('tabs query failed'));
+        env.config.toolbarClickAction = 'popup';
+        api.runtime.getManifest.mockReturnValue({
+            browser_action: {default_popup: 'popup.html'},
+            commands: {'toggle-page-translation': {description: '__MSG_commandTogglePageTranslation__'}},
+        });
+        delete api.action;
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        installToolbarActionRuntime(states);
+        command.emit('other');
+        command.emit('open-translation-window');
+        command.emit('toggle-page-translation', {id: 12, url: 'https://example.com/direct'});
+        await settle();
+        expect(commands()).toEqual([[12, {type: 'contextMenuTranslate', action: 'fullPage'}, {frameId: 0}]]);
+        expect(api.tabs.query).not.toHaveBeenCalled();
+        command.emit('toggle-page-translation');
+        await settle();
+        expect(commands()).toEqual([
+            [12, {type: 'contextMenuTranslate', action: 'fullPage'}, {frameId: 0}],
+            [9, {type: 'contextMenuTranslate', action: 'fullPage'}, {frameId: 0}],
+        ]);
+        command.emit('toggle-page-translation');
+        await settle();
+        expect(commands()).toEqual([
+            [12, {type: 'contextMenuTranslate', action: 'fullPage'}, {frameId: 0}],
+            [9, {type: 'contextMenuTranslate', action: 'fullPage'}, {frameId: 0}],
+            [9, {type: 'contextMenuTranslate', action: 'restore'}, {frameId: 0}],
+        ]);
+        expect(api.tabs.query).toHaveBeenCalledWith({active: true, currentWindow: true});
+        command.emit('toggle-page-translation');
+        await settle();
+        expect(commands()).toHaveLength(3);
+        command.emit('toggle-page-translation');
+        await settle();
+        expect(log).toHaveBeenCalledWith('[FluentRead] 快捷键翻译活动标签页查询失败', expect.any(Error));
     });
     it('兼容 action 与 browserAction，缺少能力或默认面板时保持原入口', async () => {
         for (const mode of ['missing', 'no-setPopup', 'no-onClicked', 'no-popup', 'browserAction']) {

@@ -281,6 +281,8 @@
 /* 主翻译按钮与局部翻译辅助按钮 */
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .translate-button,
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-action {
+  -webkit-appearance: none;
+  appearance: none;
   min-height: var(--skin-action-height, 42px);
   border: var(--skin-action-border, 1px solid transparent);
   border-radius: var(--skin-action-radius, var(--skin-control-radius, 8px));

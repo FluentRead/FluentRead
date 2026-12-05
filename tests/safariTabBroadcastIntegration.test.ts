@@ -172,6 +172,30 @@ describe('真实后台广播工厂共享接收者适配器', () => {
         expect(ports.browser.tabs.query).not.toHaveBeenCalled();
     });
 
+    it('Safari MV2 缺失 browser.storage.session 时回退 storage.local，并在后台休眠重建后仍向已登记标签广播配置变化', async () => {
+        const localStore: Record<string, unknown> = {};
+        const localStorageArea = {
+            get: vi.fn(async (key: string) => ({[key]: localStore[key]})),
+            set: vi.fn(async (items: Record<string, unknown>) => {Object.assign(localStore, items);}),
+        };
+        vi.stubGlobal('browser', {
+            ...ports.browser,
+            storage: {local: localStorageArea},
+        });
+
+        // 首次后台唤醒：网页读取配置并登记标签 42
+        const firstRuntime = installBrowserTabBroadcastRuntime('safari');
+        await firstRuntime.registerContentReceiver({id: 'fluentread', url: 'https://example.test/article', tab: {id: 42}});
+        expect(localStorageArea.set).toHaveBeenLastCalledWith({[TAB_BROADCAST_SESSION_KEY]: [42]});
+
+        // 模拟 Safari MV2 非持久后台休眠后重新唤醒（内存清空，仅剩 storage.local）
+        const wokenRuntime = installBrowserTabBroadcastRuntime('safari');
+        await wokenRuntime.broadcastTabMessage({type: 'configStorageChanged', key: 'local:config'});
+        expect(localStorageArea.get).toHaveBeenCalledWith(TAB_BROADCAST_SESSION_KEY);
+        expect(ports.browser.tabs.sendMessage).toHaveBeenCalledWith(42, {type: 'configStorageChanged', key: 'local:config'});
+        expect(ports.browser.tabs.query).not.toHaveBeenCalled();
+    });
+
     it('共享端口失败沿原广播错误边界处理，不重新枚举任何标签', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const failure = new Error('injected shared port failure');

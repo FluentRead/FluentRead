@@ -134,11 +134,13 @@ describe('free translation settings actual client component', () => {
     expect(permissionPorts.read).toHaveBeenCalledTimes(before);
     permissionPorts.read.mockRejectedValue(Error('unavailable'));await mountComponent(false);await Promise.resolve();await runtime.nextTick();expect(state.permissionError).toBe('safari.freePool.error');
   })
-  it('撤销权限刷新实际授权行和权重，保留显式重新授权入口',async()=>{
+  it('撤销权限刷新实际授权行和权重，保留显式重新授权入口；全部已授权时隐藏冗余横幅',async()=>{
     app.unmount();permissionPorts.browser='safari';config.freeTranslationOrder=['microsoft'];
     permissionPorts.read.mockResolvedValue({supported:true,grantedIds:['microsoft'],preferredGrant:null});await mountComponent(false);await drainPermission();
+    expect(elements.some(node=>node.props['data-safari-free-pool']!==undefined)).toBe(false);
     permissionPorts.read.mockResolvedValue({supported:true,grantedIds:[],preferredGrant:{id:'microsoft',origins:[]}});
     permissionPorts.send.mockResolvedValue({success:true,snapshot:calculateFreeTranslationWeightSnapshot([])});permissionEvent('removed');await drainPermission();
+    expect(elements.some(node=>node.props['data-safari-free-pool']!==undefined)).toBe(true);
     expect(state.providerGranted('microsoft')).toBe(false);expect(state.providerWeight('microsoft')).toBe(0);expect(state.permissionSummary).toBe('safari.freePool.availableCount');
     permissionPorts.request.mockResolvedValue(false);await control('safari.freePool.allowProvider').props.onClick();expect(permissionPorts.request).toHaveBeenCalledWith('microsoft');
   })

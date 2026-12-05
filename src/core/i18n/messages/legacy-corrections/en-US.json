@@ -517,7 +517,6 @@
   "显示方式": "Display mode",
   "备用音色顺序": "Backup voice order",
   "留空时根据语言自动尝试免费 Edge 音色；选择多个音色后，朗读失败时按此顺序尝试，无需 API Key": "Leave empty to try several free Edge voices for the current language automatically. If you pick several, they are tried in this order. No API key is needed.",
-  "原有开关偏好已保留；请在 Chrome 中使用此功能。": "Your existing preference is kept. Use this feature in Chrome.",
   "启用圈选翻译": "Turn on area translation",
   "当前浏览器暂不支持圈选翻译": "This browser does not support area translation yet",
   "当前浏览器暂不支持图片翻译与 OCR": "This browser does not support image translation and OCR yet",

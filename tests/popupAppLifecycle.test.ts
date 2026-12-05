@@ -25,6 +25,7 @@ let viewport:HTMLElement & {width:number;height:number;offsetLeft:number;offsetT
 let executeServicePicker=false
 function flushViewport(){const pending=[...viewportFrames.values()];viewportFrames.clear();for(const callback of pending)callback(0)}
 const readAccess=vi.fn(),requestAccess=vi.fn()
+const hasOriginAccess=vi.fn(),requestOriginAccess=vi.fn()
 let permissionEvents:Set<(change:'added'|'removed')=>void>
 let locale:import('vue').Ref<string>,bundleRevision:import('vue').Ref<number>,localized:boolean,englishLoaded:boolean
 const catalogs:Record<string,Readonly<Record<string,string>>>={'zh-CN':zhCNMessages,'en-US':enUSMessages}
@@ -60,7 +61,7 @@ function button(name:string){return document.querySelector(`[data-testid="${name
 function commands(){return send.mock.calls.filter(call=>call[1].type==='contextMenuTranslate')}
 beforeEach(async()=>{
   permissionEvents=new Set();locale=runtime.ref('zh-CN');bundleRevision=runtime.ref(0);localized=false;englishLoaded=false;
-  vi.clearAllMocks();executeServicePicker=false;for(const mock of [getTab,getSourceTab,send,createTab,openOptions,runtimeSend,patches,handoff,reloadTab,readAccess,requestAccess,applyInterfaceSkinMock,persistPopupStartupAppearanceMock])mock.mockReset();resolveRuntimeInterfaceSkinMock.mockReset().mockImplementation((skin:unknown)=>skin||'default');events=new Map();runtimeEvents=new Set();tabEvents={onUpdated:new Set(),onActivated:new Set(),onRemoved:new Set()};const parsed=parseHTML('<html><body><div id="app"></div></body></html>');win=parsed.window;document=win.document;focused=document.body
+  vi.clearAllMocks();executeServicePicker=false;for(const mock of [getTab,getSourceTab,send,createTab,openOptions,runtimeSend,patches,handoff,reloadTab,readAccess,requestAccess,hasOriginAccess,requestOriginAccess,applyInterfaceSkinMock,persistPopupStartupAppearanceMock])mock.mockReset();resolveRuntimeInterfaceSkinMock.mockReset().mockImplementation((skin:unknown)=>skin||'default');events=new Map();runtimeEvents=new Set();tabEvents={onUpdated:new Set(),onActivated:new Set(),onRemoved:new Set()};const parsed=parseHTML('<html><body><div id="app"></div></body></html>');win=parsed.window;document=win.document;focused=document.body
   vi.stubGlobal('location',{search:''})
   Object.defineProperty(document,'activeElement',{configurable:true,get:()=>focused});win.close=close;win.matchMedia=()=>fixture.darkMode
   viewport=Object.assign(document.createElement('div'),{width:320,height:600,offsetLeft:0,offsetTop:0});win.visualViewport=viewport;win.innerWidth=320;win.innerHeight=600;viewportFrames=new Map();let frame=0
@@ -81,6 +82,10 @@ beforeEach(async()=>{
   vi.doMock('@/src/ui/i18n',()=>({useUiI18n:()=>({language:locale,bundleRevision,t:permissionText,translateLegacy:(text:string)=>text})}))
   vi.doMock('@/src/ui/interfaceAppearance',()=>({applyInterfaceFont(){},applyInterfaceSkin:applyInterfaceSkinMock,persistPopupStartupAppearance:persistPopupStartupAppearanceMock,resolveRuntimeInterfaceSkin:resolveRuntimeInterfaceSkinMock}))
   vi.doMock('@/src/platform/browser/freeProviderPermissions',()=>({readFreePoolAccess:readAccess,requestFreeProviderAccess:requestAccess,subscribeFreeProviderAccessChanges:(fn:any)=>{permissionEvents.add(fn);return()=>permissionEvents.delete(fn)}}))
+  vi.doMock('@/src/platform/browser/safariSitePermissions',async importOriginal=>{
+    const actual=await importOriginal<typeof import('@/src/platform/browser/safariSitePermissions')>()
+    return {...actual,hasSafariOriginAccess:hasOriginAccess,requestSafariOriginAccess:requestOriginAccess}
+  })
   vi.doMock('@/src/platform/browser/capabilities',()=>({browserCapabilities:fixture.capabilities}))
   vi.doMock('@/src/platform/browser/translationSidepanel',()=>({canOpenTranslationSidepanel:()=>fixture.capabilities.sidepanel===true,openTranslationSidepanel:openSidepanel}))
   vi.doMock('@element-plus/icons-vue',()=>({Setting:{render:()=>null}}))
@@ -1189,5 +1194,124 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(reloadTab).not.toHaveBeenCalled()
     expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
     expect(document.querySelector('[data-testid="thunderbird-page-notice"]')).toBeNull()
+  })
+  it('Safari 设置入口在 openOptionsPage 拒绝时回退 tabs.create，并在 page-unavailable 时提供同步手势站点授权与遮蔽 URL 指引',async()=>{
+    localized=true
+    fixture.capabilities.browser='safari'
+    openOptions.mockRejectedValueOnce(new Error('openOptionsPage unavailable on Safari'))
+    await mount();await drain()
+
+    // 1. Safari openOptionsPage rejects -> falls back to tabs.create('extension://options.html') and closes popup.
+    await eventOf(document.querySelector('.settings-button')!)()
+    await drain()
+    expect(openOptions).toHaveBeenCalledTimes(1)
+    expect(createTab).toHaveBeenCalledWith({url:'extension://options.html'})
+    expect(close).toHaveBeenCalledTimes(1)
+
+    // 2. Safari known-origin page-unavailable -> shows Safari site-access card with synchronous click-gesture grant.
+    send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await eventOf(button('page-translation'))()
+    await drain()
+    expect(document.querySelector('.fluentread-diagnostic')).toBeNull()
+    const siteCard=document.querySelector('[data-testid="safari-site-access"]')!
+    expect(siteCard).not.toBeNull()
+    expect(document.querySelector('[data-testid="safari-site-access-message"]')?.textContent).toContain('example.com')
+
+    const gate=deferred<boolean>()
+    requestOriginAccess.mockReturnValueOnce(gate.promise)
+    hasOriginAccess.mockResolvedValueOnce('granted')
+    const allowBtn=document.querySelector('[data-testid="safari-site-allow"]')!
+    const granting=eventOf(allowBtn)()
+    // requestSafariOriginAccess MUST be invoked synchronously before any await.
+    expect(requestOriginAccess).toHaveBeenCalledTimes(1)
+    expect(requestOriginAccess).toHaveBeenCalledWith('https://example.com/*')
+    gate.resolve(true)
+    await granting
+    await drain()
+    expect(document.querySelector('[data-testid="safari-site-refresh"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="safari-site-access-message"]')?.textContent).toContain('example.com')
+
+    // Dismissing hides the Safari site-access card.
+    await eventOf(document.querySelector('[data-testid="safari-site-dismiss"]')!)()
+    await drain()
+    expect(document.querySelector('[data-testid="safari-site-access"]')).toBeNull()
+
+    // 3. Denied grant shows denial feedback and allows retry.
+    send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await eventOf(button('page-translation'))()
+    await drain()
+    requestOriginAccess.mockResolvedValueOnce(false)
+    await eventOf(document.querySelector('[data-testid="safari-site-allow"]')!)()
+    await drain()
+    expect(document.querySelector('[data-testid="safari-site-access-message"]')?.textContent).toBe(zhCNMessages['safari.permissions.accessDenied'])
+
+    // 4. Redacted empty tab.url on Safari -> shows Safari Settings guidance without allow button.
+    getTab.mockResolvedValue([{id:9,windowId:3,url:''}])
+    tabEvent('onActivated',{tabId:9,windowId:3})
+    await drain()
+    send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await eventOf(button('page-translation'))()
+    await drain()
+    expect(document.querySelector('[data-testid="safari-site-access"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="safari-site-allow"]')).toBeNull()
+    expect(document.querySelector('[data-testid="safari-site-access-message"]')?.textContent).toBe(zhCNMessages['safari.permissions.sitePromptRedacted'])
+  })
+  it('Safari 已有可用免费线路时隐藏冗余提示横幅，并清除弹窗首次自动聚焦的语言输入框',async()=>{
+    config.service='freeTranslation';config.freeTranslationOrder=['microsoft','google'];fixture.capabilities.browser='safari'
+    readAccess.mockResolvedValue({supported:true,grantedIds:['microsoft','google'],preferredGrant:null})
+    await mount();await drain()
+    expect(document.querySelector('[data-testid="safari-free-pool"]')).toBeNull()
+
+    // Initial Safari popover autofocus on .popup-language-select .el-select__input before user interaction is blurred.
+    const wrapper=document.createElement('div')
+    wrapper.className='popup-language-select'
+    const input=document.createElement('input')
+    input.className='el-select__input'
+    const blurSpy=vi.spyOn(input,'blur')
+    wrapper.appendChild(input)
+    document.body.appendChild(wrapper)
+    const focusEvent=new win.Event('focusin',{bubbles:true})
+    input.dispatchEvent(focusEvent)
+    expect(blurSpy).toHaveBeenCalledTimes(1)
+
+    // After user pointer or keyboard interaction, subsequent focus on the language select is preserved.
+    document.dispatchEvent(new win.Event('pointerdown',{bubbles:true}))
+    input.dispatchEvent(new win.Event('focusin',{bubbles:true}))
+    expect(blurSpy).toHaveBeenCalledTimes(1)
+  })
+  it('Safari 隐藏顶部赞助按钮与赞赏弹窗，非 Safari 浏览器保持原样',async()=>{
+    fixture.capabilities.browser='safari'
+    await mount();await drain()
+    expect(document.querySelector('.donation-button')).toBeNull()
+    expect(document.querySelector('.donation-overlay')).toBeNull()
+    expect(document.querySelector('a[href*="ko-fi"]')).toBeNull()
+    expect(document.querySelector('img[src*="approve.jpg"]')).toBeNull()
+    expect(document.querySelector('.settings-button')).not.toBeNull()
+    await state.donationActions.open()
+    await drain()
+    expect(state.donationVisible).toBe(false)
+    expect(document.querySelector('.donation-overlay')).toBeNull()
+    // Even if donationVisible were flipped directly, the overlay must never mount on Safari.
+    state.donationVisible=true
+    await drain()
+    expect(document.querySelector('.donation-overlay')).toBeNull()
+
+    // Image/area capability-unavailable notices use browser-neutral copy without mentioning Chrome.
+    fixture.capabilities.imageTranslation=false
+    fixture.capabilities.areaTranslation=false
+    state.donationVisible=false
+    await openFeature('image')
+    const imageDrawerText=document.querySelector('.image-methods')?.textContent ?? ''
+    expect(imageDrawerText).toContain('ocr.packs.unavailable')
+    expect(imageDrawerText).toContain('area.settings.unavailable')
+    expect(imageDrawerText).not.toMatch(/Chrome/i)
+
+    // Non-Safari (Chrome / Firefox) retains the sponsor button as before.
+    fixture.capabilities.browser='chrome'
+    await drain()
+    expect(document.querySelector('.donation-button')).not.toBeNull()
+    fixture.capabilities.browser='firefox'
+    await drain()
+    expect(document.querySelector('.donation-button')).not.toBeNull()
   })
 })

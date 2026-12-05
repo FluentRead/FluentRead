@@ -2,7 +2,7 @@
  * @file src/app/background/configStorageRuntime.ts
  *
  * 文件职责：把后台配置 IndexedDB 端口连接到 OCR 元数据仓库和浏览器变化广播，装配 Safari 会话接收者存储与标签关闭监听。
- * 主要内容：创建 OCR 加密存储 adapter，向共享网页接收者策略注入 browser runtime/tabs/session API，并安装键级变化通知及扩展页面通知。
+ * 主要内容：创建 OCR 加密存储 adapter，向共享网页接收者策略注入 browser runtime/tabs/session（Safari MV2 缺失 storage.session 时回退 storage.local，确保非持久后台休眠后仍保留已登记标签）API，并安装键级变化通知及扩展页面通知。
  * 模块边界：本文件是后台 composition glue，不实现加密、迁移、授权或 OCR 领域规则；纯广播策略与配置仓库分别在相邻模块中测试。
  */
 
@@ -11,6 +11,10 @@ import type {ImageOcrLanguageStorage} from '@/src/features/image-translation/bac
 import {installConfigStorageBroadcast} from './configStorageBroadcast';
 import {createTabBroadcastRuntime, TAB_BROADCAST_SESSION_KEY, type TabBroadcastRuntime} from './tabBroadcast';
 
+function resolveRecipientStorage() {
+    return browser.storage.session ?? browser.storage.local;
+}
+
 export function installBrowserTabBroadcastRuntime(browserName: string): TabBroadcastRuntime {
     const tabBroadcast = createTabBroadcastRuntime({
         browserName,
@@ -18,8 +22,8 @@ export function installBrowserTabBroadcastRuntime(browserName: string): TabBroad
         isExtensionUrl: url => url.startsWith(browser.runtime.getURL('/')),
         queryTabs: () => browser.tabs.query({}) as Promise<Array<{id?: number}>>,
         sendTabMessage: (tabId, message) => browser.tabs.sendMessage(tabId, message),
-        readSessionRecipients: async () => (await browser.storage.session.get(TAB_BROADCAST_SESSION_KEY))[TAB_BROADCAST_SESSION_KEY],
-        writeSessionRecipients: tabIds => browser.storage.session.set({[TAB_BROADCAST_SESSION_KEY]: tabIds}),
+        readSessionRecipients: async () => (await resolveRecipientStorage().get(TAB_BROADCAST_SESSION_KEY))[TAB_BROADCAST_SESSION_KEY],
+        writeSessionRecipients: tabIds => resolveRecipientStorage().set({[TAB_BROADCAST_SESSION_KEY]: tabIds}),
         warn: message => console.warn(message),
     });
     // 安装先于任何异步会话读取，加载期间的移除同样进入串行队列。

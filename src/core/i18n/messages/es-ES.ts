@@ -48,6 +48,7 @@ import {documentLandingMessages} from './documentLanding';
 import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
+import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
 
@@ -66,6 +67,7 @@ export const esESMessages = {
     ...pdfFigureTranslationMessages['es-ES'],
     ...popupSponsorMessages['es-ES'],
     ...freePublicProvidersMessages['es-ES'],
+    ...safariPermissionsMessages['es-ES'],
     ...cloudSyncHubMessages['es-ES'],
     ...interfaceSkinRandomMessages['es-ES'],
     "settings.backup.includeContext": "Incluir el contexto del vocabulario",
@@ -1169,7 +1171,7 @@ export const esESMessages = {
     'video.modelSmallName': 'Small · Calidad',
     'video.modelSmallHint': 'Más fiable entre idiomas, utiliza más memoria',
     'video.modelChoiceHint': 'Se recomienda Small para varios idiomas; elige Tiny o Base en equipos menos potentes',
-    'video.modelDeviceHint': 'Compatible con Chrome, Edge y Firefox de escritorio. La primera descarga requiere internet; Small ocupa unos 590 MB. La velocidad depende de la GPU, la CPU y la memoria.',
+    'video.modelDeviceHint': 'Compatible con navegadores de escritorio modernos. La primera descarga requiere internet; Small ocupa unos 590 MB. La velocidad depende de la GPU, la CPU y la memoria.',
     'video.modelSize': 'Unos {size} MB',
     'video.modelRecommended': 'Recomendado',
     'video.modelDownloaded': 'Descargado',

@@ -255,21 +255,21 @@ describe('content runtime 页面生命周期', () => {
                 {get isInvalid() { return readInvalid(); }}, pageDocument as unknown as Document);
             pageDocument.visibilityState = 'hidden';
             transition(pageDocument, 'visibilitychange', false, false);
-            vi.advanceTimersByTime(1000);
+            vi.advanceTimersByTime(5000);
             expect(readInvalid).toHaveBeenCalledOnce();
+            // 触发真实 hidden 后暂停后台轮询，零后台定时唤醒。
             transition(pageDocument, 'visibilitychange');
-            vi.advanceTimersByTime(4999);
+            expect(vi.getTimerCount()).toBe(0);
+            vi.advanceTimersByTime(30_000);
             expect(readInvalid).toHaveBeenCalledOnce();
-            vi.advanceTimersByTime(1);
-            expect(readInvalid).toHaveBeenCalledTimes(2);
             transition(target, 'pagehide', true);
             pageDocument.visibilityState = 'visible';
             transition(pageDocument, 'visibilitychange');
-            expect(readInvalid).toHaveBeenCalledTimes(2);
+            expect(readInvalid).toHaveBeenCalledOnce();
             expect(vi.getTimerCount()).toBe(0);
             transition(target, 'pageshow', true);
             transition(pageDocument, 'visibilitychange');
-            expect(readInvalid).toHaveBeenCalledTimes(4);
+            expect(readInvalid).toHaveBeenCalledTimes(3);
             expect(actions.resume).toHaveBeenCalledOnce();
         } finally { controller.abort(); vi.useRealTimers(); }
     });
@@ -284,7 +284,7 @@ describe('content runtime 页面生命周期', () => {
                 get isInvalid() { invalidated(); return true; },
                 onInvalidated(callback) { invalidated = callback; return unsubscribe; },
             });
-            vi.advanceTimersByTime(1000);
+            vi.advanceTimersByTime(5000);
             invalidated();
             expect(actions.dispose).toHaveBeenCalledOnce();
             expect(unsubscribe).toHaveBeenCalledOnce();
@@ -319,7 +319,8 @@ describe('content runtime 页面生命周期', () => {
             installContentPageLifecycle(target, controller.signal, actions,
                 {get isInvalid() { return readInvalid(); }}, pageDocument as unknown as Document);
             vi.advanceTimersByTime(60_000);
-            expect(readInvalid.mock.calls.length).toBeLessThanOrEqual(12);
+            expect(readInvalid).not.toHaveBeenCalled();
+            expect(vi.getTimerCount()).toBe(0);
             expect(actions.dispose).not.toHaveBeenCalled();
 
             readInvalid.mockReturnValue(true);
@@ -371,10 +372,10 @@ describe('content runtime 页面生命周期', () => {
             const target = new EventTarget(), context = {isInvalid: false};
             const actions = {suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn()};
             installContentPageLifecycle(target, new AbortController().signal, actions, context);
-            vi.advanceTimersByTime(1000);
+            vi.advanceTimersByTime(5000);
             expect(actions.dispose).not.toHaveBeenCalled();
             context.isInvalid = true;
-            vi.advanceTimersByTime(2000);
+            vi.advanceTimersByTime(5000);
             transition(target, 'pagehide');
             expect(actions.dispose).toHaveBeenCalledOnce();
             expect(vi.getTimerCount()).toBe(0);
@@ -645,6 +646,26 @@ describe('content composition root 冷启动与暂停恢复', () => {
         expect(mocks.installPageStyles).toHaveBeenCalledTimes(2);
     });
 
+    it('Safari 环境下安装隔离世界 SPA 路由观察器，无主世界桥也能感知路由切换', async () => {
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const starting = startContentApp(context as never, {
+            browser: 'safari',
+            manifestVersion: 2,
+            supportsSidePanel: false,
+            supportsOffscreen: false,
+            supportsDnr: true,
+            supportsDynamicContentScripts: false,
+            supportsWebSpeech: true,
+            supportsGoogleDriveSync: false,
+            supportsChromeBuiltInTranslator: false,
+        } as never);
+        ready();
+        await starting;
+        Object.assign(page, {location: {href: 'https://example.com/safari-spa'}});
+        page.dispatchEvent(new Event('popstate'));
+        expect(mocks.resetRouteState).toHaveBeenCalledOnce();
+    });
+
     it('空闲页面在扩展失效后主动清理，停止上下文检查且不再次挂载', async () => {
         vi.useFakeTimers();
         try {
@@ -654,7 +675,7 @@ describe('content composition root 冷启动与暂停恢复', () => {
             const starting = startContentApp(context as never); ready(); await starting;
             context.isInvalid = true;
             vi.stubGlobal('browser', {});
-            await vi.advanceTimersByTimeAsync(1000);
+            await vi.advanceTimersByTimeAsync(5000);
             expect(mocks.removeStyles).toHaveBeenCalledOnce();
             expect(mocks.restoreOriginal).toHaveBeenCalledOnce();
             expect(unsubscribe).toHaveBeenCalledOnce();

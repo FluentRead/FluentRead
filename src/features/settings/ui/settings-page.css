@@ -325,6 +325,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: 1.3; 
 .about-version { color: var(--muted); font-size: var(--fr-text-sm, 12px); line-height: 1.55; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .about-intro h2 { max-width: 16em; margin: 0; color: var(--ink); font-size: clamp(24px, 2.4vw, 36px); font-weight: 700; line-height: 1.35; letter-spacing: -.03em; text-wrap: balance; overflow-wrap: anywhere; }
 .about-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr); gap: var(--fr-card-gap, 20px); align-items: stretch; }
+.about-grid.about-grid-single { grid-template-columns: minmax(0, 1fr); }
 .about-panel { min-width: 0; padding: 24px; border: 1px solid var(--line); border-radius: var(--fr-card-radius, 12px); background: var(--surface); }
 .about-panel h3 { margin: 0 0 8px; color: var(--ink); font-size: var(--fr-text-xl, 18px); font-weight: 600; line-height: 1.45; }
 .about-panel-description { margin: 0 0 20px; color: var(--muted); font-size: var(--fr-text-base, 13px); line-height: 1.7; overflow-wrap: anywhere; }

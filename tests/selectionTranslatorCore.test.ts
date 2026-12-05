@@ -6,6 +6,7 @@ import {
     calculateSelectionPopupPosition,
     chooseSelectionRect,
     collectEventShadowRoots,
+    filterSelectionClientRects,
     getSelectionPopupAnchor,
     getSelectionPresentationDelayRemaining,
     getEditableSelectionRoot,
@@ -1895,6 +1896,171 @@ describe('开放 Shadow DOM 选区解析与跨边界过滤', () => {
         Object.assign(doc, {createRange: undefined});
         expect(resolveActiveSelection({getSelection: () => standardSelection} as unknown as Window, doc, {shadowRoots: [shadow]})).toBeNull();
         expect(resolveActiveSelection({getSelection: () => standardSelection} as unknown as Window, docWithoutCreateRange)).toBeNull();
+    });
+
+    it('Safari 选区退化为 collapsed Range 或重定向到 Shadow Host 时优先使用 getComposedRanges，并在无匹配时安全回退', () => {
+        const {doc, host, shadow, textNode} = createShadowFixture('Safari shadow text');
+        Object.assign(doc, {
+            createRange: () => {
+                let start: Node = textNode;
+                let startOffset = 0;
+                let end: Node = textNode;
+                let endOffset = 0;
+                return {
+                    get startContainer() {return start;},
+                    get startOffset() {return startOffset;},
+                    get endContainer() {return end;},
+                    get endOffset() {return endOffset;},
+                    get collapsed() {return start === end && startOffset === endOffset;},
+                    setStart(node: Node, offset: number) {start = node; startOffset = offset;},
+                    setEnd(node: Node, offset: number) {end = node; endOffset = offset;},
+                    toString() {return (start.textContent ?? '').slice(startOffset, endOffset);},
+                } as unknown as Range;
+            },
+        });
+        const staticRange = {
+            collapsed: false,
+            startContainer: textNode,
+            startOffset: 0,
+            endContainer: textNode,
+            endOffset: 'Safari shadow text'.length,
+        } as unknown as StaticRange;
+
+        // 0. 极简 Range（缺少 startContainer/endContainer）不抛错并正常返回 light-DOM 选区
+        const minimalRange = {collapsed: false, startOffset: 0, endOffset: 4} as unknown as Range;
+        const minimalSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            getRangeAt: () => minimalRange,
+            toString: () => 'text',
+        } as unknown as Selection;
+        expect(resolveActiveSelection({getSelection: () => minimalSelection} as unknown as Window, doc)?.range).toBe(minimalRange);
+
+        // 1. light-DOM Range 折叠（Safari Shadow DOM 选区常见形态）时跳过 light-DOM，走 getComposedRanges
+        const collapsedLightRange = {
+            collapsed: true,
+            startContainer: doc.body,
+            startOffset: 0,
+            endContainer: doc.body,
+            endOffset: 0,
+        } as unknown as Range;
+        const collapsedSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: doc.body,
+            anchorOffset: 0,
+            getRangeAt: () => collapsedLightRange,
+            toString: () => 'Safari shadow text',
+            getComposedRanges: vi.fn(() => [staticRange]),
+        } as unknown as Selection;
+        const fromCollapsed = resolveActiveSelection({getSelection: () => collapsedSelection} as unknown as Window, doc, {shadowRoots: [shadow]});
+        expect(fromCollapsed?.range.startContainer).toBe(textNode);
+        expect(fromCollapsed?.nativeText).toBe('Safari shadow text');
+
+        // 2. light-DOM Range 重定向到 Shadow Host 父节点（覆盖整个组件卡片）时优先取 getComposedRanges 的精确文本 Range
+        const wrapper = host.parentElement!;
+        const hostIndex = Array.from(wrapper.childNodes).indexOf(host);
+        const retargetedParentRange = {
+            collapsed: false,
+            startContainer: wrapper,
+            startOffset: hostIndex,
+            endContainer: wrapper,
+            endOffset: hostIndex + 1,
+            toString: () => 'Safari shadow text',
+        } as unknown as Range;
+        const retargetedSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: wrapper,
+            anchorOffset: hostIndex,
+            getRangeAt: () => retargetedParentRange,
+            toString: () => 'Safari shadow text',
+            getComposedRanges: vi.fn(() => [staticRange]),
+        } as unknown as Selection;
+        const fromRetargeted = resolveActiveSelection({getSelection: () => retargetedSelection} as unknown as Window, doc);
+        expect(fromRetargeted?.range.startContainer).toBe(textNode);
+
+        // 3. endContainer 直接指向 Shadow Host 元素且 getComposedRanges 无匹配时，安全回退到 light-DOM Range（覆盖 discovered=0 与 discovered>0）
+        const directHostRange = {
+            collapsed: false,
+            startContainer: doc.createTextNode('lead'),
+            startOffset: 0,
+            endContainer: host,
+            endOffset: 0,
+            toString: () => 'lead',
+        } as unknown as Range;
+        const fallbackNoScanSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: directHostRange.startContainer,
+            anchorOffset: 0,
+            getRangeAt: () => directHostRange,
+            toString: () => 'lead',
+            getComposedRanges: vi.fn(() => []),
+        } as unknown as Selection;
+        const fallbackNoScan = resolveActiveSelection({getSelection: () => fallbackNoScanSelection} as unknown as Window, doc);
+        expect(fallbackNoScan?.range).toBe(directHostRange);
+
+        // 增加第二个开放 ShadowRoot 触发 discovered.length > 0 分支且 fromScan 为 null → 回退 light
+        const secondHost = doc.createElement('second-shadow-host');
+        secondHost.attachShadow({mode: 'open'});
+        doc.body.appendChild(secondHost);
+        const fallbackAfterScan = resolveActiveSelection({getSelection: () => fallbackNoScanSelection} as unknown as Window, doc);
+        expect(fallbackAfterScan?.range).toBe(directHostRange);
+
+        // fromScan 返回 'ignored' 时返回 null
+        const ignoredShadowRoot = secondHost.shadowRoot as ShadowRoot & {getSelection?: () => Selection | null};
+        ignoredShadowRoot.getSelection = () => ({
+            rangeCount: 1,
+            isCollapsed: false,
+            getRangeAt: () => directHostRange,
+            toString: () => 'ignored',
+        } as unknown as Selection);
+        const ignoredScan = resolveActiveSelection(
+            {getSelection: () => fallbackNoScanSelection} as unknown as Window,
+            doc,
+            {isIgnoredSelection: sel => sel !== fallbackNoScanSelection},
+        );
+        expect(ignoredScan).toBeNull();
+
+        // 4. 普通元素节点（无开放 shadowRoot 且 offset/offset-1 子节点亦非 shadow host）直接返回 light-DOM Range
+        const plainWrapper = doc.createElement('div');
+        const plainChild = doc.createElement('span');
+        plainChild.textContent = 'Plain element text';
+        plainWrapper.appendChild(plainChild);
+        doc.body.appendChild(plainWrapper);
+        const plainElementRange = {
+            collapsed: false,
+            startContainer: plainWrapper,
+            startOffset: 0,
+            endContainer: plainWrapper,
+            endOffset: 1,
+            toString: () => 'Plain element text',
+        } as unknown as Range;
+        const plainElementSelection = {
+            rangeCount: 1,
+            isCollapsed: false,
+            anchorNode: plainWrapper,
+            anchorOffset: 0,
+            getRangeAt: () => plainElementRange,
+            toString: () => 'Plain element text',
+            getComposedRanges: vi.fn(() => [staticRange]),
+        } as unknown as Selection;
+        const fromPlainElement = resolveActiveSelection({getSelection: () => plainElementSelection} as unknown as Window, doc);
+        expect(fromPlainElement?.range).toBe(plainElementRange);
+        expect(plainElementSelection.getComposedRanges).not.toHaveBeenCalled();
+    });
+
+    it('filterSelectionClientRects 优先过滤 WebKit 零宽/零高退化矩形并在全部退化时安全回退', () => {
+        const normalLine = {top: 100, right: 320, bottom: 122, left: 40, width: 280, height: 22};
+        const zeroWidthTrailing = {top: 122, right: 0, bottom: 144, left: 0, width: 0, height: 22};
+        const zeroHeightBar = {top: 100, right: 200, bottom: 100, left: 40, width: 160, height: 0};
+        const emptyRect = {top: 0, right: 0, bottom: 0, left: 0, width: 0, height: 0};
+
+        expect(filterSelectionClientRects([normalLine, zeroWidthTrailing, zeroHeightBar, emptyRect])).toEqual([normalLine]);
+        expect(filterSelectionClientRects([zeroWidthTrailing, emptyRect])).toEqual([zeroWidthTrailing]);
+        expect(filterSelectionClientRects([emptyRect])).toEqual([]);
+        expect(filterSelectionClientRects([])).toEqual([]);
     });
 
     it('shouldIgnoreSelection 与 getEditableSelectionRoot 跨 Shadow DOM 边界校验宿主保护与直接文本子节点', () => {

@@ -1,0 +1,12 @@
+{
+  "safari.permissions.siteTitle": "Safari website access required",
+  "safari.permissions.sitePromptKnown": "Safari has not granted FluentRead access to {host}. Allow access to translate this page.",
+  "safari.permissions.sitePromptRedacted": "Safari is restricting access to this tab. Open Safari Settings → Extensions → FluentRead to allow this website (or all websites), then try again.",
+  "safari.permissions.allowThisSite": "Allow this website",
+  "safari.permissions.granting": "Requesting access…",
+  "safari.permissions.accessDenied": "Access was not granted. You can try again or allow it in Safari Settings → Extensions → FluentRead.",
+  "safari.permissions.siteGranted": "Access granted for {host}. Reload this page if translation does not start automatically.",
+  "safari.permissions.serviceAccessNeeded": "Safari has not granted access to {host}. Connection checks and translation requests may fail.",
+  "safari.permissions.grantServiceAccess": "Allow {host}",
+  "safari.permissions.dismiss": "Dismiss"
+}

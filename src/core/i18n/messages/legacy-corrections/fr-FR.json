@@ -517,7 +517,6 @@
   "显示方式": "Mode d’affichage",
   "备用音色顺序": "Ordre des voix de secours",
   "留空时根据语言自动尝试免费 Edge 音色；选择多个音色后，朗读失败时按此顺序尝试，无需 API Key": "Laissez vide pour essayer automatiquement plusieurs voix Edge gratuites adaptées à la langue. Si vous en choisissez plusieurs, elles sont essayées dans cet ordre. Aucune clé API n’est nécessaire.",
-  "原有开关偏好已保留；请在 Chrome 中使用此功能。": "Votre préférence actuelle est conservée. Utilisez cette fonction dans Chrome.",
   "启用圈选翻译": "Activer la traduction de zone",
   "当前浏览器暂不支持圈选翻译": "Ce navigateur ne prend pas encore en charge la traduction de zone",
   "当前浏览器暂不支持图片翻译与 OCR": "Ce navigateur ne prend pas encore en charge la traduction d’images et l’OCR",

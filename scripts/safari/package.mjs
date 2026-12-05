@@ -14,45 +14,63 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {
     BUNDLE_IDENTIFIER_PATTERN,
     DEFAULT_MACOS_APP_CATEGORY,
+    SAFARI_LOCALIZED_DISPLAY_NAMES,
     addIOSGuideScriptReference,
+    addIOSGuideScriptReferenceInXCProject,
     applyDeploymentTargets,
     applyPrivacyManifest,
     applySafariAppStoreMetadata,
     applySafariBundleIdentifiers,
+    applySafariLocalizedDisplayNames,
     applySafariMarketingVersions,
     locateSafariTemplate,
     maximumDeploymentVersion,
     readMacOSSafariXCProject,
     readSafariDeploymentRequirements,
+    readSafariXCProject,
+    registerLocalizedInfoPlistInPbxproj,
+    registerLocalizedInfoPlistInXCProject,
+    registerPrivacyManifestInXCProject,
     resolveXcodeProjectFile,
     syncSafariContainerIcon,
     updateMacOSSafariXCProject,
+    updateSafariXCProject,
     verifySafariAppStoreMetadata,
     verifySafariBuild,
     verifySafariBundleIdentifiers,
     verifySafariEntitlements,
+    verifySafariLocalizedDisplayNames,
     verifySafariManifest,
     verifySafariXcodeProject,
 } from './xcode-project.mjs';
 
 export {
     DEFAULT_MACOS_APP_CATEGORY,
+    SAFARI_LOCALIZED_DISPLAY_NAMES,
     addIOSGuideScriptReference,
+    addIOSGuideScriptReferenceInXCProject,
     applyDeploymentTargets,
     applyPrivacyManifest,
     applySafariAppStoreMetadata,
     applySafariBundleIdentifiers,
+    applySafariLocalizedDisplayNames,
     applySafariMarketingVersions,
     locateSafariTemplate,
     readMacOSSafariXCProject,
     readSafariDeploymentRequirements,
+    readSafariXCProject,
+    registerLocalizedInfoPlistInPbxproj,
+    registerLocalizedInfoPlistInXCProject,
+    registerPrivacyManifestInXCProject,
     resolveXcodeProjectFile,
     syncSafariContainerIcon,
     updateMacOSSafariXCProject,
+    updateSafariXCProject,
     verifySafariAppStoreMetadata,
     verifySafariBuild,
     verifySafariBundleIdentifiers,
     verifySafariEntitlements,
+    verifySafariLocalizedDisplayNames,
     verifySafariManifest,
     verifySafariXcodeProject,
 };
@@ -151,10 +169,15 @@ export async function applyContainerGuide(project, bundleId, platform = 'both') 
             throw error;
         });
         if (platform === 'ios' && source === 'Script.js' && targetInfo === null) {
-            const projectRelative = `${path.basename(project)}/project.pbxproj`;
-            const projectFile = await templatePath(directory, projectRelative);
-            replacements.push({target: projectFile, relative: projectRelative,
-                contents: addIOSGuideScriptReference(await readFile(projectFile, 'utf8'))});
+            const projectFile = await resolveXcodeProjectFile(project);
+            const projectRelative = `${path.basename(project)}/${path.basename(projectFile.filePath)}`;
+            replacements.push({
+                target: projectFile.filePath,
+                relative: projectRelative,
+                contents: projectFile.format === 'xcproj'
+                    ? addIOSGuideScriptReferenceInXCProject(projectFile.contents)
+                    : addIOSGuideScriptReference(projectFile.contents),
+            });
         } else {
             await templatePath(directory, relative);
             assert((await readFile(target, 'utf8')).includes(marker), `Apple 容器模板布局已变化：${relative}`);
@@ -286,6 +309,7 @@ async function main() {
             ...(config.buildNumberExplicit ? {buildNumber: config.buildNumber} : {}),
             ...(config.categoryExplicit ? {expectedCategory: config.category} : {}),
             requireAppStoreMetadata: true,
+            requireLocalizedDisplayNames: true,
         });
         console.log(JSON.stringify(report, null, 2));
         return;
@@ -315,6 +339,7 @@ async function main() {
     const containerGuides = [];
     const containerIcons = [];
     const appStoreMetadataReports = [];
+    const localizedDisplayNamesReports = [];
     const privacyManifests = [];
     const entitlementsReports = [];
     const targetBundleIdentifiers = [];
@@ -327,9 +352,9 @@ async function main() {
         copiedExtensions.push(copied.extension);
         const projectFile = await resolveXcodeProjectFile(project);
         const modern = projectFile.format === 'xcproj';
-        assert(!modern || config.platform === 'macos', '新版 XCProject 格式目前仅支持 --platform macos');
         if (modern) {
-            const updated = updateMacOSSafariXCProject(projectFile.contents, config.bundleId, {
+            const updated = updateSafariXCProject(projectFile.contents, config.bundleId, {
+                platform: config.platform,
                 marketingVersion: build.version,
                 buildNumber: config.buildNumber,
             });
@@ -352,6 +377,7 @@ async function main() {
             category: config.category,
             usesNonExemptEncryption: false,
         }));
+        localizedDisplayNamesReports.push(await applySafariLocalizedDisplayNames(project, config.platform));
         privacyManifests.push(await applyPrivacyManifest(project, config.platform));
         entitlementsReports.push(await verifySafariEntitlements(project, config.platform, {patch: true}));
         const audited = await verifySafariXcodeProject(project, {
@@ -361,6 +387,7 @@ async function main() {
             buildNumber: config.buildNumber,
             expectedBuildSha256: build.buildSha256,
             requireAppStoreMetadata: true,
+            requireLocalizedDisplayNames: true,
             ...(config.platform === 'ios' ? {} : {expectedCategory: config.category}),
             expectedUsesNonExemptEncryption: false,
         });
@@ -368,7 +395,7 @@ async function main() {
         const finalSource = await readFile(projectFile.filePath, 'utf8');
         const deployment = modern
             ? (() => {
-                const parsed = readMacOSSafariXCProject(finalSource);
+                const parsed = readSafariXCProject(finalSource, config.platform);
                 return {minimumOS: parsed.minimumOS, targets: parsed.targets};
             })()
             : readSafariDeploymentRequirements(finalSource, config.platform);
@@ -386,6 +413,7 @@ async function main() {
         containerGuides,
         containerIcons,
         appStoreMetadataReports,
+        localizedDisplayNamesReports,
         privacyManifests,
         entitlementsReports,
         targetBundleIdentifiers,

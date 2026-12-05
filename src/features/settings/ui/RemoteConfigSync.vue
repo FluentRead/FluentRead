@@ -1,7 +1,7 @@
 <!--
 @file src/features/settings/ui/RemoteConfigSync.vue
 文件职责：作为六类云同步供应商共用的配置云备份编排界面，按自上而下的自然阅读流依次组织轻量状态横条、同步范围与加密/自动同步配置区及底部统一操作栏。
-主要内容：顶部 CloudSyncStatusHero 仅展示连接状态与右侧内联遥测；中部组合紧凑图标化 CloudSyncScopeSecurityBar 与等高 CloudSyncAutoSyncCard；底部统一操作栏左置次要管理与删除入口、右置唯一主视觉同步/配置按钮，支持 initialStatus 首帧零闪烁与 6 位应用绑定自定义口令校验，保留全部既有 data-testid、脱敏预览、两步确认与安全删除契约。
+主要内容：顶部 CloudSyncStatusHero 仅展示连接状态与右侧内联遥测；存储方式未配置或暂不可用时隐藏同步范围、密钥加密与自动同步配置区，配置可用后组合紧凑图标化 CloudSyncScopeSecurityBar 与等高 CloudSyncAutoSyncCard；底部统一操作栏左置次要管理与删除入口、右置唯一主视觉同步/配置按钮，支持 initialStatus 首帧零闪烁与 6 位应用绑定自定义口令校验，保留全部既有 data-testid、脱敏预览、两步确认与安全删除契约。
 模块边界：只消费后台脱敏预览、口令状态、自动同步状态与同步记录，不直接发起云端网络请求或读写扩展敏感凭据；单次自定义口令仅在组件内存短暂持有并随取消或卸载立即清空。
 -->
 <template>
@@ -15,13 +15,14 @@
       :e2ee-tone="e2eeStatusTone"
     >
       <template #meta>
-        <slot name="record" :status="status" :status-text="statusText">
+        <slot v-if="$slots.record" name="record" :status="status" :status-text="statusText" />
+        <div v-else class="drive-record cloud-hero-meta">
           <span v-if="resolvedHeroAccount" :data-testid="status?.account?.email ? `${kind}-last-account` : 'cloud-hero-account'">
             {{ status?.account?.email ? t('settings.drive.lastAccount', {email: status.account.email}) : resolvedHeroAccount }}
           </span>
           <span v-if="locationDisplay" data-testid="cloud-hero-location">{{ locationDisplay }}</span>
           <span data-testid="cloud-hero-last-sync">{{ statusText || t('settings.cloudHub.hero.notSyncedYet') }}</span>
-        </slot>
+        </div>
       </template>
 
       <template v-if="$slots['hero-right']" #right>
@@ -32,13 +33,13 @@
         <slot name="telemetry" :status="status" :busy="busy" />
       </template>
     </CloudSyncStatusHero>
-
     <el-alert v-if="error && !previewVisible" :title="error" :type="uploadUnverified ? 'warning' : 'error'" :closable="false" show-icon class="drive-error" />
     <el-alert v-if="status?.cleanupPending && !previewVisible" :title="t('settings.cloud.cleanupPending')" type="warning" :closable="false" show-icon class="drive-error" />
 
     <slot name="connection" :busy="busy" :status="status" />
 
     <CloudSyncScopeSecurityBar
+      v-if="status?.available"
       ref="scopeSecurityRef"
       :kind="kind"
       :busy="busy"

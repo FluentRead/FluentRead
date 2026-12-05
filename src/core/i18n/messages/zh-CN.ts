@@ -45,6 +45,7 @@ import {pdfFigureTranslationChineseMessages} from './pdfFigureTranslation';
 import {interfaceSkinRandomChineseMessages} from './interfaceSkinRandom';
 import {popupSponsorChineseMessages} from './popupSponsor';
 import {freePublicProvidersChineseMessages} from './freePublicProviders';
+import {safariPermissionsChineseMessages} from './safariPermissions';
 import {cloudSyncHubChineseMessages} from './cloudSyncHub';
 
 import countForms from './count-forms.json';
@@ -63,6 +64,7 @@ export const zhCNMessages = {
     ...interfaceSkinRandomChineseMessages,
     ...popupSponsorChineseMessages,
     ...freePublicProvidersChineseMessages,
+    ...safariPermissionsChineseMessages,
     ...cloudSyncHubChineseMessages,
     "settings.backup.includeContext": "包含单词上下文",
     "feedback.serviceHint": "检查所选服务的连接或模型配置后再试。",
@@ -1423,7 +1425,7 @@ export const zhCNMessages = {
     'video.modelSmallName': 'Small · 高质量',
     'video.modelSmallHint': '多语种更可靠，内存占用更高',
     'video.modelChoiceHint': '多语种推荐 Small；轻量设备可选 Tiny 或 Base',
-    'video.modelDeviceHint': '支持桌面版 Chrome、Edge 和 Firefox。首次下载需联网；Small 约 590 MB，识别速度取决于 GPU、CPU 和内存。',
+    'video.modelDeviceHint': '支持桌面端现代浏览器。首次下载需联网；Small 约 590 MB，识别速度取决于 GPU、CPU 和内存。',
     'video.modelSize': '约 {size} MB',
     'video.modelRecommended': '推荐',
     'video.modelDownloaded': '已下载',

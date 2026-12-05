@@ -121,7 +121,7 @@ export function diagnoseFailure(error: unknown, context: DiagnosticContext = {})
   if (/\b429\b|rate.?limit|quota|限流|配额|请求过于频繁/iu.test(code + ' ' + message)) return makeDiagnostic('rate-limit', duration(candidate.retryAfterMs));
   if (/timeout|timed out|超时/iu.test(code + ' ' + message) || name === 'TimeoutError') return makeDiagnostic('timeout');
   if (context.online === false) return makeDiagnostic('offline');
-  if (/failed to fetch|networkerror|network error|网络/iu.test(message)) return makeDiagnostic('network');
+  if (/failed to fetch|load failed|networkerror|network error|网络/iu.test(message)) return makeDiagnostic('network');
   if (/\b5\d\d\b|服务.*(?:不可用|内部错误)/iu.test(message)) return makeDiagnostic('provider');
   return makeDiagnostic('unknown');
 }

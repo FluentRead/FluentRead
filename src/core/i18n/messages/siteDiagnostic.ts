@@ -13,5 +13,6 @@ import korean from './site-diagnostic/ko-KR.json';
 import french from './site-diagnostic/fr-FR.json';
 import russian from './site-diagnostic/ru-RU.json';
 import spanish from './site-diagnostic/es-ES.json';
+export type SiteDiagnosticMessageKey = keyof typeof chinese;
 export const siteDiagnosticChineseMessages = chinese;
-export const siteDiagnosticMessages: Readonly<Record<UiLanguage, Readonly<Record<string, string>>>> = {'zh-CN': chinese, 'zh-TW': traditionalChinese, 'en-US': english, 'ja-JP': japanese, 'ko-KR': korean, 'fr-FR': french, 'ru-RU': russian, 'es-ES': spanish};
+export const siteDiagnosticMessages: Readonly<Record<UiLanguage, Readonly<Record<SiteDiagnosticMessageKey, string>>>> = {'zh-CN': chinese, 'zh-TW': traditionalChinese, 'en-US': english, 'ja-JP': japanese, 'ko-KR': korean, 'fr-FR': french, 'ru-RU': russian, 'es-ES': spanish};

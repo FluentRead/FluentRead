@@ -50,7 +50,7 @@ describe('Four-layer local redacted DOM snapshot engine', () => {
             <header class="top-nav"><a href="https://evil.example/?token=abc">External</a></header>
             <main role="main" data-secret="drop-me" style="background:url(https://leak.test/a.png)" onclick="alert(1)">
                 <article id="post-alice@corp.test" data-testid="card" aria-label="Contact 13800138000">
-                    <script>window.__secret = "sk-proj-1234567890abcdefghijklmnop";</script>
+                    <script>window.__secret = "sk-proj-THIS_IS_A_SYNTHETIC_EXAMPLE_123456";</script>
                     <!-- comment ignored -->
                     <a id="rel-link" aria-label="" href="/profiles/12345678?auth=xyz">Profile</a>
                     <a id="proto-rel" href="//cdn.example.com/file.js">CDN</a>

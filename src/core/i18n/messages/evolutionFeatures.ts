@@ -11,7 +11,9 @@ export const evolutionFeaturesChineseMessages = {
     ...siteDiagnosticChineseMessages,
 } as const;
 
-export const evolutionFeaturesMessages: Readonly<Record<UiLanguage, Readonly<Record<string, string>>>> = {
+export type EvolutionFeaturesMessageKey = keyof typeof evolutionFeaturesChineseMessages;
+
+export const evolutionFeaturesMessages: Readonly<Record<UiLanguage, Readonly<Record<EvolutionFeaturesMessageKey, string>>>> = {
     'zh-CN': evolutionFeaturesChineseMessages,
     'zh-TW': {...siteDiagnosticMessages['zh-TW']},
     'en-US': {...siteDiagnosticMessages['en-US']},

@@ -1191,13 +1191,14 @@ describe('browser regression focus safety', () => {
         assertHeadedCliEvidence(path);
     });
 
-    it('userscript accepts an explicit compact-save scope and keeps selects as a separate unchanged scope', () => {
+    it('userscript accepts quick-panel and options suites and rejects removed compact suites', () => {
         const {parseArgs} = require(resolve(PROJECT_ROOT, 'scripts/run-userscript-smoke-test.cjs'));
         const args = RUNNER_CLI_CASES[0].requiredArgs;
-        expect(parseArgs([...args, '--suite', 'compact-save'], {}).suite).toBe('compact-save');
-        expect(parseArgs([...args, '--suite', 'selects'], {}).suite).toBe('selects');
-        expect(parseArgs([...args, '--suite', 'compact-save'], {}).background).toBe(true);
-        expect(() => parseArgs([...args, '--suite', 'compact-skip-layout'], {})).toThrow('无法识别测试套件');
+        expect(parseArgs([...args, '--suite', 'quick-panel'], {}).suite).toBe('quick-panel');
+        expect(parseArgs([...args, '--suite', 'options'], {}).suite).toBe('options');
+        expect(parseArgs([...args, '--suite', 'quick-panel'], {}).background).toBe(true);
+        expect(() => parseArgs([...args, '--suite', 'compact-save'], {})).toThrow('无法识别测试套件');
+        expect(() => parseArgs([...args, '--suite', 'selects'], {})).toThrow('无法识别测试套件');
     });
 
     it('WebKit userscript 回归只运行无窗口模式，且不需要前台浏览器 helper', async () => {

@@ -72,7 +72,6 @@ vi.mock('@/src/platform/storage/modelUsageRepository', () => ({getModelUsageRepo
 vi.mock('@/src/features/vocabulary/repository', () => ({vocabularyBook: mocks.vocabulary,createUuid:()=>crypto.randomUUID()}));
 
 import {createPlatformMessageHandler} from '@/userscript/platform';
-import {createPlatformMessageHandler as createFullPlatformMessageHandler} from '@/userscript/platformFull';
 import {userscriptFetch} from '@/userscript/http';
 import {getTranslationGlossaryContext, getTranslationRequestControl} from '@/src/services/translation/requestSnapshot';
 
@@ -112,7 +111,7 @@ describe('userscript 平台消息适配', () => {
     });
 
     it('完整脚本只在内存中删除和恢复，重建处理器不保留快照并拒绝无痕',async()=>{
-        const handler=createFullPlatformMessageHandler(vi.fn());
+        const handler=createPlatformMessageHandler(vi.fn());
         const entry={id:'entry',term:'private'};mocks.vocabulary.removeWithSnapshot.mockResolvedValue({entry,reviewLogs:[]});
         mocks.vocabulary.restoreSnapshot.mockResolvedValue(undefined);
         const removed=await handler({type:'fluentReadVocabularyBook',action:'removeWithUndo',entryId:'entry',sender:{url:'https://forged.invalid'}});
@@ -121,12 +120,12 @@ describe('userscript 平台消息适配', () => {
         expect(await handler({type:'fluentReadVocabularyBook',action:'restoreUndo',undoId:removed.data.id})).toMatchObject({success:true,data:'restored'});
         expect(await handler({type:'fluentReadVocabularyBook',action:'restoreUndo',undoId:removed.data.id})).toMatchObject({success:true,data:'previously-restored'});
         expect(mocks.vocabulary.restoreSnapshot).toHaveBeenCalledOnce();handler.dispose();
-        const restarted=createFullPlatformMessageHandler(vi.fn());expect(await restarted({type:'fluentReadVocabularyBook',action:'listUndo'})).toMatchObject({success:true,data:[]});
+        const restarted=createPlatformMessageHandler(vi.fn());expect(await restarted({type:'fluentReadVocabularyBook',action:'listUndo'})).toMatchObject({success:true,data:[]});
         vi.stubGlobal('GM_info',{isIncognito:true});expect(await restarted({type:'fluentReadVocabularyBook',action:'listUndo'})).toMatchObject({success:false});
         vi.unstubAllGlobals();restarted.dispose();
     });
     it('clears in-memory undo with collection clear, and rejects the obsolete snapshot action',async()=>{
-        const handler=createFullPlatformMessageHandler(vi.fn());mocks.vocabulary.removeWithSnapshot.mockResolvedValue({entry:{id:'e',term:'private'},reviewLogs:[]});
+        const handler=createPlatformMessageHandler(vi.fn());mocks.vocabulary.removeWithSnapshot.mockResolvedValue({entry:{id:'e',term:'private'},reviewLogs:[]});
         expect(await handler({type:'fluentReadVocabularyBook',action:'removeWithUndo',entryId:'e'})).toMatchObject({success:true});
         expect(await handler({type:'fluentReadVocabularyBook',action:'removeWithSnapshot',entryId:'e'})).toMatchObject({success:false});
         mocks.vocabulary.clear.mockResolvedValue(undefined);
@@ -134,7 +133,7 @@ describe('userscript 平台消息适配', () => {
         expect(await handler({type:'fluentReadVocabularyBook',action:'listUndo'})).toMatchObject({success:true,data:[]});handler.dispose();
     });
     it('establishes a clear barrier before awaiting storage and retains tickets when clear fails',async()=>{
-        const handler=createFullPlatformMessageHandler(vi.fn());mocks.vocabulary.removeWithSnapshot.mockResolvedValue({entry:{id:'e',term:'private'},reviewLogs:[]});
+        const handler=createPlatformMessageHandler(vi.fn());mocks.vocabulary.removeWithSnapshot.mockResolvedValue({entry:{id:'e',term:'private'},reviewLogs:[]});
         const removed=await handler({type:'fluentReadVocabularyBook',action:'removeWithUndo',entryId:'e'});const id=removed.data.id;
         let finish!:(value:unknown)=>void;mocks.vocabulary.clear.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
         const clearing=handler({type:'fluentReadVocabularyBook',action:'clear'});await Promise.resolve();
@@ -146,7 +145,7 @@ describe('userscript 平台消息适配', () => {
         const warn=vi.spyOn(console,'warn').mockImplementation(()=>undefined);const later=vi.fn();
         const throws=()=>{throw new Error('private input')};const rejects=()=>Promise.reject(new Error('private input'));
         browser.runtime.onMessage.addListener(throws);browser.runtime.onMessage.addListener(rejects);browser.runtime.onMessage.addListener(later);
-        const handler=createFullPlatformMessageHandler(vi.fn());mocks.vocabulary.removeWithSnapshot.mockResolvedValue({entry:{id:'e',term:'private'},reviewLogs:[]});
+        const handler=createPlatformMessageHandler(vi.fn());mocks.vocabulary.removeWithSnapshot.mockResolvedValue({entry:{id:'e',term:'private'},reviewLogs:[]});
         expect(await handler({type:'fluentReadVocabularyBook',action:'removeWithUndo',entryId:'e'})).toMatchObject({success:true});
         await Promise.resolve();await Promise.resolve();expect(later).toHaveBeenCalled();expect(warn).toHaveBeenCalledTimes(2);
         expect(JSON.stringify(warn.mock.calls)).not.toContain('private input');
@@ -154,7 +153,7 @@ describe('userscript 平台消息适配', () => {
     });
     it('does not route forged page message events into the sandbox runtime handler',async()=>{
         const {window}=parseHTML('<html><body></body></html>');vi.stubGlobal('window',window);
-        const handler=createFullPlatformMessageHandler(vi.fn());setPlatformMessageHandler(handler);
+        const handler=createPlatformMessageHandler(vi.fn());setPlatformMessageHandler(handler);
         const event=new window.Event('message');Object.defineProperty(event,'data',{value:{type:'fluentReadVocabularyBook',action:'removeWithUndo',entryId:'e'}});
         window.dispatchEvent(event);await Promise.resolve();await Promise.resolve();
         expect(mocks.vocabulary.removeWithSnapshot).not.toHaveBeenCalled();resetPlatformMessageHandler();vi.unstubAllGlobals();
@@ -200,8 +199,7 @@ describe('userscript 平台消息适配', () => {
     });
 
     describe.each([
-        ['兼容', createPlatformMessageHandler],
-        ['完整', createFullPlatformMessageHandler],
+        ['统一', createPlatformMessageHandler],
     ] as const)('%s userscript 输入框取消', (_name, createHandler) => {
         it('未知有类型消息和非协议对象不能仅因含origin误触发provider', async () => {
             const handler = createHandler(vi.fn());mocks.translateWithCache.mockResolvedValue('translated');
@@ -285,7 +283,7 @@ describe('userscript 平台消息适配', () => {
         });
     });
 
-    describe.each([['compact',createPlatformMessageHandler],['full',createFullPlatformMessageHandler]] as const)('%s shared message contract',(_name,createHandler)=>{
+    describe.each([['unified',createPlatformMessageHandler]] as const)('%s shared message contract',(_name,createHandler)=>{
         it('routes page, dictionary, caches, history and unsupported capabilities without conflating typed messages with translation',async()=>{
             const open=vi.fn(),handler=createHandler(open);
             try{
@@ -322,7 +320,7 @@ describe('userscript 平台消息适配', () => {
 
     it('full settings route keeps authoritative GM fields and credentials independent from optimistic config, then releases both subscriptions',async()=>{
         vi.stubGlobal('location',{href:'https://fixture.test/#fluentread-userscript-settings/general'});
-        const open=vi.fn(),handler=createFullPlatformMessageHandler(open);
+        const open=vi.fn(),handler=createPlatformMessageHandler(open);
         try{
             const configWatch=mocks.watched.find(row=>row.key==='local:config')!,credentialWatch=mocks.watched.find(row=>row.key===LOCAL_CREDENTIALS_STORAGE_KEY)!;
             configWatch.callback(normalizeConfig({to:'ja',theme:'dark'}));credentialWatch.callback(extractConfigCredentials({token:{deepseek:'synthetic-fixture-token'}}));
@@ -342,7 +340,7 @@ describe('userscript 平台消息适配', () => {
 
     it('full local management preserves usage-page permissions, vocabulary settings and change notifications',async()=>{
         vi.stubGlobal('location',{href:'https://fixture.test/#fluentread-userscript-settings'});Object.assign(mocks.config,{vocabularyBookEnabled:true});
-        const handler=createFullPlatformMessageHandler(vi.fn()),changed=vi.fn();browser.runtime.onMessage.addListener(changed);
+        const handler=createPlatformMessageHandler(vi.fn()),changed=vi.fn();browser.runtime.onMessage.addListener(changed);
         try{
             expect(await handler({type:'modelUsage',action:'query'})).toMatchObject({success:true,data:{rows:[]}});expect(mocks.usage.getDashboard).toHaveBeenCalledOnce();
             vi.stubGlobal('location',{href:'https://fixture.test/article'});expect(await handler({type:'modelUsage',action:'query'})).toMatchObject({success:false});expect(mocks.usage.getDashboard).toHaveBeenCalledOnce();
@@ -353,7 +351,7 @@ describe('userscript 平台消息适配', () => {
     });
 
     it('full vocabulary writes honor the enabled setting and expose storage errors through the public response',async()=>{
-        const handler=createFullPlatformMessageHandler(vi.fn());
+        const handler=createPlatformMessageHandler(vi.fn());
         const errorLog=vi.spyOn(console,'error').mockImplementation(()=>{});
         const message={type:'fluentReadVocabularyBook',action:'upsert',input:{sourceLanguage:'en',targetLanguage:'zh',term:'sample',translation:'示例'}};
         try{
@@ -374,7 +372,7 @@ describe('userscript 平台消息适配', () => {
         const info = {[flag]: false};
         vi.stubGlobal('GM_info', namespace === 'GM_info' ? info : undefined);
         vi.stubGlobal('GM', namespace === 'GM' ? {info} : undefined);
-        const handler = createFullPlatformMessageHandler(vi.fn());
+        const handler = createPlatformMessageHandler(vi.fn());
         const changed = vi.fn(); browser.runtime.onMessage.addListener(changed);
         const log = vi.spyOn(console, 'error');
         const messages = [
@@ -405,7 +403,7 @@ describe('userscript 平台消息适配', () => {
         vi.stubGlobal('GM_info', undefined); vi.stubGlobal('GM', undefined);
         Object.assign(mocks.config, {vocabularyBookEnabled: true});
         mocks.vocabulary.upsert.mockResolvedValue({id: 'entry-1'});mocks.vocabulary.updateNote.mockResolvedValue({id: 'entry-1'});
-        const handler = createFullPlatformMessageHandler(vi.fn());
+        const handler = createPlatformMessageHandler(vi.fn());
         try {
             expect(await handler({type: 'fluentReadVocabularyBook', action: 'upsert', input: {sourceLanguage: 'en', targetLanguage: 'zh', term: 'sample', translation: '示例'}, sender: {tab: {incognito: true}}})).toMatchObject({success: true});
             expect(await handler({type: 'fluentReadVocabularyBook', action: 'updateNote', entryId: 'entry-1', note: 'note', incognito: true})).toMatchObject({success: true});
@@ -415,7 +413,7 @@ describe('userscript 平台消息适配', () => {
 
     it('full management leaves usage and credential authority untrusted when the current page has no location', async () => {
         vi.stubGlobal('location', undefined);
-        const handler = createFullPlatformMessageHandler(vi.fn());
+        const handler = createPlatformMessageHandler(vi.fn());
         try {
             expect(await handler({type: 'modelUsage', action: 'query'})).toMatchObject({success: false});
             expect(await handler({type: 'persistConfig', mode: 'patch', clientId: 'no-location', sequence: 1, config: {to: 'de'}, expected: {to: 'en'}, sender: {url: 'https://fixture.test/#fluentread-userscript-settings'}})).toMatchObject({success: true});
@@ -426,7 +424,7 @@ describe('userscript 平台消息适配', () => {
     });
 
     it('full disposal releases every GM subscription once even when both unsubscribe functions fail and reenter',async()=>{
-        const handler=createFullPlatformMessageHandler(vi.fn()),first=new Error('first unsubscribe failed');
+        const handler=createPlatformMessageHandler(vi.fn()),first=new Error('first unsubscribe failed');
         mocks.watched[0].stop.mockImplementation(()=>{handler.dispose();throw first;});
         mocks.watched[1].stop.mockImplementation(()=>{throw new Error('second unsubscribe failed');});
         expect(()=>handler.dispose()).toThrow(first);expect(mocks.watched.every(row=>row.stop.mock.calls.length===1)).toBe(true);
@@ -451,6 +449,57 @@ describe('userscript 平台消息适配', () => {
         } finally {
             globalThis.GM_xmlhttpRequest = previousGm;
             globalThis.GM = previousModernGm;
+        }
+    });
+
+    it('forwards settings section on openOptionsPage and broadcasts translationCacheCleared after clearing cache', async () => {
+        const openSettings = vi.fn();
+        const received: unknown[] = [];
+        const listener = (message: unknown) => {received.push(message);};
+        browser.runtime.onMessage.addListener(listener);
+        const handler = createPlatformMessageHandler(openSettings);
+        try {
+            await expect(handler({type: 'openOptionsPage', section: 'settings-services'})).resolves.toEqual({success: true});
+            expect(openSettings).toHaveBeenCalledWith('settings-services');
+            await expect(handler({type: 'clearTranslationCache'})).resolves.toEqual({success: true});
+            expect(mocks.clearTranslationCache).toHaveBeenCalledOnce();
+            expect(received).toContainEqual({type: 'translationCacheCleared'});
+        } finally {
+            browser.runtime.onMessage.removeListener(listener);
+            handler.dispose();
+        }
+    });
+
+    it('supports UserscriptPlatformHandlers object with openQuickPanel, openOptionsPage payload, startSectionTranslation, and isSettingsOpen credential trust', async () => {
+        vi.stubGlobal('location', {href: 'https://example.test/article'});
+        let settingsOpen = false;
+        const openOptionsPage = vi.fn();
+        const openQuickPanel = vi.fn();
+        const startSectionTranslation = vi.fn(() => ({started: true}));
+        const handler = createPlatformMessageHandler({
+            openOptionsPage,
+            openQuickPanel,
+            startSectionTranslation,
+            isSettingsOpen: () => settingsOpen,
+        });
+        try {
+            await expect(handler({type: 'userscriptOpenQuickPanel'})).resolves.toEqual({success: true});
+            expect(openQuickPanel).toHaveBeenCalledOnce();
+            await expect(handler({type: 'openOptionsPage', section: 'settings-services', service: 'openai', newTab: true})).resolves.toEqual({success: true});
+            expect(openOptionsPage).toHaveBeenCalledWith({section: 'settings-services', service: 'openai', newTab: true});
+            await expect(handler({type: 'userscriptStartSectionTranslation'})).resolves.toEqual({started: true});
+            expect(startSectionTranslation).toHaveBeenCalledOnce();
+
+            // In-page overlay open grants trusted credential updates on normal webpage URLs.
+            settingsOpen = true;
+            await handler({type: 'persistConfig', mode: 'patch', clientId: 'overlay', sequence: 1, config: {to: 'ja'}, expected: {to: 'zh-Hans'}});
+            expect(mocks.preparePatch.mock.calls.at(-1)?.[3]).toBe(true);
+            settingsOpen = false;
+            await handler({type: 'persistConfig', mode: 'patch', clientId: 'overlay', sequence: 2, config: {to: 'en'}, expected: {to: 'ja'}});
+            expect(mocks.preparePatch.mock.calls.at(-1)?.[3]).toBe(false);
+        } finally {
+            handler.dispose();
+            vi.unstubAllGlobals();
         }
     });
 

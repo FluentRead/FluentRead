@@ -10,6 +10,7 @@ import type {ContentFeatureDefinition} from './featureRegistry';
 import {
     isAreaTranslatorMounted,
     isFloatingBallAllowedOnPage,
+    isFullPageTranslationActive,
     isImageTranslatorMounted,
     isImageTranslatorNeeded,
     isMangaReaderPage,
@@ -22,6 +23,8 @@ import {
     mountTranslationProgressPanel,
     setMangaPeekOriginal,
     startAreaTranslationFromContextMenu,
+    subscribeFullPageTranslationProgress,
+    translateSelectionFromRange,
     unmountAreaTranslator,
     unmountFloatingBall,
     unmountImageTranslator,
@@ -30,7 +33,53 @@ import {
     unmountTranslationProgressPanel,
 } from './features';
 
+function captureSelectionRange(): Range | null {
+    const selection = window.getSelection();
+    if (!selection?.toString().trim()) return null;
+    return selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null;
+}
+
 export function createReaderContentFeatures(ctx: ContentScriptContext, config: Config): ContentFeatureDefinition[] {
+    let selectionTriggerCleanup: (() => void) | null = null;
+    let progressTriggerCleanup: (() => void) | null = null;
+
+    const disarmSelectionTrigger = (): void => {
+        selectionTriggerCleanup?.();
+        selectionTriggerCleanup = null;
+    };
+
+    const disarmProgressTrigger = (): void => {
+        progressTriggerCleanup?.();
+        progressTriggerCleanup = null;
+    };
+
+    const armUserscriptSelectionTranslator = (): unknown => {
+        if (captureSelectionRange()) return mountSelectionTranslator(ctx);
+        if (selectionTriggerCleanup) return;
+        const controller = new AbortController();
+        const onSelection = () => {
+            const range = captureSelectionRange();
+            if (!range) return;
+            disarmSelectionTrigger();
+            void Promise.resolve(mountSelectionTranslator(ctx)).then(() => {
+                if (captureSelectionRange()) translateSelectionFromRange(range);
+            });
+        };
+        document.addEventListener('mouseup', onSelection, {capture: true, signal: controller.signal});
+        document.addEventListener('keyup', onSelection, {capture: true, signal: controller.signal});
+        selectionTriggerCleanup = () => controller.abort();
+    };
+
+    const armUserscriptProgressPanel = (): unknown => {
+        if (isFullPageTranslationActive()) return mountTranslationProgressPanel(ctx);
+        if (progressTriggerCleanup) return;
+        progressTriggerCleanup = subscribeFullPageTranslationProgress((progress) => {
+            if (!progress.active) return;
+            disarmProgressTrigger();
+            void mountTranslationProgressPanel(ctx);
+        });
+    };
+
     return [
         {
             id: 'floating-ball',
@@ -42,9 +91,14 @@ export function createReaderContentFeatures(ctx: ContentScriptContext, config: C
         {
             id: 'selection-translator',
             isEnabled: () => config.on && config.disableSelectionTranslator !== true && config.selectionTranslatorMode !== 'disabled',
-            mount: () => mountSelectionTranslator(ctx),
-            unmount: unmountSelectionTranslator,
-            isMounted: () => Boolean(document.getElementById('fluent-read-selection-translator-container')),
+            mount: () => import.meta.env.BROWSER === 'userscript'
+                ? armUserscriptSelectionTranslator()
+                : mountSelectionTranslator(ctx),
+            unmount: () => {
+                disarmSelectionTrigger();
+                unmountSelectionTranslator();
+            },
+            isMounted: () => Boolean(selectionTriggerCleanup || document.getElementById('fluent-read-selection-translator-container')),
         },
         {
             id: 'selection-area-translator',
@@ -62,9 +116,14 @@ export function createReaderContentFeatures(ctx: ContentScriptContext, config: C
         {
             id: 'translation-progress-panel',
             isEnabled: () => config.on && config.translationProgressPanelEnabled === true,
-            mount: () => mountTranslationProgressPanel(ctx),
-            unmount: unmountTranslationProgressPanel,
-            isMounted: isTranslationProgressPanelMounted,
+            mount: () => import.meta.env.BROWSER === 'userscript'
+                ? armUserscriptProgressPanel()
+                : mountTranslationProgressPanel(ctx),
+            unmount: () => {
+                disarmProgressTrigger();
+                unmountTranslationProgressPanel();
+            },
+            isMounted: () => Boolean(progressTriggerCleanup || isTranslationProgressPanelMounted()),
         },
     ];
 }

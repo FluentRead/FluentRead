@@ -14,15 +14,14 @@
 | Thunderbird | `fluent-read-X.Y.Z-thunderbird.xpi` | 从同一次 Firefox 构建生成，未签名 |
 | Zotero | `fluent-read-X.Y.Z-zotero.xpi` | 校验并保留 Zotero 自身 manifest 版本 |
 | Obsidian | `fluent-read-X.Y.Z-obsidian.zip` | 含 `main.js` 和 `manifest.json`，解压至 Obsidian 插件目录；保留独立插件版本 |
-| 油猴标准版 | `fluent-read-U.V.W-userscript.user.js` | `U.V.W` 来自 `userscriptVersion`，继续使用现有脚本依赖和更新渠道 |
-| 油猴 standalone 版 | `fluent-read-U.V.W-userscript-standalone.user.js` | 独立脚本版本，配套资源如有则另附 ZIP |
+| 油猴脚本 | `fluent-read-U.V.W-userscript.user.js` | `U.V.W` 来自 `userscriptVersion`，统一自包含独立版（零远程 `@require` 依赖，内置快捷面板与完整设置中心） |
 | Safari | `fluent-read-X.Y.Z-safari-webextension-unsigned.zip` | 网页扩展资源包，仍需 Apple 工具包装和签名，不是已签名 Safari App |
 
 附件另含 `release-manifest.json` 和 `SHA256SUMS.txt`。清单记录源提交、目标、实际内部版本、未签名状态、文件大小和 SHA-256；校验和同时覆盖安装包与清单自身。发布说明包括安装边界及 GitHub 自动生成的变更记录。
 
 Zotero、Obsidian、油猴版本目前独立维护。根版本标签表示整组产物的快照，不会将所有组件强行改成同一版本。如需让插件自身识别更新，发版前应显式更新相应 manifest 或 `userscriptVersion`。
 
-此流程发布 GitHub 下载附件。Chrome Web Store、Edge Add-ons、Firefox AMO、Greasy Fork 和 Apple App Store 的账号认证、审核与分发需要各自接入。Greasy Fork 专用源码要求提交过且一致的固定依赖资源；保持现有保护，本流程发布标准版和 standalone 安装脚本，不自动改写托管资源。Zotero 的 `updates.json` 也不会在此流程中自动启用。
+此流程发布 GitHub 下载附件。Chrome Web Store、Edge Add-ons、Firefox AMO 和 Apple App Store 的账号认证、审核与分发需要各自接入。本流程发布统一独立版 `.user.js` 安装脚本，不自动改写托管资源。Zotero 的 `updates.json` 也不会在此流程中自动启用。
 
 ## 本地打包
 
@@ -46,7 +45,7 @@ pnpm lint:firefox:amo --linter /tmp/fluentread-amo-tools/node_modules/.bin/addon
 
 在干净目录解压本次提交的源码 ZIP，按 [Firefox 审核构建指南](https://github.com/FluentRead/FluentRead/blob/main/scripts/amo/README.md) 构建。该指南随源码 ZIP 提供。固定 Node.js、pnpm 和锁文件版本，并记录完整日志。对照后台实际上传包，逐一比较解压后的文件路径和内容。用提交审核的源码版本复现，版本号、文件数量、ZIP 时间戳和压缩参数无法证明内容一致。[Mozilla 自动构建入口说明](https://discourse.mozilla.org/t/help-our-source-code-review-process-add-a-build-for-amo-script/148822)
 
-扩展运行时已完全改用纯 TypeScript 密码学实现（`src/shared/crypto/lightCrypto.ts` 与 `@noble/hashes`），不再将 `crypto-js` 打入后台或内容脚本；`crypto-js` 仅保留在 `devDependencies` 中供 Greasy Fork 用户脚本 vendor 打包与密码学一致性测试对照。升级 Vite 或调整后台依赖后，仍应核对相关密码学回归与跨目录复现结果，不能只重跑构建直到偶然匹配。
+扩展运行时已完全改用纯 TypeScript 密码学实现（`src/shared/crypto/lightCrypto.ts` 与 `@noble/hashes`），不再将 `crypto-js` 打入后台或内容脚本；`crypto-js` 仅保留在 `devDependencies` 中供密码学一致性测试对照。升级 Vite 或调整后台依赖后，仍应核对相关密码学回归与跨目录复现结果，不能只重跑构建直到偶然匹配。
 
 补充待审版本的构建入口或审核文档时，以该版本已上传的源码包为基础；核对生产源码和锁文件没有变化，再重新验证生成内容与原安装包一致。审核说明应给出构建环境、命令、输出目录、实际复现结果，以及本次校验器警告的来源和输入边界；准备好材料后再按授权更新 AMO。
 
@@ -98,8 +97,8 @@ pnpm verify:store-preflight -- --target chrome --target firefox-amo --target saf
 
 ## 生态兼容矩阵、商店审核预检与移动/Safari 交付边界
 
-- **统一生态兼容矩阵**：`scripts/release/ecosystem-compatibility.json` 记录锁定工具链（`.nvmrc`、`package.json`、`wxt`）、9 组共享协议/数据结构版本，以及全部 10 个分发目标（Chrome、Edge、Firefox、Safari、Thunderbird、标准/standalone/Greasy Fork 油猴、Zotero、Obsidian）的版本源、身份标识、宿主最低版本、ONNX WASM 变体与未签名边界。`pnpm verify:ecosystem-matrix` 逐项对照实时源码和清单，`manifest.mjs --check` 与 `--finalize` 同步校验并将 `compatibilityMatrixSha256` 与 `protocols` 摘要写入 `release-manifest.json`。
-- **多商店审核预检**：`scripts/release/store-disclosures.json` 维护全部扩展权限与 `PRIVACY.md` 章节的映射及 Firefox AMO 已记录告警边界。`pnpm verify:store-preflight` 校验 Chrome / Edge / Firefox AMO / Safari / Greasy Fork 构建产物并生成 `<target>-preflight.json` 与 `<target>-review-notes.md`；预检不执行商店上传或签名。
+- **统一生态兼容矩阵**：`scripts/release/ecosystem-compatibility.json` 记录锁定工具链（`.nvmrc`、`package.json`、`wxt`）、9 组共享协议/数据结构版本，以及全部 8 个分发目标（Chrome、Edge、Firefox、Safari、Thunderbird、统一独立版油猴脚本、Zotero、Obsidian）的版本源、身份标识、宿主最低版本、ONNX WASM 变体与未签名边界。`pnpm verify:ecosystem-matrix` 逐项对照实时源码和清单，`manifest.mjs --check` 与 `--finalize` 同步校验并将 `compatibilityMatrixSha256` 与 `protocols` 摘要写入 `release-manifest.json`。
+- **多商店审核预检**：`scripts/release/store-disclosures.json` 维护全部扩展权限与 `PRIVACY.md` 章节的映射及 Firefox AMO 已记录告警边界。`pnpm verify:store-preflight` 校验 Chrome / Edge / Firefox AMO / Safari 构建产物并生成 `<target>-preflight.json` 与 `<target>-review-notes.md`；预检不执行商店上传或签名。
 - **Firefox Android 运行时就绪与真机边界**：后台已对缺失 `windows` / `commands` / `sidebarAction` / `contextMenus` / `downloads` / `tabs.captureVisibleTab` 与部分 `browserAction` 接口做好防护，并保留 `FIREFOX_ANDROID_MIN_VERSION = '142.0'` 就绪门槛；遵循 2026-10-27 的桌面 140 / Android 142 内置数据同意边界，未完成真机验收前 `gecko_android` 仍保持未声明（`androidManifestDeclared: false`），Thunderbird 打包器也显式剔除 `gecko_android`。`pnpm test:mobile:ui` 在隔离非抢焦点桌面浏览器中校验移动端视口、零横向溢出与 `>=44px` 触控目标，但不替代真实 Android 设备验收。
 - **Safari 工程校验与签名分层**：`scripts/safari/container/` 提供支持 8 种语言（`en`/`zh-Hans`/`zh-Hant`/`ja`/`ko`/`es`/`fr`/`ru`）的原生容器引导页与符合 Apple ITMS-91053 的 `PrivacyInfo.xcprivacy`；`scripts/safari/xcode-project.mjs` 与 `pnpm safari:verify-project` 同时兼容传统 `project.pbxproj` 与新版 macOS `project.xcproj`，支持在 Linux/macOS 跨平台静态校验 bundle ID、deployment target、营销/构建版本号、App Store 元数据（`LSApplicationCategoryType` 与 `ITSAppUsesNonExemptEncryption`）、高清容器图标同步、内嵌扩展 `buildSha256`、macOS 沙盒与 `network.client` entitlements 及 `PrivacyInfo.xcprivacy` 注册；macOS 本地可用 `pnpm safari:package --bundle-id <ID> --build-number <N> --build-unsigned` 执行无签名 `xcodebuild` 验证（明确报告 `signed: false, notarized: false`），并由维护者使用 `pnpm safari:signing-preflight` 分类核对本机 Apple Developer `TEAM_ID`、签名证书（区分 `Apple Distribution` / `Developer ID Application`）、公证工具、导出 `ExportOptions-{macos,ios}.plist` 并获取完整归档/导出/`ditto`+`notarytool`+`stapler`+`spctl` 命令。CI 仅执行无签名验证，不持有 Apple 凭据。
 

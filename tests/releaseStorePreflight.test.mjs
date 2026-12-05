@@ -8,7 +8,6 @@ import {
     parseStorePreflightArgs,
     runStoreReviewPreflight,
 } from '../scripts/release/store-review-preflight.mjs';
-import {resolveExpectedVendorNotices} from '../scripts/verify-userscript-greasyfork-build.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DESCRIPTIONS = JSON.parse(await readFile(path.join(REPO_ROOT, 'src/core/i18n/messages/product-descriptions.json'), 'utf8'));
@@ -147,32 +146,10 @@ async function createStoreFixture(t) {
     await writeFile(path.join(safariDir, 'content-scripts/chunks/neteaseMailFrame.esm.js'), 'export async function __fluentReadBoot(){}\n');
     await writeFile(path.join(safariDir, 'content-scripts/chunks/videoSubtitleFrame.esm.js'), 'export async function __fluentReadBoot(){}\n');
 
-    // Greasy Fork build
-    const gfDir = path.join(root, '.output/userscript-greasyfork');
-    const vendorDir = path.join(root, '.output/userscript-vendor');
-    await mkdir(gfDir, {recursive: true});
-    await mkdir(vendorDir, {recursive: true});
-    const commit = 'c'.repeat(40);
-    await writeFile(path.join(gfDir, 'fluent-read.user.js'), [
-        '// ==UserScript==',
-        '// @name         FluentRead-流畅阅读',
-        '// @namespace    https://fr.unmeta.cn/',
-        `// @version      ${pkg.userscriptVersion}`,
-        '// @license      GPL-3.0-only',
-        `// @require      https://cdn.jsdelivr.net/gh/FluentRead/FluentRead@${commit}/userscript/resources/fluentread-vendor.v1.js`,
-        `// @require      https://cdn.jsdelivr.net/gh/FluentRead/FluentRead@${commit}/userscript/resources/fluentread-data.v1.js`,
-        '// ==/UserScript==',
-        'console.log("fluent-read");',
-        '',
-    ].join('\n'));
-    await writeFile(path.join(gfDir, 'fluentread-data.v1.js'), '/* FluentRead non-code data: */\nvar __FLUENTREAD_USERSCRIPT_DATA__={};\n');
-    const vendorNotices = resolveExpectedVendorNotices(root).map(item => `/*\n${item.notice}\n*/`).join('\n');
-    await writeFile(path.join(vendorDir, 'fluentread-vendor.v1.js'), `${vendorNotices}\nvar FluentReadUserscriptVendor={};\n`);
-
     return root;
 }
 
-test('store review preflight validates all 5 targets and emits deterministic JSON and review notes', async t => {
+test('store review preflight validates all 4 targets and emits deterministic JSON and review notes', async t => {
     const root = await createStoreFixture(t);
     const amoReportPath = path.join(root, 'amo-report.json');
     await writeFile(amoReportPath, JSON.stringify({
@@ -192,9 +169,9 @@ test('store review preflight validates all 5 targets and emits deterministic JSO
         amoLintReport: amoReportPath,
     });
     assert.equal(summary.passed, true);
-    assert.equal(summary.results.length, 5);
+    assert.equal(summary.results.length, 4);
 
-    for (const target of ['chrome', 'edge', 'firefox-amo', 'safari', 'greasyfork']) {
+    for (const target of ['chrome', 'edge', 'firefox-amo', 'safari']) {
         const jsonReport = JSON.parse(await readFile(path.join(outDir, `${target}-preflight.json`), 'utf8'));
         const notes = await readFile(path.join(outDir, `${target}-review-notes.md`), 'utf8');
         assert.equal(jsonReport.passed, true, `${target} should pass`);
@@ -211,7 +188,7 @@ test('store review preflight validates all 5 targets and emits deterministic JSO
     assert.ok(safariNotes.includes('Suggested App Store Reviewer Test Steps'));
 });
 
-test('store review preflight catches undocumented permissions, Edge Chrome-field leakage, AMO linter errors and Greasy Fork size/license violations', async t => {
+test('store review preflight catches undocumented permissions, Edge Chrome-field leakage and AMO linter errors', async t => {
     await t.test('undocumented permission fails Chrome preflight', async subtest => {
         const root = await createStoreFixture(subtest);
         const manifestPath = path.join(root, '.output/chrome-mv3/manifest.json');
@@ -297,17 +274,6 @@ test('store review preflight catches undocumented permissions, Edge Chrome-field
             assert.equal(res.passed, false);
             assert.ok(res.results[0].errors.some(err => err.includes('manifest.version mismatch')), `${target} should fail version mismatch`);
         }
-    });
-
-    await t.test('Greasy Fork license drift and oversized script fail preflight', async subtest => {
-        const root = await createStoreFixture(subtest);
-        const scriptPath = path.join(root, '.output/userscript-greasyfork/fluent-read.user.js');
-        const original = await readFile(scriptPath, 'utf8');
-        await writeFile(scriptPath, original.replace('GPL-3.0-only', 'MIT') + 'x'.repeat(2_000_050));
-        const res = await runStoreReviewPreflight({root, targets: ['greasyfork']});
-        assert.equal(res.passed, false);
-        assert.ok(res.results[0].errors.some(err => err.includes('@license GPL-3.0-only')));
-        assert.ok(res.results[0].errors.some(err => err.includes('exceeds 2000000 bytes')));
     });
 });
 

@@ -8,10 +8,9 @@ import JSZip from 'jszip';
 
 export const RELEASE_TARGETS = Object.freeze([
     'chrome', 'edge', 'firefox', 'thunderbird', 'zotero', 'obsidian',
-    'userscript', 'userscript-standalone', 'safari',
+    'userscript', 'safari',
 ]);
-// Greasy Fork 的资源提交和平台上传另有流程，不列入常规 Release 的 --all。
-export const SUPPORTED_RELEASE_TARGETS = Object.freeze([...RELEASE_TARGETS, 'userscript-greasyfork']);
+export const SUPPORTED_RELEASE_TARGETS = Object.freeze([...RELEASE_TARGETS]);
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
 const archiveDate = new Date('1980-01-01T00:00:00.000Z');
 
@@ -223,10 +222,6 @@ async function collectTarget(root, target, productVersion, userscriptVersion, ou
         const scriptPrefix = `fluent-read-${userscriptVersion}-${target}`;
         const assets = [asset(target, `${scriptPrefix}.user.js`, userscriptVersion, 'userscript', script)];
         const resources = files.filter(name => name !== 'fluent-read.user.js');
-        if (target === 'userscript-greasyfork') {
-            assert(resources.includes('fluentread-data.v1.js'), 'Greasy Fork build is missing its pinned data resource');
-            await nonemptyFile(join(directory, 'fluentread-data.v1.js'));
-        }
         if (resources.length) {
             assets.push(asset(target, `${scriptPrefix}-resources.zip`, userscriptVersion,
                 'userscript-resources', await zipDirectory(directory, resources)));

@@ -50,6 +50,7 @@ import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
 export const esESMessages = {
@@ -68,6 +69,7 @@ export const esESMessages = {
     ...safariPermissionsMessages['es-ES'],
     ...cloudSyncHubMessages['es-ES'],
     ...interfaceSkinRandomMessages['es-ES'],
+    ...userscriptMessages['es-ES'],
     "settings.backup.includeContext": "Incluir el contexto del vocabulario",
     "feedback.serviceHint": "Revisa la conexión o el modelo del servicio seleccionado e inténtalo de nuevo.",
     "feedback.retryHint": "Vuelve a intentarlo en un momento. Se conservarán el texto original y la selección.",
@@ -408,7 +410,6 @@ export const esESMessages = {
     "writing.experience.suggestionThanks": "Agradecer y dar seguimiento",
     "writing.experience.suggestionProgress": "Informar del progreso",
     "writing.experience.suggestionDecline": "Rechazar con cortesía",
-
     "glossary.serviceReady": "El servicio web actual admite glosarios según su idioma y sus sitios.",
     "glossary.serviceUnavailable": "El servicio o modelo web actual no admite glosarios. Aún puedes editarlos.",
     "glossary.configureService": "Elegir servicio",
@@ -521,7 +522,6 @@ export const esESMessages = {
     "settings.services.freeWeights.aria": "Peso actual de {service}: {weight}",
     "settings.services.freeWeights.unavailable": "Los servicios están ocupados temporalmente. Inténtalo de nuevo en unos momentos.",
     "settings.services.freeWeights.sequential": "El modo de prioridad prueba los servicios en el orden de la lista y no usa pesos.",
-
     "inputTranslation.systemRoleLabel": "Rol",
     "inputTranslation.userRoleLabel": "Tarea",
     "inputTranslation.editDefaultPrompt": "Editar a partir del prompt predeterminado",
@@ -531,7 +531,6 @@ export const esESMessages = {
     "inputTranslation.historyModel": "Modelo de traducción de los campos",
     "inputTranslation.historyPrompt": "Instrucciones de traducción de los campos",
     "inputTranslation.historySystemPrompt": "Instrucciones del sistema para los campos",
-
     "inputTranslation.systemPromptDescription": "Define el rol, tono y reglas de salida.",
     "inputTranslation.userPromptDescription": "Describe la traducción con el texto original y el idioma de destino.",
     "inputTranslation.promptLimit": "Hasta {count} caracteres",

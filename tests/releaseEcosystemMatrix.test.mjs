@@ -10,7 +10,6 @@ import {
     checkEcosystemMatrix,
 } from '../scripts/release/check-ecosystem-matrix.mjs';
 import {EXPECTED_TARGETS, finalizeRelease, validateReleaseVersion} from '../scripts/release/manifest.mjs';
-import {resolveExpectedVendorNotices} from '../scripts/verify-userscript-greasyfork-build.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -25,7 +24,6 @@ const MATRIX_SOURCE_FILES = [
     'scripts/safari/xcode-project.mjs',
     'src/platform/google-drive/constants.ts',
     'userscript/metadata.ts',
-    'scripts/verify-userscript-greasyfork-build.mjs',
     'integrations/zotero/manifest.json',
     'integrations/zotero/package.mjs',
     'integrations/zotero/vite.config.ts',
@@ -53,7 +51,7 @@ async function createMatrixFixture(t) {
     return root;
 }
 
-test('live repository passes checkEcosystemMatrix across all 10 targets and 9 protocols', async () => {
+test('live repository passes checkEcosystemMatrix across all 8 targets and 9 protocols', async () => {
     const result = await checkEcosystemMatrix({root: REPO_ROOT});
     assert.equal(result.ok, true);
     assert.equal(result.schemaVersion, 1);
@@ -61,14 +59,6 @@ test('live repository passes checkEcosystemMatrix across all 10 targets and 9 pr
     assert.match(result.compatibilityMatrixSha256, /^[a-f0-9]{64}$/u);
     assert.deepEqual(Object.keys(result.protocols).sort(), [...REQUIRED_PROTOCOLS].sort());
     assert.deepEqual(Object.keys(result.versions).sort(), [...REQUIRED_TARGETS].sort());
-});
-
-test('Greasy Fork vendor notice resolver tracks locked dexie/crypto-js/franc-min versions automatically', async () => {
-    const notices = resolveExpectedVendorNotices(REPO_ROOT);
-    const dexiePkg = JSON.parse(await readFile(path.join(REPO_ROOT, 'node_modules/dexie/package.json'), 'utf8'));
-    assert.equal(notices.find(item => item.name === 'dexie')?.notice, `dexie ${dexiePkg.version} — Apache-2.0`);
-    assert.equal(notices.find(item => item.name === 'crypto-js')?.license, 'MIT');
-    assert.equal(notices.find(item => item.name === 'franc-min')?.license, 'MIT');
 });
 
 test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android, Thunderbird and protocol drifts', async t => {
@@ -139,14 +129,14 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
             pattern: /stale Bistutu\/FluentRead/u,
         },
         {
-            name: 'Greasy Fork maxSourceBytes drift against verifier',
+            name: 'Userscript identity drift',
             mutate: async root => {
                 const file = path.join(root, 'scripts/release/ecosystem-compatibility.json');
                 const matrix = JSON.parse(await readFile(file, 'utf8'));
-                matrix.targets['userscript-greasyfork'].minHost.maxSourceBytes = 1500000;
+                matrix.targets.userscript.identity = 'https://drifted.invalid/';
                 await writeFile(file, JSON.stringify(matrix, null, 2));
             },
-            pattern: /Greasy Fork maxSourceBytes drift/u,
+            pattern: /userscript identity drift/u,
         },
         {
             name: 'Protocol driveSync undeclared v3 version drift',

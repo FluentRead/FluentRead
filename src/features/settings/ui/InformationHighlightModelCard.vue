@@ -21,7 +21,7 @@
       <button v-else type="button" class="highlight-model-primary" :disabled="!context.active.value || reading || operation !== null || confirming || !error && !status?.supported" :onClick="error ? actions.refresh : actions.prepare" data-testid="information-highlight-model-download" data-information-highlight-download>{{ error ? t('informationHighlight.retry') : status?.phase === 'paused' || (status?.downloadedBytes || 0) > 0 ? t('informationHighlight.model.resume') : t('informationHighlight.model.download', {size: formatDownloadBytes(selectedModel.bytes)}) }}</button>
     </div>
   </section>
-  <ElDialog v-if="confirmation" :key="confirmation.sequence" :model-value="true" class="fluentread-information-highlight-model-dialog" :title="confirmationTitle" width="min(440px, calc(100vw - 24px))" align-center append-to-body destroy-on-close :show-close="false" :close-on-click-modal="false" :close-on-press-escape="true" :before-close="confirmationActions.cancel" :onUpdate:modelValue="confirmationActions.open" :onClose="confirmationActions.cancel" :onOpenAutoFocus="focusConfirmationCancel" :onOpened="focusConfirmationCancel" data-information-highlight-model-dialog data-information-highlight-confirmation :data-information-highlight-model-id="confirmation.modelId" :data-information-highlight-action="confirmation.action">
+  <ElDialog v-if="confirmation" :key="confirmation.sequence" :model-value="true" class="fluentread-information-highlight-model-dialog" :title="confirmationTitle" width="min(440px, calc(100vw - 24px))" align-center :append-to-body="!optionsUiRoot" destroy-on-close :show-close="false" :close-on-click-modal="false" :close-on-press-escape="true" :before-close="confirmationActions.cancel" :onUpdate:modelValue="confirmationActions.open" :onClose="confirmationActions.cancel" :onOpenAutoFocus="focusConfirmationCancel" :onOpened="focusConfirmationCancel" data-information-highlight-model-dialog data-information-highlight-confirmation :data-information-highlight-model-id="confirmation.modelId" :data-information-highlight-action="confirmation.action">
     <template #header>
       <div class="highlight-confirm-heading"><h2>{{ confirmationTitle }}</h2><button type="button" class="highlight-confirm-close" :aria-label="t('common.cancel')" :onClick="confirmationActions.cancel" data-information-highlight-close><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg></button></div>
     </template>
@@ -35,7 +35,7 @@
   </ElDialog>
 </template>
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
+import {computed, inject, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
 import browser from 'webextension-polyfill'
 import {ElDialog} from 'element-plus'
 import type {InformationHighlightModelStatus} from '@/src/features/information-highlight/protocol'
@@ -47,6 +47,7 @@ import {useUiI18n} from '@/src/ui/i18n'
 const props = withDefaults(defineProps<{active?: boolean; modelId?: InformationHighlightModelId; compact?: boolean; selectable?: boolean; selected?: boolean; contextIdentity?: unknown}>(), {active: true, compact: false, modelId: DEFAULT_INFORMATION_HIGHLIGHT_MODEL_ID, selectable: false, selected: false})
 const emit = defineEmits<{preparing: []; ready: []; select: [modelId: InformationHighlightModelId]}>()
 const {t} = useUiI18n()
+const optionsUiRoot = inject<HTMLElement | null>('fluentread:options-ui-root', null)
 const selectedModel = computed(() => getInformationHighlightModel(props.modelId))
 const context = useSettingsActionContext(() => props.active, () => [selectedModel.value.id, props.selected, props.selectable, props.contextIdentity])
 const status = ref<InformationHighlightModelStatus | null>(null)

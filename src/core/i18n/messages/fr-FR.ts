@@ -50,6 +50,7 @@ import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
 export const frFRMessages = {
@@ -68,6 +69,7 @@ export const frFRMessages = {
     ...safariPermissionsMessages['fr-FR'],
     ...cloudSyncHubMessages['fr-FR'],
     ...interfaceSkinRandomMessages['fr-FR'],
+    ...userscriptMessages['fr-FR'],
     "settings.backup.includeContext": "Inclure le contexte du vocabulaire",
     "feedback.serviceHint": "Vérifiez la connexion ou le modèle du service choisi, puis réessayez.",
     "feedback.retryHint": "Réessayez dans un instant. Le texte source et votre sélection restent disponibles.",
@@ -408,7 +410,6 @@ export const frFRMessages = {
     "writing.experience.suggestionThanks": "Remercier et faire le suivi",
     "writing.experience.suggestionProgress": "Donner des nouvelles",
     "writing.experience.suggestionDecline": "Décliner poliment",
-
     "glossary.serviceReady": "Le service web actuel prend en charge les glossaires selon leur langue et leur portée.",
     "glossary.serviceUnavailable": "Le service ou modèle web actuel ne prend pas en charge les glossaires. Ils restent modifiables.",
     "glossary.configureService": "Choisir un service",
@@ -521,7 +522,6 @@ export const frFRMessages = {
     "settings.services.freeWeights.aria": "Poids actuel de {service} : {weight}",
     "settings.services.freeWeights.unavailable": "Les services sont temporairement occupés. Réessayez dans un instant.",
     "settings.services.freeWeights.sequential": "Le mode de priorité essaie les services dans l’ordre et n’utilise pas de poids.",
-
     "inputTranslation.systemRoleLabel": "Rôle",
     "inputTranslation.userRoleLabel": "Tâche",
     "inputTranslation.editDefaultPrompt": "Modifier à partir du prompt par défaut",
@@ -531,7 +531,6 @@ export const frFRMessages = {
     "inputTranslation.historyModel": "Modèle de traduction des champs",
     "inputTranslation.historyPrompt": "Prompt de traduction des champs",
     "inputTranslation.historySystemPrompt": "Prompt système des champs",
-
     "inputTranslation.systemPromptDescription": "Définissez le rôle, le ton et les règles de sortie.",
     "inputTranslation.userPromptDescription": "Décrivez la traduction avec le texte source et la langue cible.",
     "inputTranslation.promptLimit": "{count} caractères maximum",

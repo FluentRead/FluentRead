@@ -2,7 +2,7 @@
 /**
  * @file scripts/release/check-ecosystem-matrix.mjs
  * 校验 scripts/release/ecosystem-compatibility.json 与仓库实际源码、清单、工具链和协议版本是否一致。
- * 覆盖全部 10 个分发目标、9 组共享协议/数据结构版本与工具链锁定基线；不构建产物、不执行签名或网络访问。
+ * 覆盖全部 8 个分发目标、9 组共享协议/数据结构版本与工具链锁定基线；不构建产物、不执行签名或网络访问。
  */
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -17,8 +17,6 @@ export const REQUIRED_TARGETS = [
     'safari',
     'thunderbird',
     'userscript',
-    'userscript-standalone',
-    'userscript-greasyfork',
     'zotero',
     'obsidian',
 ];
@@ -109,7 +107,7 @@ export async function checkEcosystemMatrix({
         `Target ${targetName} is missing required compatibility metadata`);
     }
 
-    // 3. Live source checks across all 10 targets
+    // 3. Live source checks across all 8 targets
     const zoteroManifest = await readJson(root, 'integrations/zotero/manifest.json');
     const zoteroPackageSource = await readText(root, 'integrations/zotero/package.mjs');
     const zoteroViteConfigSource = await readText(root, 'integrations/zotero/vite.config.ts');
@@ -121,7 +119,6 @@ export async function checkEcosystemMatrix({
     const thunderbirdSource = await readText(root, 'scripts/thunderbird/package.mjs');
     const safariPackageSource = await readText(root, 'scripts/safari/package.mjs');
     const userscriptMetadataSource = await readText(root, 'userscript/metadata.ts');
-    const greasyforkVerifierSource = await readText(root, 'scripts/verify-userscript-greasyfork-build.mjs');
 
     const versionSources = new Map([
         ['package.json', pkg],
@@ -197,20 +194,13 @@ export async function checkEcosystemMatrix({
     assert(matrix.targets.safari.minHost.macos === `${macDeployMatch[1]}.0`,
         `Safari macOS deployment floor drift: matrix=${matrix.targets.safari.minHost.macos}, source=${macDeployMatch[1]}.0`);
 
-    // Userscripts
+    // Userscript (unified standalone)
     const userscriptNamespaceMatch = /@namespace\s+([^'"\s]+)/u.exec(userscriptMetadataSource);
     assert(userscriptNamespaceMatch, 'userscript/metadata.ts missing @namespace');
-    for (const targetName of ['userscript', 'userscript-standalone', 'userscript-greasyfork']) {
-        assert(matrix.targets[targetName].identity === userscriptNamespaceMatch[1],
-            `${targetName} identity drift: matrix=${matrix.targets[targetName].identity}, source=${userscriptNamespaceMatch[1]}`);
-    }
+    assert(matrix.targets.userscript.identity === userscriptNamespaceMatch[1],
+        `userscript identity drift: matrix=${matrix.targets.userscript.identity}, source=${userscriptNamespaceMatch[1]}`);
     assert(userscriptMetadataSource.includes('https://github.com/FluentRead/FluentRead'),
         'userscript/metadata.ts must reference FluentRead/FluentRead');
-    const maxBytesMatch = /bytes\s*<=\s*([0-9_]+)/u.exec(greasyforkVerifierSource);
-    assert(maxBytesMatch, 'scripts/verify-userscript-greasyfork-build.mjs missing Greasy Fork maxSourceBytes budget');
-    const verifierMaxBytes = Number(maxBytesMatch[1].replaceAll('_', ''));
-    assert(matrix.targets['userscript-greasyfork'].minHost.maxSourceBytes === verifierMaxBytes,
-        `Greasy Fork maxSourceBytes drift: matrix=${matrix.targets['userscript-greasyfork'].minHost.maxSourceBytes}, verifier=${verifierMaxBytes}`);
 
     // Zotero
     assert(matrix.targets.zotero.manifestVersion === zoteroManifest.manifest_version,

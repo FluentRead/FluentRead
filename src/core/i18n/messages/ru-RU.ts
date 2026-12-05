@@ -50,6 +50,7 @@ import {freePublicProvidersMessages} from './freePublicProviders';
 import {safariPermissionsMessages} from './safariPermissions';
 import {cloudSyncHubMessages} from './cloudSyncHub';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {userscriptMessages} from './userscript';
 import countForms from './count-forms.json';
 
 export const ruRUMessages = {
@@ -68,6 +69,7 @@ export const ruRUMessages = {
     ...safariPermissionsMessages['ru-RU'],
     ...cloudSyncHubMessages['ru-RU'],
     ...interfaceSkinRandomMessages['ru-RU'],
+    ...userscriptMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение или модель выбранного сервиса и повторите попытку.",
     "feedback.retryHint": "Повторите попытку чуть позже. Исходный текст и выделенная область сохранятся.",
@@ -408,7 +410,6 @@ export const ruRUMessages = {
     "writing.experience.suggestionThanks": "Благодарность и уточнение",
     "writing.experience.suggestionProgress": "Сообщить о ходе работы",
     "writing.experience.suggestionDecline": "Вежливо отказать",
-
     "glossary.serviceReady": "Текущий сервис веб-перевода поддерживает глоссарии с учётом языка и сайта.",
     "glossary.serviceUnavailable": "Текущий сервис или модель веб-перевода не поддерживает глоссарии. Их можно редактировать.",
     "glossary.configureService": "Выбрать сервис",
@@ -521,7 +522,6 @@ export const ruRUMessages = {
     "settings.services.freeWeights.aria": "Текущий вес {service}: {weight}",
     "settings.services.freeWeights.unavailable": "Сервисы временно заняты. Повторите попытку немного позже.",
     "settings.services.freeWeights.sequential": "Режим приоритета проверяет сервисы по списку и не использует веса.",
-
     "inputTranslation.systemRoleLabel": "Роль",
     "inputTranslation.userRoleLabel": "Задача",
     "inputTranslation.editDefaultPrompt": "Начать редактирование стандартного промпта",
@@ -531,7 +531,6 @@ export const ruRUMessages = {
     "inputTranslation.historyModel": "Модель перевода полей",
     "inputTranslation.historyPrompt": "Инструкции перевода полей",
     "inputTranslation.historySystemPrompt": "Системные инструкции перевода полей",
-
     "inputTranslation.systemPromptDescription": "Задайте роль переводчика, тон и правила ответа.",
     "inputTranslation.userPromptDescription": "Опишите задачу с исходным текстом и целевым языком.",
     "inputTranslation.promptLimit": "До {count} символов",

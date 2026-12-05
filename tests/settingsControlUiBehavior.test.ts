@@ -21,6 +21,7 @@ import {normalizeEagerTranslationCharacters, normalizeMinTranslationTextLength} 
 import {options, getMultilingualTargetLanguageLabel} from '@/src/core/config/catalog';
 import {getDefaultHarnessPrompt} from '@/src/core/harness/prompts';
 import {HARNESS_PROMPT_MAX_LENGTH, HARNESS_PROMPT_VARIABLES} from '@/src/core/config/harness';
+import {confirmExport} from '@/src/ui/confirmExport';
 const webdav=vi.hoisted(()=>({settings:vi.fn(),clear:vi.fn(),save:vi.fn(),test:vi.fn(),confirm:vi.fn(),success:vi.fn(),warning:vi.fn(),status:vi.fn(),prepare:vi.fn(),prepareDelete:vi.fn(),cancel:vi.fn()}));
 const selectionBrowser=vi.hoisted(()=>({browser:'chrome'}));
 vi.mock('@/src/services/config/webDavBackupClient',()=>({webDavBackupClient:webdav}));
@@ -67,7 +68,7 @@ beforeEach(() => {
   frames.clear(); frameId=0;locale.value.value='zh-CN';for(const fn of Object.values(webdav))fn.mockReset();webdav.settings.mockResolvedValue({url:'https://cloud.example.test/dav/',username:'fixture',hasPassword:true,allowInsecure:false,revision:'revision-a'});webdav.clear.mockResolvedValue(undefined);webdav.status.mockResolvedValue({available:true,account:{id:'webdav:revision-a'},lastSyncedAt:100});webdav.prepare.mockResolvedValue({id:'preview-a',account:{id:'webdav:revision-a'}});webdav.prepareDelete.mockResolvedValue({id:'delete-a',account:{id:'webdav:revision-a'}});webdav.cancel.mockResolvedValue(undefined);
 });
 afterEach(async()=>{apps.forEach(app=>app.unmount()); apps.clear(); await flush(); frames.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();vi.unstubAllEnvs();});
-function mount(component:Component, initial:Record<string,any>, wrapperClass='') {
+function mount(component:Component, initial:Record<string,any>, wrapperClass='', provides?: Record<string, unknown>) {
   const props=shallowReactive(initial); const host=doc.createElement('div'); host.className=wrapperClass; doc.body.append(host);
   const renderer=createRenderer<Node,Element>({
     createElement:(tag,ns)=>markRaw(ns==='svg'?doc.createElementNS('http://www.w3.org/2000/svg',tag):doc.createElement(tag)),
@@ -84,7 +85,9 @@ function mount(component:Component, initial:Record<string,any>, wrapperClass='')
     },
     insertStaticContent(html,parent,anchor){const box=doc.createElement('div');box.innerHTML=html;const first=box.firstChild!,last=box.lastChild!;while(box.firstChild)parent.insertBefore(box.firstChild,anchor||null);return[first,last];},
   });
-  const app=renderer.createApp({setup:()=>()=>h(component,props)});app.component('ElSwitch', SwitchPort);app.component('ElIcon',{setup:(_:unknown,{slots}:any)=>()=>h('i',slots.default?.())});app.component('ElButton',{inheritAttrs:false,setup:(_:unknown,{attrs,slots}:any)=>()=>h('button',attrs,slots.default?.())});app.component('ElDialog',{props:['modelValue'],emits:['update:modelValue','closed'],setup:(props:any,{slots,emit}:any)=>{watch(()=>props.modelValue,value=>{if(!value)emit('closed')});return()=>props.modelValue?h('div',{'data-dialog':''},[slots.default?.(),slots.footer?.(),h('button',{'data-dialog-dismiss':'',onClick:()=>emit('update:modelValue',false)},'Dismiss')]):null;}});app.component('ElInput',{props:['modelValue'],emits:['update:modelValue'],setup:(props:any,{emit,attrs}:any)=>()=>h('input',{...attrs,value:props.modelValue,onInput:(event:Event)=>emit('update:modelValue',(event.target as HTMLInputElement).value)})});apps.add(app);app.mount(host);
+  const app=renderer.createApp({setup:()=>()=>h(component,props)});
+  if(provides) for(const [k,v] of Object.entries(provides)) app.provide(k,v);
+  app.component('ElSwitch', SwitchPort);app.component('ElIcon',{setup:(_:unknown,{slots}:any)=>()=>h('i',slots.default?.())});app.component('ElButton',{inheritAttrs:false,setup:(_:unknown,{attrs,slots}:any)=>()=>h('button',attrs,slots.default?.())});app.component('ElDialog',{props:['modelValue'],emits:['update:modelValue','closed'],setup:(props:any,{slots,emit}:any)=>{watch(()=>props.modelValue,value=>{if(!value)emit('closed')});return()=>props.modelValue?h('div',{'data-dialog':''},[slots.default?.(),slots.footer?.(),h('button',{'data-dialog-dismiss':'',onClick:()=>emit('update:modelValue',false)},'Dismiss')]):null;}});app.component('ElInput',{props:['modelValue'],emits:['update:modelValue'],setup:(props:any,{emit,attrs}:any)=>()=>h('input',{...attrs,value:props.modelValue,onInput:(event:Event)=>emit('update:modelValue',(event.target as HTMLInputElement).value)})});apps.add(app);app.mount(host);
   return {host,props,unmount(){app.unmount();apps.delete(app);}};
 }
 function button(host:Element,text:string){const found=[...host.querySelectorAll('button')].find(node=>node.textContent===text);expect(found).toBeTruthy();return found!;}
@@ -123,8 +126,9 @@ it.each(['chrome','userscript'] as const)('updates dictionary source through the
   const config=reactive(new Config());config.selectionTranslatorMode='bilingual';const ui=mount(SelectionSettings,{config});
   const field=ui.host.querySelector<HTMLInputElement>('[data-testid="selection-dictionary-source"] input')!;
   expect(field.value).toBe('auto');
-  expect(ui.host.querySelectorAll('[data-dictionary-option]')).toHaveLength(7);
-  expect(ui.host.querySelector('[data-dictionary-option="ecdict-local"]')?.getAttribute('data-disabled')).toBe(String(browser==='userscript'));
+  expect(ui.host.querySelectorAll('[data-dictionary-option]')).toHaveLength(browser==='userscript'?6:7);
+  if(browser==='userscript')expect(ui.host.querySelector('[data-dictionary-option="ecdict-local"]')).toBeNull();
+  else expect(ui.host.querySelector('[data-dictionary-option="ecdict-local"]')?.getAttribute('data-disabled')).toBe('false');
   expect(ui.host.querySelector('[data-dictionary-option="free-dictionary"]')?.getAttribute('data-disabled')).toBe('false');
   await input(field,'free-dictionary');expect(config.selectionDictionarySource).toBe('free-dictionary');
   config.selectionDictionarySource='wiktionary-rest';await flush();expect(field.value).toBe('wiktionary-rest');
@@ -150,6 +154,28 @@ it('hides extension dictionary recipes in userscript drafts and keeps built-in s
   const ui=mount(SelectionSettings,{config});const field=ui.host.querySelector<HTMLInputElement>('[data-testid="selection-dictionary-source"] input')!;
   expect(ui.host.querySelector('[data-dictionary-option="recipe:study"]')).toBeNull();expect(field.value).toBe('auto');expect(ui.host.querySelector('[data-testid="dictionary-workspace"]')).toBeNull();
   await input(field,'free-dictionary');expect(config.selectionDictionaryRecipe).toBe('');expect(config.selectionDictionarySource).toBe('free-dictionary');
+});
+it('scopes SelectionSettings conflict ElMessage and confirmExport ElMessageBox to injected shadow ui root',async()=>{
+  const shadowRootContainer=doc.createElement('div');
+  const config=reactive(Object.assign(new Config(),{
+    selectionTranslatorMode:'disabled' as const,
+    disableSelectionTranslator:true,
+    selectionClickSelectEnabled:true,
+    quickTranslationProfiles:[{id:'occupied',action:'section' as const,enabled:true,hotkey:'Alt+Shift+S',service:'',model:'',targetLanguage:'',displayMode:'inherit' as const,fullPageMode:'inherit' as const}],
+  }));
+  const ui=mount(SelectionSettings,{config},'',{'fluentread:options-ui-root':shadowRootContainer});
+  await click(ui.host.querySelector('[role="switch"]')!);
+  expect(webdav.warning).toHaveBeenCalledWith({message:'quickTranslation.legacyConflictEdit',appendTo:shadowRootContainer});
+  webdav.confirm.mockResolvedValueOnce('confirm');
+  expect(await confirmExport({title:'Export',description:'Desc',option:'Context',cancel:'Cancel',appendTo:shadowRootContainer})).toBe(false);
+  expect(webdav.confirm).toHaveBeenCalledWith(expect.anything(),'Export',expect.objectContaining({appendTo:shadowRootContainer}));
+  webdav.confirm.mockImplementationOnce(async(vnode:any)=>{
+    const checkbox=vnode.children[1].children[0];
+    checkbox.props.onChange({target:{checked:true}});
+  });
+  expect(await confirmExport({title:'Export',description:'Desc',option:'Context',optionDescription:'Details',cancel:'Cancel'})).toBe(true);
+  webdav.confirm.mockRejectedValueOnce('cancel');
+  expect(await confirmExport({title:'Export',description:'Desc',option:'Context',cancel:'Cancel'})).toBeNull();
 });
 it.each(['unmount','replace','kind'] as const)('does not focus a prompt insertion after %s invalidates its field',async cause=>{
   const preferences=reactive(new Config().harness);preferences.systemPrompt='Example';const ui=mount(HarnessPromptSettings,{preferences});

@@ -103,7 +103,7 @@ export function createUserscriptTldtsDataCompressionPlugin(root: string, enabled
                     code: [
                         code.slice(0, source.statements[0].getStart(source)),
                         '/* Non-code locked tldts data; source sha256 ' + digest + '. */',
-                        "import {inflateBytesWithPako, decodeUtf8WithPako} from '@/userscript/pakoBundled';",
+                        "import {inflateBytesWithPako, decodeUtf8WithPako} from '@/userscript/pakoRuntime';",
                         ...(compact ? ["import {decodeUserscriptData} from '@/userscript/dataEncoding';"] : []),
                         'export const [' + names.slice(0, arrayTypes.length + 1).join(', ') + '] = (() => {',
                         ...(compact ? ['    const bytes = decodeUserscriptData(' + JSON.stringify(compressed) + ');'] : [

@@ -116,8 +116,8 @@ describe('设置文案七语一致性', () => {
       const text = ui.document.querySelector('main')!.textContent!;
       for (const key of ['settings.general.floatingBall', 'settings.floatingBall.toolsDisplayDescription', 'settings.floatingBall.hoverDelayHelp', 'settings.floatingBall.tools.hover', 'settings.floatingBall.tools.hidden',
         'settings.floatingBall.defaultMargin', 'settings.floatingBall.defaultMarginDescription', 'settings.floatingBall.popoutMargin', 'settings.floatingBall.popoutMarginDescription',
-        userscript ? 'settings.floatingBall.click.settings' : 'settings.floatingBall.click.quickPanel',
-        userscript ? 'settings.floatingBall.clickDescriptionUserscript' : 'settings.floatingBall.clickDescription']) expect(text).toContain(ui.t(key));
+        'settings.floatingBall.click.quickPanel',
+        'settings.floatingBall.clickDescription']) expect(text).toContain(ui.t(key));
       expect(ui.document.querySelector('input')!.getAttribute('aria-label')).toBe(ui.t('settings.floatingBall.hoverDelayAria'));
       expect(text).not.toMatch(/settings\.floatingBall\./u);
       if (language !== 'zh-CN' && language !== 'ja-JP') expect(text).not.toMatch(/[\u3400-\u9fff]/u);

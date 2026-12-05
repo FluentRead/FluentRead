@@ -118,30 +118,7 @@
         "userscriptManager": "GM_*"
       },
       "onnxWasm": "none",
-      "store": "GitHub Releases / Userscript Managers",
-      "ciSigning": "unsigned"
-    },
-    "userscript-standalone": {
-      "versionSource": "package.json#userscriptVersion",
-      "manifestVersion": null,
-      "identity": "https://fr.unmeta.cn/",
-      "minHost": {
-        "userscriptManager": "GM_*"
-      },
-      "onnxWasm": "none",
-      "store": "GitHub Releases / Mobile Userscript Managers",
-      "ciSigning": "unsigned"
-    },
-    "userscript-greasyfork": {
-      "versionSource": "package.json#userscriptVersion",
-      "manifestVersion": null,
-      "identity": "https://fr.unmeta.cn/",
-      "minHost": {
-        "userscriptManager": "GM_*",
-        "maxSourceBytes": 2000000
-      },
-      "onnxWasm": "none",
-      "store": "Greasy Fork",
+      "store": "GitHub Releases / Userscript Managers (Standalone)",
       "ciSigning": "unsigned"
     },
     "zotero": {

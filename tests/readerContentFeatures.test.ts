@@ -6,6 +6,7 @@ import {createReaderContentFeatures} from '@/src/app/content/readerFeatures';
 const mocks = vi.hoisted(() => ({
     isAreaTranslatorMounted: vi.fn(),
     isFloatingBallAllowedOnPage: vi.fn(),
+    isFullPageTranslationActive: vi.fn(),
     isImageTranslatorMounted: vi.fn(),
     isImageTranslatorNeeded: vi.fn(),
     isMangaReaderPage: vi.fn(),
@@ -18,6 +19,8 @@ const mocks = vi.hoisted(() => ({
     mountTranslationProgressPanel: vi.fn(),
     setMangaPeekOriginal: vi.fn(),
     startAreaTranslationFromContextMenu: vi.fn(),
+    subscribeFullPageTranslationProgress: vi.fn(),
+    translateSelectionFromRange: vi.fn(),
     unmountAreaTranslator: vi.fn(),
     unmountFloatingBall: vi.fn(),
     unmountImageTranslator: vi.fn(),
@@ -26,7 +29,7 @@ const mocks = vi.hoisted(() => ({
     unmountTranslationProgressPanel: vi.fn(),
 }));
 vi.mock('@/src/app/content/features', () => mocks);
-afterEach(() => {vi.unstubAllGlobals(); vi.resetAllMocks();});
+afterEach(() => {vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetAllMocks();});
 
 describe('reading UI registry bindings', () => {
     const ctx = {} as ContentScriptContext;
@@ -91,5 +94,99 @@ describe('reading UI registry bindings', () => {
         mocks.isFloatingBallAllowedOnPage.mockReturnValue(false);
         mocks.isMangaReaderPage.mockReturnValue(false);
         expect(enabled()).toEqual([false, false, false, false, false, false]);
+    });
+
+    it('lazy-mounts selection-translator and translation-progress-panel in userscript until first demand', async () => {
+        vi.stubEnv('BROWSER', 'userscript');
+        const target = new EventTarget();
+        let selectedText = '';
+        let rangeCount = 1;
+        const clonedRange = {cloned: true} as unknown as Range;
+        const getElementById = vi.fn(() => null);
+        vi.stubGlobal('window', {
+            getSelection: () => ({
+                toString: () => selectedText,
+                rangeCount,
+                getRangeAt: () => ({cloneRange: () => clonedRange}),
+            }),
+        });
+        vi.stubGlobal('document', Object.assign(target, {getElementById}));
+        mocks.isFullPageTranslationActive.mockReturnValue(false);
+        const unsubscribeProgress = vi.fn();
+        let progressListener: ((progress: {active: boolean}) => void) | undefined;
+        mocks.subscribeFullPageTranslationProgress.mockImplementation((listener) => {
+            progressListener = listener;
+            return unsubscribeProgress;
+        });
+
+        const features = createReaderContentFeatures(ctx, preferences());
+        const selectionFeature = features.find((f) => f.id === 'selection-translator')!;
+        const progressFeature = features.find((f) => f.id === 'translation-progress-panel')!;
+        const runtime = {ctx, signal: new AbortController().signal, isCurrent: () => true};
+
+        // Passive boot: arms triggers without mounting ShadowRoots
+        selectionFeature.mount(runtime);
+        selectionFeature.mount(runtime); // idempotent arm
+        progressFeature.mount(runtime);
+        progressFeature.mount(runtime); // idempotent arm
+        expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
+        expect(mocks.mountTranslationProgressPanel).not.toHaveBeenCalled();
+        expect(selectionFeature.isMounted?.()).toBe(true);
+        expect(progressFeature.isMounted?.()).toBe(true);
+
+        // Empty selection, zero-range selection, and inactive progress do not trigger mount
+        target.dispatchEvent(new Event('mouseup'));
+        selectedText = 'no range';
+        rangeCount = 0;
+        target.dispatchEvent(new Event('keyup'));
+        selectedText = '';
+        rangeCount = 1;
+        progressListener?.({active: false});
+        expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
+        expect(mocks.mountTranslationProgressPanel).not.toHaveBeenCalled();
+
+        // First non-empty drag-select mounts selection-translator and translates the captured Range immediately
+        selectedText = 'hello world';
+        mocks.mountSelectionTranslator.mockResolvedValue(undefined);
+        target.dispatchEvent(new Event('mouseup'));
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledWith(ctx));
+        await Promise.resolve();
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(1);
+        expect(mocks.translateSelectionFromRange).toHaveBeenCalledOnce();
+        expect(mocks.translateSelectionFromRange).toHaveBeenCalledWith(clonedRange);
+
+        // When selection clears before mount resolves, does not translate stale range
+        selectionFeature.unmount?.();
+        selectedText = '';
+        selectionFeature.mount(runtime);
+        let resolveLateMount!: () => void;
+        mocks.mountSelectionTranslator.mockReturnValueOnce(new Promise<void>((r) => {resolveLateMount = r;}));
+        selectedText = 'temp';
+        target.dispatchEvent(new Event('keyup'));
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(2);
+        selectedText = '';
+        resolveLateMount();
+        await Promise.resolve();
+        expect(mocks.translateSelectionFromRange).toHaveBeenCalledTimes(1);
+
+        // If text is already selected at mount time, mounts immediately
+        selectedText = 'already selected';
+        selectionFeature.mount(runtime);
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(3);
+
+        // Active full-page translation triggers progress panel mount and unsubscribes trigger
+        progressListener?.({active: true});
+        expect(unsubscribeProgress).toHaveBeenCalledOnce();
+        expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledWith(ctx);
+
+        // When full-page translation is already active at mount time, mounts immediately
+        mocks.isFullPageTranslationActive.mockReturnValue(true);
+        progressFeature.mount(runtime);
+        expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledTimes(2);
+
+        selectionFeature.unmount?.();
+        progressFeature.unmount?.();
+        expect(mocks.unmountSelectionTranslator).toHaveBeenCalled();
+        expect(mocks.unmountTranslationProgressPanel).toHaveBeenCalled();
     });
 });

@@ -40,6 +40,7 @@ interface FloatingBallExposed {
 let floatingBallInstance: FloatingBallExposed | null = null;
 let floatingBallUi: ShadowRootContentScriptUi<VueShadowMount> | null = null;
 let hiddenForDocument = false;
+const hiddenForPageListeners = new Set<(hidden: boolean) => void>();
 let mountingPromise: Promise<FloatingBallExposed | null> | null = null;
 let mountRequestId = 0;
 let unfinishedMounts = 0;
@@ -55,6 +56,8 @@ let removeFullscreenListener: (() => void) | null = null;
 let unsubscribeMangaTranslation: (() => void) | null = null;
 let unsubscribeMangaReading: (() => void) | null = null;
 let anchoredPopup: ReturnType<typeof createAnchoredPopup> | null = null;
+let lastPopupAnchor: HTMLElement | null = null;
+let userscriptPopupOpen = false;
 const MOUNT_WAIT_NOTICE = 'floating-ball-mount-wait';
 let removeMountWaitVisibility: (() => void) | null = null;
 
@@ -123,14 +126,67 @@ export function isFloatingBallAllowedOnPage(href: string = currentPageHref()): b
     return !hiddenForDocument && !isFloatingBallDisabledOnSite(href, config.floatingBallDisabledDomains);
 }
 
+/** 查询悬浮球是否仅在当前文档会话中被临时隐藏。 */
+export function isFloatingBallHiddenForPage(): boolean {
+    return hiddenForDocument;
+}
+
+/** 订阅当前文档临时隐藏悬浮球的状态变更，便于油猴菜单及时刷新恢复入口。 */
+export function subscribeFloatingBallHiddenForPage(listener: (hidden: boolean) => void): () => void {
+    hiddenForPageListeners.add(listener);
+    return () => { hiddenForPageListeners.delete(listener); };
+}
+
+function notifyFloatingBallHiddenForPage(hidden: boolean): void {
+    for (const listener of [...hiddenForPageListeners]) {
+        try { listener(hidden); } catch (error) { console.error('[FluentRead] 悬浮球隐藏状态通知失败', error); }
+    }
+}
+
+/** 取消当前文档的临时隐藏状态并在满足条件时重新挂载悬浮球。 */
+export function restoreFloatingBallForPage(): void {
+    if (!hiddenForDocument) return;
+    hiddenForDocument = false;
+    notifyFloatingBallHiddenForPage(false);
+    if (config.on !== false && !config.disableFloatingBall && isFloatingBallAllowedOnPage()) {
+        void mountFloatingBall();
+    }
+}
+
+/** 同步油猴快捷面板打开态，供悬浮球反映展开状态并在拖动或隐藏时收起面板。 */
+export function setFloatingBallPopupOpen(open: boolean): void {
+    userscriptPopupOpen = open;
+    floatingBallInstance?.setPopupOpen?.(open);
+}
+
+/** 返回最近触发或当前悬浮球主按钮元素，供油猴快捷面板定位与关闭后归还焦点。 */
+export function getFloatingBallAnchorElement(): HTMLElement | null {
+    if (lastPopupAnchor?.isConnected) return lastPopupAnchor;
+    return floatingBallUi?.uiContainer.querySelector<HTMLElement>('.floating-ball-main') ?? null;
+}
+
+function closePopup(): void {
+    anchoredPopup?.close();
+    if (userscriptPopupOpen) {
+        userscriptPopupOpen = false;
+        floatingBallInstance?.setPopupOpen?.(false);
+        void browser.runtime.sendMessage({type: 'userscriptCloseQuickPanel'}).catch(() => undefined);
+    }
+}
+
 async function hideFloatingBall(scope: FloatingBallHideScope, event: MouseEvent): Promise<void> {
     if (!event.isTrusted) return;
     if (scope === 'page') {
         hiddenForDocument = true;
         unmountFloatingBall();
+        notifyFloatingBallHiddenForPage(true);
+        if (import.meta.env.BROWSER === 'userscript' && !contentScriptContext?.isInvalid) {
+            try {
+                showPageNotice(translate('userscript.floatingBallHiddenNotice', normalizeUiLanguage(config.uiLanguage)), 'success', {key: 'userscript-floating-ball-hidden'});
+            } catch { /* 页面通知不可用时仍保留已隐藏状态。 */ }
+        }
         return;
     }
-    if (import.meta.env.BROWSER === 'userscript') return;
 
     const domain = scope === 'site' ? getSiteBaseDomain(currentPageHref()) : null;
     if (scope === 'site' && !domain) return;
@@ -147,17 +203,17 @@ async function hideFloatingBall(scope: FloatingBallHideScope, event: MouseEvent)
 }
 
 function openPopup(event: MouseEvent): void {
-    // userscript 没有浏览器工具栏 popup，继续使用脚本自己的设置入口。
-    if (import.meta.env.BROWSER === 'userscript') {
-        void browser.runtime.sendMessage({type: 'openOptionsPage'}).catch((error: unknown) => {
-            console.error('[FluentRead] 打开设置页失败', error);
-        });
-        return;
-    }
     if (!event?.isTrusted || !floatingBallUi) return;
     const anchor = event.currentTarget instanceof HTMLElement ? event.currentTarget
         : floatingBallUi.uiContainer.querySelector<HTMLElement>('.floating-ball-main');
     if (!anchor) return;
+    if (import.meta.env.BROWSER === 'userscript') {
+        lastPopupAnchor = anchor;
+        void browser.runtime.sendMessage({type: 'userscriptOpenQuickPanel'}).catch((error: unknown) => {
+            console.error('[FluentRead] 打开快捷面板失败', error);
+        });
+        return;
+    }
     anchoredPopup ??= createAnchoredPopup(floatingBallUi.uiContainer, floatingBallUi.shadowHost, {
         getUrl: () => browser.runtime.getURL('/popup.html'),
         request: () => browser.runtime.sendMessage({type: 'requestFloatingPopup'}),
@@ -175,7 +231,7 @@ function subscribeFullscreenVisibility(ui: ShadowRootContentScriptUi<VueShadowMo
         const isVideoFullscreen = fullscreenElement != null
             && (fullscreenElement.matches('video') || fullscreenElement.querySelector('video') !== null);
         if (isVideoFullscreen) {
-            if (import.meta.env.BROWSER !== 'userscript') anchoredPopup?.close();
+            closePopup();
             ui.uiContainer.style.setProperty('display', 'none', 'important');
         } else {
             ui.uiContainer.style.removeProperty('display');
@@ -255,14 +311,12 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
       onMangaToggle: (event: MouseEvent) => { if (event.isTrusted) openMangaEntry(); },
       onMangaReading: (event: MouseEvent) => {if(event.isTrusted)openMangaReading(event);},
       onSettingsClick: (event: MouseEvent) => openPopup(event),
-      ...(import.meta.env.BROWSER === 'userscript' ? {} : {
-        canHideOnSite: getSiteBaseDomain(currentPageHref()) !== null,
-        onHideMenuOpen: () => anchoredPopup?.close(),
-      }),
+      canHideOnSite: getSiteBaseDomain(currentPageHref()) !== null,
+      onHideMenuOpen: () => closePopup(),
       onHide: hideFloatingBall,
       // 两个坐标字段必须一起提交，避免连续拖动或跨页面保存时只留下其中一个。
       onPositionChanged: (newPosition: 'left' | 'right', verticalPosition: number) => {
-        if (import.meta.env.BROWSER !== 'userscript') anchoredPopup?.close();
+        closePopup();
         void requestConfigPatch(
           {floatingBallPosition: newPosition, floatingBallVerticalPosition: verticalPosition},
           browser.runtime.sendMessage.bind(browser.runtime),
@@ -303,22 +357,19 @@ export function mountFloatingBall(ctx?: ContentScriptContext) {
     // 单例门禁保证没有活动实例；重建前的统一卸载已经释放所有旧订阅。
     removeFullscreenListener = subscribeFullscreenVisibility(ui);
     // 订阅只服务当前实例；迟到的旧订阅不得继续写回已被替换的展示契约。
-    let previousPosition = import.meta.env.BROWSER === 'userscript' ? []
-      : [config.floatingBallPosition, config.floatingBallVerticalPosition, config.floatingBallCompact];
+    let previousPosition = [config.floatingBallPosition, config.floatingBallVerticalPosition, config.floatingBallCompact];
     unsubscribePresentationConfig = subscribeConfig((nextConfig) => {
       if (floatingBallPresentation !== presentation) return;
       const nextPresentation = readPresentation(nextConfig);
-      if (import.meta.env.BROWSER !== 'userscript') {
-        const nextPosition = [nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition, nextConfig.floatingBallCompact];
-        const anchorChanged = nextPosition.some((value, index) => value !== previousPosition[index])
-          || nextPresentation.clickAction !== presentation.clickAction
-          || nextPresentation.toolsDisplay !== presentation.toolsDisplay
-          || nextPresentation.settingsEntryVisible !== presentation.settingsEntryVisible
-          || nextPresentation.defaultMargin !== presentation.defaultMargin
-          || nextPresentation.popoutMargin !== presentation.popoutMargin;
-        if (anchorChanged) anchoredPopup?.close();
-        previousPosition = nextPosition;
-      }
+      const nextPosition = [nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition, nextConfig.floatingBallCompact];
+      const anchorChanged = nextPosition.some((value, index) => value !== previousPosition[index])
+        || nextPresentation.clickAction !== presentation.clickAction
+        || nextPresentation.toolsDisplay !== presentation.toolsDisplay
+        || nextPresentation.settingsEntryVisible !== presentation.settingsEntryVisible
+        || nextPresentation.defaultMargin !== presentation.defaultMargin
+        || nextPresentation.popoutMargin !== presentation.popoutMargin;
+      if (anchorChanged) closePopup();
+      previousPosition = nextPosition;
       Object.assign(presentation, nextPresentation);
       floatingBallInstance?.setPosition?.(nextConfig.floatingBallPosition, nextConfig.floatingBallVerticalPosition);
     });
@@ -372,10 +423,10 @@ export function unmountFloatingBall() {
   deferredMount?.resolve(null);
   deferredMount = null;
   clearMountWaitNotice();
-  if (import.meta.env.BROWSER !== 'userscript') {
-    anchoredPopup?.close();
-    anchoredPopup = null;
-  }
+  anchoredPopup?.close();
+  userscriptPopupOpen = false;
+  anchoredPopup = null;
+  lastPopupAnchor = null;
   unsubscribeMangaTranslation?.();
   unsubscribeMangaTranslation = null;
   unsubscribeMangaReading?.();

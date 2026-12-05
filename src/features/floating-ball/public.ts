@@ -5,8 +5,13 @@
  * 模块边界：该 barrel 不产生任何副作用；页面注册方只依赖这里，组件实现留在 ui，生命周期与跨 feature 协调留在 content/runtime，避免外部直接触碰内部单例状态。
  */
 export {
+  getFloatingBallAnchorElement,
   isFloatingBallAllowedOnPage,
+  isFloatingBallHiddenForPage,
   mountFloatingBall,
+  restoreFloatingBallForPage,
+  setFloatingBallPopupOpen,
+  subscribeFloatingBallHiddenForPage,
   toggleFloatingBallTranslation,
   unmountFloatingBall,
 } from './content/runtime';

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 import {describe, expect, it} from 'vitest';
-import {inflateWithPako} from '@/userscript/pakoBundled';
+import {inflateWithPako} from '@/userscript/pakoRuntime';
 import {decodeUserscriptData} from '@/userscript/dataEncoding';
 import {createUserscriptSettingsDataPlugin} from '@/userscript/settingsDataPlugin';
 
@@ -19,7 +19,6 @@ const owners = [
     ['src/core/config/featureServices.ts', 'featureServiceDefinitions'],
     ['src/core/glossary/builtins.ts', 'BUILTIN_GLOSSARIES'],
     ['src/core/config/videoSubtitleAppearance.ts', 'VIDEO_SUBTITLE_SKINS'],
-    ['src/features/settings/model/chromeTranslationPreparation.ts', 'TEST_SAMPLES'],
     ['src/features/settings/model/navigation.ts', 'settingsPagePanels', 'settingsSearchTargets'],
     ['src/core/config/translationLoadingStyle.ts', 'translationLoadingStyleOptions'],
     ['src/core/config/freeTranslation.ts', 'FREE_TRANSLATION_PROVIDERS'],

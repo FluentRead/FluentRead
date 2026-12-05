@@ -152,11 +152,26 @@ function businessStatus(value: unknown): number {
     return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599 ? value : 502;
 }
 
-async function translatePlain(provider: OfficialFreeWebProvider, text: string, source: string, target: string, signal?: AbortSignal): Promise<string> {
-    return translateFreeTextChunks(text, MAX_CHUNK_CODEPOINTS, chunk => translateChunk(provider, chunk, source, target, signal), signal);
+async function translatePlain(
+    provider: OfficialFreeWebProvider,
+    text: string,
+    source: string,
+    target: string,
+    signal?: AbortSignal,
+    options?: {splitLines?: boolean},
+): Promise<string> {
+    const chunkOptions = options?.splitLines === false ? {splitLines: false} : undefined;
+    return translateFreeTextChunks(text, MAX_CHUNK_CODEPOINTS, chunk => translateChunk(provider, chunk, source, target, signal), signal, true, chunkOptions);
 }
 
-export async function translateOfficialFreeWebText(provider: OfficialFreeWebProvider, text: string, source: string, target: string, signal?: AbortSignal): Promise<string> {
+export async function translateOfficialFreeWebText(
+    provider: OfficialFreeWebProvider,
+    text: string,
+    source: string,
+    target: string,
+    signal?: AbortSignal,
+    options?: {splitLines?: boolean},
+): Promise<string> {
     checkAbort(signal);
     if (typeof text !== 'string') throw failure(400);
     if (!text.trim()) return text;
@@ -164,15 +179,19 @@ export async function translateOfficialFreeWebText(provider: OfficialFreeWebProv
     const to = providerLanguage(provider, language(target, true));
     if (from && from === to) return text;
     const slots = getTranslationGlossarySourceSlots(text);
-    if (!slots) return translatePlain(provider, text, from, to, signal);
+    if (!slots) return translatePlain(provider, text, from, to, signal, options);
     const translated: string[] = [];
-    for (const slot of slots.texts) translated.push(await translatePlain(provider, slot, from, to, signal));
+    for (const slot of slots.texts) translated.push(await translatePlain(provider, slot, from, to, signal, options));
     const result = rebuildTranslationSlots(slots.packet, translated);
     if (result === null) throw failure();
     return result;
 }
 
 /** 沿用免费池已冻结的语言和取消上下文，不读取独立服务配置。 */
-export function translateOfficialFreeWebProvider(provider: OfficialFreeWebProvider, request: TranslationProviderRequest<string>): Promise<string> {
-    return translateOfficialFreeWebText(provider, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal);
+export function translateOfficialFreeWebProvider(
+    provider: OfficialFreeWebProvider,
+    request: TranslationProviderRequest<string>,
+    options?: {splitLines?: boolean},
+): Promise<string> {
+    return translateOfficialFreeWebText(provider, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, options);
 }

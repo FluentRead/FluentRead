@@ -1,4 +1,10 @@
 {
+  "settings.advanced.translationLoadingStyle.dailyRandom.label": "Aléatoire chaque jour",
+  "settings.advanced.translationLoadingStyle.dailyRandom.description": "Change automatiquement de style de chargement chaque jour tout en restant cohérent sur toutes les pages.",
+  "settings.advanced.translationLoadingStyle.dailyRandom.todayBadge": "Aujourd’hui · {style}",
+  "settings.advanced.translationLoadingStyle.eachRandom.label": "Aléatoire à chaque fois",
+  "settings.advanced.translationLoadingStyle.eachRandom.description": "Choisit un style de chargement différent à chaque traduction pour une attente toujours renouvelée.",
+  "settings.advanced.translationLoadingStyle.eachRandom.badge": "À chaque fois",
   "settings.advanced.translationLoadingStyle.star.label": "Étoile dorée",
   "settings.advanced.translationLoadingStyle.star.description": "Une étoile dorée à cinq branches scintille avec de petites étincelles pour égayer l’attente.",
   "settings.advanced.translationLoadingStyle.rainbow.label": "Arc-en-ciel",

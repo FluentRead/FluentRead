@@ -24,7 +24,7 @@ Click the puzzle-shaped **Extensions** icon beside your address bar, find **Flue
 ## Translate first page
 
 1. Open any foreign webpage and click **FluentRead** in your toolbar. The top bar also opens **Sidebar translation**, **Sponsor**, and **Settings**.
-2. Confirm your **target language**. Keep source language on **Auto-detect**—the default **Free translation combo** includes 15 free providers out of the box.
+2. Confirm your **target language**. Keep source language on **Auto-detect**—the default **Free translation combo** includes 22 free providers out of the box.
 3. Click **Translate**, or press <kbd>Alt</kbd> + <kbd>T</kbd> (<kbd>Option</kbd> + <kbd>T</kbd> on Mac). Press again anytime to restore the original text.
 
 <LiveDemo kind="popup-live" en />

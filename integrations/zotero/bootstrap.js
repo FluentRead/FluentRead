@@ -21,6 +21,8 @@ async function startup(data, reason) {
         .getService(Components.interfaces.amIAddonManagerStartup);
     fluentreadChrome = startupService.registerChrome(Services.io.newURI(rootURI + 'manifest.json'), [
         ['content', 'fluentread', 'content/'],
+        ['locale', 'fluentread', 'zh-CN', 'locale/zh-CN/'],
+        ['locale', 'fluentread', 'en-US', 'locale/en-US/'],
     ]);
     try {
         Services.scriptloader.loadSubScript(rootURI + 'content/native.js', globalThis);
@@ -51,9 +53,7 @@ async function shutdown(data, reason) {
 function onMainWindowLoad(data) {fluentreadModule?.onMainWindowLoad?.(data);}
 function onMainWindowUnload(data) {fluentreadModule?.onMainWindowUnload?.(data);}
 function install(data, reason) {
-    if (reason === FLUENTREAD_ADDON_UPGRADE || reason === FLUENTREAD_ADDON_DOWNGRADE) {
-        try {Services.obs?.notifyObservers?.(null, 'startupcache-invalidate');} catch { /* ignore cache invalidation error */ }
-    }
+    try {Services.obs?.notifyObservers?.(null, 'startupcache-invalidate');} catch { /* ignore cache invalidation error */ }
 }
 async function uninstall(data, reason) {
     if (reason === FLUENTREAD_ADDON_UNINSTALL) {

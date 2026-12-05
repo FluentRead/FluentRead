@@ -1,6 +1,6 @@
 # Privacy policy
 
-Updated: October 25, 2026.
+Updated: December 5, 2026.
 
 FluentRead does not operate its own translation server. This policy explains what stays in your browser and what is sent to chosen providers or optional cloud backups.
 
@@ -65,7 +65,7 @@ Current versions read complete v1 and basic v2 backups. Sensitive backups use v1
 
 ## Google Drive {#google-drive-configuration-sync}
 
-Drive sync is currently available for testing in the Chrome extension (depending on your installed build) to back up and restore settings across your own devices without keeping an ongoing connection.
+Drive sync is supported on desktop Google Chrome and compatible desktop Chromium browsers running the Chrome Web Store or official package (Chrome uses native authorization while other desktop Chromium browsers use standard web OAuth, subject to your installed build) to back up and restore settings across your own devices without keeping an ongoing connection.
 
 ### Data accessed
 

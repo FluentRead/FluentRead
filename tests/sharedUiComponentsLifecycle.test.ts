@@ -613,9 +613,13 @@ describe('shared UI actual client SFC lifecycle', () => {
     event(nested, 'drop', {dataTransfer, clientY: 0});await settle();expect(update).toHaveBeenCalledOnce();expect(update).toHaveBeenLastCalledWith(['translation', 'footer', 'siteRule', 'quickFeatures']);
     expect(mounted.root.querySelector('.is-dragging')).toBeNull();event(footer, 'dragstart', {dataTransfer});await settle();mounted.props.editScope = 'quickFeature';await settle();expect(mounted.root.querySelector('.is-dragging')).toBeNull();
   });
-  it('recreates the actual isolated loading indicator for styles and motion props and removes it on unmount', async () => {
-    const mounted = await mount(TranslationLoadingPreview, {loadingStyle: 'minimal', animated: true});let prior = mounted.root.querySelector('.fluent-read-loading')!;
-    expect(prior.shadowRoot).toBeNull();expect(prior.getAttribute('translate')).toBe('no');
+  it('recreates the actual isolated loading indicator for styles and motion props, toggles paused in place, and removes it on unmount', async () => {
+    const mounted = await mount(TranslationLoadingPreview, {loadingStyle: 'minimal', animated: true, paused: false});let prior = mounted.root.querySelector('.fluent-read-loading')!;
+    expect(prior.shadowRoot).toBeNull();expect(prior.getAttribute('translate')).toBe('no');expect(prior.hasAttribute('data-fr-paused')).toBe(false);
+    mounted.props.paused = true;await settle();
+    expect(mounted.root.querySelector('.fluent-read-loading')).toBe(prior);expect(prior.getAttribute('data-fr-paused')).toBe('true');
+    mounted.props.paused = false;await settle();
+    expect(mounted.root.querySelector('.fluent-read-loading')).toBe(prior);expect(prior.hasAttribute('data-fr-paused')).toBe(false);
     for (const option of translationLoadingStyleOptions) {
       mounted.props.loadingStyle = option.value;mounted.props.animated = false;await settle();const current = mounted.root.querySelector('.fluent-read-loading')!;
       expect(current.getAttribute('data-fr-loading-style')).toBe(option.value);expect(current.getAttribute('data-fr-motion')).toBe('static');
@@ -626,7 +630,7 @@ describe('shared UI actual client SFC lifecycle', () => {
   it('renders the latest early loading props after a real pending Suspense boundary resolves', async () => {
     let resolveGate!: () => void;
     const gate = new Promise<void>(resolve => {resolveGate = resolve;});
-    const props = reactive<{loadingStyle: TranslationLoadingStyle; animated: boolean}>({loadingStyle: 'minimal', animated: true});
+    const props = reactive<{loadingStyle: TranslationLoadingStyle; animated: boolean; paused?: boolean}>({loadingStyle: 'minimal', animated: true, paused: false});
     const AsyncGate = defineComponent({async setup() {await gate;return () => h('span', {'data-async-gate': ''});}});
     const Parent = defineComponent({setup: () => () => h(Suspense, {}, {
       default: () => h('div', [h(TranslationLoadingPreview, props), h(AsyncGate)]),
@@ -637,11 +641,12 @@ describe('shared UI actual client SFC lifecycle', () => {
     expect(fallback).not.toBeNull();
     expect(mounted.root.querySelector('.fluent-read-loading')).toBeNull();
     // 待决 Suspense 暂存模板 ref/mounted 回调；真实 props watcher 仍先于它们执行。
-    props.loadingStyle = 'dots';props.animated = false;await settle();
+    props.loadingStyle = 'dots';props.animated = false;props.paused = true;await settle();
     expect(mounted.root.querySelector('.fluent-read-loading')).toBeNull();
     resolveGate();await gate;await settle();
     const indicator = mounted.root.querySelector('.fluent-read-loading')!;
     expect(indicator.getAttribute('data-fr-loading-style')).toBe('dots');expect(indicator.getAttribute('data-fr-motion')).toBe('static');
+    expect(indicator.getAttribute('data-fr-paused')).toBe('true');
     expect(fallback.isConnected).toBe(false);
     expect(indicator.parentElement!.className).toBe('translation-loading-preview-runtime');expect(indicator.parentElement!.childElementCount).toBe(1);
     mounted.unmount();expect(indicator.isConnected).toBe(false);
@@ -649,7 +654,7 @@ describe('shared UI actual client SFC lifecycle', () => {
   it('cancels pending loading mount effects when unmounted before Suspense resolution', async () => {
     let resolveGate!: () => void;
     const gate = new Promise<void>(resolve => {resolveGate = resolve;});
-    const props = reactive<{loadingStyle: TranslationLoadingStyle; animated: boolean}>({loadingStyle: 'minimal', animated: true});
+    const props = reactive<{loadingStyle: TranslationLoadingStyle; animated: boolean; paused?: boolean}>({loadingStyle: 'minimal', animated: true, paused: false});
     const AsyncGate = defineComponent({async setup() {await gate;return () => h('span', {'data-async-gate': ''});}});
     const Parent = defineComponent({setup: () => () => h(Suspense, {}, {
       default: () => h('div', [h(TranslationLoadingPreview, props), h(AsyncGate)]),
@@ -668,19 +673,36 @@ describe('shared UI actual client SFC lifecycle', () => {
     mounted.props.loadingStyle = 'dots';mounted.props.animated = false;mounted.unmount();await settle();
     expect(container.childElementCount).toBe(0);expect(indicator.isConnected).toBe(false);expect(mounted.root.childElementCount).toBe(0);
   });
-  it('renders all 24 loading style choices in TranslationLoadingStyleSettings and toggles animated and static states through real radio inputs', async () => {
+  it('renders all 26 loading style choices in TranslationLoadingStyleSettings, supports daily/each random modes, pauses offscreen previews and toggles animated/static states', async () => {
+    const observers: Array<{callback: IntersectionObserverCallback; disconnect: ReturnType<typeof vi.fn>}> = [];
+    class FakeIntersectionObserver {
+      disconnect = vi.fn();
+      observe = vi.fn();
+      constructor(callback: IntersectionObserverCallback) {observers.push({callback, disconnect: this.disconnect});}
+    }
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
     const config = reactive({animations: true, translationLoadingStyle: 'ring' as TranslationLoadingStyle});
     const mounted = await mount(TranslationLoadingStyleSettings, {config});
     const radios = [...mounted.root.querySelectorAll<HTMLInputElement>('input[type="radio"][name="translation-loading-style"]')];
     expect(radios.map(radio => radio.value)).toEqual(translationLoadingStyleChoices.map(choice => choice.value));
-    expect(mounted.root.querySelectorAll('.fluent-read-loading')).toHaveLength(translationLoadingStyleOptions.length);
+    expect(mounted.root.querySelectorAll('.fluent-read-loading')).toHaveLength(translationLoadingStyleOptions.length + 2);
     expect(mounted.root.querySelector('[data-loading-style-choice="none"] .fluent-read-loading')).toBeNull();
+    expect([...mounted.root.querySelectorAll('.fluent-read-loading')].every(node => node.getAttribute('data-fr-paused') === 'true')).toBe(true);
+    observers[0]?.callback([{isIntersecting: true} as IntersectionObserverEntry], {} as IntersectionObserver);
+    await settle();
+    expect([...mounted.root.querySelectorAll('.fluent-read-loading')].every(node => !node.hasAttribute('data-fr-paused'))).toBe(true);
     const choose = async (value: string) => {
       const target = radios.find(radio => radio.value === value)!;
       target.checked = true;
       event(target, 'change');
       await settle();
     };
+    await choose('daily-random');
+    expect(config).toMatchObject({animations: true, translationLoadingStyle: 'daily-random'});
+    expect(mounted.root.querySelector('[data-loading-style-choice="daily-random"]')?.classList.contains('selected')).toBe(true);
+    await choose('each-random');
+    expect(config).toMatchObject({animations: true, translationLoadingStyle: 'each-random'});
+    expect(mounted.root.querySelector('[data-loading-style-choice="each-random"]')?.classList.contains('selected')).toBe(true);
     await choose('rainbow');
     expect(config).toMatchObject({animations: true, translationLoadingStyle: 'rainbow'});
     expect(mounted.root.querySelector('[data-loading-style-choice="rainbow"]')?.classList.contains('selected')).toBe(true);
@@ -690,7 +712,11 @@ describe('shared UI actual client SFC lifecycle', () => {
     await choose('star');
     expect(config).toMatchObject({animations: true, translationLoadingStyle: 'star'});
     expect([...mounted.root.querySelectorAll('.fluent-read-loading')].every(node => node.getAttribute('data-fr-motion') === 'animated')).toBe(true);
+    observers[0]?.callback([{isIntersecting: false} as IntersectionObserverEntry], {} as IntersectionObserver);
+    await settle();
+    expect([...mounted.root.querySelectorAll('.fluent-read-loading')].every(node => node.getAttribute('data-fr-paused') === 'true')).toBe(true);
     mounted.unmount();
+    expect(observers[0]?.disconnect).toHaveBeenCalledOnce();
   });
   it('keeps preview sentence focus, pointer pairing, block order and dynamic appearance within the preview', async () => {
     const outside = dom.document.createElement('p');outside.textContent = 'Original host text';dom.document.body.append(outside);const update = vi.fn();

@@ -5,6 +5,34 @@
   margin: 24px 0 28px;
 }
 
+/* Pre-reserved zero-layout-shift stage wrapper:
+   .ld-sizer stays in normal flow to reserve exact tallest natural height;
+   .ld-live overlays via absolute positioning so inner animations can NEVER shift outer layout (0.00px CLS). */
+.ld-lock {
+  position: relative;
+}
+
+.ld-lock > .ld-sizer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ld-lock > .ld-live {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+}
+
+.ld-sizer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.vp-doc .ld p,
+.vp-doc .ld h4,
+.vp-doc .ld h5,
 .ld p,
 .ld h4,
 .ld h5 {
@@ -159,6 +187,7 @@
 }
 
 .ld-keycap {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;

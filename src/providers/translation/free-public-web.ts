@@ -214,6 +214,7 @@ export async function translatePublicFreeWebText(
     source: string,
     target: string,
     signal?: AbortSignal,
+    options?: {splitLines?: boolean},
 ): Promise<string> {
     checkAbort(signal);
     if (typeof text !== 'string') throw failure(400);
@@ -235,11 +236,14 @@ export async function translatePublicFreeWebText(
         }
         if (from && from.toLowerCase() === to.toLowerCase()) return text;
     }
+    const chunkOptions = options?.splitLines === false ? {splitLines: false} : undefined;
     const translatePlain = (plain: string) => translateFreeTextChunks(
         plain,
         MAX_CHUNK_CODEPOINTS,
         chunk => translateChunk(provider, chunk, from, to, signal),
         signal,
+        true,
+        chunkOptions,
     );
     if (!slots) return translatePlain(text);
     const translated: string[] = [];
@@ -253,6 +257,7 @@ export async function translatePublicFreeWebText(
 export function translatePublicFreeWebProvider(
     provider: PublicFreeWebProvider,
     request: TranslationProviderRequest<string>,
+    options?: {splitLines?: boolean},
 ): Promise<string> {
-    return translatePublicFreeWebText(provider, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal);
+    return translatePublicFreeWebText(provider, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, options);
 }

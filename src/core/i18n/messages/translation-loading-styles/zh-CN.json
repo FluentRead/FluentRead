@@ -1,4 +1,10 @@
 {
+  "settings.advanced.translationLoadingStyle.dailyRandom.label": "每日随机",
+  "settings.advanced.translationLoadingStyle.dailyRandom.description": "每天自动切换一款加载样式，当天所有页面保持一致",
+  "settings.advanced.translationLoadingStyle.dailyRandom.todayBadge": "今日 · {style}",
+  "settings.advanced.translationLoadingStyle.eachRandom.label": "每次随机",
+  "settings.advanced.translationLoadingStyle.eachRandom.description": "每次翻译随机展示一款加载样式，每次都有新鲜感",
+  "settings.advanced.translationLoadingStyle.eachRandom.badge": "每次变化",
   "settings.advanced.translationLoadingStyle.star.label": "闪耀星星",
   "settings.advanced.translationLoadingStyle.star.description": "金色五角星伴随微光轻晃闪烁，为等待增添明快星意",
   "settings.advanced.translationLoadingStyle.rainbow.label": "彩虹桥",

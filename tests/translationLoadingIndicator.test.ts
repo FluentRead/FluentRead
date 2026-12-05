@@ -6,7 +6,20 @@ import {
   createTranslationLoadingIndicator,
   shouldAnimateTranslationLoading,
 } from '@/src/ui/translationLoadingIndicator'
-import {applyTranslationLoadingStyleChoice, getTranslationLoadingStyleChoice, normalizeTranslationLoadingStyle, translationLoadingStyleChoices, translationLoadingStyleOptions} from '@/src/core/config/translationLoadingStyle'
+import {
+  applyTranslationLoadingStyleChoice,
+  getTranslationLoadingStyleChoice,
+  isConcreteTranslationLoadingStyle,
+  isRandomTranslationLoadingStyle,
+  normalizeTranslationLoadingStyle,
+  pickDailyTranslationLoadingStyle,
+  pickRandomTranslationLoadingStyle,
+  resolveTranslationLoadingStyle,
+  translationLoadingRandomStyleOptions,
+  translationLoadingStyleChoices,
+  translationLoadingStyleOptions,
+  type TranslationLoadingStyle,
+} from '@/src/core/config/translationLoadingStyle'
 import {translationLoadingStylesChineseMessages, translationLoadingStylesMessages} from '@/src/core/i18n/messages/translationLoadingStyles'
 
 type FakeShadowRoot = {
@@ -65,14 +78,22 @@ function installStylesheetRuntime(document: Document, options: StylesheetRuntime
 }
 
 describe('段落翻译加载指示器', () => {
-  it('末尾的“无”兼容旧关闭状态，保留静态样式且任意预设都能重新启用动画', () => {
+  it('末尾的“无”兼容旧关闭状态，保留静态样式且任意预设与随机模式都能重新启用动画', () => {
     expect(translationLoadingStyleChoices.at(-1)?.value).toBe('none')
+    expect(translationLoadingStyleChoices.slice(0, 2).map(item => item.value)).toEqual(['daily-random', 'each-random'])
     expect(normalizeTranslationLoadingStyle('unknown')).toBe('ring')
-    const config = {animations: false, translationLoadingStyle: 'orbit' as const}
+    expect(normalizeTranslationLoadingStyle('daily-random')).toBe('daily-random')
+    expect(normalizeTranslationLoadingStyle('each-random')).toBe('each-random')
+    expect(isConcreteTranslationLoadingStyle('ring')).toBe(true)
+    expect(isConcreteTranslationLoadingStyle('daily-random')).toBe(false)
+    expect(isRandomTranslationLoadingStyle('daily-random')).toBe(true)
+    expect(isRandomTranslationLoadingStyle('each-random')).toBe(true)
+    expect(isRandomTranslationLoadingStyle('ring')).toBe(false)
+    const config: {animations: boolean; translationLoadingStyle: TranslationLoadingStyle} = {animations: false, translationLoadingStyle: 'orbit'}
     expect(getTranslationLoadingStyleChoice(config)).toBe('none')
     applyTranslationLoadingStyleChoice(config, 'none')
     expect(config.translationLoadingStyle).toBe('orbit')
-    for (const option of translationLoadingStyleOptions) {
+    for (const option of [...translationLoadingRandomStyleOptions, ...translationLoadingStyleOptions]) {
       applyTranslationLoadingStyleChoice(config, option.value)
       expect(config.animations).toBe(true)
       expect(getTranslationLoadingStyleChoice(config)).toBe(option.value)
@@ -81,6 +102,68 @@ describe('段落翻译加载指示器', () => {
       expect(config.translationLoadingStyle).toBe(option.value)
       expect(getTranslationLoadingStyleChoice(config)).toBe('none')
     }
+  })
+
+  it('每日随机按本地自然日确定性轮换全套具象样式，每次随机避开连续重复并处理异常随机源', () => {
+    const morning = pickDailyTranslationLoadingStyle(new Date(2026, 11, 5, 0, 1, 0))
+    const evening = pickDailyTranslationLoadingStyle(new Date(2026, 11, 5, 23, 59, 59))
+    expect(morning).toBe(evening)
+    expect(isConcreteTranslationLoadingStyle(morning)).toBe(true)
+    expect(isConcreteTranslationLoadingStyle(pickDailyTranslationLoadingStyle())).toBe(true)
+    expect(isConcreteTranslationLoadingStyle(pickDailyTranslationLoadingStyle(new Date(1969, 11, 31)))).toBe(true)
+
+    const count = translationLoadingStyleOptions.length
+    // 从完整 23 天周期的起点（本地日序号可整除 23）出发，验证单周期遍历全部 23 种具象样式且不重复。
+    const baseDayNumber = Math.floor(Date.UTC(2026, 0, 1) / 86_400_000)
+    const offsetToCycleStart = (count - (baseDayNumber % count)) % count
+    const seen = new Set<string>()
+    for (let day = 0; day < count; day += 1) {
+      const date = new Date(2026, 0, 1 + offsetToCycleStart + day)
+      seen.add(pickDailyTranslationLoadingStyle(date))
+    }
+    expect(seen.size).toBe(count)
+
+    expect(pickRandomTranslationLoadingStyle(() => 0)).toBe(translationLoadingStyleOptions[0].value)
+    expect(pickRandomTranslationLoadingStyle(() => 1)).toBe(translationLoadingStyleOptions.at(-1)?.value)
+    expect(pickRandomTranslationLoadingStyle(() => Number.NaN)).toBe(translationLoadingStyleOptions[0].value)
+    expect(pickRandomTranslationLoadingStyle(() => -0.5)).toBe(translationLoadingStyleOptions[0].value)
+    expect(pickRandomTranslationLoadingStyle(() => 0, translationLoadingStyleOptions[0].value))
+      .toBe(translationLoadingStyleOptions[1].value)
+    expect(isConcreteTranslationLoadingStyle(pickRandomTranslationLoadingStyle())).toBe(true)
+
+    expect(resolveTranslationLoadingStyle('aurora')).toBe('aurora')
+    expect(resolveTranslationLoadingStyle('invalid')).toBe('ring')
+    expect(resolveTranslationLoadingStyle('daily-random', {date: new Date(2026, 11, 5)})).toBe(morning)
+    expect(resolveTranslationLoadingStyle('each-random', {random: () => 0, previousStyle: translationLoadingStyleOptions[0].value}))
+      .toBe(translationLoadingStyleOptions[1].value)
+  })
+
+  it('创建指示器时正确解析每日随机、每次随机并支持离屏暂停标记', () => {
+    const {document} = parseHTML('<html><body></body></html>')
+    const date = new Date(2026, 11, 5)
+    const daily = createTranslationLoadingIndicator(document, {
+      style: 'daily-random',
+      animated: true,
+      paused: true,
+      date,
+    })
+    expect(daily.getAttribute('data-fr-loading-style')).toBe(pickDailyTranslationLoadingStyle(date))
+    expect(daily.getAttribute('data-fr-paused')).toBe('true')
+
+    const first = createTranslationLoadingIndicator(document, {
+      style: 'each-random',
+      animated: true,
+      random: () => 0,
+    })
+    const second = createTranslationLoadingIndicator(document, {
+      style: 'each-random',
+      animated: true,
+      random: () => 0,
+    })
+    expect(isConcreteTranslationLoadingStyle(first.getAttribute('data-fr-loading-style'))).toBe(true)
+    expect(isConcreteTranslationLoadingStyle(second.getAttribute('data-fr-loading-style'))).toBe(true)
+    expect(second.getAttribute('data-fr-loading-style')).not.toBe(first.getAttribute('data-fr-loading-style'))
+    expect(first.hasAttribute('data-fr-paused')).toBe(false)
   })
 
   it('每种注册样式都在独立 Shadow Root 内生成固定结构', () => {
@@ -110,12 +193,15 @@ describe('段落翻译加载指示器', () => {
       expect(css, option.value).toContain(`:host([data-fr-loading-style="${option.value}"])`)
     }
     expect(css).toContain(':host([data-fr-motion="static"]) .fr-loading-visual::before')
+    expect(css).toContain(':host([data-fr-paused="true"]) .fr-loading-visual')
+    expect(css).toContain('animation-play-state: paused !important')
     expect(css).toContain('.fr-loading-visual::before')
 
     const chineseKeys = Object.keys(translationLoadingStylesChineseMessages).sort()
-    expect(chineseKeys).toHaveLength(16)
+    expect(chineseKeys).toHaveLength(22)
     for (const [locale, catalog] of Object.entries(translationLoadingStylesMessages)) {
       expect(Object.keys(catalog).sort(), locale).toEqual(chineseKeys)
+      expect(catalog['settings.advanced.translationLoadingStyle.dailyRandom.todayBadge'], locale).toContain('{style}')
       for (const value of Object.values(catalog)) {
         expect(value.trim(), locale).not.toBe('')
       }

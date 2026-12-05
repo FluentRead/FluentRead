@@ -6,18 +6,36 @@
  */
 import type {ParsedDocument} from '../../src/features/document-translation/core/document';
 import {getErrorMessage, isAbortError, resolveZoteroLocale, zoteroText, type ZoteroUiLocale} from './compat';
-import type {AttachmentSource, PdfPresentationMode, TaskSettings, ThinkingEffort, TranslationSettings, TranslationTask, ZoteroEngine, ZoteroHost} from './contracts';
+import type {AttachmentSource, EngineTranslationSettings, PdfPresentationMode, PdfQualityPreset, TaskSettings, ThinkingEffort, TranslationSettings, TranslationStyle, TranslationTask, ZoteroConcurrencyMode, ZoteroEngine, ZoteroHost} from './contracts';
+import {isValidZoteroService, serviceSupportsApiKey} from './serviceCatalog';
+import {normalizePdfPageRange} from './settings';
 
 const TASK_ID_RE = /^[a-zA-Z0-9_-]{8,100}$/u;
 const CHECKPOINT_DEBOUNCE_MS = 1000;
 const VALID_THINKING_EFFORTS = new Set<ThinkingEffort>(['auto', 'off', 'low', 'medium', 'high']);
+const VALID_PDF_QUALITY_PRESETS = new Set<PdfQualityPreset>(['compact', 'balanced', 'high-fidelity']);
+const VALID_TRANSLATION_STYLES = new Set<TranslationStyle>(['academic', 'faithful', 'fluent']);
+const VALID_CONCURRENCIES = new Set<ZoteroConcurrencyMode>(['auto', 2, 3, 5]);
 
-export function taskSettings(settings: TranslationSettings): TaskSettings {
-    const {apiKey: _key, autoOpen: _open, ...snapshot} = settings;
+export function taskSettings(settings: EngineTranslationSettings): TaskSettings {
+    const pageRange = normalizePdfPageRange(settings.pageRange);
+    const customPrompt = typeof settings.customPrompt === 'string' ? settings.customPrompt.trim().slice(0, 1000) : '';
     return {
-        ...snapshot,
-        thinkingEffort: snapshot.thinkingEffort && VALID_THINKING_EFFORTS.has(snapshot.thinkingEffort) ? snapshot.thinkingEffort : 'auto',
-        pdfPresentation: snapshot.pdfPresentation === 'readable' ? 'readable' : 'layout',
+        sourceLanguage: settings.sourceLanguage,
+        targetLanguage: settings.targetLanguage,
+        service: isValidZoteroService(settings.service) ? settings.service : 'microsoft',
+        endpoint: settings.endpoint,
+        model: settings.model,
+        glossary: settings.glossary,
+        output: settings.output,
+        thinkingEffort: settings.thinkingEffort && VALID_THINKING_EFFORTS.has(settings.thinkingEffort) ? settings.thinkingEffort : 'auto',
+        pdfPresentation: settings.pdfPresentation === 'readable' ? 'readable' : 'layout',
+        pdfQualityPreset: settings.pdfQualityPreset && VALID_PDF_QUALITY_PRESETS.has(settings.pdfQualityPreset) ? settings.pdfQualityPreset : 'balanced',
+        translationStyle: settings.translationStyle && VALID_TRANSLATION_STYLES.has(settings.translationStyle) ? settings.translationStyle : 'academic',
+        ...(customPrompt ? {customPrompt} : {}),
+        enableDiscourseContext: settings.enableDiscourseContext !== false,
+        concurrency: settings.concurrency !== undefined && VALID_CONCURRENCIES.has(settings.concurrency) ? settings.concurrency : 'auto',
+        ...(pageRange ? {pageRange} : {}),
     };
 }
 
@@ -26,6 +44,10 @@ function settingsKey(settings: TaskSettings): string {
         settings.sourceLanguage, settings.targetLanguage, settings.service,
         settings.endpoint, settings.model, settings.glossary, settings.output,
         settings.thinkingEffort ?? 'auto', settings.pdfPresentation ?? 'layout',
+        settings.pdfQualityPreset ?? 'balanced',
+        settings.translationStyle ?? 'academic', settings.customPrompt ?? '',
+        settings.enableDiscourseContext !== false,
+        settings.pageRange ? `${settings.pageRange.start}-${settings.pageRange.end}` : '',
     ]);
 }
 
@@ -39,7 +61,7 @@ function storedTask(value: unknown): value is TranslationTask {
         && Number.isFinite(task.updatedAt) && Array.isArray(task.translations)
         && task.translations.every(text => typeof text === 'string')
         && ['queued', 'running', 'paused', 'failed', 'completed', 'canceled'].includes(task.state)
-        && !!task.settings && ['microsoft', 'compatible'].includes(task.settings.service)
+        && !!task.settings && isValidZoteroService(task.settings.service)
         && typeof task.settings.sourceLanguage === 'string' && typeof task.settings.targetLanguage === 'string'
         && typeof task.settings.endpoint === 'string' && typeof task.settings.model === 'string'
         && typeof task.settings.glossary === 'string' && ['bilingual', 'translated'].includes(task.settings.output);
@@ -121,12 +143,21 @@ function isAuthenticationFailure(error: unknown, message: string): boolean {
     return /\bHTTP\s*(?:401|403)\b|API\s*Key\s*无效|微软公共翻译接口暂时拒绝访问/iu.test(message);
 }
 
+function isDeadFunction(fn: unknown): boolean {
+    try {
+        return typeof fn !== 'function' || typeof (fn as {call?: unknown}).call !== 'function';
+    } catch {
+        return true;
+    }
+}
+
 export class ZoteroTaskQueue {
     readonly tasks: TranslationTask[] = [];
     private listeners = new Set<() => void>();
     private active?: {task: TranslationTask; controller: AbortController};
     private writes: Promise<void> = Promise.resolve();
     private checkpointTimer?: ReturnType<typeof setTimeout>;
+    private emitTimer?: ReturnType<typeof setTimeout>;
     private stopped = false;
     private pumping = false;
     private storageError = false;
@@ -164,12 +195,50 @@ export class ZoteroTaskQueue {
         return this.savingNotes.has(id);
     }
 
-    private emit(): void {for (const listener of this.listeners) listener();}
+    getTaskForAttachment(attachmentID: number): TranslationTask | undefined {
+        let fallback: TranslationTask | undefined;
+        for (let i = this.tasks.length - 1; i >= 0; i--) {
+            const task = this.tasks[i];
+            if (task.attachmentID !== attachmentID) continue;
+            if (task.state === 'running' || task.state === 'queued' || task.state === 'paused') return task;
+            if (!fallback) fallback = task;
+        }
+        return fallback;
+    }
 
-    private update(task: TranslationTask, phase?: string): void {
+    private notifyListeners(): void {
+        for (const listener of [...this.listeners]) {
+            if (isDeadFunction(listener)) {
+                this.listeners.delete(listener);
+                continue;
+            }
+            try {
+                listener();
+            } catch {
+                if (isDeadFunction(listener)) this.listeners.delete(listener);
+            }
+        }
+    }
+
+    private emit(): void {
+        clearTimeout(this.emitTimer);
+        this.emitTimer = undefined;
+        this.notifyListeners();
+    }
+
+    private emitThrottled(): void {
+        if (this.emitTimer !== undefined || this.stopped) return;
+        this.emitTimer = setTimeout(() => {
+            this.emitTimer = undefined;
+            if (!this.stopped) this.notifyListeners();
+        }, 80);
+    }
+
+    private update(task: TranslationTask, phase?: string, throttled = false): void {
         task.updatedAt = Date.now();
         if (phase) task.phase = phase;
-        this.emit();
+        if (throttled) this.emitThrottled();
+        else this.emit();
     }
 
     private async persist(): Promise<void> {
@@ -206,9 +275,10 @@ export class ZoteroTaskQueue {
     }
 
     async enqueue(attachments?: Array<Pick<AttachmentSource, 'id' | 'libraryID' | 'key' | 'title'>>,
-        settings: TranslationSettings = this.getSettings()): Promise<number> {
+        settings?: Partial<EngineTranslationSettings>): Promise<number> {
         if (this.stopped) return 0;
-        const snapshot = taskSettings(settings);
+        const resolved: EngineTranslationSettings = settings ? {...this.getSettings(), ...settings} : this.getSettings();
+        const snapshot = taskSettings(resolved);
         const selected = attachments ?? await this.host.selectedAttachments();
         if (this.stopped) return 0;
         const addedIds = new Set<string>();
@@ -392,8 +462,10 @@ export class ZoteroTaskQueue {
         this.update(task, this.t('读取本地 PDF', 'Reading local PDF'));
         try {
             await this.persist(); signal.throwIfAborted();
-            // Never send a captured document to a newly configured endpoint with another endpoint's key.
-            if (settings.service === 'compatible' && settings.endpoint !== this.getSettings().endpoint) {
+            // Never send a captured document to a newly configured endpoint or another service's key.
+            const liveSettings = this.getSettings();
+            if (serviceSupportsApiKey(settings.service)
+                && (settings.service !== liveSettings.service || settings.endpoint !== liveSettings.endpoint)) {
                 throw new Error(this.t(
                     '此任务使用的模型服务地址已变更，请恢复原地址或新建任务',
                     'The model endpoint for this task has changed. Restore the original endpoint or retry with current settings.',
@@ -414,8 +486,8 @@ export class ZoteroTaskQueue {
             const progress = (value: {phase: string; completed?: number; total?: number}) => {
                 if (!current()) return;
                 if (value.completed !== undefined && value.total !== undefined) {
-                    this.update(task, `${value.phase} · ${value.completed}/${value.total}`);
-                } else this.update(task, value.phase);
+                    this.update(task, `${value.phase} · ${value.completed}/${value.total}`, true);
+                } else this.update(task, value.phase, false);
             };
             document = await this.engine.parse(source, signal, progress);
             // 引擎已持有解析副本，立即释放宿主读入的原始 PDF 缓冲以降低翻译期间峰值内存。
@@ -433,30 +505,54 @@ export class ZoteroTaskQueue {
             task.warnings = scannedCount > 0
                 ? [this.t(`包含 ${scannedCount} 页纯图/扫描页，已保留原页`, `Contains ${scannedCount} scanned/image-only page(s); original pages preserved`)]
                 : undefined;
-            task.total = document.segments.length;
+            const pageRange = normalizePdfPageRange(task.settings.pageRange);
+            let targetSegmentIds: Set<number> | undefined;
+            if (pageRange && document.binary?.kind === 'pdf' && document.binary.pages.length > 0) {
+                targetSegmentIds = new Set<number>();
+                for (const page of document.binary.pages) {
+                    if (page.pageNumber >= pageRange.start && page.pageNumber <= pageRange.end) {
+                        for (const segIndex of page.segmentIndexes) targetSegmentIds.add(segIndex);
+                    }
+                }
+            }
+            const totalSlots = document.segments.length;
+            task.total = targetSegmentIds ? Math.max(1, targetSegmentIds.size) : totalSlots;
             // Parallel batches may finish out of order. Dense strings survive JSON checkpoints without null holes.
-            task.translations = Array.from({length: task.total}, (_, index) => task.translations[index] || '');
-            task.completed = task.translations.filter(text => text.trim()).length;
+            task.translations = Array.from({length: totalSlots}, (_, index) => task.translations[index] || '');
+            task.completed = targetSegmentIds
+                ? [...targetSegmentIds].filter(idx => Boolean(task.translations[idx]?.trim())).length
+                : task.translations.filter(text => text.trim()).length;
             const translations = await this.engine.translate(document, settings, signal, [...task.translations],
                 (id, text) => {
                     if (!current()) return;
                     const previous = !!task.translations[id]?.trim();
-                    task.completed += Number(!!text.trim()) - Number(previous);
+                    if (!targetSegmentIds || targetSegmentIds.has(id)) {
+                        task.completed += Number(!!text.trim()) - Number(previous);
+                    }
                     task.translations[id] = text;
-                    this.update(task); this.checkpoint();
+                    this.update(task, undefined, true); this.checkpoint();
                 }, progress);
             signal.throwIfAborted(); task.translations = translations;
             await this.persist(); signal.throwIfAborted();
             const bytes = await this.engine.export(document, translations, settings, signal, progress);
+            // 导出完成后立即释放原始 PDF 二进制缓冲，避免在 Zotero 写入附件期间保持双份峰值内存。
+            this.engine.release(document);
+            document = undefined;
             signal.throwIfAborted(); this.update(task, this.t('保存为文献的新附件', 'Saving translated PDF attachment'));
             task.outputAttachmentID = await this.host.saveOutput(source, task, bytes, signal);
             signal.throwIfAborted(); task.state = 'completed'; task.completed = task.total;
             this.update(task, this.t('翻译完成', 'Completed')); await this.persist();
-            if (!this.stopped && this.getSettings().autoOpen) {
-                await this.host.openAttachment(task.outputAttachmentID).catch(() => this.host.notify(this.t(
-                    '译文已保存，可从任务列表打开',
-                    'Translated PDF saved; open it from the task list',
-                )));
+            if (this.active?.task === task) this.active = undefined;
+            if (!this.stopped && this.getSettings().autoOpen && task.outputAttachmentID !== undefined) {
+                const outputAttachmentID = task.outputAttachmentID;
+                void Promise.resolve(this.host.openAttachment(outputAttachmentID)).catch(() => {
+                    if (!this.stopped) {
+                        this.host.notify(this.t(
+                            '译文已保存，可从任务列表打开',
+                            'Translated PDF saved; open it from the task list',
+                        ));
+                    }
+                });
             }
         } catch (error) {
             if (task.state === 'running') {
@@ -531,6 +627,8 @@ export class ZoteroTaskQueue {
         this.stopped = true;
         clearTimeout(this.checkpointTimer);
         this.checkpointTimer = undefined;
+        clearTimeout(this.emitTimer);
+        this.emitTimer = undefined;
         for (const task of this.tasks) {
             if (task.state === 'running' || task.state === 'queued') {
                 task.state = 'paused';

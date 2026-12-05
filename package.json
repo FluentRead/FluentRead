@@ -19,7 +19,7 @@
     "build:userscript:greasyfork": "node scripts/testing/run-resource-safe.mjs -- node scripts/build-userscript-greasyfork.mjs",
     "build:userscript:standalone": "node scripts/testing/run-resource-safe.mjs -- node scripts/build-userscript-standalone.mjs",
     "build:obsidian": "tsc -p integrations/obsidian/tsconfig.json --noEmit && vite build --config integrations/obsidian/vite.config.ts",
-    "build:zotero": "vue-tsc -p integrations/zotero/tsconfig.json --noEmit && vite build --config integrations/zotero/vite.config.ts --mode native && vite build --config integrations/zotero/vite.config.ts --mode workspace && node integrations/zotero/package.mjs",
+    "build:zotero": "vue-tsc -p integrations/zotero/tsconfig.json --noEmit && vite build --config integrations/zotero/vite.config.ts --mode native && vite build --config integrations/zotero/vite.config.ts --mode runner && vite build --config integrations/zotero/vite.config.ts --mode workspace && vite build --config integrations/zotero/vite.config.ts --mode preferences && node integrations/zotero/package.mjs",
     "verify:zotero": "node integrations/zotero/package.mjs --verify",
     "test:zotero": "node scripts/testing/run-resource-safe.mjs -- vitest run --config tests/config/vitest.zotero.config.ts",
     "generate:userscript-languages": "node scripts/generate-userscript-language-data.mjs",

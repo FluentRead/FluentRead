@@ -202,10 +202,18 @@ const quickMap = computed(() => [
       <p class="ap-orig">
         {{ t('Good typography stays quiet until you need to compare a difficult phrase.', '克制的排版在平时保持安静，只在核对难句时清晰浮现。') }}
       </p>
-      <p class="ap-trans" :class="`ap-style-${activeStyle}`" tabindex="0">
-        {{ t('克制的排版在平时保持安静，只在核对难句时清晰浮现。', 'Good typography stays quiet until you need to compare a difficult phrase.') }}
-      </p>
-      <small class="ap-desc">{{ activeStyleMeta.desc }}</small>
+      <div class="ap-trans-slot">
+        <p class="ap-trans ap-style-card ap-sizer" aria-hidden="true">
+          {{ t('克制的排版在平时保持安静，只在核对难句时清晰浮现。', 'Good typography stays quiet until you need to compare a difficult phrase.') }}
+        </p>
+        <p class="ap-trans ap-live" :class="`ap-style-${activeStyle}`" tabindex="0">
+          {{ t('克制的排版在平时保持安静，只在核对难句时清晰浮现。', 'Good typography stays quiet until you need to compare a difficult phrase.') }}
+        </p>
+      </div>
+      <div class="ap-desc-slot">
+        <small v-for="preset in stylePresets" :key="preset.key" class="ap-desc ap-sizer" aria-hidden="true">{{ preset.desc }}</small>
+        <small class="ap-desc ap-live">{{ activeStyleMeta.desc }}</small>
+      </div>
     </div>
   </div>
 
@@ -344,9 +352,24 @@ const quickMap = computed(() => [
   font-size: 13.5px;
   color: var(--fr-docs-ink, #172033);
 }
+.ap-trans-slot,
+.ap-desc-slot {
+  display: grid;
+  align-items: center;
+}
+.ap-sizer,
+.ap-live {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.ap-sizer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
 .ap-trans {
   margin-top: 8px !important;
-  font-size: 13.5px;
+  font-size: 14px;
   transition: filter 0.2s ease;
 }
 .ap-style-quote {

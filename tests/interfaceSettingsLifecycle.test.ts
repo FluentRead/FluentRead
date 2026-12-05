@@ -443,6 +443,43 @@ it('drags actual module and feature cards using their geometry and rejects dragg
   await dispatchUi(source, 'dragend');expect(features.querySelector('.dragging')).toBeNull();
 });
 
+it('suppresses skin hover preview churn during scrolling and keeps card preview style objects memoized across hover updates', async () => {
+  vi.useFakeTimers()
+  try {
+    props.activePanel = 'skin'
+    await settle()
+    const initialMeta = state.cardPreviewMeta
+    const initialLiquidGlassVars = initialMeta['liquid-glass'].vars
+    const gallery = host.querySelector('.skin-gallery')!
+    const liquidGlass = host.querySelector('[data-skin="liquid-glass"]')!
+
+    // 滚动触发期间忽略鼠标经过卡片引起的悬停预览，避免滚动卡顿与重绘抖动。
+    await dispatchUi(gallery, 'wheel')
+    await dispatchUi(liquidGlass, 'pointerenter', {pointerType: 'mouse'})
+    vi.advanceTimersByTime(100)
+    await settle()
+    expect(state.hoveredSkinId).toBeNull()
+    expect(state.cardPreviewMeta['liquid-glass'].vars).toBe(initialLiquidGlassVars)
+
+    // 滚动冷却结束后正常悬停在短暂意图延迟后触发预览，且卡片样式对象引用保持不变。
+    vi.advanceTimersByTime(100)
+    await dispatchUi(liquidGlass, 'pointerenter', {pointerType: 'mouse'})
+    expect(state.hoveredSkinId).toBeNull()
+    vi.advanceTimersByTime(50)
+    await settle()
+    expect(state.hoveredSkinId).toBe('liquid-glass')
+    expect(state.cardPreviewMeta['liquid-glass'].vars).toBe(initialLiquidGlassVars)
+
+    // 离开卡片后在离开延迟后恢复默认预览。
+    await dispatchUi(liquidGlass, 'pointerleave')
+    vi.advanceTimersByTime(90)
+    await settle()
+    expect(state.hoveredSkinId).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('moves layout cards through visible arrow controls and returns to the module tab, then closes font confirmation through dialog chrome',async()=>{
   props.activePanel='layout';await settle();
   const card=()=>host.querySelector('[data-popup-layout-module="translation"]')!;

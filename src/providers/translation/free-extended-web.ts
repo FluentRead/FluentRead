@@ -441,6 +441,7 @@ export async function translateExtendedFreeWebText(
     source: string,
     target: string,
     signal?: AbortSignal,
+    options?: {splitLines?: boolean},
 ): Promise<string> {
     checkAbort(signal);
     if (typeof text !== 'string') throw failure('免费翻译仅支持文本输入', 400);
@@ -522,7 +523,8 @@ export async function translateExtendedFreeWebText(
         translateChunk = chunk => translateMiraiChunk(chunk, from, to, session, signal);
     }
 
-    const translatePlain = (plain: string) => translateFreeTextChunks(plain, MAX_CHUNK_CODEPOINTS, translateChunk, signal);
+    const chunkOptions = options?.splitLines === false ? {splitLines: false} : undefined;
+    const translatePlain = (plain: string) => translateFreeTextChunks(plain, MAX_CHUNK_CODEPOINTS, translateChunk, signal, true, chunkOptions);
     if (!slots) return translatePlain(text);
     const translated: string[] = [];
     for (const slot of slots.texts) translated.push(await translatePlain(slot));
@@ -535,6 +537,7 @@ export async function translateExtendedFreeWebText(
 export function translateExtendedFreeWebProvider(
     provider: ExtendedFreeWebProvider,
     request: TranslationProviderRequest<string>,
+    options?: {splitLines?: boolean},
 ): Promise<string> {
-    return translateExtendedFreeWebText(provider, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal);
+    return translateExtendedFreeWebText(provider, request.origin, request.sourceLanguage!, request.targetLanguage!, request.abortSignal, options);
 }

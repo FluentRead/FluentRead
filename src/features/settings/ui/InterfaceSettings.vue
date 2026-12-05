@@ -215,9 +215,8 @@
     <TranslationLoadingStyleSettings :config="props.config" />
   </SettingsPanel>
 
-  <SettingsPanel name="layout" :active="props.activePanel">
+  <SettingsPanel v-if="browserCapabilities.browser !== 'userscript'" name="layout" :active="props.activePanel">
     <SettingsGroup
-      v-if="browserCapabilities.browser !== 'userscript'"
       :title="t('settings.interface.popupLayout.label')"
       :description="t('settings.interface.popupLayout.description')"
     >
@@ -317,12 +316,6 @@
         </div>
       </div>
     </SettingsGroup>
-    <SettingsGroup
-      v-else
-      data-userscript-unavailable="popup-layout"
-      :title="t('settings.interface.popupLayout.label')"
-      :description="t('options.userscriptUnavailableDescription')"
-    />
   </SettingsPanel>
 
   <SettingsPanel name="font" :active="props.activePanel">
@@ -400,7 +393,7 @@
     </SettingsGroup>
   </SettingsPanel>
 
-  <el-dialog v-model="fontClearDialogOpen" :title="t('settings.interface.font.clearConfirmTitle')" width="min(460px, calc(100vw - 32px))" append-to-body destroy-on-close>
+  <el-dialog v-model="fontClearDialogOpen" :title="t('settings.interface.font.clearConfirmTitle')" width="min(460px, calc(100vw - 32px))" :append-to-body="!optionsUiRoot" destroy-on-close>
     <p>{{ t('settings.interface.font.clearConfirmMessage', {font: pendingFontLabel}) }}</p>
     <template #footer>
       <el-button @click="fontClearActions.cancel">{{ t('settings.interface.font.clearConfirmCancel') }}</el-button>
@@ -412,7 +405,7 @@
 <script lang="ts" setup>
 import './interface-font-previews.css'
 import SettingsPanel from './components/SettingsPanel.vue'
-import {computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch} from 'vue'
+import {computed, defineAsyncComponent, inject, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import type {Config} from '@/src/core/config/model'
 import {
@@ -462,6 +455,7 @@ const props = withDefaults(defineProps<{
   activePanel?: string
   active?: boolean
 }>(), {active: true})
+const optionsUiRoot = inject<HTMLElement | null | undefined>('fluentread:options-ui-root', undefined)
 const {t, translateLegacy} = useUiI18n()
 const viewActive = ref(true)
 const settingsActive = computed(() => viewActive.value && props.active)
@@ -864,9 +858,9 @@ async function performClearFont(operation: FontClearOperation | null = pendingCl
     await clearInterfaceFont(operation.font)
     if (!isCurrentClear(operation)) return
     if (props.config.interfaceFont === operation.font) props.config.interfaceFont = 'system'
-    ElMessage({message: t('settings.interface.font.clearSuccess', {font: operation.label}), type: 'success', duration: 1800})
+    ElMessage({message: t('settings.interface.font.clearSuccess', {font: operation.label}), type: 'success', duration: 1800, ...(optionsUiRoot ? {appendTo: optionsUiRoot} : {})})
   } catch {
-    if (isCurrentClear(operation)) ElMessage({message: t('settings.interface.font.clearFailed', {font: operation.label}), type: 'error', duration: 2200})
+    if (isCurrentClear(operation)) ElMessage({message: t('settings.interface.font.clearFailed', {font: operation.label}), type: 'error', duration: 2200, ...(optionsUiRoot ? {appendTo: optionsUiRoot} : {})})
   } finally {
     clearingFont.value = null
   }

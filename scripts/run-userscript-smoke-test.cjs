@@ -33,7 +33,7 @@ function parseArgs(argv, env = process.env) {
     index += 1;
   }
   args.timeout = Number(args.timeout);
-  if (!['full', 'selects', 'compact-save', 'options', 'options-route'].includes(args.suite)) throw new Error(`无法识别测试套件：${args.suite}`);
+  if (!['full', 'quick-panel', 'options', 'options-route'].includes(args.suite)) throw new Error(`无法识别测试套件：${args.suite}`);
   if (!['legacy', 'modern'].includes(args.gmMode)) throw new Error(`无法识别 GM 模式：${args.gmMode}`);
   if (!['chromium', 'webkit'].includes(args.engine)) throw new Error(`无法识别浏览器引擎：${args.engine}`);
   if (args.engine === 'webkit' && !args.background) throw new Error('WebKit 回归只允许无窗口的后台模式');
@@ -68,66 +68,13 @@ function loadFocusSafeBrowser(helperPath) {
   return helper;
 }
 
-async function preloadUserscriptRequires(page, artifact) {
-  const root = path.resolve(path.dirname(artifact), '../..');
+function assertZeroUserscriptRequires(artifact) {
   const source = fs.readFileSync(artifact, 'utf8');
-  const vendorRequire = /^\/\/ @require\s+https?:\/\/[^\s]+\/fluentread-vendor\.v1\.js$/m.test(source);
-  const dataRequire = /^\/\/ @require\s+https?:\/\/[^\s]+\/fluentread-data\.v1\.js$/m.test(source);
-  const requires = [...source.matchAll(/^\/\/ @require\s+https:\/\/cdn\.jsdelivr\.net\/(?:npm\/([^\s]+)|gh\/FluentRead\/FluentRead@[a-f0-9]{40}\/userscript\/(vueElementPlusBridge\.v1\.js))$/gm)]
-    .map((match) => match[1] || match[2]);
-  const vendors = [
-    ['vue@', 'vue/dist/vue.global.prod.js'],
-    ['element-plus@', 'element-plus/dist/index.full.min.js'],
-    ['@element-plus/icons-vue@', '@element-plus/icons-vue/dist/index.iife.min.js'],
-    ['tldts@', 'tldts/dist/index.umd.min.js'],
-    ['pako@', 'pako/dist/pako_inflate.min.js'],
-  ];
-  for (const required of requires) {
-    if (required === 'vueElementPlusBridge.v1.js') {
-      await page.addScriptTag({path: path.join(root, 'userscript', required)});
-      continue;
-    }
-    const entry = vendors.find(([prefix]) => required.startsWith(prefix));
-    if (!entry) throw new Error(`未知的 userscript @require：${required}`);
-    const localPath = path.join(root, 'node_modules', entry[1]);
-    if (!fs.existsSync(localPath)) throw new Error(`找不到 userscript @require 测试依赖：${localPath}`);
-    await page.addScriptTag({path: localPath});
+  const requires = [...source.matchAll(/^\/\/ @require\s+(\S+)$/gm)].map((match) => match[1]);
+  if (requires.length > 0) {
+    throw new Error(`统一独立油猴包不应包含外部 @require 依赖：${JSON.stringify(requires)}`);
   }
-  if (vendorRequire) {
-    await page.addScriptTag({path: path.join(root, '.output/userscript-vendor/fluentread-vendor.v1.js')});
-    requires.push('fluentread-vendor.v1.js');
-    if (!await page.evaluate(() => {
-      const vendor = globalThis.FluentReadUserscriptVendor;
-      return typeof vendor?.ai?.generateText === 'function'
-        && typeof vendor?.ai?.APICallError?.isInstance === 'function'
-        && typeof vendor?.openAICompatible?.createOpenAICompatible === 'function'
-        && typeof vendor?.sha256 === 'function'
-        && typeof vendor?.md5 === 'function'
-        && typeof vendor?.hmacSha256 === 'function'
-        && typeof vendor?.aes?.encrypt === 'function'
-        && typeof vendor?.Dexie === 'function'
-        && typeof vendor?.francMin?.francAll === 'function';
-    })) {
-      throw new Error('userscript vendor @require did not expose its pinned library exports');
-    }
-  }
-  if (dataRequire) {
-    await page.addScriptTag({path: path.join(root, '.output/userscript-greasyfork/fluentread-data.v1.js')});
-    requires.push('fluentread-data.v1.js');
-    if (!await page.evaluate(() => Boolean(globalThis.__FLUENTREAD_USERSCRIPT_DATA__?.english?.messages
-      && globalThis.__FLUENTREAD_USERSCRIPT_DATA__?.zhCNMessages
-      && globalThis.__FLUENTREAD_USERSCRIPT_DATA__?.siteCatalogs
-      && globalThis.__FLUENTREAD_USERSCRIPT_DATA__?.css))) {
-      throw new Error('userscript data @require did not expose UI, site and CSS data');
-    }
-  }
-  if (requires.length && await page.evaluate(() =>
-    typeof Vue === 'undefined' || typeof ElementPlus === 'undefined'
-    || typeof ElementPlusIconsVue === 'undefined' || typeof tldts === 'undefined'
-    || typeof pako === 'undefined')) {
-    throw new Error('userscript @require 依赖未在浏览器中建立全局入口');
-  }
-  return requires;
+  return [];
 }
 
 function assertDedicatedProfile(profileDir) {
@@ -369,19 +316,32 @@ async function main() {
       Object.defineProperty(window, '__fluentReadSmokeBridgeEvents', {value: {shadow: 0, route: 0}});
       document.addEventListener('fluentread-open-shadow-root', () => { window.__fluentReadSmokeBridgeEvents.shadow += 1; });
       document.addEventListener('fluentread-route-change', () => { window.__fluentReadSmokeBridgeEvents.route += 1; });
+      let nextMenuId = 1;
+      window.__fluentReadMenuCommands = [];
+      const registerMenuCommand = (label, callback) => {
+        const id = nextMenuId++;
+        window.__fluentReadMenuCommands.push({id, label: String(label), callback});
+        return id;
+      };
+      const unregisterMenuCommand = (id) => {
+        window.__fluentReadMenuCommands = window.__fluentReadMenuCommands.filter((item) => item.id !== id);
+      };
       if (modern) {
         window.GM = {
           getValue: (key, fallback) => window.__fluentReadGmGet(key, fallback),
           setValue: (key, value) => window.__fluentReadGmSet(key, value),
           deleteValue: (key) => window.__fluentReadGmDelete(key),
           listValues: () => window.__fluentReadGmList(),
+          registerMenuCommand: async (label, callback) => registerMenuCommand(label, callback),
+          unregisterMenuCommand: async (id) => unregisterMenuCommand(id),
         };
       } else {
         window.GM_getValue = (key, fallback) => window.__fluentReadGmGet(key, fallback);
         window.GM_setValue = (key, value) => window.__fluentReadGmSet(key, value);
         window.GM_deleteValue = (key) => window.__fluentReadGmDelete(key);
         window.GM_listValues = () => window.__fluentReadGmList();
-        window.GM_registerMenuCommand = () => 1;
+        window.GM_registerMenuCommand = registerMenuCommand;
+        window.GM_unregisterMenuCommand = unregisterMenuCommand;
       }
       window.GM_addStyle = (css) => {
         const style = document.createElement('style');
@@ -444,7 +404,7 @@ async function main() {
     });
     let preloadedRequires;
     try {
-      preloadedRequires = await preloadUserscriptRequires(page, artifact);
+      preloadedRequires = assertZeroUserscriptRequires(artifact);
       await page.addScriptTag({path: artifact});
       await page.waitForSelector('#fluent-read-page-styles', {state: 'attached', timeout: args.timeout});
       await page.addStyleTag({content: `
@@ -536,7 +496,7 @@ async function main() {
           return root;
         };
       });
-      await preloadUserscriptRequires(settingsPage, artifact);
+      assertZeroUserscriptRequires(artifact);
       await settingsPage.addScriptTag({path: artifact});
       await settingsPage.waitForFunction(() => window.__fluentReadUserscriptSettingsShadow?.querySelector('.settings-app'), undefined, {timeout: args.timeout});
       const result = await settingsPage.evaluate(() => {
@@ -643,12 +603,18 @@ async function main() {
       }, undefined, {timeout: args.timeout});
       await page.waitForFunction(() => window.__fluentReadGmGet('local:config', null)
         .then((raw) => JSON.parse(raw || '{}').theme === 'dark'), undefined, {timeout: args.timeout});
-      const unavailableSections = [
-        // 圈选与模型用量已合并进对应父页面，不再是独立导航按钮。
-        'settings-image-translation', 'settings-video', 'settings-writing', 'settings-translation-stats',
+      const removedSections = [
+        'settings-image-translation', 'settings-video', 'settings-translation-stats',
       ];
+      const staleSidebarButtons = await page.evaluate((sections) => {
+        const root = window.__fluentReadUserscriptSettingsShadow;
+        return sections.filter((section) => Boolean(root?.querySelector(`button[data-section="${section}"]`)));
+      }, removedSections);
+      if (staleSidebarButtons.length > 0) {
+        throw new Error(`油猴完整设置侧边栏仍残留不可用分区：${JSON.stringify(staleSidebarButtons)}`);
+      }
       const visitedSections = [];
-      for (const id of [...unavailableSections, 'settings-vocabulary', 'settings-data', 'settings-about']) {
+      for (const id of ['settings-vocabulary', 'settings-data', 'settings-about']) {
         await page.evaluate((section) => {
           window.__fluentReadUserscriptSettingsShadow.querySelector(`button[data-section="${section}"]`).click();
         }, id);
@@ -660,38 +626,30 @@ async function main() {
         if (await page.evaluate(() => location.hash) !== '#host-route') {
           throw new Error(`页内 ${id} 导航改写了宿主网页路由`);
         }
-        if (unavailableSections.includes(id)) {
-          const unavailable = await page.evaluate((section) => {
-            const root = window.__fluentReadUserscriptSettingsShadow;
-            const notice = root.querySelector(`#${section}.userscript-unavailable`);
-            return Boolean(notice?.textContent?.includes('油猴脚本暂不支持此功能'))
-              && !notice.querySelector('input, button, [role="switch"]');
-          }, id);
-          if (!unavailable) throw new Error(`${id} 仍显示无法生效的油猴设置控件`);
-        }
         visitedSections.push(id);
       }
-      for (const [id, noticeId, unsupportedControl] of [
-        ['settings-translation', 'context-menu', '.context-menu-preview'],
-        ['settings-interface', 'popup-layout', '[data-popup-layout-workbench]'],
+      for (const [id, noticeId, unsupportedControl, requiredControl] of [
+        ['settings-interactions', 'context-menu', '.context-menu-preview', '#floating-ball-settings'],
+        ['settings-writing', 'writing', '#writing-assistant-settings', '#input-translation-settings'],
+        ['settings-interface', 'popup-layout', '[data-popup-layout-workbench]', null],
       ]) {
         await page.evaluate((section) => {
           window.__fluentReadUserscriptSettingsShadow.querySelector(`button[data-section="${section}"]`).click();
         }, id);
-        await page.waitForFunction(({section, notice}) => {
+        await page.waitForFunction((section) => {
           const root = window.__fluentReadUserscriptSettingsShadow;
           return root?.querySelector(`button[data-section="${section}"]`)?.getAttribute('aria-current') === 'page'
-            && Boolean(root.querySelector(`[data-userscript-unavailable="${notice}"]`));
-        }, {section: id, notice: noticeId}, {timeout: args.timeout});
-        const embeddedAvailability = await page.evaluate(({notice, selector}) => {
+            && Boolean(root.querySelector(`#${section}`));
+        }, id, {timeout: args.timeout});
+        const embeddedAvailability = await page.evaluate(({notice, selector, required}) => {
           const root = window.__fluentReadUserscriptSettingsShadow;
-          const content = root.querySelector(`[data-userscript-unavailable="${notice}"]`);
           return {
-            unavailableMessage: content?.textContent?.includes('此功能需要浏览器扩展的运行环境'),
+            staleUnavailableNotice: Boolean(root.querySelector(`[data-userscript-unavailable="${notice}"]`)),
             unsupportedControl: Boolean(root.querySelector(selector)),
+            requiredControlPresent: required ? Boolean(root.querySelector(required)) : true,
           };
-        }, {notice: noticeId, selector: unsupportedControl});
-        if (!embeddedAvailability.unavailableMessage || embeddedAvailability.unsupportedControl) {
+        }, {notice: noticeId, selector: unsupportedControl, required: requiredControl});
+        if (embeddedAvailability.staleUnavailableNotice || embeddedAvailability.unsupportedControl || !embeddedAvailability.requiredControlPresent) {
           throw new Error(`${id} 的扩展专属控件处理异常：${JSON.stringify(embeddedAvailability)}`);
         }
         visitedSections.push(id);
@@ -775,245 +733,51 @@ async function main() {
       return;
     }
 
-    // Keep UI draft/persistence checks isolated from the translation smoke fixture.
-    if (args.suite === 'selects' || args.suite === 'compact-save') {
-      // Observe only the fixture's settings root; production still uses a closed ShadowRoot.
-      async function openSettings() {
-        await page.evaluate(() => {
-          const original = Element.prototype.attachShadow;
-          window.__fluentReadUserscriptSettingsShadow = null;
-          window.__fluentReadRestoreSettingsObserver = () => { Element.prototype.attachShadow = original; };
-          Element.prototype.attachShadow = function captureSettingsRoot(init) {
-            const root = original.call(this, init);
-            if (this.getAttribute('data-fluent-read-userscript-host') === 'fluent-read-userscript-settings-ui') {
-              window.__fluentReadUserscriptSettingsShadow = root;
-            }
-            return root;
-          };
-          window.dispatchEvent(new CustomEvent('fluentread-userscript-open-settings'));
-        });
-        try {
-          await page.waitForFunction(() => window.__fluentReadUserscriptSettingsShadow?.querySelector('input[aria-label="服务"]'), undefined, {timeout: args.timeout});
-        } finally {
-          await page.evaluate(() => window.__fluentReadRestoreSettingsObserver());
-        }
-      }
-      async function closeSettings() {
-        await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluentread-userscript-close-settings')));
-        await page.locator('#fluent-read-userscript-settings-container').waitFor({state: 'detached', timeout: args.timeout});
-      }
-      async function openSelect(label) {
-        await page.evaluate((label) => {
-          const input = window.__fluentReadUserscriptSettingsShadow.querySelector(`input[aria-label="${label}"]`);
-          input.scrollIntoView({block: 'center'});
-          input.closest('.el-select__wrapper').click();
-          input.focus();
-        }, label);
-        await page.waitForFunction(() => [...window.__fluentReadUserscriptSettingsShadow.querySelectorAll('.el-popper.fluentread-select-popper')].some(menu => menu.getBoundingClientRect().height > 0));
-        await page.waitForTimeout(220);
-      }
-      async function chooseOption(label, text) {
-        await openSelect(label);
-        await page.evaluate((text) => {
-          const root = window.__fluentReadUserscriptSettingsShadow;
-          const option = [...root.querySelectorAll('.el-popper .el-select-dropdown__item')].find(item => item.getBoundingClientRect().height && item.textContent.trim() === text);
-          if (!option) throw new Error(`找不到选项：${text}`);
-          option.click();
-        }, text);
-      }
-      async function saveSettings() {
-        await page.evaluate(() => window.__fluentReadUserscriptSettingsShadow.querySelector('footer .primary').click());
-        await page.waitForFunction(() => {
-          const status = window.__fluentReadUserscriptSettingsShadow.querySelector('.status');
-          return status?.textContent.includes('本次提交已保存') && !status.classList.contains('error');
-        });
-      }
-      await openSettings();
-      const settingsHost = page.locator('#fluent-read-userscript-settings-container');
-      const settingsSecurity = await settingsHost.evaluate((host) => ({closedShadow: host.shadowRoot === null, lightDomText: host.textContent || ''}));
-      if (!settingsSecurity.closedShadow || settingsSecurity.lightDomText.trim()) throw new Error('设置面板未使用 closed Shadow DOM');
-      if (args.suite === 'compact-save') {
-        const uiTimeout = Math.min(args.timeout, 15_000);
-        page.setDefaultTimeout(uiTimeout);
-        const stored = () => decodeStoredValue(sharedGmStore.get('local:config'));
-        const readFields = () => page.evaluate(() => Object.fromEntries(['服务', '译文显示', '双语样式'].map(label => {
-          const select = window.__fluentReadUserscriptSettingsShadow.querySelector(`input[aria-label="${label}"]`)?.closest('.fluentread-select');
-          return [label, select?.querySelector('.el-select__placeholder')?.textContent.trim() || ''];
-        })));
-        const storedState = () => ({service: stored().service, display: stored().display, style: stored().style,
-          hasDisplay: Object.hasOwn(stored(), 'display'), hasStyle: Object.hasOwn(stored(), 'style')});
-        const waitForHydratedPanel = () => page.waitForFunction(() => {
-          const root = window.__fluentReadUserscriptSettingsShadow;
-          return root?.querySelector('footer .primary')?.disabled === false && ['服务', '译文显示', '双语样式'].every(label =>
-            root.querySelector(`input[aria-label="${label}"]`)?.closest('.fluentread-select')?.querySelector('.el-select__placeholder')?.textContent.trim());
-        }, undefined, {timeout: uiTimeout});
-        await waitForHydratedPanel();
-        const initial = {ui: await readFields(), ...storedState()};
-        const fail = async (message, details = {}) => {
-          const diagnostic = {suite: 'compact-save', message, initial, ui: await readFields(), stored: storedState(), ...details};
-          const json = JSON.stringify(diagnostic, (_key, value) => value === undefined ? '<absent>' : value, 2);
-          fs.writeFileSync(path.join(artifactsDir, 'compact-save-failure.json'), `${json}\n`);
-          throw new Error(`${message}: ${json}`);
-        };
-        const waitForSelectedLabel = async (label, text) => {
-          try {
-            await page.waitForFunction(({label, text}) => {
-              const root = window.__fluentReadUserscriptSettingsShadow;
-              const input = root.querySelector(`input[aria-label="${label}"]`);
-              const select = input?.closest('.fluentread-select');
-              // 本专项等待实际选择值，菜单挂载及关闭行为仍由独立 selects 专项检查。
-              return select?.querySelector('.el-select__placeholder')?.textContent.trim() === text;
-            }, {label, text}, {timeout: uiTimeout});
-          } catch (error) {await fail('选项点击后公开标签尚未结算', {label, expected: text, cause: error.message});}
-        };
-        const chooseCompactOption = async (label, text) => {
-          await openSelect(label);
-          if (label === '服务') {
-            await page.keyboard.type(text);
-            await page.waitForFunction(text => {
-              const items = [...window.__fluentReadUserscriptSettingsShadow.querySelectorAll('.el-select-dropdown__item')]
-                .filter(item => item.getBoundingClientRect().height > 0);
-              return items.length === 1 && items[0].textContent.trim() === text;
-            }, text, {timeout: uiTimeout});
-            await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
-          } else {
-            const point = await page.evaluate(text => {
-              const root = window.__fluentReadUserscriptSettingsShadow;
-              const option = [...root.querySelectorAll('.el-popper .el-select-dropdown__item')]
-                .find(item => item.getBoundingClientRect().height > 0 && item.textContent.trim() === text);
-              if (!option) throw new Error(`找不到可见选项：${text}`);
-              option.scrollIntoView({block: 'nearest', inline: 'nearest'});
-              const bounds = option.getBoundingClientRect();
-              const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2;
-              if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) throw new Error(`选项点击位置不在视口内：${text}`);
-              return {x, y};
-            }, text);
-            await page.mouse.click(point.x, point.y);
+    if (args.suite === 'quick-panel') {
+      await page.evaluate(() => {
+        const original = Element.prototype.attachShadow;
+        window.__fluentReadQuickPanelShadow = null;
+        Element.prototype.attachShadow = function captureQuickPanelRoot(init) {
+          const root = original.call(this, init);
+          if (this.getAttribute('data-fluent-read-userscript-host') === 'fluent-read-userscript-quick-panel-ui') {
+            window.__fluentReadQuickPanelShadow = root;
           }
-          await waitForSelectedLabel(label, text);
+          return root;
         };
-        const cases = [];
-        await chooseCompactOption('服务', 'DeepSeek');
-        const serviceDraft = await readFields();
-        if (stored().service !== initial.service) await fail('服务草稿尚未点击保存就被提交');
-        await closeSettings(); await openSettings(); await waitForHydratedPanel(); await waitForSelectedLabel('服务', initial.ui['服务']);
-        const discarded = await readFields();
-        if (stored().service !== initial.service) await fail('关闭后重开改变了持久化服务');
-        if (discarded['服务'] !== initial.ui['服务']) await fail('关闭后重开没有丢弃未保存的服务草稿');
-        cases.push({name: 'discard-unsaved-service', passed: true, draft: serviceDraft['服务'], reopened: discarded['服务'], storedService: stored().service});
-
-        await chooseCompactOption('译文显示', '仅译文模式');
-        const displayDraft = await readFields();
-        if (stored().display !== initial.display) await fail('译文显示尚未点击保存就被提交');
-        await saveSettings();
-        if (stored().display !== 0 || stored().service !== initial.service) throw new Error('手动保存译文显示失败，或回灌了已取消的服务草稿');
-        cases.push({name: 'save-display', passed: true, before: initial.display, draft: displayDraft['译文显示'], storedDisplay: stored().display});
-
-        const beforeStyle = stored().style;
-        if (initial.style === 2 || beforeStyle === 2) await fail('测试初始样式已经是优雅斜体，无法证明手动保存发生变更', {beforeStyle});
-        await chooseCompactOption('双语样式', '优雅斜体');
-        const styleDraft = await readFields();
-        if (stored().style !== beforeStyle) await fail('双语样式尚未点击保存就被提交', {beforeStyle});
-        await saveSettings();
-        if (stored().style !== 2 || stored().display !== 0 || stored().service !== initial.service) throw new Error('手动保存双语样式失败，或覆盖了前一次提交');
-        cases.push({name: 'save-style', passed: true, before: beforeStyle, draft: styleDraft['双语样式'], storedStyle: stored().style});
-
-        await closeSettings(); await openSettings(); await waitForHydratedPanel();
-        await waitForSelectedLabel('译文显示', '仅译文模式'); await waitForSelectedLabel('双语样式', '优雅斜体');
-        const reopened = await readFields();
-        if (!reopened['译文显示'].includes('仅译文模式') || !reopened['双语样式'].includes('优雅斜体')
-          || reopened['服务'] !== initial.ui['服务'] || stored().display !== 0 || stored().style !== 2) throw new Error(`保存后重开丢失设置：${JSON.stringify(reopened)}`);
-        cases.push({name: 'reopen-saved-settings', passed: true, reopened, stored: {service: stored().service, display: stored().display, style: stored().style}});
-        await page.screenshot({path: path.join(artifactsDir, 'userscript-compact-save-reopened.png'), fullPage: false});
-        await closeSettings();
-        const evidence = {suite: 'compact-save', cases, settingsSecurity, initial, consoleErrors, launchMode, focusPolicy, windowPlacement,
-          scope: 'manual save and draft disposal only; this result does not certify the separate selects suite',
-          excludedChecks: ['selects menuOutsideScrollArea, dark-menu and narrow-menu layout assertions remain unchanged in --suite selects'],
-          transport: 'local fixture with deterministic GM shim; no live provider or userscript manager certification'};
-        fs.writeFileSync(path.join(artifactsDir, 'compact-save-evidence.json'), `${JSON.stringify(evidence, null, 2)}\n`);
-        if (consoleErrors.length) throw new Error(`浏览器控制台出现错误：${JSON.stringify(consoleErrors)}`);
-        console.log(JSON.stringify(evidence, null, 2));
-        return;
-      }
-      await openSelect('服务');
-      const settingsSelectState = await page.evaluate(() => {
-        const root = window.__fluentReadUserscriptSettingsShadow;
-        const menu = [...root.querySelectorAll('.el-popper.fluentread-select-popper')].find(menu => menu.getBoundingClientRect().height);
-        const bounds = menu.getBoundingClientRect();
-        const service = root.querySelector('input[aria-label="服务"]').closest('.fluentread-select');
+      });
+      const menuOpenQuickPanel = await page.evaluate(() => {
+        const entry = window.__fluentReadMenuCommands?.find((item) => item.label.includes('快捷面板'));
+        if (!entry) return false;
+        entry.callback();
+        return true;
+      });
+      if (!menuOpenQuickPanel) throw new Error('GM 菜单中未找到打开快捷面板入口');
+      await page.waitForFunction(() => Boolean(window.__fluentReadQuickPanelShadow?.querySelector('[data-testid="userscript-quick-panel"]')), undefined, {timeout: args.timeout});
+      const qpState = await page.evaluate(() => {
+        const host = document.querySelector('#fluent-read-userscript-quick-panel-container');
+        const root = window.__fluentReadQuickPanelShadow;
         return {
-          visibleSelectCount: root.querySelectorAll('.fluentread-select').length,
-          nativeSelectCount: root.querySelectorAll('select').length,
-          unexpectedNativeSelects: [...root.querySelectorAll('select')]
-            .filter((select) => select.getAttribute('aria-label') !== '免费翻译选择模式')
-            .map((select) => select.outerHTML.slice(0, 300)),
-          menuInsideShadow: menu.getRootNode() === root,
-          menuInsideBackdrop: root.querySelector('.fr-userscript-settings-backdrop').contains(menu),
-          menuOutsideScrollArea: !menu.closest('.settings-grid, .fr-userscript-settings'),
-          menuInsideViewport: bounds.top >= 0 && bounds.bottom <= innerHeight && bounds.left >= 0 && bounds.right <= innerWidth,
-          inputCount: service.querySelectorAll('input').length,
-          triggerLabelWhileOpen: service.querySelector('.el-select__placeholder')?.textContent.trim(),
+          closedShadow: host?.shadowRoot === null,
+          hasTranslateCta: Boolean(root.querySelector('[data-testid="qp-translate-page"]')),
+          hasServiceTrigger: Boolean(root.querySelector('[data-testid="qp-service-trigger"]')),
+          hasFullSettingsBtn: Boolean(root.querySelector('[data-testid="qp-open-full-settings"]')),
+          noManualSave: !root.textContent.includes('保存设置'),
         };
       });
-      await page.screenshot({path: path.join(artifactsDir, 'userscript-service-menu.png')});
-      if (settingsSelectState.visibleSelectCount < 12 || settingsSelectState.unexpectedNativeSelects.length !== 0
-        || !settingsSelectState.menuInsideShadow || !settingsSelectState.menuInsideBackdrop
-        || !settingsSelectState.menuOutsideScrollArea || !settingsSelectState.menuInsideViewport
-        || settingsSelectState.inputCount !== 1 || settingsSelectState.triggerLabelWhileOpen !== '搜索翻译服务') {
-        throw new Error(`userscript 菜单隔离断言失败：${JSON.stringify(settingsSelectState)}`);
+      if (!qpState.closedShadow || !qpState.hasTranslateCta || !qpState.hasServiceTrigger || !qpState.hasFullSettingsBtn || !qpState.noManualSave) {
+        throw new Error(`快捷面板契约校验失败：${JSON.stringify(qpState)}`);
       }
-      await page.keyboard.type('DeepSeek');
-      await page.waitForFunction(() => {
-        const items = [...window.__fluentReadUserscriptSettingsShadow.querySelectorAll('.el-select-dropdown__item')].filter(item => item.getBoundingClientRect().height);
-        return items.length === 1 && items[0].textContent.includes('DeepSeek');
-      });
-      await page.screenshot({path: path.join(artifactsDir, 'userscript-service-search.png')});
-      await page.keyboard.press('ArrowDown');
-      await page.keyboard.press('Enter');
-      await page.waitForFunction(() => window.__fluentReadUserscriptSettingsShadow.querySelector('input[aria-label="服务"]').closest('.fluentread-select').textContent.includes('DeepSeek'));
-      await closeSettings();
-      if (decodeStoredValue(sharedGmStore.get('local:config')).service !== 'freeTranslation') throw new Error('关闭设置意外保存草稿');
-      await openSettings();
-      await chooseOption('译文显示', '仅译文模式');
-      await chooseOption('双语样式', '加粗显示');
-      await saveSettings();
-      const savedConfig = decodeStoredValue(sharedGmStore.get('local:config'));
-      const settingsDraftState = {canceledServicePreserved: true, savedDisplay: savedConfig.display, savedStyle: savedConfig.style};
-      if (savedConfig.display !== 0 || savedConfig.style !== 1) throw new Error(`数值选项保存错误：${JSON.stringify(settingsDraftState)}`);
-      await closeSettings();
-      await openSettings();
-      const reopenedDisplay = await page.evaluate(() => window.__fluentReadUserscriptSettingsShadow.querySelector('input[aria-label="译文显示"]').closest('.fluentread-select').textContent);
-      if (!reopenedDisplay.includes('仅译文模式')) throw new Error(`保存重开丢失选项：${reopenedDisplay}`);
-      settingsDraftState.reopenedDisplay = reopenedDisplay.trim();
-      // Restore the bilingual fixture mode before the original translation smoke checks.
-      await chooseOption('译文显示', '双语对照模式');
-      await saveSettings();
-      await chooseOption('主题', '暗色主题');
-      await openSelect('服务');
-      const darkMenuColor = await page.evaluate(() => {
-        const root = window.__fluentReadUserscriptSettingsShadow;
-        return getComputedStyle([...root.querySelectorAll('.el-popper.fluentread-select-popper')].find(menu => menu.getBoundingClientRect().height)).backgroundColor;
-      });
-      await page.screenshot({path: path.join(artifactsDir, 'userscript-service-dark.png')});
-      if (darkMenuColor === 'rgb(255, 255, 255)') throw new Error('深色设置菜单仍显示白色');
-      await closeSettings();
+      await page.screenshot({path: path.join(artifactsDir, 'userscript-quick-panel.png'), fullPage: false});
       await page.setViewportSize({width: 390, height: 844});
-      await openSettings();
-      await chooseOption('主题', '暗色主题');
-      await openSelect('服务');
-      await page.screenshot({path: path.join(artifactsDir, 'userscript-service-narrow.png')});
-      const narrowBounds = await page.evaluate(() => {
-        const menu = [...window.__fluentReadUserscriptSettingsShadow.querySelectorAll('.el-popper.fluentread-select-popper')].find(menu => menu.getBoundingClientRect().height);
-        const r = menu.getBoundingClientRect();
-        return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: innerWidth, height: innerHeight};
-      });
-      if (narrowBounds.left < 0 || narrowBounds.right > narrowBounds.width || narrowBounds.top < 0 || narrowBounds.bottom > narrowBounds.height) throw new Error(`窄屏菜单越界：${JSON.stringify(narrowBounds)}`);
-      await closeSettings();
+      await page.waitForFunction(() => Boolean(window.__fluentReadQuickPanelShadow?.querySelector('.fr-qp.is-sheet')), undefined, {timeout: args.timeout});
+      await page.screenshot({path: path.join(artifactsDir, 'userscript-quick-panel-mobile.png'), fullPage: false});
+      await page.keyboard.press('Escape');
+      await page.locator('#fluent-read-userscript-quick-panel-container').waitFor({state: 'detached', timeout: args.timeout});
       await page.setViewportSize({width: 1280, height: 900});
-      const selectEvidence = {settingsSecurity, settingsSelectState, settingsDraftState, search: 'DeepSeek', keyboardSelection: true, darkMenuColor, narrowBounds, consoleErrors, launchMode, focusPolicy, windowPlacement, transport: 'local fixture with deterministic GM shim; no live provider or userscript manager certification'};
-      fs.writeFileSync(path.join(artifactsDir, 'select-evidence.json'), `${JSON.stringify(selectEvidence, null, 2)}\n`);
+      const evidence = {suite: 'quick-panel', qpState, consoleErrors, launchMode, focusPolicy, windowPlacement};
+      fs.writeFileSync(path.join(artifactsDir, 'quick-panel-evidence.json'), `${JSON.stringify(evidence, null, 2)}\n`);
       if (consoleErrors.length) throw new Error(`浏览器控制台出现错误：${JSON.stringify(consoleErrors)}`);
-      console.log(JSON.stringify(selectEvidence, null, 2));
+      console.log(JSON.stringify(evidence, null, 2));
       return;
     }
 
@@ -1177,7 +941,7 @@ async function main() {
           localStorage.setItem('__fluentReadHostLocalSentinel', 'host-local-sentinel');
           sessionStorage.setItem('__fluentReadHostSessionSentinel', 'host-session-sentinel');
         });
-        await preloadUserscriptRequires(countingPage, artifact);
+        assertZeroUserscriptRequires(artifact);
         await countingPage.addScriptTag({path: artifact});
         await countingPage.waitForSelector('#fluent-read-page-styles', {state: 'attached', timeout: args.timeout});
         await countingPage.waitForSelector('#fluent-read-floating-ball-container', {state: 'attached', timeout: args.timeout});

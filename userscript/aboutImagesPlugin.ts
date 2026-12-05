@@ -11,7 +11,7 @@ import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buil
 import {encodeUserscriptDataCompact} from './buildDataEncoding';
 import {normalizePath, type Plugin} from 'vite';
 
-/** 普通、Greasy Fork 与扩展出口沿用原模块；只处理没有 query 或虚拟前缀的精确物理路径。 */
+/** 扩展出口沿用原模块；只处理没有 query 或虚拟前缀的精确物理路径。 */
 export function createUserscriptAboutImagesCompressionPlugin(root: string, enabled = false, standalone = false): Plugin {
     const sourcePath = enabled
         ? normalizePath(realpathSync(resolve(root, 'src/app/options/aboutImages.ts')))

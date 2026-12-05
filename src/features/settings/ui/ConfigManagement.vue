@@ -7,7 +7,7 @@
 <template>
   <section class="config-management">
     <SettingsPanel name="backup" :active="props.activePanel">
-<CloudConfigBackup v-if="props.active && (!props.activePanel || props.activePanel === 'backup')" />
+<CloudConfigBackup v-if="browserCapabilities.browser !== 'userscript' && props.active && (!props.activePanel || props.activePanel === 'backup')" />
 <LocalDataManagement :config="config" :active="props.active && (!props.activePanel || props.activePanel === 'backup')" />
 </SettingsPanel>
 
@@ -147,7 +147,7 @@
       class="config-restore-confirm-dialog"
       title="确认恢复设置"
       width="min(420px, calc(100vw - 32px))"
-      append-to-body
+      :append-to-body="!optionsUiRoot"
       destroy-on-close
       @open-auto-focus="rememberConfirmationOrigin(operation)"
       @focusin="rememberConfirmationFocus(operation, $event)"
@@ -165,7 +165,8 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onActivated, onDeactivated, onUnmounted, ref, shallowRef, watch} from 'vue';
+import {computed, inject, nextTick, onActivated, onDeactivated, onUnmounted, ref, shallowRef, watch} from 'vue';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import CloudConfigBackup from './CloudConfigBackup.vue';
 import {ElMessage} from 'element-plus';
 import browser from 'webextension-polyfill';
@@ -199,6 +200,7 @@ const props = defineProps<{
   config: Config
   activePanel?: string
 }>();
+const optionsUiRoot = inject<HTMLElement | null | undefined>('fluentread:options-ui-root', undefined);
 const {language, translateLegacy, t} = useUiI18n();
 const sendRuntimeMessage = browser.runtime.sendMessage.bind(browser.runtime);
 
@@ -485,9 +487,10 @@ async function confirmRestore(operation: RestoreOperation) {
       configHistory.value = result.history;
     }
     previewVisible.value = false;
-    ElMessage.success('设置已恢复');
+    ElMessage.success(optionsUiRoot ? {message: '设置已恢复', appendTo: optionsUiRoot} : '设置已恢复');
   } catch (error) {
-    if (isCurrentRestore(operation)) ElMessage.error(`恢复失败：${error instanceof Error ? error.message : '请稍后重试'}`);
+    const errorText = `恢复失败：${error instanceof Error ? error.message : '请稍后重试'}`;
+    if (isCurrentRestore(operation)) ElMessage.error(optionsUiRoot ? {message: errorText, appendTo: optionsUiRoot} : errorText);
   } finally {
     cancelRestore(operation);
   }

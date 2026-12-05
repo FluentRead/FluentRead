@@ -15,14 +15,20 @@ export {
     resetFullPageTranslationRouteState,
     createPageTranslationDisplayModeSync,
     restoreOriginalContent,
+    subscribeFullPageTranslationProgress,
 } from '@/src/features/full-page-translation/public';
 export {
     mountTranslationProgressPanel,
     unmountTranslationProgressPanel,
 } from '@/src/features/full-page-translation/ui/public';
 export {
+    getFloatingBallAnchorElement,
     isFloatingBallAllowedOnPage,
+    isFloatingBallHiddenForPage,
     mountFloatingBall,
+    restoreFloatingBallForPage,
+    setFloatingBallPopupOpen,
+    subscribeFloatingBallHiddenForPage,
     toggleFloatingBallTranslation,
     unmountFloatingBall,
 } from '@/src/features/floating-ball/public';

@@ -152,7 +152,7 @@
 <script setup lang="ts">
 import {downloadTextFile as downloadFile} from '@/src/shared/dom/downloadTextFile';
 import UiIcon from '@/src/ui/components/UiIcon.vue'
-import {computed, nextTick, ref, shallowRef, useTemplateRef} from 'vue';
+import {computed, inject, nextTick, ref, shallowRef, useTemplateRef} from 'vue';
 import {confirmExport} from '@/src/ui/confirmExport';
 import {Download, Upload} from '@element-plus/icons-vue';
 import {ElMessage, ElMessageBox} from 'element-plus';
@@ -186,6 +186,10 @@ import {useUiI18n} from '@/src/ui/i18n';
 
 const {t, translateLegacy} = useUiI18n();
 const props = withDefaults(defineProps<{config: Config; active?: boolean}>(), {active: true});
+const optionsUiRoot = inject<HTMLElement | null>('fluentread:options-ui-root', null);
+const showMessage = (type: 'success' | 'error', message: string): void => {
+  ElMessage[type](optionsUiRoot ? {message, appendTo: optionsUiRoot} : message);
+};
 const localDataContext = useSettingsActionContext(() => props.active, () => []);
 const importInput = useTemplateRef<HTMLInputElement>('data-import-input');
 const busy = ref(false);
@@ -310,9 +314,9 @@ async function exportCompleteBackup(event?: MouseEvent): Promise<void> {
       modelUsage,
     });
     downloadFile(`fluentread-backup-${dateStamp()}.json`, JSON.stringify(backup, null, 2), 'application/json;charset=utf-8');
-    if (isCurrent()) ElMessage.success(`备份已导出：${vocabulary.entries.length} 个词条，${modelUsage.events.length} 条用量记录`);
+    if (isCurrent()) showMessage('success', `备份已导出：${vocabulary.entries.length} 个词条，${modelUsage.events.length} 条用量记录`);
   } catch (error) {
-    if (isCurrent()) ElMessage.error(`导出失败：${errorMessage(error)}`);
+    if (isCurrent()) showMessage('error', `导出失败：${errorMessage(error)}`);
   } finally {
     busy.value = false;
     await focusTriggerAfterBusy(trigger, isCurrent);
@@ -322,7 +326,8 @@ async function exportCompleteBackup(event?: MouseEvent): Promise<void> {
 async function chooseBackupContext(): Promise<boolean | null> {
   return confirmExport({title: translateLegacy('导出备份'), description: t('settings.backup.fileDescription'),
     option: t('settings.backup.includeContext'), cancel: t('common.cancel'),
-    optionDescription: translateLegacy('网页片段、页面标题和来源网址可能包含浏览隐私，默认不纳入单词收藏的备份')});
+    optionDescription: translateLegacy('网页片段、页面标题和来源网址可能包含浏览隐私，默认不纳入单词收藏的备份'),
+    ...(optionsUiRoot ? {appendTo: optionsUiRoot} : {})});
 }
 
 function openRestoreSource(event: MouseEvent): void {
@@ -393,7 +398,7 @@ async function readImportFile(event: Event): Promise<void> {
         await ElMessageBox.confirm(
           `文件约 ${Math.ceil(file.size / (1024 * 1024))} MB，读取和校验可能需要较长时间。是否继续？`,
           '导入较大的备份',
-          {confirmButtonText: '继续', cancelButtonText: '取消', type: 'warning'},
+          {confirmButtonText: '继续', cancelButtonText: '取消', type: 'warning', ...(optionsUiRoot ? {appendTo: optionsUiRoot} : {})},
         );
       } catch {
         return;
@@ -405,7 +410,7 @@ async function readImportFile(event: Event): Promise<void> {
     const parsed = parseLocalDataImport(JSON.parse(text));
     showImportPreview(parsed, file.name, file.size);
   } catch (error) {
-    if (isCurrent()) ElMessage.error(`无法读取备份：${errorMessage(error)}`);
+    if (isCurrent()) showMessage('error', `无法读取备份：${errorMessage(error)}`);
   } finally {
     busy.value = false;
     await focusTriggerAfterBusy(trigger, () => isCurrent() && restoreSourceVisible.value && !importPreviewVisible.value);
@@ -422,7 +427,7 @@ async function previewPastedImport(event?: MouseEvent): Promise<void> {
     const parsed = parseLocalDataImport(JSON.parse(text));
     showImportPreview(parsed, '粘贴的旧版 JSON', new Blob([text]).size);
   } catch (error) {
-    if (isCurrent()) ElMessage.error(`无法读取 JSON：${errorMessage(error)}`);
+    if (isCurrent()) showMessage('error', `无法读取 JSON：${errorMessage(error)}`);
   } finally {
     busy.value = false;
     await focusTriggerAfterBusy(trigger, () => isCurrent() && restoreSourceVisible.value && !importPreviewVisible.value);
@@ -489,9 +494,9 @@ async function applyPendingImport(): Promise<void> {
 
   if (!isCurrent()) return;
   if (failures.length) {
-    ElMessage.error(`导入完成但有失败项：${failures.join('；')}。已成功：${successes.join('；') || '无'}`);
+    showMessage('error', `导入完成但有失败项：${failures.join('；')}。已成功：${successes.join('；') || '无'}`);
   } else {
-    ElMessage.success(`导入完成：${successes.join('；')}`);
+    showMessage('success', `导入完成：${successes.join('；')}`);
   }
 }
 

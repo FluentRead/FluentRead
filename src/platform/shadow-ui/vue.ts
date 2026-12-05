@@ -33,6 +33,10 @@ export interface VueShadowUiOptions {
   configureApp?: (app: VueApp, container: HTMLElement) => void;
   /** 让 Shadow UI 承载一个独立的全视口页面，而不是零尺寸浮层。 */
   viewport?: boolean;
+  /** userscript 分层样式作用域：默认仅注入轻量 page 核心样式，完整 Options 传入 'options' 按需解压。 */
+  cssScope?: 'page' | 'options';
+  /** 是否把 :root 选择器映射到 :host（全视口页面默认启用，快捷面板等需要皮肤变量的浮层也可显式开启）。 */
+  scopeRoot?: boolean;
 }
 
 const SHADOW_FOUNDATION_PREFIX = '@layer fr-f,fr-t;@layer fr-f{:host{all:initial!important;display:block!important;position:';
@@ -99,7 +103,8 @@ export async function createVueShadowUi(
     zIndex: options.zIndex ?? 2_147_483_647,
     mode: options.mode ?? 'open',
     viewport: options.viewport,
-    scopeRoot: options.viewport,
+    scopeRoot: options.scopeRoot ?? options.viewport,
+    cssScope: options.cssScope,
     inheritStyles: false,
     isolateEvents: ['keydown', 'keyup', 'keypress'],
     css: options.css ? foundationCss + options.css : foundationCss,
@@ -141,6 +146,7 @@ export async function createVueShadowUi(
   } as Parameters<typeof createShadowRootUi<VueShadowMount>>[1] & {
     viewport?: boolean;
     scopeRoot?: boolean;
+    cssScope?: 'page' | 'options';
   };
   const ui = await createShadowRootUi<VueShadowMount>(ctx, shadowUiOptions);
   // WXT 创建 Shadow UI 会等待样式资源；期间失效的旧脚本不能重新挂载 Vue。

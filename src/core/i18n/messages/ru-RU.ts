@@ -49,6 +49,7 @@ import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {userscriptMessages} from './userscript';
 
 import countForms from './count-forms.json';
 
@@ -66,6 +67,7 @@ export const ruRUMessages = {
     ...popupSponsorMessages['ru-RU'],
     ...freePublicProvidersMessages['ru-RU'],
     ...interfaceSkinRandomMessages['ru-RU'],
+    ...userscriptMessages['ru-RU'],
     "settings.backup.includeContext": "Включить контекст слов",
     "feedback.serviceHint": "Проверьте подключение или модель выбранного сервиса и повторите попытку.",
     "feedback.retryHint": "Повторите попытку чуть позже. Исходный текст и выделенная область сохранятся.",

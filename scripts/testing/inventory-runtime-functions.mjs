@@ -17,10 +17,6 @@ function walk(directory) {
     for (const entry of readdirSync(path.join(root, directory), {withFileTypes: true})) {
         if (['node_modules', 'dist', '.output', '.wxt'].includes(entry.name)) continue;
         const file = path.posix.join(directory, entry.name);
-        if (file === 'userscript/resources') {
-            excluded.push({path: file, reason: 'Generated and third-party pinned resource bundles; verified by userscript build and resource verifier'});
-            continue;
-        }
         if (entry.isDirectory()) walk(file);
         else if (entry.isFile() && /\.(?:[cm]?[jt]sx?|vue)$/.test(file) && !file.endsWith('.d.ts')) files.push(file);
     }

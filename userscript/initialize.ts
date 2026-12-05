@@ -34,6 +34,7 @@ const supportedUserscriptServices = new Set([
 ]);
 supportedUserscriptServices.delete(services.chromeTranslator);
 supportedUserscriptServices.delete(services.chatgptPlan);
+supportedUserscriptServices.delete(services.localTranslation);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -47,6 +48,7 @@ export function isUserscriptServiceSupported(service: unknown): service is strin
     return typeof service === 'string'
         && service !== services.chromeTranslator
         && service !== services.chatgptPlan
+        && service !== services.localTranslation
         && (supportedUserscriptServices.has(service) || isCustomOpenAIProviderId(service));
 }
 
@@ -89,6 +91,20 @@ function comparableStoredConfig(value: unknown): unknown {
     delete comparable.__fluentConfigRevision;
     delete comparable.__fluentCountOperations;
     return comparable;
+}
+
+function preserveStoredConfigMetadata(existing: unknown, next: Config): Config | Record<string, unknown> {
+    if (!isRecord(existing)) return next;
+    const preserved: Record<string, unknown> = {...next};
+    const revision = Object.hasOwn(existing, '__fluentConfigRevision') ? existing.__fluentConfigRevision : undefined;
+    if (typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0) {
+        preserved.__fluentConfigRevision = revision;
+    }
+    const countOperations = Object.hasOwn(existing, '__fluentCountOperations') ? existing.__fluentCountOperations : undefined;
+    if (Array.isArray(countOperations)) {
+        preserved.__fluentCountOperations = countOperations;
+    }
+    return preserved;
 }
 
 function migrateLegacyModel(next: Config, legacyName: string, service: string, selectedModel: string): void {
@@ -206,6 +222,6 @@ export async function ensureUserscriptConfig(): Promise<void> {
     if (existing === null
         || existing === undefined
         || JSON.stringify(comparableStoredConfig(existing)) !== JSON.stringify(safe)) {
-        await setStoredValue(CONFIG_STORAGE_KEY, safe);
+        await setStoredValue(CONFIG_STORAGE_KEY, preserveStoredConfigMetadata(existing, safe));
     }
 }

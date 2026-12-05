@@ -49,6 +49,7 @@ import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {userscriptMessages} from './userscript';
 
 import countForms from './count-forms.json';
 
@@ -66,6 +67,7 @@ export const frFRMessages = {
     ...popupSponsorMessages['fr-FR'],
     ...freePublicProvidersMessages['fr-FR'],
     ...interfaceSkinRandomMessages['fr-FR'],
+    ...userscriptMessages['fr-FR'],
     "settings.backup.includeContext": "Inclure le contexte du vocabulaire",
     "feedback.serviceHint": "Vérifiez la connexion ou le modèle du service choisi, puis réessayez.",
     "feedback.retryHint": "Réessayez dans un instant. Le texte source et votre sélection restent disponibles.",

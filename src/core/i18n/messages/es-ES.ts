@@ -49,6 +49,7 @@ import {pdfFigureTranslationMessages} from './pdfFigureTranslation';
 import {popupSponsorMessages} from './popupSponsor';
 import {freePublicProvidersMessages} from './freePublicProviders';
 import {interfaceSkinRandomMessages, interfaceSkinRandomLegacyText} from './interfaceSkinRandom';
+import {userscriptMessages} from './userscript';
 
 import countForms from './count-forms.json';
 
@@ -66,6 +67,7 @@ export const esESMessages = {
     ...popupSponsorMessages['es-ES'],
     ...freePublicProvidersMessages['es-ES'],
     ...interfaceSkinRandomMessages['es-ES'],
+    ...userscriptMessages['es-ES'],
     "settings.backup.includeContext": "Incluir el contexto del vocabulario",
     "feedback.serviceHint": "Revisa la conexión o el modelo del servicio seleccionado e inténtalo de nuevo.",
     "feedback.retryHint": "Vuelve a intentarlo en un momento. Se conservarán el texto original y la selección.",

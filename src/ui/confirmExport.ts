@@ -7,7 +7,7 @@
 import {h} from 'vue';
 import {ElMessageBox} from 'element-plus';
 
-export async function confirmExport(options: {title: string; description: string; option: string; optionDescription?: string; cancel: string}): Promise<boolean | null> {
+export async function confirmExport(options: {title: string; description: string; option: string; optionDescription?: string; cancel: string; appendTo?: HTMLElement}): Promise<boolean | null> {
   let included = false;
   try {
     await ElMessageBox.confirm(h('div', {class: 'fr-backup-export-options'}, [
@@ -16,7 +16,7 @@ export async function confirmExport(options: {title: string; description: string
         h('input', {type: 'checkbox', checked: false, onChange(event: Event) {included = (event.target as HTMLInputElement).checked;}}),
         h('span', [h('strong', options.option), ...(options.optionDescription ? [h('small', options.optionDescription)] : [])]),
       ]),
-    ]), options.title, {confirmButtonText: options.title, cancelButtonText: options.cancel, customClass: 'fr-backup-export-dialog', closeOnClickModal: false});
+    ]), options.title, {confirmButtonText: options.title, cancelButtonText: options.cancel, customClass: 'fr-backup-export-dialog', closeOnClickModal: false, ...(options.appendTo ? {appendTo: options.appendTo} : {})});
     return included;
   } catch {return null;}
 }

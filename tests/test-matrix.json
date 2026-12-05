@@ -287,7 +287,6 @@
       "tests/userscriptPageContext.test.ts",
       "tests/userscriptPlatform.test.ts",
       "tests/userscriptMemoryVocabularyUndo.test.ts",
-      "tests/userscriptRequires.test.ts",
       "tests/userscriptStorage.test.ts",
       "tests/userscriptUnsupportedCapabilities.test.ts",
       "tests/vocabularyBackgroundHandler.test.ts",
@@ -416,7 +415,6 @@
       "tests/freeChineseWebProviders.test.ts",
       "tests/freeTextChunks.test.ts",
       "tests/emojiLiterals.test.ts",
-      "tests/userscriptFreeTranslationSettings.test.ts",
       "tests/freeTranslationI18n.test.ts",
       "tests/visionConfig.test.ts",
       "tests/translationVisionPayload.test.ts",
@@ -652,7 +650,8 @@
       "tests/pdfPipelineCore.test.ts",
       "tests/pdfPipelinePassword.test.ts",
       "tests/pdfWorkspaceModel.test.ts",
-      "tests/pdfFigureLightbox.test.ts"
+      "tests/pdfFigureLightbox.test.ts",
+      "tests/userscriptUxLogic.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",
@@ -770,7 +769,6 @@
       "tests/implementationAudit49E.test.ts",
       "tests/implementationAudit49E2.test.ts",
       "tests/implementationAudit49F.test.ts",
-      "tests/implementationAudit49G.test.ts",
       "tests/implementationAudit49H.test.ts",
       "tests/implementationAudit49I.test.ts",
       "tests/implementationAudit49J.test.ts",

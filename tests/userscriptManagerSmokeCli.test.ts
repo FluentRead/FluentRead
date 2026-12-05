@@ -21,27 +21,22 @@ describe('userscript manager smoke CLI', () => {
         expect(parseArgs(['--', ...args])).toEqual(parseArgs(args));
         expect(parseArgs(args).timeout).toBe(60000);
         expect(parseArgs(args).installMode).toBe('file');
-        expect(parseArgs(args).settingsMode).toBe('compact');
-        expect(parseArgs([...args, '--settings-mode', 'full']).settingsMode).toBe('full');
-        expect(() => parseArgs([...args, '--settings-mode', 'unknown'])).toThrow('--settings-mode');
+        expect(() => parseArgs([...args, '--settings-mode', 'compact'])).toThrow('Unknown or incomplete argument');
         expect(parseArgs([...args, '--install-mode', 'url']).installMode).toBe('url');
         expect(() => parseArgs([...args, '--install-mode', 'remote'])).toThrow('--install-mode');
         expect(() => parseArgs(['--artifact', 'fluent-read.user.js'])).toThrow('Required argument');
         expect(() => parseArgs([...args, '--timeout', '0'])).toThrow('--timeout');
     });
 
-    it('reads the version and ordered dependencies of the exact installed artifact', () => {
-        expect(readUserscriptMetadata([
+    it('enforces zero @require declarations and validates version metadata on unified standalone artifacts', () => {
+        expect(readUserscriptMetadata('// ==UserScript==\n// @version      2.0.1\n// ==/UserScript=='))
+            .toEqual({version: '2.0.1', requires: []});
+        expect(() => readUserscriptMetadata([
             '// ==UserScript==',
             '// @version      2.0.1',
             '// @require      https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js',
             '// ==/UserScript==',
-        ].join('\n'))).toEqual({
-            version: '2.0.1',
-            requires: ['https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js'],
-        });
-        expect(readUserscriptMetadata('// ==UserScript==\n// @version      2.0.1\n// ==/UserScript=='))
-            .toEqual({version: '2.0.1', requires: []});
+        ].join('\n'))).toThrow('zero @require');
         expect(() => readUserscriptMetadata('// ==UserScript==\n// ==/UserScript==')).toThrow('version declaration');
     });
 });

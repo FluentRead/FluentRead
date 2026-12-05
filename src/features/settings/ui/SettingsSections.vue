@@ -110,9 +110,8 @@
     <SettingsPanel name="input" :active="props.activePanel">
       <InputTranslationSettings id="input-translation-settings" :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'input')" :config="config" :service-options="availableServiceOptions" @trigger-change="handleInputBoxTranslationTriggerChange" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
     </SettingsPanel>
-    <SettingsPanel name="writing" :active="props.activePanel">
-      <SettingsGroup v-if="browserCapabilities.browser === 'userscript' || !WritingSettings" data-userscript-unavailable="writing" :title="t('options.panel.writing')" :description="t('options.userscriptUnavailableDescription')" />
-      <WritingSettings v-else :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'writing')" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
+    <SettingsPanel v-if="browserCapabilities.browser !== 'userscript' && WritingSettings" name="writing" :active="props.activePanel">
+      <WritingSettings :active="viewActive && props.activeSection === 'settings-writing' && (!props.activePanel || props.activePanel === 'writing')" :config="config" :service-options="availableServiceOptions" @configure-service="openInputServiceSettings" @manage-service="openFeatureServiceSettings" />
     </SettingsPanel>
   </section>
 
@@ -376,14 +375,8 @@
       <SettingsPanel name="floating-ball" id="floating-ball-settings" :active="props.activePanel">
         <FloatingBallSettings :config="config" @toggle="broadcastFeatureState(['toggleFloatingBall'])" />
       </SettingsPanel>
-      <SettingsPanel v-if="browserCapabilities.browser !== 'thunderbird'" name="context-menu" id="context-menu-settings" :active="props.activePanel">
-        <SettingsGroup
-          v-if="browserCapabilities.browser === 'userscript'"
-          data-userscript-unavailable="context-menu"
-          :title="t('contextMenuSettings.title')"
-          :description="t('options.userscriptUnavailableDescription')"
-        />
-        <ContextMenuSettings v-else :active="viewActive && props.activeSection === 'settings-interactions' && (!props.activePanel || props.activePanel === 'context-menu')" :config="config" />
+      <SettingsPanel v-if="browserCapabilities.browser !== 'thunderbird' && browserCapabilities.browser !== 'userscript' && ContextMenuSettings" name="context-menu" id="context-menu-settings" :active="props.activePanel">
+        <ContextMenuSettings :active="viewActive && props.activeSection === 'settings-interactions' && (!props.activePanel || props.activePanel === 'context-menu')" :config="config" />
       </SettingsPanel>
     </section>
 
@@ -601,7 +594,7 @@ import ServiceRepairReturn from './services/ServiceRepairReturn.vue';
 import FeatureEnableCard from '@/src/ui/components/FeatureEnableCard.vue';
 
 // Main 处理配置信息
-import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch, onActivated, onBeforeUnmount, onDeactivated, onUnmounted } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, ref, shallowRef, watch, onActivated, onBeforeUnmount, onDeactivated, onUnmounted } from 'vue'
 
 import {isValidAzureEndpoint} from '@/src/core/config/azure';
 import { getMultilingualTargetLanguageLabel, options, resolveConfiguredModel, services } from '@/src/core/config/catalog';
@@ -725,7 +718,7 @@ const InterfaceSettings = defineAsyncComponent(() => import('./InterfaceSettings
 const AreaTranslationSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./AreaTranslationSettings.vue'));
 const InputTranslationSettings = defineAsyncComponent(() => import('./InputTranslationSettings.vue'));
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
-const selectionTranslatorTriggers = options.selectionTranslatorTriggers.filter(item => browserCapabilities.browser !== 'thunderbird' || item.value !== 'contextMenu');
+const selectionTranslatorTriggers = options.selectionTranslatorTriggers.filter(item => (browserCapabilities.browser !== 'thunderbird' && browserCapabilities.browser !== 'userscript') || item.value !== 'contextMenu');
 const ParagraphCopySettings = defineAsyncComponent(() => import('./ParagraphCopySettings.vue'));
 const SectionTranslationSettings = defineAsyncComponent(() => import('./SectionTranslationSettings.vue'));
 const ParagraphHandlingSettings = defineAsyncComponent(() => import('./ParagraphHandlingSettings.vue'));
@@ -774,11 +767,17 @@ const props = withDefaults(defineProps<{
   queryRoot?: ParentNode | null
   /** 主题类应写到 Shadow host，而不是宿主网页的 documentElement。 */
   appearanceRoot?: HTMLElement | null
+  /** 外部入口（如油猴快捷面板）指定的初始编辑服务。 */
+  initialService?: string
   /** Options 根组件处理导航；页内回退时不能改写宿主网页的 hash。 */
   onNavigateSection?: (section: string, targetId?: string) => void
 }>(), {
   activeSection: 'settings-general',
 })
+const optionsUiRoot = inject<HTMLElement | null | undefined>('fluentread:options-ui-root', undefined);
+const showWarningMessage = (message: string) => {
+  ElMessage.warning(optionsUiRoot ? {message, appendTo: optionsUiRoot} : message);
+};
 // 分区首次访问后继续保留实例，避免切换菜单时销毁未保存的编辑副本或异步组件状态。
 const visitedSections = ref(new Set<string>())
 const hasVisitedSection = (section: string): boolean => visitedSections.value.has(section)
@@ -895,7 +894,8 @@ const configEditor = useConfigEditor({
   onSaveError: error => console.warn('[FluentRead] 保存设置失败', error),
   onReady: () => {
     // 动态 profile 要等配置水合后解析；同步 watcher 不能把尚未到达的合法直达目标提前清空。
-    if (configurationService.value === null && /^(?:chrome|moz)-extension:$/u.test(window.location.protocol) && requestedConfigurationService
+    const canResolveRequestedService = Boolean(props.initialService) || /^(?:chrome|moz)-extension:$/u.test(window.location.protocol);
+    if (configurationService.value === null && canResolveRequestedService && requestedConfigurationService
       && (getCustomOpenAIProvider(config.value.customOpenAIProviders, requestedConfigurationService)
         || getCompositeTranslationProvider(config.value.compositeTranslationProviders, requestedConfigurationService))) {
       configurationService.value = requestedConfigurationService;
@@ -974,12 +974,21 @@ window.addEventListener('beforeunload', persistOnPageExit);
 window.addEventListener('pagehide', saveOnPageHide);
 
 // 设置页左侧列表只切换正在编辑的服务，不改变网页翻译实际使用的默认服务。
-const requestedConfigurationService = new URLSearchParams(window.location.search).get('service');
+const requestedConfigurationService = props.initialService || new URLSearchParams(window.location.search).get('service');
+const allowRequestedConfigurationService = Boolean(props.initialService) || /^(?:chrome|moz)-extension:$/u.test(window.location.protocol);
 const configurationService = ref<string | null>(
-  /^(?:chrome|moz)-extension:$/u.test(window.location.protocol)
+  allowRequestedConfigurationService
     && Object.values(services).some(service => service === requestedConfigurationService)
     ? requestedConfigurationService : null,
 );
+watch(() => props.initialService, (nextService) => {
+  if (!nextService) return;
+  if (Object.values(services).some(service => service === nextService)
+    || getCustomOpenAIProvider(config.value.customOpenAIProviders, nextService)
+    || getCompositeTranslationProvider(config.value.compositeTranslationProviders, nextService)) {
+    configurationService.value = nextService;
+  }
+});
 const selectedConfigurationService = computed(() => {
   const service = configurationService.value ?? config.value.service;
   // 隐藏可选接入模块只改变详情编辑目标；不改写旧默认、模型或功能分配。
@@ -1180,7 +1189,7 @@ const selectionAreaTranslationEnabled = computed({
     const conflictMessage = value
       ? quickTranslationConflictMessage(resolveAreaTranslationHotkey(config.value.selectionAreaHotkey, config.value.customSelectionAreaHotkey))
       : '';
-    if (conflictMessage) {ElMessage.warning(conflictMessage);return;}
+    if (conflictMessage) {showWarningMessage(conflictMessage);return;}
     config.value.selectionAreaEnabled = value;
     broadcastFeatureState(['toggleSelectionAreaTranslator']);
   },
@@ -1215,7 +1224,7 @@ function findVideoSubtitleConflictFeature(c: Config): string {
 }
 function handleVideoTranslationEnabledChange(enabled: boolean): void {
   const feature = enabled && config.value.videoSubtitleModeHotkeyEnabled ? findVideoSubtitleConflictFeature(config.value) : '';
-  if (feature) {updateConfigAtomically(draft => {draft.videoTranslationEnabled = true; draft.videoSubtitleModeHotkeyEnabled = false;}); ElMessage.warning(t('video.modeShortcut.disabledByConflict', {feature})); return;}
+  if (feature) {updateConfigAtomically(draft => {draft.videoTranslationEnabled = true; draft.videoSubtitleModeHotkeyEnabled = false;}); showWarningMessage(t('video.modeShortcut.disabledByConflict', {feature})); return;}
   config.value.videoTranslationEnabled = enabled;
 }
 

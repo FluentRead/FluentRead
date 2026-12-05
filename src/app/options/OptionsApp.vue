@@ -57,7 +57,7 @@
     </aside>
 
     <main class="workspace" :aria-label="activeItem.title">
-      <header v-show="((activePanels.length || hasSectionAnchors) && !userscriptUnavailableSection) || props.onClose" class="topbar">
+      <header v-show="((activePanels.length || hasSectionAnchors) && !userscriptUnavailableSection) || props.onClose || props.onOpenInNewTab" class="topbar">
         <nav v-if="activePanels.length && !userscriptUnavailableSection" class="settings-page-tabs settings-subnavigation" :aria-label="t('options.categories')">
         <button v-for="panel in activePanels" :key="panel.id" type="button" :data-settings-category="panel.id" :aria-current="activePanel === panel.id ? 'true' : undefined" @click="selectPanel(panel.id)">{{ t(panel.labelKey) }}</button>
       </nav>
@@ -70,9 +70,23 @@
           @availability-change="hasSectionAnchors = $event"
           @navigate="cancelPendingSearchReveal?.()"
         />
-        <button v-if="props.onClose" type="button" class="userscript-settings-close" :aria-label="t('common.close')" :title="t('common.close')" @click="props.onClose()">
-          <UiIcon name="close" :size="18" />
-        </button>
+        <div v-if="props.onOpenInNewTab || props.onClose" class="userscript-settings-topbar-actions">
+          <button
+            v-if="props.onOpenInNewTab"
+            type="button"
+            class="userscript-settings-newtab"
+            data-testid="userscript-open-in-new-tab"
+            :aria-label="t('userscript.quickPanel.openInNewTab')"
+            :title="t('userscript.quickPanel.openInNewTab')"
+            @click="props.onOpenInNewTab()"
+          >
+            <UiIcon name="external" :size="15" />
+            <span>{{ t('userscript.quickPanel.openInNewTab') }}</span>
+          </button>
+          <button v-if="props.onClose" type="button" class="userscript-settings-close" :aria-label="t('common.close')" :title="t('common.close')" @click="props.onClose()">
+            <UiIcon name="close" :size="18" />
+          </button>
+        </div>
       </header>
 
       <div v-if="query && filteredResults.length" ref="searchResultsElement" class="search-results" @keydown.esc.stop.prevent="closeSearchResults">
@@ -222,8 +236,10 @@ const props = defineProps<{
   queryRoot?: ParentNode | null
   settingsHashPrefix?: string
   initialSection?: string
+  initialService?: string
   locationRouting?: 'internal'
   onClose?: () => void
+  onOpenInNewTab?: () => void
 }>()
 let disposed = false
 const version = process.env.VUE_APP_VERSION
@@ -297,13 +313,26 @@ function toggleGroup(index: number): void {
   else next.add(index)
   expandedGroups.value = next
 }
-const extensionOnlyPanelAvailable = import.meta.env.BROWSER !== 'userscript' && browserCapabilities.browser !== 'userscript'
-const contextMenuAvailable = browserCapabilities.browser !== 'thunderbird'
-const isAvailableSettingsEntry = (entry: {id: string}) => ((entry.id !== 'information-highlight' && entry.id !== 'edge-ai' && entry.id !== 'scenario-presets') || extensionOnlyPanelAvailable)
+const isUserscript = import.meta.env.BROWSER === 'userscript' || browserCapabilities.browser === 'userscript'
+const extensionOnlyPanelAvailable = !isUserscript
+const contextMenuAvailable = !isUserscript && browserCapabilities.browser !== 'thunderbird'
+const userscriptUnavailableSections = new Set([
+  'settings-image-translation',
+  'settings-area-translation',
+  'settings-video',
+  'settings-translation-stats',
+  'settings-model-usage',
+])
+const userscriptUnavailablePanels = new Set(['writing', 'context-menu', 'layout'])
+const isAvailableSettingsEntry = (entry: {id: string; sectionId?: string}) => ((entry.id !== 'information-highlight' && entry.id !== 'edge-ai' && entry.id !== 'scenario-presets') || extensionOnlyPanelAvailable)
   && (entry.id !== 'context-menu' || contextMenuAvailable)
+  && (!isUserscript || (!userscriptUnavailablePanels.has(entry.id) && (!entry.sectionId || !userscriptUnavailableSections.has(entry.sectionId))))
 function resolveAvailablePanel(sectionId: string, panelOrTargetId?: string): string {
   const panel = resolveSettingsPanel(sectionId, panelOrTargetId)
-  return panel === 'context-menu' && !contextMenuAvailable ? 'floating-ball' : panel
+  if (panel === 'context-menu' && !contextMenuAvailable) return 'floating-ball'
+  if (isUserscript && panel === 'writing') return 'input'
+  if (isUserscript && panel === 'layout') return 'translation'
+  return panel
 }
 const selectedPanels = ref<Record<string, string>>({[activeSection.value]: resolveAvailablePanel(initialDestination)})
 const sectionPanels = computed(() => (settingsPagePanels[activeSection.value] || [])
@@ -315,14 +344,7 @@ const activePanel = computed(() => resolveAvailablePanel(activeSection.value, se
 function selectPanel(id: string): void {
   selectSection(activeSection.value, id)
 }
-const userscriptUnavailableSections = new Set([
-  'settings-image-translation',
-  'settings-area-translation',
-  'settings-video',
-  'settings-translation-stats',
-  'settings-model-usage',
-])
-const userscriptUnavailableSection = computed(() => browserCapabilities.browser === 'userscript'
+const userscriptUnavailableSection = computed(() => isUserscript
   && userscriptUnavailableSections.has(activeSection.value))
 const navigationElement = ref<HTMLElement | null>(null)
 const settingsContentElement = ref<HTMLElement | null>(null)
@@ -361,25 +383,35 @@ const contentComponentProps = computed(() => activeSection.value === 'settings-v
       appearanceRoot: props.appearanceRoot,
       queryRoot: props.queryRoot,
       settingsHashPrefix: props.settingsHashPrefix,
+      initialService: props.initialService,
       onNavigateSection: selectSection,
     })
 const localizedNavigationGroups = computed(() => navigationGroups.map((group) => ({
   ...group,
   label: translateLegacy(group.label),
-  items: group.items.map((item) => ({
-    ...item,
-    label: translateLegacy(item.label),
-    description: translateLegacy(item.description),
-    heading: translateLegacy(item.heading).replace('FluentRead', t('common.brand')),
-    summary: translateLegacy(item.summary),
-    kicker: translateLegacy(item.kicker),
-    title: translateLegacy(item.title),
-    detail: translateLegacy(item.detail),
-    searchDescription: item.id === 'settings-interface'
-      ? `${translateLegacy(item.searchDescription)} ${t('settings.interface.font.label')} Inter Noto Sans SC Roboto Source Sans 3 IBM Plex Sans Manrope Nunito Sans LXGW WenKai Noto Serif SC`
-      : translateLegacy(item.searchDescription),
-  })),
-})))
+  items: group.items
+    .filter((item) => !isUserscript || !userscriptUnavailableSections.has(item.id))
+    .map((item) => {
+      const label = isUserscript && item.id === 'settings-writing'
+        ? t('userscript.options.navInput')
+        : isUserscript && item.id === 'settings-interactions'
+          ? t('userscript.options.navFloatingBall')
+          : translateLegacy(item.label)
+      return {
+        ...item,
+        label,
+        description: translateLegacy(item.description),
+        heading: translateLegacy(item.heading).replace('FluentRead', t('common.brand')),
+        summary: translateLegacy(item.summary),
+        kicker: translateLegacy(item.kicker),
+        title: translateLegacy(item.title),
+        detail: translateLegacy(item.detail),
+        searchDescription: item.id === 'settings-interface'
+          ? `${translateLegacy(item.searchDescription)} ${t('settings.interface.font.label')} Inter Noto Sans SC Roboto Source Sans 3 IBM Plex Sans Manrope Nunito Sans LXGW WenKai Noto Serif SC`
+          : translateLegacy(item.searchDescription),
+      }
+    }),
+})).filter((group) => group.items.length > 0))
 const localizedNavigationItems = computed(() => localizedNavigationGroups.value.flatMap((group) => group.items))
 const localizedSearchTargets = computed(() => settingsSearchTargets.filter(isAvailableSettingsEntry).map((target) => ({
   ...target,
@@ -413,7 +445,9 @@ const filteredResults = computed<SearchResult[]>(() => {
   const keyword = searchQuery ? searchQuery.toLocaleLowerCase() : ''
   const languageSearch = isUiLanguageSearch(searchQuery)
   const results: SearchResult[] = [
-    ...Object.entries(settingsPagePanels).flatMap(([sectionId, panels]) => panels
+    ...Object.entries(settingsPagePanels)
+      .filter(([sectionId]) => !isUserscript || !userscriptUnavailableSections.has(sectionId))
+      .flatMap(([sectionId, panels]) => panels
       .filter(panel => isAvailableSettingsEntry(panel) && searchQuery && `${t(panel.labelKey)} ${panel.searchTerms}`.toLocaleLowerCase().includes(keyword))
       .map(panel => ({id: `${sectionId}/${panel.id}`, sectionId, panelId: panel.id, label: t(panel.labelKey), searchDescription: localizedNavigationItems.value.find(item => item.id === sectionId)?.label ?? ''}))),
     ...filterSettingsSearchTargets(searchQuery, localizedSearchTargets.value).map(target => ({

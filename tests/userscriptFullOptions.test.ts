@@ -4,8 +4,9 @@ import {installOptionsApp} from '@/src/app/options';
 import {
     buildUserscriptSettingsUrl,
     closeUserscriptSettings,
+    isUserscriptSettingsOpen,
     openUserscriptSettings,
-} from '@/userscript/settingsFull';
+} from '@/userscript/settings';
 import {installUserscriptInterfaceFontPreviews} from '@/userscript/interfaceFontPreviews';
 
 const mocks = vi.hoisted(() => ({
@@ -49,7 +50,7 @@ describe('full userscript Options entry', () => {
         vi.unstubAllGlobals();
     });
 
-    it('opens the same URL with a settings fragment through Safari GM.openInTab', async () => {
+    it('opens the same URL with a settings fragment through Safari GM.openInTab when newTab is requested', async () => {
         const openInTab = vi.fn().mockResolvedValue({id: 1});
         const browserOpen = vi.fn();
         vi.stubGlobal('window', {
@@ -58,7 +59,7 @@ describe('full userscript Options entry', () => {
         });
         vi.stubGlobal('GM', {openInTab});
 
-        await openUserscriptSettings({id: 'context'}, 'settings-services');
+        await openUserscriptSettings({id: 'context'}, {section: 'settings-services', newTab: true});
 
         expect(openInTab).toHaveBeenCalledWith(
             buildUserscriptSettingsUrl('https://example.test/article?ref=home#old', 'settings-services'),
@@ -68,7 +69,7 @@ describe('full userscript Options entry', () => {
         expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
     });
 
-    it('uses GM_openInTab with an active tab for classic managers', async () => {
+    it('uses GM_openInTab with an active tab for classic managers when newTab is requested', async () => {
         const openInTab = vi.fn();
         vi.stubGlobal('window', {
             location: {href: 'https://example.test/article', hash: ''},
@@ -77,7 +78,7 @@ describe('full userscript Options entry', () => {
         vi.stubGlobal('GM', undefined);
         vi.stubGlobal('GM_openInTab', openInTab);
 
-        await openUserscriptSettings({id: 'context'}, 'settings-writing');
+        await openUserscriptSettings({id: 'context'}, {section: 'settings-writing', newTab: true});
 
         expect(openInTab).toHaveBeenCalledWith(
             'https://example.test/article#fluentread-userscript-settings/settings-writing',
@@ -86,7 +87,7 @@ describe('full userscript Options entry', () => {
         expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
     });
 
-    it('opens settings in-page on Android even if GM_openInTab exists', async () => {
+    it('opens settings in-page on Android even if newTab is requested and GM_openInTab exists', async () => {
         const openInTab = vi.fn();
         vi.stubGlobal('navigator', {userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36'});
         vi.stubGlobal('window', {
@@ -96,7 +97,7 @@ describe('full userscript Options entry', () => {
         vi.stubGlobal('GM', undefined);
         vi.stubGlobal('GM_openInTab', openInTab);
 
-        await openUserscriptSettings({id: 'context'}, 'settings-general');
+        await openUserscriptSettings({id: 'context'}, {section: 'settings-general', newTab: true});
 
         expect(openInTab).not.toHaveBeenCalled();
         expect(window.open).not.toHaveBeenCalled();
@@ -104,41 +105,55 @@ describe('full userscript Options entry', () => {
         expect(window.location.hash).toBe('#host-route');
     });
 
-    it('opens the full Options in-page when no manager tab API exists', async () => {
+    it('defaults to the in-page closed Shadow overlay with cssScope options, initialService, and optional new-tab action', async () => {
+        const openInTab = vi.fn();
         const browserOpen = vi.fn();
         vi.stubGlobal('window', {
             location: {href: 'https://example.test/article#host-route', hash: '#host-route'},
             open: browserOpen,
         });
         vi.stubGlobal('GM', undefined);
-        vi.stubGlobal('GM_openInTab', undefined);
+        vi.stubGlobal('GM_openInTab', openInTab);
 
-        await openUserscriptSettings({id: 'context'});
+        expect(isUserscriptSettingsOpen()).toBe(false);
+        await openUserscriptSettings({id: 'context'}, {section: 'settings-services', service: 'openai'});
 
+        expect(isUserscriptSettingsOpen()).toBe(true);
+        expect(openInTab).not.toHaveBeenCalled();
         expect(browserOpen).not.toHaveBeenCalled();
         expect(mocks.createVueShadowUi).toHaveBeenCalledWith(
             {id: 'context'},
-            expect.objectContaining({mode: 'closed', viewport: true}),
+            expect.objectContaining({mode: 'closed', viewport: true, cssScope: 'options', scopeRoot: true}),
         );
         const options = mocks.createVueShadowUi.mock.calls[0][1];
         expect(options.component).toEqual({name: 'OptionsApp'});
         const {document} = parseHTML('<div id="owned-options-overlay"></div>');
         const exactContainer = document.querySelector<HTMLElement>('#owned-options-overlay')!;
-        const fakeApp = {use: vi.fn(), component: vi.fn(), onUnmount: vi.fn()};
+        const fakeApp = {use: vi.fn(), component: vi.fn(), provide: vi.fn(), onUnmount: vi.fn()};
         options.configureApp(fakeApp, exactContainer);
+        expect(fakeApp.provide).toHaveBeenCalledWith('fluentread:options-ui-root', exactContainer);
         expect(installOptionsApp).toHaveBeenCalledOnce();
         expect(installOptionsApp).toHaveBeenCalledWith(fakeApp, {documentRoot: null, uiRoot: exactContainer});
         expect(vi.mocked(installOptionsApp).mock.calls[0][1]?.uiRoot).toBe(exactContainer);
         vi.stubGlobal('ShadowRoot', class {});
         vi.stubGlobal('HTMLElement', class {});
-        expect(options.props({getRootNode: () => ({})})).toMatchObject({
+        const resolvedProps = options.props({getRootNode: () => ({})});
+        expect(resolvedProps).toMatchObject({
+            initialSection: 'settings-services',
+            initialService: 'openai',
             locationRouting: 'internal',
             settingsHashPrefix: undefined,
             onClose: closeUserscriptSettings,
         });
-        expect(window.location.hash).toBe('#host-route');
-        closeUserscriptSettings();
+        expect(typeof resolvedProps.onOpenInNewTab).toBe('function');
+        resolvedProps.onOpenInNewTab();
+        expect(openInTab).toHaveBeenCalledWith(
+            'https://example.test/article#fluentread-userscript-settings/settings-services',
+            expect.objectContaining({active: true}),
+        );
         expect(mocks.remove).toHaveBeenCalledOnce();
+        expect(isUserscriptSettingsOpen()).toBe(false);
+        expect(window.location.hash).toBe('#host-route');
     });
 
     it('configures the separate settings page with its own UI container and no host document permissions', async () => {
@@ -161,8 +176,9 @@ describe('full userscript Options entry', () => {
         const options = mocks.createVueShadowUi.mock.calls[0][1];
         const {document} = parseHTML('<div id="owned-options-page"></div>');
         const exactContainer = document.querySelector<HTMLElement>('#owned-options-page')!;
-        const fakeApp = {use: vi.fn(), component: vi.fn(), onUnmount: vi.fn()};
+        const fakeApp = {use: vi.fn(), component: vi.fn(), provide: vi.fn(), onUnmount: vi.fn()};
         options.configureApp(fakeApp, exactContainer);
+        expect(fakeApp.provide).toHaveBeenCalledWith('fluentread:options-ui-root', exactContainer);
         expect(installOptionsApp).toHaveBeenCalledOnce();
         expect(installOptionsApp).toHaveBeenCalledWith(fakeApp, {documentRoot: null, uiRoot: exactContainer});
         expect(vi.mocked(installOptionsApp).mock.calls[0][1]?.uiRoot).toBe(exactContainer);
@@ -207,7 +223,7 @@ describe('full userscript Options entry', () => {
         });
         vi.stubGlobal('GM', {openInTab: vi.fn().mockRejectedValue(new Error('blocked'))});
 
-        await openUserscriptSettings({id: 'context'});
+        await openUserscriptSettings({id: 'context'}, {newTab: true});
         await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
     });
 
@@ -217,7 +233,7 @@ describe('full userscript Options entry', () => {
         vi.stubGlobal('window', {location: {href: 'https://example.test/article', hash: ''}});
         vi.stubGlobal('GM_openInTab', manager === 'legacy' ? () => pending : undefined);
         vi.stubGlobal('GM', manager === 'modern' ? {openInTab: () => pending} : undefined);
-        await openUserscriptSettings({id: 'context'});
+        await openUserscriptSettings({id: 'context'}, {newTab: true});
         closeUserscriptSettings();
         rejectTab(new Error('late manager failure'));
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -230,8 +246,8 @@ describe('full userscript Options entry', () => {
         vi.stubGlobal('window', {location: {href: 'https://example.test/article', hash: ''}});
         vi.stubGlobal('GM_openInTab', undefined);
         vi.stubGlobal('GM', {openInTab: vi.fn().mockReturnValueOnce(first).mockResolvedValue(undefined)});
-        await openUserscriptSettings({id: 'context'}, 'settings-general');
-        await openUserscriptSettings({id: 'context'}, 'settings-services');
+        await openUserscriptSettings({id: 'context'}, {section: 'settings-general', newTab: true});
+        await openUserscriptSettings({id: 'context'}, {section: 'settings-services', newTab: true});
         rejectTab(new Error('old request failed'));
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
@@ -275,7 +291,7 @@ describe('full userscript Options entry', () => {
         vi.stubGlobal('window', {location: {href: 'https://example.test/#fluentread-userscript-settings', hash: '#fluentread-userscript-settings'}});
         await openUserscriptSettings({});
         const onUnmount = vi.fn();
-        mocks.createVueShadowUi.mock.calls[0][1].configureApp({onUnmount});
+        mocks.createVueShadowUi.mock.calls[0][1].configureApp({provide: vi.fn(), onUnmount});
         expect(h.registered.size).toBe(1);
         onUnmount.mock.calls[0][0]();
         expect(h.registered.size).toBe(0);
@@ -356,5 +372,91 @@ describe('userscript Shadow DOM font previews', () => {
         vi.stubGlobal('document', {});
         await installUserscriptInterfaceFontPreviews(previewCss()).ready;
         expect(h.construct).toHaveBeenCalledOnce();
+    });
+});
+
+describe('full userscript tab title and overlay Escape UX', () => {
+    afterEach(() => {
+        closeUserscriptSettings();
+        vi.unstubAllGlobals();
+    });
+
+    it('sets a clear document title on the separate settings tab and closes the in-page overlay on Escape', async () => {
+        mocks.createVueShadowUi.mockReset().mockResolvedValue({remove: mocks.remove});
+        mocks.remove.mockReset();
+        const doc = {title: 'Underlying Page Title'};
+        vi.stubGlobal('document', doc);
+        vi.stubGlobal('window', {
+            location: {href: 'https://example.test/#fluentread-userscript-settings', hash: '#fluentread-userscript-settings'},
+            open: vi.fn(),
+        });
+        await openUserscriptSettings({id: 'separate'});
+        expect(doc.title).toContain('流畅阅读');
+        closeUserscriptSettings();
+        mocks.remove.mockClear();
+
+        const target = new EventTarget();
+        vi.stubGlobal('window', Object.assign(target, {
+            location: {href: 'https://example.test/article', hash: ''},
+            open: vi.fn(),
+        }));
+        vi.stubGlobal('GM', undefined);
+        vi.stubGlobal('GM_openInTab', undefined);
+        await openUserscriptSettings({id: 'overlay'});
+        expect(mocks.remove).not.toHaveBeenCalled();
+        target.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+        expect(mocks.remove).toHaveBeenCalledOnce();
+    });
+
+    it('respects open dropdowns/dialogs on Escape and handles Escape dispatched inside the shadow container in capture phase', async () => {
+        const container = new EventTarget();
+        const addSpy = vi.spyOn(container, 'addEventListener');
+        const removeSpy = vi.spyOn(container, 'removeEventListener');
+        let dropdownOpen = true;
+        let dialogOpen = true;
+        const dialogCloseClick = vi.fn(() => {dialogOpen = false;});
+        const fakeDialog = {
+            style: {},
+            getBoundingClientRect: () => ({width: 420, height: 300}),
+            querySelector: () => ({hasAttribute: () => false, click: dialogCloseClick}),
+        };
+        const fakeShadow = {
+            activeElement: null,
+            querySelectorAll: (selector: string) => {
+                if (selector.includes('.el-message-box__wrapper')) return dialogOpen ? [fakeDialog] : [];
+                return dropdownOpen ? [{style: {}, getBoundingClientRect: () => ({width: 220, height: 180})}] : [];
+            },
+        };
+        mocks.createVueShadowUi.mockReset().mockResolvedValue({
+            remove: mocks.remove,
+            uiContainer: container,
+            shadow: fakeShadow,
+        });
+        mocks.remove.mockReset();
+        const winTarget = new EventTarget();
+        vi.stubGlobal('window', Object.assign(winTarget, {
+            location: {href: 'https://example.test/article', hash: ''},
+            open: vi.fn(),
+        }));
+        vi.stubGlobal('GM', undefined);
+        vi.stubGlobal('GM_openInTab', undefined);
+        await openUserscriptSettings({id: 'overlay-layered'});
+        expect(addSpy).toHaveBeenCalledWith('keydown', expect.any(Function), true);
+
+        // 内层 el-dialog 打开时，第一次 Escape 关闭内层弹窗而不关闭完整设置浮层。
+        container.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+        expect(dialogCloseClick).toHaveBeenCalledOnce();
+        expect(mocks.remove).not.toHaveBeenCalled();
+
+        // 下拉菜单打开时，无论 Escape 来自 window 还是 shadow 容器，都不应关闭整个设置浮层。
+        winTarget.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+        container.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+        expect(mocks.remove).not.toHaveBeenCalled();
+
+        // 内层浮层关闭后，Shadow 内部按 Escape 在捕获阶段正常关闭页内设置浮层并移除捕获监听。
+        dropdownOpen = false;
+        container.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'Escape'}));
+        expect(mocks.remove).toHaveBeenCalledOnce();
+        expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function), true);
     });
 });

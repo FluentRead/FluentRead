@@ -67,6 +67,7 @@ import {isHarnessService, isReadingService} from '@/src/core/config/harness';
 import {options, resolveConfiguredModel, servicesType} from '@/src/core/config/catalog';
 import {getMissingCredentialMessage} from '@/src/core/config/validation';
 import {useUiI18n} from '@/src/ui/i18n';
+import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import SettingsGroup from './components/SettingsGroup.vue';
 import SettingsDisclosure from './components/SettingsDisclosure.vue';
@@ -90,7 +91,13 @@ const choices = computed(() => {
   const general = props.serviceOptions.filter(option => !option.disabled);
   return {general, ai: general.filter(option => isHarnessService(option.value, props.config.customOpenAIProviders)), reading: general.filter(option => isReadingService(option.value, props.config.customOpenAIProviders))};
 });
-const rows = computed(() => featureServiceDefinitions.map(feature => {
+const USERSCRIPT_FEATURE_IDS = new Set(['hover', 'selection', 'input', 'reading']);
+const visibleFeatureServiceDefinitions = computed(() => (
+  import.meta.env.BROWSER === 'userscript' || browserCapabilities.browser === 'userscript'
+    ? featureServiceDefinitions.filter(feature => USERSCRIPT_FEATURE_IDS.has(feature.id))
+    : featureServiceDefinitions
+));
+const rows = computed(() => visibleFeatureServiceDefinitions.value.map(feature => {
   const config = props.config, selected = getFeatureService(config, feature), service = selected || config.service;
   const model = getFeatureModel(config, feature), visible = feature.id === 'reading' ? choices.value.reading : feature.aiOnly ? choices.value.ai : choices.value.general;
   const available = visible.some(option => option.value === selected);

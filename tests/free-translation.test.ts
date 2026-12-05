@@ -49,6 +49,7 @@ import type {TranslationProviderRequest} from '@/src/services/translation/types'
 import {servicesType} from '@/src/core/config/catalog';
 import {DEFAULT_DEEPLX_ENDPOINT} from '@/src/core/config/deeplx';
 import {FREE_TRANSLATION_PROVIDERS} from '@/src/core/config/freeTranslation';
+import {Config, normalizeConfig} from '@/src/core/config/model';
 import {serializeTranslationSlots} from '@/src/core/translation/slotProtocol';
 
 let freeTranslation: typeof import('@/src/providers/translation/free-translation').default;
@@ -2349,5 +2350,28 @@ describe('中文目标下明确 Latin 错语种结果', () => {
         release[1]();
         await vi.advanceTimersByTimeAsync(0);
         expect(googleMock).not.toHaveBeenCalled();
+    });
+});
+
+describe('free translation config normalization', () => {
+    it('normalizes saved mode and selected fallback order without accepting user weights', () => {
+        const normalized = normalizeConfig({
+            service: 'freeTranslation',
+            freeTranslationMode: 'unexpected',
+            freeTranslationOrder: ['sogouFree', 'myMemory', 'myMemory', 'unknown'],
+            freeTranslationWeights: {sogouFree: 99},
+            freeTranslationBilibiliDefaultApplied: false,
+        });
+        expect(normalized.freeTranslationMode).toBe('balanced');
+        expect(normalized.freeTranslationOrder).toEqual(['bilibiliFree', 'myMemory']);
+        expect(normalized.freeTranslationBilibiliDefaultApplied).toBe(true);
+        expect(normalized).not.toHaveProperty('freeTranslationWeights');
+        expect(new Config().freeTranslationMode).toBe('balanced');
+
+        const saved = normalizeConfig({
+            ...normalized,
+            freeTranslationOrder: ['unknown', 'sogouFree', null, 'microsoft', 'microsoft', 42],
+        });
+        expect(saved.freeTranslationOrder).toEqual(['microsoft']);
     });
 });

@@ -17,6 +17,7 @@ export interface ScenarioPresetDefinition {
     readonly id: ScenarioPresetId;
     readonly icon: string;
     readonly titleKey: string;
+    readonly shortHintKey: string;
     readonly descriptionKey: string;
     readonly chipKeys: readonly string[];
     readonly highlightKeys: readonly string[];
@@ -29,6 +30,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPresetDefinition[] = [
         id: 'academic',
         icon: 'graduation',
         titleKey: 'scenarioPresets.academic.title',
+        shortHintKey: 'scenarioPresets.academic.shortHint',
         descriptionKey: 'scenarioPresets.academic.description',
         chipKeys: [
             'scenarioPresets.chips.bilingualSentence',
@@ -46,6 +48,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPresetDefinition[] = [
         id: 'developer',
         icon: 'code',
         titleKey: 'scenarioPresets.developer.title',
+        shortHintKey: 'scenarioPresets.developer.shortHint',
         descriptionKey: 'scenarioPresets.developer.description',
         chipKeys: [
             'scenarioPresets.chips.preserveCode',
@@ -63,6 +66,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPresetDefinition[] = [
         id: 'social-feed',
         icon: 'message',
         titleKey: 'scenarioPresets.socialFeed.title',
+        shortHintKey: 'scenarioPresets.socialFeed.shortHint',
         descriptionKey: 'scenarioPresets.socialFeed.description',
         chipKeys: [
             'scenarioPresets.chips.hoverTranslate',
@@ -82,6 +86,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPresetDefinition[] = [
         id: 'manga',
         icon: 'image',
         titleKey: 'scenarioPresets.manga.title',
+        shortHintKey: 'scenarioPresets.manga.shortHint',
         descriptionKey: 'scenarioPresets.manga.description',
         chipKeys: [
             'scenarioPresets.chips.imageHover',
@@ -98,6 +103,7 @@ export const SCENARIO_PRESETS: readonly ScenarioPresetDefinition[] = [
         id: 'video-learning',
         icon: 'film',
         titleKey: 'scenarioPresets.videoLearning.title',
+        shortHintKey: 'scenarioPresets.videoLearning.shortHint',
         descriptionKey: 'scenarioPresets.videoLearning.description',
         chipKeys: [
             'scenarioPresets.chips.videoSubtitles',

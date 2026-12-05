@@ -302,7 +302,7 @@ describe('48K 轻量资源经实际运行时消费者', () => {
     it('实际 Popup 模块加载失败同时显示双语反馈，重试释放订阅并调用重开端口', async () => {
         mountClient(loadClientComponent('src/app/popup/PopupOnboarding.vue')); await settle();
         click('.onboarding-form > .onboarding-confirm'); await settle();
-        click('[data-testid="onboarding-scenario-skip"]'); await settle();
+        click('[data-testid="onboarding-scenario-apply"]'); await settle();
         expect(element('.onboarding-load-error').textContent).toContain('菜单加载失败，请重试。');
         expect(element('.onboarding-load-error').textContent).toContain('The menu could not be loaded. Please retry.');
         expect(element('.onboarding-load-error button').textContent).toBe('重试 / Retry');

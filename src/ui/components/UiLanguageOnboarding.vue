@@ -1,7 +1,7 @@
 <!--
  * @file src/ui/components/UiLanguageOnboarding.vue
- * 文件职责：在 Popup 首次打开时，按可见高度紧凑呈现界面语言选择确认，并在启用场景引导时提供清晰两步进度、焦点交接、返回切换与可跳过的阅读场景预设。
- * 主要内容：第一步展示八语原生名称、轻盈中英文标题与 1/2 步骤标识；单一 Tab 单选组支持方向键和 Home/End，并只在所属列表或极矮 Popup 内显露焦点；冻结持久化提交并隔离旧事件、排队焦点与退出后的回复，失败就地重试；第二步展示 2/2 步骤标识、返回语言按钮、进入时自动交接焦点至首个场景选项的五大阅读场景卡片（含统一图标、可读 12px 简介与能力标签），底部操作栏在 320px/580px 受限高度内常驻固定并动态显示已选计数与提交加载态。
+ * 文件职责：在 Popup 首次打开时，按可见高度紧凑呈现界面语言选择确认，并在启用场景引导时提供清晰两步进度、焦点交接、返回切换与默认即选的图标化阅读模式选择。
+ * 主要内容：第一步展示八语原生名称、轻盈中英文标题与 1/2 步骤标识；单一 Tab 单选组支持方向键和 Home/End，并只在所属列表或极矮 Popup 内显露焦点；冻结持久化提交并隔离旧事件、排队焦点与退出后的回复，失败就地重试；第二步展示 2/2 步骤标识、返回语言按钮、分层视觉布局——顶部为默认选中的通栏「默认模式 · 推荐」主卡（自带大白话说明），下方以轻分隔线引出 5 个克制单色场景胶囊（悬停或点选时在原位静默显示单行说明，无彩虹杂色与重复卡片），主按钮始终可直接点击进入，仅在保存异常时附带跳过入口。
  * 模块边界：组件不读取持久化存储、不决定浏览器 locale 映射、不加载完整词库；语言保存由共享 i18n 负责，场景补丁写入与主菜单交接由 Popup 根组件负责。
 -->
 <template>
@@ -36,31 +36,53 @@
         </button>
         <span class="onboarding-step-badge" data-testid="onboarding-step-indicator">2/2</span>
       </div>
-      <h1 id="scenario-onboarding-title">{{ t('scenarioPresets.onboarding.title') }}<small>{{ t('scenarioPresets.onboarding.subtitle') }}</small></h1>
-      <div class="onboarding-scenario-options" role="group" :aria-label="t('scenarioPresets.onboarding.title')">
-        <button v-for="preset in SCENARIO_PRESETS" :key="preset.id" ref="scenarioOptionButtons" type="button"
-          class="onboarding-scenario-option" :class="{ selected: selectedScenarios.includes(preset.id) }"
-          :aria-pressed="selectedScenarios.includes(preset.id)" :data-scenario="preset.id"
-          :disabled="!scenarioInteractionActive" :onClick="() => toggleScenario(preset.id)">
-          <span class="onboarding-scenario-head">
-            <span class="onboarding-scenario-title">
-              <span class="onboarding-scenario-icon" aria-hidden="true"><UiIcon :name="preset.icon" :size="15" /></span>
-              <strong>{{ t(preset.titleKey) }}</strong>
+      <h1 id="scenario-onboarding-title" class="onboarding-scenario-heading">{{ t('scenarioPresets.onboarding.title') }}</h1>
+      <div class="onboarding-scenario-body" role="group" :aria-label="t('scenarioPresets.onboarding.title')">
+        <button ref="defaultScenarioButton" type="button"
+          class="onboarding-default-card" :class="{ selected: isDefaultScenario }"
+          :aria-pressed="isDefaultScenario" data-scenario="default"
+          :disabled="!scenarioInteractionActive" :onClick="() => toggleScenario('default')">
+          <span class="onboarding-default-icon" aria-hidden="true"><UiIcon name="globe" :size="17" /></span>
+          <span class="onboarding-default-copy">
+            <span class="onboarding-default-head">
+              <strong>{{ t('scenarioPresets.onboarding.defaultTitle') }}</strong>
+              <span class="onboarding-default-badge">{{ t('scenarioPresets.onboarding.recommendedBadge') }}</span>
             </span>
-            <span class="onboarding-language-check" aria-hidden="true">✓</span>
+            <small>{{ t('scenarioPresets.onboarding.defaultHint') }}</small>
           </span>
-          <small>{{ t(preset.descriptionKey) }}</small>
-          <span class="onboarding-scenario-chips">
-            <span v-for="chipKey in preset.chipKeys" :key="chipKey" class="onboarding-scenario-chip">{{ t(chipKey) }}</span>
-          </span>
+          <span class="onboarding-default-check" aria-hidden="true"><UiIcon name="check" :size="12" /></span>
         </button>
+
+        <div class="onboarding-scenario-divider" aria-hidden="true">
+          <span>{{ t('scenarioPresets.onboarding.scenariosDivider') }}</span>
+        </div>
+
+        <div class="onboarding-scenario-options">
+          <button v-for="option in specializedScenarioOptions" :key="option.id" type="button"
+            class="onboarding-scenario-option" :class="{ selected: option.selected }"
+            :aria-pressed="option.selected" :data-scenario="option.id"
+            :disabled="!scenarioInteractionActive" :onClick="() => toggleScenario(option.id)"
+            :onMouseenter="() => previewScenario(option.id)" :onMouseleave="clearScenarioPreview"
+            :onFocus="() => previewScenario(option.id)" :onBlur="clearScenarioPreview">
+            <span class="onboarding-scenario-icon" aria-hidden="true"><UiIcon :name="option.icon" :size="13" /></span>
+            <span class="onboarding-scenario-name">{{ option.title }}</span>
+            <span v-if="option.selected" class="onboarding-scenario-check" aria-hidden="true"><UiIcon name="check" :size="12" /></span>
+          </button>
+        </div>
+
+        <p class="onboarding-scenario-detail" :class="{ visible: Boolean(activeScenarioDetail) }" data-testid="onboarding-scenario-summary" aria-live="polite">
+          <template v-if="activeScenarioDetail">
+            <span class="onboarding-scenario-detail-dot" aria-hidden="true" />
+            <span>{{ activeScenarioDetail }}</span>
+          </template>
+        </p>
       </div>
       <div class="onboarding-scenario-actions">
         <button class="onboarding-confirm" type="button" data-testid="onboarding-scenario-apply"
-          :disabled="!scenarioInteractionActive || selectedScenarios.length === 0" :onClick="() => finishScenario(true)">
+          :disabled="!scenarioInteractionActive" :onClick="() => finishScenario(true)">
           <strong>{{ scenarioApplyLabel }}</strong>
         </button>
-        <button class="onboarding-skip" type="button" data-testid="onboarding-scenario-skip"
+        <button v-if="errorMessage" class="onboarding-skip" type="button" data-testid="onboarding-scenario-skip"
           :disabled="!scenarioInteractionActive" :onClick="() => finishScenario(false)">
           {{ t('scenarioPresets.onboarding.skipAndStart') }}
         </button>
@@ -117,12 +139,23 @@ const saveFailureMessages: Readonly<Record<UiLanguage, string>> = {
   'ru-RU': 'Не удалось подтвердить сохранение языка. Подтвердите ещё раз, чтобы повторить попытку.',
   'es-ES': 'No se pudo confirmar que se guardara el idioma. Confirma de nuevo para reintentarlo.',
 };
+type OnboardingScenarioOptionId = 'default' | ScenarioPresetId;
+
+interface SpecializedScenarioOption {
+  readonly id: ScenarioPresetId;
+  readonly icon: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly selected: boolean;
+}
+
 const selectedLanguage = ref<UiLanguage>(props.initialLanguage);
 const step = ref<'language' | 'scenario'>(props.enableScenarioStep && props.initialStep === 'scenario' ? 'scenario' : 'language');
 const selectedScenarios = ref<ScenarioPresetId[]>([]);
+const previewedScenario = ref<ScenarioPresetId | null>(null);
 const onboardingRoot = ref<HTMLElement | null>(null);
 const languageOptionButtons = ref<HTMLButtonElement[]>([]);
-const scenarioOptionButtons = ref<HTMLButtonElement[]>([]);
+const defaultScenarioButton = ref<HTMLButtonElement | null>(null);
 const confirming = ref(false);
 const committed = ref(false);
 const errorMessage = ref('');
@@ -131,10 +164,34 @@ const context = useSettingsActionContext(() => !pageExited.value, () => [props.i
 const interactionContext = useSettingsActionContext(() => context.active.value && !confirming.value && !committed.value && step.value === 'language',
   () => [context.revision.value, selectedLanguage.value]);
 const scenarioInteractionActive = computed(() => context.active.value && !confirming.value && !committed.value && step.value === 'scenario');
+const isDefaultScenario = computed(() => selectedScenarios.value.length === 0);
+const specializedScenarioOptions = computed<readonly SpecializedScenarioOption[]>(() =>
+  SCENARIO_PRESETS.map(preset => ({
+    id: preset.id,
+    icon: preset.icon,
+    title: t(preset.titleKey),
+    summary: t(preset.shortHintKey),
+    selected: selectedScenarios.value.includes(preset.id),
+  })),
+);
+const activeScenarioDetail = computed(() => {
+  const options = specializedScenarioOptions.value;
+  if (previewedScenario.value) {
+    return options.find(item => item.id === previewedScenario.value)?.summary ?? '';
+  }
+  if (selectedScenarios.value.length === 0) return '';
+  if (selectedScenarios.value.length === 1) {
+    return options.find(item => item.id === selectedScenarios.value[0])?.summary ?? '';
+  }
+  const chosen = options.filter(item => selectedScenarios.value.includes(item.id));
+  const sep = selectedLanguage.value === 'zh-CN' || selectedLanguage.value === 'zh-TW' || selectedLanguage.value === 'ja-JP' ? '、' : ', ';
+  return t('scenarioPresets.onboarding.multiSummary', {names: chosen.map(item => item.title).join(sep)});
+});
 const scenarioApplyLabel = computed(() => {
   if (confirming.value || committed.value) return t('common.loading');
+  if (selectedScenarios.value.length === 0) return t('scenarioPresets.onboarding.startNow');
   const base = t('scenarioPresets.onboarding.applyAndStart');
-  return selectedScenarios.value.length > 0 ? `${base} (${selectedScenarios.value.length})` : base;
+  return selectedScenarios.value.length > 1 ? `${base} (${selectedScenarios.value.length})` : base;
 });
 let pendingInitialLanguage: UiLanguage | undefined;
 let focusSequence = 0;
@@ -151,6 +208,7 @@ watch(context.revision, () => {
   errorMessage.value = '';
   step.value = props.enableScenarioStep && props.initialStep === 'scenario' ? 'scenario' : 'language';
   selectedScenarios.value = [];
+  previewedScenario.value = null;
   focusSequence += 1;
 }, {flush: 'sync'});
 const languageOptions = computed(() => {
@@ -234,7 +292,7 @@ function focusFirstScenario(): void {
   queueOnboardingFocus(
     () => scenarioInteractionActive.value,
     () => context.capture(),
-    () => scenarioOptionButtons.value[0],
+    () => defaultScenarioButton.value ?? undefined,
     false,
   );
 }
@@ -242,11 +300,27 @@ function focusFirstScenario(): void {
 function goBackToLanguage(): void {
   if (!scenarioInteractionActive.value) return;
   errorMessage.value = '';
+  previewedScenario.value = null;
   step.value = 'language';
 }
 
-function toggleScenario(id: ScenarioPresetId): void {
+function previewScenario(id: ScenarioPresetId): void {
   if (!scenarioInteractionActive.value) return;
+  previewedScenario.value = id;
+}
+
+function clearScenarioPreview(): void {
+  previewedScenario.value = null;
+}
+
+function toggleScenario(id: OnboardingScenarioOptionId): void {
+  if (!scenarioInteractionActive.value) return;
+  errorMessage.value = '';
+  previewedScenario.value = null;
+  if (id === 'default') {
+    selectedScenarios.value = [];
+    return;
+  }
   selectedScenarios.value = selectedScenarios.value.includes(id)
     ? selectedScenarios.value.filter(item => item !== id)
     : [...selectedScenarios.value, id];
@@ -258,7 +332,7 @@ async function finishScenario(apply: boolean): Promise<void> {
   confirming.value = true;
   errorMessage.value = '';
   try {
-    if (apply && props.currentConfig && props.applyScenarioPatch) {
+    if (apply && selectedScenarios.value.length > 0 && props.currentConfig && props.applyScenarioPatch) {
       const {patch, changedKeys} = buildScenarioPresetPatch(selectedScenarios.value, props.currentConfig);
       if (changedKeys.length > 0) await props.applyScenarioPatch(patch);
     }
@@ -339,7 +413,7 @@ watch(() => [context.active.value, step.value] as const, ([active, currentStep])
   max-height: var(--fluentread-onboarding-height, 560px);
 }
 .onboarding-form > :not(.onboarding-language-options),
-.onboarding-scenario-form > :not(.onboarding-scenario-options) {
+.onboarding-scenario-form > :not(.onboarding-scenario-body) {
   flex-shrink: 0;
 }
 .onboarding-topbar {
@@ -457,23 +531,28 @@ h1 small {
 .selected .onboarding-language-check {
   visibility: visible;
 }
-.onboarding-scenario-options {
+.onboarding-scenario-heading {
+  margin: 0 0 12px;
+}
+.onboarding-scenario-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
+  padding: 4px;
+  margin: -4px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.onboarding-scenario-option {
+.onboarding-default-card {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 9px 10px;
-  border: 1px solid var(--fr-color-line, var(--line));
-  border-radius: var(--fr-radius-md, 10px);
-  background: var(--fr-color-surface-soft, var(--surface-soft));
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 12px;
+  border: 1.5px solid var(--fr-color-line, var(--line));
+  border-radius: var(--fr-radius-md, 12px);
+  background: var(--fr-color-surface, var(--surface));
   color: var(--fr-color-ink, var(--ink));
   font: inherit;
   text-align: left;
@@ -481,66 +560,199 @@ h1 small {
   transition:
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    box-shadow var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
-.onboarding-scenario-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--fr-text-base, 13px);
+.onboarding-default-card:hover:not(:disabled):not(.selected) {
+  border-color: var(--fr-color-line-strong, var(--line));
+  background: var(--fr-color-surface-soft, var(--surface-soft));
 }
-.onboarding-scenario-title {
+.onboarding-default-card.selected {
+  border-color: var(--fr-color-brand, var(--brand));
+  background: color-mix(in srgb, var(--fr-color-brand, var(--brand)) 6%, var(--fr-color-surface, var(--surface)));
+  box-shadow: 0 3px 12px -6px color-mix(in srgb, var(--fr-color-brand, var(--brand)) 42%, transparent);
+}
+.onboarding-default-icon {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--fr-color-surface-soft, var(--surface-soft));
+  color: var(--fr-color-muted, var(--muted));
+  transition:
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.onboarding-default-card.selected .onboarding-default-icon {
+  background: var(--fr-color-brand, var(--brand));
+  color: var(--fr-onboarding-on-brand);
+}
+.onboarding-default-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
   min-width: 0;
 }
-.onboarding-scenario-title strong {
+.onboarding-default-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
+}
+.onboarding-default-head strong {
+  font-size: var(--fr-text-md, 14px);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--fr-color-ink, var(--ink));
+}
+.onboarding-default-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-color-surface-soft, var(--surface-soft));
+  color: var(--fr-color-muted, var(--muted));
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.onboarding-default-card.selected .onboarding-default-badge {
+  background: color-mix(in srgb, var(--fr-color-brand, var(--brand)) 14%, transparent);
+  color: var(--fr-color-brand-strong, var(--brand));
+}
+.onboarding-default-copy small {
+  font-size: var(--fr-text-xs, 11.5px);
+  line-height: 1.4;
+  color: var(--fr-color-muted, var(--muted));
   overflow-wrap: anywhere;
+}
+.onboarding-default-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--fr-color-line-strong, var(--line));
+  border-radius: var(--fr-radius-full, 9999px);
+  background: transparent;
+  color: transparent;
+  transition:
+    border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.onboarding-default-card.selected .onboarding-default-check {
+  border-color: var(--fr-color-brand, var(--brand));
+  background: var(--fr-color-brand, var(--brand));
+  color: var(--fr-onboarding-on-brand);
+}
+.onboarding-scenario-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 9px;
+  color: var(--fr-color-muted, var(--muted));
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+.onboarding-scenario-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--fr-color-line, var(--line));
+}
+.onboarding-scenario-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.onboarding-scenario-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid var(--fr-color-line, var(--line));
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-color-surface, var(--surface));
+  color: var(--fr-color-ink, var(--ink));
+  font: inherit;
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.onboarding-scenario-option:hover:not(:disabled):not(.selected) {
+  border-color: var(--fr-color-line-strong, var(--line));
+  background: var(--fr-color-surface-soft, var(--surface-soft));
 }
 .onboarding-scenario-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--fr-radius-xs, 6px);
+  color: var(--fr-color-muted, var(--muted));
+  transition: color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.onboarding-scenario-option:hover:not(:disabled):not(.selected) .onboarding-scenario-icon {
+  color: var(--fr-color-ink, var(--ink));
+}
+.onboarding-scenario-option.selected {
+  border-color: var(--fr-color-brand, var(--brand));
   background: var(--fr-color-brand-soft, var(--brand-soft));
-  color: var(--fr-color-brand, var(--brand));
+  color: var(--fr-color-brand-strong, var(--brand));
 }
 .onboarding-scenario-option.selected .onboarding-scenario-icon {
-  background: var(--fr-color-surface, var(--surface));
+  color: var(--fr-color-brand, var(--brand));
 }
-.onboarding-scenario-option small {
-  font-size: var(--fr-text-sm, 12px);
-  line-height: 1.45;
-  color: var(--fr-color-muted, var(--muted));
-  overflow-wrap: anywhere;
+.onboarding-scenario-name {
+  min-width: 0;
 }
-.onboarding-scenario-chips {
+.onboarding-scenario-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fr-color-brand-strong, var(--brand));
+}
+.onboarding-scenario-detail {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 2px;
-}
-.onboarding-scenario-chip {
-  padding: 1px 6px;
-  border: 1px solid var(--fr-color-line, var(--line));
-  border-radius: var(--fr-radius-xs, 6px);
-  background: var(--fr-color-surface, var(--surface));
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 18px;
+  margin: 9px 2px 0;
   color: var(--fr-color-muted, var(--muted));
   font-size: var(--fr-text-xs, 11px);
-  font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.45;
+  opacity: 0;
+  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.onboarding-scenario-detail.visible {
+  opacity: 1;
+}
+.onboarding-scenario-detail-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-top: 5px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-color-brand, var(--brand));
 }
 .onboarding-scenario-actions {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 .onboarding-confirm {
   display: flex;
@@ -567,6 +779,7 @@ h1 small {
 }
 .onboarding-scenario-back:active:not(:disabled),
 .onboarding-language-option:active:not(:disabled),
+.onboarding-default-card:active:not(:disabled),
 .onboarding-scenario-option:active:not(:disabled),
 .onboarding-confirm:active:not(:disabled),
 .onboarding-skip:active:not(:disabled) {
@@ -611,6 +824,11 @@ button:focus-visible {
   outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong, var(--brand)));
   outline-offset: 2px;
 }
+.onboarding-default-card:focus-visible,
+.onboarding-scenario-option:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fr-color-brand, var(--brand)) 30%, transparent);
+}
 .onboarding-error {
   margin: 10px 0 0;
   color: var(--fr-color-danger, var(--fr-danger, var(--ink)));
@@ -621,13 +839,19 @@ button:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .onboarding-scenario-back,
   .onboarding-language-option,
+  .onboarding-default-card,
+  .onboarding-default-icon,
+  .onboarding-default-check,
   .onboarding-scenario-option,
+  .onboarding-scenario-icon,
+  .onboarding-scenario-detail,
   .onboarding-confirm,
   .onboarding-skip {
     transition: none;
   }
   .onboarding-scenario-back:active:not(:disabled),
   .onboarding-language-option:active:not(:disabled),
+  .onboarding-default-card:active:not(:disabled),
   .onboarding-scenario-option:active:not(:disabled),
   .onboarding-confirm:active:not(:disabled),
   .onboarding-skip:active:not(:disabled) {
